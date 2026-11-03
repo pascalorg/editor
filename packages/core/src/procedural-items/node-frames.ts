@@ -27,7 +27,7 @@ import { resolveCeilingHeight } from '../services/level-height'
 import { getLevelElevations } from '../services/storey'
 import { computeWallSlabSupport } from '../systems/slab/slab-support'
 import { computeSegmentTransforms } from '../systems/stair/stair-footprint'
-import { getWallLocalFaceZ } from '../systems/wall/wall-frame'
+import { getWallBodyCenterOffset, getWallLocalFaceZ } from '../systems/wall/wall-frame'
 import type { ProceduralItemNode } from './node'
 import type { QueryNodes } from './query'
 import { evaluateRecipe, type Vec3 } from './recipe'
@@ -266,12 +266,30 @@ export function openingFrame(node: DoorNode | WindowNode, ctx: FrameContext): Fr
   return placement ? frame(placement.position, placement.rotation) : storedPlacementFrame(node, ctx)
 }
 
+// The depth `ItemSystem` gives a wall-mounted item in its host's frame: a
+// wall item sits on the wall body's centre, a wall-side item on the chosen
+// face. Its stored `position[2]` is not what the viewer renders.
+function wallMountedItemZ(item: ItemNode, host: AnyNode, z: number) {
+  if (item.asset.attachTo === 'wall' && host.type === 'wall') {
+    return z + getWallBodyCenterOffset(host)
+  }
+  if (item.asset.attachTo !== 'wall-side') return z
+  const face = item.side === 'front' ? 'a' : 'b'
+  if (host.type === 'wall') return getWallLocalFaceZ(host, face)
+  if (host.type === 'roof-segment') {
+    return getWallLocalFaceZ({ thickness: host.wallThickness ?? 0.1 }, face)
+  }
+  return z
+}
+
 /**
  * Items, shelves, cabinets, cabinet modules and procedural items: the stored pose (a procedural
  * item's mounting pose on its wall or ceiling) on the roof segment's wall face it stands on
  * (`roofFace`), on the block face it stands on (`blockFaceId`, origin at the face centroid, x
  * horizontal, z the outward normal), or on its parent, its attachment surface if any, raised by
- * the floor lift when the parent is a level.
+ * the floor lift when the parent is a level. A wall-mounted item stands at the depth the item
+ * system seats it at: a wall item off the wall body's mid-plane, a wall-side item on the face of
+ * the wall or roof segment wall it hangs from.
  */
 export function itemFrame(
   node: ItemNode | ShelfNode | CabinetNode | CabinetModuleNode | ProceduralItemNode,
@@ -286,6 +304,7 @@ export function itemFrame(
           typeof node.rotation === 'number' ? ([0, node.rotation, 0] as Vec3) : node.rotation,
       }
   if (!parent) return frame(pose.position, pose.rotation)
+  if (node.type === 'item') pose.position[2] = wallMountedItemZ(node, parent, pose.position[2])
   if (node.type === 'item' && parent.type === 'roof-segment' && node.roofFace) {
     const face = getRoofWallFaceFrame(parent, node.roofFace)
     const local = frame(roofFacePointToSegment(parent, node.roofFace, pose.position), pose.rotation)
