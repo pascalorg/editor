@@ -247,3 +247,26 @@ export function slidingStyleChange(door: DoorNode, style: DoorSlidingStyle): Par
     ...look,
   }
 }
+
+/**
+ * The sliding door panel's Panel row: which way the leaf opens. A one-sided automatic door's
+ * leaves park behind its side panel, so the panel swaps sides with them; otherwise a door made
+ * single and then turned right would keep its panel on the left and not open. Patio, bypass and
+ * bi-parting doors only take the direction.
+ */
+export function slideDirectionChange(
+  door: DoorNode,
+  direction: DoorNode['slideDirection'],
+): Partial<DoorNode> {
+  const style = door.doorType === 'sliding' ? door.slidingStyle : undefined
+  const oneSided =
+    style !== undefined && style !== 'patio' && style !== 'bypass'
+      ? OUTBOARD_PRESETS[style].sides === 1
+      : false
+  if (!oneSided || direction === door.slideDirection) return { slideDirection: direction }
+  return {
+    slideDirection: direction,
+    sidelightLeft: door.sidelightRight,
+    sidelightRight: door.sidelightLeft,
+  }
+}
