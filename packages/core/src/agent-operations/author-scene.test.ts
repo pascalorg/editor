@@ -3342,6 +3342,56 @@ test('author_scene writes native entry lights and the chosen folding panel count
   expect(folded?.type === 'door' && folded.segments.some((s) => s.type === 'glass')).toBe(false)
 })
 
+test("author_scene writes an automatic sliding door with its style's leaves", () => {
+  const payload = authorScenePayload.parse({
+    levels: [
+      {
+        name: 'Entry',
+        walls: [
+          {
+            id: 'front',
+            start: [0, 0],
+            end: [10, 0],
+            height: 3,
+            thickness: 0.2,
+            openings: [
+              {
+                kind: 'door',
+                along: 2.5,
+                width: 1.1,
+                height: 2.1,
+                type: 'sliding',
+                slidingStyle: 'bi-parting',
+                sidelightLeft: 0.6,
+                sidelightRight: 0.6,
+                style: 'all-glass',
+              },
+              {
+                kind: 'door',
+                along: 7,
+                width: 1,
+                height: 2.1,
+                type: 'sliding',
+                slidingStyle: 'single',
+                leaves: 3,
+                sidelightLeft: 1.1,
+              },
+            ],
+          },
+        ],
+      },
+    ],
+  })
+  const outcome = run(payload, {})
+  const doors =
+    outcome.changes?.create?.map(({ node }) => node).filter((node) => node.type === 'door') ?? []
+  expect(doors[0]).toMatchObject({ slidingStyle: 'bi-parting', leafCount: 2, sidelightLeft: 0.6 })
+  expect(doors[1]).toMatchObject({ slidingStyle: 'single', leafCount: 1 })
+  expect(outcome.result.defects).toContainEqual(
+    expect.objectContaining({ code: 'leaf_count_mismatch' }),
+  )
+})
+
 for (const sill of [0, 0.2]) {
   test(`author_scene refuses a transom above its wall at sill ${sill}`, () => {
     const payload = authorScenePayload.parse({

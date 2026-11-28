@@ -1,6 +1,7 @@
 import { refuseParamsWithoutScript } from '../agent-operations/add-object'
 import { refuse } from '../agent-tools/refusal'
 import { doorPositionForFacing, getDoorOpeningSize } from '../lib/door-opening'
+import { slidingStyleLeafCounts } from '../lib/door-sliding'
 import {
   matchScriptSlotsToLibrary,
   requireMeasured,
@@ -21,6 +22,7 @@ import {
   WindowNode,
 } from '../schema'
 import { getCurtainWallConfig } from '../schema/nodes/curtain-wall'
+import { isOutboardSlidingStyle } from '../schema/nodes/door'
 import type { DoorType, WindowType } from '../schema/nodes/opening-types'
 import { isRailingWall, railingOpeningFields } from '../schema/nodes/railing-wall'
 import { getWallTop, getWallTopOver } from '../services/storey'
@@ -465,6 +467,22 @@ export function planWallOpening(nodes: Nodes, input: WallOpeningInput) {
       { windowType, style: input.style },
     )
 
+  // An automatic sliding style has its own leaves; a count it cannot draw would be written unseen.
+  const slidingLeafCounts =
+    kind === 'door' && input.doorType === 'sliding' && isOutboardSlidingStyle(input.slidingStyle)
+      ? slidingStyleLeafCounts(input.slidingStyle!)
+      : undefined
+  if (
+    slidingLeafCounts &&
+    input.leafCount !== undefined &&
+    !slidingLeafCounts.includes(input.leafCount)
+  )
+    refuse(
+      'leaf_count_mismatch',
+      `A ${input.slidingStyle} sliding door has ${slidingLeafCounts.join(' or ')} leaves, not ${input.leafCount}. Drop leafCount or pass ${slidingLeafCounts[0]}.`,
+      { slidingStyle: input.slidingStyle, leafCount: input.leafCount },
+    )
+
   const { compiled } = input
   if (compiled && compiled.mount !== 'wall')
     refuse('wrong_mount', `A ${kind}'s script uses mount 'wall'.`, { mount: compiled.mount })
@@ -615,7 +633,11 @@ export function planWallOpening(nodes: Nodes, input: WallOpeningInput) {
           sidelightLeft: input.sidelightLeft,
           sidelightRight: input.sidelightRight,
           transomHeight: input.transomHeight,
-          ...(input.leafCount === undefined ? {} : { leafCount: input.leafCount }),
+          ...(input.leafCount === undefined
+            ? slidingLeafCounts
+              ? { leafCount: slidingLeafCounts[0] }
+              : {}
+            : { leafCount: input.leafCount }),
           slidingStyle: input.slidingStyle,
           ...(input.slideDirection ? { slideDirection: input.slideDirection } : {}),
           ...(input.style ? doorStyleLook(input.style as DoorStyle) : {}),

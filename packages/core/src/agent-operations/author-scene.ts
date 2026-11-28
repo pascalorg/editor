@@ -17,6 +17,7 @@ import {
 } from '../building/window-types'
 import { cutFloorOpening } from '../commands/structure/floor-opening'
 import { doorPositionForFacing, getDoorOpeningSize } from '../lib/door-opening'
+import { slidingStyleLeafCounts } from '../lib/door-sliding'
 import { floorRoomFaces } from '../lib/floor-room-faces'
 import {
   matchScriptSlotsToLibrary,
@@ -66,6 +67,7 @@ import {
   WindowNode,
   ZoneNode,
 } from '../schema'
+import { isOutboardSlidingStyle } from '../schema/nodes/door'
 import { DoorType, WindowType } from '../schema/nodes/opening-types'
 import { MIN_SLAB_THICKNESS } from '../schema/nodes/slab'
 import { DEFAULT_LEVEL_HEIGHT, resolveCeilingHeight } from '../services/level-height'
@@ -1218,6 +1220,20 @@ export function authorScene(
               'style_mismatch',
               `${style} is a window style; the door keeps its panel leaf.`,
             )
+          const slidingLeaves =
+            type === 'sliding' && isOutboardSlidingStyle(o.slidingStyle)
+              ? slidingStyleLeafCounts(o.slidingStyle!)
+              : undefined
+          if (slidingLeaves && o.leaves && !slidingLeaves.includes(o.leaves))
+            defect(
+              id,
+              'leaf_count_mismatch',
+              `A ${o.slidingStyle} sliding door has ${slidingLeaves.join(' or ')} leaves; the door is written with ${slidingLeaves[0]}.`,
+            )
+          const leaves =
+            slidingLeaves && !(o.leaves && slidingLeaves.includes(o.leaves))
+              ? slidingLeaves[0]
+              : o.leaves
           const hingesSide = o.hinge === 'end' ? 'right' : 'left'
           const handleSide = hingesSide === 'right' ? 'left' : 'right'
           if (o.hinge) say(`door ${id}: handle set opposite the hinge (${handleSide})`)
@@ -1228,7 +1244,7 @@ export function authorScene(
             position: [x, o.sill + height / 2, 0],
             ...(type && isDoorType(type) ? doorTypeFields(type) : {}),
             ...(style && isDoorStyle(style) ? doorStyleLook(style) : {}),
-            ...(o.leaves ? { leafCount: o.leaves } : {}),
+            ...(leaves ? { leafCount: leaves } : {}),
             sidelightLeft: o.sidelightLeft,
             sidelightRight: o.sidelightRight,
             transomHeight: o.transomHeight,

@@ -113,6 +113,22 @@ describe('opening construction documentation', () => {
     })
   })
 
+  test('names an automatic sliding door by how its leaves part', () => {
+    const { doorA, level, nodes } = fixture()
+    const operation = (fields: Partial<DoorNode>) =>
+      buildDoorFloorplanSchedule({
+        siblings: [DoorNode.parse({ ...doorA, doorType: 'sliding', ...fields })],
+        nodes,
+        levelId: level.id,
+        unit: 'metric',
+      })?.rows[0]?.cells.operation
+    expect(operation({ slidingStyle: 'bi-parting', leafCount: 2 })).toBe('Bi-parting')
+    expect(operation({ slidingStyle: 'single', leafCount: 1, slideDirection: 'right' })).toBe(
+      'Slide Right',
+    )
+    expect(operation({ slidingStyle: 'patio', leafCount: 2 })).toBe('Slide Left')
+  })
+
   test('includes verified window rough opening, sill, and head heights', () => {
     const { level, nodes, windowA } = fixture()
     const documented = WindowNode.parse({

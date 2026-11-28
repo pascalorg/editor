@@ -13,11 +13,40 @@ const glazedSegments: DoorNode['segments'] = [
   },
 ]
 
-/** Map standardized IfcDoor operation values to Pascal door families. */
-export function doorStyleFromIfcOperation(operationType: unknown): DoorStyle {
-  const operation = String(operationType ?? '').toUpperCase()
-  const leafCount = operation.startsWith('DOUBLE_DOOR') ? 2 : 1
+/** The user-defined operations the exporter writes for automatic sliding doors. */
+const AUTOMATIC_SLIDING: Record<string, DoorStyle> = {
+  AUTOMATIC_SLIDING_TO_LEFT: { slidingStyle: 'single', leafCount: 1, slideDirection: 'left' },
+  AUTOMATIC_SLIDING_TO_RIGHT: { slidingStyle: 'single', leafCount: 1, slideDirection: 'right' },
+  AUTOMATIC_BI_PARTING_SLIDING: {
+    slidingStyle: 'bi-parting',
+    leafCount: 2,
+    slideDirection: 'left',
+  },
+}
 
+/**
+ * Map standardized IfcDoor operation values to Pascal door families, and the user-defined
+ * operations Pascal writes for automatic sliding doors.
+ */
+export function doorStyleFromIfcOperation(
+  operationType: unknown,
+  userDefinedOperationType?: unknown,
+): DoorStyle {
+  const operation = String(operationType ?? '').toUpperCase()
+  const userDefined = String(userDefinedOperationType ?? '').toUpperCase()
+  const automatic = Object.hasOwn(AUTOMATIC_SLIDING, userDefined)
+    ? AUTOMATIC_SLIDING[userDefined]
+    : undefined
+  if (operation === 'USERDEFINED' && automatic) {
+    return {
+      doorType: 'sliding',
+      ...automatic,
+      trackStyle: 'visible',
+      threshold: false,
+    }
+  }
+
+  const leafCount = operation.startsWith('DOUBLE_DOOR') ? 2 : 1
   if (operation.includes('SLIDING')) {
     return {
       doorType: 'sliding',
