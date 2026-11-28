@@ -8,10 +8,15 @@ import {
   doorHandleStyle,
   getDoorOpeningSize,
   getDoorRenderOpenAmount,
+  getSlidingLeaves,
   getWallThickness,
+  isOutboardSlidingStyle,
   type OpeningCasingHost,
   resolveOpeningCasingHost,
   resolveOpeningFrameDepth,
+  SLIDING_LEAF_DEPTH,
+  type SlidingLeaf,
+  slidingTrackZ,
   type WallNode,
 } from '@pascal-app/core'
 import { doorStyleLook, doorStylesOf, isLegacyDefaultDoorLook } from '@pascal-app/core/building'
@@ -1614,6 +1619,13 @@ function slidingPanels(
 function slidingPanelName(index: number, first: number) {
   return index === first ? SLIDING_ACTIVE_PANEL_NAME : `${SLIDING_ACTIVE_PANEL_NAME}-${index}`
 }
+
+const SLIDING_LEAF_NAME = 'door-sliding-leaf-'
+
+/** An outboard sliding leaf's group: one per side and track, as `getSlidingLeaves` lists them. */
+function slidingLeafName(leaf: Pick<SlidingLeaf, 'side' | 'track'>) {
+  return `${SLIDING_LEAF_NAME}${leaf.side}-${leaf.track}`
+}
 const POCKET_LEAF_NAME = 'door-pocket-leaf'
 const BARN_LEAF_NAME = 'door-barn-leaf'
 const TILTUP_LEAF_NAME = 'door-tiltup-leaf'
@@ -1655,6 +1667,16 @@ export function poseDoorMovingParts(
 
   switch (node.doorType) {
     case 'sliding': {
+      if (isOutboardSlidingStyle(node.slidingStyle)) {
+        let posed = false
+        for (const leaf of getSlidingLeaves(node)) {
+          const group = mesh.getObjectByName(slidingLeafName(leaf))
+          if (!group) continue
+          group.position.x = leaf.travel * t
+          posed = true
+        }
+        return posed
+      }
       const panels = slidingPanels(node, insideWidth)
       const first = panels.find((panel) => panel.front)!.index
       let posed = false
@@ -2188,6 +2210,88 @@ function addSlidingDoor(
   }
 }
 
+/**
+ * An outboard sliding door (single, bi-parting): each leaf on its own track in front of the frame
+ * plane, built closed in its named group, under a head rail long enough for the parked stack. The
+ * fixed side panels and transom are the door's fixed lights, on the frame plane.
+ */
+function addOutboardSlidingDoor(
+  mesh: THREE.Mesh,
+  node: DoorNode & { frameDepth: number },
+  {
+    leafHeight,
+    leafCenterY,
+    handleY,
+    segments,
+    contentPadding,
+  }: {
+    leafHeight: number
+    leafCenterY: number
+    handleY: number
+    segments: DoorNode['segments']
+    contentPadding: DoorNode['contentPadding']
+  },
+) {
+  const leaves = getSlidingLeaves(node)
+  const trackZ = (track: number) => slidingTrackZ(node, track, node.frameDepth)
+  const tracks = Math.max(...leaves.map((leaf) => leaf.track))
+  const edges = leaves.flatMap((leaf) => [
+    leaf.x - leaf.width / 2,
+    leaf.x + leaf.width / 2,
+    leaf.x + leaf.travel - leaf.width / 2,
+    leaf.x + leaf.travel + leaf.width / 2,
+  ])
+  const railLeft = Math.min(...edges)
+  const railRight = Math.max(...edges)
+  const railFront = trackZ(tracks) + SLIDING_LEAF_DEPTH / 2
+  const railBack = trackZ(1) - SLIDING_LEAF_DEPTH / 2
+  const leafTop = leafCenterY + leafHeight / 2
+  currentDoorSlot = 'hardware'
+  addBox(
+    mesh,
+    hardwareMaterial,
+    railRight - railLeft,
+    0.03,
+    railFront - railBack,
+    (railLeft + railRight) / 2,
+    leafTop + 0.015,
+    (railFront + railBack) / 2,
+  )
+  // The leaves hang from the rail, 1 cm clear of the floor.
+  const height = leafHeight - 0.01
+  const centerY = leafCenterY + 0.005
+  for (const leaf of leaves) {
+    const group = new THREE.Group()
+    group.name = slidingLeafName(leaf)
+    mesh.add(group)
+    const z = trackZ(leaf.track)
+    const dir = leaf.side === 'left' ? -1 : 1
+    // The pull sits by the leading edge, the one that meets the far jamb or the other side.
+    const pull =
+      node.handle && leaf.track === tracks
+        ? { x: -dir * (leaf.width / 2 - 0.06), y: handleY }
+        : null
+    currentDoorSlot = undefined
+    const pullFaceZ = addLeafSegmentContent({
+      addLeafBox: (material, w, h, d, x, y, depth, geometry) =>
+        addBox(group, material, w, h, d, x + leaf.x, y, depth + z, geometry),
+      ...(pull ? { flushPullAt: pull } : {}),
+      leafWidth: leaf.width,
+      leafHeight: height,
+      leafCenterX: 0,
+      leafCenterY: centerY,
+      leafDepth: SLIDING_LEAF_DEPTH,
+      segments,
+      contentPadding,
+      keepFrameWhenEmpty: true,
+    })
+    if (pull) {
+      currentDoorSlot = 'hardware'
+      addPulls(group, leaf.x + pull.x, pull.y, pullFaceZ, z, true)
+    }
+  }
+}
+
 function addGarageSectionalDoor(
   mesh: THREE.Mesh,
   {
@@ -2573,7 +2677,8 @@ function isPreservedDoorGroup(object: THREE.Object3D): boolean {
     name === ROLLUP_CURTAIN_NAME ||
     name.startsWith(FOLDING_PANEL_NAME) ||
     name.startsWith(SECTIONAL_PANEL_NAME) ||
-    name.startsWith(SLIDING_ACTIVE_PANEL_NAME)
+    name.startsWith(SLIDING_ACTIVE_PANEL_NAME) ||
+    name.startsWith(SLIDING_LEAF_NAME)
   )
 }
 
@@ -2906,6 +3011,14 @@ export function buildDoorDraft(rawNode: DoorNode, deps: DoorGeometryDeps = {}): 
         slideDirection,
         doorHeight: height,
         handleHeight,
+        segments,
+        contentPadding,
+      })
+    } else if (doorType === 'sliding' && isOutboardSlidingStyle(slidingStyle)) {
+      addOutboardSlidingDoor(root as unknown as THREE.Mesh, node, {
+        leafHeight: leafH,
+        leafCenterY,
+        handleY: handleHeight - height / 2,
         segments,
         contentPadding,
       })
