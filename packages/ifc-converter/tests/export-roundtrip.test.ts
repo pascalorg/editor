@@ -469,3 +469,56 @@ describe('IFC export — sample house round trip', () => {
     expect(reused.length).toBeGreaterThan(secondGuids.length * 0.9)
   })
 })
+
+describe('IFC export — automatic sliding doors', () => {
+  for (const [fields, userDefined] of [
+    [
+      { slidingStyle: 'single', leafCount: 1, slideDirection: 'right', sidelightRight: 1.1 },
+      'AUTOMATIC_SLIDING_TO_RIGHT',
+    ],
+    [
+      {
+        slidingStyle: 'bi-parting',
+        leafCount: 2,
+        sidelightLeft: 0.6,
+        sidelightRight: 0.6,
+        width: 1.1,
+      },
+      'AUTOMATIC_BI_PARTING_SLIDING',
+    ],
+  ] as const) {
+    test(`a ${fields.slidingStyle} door exports as USERDEFINED ${userDefined} and re-imports`, async () => {
+      const nodes = roomWithOpenings()
+      nodes.door_front = { ...(nodes.door_front as DoorNode), doorType: 'sliding', ...fields }
+      const { ifc } = buildIfcExport({ nodes, projectName: 'Automatic', timestamp: EPOCH })
+      const modelID = openModel(ifc)
+      try {
+        const door = api.GetLine(modelID, idsOf(modelID, WebIFC.IFCDOOR)[0]!)
+        expect(door.OperationType.value).toBe('USERDEFINED')
+        expect(door.UserDefinedOperationType.value).toBe(userDefined)
+      } finally {
+        api.CloseModel(modelID)
+      }
+      const [door] = nodesOf<DoorNode>(await reimport(ifc), 'door')
+      expect(door).toMatchObject({
+        doorType: 'sliding',
+        slidingStyle: fields.slidingStyle,
+        leafCount: fields.leafCount,
+        slideDirection: 'slideDirection' in fields ? fields.slideDirection : 'left',
+      })
+    })
+  }
+
+  test('patio and bypass doors keep their standard sliding operations', () => {
+    const nodes = roomWithOpenings()
+    nodes.door_front = {
+      ...(nodes.door_front as DoorNode),
+      doorType: 'sliding',
+      slidingStyle: 'bypass',
+      leafCount: 2,
+    }
+    const { ifc } = buildIfcExport({ nodes, projectName: 'Bypass', timestamp: EPOCH })
+    expect(ifc).toContain('.DOUBLE_DOOR_SLIDING.')
+    expect(ifc).not.toContain('AUTOMATIC_')
+  })
+})

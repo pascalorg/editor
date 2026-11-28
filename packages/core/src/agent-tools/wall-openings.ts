@@ -57,25 +57,31 @@ const outline = (archDefault: string) => ({
 export const doorDetailFields = {
   sidelightLeft: measurement('length', 'm', {
     min: 0,
-    description: 'Fixed glazed light left of a swing leaf, metres; absent or 0 means none.',
+    description:
+      'Fixed glazed light left of a swing leaf, or the fixed side panel a single or bi-parting sliding leaf parks behind, metres; absent or 0 means none.',
   }).optional(),
   sidelightRight: measurement('length', 'm', {
     min: 0,
-    description: 'Fixed glazed light right of a swing leaf, metres; absent or 0 means none.',
+    description:
+      'Fixed glazed light right of a swing leaf, or the fixed side panel a single or bi-parting sliding leaf parks behind, metres; absent or 0 means none.',
   }).optional(),
   transomHeight: measurement('length', 'm', {
     min: 0,
     description:
-      'Fixed light above a swing door and its sidelights, metres; absent or 0 means none. The full cutout must fit under the wall top (wall_too_low).',
+      'Fixed light above a swing or single / bi-parting sliding door and its sidelights, metres; absent or 0 means none. The full cutout must fit under the wall top (wall_too_low).',
   }).optional(),
   leafCount: z
     .union([z.literal(1), z.literal(2), z.literal(3), z.literal(4), z.literal(6), z.literal(8)])
     .optional()
-    .describe('Panel count: sliding 2–4; folding 2, 4, 6 or 8.'),
+    .describe(
+      'Panel count: sliding 2–4 (single 1, bi-parting 2, the default for those styles; another count is refused, leaf_count_mismatch); folding 2, 4, 6 or 8.',
+    ),
   slidingStyle: z
-    .enum(['patio', 'bypass'])
+    .enum(['patio', 'bypass', 'single', 'bi-parting'])
     .optional()
-    .describe('Sliding family: patio (default) or two-track bypass closet.'),
+    .describe(
+      "Sliding family: patio (default), two-track bypass closet, or an automatic entrance whose leaves leave the opening: single (one leaf toward slideDirection) or bi-parting (two leaves parting from the centre). An automatic door's leaves park behind its fixed side panels, sidelightLeft / sidelightRight: as wide as a leaf for the door to clear its whole width (single 1 m with a 1.1 m panel on the slide side, bi-parting 1.1 m with 0.6 m panels); style all-glass is their usual look.",
+    ),
   slideDirection: z.enum(['left', 'right']).optional(),
 }
 

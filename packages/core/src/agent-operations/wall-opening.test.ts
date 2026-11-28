@@ -3,8 +3,9 @@ import { DOOR_TYPE_SIZES } from '@pascal-app/core/building'
 import { z } from 'zod'
 import { addDoorOutput, addWindowOutput, addWindowTool } from '../agent-tools'
 import { createRoomTool } from '../agent-tools/create-room'
+import { isAgentRefusal } from '../agent-tools/refusal'
 import { OPENING_SCENE, openingScene } from '../building/__fixtures__/wall-opening-cases'
-import { LevelNode } from '../schema'
+import { type DoorNode, LevelNode } from '../schema'
 import { applySceneChanges } from './apply-changes'
 import { AGENT_OPERATIONS } from './index'
 import type { SceneNodes } from './types'
@@ -129,4 +130,43 @@ test('window authoring retains direction, tilt-turn, shutter and sill details on
     })
     expect(created.changes.create?.[0]?.node).toMatchObject({ openingDirection: 'outward' })
   }
+})
+
+describe('add_door builds an automatic sliding door', () => {
+  const add = (fields: Record<string, unknown>) =>
+    addWallOpening(scene(), {
+      kind: 'door',
+      doorType: 'sliding',
+      wallId: OPENING_SCENE.main,
+      t: 0.5,
+      ...fields,
+    })
+  const created = (fields: Record<string, unknown>) => {
+    const { result, changes } = add(fields)
+    return (applySceneChanges(scene() as never, changes) as SceneNodes)[result.doorId!] as DoorNode
+  }
+
+  test('its style gives its leaves, and its side panels widen the cutout', () => {
+    expect(
+      created({ slidingStyle: 'single', sidelightRight: 1.1, slideDirection: 'right' }),
+    ).toMatchObject({
+      slidingStyle: 'single',
+      leafCount: 1,
+      sidelightRight: 1.1,
+    })
+    expect(created({ slidingStyle: 'bi-parting', width: 1.1 })).toMatchObject({ leafCount: 2 })
+    expect(created({ slidingStyle: 'bi-parting', leafCount: 2 })).toMatchObject({ leafCount: 2 })
+  })
+
+  test('a leaf count its style cannot draw is refused', () => {
+    let code: string | undefined
+    try {
+      add({ slidingStyle: 'single', leafCount: 2 })
+    } catch (error) {
+      code = isAgentRefusal(error) ? error.code : undefined
+    }
+    expect(code).toBe('leaf_count_mismatch')
+    // Patio and bypass keep their own counts.
+    expect(created({ slidingStyle: 'bypass', leafCount: 3 })).toMatchObject({ leafCount: 3 })
+  })
 })

@@ -57,3 +57,23 @@ describe('IFC door semantics', () => {
     expect(doorGlazingStyle(door(), 0)).toEqual({})
   })
 })
+
+describe('IFC automatic sliding door semantics', () => {
+  it('reads the user-defined automatic sliding operations back', () => {
+    expect(doorStyleFromIfcOperation('USERDEFINED', 'AUTOMATIC_SLIDING_TO_RIGHT')).toMatchObject({
+      doorType: 'sliding',
+      slidingStyle: 'single',
+      leafCount: 1,
+      slideDirection: 'right',
+    })
+    expect(doorStyleFromIfcOperation('USERDEFINED', 'AUTOMATIC_BI_PARTING_SLIDING')).toMatchObject({
+      doorType: 'sliding',
+      slidingStyle: 'bi-parting',
+      leafCount: 2,
+    })
+    expect(doorStyleFromIfcOperation('USERDEFINED', 'garage-tiltup')).toEqual({})
+    // Only the values the exporter writes: another automatic operation is not a single leaf.
+    expect(doorStyleFromIfcOperation('USERDEFINED', 'AUTOMATIC_REVOLVING')).toEqual({})
+    expect(doorStyleFromIfcOperation('USERDEFINED', 'toString')).toEqual({})
+  })
+})

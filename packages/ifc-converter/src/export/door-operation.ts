@@ -15,6 +15,21 @@ export function doorOperationForIfc(door: DoorNode): {
     case 'french':
       return { operationType: 'DOUBLE_DOOR_SINGLE_SWING' }
     case 'sliding':
+      // IFC4 has no operation for leaves that park out of the opening.
+      if (door.slidingStyle === 'single')
+        return {
+          operationType: 'USERDEFINED',
+          userDefined:
+            door.slideDirection === 'right'
+              ? 'AUTOMATIC_SLIDING_TO_RIGHT'
+              : 'AUTOMATIC_SLIDING_TO_LEFT',
+        }
+      if (door.slidingStyle === 'bi-parting')
+        return { operationType: 'USERDEFINED', userDefined: 'AUTOMATIC_BI_PARTING_SLIDING' }
+      if (doubleLeaf) return { operationType: 'DOUBLE_DOOR_SLIDING' }
+      return {
+        operationType: door.slideDirection === 'right' ? 'SLIDING_TO_RIGHT' : 'SLIDING_TO_LEFT',
+      }
     case 'pocket':
     case 'barn':
       if (doubleLeaf) return { operationType: 'DOUBLE_DOOR_SLIDING' }
