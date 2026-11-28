@@ -266,3 +266,97 @@ for (const mode of ['off', 'grid', 'lines'] as const) {
     }
   })
 }
+
+describe('automatic sliding door plan symbol', () => {
+  const polygons = (geometry: FloorplanGeometry[], dashed: boolean) =>
+    geometry
+      .filter((item) => item.kind === 'polygon' && Boolean(item.strokeDasharray) === dashed)
+      .map((item) => {
+        if (item.kind !== 'polygon') throw new Error('not a polygon')
+        const xs = item.points.map((point) => point[0])
+        const zs = item.points.map((point) => point[1])
+        return {
+          minX: Math.min(...xs),
+          maxX: Math.max(...xs),
+          minZ: Math.min(...zs),
+          maxZ: Math.max(...zs),
+        }
+      })
+  // Leaves are 4 cm deep: the footprint and cutout are as deep as the 0.2 m wall.
+  const leaves = (geometry: FloorplanGeometry[], dashed: boolean) =>
+    polygons(geometry, dashed).filter((rect) => rect.maxZ - rect.minZ < 0.05)
+  const arrows = (geometry: FloorplanGeometry[]) =>
+    geometry.filter(
+      (item) => item.kind === 'path' && !item.strokeDasharray && item.d.split('M').length === 3,
+    )
+
+  test('a single leaf is drawn closed in the opening and parked dashed behind its side panel', () => {
+    for (const [slideDirection, sign] of [
+      ['left', -1],
+      ['right', 1],
+    ] as const) {
+      const geometry = buildDoor({
+        doorType: 'sliding',
+        slidingStyle: 'single',
+        leafCount: 1,
+        frameThickness: 0.02,
+        slideDirection,
+        ...(sign < 0 ? { sidelightLeft: 1.1 } : { sidelightRight: 1.1 }),
+      })
+      const [closed] = leaves(geometry, false)
+      const [parked] = leaves(geometry, true)
+      expect(leaves(geometry, false)).toHaveLength(1)
+      // Closed it fills the 0.96 m leaf opening and laps the parking jamb by 3 cm.
+      expect((closed!.minX + closed!.maxX) / 2).toBeCloseTo(2 + sign * 0.015, 6)
+      expect(closed!.maxX - closed!.minX).toBeCloseTo(0.99, 6)
+      expect((parked!.minX + parked!.maxX) / 2).toBeCloseTo(2 + sign * (0.015 + 0.96), 6)
+      // On the first track, in front of the frame plane.
+      expect(closed!.minZ).toBeCloseTo(0.03, 6)
+      expect(closed!.maxZ).toBeCloseTo(0.07, 6)
+      expect(arrows(geometry)).toHaveLength(1)
+    }
+  })
+
+  test('bi-parting leaves part toward both side panels, one arrow each', () => {
+    const geometry = buildDoor({
+      doorType: 'sliding',
+      slidingStyle: 'bi-parting',
+      leafCount: 2,
+      frameThickness: 0.02,
+      width: 1.1,
+      sidelightLeft: 0.6,
+      sidelightRight: 0.6,
+    })
+    const parked = leaves(geometry, true).sort((a, b) => a.minX - b.minX)
+    expect(parked).toHaveLength(2)
+    expect(parked[0]!.maxX).toBeLessThanOrEqual(2 - 0.53 + 1e-6)
+    expect(parked[1]!.minX).toBeGreaterThanOrEqual(2 + 0.53 - 1e-6)
+    expect(arrows(geometry)).toHaveLength(2)
+    // The side panels widen the footprint as the 3D cutout.
+    const [footprint] = polygonSpans(geometry)
+    expect(footprint).toBeDefined()
+  })
+
+  test('a door turned to face the other way draws its leaves on the other face', () => {
+    const geometry = buildDoor({
+      doorType: 'sliding',
+      slidingStyle: 'single',
+      leafCount: 1,
+      frameThickness: 0.02,
+      sidelightLeft: 1.1,
+      rotation: [0, Math.PI, 0],
+    })
+    const [closed] = leaves(geometry, false)
+    const [parked] = leaves(geometry, true)
+    expect(closed!.maxZ).toBeCloseTo(-0.03, 6)
+    // Its left is the plan's right.
+    expect(parked!.minX).toBeGreaterThan(closed!.maxX - 0.05)
+  })
+
+  test('patio and bypass keep their in-opening panels', () => {
+    for (const slidingStyle of ['patio', 'bypass'] as const) {
+      const geometry = buildDoor({ doorType: 'sliding', slidingStyle, leafCount: 2 })
+      expect(leaves(geometry, true)).toHaveLength(0)
+    }
+  })
+})
