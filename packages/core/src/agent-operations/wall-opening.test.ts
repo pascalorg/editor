@@ -158,6 +158,33 @@ describe('add_door builds an automatic sliding door', () => {
     expect(created({ slidingStyle: 'bi-parting', leafCount: 2 })).toMatchObject({ leafCount: 2 })
   })
 
+  test('a telescopic style takes 2 or 3 leaves on one side, 4 or 6 from the centre', () => {
+    expect(created({ slidingStyle: 'telescopic', width: 1.5, sidelightLeft: 0.6 })).toMatchObject({
+      slidingStyle: 'telescopic',
+      leafCount: 3,
+    })
+    expect(created({ slidingStyle: 'telescopic', leafCount: 2 })).toMatchObject({ leafCount: 2 })
+    expect(
+      created({ slidingStyle: 'telescopic-bi-parting', width: 2.4, sidelightLeft: 0.5 }),
+    ).toMatchObject({ leafCount: 6 })
+    expect(created({ slidingStyle: 'telescopic-bi-parting', leafCount: 4 })).toMatchObject({
+      leafCount: 4,
+    })
+    for (const [slidingStyle, leafCount] of [
+      ['telescopic', 4],
+      ['telescopic-bi-parting', 3],
+    ] as const) {
+      let message: string | undefined
+      try {
+        add({ slidingStyle, leafCount })
+      } catch (error) {
+        message = isAgentRefusal(error) ? `${error.code}: ${error.message}` : undefined
+      }
+      expect(message).toStartWith('leaf_count_mismatch')
+      expect(message).toContain(slidingStyle === 'telescopic' ? '2 or 3 leaves' : '4 or 6 leaves')
+    }
+  })
+
   test('a leaf count its style cannot draw is refused', () => {
     let code: string | undefined
     try {

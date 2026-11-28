@@ -19,8 +19,9 @@ const LEAF_COUNTS: Record<DoorSlidingStyle, readonly DoorNode['leafCount'][]> = 
   bypass: [2, 3, 4],
   single: [1],
   'bi-parting': [2],
-  telescopic: [2, 3],
-  'telescopic-bi-parting': [4, 6],
+  // The preset's count first: three leaves on one side, three per side at the centre.
+  telescopic: [3, 2],
+  'telescopic-bi-parting': [6, 4],
 }
 
 type SlidingDoor = Pick<

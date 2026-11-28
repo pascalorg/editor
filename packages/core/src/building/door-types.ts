@@ -197,16 +197,30 @@ export function doorTypeChange(door: DoorNode, type: DoorType): Partial<DoorNode
  * What an outboard sliding style writes: its leaves, the leaf opening and the fixed side panels
  * the open leaves park behind, sized so the door clears its whole leaf opening (generic market
  * sizes, not from a standard). A single leaf's panel is its own width (the leaf laps the jamb), as
- * wide as the panel's sidelight row lets it be.
+ * wide as the panel's sidelight row lets it be. A telescopic style has one preset per leaf count,
+ * the first being the one a layout change writes.
  */
+type OutboardPreset = { leafCount: DoorNode['leafCount']; width: number; sidelight: number }
 const OUTBOARD_PRESETS: Record<
   Exclude<DoorSlidingStyle, 'patio' | 'bypass'>,
-  { leafCount: DoorNode['leafCount']; width: number; sidelight: number; sides: 1 | 2 }
+  { sides: 1 | 2; presets: readonly OutboardPreset[] }
 > = {
-  single: { leafCount: 1, width: 1, sidelight: 1 + SLIDING_LEAF_LAP, sides: 1 },
-  'bi-parting': { leafCount: 2, width: 1.1, sidelight: 0.6, sides: 2 },
-  telescopic: { leafCount: 3, width: 1.5, sidelight: 0.6, sides: 1 },
-  'telescopic-bi-parting': { leafCount: 6, width: 2.4, sidelight: 0.5, sides: 2 },
+  single: { sides: 1, presets: [{ leafCount: 1, width: 1, sidelight: 1 + SLIDING_LEAF_LAP }] },
+  'bi-parting': { sides: 2, presets: [{ leafCount: 2, width: 1.1, sidelight: 0.6 }] },
+  telescopic: {
+    sides: 1,
+    presets: [
+      { leafCount: 3, width: 1.5, sidelight: 0.6 },
+      { leafCount: 2, width: 1.2, sidelight: 0.7 },
+    ],
+  },
+  'telescopic-bi-parting': {
+    sides: 2,
+    presets: [
+      { leafCount: 6, width: 2.4, sidelight: 0.5 },
+      { leafCount: 4, width: 2, sidelight: 0.6 },
+    ],
+  },
 }
 
 /** The look a sliding style comes with: all glass outboard, the sliding glazing otherwise. */
@@ -220,9 +234,14 @@ function slidingStyleOwnLook(style: DoorSlidingStyle): DoorStyleLook {
  * The door panel's Layout row for a sliding door: the style's leaves, written both ways (a door
  * made patio again gets back a count `slidingPanels` draws), an outboard style's size and side
  * panels (patio and bypass have none), and its own look unless the person chose one (a style or
- * custom segments).
+ * custom segments). A telescopic style takes the preset of `leafCount` when it has one, its first
+ * otherwise.
  */
-export function slidingStyleChange(door: DoorNode, style: DoorSlidingStyle): Partial<DoorNode> {
+export function slidingStyleChange(
+  door: DoorNode,
+  style: DoorSlidingStyle,
+  leafCount?: DoorNode['leafCount'],
+): Partial<DoorNode> {
   const current = { segments: door.segments, contentPadding: door.contentPadding }
   const [chosen] = doorStylesOf(current)
   const own = slidingStyleOwnLook(door.slidingStyle ?? 'patio')
@@ -238,14 +257,15 @@ export function slidingStyleChange(door: DoorNode, style: DoorSlidingStyle): Par
       ...(fromOutboard ? { width: DOOR_TYPE_SIZES.sliding.width, handle: true, ...look } : {}),
     }
   }
-  const preset = OUTBOARD_PRESETS[style]
-  const parkRight = preset.sides === 1 && door.slideDirection === 'right'
+  const { sides, presets } = OUTBOARD_PRESETS[style]
+  const preset = presets.find((p) => p.leafCount === leafCount) ?? presets[0]!
+  const parkRight = sides === 1 && door.slideDirection === 'right'
   return {
     slidingStyle: style,
     leafCount: preset.leafCount,
     width: preset.width,
-    sidelightLeft: preset.sides === 2 || !parkRight ? preset.sidelight : undefined,
-    sidelightRight: preset.sides === 2 || parkRight ? preset.sidelight : undefined,
+    sidelightLeft: sides === 2 || !parkRight ? preset.sidelight : undefined,
+    sidelightRight: sides === 2 || parkRight ? preset.sidelight : undefined,
     handle: false,
     ...look,
   }

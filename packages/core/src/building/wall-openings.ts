@@ -479,7 +479,7 @@ export function planWallOpening(nodes: Nodes, input: WallOpeningInput) {
   )
     refuse(
       'leaf_count_mismatch',
-      `A ${input.slidingStyle} sliding door has ${slidingLeafCounts.join(' or ')} leaves, not ${input.leafCount}. Drop leafCount or pass ${slidingLeafCounts[0]}.`,
+      `A ${input.slidingStyle} sliding door has ${[...slidingLeafCounts].sort((a, b) => a - b).join(' or ')} leaves, not ${input.leafCount}. Drop leafCount or pass ${slidingLeafCounts[0]}.`,
       { slidingStyle: input.slidingStyle, leafCount: input.leafCount },
     )
 

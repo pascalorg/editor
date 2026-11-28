@@ -1228,7 +1228,7 @@ export function authorScene(
             defect(
               id,
               'leaf_count_mismatch',
-              `A ${o.slidingStyle} sliding door has ${slidingLeaves.join(' or ')} leaves; the door is written with ${slidingLeaves[0]}.`,
+              `A ${o.slidingStyle} sliding door has ${[...slidingLeaves].sort((a, b) => a - b).join(' or ')} leaves; the door is written with ${slidingLeaves[0]}.`,
             )
           const leaves =
             slidingLeaves && !(o.leaves && slidingLeaves.includes(o.leaves))
