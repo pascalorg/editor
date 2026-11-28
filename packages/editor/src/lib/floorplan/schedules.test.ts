@@ -153,6 +153,22 @@ describe('doorSchedule', () => {
     const hinged = rows.find((row) => row.type === 'Hinged')
     expect(hinged?.count).toBe(2)
   })
+
+  test('an automatic door lists its operator in its hardware', () => {
+    const hardware = (fields: Record<string, unknown>) => {
+      const nodes = fixture()
+      nodes.d_2 = {
+        ...(nodes.d_2 as unknown as Record<string, unknown>),
+        doorType: 'sliding',
+        slidingStyle: 'bi-parting',
+        leafCount: 2,
+        ...fields,
+      } as unknown as AnyNode
+      return doorSchedule(nodes, 'level_1' as AnyNodeId).rows[1]?.hardware
+    }
+    expect(hardware({ operator: 'exposed' })).toBe('Automatic operator')
+    expect(hardware({})).toBe('Standard')
+  })
 })
 
 describe('windowSchedule', () => {

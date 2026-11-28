@@ -14,6 +14,8 @@ import {
   doorOperatorHeight,
   doorPositionForFacing,
   doorSlidingLeafCount,
+  formatLinearMeasurement,
+  getDoorClearSpan,
   isAutoFrameDepth,
   isOutboardSlidingStyle,
   type MessageDescriptor,
@@ -165,6 +167,8 @@ export default function DoorPanel() {
   const i18n = usePascalI18n()
   const selectedId = useViewer((s) => s.selection.selectedIds[0])
   const setSelection = useViewer((s) => s.setSelection)
+  const unit = useViewer((s) => s.unit)
+  const metricNotation = useViewer((s) => s.metricNotation)
   const deleteNode = useScene((s) => s.deleteNode)
   const setMovingNode = useEditor((s) => s.setMovingNode)
   const preview = useMemo(
@@ -327,6 +331,8 @@ export default function DoorPanel() {
   // and its frame member, the door's width plus the leaf's lap. Swing sidelights keep their cap.
   const sidelightMax = isOutboardSliding ? node.width + SLIDING_LEAF_LAP : SIDELIGHT_MAX
   const layout = slidingLayout(node.slidingStyle)
+  const clearSpan = isOutboardSliding ? getDoorClearSpan(node) : undefined
+  const clearWidth = clearSpan ? clearSpan.right - clearSpan.left : 0
   const isBiParting = doorType === 'sliding' && layout === 'bi-parting'
   const isFoldingDoor = doorType === 'folding'
   const isSectionalGarageDoor = doorType === 'garage-sectional'
@@ -1382,6 +1388,15 @@ export default function DoorPanel() {
             unit="%"
             value={Math.round((node.operationState ?? 0) * 100)}
           />
+          {isOutboardSliding && (
+            // What the leaves leave to walk through fully open, whatever the slider shows.
+            <div className="flex items-center justify-between px-2 py-1 text-muted-foreground text-sm">
+              <span>{i18n._({ id: 'node.door.panel.clearWidth', message: 'Clear width' })}</span>
+              <span className="font-mono text-foreground dark:text-white">
+                {formatLinearMeasurement(clearWidth, unit, metricNotation)}
+              </span>
+            </div>
+          )}
         </PanelSection>
       )}
 

@@ -13,6 +13,15 @@ export type PanelControl = { kind: ControlKind; section: string; props: ControlP
  * shows and calls its `onChange` as a click would. The panel chrome renders open.
  */
 export function renderPanelControls(panel: ReactElement): PanelControl[] {
+  return renderPanel(panel).controls
+}
+
+/** The panel's markup, controls left out: the rows a panel only shows, as read-only values. */
+export function renderPanelMarkup(panel: ReactElement): string {
+  return renderPanel(panel).markup
+}
+
+function renderPanel(panel: ReactElement): { controls: PanelControl[]; markup: string } {
   const controls: PanelControl[] = []
   // The server renderer runs a section's children before the next section, so the last one seen
   // is the one a control sits in.
@@ -47,11 +56,10 @@ export function renderPanelControls(panel: ReactElement): PanelControl[] {
     ),
   )
   try {
-    renderToStaticMarkup(panel)
+    return { controls, markup: renderToStaticMarkup(panel) }
   } finally {
     for (const spy of spies) spy.mockRestore()
   }
-  return controls
 }
 
 /** The one control of `kind` in `section` (and with `label`, when given); throws when not one. */
