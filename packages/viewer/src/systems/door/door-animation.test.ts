@@ -197,6 +197,83 @@ describe('outboard sliding doors', () => {
     expect(right.position.x).toBeCloseTo(0, 9)
   })
 
+  for (const [leafCount, width, sidelight] of [
+    [2, 1.2, 0.7],
+    [3, 1.5, 0.6],
+  ] as const)
+    for (const slideDirection of ['left', 'right'] as const)
+      test(`${leafCount} telescopic leaves slide ${slideDirection} at 1:…:${leafCount} and stack behind the side panel`, () => {
+        const node = outboard({
+          slidingStyle: 'telescopic',
+          leafCount,
+          width,
+          slideDirection,
+          ...(slideDirection === 'left'
+            ? { sidelightLeft: sidelight }
+            : { sidelightRight: sidelight }),
+        })
+        const mesh = buildDoorPreviewMesh(node)
+        const names = Array.from(
+          { length: leafCount },
+          (_, i) => `door-sliding-leaf-${slideDirection}-${i + 1}`,
+        )
+        expect(leafGroups(mesh).map((g) => g.name)).toEqual(names)
+        const groups = names.map((name) => mesh.getObjectByName(name)!)
+        // Each leaf on its own track, further toward the front face the nearer it leads.
+        const depths = groups.map((g) => leafSpan(g).getCenter(new THREE.Vector3()).z)
+        for (let i = 1; i < depths.length; i++) expect(depths[i]!).toBeGreaterThan(depths[i - 1]!)
+        const sign = slideDirection === 'left' ? -1 : 1
+        const half = (width - 0.04) / 2
+        const pitch = (2 * half) / leafCount
+        for (const t of [0.5, 1]) {
+          poseDoorMovingParts(node, mesh, t)
+          groups.forEach((group, i) => {
+            expect(group.position.x).toBeCloseTo(sign * (i + 1) * pitch * t, 6)
+            expect(group.position.x / groups[0]!.position.x).toBeCloseTo(i + 1, 6)
+          })
+        }
+        // Fully open every leaf is parked past the jamb, the stack one leaf wide.
+        const open = groups.map(leafSpan)
+        for (const bounds of open) {
+          if (slideDirection === 'left') expect(bounds.max.x).toBeLessThanOrEqual(-half + 1e-6)
+          else expect(bounds.min.x).toBeGreaterThanOrEqual(half - 1e-6)
+          expect(bounds.min.x).toBeCloseTo(open[0]!.min.x, 6)
+        }
+        poseDoorMovingParts(node, mesh, 0)
+        for (const group of groups) expect(group.position.x).toBeCloseTo(0, 9)
+      })
+
+  for (const [leafCount, width, sidelight] of [
+    [4, 2, 0.6],
+    [6, 2.4, 0.5],
+  ] as const)
+    test(`${leafCount / 2}+${leafCount / 2} telescopic leaves part from the centre, each side at 1:…:${leafCount / 2}`, () => {
+      const node = outboard({
+        slidingStyle: 'telescopic-bi-parting',
+        leafCount,
+        width,
+        sidelightLeft: sidelight,
+        sidelightRight: sidelight,
+      })
+      const mesh = buildDoorPreviewMesh(node)
+      const perSide = leafCount / 2
+      const tracks = Array.from({ length: perSide }, (_, i) => i + 1)
+      expect(leafGroups(mesh).map((g) => g.name)).toEqual([
+        ...tracks.map((i) => `door-sliding-leaf-left-${i}`),
+        ...tracks.map((i) => `door-sliding-leaf-right-${i}`),
+      ])
+      const pitch = (width - 0.04) / 2 / perSide
+      poseDoorMovingParts(node, mesh, 1)
+      for (const i of tracks) {
+        const left = mesh.getObjectByName(`door-sliding-leaf-left-${i}`)!
+        const right = mesh.getObjectByName(`door-sliding-leaf-right-${i}`)!
+        expect(right.position.x).toBeCloseTo(i * pitch, 6)
+        expect(left.position.x).toBeCloseTo(-right.position.x, 9)
+        expect(leafSpan(left).max.x).toBeLessThanOrEqual(-(width - 0.04) / 2 + 1e-6)
+        expect(leafSpan(right).min.x).toBeGreaterThanOrEqual((width - 0.04) / 2 - 1e-6)
+      }
+    })
+
   test('the fixed side panels stay on the frame plane, and a pull follows the handle', () => {
     const base = {
       slidingStyle: 'bi-parting',
