@@ -122,6 +122,7 @@ test('pocket, sliding, folding and barn doors show only the hardware finish', ()
 
 test('a swing door takes sidelights and a transom; 0 is none', () => {
   select(DoorNode.parse({ id: 'door_lights', doorType: 'hinged' }))
+  expect(control(render(), 'SliderControl', 'Dimensions', 'Left sidelight').max).toBe(0.6)
   control(render(), 'SliderControl', 'Dimensions', 'Left sidelight').onChange(0.35)
   expect(live('door_lights').sidelightLeft).toBe(0.35)
   control(render(), 'SliderControl', 'Dimensions', 'Right sidelight').onChange(0.3)
@@ -154,6 +155,48 @@ test('a sliding door picks a patio or bypass layout of two to four panels', () =
     expect(segmented('Slide', 'bypass')).toBeUndefined()
     expect(segmented('Slide', '3')).toBeUndefined()
   }
+})
+
+test('an automatic sliding layout sizes the door, shows its side panels and hides the panel count', () => {
+  select(DoorNode.parse({ id: 'door_auto', doorType: 'sliding', leafCount: 2 }))
+  const layout = segmented('Slide', 'bypass')!
+  expect(layout.options.map((o: { value: string }) => o.value)).toEqual([
+    'patio',
+    'bypass',
+    'single',
+    'bi-parting',
+  ])
+  layout.onChange('bi-parting')
+  expect(live('door_auto')).toMatchObject({
+    slidingStyle: 'bi-parting',
+    leafCount: 2,
+    width: 1.1,
+    sidelightLeft: 0.6,
+    sidelightRight: 0.6,
+    handle: false,
+  })
+  expect(segmented('Slide', '3')).toBeUndefined()
+  // Both sides move: no direction row.
+  expect(segmented('Slide', 'left')).toBeUndefined()
+  expect(shown('Dimensions', 'Left sidelight')).toBe(true)
+  // A side panel may be as wide as the leaf parking behind it; the transom keeps its cap.
+  expect(control(render(), 'SliderControl', 'Dimensions', 'Left sidelight').max).toBeCloseTo(1.13)
+  expect(control(render(), 'SliderControl', 'Dimensions', 'Transom').max).toBe(0.6)
+  control(render(), 'SliderControl', 'Dimensions', 'Transom').onChange(0.3)
+  expect(live('door_auto').transomHeight).toBe(0.3)
+
+  segmented('Slide', 'bypass')!.onChange('single')
+  expect(live('door_auto')).toMatchObject({ slidingStyle: 'single', leafCount: 1 })
+  const single = control(render(), 'SliderControl', 'Dimensions', 'Left sidelight')
+  expect(single.value).toBeCloseTo(1.03)
+  expect(single.max).toBeCloseTo(1.03)
+  expect(segmented('Slide', 'left')!.value).toBe('left')
+
+  segmented('Slide', 'bypass')!.onChange('patio')
+  expect(live('door_auto')).toMatchObject({ slidingStyle: 'patio', leafCount: 2 })
+  expect(live('door_auto').sidelightLeft).toBeUndefined()
+  expect(segmented('Slide', '3')).toBeDefined()
+  expect(shown('Dimensions', 'Left sidelight')).toBe(false)
 })
 
 test('a folding door folds 2, 4, 6 or 8 panels', () => {

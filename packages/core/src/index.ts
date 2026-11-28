@@ -327,6 +327,7 @@ export {
   SLIDING_LEAF_LAP,
   SLIDING_TRACK_GAP,
   type SlidingLeaf,
+  slidingStyleLeafCounts,
   slidingTrackZ,
 } from './lib/door-sliding'
 export { triangulatePlanPolygon } from './lib/earcut'

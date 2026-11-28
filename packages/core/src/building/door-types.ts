@@ -1,6 +1,13 @@
+import { doorSlidingLeafCount, SLIDING_LEAF_LAP } from '../lib/door-sliding'
 import type { DoorNode, DoorSegment } from '../schema'
+import { type DoorSlidingStyle, isOutboardSlidingStyle } from '../schema/nodes/door'
 import { type DoorType, defaultDoorSegments } from '../schema/nodes/opening-types'
-import { type DoorStyle, doorStyleLook, doorStylesOf } from './opening-style-presets'
+import {
+  type DoorStyle,
+  type DoorStyleLook,
+  doorStyleLook,
+  doorStylesOf,
+} from './opening-style-presets'
 
 // The schema keeps 0.05 m for saved doors that omit the field (E-003).
 export const NEW_DOOR_FRAME_THICKNESS = 0.02
@@ -167,16 +174,76 @@ function chosenStyle(door: DoorNode): DoorStyle | undefined {
 /**
  * The door panel's Type row: the type's fields and size, the door kept on the floor, and a style
  * the person chose kept (a modern door made sliding stays modern; a plain one made French takes
- * the French glazing).
+ * the French glazing). An automatic sliding door's side panels are sized for its parked leaves, so
+ * they go with it; a door made sliding starts as a patio door, the layout its fields are for.
  */
 export function doorTypeChange(door: DoorNode, type: DoorType): Partial<DoorNode> {
   const { width, height } = DOOR_TYPE_SIZES[type]
   const kept = chosenStyle(door)
+  const outboard = door.doorType === 'sliding' && isOutboardSlidingStyle(door.slidingStyle)
   return {
     ...doorTypeFields(type, door),
     width,
     height,
     position: [door.position[0], height / 2, door.position[2]],
     ...(kept ? doorStyleLook(kept) : {}),
+    ...(outboard ? { sidelightLeft: undefined, sidelightRight: undefined } : {}),
+    ...(type === 'sliding' ? { slidingStyle: undefined } : {}),
+  }
+}
+
+/**
+ * What an outboard sliding style writes: its leaves, the leaf opening and the fixed side panels
+ * the open leaves park behind, sized so the door clears its whole leaf opening (generic market
+ * sizes, not from a standard). A single leaf's panel is its own width (the leaf laps the jamb), as
+ * wide as the panel's sidelight row lets it be.
+ */
+const OUTBOARD_PRESETS: Record<
+  Exclude<DoorSlidingStyle, 'patio' | 'bypass'>,
+  { leafCount: DoorNode['leafCount']; width: number; sidelight: number; sides: 1 | 2 }
+> = {
+  single: { leafCount: 1, width: 1, sidelight: 1 + SLIDING_LEAF_LAP, sides: 1 },
+  'bi-parting': { leafCount: 2, width: 1.1, sidelight: 0.6, sides: 2 },
+  telescopic: { leafCount: 3, width: 1.5, sidelight: 0.6, sides: 1 },
+  'telescopic-bi-parting': { leafCount: 6, width: 2.4, sidelight: 0.5, sides: 2 },
+}
+
+/** The look a sliding style comes with: all glass outboard, the sliding glazing otherwise. */
+function slidingStyleOwnLook(style: DoorSlidingStyle): DoorStyleLook {
+  if (isOutboardSlidingStyle(style)) return doorStyleLook('all-glass')
+  const { segments, contentPadding } = doorTypeFields('sliding')
+  return { segments: segments!, contentPadding: contentPadding! }
+}
+
+/**
+ * The door panel's Layout row for a sliding door: the style's leaves, written both ways (a door
+ * made patio again gets back a count `slidingPanels` draws), an outboard style's size and side
+ * panels (patio and bypass have none), and its own look unless the person chose one.
+ */
+export function slidingStyleChange(door: DoorNode, style: DoorSlidingStyle): Partial<DoorNode> {
+  const [current] = doorStylesOf(door)
+  const own = slidingStyleOwnLook(door.slidingStyle ?? 'patio')
+  const kept = current && !doorStylesOf(own).includes(current) ? current : undefined
+  const look = kept ? doorStyleLook(kept) : slidingStyleOwnLook(style)
+  if (style === 'patio' || style === 'bypass') {
+    const fromOutboard = isOutboardSlidingStyle(door.slidingStyle)
+    return {
+      slidingStyle: style,
+      leafCount: fromOutboard ? 2 : doorSlidingLeafCount({ ...door, slidingStyle: style }),
+      sidelightLeft: undefined,
+      sidelightRight: undefined,
+      ...(fromOutboard ? { width: DOOR_TYPE_SIZES.sliding.width, handle: true, ...look } : {}),
+    }
+  }
+  const preset = OUTBOARD_PRESETS[style]
+  const parkRight = preset.sides === 1 && door.slideDirection === 'right'
+  return {
+    slidingStyle: style,
+    leafCount: preset.leafCount,
+    width: preset.width,
+    sidelightLeft: preset.sides === 2 || !parkRight ? preset.sidelight : undefined,
+    sidelightRight: preset.sides === 2 || parkRight ? preset.sidelight : undefined,
+    handle: false,
+    ...look,
   }
 }

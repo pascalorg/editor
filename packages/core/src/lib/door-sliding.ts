@@ -31,6 +31,11 @@ type SlidingDoor = Pick<
     Pick<DoorNode, 'doorType' | 'openingKind' | 'slidingStyle' | 'mounting' | 'mountingOffset'>
   >
 
+/** The leaf counts a sliding style allows, the first being the one its preset writes. */
+export function slidingStyleLeafCounts(style: DoorSlidingStyle): readonly DoorNode['leafCount'][] {
+  return LEAF_COUNTS[style]
+}
+
 /** The stored leaf count, or the nearest one the door's sliding style allows (the lower on a tie). */
 export function doorSlidingLeafCount(
   door: Pick<DoorNode, 'leafCount' | 'slidingStyle'>,
