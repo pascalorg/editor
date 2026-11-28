@@ -21,6 +21,7 @@ export const DOOR_STYLES = [
   'craftsman',
   'half-louvered',
   'barn',
+  'all-glass',
 ] as const
 export type DoorStyle = (typeof DOOR_STYLES)[number]
 
@@ -35,6 +36,7 @@ export const DOOR_STYLE_DESCRIPTIONS: Record<DoorStyle, string> = {
   craftsman: '4 narrow vertical raised panels stacked — craftsman style.',
   'half-louvered': 'Top half horizontal slats, bottom half panel — closet / laundry.',
   barn: 'Wide single recessed panel — sliding-barn look.',
+  'all-glass': 'Full glass with slim rails — automatic sliding entrance.',
 }
 
 /** The Style row's labels; the stored and agent value is the style itself. */
@@ -49,6 +51,7 @@ export const DOOR_STYLE_LABELS: Record<DoorStyle, string> = {
   craftsman: 'Craftsman',
   'half-louvered': 'Half-louvered',
   barn: 'Barn',
+  'all-glass': 'All glass',
 }
 
 /** Every field a door style owns. */
@@ -115,6 +118,8 @@ export function doorStyleLook(style: DoorStyle): DoorStyleLook {
       ])
     case 'barn':
       return look([panelSegment('panel', 1, [1], { panelDepth: -0.02, panelInset: 0.08 })])
+    case 'all-glass':
+      return look([panelSegment('glass', 1, [1], { panelInset: 0.02 })], [0.02, 0.03])
   }
 }
 

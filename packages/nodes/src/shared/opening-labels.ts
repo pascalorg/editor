@@ -17,6 +17,7 @@ export const DOOR_STYLE_MESSAGES: Record<DoorStyle, MessageDescriptor> = {
   craftsman: /* i18n */ { id: 'node.door.style.craftsman', message: 'Craftsman' },
   'half-louvered': /* i18n */ { id: 'node.door.style.halfLouvered', message: 'Half-louvered' },
   barn: /* i18n */ { id: 'node.door.style.barn', message: 'Barn' },
+  'all-glass': /* i18n */ { id: 'node.door.style.allGlass', message: 'All glass' },
 }
 
 export const WINDOW_STYLE_MESSAGES: Record<WindowStyle, MessageDescriptor> = {
