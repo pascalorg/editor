@@ -22,6 +22,37 @@ const AUTOMATIC_SLIDING: Record<string, DoorStyle> = {
     leafCount: 2,
     slideDirection: 'left',
   },
+  // IFC has no leaf count: the exporter writes a telescopic door's in its operation.
+  AUTOMATIC_TELESCOPIC_2_LEAF_SLIDING_TO_LEFT: {
+    slidingStyle: 'telescopic',
+    leafCount: 2,
+    slideDirection: 'left',
+  },
+  AUTOMATIC_TELESCOPIC_2_LEAF_SLIDING_TO_RIGHT: {
+    slidingStyle: 'telescopic',
+    leafCount: 2,
+    slideDirection: 'right',
+  },
+  AUTOMATIC_TELESCOPIC_3_LEAF_SLIDING_TO_LEFT: {
+    slidingStyle: 'telescopic',
+    leafCount: 3,
+    slideDirection: 'left',
+  },
+  AUTOMATIC_TELESCOPIC_3_LEAF_SLIDING_TO_RIGHT: {
+    slidingStyle: 'telescopic',
+    leafCount: 3,
+    slideDirection: 'right',
+  },
+  AUTOMATIC_TELESCOPIC_4_LEAF_BI_PARTING_SLIDING: {
+    slidingStyle: 'telescopic-bi-parting',
+    leafCount: 4,
+    slideDirection: 'left',
+  },
+  AUTOMATIC_TELESCOPIC_6_LEAF_BI_PARTING_SLIDING: {
+    slidingStyle: 'telescopic-bi-parting',
+    leafCount: 6,
+    slideDirection: 'left',
+  },
 }
 
 /**

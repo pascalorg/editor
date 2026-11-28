@@ -1,4 +1,4 @@
-import type { DoorNode } from '@pascal-app/core'
+import { type DoorNode, doorSlidingLeafCount } from '@pascal-app/core'
 
 /**
  * Pascal door family → IfcDoorTypeOperationEnum. The inverse of
@@ -15,17 +15,24 @@ export function doorOperationForIfc(door: DoorNode): {
     case 'french':
       return { operationType: 'DOUBLE_DOOR_SINGLE_SWING' }
     case 'sliding':
-      // IFC4 has no operation for leaves that park out of the opening.
-      if (door.slidingStyle === 'single')
-        return {
-          operationType: 'USERDEFINED',
-          userDefined:
-            door.slideDirection === 'right'
-              ? 'AUTOMATIC_SLIDING_TO_RIGHT'
-              : 'AUTOMATIC_SLIDING_TO_LEFT',
-        }
+      // IFC4 has no operation for leaves that park out of the opening. Before the leaf count: a
+      // one-sided telescopic door has two or three leaves but is no double sliding door. IFC has no
+      // leaf count either, so a telescopic door's goes in the operation.
+      if (door.slidingStyle === 'single' || door.slidingStyle === 'telescopic') {
+        const prefix =
+          door.slidingStyle === 'telescopic'
+            ? `AUTOMATIC_TELESCOPIC_${doorSlidingLeafCount(door)}_LEAF`
+            : 'AUTOMATIC'
+        const side = door.slideDirection === 'right' ? 'RIGHT' : 'LEFT'
+        return { operationType: 'USERDEFINED', userDefined: `${prefix}_SLIDING_TO_${side}` }
+      }
       if (door.slidingStyle === 'bi-parting')
         return { operationType: 'USERDEFINED', userDefined: 'AUTOMATIC_BI_PARTING_SLIDING' }
+      if (door.slidingStyle === 'telescopic-bi-parting')
+        return {
+          operationType: 'USERDEFINED',
+          userDefined: `AUTOMATIC_TELESCOPIC_${doorSlidingLeafCount(door)}_LEAF_BI_PARTING_SLIDING`,
+        }
       if (doubleLeaf) return { operationType: 'DOUBLE_DOOR_SLIDING' }
       return {
         operationType: door.slideDirection === 'right' ? 'SLIDING_TO_RIGHT' : 'SLIDING_TO_LEFT',
