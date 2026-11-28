@@ -2732,6 +2732,15 @@ for (const config of [
   { doorType: 'sliding', leafCount: 3, slidingStyle: 'patio', tracks: 1 },
   { doorType: 'sliding', leafCount: 4, slidingStyle: 'patio', tracks: 2 },
   { doorType: 'sliding', leafCount: 4, slidingStyle: 'bypass', tracks: 2 },
+  { doorType: 'sliding', leafCount: 1, slidingStyle: 'single', sidelightRight: 1, tracks: 1 },
+  {
+    doorType: 'sliding',
+    leafCount: 2,
+    slidingStyle: 'bi-parting',
+    sidelightLeft: 0.6,
+    sidelightRight: 0.6,
+    tracks: 2,
+  },
   { doorType: 'folding', leafCount: 6, tracks: 6 },
   { doorType: 'folding', leafCount: 8, tracks: 8 },
 ]) {

@@ -125,3 +125,103 @@ for (const leafCount of [2, 4, 6, 8] as const) {
     })
   }
 }
+
+describe('outboard sliding doors', () => {
+  const outboard = (fields: Partial<DoorNode>) =>
+    DoorNode.parse({
+      doorType: 'sliding',
+      frameThickness: 0.02,
+      handle: false,
+      ...fields,
+    })
+  const leafGroups = (mesh: THREE.Object3D) =>
+    mesh.children.filter((child) => child.name.startsWith('door-sliding-leaf-'))
+  const leafSpan = (group: THREE.Object3D) => {
+    group.updateMatrixWorld(true)
+    return new THREE.Box3().setFromObject(group)
+  }
+
+  for (const slideDirection of ['left', 'right'] as const)
+    test(`a single leaf slides ${slideDirection} behind its side panel and closes back`, () => {
+      const node = outboard({
+        slidingStyle: 'single',
+        leafCount: 1,
+        width: 1,
+        slideDirection,
+        ...(slideDirection === 'left' ? { sidelightLeft: 1.1 } : { sidelightRight: 1.1 }),
+      })
+      const mesh = buildDoorPreviewMesh(node)
+      const [group] = leafGroups(mesh)
+      expect(leafGroups(mesh).map((g) => g.name)).toEqual([`door-sliding-leaf-${slideDirection}-1`])
+      const closed = leafSpan(group!)
+      // Closed, the leaf spans the leaf opening and laps the parking jamb.
+      expect(closed.max.x - closed.min.x).toBeCloseTo(0.96 + 0.03 - 0.006, 3)
+      for (const t of [0.5, 1]) {
+        expect(poseDoorMovingParts(node, mesh, t)).toBe(true)
+        const sign = slideDirection === 'left' ? -1 : 1
+        expect(group!.position.x).toBeCloseTo(sign * 0.96 * t, 6)
+      }
+      // Fully open the leaf is parked past the jamb, wholly behind the side panel.
+      const open = leafSpan(group!)
+      if (slideDirection === 'left') expect(open.max.x).toBeLessThanOrEqual(-0.48 + 1e-6)
+      else expect(open.min.x).toBeGreaterThanOrEqual(0.48 - 1e-6)
+      // In front of the frame plane, on its own track.
+      expect(open.min.z).toBeGreaterThan(0)
+      poseDoorMovingParts(node, mesh, 0)
+      expect(leafSpan(group!).min.x).toBeCloseTo(closed.min.x, 6)
+    })
+
+  test('bi-parting leaves part from the centre at the same speed', () => {
+    const node = outboard({
+      slidingStyle: 'bi-parting',
+      leafCount: 2,
+      width: 1.1,
+      sidelightLeft: 0.6,
+      sidelightRight: 0.6,
+    })
+    const mesh = buildDoorPreviewMesh(node)
+    expect(leafGroups(mesh).map((g) => g.name)).toEqual([
+      'door-sliding-leaf-left-1',
+      'door-sliding-leaf-right-1',
+    ])
+    const left = mesh.getObjectByName('door-sliding-leaf-left-1')!
+    const right = mesh.getObjectByName('door-sliding-leaf-right-1')!
+    poseDoorMovingParts(node, mesh, 0.5)
+    expect(left.position.x).toBeCloseTo(-right.position.x, 9)
+    expect(right.position.x).toBeCloseTo(0.53 / 2, 6)
+    poseDoorMovingParts(node, mesh, 1)
+    expect(leafSpan(left).max.x).toBeLessThanOrEqual(-0.53 + 1e-6)
+    expect(leafSpan(right).min.x).toBeGreaterThanOrEqual(0.53 - 1e-6)
+    poseDoorMovingParts(node, mesh, 0)
+    expect(left.position.x).toBeCloseTo(0, 9)
+    expect(right.position.x).toBeCloseTo(0, 9)
+  })
+
+  test('the fixed side panels stay on the frame plane, and a pull follows the handle', () => {
+    const base = {
+      slidingStyle: 'bi-parting',
+      leafCount: 2,
+      width: 1.1,
+      sidelightLeft: 0.6,
+      sidelightRight: 0.6,
+      transomHeight: 0.4,
+    } as const
+    const mesh = buildDoorPreviewMesh(outboard(base))
+    const fixed = mesh.getObjectByName('door-fixed-lights')!
+    expect(fixed).toBeDefined()
+    const bounds = leafSpan(fixed)
+    expect(bounds.min.x).toBeCloseTo(-0.55 - 0.6, 6)
+    expect(bounds.max.x).toBeCloseTo(0.55 + 0.6, 6)
+    expect(bounds.max.y).toBeCloseTo(2.1 / 2 + 0.4, 6)
+    const pulls = (door: DoorNode) => {
+      let count = 0
+      for (const group of leafGroups(buildDoorPreviewMesh(door)))
+        group.traverse((part) => {
+          if (part.userData.slotId === 'hardware') count++
+        })
+      return count
+    }
+    expect(pulls(outboard(base))).toBe(0)
+    expect(pulls(outboard({ ...base, handle: true }))).toBeGreaterThan(0)
+  })
+})
