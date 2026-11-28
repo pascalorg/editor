@@ -81,6 +81,48 @@ describe("the sliding door panel's Layout row", () => {
     expect(right.sidelightLeft).toBeUndefined()
   })
 
+  test('a telescopic style takes the preset of its leaf count, three leaves by default', () => {
+    expect(apply(sliding(), 'telescopic')).toMatchObject({ leafCount: 3, width: 1.5 })
+    const two = DoorNode.parse({
+      ...sliding({ slideDirection: 'right' }),
+      ...slidingStyleChange(sliding({ slideDirection: 'right' }), 'telescopic', 2),
+    })
+    expect(two).toMatchObject({ leafCount: 2, width: 1.2, sidelightRight: 0.7 })
+    expect(two.sidelightLeft).toBeUndefined()
+    expect(apply(sliding(), 'telescopic-bi-parting')).toMatchObject({
+      leafCount: 6,
+      width: 2.4,
+      sidelightLeft: 0.5,
+      sidelightRight: 0.5,
+    })
+    const four = DoorNode.parse({
+      ...sliding(),
+      ...slidingStyleChange(sliding(), 'telescopic-bi-parting', 4),
+    })
+    expect(four).toMatchObject({ leafCount: 4, width: 2, sidelightLeft: 0.6, sidelightRight: 0.6 })
+    // A count the style has no preset for falls back to its first.
+    expect(slidingStyleChange(sliding(), 'telescopic', 6).leafCount).toBe(3)
+  })
+
+  test('every outboard preset clears its whole leaf opening fully open', () => {
+    const presets = [
+      ['single', undefined],
+      ['bi-parting', undefined],
+      ['telescopic', 2],
+      ['telescopic', 3],
+      ['telescopic-bi-parting', 4],
+      ['telescopic-bi-parting', 6],
+    ] as const
+    for (const [style, count] of presets) {
+      for (const slideDirection of ['left', 'right'] as const) {
+        const base = sliding({ slideDirection })
+        const door = DoorNode.parse({ ...base, ...slidingStyleChange(base, style, count) })
+        const span = getDoorClearSpan(door)
+        expect(span.right - span.left).toBeCloseTo(door.width - 2 * door.frameThickness, 9)
+      }
+    }
+  })
+
   test('applies all-glass unless a style was chosen, and patio clears the side panels', () => {
     const single = apply(sliding(), 'single')
     expect(doorStylesOf(single)).toEqual(['all-glass'])
