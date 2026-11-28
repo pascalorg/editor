@@ -544,6 +544,35 @@ describe('IFC export — automatic sliding doors', () => {
     })
   }
 
+  test('a door with an operator declares Pset_DoorCommon.HasDrive and comes back automatic', async () => {
+    const automatic = {
+      doorType: 'sliding',
+      slidingStyle: 'bi-parting',
+      leafCount: 2,
+      sidelightLeft: 0.6,
+      sidelightRight: 0.6,
+      width: 1.1,
+    } as const
+    for (const operator of ['exposed', 'flush', 'hidden'] as const) {
+      const nodes = roomWithOpenings()
+      nodes.door_front = { ...(nodes.door_front as DoorNode), ...automatic, operator }
+      const { ifc } = buildIfcExport({ nodes, projectName: 'Operator', timestamp: EPOCH })
+      expect(ifc).toMatch(/IFCPROPERTYSINGLEVALUE\('HasDrive',\$,IFCBOOLEAN\(\.T\.\)/)
+      // IFC tells a powered door, not its housing: it re-imports with the panel's exposed one.
+      const [door] = nodesOf<DoorNode>(await reimport(ifc), 'door')
+      expect(door).toMatchObject({ slidingStyle: 'bi-parting', operator: 'exposed' })
+      // The leaf keeps its size: the operator head is the cutout's, not the leaf's.
+      expect(door!.height).toBeCloseTo(2.1, MM)
+      expect(door!.width).toBeCloseTo(1.1, MM)
+    }
+    const nodes = roomWithOpenings()
+    nodes.door_front = { ...(nodes.door_front as DoorNode), ...automatic }
+    const { ifc } = buildIfcExport({ nodes, projectName: 'Manual', timestamp: EPOCH })
+    expect(ifc).not.toContain("'HasDrive'")
+    const [door] = nodesOf<DoorNode>(await reimport(ifc), 'door')
+    expect(door!.operator).toBeUndefined()
+  })
+
   test("an automatic door's leaf look comes back glazed or not, as IFC records it", async () => {
     // IFC carries the glazed share of the leaf (Pset_DoorCommon.GlazingAreaFraction), not its
     // segments or paint: a glazed look re-imports as a glazed leaf, an opaque one without glass.
