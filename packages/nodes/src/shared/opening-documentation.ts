@@ -8,6 +8,7 @@ import type {
 } from '@pascal-app/core'
 import {
   doorHandleStyle,
+  doorOperator,
   type FloorplanSchedule,
   getDoorOpeningSize,
   getOpeningFloorDatum,
@@ -644,6 +645,8 @@ function doorHardware(door: DoorNode): string {
   }
   if (door.doorCloser) hardware.push(hardware.length ? 'closer' : 'Closer')
   if (door.panicBar) hardware.push(hardware.length ? 'panic bar' : 'Panic bar')
+  if (doorOperator(door))
+    hardware.push(hardware.length ? 'automatic operator' : 'Automatic operator')
   return hardware.length > 0 ? hardware.join(', ') : 'Standard'
 }
 
