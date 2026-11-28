@@ -335,6 +335,29 @@ test('a folding door folds 2, 4, 6 or 8 panels', () => {
   expect(live('door_folding').leafCount).toBe(8)
 })
 
+test('every automatic layout edits its leaves in the Segments section, as a swing door does', () => {
+  for (const [style, count] of [
+    ['single', 1],
+    ['bi-parting', 2],
+    ['telescopic', 2],
+    ['telescopic', 3],
+    ['telescopic-bi-parting', 4],
+    ['telescopic-bi-parting', 6],
+  ] as const) {
+    const sliding = DoorNode.parse({ id: 'door_auto_segments', ...doorTypeFields('sliding') })
+    select(DoorNode.parse({ ...sliding, ...slidingStyleChange(sliding, style, count) }))
+    // The layout's own look is all glass, its card pressed.
+    expect(renderPanelMarkup(<DoorPanel />)).toMatch(
+      /aria-pressed="true"[^>]*>[^<]*<span[^>]*>All glass</,
+    )
+    segmented('Segments', 'glass')!.onChange('panel')
+    expect(live('door_auto_segments').segments[0]!.type).toBe('panel')
+    control(render(), 'SliderControl', 'Segments', 'Columns').onChange(3)
+    expect(live('door_auto_segments').segments[0]!.columnRatios).toHaveLength(3)
+    expect(live('door_auto_segments').leafCount).toBe(count)
+  }
+})
+
 test('every automatic layout toggles its pull in the hardware; patio and bypass do not', () => {
   for (const [style, count] of [
     ['single', 1],
