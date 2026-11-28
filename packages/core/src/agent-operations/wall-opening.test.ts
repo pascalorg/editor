@@ -5,6 +5,7 @@ import { addDoorOutput, addWindowOutput, addWindowTool } from '../agent-tools'
 import { createRoomTool } from '../agent-tools/create-room'
 import { isAgentRefusal } from '../agent-tools/refusal'
 import { OPENING_SCENE, openingScene } from '../building/__fixtures__/wall-opening-cases'
+import { getDoorClearSpan } from '../lib/door-sliding'
 import { type DoorNode, LevelNode } from '../schema'
 import { applySceneChanges } from './apply-changes'
 import { AGENT_OPERATIONS } from './index'
@@ -256,5 +257,43 @@ describe('add_door builds an automatic sliding door', () => {
     // 2.3 m leaves + 0.05 m lap + 0.15 m box = 2.5 m.
     expect(refusal({ height: 2.3, mounting: 'face' })).toBeUndefined()
     expect(refusal({ height: 2.35, mounting: 'face' })).toBe('wall_too_low')
+  })
+
+  test('its result tells the clear width fully open, as getDoorClearSpan gives it', () => {
+    // A 1 m single leaf (0.96 m between the 2 cm frame members) parking right behind a 0.6 m
+    // panel stays 0.41 m in the opening: 0.55 m clear, off-centre toward the left jamb.
+    const fields = {
+      slidingStyle: 'single',
+      slideDirection: 'right',
+      width: 1,
+      sidelightRight: 0.6,
+    }
+    const { result } = add(fields)
+    expect(z.object(addDoorOutput).strict().parse(result)).toEqual(result)
+    const span = getDoorClearSpan(created(fields))
+    expect(result.clearSpan).toEqual({
+      left: Math.round(span.left * 1000) / 1000,
+      right: Math.round(span.right * 1000) / 1000,
+    })
+    expect(result.clearSpan!.left).toBeCloseTo(-0.48, 9)
+    expect(result.clearSpan!.right).toBeCloseTo(0.07, 9)
+    expect(result.clearWidth).toBeCloseTo(0.55, 9)
+    // Its preset panels clear the whole leaf opening, centred.
+    expect(
+      add({ slidingStyle: 'bi-parting', width: 1.1, sidelightLeft: 0.6, sidelightRight: 0.6 })
+        .result,
+    ).toMatchObject({ clearWidth: 1.06, clearSpan: { left: -0.53, right: 0.53 } })
+  })
+
+  test('a patio, a swing door or a passage reports no clear width', () => {
+    for (const fields of [
+      { slidingStyle: 'patio' },
+      { doorType: 'hinged' },
+      { slidingStyle: 'single', openingKind: 'opening' },
+    ]) {
+      const { result } = add(fields)
+      expect(result).not.toHaveProperty('clearWidth')
+      expect(result).not.toHaveProperty('clearSpan')
+    }
   })
 })

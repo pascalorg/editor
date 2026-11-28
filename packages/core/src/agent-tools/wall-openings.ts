@@ -333,10 +333,25 @@ const openingOutput = {
   achieved: achievedOutput,
 }
 
+/** An automatic sliding door's passage fully open (`doorClearWidth`); absent for other doors. */
+export const doorClearWidthOutput = {
+  clearWidth: z
+    .number()
+    .optional()
+    .describe("An automatic sliding door's clear width fully open, in metres."),
+  clearSpan: z
+    .object({ left: z.number(), right: z.number() })
+    .optional()
+    .describe(
+      'Where that passage lies, metres along the door from its centre (off-centre for a single leaf or uneven side panels).',
+    ),
+}
+
 export const addDoorOutput = {
   doorId: z.string(),
   ...openingOutput,
   sillHeight: z.number().optional(),
+  ...doorClearWidthOutput,
 }
 
 export const addWindowOutput = {

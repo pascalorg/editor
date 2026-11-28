@@ -3,6 +3,7 @@ import { Client } from '@modelcontextprotocol/client'
 import { InMemoryTransport, McpServer } from '@modelcontextprotocol/server'
 import {
   type AnyNode,
+  DoorNode,
   LevelNode,
   RoofNode,
   RoofSegmentNode,
@@ -52,6 +53,51 @@ describe('apply_patch', () => {
     const stored = bridge.getNode(wall.id)
     expect(stored).not.toBeNull()
     expect((stored as { thickness?: number }).thickness).toBe(0.2)
+  })
+
+  test('tells the clear width of each automatic sliding door it writes', async () => {
+    const level = Object.values(bridge.getNodes()).find((n) => n.type === 'level')!
+    const wall = WallNode.parse({ start: [0, 0], end: [6, 0], thickness: 0.2 })
+    const door = (fields: Partial<DoorNode>) =>
+      DoorNode.parse({
+        parentId: wall.id,
+        wallId: wall.id,
+        frameThickness: 0.02,
+        width: 1,
+        height: 2.1,
+        ...fields,
+      })
+    const automatic = door({
+      position: [1.5, 1.05, 0],
+      doorType: 'sliding',
+      slidingStyle: 'single',
+      leafCount: 1,
+      slideDirection: 'right',
+      sidelightRight: 1.1,
+    })
+    const hinged = door({ position: [4.5, 1.05, 0] })
+    const call = async (patches: unknown[]) => {
+      const result = await client.callTool({ name: 'apply_patch', arguments: { patches } })
+      expect(result.isError).toBeFalsy()
+      return JSON.parse((result.content as Array<{ type: string; text: string }>)[0]!.text)
+    }
+
+    const created = await call([
+      { op: 'create', node: wall, parentId: level.id },
+      { op: 'create', node: automatic, parentId: wall.id },
+      { op: 'create', node: hinged, parentId: wall.id },
+    ])
+    // Its 1.1 m panel takes the whole leaf: the 0.96 m between the frame members is clear.
+    expect(created.doorFacts).toEqual([
+      { doorId: automatic.id, clearWidth: 0.96, clearSpan: { left: -0.48, right: 0.48 } },
+    ])
+    // A shorter panel leaves the leaf 0.41 m in the opening, as add_door reports it.
+    const updated = await call([{ op: 'update', id: automatic.id, data: { sidelightRight: 0.6 } }])
+    expect(updated.doorFacts).toEqual([
+      { doorId: automatic.id, clearWidth: 0.55, clearSpan: { left: -0.48, right: 0.07 } },
+    ])
+    const swing = await call([{ op: 'update', id: hinged.id, data: { width: 0.8 } }])
+    expect(swing).not.toHaveProperty('doorFacts')
   })
 
   test('can replace site ground presentation without changing the site or its buildings', async () => {
