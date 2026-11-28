@@ -2211,9 +2211,9 @@ function addSlidingDoor(
 }
 
 /**
- * An outboard sliding door (single, bi-parting): each leaf on its own track in front of the frame
- * plane, built closed in its named group, under a head rail long enough for the parked stack. The
- * fixed side panels and transom are the door's fixed lights, on the frame plane.
+ * An outboard sliding door (single, bi-parting, telescopic): each leaf on its own track in front of
+ * the frame plane, built closed in its named group, under a head rail long enough for the parked
+ * stack. The fixed side panels and transom are the door's fixed lights, on the frame plane.
  */
 function addOutboardSlidingDoor(
   mesh: THREE.Mesh,
