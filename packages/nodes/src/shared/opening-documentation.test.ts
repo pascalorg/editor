@@ -126,6 +126,12 @@ describe('opening construction documentation', () => {
     expect(operation({ slidingStyle: 'single', leafCount: 1, slideDirection: 'right' })).toBe(
       'Slide Right',
     )
+    expect(operation({ slidingStyle: 'telescopic', leafCount: 3, slideDirection: 'right' })).toBe(
+      'Telescopic Right',
+    )
+    expect(operation({ slidingStyle: 'telescopic-bi-parting', leafCount: 6 })).toBe(
+      'Telescopic Bi-parting',
+    )
     expect(operation({ slidingStyle: 'patio', leafCount: 2 })).toBe('Slide Left')
   })
 

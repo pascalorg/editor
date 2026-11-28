@@ -200,6 +200,52 @@ test('an automatic sliding layout sizes the door, shows its side panels and hide
   expect(shown('Dimensions', 'Left sidelight')).toBe(false)
 })
 
+test('a telescopic door is a single or bi-parting layout with more panels', () => {
+  select(DoorNode.parse({ id: 'door_tele', doorType: 'sliding', leafCount: 2 }))
+  segmented('Slide', 'bypass')!.onChange('single')
+  const panels = () => segmented('Slide', '1')!
+  expect(panels().options.map((o: { value: string }) => o.value)).toEqual(['1', '2', '3'])
+  expect(panels().value).toBe('1')
+
+  panels().onChange('3')
+  expect(live('door_tele')).toMatchObject({ slidingStyle: 'telescopic', leafCount: 3, width: 1.5 })
+  // Still the single layout, sliding one way.
+  expect(segmented('Slide', 'bypass')!.value).toBe('single')
+  expect(segmented('Slide', 'left')!.value).toBe('left')
+  expect(panels().value).toBe('3')
+  // Picking the layout it already has keeps its leaves.
+  segmented('Slide', 'bypass')!.onChange('single')
+  expect(live('door_tele').leafCount).toBe(3)
+  panels().onChange('2')
+  expect(live('door_tele')).toMatchObject({
+    slidingStyle: 'telescopic',
+    leafCount: 2,
+    width: 1.2,
+    sidelightLeft: 0.7,
+  })
+  panels().onChange('1')
+  expect(live('door_tele')).toMatchObject({ slidingStyle: 'single', leafCount: 1 })
+
+  segmented('Slide', 'bypass')!.onChange('bi-parting')
+  const centre = () => segmented('Slide', '6')!
+  expect(centre().options.map((o: { value: string }) => o.value)).toEqual(['2', '4', '6'])
+  centre().onChange('6')
+  expect(live('door_tele')).toMatchObject({
+    slidingStyle: 'telescopic-bi-parting',
+    leafCount: 6,
+    width: 2.4,
+    sidelightLeft: 0.5,
+    sidelightRight: 0.5,
+  })
+  expect(segmented('Slide', 'bypass')!.value).toBe('bi-parting')
+  expect(segmented('Slide', 'left')).toBeUndefined()
+  expect(shown('Dimensions', 'Right sidelight')).toBe(true)
+  centre().onChange('4')
+  expect(live('door_tele')).toMatchObject({ slidingStyle: 'telescopic-bi-parting', leafCount: 4 })
+  centre().onChange('2')
+  expect(live('door_tele')).toMatchObject({ slidingStyle: 'bi-parting', leafCount: 2 })
+})
+
 test('a folding door folds 2, 4, 6 or 8 panels', () => {
   select(DoorNode.parse({ id: 'door_folding', doorType: 'folding', leafCount: 4 }))
   const panels = segmented('Fold', '6')!
