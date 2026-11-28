@@ -618,6 +618,10 @@ function doorOperation(door: DoorNode): string {
   if (door.doorType === 'hinged')
     return `${titleCase(door.hingesSide)} / ${titleCase(door.swingDirection)}`
   if (door.doorType === 'sliding' && door.slidingStyle === 'bi-parting') return 'Bi-parting'
+  if (door.doorType === 'sliding' && door.slidingStyle === 'telescopic-bi-parting')
+    return 'Telescopic Bi-parting'
+  if (door.doorType === 'sliding' && door.slidingStyle === 'telescopic')
+    return `Telescopic ${titleCase(door.slideDirection)}`
   if (door.doorType === 'sliding' || door.doorType === 'pocket' || door.doorType === 'barn') {
     return `Slide ${titleCase(door.slideDirection)}`
   }

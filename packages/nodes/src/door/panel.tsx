@@ -5,8 +5,10 @@ import {
   type AnyNodeId,
   type DoorHandleStyle,
   type DoorNode,
+  type DoorSlidingStyle,
   doorHandleStyle,
   doorPositionForFacing,
+  doorSlidingLeafCount,
   isAutoFrameDepth,
   isOutboardSlidingStyle,
   type MessageDescriptor,
@@ -96,6 +98,30 @@ const SLIDING_PANEL_COUNTS = [2, 3, 4] as const
 const foldingPanelCount = (leafCount: number) =>
   leafCount >= 6 ? leafCount : leafCount === 2 ? 2 : 4
 const slidingPanelCount = (leafCount: number) => Math.max(2, Math.min(4, leafCount))
+// An automatic sliding door's Layout row names the side its leaves part from; its Panels row, how
+// many: one leaf single or bi-parting per side, more telescopic (core door-sliding leaf counts).
+type AutomaticSlidingLayout = 'single' | 'bi-parting'
+const AUTOMATIC_SLIDING_PANEL_COUNTS: Record<AutomaticSlidingLayout, DoorNode['leafCount'][]> = {
+  single: [1, 2, 3],
+  'bi-parting': [2, 4, 6],
+}
+const slidingLayout = (style: DoorNode['slidingStyle']) =>
+  style === 'telescopic'
+    ? 'single'
+    : style === 'telescopic-bi-parting'
+      ? 'bi-parting'
+      : (style ?? 'patio')
+const automaticSlidingStyle = (
+  layout: AutomaticSlidingLayout,
+  leafCount: DoorNode['leafCount'],
+): DoorSlidingStyle =>
+  layout === 'single'
+    ? leafCount === 1
+      ? 'single'
+      : 'telescopic'
+    : leafCount === 2
+      ? 'bi-parting'
+      : 'telescopic-bi-parting'
 
 const garageDoorTypeOptions = [
   {
@@ -290,12 +316,13 @@ export default function DoorPanel() {
   const isSlideFoldDoor =
     doorType === 'folding' || doorType === 'pocket' || doorType === 'barn' || doorType === 'sliding'
   const isSlidingDoor = doorType === 'pocket' || doorType === 'barn' || doorType === 'sliding'
-  // Single and bi-parting leaves park out of the opening, behind the fixed side panels.
+  // Single, bi-parting and telescopic leaves park out of the opening, behind the fixed side panels.
   const isOutboardSliding = doorType === 'sliding' && isOutboardSlidingStyle(node.slidingStyle)
   // An automatic sliding leaf parks behind its side panel: the panel may be as wide as the leaf
   // and its frame member, the door's width plus the leaf's lap. Swing sidelights keep their cap.
   const sidelightMax = isOutboardSliding ? node.width + SLIDING_LEAF_LAP : SIDELIGHT_MAX
-  const isBiParting = doorType === 'sliding' && node.slidingStyle === 'bi-parting'
+  const layout = slidingLayout(node.slidingStyle)
+  const isBiParting = doorType === 'sliding' && layout === 'bi-parting'
   const isFoldingDoor = doorType === 'folding'
   const isSectionalGarageDoor = doorType === 'garage-sectional'
   const isRollupGarageDoor = doorType === 'garage-rollup'
@@ -1127,7 +1154,9 @@ export default function DoorPanel() {
                     {i18n._({ id: 'node.door.panel.slidingLayout', message: 'Layout' })}
                   </span>
                   <SegmentedControl
-                    onChange={(v) => handleUpdate(slidingStyleChange(node, v))}
+                    onChange={(v) => {
+                      if (v !== layout) handleUpdate(slidingStyleChange(node, v))
+                    }}
                     options={[
                       {
                         label: i18n._({ id: 'node.door.panel.slidingPatio', message: 'Patio' }),
@@ -1149,9 +1178,29 @@ export default function DoorPanel() {
                         value: 'bi-parting',
                       },
                     ]}
-                    value={node.slidingStyle ?? 'patio'}
+                    value={layout}
                   />
                 </div>
+                {isOutboardSliding && (layout === 'single' || layout === 'bi-parting') && (
+                  <div className="space-y-1">
+                    <span className="font-medium text-[10px] text-muted-foreground/80 uppercase tracking-wider">
+                      {i18n._({ id: 'node.door.panel.panels', message: 'Panels' })}
+                    </span>
+                    <SegmentedControl
+                      onChange={(v) => {
+                        const count = Number(v) as DoorNode['leafCount']
+                        handleUpdate(
+                          slidingStyleChange(node, automaticSlidingStyle(layout, count), count),
+                        )
+                      }}
+                      options={AUTOMATIC_SLIDING_PANEL_COUNTS[layout].map((count) => ({
+                        label: String(count),
+                        value: String(count),
+                      }))}
+                      value={String(doorSlidingLeafCount(node))}
+                    />
+                  </div>
+                )}
                 {!isOutboardSliding && (
                   <div className="space-y-1">
                     <span className="font-medium text-[10px] text-muted-foreground/80 uppercase tracking-wider">

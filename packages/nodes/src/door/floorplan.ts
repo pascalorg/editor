@@ -428,9 +428,10 @@ export function buildDoorFloorplan(node: DoorNode, ctx: GeometryContext): Floorp
       vectorEffect: 'non-scaling-stroke',
     })
   } else if (isOutboardSliding && width > 1e-3) {
-    // Automatic sliding door (single, bi-parting): each leaf drawn closed on its own track line, in
-    // front of the frame on the door's front face as the 3D door has it, a dashed outline where it
-    // parks open behind the side panel, and an arrow per moving side. Static, whatever the open state.
+    // Automatic sliding door (single, bi-parting, telescopic): each leaf drawn closed on its own
+    // track line, in front of the frame on the door's front face as the 3D door has it, a dashed
+    // outline where it parks open behind the side panel, and an arrow per moving side. Static,
+    // whatever the open state.
     const facing = openingHostFacing(node)
     const leaves = getSlidingLeaves(node)
     const at = (along: number, across: number): FloorplanPoint => [

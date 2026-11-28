@@ -337,6 +337,74 @@ describe('automatic sliding door plan symbol', () => {
     expect(footprint).toBeDefined()
   })
 
+  test('telescopic leaves each ride their own track and park stacked behind the side panel', () => {
+    for (const [leafCount, width, sidelight] of [
+      [2, 1.2, 0.7],
+      [3, 1.5, 0.6],
+    ] as const)
+      for (const [slideDirection, sign] of [
+        ['left', -1],
+        ['right', 1],
+      ] as const) {
+        const geometry = buildDoor({
+          doorType: 'sliding',
+          slidingStyle: 'telescopic',
+          leafCount,
+          frameThickness: 0.02,
+          width,
+          slideDirection,
+          ...(sign < 0 ? { sidelightLeft: sidelight } : { sidelightRight: sidelight }),
+        })
+        const closed = leaves(geometry, false).sort((a, b) => a.minZ - b.minZ)
+        const parked = leaves(geometry, true)
+        expect(closed).toHaveLength(leafCount)
+        expect(parked).toHaveLength(leafCount)
+        // One track per leaf, 5 cm apart, the first 3 cm in front of the frame plane.
+        closed.forEach((leaf, i) => {
+          expect(leaf.minZ).toBeCloseTo(0.03 + i * 0.05, 6)
+        })
+        // Closed the leaves cover the leaf opening, the far leaf meeting the far jamb.
+        const half = (width - 0.04) / 2
+        const span = (rects: typeof closed) => [
+          Math.min(...rects.map((r) => r.minX)),
+          Math.max(...rects.map((r) => r.maxX)),
+        ]
+        const [closedMin, closedMax] = span(closed)
+        if (sign < 0) expect(closedMax).toBeCloseTo(2 + half, 6)
+        else expect(closedMin).toBeCloseTo(2 - half, 6)
+        // Open they all stack in one place, past the jamb.
+        for (const leaf of parked) {
+          expect(leaf.minX).toBeCloseTo(parked[0]!.minX, 6)
+          if (sign < 0) expect(leaf.maxX).toBeLessThanOrEqual(2 - half + 1e-6)
+          else expect(leaf.minX).toBeGreaterThanOrEqual(2 + half - 1e-6)
+        }
+        expect(arrows(geometry)).toHaveLength(1)
+      }
+  })
+
+  test('a centre-opening telescopic door stacks each side behind its own panel', () => {
+    for (const [leafCount, width, sidelight] of [
+      [4, 2, 0.6],
+      [6, 2.4, 0.5],
+    ] as const) {
+      const geometry = buildDoor({
+        doorType: 'sliding',
+        slidingStyle: 'telescopic-bi-parting',
+        leafCount,
+        frameThickness: 0.02,
+        width,
+        sidelightLeft: sidelight,
+        sidelightRight: sidelight,
+      })
+      const half = (width - 0.04) / 2
+      const parked = leaves(geometry, true)
+      expect(leaves(geometry, false)).toHaveLength(leafCount)
+      expect(parked.filter((r) => r.maxX <= 2 - half + 1e-6)).toHaveLength(leafCount / 2)
+      expect(parked.filter((r) => r.minX >= 2 + half - 1e-6)).toHaveLength(leafCount / 2)
+      expect(arrows(geometry)).toHaveLength(2)
+    }
+  })
+
   test('a door turned to face the other way draws its leaves on the other face', () => {
     const geometry = buildDoor({
       doorType: 'sliding',
