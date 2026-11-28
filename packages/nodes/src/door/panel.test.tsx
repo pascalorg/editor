@@ -246,6 +246,51 @@ test('a telescopic door is a single or bi-parting layout with more panels', () =
   expect(live('door_tele')).toMatchObject({ slidingStyle: 'bi-parting', leafCount: 2 })
 })
 
+test('an automatic door picks its operator, mounting and floor guide', () => {
+  select(DoorNode.parse({ id: 'door_operator', doorType: 'sliding', leafCount: 2 }))
+  // Patio and bypass doors have none of these rows.
+  expect(segmented('Slide', 'flush')).toBeUndefined()
+  expect(segmented('Slide', 'face')).toBeUndefined()
+  expect(segmented('Slide', 'pins')).toBeUndefined()
+
+  segmented('Slide', 'bypass')!.onChange('bi-parting')
+  // The automatic layout comes with an exposed operator in the reveal, on guide pins.
+  expect(live('door_operator').operator).toBe('exposed')
+  expect(segmented('Slide', 'flush')!.value).toBe('exposed')
+  expect(segmented('Slide', 'face')!.value).toBe('reveal')
+  expect(segmented('Slide', 'pins')!.value).toBe('pins')
+  const height = control(render(), 'SliderControl', 'Slide', 'Operator height')
+  expect([height.min, height.max, height.value]).toEqual([0.05, 0.5, 0.15])
+  height.onChange(0.2)
+  expect(live('door_operator').operatorHeight).toBe(0.2)
+
+  segmented('Slide', 'flush')!.onChange('flush')
+  expect(live('door_operator').operator).toBe('flush')
+  expect(shown('Slide', 'Operator height')).toBe(false)
+  segmented('Slide', 'flush')!.onChange('none')
+  expect(live('door_operator').operator).toBeUndefined()
+
+  // Overlap and offset are the face mounting's.
+  expect(shown('Slide', 'Overlap')).toBe(false)
+  segmented('Slide', 'face')!.onChange('face')
+  expect(live('door_operator').mounting).toBe('face')
+  const overlap = control(render(), 'SliderControl', 'Slide', 'Overlap')
+  expect([overlap.min, overlap.max, overlap.value]).toEqual([0, 0.3, 0.05])
+  overlap.onChange(0.08)
+  const offset = control(render(), 'SliderControl', 'Slide', 'Offset from wall')
+  expect([offset.min, offset.max, offset.value]).toEqual([0, 0.2, 0.02])
+  offset.onChange(0.04)
+  expect(live('door_operator')).toMatchObject({ mountingOverlap: 0.08, mountingOffset: 0.04 })
+
+  segmented('Slide', 'pins')!.onChange('track')
+  expect(live('door_operator').floorGuide).toBe('track')
+
+  // Back to patio: the automatic fields go with the layout.
+  segmented('Slide', 'bypass')!.onChange('patio')
+  for (const field of ['operator', 'mounting', 'floorGuide'] as const)
+    expect(live('door_operator')[field]).toBeUndefined()
+})
+
 test('a folding door folds 2, 4, 6 or 8 panels', () => {
   select(DoorNode.parse({ id: 'door_folding', doorType: 'folding', leafCount: 4 }))
   const panels = segmented('Fold', '6')!

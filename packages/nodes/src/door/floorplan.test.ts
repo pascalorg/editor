@@ -427,4 +427,50 @@ describe('automatic sliding door plan symbol', () => {
       expect(leaves(geometry, true)).toHaveLength(0)
     }
   })
+
+  const operatorOutline = (geometry: FloorplanGeometry[]) =>
+    geometry.filter((item) => item.kind === 'polygon' && item.strokeDasharray === '2 3')
+  const operatorLine = (geometry: FloorplanGeometry[]) =>
+    geometry.filter((item) => item.kind === 'line' && item.strokeDasharray === '2 3')
+  const biParting = {
+    doorType: 'sliding',
+    slidingStyle: 'bi-parting',
+    leafCount: 2,
+    frameThickness: 0.02,
+    width: 1.1,
+    sidelightLeft: 0.6,
+    sidelightRight: 0.6,
+  } as const
+
+  test('an exposed operator is outlined overhead, across the cutout and over the track', () => {
+    const geometry = buildDoor({ ...biParting, operator: 'exposed' })
+    const outline = operatorOutline(geometry)
+    expect(outline).toHaveLength(1)
+    const [box] = polygons(outline, true)
+    // Across the cutout (1.1 m leaf opening and two 0.6 m panels), from the back face of the 0.2 m
+    // wall to 4 cm in front of the leaf on track 1.
+    expect(box!.minX).toBeCloseTo(2 - 1.15, 6)
+    expect(box!.maxX).toBeCloseTo(2 + 1.15, 6)
+    expect(box!.minZ).toBeCloseTo(-0.1, 6)
+    expect(box!.maxZ).toBeCloseTo(0.11, 6)
+    expect(operatorLine(geometry)).toHaveLength(0)
+  })
+
+  test('a face-mounted door draws its leaves and box in front of the wall face', () => {
+    const geometry = buildDoor({ ...biParting, operator: 'exposed', mounting: 'face' })
+    const [box] = polygons(operatorOutline(geometry), true)
+    expect(box!.minZ).toBeCloseTo(0.1, 6)
+    for (const leaf of leaves(geometry, false)) expect(leaf.minZ).toBeGreaterThan(0.1)
+  })
+
+  test('a flush operator shows as a dashed cover line; hidden and manual doors as nothing', () => {
+    const flush = buildDoor({ ...biParting, operator: 'flush' })
+    expect(operatorLine(flush)).toHaveLength(1)
+    expect(operatorOutline(flush)).toHaveLength(0)
+    for (const operator of ['hidden', undefined] as const) {
+      const geometry = buildDoor({ ...biParting, operator })
+      expect(operatorLine(geometry)).toHaveLength(0)
+      expect(operatorOutline(geometry)).toHaveLength(0)
+    }
+  })
 })

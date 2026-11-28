@@ -135,6 +135,24 @@ describe('opening construction documentation', () => {
     expect(operation({ slidingStyle: 'patio', leafCount: 2 })).toBe('Slide Left')
   })
 
+  test('lists an automatic door operator, hidden or not, in its hardware', () => {
+    const { doorA, level, nodes } = fixture()
+    const hardware = (fields: Partial<DoorNode>) =>
+      buildDoorFloorplanSchedule({
+        siblings: [
+          DoorNode.parse({ ...doorA, doorType: 'sliding', handle: false, leafCount: 2, ...fields }),
+        ],
+        nodes,
+        levelId: level.id,
+        unit: 'metric',
+      })?.rows[0]?.cells.hardware
+    for (const operator of ['exposed', 'flush', 'hidden'] as const)
+      expect(hardware({ slidingStyle: 'bi-parting', operator })).toBe('Automatic operator')
+    expect(hardware({ slidingStyle: 'bi-parting' })).toBe('Standard')
+    // A patio door's operator is not read.
+    expect(hardware({ slidingStyle: 'patio', operator: 'exposed' })).toBe('Standard')
+  })
+
   test('includes verified window rough opening, sill, and head heights', () => {
     const { level, nodes, windowA } = fixture()
     const documented = WindowNode.parse({

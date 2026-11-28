@@ -6,7 +6,12 @@ import {
   type DoorHandleStyle,
   type DoorNode,
   type DoorSlidingStyle,
+  doorFloorGuide,
   doorHandleStyle,
+  doorMounting,
+  doorMountingOffset,
+  doorMountingOverlap,
+  doorOperatorHeight,
   doorPositionForFacing,
   doorSlidingLeafCount,
   isAutoFrameDepth,
@@ -1200,6 +1205,151 @@ export default function DoorPanel() {
                       value={String(doorSlidingLeafCount(node))}
                     />
                   </div>
+                )}
+                {isOutboardSliding && (
+                  <>
+                    <div className="space-y-1">
+                      <span className="font-medium text-[10px] text-muted-foreground/80 uppercase tracking-wider">
+                        {i18n._({ id: 'node.door.panel.operator', message: 'Operator' })}
+                      </span>
+                      <SegmentedControl
+                        onChange={(v) => handleUpdate({ operator: v === 'none' ? undefined : v })}
+                        options={[
+                          {
+                            label: i18n._({ id: 'node.door.panel.operatorNone', message: 'None' }),
+                            value: 'none',
+                          },
+                          {
+                            label: i18n._({
+                              id: 'node.door.panel.operatorExposed',
+                              message: 'Exposed',
+                            }),
+                            value: 'exposed',
+                          },
+                          {
+                            label: i18n._({
+                              id: 'node.door.panel.operatorFlush',
+                              message: 'Flush',
+                            }),
+                            value: 'flush',
+                          },
+                          {
+                            label: i18n._({
+                              id: 'node.door.panel.operatorHidden',
+                              message: 'Hidden',
+                            }),
+                            value: 'hidden',
+                          },
+                        ]}
+                        value={node.operator ?? 'none'}
+                      />
+                    </div>
+                    {node.operator === 'exposed' && (
+                      <SliderControl
+                        label={i18n._({
+                          id: 'node.door.panel.operatorHeight',
+                          message: 'Operator height',
+                        })}
+                        max={0.5}
+                        min={0.05}
+                        onChange={(v) => handleUpdate({ operatorHeight: v })}
+                        precision={2}
+                        restoreOnCommit={false}
+                        step={0.01}
+                        unit="m"
+                        value={doorOperatorHeight(node)}
+                      />
+                    )}
+                    <div className="space-y-1">
+                      <span className="font-medium text-[10px] text-muted-foreground/80 uppercase tracking-wider">
+                        {i18n._({ id: 'node.door.panel.mounting', message: 'Mounting' })}
+                      </span>
+                      <SegmentedControl
+                        onChange={(v) => handleUpdate({ mounting: v })}
+                        options={[
+                          {
+                            label: i18n._({
+                              id: 'node.door.panel.mountingReveal',
+                              message: 'In the reveal',
+                            }),
+                            value: 'reveal',
+                          },
+                          {
+                            label: i18n._({
+                              id: 'node.door.panel.mountingFace',
+                              message: 'On the face',
+                            }),
+                            value: 'face',
+                          },
+                        ]}
+                        value={doorMounting(node)}
+                      />
+                    </div>
+                    {doorMounting(node) === 'face' && (
+                      <>
+                        <SliderControl
+                          label={i18n._({
+                            id: 'node.door.panel.mountingOverlap',
+                            message: 'Overlap',
+                          })}
+                          max={0.3}
+                          min={0}
+                          onChange={(v) => handleUpdate({ mountingOverlap: v })}
+                          precision={2}
+                          restoreOnCommit={false}
+                          step={0.01}
+                          unit="m"
+                          value={doorMountingOverlap(node)}
+                        />
+                        <SliderControl
+                          label={i18n._({
+                            id: 'node.door.panel.mountingOffset',
+                            message: 'Offset from wall',
+                          })}
+                          max={0.2}
+                          min={0}
+                          onChange={(v) => handleUpdate({ mountingOffset: v })}
+                          precision={2}
+                          restoreOnCommit={false}
+                          step={0.01}
+                          unit="m"
+                          value={doorMountingOffset(node)}
+                        />
+                      </>
+                    )}
+                    <div className="space-y-1">
+                      <span className="font-medium text-[10px] text-muted-foreground/80 uppercase tracking-wider">
+                        {i18n._({ id: 'node.door.panel.floorGuide', message: 'Floor guide' })}
+                      </span>
+                      <SegmentedControl
+                        onChange={(v) => handleUpdate({ floorGuide: v })}
+                        options={[
+                          {
+                            label: i18n._({
+                              id: 'node.door.panel.floorGuidePins',
+                              message: 'Pins',
+                            }),
+                            value: 'pins',
+                          },
+                          {
+                            label: i18n._({
+                              id: 'node.door.panel.floorGuideTrack',
+                              message: 'Track',
+                            }),
+                            value: 'track',
+                          },
+                          {
+                            label: i18n._({
+                              id: 'node.door.panel.floorGuideNone',
+                              message: 'None',
+                            }),
+                            value: 'none',
+                          },
+                        ]}
+                        value={doorFloorGuide(node)}
+                      />
+                    </div>
+                  </>
                 )}
                 {!isOutboardSliding && (
                   <div className="space-y-1">
