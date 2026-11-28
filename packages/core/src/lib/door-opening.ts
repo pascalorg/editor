@@ -1,4 +1,4 @@
-import type { DoorNode } from '../schema'
+import { type DoorNode, isOutboardSlidingStyle } from '../schema/nodes/door'
 import { openingHostFacing } from './opening-casing'
 
 /** Leaf centre relative to the full opening centre, in the door's own frame (metres). */
@@ -11,19 +11,22 @@ export function getDoorOpeningSize(door: {
   sidelightLeft?: number
   sidelightRight?: number
   transomHeight?: number
+  slidingStyle?: DoorNode['slidingStyle']
 }): { width: number; height: number; leafOffsetX: number } {
-  const swing =
+  // Fixed lights frame a swing leaf, and the fixed side panels and transom an outboard sliding one.
+  const lights =
     !door.source &&
     door.openingKind !== 'opening' &&
     (!door.doorType ||
       door.doorType === 'hinged' ||
       door.doorType === 'double' ||
-      door.doorType === 'french')
-  const left = swing ? (door.sidelightLeft ?? 0) : 0
-  const right = swing ? (door.sidelightRight ?? 0) : 0
+      door.doorType === 'french' ||
+      (door.doorType === 'sliding' && isOutboardSlidingStyle(door.slidingStyle)))
+  const left = lights ? (door.sidelightLeft ?? 0) : 0
+  const right = lights ? (door.sidelightRight ?? 0) : 0
   return {
     width: door.width + left + right,
-    height: door.height + (swing ? (door.transomHeight ?? 0) : 0),
+    height: door.height + (lights ? (door.transomHeight ?? 0) : 0),
     leafOffsetX: (left - right) / 2,
   }
 }

@@ -56,11 +56,28 @@ export const OpeningDimensionReference = z.enum([
   'finish-opening',
 ])
 export const DoorTrackStyle = z.enum(['none', 'visible', 'pocket', 'overhead'])
+// patio and bypass keep their leaves inside the leaf opening; the other styles are outboard: their
+// leaves park out of it, behind the fixed side panels or on the wall face.
+export const DoorSlidingStyle = z.enum([
+  'patio',
+  'bypass',
+  'single',
+  'bi-parting',
+  'telescopic',
+  'telescopic-bi-parting',
+])
+export const DoorOperator = z.enum(['exposed', 'flush', 'hidden'])
+export const DoorMounting = z.enum(['reveal', 'face'])
+export const DoorFloorGuide = z.enum(['track', 'pins', 'none'])
 
 export type DoorCategory = z.infer<typeof DoorCategory>
 export type OpeningConstructionType = z.infer<typeof OpeningConstructionType>
 export type OpeningDimensionReference = z.infer<typeof OpeningDimensionReference>
 export type DoorTrackStyle = z.infer<typeof DoorTrackStyle>
+export type DoorSlidingStyle = z.infer<typeof DoorSlidingStyle>
+export type DoorOperator = z.infer<typeof DoorOperator>
+export type DoorMounting = z.infer<typeof DoorMounting>
+export type DoorFloorGuide = z.infer<typeof DoorFloorGuide>
 
 export const DoorNode = BaseNode.extend({
   id: objectId('door'),
@@ -99,7 +116,7 @@ export const DoorNode = BaseNode.extend({
   sidelightLeft: z.number().min(0).optional(),
   sidelightRight: z.number().min(0).optional(),
   transomHeight: z.number().min(0).optional(),
-  slidingStyle: z.enum(['patio', 'bypass']).optional(),
+  slidingStyle: DoorSlidingStyle.optional(),
 
   // Construction-document identity. `mark` overrides the deterministic
   // level fallback (101, 102, ...). Rough-opening dimensions stay optional
@@ -125,6 +142,14 @@ export const DoorNode = BaseNode.extend({
   slideDirection: z.enum(['left', 'right']).default('left'),
   trackStyle: DoorTrackStyle.default('none'),
   garagePanelCount: z.number().int().min(1).max(12).default(4),
+  // Automatic sliding: read for the outboard sliding styles only. Optional, never defaulted, so a
+  // saved door gains no field; the resolvers below give the effective value.
+  operator: DoorOperator.optional(),
+  operatorHeight: z.number().positive().optional(),
+  mounting: DoorMounting.optional(),
+  mountingOverlap: z.number().min(0).optional(),
+  mountingOffset: z.number().min(0).optional(),
+  floorGuide: DoorFloorGuide.optional(),
 
   // Opening mode
   openingKind: z.enum(['door', 'opening']).default('door'),
@@ -211,4 +236,21 @@ export type DoorNode = z.infer<typeof DoorNode>
 /** Resolve saved doors without adding a field to their data. */
 export function doorHandleStyle(door: Pick<DoorNode, 'handleStyle'>): DoorHandleStyle {
   return door.handleStyle ?? 'lever'
+}
+
+export function doorSlidingStyle(door: Pick<DoorNode, 'slidingStyle'>): DoorSlidingStyle {
+  return door.slidingStyle ?? 'patio'
+}
+
+/** A sliding style whose leaves leave the leaf opening when open. */
+export function isOutboardSlidingStyle(style: DoorSlidingStyle | undefined): boolean {
+  return style !== undefined && style !== 'patio' && style !== 'bypass'
+}
+
+export function doorMounting(door: Pick<DoorNode, 'mounting'>): DoorMounting {
+  return door.mounting ?? 'reveal'
+}
+
+export function doorMountingOffset(door: Pick<DoorNode, 'mountingOffset'>): number {
+  return door.mountingOffset ?? 0.02
 }

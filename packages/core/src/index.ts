@@ -319,6 +319,16 @@ export {
   isOperationDoorType,
   SECTIONAL_GARAGE_RENDER_OPEN_SCALE,
 } from './lib/door-operation'
+export {
+  doorSlidingLeafCount,
+  getDoorClearSpan,
+  getSlidingLeaves,
+  SLIDING_LEAF_DEPTH,
+  SLIDING_LEAF_LAP,
+  SLIDING_TRACK_GAP,
+  type SlidingLeaf,
+  slidingTrackZ,
+} from './lib/door-sliding'
 export { triangulatePlanPolygon } from './lib/earcut'
 export { createElementTransformResolver, resolveElementTransform } from './lib/element-transform'
 export {
