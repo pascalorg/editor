@@ -8,7 +8,7 @@ import {
   slideDirectionChange,
   slidingStyleChange,
 } from './door-types'
-import { doorStyleLook, doorStylesOf } from './opening-style-presets'
+import { DOOR_STYLES, doorStyleLook, doorStylesOf } from './opening-style-presets'
 
 /**
  * The door panel's Type row, moved into core so the Style row and the placement chips share
@@ -162,4 +162,56 @@ test("a type change takes an automatic sliding door's side panels and layout wit
   // A swing door's own sidelights stay through a change between swing types.
   const entry = DoorNode.parse({ id: 'door_entry', sidelightLeft: 0.4 })
   expect({ ...entry, ...doorTypeChange(entry, 'double') }.sidelightLeft).toBe(0.4)
+})
+
+describe('a chosen leaf look through layout and type changes', () => {
+  const slots = { panel: '#aa3300', frame: '#223344', glass: '#88ccee', hardware: '#111111' }
+  const sliding = (fields: Partial<DoorNode> = {}) =>
+    DoorNode.parse({ id: 'door_look', ...doorTypeFields('sliding'), slots, ...fields })
+  // Every layout the Layout row offers, with each telescopic count, and back to the in-opening ones.
+  const layouts = [
+    ['single'],
+    ['bi-parting'],
+    ['telescopic', 3],
+    ['telescopic', 2],
+    ['telescopic-bi-parting', 6],
+    ['telescopic-bi-parting', 4],
+    ['patio'],
+    ['bypass'],
+  ] as const
+  const apply = (door: DoorNode, style: DoorNode['slidingStyle'] & string, count?: number) =>
+    DoorNode.parse({
+      ...door,
+      ...slidingStyleChange(door, style, count as DoorNode['leafCount'] | undefined),
+    })
+
+  // all-glass is the automatic layouts' own look: back to patio it gives way to patio's glazing.
+  for (const style of DOOR_STYLES.filter((s) => s !== 'all-glass'))
+    test(`a ${style} leaf stays ${style} through every layout, with its paint`, () => {
+      let door = sliding(doorStyleLook(style))
+      for (const [layout, count] of layouts) {
+        door = apply(door, layout, count)
+        expect([layout, doorStylesOf(door)]).toEqual([layout, [style]])
+        expect(door.slots).toEqual(slots)
+      }
+    })
+
+  test('an all-glass automatic door keeps its look between automatic layouts', () => {
+    let door = sliding()
+    for (const [layout, count] of layouts.slice(0, 6)) {
+      door = apply(door, layout, count)
+      expect(doorStylesOf(door)).toEqual(['all-glass'])
+      expect(door.slots).toEqual(slots)
+    }
+  })
+
+  for (const style of DOOR_STYLES.filter((s) => s !== 'all-glass'))
+    test(`an automatic ${style} door made a swing door stays ${style}, with its paint`, () => {
+      const automatic = apply(sliding(doorStyleLook(style)), 'telescopic-bi-parting')
+      for (const type of ['hinged', 'double', 'pocket', 'barn'] as const) {
+        const changed = DoorNode.parse({ ...automatic, ...doorTypeChange(automatic, type) })
+        expect([type, doorStylesOf(changed)]).toEqual([type, [style]])
+        expect(changed.slots).toEqual(slots)
+      }
+    })
 })
