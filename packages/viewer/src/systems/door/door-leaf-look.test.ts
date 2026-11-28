@@ -1,7 +1,7 @@
 // @ts-expect-error — bun:test is provided by the Bun runtime; viewer does not
 // depend on @types/bun so the import type is unresolved at compile time.
 import { describe, expect, test } from 'bun:test'
-import { DoorNode, getSlidingLeaves } from '@pascal-app/core'
+import { DoorNode, doorSlots, getSlidingLeaves } from '@pascal-app/core'
 import {
   DOOR_STYLES,
   type DoorStyle,
@@ -166,6 +166,22 @@ describe('paint on an automatic door', () => {
   }
   const colour = (mesh: THREE.Mesh) =>
     (mesh.material as THREE.MeshStandardMaterial).color?.getHexString()
+
+  for (const [index, [name]] of AUTOMATIC.entries())
+    test(`${name}: every part is on a declared slot and wears its paint`, () => {
+      const door = automatic(index, { ...doorStyleLook('paneled-glass'), handle: true, slots })
+      const declared = doorSlots(door).map((slot) => slot.slotId)
+      const mesh = buildDoorPreviewMesh(door)
+      const seen = new Set<string>()
+      mesh.traverse((child) => {
+        if (!(child instanceof THREE.Mesh) || child === mesh || child.name === 'cutout') return
+        const slot = child.userData.slotId as keyof typeof slots
+        expect([child.name, declared]).toEqual([child.name, expect.arrayContaining([slot])])
+        expect([slot, colour(child)]).toEqual([slot, slots[slot].slice(1)])
+        seen.add(slot)
+      })
+      expect([...seen].sort()).toEqual(Object.keys(slots).sort())
+    })
 
   test('side panels and transom wear the frame and glass paint', () => {
     const door = automatic(2, { slots })

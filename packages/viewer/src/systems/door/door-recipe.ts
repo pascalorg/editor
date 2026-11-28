@@ -6,8 +6,11 @@ import {
   type DoorNode,
   DoorNode as DoorNodeSchema,
   doorHandleStyle,
+  getDoorFloorGuides,
   getDoorOpeningSize,
+  getDoorOperatorBox,
   getDoorRenderOpenAmount,
+  getSlidingLeafStack,
   getSlidingLeaves,
   getWallThickness,
   isOutboardSlidingStyle,
@@ -149,6 +152,17 @@ export function doorMaterialSlots(node: DoorNode): Map<string, MaterialSlotDescr
     materialRef: node.slots?.hardware,
     defaultRef: DOOR_HARDWARE_DEFAULT_REF,
     default: { color: '#3a3a3a', metalness: 0, roughness: 0.4 },
+  })
+  // An operator box takes the frame's finish until it is painted on its own.
+  slots.set('operator', {
+    slotId: 'operator',
+    shader: 'default',
+    surfaceRole: 'joinery',
+    materialRef: node.slots?.operator,
+    fallbackRef: node.slots?.frame,
+    material: node.material,
+    defaultRef: DOOR_FRAME_DEFAULT_REF,
+    default: { color: '#e9e7e3', metalness: 0, roughness: 0.5 },
   })
   for (const face of ['casing-a', 'casing-b'] as const) {
     slots.set(face, {
@@ -1621,6 +1635,7 @@ function slidingPanelName(index: number, first: number) {
 }
 
 const SLIDING_LEAF_NAME = 'door-sliding-leaf-'
+const FLOOR_GUIDE_NAME = 'door-floor-guide'
 
 /** An outboard sliding leaf's group: one per side and track, as `getSlidingLeaves` lists them. */
 function slidingLeafName(leaf: Pick<SlidingLeaf, 'side' | 'track'>) {
@@ -2212,8 +2227,10 @@ function addSlidingDoor(
 
 /**
  * An outboard sliding door (single, bi-parting, telescopic): each leaf on its own track in front of
- * the frame plane, built closed in its named group, under a head rail long enough for the parked
- * stack. The fixed side panels and transom are the door's fixed lights, on the frame plane.
+ * the frame plane (or of the wall face, face-mounted, lapping the jambs and head), built closed in
+ * its named group, under a head rail long enough for the parked stack. The fixed side panels and
+ * transom are the door's fixed lights, on the frame plane; the operator box or cover and the floor
+ * guides come from core, as the plan draws them.
  */
 function addOutboardSlidingDoor(
   mesh: THREE.Mesh,
@@ -2233,6 +2250,8 @@ function addOutboardSlidingDoor(
   },
 ) {
   const leaves = getSlidingLeaves(node)
+  const stack = getSlidingLeafStack(node, node.frameDepth)
+  if (!stack) return
   const trackZ = (track: number) => slidingTrackZ(node, track, node.frameDepth)
   const tracks = Math.max(...leaves.map((leaf) => leaf.track))
   const edges = leaves.flatMap((leaf) => [
@@ -2243,23 +2262,51 @@ function addOutboardSlidingDoor(
   ])
   const railLeft = Math.min(...edges)
   const railRight = Math.max(...edges)
-  const railFront = trackZ(tracks) + SLIDING_LEAF_DEPTH / 2
-  const railBack = trackZ(1) - SLIDING_LEAF_DEPTH / 2
-  const leafTop = leafCenterY + leafHeight / 2
+  const bottom = -node.height / 2
+  // In the reveal the leaves hang inside the frame head; on the wall face, from the box over it.
+  const face = node.mounting === 'face'
+  const leafTop = face ? bottom + stack.top : leafCenterY + leafHeight / 2
   currentDoorSlot = 'hardware'
   addBox(
     mesh,
     hardwareMaterial,
     railRight - railLeft,
     0.03,
-    railFront - railBack,
+    stack.front - stack.back,
     (railLeft + railRight) / 2,
     leafTop + 0.015,
-    (railFront + railBack) / 2,
+    (stack.front + stack.back) / 2,
   )
+  const box = getDoorOperatorBox(node, node.frameDepth)
+  if (box) {
+    currentDoorSlot = 'operator'
+    addBox(
+      mesh,
+      frameMaterial,
+      box.right - box.left,
+      box.top - box.bottom,
+      box.front - box.back,
+      (box.left + box.right) / 2,
+      bottom + (box.bottom + box.top) / 2,
+      (box.back + box.front) / 2,
+    ).name = box.kind === 'exposed' ? 'door-operator-box' : 'door-operator-cover'
+  }
+  for (const guide of getDoorFloorGuides(node, node.frameDepth)) {
+    currentDoorSlot = 'hardware'
+    addBox(
+      mesh,
+      hardwareMaterial,
+      guide.right - guide.left,
+      guide.top - guide.bottom,
+      guide.front - guide.back,
+      (guide.left + guide.right) / 2,
+      bottom + (guide.bottom + guide.top) / 2,
+      (guide.back + guide.front) / 2,
+    ).name = FLOOR_GUIDE_NAME
+  }
   // The leaves hang from the rail, 1 cm clear of the floor.
-  const height = leafHeight - 0.01
-  const centerY = leafCenterY + 0.005
+  const height = leafTop - bottom - 0.01
+  const centerY = bottom + 0.01 + height / 2
   for (const leaf of leaves) {
     const group = new THREE.Group()
     group.name = slidingLeafName(leaf)
@@ -2710,12 +2757,14 @@ function addDoorFixedLights(
       box('glass', w, glassTop - mid - f / 2, x, (glassTop + mid + f / 2) / 2)
     }
   }
-  const transom = size.height - node.height
+  // The transom stands on the operator box's head, which the operator builder fills.
+  const transom = size.height - node.height - size.headHeight
+  const sill = node.height / 2 + size.headHeight
   if (transom > 0) {
-    box('frame', size.width, f, -size.leafOffsetX, node.height / 2 - f / 2)
+    box('frame', size.width, f, -size.leafOffsetX, sill - f / 2)
     box('frame', size.width, f, -size.leafOffsetX, top - f / 2)
-    box('frame', f, transom, left + f / 2, node.height / 2 + transom / 2)
-    box('frame', f, transom, right - f / 2, node.height / 2 + transom / 2)
+    box('frame', f, transom, left + f / 2, sill + transom / 2)
+    box('frame', f, transom, right - f / 2, sill + transom / 2)
     if (automatic && firstRow) {
       // One bay over each side panel and one over the leaves, glazed or solid as the leaf's top row.
       const part = light('transom')
@@ -2733,16 +2782,10 @@ function addDoorFixedLights(
       ]
       for (let i = 0; i < edges.length - 1; i++) {
         const [l, r] = [edges[i]!, edges[i + 1]!]
-        fill(part, r - l, transom - f, (l + r) / 2, node.height / 2 + (transom - f) / 2, [row])
+        fill(part, r - l, transom - f, (l + r) / 2, sill + (transom - f) / 2, [row])
       }
     } else
-      box(
-        'glass',
-        size.width - 2 * f,
-        transom - f,
-        -size.leafOffsetX,
-        node.height / 2 + (transom - f) / 2,
-      )
+      box('glass', size.width - 2 * f, transom - f, -size.leafOffsetX, sill + (transom - f) / 2)
   }
   currentDoorSlot = undefined
 }
@@ -2776,6 +2819,24 @@ function classifyDoorMesh(mesh: THREE.Mesh): MergePlainPartSpec | null {
       name: OPENING_CASING_MESH_NAME,
       surfaceRole: 'joinery',
       ifcRole: 'frame',
+      occluder: true,
+    }
+  }
+  if (slotId === 'operator') {
+    return {
+      slotId,
+      name: mesh.name,
+      surfaceRole: 'joinery',
+      ifcRole: 'frame',
+      occluder: true,
+    }
+  }
+  if (mesh.name === FLOOR_GUIDE_NAME) {
+    return {
+      slotId: 'hardware',
+      name: mesh.name,
+      surfaceRole: 'joinery',
+      ifcRole: 'hardware',
       occluder: true,
     }
   }
