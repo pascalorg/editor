@@ -83,6 +83,41 @@ export const doorDetailFields = {
       "Sliding family: patio (default), two-track bypass closet, or an automatic entrance whose leaves leave the opening: single (one leaf toward slideDirection), bi-parting (two leaves parting from the centre), telescopic (2 or 3 leaves on their own tracks, stacking toward slideDirection) or telescopic-bi-parting (2 + 2 or 3 + 3 from the centre). An automatic door's leaves park behind its fixed side panels, sidelightLeft / sidelightRight: as wide as a leaf for the door to clear its whole width (single 1 m with a 1.1 m panel on the slide side, bi-parting 1.1 m with 0.6 m panels, telescopic 1.5 m with a 0.6 m panel, telescopic-bi-parting 2.4 m with 0.5 m panels); style all-glass is their usual look.",
     ),
   slideDirection: z.enum(['left', 'right']).optional(),
+  operator: z
+    .enum(['exposed', 'flush', 'hidden'])
+    .optional()
+    .describe(
+      "An automatic sliding door's operator (single, bi-parting, telescopic styles only): exposed, a header box over the leaves (in the reveal it takes operatorHeight at the top of the cutout); flush, built into the head with only a cover strip seen; hidden, nothing seen. Absent means a manual door with no operator.",
+    ),
+  operatorHeight: measurement('length', 'm', {
+    min: 0.05,
+    max: 0.5,
+    description:
+      'Height of an exposed operator box (default 0.15 m). The full cutout, transom included, and a face-mounted box must fit under the wall top, or the door is refused (wall_too_low).',
+  }).optional(),
+  mounting: z
+    .enum(['reveal', 'face'])
+    .optional()
+    .describe(
+      "Where an automatic sliding door's leaves and operator stand: reveal (default), in the opening, or face, on the wall face the door faces (flip the door for the other face). On the face the open leaves park on the wall beside the opening: nothing reserves that run of wall, so keep it clear of other openings and wall items.",
+    ),
+  mountingOverlap: measurement('length', 'm', {
+    min: 0,
+    max: 0.3,
+    description:
+      'How far a face-mounted closed leaf laps past each jamb and the head (default 0.05 m).',
+  }).optional(),
+  mountingOffset: measurement('length', 'm', {
+    min: 0,
+    max: 0.2,
+    description: 'Gap between the wall face and face-mounted leaves (default 0.02 m).',
+  }).optional(),
+  floorGuide: z
+    .enum(['track', 'pins', 'none'])
+    .optional()
+    .describe(
+      "How an automatic sliding door's leaves are guided at the floor: guide pins by the jambs (default), a floor track, or none.",
+    ),
 }
 
 export const addDoorTool = {

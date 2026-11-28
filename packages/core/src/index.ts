@@ -311,7 +311,7 @@ export {
 } from './lib/deck-framing'
 export { deepestDrawnY, lowestGroundY } from './lib/deepest-drawn'
 export * from './lib/door-interaction'
-export { doorPositionForFacing, getDoorOpeningSize } from './lib/door-opening'
+export { doorPositionForFacing, getDoorHeadroom, getDoorOpeningSize } from './lib/door-opening'
 export {
   clampDoorOperationState,
   getDoorRenderOpenAmount,
@@ -320,9 +320,15 @@ export {
   SECTIONAL_GARAGE_RENDER_OPEN_SCALE,
 } from './lib/door-operation'
 export {
+  type DoorLocalBox,
   doorSlidingLeafCount,
   getDoorClearSpan,
+  getDoorFloorGuides,
+  getDoorOperatorBox,
+  getSlidingLeafStack,
   getSlidingLeaves,
+  OPERATOR_BOX_CLEARANCE,
+  OPERATOR_COVER_HEIGHT,
   SLIDING_LEAF_DEPTH,
   SLIDING_LEAF_LAP,
   SLIDING_TRACK_GAP,

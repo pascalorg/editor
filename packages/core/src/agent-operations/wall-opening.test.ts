@@ -196,4 +196,65 @@ describe('add_door builds an automatic sliding door', () => {
     // Patio and bypass keep their own counts.
     expect(created({ slidingStyle: 'bypass', leafCount: 3 })).toMatchObject({ leafCount: 3 })
   })
+
+  test('its operator, mounting and floor guide are written as given', () => {
+    expect(
+      created({
+        slidingStyle: 'bi-parting',
+        operator: 'exposed',
+        operatorHeight: 0.2,
+        mounting: 'face',
+        mountingOverlap: 0.08,
+        mountingOffset: 0.03,
+        floorGuide: 'track',
+      }),
+    ).toMatchObject({
+      operator: 'exposed',
+      operatorHeight: 0.2,
+      mounting: 'face',
+      mountingOverlap: 0.08,
+      mountingOffset: 0.03,
+      floorGuide: 'track',
+    })
+  })
+
+  // The main wall is 2.5 m tall.
+  const refusal = (fields: Record<string, unknown>) => {
+    try {
+      add({ slidingStyle: 'bi-parting', operator: 'exposed', ...fields })
+    } catch (error) {
+      return isAgentRefusal(error) ? error.code : String(error)
+    }
+    return undefined
+  }
+
+  test('in the reveal, leaves and operator box that the wall is too low for are refused', () => {
+    expect(refusal({ height: 2.35 })).toBeUndefined()
+    expect(refusal({ height: 2.4 })).toBe('wall_too_low')
+    // A hidden operator takes no head.
+    expect(refusal({ height: 2.4, operator: 'hidden' })).toBeUndefined()
+  })
+
+  test('with an operator box, in the reveal or on the face, the door stands on the floor', () => {
+    for (const mounting of ['reveal', 'face'] as const)
+      for (const transomHeight of [undefined, 0.2]) {
+        const door = created({
+          slidingStyle: 'bi-parting',
+          operator: 'exposed',
+          mounting,
+          sidelightLeft: 0.6,
+          sidelightRight: 0.4,
+          transomHeight,
+        })
+        expect(door.position[1]).toBeCloseTo(door.height / 2, 9)
+        // The cutout stays centred at t: the leaf sits off it by the uneven side panels.
+        expect(door.position[0]).toBeCloseTo(2 + 0.1, 9)
+      }
+  })
+
+  test('on the wall face, a box the wall has no room for above the cutout is refused', () => {
+    // 2.3 m leaves + 0.05 m lap + 0.15 m box = 2.5 m.
+    expect(refusal({ height: 2.3, mounting: 'face' })).toBeUndefined()
+    expect(refusal({ height: 2.35, mounting: 'face' })).toBe('wall_too_low')
+  })
 })
