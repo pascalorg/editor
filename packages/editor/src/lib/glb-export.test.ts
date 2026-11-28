@@ -17,6 +17,7 @@ import {
   useScene,
   WindowNode,
 } from '@pascal-app/core'
+import { doorStyleLook } from '@pascal-app/core/building'
 import { evaluateRecipe, ProceduralItemNode, parseRecipe } from '@pascal-app/core/procedural-items'
 import {
   buildDoorPreviewMesh,
@@ -2795,6 +2796,74 @@ test('GLB entry-door clip moves its leaf and keeps sidelights and transom static
       false,
     )
   } finally {
+    sceneRegistry.nodes.delete(node.id)
+  }
+})
+
+test("a GLB keeps an automatic door's leaf look and paint on every leaf and side panel", async () => {
+  const slots = {
+    panel: '#aa3300',
+    frame: '#223344',
+    glass: '#88ccee',
+    hardware: '#111111',
+    operator: '#ffcc00',
+  }
+  const node = DoorNode.parse({
+    doorType: 'sliding',
+    slidingStyle: 'telescopic-bi-parting',
+    leafCount: 6,
+    width: 2.4,
+    sidelightLeft: 0.5,
+    sidelightRight: 0.5,
+    transomHeight: 0.3,
+    frameThickness: 0.02,
+    operator: 'exposed',
+    handle: true,
+    slots,
+    ...doorStyleLook('paneled-glass'),
+  })
+  const mesh = buildDoorPreviewMesh(node)
+  const parts = (object: THREE.Object3D) => {
+    const found: string[] = []
+    object.traverse((child) => {
+      if (!(child instanceof THREE.Mesh) || !child.userData.slotId) return
+      const colour = (child.material as THREE.MeshStandardMaterial).color?.getHexString()
+      found.push(`${child.userData.slotId} ${colour}`)
+    })
+    return found.sort()
+  }
+  const built = parts(mesh)
+  const root = new THREE.Group()
+  root.add(mesh)
+  sceneRegistry.nodes.set(node.id, mesh)
+  const originalFileReader = globalThis.FileReader
+  class ExportFileReader {
+    result: ArrayBuffer | null = null
+    onloadend: (() => void) | null = null
+    readAsArrayBuffer(blob: Blob) {
+      void blob.arrayBuffer().then((buffer) => {
+        this.result = buffer
+        this.onloadend?.()
+      })
+    }
+  }
+  globalThis.FileReader = ExportFileReader as unknown as typeof FileReader
+  try {
+    const { scene, animations } = prepareSceneForExport(root, { [node.id]: node })
+    const binary = (await new GLTFExporter().parseAsync(scene, {
+      animations,
+      binary: true,
+    })) as ArrayBuffer
+    const loaded = await new GLTFLoader().parseAsync(binary, '')
+    // Six leaves, their lites and bottom panels, both side panels and the transom, in their paint.
+    expect(parts(loaded.scene)).toEqual(built)
+    expect(new Set(built.map((part) => part.split(' ')[0]))).toEqual(new Set(Object.keys(slots)))
+    for (const part of built) {
+      const [slot, colour] = part.split(' ')
+      expect(colour).toBe(slots[slot as keyof typeof slots].slice(1))
+    }
+  } finally {
+    globalThis.FileReader = originalFileReader
     sceneRegistry.nodes.delete(node.id)
   }
 })
