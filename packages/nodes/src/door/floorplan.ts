@@ -7,10 +7,14 @@ import type {
 } from '@pascal-app/core'
 import {
   getDoorOpeningSize,
+  getSlidingLeaves,
   getWallBodyCenterOffset,
+  isOutboardSlidingStyle,
   openingHostFacing,
   readFloorplanContext,
   readFloorplanGeometryMetadata,
+  SLIDING_LEAF_DEPTH,
+  slidingTrackZ,
   withFloorplanGeometryMetadata,
 } from '@pascal-app/core'
 import { buildOpeningCasingPlan } from '../shared/opening-casing'
@@ -357,6 +361,7 @@ export function buildDoorFloorplan(node: DoorNode, ctx: GeometryContext): Floorp
   const isDoubleLeaf = node.doorType === 'double' || node.doorType === 'french'
   const isFolding = node.doorType === 'folding'
   const isSliding = node.doorType === 'sliding'
+  const isOutboardSliding = isSliding && isOutboardSlidingStyle(node.slidingStyle)
   const isPocket = node.doorType === 'pocket'
   const isBarn = node.doorType === 'barn'
   const isGarageSectional = node.doorType === 'garage-sectional'
@@ -422,6 +427,73 @@ export function buildDoorFloorplan(node: DoorNode, ctx: GeometryContext): Floorp
       strokeLinejoin: 'round',
       vectorEffect: 'non-scaling-stroke',
     })
+  } else if (isOutboardSliding && width > 1e-3) {
+    // Automatic sliding door (single, bi-parting): each leaf drawn closed on its own track line, in
+    // front of the frame on the door's front face as the 3D door has it, a dashed outline where it
+    // parks open behind the side panel, and an arrow per moving side. Static, whatever the open state.
+    const facing = openingHostFacing(node)
+    const leaves = getSlidingLeaves(node)
+    const at = (along: number, across: number): FloorplanPoint => [
+      cx + dirX * along * facing + perpX * across * facing,
+      cz + dirZ * along * facing + perpZ * across * facing,
+    ]
+    const leafRect = (centre: number, halfLen: number, z: number): FloorplanPoint[] => [
+      at(centre - halfLen, z - SLIDING_LEAF_DEPTH / 2),
+      at(centre + halfLen, z - SLIDING_LEAF_DEPTH / 2),
+      at(centre + halfLen, z + SLIDING_LEAF_DEPTH / 2),
+      at(centre - halfLen, z + SLIDING_LEAF_DEPTH / 2),
+    ]
+    let front = 0
+    for (const leaf of leaves) {
+      const z = slidingTrackZ(node, leaf.track, depth)
+      front = Math.max(front, z + SLIDING_LEAF_DEPTH / 2)
+      children.push({
+        kind: 'polygon',
+        points: leafRect(leaf.x + leaf.travel, leaf.width / 2, z),
+        fill: 'none',
+        stroke: accentColor,
+        strokeWidth: showSelectedChrome ? 1.4 : 1,
+        strokeDasharray: '5 4',
+        vectorEffect: 'non-scaling-stroke',
+        strokeLinejoin: 'round',
+      })
+      children.push({
+        kind: 'polygon',
+        points: leafRect(leaf.x, leaf.width / 2, z),
+        fill: fillColor,
+        stroke: accentColor,
+        strokeWidth: showSelectedChrome ? 2 : 1.4,
+        vectorEffect: 'non-scaling-stroke',
+        strokeLinejoin: 'round',
+      })
+    }
+    // One arrow per moving side, from its leading edge toward where it parks, clear of the leaves.
+    const arrowZ = Math.max(front, halfDepth) + Math.max(0.08, halfWidth * 0.18)
+    const headLen = Math.min(0.12, halfWidth * 0.18)
+    for (const side of ['left', 'right'] as const) {
+      const lead = leaves.filter((leaf) => leaf.side === side).at(-1)
+      if (!lead) continue
+      const dir = side === 'left' ? -1 : 1
+      const from = lead.x - (dir * lead.width) / 2
+      const to = from + lead.travel * 0.8
+      const [tailX, tailZ] = at(from, arrowZ)
+      const [tipX, tipZ] = at(to, arrowZ)
+      const [backLX, backLZ] = at(to - dir * headLen, arrowZ + headLen * 0.6)
+      const [backRX, backRZ] = at(to - dir * headLen, arrowZ - headLen * 0.6)
+      children.push({
+        kind: 'path',
+        d:
+          `M ${tailX} ${tailZ} L ${tipX} ${tipZ} ` +
+          `M ${backLX} ${backLZ} L ${tipX} ${tipZ} L ${backRX} ${backRZ}`,
+        fill: 'none',
+        stroke: accentColor,
+        strokeWidth: showSelectedChrome ? 1.4 : 1,
+        strokeOpacity: 0.85,
+        strokeLinecap: 'round',
+        strokeLinejoin: 'round',
+        vectorEffect: 'non-scaling-stroke',
+      })
+    }
   } else if (isSliding && width > 1e-3) {
     // Sliding (bypass) door: two panels on parallel tracks that slide
     // past each other. Each spans a bit over half the opening and they
