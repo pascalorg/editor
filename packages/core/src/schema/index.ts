@@ -184,11 +184,19 @@ export {
   getCurtainWallConfig,
 } from './nodes/curtain-wall'
 export {
+  DoorFloorGuide,
   DoorHandleStyle,
+  DoorMounting,
   DoorNode,
+  DoorOperator,
   DoorSegment,
+  DoorSlidingStyle,
   doorHandleStyle,
+  doorMounting,
+  doorMountingOffset,
+  doorSlidingStyle,
   FRENCH_DOOR_SEGMENTS,
+  isOutboardSlidingStyle,
   OpeningConstructionType,
   OpeningDimensionReference,
 } from './nodes/door'
