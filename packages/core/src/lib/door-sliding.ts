@@ -1,11 +1,16 @@
 import {
   type DoorNode,
   type DoorSlidingStyle,
+  doorFloorGuide,
   doorMounting,
   doorMountingOffset,
+  doorMountingOverlap,
+  doorOperator,
+  doorOperatorHeight,
   doorSlidingStyle,
   isOutboardSlidingStyle,
 } from '../schema/nodes/door'
+import { getDoorOpeningSize } from './door-opening'
 
 /** How far each outboard leaf laps the next one toward its parking side, and the jamb (m). */
 export const SLIDING_LEAF_LAP = 0.03
@@ -13,6 +18,10 @@ export const SLIDING_LEAF_LAP = 0.03
 export const SLIDING_LEAF_DEPTH = 0.04
 /** Clearance between two neighbouring tracks (m). */
 export const SLIDING_TRACK_GAP = 0.01
+/** How far an exposed operator box stands in front of the leaves it carries (m). */
+export const OPERATOR_BOX_CLEARANCE = 0.04
+/** Height of the cover strip a flush operator shows over the leaf tops (m). */
+export const OPERATOR_COVER_HEIGHT = 0.1
 
 const LEAF_COUNTS: Record<DoorSlidingStyle, readonly DoorNode['leafCount'][]> = {
   patio: [2, 3, 4],
@@ -29,7 +38,15 @@ type SlidingDoor = Pick<
   'width' | 'frameThickness' | 'leafCount' | 'slideDirection' | 'sidelightLeft' | 'sidelightRight'
 > &
   Partial<
-    Pick<DoorNode, 'doorType' | 'openingKind' | 'slidingStyle' | 'mounting' | 'mountingOffset'>
+    Pick<
+      DoorNode,
+      | 'doorType'
+      | 'openingKind'
+      | 'slidingStyle'
+      | 'mounting'
+      | 'mountingOffset'
+      | 'mountingOverlap'
+    >
   >
 
 /** The leaf counts a sliding style allows, the first being the one its preset writes. */
@@ -60,9 +77,13 @@ export type SlidingLeaf = {
 
 type Side = { side: 'left' | 'right'; dir: -1 | 1; room: number }
 
+/**
+ * `inside` is the leaf opening between the frame members; `covered`, the span the closed leaves
+ * cover: the leaf opening, or on the wall face that plus `mountingOverlap` past each jamb.
+ */
 function outboardSides(
   door: SlidingDoor,
-): { style: DoorSlidingStyle; inside: number; sides: Side[] } | null {
+): { style: DoorSlidingStyle; inside: number; covered: number; sides: Side[] } | null {
   const style = doorSlidingStyle(door)
   if (
     door.doorType !== 'sliding' ||
@@ -80,7 +101,8 @@ function outboardSides(
     style === 'bi-parting' || style === 'telescopic-bi-parting'
       ? [left, right]
       : [door.slideDirection === 'right' ? right : left]
-  return { style, inside: door.width - 2 * door.frameThickness, sides }
+  const inside = door.width - 2 * door.frameThickness
+  return { style, inside, covered: face ? inside + 2 * doorMountingOverlap(door) : inside, sides }
 }
 
 /**
@@ -95,11 +117,11 @@ export function getSlidingLeaves(door: SlidingDoor): SlidingLeaf[] {
   if (!layout) return []
   const perSide =
     doorSlidingLeafCount({ ...door, slidingStyle: layout.style }) / layout.sides.length
-  const pitch = layout.inside / layout.sides.length / perSide
+  const pitch = layout.covered / layout.sides.length / perSide
   const width = pitch + SLIDING_LEAF_LAP
   return layout.sides.flatMap(({ side, dir, room }) => {
     const intrusion = Math.max(0, width - room)
-    const jamb = (dir * layout.inside) / 2
+    const jamb = (dir * layout.covered) / 2
     return Array.from({ length: perSide }, (_, index) => {
       const track = index + 1
       return {
@@ -142,9 +164,123 @@ export function getDoorClearSpan(door: SlidingDoor, t = 1): { left: number; righ
   // A one-sided door clears from the far jamb; each moving side, up to its leading leaf's edge.
   const span = { left: -layout.inside / 2, right: layout.inside / 2 }
   const leaves = getSlidingLeaves(door)
+  // A face-mounted leaf laps past the jambs: the passage stays within the leaf opening.
+  const half = layout.inside / 2
   for (const { side, dir } of layout.sides) {
     const lead = leaves.filter((leaf) => leaf.side === side).at(-1)!
-    span[side] = lead.x - (dir * lead.width) / 2 + lead.travel * t
+    span[side] = Math.max(-half, Math.min(half, lead.x - (dir * lead.width) / 2 + lead.travel * t))
   }
   return span
+}
+
+/** A box in door-local metres: x from `door.position`, y up from the leaf opening's bottom, z. */
+export type DoorLocalBox = {
+  left: number
+  right: number
+  bottom: number
+  top: number
+  back: number
+  front: number
+}
+
+/** The span the rail runs: every leaf, closed and fully open. */
+function railSpan(leaves: SlidingLeaf[]): { left: number; right: number } {
+  const edges = leaves.flatMap((leaf) => [
+    leaf.x - leaf.width / 2,
+    leaf.x + leaf.width / 2,
+    leaf.x + leaf.travel - leaf.width / 2,
+    leaf.x + leaf.travel + leaf.width / 2,
+  ])
+  return { left: Math.min(...edges), right: Math.max(...edges) }
+}
+
+/**
+ * Where an automatic sliding door's leaves stand: their top above the leaf opening's bottom (a
+ * face-mounted leaf laps the head by `mountingOverlap`), and the front of the track stack.
+ */
+export function getSlidingLeafStack(
+  door: SlidingDoor & Pick<DoorNode, 'height'>,
+  frameDepth: number,
+): { top: number; front: number; back: number } | null {
+  const leaves = getSlidingLeaves(door)
+  if (!leaves.length) return null
+  const tracks = Math.max(...leaves.map((leaf) => leaf.track))
+  return {
+    top: door.height + (doorMounting(door) === 'face' ? doorMountingOverlap(door) : 0),
+    front: slidingTrackZ(door, tracks, frameDepth) + SLIDING_LEAF_DEPTH / 2,
+    back: slidingTrackZ(door, 1, frameDepth) - SLIDING_LEAF_DEPTH / 2,
+  }
+}
+
+/**
+ * The visible part of an automatic sliding door's operator, or null (no operator, or a hidden one).
+ * - exposed, in the reveal: a box filling the cutout's head, across the whole cutout and the wall
+ *   depth, standing proud of the front face far enough to cover the track stack;
+ * - exposed, on the wall face: a box on the face right over the leaves, as long as the rail;
+ * - flush: the operator is in the structure; a cover strip shows over the leaf tops, in front of
+ *   the stack, as long as the rail.
+ */
+export function getDoorOperatorBox(
+  door: SlidingDoor &
+    Pick<DoorNode, 'height'> &
+    Partial<Pick<DoorNode, 'operator' | 'operatorHeight' | 'transomHeight' | 'source'>>,
+  frameDepth: number,
+): (DoorLocalBox & { kind: 'exposed' | 'flush' }) | null {
+  const operator = doorOperator(door)
+  const stack = getSlidingLeafStack(door, frameDepth)
+  if (door.source || !stack || (operator !== 'exposed' && operator !== 'flush')) return null
+  const rail = railSpan(getSlidingLeaves(door))
+  const face = frameDepth / 2
+  if (operator === 'flush')
+    return {
+      kind: 'flush',
+      ...rail,
+      bottom: stack.top - OPERATOR_COVER_HEIGHT,
+      top: stack.top,
+      back: Math.max(face, stack.front),
+      front: Math.max(face, stack.front) + 0.01,
+    }
+  const front = Math.max(face, stack.front + OPERATOR_BOX_CLEARANCE)
+  if (doorMounting(door) === 'face')
+    return {
+      kind: 'exposed',
+      ...rail,
+      bottom: stack.top,
+      top: stack.top + doorOperatorHeight(door),
+      back: face,
+      front,
+    }
+  const size = getDoorOpeningSize(door)
+  return {
+    kind: 'exposed',
+    left: -size.leafOffsetX - size.width / 2,
+    right: -size.leafOffsetX + size.width / 2,
+    bottom: door.height,
+    top: door.height + size.headHeight,
+    back: -face,
+    front,
+  }
+}
+
+/**
+ * The floor guides of an automatic sliding door, door-local boxes on the floor: a floor track
+ * under the whole rail, or one guide pin per moving side by the jamb its leaves pass, under every
+ * track. None for `floorGuide: 'none'` or any other door.
+ */
+export function getDoorFloorGuides(
+  door: SlidingDoor & Pick<DoorNode, 'height'> & Partial<Pick<DoorNode, 'floorGuide'>>,
+  frameDepth: number,
+): DoorLocalBox[] {
+  const layout = outboardSides(door)
+  const stack = getSlidingLeafStack(door, frameDepth)
+  if (!layout || !stack) return []
+  const guide = doorFloorGuide(door)
+  if (guide === 'none') return []
+  const across = { back: stack.back - 0.005, front: stack.front + 0.005 }
+  if (guide === 'track')
+    return [{ ...railSpan(getSlidingLeaves(door)), bottom: 0, top: 0.01, ...across }]
+  return layout.sides.map(({ dir }) => {
+    const x = (dir * layout.inside) / 2 + dir * 0.03
+    return { left: x - 0.02, right: x + 0.02, bottom: 0, top: 0.015, ...across }
+  })
 }

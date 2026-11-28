@@ -411,3 +411,26 @@ test('moving an entry door refuses a transom above its resolved wall ceiling, ev
     ).toBe('wall_too_low')
   }
 })
+
+test('moving an automatic door refuses an operator box the wall is too low for', () => {
+  for (const mounting of ['reveal', 'face'] as const) {
+    const nodes = scene()
+    Object.assign(nodes.door_a as DoorNode, {
+      doorType: 'sliding',
+      slidingStyle: 'single',
+      leafCount: 1,
+      operator: 'exposed',
+      operatorHeight: 0.45,
+      mounting,
+    })
+    expect(
+      refusalCode(() =>
+        moveNode(nodes, { id: 'door_a', by: [0.1, 0], force: true } as never, context),
+      ),
+    ).toBe('wall_too_low')
+    ;(nodes.door_a as DoorNode).operatorHeight = 0.3
+    expect(() =>
+      moveNode(nodes, { id: 'door_a', by: [0.1, 0], force: true } as never, context),
+    ).not.toThrow()
+  }
+})

@@ -254,3 +254,35 @@ export function doorMounting(door: Pick<DoorNode, 'mounting'>): DoorMounting {
 export function doorMountingOffset(door: Pick<DoorNode, 'mountingOffset'>): number {
   return door.mountingOffset ?? 0.02
 }
+
+export function doorMountingOverlap(door: Pick<DoorNode, 'mountingOverlap'>): number {
+  return door.mountingOverlap ?? 0.05
+}
+
+export function doorOperatorHeight(door: Pick<DoorNode, 'operatorHeight'>): number {
+  return door.operatorHeight ?? 0.15
+}
+
+/**
+ * The operator an automatic sliding door has, or none: the field is read for the outboard sliding
+ * styles only, so a patio door or a swing door keeps no housing whatever it stores.
+ */
+export function doorOperator(door: {
+  doorType?: string
+  openingKind?: string
+  slidingStyle?: DoorSlidingStyle
+  operator?: DoorOperator
+}): DoorOperator | undefined {
+  return door.doorType === 'sliding' &&
+    door.openingKind !== 'opening' &&
+    isOutboardSlidingStyle(door.slidingStyle)
+    ? door.operator
+    : undefined
+}
+
+/** Floor guide: today's floor track for patio and bypass, guide pins for the outboard styles. */
+export function doorFloorGuide(
+  door: Pick<DoorNode, 'floorGuide' | 'slidingStyle'>,
+): DoorFloorGuide {
+  return door.floorGuide ?? (isOutboardSlidingStyle(door.slidingStyle) ? 'pins' : 'track')
+}

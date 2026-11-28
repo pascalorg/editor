@@ -4,6 +4,7 @@ import {
   DoorNode,
   doorSlidingLeafCount,
   getDoorClearSpan,
+  getDoorHeadroom,
   getDoorOpeningSize,
   getSlidingLeaves,
   SLIDING_LEAF_DEPTH,
@@ -288,12 +289,14 @@ describe('opening size', () => {
       width: 3,
       height: 2.4,
       leafOffsetX: 0.2,
+      headHeight: 0,
     })
     for (const slidingStyle of [undefined, 'patio', 'bypass'] as const)
       expect(getDoorOpeningSize(sliding({ ...lights, slidingStyle }))).toEqual({
         width: 1.6,
         height: 2.1,
         leafOffsetX: 0,
+        headHeight: 0,
       })
   })
 })
@@ -322,7 +325,7 @@ describe('saved doors are unchanged', () => {
     expect(new Set(doors.map(({ door }) => door.doorType))).toContain('sliding')
   })
 
-  test('cutout and clear span as before', () => {
+  test('cutout, head, headroom and clear span as before', () => {
     for (const { door } of doors) {
       const swing =
         ['hinged', 'double', 'french'].includes(door.doorType) && door.openingKind !== 'opening'
@@ -332,7 +335,9 @@ describe('saved doors are unchanged', () => {
         width: door.width + left + right,
         height: door.height + (swing ? (door.transomHeight ?? 0) : 0),
         leafOffsetX: (left - right) / 2,
+        headHeight: 0,
       })
+      expect(getDoorHeadroom(door)).toBe(getDoorOpeningSize(door).height)
       const clear =
         door.openingKind === 'opening' ? door.width : door.width - 2 * door.frameThickness
       expect(getDoorClearSpan(door)).toEqual({ left: -clear / 2, right: clear / 2 })

@@ -16,7 +16,7 @@ import {
   windowTypeFields,
 } from '../building/window-types'
 import { cutFloorOpening } from '../commands/structure/floor-opening'
-import { doorPositionForFacing, getDoorOpeningSize } from '../lib/door-opening'
+import { doorPositionForFacing, getDoorHeadroom, getDoorOpeningSize } from '../lib/door-opening'
 import { slidingStyleLeafCounts } from '../lib/door-sliding'
 import { floorRoomFaces } from '../lib/floor-room-faces'
 import {
@@ -1124,15 +1124,18 @@ export function authorScene(
           if (o.style) say(`${o.kind} ${id}: style ignored, its module builds it`)
         }
         const [width, height] = compiled ? scriptedSize(compiled.manifest) : [o.width, o.height]
+        const door = {
+          ...o,
+          width,
+          height,
+          doorType: o.type && isDoorType(o.type) ? o.type : 'hinged',
+        }
         const size =
           o.kind === 'door' && !compiled
-            ? getDoorOpeningSize({
-                ...o,
-                width,
-                height,
-                doorType: o.type && isDoorType(o.type) ? o.type : 'hinged',
-              })
+            ? getDoorOpeningSize(door)
             : { width, height, leafOffsetX: 0 }
+        // A face-mounted operator box stands over the cutout: the door needs the wall up to its top.
+        const headroom = o.kind === 'door' && !compiled ? getDoorHeadroom(door) : size.height
         if (size.width > length + 0.01) {
           defect(
             id,
@@ -1149,11 +1152,11 @@ export function authorScene(
               o.along - size.width / 2,
               o.along + size.width / 2,
             ) - (node.wallType === 'curtain' ? getCurtainWallConfig(node).perimeterWidth : 0)
-          if (o.sill + size.height > wallHeight + 1e-6) {
+          if (o.sill + headroom > wallHeight + 1e-6) {
             defect(
               id,
               'wall_too_low',
-              `Wall ${w.spec.id} is ${metres(wallHeight)} high, too low for a ${metres(size.height)} door at sill ${metres(o.sill)}.`,
+              `Wall ${w.spec.id} is ${metres(wallHeight)} high, too low for a ${metres(headroom)} door at sill ${metres(o.sill)}.`,
             )
             return
           }
@@ -1250,6 +1253,12 @@ export function authorScene(
             transomHeight: o.transomHeight,
             slidingStyle: o.slidingStyle,
             ...(o.slideDirection ? { slideDirection: o.slideDirection } : {}),
+            operator: o.operator,
+            operatorHeight: o.operatorHeight,
+            mounting: o.mounting,
+            mountingOverlap: o.mountingOverlap,
+            mountingOffset: o.mountingOffset,
+            floorGuide: o.floorGuide,
             hingesSide,
             handleSide,
             handleStyle: o.handleStyle,

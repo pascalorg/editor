@@ -33,6 +33,12 @@ export const authorSceneOpening = z.object({
   transomHeight: doorDetailFields.transomHeight,
   slidingStyle: doorDetailFields.slidingStyle,
   slideDirection: doorDetailFields.slideDirection,
+  operator: doorDetailFields.operator,
+  operatorHeight: doorDetailFields.operatorHeight,
+  mounting: doorDetailFields.mounting,
+  mountingOverlap: doorDetailFields.mountingOverlap,
+  mountingOffset: doorDetailFields.mountingOffset,
+  floorGuide: doorDetailFields.floorGuide,
   ...windowDetailFields,
   kind: z
     .enum(['door', 'window', 'passage'])

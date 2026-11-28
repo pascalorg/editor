@@ -6,7 +6,7 @@ import {
   refuseOpeningAboveSlope,
   wallOpeningCeilingOver,
 } from '../building/wall-openings'
-import { getDoorOpeningSize } from '../lib/door-opening'
+import { getDoorHeadroom, getDoorOpeningSize } from '../lib/door-opening'
 import { openingHostFacing } from '../lib/opening-casing'
 import { treeFacts } from '../lib/tree-facts'
 import {
@@ -253,7 +253,9 @@ function planOpeningMove(
   const cutout =
     node.type === 'door'
       ? getDoorOpeningSize(node)
-      : { width: node.width, height: node.height, leafOffsetX: 0 }
+      : { width: node.width, height: node.height, leafOffsetX: 0, headHeight: 0 }
+  // …and it reaches higher when a face-mounted operator box stands over it.
+  const headroom = node.type === 'door' ? getDoorHeadroom(node) : node.height
   const cutoutOffsetX = cutout.leafOffsetX * openingHostFacing(node)
   const length = wallLength(wall)
   if (length < cutout.width)
@@ -269,14 +271,15 @@ function planOpeningMove(
       : target.y === undefined
         ? node.position[1]
         : target.y + node.height / 2
-  // Fold transomHeight into cutout.height on purpose so clampDoorToWall slides the full opening instead of shrinking the transom.
+  // Fold transomHeight into the leaf height on purpose so clampDoorToWall slides the full opening
+  // instead of shrinking the transom; the operator box keeps its own head height.
   const doorClamp =
     node.type === 'door'
       ? clampDoorToWall(
           wall,
           rawX,
           node.width,
-          cutout.height,
+          cutout.height - cutout.headHeight,
           { ...node, transomHeight: undefined },
           nodes as Record<AnyNodeId, AnyNode>,
         )
@@ -291,7 +294,9 @@ function planOpeningMove(
         node.height,
         nodes as Record<AnyNodeId, AnyNode>,
       )
-  if (!fits) refuseOpeningAboveSlope(wall, nodes, node.type, cutout.width, cutout.height)
+  // A door with an operator box the wall is too low for is told so, rather than about the slope.
+  const boxed = cutout.headHeight > 0 || headroom > cutout.height
+  if (!fits && !boxed) refuseOpeningAboveSlope(wall, nodes, node.type, cutout.width, cutout.height)
   // Checked where the clamp put the door: under a sloped top it may have slid to the high end.
   if (node.type === 'door') {
     const wallHeight =
@@ -301,13 +306,14 @@ function planOpeningMove(
         clampedX - cutoutOffsetX - cutout.width / 2,
         clampedX - cutoutOffsetX + cutout.width / 2,
       ) - (wall.wallType === 'curtain' ? getCurtainWallConfig(wall).perimeterWidth : 0)
-    if (cutout.height > wallHeight + 1e-6)
+    if (headroom > wallHeight + 1e-6)
       refuse(
         'wall_too_low',
-        `Wall ${wall.id} is ${wallHeight.toFixed(2)} m high, too low for this ${cutout.height.toFixed(2)} m door.`,
-        { id: node.id, wallId: wall.id, wallHeight, height: cutout.height },
+        `Wall ${wall.id} is ${wallHeight.toFixed(2)} m high, too low for this ${headroom.toFixed(2)} m door${headroom > cutout.height ? ' with its operator box on the wall face' : cutout.headHeight > 0 ? ' and its operator box' : ''}.`,
+        { id: node.id, wallId: wall.id, wallHeight, height: headroom },
       )
   }
+  if (!fits) refuseOpeningAboveSlope(wall, nodes, node.type, cutout.width, headroom)
   overlapRefusal(
     nodes,
     wall,
