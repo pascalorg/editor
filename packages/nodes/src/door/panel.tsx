@@ -22,6 +22,7 @@ import {
   doorStyleLook,
   doorStylesOf,
   doorTypeChange,
+  slideDirectionChange,
   slidingStyleChange,
 } from '@pascal-app/core/building'
 import {
@@ -1104,7 +1105,7 @@ export default function DoorPanel() {
                       : i18n._({ id: 'node.door.panel.panel', message: 'Panel' })}
                 </span>
                 <SegmentedControl
-                  onChange={(v) => handleUpdate({ slideDirection: v })}
+                  onChange={(v) => handleUpdate(slideDirectionChange(node, v))}
                   options={[
                     {
                       label: i18n._({ id: 'node.door.panel.left', message: 'Left' }),

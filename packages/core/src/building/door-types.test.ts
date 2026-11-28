@@ -1,6 +1,13 @@
 import { describe, expect, test } from 'bun:test'
+import { getDoorClearSpan } from '../lib/door-sliding'
 import { DoorNode, doorHandleStyle } from '../schema'
-import { doorTypeChange, doorTypeFields, slidingStyleChange } from './door-types'
+import {
+  doorTypeChange,
+  doorTypeFields,
+  NEW_DOOR_FRAME_THICKNESS,
+  slideDirectionChange,
+  slidingStyleChange,
+} from './door-types'
 import { doorStyleLook, doorStylesOf } from './opening-style-presets'
 
 /**
@@ -84,6 +91,58 @@ describe("the sliding door panel's Layout row", () => {
     expect(patio.sidelightLeft).toBeUndefined()
     expect(patio.segments).toEqual(doorTypeFields('sliding').segments!)
     expect(doorStylesOf(apply(modern, 'patio'))).toEqual(['modern'])
+  })
+})
+
+describe("the sliding door panel's Panel row", () => {
+  // A door placed in the editor, with its thin frame members.
+  const sliding = (fields: Partial<DoorNode> = {}) =>
+    DoorNode.parse({
+      id: 'door_direction',
+      frameThickness: NEW_DOOR_FRAME_THICKNESS,
+      ...doorTypeFields('sliding'),
+      ...fields,
+    })
+  const layout = (door: DoorNode, style: DoorNode['slidingStyle'] & string) =>
+    DoorNode.parse({ ...door, ...slidingStyleChange(door, style) })
+  const turn = (door: DoorNode, direction: DoorNode['slideDirection']) =>
+    DoorNode.parse({ ...door, ...slideDirectionChange(door, direction) })
+  const clearWidth = (door: DoorNode) => {
+    const { left, right } = getDoorClearSpan(door)
+    return right - left
+  }
+
+  test('a single door made right after its layout parks behind a panel on the right', () => {
+    const door = turn(layout(sliding(), 'single'), 'right')
+    expect(door.slideDirection).toBe('right')
+    expect(door.sidelightRight).toBeCloseTo(1.03, 9)
+    expect(door.sidelightLeft).toBeUndefined()
+    expect(clearWidth(door)).toBeCloseTo(0.96, 9)
+    // The same door as Right then Single.
+    const first = layout(sliding({ slideDirection: 'right' }), 'single')
+    expect(door).toMatchObject({
+      sidelightLeft: first.sidelightLeft,
+      sidelightRight: first.sidelightRight,
+    })
+  })
+
+  test('a telescopic door made right after its layout keeps its panel on the parking side', () => {
+    const left = layout(sliding(), 'telescopic')
+    const door = turn(left, 'right')
+    expect(door.sidelightRight).toBe(left.sidelightLeft!)
+    expect(door.sidelightLeft).toBeUndefined()
+    expect(clearWidth(door)).toBeCloseTo(clearWidth(left), 9)
+    expect(clearWidth(door)).toBeCloseTo(1.46, 9)
+    expect(turn(door, 'left')).toMatchObject({ sidelightLeft: left.sidelightLeft })
+  })
+
+  test('only the direction changes for bi-parting, patio and bypass doors', () => {
+    for (const door of [layout(sliding(), 'bi-parting'), sliding(), layout(sliding(), 'bypass')]) {
+      expect(slideDirectionChange(door, 'right')).toEqual({ slideDirection: 'right' })
+    }
+    // Choosing the current direction again leaves a one-sided door's panel alone.
+    const single = layout(sliding(), 'single')
+    expect(slideDirectionChange(single, 'left')).toEqual({ slideDirection: 'left' })
   })
 })
 
