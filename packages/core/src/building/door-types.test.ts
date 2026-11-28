@@ -196,6 +196,24 @@ describe('a chosen leaf look through layout and type changes', () => {
       }
     })
 
+  test('a custom leaf keeps its segments through every layout, with its paint', () => {
+    const custom = {
+      segments: [
+        { ...doorStyleLook('glass').segments[0]!, heightRatio: 0.3, columnRatios: [0.3, 0.7] },
+        { ...doorStyleLook('modern').segments[0]!, heightRatio: 0.7 },
+      ],
+      contentPadding: [0.05, 0.06] as [number, number],
+    }
+    let door = sliding(custom)
+    expect(doorStylesOf(door)).toEqual([])
+    for (const [layout, count] of layouts) {
+      door = apply(door, layout, count)
+      expect([layout, door.segments]).toEqual([layout, custom.segments])
+      expect([layout, door.contentPadding]).toEqual([layout, custom.contentPadding])
+      expect(door.slots).toEqual(slots)
+    }
+  })
+
   test('an all-glass automatic door keeps its look between automatic layouts', () => {
     let door = sliding()
     for (const [layout, count] of layouts.slice(0, 6)) {

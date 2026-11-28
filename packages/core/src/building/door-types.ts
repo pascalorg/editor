@@ -7,6 +7,7 @@ import {
   type DoorStyleLook,
   doorStyleLook,
   doorStylesOf,
+  sameDoorLook,
 } from './opening-style-presets'
 
 // The schema keeps 0.05 m for saved doors that omit the field (E-003).
@@ -218,13 +219,15 @@ function slidingStyleOwnLook(style: DoorSlidingStyle): DoorStyleLook {
 /**
  * The door panel's Layout row for a sliding door: the style's leaves, written both ways (a door
  * made patio again gets back a count `slidingPanels` draws), an outboard style's size and side
- * panels (patio and bypass have none), and its own look unless the person chose one.
+ * panels (patio and bypass have none), and its own look unless the person chose one (a style or
+ * custom segments).
  */
 export function slidingStyleChange(door: DoorNode, style: DoorSlidingStyle): Partial<DoorNode> {
-  const [current] = doorStylesOf(door)
+  const current = { segments: door.segments, contentPadding: door.contentPadding }
+  const [chosen] = doorStylesOf(current)
   const own = slidingStyleOwnLook(door.slidingStyle ?? 'patio')
-  const kept = current && !doorStylesOf(own).includes(current) ? current : undefined
-  const look = kept ? doorStyleLook(kept) : slidingStyleOwnLook(style)
+  const isOwn = sameDoorLook(current, own) || (!!chosen && doorStylesOf(own).includes(chosen))
+  const look = isOwn ? slidingStyleOwnLook(style) : chosen ? doorStyleLook(chosen) : current
   if (style === 'patio' || style === 'bypass') {
     const fromOutboard = isOutboardSlidingStyle(door.slidingStyle)
     return {

@@ -134,6 +134,11 @@ const same = (a: unknown, b: unknown): boolean => {
   return a === b
 }
 
+/** Whether two leaves are the same look, to within float noise. */
+export function sameDoorLook(a: DoorStyleLook, b: DoorStyleLook): boolean {
+  return same(a.segments, b.segments) && same(a.contentPadding, b.contentPadding)
+}
+
 /** The styles a door's leaf is, in list order: none for a leaf made by hand (the panel's Custom). */
 export function doorStylesOf(door: DoorStyleLook): DoorStyle[] {
   const { segments, contentPadding } = door
