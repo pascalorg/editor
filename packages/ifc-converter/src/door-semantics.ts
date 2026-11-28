@@ -1,4 +1,4 @@
-import type { DoorNode } from '@pascal-app/core'
+import { type DoorNode, isOutboardSlidingStyle } from '@pascal-app/core'
 
 type DoorStyle = Partial<DoorNode>
 
@@ -122,4 +122,15 @@ export function doorGlazingStyle(door: DoorNode, glazingAreaFraction: unknown): 
     segments: glazedSegments,
     contentPadding: [0.04, 0.05],
   }
+}
+
+/**
+ * An automatic sliding door read back with Pset_DoorCommon.HasDrive gets the exposed operator the
+ * door panel gives it: IFC says the door is powered, not how its operator is housed.
+ */
+export function doorDriveStyle(door: DoorNode, hasDrive: unknown): DoorStyle {
+  const powered = hasDrive === true || String(hasDrive).toUpperCase() === 'T'
+  return powered && door.doorType === 'sliding' && isOutboardSlidingStyle(door.slidingStyle)
+    ? { operator: 'exposed' }
+    : {}
 }
