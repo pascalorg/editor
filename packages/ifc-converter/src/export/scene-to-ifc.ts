@@ -31,6 +31,7 @@ import {
   prepareSlabPolygonContext,
   resolveCeilingHeight,
   resolveWallExteriorSide,
+  resolveWallTop,
   type SlabNode,
   type StairNode,
   type StairSegmentNode,
@@ -91,6 +92,16 @@ export interface IfcExportInput {
   onlyVisible?: boolean
   /** Node kinds left out entirely, with their descendants. */
   excludedNodeTypes?: readonly string[]
+  /**
+   * Vertical extent of a wall body. `attach` (default) is Pascal's model: a
+   * wall whose height is the storey height is plane-bound, so a slab on the
+   * level above shortens it (Revit-style automatic attach). `storey` keeps the
+   * authored extent — the wall runs the full storey height and overlaps the
+   * floor structure above, which is how a source IFC that draws walls
+   * storey-to-storey authors them. Use `storey` to reproduce such a source
+   * exactly; `attach` is the clean solid model (no double-counted volume).
+   */
+  wallTop?: 'attach' | 'storey'
 }
 
 export interface IfcExportSkip {
@@ -103,6 +114,10 @@ export interface IfcExportSummary {
   /** Exported building elements and spaces, by IFC class. */
   elements: Record<string, number>
   skipped: IfcExportSkip[]
+  /** The conventions this file was written with; a reader can tell clamp/miter from authored geometry. */
+  settings: {
+    wallTop: 'attach' | 'storey'
+  }
 }
 
 export interface IfcExportResult {
@@ -314,6 +329,7 @@ export function buildIfcExport(input: IfcExportInput): IfcExportResult {
   const timestamp = input.timestamp ?? new Date()
   const projectName = input.projectName?.trim() || 'Pascal project'
   const excludedTypes = new Set(input.excludedNodeTypes ?? [])
+  const wallTop = input.wallTop ?? 'attach'
 
   const parentOf = (node: AnyNode): AnyNode | undefined =>
     node.parentId ? nodes[node.parentId] : undefined
@@ -909,8 +925,17 @@ export function buildIfcExport(input: IfcExportInput): IfcExportResult {
       const chord = Math.hypot(endPlan[0] - startPlan[0], endPlan[1] - startPlan[1])
       const support = wallSupportForNodes(wall, nodes)
       const base = support.elevation
-      const startTop = getWallTop(wall, levelId, nodes as Record<AnyNodeId, AnyNode>, base, 0)
-      const endTop = getWallTop(wall, levelId, nodes as Record<AnyNodeId, AnyNode>, base, 1)
+      const storeyHeight = (nodes[levelId] as { height?: number } | undefined)?.height ?? null
+      // `storey` keeps the authored wall plane even when a slab on the level
+      // above covers it; `attach` lets that slab shorten the wall (core's rule).
+      const startTop =
+        wallTop === 'storey'
+          ? resolveWallTop(wall, storeyHeight ?? base, base, storeyHeight, 0)
+          : getWallTop(wall, levelId, nodes as Record<AnyNodeId, AnyNode>, base, 0)
+      const endTop =
+        wallTop === 'storey'
+          ? resolveWallTop(wall, storeyHeight ?? base, base, storeyHeight, 1)
+          : getWallTop(wall, levelId, nodes as Record<AnyNodeId, AnyNode>, base, 1)
       const top = Math.max(startTop, endTop)
       const cells = wallBaseCells(wall, support, top)
       if (chord < 1e-6 || cells.every((cell) => top - cell.bottom <= 1e-4)) {
@@ -931,10 +956,7 @@ export function buildIfcExport(input: IfcExportInput): IfcExportResult {
         : [[0, 0] as Vec2, [chord, 0] as Vec2]
       const thickness = wall.thickness ?? DEFAULT_WALL_THICKNESS
       const faces = getWallFaceOffsets(wall)
-      const planFootprint = getWallPlanFootprint(wall, miters).map((p): [number, number] => [
-        p.x,
-        p.y,
-      ])
+      const planFootprint = getWallPlanFootprint(wall, miters).map((p): [number, number] => [p.x, p.y])
       let footprint = cleanRing(planFootprint.map(([x, z]) => toWallLocal(x, z)))
       if (footprint.length === 0) {
         footprint = [
@@ -1689,7 +1711,14 @@ export function buildIfcExport(input: IfcExportInput): IfcExportResult {
     schema: 'IFC4',
   })
 
-  return { ifc, summary: { elements: elementCounts, skipped } }
+  return {
+    ifc,
+    summary: {
+      elements: elementCounts,
+      skipped,
+      settings: { wallTop },
+    },
+  }
 }
 
 const CEILING_THICKNESS = 0.01
