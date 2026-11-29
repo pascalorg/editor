@@ -100,8 +100,16 @@ function cornerScene(): Record<string, AnyNode> {
 
 /** World-space bounding box of an IFC element as web-ifc tessellates it (IFC Z-up). */
 function boundsOf(modelID: number, expressID: number): Bounds {
-  const min: [number, number, number] = [Number.POSITIVE_INFINITY, Number.POSITIVE_INFINITY, Number.POSITIVE_INFINITY]
-  const max: [number, number, number] = [Number.NEGATIVE_INFINITY, Number.NEGATIVE_INFINITY, Number.NEGATIVE_INFINITY]
+  const min: [number, number, number] = [
+    Number.POSITIVE_INFINITY,
+    Number.POSITIVE_INFINITY,
+    Number.POSITIVE_INFINITY,
+  ]
+  const max: [number, number, number] = [
+    Number.NEGATIVE_INFINITY,
+    Number.NEGATIVE_INFINITY,
+    Number.NEGATIVE_INFINITY,
+  ]
   const flat = api.GetFlatMesh(modelID, expressID)
   for (let g = 0; g < flat.geometries.size(); g++) {
     const placed = flat.geometries.get(g)
