@@ -15,9 +15,7 @@ async function wallOf(builder: IfcBuilder) {
     // and trims ends, which is not what this test measures.
     simplify: false,
   })
-  const walls = Object.values(scene.nodes).filter(
-    (node): node is WallNode => node.type === 'wall',
-  )
+  const walls = Object.values(scene.nodes).filter((node): node is WallNode => node.type === 'wall')
   expect(walls.length).toBe(1)
   return walls[0]!
 }
