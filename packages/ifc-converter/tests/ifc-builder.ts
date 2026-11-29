@@ -23,9 +23,7 @@ export class IfcBuilder {
 
   constructor(options: { elevation?: number } = {}) {
     this.elevation = options.elevation ?? 0
-    this.storeyAxis = this.add(
-      `IFCAXIS2PLACEMENT3D(#${this.point([0, 0, this.elevation])},$,$)`,
-    )
+    this.storeyAxis = this.add(`IFCAXIS2PLACEMENT3D(#${this.point([0, 0, this.elevation])},$,$)`)
   }
 
   private add(entity: string): number {
@@ -185,17 +183,19 @@ export class IfcBuilder {
    * flight with no representation, the way many exporters write the steps on
    * the IfcStair and leave the flight empty.
    */
-  stair(options: {
-    at?: Vec2
-    width?: number
-    run?: number
-    rise?: number
-    risers?: number
-    treads?: number
-    riserHeight?: number
-    treadLength?: number
-    withBody?: boolean
-  } = {}) {
+  stair(
+    options: {
+      at?: Vec2
+      width?: number
+      run?: number
+      rise?: number
+      risers?: number
+      treads?: number
+      riserHeight?: number
+      treadLength?: number
+      withBody?: boolean
+    } = {},
+  ) {
     const at = options.at ?? [0, 0]
     const width = options.width ?? 1.0
     const run = options.run ?? 4.2
