@@ -12,6 +12,7 @@ import {
   fenceFeaturePlacementIssue,
   fenceWithFeatures,
   type GridEvent,
+  randomId,
   useLiveNodeOverrides,
 } from '@pascal-app/core'
 import {
@@ -28,7 +29,7 @@ export default function FenceFeatureTool({ kind }: { kind: 'gate' | 'opening' })
   useEffect(() => {
     let previewId: FenceNode['id'] | undefined
     let finished = false
-    const featureId = crypto.randomUUID()
+    const featureId = randomId()
     const clear = () => {
       if (!previewId) return
       useLiveNodeOverrides.getState().clearFields(previewId, ['features'])
