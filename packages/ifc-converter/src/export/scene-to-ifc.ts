@@ -956,7 +956,10 @@ export function buildIfcExport(input: IfcExportInput): IfcExportResult {
         : [[0, 0] as Vec2, [chord, 0] as Vec2]
       const thickness = wall.thickness ?? DEFAULT_WALL_THICKNESS
       const faces = getWallFaceOffsets(wall)
-      const planFootprint = getWallPlanFootprint(wall, miters).map((p): [number, number] => [p.x, p.y])
+      const planFootprint = getWallPlanFootprint(wall, miters).map((p): [number, number] => [
+        p.x,
+        p.y,
+      ])
       let footprint = cleanRing(planFootprint.map(([x, z]) => toWallLocal(x, z)))
       if (footprint.length === 0) {
         footprint = [
