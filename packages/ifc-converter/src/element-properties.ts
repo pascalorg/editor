@@ -42,10 +42,12 @@ export interface ImportedPropertyStats {
 
 /** Unwraps web-ifc's `{ value }` / `{ label, value }` value selects. */
 function scalarValue(value: unknown): StoredPropertyValue | null {
-  if (typeof value === 'string' || typeof value === 'number' || typeof value === 'boolean') return value
+  if (typeof value === 'string' || typeof value === 'number' || typeof value === 'boolean')
+    return value
   if (!value || typeof value !== 'object') return null
   const inner = (value as { value?: unknown }).value
-  if (typeof inner === 'string' || typeof inner === 'number' || typeof inner === 'boolean') return inner
+  if (typeof inner === 'string' || typeof inner === 'number' || typeof inner === 'boolean')
+    return inner
   return null
 }
 
@@ -83,7 +85,9 @@ export function importElementProperties(
     if (!definition) continue
     const name = definition.Name?.value
     if (typeof name !== 'string' || !name) continue
-    const relatedExpressIds: number[] = (rel.RelatedObjects ?? []).map((ref: { value: number }) => ref.value)
+    const relatedExpressIds: number[] = (rel.RelatedObjects ?? []).map(
+      (ref: { value: number }) => ref.value,
+    )
     const owners = relatedExpressIds.flatMap((expressID) => {
       const nodeId = expressIdToNodeId.get(expressID)
       return nodeId && nodes[nodeId] ? [[expressID, nodeId] as const] : []

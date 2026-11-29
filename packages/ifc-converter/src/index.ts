@@ -29,8 +29,8 @@ import * as WebIFC from 'web-ifc'
 import { extractBeamGeometry } from './beam-geometry'
 import { type IfcConversionSimplificationOptions, simplifyConvertedSceneGraph } from './cleanup'
 import { importCollections } from './collections'
-import { importElementProperties } from './element-properties'
 import { doorGlazingStyle, doorStyleFromIfcOperation } from './door-semantics'
+import { importElementProperties } from './element-properties'
 import {
   emptyConversionReport,
   type IfcConversionReport,

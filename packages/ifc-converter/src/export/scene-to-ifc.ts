@@ -488,7 +488,8 @@ export function buildIfcExport(input: IfcExportInput): IfcExportResult {
       for (const [propertyName, value] of Object.entries(properties ?? {})) {
         // A bare real is read back as a string by some IFC readers; an explicit
         // IFCREAL keeps it a number across the round trip.
-        if (typeof value === 'number' && Number.isFinite(value)) entries.push([propertyName, typed('IFCREAL', value)])
+        if (typeof value === 'number' && Number.isFinite(value))
+          entries.push([propertyName, typed('IFCREAL', value)])
         else if (typeof value === 'boolean') entries.push([propertyName, bool(value)])
         else if (typeof value === 'string') entries.push([propertyName, label(value)])
       }
@@ -988,7 +989,10 @@ export function buildIfcExport(input: IfcExportInput): IfcExportResult {
         : [[0, 0] as Vec2, [chord, 0] as Vec2]
       const thickness = wall.thickness ?? DEFAULT_WALL_THICKNESS
       const faces = getWallFaceOffsets(wall)
-      const planFootprint = getWallPlanFootprint(wall, miters).map((p): [number, number] => [p.x, p.y])
+      const planFootprint = getWallPlanFootprint(wall, miters).map((p): [number, number] => [
+        p.x,
+        p.y,
+      ])
       let footprint = cleanRing(planFootprint.map(([x, z]) => toWallLocal(x, z)))
       if (footprint.length === 0) {
         footprint = [
@@ -1378,7 +1382,9 @@ export function buildIfcExport(input: IfcExportInput): IfcExportResult {
     const grossArea = regions.reduce((sum, region) => sum + ringArea(region.outer), 0)
     const netArea = regions.reduce(
       (sum, region) =>
-        sum + ringArea(region.outer) - region.holes.reduce((holes, hole) => holes + ringArea(hole), 0),
+        sum +
+        ringArea(region.outer) -
+        region.holes.reduce((holes, hole) => holes + ringArea(hole), 0),
       0,
     )
     model.quantities(
