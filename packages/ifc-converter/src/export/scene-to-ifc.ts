@@ -91,6 +91,13 @@ export interface IfcExportInput {
   onlyVisible?: boolean
   /** Node kinds left out entirely, with their descendants. */
   excludedNodeTypes?: readonly string[]
+  /**
+   * Wall ends at junctions. `miter` (default) cuts each end at the adjoining
+   * wall's face so solids do not overlap; `none` keeps the full authored
+   * footprint from axis end to axis end, which reproduces a source IFC whose
+   * walls overlap at corners.
+   */
+  junctionTrim?: 'miter' | 'none'
 }
 
 export interface IfcExportSkip {
@@ -103,6 +110,8 @@ export interface IfcExportSummary {
   /** Exported building elements and spaces, by IFC class. */
   elements: Record<string, number>
   skipped: IfcExportSkip[]
+  /** The junction convention this file was written with. */
+  settings: { junctionTrim: 'miter' | 'none' }
 }
 
 export interface IfcExportResult {
@@ -314,6 +323,7 @@ export function buildIfcExport(input: IfcExportInput): IfcExportResult {
   const timestamp = input.timestamp ?? new Date()
   const projectName = input.projectName?.trim() || 'Pascal project'
   const excludedTypes = new Set(input.excludedNodeTypes ?? [])
+  const junctionTrim = input.junctionTrim ?? 'miter'
 
   const parentOf = (node: AnyNode): AnyNode | undefined =>
     node.parentId ? nodes[node.parentId] : undefined
@@ -931,10 +941,12 @@ export function buildIfcExport(input: IfcExportInput): IfcExportResult {
         : [[0, 0] as Vec2, [chord, 0] as Vec2]
       const thickness = wall.thickness ?? DEFAULT_WALL_THICKNESS
       const faces = getWallFaceOffsets(wall)
-      const planFootprint = getWallPlanFootprint(wall, miters).map((p): [number, number] => [
-        p.x,
-        p.y,
-      ])
+      // `none` skips the junction miter: the footprint is the profile rectangle
+      // from axis end to axis end, so walls meet as the source drew them.
+      const planFootprint = getWallPlanFootprint(
+        wall,
+        junctionTrim === 'none' ? { junctionData: new Map(), junctions: new Map() } : miters,
+      ).map((p): [number, number] => [p.x, p.y])
       let footprint = cleanRing(planFootprint.map(([x, z]) => toWallLocal(x, z)))
       if (footprint.length === 0) {
         footprint = [
@@ -1689,7 +1701,7 @@ export function buildIfcExport(input: IfcExportInput): IfcExportResult {
     schema: 'IFC4',
   })
 
-  return { ifc, summary: { elements: elementCounts, skipped } }
+  return { ifc, summary: { elements: elementCounts, skipped, settings: { junctionTrim } } }
 }
 
 const CEILING_THICKNESS = 0.01
