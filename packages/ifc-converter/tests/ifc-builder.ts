@@ -15,6 +15,18 @@ export class IfcBuilder {
   private nextGuid = 100
   private readonly contained: number[] = []
   private readonly spaces: number[] = []
+  /** Elevation of the single storey, metres (IFC datum, may be negative). */
+  private readonly elevation: number
+
+  /** Placement of the storey: at its own elevation, as authoring tools write it. */
+  private readonly storeyAxis: number
+
+  constructor(options: { elevation?: number } = {}) {
+    this.elevation = options.elevation ?? 0
+    this.storeyAxis = this.add(
+      `IFCAXIS2PLACEMENT3D(#${this.point([0, 0, this.elevation])},$,$)`,
+    )
+  }
 
   private add(entity: string): number {
     const id = this.nextId++
@@ -121,6 +133,103 @@ export class IfcBuilder {
       this.add(`IFCRELASSOCIATESMATERIAL(${this.guid()},$,$,$,(#${wall}),#${usage})`)
     }
     return { wall, placement }
+  }
+
+  /**
+   * A wall whose body is a positioned rectangle profile and which carries no
+   * Axis curve — the authoring pattern where the profile's own Position places
+   * it along the wall (a rectangle centred on its origin, then moved by
+   * (length/2, 0)). `profileRotation` rotates that profile in its own frame.
+   */
+  rectangleProfileWall(options: {
+    start: Vec2
+    end: Vec2
+    thickness: number
+    height?: number
+    profileOffset?: Vec2
+    profileRotation?: number
+    /** Profile XDim/YDim, when the rectangle is not the wall's own length × thickness. */
+    profileDims?: [number, number]
+  }) {
+    const dx = options.end[0] - options.start[0]
+    const dy = options.end[1] - options.start[1]
+    const length = Math.hypot(dx, dy)
+    const placement = this.placement(
+      [options.start[0], options.start[1], 0],
+      [dx / length, dy / length, 0],
+    )
+    const offset = options.profileOffset ?? [length / 2, 0]
+    const rotation = options.profileRotation ?? 0
+    const position = this.add(
+      `IFCAXIS2PLACEMENT2D(#${this.point(offset)}${
+        rotation ? `,#${this.direction([Math.cos(rotation), Math.sin(rotation)])}` : ''
+      })`,
+    )
+    const [xDim, yDim] = options.profileDims ?? [length, options.thickness]
+    const profile = this.add(
+      `IFCRECTANGLEPROFILEDEF(.AREA.,$,#${position},${num(xDim)},${num(yDim)})`,
+    )
+    const solid = this.add(
+      `IFCEXTRUDEDAREASOLID(#${profile},#6,#${this.direction([0, 0, 1])},${num(options.height ?? 2.7)})`,
+    )
+    const body = this.add(`IFCSHAPEREPRESENTATION(#8,'Body','SweptSolid',(#${solid}))`)
+    const wall = this.add(
+      `IFCWALL(${this.guid()},$,'Wall',$,$,#${placement},#${this.shape(body)},$,.STANDARD.)`,
+    )
+    this.contained.push(wall)
+    return { wall, placement }
+  }
+
+  /**
+   * A stair with one decomposed IfcStairFlight. `withBody: false` authors the
+   * flight with no representation, the way many exporters write the steps on
+   * the IfcStair and leave the flight empty.
+   */
+  stair(options: {
+    at?: Vec2
+    width?: number
+    run?: number
+    rise?: number
+    risers?: number
+    treads?: number
+    riserHeight?: number
+    treadLength?: number
+    withBody?: boolean
+  } = {}) {
+    const at = options.at ?? [0, 0]
+    const width = options.width ?? 1.0
+    const run = options.run ?? 4.2
+    const rise = options.rise ?? 2.9
+    const risers = options.risers ?? 16
+    const treads = options.treads ?? 15
+    const riserHeight = options.riserHeight ?? rise / risers
+    const treadLength = options.treadLength ?? run / treads
+    const placement = this.placement([at[0], at[1], 0])
+    const representation =
+      options.withBody === false
+        ? '$'
+        : `#${this.shape(
+            this.body(
+              [
+                [0, 0],
+                [width, 0],
+                [width, run],
+                [0, run],
+              ],
+              rise,
+            ),
+          )}`
+    const stair = this.add(
+      `IFCSTAIR(${this.guid()},$,'Stair',$,$,#${placement},${representation},$,.STRAIGHT_RUN_STAIR.)`,
+    )
+    const flight = this.add(
+      `IFCSTAIRFLIGHT(${this.guid()},$,'Flight',$,$,#${placement},$,$,${risers},${treads},${num(
+        riserHeight,
+      )},${num(treadLength)},.STRAIGHT.)`,
+    )
+    this.add(`IFCRELAGGREGATES(${this.guid()},$,$,$,#${stair},(#${flight}))`)
+    this.contained.push(stair)
+    return { stair, flight }
   }
 
   /** A door centred `station` metres along the wall from its start. */
@@ -256,8 +365,8 @@ export class IfcBuilder {
       '#22=IFCLOCALPLACEMENT(#13,#6);',
       "#23=IFCBUILDING('0000000000000000000004',$,'Building',$,$,#22,$,$,.ELEMENT.,$,$,$);",
       "#24=IFCRELAGGREGATES('0000000000000000000005',$,$,$,#14,(#23));",
-      '#32=IFCLOCALPLACEMENT(#22,#6);',
-      "#33=IFCBUILDINGSTOREY('0000000000000000000006',$,'Ground',$,$,#32,$,$,.ELEMENT.,0.);",
+      `#32=IFCLOCALPLACEMENT(#22,#${this.storeyAxis});`,
+      `#33=IFCBUILDINGSTOREY('0000000000000000000006',$,'Ground',$,$,#32,$,$,.ELEMENT.,${num(this.elevation)});`,
       "#34=IFCRELAGGREGATES('0000000000000000000007',$,$,$,#23,(#33));",
       ...this.lines,
       ...(this.contained.length
