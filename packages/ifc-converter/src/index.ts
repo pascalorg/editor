@@ -2741,7 +2741,9 @@ export async function convertIfcToPascalWithReport(
       const relatingId = relation.RelatingObject?.value
       if (typeof relatingId !== 'number') continue
       const children = aggregatedChildren.get(relatingId) ?? []
-      for (const objectRef of Array.isArray(relation.RelatedObjects) ? relation.RelatedObjects : []) {
+      for (const objectRef of Array.isArray(relation.RelatedObjects)
+        ? relation.RelatedObjects
+        : []) {
         if (typeof objectRef?.value === 'number') children.push(objectRef.value)
       }
       if (children.length > 0) aggregatedChildren.set(relatingId, children)
@@ -2770,8 +2772,10 @@ export async function convertIfcToPascalWithReport(
         )
         const risers = specs.reduce((sum, spec) => sum + Math.max(0, Math.round(spec.risers)), 0)
         const treads = specs.reduce((sum, spec) => sum + Math.max(0, Math.round(spec.treads)), 0)
-        const rise = specs.reduce((sum, spec) => sum + spec.risers * spec.riserHeight, 0) * unitFactor
-        const going = specs.reduce((sum, spec) => sum + spec.treads * spec.treadLength, 0) * unitFactor
+        const rise =
+          specs.reduce((sum, spec) => sum + spec.risers * spec.riserHeight, 0) * unitFactor
+        const going =
+          specs.reduce((sum, spec) => sum + spec.treads * spec.treadLength, 0) * unitFactor
         if (!(rise > 0)) throw new Error('No risers or riser height')
 
         // The placement's X axis is the usual run direction; the body then
@@ -2786,7 +2790,10 @@ export async function convertIfcToPascalWithReport(
           angle += Math.PI / 2
           footprint = stairBodyFootprint(primitives, angle)
         }
-        const origin = toPascalPoint(worldToScene(transformPoint3(worldMat, [0, 0, 0])), levelElevation)
+        const origin = toPascalPoint(
+          worldToScene(transformPoint3(worldMat, [0, 0, 0])),
+          levelElevation,
+        )
         const start = footprint?.start
         const position: [number, number, number] = [
           start ? start[0] : origin[0]!,
@@ -2807,11 +2814,12 @@ export async function convertIfcToPascalWithReport(
           visible: true,
           position,
           rotation: angle,
-          stairType: predefinedType === 'SPIRAL_STAIR'
-            ? 'spiral'
-            : predefinedType === 'CURVED_RUN_STAIR'
-              ? 'curved'
-              : 'straight',
+          stairType:
+            predefinedType === 'SPIRAL_STAIR'
+              ? 'spiral'
+              : predefinedType === 'CURVED_RUN_STAIR'
+                ? 'curved'
+                : 'straight',
           fromLevelId: parentNodeId ?? null,
           width,
           stepCount,

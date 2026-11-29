@@ -9,11 +9,10 @@ const wasmPath = `${dirname(fileURLToPath(import.meta.resolve('web-ifc')))}/`
 const MM = 3
 
 async function importStairs(builder: IfcBuilder) {
-  return convertIfcToPascalWithReport(
-    new TextEncoder().encode(builder.toString()),
-    undefined,
-    { wasmPath, simplify: false },
-  )
+  return convertIfcToPascalWithReport(new TextEncoder().encode(builder.toString()), undefined, {
+    wasmPath,
+    simplify: false,
+  })
 }
 
 // IfcStair used to be in no converter and in no fallback: the stair, its
