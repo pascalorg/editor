@@ -299,6 +299,39 @@ export class IfcModel {
     )
     this.rel('IFCRELDEFINESBYPROPERTIES', `${seed}:rel:${name}`, relatedObjects, set)
   }
+
+  /**
+   * One IfcElementQuantity set with quantities of mixed kinds. IFC has a
+   * separate entity per kind, so the kind is explicit: writing a 2.9 m height
+   * as an area (or a NetFloorArea as a length) is the classic quantity bug.
+   */
+  quantities(
+    seed: string,
+    name: string,
+    quantities: Array<[string, 'length' | 'area' | 'volume' | 'count', number]>,
+    relatedObjects: StepRef[],
+  ): void {
+    const entity = {
+      length: 'IFCQUANTITYLENGTH',
+      area: 'IFCQUANTITYAREA',
+      volume: 'IFCQUANTITYVOLUME',
+      count: 'IFCQUANTITYCOUNT',
+    } as const
+    const refs = quantities
+      .filter(([, , value]) => Number.isFinite(value))
+      .map(([qName, kind, value]) => this.step.add(entity[kind], qName, null, null, value, null))
+    if (refs.length === 0 || relatedObjects.length === 0) return
+    const set = this.step.add(
+      'IFCELEMENTQUANTITY',
+      this.guid(`${seed}:qto:${name}`),
+      this.ownerHistory,
+      name,
+      null,
+      null,
+      refs,
+    )
+    this.rel('IFCRELDEFINESBYPROPERTIES', `${seed}:rel:${name}`, relatedObjects, set)
+  }
 }
 
 export const label = (value: string) => typed('IFCLABEL', value)

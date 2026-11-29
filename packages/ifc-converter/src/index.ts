@@ -29,6 +29,7 @@ import * as WebIFC from 'web-ifc'
 import { extractBeamGeometry } from './beam-geometry'
 import { type IfcConversionSimplificationOptions, simplifyConvertedSceneGraph } from './cleanup'
 import { importCollections } from './collections'
+import { importElementProperties } from './element-properties'
 import { doorGlazingStyle, doorStyleFromIfcOperation } from './door-semantics'
 import {
   emptyConversionReport,
@@ -2940,6 +2941,8 @@ export async function convertIfcToPascalWithReport(
   fitSitePolygons()
 
   const collections = importCollections(ifcApi, modelID, nodes, expressIdToNodeId)
+  const propertyStats = importElementProperties(ifcApi, modelID, expressIdToNodeId, nodes)
+  if (propertyStats.psets || propertyStats.quantities) report.properties = propertyStats
   ifcApi.CloseModel(modelID)
 
   progress('Building scene graph...', 95)
