@@ -1292,7 +1292,8 @@ export default function DoorPanel() {
 
       {showHardwareSection && (
         <PanelSection title={i18n._({ id: 'node.door.panel.hardware', message: 'Hardware' })}>
-          {isSwingDoor && (
+          {/* An automatic door's handle is a flush pull on its leading leaves: no style to pick. */}
+          {(isSwingDoor || isOutboardSliding) && (
             <>
               <ToggleControl
                 checked={node.handle}
@@ -1301,20 +1302,22 @@ export default function DoorPanel() {
               />
               {node.handle && (
                 <div className="mt-1 flex flex-col gap-1">
-                  <div className="space-y-1">
-                    <span className="font-medium text-[10px] text-muted-foreground/80 uppercase tracking-wider">
-                      {i18n._({ id: 'node.door.panel.handleStyle', message: 'Style' })}
-                    </span>
-                    {/* An explicit pick is stored even for Lever: absence only means a saved door. */}
-                    <SegmentedControl
-                      onChange={(v) => handleUpdate({ handleStyle: v })}
-                      options={HANDLE_STYLES.map((style) => ({
-                        label: i18n._(HANDLE_STYLE_LABELS[style]),
-                        value: style,
-                      }))}
-                      value={doorHandleStyle(node)}
-                    />
-                  </div>
+                  {isSwingDoor && (
+                    <div className="space-y-1">
+                      <span className="font-medium text-[10px] text-muted-foreground/80 uppercase tracking-wider">
+                        {i18n._({ id: 'node.door.panel.handleStyle', message: 'Style' })}
+                      </span>
+                      {/* An explicit pick is stored even for Lever: absence only means a saved door. */}
+                      <SegmentedControl
+                        onChange={(v) => handleUpdate({ handleStyle: v })}
+                        options={HANDLE_STYLES.map((style) => ({
+                          label: i18n._(HANDLE_STYLE_LABELS[style]),
+                          value: style,
+                        }))}
+                        value={doorHandleStyle(node)}
+                      />
+                    </div>
+                  )}
                   <SliderControl
                     label={i18n._({ id: 'node.door.panel.height', message: 'Height' })}
                     max={node.height - 0.1}
@@ -1327,6 +1330,10 @@ export default function DoorPanel() {
                   />
                 </div>
               )}
+            </>
+          )}
+          {isSwingDoor && (
+            <>
               <div className="mt-1 flex flex-col gap-1.5 border-border/50 border-t pt-2">
                 <ToggleControl
                   checked={node.doorCloser}
