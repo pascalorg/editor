@@ -380,6 +380,10 @@ type ExtrusionData = {
   // 'round' carries `radius`; 'rectangular' carries xDim/yDim.
   profileShape: 'round' | 'rectangular' | null
   radius: number | null
+  // IfcProfileDef.Position: the profile's own 2D placement inside the swept
+  // area's frame. Dimension-only profiles (rectangles, circles) have no
+  // OuterCurve to carry it, so the corners are rebuilt through this.
+  profilePlacement: Mat4 | null
   // IfcArbitraryProfileDefWithVoids inner rings, same frame as profilePoints.
   innerCurves: number[][][]
   // ExtrudedDirection in the extrusion Position frame (model axes, unnormalised).
@@ -457,6 +461,23 @@ function extractFromExtrusionItem(
   if (current.SweptArea?.value) {
     const profile = ifcApi.GetLine(modelID, current.SweptArea.value)
 
+    // Profile.Position is part of the profile's geometry, not decoration: a
+    // rectangle centred on its own origin and then translated by Position is
+    // not the same solid as one left at the origin. Profile coordinates are
+    // reported in the swept area's frame, so apply it here, once, and every
+    // reader of profilePoints/innerCurves gets the placed outline.
+    const profilePlacement = profile.Position?.value
+      ? buildAxis2Placement3DMatrix(ifcApi, modelID, profile.Position.value)
+      : null
+    if (profilePlacement) result.profilePlacement = profilePlacement
+    const place = (points: number[][]) =>
+      profilePlacement
+        ? points.map((point) => {
+            const placed = transformPoint3(profilePlacement, [point[0] ?? 0, point[1] ?? 0, 0])
+            return [placed[0] ?? 0, placed[1] ?? 0]
+          })
+        : points
+
     // Detect the profile shape by the fields present rather than the IFC
     // type id — robust across web-ifc versions. IfcCircleProfileDef has a
     // Radius; IfcRectangleProfileDef has XDim/YDim.
@@ -475,12 +496,12 @@ function extractFromExtrusionItem(
     const curveRef = profile.OuterCurve?.value
     if (curveRef) {
       const pts = readCurvePoints(ifcApi, modelID, curveRef)
-      if (pts.length >= 3) result.profilePoints = pts
+      if (pts.length >= 3) result.profilePoints = place(pts)
     }
     for (const innerRef of Array.isArray(profile.InnerCurves) ? profile.InnerCurves : []) {
       if (!innerRef?.value) continue
       const pts = readCurvePoints(ifcApi, modelID, innerRef.value)
-      if (pts.length >= 3) result.innerCurves.push(pts)
+      if (pts.length >= 3) result.innerCurves.push(place(pts))
     }
   }
 
@@ -495,6 +516,7 @@ function getBodyExtrusionData(ifcApi: WebIFC.IfcAPI, modelID: number, element: a
     profilePoints: null,
     profileShape: null,
     radius: null,
+    profilePlacement: null,
     innerCurves: [],
     direction: null,
   }
@@ -545,6 +567,26 @@ function findExtrusionPosition(ifcApi: WebIFC.IfcAPI, modelID: number, item: any
     }
   }
   return null
+}
+
+// Corners of a dimension-only (IfcRectangleProfileDef) swept area, in the
+// extrusion Position frame: the profile's own Position is applied, so a
+// rectangle authored at (L/2, 0) keeps its offset instead of collapsing onto
+// the placement origin. Returns the ring counter-clockwise.
+function rectangleCorners(body: ExtrusionData): number[][] {
+  const halfX = (body.xDim ?? 0) / 2
+  const halfY = (body.yDim ?? body.xDim ?? 0) / 2
+  const corners: number[][] = [
+    [-halfX, -halfY],
+    [halfX, -halfY],
+    [halfX, halfY],
+    [-halfX, halfY],
+  ]
+  if (!body.profilePlacement) return corners
+  return corners.map(([x, y]) => {
+    const placed = transformPoint3(body.profilePlacement!, [x!, y!, 0])
+    return [placed[0] ?? 0, placed[1] ?? 0]
+  })
 }
 
 // Mesh extents of an element measured in the WALL'S OWN frame: along the
@@ -1256,14 +1298,7 @@ export async function convertIfcToPascalWithReport(
     if (body.profilePoints && body.profilePoints.length >= 3) {
       polygon = toPlan(body.profilePoints)
     } else if (body.xDim && body.yDim) {
-      const hw = body.xDim / 2
-      const hh = body.yDim / 2
-      polygon = toPlan([
-        [-hw, -hh],
-        [hw, -hh],
-        [hw, hh],
-        [-hw, hh],
-      ])
+      polygon = toPlan(rectangleCorners(body))
     }
     if (polygon && polygon.length < 3) polygon = null
     let top: number | null = null
@@ -1628,8 +1663,19 @@ export async function convertIfcToPascalWithReport(
             localStart = [minX, centerY, 0]
             localEnd = [maxX, centerY, 0]
           } else if (body.xDim) {
-            localStart = [-body.xDim / 2, 0, 0]
-            localEnd = [body.xDim / 2, 0, 0]
+            // Rectangle profiles carry their outline in XDim/YDim plus their
+            // own Position. The wall's axis is the profile's own x: from the
+            // midpoint of its −x face to the midpoint of its +x face, both
+            // taken through the profile placement.
+            const corners = rectangleCorners(body)
+            const centreOf = (from: number[], to: number[]) => [
+              (from[0]! + to[0]!) / 2,
+              (from[1]! + to[1]!) / 2,
+            ]
+            const startCentre = centreOf(corners[3]!, corners[0]!)
+            const endCentre = centreOf(corners[1]!, corners[2]!)
+            localStart = [startCentre[0]!, startCentre[1]!, 0]
+            localEnd = [endCentre[0]!, endCentre[1]!, 0]
           }
 
           if (localStart && localEnd) {
