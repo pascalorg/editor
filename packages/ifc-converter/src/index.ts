@@ -19,6 +19,8 @@ import {
   RoofNode,
   SiteNode,
   SlabNode,
+  StairNode,
+  StairSegmentNode,
   WallNode,
   WindowNode,
   ZoneNode,
@@ -380,6 +382,10 @@ type ExtrusionData = {
   // 'round' carries `radius`; 'rectangular' carries xDim/yDim.
   profileShape: 'round' | 'rectangular' | null
   radius: number | null
+  // IfcProfileDef.Position: the profile's own 2D placement inside the swept
+  // area's frame. Dimension-only profiles (rectangles, circles) have no
+  // OuterCurve to carry it, so the corners are rebuilt through this.
+  profilePlacement: Mat4 | null
   // IfcArbitraryProfileDefWithVoids inner rings, same frame as profilePoints.
   innerCurves: number[][][]
   // ExtrudedDirection in the extrusion Position frame (model axes, unnormalised).
@@ -457,6 +463,23 @@ function extractFromExtrusionItem(
   if (current.SweptArea?.value) {
     const profile = ifcApi.GetLine(modelID, current.SweptArea.value)
 
+    // Profile.Position is part of the profile's geometry, not decoration: a
+    // rectangle centred on its own origin and then translated by Position is
+    // not the same solid as one left at the origin. Profile coordinates are
+    // reported in the swept area's frame, so apply it here, once, and every
+    // reader of profilePoints/innerCurves gets the placed outline.
+    const profilePlacement = profile.Position?.value
+      ? buildAxis2Placement3DMatrix(ifcApi, modelID, profile.Position.value)
+      : null
+    if (profilePlacement) result.profilePlacement = profilePlacement
+    const place = (points: number[][]) =>
+      profilePlacement
+        ? points.map((point) => {
+            const placed = transformPoint3(profilePlacement, [point[0] ?? 0, point[1] ?? 0, 0])
+            return [placed[0] ?? 0, placed[1] ?? 0]
+          })
+        : points
+
     // Detect the profile shape by the fields present rather than the IFC
     // type id — robust across web-ifc versions. IfcCircleProfileDef has a
     // Radius; IfcRectangleProfileDef has XDim/YDim.
@@ -475,12 +498,12 @@ function extractFromExtrusionItem(
     const curveRef = profile.OuterCurve?.value
     if (curveRef) {
       const pts = readCurvePoints(ifcApi, modelID, curveRef)
-      if (pts.length >= 3) result.profilePoints = pts
+      if (pts.length >= 3) result.profilePoints = place(pts)
     }
     for (const innerRef of Array.isArray(profile.InnerCurves) ? profile.InnerCurves : []) {
       if (!innerRef?.value) continue
       const pts = readCurvePoints(ifcApi, modelID, innerRef.value)
-      if (pts.length >= 3) result.innerCurves.push(pts)
+      if (pts.length >= 3) result.innerCurves.push(place(pts))
     }
   }
 
@@ -495,6 +518,7 @@ function getBodyExtrusionData(ifcApi: WebIFC.IfcAPI, modelID: number, element: a
     profilePoints: null,
     profileShape: null,
     radius: null,
+    profilePlacement: null,
     innerCurves: [],
     direction: null,
   }
@@ -545,6 +569,26 @@ function findExtrusionPosition(ifcApi: WebIFC.IfcAPI, modelID: number, item: any
     }
   }
   return null
+}
+
+// Corners of a dimension-only (IfcRectangleProfileDef) swept area, in the
+// extrusion Position frame: the profile's own Position is applied, so a
+// rectangle authored at (L/2, 0) keeps its offset instead of collapsing onto
+// the placement origin. Returns the ring counter-clockwise.
+function rectangleCorners(body: ExtrusionData): number[][] {
+  const halfX = (body.xDim ?? 0) / 2
+  const halfY = (body.yDim ?? body.xDim ?? 0) / 2
+  const corners: number[][] = [
+    [-halfX, -halfY],
+    [halfX, -halfY],
+    [halfX, halfY],
+    [-halfX, halfY],
+  ]
+  if (!body.profilePlacement) return corners
+  return corners.map(([x, y]) => {
+    const placed = transformPoint3(body.profilePlacement!, [x!, y!, 0])
+    return [placed[0] ?? 0, placed[1] ?? 0]
+  })
 }
 
 // Mesh extents of an element measured in the WALL'S OWN frame: along the
@@ -856,6 +900,113 @@ function getExtrusionPosition(ifcApi: WebIFC.IfcAPI, modelID: number, element: a
     // fall through
   }
   return null
+}
+
+// --- Stairs ---
+
+type StairFlightSpec = {
+  /** Express id of the IfcStairFlight this came from, when it came from one. */
+  expressId: number | null
+  risers: number
+  treads: number
+  /** Model units, unnormalised. */
+  riserHeight: number
+  /** Model units, unnormalised. */
+  treadLength: number
+}
+
+function numericAttribute(value: unknown): number | null {
+  if (typeof value === 'number') return Number.isFinite(value) ? value : null
+  const inner = (value as { value?: unknown } | null)?.value
+  return typeof inner === 'number' && Number.isFinite(inner) ? inner : null
+}
+
+/**
+ * Step parameters of a stair: one spec per decomposed IfcStairFlight, or the
+ * stair's own counts when the flights are missing (IFC4 lets IfcStair carry
+ * NumberOfRisers..TreadLength directly). Returns an empty list when neither is
+ * usable, so the caller can fall back to the geometry instead of inventing a
+ * rise.
+ */
+function stairFlightSpecs(
+  ifcApi: WebIFC.IfcAPI,
+  modelID: number,
+  stair: any,
+  children: readonly number[],
+): StairFlightSpec[] {
+  const specs: StairFlightSpec[] = []
+  for (const childExpressId of children) {
+    const object = ifcApi.GetLine(modelID, childExpressId)
+    const riserHeight = numericAttribute(object.RiserHeight)
+    const treadLength = numericAttribute(object.TreadLength)
+    const risers = numericAttribute(object.NumberOfRisers)
+    if (riserHeight === null && treadLength === null) continue
+    specs.push({
+      expressId: typeof object.expressID === 'number' ? object.expressID : null,
+      risers: risers ?? 0,
+      treads: numericAttribute(object.NumberOfTreads) ?? Math.max((risers ?? 0) - 1, 0),
+      riserHeight: riserHeight ?? 0,
+      treadLength: treadLength ?? 0,
+    })
+  }
+  if (specs.length > 0) return specs
+
+  const riserHeight = numericAttribute(stair.RiserHeight)
+  const treadLength = numericAttribute(stair.TreadLength)
+  const risers = numericAttribute(stair.NumberOfRisers)
+  if (riserHeight === null && treadLength === null) return []
+  return [
+    {
+      expressId: null,
+      risers: risers ?? 0,
+      treads: numericAttribute(stair.NumberOfTreads) ?? Math.max((risers ?? 0) - 1, 0),
+      riserHeight: riserHeight ?? 0,
+      treadLength: treadLength ?? 0,
+    },
+  ]
+}
+
+/**
+ * Plan footprint of a stair body, in the frame of `angle` (positive turns the
+ * stair's +Z toward +X, the convention every stair helper shares): where the
+ * run starts, how long it is, how wide, and the lowest point of the body.
+ * IFC stairs are frequently authored with their treads at storey-local
+ * coordinates under an identity placement, so the element placement alone does
+ * not say where the stair stands; its own triangles do.
+ */
+function stairBodyFootprint(
+  primitives: readonly { positions: number[] }[],
+  angle: number,
+): { start: [number, number]; run: number; width: number; bottom: number } | null {
+  const sin = Math.sin(angle)
+  const cos = Math.cos(angle)
+  let minRun = Number.POSITIVE_INFINITY
+  let maxRun = Number.NEGATIVE_INFINITY
+  let minAcross = Number.POSITIVE_INFINITY
+  let maxAcross = Number.NEGATIVE_INFINITY
+  let bottom = Number.POSITIVE_INFINITY
+  for (const primitive of primitives) {
+    for (let index = 0; index + 2 < primitive.positions.length; index += 3) {
+      const x = primitive.positions[index]!
+      const y = primitive.positions[index + 1]!
+      const z = primitive.positions[index + 2]!
+      const along = x * sin + z * cos
+      const across = x * cos - z * sin
+      if (along < minRun) minRun = along
+      if (along > maxRun) maxRun = along
+      if (across < minAcross) minAcross = across
+      if (across > maxAcross) maxAcross = across
+      if (y < bottom) bottom = y
+    }
+  }
+  if (!(minRun <= maxRun) || !(minAcross <= maxAcross)) return null
+  const across = (minAcross + maxAcross) / 2
+  return {
+    start: [across * cos + minRun * sin, -across * sin + minRun * cos],
+    run: maxRun - minRun,
+    width: maxAcross - minAcross,
+    bottom: Number.isFinite(bottom) ? bottom : 0,
+  }
 }
 
 // --- Main converter ---
@@ -1256,14 +1407,7 @@ export async function convertIfcToPascalWithReport(
     if (body.profilePoints && body.profilePoints.length >= 3) {
       polygon = toPlan(body.profilePoints)
     } else if (body.xDim && body.yDim) {
-      const hw = body.xDim / 2
-      const hh = body.yDim / 2
-      polygon = toPlan([
-        [-hw, -hh],
-        [hw, -hh],
-        [hw, hh],
-        [-hw, hh],
-      ])
+      polygon = toPlan(rectangleCorners(body))
     }
     if (polygon && polygon.length < 3) polygon = null
     let top: number | null = null
@@ -1423,7 +1567,9 @@ export async function convertIfcToPascalWithReport(
   }
 
   // Pascal stacks levels from their stored heights. Match those heights to
-  // IFC storey elevations, while normalizing the lowest IFC storey to y=0.
+  // IFC storey elevations, and keep the datum: the lowest storey of a building
+  // carries its own elevation as baseElevation, so the exported stack starts
+  // where the IFC model says it does instead of at y=0.
   const storeysByBuilding = new Map<number | null, number[]>()
   for (let i = 0; i < storeys.size(); i++) {
     const storeyExpressId = storeys.get(i)
@@ -1448,6 +1594,13 @@ export async function convertIfcToPascalWithReport(
         : (grossHeightByExpressId.get(expressId) ?? DEFAULT_LEVEL_HEIGHT)
       level.level = index
       level.height = height > 0.1 ? height : DEFAULT_LEVEL_HEIGHT
+      // baseElevation is an additive offset on top of the stack, so only the
+      // group's lowest storey needs it; the rest inherit it through the
+      // cumulative stack and keep their floor-to-floor heights.
+      if (index === 0) {
+        const datum = storeyElevationByExpressId.get(expressId)
+        if (typeof datum === 'number' && Number.isFinite(datum)) level.baseElevation = datum
+      }
     }
   }
 
@@ -1628,8 +1781,19 @@ export async function convertIfcToPascalWithReport(
             localStart = [minX, centerY, 0]
             localEnd = [maxX, centerY, 0]
           } else if (body.xDim) {
-            localStart = [-body.xDim / 2, 0, 0]
-            localEnd = [body.xDim / 2, 0, 0]
+            // Rectangle profiles carry their outline in XDim/YDim plus their
+            // own Position. The wall's axis is the profile's own x: from the
+            // midpoint of its −x face to the midpoint of its +x face, both
+            // taken through the profile placement.
+            const corners = rectangleCorners(body)
+            const centreOf = (from: number[], to: number[]) => [
+              (from[0]! + to[0]!) / 2,
+              (from[1]! + to[1]!) / 2,
+            ]
+            const startCentre = centreOf(corners[3]!, corners[0]!)
+            const endCentre = centreOf(corners[1]!, corners[2]!)
+            localStart = [startCentre[0]!, startCentre[1]!, 0]
+            localEnd = [endCentre[0]!, endCentre[1]!, 0]
           }
 
           if (localStart && localEnd) {
@@ -2614,6 +2778,157 @@ export async function convertIfcToPascalWithReport(
     }
   }
 
+  // Stairs are their own parametric element: a StairNode plus one flight
+  // segment, sized from the decomposed IfcStairFlights (or the stair's own
+  // step attributes). The treads' own triangles say where the stair stands
+  // and which way it runs, because a stair is often authored under an
+  // identity placement with its geometry in storey coordinates.
+  progress('Processing stairs...', 87)
+  let convertedStairCount = 0
+  let skippedStairCount = 0
+  // web-ifc does not expose inverse attributes, so the flights a stair owns
+  // come from one sweep of IFCRELAGGREGATES.
+  const aggregatedChildren = new Map<number, number[]>()
+  try {
+    const aggregates = ifcApi.GetLineIDsWithType(modelID, WebIFC.IFCRELAGGREGATES)
+    for (let i = 0; i < aggregates.size(); i++) {
+      const relation = ifcApi.GetLine(modelID, aggregates.get(i))
+      const relatingId = relation.RelatingObject?.value
+      if (typeof relatingId !== 'number') continue
+      const children = aggregatedChildren.get(relatingId) ?? []
+      for (const objectRef of Array.isArray(relation.RelatedObjects)
+        ? relation.RelatedObjects
+        : []) {
+        if (typeof objectRef?.value === 'number') children.push(objectRef.value)
+      }
+      if (children.length > 0) aggregatedChildren.set(relatingId, children)
+    }
+  } catch {
+    /* no aggregates */
+  }
+  try {
+    const stairs = ifcApi.GetLineIDsWithType(modelID, WebIFC.IFCSTAIR)
+    for (let i = 0; i < stairs.size(); i++) {
+      const stairExpressID = stairs.get(i)
+      if (expressIdToNodeId.has(stairExpressID)) continue
+      try {
+        const stair = ifcApi.GetLine(modelID, stairExpressID)
+        const storeyExpressID = findStoreyForElement(stairExpressID)
+        const parentExpressID = storeyExpressID ?? parentMap.get(stairExpressID)
+        const parentNodeId = parentExpressID ? expressIdToNodeId.get(parentExpressID) : undefined
+        const parent = parentNodeId ? nodes[parentNodeId] : undefined
+        const levelElevation = parent?.type === 'level' ? Number(meta(parent).elevation ?? 0) : 0
+
+        const specs = stairFlightSpecs(
+          ifcApi,
+          modelID,
+          stair,
+          aggregatedChildren.get(stairExpressID) ?? [],
+        )
+        const risers = specs.reduce((sum, spec) => sum + Math.max(0, Math.round(spec.risers)), 0)
+        const treads = specs.reduce((sum, spec) => sum + Math.max(0, Math.round(spec.treads)), 0)
+        const rise =
+          specs.reduce((sum, spec) => sum + spec.risers * spec.riserHeight, 0) * unitFactor
+        const going =
+          specs.reduce((sum, spec) => sum + spec.treads * spec.treadLength, 0) * unitFactor
+        if (!(rise > 0)) throw new Error('No risers or riser height')
+
+        // The placement's X axis is the usual run direction; the body then
+        // decides, since a stair wider than it is long is not a stair.
+        const worldMat = stair.ObjectPlacement?.value
+          ? resolveWorldTransform(ifcApi, modelID, stair.ObjectPlacement.value)
+          : identity()
+        let angle = Math.atan2(worldMat[0]!, -worldMat[4]!)
+        const primitives = importedMeshPrimitivesFor(stairExpressID)
+        let footprint = stairBodyFootprint(primitives, angle)
+        if (footprint && footprint.run < footprint.width) {
+          angle += Math.PI / 2
+          footprint = stairBodyFootprint(primitives, angle)
+        }
+        const origin = toPascalPoint(
+          worldToScene(transformPoint3(worldMat, [0, 0, 0])),
+          levelElevation,
+        )
+        const start = footprint?.start
+        const position: [number, number, number] = [
+          start ? start[0] : origin[0]!,
+          footprint ? footprint.bottom : origin[1]!,
+          start ? start[1] : origin[2]!,
+        ]
+        const width = footprint && footprint.width > 0.05 ? footprint.width : undefined
+        const run = footprint && footprint.run > 0.05 ? footprint.run : going
+        const stepCount = Math.max(2, treads || risers - 1)
+        const predefinedType = String(stair.PredefinedType?.value ?? '')
+
+        const stairNode = tryParse(StairNode, 'stair', {
+          object: 'node',
+          id: nodeIdFor(stairExpressID, 'stair'),
+          type: 'stair',
+          name: stair.Name?.value || `Stair ${i + 1}`,
+          parentId: parentNodeId ?? null,
+          visible: true,
+          position,
+          rotation: angle,
+          stairType:
+            predefinedType === 'SPIRAL_STAIR'
+              ? 'spiral'
+              : predefinedType === 'CURVED_RUN_STAIR'
+                ? 'curved'
+                : 'straight',
+          fromLevelId: parentNodeId ?? null,
+          width,
+          stepCount,
+          totalRise: rise,
+          uniformRisers: true,
+          fillToFloor: true,
+          metadata: buildMetadata({
+            ifcType: 'IFCSTAIR',
+            expressID: stairExpressID,
+            globalId: stair.GlobalId?.value,
+            predefinedType: stair.PredefinedType?.value,
+            numberOfRisers: risers || undefined,
+            riserHeight: specs[0] ? specs[0].riserHeight * unitFactor : undefined,
+            treadLength: specs[0] ? specs[0].treadLength * unitFactor : undefined,
+          }),
+        })
+
+        const segment = tryParse(StairSegmentNode, 'stair segment', {
+          object: 'node',
+          id: nodeIdFor(stairExpressID, 'sseg', 'stair-segment'),
+          type: 'stair-segment',
+          name: `${stairNode.name} flight 1`,
+          parentId: stairNode.id,
+          visible: true,
+          position: [0, 0, 0],
+          rotation: 0,
+          segmentType: 'stair',
+          width: width ?? stairNode.width,
+          length: run,
+          height: rise,
+          stepCount,
+          fillToFloor: true,
+        })
+        stairNode.children = [segment.id]
+
+        nodes[stairNode.id] = stairNode
+        nodes[segment.id] = segment
+        expressIdToNodeId.set(stairExpressID, stairNode.id)
+        // The flights are this node's steps now; without this the fallback
+        // table would look for their triangles and report them as lost.
+        for (const spec of specs) {
+          if (spec.expressId !== null) expressIdToNodeId.set(spec.expressId, stairNode.id)
+        }
+        attachNodeToGraph(stairNode.id, parentNodeId)
+        convertedStairCount++
+      } catch (error) {
+        skippedStairCount++
+        console.warn(`[IFC→Pascal] Could not convert stair #${stairExpressID}:`, error)
+      }
+    }
+  } catch {
+    /* IFC schema may not expose stairs */
+  }
+
   // Preserve every unsupported building element as serialized triangle
   // geometry. Failed native walls/slabs are included so unusual BRep or
   // mapped geometry remains visible instead of silently disappearing.
@@ -2632,6 +2947,7 @@ export async function convertIfcToPascalWithReport(
   addFallbackType(WebIFC.IFCMEMBER, 'IFCMEMBER')
   addFallbackType(WebIFC.IFCFOOTING, 'IFCFOOTING')
   addFallbackType(WebIFC.IFCGEOGRAPHICELEMENT, 'IFCGEOGRAPHICELEMENT')
+  addFallbackType(WebIFC.IFCSTAIR, 'IFCSTAIR')
   addFallbackType(WebIFC.IFCSTAIRFLIGHT, 'IFCSTAIRFLIGHT')
   addFallbackType(WebIFC.IFCSPACE, 'IFCSPACE')
   addFallbackType(WebIFC.IFCWALL, 'IFCWALL')
@@ -2656,7 +2972,13 @@ export async function convertIfcToPascalWithReport(
       const element = ifcApi.GetLine(modelID, expressId)
       const parentNodeId = resolveElementParent(expressId)
       const primitives = importedMeshPrimitivesFor(expressId)
-      if (primitives.length === 0) continue
+      if (primitives.length === 0) {
+        // Nothing else claims this element and it has no triangles: it is
+        // about to disappear from the scene. Put it in the report instead of
+        // dropping it silently.
+        report.unconverted.push({ ifcType: ifcTypeName, expressID: expressId })
+        continue
+      }
 
       const nodeId = nodeIdFor(expressId, 'imesh', 'imported-mesh')
       const importedMesh = tryParse(ImportedMeshNode, 'imported mesh', {
