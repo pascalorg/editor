@@ -31,6 +31,7 @@ import {
   prepareSlabPolygonContext,
   resolveCeilingHeight,
   resolveWallExteriorSide,
+  resolveWallTop,
   type SlabNode,
   type StairNode,
   type StairSegmentNode,
@@ -91,6 +92,23 @@ export interface IfcExportInput {
   onlyVisible?: boolean
   /** Node kinds left out entirely, with their descendants. */
   excludedNodeTypes?: readonly string[]
+  /**
+   * Wall ends at junctions. `miter` (default) cuts each end at the adjoining
+   * wall's face so solids do not overlap; `none` keeps the full authored
+   * footprint from axis end to axis end, which reproduces a source IFC whose
+   * walls overlap at corners.
+   */
+  junctionTrim?: 'miter' | 'none'
+  /**
+   * Vertical extent of a wall body. `attach` (default) is Pascal's model: a
+   * wall whose height is the storey height is plane-bound, so a slab on the
+   * level above shortens it (Revit-style automatic attach). `storey` keeps the
+   * authored extent — the wall runs the full storey height and overlaps the
+   * floor structure above, which is how a source IFC that draws walls
+   * storey-to-storey authors them. Use `storey` to reproduce such a source
+   * exactly; `attach` is the clean solid model (no double-counted volume).
+   */
+  wallTop?: 'attach' | 'storey'
 }
 
 export interface IfcExportSkip {
@@ -108,6 +126,11 @@ export interface IfcExportSummary {
   quantities: { written: number; netFloorArea: number }
   /** Spaces whose polygon the importer's room-first pass synthesised, not the source. */
   spacesDerived: number
+  /** The conventions this file was written with; a reader can tell clamp/miter from authored geometry. */
+  settings: {
+    junctionTrim: 'miter' | 'none'
+    wallTop: 'attach' | 'storey'
+  }
 }
 
 export interface IfcExportResult {
@@ -323,6 +346,8 @@ export function buildIfcExport(input: IfcExportInput): IfcExportResult {
   let quantityCount = 0
   let netFloorArea = 0
   let spacesDerived = 0
+  const junctionTrim = input.junctionTrim ?? 'miter'
+  const wallTop = input.wallTop ?? 'attach'
 
   const parentOf = (node: AnyNode): AnyNode | undefined =>
     node.parentId ? nodes[node.parentId] : undefined
@@ -967,8 +992,17 @@ export function buildIfcExport(input: IfcExportInput): IfcExportResult {
       const chord = Math.hypot(endPlan[0] - startPlan[0], endPlan[1] - startPlan[1])
       const support = wallSupportForNodes(wall, nodes)
       const base = support.elevation
-      const startTop = getWallTop(wall, levelId, nodes as Record<AnyNodeId, AnyNode>, base, 0)
-      const endTop = getWallTop(wall, levelId, nodes as Record<AnyNodeId, AnyNode>, base, 1)
+      const storeyHeight = (nodes[levelId] as { height?: number } | undefined)?.height ?? null
+      // `storey` keeps the authored wall plane even when a slab on the level
+      // above covers it; `attach` lets that slab shorten the wall (core's rule).
+      const startTop =
+        wallTop === 'storey'
+          ? resolveWallTop(wall, storeyHeight ?? base, base, storeyHeight, 0)
+          : getWallTop(wall, levelId, nodes as Record<AnyNodeId, AnyNode>, base, 0)
+      const endTop =
+        wallTop === 'storey'
+          ? resolveWallTop(wall, storeyHeight ?? base, base, storeyHeight, 1)
+          : getWallTop(wall, levelId, nodes as Record<AnyNodeId, AnyNode>, base, 1)
       const top = Math.max(startTop, endTop)
       const cells = wallBaseCells(wall, support, top)
       if (chord < 1e-6 || cells.every((cell) => top - cell.bottom <= 1e-4)) {
@@ -989,10 +1023,12 @@ export function buildIfcExport(input: IfcExportInput): IfcExportResult {
         : [[0, 0] as Vec2, [chord, 0] as Vec2]
       const thickness = wall.thickness ?? DEFAULT_WALL_THICKNESS
       const faces = getWallFaceOffsets(wall)
-      const planFootprint = getWallPlanFootprint(wall, miters).map((p): [number, number] => [
-        p.x,
-        p.y,
-      ])
+      // `none` skips the junction miter: the footprint is the profile rectangle
+      // from axis end to axis end, so walls meet as the source drew them.
+      const planFootprint = getWallPlanFootprint(
+        wall,
+        junctionTrim === 'none' ? { junctionData: new Map(), junctions: new Map() } : miters,
+      ).map((p): [number, number] => [p.x, p.y])
       let footprint = cleanRing(planFootprint.map(([x, z]) => toWallLocal(x, z)))
       if (footprint.length === 0) {
         footprint = [
@@ -1803,6 +1839,7 @@ export function buildIfcExport(input: IfcExportInput): IfcExportResult {
       psets: psetCounts,
       quantities: { written: quantityCount, netFloorArea },
       spacesDerived,
+      settings: { junctionTrim, wallTop },
     },
   }
 }
