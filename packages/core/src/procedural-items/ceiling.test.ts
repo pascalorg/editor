@@ -5,14 +5,11 @@ import { WallNode } from '../schema/nodes/wall'
 import { shelfRecipe } from './fixtures'
 import { prepareProceduralPlacement } from './integration'
 import { ProceduralItemNode } from './node'
+import { proceduralLocalPose } from './node-frames'
 import { resolveProceduralCeilingPlacement } from './placement'
-import {
-  nodeLevelFrame,
-  proceduralLocalPose,
-  queryProceduralItem,
-  validateProceduralRelations,
-} from './query'
+import { queryProceduralItem, validateProceduralRelations } from './query'
 import { parseRecipe, sweepRecipe } from './recipe'
+import { nodeLevelFrame } from './world-pose'
 
 const recipe = parseRecipe({
   ...shelfRecipe,

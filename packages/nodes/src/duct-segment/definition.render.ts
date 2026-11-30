@@ -1,4 +1,4 @@
-import { ductBodySlots } from '@pascal-app/core'
+import { ductBodySlots, storedPlacementFrame } from '@pascal-app/core'
 import type { NodeRenderDefinition } from '../definition-contributions'
 import { buildDuctSegmentFloorplan } from './floorplan'
 import { buildDuctSegmentGeometry } from './geometry'
@@ -12,6 +12,7 @@ export const ductSegmentRenderDefinition: NodeRenderDefinition<typeof DuctSegmen
   extensions: { 'pascal:viewer': { family: 'hvac' } },
   schemaVersion: 2,
   schema: DuctSegmentNode,
+  frame: storedPlacementFrame,
   category: 'utility',
   distributionRole: 'run',
   defaults: () => ({

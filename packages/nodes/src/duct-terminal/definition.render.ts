@@ -1,3 +1,4 @@
+import { storedPlacementFrame } from '@pascal-app/core'
 import type { NodeRenderDefinition } from '../definition-contributions'
 import { buildDuctTerminalFloorplan } from './floorplan'
 import { buildDuctTerminalGeometry } from './geometry'
@@ -11,6 +12,7 @@ export const ductTerminalRenderDefinition: NodeRenderDefinition<typeof DuctTermi
   extensions: { 'pascal:viewer': { family: 'hvac' } },
   schemaVersion: 1,
   schema: DuctTerminalNode,
+  frame: storedPlacementFrame,
   category: 'utility',
   distributionRole: 'terminal',
   defaults: () => ({

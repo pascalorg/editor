@@ -1,3 +1,4 @@
+import { storedPlacementFrame } from '@pascal-app/core'
 import type { NodeRenderDefinition } from '../definition-contributions'
 import { buildLiquidLineFloorplan } from './floorplan'
 import { buildLiquidLineGeometry } from './geometry'
@@ -10,6 +11,7 @@ export const liquidLineRenderDefinition: NodeRenderDefinition<typeof LiquidLineN
   extensions: { 'pascal:viewer': { family: 'hvac' } },
   schemaVersion: 1,
   schema: LiquidLineNode,
+  frame: storedPlacementFrame,
   category: 'utility',
   distributionRole: 'run',
   defaults: () => ({

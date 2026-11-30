@@ -1,4 +1,5 @@
 import {
+  type AnyNode,
   type AnyNodeId,
   FENCE_SLOT_DEFAULTS,
   type FenceSlotId,
@@ -28,6 +29,35 @@ import {
 } from './geometry-parts'
 import { resolveFenceLiftElevation } from './lift'
 import type { FenceNode } from './schema'
+
+/**
+ * The fence's building as the height of a surface it stands on reads it: every storey and what
+ * stands on it, beside the fence's own storey. A ceiling's height is bound by the floor of the
+ * storey above, which the fence's storey alone does not hold. `from` is the fence's parent (its
+ * level) or, for a gate or opening drawn on its own, the fence.
+ */
+function buildingScene(
+  from: AnyNode | null,
+  resolve: GeometryContext['resolve'],
+  storey: Record<string, AnyNode>,
+): Record<string, AnyNode> {
+  const nodes = { ...storey }
+  // At most two links up (fence → level → building), so a malformed cycle cannot hang a rebuild.
+  let building = from
+  for (let hops = 0; building && building.type !== 'building' && hops < 2; hops++)
+    building = building.parentId ? (resolve(building.parentId as AnyNodeId) ?? null) : null
+  if (building?.type !== 'building') return nodes
+  for (const levelId of building.children) {
+    const other = resolve(levelId as AnyNodeId)
+    if (other?.type !== 'level') continue
+    nodes[other.id] = other
+    for (const childId of other.children) {
+      const child = resolve(childId as AnyNodeId)
+      if (child) nodes[child.id] = child
+    }
+  }
+  return nodes
+}
 
 /**
  * Stage B builder for fence. Splits the geometry into four paintable slots —
@@ -200,22 +230,22 @@ export function buildFenceGeometry(
   // is under this fence. The builder emits local-space children, so the lift
   // lives on an inner group rather than the registered (React-transformed)
   // root.
-  const baseLift = ctx
-    ? resolveFenceLiftElevation(
-        node,
-        (id) => {
-          const host = ctx.resolve(id as AnyNodeId)
-          return host?.type === 'slab' ? liftedManualSlab(nodes, host) : host
-        },
-        startGround,
-        nodes,
-      )
-    : 0
   const lift = supportAt
     ? sampledStart + (node.supportOffset ?? 0)
     : startSurface !== null && !node.supportSlabId
       ? startSurface + (node.supportOffset ?? 0)
-      : baseLift
+      : ctx
+        ? resolveFenceLiftElevation(
+            node,
+            (id) => {
+              const host = ctx.resolve(id as AnyNodeId)
+              return host?.type === 'slab' ? liftedManualSlab(nodes, host) : host
+            },
+            startGround,
+            nodes,
+            surfaceId ? buildingScene(ctx.parent, ctx.resolve, nodes) : nodes,
+          )
+        : 0
   const meshParent = new Group()
   meshParent.position.y = lift
   group.add(meshParent)

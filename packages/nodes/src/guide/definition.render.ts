@@ -1,4 +1,4 @@
-import { GuideNode as GuideNodeSchema } from '@pascal-app/core'
+import { GuideNode as GuideNodeSchema, storedPlacementFrame } from '@pascal-app/core'
 import type { NodeRenderDefinition } from '../definition-contributions'
 import { GuideNode } from './schema'
 
@@ -10,6 +10,7 @@ export const guideRenderDefinition: NodeRenderDefinition<typeof GuideNode> & { k
   bake: 'strip',
   schemaVersion: 1,
   schema: GuideNode,
+  frame: storedPlacementFrame,
   category: 'site',
   defaults: () => {
     const stub = GuideNodeSchema.parse({ id: 'guide_default' as never, type: 'guide' })

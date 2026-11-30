@@ -1,4 +1,8 @@
-import { BoxVentNode as BoxVentNodeSchema, boxVentSlots } from '@pascal-app/core'
+import {
+  BoxVentNode as BoxVentNodeSchema,
+  boxVentSlots,
+  storedPlacementFrame,
+} from '@pascal-app/core'
 import type { NodeRenderDefinition } from '../definition-contributions'
 import { buildBoxVentFloorplan } from './floorplan'
 import { BoxVentNode } from './schema'
@@ -10,6 +14,7 @@ export const boxVentRenderDefinition: NodeRenderDefinition<typeof BoxVentNode> &
   extensions: { 'pascal:viewer': { family: 'roof-services' } },
   schemaVersion: 3,
   schema: BoxVentNode,
+  frame: storedPlacementFrame,
   category: 'structure',
   surfaceRole: 'roof',
   defaults: () => {

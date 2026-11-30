@@ -1,4 +1,8 @@
-import { DownspoutNode as DownspoutNodeSchema, downspoutSlots } from '@pascal-app/core'
+import {
+  DownspoutNode as DownspoutNodeSchema,
+  downspoutSlots,
+  storedPlacementFrame,
+} from '@pascal-app/core'
 import type { NodeRenderDefinition } from '../definition-contributions'
 import { DownspoutNode } from './schema'
 
@@ -9,6 +13,7 @@ export const downspoutRenderDefinition: NodeRenderDefinition<typeof DownspoutNod
   extensions: { 'pascal:viewer': { family: 'roof-services' } },
   schemaVersion: 3,
   schema: DownspoutNode,
+  frame: storedPlacementFrame,
   category: 'structure',
   surfaceRole: 'roof',
   defaults: () => {

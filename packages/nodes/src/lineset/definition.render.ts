@@ -1,3 +1,4 @@
+import { storedPlacementFrame } from '@pascal-app/core'
 import type { NodeRenderDefinition } from '../definition-contributions'
 import { buildLinesetFloorplan } from './floorplan'
 import { buildLinesetGeometry } from './geometry'
@@ -10,6 +11,7 @@ export const linesetRenderDefinition: NodeRenderDefinition<typeof LinesetNode> &
   extensions: { 'pascal:viewer': { family: 'hvac' } },
   schemaVersion: 1,
   schema: LinesetNode,
+  frame: storedPlacementFrame,
   category: 'utility',
   distributionRole: 'run',
   defaults: () => ({

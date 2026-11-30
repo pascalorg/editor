@@ -47,7 +47,8 @@ test('frozen pre-slice corpus covers every kind predating separators', () => {
         kind !== 'planting' &&
         kind !== 'tree' &&
         kind !== 'lawn' &&
-        kind !== 'rock',
+        kind !== 'rock' &&
+        kind !== 'robot',
     ).sort(),
   )
 })

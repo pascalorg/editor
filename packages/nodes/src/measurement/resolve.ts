@@ -29,6 +29,8 @@ export type ResolvedMeasurement = {
 }
 
 type NodeResolver = (id: AnyNodeId) => AnyNode | undefined
+/** The scene the resolved nodes belong to, for kinds whose features read beyond their own node. */
+type SceneNodes = GeometryContext['sceneNodes']
 
 export type MeasurementFeatureMatch = {
   feature: MeasurementFeature
@@ -42,7 +44,11 @@ function childIds(node: AnyNode): AnyNodeId[] {
   return 'children' in node && Array.isArray(node.children) ? (node.children as AnyNodeId[]) : []
 }
 
-function geometryContext(node: AnyNode, resolve: NodeResolver): GeometryContext {
+function geometryContext(
+  node: AnyNode,
+  resolve: NodeResolver,
+  sceneNodes: SceneNodes,
+): GeometryContext {
   const parent = node.parentId ? (resolve(node.parentId as AnyNodeId) ?? null) : null
   const children = childIds(node)
     .map(resolve)
@@ -57,12 +63,16 @@ function geometryContext(node: AnyNode, resolve: NodeResolver): GeometryContext 
 
   const contextResolve: GeometryContext['resolve'] = <N = AnyNode>(id: AnyNodeId) =>
     resolve(id) as N | undefined
-  return { resolve: contextResolve, parent, children, siblings }
+  return { resolve: contextResolve, parent, children, siblings, sceneNodes }
 }
 
-export function measurementFeaturesForNode(node: AnyNode, resolve: NodeResolver) {
+export function measurementFeaturesForNode(
+  node: AnyNode,
+  resolve: NodeResolver,
+  sceneNodes: SceneNodes,
+) {
   const contribution = nodeRegistry.get(node.type)?.measurement
-  return contribution ? contribution.features(node, geometryContext(node, resolve)) : []
+  return contribution ? contribution.features(node, geometryContext(node, resolve, sceneNodes)) : []
 }
 
 export function matchMeasurementFeatureForNode(
@@ -70,10 +80,11 @@ export function matchMeasurementFeatureForNode(
   resolve: NodeResolver,
   point: MeasurementPoint,
   maxDistance: number,
+  sceneNodes: SceneNodes,
 ): MeasurementFeatureMatch | null {
   const contribution = nodeRegistry.get(node.type)?.measurement
   if (!contribution) return null
-  const context = geometryContext(node, resolve)
+  const context = geometryContext(node, resolve, sceneNodes)
   const custom = contribution.match?.(node, context, point, maxDistance)
   if (custom) {
     const reference: MeasurementFeatureReference = {
@@ -173,6 +184,7 @@ export function measurementFeaturePoint(
 export function resolveMeasurementAnchor(
   anchor: MeasurementAnchor,
   resolve: NodeResolver,
+  sceneNodes: SceneNodes,
 ): {
   point: MeasurementPoint
   normal: MeasurementPoint | null
@@ -188,7 +200,7 @@ export function resolveMeasurementAnchor(
     return { point: anchor.fallback, normal: null, dangling: anchor.reference }
   }
 
-  const context = geometryContext(referencedNode, resolve)
+  const context = geometryContext(referencedNode, resolve, sceneNodes)
   const feature =
     contribution.resolve?.(referencedNode, context, anchor.reference) ??
     contribution
@@ -223,11 +235,12 @@ export function measurementDependencyIds(
 export function resolveMeasurementNode(
   node: Pick<MeasurementNode, 'measurement'>,
   resolve: NodeResolver,
+  sceneNodes: SceneNodes,
 ): ResolvedMeasurement {
   const dangling: MeasurementFeatureReference[] = []
   const anchorNormals: Array<MeasurementPoint | null> = []
   const point = (anchor: MeasurementAnchor) => {
-    const result = resolveMeasurementAnchor(anchor, resolve)
+    const result = resolveMeasurementAnchor(anchor, resolve, sceneNodes)
     if (result.dangling) dangling.push(result.dangling)
     anchorNormals.push(result.normal)
     return result.point
@@ -278,8 +291,9 @@ export function resolveMeasurementNode(
 export function detachMeasurementPayload(
   node: Pick<MeasurementNode, 'measurement'>,
   resolve: NodeResolver,
+  sceneNodes: SceneNodes,
 ): MeasurementPayload {
-  return resolveMeasurementNode(node, resolve).payload
+  return resolveMeasurementNode(node, resolve, sceneNodes).payload
 }
 
 export function freeMeasurementPoint(anchor: MeasurementAnchor): MeasurementPoint {

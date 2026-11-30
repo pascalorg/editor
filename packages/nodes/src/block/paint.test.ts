@@ -1,5 +1,11 @@
 import { afterEach, beforeEach, describe, expect, test } from 'bun:test'
-import { BlockNode, generateSceneMaterialId, toSceneMaterialRef, useScene } from '@pascal-app/core'
+import {
+  BlockNode,
+  generateSceneMaterialId,
+  SceneMaterial,
+  toSceneMaterialRef,
+  useScene,
+} from '@pascal-app/core'
 import { blockPaint } from './paint'
 
 describe('block slot paint', () => {
@@ -19,6 +25,26 @@ describe('block slot paint', () => {
   afterEach(() => {
     useScene.setState({ nodes: {}, materials: {}, dirtyNodes: new Set(), readOnly: false })
     useScene.temporal.getState().clear()
+  })
+
+  test("reads a slot's shared finish from the palette it is handed, not the editor's", () => {
+    const handed = SceneMaterial.parse({
+      id: 'mat_block_handed',
+      name: 'Handed',
+      material: { properties: { color: '#ff0000' } },
+    })
+    useScene.setState({
+      materials: { [handed.id]: { ...handed, material: { properties: { color: '#0000ff' } } } },
+    })
+    const painted = { ...node, slots: { body: toSceneMaterialRef(handed.id) } } as BlockNode
+    expect(
+      blockPaint.getEffectiveMaterial?.({
+        node: painted,
+        role: 'body',
+        nodes: { [painted.id]: painted },
+        materials: { [handed.id]: handed },
+      })?.material?.properties?.color,
+    ).toBe('#ff0000')
   })
 
   test('paints the Body slot across the untouched mesh', () => {

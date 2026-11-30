@@ -2,8 +2,8 @@ import {
   type CeilingNode as CeilingNodeType,
   ceilingSlots,
   resolveCeilingHeight,
-  useScene,
 } from '@pascal-app/core'
+import { ceilingFrame } from '@pascal-app/core/procedural-items'
 import type { NodeRenderDefinition } from '../definition-contributions'
 import { surfaceBatchable } from '../shared/node-batch/batchable'
 import { polygonMeasurementFeatures } from '../shared/polygon-measurement'
@@ -17,6 +17,7 @@ export const ceilingRenderDefinition: NodeRenderDefinition<typeof CeilingNode> &
   extensions: { 'pascal:viewer': { family: 'roofs' } },
   schemaVersion: 1,
   schema: CeilingNode,
+  frame: ceilingFrame,
   category: 'structure',
   surfaceRole: 'ceiling',
   // Height-less on purpose: a new ceiling follows the level top until the
@@ -40,7 +41,7 @@ export const ceilingRenderDefinition: NodeRenderDefinition<typeof CeilingNode> &
     surfaces: {
       hosting: false,
       top: {
-        height: (n) => resolveCeilingHeight(n as CeilingNodeType, useScene.getState().nodes),
+        height: (n, { nodes }) => resolveCeilingHeight(n as CeilingNodeType, nodes),
       },
     },
     duplicable: true,
@@ -54,10 +55,10 @@ export const ceilingRenderDefinition: NodeRenderDefinition<typeof CeilingNode> &
     cascadeDelete: 'descendants',
   },
   measurement: {
-    features: (node) =>
+    features: (node, ctx) =>
       polygonMeasurementFeatures({
         featurePrefix: 'ceiling',
-        height: resolveCeilingHeight(node, useScene.getState().nodes),
+        height: resolveCeilingHeight(node, ctx.sceneNodes ?? {}),
         label: 'Ceiling',
         polygon: node.polygon,
       }),

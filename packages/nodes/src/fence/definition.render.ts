@@ -6,6 +6,7 @@ import {
   floorConstructionLift,
   levelBaseElevationAt,
   type SceneApi,
+  storedPlacementFrame,
 } from '@pascal-app/core'
 
 import {
@@ -60,6 +61,7 @@ export const fenceRenderDefinition: NodeRenderDefinition<typeof FenceNode> & { k
   extensions: { 'pascal:viewer': { family: 'site' } },
   schemaVersion: 3,
   schema: FenceNode,
+  frame: storedPlacementFrame,
   category: 'structure',
   surfaceRole: 'wall',
   defaults: () => ({

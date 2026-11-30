@@ -1,4 +1,4 @@
-import { RockNode } from '@pascal-app/core'
+import { RockNode, storedPlacementFrame } from '@pascal-app/core'
 import type { NodeRenderDefinition } from '../definition-contributions'
 import { buildRockFloorplan } from './floorplan'
 import { buildRockBakeGeometry, buildRockGeometry } from './geometry'
@@ -19,6 +19,7 @@ export const rockRenderDefinition: NodeRenderDefinition<typeof RockNode> & { kin
   extensions: { 'pascal:viewer': { family: 'site' } },
   schemaVersion: 1,
   schema: RockNode,
+  frame: storedPlacementFrame,
   category: 'site',
   surfaceRole: 'floor',
   defaults: () => {

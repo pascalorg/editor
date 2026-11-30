@@ -1,3 +1,4 @@
+import { storedPlacementFrame } from '@pascal-app/core'
 import type { NodeRenderDefinition } from '../definition-contributions'
 import { buildStructuralGridFloorplan } from './floorplan'
 import { StructuralGridNode } from './schema'
@@ -10,6 +11,7 @@ export const structuralGridRenderDefinition: NodeRenderDefinition<typeof Structu
   bake: 'strip',
   schemaVersion: 1,
   schema: StructuralGridNode,
+  frame: storedPlacementFrame,
   category: 'structure',
   defaults: () => ({
     object: 'node',

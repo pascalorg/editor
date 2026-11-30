@@ -18,6 +18,7 @@ import {
   findLevelAncestorId,
   selectionProxyIdFromMetadata,
 } from '@pascal-app/core'
+import { itemFrame } from '@pascal-app/core/procedural-items'
 import type { NodeRenderDefinition } from '../definition-contributions'
 import { findWallOpeningConflicts } from '../shared/wall-opening-clearance'
 import { bakeCabinetAnimationClip } from './animation'
@@ -627,6 +628,7 @@ export const cabinetRenderDefinition: NodeRenderDefinition<typeof CabinetNode> &
   extensions: { 'pascal:viewer': { family: 'items' } },
   schemaVersion: 8,
   schema: CabinetNode,
+  frame: itemFrame,
   category: 'furnish',
   surfaceRole: 'joinery',
   defaults: () => ({
@@ -801,6 +803,7 @@ export const cabinetModuleRenderDefinition: NodeRenderDefinition<typeof CabinetM
   extensions: { 'pascal:viewer': { family: 'items' } },
   schemaVersion: 5,
   schema: CabinetModuleNode,
+  frame: itemFrame,
   category: 'furnish',
   surfaceRole: 'joinery',
   defaults: () => ({

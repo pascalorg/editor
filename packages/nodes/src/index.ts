@@ -101,6 +101,23 @@ export { pipeSegmentDefinition } from './pipe-segment'
 export { pipeTrapDefinition } from './pipe-trap'
 export { plantingDefinition } from './planting'
 export { ridgeVentDefinition } from './ridge-vent'
+export {
+  configureRobotDescriptions,
+  parseUrdf,
+  type RobotDescription,
+  type RobotDescriptionLocation,
+  type RobotDescriptionResolver,
+  type RobotGeometry,
+  type RobotJoint,
+  type RobotJointType,
+  type RobotShape,
+  type RobotVisual,
+  resolveRobotDescription,
+  resolveRobotMeshUrl,
+  robotDefinition,
+  robotExtent,
+  robotLinkFrames,
+} from './robot'
 export { rockDefinition } from './rock'
 export { type RoofFootprintSourceChoice, roofDefinition, useRoofFootprintSource } from './roof'
 export { glazedRoofGeometryAdapter } from './roof/glazed-geometry'

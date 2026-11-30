@@ -121,6 +121,7 @@ export type {
   FloorplanPoint,
   FloorplanScope,
   FloorplanStyle,
+  FrameContext,
   GeometryContext,
   GridSnapPositionArgs,
   GroupMoveSnapArgs,

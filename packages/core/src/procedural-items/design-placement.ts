@@ -2,12 +2,8 @@ import { z } from 'zod'
 import type { WallNode } from '../schema/nodes/wall'
 import { DESIGN_WRITE_VERSION, type DesignDiagnostic, validateDesign } from './design'
 import { ProceduralItemNode } from './node'
-import {
-  isProceduralItem,
-  proceduralLocalPose,
-  type QueryNodes,
-  validateProceduralRelations,
-} from './query'
+import { isProceduralItem, proceduralLocalPose } from './node-frames'
+import { type QueryNodes, validateProceduralRelations } from './query'
 import { evaluateRecipe, parseRecipe, type Vec3 } from './recipe'
 import { boundsOf, boxCorners, frame, transformPoint } from './spatial'
 

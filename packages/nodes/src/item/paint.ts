@@ -236,6 +236,6 @@ export const itemPaint: PaintCapability = {
     commitItemPaint(node as ItemNode, role, material, materialPreset),
   applyPreview: ({ role, root, material, materialPreset }) =>
     applyItemPreview(role, root, material, materialPreset),
-  getEffectiveMaterial: ({ node, role }) =>
-    slotPaintMaterial((node as ItemNode).slots?.[role], useScene.getState().materials),
+  getEffectiveMaterial: ({ node, role, materials = {} }) =>
+    slotPaintMaterial((node as ItemNode).slots?.[role], materials),
 }

@@ -997,6 +997,8 @@ export {
 } from './material-library'
 export * from './node-slots'
 export { matchPascalMaterial, type PascalMaterialHints } from './procedural-items/library-colors'
+export { storedPlacementFrame } from './procedural-items/node-frames'
+export { type WorldPoses, worldPose, worldPoses } from './procedural-items/world-pose'
 export type {
   FloorPlacedFootprint,
   FloorPlacedFootprintContext,

@@ -43,6 +43,7 @@ import type { AgentOperation, AgentOperationSteps, AgentOperations } from './typ
 import { createUnit, listUnits, setUnitMembers } from './units'
 import { verifyScene, verifySceneSteps } from './verify-scene'
 import { setWallType } from './wall-type'
+import './robot-checks'
 import './rock-checks'
 import './room-checks'
 import './unreachable-rooms-check'

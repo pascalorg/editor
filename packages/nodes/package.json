@@ -30,6 +30,11 @@
       "types": "./dist/render.d.ts",
       "import": "./dist/render.js",
       "default": "./dist/render.js"
+    },
+    "./robot-object": {
+      "types": "./dist/robot/object.d.ts",
+      "import": "./dist/robot/object.js",
+      "default": "./dist/robot/object.js"
     }
   },
   "files": [

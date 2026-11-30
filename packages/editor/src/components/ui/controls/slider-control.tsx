@@ -21,6 +21,11 @@ interface SliderControlProps {
   unit?: string
   restoreOnCommit?: boolean
   mixed?: boolean
+  /**
+   * The readout of a value, in its display unit, when it differs from the value edited (an angle
+   * read within ±180° whose stored turn is kept): typing, dragging and stepping use the value.
+   */
+  readout?: (displayValue: number) => number
 }
 
 export function parseSliderBareValue(text: string, locale: string): number | null {
@@ -70,6 +75,7 @@ export function SliderControl({
   unit = '',
   restoreOnCommit = true,
   mixed = false,
+  readout,
 }: SliderControlProps) {
   const i18n = usePascalI18n()
   const locale = useLocale()
@@ -442,7 +448,7 @@ export function SliderControl({
             onClick={handleValueClick}
           >
             <span className="font-mono tabular-nums tracking-tight" suppressHydrationWarning>
-              {formatDisplay(displayValue)}
+              {formatDisplay(readout ? readout(displayValue) : displayValue)}
             </span>
             {displayUnit && <span className="ml-[1px] text-muted-foreground">{displayUnit}</span>}
           </button>

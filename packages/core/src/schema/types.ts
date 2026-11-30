@@ -38,6 +38,7 @@ import { PipeSegmentNode } from './nodes/pipe-segment'
 import { PipeTrapNode } from './nodes/pipe-trap'
 import { PlantingNode } from './nodes/planting'
 import { RidgeVentNode } from './nodes/ridge-vent'
+import { RobotNode } from './nodes/robot'
 import { RockNode } from './nodes/rock'
 import { RoofNode } from './nodes/roof'
 import { RoofSegmentNode } from './nodes/roof-segment'
@@ -155,6 +156,7 @@ export const AnyNode = nodeUnion([
   PipeSegmentNode,
   PipeFittingNode,
   PipeTrapNode,
+  RobotNode,
 ])
 
 export type AnyNode = z.infer<typeof AnyNode>
