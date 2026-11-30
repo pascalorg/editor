@@ -22,7 +22,12 @@ import {
   useState,
 } from 'react'
 import * as THREE from 'three/webgpu'
-import { classifyDevice, isSoftwareRenderer, readDeviceSignals } from '../../lib/device-tier'
+import {
+  classifyDevice,
+  isSoftwareRenderer,
+  readDeviceSignals,
+  SOFTWARE_MAX_FPS,
+} from '../../lib/device-tier'
 import { hasDrawableGeometry } from '../../lib/drawable-geometry'
 import { PERF_OVERLAY_ENABLED } from '../../lib/gpu-perf'
 import { applyIsolation, clearIsolation } from '../../lib/isolation'
@@ -33,12 +38,16 @@ import { initializeGpuRenderer, type RendererPowerPreference } from '../../lib/r
 import { getSceneTheme } from '../../lib/scene-themes'
 import { installTextureNodeNullGuard } from '../../lib/texture-node-guard'
 import { viewerPreferenceStorage } from '../../lib/viewer-preference-storage'
+import { createViewportBuildProbe } from '../../lib/viewport-build-probe'
+import type { ViewportTelemetryCollector } from '../../lib/viewport-telemetry'
 import useViewer, { type RenderContext, type RenderQuality } from '../../store/use-viewer'
 import { FloorElevationSystem } from '../../systems/floor-elevation/floor-elevation-system'
 import { GeometrySystem } from '../../systems/geometry/geometry-system'
 import { PerfActionSettleSystem } from '../../systems/perf-action-settle/perf-action-settle-system'
-import { getPendingRoofMergeCount } from '../../systems/roof/roof-system'
+import { getPendingRoofMergeCount, hasPendingRoofMerges } from '../../systems/roof/roof-system'
 import { subscribeWallBuildInteractions } from '../../systems/wall/wall-build-lifecycle'
+import { getPendingWallRebuildCount } from '../../systems/wall/wall-system'
+import type { ViewportTelemetryHandler } from '../../telemetry'
 import { ImmersiveXRPresentationProvider } from '../../xr/presentation-context'
 import { SceneRenderer } from '../renderers/scene-renderer'
 import { BATCH_SPIKE_ENABLED, BatchedMeshSpike } from './batched-mesh-spike'
@@ -56,6 +65,14 @@ import { SceneBvh } from './scene-bvh'
 import { SelectionManager } from './selection-manager'
 import { UnsupportedGpuViewerFallback } from './unsupported-gpu-fallback'
 import { ViewerCamera } from './viewer-camera'
+import {
+  rememberRendererDevice,
+  sceneNodeCount,
+  useViewportTelemetry,
+  type ViewportBuildProbe,
+  type ViewportTelemetry,
+  ViewportTelemetryRenderer,
+} from './viewport-telemetry'
 
 // Must be in place before any node material builds — a null texture pulled by
 // a shared override-material pass otherwise kills the render pass outright.
@@ -317,6 +334,15 @@ function hasPendingSceneBuildWork() {
   return false
 }
 
+const hasQueuedSceneBuilds = () => getPendingWallRebuildCount() > 0 || hasPendingRoofMerges()
+
+/** Inputs wait for changed node references, excluding unchanged, already-pending builds. */
+const sceneBuildProbe: ViewportBuildProbe = createViewportBuildProbe(
+  useScene.getState,
+  hasQueuedSceneBuilds,
+  isPendingSceneBuild,
+)
+
 /**
  * The scene-ready gate's own test as a count — nodes still to build or load
  * (an item holds its mark until its model settles), 1 while the graph has
@@ -340,14 +366,17 @@ function hasCommittedSceneRoot() {
   return rootNodeIds.some((id) => sceneRegistry.nodes.has(id))
 }
 
-function SceneReadyTracker({
+export function SceneReadyTracker({
   onSceneReadyChange,
   sceneReadyKey,
   sceneReadyMaxWaitMs,
+  telemetry,
 }: {
   onSceneReadyChange?: (ready: boolean) => void
   sceneReadyKey?: string | number | null
   sceneReadyMaxWaitMs?: number
+  /** Times the load when a host asked for telemetry, with or without `onSceneReadyChange`. */
+  telemetry?: ViewportTelemetryCollector
 }) {
   const invalidate = useThree((state) => state.invalidate)
   const readyRef = useRef(false)
@@ -355,23 +384,36 @@ function SceneReadyTracker({
   const waitedFramesRef = useRef(0)
   const waitStartRef = useRef<number | null>(null)
   const onSceneReadyChangeRef = useRef(onSceneReadyChange)
+  const telemetryRef = useRef(telemetry)
+  const mountedRef = useRef(false)
+  const previousKeyRef = useRef(sceneReadyKey)
 
   useEffect(() => {
     onSceneReadyChangeRef.current = onSceneReadyChange
   }, [onSceneReadyChange])
-
   useEffect(() => {
-    void sceneReadyKey
+    const attachedLate =
+      mountedRef.current &&
+      previousKeyRef.current === sceneReadyKey &&
+      telemetryRef.current !== telemetry
+    mountedRef.current = true
+    previousKeyRef.current = sceneReadyKey
+    telemetryRef.current = telemetry
+    if (attachedLate) {
+      telemetry?.sceneAlreadySettled(sceneReadyKey)
+      return
+    }
     readyRef.current = false
     settledFramesRef.current = 0
     waitedFramesRef.current = 0
     waitStartRef.current = null
     onSceneReadyChangeRef.current?.(false)
+    telemetry?.sceneLoading(sceneReadyKey, sceneNodeCount())
     invalidate()
-  }, [invalidate, sceneReadyKey])
+  }, [invalidate, sceneReadyKey, telemetry])
 
   useFrame(() => {
-    if (!(onSceneReadyChangeRef.current && !readyRef.current)) return
+    if (!(onSceneReadyChangeRef.current || telemetryRef.current) || readyRef.current) return
 
     waitedFramesRef.current += 1
     waitStartRef.current ??= performance.now()
@@ -383,7 +425,12 @@ function SceneReadyTracker({
     const capReached = sceneReadyMaxWaitMs
       ? performance.now() - waitStartRef.current >= sceneReadyMaxWaitMs
       : waitedFramesRef.current >= SCENE_READY_MAX_WAIT_FRAMES
-    if (!capReached && (!hasCommittedSceneRoot() || hasPendingSceneBuildWork())) {
+    const pending =
+      (!capReached || telemetryRef.current !== undefined) &&
+      (!hasCommittedSceneRoot() ||
+        hasPendingSceneBuildWork() ||
+        (telemetryRef.current !== undefined && hasPendingRoofMerges()))
+    if (!capReached && pending) {
       settledFramesRef.current = 0
       invalidate()
       return
@@ -396,7 +443,9 @@ function SceneReadyTracker({
     }
 
     readyRef.current = true
-    onSceneReadyChangeRef.current(true)
+    onSceneReadyChangeRef.current?.(true)
+    // The cap can also fall on a frame where the scene had settled anyway.
+    telemetryRef.current?.sceneReady(capReached && pending, sceneNodeCount())
   }, 10)
 
   return null
@@ -409,12 +458,6 @@ export interface ViewerImmersiveSession {
 }
 
 const MAX_DPR: Record<RenderQuality, number> = { high: 1.5, medium: 1.25, low: 1 }
-/**
- * A software renderer can't reach the usual cadence, and chasing it starves the app of the CPU it
- * rasterizes on: frames are capped lower there.
- */
-const SOFTWARE_MAX_FPS = 20
-
 interface ViewerProps {
   children?: React.ReactNode
   hoverStyles?: HoverStyles
@@ -465,6 +508,18 @@ interface ViewerProps {
    * whose geometry groups point past its material array.
    */
   onBreadcrumb?: ViewerBreadcrumbHandler
+  /**
+   * Field performance telemetry: the device context once per renderer, a load
+   * time once per scene, and about once a minute an aggregate of frame pacing
+   * while the view moves and of input-to-change delay. Events carry no scene
+   * content and no identifiers; the host adds its own dimensions and decides
+   * where they go. Without this callback nothing is collected.
+   *
+   * A load is timed per `sceneReadyKey`. A host that mounts the viewer on an
+   * empty store must change the key when its scene is in: one that fills the
+   * store without changing it gets no load event.
+   */
+  onTelemetry?: ViewportTelemetryHandler
   /**
    * Wall-clock give-up cap for scene readiness, replacing the default
    * frame-count cap. Set it on hosts whose frame cadence is decoupled from
@@ -527,6 +582,7 @@ const Viewer = forwardRef<ViewerHandle, ViewerProps>(function Viewer(
     onSceneReadyChange,
     onRenderError,
     onBreadcrumb,
+    onTelemetry,
     sceneReadyMaxWaitMs,
     maxFps = 50,
     disablePostFx = false,
@@ -572,6 +628,12 @@ const Viewer = forwardRef<ViewerHandle, ViewerProps>(function Viewer(
   )
 
   const [rendererInitFailed, setRendererInitFailed] = useState(false)
+
+  // An immersive session drives its own frame loop, which this does not measure: it reports nothing.
+  const telemetry = useViewportTelemetry(
+    immersive || rendererInitFailed ? undefined : onTelemetry,
+    sceneBuildProbe,
+  )
 
   const isDark = useViewer((state) => state.sceneAppearance.appearance === 'dark')
   const sceneTheme = useViewer((state) => state.sceneTheme)
@@ -740,6 +802,7 @@ const Viewer = forwardRef<ViewerHandle, ViewerProps>(function Viewer(
                 useViewer
                   .getState()
                   .setDetectedRenderQuality(classifyDevice(signals), isSoftwareRenderer(signals))
+                rememberRendererDevice(result.renderer, signals)
                 return result.renderer
               }
 
@@ -775,6 +838,7 @@ const Viewer = forwardRef<ViewerHandle, ViewerProps>(function Viewer(
                 hoverStyles={hoverStyles}
                 immersiveXR
                 renderErrorHandlers={[immersive.onError, onRenderError]}
+                maxFps={maxFps}
                 onSceneReadyChange={onSceneReadyChange}
                 perf={perf}
                 sceneReadyKey={sceneReadyKey}
@@ -792,17 +856,20 @@ const Viewer = forwardRef<ViewerHandle, ViewerProps>(function Viewer(
                 fps={softwareRenderer ? Math.min(maxFps, SOFTWARE_MAX_FPS) : maxFps}
                 onFrameError={composeRenderErrorHandlers(onRenderError)}
                 paused={renderPaused}
+                telemetry={telemetry?.collector}
               />
               <ViewerScene
                 daylight={daylight}
                 disablePostFx={disablePostFx}
                 hoverStyles={hoverStyles}
                 renderErrorHandlers={[onRenderError]}
+                maxFps={maxFps}
                 onSceneReadyChange={onSceneReadyChange}
                 perf={perf}
                 sceneReadyKey={sceneReadyKey}
                 sceneReadyMaxWaitMs={sceneReadyMaxWaitMs}
                 selectionManager={selectionManager}
+                telemetry={telemetry}
                 useBvh={useBvh}
               >
                 {children}
@@ -822,11 +889,13 @@ function ViewerScene({
   hoverStyles,
   immersiveXR = false,
   renderErrorHandlers,
+  maxFps,
   onSceneReadyChange,
   perf,
   sceneReadyKey,
   sceneReadyMaxWaitMs,
   selectionManager,
+  telemetry,
   useBvh,
   SceneWrapper,
 }: {
@@ -837,11 +906,13 @@ function ViewerScene({
   hoverStyles: HoverStyles
   immersiveXR?: boolean
   renderErrorHandlers: (((cause: unknown) => void) | undefined)[]
+  maxFps: number
   onSceneReadyChange?: (ready: boolean) => void
   perf: boolean
   sceneReadyKey?: string | number | null
   sceneReadyMaxWaitMs?: number
   selectionManager: 'default' | 'custom'
+  telemetry?: ViewportTelemetry | null
   useBvh: boolean
   SceneWrapper?: ViewerImmersiveSession['Scene']
 }) {
@@ -874,10 +945,12 @@ function ViewerScene({
       <PointerRaycastLayers />
       <GPUDeviceWatcher intentionalWebGL={immersiveXR} />
       <ToneMappingExposure />
+      {telemetry && <ViewportTelemetryRenderer maxFps={maxFps} telemetry={telemetry} />}
       <SceneReadyTracker
         onSceneReadyChange={onSceneReadyChange}
         sceneReadyKey={sceneReadyKey}
         sceneReadyMaxWaitMs={sceneReadyMaxWaitMs}
+        telemetry={telemetry?.collector}
       />
       <SceneErrorBoundary handlers={renderErrorHandlers}>
         {daylight && colored && <DaylightAtmosphere />}

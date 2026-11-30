@@ -392,6 +392,20 @@ export {
   getViewerConfig,
   type ViewerConfig,
 } from './lib/viewer-config'
+export {
+  beginViewportInput,
+  commitViewportInput,
+  discardViewportInput,
+  isViewportTelemetryActive,
+  noteViewportInput,
+  notifyViewportActivity,
+  registerViewportTelemetryCollector,
+  type ViewportBuildBaseline,
+  type ViewportInputOptions,
+  ViewportTelemetryCollector,
+  type ViewportTelemetryOptions,
+  viewportBuildBaseline,
+} from './lib/viewport-telemetry'
 export { createWalkthroughInput, type WalkthroughInput } from './lib/walkthrough-input'
 export {
   WALKTHROUGH_DEFAULT_SPEEDS,
@@ -604,4 +618,5 @@ export {
 export { restoreWindowRollerShutter } from './systems/window/window-roller-shutter'
 export { buildWindowPreviewMesh, WindowSystem } from './systems/window/window-system'
 export { ZoneSystem } from './systems/zone/zone-system'
+export * from './telemetry'
 export { useImmersiveXRPresentation } from './xr/presentation-context'

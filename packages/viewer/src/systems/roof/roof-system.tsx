@@ -215,6 +215,13 @@ function mergedFromStillHolds(roofId: AnyNodeId, nodes: Record<string, AnyNode>)
   return ids.length === inputs.size && ids.every((id) => inputs.get(id) === nodes[id])
 }
 
+/** Whether a mounted shell is queued, without collecting queues or creating callbacks. */
+export function hasPendingRoofMerges(): boolean {
+  for (const id of pendingRoofUpdates) if (sceneRegistry.nodes.has(id)) return true
+  for (const id of pendingIndependentSegments) if (sceneRegistry.nodes.has(id)) return true
+  return false
+}
+
 /**
  * Roofs whose merged shell is still to build: until it is, the roof shows its segments apart (or
  * an old shell), and a capture would show that. Only roofs on screen count, a first merge (a

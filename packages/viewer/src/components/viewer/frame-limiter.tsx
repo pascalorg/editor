@@ -1,12 +1,18 @@
 import { useThree } from '@react-three/fiber'
 import { useLayoutEffect, useRef } from 'react'
 import { timeSpan } from '../../lib/perf-tracks'
+import {
+  registerViewportTelemetryCollector,
+  type ViewportTelemetryCollector,
+} from '../../lib/viewport-telemetry'
 import useViewer from '../../store/use-viewer'
 
 type FrameLimiterProps = {
   fps?: number
   paused?: boolean
   onFrameError?: (cause: unknown) => void
+  /** Field telemetry, when the host asked for it: told about each frame the loop delivers. */
+  telemetry?: ViewportTelemetryCollector
 }
 
 export type FrameClock = {
@@ -59,16 +65,40 @@ const DRAW_DISABLED =
       .map((s) => s.trim()),
   ).has('draw')
 
-const FrameLimiter: React.FC<FrameLimiterProps> = ({ fps = 50, paused = false, onFrameError }) => {
-  const { advance: advanceFrame, set, frameloop: initFrameloop } = useThree()
+const FrameLimiter: React.FC<FrameLimiterProps> = ({
+  fps = 50,
+  paused = false,
+  onFrameError,
+  telemetry,
+}) => {
+  const { advance: advanceFrame, set, get, frameloop: initFrameloop } = useThree()
   const onFrameErrorRef = useRef(onFrameError)
   onFrameErrorRef.current = onFrameError
+  // A ref, so that telemetry ending (its last window) does not restart the loop below.
+  const telemetryRef = useRef(telemetry)
+  telemetryRef.current = telemetry
   const nextFrameTimeRef = useRef(0)
   const renderer = useThree((state) => state.gl)
   const size = useThree((state) => state.size)
   const dpr = useThree((state) => state.viewport.dpr)
   // Fully covered canvas (e.g. studio gallery) → stop advancing frames
   const renderPaused = useViewer((s) => s.renderPaused)
+
+  // Apart from the loop below, which restarts on a resize: the loop pausing ends the inputs
+  // telemetry is timing, a restart must not.
+  useLayoutEffect(() => {
+    if (!telemetry || renderPaused || paused || DRAW_DISABLED) return
+    telemetry.setDelivering(true)
+    const unregister = registerViewportTelemetryCollector(telemetry)
+    return () => {
+      telemetry.setDelivering(false)
+      unregister()
+    }
+  }, [paused, renderPaused, telemetry])
+
+  useLayoutEffect(() => {
+    telemetry?.setFrameCap(Number.isFinite(fps) && fps > 0 ? fps : 50)
+  }, [fps, telemetry])
 
   useLayoutEffect(() => {
     if (renderPaused || paused) return
@@ -91,6 +121,7 @@ const FrameLimiter: React.FC<FrameLimiterProps> = ({ fps = 50, paused = false, o
     }
     const effectiveFps = Number.isFinite(fps) && fps > 0 ? fps : 50
     const interval = 1000 / effectiveFps
+    telemetryRef.current?.breakFrameRun()
     function syncSize() {
       if (sizeSynced) return
       renderer.setPixelRatio(dpr)
@@ -103,7 +134,14 @@ const FrameLimiter: React.FC<FrameLimiterProps> = ({ fps = 50, paused = false, o
       const frameTime = clock.sample(t, interval)
       if (frameTime === null) return
       nextFrameTimeRef.current = frameTime
+      const telemetry = telemetryRef.current
+      if (!telemetry) {
+        timeSpan('frame-cpu', () => advance(frameTime))
+        return
+      }
+      telemetry.frameStart()
       timeSpan('frame-cpu', () => advance(frameTime))
+      telemetry.frameEnd(t, get().camera)
     }
     function kick() {
       syncSize()
@@ -148,6 +186,7 @@ const FrameLimiter: React.FC<FrameLimiterProps> = ({ fps = 50, paused = false, o
     advanceFrame,
     dpr,
     fps,
+    get,
     initFrameloop,
     paused,
     renderPaused,

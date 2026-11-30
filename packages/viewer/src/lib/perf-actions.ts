@@ -180,6 +180,17 @@ export function cancelPerfAction(): void {
   finalize('interrupted')
 }
 
+/**
+ * Forget an action that turned out to be nothing (a click on what was already
+ * selected): unlike `cancelPerfAction` it leaves no receipt. Only drops the
+ * action `id` names, so a caller cannot discard one it did not begin.
+ */
+export function discardPerfAction(id: number | null): void {
+  if (!active || active.id !== id) return
+  active.unsubscribe()
+  active = null
+}
+
 /** Convenience for instant actions (undo, level switch): begin + commit. */
 export function markPerfAction(name: string, detail = ''): void {
   beginPerfAction(name, detail)

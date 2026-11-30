@@ -1,8 +1,9 @@
 import { type LevelNode, useLocale, usePascalI18n, useScene } from '@pascal-app/core'
-import { markPerfAction, useViewer } from '@pascal-app/viewer'
+import { useViewer } from '@pascal-app/viewer'
 import { Layers } from 'lucide-react'
 import { memo, useCallback, useState } from 'react'
 import { useShallow } from 'zustand/react/shallow'
+import { markLevelSwitch } from '../../../../../lib/input-marks'
 import { InlineRenameInput } from './inline-rename-input'
 import { focusTreeNode, TreeNode, TreeNodeWrapper } from './tree-node'
 import { TreeNodeActions } from './tree-node-actions'
@@ -34,7 +35,7 @@ export const LevelTreeNode = memo(function LevelTreeNode({
   const setSelection = useViewer((state) => state.setSelection)
 
   const handleClick = useCallback(() => {
-    if (!isSelected) markPerfAction('level-switch', nodeId)
+    if (!isSelected) markLevelSwitch(nodeId)
     setSelection({ levelId: nodeId })
   }, [isSelected, nodeId, setSelection])
   const handleDoubleClick = useCallback(() => focusTreeNode(nodeId), [nodeId])

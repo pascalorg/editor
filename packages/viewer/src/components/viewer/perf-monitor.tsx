@@ -1,11 +1,16 @@
-import { sceneRegistry, useScene } from '@pascal-app/core'
+import { sceneRegistry, subscribeSceneCommits, useScene } from '@pascal-app/core'
 import { useFrame, useThree } from '@react-three/fiber'
 import { useEffect, useRef } from 'react'
 import { Vector3 } from 'three'
 import { initPerfObservers } from '../../lib/perf-observers'
 import { publishPerfStats, readPerfBatchStats } from '../../lib/perf-panel-store'
 import { readPerfHistory, readPerfSelection } from '../../lib/perf-probe-state'
-import { clearPerfMeasures, drainPerfCounters, type PerfCounterBucket } from '../../lib/perf-tracks'
+import {
+  clearPerfMeasures,
+  drainPerfCounters,
+  type PerfCounterBucket,
+  readPerfTrackTotal,
+} from '../../lib/perf-tracks'
 import useViewer from '../../store/use-viewer'
 
 const SAMPLE_INTERVAL = 0.5 // seconds between display updates
@@ -75,8 +80,19 @@ export const PerfMonitor = () => {
   // `projectNode` returns CSS pixels relative to the canvas, ready for a
   // synthetic click on the node.
   useEffect(() => {
+    let sceneCommits = 0
+    const stopSceneCommits = subscribeSceneCommits(() => {
+      sceneCommits++
+    })
     const probe = {
       batchStats: readPerfBatchStats,
+      // React commits of the editor tree and their total render time. Stays at zero on a
+      // build whose react-dom does not profile: `<Profiler>` reports nothing there.
+      reactCommits: () => readPerfTrackTotal('react-render'),
+      // `notified` counts every scene commit; `count` and `totalMs` cover the writes the
+      // editor times (`store-commit` track). A commit has no observable start from outside
+      // the store, so the ones nobody wraps have a count and no duration.
+      storeCommits: () => ({ ...readPerfTrackTotal('store-commit'), notified: sceneCommits }),
       // Undo/redo entry counts and history pause state, and the selection path: what a
       // gesture receipt needs on a production build, where the stores have no handle.
       history: () => readPerfHistory(useScene),
@@ -240,6 +256,7 @@ export const PerfMonitor = () => {
     }
     ;(window as any).__pascalPerf = probe
     return () => {
+      stopSceneCommits()
       if ((window as any).__pascalPerf === probe) delete (window as any).__pascalPerf
     }
   }, [getThree])

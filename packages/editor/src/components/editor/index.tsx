@@ -29,6 +29,7 @@ import {
   type ViewerBreadcrumbHandler,
   type ViewerImmersiveSession,
   ViewerPresentations,
+  type ViewportTelemetryHandler,
 } from '@pascal-app/viewer'
 import { useViewerUiSounds } from '@pascal-app/viewer/sfx'
 import {
@@ -331,6 +332,13 @@ export interface EditorProps {
 
   /** Viewer diagnostics for the host's error-reporter trail; see `<Viewer onBreadcrumb>`. */
   onViewerBreadcrumb?: ViewerBreadcrumbHandler
+
+  /**
+   * Field performance telemetry from the 3D viewport, aggregated: frame pacing
+   * while the view moves, input-to-change delay, load time and the device's
+   * coarse context. See `<Viewer onTelemetry>`. Nothing is collected without it.
+   */
+  onViewerTelemetry?: ViewportTelemetryHandler
 
   /**
    * When true, skip the viewer post-FX pipeline (same as `?disable=postFx`).
@@ -1236,6 +1244,7 @@ const ViewerCanvas = memo(function ViewerCanvas({
   onSceneReadyChange,
   onThumbnailCapture,
   onViewerBreadcrumb,
+  onViewerTelemetry,
   presentationsReady,
   sceneDataPending,
   viewerSceneSlot,
@@ -1257,6 +1266,7 @@ const ViewerCanvas = memo(function ViewerCanvas({
   onSceneReadyChange: (ready: boolean) => void
   onThumbnailCapture?: (blob: Blob, cameraData: SnapshotCameraData) => void
   onViewerBreadcrumb?: ViewerBreadcrumbHandler
+  onViewerTelemetry?: ViewportTelemetryHandler
   presentationsReady: boolean
   sceneDataPending: boolean
   viewerSceneSlot?: ReactNode
@@ -1428,6 +1438,7 @@ const ViewerCanvas = memo(function ViewerCanvas({
                 transparent={presetIsolation === null ? undefined : true}
                 onSceneReadyChange={onSceneReadyChange}
                 onBreadcrumb={onViewerBreadcrumb}
+                onTelemetry={onViewerTelemetry}
                 renderContext="editor"
                 renderPaused={!show3d && !showLoader}
                 sceneReadyKey={sceneReadyKey}
@@ -1620,6 +1631,7 @@ function EditorContent({
   onLoaderChange,
   onThumbnailCapture,
   onViewerBreadcrumb,
+  onViewerTelemetry,
   disablePostFx = false,
   immersive,
   sidebarOverlay,
@@ -1947,6 +1959,7 @@ function EditorContent({
       disablePostFx={disablePostFx}
       hoverStyles={EDITOR_HOVER_STYLES}
       onBreadcrumb={onViewerBreadcrumb}
+      onTelemetry={onViewerTelemetry}
       renderContext="editor"
       selectionManager="custom"
     >
@@ -1991,6 +2004,7 @@ function EditorContent({
       onSceneReadyChange={handleSceneReadyChange}
       onThumbnailCapture={onThumbnailCapture}
       onViewerBreadcrumb={onViewerBreadcrumb}
+      onViewerTelemetry={onViewerTelemetry}
       presentationsReady={presentationsReady}
       sceneDataPending={!showLoader && sceneData === 'loading'}
       sceneReadyKey={sceneReadyKey}

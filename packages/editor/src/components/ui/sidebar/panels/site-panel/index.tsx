@@ -14,7 +14,7 @@ import {
   useLocale,
   usePascalI18n,
 } from '@pascal-app/core'
-import { markPerfAction, useViewer } from '@pascal-app/viewer'
+import { useViewer } from '@pascal-app/viewer'
 import {
   Camera,
   ChevronDown,
@@ -58,6 +58,7 @@ import {
   type LevelDuplicatePreset,
 } from '@pascal-app/core/building'
 import { addStoreyOnTop } from './../../../../../lib/add-storey'
+import { markLevelSwitch } from './../../../../../lib/input-marks'
 import { offerExteriorWallCopy } from './../../../../../components/ui/level-wall-copy-prompt'
 import { deleteLevelWithFallbackSelection } from './../../../../../lib/level-selection'
 import { formatAreaLabel, getAreaUnitLabel, getLinearUnitLabel, linearUnitToMeters, metersToLinearUnit, squareMetersToAreaUnit } from '@pascal-app/core'
@@ -761,7 +762,7 @@ const LevelItem = memo(function LevelItem({
       : undefined
 
   const selectLevel = (levelId: LevelNode['id'], measure = true) => {
-    if (measure && selectedLevelId !== levelId) markPerfAction('level-switch', levelId)
+    if (measure && selectedLevelId !== levelId) markLevelSwitch(levelId)
     setSelection(buildingId ? { buildingId, levelId } : { levelId })
   }
 
