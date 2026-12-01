@@ -30,6 +30,7 @@ export function copyPlainMeshPart(
     materialSlot,
     positions,
     normals,
+    colors: copyAttribute('color', 3),
     uvs: copyAttribute('uv', 2),
     uvs2: copyAttribute('uv2', 2),
     indices: index

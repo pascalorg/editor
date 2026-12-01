@@ -31,7 +31,7 @@ export function RunHangerPreview({ run, levelId }: { run: SupportedRun; levelId:
       if (!(child instanceof Mesh)) return
       for (const previous of Array.isArray(child.material) ? child.material : [child.material]) {
         if (!disposed.has(previous)) {
-          previous.dispose()
+          if (!previous.userData.__pascalCachedMaterial) previous.dispose()
           disposed.add(previous)
         }
       }

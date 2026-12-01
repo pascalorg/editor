@@ -909,7 +909,7 @@ test('procedural items batch while static; a playing motion or part lights draw 
 })
 
 test.each(['block', 'imported-mesh'])(
-  '%s batches per node and a rebuild replaces its slot',
+  '%s batches immutable shapes and a rebuild leaves sibling allocations intact',
   (kind) => {
     registerBatchable({
       block: blockDefinition.capabilities.batchable!,
@@ -922,20 +922,23 @@ test.each(['block', 'imported-mesh'])(
       meshes.map((_, i) => candidate(`${kind}_${i}`)),
       1,
     )
-    expect(candidate(`${kind}_0`).entries[0]!.allocationKey).toBe(`${kind}_0:0`)
+    expect(candidate(`${kind}_0`).entries[0]!.allocationKey).toBeUndefined()
+    const siblingGeometry = meshes[1]!.geometry
     expect(batches(root)).toHaveLength(1)
     store.release(`${kind}_0`)
     meshes[0]!.geometry = new BoxGeometry()
     store.join([candidate(`${kind}_0`)], 1)
-    expect(store.stats().geometryReplacements).toBe(1)
+    expect(store.stats().geometryReplacements).toBe(0)
+    expect(store.stats().instances).toBe(meshes.length)
+    expect(meshes[1]!.geometry).toBe(siblingGeometry)
     expect(store.stats().overflowRebuilds).toBe(0)
-    // A multi-slot block draws with a material array and keeps its own draw.
+    // Legacy array-material sources still retain their own draw.
     meshes[1]!.material = [material, material]
     expect(collectBatchCandidate(`${kind}_1`)).toBeNull()
   },
 )
 
-test('a built single-slot block joins the batch; a painted multi-slot block keeps its own draw', () => {
+test('single-slot and painted multi-slot blocks both join with their paint identities', () => {
   registerBatchable({ block: blockDefinition.capabilities.batchable! })
   const { root, meshes } = setup('block', 2)
   const plain = BlockNode.parse({ id: 'block_0', name: 'Plain' })
@@ -957,7 +960,12 @@ test('a built single-slot block joins the batch; a painted multi-slot block keep
     sceneRegistry.nodes.set(node.id, group)
   }
   expect(candidate('block_0').entries).toHaveLength(1)
-  expect(collectBatchCandidate('block_1')).toBeNull()
+  const paintedCandidate = candidate('block_1')
+  expect(paintedCandidate.entries).toHaveLength(2)
+  expect(paintedCandidate.entries.map((entry) => entry.mesh.userData.slotId)).toEqual([
+    'body',
+    'accent',
+  ])
 })
 
 test('two families in one material batch retain only the selected family without rejoining', () => {

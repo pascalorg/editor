@@ -62,13 +62,7 @@ export const windowBatchable: BatchableConfig = {
     node.id in useInteractive.getState().windowAnimations || itemClipRegistry.has(node.id),
 }
 
-/** Imported meshes and blocks build their own geometry per node, rebuilt in place. */
-export const perNodeGeometryBatchable: BatchableConfig = {
-  scope: 'level',
-  batchKey: nodeMeshBatchKey,
-}
-
-/** Parametric furniture that changes only through edits (shelves): its meshes hold still between marks. */
+/** Static parts share immutable geometry across repeats and rebuild only on edits. */
 export const staticBatchable: BatchableConfig = {
   scope: 'level',
 }
