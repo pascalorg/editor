@@ -109,25 +109,9 @@ function previewBlockFace(args: PaintPreviewArgs): (() => void) | null {
     if (!mesh.isMesh || mesh.userData.__fromGeometry !== true) return
     const ranges = blockFaceRanges(mesh).filter((candidate) => faceIds.has(candidate.faceId))
     if (ranges.length === 0) return
-    const materialGroups = mesh.geometry.groups.filter((group) =>
-      ranges.some((range) => range.start >= group.start && range.start < group.start + group.count),
-    )
-    if (materialGroups.length === 0) return
-
     const previousMaterial = mesh.material
-    const previousMaterialIndices = materialGroups.map((group) => group.materialIndex)
-    const slotIds = (mesh.userData as { slotIds?: unknown }).slotIds
-    const next = Array.isArray(previousMaterial)
-      ? previousMaterial.slice()
-      : Array.isArray(slotIds)
-        ? slotIds.map(() => previousMaterial)
-        : [previousMaterial]
-    for (const materialGroup of materialGroups) materialGroup.materialIndex = next.length
-    mesh.material = [...next, preview]
+    mesh.material = preview
     restores.push(() => {
-      materialGroups.forEach((group, index) => {
-        group.materialIndex = previousMaterialIndices[index]
-      })
       mesh.material = previousMaterial
     })
   })
