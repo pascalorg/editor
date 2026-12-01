@@ -106,7 +106,7 @@ import {
 } from 'react'
 import { createPortal } from 'react-dom'
 import { Vector3 } from 'three'
-import { useShallow } from 'zustand/react/shallow'
+import { shallow } from 'zustand/shallow'
 import {
   hoverRoomFromHit,
   resolvePlanRoomHit,
@@ -317,7 +317,7 @@ import {
 import { swallowNextClick } from './handles/use-handle-drag'
 import { useFloorplanBackgroundPlacement } from './use-floorplan-background-placement'
 import { useFloorplanHitTesting } from './use-floorplan-hit-testing'
-import { useFloorplanSceneData } from './use-floorplan-scene-data'
+import { useFloorplanSceneData, useStoreWhileShown } from './use-floorplan-scene-data'
 import { sceneSpan } from './views/scene-region'
 
 const FALLBACK_VIEW_SIZE = 12
@@ -5109,8 +5109,9 @@ export function FloorplanPanel({
   // The studio workspace (renders / materials / item builder) is a clean
   // stage — editor viewport chrome, compass included, stays out of it.
   const isStudioWorkspace = useEditor((s) => s.workspaceMode === 'studio')
-  const elevators = useScene(
-    useShallow((state) => {
+  const elevators = useStoreWhileShown(
+    useScene,
+    (state) => {
       const building = currentBuildingId ? state.nodes[currentBuildingId] : null
       if (building?.type !== 'building') {
         return [] as ElevatorNode[]
@@ -5120,7 +5121,9 @@ export function FloorplanPanel({
         const node = state.nodes[childId]
         return node?.type === 'elevator' && node.visible !== false ? [node] : []
       })
-    }),
+    },
+    isFloorplanOpen,
+    shallow,
   )
   const [floorplanUserRotationDeg, setFloorplanUserRotationDeg] = useState(0)
   const buildingRotationDeg = (buildingRotationY * 180) / Math.PI
@@ -5635,8 +5638,9 @@ export function FloorplanPanel({
 
     return lowerLevels[referenceFloorOffset - 1] ?? lowerLevels[0] ?? null
   }, [floorplanLevels, levelNode, referenceFloorOffset, showReferenceFloor])
-  const referenceFloorDescendants = useScene(
-    useShallow((state) => {
+  const referenceFloorDescendants = useStoreWhileShown(
+    useScene,
+    (state) => {
       if (!referenceFloorLevel) {
         return [] as AnyNode[]
       }
@@ -5645,7 +5649,9 @@ export function FloorplanPanel({
         referenceFloorLevel,
         state.nodes as Record<string, AnyNode>,
       ).filter((node) => node.visible !== false)
-    }),
+    },
+    isFloorplanOpen,
+    shallow,
   )
   const referenceFloorData = useMemo<ReferenceFloorData | null>(() => {
     if (!referenceFloorLevel) {
