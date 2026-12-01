@@ -16,7 +16,7 @@ import { partitionCeilingChildren } from './ceiling-children'
 import { resolvedFootprintPlane } from './floor-foundation-datum'
 import { type FloorOpeningIndex, openingsForSurface } from './floor-opening-intent'
 import { floorPlateId } from './floor-plate-id'
-import { buildFloorPlates, warnPlateFailure } from './floor-plates'
+import { buildFloorPlates, type FloorPlatePreviewCache, warnPlateFailure } from './floor-plates'
 import { floorRoomFaces } from './floor-room-faces'
 import { type FloorStepOverride, remapFloorStepOverrideKeys } from './floor-step-finish'
 import { newZone } from './new-zone'
@@ -34,7 +34,7 @@ import {
 import { polygonInteriorPoint } from './polygon-label'
 import { reconcilePorchFraming } from './porch-framing-sync'
 import { railingFencedRoomIds, railingWallIds } from './railing-rooms'
-import { pointFromTuple } from './room-graph'
+import { type ExtractedRoom, pointFromTuple } from './room-graph'
 import { roomNameAllocator } from './room-name'
 import type { BoundarySpan } from './room-topology-index'
 import {
@@ -66,6 +66,39 @@ export type StructureRoom = {
   spans: BoundarySpan[]
 }
 export type LevelStructureSnapshot = { levelId: string; rooms: StructureRoom[] }
+
+// A preview owns this baseline for its lifetime. A document change creates a new preview.
+type StructurePreviewBaseline = {
+  topology: string
+  slabs: SlabNode[]
+  floors: FloorPlatePreviewCache
+  rooms: Map<string, { room: StructureRoom; walls: string }>
+}
+
+function topologyKey(rooms: readonly ExtractedRoom[]) {
+  return JSON.stringify(
+    rooms
+      .map((room) =>
+        [
+          ...new Set(room.spans.map((span) => `${span.kind}:${span.boundaryId}:${span.face}`)),
+        ].sort(),
+      )
+      .map((ids) => JSON.stringify(ids))
+      .sort(),
+  )
+}
+
+function roomWallsKey(
+  room: ExtractedRoom,
+  nodes: SceneNodes,
+  footprints: ReadonlyMap<string, Ring>,
+) {
+  return JSON.stringify(
+    [...new Set(room.spans.filter((span) => span.kind === 'wall').map((span) => span.boundaryId))]
+      .sort()
+      .map((id) => [id, footprints.get(id), (nodes[id] as WallNode | undefined)?.height]),
+  )
+}
 
 function compareIds(a: string, b: string) {
   return a < b ? -1 : a > b ? 1 : 0
@@ -268,12 +301,14 @@ function planLevelStructure({
   previousNodes,
   mintId,
   openingIndex,
+  previewBaseline,
 }: {
   levelId: string
   nodes: SceneNodes
   previousNodes?: SceneNodes
   mintId: (kind: 'zone' | 'ceiling' | 'slab' | 'separator' | 'column' | 'beam') => string
   openingIndex?: FloorOpeningIndex
+  previewBaseline?: StructurePreviewBaseline
 }): { patches: NodePatch[]; snapshot: LevelStructureSnapshot; events: StructureEvent[] } {
   const snapshot: LevelStructureSnapshot = { levelId, rooms: [] }
   const events: StructureEvent[] = []
@@ -301,7 +336,26 @@ function planLevelStructure({
       getWallPlanFootprint(wall, miters).map(({ x, y }): [number, number] => [x, y]),
     ]),
   )
-  const faces = [...floorRoomFaces([...walls, ...separators])]
+  const extracted = floorRoomFaces([...walls, ...separators])
+  // Merges, splits, islands and mezzanines still use the full identity/partition rules.
+  const retained = new Map<string, StructureRoom>()
+  if (previewBaseline && previewBaseline.topology === topologyKey(extracted)) {
+    for (const face of extracted) {
+      const cached = previewBaseline.rooms.get(face.id)
+      if (
+        cached &&
+        equal(cached.room.polygon, face.referencePolygon) &&
+        equal(cached.room.holes, face.holes) &&
+        equal(cached.room.spans, face.spans) &&
+        cached.walls === roomWallsKey(face, nodes, wallFootprints)
+      )
+        retained.set(cached.room.zoneId, cached.room)
+    }
+  }
+  const retainedByFace = new Map(
+    [...retained.values()].map((room) => [room.spans[0]?.roomId, room]),
+  )
+  const faces = [...extracted]
     .sort((a, b) => compareIds(a.id, b.id))
     .map((room) => {
       const polygon = { outer: room.referencePolygon, holes: room.holes }
@@ -312,14 +366,15 @@ function planLevelStructure({
             .map((span) => span.boundaryId as WallNode['id']),
         ),
       ].sort()
-      const clear = difference(
-        polygon,
-        union(
-          boundaryWallIds.flatMap((id) =>
-            wallFootprints.has(id) ? [wallFootprints.get(id)!] : [],
+      const clear = retainedByFace.get(room.id)?.clear ??
+        difference(
+          polygon,
+          union(
+            boundaryWallIds.flatMap((id) =>
+              wallFootprints.has(id) ? [wallFootprints.get(id)!] : [],
+            ),
           ),
-        ),
-      ).sort((a, b) => area([b]) - area([a]))[0] ?? { outer: [], holes: [] }
+        ).sort((a, b) => area([b]) - area([a]))[0] ?? { outer: [], holes: [] }
       return {
         key: room.id,
         polygon,
@@ -348,6 +403,14 @@ function planLevelStructure({
   const adoptionFits = new Map<string, ZoneFaceFit>()
   const scores = new Map<string, number[]>()
   for (const zone of zones) {
+    const kept = retained.get(zone.id)
+    if (kept) {
+      preferred.set(
+        zone.id,
+        faces.findIndex((face) => face.key === kept.spans[0]?.roomId),
+      )
+      continue
+    }
     const overlaps = faces.map((face) => iou(footprint(zone), face.polygon))
     scores.set(zone.id, overlaps)
     if (!(zone.autoFromWalls && zone.spaceRole === 'room')) {
@@ -381,6 +444,14 @@ function planLevelStructure({
   )
   const roomNames = allZones.map((zone) => zone.name)
   faces.forEach((face, index) => {
+    const kept = retainedByFace.get(face.key)
+    if (kept) {
+      const zone = nodes[kept.zoneId] as ZoneNode
+      zoneByFace.set(index, zone)
+      sourceByFace.set(index, zone)
+      snapshot.rooms.push(kept)
+      return
+    }
     const rooms = zones
       .filter((zone) => preferred.get(zone.id) === index && !adoptionFits.has(zone.id))
       .sort(compareExistingRooms(face))
@@ -480,6 +551,7 @@ function planLevelStructure({
   }
   // Partition spatial intent with the same faces used for identity, including holes.
   for (const [index, zone] of zoneByFace) {
+    if (retained.has(zone.id)) continue
     const source = sourceByFace.get(index)
     if (!source) continue
     const face = faces[index]!
@@ -576,25 +648,29 @@ function planLevelStructure({
       ...room,
       id: room.zoneId,
       context,
-      zone: next.get(room.zoneId) as ZoneNode,
+      zone: (next.get(room.zoneId) ?? nodes[room.zoneId]) as ZoneNode,
     })),
-    slabs: children
-      .filter((node): node is SlabNode => node.type === 'slab')
-      .map((slab) => SlabNode.parse(slab)),
+    slabs:
+      previewBaseline?.slabs ??
+      children
+        .filter((node): node is SlabNode => node.type === 'slab')
+        .map((slab) => SlabNode.parse(slab)),
+    previewCache: previewBaseline?.floors,
     mintId: (ids, component, role) => floorPlateId(levelId, role ?? 'base', ids, component),
     retiredZones: retiredTo,
     nodes,
     openingIndex,
   })
-  for (const room of zoneByFace.values()) {
+  for (const [index, room] of zoneByFace) {
     if (!room.floor?.footprint || room.floor.elevation === undefined) continue
     const base = floorPlan.plates.find(
       (plate) => plate.plateRole === 'base' && plate.zoneIds?.includes(room.id),
     )
     if (!base || Math.abs(base.elevation - room.floor.elevation) > 1e-6) continue
     const { elevation: _elevation, ...floor } = room.floor
-    room.floor = floor
-    put(room)
+    const updated = { ...room, floor }
+    zoneByFace.set(index, updated)
+    put(updated)
   }
   for (const plate of floorPlan.plates) put(plate)
   for (const plate of floorPlan.retired) deleted.add(plate.id)
@@ -632,6 +708,10 @@ function planLevelStructure({
   const usedCeilings = new Set<string>()
   const ceilingOpenings = openingsForSurface(nodes, levelId, 'ceiling', openingIndex)
   for (const [index, zone] of zoneByFace) {
+    if (retained.has(zone.id)) {
+      for (const ceiling of ceilings) if (ceiling.zoneId === zone.id) usedCeilings.add(ceiling.id)
+      continue
+    }
     if (
       zone.hasCeiling === false ||
       (zone.floor?.support === 'open' &&
@@ -769,6 +849,7 @@ function planLevelStructure({
     holes: face.polygon.holes,
   }))
   for (const ceiling of ceilings) {
+    if (ceiling.zoneId && retained.has(ceiling.zoneId)) continue
     const related = [...ceilingByFace.keys()].filter((index) => {
       const source = sourceByFace.get(index)
       return (
@@ -1000,6 +1081,69 @@ export function createLevelStructurePreview(levelId: string, nodes: SceneNodes) 
     if (node.type !== 'ceiling' && node.type !== 'wall' && node.type !== 'stair') continue
     for (const id of node.children) if (nodes[id]) draft[id] = nodes[id]!
   }
+  const baselineWalls = Object.values(draft).filter(
+    (node): node is WallNode => node.type === 'wall',
+  )
+  const baselineSeparators = Object.values(draft).filter(
+    (node): node is SeparatorNode => node.type === 'separator',
+  )
+  const baselineFaces = floorRoomFaces([...baselineWalls, ...baselineSeparators])
+  const baselineZones = Object.values(draft).filter(
+    (node): node is ZoneNode => node.type === 'zone',
+  )
+  const baselineMiters = calculateLevelMiters(baselineWalls)
+  const baselineFootprints = new Map(
+    baselineWalls.map((wall) => [
+      wall.id,
+      getWallPlanFootprint(wall, baselineMiters).map(({ x, y }): [number, number] => [x, y]),
+    ]),
+  )
+  const previewBaseline: StructurePreviewBaseline = {
+    topology: topologyKey(baselineFaces),
+    rooms: new Map(),
+    slabs: Object.values(draft)
+      .filter((node): node is SlabNode => node.type === 'slab' && node.parentId === levelId)
+      .map((slab) => SlabNode.parse(slab)),
+    floors: { polygons: new Map() },
+  }
+  // Unadopted zones and stacked rooms need the ordinary adoption and ceiling-cut pass.
+  if (
+    baselineZones.every(
+      (zone) => zone.autoFromWalls && zone.spaceRole === 'room' && zone.floor?.support !== 'open',
+    )
+  ) {
+    for (const face of baselineFaces) {
+      const matches = baselineZones.filter(
+        (zone) => equal(zone.polygon, face.referencePolygon) && equal(zone.holes, face.holes),
+      )
+      if (matches.length !== 1) continue
+      const zone = matches[0]!
+      const clear = difference(
+        { outer: face.referencePolygon, holes: face.holes },
+        union(
+          [
+            ...new Set(
+              face.spans.filter((span) => span.kind === 'wall').map((span) => span.boundaryId),
+            ),
+          ].flatMap((id) =>
+            baselineFootprints.has(id as WallNode['id'])
+              ? [baselineFootprints.get(id as WallNode['id'])!]
+              : [],
+          ),
+        ),
+      ).sort((a, b) => area([b]) - area([a]))[0] ?? { outer: [], holes: [] }
+      previewBaseline.rooms.set(face.id, {
+        walls: roomWallsKey(face, draft, baselineFootprints),
+        room: {
+          zoneId: zone.id,
+          polygon: zone.polygon,
+          holes: zone.holes,
+          clear,
+          spans: face.spans,
+        },
+      })
+    }
+  }
   let wallIds = new Set<WallNode['id']>(
     Object.values(draft)
       .filter((node): node is WallNode => node.type === 'wall' && node.parentId === levelId)
@@ -1038,6 +1182,7 @@ export function createLevelStructurePreview(levelId: string, nodes: SceneNodes) 
     return reconcileLevelStructure({
       levelId,
       nodes: draft,
+      previewBaseline,
       mintId: (kind) => `${kind}_preview_${id++}`,
     }).patches.flatMap((patch) =>
       patch.op === 'update' &&

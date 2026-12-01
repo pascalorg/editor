@@ -1,6 +1,13 @@
 // @ts-expect-error — Bun types are not part of the viewer's production declaration build.
 import { afterEach, beforeEach, describe, expect, spyOn, test } from 'bun:test'
-import { BuildingNode, LevelNode, sceneRegistry, useInteractive, useScene } from '@pascal-app/core'
+import {
+  BuildingNode,
+  LevelNode,
+  sceneRegistry,
+  useInteractive,
+  useLiveNodeOverrides,
+  useScene,
+} from '@pascal-app/core'
 import { create } from '@react-three/test-renderer'
 import { createElement } from 'react'
 import { Box3, BoxGeometry, Group, Mesh, MeshBasicMaterial, type Vector3 } from 'three'
@@ -443,6 +450,44 @@ for (const path of ['live', 'baked'] as const) {
       await scene.renderer.advanceFrames(30, 0.1)
       expect(scene.inputs).toHaveLength(1)
     } finally {
+      await scene.close()
+    }
+  })
+}
+
+for (const source of ['host drag', 'wall overrides'] as const) {
+  test(`${source}: daylight waits through drag settles and rebuilds once after release`, async () => {
+    const scene = await mountedRooms('live', 'stacked')
+    const wallId = [...scene.objects.keys()].find(
+      (id) => useScene.getState().nodes[id as never]?.type === 'wall',
+    )!
+    try {
+      await scene.renderer.advanceFrames(10, 0.1)
+      expect(scene.inputs).toHaveLength(1)
+      if (source === 'host drag') useViewer.getState().setInputDragging(true)
+      else useLiveNodeOverrides.getState().set(wallId, { start: [0, 1] })
+      for (let cycle = 0; cycle < 3; cycle++) {
+        useScene.setState({ dirtyNodes: new Set([wallId]) } as never)
+        await scene.renderer.advanceFrames(1, 0.1)
+        useScene.setState({ dirtyNodes: new Set() })
+        useViewer.setState({ geometryRevision: cycle + 1 })
+        // Longer than the mid-load timeout, so a held drag can never trigger that escape hatch.
+        await scene.renderer.advanceFrames(110, 0.1)
+        expect(scene.inputs).toHaveLength(1)
+      }
+      useScene.setState({ dirtyNodes: new Set([wallId]) } as never)
+      useLiveNodeOverrides.getState().clear(wallId)
+      useViewer.getState().setInputDragging(false)
+      await scene.renderer.advanceFrames(10, 0.1)
+      expect(scene.inputs).toHaveLength(1)
+      useScene.setState({ dirtyNodes: new Set() })
+      await scene.renderer.advanceFrames(10, 0.1)
+      expect(scene.inputs).toHaveLength(2)
+      await scene.renderer.advanceFrames(30, 0.1)
+      expect(scene.inputs).toHaveLength(2)
+    } finally {
+      useLiveNodeOverrides.getState().clear(wallId)
+      useViewer.getState().setInputDragging(false)
       await scene.close()
     }
   })

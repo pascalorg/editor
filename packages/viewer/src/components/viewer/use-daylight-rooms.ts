@@ -1,6 +1,12 @@
 'use client'
 
-import { sceneRegistry, useInteractive, useScene } from '@pascal-app/core'
+import {
+  sceneRegistry,
+  useInteractive,
+  useLiveNodeOverrides,
+  useLiveTransforms,
+  useScene,
+} from '@pascal-app/core'
 import { useFrame, useThree } from '@react-three/fiber'
 import { useEffect, useRef } from 'react'
 import { Box3, type Mesh, type Object3D, Vector3 } from 'three'
@@ -56,6 +62,7 @@ export function useDaylightRooms() {
     /** Times the scene finished rebuilding geometry (no dirty nodes left), and whether it is now. */
     settles: 0,
     dirty: false,
+    dragging: false,
     dirtyRooms: false,
     /** Dirty nodes left when rooms were last built mid-load (they rebuild as the count falls). */
     builtDirty: Number.POSITIVE_INFINITY,
@@ -78,6 +85,14 @@ export function useDaylightRooms() {
   useFrame(({ camera }, delta) => {
     const s = state.current
     const lampDefault = useInteractive.getState().lampDefault
+    const dragging =
+      useViewer.getState().inputDragging ||
+      useLiveNodeOverrides.getState().overrides.size > 0 ||
+      useLiveTransforms.getState().transforms.size > 0
+    // Observe the final scene before allowing a queued build; otherwise the half-second
+    // signature poll can discover the release just after an obsolete build ran.
+    if (s.dragging && !dragging) s.sinceCheck = CHECK_INTERVAL
+    s.dragging = dragging
     s.sinceCheck += delta
     // Rooms are built from finished walls, windows and covers: wait for the scene to settle, and
     // build again each time it does (walls and openings finish without a geometry revision).
@@ -93,10 +108,11 @@ export function useDaylightRooms() {
       }
     if (s.dirty && !dirty && s.dirtyRooms) {
       s.settles++
+      s.sinceCheck = CHECK_INTERVAL
       s.dirtyRooms = false
     }
     s.dirty = dirty
-    if (s.sinceCheck >= CHECK_INTERVAL) {
+    if (!dragging && s.sinceCheck >= CHECK_INTERVAL) {
       s.sinceCheck = 0
       // Items can swap their materials (edits, loads): keep the lamps' own emitters installed.
       syncLampEmitters()
@@ -130,8 +146,9 @@ export function useDaylightRooms() {
       s.heights.set(object, y)
     }
     if (s.pendingSince >= 0) {
-      s.pendingSince += delta
+      s.pendingSince = dragging ? 0 : s.pendingSince + delta
       if (
+        !dragging &&
         s.pendingSince >= REBUILD_DELAY &&
         !levelsMoved &&
         (!(s.live && dirty) || s.pendingSince > SETTLE_WAIT)

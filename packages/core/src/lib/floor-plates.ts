@@ -24,9 +24,20 @@ import { isOutdoorRoomType, OUTDOOR_ROOM_DEFAULTS } from './outdoor-room'
 import { area, difference, intersection, type Polygon, union } from './polygon-boolean'
 import type { TopologyRoom } from './room-topology-index'
 import { autoRoomVerticalPlacements } from './room-vertical-placement'
-import { getRenderableSlabPolygon } from './slab-polygon'
+import {
+  getRenderableSlabPolygon,
+  prepareSlabPolygonContext,
+  scopeSlabPolygonContext,
+  slabPolygonContextChanges,
+} from './slab-polygon'
 
 export type PlateRoom = TopologyRoom & { zone: ZoneNode }
+
+/** Gesture-local manual slab projections; shared plate assembly still sees every room. */
+export type FloorPlatePreviewCache = {
+  context?: ReturnType<typeof prepareSlabPolygonContext>
+  polygons: Map<SlabNode, SlabNode['polygon']>
+}
 
 // Migration validates construction without interpreting historical material payloads.
 export function parseSlabConstruction(source: SlabNode): SlabNode {
@@ -160,6 +171,7 @@ export function buildFloorPlates({
   additionalHoles = [],
   openingIndex,
   renderedManualCuts = true,
+  previewCache,
 }: {
   rooms: PlateRoom[]
   slabs: SlabNode[]
@@ -170,6 +182,7 @@ export function buildFloorPlates({
   additionalHoles?: SlabNode[]
   openingIndex?: FloorOpeningIndex
   renderedManualCuts?: boolean
+  previewCache?: FloorPlatePreviewCache
 }) {
   const existing = slabs
     .filter((slab) => slab.boundary === 'auto' || slab.autoFromWalls)
@@ -618,6 +631,32 @@ export function buildFloorPlates({
         ? support === 'open' && members.some((room) => room.zone.id === opening.hostZoneId)
         : support !== 'open',
     )
+  let slabContext: ReturnType<typeof prepareSlabPolygonContext> | undefined
+  let changedSlab: ((slab: SlabNode) => boolean) | undefined
+  const manualPolygon = (slab: SlabNode) => {
+    if (!slabContext) {
+      slabContext = prepareSlabPolygonContext(
+        {
+          walls: [...(rooms[0]?.context.walls.values() ?? [])],
+          siblingSlabs: slabs,
+        },
+        previewCache?.context,
+      )
+      if (previewCache?.context)
+        changedSlab = slabPolygonContextChanges(previewCache.context, slabContext)
+      if (previewCache) {
+        previewCache.context = slabContext
+        for (const cached of previewCache.polygons.keys())
+          if (!slabs.includes(cached) || !changedSlab || changedSlab(cached))
+            previewCache.polygons.delete(cached)
+      }
+    }
+    const cached = previewCache?.polygons.get(slab)
+    if (cached) return cached
+    const polygon = getRenderableSlabPolygon(slab, scopeSlabPolygonContext(slab, slabContext))
+    previewCache?.polygons.set(slab, polygon)
+    return polygon
+  }
   const authoredVolumes: Array<{ top: number; bottom: number; footprint: Polygon }> = []
   for (const slab of slabs) {
     if (
@@ -634,12 +673,7 @@ export function buildFloorPlates({
       top: slab.elevation,
       bottom: slab.elevation - slab.thickness,
       footprint: {
-        outer: renderedManualCuts
-          ? getRenderableSlabPolygon(slab, {
-              walls: [...(rooms[0]?.context.walls.values() ?? [])],
-              siblingSlabs: slabs.filter((other) => other.id !== slab.id),
-            })
-          : slab.polygon,
+        outer: renderedManualCuts ? manualPolygon(slab) : slab.polygon,
         holes: slab.holes,
       },
     })

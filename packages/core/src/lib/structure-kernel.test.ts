@@ -15,6 +15,7 @@ import {
 } from '../schema'
 import { clearLevelFootprintCaches } from './level-footprints'
 import { area, containsPoint } from './polygon-boolean'
+import * as slabPolygon from './slab-polygon'
 import {
   createLevelStructurePreview,
   type NodePatch,
@@ -1028,4 +1029,138 @@ test('a wall move that bridges a junction keeps the room and adds the bridge to 
   expect(zones(result)[0]!.polygon).toContainEqual([9, 0])
   expect(zones(result)[0]!.boundaryWallIds).toContain(bridge.id)
   assertIdempotent(result)
+})
+
+test('wall previews reuse untouched rooms and ceilings while replanning both sides of a shared wall', () => {
+  const initial = fixture()
+  const divider = WallNode.parse({
+    id: 'wall_divider',
+    parentId: levelId,
+    start: [4, 0],
+    end: [4, 4],
+  })
+  initial[divider.id] = divider
+  const remote = ring.map(([x, z]) => [x + 20, z] as [number, number])
+  remote.forEach((start, i) => {
+    const wall = WallNode.parse({
+      id: `wall_remote_${i}`,
+      parentId: levelId,
+      start,
+      end: remote[(i + 1) % 4],
+    })
+    initial[wall.id] = wall
+  })
+  const nodes = run(initial).nodes
+  const room = zones(nodes).find((zone) => zone.polygon.every(([x]) => x >= 20))!
+  const ceiling = ceilings(nodes).find((ceiling) => ceiling.zoneId === room.id)!
+  let polygonReads = 0
+  nodes[ceiling.id] = {
+    ...ceiling,
+    get polygon() {
+      polygonReads++
+      return ceiling.polygon
+    },
+  }
+  const preview = createLevelStructurePreview(levelId, nodes)
+  polygonReads = 0
+  const walls = Object.values(nodes).filter((node): node is WallNode => node.type === 'wall')
+  const moved = walls.map((wall) =>
+    wall.id === divider.id
+      ? { ...wall, start: [5, 0] as [number, number], end: [5, 4] as [number, number] }
+      : wall,
+  )
+  const patches = preview(moved)
+  expect(polygonReads).toBe(0)
+  expect(patches.filter((patch) => nodes[patch.id]?.type === 'zone')).toHaveLength(2)
+  expect(patches.some((patch) => patch.id === room.id || patch.id === ceiling.id)).toBe(false)
+  const full = run({ ...nodes, ...Object.fromEntries(moved.map((wall) => [wall.id, wall])) })
+  expect(patches).toEqual(
+    full.patches.filter(
+      (patch) =>
+        patch.op === 'update' && ['zone', 'slab', 'ceiling'].includes(nodes[patch.id]!.type),
+    ),
+  )
+  expect(preview(walls)).toEqual([])
+})
+
+test('preview manual floor projections only rerun near changed walls and match full reconciliation', () => {
+  const initial = fixture()
+  for (const [id, x] of [
+    ['slab_near', 0],
+    ['slab_far', 20],
+  ] as const) {
+    const slab = SlabNode.parse({
+      id,
+      parentId: levelId,
+      associatedZoneIds: [],
+      polygon: ring.map(([px, z]) => [px + x, z]),
+      elevation: 0.05,
+    })
+    initial[slab.id] = slab
+  }
+  const nodes = run(initial).nodes
+  const preview = createLevelStructurePreview(levelId, nodes)
+  const walls = Object.values(nodes).filter((node): node is WallNode => node.type === 'wall')
+  const moved = (offset: number) =>
+    walls.map((wall) => ({
+      ...wall,
+      start: [wall.start[0] === 8 ? 8 + offset : wall.start[0], wall.start[1]] as [number, number],
+      end: [wall.end[0] === 8 ? 8 + offset : wall.end[0], wall.end[1]] as [number, number],
+    }))
+  const project = spyOn(slabPolygon, 'getRenderableSlabPolygon')
+  try {
+    preview(moved(0.5))
+    expect(project.mock.calls.map(([slab]) => slab.id).sort()).toEqual(['slab_far', 'slab_near'])
+    project.mockClear()
+    const next = moved(1)
+    const patches = preview(next)
+    expect(project.mock.calls.map(([slab]) => slab.id)).toEqual(['slab_near'])
+    const full = run({ ...nodes, ...Object.fromEntries(next.map((wall) => [wall.id, wall])) })
+    expect(patches).toEqual(
+      full.patches.filter(
+        (patch) =>
+          patch.op === 'update' && ['zone', 'slab', 'ceiling'].includes(nodes[patch.id]!.type),
+      ),
+    )
+    expect(preview(walls)).toEqual([])
+  } finally {
+    project.mockRestore()
+  }
+})
+
+test('moving a separator island invalidates its containing room even when the outside walls stay put', () => {
+  const initial = fixture()
+  const island: [number, number][] = [
+    [2, 1],
+    [3, 1],
+    [3, 2],
+    [2, 2],
+  ]
+  island.forEach((start, i) => {
+    const separator = SeparatorNode.parse({
+      id: `separator_island_${i}`,
+      parentId: levelId,
+      start,
+      end: island[(i + 1) % 4],
+    })
+    initial[separator.id] = separator
+  })
+  const nodes = run(initial).nodes
+  const preview = createLevelStructurePreview(levelId, nodes)
+  const walls = Object.values(nodes).filter((node): node is WallNode => node.type === 'wall')
+  const moved = Object.values(nodes)
+    .filter((node): node is SeparatorNode => node.type === 'separator')
+    .map((node) => ({
+      ...node,
+      start: [node.start[0] + 0.5, node.start[1]] as [number, number],
+      end: [node.end[0] + 0.5, node.end[1]] as [number, number],
+    }))
+  const patches = preview(walls, moved)
+  const full = run({ ...nodes, ...Object.fromEntries(moved.map((node) => [node.id, node])) })
+  expect(patches).toEqual(
+    full.patches.filter(
+      (patch) =>
+        patch.op === 'update' && ['zone', 'slab', 'ceiling'].includes(nodes[patch.id]!.type),
+    ),
+  )
 })
