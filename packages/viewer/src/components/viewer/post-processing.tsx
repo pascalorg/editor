@@ -51,6 +51,7 @@ import {
 } from '../../lib/daylight/look'
 import { daylightRoomContext } from '../../lib/daylight/room-context'
 import { edgeColorFor, edgeOpacityScaleFor } from '../../lib/edge-style'
+import { installGpuPassTiming, recordGpuPassTimes } from '../../lib/gpu-pass-timing'
 import { PERF_OVERLAY_ENABLED } from '../../lib/gpu-perf'
 import { createEdgeDepthSampler, inkedEdges } from '../../lib/ink-edges'
 import { refreshIsolation } from '../../lib/isolation'
@@ -235,10 +236,15 @@ function recordFrameGpuTiming(renderer: any, submittedAt: number): void {
   // Off unless the device advertised 'timestamp-query' at init — the backend
   // clears its own flag when the feature is missing, so this is the truth.
   if (renderer.backend?.trackTimestamp !== true) return
+  // Classifies passes from the next frame on; the first frames resolve with no pass split.
+  installGpuPassTiming(renderer)
   renderer
     .resolveTimestampsAsync?.(TimestampQuery.RENDER)
     ?.then((ms: number | undefined) => {
-      if (typeof ms === 'number' && ms > 0) recordPerfSample('gpu-render', ms)
+      if (typeof ms === 'number' && ms > 0) {
+        recordPerfSample('gpu-render', ms)
+        recordGpuPassTimes(renderer)
+      }
     })
     .catch(() => {
       // Pool disposed mid-flight (pipeline rebuild / unmount) — nothing to report.

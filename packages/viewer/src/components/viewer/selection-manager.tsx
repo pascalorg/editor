@@ -13,14 +13,14 @@ import {
   pointInPolygon,
   resolveSelectionProxyId,
   sceneRegistry,
+  useNodes,
   useRegistryVersion,
   useScene,
-  useSceneNodeSelector,
   type WallNode,
   type ZoneNode,
 } from '@pascal-app/core'
 import { useThree } from '@react-three/fiber'
-import { useEffect, useRef } from 'react'
+import { useEffect, useMemo, useRef } from 'react'
 import { Vector3 } from 'three'
 import { selectionClickAllowed } from '../../lib/pointer-gesture'
 import useViewer from '../../store/use-viewer'
@@ -448,22 +448,29 @@ const PointerMissedHandler = ({
   return null
 }
 
-const OutlinerSync = () => {
+/** Fills the outline's object lists; reruns only when the outlined ids or their nodes change. */
+export const OutlinerSync = () => {
   const selection = useViewer((s) => s.selection)
   const externalSelectedIds = useViewer((s) => s.externalSelectedIds)
   const hoveredId = useViewer((s) => s.hoveredId)
   const pointedIds = useViewer((s) => s.pointedIds)
   const outliner = useViewer((s) => s.outliner)
   const geometryRevision = useViewer((s) => s.geometryRevision)
-  const nodes = useSceneNodeSelector((sceneNodes) =>
-    Object.fromEntries(
-      [
+  const ids = useMemo(
+    () => [
+      ...new Set([
         ...selection.selectedIds,
         ...externalSelectedIds,
         ...pointedIds,
         ...(hoveredId ? [hoveredId] : []),
-      ].map((id) => [id, sceneNodes[id]]),
-    ),
+      ]),
+    ],
+    [selection, externalSelectedIds, pointedIds, hoveredId],
+  )
+  const outlinedNodes = useNodes(ids)
+  const nodes = useMemo(
+    () => Object.fromEntries(ids.map((id, index) => [id, outlinedNodes[index]])),
+    [ids, outlinedNodes],
   )
 
   useEffect(() => {

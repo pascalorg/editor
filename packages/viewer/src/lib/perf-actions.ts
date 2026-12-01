@@ -13,6 +13,7 @@
 // Everything is a no-op without `?perf`.
 
 import { useSyncExternalStore } from 'react'
+import { GPU_PASS_TRACKS, GPU_PASSES, type GpuPassTimes } from './gpu-pass-timing'
 import { PERF_OVERLAY_ENABLED } from './gpu-perf'
 import { subscribePerfSamples } from './perf-tracks'
 
@@ -30,8 +31,25 @@ export type PerfActionReceipt = {
   settleFrames: number
   /** Per-track attribution over begin → settled, sorted by totalMs desc. */
   tracks: Array<{ name: string; totalMs: number; count: number }>
+  /**
+   * GPU milliseconds per render pass summed over begin → settled, and the frames they cover.
+   * Absent when the device reported no per-pass timestamps.
+   */
+  gpuPasses?: { frames: number; totalMs: GpuPassTimes }
   outcome: 'settled' | 'interrupted' | 'timeout'
   endedAt: number
+}
+
+/** Per-pass GPU totals from track buckets; undefined when no pass was timed. */
+export function gpuPassTotals(
+  bucketOf: (track: string) => { totalMs: number; count: number } | undefined,
+): { frames: number; totalMs: GpuPassTimes } | undefined {
+  const scene = bucketOf(GPU_PASS_TRACKS.scene)
+  if (!scene?.count) return undefined
+  const totalMs = Object.fromEntries(
+    GPU_PASSES.map((pass) => [pass, bucketOf(GPU_PASS_TRACKS[pass])?.totalMs ?? 0]),
+  ) as GpuPassTimes
+  return { frames: scene.count, totalMs }
 }
 
 type ActiveAction = {
@@ -88,6 +106,8 @@ function finalize(outcome: PerfActionReceipt['outcome']): void {
     outcome,
     endedAt: now,
   }
+  const gpuPasses = gpuPassTotals((track) => action.buckets.get(track))
+  if (gpuPasses) receipt.gpuPasses = gpuPasses
   receipts = [receipt, ...receipts].slice(0, MAX_RECEIPTS)
   emitReceipts()
   // One timeline entry per action so recordings show the full span with its

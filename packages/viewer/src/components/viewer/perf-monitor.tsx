@@ -3,6 +3,7 @@ import { useFrame, useThree } from '@react-three/fiber'
 import { useEffect, useRef } from 'react'
 import { Vector3 } from 'three'
 import { readFrameDemand } from '../../lib/frame-demand'
+import { gpuPassTotals } from '../../lib/perf-actions'
 import { initPerfObservers } from '../../lib/perf-observers'
 import { publishPerfStats, readPerfBatchStats } from '../../lib/perf-panel-store'
 import { readPerfHistory, readPerfSelection } from '../../lib/perf-probe-state'
@@ -94,6 +95,9 @@ export const PerfMonitor = () => {
       // editor times (`store-commit` track). A commit has no observable start from outside
       // the store, so the ones nobody wraps have a count and no duration.
       storeCommits: () => ({ ...readPerfTrackTotal('store-commit'), notified: sceneCommits }),
+      // GPU time per render pass (scene, shadow, outline, post) since load, summed over the
+      // frames timed; undefined on a device without timestamp queries.
+      gpuPasses: () => gpuPassTotals(readPerfTrackTotal),
       // Undo/redo entry counts and history pause state, and the selection path: what a
       // gesture receipt needs on a production build, where the stores have no handle.
       history: () => readPerfHistory(useScene),
