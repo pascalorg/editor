@@ -2,6 +2,7 @@ export {
   cloneGeometryResult,
   collectGeometryTransferables,
   geometryBounds,
+  geometryBufferHash,
   validateGeometryResult,
 } from './buffers'
 export { geometryHash } from './hash'
@@ -12,6 +13,7 @@ export type {
   JsonValue,
   MaterialSlotDescriptor,
   PlainGeometryBuilder,
+  PlainGeometryGroup,
   PlainGeometryInput,
   PlainGeometryResult,
   PlainMeshPart,

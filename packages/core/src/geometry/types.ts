@@ -1,3 +1,4 @@
+import type { MaterialSchema } from '../schema/material'
 import type { AnyNode } from '../schema/types'
 
 export type JsonValue =
@@ -24,6 +25,15 @@ export interface PlainGeometryInput<N = AnyNode, D extends JsonValue = JsonValue
 export interface MaterialSlotDescriptor {
   slotId: string
   materialRef?: string
+  fallbackRef?: string
+  variant?: string
+  material?: MaterialSchema
+  presetRef?: string
+  defaultRef?: string
+  surfaceRole?: string
+  shader?: 'standard' | 'basic' | 'default' | 'glass'
+  /** Viewer-only appearance parameters; builders never allocate renderer materials. */
+  parameters?: Readonly<Record<string, string | number | boolean>>
   default?: {
     color: string
     metalness: number
@@ -35,11 +45,16 @@ export interface MaterialSlotDescriptor {
 
 export interface PlainMeshPart {
   partId: string
+  name?: string
+  parentId?: string
+  metadata?: Readonly<Record<string, JsonValue>>
+  geometryMetadata?: Readonly<Record<string, JsonValue>>
   materialSlot: string
   surfaceRole?: string
   ifcRole?: string
   positions: Float32Array
   normals: Float32Array
+  colors?: Float32Array
   uvs?: Float32Array
   uvs2?: Float32Array
   indices?: Uint16Array | Uint32Array
@@ -49,14 +64,30 @@ export interface PlainMeshPart {
   bounds: GeometryBounds
   /** Triangle-aligned index offsets (or vertex offsets for non-indexed parts). */
   pickRanges?: readonly { start: number; count: number; subId: string }[]
+  /** Mutable animated buffers are owned by one source mesh. */
+  mutable?: boolean
+  visible?: boolean
+  renderOrder?: number
   castShadow?: boolean
   receiveShadow?: boolean
   occluder?: boolean
   side?: 'front' | 'double'
 }
 
+/** Optional transform hierarchy for addressable moving parts, such as furniture hinges. */
+export interface PlainGeometryGroup {
+  id: string
+  parentId?: string
+  name: string
+  matrix: readonly number[]
+  rotation?: readonly [number, number, number]
+  metadata?: Readonly<Record<string, JsonValue>>
+  visible?: boolean
+}
+
 export interface PlainGeometryResult {
   parts: readonly PlainMeshPart[]
+  groups?: readonly PlainGeometryGroup[]
   materialSlots: readonly MaterialSlotDescriptor[]
   /** Contains every part AFTER localMatrix. */
   bounds: GeometryBounds

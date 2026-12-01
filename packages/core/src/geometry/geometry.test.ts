@@ -271,3 +271,32 @@ test('registries are isolated, reject duplicates and unregister without deleting
     'No plain geometry builder',
   )
 })
+
+test('plain animated parts preserve hierarchy, colors and independent transfer ownership', () => {
+  const result = triangle()
+  const part = result.parts[0]!
+  result.groups = [
+    {
+      id: 'hinge',
+      name: 'hinge',
+      matrix: [1, 0, 0, 0, 0, 1, 0, 0, 0, 0, 1, 0, 0, 0, 0, 1],
+      rotation: [0, 2.1, 0],
+      metadata: { motion: 'hinge' },
+    },
+  ]
+  result.parts = [
+    {
+      ...part,
+      parentId: 'hinge',
+      colors: new Float32Array([1, 0, 0, 0, 1, 0, 0, 0, 1]),
+      mutable: true,
+    },
+  ]
+  validateGeometryResult(result)
+  const copy = cloneGeometryResult(result)
+  expect(structuredClone(copy, { transfer: collectGeometryTransferables(copy) })).toEqual(result)
+  expect(copy.parts[0]!.colors!.byteLength).toBe(0)
+  expect(result.parts[0]!.colors!.byteLength).toBe(36)
+  result.groups = [{ ...result.groups[0]!, parentId: part.partId }]
+  expect(() => validateGeometryResult(result)).toThrow('cyclic hierarchy')
+})

@@ -1,9 +1,15 @@
 import type { GeometryBounds, PlainGeometryResult, PlainMeshPart } from './types'
 
 function attributes(part: PlainMeshPart) {
-  return [part.positions, part.normals, part.uvs, part.uvs2, part.indices, part.localMatrix].filter(
-    (value) => value !== undefined,
-  )
+  return [
+    part.positions,
+    part.normals,
+    part.colors,
+    part.uvs,
+    part.uvs2,
+    part.indices,
+    part.localMatrix,
+  ].filter((value) => value !== undefined)
 }
 
 /**
@@ -124,6 +130,39 @@ export function validateGeometryResult(result: PlainGeometryResult): void {
     }
   }
   const ids = new Set<string>()
+  const parents = new Map<string, string | undefined>()
+  for (const group of result.groups ?? []) {
+    check(
+      typeof group.id === 'string' && group.id.length > 0 && !ids.has(group.id),
+      'duplicate or empty group ID',
+    )
+    ids.add(group.id)
+    parents.set(group.id, group.parentId)
+    check(group.matrix.length === 16, 'group matrix must have 16 entries')
+    finite(group.matrix)
+    check(
+      group.matrix[3] === 0 &&
+        group.matrix[7] === 0 &&
+        group.matrix[11] === 0 &&
+        group.matrix[15] === 1,
+      'group matrix must be affine',
+    )
+    if (group.rotation) {
+      check(group.rotation.length === 3, 'group rotation must have three entries')
+      finite(group.rotation)
+    }
+  }
+  for (const part of result.parts) parents.set(part.partId, part.parentId)
+  for (const id of parents.keys()) {
+    const seen = new Set([id])
+    let parent = parents.get(id)
+    while (parent !== undefined) {
+      check(parents.has(parent), 'unknown parent')
+      check(!seen.has(parent), 'cyclic hierarchy')
+      seen.add(parent)
+      parent = parents.get(parent)
+    }
+  }
   for (const part of result.parts) {
     check(
       typeof part.partId === 'string' && part.partId.length > 0 && !ids.has(part.partId),
@@ -140,6 +179,11 @@ export function validateGeometryResult(result: PlainGeometryResult): void {
       'normal count must match positions',
     )
     const vertices = part.positions.length / 3
+    check(
+      part.colors === undefined ||
+        (part.colors instanceof Float32Array && part.colors.length === part.positions.length),
+      'color count must match positions',
+    )
     for (const uv of [part.uvs, part.uvs2])
       check(
         uv === undefined || (uv instanceof Float32Array && uv.length === vertices * 2),
@@ -184,8 +228,18 @@ export function validateGeometryResult(result: PlainGeometryResult): void {
       part.side === undefined || part.side === 'front' || part.side === 'double',
       'invalid side',
     )
-    for (const flag of [part.castShadow, part.receiveShadow, part.occluder])
+    for (const flag of [
+      part.castShadow,
+      part.receiveShadow,
+      part.occluder,
+      part.visible,
+      part.mutable,
+    ])
       check(flag === undefined || typeof flag === 'boolean', 'invalid mesh flag')
+    check(
+      part.renderOrder === undefined || Number.isFinite(part.renderOrder),
+      'invalid render order',
+    )
     for (const attribute of attributes(part)) finite(attribute)
     boundsValid(part.bounds)
     for (let offset = 0; offset < part.positions.length; offset += 3) {
@@ -194,4 +248,27 @@ export function validateGeometryResult(result: PlainGeometryResult): void {
     }
   }
   collectGeometryTransferables(result)
+}
+
+export function geometryBufferHash(part: PlainMeshPart): string {
+  // Two independent 32-bit streams avoid allocating JSON for large imported buffers.
+  let a = 0x811c9dc5,
+    b = 0x9e3779b9
+  for (const array of [
+    part.positions,
+    part.normals,
+    part.colors,
+    part.uvs,
+    part.uvs2,
+    part.indices,
+  ]) {
+    a = Math.imul(a ^ (array?.byteLength ?? 0), 0x01000193)
+    if (!array) continue
+    const bytes = new Uint8Array(array.buffer, array.byteOffset, array.byteLength)
+    for (const value of bytes) {
+      a = Math.imul(a ^ value, 0x01000193)
+      b = Math.imul(b ^ value, 0x85ebca6b)
+    }
+  }
+  return `${a >>> 0}:${b >>> 0}`
 }
