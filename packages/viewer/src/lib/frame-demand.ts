@@ -56,6 +56,73 @@ export function subscribeViewerFrameRequests(listener: FrameRequestListener): ()
   }
 }
 
+/** The parts of a camera-controls instance (yomotsu/camera-controls) the loop listens to. */
+type CameraControlsLike = {
+  addEventListener(type: string, listener: () => void): void
+  removeEventListener(type: string, listener: () => void): void
+  _needsUpdate?: boolean
+}
+
+function isCameraControls(value: unknown): value is CameraControlsLike {
+  return (
+    typeof value === 'object' &&
+    value !== null &&
+    '_needsUpdate' in value &&
+    typeof (value as CameraControlsLike).addEventListener === 'function'
+  )
+}
+
+/**
+ * Wakes the loop for every move of a camera-controls instance, user or code.
+ * The controls apply a move only inside `update()`, which runs from a frame,
+ * and a move without transition (`rotateTo(a, p, false)`, `setLookAt`, a fit)
+ * dispatches no event until then: every method marks `_needsUpdate`, so that
+ * flag is the one place to hear it. A transition holds frames until the
+ * controls rest. Returns the undo, or null when `controls` is something else.
+ */
+export function watchCameraControls(
+  controls: unknown,
+  wake: (reason: string) => void,
+): (() => void) | null {
+  if (!isCameraControls(controls)) return null
+  const own = Object.getOwnPropertyDescriptor(controls, '_needsUpdate')
+  if (own && !('value' in own)) return null
+  let needsUpdate = controls._needsUpdate === true
+  Object.defineProperty(controls, '_needsUpdate', {
+    configurable: true,
+    enumerable: true,
+    get: () => needsUpdate,
+    set: (value: boolean) => {
+      needsUpdate = value
+      if (value) wake('camera')
+    },
+  })
+
+  let release: (() => void) | null = null
+  const hold = () => {
+    release ??= holdViewerFrames('camera')
+  }
+  const settle = () => {
+    release?.()
+    release = null
+  }
+  const events = { transitionstart: hold, wake: hold, rest: settle, sleep: settle }
+  for (const [type, listener] of Object.entries(events)) controls.addEventListener(type, listener)
+  if (needsUpdate) wake('camera')
+
+  return () => {
+    for (const [type, listener] of Object.entries(events))
+      controls.removeEventListener(type, listener)
+    settle()
+    Object.defineProperty(controls, '_needsUpdate', {
+      configurable: true,
+      enumerable: true,
+      writable: true,
+      value: needsUpdate,
+    })
+  }
+}
+
 export type FrameDemand = {
   /** Something changed at `now`: frames are wanted for the settle period. */
   request(now: number): void
@@ -92,6 +159,7 @@ export function createFrameDemand(
 // ── Diagnostics for the `?perf` probe ─────────────────────────────────────────
 
 const wakeCounts: Record<string, number> = {}
+let mode: 'continuous' | 'on-demand' | null = null
 let resting = false
 let restCount = 0
 
@@ -100,16 +168,22 @@ export function noteFrameWake(reason: string): void {
   wakeCounts[reason] = (wakeCounts[reason] ?? 0) + 1
 }
 
+/** The mounted loop's mode, null while none runs. */
+export function noteFrameMode(next: 'continuous' | 'on-demand' | null): void {
+  mode = next
+}
+
 export function noteFrameRest(isResting: boolean): void {
   if (isResting && !resting) restCount += 1
   resting = isResting
 }
 
-/** Whether an on-demand loop is resting, how often it rested, and what woke it. */
+/** The loop's mode, whether an on-demand loop is resting, how often it rested, and what woke it. */
 export function readFrameDemand(): {
+  mode: 'continuous' | 'on-demand' | null
   resting: boolean
   rests: number
   wakes: Record<string, number>
 } {
-  return { resting, rests: restCount, wakes: { ...wakeCounts } }
+  return { mode, resting, rests: restCount, wakes: { ...wakeCounts } }
 }

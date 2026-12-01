@@ -1,13 +1,15 @@
 import { useInteractive, useScene } from '@pascal-app/core'
-import { type RootState, useThree } from '@react-three/fiber'
+import { useStore, useThree } from '@react-three/fiber'
 import { useLayoutEffect, useRef } from 'react'
 import { DefaultLoadingManager } from 'three'
 import {
   areViewerFramesHeld,
   createFrameDemand,
+  noteFrameMode,
   noteFrameRest,
   noteFrameWake,
   subscribeViewerFrameRequests,
+  watchCameraControls,
 } from '../../lib/frame-demand'
 import { timeSpan } from '../../lib/perf-tracks'
 import {
@@ -99,21 +101,29 @@ const REST_POLL_MS = 250
  */
 function watchFrameDemand(
   wake: (reason: string) => void,
-  set: RootState['set'],
+  store: ReturnType<typeof useStore>,
   container: HTMLElement | undefined,
   pendingWork: () => number,
 ): () => void {
   const stops: Array<() => void> = []
   stops.push(subscribeViewerFrameRequests(wake))
 
-  let previousInvalidate: RootState['invalidate'] | null = null
-  set((state) => {
-    previousInvalidate = state.invalidate
-    return { invalidate: () => wake('invalidate') }
-  })
-  stops.push(() => {
-    if (previousInvalidate) set({ invalidate: previousInvalidate })
-  })
+  const previousInvalidate = store.getState().invalidate
+  store.setState({ invalidate: () => wake('invalidate') })
+  stops.push(() => store.setState({ invalidate: previousInvalidate }))
+
+  // The default controls (camera-controls via drei) also move when code drives them.
+  let watchedControls: unknown = null
+  let stopControls: (() => void) | null = null
+  const watchControls = (controls: unknown) => {
+    if (controls === watchedControls) return
+    stopControls?.()
+    watchedControls = controls
+    stopControls = watchCameraControls(controls, wake)
+  }
+  watchControls(store.getState().controls)
+  stops.push(store.subscribe((state) => watchControls(state.controls)))
+  stops.push(() => stopControls?.())
 
   stops.push(useScene.subscribe(() => wake('scene')))
   stops.push(useViewer.subscribe(() => wake('viewer')))
@@ -173,6 +183,7 @@ const FrameLimiter: React.FC<FrameLimiterProps> = ({
   pendingWork,
 }) => {
   const { advance: advanceFrame, set, get, frameloop: initFrameloop } = useThree()
+  const store = useStore()
   const onFrameErrorRef = useRef(onFrameError)
   onFrameErrorRef.current = onFrameError
   // A ref, so that telemetry ending (its last window) does not restart the loop below.
@@ -303,8 +314,9 @@ const FrameLimiter: React.FC<FrameLimiterProps> = ({
       else kick()
     }
     const stopDemand = demand
-      ? watchFrameDemand(wake, set, container, () => pendingWorkRef.current?.() ?? 0)
+      ? watchFrameDemand(wake, store, container, () => pendingWorkRef.current?.() ?? 0)
       : null
+    noteFrameMode(demand ? 'on-demand' : 'continuous')
     if (demand) wake('start')
     // Restore initial setting
     return () => {
@@ -319,6 +331,7 @@ const FrameLimiter: React.FC<FrameLimiterProps> = ({
       window.removeEventListener('pageshow', onResume)
       stopDemand?.()
       noteFrameRest(false)
+      noteFrameMode(null)
       set({ frameloop: initFrameloop })
     }
   }, [
@@ -334,6 +347,7 @@ const FrameLimiter: React.FC<FrameLimiterProps> = ({
     renderer,
     set,
     size.height,
+    store,
     size.width,
   ])
 

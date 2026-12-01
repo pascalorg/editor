@@ -1,7 +1,9 @@
 import { afterEach, beforeEach, expect, spyOn, test } from 'bun:test'
+import { CameraControlsImpl } from '@react-three/drei'
 import { useFrame, useThree } from '@react-three/fiber'
 import { act, create } from '@react-three/test-renderer'
-import { useEffect } from 'react'
+import { useEffect, useMemo } from 'react'
+import * as THREE from 'three'
 import { FRAME_SETTLE_MS, holdViewerFrames, requestViewerFrame } from '../../lib/frame-demand'
 import useViewer from '../../store/use-viewer'
 import FrameLimiter from './frame-limiter'
@@ -34,6 +36,19 @@ beforeEach(() => {
       addEventListener() {},
       removeEventListener() {},
     })
+  // camera-controls sizes its (absent) element with one.
+  if (!globals.DOMRect)
+    stub(
+      'DOMRect',
+      class {
+        constructor(
+          public x = 0,
+          public y = 0,
+          public width = 0,
+          public height = 0,
+        ) {}
+      },
+    )
   spyOn(performance, 'now').mockImplementation(() => now)
 })
 
@@ -146,6 +161,71 @@ test('a continuous loop never rests', async () => {
     runFrames(10_000)
     expect(queued.size).toBe(1)
     expect(drawn).toBeGreaterThan(400)
+  } finally {
+    await renderer.unmount()
+  }
+})
+
+CameraControlsImpl.install({ THREE })
+
+let controls: CameraControlsImpl | null = null
+/** What drei's `<CameraControls makeDefault>` does, without a DOM: default controls updated each frame. */
+function DefaultCameraControls() {
+  const camera = useThree((state) => state.camera)
+  const set = useThree((state) => state.set)
+  const instance = useMemo(() => new CameraControlsImpl(camera), [camera])
+  useEffect(() => {
+    controls = instance
+    set({ controls: instance as never })
+    return () => {
+      set({ controls: null })
+      controls = null
+    }
+  }, [instance, set])
+  useFrame((_, delta) => {
+    instance.update(delta)
+  }, -1)
+  return null
+}
+
+test('a camera move from code wakes a resting loop and draws until the controls rest', async () => {
+  drawn = 0
+  const renderer = await create(
+    <>
+      <FrameLimiter fps={50} onDemand />
+      <CountFrames />
+      <DefaultCameraControls />
+    </>,
+  )
+  try {
+    runFrames(FRAME_SETTLE_MS + 200)
+    expect(queued.size).toBe(0)
+
+    // An instant move, no input: the controls dispatch nothing until update() runs in a frame.
+    const before = drawn
+    void controls!.rotateTo(Math.PI / 3, Math.PI / 3, false)
+    expect(queued.size).toBe(1)
+    runFrames(now + 100)
+    expect(drawn).toBeGreaterThan(before)
+    expect(controls!.azimuthAngle).toBeCloseTo(Math.PI / 3)
+    runFrames(now + FRAME_SETTLE_MS + 200)
+    expect(queued.size).toBe(0)
+
+    // A transition keeps drawing until the controls rest, however long its smoothing takes.
+    controls!.smoothTime = 5
+    let rested = false
+    void controls!.rotateTo(0, Math.PI / 2, true).then(() => {
+      rested = true
+    })
+    expect(queued.size).toBe(1)
+    runFrames(now + FRAME_SETTLE_MS * 4)
+    expect(queued.size).toBe(1)
+    expect(controls!.azimuthAngle).not.toBeCloseTo(0)
+    runFrames(now + 120_000)
+    await Promise.resolve()
+    expect(rested).toBe(true)
+    expect(controls!.azimuthAngle).toBeCloseTo(0)
+    expect(queued.size).toBe(0)
   } finally {
     await renderer.unmount()
   }
