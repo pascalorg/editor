@@ -1,4 +1,4 @@
-import type { GeometryScriptParamValue } from '@pascal-app/core'
+import { type GeometryScriptParamValue, sha256Hex } from '@pascal-app/core'
 import { sdfChecksOn } from '@pascal-app/core/usage-field'
 import type { GeometryScriptCompileOutput } from '@pascal-app/geometry-script'
 import type { GeometryScriptWorkerRequest, GeometryScriptWorkerResponse } from './protocol'
@@ -76,19 +76,14 @@ if (typeof window !== 'undefined') {
   })
 }
 
-async function sha256(bytes: ArrayBuffer | Uint8Array): Promise<string> {
-  const hash = await crypto.subtle.digest('SHA-256', bytes as BufferSource)
-  return Array.from(new Uint8Array(hash), (b) => b.toString(16).padStart(2, '0')).join('')
-}
-
 /** The artifact and script hashes and the language, set here: nothing the sandboxed code reports about itself is trusted. */
 async function withOwnHashes(
   output: GeometryScriptCompileOutput,
   code: string,
 ): Promise<GeometryScriptCompileOutput> {
   const [artifact, script] = await Promise.all([
-    sha256(output.glb),
-    sha256(new TextEncoder().encode(code)),
+    sha256Hex(output.glb),
+    sha256Hex(new TextEncoder().encode(code)),
   ])
   return { ...output, sha256: artifact, script, language: 'three' }
 }

@@ -1,4 +1,4 @@
-import { emitter } from '@pascal-app/core'
+import { emitter, randomId } from '@pascal-app/core'
 import type { SnapshotCameraData } from '@pascal-app/editor'
 
 function downloadImage(blob: Blob, filename: string) {
@@ -34,7 +34,7 @@ export async function downloadSnapshot(
   emitter.emit('snapshot:saved', {
     projectId,
     requestId: camera.requestId,
-    id: camera.requestId ?? crypto.randomUUID(),
+    id: camera.requestId ?? randomId(),
     url,
     width: camera.resolution?.w ?? 0,
     height: camera.resolution?.h ?? 0,

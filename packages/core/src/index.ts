@@ -682,6 +682,7 @@ export {
   porchFramingSettings,
 } from './lib/porch-framing'
 export { type PorchPartMetadata, porchPartOf } from './lib/porch-framing-sync'
+export { randomId } from './lib/random-id'
 export { buildRock, planRock, type RockPlan } from './lib/rock-build'
 export { rockHolesIn, rockSlabHoles, rocksOf } from './lib/rock-cuts'
 export { type RockFacts, rockFacts } from './lib/rock-facts'
@@ -788,6 +789,7 @@ export {
   type YardDimension,
   type YardSide,
 } from './lib/setback-envelope'
+export { sha256Hex } from './lib/sha256'
 export { FLAT_GROUND_Y, groundHeightAt } from './lib/site-ground-height'
 export {
   type BuildableArea,

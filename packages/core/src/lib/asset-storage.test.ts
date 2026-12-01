@@ -5,6 +5,7 @@ import {
   deleteAsset,
   listLocalAssetUrls,
   loadAssetUrl,
+  randomId,
   saveAsset,
   sweepLocalAssetsExcept,
 } from '../index'
@@ -96,9 +97,9 @@ describe('deleteAsset', () => {
 
 describe('local asset record formats', () => {
   test('lists and deletes legacy Files and versioned byte records without touching other keys', async () => {
-    const legacyId = crypto.randomUUID()
-    const bytesId = crypto.randomUUID()
-    const otherKey = `other:${crypto.randomUUID()}`
+    const legacyId = randomId()
+    const bytesId = randomId()
+    const otherKey = `other:${randomId()}`
     const legacyUrl = `asset://${legacyId}`
     const bytesUrl = `asset://${bytesId}`
     const bytes = new TextEncoder().encode('portable').buffer
@@ -120,8 +121,8 @@ describe('local asset record formats', () => {
   })
 
   test('preserves referenced byte records during an explicit sweep', async () => {
-    const keepId = crypto.randomUUID()
-    const orphanId = crypto.randomUUID()
+    const keepId = randomId()
+    const orphanId = randomId()
     const record = { assetVersion: 1, bytes: new Uint8Array([1, 2, 3]).buffer, type: 'image/png' }
     await set(`${ASSET_PREFIX}${keepId}`, record)
     await set(`${ASSET_PREFIX}${orphanId}`, record)

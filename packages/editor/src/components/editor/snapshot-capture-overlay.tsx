@@ -1,6 +1,11 @@
 'use client'
 
-import { emitter, type SnapshotCaptureFailedEvent, type SnapshotSavedEvent } from '@pascal-app/core'
+import {
+  emitter,
+  randomId,
+  type SnapshotCaptureFailedEvent,
+  type SnapshotSavedEvent,
+} from '@pascal-app/core'
 import { isTypingTarget, SNAPSHOT_MAX_EDGE } from '@pascal-app/viewer'
 import { useFirstPersonHud, useIsMobile, WalkthroughCrosshair } from '@pascal-app/viewer/ui'
 import {
@@ -454,7 +459,7 @@ export function SnapshotCaptureOverlay({ projectId }: { projectId: string }) {
       }
     }
 
-    const requestId = crypto.randomUUID()
+    const requestId = randomId()
     pendingCapture.current = requestId
     setCaptureError(null)
     setCaptureState('capturing')
