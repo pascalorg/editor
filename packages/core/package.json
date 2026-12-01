@@ -136,6 +136,11 @@
       "import": "./dist/agent-operations/index.js",
       "default": "./dist/agent-operations/index.js"
     },
+    "./document": {
+      "types": "./dist/document/index.d.ts",
+      "import": "./dist/document/index.js",
+      "default": "./dist/document/index.js"
+    },
     "./runtime": {
       "types": "./dist/runtime/index.d.ts",
       "import": "./dist/runtime/index.js",

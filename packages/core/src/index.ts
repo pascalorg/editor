@@ -14,6 +14,16 @@ export type {
   PointWorld,
 } from './agent-operations/point-context'
 export * from './commands/structure'
+export { RevisionConflictError, SceneDocument } from './document/scene-document'
+export type {
+  CommitMeta,
+  DocumentCommit,
+  DocumentPatch,
+  DocumentTx,
+  Preview,
+  Revision,
+  SceneDocumentOptions,
+} from './document/types'
 export type {
   BlockEvent,
   BoxVentEvent,
