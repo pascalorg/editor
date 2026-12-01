@@ -2,14 +2,16 @@ import {
   type AnyNode,
   type AnyNodeId,
   findLevelBelowId,
+  getAuthoredLevelElevations,
   getEffectiveRoofSurfaceMaterial,
-  getLevelElevations,
   getRoofWallBandMaterial,
   parseMaterialRef,
+  queryNodes,
   type RoofNode,
   type RoofSegmentNode,
   type SceneMaterial,
   type SceneMaterialId,
+  useNodesOfKind,
   type WallNode,
   wallAssemblyFinishRef,
 } from '@pascal-app/core'
@@ -86,7 +88,7 @@ function createResolvedMaterial(
   return null
 }
 
-type LevelWallRefs = { cladding: string | null; face: string | null }
+type LevelWallRefs = { readonly cladding: string | null; readonly face: string | null }
 
 /** The most common ref, the first seen winning a tie; null when there is none. */
 function mostCommonRef(refs: Iterable<string | null>): string | null {
@@ -118,15 +120,23 @@ function levelWallRefs(
   }
   const cached = byLevel.get(levelId)
   if (cached) return cached
-  const wallsOn = (id: string | null) =>
-    Object.values(nodes).filter(
-      (node): node is WallNode => node?.type === 'wall' && node.parentId === id,
-    )
-  const own = wallsOn(levelId)
+  const own = queryNodes<WallNode>(nodes as Record<AnyNodeId, AnyNode>, {
+    type: 'wall',
+    parentId: levelId,
+  })
+  const below = own.length
+    ? null
+    : findLevelBelowId(levelId, getAuthoredLevelElevations(nodes as Record<AnyNodeId, AnyNode>))
   const walls = own.length
     ? own
-    : wallsOn(findLevelBelowId(levelId, getLevelElevations(nodes as Record<AnyNodeId, AnyNode>)))
-  const refs: LevelWallRefs = {
+    : queryNodes<WallNode>(nodes as Record<AnyNodeId, AnyNode>, { type: 'wall', parentId: below })
+  const refs = wallRefs(walls)
+  byLevel.set(levelId, refs)
+  return refs
+}
+
+function wallRefs(walls: readonly WallNode[]): LevelWallRefs {
+  return {
     cladding: mostCommonRef(walls.map((wall) => wallAssemblyFinishRef(wall))),
     face: mostCommonRef(
       walls.map((wall) => {
@@ -137,8 +147,50 @@ function levelWallRefs(
       }),
     ),
   }
-  byLevel.set(levelId, refs)
-  return refs
+}
+
+const EMPTY_WALL_REFS: LevelWallRefs = { cladding: null, face: null }
+const wallRefsByKind = new WeakMap<readonly AnyNode[], Map<string | null, LevelWallRefs>>()
+const levelStacks = new WeakMap<
+  readonly AnyNode[],
+  WeakMap<readonly AnyNode[], ReturnType<typeof getAuthoredLevelElevations>>
+>()
+
+/** Shared by every roof and segment; unrelated edits never rescan the walls. */
+export function useLevelWallRefs(levelId: string | null | undefined): LevelWallRefs {
+  const walls = useNodesOfKind('wall')
+  const levels = useNodesOfKind('level')
+  // Legacy scenes can express level ownership through building.children alone.
+  const buildings = useNodesOfKind('building')
+  let refs = wallRefsByKind.get(walls)
+  if (!refs) {
+    const groups = new Map<string | null, WallNode[]>()
+    for (const node of walls) {
+      if (node.type !== 'wall') continue
+      const group = groups.get(node.parentId) ?? []
+      group.push(node)
+      groups.set(node.parentId, group)
+    }
+    refs = new Map([...groups].map(([id, group]) => [id, wallRefs(group)]))
+    wallRefsByKind.set(walls, refs)
+  }
+  if (!levelId) return EMPTY_WALL_REFS
+  const own = refs.get(levelId)
+  if (own) return own
+  let byBuilding = levelStacks.get(levels)
+  if (!byBuilding) {
+    byBuilding = new WeakMap()
+    levelStacks.set(levels, byBuilding)
+  }
+  let elevations = byBuilding.get(buildings)
+  if (!elevations) {
+    elevations = getAuthoredLevelElevations(
+      Object.fromEntries([...levels, ...buildings].map((node) => [node.id, node])),
+    )
+    byBuilding.set(buildings, elevations)
+  }
+  const below = findLevelBelowId(levelId, elevations)
+  return refs.get(below) ?? EMPTY_WALL_REFS
 }
 
 /**

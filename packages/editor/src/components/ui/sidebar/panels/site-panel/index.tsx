@@ -9,7 +9,10 @@ import {
   type LevelNode,
   type ScanNode,
   type SiteNode,
-  useScene, useSceneNodeSelector,
+  queryNodes,
+  useNodesOfKind,
+  useScene,
+  useSceneNodeSelector,
   type ZoneNode,
   useLocale,
   usePascalI18n,
@@ -34,7 +37,17 @@ import {
   X,
 } from 'lucide-react'
 import { AnimatePresence, LayoutGroup, motion } from 'motion/react'
-import { type ComponentType, lazy, memo, Suspense, useEffect, useRef, useState, useSyncExternalStore } from 'react'
+import {
+  type ComponentType,
+  lazy,
+  memo,
+  Suspense,
+  useEffect,
+  useMemo,
+  useRef,
+  useState,
+  useSyncExternalStore,
+} from 'react'
 import { nodeRegistry } from '@pascal-app/core'
 
 /** The site kind's inspector (`parametrics.customPanel`), mounted under the Site header. */
@@ -527,13 +540,17 @@ const LevelReferences = memo(function LevelReferences({
   const setSelection = useViewer((s) => s.setSelection)
   const setShowGuides = useViewer((s) => s.setShowGuides)
   const setShowScans = useViewer((s) => s.setShowScans)
-  const references = useSceneNodeSelector(
-    useShallow((nodes) =>
-      Object.values(nodes).filter(
-        (node): node is ScanNode | GuideNode =>
-          (node.type === 'scan' || node.type === 'guide') && node.parentId === levelId,
-      ),
-    ),
+  const scans = useNodesOfKind('scan')
+  const guides = useNodesOfKind('guide')
+  // The kind subscriptions invalidate this indexed read while preserving mixed reference order.
+  // biome-ignore lint/correctness/useExhaustiveDependencies: scans and guides are the query's immutable inputs
+  const references = useMemo(
+    () =>
+      queryNodes<ScanNode | GuideNode>(useScene.document.view().nodes, {
+        type: ['scan', 'guide'],
+        parentId: levelId,
+      }),
+    [scans, guides, levelId],
   )
   const setSelectedReferenceId = useEditor((s) => s.setSelectedReferenceId)
   const uploadState = useUploadStore((s) => s.uploads[levelId])
@@ -1409,13 +1426,15 @@ const RoomsSection = memo(function RoomsSection() {
   const i18n = usePascalI18n()
   const selectedLevelId = useViewer((state) => state.selection.levelId)
   const armToolMode = useEditor((state) => state.armToolMode)
-  const levelZones = useSceneNodeSelector(
-    useShallow((nodes) => {
-      if (!selectedLevelId) return []
-      return Object.values(nodes).filter(
-        (node): node is ZoneNode => node.type === 'zone' && node.parentId === selectedLevelId,
-      )
-    }),
+  const zones = useNodesOfKind('zone')
+  const levelZones = useMemo(
+    () =>
+      selectedLevelId
+        ? zones.filter(
+            (node): node is ZoneNode => node.type === 'zone' && node.parentId === selectedLevelId,
+          )
+        : [],
+    [zones, selectedLevelId],
   )
   const [expanded, setExpanded] = useState(true)
 

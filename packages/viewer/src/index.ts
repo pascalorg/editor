@@ -535,6 +535,7 @@ export {
   getRoofMaterialArray,
   levelWallCladdingRef,
   levelWallFaceRef,
+  useLevelWallRefs,
 } from './systems/roof/roof-materials'
 // Generic roof-segment primitives. Kinds that compose CSG against
 // the roof shell (chimney's self-trim, dormer's virtual-segment cut)

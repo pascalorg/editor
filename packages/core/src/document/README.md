@@ -144,9 +144,14 @@ React consumers can use `useNode(id)`, `useNodes(ids)`, `useChildIds(id)` and
 `useNodesOfKind(kind)` for scoped document subscriptions. `useSceneNodeSelector(nodes => ...)`
 supports derived graph reads: it tracks the ids resolved synchronously by the selector, including
 missing nodes and changing parent chains. Return the selected values, not the record itself or a
-callback that will read it later. Enumerating the record deliberately subscribes to all commits;
-use the kind hook for kind-wide queries. Memoize recursive node dispatchers so a parent edit does
-not render unchanged descendants. Frame systems read the current dirty set inside their frame
+callback that will read it later. Enumerating the record (or using `queryNodes`) deliberately
+subscribes to all commits. These selectors share the document's plain snapshot and retained query
+indexes for the revision, so identity caches work and undo never enumerates a history view on
+behalf of a selector. A discovery read is restarted on that snapshot before enumeration; selectors
+must be pure. Inline selectors retain their subscription source, while changed render inputs are
+read on the next render. Use the kind hook for kind-wide queries: its array is shared by all
+consumers and stays identical across unrelated commits. Memoize recursive node dispatchers so a
+parent edit does not render unchanged descendants. Frame systems read the current dirty set inside their frame
 callback rather than subscribing React to every dirty-set update.
 
 `useScene.subscribeChanges((state, previous, changedIds) => ...)` is the facade's settlement

@@ -1020,6 +1020,7 @@ export * from './registry'
 // reachable from server-safe graphs (schema → spatial grid → registry)
 // and must stay free of React imports.
 export { useRegistryVersion } from './registry/use-registry-version'
+export { queryNodes } from './runtime/node-queries'
 export * from './schema'
 export * from './schema/nodes/stair-defaults'
 export * from './services'

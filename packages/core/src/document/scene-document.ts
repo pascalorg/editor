@@ -1,4 +1,5 @@
-import type { NodePredicate } from '../runtime/dependencies'
+import { matchesNodePredicate, type NodePredicate } from '../runtime/dependencies'
+import { nodeQueryOrder, queryNodes, registerNodeQueries } from '../runtime/node-queries'
 import type { Collection, CollectionId } from '../schema/collections'
 import type { SceneMaterial, SceneMaterialId } from '../schema/scene-material'
 import type { AnyNode, AnyNodeId } from '../schema/types'
@@ -293,6 +294,15 @@ export class SceneDocument implements DocumentReader {
       installedPlugins: [...this.plugins.installedPlugins],
       hasExplicitPluginInstallState: this.plugins.explicit,
     })
+    const nodes = this.view().nodes
+    registerNodeQueries(
+      snapshot.nodes,
+      (where) =>
+        where.type || where.parentId !== undefined
+          ? queryNodes(nodes, where)
+          : Object.values(snapshot.nodes).filter((node) => matchesNodePredicate(node, where)),
+      (id) => nodeQueryOrder(nodes, id),
+    )
     if (!this.active) this.cachedSnapshot = snapshot
     return snapshot
   }

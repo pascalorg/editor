@@ -15,10 +15,9 @@ import {
 import {
   getRoofMaterialArray,
   isRevealAssembling,
-  levelWallCladdingRef,
-  levelWallFaceRef,
   NodeRenderer,
   subscribeRevealAssembling,
+  useLevelWallRefs,
   useNodeEvents,
   useViewer,
 } from '@pascal-app/viewer'
@@ -137,9 +136,7 @@ export const RoofRenderer = ({ node: rawNode }: { node: RoofNode }) => {
   const placeholderGeometry = useMemo(() => createPlaceholderGeometry(4), [])
 
   // The gable band is clad like the walls below it (their assemblies).
-  const wallCladdingRef = useSceneNodeSelector((nodes) => levelWallCladdingRef(nodes, node))
-  // The heel band, under the eaves, is wall: it shows what the walls below show outside.
-  const wallFaceRef = useSceneNodeSelector((nodes) => levelWallFaceRef(nodes, node))
+  const { cladding: wallCladdingRef, face: wallFaceRef } = useLevelWallRefs(node.parentId)
   const sceneMaterials = useScene((state) => state.materials)
   const customMaterial = useMemo(
     () =>

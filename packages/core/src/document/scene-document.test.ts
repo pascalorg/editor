@@ -1,4 +1,5 @@
 import { describe, expect, test } from 'bun:test'
+import { queryNodes } from '../runtime/node-queries'
 import type { SceneMaterial } from '../schema/scene-material'
 import type { AnyNode, AnyNodeId } from '../schema/types'
 import type { SceneSnapshot } from '../store/history-control'
@@ -659,4 +660,31 @@ test('failed load preserves revision, history and prior content', () => {
   doc.history.undo()
   expect(doc.get(id('item_a'))?.name).toBe('A')
   checkIndexes(doc)
+})
+
+test('snapshot query indexes retain their boundary through edits and replay', () => {
+  const doc = new SceneDocument(empty())
+  doc.transact(local, (tx) => tx.createNode(node('wall_snapshot', 'wall')))
+  const before = doc.snapshot().nodes
+  doc.transact(local, (tx) => {
+    tx.updateNode(id('wall_snapshot'), { name: 'Changed' })
+    tx.createNode(node('wall_added', 'wall'))
+  })
+  const after = doc.snapshot().nodes
+  const enumerations = doc.diagnostics.nodeEnumerations
+  expect(queryNodes(before, {}).map((wall) => wall.id)).toEqual(['wall_snapshot'])
+  expect(queryNodes(before, { type: 'wall' }).map((wall) => wall.id)).toEqual(['wall_snapshot'])
+  expect(queryNodes(after, { type: 'wall' }).map((wall) => wall.id)).toEqual([
+    'wall_snapshot',
+    'wall_added',
+  ])
+  doc.history.undo()
+  expect(queryNodes(after, { type: 'wall' })[0]?.name).toBe('Changed')
+  expect(queryNodes(doc.snapshot().nodes, {})[0]?.name).toBeUndefined()
+  expect(queryNodes(doc.snapshot().nodes, { type: 'wall' })[0]?.name).toBeUndefined()
+  doc.history.redo()
+  expect(queryNodes(before, { type: 'wall' })[0]?.name).toBeUndefined()
+  expect(queryNodes(doc.snapshot().nodes, { type: 'wall' })[0]?.name).toBe('Changed')
+  expect(doc.diagnostics.nodeEnumerations).toBe(enumerations)
+  doc.dispose()
 })

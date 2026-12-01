@@ -1,4 +1,4 @@
-import { expect, test } from 'bun:test'
+import { expect, spyOn, test } from 'bun:test'
 import {
   type AnyNode,
   type AnyNodeDefinition,
@@ -167,6 +167,121 @@ test('scoped reads follow missing ids, changed dependencies, kind membership and
     expect(seen).toEqual([undefined, undefined, 1, [second.id]])
   } finally {
     await renderer?.unmount()
+    useScene.setState(scene)
+  }
+})
+
+test('enumerating selectors share a snapshot per revision without walking history on undo', async () => {
+  const scene = useScene.getState()
+  const wall = WallNode.parse({ id: 'wall_shared_snapshot', start: [0, 0], end: [3, 0] })
+  const cache = new WeakMap<object, string>()
+  let scans = 0
+  let seen = ''
+  const sum = (nodes: Record<string, AnyNode>) => {
+    const hit = cache.get(nodes)
+    if (hit !== undefined) return hit
+    const names = Object.values(nodes)
+      .map((node) => node.name)
+      .join(',')
+    scans++
+    cache.set(nodes, names)
+    return names
+  }
+  function Probe() {
+    seen = useSceneNodeSelector((nodes) => sum(nodes))
+    return null
+  }
+  let renderer: Awaited<ReturnType<typeof create>> | undefined
+  try {
+    useScene.setState({ nodes: { [wall.id]: wall }, rootNodeIds: [wall.id] })
+    useScene.temporal.getState().clear()
+    const enumerations = useScene.document.diagnostics.nodeEnumerations
+    const snapshots = useScene.document.diagnostics.snapshots
+    renderer = await create(
+      <group>
+        {Array.from({ length: 40 }, (_, i) => (
+          <Probe key={i} />
+        ))}
+      </group>,
+    )
+    expect(scans).toBe(1)
+    const original = seen
+    await act(async () => {
+      useScene.document.transact({ origin: 'local', history: 'record' }, (tx) =>
+        tx.updateNode(wall.id, { name: 'Changed' }),
+      )
+    })
+    expect(seen).toBe('Changed')
+    expect(scans).toBe(2)
+    await act(async () => {
+      useScene.temporal.getState().undo()
+    })
+    expect(seen).toBe(original)
+    expect(scans).toBe(3)
+    await act(async () => {
+      useScene.temporal.getState().redo()
+    })
+    expect(seen).toBe('Changed')
+    expect(scans).toBe(4)
+    expect(useScene.document.diagnostics.snapshots - snapshots).toBe(4)
+    expect(useScene.document.diagnostics.nodeEnumerations).toBe(enumerations)
+  } finally {
+    await renderer?.unmount()
+    useScene.setState(scene)
+  }
+})
+
+test('inline selectors retain subscriptions and follow changed render inputs at the same revision', async () => {
+  const scene = useScene.getState()
+  const first = WallNode.parse({
+    id: 'wall_first_input',
+    name: 'First',
+    start: [0, 0],
+    end: [3, 0],
+  })
+  const second = WallNode.parse({
+    id: 'wall_second_input',
+    name: 'Second',
+    start: [0, 0],
+    end: [3, 0],
+  })
+  let seen = ''
+  let renders = 0
+  function Probe({ id, prefix }: { id: string; prefix: string }) {
+    renders++
+    seen = useSceneNodeSelector((nodes) => prefix + nodes[id]?.name)
+    return null
+  }
+  const subscribe = spyOn(useScene.document, 'subscribeNode')
+  let renderer: Awaited<ReturnType<typeof create>> | undefined
+  try {
+    useScene.setState({
+      nodes: { [first.id]: first, [second.id]: second },
+      rootNodeIds: [first.id, second.id],
+    })
+    renderer = await create(<Probe id={first.id} prefix="" />)
+    const subscriptions = subscribe.mock.calls.length
+    await renderer.update(<Probe id={first.id} prefix="Selected: " />)
+    expect(seen).toBe('Selected: First')
+    expect(subscribe.mock.calls.length).toBe(subscriptions)
+    await renderer.update(<Probe id={second.id} prefix="Selected: " />)
+    expect(seen).toBe('Selected: Second')
+    renders = 0
+    await act(async () => {
+      useScene.document.transact({ origin: 'local', history: 'record' }, (tx) =>
+        tx.updateNode(first.id, { name: 'No longer selected' }),
+      )
+    })
+    expect(renders).toBe(0)
+    await act(async () => {
+      useScene.document.transact({ origin: 'local', history: 'record' }, (tx) =>
+        tx.updateNode(second.id, { name: 'Updated' }),
+      )
+    })
+    expect(seen).toBe('Selected: Updated')
+  } finally {
+    await renderer?.unmount()
+    subscribe.mockRestore()
     useScene.setState(scene)
   }
 })

@@ -14,15 +14,13 @@ import {
   useNode,
   useRegistry,
   useScene,
-  useSceneNodeSelector,
 } from '@pascal-app/core'
 import {
   createMaterial,
   getRoofMaterialArray,
-  levelWallCladdingRef,
-  levelWallFaceRef,
   resolveMaterialRef,
   SHADOW_ONLY_LAYER,
+  useLevelWallRefs,
   useNodeEvents,
   useViewer,
 } from '@pascal-app/viewer'
@@ -79,12 +77,7 @@ export const RoofSegmentRenderer = ({ node: storedNode }: { node: RoofSegmentNod
   //   slot 4 → the heel band (its own, the roof's, else the walls' below)
   //   slot 5 / 6 → the left / right gable (its own, else slot 0's)
   // The gable band is clad like the walls below it (their assemblies).
-  const wallCladdingRef = useSceneNodeSelector((nodes) =>
-    parentNode ? levelWallCladdingRef(nodes, parentNode) : null,
-  )
-  const wallFaceRef = useSceneNodeSelector((nodes) =>
-    parentNode ? levelWallFaceRef(nodes, parentNode) : null,
-  )
+  const { cladding: wallCladdingRef, face: wallFaceRef } = useLevelWallRefs(parentNode?.parentId)
   // biome-ignore lint/correctness/useExhaustiveDependencies: deps deliberately list the build inputs; depending on the whole object would rebuild on unrelated field changes.
   const customMaterial = useMemo(() => {
     const resolveSlot = (role: RoofSegmentSurfaceMaterialRole): THREE.Material | null => {
