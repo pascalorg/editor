@@ -680,7 +680,9 @@ describe('WallCutoutCache', () => {
     const painted = WallNode.parse({ ...node, material: { properties: { color: '#ff0000' } } })
     useScene.setState({ nodes: { [node.id]: painted } })
     cache.update(camera, 1.02)
-    expect(cache.walls.get(node.id)?.node).toBe(painted)
+    // The document stores its own frozen copy, so compare against the stored node.
+    expect(cache.walls.get(node.id)?.node).toBe(useScene.getState().nodes[node.id])
+    expect(cache.walls.get(node.id)?.node).toEqual(painted)
   })
 
   test('scene palette edits and late library registration replace cached materials immediately', () => {
