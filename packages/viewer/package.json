@@ -39,6 +39,11 @@
     "./ui/theme.css": {
       "style": "./dist/ui/theme.css",
       "default": "./dist/ui/theme.css"
+    },
+    "./geometry": {
+      "types": "./dist/geometry.d.ts",
+      "import": "./dist/geometry.js",
+      "default": "./dist/geometry.js"
     }
   },
   "files": [

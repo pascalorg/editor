@@ -23,6 +23,7 @@ import {
   createSurfaceRoleMaterial,
   materialCastsShadow,
   type RenderShading,
+  registerMaterialCacheCleanup,
 } from '../../lib/materials'
 import { createNodeTopSurfaceHeightSampler } from '../../lib/node-top-surface-height'
 import { timeSpan } from '../../lib/perf-tracks'
@@ -91,6 +92,18 @@ export const GeometrySystem = () => {
       liveBuildIds.current.clear()
     }
   }, [])
+
+  useEffect(
+    () =>
+      registerMaterialCacheCleanup(() => {
+        builtGeometryKeyRef.current.clear()
+        for (const [kind, definition] of nodeRegistry.entries()) {
+          if (!definition.geometry) continue
+          for (const node of useScene.document.byKind(kind)) useScene.getState().markDirty(node.id)
+        }
+      }),
+    [],
+  )
 
   // Re-mark every geometry-backed node dirty whenever a viewer appearance
   // value changes, so `def.geometry` builders re-run and pick up the new
