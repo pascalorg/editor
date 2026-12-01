@@ -70,6 +70,8 @@ test('authored shadow coverage survives distant ground, then returns to automati
       normalBias: 0.015,
       radius: 1,
     })
+    // The theme key's map is cached too: an orbit redraws nothing (shadow-cache.ts).
+    expect(light.shadow.autoUpdate).toBe(false)
     await act(async () => {
       useViewer.getState().setProjectPresentation({
         shadows: true,
