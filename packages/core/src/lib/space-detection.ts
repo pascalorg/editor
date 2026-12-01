@@ -1,3 +1,4 @@
+import type { DocumentCommit } from '../document/types'
 import { queryNodes } from '../runtime/node-queries'
 import {
   type AnyNode,
@@ -580,16 +581,28 @@ function syncSceneStructure(
   applyStructureReconciliation(readingStore, { levelIds, previousNodes, mintId })
 }
 
-function publishSpaces(levelIds: string[], nodes: SceneNodes, editorStore: any) {
+function publishSpaces(
+  levelIds: string[],
+  nodes: SceneNodes,
+  editorStore: any,
+  detected?: ReadonlyMap<string, ExtractedRoom[]>,
+) {
   const existingSpaces = editorStore.getState().spaces as Record<string, Space>
   const nextSpaces = Object.fromEntries(
     Object.entries(existingSpaces).filter(([, space]) => !levelIds.includes(space.levelId)),
   )
   for (const levelId of levelIds) {
-    const walls = levelChildren(nodes, levelId).filter(
-      (node: AnyNode): node is WallNode => node.type === 'wall',
-    )
-    for (const space of detectSpacesFromWalls(levelId, walls).spaces) nextSpaces[space.id] = space
+    const rooms =
+      detected?.get(levelId) ??
+      extractRooms(
+        levelChildren(nodes, levelId).filter(
+          (node: AnyNode): node is WallNode => node.type === 'wall',
+        ),
+      )
+    for (const room of rooms) {
+      const space = buildSpace(levelId, room)
+      nextSpaces[space.id] = space
+    }
   }
   editorStore.getState().setSpaces(nextSpaces)
 }
@@ -670,9 +683,51 @@ export function initSpaceDetectionSync(
 
   adoptSceneBaseline(initialNodes)
 
+  const restoreTopology = (nodes: SceneNodes, candidateIds?: ReadonlySet<AnyNodeId>) => {
+    if (candidateIds) {
+      const levels = new Set<string>()
+      for (const id of candidateIds) {
+        const before = previousNodes[id],
+          after = nodes[id]
+        if (before === after) continue
+        if (before?.type === after?.type && before?.parentId === after?.parentId) {
+          if (
+            before?.type === 'wall' &&
+            before.metadata?.roomBoundary === after.metadata?.roomBoundary &&
+            wallGeometrySignature(before, previousNodes, before.parentId) ===
+              wallGeometrySignature(after, nodes, after.parentId)
+          )
+            continue
+          if (
+            before?.type === 'zone' &&
+            zoneGeometrySignature(before) === zoneGeometrySignature(after)
+          )
+            continue
+        }
+        // Replay already contains derived construction writes. Only restored room inputs
+        // invalidate these read models; a slab, item or opening alone cannot change them.
+        for (const node of [before, after])
+          if ((node?.type === 'wall' || node?.type === 'zone') && node.parentId)
+            levels.add(node.parentId)
+      }
+      const rooms = new Map<string, ExtractedRoom[]>()
+      for (const id of levels) rooms.set(id, topologyIndex.rebuildLevel(id, nodes).rooms)
+      if (levels.size) publishSpaces([...levels], nodes, editorStore, rooms)
+      previousNodes = nodes
+    } else adoptSceneBaseline(nodes)
+    pendingIds.clear()
+  }
+  // Replay settlers can run several rounds. Refresh derived read models once, after the
+  // final replay commit, when every recorded field and draft has been restored.
+  const unsubscribeDocument = sceneStore.document?.subscribe((commit: DocumentCommit) => {
+    if (commit.kind === 'undo' || commit.kind === 'redo')
+      restoreTopology(readNodes(), commit.changedIds)
+    else if (commit.kind === 'load') adoptSceneBaseline(readNodes())
+  })
+
   const unsubscribeCommits = sceneEnvironmentOf(sceneStore).run(() =>
     subscribeSceneCommits((commit) => {
-      if (commit.origin === 'local') return
+      if (commit.origin === 'local' || isRestoringSceneHistory()) return
       const nodes = readNodes()
       if (commit.origin === 'load' || !commit.changedNodeIds) adoptSceneBaseline(nodes)
       else {
@@ -696,16 +751,7 @@ export function initSpaceDetectionSync(
       const candidateIds = changedIds ?? activeSceneCommitNodeIds()
       if (isProcessing) return
       if (isRestoringSceneHistory()) {
-        if (candidateIds) {
-          const levels = new Set([
-            ...changedWallIdsByLevel(previousNodes, state.nodes, candidateIds).keys(),
-            ...fallbackLevelIdsForCandidates(previousNodes, state.nodes, candidateIds),
-          ])
-          for (const id of levels) topologyIndex.rebuildLevel(id, state.nodes)
-          if (levels.size) publishSpaces([...levels], state.nodes, editorStore)
-          previousNodes = state.nodes
-        } else adoptSceneBaseline(state.nodes)
-        pendingIds.clear()
+        if (!sceneStore.document) restoreTopology(state.nodes, candidateIds)
         return
       }
       // A settling host derives this edit's structure itself (reconcileDocument): only the topology
@@ -856,6 +902,7 @@ export function initSpaceDetectionSync(
   return () => {
     unsubscribe()
     unsubscribeCommits()
+    unsubscribeDocument?.()
     pause.resumeListeners.delete(reconcilePaused)
   }
 }

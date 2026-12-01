@@ -4,6 +4,41 @@ import type { SceneNodePatch } from '../store/use-scene'
 import { areSemanticValuesEqual } from '../utils/semantic-equal'
 export const equal = areSemanticValuesEqual
 
+/** Reuse equal serialized subtrees without changing either owned input. */
+export function shareEqual<T>(previous: T, next: T): T {
+  if (Object.is(previous, next)) return previous
+  if (!previous || !next || typeof previous !== 'object' || typeof next !== 'object') return next
+  if (Array.isArray(previous) !== Array.isArray(next)) return next
+  if (
+    !Array.isArray(next) &&
+    (Object.getPrototypeOf(previous) !== Object.prototype ||
+      Object.getPrototypeOf(next) !== Object.prototype)
+  )
+    return next
+  const before = previous as Record<string, unknown>
+  const after = next as Record<string, unknown>
+  const keys = Object.keys(after)
+  let same = Object.keys(before).length === keys.length
+  if (Array.isArray(previous) && Array.isArray(next)) same &&= previous.length === next.length
+  let result = after
+  for (const key of keys) {
+    const present = Object.hasOwn(before, key)
+    const value = present ? shareEqual(before[key], after[key]) : after[key]
+    same &&= present && Object.is(value, before[key])
+    if (!Object.is(value, after[key])) {
+      if (result === after)
+        result = (Array.isArray(next) ? next.slice() : { ...after }) as Record<string, unknown>
+      Object.defineProperty(result, key, {
+        value,
+        enumerable: true,
+        writable: true,
+        configurable: true,
+      })
+    }
+  }
+  return (same ? previous : result) as T
+}
+
 export function freeze<T>(value: T): T {
   if (value && typeof value === 'object' && !Object.isFrozen(value) && !ArrayBuffer.isView(value)) {
     Object.freeze(value)

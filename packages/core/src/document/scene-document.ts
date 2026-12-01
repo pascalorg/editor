@@ -19,7 +19,16 @@ import type {
   Revision,
   SceneDocumentOptions,
 } from './types'
-import { childrenOf, equal, freeze, nodeFields, own, readonlySet, updateFields } from './values'
+import {
+  childrenOf,
+  equal,
+  freeze,
+  nodeFields,
+  own,
+  readonlySet,
+  shareEqual,
+  updateFields,
+} from './values'
 
 type NodeWrite = {
   before?: AnyNode
@@ -647,6 +656,7 @@ export class SceneDocument implements DocumentReader {
       next = Object.freeze({ ...next, children: Object.freeze([]) }) as AnyNode
     }
     if (!next && previous) this.replaceOrder(id, [])
+    next = freeze(shareEqual(previous, next))
     if (equal(previous, next)) return
     const set = (value: AnyNode | undefined) => {
       const before = this.nodes.get(id)
