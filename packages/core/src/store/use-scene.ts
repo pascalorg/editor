@@ -2405,13 +2405,13 @@ export function applySceneSnapshot(
  * and marks the adopted drafts' fields it changed as carry-owned.
  */
 export function runSceneHistoryDraftWrite<T>(write: () => T): T {
-  const before = useScene.document.view().nodes
+  const before = useScene.document.retainedView().nodes
   const wasRawPaused = !useScene.temporal.getState().isTracking && getSceneHistoryPauseDepth() === 0
   const pause = beginSceneHistoryPauseSession(useScene)
   try {
     return write()
   } finally {
-    noteSceneHistoryDraftWrite(before, useScene.document.view().nodes)
+    noteSceneHistoryDraftWrite(before, useScene.document.retainedView().nodes)
     pause.end()
     // Legacy movers can co-mount with the overlay without owning a counted pause.
     if (wasRawPaused && getSceneHistoryPauseDepth() === 0) useScene.temporal.getState().pause()
@@ -2422,12 +2422,12 @@ export function runSceneHistoryDraftWrite<T>(write: () => T): T {
 export function sceneHistoryDraftRevertUpdates(
   ids: Iterable<AnyNodeId>,
 ): Array<{ id: AnyNodeId; data: Record<string, unknown> }> {
-  return sceneHistoryDraftRevertUpdatesIn(useScene.document.view().nodes, ids)
+  return sceneHistoryDraftRevertUpdatesIn(useScene.document.retainedView().nodes, ids)
 }
 
 /** Registers a carried draft (see history-drafts.ts); returns the call that ends it. */
 export function beginSceneHistoryDraft(id: AnyNodeId, original: AnyNode | null): () => void {
-  return beginSceneHistoryDraftIn(id, original, useScene.document.view().nodes)
+  return beginSceneHistoryDraftIn(id, original, useScene.document.retainedView().nodes)
 }
 
 export { settleSceneHistoryDrafts }

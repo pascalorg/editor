@@ -1,12 +1,11 @@
-import { matchesNodePredicate, type NodePredicate } from '../runtime/dependencies'
-import { nodeQueryOrder, queryNodes, registerNodeQueries } from '../runtime/node-queries'
+import type { NodePredicate } from '../runtime/dependencies'
 import type { Collection, CollectionId } from '../schema/collections'
 import type { SceneMaterial, SceneMaterialId } from '../schema/scene-material'
 import type { AnyNode, AnyNodeId } from '../schema/types'
 import type { SceneSnapshot } from '../store/history-control'
 import type { SceneNodePatch } from '../store/use-scene'
 import { DocumentHistory } from './history'
-import { HistoryView } from './history-view'
+import { HistoryView, materializeNodes } from './history-view'
 import { add, DocumentIndexes, remove } from './indexes'
 import { NodeOrder, type OrderPosition, type OrderRoot, orderArray } from './order'
 import { DocumentTransient } from './transient'
@@ -92,6 +91,7 @@ export class SceneDocument implements DocumentReader {
   private currentRevision: Revision = freeze({ epoch: crypto.randomUUID(), sequence: 0 })
   private cachedSnapshot?: SceneSnapshot
   private cachedView?: SceneSnapshot
+  private readonly publicViews = new WeakMap<SceneSnapshot, SceneSnapshot>()
   private viewedState?: Transaction
   private viewedWrites = -1
   private viewedRevision?: Revision
@@ -107,7 +107,7 @@ export class SceneDocument implements DocumentReader {
   private readonly settlers = new Set<(commit: DocumentCommit, tx: DocumentTx) => void>()
   readonly history: DocumentHistory
   readonly transient: DocumentTransient
-  /** Work counters exclude caller-requested snapshots; useful for cost regression benches. */
+  /** Whole-record reads and explicit snapshots are counted separately from indexed work. */
   readonly diagnostics = {
     nodeEnumerations: 0,
     nodeWrites: 0,
@@ -228,8 +228,23 @@ export class SceneDocument implements DocumentReader {
       ),
     )
   }
-  /** A retained immutable view, including staged writes, without enumerating the scene. */
+  /** Current immutable scene; all whole-map consumers share its plain nodes record. */
   view(): SceneSnapshot {
+    const retained = this.retainedView()
+    let view = this.publicViews.get(retained)
+    if (!view) {
+      view = {
+        ...retained,
+        get nodes() {
+          return materializeNodes(retained.nodes)
+        },
+      }
+      this.publicViews.set(retained, view)
+    }
+    return view
+  }
+  /** @internal Lazy transaction/history boundary for indexed reads by the store facade. */
+  retainedView(): SceneSnapshot {
     this.assertAlive()
     const state = this.active
     if (
@@ -285,24 +300,13 @@ export class SceneDocument implements DocumentReader {
     if (!this.active && this.cachedSnapshot) return this.cachedSnapshot
     this.diagnostics.snapshots++
     const snapshot = freeze({
-      nodes: Object.fromEntries(
-        Array.from(this.nodes.keys(), (id) => [id, this.get(id)!]),
-      ) as SceneSnapshot['nodes'],
+      nodes: this.view().nodes,
       rootNodeIds: [...this.roots()],
       collections: Object.fromEntries(this.collections) as SceneSnapshot['collections'],
       materials: Object.fromEntries(this.materials) as SceneSnapshot['materials'],
       installedPlugins: [...this.plugins.installedPlugins],
       hasExplicitPluginInstallState: this.plugins.explicit,
     })
-    const nodes = this.view().nodes
-    registerNodeQueries(
-      snapshot.nodes,
-      (where) =>
-        where.type || where.parentId !== undefined
-          ? queryNodes(nodes, where)
-          : Object.values(snapshot.nodes).filter((node) => matchesNodePredicate(node, where)),
-      (id) => nodeQueryOrder(nodes, id),
-    )
     if (!this.active) this.cachedSnapshot = snapshot
     return snapshot
   }
@@ -331,7 +335,7 @@ export class SceneDocument implements DocumentReader {
         throw error
       }
     }
-    const previousView = this.view()
+    const previousView = this.retainedView()
     const state: Transaction = {
       nodes: new Map(),
       orders: new Map(),
@@ -418,7 +422,7 @@ export class SceneDocument implements DocumentReader {
     if (commit) {
       // Capture the final staged view while its write set is available.
       this.active = state
-      this.view()
+      this.retainedView()
       this.active = undefined
       this.currentRevision = revision
       this.viewedState = undefined

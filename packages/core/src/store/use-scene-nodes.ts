@@ -158,11 +158,11 @@ export function useSceneNodeSelector<T>(select: (nodes: Record<string, AnyNode>)
       })
       const selector = selectRef.current
       try {
-        value = selector(enumerated ? document.snapshot().nodes : nodes)
+        value = selector(enumerated ? document.view().nodes : nodes)
       } catch (error) {
         if (error !== WHOLE_RECORD) throw error
         enumerated = true
-        value = selector(document.snapshot().nodes)
+        value = selector(document.view().nodes)
       }
       selected = selector
       revision = document.revision()

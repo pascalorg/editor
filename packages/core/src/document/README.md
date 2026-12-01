@@ -140,6 +140,12 @@ Run `bun run src/store/__bench__/use-scene.bench.ts` from core to measure the fa
 It asserts zero compatibility diffs and zero snapshot builds for ordinary edit/undo, with two node
 writes per edit/undo pair. Subscribers that explicitly read whole maps still pay for that read.
 
+`document.view().nodes`, `document.snapshot().nodes` and `useScene.getState().nodes` share one
+frozen plain record per node version, materialized only on first access. Identity-keyed caches
+therefore work across store, selector and frame-system reads. Retained records keep their query
+and wall-adjacency indexes. Core settlement and draft bookkeeping use the internal `retainedView()`
+boundary for indexed reads without materializing a dictionary; history entries remain lazy.
+
 React consumers can use `useNode(id)`, `useNodes(ids)`, `useChildIds(id)` and
 `useNodesOfKind(kind)` for scoped document subscriptions. `useSceneNodeSelector(nodes => ...)`
 supports derived graph reads: it tracks the ids resolved synchronously by the selector, including

@@ -116,9 +116,9 @@ test('draft projection and manual commit publication examine only touched nodes'
   runSceneHistoryDraftWrite(() => useScene.getState().updateNode(id, { position: [4, 0, 5] }))
   const count = useScene.document.diagnostics.nodeEnumerations
   const diffs = snapshotPatchDiagnostics.fullDiffs
-  const before = useScene.document.view()
+  const before = useScene.document.retainedView()
   useScene.getState().updateNode('item_consumer_1' as AnyNodeId, { name: 'Changed' })
-  const current = useScene.document.view()
+  const current = useScene.document.retainedView()
   const commits: unknown[] = []
   cleanup.push(subscribeSceneCommits((commit) => commits.push(commit.patch)))
   notifySceneCommit({
@@ -335,6 +335,7 @@ test('empty and rejected draft transactions preserve the retained view identity'
   const { id } = fixture(3)
   const document = useScene.document
   const before = document.view()
+  const nodes = before.nodes
   const count = document.diagnostics.nodeEnumerations
   document.transact({ origin: 'local', history: 'ignore' }, () => document.view())
   expect(document.view()).toBe(before)
@@ -348,6 +349,6 @@ test('empty and rejected draft transactions preserve the retained view identity'
   expect(document.view()).toBe(before)
   expect(document.get(id)?.name).not.toBe('Rejected')
   runSceneHistoryDraftWrite(() => {})
-  expect(document.view().nodes).toBe(before.nodes)
+  expect(document.view().nodes).toBe(nodes)
   expect(document.diagnostics.nodeEnumerations).toBe(count)
 })

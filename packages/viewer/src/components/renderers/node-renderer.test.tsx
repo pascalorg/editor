@@ -171,7 +171,7 @@ test('scoped reads follow missing ids, changed dependencies, kind membership and
   }
 })
 
-test('enumerating selectors share a snapshot per revision without walking history on undo', async () => {
+test('enumerating selectors and frame readers share one plain record through undo and redo', async () => {
   const scene = useScene.getState()
   const wall = WallNode.parse({ id: 'wall_shared_snapshot', start: [0, 0], end: [3, 0] })
   const cache = new WeakMap<object, string>()
@@ -191,6 +191,11 @@ test('enumerating selectors share a snapshot per revision without walking histor
     seen = useSceneNodeSelector((nodes) => sum(nodes))
     return null
   }
+  const checkSharedCache = (fills: number) => {
+    expect(sum(useScene.getState().nodes)).toBe(seen)
+    expect(sum(useScene.document.view().nodes)).toBe(seen)
+    expect(scans).toBe(fills)
+  }
   let renderer: Awaited<ReturnType<typeof create>> | undefined
   try {
     useScene.setState({ nodes: { [wall.id]: wall }, rootNodeIds: [wall.id] })
@@ -204,7 +209,7 @@ test('enumerating selectors share a snapshot per revision without walking histor
         ))}
       </group>,
     )
-    expect(scans).toBe(1)
+    checkSharedCache(1)
     const original = seen
     await act(async () => {
       useScene.document.transact({ origin: 'local', history: 'record' }, (tx) =>
@@ -212,19 +217,19 @@ test('enumerating selectors share a snapshot per revision without walking histor
       )
     })
     expect(seen).toBe('Changed')
-    expect(scans).toBe(2)
+    checkSharedCache(2)
     await act(async () => {
       useScene.temporal.getState().undo()
     })
     expect(seen).toBe(original)
-    expect(scans).toBe(3)
+    checkSharedCache(3)
     await act(async () => {
       useScene.temporal.getState().redo()
     })
     expect(seen).toBe('Changed')
-    expect(scans).toBe(4)
-    expect(useScene.document.diagnostics.snapshots - snapshots).toBe(4)
-    expect(useScene.document.diagnostics.nodeEnumerations).toBe(enumerations)
+    checkSharedCache(4)
+    expect(useScene.document.diagnostics.snapshots).toBe(snapshots)
+    expect(useScene.document.diagnostics.nodeEnumerations - enumerations).toBe(4)
   } finally {
     await renderer?.unmount()
     useScene.setState(scene)

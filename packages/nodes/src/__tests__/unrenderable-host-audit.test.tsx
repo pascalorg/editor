@@ -742,7 +742,7 @@ test('Table Lamp overhang keeps the catalog preview pose when committed to each 
 for (const kind of ['cabinet', 'cabinet-module'])
   test(`generated preview matches commit on rotated ${kind}`, async () => {
     const { host, child } = seed(kind, 'registry')
-    const nodes = useScene.getState().nodes
+    const nodes = { ...useScene.getState().nodes }
     const run = kind === 'cabinet' ? host : nodes[host.parentId!]
     nodes[run!.id] = { ...run!, rotation: Math.PI / 2 } as AnyNode
     child.rotation = [0, Math.PI / 2 + 0.2, 0]

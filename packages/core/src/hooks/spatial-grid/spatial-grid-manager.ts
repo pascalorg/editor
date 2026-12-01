@@ -215,7 +215,7 @@ export type SpatialGridSource = {
 
 /** The editor's store and its live previews: the singleton manager's source. */
 export const liveSpatialGridSource: SpatialGridSource = {
-  nodes: () => useScene.document.view().nodes,
+  nodes: () => useScene.document.retainedView().nodes,
   overrides: () => useLiveNodeOverrides.getState().overrides,
   transforms: () => useLiveTransforms.getState().transforms,
   effective: getEffectiveNode,

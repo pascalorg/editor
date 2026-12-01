@@ -1,4 +1,5 @@
 import { afterEach, expect, test } from 'bun:test'
+import { isProxy } from 'node:util/types'
 import { z } from 'zod'
 import { SceneDocument } from '../document/scene-document'
 import { createTerrainField } from '../lib/terrain-field'
@@ -85,12 +86,54 @@ test('compatibility writes normalize roots, notify on a cloned no-op, and count 
   const before = store.getState().nodes
   store.setState({ nodes: { ...before } })
   expect(notifications).toBe(1)
-  expect(store.getState().nodes).not.toBe(before)
+  expect(store.getState().nodes).toBe(before)
   expect(store.getState().nodes[item.id]).toBe(before[item.id])
   expect(store.diagnostics.fullDiffs).toBe(fullDiffs + 1)
   expect(store.temporal.getState().pastStates).toHaveLength(0)
   store.getState().updateNode(item.id, { name: 'Changed' })
   expect(store.diagnostics.fullDiffs).toBe(fullDiffs + 1)
+  stop()
+})
+
+test('document and facade share one frozen plain nodes record through edit, undo and redo', () => {
+  const { store, item } = fixture()
+  const cache = new WeakMap<object, string | undefined>()
+  let fills = 0
+  const read = (nodes: ReturnType<typeof store.getState>['nodes']) => {
+    if (!cache.has(nodes)) {
+      fills++
+      cache.set(nodes, nodes[item.id]?.name)
+    }
+    return cache.get(nodes)
+  }
+  const check = (name: string | undefined, versions: number) => {
+    const nodes = store.getState().nodes
+    expect(nodes).toBe(store.document.view().nodes)
+    expect(nodes).toBe(store.document.snapshot().nodes)
+    expect(Object.isFrozen(nodes)).toBe(true)
+    expect(isProxy(nodes)).toBe(false)
+    expect(Object.getPrototypeOf(nodes)).toBe(Object.prototype)
+    expect(read(nodes)).toBe(name)
+    expect(read(store.document.view().nodes)).toBe(name)
+    expect(fills).toBe(versions)
+    return nodes
+  }
+  const original = check(undefined, 1)
+  const position = original[item.id]!.position
+  const stop = store.subscribe((state) => {
+    expect(state.nodes).toBe(store.document.view().nodes)
+    read(state.nodes)
+  })
+  store.getState().updateNode(item.id, { name: 'Edited' })
+  const edited = check('Edited', 2)
+  store.temporal.getState().undo()
+  check(undefined, 3)
+  expect(store.getState().nodes[item.id]!.position).toBe(position)
+  store.temporal.getState().redo()
+  check('Edited', 4)
+  expect(store.getState().nodes[item.id]!.position).toBe(position)
+  expect(original[item.id]?.name).toBeUndefined()
+  expect(edited[item.id]?.name).toBe('Edited')
   stop()
 })
 

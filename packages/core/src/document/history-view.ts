@@ -5,8 +5,16 @@ import type { AnyNode } from '../schema/types'
 import type { SceneSnapshot } from '../store/history-control'
 import {
   registerWallAdjacencyQuery,
+  wallAdjacencyCandidates,
   wallAdjacencyCells,
 } from '../systems/wall/wall-adjacency-index'
+
+const nodeRecords = new WeakMap<object, () => Record<string, AnyNode>>()
+
+/** One plain dictionary per retained version, shared by document and store readers. */
+export function materializeNodes(nodes: Record<string, AnyNode>): Record<string, AnyNode> {
+  return nodeRecords.get(nodes)?.() ?? nodes
+}
 
 // Persistent records retain history boundaries without copying dictionaries on each edit.
 // Materialization walks these records only when a consumer asks for a temporal snapshot.
@@ -180,6 +188,27 @@ export class HistoryView {
           found.set(node.id, node)
         }
       return [...found.values()]
+    })
+    let plain: Record<string, AnyNode> | undefined
+    nodeRecords.set(nodes, () => {
+      if (!plain) {
+        this.onEnumerate?.()
+        plain = Object.freeze(
+          Object.fromEntries(
+            this.entries('nodes:').map((entry) => [entry.key.slice(6), entry.value as AnyNode]),
+          ),
+        )
+        registerNodeQueries(
+          plain,
+          (where) =>
+            where.type || where.parentId !== undefined
+              ? this.query(where)
+              : Object.values(plain!).filter((node) => matchesNodePredicate(node, where)),
+          (id) => this.entry(`nodes:${id}`)?.order,
+        )
+        registerWallAdjacencyQuery(plain, (wall) => wallAdjacencyCandidates(nodes, wall))
+      }
+      return plain
     })
     return {
       nodes,

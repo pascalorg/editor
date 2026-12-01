@@ -678,13 +678,19 @@ test('snapshot query indexes retain their boundary through edits and replay', ()
     'wall_snapshot',
     'wall_added',
   ])
-  doc.history.undo()
-  expect(queryNodes(after, { type: 'wall' })[0]?.name).toBe('Changed')
-  expect(queryNodes(doc.snapshot().nodes, {})[0]?.name).toBeUndefined()
-  expect(queryNodes(doc.snapshot().nodes, { type: 'wall' })[0]?.name).toBeUndefined()
-  doc.history.redo()
-  expect(queryNodes(before, { type: 'wall' })[0]?.name).toBeUndefined()
-  expect(queryNodes(doc.snapshot().nodes, { type: 'wall' })[0]?.name).toBe('Changed')
   expect(doc.diagnostics.nodeEnumerations).toBe(enumerations)
+  doc.history.undo()
+  const undone = doc.snapshot().nodes
+  const undoEnumerations = doc.diagnostics.nodeEnumerations
+  expect(queryNodes(after, { type: 'wall' })[0]?.name).toBe('Changed')
+  expect(queryNodes(undone, {})[0]?.name).toBeUndefined()
+  expect(queryNodes(undone, { type: 'wall' })[0]?.name).toBeUndefined()
+  expect(doc.diagnostics.nodeEnumerations).toBe(undoEnumerations)
+  doc.history.redo()
+  const redone = doc.snapshot().nodes
+  const redoEnumerations = doc.diagnostics.nodeEnumerations
+  expect(queryNodes(before, { type: 'wall' })[0]?.name).toBeUndefined()
+  expect(queryNodes(redone, { type: 'wall' })[0]?.name).toBe('Changed')
+  expect(doc.diagnostics.nodeEnumerations).toBe(redoEnumerations)
   doc.dispose()
 })

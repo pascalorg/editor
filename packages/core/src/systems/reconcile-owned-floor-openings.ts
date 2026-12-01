@@ -15,7 +15,7 @@ export function reconcileOwnedFloorOpeningChanges(
     getState: () => {
       const state = store.getState()
       return {
-        nodes: store.document?.view().nodes ?? state.nodes,
+        nodes: store.document?.retainedView().nodes ?? state.nodes,
         createNodes: state.createNodes,
         updateNodes: state.updateNodes,
         deleteNodes: state.deleteNodes,

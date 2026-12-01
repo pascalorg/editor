@@ -16,7 +16,8 @@ import useScene from '../../store/use-scene'
 import { isRoofElevationInput, planRoofElevationUpdates } from './roof-elevation'
 
 function sceneSnapshot(): SceneSnapshot {
-  const { nodes, rootNodeIds, collections, materials, installedPlugins } = useScene.document.view()
+  const { nodes, rootNodeIds, collections, materials, installedPlugins } =
+    useScene.document.retainedView()
   return { nodes, rootNodeIds, collections, materials, installedPlugins }
 }
 
@@ -36,7 +37,7 @@ export function initializeRoofElevationSync(): () => void {
       queued = false
       if (disposed) return
       const { updateNodes, readOnly } = useScene.getState()
-      const { nodes } = useScene.document.view()
+      const { nodes } = useScene.document.retainedView()
       if (readOnly) return
       const updates = [
         ...(changedFrom ? roofsKeptOverStorey(changedFrom, nodes) : []),

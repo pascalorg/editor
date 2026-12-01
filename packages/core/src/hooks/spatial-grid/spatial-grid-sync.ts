@@ -34,7 +34,7 @@ export {
 export function initSpatialGridSync(): () => void {
   const store = useScene
   // 1. Initial sync - process all existing nodes
-  const state = store.document.view()
+  const state = store.document.retainedView()
   for (const node of Object.values(state.nodes)) {
     const levelId = resolveLevelId(node, state.nodes)
     spatialGridManager.handleNodeCreated(node, levelId)
@@ -298,7 +298,7 @@ export function initSpatialGridSync(): () => void {
   // instead. Dirty marks coalesce in their Set until the next frame, while an
   // `end` notification also restores every dependent after an abandoned stroke.
   const unsubscribeLiveTerrain = useLiveTerrain.subscribe(() => {
-    markTerrainSupportDependents(store.document.view().nodes, markDirty)
+    markTerrainSupportDependents(store.document.retainedView().nodes, markDirty)
   })
 
   return () => {

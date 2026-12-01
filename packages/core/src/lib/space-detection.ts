@@ -571,7 +571,7 @@ function syncSceneStructure(
   const readingStore = sceneStore.document
     ? {
         getState: () => ({
-          nodes: sceneStore.document.view().nodes,
+          nodes: sceneStore.document.retainedView().nodes,
           createNodes,
           updateNodes,
           deleteNodes,
@@ -653,7 +653,7 @@ export function initSpaceDetectionSync(
   // edits made IN-SESSION (create / move / delete); it must not re-litigate a
   // scene that merely loaded — rerunning on hydration resurrected auto slabs
   // the user had deleted in an earlier session.
-  const readNodes = () => sceneStore.document?.view().nodes ?? sceneStore.getState().nodes
+  const readNodes = () => sceneStore.document?.retainedView().nodes ?? sceneStore.getState().nodes
   const initialNodes = readNodes()
   const pendingIds = new Set<AnyNodeId>()
   const pause = pauseOf(sceneEnvironmentOf(sceneStore))
@@ -863,7 +863,7 @@ export function initSpaceDetectionSync(
         collections = {},
         materials = {},
         installedPlugins = [],
-      } = sceneStore.document?.view() ?? sceneStore.getState()
+      } = sceneStore.document?.retainedView() ?? sceneStore.getState()
       return { nodes, rootNodeIds, collections, materials, installedPlugins }
     }
     const beforeCommit = capture()

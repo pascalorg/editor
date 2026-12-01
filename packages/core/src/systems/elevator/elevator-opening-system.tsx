@@ -14,12 +14,14 @@ export function initializeElevatorOpeningSync() {
   let syncingAutoOpenings = false
 
   const applyChanges = (skipExistingSurfaces = false) => {
-    const changes = planOwnedFloorOpenings(useScene.document.view().nodes, { skipExistingSurfaces })
+    const changes = planOwnedFloorOpenings(useScene.document.retainedView().nodes, {
+      skipExistingSurfaces,
+    })
     if (changes.length === 0) return
     syncingAutoOpenings = true
     pauseSceneHistory(useScene)
     try {
-      const before = useScene.document.view().nodes
+      const before = useScene.document.retainedView().nodes
       useScene.getState().applyNodeChanges(structureChangeBatch(changes))
       reconcileOwnedFloorOpeningChanges(useScene, before, changes)
     } finally {

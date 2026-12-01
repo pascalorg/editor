@@ -1,6 +1,7 @@
 import { type StateCreator, type StoreApi, type UseBoundStore, useStore } from 'zustand'
 import { createStore } from 'zustand/vanilla'
 import type { HistoryToken } from '../document/history'
+import { materializeNodes } from '../document/history-view'
 import { SceneDocument } from '../document/scene-document'
 import type { CommitMeta, DocumentCommit, DocumentTx } from '../document/types'
 import { equal } from '../document/values'
@@ -85,7 +86,8 @@ function publicState(state: SceneState): SceneState {
     let value: (typeof state)[typeof key] | undefined
     Object.defineProperty(result, key, {
       enumerable: true,
-      get: () => (value ??= materialized(state[key])),
+      get: () =>
+        (value ??= key === 'nodes' ? materializeNodes(state.nodes) : materialized(state[key])),
     })
   }
   boundaries.set(state, result)
@@ -259,7 +261,7 @@ export function createDocumentFacade(
   let onSave: TemporalSceneState['setOnSave'] extends (callback: infer T) => void ? T : never
   const listeners = new Set<(state: SceneState, previous: SceneState) => void>()
   const setView = () => {
-    const view = document.view()
+    const view = document.retainedView()
     if (documentKeys.some((key) => state[key] !== view[key]))
       state = {
         ...state,
@@ -371,7 +373,6 @@ export function createDocumentFacade(
       if (transactionMeta && !transactionMeta.author)
         transactionMeta.author = activeSceneCommitAuthor()
       const previousState = state
-      const previousView = document.view()
       document.transact({ origin: 'local', history: 'record' }, (tx) =>
         writeState(tx, state, patch),
       )
@@ -385,10 +386,6 @@ export function createDocumentFacade(
         )
       )
         state = previousState
-      // A full-map no-op is also the legacy redraw signal. Keep owned values while changing
-      // the dictionary identity; it does not create a document or history commit.
-      if (compatibilityDepth && patch.nodes && document.view().nodes === previousView.nodes)
-        state = { ...state, nodes: { ...state.nodes } }
       if (dispatching) dispatch()
       else document.flushSettlers()
     })
@@ -613,7 +610,7 @@ export function createDocumentFacade(
   document.registerSettler(
     (commit, tx) => {
       if ((commit.kind === 'undo' || commit.kind === 'redo') && hasSceneHistoryDrafts()) {
-        const view = document.view()
+        const view = document.retainedView()
         const durable = projectSnapshot(view, freshDrafts)
         const restored = withDraftsRestored(beforeTransaction.nodes, durable.nodes) ?? durable.nodes
         writeState(tx, { ...state, ...view } as SceneState, { nodes: restored })
@@ -706,6 +703,7 @@ export function createDocumentFacade(
         return (value as (...args: unknown[]) => unknown)(...args)
       })
   }
+  setView()
   initial = state
   lastDispatched = state
   return store
