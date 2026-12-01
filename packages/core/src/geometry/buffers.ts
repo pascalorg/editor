@@ -1,0 +1,197 @@
+import type { GeometryBounds, PlainGeometryResult, PlainMeshPart } from './types'
+
+function attributes(part: PlainMeshPart) {
+  return [part.positions, part.normals, part.uvs, part.uvs2, part.indices, part.localMatrix].filter(
+    (value) => value !== undefined,
+  )
+}
+
+/**
+ * Collects unique buffers without transferring them. Transfer consumes the result: never
+ * transfer a cached result. Clone it first if any consumer still owns its buffers.
+ */
+export function collectGeometryTransferables(result: PlainGeometryResult): ArrayBuffer[] {
+  const buffers = new Set<ArrayBuffer>()
+  for (const part of result.parts) {
+    for (const attribute of attributes(part)) {
+      if (!(attribute.buffer instanceof ArrayBuffer))
+        throw new Error('Geometry buffers must be transferable ArrayBuffers')
+      // Constructing a view also rejects already detached buffers (even zero-length ones).
+      new Uint8Array(attribute.buffer, 0, 0)
+      buffers.add(attribute.buffer)
+    }
+  }
+  return [...buffers]
+}
+
+/** Independent buffers and metadata, safe to transfer while the source remains cached. */
+export function cloneGeometryResult(result: PlainGeometryResult): PlainGeometryResult {
+  validateGeometryResult(result)
+  return structuredClone(result)
+}
+
+function point(part: PlainMeshPart, offset: number): [number, number, number] {
+  const x = part.positions[offset]!
+  const y = part.positions[offset + 1]!
+  const z = part.positions[offset + 2]!
+  const m = part.localMatrix
+  return m
+    ? [
+        m[0]! * x + m[4]! * y + m[8]! * z + m[12]!,
+        m[1]! * x + m[5]! * y + m[9]! * z + m[13]!,
+        m[2]! * x + m[6]! * y + m[10]! * z + m[14]!,
+      ]
+    : [x, y, z]
+}
+
+export function geometryBounds(parts: readonly PlainMeshPart[]): GeometryBounds {
+  const bounds: [number, number, number, number, number, number] = [
+    Infinity,
+    Infinity,
+    Infinity,
+    -Infinity,
+    -Infinity,
+    -Infinity,
+  ]
+  let count = 0
+  for (const part of parts) {
+    for (let offset = 0; offset < part.positions.length; offset += 3) {
+      const position = point(part, offset)
+      for (let axis = 0; axis < 3; axis++) {
+        bounds[axis] = Math.min(bounds[axis]!, position[axis]!)
+        bounds[axis + 3] = Math.max(bounds[axis + 3]!, position[axis]!)
+      }
+      count++
+    }
+  }
+  return count ? bounds : [0, 0, 0, 0, 0, 0]
+}
+
+function check(condition: unknown, message: string): asserts condition {
+  if (!condition) throw new Error(`Invalid plain geometry: ${message}`)
+}
+function finite(values: ArrayLike<number>) {
+  for (let i = 0; i < values.length; i++) check(Number.isFinite(values[i]), 'non-finite number')
+}
+function boundsValid(bounds: GeometryBounds) {
+  check(bounds.length === 6, 'bounds need six coordinates')
+  finite(bounds)
+  for (let axis = 0; axis < 3; axis++) check(bounds[axis]! <= bounds[axis + 3]!, 'inverted bounds')
+}
+function contains(bounds: GeometryBounds, position: ArrayLike<number>) {
+  for (let axis = 0; axis < 3; axis++) {
+    const value = position[axis]!
+    const tolerance = 1e-6 * Math.max(1, Math.abs(value))
+    check(
+      Number.isFinite(value) &&
+        value >= bounds[axis]! - tolerance &&
+        value <= bounds[axis + 3]! + tolerance,
+      'bounds do not contain positions',
+    )
+  }
+}
+
+/** Throws on malformed buffers, ranges or bounds; accepts indexed and non-indexed triangles. */
+export function validateGeometryResult(result: PlainGeometryResult): void {
+  check(['low', 'medium', 'high'].includes(result.detail), 'unknown detail')
+  check(
+    typeof result.geometryHash === 'string' && result.geometryHash.length > 0,
+    'missing geometry hash',
+  )
+  check(typeof result.depsVersion === 'string', 'missing dependency version')
+  check(
+    result.previewGeneration === undefined ||
+      (Number.isSafeInteger(result.previewGeneration) && result.previewGeneration >= 0),
+    'invalid preview generation',
+  )
+  boundsValid(result.bounds)
+  const slots = new Set<string>()
+  for (const slot of result.materialSlots) {
+    check(
+      typeof slot.slotId === 'string' && slot.slotId.length > 0 && !slots.has(slot.slotId),
+      'duplicate or empty material slot',
+    )
+    slots.add(slot.slotId)
+    if (slot.default) {
+      check(typeof slot.default.color === 'string', 'invalid material color')
+      for (const value of [
+        slot.default.metalness,
+        slot.default.roughness,
+        slot.default.opacity ?? 1,
+      ]) {
+        check(Number.isFinite(value) && value >= 0 && value <= 1, 'invalid material parameter')
+      }
+    }
+  }
+  const ids = new Set<string>()
+  for (const part of result.parts) {
+    check(
+      typeof part.partId === 'string' && part.partId.length > 0 && !ids.has(part.partId),
+      'duplicate or empty part ID',
+    )
+    ids.add(part.partId)
+    check(slots.has(part.materialSlot), 'undeclared material slot')
+    check(
+      part.positions instanceof Float32Array && part.positions.length % 3 === 0,
+      'positions must be XYZ Float32Array',
+    )
+    check(
+      part.normals instanceof Float32Array && part.normals.length === part.positions.length,
+      'normal count must match positions',
+    )
+    const vertices = part.positions.length / 3
+    for (const uv of [part.uvs, part.uvs2])
+      check(
+        uv === undefined || (uv instanceof Float32Array && uv.length === vertices * 2),
+        'UV count must match positions',
+      )
+    if (part.indices !== undefined) {
+      check(
+        part.indices instanceof Uint16Array || part.indices instanceof Uint32Array,
+        'invalid index type',
+      )
+      for (const index of part.indices) check(index < vertices, 'index outside positions')
+    }
+    const drawCount = part.indices?.length ?? vertices
+    check(drawCount % 3 === 0, 'incomplete triangle')
+    for (const range of part.pickRanges ?? []) {
+      check(
+        Number.isSafeInteger(range.start) &&
+          Number.isSafeInteger(range.count) &&
+          range.start >= 0 &&
+          range.count > 0 &&
+          range.start % 3 === 0 &&
+          range.count % 3 === 0 &&
+          range.start + range.count <= drawCount,
+        'pick range outside triangles',
+      )
+      check(typeof range.subId === 'string' && range.subId.length > 0, 'missing pick sub-ID')
+    }
+    if (part.localMatrix) {
+      check(
+        part.localMatrix instanceof Float64Array && part.localMatrix.length === 16,
+        'matrix must have 16 Float64 entries',
+      )
+      check(
+        part.localMatrix[3] === 0 &&
+          part.localMatrix[7] === 0 &&
+          part.localMatrix[11] === 0 &&
+          part.localMatrix[15] === 1,
+        'matrix must be affine',
+      )
+    }
+    check(
+      part.side === undefined || part.side === 'front' || part.side === 'double',
+      'invalid side',
+    )
+    for (const flag of [part.castShadow, part.receiveShadow, part.occluder])
+      check(flag === undefined || typeof flag === 'boolean', 'invalid mesh flag')
+    for (const attribute of attributes(part)) finite(attribute)
+    boundsValid(part.bounds)
+    for (let offset = 0; offset < part.positions.length; offset += 3) {
+      contains(part.bounds, part.positions.subarray(offset, offset + 3))
+      contains(result.bounds, point(part, offset))
+    }
+  }
+  collectGeometryTransferables(result)
+}

@@ -136,6 +136,11 @@
       "import": "./dist/agent-operations/index.js",
       "default": "./dist/agent-operations/index.js"
     },
+    "./geometry": {
+      "types": "./dist/geometry/index.d.ts",
+      "import": "./dist/geometry/index.js",
+      "default": "./dist/geometry/index.js"
+    },
     "./document": {
       "types": "./dist/document/index.d.ts",
       "import": "./dist/document/index.js",

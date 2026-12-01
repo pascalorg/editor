@@ -201,7 +201,10 @@ export function buildHangerBandGeometry(run: SupportedRun): ExtrudeGeometry {
   return geometry
 }
 
-export function hangerSupportLines(run: SupportedRun, hanger: RunHanger): [Vector3, Vector3][] {
+export function hangerSupportLines(
+  run: SupportedRun,
+  hanger: Pick<RunHanger, 'center' | 'anchor' | 'direction'>,
+): [Vector3, Vector3][] {
   const { center, anchor, direction } = hanger
   const towardHost = anchor.clone().sub(center).normalize()
   const { width, height } = rectSectionAxes(direction, run.type === 'duct-segment' ? run.roll : 0)
@@ -235,10 +238,19 @@ export function hangerSupportLines(run: SupportedRun, hanger: RunHanger): [Vecto
 }
 
 export function buildRunHangers(run: SupportedRun, ctx?: GeometryContext): Group {
+  return buildResolvedRunHangers(
+    run,
+    run.autoHangers ? planRunHangers(run, hangerSceneNodes(ctx)) : [],
+  )
+}
+
+/** Builds only the supplied supports; host resolution stays with the caller. */
+export function buildResolvedRunHangers(
+  run: SupportedRun,
+  hangers: readonly Pick<RunHanger, 'center' | 'anchor' | 'direction'>[],
+): Group {
   const group = new Group()
   group.name = 'auto-hangers'
-  if (!run.autoHangers) return group
-  const hangers = planRunHangers(run, hangerSceneNodes(ctx))
   if (!hangers.length) return group
   const material = new MeshStandardMaterial({ color: '#92989e', metalness: 0.75, roughness: 0.4 })
   const rod = (a: Vector3, b: Vector3, radius = 0.006) => {
