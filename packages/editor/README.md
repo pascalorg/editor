@@ -34,15 +34,39 @@ export function ProjectPage({ projectId }: { projectId: string }) {
 
 `apps/editor/components/scene-loader.tsx` is a complete host: navbar, sidebar tabs, toolbars and persistence.
 
+## Snapshot completion
+
+Hosts provide `onThumbnailCapture(blob, cameraData)` to store or download captures.
+The snapshot shutter now supplies a `cameraData.requestId`. Process manual captures
+(`cameraData.captureMode` is set) before any filter that skips background requests
+with a `requestId`. After the image has been stored or its download started, emit
+`snapshot:saved` from `@pascal-app/core`'s `emitter`, echoing that exact `requestId`
+and the editor's `projectId`, with the image `id`, `url`, `width`, and `height`.
+The overlay only completes for its own shutter request. Hosts that omit the ID or
+skip every capture carrying an ID must update their handlers to avoid a stuck shutter.
+
+Return a promise from the callback and reject it when saving or downloading fails.
+The capture pipeline emits the correlated `snapshot:capture-failed` event; the
+overlay displays the error and enables retry. Ephemeral captures return directly
+to their caller and do not pass through host storage.
+
+The standalone app downloads manual snapshots without replacing the project
+thumbnail; background thumbnail captures continue to upload. Its saved event URL
+is a temporary blob URL valid for 60 seconds. Consumers needing a persistent image
+must save their own copy rather than retain that URL.
+
 ## Host props
 
-| Prop                  | What it does                                                                                                                                                                                                                                                                                     |
-| --------------------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------ |
-| `loadingSlot`         | Your loading surface, shown in the canvas panes of both layouts and in 2D and 3D while the scene loads. The editor still decides when loading is over and fires `onLoaderChange`; a failed load always shows the editor's error and retry screen. Omit it or pass `null` for the default loader. |
-| `actionMenuPlacement` | `'bottom'` (default) or `'top'`. With `'top'`, the v2 layout gives the tool menu its own row under the toolbar, centred on the scene panes and following them in split, so the bottom strip is free; v1 floats it at the top edge. Mobile keeps the bottom rail.                                 |
-| `viewBar`             | Each pane's view bar (v2, default `true`). Turn it off for a host that shows one fixed view.                                                                                                                                                                                                     |
-| `sceneOverlay`        | Chrome over the 3D and 2D panes with the level selector and tool dock, hidden while no scene view is on screen.                                                                                                                                                                                  |
-| `stageOverlay`        | A full-bleed surface over the whole stage; the scene stays mounted underneath. To show something beside the scene, register a view instead.                                                                                                                                                      |
+| Prop                  | What it does                                                                                                                                                                                                                                                                                                                         |
+| --------------------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------ |
+| `loadingSlot`         | Your loading surface, shown in the canvas panes of both layouts and in 2D and 3D while the scene loads. The editor still decides when loading is over and fires `onLoaderChange`; a failed load always shows the editor's error and retry screen. Omit it or pass `null` for the default loader.                                     |
+| `actionMenuPlacement` | `'bottom'` (default) or `'top'`. With `'top'`, the v2 layout gives the tool menu its own row under the toolbar, centred on the scene panes and following them in split, so the bottom strip is free; v1 floats it at the top edge. Mobile keeps the bottom rail.                                                                     |
+| `viewBar`             | Each pane's view bar (v2, default `true`). Turn it off for a host that shows one fixed view.                                                                                                                                                                                                                                         |
+| `sceneOverlay`        | Chrome over the 3D and 2D panes with the level selector and tool dock, hidden while no scene view is on screen.                                                                                                                                                                                                                      |
+| `stageOverlay`        | A full-bleed surface over the whole stage; the scene stays mounted underneath. To show something beside the scene, register a view instead.                                                                                                                                                                                          |
+| `columnTabId`         | One of `sidebarTabs` shown on a desktop in the column beside the side menu (v2), e.g. a chat, and listed in the menu; the editor opens on it. Opening a tool puts its panel in that column instead (close button or Escape brings the tab back), so the stage never loses more than one column. On a phone it stays one of the tabs. |
+| `sideMenuFooter`      | Listed after the v2 side menu's entries on a desktop, e.g. a list of recent chats. A tab's `section` groups the menu's entries under a heading.                                                                                                                                                                                      |
+| `pluginsMenuSection`  | The v2 side menu heading the one Plugins entry joins, e.g. "Project". That entry opens a panel listing the project's plugins and the plugin directory; the plugins have no entries of their own. Defaults to a Plugins heading.                                                                                                      |
 
 ## Theme
 

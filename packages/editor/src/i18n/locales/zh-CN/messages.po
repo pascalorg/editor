@@ -593,6 +593,17 @@ msgstr "电梯"
 msgid "app.lib.buildPalette.fence"
 msgstr "围栏"
 
+# Source-Hash: 71b0dcd154aa1922
+# Review: required
+# AI-Provider: anthropic
+# AI-Model: claude-opus-5-5
+# Review-Notes: Offline coding-assistant draft in architectural/editor context; no translation-provider call; fluent human review required.
+# English: "Hedge"
+#: apps/editor/lib/build-palette.ts
+#, fuzzy
+msgid "app.lib.buildPalette.hedge"
+msgstr "绿篱"
+
 # Source-Hash: 3bf1c1a8dbb93743
 # Review: required
 # AI-Provider: claude-code
@@ -643,6 +654,17 @@ msgstr "液管"
 msgid "app.lib.buildPalette.mep"
 msgstr "机电"
 
+# Source-Hash: 985dadd009185cae
+# Review: required
+# AI-Provider: anthropic
+# AI-Model: claude-opus-5-5
+# Review-Notes: Offline coding-assistant draft in architectural/editor context; no translation-provider call; fluent human review required.
+# English: "Planting bed"
+#: apps/editor/lib/build-palette.ts
+#, fuzzy
+msgid "app.lib.buildPalette.planting"
+msgstr "种植床"
+
 # Source-Hash: 5cc981e79d737694
 # Review: required
 # AI-Provider: claude-code
@@ -662,6 +684,17 @@ msgstr "立柱"
 #, fuzzy
 msgid "app.lib.buildPalette.register"
 msgstr "风口"
+
+# Source-Hash: d2a6d9070a13dcc5
+# Review: required
+# AI-Provider: anthropic
+# AI-Model: claude-opus-5-5
+# Review-Notes: Offline coding-assistant draft in architectural/editor context; no translation-provider call; fluent human review required.
+# English: "Rock"
+#: apps/editor/lib/build-palette.ts
+#, fuzzy
+msgid "app.lib.buildPalette.rock"
+msgstr "岩石"
 
 # Source-Hash: f5f730969df63d1d
 # Review: required
@@ -732,6 +765,14 @@ msgstr "露台"
 #, fuzzy
 msgid "app.lib.buildPalette.terrain"
 msgstr "地形"
+
+# Source-Hash: 32f9f40b4513e783
+# Review: required
+# English: "Tree"
+#: apps/editor/lib/build-palette.ts
+#, fuzzy
+msgid "app.lib.buildPalette.tree"
+msgstr "树木"
 
 # Source-Hash: 2210e5ee50b74dc9
 # Review: required
@@ -2404,35 +2445,35 @@ msgstr "智能"
 msgid "editor.actionMenu.measurementControl.volume"
 msgstr "体积"
 
-# Source-Hash: 64f3eb5e1936906d
+# Source-Hash: af3f2a0025aa014b
 # Review: required
 # AI-Provider: claude-code
 # AI-Model: claude-opus-5-5
-# English: "Point and ask"
+# English: "Comment"
 #: packages/editor/src/components/ui/action-menu/point-ask-button.tsx
 #, fuzzy
 msgid "editor.actionMenu.pointAskButton.pointAndAsk"
-msgstr "指点提问"
+msgstr "评论"
 
-# Source-Hash: d86d31e83f6f0888
+# Source-Hash: d6de3c6d126430d6
 # Review: required
 # AI-Provider: claude-code
 # AI-Model: claude-opus-5-5
-# English: "Point and ask (C)"
+# English: "Comment (C)"
 #: packages/editor/src/components/ui/action-menu/point-ask-button.tsx
 #, fuzzy
 msgid "editor.actionMenu.pointAskButton.pointAndAskC"
-msgstr "指点提问 (C)"
+msgstr "评论 (C)"
 
-# Source-Hash: 65622d2ef53c1f3b
-# Review: required
 # AI-Provider: claude-code
 # AI-Model: claude-opus-5-5
-# English: "Point and ask works in the 3D view"
+# English: "Comment works in 2D and 3D views"
+# Source-Hash: 89c8b644c569d305
+# Review: required
 #: packages/editor/src/components/ui/action-menu/point-ask-button.tsx
 #, fuzzy
 msgid "editor.actionMenu.pointAskButton.pointAndAskWorksInThe"
-msgstr "指点提问仅在 3D 视图中可用"
+msgstr "评论在 2D 和 3D 视图中均可用"
 
 # Source-Hash: e14858b33b6e2623
 # Review: required
@@ -4565,6 +4606,16 @@ msgstr "直线围栏连续 — 点击或按 C 切换"
 msgid "editor.helpers.contextualHelperPanel.straightSingle"
 msgstr "直线：单段"
 
+# Source-Hash: 583d310ace346957
+# Review: required
+# AI-Provider: claude-code
+# AI-Model: claude-opus-5-5
+# English: "Add or remove element"
+#: packages/editor/src/components/ui/helpers/helper-manager.tsx
+#, fuzzy
+msgid "editor.helpers.helperManager.addOrRemoveElement"
+msgstr "添加或移除元素"
+
 # Source-Hash: 9a56d90d461b4bca
 # Review: required
 # AI-Provider: claude-code
@@ -4584,6 +4635,26 @@ msgstr "添加点"
 #, fuzzy
 msgid "editor.helpers.helperManager.addPointClickTheFirstTo"
 msgstr "添加点 · 点击第一个点闭合"
+
+# Source-Hash: 01e9f3254eb244eb
+# Review: required
+# AI-Provider: claude-code
+# AI-Model: claude-opus-5-5
+# English: "Any object, wall, or space"
+#: packages/editor/src/components/ui/helpers/helper-manager.tsx
+#, fuzzy
+msgid "editor.helpers.helperManager.anyObjectWallOrSpace"
+msgstr "任意对象、墙体或空间"
+
+# Source-Hash: a4e5aaf60c57ffd7
+# Review: required
+# AI-Provider: claude-code
+# AI-Model: claude-opus-5-5
+# English: "Ask Architect"
+#: packages/editor/src/components/ui/helpers/helper-manager.tsx
+#, fuzzy
+msgid "editor.helpers.helperManager.askArchitect"
+msgstr "询问 Architect"
 
 # Source-Hash: d8cf72d482d56cd7
 # Review: required
@@ -4635,6 +4706,16 @@ msgstr "取消笔画"
 msgid "editor.helpers.helperManager.detachTheJoint"
 msgstr "断开连接"
 
+# Source-Hash: a2bd204e93e90598
+# Review: required
+# AI-Provider: claude-code
+# AI-Model: claude-opus-5-5
+# English: "Dismiss"
+#: packages/editor/src/components/ui/helpers/helper-manager.tsx
+#, fuzzy
+msgid "editor.helpers.helperManager.dismiss"
+msgstr "关闭"
+
 # Source-Hash: 16552c2580bbe8b8
 # Review: required
 # AI-Provider: claude-code
@@ -4675,6 +4756,16 @@ msgstr "绘制开口"
 msgid "editor.helpers.helperManager.drawTheTerrace"
 msgstr "绘制露台"
 
+# Source-Hash: 0b1ca52008a3c70e
+# Review: required
+# AI-Provider: claude-code
+# AI-Model: claude-opus-5-5
+# English: "Exit comment"
+#: packages/editor/src/components/ui/helpers/helper-manager.tsx
+#, fuzzy
+msgid "editor.helpers.helperManager.exitComment"
+msgstr "退出评论"
+
 # Source-Hash: e092e803eb60af69
 # Review: required
 # AI-Provider: claude-code
@@ -4704,6 +4795,26 @@ msgstr "完成"
 #, fuzzy
 msgid "editor.helpers.helperManager.finishAtTheEdge"
 msgstr "在边缘处完成"
+
+# Source-Hash: ae14a2eb26809952
+# Review: required
+# AI-Provider: claude-code
+# AI-Model: claude-opus-5-5
+# English: "Frame an area of the view"
+#: packages/editor/src/components/ui/helpers/helper-manager.tsx
+#, fuzzy
+msgid "editor.helpers.helperManager.frameAnAreaOfTheView"
+msgstr "框选视图区域"
+
+# Source-Hash: 9c80dc3706e50e11
+# Review: required
+# AI-Provider: claude-code
+# AI-Model: claude-opus-5-5
+# English: "Frame an area with colour map"
+#: packages/editor/src/components/ui/helpers/helper-manager.tsx
+#, fuzzy
+msgid "editor.helpers.helperManager.frameAnAreaWithColourMap"
+msgstr "框选带颜色图层的区域"
 
 # Source-Hash: 21029cf1c45697cc
 # Review: required
@@ -4745,6 +4856,16 @@ msgstr "按住以拾取材质"
 msgid "editor.helpers.helperManager.inspectSurfaceDimensions"
 msgstr "查看表面尺寸"
 
+# Source-Hash: a76193a09fb3dd72
+# Review: required
+# AI-Provider: claude-code
+# AI-Model: claude-opus-5-5
+# English: "Object, wall, or room"
+#: packages/editor/src/components/ui/helpers/helper-manager.tsx
+#, fuzzy
+msgid "editor.helpers.helperManager.objectWallOrRoom"
+msgstr "对象、墙体或房间"
+
 # Source-Hash: 63f1f7006ae14177
 # Review: required
 # AI-Provider: claude-code
@@ -4765,6 +4886,16 @@ msgstr "使用此材质涂装"
 msgid "editor.helpers.helperManager.pickTargetHeight"
 msgstr "拾取目标高度"
 
+# Source-Hash: 93253401c349aec2
+# Review: required
+# AI-Provider: claude-code
+# AI-Model: claude-opus-5-5
+# English: "Pin a comment"
+#: packages/editor/src/components/ui/helpers/helper-manager.tsx
+#, fuzzy
+msgid "editor.helpers.helperManager.pinAComment"
+msgstr "固定评论"
+
 # Source-Hash: 2880fc9752eababa
 # Review: required
 # AI-Provider: claude-code
@@ -4774,6 +4905,16 @@ msgstr "拾取目标高度"
 #, fuzzy
 msgid "editor.helpers.helperManager.pinMeasurementLens"
 msgstr "固定测量放大镜"
+
+# Source-Hash: fe11989d83afa8fb
+# Review: required
+# AI-Provider: claude-code
+# AI-Model: claude-opus-5-5
+# English: "Pin without asking Architect"
+#: packages/editor/src/components/ui/helpers/helper-manager.tsx
+#, fuzzy
+msgid "editor.helpers.helperManager.pinWithoutAskingArchitect"
+msgstr "仅固定而不询问 Architect"
 
 # Source-Hash: 722741535b346e09
 # Review: required
@@ -4865,6 +5006,26 @@ msgstr "旋转 ±45°"
 msgid "editor.helpers.helperManager.rotateTheSelection45"
 msgstr "将所选旋转 ±45°"
 
+# Source-Hash: 689cc4eafbe8924b
+# Review: required
+# AI-Provider: claude-code
+# AI-Model: claude-opus-5-5
+# English: "Save comment"
+#: packages/editor/src/components/ui/helpers/helper-manager.tsx
+#, fuzzy
+msgid "editor.helpers.helperManager.saveComment"
+msgstr "保存评论"
+
+# Source-Hash: 31d32c960114af1d
+# Review: required
+# AI-Provider: claude-code
+# AI-Model: claude-opus-5-5
+# English: "Send"
+#: packages/editor/src/components/ui/helpers/helper-manager.tsx
+#, fuzzy
+msgid "editor.helpers.helperManager.send"
+msgstr "发送"
+
 # Source-Hash: c93ae898b4d59f6f
 # Review: required
 # AI-Provider: claude-code
@@ -4874,6 +5035,46 @@ msgstr "将所选旋转 ±45°"
 #, fuzzy
 msgid "editor.helpers.helperManager.setOneCornerThenTheOpposite"
 msgstr "设置一个角，再设置对角"
+
+# Source-Hash: 5111a19670b1de6b
+# Review: required
+# AI-Provider: claude-code
+# AI-Model: claude-opus-5-5
+# English: "Smart capture"
+#: packages/editor/src/components/ui/helpers/helper-manager.tsx
+#, fuzzy
+msgid "editor.helpers.helperManager.smartCapture"
+msgstr "智能捕获"
+
+# Source-Hash: a2e3d89262c974c0
+# Review: required
+# AI-Provider: claude-code
+# AI-Model: claude-opus-5-5
+# English: "Start an AI thread here"
+#: packages/editor/src/components/ui/helpers/helper-manager.tsx
+#, fuzzy
+msgid "editor.helpers.helperManager.startAnAiThreadHere"
+msgstr "在此开始 AI 对话线程"
+
+# Source-Hash: beebaf15d47e596d
+# Review: required
+# AI-Provider: claude-code
+# AI-Model: claude-opus-5-5
+# English: "Target deeper surface"
+#: packages/editor/src/components/ui/helpers/helper-manager.tsx
+#, fuzzy
+msgid "editor.helpers.helperManager.targetDeeperSurface"
+msgstr "选择后方表面"
+
+# Source-Hash: 16cbc61997ce85fb
+# Review: required
+# AI-Provider: claude-code
+# AI-Model: claude-opus-5-5
+# English: "Wall or floor behind a room"
+#: packages/editor/src/components/ui/helpers/helper-manager.tsx
+#, fuzzy
+msgid "editor.helpers.helperManager.wallOrFloorBehindARoom"
+msgstr "房间后方的墙面或地面"
 
 # Source-Hash: c0774c185060fc13
 # Review: required
@@ -4924,6 +5125,17 @@ msgstr "旋转"
 #, fuzzy
 msgid "editor.helpers.registeredToolHelper.guidedConstraintsBypassed"
 msgstr "已绕过引导约束"
+
+# Source-Hash: 487ffdc11bd86645
+# Review: required
+# AI-Provider: anthropic
+# AI-Model: claude-opus-5-5
+# Review-Notes: Offline coding-assistant draft in architectural/editor context; no translation-provider call; fluent human review required.
+# English: "Randomise"
+#: packages/nodes/src/i18n/definition-messages.ts
+#, fuzzy
+msgid "editor.inspector.action.randomise.xcy1a1"
+msgstr "随机化"
 
 # Source-Hash: c69865ec5d9d1ac9
 # Review: required
@@ -5035,6 +5247,16 @@ msgstr "梁高"
 msgid "editor.inspector.field.beamWidth.1q1mzbe"
 msgstr "梁宽"
 
+# Source-Hash: 3b0dccf3580199eb
+# Review: required
+# AI-Provider: openai-codex
+# AI-Model: gpt-6.1-sol
+# English: "Blade width"
+#: packages/nodes/src/i18n/definition-messages.ts
+#, fuzzy
+msgid "editor.inspector.field.bladeWidth.6rnj1x"
+msgstr "草叶宽度"
+
 # Source-Hash: b98c0d0189526335
 # Review: required
 # AI-Provider: claude-code
@@ -5145,6 +5367,28 @@ msgstr "柜体高度"
 msgid "editor.inspector.field.cleanoutStyle.127zz6z"
 msgstr "清扫口样式"
 
+# Source-Hash: b4b747470daf0cfa
+# Review: required
+# AI-Provider: anthropic
+# AI-Model: claude-opus-5-5
+# Review-Notes: Offline coding-assistant draft in architectural/editor context; no translation-provider call; fluent human review required.
+# English: "Clip"
+#: packages/nodes/src/i18n/definition-messages.ts
+#, fuzzy
+msgid "editor.inspector.field.clip.1mm17ob"
+msgstr "修剪"
+
+# Source-Hash: f2966b9efcc05104
+# Review: required
+# AI-Provider: anthropic
+# AI-Model: claude-opus-5-5
+# Review-Notes: Offline coding-assistant draft in architectural/editor context; no translation-provider call; fluent human review required.
+# English: "Closed"
+#: packages/nodes/src/i18n/definition-messages.ts
+#, fuzzy
+msgid "editor.inspector.field.closed.dvi7s5"
+msgstr "闭合"
+
 # Source-Hash: a549dc98e2a1bd07
 # Review: required
 # AI-Provider: claude-code
@@ -5184,6 +5428,16 @@ msgstr "套环形状"
 #, fuzzy
 msgid "editor.inspector.field.collarWidth.qvc9ik"
 msgstr "套环宽度"
+
+# Source-Hash: fe18958cedd627d2
+# Review: required
+# AI-Provider: openai-codex
+# AI-Model: gpt-6.1-sol
+# English: "Color"
+#: packages/nodes/src/i18n/definition-messages.ts
+#, fuzzy
+msgid "editor.inspector.field.color.1rqg6wo"
+msgstr "颜色"
 
 # Source-Hash: 30edd1c180aac9b4
 # Review: required
@@ -5305,6 +5559,17 @@ msgstr "路缘"
 msgid "editor.inspector.field.curbHeight.1yn97sg"
 msgstr "路缘高度"
 
+# Source-Hash: f08fbb462e9afc0e
+# Review: required
+# AI-Provider: anthropic
+# AI-Model: claude-opus-5-5
+# Review-Notes: Offline coding-assistant draft in architectural/editor context; no translation-provider call; fluent human review required.
+# English: "Curve"
+#: packages/nodes/src/i18n/definition-messages.ts
+#, fuzzy
+msgid "editor.inspector.field.curve.ag5fhw"
+msgstr "曲线"
+
 # Source-Hash: 0c01b9848f5d9673
 # Review: required
 # AI-Provider: claude-code
@@ -5344,6 +5609,16 @@ msgstr "平台厚度"
 #, fuzzy
 msgid "editor.inspector.field.defaultLevelId.xmrjzp"
 msgstr "默认楼层 ID"
+
+# Source-Hash: f4a09d26c1ec5258
+# Review: required
+# AI-Provider: openai-codex
+# AI-Model: gpt-6.1-sol
+# English: "Density"
+#: packages/nodes/src/i18n/definition-messages.ts
+#, fuzzy
+msgid "editor.inspector.field.density.1q5zigr"
+msgstr "密度"
 
 # Source-Hash: 99ac4d03c3061f3a
 # Review: required
@@ -5515,6 +5790,16 @@ msgstr "歇山腰部长度比"
 msgid "editor.inspector.field.dwellMs.1lkk0o5"
 msgstr "停留 ms"
 
+# Source-Hash: e06f5a5ca317560b
+# Review: required
+# AI-Provider: openai-codex
+# AI-Model: gpt-6.1-sol
+# English: "Edge fade"
+#: packages/nodes/src/i18n/definition-messages.ts
+#, fuzzy
+msgid "editor.inspector.field.edgeFade.1fpwnci"
+msgstr "边缘渐隐"
+
 # Source-Hash: 9cf550eb019bca1b
 # Review: required
 # AI-Provider: claude-code
@@ -5524,6 +5809,17 @@ msgstr "停留 ms"
 #, fuzzy
 msgid "editor.inspector.field.edgeInset.1obeimx"
 msgstr "边缘内缩"
+
+# Source-Hash: 50d824d68d4d35f6
+# Review: required
+# AI-Provider: anthropic
+# AI-Model: claude-opus-5-5
+# Review-Notes: Offline coding-assistant draft in architectural/editor context; no translation-provider call; fluent human review required.
+# English: "Edging"
+#: packages/nodes/src/i18n/definition-messages.ts
+#, fuzzy
+msgid "editor.inspector.field.edging.azwyfj"
+msgstr "镶边"
 
 # Source-Hash: 8a3bc5111b9e97f4
 # Review: required
@@ -5635,6 +5931,16 @@ msgstr "泛水高度"
 msgid "editor.inspector.field.flashingProjection.hhf0fk"
 msgstr "泛水出挑"
 
+# Source-Hash: c83fd122205ab970
+# Review: required
+# AI-Provider: openai-codex
+# AI-Model: gpt-6.1-sol
+# English: "Flower density"
+#: packages/nodes/src/i18n/definition-messages.ts
+#, fuzzy
+msgid "editor.inspector.field.flowerDensity.1k5s46u"
+msgstr "花朵密度"
+
 # Source-Hash: 9473e2ab53370b40
 # Review: required
 # AI-Provider: claude-code
@@ -5685,6 +5991,14 @@ msgstr "烟道形状"
 msgid "editor.inspector.field.flueSpacing.exhzco"
 msgstr "烟道间距"
 
+# Source-Hash: d04366bc15791583
+# Review: required
+# English: "Foliage"
+#: packages/nodes/src/i18n/definition-messages.ts
+#, fuzzy
+msgid "editor.inspector.field.foliage.166kiw8"
+msgstr "叶丛"
+
 # Source-Hash: 0a64209c0edacaa1
 # Review: required
 # AI-Provider: claude-code
@@ -5694,6 +6008,17 @@ msgstr "烟道间距"
 #, fuzzy
 msgid "editor.inspector.field.footingStyle.e3btg6"
 msgstr "基脚样式"
+
+# Source-Hash: f5bc6cf3a4df6927
+# Review: required
+# AI-Provider: anthropic
+# AI-Model: claude-opus-5-5
+# Review-Notes: Offline coding-assistant draft in architectural/editor context; no translation-provider call; fluent human review required.
+# English: "Form"
+#: packages/nodes/src/i18n/definition-messages.ts
+#, fuzzy
+msgid "editor.inspector.field.form.1hf0yuf"
+msgstr "形态"
 
 # Source-Hash: fd413477f1a9e5ed
 # Review: required
@@ -5794,6 +6119,17 @@ msgstr "间隙 y"
 #, fuzzy
 msgid "editor.inspector.field.glassThickness.s97b0x"
 msgstr "玻璃厚度"
+
+# Source-Hash: 94cc8e9f1ee16edb
+# Review: required
+# AI-Provider: anthropic
+# AI-Model: claude-opus-5-5
+# Review-Notes: Offline coding-assistant draft in architectural/editor context; no translation-provider call; fluent human review required.
+# English: "Ground"
+#: packages/nodes/src/i18n/definition-messages.ts
+#, fuzzy
+msgid "editor.inspector.field.ground.1qwiu8u"
+msgstr "地面"
 
 # Source-Hash: 4fc3e60be28f60d5
 # Review: required
@@ -5905,6 +6241,14 @@ msgstr "高度 2"
 msgid "editor.inspector.field.heightAboveRidge.1k99brk"
 msgstr "高出屋脊"
 
+# Source-Hash: dd265ca5023f3b95
+# Review: required
+# English: "Height m"
+#: packages/nodes/src/i18n/definition-messages.ts
+#, fuzzy
+msgid "editor.inspector.field.heightM.1wq86hd"
+msgstr "高度（m）"
+
 # Source-Hash: b4905e5ec62a170f
 # Review: required
 # AI-Provider: claude-code
@@ -6015,6 +6359,28 @@ msgstr "灯笼高度"
 msgid "editor.inspector.field.lanternTopScale.hkmpp2"
 msgstr "灯笼顶部比例"
 
+# Source-Hash: 7464eb69b02c406f
+# Review: required
+# AI-Provider: anthropic
+# AI-Model: claude-opus-5-5
+# Review-Notes: Offline coding-assistant draft in architectural/editor context; no translation-provider call; fluent human review required.
+# English: "Leaf color"
+#: packages/nodes/src/i18n/definition-messages.ts
+#, fuzzy
+msgid "editor.inspector.field.leafColor.103kjmm"
+msgstr "叶色"
+
+# Source-Hash: 5a8eef541e013b50
+# Review: required
+# AI-Provider: anthropic
+# AI-Model: claude-opus-5-5
+# Review-Notes: Offline coding-assistant draft in architectural/editor context; no translation-provider call; fluent human review required.
+# English: "Leaf size"
+#: packages/nodes/src/i18n/definition-messages.ts
+#, fuzzy
+msgid "editor.inspector.field.leafSize.nq3bxi"
+msgstr "叶片大小"
+
 # Source-Hash: 17f854a76ebc033a
 # Review: required
 # AI-Provider: claude-code
@@ -6074,6 +6440,17 @@ msgstr "左侧出挑"
 #, fuzzy
 msgid "editor.inspector.field.length.1kpdcfp"
 msgstr "长度"
+
+# Source-Hash: 8c123ab0fa2a8ec8
+# Review: required
+# AI-Provider: anthropic
+# AI-Model: claude-opus-5-5
+# Review-Notes: Offline coding-assistant draft in architectural/editor context; no translation-provider call; fluent human review required.
+# English: "Lichen"
+#: packages/nodes/src/i18n/definition-messages.ts
+#, fuzzy
+msgid "editor.inspector.field.lichen.1upfxqy"
+msgstr "地衣"
 
 # Source-Hash: d6deaf0ceb9f43af
 # Review: required
@@ -6164,6 +6541,17 @@ msgstr "匹配主屋顶材质"
 #, fuzzy
 msgid "editor.inspector.field.matchHostRoofStructure.bojht3"
 msgstr "匹配主屋顶结构"
+
+# Source-Hash: a4803efb5f7bc352
+# Review: required
+# AI-Provider: anthropic
+# AI-Model: claude-opus-5-5
+# Review-Notes: Offline coding-assistant draft in architectural/editor context; no translation-provider call; fluent human review required.
+# English: "Moss"
+#: packages/nodes/src/i18n/definition-messages.ts
+#, fuzzy
+msgid "editor.inspector.field.moss.puxfub"
+msgstr "苔藓"
 
 # Source-Hash: 06b36a09a84fa8b1
 # Review: required
@@ -6284,6 +6672,17 @@ msgstr "面板高度"
 #, fuzzy
 msgid "editor.inspector.field.panelWidth.946581"
 msgstr "面板宽度"
+
+# Source-Hash: b403a5a26744f5ec
+# Review: required
+# AI-Provider: anthropic
+# AI-Model: claude-opus-5-5
+# Review-Notes: Offline coding-assistant draft in architectural/editor context; no translation-provider call; fluent human review required.
+# English: "Pattern"
+#: packages/nodes/src/i18n/definition-messages.ts
+#, fuzzy
+msgid "editor.inspector.field.pattern.1vuws7d"
+msgstr "图案"
 
 # Source-Hash: aca94a3adc0b0f01
 # Review: required
@@ -6715,6 +7114,17 @@ msgstr "右端条件"
 msgid "editor.inspector.field.rightOverhang.yqbeft"
 msgstr "右侧出挑"
 
+# Source-Hash: a846ba4090dfffe5
+# Review: required
+# AI-Provider: anthropic
+# AI-Model: claude-opus-5-5
+# Review-Notes: Offline coding-assistant draft in architectural/editor context; no translation-provider call; fluent human review required.
+# English: "Rock type"
+#: packages/nodes/src/i18n/definition-messages.ts
+#, fuzzy
+msgid "editor.inspector.field.rockType.f2wywk"
+msgstr "岩石类型"
+
 # Source-Hash: 39c02aa2d97a62ba
 # Review: required
 # AI-Provider: claude-code
@@ -6765,6 +7175,16 @@ msgstr "屋顶类型"
 msgid "editor.inspector.field.rotation.ly2rj"
 msgstr "旋转"
 
+# Source-Hash: a6a7a36d982b4911
+# Review: required
+# AI-Provider: openai-codex
+# AI-Model: gpt-6.1-sol
+# English: "Roughness"
+#: packages/nodes/src/i18n/definition-messages.ts
+#, fuzzy
+msgid "editor.inspector.field.roughness.1q2hm6t"
+msgstr "粗糙度"
+
 # Source-Hash: c913b494c3901a17
 # Review: required
 # AI-Provider: claude-code
@@ -6794,6 +7214,17 @@ msgstr "比例"
 #, fuzzy
 msgid "editor.inspector.field.seamDetail.197za48"
 msgstr "接缝细节"
+
+# Source-Hash: c5defa463b46241a
+# Review: required
+# AI-Provider: anthropic
+# AI-Model: claude-opus-5-5
+# Review-Notes: Offline coding-assistant draft in architectural/editor context; no translation-provider call; fluent human review required.
+# English: "Seed"
+#: packages/nodes/src/i18n/definition-messages.ts
+#, fuzzy
+msgid "editor.inspector.field.seed.1lu3q30"
+msgstr "种子"
 
 # Source-Hash: 4b2aed9d56cc4dee
 # Review: required
@@ -7085,6 +7516,17 @@ msgstr "吊带间距"
 msgid "editor.inspector.field.strapStyle.fh1oy4"
 msgstr "吊带样式"
 
+# Source-Hash: 239649a4e86e91b8
+# Review: required
+# AI-Provider: anthropic
+# AI-Model: claude-opus-5-5
+# Review-Notes: Offline coding-assistant draft in architectural/editor context; no translation-provider call; fluent human review required.
+# English: "Strata"
+#: packages/nodes/src/i18n/definition-messages.ts
+#, fuzzy
+msgid "editor.inspector.field.strata.35dly4"
+msgstr "岩层"
+
 # Source-Hash: 1a79a485d91f3f28
 # Review: required
 # AI-Provider: claude-code
@@ -7325,6 +7767,17 @@ msgstr "墙裙高度"
 msgid "editor.inspector.field.wallThickness.17wn4iv"
 msgstr "墙厚"
 
+# Source-Hash: ba6dea89d42791a8
+# Review: required
+# AI-Provider: anthropic
+# AI-Model: claude-opus-5-5
+# Review-Notes: Offline coding-assistant draft in architectural/editor context; no translation-provider call; fluent human review required.
+# English: "Weathering"
+#: packages/nodes/src/i18n/definition-messages.ts
+#, fuzzy
+msgid "editor.inspector.field.weathering.xdn5ut"
+msgstr "风化"
+
 # Source-Hash: 3a0ccd6c46877a87
 # Review: required
 # AI-Provider: claude-code
@@ -7344,6 +7797,16 @@ msgstr "宽度"
 #, fuzzy
 msgid "editor.inspector.field.width2.1nqawvr"
 msgstr "宽度 2"
+
+# Source-Hash: a16ef3e7a48e3bbf
+# Review: required
+# AI-Provider: openai-codex
+# AI-Model: gpt-6.1-sol
+# English: "Wind"
+#: packages/nodes/src/i18n/definition-messages.ts
+#, fuzzy
+msgid "editor.inspector.field.wind.154vjmv"
+msgstr "风"
 
 # Source-Hash: 6199b641888a83fa
 # Review: required
@@ -7615,6 +8078,16 @@ msgstr "面"
 msgid "editor.inspector.group.fitting.171z1r4"
 msgstr "管件"
 
+# Source-Hash: df1490f97b2a8ed3
+# Review: required
+# AI-Provider: openai-codex
+# AI-Model: gpt-6.1-sol
+# English: "Flowers"
+#: packages/nodes/src/i18n/definition-messages.ts
+#, fuzzy
+msgid "editor.inspector.group.flowers.2cwnnz"
+msgstr "花朵"
+
 # Source-Hash: f817c09ef0bb6d69
 # Review: required
 # AI-Provider: claude-code
@@ -7624,6 +8097,17 @@ msgstr "管件"
 #, fuzzy
 msgid "editor.inspector.group.flues.nq6pye"
 msgstr "烟道"
+
+# Source-Hash: d04366bc15791583
+# Review: required
+# AI-Provider: anthropic
+# AI-Model: claude-opus-5-5
+# Review-Notes: Offline coding-assistant draft in architectural/editor context; no translation-provider call; fluent human review required.
+# English: "Foliage"
+#: packages/nodes/src/i18n/definition-messages.ts
+#, fuzzy
+msgid "editor.inspector.group.foliage.166kiw8"
+msgstr "叶丛"
 
 # Source-Hash: a3c10560fa3c1612
 # Review: required
@@ -7655,6 +8139,16 @@ msgstr "框架"
 msgid "editor.inspector.group.geometry.a21os1"
 msgstr "几何"
 
+# Source-Hash: 7b805e20b754329f
+# Review: required
+# AI-Provider: openai-codex
+# AI-Model: gpt-6.1-sol
+# English: "Grass"
+#: packages/nodes/src/i18n/definition-messages.ts
+#, fuzzy
+msgid "editor.inspector.group.grass.ogou1p"
+msgstr "草"
+
 # Source-Hash: 7e4a0a38f694be6b
 # Review: required
 # AI-Provider: claude-code
@@ -7664,6 +8158,17 @@ msgstr "几何"
 #, fuzzy
 msgid "editor.inspector.group.grid.d8gwxd"
 msgstr "网格"
+
+# Source-Hash: 94cc8e9f1ee16edb
+# Review: required
+# AI-Provider: anthropic
+# AI-Model: claude-opus-5-5
+# Review-Notes: Offline coding-assistant draft in architectural/editor context; no translation-provider call; fluent human review required.
+# English: "Ground"
+#: packages/nodes/src/i18n/definition-messages.ts
+#, fuzzy
+msgid "editor.inspector.group.ground.1qwiu8u"
+msgstr "地面"
 
 # Source-Hash: 30d8dba84c42040e
 # Review: required
@@ -7714,6 +8219,17 @@ msgstr "保温层"
 #, fuzzy
 msgid "editor.inspector.group.lantern.1h7o2xb"
 msgstr "灯笼"
+
+# Source-Hash: 54800340a0eeab23
+# Review: required
+# AI-Provider: anthropic
+# AI-Model: claude-opus-5-5
+# Review-Notes: Offline coding-assistant draft in architectural/editor context; no translation-provider call; fluent human review required.
+# English: "Layout"
+#: packages/nodes/src/i18n/definition-messages.ts
+#, fuzzy
+msgid "editor.inspector.group.layout.1woj3tr"
+msgstr "布局"
 
 # Source-Hash: cc3d601d59e2e26c
 # Review: required
@@ -7895,6 +8411,17 @@ msgstr "肩部"
 msgid "editor.inspector.group.size.1a4x3zw"
 msgstr "尺寸"
 
+# Source-Hash: 44c6466e6907a0b4
+# Review: required
+# AI-Provider: anthropic
+# AI-Model: claude-opus-5-5
+# Review-Notes: Offline coding-assistant draft in architectural/editor context; no translation-provider call; fluent human review required.
+# English: "Stone"
+#: packages/nodes/src/i18n/definition-messages.ts
+#, fuzzy
+msgid "editor.inspector.group.stone.uh2n4q"
+msgstr "石材"
+
 # Source-Hash: a20c89205a4448d2
 # Review: required
 # AI-Provider: claude-code
@@ -7974,6 +8501,14 @@ msgstr "变换"
 #, fuzzy
 msgid "editor.inspector.group.trap.1qc7vhe"
 msgstr "存水弯"
+
+# Source-Hash: 32f9f40b4513e783
+# Review: required
+# English: "Tree"
+#: packages/nodes/src/i18n/definition-messages.ts
+#, fuzzy
+msgid "editor.inspector.group.tree.1tyhj3p"
+msgstr "树木"
 
 # Source-Hash: c44f7ab8bbd24858
 # Review: required
@@ -8135,6 +8670,17 @@ msgstr "两侧"
 msgid "editor.inspector.option.bottom.9mpruy"
 msgstr "底部"
 
+# Source-Hash: 15c385e6ebeecb00
+# Review: required
+# AI-Provider: anthropic
+# AI-Model: claude-opus-5-5
+# Review-Notes: Offline coding-assistant draft in architectural/editor context; no translation-provider call; fluent human review required.
+# English: "Boulder"
+#: packages/nodes/src/i18n/definition-messages.ts
+#, fuzzy
+msgid "editor.inspector.option.boulder.lm7olu"
+msgstr "巨石"
+
 # Source-Hash: e9a89a5e4ac8cd61
 # Review: required
 # AI-Provider: claude-code
@@ -8244,6 +8790,14 @@ msgstr "混凝土垫层"
 #, fuzzy
 msgid "editor.inspector.option.condenser.a74nps"
 msgstr "冷凝器"
+
+# Source-Hash: 81318a19591adf07
+# Review: required
+# English: "Conifer"
+#: packages/nodes/src/i18n/definition-messages.ts
+#, fuzzy
+msgid "editor.inspector.option.conifer.12sy81j"
+msgstr "针叶树"
 
 # Source-Hash: 6786ac75cbe9af57
 # Review: required
@@ -8385,6 +8939,17 @@ msgstr "穹顶"
 msgid "editor.inspector.option.double.13h5354"
 msgstr "双扇"
 
+# Source-Hash: 7bdd81d8d5a2c769
+# Review: required
+# AI-Provider: anthropic
+# AI-Model: claude-opus-5-5
+# Review-Notes: Offline coding-assistant draft in architectural/editor context; no translation-provider call; fluent human review required.
+# English: "Drifts"
+#: packages/nodes/src/i18n/definition-messages.ts
+#, fuzzy
+msgid "editor.inspector.option.drifts.17eavp"
+msgstr "成片"
+
 # Source-Hash: 72a84a9762461745
 # Review: required
 # AI-Provider: claude-code
@@ -8445,6 +9010,17 @@ msgstr "端盖"
 msgid "editor.inspector.option.equalFit.11vw52c"
 msgstr "均匀适配"
 
+# Source-Hash: c63bf1154bb7909f
+# Review: required
+# AI-Provider: anthropic
+# AI-Model: claude-opus-5-5
+# Review-Notes: Offline coding-assistant draft in architectural/editor context; no translation-provider call; fluent human review required.
+# English: "Faceted"
+#: packages/nodes/src/i18n/definition-messages.ts
+#, fuzzy
+msgid "editor.inspector.option.faceted.1r5ovix"
+msgstr "多面"
+
 # Source-Hash: 83579a6e420df2ec
 # Review: required
 # AI-Provider: claude-code
@@ -8464,6 +9040,17 @@ msgstr "固定数量"
 #, fuzzy
 msgid "editor.inspector.option.fixedSpacing.hl4dr4"
 msgstr "固定间距"
+
+# Source-Hash: fdc5a4f6a14e8005
+# Review: required
+# AI-Provider: anthropic
+# AI-Model: claude-opus-5-5
+# Review-Notes: Offline coding-assistant draft in architectural/editor context; no translation-provider call; fluent human review required.
+# English: "Fjord"
+#: packages/nodes/src/i18n/definition-messages.ts
+#, fuzzy
+msgid "editor.inspector.option.fjord.6kqv8s"
+msgstr "峡湾"
 
 # Source-Hash: 9cab4d4c95f63cdd
 # Review: required
@@ -8594,6 +9181,17 @@ msgstr "玻璃框"
 #, fuzzy
 msgid "editor.inspector.option.globe.1avkqoy"
 msgstr "球形"
+
+# Source-Hash: d0fca28cc77d1c8d
+# Review: required
+# AI-Provider: anthropic
+# AI-Model: claude-opus-5-5
+# Review-Notes: Offline coding-assistant draft in architectural/editor context; no translation-provider call; fluent human review required.
+# English: "Granite"
+#: packages/nodes/src/i18n/definition-messages.ts
+#, fuzzy
+msgid "editor.inspector.option.granite.18t7615"
+msgstr "花岗岩"
 
 # Source-Hash: 398af4f45ba60c85
 # Review: required
@@ -8865,6 +9463,17 @@ msgstr "金属板"
 msgid "editor.inspector.option.minimal.fwmiwg"
 msgstr "极简"
 
+# Source-Hash: 37d9f63758abdb67
+# Review: required
+# AI-Provider: anthropic
+# AI-Model: claude-opus-5-5
+# Review-Notes: Offline coding-assistant draft in architectural/editor context; no translation-provider call; fluent human review required.
+# English: "Mixed"
+#: packages/nodes/src/i18n/definition-messages.ts
+#, fuzzy
+msgid "editor.inspector.option.mixed.1fii6jc"
+msgstr "混合"
+
 # Source-Hash: 5d8a5912056f83ce
 # Review: required
 # AI-Provider: claude-code
@@ -8874,6 +9483,25 @@ msgstr "极简"
 #, fuzzy
 msgid "editor.inspector.option.mono.oszvd6"
 msgstr "单坡"
+
+# Source-Hash: 613a92669ddd77da
+# Review: required
+# AI-Provider: anthropic
+# AI-Model: claude-opus-5-5
+# Review-Notes: Offline coding-assistant draft in architectural/editor context; no translation-provider call; fluent human review required.
+# English: "Mulch"
+#: packages/nodes/src/i18n/definition-messages.ts
+#, fuzzy
+msgid "editor.inspector.option.mulch.1xqhdoq"
+msgstr "覆盖物"
+
+# Source-Hash: 7929bdf68e7d00cf
+# Review: required
+# English: "Multistem"
+#: packages/nodes/src/i18n/definition-messages.ts
+#, fuzzy
+msgid "editor.inspector.option.multistem.3bsvcn"
+msgstr "多干型"
 
 # Source-Hash: f2953d2931e36d0c
 # Review: required
@@ -9115,6 +9743,17 @@ msgstr "回风格栅"
 msgid "editor.inspector.option.right.8humpx"
 msgstr "右"
 
+# Source-Hash: 9b114eb978f015f3
+# Review: required
+# AI-Provider: anthropic
+# AI-Model: claude-opus-5-5
+# Review-Notes: Offline coding-assistant draft in architectural/editor context; no translation-provider call; fluent human review required.
+# English: "River"
+#: packages/nodes/src/i18n/definition-messages.ts
+#, fuzzy
+msgid "editor.inspector.option.river.1u771dd"
+msgstr "河石"
+
 # Source-Hash: ad0457800a1f0eb4
 # Review: required
 # AI-Provider: claude-code
@@ -9134,6 +9773,17 @@ msgstr "圆形"
 #, fuzzy
 msgid "editor.inspector.option.rounded.199nwpm"
 msgstr "圆角"
+
+# Source-Hash: c913b494c3901a17
+# Review: required
+# AI-Provider: anthropic
+# AI-Model: claude-opus-5-5
+# Review-Notes: Offline coding-assistant draft in architectural/editor context; no translation-provider call; fluent human review required.
+# English: "Rows"
+#: packages/nodes/src/i18n/definition-messages.ts
+#, fuzzy
+msgid "editor.inspector.option.rows.1ba1neg"
+msgstr "成行"
 
 # Source-Hash: dc67a1cdb2482f23
 # Review: required
@@ -9305,6 +9955,17 @@ msgstr "坡度"
 msgid "editor.inspector.option.sloped.lo4sh0"
 msgstr "倾斜"
 
+# Source-Hash: fa3774de133240ba
+# Review: required
+# AI-Provider: anthropic
+# AI-Model: claude-opus-5-5
+# Review-Notes: Offline coding-assistant draft in architectural/editor context; no translation-provider call; fluent human review required.
+# English: "Soil"
+#: packages/nodes/src/i18n/definition-messages.ts
+#, fuzzy
+msgid "editor.inspector.option.soil.12gbeoy"
+msgstr "土壤"
+
 # Source-Hash: ef3e765e692faf4c
 # Review: required
 # AI-Provider: claude-code
@@ -9355,6 +10016,14 @@ msgstr "溅水板"
 msgid "editor.inspector.option.spread.1g1zysu"
 msgstr "展开"
 
+# Source-Hash: 33bc4c6dfdecc051
+# Review: required
+# English: "Spreading"
+#: packages/nodes/src/i18n/definition-messages.ts
+#, fuzzy
+msgid "editor.inspector.option.spreading.is7i8y"
+msgstr "开展型"
+
 # Source-Hash: 39287346366fc206
 # Review: required
 # AI-Provider: claude-code
@@ -9364,6 +10033,17 @@ msgstr "展开"
 #, fuzzy
 msgid "editor.inspector.option.square.1xl1lk6"
 msgstr "方形"
+
+# Source-Hash: c203c84eee18c0f6
+# Review: required
+# AI-Provider: anthropic
+# AI-Model: claude-opus-5-5
+# Review-Notes: Offline coding-assistant draft in architectural/editor context; no translation-provider call; fluent human review required.
+# English: "Stacked"
+#: packages/nodes/src/i18n/definition-messages.ts
+#, fuzzy
+msgid "editor.inspector.option.stacked.13qbfby"
+msgstr "叠石"
 
 # Source-Hash: 53d7084bc41c1ad6
 # Review: required
@@ -9395,6 +10075,17 @@ msgstr "标准"
 msgid "editor.inspector.option.start.30xvgf"
 msgstr "起点"
 
+# Source-Hash: 5ff84f36f12a9a30
+# Review: required
+# AI-Provider: anthropic
+# AI-Model: claude-opus-5-5
+# Review-Notes: Offline coding-assistant draft in architectural/editor context; no translation-provider call; fluent human review required.
+# English: "Steel"
+#: packages/nodes/src/i18n/definition-messages.ts
+#, fuzzy
+msgid "editor.inspector.option.steel.1ea4gpw"
+msgstr "钢"
+
 # Source-Hash: ed3989f23a2d185e
 # Review: required
 # AI-Provider: claude-code
@@ -9414,6 +10105,28 @@ msgstr "台阶"
 #, fuzzy
 msgid "editor.inspector.option.stepped.naxzh0"
 msgstr "阶梯式"
+
+# Source-Hash: be7f62fe8db75b55
+# Review: required
+# AI-Provider: anthropic
+# AI-Model: claude-opus-5-5
+# Review-Notes: Offline coding-assistant draft in architectural/editor context; no translation-provider call; fluent human review required.
+# English: "Stepping"
+#: packages/nodes/src/i18n/definition-messages.ts
+#, fuzzy
+msgid "editor.inspector.option.stepping.606bwz"
+msgstr "踏石"
+
+# Source-Hash: 44c6466e6907a0b4
+# Review: required
+# AI-Provider: anthropic
+# AI-Model: claude-opus-5-5
+# Review-Notes: Offline coding-assistant draft in architectural/editor context; no translation-provider call; fluent human review required.
+# English: "Stone"
+#: packages/nodes/src/i18n/definition-messages.ts
+#, fuzzy
+msgid "editor.inspector.option.stone.uh2n4q"
+msgstr "石材"
 
 # Source-Hash: 4ee35f740730ae87
 # Review: required
@@ -9515,6 +10228,14 @@ msgstr "顶部"
 msgid "editor.inspector.option.transition.1rziz9e"
 msgstr "过渡"
 
+# Source-Hash: 798f6822fbf3a89a
+# Review: required
+# English: "Upright"
+#: packages/nodes/src/i18n/definition-messages.ts
+#, fuzzy
+msgid "editor.inspector.option.upright.136p3r6"
+msgstr "直立型"
+
 # Source-Hash: 04bc0909a133a7e9
 # Review: required
 # AI-Provider: claude-code
@@ -9524,6 +10245,17 @@ msgstr "过渡"
 #, fuzzy
 msgid "editor.inspector.option.vent.xda5j2"
 msgstr "通风口"
+
+# Source-Hash: 85f03965690cbb06
+# Review: required
+# AI-Provider: anthropic
+# AI-Model: claude-opus-5-5
+# Review-Notes: Offline coding-assistant draft in architectural/editor context; no translation-provider call; fluent human review required.
+# English: "Volcanic"
+#: packages/nodes/src/i18n/definition-messages.ts
+#, fuzzy
+msgid "editor.inspector.option.volcanic.yuogew"
+msgstr "火山岩"
 
 # Source-Hash: 7eee9aff0dd520b6
 # Review: required
@@ -9584,6 +10316,25 @@ msgstr "墙面搁板"
 #, fuzzy
 msgid "editor.inspector.option.waste.3xrp79"
 msgstr "排污"
+
+# Source-Hash: dde80d93c36805ce
+# Review: required
+# AI-Provider: anthropic
+# AI-Model: claude-opus-5-5
+# Review-Notes: Offline coding-assistant draft in architectural/editor context; no translation-provider call; fluent human review required.
+# English: "Weathered"
+#: packages/nodes/src/i18n/definition-messages.ts
+#, fuzzy
+msgid "editor.inspector.option.weathered.1rrqhyq"
+msgstr "风化"
+
+# Source-Hash: e7dbb75458d3c989
+# Review: required
+# English: "Weeping"
+#: packages/nodes/src/i18n/definition-messages.ts
+#, fuzzy
+msgid "editor.inspector.option.weeping.1kqivx8"
+msgstr "垂枝型"
 
 # Source-Hash: 00249876bb37079f
 # Review: required
@@ -10229,6 +10980,16 @@ msgstr "单段围栏"
 #, fuzzy
 msgid "editor.lib.continuation.walls"
 msgstr "墙体"
+
+# Source-Hash: af3f2a0025aa014b
+# Review: required
+# AI-Provider: claude-code
+# AI-Model: claude-opus-5-5
+# English: "Comment"
+#: packages/editor/src/lib/hud-title.ts
+#, fuzzy
+msgid "editor.lib.hudTitle.comment"
+msgstr "评论"
 
 # Source-Hash: 4e4f1a24e4a9d61e
 # Review: required
@@ -13672,6 +14433,22 @@ msgstr "长度"
 msgid "editor.placementTyping.offset"
 msgstr "偏移"
 
+# Source-Hash: 39096017e54e1b02
+# Review: required
+# English: "Colour map & scene layers captured"
+#: packages/editor/src/components/point-ask/bubble.tsx
+#, fuzzy
+msgid "editor.pointAsk.bubble.colourMapCaptured"
+msgstr "已捕获颜色图和场景图层"
+
+# Source-Hash: c0276310a9eaec76
+# Review: required
+# English: "Click anywhere or drag an area to comment"
+#: packages/editor/src/components/point-ask/mode-pill.tsx
+#, fuzzy
+msgid "editor.pointAsk.modePill.clickOrDragToComment"
+msgstr "点击任意位置或拖动选择区域以添加评论"
+
 # Source-Hash: 89ee318aad485f83
 # Review: required
 # AI-Provider: claude-code
@@ -14653,6 +15430,15 @@ msgstr "步入式衣帽间"
 msgid "editor.roomName.workshop"
 msgstr "工作间"
 
+# Source-Hash: 4323751093d4c560
+# Review: required
+# AI-Provider: claude-code
+# English: "Still loading the project. Editing is paused until it finishes."
+#: packages/editor/src/components/editor/index.tsx
+#, fuzzy
+msgid "editor.sceneData.pending"
+msgstr "项目仍在加载中。加载完成前暂停编辑。"
+
 # Source-Hash: 83909f82446ee9c3
 # Review: required
 # AI-Provider: claude-code
@@ -15593,6 +16379,59 @@ msgstr "更新快照"
 msgid "editor.sidebar.panels.zonePanel.viewSnapshot"
 msgstr "查看快照"
 
+# Source-Hash: 7890c110650ad1e5
+# Review: required
+# English: "Browse plugins"
+#: packages/editor/src/components/ui/sidebar/plugins-menu-panel.tsx
+#, fuzzy
+msgid "editor.sidebar.pluginsMenu.browse"
+msgstr "浏览插件"
+
+# Source-Hash: fd7380e83e3c88b3
+# Review: required
+# English: "No plugins in this project yet."
+#: packages/editor/src/components/ui/sidebar/plugins-menu-panel.tsx
+#, fuzzy
+msgid "editor.sidebar.pluginsMenu.empty"
+msgstr "此项目还没有插件。"
+
+# Source-Hash: 8284b6d9e4c05fb1
+# Review: required
+# English: "Hide menu"
+#: packages/editor/src/components/ui/sidebar/tab-bar.tsx
+#, fuzzy
+msgid "editor.sidebar.sideMenu.hide"
+msgstr "隐藏菜单"
+
+# Source-Hash: 9fc7a39bc32f287a
+# Review: required
+# AI-Provider: claude-code
+# AI-Model: claude-opus-5-5
+# English: "Plugins"
+#: packages/editor/src/components/editor/index.tsx
+#: packages/editor/src/components/ui/sidebar/use-plugin-panels.tsx
+#, fuzzy
+msgid "editor.sidebar.sideMenu.plugins"
+msgstr "插件"
+
+# Source-Hash: 5e1ae5cd25820c60
+# Review: required
+# English: "Show menu"
+#: packages/editor/src/components/ui/sidebar/tab-bar.tsx
+#, fuzzy
+msgid "editor.sidebar.sideMenu.showLabel"
+msgstr "显示菜单"
+
+# Source-Hash: 316a5e154c1e0257
+# Review: required
+# AI-Provider: claude-code
+# AI-Model: claude-opus-5-5
+# English: "Close panel"
+#: packages/editor/src/components/editor/editor-layout-v2.tsx
+#, fuzzy
+msgid "editor.sidebar.toolDock.close"
+msgstr "关闭面板"
+
 # Source-Hash: 58b05af5b5724efb
 # Review: required
 # AI-Provider: claude-code
@@ -15702,6 +16541,28 @@ msgstr "曲面墙体不能设置转角窗"
 #, fuzzy
 msgid "editor.toolHint.addACornerClickTheFirst.o4r67t"
 msgstr "添加转角 · 点击第一个点闭合"
+
+# Source-Hash: aedcabbf1af8324a
+# Review: required
+# AI-Provider: anthropic
+# AI-Model: claude-opus-5-5
+# Review-Notes: Offline coding-assistant draft in architectural/editor context; no translation-provider call; fluent human review required.
+# English: "Add an outline point"
+#: packages/nodes/src/i18n/definition-messages.ts
+#, fuzzy
+msgid "editor.toolHint.addAnOutlinePoint.18dq97f"
+msgstr "添加轮廓点"
+
+# Source-Hash: dce8675337efc35e
+# Review: required
+# AI-Provider: anthropic
+# AI-Model: claude-opus-5-5
+# Review-Notes: Offline coding-assistant draft in architectural/editor context; no translation-provider call; fluent human review required.
+# English: "Add a point of the hedge"
+#: packages/nodes/src/i18n/definition-messages.ts
+#, fuzzy
+msgid "editor.toolHint.addAPointOfTheHedge.xrlpu0"
+msgstr "添加绿篱的点"
 
 # Source-Hash: 6a0745dd047b149a
 # Review: required
@@ -16002,6 +16863,16 @@ msgstr "完成多点参照"
 #, fuzzy
 msgid "editor.toolHint.finishSlab.xmnm8e"
 msgstr "完成楼板"
+
+# Source-Hash: 42e47b2f0d97aa75
+# Review: required
+# AI-Provider: openai-codex
+# AI-Model: gpt-6.1-sol
+# English: "Finish the lawn"
+#: packages/nodes/src/i18n/definition-messages.ts
+#, fuzzy
+msgid "editor.toolHint.finishTheLawn.1dp3a41"
+msgstr "完成草坪"
 
 # Source-Hash: 66ed7c7598d3aa29
 # Review: required
@@ -16373,6 +17244,16 @@ msgstr "此处没有相交的墙体"
 msgid "editor.toolHint.numberOfCutsScrollOrClick.1kqe84b"
 msgstr "切分数量 — 滚动或点击更改"
 
+# Source-Hash: 3814dbe813c23ece
+# Review: required
+# AI-Provider: openai-codex
+# AI-Model: gpt-6.1-sol
+# English: "Paint one stroke"
+#: packages/nodes/src/i18n/definition-messages.ts
+#, fuzzy
+msgid "editor.toolHint.paintOneStroke.1si1g1"
+msgstr "绘制一笔"
+
 # Source-Hash: af01bde3ae4b7e59
 # Review: required
 # AI-Provider: claude-code
@@ -16402,6 +17283,17 @@ msgstr "管径减小 / 增大"
 #, fuzzy
 msgid "editor.toolHint.placeAndContinue.qfwkrq"
 msgstr "放置并继续"
+
+# Source-Hash: c0a68121e629d5ad
+# Review: required
+# AI-Provider: anthropic
+# AI-Model: claude-opus-5-5
+# Review-Notes: Offline coding-assistant draft in architectural/editor context; no translation-provider call; fluent human review required.
+# English: "Place a rock"
+#: packages/nodes/src/i18n/definition-messages.ts
+#, fuzzy
+msgid "editor.toolHint.placeARock.ip784s"
+msgstr "放置岩石"
 
 # Source-Hash: c6cda39e2e4b5d3a
 # Review: required
@@ -16772,6 +17664,36 @@ msgstr "在墙体上放置窗"
 #, fuzzy
 msgid "editor.toolHint.placeWithoutTheCornerSnap.1nifqew"
 msgstr "不使用转角吸附放置"
+
+# Source-Hash: 57f8f1538625f81c
+# Review: required
+# AI-Provider: anthropic
+# AI-Model: claude-opus-5-5
+# Review-Notes: Offline coding-assistant draft in architectural/editor context; no translation-provider call; fluent human review required.
+# English: "Plant it"
+#: packages/nodes/src/i18n/definition-messages.ts
+#, fuzzy
+msgid "editor.toolHint.plantIt.cwzva3"
+msgstr "种植"
+
+# Source-Hash: dccce8abb5f13451
+# Review: required
+# AI-Provider: anthropic
+# AI-Model: claude-opus-5-5
+# Review-Notes: Offline coding-assistant draft in architectural/editor context; no translation-provider call; fluent human review required.
+# English: "Plant the bed"
+#: packages/nodes/src/i18n/definition-messages.ts
+#, fuzzy
+msgid "editor.toolHint.plantTheBed.r4x8fy"
+msgstr "种植种植床"
+
+# Source-Hash: 9004b94324e6fa3a
+# Review: required
+# English: "Plant the tree"
+#: packages/nodes/src/i18n/definition-messages.ts
+#, fuzzy
+msgid "editor.toolHint.plantTheTree.bl41e3"
+msgstr "种植树木"
 
 # Source-Hash: dd2ea442152dca5b
 # Review: required
@@ -17273,6 +18195,17 @@ msgstr "样式：宽格栅"
 msgid "editor.toolHint.switchRotationAxisYXZ.15lohm6"
 msgstr "切换旋转轴（Y → X → Z）"
 
+# Source-Hash: c701017a3c204f10
+# Review: required
+# AI-Provider: anthropic
+# AI-Model: claude-opus-5-5
+# Review-Notes: Offline coding-assistant draft in architectural/editor context; no translation-provider call; fluent human review required.
+# English: "Take the last point back"
+#: packages/nodes/src/i18n/definition-messages.ts
+#, fuzzy
+msgid "editor.toolHint.takeTheLastPointBack.1bfgd5k"
+msgstr "撤回最后一个点"
+
 # Source-Hash: d650c71e042c2598
 # Review: required
 # AI-Provider: claude-code
@@ -17593,6 +18526,36 @@ msgstr "目标标高：{elevation} m · 单击或按 Enter 放置"
 msgid "editor.tools.distribution.distributionRunTool.typeALength"
 msgstr "输入长度"
 
+# Source-Hash: 9e84d6d7b9885c4f
+# Review: required
+# AI-Provider: claude-code
+# AI-Model: claude-opus-5-5
+# English: "Loading…"
+#: packages/editor/src/components/editor/views/host-view.tsx
+#, fuzzy
+msgid "editor.views.hostView.loading"
+msgstr "加载中…"
+
+# Source-Hash: 82135a9b9cb5b990
+# Review: required
+# AI-Provider: claude-code
+# AI-Model: claude-opus-5-5
+# English: "Its plugin isn't installed in this project."
+#: packages/editor/src/components/editor/views/host-view.tsx
+#, fuzzy
+msgid "editor.views.hostView.pluginNotInstalled"
+msgstr "此项目未安装其插件。"
+
+# Source-Hash: 28c0cec10097d476
+# Review: required
+# AI-Provider: claude-code
+# AI-Model: claude-opus-5-5
+# English: "This view isn't available"
+#: packages/editor/src/components/editor/views/host-view.tsx
+#, fuzzy
+msgid "editor.views.hostView.viewUnavailable"
+msgstr "此视图不可用"
+
 # Source-Hash: 9fc7a39bc32f287a
 # Review: required
 # AI-Provider: claude-code
@@ -17662,6 +18625,17 @@ msgstr "关闭{label}"
 #, fuzzy
 msgid "editor.views.viewBar.closeSplit"
 msgstr "关闭分屏 (\\)"
+
+# Source-Hash: cfde21b205adf4e2
+# Review: required
+# AI-Provider: claude-code
+# AI-Model: claude-opus-5-5
+# English: "Close this view"
+#: packages/editor/src/components/editor/views/host-view.tsx
+#: packages/editor/src/components/editor/views/view-bar.tsx
+#, fuzzy
+msgid "editor.views.viewBar.closeUnavailableView"
+msgstr "关闭此视图"
 
 # Source-Hash: 94cc8e9f1ee16edb
 # Review: required
@@ -17783,6 +18757,26 @@ msgstr "分屏"
 msgid "editor.views.viewBar.swapPanes"
 msgstr "交换窗格"
 
+# Source-Hash: 4f9e7d62de22491d
+# Review: required
+# AI-Provider: claude-code
+# AI-Model: claude-opus-5-5
+# English: "Unavailable view"
+#: packages/editor/src/components/editor/views/view-bar.tsx
+#, fuzzy
+msgid "editor.views.viewBar.unavailableView"
+msgstr "不可用的视图"
+
+# Source-Hash: ff96a36780310b0b
+# Review: required
+# AI-Provider: claude-code
+# AI-Model: claude-opus-5-5
+# English: "{label} isn't available in this project"
+#: packages/editor/src/components/editor/views/view-bar.tsx
+#, fuzzy
+msgid "editor.views.viewBar.unavailableViewTitle"
+msgstr "{label} 在此项目中不可用"
+
 # Source-Hash: 9781bcdb7a8549e2
 # Review: required
 # AI-Provider: claude-code
@@ -17822,6 +18816,14 @@ msgstr "在地坪以下的楼层上方淡化地面"
 #, fuzzy
 msgid "editor.views.viewBar.views"
 msgstr "视图"
+
+# Source-Hash: 1ac494e5da5f59df
+# Review: required
+# English: "comment"
+#: packages/editor/src/components/editor/first-person-controls.tsx
+#, fuzzy
+msgid "editor.walkthroughHud.comment"
+msgstr "评论"
 
 # Source-Hash: e33e472c5ffcf14d
 # Review: required
@@ -27328,6 +28330,28 @@ msgstr "移除落水管"
 msgid "node.gutter.label"
 msgstr "檐沟"
 
+# Source-Hash: 46367a7a5f34ea3f
+# Review: required
+# AI-Provider: anthropic
+# AI-Model: claude-opus-5-5
+# Review-Notes: Offline coding-assistant draft in architectural/editor context; no translation-provider call; fluent human review required.
+# English: "A planted hedge along a line, freshly clipped or left to grow."
+#: packages/nodes/src/i18n/definition-messages.ts
+#, fuzzy
+msgid "node.hedge.description"
+msgstr "沿一条线种植的绿篱，可刚修剪过，也可任其生长。"
+
+# Source-Hash: 71b0dcd154aa1922
+# Review: required
+# AI-Provider: anthropic
+# AI-Model: claude-opus-5-5
+# Review-Notes: Offline coding-assistant draft in architectural/editor context; no translation-provider call; fluent human review required.
+# English: "Hedge"
+#: packages/nodes/src/i18n/definition-messages.ts
+#, fuzzy
+msgid "node.hedge.label"
+msgstr "绿篱"
+
 # Source-Hash: 387082cd5f118bed
 # Review: required
 # AI-Provider: claude-code
@@ -27651,6 +28675,515 @@ msgstr "等比缩放"
 #, fuzzy
 msgid "node.item.panel.xyz"
 msgstr "XYZ"
+
+# Source-Hash: 797ef27cad809a5f
+# Review: required
+# AI-Provider: openai-codex
+# AI-Model: gpt-6.1-sol
+# English: "The lawn changed during this stroke. Start a new stroke on the updated lawn."
+#: packages/nodes/src/lawn/brush-controller.ts
+#, fuzzy
+msgid "node.lawn.brush.changed"
+msgstr "草坪在绘制此笔画时发生了变化。请在更新后的草坪上重新绘制。"
+
+# Source-Hash: 26325f7340e0ca39
+# Review: required
+# AI-Provider: openai-codex
+# AI-Model: gpt-6.1-sol
+# English: "Choose a flower species and a positive flower density before painting more flowers."
+#: packages/nodes/src/lawn/brush-controller.ts
+#, fuzzy
+msgid "node.lawn.brush.chooseFlowers"
+msgstr "增加花朵前，请选择花卉品种并将花朵密度设为大于零的值。"
+
+# Source-Hash: 4cce5a1d5e845da1
+# Review: required
+# AI-Provider: openai-codex
+# AI-Model: gpt-6.1-sol
+# English: "No lawn ground remains here. Check the outline and ground owners before painting."
+#: packages/nodes/src/lawn/brush-controller.ts
+#, fuzzy
+msgid "node.lawn.brush.empty"
+msgstr "此处已无可用的草坪地面。绘制前请检查轮廓及地面所属对象。"
+
+# AI-Provider: openai-codex
+# AI-Model: gpt-6.1-sol
+# Source-Hash: 80df656944cd7995
+# Review: required
+# English: "This lawn’s {pointBudget}-point budget is full. Remove older strokes to paint again."
+#: packages/nodes/src/lawn/brush-controller.ts
+#, fuzzy
+msgid "node.lawn.brush.full"
+msgstr "此草坪已达到 {pointBudget} 个点的上限。请删除较早的笔画后再绘制。"
+
+# Source-Hash: 52b4f4e833a09451
+# Review: required
+# AI-Provider: openai-codex
+# AI-Model: gpt-6.1-sol
+# English: "This stroke has invalid coordinates or settings. Check the brush settings and try again."
+#: packages/nodes/src/lawn/brush-controller.ts
+#, fuzzy
+msgid "node.lawn.brush.invalid"
+msgstr "此笔画的坐标或设置无效。请检查笔刷设置后重试。"
+
+# AI-Model: gpt-6.1-sol
+# AI-Provider: openai-codex
+# Source-Hash: 8ccb2ae038ac3038
+# Review: required
+# English: "Near this lawn’s {pointBudget}-point budget. Remove older strokes to make room."
+#: packages/nodes/src/lawn/brush-controller.ts
+#, fuzzy
+msgid "node.lawn.brush.nearBudget"
+msgstr "此草坪已接近 {pointBudget} 个点的上限。请删除较早的笔画以腾出空间。"
+
+# Source-Hash: c63c0e423c01c95d
+# Review: required
+# AI-Provider: openai-codex
+# AI-Model: gpt-6.1-sol
+# English: "This lawn has no owning Site. Restore its Site before painting."
+#: packages/nodes/src/lawn/brush-controller.ts
+#, fuzzy
+msgid "node.lawn.brush.noSite"
+msgstr "此草坪没有所属场地。绘制前请恢复其场地。"
+
+# Source-Hash: 91e881b9f3a853e5
+# Review: required
+# AI-Provider: openai-codex
+# AI-Model: gpt-6.1-sol
+# English: "Start inside one lawn area. Overlapping lawns must be edited separately."
+#: packages/nodes/src/lawn/brush-controller.ts
+#, fuzzy
+msgid "node.lawn.brush.target"
+msgstr "请从单个草坪区域内部开始。重叠的草坪必须分别编辑。"
+
+# Source-Hash: edf490b8154ebcb1
+# Review: required
+# AI-Provider: openai-codex
+# AI-Model: gpt-6.1-sol
+# English: "This lawn exceeds the terrain detail budget. Reduce its outline or simplify the terrain before painting."
+#: packages/nodes/src/lawn/brush-controller.ts
+#, fuzzy
+msgid "node.lawn.brush.terrainBudget"
+msgstr "此草坪超出地形细节预算。绘制前请缩小其轮廓或简化地形。"
+
+# AI-Provider: openai-codex
+# AI-Model: gpt-6.1-sol
+# Source-Hash: c44267646572171d
+# Review: required
+# English: "Lawn work budget reached (32M stroke visits / 250k cells). Use fewer points or a smaller lawn."
+#: packages/nodes/src/lawn/brush-controller.ts
+#, fuzzy
+msgid "node.lawn.brush.workBudget"
+msgstr "已达到计算量上限（3,200 万次笔画访问 / 25 万个网格单元）。请减少点数或缩小草坪。"
+
+# Source-Hash: 38235a44d8b30ac5
+# Review: required
+# AI-Provider: openai-codex
+# AI-Model: gpt-6.1-sol
+# English: "An editable lawn on Site ground, with mown or rough grass and optional flowers."
+#: packages/nodes/src/i18n/definition-messages.ts
+#, fuzzy
+msgid "node.lawn.description"
+msgstr "场地地面上的可编辑草坪，可呈现修剪整齐或粗放的草地，并可选择添加花朵。"
+
+# Source-Hash: 5d2a812946009ea6
+# Review: required
+# AI-Provider: openai-codex
+# AI-Model: gpt-6.1-sol
+# English: "This lawn cannot be placed here. Check the outline, area and available ground."
+#: packages/nodes/src/lawn/draft.ts
+#, fuzzy
+msgid "node.lawn.draft.invalid"
+msgstr "无法在此放置草坪。请检查轮廓、面积及可用地面。"
+
+# Source-Hash: 0ead3ce536fea415
+# Review: required
+# AI-Provider: openai-codex
+# AI-Model: gpt-6.1-sol
+# English: "The outline is full. Press Enter to finish, or Backspace to revise it."
+#: packages/nodes/src/lawn/draft.ts
+#, fuzzy
+msgid "node.lawn.draft.maxPoints"
+msgstr "轮廓点数已达上限。按Enter完成，或按Backspace修改。"
+
+# Source-Hash: 8222eb8305d57db5
+# Review: required
+# AI-Provider: openai-codex
+# AI-Model: gpt-6.1-sol
+# English: "Add at least three outline points."
+#: packages/nodes/src/lawn/draft.ts
+#, fuzzy
+msgid "node.lawn.draft.minPoints"
+msgstr "请至少添加三个轮廓点。"
+
+# Source-Hash: 8f724518123dd698
+# Review: required
+# AI-Provider: openai-codex
+# AI-Model: gpt-6.1-sol
+# English: "Bare ground"
+#: packages/nodes/src/lawn/definition.edit.ts
+#: packages/nodes/src/lawn/parametrics-flowers.tsx
+#, fuzzy
+msgid "node.lawn.effect.bare"
+msgstr "裸地"
+
+# Source-Hash: dfdfbe610c921616
+# Review: required
+# AI-Provider: openai-codex
+# AI-Model: gpt-6.1-sol
+# English: "Fewer flowers"
+#: packages/nodes/src/lawn/definition.edit.ts
+#: packages/nodes/src/lawn/parametrics-flowers.tsx
+#, fuzzy
+msgid "node.lawn.effect.fewerFlowers"
+msgstr "减少花朵"
+
+# Source-Hash: e1081f8abaca4bd5
+# Review: required
+# AI-Provider: openai-codex
+# AI-Model: gpt-6.1-sol
+# English: "Restore grass"
+#: packages/nodes/src/lawn/definition.edit.ts
+#: packages/nodes/src/lawn/parametrics-flowers.tsx
+#, fuzzy
+msgid "node.lawn.effect.grass"
+msgstr "恢复草地"
+
+# Source-Hash: edc73f47f9a3cdf5
+# Review: required
+# AI-Provider: openai-codex
+# AI-Model: gpt-6.1-sol
+# English: "More flowers"
+#: packages/nodes/src/lawn/definition.edit.ts
+#: packages/nodes/src/lawn/parametrics-flowers.tsx
+#, fuzzy
+msgid "node.lawn.effect.moreFlowers"
+msgstr "增加花朵"
+
+# Source-Hash: 0ee46558a6b3a8e2
+# Review: required
+# AI-Provider: openai-codex
+# AI-Model: gpt-6.1-sol
+# English: "Shorter grass"
+#: packages/nodes/src/lawn/definition.edit.ts
+#: packages/nodes/src/lawn/parametrics-flowers.tsx
+#, fuzzy
+msgid "node.lawn.effect.shorter"
+msgstr "降低草高"
+
+# Source-Hash: 9b4e00fd6d84a18a
+# Review: required
+# AI-Provider: openai-codex
+# AI-Model: gpt-6.1-sol
+# English: "Taller grass"
+#: packages/nodes/src/lawn/definition.edit.ts
+#: packages/nodes/src/lawn/parametrics-flowers.tsx
+#, fuzzy
+msgid "node.lawn.effect.taller"
+msgstr "增加草高"
+
+# Source-Hash: 4838fa70c9dc96f2
+# Review: required
+# AI-Provider: openai-codex
+# AI-Model: gpt-6.1-sol
+# English: "Clover"
+#: packages/nodes/src/lawn/definition.edit.ts
+#: packages/nodes/src/lawn/parametrics-flowers.tsx
+#, fuzzy
+msgid "node.lawn.flower.clover"
+msgstr "三叶草"
+
+# Source-Hash: d75c15627eeeffbc
+# Review: required
+# AI-Provider: openai-codex
+# AI-Model: gpt-6.1-sol
+# English: "Daisy"
+#: packages/nodes/src/lawn/definition.edit.ts
+#: packages/nodes/src/lawn/parametrics-flowers.tsx
+#, fuzzy
+msgid "node.lawn.flower.daisy"
+msgstr "雏菊"
+
+# Source-Hash: dcfaba29a5b5fed9
+# Review: required
+# AI-Provider: openai-codex
+# AI-Model: gpt-6.1-sol
+# English: "Yarrow"
+#: packages/nodes/src/lawn/definition.edit.ts
+#: packages/nodes/src/lawn/parametrics-flowers.tsx
+#, fuzzy
+msgid "node.lawn.flower.yarrow"
+msgstr "西洋蓍草"
+
+# Source-Hash: 7e1339c4b845d886
+# Review: required
+# AI-Provider: openai-codex
+# AI-Model: gpt-6.1-sol
+# English: "Add flower species"
+#: packages/nodes/src/lawn/parametrics-flowers.tsx
+#, fuzzy
+msgid "node.lawn.flowers.add"
+msgstr "添加花卉品种"
+
+# Source-Hash: 7f0aeaa21a4db5dd
+# Review: required
+# AI-Provider: openai-codex
+# AI-Model: gpt-6.1-sol
+# English: "Flower color"
+#: packages/nodes/src/lawn/parametrics-flowers.tsx
+#, fuzzy
+msgid "node.lawn.flowers.color"
+msgstr "花朵颜色"
+
+# Source-Hash: 4aed265a219ce316
+# Review: required
+# AI-Provider: openai-codex
+# AI-Model: gpt-6.1-sol
+# English: "Custom flower color"
+#: packages/nodes/src/lawn/parametrics-flowers.tsx
+#, fuzzy
+msgid "node.lawn.flowers.customColor"
+msgstr "自定义花朵颜色"
+
+# Source-Hash: f1d7f1165c117232
+# Review: required
+# AI-Provider: openai-codex
+# AI-Model: gpt-6.1-sol
+# English: "Choose up to three species and a positive flower density. Flowers are off until you choose them; winter has no blooms."
+#: packages/nodes/src/lawn/parametrics-flowers.tsx
+#, fuzzy
+msgid "node.lawn.flowers.help"
+msgstr "最多选择三个品种，并将花朵密度设为大于零的值。选择前不会显示花朵；冬季不开放。"
+
+# Source-Hash: 9b66e76a5d117c67
+# Review: required
+# AI-Provider: openai-codex
+# AI-Model: gpt-6.1-sol
+# English: "Flower mix"
+#: packages/nodes/src/lawn/parametrics-flowers.tsx
+#, fuzzy
+msgid "node.lawn.flowers.mix"
+msgstr "花卉混合"
+
+# Source-Hash: 95267ae7a8f281d5
+# Review: required
+# AI-Provider: openai-codex
+# AI-Model: gpt-6.1-sol
+# English: "Remove species"
+#: packages/nodes/src/lawn/parametrics-flowers.tsx
+#, fuzzy
+msgid "node.lawn.flowers.remove"
+msgstr "移除品种"
+
+# Source-Hash: e3f4676ea89ca3a3
+# Review: required
+# AI-Provider: openai-codex
+# AI-Model: gpt-6.1-sol
+# English: "Relative share"
+#: packages/nodes/src/lawn/parametrics-flowers.tsx
+#, fuzzy
+msgid "node.lawn.flowers.share"
+msgstr "相对比例"
+
+# Source-Hash: 155c313d644b5d3f
+# Review: required
+# AI-Provider: openai-codex
+# AI-Model: gpt-6.1-sol
+# English: "Species"
+#: packages/nodes/src/lawn/parametrics-flowers.tsx
+#, fuzzy
+msgid "node.lawn.flowers.species"
+msgstr "品种"
+
+# Source-Hash: 6f3d67fb06a78225
+# Review: required
+# AI-Provider: openai-codex
+# AI-Model: gpt-6.1-sol
+# English: "Lawn"
+#: packages/nodes/src/i18n/definition-messages.ts
+#, fuzzy
+msgid "node.lawn.label"
+msgstr "草坪"
+
+# Source-Hash: 0af6e13274516304
+# Review: required
+# AI-Provider: openai-codex
+# AI-Model: gpt-6.1-sol
+# English: "Flower heads per square meter"
+#: packages/nodes/src/lawn/definition.edit.ts
+#, fuzzy
+msgid "node.lawn.parameters.flowerDensity"
+msgstr "每平方米花头数"
+
+# Source-Hash: ff74f2c8fc64aa3a
+# Review: required
+# AI-Provider: openai-codex
+# AI-Model: gpt-6.1-sol
+# English: "Season"
+#: packages/nodes/src/lawn/parametrics-flowers.tsx
+#, fuzzy
+msgid "node.lawn.parameters.season"
+msgstr "季节"
+
+# Source-Hash: d181c54ad41c5858
+# Review: required
+# AI-Provider: openai-codex
+# AI-Model: gpt-6.1-sol
+# English: "Autumn"
+#: packages/nodes/src/lawn/parametrics-flowers.tsx
+#, fuzzy
+msgid "node.lawn.season.autumn"
+msgstr "秋季"
+
+# Source-Hash: 36a83e12c87eb96a
+# Review: required
+# AI-Provider: openai-codex
+# AI-Model: gpt-6.1-sol
+# English: "Spring"
+#: packages/nodes/src/lawn/parametrics-flowers.tsx
+#, fuzzy
+msgid "node.lawn.season.spring"
+msgstr "春季"
+
+# Source-Hash: 0ccbd59008f8e62c
+# Review: required
+# AI-Provider: openai-codex
+# AI-Model: gpt-6.1-sol
+# English: "Summer"
+#: packages/nodes/src/lawn/parametrics-flowers.tsx
+#, fuzzy
+msgid "node.lawn.season.summer"
+msgstr "夏季"
+
+# Source-Hash: 9da21b5019bd861a
+# Review: required
+# AI-Provider: openai-codex
+# AI-Model: gpt-6.1-sol
+# English: "Winter"
+#: packages/nodes/src/lawn/parametrics-flowers.tsx
+#, fuzzy
+msgid "node.lawn.season.winter"
+msgstr "冬季"
+
+# Source-Hash: b8cb8406230fb19a
+# Review: required
+# AI-Provider: openai-codex
+# AI-Model: gpt-6.1-sol
+# English: "Remove stroke"
+#: packages/nodes/src/lawn/parametrics-flowers.tsx
+#, fuzzy
+msgid "node.lawn.strokes.remove"
+msgstr "移除笔画"
+
+# Source-Hash: ef04d2ea78c1dfe4
+# Review: required
+# AI-Provider: openai-codex
+# AI-Model: gpt-6.1-sol
+# English: "Brush strokes"
+#: packages/nodes/src/lawn/parametrics-flowers.tsx
+#, fuzzy
+msgid "node.lawn.strokes.title"
+msgstr "笔刷笔画"
+
+# Source-Hash: 9659377b49ba0d79
+# Review: required
+# AI-Provider: openai-codex
+# AI-Model: gpt-6.1-sol
+# English: "Draw area"
+#: packages/nodes/src/lawn/definition.edit.ts
+#, fuzzy
+msgid "node.lawn.tool.area"
+msgstr "绘制区域"
+
+# Source-Hash: 1a38e9b342b83677
+# Review: required
+# AI-Provider: openai-codex
+# AI-Model: gpt-6.1-sol
+# English: "Brush lawn"
+#: packages/nodes/src/lawn/definition.edit.ts
+#, fuzzy
+msgid "node.lawn.tool.brush"
+msgstr "涂刷草坪"
+
+# Source-Hash: be07125731528d14
+# Review: required
+# AI-Provider: openai-codex
+# AI-Model: gpt-6.1-sol
+# English: "Brush effect"
+#: packages/nodes/src/lawn/definition.edit.ts
+#, fuzzy
+msgid "node.lawn.tool.effect"
+msgstr "笔刷效果"
+
+# Source-Hash: fd620884179c3891
+# Review: required
+# AI-Provider: openai-codex
+# AI-Model: gpt-6.1-sol
+# English: "Keep lawn mix"
+#: packages/nodes/src/lawn/definition.edit.ts
+#, fuzzy
+msgid "node.lawn.tool.existingMix"
+msgstr "保留草坪混合配置"
+
+# Source-Hash: 37913b64ebb2d275
+# Review: required
+# AI-Provider: openai-codex
+# AI-Model: gpt-6.1-sol
+# English: "Uses this lawn’s species and density. Configure flowers in the inspector first."
+#: packages/nodes/src/lawn/definition.edit.ts
+#, fuzzy
+msgid "node.lawn.tool.existingMixHelp"
+msgstr "使用此草坪的品种和密度。请先在检查器中配置花朵。"
+
+# Source-Hash: f0eeadd3db22cad3
+# Review: required
+# AI-Provider: openai-codex
+# AI-Model: gpt-6.1-sol
+# English: "Flower species"
+#: packages/nodes/src/lawn/definition.edit.ts
+#, fuzzy
+msgid "node.lawn.tool.flowerSpecies"
+msgstr "花卉品种"
+
+# Source-Hash: 4aca8a0d9a69fcbb
+# Review: required
+# AI-Provider: openai-codex
+# AI-Model: gpt-6.1-sol
+# English: "Lawn tool"
+#: packages/nodes/src/lawn/definition.edit.ts
+#, fuzzy
+msgid "node.lawn.tool.mode"
+msgstr "草坪工具"
+
+# Source-Hash: 6aacbdce0ae7d3c0
+# Review: required
+# AI-Provider: openai-codex
+# AI-Model: gpt-6.1-sol
+# English: "Brush radius"
+#: packages/nodes/src/lawn/definition.edit.ts
+#, fuzzy
+msgid "node.lawn.tool.radius"
+msgstr "笔刷半径"
+
+# Source-Hash: e4bd32c922e7d5df
+# Review: required
+# AI-Provider: openai-codex
+# AI-Model: gpt-6.1-sol
+# English: "Replaces the lawn’s flower mix with this species when the stroke is committed."
+#: packages/nodes/src/lawn/definition.edit.ts
+#, fuzzy
+msgid "node.lawn.tool.replaceMix"
+msgstr "确认笔画时，将草坪的花卉混合配置替换为此品种。"
+
+# Source-Hash: 09f612f006a9af29
+# Review: required
+# AI-Provider: openai-codex
+# AI-Model: gpt-6.1-sol
+# English: "Brush strength"
+#: packages/nodes/src/lawn/definition.edit.ts
+#, fuzzy
+msgid "node.lawn.tool.strength"
+msgstr "笔刷强度"
 
 # Source-Hash: a9e2d7b215696e2a
 # Review: required
@@ -28415,6 +29948,292 @@ msgstr "{diameter}\" 存水弯"
 msgid "node.pipeTrap.tool.rTRotate"
 msgstr "R/T 旋转"
 
+# Source-Hash: 8332ab41e22958f1
+# Review: required
+# AI-Provider: anthropic
+# AI-Model: claude-opus-5-5
+# Review-Notes: Offline coding-assistant draft in architectural/editor context; no translation-provider call; fluent human review required.
+# English: "Area"
+#: packages/nodes/src/planting/area-control.tsx
+#, fuzzy
+msgid "node.planting.area.label"
+msgstr "面积"
+
+# Source-Hash: 2eb202d82486a2ea
+# Review: required
+# AI-Provider: anthropic
+# AI-Model: claude-opus-5-5
+# Review-Notes: Offline coding-assistant draft in architectural/editor context; no translation-provider call; fluent human review required.
+# English: "This area would put the outline outside the supported Site bounds."
+#: packages/nodes/src/planting/area-control.tsx
+#, fuzzy
+msgid "node.planting.area.outsideSite"
+msgstr "此面积会使轮廓超出场地支持的范围。"
+
+# Source-Hash: 3ffcba4a89842257
+# Review: required
+# AI-Provider: anthropic
+# AI-Model: claude-opus-5-5
+# Review-Notes: Offline coding-assistant draft in architectural/editor context; no translation-provider call; fluent human review required.
+# English: "An organic bed of layered plants, with soil or mulch and optional edging."
+#: packages/nodes/src/i18n/definition-messages.ts
+#, fuzzy
+msgid "node.planting.description"
+msgstr "分层植物组成的自然种植床，铺土壤或覆盖物，可选镶边。"
+
+# Source-Hash: 985dadd009185cae
+# Review: required
+# AI-Provider: anthropic
+# AI-Model: claude-opus-5-5
+# Review-Notes: Offline coding-assistant draft in architectural/editor context; no translation-provider call; fluent human review required.
+# English: "Planting bed"
+#: packages/nodes/src/i18n/definition-messages.ts
+#, fuzzy
+msgid "node.planting.label"
+msgstr "种植床"
+
+# Source-Hash: 4d58f6ce90b44de9
+# Review: required
+# AI-Provider: anthropic
+# AI-Model: claude-opus-5-5
+# Review-Notes: Offline coding-assistant draft in architectural/editor context; no translation-provider call; fluent human review required.
+# English: "Add plant"
+#: packages/nodes/src/planting/plants-panel.tsx
+#, fuzzy
+msgid "node.planting.plants.add"
+msgstr "添加植物"
+
+# Source-Hash: 7f0aeaa21a4db5dd
+# Review: required
+# AI-Provider: anthropic
+# AI-Model: claude-opus-5-5
+# Review-Notes: Offline coding-assistant draft in architectural/editor context; no translation-provider call; fluent human review required.
+# English: "Flower color"
+#: packages/nodes/src/planting/plants-panel.tsx
+#, fuzzy
+msgid "node.planting.plants.flowerColour"
+msgstr "花色"
+
+# Source-Hash: df1490f97b2a8ed3
+# Review: required
+# AI-Provider: anthropic
+# AI-Model: claude-opus-5-5
+# Review-Notes: Offline coding-assistant draft in architectural/editor context; no translation-provider call; fluent human review required.
+# English: "Flowers"
+#: packages/nodes/src/planting/plants-panel.tsx
+#, fuzzy
+msgid "node.planting.plants.flowers"
+msgstr "花"
+
+# Source-Hash: a812fbea83a50111
+# Review: required
+# AI-Provider: anthropic
+# AI-Model: claude-opus-5-5
+# Review-Notes: Offline coding-assistant draft in architectural/editor context; no translation-provider call; fluent human review required.
+# English: "Habit"
+#: packages/nodes/src/planting/plants-panel.tsx
+#, fuzzy
+msgid "node.planting.plants.habit"
+msgstr "株形"
+
+# Source-Hash: 5a0034bbb698f3cf
+# Review: required
+# AI-Provider: anthropic
+# AI-Model: claude-opus-5-5
+# Review-Notes: Offline coding-assistant draft in architectural/editor context; no translation-provider call; fluent human review required.
+# English: "Ball"
+#: packages/nodes/src/planting/plants-panel.tsx
+#, fuzzy
+msgid "node.planting.plants.habit.ball"
+msgstr "球形"
+
+# Source-Hash: e653669adc447902
+# Review: required
+# AI-Provider: anthropic
+# AI-Model: claude-opus-5-5
+# Review-Notes: Offline coding-assistant draft in architectural/editor context; no translation-provider call; fluent human review required.
+# English: "Carpet"
+#: packages/nodes/src/planting/plants-panel.tsx
+#, fuzzy
+msgid "node.planting.plants.habit.carpet"
+msgstr "地毯状"
+
+# Source-Hash: 7f6812f905ca4912
+# Review: required
+# AI-Provider: anthropic
+# AI-Model: claude-opus-5-5
+# Review-Notes: Offline coding-assistant draft in architectural/editor context; no translation-provider call; fluent human review required.
+# English: "Mound"
+#: packages/nodes/src/planting/plants-panel.tsx
+#, fuzzy
+msgid "node.planting.plants.habit.mound"
+msgstr "丘状"
+
+# Source-Hash: da5fad5e1ca95cc0
+# Review: required
+# AI-Provider: anthropic
+# AI-Model: claude-opus-5-5
+# Review-Notes: Offline coding-assistant draft in architectural/editor context; no translation-provider call; fluent human review required.
+# English: "Spike"
+#: packages/nodes/src/planting/plants-panel.tsx
+#, fuzzy
+msgid "node.planting.plants.habit.spike"
+msgstr "穗状"
+
+# Source-Hash: f1513585eb49da6c
+# Review: required
+# AI-Provider: anthropic
+# AI-Model: claude-opus-5-5
+# Review-Notes: Offline coding-assistant draft in architectural/editor context; no translation-provider call; fluent human review required.
+# English: "Tuft"
+#: packages/nodes/src/planting/plants-panel.tsx
+#, fuzzy
+msgid "node.planting.plants.habit.tuft"
+msgstr "丛状"
+
+# Source-Hash: 646ef0fbcbc58edf
+# Review: required
+# AI-Provider: anthropic
+# AI-Model: claude-opus-5-5
+# Review-Notes: Offline coding-assistant draft in architectural/editor context; no translation-provider call; fluent human review required.
+# English: "Height"
+#: packages/nodes/src/planting/plants-panel.tsx
+#, fuzzy
+msgid "node.planting.plants.height"
+msgstr "高度"
+
+# Source-Hash: 3a1d9a5d3f1a9f45
+# Review: required
+# AI-Provider: anthropic
+# AI-Model: claude-opus-5-5
+# Review-Notes: Offline coding-assistant draft in architectural/editor context; no translation-provider call; fluent human review required.
+# English: "One to eight plant types. Back is away from the seen side (+Z); edge is nearest it. Spread is the mature width; spacing and relative share control the mix."
+#: packages/nodes/src/planting/plants-panel.tsx
+#, fuzzy
+msgid "node.planting.plants.help"
+msgstr "一到八种植物。后排远离观看面（+Z），边缘离它最近。冠幅是成株宽度；间距和相对占比控制混合。"
+
+# Source-Hash: d7ee1cefa20d0e32
+# Review: required
+# AI-Provider: anthropic
+# AI-Model: claude-opus-5-5
+# Review-Notes: Offline coding-assistant draft in architectural/editor context; no translation-provider call; fluent human review required.
+# English: "Layer"
+#: packages/nodes/src/planting/plants-panel.tsx
+#, fuzzy
+msgid "node.planting.plants.layer"
+msgstr "层次"
+
+# Source-Hash: 7ceade8f25b58fe9
+# Review: required
+# AI-Provider: anthropic
+# AI-Model: claude-opus-5-5
+# Review-Notes: Offline coding-assistant draft in architectural/editor context; no translation-provider call; fluent human review required.
+# English: "Back"
+#: packages/nodes/src/planting/plants-panel.tsx
+#, fuzzy
+msgid "node.planting.plants.layer.back"
+msgstr "后排"
+
+# Source-Hash: fd827b3002a47b84
+# Review: required
+# AI-Provider: anthropic
+# AI-Model: claude-opus-5-5
+# Review-Notes: Offline coding-assistant draft in architectural/editor context; no translation-provider call; fluent human review required.
+# English: "Edge"
+#: packages/nodes/src/planting/plants-panel.tsx
+#, fuzzy
+msgid "node.planting.plants.layer.edge"
+msgstr "边缘"
+
+# Source-Hash: 23f876845c5fdc93
+# Review: required
+# AI-Provider: anthropic
+# AI-Model: claude-opus-5-5
+# Review-Notes: Offline coding-assistant draft in architectural/editor context; no translation-provider call; fluent human review required.
+# English: "Middle"
+#: packages/nodes/src/planting/plants-panel.tsx
+#, fuzzy
+msgid "node.planting.plants.layer.mid"
+msgstr "中层"
+
+# Source-Hash: 7464eb69b02c406f
+# Review: required
+# AI-Provider: anthropic
+# AI-Model: claude-opus-5-5
+# Review-Notes: Offline coding-assistant draft in architectural/editor context; no translation-provider call; fluent human review required.
+# English: "Leaf color"
+#: packages/nodes/src/planting/plants-panel.tsx
+#, fuzzy
+msgid "node.planting.plants.leafColour"
+msgstr "叶色"
+
+# Source-Hash: e29c1c7319695de8
+# Review: required
+# AI-Provider: anthropic
+# AI-Model: claude-opus-5-5
+# Review-Notes: Offline coding-assistant draft in architectural/editor context; no translation-provider call; fluent human review required.
+# English: "Plant {number}"
+#: packages/nodes/src/planting/plants-panel.tsx
+#, fuzzy
+msgid "node.planting.plants.plant"
+msgstr "植物 {number}"
+
+# Source-Hash: cba96f4ea5bb84e6
+# Review: required
+# AI-Provider: anthropic
+# AI-Model: claude-opus-5-5
+# Review-Notes: Offline coding-assistant draft in architectural/editor context; no translation-provider call; fluent human review required.
+# English: "Remove plant"
+#: packages/nodes/src/planting/plants-panel.tsx
+#, fuzzy
+msgid "node.planting.plants.remove"
+msgstr "移除植物"
+
+# Source-Hash: e3f4676ea89ca3a3
+# Review: required
+# AI-Provider: anthropic
+# AI-Model: claude-opus-5-5
+# Review-Notes: Offline coding-assistant draft in architectural/editor context; no translation-provider call; fluent human review required.
+# English: "Relative share"
+#: packages/nodes/src/planting/plants-panel.tsx
+#, fuzzy
+msgid "node.planting.plants.share"
+msgstr "相对占比"
+
+# Source-Hash: e4698e83d02beb6c
+# Review: required
+# AI-Provider: anthropic
+# AI-Model: claude-opus-5-5
+# Review-Notes: Offline coding-assistant draft in architectural/editor context; no translation-provider call; fluent human review required.
+# English: "Spacing"
+#: packages/nodes/src/planting/plants-panel.tsx
+#, fuzzy
+msgid "node.planting.plants.spacing"
+msgstr "间距"
+
+# Source-Hash: 324677a79ab15e22
+# Review: required
+# AI-Provider: anthropic
+# AI-Model: claude-opus-5-5
+# Review-Notes: Offline coding-assistant draft in architectural/editor context; no translation-provider call; fluent human review required.
+# English: "Spread"
+#: packages/nodes/src/planting/plants-panel.tsx
+#, fuzzy
+msgid "node.planting.plants.spread"
+msgstr "冠幅"
+
+# Source-Hash: 687b54aac7170f4b
+# Review: required
+# AI-Provider: anthropic
+# AI-Model: claude-opus-5-5
+# Review-Notes: Offline coding-assistant draft in architectural/editor context; no translation-provider call; fluent human review required.
+# English: "Plants"
+#: packages/nodes/src/planting/plants-panel.tsx
+#, fuzzy
+msgid "node.planting.plants.title"
+msgstr "植物"
+
 # Source-Hash: 0efe82436b915f6d
 # Review: required
 # AI-Provider: claude-code
@@ -28624,6 +30443,28 @@ msgstr "样式"
 #, fuzzy
 msgid "node.ridgeVent.panel.width"
 msgstr "宽度"
+
+# Source-Hash: 0df24275817d421b
+# Review: required
+# AI-Provider: anthropic
+# AI-Model: claude-opus-5-5
+# Review-Notes: Offline coding-assistant draft in architectural/editor context; no translation-provider call; fluent human review required.
+# English: "A boulder or outcrop on the ground that can rise through floors."
+#: packages/nodes/src/i18n/definition-messages.ts
+#, fuzzy
+msgid "node.rock.description"
+msgstr "放在地面上的巨石或露头，可穿过楼板。"
+
+# Source-Hash: d2a6d9070a13dcc5
+# Review: required
+# AI-Provider: anthropic
+# AI-Model: claude-opus-5-5
+# Review-Notes: Offline coding-assistant draft in architectural/editor context; no translation-provider call; fluent human review required.
+# English: "Rock"
+#: packages/nodes/src/i18n/definition-messages.ts
+#, fuzzy
+msgid "node.rock.label"
+msgstr "岩石"
 
 # Source-Hash: c6d3976b4eb80586
 # Review: required
@@ -34839,6 +36680,62 @@ msgstr "带编号圆圈的持久结构轴线。"
 msgid "node.structuralGrid.label"
 msgstr "结构轴网"
 
+# Source-Hash: 953a0fa0fa0cdd5a
+# Review: required
+# English: "A seeded garden tree, rooted on the Site ground."
+#: packages/nodes/src/i18n/definition-messages.ts
+#, fuzzy
+msgid "node.tree.description"
+msgstr "由随机种子生成、扎根于场地地面的庭院树木。"
+
+# Source-Hash: 32f9f40b4513e783
+# Review: required
+# English: "Tree"
+#: packages/nodes/src/i18n/definition-messages.ts
+#, fuzzy
+msgid "node.tree.label"
+msgstr "树木"
+
+# Source-Hash: e7e8803af151e5a7
+# Review: required
+# English: "Plant the trunk outside the building footprint."
+#: packages/nodes/src/tree/placement-message.ts
+#, fuzzy
+msgid "node.tree.placement.insideBuilding"
+msgstr "请将树干种在建筑占地范围之外。"
+
+# Source-Hash: 0fc909bd43acb876
+# Review: required
+# English: "The tree cannot be planted here. Choose another ground position."
+#: packages/nodes/src/tree/placement-message.ts
+#, fuzzy
+msgid "node.tree.placement.invalid"
+msgstr "无法在此处种植树木。请选择地面上的其他位置。"
+
+# Source-Hash: d2bb985f38a13d39
+# Review: required
+# English: "Choose a Site before planting a tree."
+#: packages/nodes/src/tree/placement-message.ts
+#, fuzzy
+msgid "node.tree.placement.noSite"
+msgstr "种植树木前，请先选择场地。"
+
+# Source-Hash: ee292fa43e81e186
+# Review: required
+# English: "This building transform cannot be used for tree placement."
+#: packages/nodes/src/tree/placement-message.ts
+#, fuzzy
+msgid "node.tree.placement.transform"
+msgstr "无法使用此建筑的变换来放置树木。"
+
+# Source-Hash: 324677a79ab15e22
+# Review: required
+# English: "Spread"
+#: packages/nodes/src/tree/spread-control.tsx
+#, fuzzy
+msgid "node.tree.spread.label"
+msgstr "冠幅"
+
 # Source-Hash: 36b714210f25c284
 # Review: required
 # AI-Provider: claude-code
@@ -38868,6 +40765,15 @@ msgstr "天空"
 msgid "viewer.daylight.time.blue"
 msgstr "蓝调时刻"
 
+# Source-Hash: bbe32d215ec26c48
+# Review: required
+# English: "Dawn"
+#: packages/viewer/src/ui/components/render-settings-menu.tsx
+#: packages/viewer/src/ui/components/sky-control.tsx
+#, fuzzy
+msgid "viewer.daylight.time.dawn"
+msgstr "黎明"
+
 # Source-Hash: cbeb868b31e2efcb
 # Review: required
 # AI-Provider: claude-code
@@ -39296,9 +41202,50 @@ msgstr "漫游：{state}"
 # English: "Shutters"
 #: packages/viewer/src/components/viewer/glb-scene.tsx
 #: packages/viewer/src/systems/interactive/callout-actions.ts
+#: packages/viewer/src/ui/components/walkthrough-touch-controls.tsx
 #, fuzzy
 msgid "viewer.walkthrough.shutters"
 msgstr "护窗板"
+
+# Source-Hash: d7cf5045c01b2eb9
+# Review: required
+# English: "Close"
+#: packages/viewer/src/ui/components/walkthrough-touch-controls.tsx
+#, fuzzy
+msgid "viewer.walkthroughTouch.close"
+msgstr "关闭"
+
+# Source-Hash: f6bb8786828d83ab
+# Review: required
+# English: "Crouch"
+#: packages/viewer/src/ui/components/walkthrough-touch-controls.tsx
+#, fuzzy
+msgid "viewer.walkthroughTouch.crouch"
+msgstr "蹲下"
+
+# Source-Hash: 938aacb119b29dc1
+# Review: required
+# English: "Exit"
+#: packages/viewer/src/ui/components/walkthrough-touch-controls.tsx
+#, fuzzy
+msgid "viewer.walkthroughTouch.exit"
+msgstr "退出"
+
+# Source-Hash: 8f7bdd564c509359
+# Review: required
+# English: "Interact"
+#: packages/viewer/src/ui/components/walkthrough-touch-controls.tsx
+#, fuzzy
+msgid "viewer.walkthroughTouch.interact"
+msgstr "交互"
+
+# Source-Hash: d2be4c4b179a0f21
+# Review: required
+# English: "Jump"
+#: packages/viewer/src/ui/components/walkthrough-touch-controls.tsx
+#, fuzzy
+msgid "viewer.walkthroughTouch.jump"
+msgstr "跳跃"
 
 # Source-Hash: 4da8b3678ed77b45
 # Review: human

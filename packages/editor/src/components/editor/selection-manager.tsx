@@ -115,6 +115,7 @@ import { roomKeyForZone } from '../../lib/room-zone-routing'
 import {
   emitCanvasNodeSelection,
   enterBuildingFromCanvas,
+  isSelectableSiteNode,
   resolveCanvasBuildingId,
   resolveCanvasSelectionNode,
   resolveSelectedIdsForNodeClick,
@@ -141,15 +142,14 @@ import { armGroupMove3d } from './group-move-3d'
 import { classifyParticipant } from './group-transform-shared'
 import { swallowNextClick } from './node-arrow-handles'
 import { RoomHighlight3D } from './room-highlight'
-import { setEditorThreeContext } from './three-context-bridge'
 
 const isNodeInCurrentLevel = (node: AnyNode): boolean => {
   // Elevators are building-scoped, so they stay selectable across level filters.
   if (node.type === 'elevator') return true
   const currentLevelId = useViewer.getState().selection.levelId
   if (!currentLevelId) return true // No level selected, allow all
-  const nodeLevelId = resolveLevelId(node, useScene.getState().nodes)
-  return nodeLevelId === currentLevelId
+  const nodes = useScene.getState().nodes
+  return isSelectableSiteNode(node, nodes) || resolveLevelId(node, nodes) === currentLevelId
 }
 
 type PaintInteraction = {
@@ -606,7 +606,7 @@ const SELECTION_STRATEGIES: Record<Phase, SelectionStrategy> = {
       useViewer.getState().setSelection({ buildingId: (node as BuildingNode).id })
     },
     handleDeselect: () => {
-      useViewer.getState().setSelection({ buildingId: null })
+      useViewer.getState().setSelection({ buildingId: null, selectedIds: [] })
     },
     isValid: (node) => node.type === 'building',
   },
@@ -702,20 +702,10 @@ export const SelectionManager = () => {
     [],
   )
   const mode = useEditor((s) => s.mode)
-  // The canvas element — cursor styling must land here, not on `document.body`:
-  // the editor wraps the canvas in a div with a custom `cursor: url(...)`, which
-  // (being a closer ancestor) overrides any body cursor over the canvas.
   const glDomElement = useThree((s) => s.gl.domElement)
   const camera = useThree((s) => s.camera)
   const raycaster = useThree((s) => s.raycaster)
   const setHoverHighlightMode = useViewer((s) => s.setHoverHighlightMode)
-
-  // Publish the live three context for DOM-level sessions (group pick-up
-  // move) that raycast the 3D view from outside the R3F tree.
-  useEffect(() => {
-    setEditorThreeContext({ camera, raycaster, domElement: glDomElement })
-    return () => setEditorThreeContext(null)
-  }, [camera, raycaster, glDomElement])
   const modifierKeysRef = useRef<SelectionModifierKeys>({
     meta: false,
     ctrl: false,
@@ -1618,13 +1608,15 @@ export const SelectionManager = () => {
       // From site the house is one thing: a hit anywhere on it picks its
       // building and goes inside, where the next click picks a room or element.
       if (useEditor.getState().phase === 'site') {
-        if (!enterBuildingFromCanvas(node)) return
-        event.stopPropagation()
-        clickHandledRef.current = true
-        setTimeout(() => {
-          clickHandledRef.current = false
-        }, 50)
-        return
+        if (enterBuildingFromCanvas(node)) {
+          event.stopPropagation()
+          clickHandledRef.current = true
+          setTimeout(() => {
+            clickHandledRef.current = false
+          }, 50)
+          return
+        }
+        if (!isSelectableSiteNode(node, useScene.getState().nodes)) return
       }
 
       if (isNodeInCurrentLevel(node) && roomPickingEnabled()) {
@@ -1890,11 +1882,14 @@ export const SelectionManager = () => {
       })
       // From site the click picks the whole building, so the hover shows it.
       if (useEditor.getState().phase === 'site') {
-        const buildingId = resolveCanvasBuildingId(node, useScene.getState().nodes)
-        if (!buildingId) return
-        event.stopPropagation()
-        useViewer.getState().setHoveredId(buildingId as AnyNodeId)
-        return
+        const nodes = useScene.getState().nodes
+        const buildingId = resolveCanvasBuildingId(node, nodes)
+        if (buildingId) {
+          event.stopPropagation()
+          useViewer.getState().setHoveredId(buildingId as AnyNodeId)
+          return
+        }
+        if (!isSelectableSiteNode(node, nodes)) return
       }
 
       if (node.type === 'building' || node.type === 'site') return
@@ -1925,7 +1920,10 @@ export const SelectionManager = () => {
         selectedIds: useViewer.getState().selection.selectedIds,
       })
       const nodeId =
-        useEditor.getState().phase === 'site' ? resolveCanvasBuildingId(node, nodes) : node.id
+        useEditor.getState().phase === 'site'
+          ? (resolveCanvasBuildingId(node, nodes) ??
+            (isSelectableSiteNode(node, nodes) ? node.id : null))
+          : node.id
       if (nodeId && useViewer.getState().hoveredId === nodeId) {
         useViewer.setState({ hoveredId: null })
       }
@@ -2365,9 +2363,17 @@ const EditorOutlinerSync = () => {
     void registryVersion
     let idsToHighlight: string[] = []
 
-    // 1. Site outlines the building; inside it, the selection.
+    // Site elements take precedence over the building context's outline.
     if (phase === 'site') {
-      if (selection.buildingId) idsToHighlight = [selection.buildingId]
+      idsToHighlight = Array.from(
+        new Set([...selection.selectedIds, ...previewSelectedIds]),
+      ).filter((id) => {
+        const node = nodes[id as AnyNodeId]
+        return node && isSelectableSiteNode(node, nodes)
+      })
+      if (idsToHighlight.length === 0 && selection.buildingId) {
+        idsToHighlight = [selection.buildingId]
+      }
     } else {
       idsToHighlight = Array.from(new Set([...selection.selectedIds, ...previewSelectedIds]))
     }

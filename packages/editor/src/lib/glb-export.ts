@@ -9,11 +9,13 @@ import {
   getLevelDisplayName,
   hidesDescendants,
   isNodeKindEnabled,
+  isOpenAirRoom,
   isOperationDoorType,
   itemClipRegistry,
   type LevelNode,
   levelBaseElevationAt,
   nodeRegistry,
+  openPlanRoomGroups,
   sceneRegistry,
   useScene,
   type WindowNode,
@@ -359,6 +361,7 @@ export async function preparePortableSceneFromViewer(
   sceneGroup: Object3D,
   nodes: Record<string, AnyNode>,
   options: GlbExportOptions = {},
+  format: 'glb' | 'usdz' = 'glb',
 ): Promise<GlbExport> {
   emitter.emit('thumbnail:before-capture', undefined)
   const restoreLevels = snapLevelsToTruePositions()
@@ -372,7 +375,7 @@ export async function preparePortableSceneFromViewer(
     restoreLevels()
     emitter.emit('thumbnail:after-capture', undefined)
   }
-  return completeSceneExportPreparation(preparation)
+  return completeSceneExportPreparation(preparation, format)
 }
 
 /** Serialise a prepared scene; callers own the deadline (see `exportSceneToGlb`). */
@@ -564,6 +567,7 @@ function resolveNormalMapDecompressor(options: GlbExportOptions): {
 
 async function completeSceneExportPreparation(
   preparation: SceneExportPreparation,
+  format: 'glb' | 'usdz' = 'glb',
 ): Promise<GlbExport> {
   const decompressor = resolveNormalMapDecompressor(preparation.options)
   try {
@@ -573,6 +577,7 @@ async function completeSceneExportPreparation(
     const { options } = preparation
     const byReference = (options.textures ?? 'embed') === 'reference'
     const normalizeOptions = {
+      format,
       preserveNormalMap: (texture: THREE.Texture) =>
         byReference && getPascalTextureRef(texture) !== null,
     }
@@ -824,6 +829,7 @@ function buildBakeGeometryContext(
 
   return {
     resolve,
+    sceneNodes: nodes,
     children,
     siblings,
     parent,
@@ -1882,6 +1888,8 @@ function stampIdentity(
     }
   })
 
+  // Open-plan room groups, computed once: /viewer lights each group as one space (see rooms.ts).
+  const openPlanGroups = openPlanRoomGroups(nodes)
   for (const [id, original] of registryEntries) {
     const node = nodes[id]
     const target = cloneByOriginal.get(original)
@@ -1933,6 +1941,11 @@ function stampIdentity(
       extras.polygon = zone.polygon
       if (zone.holes?.length) extras.holes = zone.holes
       extras.color = zone.color
+      // Open-air rooms (porch/deck/patio, or left open on a side) are lit as outdoors in /viewer,
+      // the same as the live editor; stamp it so the bake matches (core `isOpenAirRoom`).
+      if (isOpenAirRoom(nodes, zone)) extras.open = true
+      const group = openPlanGroups.get(id)
+      if (group) extras.group = group
       target.visible = true
     }
     if (node.type === 'spawn') {

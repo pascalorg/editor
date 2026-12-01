@@ -3,6 +3,7 @@
 import { type AnyNodeId, emitter, type NodeEvent, sceneRegistry, useScene } from '@pascal-app/core'
 import { useThree } from '@react-three/fiber'
 import { useEffect } from 'react'
+import { selectionClickAllowed } from '../../lib/pointer-gesture'
 import useViewer from '../../store/use-viewer'
 import { selectionModifiersFromEvent } from '../lib/selection-modifiers'
 import {
@@ -53,7 +54,7 @@ export function ViewerSelectionManager() {
     const onCanvasClick = (event: MouseEvent) => {
       const viewer = useViewer.getState()
       if (event.button !== 0 || viewer.walkthroughMode) return
-      if (viewer.cameraDragging || viewer.inputDragging) return
+      if (!selectionClickAllowed(viewer.cameraDragging, viewer.inputDragging)) return
       const frame = requestAnimationFrame(() => {
         pendingClicks.delete(frame)
         if (useViewer.getState().walkthroughMode) return
@@ -91,6 +92,8 @@ function ViewerOutlineSync() {
   const selectedIds = useViewer((s) => s.selection.selectedIds)
   const externalSelectedIds = useViewer((s) => s.externalSelectedIds)
   const hoveredId = useViewer((s) => s.hoveredId)
+  const pointedIds = useViewer((s) => s.pointedIds)
+  const hoverHighlightMode = useViewer((s) => s.hoverHighlightMode)
   const outliner = useViewer((s) => s.outliner)
   const geometryRevision = useViewer((s) => s.geometryRevision)
   const walkthrough = useViewer((s) => s.walkthroughMode)
@@ -100,7 +103,17 @@ function ViewerOutlineSync() {
     void geometryRevision
     outliner.selectedObjects.length = 0
     outliner.hoveredObjects.length = 0
-    if (walkthrough) return
+    if (walkthrough) {
+      if (hoverHighlightMode !== 'point') return
+      const highlighted = new Set<string>(pointedIds)
+      const hovered = hoveredId ? nodes[hoveredId as AnyNodeId] : undefined
+      if (hovered && hovered.type !== 'zone') highlighted.add(hovered.id)
+      for (const id of highlighted) {
+        const object = sceneRegistry.nodes.get(id)
+        if (object) outliner.hoveredObjects.push(object)
+      }
+      return
+    }
     for (const id of new Set([...selectedIds, ...externalSelectedIds])) {
       const object = sceneRegistry.nodes.get(id)
       if (object) outliner.selectedObjects.push(object)
@@ -110,7 +123,17 @@ function ViewerOutlineSync() {
       const object = sceneRegistry.nodes.get(hovered.id)
       if (object) outliner.hoveredObjects.push(object)
     }
-  }, [selectedIds, externalSelectedIds, hoveredId, outliner, nodes, geometryRevision, walkthrough])
+  }, [
+    selectedIds,
+    externalSelectedIds,
+    hoveredId,
+    pointedIds,
+    hoverHighlightMode,
+    outliner,
+    nodes,
+    geometryRevision,
+    walkthrough,
+  ])
 
   useEffect(
     () => () => {

@@ -3,6 +3,7 @@ import {
   type AnyNodeId,
   beginScenePreview,
   emitter,
+  findLevelAncestorId,
   hasPointAskHandler,
   type NodeEvent,
   type PointAskStatus,
@@ -19,13 +20,22 @@ import {
 import { sceneViewBounds, sceneViewPose } from '@pascal-app/core/agent-operations'
 import { retractNodes, useViewer } from '@pascal-app/viewer'
 import { cameraPoseStore, useFollowPascal } from '@pascal-app/viewer/ui'
-import { type Object3D, Vector2, Vector3 } from 'three'
+import {
+  type Camera,
+  Matrix3,
+  type Object3D,
+  type PerspectiveCamera,
+  Raycaster,
+  Vector2,
+  Vector3,
+} from 'three'
+import { getEditorFloorplanContext } from '../../components/editor/floorplan-context-bridge'
 import {
   resolveRoofSegmentSelectionTarget,
   roomForEvent,
 } from '../../components/editor/selection-manager'
 import { getEditorThreeContext } from '../../components/editor/three-context-bridge'
-import { resolveEditorRoomHit } from '../../hooks/use-selected-room'
+import { resolveEditorRoomHit, resolvePlanRoomHit } from '../../hooks/use-selected-room'
 import useEditor, { getActiveContinuationContext } from '../../store/use-editor'
 import useInteractionScope from '../../store/use-interaction-scope'
 import {
@@ -37,8 +47,13 @@ import {
   usePointAsk,
   type WorldBox,
 } from '../../store/use-point-ask'
-import { isViewVisible, VIEW_3D } from '../../store/view-layout'
+import { isViewVisible, VIEW_2D, VIEW_3D } from '../../store/view-layout'
 import { keyCyclableContinuationContext } from '../continuation'
+import {
+  captureEnrichedRegion,
+  type EnrichedCapture,
+  EnrichmentFallbackError,
+} from '../enriched-capture/enrich'
 import { resolveCanvasSelectionNode } from '../selection-routing'
 import { triggerSFX } from '../sfx-bus'
 import { buildPointContext } from './build-context'
@@ -56,35 +71,50 @@ import {
 import { outlineBox } from './outline-box'
 import { resolvePointPick } from './pick'
 import { createPin } from './pin-machine'
-import { canvasRect, projectBox, unionRect } from './projector'
+import {
+  canvasRect,
+  preferredPointViewport,
+  projectBoxIn,
+  unionRect,
+  viewportRect,
+} from './projector'
 import {
   formatRegionSize,
   isRegionBigEnough,
   nearestEdgePoint,
   rankInRegion,
   rectFromDrag,
+  regionFootprint,
   regionFractions,
   regionLabel,
   regionSizeMetres,
 } from './region'
 import { planRetry } from './retry'
 import { pointCommitEvent } from './scene-commit'
-import type { Rect } from './types'
+import { POINT_ASK_CURSOR, type PointViewport, type Rect, type WorldFootprint } from './types'
+
+export { POINT_ASK_CURSOR }
 
 // Point and ask's session (the owner, 8 October): the mode's entry and exit, what the pointer
 // picks, the bubble's lifecycle, the send, and the pins' link to the chat and the scene. It owns
 // no pixels: the overlay draws from `usePointAsk`, this module writes to it.
 
 const CROP_WAIT_MS = 1_500
+const ENRICHED_CROP_WAIT_MS = 12_000
+type SessionCrop = CapturedCrop & { enriched?: EnrichedCapture }
+let enrichedRegions = false
+let freeClick = false
 
 type Down = {
   x: number
   y: number
   moved: boolean
+  surface: PointViewport
   hover: PointHover | null
   capturedAt: string
   camera: PointCamera | null
-  crop: Promise<CapturedCrop | null>
+  crop: Promise<SessionCrop | null>
+  cropController?: AbortController
   shift: boolean
 }
 
@@ -96,7 +126,8 @@ let stopSession: (() => void) | null = null
 function pickFor(event: NodeEvent, alt: boolean, selectedTargetIds: readonly string[]) {
   const editor = useEditor.getState()
   const nodes = useScene.getState().nodes as Record<string, AnyNode>
-  const levelId = useViewer.getState().selection.levelId ?? null
+  // Walkthrough and Drone show the entire building, so elements on any floor are pickable.
+  const levelId = editor.isFirstPersonMode ? null : (useViewer.getState().selection.levelId ?? null)
   return resolvePointPick({
     event,
     alt,
@@ -166,14 +197,45 @@ function hoverFromEvent(event: NodeEvent): PointHover | null {
   const point = event.position as [number, number, number]
   const normal = (event.normal ?? [0, 1, 0]) as [number, number, number]
   const hit: PointHit = { point, normal, ...(pick.face ? { face: pick.face } : {}) }
-  return { target, ambiguous: pick.ambiguous, hit }
+  return { target, ambiguous: pick.ambiguous, hit, viewport: '3d' }
 }
 
 // ─── the camera the person pointed from ─────────────────────────────────────
 
-function currentCamera(): PointCamera | null {
+function currentCamera(
+  viewport: PointViewport = preferredPointViewport() ?? '3d',
+  hitPoint?: readonly [number, number, number],
+): PointCamera | null {
+  if (viewport === '2d') {
+    return getEditorFloorplanContext()?.getCamera() ?? null
+  }
+  const editor = useEditor.getState()
+  const rect = viewportRect('3d') ?? canvasRect('3d')
+  if (editor.isFirstPersonMode) {
+    const three = getEditorThreeContext()
+    if (!(three && rect)) return null
+    three.camera.updateMatrixWorld(true)
+    const eye = three.camera.getWorldPosition(new Vector3())
+    const forward = three.camera.getWorldDirection(new Vector3())
+    const dist = hitPoint
+      ? Math.min(
+          50,
+          Math.max(0.5, eye.distanceTo(new Vector3(hitPoint[0], hitPoint[1], hitPoint[2]))),
+        )
+      : 8
+    const target = eye.clone().addScaledVector(forward, dist)
+    const fov = (three.camera as PerspectiveCamera).isPerspectiveCamera
+      ? (three.camera as PerspectiveCamera).fov
+      : 50
+    return {
+      position: [eye.x, eye.y, eye.z],
+      target: [target.x, target.y, target.z],
+      fov,
+      aspect: rect.width / Math.max(1, rect.height),
+      projection: 'perspective',
+    }
+  }
   const pose = cameraPoseStore.getState().pose
-  const rect = canvasRect()
   if (!(pose && rect)) return null
   return {
     position: pose.position,
@@ -193,14 +255,24 @@ let suspendedTool: ReturnType<typeof useEditor.getState>['toolMode'] | null = nu
 let cDown: number | null = null
 let leaveOnClose = false
 
-/** Whether the mode can start now: a host answers asks, the view is 3D, nothing else holds the pointer. */
+/** Whether the mode can start now: a host answers asks, a 2D or 3D scene view is open, nothing else holds the pointer. */
 export function canPoint(): boolean {
   if (!hasPointAskHandler()) return false
   const editor = useEditor.getState()
-  if (!isViewVisible(editor, VIEW_3D) || editor.isFirstPersonMode || editor.isPreviewMode)
+  // Preview walkthrough / drone stays commentable; non-walkthrough preview remains a clean showcase.
+  if (
+    (editor.isPreviewMode && !editor.isFirstPersonMode) ||
+    editor.isCaptureMode ||
+    editor.workspaceMode !== 'edit'
+  ) {
     return false
-  if (editor.workspaceMode !== 'edit') return false
-  return !!getEditorThreeContext()
+  }
+  const can3d = isViewVisible(editor, VIEW_3D) && Boolean(getEditorThreeContext())
+  const can2d =
+    !editor.isFirstPersonMode &&
+    isViewVisible(editor, VIEW_2D) &&
+    Boolean(getEditorFloorplanContext())
+  return can3d || can2d
 }
 
 /**
@@ -210,6 +282,9 @@ export function canPoint(): boolean {
  */
 function cIsOurs(): boolean {
   const editor = useEditor.getState()
+  if (editor.isFirstPersonMode) {
+    return useInteractionScope.getState().scope.kind === 'idle'
+  }
   if (editor.mode !== 'select' && editor.mode !== 'build') return false
   if (useInteractionScope.getState().scope.kind !== 'idle') return false
   return keyCyclableContinuationContext(getActiveContinuationContext()) === null
@@ -247,6 +322,8 @@ export function leavePointMode() {
   cDown = null
   leaveOnClose = false
   regionCandidates = null
+  lastEvent = null
+  lastPointer = null
   const viewer = useViewer.getState()
   viewer.setHoveredId(null)
   viewer.setPointedIds(null)
@@ -264,12 +341,11 @@ export function leavePointMode() {
   }
 }
 
-const CURSOR =
-  "url(\"data:image/svg+xml;utf8,<svg xmlns='http://www.w3.org/2000/svg' width='28' height='28' viewBox='0 0 28 28'><path d='M5 3l15 7.2-6.4 1.9-2.3 6.4z' fill='%23a99bff' stroke='%2316171b' stroke-width='1.4' stroke-linejoin='round'/><rect x='15' y='15' width='11' height='9' rx='3' fill='%23edece9' stroke='%2316171b' stroke-width='1'/><text x='20.5' y='22' font-family='system-ui,sans-serif' font-size='7.5' font-weight='700' text-anchor='middle' fill='%2316171b'>C</text></svg>\") 5 3, crosshair"
-
 function setCursor(on: boolean) {
   const canvas = getEditorThreeContext()?.domElement
-  if (canvas) canvas.style.cursor = on ? CURSOR : ''
+  if (canvas) canvas.style.cursor = on ? POINT_ASK_CURSOR : ''
+  const svg = getEditorFloorplanContext()?.svgElement
+  if (svg && !on) svg.style.cursor = ''
 }
 
 // ─── the bubble ─────────────────────────────────────────────────────────────
@@ -278,28 +354,43 @@ function openBubble(
   targets: BubbleTarget[],
   hit: PointHit,
   gesture: PointBubble['gesture'],
-  down: Pick<Down, 'crop' | 'capturedAt' | 'camera'> | null,
+  down: Pick<Down, 'crop' | 'cropController' | 'capturedAt' | 'camera'> | null,
   area?: PointBubble['area'],
   changesAsk?: PointBubble['changesAsk'],
+  extra?: {
+    locationLabel?: string
+    region?: [number, number, number, number]
+    viewport?: PointViewport
+  },
 ) {
   const state = usePointAsk.getState()
+  if (state.bubble && state.bubble.capturedAt !== (down?.capturedAt ?? '')) {
+    cancelCrop(state.bubble.capturedAt)
+    downCrops.delete(state.bubble.capturedAt)
+    regionFootprintBuilders.delete(state.bubble.capturedAt)
+  }
   // Asking for more starts from an empty field; the words just sent are not a draft to come back to.
   const draft = changesAsk
     ? ''
     : (state.bubble?.draft ?? state.drafts[targets[0]?.id ?? area?.ids.join() ?? ''] ?? '')
-  const frame = canvasRect()
+  const surface = extra?.viewport ?? preferredPointViewport() ?? '3d'
+  const frame = viewportRect(surface) ?? canvasRect(surface)
   const crop = down?.crop
+  const region = extra?.region ?? (area && frame ? regionFractions(area.rect, frame) : undefined)
   const bubble: PointBubble = {
     targets,
     anchor: hit.point,
     hit,
     gesture,
     capturedAt: down?.capturedAt ?? new Date().toISOString(),
-    camera: down?.camera ?? currentCamera(),
+    camera: down?.camera ?? currentCamera(surface, hit.point),
     crop: { state: crop ? 'pending' : 'none' },
     draft,
     error: null,
-    ...(area && frame ? { area, region: regionFractions(area.rect, frame) } : {}),
+    viewport: surface,
+    ...(area ? { area } : {}),
+    ...(region ? { region } : {}),
+    ...(extra?.locationLabel ? { locationLabel: extra.locationLabel } : {}),
     ...(changesAsk ? { changesAsk } : {}),
   }
   state.openBubble(bubble)
@@ -311,38 +402,134 @@ function openBubble(
     )
   if (crop) {
     const opened = bubble
-    crop.then(
-      (value) => {
-        const current = usePointAsk.getState().bubble
-        if (!(current && current.capturedAt === opened.capturedAt)) return
-        usePointAsk.getState().patchBubble({
-          crop: value
-            ? {
-                state: 'ready',
-                dataUrl: value.dataUrl,
-                width: value.width,
-                height: value.height,
-                marked: false,
-              }
-            : { state: 'failed' },
-        })
-      },
-      () => undefined,
-    )
+    if (down?.cropController) cropControllers.set(opened.capturedAt, down.cropController)
+    crop
+      .then(
+        (value) => {
+          const current = usePointAsk.getState().bubble
+          if (!(current && current.capturedAt === opened.capturedAt)) return
+          usePointAsk.getState().patchBubble({
+            crop: value
+              ? {
+                  state: 'ready',
+                  dataUrl: value.dataUrl,
+                  width: value.width,
+                  height: value.height,
+                  marked: false,
+                  ...(value.enriched ? { enriched: value.enriched } : {}),
+                }
+              : { state: 'failed' },
+            ...(value?.enriched && current.area
+              ? (() => {
+                  const nextAnchor = value.enriched.world.center
+                  const nextFootprint = nextAnchor
+                    ? alignFootprintToCenter(
+                        nextAnchor,
+                        current.footprint,
+                        current.hit.normal,
+                        regionFootprintBuilders.get(opened.capturedAt),
+                      )
+                    : undefined
+                  return {
+                    area: { ...current.area, ids: visibleNodeIds(value.enriched), more: 0 },
+                    camera: value.enriched.camera,
+                    ...(nextAnchor ? { anchor: nextAnchor } : {}),
+                    ...(nextFootprint ? { footprint: nextFootprint } : {}),
+                  }
+                })()
+              : value?.enriched
+                ? { camera: value.enriched.camera }
+                : {}),
+          })
+          if (value?.enriched && current.area) {
+            const ids = visibleNodeIds(value.enriched)
+            useViewer.getState().setPointedIds(ids.length ? (ids as never) : null)
+          }
+        },
+        () => undefined,
+      )
+      .finally(() => {
+        if (cropControllers.get(opened.capturedAt) === down?.cropController) {
+          cropControllers.delete(opened.capturedAt)
+        }
+      })
   }
   downCrops.set(bubble.capturedAt, crop ?? Promise.resolve(null))
 }
 
 /** The pending crop of each bubble, kept so a send can wait for it. */
-const downCrops = new Map<string, Promise<CapturedCrop | null>>()
+const downCrops = new Map<string, Promise<SessionCrop | null>>()
+const cropControllers = new Map<string, AbortController>()
+const regionFootprintBuilders = new Map<
+  string,
+  (point: [number, number, number], normal: [number, number, number]) => WorldFootprint | null
+>()
+
+function cancelCrop(capturedAt: string) {
+  const controller = cropControllers.get(capturedAt)
+  if (!controller) return
+  cropControllers.delete(capturedAt)
+  controller.abort()
+}
+
+function makeCameraRay(
+  camera: Camera,
+  rect: { left: number; top: number; width: number; height: number },
+) {
+  const raycaster = new Raycaster()
+  return (x: number, y: number) => {
+    raycaster.setFromCamera(
+      new Vector2(((x - rect.left) / rect.width) * 2 - 1, -((y - rect.top) / rect.height) * 2 + 1),
+      camera,
+    )
+    const { origin, direction } = raycaster.ray
+    return {
+      origin: [origin.x, origin.y, origin.z] as [number, number, number],
+      direction: [direction.x, direction.y, direction.z] as [number, number, number],
+    }
+  }
+}
+
+function alignFootprintToCenter(
+  center: [number, number, number],
+  fallback: WorldFootprint | undefined,
+  hitNormal: [number, number, number],
+  build?: (
+    point: [number, number, number],
+    normal: [number, number, number],
+  ) => WorldFootprint | null,
+): WorldFootprint | undefined {
+  const normal = fallback?.normal ?? hitNormal
+  const recomputed = build?.(center, normal)
+  if (recomputed) return recomputed
+  if (!fallback) return undefined
+  const dx = center[0] - fallback.center[0]
+  const dy = center[1] - fallback.center[1]
+  const dz = center[2] - fallback.center[2]
+  return {
+    center,
+    normal: fallback.normal,
+    corners: fallback.corners.map(([x, y, z]) => [x + dx, y + dy, z + dz]),
+  }
+}
+
+function visibleNodeIds(capture: EnrichedCapture): string[] {
+  return [...new Set(capture.visible.flatMap((entry) => (entry.id ? [entry.id] : [])))]
+}
 
 export function closeBubble(kind: 'send' | 'dismiss' = 'dismiss') {
   const state = usePointAsk.getState()
   const bubble = state.bubble
   if (!bubble) return
   // Words that were not sent are kept for the next time the same element is pointed at.
-  if (kind === 'dismiss') state.rememberDraft(bubble.targets[0]?.id ?? '', bubble.draft)
+  if (kind === 'dismiss') {
+    cancelCrop(bubble.capturedAt)
+    state.rememberDraft(bubble.targets[0]?.id ?? '', bubble.draft)
+  } else {
+    cropControllers.delete(bubble.capturedAt)
+  }
   downCrops.delete(bubble.capturedAt)
+  regionFootprintBuilders.delete(bubble.capturedAt)
   if (bubble.area) state.setRegion(null)
   state.closeBubble(kind)
   useViewer.getState().setPointedIds(null)
@@ -352,11 +539,26 @@ export function closeBubble(kind: 'send' | 'dismiss' = 'dismiss') {
   }
 }
 
-function startCrop(hover: PointHover | null): Promise<CapturedCrop | null> {
+function startCrop(
+  hover: PointHover | null,
+  surface: PointViewport,
+  signal?: AbortSignal,
+): Promise<CapturedCrop | null> {
   if (!hover?.target.box) return Promise.resolve(null)
-  const rect = projectBox(hover.target.box)
+  const rect = projectBoxIn(hover.target.box, surface)
   if (!rect) return Promise.resolve(null)
-  return captureViewCrop(rect).then(
+  if (surface === '2d') {
+    const floorplan = getEditorFloorplanContext()
+    if (!floorplan) return Promise.resolve(null)
+    return floorplan.captureCrop(rect, { pad: 0.25, signal }).then(
+      (crop) => crop,
+      (error) => {
+        console.debug('[point-ask] no picture:', error instanceof Error ? error.message : error)
+        return null
+      },
+    )
+  }
+  return captureViewCrop(rect, { signal }).then(
     (crop) => crop,
     (error) => {
       console.debug('[point-ask] no picture:', error instanceof Error ? error.message : error)
@@ -369,6 +571,28 @@ function startCrop(hover: PointHover | null): Promise<CapturedCrop | null> {
 
 let down: Down | null = null
 
+function surfaceForEventTarget(target: EventTarget | null): PointViewport | null {
+  if (!target) return null
+  const editor = useEditor.getState()
+  const three = getEditorThreeContext()
+  if (isViewVisible(editor, VIEW_3D) && three && target === three.domElement) {
+    return '3d'
+  }
+  const floorplan = getEditorFloorplanContext()
+  if (
+    !editor.isFirstPersonMode &&
+    isViewVisible(editor, VIEW_2D) &&
+    floorplan &&
+    (target === floorplan.svgElement ||
+      (typeof Node !== 'undefined' &&
+        target instanceof Node &&
+        floorplan.svgElement.contains(target)))
+  ) {
+    return '2d'
+  }
+  return null
+}
+
 /**
  * What is under a page point, found by raycasting the scene's registered nodes: the pick for a press
  * that lands before any hover was read (a fast click, a touch, which has no hover at all). The same
@@ -376,7 +600,7 @@ let down: Down | null = null
  */
 function pickAtPoint(x: number, y: number): PointHover | null {
   const three = getEditorThreeContext()
-  const rect = canvasRect()
+  const rect = canvasRect('3d')
   if (!(three && rect)) return null
   three.raycaster.setFromCamera(
     new Vector2(((x - rect.left) / rect.width) * 2 - 1, -((y - rect.top) / rect.height) * 2 + 1),
@@ -396,11 +620,14 @@ function pickAtPoint(x: number, y: number): PointHover | null {
     const node = id ? nodes[id] : undefined
     if (hidden || !node) continue
     const local = hit.object.worldToLocal(hit.point.clone())
+    const normal = hit.face?.normal
+      .clone()
+      .applyNormalMatrix(new Matrix3().getNormalMatrix(hit.object.matrixWorld))
     const event = {
       node,
       position: [hit.point.x, hit.point.y, hit.point.z],
       localPosition: [local.x, local.y, local.z],
-      normal: hit.face ? [hit.face.normal.x, hit.face.normal.y, hit.face.normal.z] : undefined,
+      normal: normal ? [normal.x, normal.y, normal.z] : undefined,
       faceIndex: hit.faceIndex,
       object: hit.object,
       stopPropagation: () => undefined,
@@ -411,30 +638,122 @@ function pickAtPoint(x: number, y: number): PointHover | null {
   return null
 }
 
+/** Pick what is under a page point on the 2D floorplan using the same room-first + Alt rules. */
+function pickAt2DPoint(x: number, y: number): PointHover | null {
+  const floorplan = getEditorFloorplanContext()
+  if (!floorplan) return null
+  const hit = floorplan.pickAtScreenPoint(x, y)
+  if (!hit) return null
+  const state = usePointAsk.getState()
+  const selectedTargetIds = state.bubble?.targets.map((t) => t.id) ?? []
+  const editor = useEditor.getState()
+  const nodes = useScene.getState().nodes as Record<string, AnyNode>
+  const levelId = useViewer.getState().selection.levelId ?? null
+
+  let resolvedNode = hit.nodeId ? nodes[hit.nodeId] : undefined
+  if (resolvedNode) {
+    resolvedNode = resolveCanvasSelectionNode({
+      node: resolvedNode,
+      nodes,
+      selectedIds: useViewer.getState().selection.selectedIds,
+    })
+    if (
+      (resolvedNode.type === 'building' || resolvedNode.type === 'site') &&
+      editor.phase !== 'site'
+    ) {
+      resolvedNode = undefined
+    } else if (
+      resolvedNode.type !== 'elevator' &&
+      levelId &&
+      resolveLevelId(resolvedNode, nodes) !== levelId
+    ) {
+      resolvedNode = undefined
+    }
+  }
+
+  const roomZoneId = hit.roomZoneId && nodes[hit.roomZoneId] ? hit.roomZoneId : null
+  let pickedId: string | null = null
+  let ambiguous = false
+  let face: PointHit['face']
+
+  if (
+    resolvedNode &&
+    (resolvedNode.type === 'wall' ||
+      resolvedNode.type === 'slab' ||
+      resolvedNode.type === 'ceiling') &&
+    roomZoneId &&
+    !state.alt &&
+    !selectedTargetIds.includes(roomZoneId)
+  ) {
+    pickedId = roomZoneId
+    ambiguous = true
+    face = 'top'
+  } else if (resolvedNode && resolvedNode.type !== 'zone') {
+    pickedId = resolvedNode.id
+    if (
+      resolvedNode.type === 'wall' ||
+      resolvedNode.type === 'slab' ||
+      resolvedNode.type === 'ceiling'
+    ) {
+      face = 'top'
+    }
+  } else if (roomZoneId) {
+    pickedId = roomZoneId
+  }
+
+  if (!pickedId) return null
+  const target = cachedTarget(pickedId)
+  if (!target) return null
+  return {
+    target,
+    ambiguous,
+    hit: {
+      point: hit.point,
+      normal: hit.normal,
+      ...(face ? { face } : {}),
+    },
+    viewport: '2d',
+  }
+}
+
 function onPointerDown(event: PointerEvent) {
   const state = usePointAsk.getState()
   if (!state.active || event.button !== 0) return
-  const canvas = getEditorThreeContext()?.domElement
-  if (!canvas || event.target !== canvas) return
+  const surface = surfaceForEventTarget(event.target)
+  if (!surface) return
+  if (surface === '2d' && getEditorFloorplanContext()?.isSpacePanPressed()) return
+  // This capture listener may run before the pin layer's outside-dismiss listener.
+  if (state.cardFor && state.pins[state.cardFor]?.behavior === 'persistent') {
+    if (document.querySelector('[role="dialog"][aria-modal="true"]')) return
+    event.preventDefault()
+    event.stopImmediatePropagation()
+    state.openCard(null)
+    return
+  }
   event.preventDefault()
   event.stopImmediatePropagation()
   // A touch has no hover: its press names what it lands on, and shows the outline at once.
   const hover =
-    state.hover && event.pointerType !== 'touch'
-      ? state.hover
-      : pickAtPoint(event.clientX, event.clientY)
+    surface === '2d'
+      ? pickAt2DPoint(event.clientX, event.clientY)
+      : state.hover && state.hover.viewport !== '2d' && event.pointerType !== 'touch'
+        ? state.hover
+        : pickAtPoint(event.clientX, event.clientY)
   if (hover && hover !== state.hover) {
     state.setHover(hover)
     useViewer.getState().setHoveredId(hover.target.id as AnyNodeId)
   }
+  const cropController = new AbortController()
   down = {
     x: event.clientX,
     y: event.clientY,
     moved: false,
+    surface,
     hover,
     capturedAt: new Date().toISOString(),
-    camera: currentCamera(),
-    crop: startCrop(hover),
+    camera: currentCamera(surface, hover?.hit.point),
+    crop: startCrop(hover, surface, cropController.signal),
+    cropController,
     shift: event.shiftKey,
   }
 }
@@ -442,9 +761,12 @@ function onPointerDown(event: PointerEvent) {
 // ─── a region: a view dragged out on the canvas, not a selection ────────────
 
 /** The camera's ray through a page point, for measuring a rectangle on the ground. */
-function cameraRay(x: number, y: number) {
+function cameraRay(x: number, y: number, viewport: PointViewport = '3d') {
+  if (viewport === '2d') {
+    return getEditorFloorplanContext()?.cameraRay(x, y) ?? null
+  }
   const three = getEditorThreeContext()
-  const rect = canvasRect()
+  const rect = canvasRect('3d')
   if (!(three && rect)) return null
   three.raycaster.setFromCamera(
     new Vector2(((x - rect.left) / rect.width) * 2 - 1, -((y - rect.top) / rect.height) * 2 + 1),
@@ -472,7 +794,9 @@ let regionPreviewAt = 0
 
 function candidatesForRegion() {
   const nodes = useScene.getState().nodes as Record<string, AnyNode>
-  const levelId = useViewer.getState().selection.levelId
+  const levelId = useEditor.getState().isFirstPersonMode
+    ? null
+    : useViewer.getState().selection.levelId
   const found: { id: string; box: WorldBox }[] = []
   for (const node of Object.values(nodes)) {
     if (!REGION_KINDS.has(node.type) || node.visible === false) continue
@@ -484,26 +808,30 @@ function candidatesForRegion() {
 }
 
 /** The live preview of a region: what its rectangle would take is outlined while it is dragged. */
-function previewRegion(rect: Rect, now: number) {
+function previewRegion(rect: Rect, now: number, surface: PointViewport) {
   if (now - regionPreviewAt < 80) return
   regionPreviewAt = now
   regionCandidates ??= candidatesForRegion()
   const { ids } = rankInRegion(
-    regionCandidates.map(({ id, box }) => ({ id, rect: projectBox(box) })),
+    regionCandidates.map(({ id, box }) => ({ id, rect: projectBoxIn(box, surface) })),
     rect,
   )
   useViewer.getState().setPointedIds(ids.length ? (ids as never) : null)
 }
 
 function updateRegionDrag(press: Down, event: PointerEvent) {
-  const bounds = canvasRect()
+  const bounds = viewportRect(press.surface)
   if (!bounds) return
   const rect = rectFromDrag(
     { x: press.x, y: press.y },
     { x: event.clientX, y: event.clientY },
     { x0: bounds.left, y0: bounds.top, x1: bounds.right, y1: bounds.bottom },
   )
-  const size = regionSizeMetres(rect, cameraRay, levelFloorY())
+  const floorY =
+    press.surface === '2d'
+      ? (getEditorFloorplanContext()?.getLevelY() ?? levelFloorY())
+      : levelFloorY()
+  const size = regionSizeMetres(rect, (x, y) => cameraRay(x, y, press.surface), floorY)
   const state = usePointAsk.getState()
   state.setRegion({
     rect,
@@ -514,19 +842,21 @@ function updateRegionDrag(press: Down, event: PointerEvent) {
   // A region has no pick: the chip and the hover outline step aside while it is drawn.
   if (state.hover) state.setHover(null)
   useViewer.getState().setHoveredId(null)
-  previewRegion(rect, event.timeStamp)
+  previewRegion(rect, event.timeStamp, press.surface)
 }
 
 /** The elements of the level in view that show inside the rectangle, the biggest first. */
-function elementsInRegion(rect: Rect) {
+function elementsInRegion(rect: Rect, surface: PointViewport) {
   const nodes = useScene.getState().nodes as Record<string, AnyNode>
-  const levelId = useViewer.getState().selection.levelId
+  const levelId = useEditor.getState().isFirstPersonMode
+    ? null
+    : useViewer.getState().selection.levelId
   const candidates: { id: string; rect: Rect | null }[] = []
   for (const node of Object.values(nodes)) {
     if (!REGION_KINDS.has(node.type) || node.visible === false) continue
     if (levelId && resolveLevelId(node, nodes) !== levelId) continue
     const box = worldBoxOf(nodes, node.id)
-    candidates.push({ id: node.id, rect: box ? projectBox(box) : null })
+    candidates.push({ id: node.id, rect: box ? projectBoxIn(box, surface) : null })
   }
   return rankInRegion(candidates, rect)
 }
@@ -544,8 +874,55 @@ const REGION_KINDS = new Set([
   'shelf',
 ])
 
+function regionCenterHit(rect: Rect, surface: PointViewport): PointHit {
+  const center = { x: (rect.x0 + rect.x1) / 2, y: (rect.y0 + rect.y1) / 2 }
+  if (surface === '2d') {
+    const surfaceHit = pickAt2DPoint(center.x, center.y)?.hit
+    if (surfaceHit) return surfaceHit
+    const floorplan = getEditorFloorplanContext()
+    const world = floorplan?.screenToWorld(center.x, center.y)
+    const planeY = floorplan?.getLevelY() ?? levelFloorY()
+    return { point: world ?? [0, planeY, 0], normal: [0, 1, 0] }
+  }
+  const surfaceHit = pickAtPoint(center.x, center.y)?.hit
+  if (surfaceHit) return surfaceHit
+  // Empty ground has no registered node: only then fall back to the level plane.
+  const planeY = levelFloorY()
+  const ray = cameraRay(center.x, center.y, '3d')
+  const t = ray && ray.direction[1] < -1e-6 ? (planeY - ray.origin[1]) / ray.direction[1] : null
+  const point: [number, number, number] =
+    ray && t !== null && t >= 0
+      ? [ray.origin[0] + ray.direction[0] * t, planeY, ray.origin[2] + ray.direction[2] * t]
+      : (cameraPoseStore.getState().pose?.target ?? [0, planeY, 0])
+  return { point, normal: [0, 1, 0] }
+}
+
+function captureRegionCrop(
+  rect: Rect,
+  surface: PointViewport,
+  signal?: AbortSignal,
+): Promise<SessionCrop> {
+  if (surface === '2d') {
+    const floorplan = getEditorFloorplanContext()
+    if (!floorplan) return Promise.reject(new Error('The 2D plan view is not ready'))
+    return floorplan.captureCrop(rect, { pad: 0, signal })
+  }
+  if (!enrichedRegions) return captureViewCrop(rect, { pad: 0, signal })
+  return captureEnrichedRegion(rect, { pad: 0, signal }).then(
+    (enriched) => ({ ...enriched.crop, enriched }),
+    (error) => {
+      if (error instanceof EnrichmentFallbackError) {
+        console.debug('[point-ask] enriched map unavailable, keeping photo:', error.message)
+        return error.crop
+      }
+      throw error
+    },
+  )
+}
+
 /** The press became a drag and was let go: the shutter fires and a bubble opens on the rectangle. */
 function finishRegion(press: Down, event: PointerEvent) {
+  press.cropController?.abort()
   const state = usePointAsk.getState()
   const region = state.region
   regionCandidates = null
@@ -555,9 +932,11 @@ function finishRegion(press: Down, event: PointerEvent) {
     return
   }
   const rect = region.rect
+  const surface = press.surface
   state.setRegion({ ...region, settled: true, flashKey: region.flashKey + 1 })
   if (state.playful) triggerSFX('sfx:snapshot-capture')
-  const crop = captureViewCrop(rect, { pad: 0 }).then(
+  const cropController = new AbortController()
+  const crop = captureRegionCrop(rect, surface, cropController.signal).then(
     (value) => value,
     (error) => {
       console.debug(
@@ -567,41 +946,71 @@ function finishRegion(press: Down, event: PointerEvent) {
       return null
     },
   )
-  const { ids, more } = elementsInRegion(rect)
+  const { ids, more } = elementsInRegion(rect, surface)
   const release = { x: event.clientX, y: event.clientY }
   const click = nearestEdgePoint(rect, release)
-  // The pin plants on the ground under where the finger let go (the level's floor when the ray misses).
-  const planeY = levelFloorY()
-  const ray = cameraRay(release.x, release.y)
-  const t = ray && ray.direction[1] < -1e-6 ? (planeY - ray.origin[1]) / ray.direction[1] : null
-  const point: [number, number, number] =
-    ray && t !== null && t > 0
-      ? [ray.origin[0] + ray.direction[0] * t, planeY, ray.origin[2] + ray.direction[2] * t]
-      : (cameraPoseStore.getState().pose?.target ?? [0, planeY, 0])
+  const hit = regionCenterHit(rect, surface)
+  const three = surface === '3d' ? getEditorThreeContext() : null
+  const bounds = viewportRect(surface)
+  const rayFn =
+    surface === '2d'
+      ? (x: number, y: number) => cameraRay(x, y, '2d')
+      : three && bounds
+        ? (() => {
+            const camera = three.camera.clone()
+            camera.updateMatrixWorld(true)
+            return makeCameraRay(camera, bounds)
+          })()
+        : (x: number, y: number) => cameraRay(x, y, '3d')
+  const footprint = regionFootprint(rect, rayFn, hit)
+  const camera = currentCamera(surface, hit.point) ?? press.camera
   openBubble(
     [],
-    { point, normal: [0, 1, 0] },
+    hit,
     'region',
-    { ...press, crop },
+    { ...press, camera, crop, cropController },
     { rect, click, ids, more },
+    undefined,
+    { viewport: surface },
   )
+  const opened = usePointAsk.getState().bubble
+  if (opened) {
+    regionFootprintBuilders.set(opened.capturedAt, (point, normal) =>
+      regionFootprint(rect, rayFn, { point, normal }),
+    )
+    if (footprint) state.patchBubble({ footprint })
+  }
 }
 
 function onPointerMove(event: PointerEvent) {
   const point = usePointAsk.getState()
-  // Over a pin, its card or the bubble the pointer is no longer on the scene: nothing is named.
-  if (
-    point.active &&
-    !down &&
-    point.hover &&
-    event.target !== getEditorThreeContext()?.domElement
-  ) {
-    point.setHover(null)
-    useViewer.getState().setHoveredId(null)
+  const surface = point.active ? surfaceForEventTarget(event.target) : null
+  if (point.active && !down) {
+    lastPointer = surface ? { x: event.clientX, y: event.clientY, surface } : null
+    if (!surface) {
+      if (point.hover) {
+        point.setHover(null)
+        useViewer.getState().setHoveredId(null)
+      }
+    } else if (surface === '2d') {
+      lastEvent = null
+      const hover = pickAt2DPoint(event.clientX, event.clientY)
+      point.setHover(hover)
+      useViewer.getState().setHoveredId((hover?.target.id as AnyNodeId | undefined) ?? null)
+    } else if (useEditor.getState().isFirstPersonMode) {
+      lastEvent = null
+      const hover = pickAtPoint(event.clientX, event.clientY)
+      point.setHover(hover)
+      useViewer.getState().setHoveredId((hover?.target.id as AnyNodeId | undefined) ?? null)
+    } else if (point.hover?.viewport === '2d') {
+      point.setHover(null)
+      useViewer.getState().setHoveredId(null)
+    }
   }
   if (!down) return
   if (!down.moved && Math.hypot(event.clientX - down.x, event.clientY - down.y) > CLICK_SLOP_PX) {
     down.moved = true
+    down.cropController?.abort()
     // A drag begun while composing re-points: the open bubble goes, its words are kept.
     if (usePointAsk.getState().bubble) closeBubble('dismiss')
   }
@@ -617,6 +1026,7 @@ function onPointerUp(event: PointerEvent) {
   event.preventDefault()
   event.stopImmediatePropagation()
   if (press.moved) {
+    updateRegionDrag(press, event)
     finishRegion(press, event)
     return
   }
@@ -626,22 +1036,135 @@ function onPointerUp(event: PointerEvent) {
 /** A native click that follows a press this mode took must not reach the scene. */
 function swallowCanvasClick(event: MouseEvent) {
   if (!usePointAsk.getState().active) return
-  const canvas = getEditorThreeContext()?.domElement
-  if (canvas && event.target === canvas) {
+  if (surfaceForEventTarget(event.target) !== null) {
     event.preventDefault()
     event.stopImmediatePropagation()
   }
 }
 
+function freePointHit(x: number, y: number, surface: PointViewport): PointHit {
+  if (surface === '2d') {
+    const floorplan = getEditorFloorplanContext()
+    const point = floorplan?.screenToWorld(x, y)
+    const planeY = floorplan?.getLevelY() ?? levelFloorY()
+    return { point: point ?? [0, planeY, 0], normal: [0, 1, 0] }
+  }
+  const three = getEditorThreeContext()
+  const rect = canvasRect('3d')
+  if (three && rect) {
+    three.raycaster.setFromCamera(
+      new Vector2(((x - rect.left) / rect.width) * 2 - 1, -((y - rect.top) / rect.height) * 2 + 1),
+      three.camera,
+    )
+    for (const hit of three.raycaster.intersectObjects([...sceneRegistry.nodes.values()], true)) {
+      let object: Object3D | null = hit.object
+      let hidden = false
+      for (; object; object = object.parent) {
+        if (!object.visible) {
+          hidden = true
+          break
+        }
+      }
+      if (hidden) continue
+      const normal = hit.face?.normal
+        .clone()
+        .applyNormalMatrix(new Matrix3().getNormalMatrix(hit.object.matrixWorld))
+      return {
+        point: [hit.point.x, hit.point.y, hit.point.z],
+        normal: normal ? [normal.x, normal.y, normal.z] : [0, 1, 0],
+      }
+    }
+  }
+  const planeY = levelFloorY()
+  const ray = cameraRay(x, y, '3d')
+  const t = ray && ray.direction[1] < -1e-6 ? (planeY - ray.origin[1]) / ray.direction[1] : null
+  const point: [number, number, number] =
+    ray && t !== null && t >= 0 && t <= 200
+      ? [ray.origin[0] + ray.direction[0] * t, planeY, ray.origin[2] + ray.direction[2] * t]
+      : ray
+        ? [
+            ray.origin[0] + ray.direction[0] * 6,
+            ray.origin[1] + ray.direction[1] * 6,
+            ray.origin[2] + ray.direction[2] * 6,
+          ]
+        : (cameraPoseStore.getState().pose?.target ?? [0, planeY, 0])
+  return { point, normal: [0, 1, 0] }
+}
+
+function localClickRect(x: number, y: number, surface: PointViewport): Rect | null {
+  const bounds = viewportRect(surface) ?? canvasRect(surface)
+  if (!bounds || bounds.width <= 0 || bounds.height <= 0) return null
+  const w = Math.min(240, bounds.width)
+  const h = Math.min(180, bounds.height)
+  const x0 = Math.max(bounds.left, Math.min(x - w / 2, bounds.right - w))
+  const y0 = Math.max(bounds.top, Math.min(y - h / 2, bounds.bottom - h))
+  return { x0, y0, x1: x0 + w, y1: y0 + h }
+}
+
+function freeLocationLabel(
+  hit: PointHit,
+  surface: PointViewport,
+  screenPoint?: { x: number; y: number },
+): string {
+  const nodes = useScene.getState().nodes as Record<string, AnyNode>
+  const levelId = useViewer.getState().selection.levelId
+  if (surface === '2d' && screenPoint) {
+    const planHit = getEditorFloorplanContext()?.pickAtScreenPoint(screenPoint.x, screenPoint.y)
+    const roomId = planHit?.roomZoneId
+    const roomName = roomId ? (nodes[roomId] as { name?: string } | undefined)?.name?.trim() : ''
+    if (roomName) return roomName
+  }
+  if (levelId) {
+    const roomKey =
+      resolveEditorRoomHit(null, levelId, [hit.point[0], hit.point[2]], '3d') ??
+      resolvePlanRoomHit(null, [hit.point[0], hit.point[2]])
+    const roomNode = roomKey ? nodes[roomKey.zoneId] : undefined
+    const roomName = (roomNode as { name?: string } | undefined)?.name?.trim()
+    if (roomName) return roomName
+    const level = nodes[levelId] as { name?: string; level?: number } | undefined
+    const levelName =
+      level?.name?.trim() || (level?.level !== undefined ? `Level ${level.level}` : '')
+    if (levelName) return levelName
+  }
+  return 'Point'
+}
+
 function handleClick(press: Down, shift: boolean) {
   const state = usePointAsk.getState()
   const hover = press.hover
+  const surface = press.surface
   if (!hover) {
-    if (state.bubble) closeBubble('dismiss')
+    press.cropController?.abort()
+    if (!freeClick) {
+      if (state.bubble) closeBubble('dismiss')
+      return
+    }
+    const hit = freePointHit(press.x, press.y, surface)
+    const locationLabel = freeLocationLabel(hit, surface, { x: press.x, y: press.y })
+    const frame = viewportRect(surface) ?? canvasRect(surface)
+    const rect = localClickRect(press.x, press.y, surface)
+    const cropController = rect ? new AbortController() : undefined
+    const capture: Promise<SessionCrop | null> = rect
+      ? captureRegionCrop(rect, surface, cropController?.signal)
+      : Promise.resolve(null)
+    const crop = capture.then(
+      (value) => value,
+      (error) => {
+        console.debug('[point-ask] no picture:', error instanceof Error ? error.message : error)
+        return null
+      },
+    )
+    const camera = currentCamera(surface, hit.point) ?? press.camera
+    openBubble([], hit, 'click', { ...press, camera, crop, cropController }, undefined, undefined, {
+      locationLabel,
+      viewport: surface,
+      ...(rect && frame ? { region: regionFractions(rect, frame) } : {}),
+    })
     return
   }
   const bubble = state.bubble
   if (bubble && shift) {
+    press.cropController?.abort()
     const has = bubble.targets.some((t) => t.id === hover.target.id)
     const targets = has
       ? bubble.targets.filter((t) => t.id !== hover.target.id)
@@ -653,7 +1176,9 @@ function handleClick(press: Down, shift: boolean) {
     return
   }
   // A plain click on another element while composing moves the bubble there and keeps the words.
-  openBubble([hover.target], hover.hit, 'click', press)
+  openBubble([hover.target], hover.hit, 'click', press, undefined, undefined, {
+    viewport: surface,
+  })
 }
 
 // ─── hover (the node events the viewer already raises) ──────────────────────
@@ -700,11 +1225,24 @@ function onAnyEvent(type: string | symbol, event: unknown) {
 }
 
 let lastEvent: NodeEvent | null = null
+let lastPointer: { x: number; y: number; surface: PointViewport } | null = null
 
 function replayHover() {
+  const state = usePointAsk.getState()
+  if (lastPointer?.surface === '2d') {
+    const hover = pickAt2DPoint(lastPointer.x, lastPointer.y)
+    state.setHover(hover)
+    useViewer.getState().setHoveredId((hover?.target.id as AnyNodeId | undefined) ?? null)
+    return
+  }
+  if (lastPointer?.surface === '3d' && useEditor.getState().isFirstPersonMode) {
+    const hover = pickAtPoint(lastPointer.x, lastPointer.y)
+    state.setHover(hover)
+    useViewer.getState().setHoveredId((hover?.target.id as AnyNodeId | undefined) ?? null)
+    return
+  }
   if (!lastEvent) return
   const hover = hoverFromEvent(lastEvent)
-  const state = usePointAsk.getState()
   state.setHover(hover)
   useViewer.getState().setHoveredId((hover?.target.id as AnyNodeId | undefined) ?? null)
 }
@@ -723,6 +1261,12 @@ function onKeyDown(event: KeyboardEvent) {
     return
   }
   if (event.key === 'Escape') {
+    if (
+      state.cardFor &&
+      state.pins[state.cardFor]?.behavior === 'persistent' &&
+      document.querySelector('[role="dialog"][aria-modal="true"]')
+    )
+      return
     if (state.cardFor) {
       state.openCard(null)
       event.stopImmediatePropagation()
@@ -743,7 +1287,9 @@ function onKeyDown(event: KeyboardEvent) {
     if (state.hover) {
       event.preventDefault()
       event.stopImmediatePropagation()
-      openBubble([state.hover.target], state.hover.hit, 'click', null)
+      openBubble([state.hover.target], state.hover.hit, 'click', null, undefined, undefined, {
+        viewport: state.hover.viewport,
+      })
     }
     return
   }
@@ -765,6 +1311,14 @@ function onKeyDown(event: KeyboardEvent) {
   }
   if (state.active) return
   if (!cIsOurs()) return
+  // In walkthrough, C acts as a clean latch toggle so pointer lock releases without hold-peek.
+  if (useEditor.getState().isFirstPersonMode) {
+    if (enterPointMode(true)) {
+      event.preventDefault()
+      event.stopImmediatePropagation()
+    }
+    return
+  }
   if (enterPointMode(false)) {
     cDown = event.timeStamp
     event.preventDefault()
@@ -824,10 +1378,18 @@ const askMarks = new Map<
   { start: HistoryMark | null; end: HistoryMark | null; undoneSteps: number; undone: boolean }
 >()
 
+function resolveLevelForIds(ids: readonly string[], nodes: Record<string, AnyNode>): string | null {
+  for (const id of ids) {
+    const resolved = findLevelAncestorId(id as AnyNodeId, nodes)
+    if (resolved) return resolved
+  }
+  return null
+}
+
 /**
  * Sends the bubble's ask: the pin plants on the frame of Enter and the bubble folds into it; the
- * handoff to the chat follows (after the crop, up to 1.5 s), and a refusal brings the bubble back
- * with its words and the reason.
+ * handoff to the chat follows (after the crop, up to 1.5 s ordinarily or 12 s for an enriched
+ * region), and a refusal brings the bubble back with its words and the reason.
  */
 export async function sendBubble(
   text: string,
@@ -841,6 +1403,14 @@ export async function sendBubble(
   const nodes = useScene.getState().nodes as Record<string, AnyNode>
   const first = bubble.targets[0]
   const area = bubble.area
+  const surface = bubble.viewport ?? preferredPointViewport() ?? '3d'
+  const is2d = surface === '2d'
+  // closeBubble removes downCrops[capturedAt]; retain the pending crop promise for every send.
+  const freeEnriched = !is2d && !area && freeClick && bubble.targets.length === 0 && enrichedRegions
+  const waitEnriched = !is2d && ((Boolean(area) && enrichedRegions) || freeEnriched)
+  const pendingCrop = downCrops.get(bubble.capturedAt)
+  const pendingController = cropControllers.get(bubble.capturedAt)
+  const buildFootprint = regionFootprintBuilders.get(bubble.capturedAt)
   const object = first ? sceneRegistry.nodes.get(first.id) : undefined
   let local: PinRecord['local'] = null
   if (object && first) {
@@ -848,23 +1418,28 @@ export async function sendBubble(
     const p = object.worldToLocal(new Vector3(...bubble.anchor))
     local = { nodeId: first.id, offset: [p.x, p.y, p.z] }
   }
+  const initialTargetIds = area ? area.ids : bubble.targets.map((t) => t.id)
+  const initialLevelId =
+    resolveLevelForIds(initialTargetIds, nodes) ?? useViewer.getState().selection.levelId ?? null
   // A region has no targets: what shows inside it is what the pin watches for changes.
   const model = createPin({
     askId,
     text: words,
-    targetIds: area ? area.ids : bubble.targets.map((t) => t.id),
+    targetIds: initialTargetIds,
   })
   const label = area
     ? regionLabel(area.ids.length + area.more)
     : bubble.targets.length > 1
       ? `${first?.name} and ${bubble.targets.length - 1} more`
-      : (first?.name ?? 'Selection')
+      : (first?.name ?? bubble.locationLabel ?? 'Point')
   state.addPin({
     model,
     anchor: bubble.anchor,
+    ...(bubble.footprint ? { footprint: bubble.footprint } : {}),
     local,
     label,
-    levelId: useViewer.getState().selection.levelId ?? null,
+    levelId: initialLevelId,
+    viewport: surface,
     retireAt: null,
     createdAt: Date.now(),
     ...(bubble.crop.state === 'ready' ? { before: bubble.crop } : {}),
@@ -877,15 +1452,23 @@ export async function sendBubble(
   closeBubble('send')
   state.dispatchPin(askId, { type: 'sent' })
 
-  // The crop is usually ready by now (it started at pointer-down); wait for it only briefly.
+  // Ordinary crops wait briefly; enriched regions allow their full correlated capture budget.
   let crop = bubble.crop
   if (crop.state === 'pending') {
-    const pending = downCrops.get(bubble.capturedAt)
-    const waited = pending
+    let timer: ReturnType<typeof setTimeout> | undefined
+    const waited = pendingCrop
       ? await Promise.race([
-          pending,
-          new Promise<null>((resolve) => setTimeout(() => resolve(null), CROP_WAIT_MS)),
-        ])
+          pendingCrop,
+          new Promise<null>((resolve) => {
+            timer = setTimeout(
+              () => {
+                pendingController?.abort()
+                resolve(null)
+              },
+              waitEnriched ? ENRICHED_CROP_WAIT_MS : CROP_WAIT_MS,
+            )
+          }),
+        ]).finally(() => clearTimeout(timer))
       : null
     crop = waited
       ? {
@@ -894,23 +1477,79 @@ export async function sendBubble(
           width: waited.width,
           height: waited.height,
           marked: false,
+          ...(waited.enriched ? { enriched: waited.enriched } : {}),
         }
       : { state: 'failed' }
   }
-  const firstNode = first ? nodes[first.id] : undefined
+  const enriched = (area || freeEnriched) && crop.state === 'ready' ? crop.enriched : undefined
+  if (enriched) {
+    const ids = visibleNodeIds(enriched)
+    const enrichedLevelId = resolveLevelForIds(ids, nodes)
+    usePointAsk.setState((state) => {
+      const pin = state.pins[askId]
+      if (!pin) return state
+      const nextAnchor = area ? (enriched.world.center ?? pin.anchor) : pin.anchor
+      const nextFootprint =
+        area && enriched.world.center
+          ? alignFootprintToCenter(
+              enriched.world.center,
+              pin.footprint,
+              restore.hit.normal,
+              buildFootprint,
+            )
+          : undefined
+      return {
+        pins: {
+          ...state.pins,
+          [askId]: {
+            ...pin,
+            model: { ...pin.model, targetIds: ids },
+            ...(enrichedLevelId ? { levelId: enrichedLevelId } : {}),
+            ...(area
+              ? {
+                  anchor: nextAnchor,
+                  ...(nextFootprint ? { footprint: nextFootprint } : {}),
+                  label: regionLabel(ids.length),
+                }
+              : {}),
+            before: crop,
+          },
+        },
+      }
+    })
+  }
+  const levelSourceIds =
+    bubble.targets.length > 0
+      ? bubble.targets.map((t) => t.id)
+      : enriched
+        ? visibleNodeIds(enriched)
+        : (area?.ids ?? [])
   const levelId =
-    useViewer.getState().selection.levelId ??
-    (firstNode ? (resolveLevelId(firstNode, nodes) ?? '') : '')
+    resolveLevelForIds(levelSourceIds, nodes) ?? useViewer.getState().selection.levelId ?? ''
   const context = buildPointContext({
     askId,
     capturedAt: bubble.capturedAt,
     gesture: bubble.gesture,
+    ...(is2d ? { viewport: '2d' as const } : {}),
     nodes: nodes as Record<string, AnyNode>,
     levelId,
     targets: bubble.targets.map((t, i) => ({ id: t.id, ...(i === 0 ? { hit: bubble.hit } : {}) })),
-    ...(area ? { inRegion: { ids: area.ids, more: area.more } } : {}),
-    camera: bubble.camera ??
-      currentCamera() ?? {
+    ...(area || enriched
+      ? {
+          inRegion: enriched
+            ? {
+                ids: visibleNodeIds(enriched),
+                more: 0,
+                visible: enriched.visible,
+                world: enriched.world,
+                rooms: enriched.rooms,
+              }
+            : { ids: area!.ids, more: area!.more },
+        }
+      : {}),
+    camera: enriched?.camera ??
+      bubble.camera ??
+      currentCamera(surface, bubble.anchor) ?? {
         position: [0, 5, 5],
         target: [0, 0, 0],
         fov: 50,
@@ -925,6 +1564,13 @@ export async function sendBubble(
             width: crop.width ?? 0,
             height: crop.height ?? 0,
             marked: false,
+            ...(enriched
+              ? {
+                  segmented: enriched.segmented,
+                  legend: enriched.legend,
+                  legendText: enriched.legendText,
+                }
+              : {}),
           },
         }
       : {}),
@@ -961,19 +1607,34 @@ export function lookAtAsk(askId: string) {
     const box = worldBoxOf(nodes, id)
     return box ? [box] : []
   })
-  if (boxes.length === 0) return
-  const box = {
-    min: [0, 1, 2].map((i) => Math.min(...boxes.map((b) => b.min[i] as number))) as [
-      number,
-      number,
-      number,
-    ],
-    max: [0, 1, 2].map((i) => Math.max(...boxes.map((b) => b.max[i] as number))) as [
-      number,
-      number,
-      number,
-    ],
-  }
+  const points =
+    boxes.length === 0 && pin.footprint?.corners.length ? pin.footprint.corners : [pin.anchor]
+  const box =
+    boxes.length > 0
+      ? {
+          min: [0, 1, 2].map((i) => Math.min(...boxes.map((b) => b.min[i] as number))) as [
+            number,
+            number,
+            number,
+          ],
+          max: [0, 1, 2].map((i) => Math.max(...boxes.map((b) => b.max[i] as number))) as [
+            number,
+            number,
+            number,
+          ],
+        }
+      : {
+          min: [
+            Math.min(...points.map((p) => p[0])) - 1.5,
+            Math.min(...points.map((p) => p[1])) - 1,
+            Math.min(...points.map((p) => p[2])) - 1.5,
+          ] as [number, number, number],
+          max: [
+            Math.max(...points.map((p) => p[0])) + 1.5,
+            Math.max(...points.map((p) => p[1])) + 1,
+            Math.max(...points.map((p) => p[2])) + 1.5,
+          ] as [number, number, number],
+        }
   // The person asked to look: Follow Pascal must not take the camera back while it flies there.
   useFollowPascal.getState().pause()
   emitter.emit('camera-controls:apply-pose', sceneViewPose(box, {}))
@@ -983,16 +1644,37 @@ export function lookAtAsk(askId: string) {
 async function captureAfter(askId: string) {
   const pin = usePointAsk.getState().pins[askId]
   if (!pin) return
+  const pinViewport = pin.viewport ?? pin.submit?.context.viewport
+  const surface: PointViewport =
+    pinViewport && viewportRect(pinViewport)
+      ? pinViewport
+      : viewportRect('3d')
+        ? '3d'
+        : viewportRect('2d')
+          ? '2d'
+          : '3d'
   const nodes = useScene.getState().nodes as Record<string, AnyNode>
   const boxes = pin.model.targetIds.flatMap((id) => {
     const box = worldBoxOf(nodes, id)
-    const rect = box ? projectBox(box) : null
+    const rect = box ? projectBoxIn(box, surface) : null
     return rect ? [rect] : []
   })
-  const rect = unionRect(boxes)
+  const rect =
+    boxes.length > 0
+      ? boxes.reduce((all, r) => ({
+          x0: Math.min(all.x0, r.x0),
+          y0: Math.min(all.y0, r.y0),
+          x1: Math.max(all.x1, r.x1),
+          y1: Math.max(all.y1, r.y1),
+        }))
+      : null
   if (!rect) return
   try {
-    const crop = await captureViewCrop(rect)
+    const crop =
+      surface === '2d'
+        ? await getEditorFloorplanContext()?.captureCrop(rect)
+        : await captureViewCrop(rect)
+    if (!crop) return
     usePointAsk.getState().patchPin(askId, {
       after: {
         state: 'ready',
@@ -1064,15 +1746,34 @@ export function changeMore(askId: string): boolean {
   if (!state.active && !enterPointMode(true)) return false
   endCompare()
   if (usePointAsk.getState().bubble) closeBubble('dismiss')
+  const pinViewport = pin.viewport ?? pin.submit?.context.viewport
+  const surface =
+    usePointAsk.getState().cardViewport ??
+    (pinViewport && viewportRect(pinViewport) ? pinViewport : null) ??
+    preferredPointViewport() ??
+    '3d'
   state.openCard(null)
-  const rect = unionRect(
-    targets.flatMap((target) => {
-      const projected = target.box ? projectBox(target.box) : null
-      return projected ? [projected] : []
-    }),
-  )
-  const crop = rect
-    ? captureViewCrop(rect).then(
+  const boxes = targets.flatMap((target) => {
+    const projected = target.box ? projectBoxIn(target.box, surface) : null
+    return projected ? [projected] : []
+  })
+  const rect =
+    boxes.length > 0
+      ? boxes.reduce((all, r) => ({
+          x0: Math.min(all.x0, r.x0),
+          y0: Math.min(all.y0, r.y0),
+          x1: Math.max(all.x1, r.x1),
+          y1: Math.max(all.y1, r.y1),
+        }))
+      : null
+  const cropPromise =
+    rect && surface === '2d'
+      ? getEditorFloorplanContext()?.captureCrop(rect)
+      : rect
+        ? captureViewCrop(rect)
+        : null
+  const crop = cropPromise
+    ? cropPromise.then(
         (value) => value,
         () => null,
       )
@@ -1081,9 +1782,10 @@ export function changeMore(askId: string): boolean {
     targets,
     { point: pin.anchor, normal: [0, 1, 0] },
     targets.length > 1 ? 'multi' : 'click',
-    { crop, capturedAt: new Date().toISOString(), camera: currentCamera() },
+    { crop, capturedAt: new Date().toISOString(), camera: currentCamera(surface, pin.anchor) },
     undefined,
     { askId, after: pin.model.text },
+    { viewport: surface },
   )
   return true
 }
@@ -1297,7 +1999,13 @@ export function handEditsSince(askId: string): number {
 // ─── lifecycle ──────────────────────────────────────────────────────────────
 
 /** Starts listening for the keys, the pointer, the chat's statuses and the scene's commits. */
-export function startPointAskSession(): () => void {
+export function startPointAskSession(
+  options: { enrichedRegions?: boolean; freeClick?: boolean } = {},
+): () => void {
+  // PointAskLayer is single-instance in the editor; still copy updated flags before returning
+  // the existing teardown so remounts or duplicate callers never keep stale options.
+  enrichedRegions = options.enrichedRegions === true
+  freeClick = options.freeClick === true
   if (stopSession) return stopSession
   const offs: (() => void)[] = []
   const listen = <K extends keyof WindowEventMap>(
@@ -1358,8 +2066,25 @@ export function startPointAskSession(): () => void {
   offs.push(
     useEditor.subscribe((state, prev) => {
       if (!usePointAsk.getState().active) return
-      if (!isViewVisible(state, VIEW_3D)) leavePointMode()
-      if (state.isFirstPersonMode && !prev.isFirstPersonMode) leavePointMode()
+      const hasScene = isViewVisible(state, VIEW_3D) || isViewVisible(state, VIEW_2D)
+      if (
+        !hasScene ||
+        (state.isPreviewMode && !state.isFirstPersonMode) ||
+        state.isCaptureMode ||
+        state.workspaceMode !== 'edit'
+      ) {
+        leavePointMode()
+        return
+      }
+      if (state.isFirstPersonMode && !prev.isFirstPersonMode) {
+        leavePointMode()
+        return
+      }
+      const point = usePointAsk.getState()
+      if (point.hover?.viewport && !viewportRect(point.hover.viewport)) {
+        point.setHover(null)
+        useViewer.getState().setHoveredId(null)
+      }
     }),
   )
   offs.push(
@@ -1373,8 +2098,16 @@ export function startPointAskSession(): () => void {
   stopSession = () => {
     endCompare()
     for (const off of offs) off()
+    down?.cropController?.abort()
+    down = null
+    for (const controller of cropControllers.values()) controller.abort()
+    cropControllers.clear()
     leavePointMode()
+    downCrops.clear()
+    regionFootprintBuilders.clear()
     runningAskId = null
+    enrichedRegions = false
+    freeClick = false
     stopSession = null
   }
   return stopSession

@@ -396,7 +396,7 @@ describe('apply_patch identity and validation guards', () => {
 
   test('a later patch can move a node into a plugin host with default children', async () => {
     const restore = nodeRegistry._snapshot()
-    const host = { type: 'test:group', id: 'group_host' }
+    const host = { type: 'test:group', id: 'group_host', heading: 90 }
     const child = { type: 'test:group', id: 'group_child' }
     try {
       registerNode({
@@ -406,6 +406,10 @@ describe('apply_patch identity and validation guards', () => {
           type: nodeType('test:group'),
           id: objectId('group'),
           children: z.array(z.string()).default([]),
+          heading: z
+            .number()
+            .default(0)
+            .transform((degrees) => (degrees * Math.PI) / 180),
         }),
         category: 'utility',
         defaults: () => ({ children: [] }),
@@ -419,7 +423,10 @@ describe('apply_patch identity and validation guards', () => {
         { op: 'update', id: child.id, data: { parentId: host.id } },
       ])
       expect(result.isError, result.text).toBe(false)
-      expect(bridge.getNode(host.id as AnyNodeId)).toMatchObject({ children: [child.id] })
+      expect(bridge.getNode(host.id as AnyNodeId)).toMatchObject({
+        children: [child.id],
+        heading: Math.PI / 2,
+      })
       expect(bridge.getNode(child.id as AnyNodeId)?.parentId).toBe(host.id)
     } finally {
       restore()
