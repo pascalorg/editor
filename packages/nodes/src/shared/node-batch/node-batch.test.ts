@@ -17,7 +17,9 @@ import {
   BackSide,
   type BatchedMesh,
   BoxGeometry,
+  Color,
   Group,
+  InstancedMesh,
   Matrix4,
   Mesh,
   MeshBasicMaterial,
@@ -329,6 +331,33 @@ test('external selection releases sources for outline masks and reoffers after c
   useViewer.setState({ externalSelectedIds: [] })
   settle()
   expect(meshes[1]!.layers.isEnabled(SCENE_LAYER)).toBe(false)
+})
+
+test("an item's instanced repeats join as one packed geometry drawn at every copy", () => {
+  const { root, meshes, material } = setup('item', 2)
+  const posts = new InstancedMesh(new BoxGeometry(0.1, 1, 0.1), material, 3)
+  for (let i = 0; i < 3; i++) posts.setMatrixAt(i, new Matrix4().makeTranslation(i, 0, 0))
+  meshes[0]!.add(posts)
+  const tinted = new InstancedMesh(new BoxGeometry(), material, 2)
+  tinted.setColorAt(0, new Color(1, 0, 0))
+  meshes[1]!.add(tinted)
+  meshes[0]!.position.set(0, 0, 5)
+  root.updateMatrixWorld(true)
+
+  const entries = candidate('item_0').entries.filter((entry) => entry.mesh === posts)
+  expect(entries.map((entry) => entry.matrixInLevel.elements.slice(12, 15))).toEqual([
+    [0, 0, 5],
+    [1, 0, 5],
+    [2, 0, 5],
+  ])
+  // Per-copy colours cannot ride in a batch: that mesh keeps drawing itself.
+  expect(candidate('item_1').entries.some((entry) => entry.mesh === tinted)).toBe(false)
+
+  const store = new NodeBatchStore(() => root)
+  stores.push(store)
+  store.join([candidate('item_0'), candidate('item_1')], 1)
+  const packed = batches(root).find((batch) => batch.instanceCount === 5)
+  expect(packed).toBeDefined()
 })
 
 test('a node still revealing draws itself, then joins once the reveal ends', () => {
