@@ -2,7 +2,6 @@ import { useFrame, useThree } from '@react-three/fiber'
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react'
 import {
   ACESFilmicToneMapping,
-  type Camera,
   Color,
   Layers,
   Matrix4,
@@ -61,6 +60,7 @@ import { isLiveFrameHeld } from '../../lib/live-frame-hold'
 import { mergedOutline } from '../../lib/merged-outline-node'
 import { recordPerfSample, timeSpan } from '../../lib/perf-tracks'
 import { PostProcessingResources } from '../../lib/post-processing-resources'
+import { renderDirect } from '../../lib/render-direct'
 import { renderWithSceneMatrices } from '../../lib/scene-matrices'
 import { sceneLightingMask, scenePassMrt } from '../../lib/scene-pass-mrt'
 import { packNormalToRGB, unpackRGBToNormal } from '../../lib/tsl-compat'
@@ -1008,24 +1008,3 @@ const PostProcessingPasses = ({
 }
 
 export default PostProcessingPasses
-
-/**
- * Without the pipeline there is no overlay composite: the scene draws without the overlay layer,
- * then overlays (selection highlights, room assemblies) draw over it with no scene-depth test,
- * like the composite, whether or not the camera already enables that layer.
- */
-function renderDirect(renderer: any, scene: Scene, camera: Camera) {
-  const mask = camera.layers.mask
-  const autoClear = renderer.autoClear
-  try {
-    camera.layers.disable(OVERLAY_LAYER)
-    renderer.render(scene, camera)
-    camera.layers.set(OVERLAY_LAYER)
-    renderer.autoClear = false
-    renderer.clearDepth()
-    renderer.render(scene, camera)
-  } finally {
-    camera.layers.mask = mask
-    renderer.autoClear = autoClear
-  }
-}
