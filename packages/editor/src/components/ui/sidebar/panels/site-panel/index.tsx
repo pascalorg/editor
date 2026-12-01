@@ -9,7 +9,7 @@ import {
   type LevelNode,
   type ScanNode,
   type SiteNode,
-  useScene,
+  useScene, useSceneNodeSelector,
   type ZoneNode,
   useLocale,
   usePascalI18n,
@@ -115,14 +115,15 @@ function calculatePolygonArea(polygon: Array<[number, number]>): number {
 }
 
 function useSiteNode(): SiteNode | null {
-  const siteId = useScene((state) => {
-    for (const id of state.rootNodeIds) {
-      if (state.nodes[id]?.type === 'site') return id
+  const rootIds = useScene((state) => state.rootNodeIds)
+  const siteId = useSceneNodeSelector((nodes) => {
+    for (const id of rootIds) {
+      if (nodes[id]?.type === 'site') return id
     }
     return null
   })
-  return useScene((state) =>
-    siteId ? ((state.nodes[siteId] as SiteNode | undefined) ?? null) : null,
+  return useSceneNodeSelector((nodes) =>
+    siteId ? ((nodes[siteId] as SiteNode | undefined) ?? null) : null,
   )
 }
 
@@ -526,9 +527,9 @@ const LevelReferences = memo(function LevelReferences({
   const setSelection = useViewer((s) => s.setSelection)
   const setShowGuides = useViewer((s) => s.setShowGuides)
   const setShowScans = useViewer((s) => s.setShowScans)
-  const references = useScene(
-    useShallow((s) =>
-      Object.values(s.nodes).filter(
+  const references = useSceneNodeSelector(
+    useShallow((nodes) =>
+      Object.values(nodes).filter(
         (node): node is ScanNode | GuideNode =>
           (node.type === 'scan' || node.type === 'guide') && node.parentId === levelId,
       ),
@@ -1045,16 +1046,16 @@ const LevelsSection = memo(function LevelsSection({
   const selectedLevelId = useViewer((state) => state.selection.levelId)
   const setSelection = useViewer((state) => state.setSelection)
 
-  const building = useScene((s) =>
-    selectedBuildingId ? ((s.nodes[selectedBuildingId] as BuildingNode | undefined) ?? null) : null,
+  const building = useSceneNodeSelector((nodes) =>
+    selectedBuildingId ? ((nodes[selectedBuildingId] as BuildingNode | undefined) ?? null) : null,
   )
-  const levels = useScene(
-    useShallow((s) => {
+  const levels = useSceneNodeSelector(
+    useShallow((nodes) => {
       if (!selectedBuildingId) return []
-      const bldg = s.nodes[selectedBuildingId] as BuildingNode | undefined
+      const bldg = nodes[selectedBuildingId] as BuildingNode | undefined
       if (!bldg) return []
       return bldg.children
-        .map((id) => s.nodes[id])
+        .map((id) => nodes[id])
         .filter((node): node is LevelNode => node?.type === 'level')
     }),
   )
@@ -1119,10 +1120,10 @@ const UnitsSection = memo(function UnitsSection({
   buildingId: BuildingNode['id']
 }) {
   const i18n = usePascalI18n()
-  const unitIds = useScene(
-    useShallow((s) => {
-      const building = s.nodes[buildingId] as BuildingNode | undefined
-      return (building?.children ?? []).filter((id) => s.nodes[id]?.type === 'unit')
+  const unitIds = useSceneNodeSelector(
+    useShallow((nodes) => {
+      const building = nodes[buildingId] as BuildingNode | undefined
+      return (building?.children ?? []).filter((id) => nodes[id]?.type === 'unit')
     }),
   )
   const hasUnits = unitIds.length > 0
@@ -1197,8 +1198,8 @@ const ZoneItem = memo(function ZoneItem({
   const deleteNode = useScene((state) => state.deleteNode)
   const updateNode = useScene((state) => state.updateNode)
   const focusedUnitId = useViewer((state) => state.focusedUnitId)
-  const focusedUnit = useScene((s) => {
-    const unit = focusedUnitId ? s.nodes[focusedUnitId] : undefined
+  const focusedUnit = useSceneNodeSelector((nodes) => {
+    const unit = focusedUnitId ? nodes[focusedUnitId] : undefined
     return unit?.type === 'unit' ? unit : null
   })
   const hoveredId = useViewer((state) => state.hoveredId)
@@ -1408,10 +1409,10 @@ const RoomsSection = memo(function RoomsSection() {
   const i18n = usePascalI18n()
   const selectedLevelId = useViewer((state) => state.selection.levelId)
   const armToolMode = useEditor((state) => state.armToolMode)
-  const levelZones = useScene(
-    useShallow((s) => {
+  const levelZones = useSceneNodeSelector(
+    useShallow((nodes) => {
       if (!selectedLevelId) return []
-      return Object.values(s.nodes).filter(
+      return Object.values(nodes).filter(
         (node): node is ZoneNode => node.type === 'zone' && node.parentId === selectedLevelId,
       )
     }),
@@ -1490,14 +1491,14 @@ const RoomsSection = memo(function RoomsSection() {
 const SiteElementsSection = memo(function SiteElementsSection() {
   const i18n = usePascalI18n()
   const site = useSiteNode()
-  const elementChildren = useScene(
-    useShallow((s) => {
+  const elementChildren = useSceneNodeSelector(
+    useShallow((nodes) => {
       if (!site) return []
-      return resolveTreeChildIds(site.id, s.nodes).filter((childId) => {
-        const node = s.nodes[childId]
+      return resolveTreeChildIds(site.id, nodes).filter((childId) => {
+        const node = nodes[childId]
         return (
           node && node.type !== 'building' &&
-          !nodeRegistry.get(node.type)?.tree?.hidden?.(node, s.nodes)
+          !nodeRegistry.get(node.type)?.tree?.hidden?.(node, nodes)
         )
       })
     }),
@@ -1540,16 +1541,16 @@ const SiteElementsSection = memo(function SiteElementsSection() {
 const ContentSection = memo(function ContentSection() {
   const i18n = usePascalI18n()
   const selectedLevelId = useViewer((state) => state.selection.levelId)
-  const level = useScene((s) =>
-    selectedLevelId ? ((s.nodes[selectedLevelId] as LevelNode | undefined) ?? null) : null,
+  const level = useSceneNodeSelector((nodes) =>
+    selectedLevelId ? ((nodes[selectedLevelId] as LevelNode | undefined) ?? null) : null,
   )
-  const elementChildren = useScene(
-    useShallow((s) => {
+  const elementChildren = useSceneNodeSelector(
+    useShallow((nodes) => {
       if (!selectedLevelId) return []
-      const lvl = s.nodes[selectedLevelId] as LevelNode | undefined
+      const lvl = nodes[selectedLevelId] as LevelNode | undefined
       if (!lvl) return []
       return lvl.children.filter((childId) => {
-        const type = s.nodes[childId]?.type
+        const type = nodes[childId]?.type
         return type !== 'zone' && type !== 'scan'
       })
     }),
@@ -1788,14 +1789,14 @@ export function SitePanel({ projectId, onUploadAsset, onDeleteAsset }: SitePanel
   const [siteCameraOpen, setSiteCameraOpen] = useState(false)
   const [buildingCameraOpen, setBuildingCameraOpen] = useState<string | null>(null)
 
-  const siteNode = useScene((s) =>
-    rootNodeIds[0] ? ((s.nodes[rootNodeIds[0]] as SiteNode | undefined) ?? null) : null,
+  const siteNode = useSceneNodeSelector((nodes) =>
+    rootNodeIds[0] ? ((nodes[rootNodeIds[0]] as SiteNode | undefined) ?? null) : null,
   )
-  const buildings = useScene(
-    useShallow((s) => {
+  const buildings = useSceneNodeSelector(
+    useShallow((nodes) => {
       if (!siteNode) return []
       return siteNode.children
-        .map((childId) => s.nodes[childId as AnyNodeId] as BuildingNode | undefined)
+        .map((childId) => nodes[childId as AnyNodeId] as BuildingNode | undefined)
         .filter((node): node is BuildingNode => node?.type === 'building')
     }),
   )

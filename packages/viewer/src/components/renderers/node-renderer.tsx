@@ -6,9 +6,10 @@ import {
   nodeRegistry,
   onRegistryChange,
   type RendererSource,
+  useNode,
   useScene,
 } from '@pascal-app/core'
-import { type ComponentType, lazy, Suspense, useCallback, useSyncExternalStore } from 'react'
+import { type ComponentType, lazy, memo, Suspense, useCallback, useSyncExternalStore } from 'react'
 import { useRevealPending } from '../../systems/construction-reveal/construction-reveal'
 import { ParametricNodeRenderer } from './parametric-node-renderer'
 
@@ -29,8 +30,8 @@ export function getRegistryRenderer(
   return Comp
 }
 
-export const NodeRenderer = ({ nodeId }: { nodeId: AnyNode['id'] }) => {
-  const node = useScene((state) => state.nodes[nodeId])
+export const NodeRenderer = memo(function NodeRenderer({ nodeId }: { nodeId: AnyNode['id'] }) {
+  const node = useNode(nodeId)
   const installedPlugins = useScene((state) => state.installedPlugins)
   // Plugins register after the first mount (async discovery). Subscribe to this
   // node's own kind only: a registration re-renders the nodes of that kind and
@@ -62,4 +63,4 @@ export const NodeRenderer = ({ nodeId }: { nodeId: AnyNode['id'] }) => {
     return <ParametricNodeRenderer node={node} />
   }
   return null
-}
+})

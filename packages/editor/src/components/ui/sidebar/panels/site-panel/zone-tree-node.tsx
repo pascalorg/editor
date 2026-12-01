@@ -1,4 +1,4 @@
-import { useScene, type ZoneNode, usePascalI18n} from '@pascal-app/core'
+import { useScene, useSceneNodeSelector, type ZoneNode, usePascalI18n} from '@pascal-app/core'
 import { useViewer } from '@pascal-app/viewer'
 import { memo, useCallback, useState } from 'react'
 import { ColorDot } from './../../../../../components/ui/primitives/color-dot'
@@ -29,17 +29,17 @@ export const ZoneTreeNode = memo(function ZoneTreeNode({
   const i18n = usePascalI18n()
   const [isEditing, setIsEditing] = useState(false)
   const updateNode = useScene((state) => state.updateNode)
-  const isVisible = useScene((s) => s.nodes[nodeId]?.visible !== false)
-  const color = useScene((s) => (s.nodes[nodeId] as ZoneNode | undefined)?.color)
-  const polygon = useScene((s) => (s.nodes[nodeId] as ZoneNode | undefined)?.polygon ?? [])
+  const isVisible = useSceneNodeSelector((nodes) => nodes[nodeId]?.visible !== false)
+  const color = useSceneNodeSelector((nodes) => (nodes[nodeId] as ZoneNode | undefined)?.color)
+  const polygon = useSceneNodeSelector((nodes) => (nodes[nodeId] as ZoneNode | undefined)?.polygon ?? [])
   const isSelected = useZoneSelected(nodeId)
-  const spaceRole = useScene((s) => (s.nodes[nodeId] as ZoneNode | undefined)?.spaceRole)
+  const spaceRole = useSceneNodeSelector((nodes) => (nodes[nodeId] as ZoneNode | undefined)?.spaceRole)
   const isHovered = useViewer((state) => state.hoveredId === nodeId)
   const setHoveredId = useViewer((state) => state.setHoveredId)
   const unit = useViewer((state) => state.unit)
   const focusedUnitId = useViewer((state) => state.focusedUnitId)
-  const focusedUnit = useScene((s) => {
-    const focused = focusedUnitId ? s.nodes[focusedUnitId] : undefined
+  const focusedUnit = useSceneNodeSelector((nodes) => {
+    const focused = focusedUnitId ? nodes[focusedUnitId] : undefined
     return focused?.type === 'unit' ? focused : null
   })
 

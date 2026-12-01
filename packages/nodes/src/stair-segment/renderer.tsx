@@ -1,11 +1,11 @@
 'use client'
 
 import {
-  type AnyNodeId,
   type StairNode,
   type StairSegmentNode,
   stairSegmentConstructionError,
   stairSegmentDetailError,
+  useNode,
   useRegistry,
   useScene,
 } from '@pascal-app/core'
@@ -17,7 +17,6 @@ import { resolveStairBodySlotMaterials, resolveStairSegmentMaterials } from '../
 
 export const StairSegmentRenderer = ({ node }: { node: StairSegmentNode }) => {
   const ref = useRef<THREE.Mesh>(null!)
-  const nodes = useScene((state) => state.nodes)
 
   useRegistry(node.id, 'stair-segment', ref)
 
@@ -29,9 +28,7 @@ export const StairSegmentRenderer = ({ node }: { node: StairSegmentNode }) => {
   const shading = useViewer((s) => s.shading)
   const textures = useViewer((s) => s.textures)
   const colorPreset = useViewer((s) => s.colorPreset)
-  const parent = node.parentId
-    ? (nodes[node.parentId as AnyNodeId] as StairNode | undefined)
-    : undefined
+  const parent = useNode(node.parentId) as StairNode | undefined
   const parentNode = parent?.type === 'stair' ? parent : undefined
 
   const sceneMaterials = useScene((state) => state.materials)

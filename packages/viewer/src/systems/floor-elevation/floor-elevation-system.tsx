@@ -81,7 +81,6 @@ function restoreMountedExitPose(saved: MountedExitPose) {
  * priority 1, and a mark cleared there could run before that snapshot.
  */
 export const FloorElevationSystem = () => {
-  const dirtyNodes = useScene((s) => s.dirtyNodes)
   const clearDirty = useScene((s) => s.clearDirty)
   const consumed = useMemo(() => new Set<AnyNodeId>(), [])
   // Meshes already lifted once. A mesh mounts at its base Y, and a remount (entering Preview
@@ -138,6 +137,7 @@ export const FloorElevationSystem = () => {
   }, [preview])
 
   useFrame(() => {
+    const dirtyNodes = useScene.getState().dirtyNodes
     // Nodes with a live preview (override / transform) are reapplied EVERY
     // frame, not only while dirty: the React commit that rebinds the group's
     // base-Y position can land between frames, after the dirty mark was
@@ -149,7 +149,7 @@ export const FloorElevationSystem = () => {
     const registryChanged = sceneRegistry.revision !== mounted.revision
     if (dirtyNodes.size === 0 && overrides.size === 0 && transforms.size === 0 && !registryChanged)
       return
-    const nodes = useScene.getState().nodes
+    const nodes = useScene.document.view().nodes
 
     const applyLift = (id: AnyNodeId) => {
       const node = nodes[id]
@@ -237,7 +237,7 @@ export const FloorElevationSystem = () => {
 
   // PostProcessing draws at priority 1 after this system; later callbacks would show one wrong frame per move.
   useFrame(() => {
-    const nodes = useScene.getState().nodes
+    const nodes = useScene.document.view().nodes
     for (const [id, patch] of useLiveNodeOverrides.getState().overrides) {
       const node = nodes[id as AnyNodeId]
       if (!node || !patch.parentId || patch.parentId === node.parentId) continue

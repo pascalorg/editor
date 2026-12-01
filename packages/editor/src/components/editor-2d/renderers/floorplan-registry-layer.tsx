@@ -35,6 +35,7 @@ import {
   useInteractive,
   useLiveNodeOverrides,
   useLiveTransforms,
+  useRegistryVersion,
   useScene,
   WALL_PULL_AFFORDANCE,
   WALL_PUSH_AFFORDANCE,
@@ -166,7 +167,11 @@ import {
   FloorplanDimensionEditOverlay,
   typeableDimensionAt,
 } from './floorplan-dimension-edit-overlay'
+import { computeAffectedSiblingIds } from './floorplan-invalidation'
 import { useFloorplanReveal } from './floorplan-reveal'
+import { useFloorplanEntryNodes, useFloorplanTopology } from './floorplan-scene'
+
+export { computeAffectedSiblingIds } from './floorplan-invalidation'
 
 /**
  * Registry-driven floor-plan layer.
@@ -562,7 +567,8 @@ export const FloorplanRegistryLayer = memo(function FloorplanRegistryLayer() {
   const unit = useViewer((s) => s.unit)
   const metricNotation = useViewer((s) => s.metricNotation)
   const setSelection = useViewer((s) => s.setSelection)
-  const nodes = useScene((s) => s.nodes)
+  const nodes = useFloorplanTopology()
+  const registryVersion = useRegistryVersion()
   const focusedUnitId = useViewer((s) => s.focusedUnitId)
   const focusedUnitMemberIds = useScene(
     useShallow((s) => {
@@ -668,7 +674,6 @@ export const FloorplanRegistryLayer = memo(function FloorplanRegistryLayer() {
   const [rotationOverlay, setRotationOverlay] = useState<RotationOverlayState | null>(null)
   const geometryCacheRef = useRef<Map<string, CacheEntry>>(new Map())
   const levelDataCacheRef = useRef<Map<string, LevelDataCacheEntry>>(new Map())
-  const nodesRef = useRef(nodes)
   const [siblingEpochs, setSiblingEpochs] = useState<Map<AnyNodeId, number>>(() => new Map())
   // Per-node sibling epoch (replaces a single global epoch). Bumped only for the
   // nodes affected by this frame's live drags, so an unaffected wall/opening
@@ -680,14 +685,10 @@ export const FloorplanRegistryLayer = memo(function FloorplanRegistryLayer() {
   const nodeSiblingEpochRef = useRef<Map<AnyNodeId, number>>(new Map())
   const prevLiveFlaggedIdsRef = useRef<AnyNodeId[]>([])
 
-  useEffect(() => {
-    nodesRef.current = nodes
-  }, [nodes])
-
   const bumpAffectedSiblingEpochs = useCallback(() => {
     if (!floorplanVisible) return
 
-    const sceneNodes = nodesRef.current
+    const sceneNodes = useScene.document.view().nodes
     const liveTransforms = useLiveTransforms.getState().transforms
     const liveOverrides = useLiveNodeOverrides.getState().overrides
     const liveFlaggedIds: AnyNodeId[] = []
@@ -1121,6 +1122,7 @@ export const FloorplanRegistryLayer = memo(function FloorplanRegistryLayer() {
   )
 
   const floorplanData = useMemo(() => {
+    void registryVersion
     if (!levelId) {
       geometryCacheRef.current.clear()
       levelDataCacheRef.current.clear()
@@ -1282,7 +1284,15 @@ export const FloorplanRegistryLayer = memo(function FloorplanRegistryLayer() {
       if (!levelNodeIdsByType.has(type)) levelDataCacheRef.current.delete(type)
     }
     return { entries: out, levelNodeIdsByType }
-  }, [activeBuildingId, activeBuildingLiveTransform, drawingType, installedPlugins, levelId, nodes])
+  }, [
+    activeBuildingId,
+    activeBuildingLiveTransform,
+    drawingType,
+    installedPlugins,
+    levelId,
+    nodes,
+    registryVersion,
+  ])
 
   // ── Generic 2D affordance dispatch ─────────────────────────────────
   //
@@ -1660,9 +1670,9 @@ export const FloorplanRegistryLayer = memo(function FloorplanRegistryLayer() {
         levelDataCacheRef={levelDataCacheRef}
         levelNodeIdsByType={floorplanData.levelNodeIdsByType}
         moving={movingNode?.id === entry.id}
-        node={entry.node}
+        initialNode={entry.node}
+        drawingType={drawingType}
         nodeId={entry.id}
-        nodes={nodes}
         onClickStop={handleClickStop}
         onEntryPointerDown={handleEntryPointerDown}
         onGroupMovePointerDown={handleGroupMoveHandlePointerDown}
@@ -2030,9 +2040,9 @@ type FloorplanRegistryEntryProps = {
   levelDataCacheRef: { current: Map<string, LevelDataCacheEntry> }
   levelNodeIdsByType: ReadonlyMap<string, readonly AnyNodeId[]>
   moving: boolean
-  node: AnyNode
+  initialNode: AnyNode
+  drawingType: Parameters<typeof resolveNodeForDrawingType>[2]
   nodeId: AnyNodeId
-  nodes: Record<string, AnyNode>
   onClickStop: (event: React.MouseEvent<SVGGElement>) => void
   onEntryPointerDown: (id: AnyNodeId, event: ReactPointerEvent<SVGGElement>) => void
   onGroupMovePointerDown: (id: AnyNodeId, event: ReactPointerEvent<SVGGElement>) => boolean
@@ -2080,9 +2090,9 @@ const FloorplanRegistryEntry = memo(function FloorplanRegistryEntry({
   levelDataCacheRef,
   levelNodeIdsByType,
   moving,
-  node,
+  initialNode,
+  drawingType,
   nodeId,
-  nodes,
   onClickStop,
   onEntryPointerDown,
   onGroupMovePointerDown,
@@ -2101,6 +2111,25 @@ const FloorplanRegistryEntry = memo(function FloorplanRegistryEntry({
   wallDimensionFaces,
   visibilityRootId,
 }: FloorplanRegistryEntryProps): React.ReactElement | null {
+  const nodes = useFloorplanEntryNodes(nodeId, visibilityRootId, ctxOverrides, showDimensions)
+  const storedNode = nodes[nodeId] ?? initialNode
+  const node = resolveNodeForDrawingType(storedNode, nodes, drawingType) ?? storedNode
+  const currentCtxOverrides = useMemo(
+    () =>
+      ctxOverrides
+        ? {
+            ...ctxOverrides,
+            parent: ctxOverrides.parent ? (nodes[ctxOverrides.parent.id] ?? null) : null,
+            children: ctxOverrides.children.flatMap((child) =>
+              nodes[child.id] ? [nodes[child.id]!] : [],
+            ),
+            siblings: ctxOverrides.siblings.flatMap((sibling) =>
+              nodes[sibling.id] ? [nodes[sibling.id]!] : [],
+            ),
+          }
+        : undefined,
+    [ctxOverrides, nodes],
+  )
   // A node an agent just built is drawn on its construction-reveal turn, as in 3D.
   const revealWaiting = useRevealWaiting(nodeId)
   const revealActive = useRevealPlanActive(nodeId)
@@ -2272,7 +2301,7 @@ const FloorplanRegistryEntry = memo(function FloorplanRegistryEntry({
 
   const cacheEntry = buildFloorplanEntryGeometry({
     automaticDimensions: presentationVisibility.automaticDimensions,
-    ctxOverrides,
+    ctxOverrides: currentCtxOverrides,
     geometryCache: geometryCacheRef.current,
     highlighted,
     hovered,
@@ -3817,108 +3846,6 @@ function stripHandleChrome(
     return { kind: 'group', children, transform: g.transform }
   }
   return g
-}
-
-// Stable string key for a wall endpoint, rounded to 1 mm so floating-point
-// drift collapses while distinct corners stay distinct.
-function endpointKey(x: number, y: number): string {
-  return `${Math.round(x * 1000)},${Math.round(y * 1000)}`
-}
-
-// Given the sibling-dependent nodes with a live drag in flight, the set of
-// floor-plan geometries that must rebuild this frame. A node's geometry depends
-// on more than its own data:
-//   - a wall's miters depend on the walls meeting at each of its endpoints, so a
-//     dragged wall invalidates the walls at its old AND new junctions, plus its
-//     own door/window children (their cuts are drawn into it);
-//   - a door/window cut is drawn into its host wall, so it invalidates that wall;
-//   - a gutter join depends on sibling gutters under the same roof.
-// Everything else stays cached, so dragging one wall/opening rebuilds a handful
-// of geometries rather than every wall + opening on the level.
-export function computeAffectedSiblingIds(
-  liveFlaggedIds: readonly AnyNodeId[],
-  nodes: Record<string, AnyNode>,
-  liveOverrides: Map<string, Record<string, unknown>>,
-): Set<AnyNodeId> {
-  const affected = new Set<AnyNodeId>()
-  if (liveFlaggedIds.length === 0) return affected
-
-  // Junction map (committed wall endpoint → wall ids), built lazily on first use.
-  let junctions: Map<string, AnyNodeId[]> | null = null
-  const wallsAtPoint = (x: number, y: number): AnyNodeId[] => {
-    if (!junctions) {
-      junctions = new Map()
-      for (const id in nodes) {
-        const n = nodes[id]
-        if (n?.type !== 'wall') continue
-        const w = n as unknown as { start: [number, number]; end: [number, number] }
-        for (const [px, py] of [w.start, w.end]) {
-          const key = endpointKey(px, py)
-          const arr = junctions.get(key)
-          if (arr) arr.push(id as AnyNodeId)
-          else junctions.set(key, [id as AnyNodeId])
-        }
-      }
-    }
-    return junctions.get(endpointKey(x, y)) ?? []
-  }
-
-  for (const id of liveFlaggedIds) {
-    const node = nodes[id]
-    if (!node) continue
-    affected.add(id)
-    const def = nodeRegistry.get(node.type)
-    const extraAffectedIds = def?.floorplanAffectedIds?.({
-      nodeId: id,
-      node,
-      nodes: nodes as Record<AnyNodeId, AnyNode>,
-      liveTransforms: useLiveTransforms.getState().transforms,
-      liveOverrides,
-    })
-    if (extraAffectedIds) {
-      for (const extraId of extraAffectedIds) affected.add(extraId)
-    }
-    if (node.type === 'wall') {
-      const w = node as unknown as {
-        start: [number, number]
-        end: [number, number]
-        children?: AnyNodeId[]
-      }
-      // Use the live (override-merged) endpoints as well as the committed ones,
-      // so walls at both the wall's old and new junctions get fresh miters.
-      const ov = liveOverrides.get(id) as
-        | { start?: [number, number]; end?: [number, number] }
-        | undefined
-      const points: [number, number][] = [w.start, w.end]
-      if (ov?.start) points.push(ov.start)
-      if (ov?.end) points.push(ov.end)
-      for (const [px, py] of points) {
-        for (const wid of wallsAtPoint(px, py)) affected.add(wid)
-      }
-      if (Array.isArray(w.children)) {
-        for (const cid of w.children) {
-          const child = nodes[cid]
-          if (child?.type === 'door' || child?.type === 'window') affected.add(cid)
-        }
-      }
-    } else if (node.type === 'door' || node.type === 'window') {
-      const hostId = (node as { parentId?: string }).parentId
-      if (hostId) affected.add(hostId as AnyNodeId)
-      const liveHostId = (liveOverrides.get(id) as { parentId?: string } | undefined)?.parentId
-      if (liveHostId) affected.add(liveHostId as AnyNodeId)
-    } else if (node.type === 'gutter') {
-      const roofId = (node as { parentId?: string }).parentId
-      if (roofId) {
-        for (const sid in nodes) {
-          const s = nodes[sid]
-          if (s?.type === 'gutter' && (s as { parentId?: string }).parentId === roofId) {
-            affected.add(sid as AnyNodeId)
-          }
-        }
-      }
-    }
-  }
-  return affected
 }
 
 function nodeDepsEqual(a: NodeDeps, b: NodeDeps): boolean {

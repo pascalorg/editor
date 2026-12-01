@@ -53,13 +53,13 @@ function ensureUv2Attribute(geometry: THREE.BufferGeometry) {
 // ============================================================================
 
 export const CeilingSystem = () => {
-  const dirtyNodes = useScene((state) => state.dirtyNodes)
   const clearDirty = useScene((state) => state.clearDirty)
 
   useFrame(() => {
+    const dirtyNodes = useScene.getState().dirtyNodes
     if (dirtyNodes.size === 0) return
 
-    const nodes = useScene.getState().nodes
+    const nodes = useScene.document.view().nodes
     // Process dirty ceilings
     dirtyNodes.forEach((id) => {
       const node = nodes[id]
@@ -125,7 +125,7 @@ export function updateCeilingGeometry(
   node: CeilingNode,
   mesh: THREE.Mesh,
   extraHoles: Array<Array<[number, number]>> = [],
-  nodes: SceneNodes = useScene.getState().nodes,
+  nodes: SceneNodes = useScene.document.view().nodes,
 ) {
   const newGeo = generateCeilingGeometry(node, extraHoles)
   // Painted regions partition the underside: the ceiling's own mesh keeps what

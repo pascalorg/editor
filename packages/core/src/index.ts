@@ -1141,6 +1141,13 @@ export {
   sceneHistoryDraftRevertUpdates,
   settleSceneHistoryDrafts,
 } from './store/use-scene'
+export {
+  useChildIds,
+  useNode,
+  useNodes,
+  useNodesOfKind,
+  useSceneNodeSelector,
+} from './store/use-scene-nodes'
 export { resolveElevatorDispatchTarget } from './systems/elevator/elevator-dispatch'
 export {
   ELEVATOR_MIN_CAB_DIMENSION,

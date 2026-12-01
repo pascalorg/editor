@@ -328,7 +328,6 @@ export type RoofGeometryAdapter = {
 }
 
 export const RoofSystem = ({ geometryAdapter }: { geometryAdapter?: RoofGeometryAdapter } = {}) => {
-  const dirtyNodes = useScene((state) => state.dirtyNodes)
   const clearDirty = useScene((state) => state.clearDirty)
   const rootNodeIds = useScene((state) => state.rootNodeIds)
   // Subscribe so an override-only update (no scene write) still re-runs
@@ -351,6 +350,7 @@ export const RoofSystem = ({ geometryAdapter }: { geometryAdapter?: RoofGeometry
   )
 
   useFrame(() => {
+    const dirtyNodes = useScene.getState().dirtyNodes
     // Clear stale pending updates when the scene is unloaded
     if (rootNodeIds.length === 0) {
       pendingRoofUpdates.clear()
@@ -372,7 +372,7 @@ export const RoofSystem = ({ geometryAdapter }: { geometryAdapter?: RoofGeometry
     )
       return
 
-    const nodes = useScene.getState().nodes
+    const nodes = useScene.document.view().nodes
     const framing = useViewer.getState().framingShown
 
     // --- Pass 1: Process dirty roof-segments (throttled) ---

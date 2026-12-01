@@ -1,12 +1,12 @@
 'use client'
 
 import {
-  type AnyNode,
-  type AnyNodeId,
   hiddenWallPointerEventsHeld,
   useLiveNodeOverrides,
+  useNodes,
   useRegistry,
   useScene,
+  useSceneNodeSelector,
   type WallFace,
   type WallFaceScript,
   type WallNode,
@@ -53,9 +53,9 @@ function WallFaceScriptModel({
   face: WallFace
   script: WallFaceScript
 }) {
-  const placement = useScene(
-    useShallow((state) => {
-      const at = wallFaceScriptPlacement(state.nodes, node.id, face)
+  const placement = useSceneNodeSelector(
+    useShallow((nodes) => {
+      const at = wallFaceScriptPlacement(nodes, node.id, face)
       return at ? [...at.position, at.scale[2]] : []
     }),
   )
@@ -169,13 +169,7 @@ const WallRenderer = ({ node }: { node: WallNode }) => {
   const textures = useViewer((s) => s.textures)
   const colorPreset = useViewer((s) => s.colorPreset)
   const sceneTheme = useViewer((s) => s.sceneTheme)
-  const childNodes = useScene(
-    useShallow((state) =>
-      (node.children ?? [])
-        .map((childId) => state.nodes[childId as AnyNodeId])
-        .filter((child): child is AnyNode => child !== undefined),
-    ),
-  )
+  const childNodes = useNodes(node.children ?? []).filter((child) => child !== undefined)
   const treatmentOverride = useLiveNodeOverrides((state) => state.overrides.get(node.id))
   const treatmentNode = useMemo(
     () => (treatmentOverride ? ({ ...node, ...treatmentOverride } as WallNode) : node),

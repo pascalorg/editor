@@ -6,7 +6,7 @@ import {
   beamTopElevation,
   useLiveNodeOverrides,
   useRegistry,
-  useScene,
+  useSceneNodeSelector,
 } from '@pascal-app/core'
 import {
   createSurfaceRoleMaterial,
@@ -43,7 +43,7 @@ export default function BeamRenderer({ node: stored }: { node: BeamNode }) {
   const live = useLiveNodeOverrides((state) => state.overrides.get(stored.id))
   const node = useMemo(() => (live ? ({ ...stored, ...live } as BeamNode) : stored), [stored, live])
   const handlers = useNodeEvents(node, 'beam')
-  const top = useScene((state) => beamTopElevation(state.nodes, node))
+  const top = useSceneNodeSelector((nodes) => beamTopElevation(nodes, node))
   const material = useBeamMaterial(node.material)
   const placed = beamBox(node, top)
   const length = placed?.size[0] ?? 0

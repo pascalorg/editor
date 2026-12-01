@@ -61,7 +61,6 @@ import useViewer from '../../store/use-viewer'
  * declare `def.geometry`.
  */
 export const GeometrySystem = () => {
-  const dirtyNodes = useScene((s) => s.dirtyNodes)
   const clearDirty = useScene((s) => s.clearDirty)
   const shading = useViewer((s) => s.shading)
   const textures = useViewer((s) => s.textures)
@@ -83,7 +82,7 @@ export const GeometrySystem = () => {
     const unsubscribe = useLiveNodeOverrides.subscribe((state, previous) => {
       for (const id of new Set([...state.overrides.keys(), ...previous.overrides.keys()])) {
         if (state.overrides.get(id) === previous.overrides.get(id)) continue
-        const node = useScene.getState().nodes[id as AnyNodeId]
+        const node = useScene.document.get(id as AnyNodeId)
         if (node && nodeRegistry.get(node.type)?.geometry) liveBuildIds.current.add(id as AnyNodeId)
       }
     })
@@ -102,12 +101,9 @@ export const GeometrySystem = () => {
   // them, but dropping them silently breaks appearance-mode switching.
   // biome-ignore lint/correctness/useExhaustiveDependencies: shading/textures/colorPreset/sceneTheme are intentional re-run triggers; removing them stops geometry from rebuilding on appearance change.
   useEffect(() => {
-    const nodes = useScene.getState().nodes
-    for (const node of Object.values(nodes)) {
-      const def = nodeRegistry.get(node.type)
-      if (def?.geometry) {
-        useScene.getState().markDirty(node.id as AnyNodeId)
-      }
+    for (const [kind, definition] of nodeRegistry.entries()) {
+      if (!definition.geometry) continue
+      for (const node of useScene.document.byKind(kind)) useScene.getState().markDirty(node.id)
     }
   }, [shading, textures, colorPreset, sceneTheme])
 
@@ -119,19 +115,20 @@ export const GeometrySystem = () => {
   // unrelated material edit doesn't churn the whole scene.
   useEffect(() => {
     void sceneMaterials
-    const nodes = useScene.getState().nodes
-    for (const node of Object.values(nodes)) {
-      const def = nodeRegistry.get(node.type)
-      if (!def?.geometry) continue
-      if (!nodeReferencesSceneMaterial(node)) continue
-      builtGeometryKeyRef.current.delete(node.id)
-      useScene.getState().markDirty(node.id as AnyNodeId)
+    for (const [kind, definition] of nodeRegistry.entries()) {
+      if (!definition.geometry) continue
+      for (const node of useScene.document.byKind(kind)) {
+        if (!nodeReferencesSceneMaterial(node)) continue
+        builtGeometryKeyRef.current.delete(node.id)
+        useScene.getState().markDirty(node.id)
+      }
     }
   }, [sceneMaterials])
 
   useFrame(() => {
+    const dirtyNodes = useScene.getState().dirtyNodes
     if (dirtyNodes.size === 0 && liveBuildIds.current.size === 0) return
-    const nodes = useScene.getState().nodes
+    const nodes = useScene.document.view().nodes
     let rebuiltGeometry = false
 
     // Phase 1 — group dirty nodes by (kind, parentId). Kinds that
@@ -182,8 +179,8 @@ export const GeometrySystem = () => {
           }
         }
       } else {
-        for (const node of Object.values(nodes)) {
-          if (node?.type === batch.kind && !node.parentId) siblings.push(node)
+        for (const node of useScene.document.byKind(batch.kind)) {
+          if (!node.parentId) siblings.push(node)
         }
       }
       levelDataByBatch.set(
@@ -291,7 +288,7 @@ function liveChildOverrideKey(node: AnyNode): string {
   const overrides = useLiveNodeOverrides.getState().overrides
   const entries: Array<[AnyNodeId, unknown]> = []
   const childTypes = nodeRegistry.get(node.type)?.geometryChildTypes
-  const nodes = useScene.getState().nodes
+  const nodes = useScene.document.view().nodes
   for (const childId of childIds) {
     if (childTypes && !childTypes.includes(nodes[childId]?.type ?? '')) continue
     const override = overrides.get(childId)
@@ -341,8 +338,9 @@ function buildGeometryContext(
         if (s && s.type === node.type) siblings.push(s)
       }
     } else {
-      siblings = Object.values(nodes)
-        .filter((n) => n !== node && n.type === node.type && n.parentId === parentId)
+      siblings = useScene.document
+        .byKind(node.type)
+        .filter((n) => n !== node && n.parentId === parentId)
         .map((n) => getEffectiveNode(n))
     }
   }

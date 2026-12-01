@@ -140,6 +140,15 @@ Run `bun run src/store/__bench__/use-scene.bench.ts` from core to measure the fa
 It asserts zero compatibility diffs and zero snapshot builds for ordinary edit/undo, with two node
 writes per edit/undo pair. Subscribers that explicitly read whole maps still pay for that read.
 
+React consumers can use `useNode(id)`, `useNodes(ids)`, `useChildIds(id)` and
+`useNodesOfKind(kind)` for scoped document subscriptions. `useSceneNodeSelector(nodes => ...)`
+supports derived graph reads: it tracks the ids resolved synchronously by the selector, including
+missing nodes and changing parent chains. Return the selected values, not the record itself or a
+callback that will read it later. Enumerating the record deliberately subscribes to all commits;
+use the kind hook for kind-wide queries. Memoize recursive node dispatchers so a parent edit does
+not render unchanged descendants. Frame systems read the current dirty set inside their frame
+callback rather than subscribing React to every dirty-set update.
+
 `useScene.subscribeChanges((state, previous, changedIds) => ...)` is the facade's settlement
 subscription for derived systems. It supplies retained, indexed records without materializing the
 whole scene, including paused writes and history replay. Derivations can write synchronously into

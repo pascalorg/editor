@@ -7,6 +7,7 @@ import {
   type StairNode,
   type StairSegmentNode,
   useLiveNodeOverrides,
+  useNodes,
   useScene,
 } from '@pascal-app/core'
 import { useMemo, useSyncExternalStore } from 'react'
@@ -71,7 +72,7 @@ export function useStairTotalRise(stair: StairNode) {
 }
 
 export function useStairRenderData(stair: StairNode) {
-  const children = useScene(useShallow((state) => stair.children.map((id) => state.nodes[id])))
+  const children = useNodes(stair.children)
   const overrides = useLiveNodeOverrides(
     useShallow((state) => stair.children.map((id) => state.overrides.get(id))),
   )

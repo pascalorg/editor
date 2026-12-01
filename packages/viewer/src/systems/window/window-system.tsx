@@ -89,7 +89,6 @@ const WINDOW_PROGRESSIVE_TIME_BUDGET_MS = 8
 export const pendingWindowAnimationRebuilds = new Set<AnyNodeId>()
 
 export const WindowSystem = () => {
-  const dirtyNodes = useScene((state) => state.dirtyNodes)
   const clearDirty = useScene((state) => state.clearDirty)
   const shading = useViewer((state) => state.shading)
   const textures = useViewer((state) => state.textures)
@@ -112,7 +111,7 @@ export const WindowSystem = () => {
     if (materialRevisionRef.current === materialRevision) return
     materialRevisionRef.current = materialRevision
 
-    const nodes = useScene.getState().nodes
+    const nodes = useScene.document.view().nodes
     for (const node of Object.values(nodes)) {
       if (node?.type === 'window') {
         useScene.getState().dirtyNodes.add(node.id as AnyNodeId)
@@ -125,7 +124,7 @@ export const WindowSystem = () => {
   // scene-material re-dirty doesn't cover them).
   useEffect(() => {
     void sceneMaterials
-    const nodes = useScene.getState().nodes
+    const nodes = useScene.document.view().nodes
     for (const node of Object.values(nodes)) {
       if (node?.type !== 'window') continue
       if (!nodeReferencesSceneMaterial(node)) continue
@@ -134,6 +133,7 @@ export const WindowSystem = () => {
   }, [sceneMaterials])
 
   useFrame(() => {
+    const dirtyNodes = useScene.getState().dirtyNodes
     if (dirtyNodes.size === 0 && pendingWindowAnimationRebuilds.size === 0) return
     baseMaterial = textures
       ? getBaseMaterial(shading)
@@ -146,7 +146,7 @@ export const WindowSystem = () => {
     currentColorPreset = colorPreset
     currentSceneMaterials = sceneMaterials
 
-    const nodes = useScene.getState().nodes
+    const nodes = useScene.document.view().nodes
     const dirtyWindowIds: AnyNodeId[] = []
 
     dirtyNodes.forEach((id) => {
@@ -320,7 +320,7 @@ const SILL_LIFT = 0.001
 
 /** Both sills sit on finished host faces, independent of the frame's inset or placement face. */
 function windowFaceFrame(node: RenderWindowNode, mesh: THREE.Object3D) {
-  const nodes = useScene.getState().nodes
+  const nodes = useScene.document.view().nodes
   const exteriorFace = openingExteriorFace(node, nodes)
   const facing = openingHostFacing({ rotation: [0, mesh.rotation.y, 0] })
   const exterior = (exteriorFace === 'a' ? 1 : -1) * facing
@@ -2935,7 +2935,7 @@ function addShapedLouveredWindowVisuals(node: RenderWindowNode, mesh: THREE.Mesh
  * the wall's start.
  */
 function fusedCornerSide(node: WindowNode, rotationY: number): -1 | 0 | 1 {
-  const pair = cornerPair(useScene.getState().nodes, node)
+  const pair = cornerPair(useScene.document.view().nodes, node)
   if (pair?.post !== 'none') return 0
   const flipped = Math.abs(rotationY) > Math.PI / 2
   return (pair.end === 'end') !== flipped ? 1 : -1
@@ -2948,7 +2948,7 @@ function updateWindowMesh(rawNode: WindowNode, mesh: THREE.Mesh): boolean {
   // The frame runs through its host wall: an auto depth is the wall's thickness
   // exactly, so every builder below reads one resolved number.
   const parent = rawNode.parentId
-    ? useScene.getState().nodes[rawNode.parentId as AnyNodeId]
+    ? useScene.document.view().nodes[rawNode.parentId as AnyNodeId]
     : undefined
   const wall = parent?.type === 'wall' ? getEffectiveNode(parent as WallNode) : undefined
   const node: RenderWindowNode = {
@@ -2967,7 +2967,7 @@ function updateWindowMesh(rawNode: WindowNode, mesh: THREE.Mesh): boolean {
   // Sync transform from node (React may lag behind the system by a frame during drag)
   const placement =
     wall && !node.roofSegmentId
-      ? getOpeningWallPlacement(wall, node, useScene.getState().nodes)
+      ? getOpeningWallPlacement(wall, node, useScene.document.view().nodes)
       : node
   mesh.position.set(...placement.position)
   mesh.rotation.set(...placement.rotation)
@@ -3242,7 +3242,7 @@ function updateWindowMesh(rawNode: WindowNode, mesh: THREE.Mesh): boolean {
  * while the wall's thickness is dragged.
  */
 function addWindowCasing(node: WindowNode, mesh: THREE.Mesh) {
-  const nodes = useScene.getState().nodes
+  const nodes = useScene.document.view().nodes
   const hostId = node.roofSegmentId ?? node.parentId
   const hostNode = hostId ? nodes[hostId as AnyNodeId] : undefined
   const host = resolveOpeningCasingHost(
@@ -3695,7 +3695,7 @@ function syncWindowCutout(node: RenderWindowNode, mesh: THREE.Mesh) {
 // when the parent wall isn't a resolvable wall node.
 function resolveOpeningCutoutProxyDepth(node: WindowNode): number {
   const parentId = node.parentId
-  const parent = parentId ? useScene.getState().nodes[parentId as AnyNodeId] : undefined
+  const parent = parentId ? useScene.document.view().nodes[parentId as AnyNodeId] : undefined
   const wallThickness =
     parent?.type === 'wall' ? getWallThickness(parent as WallNode) : DEFAULT_WALL_THICKNESS
   return getOpeningCutoutProxyDepth(wallThickness)

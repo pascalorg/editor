@@ -32,11 +32,11 @@ const _uvNormal = new THREE.Vector3()
 // ============================================================================
 
 export const StairSystem = () => {
-  const dirtyNodes = useScene((state) => state.dirtyNodes)
   const clearDirty = useScene((state) => state.clearDirty)
   const rootNodeIds = useScene((state) => state.rootNodeIds)
 
   useFrame(() => {
+    const dirtyNodes = useScene.getState().dirtyNodes
     if (rootNodeIds.length === 0) {
       pendingStairUpdates.clear()
       return
@@ -44,7 +44,7 @@ export const StairSystem = () => {
 
     if (dirtyNodes.size === 0 && pendingStairUpdates.size === 0) return
 
-    const nodes = useScene.getState().nodes
+    const nodes = useScene.document.view().nodes
 
     // --- Pass 1: Process dirty stair-segments (throttled) ---
     // Collect parent stair IDs that need segment transform recomputation
@@ -360,7 +360,9 @@ function updateStairSegmentGeometry(node: StairSegmentNode, mesh: THREE.Mesh) {
   // Compute absolute height from parent chain
   const absoluteHeight = computeAbsoluteHeight(node)
 
-  const parent = node.parentId ? useScene.getState().nodes[node.parentId as AnyNodeId] : undefined
+  const parent = node.parentId
+    ? useScene.document.view().nodes[node.parentId as AnyNodeId]
+    : undefined
   const effectiveParent = parent?.type === 'stair' ? getEffectiveNode(parent) : undefined
   const newGeometry = generateStairSegmentGeometry(node, absoluteHeight, effectiveParent)
   applyStraightStairMaterialGroups(newGeometry)
@@ -649,7 +651,7 @@ function replaceMeshGeometry(mesh: THREE.Mesh, geometry: THREE.BufferGeometry) {
  * Computes the absolute Y height of a segment by traversing the stair's segment chain.
  */
 function computeAbsoluteHeight(node: StairSegmentNode): number {
-  const nodes = useScene.getState().nodes
+  const nodes = useScene.document.view().nodes
   if (!node.parentId) return 0
 
   const parent = nodes[node.parentId as AnyNodeId]

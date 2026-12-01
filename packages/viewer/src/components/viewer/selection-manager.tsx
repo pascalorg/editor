@@ -15,6 +15,7 @@ import {
   sceneRegistry,
   useRegistryVersion,
   useScene,
+  useSceneNodeSelector,
   type WallNode,
   type ZoneNode,
 } from '@pascal-app/core'
@@ -454,7 +455,16 @@ const OutlinerSync = () => {
   const pointedIds = useViewer((s) => s.pointedIds)
   const outliner = useViewer((s) => s.outliner)
   const geometryRevision = useViewer((s) => s.geometryRevision)
-  const nodes = useScene((s) => s.nodes)
+  const nodes = useSceneNodeSelector((sceneNodes) =>
+    Object.fromEntries(
+      [
+        ...selection.selectedIds,
+        ...externalSelectedIds,
+        ...pointedIds,
+        ...(hoveredId ? [hoveredId] : []),
+      ].map((id) => [id, sceneNodes[id]]),
+    ),
+  )
 
   useEffect(() => {
     void geometryRevision

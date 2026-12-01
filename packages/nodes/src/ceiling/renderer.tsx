@@ -11,6 +11,7 @@ import {
   useLiveTransforms,
   useRegistry,
   useScene,
+  useSceneNodeSelector,
 } from '@pascal-app/core'
 import {
   CEILING_CAP_MESH,
@@ -69,7 +70,7 @@ export const CeilingRenderer = ({ node }: { node: CeilingNode }) => {
   // Resolved height: explicit when stored, else the live level-top bound
   // (primitive selector, so follows-mode ceilings track level-height edits
   // and covering-slab changes without a node write).
-  const resolvedHeight = useScene((s) => resolveCeilingHeight(node, s.nodes))
+  const resolvedHeight = useSceneNodeSelector((nodes) => resolveCeilingHeight(node, nodes))
   const ceilingY = resolvedHeight - CEILING_DRAW_OFFSET + (liveTransform?.position[1] ?? 0)
   const position: [number, number, number] = [
     liveTransform?.position[0] ?? 0,
@@ -158,7 +159,9 @@ export const CeilingRenderer = ({ node }: { node: CeilingNode }) => {
     if (repainted) useScene.getState().markDirty(node.id as AnyNodeId)
   }, [node.id, regionMaterial])
   // An automatic ceiling's regions live on its room: a repaint there rebuilds it.
-  const regionsKey = useScene((s) => JSON.stringify(ceilingPaintRegions(node, s.nodes)))
+  const regionsKey = useSceneNodeSelector((nodes) =>
+    JSON.stringify(ceilingPaintRegions(node, nodes)),
+  )
   const builtRegionsKey = useRef(regionsKey)
   useEffect(() => {
     if (builtRegionsKey.current === regionsKey) return

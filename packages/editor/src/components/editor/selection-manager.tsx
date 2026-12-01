@@ -26,6 +26,7 @@ import {
   useLiveNodeOverrides,
   useRegistryVersion,
   useScene,
+  useSceneNodeSelector,
   wallFaceScriptPaintRefusal,
 } from '@pascal-app/core'
 import {
@@ -2381,7 +2382,17 @@ const EditorOutlinerSync = () => {
   const geometryRevision = useViewer((s) => s.geometryRevision)
   const registryVersion = useRegistryVersion()
   const outliner = useViewer((s) => s.outliner)
-  const nodes = useScene((s) => s.nodes)
+  const nodes = useSceneNodeSelector((sceneNodes) => {
+    for (const id of [
+      ...selection.selectedIds,
+      ...previewSelectedIds,
+      ...(hoveredId ? [hoveredId] : []),
+    ]) {
+      const node = sceneNodes[id]
+      if (node && phase === 'site') isSelectableSiteNode(node, sceneNodes)
+    }
+    return useScene.document.view().nodes
+  })
   const paintOutline = usePaintOutline((s) => s.surfaces)
 
   useEffect(() => {

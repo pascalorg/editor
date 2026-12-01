@@ -4,7 +4,7 @@ import {
   FLOOR_SCRIPT_LIFT,
   type SlabNode,
   slabScriptSurface,
-  useScene,
+  useSceneNodeSelector,
   type ZoneFloorScript,
 } from '@pascal-app/core'
 import { ParametricNodeRenderer } from '@pascal-app/viewer'
@@ -24,7 +24,7 @@ const SlabRenderer = ({ node }: { node: SlabNode }) => (
 
 /** The slab's surface finish its script built: in the level's plan, its y = 0 on the slab's top. */
 function SlabSurfaceScriptModel({ node, script }: { node: SlabNode; script: ZoneFloorScript }) {
-  const surface = useScene((state) => slabScriptSurface(state.nodes, node.id))
+  const surface = useSceneNodeSelector((nodes) => slabScriptSurface(nodes, node.id))
   if (surface === null) return null
   return (
     <group position-y={surface + FLOOR_SCRIPT_LIFT} visible={node.visible !== false}>

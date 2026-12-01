@@ -103,7 +103,6 @@ function normalizeDoorNodeForRender(node: DoorNode): DoorNode {
 }
 
 export const DoorSystem = () => {
-  const dirtyNodes = useScene((state) => state.dirtyNodes)
   const clearDirty = useScene((state) => state.clearDirty)
   const shading = useViewer((state) => state.shading)
   const textures = useViewer((state) => state.textures)
@@ -128,7 +127,7 @@ export const DoorSystem = () => {
     if (materialRevisionRef.current === materialRevision) return
     materialRevisionRef.current = materialRevision
 
-    const nodes = useScene.getState().nodes
+    const nodes = useScene.document.view().nodes
     for (const node of Object.values(nodes)) {
       if (node?.type === 'door') {
         useScene.getState().dirtyNodes.add(node.id as AnyNodeId)
@@ -140,7 +139,7 @@ export const DoorSystem = () => {
   // (door meshes are built by this system, not <GeometrySystem>).
   useEffect(() => {
     void sceneMaterials
-    const nodes = useScene.getState().nodes
+    const nodes = useScene.document.view().nodes
     for (const node of Object.values(nodes)) {
       if (node?.type !== 'door') continue
       if (!nodeReferencesSceneMaterial(node)) continue
@@ -149,6 +148,7 @@ export const DoorSystem = () => {
   }, [sceneMaterials])
 
   useFrame(() => {
+    const dirtyNodes = useScene.getState().dirtyNodes
     // Doors mid-swing rebuild every tick via their `doorAnimations` entry —
     // the tween is a needs-frame signal, not dirty-set work (the set must be
     // able to reach zero while an animation runs).
@@ -165,7 +165,7 @@ export const DoorSystem = () => {
     currentColorPreset = colorPreset
     currentSceneMaterials = sceneMaterials
 
-    const nodes = useScene.getState().nodes
+    const nodes = useScene.document.view().nodes
     const dirtyDoorIds: AnyNodeId[] = []
 
     dirtyNodes.forEach((id) => {
@@ -2638,7 +2638,7 @@ function updateDoorMesh(rawNode: DoorNode, mesh: THREE.Mesh): boolean {
   // The frame runs through its host wall: an auto depth is the wall's thickness
   // exactly, so every builder below reads one resolved number.
   const parent = normalized.parentId
-    ? useScene.getState().nodes[normalized.parentId as AnyNodeId]
+    ? useScene.document.view().nodes[normalized.parentId as AnyNodeId]
     : undefined
   const wall = parent?.type === 'wall' ? getEffectiveNode(parent as WallNode) : undefined
   const node: DoorNode & { frameDepth: number } = {
@@ -2659,7 +2659,7 @@ function updateDoorMesh(rawNode: DoorNode, mesh: THREE.Mesh): boolean {
   // Sync transform from node (React may lag behind the system by a frame during drag)
   const placement =
     wall && !node.roofSegmentId
-      ? getOpeningWallPlacement(wall, node, useScene.getState().nodes)
+      ? getOpeningWallPlacement(wall, node, useScene.document.view().nodes)
       : node
   mesh.position.set(...placement.position)
   mesh.rotation.set(...placement.rotation)
@@ -3116,7 +3116,7 @@ function hideEmptyGeometryMeshes(root: THREE.Object3D) {
  * the faces while the wall's thickness is dragged.
  */
 function addDoorCasing(node: DoorNode, mesh: THREE.Mesh) {
-  const nodes = useScene.getState().nodes
+  const nodes = useScene.document.view().nodes
   const hostId = node.roofSegmentId ?? node.parentId
   const hostNode = hostId ? nodes[hostId as AnyNodeId] : undefined
   const host = resolveOpeningCasingHost(
@@ -3273,7 +3273,7 @@ function resolveOpeningCutoutProxy(node: DoorNode): {
   center: [number, number, number] | undefined
 } {
   const parentId = node.parentId
-  const nodes = useScene.getState().nodes
+  const nodes = useScene.document.view().nodes
   const parent = parentId ? nodes[parentId as AnyNodeId] : undefined
   const wall = parent?.type === 'wall' ? getEffectiveNode(parent as WallNode) : undefined
   const wallThickness = wall ? getWallThickness(wall) : DEFAULT_WALL_THICKNESS

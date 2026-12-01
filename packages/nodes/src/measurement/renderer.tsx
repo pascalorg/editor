@@ -18,6 +18,7 @@ import {
   useLiveNodeOverrides,
   useRegistry,
   useScene,
+  useSceneNodeSelector,
 } from '@pascal-app/core'
 import {
   measurementPolygonLabelAnchor,
@@ -348,7 +349,7 @@ export const MeasurementRenderer = ({ node }: { node: MeasurementNode }) => {
     effectiveNode.measurement,
     (id) => useScene.getState().nodes[id],
   )
-  useScene(useShallow((state) => dependencyIds.map((id) => state.nodes[id])))
+  useSceneNodeSelector(useShallow((nodes) => dependencyIds.map((id) => nodes[id])))
   useLiveNodeOverrides(useShallow((state) => dependencyIds.map((id) => state.overrides.get(id))))
   const resolved = resolveMeasurementNode(
     effectiveNode,

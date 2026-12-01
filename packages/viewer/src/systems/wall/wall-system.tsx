@@ -741,7 +741,6 @@ export type WallGeometryAdapter = {
 }
 
 export const WallSystem = ({ geometryAdapter }: { geometryAdapter?: WallGeometryAdapter } = {}) => {
-  useScene((state) => state.dirtyNodes)
   useLiveNodeOverrides((s) => s.overrides)
   useEffect(
     () => () => {
@@ -883,7 +882,7 @@ function consumeWallBuildFrame(initialBuild: boolean, geometryAdapter?: WallGeom
     return
   }
 
-  const nodes = useScene.getState().nodes
+  const nodes = useScene.document.view().nodes
   const now = performance.now()
 
   // Collect dirty walls and their levels
@@ -1134,7 +1133,7 @@ function updateWallGeometry(
   miterData: WallMiterData,
   geometryAdapter?: WallGeometryAdapter,
 ) {
-  const nodes = useScene.getState().nodes
+  const nodes = useScene.document.view().nodes
   const sceneNode = nodes[wallId as WallNode['id']]
   if (sceneNode?.type !== 'wall') return
   const node = getEffectiveWall(sceneNode as WallNode)
@@ -1692,7 +1691,7 @@ export function generateExtrudedWall(
   terrainBottomAt?: WallTerrainBottomSampler,
   faceBase?: { a: readonly WallSlabSupportSegment[]; b: readonly WallSlabSupportSegment[] },
   finishLayout: WallFinishLayout = buildWallFinishLayout(wallNode, []),
-  sceneNodes: Readonly<Record<string, AnyNode>> = useScene.getState().nodes,
+  sceneNodes: Readonly<Record<string, AnyNode>> = useScene.document.view().nodes,
   tJunctions: WallTJunctionMode = 'repaired',
 ): THREE.BufferGeometry {
   const wallStart: Point2D = { x: wallNode.start[0], y: wallNode.start[1] }
@@ -2105,7 +2104,7 @@ function collectCutoutBrushes(
   wallTop: WallTopLine,
   faceBase?: { a: readonly WallSlabSupportSegment[]; b: readonly WallSlabSupportSegment[] },
   elevation = 0,
-  sceneNodes: Readonly<Record<string, AnyNode>> = useScene.getState().nodes,
+  sceneNodes: Readonly<Record<string, AnyNode>> = useScene.document.view().nodes,
   baseSegments: readonly WallSlabSupportSegment[] = [{ start: 0, end: 1, elevation }],
 ): Brush[] {
   const brushes: Brush[] = []

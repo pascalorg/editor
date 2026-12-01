@@ -23,6 +23,7 @@ import {
   useLiveTransforms,
   useRegistry,
   useScene,
+  useSceneNodeSelector,
 } from '@pascal-app/core'
 import {
   type ColorPreset,
@@ -1371,8 +1372,8 @@ export const ElevatorRenderer = ({
     () => (liveOverrides ? ({ ...node, ...liveOverrides } as ElevatorNode) : node),
     [liveOverrides, node],
   )
-  const levelContextNodes = useScene(
-    useShallow((state) => getElevatorLevelContextNodes(renderNode, state.nodes)),
+  const levelContextNodes = useSceneNodeSelector(
+    useShallow((nodes) => getElevatorLevelContextNodes(renderNode, nodes)),
   )
   const materials = useMemo(
     () =>
