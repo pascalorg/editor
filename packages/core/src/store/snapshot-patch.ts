@@ -5,8 +5,15 @@ import type { SceneMaterialId } from '../schema/scene-material'
 import type { AnyNodeId } from '../schema/types'
 import type { SceneSnapshot } from './history-control'
 
-/** Full diff reserved for explicit compatibility writes and legacy draft projections. */
-export function snapshotPatch(before: SceneSnapshot, after: SceneSnapshot): DocumentPatch {
+export const snapshotPatchDiagnostics = { fullDiffs: 0 }
+
+/** A bounded projection when candidates are known; full diff only at a compatibility boundary. */
+export function snapshotPatch(
+  before: SceneSnapshot,
+  after: SceneSnapshot,
+  changedIds?: Iterable<AnyNodeId>,
+): DocumentPatch {
+  if (!changedIds) snapshotPatchDiagnostics.fullDiffs++
   const patch: DocumentPatch = {
     nodeCreates: [],
     nodeDeletes: [],
@@ -14,10 +21,8 @@ export function snapshotPatch(before: SceneSnapshot, after: SceneSnapshot): Docu
     materialChanges: [],
   }
   const orders: NonNullable<DocumentPatch['childOrders']>[number][] = []
-  for (const id of new Set([
-    ...Object.keys(before.nodes),
-    ...Object.keys(after.nodes),
-  ]) as Set<AnyNodeId>) {
+  for (const id of changedIds ??
+    (new Set([...Object.keys(before.nodes), ...Object.keys(after.nodes)]) as Set<AnyNodeId>)) {
     const a = before.nodes[id],
       b = after.nodes[id]
     if (a === b) continue

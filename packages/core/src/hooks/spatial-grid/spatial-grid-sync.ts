@@ -9,6 +9,7 @@ import {
   levelBaseElevationAt,
 } from '../../lib/terrain-support'
 import { nodeRegistry } from '../../registry'
+import { queryNodes } from '../../runtime/node-queries'
 import type { AnyNode, AnyNodeId, LevelNode, SiteNode, SlabNode, WallNode } from '../../schema'
 import { getLevelBelow } from '../../services/storey'
 import useLiveTerrain from '../../store/use-live-terrain'
@@ -33,7 +34,7 @@ export {
 export function initSpatialGridSync(): () => void {
   const store = useScene
   // 1. Initial sync - process all existing nodes
-  const state = store.getState()
+  const state = store.document.view()
   for (const node of Object.values(state.nodes)) {
     const levelId = resolveLevelId(node, state.nodes)
     spatialGridManager.handleNodeCreated(node, levelId)
@@ -43,14 +44,14 @@ export function initSpatialGridSync(): () => void {
   const markDirty = (id: AnyNodeId) => store.getState().markDirty(id)
 
   // Subscribe to all changes
-  const unsubscribeScene = store.subscribe((state, prevState) => {
+  const unsubscribeScene = store.subscribeChanges((state, prevState, changedIds) => {
     if (state.nodes === prevState.nodes) return
     // A bulk slab change (scene load/reload, paste, import) used to run
     // markNodesOverlappingSlab per slab — two full node scans each, O(slabs ×
     // nodes). Above the threshold, dirty every possible slab dependent once (a
     // superset of the per-slab result) and skip the per-slab scans below.
     const bulkSlabs =
-      countBulkSlabChanges(state.nodes, prevState.nodes) >= BULK_SLAB_CHANGE_THRESHOLD
+      countBulkSlabChanges(state.nodes, prevState.nodes, changedIds) >= BULK_SLAB_CHANGE_THRESHOLD
     if (bulkSlabs) markAllSlabDependents(state.nodes, markDirty)
     const changedSlabContextLevels = new Set<string>()
     const changedRoomSupportLevels = new Set<string>()
@@ -103,21 +104,18 @@ export function initSpatialGridSync(): () => void {
       if (next) changedSlabContextLevels.add(resolveLevelId(next, state.nodes))
     }
 
-    for (const id in prevState.nodes) {
-      if (Object.hasOwn(prevState.nodes, id)) checkSlabContext(id)
-    }
-    for (const id in state.nodes) {
-      if (!prevState.nodes[id as AnyNodeId]) checkSlabContext(id)
-    }
+    for (const id of changedIds) checkSlabContext(id)
 
     if (changedRoomSupportLevels.size)
-      for (const node of Object.values(state.nodes)) {
+      for (const node of queryNodes(state.nodes, { type: 'wall' })) {
         if (node.type === 'wall' && changedRoomSupportLevels.has(resolveLevelId(node, state.nodes)))
           markDirty(node.id)
       }
 
     // Detect added nodes
-    for (const [id, node] of Object.entries(state.nodes)) {
+    for (const id of changedIds) {
+      const node = state.nodes[id]
+      if (!node) continue
       if (!prevState.nodes[id as AnyNode['id']]) {
         const levelId = resolveLevelId(node, state.nodes)
         spatialGridManager.handleNodeCreated(node, levelId)
@@ -141,7 +139,9 @@ export function initSpatialGridSync(): () => void {
     }
 
     // Detect removed nodes
-    for (const [id, node] of Object.entries(prevState.nodes)) {
+    for (const id of changedIds) {
+      const node = prevState.nodes[id]
+      if (!node) continue
       if (!state.nodes[id as AnyNode['id']]) {
         const levelId = resolveLevelId(node, prevState.nodes)
         spatialGridManager.handleNodeDeleted(id, node.type, levelId)
@@ -164,7 +164,9 @@ export function initSpatialGridSync(): () => void {
     }
 
     // Detect updated nodes (items with position/rotation/parentId/side changes, slabs with polygon/elevation changes)
-    for (const [id, node] of Object.entries(state.nodes)) {
+    for (const id of changedIds) {
+      const node = state.nodes[id]
+      if (!node) continue
       const prev = prevState.nodes[id as AnyNode['id']]
       if (!prev) continue
 
@@ -296,7 +298,7 @@ export function initSpatialGridSync(): () => void {
   // instead. Dirty marks coalesce in their Set until the next frame, while an
   // `end` notification also restores every dependent after an abandoned stroke.
   const unsubscribeLiveTerrain = useLiveTerrain.subscribe(() => {
-    markTerrainSupportDependents(store.getState().nodes, markDirty)
+    markTerrainSupportDependents(store.document.view().nodes, markDirty)
   })
 
   return () => {
@@ -320,12 +322,17 @@ export const BULK_SLAB_CHANGE_THRESHOLD = 32
 export function countBulkSlabChanges(
   nodes: Record<string, AnyNode>,
   prevNodes: Record<string, AnyNode>,
+  changedIds?: Iterable<string>,
 ): number {
   let count = 0
-  for (const id in nodes) {
-    if (!Object.hasOwn(nodes, id)) continue
-    const node = nodes[id]!
-    if (node.type !== 'slab') continue
+  const ids = changedIds ?? new Set([...Object.keys(nodes), ...Object.keys(prevNodes)])
+  for (const id of ids) {
+    const node = nodes[id]
+    if (prevNodes[id]?.type === 'slab' && !node) {
+      count++
+      continue
+    }
+    if (node?.type !== 'slab') continue
     const prev = prevNodes[id]
     if (
       prev?.type !== 'slab' ||
@@ -335,9 +342,6 @@ export function countBulkSlabChanges(
     ) {
       count++
     }
-  }
-  for (const id in prevNodes) {
-    if (prevNodes[id]!.type === 'slab' && !nodes[id]) count++
   }
   return count
 }
@@ -351,9 +355,7 @@ export function markAllSlabDependents(
   nodes: Record<string, AnyNode>,
   markDirty: (id: AnyNodeId) => void,
 ) {
-  for (const id in nodes) {
-    if (!Object.hasOwn(nodes, id)) continue
-    const node = nodes[id]!
+  for (const node of supportCandidates(nodes)) {
     if (node.type === 'wall' || node.type === 'ceiling' || node.type === 'stair') {
       markDirty(node.id)
       continue
@@ -408,7 +410,7 @@ export function markDeckAttachedStairs(
   nodes: Record<string, AnyNode>,
   markDirty: (id: AnyNodeId) => void,
 ) {
-  for (const node of Object.values(nodes)) {
+  for (const node of queryNodes(nodes, { type: 'stair' })) {
     if (node.type === 'stair' && node.deckSlabId === slabId) {
       markDirty(node.id)
     }
@@ -482,7 +484,7 @@ export function markTerrainSupportDependents(
   nodes: Record<string, AnyNode>,
   markDirty: (id: AnyNodeId) => void,
 ) {
-  const plates = Object.values(nodes).filter(
+  const plates = queryNodes(nodes, { type: 'slab' }).filter(
     (node): node is SlabNode =>
       node.type === 'slab' &&
       isFloorPlate(node) &&
@@ -527,7 +529,7 @@ export function markTerrainSupportDependents(
     return cached
   }
 
-  for (const node of Object.values(nodes)) {
+  for (const node of supportCandidates(nodes)) {
     if (node.type === 'slab') {
       // A deck's posts run down to the ground under each, on whatever storey it stands.
       if (isDeckSlab(node, (id) => nodes[id])) {
@@ -614,7 +616,7 @@ function renderableSlabPolygon(slab: SlabNode, nodes: Record<string, AnyNode>) {
   const slabLevelId = resolveLevelId(slab, nodes)
   const levelWalls: WallNode[] = []
   const siblingSlabs: SlabNode[] = []
-  for (const node of Object.values(nodes)) {
+  for (const node of queryNodes(nodes, { type: ['wall', 'slab'] })) {
     if (node.type === 'wall' && resolveLevelId(node, nodes) === slabLevelId) {
       levelWalls.push(node as WallNode)
     } else if (
@@ -649,7 +651,7 @@ function markNodesOverlappingPolygon(
   renderedPolygon: [number, number][],
   nodes: Record<string, AnyNode>,
   markDirty: (id: AnyNodeId) => void,
-  candidates: Iterable<AnyNode> = Object.values(nodes),
+  candidates: Iterable<AnyNode> = supportCandidates(nodes),
 ) {
   for (const node of candidates) {
     if (node.type === 'wall') {
@@ -712,9 +714,7 @@ type SlabBoundaryContext = {
 
 function slabBoundaryContext(nodes: Record<string, AnyNode>, levels: Set<string>) {
   const contexts = new Map<string, SlabBoundaryContext>()
-  for (const id in nodes) {
-    if (!Object.hasOwn(nodes, id)) continue
-    const node = nodes[id]!
+  for (const node of supportCandidates(nodes)) {
     const floorPlaced = nodeRegistry.get(node.type)?.capabilities?.floorPlaced
     if (node.type !== 'wall' && node.type !== 'slab' && !floorPlaced) continue
     const levelId = resolveLevelId(node, nodes)
@@ -741,4 +741,11 @@ function cachedSlabPolygon(slab: SlabNode, context: SlabBoundaryContext) {
     context.polygons.set(slab.id, polygon)
   }
   return polygon
+}
+
+function supportCandidates(nodes: Record<string, AnyNode>) {
+  const kinds = new Set(['wall', 'slab', 'ceiling', 'stair'])
+  for (const [kind, def] of nodeRegistry.entries())
+    if (def.capabilities?.floorPlaced || isLevelBaseConsumer(kind)) kinds.add(kind)
+  return queryNodes(nodes, { type: [...kinds] })
 }

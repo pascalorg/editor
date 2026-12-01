@@ -1,3 +1,4 @@
+import type { AnyNodeId } from '../schema/types'
 import type { SceneSnapshot } from '../store/history-control'
 import type { CommitKind, DocumentCommit, DocumentPatch } from './types'
 import { equal } from './values'
@@ -68,6 +69,26 @@ export class DocumentHistory {
     private readonly assertIdle: () => void,
     private readonly notify: (run: () => void) => void = (run) => run(),
   ) {}
+  /** Nodes introduced from this past entry onward, excluding later deletions. */
+  createdNodeIdsSince(token: HistoryToken): AnyNodeId[] {
+    const start = this.past.findIndex((entry) => entry.token === token)
+    if (start < 0) return []
+    const presence = new Map<AnyNodeId, { before: boolean; after: boolean }>()
+    for (const entry of this.past.slice(start))
+      for (const { patch } of entry.pairs) {
+        for (const { node } of patch.nodeDeletes) {
+          const state = presence.get(node.id) ?? { before: true, after: true }
+          state.after = false
+          presence.set(node.id, state)
+        }
+        for (const { node } of patch.nodeCreates) {
+          const state = presence.get(node.id) ?? { before: false, after: false }
+          state.after = true
+          presence.set(node.id, state)
+        }
+      }
+    return [...presence].filter(([, state]) => !state.before && state.after).map(([id]) => id)
+  }
   /** Restore retained entry tokens for a cancelled legacy interaction. */
   replace(past: readonly HistoryToken[], future: readonly HistoryToken[]): void {
     this.assertIdle()

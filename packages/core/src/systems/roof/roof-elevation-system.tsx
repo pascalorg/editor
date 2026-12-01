@@ -16,7 +16,7 @@ import useScene from '../../store/use-scene'
 import { isRoofElevationInput, planRoofElevationUpdates } from './roof-elevation'
 
 function sceneSnapshot(): SceneSnapshot {
-  const { nodes, rootNodeIds, collections, materials, installedPlugins } = useScene.getState()
+  const { nodes, rootNodeIds, collections, materials, installedPlugins } = useScene.document.view()
   return { nodes, rootNodeIds, collections, materials, installedPlugins }
 }
 
@@ -35,7 +35,8 @@ export function initializeRoofElevationSync(): () => void {
     queueMicrotask(() => {
       queued = false
       if (disposed) return
-      const { nodes, updateNodes, readOnly } = useScene.getState()
+      const { updateNodes, readOnly } = useScene.getState()
+      const { nodes } = useScene.document.view()
       if (readOnly) return
       const updates = [
         ...(changedFrom ? roofsKeptOverStorey(changedFrom, nodes) : []),
@@ -68,7 +69,7 @@ export function initializeRoofElevationSync(): () => void {
     })
   }
 
-  const unsubscribe = useScene.subscribe((state, previous) => {
+  const unsubscribe = useScene.subscribeChanges((state, previous, changedIds) => {
     if (
       isRestoringSceneHistory() ||
       syncing ||
@@ -76,8 +77,7 @@ export function initializeRoofElevationSync(): () => void {
       isSettlingDocument(useScene)
     )
       return
-    const ids = new Set([...Object.keys(state.nodes), ...Object.keys(previous.nodes)])
-    for (const id of ids) {
+    for (const id of changedIds) {
       const next = state.nodes[id as AnyNodeId]
       const prev = previous.nodes[id as AnyNodeId]
       if (next !== prev && (isRoofElevationInput(next) || isRoofElevationInput(prev))) {

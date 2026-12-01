@@ -21,6 +21,7 @@ for (const count of [1_000, 10_000]) {
     undos: number[] = []
   const fullDiffs = store.diagnostics.fullDiffs,
     snapshots = store.document.diagnostics.snapshots
+  const enumerations = store.document.diagnostics.nodeEnumerations
   const writes = store.document.diagnostics.nodeWrites
   for (let i = 0; i < 160; i++) {
     let start = performance.now()
@@ -37,6 +38,7 @@ for (const count of [1_000, 10_000]) {
   assert.equal(store.diagnostics.fullDiffs, fullDiffs)
   assert.equal(store.document.diagnostics.snapshots, snapshots)
   assert.equal(store.document.diagnostics.nodeWrites - writes, 320)
+  assert.equal(store.document.diagnostics.nodeEnumerations, enumerations)
   console.log(
     JSON.stringify({
       nodes: count,
@@ -44,6 +46,7 @@ for (const count of [1_000, 10_000]) {
       undoMedianMs: median(undos),
       fullDiffs: store.diagnostics.fullDiffs - fullDiffs,
       snapshots: store.document.diagnostics.snapshots - snapshots,
+      nodeEnumerations: store.document.diagnostics.nodeEnumerations - enumerations,
       writesPerEditAndUndo: (store.document.diagnostics.nodeWrites - writes) / 160,
     }),
   )

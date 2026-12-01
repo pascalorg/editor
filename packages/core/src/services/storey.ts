@@ -369,7 +369,9 @@ function resolveCoveringSlabContext(
   levelId: string,
   nodes: Record<AnyNodeId, AnyNode>,
 ): CoveringSlabContext | null {
-  const sources = Object.values(nodes)
+  const sources = queryNodes(nodes, {
+    type: ['building', 'level', 'slab', 'zone', 'wall', 'ceiling', 'site'],
+  })
   let memo = coveringMemo.get(nodes)
   if (!memo) {
     memo = new Map()
@@ -403,7 +405,7 @@ function resolveCoveringSlabContext(
 
   const floorToFloorHeight =
     resolveLevelFloorToFloorHeight(levelId, elevations) ?? getStoredLevelHeight(level)
-  const footprints = Object.values(nodes).flatMap((slab) =>
+  const footprints = queryNodes(nodes, { type: 'slab', parentId: levelId }).flatMap((slab) =>
     slab.type === 'slab' && slab.parentId === levelId && slab.plateRole === 'base'
       ? [{ slab, lift: footprintLift(nodes, slab) }]
       : [],

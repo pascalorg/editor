@@ -3,6 +3,8 @@
 import type { StateCreator } from 'zustand'
 import { toSceneMaterialRef } from '../material-library'
 import { getNodePluginId, isNodeKindEnabled, nodeRegistry } from '../registry/registry'
+import { queryNodes } from '../runtime/node-queries'
+import { editRecord } from '../runtime/record-edits'
 import { BuildingNode, type GeometryScriptSource } from '../schema'
 import type { Collection, CollectionId } from '../schema/collections'
 import { generateCollectionId } from '../schema/collections'
@@ -1247,50 +1249,48 @@ function withoutDraftSubtrees(
   const transientNodeIds = new Set<AnyNodeId>([...draftIds].filter((id) => Boolean(nodes[id])))
   if (transientNodeIds.size === 0) return parts
 
-  const childIdsByParentId = new Map<AnyNodeId, Set<AnyNodeId>>()
-  const addChild = (parentId: AnyNodeId, childId: AnyNodeId) => {
-    const childIds = childIdsByParentId.get(parentId) ?? new Set<AnyNodeId>()
-    childIds.add(childId)
-    childIdsByParentId.set(parentId, childIds)
-  }
-  for (const node of Object.values(nodes)) {
-    if (node.parentId) addChild(node.parentId as AnyNodeId, node.id)
-    for (const childId of getNodeChildIds(node)) addChild(node.id, childId)
-  }
-
   const pendingIds = [...transientNodeIds]
   while (pendingIds.length > 0) {
     const parentId = pendingIds.pop()
     if (!parentId) continue
-    for (const childId of childIdsByParentId.get(parentId) ?? []) {
+    for (const childId of new Set([
+      ...getNodeChildIds(nodes[parentId]!),
+      ...queryNodes(nodes, { parentId }).map((node) => node.id),
+    ])) {
       if (transientNodeIds.has(childId)) continue
       transientNodeIds.add(childId)
       pendingIds.push(childId)
     }
   }
 
-  const documentNodes = {} as Record<AnyNodeId, AnyNode>
-  for (const [id, sourceNode] of Object.entries(nodes) as [AnyNodeId, AnyNode][]) {
-    if (transientNodeIds.has(id)) continue
+  const documentNodes = editRecord(nodes)
+  const parents = new Set<AnyNodeId>()
+  for (const id of transientNodeIds) {
+    const parentId = nodes[id]?.parentId
+    if (parentId) parents.add(parentId as AnyNodeId)
+    delete documentNodes[id]
+  }
+  for (const sourceNode of [
+    ...[...parents].flatMap((id) => (nodes[id] ? [nodes[id]!] : [])),
+    ...queryNodes(nodes, { type: 'procedural-item' }),
+  ]) {
+    if (transientNodeIds.has(sourceNode.id)) continue
     let node = sourceNode
     if (node.type === 'procedural-item') {
-      let attachments: typeof node.attachments | undefined
-      for (const childId of transientNodeIds) {
-        if (!Object.hasOwn(node.attachments, childId)) continue
-        attachments ??= { ...node.attachments }
-        delete attachments[childId]
-      }
-      if (attachments) node = { ...node, attachments }
+      const attachments = { ...node.attachments }
+      let changed = false
+      for (const id of transientNodeIds)
+        if (id in attachments) {
+          delete attachments[id]
+          changed = true
+        }
+      if (changed) node = { ...node, attachments }
     }
-    if (!('children' in node && Array.isArray(node.children))) {
-      documentNodes[id] = node
-      continue
+    if ('children' in node && Array.isArray(node.children)) {
+      const children = (node.children as AnyNodeId[]).filter((id) => !transientNodeIds.has(id))
+      if (children.length !== node.children.length) node = { ...node, children } as AnyNode
     }
-    const children = (node.children as AnyNodeId[]).filter(
-      (childId) => !transientNodeIds.has(childId as AnyNodeId),
-    )
-    documentNodes[id] =
-      children.length === node.children.length ? node : ({ ...node, children } as AnyNode)
+    if (node !== sourceNode) documentNodes[node.id] = node
   }
 
   const documentCollections = {} as Record<CollectionId, Collection>
@@ -1337,13 +1337,16 @@ function sceneHistorySnapshotFromState(
     | 'installedPlugins'
     | 'hasExplicitPluginInstallState'
   >,
+  freshIds?: Iterable<AnyNodeId>,
 ): SceneSnapshot {
   const { nodes, materials, installedPlugins, hasExplicitPluginInstallState } = state
   const kept = withoutDraftSubtrees(state, [
     ...createdSceneHistoryDraftIds(),
-    ...Object.values(nodes)
-      .filter(isFreshPlacementNode)
-      .map((node) => node.id),
+    ...(freshIds
+      ? [...freshIds].filter((id) => nodes[id] && isFreshPlacementNode(nodes[id]!))
+      : Object.values(nodes)
+          .filter(isFreshPlacementNode)
+          .map((node) => node.id)),
   ])
   return {
     nodes: withAdoptedDraftsAsOriginal(nodes, kept.nodes),
@@ -1373,8 +1376,9 @@ export function sceneDocumentOf(
   const state = store.getState()
   return sceneEnvironmentOf(store).run(() => {
     const kept = withoutDraftSubtrees(state, [...createdSceneHistoryDraftIds(), ...drafts])
+    const nodes = withAdoptedDraftsAsOriginal(state.nodes, kept.nodes)
     return {
-      nodes: withAdoptedDraftsAsOriginal(state.nodes, kept.nodes),
+      nodes: nodes === state.nodes ? nodes : { ...nodes },
       rootNodeIds: kept.rootNodeIds,
       collections: kept.collections,
       materials: state.materials,
@@ -1432,11 +1436,14 @@ export function createSceneStore(environment: SceneEnvironment): SceneStore {
   const store = createDocumentFacade(
     environment,
     (set, get, api) => sceneStoreConfig(() => store)(set, get, api),
-    (snapshot) =>
-      sceneHistorySnapshotFromState({
-        ...snapshot,
-        hasExplicitPluginInstallState: snapshot.hasExplicitPluginInstallState ?? false,
-      }),
+    (snapshot, freshIds) =>
+      sceneHistorySnapshotFromState(
+        {
+          ...snapshot,
+          hasExplicitPluginInstallState: snapshot.hasExplicitPluginInstallState ?? false,
+        },
+        freshIds,
+      ),
   )
   bindSceneEnvironment(store, environment)
   return store
@@ -2398,13 +2405,13 @@ export function applySceneSnapshot(
  * and marks the adopted drafts' fields it changed as carry-owned.
  */
 export function runSceneHistoryDraftWrite<T>(write: () => T): T {
-  const before = useScene.getState().nodes
+  const before = useScene.document.view().nodes
   const wasRawPaused = !useScene.temporal.getState().isTracking && getSceneHistoryPauseDepth() === 0
   const pause = beginSceneHistoryPauseSession(useScene)
   try {
     return write()
   } finally {
-    noteSceneHistoryDraftWrite(before, useScene.getState().nodes)
+    noteSceneHistoryDraftWrite(before, useScene.document.view().nodes)
     pause.end()
     // Legacy movers can co-mount with the overlay without owning a counted pause.
     if (wasRawPaused && getSceneHistoryPauseDepth() === 0) useScene.temporal.getState().pause()
@@ -2415,12 +2422,12 @@ export function runSceneHistoryDraftWrite<T>(write: () => T): T {
 export function sceneHistoryDraftRevertUpdates(
   ids: Iterable<AnyNodeId>,
 ): Array<{ id: AnyNodeId; data: Record<string, unknown> }> {
-  return sceneHistoryDraftRevertUpdatesIn(useScene.getState().nodes, ids)
+  return sceneHistoryDraftRevertUpdatesIn(useScene.document.view().nodes, ids)
 }
 
 /** Registers a carried draft (see history-drafts.ts); returns the call that ends it. */
 export function beginSceneHistoryDraft(id: AnyNodeId, original: AnyNode | null): () => void {
-  return beginSceneHistoryDraftIn(id, original, useScene.getState().nodes)
+  return beginSceneHistoryDraftIn(id, original, useScene.document.view().nodes)
 }
 
 export { settleSceneHistoryDrafts }

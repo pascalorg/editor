@@ -139,3 +139,17 @@ fields to preserve stroke/snapshot identity. Direct document publishing copies v
 Run `bun run src/store/__bench__/use-scene.bench.ts` from core to measure the facade at 1k/10k nodes.
 It asserts zero compatibility diffs and zero snapshot builds for ordinary edit/undo, with two node
 writes per edit/undo pair. Subscribers that explicitly read whole maps still pay for that read.
+
+`useScene.subscribeChanges((state, previous, changedIds) => ...)` is the facade's settlement
+subscription for derived systems. It supplies retained, indexed records without materializing the
+whole scene, including paused writes and history replay. Derivations can write synchronously into
+the originating transaction. Durable observers such as autosave use `subscribeSceneCommits` and
+its `patch`/`inverse` instead; reading a commit's legacy `before`/`current` dictionaries still
+materializes a cloneable snapshot on demand.
+
+Retained views support `queryNodes` by kind and parent. Wall history invalidation queries spatial
+cells at both boundaries to include former junctions. `document.diagnostics.nodeEnumerations`
+counts whole-node-record reads, while `useScene.diagnostics.fullDiffs` counts arbitrary document
+`setState` calls. Draft history projects touched IDs and keeps carry-owned fields through replay.
+`useScene.temporal.getState().createdNodeIdsSince(entry)` inspects entry patches without reading
+its lazy snapshot. Serialization remains part of an actual save, load, or explicit snapshot read.

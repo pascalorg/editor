@@ -1,3 +1,4 @@
+import { queryNodes } from '../runtime/node-queries'
 import type { AnyNode, DoorNode, SlabNode, WallNode, WindowNode } from '../schema'
 import { getWallTopOver } from '../services/storey'
 import {
@@ -45,9 +46,9 @@ export function wallSupportForNodes(
   }
   let level = levels.get(wall.parentId!)
   if (!level) {
-    const children = Object.values(nodes)
-      .filter((node) => node.parentId === wall.parentId)
-      .sort((a, b) => a.id.localeCompare(b.id))
+    const children = queryNodes(nodes, { type: ['wall', 'slab'], parentId: wall.parentId }).sort(
+      (a, b) => a.id.localeCompare(b.id),
+    )
     level = {
       walls: children.filter((n): n is WallNode => n.type === 'wall'),
       slabs: children.filter((n): n is SlabNode => n.type === 'slab'),

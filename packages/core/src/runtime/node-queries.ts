@@ -8,6 +8,32 @@ import {
 } from './dependencies'
 import { readerOf } from './reader'
 
+const indexedQueries = new WeakMap<
+  object,
+  {
+    query: (where: NodePredicate) => AnyNode[]
+    orderOf?: (id: string) => number | undefined
+  }
+>()
+
+export function hasNodeQueries(nodes: object) {
+  return indexedQueries.has(nodes)
+}
+
+/** Retained document versions keep their own query index, including earlier boundaries. */
+export function registerNodeQueries(
+  nodes: object,
+  query: (where: NodePredicate) => AnyNode[],
+  orderOf?: (id: string) => number | undefined,
+) {
+  indexedQueries.set(nodes, { query, orderOf })
+}
+
+/** A draft keeps existing nodes in their scene order when they enter a query's selection. */
+export function nodeQueryOrder(nodes: object, id: string): number | undefined {
+  return indexedQueries.get(nodes)?.orderOf?.(id)
+}
+
 /**
  * The nodes `where` selects, in scene order. On a detached scene this records the selection (its
  * members, absent ones included) instead of a read of every node, so an unrelated node created
@@ -18,6 +44,8 @@ export function queryNodes<T extends AnyNode = AnyNode>(
   nodes: Readonly<Record<string, AnyNode | undefined>>,
   where: NodePredicate & { type?: T['type'] | readonly T['type'][] },
 ): T[] {
+  const indexed = indexedQueries.get(nodes)
+  if (indexed) return indexed.query(where) as T[]
   const reader = readerOf(nodes)
   if (reader) return reader.query({ entity: 'node', where }) as T[]
   return Object.values(nodes).filter(

@@ -1,4 +1,5 @@
 import { roofFaceShapes } from '../registry/roofs'
+import { queryNodes } from '../runtime/node-queries'
 import type { AnyNode, SlabNode } from '../schema'
 import { DEFAULT_SLAB_ELEVATION, MIN_SLAB_THICKNESS } from '../schema/nodes/slab'
 import { wallOverlapsSlabFootprint } from '../systems/slab/slab-support'
@@ -64,14 +65,14 @@ export function floorFootprintSupportClass(
   if (level?.type !== 'level') return 'ground-bearing'
   const buildingId = (levelId: string, parentId: string | null) =>
     (parentId && nodes[parentId]?.type === 'building' ? parentId : undefined) ??
-    Object.values(nodes).find(
+    queryNodes(nodes, { type: 'building' }).find(
       (node) => node.type === 'building' && node.children.includes(levelId as never),
     )?.id ??
     null
   const owner = buildingId(level.id, level.parentId)
   const required = Math.max(1.5, area([{ outer: plate.polygon, holes: plate.holes ?? [] }]) * 0.5)
   const overlaps: ReturnType<typeof intersection> = []
-  for (const candidate of Object.values(nodes)) {
+  for (const candidate of queryNodes(nodes, { type: 'slab' })) {
     if (candidate.type !== 'slab' || candidate.plateRole !== 'base' || candidate.id === plate.id)
       continue
     const lower = nodes[candidate.parentId!]

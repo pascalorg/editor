@@ -52,13 +52,17 @@ export function changedInputs(
   before: SceneNodes,
   after: SceneNodes,
   isInput: (node: AnyNode | undefined) => boolean,
-  options: { ignoreChildLists?: boolean } = {},
+  options: { ignoreChildLists?: boolean; changedIds?: Iterable<string> } = {},
 ): boolean {
   if (before === after) return false
   const differs = (previous: AnyNode | undefined, next: AnyNode | undefined) =>
     previous !== next &&
     (isInput(previous) || isInput(next)) &&
     !(options.ignoreChildLists && onlyChildListChanged(previous, next))
+  if (options.changedIds) {
+    for (const id of options.changedIds) if (differs(before[id], after[id])) return true
+    return false
+  }
   for (const id in after) if (differs(before[id], after[id])) return true
   for (const id in before) if (!(id in after) && differs(before[id], undefined)) return true
   return false

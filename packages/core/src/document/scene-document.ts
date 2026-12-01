@@ -85,7 +85,7 @@ export class SceneDocument implements DocumentReader {
   private viewedState?: Transaction
   private viewedWrites = -1
   private viewedRevision?: Revision
-  private historyView = new HistoryView()
+  private historyView = new HistoryView(undefined, () => this.diagnostics.nodeEnumerations++)
   private active?: Transaction
   private disposed = false
   private notifying = false
@@ -98,7 +98,13 @@ export class SceneDocument implements DocumentReader {
   readonly history: DocumentHistory
   readonly transient: DocumentTransient
   /** Work counters exclude caller-requested snapshots; useful for cost regression benches. */
-  readonly diagnostics = { nodeWrites: 0, snapshots: 0, orderWrites: 0, validations: 0 }
+  readonly diagnostics = {
+    nodeEnumerations: 0,
+    nodeWrites: 0,
+    snapshots: 0,
+    orderWrites: 0,
+    validations: 0,
+  }
 
   constructor(
     snapshot?: SceneSnapshot,
@@ -175,6 +181,10 @@ export class SceneDocument implements DocumentReader {
   private selected(ids: Iterable<AnyNodeId>): readonly AnyNode[] {
     return freeze(Array.from(ids, (id) => this.get(id)).filter((node): node is AnyNode => !!node))
   }
+  get nodeCount(): number {
+    return this.nodes.size
+  }
+
   byKind(type: string): readonly AnyNode[] {
     return this.selected(this.indexes.kind.get(type) ?? [])
   }
@@ -302,6 +312,7 @@ export class SceneDocument implements DocumentReader {
         throw error
       }
     }
+    const previousView = this.view()
     const state: Transaction = {
       nodes: new Map(),
       orders: new Map(),
@@ -323,7 +334,7 @@ export class SceneDocument implements DocumentReader {
     const id = crypto.randomUUID()
     state.settlement = { meta, id, base, revision, kind }
     let result: T
-    let commit: DocumentCommit | null
+    let commit: DocumentCommit | null = null
     try {
       result = run(state.tx)
       this.assertSynchronous(result)
@@ -370,11 +381,19 @@ export class SceneDocument implements DocumentReader {
           changedIds: readonlySet<AnyNodeId>([]),
         })
     } catch (error) {
+      commit = null
       for (const undo of state.undo.reverse()) undo()
       this.indexes.flushLevels()
       throw error
     } finally {
       this.active = undefined
+      // Empty/failed writes must not turn a staged read into a new committed boundary.
+      if (!commit) {
+        this.cachedView = previousView
+        this.viewedState = undefined
+        this.viewedWrites = -1
+        this.viewedRevision = base
+      }
       for (const id of state.topology) if (!this.orders.get(id)?.size) this.orders.delete(id)
     }
     if (commit) {

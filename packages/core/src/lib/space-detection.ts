@@ -1,3 +1,4 @@
+import { queryNodes } from '../runtime/node-queries'
 import {
   type AnyNode,
   type AnyNodeId,
@@ -413,10 +414,29 @@ function fallbackLevelIdsForCandidates(
   }
   let checkDisplacements = false
   for (const id of candidateIds) {
+    if (before[id] === current[id] || onlyChildrenChanged(before[id], current[id])) continue
     for (const nodes of [before, current]) {
       const node = nodes[id]
       if (!node) continue
       if (node.type === 'level' || node.type === 'building' || node.type === 'site') {
+        const old = before[id],
+          next = current[id]
+        if (
+          old &&
+          next &&
+          old.type === next.type &&
+          [
+            'height',
+            'level',
+            'parentId',
+            'terrain',
+            'elevation',
+            'position',
+            'rotation',
+            'scale',
+          ].every((key) => old[key] === next[key])
+        )
+          continue
         for (const levelId of descendantLevelIds(nodes, node.id)) levelIds.add(levelId)
         if (node.type === 'level') {
           const lower = getLevelBelow(node.id, nodes)
@@ -427,7 +447,7 @@ function fallbackLevelIdsForCandidates(
         const deck = nodes[stair?.deckSlabId]
         if (deck?.support === 'open' && deck.parentId) levelIds.add(deck.parentId)
         if (node.type === 'stair')
-          for (const opening of Object.values(nodes))
+          for (const opening of queryNodes(nodes, { type: 'floor-opening' }))
             if (opening.type === 'floor-opening' && opening.ownerId === node.id)
               for (const target of floorOpeningTargets(nodes, opening)) levelIds.add(target.levelId)
       } else if (node.type === 'door' || node.type === 'window') {
@@ -546,7 +566,18 @@ function syncSceneStructure(
   previousNodes: SceneNodes,
   mintId: StructureIdFactory,
 ) {
-  applyStructureReconciliation(sceneStore, { levelIds, previousNodes, mintId })
+  const { createNodes, updateNodes, deleteNodes } = sceneStore.getState()
+  const readingStore = sceneStore.document
+    ? {
+        getState: () => ({
+          nodes: sceneStore.document.view().nodes,
+          createNodes,
+          updateNodes,
+          deleteNodes,
+        }),
+      }
+    : sceneStore
+  applyStructureReconciliation(readingStore, { levelIds, previousNodes, mintId })
 }
 
 function publishSpaces(levelIds: string[], nodes: SceneNodes, editorStore: any) {
@@ -609,7 +640,9 @@ export function initSpaceDetectionSync(
   // edits made IN-SESSION (create / move / delete); it must not re-litigate a
   // scene that merely loaded — rerunning on hydration resurrected auto slabs
   // the user had deleted in an earlier session.
-  const initialNodes = sceneStore.getState().nodes
+  const readNodes = () => sceneStore.document?.view().nodes ?? sceneStore.getState().nodes
+  const initialNodes = readNodes()
+  const pendingIds = new Set<AnyNodeId>()
   const pause = pauseOf(sceneEnvironmentOf(sceneStore))
   const topologyIndex = new RoomTopologyIndex<ExtractedRoom>({
     detectRooms: extractRooms,
@@ -640,113 +673,141 @@ export function initSpaceDetectionSync(
   const unsubscribeCommits = sceneEnvironmentOf(sceneStore).run(() =>
     subscribeSceneCommits((commit) => {
       if (commit.origin === 'local') return
-      adoptSceneBaseline(commit.current.nodes)
+      const nodes = readNodes()
+      if (commit.origin === 'load' || !commit.changedNodeIds) adoptSceneBaseline(nodes)
+      else {
+        const levels = new Set([
+          ...changedWallIdsByLevel(previousNodes, nodes, commit.changedNodeIds).keys(),
+          ...fallbackLevelIdsForCandidates(previousNodes, nodes, commit.changedNodeIds),
+        ])
+        for (const id of levels) topologyIndex.rebuildLevel(id, nodes)
+        if (levels.size) publishSpaces([...levels], nodes, editorStore)
+        previousNodes = nodes
+      }
+      pendingIds.clear()
     }),
   )
 
   // The facade runs legacy subscribers during document settlement, so these derived writes
   // join the originating commit and inverse. Post-commit observers cannot write to it.
-  const unsubscribe = sceneStore.subscribe((state: any) => {
-    if (isProcessing) return
-    if (isRestoringSceneHistory()) {
-      adoptSceneBaseline(state.nodes)
-      return
-    }
-    // A settling host derives this edit's structure itself (reconcileDocument): only the topology
-    // and spaces of the levels whose walls it changed are brought up to date here. Its derived
-    // writes are history-paused, so this runs before the pause check: the baseline must take them
-    // in, or the next edit would derive the host's rooms again from before it.
-    if (isSettlingDocument(sceneStore)) {
-      const levels = [
-        ...changedWallIdsByLevel(previousNodes, state.nodes, activeSceneCommitNodeIds()).keys(),
-      ]
-      for (const levelId of levels) topologyIndex.rebuildLevel(levelId, state.nodes)
-      if (levels.length) publishSpaces(levels, state.nodes, editorStore)
-      previousNodes = state.nodes
-      return
-    }
-    if (
-      getSceneHistoryPauseDepth(sceneStore) > 0 ||
-      sceneStore.temporal.getState().isTracking === false
-    )
-      return
+  const subscribe = sceneStore.subscribeChanges ?? sceneStore.subscribe
+  const unsubscribe = subscribe(
+    (state: any, _previous: any, changedIds?: ReadonlySet<AnyNodeId>) => {
+      const candidateIds = changedIds ?? activeSceneCommitNodeIds()
+      if (isProcessing) return
+      if (isRestoringSceneHistory()) {
+        if (candidateIds) {
+          const levels = new Set([
+            ...changedWallIdsByLevel(previousNodes, state.nodes, candidateIds).keys(),
+            ...fallbackLevelIdsForCandidates(previousNodes, state.nodes, candidateIds),
+          ])
+          for (const id of levels) topologyIndex.rebuildLevel(id, state.nodes)
+          if (levels.size) publishSpaces([...levels], state.nodes, editorStore)
+          previousNodes = state.nodes
+        } else adoptSceneBaseline(state.nodes)
+        pendingIds.clear()
+        return
+      }
+      // A settling host derives this edit's structure itself (reconcileDocument): only the topology
+      // and spaces of the levels whose walls it changed are brought up to date here. Its derived
+      // writes are history-paused, so this runs before the pause check: the baseline must take them
+      // in, or the next edit would derive the host's rooms again from before it.
+      if (isSettlingDocument(sceneStore)) {
+        const levels = [...changedWallIdsByLevel(previousNodes, state.nodes, candidateIds).keys()]
+        for (const levelId of levels) topologyIndex.rebuildLevel(levelId, state.nodes)
+        if (levels.length) publishSpaces(levels, state.nodes, editorStore)
+        previousNodes = state.nodes
+        return
+      }
+      for (const id of candidateIds ?? []) pendingIds.add(id)
+      if (
+        getSceneHistoryPauseDepth(sceneStore) > 0 ||
+        sceneStore.temporal.getState().isTracking === false
+      )
+        return
 
-    const nodes = state.nodes
-    const candidateIds = activeSceneCommitNodeIds()
+      const nodes = state.nodes
 
-    if (pause.depth > 0) return
+      if (pause.depth > 0) return
 
-    const changedWalls = changedWallIdsByLevel(previousNodes, nodes, candidateIds)
-    if (candidateIds && changedWalls.size > 0) {
-      const fallbackLevels = fallbackLevelIdsForCandidates(previousNodes, nodes, candidateIds)
-      for (const levelId of changedWalls.keys()) fallbackLevels.delete(levelId)
+      pendingIds.clear()
+      const changedWalls = changedWallIdsByLevel(previousNodes, nodes, candidateIds)
+      if (candidateIds && changedWalls.size > 0) {
+        const fallbackLevels = fallbackLevelIdsForCandidates(previousNodes, nodes, candidateIds)
+        for (const levelId of changedWalls.keys()) fallbackLevels.delete(levelId)
+        isProcessing = true
+        pauseSceneHistory(sceneStore)
+        try {
+          const levels = [...new Set([...changedWalls.keys(), ...fallbackLevels])]
+          syncSceneStructure(levels, sceneStore, previousNodes, mintId)
+          publishSpaces(levels, readNodes(), editorStore)
+          for (const [levelId, wallIds] of changedWalls) {
+            const topologyDelta = topologyIndex.applyWallDelta(
+              levelId,
+              wallIds,
+              previousNodes,
+              nodes,
+            )
+            options.onTopologyReconcile?.({
+              levelId,
+              strategy: topologyDelta.strategy,
+              examinedWallIds: topologyDelta.examinedWallIds,
+              affectedBeforeRoomCount: topologyDelta.beforeRooms.length,
+              affectedCurrentRoomCount: topologyDelta.currentRooms.length,
+            })
+          }
+          if (fallbackLevels.size > 0) {
+            const liveNodes = readNodes()
+            for (const levelId of fallbackLevels) topologyIndex.rebuildLevel(levelId, liveNodes)
+          }
+        } finally {
+          resumeSceneHistory(sceneStore)
+          previousNodes = readNodes()
+          isProcessing = false
+        }
+        return
+      }
+
+      const levelsToUpdate = new Set<string>()
+      if (candidateIds) {
+        for (const levelId of fallbackLevelIdsForCandidates(previousNodes, nodes, candidateIds)) {
+          levelsToUpdate.add(levelId)
+        }
+      } else {
+        const previousSnapshots = levelStructureSnapshots(previousNodes)
+        const currentSnapshots = levelStructureSnapshots(nodes)
+        for (const levelId of new Set([...previousSnapshots.keys(), ...currentSnapshots.keys()])) {
+          // First sight of a level is a hydration baseline, not a wall edit —
+          // `setScene` delivers a loaded scene as one atomic update, and a level's
+          // first wall can't close a room anyway. Record it (below) and only
+          // react to subsequent changes.
+          const previous = previousSnapshots.get(levelId)
+          if (previous === undefined) continue
+          if (previous !== (currentSnapshots.get(levelId) ?? '')) {
+            levelsToUpdate.add(levelId)
+          }
+        }
+      }
+
+      if (levelsToUpdate.size === 0) {
+        previousNodes = nodes
+        return
+      }
+
       isProcessing = true
       pauseSceneHistory(sceneStore)
       try {
-        const levels = [...new Set([...changedWalls.keys(), ...fallbackLevels])]
-        syncSceneStructure(levels, sceneStore, previousNodes, mintId)
-        publishSpaces(levels, sceneStore.getState().nodes, editorStore)
-        for (const [levelId, wallIds] of changedWalls) {
-          const topologyDelta = topologyIndex.applyWallDelta(levelId, wallIds, previousNodes, nodes)
-          options.onTopologyReconcile?.({
-            levelId,
-            strategy: topologyDelta.strategy,
-            examinedWallIds: topologyDelta.examinedWallIds,
-            affectedBeforeRoomCount: topologyDelta.beforeRooms.length,
-            affectedCurrentRoomCount: topologyDelta.currentRooms.length,
-          })
-        }
-        if (fallbackLevels.size > 0) {
-          const liveNodes = sceneStore.getState().nodes
-          for (const levelId of fallbackLevels) topologyIndex.rebuildLevel(levelId, liveNodes)
-        }
+        syncSceneStructure([...levelsToUpdate], sceneStore, previousNodes, mintId)
+        publishSpaces([...levelsToUpdate], readNodes(), editorStore)
       } finally {
         resumeSceneHistory(sceneStore)
-        previousNodes = sceneStore.getState().nodes
+        const liveNodes = readNodes()
+        for (const levelId of levelsToUpdate) topologyIndex.rebuildLevel(levelId, liveNodes)
+        previousNodes = liveNodes
         isProcessing = false
       }
-      return
-    }
-
-    const levelsToUpdate = new Set<string>()
-    if (candidateIds) {
-      for (const levelId of fallbackLevelIdsForCandidates(previousNodes, nodes, candidateIds)) {
-        levelsToUpdate.add(levelId)
-      }
-    } else {
-      const previousSnapshots = levelStructureSnapshots(previousNodes)
-      const currentSnapshots = levelStructureSnapshots(nodes)
-      for (const levelId of new Set([...previousSnapshots.keys(), ...currentSnapshots.keys()])) {
-        // First sight of a level is a hydration baseline, not a wall edit —
-        // `setScene` delivers a loaded scene as one atomic update, and a level's
-        // first wall can't close a room anyway. Record it (below) and only
-        // react to subsequent changes.
-        const previous = previousSnapshots.get(levelId)
-        if (previous === undefined) continue
-        if (previous !== (currentSnapshots.get(levelId) ?? '')) {
-          levelsToUpdate.add(levelId)
-        }
-      }
-    }
-
-    if (levelsToUpdate.size === 0) {
-      previousNodes = nodes
-      return
-    }
-
-    isProcessing = true
-    pauseSceneHistory(sceneStore)
-    try {
-      syncSceneStructure([...levelsToUpdate], sceneStore, previousNodes, mintId)
-      publishSpaces([...levelsToUpdate], sceneStore.getState().nodes, editorStore)
-    } finally {
-      resumeSceneHistory(sceneStore)
-      const liveNodes = sceneStore.getState().nodes
-      for (const levelId of levelsToUpdate) topologyIndex.rebuildLevel(levelId, liveNodes)
-      previousNodes = liveNodes
-      isProcessing = false
-    }
-  })
+    },
+  )
 
   const reconcilePaused = () => {
     const capture = () => {
@@ -756,20 +817,28 @@ export function initSpaceDetectionSync(
         collections = {},
         materials = {},
         installedPlugins = [],
-      } = sceneStore.getState()
+      } = sceneStore.document?.view() ?? sceneStore.getState()
       return { nodes, rootNodeIds, collections, materials, installedPlugins }
     }
     const beforeCommit = capture()
-    const levels = changedStructureLevelIds(previousNodes, beforeCommit.nodes)
+    const levels = sceneStore.subscribeChanges
+      ? [
+          ...new Set([
+            ...changedWallIdsByLevel(previousNodes, beforeCommit.nodes, pendingIds).keys(),
+            ...fallbackLevelIdsForCandidates(previousNodes, beforeCommit.nodes, pendingIds),
+          ]),
+        ]
+      : changedStructureLevelIds(previousNodes, beforeCommit.nodes)
+    pendingIds.clear()
     if (!levels.length) return
     const reconcile = () => {
       isProcessing = true
       pauseSceneHistory(sceneStore)
       try {
         syncSceneStructure(levels, sceneStore, previousNodes, mintId)
-        publishSpaces(levels, sceneStore.getState().nodes, editorStore)
-        for (const id of levels) topologyIndex.rebuildLevel(id, sceneStore.getState().nodes)
-        previousNodes = sceneStore.getState().nodes
+        publishSpaces(levels, readNodes(), editorStore)
+        for (const id of levels) topologyIndex.rebuildLevel(id, readNodes())
+        previousNodes = readNodes()
       } finally {
         resumeSceneHistory(sceneStore)
         isProcessing = false

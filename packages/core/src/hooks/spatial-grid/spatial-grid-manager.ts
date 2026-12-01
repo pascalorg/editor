@@ -4,6 +4,8 @@ import { type PlanAabb, planFootprintAABB, planFootprintCorners } from '../../li
 import { getRenderableSlabPolygon } from '../../lib/slab-polygon'
 import { levelBaseElevationAt } from '../../lib/terrain-support'
 import { floorPlacedCollides, nodeRegistry } from '../../registry'
+import { queryNodes } from '../../runtime/node-queries'
+import { editRecord } from '../../runtime/record-edits'
 import type { AnyNode, AnyNodeId, CeilingNode, ItemNode, SlabNode, WallNode } from '../../schema'
 import { getScaledDimensions, isLowProfileItemSurface } from '../../schema'
 import { getWallTop } from '../../services/storey'
@@ -213,7 +215,7 @@ export type SpatialGridSource = {
 
 /** The editor's store and its live previews: the singleton manager's source. */
 export const liveSpatialGridSource: SpatialGridSource = {
-  nodes: () => useScene.getState().nodes,
+  nodes: () => useScene.document.view().nodes,
   overrides: () => useLiveNodeOverrides.getState().overrides,
   transforms: () => useLiveTransforms.getState().transforms,
   effective: getEffectiveNode,
@@ -1150,17 +1152,17 @@ export class SpatialGridManager {
     const supportNodes: Record<string, AnyNode> = slabs.some(
       (slab) => slab.plateRole === 'base' && slab.floorHeight !== undefined,
     )
-      ? { ...nodes }
+      ? editRecord(nodes)
       : {}
     for (const slab of slabs)
       for (const id of slab.zoneIds ?? []) {
         const zone = nodes[id as AnyNodeId]
         if (zone?.type === 'zone') supportNodes[id] = this.source.effective(zone)
       }
-    for (const node of Object.values(nodes))
+    for (const node of queryNodes(nodes, { parentId: levelId, type: ['separator', 'zone'] }))
       if (node.parentId === levelId && (node.type === 'separator' || node.type === 'zone'))
         supportNodes[node.id] = this.source.effective(node)
-    for (const node of Object.values(nodes))
+    for (const node of queryNodes(nodes, { type: ['site', 'building', 'level'] }))
       if (node.type === 'site' || node.type === 'building' || node.type === 'level')
         supportNodes[node.id] = node
     const next = {
@@ -1202,7 +1204,7 @@ export class SpatialGridManager {
     if (cached) return cached
 
     const walls: WallNode[] = []
-    for (const node of Object.values(nodes)) {
+    for (const node of queryNodes(nodes, { type: 'wall' })) {
       if (node.type !== 'wall') continue
       // Walk the parent chain to the owning level (guarded against cycles).
       let current: AnyNode | undefined = node

@@ -8,7 +8,7 @@ import {
   type SceneEnvironment,
   sceneEnvironmentOf,
 } from './scene-environment'
-import { snapshotPatch } from './snapshot-patch'
+import { patchIsEmpty, snapshotPatch } from './snapshot-patch'
 
 type GesturePauseHolder = { release: (() => void) | null; ended: boolean }
 
@@ -300,10 +300,45 @@ export function noteDerivedNodeWrites(
   }
 }
 
+const snapshotRecords = new WeakMap<object, object>()
+/** Legacy snapshots remain cloneable; patch readers never pay for these dictionaries. */
+export function sceneSnapshotBoundary(source: SceneSnapshot): SceneSnapshot {
+  const snapshot = {} as SceneSnapshot
+  for (const key of [
+    'nodes',
+    'rootNodeIds',
+    'collections',
+    'materials',
+    'installedPlugins',
+    'hasExplicitPluginInstallState',
+  ] as const) {
+    Object.defineProperty(snapshot, key, {
+      enumerable: true,
+      get: () => {
+        const value = source[key]
+        if (key !== 'nodes' && key !== 'collections' && key !== 'materials') return value
+        const record = value as object
+        let plain = snapshotRecords.get(record)
+        if (!plain) {
+          plain = { ...record }
+          snapshotRecords.set(record, plain)
+        }
+        return plain
+      },
+    })
+  }
+  return snapshot
+}
+
 function emitSceneCommit(control: HistoryControlState, authored: SceneCommit): void {
   const derived = control.derivedWrites
   control.derivedWrites = new Map()
-  const commit = derived.size > 0 ? { ...authored, derivedWrites: derived } : authored
+  const commit = {
+    ...authored,
+    before: sceneSnapshotBoundary(authored.before),
+    current: sceneSnapshotBoundary(authored.current),
+    ...(derived.size > 0 ? { derivedWrites: derived } : {}),
+  }
   for (const listener of [...control.commitListeners]) {
     try {
       listener(commit)
@@ -320,17 +355,28 @@ export function discardSceneDerivedWrites(): void {
 }
 export function notifySceneCommit(commit: SceneCommitInput): void {
   const control = current()
-  if (!commit.patch && areSceneSnapshotsEqual(commit.before, commit.current)) {
+  const candidates = mergedNodeIds(commit.changedNodeIds, activeSceneCommitNodeIds())
+  const patch = commit.patch ?? snapshotPatch(commit.before, commit.current, candidates)
+  if (patchIsEmpty(patch)) {
     if (control.commitTransactionDepth === 0) control.derivedWrites = new Map()
     return
   }
   const author = commit.author ?? activeSceneCommitAuthor()
   const contextualCommit: SceneCommit = {
     ...commit,
-    patch: commit.patch ?? snapshotPatch(commit.before, commit.current),
-    inverse: commit.inverse ?? snapshotPatch(commit.current, commit.before),
+    patch,
+    inverse: commit.inverse ?? snapshotPatch(commit.current, commit.before, candidates),
     ...(author ? { author } : {}),
-    changedNodeIds: mergedNodeIds(commit.changedNodeIds, activeSceneCommitNodeIds()),
+    changedNodeIds:
+      candidates ??
+      new Set([
+        ...patch.nodeCreates.map(({ node }) => node.id),
+        ...patch.nodeDeletes.map(({ node }) => node.id),
+        ...patch.nodeUpdates.map(({ id }) => id),
+        ...(patch.childOrders?.map(({ id }) => id) ?? []),
+        ...(patch.orderChanges?.flatMap(({ id, parentId }) => (parentId ? [id, parentId] : [id])) ??
+          []),
+      ]),
   }
 
   if (control.commitTransactionDepth > 0) {
@@ -338,8 +384,16 @@ export function notifySceneCommit(commit: SceneCommitInput): void {
     if (pending) {
       const pendingAuthor = pending.author ?? contextualCommit.author
       control.pendingCommit = {
-        patch: snapshotPatch(pending.before, contextualCommit.current),
-        inverse: snapshotPatch(contextualCommit.current, pending.before),
+        patch: snapshotPatch(
+          pending.before,
+          contextualCommit.current,
+          mergedNodeIds(pending.changedNodeIds, contextualCommit.changedNodeIds),
+        ),
+        inverse: snapshotPatch(
+          contextualCommit.current,
+          pending.before,
+          mergedNodeIds(pending.changedNodeIds, contextualCommit.changedNodeIds),
+        ),
         origin: pending.origin,
         ...(pendingAuthor ? { author: pendingAuthor } : {}),
         before: pending.before,
@@ -369,8 +423,16 @@ export function settlePendingSceneCommit(store: object, commit: SceneCommitInput
   const pending = control.pendingCommit
   const author = pending?.author ?? commit.author ?? activeSceneCommitAuthor()
   control.pendingCommit = {
-    patch: snapshotPatch(pending?.before ?? commit.before, commit.current),
-    inverse: snapshotPatch(commit.current, pending?.before ?? commit.before),
+    patch: snapshotPatch(
+      pending?.before ?? commit.before,
+      commit.current,
+      mergedNodeIds(pending?.changedNodeIds, commit.changedNodeIds),
+    ),
+    inverse: snapshotPatch(
+      commit.current,
+      pending?.before ?? commit.before,
+      mergedNodeIds(pending?.changedNodeIds, commit.changedNodeIds),
+    ),
     origin: pending?.origin ?? commit.origin,
     ...(author ? { author } : {}),
     before: pending?.before ?? commit.before,
@@ -381,7 +443,7 @@ export function settlePendingSceneCommit(store: object, commit: SceneCommitInput
 
 function pendingSceneCommitIsNoOp(control: HistoryControlState): boolean {
   const pending = control.pendingCommit
-  return Boolean(pending && areSceneSnapshotsEqual(pending.before, pending.current))
+  return Boolean(pending && patchIsEmpty(pending.patch))
 }
 
 function endSceneCommitTransaction(control: HistoryControlState): void {
@@ -392,7 +454,7 @@ function endSceneCommitTransaction(control: HistoryControlState): void {
   const commit = control.pendingCommit
   control.pendingCommit = null
   if (!commit) return
-  if (areSceneSnapshotsEqual(commit.before, commit.current)) control.derivedWrites = new Map()
+  if (patchIsEmpty(commit.patch)) control.derivedWrites = new Map()
   else emitSceneCommit(control, commit)
 }
 

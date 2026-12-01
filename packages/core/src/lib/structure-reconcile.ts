@@ -1,3 +1,5 @@
+import { hasNodeQueries, queryNodes } from '../runtime/node-queries'
+import { editRecord, recordEdits } from '../runtime/record-edits'
 import type { AnyNode, AnyNodeId } from '../schema'
 import { floorFootprintSupportClass } from './floor-foundation-datum'
 import { createFloorOpeningIndex } from './floor-opening-intent'
@@ -33,9 +35,9 @@ export type SceneStructureResult = {
 }
 
 function levelChildren(nodes: SceneNodes, levelId: string) {
-  return Object.values(nodes)
-    .filter((node) => node.parentId === levelId)
-    .sort((a, b) => (a.id < b.id ? -1 : a.id > b.id ? 1 : 0))
+  return queryNodes(nodes, { parentId: levelId }).sort((a, b) =>
+    a.id < b.id ? -1 : a.id > b.id ? 1 : 0,
+  )
 }
 
 function applyPatch(nodes: Record<string, AnyNode>, patch: NodePatch) {
@@ -76,7 +78,8 @@ function affectedWalls(
 }
 
 function supportInputsChanged(before: SceneNodes, after: SceneNodes) {
-  for (const id of new Set([...Object.keys(before), ...Object.keys(after)])) {
+  for (const id of recordEdits(after)?.keys() ??
+    new Set([...Object.keys(before), ...Object.keys(after)])) {
     const old = before[id],
       next = after[id]
     if (old === next) continue
@@ -109,17 +112,12 @@ export function reconcileSceneStructure({
   mintId,
   previousNodes,
 }: SceneStructureInput): SceneStructureResult {
-  const draft = { ...nodes }
+  const draft = hasNodeQueries(nodes) ? editRecord(nodes) : { ...nodes }
   const events: StructureEvent[] = []
   const openingIndex = createFloorOpeningIndex(nodes)
   // Reconcile covering slabs before the ceilings on the level below them.
   const levels = [
-    ...new Set(
-      levelIds ??
-        Object.values(nodes)
-          .filter((node) => node.type === 'level')
-          .map((node) => node.id),
-    ),
+    ...new Set(levelIds ?? queryNodes(nodes, { type: 'level' }).map((node) => node.id)),
   ].sort(
     (a, b) =>
       (nodes[b]?.type === 'level' ? nodes[b].level : 0) -
@@ -175,13 +173,13 @@ export function reconcileSceneStructure({
   const flipped = new Set<string | null>()
   if (supportInputsChanged(nodes, draft)) {
     const supportClasses = new Map(
-      Object.values(nodes).flatMap((node) =>
+      queryNodes(nodes, { type: 'slab' }).flatMap((node) =>
         node.type === 'slab' && node.plateRole === 'base'
           ? [[node.id, floorFootprintSupportClass(nodes, node)] as const]
           : [],
       ),
     )
-    for (const node of Object.values(draft))
+    for (const node of queryNodes(draft, { type: 'slab' }))
       if (
         node.type === 'slab' &&
         node.plateRole === 'base' &&
@@ -204,7 +202,7 @@ export function reconcileSceneStructure({
       { hole: [number, number][]; metadata: { source: 'floor-opening'; openingId: string } }
     >
   >()
-  for (const node of Object.values(draft)) {
+  for (const node of queryNodes(draft, { type: 'floor-opening' })) {
     if (node.type !== 'floor-opening') continue
     for (const [surfaceId, cuts] of Object.entries({
       ...node.legacyPlateCuts,
@@ -220,7 +218,7 @@ export function reconcileSceneStructure({
       }
   }
   const levelSet = new Set(levels)
-  for (const surface of Object.values(draft)) {
+  for (const surface of queryNodes(draft, { type: ['slab', 'ceiling'] })) {
     if (
       (surface.type !== 'slab' && surface.type !== 'ceiling') ||
       surface.boundary === 'auto' ||
@@ -252,7 +250,9 @@ export function reconcileSceneStructure({
       }
   }
   const patches: NodePatch[] = []
-  for (const id of [...new Set([...Object.keys(nodes), ...Object.keys(draft)])].sort()) {
+  for (const id of [
+    ...(recordEdits(draft)?.keys() ?? new Set([...Object.keys(nodes), ...Object.keys(draft)])),
+  ].sort()) {
     const before = nodes[id]
     const after = draft[id]
     if (before === after) continue

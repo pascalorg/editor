@@ -4,11 +4,13 @@ import type { HistoryToken } from '../document/history'
 import { SceneDocument } from '../document/scene-document'
 import type { CommitMeta, DocumentCommit, DocumentTx } from '../document/types'
 import { equal } from '../document/values'
+import { recordEdits } from '../runtime/record-edits'
 import type { CollectionId } from '../schema/collections'
 import type { SceneMaterialId } from '../schema/scene-material'
 import type { AnyNode, AnyNodeId } from '../schema/types'
 import {
   activeSceneCommitAuthor,
+  activeSceneCommitNodeIds,
   discardSceneDerivedWrites,
   isApplyingRemoteSceneChange,
   notifySceneCommit,
@@ -17,6 +19,7 @@ import {
   runSceneWriteGuards,
   runWithSceneCommitNodeIds,
   type SceneSnapshot,
+  sceneSnapshotBoundary,
 } from './history-control'
 import {
   clearSceneHistoryDrafts,
@@ -24,7 +27,6 @@ import {
   withDraftsRestored,
 } from './history-drafts'
 import { getHistoryDirtyNodeIds } from './history-invalidation'
-import { recordEdits } from './record-edits'
 import { documentForEnvironment } from './scene-document-owner'
 import type { SceneEnvironment } from './scene-environment'
 import { invalidatePendingHydration, isHydrationNormalization } from './scene-hydration'
@@ -35,6 +37,7 @@ export type TemporalSceneState = {
   pastStates: SceneSnapshot[]
   futureStates: SceneSnapshot[]
   isTracking: boolean
+  createdNodeIdsSince(entry: SceneSnapshot): AnyNodeId[]
   pause(): void
   resume(): void
   clear(): void
@@ -44,6 +47,10 @@ export type TemporalSceneState = {
 }
 export type DocumentSceneStore = UseBoundStore<StoreApi<SceneState>> & {
   temporal: StoreApi<TemporalSceneState>
+  /** Staged immutable views and changed ids; derived writes join the initiating commit. */
+  subscribeChanges(
+    listener: (state: SceneState, previous: SceneState, changedIds: ReadonlySet<AnyNodeId>) => void,
+  ): () => void
   document: SceneDocument
   diagnostics: { fullDiffs: number }
   transaction<T>(run: () => T, meta?: CommitMeta & { publish?: boolean }): T
@@ -94,10 +101,7 @@ function snapshotOf(state: SceneSnapshot): SceneSnapshot {
       get: () => {
         if (!read) {
           const source = state[key]
-          value =
-            key === 'nodes' || key === 'collections' || key === 'materials'
-              ? materialized(source as object)
-              : source
+          value = source
           read = true
         }
         return value
@@ -111,7 +115,7 @@ function snapshotOf(state: SceneSnapshot): SceneSnapshot {
 function writeState(tx: DocumentTx, before: SceneState, patch: Partial<SceneState>) {
   const nodes = patch.nodes
   if (nodes && nodes !== before.nodes) {
-    const changed = recordEdits(nodes)
+    const changed = recordEdits(nodes, before.nodes)
     const ids = changed
       ? ([...changed.keys()] as AnyNodeId[])
       : ([...new Set([...Object.keys(before.nodes), ...Object.keys(nodes)])] as AnyNodeId[])
@@ -197,7 +201,7 @@ function writeState(tx: DocumentTx, before: SceneState, patch: Partial<SceneStat
   }
   if (patch.collections && patch.collections !== before.collections) {
     const ids =
-      recordEdits(patch.collections)?.keys() ??
+      recordEdits(patch.collections, before.collections)?.keys() ??
       new Set([...Object.keys(before.collections), ...Object.keys(patch.collections)])
     for (const key of ids) {
       const id = key as CollectionId,
@@ -232,7 +236,7 @@ function writeState(tx: DocumentTx, before: SceneState, patch: Partial<SceneStat
 export function createDocumentFacade(
   environment: SceneEnvironment,
   config: StateCreator<SceneState>,
-  projectSnapshot: (state: SceneSnapshot) => SceneSnapshot,
+  projectSnapshot: (state: SceneSnapshot, freshIds: Iterable<AnyNodeId>) => SceneSnapshot,
 ): DocumentSceneStore {
   const document = documentForEnvironment(environment)
   const diagnostics = { fullDiffs: 0 }
@@ -272,7 +276,7 @@ export function createDocumentFacade(
     dispatching = true
     try {
       // Legacy derivations may rejoin at the end of this notification, after room detection.
-      for (const listener of listeners) listener(publicState(state), publicState(previous))
+      for (const listener of listeners) listener(state, previous)
     } finally {
       dispatching = wasDispatching
     }
@@ -316,7 +320,7 @@ export function createDocumentFacade(
     if (patch === state) return
     if (patch.nodes && patch.nodes !== state.nodes) {
       const ids =
-        recordEdits(patch.nodes)?.keys() ??
+        recordEdits(patch.nodes, state.nodes)?.keys() ??
         new Set([...Object.keys(state.nodes), ...Object.keys(patch.nodes)])
       for (const key of ids) {
         const id = key as AnyNodeId
@@ -410,9 +414,11 @@ export function createDocumentFacade(
         }
       })) as StoreApi<SceneState>['setState'],
     subscribe: (listener) => {
-      listeners.add(listener)
+      const wrapped = (next: SceneState, previous: SceneState) =>
+        listener(publicState(next), publicState(previous))
+      listeners.add(wrapped)
       return () => {
-        listeners.delete(listener)
+        listeners.delete(wrapped)
       }
     },
   }
@@ -422,6 +428,16 @@ export function createDocumentFacade(
     >,
     api,
   ) as DocumentSceneStore
+  store.subscribeChanges = (listener) => {
+    const wrapped = (next: SceneState, previous: SceneState) => {
+      const ids = activeSceneCommitNodeIds()
+      if (ids) listener(next, previous, ids)
+    }
+    listeners.add(wrapped)
+    return () => {
+      listeners.delete(wrapped)
+    }
+  }
   store.document = document
   store.diagnostics = diagnostics
   store.transaction = (run, meta) =>
@@ -460,6 +476,12 @@ export function createDocumentFacade(
     pastStates: [],
     futureStates: [],
     isTracking: true,
+    createdNodeIdsSince: (entry) => {
+      const token = tokenByView.get(entry)
+      return token
+        ? document.history.createdNodeIdsSince(token).filter((id) => document.get(id))
+        : []
+    },
     pause: () =>
       environment.run(() => {
         if (paused) return
@@ -543,17 +565,23 @@ export function createDocumentFacade(
         true,
     )
     if (freshDrafts.size || beforeHasFreshDraft || hasSceneHistoryDrafts()) {
-      const before = projectSnapshot(snapshotOf(beforeTransaction))
-      const after = projectSnapshot(snapshotOf(state))
-      const patch = snapshotPatch(before, after)
+      const freshIds = new Set([...freshDrafts, ...commit.changedIds])
+      const before = projectSnapshot(snapshotOf(beforeTransaction), freshIds)
+      const after = projectSnapshot(snapshotOf(state), freshIds)
+      const ids = new Set(commit.changedIds)
+      for (const view of [before, after])
+        for (const id of recordEdits(view.nodes)?.keys() ?? []) ids.add(id as AnyNodeId)
+      const patch = snapshotPatch(before, after, ids)
       if (patchIsEmpty(patch)) {
         projectedCommit = null
         return null
       }
       projectedBefore = before
       projectedAfter = after
-      projectedCommit = { ...commit, patch, inverse: snapshotPatch(after, before) }
-      return { commit: projectedCommit, before: () => before, after: () => after }
+      projectedCommit = { ...commit, patch, inverse: snapshotPatch(after, before, ids) }
+      const retainedBefore = sceneSnapshotBoundary(before)
+      const retainedAfter = sceneSnapshotBoundary(after)
+      return { commit: projectedCommit, before: () => retainedBefore, after: () => retainedAfter }
     }
     const onlyImages = (patch: typeof commit.patch) => ({
       ...patch,
@@ -586,10 +614,13 @@ export function createDocumentFacade(
     (commit, tx) => {
       if ((commit.kind === 'undo' || commit.kind === 'redo') && hasSceneHistoryDrafts()) {
         const view = document.view()
-        const durable = projectSnapshot(view)
+        const durable = projectSnapshot(view, freshDrafts)
         const restored = withDraftsRestored(beforeTransaction.nodes, durable.nodes) ?? durable.nodes
         writeState(tx, { ...state, ...view } as SceneState, { nodes: restored })
-        for (const node of tx.query({})) {
+        const restoreIds = new Set([...commit.changedIds, ...(recordEdits(restored)?.keys() ?? [])])
+        for (const id of restoreIds) {
+          const node = tx.get(id as AnyNodeId)
+          if (!node) continue
           if (!node.parentId || tx.get(node.parentId as AnyNodeId)) continue
           let parentId = beforeTransaction.nodes[node.parentId as AnyNodeId]
             ?.parentId as AnyNodeId | null
@@ -608,8 +639,7 @@ export function createDocumentFacade(
           state.markDirty(id)
         for (const id of commit.changedIds) if (!state.nodes[id]) state.clearDirty(id)
       }
-      const notify = () =>
-        compatibilityDepth ? dispatch() : runWithSceneCommitNodeIds(commit.changedIds, dispatch)
+      const notify = () => runWithSceneCommitNodeIds(commit.changedIds, dispatch)
       if (commit.kind !== 'edit') runAsSceneHistoryRestore(notify)
       else notify()
     },
@@ -620,7 +650,7 @@ export function createDocumentFacade(
       const before = beforeTransaction
       if (commit.kind === 'load') {
         setView()
-        runAsSceneHistoryRestore(dispatch)
+        runAsSceneHistoryRestore(() => runWithSceneCommitNodeIds(commit.changedIds, dispatch))
       }
       if (commit.kind === 'load') {
         if (loading === 'default')
@@ -651,7 +681,10 @@ export function createDocumentFacade(
           inverse: projectedCommit?.inverse ?? commit.inverse,
         })
         if (commit.kind === 'edit' && commit.history === 'record' && !document.history.isPaused())
-          onSave?.(snapshotOf(before), snapshotOf(state))
+          onSave?.(
+            sceneSnapshotBoundary(snapshotOf(before)),
+            sceneSnapshotBoundary(snapshotOf(state)),
+          )
       }
     })
   })

@@ -7,6 +7,7 @@ import { isSpaceDetectionPaused } from '../../lib/space-detection'
 import { deletedSurfaceSupportPatch } from '../../lib/surface-support-references'
 import { nodeRegistry } from '../../registry/registry'
 import { validateNodeRelations } from '../../registry/validate-relations'
+import { editRecord } from '../../runtime/record-edits'
 import {
   type AnyNode,
   type AnyNodeId,
@@ -62,7 +63,6 @@ import {
   noteDerivedNodeWrites,
   runWithSceneCommitNodeIds,
 } from '../history-control'
-import { editRecord } from '../record-edits'
 import { currentSceneEnvironment } from '../scene-environment'
 import type { SceneState } from '../use-scene'
 

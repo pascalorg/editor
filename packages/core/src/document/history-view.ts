@@ -1,4 +1,12 @@
+import { matchesNodePredicate, type NodePredicate } from '../runtime/dependencies'
+import { registerNodeQueries } from '../runtime/node-queries'
+import type { WallNode } from '../schema'
+import type { AnyNode } from '../schema/types'
 import type { SceneSnapshot } from '../store/history-control'
+import {
+  registerWallAdjacencyQuery,
+  wallAdjacencyCells,
+} from '../systems/wall/wall-adjacency-index'
 
 // Persistent records retain history boundaries without copying dictionaries on each edit.
 // Materialization walks these records only when a consumer asks for a temporal snapshot.
@@ -38,37 +46,101 @@ function remove(tree: RecordTree | undefined, key: string): RecordTree | undefin
 }
 let nextRecordOrder = 0
 export class HistoryView {
-  constructor(private readonly root?: RecordTree) {}
+  constructor(
+    private readonly root?: RecordTree,
+    private readonly onEnumerate?: () => void,
+  ) {}
+  private entries(prefix: string): RecordTree[] {
+    const result: RecordTree[] = []
+    const visit = (tree?: RecordTree) => {
+      if (!tree) return
+      if (tree.key >= prefix) visit(tree.left)
+      if (tree.key.startsWith(prefix)) result.push(tree)
+      if (tree.key < `${prefix}\uffff`) visit(tree.right)
+    }
+    visit(this.root)
+    return result.sort((a, b) => a.order - b.order)
+  }
+  private query(where: NodePredicate): AnyNode[] {
+    const { type, parentId } = where
+    const prefixes = type
+      ? [...new Set(typeof type === 'string' ? [type] : type)].map((kind) =>
+          parentId !== undefined
+            ? `kind-parent:${JSON.stringify(kind)}:${JSON.stringify(parentId)}:`
+            : `kind:${JSON.stringify(kind)}:`,
+        )
+      : parentId !== undefined
+        ? [`parent:${JSON.stringify(parentId)}:`]
+        : ['nodes:']
+    if (!type && parentId === undefined) this.onEnumerate?.()
+    return prefixes
+      .flatMap((prefix) => this.entries(prefix))
+      .sort((a, b) => a.order - b.order)
+      .map((entry) => entry.value as AnyNode)
+      .filter((node) => matchesNodePredicate(node, where))
+  }
   set(key: string, value: unknown): HistoryView {
     let current = this.root
     while (current && current.key !== key)
       current = key < current.key ? current.left : current.right
     const order = current?.order ?? nextRecordOrder++
-    const without = remove(this.root, key)
-    if (value === undefined) return new HistoryView(without)
-    const [left, right] = partition(without, key)
-    return new HistoryView(join(join(left, { key, value, priority: Math.random(), order }), right))
+    let root = this.root
+    const put = (entryKey: string, entryValue: unknown) => {
+      root = remove(root, entryKey)
+      if (entryValue === undefined) return
+      const [left, right] = partition(root, entryKey)
+      root = join(
+        join(left, { key: entryKey, value: entryValue, priority: Math.random(), order }),
+        right,
+      )
+    }
+    if (key.startsWith('nodes:')) {
+      const old = current?.value as AnyNode | undefined
+      const next = value as AnyNode | undefined
+      const wallKeys = (node: AnyNode) =>
+        node.type === 'wall'
+          ? (wallAdjacencyCells(node) ?? ['overflow']).map(
+              (cell) => `wallcell:${JSON.stringify(node.parentId)}:${cell}:${node.id}`,
+            )
+          : []
+      if (old) {
+        for (const key of wallKeys(old)) put(key, undefined)
+        put(`kind:${JSON.stringify(old.type)}:${old.id}`, undefined)
+        put(
+          `kind-parent:${JSON.stringify(old.type)}:${JSON.stringify(old.parentId ?? null)}:${old.id}`,
+          undefined,
+        )
+        put(`parent:${JSON.stringify(old.parentId ?? null)}:${old.id}`, undefined)
+      }
+      if (next) {
+        for (const key of wallKeys(next)) put(key, next)
+        put(`kind:${JSON.stringify(next.type)}:${next.id}`, next)
+        put(
+          `kind-parent:${JSON.stringify(next.type)}:${JSON.stringify(next.parentId ?? null)}:${next.id}`,
+          next,
+        )
+        put(`parent:${JSON.stringify(next.parentId ?? null)}:${next.id}`, next)
+      }
+    }
+    put(key, value)
+    return new HistoryView(root, this.onEnumerate)
   }
-  get(key: string): unknown {
+  private entry(key: string): RecordTree | undefined {
     let tree = this.root
     while (tree) {
-      if (tree.key === key) return tree.value
+      if (tree.key === key) return tree
       tree = key < tree.key ? tree.left : tree.right
     }
     return undefined
   }
+  get(key: string): unknown {
+    return this.entry(key)?.value
+  }
   record<T>(section: string): Record<string, T> {
     const prefix = `${section}:`
     const keys = () => {
-      const result: RecordTree[] = []
-      const visit = (tree?: RecordTree) => {
-        if (!tree) return
-        if (tree.key >= prefix) visit(tree.left)
-        if (tree.key.startsWith(prefix)) result.push(tree)
-        if (tree.key < `${prefix}\uffff`) visit(tree.right)
-      }
-      visit(this.root)
-      return result.sort((a, b) => a.order - b.order).map((tree) => tree.key.slice(prefix.length))
+      if (section === 'nodes') this.onEnumerate?.()
+      return this.entries(prefix).map((tree) => tree.key.slice(prefix.length))
     }
     return new Proxy({} as Record<string, T>, {
       get: (_, key) => (typeof key === 'string' ? this.get(prefix + key) : undefined),
@@ -92,8 +164,25 @@ export class HistoryView {
       const value = this.get(`scene:${key}`)
       return typeof value === 'function' ? value() : (value ?? fallback)
     }
+    const nodes = this.record<AnyNode>('nodes')
+    registerNodeQueries(
+      nodes,
+      (where) => this.query(where),
+      (id) => this.entry(`nodes:${id}`)?.order,
+    )
+    registerWallAdjacencyQuery(nodes, (wall) => {
+      const cells = wallAdjacencyCells(wall)
+      if (!cells) return this.query({ type: 'wall', parentId: wall.parentId }) as WallNode[]
+      const found = new Map<string, WallNode>()
+      for (const cell of [...cells, 'overflow'])
+        for (const entry of this.entries(`wallcell:${JSON.stringify(wall.parentId)}:${cell}:`)) {
+          const node = entry.value as WallNode
+          found.set(node.id, node)
+        }
+      return [...found.values()]
+    })
     return {
-      nodes: this.record('nodes'),
+      nodes,
       collections: this.record('collections'),
       materials: this.record('materials'),
       get rootNodeIds() {

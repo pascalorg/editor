@@ -1,3 +1,4 @@
+import { queryNodes } from '../runtime/node-queries'
 import type { AnyNode, AnyNodeId, SeparatorNode, WallNode } from '../schema'
 import { CeilingNode } from '../schema/nodes/ceiling'
 import { SlabNode } from '../schema/nodes/slab'
@@ -283,9 +284,7 @@ function planLevelStructure({
     building?.type === 'building'
       ? building.children.flatMap((id) => (nodes[id]?.type === 'unit' ? [nodes[id]!] : []))
       : []
-  const children = Object.values(nodes)
-    .filter((node) => node.parentId === levelId)
-    .sort((a, b) => compareIds(a.id, b.id))
+  const children = queryNodes(nodes, { parentId: levelId }).sort((a, b) => compareIds(a.id, b.id))
   const walls = children.filter((node): node is WallNode => node.type === 'wall')
   const separators = children.filter((node): node is SeparatorNode => node.type === 'separator')
   const allZones = children.filter((node): node is ZoneNode => node.type === 'zone')

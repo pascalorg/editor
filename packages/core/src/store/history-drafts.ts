@@ -1,3 +1,4 @@
+import { editRecord } from '../runtime/record-edits'
 import type { AnyNode, AnyNodeId } from '../schema/types'
 import { currentSceneEnvironment } from './scene-environment'
 
@@ -357,7 +358,7 @@ export function withAdoptedDraftsAsOriginal(nodes: NodeMap, historyNodes: NodeMa
       if (baseline.present) recorded[key] = baseline.value
       else delete recorded[key]
     }
-    result ??= { ...historyNodes }
+    result ??= editRecord(historyNodes)
     result[id] = recorded as AnyNode
     if (restoreParent) {
       placeChild(
@@ -393,7 +394,7 @@ export function withDraftsRestored(before: NodeMap, after: NodeMap): NodeMap | n
       for (const [hostId, { carried }] of heldHostEntries(draft, id, before)) {
         const host = (result ?? after)[hostId]
         if (!host || sameValue(hostEntry(result ?? after, hostId, id), carried)) continue
-        result ??= { ...after }
+        result ??= editRecord(after)
         result[hostId] = withHostEntry(host, id, carried)
       }
       const values = live as unknown as Record<string, unknown>
@@ -404,7 +405,7 @@ export function withDraftsRestored(before: NodeMap, after: NodeMap): NodeMap | n
           (key) => !sameValue(values[key], (jumped as unknown as Record<string, unknown>)[key]),
         )
       if (held.length === 0) continue
-      result ??= { ...after }
+      result ??= editRecord(after)
       const restored = { ...jumped } as Record<string, unknown>
       const lostParent = live.parentId && !result[live.parentId as AnyNodeId]
       for (const key of held) {
@@ -444,7 +445,7 @@ export function withDraftsRestored(before: NodeMap, after: NodeMap): NodeMap | n
       for (const childId of childIdsOf(before[subtree[index]!])) subtree.push(childId)
     }
     if (subtree.every((nodeId) => after[nodeId] === before[nodeId])) continue
-    result ??= { ...after }
+    result ??= editRecord(after)
     for (const nodeId of subtree) result[nodeId] = before[nodeId]!
     let parentId = live.parentId as AnyNodeId | undefined
     const visited = new Set<AnyNodeId>()
