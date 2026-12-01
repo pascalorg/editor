@@ -5,6 +5,7 @@ import type { AnyNode, AnyNodeId } from '../schema/types'
 import type { SceneCommitAuthor, SceneCommitOrigin, SceneSnapshot } from '../store/history-control'
 import type { LiveTransform } from '../store/use-live-transforms'
 import type { SceneOperationPatch } from '../store/use-scene'
+import type { OrderPosition } from './order'
 
 export type Revision = Readonly<{ epoch: string; sequence: number }>
 export type CommitMeta = {
@@ -16,14 +17,21 @@ export type CommitMeta = {
 
 /**
  * Exact document writes. Unlike the legacy store's operation interpreter, creates/deletes do
- * not implicitly rewrite relatives. The patch carries their updates and final orders explicitly.
+ * not implicitly rewrite relatives. Anchored order deltas describe each structural change.
  * Fields in removeFields are removed; a value of null remains a value.
  */
 export type DocumentPatch = SceneOperationPatch & {
+  orderChanges?: readonly {
+    parentId: AnyNodeId | null
+    id: AnyNodeId
+    position: OrderPosition | null
+  }[]
   rootNodeIds?: readonly AnyNodeId[]
   childOrders?: readonly { id: AnyNodeId; children: readonly AnyNodeId[] }[]
 }
+export type CommitKind = 'edit' | 'undo' | 'redo' | 'load'
 export type DocumentCommit = CommitMeta & {
+  kind: CommitKind
   id: string
   base: Revision
   revision: Revision

@@ -412,7 +412,7 @@ describe('history, subscriptions and previews', () => {
     expect(redone).toBe(50)
     expect(doc.get(id('item_a'))?.name).toBe('55')
   })
-  test('nested pause/resume and ignore omit history and invalidate redo', () => {
+  test('nested pause/resume and ignore omit history and preserve redo', () => {
     const doc = fixture()
     doc.history.pause()
     doc.history.pause()
@@ -427,7 +427,7 @@ describe('history, subscriptions and previews', () => {
     doc.transact({ ...local, history: 'ignore' }, (tx) =>
       tx.updateNode(id('item_b'), { name: 'ignored' }),
     )
-    expect(doc.history.canRedo()).toBe(false)
+    expect(doc.history.canRedo()).toBe(true)
     expect(doc.history.canUndo()).toBe(false)
   })
   test('co-owned gestures undo and redo as one commit, without absorbing later gestures', () => {

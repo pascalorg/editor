@@ -8,9 +8,25 @@ export class DocumentTransient {
   read(owner: string): Preview | undefined {
     return this.previews.get(owner)
   }
+  entries(): IterableIterator<[string, Preview]> {
+    return this.previews.entries()
+  }
+  clearAll(): void {
+    this.assertAlive()
+    if (!this.previews.size) return
+    this.previews.clear()
+    this.emit()
+  }
   publish(owner: string, preview: Preview): void {
     this.assertAlive()
-    this.previews.set(owner, own(preview))
+    const previous = this.previews.get(owner)
+    const next: Preview = {}
+    for (const key of ['transforms', 'overrides', 'draftNodes'] as const) {
+      const value = preview[key]
+      if (value !== undefined)
+        Object.assign(next, { [key]: value === previous?.[key] ? value : own(value) })
+    }
+    this.previews.set(owner, Object.freeze(next))
     this.emit()
   }
   clear(owner: string): void {

@@ -4,9 +4,9 @@ import { areSemanticValuesEqual } from '../utils/semantic-equal'
 export const equal = areSemanticValuesEqual
 
 export function freeze<T>(value: T): T {
-  if (value && typeof value === 'object' && !Object.isFrozen(value)) {
-    for (const child of Object.values(value)) freeze(child)
+  if (value && typeof value === 'object' && !Object.isFrozen(value) && !ArrayBuffer.isView(value)) {
     Object.freeze(value)
+    for (const child of Object.values(value)) freeze(child)
   }
   return value
 }
@@ -38,17 +38,17 @@ export function updateFields(
   // Retain the legacy patch's explicit image-annotation path.
   if (Object.hasOwn(data, 'source.images')) {
     result.source = {
-      ...(node as unknown as { source?: object }).source,
+      ...(result.source as object),
       images: data['source.images'],
     }
     delete result['source.images']
   }
   for (const field of remove) {
-    if (field === 'source.images') {
+    if (field === 'source.images' && result.source && typeof result.source === 'object') {
       const source = { ...(result.source as Record<string, unknown>) }
       delete source.images
       result.source = source
-    } else delete result[field]
+    } else if (field !== 'source.images') delete result[field]
   }
   return result as AnyNode
 }

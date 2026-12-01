@@ -2,69 +2,128 @@
 import type { AnyNode, AnyNodeId } from '../../schema/types'
 import type { SceneSnapshot } from '../../store/history-control'
 import { SceneDocument } from '../scene-document'
+import type { DocumentTx } from '../types'
 
+const local = { origin: 'local', history: 'record' } as const
+const id = (value: string) => value as AnyNodeId
 const median = (times: number[]) => [...times].sort((a, b) => a - b)[Math.floor(times.length / 2)]!
-for (const size of [1_000, 10_000]) {
-  const rootId = 'level_bench' as AnyNodeId
-  const nodes: SceneSnapshot['nodes'] = {}
-  const children: AnyNodeId[] = []
-  for (let i = 1; i < size; i++) {
-    const id = `item_${i}` as AnyNodeId
-    children.push(id)
-    nodes[id] = { id, type: 'item', object: 'node', parentId: rootId, name: 'Before' } as AnyNode
+const root = id('level_bench')
+const node = (value: string, parentId: AnyNodeId | null = root): AnyNode =>
+  ({ id: id(value), type: 'item', object: 'node', parentId, name: 'Before' }) as AnyNode
+function fixture(size: number): SceneDocument {
+  const nodes: SceneSnapshot['nodes'] = {},
+    children: AnyNodeId[] = []
+  for (let i = 0; i < size; i++) {
+    const item = node(`item_${i}`)
+    nodes[item.id] = item
+    children.push(item.id)
   }
-  nodes[rootId] = { id: rootId, type: 'level', object: 'node', parentId: null, children } as AnyNode
-  const doc = new SceneDocument({
+  nodes[root] = { id: root, type: 'level', object: 'node', parentId: null, children } as AnyNode
+  return new SceneDocument({
     nodes,
-    rootNodeIds: [rootId],
+    rootNodeIds: [root],
     collections: {},
     materials: {},
     installedPlugins: [],
   })
-  const baseline = doc.snapshot()
-  const target = children[Math.floor(children.length / 2)]!
-  const editTimes: number[] = [],
-    undoTimes: number[] = []
-  let editWrites = 0,
-    undoWrites = 0
-  const snapshots = doc.diagnostics.snapshots
-  for (let i = 0; i < 250; i++) {
-    let writes = doc.diagnostics.nodeWrites
-    let start = performance.now()
-    const { commit } = doc.transact({ origin: 'local', history: 'record' }, (tx) =>
-      tx.updateNode(target, { name: `Edit ${i}` }),
-    )
-    const editMs = performance.now() - start
-    editWrites = doc.diagnostics.nodeWrites - writes
-    if (commit?.changedIds.size !== 1 || commit.patch.nodeUpdates.length !== 1 || editWrites !== 1)
-      throw new Error('Edit touched more than one node')
-    writes = doc.diagnostics.nodeWrites
-    start = performance.now()
-    doc.history.undo()
-    const undoMs = performance.now() - start
-    undoWrites = doc.diagnostics.nodeWrites - writes
-    if (undoWrites !== 1 || doc.get(target)?.name !== 'Before')
-      throw new Error('Undo touched more than one node or failed')
-    if (i >= 50) {
-      editTimes.push(editMs)
-      undoTimes.push(undoMs)
-    }
+}
+for (const size of [1000, 10000]) {
+  const doc = fixture(size),
+    target = id(`item_${Math.floor(size / 2)}`),
+    untouched = doc.get(id('item_0'))
+  const operations: Record<string, (tx: DocumentTx) => void> = {
+    edit: (tx) => tx.updateNode(target, { name: 'Edited' }),
+    create: (tx) => tx.createNode(node('item_new'), root, Math.floor(size / 2)),
+    delete: (tx) => tx.deleteNode(target),
+    reparent: (tx) => tx.reparentNode(target, null),
   }
-  const untouched = Object.values(baseline.nodes).filter(
-    (node) => node.id !== target && doc.get(node.id) === node,
-  ).length
-  if (untouched !== size - 1 || doc.diagnostics.snapshots !== snapshots)
-    throw new Error('Unchanged nodes were copied or a snapshot was materialized')
-  console.log(
-    JSON.stringify({
-      nodes: size,
-      samples: editTimes.length,
-      editMedianMs: median(editTimes),
-      undoMedianMs: median(undoTimes),
-      editNodeWrites: editWrites,
-      undoNodeWrites: undoWrites,
-      unchangedNodeIdentities: untouched,
-      snapshotsDuringEdits: doc.diagnostics.snapshots - snapshots,
-    }),
-  )
+  for (const [operation, run] of Object.entries(operations)) {
+    const times: number[] = [],
+      undos: number[] = []
+    let nodeWrites = 0,
+      orderWrites = 0,
+      validations = 0,
+      undoValidations = 0,
+      patchBytes = 0
+    const snapshots = doc.diagnostics.snapshots
+    for (let i = 0; i < 150; i++) {
+      const before = { ...doc.diagnostics }
+      let start = performance.now()
+      const commit = doc.transact(local, run).commit!
+      const elapsed = performance.now() - start
+      nodeWrites = doc.diagnostics.nodeWrites - before.nodeWrites
+      orderWrites = doc.diagnostics.orderWrites - before.orderWrites
+      validations = doc.diagnostics.validations - before.validations
+      if (i === 149)
+        patchBytes = JSON.stringify(commit.patch).length + JSON.stringify(commit.inverse).length
+      const undoBefore = doc.diagnostics.validations
+      start = performance.now()
+      doc.history.undo()
+      const undo = performance.now() - start
+      undoValidations = doc.diagnostics.validations - undoBefore
+      if (i >= 30) {
+        times.push(elapsed)
+        undos.push(undo)
+      }
+    }
+    if (doc.diagnostics.snapshots !== snapshots || doc.get(id('item_0')) !== untouched)
+      throw new Error('Unexpected snapshot or untouched node copy')
+    if (validations > 3 || undoValidations > 3 || nodeWrites > 2 || orderWrites > 3)
+      throw new Error('Structural edit walked unrelated siblings')
+    console.log(
+      JSON.stringify({
+        siblings: size,
+        operation,
+        medianMs: median(times),
+        undoMedianMs: median(undos),
+        nodeWrites,
+        orderWrites,
+        validations,
+        undoValidations,
+        patchBytes,
+        snapshots: doc.diagnostics.snapshots - snapshots,
+      }),
+    )
+  }
+  for (const count of [500, 2000]) {
+    const ops = Array.from({ length: count }, (_, i) => ({ node: node(`item_batch${i}`) }))
+    const times: number[] = [],
+      undos: number[] = []
+    let validations = 0,
+      nodeWrites = 0,
+      orderWrites = 0
+    const snapshots = doc.diagnostics.snapshots
+    for (let i = 0; i < 15; i++) {
+      const before = { ...doc.diagnostics }
+      let start = performance.now()
+      doc.transact(local, (tx) => tx.createNodes(ops))
+      const elapsed = performance.now() - start
+      validations = doc.diagnostics.validations - before.validations
+      nodeWrites = doc.diagnostics.nodeWrites - before.nodeWrites
+      orderWrites = doc.diagnostics.orderWrites - before.orderWrites
+      start = performance.now()
+      doc.history.undo()
+      const undo = performance.now() - start
+      if (i >= 3) {
+        times.push(elapsed)
+        undos.push(undo)
+      }
+    }
+    if (validations > count + 1 || nodeWrites !== count || orderWrites > count)
+      throw new Error('Batch visited unrelated siblings or repeatedly rewrote the parent')
+    if (doc.diagnostics.snapshots !== snapshots) throw new Error('Batch materialized a snapshot')
+    console.log(
+      JSON.stringify({
+        siblings: size,
+        operation: 'createNodes',
+        count,
+        medianMs: median(times),
+        undoMedianMs: median(undos),
+        nodeWrites,
+        orderWrites,
+        validations,
+        snapshots: doc.diagnostics.snapshots - snapshots,
+      }),
+    )
+  }
 }

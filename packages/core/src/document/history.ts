@@ -1,15 +1,63 @@
-import type { DocumentCommit, DocumentPatch } from './types'
+import type { SceneSnapshot } from '../store/history-control'
+import type { CommitKind, DocumentCommit, DocumentPatch } from './types'
+import { equal } from './values'
 
-type Entry = { pairs: { patch: DocumentPatch; inverse: DocumentPatch }[]; group?: symbol }
+export type HistoryToken = Readonly<{ id: string; label?: string }>
+type Pair = { patch: DocumentPatch; inverse: DocumentPatch }
+type Entry = {
+  token: HistoryToken
+  pairs: Pair[]
+  group?: symbol
+  before?: () => SceneSnapshot
+  after?: () => SceneSnapshot
+}
+
+// Compare the first inverse and final forward value of each touched field or order slot.
+function netZero(pairs: Pair[]): boolean {
+  const first = new Map<string, unknown>(),
+    last = new Map<string, unknown>()
+  const absent = Symbol('absent')
+  const values = (patch: DocumentPatch) => {
+    const result = new Map<string, unknown>()
+    for (const { node } of patch.nodeCreates) result.set(`node:${node.id}`, node)
+    for (const { node } of patch.nodeDeletes) result.set(`node:${node.id}`, absent)
+    for (const { id, data, removeFields } of patch.nodeUpdates) {
+      for (const [field, value] of Object.entries(data)) result.set(`field:${id}:${field}`, value)
+      for (const field of removeFields) result.set(`field:${id}:${field}`, absent)
+    }
+    for (const change of patch.orderChanges ?? [])
+      result.set(`order:${change.parentId}:${change.id}`, change.position)
+    for (const change of patch.collectionChanges ?? [])
+      result.set(`collection:${change.id}`, change.collection)
+    for (const change of patch.materialChanges) result.set(`material:${change.id}`, change.material)
+    if (patch.pluginInstallState) result.set('plugins', patch.pluginInstallState)
+    return result
+  }
+  for (const pair of pairs) {
+    for (const [key, value] of values(pair.inverse)) if (!first.has(key)) first.set(key, value)
+    for (const [key, value] of values(pair.patch)) last.set(key, value)
+  }
+  for (const [key, value] of last) {
+    if (key.startsWith('field:')) {
+      const id = key.slice(6, key.lastIndexOf(':'))
+      if (first.get(`node:${id}`) === absent && last.get(`node:${id}`) === absent) continue
+    }
+    if (!first.has(key) || !equal(first.get(key), value)) return false
+  }
+  return true
+}
+
 export class DocumentHistory {
   private readonly past: Entry[] = []
   private readonly future: Entry[] = []
   private pauses = 0
   private replaying = false
-  private gesture?: { key: string; token: symbol; holders: number }
+  private gesture?: { token: symbol; holders: number }
+  private readonly listeners = new Set<() => void>()
   constructor(
-    private readonly replay: (patches: readonly DocumentPatch[]) => void,
+    private readonly replay: (patches: readonly DocumentPatch[], kind: 'undo' | 'redo') => void,
     private readonly assertIdle: () => void,
+    private readonly notify: (run: () => void) => void = (run) => run(),
   ) {}
   canUndo(): boolean {
     return this.past.length > 0
@@ -17,26 +65,57 @@ export class DocumentHistory {
   canRedo(): boolean {
     return this.future.length > 0
   }
+  isPaused(): boolean {
+    return this.pauses > 0
+  }
   pause(): void {
     this.assertIdle()
     this.pauses++
+    this.emit()
   }
   resume(): void {
     this.assertIdle()
     this.pauses = Math.max(0, this.pauses - 1)
+    this.emit()
+  }
+  resetPauses(): void {
+    this.assertIdle()
+    this.pauses = 0
+    this.emit()
+  }
+  subscribe(listener: () => void): () => void {
+    this.listeners.add(listener)
+    return () => {
+      this.listeners.delete(listener)
+    }
+  }
+  entries(): Readonly<{ past: readonly HistoryToken[]; future: readonly HistoryToken[] }> {
+    return Object.freeze({
+      past: Object.freeze(this.past.map((e) => e.token)),
+      future: Object.freeze(this.future.map((e) => e.token)),
+    })
+  }
+  /** Materialize the exact boundary retained by a token, only on demand. */
+  materialize(token: HistoryToken): SceneSnapshot {
+    this.assertIdle()
+    const past = this.past.find((entry) => entry.token === token)
+    if (past?.before) return past.before()
+    const future = this.future.find((entry) => entry.token === token)
+    if (future?.after) return future.after()
+    throw new Error('History token has expired or has no snapshot')
   }
   clear(): void {
     this.assertIdle()
     this.past.length = 0
     this.future.length = 0
     this.gesture = undefined
+    this.pauses = 0
+    this.emit()
   }
-  /** Owners with the same key share one undo step until all release it. */
+  /** Overlapping owners share a step until the final owner releases it. */
   beginGesture(key: string): () => void {
     this.assertIdle()
-    if (this.gesture && this.gesture.key !== key)
-      throw new Error('Another history gesture is active')
-    const gesture = this.gesture ?? { key, token: Symbol(key), holders: 0 }
+    const gesture = this.gesture ?? { token: Symbol(key), holders: 0 }
     this.gesture = gesture
     gesture.holders++
     let released = false
@@ -47,49 +126,87 @@ export class DocumentHistory {
     }
   }
   /** @internal */
-  record(commit: DocumentCommit): void {
+  record(commit: DocumentCommit, before?: () => SceneSnapshot, after?: () => SceneSnapshot): void {
     if (this.replaying) return
-    this.future.length = 0
     if (this.pauses || commit.history === 'ignore') {
-      // An unrecorded write breaks adjacency; a later gesture must not absorb it.
-      if (this.gesture) this.gesture.token = Symbol(this.gesture.key)
+      if (this.gesture) this.gesture.token = Symbol('continued gesture')
       return
     }
-    const group = this.gesture?.token
-    const pair = { patch: commit.patch, inverse: commit.inverse }
-    const last = this.past.at(-1)
-    if (group && last?.group === group) last.pairs.push(pair)
-    else {
-      this.past.push({ pairs: [pair], group })
+    this.future.length = 0
+    const group = this.gesture?.token,
+      pair = { patch: commit.patch, inverse: commit.inverse },
+      last = this.past.at(-1)
+    if (group && last?.group === group) {
+      last.pairs.push(pair)
+      last.after = after
+      if (netZero(last.pairs)) this.past.pop()
+    } else {
+      this.past.push({
+        token: Object.freeze({ id: commit.id, label: commit.label }),
+        pairs: [pair],
+        group,
+        before,
+        after,
+      })
       if (this.past.length > 50) this.past.shift()
     }
+    this.emit()
   }
-  undo(): void {
-    this.move(this.past, this.future, true)
+  undo(steps = 1): void {
+    this.move(this.past, this.future, 'undo', steps)
   }
-  redo(): void {
-    this.move(this.future, this.past, false)
+  redo(steps = 1): void {
+    this.move(this.future, this.past, 'redo', steps)
   }
-  private move(from: Entry[], to: Entry[], undo: boolean): void {
+  private move(
+    from: Entry[],
+    to: Entry[],
+    kind: Extract<CommitKind, 'undo' | 'redo'>,
+    steps: number,
+  ): void {
     this.assertIdle()
+    if (!Number.isInteger(steps) || steps < 0)
+      throw new Error('History steps must be a nonnegative integer')
     if (this.replaying) throw new Error('History replay is active')
-    const entry = from.pop()
-    if (!entry) return
+    const count = Math.min(steps, from.length)
+    if (!count) return
+    const entries = from.splice(from.length - count).reverse(),
+      gesture = this.gesture
     this.gesture = undefined
-    to.push(entry)
+    to.push(...entries)
     this.replaying = true
     try {
       this.replay(
-        undo
-          ? [...entry.pairs].reverse().map((pair) => pair.inverse)
-          : entry.pairs.map((pair) => pair.patch),
+        entries.flatMap((entry) =>
+          kind === 'undo'
+            ? [...entry.pairs].reverse().map((p) => p.inverse)
+            : entry.pairs.map((p) => p.patch),
+        ),
+        kind,
       )
     } catch (error) {
-      to.pop()
-      from.push(entry)
+      to.splice(to.length - count)
+      from.push(...entries.reverse())
+      this.gesture = gesture
       throw error
     } finally {
       this.replaying = false
     }
+    this.emit()
+  }
+  private emit(): void {
+    this.notify(() => {
+      for (const listener of [...this.listeners]) {
+        try {
+          listener()
+        } catch (error) {
+          console.error('History listener failed', error)
+        }
+      }
+    })
+  }
+  dispose(): void {
+    this.clear()
+    this.listeners.clear()
   }
 }
