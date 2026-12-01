@@ -414,11 +414,14 @@ const PostProcessingPasses = ({
     invalidate,
   ])
 
+  // The pipeline is built for a canvas with area, not for its size: every pass
+  // resizes its own targets to the drawing buffer each frame, so a resize keeps
+  // the pipeline (compiled shaders, temporal history) instead of rebuilding it
+  // for every step of a window or pane drag.
+  const hasArea = Math.floor(size.width) >= 1 && Math.floor(size.height) >= 1
+
   // Build / rebuild the post-processing pipeline
   useEffect(() => {
-    const width = Math.floor(size.width)
-    const height = Math.floor(size.height)
-
     if (!(renderer && scene && camera)) {
       console.warn('[viewer/post-processing] Skipping pipeline build — missing dependency.', {
         hasRenderer: !!renderer,
@@ -428,7 +431,7 @@ const PostProcessingPasses = ({
       return
     }
 
-    if (width < 1 || height < 1) {
+    if (!hasArea) {
       skippedZeroSizeRef.current = true
       hasPipelineErrorRef.current = false
       disposePipeline()
@@ -483,8 +486,6 @@ const PostProcessingPasses = ({
       colorGrading,
       transparentBackground,
       rendererCtor: (renderer as any).constructor?.name,
-      width,
-      height,
     })
 
     hasPipelineErrorRef.current = false
@@ -877,8 +878,7 @@ const PostProcessingPasses = ({
     renderQuality,
     whiteBalance,
     exposureInverse,
-    size.height,
-    size.width,
+    hasArea,
     zoneLayers,
     sceneOnlyLayers,
     overlayLayers,
