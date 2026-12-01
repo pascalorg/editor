@@ -1,6 +1,6 @@
 import { storedPlacementFrame } from '@pascal-app/core'
 import type { NodeRenderDefinition } from '../definition-contributions'
-import { perNodeGeometryBatchable } from '../shared/node-batch/batchable'
+import { staticBatchable } from '../shared/node-batch/batchable'
 import { buildImportedMeshFloorplan } from './floorplan'
 import { buildImportedMeshGeometry } from './geometry'
 import { ImportedMeshNode } from './schema'
@@ -24,13 +24,12 @@ export const importedMeshRenderDefinition: NodeRenderDefinition<typeof ImportedM
     primitives: [],
   }),
   capabilities: {
-    batchable: perNodeGeometryBatchable,
+    batchable: staticBatchable,
     selectable: { hitVolume: 'bbox' },
     duplicable: true,
     deletable: true,
     presettable: false,
   },
-  geometryKey: (node) => `${node.id}:${node.primitives.length}`,
   geometry: buildImportedMeshGeometry,
   floorplan: buildImportedMeshFloorplan,
   presentation: {
