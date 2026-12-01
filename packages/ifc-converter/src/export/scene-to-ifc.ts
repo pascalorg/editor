@@ -12,6 +12,7 @@ import {
   difference,
   getDoorOpeningSize,
   getLevelElevations,
+  getMaterialPresetByRef,
   getOpeningWallCut,
   getRenderableSlabPolygon,
   getWallAssemblyPreset,
@@ -33,6 +34,7 @@ import {
   resolveCeilingHeight,
   resolveWallExteriorSide,
   resolveWallTop,
+  type SceneMaterial,
   type SlabNode,
   type StairNode,
   type StairSegmentNode,
@@ -44,6 +46,7 @@ import {
   wallSupportForNodes,
   type ZoneNode,
 } from '@pascal-app/core'
+import type { MaterialSlotDescriptor, PlainGeometryResult } from '@pascal-app/core/geometry'
 import { doorGlazingFraction, doorOperationForIfc } from './door-operation'
 import {
   bool,
@@ -82,8 +85,11 @@ export interface IfcMeshPart {
 export interface IfcExportInput {
   nodes: Record<string, AnyNode>
   collections?: Readonly<Record<string, Collection>>
-  /** Rendered geometry keyed by node id; required for everything that is not a native IFC element. */
+  /** Optional world-space rendered geometry; takes precedence over the plain builder. */
   meshes?: ReadonlyMap<string, IfcMeshPart[]>
+  /** Node-pack plain builders, for export without a mounted viewer. Results use node-local coordinates. */
+  buildGeometry?: (node: AnyNode) => PlainGeometryResult | undefined
+  materials?: Readonly<Record<string, SceneMaterial>>
   projectName?: string
   author?: string
   organization?: string
@@ -230,6 +236,21 @@ function meshClassFor(node: AnyNode): ElementClass {
   if (FURNISHING_TYPES.has(node.type)) return FURNISHING
   if (VEGETATION_TYPES.has(node.type)) return VEGETATION
   switch (node.type as string) {
+    case 'pipe-segment':
+    case 'lineset':
+    case 'liquid-line':
+      return { entity: 'IFCPIPESEGMENT', tail: withPredefined('IFCPIPESEGMENT') }
+    case 'pipe-fitting':
+    case 'pipe-trap':
+      return { entity: 'IFCPIPEFITTING', tail: withPredefined('IFCPIPEFITTING') }
+    case 'duct-segment':
+      return { entity: 'IFCDUCTSEGMENT', tail: withPredefined('IFCDUCTSEGMENT') }
+    case 'duct-fitting':
+      return { entity: 'IFCDUCTFITTING', tail: withPredefined('IFCDUCTFITTING') }
+    case 'duct-terminal':
+      return { entity: 'IFCAIRTERMINAL', tail: withPredefined('IFCAIRTERMINAL') }
+    case 'hvac-equipment':
+      return { entity: 'IFCUNITARYEQUIPMENT', tail: withPredefined('IFCUNITARYEQUIPMENT') }
     case 'fence':
       return { entity: 'IFCRAILING', tail: (tag) => [tag, enumValue('NOTDEFINED')] }
     case 'curtain-wall':
@@ -793,10 +814,96 @@ export function buildIfcExport(input: IfcExportInput): IfcExportResult {
       return [{ positions, indices: part.indices ?? [], color: colorOf(part) }]
     })
 
-  /** Mesh parts for a node: rendered geometry, else an imported mesh's own primitives. */
+  const slotAppearance = (slot: MaterialSlotDescriptor | undefined) => {
+    for (const ref of [slot?.materialRef, slot?.fallbackRef]) {
+      if (!ref) continue
+      if (hexToRgb(ref)) return { color: ref, opacity: 1 }
+      const scene = ref.startsWith('scene:')
+        ? input.materials?.[ref.slice(6)]?.material.properties
+        : undefined
+      const library = getMaterialPresetByRef(ref)?.mapProperties
+      if (scene || library) return scene ?? library
+    }
+    return (
+      getMaterialPresetByRef(slot?.presetRef)?.mapProperties ??
+      slot?.material?.properties ??
+      getMaterialPresetByRef(slot?.defaultRef)?.mapProperties ??
+      slot?.default
+    )
+  }
+
+  const plainCache = new Map<string, PlainGeometryResult | undefined>()
+  const plainFor = (node: AnyNode) => {
+    if (!plainCache.has(node.id)) plainCache.set(node.id, input.buildGeometry?.(node))
+    return plainCache.get(node.id)
+  }
+
+  /** Rendered geometry, then plain builders, then an imported mesh's own primitives. */
   const partsFor = (node: AnyNode, context: SpatialContext): TriangleSet[] => {
     const rendered = meshes.get(node.id)
     if (rendered && rendered.length > 0) return localTriangleSets(rendered, context.worldToLocal)
+    const plain = plainFor(node)
+    if (plain) {
+      const slots = new Map(plain.materialSlots.map((slot) => [slot.slotId, slot]))
+      const transforms: {
+        rotate: (p: Vec3) => Vec3
+        scale: readonly number[]
+        position: readonly number[]
+      }[] = []
+      // Part -> node -> hosted ancestors. Storey placement is emitted separately.
+      let current: AnyNode | undefined = node
+      for (
+        let guard = 0;
+        current && guard < 64 && !['level', 'building', 'site'].includes(current.type);
+        guard++
+      ) {
+        const placed = current as unknown as {
+          position?: readonly number[]
+          rotation?: number | readonly number[]
+          scale?: readonly number[]
+        }
+        transforms.push({
+          rotate: eulerXYZ(
+            typeof placed.rotation === 'number'
+              ? [0, placed.rotation, 0]
+              : (placed.rotation ?? [0, 0, 0]),
+          ),
+          scale: placed.scale ?? [1, 1, 1],
+          position: placed.position ?? [0, 0, 0],
+        })
+        current = parentOf(current)
+      }
+      return plain.parts.flatMap((part) => {
+        const slot = slots.get(part.materialSlot)
+        const { color, opacity } = slotAppearance(slot) ?? {}
+        const matrix = part.localMatrix
+        return localTriangleSets(
+          [
+            {
+              positions: part.positions,
+              indices: part.indices,
+              color: color ? hexToRgb(color) : undefined,
+              opacity,
+            },
+          ],
+          (point) => {
+            const [x, y, z] = point
+            let p: Vec3 = matrix
+              ? [
+                  matrix[0] * x + matrix[4] * y + matrix[8] * z + matrix[12],
+                  matrix[1] * x + matrix[5] * y + matrix[9] * z + matrix[13],
+                  matrix[2] * x + matrix[6] * y + matrix[10] * z + matrix[14],
+                ]
+              : point
+            for (const { rotate, scale, position } of transforms) {
+              const rotated = rotate([p[0] * scale[0], p[1] * scale[1], p[2] * scale[2]])
+              p = [rotated[0] + position[0], rotated[1] + position[1], rotated[2] + position[2]]
+            }
+            return localToIfc(p)
+          },
+        )
+      })
+    }
     if (node.type !== 'imported-mesh') return []
     const imported = node as ImportedMeshNode
     const rotate = eulerXYZ(imported.rotation ?? [0, 0, 0])
@@ -1529,6 +1636,7 @@ export function buildIfcExport(input: IfcExportInput): IfcExportResult {
   // ── Everything else: tessellated elements ────────────────────────────
   const hasOwnGeometry = (node: AnyNode) =>
     (meshes.get(node.id)?.length ?? 0) > 0 ||
+    (!isExcluded(node) && (plainFor(node)?.parts.length ?? 0) > 0) ||
     (node.type === 'imported-mesh' && (node as ImportedMeshNode).primitives.length > 0)
   const geometryInSubtree = new Set<string>()
   for (const node of sortedNodes) {
