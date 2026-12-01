@@ -47,7 +47,16 @@ function netZero(pairs: Pair[]): boolean {
   return true
 }
 
+export type HistoryRecord = {
+  commit: DocumentCommit
+  before?: () => SceneSnapshot
+  after?: () => SceneSnapshot
+}
 export class DocumentHistory {
+  /** Optional projection used by a facade whose visible drafts are outside durable history. */
+  project?: (record: HistoryRecord) => HistoryRecord | null
+  private readonly archived = new WeakMap<HistoryToken, Entry>()
+  private amending = false
   private readonly past: Entry[] = []
   private readonly future: Entry[] = []
   private pauses = 0
@@ -59,6 +68,31 @@ export class DocumentHistory {
     private readonly assertIdle: () => void,
     private readonly notify: (run: () => void) => void = (run) => run(),
   ) {}
+  /** Restore retained entry tokens for a cancelled legacy interaction. */
+  replace(past: readonly HistoryToken[], future: readonly HistoryToken[]): void {
+    this.assertIdle()
+    const resolve = (token: HistoryToken) => {
+      const entry = this.archived.get(token)
+      if (!entry) throw new Error('Unknown history entry')
+      return entry
+    }
+    const previous = past.map(resolve),
+      next = future.map(resolve)
+    this.past.splice(0, this.past.length, ...previous.slice(-50))
+    this.future.splice(0, this.future.length, ...next)
+    this.emit()
+  }
+  /** Delayed derived writes complete the most recent authored step. */
+  amend<T>(run: () => T): T {
+    this.assertIdle()
+    const previous = this.amending
+    this.amending = true
+    try {
+      return run()
+    } finally {
+      this.amending = previous
+    }
+  }
   canUndo(): boolean {
     return this.past.length > 0
   }
@@ -128,7 +162,10 @@ export class DocumentHistory {
   /** @internal */
   record(commit: DocumentCommit, before?: () => SceneSnapshot, after?: () => SceneSnapshot): void {
     if (this.replaying) return
-    if (this.pauses || commit.history === 'ignore') {
+    const projected = this.project?.({ commit, before, after })
+    if (projected === null) return
+    if (projected) ({ commit, before, after } = projected)
+    if (!this.amending && (this.pauses || commit.history === 'ignore')) {
       if (this.gesture) this.gesture.token = Symbol('continued gesture')
       return
     }
@@ -136,7 +173,7 @@ export class DocumentHistory {
     const group = this.gesture?.token,
       pair = { patch: commit.patch, inverse: commit.inverse },
       last = this.past.at(-1)
-    if (group && last?.group === group) {
+    if (last && (this.amending || (group && last.group === group))) {
       last.pairs.push(pair)
       last.after = after
       if (netZero(last.pairs)) this.past.pop()
@@ -150,6 +187,8 @@ export class DocumentHistory {
       })
       if (this.past.length > 50) this.past.shift()
     }
+    const entry = this.past.at(-1)
+    if (entry) this.archived.set(entry.token, entry)
     this.emit()
   }
   undo(steps = 1): void {

@@ -644,11 +644,8 @@ export function initSpaceDetectionSync(
     }),
   )
 
-  // Keep reconciliation in this synchronous store subscription. Zundo emits
-  // the originating local SceneCommit only after subscribers return, so the
-  // history-paused derived writes below join that commit's current snapshot
-  // and undo step. Running from subscribeSceneCommits would cross the snapshot
-  // boundary, and the paused writes would emit no replacement commit.
+  // The facade runs legacy subscribers during document settlement, so these derived writes
+  // join the originating commit and inverse. Post-commit observers cannot write to it.
   const unsubscribe = sceneStore.subscribe((state: any) => {
     if (isProcessing) return
     if (isRestoringSceneHistory()) {
@@ -765,20 +762,25 @@ export function initSpaceDetectionSync(
     const beforeCommit = capture()
     const levels = changedStructureLevelIds(previousNodes, beforeCommit.nodes)
     if (!levels.length) return
-    isProcessing = true
-    pauseSceneHistory(sceneStore)
-    try {
-      syncSceneStructure(levels, sceneStore, previousNodes, mintId)
-      publishSpaces(levels, sceneStore.getState().nodes, editorStore)
-      for (const id of levels) topologyIndex.rebuildLevel(id, sceneStore.getState().nodes)
-      previousNodes = sceneStore.getState().nodes
-    } finally {
-      resumeSceneHistory(sceneStore)
-      isProcessing = false
+    const reconcile = () => {
+      isProcessing = true
+      pauseSceneHistory(sceneStore)
+      try {
+        syncSceneStructure(levels, sceneStore, previousNodes, mintId)
+        publishSpaces(levels, sceneStore.getState().nodes, editorStore)
+        for (const id of levels) topologyIndex.rebuildLevel(id, sceneStore.getState().nodes)
+        previousNodes = sceneStore.getState().nodes
+      } finally {
+        resumeSceneHistory(sceneStore)
+        isProcessing = false
+      }
     }
+    if (sceneStore.amendHistory) sceneStore.amendHistory(reconcile)
+    else reconcile()
     // A pause may outlive the triggering commit; publish its completed derivation
     // so collaboration receives the originator's ids even for AI/template batches.
-    notifySceneCommit({ origin: 'local', before: beforeCommit, current: capture() })
+    if (!sceneStore.amendHistory)
+      notifySceneCommit({ origin: 'local', before: beforeCommit, current: capture() })
   }
   pause.resumeListeners.add(reconcilePaused)
 

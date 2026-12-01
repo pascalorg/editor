@@ -4,6 +4,7 @@ import { getAdjacentWallIds } from '../systems/wall/wall-mitering'
 export function getHistoryDirtyNodeIds(
   before: Record<string, AnyNode>,
   after: Record<string, AnyNode>,
+  changedIds?: Iterable<AnyNodeId>,
 ): Set<AnyNodeId> {
   const dirty = new Set<AnyNodeId>()
   const changedWalls = new Set<string>()
@@ -33,19 +34,12 @@ export function getHistoryDirtyNodeIds(
         changedHosts.add(id)
       }
     }
-
-    if (previous && !next && previous.parentId) {
-      const parent = after[previous.parentId]
-      // Preserve deletion's sibling refresh for merged geometry consumers.
-      if (parent && 'children' in parent && Array.isArray(parent.children)) {
-        for (const childId of parent.children) add(childId)
-      }
-    }
   }
 
-  for (const id in before) visitChange(id)
-  for (const id in after) {
-    if (!before[id]) visitChange(id)
+  if (changedIds) for (const id of changedIds) visitChange(id)
+  else {
+    for (const id in before) visitChange(id)
+    for (const id in after) if (!before[id]) visitChange(id)
   }
 
   if (changedWalls.size === 0) return dirty

@@ -62,6 +62,7 @@ import {
   noteDerivedNodeWrites,
   runWithSceneCommitNodeIds,
 } from '../history-control'
+import { editRecord } from '../record-edits'
 import { currentSceneEnvironment } from '../scene-environment'
 import type { SceneState } from '../use-scene'
 
@@ -1209,9 +1210,9 @@ const createNodesActionImpl = (
   const extraNodesToMarkDirty = new Set<AnyNodeId>()
   const extraNodesToClearDirty = new Set<AnyNodeId>()
   set((state) => {
-    const nextNodes = { ...state.nodes }
+    const nextNodes = editRecord(state.nodes)
     const nextRootIds = [...state.rootNodeIds]
-    const nextCollections = { ...state.collections }
+    const nextCollections = editRecord(state.collections)
 
     for (const { node, parentId, collectionIds } of ops) {
       const effectiveParentId = parentId ?? (node.parentId as AnyNodeId | null) ?? null
@@ -1372,8 +1373,8 @@ const applyNodeChangesActionImpl = (
   const parentsToMarkDirty = new Set<AnyNodeId>()
 
   set((state) => {
-    const nextNodes = { ...state.nodes }
-    const nextCollections = { ...state.collections }
+    const nextNodes = editRecord(state.nodes)
+    const nextCollections = editRecord(state.collections)
     const nextRootIds = [...state.rootNodeIds]
     let resolvedRootIds = nextRootIds
     const roofsToRefresh = new Set<AnyNodeId>()
@@ -1531,12 +1532,6 @@ const applyNodeChangesActionImpl = (
   }
   for (const id of parentsToMarkDirty) {
     if (get().nodes[id]) get().markDirty(id)
-    const parent = get().nodes[id]
-    if (parent && 'children' in parent && Array.isArray(parent.children)) {
-      for (const childId of parent.children) {
-        get().markDirty(childId as AnyNodeId)
-      }
-    }
   }
 }
 
@@ -1563,7 +1558,7 @@ const updateNodesActionImpl = (
   const roofsToRefresh = new Set<AnyNodeId>()
 
   set((state) => {
-    const nextNodes = { ...state.nodes }
+    const nextNodes = editRecord(state.nodes)
 
     for (const { id, data } of updates) {
       const currentNode = nextNodes[id]
@@ -2064,17 +2059,8 @@ const deleteNodesActionImpl = (
   // the set (and defeat the consumers' empty-set early exit) forever.
   for (const id of deletedIds) get().clearDirty(id)
 
-  // Mark affected nodes dirty: parents of deleted nodes and their remaining children
-  // (e.g. deleting a slab affects sibling walls via level elevation changes)
-  parentsToMarkDirty.forEach((parentId) => {
-    get().markDirty(parentId)
-    const parent = get().nodes[parentId]
-    if (parent && 'children' in parent && Array.isArray(parent.children)) {
-      for (const childId of parent.children) {
-        get().markDirty(childId as AnyNodeId)
-      }
-    }
-  })
+  // Only touched parents and dependent nodes need rebuilding; siblings are unchanged.
+  for (const parentId of parentsToMarkDirty) get().markDirty(parentId)
   nodesToMarkDirty.forEach((id) => {
     get().markDirty(id)
   })
@@ -2114,9 +2100,10 @@ export function planSceneNodeChanges(
   if (changes.delete?.length)
     deleteNodesActionImpl(set, () => state, changes.delete, undefined, changes.wallDeletionPlan)
   return {
-    nodes: state.nodes,
+    nodes: state.nodes === snapshot.nodes ? state.nodes : { ...state.nodes },
     rootNodeIds: state.rootNodeIds,
-    collections: state.collections,
+    collections:
+      state.collections === snapshot.collections ? state.collections : { ...state.collections },
     dirtyIds: [...dirtyIds],
   }
 }

@@ -6,6 +6,7 @@ import { roofsKeptOverStorey } from '../../services/roof-move'
 import { isSettlingDocument } from '../../store/document-settling'
 import {
   getSceneHistoryPauseDepth,
+  isRestoringSceneHistory,
   notifySceneCommit,
   pauseSceneHistory,
   resumeSceneHistory,
@@ -47,14 +48,16 @@ export function initializeRoofElevationSync(): () => void {
       syncing = true
       pauseSceneHistory(useScene)
       try {
-        updateNodes(updates)
+        if (publishCommit && changedFrom && useScene.temporal.getState().pastStates.length)
+          useScene.amendHistory(() => updateNodes(updates))
+        else updateNodes(updates)
       } finally {
         resumeSceneHistory(useScene)
         syncing = false
       }
       // Deferred writes miss the originating commit; publish the settled roof without
       // another undo step. An outer pause belongs to a gesture that owns its commit.
-      if (publishCommit) {
+      if (publishCommit && !(changedFrom && useScene.temporal.getState().pastStates.length)) {
         notifySceneCommit({
           origin: 'local',
           before,
@@ -66,7 +69,13 @@ export function initializeRoofElevationSync(): () => void {
   }
 
   const unsubscribe = useScene.subscribe((state, previous) => {
-    if (syncing || state.nodes === previous.nodes || isSettlingDocument(useScene)) return
+    if (
+      isRestoringSceneHistory() ||
+      syncing ||
+      state.nodes === previous.nodes ||
+      isSettlingDocument(useScene)
+    )
+      return
     const ids = new Set([...Object.keys(state.nodes), ...Object.keys(previous.nodes)])
     for (const id of ids) {
       const next = state.nodes[id as AnyNodeId]

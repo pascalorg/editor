@@ -744,7 +744,7 @@ for (const kind of ['cabinet', 'cabinet-module'])
     const { host, child } = seed(kind, 'registry')
     const nodes = useScene.getState().nodes
     const run = kind === 'cabinet' ? host : nodes[host.parentId!]
-    Object.assign(run!, { rotation: Math.PI / 2 })
+    nodes[run!.id] = { ...run!, rotation: Math.PI / 2 } as AnyNode
     child.rotation = [0, Math.PI / 2 + 0.2, 0]
     if (kind === 'cabinet-module')
       Object.assign(host, { position: [0, 0.1, 0], rotation: 0, width: 2, depth: 1 })

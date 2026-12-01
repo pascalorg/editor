@@ -1,8 +1,6 @@
 'use client'
 
-import type { TemporalState } from 'zundo'
-import { temporal } from 'zundo'
-import { create, type StateCreator, type StoreApi, type UseBoundStore } from 'zustand'
+import type { StateCreator } from 'zustand'
 import { toSceneMaterialRef } from '../material-library'
 import { getNodePluginId, isNodeKindEnabled, nodeRegistry } from '../registry/registry'
 import { BuildingNode, type GeometryScriptSource } from '../schema'
@@ -54,23 +52,19 @@ import { migrateLegacyWallAssemblies } from '../utils/wall-assembly-migration'
 import { migrateWallFaceBands, migrateWallFaceKeys } from '../utils/wall-face-migration'
 import * as nodeActions from './actions/node-actions'
 import type { DerivedWriteOptions } from './derived-node-guard'
+import { createDocumentFacade, type DocumentSceneStore } from './document-facade'
 import {
   areSceneSnapshotsEqual,
   beginSceneHistoryPauseSession,
   getSceneHistoryPauseDepth,
-  isRestoringSceneHistory,
   notifySceneCommit,
   pauseSceneHistory,
   resetSceneHistoryPauseDepth,
   resumeSceneHistory,
   runAsRemoteSceneChange,
-  runAsSceneHistoryRestore,
-  runAsSingleSceneHistoryStep,
   runSceneWriteGuards,
-  runWithSceneCommitNodeIds,
   type SceneCommitOrigin,
   type SceneSnapshot,
-  settlePendingSceneCommit,
 } from './history-control'
 import {
   beginSceneHistoryDraft as beginSceneHistoryDraftIn,
@@ -81,15 +75,8 @@ import {
   sceneHistoryDraftRevertUpdates as sceneHistoryDraftRevertUpdatesIn,
   settleSceneHistoryDrafts,
   withAdoptedDraftsAsOriginal,
-  withDraftsRestored,
 } from './history-drafts'
-import { getHistoryDirtyNodeIds } from './history-invalidation'
-import {
-  retainSceneAnnotations,
-  withoutSceneAnnotations,
-  withoutSceneNodeAnnotations,
-  writeSceneNodeField,
-} from './scene-annotations'
+import { withoutSceneNodeAnnotations, writeSceneNodeField } from './scene-annotations'
 import {
   bindSceneEnvironment,
   liveSceneEnvironment,
@@ -98,7 +85,6 @@ import {
 } from './scene-environment'
 import {
   invalidatePendingHydration,
-  isHydrationNormalization,
   queueSceneNormalization,
   runSceneHydration,
 } from './scene-hydration'
@@ -1245,11 +1231,7 @@ export type SceneState = {
   removeSceneMaterial: (id: SceneMaterialId) => void
 }
 
-// type PartializedStoreState = Pick<SceneState, 'rootNodeIds' | 'nodes'>;
-
-type UseSceneStore = UseBoundStore<StoreApi<SceneState>> & {
-  temporal: StoreApi<TemporalState<SceneSnapshot>>
-}
+type UseSceneStore = DocumentSceneStore
 
 type SceneDocumentParts = Pick<SceneState, 'nodes' | 'rootNodeIds' | 'collections'>
 
@@ -1443,468 +1425,330 @@ class GuardedDirtySet extends Set<AnyNodeId> {
   }
 }
 
-type TemporalSceneCreator = StateCreator<SceneState, [], [['temporal', UseSceneStore['temporal']]]>
-
 /** A scene store: the document state and its own undo history. */
 export type SceneStore = UseSceneStore
 
-function runTemporalJump(
-  store: UseSceneStore,
-  target: Partial<SceneSnapshot> | undefined,
-  restore: () => void,
-): void {
-  const draftsBefore = store.getState().nodes
-  const restoreDrafts = () => {
-    const current = store.getState().nodes
-    const nodes = retainSceneAnnotations(
-      draftsBefore,
-      withDraftsRestored(draftsBefore, current) ?? current,
-    )
-    if (nodes === current) return
-    // The carry's own state, not a new step: a tracked write here would clear redo.
-    const pause = beginSceneHistoryPauseSession(store)
-    try {
-      store.setState({ nodes })
-    } finally {
-      pause.end()
-    }
-  }
-  runTemporalJumpOnly(store, target, () => runAsSceneHistoryRestore(restore))
-  restoreDrafts()
-}
-
-function runTemporalJumpOnly(
-  store: UseSceneStore,
-  target: Partial<SceneSnapshot> | undefined,
-  jump: () => void,
-): void {
-  if (!target?.nodes) {
-    jump()
-    return
-  }
-  const before = store.getState().nodes
-  const changed = new Set<AnyNodeId>()
-  for (const id of new Set([...Object.keys(before), ...Object.keys(target.nodes)])) {
-    const nodeId = id as AnyNodeId
-    const previous = before[nodeId]
-    const next = target.nodes[nodeId]
-    if (previous === next) continue
-    if (
-      [previous, next].some((node) => node && ['site', 'building', 'level'].includes(node.type))
-    ) {
-      jump()
-      return
-    }
-    changed.add(nodeId)
-  }
-  runWithSceneCommitNodeIds(changed, jump)
-}
-
-/** Every function field of `state` runs inside `environment` (scene-environment.ts). */
-function inEnvironment<T extends object>(environment: SceneEnvironment, state: T): T {
-  const wrapped = { ...state } as Record<string, unknown>
-  for (const [key, value] of Object.entries(state)) {
-    if (typeof value !== 'function') continue
-    const action = value as (...args: unknown[]) => unknown
-    wrapped[key] = (...args: unknown[]) => environment.run(() => action(...args))
-  }
-  return wrapped as T
-}
-
-/**
- * A scene store bound to `environment`: its writes, actions, history and commits run in that
- * environment, so a second store (a detached scene, `@pascal-app/core/runtime`) never pauses,
- * commits to or drafts in the editor's. Once the environment is disposed, every read and write
- * of the store throws.
- */
 export function createSceneStore(environment: SceneEnvironment): SceneStore {
-  const store = create<SceneState>()((set, get, api) => {
-    const setWithHydration: typeof set = (partial, replace) => {
-      const state = get()
-      let next = typeof partial === 'function' ? partial(state) : partial
-      const documentChanged = (
-        ['nodes', 'rootNodeIds', 'materials', 'collections', 'installedPlugins'] as const
-      ).some((key) => (replace || key in next) && next[key] !== state[key])
-      if (documentChanged && !isHydrationNormalization()) {
-        invalidatePendingHydration()
-        if (state.hydrationToken) next = { ...next, hydrationToken: null }
-      }
-      if (replace) set(next as SceneState, true)
-      else set(next)
-    }
-    api.setState = setWithHydration
-    const temporalApi = api as typeof api & { temporal: UseSceneStore['temporal'] }
-    return inEnvironment(
-      environment,
-      sceneStoreConfig(() => temporalApi as UseSceneStore)(setWithHydration, get, temporalApi),
-    )
-  }) as UseSceneStore
+  const store = createDocumentFacade(
+    environment,
+    (set, get, api) => sceneStoreConfig(() => store)(set, get, api),
+    (snapshot) =>
+      sceneHistorySnapshotFromState({
+        ...snapshot,
+        hasExplicitPluginInstallState: snapshot.hasExplicitPluginInstallState ?? false,
+      }),
+  )
   bindSceneEnvironment(store, environment)
-  const { getState, setState } = store
-  store.getState = () => {
-    environment.assertActive()
-    return getState()
-  }
-  store.setState = ((partial, replace) =>
-    environment.run(() => setState(partial as SceneState, replace as true))) as typeof setState
-  const temporalState = store.temporal.getState()
-  store.temporal.setState(inEnvironment(environment, temporalState))
   return store
 }
 
-function sceneStoreConfig(storeOf: () => UseSceneStore): TemporalSceneCreator {
-  return temporal(
-    (set, get) => ({
-      // 1. Flat dictionary of all nodes
-      nodes: {},
+function sceneStoreConfig(storeOf: () => UseSceneStore): StateCreator<SceneState> {
+  return (set, get) => ({
+    // 1. Flat dictionary of all nodes
+    nodes: {},
 
-      // 2. Root node IDs
-      rootNodeIds: [],
+    // 2. Root node IDs
+    rootNodeIds: [],
 
-      // 3. Dirty set
-      dirtyNodes: new GuardedDirtySet(get),
+    // 3. Dirty set
+    dirtyNodes: new GuardedDirtySet(get),
 
-      hydrationToken: null,
-      hydrationId: null,
-      invalidateHydration: () => {
-        invalidatePendingHydration()
-        if (get().hydrationToken) set({ hydrationToken: null })
-      },
+    hydrationToken: null,
+    hydrationId: null,
+    invalidateHydration: () => {
+      invalidatePendingHydration()
+      if (get().hydrationToken) set({ hydrationToken: null })
+    },
 
-      // 4. Collections
-      collections: {} as Record<CollectionId, Collection>,
-      materials: {} as Record<SceneMaterialId, SceneMaterial>,
-      installedPlugins: [],
-      hasExplicitPluginInstallState: false,
+    // 4. Collections
+    collections: {} as Record<CollectionId, Collection>,
+    materials: {} as Record<SceneMaterialId, SceneMaterial>,
+    installedPlugins: [],
+    hasExplicitPluginInstallState: false,
 
-      // 5. Read-only lock
-      readOnly: false,
-      setReadOnly: (readOnly: boolean) => set({ readOnly }),
+    // 5. Read-only lock
+    readOnly: false,
+    setReadOnly: (readOnly: boolean) => set({ readOnly }),
 
-      unloadScene: () => {
-        runSceneWriteGuards()
-        invalidatePendingHydration()
-        set({
-          hydrationToken: null,
-          hydrationId: null,
-          nodes: {},
-          rootNodeIds: [],
-          dirtyNodes: new GuardedDirtySet(get),
-          collections: {},
-          materials: {},
-          installedPlugins: [],
-          hasExplicitPluginInstallState: false,
-        })
-      },
+    unloadScene: () => {
+      runSceneWriteGuards()
+      invalidatePendingHydration()
+      set({
+        hydrationToken: null,
+        hydrationId: null,
+        nodes: {},
+        rootNodeIds: [],
+        dirtyNodes: new GuardedDirtySet(get),
+        collections: {},
+        materials: {},
+        installedPlugins: [],
+        hasExplicitPluginInstallState: false,
+      })
+    },
 
-      clearScene: () => {
-        const installedPlugins = get().installedPlugins
-        const hasExplicitPluginInstallState = get().hasExplicitPluginInstallState
-        get().unloadScene()
-        get().loadScene() // Default scene
-        set({ installedPlugins, hasExplicitPluginInstallState })
-      },
+    clearScene: () => {
+      const installedPlugins = get().installedPlugins
+      const hasExplicitPluginInstallState = get().hasExplicitPluginInstallState
+      get().unloadScene()
+      get().loadScene() // Default scene
+      set({ installedPlugins, hasExplicitPluginInstallState })
+    },
 
-      setScene: (nodes, rootNodeIds, extra) => {
-        runSceneWriteGuards()
-        // Apply backward compatibility migrations
-        const { nodes: patchedNodes, mintedMaterials } = migrateNodes(nodes)
-        // Scene materials minted by the legacy→slots migrations join the
-        // loaded palette. Their ids are content-derived, so an existing entry
-        // with the same id (the hosted authority minted it) is the same material.
-        const materials = { ...mintedMaterials, ...(extra?.materials ?? {}) }
+    setScene: (nodes, rootNodeIds, extra) => {
+      runSceneWriteGuards()
+      // Apply backward compatibility migrations
+      const { nodes: patchedNodes, mintedMaterials } = migrateNodes(nodes)
+      // Scene materials minted by the legacy→slots migrations join the
+      // loaded palette. Their ids are content-derived, so an existing entry
+      // with the same id (the hosted authority minted it) is the same material.
+      const materials = { ...mintedMaterials, ...(extra?.materials ?? {}) }
 
-        // Remove orphans: nodes whose parentId points to a non-existent node
-        const cleanedNodes = { ...patchedNodes }
+      // Remove orphans: nodes whose parentId points to a non-existent node
+      const cleanedNodes = { ...patchedNodes }
+      for (const node of Object.values(cleanedNodes)) {
+        if (node.parentId && !cleanedNodes[node.parentId]) {
+          console.warn(
+            '[Scene] Removing orphan node',
+            node.id,
+            '(parentId',
+            node.parentId,
+            'not found)',
+          )
+          delete cleanedNodes[node.id]
+        }
+      }
+
+      const normalizedRootNodeIds = normalizeRootNodeIds(cleanedNodes, rootNodeIds)
+      const reachableNodeIds = collectReachableNodeIds(cleanedNodes, normalizedRootNodeIds)
+      if (normalizedRootNodeIds.length > 0) {
         for (const node of Object.values(cleanedNodes)) {
-          if (node.parentId && !cleanedNodes[node.parentId]) {
-            console.warn(
-              '[Scene] Removing orphan node',
-              node.id,
-              '(parentId',
-              node.parentId,
-              'not found)',
-            )
-            delete cleanedNodes[node.id]
-          }
+          if (reachableNodeIds.has(node.id as AnyNodeId)) continue
+          console.warn('[Scene] Removing unreachable node', node.id)
+          delete cleanedNodes[node.id]
         }
+      }
 
-        const normalizedRootNodeIds = normalizeRootNodeIds(cleanedNodes, rootNodeIds)
-        const reachableNodeIds = collectReachableNodeIds(cleanedNodes, normalizedRootNodeIds)
-        if (normalizedRootNodeIds.length > 0) {
-          for (const node of Object.values(cleanedNodes)) {
-            if (reachableNodeIds.has(node.id as AnyNodeId)) continue
-            console.warn('[Scene] Removing unreachable node', node.id)
-            delete cleanedNodes[node.id]
-          }
-        }
-
-        // Single tracked `set`: with zundo, every tracked write pushes the
-        // pre-write state onto `pastStates`. Writing the scene in two steps
-        // (as this used to) exposed a half-normalized intermediate state —
-        // and the pre-load (possibly empty) state — as undo targets.
-        const hydrationId = {}
-        runSceneHydration(
-          () => {
-            set({
-              hydrationToken: null,
-              hydrationId,
-              nodes: cleanedNodes,
-              rootNodeIds: normalizedRootNodeIds,
-              dirtyNodes: new GuardedDirtySet(get),
-              collections: extra?.collections ?? {},
-              materials,
-              installedPlugins: Array.from(new Set(extra?.installedPlugins ?? [])),
-              hasExplicitPluginInstallState: extra?.hasExplicitPluginInstallState ?? false,
+      // Publish the fully migrated scene as one load boundary; history starts empty.
+      const hydrationId = {}
+      runSceneHydration(
+        () => {
+          set({
+            hydrationToken: null,
+            hydrationId,
+            nodes: cleanedNodes,
+            rootNodeIds: normalizedRootNodeIds,
+            dirtyNodes: new GuardedDirtySet(get),
+            collections: extra?.collections ?? {},
+            materials,
+            installedPlugins: Array.from(new Set(extra?.installedPlugins ?? [])),
+            hasExplicitPluginInstallState: extra?.hasExplicitPluginInstallState ?? false,
+          })
+          if (!get().readOnly && Object.values(get().nodes).some((node) => node.type === 'stair')) {
+            queueSceneNormalization(() => {
+              if (get().hydrationId !== hydrationId) return
+              const { updates } = ensureSceneOpenings(get().nodes)
+              if (!updates.length) return
+              pauseSceneHistory(storeOf())
+              try {
+                get().updateNodes(updates)
+              } finally {
+                resumeSceneHistory(storeOf())
+              }
             })
-            if (
-              !get().readOnly &&
-              Object.values(get().nodes).some((node) => node.type === 'stair')
-            ) {
-              queueSceneNormalization(() => {
-                if (get().hydrationId !== hydrationId) return
-                const { updates } = ensureSceneOpenings(get().nodes)
-                if (!updates.length) return
-                pauseSceneHistory(storeOf())
-                try {
-                  get().updateNodes(updates)
-                } finally {
-                  resumeSceneHistory(storeOf())
-                }
-              })
-            }
-            // Mark all nodes as dirty to trigger re-validation
-            Object.values(get().nodes).forEach((node) => {
-              get().markDirty(node.id)
-            })
-          },
-          () => set({ hydrationToken: hydrationId }),
-        )
-      },
-
-      setInstalledPlugins: (pluginIds, options) => {
-        if (get().readOnly) return
-        const nextInstalledPlugins = Array.from(new Set(pluginIds))
-        const previousInstalledPlugins = get().installedPlugins
-        // Guard against the *next* plugin list: the store still holds the old
-        // one, and re-marks for newly enabled kinds must pass the guard.
-        const dirtyNodes = new GuardedDirtySet(
-          () => ({ nodes: get().nodes, installedPlugins: nextInstalledPlugins }),
-          get().dirtyNodes,
-        )
-        for (const node of Object.values(get().nodes)) {
-          if (!getNodePluginId(node.type)) continue
-          if (!isNodeKindEnabled(node.type, nextInstalledPlugins)) {
-            dirtyNodes.delete(node.id)
-          } else if (!isNodeKindEnabled(node.type, previousInstalledPlugins)) {
-            if (nodeRegistry.get(node.type)?.dirtyTracking !== false) dirtyNodes.add(node.id)
           }
-        }
-        set({
-          installedPlugins: nextInstalledPlugins,
-          hasExplicitPluginInstallState: options?.explicit ?? get().hasExplicitPluginInstallState,
-          dirtyNodes,
-        })
-      },
-
-      loadScene: () => {
-        if (get().rootNodeIds.length > 0) {
-          // Assign all nodes as dirty to force re-validation
+          // Mark all nodes as dirty to trigger re-validation
           Object.values(get().nodes).forEach((node) => {
             get().markDirty(node.id)
           })
-          return // Scene already loaded
-        }
-
-        // Create hierarchy: Site → Building → Level. Parent links must be
-        // written explicitly — the schema defaults `parentId` to null, and the
-        // scene authority rejects parent/child asymmetry that the renderer
-        // happily traverses through `children`.
-        const site = SiteNode.parse({})
-        const building = BuildingNode.parse({
-          parentId: site.id,
-        })
-        const level0 = LevelNode.parse({
-          parentId: building.id,
-          level: 0,
-          children: [],
-          height: DEFAULT_LEVEL_HEIGHT,
-        })
-
-        // Define all nodes flat
-        const nodes: Record<AnyNodeId, AnyNode> = {
-          [site.id]: { ...site, children: [building.id] },
-          [building.id]: { ...building, children: [level0.id] },
-          [level0.id]: level0,
-        }
-
-        // Site is the root
-        const rootNodeIds = [site.id]
-
-        set({ nodes, rootNodeIds })
-      },
-
-      markDirty: (id) => {
-        // Guarded here too, not just in GuardedDirtySet.add — tests (and any
-        // setState caller) can swap in a plain Set.
-        if (!isDirtyTrackable(id, get())) return
-        get().dirtyNodes.add(id)
-      },
-
-      clearDirty: (id) => {
-        get().dirtyNodes.delete(id)
-      },
-
-      createNodes: (ops, options) => nodeActions.createNodesAction(set, get, ops, options),
-      createNode: (node, parentId, options) =>
-        nodeActions.createNodesAction(set, get, [{ node, parentId }], options),
-      applyNodeChanges: (changes, options) =>
-        nodeActions.applyNodeChangesAction(set, get, changes, options),
-
-      updateNodes: (updates, options) => nodeActions.updateNodesAction(set, get, updates, options),
-      updateNode: (id, data, options) =>
-        nodeActions.updateNodesAction(set, get, [{ id, data }], options),
-
-      detachDerivedNode: (id, data) => nodeActions.detachDerivedNodeAction(set, get, id, data),
-
-      // --- DELETE ---
-
-      deleteNodes: (ids, options) => nodeActions.deleteNodesAction(set, get, ids, options),
-
-      deleteNode: (id, options) => nodeActions.deleteNodesAction(set, get, [id], options),
-
-      // --- COLLECTIONS ---
-
-      createCollection: (name, nodeIds = []) => {
-        if (get().readOnly) return '' as CollectionId
-        const id = generateCollectionId()
-        set((state) => ({
-          collections: { ...state.collections, [id]: { id, name, nodeIds: [...nodeIds] } },
-          nodes: mirrorItemMembership(state.nodes, id, nodeIds, true),
-        }))
-        return id
-      },
-
-      deleteCollection: (id) => {
-        if (get().readOnly) return
-        set((state) => {
-          const col = state.collections[id]
-          const nextCollections = { ...state.collections }
-          delete nextCollections[id]
-          return {
-            collections: nextCollections,
-            nodes: mirrorItemMembership(state.nodes, id, col?.nodeIds ?? [], false),
-          }
-        })
-      },
-
-      updateCollection: (id, data) => {
-        if (get().readOnly) return
-        set((state) => {
-          const col = state.collections[id]
-          if (!col) return state
-          return { collections: { ...state.collections, [id]: { ...col, ...data } } }
-        })
-      },
-
-      addToCollection: (id, nodeIds) => {
-        if (get().readOnly) return
-        set((state) => {
-          const col = state.collections[id]
-          const added = nodeIds.filter((nodeId) => !col?.nodeIds.includes(nodeId))
-          if (!col || added.length === 0) return state
-          return {
-            collections: {
-              ...state.collections,
-              [id]: { ...col, nodeIds: [...col.nodeIds, ...added] },
-            },
-            nodes: mirrorItemMembership(state.nodes, id, added, true),
-          }
-        })
-      },
-
-      removeFromCollection: (id, nodeIds) => {
-        if (get().readOnly) return
-        set((state) => {
-          const col = state.collections[id]
-          const removed = nodeIds.filter((nodeId) => col?.nodeIds.includes(nodeId))
-          if (!col || removed.length === 0) return state
-          return {
-            collections: {
-              ...state.collections,
-              [id]: { ...col, nodeIds: col.nodeIds.filter((nodeId) => !removed.includes(nodeId)) },
-            },
-            nodes: mirrorItemMembership(state.nodes, id, removed, false),
-          }
-        })
-      },
-
-      // --- SCENE MATERIALS ---
-
-      addSceneMaterial: (material) => {
-        if (get().readOnly) return
-        set((state) => ({
-          materials: { ...state.materials, [material.id]: material },
-        }))
-      },
-
-      updateSceneMaterial: (id, data) => {
-        if (get().readOnly) return
-        set((state) => {
-          const material = state.materials[id]
-          if (!material) return state
-          return { materials: { ...state.materials, [id]: { ...material, ...data } } }
-        })
-      },
-
-      removeSceneMaterial: (id) => {
-        if (get().readOnly) return
-        set((state) => {
-          const materials = { ...state.materials }
-          delete materials[id]
-          return { materials }
-        })
-      },
-    }),
-    {
-      partialize: (state: SceneState) => sceneHistorySnapshotFromState(state),
-      equality: (pastState, currentState) =>
-        areSceneSnapshotsEqual(
-          { ...pastState, nodes: withoutSceneAnnotations(pastState.nodes) },
-          { ...currentState, nodes: withoutSceneAnnotations(currentState.nodes) },
-        ),
-      onSave: (pastState, currentState) => {
-        notifySceneCommit({
-          origin: 'local',
-          before: sceneHistorySnapshotFromState(pastState),
-          current: sceneHistorySnapshotFromState(currentState),
-        })
-      },
-      wrapTemporal: (config) => (set, get, store) => {
-        const state = config(set, get, store)
-        return {
-          ...state,
-          undo: (steps = 1) => {
-            runSceneWriteGuards(storeOf())
-            return runTemporalJump(
-              storeOf(),
-              get().pastStates.slice().splice(-steps, steps)[0],
-              () => state.undo(steps),
-            )
-          },
-          redo: (steps = 1) => {
-            runSceneWriteGuards(storeOf())
-            return runTemporalJump(
-              storeOf(),
-              get().futureStates.slice().splice(-steps, steps)[0],
-              () => state.redo(steps),
-            )
-          },
-        }
-      },
-      limit: 50, // Limit to last 50 actions
+        },
+        () => set({ hydrationToken: hydrationId }),
+      )
     },
-  )
+
+    setInstalledPlugins: (pluginIds, options) => {
+      if (get().readOnly) return
+      const nextInstalledPlugins = Array.from(new Set(pluginIds))
+      const previousInstalledPlugins = get().installedPlugins
+      // Guard against the *next* plugin list: the store still holds the old
+      // one, and re-marks for newly enabled kinds must pass the guard.
+      const dirtyNodes = new GuardedDirtySet(
+        () => ({ nodes: get().nodes, installedPlugins: nextInstalledPlugins }),
+        get().dirtyNodes,
+      )
+      for (const node of Object.values(get().nodes)) {
+        if (!getNodePluginId(node.type)) continue
+        if (!isNodeKindEnabled(node.type, nextInstalledPlugins)) {
+          dirtyNodes.delete(node.id)
+        } else if (!isNodeKindEnabled(node.type, previousInstalledPlugins)) {
+          if (nodeRegistry.get(node.type)?.dirtyTracking !== false) dirtyNodes.add(node.id)
+        }
+      }
+      set({
+        installedPlugins: nextInstalledPlugins,
+        hasExplicitPluginInstallState: options?.explicit ?? get().hasExplicitPluginInstallState,
+        dirtyNodes,
+      })
+    },
+
+    loadScene: () => {
+      if (get().rootNodeIds.length > 0) {
+        // Assign all nodes as dirty to force re-validation
+        Object.values(get().nodes).forEach((node) => {
+          get().markDirty(node.id)
+        })
+        return // Scene already loaded
+      }
+
+      // Create hierarchy: Site → Building → Level. Parent links must be
+      // written explicitly — the schema defaults `parentId` to null, and the
+      // scene authority rejects parent/child asymmetry that the renderer
+      // happily traverses through `children`.
+      const site = SiteNode.parse({})
+      const building = BuildingNode.parse({
+        parentId: site.id,
+      })
+      const level0 = LevelNode.parse({
+        parentId: building.id,
+        level: 0,
+        children: [],
+        height: DEFAULT_LEVEL_HEIGHT,
+      })
+
+      // Define all nodes flat
+      const nodes: Record<AnyNodeId, AnyNode> = {
+        [site.id]: { ...site, children: [building.id] },
+        [building.id]: { ...building, children: [level0.id] },
+        [level0.id]: level0,
+      }
+
+      // Site is the root
+      const rootNodeIds = [site.id]
+
+      set({ nodes, rootNodeIds })
+    },
+
+    markDirty: (id) => {
+      // Guarded here too, not just in GuardedDirtySet.add — tests (and any
+      // setState caller) can swap in a plain Set.
+      if (!isDirtyTrackable(id, get())) return
+      get().dirtyNodes.add(id)
+    },
+
+    clearDirty: (id) => {
+      get().dirtyNodes.delete(id)
+    },
+
+    createNodes: (ops, options) => nodeActions.createNodesAction(set, get, ops, options),
+    createNode: (node, parentId, options) =>
+      nodeActions.createNodesAction(set, get, [{ node, parentId }], options),
+    applyNodeChanges: (changes, options) =>
+      nodeActions.applyNodeChangesAction(set, get, changes, options),
+
+    updateNodes: (updates, options) => nodeActions.updateNodesAction(set, get, updates, options),
+    updateNode: (id, data, options) =>
+      nodeActions.updateNodesAction(set, get, [{ id, data }], options),
+
+    detachDerivedNode: (id, data) => nodeActions.detachDerivedNodeAction(set, get, id, data),
+
+    // --- DELETE ---
+
+    deleteNodes: (ids, options) => nodeActions.deleteNodesAction(set, get, ids, options),
+
+    deleteNode: (id, options) => nodeActions.deleteNodesAction(set, get, [id], options),
+
+    // --- COLLECTIONS ---
+
+    createCollection: (name, nodeIds = []) => {
+      if (get().readOnly) return '' as CollectionId
+      const id = generateCollectionId()
+      set((state) => ({
+        collections: { ...state.collections, [id]: { id, name, nodeIds: [...nodeIds] } },
+        nodes: mirrorItemMembership(state.nodes, id, nodeIds, true),
+      }))
+      return id
+    },
+
+    deleteCollection: (id) => {
+      if (get().readOnly) return
+      set((state) => {
+        const col = state.collections[id]
+        const nextCollections = { ...state.collections }
+        delete nextCollections[id]
+        return {
+          collections: nextCollections,
+          nodes: mirrorItemMembership(state.nodes, id, col?.nodeIds ?? [], false),
+        }
+      })
+    },
+
+    updateCollection: (id, data) => {
+      if (get().readOnly) return
+      set((state) => {
+        const col = state.collections[id]
+        if (!col) return state
+        return { collections: { ...state.collections, [id]: { ...col, ...data } } }
+      })
+    },
+
+    addToCollection: (id, nodeIds) => {
+      if (get().readOnly) return
+      set((state) => {
+        const col = state.collections[id]
+        const added = nodeIds.filter((nodeId) => !col?.nodeIds.includes(nodeId))
+        if (!col || added.length === 0) return state
+        return {
+          collections: {
+            ...state.collections,
+            [id]: { ...col, nodeIds: [...col.nodeIds, ...added] },
+          },
+          nodes: mirrorItemMembership(state.nodes, id, added, true),
+        }
+      })
+    },
+
+    removeFromCollection: (id, nodeIds) => {
+      if (get().readOnly) return
+      set((state) => {
+        const col = state.collections[id]
+        const removed = nodeIds.filter((nodeId) => col?.nodeIds.includes(nodeId))
+        if (!col || removed.length === 0) return state
+        return {
+          collections: {
+            ...state.collections,
+            [id]: { ...col, nodeIds: col.nodeIds.filter((nodeId) => !removed.includes(nodeId)) },
+          },
+          nodes: mirrorItemMembership(state.nodes, id, removed, false),
+        }
+      })
+    },
+
+    // --- SCENE MATERIALS ---
+
+    addSceneMaterial: (material) => {
+      if (get().readOnly) return
+      set((state) => ({
+        materials: { ...state.materials, [material.id]: material },
+      }))
+    },
+
+    updateSceneMaterial: (id, data) => {
+      if (get().readOnly) return
+      set((state) => {
+        const material = state.materials[id]
+        if (!material) return state
+        return { materials: { ...state.materials, [id]: { ...material, ...data } } }
+      })
+    },
+
+    removeSceneMaterial: (id) => {
+      if (get().readOnly) return
+      set((state) => {
+        const materials = { ...state.materials }
+        delete materials[id]
+        return { materials }
+      })
+    },
+  })
 }
 
 const useScene: UseSceneStore = createSceneStore(liveSceneEnvironment)
@@ -2137,7 +1981,8 @@ export function nextSceneOperationState(
       !parsed ||
       parsed.id !== change.node.id ||
       createIds.has(parsed.id) ||
-      Object.hasOwn(beforeState.nodes, parsed.id) ||
+      (Object.hasOwn(beforeState.nodes, parsed.id) &&
+        !changes.nodeDeletes.some((change) => change.node.id === parsed.id)) ||
       !Number.isSafeInteger(change.position) ||
       change.position < 0
     ) {
@@ -2153,7 +1998,6 @@ export function nextSceneOperationState(
     const siblings = structuralSiblingIds(beforeState.nodes, beforeState.rootNodeIds, parentId)
     if (
       !current ||
-      createIds.has(id) ||
       deleteIds.has(id) ||
       !Number.isSafeInteger(change.position) ||
       change.position < 0 ||
@@ -2166,9 +2010,6 @@ export function nextSceneOperationState(
       return null
     }
     deleteIds.add(id)
-  }
-  for (const id of createIds) {
-    if (deleteIds.has(id)) return null
   }
 
   const nextNodes = { ...beforeState.nodes }
@@ -2288,7 +2129,12 @@ export function nextSceneOperationState(
   }
 
   for (const node of Object.values(nextNodes)) {
-    if (node.parentId && deleteIds.has(node.parentId as AnyNodeId)) return null
+    if (
+      node.parentId &&
+      deleteIds.has(node.parentId as AnyNodeId) &&
+      !createIds.has(node.parentId as AnyNodeId)
+    )
+      return null
   }
   for (const change of parsedCreates) {
     const parentId = (change.node.parentId as AnyNodeId | null | undefined) ?? null
@@ -2361,10 +2207,9 @@ export function nextSceneOperationState(
 
 export type ApplySceneOperationPatchOptions = {
   /**
-   * Record the change as one step this client can undo. History holds whole snapshots, so a
-   * change kept out of it is reverted by the next undo of an earlier local step — fine for a
-   * live collaborator whose own history replaces local undo, not for a writer that only
-   * reaches this tab as a saved scene. Refused (false) mid-interaction; retry once it ends.
+   * Record the change as one step this client can undo. Ignored changes stay outside local
+   * history; replay changes only recorded fields. Refused (false) mid-interaction; retry
+   * once it ends.
    */
   undoable?: boolean
   /** Local annotation commits use the same durable host journal as authored commits. */
@@ -2428,12 +2273,23 @@ export function applySceneOperationPatch(
   const before = sceneHistorySnapshotFromState(beforeState)
   const shouldScopeHistoryPause =
     useScene.temporal.getState().isTracking || getSceneHistoryPauseDepth() > 0
-  if (shouldScopeHistoryPause) pauseSceneHistory(useScene)
-  try {
-    runAsRemoteSceneChange(() => useScene.setState(next))
-  } finally {
-    if (shouldScopeHistoryPause) resumeSceneHistory(useScene)
-  }
+  runAsRemoteSceneChange(() =>
+    useScene.transaction(
+      () => {
+        if (shouldScopeHistoryPause) pauseSceneHistory(useScene)
+        try {
+          useScene.setState(next)
+        } finally {
+          if (shouldScopeHistoryPause) resumeSceneHistory(useScene)
+        }
+      },
+      {
+        origin: options.annotation ? 'local' : 'host',
+        history: options.undoable ? 'record' : 'ignore',
+        publish: true,
+      },
+    ),
+  )
 
   const currentState = useScene.getState()
   const current = sceneHistorySnapshotFromState(currentState)
@@ -2447,12 +2303,6 @@ export function applySceneOperationPatch(
     useLiveTransforms.getState().clear(id)
   }
   if (areSceneSnapshotsEqual(before, current)) return false
-  if (options.undoable) {
-    useScene.temporal.setState(({ pastStates }) => ({
-      pastStates: [...pastStates, before],
-      futureStates: [],
-    }))
-  }
 
   for (const id of touchedNodeIds) {
     if (current.nodes[id]) currentState.markDirty(id)
@@ -2461,18 +2311,6 @@ export function applySceneOperationPatch(
     const currentParentId = current.nodes[id]?.parentId as AnyNodeId | null | undefined
     if (beforeParentId) currentState.markDirty(beforeParentId)
     if (currentParentId) currentState.markDirty(currentParentId)
-  }
-  const structuralParentIds = new Set<AnyNodeId>()
-  for (const { node } of changes.nodeCreates) {
-    if (node.parentId) structuralParentIds.add(node.parentId as AnyNodeId)
-  }
-  for (const { node } of changes.nodeDeletes) {
-    if (node.parentId) structuralParentIds.add(node.parentId as AnyNodeId)
-  }
-  for (const parentId of structuralParentIds) {
-    const parent = current.nodes[parentId]
-    if (!(parent && 'children' in parent && Array.isArray(parent.children))) continue
-    for (const childId of parent.children) currentState.markDirty(childId as AnyNodeId)
   }
   if (changes.materialChanges.length > 0) {
     const materialRefs = new Set(changes.materialChanges.map(({ id }) => toSceneMaterialRef(id)))
@@ -2495,11 +2333,6 @@ export function applySceneOperationPatch(
   }
   for (const { node } of changes.nodeDeletes) currentState.clearDirty(node.id)
 
-  notifySceneCommit({
-    origin: options.annotation ? 'local' : 'host',
-    before,
-    current,
-  })
   return true
 }
 
@@ -2510,29 +2343,7 @@ export function applySceneOperationPatch(
  * derived construction, with its ids, in the same commit as the edit that caused it.
  */
 export function runAsSettledSceneStep<T>(store: SceneStore, run: () => T): T {
-  const environment = sceneEnvironmentOf(store)
-  const snapshot = () => environment.run(() => sceneHistorySnapshotFromState(store.getState()))
-  const before = snapshot()
-  const pastBefore = store.temporal.getState().pastStates.length
-  return runAsSingleSceneHistoryStep(store, () => {
-    const result = run()
-    const current = snapshot()
-    if (areSceneSnapshotsEqual(before, current)) return result
-    const temporal = store.temporal.getState()
-    // Only paused (derived) writes landed: they still make one step of their own.
-    if (
-      temporal.pastStates.length === pastBefore &&
-      temporal.isTracking &&
-      getSceneHistoryPauseDepth(store) === 0
-    )
-      store.temporal.setState({ pastStates: [...temporal.pastStates, before], futureStates: [] })
-    const changedNodeIds = new Set<AnyNodeId>()
-    for (const id of new Set([...Object.keys(before.nodes), ...Object.keys(current.nodes)]))
-      if (before.nodes[id as AnyNodeId] !== current.nodes[id as AnyNodeId])
-        changedNodeIds.add(id as AnyNodeId)
-    settlePendingSceneCommit(store, { origin: 'local', before, current, changedNodeIds })
-    return result
-  })
+  return store.transaction(run)
 }
 
 export function applyScenePatch(changes: ScenePatch): boolean {
@@ -2559,8 +2370,7 @@ export function applySceneSnapshot(
   if (!temporalState.isTracking || getSceneHistoryPauseDepth() > 0 || hasSceneHistoryDrafts()) {
     throw new Error('Cannot replace the scene snapshot during an active interaction')
   }
-  useLiveNodeOverrides.getState().clearAll()
-  useLiveTransforms.getState().clearAll()
+  useScene.document.transient.clearAll()
 
   pauseSceneHistory(useScene)
   try {
@@ -2582,10 +2392,6 @@ export function applySceneSnapshot(
   notifySceneCommit({ origin: options.origin, before, current })
   return true
 }
-
-// Track previous temporal state lengths for identifying history jumps
-let prevPastLength = 0
-let prevFutureLength = 0
 
 /**
  * Runs one of a carry's own writes to its drafts (see history-drafts.ts) under a short pause,
@@ -2629,66 +2435,4 @@ export function clearSceneHistory() {
   // tracking from the loaded baseline.
   useScene.temporal.getState().resume()
   useScene.temporal.getState().clear()
-  prevPastLength = 0
-  prevFutureLength = 0
 }
-
-// Subscribe to the temporal store (Undo/Redo events)
-useScene.temporal.subscribe((state, previousState) => {
-  // Zundo mutates its source stack before writing the scene. Reconciliation's
-  // pause/resume notifications must not advance our pre-jump stack lengths.
-  if (
-    state.pastStates === previousState.pastStates &&
-    state.futureStates === previousState.futureStates
-  )
-    return
-  const currentPastLength = state.pastStates.length
-  const currentFutureLength = state.futureStates.length
-
-  // Only the store's own undo / redo jump history: a new edit after an undo also
-  // grows the past and drops the redo stack, and is not a redo.
-  // Undo: futureStates increases (state moved from past to future)
-  // Redo: pastStates increases while futureStates decreases (state moved from future to past)
-  const jumping = isRestoringSceneHistory()
-  const didUndo = jumping && currentFutureLength > prevFutureLength
-  const didRedo =
-    jumping && currentPastLength > prevPastLength && currentFutureLength < prevFutureLength
-
-  if (didUndo || didRedo) {
-    // Capture both layouts before another synchronous jump can replace them.
-    // The state pushed onto the opposite stack includes history-paused derived
-    // writes (such as stair rise), unlike a snapshot saved at the last edit.
-    const snapshotBefore = didUndo
-      ? state.futureStates[prevFutureLength]?.nodes
-      : state.pastStates[prevPastLength]?.nodes
-    const snapshotAfter = useScene.getState().nodes
-
-    // Defer to a microtask so the scene store has settled before we diff,
-    // but still mark walls/items dirty before the next paint.
-    queueMicrotask(() => {
-      const currentNodes = useScene.getState().nodes
-      const { markDirty } = useScene.getState()
-
-      if (snapshotBefore) {
-        for (const id of getHistoryDirtyNodeIds(snapshotBefore, snapshotAfter)) markDirty(id)
-      } else {
-        // No snapshot to diff against — fall back to marking all
-        for (const node of Object.values(currentNodes)) {
-          markDirty(node.id)
-        }
-      }
-
-      // Undo/redo rewrites `nodes` without going through the delete actions,
-      // so marks for nodes that no longer exist would sit in the set for the
-      // rest of the session — no system clears a mark whose node is gone.
-      const { dirtyNodes, clearDirty } = useScene.getState()
-      for (const id of [...dirtyNodes]) {
-        if (!currentNodes[id]) clearDirty(id)
-      }
-    })
-  }
-
-  // Update tracked lengths
-  prevPastLength = currentPastLength
-  prevFutureLength = currentFutureLength
-})

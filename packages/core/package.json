@@ -178,7 +178,6 @@
     "nanoid": "^6.0.2",
     "polygon-clipping": "0.15.7",
     "zod": ">=4.6.7 <4.7",
-    "zundo": "^2.3.0",
     "zustand": "^5"
   },
   "devDependencies": {

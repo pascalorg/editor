@@ -1184,7 +1184,7 @@ describe('scene commit boundary', () => {
     expect(useScene.getState().dirtyNodes.has(LEVEL_ID)).toBe(false)
   })
 
-  test('dirties surviving siblings after a remote structural deletion', () => {
+  test('leaves untouched siblings clean after a remote structural deletion', () => {
     const siblingId = 'level_surviving_sibling' as AnyNodeId
     const sibling = LevelNode.parse({
       id: siblingId,
@@ -1211,7 +1211,7 @@ describe('scene commit boundary', () => {
       }),
     ).toBe(true)
 
-    expect(useScene.getState().dirtyNodes.has(siblingId)).toBe(true)
+    expect(useScene.getState().dirtyNodes.has(siblingId)).toBe(false)
   })
 
   test('preserves an external tool history pause while applying a remote patch', () => {
@@ -1290,6 +1290,7 @@ describe('scene commit boundary', () => {
       materials: {},
     })
     clearSceneHistory()
+    const untouched = useScene.getState().nodes.level_scale_5000
     const created = LevelNode.parse({
       id: 'level_scale_created',
       parentId: null,
@@ -1308,7 +1309,7 @@ describe('scene commit boundary', () => {
 
     expect(useScene.getState().rootNodeIds.at(-1)).toBe(created.id)
     expect([...useScene.getState().dirtyNodes]).toEqual([created.id])
-    expect(useScene.getState().nodes.level_scale_5000).toBe(nodes.level_scale_5000)
+    expect(useScene.getState().nodes.level_scale_5000).toBe(untouched)
     expect(useScene.temporal.getState().pastStates).toHaveLength(0)
   })
 

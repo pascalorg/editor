@@ -43,6 +43,14 @@ type Transaction = {
   writes: number
   failure?: { error: unknown }
   tx: DocumentTx
+  settlement?: {
+    meta: CommitMeta
+    id: string
+    base: Revision
+    revision: Revision
+    kind: CommitKind
+  }
+  flushing?: boolean
 }
 const emptyPatch = (): DocumentPatch => ({
   nodeCreates: [],
@@ -73,6 +81,10 @@ export class SceneDocument implements DocumentReader {
   private plugins: PluginState = freeze({ installedPlugins: [], explicit: false })
   private currentRevision: Revision = freeze({ epoch: crypto.randomUUID(), sequence: 0 })
   private cachedSnapshot?: SceneSnapshot
+  private cachedView?: SceneSnapshot
+  private viewedState?: Transaction
+  private viewedWrites = -1
+  private viewedRevision?: Revision
   private historyView = new HistoryView()
   private active?: Transaction
   private disposed = false
@@ -81,6 +93,7 @@ export class SceneDocument implements DocumentReader {
   private readonly listeners = new Set<(commit: DocumentCommit) => void>()
   private readonly nodeListeners = new Map<AnyNodeId, Set<(node: AnyNode | undefined) => void>>()
   private readonly kindListeners = new Map<string, Set<(commit: DocumentCommit) => void>>()
+  private readonly replaySettlers = new Set<(commit: DocumentCommit, tx: DocumentTx) => void>()
   private readonly settlers = new Set<(commit: DocumentCommit, tx: DocumentTx) => void>()
   readonly history: DocumentHistory
   readonly transient: DocumentTransient
@@ -195,6 +208,58 @@ export class SceneDocument implements DocumentReader {
       ),
     )
   }
+  /** A retained immutable view, including staged writes, without enumerating the scene. */
+  view(): SceneSnapshot {
+    this.assertAlive()
+    const state = this.active
+    if (
+      this.cachedView &&
+      this.viewedState === state &&
+      this.viewedWrites === (state?.writes ?? -1) &&
+      this.viewedRevision === this.currentRevision
+    )
+      return this.cachedView
+    let view = this.historyView
+    if (state) {
+      for (const id of new Set([...state.nodes.keys(), ...state.topology]))
+        view = view.set(`nodes:${id}`, this.get(id))
+      for (const [id, write] of state.collections) view = view.set(`collections:${id}`, write.after)
+      for (const [id, write] of state.materials) view = view.set(`materials:${id}`, write.after)
+      if (state.orders.has(null)) {
+        const root = this.orders.get(null)?.root
+        view = view.set('scene:rootNodeIds', () => orderArray(root))
+      }
+      if (state.plugins) {
+        view = view.set('scene:installedPlugins', this.plugins.installedPlugins)
+        view = view.set('scene:hasExplicitPluginInstallState', this.plugins.explicit)
+      }
+    }
+    const next = view.view()
+    const previous = this.cachedView
+    if (previous && state) {
+      if (
+        ![...state.nodes.keys(), ...state.topology].some(
+          (id) => previous.nodes[id] !== this.get(id),
+        )
+      )
+        next.nodes = previous.nodes
+      if (![...state.collections].some(([id, write]) => previous.collections[id] !== write.after))
+        next.collections = previous.collections
+      if (![...state.materials].some(([id, write]) => previous.materials[id] !== write.after))
+        next.materials = previous.materials
+      if (!state.orders.has(null))
+        Object.defineProperty(next, 'rootNodeIds', {
+          value: previous.rootNodeIds,
+          enumerable: true,
+        })
+      if (!state.plugins) next.installedPlugins = previous.installedPlugins
+    }
+    this.cachedView = next
+    this.viewedState = state
+    this.viewedWrites = state?.writes ?? -1
+    this.viewedRevision = this.currentRevision
+    return next
+  }
   snapshot(): SceneSnapshot {
     this.assertAlive()
     if (!this.active && this.cachedSnapshot) return this.cachedSnapshot
@@ -256,13 +321,15 @@ export class SceneDocument implements DocumentReader {
         : { epoch: base.epoch, sequence: base.sequence + 1 },
     )
     const id = crypto.randomUUID()
+    state.settlement = { meta, id, base, revision, kind }
     let result: T
     let commit: DocumentCommit | null
     try {
       result = run(state.tx)
       this.assertSynchronous(result)
       this.throwIfFailed(state)
-      if (settle && this.settlers.size) {
+      const settlers = settle ? this.settlers : this.replaySettlers
+      if (settlers.size) {
         let delta = state
         for (let round = 0; ; round++) {
           const pending = this.commitOf(delta, meta, id, base, revision, kind)
@@ -275,7 +342,7 @@ export class SceneDocument implements DocumentReader {
             orders: new Map([...state.orders].map(([key, writes]) => [key, new Map(writes)])),
           }
           const writes = state.writes
-          for (const settler of [...this.settlers]) {
+          for (const settler of [...settlers]) {
             this.assertSynchronous(settler(pending, state.tx))
             this.throwIfFailed(state)
           }
@@ -311,7 +378,14 @@ export class SceneDocument implements DocumentReader {
       for (const id of state.topology) if (!this.orders.get(id)?.size) this.orders.delete(id)
     }
     if (commit) {
+      // Capture the final staged view while its write set is available.
+      this.active = state
+      this.view()
+      this.active = undefined
       this.currentRevision = revision
+      this.viewedState = undefined
+      this.viewedWrites = -1
+      this.viewedRevision = revision
       this.cachedSnapshot = undefined
       const before = this.lazyHistorySnapshot(this.historyView)
       for (const id of commit.changedIds)
@@ -355,6 +429,29 @@ export class SceneDocument implements DocumentReader {
         snapshot = freeze(view.materialize())
       }
       return snapshot
+    }
+  }
+  /** Settle staged writes when a following operation in the same transaction needs derived reads. */
+  flushSettlers(): void {
+    const state = this.active
+    if (!state?.settlement || state.flushing) return
+    const { meta, id, base, revision, kind } = state.settlement
+    const settlers = kind === 'edit' ? this.settlers : this.replaySettlers
+    state.flushing = true
+    try {
+      for (let round = 0; ; round++) {
+        const pending = this.commitOf(state, meta, id, base, revision, kind)
+        if (!pending) return
+        const writes = state.writes
+        for (const settle of settlers) {
+          this.assertSynchronous(settle(pending, state.tx))
+          this.throwIfFailed(state)
+        }
+        if (writes === state.writes) return
+        if (round >= 31) throw new Error('Document settlers did not converge')
+      }
+    } finally {
+      state.flushing = false
     }
   }
   private roundDelta(state: Transaction, checkpoint: Transaction): Transaction {
@@ -453,11 +550,16 @@ export class SceneDocument implements DocumentReader {
       true,
     ).commit!
   }
-  registerSettler(settle: (commit: DocumentCommit, tx: DocumentTx) => void): () => void {
+  registerSettler(
+    settle: (commit: DocumentCommit, tx: DocumentTx) => void,
+    options?: { replay?: boolean },
+  ): () => void {
     this.assertAlive()
     this.settlers.add(settle)
+    if (options?.replay) this.replaySettlers.add(settle)
     return () => {
       this.settlers.delete(settle)
+      this.replaySettlers.delete(settle)
     }
   }
   subscribe(listener: (commit: DocumentCommit) => void): () => void {

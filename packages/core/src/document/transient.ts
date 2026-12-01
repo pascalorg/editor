@@ -1,5 +1,5 @@
 import type { Preview } from './types'
-import { own } from './values'
+import { freeze, own } from './values'
 
 export class DocumentTransient {
   private readonly previews = new Map<string, Preview>()
@@ -17,15 +17,24 @@ export class DocumentTransient {
     this.previews.clear()
     this.emit()
   }
-  publish(owner: string, preview: Preview): void {
+  publish(owner: string, preview: Preview, options?: { transfer?: boolean }): void {
     this.assertAlive()
     const previous = this.previews.get(owner)
     const next: Preview = {}
-    for (const key of ['transforms', 'overrides', 'draftNodes'] as const) {
+    for (const key of [
+      'transforms',
+      'overrides',
+      'draftNodes',
+      'terrain',
+      'remoteTerrain',
+    ] as const) {
       const value = preview[key]
       if (value !== undefined)
-        Object.assign(next, { [key]: value === previous?.[key] ? value : own(value) })
+        Object.assign(next, {
+          [key]: value === previous?.[key] ? value : options?.transfer ? freeze(value) : own(value),
+        })
     }
+    this.previews.delete(owner)
     this.previews.set(owner, Object.freeze(next))
     this.emit()
   }

@@ -57,8 +57,9 @@ function runSourceHistoryTest(body: string) {
       const remote = core.WallNode.parse({ id: 'wall_remote_source', parentId: level.id, start: [20,0], end: [24,0] })
       const opening = core.DoorNode.parse({ id: 'door_history_source', parentId: wall.id, wallId: wall.id })
       const slab = core.SlabNode.parse({ id: 'slab_history_source', parentId: level.id, polygon: [[0,0],[4,0],[4,4],[0,4]] })
-      const baseline = Object.fromEntries([level, { ...wall, children: [opening.id] }, remote, opening, slab].map(node => [node.id, node]))
+      let baseline = Object.fromEntries([level, { ...wall, children: [opening.id] }, remote, opening, slab].map(node => [node.id, node]))
       scene.setState({ nodes: baseline, dirtyNodes: new Set(), readOnly: false, materials: {}, collections: {}, rootNodeIds: [level.id] })
+      baseline = scene.getState().nodes
       clearSceneHistory()
       const flush = async () => { await Promise.resolve(); await Promise.resolve() }
       const clean = () => scene.getState().dirtyNodes.clear()
@@ -84,10 +85,10 @@ describe('standalone history source invalidation', () => {
       const moved = scene.getState().nodes
       for (let i = 0; i < 3; i++) {
         clean(); runUndo(); await flush()
-        assert.equal(scene.getState().nodes[wall.id], baseline[wall.id])
+        assert.deepEqual(scene.getState().nodes[wall.id], baseline[wall.id])
         assert(dirty(wall.id)); assert(!dirty(remote.id)); assert(!dirty(slab.id))
         clean(); runRedo(); await flush()
-        assert.equal(scene.getState().nodes[wall.id], moved[wall.id])
+        assert.deepEqual(scene.getState().nodes[wall.id], moved[wall.id])
         assert(dirty(wall.id)); assert(!dirty(remote.id)); assert(!dirty(slab.id))
       }
     `)
@@ -168,7 +169,7 @@ describe('standalone history source invalidation', () => {
     runSourceHistoryTest(`
       scene.getState().deleteNode(wall.id)
       clean(); runUndo(); await flush()
-      assert.equal(scene.getState().nodes[opening.id], baseline[opening.id])
+      assert.deepEqual(scene.getState().nodes[opening.id], baseline[opening.id])
       assert(dirty(wall.id)); assert(dirty(opening.id))
       transforms.getState().set(opening.id, { position: [1,0,0], rotation: 0 })
       scene.getState().markDirty(opening.id)
@@ -185,7 +186,7 @@ describe('standalone history source invalidation', () => {
       runUndo(); await flush(); clean()
       runRedo(); runUndo(); await flush()
       assert(dirty(remote.id))
-      assert.equal(scene.getState().nodes[wall.id], baseline[wall.id])
+      assert.deepEqual(scene.getState().nodes[wall.id], baseline[wall.id])
     `)
   })
 
@@ -323,12 +324,13 @@ describe('standalone history source invalidation', () => {
         for (let to = from + 1; to < supports.length; to++) {
           const item = core.ItemNode.parse({ id: 'item_transfer', ...supports[from] })
           scene.setState({ nodes: { ...baseline, [ceiling.id]: ceiling, [deck.id]: deck, [item.id]: item } })
+          const original = scene.getState().nodes[item.id]
           clearSceneHistory()
           edit(item.id, { ...supports[to], position: [2,0,2] })
           const moved = scene.getState().nodes[item.id]
-          for (const [jump, expected] of [[runUndo, item], [runRedo, moved]]) {
+          for (const [jump, expected] of [[runUndo, original], [runRedo, moved]]) {
             clean(); jump(); await flush()
-            assert.equal(scene.getState().nodes[item.id], expected)
+            assert.deepEqual(scene.getState().nodes[item.id], expected)
             assert.deepEqual([...scene.getState().dirtyNodes].sort(), [...new Set([item.id, level.id, supports[from].parentId, supports[to].parentId])].sort())
             assert(!dirty(remote.id)); assert(!dirty(deck.id))
           }

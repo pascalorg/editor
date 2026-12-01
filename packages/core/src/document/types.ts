@@ -3,6 +3,7 @@ import type { Collection, CollectionId } from '../schema/collections'
 import type { SceneMaterial, SceneMaterialId } from '../schema/scene-material'
 import type { AnyNode, AnyNodeId } from '../schema/types'
 import type { SceneCommitAuthor, SceneCommitOrigin, SceneSnapshot } from '../store/history-control'
+import type { LiveTerrainStroke, RemoteLiveTerrainStroke } from '../store/use-live-terrain'
 import type { LiveTransform } from '../store/use-live-transforms'
 import type { SceneOperationPatch } from '../store/use-scene'
 import type { OrderPosition } from './order'
@@ -40,6 +41,8 @@ export type DocumentCommit = CommitMeta & {
   changedIds: ReadonlySet<AnyNodeId>
 }
 export type Preview = {
+  terrain?: Readonly<Record<string, LiveTerrainStroke>>
+  remoteTerrain?: Readonly<Record<string, RemoteLiveTerrainStroke>>
   transforms?: Readonly<Record<string, LiveTransform>>
   overrides?: Readonly<Record<string, Readonly<Record<string, unknown>>>>
   draftNodes?: readonly AnyNode[]

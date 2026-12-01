@@ -15,6 +15,7 @@ import {
   useScene,
   ZoneNode,
 } from '@pascal-app/core'
+import { diffSceneDocuments } from '@pascal-app/core/runtime'
 import { markHistory, stepsSince } from './history-marks'
 import { createPin, type PinModel, reducePin } from './pin-machine'
 import { pointCommitEvent } from './scene-commit'
@@ -267,6 +268,18 @@ describe('optional node metadata on a semantic commit', () => {
         origin: 'local',
         before: f.snapshot,
         current: { ...f.snapshot, nodes },
+        patch: {
+          nodeCreates: [{ node: created, position: -1 }],
+          nodeDeletes: [{ node: f.fridge, position: -1 }],
+          nodeUpdates: [],
+          materialChanges: [],
+        },
+        inverse: {
+          nodeCreates: [{ node: f.fridge, position: -1 }],
+          nodeDeletes: [{ node: created, position: -1 }],
+          nodeUpdates: [],
+          materialChanges: [],
+        },
       },
       [f.room.id],
     )
@@ -285,7 +298,14 @@ describe('optional node metadata on a semantic commit', () => {
     }
     for (const changedNodeIds of [undefined, new Set<AnyNodeId>()]) {
       const event = pointCommitEvent(
-        { origin: 'local', before: f.snapshot, current, changedNodeIds },
+        {
+          origin: 'local',
+          before: f.snapshot,
+          current,
+          changedNodeIds,
+          patch: diffSceneDocuments(f.snapshot, current),
+          inverse: diffSceneDocuments(current, f.snapshot),
+        },
         [f.room.id],
       )
       if (!event) throw new Error('A local semantic commit must produce a Point event')
@@ -303,7 +323,16 @@ describe('optional node metadata on a semantic commit', () => {
       ]),
     ) as Record<AnyNodeId, AnyNode>
     const current = { ...f.snapshot, nodes, installedPlugins: ['test:plugin'] }
-    const event = pointCommitEvent({ origin: 'local', before: f.snapshot, current }, [f.room.id])
+    const event = pointCommitEvent(
+      {
+        origin: 'local',
+        before: f.snapshot,
+        current,
+        patch: diffSceneDocuments(f.snapshot, current),
+        inverse: diffSceneDocuments(current, f.snapshot),
+      },
+      [f.room.id],
+    )
 
     if (!event) throw new Error('A local semantic commit must produce a Point event')
     expect(event.changedNodeIds).toEqual([])

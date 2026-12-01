@@ -753,7 +753,7 @@ test('level remount releases orphaned draws and restores sources before collecti
   expect(meshes.every((mesh) => !mesh.layers.isEnabled(SCENE_LAYER))).toBe(true)
 })
 
-test('paint apply throwing after publication ends fan-out holds without restoring and dirties every target', () => {
+test('a rejected paint transaction rolls back the scene and releases every preview hold', () => {
   const { meshes } = setup()
   const targets = ['ceiling_0', 'ceiling_1', 'ceiling_2'].map((nodeId) => ({
     nodeId,
@@ -778,7 +778,8 @@ test('paint apply throwing after publication ends fan-out holds without restorin
   })!
   const cancel = interaction.preview!()!
   const previews = meshes.slice(0, 3).map((mesh) => mesh.material)
-  const failure = new Error('subscriber failed after write')
+  const before = useScene.getState().nodes
+  const failure = new Error('subscriber rejected staged write')
   const unsubscribeScene = useScene.subscribe((state, previous) => {
     if (state.nodes !== previous.nodes) throw failure
   })
@@ -789,10 +790,7 @@ test('paint apply throwing after publication ends fan-out holds without restorin
   }
   cancel()
   for (const { nodeId } of targets) {
-    expect(
-      (useScene.getState().nodes[nodeId] as AnyNode & { slots: Record<string, string> }).slots
-        .surface,
-    ).toBe('library:test/finish')
+    expect(useScene.getState().nodes[nodeId]).toBe(before[nodeId])
     expect(isSlotPaintPreviewActive(nodeId)).toBe(false)
     expect(useScene.getState().dirtyNodes.has(nodeId as never)).toBe(true)
   }

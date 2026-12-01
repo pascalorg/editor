@@ -99,7 +99,7 @@ test('Maxi 8× endpoint undo/redo restores the saved graph without reminting ide
   const undone = useScene.getState().nodes
   expect(indexed.events).toHaveLength(0)
   const remoteSlab = 'slab_02warzosdw17ko2n' as AnyNodeId
-  expect(undone[remoteSlab]).toBe(target[remoteSlab])
+  expect(undone[remoteSlab]).toEqual(target[remoteSlab])
   const undoGraph = graph(undone)
   useScene.temporal.getState().redo()
   const redoGraph = graph(useScene.getState().nodes)
@@ -316,7 +316,7 @@ test('level hierarchy changes clamp explicit ceilings; undo and redo restore the
   const transitions: Transition[] = []
   useScene.setState({ nodes: { ...nodes, [level.id]: { ...level, height: 4 } } })
   expect((useScene.getState().nodes[ceiling.id] as CeilingNode).height).toBe(3.99)
-  expect(useScene.getState().nodes[wall.id]).toBe(wall)
+  expect(useScene.getState().nodes[wall.id]).toEqual(wall)
   const undone = jump(transitions, 'undo')
   expect((undone[ceiling.id] as CeilingNode).height).toBe(9)
   expect((undone[level.id] as LevelNode).children).toEqual([ceiling.id, wall.id])

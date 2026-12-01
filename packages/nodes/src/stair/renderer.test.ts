@@ -678,6 +678,7 @@ test('stair railing geometry invalidates for its own live dependencies and resol
     railingPath: 'continuous',
   })
   level.children = [stair.id]
+  segment.parentId = stair.id
   const unrelated = StairNode.parse({ totalRise: 2 })
   const nodes = Object.fromEntries(
     [level, stair, segment, unrelated].map((node) => [node.id, node]),

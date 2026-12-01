@@ -1,3 +1,4 @@
+import type { DocumentPatch } from '../document/types'
 import type { Collection, CollectionId } from '../schema/collections'
 import type { SceneMaterial, SceneMaterialId } from '../schema/scene-material'
 import type { AnyNode, AnyNodeId } from '../schema/types'
@@ -7,6 +8,7 @@ import {
   type SceneEnvironment,
   sceneEnvironmentOf,
 } from './scene-environment'
+import { snapshotPatch } from './snapshot-patch'
 
 type GesturePauseHolder = { release: (() => void) | null; ended: boolean }
 
@@ -102,6 +104,8 @@ export type SceneCommitOrigin = 'local' | 'load' | 'host'
 export type SceneCommitAuthor = 'agent'
 
 export type SceneCommit = {
+  patch: DocumentPatch
+  inverse: DocumentPatch
   origin: SceneCommitOrigin
   /** Absent for the person's own edits. See `runAsSceneCommitAuthor`. */
   author?: SceneCommitAuthor
@@ -309,15 +313,22 @@ function emitSceneCommit(control: HistoryControlState, authored: SceneCommit): v
   }
 }
 
-export function notifySceneCommit(commit: SceneCommit): void {
+type SceneCommitInput = Omit<SceneCommit, 'patch' | 'inverse'> &
+  Partial<Pick<SceneCommit, 'patch' | 'inverse'>>
+export function discardSceneDerivedWrites(): void {
+  current().derivedWrites.clear()
+}
+export function notifySceneCommit(commit: SceneCommitInput): void {
   const control = current()
-  if (areSceneSnapshotsEqual(commit.before, commit.current)) {
+  if (!commit.patch && areSceneSnapshotsEqual(commit.before, commit.current)) {
     if (control.commitTransactionDepth === 0) control.derivedWrites = new Map()
     return
   }
   const author = commit.author ?? activeSceneCommitAuthor()
   const contextualCommit: SceneCommit = {
     ...commit,
+    patch: commit.patch ?? snapshotPatch(commit.before, commit.current),
+    inverse: commit.inverse ?? snapshotPatch(commit.current, commit.before),
     ...(author ? { author } : {}),
     changedNodeIds: mergedNodeIds(commit.changedNodeIds, activeSceneCommitNodeIds()),
   }
@@ -327,6 +338,8 @@ export function notifySceneCommit(commit: SceneCommit): void {
     if (pending) {
       const pendingAuthor = pending.author ?? contextualCommit.author
       control.pendingCommit = {
+        patch: snapshotPatch(pending.before, contextualCommit.current),
+        inverse: snapshotPatch(contextualCommit.current, pending.before),
         origin: pending.origin,
         ...(pendingAuthor ? { author: pendingAuthor } : {}),
         before: pending.before,
@@ -347,7 +360,7 @@ export function notifySceneCommit(commit: SceneCommit): void {
  * pending commit, if any, keeps its origin, author and `before` and takes `commit`'s `current`,
  * with both sets of changed ids. Outside a transaction, `commit` is emitted.
  */
-export function settlePendingSceneCommit(store: object, commit: SceneCommit): void {
+export function settlePendingSceneCommit(store: object, commit: SceneCommitInput): void {
   const control = of(store)
   if (control.commitTransactionDepth === 0) {
     sceneEnvironmentOf(store).run(() => notifySceneCommit(commit))
@@ -356,6 +369,8 @@ export function settlePendingSceneCommit(store: object, commit: SceneCommit): vo
   const pending = control.pendingCommit
   const author = pending?.author ?? commit.author ?? activeSceneCommitAuthor()
   control.pendingCommit = {
+    patch: snapshotPatch(pending?.before ?? commit.before, commit.current),
+    inverse: snapshotPatch(commit.current, pending?.before ?? commit.before),
     origin: pending?.origin ?? commit.origin,
     ...(author ? { author } : {}),
     before: pending?.before ?? commit.before,
@@ -540,6 +555,8 @@ export function runAsSingleSceneHistoryStep<TPastState, TResult>(
   sceneStore: TemporalHistoryStoreLike<TPastState>,
   run: () => TResult,
 ): TResult {
+  if ('transaction' in sceneStore && typeof sceneStore.transaction === 'function')
+    return sceneStore.transaction(run)
   const environment = sceneEnvironmentOf(sceneStore)
   const control = controlOf(environment)
   const beforePastStates = sceneStore.temporal.getState().pastStates

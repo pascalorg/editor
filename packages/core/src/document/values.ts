@@ -1,4 +1,5 @@
 import type { AnyNode, AnyNodeId } from '../schema/types'
+import { readSceneNodeField, writeSceneNodeField } from '../store/scene-annotations'
 import type { SceneNodePatch } from '../store/use-scene'
 import { areSemanticValuesEqual } from '../utils/semantic-equal'
 export const equal = areSemanticValuesEqual
@@ -11,7 +12,24 @@ export function freeze<T>(value: T): T {
   return value
 }
 export function own<T>(value: T): T {
-  return freeze(structuredClone(value))
+  try {
+    return freeze(structuredClone(value))
+  } catch (error) {
+    if (!(error instanceof DOMException && error.name === 'DataCloneError')) throw error
+    const seen = new WeakMap<object, unknown>()
+    const copy = (source: unknown): unknown => {
+      if (!source || typeof source !== 'object') return source
+      if (seen.has(source)) return seen.get(source)
+      if (ArrayBuffer.isView(source) || source instanceof ArrayBuffer)
+        return structuredClone(source)
+      const result: Record<string, unknown> | unknown[] = Array.isArray(source) ? [] : {}
+      seen.set(source, result)
+      for (const [key, child] of Object.entries(source))
+        (result as Record<string, unknown>)[key] = copy(child)
+      return result
+    }
+    return freeze(copy(value) as T)
+  }
 }
 export function childrenOf(node: AnyNode | undefined): readonly AnyNodeId[] {
   return node && 'children' in node && Array.isArray(node.children)
@@ -25,7 +43,17 @@ export function nodeFields(before: AnyNode, after: AnyNode): SceneNodePatch {
   const b = after as Record<string, unknown>
   for (const key of new Set([...Object.keys(a), ...Object.keys(b)])) {
     if (!Object.hasOwn(b, key)) removeFields.push(key)
-    else if (!Object.hasOwn(a, key) || !equal(a[key], b[key])) data[key] = b[key]
+    else if (
+      !Object.hasOwn(a, key) ||
+      !equal(readSceneNodeField(a, key), readSceneNodeField(b, key))
+    )
+      data[key] = readSceneNodeField(b, key)
+  }
+  const imagesBefore = readSceneNodeField(a, 'source.images'),
+    imagesAfter = readSceneNodeField(b, 'source.images')
+  if (!equal(imagesBefore, imagesAfter)) {
+    if (imagesAfter === undefined) removeFields.push('source.images')
+    else data['source.images'] = imagesAfter
   }
   return { id: after.id, data: data as SceneNodePatch['data'], removeFields }
 }
@@ -34,22 +62,16 @@ export function updateFields(
   data: Record<string, unknown>,
   remove: readonly string[],
 ): AnyNode {
-  const result = { ...node, ...data } as Record<string, unknown>
-  // Retain the legacy patch's explicit image-annotation path.
-  if (Object.hasOwn(data, 'source.images')) {
-    result.source = {
-      ...(result.source as object),
-      images: data['source.images'],
-    }
-    delete result['source.images']
+  let result = { ...node } as Record<string, unknown>
+  for (const [field, value] of Object.entries(data)) {
+    if (field === 'source.images') continue
+    result = writeSceneNodeField(result, field, value, true) ?? result
   }
-  for (const field of remove) {
-    if (field === 'source.images' && result.source && typeof result.source === 'object') {
-      const source = { ...(result.source as Record<string, unknown>) }
-      delete source.images
-      result.source = source
-    } else if (field !== 'source.images') delete result[field]
-  }
+  if (Object.hasOwn(data, 'source.images'))
+    result.source = { ...(result.source as object), images: data['source.images'] }
+  for (const field of remove)
+    result = writeSceneNodeField(result, field, undefined, false) ?? result
+
   return result as AnyNode
 }
 

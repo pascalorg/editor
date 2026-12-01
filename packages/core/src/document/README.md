@@ -1,7 +1,7 @@
 # Scene document
 
-`@pascal-app/core/document` is a standalone, plain TypeScript document. It does not import the
-React or zustand stores at runtime. Existing store consumers are unchanged.
+`@pascal-app/core/document` is a standalone, plain TypeScript document. It does not import
+React or zustand at runtime. The scene and live-preview hooks now expose it through the E-019 facade.
 
 ```ts
 const document = new SceneDocument(canonicalSnapshot)
@@ -94,7 +94,7 @@ the active transaction, and make legacy pause/resume scoped facade bookkeeping d
 Nested derived writes then belong to the outer edit's patches and undo entry. Do not forward those
 pause calls to document history while a transaction is active. Ordinary document observers remain
 post-commit. That bridge, legacy normalization, idempotent pause semantics and restoration flags
-need facade integration tests; they are not implemented by this standalone module.
+are covered by `store/document-facade.test.ts` and the store/system integration suites. The facade opts its bridge into replay notifications so restoration flags are visible before legacy listeners run. Ordinary document settlers still skip replay and load.
 
 Run focused checks from the core package:
 
@@ -107,3 +107,35 @@ bun run src/document/__bench__/scene-document.bench.ts
 The opt-in benchmark measures edit/create/delete/reparent and undo with 1,000 and 10,000 children
 under one parent, plus 500- and 2,000-node batches. It reports patch bytes and work counters and
 asserts bounded structural validation, one node write per created node, and no snapshot builds.
+
+## Legacy facade
+
+`useScene.document` provides document diagnostics and transient ownership; scene writes use the facade.
+Detached stores own independent documents.
+Public `getState()`, hook selectors and subscription boundaries retain lazily materialized plain
+`nodes`, `collections` and `materials` records, so structured cloning and existing whole-map readers
+continue to work. Retained boundaries never change. The document owns copies of input nodes;
+loading or replay does not promise identity with the caller's input objects.
+
+Actions use tracked copy-on-write records and forward changed fields inside a transaction. Explicit
+`setState` on document fields performs a full compatibility diff and increments
+`useScene.diagnostics.fullDiffs`, including a cloned no-op that still notifies legacy listeners.
+Canonical roots include every parentless node; compatibility writes repair reciprocal child order.
+A following operation can flush settlers inside an outer transaction when it needs a derived read.
+Paused detection/roof derivations explicitly amend the originating history entry.
+
+Temporal arrays expose stable entry tokens. Reading a token's `nodes` materializes its exact history
+boundary; `temporal.setState` can restore retained token arrays for cancellation. The legacy boolean
+pause/resume API owns at most one document pause. Pauses inside the settler bridge are scoped facade
+bookkeeping. Fresh/carry drafts use a history projection; that compatibility path can enumerate the
+scene, while ordinary actions and undo do not. Build images are annotations, and source changes keep
+only images of their own artifact.
+
+Preview owners merge in publication order, with newer transform/terrain entries taking precedence
+and override fields merging. Legacy clear methods clear only their own owner; loading clears every
+owner, including terrain. Legacy preview publishing transfers ownership of already immutable terrain
+fields to preserve stroke/snapshot identity. Direct document publishing copies values by default.
+
+Run `bun run src/store/__bench__/use-scene.bench.ts` from core to measure the facade at 1k/10k nodes.
+It asserts zero compatibility diffs and zero snapshot builds for ordinary edit/undo, with two node
+writes per edit/undo pair. Subscribers that explicitly read whole maps still pay for that read.
