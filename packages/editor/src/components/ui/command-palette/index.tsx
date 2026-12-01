@@ -1,7 +1,7 @@
 'use client'
 
-import type { AnyNodeId, LevelNode } from '@pascal-app/core'
-import { useScene } from '@pascal-app/core'
+import type { AnyNodeId, LevelNode, MessageDescriptor } from '@pascal-app/core'
+import { usePascalI18n, useScene } from '@pascal-app/core'
 import { markPerfAction, useViewer } from '@pascal-app/viewer'
 import { Command, defaultFilter, useCommandState } from 'cmdk'
 import { ChevronRight, Search } from 'lucide-react'
@@ -169,11 +169,11 @@ function OptionItem({
 // ---------------------------------------------------------------------------
 // Sub-page label map
 // ---------------------------------------------------------------------------
-const PAGE_LABEL: Record<string, string> = {
-  'wall-mode': 'Wall mode',
-  'rename-level': 'Rename level',
-  'goto-level': 'Go to level',
-}
+const PAGE_LABEL = {
+  'wall-mode': /* i18n */ { id: 'editor.commandPalette.wallMode', message: 'Wall mode' },
+  'rename-level': /* i18n */ { id: 'editor.commandPalette.renameLevel', message: 'Rename level' },
+  'goto-level': /* i18n */ { id: 'editor.commandPalette.goToLevel', message: 'Go to level' },
+} satisfies Record<string, MessageDescriptor>
 
 // ---------------------------------------------------------------------------
 // Empty state fallback (force-mounted, visible only when no results)
@@ -226,6 +226,7 @@ function EmptyActionItem({ action }: { action: CommandPaletteEmptyAction }) {
 export function CommandPalette({ emptyAction }: { emptyAction?: CommandPaletteEmptyAction }) {
   const { open, setOpen, mode, setMode, pages, inputValue, setInputValue, navigateTo, goBack } =
     useCommandPalette()
+  const i18n = usePascalI18n()
 
   const [meta, setMeta] = useState('⌘')
   const [isFullscreen, setIsFullscreen] = useState(false)
@@ -340,7 +341,9 @@ export function CommandPalette({ emptyAction }: { emptyAction?: CommandPaletteEm
                   onClick={goBack}
                   type="button"
                 >
-                  {PAGE_LABEL[page] ?? views.get(page)?.label ?? page}
+                  {Object.hasOwn(PAGE_LABEL, page)
+                    ? i18n._(PAGE_LABEL[page as keyof typeof PAGE_LABEL])
+                    : (views.get(page)?.label ?? page)}
                 </button>
               )}
               <Command.Input
@@ -400,7 +403,7 @@ export function CommandPalette({ emptyAction }: { emptyAction?: CommandPaletteEm
 
               {/* ── Wall Mode sub-page ────────────────────────────────────── */}
               {page === 'wall-mode' && (
-                <Command.Group heading="Wall mode">
+                <Command.Group heading={i18n._(PAGE_LABEL['wall-mode'])}>
                   {(['cutaway', 'up', 'down', 'translucent'] as const).map((mode) => (
                     <OptionItem
                       isActive={wallMode === mode}
@@ -414,7 +417,7 @@ export function CommandPalette({ emptyAction }: { emptyAction?: CommandPaletteEm
 
               {/* ── Go to Level sub-page ──────────────────────────────────── */}
               {page === 'goto-level' && (
-                <Command.Group heading="Go to level">
+                <Command.Group heading={i18n._(PAGE_LABEL['goto-level'])}>
                   {allLevels.map((level) => (
                     <OptionItem
                       isActive={level.id === activeLevelId}
@@ -435,7 +438,7 @@ export function CommandPalette({ emptyAction }: { emptyAction?: CommandPaletteEm
 
               {/* ── Rename Level sub-page ─────────────────────────────────── */}
               {page === 'rename-level' && (
-                <Command.Group heading="Rename level">
+                <Command.Group heading={i18n._(PAGE_LABEL['rename-level'])}>
                   <Command.Item
                     className="flex h-7 cursor-pointer items-center gap-2 rounded-[7px] px-2 text-[13px] text-foreground transition-colors data-[disabled=true]:cursor-not-allowed data-[selected=true]:bg-accent data-[disabled=true]:opacity-40"
                     disabled={!inputValue.trim()}
