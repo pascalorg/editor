@@ -26,8 +26,10 @@ import {
   AnimationMixer,
   Box3,
   BoxGeometry,
+  Color,
   FrontSide,
   Group,
+  type InstancedMesh,
   LoopOnce,
   Mesh,
   MeshStandardMaterial,
@@ -1172,12 +1174,13 @@ describe('an InstancedMesh in a build', () => {
     })
     return meshes
   }
+  const stored = (geometry: Mesh['geometry']) =>
+    (geometry.index?.count ?? geometry.getAttribute('position').count) / 3
+  const copies = (mesh: Mesh) =>
+    (mesh as InstancedMesh).isInstancedMesh ? (mesh as InstancedMesh).count : 1
+  /** Triangles drawn: every instanced copy counts. */
   const trianglesIn = (meshes: Mesh[]) =>
-    meshes.reduce(
-      (sum, { geometry }) =>
-        sum + (geometry.index?.count ?? geometry.getAttribute('position').count) / 3,
-      0,
-    )
+    meshes.reduce((sum, mesh) => sum + stored(mesh.geometry) * copies(mesh), 0)
 
   /** Red and blue stripes 0.2 m wide across the floor, laid from y = 0, as meshes or as two InstancedMeshes. */
   const STRIPES = (instanced: boolean) => `
@@ -1249,7 +1252,11 @@ export default function build({ THREE }) {
     const { min, max } = compiled.manifest.bounds
     expect([max[0] - min[0], max[1] - min[1], max[2] - min[2]]).toEqual([4, 1, 3])
     expect(compiled.manifest.triangles).toBe(8 * 12)
-    expect(trianglesIn(await meshesOf(compiled.glb))).toBe(8 * 12)
+    const meshes = await meshesOf(compiled.glb)
+    expect(trianglesIn(meshes)).toBe(8 * 12)
+    // The repeats load back as repeats: each row one geometry drawn four times.
+    expect(meshes.map(copies)).toEqual([4, 4])
+    expect(meshes.reduce((sum, mesh) => sum + stored(mesh.geometry), 0)).toBe(2 * 12)
   })
 
   test('each instance keeps its own colour', async () => {
@@ -1268,16 +1275,57 @@ export default function build({ THREE }) {
 `
     const compiled = await compileGeometryScript({ code: TINTED })
     expect(compiled.manifest.triangles).toBe(2 * 12)
-    const colours = new Set<string>()
-    for (const mesh of await meshesOf(compiled.glb)) {
-      expect((mesh.material as MeshStandardMaterial).vertexColors).toBe(true)
-      const colour = mesh.geometry.getAttribute('color')
-      const position = mesh.geometry.getAttribute('position')
-      for (let v = 0; v < colour.count; v++) {
-        const side = position.getX(v) < 0 ? 'west' : 'east'
-        colours.add(`${side} ${[colour.getX(v), colour.getY(v), colour.getZ(v)].map(Math.round)}`)
-      }
-    }
-    expect([...colours].sort()).toEqual(['east 0,0,1', 'west 1,0,0'])
+    const [tiles, ...rest] = (await meshesOf(compiled.glb)) as InstancedMesh[]
+    expect(rest).toHaveLength(0)
+    expect(tiles!.isInstancedMesh).toBe(true)
+    const colour = new Color()
+    const colours = [0, 1].map((i) => {
+      tiles!.getColorAt(i, colour)
+      return [colour.r, colour.g, colour.b].map(Math.round).join(',')
+    })
+    expect(colours).toEqual(['1,0,0', '0,0,1'])
+  })
+
+  test('large and repeated: a 240 m hall of 2,000 columns compiles as one instanced column', async () => {
+    const HALL = `
+export default function build({ THREE }) {
+  const concrete = new THREE.MeshStandardMaterial({ color: '#bbbbbb' }); concrete.name = 'slot_concrete'
+  const columns = new THREE.InstancedMesh(new THREE.CylinderGeometry(0.3, 0.3, 8, 24), concrete, 2000)
+  for (let i = 0; i < 2000; i++)
+    columns.setMatrixAt(i, new THREE.Matrix4().makeTranslation((i % 200) * 1.2, 4, Math.floor(i / 200) * 6))
+  const g = new THREE.Group()
+  g.add(columns)
+  const slab = new THREE.Mesh(new THREE.BoxGeometry(240, 0.3, 60), concrete)
+  slab.position.set(119.4, 8.15, 27)
+  g.add(slab)
+  return g
+}
+`
+    const compiled = await compileGeometryScript({ code: HALL })
+    const { min, max } = compiled.manifest.bounds
+    expect(Math.round(max[0] - min[0])).toBe(240)
+    const column = 24 * 4
+    expect(compiled.manifest.triangles).toBe(2000 * column + 12)
+    const meshes = await meshesOf(compiled.glb)
+    const instanced = meshes.filter((mesh) => (mesh as InstancedMesh).isInstancedMesh)
+    expect(instanced.map(copies)).toEqual([2000])
+    expect(stored(instanced[0]!.geometry)).toBe(column)
+  })
+
+  test('a runaway build is stopped by what it holds and draws, not by its size', async () => {
+    const REPEATS = (count: number, segments: number) => `
+export default function build({ THREE }) {
+  const m = new THREE.InstancedMesh(new THREE.SphereGeometry(0.1, ${segments}, ${segments}), new THREE.MeshStandardMaterial(), ${count})
+  for (let i = 0; i < ${count}; i++) m.setMatrixAt(i, new THREE.Matrix4().makeTranslation(i * 0.3, 0, 0))
+  return m
+}
+`
+    await expect(compileGeometryScript({ code: REPEATS(250_000, 4) })).rejects.toThrow(
+      /instanced copies exceeds/,
+    )
+    // 9,800 triangles a sphere, 2,000 copies: under the copy limit, over the drawn triangles.
+    await expect(compileGeometryScript({ code: REPEATS(2000, 70) })).rejects.toThrow(
+      /triangles drawn exceeds/,
+    )
   })
 })

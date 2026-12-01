@@ -53,6 +53,7 @@ export function batchableConfig(node: AnyNode | undefined): BatchableConfig | un
 }
 
 const rootInverse = new Matrix4()
+const instanceMatrix = new Matrix4()
 
 /** Source meshes currently draw-hidden per node, so reveal needs no candidate. */
 const hiddenMeshesByNode = new Map<string, Mesh[]>()
@@ -220,17 +221,16 @@ export function collectBatchCandidate(nodeId: string): BatchCandidate | null {
     if (Array.isArray(material)) continue
     if (!material || material.transparent === true || material.visible === false) continue
     if (!mesh.geometry?.getAttribute('position')) continue
-    // A batch instance is one rigid matrix per mesh: an instanced mesh's copies, a skin's bones and
-    // morph targets would be lost in it, so those meshes keep drawing themselves.
+    // A rigid batch matrix cannot preserve skinning or morph targets.
     if (
-      (mesh as InstancedMesh).isInstancedMesh ||
       (mesh as SkinnedMesh).isSkinnedMesh ||
       Object.keys(mesh.geometry.morphAttributes).length > 0
     )
       continue
 
     mesh.updateWorldMatrix(true, false)
-    entries.push({
+    const inLevel = new Matrix4().multiplyMatrices(rootInverse, mesh.matrixWorld)
+    const entry = (matrixInLevel: Matrix4): BatchEntry => ({
       nodeId,
       levelId,
       allocationKey: batchable.batchKey?.(node, meshIndex),
@@ -239,8 +239,20 @@ export function collectBatchCandidate(nodeId: string): BatchCandidate | null {
       material,
       castShadow: mesh.castShadow,
       receiveShadow: mesh.receiveShadow,
-      matrixInLevel: new Matrix4().multiplyMatrices(rootInverse, mesh.matrixWorld),
+      matrixInLevel,
     })
+    const instanced = mesh as InstancedMesh
+    if (instanced.isInstancedMesh) {
+      // Per-copy colours have no place in a batch: such a mesh draws itself.
+      if (instanced.instanceColor) continue
+      // Each copy joins as its own instance of the one packed geometry.
+      for (let i = 0; i < instanced.count; i++) {
+        instanced.getMatrixAt(i, instanceMatrix)
+        entries.push(entry(new Matrix4().multiplyMatrices(inLevel, instanceMatrix)))
+      }
+      continue
+    }
+    entries.push(entry(inLevel))
   }
   if (entries.length === 0) return null
 
@@ -248,7 +260,8 @@ export function collectBatchCandidate(nodeId: string): BatchCandidate | null {
 }
 
 export function hideBatchedNode(candidate: BatchCandidate): void {
-  const meshes = candidate.entries.map((entry) => entry.mesh)
+  // An instanced mesh contributes one entry per copy.
+  const meshes = [...new Set(candidate.entries.map((entry) => entry.mesh))]
   for (const mesh of meshes) hideFromScene(mesh, 'batched')
   hiddenMeshesByNode.set(candidate.nodeId, meshes)
 }
