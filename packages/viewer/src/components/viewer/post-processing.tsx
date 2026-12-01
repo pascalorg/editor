@@ -884,7 +884,7 @@ const PostProcessingPasses = ({
     overlayLayers,
   ])
 
-  useFrame((_, delta) => {
+  useFrame((state, delta) => {
     if (size.width < 1 || size.height < 1) {
       return
     }
@@ -924,6 +924,14 @@ const PostProcessingPasses = ({
     bgSkyDeepTarget.current.set(backdrop.skyDeep)
     bgSkyDeepCurrent.current.lerp(bgSkyDeepTarget.current, Math.min(delta, 0.1) * 4)
     bgSkyDeepUniform.current.value.copy(bgSkyDeepCurrent.current)
+    if (
+      colorsApart(bgCurrent.current, bgTarget.current) ||
+      colorsApart(bgSkyCurrent.current, bgSkyTarget.current) ||
+      colorsApart(bgHazeCurrent.current, bgHazeTarget.current) ||
+      colorsApart(bgSkyDeepCurrent.current, bgSkyDeepTarget.current)
+    ) {
+      state.invalidate()
+    }
     if (isDaylight(atmosphere)) whiteBalance.value.copy(atmosphere.whiteBalance)
     exposureInverse.value = 1 / Math.max(renderer.toneMappingExposure, 1e-3)
     camProjInvUniform.current.value.copy(camera.projectionMatrixInverse)
@@ -1017,3 +1025,11 @@ const PostProcessingPasses = ({
 }
 
 export default PostProcessingPasses
+
+/** Whether an easing background colour is still visibly short of its target. */
+function colorsApart(
+  a: { r: number; g: number; b: number },
+  b: { r: number; g: number; b: number },
+): boolean {
+  return Math.abs(a.r - b.r) + Math.abs(a.g - b.g) + Math.abs(a.b - b.b) > 1 / 256
+}

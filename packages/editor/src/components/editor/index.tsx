@@ -23,6 +23,7 @@ import {
   InteractiveSystem,
   PERF_OVERLAY_ENABLED,
   recordPerfSample,
+  requestViewerFrame,
   SceneEnvironment,
   useViewer,
   Viewer,
@@ -1351,6 +1352,9 @@ const ViewerCanvas = memo(function ViewerCanvas({
   const pane2d = paneOfView(layout, VIEW_2D)
   const pane3d = paneOfView(layout, VIEW_3D)
   const show3d = pane3d !== null
+  const keepMotion = useEditor((state) => state.keepMotion)
+  // Tools, modes and overlays live in the editor store: a change there asks the resting 3D view for frames.
+  useEffect(() => useEditor.subscribe(() => requestViewerFrame('editor')), [])
   // Panes are grid cells placed by `gridColumn`, in a fixed DOM order: moving a
   // view to the other pane restyles it rather than reparenting it, so the 3D
   // canvas keeps its WebGL context and the plan its session through a swap.
@@ -1440,6 +1444,7 @@ const ViewerCanvas = memo(function ViewerCanvas({
                 onBreadcrumb={onViewerBreadcrumb}
                 onTelemetry={onViewerTelemetry}
                 renderContext="editor"
+                renderMode={keepMotion ? 'continuous' : 'on-demand'}
                 renderPaused={!show3d && !showLoader}
                 sceneReadyKey={sceneReadyKey}
                 immersive={immersive}

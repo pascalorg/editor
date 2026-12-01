@@ -173,6 +173,7 @@ export {
   masonryMaterial,
   STRUCTURE_COLORS,
 } from './lib/foundation-materials'
+export { holdViewerFrames, requestViewerFrame } from './lib/frame-demand'
 export { preserveGltfUnlit } from './lib/gltf-unlit'
 export { PERF_OVERLAY_ENABLED } from './lib/gpu-perf'
 export {

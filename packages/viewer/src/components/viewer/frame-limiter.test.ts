@@ -34,4 +34,14 @@ describe('createFrameClock', () => {
     expect(clock.step(0.02)).toBeCloseTo(2.02)
     expect(clock.step(0.001)).toBeCloseTo(2.021)
   })
+
+  test('a wake from rest steps one interval, not the length of the rest', () => {
+    const clock = createFrameClock()
+    clock.sample(1_000, 20)
+    const beforeRest = clock.sample(1_020, 20)
+    if (beforeRest === null) throw new Error('frame expected')
+
+    expect(clock.resume(61_020, 20)).toBeCloseTo(beforeRest + 0.02)
+    expect(clock.sample(61_040, 20)).toBeCloseTo(beforeRest + 0.04)
+  })
 })

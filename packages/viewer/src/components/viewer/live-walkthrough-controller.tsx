@@ -78,6 +78,7 @@ import {
   stepDroneFlight,
   turnFirstPersonLook,
 } from '../../lib/drone-flight'
+import { holdViewerFrames } from '../../lib/frame-demand'
 import { setSurfaceRaycastLayers } from '../../lib/layers'
 import { isTypingTarget } from '../../lib/typing-target'
 import {
@@ -806,6 +807,8 @@ function LiveWalkthroughSession({
   suspendOnUnlock = false,
   onExit,
 }: LiveWalkthroughControllerProps) {
+  // Moves every frame on its own: an on-demand loop keeps drawing while it is mounted.
+  useEffect(() => holdViewerFrames('walkthrough'), [])
   const hostRef = useRef({
     paused,
     externalOverlayActive,

@@ -2,6 +2,7 @@ import { sceneRegistry, subscribeSceneCommits, useScene } from '@pascal-app/core
 import { useFrame, useThree } from '@react-three/fiber'
 import { useEffect, useRef } from 'react'
 import { Vector3 } from 'three'
+import { readFrameDemand } from '../../lib/frame-demand'
 import { initPerfObservers } from '../../lib/perf-observers'
 import { publishPerfStats, readPerfBatchStats } from '../../lib/perf-panel-store'
 import { readPerfHistory, readPerfSelection } from '../../lib/perf-probe-state'
@@ -97,6 +98,8 @@ export const PerfMonitor = () => {
       // gesture receipt needs on a production build, where the stores have no handle.
       history: () => readPerfHistory(useScene),
       selection: () => readPerfSelection(useViewer),
+      // On-demand loop state: whether it rests, how often it did, and what woke it.
+      frameDemand: readFrameDemand,
       listNodes(type: string): string[] {
         return Object.values(useScene.getState().nodes)
           .filter((n) => n.type === type)

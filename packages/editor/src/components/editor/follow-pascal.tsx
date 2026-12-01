@@ -13,6 +13,7 @@ import {
 } from '@pascal-app/core'
 import {
   groundVeiled,
+  holdViewerFrames,
   type RevealEvent,
   subscribeRevealEvents,
   useViewer,
@@ -314,6 +315,10 @@ export function FollowPascal() {
 
   // Leaving the editor ends it too.
   useEffect(() => () => presentation.restore(), [presentation])
+
+  // Following runs on its own clock (due flights, sight checks): frames keep coming while on.
+  const following = useFollowPascal((state) => state.on && !state.paused)
+  useEffect(() => (following ? holdViewerFrames('follow') : undefined), [following])
 
   useFrame((_, delta) => {
     clock.current += Math.min(delta, 0.1)

@@ -306,7 +306,7 @@ export function DaylightAtmosphere() {
     [environment],
   )
 
-  useFrame(({ camera }, delta) => {
+  useFrame(({ camera, invalidate }, delta) => {
     const dt = Math.min(delta, 0.1)
     // The ground must be fully fogged before the far plane clips it (no hard horizon line).
     source.fogEnd = Math.min(FOG_END, camera.far * 0.9)
@@ -365,6 +365,14 @@ export function DaylightAtmosphere() {
       wbTarget.divideScalar(0.2126 * wbTarget.x + 0.7152 * wbTarget.y + 0.0722 * wbTarget.z)
     }
     source.whiteBalance.lerp(wbTarget, Math.min(1, dt * 2))
+    // Exposure and white balance adapt over seconds: an on-demand loop draws until they arrive.
+    if (
+      Math.abs(target - meter.current.ev) > 0.01 ||
+      Math.abs(lampView - (daylightRooms.lampView.value as number)) > 0.005 ||
+      source.whiteBalance.distanceToSquared(wbTarget) > 1e-5
+    ) {
+      invalidate()
+    }
   }, -2)
 
   return <SceneAtmosphere source={source} />

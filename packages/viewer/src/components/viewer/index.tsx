@@ -360,6 +360,8 @@ export function pendingSceneBuildCount(): number {
   return count
 }
 
+const pendingFrameWork = () => pendingSceneBuildCount() + getPendingWallRebuildCount()
+
 function hasCommittedSceneRoot() {
   const { nodes, rootNodeIds } = useScene.getState()
   if (rootNodeIds.length === 0) return Object.keys(nodes).length === 0
@@ -550,6 +552,12 @@ interface ViewerProps {
   disablePostFx?: boolean
   /** Keep the mounted renderer/context warm without advancing scene frames. */
   renderPaused?: boolean
+  /**
+   * `continuous` (the default) draws every frame, so ambient motion (wind,
+   * fans, clouds) keeps playing. `on-demand` draws only while something
+   * changes and rests otherwise; ambient motion pauses while nothing else moves.
+   */
+  renderMode?: 'continuous' | 'on-demand'
   /** Host-provided immersive XR session wrappers for the main scene. */
   immersive?: ViewerImmersiveSession
 }
@@ -587,6 +595,7 @@ const Viewer = forwardRef<ViewerHandle, ViewerProps>(function Viewer(
     maxFps = 50,
     disablePostFx = false,
     renderPaused = false,
+    renderMode = 'continuous',
     immersive,
   },
   ref,
@@ -857,6 +866,8 @@ const Viewer = forwardRef<ViewerHandle, ViewerProps>(function Viewer(
                 onFrameError={composeRenderErrorHandlers(onRenderError)}
                 paused={renderPaused}
                 telemetry={telemetry?.collector}
+                onDemand={renderMode === 'on-demand'}
+                pendingWork={pendingFrameWork}
               />
               <ViewerScene
                 daylight={daylight}

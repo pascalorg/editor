@@ -1,0 +1,115 @@
+/**
+ * Render on demand: what asks a resting viewport for frames.
+ *
+ * A viewer whose loop runs on demand draws only while something changes. A
+ * request draws frames for a settle period, long enough for camera damping,
+ * temporal anti-aliasing and eased fades to finish; anything still moving
+ * after that asks again each frame (`invalidate()` inside `useFrame`). A hold
+ * keeps frames coming until released, for modes that move every frame on
+ * their own (a walkthrough, a followed camera).
+ *
+ * Module-level so a call site deep in a plugin or tool needs no handle on the
+ * viewer. A viewer with a continuous loop ignores all of it.
+ */
+
+/** How long one request keeps frames coming. */
+export const FRAME_SETTLE_MS = 1500
+
+/**
+ * Pending build work that stops moving for this long no longer keeps the loop
+ * awake: a mark no system will ever clear must not cost frames for the session.
+ */
+export const PENDING_WORK_STALL_MS = 3000
+
+type FrameRequestListener = (reason: string) => void
+
+const listeners = new Set<FrameRequestListener>()
+let holds = 0
+
+/** Ask every on-demand viewer for frames. `reason` names the source for the `?perf` probe. */
+export function requestViewerFrame(reason = 'request'): void {
+  for (const listener of listeners) listener(reason)
+}
+
+/** Keep frames coming until the returned release is called. Holds nest. */
+export function holdViewerFrames(reason = 'hold'): () => void {
+  holds += 1
+  requestViewerFrame(reason)
+  let released = false
+  return () => {
+    if (released) return
+    released = true
+    holds -= 1
+    requestViewerFrame(reason)
+  }
+}
+
+export function areViewerFramesHeld(): boolean {
+  return holds > 0
+}
+
+/** For the frame loop: called on every request. */
+export function subscribeViewerFrameRequests(listener: FrameRequestListener): () => void {
+  listeners.add(listener)
+  return () => {
+    listeners.delete(listener)
+  }
+}
+
+export type FrameDemand = {
+  /** Something changed at `now`: frames are wanted for the settle period. */
+  request(now: number): void
+  /**
+   * Whether the frame at `now` should be drawn. `pendingWork` counts the scene
+   * builds still to run; it keeps frames coming while it moves, and stops
+   * keeping them once it has held still for `PENDING_WORK_STALL_MS`.
+   */
+  wanted(now: number, pendingWork: number, held: boolean): boolean
+}
+
+export function createFrameDemand(
+  settleMs = FRAME_SETTLE_MS,
+  stallMs = PENDING_WORK_STALL_MS,
+): FrameDemand {
+  let activeUntil = Number.NEGATIVE_INFINITY
+  let lastWork = 0
+  let workMovedAt = Number.NEGATIVE_INFINITY
+  return {
+    request(now) {
+      if (now + settleMs > activeUntil) activeUntil = now + settleMs
+    },
+    wanted(now, pendingWork, held) {
+      if (pendingWork !== lastWork) {
+        lastWork = pendingWork
+        workMovedAt = now
+      }
+      if (held || now < activeUntil) return true
+      return pendingWork > 0 && now - workMovedAt < stallMs
+    },
+  }
+}
+
+// ── Diagnostics for the `?perf` probe ─────────────────────────────────────────
+
+const wakeCounts: Record<string, number> = {}
+let resting = false
+let restCount = 0
+
+/** The loop woke from rest for `reason`. */
+export function noteFrameWake(reason: string): void {
+  wakeCounts[reason] = (wakeCounts[reason] ?? 0) + 1
+}
+
+export function noteFrameRest(isResting: boolean): void {
+  if (isResting && !resting) restCount += 1
+  resting = isResting
+}
+
+/** Whether an on-demand loop is resting, how often it rested, and what woke it. */
+export function readFrameDemand(): {
+  resting: boolean
+  rests: number
+  wakes: Record<string, number>
+} {
+  return { resting, rests: restCount, wakes: { ...wakeCounts } }
+}
