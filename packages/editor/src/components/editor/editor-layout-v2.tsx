@@ -12,6 +12,7 @@ import {
   setSidebarTabIds,
   showSidebarPanel,
   useShownSidebarPanel,
+  useSidebarPanelOwnsHeader,
 } from '../../lib/sidebar-panel'
 import { cn } from '../../lib/utils'
 import useEditor from '../../store/use-editor'
@@ -323,6 +324,7 @@ function ToolColumn({
     [setWidth, setIsDragging],
   )
 
+  const panelOwnsHeader = useSidebarPanelOwnsHeader()
   const closeLabel = i18n._({ id: 'editor.sidebar.toolDock.close', message: 'Close panel' })
   return (
     <div
@@ -335,18 +337,20 @@ function ToolColumn({
         transition: isDragging ? 'none' : 'width 150ms ease',
       }}
     >
-      <div className="flex h-11 shrink-0 items-center gap-2 border-border/50 border-b pr-1.5 pl-4">
-        <p className="min-w-0 flex-1 truncate font-medium text-sm">{tab.label}</p>
-        <button
-          aria-label={closeLabel}
-          className="flex size-8 items-center justify-center rounded-full text-muted-foreground transition-colors hover:bg-sidebar-accent hover:text-foreground"
-          onClick={() => setIsCollapsed(true)}
-          title={closeLabel}
-          type="button"
-        >
-          <X className="size-4" />
-        </button>
-      </div>
+      {panelOwnsHeader ? null : (
+        <div className="flex h-11 shrink-0 items-center gap-2 border-border/50 border-b pr-1.5 pl-4">
+          <p className="min-w-0 flex-1 truncate font-medium text-sm">{tab.label}</p>
+          <button
+            aria-label={closeLabel}
+            className="flex size-8 items-center justify-center rounded-full text-muted-foreground transition-colors hover:bg-sidebar-accent hover:text-foreground"
+            onClick={() => setIsCollapsed(true)}
+            title={closeLabel}
+            type="button"
+          >
+            <X className="size-4" />
+          </button>
+        </div>
+      )}
       <div className="relative flex min-h-0 flex-1 flex-col overflow-hidden">
         {renderTabContent(tab.id)}
         {overlay && <div className="absolute inset-0 z-50">{overlay}</div>}

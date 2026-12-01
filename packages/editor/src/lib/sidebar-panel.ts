@@ -1,4 +1,4 @@
-import { useEffect } from 'react'
+import { useEffect, useSyncExternalStore } from 'react'
 import { useSidebarStore } from '../components/ui/primitives/sidebar'
 import type { SidebarTab } from '../components/ui/sidebar/tab-bar'
 import useEditor from '../store/use-editor'
@@ -70,4 +70,51 @@ export function useShownSidebarPanel(tabs: readonly SidebarTab[]): string {
   }, [shownPanel, activePanel])
 
   return shownPanel
+}
+
+/** Collapse the sidebar's panel column, as its close button does. */
+export function closeSidebarPanel(): void {
+  useSidebarStore.getState().setIsCollapsed(true)
+}
+
+// Panels that draw their own header (title, counts, close) while mounted: the
+// panel column then leaves its title row out.
+let panelHeaderOwners = 0
+const panelHeaderListeners = new Set<() => void>()
+
+function subscribePanelHeader(listener: () => void): () => void {
+  panelHeaderListeners.add(listener)
+  return () => {
+    panelHeaderListeners.delete(listener)
+  }
+}
+
+const panelOwnsHeader = () => panelHeaderOwners > 0
+
+/**
+ * Called by a panel that draws its own header: the column's title row gives
+ * way while the panel is mounted. The panel then owns closing too
+ * (`closeSidebarPanel`).
+ */
+export function useOwnSidebarPanelHeader(options?: { minWidth?: number }): void {
+  const minWidth = options?.minWidth
+  // A panel laid out for a wider column opens at that width; the person can still narrow it.
+  useEffect(() => {
+    if (!minWidth) return
+    const sidebar = useSidebarStore.getState()
+    if (sidebar.width < minWidth) sidebar.setWidth(minWidth)
+  }, [minWidth])
+  useEffect(() => {
+    panelHeaderOwners += 1
+    for (const listener of panelHeaderListeners) listener()
+    return () => {
+      panelHeaderOwners -= 1
+      for (const listener of panelHeaderListeners) listener()
+    }
+  }, [])
+}
+
+/** Whether the panel on screen draws its own header. */
+export function useSidebarPanelOwnsHeader(): boolean {
+  return useSyncExternalStore(subscribePanelHeader, panelOwnsHeader, () => false)
 }
