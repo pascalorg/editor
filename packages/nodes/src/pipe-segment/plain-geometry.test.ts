@@ -173,3 +173,28 @@ test('pipe translation, appearance and freshness reuse shape; path and diameter 
     ).geometryHash,
   ).not.toBe(original.geometryHash)
 })
+
+import { PipeSegmentNode as ContractNode } from '@pascal-app/core'
+import { buildPlainPipeSegmentGeometry as contractBuilder } from '../geometry'
+import { expectRecipeContract } from '../shared/__tests__/recipe-contract'
+
+test('pipe-segment preserves vertex count, bounds, area and source identity', () => {
+  expectRecipeContract(
+    contractBuilder,
+    ContractNode.parse({
+      path: [
+        [0, 2, 0],
+        [3, 2, 0],
+        [3, 3, 2],
+      ],
+    }),
+    {
+      vertices: 569,
+      area: 0.8512700416523917,
+      bounds: [
+        4.440892098500626e-16, 1.97155199944973, -0.02844800055027008, 3.02844800055027,
+        3.022718457717944, 2.011359239870626,
+      ],
+    },
+  )
+})
