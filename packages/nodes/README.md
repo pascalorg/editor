@@ -111,3 +111,37 @@ Hosted chat declares the same contracts and applies the same operation outcomes
 through its shared executor. These tools run as `operation` tools, so they do not
 need a browser executor or custom chat card. Hosts retain control of which tools
 are offered. The generic MCP server does not install a node plugin implicitly.
+
+## Plain geometry
+
+`@pascal-app/nodes/geometry` builds transferable mesh parts without a viewer or
+scene store. MEP, cabinet runs and modules, shelves, blocks and imported meshes
+use these builders in the viewer and in headless export. A caller supplies
+resolved dependencies to individual builders, or uses the scene provider:
+
+```ts
+import { createBuiltinGeometryBuilder } from '@pascal-app/nodes/geometry'
+import { buildIfcExport } from '@pascal-app/ifc-converter/export'
+
+const { ifc, summary } = buildIfcExport({
+  nodes,
+  materials,
+  buildGeometry: createBuiltinGeometryBuilder(nodes),
+})
+```
+
+The provider resolves cabinet neighbours, hosted modules and run hangers from
+the supplied scene. It returns `undefined` for kinds outside this migration;
+rendered meshes supplied to the exporter take precedence. The converter has no
+runtime dependency on a node pack. Individual beam builders still require an
+explicit resolved top elevation.
+
+Headless export applies stored node and ancestor transforms. The provider does
+not resolve the viewer's floor/terrain support lifts; hosts needing those visual
+placements must resolve them separately or supply rendered meshes.
+
+The viewer's `plainGeometryToObject3D` shares immutable geometry and material
+instances while retaining separate source objects for picking, paint and
+animation. Dispose its output with `disposeObject3DResources` so shared geometry
+is released after its last source. Clone plain results before transferring
+buffers still owned by another consumer.
