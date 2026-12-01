@@ -975,15 +975,79 @@ function usePillLayer(
   return { layer, gone }
 }
 
+type Point = readonly [number, number]
+type RingLike = readonly Point[]
+
+function sameRing(a: RingLike, b: RingLike): boolean {
+  if (a === b) return true
+  if (a.length !== b.length) return false
+  for (let i = 0; i < a.length; i++) {
+    const p = a[i]!
+    const q = b[i]!
+    if (p[0] !== q[0] || p[1] !== q[1]) return false
+  }
+  return true
+}
+
+function sameRings(a: readonly RingLike[], b: readonly RingLike[]): boolean {
+  return a === b || (a.length === b.length && a.every((ring, i) => sameRing(ring, b[i]!)))
+}
+
+function ringsKey(polygon: RingLike, holes: readonly RingLike[]): string {
+  let key = ''
+  for (const ring of [polygon, ...holes]) {
+    for (const [x, z] of ring) key += `${x},${z};`
+    key += '|'
+  }
+  return key
+}
+
+const LABEL_POINTS = new Map<string, Point>()
+const LABEL_POINT_LIMIT = 4096
+
+/**
+ * Where a room's label sits: the pole of its outline, holes excluded. Cached by
+ * the outline's vertices, so the same outline handed back as new arrays (an
+ * undo, a replayed patch) costs a lookup, not a new search.
+ */
+export function roomLabelPoint(polygon: Ring, holes: readonly Ring[] = []): Point {
+  const key = ringsKey(polygon, holes)
+  let point = LABEL_POINTS.get(key)
+  if (!point) {
+    const [x, z] = polygonInteriorPoint({ polygon, holes: [...holes] })
+    point = [x, z]
+    if (LABEL_POINTS.size >= LABEL_POINT_LIMIT) {
+      const oldest = LABEL_POINTS.keys().next().value
+      if (oldest !== undefined) LABEL_POINTS.delete(oldest)
+    }
+    LABEL_POINTS.set(key, point)
+  }
+  return point
+}
+
+function sameEntry(a: RoomLabelEntry, b: RoomLabelEntry): boolean {
+  return (
+    a.zoneId === b.zoneId &&
+    a.area === b.area &&
+    sameRing(a.polygon, b.polygon) &&
+    sameRings(a.holes, b.holes)
+  )
+}
+
 /**
  * The pills of one level: every detected room, and every drawn zone that
  * bounds none. A smaller one inside a larger one (a zone drawn in a room) is
  * a hole in the larger: the label there, and the room under the pointer
  * there, are the smaller one's.
+ *
+ * Pass the previous result as `previous`: an entry whose outline, holes and
+ * area are unchanged comes back as the same object, and when every entry does,
+ * the previous array itself comes back, so memos keyed on them hold.
  */
 export function roomLabelEntries(
   rooms: readonly RoomSelectionRecord[],
   zones: readonly ZoneNode[],
+  previous?: RoomLabelEntry[],
 ): RoomLabelEntry[] {
   const zonesById = new Map<string, ZoneNode>(zones.map((zone) => [zone.id, zone]))
   const roomIds = new Set(rooms.map((room) => room.zoneId))
@@ -1005,18 +1069,35 @@ export function roomLabelEntries(
         area: area([{ outer: zone.polygon, holes: zone.holes ?? [] }]),
       })),
   ]
-  const insides = entries.map((entry) =>
-    polygonInteriorPoint({ polygon: entry.polygon, holes: entry.holes }),
-  )
-  return entries.map((entry) => {
+  const insides = entries.map((entry) => roomLabelPoint(entry.polygon, entry.holes))
+  const boxes = entries.map((entry) => ringBox(entry.polygon))
+  const before = new Map(previous?.map((entry) => [entry.zoneId, entry]))
+  const next = entries.map((entry, index) => {
     const outline = [{ outer: entry.polygon, holes: entry.holes }]
-    const nested = entries.filter(
-      (other, i) => other.area < entry.area && containsPoint(outline, insides[i]!),
-    )
-    return nested.length === 0
-      ? entry
-      : { ...entry, holes: [...entry.holes, ...nested.map((other) => other.polygon)] }
+    const box = boxes[index]!
+    const nested = entries.filter((other, i) => {
+      const [x, z] = insides[i]!
+      return (
+        other.area < entry.area &&
+        x >= box.left &&
+        x <= box.right &&
+        z >= box.top &&
+        z <= box.bottom &&
+        containsPoint(outline, [x, z])
+      )
+    })
+    const placed =
+      nested.length === 0
+        ? entry
+        : { ...entry, holes: [...entry.holes, ...nested.map((other) => other.polygon)] }
+    const old = before.get(placed.zoneId)
+    return old && sameEntry(old, placed) ? old : placed
   })
+  return previous &&
+    previous.length === next.length &&
+    next.every((entry, i) => entry === previous[i])
+    ? previous
+    : next
 }
 
 /** A label's colour dot, name and area: a pill hides what its tier leaves out, the detail shows all. */
@@ -1501,7 +1582,7 @@ export function sectionRoomLabel(
   section: SectionState,
   restY = floorY + LABEL_HEIGHT,
 ): { position: Vector3; polygon: Ring; holes: Ring[] } | null {
-  const [x, z] = polygonInteriorPoint({ polygon: entry.polygon, holes: entry.holes })
+  const [x, z] = roomLabelPoint(entry.polygon, entry.holes)
   const position = new Vector3(x, restY, z)
   if (!sectionActive(section)) return { position, polygon: entry.polygon, holes: entry.holes }
   const plane = updateSectionPlane(new Plane(), section).applyMatrix4(world.clone().invert())
@@ -1729,12 +1810,7 @@ export function RoomPillsLayer2D({
   shownRef.current = shown
   const anchors = useMemo(
     () =>
-      new Map(
-        entries.map((entry) => [
-          entry.zoneId,
-          polygonInteriorPoint({ polygon: entry.polygon, holes: entry.holes }),
-        ]),
-      ),
+      new Map(entries.map((entry) => [entry.zoneId, roomLabelPoint(entry.polygon, entry.holes)])),
     [entries],
   )
 

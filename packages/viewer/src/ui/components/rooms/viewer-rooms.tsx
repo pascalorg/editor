@@ -11,7 +11,7 @@ import {
   useScene,
   type ZoneNode,
 } from '@pascal-app/core'
-import { useCallback, useEffect, useMemo } from 'react'
+import { useCallback, useEffect, useMemo, useRef } from 'react'
 import { useShallow } from 'zustand/react/shallow'
 import { SelectionCallout } from '../../../components/viewer/selection-callout'
 import { sectionActive } from '../../../lib/section'
@@ -78,16 +78,19 @@ export function ViewerRooms({ source }: { source: ViewerSource }) {
   const pillsPresent = useFadePresence(pillsShown)
 
   const rooms = useMemo(() => (levelId ? viewerRooms(levelId, nodes) : []), [levelId, nodes])
+  const previousEntries = useRef<RoomLabelEntry[] | undefined>(undefined)
   const entries = useMemo(() => {
     if (!levelId) return []
     const zones = Object.values(nodes).filter(
       (node): node is ZoneNode =>
         node.type === 'zone' && node.parentId === levelId && node.visible !== false,
     )
-    return roomLabelEntries(
+    previousEntries.current = roomLabelEntries(
       rooms.filter((room) => nodes[room.zoneId]?.visible !== false),
       zones,
+      previousEntries.current,
     )
+    return previousEntries.current
   }, [levelId, nodes, rooms])
 
   const section = useViewer(sectionActive)

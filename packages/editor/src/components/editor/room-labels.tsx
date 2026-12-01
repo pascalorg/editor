@@ -25,7 +25,7 @@ import {
   useFadePresence,
   zoneLabel,
 } from '@pascal-app/viewer/ui'
-import { useCallback, useEffect, useMemo, useState } from 'react'
+import { useCallback, useEffect, useMemo, useRef, useState } from 'react'
 import type { Vector3 } from 'three'
 import { useShallow } from 'zustand/react/shallow'
 import { useRoomRecords } from '../../hooks/use-selected-room'
@@ -128,7 +128,12 @@ function useRoomLabelEntries(levelId: string | null): RoomLabelEntry[] {
         : [],
     ),
   )
-  return useMemo(() => roomLabelEntries(rooms, zones), [rooms, zones])
+  // Entries whose outline is unchanged keep their identity, so each label keeps its placement.
+  const previous = useRef<RoomLabelEntry[] | undefined>(undefined)
+  return useMemo(() => {
+    previous.current = roomLabelEntries(rooms, zones, previous.current)
+    return previous.current
+  }, [rooms, zones])
 }
 
 function useLabelZone(zoneId: string) {

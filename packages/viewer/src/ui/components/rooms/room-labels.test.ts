@@ -1,4 +1,5 @@
-import { describe, expect, test } from 'bun:test'
+import { describe, expect, spyOn, test } from 'bun:test'
+import * as core from '@pascal-app/core'
 import { DEFAULT_LEVEL_HEIGHT, LevelNode, type Polygon, roomCounts } from '@pascal-app/core'
 import { ZoneNode } from '@pascal-app/core/schema'
 import { Matrix4, Object3D, PerspectiveCamera, Vector3 } from 'three'
@@ -25,6 +26,7 @@ import {
   type RoomLabelSelection,
   roomAt,
   roomLabelEntries,
+  roomLabelPoint,
   roomLabelsVisible,
   sectionRoomLabel,
   suppressedBy,
@@ -963,3 +965,74 @@ test.each([
     })
   },
 )
+
+describe('room label placement keyed by content', () => {
+  // Coordinates far from other tests' rooms, so the shared placement cache starts cold.
+  const zoneAt = (id: string, cx: number, side = 4) =>
+    ZoneNode.parse({ id, name: id, polygon: square(cx, 5_000, side).outer })
+  const level = () => [
+    zoneAt('zone_cache_a', 5_000),
+    zoneAt('zone_cache_b', 5_010),
+    zoneAt('zone_cache_c', 5_020),
+  ]
+  const copy = (zone: ZoneNode): ZoneNode => structuredClone(zone)
+
+  test('equal outlines in new arrays search for no new label point', () => {
+    const search = spyOn(core, 'polygonInteriorPoint')
+    try {
+      const first = roomLabelEntries([], level())
+      expect(search.mock.calls.length).toBe(3)
+      const again = roomLabelEntries([], level().map(copy), first)
+      expect(search.mock.calls.length).toBe(3)
+      // The same list of the same entries comes back, so every label memo holds.
+      expect(again).toBe(first)
+      const entry = first[0]!
+      expect(roomLabelPoint(structuredClone(entry.polygon))).toBe(
+        roomLabelPoint(entry.polygon, entry.holes),
+      )
+      expect(search.mock.calls.length).toBe(3)
+    } finally {
+      search.mockRestore()
+    }
+  })
+
+  test('an edit to one room places only that room again; an unrelated edit places none', () => {
+    const first = roomLabelEntries([], level())
+    const search = spyOn(core, 'polygonInteriorPoint')
+    try {
+      const moved = level().map(copy)
+      moved[1] = zoneAt('zone_cache_b', 5_011)
+      const second = roomLabelEntries([], moved, first)
+      expect(search.mock.calls.length).toBe(1)
+      expect(second[0]).toBe(first[0]!)
+      expect(second[1]).not.toBe(first[1]!)
+      expect(second[2]).toBe(first[2]!)
+      // A renamed zone (no outline change) hands back the same list.
+      const renamed = moved.map(copy)
+      renamed[2] = { ...renamed[2]!, name: 'Renamed' }
+      expect(roomLabelEntries([], renamed, second)).toBe(second)
+      expect(search.mock.calls.length).toBe(1)
+    } finally {
+      search.mockRestore()
+    }
+  })
+
+  test('a label at rest sits on the cached point of its outline', () => {
+    const entry = roomLabelEntries([], [zoneAt('zone_cache_rest', 5_100)])[0]!
+    const search = spyOn(core, 'polygonInteriorPoint')
+    try {
+      const label = sectionRoomLabel(
+        { polygon: structuredClone(entry.polygon), holes: [] },
+        0,
+        DEFAULT_LEVEL_HEIGHT,
+        new Matrix4(),
+        { sectionEnabled: false, sectionAxis: 'y', sectionPosition: 0, sectionFlipped: false },
+      )!
+      const [x, z] = roomLabelPoint(entry.polygon, entry.holes)
+      expect([label.position.x, label.position.z]).toEqual([x, z])
+      expect(search).not.toHaveBeenCalled()
+    } finally {
+      search.mockRestore()
+    }
+  })
+})
