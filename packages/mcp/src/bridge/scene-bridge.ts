@@ -7,7 +7,6 @@ import {
   hierarchyCycleErrors,
   type NodeDeletionPlan,
   type NodeDeletionScene,
-  nodeRegistry,
   pauseSceneHistory,
   pauseSpaceDetection,
   planNodeDeletion,
@@ -29,25 +28,11 @@ import {
   type AnyNodeId,
   type AnyNodeType,
   generateId,
-  parseNode,
   SceneMaterial,
 } from '@pascal-app/core/schema'
 import type { SceneMeta } from '../storage/types'
 import { InMemoryAgentSession } from './agent-session'
-
-type ParsedNode = ReturnType<typeof parseNode>
-
-function parseRegisteredNode(node: unknown): ParsedNode {
-  const builtin = parseNode(node)
-  if (builtin.success) return builtin
-  if (!(node && typeof node === 'object' && !Array.isArray(node))) return builtin
-
-  const type = (node as { type?: unknown }).type
-  if (typeof type !== 'string') return builtin
-
-  const registered = nodeRegistry.get(type)?.schema
-  return registered ? (registered.safeParse(node) as ParsedNode) : builtin
-}
+import { parseRegisteredNode } from './parse-registered-node'
 
 export type ValidationError = { nodeId: string; path: string; message: string }
 export type ValidationResult = {

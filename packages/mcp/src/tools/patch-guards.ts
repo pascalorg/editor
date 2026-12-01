@@ -11,7 +11,8 @@ import {
   scriptedFieldRefusal,
   unknownMaterialPresetRefusal,
 } from '@pascal-app/core/agent-operations'
-import { AnyNode, type AnyNodeId, nodeKindOf, parseNode } from '@pascal-app/core/schema'
+import { type AnyNode, type AnyNodeId, parseNode } from '@pascal-app/core/schema'
+import { coreNodeKinds, parseRegisteredNode } from '../bridge/parse-registered-node'
 import type { Patch } from '../bridge/scene-bridge'
 
 export type PatchRefusalCode =
@@ -96,8 +97,6 @@ const IMMUTABLE_FIELDS = [
   ['children', 'immutable_field'],
 ] as const
 
-const CORE_KINDS = new Set<string>(AnyNode.options.map(nodeKindOf))
-
 const sameValue = (a: unknown, b: unknown) => JSON.stringify(a) === JSON.stringify(b)
 
 /**
@@ -112,7 +111,7 @@ function schemaIssues(node: Record<string, unknown>): Set<string> | null {
   const schema = nodeRegistry.get(type)?.schema as
     | { safeParse: (value: unknown) => { success: boolean; error?: { issues: ZodIssueLike[] } } }
     | undefined
-  if (!(schema || CORE_KINDS.has(type))) return null
+  if (!(schema || coreNodeKinds.has(type))) return null
   const result = schema ? schema.safeParse(node) : parseNode(node)
   const issues = result.success ? [] : (result.error?.issues ?? [])
   return new Set(issues.map((issue) => `${issue.path.join('.')}: ${issue.message}`))
@@ -225,7 +224,7 @@ export function assertPatchKeepsIdentity(
     if (patch.op === 'create') {
       // Parse like the store does, so defaults such as an empty `children`
       // list exist for later ops in the patch; the bridge reports schema errors.
-      const parsed = parseNode(patch.node)
+      const parsed = parseRegisteredNode(patch.node)
       const node = (parsed.success ? parsed.data : patch.node) as AnyNode & { id?: unknown }
       if (typeof node?.id !== 'string') return
       const preset = unknownMaterialPresetRefusal(node as Record<string, unknown>)

@@ -1,5 +1,5 @@
 import { beforeEach, describe, expect, test } from 'bun:test'
-import { loadPlugin, nodeRegistry } from '@pascal-app/core'
+import { loadPlugin, nodeRegistry, registerNode } from '@pascal-app/core'
 import { AGENT_OPERATIONS } from '@pascal-app/core/agent-operations'
 import {
   BaseNode,
@@ -207,6 +207,27 @@ describe('SceneBridge', () => {
   })
 
   describe('applyPatch', () => {
+    test('a registered schema cannot relax the built-in wall schema', () => {
+      const restore = nodeRegistry._snapshot()
+      try {
+        registerNode({
+          kind: 'wall',
+          schemaVersion: 1,
+          schema: WallNode.omit({ start: true }),
+          category: 'structure',
+          defaults: () => ({}),
+          capabilities: {},
+        })
+        const wall = WallNode.parse({ start: [0, 0], end: [2, 0] })
+        const { start: _start, ...missingStart } = wall
+        expect(() => bridge.applyPatch([{ op: 'create', node: missingStart as WallNode }])).toThrow(
+          /start/,
+        )
+      } finally {
+        restore()
+      }
+    })
+
     test('accepts registered plugin nodes in create patches and validation', async () => {
       const restoreRegistry = nodeRegistry._snapshot()
       const PluginProbe = BaseNode.extend({
