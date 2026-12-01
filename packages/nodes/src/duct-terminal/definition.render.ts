@@ -1,5 +1,6 @@
 import { storedPlacementFrame } from '@pascal-app/core'
 import type { NodeRenderDefinition } from '../definition-contributions'
+import { staticBatchable } from '../shared/node-batch/batchable'
 import { buildDuctTerminalFloorplan } from './floorplan'
 import { buildDuctTerminalGeometry } from './geometry'
 import { getDuctTerminalPorts } from './ports'
@@ -32,6 +33,7 @@ export const ductTerminalRenderDefinition: NodeRenderDefinition<typeof DuctTermi
     collarHeight: 6,
   }),
   capabilities: {
+    batchable: staticBatchable,
     selectable: { hitVolume: 'bbox' },
     movable: { axes: ['x', 'z'], gridSnap: true, portSnap: { systems: ['supply', 'return'] } },
     rotatable: { axes: ['y'], snapAngles: [Math.PI / 4] },
