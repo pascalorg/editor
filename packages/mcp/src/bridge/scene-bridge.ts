@@ -26,14 +26,13 @@ import {
 import type { AnyNode, Collection, CollectionId, SceneMaterialId } from '@pascal-app/core/schema'
 import {
   type AnyNodeId,
-  AnyNode as AnyNodeSchema,
   type AnyNodeType,
   generateId,
-  parseNode,
   SceneMaterial,
 } from '@pascal-app/core/schema'
 import type { SceneMeta } from '../storage/types'
 import { InMemoryAgentSession } from './agent-session'
+import { parseRegisteredNode } from './parse-registered-node'
 
 export type ValidationError = { nodeId: string; path: string; message: string }
 export type ValidationResult = {
@@ -488,7 +487,7 @@ export class SceneBridge {
           )
         materialUpserts.set(parsed.data.id, parsed.data)
       } else if (p.op === 'create') {
-        const res = parseNode(p.node)
+        const res = parseRegisteredNode(p.node)
         if (!res.success) {
           throw new Error(
             `invalid patch: patches[${i}] create node failed schema: ${res.error.message}`,
@@ -691,7 +690,7 @@ export class SceneBridge {
       if (node.type === 'site' && node.visible === false) {
         warnings.push({ nodeId: id, path: 'visible', message: HIDDEN_SITE_NOTE })
       }
-      const res = AnyNodeSchema.safeParse(node)
+      const res = parseRegisteredNode(node)
       if (res.success) continue
       for (const issue of res.error.issues) {
         errors.push({
