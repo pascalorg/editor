@@ -69,6 +69,21 @@ function fakeLoader(fail: (url: string) => boolean = () => false) {
   return { requests, loadMesh }
 }
 
+/** The meshes in `root` drawn from the requests `which` picks: read, or copied sharing geometry. */
+function drawnFrom(
+  root: Object3D,
+  requests: ReturnType<typeof fakeLoader>['requests'],
+  which: (request: ReturnType<typeof fakeLoader>['requests'][number]) => boolean,
+): Mesh[] {
+  const geometries = new Set(requests.filter(which).map(({ object }) => (object as Mesh).geometry))
+  const drawn: Mesh[] = []
+  root.traverse((object) => {
+    if ((object as Mesh).isMesh && geometries.has((object as Mesh).geometry))
+      drawn.push(object as Mesh)
+  })
+  return drawn
+}
+
 const vector = ([x, y, z]: readonly number[]) => new Vector3(x, y, z)
 const frameMatrix = (frame: Frame) =>
   new Matrix4()
@@ -326,7 +341,7 @@ describe('mesh visuals', () => {
     expect(requests.map(({ url, format }) => `${format} ${url}`).sort()).toEqual(
       [
         `stl ${MESH.chassis}`,
-        `dae ${MESH.wheel}`,
+        // Both wheels name one file in one colour: it is read once.
         `dae ${MESH.wheel}`,
         `obj ${MESH.mast}`,
         `obj ${MESH.lidar}`,
@@ -350,16 +365,15 @@ describe('mesh visuals', () => {
     )
     await built.ready
     mount(built.root, IDENTITY)
+    // Every mesh drawn from a file: the one read and the copies sharing its geometry.
     const boundsOf = (url: string) =>
-      requests
-        .filter((request) => request.url === url)
-        .map(({ object }) => {
-          const box = new Box3().setFromObject(object, true)
-          return {
-            centre: box.getCenter(new Vector3()).toArray() as Vec3,
-            size: box.getSize(new Vector3()).toArray() as Vec3,
-          }
-        })
+      drawnFrom(built.root, requests, (request) => request.url === url).map((object) => {
+        const box = new Box3().setFromObject(object, true)
+        return {
+          centre: box.getCenter(new Vector3()).toArray() as Vec3,
+          size: box.getSize(new Vector3()).toArray() as Vec3,
+        }
+      })
     // A 0.1 × 0.2 × 0.3 box in each visual's frame, seen in the node frame (URDF z is node y).
     // Geometry is float32, hence a micrometre.
     const GEOMETRY = 1e-6
@@ -403,11 +417,8 @@ describe('mesh visuals', () => {
     expect(built.failed).toEqual([
       expect.objectContaining({ link: 'base_link', url: MESH.chassis }),
     ])
-    let inTree = 0
-    built.root.traverse((object) => {
-      if (requests.some((request) => request.object === object && request.url !== MESH.chassis))
-        inTree++
-    })
-    expect(inTree).toBe(4)
+    expect(drawnFrom(built.root, requests, (request) => request.url !== MESH.chassis)).toHaveLength(
+      4,
+    )
   })
 })
