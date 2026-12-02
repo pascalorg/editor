@@ -9,6 +9,8 @@ function attributes(part: PlainMeshPart) {
     part.uvs2,
     part.indices,
     part.localMatrix,
+    part.instanceMatrices,
+    part.instanceColors,
   ].filter((value) => value !== undefined)
 }
 
@@ -36,10 +38,19 @@ export function cloneGeometryResult(result: PlainGeometryResult): PlainGeometryR
   return structuredClone(result)
 }
 
-function point(part: PlainMeshPart, offset: number): [number, number, number] {
-  const x = part.positions[offset]!
-  const y = part.positions[offset + 1]!
-  const z = part.positions[offset + 2]!
+function point(part: PlainMeshPart, offset: number, instance = 0): [number, number, number] {
+  let x = part.positions[offset]!,
+    y = part.positions[offset + 1]!,
+    z = part.positions[offset + 2]!
+  const im = part.instanceMatrices
+  if (im) {
+    const i = instance * 16
+    const px = im[i]! * x + im[i + 4]! * y + im[i + 8]! * z + im[i + 12]!
+    const py = im[i + 1]! * x + im[i + 5]! * y + im[i + 9]! * z + im[i + 13]!
+    z = im[i + 2]! * x + im[i + 6]! * y + im[i + 10]! * z + im[i + 14]!
+    x = px
+    y = py
+  }
   const m = part.localMatrix
   return m
     ? [
@@ -61,14 +72,19 @@ export function geometryBounds(parts: readonly PlainMeshPart[]): GeometryBounds 
   ]
   let count = 0
   for (const part of parts) {
-    for (let offset = 0; offset < part.positions.length; offset += 3) {
-      const position = point(part, offset)
-      for (let axis = 0; axis < 3; axis++) {
-        bounds[axis] = Math.min(bounds[axis]!, position[axis]!)
-        bounds[axis + 3] = Math.max(bounds[axis + 3]!, position[axis]!)
+    for (
+      let instance = 0;
+      instance < (part.instanceMatrices ? part.instanceMatrices.length / 16 : 1);
+      instance++
+    )
+      for (let offset = 0; offset < part.positions.length; offset += 3) {
+        const position = point(part, offset, instance)
+        for (let axis = 0; axis < 3; axis++) {
+          bounds[axis] = Math.min(bounds[axis]!, position[axis]!)
+          bounds[axis + 3] = Math.max(bounds[axis + 3]!, position[axis]!)
+        }
+        count++
       }
-      count++
-    }
   }
   return count ? bounds : [0, 0, 0, 0, 0, 0]
 }
@@ -211,6 +227,26 @@ export function validateGeometryResult(result: PlainGeometryResult): void {
       )
       check(typeof range.subId === 'string' && range.subId.length > 0, 'missing pick sub-ID')
     }
+    if (part.instanceMatrices) {
+      check(
+        part.instanceMatrices instanceof Float32Array && part.instanceMatrices.length % 16 === 0,
+        'invalid instance matrices',
+      )
+      for (let i = 0; i < part.instanceMatrices.length; i += 16)
+        check(
+          part.instanceMatrices[i + 3] === 0 &&
+            part.instanceMatrices[i + 7] === 0 &&
+            part.instanceMatrices[i + 11] === 0 &&
+            part.instanceMatrices[i + 15] === 1,
+          'instance matrix must be affine',
+        )
+    }
+    if (part.instanceColors)
+      check(
+        part.instanceColors instanceof Float32Array &&
+          part.instanceColors.length === ((part.instanceMatrices?.length ?? 0) / 16) * 3,
+        'invalid instance colors',
+      )
     if (part.localMatrix) {
       check(
         part.localMatrix instanceof Float64Array && part.localMatrix.length === 16,
@@ -244,7 +280,12 @@ export function validateGeometryResult(result: PlainGeometryResult): void {
     boundsValid(part.bounds)
     for (let offset = 0; offset < part.positions.length; offset += 3) {
       contains(part.bounds, part.positions.subarray(offset, offset + 3))
-      contains(result.bounds, point(part, offset))
+      for (
+        let instance = 0;
+        instance < (part.instanceMatrices ? part.instanceMatrices.length / 16 : 1);
+        instance++
+      )
+        contains(result.bounds, point(part, offset, instance))
     }
   }
   collectGeometryTransferables(result)

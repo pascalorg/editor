@@ -58,6 +58,9 @@ export interface PlainMeshPart {
   uvs?: Float32Array
   uvs2?: Float32Array
   indices?: Uint16Array | Uint32Array
+  /** One column-major local matrix per instance; shared vertex buffers stay unexpanded. */
+  instanceMatrices?: Float32Array
+  instanceColors?: Float32Array
   /** Column-major affine transform from part coordinates to result coordinates. */
   localMatrix?: Float64Array
   /** Contains positions BEFORE localMatrix. */

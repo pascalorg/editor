@@ -65,3 +65,19 @@ test('painting a slot changes appearance while reusing shape buffers', () => {
   disposeObject3DResources(first)
   disposeObject3DResources(second)
 })
+
+test('script instance matrices survive the adapter without expanding vertices', () => {
+  const result = triangle()
+  result.parts[0]!.instanceMatrices = new Float32Array([
+    1, 0, 0, 0, 0, 1, 0, 0, 0, 0, 1, 0, 0, 0, 0, 1, 1, 0, 0, 0, 0, 1, 0, 0, 0, 0, 1, 0, 10, 0, 0, 1,
+  ])
+  result.bounds = [0, 0, 0, 11, 1, 0]
+  const root = plainGeometryToObject3D(result, 'script')
+  const mesh = root.children[0] as import('three').InstancedMesh
+  expect(mesh.isInstancedMesh).toBe(true)
+  expect(mesh.count).toBe(2)
+  expect(mesh.geometry.getAttribute('position').count).toBe(3)
+  expect(mesh.instanceMatrix.array[28]).toBe(10)
+  expect(mesh.userData.nodeId).toBe('script')
+  disposeObject3DResources(root)
+})

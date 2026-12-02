@@ -300,3 +300,20 @@ test('plain animated parts preserve hierarchy, colors and independent transfer o
   result.groups = [{ ...result.groups[0]!, parentId: part.partId }]
   expect(() => validateGeometryResult(result)).toThrow('cyclic hierarchy')
 })
+
+test('instanced buffers transfer without expansion and include every transformed copy in bounds', () => {
+  const result = triangle()
+  result.parts[0]!.instanceMatrices = new Float32Array([
+    1, 0, 0, 0, 0, 1, 0, 0, 0, 0, 1, 0, 0, 0, 0, 1, 2, 0, 0, 0, 0, 3, 0, 0, 0, 0, 1, 0, 10, 4, 0, 1,
+  ])
+  result.parts[0]!.instanceColors = new Float32Array([1, 0, 0, 0, 1, 0])
+  result.bounds = geometryBounds(result.parts)
+  expect(result.bounds).toEqual([0, 0, 0, 12, 7, 0])
+  validateGeometryResult(result)
+  const owned = cloneGeometryResult(result)
+  const transferred = structuredClone(owned, { transfer: collectGeometryTransferables(owned) })
+  expect(transferred).toEqual(result)
+  expect(result.parts[0]!.positions.length).toBe(9)
+  result.parts[0]!.instanceMatrices[15] = 0
+  expect(() => validateGeometryResult(result)).toThrow('affine')
+})

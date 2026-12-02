@@ -6,6 +6,7 @@ import type {
   GeometryScriptParamSpec,
   GeometryScriptParamValue,
 } from '@pascal-app/core'
+import type { PlainGeometryResult } from '@pascal-app/core/geometry'
 import { type Ring, union } from '@pascal-app/core/polygon-boolean'
 import {
   GEOMETRY_MANIFEST_MAX_BYTES,
@@ -23,6 +24,7 @@ import * as BufferGeometryUtils from 'three/examples/jsm/utils/BufferGeometryUti
 import { ADDITION, Brush, DIFFERENCE, Evaluator, INTERSECTION, SUBTRACTION } from 'three-bvh-csg'
 import { type Coverage, measureCoverage } from './coverage'
 import { cutToRegion, hostRegion } from './cut'
+import { scriptPlainGeometry } from './plain-geometry'
 import { type ModuleTable, transformModule } from './transform'
 import { readUsageShape } from './usage-shape'
 
@@ -44,7 +46,10 @@ export type GeometryScriptCompileInput = {
   usageShape?: boolean
 }
 
-export type GeometryScriptCompileOutput = CompiledGeometryScript & { glb: ArrayBuffer }
+export type GeometryScriptCompileOutput = CompiledGeometryScript & {
+  glb: ArrayBuffer
+  geometry?: PlainGeometryResult
+}
 
 /**
  * Bounds against a runaway script, not against big objects: a stadium roof or a
@@ -1139,6 +1144,7 @@ export async function finishBuild({
   const glb = await exportGlb(root, clips)
   return {
     glb,
+    geometry: scriptPlainGeometry(root),
     sha256: await digest(glb),
     script: await digest(new TextEncoder().encode(code)),
     language,
