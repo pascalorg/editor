@@ -168,7 +168,8 @@ test('slab top, side and skirt are collected with shared defaults; a transparent
   const [, side, skirt] = first.children as Mesh[]
   expect(side!.material).toBe((second.children[1] as Mesh).material)
   expect(side!.material).toBe(skirt!.material)
-  expect(side!.geometry).not.toBe((second.children[1] as Mesh).geometry)
+  expect(side!.geometry).toBe((second.children[1] as Mesh).geometry)
+  expect(side!.geometry.userData.shared).toBe(true)
 
   root.add(first)
   sceneRegistry.nodes.set(slab.id, first)

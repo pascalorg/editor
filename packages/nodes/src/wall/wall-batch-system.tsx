@@ -6,6 +6,8 @@ import {
   emitter,
   getLibraryMaterialsVersion,
   sceneRegistry,
+  useLiveNodeOverrides,
+  useLiveTransforms,
   useScene,
   type WallNode,
 } from '@pascal-app/core'
@@ -257,6 +259,15 @@ export function collectTintedWalls(wallIds: ReadonlySet<string>): Set<string> {
   // A paint preview spreads past the hovered wall (a room's walls): each one it
   // repaints has to draw itself, or the merged copy hides the preview.
   for (const id of wallIds) if (isSlotPaintPreviewActive(id)) tinted.add(id)
+
+  // Live moves and property overrides release the wall immediately so the merged
+  // mesh never shows stale geometry beside the live wall.
+  for (const id of useLiveTransforms.getState().transforms.keys()) {
+    if (wallIds.has(id)) tinted.add(id)
+  }
+  for (const id of useLiveNodeOverrides.getState().overrides.keys()) {
+    if (wallIds.has(id)) tinted.add(id)
+  }
 
   return tinted
 }

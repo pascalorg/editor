@@ -141,13 +141,18 @@ for (const degrees of [90, 135, 60])
         // Wall A ends at the corner, so its corner edge is the window's +x side (it faces front).
         const toCorner = (box: THREE.Box3) => box.max.x - onA.position[0]
         const glassReach = Math.max(...boxes('glass').map(toCorner))
-        // A jamb: tall and narrow, at the corner edge (the rails run along the head and foot).
-        const jambAtCorner = boxes('frame').some(
-          (box) =>
-            toCorner(box) > onA.width / 2 - 1e-6 &&
-            box.max.y - box.min.y > onA.height / 2 &&
-            box.max.x - box.min.x < onA.width / 2,
+        // A jamb: frame geometry standing at mid-height along the corner edge.
+        const frameMeshes: THREE.Mesh[] = []
+        mesh.traverse((child) => {
+          if (child instanceof THREE.Mesh && child !== mesh && child.userData.slotId === 'frame')
+            frameMeshes.push(child)
+        })
+        const cornerProbeX = onA.position[0] + onA.width / 2 - onA.frameThickness / 2
+        const jambRay = new THREE.Raycaster(
+          new THREE.Vector3(cornerProbeX, onA.position[1], 2),
+          new THREE.Vector3(0, 0, -1),
         )
+        const jambAtCorner = jambRay.intersectObjects(frameMeshes).length > 0
         if (post === 'none') {
           expect(glassReach).toBeCloseTo(onA.width / 2, 6)
           expect(jambAtCorner).toBe(false)

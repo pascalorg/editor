@@ -2,8 +2,10 @@ import {
   type AnyNode,
   type AnyNodeId,
   beamTopElevation,
+  type CeilingNode,
   type ChimneyNode,
   type CupolaNode,
+  type DoorNode,
   type DormerNode,
   type DownspoutNode,
   type FenceFeatureNode,
@@ -15,7 +17,9 @@ import {
   isScriptedNode,
   type RidgeVentNode,
   type RoofSegmentNode,
+  type SlabNode,
   type SolarPanelNode,
+  type WallNode,
   type WindowNode,
 } from '@pascal-app/core'
 import {
@@ -30,8 +34,17 @@ import { buildPlainBeamGeometry } from './beam/plain-geometry'
 import { buildPlainBlockGeometry } from './block/plain-geometry'
 import { buildPlainBoxVentGeometry } from './box-vent/plain-geometry'
 import { buildPlainCabinetGeometry } from './cabinet/plain-geometry'
+import {
+  buildPlainCeilingGeometry,
+  resolveCeilingGeometryDependenciesForNodes,
+} from './ceiling/plain-geometry'
 import { buildPlainChimneyGeometry, chimneySegmentLocalPose } from './chimney/plain-geometry'
+import { buildPlainColumnGeometry } from './column/plain-geometry'
 import { buildPlainCupolaGeometry } from './cupola/plain-geometry'
+import {
+  buildPlainDoorGeometry,
+  resolveDoorGeometryDependenciesForNodes,
+} from './door/plain-geometry'
 import { buildPlainDormerGeometry } from './dormer/plain-geometry'
 import {
   buildPlainDownspoutGeometry,
@@ -72,23 +85,53 @@ import {
 import { resolveRecipeDependencies } from './shared/recipe-dependencies'
 import { slopeSeatedSegmentLocalPose } from './shared/roof-accessory-plain'
 import { buildPlainShelfGeometry } from './shelf/plain-geometry'
+import { buildPlainSlabGeometry } from './slab/plain-geometry'
 import {
   buildPlainSolarPanelGeometry,
   solarPanelSegmentLocalPose,
 } from './solar-panel/plain-geometry'
 import { buildPlainStairGeometry, buildPlainStairSegmentGeometry } from './stair/plain-geometry'
 import { buildPlainTurbineVentGeometry } from './turbine-vent/plain-geometry'
+import {
+  buildPlainWallGeometry,
+  resolveWallGeometryDependenciesForNodes,
+} from './wall/plain-geometry'
+import {
+  buildPlainWindowGeometry,
+  resolveWindowGeometryDependenciesForNodes,
+} from './window/plain-geometry'
 
 export { type BeamGeometryDeps, buildPlainBeamGeometry } from './beam/plain-geometry'
 export { buildPlainBlockGeometry } from './block/plain-geometry'
 export { type BoxVentGeometryDeps, buildPlainBoxVentGeometry } from './box-vent/plain-geometry'
 export { buildPlainCabinetGeometry } from './cabinet/plain-geometry'
 export {
+  buildPlainCeilingGeometry,
+  CEILING_CAP_MESH,
+  CEILING_REGION_MESH,
+  type CeilingGeometryDeps,
+  ceilingMaterialSlots,
+  resolveCeilingGeometryDependencies,
+  resolveCeilingGeometryDependenciesForNodes,
+} from './ceiling/plain-geometry'
+export {
   buildChimneyPlainResult,
   buildPlainChimneyGeometry,
   type ChimneyGeometryDeps,
 } from './chimney/plain-geometry'
+export {
+  buildColumnDraft,
+  buildPlainColumnGeometry,
+  columnMaterialSlots,
+} from './column/plain-geometry'
 export { buildPlainCupolaGeometry, type CupolaGeometryDeps } from './cupola/plain-geometry'
+export {
+  buildPlainDoorGeometry,
+  type DoorGeometryDeps,
+  doorMaterialSlots,
+  resolveDoorGeometryDependencies,
+  resolveDoorGeometryDependenciesForNodes,
+} from './door/plain-geometry'
 export { buildPlainDormerGeometry, type DormerGeometryDeps } from './dormer/plain-geometry'
 export {
   buildPlainDownspoutGeometry,
@@ -139,6 +182,11 @@ export {
 } from './roof/plain-geometry'
 export { buildPlainShelfGeometry } from './shelf/plain-geometry'
 export {
+  buildPlainSlabGeometry,
+  resolveSlabGeometryContext,
+  type SlabGeometryDeps,
+} from './slab/plain-geometry'
+export {
   buildPlainSolarPanelGeometry,
   type SolarPanelGeometryDeps,
 } from './solar-panel/plain-geometry'
@@ -147,6 +195,20 @@ export {
   buildPlainTurbineVentGeometry,
   type TurbineVentGeometryDeps,
 } from './turbine-vent/plain-geometry'
+export {
+  buildPlainWallGeometry,
+  buildWallPlainInput,
+  resolveWallGeometryDependenciesForNodes,
+  type WallGeometryDeps,
+  wallMaterialSlots,
+} from './wall/plain-geometry'
+export {
+  buildPlainWindowGeometry,
+  resolveWindowGeometryDependencies,
+  resolveWindowGeometryDependenciesForNodes,
+  type WindowGeometryDeps,
+  windowMaterialSlots,
+} from './window/plain-geometry'
 
 const yAxis = new Vector3(0, 1, 0)
 const identityMatrix = new Matrix4()
@@ -210,6 +272,12 @@ export function registerPlainGeometryBuilders(registry: PlainGeometryRegistry): 
   try {
     removers.push(registry.register('roof', buildPlainRoofGeometry))
     removers.push(registry.register('roof-segment', buildPlainRoofSegmentGeometry))
+    removers.push(registry.register('door', buildPlainDoorGeometry))
+    removers.push(registry.register('window', buildPlainWindowGeometry))
+    removers.push(registry.register('column', buildPlainColumnGeometry))
+    removers.push(registry.register('ceiling', buildPlainCeilingGeometry))
+    removers.push(registry.register('slab', buildPlainSlabGeometry))
+    removers.push(registry.register('wall', buildPlainWallGeometry))
     removers.push(registry.register('stair', buildPlainStairGeometry))
     removers.push(registry.register('stair-segment', buildPlainStairSegmentGeometry))
     removers.push(registry.register('procedural-item', buildPlainProceduralGeometry))
@@ -296,6 +364,55 @@ export function createBuiltinGeometryBuilder(
 
     const builder = registry.get(node.type)
     if (!builder) return undefined
+
+    if (node.type === 'door') {
+      const deps = resolveDoorGeometryDependenciesForNodes(node as DoorNode, nodes)
+      return builder({
+        node,
+        deps: deps as unknown as JsonValue,
+        detail: 'high',
+        depsVersion: 'export',
+      })
+    }
+
+    if (node.type === 'window') {
+      const deps = resolveWindowGeometryDependenciesForNodes(node as WindowNode, nodes)
+      return builder({
+        node,
+        deps: deps as unknown as JsonValue,
+        detail: 'high',
+        depsVersion: 'export',
+      })
+    }
+
+    if (node.type === 'ceiling') {
+      const deps = resolveCeilingGeometryDependenciesForNodes(node as CeilingNode, nodes)
+      return builder({
+        node,
+        deps: deps as unknown as JsonValue,
+        detail: 'high',
+        depsVersion: 'export',
+      })
+    }
+
+    if (node.type === 'slab') {
+      return builder({
+        node: node as SlabNode,
+        deps: { nodes } as unknown as JsonValue,
+        detail: 'high',
+        depsVersion: 'export',
+      })
+    }
+
+    if (node.type === 'wall') {
+      const deps = resolveWallGeometryDependenciesForNodes(node as WallNode, nodes)
+      return builder({
+        node: node as WallNode,
+        deps: deps as unknown as JsonValue,
+        detail: 'high',
+        depsVersion: 'export',
+      })
+    }
 
     if (node.type === 'beam') {
       const top = beamTopElevation(nodes as Record<AnyNodeId, AnyNode>, node)

@@ -11,6 +11,7 @@ import {
   notifyNodeGeometryRebuilt,
   type PlainGeometryAppearance,
   registerMaterialCacheCleanup,
+  useLibraryMaterialsVersion,
 } from '@pascal-app/viewer'
 import { plainToGroupedGeometry } from '@pascal-app/viewer/geometry'
 import { type DependencyList, useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react'
@@ -85,15 +86,27 @@ export function usePlainSlotMaterials(
   side: PlainMeshPart['side'] = 'front',
 ): Material[] {
   const [cacheVersion, setCacheVersion] = useState(0)
+  const libraryVersion = useLibraryMaterialsVersion()
   useEffect(() => registerMaterialCacheCleanup(() => setCacheVersion((v) => v + 1)), [])
 
   const { materials, shading, textures, colorPreset, sceneTheme } = appearance
   return useMemo(() => {
     void cacheVersion
+    void libraryVersion
     if (!slots || slots.length === 0) return []
     const resolvedAppearance = { materials, shading, textures, colorPreset, sceneTheme }
     return slots.map((slot) => materialForGeometrySlot(slot, side, resolvedAppearance))
-  }, [slots, materials, shading, textures, colorPreset, sceneTheme, side, cacheVersion])
+  }, [
+    slots,
+    materials,
+    shading,
+    textures,
+    colorPreset,
+    sceneTheme,
+    side,
+    cacheVersion,
+    libraryVersion,
+  ])
 }
 
 /**

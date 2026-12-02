@@ -18,7 +18,49 @@ import {
   sphere,
   tube,
 } from '../../lib/hardware-geometry'
+import { buildDoorDraft } from './door-recipe'
 import { buildDoorPreviewMesh, DoorSystem, poseDoorMovingParts } from './door-system'
+
+function buildDoorDraftAtPose(node: DoorNode): THREE.Group {
+  const draft = buildDoorDraft(node)
+  draft.position.set(...node.position)
+  draft.rotation.set(...node.rotation)
+  return draft
+}
+
+function hardwareBoundsAndTriangles(root: THREE.Object3D): { box: THREE.Box3; triangles: number } {
+  root.updateMatrixWorld(true)
+  const box = new THREE.Box3()
+  const point = new THREE.Vector3()
+  let triangles = 0
+  root.traverse((part) => {
+    if (part instanceof THREE.Mesh && part.userData.slotId === 'hardware') {
+      const pos = part.geometry.getAttribute('position')
+      if (!pos || pos.count === 0) return
+      triangles += (part.geometry.index?.count ?? pos.count) / 3
+      for (let i = 0; i < pos.count; i++) {
+        point.fromBufferAttribute(pos, i).applyMatrix4(part.matrixWorld)
+        box.expandByPoint(point)
+      }
+    }
+  })
+  return { box, triangles }
+}
+
+function expectMergedHardwareParity(node: DoorNode, draft: THREE.Object3D) {
+  const merged = buildDoorPreviewMesh(node)
+  try {
+    const d = hardwareBoundsAndTriangles(draft)
+    const m = hardwareBoundsAndTriangles(merged)
+    expect(m.triangles).toBe(d.triangles)
+    if (d.triangles > 0) {
+      expect(m.box.min.distanceTo(d.box.min)).toBeLessThan(1e-5)
+      expect(m.box.max.distanceTo(d.box.max)).toBeLessThan(1e-5)
+    }
+  } finally {
+    disposeObject3DResources(merged)
+  }
+}
 
 function swingLeaves(mesh: THREE.Object3D) {
   return mesh.children.filter((child) => child.userData.pascalSwingLeaf)
@@ -54,12 +96,13 @@ for (const doorType of ['hinged', 'double', 'french'] as const) {
           rotation: [0, 0.7, 0],
           handleHeight: 0.9,
         })
-        const closed = buildDoorPreviewMesh(node)
+        const closed = buildDoorDraftAtPose(node)
         const closedLeaves = swingLeaves(closed)
         const saved = JSON.stringify(node)
         for (const angle of [0, Math.PI / 4, Math.PI / 2]) {
-          const mesh = buildDoorPreviewMesh({ ...node, swingAngle: angle })
+          const mesh = buildDoorDraftAtPose({ ...node, swingAngle: angle })
           mesh.updateMatrixWorld(true)
+          expectMergedHardwareParity({ ...node, swingAngle: angle }, mesh)
           for (const [i, leaf] of swingLeaves(mesh).entries()) {
             const hingeSign = Math.sign(leaf.position.x)
             const face = swingDirection === 'inward' ? 1 : -1
@@ -163,8 +206,9 @@ test('roses seat on the carved segment at the handle height, on both faces', () 
       { ...segment, heightRatio: 1, panelDepth: 0.035 },
     ],
   })
-  const mesh = buildDoorPreviewMesh(node)
+  const mesh = buildDoorDraftAtPose(node)
   mesh.updateMatrixWorld(true)
+  expectMergedHardwareParity(node, mesh)
   const panels: THREE.Mesh[] = []
   mesh.traverse((part) => {
     if (part instanceof THREE.Mesh && part.userData.slotId === 'panel') panels.push(part)
@@ -199,8 +243,9 @@ for (const doorType of ['hinged', 'double', 'french'] as const) {
               panicBarHeight: 0.95,
             })
             for (const swingAngle of [0, Math.PI / 4, Math.PI / 2]) {
-              const mesh = buildDoorPreviewMesh({ ...node, swingAngle })
+              const mesh = buildDoorDraftAtPose({ ...node, swingAngle })
               mesh.updateMatrixWorld(true)
+              expectMergedHardwareParity({ ...node, swingAngle }, mesh)
               const face = swingDirection === 'inward' ? 1 : -1
               for (const leaf of swingLeaves(mesh)) {
                 const leafWidth =
@@ -313,8 +358,9 @@ for (const doorType of ['hinged', 'double', 'french'] as const) {
           let previousDistance = 0
           let previousBend = Math.PI
           for (const swingAngle of [0, Math.PI / 4, Math.PI / 2]) {
-            const mesh = buildDoorPreviewMesh({ ...node, swingAngle })
+            const mesh = buildDoorDraftAtPose({ ...node, swingAngle })
             mesh.updateMatrixWorld(true)
+            expectMergedHardwareParity({ ...node, swingAngle }, mesh)
             const leaf = swingLeaves(mesh)[0]!
             const body = leaf.children.find(
               (part): part is THREE.Mesh =>
@@ -417,8 +463,9 @@ for (const doorType of ['hinged', 'double', 'french'] as const) {
 
 test('unreachable closer anchors clamp to full extension with finite fixed-length geometry', () => {
   const node = DoorNode.parse({ doorCloser: true, frameDepth: 0.01, swingAngle: Math.PI / 2 })
-  const mesh = buildDoorPreviewMesh(node)
-  const closed = buildDoorPreviewMesh({ ...node, swingAngle: 0 })
+  const mesh = buildDoorDraftAtPose(node)
+  const closed = buildDoorDraftAtPose({ ...node, swingAngle: 0 })
+  expectMergedHardwareParity(node, mesh)
   mesh.updateMatrixWorld(true)
   const leaf = swingLeaves(mesh)[0]!
   const main = leaf.children.find(
@@ -473,7 +520,8 @@ test('closer is omitted when disabled or the leaf has no content', () => {
 test('barn rail stops are rollers centred on the two fixed rail ends', () => {
   for (const slideDirection of ['left', 'right'] as const) {
     const node = DoorNode.parse({ doorType: 'barn', slideDirection })
-    const mesh = buildDoorPreviewMesh(node)
+    const mesh = buildDoorDraftAtPose(node)
+    expectMergedHardwareParity(node, mesh)
     const rail = mesh.children.find(
       (part): part is THREE.Mesh =>
         part instanceof THREE.Mesh && part.geometry.type === 'RoundedBoxGeometry',
@@ -505,16 +553,22 @@ test('rebuilding a sibling keeps shared hardware usable and undisposed', async (
   const siblingNode = DoorNode.parse({ id: 'door_shared_sibling' })
   const first = buildDoorPreviewMesh(firstNode)
   const sibling = buildDoorPreviewMesh(siblingNode)
-  const geometries = [leverOnRose(), hingeJambPart(), hingeLeafPart(), pullBar()]
+  const leafHardware = (root: THREE.Object3D) =>
+    swingLeaves(root)[0]!.children.find(
+      (child): child is THREE.Mesh =>
+        child instanceof THREE.Mesh && child.userData.slotId === 'hardware',
+    )!
+  const jambHardware = (root: THREE.Object3D) =>
+    root.children.find(
+      (child): child is THREE.Mesh =>
+        child instanceof THREE.Mesh && child.userData.slotId === 'hardware',
+    )!
+  const sharedGeometries = [leafHardware(sibling).geometry, jambHardware(sibling).geometry]
+  expect(leafHardware(first).geometry).toBe(leafHardware(sibling).geometry)
+  expect(jambHardware(first).geometry).toBe(jambHardware(sibling).geometry)
   let sharedDisposals = 0
-  let ownedDisposals = 0
   const onDispose = () => sharedDisposals++
-  for (const geometry of geometries) geometry.addEventListener('dispose', onDispose)
-  const panel = swingLeaves(first)[0]!.children.find(
-    (child): child is THREE.Mesh =>
-      child instanceof THREE.Mesh && child.userData.slotId === 'panel',
-  )!
-  panel.geometry.addEventListener('dispose', () => ownedDisposals++)
+  for (const geometry of sharedGeometries) geometry.addEventListener('dispose', onDispose)
   sceneRegistry.nodes.set(firstNode.id, first)
   sceneRegistry.nodes.set(siblingNode.id, sibling)
   useScene.setState({
@@ -526,13 +580,10 @@ test('rebuilding a sibling keeps shared hardware usable and undisposed', async (
     await act(async () => {
       await renderer.advanceFrames(1, 1 / 60)
     })
-    expect(ownedDisposals).toBe(1)
-    expect(handles(swingLeaves(first)[0]!)[0]!.geometry).toBe(
-      handles(swingLeaves(sibling)[0]!)[0]!.geometry,
-    )
+    expect(leafHardware(first).geometry).toBe(leafHardware(sibling).geometry)
     disposeObject3DResources(first)
     expect(sharedDisposals).toBe(0)
-    for (const geometry of geometries) {
+    for (const geometry of sharedGeometries) {
       expect(geometry.userData.shared).toBe(true)
       expect(geometry.getAttribute('position').count).toBeGreaterThan(0)
       geometry.computeBoundingBox()
@@ -543,10 +594,13 @@ test('rebuilding a sibling keeps shared hardware usable and undisposed', async (
     expect(
       ray
         .intersectObject(sibling, true)
-        .some((hit) => hit.object instanceof THREE.Mesh && hit.object.geometry === hingeJambPart()),
+        .some(
+          (hit) => hit.object instanceof THREE.Mesh && hit.object.userData.slotId === 'hardware',
+        ),
     ).toBe(true)
   } finally {
-    for (const geometry of geometries) geometry.removeEventListener('dispose', onDispose)
+    for (const geometry of sharedGeometries) geometry.removeEventListener('dispose', onDispose)
+    disposeObject3DResources(sibling)
     await renderer.unmount()
     sceneRegistry.nodes.delete(firstNode.id)
     sceneRegistry.nodes.delete(siblingNode.id)
@@ -558,61 +612,81 @@ for (const doorType of ['pocket', 'sliding', 'folding', 'barn'] as const) {
   for (const slideDirection of ['left', 'right'] as const) {
     test(`${doorType} ${slideDirection}: pulls stay on the moving panel`, () => {
       const node = DoorNode.parse({ doorType, slideDirection })
+      const draft = buildDoorDraftAtPose(node)
       const mesh = buildDoorPreviewMesh(node)
-      const group = mesh.getObjectByName(
-        {
-          pocket: 'door-pocket-leaf',
-          sliding: 'door-sliding-active',
-          folding: 'door-fold-3',
-          barn: 'door-barn-leaf',
-        }[doorType],
-      )!
+      expectMergedHardwareParity(node, draft)
+      const groupName = {
+        pocket: 'door-pocket-leaf',
+        sliding: 'door-sliding-active',
+        folding: 'door-fold-3',
+        barn: 'door-barn-leaf',
+      }[doorType]
+      const draftGroup = draft.getObjectByName(groupName)!
+      const draftHardware = draftGroup.children.filter(
+        (child): child is THREE.Mesh =>
+          child instanceof THREE.Mesh && child.userData.slotId === 'hardware',
+      )
+      expect(draftHardware.length).toBeGreaterThanOrEqual(2)
+      expect(
+        draftHardware.filter(
+          (part) => part.geometry === (doorType === 'barn' ? pullBar() : flushPull()),
+        ),
+      ).toHaveLength(2)
+      if (doorType === 'barn') {
+        expect(draftHardware.filter((part) => part.geometry === roller(0.0425, 0.02))).toHaveLength(
+          2,
+        )
+      } else {
+        for (const part of draftHardware) expect(part.geometry).toBe(flushPull())
+      }
+
+      const group = mesh.getObjectByName(groupName)!
       const hardware = group.children.filter(
         (child): child is THREE.Mesh =>
           child instanceof THREE.Mesh && child.userData.slotId === 'hardware',
       )
-      expect(hardware.length).toBeGreaterThanOrEqual(2)
-      expect(
-        hardware.filter(
-          (part) => part.geometry === (doorType === 'barn' ? pullBar() : flushPull()),
-        ),
-      ).toHaveLength(2)
-      const localPositions = hardware.map((part) => part.position.clone())
+      expect(hardware).toHaveLength(1)
+      const part = hardware[0]!
+      const localPosition = part.position.clone()
       mesh.updateMatrixWorld(true)
-      const closed = hardware.map((part) => part.getWorldPosition(new THREE.Vector3()))
+      const closedCenter = new THREE.Box3().setFromObject(part).getCenter(new THREE.Vector3())
       for (const amount of [0.5, 1, 0]) {
         poseDoorMovingParts(node, mesh, amount)
         mesh.updateMatrixWorld(true)
-        for (const [index, part] of hardware.entries()) {
-          expectVector(part.position, localPositions[index]!)
-          const position = part.getWorldPosition(new THREE.Vector3())
-          if (amount > 0) expect(position.distanceTo(closed[index]!)).toBeGreaterThan(0.01)
-          else expectVector(position, closed[index]!)
-          expect(part.geometry.userData.shared).toBe(true)
-          expect(part.matrixWorld.determinant()).toBeGreaterThan(0)
-        }
+        expectVector(part.position, localPosition)
+        const currentCenter = new THREE.Box3().setFromObject(part).getCenter(new THREE.Vector3())
+        if (amount > 0) expect(currentCenter.distanceTo(closedCenter)).toBeGreaterThan(0.01)
+        else expectVector(currentCenter, closedCenter)
+        expect(part.geometry.userData.shared).toBe(true)
+        expect(part.matrixWorld.determinant()).toBeGreaterThan(0)
       }
-      if (doorType === 'barn') {
-        expect(hardware.filter((part) => part.geometry === roller(0.0425, 0.02))).toHaveLength(2)
-      } else {
-        for (const part of hardware) expect(part.geometry).toBe(flushPull())
-      }
+      disposeObject3DResources(mesh)
     })
   }
 }
 
 for (const doorType of ['garage-sectional', 'garage-tiltup', 'garage-rollup'] as const) {
   test(`${doorType}: tracks use rounded shared geometry`, () => {
-    const mesh = buildDoorPreviewMesh(DoorNode.parse({ doorType }))
+    const node = DoorNode.parse({ doorType })
+    const draft = buildDoorDraftAtPose(node)
+    const draftTracks = draft.children.filter(
+      (child): child is THREE.Mesh =>
+        child instanceof THREE.Mesh && child.userData.slotId === 'hardware',
+    )
+    expect(draftTracks.length).toBeGreaterThan(0)
+    for (const track of draftTracks) {
+      expect(track.geometry.type).toBe('RoundedBoxGeometry')
+      expect(track.geometry.userData.shared).toBe(true)
+    }
+    const mesh = buildDoorPreviewMesh(node)
     const tracks = mesh.children.filter(
       (child): child is THREE.Mesh =>
         child instanceof THREE.Mesh && child.userData.slotId === 'hardware',
     )
-    expect(tracks.length).toBeGreaterThan(0)
-    for (const track of tracks) {
-      expect(track.geometry.type).toBe('RoundedBoxGeometry')
-      expect(track.geometry.userData.shared).toBe(true)
-    }
+    expect(tracks).toHaveLength(1)
+    expect(tracks[0]!.geometry.userData.shared).toBe(true)
+    expectMergedHardwareParity(node, draft)
+    disposeObject3DResources(mesh)
   })
 }
 
@@ -642,7 +716,9 @@ test('shaped openings omit the matching leaf and jamb hinge together', () => {
       openingTopRadii: [0.3, 0],
     },
   ]) {
-    const mesh = buildDoorPreviewMesh(DoorNode.parse(patch))
+    const node = DoorNode.parse(patch)
+    const mesh = buildDoorDraftAtPose(node)
+    expectMergedHardwareParity(node, mesh)
     for (const leaf of swingLeaves(mesh)) {
       const fixed = mesh.children.filter(
         (part) =>
@@ -657,19 +733,29 @@ test('shaped openings omit the matching leaf and jamb hinge together', () => {
 })
 
 test('default hinged door stays within its measured triangle budget with 10 percent headroom', () => {
-  const mesh = buildDoorPreviewMesh(DoorNode.parse({}))
-  let triangles = 0
+  const node = DoorNode.parse({})
+  const draft = buildDoorDraftAtPose(node)
   let levers = 0
   let hingeParts = 0
-  mesh.traverse((part) => {
-    if (!(part instanceof THREE.Mesh) || part.material === mesh.material) return
-    triangles += (part.geometry.index?.count ?? part.geometry.getAttribute('position').count) / 3
+  draft.traverse((part) => {
+    if (!(part instanceof THREE.Mesh)) return
     if (part.geometry === leverOnRose()) levers++
     else if (part.geometry === hingeLeafPart() || part.geometry === hingeJambPart()) hingeParts++
   })
   expect(levers).toBe(2)
   expect(hingeParts).toBe(6)
+
+  const mesh = buildDoorPreviewMesh(node)
+  let triangles = 0
+  let visualMeshes = 0
+  mesh.traverse((part) => {
+    if (!(part instanceof THREE.Mesh) || part === mesh || part.name === 'cutout') return
+    visualMeshes++
+    triangles += (part.geometry.index?.count ?? part.geometry.getAttribute('position').count) / 3
+  })
+  expect(visualMeshes).toBeLessThanOrEqual(5)
   expect(triangles).toBeLessThanOrEqual(Math.ceil(3496 * 1.1))
+  disposeObject3DResources(mesh)
 })
 
 for (const doorType of ['pocket', 'sliding', 'folding'] as const) {
@@ -685,9 +771,14 @@ for (const doorType of ['pocket', 'sliding', 'folding'] as const) {
           panelInset: 0.01,
           panelDepth: 0.02,
         }
-        const mesh = buildDoorPreviewMesh(
-          DoorNode.parse({ doorType, slideDirection, contentPadding, segments: [segment] }),
-        )
+        const node = DoorNode.parse({
+          doorType,
+          slideDirection,
+          contentPadding,
+          segments: [segment],
+        })
+        const mesh = buildDoorDraftAtPose(node)
+        expectMergedHardwareParity(node, mesh)
         const group = mesh.getObjectByName(
           { pocket: 'door-pocket-leaf', sliding: 'door-sliding-active', folding: 'door-fold-3' }[
             doorType
@@ -754,7 +845,9 @@ test('panic defaults preserve loading legacy doors and match explicit crossbar w
 })
 
 test('a panic bar leaves the push face without a lever; the pull face keeps it', () => {
-  const mesh = buildDoorPreviewMesh(DoorNode.parse({ panicBar: true }))
+  const node = DoorNode.parse({ panicBar: true })
+  const mesh = buildDoorDraftAtPose(node)
+  expectMergedHardwareParity(node, mesh)
   const levers = handles(swingLeaves(mesh)[0]!)
   expect(levers).toHaveLength(1)
   expect(levers[0]!.position.z).toBeLessThan(0)
@@ -770,8 +863,9 @@ for (const [handleStyle, build] of [
   for (const panicBar of [false, true]) {
     test(`${handleStyle} panic=${panicBar}: selected handles occupy both faces except the panic push face`, () => {
       const node = DoorNode.parse({ handleStyle, panicBar, handleHeight: 0.94 })
-      const root = buildDoorPreviewMesh(node)
+      const root = buildDoorDraftAtPose(node)
       root.updateMatrixWorld(true)
+      expectMergedHardwareParity(node, root)
       const selected: THREE.Mesh[] = []
       root.traverse((part) => {
         if (part instanceof THREE.Mesh && part.geometry === build()) selected.push(part)
@@ -783,11 +877,11 @@ for (const [handleStyle, build] of [
         expect(handle.matrixWorld.determinant()).toBeGreaterThan(0)
       }
       let disabledHandles = 0
-      buildDoorPreviewMesh({ ...node, handle: false }).traverse((part) => {
+      buildDoorDraftAtPose({ ...node, handle: false }).traverse((part) => {
         if (part instanceof THREE.Mesh && part.geometry === build()) disabledHandles++
       })
       expect(disabledHandles).toBe(0)
-      const pocket = buildDoorPreviewMesh({ ...node, doorType: 'pocket' })
+      const pocket = buildDoorDraftAtPose({ ...node, doorType: 'pocket' })
       let cups = 0
       pocket.traverse((part) => {
         if (part instanceof THREE.Mesh && part.geometry === flushPull()) cups++
@@ -798,8 +892,10 @@ for (const [handleStyle, build] of [
 }
 
 test('default handles seat on the broad stile rather than floating above its panel', () => {
-  const root = buildDoorPreviewMesh(DoorNode.parse({}))
+  const node = DoorNode.parse({})
+  const root = buildDoorDraftAtPose(node)
   root.updateMatrixWorld(true)
+  expectMergedHardwareParity(node, root)
   for (const handle of handles(swingLeaves(root)[0]!)) {
     expect(Math.abs(handle.getWorldPosition(new THREE.Vector3()).z)).toBeCloseTo(0.02, 6)
   }

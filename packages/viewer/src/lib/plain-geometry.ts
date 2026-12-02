@@ -1,4 +1,4 @@
-import type { GeometryContext } from '@pascal-app/core'
+import { type GeometryContext, getMaterialPresetByRef } from '@pascal-app/core'
 import {
   geometryBufferHash,
   type MaterialSlotDescriptor,
@@ -29,6 +29,7 @@ import {
 import {
   type ColorPreset,
   createMaterial,
+  createMaterialFromPreset,
   createMaterialFromPresetRef,
   createSurfaceRoleMaterial,
   glassMaterial,
@@ -69,6 +70,27 @@ function resolveThreeSide(side: PlainMeshPart['side']): Side {
   return FrontSide
 }
 
+function createOpaqueMaterialFromPresetRef(
+  materialPreset: string | undefined,
+  shading: RenderShading = 'rendered',
+): Material | null {
+  const preset = getMaterialPresetByRef(materialPreset)
+  if (!preset) return null
+  const { alphaMap: _alphaMap, ...maps } = preset.maps
+  return createMaterialFromPreset(
+    {
+      maps,
+      mapProperties: {
+        ...preset.mapProperties,
+        transparent: false,
+        opacity: 1,
+        side: 0,
+      },
+    },
+    shading,
+  )
+}
+
 /** Shared with every plain-buffer kind; neither slot names nor node IDs fragment this cache. */
 export function materialForGeometrySlot(
   slot: MaterialSlotDescriptor,
@@ -88,7 +110,12 @@ export function materialForGeometrySlot(
   } else {
     resolved = resolveMaterialRef(slot.materialRef, appearance.materials, shading)
     if (!resolved) resolved = resolveMaterialRef(slot.fallbackRef, appearance.materials, shading)
-    if (!resolved && slot.presetRef) resolved = createMaterialFromPresetRef(slot.presetRef, shading)
+    if (!resolved && slot.presetRef) {
+      resolved =
+        slot.variant === 'opaque-preset'
+          ? createOpaqueMaterialFromPresetRef(slot.presetRef, shading)
+          : createMaterialFromPresetRef(slot.presetRef, shading)
+    }
     if (!resolved && slot.material) resolved = createMaterial(slot.material, shading)
     if (!resolved && slot.shader === 'glass') resolved = glassMaterial
     if (

@@ -935,7 +935,13 @@ export function buildIfcExport(input: IfcExportInput): IfcExportResult {
       if (library) return appearanceFromProps(library)
     }
     const presetProps = getMaterialPresetByRef(slot.presetRef)?.mapProperties
-    if (presetProps) return appearanceFromProps(presetProps)
+    if (presetProps) {
+      return appearanceFromProps(
+        slot.variant === 'opaque-preset'
+          ? { ...presetProps, transparent: false, opacity: 1 }
+          : presetProps,
+      )
+    }
     if (slot.material) return appearanceFromProps(resolveMaterial(slot.material))
     if (slot.shader === 'glass') return { color: '#e0f2fe', opacity: 0.35 }
     if (!slot.defaultRef && (slot.shader === 'default' || !slot.default) && slot.surfaceRole) {
@@ -1465,75 +1471,115 @@ export function buildIfcExport(input: IfcExportInput): IfcExportResult {
             model.clipAboveSlope(prism, [0, 0, startTop - base], (endTop - startTop) / chord),
           )
         : prisms
-      const shape = model.shape([
-        model.axisRepresentation(model.polyline2(axisPoints, false)),
-        model.bodyRepresentation(sloped ? 'Clipping' : 'SweptSolid', solids),
-      ])
+      const isMeshWall = wall.wallType === 'curtain' || wall.wallType === 'railing'
+      const meshWallSets = isMeshWall
+        ? partsFor(wall, storey, undefined, (p) => frameToLocal(frame, p))
+        : []
       const wallPlacement = model.localPlacement(storey.placement, frame)
-      const wallRef = emitElement(
-        { entity: 'IFCWALL', tail: (tag) => [tag, enumValue('STANDARD')] },
-        wall.id,
-        wall,
-        nodeName(wall, 'Wall'),
-        wallPlacement,
-        shape,
-      )
-      storey.contained.push(wallRef)
       const isExternal = hostWallIsExternal(wall)
-      model.propertySet(
-        wall.id,
-        'Pset_WallCommon',
-        [['IsExternal', isExternal === undefined ? null : bool(isExternal)]],
-        [wallRef],
-      )
+      let wallRef: StepRef
 
-      // Pascal's body spans [b, a] along its left normal; that normal is
-      // IFC -Y in the wall frame, so the first layer starts at -a.
-      const offset = -faces.a
-      const stack = wallAssemblyLayers(wall, thickness)
-      const stackKey = stack
-        ? stack.layers
-            .map((l) => `${l.role}:${l.material ?? ''}:${l.thickness.toFixed(6)}:${l.core ? 1 : 0}`)
-            .join(',')
-        : 'core'
-      const usageKey = `${thickness.toFixed(6)}|${offset.toFixed(6)}|${stackKey}`
-      let usage = layerUsages.get(usageKey)
-      if (!usage) {
-        const layers = stack
-          ? stack.layers.map((l) => {
-              const category = layerCategory(l.role, l.core === true)
-              return step.add(
-                'IFCMATERIALLAYER',
-                layerMaterial(l.material ?? l.role, category),
-                l.thickness,
-                l.role === 'air' ? logical(true) : null,
-                l.id,
-                l.role,
-                category,
-                null,
-              )
-            })
-          : [step.add('IFCMATERIALLAYER', wallMaterial, thickness, null, 'Core', null, null, null)]
-        const layerSet = step.add(
-          'IFCMATERIALLAYERSET',
-          layers,
-          stack?.name ?? `Wall ${Math.round(thickness * 1000)} mm`,
-          null,
-        )
-        usage = {
-          usage: step.add(
-            'IFCMATERIALLAYERSETUSAGE',
-            layerSet,
-            enumValue('AXIS2'),
-            enumValue('POSITIVE'),
-            offset,
-            null,
-          ),
-          walls: [],
+      if (isMeshWall && meshWallSets.length > 0) {
+        const meshCls =
+          wall.wallType === 'curtain'
+            ? { entity: 'IFCCURTAINWALL', tail: (tag: string) => [tag, enumValue('NOTDEFINED')] }
+            : { entity: 'IFCRAILING', tail: (tag: string) => [tag, enumValue('GUARDRAIL')] }
+        const shape = tessellatedShape(meshWallSets)
+        if (!shape) {
+          skipped.push({ nodeId: wall.id, type: wall.type, reason: 'no-geometry' })
+          continue
         }
-        layerUsages.set(usageKey, usage)
+        wallRef = emitElement(
+          meshCls,
+          wall.id,
+          wall,
+          nodeName(wall, meshCls.entity),
+          wallPlacement,
+          shape,
+        )
+        storey.contained.push(wallRef)
+      } else {
+        const shape = model.shape([
+          model.axisRepresentation(model.polyline2(axisPoints, false)),
+          model.bodyRepresentation(sloped ? 'Clipping' : 'SweptSolid', solids),
+        ])
+        wallRef = emitElement(
+          { entity: 'IFCWALL', tail: (tag) => [tag, enumValue('STANDARD')] },
+          wall.id,
+          wall,
+          nodeName(wall, 'Wall'),
+          wallPlacement,
+          shape,
+        )
+        storey.contained.push(wallRef)
+        model.propertySet(
+          wall.id,
+          'Pset_WallCommon',
+          [['IsExternal', isExternal === undefined ? null : bool(isExternal)]],
+          [wallRef],
+        )
+
+        // Pascal's body spans [b, a] along its left normal; that normal is
+        // IFC -Y in the wall frame, so the first layer starts at -a.
+        const offset = -faces.a
+        const stack = wallAssemblyLayers(wall, thickness)
+        const stackKey = stack
+          ? stack.layers
+              .map(
+                (l) => `${l.role}:${l.material ?? ''}:${l.thickness.toFixed(6)}:${l.core ? 1 : 0}`,
+              )
+              .join(',')
+          : 'core'
+        const usageKey = `${thickness.toFixed(6)}|${offset.toFixed(6)}|${stackKey}`
+        let usage = layerUsages.get(usageKey)
+        if (!usage) {
+          const layers = stack
+            ? stack.layers.map((l) => {
+                const category = layerCategory(l.role, l.core === true)
+                return step.add(
+                  'IFCMATERIALLAYER',
+                  layerMaterial(l.material ?? l.role, category),
+                  l.thickness,
+                  l.role === 'air' ? logical(true) : null,
+                  l.id,
+                  l.role,
+                  category,
+                  null,
+                )
+              })
+            : [
+                step.add(
+                  'IFCMATERIALLAYER',
+                  wallMaterial,
+                  thickness,
+                  null,
+                  'Core',
+                  null,
+                  null,
+                  null,
+                ),
+              ]
+          const layerSet = step.add(
+            'IFCMATERIALLAYERSET',
+            layers,
+            stack?.name ?? `Wall ${Math.round(thickness * 1000)} mm`,
+            null,
+          )
+          usage = {
+            usage: step.add(
+              'IFCMATERIALLAYERSETUSAGE',
+              layerSet,
+              enumValue('AXIS2'),
+              enumValue('POSITIVE'),
+              offset,
+              null,
+            ),
+            walls: [],
+          }
+          layerUsages.set(usageKey, usage)
+        }
+        usage.walls.push(wallRef)
       }
-      usage.walls.push(wallRef)
 
       const wallLength = getWallCurveLength(wall)
       const bodyOffset = getWallBodyCenterOffset(wall)

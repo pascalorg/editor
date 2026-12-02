@@ -1,16 +1,14 @@
 'use client'
 
 import { useLiveNodeOverrides, useRegistry, useScene, type WindowNode } from '@pascal-app/core'
-import {
-  createMaterial,
-  DEFAULT_WINDOW_MATERIAL,
-  useNodeEvents,
-  useViewer,
-} from '@pascal-app/viewer'
-import { useLayoutEffect, useMemo, useRef } from 'react'
-import type { Mesh } from 'three'
+import { disposeObject3DResources, useNodeEvents } from '@pascal-app/viewer'
+import { useEffect, useLayoutEffect, useRef } from 'react'
+import { type Mesh, MeshBasicMaterial } from 'three'
 import { RoofFaceHostFrame } from '../shared/roof-face-host'
 import { ScriptedOpeningModel } from '../shared/scripted-opening'
+
+const windowHitboxMaterial = new MeshBasicMaterial({ visible: false })
+windowHitboxMaterial.userData.__pascalCachedMaterial = true
 
 export const WindowRenderer = ({ node }: { node: WindowNode }) => {
   const ref = useRef<Mesh>(null!)
@@ -19,27 +17,30 @@ export const WindowRenderer = ({ node }: { node: WindowNode }) => {
   useLayoutEffect(() => {
     useScene.getState().markDirty(node.id)
   }, [node.id])
+  useEffect(() => {
+    const mesh = ref.current
+    return () => {
+      if (!mesh) return
+      for (const child of [...mesh.children]) {
+        disposeObject3DResources(child)
+        mesh.remove(child)
+      }
+      delete mesh.userData.__windowGeometryHash
+      delete mesh.userData.__windowStaticKey
+      delete mesh.userData.__windowPoseKey
+      delete mesh.userData.__windowOperationState
+      delete mesh.userData.__windowAppearanceKey
+      delete mesh.userData.__windowHitboxKey
+    }
+  }, [])
   const handlers = useNodeEvents(node, 'window')
-  const shading = useViewer((s) => s.shading)
   const liveOverrides = useLiveNodeOverrides((s) => s.get(node.id))
   const renderNode = liveOverrides ? ({ ...node, ...liveOverrides } as WindowNode) : node
   const isTransient = !!(node.metadata as Record<string, unknown> | null)?.isTransient
 
-  const material = useMemo(() => {
-    const mat = node.material
-    if (!mat) return DEFAULT_WINDOW_MATERIAL(shading)
-    return createMaterial(mat, shading)
-  }, [
-    shading,
-    node.material,
-    node.material?.preset,
-    node.material?.properties,
-    node.material?.texture,
-  ])
-
   const mesh = (
     <mesh
-      material={material}
+      material={windowHitboxMaterial}
       position={renderNode.position}
       ref={ref}
       rotation={renderNode.rotation}

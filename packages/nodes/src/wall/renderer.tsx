@@ -99,25 +99,51 @@ function WallTreatmentSubscription(
  * That decision lands in a later milestone; for now the system retains
  * ownership of the rebuild loop.
  */
+function CurtainWallShadowMesh() {
+  const shadowRef = useRef<Mesh>(null!)
+  const shadowPlaceholderGeometry = useMemo(() => createPlaceholderGeometry(), [])
+
+  useEffect(() => {
+    return () => {
+      const current = shadowRef.current?.geometry
+      if (current && current !== shadowPlaceholderGeometry) current.dispose()
+      shadowPlaceholderGeometry.dispose()
+    }
+  }, [shadowPlaceholderGeometry])
+
+  return (
+    <mesh
+      castShadow
+      geometry={shadowPlaceholderGeometry}
+      layers={SHADOW_ONLY_LAYER}
+      name="curtain-wall-shadow"
+      raycast={() => {}}
+      ref={shadowRef}
+      userData={{ pascalExport: 'strip' }}
+    >
+      <meshBasicMaterial />
+    </mesh>
+  )
+}
+
 const WallRenderer = ({ node }: { node: WallNode }) => {
   const ref = useRef<Mesh>(null!)
   const placeholderGeometry = useMemo(() => createPlaceholderGeometry(3), [])
   const collisionPlaceholderGeometry = useMemo(() => createPlaceholderGeometry(), [])
-  const shadowPlaceholderGeometry = useMemo(() => createPlaceholderGeometry(), [])
 
   useRegistry(node.id, 'wall', ref)
 
+  // biome-ignore lint/correctness/useExhaustiveDependencies: re-dirty when wallType changes so CurtainWallShadowMesh mounts before syncAuxiliaryGeometry runs
   useLayoutEffect(() => {
     useScene.getState().markDirty(node.id)
-  }, [node.id])
+  }, [node.id, node.wallType])
 
   useEffect(() => {
     return () => {
       placeholderGeometry.dispose()
       collisionPlaceholderGeometry.dispose()
-      shadowPlaceholderGeometry.dispose()
     }
-  }, [collisionPlaceholderGeometry, placeholderGeometry, shadowPlaceholderGeometry])
+  }, [collisionPlaceholderGeometry, placeholderGeometry])
 
   const rawHandlers = useNodeEvents(node, 'wall')
   // Hidden walls participate in hover/selection NEAREST-FIRST: when the
@@ -195,21 +221,30 @@ const WallRenderer = ({ node }: { node: WallNode }) => {
     sceneMaterials,
     getWallFinishRefs(ref.current?.geometry),
   ).visible
+  // Trim and scripted finishes dress a wall's faces: a curtain wall and a railing have none.
+  const hasFaces = node.wallType !== 'curtain' && node.wallType !== 'railing'
+  const showTreatments = hasFaces && hasWallTreatments(treatmentNode)
   // biome-ignore lint/correctness/useExhaustiveDependencies: libraryMaterialsVersion invalidates the ref resolution inside createWallExtraSlotMaterials
   const extraMaterials = useMemo(
-    () => createWallExtraSlotMaterials(node, shading, sceneMaterials),
-    [node, sceneMaterials, shading, libraryMaterialsVersion],
+    () => (showTreatments ? createWallExtraSlotMaterials(node, shading, sceneMaterials) : null),
+    [node, sceneMaterials, shading, showTreatments, libraryMaterialsVersion],
   )
   useEffect(
     () => () => {
+      if (!extraMaterials) return
       const baseSet = new Set(baseMaterials)
-      const owned = new Set(Object.values(extraMaterials).filter((entry) => !baseSet.has(entry)))
+      const owned = new Set(
+        Object.values(extraMaterials).filter(
+          (entry) =>
+            !baseSet.has(entry) &&
+            !(entry.userData as { __pascalCachedMaterial?: boolean } | undefined)
+              ?.__pascalCachedMaterial,
+        ),
+      )
       for (const entry of owned) entry.dispose()
     },
     [baseMaterials, extraMaterials],
   )
-  // Trim and scripted finishes dress a wall's faces: a curtain wall and a railing have none.
-  const hasFaces = node.wallType !== 'curtain' && node.wallType !== 'railing'
 
   return (
     <mesh
@@ -220,17 +255,7 @@ const WallRenderer = ({ node }: { node: WallNode }) => {
       ref={ref}
       visible={node.visible}
     >
-      <mesh
-        name="curtain-wall-shadow"
-        userData={{ pascalExport: 'strip' }}
-        geometry={shadowPlaceholderGeometry}
-        layers={SHADOW_ONLY_LAYER}
-        castShadow
-        visible={node.wallType === 'curtain'}
-        raycast={() => {}}
-      >
-        <meshBasicMaterial />
-      </mesh>
+      {node.wallType === 'curtain' && <CurtainWallShadowMesh />}
       <mesh
         geometry={collisionPlaceholderGeometry}
         name={WALL_COLLISION_MESH_NAME}
@@ -238,7 +263,7 @@ const WallRenderer = ({ node }: { node: WallNode }) => {
         {...handlers}
       />
 
-      {hasFaces && hasWallTreatments(treatmentNode) && (
+      {showTreatments && extraMaterials && (
         <WallTreatmentSubscription
           childrenNodes={childNodes}
           materials={extraMaterials}

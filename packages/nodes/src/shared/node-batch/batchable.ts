@@ -51,13 +51,13 @@ export const robotBatchable: BatchableConfig = {
 // script animates its own subtree (its leaves slide through a clip): under a
 // static batch instance the source meshes would move hidden.
 export const doorBatchable: BatchableConfig = {
-  scope: 'wall',
+  scope: 'level',
   excluded: (node) =>
     node.id in useInteractive.getState().doorAnimations || itemClipRegistry.has(node.id),
 }
 
 export const windowBatchable: BatchableConfig = {
-  scope: 'wall',
+  scope: 'level',
   excluded: (node) =>
     node.id in useInteractive.getState().windowAnimations || itemClipRegistry.has(node.id),
 }
