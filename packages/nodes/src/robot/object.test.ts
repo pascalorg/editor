@@ -138,6 +138,41 @@ describe('mesh reads', () => {
     expect(handed).toEqual([])
   })
 
+  test('a file named by many visuals is read once; the others share its geometry', async () => {
+    const loader = heldLoader()
+    const repeated = parseUrdf(
+      `<robot name="repeated"><link name="base">${'<visual><geometry><mesh filename="https://cdn.example.com/leg.stl"/></geometry></visual>'.repeat(4)}</link></robot>`,
+    )
+    const built = buildRobotObject(repeated, {}, { loadMesh: loader.loadMesh })
+    await loader.untilStarted(1)
+    for (const release of loader.open.splice(0)) release()
+    await built.ready
+    expect(loader.started()).toBe(1)
+    const drawn: Mesh[] = []
+    built.root.traverse((object) => {
+      if ((object as Mesh).isMesh) drawn.push(object as Mesh)
+    })
+    expect(drawn).toHaveLength(4)
+    expect(new Set(drawn.map((mesh) => mesh.geometry)).size).toBe(1)
+  })
+
+  test('past its meshes limit a robot keeps no more of them, and says why', async () => {
+    // Each file decodes to 300 MB of positions (counted, not allocated): the second is too many.
+    const loader = heldLoader(() => {
+      const geometry = new BufferGeometry()
+      geometry.setAttribute('position', {
+        array: { byteLength: 300 * 1024 * 1024 },
+      } as unknown as Float32BufferAttribute)
+      return new Mesh(geometry)
+    })
+    const built = buildRobotObject(meshes(2), {}, { loadMesh: loader.loadMesh })
+    await loader.untilStarted(2)
+    for (const release of loader.open.splice(0)) release()
+    await built.ready
+    expect(built.unresolved).toHaveLength(1)
+    expect(built.unresolved[0]!.reason).toContain('512 MB')
+  })
+
   test('a file is handed on once it is in the tree', async () => {
     const loader = heldLoader()
     const seen: boolean[] = []

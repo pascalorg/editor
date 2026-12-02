@@ -125,6 +125,8 @@ export function RobotModel({
 
     const draw = async () => {
       const { location, description } = await untilAborted(hold.loaded, deadline.signal)
+      // Taken down while its description came: nothing is built that the cleanup has not seen.
+      if (abandon.signal.aborted) return
       const appearance = createRobotAppearance({ ghost })
       let parts = 0
       const object = buildRobotObject(description, jointValues.current, {

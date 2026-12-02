@@ -13,6 +13,8 @@ export const ROBOT_DESCRIPTION_MAX_BYTES = 4 * 1024 * 1024
 
 /** One mesh file, counted as it streams in. */
 export const ROBOT_MESH_MAX_BYTES = 64 * 1024 * 1024
+/** Every mesh of one robot as decoded geometry, a file named many times counted once. */
+export const ROBOT_MESHES_MAX_BYTES = 512 * 1024 * 1024
 
 export const ROBOT_MAX_LINKS = 1_000
 export const ROBOT_MAX_JOINTS = 1_000

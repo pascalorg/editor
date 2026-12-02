@@ -155,10 +155,13 @@ export default function RobotPanel() {
           onChange={(degrees) => preview({ rotation: degrees / DEGREES })}
           onCommit={(degrees) => commit({ rotation: degrees / DEGREES })}
           precision={0}
+          // The turn as stored is the one edited, so a drag past ±180° goes on round; it reads
+          // within (−180°, 180°].
+          readout={wrapDegrees}
           restoreOnCommit={false}
           step={1}
           unit="°"
-          value={Math.round(wrapDegrees(placed.rotation * DEGREES))}
+          value={placed.rotation * DEGREES}
         />
       </PanelSection>
 

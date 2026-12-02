@@ -17,6 +17,7 @@ import {
 import { locateRobotMesh, RobotAssetRefused, redactRobotUrl } from './descriptions'
 import { createRobotDisposer } from './dispose'
 import { robotLinkFrames } from './kinematics'
+import { megabytes, ROBOT_MESHES_MAX_BYTES } from './limits'
 import { RobotReadFailed, readRobotAsset, untilAborted } from './transport'
 import { linkVisuals, type Rgba, type RobotDescription, type RobotGeometry } from './urdf'
 import { forEachObject } from './walk'
@@ -154,6 +155,43 @@ export function buildRobotObject(
     while (next < queued.length) queued[next++]!()
   })
 
+  const files = new Map<string, { read: Promise<Object3D>; taken: boolean }>()
+  // What the robot's decoded meshes hold, file by file: past the limit no more are kept.
+  let decoded = 0
+  const readFile = async (
+    url: string,
+    format: RobotMeshFormat,
+    material: Material,
+  ): Promise<Object3D> => {
+    await slot()
+    let loading: Promise<Object3D> | null = null
+    try {
+      if (signal?.aborted) throw new RobotReadFailed(url, 'the robot was taken down')
+      loading = loadMesh(url, format, material, signal)
+      // A loader that does not hear the signal holds nothing up: its file is freed if it comes.
+      const loaded = await untilAborted(loading, signal)
+      decoded += geometryBytes(loaded)
+      if (signal?.aborted || decoded > ROBOT_MESHES_MAX_BYTES) {
+        discardMesh(loaded, material)
+        if (signal?.aborted) throw new RobotReadFailed(url, 'the robot was taken down')
+        throw new RobotAssetRefused(
+          url,
+          `the robot's meshes come to more than ${megabytes(ROBOT_MESHES_MAX_BYTES)}`,
+        )
+      }
+      return loaded
+    } catch (error) {
+      if (signal?.aborted)
+        loading?.then(
+          (late) => discardMesh(late, material),
+          () => {},
+        )
+      throw error
+    } finally {
+      free()
+    }
+  }
+
   for (const name of description.links) {
     const link = new Group()
     link.name = name
@@ -181,29 +219,22 @@ export function buildRobotObject(
       holder.scale.fromArray(geometry.scale)
       link.add(holder)
       const material = materialOf(visual.color)
+      // A file named by many visuals in the same colour is read and decoded once; the others
+      // draw copies that share its geometry.
+      const key = `${format} ${target.url} ${material.uuid}`
+      const file = files.get(key) ?? { read: readFile(target.url, format, material), taken: false }
+      files.set(key, file)
       loads.push(
         (async () => {
-          await slot()
-          let loading: Promise<Object3D> | null = null
           try {
+            const loaded = await file.read
             if (signal?.aborted) return
-            loading = loadMesh(target.url, format, material, signal)
-            // A loader that does not hear the signal holds nothing up: its file is freed if it comes.
-            const loaded = await untilAborted(loading, signal)
-            if (signal?.aborted) {
-              discardMesh(loaded, material)
-              return
-            }
-            holder.add(loaded)
-            onMesh?.(loaded)
+            const drawn = file.taken ? loaded.clone() : loaded
+            file.taken = true
+            holder.add(drawn)
+            onMesh?.(drawn)
           } catch (error) {
-            if (signal?.aborted) {
-              loading?.then(
-                (late) => discardMesh(late, material),
-                () => {},
-              )
-              return
-            }
+            if (signal?.aborted) return
             if (error instanceof RobotAssetRefused)
               unresolved.push({ link: name, path: error.url, reason: error.reason })
             else
@@ -217,8 +248,6 @@ export function buildRobotObject(
                       ? error.message
                       : String(error),
               })
-          } finally {
-            free()
           }
         })(),
       )
@@ -252,6 +281,23 @@ export function buildRobotObject(
     ready: Promise.all(loads).then(() => undefined),
     pose,
   }
+}
+
+/** What a loaded file's geometry holds in memory: every attribute and index, once each. */
+function geometryBytes(root: Object3D): number {
+  const counted = new Set<BufferGeometry>()
+  let bytes = 0
+  forEachObject(root, (object) => {
+    const geometry = (object as Mesh).geometry as BufferGeometry | undefined
+    if (!geometry || counted.has(geometry)) return
+    counted.add(geometry)
+    for (const attribute of Object.values(geometry.attributes))
+      bytes +=
+        (attribute as { array?: ArrayLike<number> & { byteLength?: number } }).array?.byteLength ??
+        0
+    bytes += geometry.index?.array.byteLength ?? 0
+  })
+  return bytes
 }
 
 /**
