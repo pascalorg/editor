@@ -589,7 +589,9 @@ test('continuous guard styles batch painted geometry and independently mount han
           expect(Array.from(mesh.geometry.getAttribute('uv').array).every(Number.isFinite)).toBe(
             true,
           )
-          expect(mesh.userData.pascalIfcRole).toBe('railing')
+          expect(mesh.userData.ifcRole).toBe(
+            mesh.name === 'stair-handrail' ? 'handrail' : 'railing',
+          )
         }
         if (railingStyle === 'glass') {
           const glass = meshes.find((mesh) => mesh.userData.slotId === 'infill')!
