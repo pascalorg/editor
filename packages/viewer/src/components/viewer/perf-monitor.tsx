@@ -3,7 +3,9 @@ import { useFrame, useThree } from '@react-three/fiber'
 import { useEffect, useRef } from 'react'
 import { Vector3 } from 'three'
 import { readFrameDemand } from '../../lib/frame-demand'
-import { gpuPassTotals } from '../../lib/perf-actions'
+import { installGpuWorkCounters, readGpuWorkCounters } from '../../lib/gpu-pass-timing'
+import { PERF_OVERLAY_ENABLED } from '../../lib/gpu-perf'
+import { gpuPassTotals, readPerfActionReceipts } from '../../lib/perf-actions'
 import { initPerfObservers } from '../../lib/perf-observers'
 import { publishPerfStats, readPerfBatchStats } from '../../lib/perf-panel-store'
 import { readPerfHistory, readPerfSelection } from '../../lib/perf-probe-state'
@@ -98,6 +100,10 @@ export const PerfMonitor = () => {
       // GPU time per render pass (scene, shadow, outline, post) since load, summed over the
       // frames timed; undefined on a device without timestamp queries.
       gpuPasses: () => gpuPassTotals(readPerfTrackTotal),
+      // Cumulative WebGPU pipeline builds, buffer/texture uploads and node-batch churn since load.
+      gpuWork: readGpuWorkCounters,
+      // Recent gesture receipts, newest first, including per-gesture gpuPasses and gpuWork.
+      actionReceipts: readPerfActionReceipts,
       // Undo/redo entry counts and history pause state, and the selection path: what a
       // gesture receipt needs on a production build, where the stores have no handle.
       history: () => readPerfHistory(useScene),
@@ -268,7 +274,11 @@ export const PerfMonitor = () => {
     }
   }, [getThree])
   useEffect(() => {
-    if (!gl?.info) return
+    if (!gl) return
+    if (PERF_OVERLAY_ENABLED) {
+      installGpuWorkCounters(gl as unknown as Parameters<typeof installGpuWorkCounters>[0])
+    }
+    if (!gl.info) return
     const previousAutoReset = gl.info.autoReset
     gl.info.autoReset = false
     gl.info.reset()

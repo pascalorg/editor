@@ -51,7 +51,11 @@ import {
 } from '../../lib/daylight/look'
 import { daylightRoomContext } from '../../lib/daylight/room-context'
 import { edgeColorFor, edgeOpacityScaleFor } from '../../lib/edge-style'
-import { installGpuPassTiming, recordGpuPassTimes } from '../../lib/gpu-pass-timing'
+import {
+  installGpuPassTiming,
+  installGpuWorkCounters,
+  recordGpuPassTimes,
+} from '../../lib/gpu-pass-timing'
 import { PERF_OVERLAY_ENABLED } from '../../lib/gpu-perf'
 import { createEdgeDepthSampler, inkedEdges } from '../../lib/ink-edges'
 import { refreshIsolation } from '../../lib/isolation'
@@ -226,6 +230,8 @@ function sanitizeOutlineObjects(objects: Object3D[]) {
 // flight, so calling it every frame is safe (and required — the query pool warns
 // once it fills).
 function recordFrameGpuTiming(renderer: any, submittedAt: number): void {
+  // Wrap device/queue counters on WebGPU even when `timestamp-query` is absent; idempotent.
+  installGpuWorkCounters(renderer)
   const queue = renderer.backend?.device?.queue as
     | { onSubmittedWorkDone?: () => Promise<void> }
     | undefined

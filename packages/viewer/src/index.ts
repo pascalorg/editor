@@ -175,6 +175,17 @@ export {
 } from './lib/foundation-materials'
 export { holdViewerFrames, requestViewerFrame } from './lib/frame-demand'
 export { preserveGltfUnlit } from './lib/gltf-unlit'
+export {
+  diffGpuWorkCounters,
+  type GpuWorkCounters,
+  installGpuWorkCounters,
+  readGpuWorkCounters,
+  recordPerfBatchMerge,
+  recordPerfBatchRebuild,
+  recordPerfBatchRelease,
+  resetGpuWorkCounters,
+  zeroGpuWorkCounters,
+} from './lib/gpu-pass-timing'
 export { PERF_OVERLAY_ENABLED } from './lib/gpu-perf'
 export {
   groundWindowBoxNow,

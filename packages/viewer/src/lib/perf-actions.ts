@@ -13,7 +13,14 @@
 // Everything is a no-op without `?perf`.
 
 import { useSyncExternalStore } from 'react'
-import { GPU_PASS_TRACKS, GPU_PASSES, type GpuPassTimes } from './gpu-pass-timing'
+import {
+  diffGpuWorkCounters,
+  GPU_PASS_TRACKS,
+  GPU_PASSES,
+  type GpuPassTimes,
+  type GpuWorkCounters,
+  readGpuWorkCounters,
+} from './gpu-pass-timing'
 import { PERF_OVERLAY_ENABLED } from './gpu-perf'
 import { subscribePerfSamples } from './perf-tracks'
 
@@ -36,8 +43,19 @@ export type PerfActionReceipt = {
    * Absent when the device reported no per-pass timestamps.
    */
   gpuPasses?: { frames: number; totalMs: GpuPassTimes }
+  /** GPU pipeline, buffer/texture upload and node-batch counters over begin → settled. */
+  gpuWork?: GpuWorkCounters
   outcome: 'settled' | 'interrupted' | 'timeout'
   endedAt: number
+}
+
+/** Structured suffix printed on `[perf]` console receipts so scripted runners can parse it. */
+export function formatGpuWorkReceipt(work: GpuWorkCounters): string {
+  return (
+    `gpu: pipelines=${work.renderPipelines} compute=${work.computePipelines} ` +
+    `buffers=${work.buffersCreated} upload=${work.bytesUploaded}B ` +
+    `batchRel=${work.batchReleases} batchMerge=${work.batchMerges} batchRebuild=${work.batchRebuilds}`
+  )
 }
 
 /** Per-pass GPU totals from track buckets; undefined when no pass was timed. */
@@ -62,6 +80,7 @@ type ActiveAction = {
   /** Set once dirty+pending hit zero after commit; we then wait for one GPU sample. */
   awaitingGpu: boolean
   buckets: Map<string, { totalMs: number; count: number }>
+  gpuWorkStart: GpuWorkCounters
   unsubscribe: () => void
 }
 
@@ -93,6 +112,7 @@ function finalize(outcome: PerfActionReceipt['outcome']): void {
   action.unsubscribe()
   const now = performance.now()
   const committedAt = action.committedAt ?? now
+  const gpuWork = diffGpuWorkCounters(action.gpuWorkStart, readGpuWorkCounters())
   const receipt: PerfActionReceipt = {
     name: action.name,
     detail: action.detail,
@@ -103,6 +123,7 @@ function finalize(outcome: PerfActionReceipt['outcome']): void {
     tracks: [...action.buckets.entries()]
       .map(([name, b]) => ({ name, totalMs: b.totalMs, count: b.count }))
       .sort((a, b) => b.totalMs - a.totalMs),
+    gpuWork,
     outcome,
     endedAt: now,
   }
@@ -126,6 +147,15 @@ function finalize(outcome: PerfActionReceipt['outcome']): void {
             ['outcome', outcome],
             ['drag ms', receipt.dragMs.toFixed(1)],
             ['settle ms', receipt.settleMs.toFixed(1)],
+            [
+              'gpu pipelines',
+              `${gpuWork.renderPipelines} render / ${gpuWork.computePipelines} compute`,
+            ],
+            ['gpu upload', `${gpuWork.bytesUploaded}B (${gpuWork.buffersCreated} buf)`],
+            [
+              'node batch',
+              `${gpuWork.batchReleases} rel / ${gpuWork.batchMerges} merge / ${gpuWork.batchRebuilds} rebuild`,
+            ],
             ...receipt.tracks
               .slice(0, 6)
               .map((t): [string, string] => [t.name, `${t.totalMs.toFixed(1)}ms (${t.count}×)`]),
@@ -134,15 +164,16 @@ function finalize(outcome: PerfActionReceipt['outcome']): void {
       },
     })
   } catch {}
+  const tracksText = receipt.tracks
+    .slice(0, 6)
+    .map((t) => `${t.name} ${t.totalMs.toFixed(1)}ms`)
+    .join(', ')
   // eslint-disable-next-line no-console
   console.log(
     `[perf] ${action.name}${action.detail ? ` (${action.detail})` : ''}: ` +
       `${receipt.totalMs.toFixed(0)}ms total — drag ${receipt.dragMs.toFixed(0)}, ` +
-      `settle ${receipt.settleMs.toFixed(0)} over ${receipt.settleFrames} frames [${outcome}] — ` +
-      receipt.tracks
-        .slice(0, 6)
-        .map((t) => `${t.name} ${t.totalMs.toFixed(1)}ms`)
-        .join(', '),
+      `settle ${receipt.settleMs.toFixed(0)} over ${receipt.settleFrames} frames [${outcome}]` +
+      `${tracksText ? ` — ${tracksText}` : ''} — ${formatGpuWorkReceipt(gpuWork)}`,
   )
 }
 
@@ -165,6 +196,7 @@ export function beginPerfAction(name: string, detail = ''): number | null {
     settleFrames: 0,
     awaitingGpu: false,
     buckets,
+    gpuWorkStart: readGpuWorkCounters(),
     unsubscribe: subscribePerfSamples((track, ms) => {
       const bucket = buckets.get(track)
       if (bucket) {
@@ -275,6 +307,11 @@ function subscribeReceipts(listener: () => void): () => void {
 
 function getReceipts(): PerfActionReceipt[] {
   return receipts
+}
+
+/** Snapshot of the most recent `?perf` gesture receipts (newest first). */
+export function readPerfActionReceipts(): PerfActionReceipt[] {
+  return [...receipts]
 }
 
 export function usePerfActionReceipts(): PerfActionReceipt[] {

@@ -1,3 +1,8 @@
+import {
+  recordPerfBatchMerge,
+  recordPerfBatchRebuild,
+  recordPerfBatchRelease,
+} from '@pascal-app/viewer'
 import { BatchedMesh, type BufferGeometry, type Material, type Object3D } from 'three'
 import {
   type BatchCandidate,
@@ -154,13 +159,12 @@ export class NodeBatchStore implements NodeBatchStoreApi {
         )
         this.batches.set(key, record)
       } else {
-        if (
+        const compacted =
           !needed.overflow &&
           (record.used.vertices + needed.vertices > record.capacity.vertices ||
             record.used.indices + needed.indices > record.capacity.indices)
-        ) {
-          this.compactDeadGeometries(record, entries)
-        }
+            ? this.compactDeadGeometries(record, entries)
+            : false
         if (
           needed.overflow ||
           record.instances.length + entries.length > record.capacity.instances ||
@@ -193,6 +197,8 @@ export class NodeBatchStore implements NodeBatchStoreApi {
           }
           for (const { entry } of survivors) this.addEntry(key, record, entry)
           this.counters.overflowRebuilds++
+        } else if (compacted) {
+          recordPerfBatchRebuild()
         }
       }
       for (const entry of entries) {
@@ -203,6 +209,7 @@ export class NodeBatchStore implements NodeBatchStoreApi {
       }
       record.emptySince = null
     }
+    if (joined.length > 0) recordPerfBatchMerge(joined.length)
     return joined
   }
 
@@ -232,7 +239,7 @@ export class NodeBatchStore implements NodeBatchStoreApi {
   }
 
   /** Reclaim dead geometry slots (zero live instances) in-place before growing a batch. */
-  private compactDeadGeometries(record: BatchRecord, incoming: readonly BatchEntry[]): void {
+  private compactDeadGeometries(record: BatchRecord, incoming: readonly BatchEntry[]): boolean {
     const active = new Set<string>()
     for (const { entry } of record.instances) active.add(geometryKey(entry))
     for (const entry of incoming) active.add(geometryKey(entry))
@@ -246,6 +253,7 @@ export class NodeBatchStore implements NodeBatchStoreApi {
       freed = true
     }
     if (freed) record.batched.optimize()
+    return freed
   }
 
   private addEntry(key: string, record: BatchRecord, entry: BatchEntry) {
@@ -329,6 +337,7 @@ export class NodeBatchStore implements NodeBatchStoreApi {
     this.instancesByNode.delete(nodeId)
     this.keysByNode.delete(nodeId)
     this.counters.releases++
+    recordPerfBatchRelease()
     return true
   }
 
@@ -440,6 +449,7 @@ export class NodeBatchStore implements NodeBatchStoreApi {
     batched.matrix.identity()
     batched.raycast = skipRaycast
     root.add(batched)
+    recordPerfBatchRebuild()
     return {
       levelId,
       batched,

@@ -29,6 +29,7 @@ import {
   SOFTWARE_MAX_FPS,
 } from '../../lib/device-tier'
 import { hasDrawableGeometry } from '../../lib/drawable-geometry'
+import { installGpuWorkCounters } from '../../lib/gpu-pass-timing'
 import { PERF_OVERLAY_ENABLED } from '../../lib/gpu-perf'
 import { applyIsolation, clearIsolation } from '../../lib/isolation'
 import { ensureKtx2Support } from '../../lib/ktx2-loader'
@@ -803,6 +804,11 @@ const Viewer = forwardRef<ViewerHandle, ViewerProps>(function Viewer(
               })
               if (result.status === 'ready') {
                 installEmptyDrawGuard(result.renderer)
+                if (PERF_OVERLAY_ENABLED) {
+                  installGpuWorkCounters(
+                    result.renderer as unknown as Parameters<typeof installGpuWorkCounters>[0],
+                  )
+                }
                 // Before the first frame, so the post-processing builds once at the device's tier.
                 const signals = readDeviceSignals(
                   result.backend,

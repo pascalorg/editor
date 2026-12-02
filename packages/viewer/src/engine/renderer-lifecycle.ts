@@ -1,7 +1,7 @@
 import { ACESFilmicToneMapping, type BufferGeometry, PCFShadowMap, type ToneMapping } from 'three'
 import { WebGPURenderer } from 'three/webgpu'
 import { hasDrawableGeometry } from '../lib/drawable-geometry'
-import { installGpuPassTiming } from '../lib/gpu-pass-timing'
+import { installGpuPassTiming, installGpuWorkCounters } from '../lib/gpu-pass-timing'
 import { PERF_OVERLAY_ENABLED } from '../lib/gpu-perf'
 import { ensureKtx2Support } from '../lib/ktx2-loader'
 import {
@@ -280,6 +280,9 @@ export async function acquireEngineRenderer(
       (rendererBackend as { trackTimestamp?: boolean } | undefined)?.trackTimestamp === true)
   ) {
     installGpuPassTiming(renderer as unknown as Parameters<typeof installGpuPassTiming>[0])
+  }
+  if (PERF_OVERLAY_ENABLED) {
+    installGpuWorkCounters(renderer as unknown as Parameters<typeof installGpuWorkCounters>[0])
   }
 
   let disposed = false

@@ -1118,3 +1118,50 @@ test('repeated edits on staticBatchable nodes reclaim dead geometry slots withou
   expect(store.stats().overflowRebuilds).toBe(0)
   expect(store.stats().instances).toBe(4)
 })
+
+test('node-batch increments viewer GPU work counters only when active', () => {
+  viewerExports.resetGpuWorkCounters()
+  registerBatchable({ slab: staticBatchable })
+  const { root, meshes } = setup('slab', 4)
+  const store = new NodeBatchStore(() => root)
+  stores.push(store)
+
+  // With ?perf off, batch operations leave viewer GPU work counters untouched.
+  store.join(
+    meshes.map((_, i) => candidate(`slab_${i}`)),
+    1,
+  )
+  store.release('slab_0')
+  expect(viewerExports.readGpuWorkCounters()).toMatchObject({
+    batchReleases: 0,
+    batchMerges: 0,
+    batchRebuilds: 0,
+  })
+
+  // Activating counters records subsequent merges, releases and BatchedMesh rebuilds.
+  viewerExports.installGpuWorkCounters({ createRenderPipeline: () => ({}) })
+  try {
+    store.join([candidate('slab_0')], 1)
+    expect(viewerExports.readGpuWorkCounters()).toMatchObject({
+      batchReleases: 0,
+      batchMerges: 1,
+      batchRebuilds: 0,
+    })
+
+    store.release('slab_0')
+    store.flushReleases()
+    expect(viewerExports.readGpuWorkCounters().batchReleases).toBe(1)
+
+    // Overflowing the batch geometry capacity replaces the BatchedMesh and counts a rebuild.
+    meshes[0]!.geometry.dispose()
+    meshes[0]!.geometry = new BoxGeometry(1, 1, 1, 20, 20, 20)
+    store.join([candidate('slab_0')], 1)
+    expect(viewerExports.readGpuWorkCounters()).toMatchObject({
+      batchReleases: 1,
+      batchMerges: 2,
+      batchRebuilds: 1,
+    })
+  } finally {
+    viewerExports.resetGpuWorkCounters()
+  }
+})
