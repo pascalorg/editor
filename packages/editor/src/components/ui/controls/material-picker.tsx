@@ -1,10 +1,17 @@
 'use client'
 
-import { getMaterialSwatch, type MaterialTarget, toLibraryMaterialRef } from '@pascal-app/core'
+import {
+  getMaterialSwatch,
+  type MaterialCatalogItem,
+  type MaterialTarget,
+  toLibraryMaterialRef,
+} from '@pascal-app/core'
 import { Plus } from 'lucide-react'
+import { useState } from 'react'
 import { useMaterialCatalogModel } from '../../../lib/material-catalog-model'
 import { materialSwatchStyle } from '../../../lib/material-swatch-style'
 import { triggerSFX } from '../../../lib/sfx-bus'
+import { MaterialPreviewDialog } from './material-preview-dialog'
 
 export type { MaterialSourceFilter } from '../../../lib/material-catalog-model'
 
@@ -51,6 +58,7 @@ export function MaterialPicker({
     disabled,
     selectOnCategoryChange,
   )
+  const [previewItem, setPreviewItem] = useState<MaterialCatalogItem | null>(null)
 
   return (
     <div
@@ -123,32 +131,63 @@ export function MaterialPicker({
         ) : null}
         {catalogItems.map((item) => {
           const isSelected = selectedMaterialPreset === toLibraryMaterialRef(item.id)
+          const use = () => {
+            triggerSFX('sfx:menu-click')
+            handleCatalogSelect(item.id)
+          }
           return (
-            <button
-              className={`group relative flex flex-col gap-1.5 rounded-xl p-1.5 transition-colors hover:cursor-pointer hover:bg-sidebar-accent ${
-                isSelected ? 'bg-sidebar-accent ring-1 ring-primary ring-inset' : ''
-              }`}
-              key={item.id}
-              onClick={() => {
-                triggerSFX('sfx:menu-click')
-                handleCatalogSelect(item.id)
-              }}
-              onMouseEnter={() => triggerSFX('sfx:menu-hover')}
-              type="button"
-            >
-              <div
-                aria-label={item.label}
-                className="relative aspect-square w-full overflow-hidden rounded-lg"
-                role="img"
-                style={materialSwatchStyle(getMaterialSwatch(item))}
-              />
-              <span className="truncate px-0.5 text-left font-medium text-[11px] text-muted-foreground group-hover:text-foreground">
-                {item.label}
-              </span>
-            </button>
+            <div className="group/tile relative" key={item.id}>
+              <button
+                className={`group relative flex w-full flex-col gap-1.5 rounded-xl p-1.5 transition-colors hover:cursor-pointer hover:bg-sidebar-accent ${
+                  isSelected ? 'bg-sidebar-accent ring-1 ring-primary ring-inset' : ''
+                }`}
+                onClick={use}
+                onMouseEnter={() => triggerSFX('sfx:menu-hover')}
+                type="button"
+              >
+                <div
+                  aria-label={item.label}
+                  className="relative aspect-square w-full overflow-hidden rounded-lg transition-transform duration-200 ease-out group-hover/tile:scale-[0.96]"
+                  role="img"
+                  style={materialSwatchStyle(getMaterialSwatch(item))}
+                />
+                <span className="truncate px-0.5 text-left font-medium text-[11px] text-muted-foreground group-hover:text-foreground">
+                  {item.label}
+                </span>
+              </button>
+              {/* Hover / focus actions over the swatch: use it, or open it in the preview. */}
+              <div className="pointer-events-none absolute inset-x-1.5 top-1.5 flex aspect-square flex-col items-center justify-center gap-1 opacity-0 transition-opacity duration-200 ease-out group-focus-within/tile:opacity-100 group-hover/tile:opacity-100">
+                <button
+                  className="pointer-events-auto w-[min(100%,4.5rem)] translate-y-1 rounded-full bg-white/95 px-2 py-0.5 font-medium text-[10.5px] text-neutral-900 shadow-sm transition-[transform,background-color] duration-200 ease-out hover:bg-white group-hover/tile:translate-y-0 group-focus-within/tile:translate-y-0"
+                  onClick={use}
+                  type="button"
+                >
+                  Use
+                </button>
+                <button
+                  className="pointer-events-auto w-[min(100%,4.5rem)] translate-y-1 rounded-full bg-black/55 px-2 py-0.5 font-medium text-[10.5px] text-white shadow-sm backdrop-blur transition-[transform,background-color] delay-[25ms] duration-200 ease-out hover:bg-black/75 group-hover/tile:translate-y-0 group-focus-within/tile:translate-y-0"
+                  onClick={() => {
+                    triggerSFX('sfx:menu-click')
+                    setPreviewItem(item)
+                  }}
+                  type="button"
+                >
+                  Preview
+                </button>
+              </div>
+            </div>
           )
         })}
       </div>
+      <MaterialPreviewDialog
+        item={previewItem}
+        onClose={() => setPreviewItem(null)}
+        onUse={(item) => {
+          triggerSFX('sfx:menu-click')
+          handleCatalogSelect(item.id)
+          setPreviewItem(null)
+        }}
+      />
     </div>
   )
 }

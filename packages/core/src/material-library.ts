@@ -2010,6 +2010,7 @@ export const MATERIAL_CATALOG: MaterialCatalogItem[] = [
     description: 'Clean painted finish',
     // Real white paint reflects ~80%; a literal #ffffff albedo kills GI/shadow
     // contrast, so "white" is clamped to ≈0.83 linear.
+    previewThumbnailUrl: '/material/flat/preset-white_thumb.webp',
     previewColor: '#e9e9e9',
     preset: {
       maps: {},
@@ -2042,6 +2043,7 @@ export const MATERIAL_CATALOG: MaterialCatalogItem[] = [
     label: 'Soft White',
     category: 'colors',
     description: 'Warm off-white painted finish',
+    previewThumbnailUrl: '/material/flat/preset-softwhite_thumb.webp',
     previewColor: '#ebe7df',
     preset: {
       maps: {},
@@ -2074,6 +2076,7 @@ export const MATERIAL_CATALOG: MaterialCatalogItem[] = [
     label: 'Cream',
     category: 'colors',
     description: 'Soft cream painted finish',
+    previewThumbnailUrl: '/material/flat/preset-cream_thumb.webp',
     previewColor: '#efe3cc',
     preset: {
       maps: {},
@@ -2106,6 +2109,7 @@ export const MATERIAL_CATALOG: MaterialCatalogItem[] = [
     label: 'Beige',
     category: 'colors',
     description: 'Balanced beige painted finish',
+    previewThumbnailUrl: '/material/flat/preset-beige_thumb.webp',
     previewColor: '#d9c7ad',
     preset: {
       maps: {},
@@ -2138,6 +2142,7 @@ export const MATERIAL_CATALOG: MaterialCatalogItem[] = [
     label: 'Light grey',
     category: 'colors',
     description: 'Cool light grey painted finish',
+    previewThumbnailUrl: '/material/flat/preset-lightgrey_thumb.webp',
     previewColor: '#d8d6d1',
     preset: {
       maps: {},
@@ -2173,6 +2178,7 @@ export const MATERIAL_CATALOG: MaterialCatalogItem[] = [
     label: 'Seattle grey',
     category: 'colors',
     description: 'Cool light grey interior wall paint',
+    previewThumbnailUrl: '/material/flat/preset-seattlegrey_thumb.webp',
     previewColor: '#d8d6d1',
     preset: {
       maps: {},
@@ -2205,6 +2211,7 @@ export const MATERIAL_CATALOG: MaterialCatalogItem[] = [
     label: 'Greige',
     category: 'colors',
     description: 'Neutral greige painted finish',
+    previewThumbnailUrl: '/material/flat/preset-greige_thumb.webp',
     previewColor: '#c8c1b8',
     preset: {
       maps: {},
@@ -2237,6 +2244,7 @@ export const MATERIAL_CATALOG: MaterialCatalogItem[] = [
     label: 'Mid grey',
     category: 'colors',
     description: 'Neutral mid grey painted finish',
+    previewThumbnailUrl: '/material/flat/preset-midgrey_thumb.webp',
     previewColor: '#8b8a86',
     preset: {
       maps: {},
@@ -2269,6 +2277,7 @@ export const MATERIAL_CATALOG: MaterialCatalogItem[] = [
     label: 'Charcoal',
     category: 'colors',
     description: 'Dark charcoal painted finish',
+    previewThumbnailUrl: '/material/flat/preset-charcoal_thumb.webp',
     previewColor: '#4e5257',
     preset: {
       maps: {},
@@ -2301,6 +2310,7 @@ export const MATERIAL_CATALOG: MaterialCatalogItem[] = [
     label: 'Near-black',
     category: 'colors',
     description: 'Soft near-black painted finish',
+    previewThumbnailUrl: '/material/flat/preset-nearblack_thumb.webp',
     previewColor: '#232322',
     preset: {
       maps: {},
@@ -2333,6 +2343,7 @@ export const MATERIAL_CATALOG: MaterialCatalogItem[] = [
     label: 'Blush',
     category: 'colors',
     description: 'Pale blush painted finish',
+    previewThumbnailUrl: '/material/flat/preset-blush_thumb.webp',
     previewColor: '#e8c6c0',
     preset: {
       maps: {},
@@ -2365,6 +2376,7 @@ export const MATERIAL_CATALOG: MaterialCatalogItem[] = [
     label: 'Tomato',
     category: 'colors',
     description: 'Warm tomato red painted finish',
+    previewThumbnailUrl: '/material/flat/preset-tomato_thumb.webp',
     previewColor: '#c0594f',
     preset: {
       maps: {},
@@ -2397,6 +2409,7 @@ export const MATERIAL_CATALOG: MaterialCatalogItem[] = [
     label: 'Brick red',
     category: 'colors',
     description: 'Deep brick red painted finish',
+    previewThumbnailUrl: '/material/flat/preset-brickred_thumb.webp',
     previewColor: '#9e3b34',
     preset: {
       maps: {},
@@ -2429,6 +2442,7 @@ export const MATERIAL_CATALOG: MaterialCatalogItem[] = [
     label: 'Oxblood',
     category: 'colors',
     description: 'Dark oxblood painted finish',
+    previewThumbnailUrl: '/material/flat/preset-oxblood_thumb.webp',
     previewColor: '#6f2c2a',
     preset: {
       maps: {},
@@ -2461,6 +2475,7 @@ export const MATERIAL_CATALOG: MaterialCatalogItem[] = [
     label: 'Peach',
     category: 'colors',
     description: 'Soft peach painted finish',
+    previewThumbnailUrl: '/material/flat/preset-peach_thumb.webp',
     previewColor: '#f0c3a0',
     preset: {
       maps: {},
@@ -2493,6 +2508,7 @@ export const MATERIAL_CATALOG: MaterialCatalogItem[] = [
     label: 'Terracotta',
     category: 'colors',
     description: 'Warm terracotta painted finish',
+    previewThumbnailUrl: '/material/flat/preset-terracotta_thumb.webp',
     previewColor: '#c86f4c',
     preset: {
       maps: {},
@@ -2525,6 +2541,7 @@ export const MATERIAL_CATALOG: MaterialCatalogItem[] = [
     label: 'Burnt orange',
     category: 'colors',
     description: 'Burnt orange painted finish',
+    previewThumbnailUrl: '/material/flat/preset-burntorange_thumb.webp',
     previewColor: '#b25a2c',
     preset: {
       maps: {},
@@ -2557,6 +2574,7 @@ export const MATERIAL_CATALOG: MaterialCatalogItem[] = [
     label: 'Clay',
     category: 'colors',
     description: 'Deep clay painted finish',
+    previewThumbnailUrl: '/material/flat/preset-clay_thumb.webp',
     previewColor: '#8f4a2e',
     preset: {
       maps: {},
@@ -2589,6 +2607,7 @@ export const MATERIAL_CATALOG: MaterialCatalogItem[] = [
     label: 'Pale yellow',
     category: 'colors',
     description: 'Pale yellow painted finish',
+    previewThumbnailUrl: '/material/flat/preset-paleyellow_thumb.webp',
     previewColor: '#f2e3b3',
     preset: {
       maps: {},
@@ -2621,6 +2640,7 @@ export const MATERIAL_CATALOG: MaterialCatalogItem[] = [
     label: 'Mustard',
     category: 'colors',
     description: 'Warm mustard painted finish',
+    previewThumbnailUrl: '/material/flat/preset-mustard_thumb.webp',
     previewColor: '#c8a449',
     preset: {
       maps: {},
@@ -2653,6 +2673,7 @@ export const MATERIAL_CATALOG: MaterialCatalogItem[] = [
     label: 'Ochre',
     category: 'colors',
     description: 'Warm ochre painted finish',
+    previewThumbnailUrl: '/material/flat/preset-ochre_thumb.webp',
     previewColor: '#b8852f',
     preset: {
       maps: {},
@@ -2685,6 +2706,7 @@ export const MATERIAL_CATALOG: MaterialCatalogItem[] = [
     label: 'Gold',
     category: 'colors',
     description: 'Deep gold painted finish',
+    previewThumbnailUrl: '/material/flat/preset-gold_thumb.webp',
     previewColor: '#9c7320',
     preset: {
       maps: {},
@@ -2717,6 +2739,7 @@ export const MATERIAL_CATALOG: MaterialCatalogItem[] = [
     label: 'Mint',
     category: 'colors',
     description: 'Soft mint painted finish',
+    previewThumbnailUrl: '/material/flat/preset-mint_thumb.webp',
     previewColor: '#cfe0cf',
     preset: {
       maps: {},
@@ -2749,6 +2772,7 @@ export const MATERIAL_CATALOG: MaterialCatalogItem[] = [
     label: 'Sage',
     category: 'colors',
     description: 'Muted sage painted finish',
+    previewThumbnailUrl: '/material/flat/preset-sage_thumb.webp',
     previewColor: '#bcc5b2',
     preset: {
       maps: {},
@@ -2781,6 +2805,7 @@ export const MATERIAL_CATALOG: MaterialCatalogItem[] = [
     label: 'Olive',
     category: 'colors',
     description: 'Natural olive painted finish',
+    previewThumbnailUrl: '/material/flat/preset-olive_thumb.webp',
     previewColor: '#8d9368',
     preset: {
       maps: {},
@@ -2813,6 +2838,7 @@ export const MATERIAL_CATALOG: MaterialCatalogItem[] = [
     label: 'Forest',
     category: 'colors',
     description: 'Deep forest green painted finish',
+    previewThumbnailUrl: '/material/flat/preset-forest_thumb.webp',
     previewColor: '#4f6b57',
     preset: {
       maps: {},
@@ -2845,6 +2871,7 @@ export const MATERIAL_CATALOG: MaterialCatalogItem[] = [
     label: 'Pale teal',
     category: 'colors',
     description: 'Pale teal painted finish',
+    previewThumbnailUrl: '/material/flat/preset-paleteal_thumb.webp',
     previewColor: '#b9d2cf',
     preset: {
       maps: {},
@@ -2877,6 +2904,7 @@ export const MATERIAL_CATALOG: MaterialCatalogItem[] = [
     label: 'Teal',
     category: 'colors',
     description: 'Balanced teal painted finish',
+    previewThumbnailUrl: '/material/flat/preset-teal_thumb.webp',
     previewColor: '#4f8a86',
     preset: {
       maps: {},
@@ -2909,6 +2937,7 @@ export const MATERIAL_CATALOG: MaterialCatalogItem[] = [
     label: 'Deep teal',
     category: 'colors',
     description: 'Deep teal painted finish',
+    previewThumbnailUrl: '/material/flat/preset-deepteal_thumb.webp',
     previewColor: '#2f5f5c',
     preset: {
       maps: {},
@@ -2941,6 +2970,7 @@ export const MATERIAL_CATALOG: MaterialCatalogItem[] = [
     label: 'Powder blue',
     category: 'colors',
     description: 'Powder blue painted finish',
+    previewThumbnailUrl: '/material/flat/preset-powderblue_thumb.webp',
     previewColor: '#cddce8',
     preset: {
       maps: {},
@@ -2973,6 +3003,7 @@ export const MATERIAL_CATALOG: MaterialCatalogItem[] = [
     label: 'Soft Blue',
     category: 'colors',
     description: 'Muted blue painted finish',
+    previewThumbnailUrl: '/material/flat/preset-softblue_thumb.webp',
     previewColor: '#c7d6e3',
     preset: {
       maps: {},
@@ -3005,6 +3036,7 @@ export const MATERIAL_CATALOG: MaterialCatalogItem[] = [
     label: 'Sky',
     category: 'colors',
     description: 'Sky blue painted finish',
+    previewThumbnailUrl: '/material/flat/preset-sky_thumb.webp',
     previewColor: '#8fb4d4',
     preset: {
       maps: {},
@@ -3037,6 +3069,7 @@ export const MATERIAL_CATALOG: MaterialCatalogItem[] = [
     label: 'Slate Blue',
     category: 'colors',
     description: 'Muted slate blue painted finish',
+    previewThumbnailUrl: '/material/flat/preset-slateblue_thumb.webp',
     previewColor: '#6f87a4',
     preset: {
       maps: {},
@@ -3069,6 +3102,7 @@ export const MATERIAL_CATALOG: MaterialCatalogItem[] = [
     label: 'Royal blue',
     category: 'colors',
     description: 'Royal blue painted finish',
+    previewThumbnailUrl: '/material/flat/preset-royalblue_thumb.webp',
     previewColor: '#3a5a9c',
     preset: {
       maps: {},
@@ -3101,6 +3135,7 @@ export const MATERIAL_CATALOG: MaterialCatalogItem[] = [
     label: 'Navy',
     category: 'colors',
     description: 'Classic navy painted finish',
+    previewThumbnailUrl: '/material/flat/preset-navy_thumb.webp',
     previewColor: '#2f4865',
     preset: {
       maps: {},
@@ -3133,6 +3168,7 @@ export const MATERIAL_CATALOG: MaterialCatalogItem[] = [
     label: 'Lavender',
     category: 'colors',
     description: 'Soft lavender painted finish',
+    previewThumbnailUrl: '/material/flat/preset-lavender_thumb.webp',
     previewColor: '#c9c2da',
     preset: {
       maps: {},
@@ -3165,6 +3201,7 @@ export const MATERIAL_CATALOG: MaterialCatalogItem[] = [
     label: 'Plum',
     category: 'colors',
     description: 'Muted plum painted finish',
+    previewThumbnailUrl: '/material/flat/preset-plum_thumb.webp',
     previewColor: '#6d4a63',
     preset: {
       maps: {},
@@ -3197,6 +3234,7 @@ export const MATERIAL_CATALOG: MaterialCatalogItem[] = [
     label: 'Aubergine',
     category: 'colors',
     description: 'Deep aubergine painted finish',
+    previewThumbnailUrl: '/material/flat/preset-aubergine_thumb.webp',
     previewColor: '#594354',
     preset: {
       maps: {},
@@ -3229,6 +3267,7 @@ export const MATERIAL_CATALOG: MaterialCatalogItem[] = [
     label: 'Petal',
     category: 'colors',
     description: 'Pale petal pink painted finish',
+    previewThumbnailUrl: '/material/flat/preset-petal_thumb.webp',
     previewColor: '#f0d3da',
     preset: {
       maps: {},
@@ -3261,6 +3300,7 @@ export const MATERIAL_CATALOG: MaterialCatalogItem[] = [
     label: 'Rose',
     category: 'colors',
     description: 'Muted rose painted finish',
+    previewThumbnailUrl: '/material/flat/preset-rose_thumb.webp',
     previewColor: '#cf8fa6',
     preset: {
       maps: {},
@@ -3293,6 +3333,7 @@ export const MATERIAL_CATALOG: MaterialCatalogItem[] = [
     label: 'Dusty Rose',
     category: 'colors',
     description: 'Muted rose painted finish',
+    previewThumbnailUrl: '/material/flat/preset-dustyrose_thumb.webp',
     previewColor: '#c48a8d',
     preset: {
       maps: {},
@@ -3325,6 +3366,7 @@ export const MATERIAL_CATALOG: MaterialCatalogItem[] = [
     label: 'Berry',
     category: 'colors',
     description: 'Deep berry painted finish',
+    previewThumbnailUrl: '/material/flat/preset-berry_thumb.webp',
     previewColor: '#8f4a5a',
     preset: {
       maps: {},
@@ -3357,6 +3399,7 @@ export const MATERIAL_CATALOG: MaterialCatalogItem[] = [
     label: 'Sand',
     category: 'colors',
     description: 'Warm sand painted finish',
+    previewThumbnailUrl: '/material/flat/preset-sand_thumb.webp',
     previewColor: '#ddccae',
     preset: {
       maps: {},
@@ -3389,6 +3432,7 @@ export const MATERIAL_CATALOG: MaterialCatalogItem[] = [
     label: 'Tan',
     category: 'colors',
     description: 'Natural tan painted finish',
+    previewThumbnailUrl: '/material/flat/preset-tan_thumb.webp',
     previewColor: '#c4a87f',
     preset: {
       maps: {},
@@ -3423,6 +3467,7 @@ export const MATERIAL_CATALOG: MaterialCatalogItem[] = [
     category: 'ground',
     surfaces: ['outdoor', 'floor'],
     description: 'Mown grass, a flat green',
+    previewThumbnailUrl: '/material/flat/preset-lawn_thumb.webp',
     previewColor: '#6f8b3e',
     preset: {
       maps: {},
@@ -3455,6 +3500,7 @@ export const MATERIAL_CATALOG: MaterialCatalogItem[] = [
     label: 'Taupe',
     category: 'colors',
     description: 'Earthy taupe painted finish',
+    previewThumbnailUrl: '/material/flat/preset-taupe_thumb.webp',
     previewColor: '#8f7a64',
     preset: {
       maps: {},
@@ -3487,6 +3533,7 @@ export const MATERIAL_CATALOG: MaterialCatalogItem[] = [
     label: 'Espresso',
     category: 'colors',
     description: 'Dark espresso painted finish',
+    previewThumbnailUrl: '/material/flat/preset-espresso_thumb.webp',
     previewColor: '#4a382c',
     preset: {
       maps: {},
@@ -3520,6 +3567,7 @@ export const MATERIAL_CATALOG: MaterialCatalogItem[] = [
     category: 'metal',
     surfaces: ['furniture', 'wall'],
     description: 'Brushed metal finish',
+    previewThumbnailUrl: '/material/flat/preset-metal_thumb.webp',
     previewColor: '#c0c0c0',
     preset: {
       maps: {},
@@ -3552,6 +3600,7 @@ export const MATERIAL_CATALOG: MaterialCatalogItem[] = [
     label: 'Glass',
     category: 'glass',
     description: 'Light glass finish',
+    previewThumbnailUrl: '/material/flat/preset-glass_thumb.webp',
     previewColor: '#87ceeb',
     preset: {
       maps: {},
@@ -3586,6 +3635,7 @@ export const MATERIAL_CATALOG: MaterialCatalogItem[] = [
     label: 'Frosted glass',
     category: 'glass',
     description: 'Frosted glass finish',
+    previewThumbnailUrl: '/material/flat/preset-glass-frosted_thumb.webp',
     previewColor: '#e8edf0',
     preset: {
       maps: {},
@@ -3620,6 +3670,7 @@ export const MATERIAL_CATALOG: MaterialCatalogItem[] = [
     label: 'Tinted glass',
     category: 'glass',
     description: 'Tinted glass finish',
+    previewThumbnailUrl: '/material/flat/preset-glass-tinted_thumb.webp',
     previewColor: '#6f8a99',
     preset: {
       maps: {},
@@ -4318,6 +4369,7 @@ export const MATERIAL_CATALOG: MaterialCatalogItem[] = [
     category: 'metal',
     surfaces: ['furniture', 'wall'],
     description: 'Polished brass (flat metal, no maps)',
+    previewThumbnailUrl: '/material/flat/metal-brass_thumb.webp',
     previewColor: '#b08d57',
     preset: {
       maps: {},
@@ -4353,6 +4405,7 @@ export const MATERIAL_CATALOG: MaterialCatalogItem[] = [
     category: 'metal',
     surfaces: ['furniture', 'wall'],
     description: 'Polished chrome (flat metal, no maps)',
+    previewThumbnailUrl: '/material/flat/metal-chrome_thumb.webp',
     previewColor: '#c8ccce',
     preset: {
       maps: {},
@@ -4386,6 +4439,7 @@ export const MATERIAL_CATALOG: MaterialCatalogItem[] = [
     category: 'metal',
     surfaces: ['furniture', 'wall'],
     description: 'Matte black finish',
+    previewThumbnailUrl: '/material/flat/metal-black_thumb.webp',
     previewColor: '#1f1f1f',
     preset: {
       maps: {},
@@ -4419,6 +4473,7 @@ export const MATERIAL_CATALOG: MaterialCatalogItem[] = [
     category: 'metal',
     surfaces: ['furniture', 'wall'],
     description: 'Oil-rubbed bronze finish',
+    previewThumbnailUrl: '/material/flat/metal-bronze_thumb.webp',
     previewColor: '#4a3a2a',
     preset: {
       maps: {},
@@ -5229,7 +5284,8 @@ const BROWSER_IMAGE = /\.(?:webp|png|jpe?g|avif|gif)(?:[?#]|$)/i
 
 /**
  * A catalog material's swatch: its thumbnail or browser-readable albedo,
- * multiplied by the material's colour; else its flat preview colour.
+ * multiplied by the material's colour; else its flat preview colour. A flat
+ * material's thumbnail is rendered in its colour already, so it is not tinted.
  */
 export function getMaterialSwatch(item: MaterialCatalogItem): MaterialSwatch {
   const tint = item.preset.mapProperties.color
@@ -5238,7 +5294,7 @@ export function getMaterialSwatch(item: MaterialCatalogItem): MaterialSwatch {
   const imageUrl =
     item.previewThumbnailUrl ?? (albedo && BROWSER_IMAGE.test(albedo) ? albedo : null)
   if (imageUrl) {
-    const tinted = !!tint && !/^#(?:fff|ffffff)$/i.test(tint)
+    const tinted = !!albedo && !!tint && !/^#(?:fff|ffffff)$/i.test(tint)
     return { color: tinted ? tint : color, imageUrl, tinted }
   }
   return { color, imageUrl: null, tinted: false }

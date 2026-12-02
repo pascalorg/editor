@@ -76,15 +76,19 @@ describe('siding', () => {
     })
   })
 
-  test('a white-tinted thumbnail shows as is, and a flat colour stays a colour', () => {
+  test('a white-tinted thumbnail shows as is, and a flat colour shows its own render untinted', () => {
     const wood = getCatalogMaterialById('wood-finewood27')!
     expect(getMaterialSwatch(wood)).toEqual({
       color: wood.previewColor!,
       imageUrl: wood.previewThumbnailUrl!,
       tinted: false,
     })
-    const white = getMaterialSwatch(getCatalogMaterialById('preset-white')!)
-    expect(white.imageUrl).toBeNull()
+    const navy = getCatalogMaterialById('preset-navy')!
+    expect(getMaterialSwatch(navy)).toEqual({
+      color: navy.previewColor!,
+      imageUrl: navy.previewThumbnailUrl!,
+      tinted: false,
+    })
   })
 })
 
