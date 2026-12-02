@@ -27,6 +27,7 @@ import Info from 'three/src/renderers/common/Info.js'
 import NodeUniformBuffer from 'three/src/renderers/common/nodes/NodeUniformBuffer.js'
 import StorageBufferAttribute from 'three/src/renderers/common/StorageBufferAttribute.js'
 import StorageInstancedBufferAttribute from 'three/src/renderers/common/StorageInstancedBufferAttribute.js'
+import { installEngineEmptyDrawGuard } from '../engine/renderer-lifecycle'
 import {
   enterGpuPass,
   installGpuWorkCounters,
@@ -37,6 +38,47 @@ import {
 import { beginGpuUploadWindow, readGpuUploads, snapshotGpuUploads } from './gpu-upload-sources'
 
 afterEach(resetGpuWorkCounters)
+
+test('the engine guard retains upload owners when the probe installs after the guard', () => {
+  const device = {
+    queue: { writeBuffer(_buffer: unknown, _offset: number, _data: ArrayBufferView) {} },
+  }
+  const backend = {
+    device,
+    createAttribute(attribute: BufferAttribute) {
+      device.queue.writeBuffer({}, 0, attribute.array)
+    },
+  }
+  let guardedDraw: (...args: any[]) => void = () => {}
+  const renderer = {
+    backend,
+    setRenderObjectFunction(draw: typeof guardedDraw) {
+      guardedDraw = draw
+    },
+    renderObject(object: Mesh) {
+      this.backend.createAttribute(object.geometry.getAttribute('position') as BufferAttribute)
+    },
+  }
+  installEngineEmptyDrawGuard(renderer as any)
+  installGpuWorkCounters(renderer)
+  const root = new Group()
+  root.userData.nodeId = 'site_lot'
+  const mesh = new Mesh(new BoxGeometry())
+  root.add(mesh)
+  guardedDraw(mesh, new Scene(), new PerspectiveCamera(), mesh.geometry)
+  expect(readGpuUploads().sources).toEqual([
+    { source: 'scene / geometry attribute / site_lot / position', bytes: 288, calls: 1 },
+  ])
+  // Keeping the probe live must not weaken the empty-buffer guard.
+  guardedDraw(
+    new Mesh(new BufferGeometry()),
+    new Scene(),
+    new PerspectiveCamera(),
+    new BufferGeometry(),
+  )
+  expect(readGpuWorkCounters().bytesUploaded).toBe(288)
+  mesh.geometry.dispose()
+})
 
 test('a gesture still identifies new sources after load exhausts the cumulative source budget', () => {
   const device = {

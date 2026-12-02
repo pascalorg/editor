@@ -65,7 +65,6 @@ export function installEngineEmptyDrawGuard(renderer: WebGPURenderer): void {
     typeof candidate.setRenderObjectFunction === 'function' &&
     typeof candidate.renderObject === 'function'
   ) {
-    const renderObject = candidate.renderObject.bind(renderer)
     candidate.setRenderObjectFunction(
       (
         object: unknown,
@@ -90,7 +89,9 @@ export function installEngineEmptyDrawGuard(renderer: WebGPURenderer): void {
           }
           return
         }
-        renderObject(
+        // The opt-in upload probe can wrap renderObject after this guard is installed.
+        candidate.renderObject!.call(
+          renderer,
           object,
           scene,
           camera,
