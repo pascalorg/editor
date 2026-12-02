@@ -21,9 +21,16 @@ export function buildPlainProceduralGeometry(
     view: 'split' | 'rest' | 'motion',
   ) => {
     const geometry = view === 'motion' ? batch.motionGeometry! : batch.geometry
+    const pivot =
+      view === 'motion'
+        ? built.evaluation.motions.find((motion) => motion.id === batch.motionGroup)?.pivot
+        : undefined
     let start = 0
     parts.push({
       ...copyPlainMeshPart(geometry, `${view}-${index}`, batch.slot),
+      localMatrix: pivot
+        ? new Float64Array([1, 0, 0, 0, 0, 1, 0, 0, 0, 0, 1, 0, pivot[0], pivot[1], pivot[2], 1])
+        : undefined,
       visible: view === 'rest' || (view === 'split' && !built.rest),
       metadata: {
         view,
@@ -63,7 +70,12 @@ export function buildPlainProceduralGeometry(
         builderId: 'procedural-item',
         builderVersion: 1,
         detail: input.detail,
-        geometry: parts.map((part) => geometryBufferHash(part)),
+        geometry: parts.map((part) => ({
+          slot: part.materialSlot,
+          buffers: geometryBufferHash(part),
+          pickRanges: part.pickRanges ?? null,
+          matrix: part.localMatrix ? Array.from(part.localMatrix) : null,
+        })),
       }),
       detail: input.detail,
       depsVersion: input.depsVersion,

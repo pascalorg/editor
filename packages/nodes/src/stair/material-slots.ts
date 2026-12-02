@@ -17,16 +17,16 @@ export function stairMaterialSlots(
         ? getEffectiveStairSurfaceMaterial(stair, i === 0 ? 'tread' : i === 1 ? 'side' : 'railing')
         : undefined
     const override =
-      segment && (segment.material !== undefined || segment.materialPreset !== undefined)
+      i < 2 && segment && (segment.material !== undefined || segment.materialPreset !== undefined)
         ? segment
         : undefined
     return {
       slotId,
       materialRef:
-        segment?.slots?.[slotId as 'treads' | 'body'] ??
+        (i < 2 ? segment?.slots?.[slotId as 'treads' | 'body'] : undefined) ??
         (!override ? stair?.slots?.[slotId] : undefined),
-      material: override?.material ?? spec?.material,
-      presetRef: override?.materialPreset ?? spec?.materialPreset,
+      material: override ? override.material : spec?.material,
+      presetRef: override ? override.materialPreset : spec?.materialPreset,
       defaultRef: [
         STAIR_TREADS_SLOT_DEFAULT,
         STAIR_BODY_SLOT_DEFAULT,

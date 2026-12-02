@@ -17,6 +17,22 @@ export function groupedGeometryToPlain(
   identify?: (materialIndex: number) => Partial<PlainMeshPart>,
 ): PlainGeometryResult {
   const position = geometry.getAttribute('position')
+  if (geometry.userData?.placeholder === true || !position || position.count === 0) {
+    return {
+      parts: [],
+      materialSlots: slots,
+      bounds: [0, 0, 0, 0, 0, 0],
+      geometryHash: geometryHash({
+        builderId: input.node.type,
+        builderVersion: 1,
+        detail: input.detail,
+        geometry: [],
+      }),
+      detail: input.detail,
+      depsVersion: input.depsVersion,
+      previewGeneration: input.previewGeneration,
+    }
+  }
   if (!geometry.getAttribute('normal')) geometry.computeVertexNormals()
   const groups = geometry.groups.length
     ? geometry.groups
@@ -83,7 +99,11 @@ export function groupedGeometryToPlain(
       builderId: input.node.type,
       builderVersion: 1,
       detail: input.detail,
-      geometry: parts.map((part) => geometryBufferHash(part)),
+      geometry: parts.map((part) => ({
+        slot: part.materialSlot,
+        buffers: geometryBufferHash(part),
+        pickRanges: part.pickRanges ?? null,
+      })),
     }),
     detail: input.detail,
     depsVersion: input.depsVersion,
@@ -139,7 +159,12 @@ export function plainToGroupedGeometry(result: PlainGeometryResult): BufferGeome
     geometry.setAttribute('normal', new BufferAttribute(new Float32Array(9), 3))
     geometry.setAttribute('uv', new BufferAttribute(new Float32Array(6), 2))
     geometry.setAttribute('uv2', new BufferAttribute(new Float32Array(6), 2))
-    geometry.addGroup(0, 0, 0)
+    // Deliberately no groups and no `plainGroups`: count-0 groups crash MeshBVH
+    // and empty placeholders must never join a batch.
+    geometry.userData.placeholder = true
+    geometry.computeBoundingBox()
+    geometry.computeBoundingSphere()
+    return geometry
   }
   geometry.userData.plainGroups = true
   geometry.computeBoundingBox()

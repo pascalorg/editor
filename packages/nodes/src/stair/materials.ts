@@ -1,11 +1,6 @@
-import type { StairNode, StairSegmentNode } from '@pascal-app/core'
+import type { StairNode, StairSegmentNode, StairSlotId } from '@pascal-app/core'
 import {
-  STAIR_BODY_SLOT_DEFAULT,
-  STAIR_TREADS_SLOT_DEFAULT,
-  type StairSlotId,
-} from '@pascal-app/core'
-import {
-  type getStraightStairSegmentBodyMaterials,
+  type ColorPreset,
   materialForGeometrySlot,
   type resolveMaterialRef,
   type StairBodyMaterials,
@@ -19,25 +14,27 @@ type ViewerShading = Parameters<typeof resolveMaterialRef>[2]
 export function resolveStairSlotMaterial(
   node: StairNode,
   slotId: StairSlotId,
-  _defaultRef: string,
-  baseMaterial: THREE.Material,
   sceneMaterials: SceneMaterials,
   shading: ViewerShading,
   textures: boolean,
+  colorPreset: ColorPreset,
 ): THREE.Material {
-  if (!textures) return baseMaterial
   const slot = stairMaterialSlots(node).find((slot) => slot.slotId === slotId)!
-  return materialForGeometrySlot(slot, 'front', { materials: sceneMaterials, shading, textures })
+  return materialForGeometrySlot(slot, 'front', {
+    materials: sceneMaterials,
+    shading,
+    textures,
+    colorPreset,
+  })
 }
 
 export function resolveStairSegmentMaterials(
   segment: StairSegmentNode,
   parent: StairNode | undefined,
-  _parentMaterials: StairBodyMaterials | undefined,
   sceneMaterials: SceneMaterials,
   shading: ViewerShading,
   textures: boolean,
-  colorPreset: Parameters<typeof getStraightStairSegmentBodyMaterials>[4],
+  colorPreset: ColorPreset,
 ): StairBodyMaterials {
   return stairMaterialSlots(parent, segment)
     .slice(0, 2)
@@ -53,29 +50,13 @@ export function resolveStairSegmentMaterials(
 
 export function resolveStairBodySlotMaterials(
   stair: StairNode,
-  base: StairBodyMaterials,
   sceneMaterials: SceneMaterials,
   shading: ViewerShading,
   textures: boolean,
+  colorPreset: ColorPreset,
 ): StairBodyMaterials {
   return [
-    resolveStairSlotMaterial(
-      stair,
-      'treads',
-      STAIR_TREADS_SLOT_DEFAULT,
-      base[0],
-      sceneMaterials,
-      shading,
-      textures,
-    ),
-    resolveStairSlotMaterial(
-      stair,
-      'body',
-      STAIR_BODY_SLOT_DEFAULT,
-      base[1],
-      sceneMaterials,
-      shading,
-      textures,
-    ),
+    resolveStairSlotMaterial(stair, 'treads', sceneMaterials, shading, textures, colorPreset),
+    resolveStairSlotMaterial(stair, 'body', sceneMaterials, shading, textures, colorPreset),
   ]
 }

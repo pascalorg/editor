@@ -34,14 +34,25 @@ export function resolveRoofGeometryDependencies(
   ctx?: Partial<GeometryContext>,
 ): RoofGeometryDeps {
   const scene = ctx?.sceneNodes ?? {}
-  const roof = node.type === 'roof' ? node : ctx?.parent
+  const resolveNode = (id: string | null | undefined) =>
+    id ? (scene[id as AnyNodeId] ?? ctx?.resolve?.<AnyNode>(id as AnyNodeId)) : undefined
+  const roofCandidate = node.type === 'roof' ? node : (ctx?.parent ?? resolveNode(node.parentId))
+  const roof = roofCandidate?.type === 'roof' ? roofCandidate : undefined
   const nodes: Record<string, AnyNode> = { [node.id]: node }
   if (roof) nodes[roof.id] = roof
+  const parentLevel = resolveNode(roof?.parentId)
+  if (parentLevel) nodes[parentLevel.id] = parentLevel
   const addTree = (value: AnyNode) => {
     nodes[value.id] = value
     for (const id of 'children' in value ? value.children : []) {
-      const child = scene[id as AnyNodeId] ?? ctx?.resolve?.<AnyNode>(id as AnyNodeId)
+      const child = resolveNode(id)
       if (child) nodes[child.id] = child
+    }
+  }
+  if (parentLevel && 'children' in parentLevel && Array.isArray(parentLevel.children)) {
+    for (const id of parentLevel.children) {
+      const sibling = resolveNode(id)
+      if (sibling?.type === 'roof') addTree(sibling)
     }
   }
   for (const value of Object.values(scene))

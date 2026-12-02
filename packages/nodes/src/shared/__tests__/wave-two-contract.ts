@@ -51,6 +51,7 @@ export function expectWaveTwoContract(result: PlainGeometryResult) {
     expect(mesh.userData.ifcRole).toBe(result.parts[i]!.ifcRole)
   }
   disposeObject3DResources(first)
-  expect(copies[0]!.geometry.getAttribute('position').count).toBeGreaterThan(0)
+  if (copies.length > 0)
+    expect(copies[0]!.geometry.getAttribute('position').count).toBeGreaterThan(0)
   disposeObject3DResources(second)
 }

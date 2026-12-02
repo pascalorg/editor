@@ -7,7 +7,7 @@ import {
   type StairNode,
   useScene,
 } from '@pascal-app/core'
-import { getStairRailingMaterial, useViewer } from '@pascal-app/viewer'
+import { useViewer } from '@pascal-app/viewer'
 import { useEffect, useMemo } from 'react'
 import type * as THREE from 'three'
 import { resolveStairSlotMaterial } from './materials'
@@ -56,16 +56,7 @@ export function ContinuousStairRailings({
     [geometry],
   )
   const glass = useMemo(
-    () =>
-      resolveStairSlotMaterial(
-        stair,
-        'infill',
-        'library:preset-glass',
-        getStairRailingMaterial(stair, shading, textures, colorPreset),
-        sceneMaterials,
-        shading,
-        textures,
-      ),
+    () => resolveStairSlotMaterial(stair, 'infill', sceneMaterials, shading, textures, colorPreset),
     [stair, shading, textures, colorPreset, sceneMaterials],
   )
   return (

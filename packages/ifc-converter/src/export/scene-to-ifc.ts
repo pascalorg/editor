@@ -2,6 +2,7 @@ import {
   type AnyNode,
   type AnyNodeId,
   type BuildingNode,
+  CEILING_DRAW_OFFSET,
   type CeilingNode,
   type Collection,
   type ColumnNode,
@@ -10,11 +11,14 @@ import {
   DEFAULT_WALL_THICKNESS,
   type DoorNode,
   difference,
+  getBlockFaceFrame,
   getDoorOpeningSize,
   getLevelElevations,
   getMaterialPresetByRef,
   getOpeningWallCut,
+  getOpeningWallPlacement,
   getRenderableSlabPolygon,
+  getRoofWallFaceFrame,
   getWallAssemblyPreset,
   getWallBodyCenterOffset,
   getWallCurveFrameAt,
@@ -26,6 +30,7 @@ import {
   type ImportedMeshNode,
   intersection,
   isCurvedWall,
+  isScriptedNode,
   type LevelNode,
   liftedManualSlab,
   measureStair,
@@ -39,6 +44,7 @@ import {
   type StairNode,
   type StairSegmentNode,
   sampleWallCenterline,
+  scriptedSize,
   type UnitNode,
   union,
   type WallNode,
@@ -51,6 +57,12 @@ import type {
   PlainGeometryResult,
   PlainMeshPart,
 } from '@pascal-app/core/geometry'
+import {
+  type Evaluation,
+  evaluateRecipe,
+  isProceduralItem,
+  proceduralLocalPose,
+} from '@pascal-app/core/procedural-items'
 import { doorGlazingFraction, doorOperationForIfc } from './door-operation'
 import {
   bool,
@@ -842,48 +854,141 @@ export function buildIfcExport(input: IfcExportInput): IfcExportResult {
     return plainCache.get(node.id)
   }
 
-  /** Rendered geometry, then plain builders, then an imported mesh's own primitives. */
-  const partsFor = (
-    node: AnyNode,
-    context: SpatialContext,
-    include?: (part: PlainMeshPart) => boolean,
-  ): TriangleSet[] => {
-    const rendered = meshes.get(node.id)
-    // An explicit role/owner filter requests plain parts, including when only
-    // the parent stair has rendered meshes and a child needs the builder fallback.
-    if (!include && rendered && rendered.length > 0)
-      return localTriangleSets(rendered, context.worldToLocal)
-    const plain = plainFor(node)
-    if (plain) {
-      const slots = new Map(plain.materialSlots.map((slot) => [slot.slotId, slot]))
-      const transforms: {
-        rotate: (p: Vec3) => Vec3
-        scale: readonly number[]
-        position: readonly number[]
-      }[] = []
-      // Part -> node -> hosted ancestors. Storey placement is emitted separately.
-      let current: AnyNode | undefined = node
-      for (
-        let guard = 0;
-        current && guard < 64 && !['level', 'building', 'site'].includes(current.type);
-        guard++
+  const proceduralEvalCache = new Map<string, Evaluation>()
+  const proceduralEvalFor = (node: Parameters<typeof proceduralLocalPose>[0]) => {
+    let evaluation = proceduralEvalCache.get(node.id)
+    if (!evaluation) {
+      evaluation = evaluateRecipe(node.recipe, node.parameters)
+      proceduralEvalCache.set(node.id, evaluation)
+    }
+    return evaluation
+  }
+
+  const affineStep = (
+    position: readonly number[],
+    rotation: number | readonly number[] = [0, 0, 0],
+    scale: readonly number[] = [1, 1, 1],
+  ): ((p: Vec3) => Vec3) => {
+    const rotate = eulerXYZ(typeof rotation === 'number' ? [0, rotation, 0] : rotation)
+    const sx = scale[0] ?? 1,
+      sy = scale[1] ?? 1,
+      sz = scale[2] ?? 1
+    const px = position[0] ?? 0,
+      py = position[1] ?? 0,
+      pz = position[2] ?? 0
+    return ([x, y, z]) => {
+      const rotated = rotate([x * sx, y * sy, z * sz])
+      return [rotated[0] + px, rotated[1] + py, rotated[2] + pz]
+    }
+  }
+
+  /** Transform chain from `node`-local Pascal space into storey-local Pascal space, matching the viewer. */
+  const transformsFor = (node: AnyNode): Array<(p: Vec3) => Vec3> => {
+    const steps: Array<(p: Vec3) => Vec3> = []
+    if ((node.type === 'door' || node.type === 'window') && isScriptedNode(node)) {
+      const [, scriptedHeight] = scriptedSize(node.source.manifest)
+      steps.push(affineStep([0, -scriptedHeight / 2, 0]))
+    }
+    let current: AnyNode | undefined = node
+    for (
+      let guard = 0;
+      current && guard < 64 && !['level', 'building', 'site'].includes(current.type);
+      guard++
+    ) {
+      let parent: AnyNode | undefined
+      if ((current.type === 'door' || current.type === 'window') && current.roofSegmentId) {
+        parent = nodes[current.roofSegmentId]
+      } else if ((current.type === 'door' || current.type === 'window') && current.wallId) {
+        parent = nodes[current.wallId] ?? parentOf(current)
+      } else if (isProceduralItem(current) && current.wallId) {
+        parent = nodes[current.wallId] ?? parentOf(current)
+      } else {
+        parent = parentOf(current)
+      }
+
+      if (current.type === 'wall') {
+        const wall = current as WallNode
+        const support = wallSupportForNodes(wall, nodes)
+        const angle = Math.atan2(wall.end[1] - wall.start[1], wall.end[0] - wall.start[0])
+        steps.push(
+          affineStep(
+            [wall.start[0], support.elevation + (wall.supportOffset ?? 0), wall.start[1]],
+            [0, -angle, 0],
+          ),
+        )
+      } else if (current.type === 'ceiling') {
+        const ceiling = current as CeilingNode
+        steps.push(affineStep([0, resolveCeilingHeight(ceiling, nodes) - CEILING_DRAW_OFFSET, 0]))
+      } else if (isProceduralItem(current)) {
+        let pose: { position: readonly number[]; rotation: readonly number[] } = {
+          position: current.position,
+          rotation: current.rotation,
+        }
+        try {
+          pose = proceduralLocalPose(current, nodes)
+        } catch {
+          // Missing host or mounting reference falls back to stored pose.
+        }
+        steps.push(affineStep(pose.position, pose.rotation))
+      } else if (
+        (current.type === 'door' || current.type === 'window') &&
+        parent?.type === 'wall'
       ) {
+        const placement = getOpeningWallPlacement(parent as WallNode, current, nodes)
+        steps.push(affineStep(placement.position, placement.rotation))
+      } else {
         const placed = current as unknown as {
           position?: readonly number[]
           rotation?: number | readonly number[]
           scale?: readonly number[]
         }
-        transforms.push({
-          rotate: eulerXYZ(
-            typeof placed.rotation === 'number'
-              ? [0, placed.rotation, 0]
-              : (placed.rotation ?? [0, 0, 0]),
-          ),
-          scale: placed.scale ?? [1, 1, 1],
-          position: placed.position ?? [0, 0, 0],
-        })
-        current = parentOf(current)
+        // ItemRenderer scales only the item's own model, not hosted children.
+        const scale = current === node || current.type !== 'item' ? placed.scale : undefined
+        steps.push(affineStep(placed.position ?? [0, 0, 0], placed.rotation ?? [0, 0, 0], scale))
       }
+
+      if (parent && isProceduralItem(parent)) {
+        const surfaceId = parent.attachments?.[current.id]
+        if (surfaceId !== undefined) {
+          const surface = proceduralEvalFor(parent).surfaces.find((s) => s.id === surfaceId)
+          if (surface) steps.push(affineStep(surface.position, surface.rotation))
+        }
+      } else if (parent?.type === 'roof-segment' && 'roofFace' in current && current.roofFace) {
+        const face = getRoofWallFaceFrame(parent, current.roofFace)
+        steps.push(affineStep(face.origin, [0, face.yaw, 0]))
+      } else if (parent?.type === 'block' && current.type === 'item' && current.blockFaceId) {
+        const face = getBlockFaceFrame(parent.topology, current.blockFaceId)
+        if (face) {
+          const { origin, xAxis, yAxis, normal } = face
+          steps.push(([x, y, z]) => [
+            origin[0] + x * xAxis[0] + y * yAxis[0] + z * normal[0],
+            origin[1] + x * xAxis[1] + y * yAxis[1] + z * normal[1],
+            origin[2] + x * xAxis[2] + y * yAxis[2] + z * normal[2],
+          ])
+        }
+      }
+
+      current = parent
+    }
+    return steps
+  }
+
+  /** Rendered geometry, then plain builders, then an imported mesh's own primitives. */
+  const partsFor = (
+    node: AnyNode,
+    context: SpatialContext,
+    include?: (part: PlainMeshPart) => boolean,
+    toTarget: (ifcPoint: Vec3) => Vec3 = (p) => p,
+  ): TriangleSet[] => {
+    const rendered = meshes.get(node.id)
+    // An explicit role/owner filter requests plain parts, including when only
+    // the parent stair has rendered meshes and a child needs the builder fallback.
+    if (!include && rendered && rendered.length > 0)
+      return localTriangleSets(rendered, (p) => toTarget(context.worldToLocal(p)))
+    const plain = plainFor(node)
+    if (plain) {
+      const slots = new Map(plain.materialSlots.map((slot) => [slot.slotId, slot]))
+      const transforms = transformsFor(node)
       return plain.parts
         .filter((part) => part.visible !== false && (!include || include(part)))
         .flatMap((part) => {
@@ -918,12 +1023,9 @@ export function buildIfcExport(input: IfcExportInput): IfcExportResult {
                       matrix[1] * x + matrix[5] * y + matrix[9] * z + matrix[13],
                       matrix[2] * x + matrix[6] * y + matrix[10] * z + matrix[14],
                     ]
-                  : point
-                for (const { rotate, scale, position } of transforms) {
-                  const rotated = rotate([p[0] * scale[0], p[1] * scale[1], p[2] * scale[2]])
-                  p = [rotated[0] + position[0], rotated[1] + position[1], rotated[2] + position[2]]
-                }
-                return localToIfc(p)
+                  : [x, y, z]
+                for (const stepTransform of transforms) p = stepTransform(p)
+                return toTarget(localToIfc(p))
               },
             )
           }).flat()
@@ -1355,10 +1457,7 @@ export function buildIfcExport(input: IfcExportInput): IfcExportResult {
           model.rel('IFCRELVOIDSELEMENT', `${opening.id}:voids`, wallRef, openingRef)
         }
 
-        const rendered = meshes.get(opening.id)
-        const bodySets = rendered?.length
-          ? localTriangleSets(rendered, (p) => frameToLocal(openingFrame, storey.worldToLocal(p)))
-          : []
+        const bodySets = partsFor(opening, storey, undefined, (p) => frameToLocal(openingFrame, p))
         let body = tessellatedShape(bodySets)
         if (!body) {
           const panel = Math.min(0.05, thickness)

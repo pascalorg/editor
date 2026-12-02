@@ -503,6 +503,10 @@ export { ElevatorInteractionSystem } from './systems/elevator/elevator-interacti
 // that used to live inside `ItemSystem`.
 export { FloorElevationSystem } from './systems/floor-elevation/floor-elevation-system'
 export {
+  notifyNodeGeometryRebuilt,
+  subscribeNodeGeometryRebuilds,
+} from './systems/geometry/geometry-rebuild-notifications'
+export {
   type GeometryFailure,
   setGeometryFailure,
   useGeometryStatus,

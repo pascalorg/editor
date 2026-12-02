@@ -1,5 +1,8 @@
 import { expect, test } from 'bun:test'
 import { LevelNode, RoofNode, RoofSegmentNode, SkylightNode, WallNode } from '@pascal-app/core'
+import { acquirePlainGeometryBuffers } from '@pascal-app/viewer'
+import { generateMergedRoofGeometry, plainToGroupedGeometry } from '@pascal-app/viewer/geometry'
+import { computeBoundsTree } from 'three-mesh-bvh'
 import { expectWaveTwoContract, measurePlain } from '../shared/__tests__/wave-two-contract'
 import {
   buildPlainRoofGeometry,
@@ -130,5 +133,139 @@ test('house shell and independent glazed segments preserve resolved skylight cut
       expect(merged.parts.length).toBeGreaterThan(0)
       expectWaveTwoContract(merged)
     }
+  }
+})
+
+test('defect 7: headless roof builds include parent level so sibling clipping matches viewer', () => {
+  const level = LevelNode.parse({ id: 'level_clip' })
+  const main = RoofNode.parse({ id: 'roof_main', parentId: level.id, position: [0, 3, 0] })
+  const mainSeg = RoofSegmentNode.parse({
+    id: 'rseg_main',
+    parentId: main.id,
+    width: 10,
+    depth: 8,
+    pitch: 35,
+  })
+  main.children = [mainSeg.id]
+
+  const wing = RoofNode.parse({ id: 'roof_wing', parentId: level.id, position: [4, 3, 0] })
+  const wingSeg = RoofSegmentNode.parse({
+    id: 'rseg_wing',
+    parentId: wing.id,
+    width: 6,
+    depth: 5,
+    pitch: 30,
+  })
+  wing.children = [wingSeg.id]
+  level.children = [main.id, wing.id]
+
+  const nodes = Object.fromEntries([level, main, mainSeg, wing, wingSeg].map((n) => [n.id, n]))
+  const deps = resolveRoofGeometryDependencies(wing, { sceneNodes: nodes })
+  expect(deps.nodes[level.id]).toBeDefined()
+
+  const plain = buildPlainRoofGeometry({ node: wing, deps, detail: 'high', depsVersion: 'test' })
+  const direct = generateMergedRoofGeometry(wing, nodes)
+  try {
+    // Unclipped wing (without parent level) would have strictly larger surface area.
+    const unclippedDeps = { ...deps, nodes: { ...deps.nodes } }
+    delete unclippedDeps.nodes[level.id]
+    const unclipped = buildPlainRoofGeometry({
+      node: wing,
+      deps: unclippedDeps,
+      detail: 'high',
+      depsVersion: 'test',
+    })
+    expect(measurePlain(plain).area).toBeLessThan(measurePlain(unclipped).area - 1)
+    expect(measurePlain(plain).drawVertices).toBe(
+      direct.groups.reduce((sum, g) => sum + g.count, 0),
+    )
+  } finally {
+    direct.dispose()
+  }
+})
+
+test('defect 8: degenerate roof placeholders emit no parts and produce BVH-safe empty geometry', () => {
+  const level = LevelNode.parse({ id: 'level_empty_roof' })
+  const emptyRoof = RoofNode.parse({ id: 'roof_empty', parentId: level.id })
+  const paintedOnlyRoof = RoofNode.parse({ id: 'roof_all_painted', parentId: level.id })
+  const paintedSeg = RoofSegmentNode.parse({
+    id: 'rseg_painted_only',
+    parentId: paintedOnlyRoof.id,
+    topMaterialPreset: '#cc3333',
+  })
+  paintedOnlyRoof.children = [paintedSeg.id]
+  level.children = [emptyRoof.id, paintedOnlyRoof.id]
+  const nodes = Object.fromEntries(
+    [level, emptyRoof, paintedOnlyRoof, paintedSeg].map((n) => [n.id, n]),
+  )
+
+  for (const roof of [emptyRoof, paintedOnlyRoof]) {
+    const deps = resolveRoofGeometryDependencies(roof, { sceneNodes: nodes })
+    const result = buildPlainRoofGeometry({ node: roof, deps, detail: 'high', depsVersion: 'test' })
+    expect(result.parts).toEqual([])
+    expect(result.bounds).toEqual([0, 0, 0, 0, 0, 0])
+    expectWaveTwoContract(result)
+
+    const grouped = plainToGroupedGeometry(result)
+    try {
+      expect(grouped.userData.placeholder).toBe(true)
+      expect(grouped.userData.plainGroups).toBeUndefined()
+      expect(grouped.groups).toEqual([])
+      // Must not crash MeshBVH packed-tree build.
+      expect(() => computeBoundsTree.call(grouped)).not.toThrow()
+    } finally {
+      grouped.dispose()
+    }
+  }
+})
+
+test('defect 9: world-aligned roof UVs share buffers only when truly identical and preserve alignment at distinct positions', () => {
+  const makeRoof = (id: string, position: [number, number, number]) => {
+    const roof = RoofNode.parse({ id, position })
+    const seg = RoofSegmentNode.parse({
+      id: `rseg_${id}`,
+      parentId: roof.id,
+      roofType: 'gable',
+      width: 8,
+      depth: 6,
+      pitch: 30,
+      wallHeight: 0.5,
+    })
+    roof.children = [seg.id]
+    const nodes = { [roof.id]: roof, [seg.id]: seg }
+    const deps = resolveRoofGeometryDependencies(roof, { sceneNodes: nodes })
+    return buildPlainRoofGeometry({ node: roof, deps, detail: 'high', depsVersion: 'test' })
+  }
+
+  const atOriginA = makeRoof('roof_uv_a', [0, 3, 0])
+  const atOriginB = makeRoof('roof_uv_b', [0, 3, 0])
+  const offset = makeRoof('roof_uv_c', [12.5, 3, 4.5])
+
+  // Identical placement => identical world-aligned buffers => shared hash & BufferGeometry.
+  expect(atOriginA.geometryHash).toBe(atOriginB.geometryHash)
+  const topA = atOriginA.parts.find((part) => part.materialSlot === 'top')!
+  const topOffset = offset.parts.find((part) => part.materialSlot === 'top')!
+  const heelA = atOriginA.parts.find((part) => part.materialSlot === 'heel')!
+  const heelB = atOriginB.parts.find((part) => part.materialSlot === 'heel')!
+  const heelOffset = offset.parts.find((part) => part.materialSlot === 'heel')!
+  const leaseTopA = acquirePlainGeometryBuffers(topA)
+  const leaseTopOffset = acquirePlainGeometryBuffers(topOffset)
+  const leaseHeelA = acquirePlainGeometryBuffers(heelA)
+  const leaseHeelB = acquirePlainGeometryBuffers(heelB)
+  const leaseHeelOffset = acquirePlainGeometryBuffers(heelOffset)
+  try {
+    // Slope-aligned shingle faces have identical local UVs and share buffers across positions.
+    expect(leaseTopA.geometry).toBe(leaseTopOffset.geometry)
+    // World-aligned wall/heel faces share buffers only where world UVs are truly identical;
+    // distinct world placement shifts UVs to match the walls below and must not alias.
+    expect(leaseHeelA.geometry).toBe(leaseHeelB.geometry)
+    expect(offset.geometryHash).not.toBe(atOriginA.geometryHash)
+    expect(leaseHeelOffset.geometry).not.toBe(leaseHeelA.geometry)
+  } finally {
+    leaseTopA.release()
+    leaseTopOffset.release()
+    leaseHeelA.release()
+    leaseHeelB.release()
+    leaseHeelOffset.release()
   }
 })

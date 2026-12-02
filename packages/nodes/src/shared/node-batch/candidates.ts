@@ -145,6 +145,76 @@ export function hostsBusy(
   return false
 }
 
+/**
+ * Composite-shell hosts whose own merged/cut geometry is built from their
+ * descendants (`roof` ← `roof-segment` ← cutting accessories; `stair` ←
+ * `stair-segment`). An edit, gesture or selection on a descendant must release
+ * the host from its batch so the stale packed shell never draws over the edit.
+ */
+const COMPOSITE_HOSTS = new Set(['roof', 'roof-segment', 'stair'])
+
+function hostIdOf(node: AnyNode | undefined): string | null {
+  if (!node) return null
+  return node.parentId ?? (node as { roofSegmentId?: string }).roofSegmentId ?? null
+}
+
+/** Adds composite-shell ancestors of `nodeId` whose geometry depends on it. */
+export function addCompositeAncestors(
+  nodeId: string,
+  nodes: Record<string, AnyNode | undefined>,
+  out: Set<string>,
+): void {
+  const seen = new Set<string>([nodeId])
+  for (let id = hostIdOf(nodes[nodeId]); id && !seen.has(id); id = hostIdOf(nodes[id])) {
+    seen.add(id)
+    const host = nodes[id]
+    if (!host || host.type === 'level') return
+    if (COMPOSITE_HOSTS.has(host.type) && batchableConfig(host)) out.add(id)
+  }
+}
+
+/** Whether a composite-shell host has any descendant satisfying `busy`. */
+export function compositeDescendantsBusy(
+  nodeId: string,
+  nodes: Record<string, AnyNode | undefined>,
+  busy: (descendantId: string) => boolean,
+): boolean {
+  const node = nodes[nodeId]
+  if (!node || !COMPOSITE_HOSTS.has(node.type)) return false
+  const seen = new Set<string>([nodeId])
+  const walk = (id: string): boolean => {
+    const children = (nodes[id] as { children?: unknown } | undefined)?.children
+    if (!Array.isArray(children)) return false
+    for (const childId of children) {
+      const next = String(childId)
+      if (seen.has(next)) continue
+      seen.add(next)
+      if (busy(next) || walk(next)) return true
+    }
+    return false
+  }
+  return walk(nodeId)
+}
+
+/** Adds every descendant node's registered Object3D (including grandchildren mounted inside a host's group). */
+function addHostedRoots(
+  nodeId: string,
+  nodes: Record<string, AnyNode | undefined>,
+  out: Set<Object3D>,
+  seen = new Set<string>(),
+): void {
+  if (seen.has(nodeId)) return
+  seen.add(nodeId)
+  const children = (nodes[nodeId] as { children?: unknown } | undefined)?.children
+  if (!Array.isArray(children)) return
+  for (const childId of children) {
+    const id = String(childId)
+    const childGroup = sceneRegistry.nodes.get(id)
+    if (childGroup) out.add(childGroup)
+    addHostedRoots(id, nodes, out, seen)
+  }
+}
+
 /** Adds every batchable node carried by `nodeId` (its descendants, at any depth) to `out`. */
 export function addBatchableDescendants(
   nodeId: string,
@@ -178,31 +248,24 @@ export function collectBatchCandidate(nodeId: string): BatchCandidate | null {
   // means an in-flight gesture: transforms are moving under our feet and the
   // commit's dirty mark has not landed yet.
   const overrides = useLiveNodeOverrides.getState()
-  if (overrides.get(nodeId as AnyNodeId) || useLiveTransforms.getState().get(nodeId)) return null
   const liveTransforms = useLiveTransforms.getState()
-  if (
-    hostsBusy(
-      nodeId,
-      nodes,
-      (hostId) =>
-        overrides.get(hostId as AnyNodeId) !== undefined ||
-        liveTransforms.get(hostId) !== undefined,
-    )
-  ) {
-    return null
-  }
+  const hasLiveEdit = (id: string) =>
+    overrides.get(id as AnyNodeId) !== undefined || liveTransforms.get(id) !== undefined
+  if (hasLiveEdit(nodeId)) return null
+  if (hostsBusy(nodeId, nodes, hasLiveEdit)) return null
+  if (compositeDescendantsBusy(nodeId, nodes, hasLiveEdit)) return null
 
   const levelRoot = sceneRegistry.nodes.get(levelId)
   if (!levelRoot) return null
 
-  const hostedRoots = new Set<Object3D>()
-  const children = (node as { children?: unknown }).children
-  if (Array.isArray(children)) {
-    for (const childId of children) {
-      const childGroup = sceneRegistry.nodes.get(String(childId))
-      if (childGroup) hostedRoots.add(childGroup)
-    }
+  // A node hidden through an intermediate wrapper (e.g. `segments-wrapper` on a
+  // deselected stair or roof) must never batch into level space over the merged shell.
+  for (let obj: Object3D | null = group; obj && obj !== levelRoot; obj = obj.parent) {
+    if (obj.visible === false) return null
   }
+
+  const hostedRoots = new Set<Object3D>()
+  addHostedRoots(nodeId, nodes, hostedRoots)
 
   const meshes: Mesh[] = []
   collectMeshes(group, meshes, hostedRoots)
@@ -213,6 +276,7 @@ export function collectBatchCandidate(nodeId: string): BatchCandidate | null {
 
   const entries: BatchEntry[] = []
   for (const [meshIndex, mesh] of meshes.entries()) {
+    if (mesh.geometry?.userData?.placeholder) continue
     const material = mesh.material as Material | Material[]
     // Array materials draw per geometry group — a shape BatchedMesh cannot
     // hold; transparent ones depend on per-object blend ordering (door/window
@@ -327,12 +391,18 @@ export function collectTintedNodes(nodeIds: ReadonlySet<string>): Set<string> {
   for (const id of viewer.previewSelectedIds) lit.add(id)
   for (const id of viewer.externalSelectedIds) lit.add(id)
   if (viewer.hoveredId) lit.add(viewer.hoveredId)
-  const tinted = new Set<string>()
-  for (const id of lit) if (nodeIds.has(id)) tinted.add(id)
-
   const nodes = useScene.getState().nodes
   const overrides = useLiveNodeOverrides.getState()
   const liveTransforms = useLiveTransforms.getState()
+  // Selecting, hovering or dragging a segment or hosted roof accessory keeps
+  // its composite parent (`roof`, `roof-segment`, `stair`) out of the batch.
+  for (const id of [...lit, ...overrides.overrides.keys(), ...liveTransforms.transforms.keys()]) {
+    addCompositeAncestors(id, nodes, lit)
+  }
+
+  const tinted = new Set<string>()
+  for (const id of lit) if (nodeIds.has(id)) tinted.add(id)
+
   const busy = (hostId: string) =>
     lit.has(hostId) ||
     overrides.get(hostId as AnyNodeId) !== undefined ||

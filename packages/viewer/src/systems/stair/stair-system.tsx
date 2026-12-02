@@ -14,7 +14,7 @@ import {
 import { useFrame } from '@react-three/fiber'
 import * as THREE from 'three'
 import { mergeGeometries } from 'three/examples/jsm/utils/BufferGeometryUtils.js'
-import { groupedGeometryToPlain, plainToGroupedGeometry } from '../../lib/grouped-plain-geometry'
+import { notifyNodeGeometryRebuilt } from '../geometry/geometry-rebuild-notifications'
 import {
   applyStraightStairMaterialGroups,
   createEmptyGeometry,
@@ -144,8 +144,9 @@ function updateStairSegmentGeometry(node: StairSegmentNode, mesh: THREE.Mesh) {
   const newGeometry = generateStairSegmentGeometry(node, absoluteHeight, effectiveParent)
   applyStraightStairMaterialGroups(newGeometry)
 
+  notifyNodeGeometryRebuilt(node.id)
   mesh.geometry.dispose()
-  mesh.geometry = stairBuffers(newGeometry, node)
+  mesh.geometry = markPlainGroups(newGeometry)
 
   // NOTE: position/rotation are NOT set here — they're set by syncSegmentMeshTransforms
   // which computes the chained position based on segment order and attachmentSide.
@@ -200,7 +201,10 @@ function syncStairGroupElevation(
     position: stairNode.position,
     rotation: stairNode.rotation,
   })
-  group.position.y = visualPosition[1]
+  if (group.position.y !== visualPosition[1]) {
+    notifyNodeGeometryRebuilt(stairNode.id)
+    group.position.y = visualPosition[1]
+  }
 }
 
 // ============================================================================
@@ -222,7 +226,7 @@ function updateMergedStairGeometry(
   if (!mergedMesh) return
 
   if (stairNode.stairType === 'curved' || stairNode.stairType === 'spiral') {
-    replaceMeshGeometry(mergedMesh, createEmptyGeometry())
+    replaceMeshGeometry(stairNode.id, mergedMesh, createEmptyGeometry())
     return
   }
 
@@ -244,7 +248,7 @@ function updateMergedStairGeometry(
     segments.length > 0 ? segments : [createStairFlightFromStair(stairNode, nodes)]
 
   if (measureStairDetail(stairNode, bodySegments).error) {
-    replaceMeshGeometry(mergedMesh, createEmptyGeometry())
+    replaceMeshGeometry(stairNode.id, mergedMesh, createEmptyGeometry())
     return
   }
 
@@ -289,7 +293,7 @@ function updateMergedStairGeometry(
   mergedMesh.userData.slotIds = bodySegments.flatMap(() => ['treads', 'body'])
   mergedMesh.userData.surfaceNodeIds = bodySegments.flatMap((segment) => [segment.id, segment.id])
   mergedMesh.userData.segmentIds = bodySegments.flatMap((segment) => [segment.id, segment.id])
-  replaceMeshGeometry(mergedMesh, merged)
+  replaceMeshGeometry(stairNode.id, mergedMesh, merged)
 
   // Dispose individual geometries
   for (const geo of geometries) {
@@ -297,9 +301,10 @@ function updateMergedStairGeometry(
   }
 }
 
-function replaceMeshGeometry(mesh: THREE.Mesh, geometry: THREE.BufferGeometry) {
+function replaceMeshGeometry(nodeId: string, mesh: THREE.Mesh, geometry: THREE.BufferGeometry) {
+  notifyNodeGeometryRebuilt(nodeId)
   mesh.geometry.dispose()
-  mesh.geometry = stairBuffers(geometry, { type: 'stair' })
+  mesh.geometry = markPlainGroups(geometry)
 }
 
 /**
@@ -325,16 +330,11 @@ function computeAbsoluteHeight(node: StairSegmentNode): number {
   return transforms[index]?.position[1] ?? 0
 }
 
-function stairBuffers(geometry: THREE.BufferGeometry, node: { type: string }) {
-  const slots = Array.from(
-    { length: 1 + Math.max(1, ...geometry.groups.map((group) => group.materialIndex ?? 0)) },
-    (_, i) => ({ slotId: String(i) }),
-  )
-  const plain = groupedGeometryToPlain(
-    geometry,
-    { node, deps: {}, detail: 'high', depsVersion: 'inline' },
-    slots,
-  )
-  geometry.dispose()
-  return plainToGroupedGeometry(plain)
+function markPlainGroups(geometry: THREE.BufferGeometry) {
+  if (geometry.groups.some((group) => group.count > 0) && !geometry.userData.placeholder) {
+    geometry.userData.plainGroups = true
+    geometry.computeBoundingBox()
+    geometry.computeBoundingSphere()
+  }
+  return geometry
 }

@@ -6,7 +6,6 @@ import {
   resolveArcStairConstruction,
   resolveStairArcLayout,
   resolveStairWalkingPaths,
-  STAIR_RAILING_SLOT_DEFAULT,
   type StairNode,
   type StairSegmentNode,
   useLiveNodeOverrides,
@@ -14,8 +13,6 @@ import {
   useScene,
 } from '@pascal-app/core'
 import {
-  getStairBodyMaterials,
-  getStairRailingMaterial,
   NodeRenderer,
   OVERLAY_LAYER,
   type StairBodyMaterials,
@@ -63,20 +60,17 @@ export const StairRenderer = ({ node: rawNode }: { node: StairNode }) => {
   const colorPreset = useViewer((s) => s.colorPreset)
   const sceneMaterials = useScene((s) => s.materials)
 
-  const baseBodyMaterials = useMemo(
-    () => getStairBodyMaterials(node, shading, textures, colorPreset),
-    [node, shading, textures, colorPreset],
-  )
-
   const bodyMaterials = useMemo<StairBodyMaterials>(
-    () => resolveStairBodySlotMaterials(node, baseBodyMaterials, sceneMaterials, shading, textures),
-    [baseBodyMaterials, node, sceneMaterials, shading, textures],
+    () => resolveStairBodySlotMaterials(node, sceneMaterials, shading, textures, colorPreset),
+    [node, sceneMaterials, shading, textures, colorPreset],
   )
   const renderData = useStairRenderData(node)
   const { segments, totalRise } = renderData
   useLayoutEffect(() => {
+    void node.construction
+    void node.structure
     for (const id of node.children) useScene.getState().markDirty(id)
-  }, [node.children])
+  }, [node.children, node.construction, node.structure])
   const detail = useMemo(() => measureStairDetail(node, segments), [node, segments])
   const mergedMaterials = useMemo(
     () =>
@@ -85,7 +79,6 @@ export const StairRenderer = ({ node: rawNode }: { node: StairNode }) => {
             resolveStairSegmentMaterials(
               segment,
               node,
-              bodyMaterials,
               sceneMaterials,
               shading,
               textures,
@@ -107,23 +100,9 @@ export const StairRenderer = ({ node: rawNode }: { node: StairNode }) => {
     [segments],
   )
 
-  const baseRailingMaterial = useMemo(
-    () => getStairRailingMaterial(node, shading, textures, colorPreset),
-    [node, shading, textures, colorPreset],
-  )
-
   const railingMaterial = useMemo(
-    () =>
-      resolveStairSlotMaterial(
-        node,
-        'railing',
-        STAIR_RAILING_SLOT_DEFAULT,
-        baseRailingMaterial,
-        sceneMaterials,
-        shading,
-        textures,
-      ),
-    [baseRailingMaterial, node, sceneMaterials, shading, textures],
+    () => resolveStairSlotMaterial(node, 'railing', sceneMaterials, shading, textures, colorPreset),
+    [node, sceneMaterials, shading, textures, colorPreset],
   )
 
   const onLevel = useScene((state) =>
@@ -300,7 +279,16 @@ function StairRailings({
   renderData: StairRenderData
 }) {
   const pieces = useMemo(
-    () => buildLegacyStairRailings(stair, renderData.stair, renderData.segments, renderData.nodes),
+    () =>
+      buildLegacyStairRailings(stair, renderData.stair, renderData.segments, renderData.nodes).map(
+        (piece) => {
+          const position = new THREE.Vector3()
+          const quaternion = new THREE.Quaternion()
+          const scale = new THREE.Vector3()
+          piece.matrix.decompose(position, quaternion, scale)
+          return { ...piece, position, quaternion, scale }
+        },
+      ),
     [stair, renderData],
   )
   useEffect(
@@ -316,8 +304,9 @@ function StairRailings({
           key={i}
           geometry={piece.geometry}
           material={material}
-          matrix={piece.matrix}
-          matrixAutoUpdate={false}
+          position={piece.position}
+          quaternion={piece.quaternion}
+          scale={piece.scale}
           name={piece.name}
           castShadow
           receiveShadow

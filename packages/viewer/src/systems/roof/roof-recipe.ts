@@ -175,6 +175,7 @@ const _surfaceFaceNormal = new THREE.Vector3()
  */
 export function createDegenerateRoofPlaceholder(): THREE.BufferGeometry {
   const placeholder = new THREE.BufferGeometry()
+  placeholder.userData.placeholder = true
   placeholder.setAttribute('position', new THREE.Float32BufferAttribute(new Float32Array(9), 3))
   placeholder.setAttribute('normal', new THREE.Float32BufferAttribute(new Float32Array(9), 3))
   placeholder.setAttribute('uv', new THREE.Float32BufferAttribute(new Float32Array(6), 2))

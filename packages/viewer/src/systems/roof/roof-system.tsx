@@ -17,9 +17,9 @@ import { useFrame } from '@react-three/fiber'
 import { useEffect } from 'react'
 import type * as THREE from 'three'
 import { computeBoundsTree } from 'three-mesh-bvh'
-import { groupedGeometryToPlain, plainToGroupedGeometry } from '../../lib/grouped-plain-geometry'
 import useViewer from '../../store/use-viewer'
 import { isRevealAssembling } from '../construction-reveal/construction-reveal'
+import { notifyNodeGeometryRebuilt } from '../geometry/geometry-rebuild-notifications'
 import { setGeometryFailure, useGeometryStatus } from '../geometry/geometry-status'
 
 import {
@@ -384,9 +384,10 @@ function updateRoofSegmentGeometry(
     return
   }
 
+  notifyNodeGeometryRebuilt(node.id)
   mesh.geometry.dispose()
   mesh.geometry = newGeo
-  computeBoundsTree.call(newGeo)
+  if (!newGeo.userData.placeholder) computeBoundsTree.call(newGeo)
 
   mesh.position.set(node.position[0], node.position[1], node.position[2])
   mesh.rotation.y = node.rotation
@@ -444,13 +445,12 @@ export function generateRoofSegmentGeometry(
       cuts: resolveRoofCuts(effective, node),
     })
     setGeometryFailure(node.id, null)
-    const plain = groupedGeometryToPlain(
-      geometry,
-      { node, deps: {}, detail: 'high', depsVersion: 'inline' },
-      Array.from({ length: 7 }, (_, i) => ({ slotId: String(i) })),
-    )
-    geometry.dispose()
-    return plainToGroupedGeometry(plain)
+    if (geometry.groups.some((group) => group.count > 0) && !geometry.userData.placeholder) {
+      geometry.userData.plainGroups = true
+      geometry.computeBoundingBox()
+      geometry.computeBoundingSphere()
+    }
+    return geometry
   } catch (error) {
     setGeometryFailure(node.id, 'build-failed')
     throw error
@@ -471,14 +471,14 @@ function updateMergedRoofGeometry(
     framing,
     resolveRoofCuts(effective, node),
   )
+  notifyNodeGeometryRebuilt(node.id)
   mesh.geometry.dispose()
-  const plain = groupedGeometryToPlain(
-    geometry,
-    { node, deps: {}, detail: 'high', depsVersion: 'inline' },
-    Array.from({ length: 7 }, (_, i) => ({ slotId: String(i) })),
-  )
-  geometry.dispose()
-  mesh.geometry = plainToGroupedGeometry(plain)
+  if (geometry.groups.some((group) => group.count > 0) && !geometry.userData.placeholder) {
+    geometry.userData.plainGroups = true
+    geometry.computeBoundingBox()
+    geometry.computeBoundingSphere()
+  }
+  mesh.geometry = geometry
   setGeometryFailure(node.id, null)
 }
 

@@ -75,6 +75,7 @@ export const RoofSegmentRenderer = ({ node: storedNode }: { node: RoofSegmentNod
   const { cladding: wallCladdingRef, face: wallFaceRef } = useLevelWallRefs(parentNode?.parentId)
   // biome-ignore lint/correctness/useExhaustiveDependencies: deps deliberately list the build inputs; depending on the whole object would rebuild on unrelated field changes.
   const customMaterial = useMemo(() => {
+    if (glazed || debugColors) return null
     return roofMaterialSlots(node, parentNode, wallCladdingRef, wallFaceRef).map((slot) =>
       materialForGeometrySlot(slot, 'front', {
         materials: sceneMaterials,
@@ -88,6 +89,8 @@ export const RoofSegmentRenderer = ({ node: storedNode }: { node: RoofSegmentNod
       }),
     )
   }, [
+    glazed,
+    debugColors,
     node.material,
     node.materialPreset,
     node.topMaterial,

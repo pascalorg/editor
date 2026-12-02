@@ -58,8 +58,10 @@ self.addEventListener('message', async (event: MessageEvent<Request>) => {
   try {
     const output = await compileGeometryScript({ code, params, inputs, usageShape })
     post({ id, ok: true, output }, [
-      output.glb,
-      ...(output.geometry ? collectGeometryTransferables(output.geometry) : []),
+      ...new Set([
+        output.glb,
+        ...(output.geometry ? collectGeometryTransferables(output.geometry) : []),
+      ]),
     ])
   } catch (error) {
     post({ id, ok: false, error: error instanceof Error ? error.message : String(error) })

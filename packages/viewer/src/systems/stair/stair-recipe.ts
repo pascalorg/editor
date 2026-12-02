@@ -343,6 +343,7 @@ function ensureUv2Attribute(geometry: THREE.BufferGeometry) {
 
 export function createEmptyGeometry(): THREE.BufferGeometry {
   const geometry = new THREE.BufferGeometry()
+  geometry.userData.placeholder = true
   // Three zero-vertices (one degenerate, invisible triangle), not an empty
   // attribute: an empty position (count 0) leaves WebGPU vertex buffer slot 0
   // unbound and the draw is rejected ("Vertex buffer slot 0 … was not set"),

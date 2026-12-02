@@ -16,6 +16,7 @@ import {
   isNodeRevealing,
   publishPerfBatchStats,
   registerMaterialCacheCleanup,
+  subscribeNodeGeometryRebuilds,
   useViewer,
   xrayActive,
 } from '@pascal-app/viewer'
@@ -25,9 +26,11 @@ import type { Object3D } from 'three'
 import { isSlotPaintPreviewActive, subscribeSlotPaintPreviews } from '../slot-paint'
 import {
   addBatchableDescendants,
+  addCompositeAncestors,
   batchableConfig,
   collectBatchCandidate,
   collectTintedNodes,
+  compositeDescendantsBusy,
   getBatchableNodeIds,
   hideBatchedNode,
   hostsBusy,
@@ -209,8 +212,9 @@ export function subscribeBatchInteractions(invalidate: () => void): () => void {
   const changed = (nodeId: string) => {
     const nodes = useScene.getState().nodes
     const ids = new Set<string>()
-    if (batchableConfig(nodes[nodeId as AnyNodeId])) ids.add(nodeId)
+    if (batchableConfig(nodes[nodeId as AnyNodeId]) || store.has(nodeId)) ids.add(nodeId)
     addBatchableDescendants(nodeId, nodes, ids)
+    addCompositeAncestors(nodeId, nodes, ids)
     if (ids.size === 0) return
     for (const id of ids) {
       releaseNode(id)
@@ -238,6 +242,7 @@ export function subscribeBatchInteractions(invalidate: () => void): () => void {
   })
   const unsubscribePreviews = subscribeSlotPaintPreviews(changed)
   const unsubscribeReleases = subscribeBatchReleases(changed)
+  const unsubscribeRebuilds = subscribeNodeGeometryRebuilds(changed)
   const unsubscribeMaterials = registerMaterialCacheCleanup(() => {
     releaseAll()
     for (const nodeId of getBatchableNodeIds()) changedNodes.add(nodeId)
@@ -248,6 +253,7 @@ export function subscribeBatchInteractions(invalidate: () => void): () => void {
     unsubscribeTransforms()
     unsubscribePreviews()
     unsubscribeReleases()
+    unsubscribeRebuilds()
     unsubscribeMaterials()
   }
 }
@@ -264,6 +270,7 @@ export function captureChangedNodes() {
     // level, building or site carries nothing that way: its child list is bookkeeping (it changes
     // whenever furniture is re-parented), and cascading from it released the whole floor.
     if (!CONTAINER_TYPES.has(node.type)) addBatchableDescendants(id as string, nodes, changedNodes)
+    addCompositeAncestors(id as string, nodes, changedNodes)
   }
 }
 
@@ -365,10 +372,14 @@ function processBatchFrame(
   // programmatic move — has no local selection to tint it; the batch copy
   // would freeze at the join pose while the real meshes move.
   for (const nodeId of useLiveNodeOverrides.getState().overrides.keys()) {
-    if (!store.has(nodeId)) continue
-    releaseNode(nodeId)
-    staleNodes.add(nodeId)
-    changed = true
+    const affected = new Set<string>([nodeId])
+    addCompositeAncestors(nodeId, sceneNodes, affected)
+    for (const id of affected) {
+      if (!store.has(id)) continue
+      releaseNode(id)
+      staleNodes.add(id)
+      changed = true
+    }
   }
 
   // A door/window whose animation record just appeared must draw its own
@@ -485,6 +496,15 @@ function processBatchFrame(
         nodeId,
         sceneNodes,
         (hostId) => dirty.has(hostId as AnyNodeId) || isNodeRevealing(hostId),
+      ) ||
+      compositeDescendantsBusy(
+        nodeId,
+        sceneNodes,
+        (descId) =>
+          dirty.has(descId as AnyNodeId) ||
+          isNodeRevealing(descId) ||
+          overrides.get(descId) !== undefined ||
+          useLiveTransforms.getState().get(descId) !== undefined,
       ) ||
       overrides.get(nodeId) !== undefined ||
       useLiveTransforms.getState().get(nodeId) !== undefined ||
