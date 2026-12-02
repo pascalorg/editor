@@ -44,6 +44,11 @@
       "types": "./dist/geometry.d.ts",
       "import": "./dist/geometry.js",
       "default": "./dist/geometry.js"
+    },
+    "./engine": {
+      "types": "./dist/engine/index.d.ts",
+      "import": "./dist/engine/index.js",
+      "default": "./dist/engine/index.js"
     }
   },
   "files": [
