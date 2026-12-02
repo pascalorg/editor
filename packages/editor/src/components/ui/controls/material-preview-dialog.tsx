@@ -14,6 +14,7 @@ import { useEffect, useMemo, useRef, useState } from 'react'
 import { GLTFLoader } from 'three/addons/loaders/GLTFLoader.js'
 import { HDRLoader } from 'three/addons/loaders/HDRLoader.js'
 import * as THREE from 'three/webgpu'
+import { playMaterialTap } from '../../../lib/material-tap-sound'
 import { Dialog, DialogContent, DialogDescription, DialogTitle } from '../primitives/dialog'
 import { Slider } from '../primitives/slider'
 import { SegmentedControl } from './segmented-control'
@@ -308,7 +309,18 @@ function PreviewMesh({
 
   return (
     <group ref={group} visible={loaded}>
-      {geometry ? <mesh geometry={geometry} material={material} /> : null}
+      {geometry ? (
+        <mesh
+          geometry={geometry}
+          material={material}
+          onClick={(event) => {
+            // A drag that spun the view is not a tap.
+            if (event.delta > 4) return
+            event.stopPropagation()
+            playMaterialTap(item.category)
+          }}
+        />
+      ) : null}
     </group>
   )
 }
@@ -427,7 +439,7 @@ export function MaterialPreviewDialog({ item, onClose, onUse }: MaterialPreviewD
                 {item?.label}
               </DialogTitle>
               <DialogDescription className="text-white/70 text-xs">
-                Drag to spin. Scroll to zoom.
+                Drag to spin. Scroll to zoom. Click to tap it.
               </DialogDescription>
             </div>
             <button
