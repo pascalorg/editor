@@ -16,7 +16,12 @@ import {
   Vector3,
 } from 'three'
 import { disposeObject3DResources } from './dispose-object3d'
-import { resolveMaterialRef } from './materials'
+import {
+  clearMaterialCache,
+  getSolarPanelDefaultMaterial,
+  resolveMaterialRef,
+  SOLAR_PANEL_DEFAULT_REF,
+} from './materials'
 import { materialForGeometrySlot, plainGeometryToObject3D } from './plain-geometry'
 
 function triangle(): PlainGeometryResult {
@@ -211,4 +216,22 @@ test('group transforms preserve negative scale and non-XYZ rotations without cor
     expect(value).toBeCloseTo(yxzMatrix.elements[i]!, 5)
   })
   disposeObject3DResources(built)
+})
+
+test('solar-panel default material resolves from the cached viewer material library and refreshes on cache clear', () => {
+  const slot = {
+    slotId: 'panel',
+    defaultRef: SOLAR_PANEL_DEFAULT_REF,
+    default: { color: '#0c0c1f', metalness: 0.35, roughness: 0.22 },
+  }
+  const first = materialForGeometrySlot(slot, 'front', { textures: true, shading: 'rendered' })
+  const second = materialForGeometrySlot(slot, 'front', { textures: false, shading: 'rendered' })
+  expect(first).toBe(second)
+  expect(first).toBe(getSolarPanelDefaultMaterial('rendered'))
+  expect(first.userData.__pascalCachedMaterial).toBe(true)
+
+  clearMaterialCache()
+  const refreshed = materialForGeometrySlot(slot, 'front', { textures: true, shading: 'rendered' })
+  expect(refreshed).not.toBe(first)
+  expect(refreshed).toBe(getSolarPanelDefaultMaterial('rendered'))
 })

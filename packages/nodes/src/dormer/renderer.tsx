@@ -6,43 +6,35 @@ import {
   type DormerNode,
   type DormerWallFace,
   getDormerWallFaceFrame,
-  getEffectiveDormerSurfaceMaterial,
   type RoofSegmentNode,
   useLiveNodeOverrides,
   useRegistry,
   useScene,
   type WindowNode,
 } from '@pascal-app/core'
-import {
-  type ColorPreset,
-  createMaterial,
-  createMaterialFromPresetRef,
-  createSurfaceRoleMaterial,
-  NodeRenderer,
-  useNodeEvents,
-  useViewer,
-} from '@pascal-app/viewer'
-import { type ReactNode, useEffect, useMemo, useRef } from 'react'
-import * as THREE from 'three'
+import type { JsonValue } from '@pascal-app/core/geometry'
+import { type ColorPreset, NodeRenderer, useNodeEvents, useViewer } from '@pascal-app/viewer'
+import { type ReactNode, useMemo, useRef } from 'react'
+import type * as THREE from 'three'
 import { useShallow } from 'zustand/react/shallow'
-import { useSegmentTrimClippedGeometry } from '../shared/use-segment-trim-clip'
+import { segmentTrimKey } from '../shared/segment-trim-clip'
 import {
-  buildDormerFallbackGeometry,
-  DORMER_GABLE_MATERIAL_INDEX,
-  generateDormerGeometry,
-} from './csg-geometry'
+  useNotifyBatchOnChange,
+  usePlainGroupedBuffer,
+  usePlainSlotMaterials,
+} from '../shared/use-plain-geometry-render'
+import { DORMER_GABLE_MATERIAL_INDEX } from './csg-geometry'
+import {
+  buildPlainDormerGeometry,
+  dormerMaterialSlots,
+  dormerSegmentLocalPose,
+} from './plain-geometry'
 
 const DormerRenderer = ({ node: storeNode }: { node: DormerNode }) => {
   const ref = useRef<THREE.Group>(null!)
   useRegistry(storeNode.id, 'dormer', ref)
   const handlers = useNodeEvents(storeNode, 'dormer')
 
-  // Live overrides so slider drag updates the dormer without committing
-  // to the store. While any override is live we render the cheap
-  // fallback silhouette — running the full CSG on every pointer move is
-  // far too expensive (multiple boolean ops + ground subtract +
-  // 32-segment arch curves). Commit clears the override and the real
-  // CSG mesh kicks back in.
   const liveOverrides = useLiveNodeOverrides((state) => state.get(storeNode.id as AnyNodeId))
   const isLiveDrag = !!liveOverrides && Object.keys(liveOverrides).length > 0
   const node = useMemo(
@@ -78,68 +70,49 @@ const DormerRenderer = ({ node: storeNode }: { node: DormerNode }) => {
   )
   const hasLiveWindowPreview = liveWindowOverrides.some((override) => override !== undefined)
 
-  const segment = useScene((state) =>
+  const segmentStore = useScene((state) =>
     node.roofSegmentId
       ? (state.nodes[node.roofSegmentId as AnyNodeId] as RoofSegmentNode | undefined)
       : undefined,
+  )
+  const segmentOverrides = useLiveNodeOverrides((s) =>
+    node.roofSegmentId
+      ? (s.get(node.roofSegmentId as AnyNodeId) as Partial<RoofSegmentNode> | undefined)
+      : undefined,
+  )
+  const segment = useMemo<RoofSegmentNode | undefined>(
+    () =>
+      segmentStore
+        ? segmentOverrides
+          ? ({ ...segmentStore, ...segmentOverrides } as RoofSegmentNode)
+          : segmentStore
+        : undefined,
+    [segmentStore, segmentOverrides],
   )
 
   const shading = useViewer((s) => s.shading)
   const textures = useViewer((s) => s.textures)
   const colorPreset: ColorPreset = useViewer((s) => s.colorPreset)
   const sceneTheme = useViewer((s) => s.sceneTheme)
+  const sceneMaterials = useScene((s) => s.materials)
 
-  // Geometry material slots: 0=Wall, 1=Deck/side, 2=Interior, 3=Roof
-  // shingle, 4=Gable wall. Walls take the 'wall' role, the deck side and
-  // shingle take 'roof'. When textures are off, every slot snaps to its
-  // role colour regardless of explicit paint (the render-modes invariant).
-  // biome-ignore lint/correctness/useExhaustiveDependencies: deps deliberately list the build inputs; depending on the whole object would rebuild on unrelated field changes.
-  const material = useMemo(() => {
-    const wallRole = () => createSurfaceRoleMaterial('wall', colorPreset, undefined, sceneTheme)
-    const roofRole = () => createSurfaceRoleMaterial('roof', colorPreset, undefined, sceneTheme)
-
-    const top = getEffectiveDormerSurfaceMaterial(node, 'top')
-    const side = getEffectiveDormerSurfaceMaterial(node, 'side')
-    const wall = getEffectiveDormerSurfaceMaterial(node, 'wall')
-
-    const resolve = (
-      spec: { material?: DormerNode['material']; materialPreset?: string },
-      role: () => THREE.Material,
-    ) => {
-      if (!textures) return role()
-      if (spec.materialPreset)
-        return createMaterialFromPresetRef(spec.materialPreset, shading) ?? role()
-      if (spec.material) return createMaterial(spec.material, shading)
-      return role()
-    }
-
-    const w = resolve(wall, wallRole)
-    const s = resolve(side, roofRole)
-    const t = resolve(top, roofRole)
-    return [w, s, w, t, w] as THREE.Material[]
-  }, [
-    textures,
-    colorPreset,
-    sceneTheme,
-    shading,
-    node.material,
-    node.materialPreset,
-    node.topMaterial,
-    node.topMaterialPreset,
-    node.sideMaterial,
-    node.sideMaterialPreset,
-    node.wallMaterial,
-    node.wallMaterialPreset,
-  ])
+  const detail = isLiveDrag || hasLiveWindowPreview ? 'low' : 'high'
+  const trimKey = segmentTrimKey(segment)
 
   // biome-ignore lint/correctness/useExhaustiveDependencies: deps deliberately list the build inputs; depending on the whole object would rebuild on unrelated field changes.
-  const geometry = useMemo(() => {
+  const plainResult = useMemo(() => {
     if (!segment) return null
-    if (isLiveDrag || hasLiveWindowPreview) return buildDormerFallbackGeometry(node)
-    return generateDormerGeometry(node, segment, hostedWindows)
+    return buildPlainDormerGeometry({
+      node,
+      detail,
+      depsVersion: trimKey,
+      deps: {
+        segment: segment as unknown as JsonValue,
+        windows: hostedWindows as unknown as readonly JsonValue[],
+      },
+    })
   }, [
-    isLiveDrag,
-    hasLiveWindowPreview,
+    detail,
     segment,
     node.id,
     node.roofType,
@@ -154,52 +127,66 @@ const DormerRenderer = ({ node: storeNode }: { node: DormerNode }) => {
     node.position[2],
     node.rotation,
     hostedWindows,
+    trimKey,
   ])
 
-  useEffect(() => () => geometry?.dispose(), [geometry])
+  const geometry = usePlainGroupedBuffer(plainResult)
+  // biome-ignore lint/correctness/useExhaustiveDependencies: deps deliberately list the appearance fields so shape-only edits keep resolved slots stable.
+  const materialSlots = useMemo(
+    () => dormerMaterialSlots(node),
+    [
+      node.material,
+      node.materialPreset,
+      node.topMaterial,
+      node.topMaterialPreset,
+      node.sideMaterial,
+      node.sideMaterialPreset,
+      node.wallMaterial,
+      node.wallMaterialPreset,
+    ],
+  )
+  const material = usePlainSlotMaterials(materialSlots, {
+    materials: sceneMaterials,
+    shading,
+    textures,
+    colorPreset,
+    sceneTheme,
+  })
 
-  // Map dormer-local geometry into the host segment's local frame (where the
-  // trim cut prisms live) — same pose the inner mesh group is mounted with.
-  const localToSegment = useMemo(
-    () =>
-      new THREE.Matrix4().compose(
-        new THREE.Vector3(node.position[0] ?? 0, node.position[1] ?? 0, node.position[2] ?? 0),
-        new THREE.Quaternion().setFromAxisAngle(new THREE.Vector3(0, 1, 0), node.rotation ?? 0),
-        new THREE.Vector3(1, 1, 1),
-      ),
+  const pose = useMemo(
+    () => dormerSegmentLocalPose(node),
     [node.position[0], node.position[1], node.position[2], node.rotation],
   )
-  const clippedGeometry = useSegmentTrimClippedGeometry(geometry, segment, localToSegment)
 
-  if (!(segment && geometry)) return null
+  useNotifyBatchOnChange(storeNode.id, Boolean(segment && geometry), [
+    geometry,
+    material,
+    node.visible,
+    pose.position[0],
+    pose.position[1],
+    pose.position[2],
+    pose.rotationY,
+    segment?.position?.[0],
+    segment?.position?.[1],
+    segment?.position?.[2],
+    segment?.rotation,
+  ])
 
-  // Dormers are mounted inside `RoofRenderer`'s `roof-elements` group
-  // (at the roof origin — NOT inside the host segment's transform), so
-  // we apply the segment's own position + rotation here. Mirrors how
-  // chimney / skylight render. The CSG geometry is built in
-  // dormer-mesh-local with `dormer.position` + `dormer.rotation`
-  // already accounted for by `segToMesh`, so we layer them as group
-  // transforms here too.
-  //
-  // The registered ref sits on the inner group that applies the
-  // dormer's own position + rotation so the registered Object3D's
-  // local frame is *dormer-local* — that's what `NodeArrowHandles`
-  // reads to place its chevrons. Mirrors chimney's structure.
+  if (!segment) return null
+
   return (
     <group position={segment.position} rotation-y={segment.rotation ?? 0} visible={node.visible}>
-      <group
-        position={[node.position[0] ?? 0, node.position[1] ?? 0, node.position[2] ?? 0]}
-        ref={ref}
-        rotation-y={node.rotation ?? 0}
-      >
-        <mesh
-          castShadow
-          geometry={clippedGeometry ?? geometry}
-          material={material}
-          name="dormer-body"
-          receiveShadow
-          {...handlers}
-        />
+      <group position={pose.position} ref={ref} rotation-y={pose.rotationY}>
+        {geometry && (
+          <mesh
+            castShadow
+            geometry={geometry}
+            material={material}
+            name="dormer-body"
+            receiveShadow
+            {...handlers}
+          />
+        )}
         {hostedWindows.map((window) => (
           <DormerWindowHostFrame
             dormer={node}
@@ -231,8 +218,6 @@ function DormerWindowHostFrame({
   )
 }
 
-// Re-export so consumers (e.g. tests) can reach the gable slot index
-// without importing from `@pascal-app/viewer` directly.
 export { DORMER_GABLE_MATERIAL_INDEX }
 
 export default DormerRenderer

@@ -7,6 +7,7 @@ import type {
 import { getEffectiveDormerSurfaceMaterial } from '@pascal-app/core'
 import { createMaterial, createMaterialFromPresetRef } from '@pascal-app/viewer'
 import type { Material, Mesh } from 'three'
+import { withSlotPaintPreview } from '../shared/slot-paint'
 import { swapPreviewMaterial } from '../shared/swap-preview-material'
 
 /**
@@ -102,10 +103,12 @@ export const dormerPaint: PaintCapability = {
   resolveRole: ({ materialIndex }) => resolveDormerRole(materialIndex),
   buildPatch: ({ role, material, materialPreset }) =>
     buildDormerMaterialPatch(role as DormerSurfaceMaterialRole, material, materialPreset),
-  applyPreview: ({ role, material, materialPreset, root }) => {
+  applyPreview: ({ node, role, material, materialPreset, root }) => {
     const previewMaterial = buildPreviewMaterial(material, materialPreset)
     if (!previewMaterial) return null
-    return applyDormerPreview(role as DormerSurfaceMaterialRole, previewMaterial, root)
+    return withSlotPaintPreview(node.id, () =>
+      applyDormerPreview(role as DormerSurfaceMaterialRole, previewMaterial, root),
+    )
   },
   getEffectiveMaterial: ({ node, role }) => {
     const spec = getEffectiveDormerSurfaceMaterial(

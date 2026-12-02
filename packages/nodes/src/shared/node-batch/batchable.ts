@@ -66,3 +66,9 @@ export const windowBatchable: BatchableConfig = {
 export const staticBatchable: BatchableConfig = {
   scope: 'level',
 }
+
+/** Turbine vents spin only when `spinSpeed` is non-zero; paused turbines batch statically. */
+export const turbineVentBatchable: BatchableConfig = {
+  scope: 'level',
+  excluded: (node) => Boolean((node as { spinSpeed?: number }).spinSpeed),
+}

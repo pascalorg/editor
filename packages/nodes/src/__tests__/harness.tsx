@@ -30,7 +30,12 @@ import {
 } from '@pascal-app/core'
 import type { Recipe } from '@pascal-app/core/procedural-items'
 import { MoveRegistryNodeTool, useEditor, useInteractionScope } from '@pascal-app/editor'
-import { NodeRenderer, resolveCdnUrl, useViewer } from '@pascal-app/viewer'
+import {
+  getSolarPanelDefaultMaterial,
+  NodeRenderer,
+  resolveCdnUrl,
+  useViewer,
+} from '@pascal-app/viewer'
 import { Html } from '@react-three/drei'
 import { useLoader } from '@react-three/fiber'
 import { act, create } from '@react-three/test-renderer'
@@ -45,7 +50,6 @@ import { ItemSystem } from '../../../viewer/src/systems/item/item-system'
 import { builtinPlugin } from '../index'
 import { ItemGLTFLoader } from '../item/model-loader'
 import { MoveItemTool } from '../item/move-tool'
-import { getDefaultPanelMaterial } from '../solar-panel/geometry'
 
 export { FloorElevationSystem, GeometrySystem, ItemSystem }
 
@@ -148,7 +152,7 @@ function stubGlobals() {
       return { width: 0, height: 0, getContext: () => context }
     },
   } as unknown as Document
-  getDefaultPanelMaterial()
+  getSolarPanelDefaultMaterial()
   Reflect.deleteProperty(globalThis.document, 'createElement')
   globalThis.requestAnimationFrame = (callback) => animationFrames.push(callback)
   globalThis.cancelAnimationFrame = () => {}

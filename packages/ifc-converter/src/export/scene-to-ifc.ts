@@ -13,6 +13,7 @@ import {
   difference,
   getBlockFaceFrame,
   getDoorOpeningSize,
+  getDormerWallFaceFrame,
   getLevelElevations,
   getMaterialPresetByRef,
   getOpeningWallCut,
@@ -253,6 +254,16 @@ function meshClassFor(node: AnyNode): ElementClass {
   if (FURNISHING_TYPES.has(node.type)) return FURNISHING
   if (VEGETATION_TYPES.has(node.type)) return VEGETATION
   switch (node.type as string) {
+    case 'beam':
+      return { entity: 'IFCBEAM', tail: withPredefined('IFCBEAM', 'BEAM') }
+    case 'chimney':
+      return { entity: 'IFCCHIMNEY', tail: withPredefined('IFCCHIMNEY') }
+    case 'solar-panel':
+      return { entity: 'IFCSOLARDEVICE', tail: withPredefined('IFCSOLARDEVICE', 'SOLARPANEL') }
+    case 'gutter':
+      return { entity: 'IFCPIPESEGMENT', tail: withPredefined('IFCPIPESEGMENT', 'GUTTER') }
+    case 'downspout':
+      return { entity: 'IFCPIPESEGMENT', tail: withPredefined('IFCPIPESEGMENT', 'RIGIDSEGMENT') }
     case 'pipe-segment':
     case 'lineset':
     case 'liquid-line':
@@ -269,6 +280,8 @@ function meshClassFor(node: AnyNode): ElementClass {
     case 'hvac-equipment':
       return { entity: 'IFCUNITARYEQUIPMENT', tail: withPredefined('IFCUNITARYEQUIPMENT') }
     case 'fence':
+    case 'fence-gate':
+    case 'fence-opening':
       return { entity: 'IFCRAILING', tail: (tag) => [tag, enumValue('NOTDEFINED')] }
     case 'curtain-wall':
       return { entity: 'IFCCURTAINWALL', tail: (tag) => [tag, enumValue('NOTDEFINED')] }
@@ -998,12 +1011,27 @@ export function buildIfcExport(input: IfcExportInput): IfcExportResult {
       guard++
     ) {
       let parent: AnyNode | undefined
-      if ((current.type === 'door' || current.type === 'window') && current.roofSegmentId) {
+      if (current.type === 'window' && current.dormerId) {
+        parent = nodes[current.dormerId] ?? parentOf(current)
+      } else if ((current.type === 'door' || current.type === 'window') && current.roofSegmentId) {
         parent = nodes[current.roofSegmentId]
       } else if ((current.type === 'door' || current.type === 'window') && current.wallId) {
         parent = nodes[current.wallId] ?? parentOf(current)
       } else if (isProceduralItem(current) && current.wallId) {
         parent = nodes[current.wallId] ?? parentOf(current)
+      } else if (current.type === 'downspout') {
+        const gutter: AnyNode | undefined = current.gutterId ? nodes[current.gutterId] : undefined
+        const segId: string | undefined =
+          gutter && 'roofSegmentId' in gutter && typeof gutter.roofSegmentId === 'string'
+            ? gutter.roofSegmentId
+            : undefined
+        parent = (segId ? nodes[segId] : undefined) ?? parentOf(current)
+      } else if (
+        'roofSegmentId' in current &&
+        typeof current.roofSegmentId === 'string' &&
+        current.roofSegmentId
+      ) {
+        parent = nodes[current.roofSegmentId] ?? parentOf(current)
       } else {
         parent = parentOf(current)
       }
@@ -1057,6 +1085,9 @@ export function buildIfcExport(input: IfcExportInput): IfcExportResult {
         }
       } else if (parent?.type === 'roof-segment' && 'roofFace' in current && current.roofFace) {
         const face = getRoofWallFaceFrame(parent, current.roofFace)
+        steps.push(affineStep(face.origin, [0, face.yaw, 0]))
+      } else if (parent?.type === 'dormer' && current.type === 'window') {
+        const face = getDormerWallFaceFrame(parent, current.dormerFace ?? 'front')
         steps.push(affineStep(face.origin, [0, face.yaw, 0]))
       } else if (parent?.type === 'block' && current.type === 'item' && current.blockFaceId) {
         const face = getBlockFaceFrame(parent.topology, current.blockFaceId)

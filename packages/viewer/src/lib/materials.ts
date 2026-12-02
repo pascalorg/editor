@@ -735,12 +735,114 @@ export function resolveSlotDefaultRef(slotDefault: string): string {
   return slotDefaultOverrides?.[slotDefault] ?? slotDefault
 }
 
+export const SOLAR_PANEL_DEFAULT_REF = 'builtin:solar-panel-cells'
+
+export function createSolarPanelTexture(): THREE.CanvasTexture | null {
+  if (typeof document === 'undefined' || typeof document.createElement !== 'function') return null
+
+  const size = 256
+  const canvas = document.createElement('canvas')
+  canvas.width = size
+  canvas.height = size
+  const ctx = canvas.getContext('2d')
+  if (!ctx) return null
+
+  ctx.fillStyle = '#dde3ec'
+  ctx.fillRect(0, 0, size, size)
+
+  const pad = size * 0.04
+  const x = pad
+  const y = pad
+  const cellW = size - pad * 2
+  const cellH = size - pad * 2
+  const chamfer = cellW * 0.16
+
+  ctx.beginPath()
+  ctx.moveTo(x + chamfer, y)
+  ctx.lineTo(x + cellW - chamfer, y)
+  ctx.lineTo(x + cellW, y + chamfer)
+  ctx.lineTo(x + cellW, y + cellH - chamfer)
+  ctx.lineTo(x + cellW - chamfer, y + cellH)
+  ctx.lineTo(x + chamfer, y + cellH)
+  ctx.lineTo(x, y + cellH - chamfer)
+  ctx.lineTo(x, y + chamfer)
+  ctx.closePath()
+
+  const grad = ctx.createLinearGradient(x, y, x + cellW, y + cellH)
+  grad.addColorStop(0, '#0f1b3a')
+  grad.addColorStop(1, '#162546')
+  ctx.fillStyle = grad
+  ctx.fill()
+
+  ctx.save()
+  ctx.clip()
+  ctx.strokeStyle = 'rgba(120, 150, 200, 0.10)'
+  ctx.lineWidth = 0.5
+  const fingers = 16
+  for (let f = 1; f < fingers; f++) {
+    const fx = x + (cellW * f) / fingers
+    ctx.beginPath()
+    ctx.moveTo(fx, y)
+    ctx.lineTo(fx, y + cellH)
+    ctx.stroke()
+  }
+
+  ctx.strokeStyle = 'rgba(200, 210, 225, 0.35)'
+  ctx.lineWidth = Math.max(1, cellH * 0.008)
+  for (let b = 1; b <= 2; b++) {
+    const by = y + (cellH * b) / 3
+    ctx.beginPath()
+    ctx.moveTo(x, by)
+    ctx.lineTo(x + cellW, by)
+    ctx.stroke()
+  }
+  ctx.restore()
+
+  const tex = new THREE.CanvasTexture(canvas)
+  tex.colorSpace = THREE.SRGBColorSpace
+  tex.wrapS = THREE.RepeatWrapping
+  tex.wrapT = THREE.RepeatWrapping
+  tex.anisotropy = 8
+  tex.needsUpdate = true
+  return tex
+}
+
+export function getSolarPanelDefaultMaterial(shading: RenderShading = 'rendered'): THREE.Material {
+  const cacheKey = `solar-panel-cells-${shading}`
+  const cached = defaultMaterialCache.get(cacheKey)
+  if (cached) return cached
+
+  let map = textureCache.get(SOLAR_PANEL_DEFAULT_REF) ?? null
+  if (!map) {
+    map = createSolarPanelTexture()
+    if (map) textureCache.set(SOLAR_PANEL_DEFAULT_REF, map)
+  }
+
+  const color = new THREE.Color(map ? 0xffffff : 0x0c0c1f)
+  const material =
+    shading === 'solid'
+      ? new MeshLambertNodeMaterial({ color, side: THREE.FrontSide })
+      : new MeshStandardNodeMaterial({
+          color,
+          roughness: 0.22,
+          metalness: 0.35,
+          side: THREE.FrontSide,
+        })
+  if (map) material.map = map
+  material.userData.__pascalCachedMaterial = true
+  defaultMaterialCache.set(cacheKey, material)
+  return material
+}
+
 export function resolveSlotDefaultMaterial(
   slotDefault: string,
   shading: RenderShading = 'rendered',
   roughness = 0.9,
 ): THREE.Material {
   slotDefault = resolveSlotDefaultRef(slotDefault)
+  if (slotDefault === SOLAR_PANEL_DEFAULT_REF) {
+    return getSolarPanelDefaultMaterial(shading)
+  }
   if (parseMaterialRef(slotDefault)?.kind === 'library') {
     return (
       createMaterialFromPresetRef(slotDefault, shading) ??

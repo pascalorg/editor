@@ -161,7 +161,9 @@ export function hostsBusy(
   nodes: Record<string, AnyNode | undefined>,
   busy: (hostId: string) => boolean,
 ): boolean {
-  for (let id = nodes[nodeId]?.parentId; id; id = nodes[id]?.parentId) {
+  const self = nodes[nodeId] as (AnyNode & { gutterId?: string }) | undefined
+  if (self?.gutterId && busy(self.gutterId)) return true
+  for (let id = self?.parentId; id; id = nodes[id]?.parentId) {
     const host = nodes[id]
     if (!host || host.type === 'level') return false
     if (busy(id)) return true
@@ -175,7 +177,7 @@ export function hostsBusy(
  * `stair-segment`). An edit, gesture or selection on a descendant must release
  * the host from its batch so the stale packed shell never draws over the edit.
  */
-const COMPOSITE_HOSTS = new Set(['roof', 'roof-segment', 'stair'])
+const COMPOSITE_HOSTS = new Set(['roof', 'roof-segment', 'stair', 'dormer', 'fence'])
 const ROOT_CONTAINERS = new Set(['level', 'building', 'site'])
 
 function hostIdOf(node: AnyNode | undefined): string | null {

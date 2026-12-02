@@ -7,7 +7,6 @@ import {
   type RoofNode,
   type RoofSegmentNode,
   type SolarPanelNode,
-  sceneRegistry,
   useScene,
 } from '@pascal-app/core'
 import {
@@ -22,6 +21,7 @@ import {
 } from '@pascal-app/editor'
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react'
 import * as THREE from 'three'
+import { hideNodeForPreview } from '../shared/node-batch/release'
 import {
   createRelativeRoofDrag,
   type RelativeRoofDragTarget,
@@ -101,8 +101,7 @@ export default function MoveSolarPanelTool({ node }: { node: SolarPanelNode }) {
       metadata: { ...meta, isTransient: true },
     })
 
-    const panelObj = sceneRegistry.nodes.get(node.id)
-    if (panelObj) panelObj.visible = false
+    const restoreHidden = hideNodeForPreview(node.id)
 
     let lastSnapX = 0
     let lastSnapZ = 0
@@ -228,8 +227,7 @@ export default function MoveSolarPanelTool({ node }: { node: SolarPanelNode }) {
 
       useScene.temporal.getState().pause()
 
-      const obj = sceneRegistry.nodes.get(node.id)
-      if (obj) obj.visible = true
+      restoreHidden()
 
       triggerSFX('sfx:item-place')
       clearRoofSurfacePlacementGuides()
@@ -269,8 +267,7 @@ export default function MoveSolarPanelTool({ node }: { node: SolarPanelNode }) {
         useScene.getState().dirtyNodes.add(original.roofSegmentId as AnyNodeId)
       }
 
-      const obj = sceneRegistry.nodes.get(node.id)
-      if (obj) obj.visible = true
+      restoreHidden()
 
       useScene.temporal.getState().resume()
       markToolCancelConsumed()
@@ -302,8 +299,7 @@ export default function MoveSolarPanelTool({ node }: { node: SolarPanelNode }) {
       emitter.off('tool:cancel', onCancel)
       window.removeEventListener('pointerup', onPlacementDragPointerUp)
 
-      const obj = sceneRegistry.nodes.get(node.id)
-      if (obj) obj.visible = true
+      restoreHidden()
       clearRoofSurfacePlacementGuides()
       useScene.temporal.getState().resume()
     }

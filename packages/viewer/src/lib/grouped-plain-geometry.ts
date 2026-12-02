@@ -72,7 +72,7 @@ export function groupedGeometryToPlain(
       bounds[axis] = Math.min(bounds[axis]!, positions[j]!)
       bounds[axis + 3] = Math.max(bounds[axis + 3]!, positions[j]!)
     }
-    parts.push({
+    const part: PlainMeshPart = {
       partId: `group-${i}`,
       materialSlot: slots[materialIndex]?.slotId ?? String(materialIndex),
       positions,
@@ -89,7 +89,9 @@ export function groupedGeometryToPlain(
       castShadow: true,
       receiveShadow: true,
       ...identify?.(materialIndex),
-    })
+    }
+    part.bufferHash = geometryBufferHash(part)
+    parts.push(part)
   }
   return {
     parts,
@@ -101,7 +103,7 @@ export function groupedGeometryToPlain(
       detail: input.detail,
       geometry: parts.map((part) => ({
         slot: part.materialSlot,
-        buffers: geometryBufferHash(part),
+        buffers: part.bufferHash ?? geometryBufferHash(part),
         pickRanges: part.pickRanges ?? null,
       })),
     }),

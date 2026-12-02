@@ -1141,7 +1141,17 @@ export const METADATA_NON_REFERENCES: readonly { path: string; reason: string }[
   ...described('Script build provenance metadata, not scene-node metadata.', ['mount']),
   ...described(
     'Transient plain-geometry descriptors, not persisted scene-node metadata. Surface ownership is regenerated from the current node ids on every build.',
-    ['batch', 'motionGroup', 'ranges', 'view', 'slotId', 'surfaceNodeId'],
+    [
+      'batch',
+      'motionGroup',
+      'ranges',
+      'view',
+      'slotId',
+      'surfaceNodeId',
+      'pascalExport',
+      'pascalFenceGateLeaf',
+      'pascalFenceGateLeaf.openRotationY',
+    ],
   ),
   ...described(
     'Architect run request metadata the CLI sends to and reads back from the Responses API (hosted project id, credit cap), not scene-node metadata.',

@@ -249,6 +249,7 @@ export {
   createMaterial,
   createMaterialFromPreset,
   createMaterialFromPresetRef,
+  createSolarPanelTexture,
   createSurfaceRoleMaterial,
   DEFAULT_CEILING_MATERIAL,
   DEFAULT_DOOR_MATERIAL,
@@ -260,6 +261,7 @@ export {
   DEFAULT_WINDOW_MATERIAL,
   disposeMaterial,
   getMaterialTextureVersion,
+  getSolarPanelDefaultMaterial,
   glassMaterial,
   MONO_PALETTE,
   materialCastsShadow,
@@ -270,6 +272,7 @@ export {
   resolveMaterialRef,
   resolveSlotDefaultMaterial,
   resolveSurfaceColor,
+  SOLAR_PANEL_DEFAULT_REF,
   setSlotDefaultOverrides,
   WHITE_PALETTE,
 } from './lib/materials'
