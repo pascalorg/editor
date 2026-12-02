@@ -26,6 +26,7 @@ export const roofRenderDefinition: NodeRenderDefinition<typeof RoofNode> & { kin
     return rest
   },
   capabilities: {
+    batchable: { scope: 'level' },
     exterior: true,
     reveal: {
       phase: 'roof',

@@ -39,8 +39,12 @@ test('built-in kinds declare the batch behaviour that replaced BATCH_KINDS', () 
     'pipe-trap',
     'procedural-item',
     'robot',
+    'roof',
+    'roof-segment',
     'shelf',
     'slab',
+    'stair',
+    'stair-segment',
     'window',
   ])
   expect(batchable.item).toBe(itemBatchable)

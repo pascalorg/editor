@@ -12,6 +12,8 @@ import {
   DoubleSide,
   FrontSide,
   Group,
+  InstancedBufferAttribute,
+  InstancedMesh,
   type Material,
   Matrix4,
   Mesh,
@@ -73,7 +75,12 @@ export function materialForGeometrySlot(
     if (!resolved && slot.presetRef) resolved = createMaterialFromPresetRef(slot.presetRef, shading)
     if (!resolved && slot.material) resolved = createMaterial(slot.material, shading)
     if (!resolved && slot.shader === 'glass') resolved = glassMaterial
-    if (!resolved && !slot.defaultRef && slot.surfaceRole)
+    if (
+      !resolved &&
+      !slot.defaultRef &&
+      (slot.shader === 'default' || !slot.default) &&
+      slot.surfaceRole
+    )
       resolved = createSurfaceRoleMaterial(
         slot.surfaceRole as Parameters<typeof createSurfaceRoleMaterial>[0],
         colorPreset,
@@ -140,6 +147,23 @@ function acquireGeometry(part: PlainMeshPart): { key: string; entry: GeometryEnt
   return { key, entry }
 }
 
+/** A buffer lease for renderers that retain their own mesh/material identity. */
+export function acquirePlainGeometryBuffers(part: PlainMeshPart) {
+  const { key, entry } = acquireGeometry(part)
+  let released = false
+  return {
+    geometry: entry.geometry,
+    release: () => {
+      if (released) return
+      released = true
+      if (--entry.users === 0) {
+        geometryCache.delete(key)
+        entry.geometry.dispose()
+      }
+    },
+  }
+}
+
 /** Called per source mesh, not per unique geometry, by the normal subtree disposal path. */
 export function releasePlainGeometry(object: Object3D): void {
   const held = meshGeometry.get(object)
@@ -177,7 +201,18 @@ export function plainGeometryToObject3D(
     const slot = slots.get(part.materialSlot)
     if (!slot) throw new Error(`Missing material slot ${part.materialSlot}`)
     const held = acquireGeometry(part)
-    const mesh = new Mesh(held.entry.geometry, materialForGeometrySlot(slot, part.side, appearance))
+    const material = materialForGeometrySlot(slot, part.side, appearance)
+    const mesh = part.instanceMatrices
+      ? new InstancedMesh(held.entry.geometry, material, part.instanceMatrices.length / 16)
+      : new Mesh(held.entry.geometry, material)
+    if (mesh instanceof InstancedMesh && part.instanceMatrices) {
+      mesh.instanceMatrix.array.set(part.instanceMatrices)
+      mesh.instanceMatrix.needsUpdate = true
+      if (part.instanceColors)
+        mesh.instanceColor = new InstancedBufferAttribute(part.instanceColors.slice(), 3)
+      mesh.computeBoundingBox()
+      mesh.computeBoundingSphere()
+    }
     meshGeometry.set(mesh, held)
     mesh.visible = part.visible ?? true
     mesh.renderOrder = part.renderOrder ?? 0

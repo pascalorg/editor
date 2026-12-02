@@ -115,6 +115,27 @@ export class NodeBatchStore implements NodeBatchStoreApi {
         else byBatch.set(key, [entry])
       }
     }
+    // Every material of a grouped source must join before that source can be hidden.
+    // Prune to a fixed point: removing one source can make another bucket too small.
+    let changed = true
+    while (changed) {
+      changed = false
+      const rejected = new Set<BatchEntry['mesh']>()
+      for (const [key, entries] of byBatch) {
+        if (
+          (!this.batches.has(key) && entries.length < minEntriesForNewBatch) ||
+          !this.getLevelRoot(entries[0]!.levelId)
+        )
+          for (const entry of entries) rejected.add(entry.mesh)
+      }
+      for (const [key, entries] of byBatch) {
+        const kept = entries.filter((entry) => !rejected.has(entry.mesh))
+        if (kept.length === entries.length) continue
+        changed = true
+        if (kept.length) byBatch.set(key, kept)
+        else byBatch.delete(key)
+      }
+    }
     for (const [key, entries] of byBatch) {
       let record = this.batches.get(key)
       if (!record && entries.length < minEntriesForNewBatch) continue

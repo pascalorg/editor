@@ -19,6 +19,7 @@ import {
   type SkinnedMesh,
 } from 'three'
 import { isSlotPaintPreviewActive } from '../slot-paint'
+import { splitGroupedGeometry } from './grouped'
 import type { BatchCandidate, BatchEntry } from './types'
 
 /**
@@ -218,7 +219,28 @@ export function collectBatchCandidate(nodeId: string): BatchCandidate | null {
     // glass keeps its own draw); `material.visible === false` is the
     // selection-hitbox idiom — hitboxes must stay pickable sources, never
     // batch geometry.
-    if (Array.isArray(material)) continue
+    if (Array.isArray(material)) {
+      if (!mesh.geometry.userData.plainGroups) continue
+      if ((mesh as InstancedMesh).isInstancedMesh) continue
+      // A source is hidden as a whole; translucent and invisible slots keep their own draw.
+      if (material.some((value) => !value || value.transparent || !value.visible)) continue
+      mesh.updateWorldMatrix(true, false)
+      const matrixInLevel = new Matrix4().multiplyMatrices(rootInverse, mesh.matrixWorld)
+      for (const [index, geometry] of splitGroupedGeometry(mesh.geometry)) {
+        if (!material[index]) continue
+        entries.push({
+          nodeId,
+          levelId,
+          mesh,
+          geometry,
+          material: material[index]!,
+          castShadow: mesh.castShadow,
+          receiveShadow: mesh.receiveShadow,
+          matrixInLevel,
+        })
+      }
+      continue
+    }
     if (!material || material.transparent === true || material.visible === false) continue
     if (!mesh.geometry?.getAttribute('position')) continue
     // A rigid batch matrix cannot preserve skinning or morph targets.
