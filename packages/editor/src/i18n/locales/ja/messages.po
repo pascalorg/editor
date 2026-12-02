@@ -3785,6 +3785,36 @@ msgstr "回転"
 msgid "editor.cameraHint.zoom"
 msgstr "ズーム"
 
+# Source-Hash: 0ed86b2246d7bbeb
+# Review: required
+# AI-Provider: anthropic
+# AI-Model: claude-opus-5-5
+# English: "Go to level"
+#: packages/editor/src/components/ui/command-palette/index.tsx
+#, fuzzy
+msgid "editor.commandPalette.goToLevel"
+msgstr "階層へ移動"
+
+# Source-Hash: 5eab53c63c2eda94
+# Review: required
+# AI-Provider: anthropic
+# AI-Model: claude-opus-5-5
+# English: "Rename level"
+#: packages/editor/src/components/ui/command-palette/index.tsx
+#, fuzzy
+msgid "editor.commandPalette.renameLevel"
+msgstr "階層の名前を変更"
+
+# Source-Hash: 2b24a5a89ec90732
+# Review: required
+# AI-Provider: anthropic
+# AI-Model: claude-opus-5-5
+# English: "Wall mode"
+#: packages/editor/src/components/ui/command-palette/index.tsx
+#, fuzzy
+msgid "editor.commandPalette.wallMode"
+msgstr "壁モード"
+
 # Source-Hash: 5299816622fc73be
 # Review: required
 # AI-Provider: claude-code

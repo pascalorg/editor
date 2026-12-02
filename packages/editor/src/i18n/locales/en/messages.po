@@ -1540,6 +1540,18 @@ msgstr "Rotate"
 msgid "editor.cameraHint.zoom"
 msgstr "Zoom"
 
+#: packages/editor/src/components/ui/command-palette/index.tsx
+msgid "editor.commandPalette.goToLevel"
+msgstr "Go to level"
+
+#: packages/editor/src/components/ui/command-palette/index.tsx
+msgid "editor.commandPalette.renameLevel"
+msgstr "Rename level"
+
+#: packages/editor/src/components/ui/command-palette/index.tsx
+msgid "editor.commandPalette.wallMode"
+msgstr "Wall mode"
+
 #: packages/editor/src/components/ui/command-palette/editor-commands.tsx
 msgid "editor.commands.qualityAuto"
 msgstr "Quality: Auto"

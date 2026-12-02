@@ -346,6 +346,20 @@
       ],
       "plugins": ["./scripts/biome/shift-snap-bypass.grit"]
     },
+    // Browser code must work outside a secure context: self-hosted editors are reached over plain HTTP.
+    {
+      "includes": [
+        "packages/core/src/**",
+        "packages/viewer/src/**",
+        "packages/editor/src/**",
+        "packages/nodes/src/**",
+        "apps/editor/**",
+        "!**/*.test.ts",
+        "!**/*.test.tsx",
+        "!packages/core/src/lib/sha256.ts"
+      ],
+      "plugins": ["./scripts/biome/secure-context-crypto.grit"]
+    },
     // T-001: tests go through package exports. `warn` while ~50 existing tests still reach into
     // another package's src/ (mostly nodes tests driving editor internals, and shared core
     // fixtures); becomes an error once that count reaches zero. The two mounted-scene fixtures are
