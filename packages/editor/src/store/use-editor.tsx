@@ -17,6 +17,7 @@ import {
   type Space,
   type StairSurfaceMaterialRole,
   type TerrainVerb,
+  toLibraryMaterialRef,
   useScene,
   type WallSurfaceSide,
 } from '@pascal-app/core'
@@ -42,6 +43,7 @@ import {
 import { hydrationGatedStorage } from '../lib/hydration-gated-storage'
 import {
   type ActivePaintMaterial,
+  hasActivePaintMaterial,
   type PaintableMaterialTarget,
   resolveActivePaintMaterialFromSelection,
   resolvePaintTargetFromSelection,
@@ -1079,6 +1081,9 @@ export function takePreviewCameraRestore(): CameraPose | null {
  * (via `noEditing`), so the sculpt tool that would otherwise release the scope
  * on unmount is gone, and a leaked scope is unrecoverable without a reload.
  */
+/** The first material the paint picker shows (Colors → White). */
+const DEFAULT_PAINT_MATERIAL_ID = 'preset-white'
+
 function syncBrushModeScope(mode: Mode): void {
   const scope = useInteractionScope.getState()
   if (mode === 'material-paint') scope.begin({ kind: 'painting' })
@@ -1091,6 +1096,15 @@ function syncBrushModeScope(mode: Mode): void {
   }
   // Erasing and a refused-gesture notice end with the paint session, whatever left it.
   if (mode !== 'material-paint') endPaintSession()
+  // Paint never starts empty-handed: with nothing chosen, the brush holds the
+  // picker's first material, so the first click or drawn region shows paint.
+  else if (!hasActivePaintMaterial(useEditor.getState().activePaintMaterial)) {
+    const editor = useEditor.getState()
+    editor.setActivePaintMaterial({
+      materialPreset: toLibraryMaterialRef(DEFAULT_PAINT_MATERIAL_ID),
+      sourceTarget: editor.activePaintTarget,
+    })
+  }
 }
 
 /**
