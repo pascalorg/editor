@@ -515,7 +515,7 @@ const _fitMargin = new THREE.Vector3(2, 0, 2)
  * meet the ground: a receiver beyond the far plane reads as fully lit, which cut long shadows off
  * square. A shadow keeps its caster's light-space x/y, so only the depth grows, not the texels.
  */
-function fitShadowToBounds(
+export function fitShadowToBounds(
   light: THREE.DirectionalLight,
   bounds: THREE.Box3,
   direction: THREE.Vector3,
@@ -528,8 +528,10 @@ function fitShadowToBounds(
   light.target.position.copy(center)
   light.target.updateMatrixWorld()
   light.updateMatrixWorld()
-  _fitView.lookAt(light.position, center, _fitUp).invert()
-  _fitView.setPosition(0, 0, 0)
+  // lookAt writes only the rotation, so start from identity: a leftover element from the previous
+  // frame made invert() wobble by an ulp, and the shadow cache then redrew the map every frame.
+  // A pure rotation's inverse is its transpose.
+  _fitView.identity().lookAt(light.position, center, _fitUp).transpose()
   const b = _fitBounds.copy(bounds).expandByVector(_fitMargin)
   const box = _fitBox.makeEmpty()
   // The ground under the casters (the site ground sits just below 0).
