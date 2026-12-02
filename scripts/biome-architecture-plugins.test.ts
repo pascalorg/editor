@@ -294,18 +294,26 @@ export type Node = core.AnyNode
     expect(exempt.filter((file) => facets.includes(file))).toEqual([])
   })
 
-  test("a definition's data facets read no global scene", () => {
-    const violating = pluginErrorsByFile(GLOBAL_SCENE_READ, facets)
-    expect([...violating.keys()].sort()).toEqual([])
-  })
+  test(
+    "a definition's data facets read no global scene",
+    () => {
+      const violating = pluginErrorsByFile(GLOBAL_SCENE_READ, facets)
+      expect([...violating.keys()].sort()).toEqual([])
+    },
+    LINT_TIMEOUT_MS,
+  )
 
-  test('every other global read in packages/nodes/src is in an exempt file', () => {
-    const sources = [...new Bun.Glob('packages/nodes/src/**/*.ts').scanSync({ cwd: root })].filter(
-      (file) => !/(\.test\.ts|\.d\.ts)$|\/(__tests__|__bench__|__fixtures__)\//.test(file),
-    )
-    const violating = pluginErrorsByFile(GLOBAL_SCENE_READ, sources)
-    expect([...violating.keys()].filter((file) => !exempt.includes(file)).sort()).toEqual([])
-  })
+  test(
+    'every other global read in packages/nodes/src is in an exempt file',
+    () => {
+      const sources = [
+        ...new Bun.Glob('packages/nodes/src/**/*.ts').scanSync({ cwd: root }),
+      ].filter((file) => !/(\.test\.ts|\.d\.ts)$|\/(__tests__|__bench__|__fixtures__)\//.test(file))
+      const violating = pluginErrorsByFile(GLOBAL_SCENE_READ, sources)
+      expect([...violating.keys()].filter((file) => !exempt.includes(file)).sort()).toEqual([])
+    },
+    LINT_TIMEOUT_MS,
+  )
 
   // 113 files read the editor's store before the rule; the 11 that compute (definition facets,
   // plan dimensions, duct parametric companions, lean-to post support, the rendered-face scene
