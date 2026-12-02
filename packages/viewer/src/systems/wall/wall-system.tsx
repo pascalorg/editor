@@ -7,6 +7,7 @@ import {
   cornerPair,
   DEFAULT_LEVEL_HEIGHT,
   type DoorNode,
+  editRecord,
   getAdjacentWallIds,
   getDoorOpeningSize,
   getEffectiveNode,
@@ -28,11 +29,13 @@ import {
   openingHostFacing,
   type Point2D,
   pointToKey,
+  queryNodes,
   resolveCutterHost,
   resolveLevelId,
   resolveWallFaceBottom,
   resolveWallFinish,
   resolveWallTop,
+  type SlabNode,
   sceneRegistry,
   spatialGridManager,
   terrainSupportLift,
@@ -1170,14 +1173,12 @@ function updateWallGeometry(
 
   const fillMasks = node.fillToTerrain
     ? [
-        ...Object.values(nodes).flatMap((slab) =>
-          slab.type === 'slab' && slab.parentId === levelId && slab.support !== 'open'
-            ? [{ outer: slab.polygon, holes: slab.holes }]
-            : [],
+        ...(queryNodes(nodes, { type: 'slab', parentId: levelId }) as SlabNode[]).flatMap((slab) =>
+          slab.support !== 'open' ? [{ outer: slab.polygon, holes: slab.holes }] : [],
         ),
         ...childrenNodes.flatMap((child) =>
           child.type === 'door' || child.type === 'window'
-            ? getOpeningWallCut(node, child, nodes, slabSupport).aperture
+            ? getOpeningWallCut(node, child, nodes, slabSupport, miterData).aperture
             : [],
         ),
       ]
@@ -1953,6 +1954,7 @@ export function generateExtrudedWall(
       slabElevation,
       sceneNodes,
       baseSegments,
+      miterData,
     ),
   ]
   if (cutoutBrushes.length === 0) {
@@ -2106,6 +2108,7 @@ function collectCutoutBrushes(
   elevation = 0,
   sceneNodes: Readonly<Record<string, AnyNode>> = useScene.document.view().nodes,
   baseSegments: readonly WallSlabSupportSegment[] = [{ start: 0, end: 1, elevation }],
+  miterData?: WallMiterData,
 ): Brush[] {
   const brushes: Brush[] = []
   const wallMesh = sceneRegistry.nodes.get(wallNode.id) as THREE.Mesh
@@ -2116,6 +2119,54 @@ function collectCutoutBrushes(
   const wallMatrixInverse = wallMesh.matrixWorld.clone().invert()
   // A wall child can only bind to its parent, so the wall alone resolves every cutter.
   const hostNodes = { [wallNode.id]: wallNode }
+  // Reuse `sceneNodes` directly when wall and children match the snapshot; otherwise overlay
+  // only the live-override entries via `editRecord` so indexed queries and cut-plan caches stay hot.
+  let effectiveNodes: Readonly<Record<string, AnyNode>> | null = null
+  const getEffectiveNodes = (): Readonly<Record<string, AnyNode>> => {
+    if (effectiveNodes) return effectiveNodes
+    let needsOverlay = sceneNodes[wallNode.id] !== wallNode
+    if (!needsOverlay) {
+      for (let i = 0; i < childrenNodes.length; i++) {
+        const node = childrenNodes[i]!
+        if (sceneNodes[node.id] !== node) {
+          needsOverlay = true
+          break
+        }
+      }
+    }
+    if (!needsOverlay) {
+      effectiveNodes = sceneNodes
+      return effectiveNodes
+    }
+    const draft = editRecord(sceneNodes as Record<string, AnyNode>)
+    draft[wallNode.id] = wallNode
+    for (let i = 0; i < childrenNodes.length; i++) {
+      const node = childrenNodes[i]!
+      draft[node.id] = node
+    }
+    effectiveNodes = draft
+    return effectiveNodes
+  }
+  let openingSupport: WallSlabSupport | null = null
+  const getOpeningSupport = (): WallSlabSupport => {
+    if (openingSupport) return openingSupport
+    const datum = faceBase ?? {
+      a: [{ start: 0, end: 1, elevation }],
+      b: [{ start: 0, end: 1, elevation }],
+    }
+    openingSupport = {
+      elevation,
+      electedSlabId: null,
+      baseElevation: elevation,
+      baseSegments: [...baseSegments],
+      faceDatum: { a: [...datum.a], b: [...datum.b] },
+      faceBottom: {
+        a: resolveWallFaceBottom(datum.a, baseSegments, elevation),
+        b: resolveWallFaceBottom(datum.b, baseSegments, elevation),
+      },
+    }
+    return openingSupport
+  }
 
   for (const child of childrenNodes) {
     if (child.type !== 'item' && child.type !== 'window' && child.type !== 'door') continue
@@ -2135,27 +2186,13 @@ function collectCutoutBrushes(
     // authored item (below); without one, or until it loads, its outline.
     const scriptedCutout = child.type !== 'item' && child.source && cutterMeshes.length > 0
     if ((child.type === 'door' || child.type === 'window') && !scriptedCutout) {
-      const nodes = {
-        ...sceneNodes,
-        [wallNode.id]: wallNode,
-        ...Object.fromEntries(childrenNodes.map((node) => [node.id, node])),
-      }
-      const datum = faceBase ?? {
-        a: [{ start: 0, end: 1, elevation }],
-        b: [{ start: 0, end: 1, elevation }],
-      }
-      const support: WallSlabSupport = {
-        elevation,
-        electedSlabId: null,
-        baseElevation: elevation,
-        baseSegments: [...baseSegments],
-        faceDatum: { a: [...datum.a], b: [...datum.b] },
-        faceBottom: {
-          a: resolveWallFaceBottom(datum.a, baseSegments, elevation),
-          b: resolveWallFaceBottom(datum.b, baseSegments, elevation),
-        },
-      }
-      const cut = getOpeningWallCut(wallNode, child, nodes, support)
+      const cut = getOpeningWallCut(
+        wallNode,
+        child,
+        getEffectiveNodes(),
+        getOpeningSupport(),
+        miterData,
+      )
       // The cutter must overshoot the faces it cuts through; `cut.aperture` is
       // clipped to the wall's own footprint (the doorway floor), so extruding it
       // would leave coplanar faces and CSG would drop the cut.

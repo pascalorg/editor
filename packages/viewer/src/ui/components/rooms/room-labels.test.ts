@@ -2,7 +2,16 @@ import { describe, expect, spyOn, test } from 'bun:test'
 import * as core from '@pascal-app/core'
 import { DEFAULT_LEVEL_HEIGHT, LevelNode, type Polygon, roomCounts } from '@pascal-app/core'
 import { ZoneNode } from '@pascal-app/core/schema'
+import { useStore, useThree } from '@react-three/fiber'
+import { act, create } from '@react-three/test-renderer'
+import { createContext, createElement, memo, useContext } from 'react'
+import * as reactDomClient from 'react-dom/client'
+import { renderToStaticMarkup } from 'react-dom/server'
 import { Matrix4, Object3D, PerspectiveCamera, Vector3 } from 'three'
+import {
+  ViewerDomOverlayContext,
+  ViewerDomOverlayStore,
+} from '../../../components/viewer/viewer-dom-overlay'
 import type { RoomSelectionRecord } from '../../lib/room-selection'
 import {
   candidates3D,
@@ -10,6 +19,7 @@ import {
   type LabelRect,
   LabelReveal,
   measureFullPill,
+  measureFullPills,
   PILL_GAP,
   type PillCandidate,
   type PillPlacement,
@@ -22,8 +32,10 @@ import {
   REVEAL_GRACE_MS,
   RoomAnchors,
   type RoomHit,
+  RoomLabelAnchor3D,
   type RoomLabelEntry,
   type RoomLabelSelection,
+  RoomPillsLayer3D,
   roomAt,
   roomLabelEntries,
   roomLabelPoint,
@@ -1033,6 +1045,302 @@ describe('room label placement keyed by content', () => {
       expect(search).not.toHaveBeenCalled()
     } finally {
       search.mockRestore()
+    }
+  })
+
+  test('batched pill measurement performs one write-to-read transition across many pills', () => {
+    const ops: Array<'write' | 'read'> = []
+    const pills: Array<[string, HTMLElement]> = []
+    for (let i = 0; i < 20; i++) {
+      let tier: string | undefined = i % 2 === 0 ? 'dot' : 'name'
+      const areaLabel = {}
+      const dataset = new Proxy(
+        {},
+        {
+          get(_, prop) {
+            return prop === 'roomLabelTier' ? tier : undefined
+          },
+          set(_, prop, value) {
+            if (prop === 'roomLabelTier') {
+              ops.push('write')
+              tier = value
+            }
+            return true
+          },
+          deleteProperty(_, prop) {
+            if (prop === 'roomLabelTier') {
+              ops.push('write')
+              tier = undefined
+            }
+            return true
+          },
+        },
+      )
+      const element = {
+        dataset,
+        querySelector: () => areaLabel,
+      } as unknown as HTMLElement
+      pills.push([`zone_${i}`, element])
+    }
+
+    const sizes = measureFullPills(pills, (target) => {
+      ops.push('read')
+      if (!('dataset' in target)) return { width: '36px', height: '16px', columnGap: 'normal' }
+      const dot = (target as HTMLElement).dataset.roomLabelTier !== undefined
+      return { width: dot ? '16px' : '120px', height: '24px', columnGap: '6px' }
+    })
+
+    expect(sizes.size).toBe(20)
+    for (let i = 0; i < 20; i++) {
+      expect(sizes.get(`zone_${i}`)).toEqual([120, 24, 78])
+      expect(pills[i]![1].dataset.roomLabelTier).toBe(i % 2 === 0 ? 'dot' : 'name')
+    }
+    // Every strip-tier write precedes every style read, so layout runs once instead of 20 times.
+    let writeToReadTransitions = 0
+    for (let i = 1; i < ops.length; i++) {
+      if (ops[i - 1] === 'write' && ops[i] === 'read') writeToReadTransitions++
+    }
+    expect(writeToReadTransitions).toBe(1)
+  })
+
+  test('selective remeasureIds only remounts changed hidden pills', () => {
+    const clock = manualClock()
+    const elements = new Map<string, HTMLElement>()
+    for (let i = 0; i < 10; i++) {
+      elements.set(`zone_${i}`, { dataset: {}, style: {} } as unknown as HTMLElement)
+    }
+    const goneHistory: ReadonlySet<string>[] = []
+    const placer = new PillPlacer(
+      elements,
+      (gone) => goneHistory.push(gone),
+      clock.schedule,
+      clock.cancel,
+    )
+    const hiddenAll = new Map<string, PillPlacement>(
+      Array.from({ length: 10 }, (_, i) => [`zone_${i}`, { tier: 'hidden', dy: 0 }]),
+    )
+    placer.apply(hiddenAll, 10)
+    clock.advance(20)
+    expect(placer.gone.size).toBe(10)
+
+    const beforeUpdates = goneHistory.length
+    // Updating an unrelated room not in gone emits no state update.
+    placer.remeasureIds(['zone_nonexistent'])
+    expect(goneHistory.length).toBe(beforeUpdates)
+
+    // Updating one hidden room removes only that room from gone; the other 9 stay unmounted.
+    placer.remeasureIds(['zone_3'])
+    expect(goneHistory.length).toBe(beforeUpdates + 1)
+    expect(placer.gone.size).toBe(9)
+    expect(placer.gone.has('zone_3')).toBe(false)
+    expect(placer.gone.has('zone_0')).toBe(true)
+  })
+
+  test('RoomPillsLayer3D preserves host React context and Canvas provider without spawning createRoot in host overlay mode', async () => {
+    const keys = ['document', 'window', 'IS_REACT_ACT_ENVIRONMENT'] as const
+    const saved = keys.map((k) => [k, Object.getOwnPropertyDescriptor(globalThis, k)] as const)
+    const appended: unknown[] = []
+    const makeFakeElement = () => ({
+      nodeType: 1,
+      className: '',
+      style: {} as Record<string, string>,
+      dataset: {} as Record<string, string>,
+      children: [] as unknown[],
+      append(...nodes: unknown[]) {
+        appended.push(...nodes)
+      },
+      remove() {
+        const idx = appended.indexOf(this)
+        if (idx >= 0) appended.splice(idx, 1)
+      },
+      addEventListener() {},
+      removeEventListener() {},
+    })
+    const fakeDoc = Object.assign(new EventTarget(), {
+      createElement: () => makeFakeElement(),
+      body: makeFakeElement(),
+    })
+    const fakeWin = Object.assign(new EventTarget(), {})
+    Object.assign(globalThis, {
+      document: fakeDoc,
+      window: fakeWin,
+      IS_REACT_ACT_ENVIRONMENT: true,
+    })
+
+    const HostContext = createContext('default-host')
+    const LocalContext = createContext('default-local')
+    const overlayStore = new ViewerDomOverlayStore()
+    const level = new Object3D()
+    const entryA = roomLabelEntries(
+      [],
+      [ZoneNode.parse({ id: 'zone_ctx_a', name: 'A', polygon: square(0, 0, 4).outer })],
+    )[0]!
+    const entryB = roomLabelEntries(
+      [],
+      [ZoneNode.parse({ id: 'zone_ctx_b', name: 'B', polygon: square(10, 0, 4).outer })],
+    )[0]!
+
+    const labelReads: Record<string, { host: string; hasScene: boolean; renders: number }> = {}
+    function InnerPill({ id }: { id: string }) {
+      const host = useContext(HostContext)
+      const local = useContext(LocalContext)
+      const scene = useStore().getState().scene
+      return createElement('span', { 'data-pill': id }, `${host}|${local}|${Boolean(scene)}`)
+    }
+
+    const CustomLabel = memo(function CustomLabel({
+      entry,
+      anchors,
+    }: {
+      entry: RoomLabelEntry
+      anchors: Map<string, Vector3>
+    }) {
+      const host = useContext(HostContext)
+      const scene = useThree((s) => s.scene)
+      const prev = labelReads[entry.zoneId]
+      labelReads[entry.zoneId] = {
+        host,
+        hasScene: Boolean(scene),
+        renders: (prev?.renders ?? 0) + 1,
+      }
+      return createElement(
+        LocalContext.Provider,
+        { value: `local-${entry.zoneId}` },
+        createElement(
+          RoomLabelAnchor3D,
+          { anchors, entry, floorY: 0 },
+          createElement(InnerPill, { id: entry.zoneId }),
+        ),
+      )
+    })
+
+    const renderLabel = (entry: RoomLabelEntry, anchors: Map<string, Vector3>) =>
+      createElement(CustomLabel, { anchors, entry })
+    const renderDetail = () => null
+    const levelObject = () => level
+    const createRootSpy = spyOn(reactDomClient, 'createRoot')
+
+    const renderTree = (hostValue: string, entries: readonly RoomLabelEntry[]) =>
+      createElement(
+        ViewerDomOverlayContext.Provider,
+        { value: overlayStore },
+        createElement(
+          HostContext.Provider,
+          { value: hostValue },
+          createElement(RoomPillsLayer3D, {
+            entries,
+            levelObject,
+            renderDetail,
+            renderLabel,
+          }),
+        ),
+      )
+
+    const hostEl = makeFakeElement()
+    const canvasEl = Object.assign(makeFakeElement(), { parentNode: hostEl })
+    const fakeGl = {
+      domElement: canvasEl,
+      render() {},
+      setSize() {},
+      setPixelRatio() {},
+      dispose() {},
+    }
+
+    let renderer: Awaited<ReturnType<typeof create>> | null = null
+    try {
+      renderer = await create(renderTree('host-v1', [entryA, entryB]), {
+        gl: (() => fakeGl) as never,
+      })
+
+      // Portal containers are appended to the canvas host element, and zero nested createRoot calls occur.
+      expect(appended).toHaveLength(2)
+      expect(createRootSpy).not.toHaveBeenCalled()
+      expect(labelReads.zone_ctx_a).toEqual({ host: 'host-v1', hasScene: true, renders: 1 })
+      expect(labelReads.zone_ctx_b).toEqual({ host: 'host-v1', hasScene: true, renders: 1 })
+
+      // Projected DOM overlay receives both host context, local label context, and R3F context.
+      const markupV1 = overlayStore
+        .getSnapshot()
+        .map((item) => renderToStaticMarkup(item.element))
+        .join('')
+      expect(markupV1).toContain('host-v1|local-zone_ctx_a|true')
+      expect(markupV1).toContain('host-v1|local-zone_ctx_b|true')
+
+      // Updating one room's entry only re-renders that room's custom label (memoization stays intact).
+      const entryAUpdated = { ...entryA, area: entryA.area + 1 }
+      await act(async () => {
+        await renderer!.update(renderTree('host-v1', [entryAUpdated, entryB]))
+      })
+      expect(labelReads.zone_ctx_a!.renders).toBe(2)
+      expect(labelReads.zone_ctx_b!.renders).toBe(1)
+
+      // Updating the host context propagates to both custom labels and their projected DOM pills.
+      await act(async () => {
+        await renderer!.update(renderTree('host-v2', [entryAUpdated, entryB]))
+      })
+      expect(labelReads.zone_ctx_a!.host).toBe('host-v2')
+      expect(labelReads.zone_ctx_b!.host).toBe('host-v2')
+      const markupV2 = overlayStore
+        .getSnapshot()
+        .map((item) => renderToStaticMarkup(item.element))
+        .join('')
+      expect(markupV2).toContain('host-v2|local-zone_ctx_a|true')
+      expect(markupV2).toContain('host-v2|local-zone_ctx_b|true')
+      expect(createRootSpy).not.toHaveBeenCalled()
+
+      // Unmounting cleans up all overlay portals and removes the host containers.
+      await act(async () => {
+        await renderer!.unmount()
+      })
+      renderer = null
+      expect(overlayStore.getSnapshot()).toHaveLength(0)
+      expect(appended).toHaveLength(0)
+
+      // Even without ViewerDomOverlayContext (standalone R3F tree), custom labels run in the
+      // host tree and receive both caller context and the Canvas provider.
+      const standaloneReads: Array<{ host: string; hasScene: boolean }> = []
+      function StandaloneLabel({
+        entry,
+        anchors,
+      }: {
+        entry: RoomLabelEntry
+        anchors: Map<string, Vector3>
+      }) {
+        standaloneReads.push({
+          host: useContext(HostContext),
+          hasScene: Boolean(useThree((s) => s.scene)),
+        })
+        return createElement(RoomLabelAnchor3D, { anchors, entry, floorY: 0 }, null)
+      }
+      renderer = await create(
+        createElement(
+          HostContext.Provider,
+          { value: 'standalone-host' },
+          createElement(RoomPillsLayer3D, {
+            entries: [entryA],
+            levelObject,
+            renderDetail,
+            renderLabel: (entry, anchors) => createElement(StandaloneLabel, { anchors, entry }),
+          }),
+        ),
+        { gl: (() => fakeGl) as never },
+      )
+      expect(standaloneReads).toEqual([{ host: 'standalone-host', hasScene: true }])
+      await act(async () => {
+        await renderer!.unmount()
+      })
+      renderer = null
+    } finally {
+      if (renderer) {
+        await act(async () => {
+          await renderer!.unmount()
+        })
+      }
+      createRootSpy.mockRestore()
+      for (const [k, desc] of saved) {
+        if (desc) Object.defineProperty(globalThis, k, desc)
+        else Reflect.deleteProperty(globalThis, k)
+      }
     }
   })
 })

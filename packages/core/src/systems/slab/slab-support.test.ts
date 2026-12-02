@@ -210,3 +210,64 @@ describe('computeWallSlabSupport covering slabs', () => {
     )
   })
 })
+
+describe('computeWallSlabSupport base-plate polygon mutability', () => {
+  it('recomputes support when a mutable base plate has its polygon vertices edited in place', () => {
+    const wall = WallNode.parse({ id: 'wall_mut', start: [0, 0], end: [4, 0] })
+    const slab = SlabNode.parse({
+      id: 'slab_base_mut',
+      plateRole: 'base',
+      elevation: 0.5,
+      polygon: [
+        [20, 20],
+        [24, 20],
+        [24, 24],
+        [20, 24],
+      ],
+    })
+
+    expect(computeWallSlabSupport(wall, [slab], [wall]).elevation).toBe(0)
+
+    // Move vertices in place beneath the wall while preserving slab & polygon array identity.
+    slab.polygon[0]![0] = -1
+    slab.polygon[0]![1] = -1
+    slab.polygon[1]![0] = 5
+    slab.polygon[1]![1] = -1
+    slab.polygon[2]![0] = 5
+    slab.polygon[2]![1] = 3
+    slab.polygon[3]![0] = -1
+    slab.polygon[3]![1] = 3
+
+    expect(computeWallSlabSupport(wall, [slab], [wall]).elevation).toBeCloseTo(0.5)
+  })
+
+  it('does not cache a shallow-frozen base plate whose vertex tuples remain mutable', () => {
+    const wall = WallNode.parse({ id: 'wall_shallow', start: [0, 0], end: [4, 0] })
+    const slab = SlabNode.parse({
+      id: 'slab_base_shallow',
+      plateRole: 'base',
+      elevation: 0.5,
+      polygon: [
+        [20, 20],
+        [24, 20],
+        [24, 24],
+        [20, 24],
+      ],
+    })
+    Object.freeze(slab)
+    Object.freeze(slab.polygon)
+
+    expect(computeWallSlabSupport(wall, [slab], [wall]).elevation).toBe(0)
+
+    slab.polygon[0]![0] = -1
+    slab.polygon[0]![1] = -1
+    slab.polygon[1]![0] = 5
+    slab.polygon[1]![1] = -1
+    slab.polygon[2]![0] = 5
+    slab.polygon[2]![1] = 3
+    slab.polygon[3]![0] = -1
+    slab.polygon[3]![1] = 3
+
+    expect(computeWallSlabSupport(wall, [slab], [wall]).elevation).toBeCloseTo(0.5)
+  })
+})

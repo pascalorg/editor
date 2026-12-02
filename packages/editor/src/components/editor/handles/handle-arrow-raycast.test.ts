@@ -1,4 +1,5 @@
 import { expect, test } from 'bun:test'
+import { markPureRaycast } from '@pascal-app/viewer'
 import { _roots, act, createRoot, extend } from '@react-three/fiber'
 import { createElement } from 'react'
 import { BoxGeometry, Mesh, MeshBasicMaterial, Raycaster, Vector3, type WebGLRenderer } from 'three'
@@ -82,5 +83,14 @@ test('mounted handles disable synchronously during placement drags and restore a
     material.dispose()
     useEditor.setState({ placementDragMode: previousDragMode })
     actGlobal.IS_REACT_ACT_ENVIRONMENT = previousAct
+  }
+})
+
+test('hitAreaRaycast is tagged with markPureRaycast so pointer-events stays cached', () => {
+  const probe = markPureRaycast(function probeRaycast(_raycaster, _intersects) {})
+  const pureSymbols = Object.getOwnPropertySymbols(probe)
+  expect(pureSymbols.length).toBeGreaterThan(0)
+  for (const sym of pureSymbols) {
+    expect((hitAreaRaycast as unknown as Record<symbol, unknown>)[sym]).toBe(true)
   }
 })

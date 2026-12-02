@@ -1,6 +1,7 @@
 'use client'
 
 import { type Cursor, emitter, sceneRegistry } from '@pascal-app/core'
+import { markPureRaycast } from '@pascal-app/viewer'
 import type { ThreeEvent } from '@react-three/fiber'
 import { type ReactNode, useEffect, useMemo, useRef } from 'react'
 import {
@@ -38,6 +39,7 @@ export function hitAreaRaycast(this: Mesh, raycaster: Raycaster, intersects: Int
   if (useEditor.getState().placementDragMode) return
   Mesh.prototype.raycast.call(this, raycaster, intersects)
 }
+markPureRaycast(hitAreaRaycast)
 
 export const ARROW_SCALE = 0.65
 export const ARROW_COLOR = '#8381ed'

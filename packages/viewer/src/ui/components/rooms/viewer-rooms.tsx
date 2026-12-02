@@ -4,6 +4,7 @@ import {
   type AnyNode,
   buildUnitReport,
   DEFAULT_LEVEL_HEIGHT,
+  queryNodes,
   roomFloorElevation,
   sceneRegistry,
   useLocale,
@@ -81,10 +82,10 @@ export function ViewerRooms({ source }: { source: ViewerSource }) {
   const previousEntries = useRef<RoomLabelEntry[] | undefined>(undefined)
   const entries = useMemo(() => {
     if (!levelId) return []
-    const zones = Object.values(nodes).filter(
-      (node): node is ZoneNode =>
-        node.type === 'zone' && node.parentId === levelId && node.visible !== false,
-    )
+    const zones = queryNodes<ZoneNode>(nodes as Record<string, AnyNode>, {
+      type: 'zone',
+      parentId: levelId,
+    }).filter((node) => node.visible !== false)
     previousEntries.current = roomLabelEntries(
       rooms.filter((room) => nodes[room.zoneId]?.visible !== false),
       zones,

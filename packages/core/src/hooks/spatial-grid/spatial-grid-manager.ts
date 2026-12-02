@@ -1144,6 +1144,8 @@ export class SpatialGridManager {
       slabs: SlabNode[]
       walls: WallNode[]
       supportNodes: Record<string, AnyNode>
+      supportSnapshot: readonly AnyNode[]
+      hasFloorHeightBase: boolean
     }
   >()
 
@@ -1169,22 +1171,71 @@ export class SpatialGridManager {
         ? effective
         : { ...effective, elevation: effective.elevation - (lifted.elevation - slab.elevation) }
     })
-    const supportNodes: Record<string, AnyNode> = slabs.some(
+    const hasFloorHeightBase = slabs.some(
       (slab) => slab.plateRole === 'base' && slab.floorHeight !== undefined,
     )
-      ? editRecord(nodes)
-      : {}
+    const walls = this.getLevelWallNodes(levelId).map((wall) => this.source.effective(wall))
+    const supportSnapshot: AnyNode[] = []
+    const supportNodes: Record<string, AnyNode> = hasFloorHeightBase ? editRecord(nodes) : {}
     for (const slab of slabs)
       for (const id of slab.zoneIds ?? []) {
         const zone = nodes[id as AnyNodeId]
-        if (zone?.type === 'zone') supportNodes[id] = this.source.effective(zone)
+        if (zone?.type === 'zone') {
+          const eff = this.source.effective(zone)
+          supportNodes[id] = eff
+          supportSnapshot.push(eff)
+        }
       }
     for (const node of queryNodes(nodes, { parentId: levelId, type: ['separator', 'zone'] }))
-      if (node.parentId === levelId && (node.type === 'separator' || node.type === 'zone'))
-        supportNodes[node.id] = this.source.effective(node)
+      if (node.parentId === levelId && (node.type === 'separator' || node.type === 'zone')) {
+        const eff = this.source.effective(node)
+        supportNodes[node.id] = eff
+        supportSnapshot.push(eff)
+      }
     for (const node of queryNodes(nodes, { type: ['site', 'building', 'level'] }))
-      if (node.type === 'site' || node.type === 'building' || node.type === 'level')
+      if (node.type === 'site' || node.type === 'building' || node.type === 'level') {
         supportNodes[node.id] = node
+        supportSnapshot.push(node)
+      }
+
+    // Preserve cached array/record identities across unrelated scene edits (e.g., item moves,
+    // paint updates, edits on other levels) so `computeWallSlabSupport`'s WeakMap memo holds.
+    if (
+      cached &&
+      !hasFloorHeightBase &&
+      !cached.hasFloorHeightBase &&
+      cached.slabs.length === slabs.length &&
+      cached.slabs.every((prev, i) => prev === slabs[i]) &&
+      cached.walls.length === walls.length &&
+      cached.walls.every((prev, i) => {
+        const cur = walls[i]!
+        return (
+          prev === cur ||
+          (prev.id === cur.id &&
+            prev.parentId === cur.parentId &&
+            prev.start[0] === cur.start[0] &&
+            prev.start[1] === cur.start[1] &&
+            prev.end[0] === cur.end[0] &&
+            prev.end[1] === cur.end[1] &&
+            prev.curveOffset === cur.curveOffset &&
+            prev.thickness === cur.thickness &&
+            prev.justification === cur.justification &&
+            prev.supportOffset === cur.supportOffset &&
+            prev.height === cur.height &&
+            prev.supportSlabId === cur.supportSlabId &&
+            (prev.metadata?.roomBoundary === false) === (cur.metadata?.roomBoundary === false))
+        )
+      }) &&
+      cached.supportSnapshot.length === supportSnapshot.length &&
+      cached.supportSnapshot.every((prev, i) => prev === supportSnapshot[i])
+    ) {
+      cached.revision = this.supportInputsRevision
+      cached.nodes = nodes
+      cached.overrides = overrides
+      cached.transforms = transforms
+      return cached
+    }
+
     const next = {
       revision: this.supportInputsRevision,
       nodes,
@@ -1199,7 +1250,9 @@ export class SpatialGridManager {
       baseAt: (x: number, z: number) => levelBaseElevationAt(nodes, levelId, x, z),
       slabs,
       supportNodes,
-      walls: this.getLevelWallNodes(levelId).map((wall) => this.source.effective(wall)),
+      supportSnapshot,
+      hasFloorHeightBase,
+      walls,
     }
     this.supportInputs.set(levelId, next)
     return next

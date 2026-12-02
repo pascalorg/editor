@@ -27,6 +27,11 @@ import { type EngineBackend, type EngineRenderMode, ViewerEngine } from '../../e
 import { PERF_OVERLAY_ENABLED } from '../../lib/gpu-perf'
 import type { ViewportTelemetryCollector } from '../../lib/viewport-telemetry'
 import useViewer from '../../store/use-viewer'
+import {
+  ViewerDomOverlayContext,
+  ViewerDomOverlayStore,
+  ViewerDomOverlays,
+} from './viewer-dom-overlay'
 import { VIEWER_WAKE_SOURCES, ViewerIsland } from './viewer-island'
 
 // The camera every viewer starts from; a constant, so R3F never rebuilds it on reconfigure.
@@ -167,6 +172,7 @@ function ViewerCanvasHost({
 
   const engineRef = useRef<ViewerEngine | null>(null)
   const rootRef = useRef<ReconcilerRoot<HTMLCanvasElement> | null>(null)
+  const [domOverlays] = useState(() => new ViewerDomOverlayStore())
   const [readyEngine, setReadyEngine] = useState<ViewerEngine | null>(null)
   const [block, setBlock] = useState<Promise<never> | false>(false)
   const [error, setError] = useState<unknown>(null)
@@ -281,13 +287,15 @@ function ViewerCanvasHost({
     root.render(
       <ActivityBridge>
         <ContextBridge>
-          <IslandErrorBoundary set={setError}>
-            <Suspense fallback={<SuspendHost set={setBlock} />}>
-              <ViewerIsland drivesFrames={!externalLoop} engine={engine} paused={enginePaused}>
-                {children}
-              </ViewerIsland>
-            </Suspense>
-          </IslandErrorBoundary>
+          <ViewerDomOverlayContext.Provider value={domOverlays}>
+            <IslandErrorBoundary set={setError}>
+              <Suspense fallback={<SuspendHost set={setBlock} />}>
+                <ViewerIsland drivesFrames={!externalLoop} engine={engine} paused={enginePaused}>
+                  {children}
+                </ViewerIsland>
+              </Suspense>
+            </IslandErrorBoundary>
+          </ViewerDomOverlayContext.Provider>
         </ContextBridge>
       </ActivityBridge>,
     )
@@ -323,6 +331,7 @@ function ViewerCanvasHost({
       <div ref={setContainer} style={{ width: '100%', height: '100%' }}>
         <canvas ref={setCanvas} style={{ display: 'block' }} />
       </div>
+      <ViewerDomOverlays store={domOverlays} />
     </div>
   )
 }
