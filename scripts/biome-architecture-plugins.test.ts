@@ -16,6 +16,9 @@ const PLUGINS = [
 ]
 
 type Override = { includes?: string[]; plugins?: string[] }
+
+/** One Biome run over a plugin's exempted files: seconds on a laptop, more on a CI runner. */
+const LINT_TIMEOUT_MS = 120_000
 const config = Bun.JSONC.parse(await Bun.file(join(root, 'biome.jsonc')).text()) as {
   overrides: Override[]
 }
@@ -78,13 +81,18 @@ describe('review-architecture Biome plugins', () => {
 
     let violating: Map<string, number> | undefined
     for (const file of legacy)
-      test(`${plugin}: legacy ${file} still violates`, () => {
-        violating ??= pluginErrorsByFile(plugin, legacy)
-        if (!violating.get(file))
-          throw new Error(
-            `${file} no longer violates ${plugin}. Delete its "!${file}" entry from biome.jsonc so the rule covers it.`,
-          )
-      })
+      test(
+        `${plugin}: legacy ${file} still violates`,
+        () => {
+          violating ??= pluginErrorsByFile(plugin, legacy)
+          if (!violating.get(file))
+            throw new Error(
+              `${file} no longer violates ${plugin}. Delete its "!${file}" entry from biome.jsonc so the rule covers it.`,
+            )
+        },
+        // The first test of a plugin lints every exempted file in one Biome run for the others.
+        LINT_TIMEOUT_MS,
+      )
   }
 })
 
