@@ -71,8 +71,9 @@ import {
   resolveActivePaintMaterialFromSelection,
 } from '../../lib/material-paint'
 import { paintCommitRoute } from '../../lib/paint-commit-route'
-import { paintIsolationAwaitingTarget, usePaintIsolation } from '../../lib/paint-isolation'
 import { eyedropperMaterial, paintMaterialKey } from '../../lib/paint-eyedropper'
+import { paintIsolationAwaitingTarget, usePaintIsolation } from '../../lib/paint-isolation'
+import { isNodePaintableLevel } from '../../lib/paint-levels'
 import {
   openingPartHidden,
   paintPassesThrough,
@@ -818,7 +819,7 @@ export const SelectionManager = () => {
       // under it instead of painting.
       if (paintIsolationAwaitingTarget()) {
         const node = event.node
-        if (!isNodeInCurrentLevel(node)) return null
+        if (!isNodePaintableLevel(node)) return null
         return {
           key: `isolate:${node.id}`,
           hoveredId: node.id as AnyNodeId,
@@ -835,7 +836,7 @@ export const SelectionManager = () => {
       const activePaintMaterial = resolveActivePaintMaterial()
       const node = event.node
 
-      if (!isNodeInCurrentLevel(node)) return null
+      if (!isNodePaintableLevel(node)) return null
 
       // The eraser clears a surface back to its default by painting with an
       // empty material — every `build*SurfaceMaterialPatch` interprets

@@ -30,6 +30,7 @@ import {
   type OrthographicCamera,
   type PerspectiveCamera,
   Plane,
+  type Ray,
   Raycaster,
   ShapeUtils,
   Vector2,
@@ -72,6 +73,7 @@ import {
   mezzanineDraftActive,
   useMezzanineDraft,
 } from '../../lib/mezzanine-draft'
+import { paintableLevelIds } from '../../lib/paint-levels'
 import { usePaintRegionMode } from '../../lib/paint-region-mode'
 import {
   cancelTerraceDraft,
@@ -363,25 +365,20 @@ function visibleSurface(object: Object3D) {
   return true
 }
 
-/** Distance (level space) from `origin` to the nearest visible wall of the level along the ray. */
-function nearestWallDistance(
-  raycaster: Raycaster,
-  level: Object3D,
-  levelId: string,
-  origin: Vector3,
-) {
+/** World distance from the ray's origin to the nearest visible wall of `levelIds` along it. */
+function nearestWallDistance(raycaster: Raycaster, levelIds: ReadonlySet<string>) {
   const nodes = useScene.getState().nodes
   let nearest = Number.POSITIVE_INFINITY
   for (const id of sceneRegistry.byType.wall ?? []) {
-    if (nodes[id as keyof typeof nodes]?.parentId !== levelId) continue
+    const parentId = nodes[id as keyof typeof nodes]?.parentId
+    if (!(parentId && levelIds.has(parentId))) continue
     const object = sceneRegistry.nodes.get(id)
     const hit = object
       ? raycaster
           .intersectObject(object, true)
           .find((candidate) => visibleSurface(candidate.object))
       : undefined
-    if (!hit) continue
-    nearest = Math.min(nearest, origin.distanceTo(level.worldToLocal(hit.point.clone())))
+    if (hit) nearest = Math.min(nearest, hit.distance)
   }
   return nearest
 }
@@ -392,9 +389,9 @@ const UP = new Vector3(0, 1, 0)
  * The 3D pointer on a room floor. With a draft open (or the mezzanine tool
  * armed), the ray meets that room's plane whatever stands in front of it.
  * Otherwise it meets each room's floor plane (at its own elevation); the
- * nearest landing inside a room's clear floor wins, unless a visible wall of
- * the level is nearer along the ray — then the wall's paint gesture owns the
- * press.
+ * nearest landing inside a room's clear floor wins, unless a visible wall is
+ * nearer along the ray — then the wall's paint gesture owns the press. Paint
+ * reaches every level the view shows; other tools stay on the selected one.
  */
 function resolveFloorRegion3D(
   event: PointerEvent,
@@ -407,10 +404,6 @@ function resolveFloorRegion3D(
     useOpeningDraft.getState().host ??
     useMezzanineDraft.getState().host ??
     useTerraceDraft.getState().host
-  const levelId = fixed?.levelId ?? useViewer.getState().selection.levelId
-  const level = levelId ? sceneRegistry.nodes.get(levelId) : null
-  if (!(levelId && level)) return null
-  level.updateWorldMatrix(true, false)
   const bounds = element.getBoundingClientRect()
   const raycaster = new Raycaster()
   raycaster.setFromCamera(
@@ -421,45 +414,56 @@ function resolveFloorRegion3D(
     camera,
   )
   setSurfaceRaycastLayers(raycaster.layers)
-  const ray = raycaster.ray.clone().applyMatrix4(new Matrix4().copy(level.matrixWorld).invert())
-  const onFloor = (elevation: number) =>
+  // The ray in a level's space, where its rooms and ceilings are drawn.
+  const levelRay = (level: Object3D) => {
+    level.updateWorldMatrix(true, false)
+    return raycaster.ray.clone().applyMatrix4(new Matrix4().copy(level.matrixWorld).invert())
+  }
+  const onFloor = (ray: Ray, elevation: number) =>
     ray.intersectPlane(new Plane(UP, -elevation), new Vector3())
   if (fixed) {
-    const hit = onFloor(fixed.elevation)
+    const level = sceneRegistry.nodes.get(fixed.levelId)
+    const hit = level ? onFloor(levelRay(level), fixed.elevation) : null
     return hit ? { room: fixed, point: [hit.x, hit.z] } : null
   }
+  const painting = useEditor.getState().mode === 'material-paint'
+  const selectedLevelId = useViewer.getState().selection.levelId
+  const levelIds = new Set(
+    painting ? paintableLevelIds() : selectedLevelId ? [selectedLevelId] : [],
+  )
   const nodes = useScene.getState().nodes
-  let best: {
+  // Assigned from `consider` below, so the declared type must not narrow to null.
+  let best = null as {
     room: () => FloorRegionRoom
     point: FloorRegionPoint
     distance: number
-  } | null = null
-  for (const record of getRoomSelectionIndex(levelId).update(nodes)) {
-    const hit = onFloor(roomFloorElevation(nodes, record.zoneId))
-    if (!hit) continue
-    const point: FloorRegionPoint = [hit.x, hit.z]
-    if (!containsPoint(record.clearPolygon, point)) continue
-    const distance = ray.origin.distanceTo(hit)
-    if (!best || distance < best.distance)
-      best = { room: () => describeFloorRegionRoom(nodes, record), point, distance }
-  }
-  // Painting also draws on a ceiling seen from below: its underside, where it draws.
-  if (useEditor.getState().mode === 'material-paint' && ray.direction.y > 1e-6)
+  } | null
+  for (const levelId of levelIds) {
+    const level = sceneRegistry.nodes.get(levelId)
+    if (!level) continue
+    const ray = levelRay(level)
+    const consider = (hit: Vector3, room: () => FloorRegionRoom) => {
+      const distance = raycaster.ray.origin.distanceTo(level.localToWorld(hit.clone()))
+      if (!best || distance < best.distance) best = { room, point: [hit.x, hit.z], distance }
+    }
+    for (const record of getRoomSelectionIndex(levelId).update(nodes)) {
+      const hit = onFloor(ray, roomFloorElevation(nodes, record.zoneId))
+      if (hit && containsPoint(record.clearPolygon, [hit.x, hit.z]))
+        consider(hit, () => describeFloorRegionRoom(nodes, record))
+    }
+    // Painting also draws on a ceiling seen from below: its underside, where it draws.
+    if (!painting || ray.direction.y <= 1e-6) continue
     for (const id of sceneRegistry.byType.ceiling ?? []) {
       const ceiling = nodes[id as keyof typeof nodes]
       if (ceiling?.type !== 'ceiling' || ceiling.parentId !== levelId) continue
       const object = sceneRegistry.nodes.get(id)
       if (!(object && visibleSurface(object))) continue
-      const hit = onFloor(resolveCeilingHeight(ceiling, nodes) - 0.01)
-      if (!hit) continue
-      const point: FloorRegionPoint = [hit.x, hit.z]
-      if (!containsPoint([{ outer: ceiling.polygon, holes: ceiling.holes }], point)) continue
-      const distance = ray.origin.distanceTo(hit)
-      if (!best || distance < best.distance)
-        best = { room: () => describeCeilingRegionRoom(nodes, ceiling), point, distance }
+      const hit = onFloor(ray, resolveCeilingHeight(ceiling, nodes) - 0.01)
+      if (hit && containsPoint([{ outer: ceiling.polygon, holes: ceiling.holes }], [hit.x, hit.z]))
+        consider(hit, () => describeCeilingRegionRoom(nodes, ceiling))
     }
-  if (!best || nearestWallDistance(raycaster, level, levelId, ray.origin) < best.distance)
-    return null
+  }
+  if (!best || nearestWallDistance(raycaster, levelIds) < best.distance) return null
   return { room: best.room(), point: best.point }
 }
 

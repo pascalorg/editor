@@ -33,6 +33,7 @@ import {
 import { LineBasicNodeMaterial, MeshBasicNodeMaterial } from 'three/webgpu'
 import { markToolCancelConsumed } from '../../../hooks/use-keyboard'
 import { EDITOR_LAYER } from '../../../lib/constants'
+import { paintableLevelIds } from '../../../lib/paint-levels'
 import { paintRegionTargets, usePaintRegionMode } from '../../../lib/paint-region-mode'
 import {
   activeWallRegionGesture,
@@ -146,19 +147,20 @@ function regionHit(
   }
 }
 
-/** The nearest visible wall face of the current level under the pointer. */
+/** The nearest visible wall face under the pointer, on any level the view shows. */
 function hoverHit(raycaster: Raycaster): WallRegionHit | null {
-  const levelId = useViewer.getState().selection.levelId
   const nodes = useScene.getState().nodes
-  const level = levelId ? nodes[levelId as AnyNodeId] : undefined
-  if (level?.type !== 'level') return null
   let best: {
     wall: WallNode
     mesh: Mesh
     distance: number
     hit: ReturnType<Raycaster['intersectObject']>[number]
   } | null = null
-  for (const childId of level.children) {
+  const walls = paintableLevelIds().flatMap((levelId) => {
+    const level = nodes[levelId as AnyNodeId]
+    return level?.type === 'level' ? level.children : []
+  })
+  for (const childId of walls) {
     const wall = nodes[childId as AnyNodeId]
     if (wall?.type !== 'wall') continue
     const mesh = sceneRegistry.nodes.get(wall.id) as Mesh | undefined
