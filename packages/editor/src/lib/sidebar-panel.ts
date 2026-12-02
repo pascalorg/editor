@@ -1,4 +1,4 @@
-import { useEffect, useSyncExternalStore } from 'react'
+import { createContext, useContext, useEffect, useLayoutEffect, useSyncExternalStore } from 'react'
 import { useSidebarStore } from '../components/ui/primitives/sidebar'
 import type { SidebarTab } from '../components/ui/sidebar/tab-bar'
 import useEditor from '../store/use-editor'
@@ -77,9 +77,15 @@ export function closeSidebarPanel(): void {
   useSidebarStore.getState().setIsCollapsed(true)
 }
 
-// Panels that draw their own header (title, counts, close) while mounted: the
-// panel column then leaves its title row out.
-let panelHeaderOwners = 0
+/**
+ * The panel a component is drawn in, given by the column that draws it. A panel that draws its
+ * own header owns that column's title row, not any other column's.
+ */
+export const SidebarPanelSlot = createContext<string | null>(null)
+
+// The panels drawing their own header (title, counts, close), by id, while mounted: the column
+// showing one leaves its title row out.
+const panelHeaderOwners = new Map<string, number>()
 const panelHeaderListeners = new Set<() => void>()
 
 function subscribePanelHeader(listener: () => void): () => void {
@@ -89,7 +95,12 @@ function subscribePanelHeader(listener: () => void): () => void {
   }
 }
 
-const panelOwnsHeader = () => panelHeaderOwners > 0
+function changeHeaderOwner(panelId: string, by: 1 | -1): void {
+  const count = (panelHeaderOwners.get(panelId) ?? 0) + by
+  if (count > 0) panelHeaderOwners.set(panelId, count)
+  else panelHeaderOwners.delete(panelId)
+  for (const listener of panelHeaderListeners) listener()
+}
 
 /**
  * Called by a panel that draws its own header: the column's title row gives
@@ -97,6 +108,7 @@ const panelOwnsHeader = () => panelHeaderOwners > 0
  * (`closeSidebarPanel`).
  */
 export function useOwnSidebarPanelHeader(options?: { minWidth?: number }): void {
+  const panelId = useContext(SidebarPanelSlot)
   const minWidth = options?.minWidth
   // A panel laid out for a wider column opens at that width; the person can still narrow it.
   useEffect(() => {
@@ -104,17 +116,19 @@ export function useOwnSidebarPanelHeader(options?: { minWidth?: number }): void 
     const sidebar = useSidebarStore.getState()
     if (sidebar.width < minWidth) sidebar.setWidth(minWidth)
   }, [minWidth])
-  useEffect(() => {
-    panelHeaderOwners += 1
-    for (const listener of panelHeaderListeners) listener()
-    return () => {
-      panelHeaderOwners -= 1
-      for (const listener of panelHeaderListeners) listener()
-    }
-  }, [])
+  // Before paint: the column never shows its title row for a frame over the panel's own.
+  useLayoutEffect(() => {
+    if (!panelId) return
+    changeHeaderOwner(panelId, 1)
+    return () => changeHeaderOwner(panelId, -1)
+  }, [panelId])
 }
 
-/** Whether the panel on screen draws its own header. */
-export function useSidebarPanelOwnsHeader(): boolean {
-  return useSyncExternalStore(subscribePanelHeader, panelOwnsHeader, () => false)
+/** Whether panel `panelId`, drawn in a column, draws its own header. */
+export function useSidebarPanelOwnsHeader(panelId: string): boolean {
+  return useSyncExternalStore(
+    subscribePanelHeader,
+    () => panelHeaderOwners.has(panelId),
+    () => false,
+  )
 }

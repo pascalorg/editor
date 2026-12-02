@@ -237,9 +237,12 @@ function SideMenuEntry({
   // The panel behind this entry is on screen. A parent (Plugins) only shows or hides its list:
   // it is never the current entry, and the open panel's own row in the list carries the mark.
   const current = shown && ownOpen && !isParent
+  // A parent whose list is hidden while one of its entries is open carries that entry's mark.
+  const holdsCurrent =
+    shown && isParent && !open && nestedTabs.some((child) => child.id === activeTab)
   // With its list open, the open entry in the list carries the mark and the row only reads
   // brighter; the row is filled when nothing under it can show where you are.
-  const lit = current && !(hasList && open)
+  const lit = (current && !(hasList && open)) || holdsCurrent
   const pick = (id: string) => {
     triggerSFX('sfx:menu-click')
     onTabClick(id)
@@ -259,7 +262,7 @@ function SideMenuEntry({
   return (
     <div
       className="group/entry flex min-h-0 flex-col"
-      data-current={current}
+      data-current={current || holdsCurrent}
       data-list-open={hasList && open}
     >
       <div
@@ -273,7 +276,7 @@ function SideMenuEntry({
           <button
             aria-controls={listId}
             aria-expanded={open}
-            className={cn(ROW, ROW_IDLE)}
+            className={cn(ROW, holdsCurrent ? ROW_LIT : ROW_IDLE)}
             onClick={() => {
               triggerSFX('sfx:menu-click')
               setOpen(!open)

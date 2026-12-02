@@ -10,6 +10,7 @@ import { fieldKind, sidePanelEscape } from '../../lib/side-panel-escape'
 import {
   openSidebarPanel,
   SIDEBAR_MIN_WIDTH,
+  SidebarPanelSlot,
   setColumnPanelId,
   setSidebarTabIds,
   showSidebarPanel,
@@ -326,7 +327,7 @@ function ToolColumn({
     [setWidth, setIsDragging],
   )
 
-  const panelOwnsHeader = useSidebarPanelOwnsHeader()
+  const panelOwnsHeader = useSidebarPanelOwnsHeader(tab.id)
   const closeLabel = i18n._({ id: 'editor.sidebar.toolDock.close', message: 'Close panel' })
   return (
     <div
@@ -354,7 +355,9 @@ function ToolColumn({
         </div>
       )}
       <div className="relative flex min-h-0 flex-1 flex-col overflow-hidden">
-        {renderTabContent(tab.id)}
+        <SidebarPanelSlot.Provider value={tab.id}>
+          {renderTabContent(tab.id)}
+        </SidebarPanelSlot.Provider>
         {overlay && <div className="absolute inset-0 z-50">{overlay}</div>}
       </div>
       <div
