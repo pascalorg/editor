@@ -19,6 +19,8 @@ import {
   RoofNode,
   SiteNode,
   SlabNode,
+  StairNode,
+  StairSegmentNode,
   WallNode,
   WindowNode,
   ZoneNode,
@@ -856,6 +858,113 @@ function getExtrusionPosition(ifcApi: WebIFC.IfcAPI, modelID: number, element: a
     // fall through
   }
   return null
+}
+
+// --- Stairs ---
+
+type StairFlightSpec = {
+  /** Express id of the IfcStairFlight this came from, when it came from one. */
+  expressId: number | null
+  risers: number
+  treads: number
+  /** Model units, unnormalised. */
+  riserHeight: number
+  /** Model units, unnormalised. */
+  treadLength: number
+}
+
+function numericAttribute(value: unknown): number | null {
+  if (typeof value === 'number') return Number.isFinite(value) ? value : null
+  const inner = (value as { value?: unknown } | null)?.value
+  return typeof inner === 'number' && Number.isFinite(inner) ? inner : null
+}
+
+/**
+ * Step parameters of a stair: one spec per decomposed IfcStairFlight, or the
+ * stair's own counts when the flights are missing (IFC4 lets IfcStair carry
+ * NumberOfRisers..TreadLength directly). Returns an empty list when neither is
+ * usable, so the caller can fall back to the geometry instead of inventing a
+ * rise.
+ */
+function stairFlightSpecs(
+  ifcApi: WebIFC.IfcAPI,
+  modelID: number,
+  stair: any,
+  children: readonly number[],
+): StairFlightSpec[] {
+  const specs: StairFlightSpec[] = []
+  for (const childExpressId of children) {
+    const object = ifcApi.GetLine(modelID, childExpressId)
+    const riserHeight = numericAttribute(object.RiserHeight)
+    const treadLength = numericAttribute(object.TreadLength)
+    const risers = numericAttribute(object.NumberOfRisers)
+    if (riserHeight === null && treadLength === null) continue
+    specs.push({
+      expressId: typeof object.expressID === 'number' ? object.expressID : null,
+      risers: risers ?? 0,
+      treads: numericAttribute(object.NumberOfTreads) ?? Math.max((risers ?? 0) - 1, 0),
+      riserHeight: riserHeight ?? 0,
+      treadLength: treadLength ?? 0,
+    })
+  }
+  if (specs.length > 0) return specs
+
+  const riserHeight = numericAttribute(stair.RiserHeight)
+  const treadLength = numericAttribute(stair.TreadLength)
+  const risers = numericAttribute(stair.NumberOfRisers)
+  if (riserHeight === null && treadLength === null) return []
+  return [
+    {
+      expressId: null,
+      risers: risers ?? 0,
+      treads: numericAttribute(stair.NumberOfTreads) ?? Math.max((risers ?? 0) - 1, 0),
+      riserHeight: riserHeight ?? 0,
+      treadLength: treadLength ?? 0,
+    },
+  ]
+}
+
+/**
+ * Plan footprint of a stair body, in the frame of `angle` (positive turns the
+ * stair's +Z toward +X, the convention every stair helper shares): where the
+ * run starts, how long it is, how wide, and the lowest point of the body.
+ * IFC stairs are frequently authored with their treads at storey-local
+ * coordinates under an identity placement, so the element placement alone does
+ * not say where the stair stands; its own triangles do.
+ */
+function stairBodyFootprint(
+  primitives: readonly { positions: number[] }[],
+  angle: number,
+): { start: [number, number]; run: number; width: number; bottom: number } | null {
+  const sin = Math.sin(angle)
+  const cos = Math.cos(angle)
+  let minRun = Number.POSITIVE_INFINITY
+  let maxRun = Number.NEGATIVE_INFINITY
+  let minAcross = Number.POSITIVE_INFINITY
+  let maxAcross = Number.NEGATIVE_INFINITY
+  let bottom = Number.POSITIVE_INFINITY
+  for (const primitive of primitives) {
+    for (let index = 0; index + 2 < primitive.positions.length; index += 3) {
+      const x = primitive.positions[index]!
+      const y = primitive.positions[index + 1]!
+      const z = primitive.positions[index + 2]!
+      const along = x * sin + z * cos
+      const across = x * cos - z * sin
+      if (along < minRun) minRun = along
+      if (along > maxRun) maxRun = along
+      if (across < minAcross) minAcross = across
+      if (across > maxAcross) maxAcross = across
+      if (y < bottom) bottom = y
+    }
+  }
+  if (!(minRun <= maxRun) || !(minAcross <= maxAcross)) return null
+  const across = (minAcross + maxAcross) / 2
+  return {
+    start: [across * cos + minRun * sin, -across * sin + minRun * cos],
+    run: maxRun - minRun,
+    width: maxAcross - minAcross,
+    bottom: Number.isFinite(bottom) ? bottom : 0,
+  }
 }
 
 // --- Main converter ---
@@ -2614,6 +2723,157 @@ export async function convertIfcToPascalWithReport(
     }
   }
 
+  // Stairs are their own parametric element: a StairNode plus one flight
+  // segment, sized from the decomposed IfcStairFlights (or the stair's own
+  // step attributes). The treads' own triangles say where the stair stands
+  // and which way it runs, because a stair is often authored under an
+  // identity placement with its geometry in storey coordinates.
+  progress('Processing stairs...', 87)
+  let convertedStairCount = 0
+  let skippedStairCount = 0
+  // web-ifc does not expose inverse attributes, so the flights a stair owns
+  // come from one sweep of IFCRELAGGREGATES.
+  const aggregatedChildren = new Map<number, number[]>()
+  try {
+    const aggregates = ifcApi.GetLineIDsWithType(modelID, WebIFC.IFCRELAGGREGATES)
+    for (let i = 0; i < aggregates.size(); i++) {
+      const relation = ifcApi.GetLine(modelID, aggregates.get(i))
+      const relatingId = relation.RelatingObject?.value
+      if (typeof relatingId !== 'number') continue
+      const children = aggregatedChildren.get(relatingId) ?? []
+      for (const objectRef of Array.isArray(relation.RelatedObjects)
+        ? relation.RelatedObjects
+        : []) {
+        if (typeof objectRef?.value === 'number') children.push(objectRef.value)
+      }
+      if (children.length > 0) aggregatedChildren.set(relatingId, children)
+    }
+  } catch {
+    /* no aggregates */
+  }
+  try {
+    const stairs = ifcApi.GetLineIDsWithType(modelID, WebIFC.IFCSTAIR)
+    for (let i = 0; i < stairs.size(); i++) {
+      const stairExpressID = stairs.get(i)
+      if (expressIdToNodeId.has(stairExpressID)) continue
+      try {
+        const stair = ifcApi.GetLine(modelID, stairExpressID)
+        const storeyExpressID = findStoreyForElement(stairExpressID)
+        const parentExpressID = storeyExpressID ?? parentMap.get(stairExpressID)
+        const parentNodeId = parentExpressID ? expressIdToNodeId.get(parentExpressID) : undefined
+        const parent = parentNodeId ? nodes[parentNodeId] : undefined
+        const levelElevation = parent?.type === 'level' ? Number(meta(parent).elevation ?? 0) : 0
+
+        const specs = stairFlightSpecs(
+          ifcApi,
+          modelID,
+          stair,
+          aggregatedChildren.get(stairExpressID) ?? [],
+        )
+        const risers = specs.reduce((sum, spec) => sum + Math.max(0, Math.round(spec.risers)), 0)
+        const treads = specs.reduce((sum, spec) => sum + Math.max(0, Math.round(spec.treads)), 0)
+        const rise =
+          specs.reduce((sum, spec) => sum + spec.risers * spec.riserHeight, 0) * unitFactor
+        const going =
+          specs.reduce((sum, spec) => sum + spec.treads * spec.treadLength, 0) * unitFactor
+        if (!(rise > 0)) throw new Error('No risers or riser height')
+
+        // The placement's X axis is the usual run direction; the body then
+        // decides, since a stair wider than it is long is not a stair.
+        const worldMat = stair.ObjectPlacement?.value
+          ? resolveWorldTransform(ifcApi, modelID, stair.ObjectPlacement.value)
+          : identity()
+        let angle = Math.atan2(worldMat[0]!, -worldMat[4]!)
+        const primitives = importedMeshPrimitivesFor(stairExpressID)
+        let footprint = stairBodyFootprint(primitives, angle)
+        if (footprint && footprint.run < footprint.width) {
+          angle += Math.PI / 2
+          footprint = stairBodyFootprint(primitives, angle)
+        }
+        const origin = toPascalPoint(
+          worldToScene(transformPoint3(worldMat, [0, 0, 0])),
+          levelElevation,
+        )
+        const start = footprint?.start
+        const position: [number, number, number] = [
+          start ? start[0] : origin[0]!,
+          footprint ? footprint.bottom : origin[1]!,
+          start ? start[1] : origin[2]!,
+        ]
+        const width = footprint && footprint.width > 0.05 ? footprint.width : undefined
+        const run = footprint && footprint.run > 0.05 ? footprint.run : going
+        const stepCount = Math.max(2, treads || risers - 1)
+        const predefinedType = String(stair.PredefinedType?.value ?? '')
+
+        const stairNode = tryParse(StairNode, 'stair', {
+          object: 'node',
+          id: nodeIdFor(stairExpressID, 'stair'),
+          type: 'stair',
+          name: stair.Name?.value || `Stair ${i + 1}`,
+          parentId: parentNodeId ?? null,
+          visible: true,
+          position,
+          rotation: angle,
+          stairType:
+            predefinedType === 'SPIRAL_STAIR'
+              ? 'spiral'
+              : predefinedType === 'CURVED_RUN_STAIR'
+                ? 'curved'
+                : 'straight',
+          fromLevelId: parentNodeId ?? null,
+          width,
+          stepCount,
+          totalRise: rise,
+          uniformRisers: true,
+          fillToFloor: true,
+          metadata: buildMetadata({
+            ifcType: 'IFCSTAIR',
+            expressID: stairExpressID,
+            globalId: stair.GlobalId?.value,
+            predefinedType: stair.PredefinedType?.value,
+            numberOfRisers: risers || undefined,
+            riserHeight: specs[0] ? specs[0].riserHeight * unitFactor : undefined,
+            treadLength: specs[0] ? specs[0].treadLength * unitFactor : undefined,
+          }),
+        })
+
+        const segment = tryParse(StairSegmentNode, 'stair segment', {
+          object: 'node',
+          id: nodeIdFor(stairExpressID, 'sseg', 'stair-segment'),
+          type: 'stair-segment',
+          name: `${stairNode.name} flight 1`,
+          parentId: stairNode.id,
+          visible: true,
+          position: [0, 0, 0],
+          rotation: 0,
+          segmentType: 'stair',
+          width: width ?? stairNode.width,
+          length: run,
+          height: rise,
+          stepCount,
+          fillToFloor: true,
+        })
+        stairNode.children = [segment.id]
+
+        nodes[stairNode.id] = stairNode
+        nodes[segment.id] = segment
+        expressIdToNodeId.set(stairExpressID, stairNode.id)
+        // The flights are this node's steps now; without this the fallback
+        // table would look for their triangles and report them as lost.
+        for (const spec of specs) {
+          if (spec.expressId !== null) expressIdToNodeId.set(spec.expressId, stairNode.id)
+        }
+        attachNodeToGraph(stairNode.id, parentNodeId)
+        convertedStairCount++
+      } catch (error) {
+        skippedStairCount++
+        console.warn(`[IFC→Pascal] Could not convert stair #${stairExpressID}:`, error)
+      }
+    }
+  } catch {
+    /* IFC schema may not expose stairs */
+  }
+
   // Preserve every unsupported building element as serialized triangle
   // geometry. Failed native walls/slabs are included so unusual BRep or
   // mapped geometry remains visible instead of silently disappearing.
@@ -2632,6 +2892,7 @@ export async function convertIfcToPascalWithReport(
   addFallbackType(WebIFC.IFCMEMBER, 'IFCMEMBER')
   addFallbackType(WebIFC.IFCFOOTING, 'IFCFOOTING')
   addFallbackType(WebIFC.IFCGEOGRAPHICELEMENT, 'IFCGEOGRAPHICELEMENT')
+  addFallbackType(WebIFC.IFCSTAIR, 'IFCSTAIR')
   addFallbackType(WebIFC.IFCSTAIRFLIGHT, 'IFCSTAIRFLIGHT')
   addFallbackType(WebIFC.IFCSPACE, 'IFCSPACE')
   addFallbackType(WebIFC.IFCWALL, 'IFCWALL')
@@ -2656,7 +2917,13 @@ export async function convertIfcToPascalWithReport(
       const element = ifcApi.GetLine(modelID, expressId)
       const parentNodeId = resolveElementParent(expressId)
       const primitives = importedMeshPrimitivesFor(expressId)
-      if (primitives.length === 0) continue
+      if (primitives.length === 0) {
+        // Nothing else claims this element and it has no triangles: it is
+        // about to disappear from the scene. Put it in the report instead of
+        // dropping it silently.
+        report.unconverted.push({ ifcType: ifcTypeName, expressID: expressId })
+        continue
+      }
 
       const nodeId = nodeIdFor(expressId, 'imesh', 'imported-mesh')
       const importedMesh = tryParse(ImportedMeshNode, 'imported mesh', {
