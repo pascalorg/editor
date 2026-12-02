@@ -2,6 +2,7 @@ import {
   CUPOLA_LOUVERS_DEFAULT,
   CupolaNode as CupolaNodeSchema,
   cupolaSlots,
+  storedPlacementFrame,
 } from '@pascal-app/core'
 import type { NodeRenderDefinition } from '../definition-contributions'
 import { buildCupolaFloorplan } from './floorplan'
@@ -13,6 +14,7 @@ export const cupolaRenderDefinition: NodeRenderDefinition<typeof CupolaNode> & {
     extensions: { 'pascal:viewer': { family: 'roofs' } },
     schemaVersion: 4,
     schema: CupolaNode,
+    frame: storedPlacementFrame,
     category: 'structure',
     surfaceRole: 'roof',
     defaults: () => {

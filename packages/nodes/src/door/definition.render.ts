@@ -1,8 +1,8 @@
 import type { DoorNode as DoorNodeType, RoofSegmentNode } from '@pascal-app/core'
 
 import { doorSlots } from '@pascal-app/core'
-
 import { NEW_DOOR_FRAME_THICKNESS } from '@pascal-app/core/building'
+import { openingFrame } from '@pascal-app/core/procedural-items'
 import type { NodeRenderDefinition } from '../definition-contributions'
 import { doorBatchable } from '../shared/node-batch/batchable'
 import { computeDoorFloorplanLevelData } from '../shared/opening-documentation'
@@ -17,6 +17,7 @@ export const doorRenderDefinition: NodeRenderDefinition<typeof DoorNode> & { kin
   extensions: { 'pascal:viewer': { family: 'openings' } },
   schemaVersion: 2,
   schema: DoorNode,
+  frame: openingFrame,
   category: 'structure',
   surfaceRole: 'joinery',
   // Leverage the schema's zod `.default()` annotations to compute the

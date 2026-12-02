@@ -4,6 +4,7 @@ import {
   type SlabNode as SlabNodeType,
   slabSlots,
 } from '@pascal-app/core'
+import { slabFrame } from '@pascal-app/core/procedural-items'
 import type { NodeRenderDefinition } from '../definition-contributions'
 import { surfaceBatchable } from '../shared/node-batch/batchable'
 import { polygonMeasurementFeatures } from '../shared/polygon-measurement'
@@ -17,6 +18,7 @@ export const slabRenderDefinition: NodeRenderDefinition<typeof SlabNode> & { kin
   extensions: { 'pascal:viewer': { family: 'floors' } },
   schemaVersion: 1,
   schema: SlabNode,
+  frame: slabFrame,
   category: 'structure',
   surfaceRole: 'floor',
   defaults: () => ({

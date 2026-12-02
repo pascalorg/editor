@@ -5,6 +5,7 @@ import {
   type GroupMoveSnapArgs,
   type GroupMoveSnapResult,
   NEW_COLUMN_SLOTS,
+  storedPlacementFrame,
 } from '@pascal-app/core'
 import type { NodeRenderDefinition } from '../definition-contributions'
 import { columnBatchable } from '../shared/node-batch/batchable'
@@ -36,6 +37,7 @@ export const columnRenderDefinition: NodeRenderDefinition<typeof ColumnNode> & {
     extensions: { 'pascal:viewer': { family: 'structure' } },
     schemaVersion: 1,
     schema: ColumnNode,
+    frame: storedPlacementFrame,
     category: 'structure',
     surfaceRole: 'wall',
     defaults: () => {

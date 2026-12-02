@@ -17611,6 +17611,16 @@ msgstr "吹出口を配置"
 msgid "editor.toolHint.placeRidgeVentOnRoof.2tpd8r"
 msgstr "屋根に棟換気を配置"
 
+# Source-Hash: a13111d60c5d4383
+# Review: required
+# AI-Provider: claude-code
+# AI-Model: claude-opus-5-5
+# English: "Place robot"
+#: packages/nodes/src/i18n/definition-messages.ts
+#, fuzzy
+msgid "editor.toolHint.placeRobot.1up3z1o"
+msgstr "ロボットを配置"
+
 # Source-Hash: 9b3c66a867c23326
 # Review: required
 # AI-Provider: claude-code
@@ -17860,6 +17870,16 @@ msgstr "プレビューを±15°回転"
 #, fuzzy
 msgid "editor.toolHint.rotateOrFlipTheRunSide.t5ior7"
 msgstr "配置側を回転または反転"
+
+# Source-Hash: 1c16aeb2a7ddd19a
+# Review: required
+# AI-Provider: claude-code
+# AI-Model: claude-opus-5-5
+# English: "Rotate robot"
+#: packages/nodes/src/i18n/definition-messages.ts
+#, fuzzy
+msgid "editor.toolHint.rotateRobot.1gomp76"
+msgstr "ロボットを回転"
 
 # Source-Hash: fa24651e9e5f595a
 # Review: required
@@ -30489,6 +30509,176 @@ msgstr "スタイル"
 #, fuzzy
 msgid "node.ridgeVent.panel.width"
 msgstr "幅"
+
+# Source-Hash: 89aaf604a6ef4d34
+# Review: required
+# AI-Provider: claude-code
+# AI-Model: claude-opus-5-5
+# English: "A robot standing in the building: what it is, where it stands and its rest pose."
+#: packages/nodes/src/i18n/definition-messages.ts
+#, fuzzy
+msgid "node.robot.description"
+msgstr "建物内のロボット：その種類、置き場所、静止姿勢。"
+
+# Source-Hash: c582ade268ade208
+# Review: required
+# AI-Provider: claude-code
+# AI-Model: claude-opus-5-5
+# English: "Robot"
+#: packages/nodes/src/i18n/definition-messages.ts
+#, fuzzy
+msgid "node.robot.label"
+msgstr "ロボット"
+
+# Source-Hash: aa6d82bdb3cc1d9a
+# Review: required
+# AI-Provider: claude-code
+# AI-Model: claude-opus-5-5
+# English: "Actions"
+#: packages/nodes/src/robot/panel.tsx
+#, fuzzy
+msgid "node.robot.panel.actions"
+msgstr "操作"
+
+# Source-Hash: 4a8dfce3f278257b
+# Review: required
+# AI-Provider: claude-code
+# AI-Model: claude-opus-5-5
+# English: "Catalog"
+#: packages/nodes/src/robot/panel.tsx
+#, fuzzy
+msgid "node.robot.panel.catalog"
+msgstr "カタログ"
+
+# Source-Hash: b26de372b4b0eaac
+# Review: required
+# AI-Provider: claude-code
+# AI-Model: claude-opus-5-5
+# English: "Delete"
+#: packages/nodes/src/robot/panel.tsx
+#, fuzzy
+msgid "node.robot.panel.delete"
+msgstr "削除"
+
+# Source-Hash: 34dc96fe77a31e51
+# Review: required
+# AI-Provider: claude-code
+# AI-Model: claude-opus-5-5
+# English: "Duplicate"
+#: packages/nodes/src/robot/panel.tsx
+#, fuzzy
+msgid "node.robot.panel.duplicate"
+msgstr "複製"
+
+# Source-Hash: 7193d0d8d6909ab3
+# Review: required
+# AI-Provider: claude-code
+# AI-Model: claude-opus-5-5
+# English: "Embodiment"
+#: packages/nodes/src/robot/panel.tsx
+#, fuzzy
+msgid "node.robot.panel.embodiment"
+msgstr "ロボットの機種"
+
+# Source-Hash: 55882b2fc9f7b268
+# Review: required
+# AI-Provider: claude-code
+# AI-Model: claude-opus-5-5
+# English: "Entry"
+#: packages/nodes/src/robot/panel.tsx
+#, fuzzy
+msgid "node.robot.panel.entry"
+msgstr "項目"
+
+# Source-Hash: ea86cff529811e72
+# Review: required
+# AI-Provider: claude-code
+# AI-Model: claude-opus-5-5
+# English: "Facing"
+#: packages/nodes/src/robot/panel.tsx
+#, fuzzy
+msgid "node.robot.panel.facing"
+msgstr "向き"
+
+# Source-Hash: bd02c614454fbd2b
+# Review: required
+# AI-Provider: claude-code
+# AI-Model: claude-opus-5-5
+# English: "Move"
+#: packages/nodes/src/robot/panel.tsx
+#, fuzzy
+msgid "node.robot.panel.move"
+msgstr "移動"
+
+# Source-Hash: fd761257c9afd10b
+# Review: required
+# AI-Provider: claude-code
+# AI-Model: claude-opus-5-5
+# English: "No joint to pose."
+#: packages/nodes/src/robot/panel.tsx
+#, fuzzy
+msgid "node.robot.panel.noJoints"
+msgstr "ポーズを付ける関節がありません。"
+
+# Source-Hash: 9da0cbfad144d737
+# Review: required
+# AI-Provider: claude-code
+# AI-Model: claude-opus-5-5
+# English: "Position"
+#: packages/nodes/src/robot/panel.tsx
+#, fuzzy
+msgid "node.robot.panel.position"
+msgstr "位置"
+
+# Source-Hash: e89f87a9f3f51c89
+# Review: required
+# AI-Provider: claude-code
+# AI-Model: claude-opus-5-5
+# English: "Reset pose"
+#: packages/nodes/src/robot/panel.tsx
+#, fuzzy
+msgid "node.robot.panel.resetPose"
+msgstr "姿勢をリセット"
+
+# Source-Hash: 71d7a3adfa4b1e3b
+# Review: required
+# AI-Provider: claude-code
+# AI-Model: claude-opus-5-5
+# English: "Rest pose"
+#: packages/nodes/src/robot/panel.tsx
+#, fuzzy
+msgid "node.robot.panel.restPose"
+msgstr "静止姿勢"
+
+# Source-Hash: c582ade268ade208
+# Review: required
+# AI-Provider: claude-code
+# AI-Model: claude-opus-5-5
+# English: "Robot"
+#: packages/nodes/src/robot/panel.tsx
+#, fuzzy
+msgid "node.robot.panel.robot"
+msgstr "ロボット"
+
+# Source-Hash: c0f3351d71f2d704
+# Review: required
+# AI-Provider: claude-code
+# AI-Model: claude-opus-5-5
+# English: "What it is"
+#: packages/nodes/src/robot/panel.tsx
+#, fuzzy
+msgid "node.robot.panel.robotSection"
+msgstr "この機体について"
+
+# Source-Hash: fefc9b1cfb26b5a8
+# Review: required
+# AI-Provider: claude-code
+# AI-Model: claude-opus-5-5
+# English: "Yaw"
+#: packages/nodes/src/robot/panel.tsx
+#, fuzzy
+msgid "node.robot.panel.yaw"
+msgstr "ヨー"
 
 # Source-Hash: 0df24275817d421b
 # Review: required

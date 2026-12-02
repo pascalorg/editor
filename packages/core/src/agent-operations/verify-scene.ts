@@ -127,6 +127,12 @@ export type VerifySceneInput = Readonly<Record<string, unknown>>
 export type SceneCheck = {
   name: string
   order: number
+  /**
+   * What the check reads. By default the nodes measured: each with its schema's defaults filled,
+   * without the levels that hold a node its schema rejects. `stored`: every node as the scene holds
+   * it (an entry that is not an object at all left out), for a check about what is stored itself.
+   */
+  reads?: 'stored'
   run: (
     nodes: SceneNodes,
     input: VerifySceneInput,
@@ -308,7 +314,9 @@ function checkSchemas(scene: SceneNodes, hostSchema: AgentContext['nodeSchema'])
   const unknownKinds = new Map<string, string[]>()
   const unread = new Set<string>()
   const measured: Record<string, AnyNode> = {}
+  const stored: Record<string, AnyNode> = {}
   for (const [id, node] of Object.entries(scene)) {
+    if (node && typeof node === 'object') stored[id] = node
     const type = (node as { type?: unknown } | null)?.type
     const schema =
       typeof type === 'string' && type !== ''
@@ -329,7 +337,7 @@ function checkSchemas(scene: SceneNodes, hostSchema: AgentContext['nodeSchema'])
     unread.add(id)
   }
   errors.push(...hierarchyCycleErrors(scene))
-  return { errors, unknownKinds, unread, measured }
+  return { errors, unknownKinds, unread, measured, stored }
 }
 
 /**
@@ -351,7 +359,13 @@ export const verifySceneSteps: AgentOperationSteps<VerifySceneInput | undefined>
   input,
   context,
 ) {
-  const { errors, unknownKinds, unread, measured: nodes } = checkSchemas(scene, context.nodeSchema)
+  const {
+    errors,
+    unknownKinds,
+    unread,
+    measured: nodes,
+    stored,
+  } = checkSchemas(scene, context.nodeSchema)
   const onLevel = (levelId: string) => nodesOnLevel(nodes, levelId)
   const ofType = <T extends AnyNode['type']>(content: readonly AnyNode[], type: T) =>
     content.filter((node): node is Extract<AnyNode, { type: T }> => node.type === type)
@@ -811,7 +825,7 @@ export const verifySceneSteps: AgentOperationSteps<VerifySceneInput | undefined>
   const registered = function* (beforeCheckpoint: boolean): Steps<void> {
     for (const check of checks) {
       if (check.order < CHECKPOINT_ORDER !== beforeCheckpoint) continue
-      const found = check.run(settled, input ?? {}, context)
+      const found = check.run(check.reads === 'stored' ? stored : settled, input ?? {}, context)
       issues.push(...(Array.isArray(found) ? found : yield* found))
       yield
     }

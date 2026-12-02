@@ -2,6 +2,7 @@ import {
   type BlockNode as BlockNodeType,
   blockSlots,
   createBoxBlockTopology,
+  storedPlacementFrame,
 } from '@pascal-app/core'
 import type { NodeRenderDefinition } from '../definition-contributions'
 import { perNodeGeometryBatchable } from '../shared/node-batch/batchable'
@@ -65,6 +66,7 @@ export const blockRenderDefinition: NodeRenderDefinition<typeof BlockNode> & { k
   extensions: { 'pascal:viewer': { family: 'structure' } },
   schemaVersion: 5,
   schema: BlockNode,
+  frame: storedPlacementFrame,
   category: 'structure',
   surfaceRole: 'wall',
   defaults: () => ({

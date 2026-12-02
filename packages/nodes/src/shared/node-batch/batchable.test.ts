@@ -6,6 +6,7 @@ import {
   doorBatchable,
   itemBatchable,
   perNodeGeometryBatchable,
+  robotBatchable,
   staticBatchable,
   surfaceBatchable,
   windowBatchable,
@@ -29,6 +30,7 @@ test('built-in kinds declare the batch behaviour that replaced BATCH_KINDS', () 
     'imported-mesh',
     'item',
     'procedural-item',
+    'robot',
     'shelf',
     'slab',
     'window',
@@ -43,6 +45,7 @@ test('built-in kinds declare the batch behaviour that replaced BATCH_KINDS', () 
   expect(batchable['imported-mesh']).toBe(perNodeGeometryBatchable)
   expect(batchable['procedural-item']?.scope).toBe('level')
   expect(batchable.shelf).toBe(staticBatchable)
+  expect(batchable.robot).toBe(robotBatchable)
   expect(batchable.cabinet).toBe(batchable['cabinet-module'])
 })
 

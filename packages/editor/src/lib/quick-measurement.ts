@@ -94,7 +94,7 @@ export function quickMeasurementContext(
           )
       : []
 
-  return { resolve, children, parent, siblings }
+  return { resolve, children, parent, siblings, sceneNodes: nodes }
 }
 
 export function resolveQuickMeasurementReport(

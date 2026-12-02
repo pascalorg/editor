@@ -17,10 +17,10 @@ import {
   type RoofNode as RoofNodeType,
   RoofSegmentNode,
   type RoofSegmentNode as RoofSegmentNodeType,
-  spatialGridManager,
   terrainFieldOf,
   type WallNode,
 } from '@pascal-app/core'
+import { activeSpatialGrid } from '@pascal-app/core/spatial-grid'
 import { resolveEaveSnap } from '../gutter/eave-snap'
 import { isLeanToPostOmitted } from '../shared/lean-to-post-omissions'
 import { getRoofTopSurfaceY } from '../shared/roof-surface'
@@ -364,7 +364,7 @@ export function resolveLeanToPostBaseYAtLocalPosition(
         leanTo.position[2] - postX * leanSin + postZ * leanCos,
       ]
   const wallAngle = wall ? Math.atan2(wall.end[1] - wall.start[1], wall.end[0] - wall.start[0]) : 0
-  const support = spatialGridManager.getSlabSupportForItem(
+  const support = activeSpatialGrid().getSlabSupportForItem(
     levelId,
     position,
     [leanTo.postWidth, 1, leanTo.postDepth],

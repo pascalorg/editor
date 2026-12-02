@@ -1,3 +1,4 @@
+import { storedPlacementFrame } from '@pascal-app/core'
 import type { NodeRenderDefinition } from '../definition-contributions'
 import { buildSpawnFloorplan } from './floorplan'
 import { SpawnNode } from './schema'
@@ -7,6 +8,7 @@ export const spawnRenderDefinition: NodeRenderDefinition<typeof SpawnNode> & { k
   extensions: { 'pascal:viewer': { family: null } },
   schemaVersion: 1,
   schema: SpawnNode,
+  frame: storedPlacementFrame,
   category: 'site',
   defaults: () => ({
     object: 'node',

@@ -34,6 +34,7 @@ function semanticWitnessAnchor(
       (nodeId) => nodes[nodeId],
       point,
       maxDistance,
+      nodes,
     )
     return match ? [{ match, node }] : []
   })
@@ -56,7 +57,7 @@ function withRefreshedFallbacks(
 ): ConstructionDimensionNodeType['anchors'] {
   return node.anchors.map((anchor) => {
     if (Array.isArray(anchor)) return anchor
-    const resolved = resolveMeasurementAnchor(anchor, (id) => nodes[id])
+    const resolved = resolveMeasurementAnchor(anchor, (id) => nodes[id], nodes)
     return { ...anchor, fallback: resolved.point }
   })
 }

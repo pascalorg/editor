@@ -41,6 +41,7 @@ import { pipeTrapEditContribution } from './pipe-trap/definition.edit'
 import { plantingEditContribution } from './planting/definition.edit'
 import { proceduralItemEditContribution } from './procedural-item/definition.edit'
 import { ridgeVentEditContribution } from './ridge-vent/definition.edit'
+import { robotEditContribution } from './robot/definition.edit'
 import { rockEditContribution } from './rock/definition.edit'
 import { roofEditContribution } from './roof/definition.edit'
 import { roofSegmentEditContribution } from './roof-segment/definition.edit'
@@ -124,4 +125,5 @@ export const builtinEditContributions = {
   'pipe-segment': pipeSegmentEditContribution,
   'pipe-fitting': pipeFittingEditContribution,
   'pipe-trap': pipeTrapEditContribution,
+  robot: robotEditContribution,
 } satisfies BuiltinEditContributions

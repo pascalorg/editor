@@ -1,3 +1,4 @@
+import { storedPlacementFrame } from '@pascal-app/core'
 import type { NodeRenderDefinition } from '../definition-contributions'
 import { buildPipeFittingFloorplan } from './floorplan'
 import { buildPipeFittingGeometry } from './geometry'
@@ -11,6 +12,7 @@ export const pipeFittingRenderDefinition: NodeRenderDefinition<typeof PipeFittin
   extensions: { 'pascal:viewer': { family: 'plumbing' } },
   schemaVersion: 2,
   schema: PipeFittingNode,
+  frame: storedPlacementFrame,
   category: 'utility',
   distributionRole: 'fitting',
   defaults: () => ({

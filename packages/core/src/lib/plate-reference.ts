@@ -1,4 +1,4 @@
-import { proceduralFootprint } from '../procedural-items/query'
+import { proceduralFootprint } from '../procedural-items/node-frames'
 import type { AnyNode, SlabNode } from '../schema'
 import { getFenceCenterlineFrameAt } from '../systems/fence/fence-centerline'
 import { getStairFloorPlacedFootprints } from '../systems/stair/stair-floor-footprints'

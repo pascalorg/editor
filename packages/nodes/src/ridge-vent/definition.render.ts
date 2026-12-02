@@ -1,4 +1,4 @@
-import { RidgeVentNode as RidgeVentNodeSchema } from '@pascal-app/core'
+import { RidgeVentNode as RidgeVentNodeSchema, storedPlacementFrame } from '@pascal-app/core'
 import type { NodeRenderDefinition } from '../definition-contributions'
 import { buildRidgeVentFloorplan } from './floorplan'
 import { RidgeVentNode } from './schema'
@@ -10,6 +10,7 @@ export const ridgeVentRenderDefinition: NodeRenderDefinition<typeof RidgeVentNod
   extensions: { 'pascal:viewer': { family: 'roof-services' } },
   schemaVersion: 1,
   schema: RidgeVentNode,
+  frame: storedPlacementFrame,
   category: 'structure',
   surfaceRole: 'roof',
   defaults: () => {

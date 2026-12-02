@@ -5,7 +5,7 @@ import { itemOverlapsPolygon } from '../../lib/item-polygon-overlap'
 import { area, difference } from '../../lib/polygon-boolean'
 import { getRenderableSlabPolygon } from '../../lib/slab-polygon'
 import type { ProceduralItemNode } from '../../procedural-items/node'
-import { proceduralFootprint } from '../../procedural-items/query'
+import { proceduralFootprint } from '../../procedural-items/node-frames'
 import { nodeRegistry } from '../../registry'
 import type { FloorPlacedFootprint } from '../../registry/types'
 import {

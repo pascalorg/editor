@@ -1,3 +1,4 @@
+import { storedPlacementFrame } from '@pascal-app/core'
 import type { NodeRenderDefinition } from '../definition-contributions'
 import { buildBeamFloorplan } from './floorplan'
 import { BeamNode } from './schema'
@@ -7,6 +8,7 @@ export const beamRenderDefinition: NodeRenderDefinition<typeof BeamNode> & { kin
   extensions: { 'pascal:viewer': { family: 'structure' } },
   schemaVersion: 1,
   schema: BeamNode,
+  frame: storedPlacementFrame,
   category: 'structure',
   defaults: () => {
     const { id: _id, type: _type, ...rest } = BeamNode.parse({ start: [0, 0], end: [3, 0] })

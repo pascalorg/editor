@@ -262,16 +262,18 @@ export function getOpeningWallCut(
   }
 }
 
-export function getOpeningWallPlacement(
-  wall: WallNode,
-  opening: Pick<DoorNode | WindowNode, 'position' | 'width' | 'height' | 'rotation'> &
-    Partial<Pick<DoorNode, 'sidelightLeft' | 'sidelightRight' | 'transomHeight' | 'doorType'>> & {
-      metadata?: Record<string, unknown>
-    },
-  nodes: Readonly<Record<string, AnyNode>>,
-) {
-  if (opening.metadata?.curvedWindowMaster || getWallCurveLength(wall) < 1e-6)
-    return { position: opening.position, rotation: opening.rotation }
+type WallOpening = Pick<DoorNode | WindowNode, 'position' | 'width' | 'height' | 'rotation'> &
+  Partial<Pick<DoorNode, 'sidelightLeft' | 'sidelightRight' | 'transomHeight' | 'doorType'>> & {
+    metadata?: Record<string, unknown>
+  }
+
+/**
+ * Where an opening stands in its wall's frame, in plan: on the wall body's mid-plane (plus its
+ * `position[2]`), on the arc of a curved wall, turned with it; its height is the stored one, before
+ * `getOpeningWallPlacement` seats it on its floor. Null where the stored placement is used as is.
+ */
+export function getOpeningWallPlanPlacement(wall: WallNode, opening: WallOpening) {
+  if (opening.metadata?.curvedWindowMaster || getWallCurveLength(wall) < 1e-6) return null
   const frame = getWallCurveFrameAt(wall, opening.position[0] / getWallCurveLength(wall))
   const angle = Math.atan2(wall.end[1] - wall.start[1], wall.end[0] - wall.start[0]),
     cos = Math.cos(angle),
@@ -280,17 +282,29 @@ export function getOpeningWallPlacement(
   const dx = frame.point.x + frame.normal.x * offset - wall.start[0],
     dz = frame.point.y + frame.normal.y * offset - wall.start[1]
   return {
-    position: [
-      dx * cos + dz * sin,
-      opening.position[1] +
-        getOpeningFloorDatum(wall, opening, nodes) -
-        wallSupportForNodes(wall, nodes).elevation,
-      -dx * sin + dz * cos,
-    ] as [number, number, number],
+    position: [dx * cos + dz * sin, opening.position[1], -dx * sin + dz * cos] as [
+      number,
+      number,
+      number,
+    ],
     rotation: [
       opening.rotation[0],
       opening.rotation[1] + angle - Math.atan2(frame.tangent.y, frame.tangent.x),
       opening.rotation[2],
     ] as [number, number, number],
   }
+}
+
+export function getOpeningWallPlacement(
+  wall: WallNode,
+  opening: WallOpening,
+  nodes: Readonly<Record<string, AnyNode>>,
+) {
+  const placement = getOpeningWallPlanPlacement(wall, opening)
+  if (!placement) return { position: opening.position, rotation: opening.rotation }
+  placement.position[1] =
+    opening.position[1] +
+    getOpeningFloorDatum(wall, opening, nodes) -
+    wallSupportForNodes(wall, nodes).elevation
+  return placement
 }

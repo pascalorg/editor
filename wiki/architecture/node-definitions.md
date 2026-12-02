@@ -389,6 +389,14 @@ selection state, selected-node move/rotate capabilities, and held modifiers.
 
 `placementNotice?(node, { nodes, live })` is a kind's warning about where the node stands, such as an item in a door's way, shown in the same HUD row and in the node's panel through the editor's generic `usePlacementNotice`. It is pure; `live` is the in-flight drag pose, merged in the kind's own frame. See `tools.md` § "Placement notices".
 
+## `frame`
+
+`frame?(node, { nodes, parent })` is the node's frame in its parent's frame, or null
+when the node has no pose; `worldPose` composes it into a pose in the site frame. Optional: a kind
+without one gets core's frame for its kind, or `storedPlacementFrame` for a kind core does not
+know. Built-in kinds set it in `definition.render.ts` to core's function for the kind, which a
+headless host resolves without the definition. See [frames](frames.md).
+
 ## Pitfalls
 
 ### `<GeometrySystem>` must not mutate `group.position` / `group.rotation`

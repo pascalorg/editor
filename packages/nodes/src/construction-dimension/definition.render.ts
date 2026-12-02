@@ -1,3 +1,4 @@
+import { storedPlacementFrame } from '@pascal-app/core'
 import type { NodeRenderDefinition } from '../definition-contributions'
 import { buildConstructionDimensionFloorplan } from './floorplan'
 import { ConstructionDimensionNode } from './schema'
@@ -10,6 +11,7 @@ export const constructionDimensionRenderDefinition: NodeRenderDefinition<
   bake: 'strip',
   schemaVersion: 7,
   schema: ConstructionDimensionNode,
+  frame: storedPlacementFrame,
   category: 'analysis',
   defaults: () => ({
     object: 'node',

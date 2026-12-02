@@ -1,4 +1,6 @@
 import {
+  type AnyNode,
+  type AnyNodeId,
   getWallArcData,
   getWallCurveFrameAt,
   getWallFaceOffsets,
@@ -7,10 +9,11 @@ import {
   type MeasurementFeatureBinding,
   type MeasurementFeatureReference,
   sampleWallCenterline,
-  useScene,
   type WallNode,
 } from '@pascal-app/core'
 import { resolveWallOpeningCeiling } from '../shared/wall-opening-ceiling'
+
+type SceneNodes = Readonly<Record<AnyNodeId, AnyNode>>
 
 const point = (x: number, y: number, z: number) => [x, y, z] as [number, number, number]
 
@@ -24,8 +27,7 @@ function getWallChordT(wall: WallNode, worldX: number, worldZ: number): number {
   return Math.max(0, Math.min(1, (px * dx + pz * dz) / lenSq))
 }
 
-export function wallMeasurementFeatures(wall: WallNode): MeasurementFeature[] {
-  const nodes = useScene.getState().nodes
+export function wallMeasurementFeatures(wall: WallNode, nodes: SceneNodes): MeasurementFeature[] {
   const midHeight = resolveWallOpeningCeiling(wall, nodes, 0.5)
   const arc = getWallArcData(wall)
   const centerline = sampleWallCenterline(wall).map(({ x, y }) => point(x, 0, y))
@@ -126,6 +128,7 @@ export function matchWallMeasurementFeature(
   wall: WallNode,
   hit: [number, number, number],
   maxDistance: number,
+  nodes: SceneNodes,
 ): MeasurementFeatureBinding | null {
   // Plan drafting deliberately snaps to structural wall endpoints. Preserve
   // that semantic corner before the face matcher below expands its threshold
@@ -191,10 +194,7 @@ export function matchWallMeasurementFeature(
     const threshold = Math.max(maxDistance, halfThickness + 0.03)
     if (faceDistance <= threshold && (!best || faceDistance < best.distance)) {
       const chordT = getWallChordT(wall, faceX, faceZ)
-      const height = Math.max(
-        0,
-        Math.min(resolveWallOpeningCeiling(wall, useScene.getState().nodes, chordT), hit[1]),
-      )
+      const height = Math.max(0, Math.min(resolveWallOpeningCeiling(wall, nodes, chordT), hit[1]))
       best = {
         featureId: side > 0 ? 'wall:face:left' : 'wall:face:right',
         point: point(faceX, height, faceZ),
@@ -210,8 +210,9 @@ export function matchWallMeasurementFeature(
 export function resolveWallMeasurementFeature(
   wall: WallNode,
   reference: MeasurementFeatureReference,
+  nodes: SceneNodes,
 ): MeasurementFeature | null {
-  const feature = wallMeasurementFeatures(wall).find(
+  const feature = wallMeasurementFeatures(wall, nodes).find(
     (candidate) => candidate.id === reference.featureId,
   )
   if (!feature) return null
@@ -231,10 +232,7 @@ export function resolveWallMeasurementFeature(
     return normal ? { ...feature, normal } : feature
   }
   const chordT = getWallChordT(wall, frame.point.x, frame.point.y)
-  const height = Math.max(
-    0,
-    Math.min(resolveWallOpeningCeiling(wall, useScene.getState().nodes, chordT), heightValue),
-  )
+  const height = Math.max(0, Math.min(resolveWallOpeningCeiling(wall, nodes, chordT), heightValue))
   return {
     ...feature,
     ...(normal ? { normal } : {}),

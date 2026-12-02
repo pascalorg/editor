@@ -110,7 +110,7 @@ function measurementGeometryContext(
             (sibling): sibling is AnyNode => sibling !== undefined && sibling.type === node.type,
           )
       : []
-  return { resolve, children, parent, siblings }
+  return { resolve, children, parent, siblings, sceneNodes: nodes }
 }
 
 function associatePlanPoint(

@@ -36,7 +36,6 @@ import {
   slabPolygonContextFromGeometry,
   surfaceHeightAt,
   terrainFieldOf,
-  useScene,
   withHostedCutterHoles,
 } from '@pascal-app/core'
 import {
@@ -77,17 +76,16 @@ type SlabMaterial = Material & {
 }
 
 const slabMaterialCache = new Map<string, Material>()
-registerMaterialCacheCleanup(() => {
-  const previous = [...slabMaterialCache.values()]
-  slabMaterialCache.clear()
-  const state = useScene.getState()
-  for (const node of Object.values(state.nodes)) {
-    if (node.type === 'slab') state.markDirty(node.id as AnyNodeId)
-  }
-  return () => {
-    for (const material of previous) material.dispose()
-  }
-})
+registerMaterialCacheCleanup(
+  () => {
+    const previous = [...slabMaterialCache.values()]
+    slabMaterialCache.clear()
+    return () => {
+      for (const material of previous) material.dispose()
+    }
+  },
+  { rebuild: 'slab' },
+)
 
 function getSlabSlotMaterial(
   node: SlabNode,

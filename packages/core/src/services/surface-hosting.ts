@@ -1,8 +1,5 @@
-import {
-  attachmentBounds,
-  attachmentRegionsOverlap,
-  isProceduralItem,
-} from '../procedural-items/query'
+import { isProceduralItem } from '../procedural-items/node-frames'
+import { attachmentBounds, attachmentRegionsOverlap } from '../procedural-items/query'
 import { evaluateRecipe, type Recipe, type Vec3 } from '../procedural-items/recipe'
 import { boundsOf, boxCorners, frame, transformPoint } from '../procedural-items/spatial'
 import { nodeRegistry } from '../registry/registry'

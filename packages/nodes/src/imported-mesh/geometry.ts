@@ -1,4 +1,4 @@
-import { type AnyNodeId, type ImportedMeshNode, useScene } from '@pascal-app/core'
+import type { ImportedMeshNode } from '@pascal-app/core'
 import { registerMaterialCacheCleanup } from '@pascal-app/viewer'
 import {
   BufferGeometry,
@@ -12,17 +12,16 @@ import {
 // Primitives of one colour share a material, so the node batch can pack them
 // (its batch key includes the material).
 const importedMaterials = new Map<string, MeshStandardMaterial>()
-registerMaterialCacheCleanup(() => {
-  const previous = [...importedMaterials.values()]
-  importedMaterials.clear()
-  const state = useScene.getState()
-  for (const node of Object.values(state.nodes)) {
-    if (node.type === 'imported-mesh') state.markDirty(node.id as AnyNodeId)
-  }
-  return () => {
-    for (const material of previous) material.dispose()
-  }
-})
+registerMaterialCacheCleanup(
+  () => {
+    const previous = [...importedMaterials.values()]
+    importedMaterials.clear()
+    return () => {
+      for (const material of previous) material.dispose()
+    }
+  },
+  { rebuild: 'imported-mesh' },
+)
 
 function importedMaterial(color: string, opacity: number): MeshStandardMaterial {
   const key = `${color}|${opacity}`

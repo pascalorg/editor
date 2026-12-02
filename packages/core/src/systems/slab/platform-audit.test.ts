@@ -7,7 +7,7 @@ import {
 import { encodeTerrainField } from '../../lib/terrain-codec'
 import { createTerrainField } from '../../lib/terrain-field'
 import { levelBaseElevationAt, noteLevelBaseConsumer } from '../../lib/terrain-support'
-import { nodeLevelFrame } from '../../procedural-items/query'
+import { nodeLevelFrame } from '../../procedural-items/world-pose'
 import { WallNode } from '../../schema'
 import useLiveTerrain from '../../store/use-live-terrain'
 import useScene from '../../store/use-scene'

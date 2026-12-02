@@ -52,7 +52,7 @@ describe('measurement committed vertex editing', () => {
         ],
       },
     })
-    const resolved = resolveMeasurementNode(node, () => undefined)
+    const resolved = resolveMeasurementNode(node, () => undefined, {})
     resolved.payload.points[0] = [3, 1, 4]
     const refreshed = refreshMeasurementAnchorFallbacks(node.measurement, resolved.payload)
     expect(refreshed.kind === 'distance' && refreshed.points[0]).toMatchObject({

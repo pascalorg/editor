@@ -1,10 +1,4 @@
-import {
-  type AnyNode,
-  type AnyNodeId,
-  type DuctSegmentNode,
-  type ParametricDescriptor,
-  useScene,
-} from '@pascal-app/core'
+import type { AnyNode, AnyNodeId, DuctSegmentNode, ParametricDescriptor } from '@pascal-app/core'
 import { Vector3 } from 'three'
 import {
   autoOffsetInvalidationUpdates,
@@ -52,12 +46,12 @@ type DuctMate = { duct: DuctSegmentNode; endIndex: number }
  */
 function matedDucts(
   fitting: DuctFittingNode,
-  nodes: Record<AnyNodeId, AnyNode> = useScene.getState().nodes,
+  nodes: Readonly<Record<string, AnyNode | undefined>>,
 ): Map<string, DuctMate> {
   const mates = new Map<string, DuctMate>()
   const ports = getDuctFittingPorts(fitting)
   for (const node of Object.values(nodes)) {
-    if (node.type !== 'duct-segment') continue
+    if (node?.type !== 'duct-segment') continue
     const duct = node as DuctSegmentNode
     for (const endIndex of [0, duct.path.length - 1]) {
       const p = duct.path[endIndex]
@@ -104,7 +98,7 @@ export const ductFittingParametrics: ParametricDescriptor<DuctFittingNode> = {
   // also write their area-equivalent round size back into `diameter` /
   // `diameter2`, which drive leg lengths + advertised ports — without
   // this the legs keep the stale round size.
-  derive: (next, patch) => {
+  derive: (next, patch, _previous, nodes = {}) => {
     const out: Partial<DuctFittingNode> = {}
     if (next.fittingType === 'transition') {
       out.inletShape = adapterShape(next)
@@ -113,7 +107,7 @@ export const ductFittingParametrics: ParametricDescriptor<DuctFittingNode> = {
     if ('shape' in patch && next.fittingType !== 'reducer') {
       // `next` still carries the pre-edit diameters, so its ports sit
       // where the mated ducts end — size off the actual neighbours.
-      const mates = matedDucts(next)
+      const mates = matedDucts(next, nodes)
       const run = (mates.get('inlet') ?? mates.get('outlet'))?.duct
       if (next.shape !== 'round' && run?.shape === next.shape) {
         out.width = run.width
@@ -161,10 +155,10 @@ export const ductFittingParametrics: ParametricDescriptor<DuctFittingNode> = {
   // diameters) — re-trim each mated duct's endpoint onto the collar's
   // new position so metal keeps meeting metal instead of overlapping
   // one neighbour and gapping off another.
-  reconcile: (prev, next) => {
+  reconcile: (prev, next, nodes) => {
     const updates: Array<{ id: AnyNodeId; data: Partial<AnyNode> }> = []
     const newPorts = new Map(getDuctFittingPorts(next).map((p) => [p.id, p]))
-    const mates = matedDucts(prev)
+    const mates = matedDucts(prev, nodes)
     for (const [portId, mate] of mates) {
       const target = newPorts.get(portId)
       if (!target) continue
@@ -187,7 +181,7 @@ export const ductFittingParametrics: ParametricDescriptor<DuctFittingNode> = {
       if (metadata) data.metadata = metadata as DuctSegmentNode['metadata']
       if (Object.keys(data).length > 0) updates.push({ id: mate.duct.id, data })
     }
-    return [...updates, ...autoOffsetInvalidationUpdates(useScene.getState().nodes, next.id)]
+    return [...updates, ...autoOffsetInvalidationUpdates(nodes, next.id)]
   },
 
   // Deleting an auto-inserted elbow restores the corner it replaced: both

@@ -1,4 +1,4 @@
-import { HedgeNode } from '@pascal-app/core'
+import { HedgeNode, storedPlacementFrame } from '@pascal-app/core'
 import type { NodeRenderDefinition } from '../definition-contributions'
 import { buildHedgeFloorplan } from './floorplan'
 import { buildHedgeGeometry } from './geometry'
@@ -12,6 +12,7 @@ export const hedgeRenderDefinition: NodeRenderDefinition<typeof HedgeNode> & { k
   extensions: { 'pascal:viewer': { family: 'site' } },
   schemaVersion: 1,
   schema: HedgeNode,
+  frame: storedPlacementFrame,
   category: 'site',
   defaults: () => {
     const {

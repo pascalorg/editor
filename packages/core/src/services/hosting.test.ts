@@ -145,7 +145,7 @@ describe('getSurface / getTopSurfaceHeight', () => {
   test('returns null when host has no registered def', () => {
     const node = makeNode('mystery', 'm')
     expect(getSurface(node)).toBeNull()
-    expect(getTopSurfaceHeight(node)).toBeNull()
+    expect(getTopSurfaceHeight(node, { [node.id]: node })).toBeNull()
   })
 
   test('returns surface config when declared', () => {
@@ -156,7 +156,7 @@ describe('getSurface / getTopSurfaceHeight', () => {
     )
     const t = makeNode('table', 't')
     expect(getSurface(t)?.top?.height).toBe(0.74)
-    expect(getTopSurfaceHeight(t)).toBe(0.74)
+    expect(getTopSurfaceHeight(t, { [t.id]: t })).toBe(0.74)
   })
 
   test('evaluates function-valued height with the node', () => {
@@ -169,8 +169,10 @@ describe('getSurface / getTopSurfaceHeight', () => {
         },
       }),
     )
-    expect(getTopSurfaceHeight(makeNode('shelf', 'high'))).toBe(1.8)
-    expect(getTopSurfaceHeight(makeNode('shelf', 'low'))).toBe(0.3)
+    const high = makeNode('shelf', 'high')
+    const low = makeNode('shelf', 'low')
+    expect(getTopSurfaceHeight(high, { [high.id]: high })).toBe(1.8)
+    expect(getTopSurfaceHeight(low, { [low.id]: low })).toBe(0.3)
   })
 
   test('passes the complete node record to context-aware surface resolvers', () => {
@@ -197,12 +199,14 @@ describe('clampYToHostTop', () => {
 
   test('clamps to top when host has one', () => {
     registerNode(makeDef('table', { surfaces: { top: { height: 0.74 } } }))
-    expect(clampYToHostTop(makeNode('table', 't'), 5)).toBe(0.74)
+    const table = makeNode('table', 't')
+    expect(clampYToHostTop(table, 5, { [table.id]: table })).toBe(0.74)
   })
 
   test('passes through when host has no top surface', () => {
     registerNode(makeDef('plain'))
-    expect(clampYToHostTop(makeNode('plain', 'p'), 5)).toBe(5)
+    const plain = makeNode('plain', 'p')
+    expect(clampYToHostTop(plain, 5, { [plain.id]: plain })).toBe(5)
   })
 })
 

@@ -1,4 +1,4 @@
-import { BuildingNode as BuildingNodeSchema } from '@pascal-app/core'
+import { BuildingNode as BuildingNodeSchema, storedPlacementFrame } from '@pascal-app/core'
 import type { NodeRenderDefinition } from '../definition-contributions'
 import { BuildingNode } from './schema'
 
@@ -9,6 +9,7 @@ export const buildingRenderDefinition: NodeRenderDefinition<typeof BuildingNode>
   extensions: { 'pascal:viewer': { family: null } },
   schemaVersion: 3,
   schema: BuildingNode,
+  frame: storedPlacementFrame,
   category: 'site',
   defaults: () => {
     const stub = BuildingNodeSchema.parse({ id: 'building_default' as never, type: 'building' })

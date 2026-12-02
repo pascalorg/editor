@@ -1,4 +1,4 @@
-import { PlantingNode } from '@pascal-app/core'
+import { PlantingNode, storedPlacementFrame } from '@pascal-app/core'
 import type { NodeRenderDefinition } from '../definition-contributions'
 import { buildPlantingFloorplan } from './floorplan'
 import { buildPlantingGeometry } from './geometry'
@@ -10,6 +10,7 @@ export const plantingRenderDefinition: NodeRenderDefinition<typeof PlantingNode>
   extensions: { 'pascal:viewer': { family: 'site' } },
   schemaVersion: 1,
   schema: PlantingNode,
+  frame: storedPlacementFrame,
   category: 'site',
   defaults: () => {
     const {

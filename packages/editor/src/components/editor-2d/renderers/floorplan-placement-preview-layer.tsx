@@ -85,6 +85,7 @@ export const FloorplanNodePreview = memo(function FloorplanNodePreview({
       siblings,
       parent: resolvedParent,
       levelData,
+      sceneNodes: contextNodes,
       viewState: renderContext
         ? {
             selected,
