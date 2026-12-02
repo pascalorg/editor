@@ -13,5 +13,6 @@ export {
   resolveRobotDescription,
   resolveRobotMeshUrl,
 } from './robot/descriptions'
+export { configureRobotExtents, type RobotStatedExtent } from './robot/host'
 export { robotExtent, robotLinkFrames } from './robot/kinematics'
 export { parseUrdf, type RobotDescription, type RobotJoint } from './robot/urdf'
