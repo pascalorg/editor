@@ -22,6 +22,7 @@ import {
   readGpuWorkCounters,
 } from './gpu-pass-timing'
 import { PERF_OVERLAY_ENABLED } from './gpu-perf'
+import { beginGpuUploadWindow, type GpuUploadBreakdown } from './gpu-upload-sources'
 import { subscribePerfSamples } from './perf-tracks'
 
 export type PerfActionReceipt = {
@@ -45,6 +46,8 @@ export type PerfActionReceipt = {
   gpuPasses?: { frames: number; totalMs: GpuPassTimes }
   /** GPU pipeline, buffer/texture upload and node-batch counters over begin → settled. */
   gpuWork?: GpuWorkCounters
+  /** Top ten upload sources for this gesture; the tail is retained in otherBytes/otherCalls. */
+  gpuUploads?: GpuUploadBreakdown
   outcome: 'settled' | 'interrupted' | 'timeout'
   endedAt: number
 }
@@ -81,6 +84,7 @@ type ActiveAction = {
   awaitingGpu: boolean
   buckets: Map<string, { totalMs: number; count: number }>
   gpuWorkStart: GpuWorkCounters
+  gpuUploads: ReturnType<typeof beginGpuUploadWindow>
   unsubscribe: () => void
 }
 
@@ -124,6 +128,7 @@ function finalize(outcome: PerfActionReceipt['outcome']): void {
       .map(([name, b]) => ({ name, totalMs: b.totalMs, count: b.count }))
       .sort((a, b) => b.totalMs - a.totalMs),
     gpuWork,
+    gpuUploads: action.gpuUploads.finish(),
     outcome,
     endedAt: now,
   }
@@ -173,7 +178,8 @@ function finalize(outcome: PerfActionReceipt['outcome']): void {
     `[perf] ${action.name}${action.detail ? ` (${action.detail})` : ''}: ` +
       `${receipt.totalMs.toFixed(0)}ms total — drag ${receipt.dragMs.toFixed(0)}, ` +
       `settle ${receipt.settleMs.toFixed(0)} over ${receipt.settleFrames} frames [${outcome}]` +
-      `${tracksText ? ` — ${tracksText}` : ''} — ${formatGpuWorkReceipt(gpuWork)}`,
+      `${tracksText ? ` — ${tracksText}` : ''} — ${formatGpuWorkReceipt(gpuWork)}` +
+      ` — uploads: ${JSON.stringify(receipt.gpuUploads)}`,
   )
 }
 
@@ -197,6 +203,7 @@ export function beginPerfAction(name: string, detail = ''): number | null {
     awaitingGpu: false,
     buckets,
     gpuWorkStart: readGpuWorkCounters(),
+    gpuUploads: beginGpuUploadWindow(),
     unsubscribe: subscribePerfSamples((track, ms) => {
       const bucket = buckets.get(track)
       if (bucket) {
@@ -240,6 +247,7 @@ export function cancelPerfAction(): void {
 export function discardPerfAction(id: number | null): void {
   if (!active || active.id !== id) return
   active.unsubscribe()
+  active.gpuUploads.cancel()
   active = null
 }
 

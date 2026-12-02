@@ -6,6 +6,14 @@
 // three reported. Without timestamp queries nothing is installed and no pass sample exists.
 
 import { PERF_OVERLAY_ENABLED } from './gpu-perf'
+import {
+  type GpuUploadRegistry,
+  gpuResourceLabel,
+  installGpuUploadSources,
+  recordGpuUpload,
+  resetGpuUploads,
+  type UploadRenderer,
+} from './gpu-upload-sources'
 import { recordPerfSample } from './perf-tracks'
 
 export const GPU_PASSES = ['scene', 'shadow', 'outline', 'post'] as const
@@ -64,7 +72,7 @@ export function classifyGpuPass(
 ): GpuPass {
   const name = target?.texture?.name
   // three names its shadow map targets, including the VSM blur targets.
-  if (name === 'ShadowMap' || name?.startsWith('VSM')) return 'shadow'
+  if (name === 'ShadowMap' || name === 'PointShadowMap' || name?.startsWith('VSM')) return 'shadow'
   if (label) return label
   return isQuadCamera(camera) ? 'post' : 'scene'
 }
@@ -199,7 +207,7 @@ export type GpuWorkDeviceLike = {
 
 export type GpuWorkTarget =
   | GpuWorkDeviceLike
-  | { backend?: { device?: GpuWorkDeviceLike | null } | null }
+  | (UploadRenderer & { backend?: { device?: GpuWorkDeviceLike | null } | null })
 
 let gpuWorkActive = PERF_OVERLAY_ENABLED
 const gpuWorkCounters: GpuWorkCounters = {
@@ -249,6 +257,7 @@ export function diffGpuWorkCounters(
 
 /** Resets cumulative counters and restores the `?perf` gate (for tests). */
 export function resetGpuWorkCounters(): void {
+  resetGpuUploads()
   gpuWorkActive = PERF_OVERLAY_ENABLED
   gpuWorkCounters.renderPipelines = 0
   gpuWorkCounters.computePipelines = 0
@@ -388,7 +397,10 @@ function resolveGpuDevice(target: GpuWorkTarget | null | undefined): GpuWorkDevi
  * and queue; returns false and wraps nothing when no WebGPU device is present.
  * Callers must gate this on `PERF_OVERLAY_ENABLED` so non-`?perf` sessions pay nothing.
  */
-export function installGpuWorkCounters(target: GpuWorkTarget | null | undefined): boolean {
+export function installGpuWorkCounters(
+  target: GpuWorkTarget | null | undefined,
+  registry?: GpuUploadRegistry,
+): boolean {
   const device = resolveGpuDevice(target)
   if (!device) return false
 
@@ -453,7 +465,13 @@ export function installGpuWorkCounters(target: GpuWorkTarget | null | undefined)
               : 0
           const result = original.apply(this, args)
           gpuWorkCounters.buffersCreated += 1
-          if (uploadBytes > 0) gpuWorkCounters.bytesUploaded += uploadBytes
+          if (uploadBytes > 0) {
+            gpuWorkCounters.bytesUploaded += uploadBytes
+            recordGpuUpload(
+              uploadBytes,
+              `mapped buffer / ${gpuResourceLabel(descriptor, 'unnamed')}`,
+            )
+          }
           return result
         }
         wrappedAny = true
@@ -480,7 +498,10 @@ export function installGpuWorkCounters(target: GpuWorkTarget | null | undefined)
           ) {
             const bytes = writeBufferBytes(args[2], args[3], args[4])
             const result = original.apply(this, args)
-            if (bytes > 0) gpuWorkCounters.bytesUploaded += bytes
+            if (bytes > 0) {
+              gpuWorkCounters.bytesUploaded += bytes
+              recordGpuUpload(bytes, `buffer / ${gpuResourceLabel(args[0], 'unnamed')}`)
+            }
             return result
           }
           wrappedAny = true
@@ -495,7 +516,13 @@ export function installGpuWorkCounters(target: GpuWorkTarget | null | undefined)
           ) {
             const bytes = writeTextureBytes(args[1], args[2], args[3])
             const result = original.apply(this, args)
-            if (bytes > 0) gpuWorkCounters.bytesUploaded += bytes
+            if (bytes > 0) {
+              gpuWorkCounters.bytesUploaded += bytes
+              recordGpuUpload(
+                bytes,
+                `texture / ${gpuResourceLabel((args[0] as { texture?: unknown })?.texture, 'unnamed')}`,
+              )
+            }
             return result
           }
           wrappedAny = true
@@ -514,7 +541,13 @@ export function installGpuWorkCounters(target: GpuWorkTarget | null | undefined)
           ) {
             const bytes = externalImageCopyBytes(args[1], args[2])
             const result = original.apply(this, args)
-            if (bytes > 0) gpuWorkCounters.bytesUploaded += bytes
+            if (bytes > 0) {
+              gpuWorkCounters.bytesUploaded += bytes
+              recordGpuUpload(
+                bytes,
+                `external texture / ${gpuResourceLabel(args[1]?.texture, 'unnamed')}`,
+              )
+            }
             return result
           }
           wrappedAny = true
@@ -527,6 +560,9 @@ export function installGpuWorkCounters(target: GpuWorkTarget | null | undefined)
     }
   }
 
-  if (installed) gpuWorkActive = true
+  if (installed) {
+    if (target && 'backend' in target) installGpuUploadSources(target, classifyGpuPass, registry)
+    gpuWorkActive = true
+  }
   return installed
 }

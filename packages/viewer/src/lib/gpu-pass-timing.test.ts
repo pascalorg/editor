@@ -15,6 +15,7 @@ import {
   recordPerfBatchRelease,
   resetGpuWorkCounters,
 } from './gpu-pass-timing'
+import type { GpuUploadBreakdown } from './gpu-upload-sources'
 import { beginPerfAction, formatGpuWorkReceipt } from './perf-actions'
 
 afterEach(() => {
@@ -290,7 +291,13 @@ test('with ?perf enabled, gesture receipts record exact per-gesture GPU work del
   expect(proc.exitCode).toBe(0)
   const payload = JSON.parse(proc.stdout.toString().trim()) as {
     id: number | null
-    latest: { name: string; detail: string; outcome: string; gpuWork: GpuWorkCounters }
+    latest: {
+      name: string
+      detail: string
+      outcome: string
+      gpuWork: GpuWorkCounters
+      gpuUploads: GpuUploadBreakdown
+    }
     totals: GpuWorkCounters
     logLine: string
   }
@@ -308,6 +315,15 @@ test('with ?perf enabled, gesture receipts record exact per-gesture GPU work del
     batchRebuilds: 1,
   })
   expect(payload.totals.renderPipelines).toBe(3)
+  expect(payload.latest.gpuUploads).toEqual({
+    sources: [
+      { source: 'mapped buffer / unnamed', bytes: 1024, calls: 1 },
+      { source: 'buffer / unnamed', bytes: 256, calls: 1 },
+    ],
+    otherBytes: 0,
+    otherCalls: 0,
+  })
+  expect(JSON.parse(payload.logLine.split(' — uploads: ')[1]!)).toEqual(payload.latest.gpuUploads)
   expect(payload.totals.bytesUploaded).toBe(2048 + 1024 + 256)
   expect(payload.totals.batchMerges).toBe(12)
   expect(payload.logLine).toContain(

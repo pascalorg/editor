@@ -5,6 +5,7 @@ import { Vector3 } from 'three'
 import { readFrameDemand } from '../../lib/frame-demand'
 import { installGpuWorkCounters, readGpuWorkCounters } from '../../lib/gpu-pass-timing'
 import { PERF_OVERLAY_ENABLED } from '../../lib/gpu-perf'
+import { readGpuUploads } from '../../lib/gpu-upload-sources'
 import { gpuPassTotals, readPerfActionReceipts } from '../../lib/perf-actions'
 import { initPerfObservers } from '../../lib/perf-observers'
 import { publishPerfStats, readPerfBatchStats } from '../../lib/perf-panel-store'
@@ -23,7 +24,7 @@ const SAMPLE_INTERVAL = 0.5 // seconds between display updates
 const CENSUS_EVERY_TICKS = 4
 const MAX_TRACK_LINES = 8
 
-// Tracks printed on their own lines above (render path + the frame-limiter's
+// Tracks printed on their own lines above (render path + the engine's
 // whole-frame span); everything else drained from perf-tracks lands in TRACKS.
 const RENDER_TRACKS = new Set(['gpu-render', 'gpu-queue', 'render-encode', 'frame-cpu'])
 
@@ -102,6 +103,7 @@ export const PerfMonitor = () => {
       gpuPasses: () => gpuPassTotals(readPerfTrackTotal),
       // Cumulative WebGPU pipeline builds, buffer/texture uploads and node-batch churn since load.
       gpuWork: readGpuWorkCounters,
+      gpuUploads: () => readGpuUploads(),
       // Recent gesture receipts, newest first, including per-gesture gpuPasses and gpuWork.
       actionReceipts: readPerfActionReceipts,
       // Undo/redo entry counts and history pause state, and the selection path: what a
@@ -276,7 +278,10 @@ export const PerfMonitor = () => {
   useEffect(() => {
     if (!gl) return
     if (PERF_OVERLAY_ENABLED) {
-      installGpuWorkCounters(gl as unknown as Parameters<typeof installGpuWorkCounters>[0])
+      installGpuWorkCounters(
+        gl as unknown as Parameters<typeof installGpuWorkCounters>[0],
+        sceneRegistry,
+      )
     }
     if (!gl.info) return
     const previousAutoReset = gl.info.autoReset
@@ -331,7 +336,7 @@ export const PerfMonitor = () => {
     const batch = readPerfBatchStats()
 
     const counters = drainPerfCounters()
-    // Whole-frame main-thread work measured around FrameLimiter's advance()
+    // Whole-frame main-thread work measured around the engine's frame
     // call — this is CPU time per frame, unlike FPS which is just cadence.
     const frameAvg = averageOf(counters.get('frame-cpu'))
     if (frameAvg !== null) {

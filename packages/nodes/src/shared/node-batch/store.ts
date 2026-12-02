@@ -5,6 +5,7 @@ import {
   recordPerfBatchRelease,
 } from '@pascal-app/viewer'
 import { BatchedMesh, type BufferGeometry, type Material, type Matrix4, type Object3D } from 'three'
+import { guardBatchUpload } from './batch-upload'
 import {
   type BatchCandidate,
   type BatchEntry,
@@ -620,6 +621,7 @@ export class NodeBatchStore implements NodeBatchStoreApi {
       material,
     )
     batched.name = 'item-batch'
+    guardBatchUpload(batched)
     // GLTFExporter would serialize the packed multi-draw buffers as one
     // garbage mesh; exports must never carry a batch. The batch system also
     // releases everything on 'thumbnail:before-capture' so the real item
