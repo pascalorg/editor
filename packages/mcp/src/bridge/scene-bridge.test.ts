@@ -298,6 +298,46 @@ describe('SceneBridge', () => {
       }
     })
 
+    test('a plugin node updated in its creating patch is parsed once from its raw input', () => {
+      const restore = nodeRegistry._snapshot()
+      try {
+        registerNode({
+          kind: 'fixture:dial',
+          schemaVersion: 1,
+          schema: BaseNode.extend({
+            id: objectId('dial'),
+            type: nodeType('fixture:dial'),
+            heading: z
+              .number()
+              .default(0)
+              .transform((degrees) => (degrees * Math.PI) / 180),
+          }),
+          category: 'utility',
+          defaults: () => ({}),
+          capabilities: {},
+        })
+        const level = bridge.findNodes({ type: 'level' })[0]!
+        const dial = { type: 'fixture:dial', id: 'dial_main', heading: 90 } as any
+
+        bridge.applyPatch([
+          { op: 'create', node: dial, parentId: level.id },
+          { op: 'update', id: dial.id, data: { heading: 180 } as any },
+        ])
+        expect((bridge.getNode(dial.id) as any)?.heading).toBe(Math.PI)
+
+        const before = bridge.getNodes()
+        expect(() =>
+          bridge.applyPatch([
+            { op: 'create', node: { ...dial, id: 'dial_other' }, parentId: level.id },
+            { op: 'update', id: 'dial_other' as any, data: { heading: 'north' } as any },
+          ]),
+        ).toThrow(/heading/)
+        expect(bridge.getNodes()).toEqual(before)
+      } finally {
+        restore()
+      }
+    })
+
     test('applies mixed create/update/delete atomically', async () => {
       const level = bridge.findNodes({ type: 'level' })[0]!
       const wallA = WallNode.parse({ start: [0, 0], end: [2, 0] })

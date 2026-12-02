@@ -32,7 +32,7 @@ import {
 } from '@pascal-app/core/schema'
 import type { SceneMeta } from '../storage/types'
 import { InMemoryAgentSession } from './agent-session'
-import { parseRegisteredNode } from './parse-registered-node'
+import { coreNodeKinds, parseRegisteredNode } from './parse-registered-node'
 
 export type ValidationError = { nodeId: string; path: string; message: string }
 export type ValidationResult = {
@@ -541,15 +541,32 @@ export class SceneBridge {
     const createOps = new Map<AnyNodeId, { node: AnyNode; parentId?: AnyNodeId }>()
     const updateOps = new Map<AnyNodeId, Partial<AnyNode>>()
     const deleteIds = new Set<AnyNodeId>()
+    // A plugin schema may transform its input, so a plugin node created and then
+    // updated in one patch is re-parsed from its raw input, never from parsed output.
+    const pluginCreateInputs = new Map<AnyNodeId, Record<string, unknown>>()
     for (const [index, patch] of patches.entries()) {
       if (patch.op === 'create') {
         const parsed = parsedCreateNodes.get(index)!
         const node = { ...parsed, parentId: patch.parentId ?? parsed.parentId } as AnyNode
         createOps.set(node.id, { node, parentId: patch.parentId })
+        if (!coreNodeKinds.has(node.type))
+          pluginCreateInputs.set(node.id, { ...patch.node, id: node.id, parentId: node.parentId })
         deleteIds.delete(node.id)
       } else if (patch.op === 'update') {
         const created = createOps.get(patch.id)
-        if (created) {
+        const pluginInput = pluginCreateInputs.get(patch.id)
+        if (created && pluginInput) {
+          const input = { ...pluginInput, ...patch.data }
+          const res = parseRegisteredNode(input)
+          if (!res.success) {
+            throw new Error(
+              `invalid patch: patches[${index}] update node failed schema: ${res.error.message}`,
+            )
+          }
+          pluginCreateInputs.set(patch.id, input)
+          created.node = res.data
+          if (patch.data.parentId !== undefined) created.parentId = patch.data.parentId as AnyNodeId
+        } else if (created) {
           created.node = { ...created.node, ...patch.data } as AnyNode
           if (patch.data.parentId !== undefined) created.parentId = patch.data.parentId as AnyNodeId
         } else
@@ -557,6 +574,7 @@ export class SceneBridge {
       } else if (patch.op === 'delete') {
         deleteIds.add(patch.id)
         createOps.delete(patch.id)
+        pluginCreateInputs.delete(patch.id)
         updateOps.delete(patch.id)
       }
     }
