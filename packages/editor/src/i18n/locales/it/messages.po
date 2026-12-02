@@ -560,6 +560,16 @@ msgstr "Ascensore"
 msgid "app.lib.buildPalette.fence"
 msgstr "Recinzione"
 
+# Source-Hash: 71b0dcd154aa1922
+# Review: required
+# AI-Provider: claude-code
+# AI-Model: claude-opus-5-5
+# English: "Hedge"
+#: apps/editor/lib/build-palette.ts
+#, fuzzy
+msgid "app.lib.buildPalette.hedge"
+msgstr "Siepe"
+
 # Source-Hash: 3bf1c1a8dbb93743
 # Review: required
 # AI-Provider: claude-code
@@ -610,6 +620,16 @@ msgstr "Linea del liquido"
 msgid "app.lib.buildPalette.mep"
 msgstr "MEP"
 
+# Source-Hash: 985dadd009185cae
+# Review: required
+# AI-Provider: claude-code
+# AI-Model: claude-opus-5-5
+# English: "Planting bed"
+#: apps/editor/lib/build-palette.ts
+#, fuzzy
+msgid "app.lib.buildPalette.planting"
+msgstr "Aiuola"
+
 # Source-Hash: 5cc981e79d737694
 # Review: required
 # AI-Provider: claude-code
@@ -629,6 +649,16 @@ msgstr "Palo"
 #, fuzzy
 msgid "app.lib.buildPalette.register"
 msgstr "Bocchetta"
+
+# Source-Hash: d2a6d9070a13dcc5
+# Review: required
+# AI-Provider: claude-code
+# AI-Model: claude-opus-5-5
+# English: "Rock"
+#: apps/editor/lib/build-palette.ts
+#, fuzzy
+msgid "app.lib.buildPalette.rock"
+msgstr "Roccia"
 
 # Source-Hash: f5f730969df63d1d
 # Review: required
@@ -699,6 +729,16 @@ msgstr "Terrazza"
 #, fuzzy
 msgid "app.lib.buildPalette.terrain"
 msgstr "Terreno"
+
+# Source-Hash: 32f9f40b4513e783
+# Review: required
+# AI-Provider: claude-code
+# AI-Model: claude-opus-5-5
+# English: "Tree"
+#: apps/editor/lib/build-palette.ts
+#, fuzzy
+msgid "app.lib.buildPalette.tree"
+msgstr "Albero"
 
 # Source-Hash: 2210e5ee50b74dc9
 # Review: required
@@ -950,11 +990,11 @@ msgstr "Tipo di tetto"
 msgid "app.lib.buildPanelModel.toolCount"
 msgstr "{count, plural, one {# strumento} many {# strumenti} other {# strumenti}}"
 
-# English: "Barrel"
 # Source-Hash: 344fe9d407a233a9
 # Review: required
 # AI-Provider: claude-code
 # AI-Model: claude-sonnet-5-5
+# English: "Barrel"
 #: apps/editor/lib/build-tab-state.ts
 #, fuzzy
 msgid "app.lib.buildTabState.barrel"
@@ -1335,21 +1375,21 @@ msgstr "Pianta pulita; le quote compaiono con la selezione"
 msgid "app.viewerToolbar.collapseSidebar"
 msgstr "Chiudi barra laterale"
 
-# English: "Colored"
 # Source-Hash: d3d478fa6c6d7ddc
 # Review: required
 # AI-Provider: claude-code
 # AI-Model: claude-sonnet-5-5
+# English: "Colored"
 #: apps/editor/components/viewer-toolbar.tsx
 #, fuzzy
 msgid "app.viewerToolbar.colored"
 msgstr "Colorato"
 
-# English: "Colors"
 # Source-Hash: 82b74c4f5ef43336
 # Review: required
 # AI-Provider: claude-code
 # AI-Model: claude-sonnet-5-5
+# English: "Colors"
 #: apps/editor/components/viewer-toolbar.tsx
 #, fuzzy
 msgid "app.viewerToolbar.colors"
@@ -1652,9 +1692,9 @@ msgstr "Metri"
 msgid "app.viewerToolbar.millimeters"
 msgstr "Millimetri"
 
-# English: "Monochrome"
 # Source-Hash: ecde2f7c26914be3
 # Review: human
+# English: "Monochrome"
 #: apps/editor/components/viewer-toolbar.tsx
 msgid "app.viewerToolbar.monochrome"
 msgstr "Monocromatico"
@@ -2296,31 +2336,31 @@ msgstr "Smart"
 msgid "editor.actionMenu.measurementControl.volume"
 msgstr "Volume"
 
-# Source-Hash: 64f3eb5e1936906d
-# Review: required
 # AI-Provider: claude-code
 # AI-Model: claude-opus-5-5
-# English: "Point and ask"
+# English: "Comment"
+# Source-Hash: 64f3eb5e1936906d
+# Review: required
 #: packages/editor/src/components/ui/action-menu/point-ask-button.tsx
 #, fuzzy
 msgid "editor.actionMenu.pointAskButton.pointAndAsk"
 msgstr "Indica e chiedi"
 
-# Source-Hash: d86d31e83f6f0888
-# Review: required
 # AI-Provider: claude-code
 # AI-Model: claude-opus-5-5
-# English: "Point and ask (C)"
+# English: "Comment (C)"
+# Source-Hash: d86d31e83f6f0888
+# Review: required
 #: packages/editor/src/components/ui/action-menu/point-ask-button.tsx
 #, fuzzy
 msgid "editor.actionMenu.pointAskButton.pointAndAskC"
 msgstr "Indica e chiedi (C)"
 
-# Source-Hash: 65622d2ef53c1f3b
-# Review: required
 # AI-Provider: claude-code
 # AI-Model: claude-opus-5-5
-# English: "Point and ask works in the 3D view"
+# English: "Comment works in 2D and 3D views"
+# Source-Hash: 65622d2ef53c1f3b
+# Review: required
 #: packages/editor/src/components/ui/action-menu/point-ask-button.tsx
 #, fuzzy
 msgid "editor.actionMenu.pointAskButton.pointAndAskWorksInThe"
@@ -3636,41 +3676,71 @@ msgstr "Ruota"
 msgid "editor.cameraHint.zoom"
 msgstr "Zoom"
 
-# English: "Quality: Auto"
+# Source-Hash: 0ed86b2246d7bbeb
+# Review: required
+# AI-Provider: claude-code
+# AI-Model: claude-opus-5-5
+# English: "Go to level"
+#: packages/editor/src/components/ui/command-palette/index.tsx
+#, fuzzy
+msgid "editor.commandPalette.goToLevel"
+msgstr "Vai al piano"
+
+# Source-Hash: 5eab53c63c2eda94
+# Review: required
+# AI-Provider: claude-code
+# AI-Model: claude-opus-5-5
+# English: "Rename level"
+#: packages/editor/src/components/ui/command-palette/index.tsx
+#, fuzzy
+msgid "editor.commandPalette.renameLevel"
+msgstr "Rinomina piano"
+
+# Source-Hash: 2b24a5a89ec90732
+# Review: required
+# AI-Provider: claude-code
+# AI-Model: claude-opus-5-5
+# English: "Wall mode"
+#: packages/editor/src/components/ui/command-palette/index.tsx
+#, fuzzy
+msgid "editor.commandPalette.wallMode"
+msgstr "Modalità muri"
+
 # Source-Hash: 5299816622fc73be
 # Review: required
 # AI-Provider: claude-code
 # AI-Model: claude-sonnet-5-5
+# English: "Quality: Auto"
 #: packages/editor/src/components/ui/command-palette/editor-commands.tsx
 #, fuzzy
 msgid "editor.commands.qualityAuto"
 msgstr "Qualità: automatica"
 
-# English: "Quality: High"
 # Source-Hash: bf4659b003e22b8d
 # Review: required
 # AI-Provider: claude-code
 # AI-Model: claude-sonnet-5-5
+# English: "Quality: High"
 #: packages/editor/src/components/ui/command-palette/editor-commands.tsx
 #, fuzzy
 msgid "editor.commands.qualityHigh"
 msgstr "Qualità: alta"
 
-# English: "Quality: Low"
 # Source-Hash: 8254a76e05d68744
 # Review: required
 # AI-Provider: claude-code
 # AI-Model: claude-sonnet-5-5
+# English: "Quality: Low"
 #: packages/editor/src/components/ui/command-palette/editor-commands.tsx
 #, fuzzy
 msgid "editor.commands.qualityLow"
 msgstr "Qualità: bassa"
 
-# English: "Quality: Medium"
 # Source-Hash: 86e656c893625063
 # Review: required
 # AI-Provider: claude-code
 # AI-Model: claude-sonnet-5-5
+# English: "Quality: Medium"
 #: packages/editor/src/components/ui/command-palette/editor-commands.tsx
 #, fuzzy
 msgid "editor.commands.qualityMedium"
@@ -3696,21 +3766,21 @@ msgstr "{label}: {finish}"
 msgid "editor.controls.finishSwatch.default"
 msgstr "Predefinita"
 
-# English: "Edit {label}"
 # Source-Hash: 6774854416d6dfdf
 # Review: required
 # AI-Provider: claude-code
 # AI-Model: claude-sonnet-5-5
+# English: "Edit {label}"
 #: packages/editor/src/components/ui/controls/slider-control.tsx
 #, fuzzy
 msgid "editor.controls.sliderControl.editLabel"
 msgstr "Modifica {label}"
 
-# English: "Mixed"
 # Source-Hash: 37d9f63758abdb67
 # Review: required
 # AI-Provider: claude-code
 # AI-Model: claude-sonnet-5-5
+# English: "Mixed"
 #: packages/editor/src/components/ui/controls/slider-control.tsx
 #, fuzzy
 msgid "editor.controls.sliderControl.mixed"
@@ -4442,6 +4512,16 @@ msgstr "Prosecuzione recinzione dritta — clicca o premi C per attivare/disatti
 msgid "editor.helpers.contextualHelperPanel.straightSingle"
 msgstr "Dritto: singolo"
 
+# Source-Hash: 583d310ace346957
+# Review: required
+# AI-Provider: claude-code
+# AI-Model: claude-opus-5-5
+# English: "Add or remove element"
+#: packages/editor/src/components/ui/helpers/helper-manager.tsx
+#, fuzzy
+msgid "editor.helpers.helperManager.addOrRemoveElement"
+msgstr "Aggiungi o rimuovi elemento"
+
 # Source-Hash: 9a56d90d461b4bca
 # Review: required
 # AI-Provider: claude-code
@@ -4461,6 +4541,26 @@ msgstr "Aggiungi punto"
 #, fuzzy
 msgid "editor.helpers.helperManager.addPointClickTheFirstTo"
 msgstr "Aggiungi punto · clicca il primo per chiudere"
+
+# Source-Hash: 01e9f3254eb244eb
+# Review: required
+# AI-Provider: claude-code
+# AI-Model: claude-opus-5-5
+# English: "Any object, wall, or space"
+#: packages/editor/src/components/ui/helpers/helper-manager.tsx
+#, fuzzy
+msgid "editor.helpers.helperManager.anyObjectWallOrSpace"
+msgstr "Qualsiasi oggetto, muro o spazio"
+
+# Source-Hash: a4e5aaf60c57ffd7
+# Review: required
+# AI-Provider: claude-code
+# AI-Model: claude-opus-5-5
+# English: "Ask Architect"
+#: packages/editor/src/components/ui/helpers/helper-manager.tsx
+#, fuzzy
+msgid "editor.helpers.helperManager.askArchitect"
+msgstr "Chiedi ad Architect"
 
 # Source-Hash: d8cf72d482d56cd7
 # Review: required
@@ -4502,15 +4602,25 @@ msgstr "Annulla prelievo"
 msgid "editor.helpers.helperManager.cancelStroke"
 msgstr "Annulla tratto"
 
-# English: "Detach the joint"
 # Source-Hash: 7aaeeaeb3e2f247a
 # Review: required
 # AI-Provider: claude-code
 # AI-Model: claude-sonnet-5-5
+# English: "Detach the joint"
 #: packages/editor/src/components/ui/helpers/helper-manager.tsx
 #, fuzzy
 msgid "editor.helpers.helperManager.detachTheJoint"
 msgstr "Scollega il giunto"
+
+# Source-Hash: a2bd204e93e90598
+# Review: required
+# AI-Provider: claude-code
+# AI-Model: claude-opus-5-5
+# English: "Dismiss"
+#: packages/editor/src/components/ui/helpers/helper-manager.tsx
+#, fuzzy
+msgid "editor.helpers.helperManager.dismiss"
+msgstr "Chiudi"
 
 # Source-Hash: 16552c2580bbe8b8
 # Review: required
@@ -4552,6 +4662,16 @@ msgstr "Disegna l'apertura"
 msgid "editor.helpers.helperManager.drawTheTerrace"
 msgstr "Disegna la terrazza"
 
+# Source-Hash: 0b1ca52008a3c70e
+# Review: required
+# AI-Provider: claude-code
+# AI-Model: claude-opus-5-5
+# English: "Exit comment"
+#: packages/editor/src/components/ui/helpers/helper-manager.tsx
+#, fuzzy
+msgid "editor.helpers.helperManager.exitComment"
+msgstr "Esci dal commento"
+
 # Source-Hash: e092e803eb60af69
 # Review: required
 # AI-Provider: claude-code
@@ -4581,6 +4701,26 @@ msgstr "Termina"
 #, fuzzy
 msgid "editor.helpers.helperManager.finishAtTheEdge"
 msgstr "Termina sul bordo"
+
+# Source-Hash: ae14a2eb26809952
+# Review: required
+# AI-Provider: claude-code
+# AI-Model: claude-opus-5-5
+# English: "Frame an area of the view"
+#: packages/editor/src/components/ui/helpers/helper-manager.tsx
+#, fuzzy
+msgid "editor.helpers.helperManager.frameAnAreaOfTheView"
+msgstr "Inquadra un'area della vista"
+
+# Source-Hash: 9c80dc3706e50e11
+# Review: required
+# AI-Provider: claude-code
+# AI-Model: claude-opus-5-5
+# English: "Frame an area with colour map"
+#: packages/editor/src/components/ui/helpers/helper-manager.tsx
+#, fuzzy
+msgid "editor.helpers.helperManager.frameAnAreaWithColourMap"
+msgstr "Inquadra un'area con la mappa colori"
 
 # Source-Hash: 21029cf1c45697cc
 # Review: required
@@ -4622,6 +4762,16 @@ msgstr "Tieni premuto per prendere un materiale"
 msgid "editor.helpers.helperManager.inspectSurfaceDimensions"
 msgstr "Controlla le dimensioni della superficie"
 
+# Source-Hash: a76193a09fb3dd72
+# Review: required
+# AI-Provider: claude-code
+# AI-Model: claude-opus-5-5
+# English: "Object, wall, or room"
+#: packages/editor/src/components/ui/helpers/helper-manager.tsx
+#, fuzzy
+msgid "editor.helpers.helperManager.objectWallOrRoom"
+msgstr "Oggetto, muro o stanza"
+
 # Source-Hash: 63f1f7006ae14177
 # Review: required
 # AI-Provider: claude-code
@@ -4642,6 +4792,16 @@ msgstr "Dipingi con questo materiale"
 msgid "editor.helpers.helperManager.pickTargetHeight"
 msgstr "Scegli l'altezza di riferimento"
 
+# Source-Hash: 93253401c349aec2
+# Review: required
+# AI-Provider: claude-code
+# AI-Model: claude-opus-5-5
+# English: "Pin a comment"
+#: packages/editor/src/components/ui/helpers/helper-manager.tsx
+#, fuzzy
+msgid "editor.helpers.helperManager.pinAComment"
+msgstr "Fissa un commento"
+
 # Source-Hash: 2880fc9752eababa
 # Review: required
 # AI-Provider: claude-code
@@ -4651,6 +4811,16 @@ msgstr "Scegli l'altezza di riferimento"
 #, fuzzy
 msgid "editor.helpers.helperManager.pinMeasurementLens"
 msgstr "Fissa la lente di misura"
+
+# Source-Hash: fe11989d83afa8fb
+# Review: required
+# AI-Provider: claude-code
+# AI-Model: claude-opus-5-5
+# English: "Pin without asking Architect"
+#: packages/editor/src/components/ui/helpers/helper-manager.tsx
+#, fuzzy
+msgid "editor.helpers.helperManager.pinWithoutAskingArchitect"
+msgstr "Fissa senza chiedere ad Architect"
 
 # Source-Hash: 722741535b346e09
 # Review: required
@@ -4742,6 +4912,26 @@ msgstr "Ruota ±45°"
 msgid "editor.helpers.helperManager.rotateTheSelection45"
 msgstr "Ruota la selezione ±45°"
 
+# Source-Hash: 689cc4eafbe8924b
+# Review: required
+# AI-Provider: claude-code
+# AI-Model: claude-opus-5-5
+# English: "Save comment"
+#: packages/editor/src/components/ui/helpers/helper-manager.tsx
+#, fuzzy
+msgid "editor.helpers.helperManager.saveComment"
+msgstr "Salva commento"
+
+# Source-Hash: 31d32c960114af1d
+# Review: required
+# AI-Provider: claude-code
+# AI-Model: claude-opus-5-5
+# English: "Send"
+#: packages/editor/src/components/ui/helpers/helper-manager.tsx
+#, fuzzy
+msgid "editor.helpers.helperManager.send"
+msgstr "Invia"
+
 # Source-Hash: c93ae898b4d59f6f
 # Review: required
 # AI-Provider: claude-code
@@ -4751,6 +4941,46 @@ msgstr "Ruota la selezione ±45°"
 #, fuzzy
 msgid "editor.helpers.helperManager.setOneCornerThenTheOpposite"
 msgstr "Imposta un angolo, poi quello opposto"
+
+# Source-Hash: 5111a19670b1de6b
+# Review: required
+# AI-Provider: claude-code
+# AI-Model: claude-opus-5-5
+# English: "Smart capture"
+#: packages/editor/src/components/ui/helpers/helper-manager.tsx
+#, fuzzy
+msgid "editor.helpers.helperManager.smartCapture"
+msgstr "Acquisizione intelligente"
+
+# Source-Hash: a2e3d89262c974c0
+# Review: required
+# AI-Provider: claude-code
+# AI-Model: claude-opus-5-5
+# English: "Start an AI thread here"
+#: packages/editor/src/components/ui/helpers/helper-manager.tsx
+#, fuzzy
+msgid "editor.helpers.helperManager.startAnAiThreadHere"
+msgstr "Avvia qui una conversazione con l'IA"
+
+# Source-Hash: beebaf15d47e596d
+# Review: required
+# AI-Provider: claude-code
+# AI-Model: claude-opus-5-5
+# English: "Target deeper surface"
+#: packages/editor/src/components/ui/helpers/helper-manager.tsx
+#, fuzzy
+msgid "editor.helpers.helperManager.targetDeeperSurface"
+msgstr "Punta a una superficie più interna"
+
+# Source-Hash: 16cbc61997ce85fb
+# Review: required
+# AI-Provider: claude-code
+# AI-Model: claude-opus-5-5
+# English: "Wall or floor behind a room"
+#: packages/editor/src/components/ui/helpers/helper-manager.tsx
+#, fuzzy
+msgid "editor.helpers.helperManager.wallOrFloorBehindARoom"
+msgstr "Muro o pavimento dietro una stanza"
 
 # Source-Hash: c0774c185060fc13
 # Review: required
@@ -4801,6 +5031,16 @@ msgstr "Ruota"
 #, fuzzy
 msgid "editor.helpers.registeredToolHelper.guidedConstraintsBypassed"
 msgstr "Vincoli guidati ignorati"
+
+# Source-Hash: 487ffdc11bd86645
+# Review: required
+# AI-Provider: claude-code
+# AI-Model: claude-opus-5-5
+# English: "Randomise"
+#: packages/nodes/src/i18n/definition-messages.ts
+#, fuzzy
+msgid "editor.inspector.action.randomise.xcy1a1"
+msgstr "Casuale"
 
 # Source-Hash: c69865ec5d9d1ac9
 # Review: required
@@ -4912,6 +5152,16 @@ msgstr "Altezza trave"
 msgid "editor.inspector.field.beamWidth.1q1mzbe"
 msgstr "Larghezza trave"
 
+# Source-Hash: 3b0dccf3580199eb
+# Review: required
+# AI-Provider: claude-code
+# AI-Model: claude-opus-5-5
+# English: "Blade width"
+#: packages/nodes/src/i18n/definition-messages.ts
+#, fuzzy
+msgid "editor.inspector.field.bladeWidth.6rnj1x"
+msgstr "Larghezza dei fili d'erba"
+
 # Source-Hash: b98c0d0189526335
 # Review: required
 # AI-Provider: claude-code
@@ -5022,6 +5272,26 @@ msgstr "Altezza corpo"
 msgid "editor.inspector.field.cleanoutStyle.127zz6z"
 msgstr "Stile ispezione"
 
+# Source-Hash: b4b747470daf0cfa
+# Review: required
+# AI-Provider: claude-code
+# AI-Model: claude-opus-5-5
+# English: "Clip"
+#: packages/nodes/src/i18n/definition-messages.ts
+#, fuzzy
+msgid "editor.inspector.field.clip.1mm17ob"
+msgstr "Potatura"
+
+# Source-Hash: f2966b9efcc05104
+# Review: required
+# AI-Provider: claude-code
+# AI-Model: claude-opus-5-5
+# English: "Closed"
+#: packages/nodes/src/i18n/definition-messages.ts
+#, fuzzy
+msgid "editor.inspector.field.closed.dvi7s5"
+msgstr "Chiuso"
+
 # Source-Hash: a549dc98e2a1bd07
 # Review: required
 # AI-Provider: claude-code
@@ -5061,6 +5331,16 @@ msgstr "Forma collare"
 #, fuzzy
 msgid "editor.inspector.field.collarWidth.qvc9ik"
 msgstr "Larghezza collare"
+
+# Source-Hash: fe18958cedd627d2
+# Review: required
+# AI-Provider: claude-code
+# AI-Model: claude-opus-5-5
+# English: "Color"
+#: packages/nodes/src/i18n/definition-messages.ts
+#, fuzzy
+msgid "editor.inspector.field.color.1rqg6wo"
+msgstr "Colore"
 
 # Source-Hash: 30edd1c180aac9b4
 # Review: required
@@ -5182,6 +5462,16 @@ msgstr "Cordolo"
 msgid "editor.inspector.field.curbHeight.1yn97sg"
 msgstr "Altezza cordolo"
 
+# Source-Hash: f08fbb462e9afc0e
+# Review: required
+# AI-Provider: claude-code
+# AI-Model: claude-opus-5-5
+# English: "Curve"
+#: packages/nodes/src/i18n/definition-messages.ts
+#, fuzzy
+msgid "editor.inspector.field.curve.ag5fhw"
+msgstr "Curva"
+
 # Source-Hash: 0c01b9848f5d9673
 # Review: required
 # AI-Provider: claude-code
@@ -5221,6 +5511,16 @@ msgstr "Spessore impalcato"
 #, fuzzy
 msgid "editor.inspector.field.defaultLevelId.xmrjzp"
 msgstr "ID piano predefinito"
+
+# Source-Hash: f4a09d26c1ec5258
+# Review: required
+# AI-Provider: claude-code
+# AI-Model: claude-opus-5-5
+# English: "Density"
+#: packages/nodes/src/i18n/definition-messages.ts
+#, fuzzy
+msgid "editor.inspector.field.density.1q5zigr"
+msgstr "Densità"
 
 # Source-Hash: 99ac4d03c3061f3a
 # Review: required
@@ -5392,6 +5692,16 @@ msgstr "Rapporto lunghezza vita olandese"
 msgid "editor.inspector.field.dwellMs.1lkk0o5"
 msgstr "Pausa ms"
 
+# Source-Hash: e06f5a5ca317560b
+# Review: required
+# AI-Provider: claude-code
+# AI-Model: claude-opus-5-5
+# English: "Edge fade"
+#: packages/nodes/src/i18n/definition-messages.ts
+#, fuzzy
+msgid "editor.inspector.field.edgeFade.1fpwnci"
+msgstr "Sfumatura del bordo"
+
 # Source-Hash: 9cf550eb019bca1b
 # Review: required
 # AI-Provider: claude-code
@@ -5401,6 +5711,16 @@ msgstr "Pausa ms"
 #, fuzzy
 msgid "editor.inspector.field.edgeInset.1obeimx"
 msgstr "Rientro bordo"
+
+# Source-Hash: 50d824d68d4d35f6
+# Review: required
+# AI-Provider: claude-code
+# AI-Model: claude-opus-5-5
+# English: "Edging"
+#: packages/nodes/src/i18n/definition-messages.ts
+#, fuzzy
+msgid "editor.inspector.field.edging.azwyfj"
+msgstr "Bordura"
 
 # Source-Hash: 8a3bc5111b9e97f4
 # Review: required
@@ -5512,6 +5832,16 @@ msgstr "Altezza scossalina"
 msgid "editor.inspector.field.flashingProjection.hhf0fk"
 msgstr "Sporgenza scossalina"
 
+# Source-Hash: c83fd122205ab970
+# Review: required
+# AI-Provider: claude-code
+# AI-Model: claude-opus-5-5
+# English: "Flower density"
+#: packages/nodes/src/i18n/definition-messages.ts
+#, fuzzy
+msgid "editor.inspector.field.flowerDensity.1k5s46u"
+msgstr "Densità dei fiori"
+
 # Source-Hash: 9473e2ab53370b40
 # Review: required
 # AI-Provider: claude-code
@@ -5562,6 +5892,16 @@ msgstr "Forma canna"
 msgid "editor.inspector.field.flueSpacing.exhzco"
 msgstr "Interasse canne"
 
+# Source-Hash: d04366bc15791583
+# Review: required
+# AI-Provider: claude-code
+# AI-Model: claude-opus-5-5
+# English: "Foliage"
+#: packages/nodes/src/i18n/definition-messages.ts
+#, fuzzy
+msgid "editor.inspector.field.foliage.166kiw8"
+msgstr "Fogliame"
+
 # Source-Hash: 0a64209c0edacaa1
 # Review: required
 # AI-Provider: claude-code
@@ -5571,6 +5911,16 @@ msgstr "Interasse canne"
 #, fuzzy
 msgid "editor.inspector.field.footingStyle.e3btg6"
 msgstr "Stile fondazione"
+
+# Source-Hash: f5bc6cf3a4df6927
+# Review: required
+# AI-Provider: claude-code
+# AI-Model: claude-opus-5-5
+# English: "Form"
+#: packages/nodes/src/i18n/definition-messages.ts
+#, fuzzy
+msgid "editor.inspector.field.form.1hf0yuf"
+msgstr "Forma"
 
 # Source-Hash: fd413477f1a9e5ed
 # Review: required
@@ -5671,6 +6021,16 @@ msgstr "Spazio y"
 #, fuzzy
 msgid "editor.inspector.field.glassThickness.s97b0x"
 msgstr "Spessore vetro"
+
+# Source-Hash: 94cc8e9f1ee16edb
+# Review: required
+# AI-Provider: claude-code
+# AI-Model: claude-opus-5-5
+# English: "Ground"
+#: packages/nodes/src/i18n/definition-messages.ts
+#, fuzzy
+msgid "editor.inspector.field.ground.1qwiu8u"
+msgstr "Terreno"
 
 # Source-Hash: 4fc3e60be28f60d5
 # Review: required
@@ -5782,6 +6142,16 @@ msgstr "Altezza 2"
 msgid "editor.inspector.field.heightAboveRidge.1k99brk"
 msgstr "Altezza sopra il colmo"
 
+# Source-Hash: dd265ca5023f3b95
+# Review: required
+# AI-Provider: claude-code
+# AI-Model: claude-opus-5-5
+# English: "Height m"
+#: packages/nodes/src/i18n/definition-messages.ts
+#, fuzzy
+msgid "editor.inspector.field.heightM.1wq86hd"
+msgstr "Altezza m"
+
 # Source-Hash: b4905e5ec62a170f
 # Review: required
 # AI-Provider: claude-code
@@ -5892,6 +6262,26 @@ msgstr "Altezza lanterna"
 msgid "editor.inspector.field.lanternTopScale.hkmpp2"
 msgstr "Scala superiore lanterna"
 
+# Source-Hash: 7464eb69b02c406f
+# Review: required
+# AI-Provider: claude-code
+# AI-Model: claude-opus-5-5
+# English: "Leaf color"
+#: packages/nodes/src/i18n/definition-messages.ts
+#, fuzzy
+msgid "editor.inspector.field.leafColor.103kjmm"
+msgstr "Colore delle foglie"
+
+# Source-Hash: 5a8eef541e013b50
+# Review: required
+# AI-Provider: claude-code
+# AI-Model: claude-opus-5-5
+# English: "Leaf size"
+#: packages/nodes/src/i18n/definition-messages.ts
+#, fuzzy
+msgid "editor.inspector.field.leafSize.nq3bxi"
+msgstr "Dimensione delle foglie"
+
 # Source-Hash: 17f854a76ebc033a
 # Review: required
 # AI-Provider: claude-code
@@ -5951,6 +6341,16 @@ msgstr "Sbalzo sinistro"
 #, fuzzy
 msgid "editor.inspector.field.length.1kpdcfp"
 msgstr "Lunghezza"
+
+# Source-Hash: 8c123ab0fa2a8ec8
+# Review: required
+# AI-Provider: claude-code
+# AI-Model: claude-opus-5-5
+# English: "Lichen"
+#: packages/nodes/src/i18n/definition-messages.ts
+#, fuzzy
+msgid "editor.inspector.field.lichen.1upfxqy"
+msgstr "Licheni"
 
 # Source-Hash: d6deaf0ceb9f43af
 # Review: required
@@ -6041,6 +6441,16 @@ msgstr "Abbina materiale del tetto ospite"
 #, fuzzy
 msgid "editor.inspector.field.matchHostRoofStructure.bojht3"
 msgstr "Abbina struttura del tetto ospite"
+
+# Source-Hash: a4803efb5f7bc352
+# Review: required
+# AI-Provider: claude-code
+# AI-Model: claude-opus-5-5
+# English: "Moss"
+#: packages/nodes/src/i18n/definition-messages.ts
+#, fuzzy
+msgid "editor.inspector.field.moss.puxfub"
+msgstr "Muschio"
 
 # Source-Hash: 06b36a09a84fa8b1
 # Review: required
@@ -6161,6 +6571,16 @@ msgstr "Altezza pannello"
 #, fuzzy
 msgid "editor.inspector.field.panelWidth.946581"
 msgstr "Larghezza pannello"
+
+# Source-Hash: b403a5a26744f5ec
+# Review: required
+# AI-Provider: claude-code
+# AI-Model: claude-opus-5-5
+# English: "Pattern"
+#: packages/nodes/src/i18n/definition-messages.ts
+#, fuzzy
+msgid "editor.inspector.field.pattern.1vuws7d"
+msgstr "Disposizione"
 
 # Source-Hash: aca94a3adc0b0f01
 # Review: required
@@ -6592,6 +7012,16 @@ msgstr "Condizione estremità destra"
 msgid "editor.inspector.field.rightOverhang.yqbeft"
 msgstr "Sbalzo destro"
 
+# Source-Hash: a846ba4090dfffe5
+# Review: required
+# AI-Provider: claude-code
+# AI-Model: claude-opus-5-5
+# English: "Rock type"
+#: packages/nodes/src/i18n/definition-messages.ts
+#, fuzzy
+msgid "editor.inspector.field.rockType.f2wywk"
+msgstr "Tipo di roccia"
+
 # Source-Hash: 39c02aa2d97a62ba
 # Review: required
 # AI-Provider: claude-code
@@ -6642,6 +7072,16 @@ msgstr "Tipo di tetto"
 msgid "editor.inspector.field.rotation.ly2rj"
 msgstr "Rotazione"
 
+# Source-Hash: a6a7a36d982b4911
+# Review: required
+# AI-Provider: claude-code
+# AI-Model: claude-opus-5-5
+# English: "Roughness"
+#: packages/nodes/src/i18n/definition-messages.ts
+#, fuzzy
+msgid "editor.inspector.field.roughness.1q2hm6t"
+msgstr "Rugosità"
+
 # Source-Hash: c913b494c3901a17
 # Review: required
 # AI-Provider: claude-code
@@ -6671,6 +7111,16 @@ msgstr "Proporzione"
 #, fuzzy
 msgid "editor.inspector.field.seamDetail.197za48"
 msgstr "Dettaglio giunto"
+
+# Source-Hash: c5defa463b46241a
+# Review: required
+# AI-Provider: claude-code
+# AI-Model: claude-opus-5-5
+# English: "Seed"
+#: packages/nodes/src/i18n/definition-messages.ts
+#, fuzzy
+msgid "editor.inspector.field.seed.1lu3q30"
+msgstr "Seme"
 
 # Source-Hash: 4b2aed9d56cc4dee
 # Review: required
@@ -6962,6 +7412,16 @@ msgstr "Interasse fasce"
 msgid "editor.inspector.field.strapStyle.fh1oy4"
 msgstr "Stile fasce"
 
+# Source-Hash: 239649a4e86e91b8
+# Review: required
+# AI-Provider: claude-code
+# AI-Model: claude-opus-5-5
+# English: "Strata"
+#: packages/nodes/src/i18n/definition-messages.ts
+#, fuzzy
+msgid "editor.inspector.field.strata.35dly4"
+msgstr "Strati"
+
 # Source-Hash: 1a79a485d91f3f28
 # Review: required
 # AI-Provider: claude-code
@@ -7202,6 +7662,16 @@ msgstr "Altezza zoccolo"
 msgid "editor.inspector.field.wallThickness.17wn4iv"
 msgstr "Spessore muro"
 
+# Source-Hash: ba6dea89d42791a8
+# Review: required
+# AI-Provider: claude-code
+# AI-Model: claude-opus-5-5
+# English: "Weathering"
+#: packages/nodes/src/i18n/definition-messages.ts
+#, fuzzy
+msgid "editor.inspector.field.weathering.xdn5ut"
+msgstr "Erosione"
+
 # Source-Hash: 3a0ccd6c46877a87
 # Review: required
 # AI-Provider: claude-code
@@ -7221,6 +7691,16 @@ msgstr "Larghezza"
 #, fuzzy
 msgid "editor.inspector.field.width2.1nqawvr"
 msgstr "Larghezza 2"
+
+# Source-Hash: a16ef3e7a48e3bbf
+# Review: required
+# AI-Provider: claude-code
+# AI-Model: claude-opus-5-5
+# English: "Wind"
+#: packages/nodes/src/i18n/definition-messages.ts
+#, fuzzy
+msgid "editor.inspector.field.wind.154vjmv"
+msgstr "Vento"
 
 # Source-Hash: 6199b641888a83fa
 # Review: required
@@ -7492,6 +7972,16 @@ msgstr "Faccia"
 msgid "editor.inspector.group.fitting.171z1r4"
 msgstr "Raccordo"
 
+# Source-Hash: df1490f97b2a8ed3
+# Review: required
+# AI-Provider: claude-code
+# AI-Model: claude-opus-5-5
+# English: "Flowers"
+#: packages/nodes/src/i18n/definition-messages.ts
+#, fuzzy
+msgid "editor.inspector.group.flowers.2cwnnz"
+msgstr "Fiori"
+
 # Source-Hash: f817c09ef0bb6d69
 # Review: required
 # AI-Provider: claude-code
@@ -7501,6 +7991,16 @@ msgstr "Raccordo"
 #, fuzzy
 msgid "editor.inspector.group.flues.nq6pye"
 msgstr "Canne"
+
+# Source-Hash: d04366bc15791583
+# Review: required
+# AI-Provider: claude-code
+# AI-Model: claude-opus-5-5
+# English: "Foliage"
+#: packages/nodes/src/i18n/definition-messages.ts
+#, fuzzy
+msgid "editor.inspector.group.foliage.166kiw8"
+msgstr "Fogliame"
 
 # Source-Hash: a3c10560fa3c1612
 # Review: required
@@ -7532,6 +8032,16 @@ msgstr "Telaio"
 msgid "editor.inspector.group.geometry.a21os1"
 msgstr "Geometria"
 
+# Source-Hash: 7b805e20b754329f
+# Review: required
+# AI-Provider: claude-code
+# AI-Model: claude-opus-5-5
+# English: "Grass"
+#: packages/nodes/src/i18n/definition-messages.ts
+#, fuzzy
+msgid "editor.inspector.group.grass.ogou1p"
+msgstr "Erba"
+
 # Source-Hash: 7e4a0a38f694be6b
 # Review: required
 # AI-Provider: claude-code
@@ -7541,6 +8051,16 @@ msgstr "Geometria"
 #, fuzzy
 msgid "editor.inspector.group.grid.d8gwxd"
 msgstr "Griglia"
+
+# Source-Hash: 94cc8e9f1ee16edb
+# Review: required
+# AI-Provider: claude-code
+# AI-Model: claude-opus-5-5
+# English: "Ground"
+#: packages/nodes/src/i18n/definition-messages.ts
+#, fuzzy
+msgid "editor.inspector.group.ground.1qwiu8u"
+msgstr "Terreno"
 
 # Source-Hash: 30d8dba84c42040e
 # Review: required
@@ -7591,6 +8111,16 @@ msgstr "Isolamento"
 #, fuzzy
 msgid "editor.inspector.group.lantern.1h7o2xb"
 msgstr "Lanterna"
+
+# Source-Hash: 54800340a0eeab23
+# Review: required
+# AI-Provider: claude-code
+# AI-Model: claude-opus-5-5
+# English: "Layout"
+#: packages/nodes/src/i18n/definition-messages.ts
+#, fuzzy
+msgid "editor.inspector.group.layout.1woj3tr"
+msgstr "Disposizione"
 
 # Source-Hash: cc3d601d59e2e26c
 # Review: required
@@ -7772,6 +8302,16 @@ msgstr "Spalla"
 msgid "editor.inspector.group.size.1a4x3zw"
 msgstr "Dimensione"
 
+# Source-Hash: 44c6466e6907a0b4
+# Review: required
+# AI-Provider: claude-code
+# AI-Model: claude-opus-5-5
+# English: "Stone"
+#: packages/nodes/src/i18n/definition-messages.ts
+#, fuzzy
+msgid "editor.inspector.group.stone.uh2n4q"
+msgstr "Pietra"
+
 # Source-Hash: a20c89205a4448d2
 # Review: required
 # AI-Provider: claude-code
@@ -7851,6 +8391,16 @@ msgstr "Trasforma"
 #, fuzzy
 msgid "editor.inspector.group.trap.1qc7vhe"
 msgstr "Sifone"
+
+# Source-Hash: 32f9f40b4513e783
+# Review: required
+# AI-Provider: claude-code
+# AI-Model: claude-opus-5-5
+# English: "Tree"
+#: packages/nodes/src/i18n/definition-messages.ts
+#, fuzzy
+msgid "editor.inspector.group.tree.1tyhj3p"
+msgstr "Albero"
 
 # Source-Hash: c44f7ab8bbd24858
 # Review: required
@@ -8012,6 +8562,16 @@ msgstr "Entrambi"
 msgid "editor.inspector.option.bottom.9mpruy"
 msgstr "In basso"
 
+# Source-Hash: 15c385e6ebeecb00
+# Review: required
+# AI-Provider: claude-code
+# AI-Model: claude-opus-5-5
+# English: "Boulder"
+#: packages/nodes/src/i18n/definition-messages.ts
+#, fuzzy
+msgid "editor.inspector.option.boulder.lm7olu"
+msgstr "Masso"
+
 # Source-Hash: e9a89a5e4ac8cd61
 # Review: required
 # AI-Provider: claude-code
@@ -8121,6 +8681,16 @@ msgstr "Basamento in cemento"
 #, fuzzy
 msgid "editor.inspector.option.condenser.a74nps"
 msgstr "Condensatore"
+
+# Source-Hash: 81318a19591adf07
+# Review: required
+# AI-Provider: claude-code
+# AI-Model: claude-opus-5-5
+# English: "Conifer"
+#: packages/nodes/src/i18n/definition-messages.ts
+#, fuzzy
+msgid "editor.inspector.option.conifer.12sy81j"
+msgstr "Conifera"
 
 # Source-Hash: 6786ac75cbe9af57
 # Review: required
@@ -8262,6 +8832,16 @@ msgstr "Cupola"
 msgid "editor.inspector.option.double.13h5354"
 msgstr "Doppio"
 
+# Source-Hash: 7bdd81d8d5a2c769
+# Review: required
+# AI-Provider: claude-code
+# AI-Model: claude-opus-5-5
+# English: "Drifts"
+#: packages/nodes/src/i18n/definition-messages.ts
+#, fuzzy
+msgid "editor.inspector.option.drifts.17eavp"
+msgstr "A macchie"
+
 # Source-Hash: 72a84a9762461745
 # Review: required
 # AI-Provider: claude-code
@@ -8322,6 +8902,16 @@ msgstr "Terminale"
 msgid "editor.inspector.option.equalFit.11vw52c"
 msgstr "Adattamento uniforme"
 
+# Source-Hash: c63bf1154bb7909f
+# Review: required
+# AI-Provider: claude-code
+# AI-Model: claude-opus-5-5
+# English: "Faceted"
+#: packages/nodes/src/i18n/definition-messages.ts
+#, fuzzy
+msgid "editor.inspector.option.faceted.1r5ovix"
+msgstr "Sfaccettata"
+
 # Source-Hash: 83579a6e420df2ec
 # Review: required
 # AI-Provider: claude-code
@@ -8341,6 +8931,16 @@ msgstr "Numero fisso"
 #, fuzzy
 msgid "editor.inspector.option.fixedSpacing.hl4dr4"
 msgstr "Interasse fisso"
+
+# Source-Hash: fdc5a4f6a14e8005
+# Review: required
+# AI-Provider: claude-code
+# AI-Model: claude-opus-5-5
+# English: "Fjord"
+#: packages/nodes/src/i18n/definition-messages.ts
+#, fuzzy
+msgid "editor.inspector.option.fjord.6kqv8s"
+msgstr "Fiordo"
 
 # Source-Hash: 9cab4d4c95f63cdd
 # Review: required
@@ -8471,6 +9071,16 @@ msgstr "Telaio in vetro"
 #, fuzzy
 msgid "editor.inspector.option.globe.1avkqoy"
 msgstr "Globo"
+
+# Source-Hash: d0fca28cc77d1c8d
+# Review: required
+# AI-Provider: claude-code
+# AI-Model: claude-opus-5-5
+# English: "Granite"
+#: packages/nodes/src/i18n/definition-messages.ts
+#, fuzzy
+msgid "editor.inspector.option.granite.18t7615"
+msgstr "Granito"
 
 # Source-Hash: 398af4f45ba60c85
 # Review: required
@@ -8742,6 +9352,16 @@ msgstr "Pannello metallico"
 msgid "editor.inspector.option.minimal.fwmiwg"
 msgstr "Minimo"
 
+# Source-Hash: 37d9f63758abdb67
+# Review: required
+# AI-Provider: claude-code
+# AI-Model: claude-opus-5-5
+# English: "Mixed"
+#: packages/nodes/src/i18n/definition-messages.ts
+#, fuzzy
+msgid "editor.inspector.option.mixed.1fii6jc"
+msgstr "Misto"
+
 # Source-Hash: 5d8a5912056f83ce
 # Review: required
 # AI-Provider: claude-code
@@ -8751,6 +9371,26 @@ msgstr "Minimo"
 #, fuzzy
 msgid "editor.inspector.option.mono.oszvd6"
 msgstr "Mono"
+
+# Source-Hash: 613a92669ddd77da
+# Review: required
+# AI-Provider: claude-code
+# AI-Model: claude-opus-5-5
+# English: "Mulch"
+#: packages/nodes/src/i18n/definition-messages.ts
+#, fuzzy
+msgid "editor.inspector.option.mulch.1xqhdoq"
+msgstr "Pacciamatura"
+
+# Source-Hash: 7929bdf68e7d00cf
+# Review: required
+# AI-Provider: claude-code
+# AI-Model: claude-opus-5-5
+# English: "Multistem"
+#: packages/nodes/src/i18n/definition-messages.ts
+#, fuzzy
+msgid "editor.inspector.option.multistem.3bsvcn"
+msgstr "Multifusto"
 
 # Source-Hash: f2953d2931e36d0c
 # Review: required
@@ -8992,6 +9632,16 @@ msgstr "Griglia di ritorno"
 msgid "editor.inspector.option.right.8humpx"
 msgstr "Destra"
 
+# Source-Hash: 9b114eb978f015f3
+# Review: required
+# AI-Provider: claude-code
+# AI-Model: claude-opus-5-5
+# English: "River"
+#: packages/nodes/src/i18n/definition-messages.ts
+#, fuzzy
+msgid "editor.inspector.option.river.1u771dd"
+msgstr "Fiume"
+
 # Source-Hash: ad0457800a1f0eb4
 # Review: required
 # AI-Provider: claude-code
@@ -9011,6 +9661,16 @@ msgstr "Tondo"
 #, fuzzy
 msgid "editor.inspector.option.rounded.199nwpm"
 msgstr "Arrotondato"
+
+# Source-Hash: c913b494c3901a17
+# Review: required
+# AI-Provider: claude-code
+# AI-Model: claude-opus-5-5
+# English: "Rows"
+#: packages/nodes/src/i18n/definition-messages.ts
+#, fuzzy
+msgid "editor.inspector.option.rows.1ba1neg"
+msgstr "File"
 
 # Source-Hash: dc67a1cdb2482f23
 # Review: required
@@ -9182,6 +9842,16 @@ msgstr "Pendenza"
 msgid "editor.inspector.option.sloped.lo4sh0"
 msgstr "Inclinato"
 
+# Source-Hash: fa3774de133240ba
+# Review: required
+# AI-Provider: claude-code
+# AI-Model: claude-opus-5-5
+# English: "Soil"
+#: packages/nodes/src/i18n/definition-messages.ts
+#, fuzzy
+msgid "editor.inspector.option.soil.12gbeoy"
+msgstr "Terra"
+
 # Source-Hash: ef3e765e692faf4c
 # Review: required
 # AI-Provider: claude-code
@@ -9232,6 +9902,16 @@ msgstr "Paraspruzzi"
 msgid "editor.inspector.option.spread.1g1zysu"
 msgstr "Diffuso"
 
+# Source-Hash: 33bc4c6dfdecc051
+# Review: required
+# AI-Provider: claude-code
+# AI-Model: claude-opus-5-5
+# English: "Spreading"
+#: packages/nodes/src/i18n/definition-messages.ts
+#, fuzzy
+msgid "editor.inspector.option.spreading.is7i8y"
+msgstr "Espansa"
+
 # Source-Hash: 39287346366fc206
 # Review: required
 # AI-Provider: claude-code
@@ -9241,6 +9921,16 @@ msgstr "Diffuso"
 #, fuzzy
 msgid "editor.inspector.option.square.1xl1lk6"
 msgstr "Quadrato"
+
+# Source-Hash: c203c84eee18c0f6
+# Review: required
+# AI-Provider: claude-code
+# AI-Model: claude-opus-5-5
+# English: "Stacked"
+#: packages/nodes/src/i18n/definition-messages.ts
+#, fuzzy
+msgid "editor.inspector.option.stacked.13qbfby"
+msgstr "Impilata"
 
 # Source-Hash: 53d7084bc41c1ad6
 # Review: required
@@ -9272,6 +9962,16 @@ msgstr "Standard"
 msgid "editor.inspector.option.start.30xvgf"
 msgstr "Inizio"
 
+# Source-Hash: 5ff84f36f12a9a30
+# Review: required
+# AI-Provider: claude-code
+# AI-Model: claude-opus-5-5
+# English: "Steel"
+#: packages/nodes/src/i18n/definition-messages.ts
+#, fuzzy
+msgid "editor.inspector.option.steel.1ea4gpw"
+msgstr "Acciaio"
+
 # Source-Hash: ed3989f23a2d185e
 # Review: required
 # AI-Provider: claude-code
@@ -9291,6 +9991,26 @@ msgstr "Gradino"
 #, fuzzy
 msgid "editor.inspector.option.stepped.naxzh0"
 msgstr "A gradini"
+
+# Source-Hash: be7f62fe8db75b55
+# Review: required
+# AI-Provider: claude-code
+# AI-Model: claude-opus-5-5
+# English: "Stepping"
+#: packages/nodes/src/i18n/definition-messages.ts
+#, fuzzy
+msgid "editor.inspector.option.stepping.606bwz"
+msgstr "A gradini"
+
+# Source-Hash: 44c6466e6907a0b4
+# Review: required
+# AI-Provider: claude-code
+# AI-Model: claude-opus-5-5
+# English: "Stone"
+#: packages/nodes/src/i18n/definition-messages.ts
+#, fuzzy
+msgid "editor.inspector.option.stone.uh2n4q"
+msgstr "Pietra"
 
 # Source-Hash: 4ee35f740730ae87
 # Review: required
@@ -9392,6 +10112,16 @@ msgstr "Superiore"
 msgid "editor.inspector.option.transition.1rziz9e"
 msgstr "Transizione"
 
+# Source-Hash: 798f6822fbf3a89a
+# Review: required
+# AI-Provider: claude-code
+# AI-Model: claude-opus-5-5
+# English: "Upright"
+#: packages/nodes/src/i18n/definition-messages.ts
+#, fuzzy
+msgid "editor.inspector.option.upright.136p3r6"
+msgstr "Eretta"
+
 # Source-Hash: 04bc0909a133a7e9
 # Review: required
 # AI-Provider: claude-code
@@ -9401,6 +10131,16 @@ msgstr "Transizione"
 #, fuzzy
 msgid "editor.inspector.option.vent.xda5j2"
 msgstr "Sfiato"
+
+# Source-Hash: 85f03965690cbb06
+# Review: required
+# AI-Provider: claude-code
+# AI-Model: claude-opus-5-5
+# English: "Volcanic"
+#: packages/nodes/src/i18n/definition-messages.ts
+#, fuzzy
+msgid "editor.inspector.option.volcanic.yuogew"
+msgstr "Vulcanica"
 
 # Source-Hash: 7eee9aff0dd520b6
 # Review: required
@@ -9461,6 +10201,26 @@ msgstr "Mensola a muro"
 #, fuzzy
 msgid "editor.inspector.option.waste.3xrp79"
 msgstr "Scarico"
+
+# Source-Hash: dde80d93c36805ce
+# Review: required
+# AI-Provider: claude-code
+# AI-Model: claude-opus-5-5
+# English: "Weathered"
+#: packages/nodes/src/i18n/definition-messages.ts
+#, fuzzy
+msgid "editor.inspector.option.weathered.1rrqhyq"
+msgstr "Erosa"
+
+# Source-Hash: e7dbb75458d3c989
+# Review: required
+# AI-Provider: claude-code
+# AI-Model: claude-opus-5-5
+# English: "Weeping"
+#: packages/nodes/src/i18n/definition-messages.ts
+#, fuzzy
+msgid "editor.inspector.option.weeping.1kqivx8"
+msgstr "Piangente"
 
 # Source-Hash: 00249876bb37079f
 # Review: required
@@ -10080,6 +10840,16 @@ msgstr "Recinzione singola"
 msgid "editor.lib.continuation.walls"
 msgstr "Muri"
 
+# Source-Hash: af3f2a0025aa014b
+# Review: required
+# AI-Provider: claude-code
+# AI-Model: claude-opus-5-5
+# English: "Comment"
+#: packages/editor/src/lib/hud-title.ts
+#, fuzzy
+msgid "editor.lib.hudTitle.comment"
+msgstr "Commento"
+
 # Source-Hash: 4e4f1a24e4a9d61e
 # Review: required
 # AI-Provider: claude-code
@@ -10370,11 +11140,11 @@ msgstr "Muri"
 msgid "editor.mechanismAction"
 msgstr "{action, select, close {Chiudi} open {Apri} stop {Ferma} other {Avvia}}"
 
-# English: "{action, select, close {Close shutters} other {Open shutters}}"
 # Source-Hash: a27a681402247b03
 # Review: required
 # AI-Provider: claude-code
 # AI-Model: claude-sonnet-5-5
+# English: "{action, select, close {Close shutters} other {Open shutters}}"
 #: packages/editor/src/components/editor/registry-action-contributions.tsx
 #, fuzzy
 msgid "editor.mechanismPartAction.shutters"
@@ -13476,45 +14246,65 @@ msgstr "Elimina regione"
 msgid "editor.panels.wallRegionList.paintRegions"
 msgstr "Dipingi regioni"
 
-# English: "Angle"
 # Source-Hash: c69865ec5d9d1ac9
 # Review: required
 # AI-Provider: claude-code
 # AI-Model: claude-sonnet-5-5
+# English: "Angle"
 #: packages/editor/src/store/use-placement-typing.ts
 #, fuzzy
 msgid "editor.placementTyping.angle"
 msgstr "Angolo"
 
-# English: "Distance"
 # Source-Hash: fe7ddb094aa8ff4d
 # Review: required
 # AI-Provider: claude-code
 # AI-Model: claude-sonnet-5-5
+# English: "Distance"
 #: packages/editor/src/store/use-placement-typing.ts
 #, fuzzy
 msgid "editor.placementTyping.distance"
 msgstr "Distanza"
 
-# English: "Length"
 # Source-Hash: 643687bc3adaac76
 # Review: required
 # AI-Provider: claude-code
 # AI-Model: claude-sonnet-5-5
+# English: "Length"
 #: packages/editor/src/store/use-placement-typing.ts
 #, fuzzy
 msgid "editor.placementTyping.length"
 msgstr "Lunghezza"
 
-# English: "Offset"
 # Source-Hash: 0f0e13abf9b2bb67
 # Review: required
 # AI-Provider: claude-code
 # AI-Model: claude-sonnet-5-5
+# English: "Offset"
 #: packages/editor/src/store/use-placement-typing.ts
 #, fuzzy
 msgid "editor.placementTyping.offset"
 msgstr "Scostamento"
+
+# Source-Hash: 39096017e54e1b02
+# Review: required
+# AI-Provider: claude-code
+# AI-Model: claude-opus-5-5
+# English: "Colour map & scene layers captured"
+#: packages/editor/src/components/point-ask/bubble.tsx
+#, fuzzy
+msgid "editor.pointAsk.bubble.colourMapCaptured"
+msgstr "Mappa colori e livelli della scena acquisiti"
+
+# Source-Hash: c0276310a9eaec76
+# Review: required
+# AI-Provider: claude-code
+# AI-Model: claude-opus-5-5
+# English: "Click anywhere or drag an area to comment"
+#: packages/editor/src/components/point-ask/mode-pill.tsx
+#, fuzzy
+msgid "editor.pointAsk.modePill.clickOrDragToComment"
+msgstr "Fai clic in un punto o trascina un'area per commentare"
 
 # Source-Hash: 89ee318aad485f83
 # Review: required
@@ -14497,11 +15287,11 @@ msgstr "Cabina armadio"
 msgid "editor.roomName.workshop"
 msgstr "Laboratorio"
 
-# English: "Still loading the project. Editing is paused until it finishes."
 # Source-Hash: 4323751093d4c560
 # Review: required
 # AI-Provider: claude-code
 # AI-Model: claude-sonnet-5-5
+# English: "Still loading the project. Editing is paused until it finishes."
 #: packages/editor/src/components/editor/index.tsx
 #, fuzzy
 msgid "editor.sceneData.pending"
@@ -15417,62 +16207,62 @@ msgstr "Aggiorna istantanea"
 msgid "editor.sidebar.panels.zonePanel.viewSnapshot"
 msgstr "Vedi istantanea"
 
-# English: "Browse plugins"
 # Source-Hash: 7890c110650ad1e5
 # Review: required
 # AI-Provider: claude-code
 # AI-Model: claude-sonnet-5-5
+# English: "Browse plugins"
 #: packages/editor/src/components/ui/sidebar/plugins-menu-panel.tsx
 #, fuzzy
 msgid "editor.sidebar.pluginsMenu.browse"
 msgstr "Sfoglia i plugin"
 
-# English: "No plugins in this project yet."
 # Source-Hash: fd7380e83e3c88b3
 # Review: required
 # AI-Provider: claude-code
 # AI-Model: claude-sonnet-5-5
+# English: "No plugins in this project yet."
 #: packages/editor/src/components/ui/sidebar/plugins-menu-panel.tsx
 #, fuzzy
 msgid "editor.sidebar.pluginsMenu.empty"
 msgstr "Nessun plugin in questo progetto."
 
-# English: "Hide menu"
 # Source-Hash: 8284b6d9e4c05fb1
 # Review: required
 # AI-Provider: claude-code
 # AI-Model: claude-sonnet-5-5
+# English: "Hide menu"
 #: packages/editor/src/components/ui/sidebar/tab-bar.tsx
 #, fuzzy
 msgid "editor.sidebar.sideMenu.hide"
 msgstr "Nascondi menu"
 
-# English: "Plugins"
 # Source-Hash: 9fc7a39bc32f287a
 # Review: required
 # AI-Provider: claude-code
 # AI-Model: claude-sonnet-5-5
+# English: "Plugins"
 #: packages/editor/src/components/editor/index.tsx
 #: packages/editor/src/components/ui/sidebar/use-plugin-panels.tsx
 #, fuzzy
 msgid "editor.sidebar.sideMenu.plugins"
 msgstr "Plugin"
 
-# English: "Show menu"
 # Source-Hash: 5e1ae5cd25820c60
 # Review: required
 # AI-Provider: claude-code
 # AI-Model: claude-sonnet-5-5
+# English: "Show menu"
 #: packages/editor/src/components/ui/sidebar/tab-bar.tsx
 #, fuzzy
 msgid "editor.sidebar.sideMenu.showLabel"
 msgstr "Mostra menu"
 
-# English: "Close panel"
 # Source-Hash: 316a5e154c1e0257
 # Review: required
 # AI-Provider: claude-code
 # AI-Model: claude-sonnet-5-5
+# English: "Close panel"
 #: packages/editor/src/components/editor/editor-layout-v2.tsx
 #, fuzzy
 msgid "editor.sidebar.toolDock.close"
@@ -15587,6 +16377,26 @@ msgstr "Un muro curvo non accetta finestre d'angolo"
 #, fuzzy
 msgid "editor.toolHint.addACornerClickTheFirst.o4r67t"
 msgstr "Aggiungi un angolo · clicca il primo per chiudere"
+
+# Source-Hash: aedcabbf1af8324a
+# Review: required
+# AI-Provider: claude-code
+# AI-Model: claude-opus-5-5
+# English: "Add an outline point"
+#: packages/nodes/src/i18n/definition-messages.ts
+#, fuzzy
+msgid "editor.toolHint.addAnOutlinePoint.18dq97f"
+msgstr "Aggiungi un punto del contorno"
+
+# Source-Hash: dce8675337efc35e
+# Review: required
+# AI-Provider: claude-code
+# AI-Model: claude-opus-5-5
+# English: "Add a point of the hedge"
+#: packages/nodes/src/i18n/definition-messages.ts
+#, fuzzy
+msgid "editor.toolHint.addAPointOfTheHedge.xrlpu0"
+msgstr "Aggiungi un punto della siepe"
 
 # Source-Hash: 6a0745dd047b149a
 # Review: required
@@ -15887,6 +16697,16 @@ msgstr "Completa i riferimenti multipunto"
 #, fuzzy
 msgid "editor.toolHint.finishSlab.xmnm8e"
 msgstr "Completa solaio"
+
+# Source-Hash: 42e47b2f0d97aa75
+# Review: required
+# AI-Provider: claude-code
+# AI-Model: claude-opus-5-5
+# English: "Finish the lawn"
+#: packages/nodes/src/i18n/definition-messages.ts
+#, fuzzy
+msgid "editor.toolHint.finishTheLawn.1dp3a41"
+msgstr "Completa il prato"
 
 # Source-Hash: 66ed7c7598d3aa29
 # Review: required
@@ -16258,6 +17078,16 @@ msgstr "Qui non c'è nessun muro"
 msgid "editor.toolHint.numberOfCutsScrollOrClick.1kqe84b"
 msgstr "Numero di tagli — scorri o clicca per cambiare"
 
+# Source-Hash: 3814dbe813c23ece
+# Review: required
+# AI-Provider: claude-code
+# AI-Model: claude-opus-5-5
+# English: "Paint one stroke"
+#: packages/nodes/src/i18n/definition-messages.ts
+#, fuzzy
+msgid "editor.toolHint.paintOneStroke.1si1g1"
+msgstr "Dipingi una pennellata"
+
 # Source-Hash: af01bde3ae4b7e59
 # Review: required
 # AI-Provider: claude-code
@@ -16287,6 +17117,16 @@ msgstr "Diametro tubo giù / su"
 #, fuzzy
 msgid "editor.toolHint.placeAndContinue.qfwkrq"
 msgstr "Posiziona e continua"
+
+# Source-Hash: c0a68121e629d5ad
+# Review: required
+# AI-Provider: claude-code
+# AI-Model: claude-opus-5-5
+# English: "Place a rock"
+#: packages/nodes/src/i18n/definition-messages.ts
+#, fuzzy
+msgid "editor.toolHint.placeARock.ip784s"
+msgstr "Posiziona una roccia"
 
 # Source-Hash: c6cda39e2e4b5d3a
 # Review: required
@@ -16657,6 +17497,36 @@ msgstr "Posiziona finestra sul muro"
 #, fuzzy
 msgid "editor.toolHint.placeWithoutTheCornerSnap.1nifqew"
 msgstr "Posiziona senza l'aggancio d'angolo"
+
+# Source-Hash: 57f8f1538625f81c
+# Review: required
+# AI-Provider: claude-code
+# AI-Model: claude-opus-5-5
+# English: "Plant it"
+#: packages/nodes/src/i18n/definition-messages.ts
+#, fuzzy
+msgid "editor.toolHint.plantIt.cwzva3"
+msgstr "Pianta qui"
+
+# Source-Hash: dccce8abb5f13451
+# Review: required
+# AI-Provider: claude-code
+# AI-Model: claude-opus-5-5
+# English: "Plant the bed"
+#: packages/nodes/src/i18n/definition-messages.ts
+#, fuzzy
+msgid "editor.toolHint.plantTheBed.r4x8fy"
+msgstr "Pianta l'aiuola"
+
+# Source-Hash: 9004b94324e6fa3a
+# Review: required
+# AI-Provider: claude-code
+# AI-Model: claude-opus-5-5
+# English: "Plant the tree"
+#: packages/nodes/src/i18n/definition-messages.ts
+#, fuzzy
+msgid "editor.toolHint.plantTheTree.bl41e3"
+msgstr "Pianta l'albero"
 
 # Source-Hash: dd2ea442152dca5b
 # Review: required
@@ -17158,6 +18028,16 @@ msgstr "Stile: Griglia larga"
 msgid "editor.toolHint.switchRotationAxisYXZ.15lohm6"
 msgstr "Cambia asse di rotazione (Y → X → Z)"
 
+# Source-Hash: c701017a3c204f10
+# Review: required
+# AI-Provider: claude-code
+# AI-Model: claude-opus-5-5
+# English: "Take the last point back"
+#: packages/nodes/src/i18n/definition-messages.ts
+#, fuzzy
+msgid "editor.toolHint.takeTheLastPointBack.1bfgd5k"
+msgstr "Togli l'ultimo punto"
+
 # Source-Hash: d650c71e042c2598
 # Review: required
 # AI-Provider: claude-code
@@ -17388,11 +18268,11 @@ msgstr "Tipo: Singola anta scorrevole"
 msgid "editor.toolHint.typeSliding.nwmr3f"
 msgstr "Tipo: Scorrevole"
 
-# English: "Type: Tilt and Turn"
 # Source-Hash: 72d0a3b22316c870
 # Review: required
 # AI-Provider: claude-code
 # AI-Model: claude-sonnet-5-5
+# English: "Type: Tilt and Turn"
 #: packages/nodes/src/i18n/definition-messages.ts
 #, fuzzy
 msgid "editor.toolHint.typeTiltAndTurn.5rrbaw"
@@ -17458,11 +18338,11 @@ msgstr "Lunghezza: {field} m"
 msgid "editor.tools.distribution.distributionRunTool.tabDirection"
 msgstr "Tab: direzione"
 
-# English: "Target elevation: {elevation} m · click or Enter to place"
 # Source-Hash: adbe2d112b739871
 # Review: required
 # AI-Provider: claude-code
 # AI-Model: claude-sonnet-5-5
+# English: "Target elevation: {elevation} m · click or Enter to place"
 #: packages/editor/src/components/tools/distribution/distribution-run-tool.tsx
 #, fuzzy
 msgid "editor.tools.distribution.distributionRunTool.targetElevation"
@@ -17477,6 +18357,36 @@ msgstr "Quota di destinazione: {elevation} m · clicca o premi Invio per posizio
 #, fuzzy
 msgid "editor.tools.distribution.distributionRunTool.typeALength"
 msgstr "scrivi una lunghezza"
+
+# Source-Hash: 9e84d6d7b9885c4f
+# Review: required
+# AI-Provider: claude-code
+# AI-Model: claude-opus-5-5
+# English: "Loading…"
+#: packages/editor/src/components/editor/views/host-view.tsx
+#, fuzzy
+msgid "editor.views.hostView.loading"
+msgstr "Caricamento…"
+
+# Source-Hash: 82135a9b9cb5b990
+# Review: required
+# AI-Provider: claude-code
+# AI-Model: claude-opus-5-5
+# English: "Its plugin isn't installed in this project."
+#: packages/editor/src/components/editor/views/host-view.tsx
+#, fuzzy
+msgid "editor.views.hostView.pluginNotInstalled"
+msgstr "Il suo plugin non è installato in questo progetto."
+
+# Source-Hash: 28c0cec10097d476
+# Review: required
+# AI-Provider: claude-code
+# AI-Model: claude-opus-5-5
+# English: "This view isn't available"
+#: packages/editor/src/components/editor/views/host-view.tsx
+#, fuzzy
+msgid "editor.views.hostView.viewUnavailable"
+msgstr "Questa vista non è disponibile"
 
 # Source-Hash: 9fc7a39bc32f287a
 # Review: human
@@ -17541,6 +18451,17 @@ msgstr "Chiudi {label}"
 #, fuzzy
 msgid "editor.views.viewBar.closeSplit"
 msgstr "Chiudi divisione (\\)"
+
+# Source-Hash: cfde21b205adf4e2
+# Review: required
+# AI-Provider: claude-code
+# AI-Model: claude-opus-5-5
+# English: "Close this view"
+#: packages/editor/src/components/editor/views/host-view.tsx
+#: packages/editor/src/components/editor/views/view-bar.tsx
+#, fuzzy
+msgid "editor.views.viewBar.closeUnavailableView"
+msgstr "Chiudi questa vista"
 
 # Source-Hash: 94cc8e9f1ee16edb
 # Review: required
@@ -17656,6 +18577,26 @@ msgstr "Dividi"
 msgid "editor.views.viewBar.swapPanes"
 msgstr "Scambia riquadri"
 
+# Source-Hash: 4f9e7d62de22491d
+# Review: required
+# AI-Provider: claude-code
+# AI-Model: claude-opus-5-5
+# English: "Unavailable view"
+#: packages/editor/src/components/editor/views/view-bar.tsx
+#, fuzzy
+msgid "editor.views.viewBar.unavailableView"
+msgstr "Vista non disponibile"
+
+# Source-Hash: ff96a36780310b0b
+# Review: required
+# AI-Provider: claude-code
+# AI-Model: claude-opus-5-5
+# English: "{label} isn't available in this project"
+#: packages/editor/src/components/editor/views/view-bar.tsx
+#, fuzzy
+msgid "editor.views.viewBar.unavailableViewTitle"
+msgstr "{label} non è disponibile in questo progetto"
+
 # Source-Hash: 9781bcdb7a8549e2
 # Review: required
 # AI-Provider: claude-code
@@ -17696,51 +18637,61 @@ msgstr "Vela il terreno sopra un piano sotto il livello"
 msgid "editor.views.viewBar.views"
 msgstr "Viste"
 
-# English: "boost"
+# Source-Hash: 1ac494e5da5f59df
+# Review: required
+# AI-Provider: claude-code
+# AI-Model: claude-opus-5-5
+# English: "comment"
+#: packages/editor/src/components/editor/first-person-controls.tsx
+#, fuzzy
+msgid "editor.walkthroughHud.comment"
+msgstr "commento"
+
 # Source-Hash: e33e472c5ffcf14d
 # Review: required
 # AI-Provider: claude-code
 # AI-Model: claude-sonnet-5-5
+# English: "boost"
 #: packages/viewer/src/ui/components/walkthrough-hud.tsx
 #, fuzzy
 msgid "editor.walkthroughHud.drone.boost"
 msgstr "accelera"
 
-# English: "down"
 # Source-Hash: de3ab95e50ad3796
 # Review: required
 # AI-Provider: claude-code
 # AI-Model: claude-sonnet-5-5
+# English: "down"
 #: packages/viewer/src/ui/components/walkthrough-hud.tsx
 #, fuzzy
 msgid "editor.walkthroughHud.drone.down"
 msgstr "giù"
 
-# English: "move"
 # Source-Hash: c1becffaa3515c69
 # Review: required
 # AI-Provider: claude-code
 # AI-Model: claude-sonnet-5-5
+# English: "move"
 #: packages/viewer/src/ui/components/walkthrough-hud.tsx
 #, fuzzy
 msgid "editor.walkthroughHud.drone.move"
 msgstr "muovi"
 
-# English: "slow"
 # Source-Hash: fb18aad9822de902
 # Review: required
 # AI-Provider: claude-code
 # AI-Model: claude-sonnet-5-5
+# English: "slow"
 #: packages/viewer/src/ui/components/walkthrough-hud.tsx
 #, fuzzy
 msgid "editor.walkthroughHud.drone.slow"
 msgstr "rallenta"
 
-# English: "up"
 # Source-Hash: 5cc8d1cb43ae1748
 # Review: required
 # AI-Provider: claude-code
 # AI-Model: claude-sonnet-5-5
+# English: "up"
 #: packages/viewer/src/ui/components/walkthrough-hud.tsx
 #, fuzzy
 msgid "editor.walkthroughHud.drone.up"
@@ -21653,11 +22604,11 @@ msgstr "Colonna"
 msgid "node.column.panel.actions"
 msgstr "Azioni"
 
-# English: "All"
 # Source-Hash: 663175a9c461a96d
 # Review: required
 # AI-Provider: claude-code
 # AI-Model: claude-sonnet-5-5
+# English: "All"
 #: packages/nodes/src/column/panel.tsx
 #, fuzzy
 msgid "node.column.panel.all"
@@ -21673,91 +22624,91 @@ msgstr "Tutti"
 msgid "node.column.panel.applyProportion"
 msgstr "Applica proporzione…"
 
-# English: "Arched"
 # Source-Hash: 63cbda7b09662368
 # Review: required
 # AI-Provider: claude-code
 # AI-Model: claude-sonnet-5-5
+# English: "Arched"
 #: packages/nodes/src/column/panel.tsx
 #, fuzzy
 msgid "node.column.panel.arched"
 msgstr "Ad arco"
 
-# English: "Baluster"
 # Source-Hash: d11dffc2c5b0f50a
 # Review: required
 # AI-Provider: claude-code
 # AI-Model: claude-sonnet-5-5
+# English: "Baluster"
 #: packages/nodes/src/column/panel.tsx
 #, fuzzy
 msgid "node.column.panel.baluster"
 msgstr "Balaustro"
 
-# English: "Band Scale"
 # Source-Hash: a8fdf969f566a554
 # Review: required
 # AI-Provider: claude-code
 # AI-Model: claude-sonnet-5-5
+# English: "Band Scale"
 #: packages/nodes/src/column/panel.tsx
 #, fuzzy
 msgid "node.column.panel.bandScale"
 msgstr "Scala della fascia"
 
-# English: "Base"
 # Source-Hash: fadada809e27477c
 # Review: required
 # AI-Provider: claude-code
 # AI-Model: claude-sonnet-5-5
+# English: "Base"
 #: packages/nodes/src/column/panel.tsx
 #, fuzzy
 msgid "node.column.panel.base"
 msgstr "Base"
 
-# English: "Base Carving"
 # Source-Hash: fca555ac84223bd4
 # Review: required
 # AI-Provider: claude-code
 # AI-Model: claude-sonnet-5-5
+# English: "Base Carving"
 #: packages/nodes/src/column/panel.tsx
 #, fuzzy
 msgid "node.column.panel.baseCarvingLevel"
 msgstr "Intaglio della base"
 
-# English: "Base Height"
 # Source-Hash: fa9118f6f4f020d7
 # Review: required
 # AI-Provider: claude-code
 # AI-Model: claude-sonnet-5-5
+# English: "Base Height"
 #: packages/nodes/src/column/panel.tsx
 #, fuzzy
 msgid "node.column.panel.baseHeight"
 msgstr "Altezza della base"
 
-# English: "Base Ribs"
 # Source-Hash: efb74250b7929566
 # Review: required
 # AI-Provider: claude-code
 # AI-Model: claude-sonnet-5-5
+# English: "Base Ribs"
 #: packages/nodes/src/column/panel.tsx
 #, fuzzy
 msgid "node.column.panel.baseRibCount"
 msgstr "Nervature della base"
 
-# English: "Base style"
 # Source-Hash: 1cc2da12e8463e85
 # Review: required
 # AI-Provider: claude-code
 # AI-Model: claude-sonnet-5-5
+# English: "Base style"
 #: packages/nodes/src/column/panel.tsx
 #, fuzzy
 msgid "node.column.panel.baseStyle"
 msgstr "Stile della base"
 
-# English: "Bottom Scale"
 # Source-Hash: 971207d7a9e0d8a9
 # Review: required
 # AI-Provider: claude-code
 # AI-Model: claude-sonnet-5-5
+# English: "Bottom Scale"
 #: packages/nodes/src/column/panel.tsx
 #, fuzzy
 msgid "node.column.panel.bottomScale"
@@ -21773,21 +22724,21 @@ msgstr "Scala inferiore"
 msgid "node.column.panel.bottomSpread"
 msgstr "Apertura base"
 
-# English: "Bracket Depth"
 # Source-Hash: 35b35cd49111ba44
 # Review: required
 # AI-Provider: claude-code
 # AI-Model: claude-sonnet-5-5
+# English: "Bracket Depth"
 #: packages/nodes/src/column/panel.tsx
 #, fuzzy
 msgid "node.column.panel.bracketDepth"
 msgstr "Profondità della mensola"
 
-# English: "Bracket Tiers"
 # Source-Hash: 06e2dd9a165502bd
 # Review: required
 # AI-Provider: claude-code
 # AI-Model: claude-sonnet-5-5
+# English: "Bracket Tiers"
 #: packages/nodes/src/column/panel.tsx
 #, fuzzy
 msgid "node.column.panel.bracketTierCount"
@@ -21803,81 +22754,81 @@ msgstr "Ordini della mensola"
 msgid "node.column.panel.bulged"
 msgstr "Rigonfia"
 
-# English: "Bulge Ratio"
 # Source-Hash: 83ac65ddce825df7
 # Review: required
 # AI-Provider: claude-code
 # AI-Model: claude-sonnet-5-5
+# English: "Bulge Ratio"
 #: packages/nodes/src/column/panel.tsx
 #, fuzzy
 msgid "node.column.panel.bulgeRatio"
 msgstr "Rapporto di rigonfiamento"
 
-# English: "Capital"
 # Source-Hash: 4c56ade213b88ed0
 # Review: required
 # AI-Provider: claude-code
 # AI-Model: claude-sonnet-5-5
+# English: "Capital"
 #: packages/nodes/src/column/panel.tsx
 #, fuzzy
 msgid "node.column.panel.capital"
 msgstr "Capitello"
 
-# English: "Capital Carving"
 # Source-Hash: 3b969fb1765c3f6c
 # Review: required
 # AI-Provider: claude-code
 # AI-Model: claude-sonnet-5-5
+# English: "Capital Carving"
 #: packages/nodes/src/column/panel.tsx
 #, fuzzy
 msgid "node.column.panel.capitalCarvingLevel"
 msgstr "Intaglio del capitello"
 
-# English: "Capital Height"
 # Source-Hash: 8ae9489f57d43033
 # Review: required
 # AI-Provider: claude-code
 # AI-Model: claude-sonnet-5-5
+# English: "Capital Height"
 #: packages/nodes/src/column/panel.tsx
 #, fuzzy
 msgid "node.column.panel.capitalHeight"
 msgstr "Altezza del capitello"
 
-# English: "Capital style"
 # Source-Hash: f286eccc906eb8aa
 # Review: required
 # AI-Provider: claude-code
 # AI-Model: claude-sonnet-5-5
+# English: "Capital style"
 #: packages/nodes/src/column/panel.tsx
 #, fuzzy
 msgid "node.column.panel.capitalStyle"
 msgstr "Stile del capitello"
 
-# English: "Carving placement"
 # Source-Hash: 7886120117de9a5e
 # Review: required
 # AI-Provider: claude-code
 # AI-Model: claude-sonnet-5-5
+# English: "Carving placement"
 #: packages/nodes/src/column/panel.tsx
 #, fuzzy
 msgid "node.column.panel.carvingPlacement"
 msgstr "Posizione dell’intaglio"
 
-# English: "Choose a material, then click the surface to paint."
 # Source-Hash: 37ec08bc0ec0c613
 # Review: required
 # AI-Provider: claude-code
 # AI-Model: claude-sonnet-5-5
+# English: "Choose a material, then click the surface to paint."
 #: packages/nodes/src/column/panel.tsx
 #, fuzzy
 msgid "node.column.panel.chooseAMaterialThenClickThe"
 msgstr "Scegli un materiale, poi clicca sulla superficie per applicarlo."
 
-# English: "Cluster"
 # Source-Hash: a5fe146d6adf0818
 # Review: required
 # AI-Provider: claude-code
 # AI-Model: claude-sonnet-5-5
+# English: "Cluster"
 #: packages/nodes/src/column/panel.tsx
 #, fuzzy
 msgid "node.column.panel.cluster"
@@ -21893,21 +22844,21 @@ msgstr "Fascio"
 msgid "node.column.panel.column"
 msgstr "Colonna"
 
-# English: "Column proportions"
 # Source-Hash: 5a4d3e868b707a7f
 # Review: required
 # AI-Provider: claude-code
 # AI-Model: claude-sonnet-5-5
+# English: "Column proportions"
 #: packages/nodes/src/column/panel.tsx
 #, fuzzy
 msgid "node.column.panel.columnProportions"
 msgstr "Proporzioni della colonna"
 
-# English: "Column style"
 # Source-Hash: 99e7e0e07220b6f0
 # Review: required
 # AI-Provider: claude-code
 # AI-Model: claude-sonnet-5-5
+# English: "Column style"
 #: packages/nodes/src/column/panel.tsx
 #, fuzzy
 msgid "node.column.panel.columnStyle"
@@ -21923,21 +22874,21 @@ msgstr "Stile della colonna"
 msgid "node.column.panel.connectorPlates"
 msgstr "Piastre di collegamento"
 
-# English: "Corinthian Leaf"
 # Source-Hash: 054e9bc6519e4829
 # Review: required
 # AI-Provider: claude-code
 # AI-Model: claude-sonnet-5-5
+# English: "Corinthian Leaf"
 #: packages/nodes/src/column/panel.tsx
 #, fuzzy
 msgid "node.column.panel.corinthianLeaf"
 msgstr "Foglia corinzia"
 
-# English: "Cross section"
 # Source-Hash: 03ade8d3de1369be
 # Review: required
 # AI-Provider: claude-code
 # AI-Model: claude-sonnet-5-5
+# English: "Cross section"
 #: packages/nodes/src/column/panel.tsx
 #, fuzzy
 msgid "node.column.panel.crossSection"
@@ -21963,61 +22914,61 @@ msgstr "Elimina"
 msgid "node.column.panel.depth"
 msgstr "Profondità"
 
-# English: "Depth Scale"
 # Source-Hash: c7c1212a7d3fb04c
 # Review: required
 # AI-Provider: claude-code
 # AI-Model: claude-sonnet-5-5
+# English: "Depth Scale"
 #: packages/nodes/src/column/panel.tsx
 #, fuzzy
 msgid "node.column.panel.depthScale"
 msgstr "Scala della profondità"
 
-# English: "Depth Span"
 # Source-Hash: 9cf14a577e74ed47
 # Review: required
 # AI-Provider: claude-code
 # AI-Model: claude-sonnet-5-5
+# English: "Depth Span"
 #: packages/nodes/src/column/panel.tsx
 #, fuzzy
 msgid "node.column.panel.depthSpan"
 msgstr "Estensione della profondità"
 
-# English: "Diameter"
 # Source-Hash: 016d8e70618916d4
 # Review: required
 # AI-Provider: claude-code
 # AI-Model: claude-sonnet-5-5
+# English: "Diameter"
 #: packages/nodes/src/column/panel.tsx
 #, fuzzy
 msgid "node.column.panel.diameter"
 msgstr "Diametro"
 
-# English: "Diamond"
 # Source-Hash: 78e3b83eb527f5b6
 # Review: required
 # AI-Provider: claude-code
 # AI-Model: claude-sonnet-5-5
+# English: "Diamond"
 #: packages/nodes/src/column/panel.tsx
 #, fuzzy
 msgid "node.column.panel.diamond"
 msgstr "Diamante"
 
-# English: "Doric"
 # Source-Hash: e1ed2f159b6d34f2
 # Review: required
 # AI-Provider: claude-code
 # AI-Model: claude-sonnet-5-5
+# English: "Doric"
 #: packages/nodes/src/column/panel.tsx
 #, fuzzy
 msgid "node.column.panel.doric"
 msgstr "Dorico"
 
-# English: "Dravidian Carved"
 # Source-Hash: 4b84f09fc9e79572
 # Review: required
 # AI-Provider: claude-code
 # AI-Model: claude-sonnet-5-5
+# English: "Dravidian Carved"
 #: packages/nodes/src/column/panel.tsx
 #, fuzzy
 msgid "node.column.panel.dravidianCarved"
@@ -22033,71 +22984,71 @@ msgstr "Dravidico intagliato"
 msgid "node.column.panel.edgeSoftness"
 msgstr "Morbidezza bordi"
 
-# English: "End Scale"
 # Source-Hash: 50d76d0bfa5828f5
 # Review: required
 # AI-Provider: claude-code
 # AI-Model: claude-sonnet-5-5
+# English: "End Scale"
 #: packages/nodes/src/column/panel.tsx
 #, fuzzy
 msgid "node.column.panel.endScale"
 msgstr "Scala finale"
 
-# English: "Entire Object"
 # Source-Hash: e0898026fa3ef7ef
 # Review: required
 # AI-Provider: claude-code
 # AI-Model: claude-sonnet-5-5
+# English: "Entire Object"
 #: packages/nodes/src/column/panel.tsx
 #, fuzzy
 msgid "node.column.panel.entireObject"
 msgstr "Intero oggetto"
 
-# English: "Faceted"
 # Source-Hash: c63bf1154bb7909f
 # Review: required
 # AI-Provider: claude-code
 # AI-Model: claude-sonnet-5-5
+# English: "Faceted"
 #: packages/nodes/src/column/panel.tsx
 #, fuzzy
 msgid "node.column.panel.faceted"
 msgstr "A sfaccettature"
 
-# English: "Flute Count"
 # Source-Hash: 7e84091e8efd4274
 # Review: required
 # AI-Provider: claude-code
 # AI-Model: claude-sonnet-5-5
+# English: "Flute Count"
 #: packages/nodes/src/column/panel.tsx
 #, fuzzy
 msgid "node.column.panel.fluteCount"
 msgstr "Numero di scanalature"
 
-# English: "Fluted"
 # Source-Hash: b2166db6249b9ef0
 # Review: required
 # AI-Provider: claude-code
 # AI-Model: claude-sonnet-5-5
+# English: "Fluted"
 #: packages/nodes/src/column/panel.tsx
 #, fuzzy
 msgid "node.column.panel.fluted"
 msgstr "Scanalato"
 
-# English: "Flute Depth"
 # Source-Hash: ba3d227ad13eb300
 # Review: required
 # AI-Provider: claude-code
 # AI-Model: claude-sonnet-5-5
+# English: "Flute Depth"
 #: packages/nodes/src/column/panel.tsx
 #, fuzzy
 msgid "node.column.panel.fluteDepth"
 msgstr "Profondità delle scanalature"
 
-# English: "Flute Width"
 # Source-Hash: 5530e4916f99d59e
 # Review: required
 # AI-Provider: claude-code
 # AI-Model: claude-sonnet-5-5
+# English: "Flute Width"
 #: packages/nodes/src/column/panel.tsx
 #, fuzzy
 msgid "node.column.panel.fluteWidth"
@@ -22113,11 +23064,11 @@ msgstr "Larghezza delle scanalature"
 msgid "node.column.panel.forkSpread"
 msgstr "Apertura forcella"
 
-# English: "Frame"
 # Source-Hash: ce3a6c03765dbbd8
 # Review: required
 # AI-Provider: claude-code
 # AI-Model: claude-sonnet-5-5
+# English: "Frame"
 #: packages/nodes/src/column/panel.tsx
 #, fuzzy
 msgid "node.column.panel.frame"
@@ -22163,101 +23114,101 @@ msgstr "Altezza e ingombro sono controllati dall'estensione a falda. Qui puoi ru
 msgid "node.column.panel.hourglass"
 msgstr "Clessidra"
 
-# English: "Ionic Volute"
 # Source-Hash: 2f3ee076ecdccfe2
 # Review: required
 # AI-Provider: claude-code
 # AI-Model: claude-sonnet-5-5
+# English: "Ionic Volute"
 #: packages/nodes/src/column/panel.tsx
 #, fuzzy
 msgid "node.column.panel.ionicVolute"
 msgstr "Voluta ionica"
 
-# English: "Lathe Rings"
 # Source-Hash: 2499bbb980a232cf
 # Review: required
 # AI-Provider: claude-code
 # AI-Model: claude-sonnet-5-5
+# English: "Lathe Rings"
 #: packages/nodes/src/column/panel.tsx
 #, fuzzy
 msgid "node.column.panel.latheRingCount"
 msgstr "Anelli al tornio"
 
-# English: "Lathe Turned"
 # Source-Hash: 73a16ff19b6f7fdc
 # Review: required
 # AI-Provider: claude-code
 # AI-Model: claude-sonnet-5-5
+# English: "Lathe Turned"
 #: packages/nodes/src/column/panel.tsx
 #, fuzzy
 msgid "node.column.panel.latheTurned"
 msgstr "Tornito"
 
-# English: "Leaf Carved"
 # Source-Hash: f2ccd152aa17feab
 # Review: required
 # AI-Provider: claude-code
 # AI-Model: claude-sonnet-5-5
+# English: "Leaf Carved"
 #: packages/nodes/src/column/panel.tsx
 #, fuzzy
 msgid "node.column.panel.leafCarved"
 msgstr "Intagliato a foglie"
 
-# English: "Leaves"
 # Source-Hash: c390ba248e629b9e
 # Review: required
 # AI-Provider: claude-code
 # AI-Model: claude-sonnet-5-5
+# English: "Leaves"
 #: packages/nodes/src/column/panel.tsx
 #, fuzzy
 msgid "node.column.panel.leafCount"
 msgstr "Foglie"
 
-# English: "Leaf Rows"
 # Source-Hash: a76263da42bc17b0
 # Review: required
 # AI-Provider: claude-code
 # AI-Model: claude-sonnet-5-5
+# English: "Leaf Rows"
 #: packages/nodes/src/column/panel.tsx
 #, fuzzy
 msgid "node.column.panel.leafRows"
 msgstr "File di foglie"
 
-# English: "Lotus"
 # Source-Hash: 00b838b1271dcc00
 # Review: required
 # AI-Provider: claude-code
 # AI-Model: claude-sonnet-5-5
+# English: "Lotus"
 #: packages/nodes/src/column/panel.tsx
 #, fuzzy
 msgid "node.column.panel.lotus"
 msgstr "Loto"
 
-# English: "Materials"
 # Source-Hash: 4d0d49127f197e7f
 # Review: required
 # AI-Provider: claude-code
 # AI-Model: claude-sonnet-5-5
+# English: "Materials"
 #: packages/nodes/src/column/panel.tsx
 #, fuzzy
 msgid "node.column.panel.materials"
 msgstr "Materiali"
 
-# English: "Member Depth"
 # Source-Hash: b9b11a8228f9d9c3
 # Review: required
 # AI-Provider: claude-code
 # AI-Model: claude-sonnet-5-5
+# English: "Member Depth"
 #: packages/nodes/src/column/panel.tsx
 #, fuzzy
 msgid "node.column.panel.memberDepth"
 msgstr "Profondità dell’elemento"
 
-# English: "Member Width"
 # Source-Hash: 3e0ddf162579af15
 # Review: required
 # AI-Provider: claude-code
 # AI-Model: claude-sonnet-5-5
+# English: "Member Width"
 #: packages/nodes/src/column/panel.tsx
 #, fuzzy
 msgid "node.column.panel.memberWidth"
@@ -22273,141 +23224,141 @@ msgstr "Larghezza dell’elemento"
 msgid "node.column.panel.move"
 msgstr "Sposta"
 
-# English: "Neck Scale"
 # Source-Hash: 78c5ca001ea8241d
 # Review: required
 # AI-Provider: claude-code
 # AI-Model: claude-sonnet-5-5
+# English: "Neck Scale"
 #: packages/nodes/src/column/panel.tsx
 #, fuzzy
 msgid "node.column.panel.neckScale"
 msgstr "Scala del collo"
 
-# English: "None"
 # Source-Hash: f2953d2931e36d0c
 # Review: required
 # AI-Provider: claude-code
 # AI-Model: claude-sonnet-5-5
+# English: "None"
 #: packages/nodes/src/column/panel.tsx
 #, fuzzy
 msgid "node.column.panel.none"
 msgstr "Nessuno"
 
-# English: "Octagonal"
 # Source-Hash: 698f9ebcd3ab81c6
 # Review: required
 # AI-Provider: claude-code
 # AI-Model: claude-sonnet-5-5
+# English: "Octagonal"
 #: packages/nodes/src/column/panel.tsx
 #, fuzzy
 msgid "node.column.panel.octagonal"
 msgstr "Ottagonale"
 
-# English: "Paint Materials"
 # Source-Hash: 8680135de608a900
 # Review: required
 # AI-Provider: claude-code
 # AI-Model: claude-sonnet-5-5
+# English: "Paint Materials"
 #: packages/nodes/src/column/panel.tsx
 #, fuzzy
 msgid "node.column.panel.paintMaterials"
 msgstr "Applica materiali"
 
-# English: "Carved Panels"
 # Source-Hash: 2d1f1576d0878e2d
 # Review: required
 # AI-Provider: claude-code
 # AI-Model: claude-sonnet-5-5
+# English: "Carved Panels"
 #: packages/nodes/src/column/panel.tsx
 #, fuzzy
 msgid "node.column.panel.panelCount"
 msgstr "Pannelli intagliati"
 
-# English: "Panel Relief"
 # Source-Hash: 6b503ed1b7d1569b
 # Review: required
 # AI-Provider: claude-code
 # AI-Model: claude-sonnet-5-5
+# English: "Panel Relief"
 #: packages/nodes/src/column/panel.tsx
 #, fuzzy
 msgid "node.column.panel.panelInsetDepth"
 msgstr "Rilievo dei pannelli"
 
-# English: "Panelled"
 # Source-Hash: 3332ef0ae3f455b0
 # Review: required
 # AI-Provider: claude-code
 # AI-Model: claude-sonnet-5-5
+# English: "Panelled"
 #: packages/nodes/src/column/panel.tsx
 #, fuzzy
 msgid "node.column.panel.panelled"
 msgstr "A pannelli"
 
-# English: "Panelled Pedestal"
 # Source-Hash: 734c75436555233f
 # Review: required
 # AI-Provider: claude-code
 # AI-Model: claude-sonnet-5-5
+# English: "Panelled Pedestal"
 #: packages/nodes/src/column/panel.tsx
 #, fuzzy
 msgid "node.column.panel.panelledPedestal"
 msgstr "Piedistallo a pannelli"
 
-# English: "Panel shape"
 # Source-Hash: efe3a9af7ede09f5
 # Review: required
 # AI-Provider: claude-code
 # AI-Model: claude-sonnet-5-5
+# English: "Panel shape"
 #: packages/nodes/src/column/panel.tsx
 #, fuzzy
 msgid "node.column.panel.panelShape"
 msgstr "Forma del pannello"
 
-# English: "Pendants"
 # Source-Hash: 1742cce555f51b78
 # Review: required
 # AI-Provider: claude-code
 # AI-Model: claude-sonnet-5-5
+# English: "Pendants"
 #: packages/nodes/src/column/panel.tsx
 #, fuzzy
 msgid "node.column.panel.pendantCount"
 msgstr "Pendenti"
 
-# English: "Plain"
 # Source-Hash: 9f0680b4bd973026
 # Review: required
 # AI-Provider: claude-code
 # AI-Model: claude-sonnet-5-5
+# English: "Plain"
 #: packages/nodes/src/column/panel.tsx
 #, fuzzy
 msgid "node.column.panel.plain"
 msgstr "Liscio"
 
-# English: "Plinth Height Fraction"
 # Source-Hash: 642987dea5693bb0
 # Review: required
 # AI-Provider: claude-code
 # AI-Model: claude-sonnet-5-5
+# English: "Plinth Height Fraction"
 #: packages/nodes/src/column/panel.tsx
 #, fuzzy
 msgid "node.column.panel.plinthHeightFraction"
 msgstr "Frazione di altezza del plinto"
 
-# English: "Profile"
 # Source-Hash: 96ad4bd0f7baa40e
 # Review: required
 # AI-Provider: claude-code
 # AI-Model: claude-sonnet-5-5
+# English: "Profile"
 #: packages/nodes/src/column/panel.tsx
 #, fuzzy
 msgid "node.column.panel.profile"
 msgstr "Profilo"
 
-# English: "Rectangle"
 # Source-Hash: 2c2c20272b0370cc
 # Review: required
 # AI-Provider: claude-code
 # AI-Model: claude-sonnet-5-5
+# English: "Rectangle"
 #: packages/nodes/src/column/panel.tsx
 #, fuzzy
 msgid "node.column.panel.rectangle"
@@ -22423,91 +23374,91 @@ msgstr "Rettangolo"
 msgid "node.column.panel.rectangular"
 msgstr "Rettangolare"
 
-# English: "Reset base"
 # Source-Hash: 07096122904e293c
 # Review: required
 # AI-Provider: claude-code
 # AI-Model: claude-sonnet-5-5
+# English: "Reset base"
 #: packages/nodes/src/column/panel.tsx
 #, fuzzy
 msgid "node.column.panel.resetBase"
 msgstr "Ripristina base"
 
-# English: "Reset capital"
 # Source-Hash: 06c87de417e85470
 # Review: required
 # AI-Provider: claude-code
 # AI-Model: claude-sonnet-5-5
+# English: "Reset capital"
 #: packages/nodes/src/column/panel.tsx
 #, fuzzy
 msgid "node.column.panel.resetCapital"
 msgstr "Ripristina capitello"
 
-# English: "Reset materials"
 # Source-Hash: 3636d202511854e5
 # Review: required
 # AI-Provider: claude-code
 # AI-Model: claude-sonnet-5-5
+# English: "Reset materials"
 #: packages/nodes/src/column/panel.tsx
 #, fuzzy
 msgid "node.column.panel.resetMaterials"
 msgstr "Ripristina materiali"
 
-# English: "Reset profile"
 # Source-Hash: 94b0d78e787246d7
 # Review: required
 # AI-Provider: claude-code
 # AI-Model: claude-sonnet-5-5
+# English: "Reset profile"
 #: packages/nodes/src/column/panel.tsx
 #, fuzzy
 msgid "node.column.panel.resetProfile"
 msgstr "Ripristina profilo"
 
-# English: "Reset shape"
 # Source-Hash: b3316cff09204a85
 # Review: required
 # AI-Provider: claude-code
 # AI-Model: claude-sonnet-5-5
+# English: "Reset shape"
 #: packages/nodes/src/column/panel.tsx
 #, fuzzy
 msgid "node.column.panel.resetShape"
 msgstr "Ripristina forma"
 
-# English: "Reset size"
 # Source-Hash: 82af49f4195cd4ac
 # Review: required
 # AI-Provider: claude-code
 # AI-Model: claude-sonnet-5-5
+# English: "Reset size"
 #: packages/nodes/src/column/panel.tsx
 #, fuzzy
 msgid "node.column.panel.resetSize"
 msgstr "Ripristina dimensioni"
 
-# English: "Reset surface details"
 # Source-Hash: d0618e3f3e654397
 # Review: required
 # AI-Provider: claude-code
 # AI-Model: claude-sonnet-5-5
+# English: "Reset surface details"
 #: packages/nodes/src/column/panel.tsx
 #, fuzzy
 msgid "node.column.panel.resetSurfaceDetails"
 msgstr "Ripristina dettagli superficiali"
 
-# English: "Reset transform"
 # Source-Hash: 75750b2b96267be1
 # Review: required
 # AI-Provider: claude-code
 # AI-Model: claude-sonnet-5-5
+# English: "Reset transform"
 #: packages/nodes/src/column/panel.tsx
 #, fuzzy
 msgid "node.column.panel.resetTransform"
 msgstr "Ripristina trasformazione"
 
-# English: "Ribbed Lotus"
 # Source-Hash: 0a98ea93d3b14774
 # Review: required
 # AI-Provider: claude-code
 # AI-Model: claude-sonnet-5-5
+# English: "Ribbed Lotus"
 #: packages/nodes/src/column/panel.tsx
 #, fuzzy
 msgid "node.column.panel.ribbedLotus"
@@ -22523,11 +23474,11 @@ msgstr "Loto nervato"
 msgid "node.column.panel.ringPairs"
 msgstr "Coppie di anelli"
 
-# English: "Ring Spread Ratio"
 # Source-Hash: cf364ce8e1154b23
 # Review: required
 # AI-Provider: claude-code
 # AI-Model: claude-sonnet-5-5
+# English: "Ring Spread Ratio"
 #: packages/nodes/src/column/panel.tsx
 #, fuzzy
 msgid "node.column.panel.ringSpreadRatio"
@@ -22543,11 +23494,11 @@ msgstr "Rapporto di divaricazione degli anelli"
 msgid "node.column.panel.ringThickness"
 msgstr "Spessore anelli"
 
-# English: "Rotation"
 # Source-Hash: 01989595ee7c1dc0
 # Review: required
 # AI-Provider: claude-code
 # AI-Model: claude-sonnet-5-5
+# English: "Rotation"
 #: packages/nodes/src/column/panel.tsx
 #, fuzzy
 msgid "node.column.panel.rotation"
@@ -22563,31 +23514,31 @@ msgstr "Rotazione"
 msgid "node.column.panel.round"
 msgstr "Tondo"
 
-# English: "Rounded"
 # Source-Hash: fc826da6c99303e6
 # Review: required
 # AI-Provider: claude-code
 # AI-Model: claude-sonnet-5-5
+# English: "Rounded"
 #: packages/nodes/src/column/panel.tsx
 #, fuzzy
 msgid "node.column.panel.rounded"
 msgstr "Arrotondato"
 
-# English: "Round Rings"
 # Source-Hash: 04945d148ddddfce
 # Review: required
 # AI-Provider: claude-code
 # AI-Model: claude-sonnet-5-5
+# English: "Round Rings"
 #: packages/nodes/src/column/panel.tsx
 #, fuzzy
 msgid "node.column.panel.roundRings"
 msgstr "Anelli tondi"
 
-# English: "Scales multiply the dimensions in Size. A ratio of 0.2 means 20%."
 # Source-Hash: e08860e0c3f2e081
 # Review: required
 # AI-Provider: claude-code
 # AI-Model: claude-sonnet-5-5
+# English: "Scales multiply the dimensions in Size. A ratio of 0.2 means 20%."
 #: packages/nodes/src/column/panel.tsx
 #, fuzzy
 msgid "node.column.panel.scalesMultiplyTheDimensionsInSize"
@@ -22613,31 +23564,31 @@ msgstr "Fusto"
 msgid "node.column.panel.shaftCornerRadius"
 msgstr "Raggio angoli fusto"
 
-# English: "Shaft detail"
 # Source-Hash: 5a135f294b02a092
 # Review: required
 # AI-Provider: claude-code
 # AI-Model: claude-sonnet-5-5
+# English: "Shaft detail"
 #: packages/nodes/src/column/panel.tsx
 #, fuzzy
 msgid "node.column.panel.shaftDetail"
 msgstr "Dettaglio del fusto"
 
-# English: "Shaft profile"
 # Source-Hash: 7b983a1ad9667719
 # Review: required
 # AI-Provider: claude-code
 # AI-Model: claude-sonnet-5-5
+# English: "Shaft profile"
 #: packages/nodes/src/column/panel.tsx
 #, fuzzy
 msgid "node.column.panel.shaftProfile"
 msgstr "Profilo del fusto"
 
-# English: "Shaft Scale"
 # Source-Hash: f23c2ea65fb94e30
 # Review: required
 # AI-Provider: claude-code
 # AI-Model: claude-sonnet-5-5
+# English: "Shaft Scale"
 #: packages/nodes/src/column/panel.tsx
 #, fuzzy
 msgid "node.column.panel.shaftScale"
@@ -22663,51 +23614,51 @@ msgstr "Forma"
 msgid "node.column.panel.shortStout"
 msgstr "Corto / Tozzo"
 
-# English: "Simple"
 # Source-Hash: a05a390ae205fdd8
 # Review: required
 # AI-Provider: claude-code
 # AI-Model: claude-sonnet-5-5
+# English: "Simple"
 #: packages/nodes/src/column/panel.tsx
 #, fuzzy
 msgid "node.column.panel.simple"
 msgstr "Semplice"
 
-# English: "Simple Slab"
 # Source-Hash: e6d1bf2e70e5d5c2
 # Review: required
 # AI-Provider: claude-code
 # AI-Model: claude-sonnet-5-5
+# English: "Simple Slab"
 #: packages/nodes/src/column/panel.tsx
 #, fuzzy
 msgid "node.column.panel.simpleSlab"
 msgstr "Lastra semplice"
 
-# English: "Simple Square"
 # Source-Hash: b287189cec36ae84
 # Review: required
 # AI-Provider: claude-code
 # AI-Model: claude-sonnet-5-5
+# English: "Simple Square"
 #: packages/nodes/src/column/panel.tsx
 #, fuzzy
 msgid "node.column.panel.simpleSquare"
 msgstr "Quadrato semplice"
 
-# English: "Sixteen Sided"
 # Source-Hash: 7dd0384e4fdd974a
 # Review: required
 # AI-Provider: claude-code
 # AI-Model: claude-sonnet-5-5
+# English: "Sixteen Sided"
 #: packages/nodes/src/column/panel.tsx
 #, fuzzy
 msgid "node.column.panel.sixteenSided"
 msgstr "A sedici lati"
 
-# English: "Size"
 # Source-Hash: 60bb3338e0ad558c
 # Review: required
 # AI-Provider: claude-code
 # AI-Model: claude-sonnet-5-5
+# English: "Size"
 #: packages/nodes/src/column/panel.tsx
 #, fuzzy
 msgid "node.column.panel.size"
@@ -22723,41 +23674,41 @@ msgstr "Dimensioni"
 msgid "node.column.panel.slender"
 msgstr "Snello"
 
-# English: "South Indian Bracket"
 # Source-Hash: 8560a17c90378be7
 # Review: required
 # AI-Provider: claude-code
 # AI-Model: claude-sonnet-5-5
+# English: "South Indian Bracket"
 #: packages/nodes/src/column/panel.tsx
 #, fuzzy
 msgid "node.column.panel.southIndianBracket"
 msgstr "Mensola sud-indiana"
 
-# English: "Spiral"
 # Source-Hash: f9a4a870cb3d3c41
 # Review: required
 # AI-Provider: claude-code
 # AI-Model: claude-sonnet-5-5
+# English: "Spiral"
 #: packages/nodes/src/column/panel.tsx
 #, fuzzy
 msgid "node.column.panel.spiral"
 msgstr "A spirale"
 
-# English: "Spiral Ribs"
 # Source-Hash: 3bc28afe08c59aa1
 # Review: required
 # AI-Provider: claude-code
 # AI-Model: claude-sonnet-5-5
+# English: "Spiral Ribs"
 #: packages/nodes/src/column/panel.tsx
 #, fuzzy
 msgid "node.column.panel.spiralRibCount"
 msgstr "Nervature a spirale"
 
-# English: "Spiral Turns"
 # Source-Hash: 5ed49f8a45407932
 # Review: required
 # AI-Provider: claude-code
 # AI-Model: claude-sonnet-5-5
+# English: "Spiral Turns"
 #: packages/nodes/src/column/panel.tsx
 #, fuzzy
 msgid "node.column.panel.spiralTwist"
@@ -22773,11 +23724,11 @@ msgstr "Giri della spirale"
 msgid "node.column.panel.square"
 msgstr "Quadrato"
 
-# English: "Square Plinth"
 # Source-Hash: 3b857b27d5a49b0c
 # Review: required
 # AI-Provider: claude-code
 # AI-Model: claude-sonnet-5-5
+# English: "Square Plinth"
 #: packages/nodes/src/column/panel.tsx
 #, fuzzy
 msgid "node.column.panel.squarePlinth"
@@ -22793,31 +23744,31 @@ msgstr "Plinto quadrato"
 msgid "node.column.panel.standard"
 msgstr "Standard"
 
-# English: "Stepped"
 # Source-Hash: 2c6b1cf17a973d67
 # Review: required
 # AI-Provider: claude-code
 # AI-Model: claude-sonnet-5-5
+# English: "Stepped"
 #: packages/nodes/src/column/panel.tsx
 #, fuzzy
 msgid "node.column.panel.stepped"
 msgstr "A gradini"
 
-# English: "Stepped Square"
 # Source-Hash: cbaa245faee497e0
 # Review: required
 # AI-Provider: claude-code
 # AI-Model: claude-sonnet-5-5
+# English: "Stepped Square"
 #: packages/nodes/src/column/panel.tsx
 #, fuzzy
 msgid "node.column.panel.steppedSquare"
 msgstr "Quadrato a gradini"
 
-# English: "Step Scale Reduction"
 # Source-Hash: a795c69630b88d66
 # Review: required
 # AI-Provider: claude-code
 # AI-Model: claude-sonnet-5-5
+# English: "Step Scale Reduction"
 #: packages/nodes/src/column/panel.tsx
 #, fuzzy
 msgid "node.column.panel.stepScaleReduction"
@@ -22833,21 +23784,21 @@ msgstr "Riduzione della scala per gradino"
 msgid "node.column.panel.straight"
 msgstr "Dritta"
 
-# English: "Style"
 # Source-Hash: 1a79a485d91f3f28
 # Review: required
 # AI-Provider: claude-code
 # AI-Model: claude-sonnet-5-5
+# English: "Style"
 #: packages/nodes/src/column/panel.tsx
 #, fuzzy
 msgid "node.column.panel.style"
 msgstr "Stile"
 
-# English: "Surface Details"
 # Source-Hash: f6794564a5cb6eaa
 # Review: required
 # AI-Provider: claude-code
 # AI-Model: claude-sonnet-5-5
+# English: "Surface Details"
 #: packages/nodes/src/column/panel.tsx
 #, fuzzy
 msgid "node.column.panel.surfaceDetails"
@@ -22863,31 +23814,31 @@ msgstr "Dettagli superficiali"
 msgid "node.column.panel.tapered"
 msgstr "Rastremata"
 
-# English: "Taper Ratio"
 # Source-Hash: f7b112a6556f22a5
 # Review: required
 # AI-Provider: claude-code
 # AI-Model: claude-sonnet-5-5
+# English: "Taper Ratio"
 #: packages/nodes/src/column/panel.tsx
 #, fuzzy
 msgid "node.column.panel.taperRatio"
 msgstr "Rapporto di rastremazione"
 
-# English: "Tier Count"
 # Source-Hash: 21aa2897242f6529
 # Review: required
 # AI-Provider: claude-code
 # AI-Model: claude-sonnet-5-5
+# English: "Tier Count"
 #: packages/nodes/src/column/panel.tsx
 #, fuzzy
 msgid "node.column.panel.tierCount"
 msgstr "Numero di ordini"
 
-# English: "Top Scale"
 # Source-Hash: 75991d106eb93dae
 # Review: required
 # AI-Provider: claude-code
 # AI-Model: claude-sonnet-5-5
+# English: "Top Scale"
 #: packages/nodes/src/column/panel.tsx
 #, fuzzy
 msgid "node.column.panel.topScale"
@@ -22913,11 +23864,11 @@ msgstr "Apertura capitello"
 msgid "node.column.panel.transform"
 msgstr "Trasforma"
 
-# English: "Twist per Segment"
 # Source-Hash: b99175b7ac8aa206
 # Review: required
 # AI-Provider: claude-code
 # AI-Model: claude-sonnet-5-5
+# English: "Twist per Segment"
 #: packages/nodes/src/column/panel.tsx
 #, fuzzy
 msgid "node.column.panel.twistPerSegment"
@@ -22933,41 +23884,41 @@ msgstr "Torsione per segmento"
 msgid "node.column.panel.twistSegments"
 msgstr "Segmenti torsione"
 
-# English: "Volute"
 # Source-Hash: 4d8bfac0809e9f7c
 # Review: required
 # AI-Provider: claude-code
 # AI-Model: claude-sonnet-5-5
+# English: "Volute"
 #: packages/nodes/src/column/panel.tsx
 #, fuzzy
 msgid "node.column.panel.volute"
 msgstr "Voluta"
 
-# English: "Volutes"
 # Source-Hash: 7c352c005719e3a2
 # Review: required
 # AI-Provider: claude-code
 # AI-Model: claude-sonnet-5-5
+# English: "Volutes"
 #: packages/nodes/src/column/panel.tsx
 #, fuzzy
 msgid "node.column.panel.voluteCount"
 msgstr "Volute"
 
-# English: "Volute Size"
 # Source-Hash: 536aa9f690cfb81d
 # Review: required
 # AI-Provider: claude-code
 # AI-Model: claude-sonnet-5-5
+# English: "Volute Size"
 #: packages/nodes/src/column/panel.tsx
 #, fuzzy
 msgid "node.column.panel.voluteSize"
 msgstr "Dimensione della voluta"
 
-# English: "Waist Reduction Ratio"
 # Source-Hash: fdce60f01800860f
 # Review: required
 # AI-Provider: claude-code
 # AI-Model: claude-sonnet-5-5
+# English: "Waist Reduction Ratio"
 #: packages/nodes/src/column/panel.tsx
 #, fuzzy
 msgid "node.column.panel.waistReductionRatio"
@@ -22983,51 +23934,51 @@ msgstr "Rapporto di riduzione della vita"
 msgid "node.column.panel.width"
 msgstr "Larghezza"
 
-# English: "Width and depth scales multiply the dimensions in Size."
 # Source-Hash: 4f4e9f2d97ef01f5
 # Review: required
 # AI-Provider: claude-code
 # AI-Model: claude-sonnet-5-5
+# English: "Width and depth scales multiply the dimensions in Size."
 #: packages/nodes/src/column/panel.tsx
 #, fuzzy
 msgid "node.column.panel.widthAndDepthScalesMultiplyThe"
 msgstr "Le scale di larghezza e profondità moltiplicano le dimensioni indicate in Dimensioni."
 
-# English: "Width and depth scales use Size. Band and neck scales use the base footprint."
 # Source-Hash: eb0267f511beda4a
 # Review: required
 # AI-Provider: claude-code
 # AI-Model: claude-sonnet-5-5
+# English: "Width and depth scales use Size. Band and neck scales use the base footprint."
 #: packages/nodes/src/column/panel.tsx
 #, fuzzy
 msgid "node.column.panel.widthAndDepthScalesUseSize"
 msgstr "Le scale di larghezza e profondità usano Dimensioni. Le scale della fascia e del collo usano l’impronta della base."
 
-# English: "Width Scale"
 # Source-Hash: cdb1d1dacff8560e
 # Review: required
 # AI-Provider: claude-code
 # AI-Model: claude-sonnet-5-5
+# English: "Width Scale"
 #: packages/nodes/src/column/panel.tsx
 #, fuzzy
 msgid "node.column.panel.widthScale"
 msgstr "Scala della larghezza"
 
-# English: "Width Span"
 # Source-Hash: d5bc7038c31682a9
 # Review: required
 # AI-Provider: claude-code
 # AI-Model: claude-sonnet-5-5
+# English: "Width Span"
 #: packages/nodes/src/column/panel.tsx
 #, fuzzy
 msgid "node.column.panel.widthSpan"
 msgstr "Estensione della larghezza"
 
-# English: "Wood Bracket"
 # Source-Hash: bc0503ea7ab743ed
 # Review: required
 # AI-Provider: claude-code
 # AI-Model: claude-sonnet-5-5
+# English: "Wood Bracket"
 #: packages/nodes/src/column/panel.tsx
 #, fuzzy
 msgid "node.column.panel.woodBracket"
@@ -23283,41 +24234,41 @@ msgstr "Controvento a X"
 msgid "node.column.preset.yFrameSupport"
 msgstr "Sostegno a Y"
 
-# English: "Apply {label} shape"
 # Source-Hash: c9bf954389349540
 # Review: required
 # AI-Provider: claude-code
 # AI-Model: claude-sonnet-5-5
+# English: "Apply {label} shape"
 #: packages/nodes/src/column/preset-gallery.tsx
 #, fuzzy
 msgid "node.column.presetGallery.applyLabelShape"
 msgstr "Applica la forma {label}"
 
-# English: "Choose a shape"
 # Source-Hash: d98edff9428038de
 # Review: required
 # AI-Provider: claude-code
 # AI-Model: claude-sonnet-5-5
+# English: "Choose a shape"
 #: packages/nodes/src/column/preset-gallery.tsx
 #, fuzzy
 msgid "node.column.presetGallery.chooseAShape"
 msgstr "Scegli una forma"
 
-# English: "Hover or focus to preview; click to apply. Materials are kept. Escape cancels the preview."
 # Source-Hash: 13bd6d71e7e6e345
 # Review: required
 # AI-Provider: claude-code
 # AI-Model: claude-sonnet-5-5
+# English: "Hover or focus to preview; click to apply. Materials are kept. Escape cancels the preview."
 #: packages/nodes/src/column/preset-gallery.tsx
 #, fuzzy
 msgid "node.column.presetGallery.hoverOrFocusToPreviewClick"
 msgstr "Passa o attiva il focus per l’anteprima; clicca per applicare. I materiali vengono mantenuti. Esc annulla l’anteprima."
 
-# English: "Shape presets"
 # Source-Hash: 367dcd06db200682
 # Review: required
 # AI-Provider: claude-code
 # AI-Model: claude-sonnet-5-5
+# English: "Shape presets"
 #: packages/nodes/src/column/preset-gallery.tsx
 #, fuzzy
 msgid "node.column.presetGallery.shapePresets"
@@ -23757,11 +24708,11 @@ msgstr "Margine interno"
 msgid "node.door.panel.cornerRadius"
 msgstr "Raggio angolo"
 
-# English: "Crossbar"
 # Source-Hash: 632afb106069fbec
 # Review: required
 # AI-Provider: claude-code
 # AI-Model: claude-sonnet-5-5
+# English: "Crossbar"
 #: packages/nodes/src/door/panel.tsx
 #, fuzzy
 msgid "node.door.panel.crossbar"
@@ -23887,11 +24838,11 @@ msgstr "Attiva maniglia"
 msgid "node.door.panel.enableThreshold"
 msgstr "Attiva soglia"
 
-# English: "Finish"
 # Source-Hash: b3907da0ad234f10
 # Review: required
 # AI-Provider: claude-code
 # AI-Model: claude-sonnet-5-5
+# English: "Finish"
 #: packages/nodes/src/door/panel.tsx
 #, fuzzy
 msgid "node.door.panel.finish"
@@ -23957,61 +24908,61 @@ msgstr "Garage"
 msgid "node.door.panel.glass"
 msgstr "Vetro"
 
-# English: "Bar"
 # Source-Hash: 9cf3754f15467c50
 # Review: required
 # AI-Provider: claude-code
 # AI-Model: claude-sonnet-5-5
+# English: "Bar"
 #: packages/nodes/src/door/panel.tsx
 #, fuzzy
 msgid "node.door.panel.handleBar"
 msgstr "Barra"
 
-# English: "Knob"
 # Source-Hash: 103e15b39c909210
 # Review: required
 # AI-Provider: claude-code
 # AI-Model: claude-sonnet-5-5
+# English: "Knob"
 #: packages/nodes/src/door/panel.tsx
 #, fuzzy
 msgid "node.door.panel.handleKnob"
 msgstr "Pomolo"
 
-# English: "Lever"
 # Source-Hash: 6b595b41a920f6e9
 # Review: required
 # AI-Provider: claude-code
 # AI-Model: claude-sonnet-5-5
+# English: "Lever"
 #: packages/nodes/src/door/panel.tsx
 #, fuzzy
 msgid "node.door.panel.handleLever"
 msgstr "Leva"
 
-# English: "Curved lever"
 # Source-Hash: 21826ef290a282c4
 # Review: required
 # AI-Provider: claude-code
 # AI-Model: claude-sonnet-5-5
+# English: "Curved lever"
 #: packages/nodes/src/door/panel.tsx
 #, fuzzy
 msgid "node.door.panel.handleLeverCurved"
 msgstr "Leva curva"
 
-# English: "Plate"
 # Source-Hash: 244d8513c40c8de8
 # Review: required
 # AI-Provider: claude-code
 # AI-Model: claude-sonnet-5-5
+# English: "Plate"
 #: packages/nodes/src/door/panel.tsx
 #, fuzzy
 msgid "node.door.panel.handlePlate"
 msgstr "Placca"
 
-# English: "Style"
 # Source-Hash: 1a79a485d91f3f28
 # Review: required
 # AI-Provider: claude-code
 # AI-Model: claude-sonnet-5-5
+# English: "Style"
 #: packages/nodes/src/door/panel.tsx
 #, fuzzy
 msgid "node.door.panel.handleStyle"
@@ -24087,11 +25038,11 @@ msgstr "A filo"
 msgid "node.door.panel.inward"
 msgstr "Verso l'interno"
 
-# English: "Latch rods"
 # Source-Hash: c88c701e6b3e9bde
 # Review: required
 # AI-Provider: claude-code
 # AI-Model: claude-sonnet-5-5
+# English: "Latch rods"
 #: packages/nodes/src/door/panel.tsx
 #, fuzzy
 msgid "node.door.panel.latchRods"
@@ -24107,11 +25058,11 @@ msgstr "Aste del chiavistello"
 msgid "node.door.panel.left"
 msgstr "Sinistra"
 
-# English: "Left sidelight"
 # Source-Hash: aec2556541126ec1
 # Review: required
 # AI-Provider: claude-code
 # AI-Model: claude-sonnet-5-5
+# English: "Left sidelight"
 #: packages/nodes/src/door/panel.tsx
 #, fuzzy
 msgid "node.door.panel.leftSidelight"
@@ -24197,11 +25148,11 @@ msgstr "Pannelli"
 msgid "node.door.panel.panicBar"
 msgstr "Maniglione antipanico"
 
-# English: "Style"
 # Source-Hash: 1a79a485d91f3f28
 # Review: required
 # AI-Provider: claude-code
 # AI-Model: claude-sonnet-5-5
+# English: "Style"
 #: packages/nodes/src/door/panel.tsx
 #, fuzzy
 msgid "node.door.panel.panicBarStyle"
@@ -24277,11 +25228,11 @@ msgstr "Raggio strombatura"
 msgid "node.door.panel.right"
 msgstr "Destra"
 
-# English: "Right sidelight"
 # Source-Hash: 5cf8d42f1b3af6e8
 # Review: required
 # AI-Provider: claude-code
 # AI-Model: claude-sonnet-5-5
+# English: "Right sidelight"
 #: packages/nodes/src/door/panel.tsx
 #, fuzzy
 msgid "node.door.panel.rightSidelight"
@@ -24327,31 +25278,31 @@ msgstr "La dimensione è limitata al muro, gioco per il telaio dell'apertura inc
 msgid "node.door.panel.slide"
 msgstr "Scorrevole"
 
-# English: "Bypass"
 # Source-Hash: 5aebb26f969d5fa4
 # Review: required
 # AI-Provider: claude-code
 # AI-Model: claude-sonnet-5-5
+# English: "Bypass"
 #: packages/nodes/src/door/panel.tsx
 #, fuzzy
 msgid "node.door.panel.slidingBypass"
 msgstr "Scorrevole a bypass"
 
-# English: "Layout"
 # Source-Hash: 54800340a0eeab23
 # Review: required
 # AI-Provider: claude-code
 # AI-Model: claude-sonnet-5-5
+# English: "Layout"
 #: packages/nodes/src/door/panel.tsx
 #, fuzzy
 msgid "node.door.panel.slidingLayout"
 msgstr "Disposizione"
 
-# English: "Patio"
 # Source-Hash: 78dbe13192c0894b
 # Review: required
 # AI-Provider: claude-code
 # AI-Model: claude-sonnet-5-5
+# English: "Patio"
 #: packages/nodes/src/door/panel.tsx
 #, fuzzy
 msgid "node.door.panel.slidingPatio"
@@ -24407,21 +25358,21 @@ msgstr "Soglia"
 msgid "node.door.panel.topShape"
 msgstr "Forma superiore"
 
-# English: "Touchbar"
 # Source-Hash: 95a56ebcc65735f5
 # Review: required
 # AI-Provider: claude-code
 # AI-Model: claude-sonnet-5-5
+# English: "Touchbar"
 #: packages/nodes/src/door/panel.tsx
 #, fuzzy
 msgid "node.door.panel.touchbar"
 msgstr "Barra antipanico"
 
-# English: "Transom"
 # Source-Hash: 9628d0cc155e29a3
 # Review: required
 # AI-Provider: claude-code
 # AI-Model: claude-sonnet-5-5
+# English: "Transom"
 #: packages/nodes/src/door/panel.tsx
 #, fuzzy
 msgid "node.door.panel.transom"
@@ -25187,325 +26138,325 @@ msgstr "R/T ruota"
 msgid "node.ductSegment.description"
 msgstr "Tratto di condotto HVAC: polilinea di sezioni tonde, rettangolari o ovali piatte."
 
-# English: "Apply offset"
 # Source-Hash: c63202c40d7fbac5
 # Review: required
 # AI-Provider: claude-code
 # AI-Model: claude-sonnet-5-5
+# English: "Apply offset"
 #: packages/nodes/src/duct-segment/edit-inspector.tsx
 #, fuzzy
 msgid "node.ductSegment.editInspector.applyOffset"
 msgstr "Applica scostamento"
 
-# English: "Apply resize"
 # Source-Hash: 79cd694c04938730
 # Review: required
 # AI-Provider: claude-code
 # AI-Model: claude-sonnet-5-5
+# English: "Apply resize"
 #: packages/nodes/src/duct-segment/edit-inspector.tsx
 #, fuzzy
 msgid "node.ductSegment.editInspector.applyResize"
 msgstr "Applica ridimensionamento"
 
-# English: "Branch stops at junctions, size changes and equipment. Boundary collars stay fixed."
 # Source-Hash: f97058f9f79a49f7
 # Review: required
 # AI-Provider: claude-code
 # AI-Model: claude-sonnet-5-5
+# English: "Branch stops at junctions, size changes and equipment. Boundary collars stay fixed."
 #: packages/nodes/src/duct-segment/edit-inspector.tsx
 #, fuzzy
 msgid "node.ductSegment.editInspector.branchStopsAtJunctionsSizeChanges"
 msgstr "Il ramo si ferma a incroci, cambi di dimensione e apparecchiature. I collari di confine restano fissi."
 
-# English: "Connected same-size branch"
 # Source-Hash: e5f62ba5c4a2e770
 # Review: required
 # AI-Provider: claude-code
 # AI-Model: claude-sonnet-5-5
+# English: "Connected same-size branch"
 #: packages/nodes/src/duct-segment/edit-inspector.tsx
 #, fuzzy
 msgid "node.ductSegment.editInspector.connectedSameSizeBranch"
 msgstr "Ramo connesso di pari dimensione"
 
-# English: "Diameter (in)"
 # Source-Hash: e704515c0fe2a6ca
 # Review: required
 # AI-Provider: claude-code
 # AI-Model: claude-sonnet-5-5
+# English: "Diameter (in)"
 #: packages/nodes/src/duct-segment/edit-inspector.tsx
 #, fuzzy
 msgid "node.ductSegment.editInspector.diameter"
 msgstr "Diametro (in)"
 
-# English: "Duct edit"
 # Source-Hash: 3fba7da8f5ce8470
 # Review: required
 # AI-Provider: claude-code
 # AI-Model: claude-sonnet-5-5
+# English: "Duct edit"
 #: packages/nodes/src/duct-segment/edit-inspector.tsx
 #, fuzzy
 msgid "node.ductSegment.editInspector.ductEdit"
 msgstr "Modifica condotto"
 
-# English: "Duct shape"
 # Source-Hash: 4c189ffbaf391531
 # Review: required
 # AI-Provider: claude-code
 # AI-Model: claude-sonnet-5-5
+# English: "Duct shape"
 #: packages/nodes/src/duct-segment/edit-inspector.tsx
 #, fuzzy
 msgid "node.ductSegment.editInspector.ductShape"
 msgstr "Forma del condotto"
 
-# English: "Edit duct route"
 # Source-Hash: 4196e9dba5038422
 # Review: required
 # AI-Provider: claude-code
 # AI-Model: claude-sonnet-5-5
+# English: "Edit duct route"
 #: packages/nodes/src/duct-segment/edit-inspector.tsx
 #, fuzzy
 msgid "node.ductSegment.editInspector.editDuctRoute"
 msgstr "Modifica percorso del condotto"
 
-# English: "Face alignment applies to free straight runs. Left and right follow the run’s section axes."
 # Source-Hash: e6ad8e30edf8b8dc
 # Review: required
 # AI-Provider: claude-code
 # AI-Model: claude-sonnet-5-5
+# English: "Face alignment applies to free straight runs. Left and right follow the run’s section axes."
 #: packages/nodes/src/duct-segment/edit-inspector.tsx
 #, fuzzy
 msgid "node.ductSegment.editInspector.faceAlignmentAppliesToFreeStraight"
 msgstr "L’allineamento delle facce vale per i tratti rettilinei liberi. Sinistra e destra seguono gli assi della sezione del tratto."
 
-# English: "First bend from start (m)"
 # Source-Hash: 98b9dbf56de61e41
 # Review: required
 # AI-Provider: claude-code
 # AI-Model: claude-sonnet-5-5
+# English: "First bend from start (m)"
 #: packages/nodes/src/duct-segment/edit-inspector.tsx
 #, fuzzy
 msgid "node.ductSegment.editInspector.firstBend"
 msgstr "Prima curva dall’inizio (m)"
 
-# English: "Height (in)"
 # Source-Hash: 46dd5dd1bd2712fd
 # Review: required
 # AI-Provider: claude-code
 # AI-Model: claude-sonnet-5-5
+# English: "Height (in)"
 #: packages/nodes/src/duct-segment/edit-inspector.tsx
 #, fuzzy
 msgid "node.ductSegment.editInspector.height"
 msgstr "Altezza (in)"
 
-# English: "Keep bottom face"
 # Source-Hash: 13b1dec096cefeda
 # Review: required
 # AI-Provider: claude-code
 # AI-Model: claude-sonnet-5-5
+# English: "Keep bottom face"
 #: packages/nodes/src/duct-segment/edit-inspector.tsx
 #, fuzzy
 msgid "node.ductSegment.editInspector.keepBottomFace"
 msgstr "Mantieni la faccia inferiore"
 
-# English: "Keep centerline"
 # Source-Hash: 4d1bae9a034eef7b
 # Review: required
 # AI-Provider: claude-code
 # AI-Model: claude-sonnet-5-5
+# English: "Keep centerline"
 #: packages/nodes/src/duct-segment/edit-inspector.tsx
 #, fuzzy
 msgid "node.ductSegment.editInspector.keepCenterline"
 msgstr "Mantieni l’asse centrale"
 
-# English: "Keep left face"
 # Source-Hash: 66a2843e7ee53206
 # Review: required
 # AI-Provider: claude-code
 # AI-Model: claude-sonnet-5-5
+# English: "Keep left face"
 #: packages/nodes/src/duct-segment/edit-inspector.tsx
 #, fuzzy
 msgid "node.ductSegment.editInspector.keepLeftFace"
 msgstr "Mantieni la faccia sinistra"
 
-# English: "Keep right face"
 # Source-Hash: 422d33d91000c6d5
 # Review: required
 # AI-Provider: claude-code
 # AI-Model: claude-sonnet-5-5
+# English: "Keep right face"
 #: packages/nodes/src/duct-segment/edit-inspector.tsx
 #, fuzzy
 msgid "node.ductSegment.editInspector.keepRightFace"
 msgstr "Mantieni la faccia destra"
 
-# English: "Keep top face"
 # Source-Hash: d68b946185860736
 # Review: required
 # AI-Provider: claude-code
 # AI-Model: claude-sonnet-5-5
+# English: "Keep top face"
 #: packages/nodes/src/duct-segment/edit-inspector.tsx
 #, fuzzy
 msgid "node.ductSegment.editInspector.keepTopFace"
 msgstr "Mantieni la faccia superiore"
 
-# English: "Last bend from start (m)"
 # Source-Hash: 5faa81fe58b2e707
 # Review: required
 # AI-Provider: claude-code
 # AI-Model: claude-sonnet-5-5
+# English: "Last bend from start (m)"
 #: packages/nodes/src/duct-segment/edit-inspector.tsx
 #, fuzzy
 msgid "node.ductSegment.editInspector.lastBend"
 msgstr "Ultima curva dall’inizio (m)"
 
-# English: "Offset around obstacle"
 # Source-Hash: aac8ab5c8fe8dc80
 # Review: required
 # AI-Provider: claude-code
 # AI-Model: claude-sonnet-5-5
+# English: "Offset around obstacle"
 #: packages/nodes/src/duct-segment/edit-inspector.tsx
 #, fuzzy
 msgid "node.ductSegment.editInspector.offsetAroundObstacle"
 msgstr "Scostamento attorno a un ostacolo"
 
-# English: "Offset side elevation preview"
 # Source-Hash: 57fd5f8ee7415f5c
 # Review: required
 # AI-Provider: claude-code
 # AI-Model: claude-sonnet-5-5
+# English: "Offset side elevation preview"
 #: packages/nodes/src/duct-segment/edit-inspector.tsx
 #, fuzzy
 msgid "node.ductSegment.editInspector.offsetSideElevationPreview"
 msgstr "Anteprima del prospetto laterale dello scostamento"
 
-# English: "Oval"
 # Source-Hash: ed6d7b3dd9d5fc69
 # Review: required
 # AI-Provider: claude-code
 # AI-Model: claude-sonnet-5-5
+# English: "Oval"
 #: packages/nodes/src/duct-segment/edit-inspector.tsx
 #, fuzzy
 msgid "node.ductSegment.editInspector.oval"
 msgstr "Ovale"
 
-# English: "{affected, plural, one {# existing part affected} other {# existing parts affected}} · {created, plural, one {# new part} other {# new parts}}"
 # Source-Hash: 4196843b0dd8f46c
 # Review: required
 # AI-Provider: claude-code
 # AI-Model: claude-sonnet-5-5
+# English: "{affected, plural, one {# existing part affected} other {# existing parts affected}} · {created, plural, one {# new part} other {# new parts}}"
 #: packages/nodes/src/duct-segment/edit-inspector.tsx
 #, fuzzy
 msgid "node.ductSegment.editInspector.partsSummary"
 msgstr "{affected, plural, one {# parte esistente interessata} many {# parti esistenti interessate} other {# parti esistenti interessate}} · {created, plural, one {# nuova parte} many {# nuove parti} other {# nuove parti}}"
 
-# English: "Positive moves up; negative moves down. Four elbows preserve both endpoints. Check the obstacle’s clearance; this does not detect collisions."
 # Source-Hash: d548731cb7cf5d27
 # Review: required
 # AI-Provider: claude-code
 # AI-Model: claude-sonnet-5-5
+# English: "Positive moves up; negative moves down. Four elbows preserve both endpoints. Check the obstacle’s clearance; this does not detect collisions."
 #: packages/nodes/src/duct-segment/edit-inspector.tsx
 #, fuzzy
 msgid "node.ductSegment.editInspector.positiveMovesUpNegativeMovesDown"
 msgstr "Un valore positivo sale; uno negativo scende. Quattro gomiti mantengono entrambe le estremità. Controlla la distanza dall’ostacolo: non vengono rilevate collisioni."
 
-# English: "Preserve duct alignment"
 # Source-Hash: 3a046d5727f10a80
 # Review: required
 # AI-Provider: claude-code
 # AI-Model: claude-sonnet-5-5
+# English: "Preserve duct alignment"
 #: packages/nodes/src/duct-segment/edit-inspector.tsx
 #, fuzzy
 msgid "node.ductSegment.editInspector.preserveDuctAlignment"
 msgstr "Mantieni l’allineamento del condotto"
 
-# English: "Rectangular"
 # Source-Hash: f29fef1beeb25f22
 # Review: required
 # AI-Provider: claude-code
 # AI-Model: claude-sonnet-5-5
+# English: "Rectangular"
 #: packages/nodes/src/duct-segment/edit-inspector.tsx
 #, fuzzy
 msgid "node.ductSegment.editInspector.rectangular"
 msgstr "Rettangolare"
 
-# English: "Resize scope"
 # Source-Hash: e8be4487b05f939d
 # Review: required
 # AI-Provider: claude-code
 # AI-Model: claude-sonnet-5-5
+# English: "Resize scope"
 #: packages/nodes/src/duct-segment/edit-inspector.tsx
 #, fuzzy
 msgid "node.ductSegment.editInspector.resizeScope"
 msgstr "Ambito del ridimensionamento"
 
-# English: "Resize with connections"
 # Source-Hash: c4b16733095ad12f
 # Review: required
 # AI-Provider: claude-code
 # AI-Model: claude-sonnet-5-5
+# English: "Resize with connections"
 #: packages/nodes/src/duct-segment/edit-inspector.tsx
 #, fuzzy
 msgid "node.ductSegment.editInspector.resizeWithConnections"
 msgstr "Ridimensiona con le connessioni"
 
-# English: "Round"
 # Source-Hash: ad0457800a1f0eb4
 # Review: required
 # AI-Provider: claude-code
 # AI-Model: claude-sonnet-5-5
+# English: "Round"
 #: packages/nodes/src/duct-segment/edit-inspector.tsx
 #, fuzzy
 msgid "node.ductSegment.editInspector.round"
 msgstr "Rotondo"
 
-# English: "Side elevation · dashed line is the original route"
 # Source-Hash: bf79b8c8e7a3ba17
 # Review: required
 # AI-Provider: claude-code
 # AI-Model: claude-sonnet-5-5
+# English: "Side elevation · dashed line is the original route"
 #: packages/nodes/src/duct-segment/edit-inspector.tsx
 #, fuzzy
 msgid "node.ductSegment.editInspector.sideElevationDashedLineIsThe"
 msgstr "Prospetto laterale · la linea tratteggiata è il percorso originale"
 
-# English: "This segment"
 # Source-Hash: d271518d800f3e1c
 # Review: required
 # AI-Provider: claude-code
 # AI-Model: claude-sonnet-5-5
+# English: "This segment"
 #: packages/nodes/src/duct-segment/edit-inspector.tsx
 #, fuzzy
 msgid "node.ductSegment.editInspector.thisSegment"
 msgstr "Questo segmento"
 
-# English: "Unable to apply edit."
 # Source-Hash: 1bbbb491639e18e1
 # Review: human
+# English: "Unable to apply edit."
 #: packages/nodes/src/duct-segment/edit-inspector.tsx
 msgid "node.ductSegment.editInspector.unableToApplyEdit"
 msgstr "Impossibile applicare la modifica."
 
-# English: "Unable to plan this edit."
 # Source-Hash: 0283a6615312b133
 # Review: human
+# English: "Unable to plan this edit."
 #: packages/nodes/src/duct-segment/edit-inspector.tsx
 msgid "node.ductSegment.editInspector.unableToPlanEdit"
 msgstr "Impossibile pianificare questa modifica."
 
-# English: "Vertical offset (m)"
 # Source-Hash: 2dad926bc0e26f4a
 # Review: required
 # AI-Provider: claude-code
 # AI-Model: claude-sonnet-5-5
+# English: "Vertical offset (m)"
 #: packages/nodes/src/duct-segment/edit-inspector.tsx
 #, fuzzy
 msgid "node.ductSegment.editInspector.verticalOffset"
 msgstr "Scostamento verticale (m)"
 
-# English: "Width (in)"
 # Source-Hash: 087cae2b0e372680
 # Review: required
 # AI-Provider: claude-code
 # AI-Model: claude-sonnet-5-5
+# English: "Width (in)"
 #: packages/nodes/src/duct-segment/edit-inspector.tsx
 #, fuzzy
 msgid "node.ductSegment.editInspector.width"
@@ -25642,11 +26593,11 @@ msgstr "Cabina"
 msgid "node.elevator.panel.cabHeight"
 msgstr "Altezza cabina"
 
-# English: "Clear cab interior: {width} × {depth} × {height} m. Door opening: {doorWidth} × {doorHeight} m."
 # Source-Hash: 4068260bb7e3d54b
 # Review: required
 # AI-Provider: claude-code
 # AI-Model: claude-sonnet-5-5
+# English: "Clear cab interior: {width} × {depth} × {height} m. Door opening: {doorWidth} × {doorHeight} m."
 #: packages/nodes/src/elevator/panel.tsx
 #, fuzzy
 msgid "node.elevator.panel.cabInteriorAndDoorOpening"
@@ -25662,11 +26613,11 @@ msgstr "Interno libero della cabina: {width} × {depth} × {height} m. Apertura 
 msgid "node.elevator.panel.centerOpening"
 msgstr "Apertura centrale"
 
-# English: "Cutaway shaft"
 # Source-Hash: 1ad164e4dd09e856
 # Review: required
 # AI-Provider: claude-code
 # AI-Model: claude-sonnet-5-5
+# English: "Cutaway shaft"
 #: packages/nodes/src/elevator/panel.tsx
 #, fuzzy
 msgid "node.elevator.panel.cutawayShaft"
@@ -25682,11 +26633,11 @@ msgstr "Vano a sezione"
 msgid "node.elevator.panel.defaultFloor"
 msgstr "Piano predefinito"
 
-# English: "Default floor"
 # Source-Hash: 948544e79db10407
 # Review: required
 # AI-Provider: claude-code
 # AI-Model: claude-sonnet-5-5
+# English: "Default floor"
 #: packages/nodes/src/elevator/panel.tsx
 #, fuzzy
 msgid "node.elevator.panel.defaultFloor2"
@@ -25732,11 +26683,11 @@ msgstr "Destinazione"
 msgid "node.elevator.panel.disabled"
 msgstr "Disattivato"
 
-# English: "Disable {level}"
 # Source-Hash: 42d26aa25a7b3dc5
 # Review: required
 # AI-Provider: claude-code
 # AI-Model: claude-sonnet-5-5
+# English: "Disable {level}"
 #: packages/nodes/src/elevator/panel.tsx
 #, fuzzy
 msgid "node.elevator.panel.disableLevel"
@@ -25752,21 +26703,21 @@ msgstr "Disattiva {level}"
 msgid "node.elevator.panel.doorHeight"
 msgstr "Altezza porta"
 
-# English: "Door opening style"
 # Source-Hash: c694cae2f5a8d286
 # Review: required
 # AI-Provider: claude-code
 # AI-Model: claude-sonnet-5-5
+# English: "Door opening style"
 #: packages/nodes/src/elevator/panel.tsx
 #, fuzzy
 msgid "node.elevator.panel.doorOpeningStyle"
 msgstr "Stile dell’apertura della porta"
 
-# English: "Door panel style"
 # Source-Hash: 990ae81752236e3a
 # Review: required
 # AI-Provider: claude-code
 # AI-Model: claude-sonnet-5-5
+# English: "Door panel style"
 #: packages/nodes/src/elevator/panel.tsx
 #, fuzzy
 msgid "node.elevator.panel.doorPanelStyle"
@@ -25852,11 +26803,11 @@ msgstr "Ascensore"
 msgid "node.elevator.panel.from"
 msgstr "Da"
 
-# English: "From level"
 # Source-Hash: 4a7d8aa4abd3f13c
 # Review: required
 # AI-Provider: claude-code
 # AI-Model: claude-sonnet-5-5
+# English: "From level"
 #: packages/nodes/src/elevator/panel.tsx
 #, fuzzy
 msgid "node.elevator.panel.fromLevel"
@@ -25882,11 +26833,11 @@ msgstr "Vetro"
 msgid "node.elevator.panel.glassFrame"
 msgstr "Telaio vetro"
 
-# English: "Hover or focus a section to highlight its parts. Cutaway affects this inspection only."
 # Source-Hash: 612cfaf47ccef086
 # Review: required
 # AI-Provider: claude-code
 # AI-Model: claude-sonnet-5-5
+# English: "Hover or focus a section to highlight its parts. Cutaway affects this inspection only."
 #: packages/nodes/src/elevator/panel.tsx
 #, fuzzy
 msgid "node.elevator.panel.hoverOrFocusASectionTo"
@@ -25932,21 +26883,21 @@ msgstr "Stile apertura"
 msgid "node.elevator.panel.position"
 msgstr "Posizione"
 
-# English: "Presets and inspection"
 # Source-Hash: 62e42f479e013bd9
 # Review: required
 # AI-Provider: claude-code
 # AI-Model: claude-sonnet-5-5
+# English: "Presets and inspection"
 #: packages/nodes/src/elevator/panel.tsx
 #, fuzzy
 msgid "node.elevator.panel.presetsAndInspection"
 msgstr "Preset e ispezione"
 
-# English: "Reset {section}"
 # Source-Hash: 8e7f6a377134951b
 # Review: required
 # AI-Provider: claude-code
 # AI-Model: claude-sonnet-5-5
+# English: "Reset {section}"
 #: packages/nodes/src/elevator/panel.tsx
 #, fuzzy
 msgid "node.elevator.panel.resetSection"
@@ -25982,11 +26933,11 @@ msgstr "Pannello segmentato"
 msgid "node.elevator.panel.service"
 msgstr "Servizio"
 
-# English: "Service-only access for {level}"
 # Source-Hash: 74ce52847ea1b4e0
 # Review: required
 # AI-Provider: claude-code
 # AI-Model: claude-sonnet-5-5
+# English: "Service-only access for {level}"
 #: packages/nodes/src/elevator/panel.tsx
 #, fuzzy
 msgid "node.elevator.panel.serviceOnlyAccessForLevel"
@@ -26022,11 +26973,11 @@ msgstr "Profondità vano"
 msgid "node.elevator.panel.shaftStyle"
 msgstr "Stile vano"
 
-# English: "Shaft style"
 # Source-Hash: a7794a81141b4de4
 # Review: required
 # AI-Provider: claude-code
 # AI-Model: claude-sonnet-5-5
+# English: "Shaft style"
 #: packages/nodes/src/elevator/panel.tsx
 #, fuzzy
 msgid "node.elevator.panel.shaftStyle2"
@@ -26102,11 +27053,11 @@ msgstr "Velocità"
 msgid "node.elevator.panel.stopStoporder"
 msgstr "Fermata {stopOrder}"
 
-# English: "The cab needs more headroom than one or more served floors provide. Check the floor heights."
 # Source-Hash: 31eedbbae787f6e7
 # Review: required
 # AI-Provider: claude-code
 # AI-Model: claude-sonnet-5-5
+# English: "The cab needs more headroom than one or more served floors provide. Check the floor heights."
 #: packages/nodes/src/elevator/panel.tsx
 #, fuzzy
 msgid "node.elevator.panel.theCabNeedsMoreHeadroomThan"
@@ -26122,11 +27073,11 @@ msgstr "La cabina richiede più altezza libera di quella offerta da uno o più p
 msgid "node.elevator.panel.to"
 msgstr "A"
 
-# English: "To level"
 # Source-Hash: c14c46fb8719cb48
 # Review: required
 # AI-Provider: claude-code
 # AI-Model: claude-sonnet-5-5
+# English: "To level"
 #: packages/nodes/src/elevator/panel.tsx
 #, fuzzy
 msgid "node.elevator.panel.toLevel"
@@ -26162,31 +27113,31 @@ msgstr "Larghezza"
 msgid "node.elevator.panel.yaw"
 msgstr "Imbardata"
 
-# English: "Glass"
 # Source-Hash: 8ab91094cf650204
 # Review: required
 # AI-Provider: claude-code
 # AI-Model: claude-sonnet-5-5
+# English: "Glass"
 #: packages/nodes/src/elevator/presets.ts
 #, fuzzy
 msgid "node.elevator.preset.glass"
 msgstr "Vetro"
 
-# English: "Passenger"
 # Source-Hash: 6f3a0cb35f471f06
 # Review: required
 # AI-Provider: claude-code
 # AI-Model: claude-sonnet-5-5
+# English: "Passenger"
 #: packages/nodes/src/elevator/presets.ts
 #, fuzzy
 msgid "node.elevator.preset.passenger"
 msgstr "Passeggeri"
 
-# English: "Service"
 # Source-Hash: aa7b49b13f96057f
 # Review: required
 # AI-Provider: claude-code
 # AI-Model: claude-sonnet-5-5
+# English: "Service"
 #: packages/nodes/src/elevator/presets.ts
 #, fuzzy
 msgid "node.elevator.preset.service"
@@ -27192,6 +28143,26 @@ msgstr "Rimuovi pluviale"
 msgid "node.gutter.label"
 msgstr "Grondaia"
 
+# Source-Hash: 46367a7a5f34ea3f
+# Review: required
+# AI-Provider: claude-code
+# AI-Model: claude-opus-5-5
+# English: "A planted hedge along a line, freshly clipped or left to grow."
+#: packages/nodes/src/i18n/definition-messages.ts
+#, fuzzy
+msgid "node.hedge.description"
+msgstr "Una siepe piantata lungo una linea, appena potata o lasciata crescere."
+
+# Source-Hash: 71b0dcd154aa1922
+# Review: required
+# AI-Provider: claude-code
+# AI-Model: claude-opus-5-5
+# English: "Hedge"
+#: packages/nodes/src/i18n/definition-messages.ts
+#, fuzzy
+msgid "node.hedge.label"
+msgstr "Siepe"
+
 # Source-Hash: 387082cd5f118bed
 # Review: required
 # AI-Provider: claude-code
@@ -27516,6 +28487,515 @@ msgstr "Scala uniforme"
 msgid "node.item.panel.xyz"
 msgstr "XYZ"
 
+# Source-Hash: 797ef27cad809a5f
+# Review: required
+# AI-Provider: claude-code
+# AI-Model: claude-opus-5-5
+# English: "The lawn changed during this stroke. Start a new stroke on the updated lawn."
+#: packages/nodes/src/lawn/brush-controller.ts
+#, fuzzy
+msgid "node.lawn.brush.changed"
+msgstr "Il prato è cambiato durante questa pennellata. Inizia una nuova pennellata sul prato aggiornato."
+
+# Source-Hash: 26325f7340e0ca39
+# Review: required
+# AI-Provider: claude-code
+# AI-Model: claude-opus-5-5
+# English: "Choose a flower species and a positive flower density before painting more flowers."
+#: packages/nodes/src/lawn/brush-controller.ts
+#, fuzzy
+msgid "node.lawn.brush.chooseFlowers"
+msgstr "Scegli una specie di fiore e una densità dei fiori positiva prima di dipingere altri fiori."
+
+# Source-Hash: 4cce5a1d5e845da1
+# Review: required
+# AI-Provider: claude-code
+# AI-Model: claude-opus-5-5
+# English: "No lawn ground remains here. Check the outline and ground owners before painting."
+#: packages/nodes/src/lawn/brush-controller.ts
+#, fuzzy
+msgid "node.lawn.brush.empty"
+msgstr "Qui non resta terreno a prato. Controlla il contorno e i proprietari del terreno prima di dipingere."
+
+# Source-Hash: 80df656944cd7995
+# Review: required
+# AI-Provider: claude-code
+# AI-Model: claude-opus-5-5
+# English: "This lawn’s {pointBudget}-point budget is full. Remove older strokes to paint again."
+#: packages/nodes/src/lawn/brush-controller.ts
+#, fuzzy
+msgid "node.lawn.brush.full"
+msgstr "Il limite di {pointBudget} punti di questo prato è pieno. Rimuovi le pennellate più vecchie per dipingere di nuovo."
+
+# Source-Hash: 52b4f4e833a09451
+# Review: required
+# AI-Provider: claude-code
+# AI-Model: claude-opus-5-5
+# English: "This stroke has invalid coordinates or settings. Check the brush settings and try again."
+#: packages/nodes/src/lawn/brush-controller.ts
+#, fuzzy
+msgid "node.lawn.brush.invalid"
+msgstr "Questa pennellata ha coordinate o impostazioni non valide. Controlla le impostazioni del pennello e riprova."
+
+# Source-Hash: 8ccb2ae038ac3038
+# Review: required
+# AI-Provider: claude-code
+# AI-Model: claude-opus-5-5
+# English: "Near this lawn’s {pointBudget}-point budget. Remove older strokes to make room."
+#: packages/nodes/src/lawn/brush-controller.ts
+#, fuzzy
+msgid "node.lawn.brush.nearBudget"
+msgstr "Vicino al limite di {pointBudget} punti di questo prato. Rimuovi le pennellate più vecchie per fare spazio."
+
+# Source-Hash: c63c0e423c01c95d
+# Review: required
+# AI-Provider: claude-code
+# AI-Model: claude-opus-5-5
+# English: "This lawn has no owning Site. Restore its Site before painting."
+#: packages/nodes/src/lawn/brush-controller.ts
+#, fuzzy
+msgid "node.lawn.brush.noSite"
+msgstr "Questo prato non ha un Sito di appartenenza. Ripristina il suo Sito prima di dipingere."
+
+# Source-Hash: 91e881b9f3a853e5
+# Review: required
+# AI-Provider: claude-code
+# AI-Model: claude-opus-5-5
+# English: "Start inside one lawn area. Overlapping lawns must be edited separately."
+#: packages/nodes/src/lawn/brush-controller.ts
+#, fuzzy
+msgid "node.lawn.brush.target"
+msgstr "Inizia all'interno di un'unica area di prato. I prati sovrapposti vanno modificati separatamente."
+
+# Source-Hash: edf490b8154ebcb1
+# Review: required
+# AI-Provider: claude-code
+# AI-Model: claude-opus-5-5
+# English: "This lawn exceeds the terrain detail budget. Reduce its outline or simplify the terrain before painting."
+#: packages/nodes/src/lawn/brush-controller.ts
+#, fuzzy
+msgid "node.lawn.brush.terrainBudget"
+msgstr "Questo prato supera il limite di dettaglio del terreno. Riduci il contorno o semplifica il terreno prima di dipingere."
+
+# Source-Hash: c44267646572171d
+# Review: required
+# AI-Provider: claude-code
+# AI-Model: claude-opus-5-5
+# English: "Lawn work budget reached (32M stroke visits / 250k cells). Use fewer points or a smaller lawn."
+#: packages/nodes/src/lawn/brush-controller.ts
+#, fuzzy
+msgid "node.lawn.brush.workBudget"
+msgstr "Raggiunto il limite di lavoro del prato (32M passaggi di pennellata / 250k celle). Usa meno punti o un prato più piccolo."
+
+# Source-Hash: 38235a44d8b30ac5
+# Review: required
+# AI-Provider: claude-code
+# AI-Model: claude-opus-5-5
+# English: "An editable lawn on Site ground, with mown or rough grass and optional flowers."
+#: packages/nodes/src/i18n/definition-messages.ts
+#, fuzzy
+msgid "node.lawn.description"
+msgstr "Un prato modificabile sul terreno del Sito, con erba tagliata o incolta e fiori facoltativi."
+
+# Source-Hash: 5d2a812946009ea6
+# Review: required
+# AI-Provider: claude-code
+# AI-Model: claude-opus-5-5
+# English: "This lawn cannot be placed here. Check the outline, area and available ground."
+#: packages/nodes/src/lawn/draft.ts
+#, fuzzy
+msgid "node.lawn.draft.invalid"
+msgstr "Questo prato non può essere posizionato qui. Controlla il contorno, l'area e il terreno disponibile."
+
+# Source-Hash: 0ead3ce536fea415
+# Review: required
+# AI-Provider: claude-code
+# AI-Model: claude-opus-5-5
+# English: "The outline is full. Press Enter to finish, or Backspace to revise it."
+#: packages/nodes/src/lawn/draft.ts
+#, fuzzy
+msgid "node.lawn.draft.maxPoints"
+msgstr "Il contorno è completo. Premi Invio per terminare o Backspace per modificarlo."
+
+# Source-Hash: 8222eb8305d57db5
+# Review: required
+# AI-Provider: claude-code
+# AI-Model: claude-opus-5-5
+# English: "Add at least three outline points."
+#: packages/nodes/src/lawn/draft.ts
+#, fuzzy
+msgid "node.lawn.draft.minPoints"
+msgstr "Aggiungi almeno tre punti del contorno."
+
+# Source-Hash: 8f724518123dd698
+# Review: required
+# AI-Provider: claude-code
+# AI-Model: claude-opus-5-5
+# English: "Bare ground"
+#: packages/nodes/src/lawn/definition.edit.ts
+#: packages/nodes/src/lawn/parametrics-flowers.tsx
+#, fuzzy
+msgid "node.lawn.effect.bare"
+msgstr "Terreno nudo"
+
+# Source-Hash: dfdfbe610c921616
+# Review: required
+# AI-Provider: claude-code
+# AI-Model: claude-opus-5-5
+# English: "Fewer flowers"
+#: packages/nodes/src/lawn/definition.edit.ts
+#: packages/nodes/src/lawn/parametrics-flowers.tsx
+#, fuzzy
+msgid "node.lawn.effect.fewerFlowers"
+msgstr "Meno fiori"
+
+# Source-Hash: e1081f8abaca4bd5
+# Review: required
+# AI-Provider: claude-code
+# AI-Model: claude-opus-5-5
+# English: "Restore grass"
+#: packages/nodes/src/lawn/definition.edit.ts
+#: packages/nodes/src/lawn/parametrics-flowers.tsx
+#, fuzzy
+msgid "node.lawn.effect.grass"
+msgstr "Ripristina l'erba"
+
+# Source-Hash: edc73f47f9a3cdf5
+# Review: required
+# AI-Provider: claude-code
+# AI-Model: claude-opus-5-5
+# English: "More flowers"
+#: packages/nodes/src/lawn/definition.edit.ts
+#: packages/nodes/src/lawn/parametrics-flowers.tsx
+#, fuzzy
+msgid "node.lawn.effect.moreFlowers"
+msgstr "Più fiori"
+
+# Source-Hash: 0ee46558a6b3a8e2
+# Review: required
+# AI-Provider: claude-code
+# AI-Model: claude-opus-5-5
+# English: "Shorter grass"
+#: packages/nodes/src/lawn/definition.edit.ts
+#: packages/nodes/src/lawn/parametrics-flowers.tsx
+#, fuzzy
+msgid "node.lawn.effect.shorter"
+msgstr "Erba più bassa"
+
+# Source-Hash: 9b4e00fd6d84a18a
+# Review: required
+# AI-Provider: claude-code
+# AI-Model: claude-opus-5-5
+# English: "Taller grass"
+#: packages/nodes/src/lawn/definition.edit.ts
+#: packages/nodes/src/lawn/parametrics-flowers.tsx
+#, fuzzy
+msgid "node.lawn.effect.taller"
+msgstr "Erba più alta"
+
+# Source-Hash: 4838fa70c9dc96f2
+# Review: required
+# AI-Provider: claude-code
+# AI-Model: claude-opus-5-5
+# English: "Clover"
+#: packages/nodes/src/lawn/definition.edit.ts
+#: packages/nodes/src/lawn/parametrics-flowers.tsx
+#, fuzzy
+msgid "node.lawn.flower.clover"
+msgstr "Trifoglio"
+
+# Source-Hash: d75c15627eeeffbc
+# Review: required
+# AI-Provider: claude-code
+# AI-Model: claude-opus-5-5
+# English: "Daisy"
+#: packages/nodes/src/lawn/definition.edit.ts
+#: packages/nodes/src/lawn/parametrics-flowers.tsx
+#, fuzzy
+msgid "node.lawn.flower.daisy"
+msgstr "Margherita"
+
+# Source-Hash: dcfaba29a5b5fed9
+# Review: required
+# AI-Provider: claude-code
+# AI-Model: claude-opus-5-5
+# English: "Yarrow"
+#: packages/nodes/src/lawn/definition.edit.ts
+#: packages/nodes/src/lawn/parametrics-flowers.tsx
+#, fuzzy
+msgid "node.lawn.flower.yarrow"
+msgstr "Achillea"
+
+# Source-Hash: 7e1339c4b845d886
+# Review: required
+# AI-Provider: claude-code
+# AI-Model: claude-opus-5-5
+# English: "Add flower species"
+#: packages/nodes/src/lawn/parametrics-flowers.tsx
+#, fuzzy
+msgid "node.lawn.flowers.add"
+msgstr "Aggiungi specie di fiore"
+
+# Source-Hash: 7f0aeaa21a4db5dd
+# Review: required
+# AI-Provider: claude-code
+# AI-Model: claude-opus-5-5
+# English: "Flower color"
+#: packages/nodes/src/lawn/parametrics-flowers.tsx
+#, fuzzy
+msgid "node.lawn.flowers.color"
+msgstr "Colore dei fiori"
+
+# Source-Hash: 4aed265a219ce316
+# Review: required
+# AI-Provider: claude-code
+# AI-Model: claude-opus-5-5
+# English: "Custom flower color"
+#: packages/nodes/src/lawn/parametrics-flowers.tsx
+#, fuzzy
+msgid "node.lawn.flowers.customColor"
+msgstr "Colore dei fiori personalizzato"
+
+# Source-Hash: f1d7f1165c117232
+# Review: required
+# AI-Provider: claude-code
+# AI-Model: claude-opus-5-5
+# English: "Choose up to three species and a positive flower density. Flowers are off until you choose them; winter has no blooms."
+#: packages/nodes/src/lawn/parametrics-flowers.tsx
+#, fuzzy
+msgid "node.lawn.flowers.help"
+msgstr "Scegli fino a tre specie e una densità dei fiori positiva. I fiori sono spenti finché non li scegli; in inverno non c'è fioritura."
+
+# Source-Hash: 9b66e76a5d117c67
+# Review: required
+# AI-Provider: claude-code
+# AI-Model: claude-opus-5-5
+# English: "Flower mix"
+#: packages/nodes/src/lawn/parametrics-flowers.tsx
+#, fuzzy
+msgid "node.lawn.flowers.mix"
+msgstr "Miscela di fiori"
+
+# Source-Hash: 95267ae7a8f281d5
+# Review: required
+# AI-Provider: claude-code
+# AI-Model: claude-opus-5-5
+# English: "Remove species"
+#: packages/nodes/src/lawn/parametrics-flowers.tsx
+#, fuzzy
+msgid "node.lawn.flowers.remove"
+msgstr "Rimuovi specie"
+
+# Source-Hash: e3f4676ea89ca3a3
+# Review: required
+# AI-Provider: claude-code
+# AI-Model: claude-opus-5-5
+# English: "Relative share"
+#: packages/nodes/src/lawn/parametrics-flowers.tsx
+#, fuzzy
+msgid "node.lawn.flowers.share"
+msgstr "Quota relativa"
+
+# Source-Hash: 155c313d644b5d3f
+# Review: required
+# AI-Provider: claude-code
+# AI-Model: claude-opus-5-5
+# English: "Species"
+#: packages/nodes/src/lawn/parametrics-flowers.tsx
+#, fuzzy
+msgid "node.lawn.flowers.species"
+msgstr "Specie"
+
+# Source-Hash: 6f3d67fb06a78225
+# Review: required
+# AI-Provider: claude-code
+# AI-Model: claude-opus-5-5
+# English: "Lawn"
+#: packages/nodes/src/i18n/definition-messages.ts
+#, fuzzy
+msgid "node.lawn.label"
+msgstr "Prato"
+
+# Source-Hash: 0af6e13274516304
+# Review: required
+# AI-Provider: claude-code
+# AI-Model: claude-opus-5-5
+# English: "Flower heads per square meter"
+#: packages/nodes/src/lawn/definition.edit.ts
+#, fuzzy
+msgid "node.lawn.parameters.flowerDensity"
+msgstr "Fiori per metro quadrato"
+
+# Source-Hash: ff74f2c8fc64aa3a
+# Review: required
+# AI-Provider: claude-code
+# AI-Model: claude-opus-5-5
+# English: "Season"
+#: packages/nodes/src/lawn/parametrics-flowers.tsx
+#, fuzzy
+msgid "node.lawn.parameters.season"
+msgstr "Stagione"
+
+# Source-Hash: d181c54ad41c5858
+# Review: required
+# AI-Provider: claude-code
+# AI-Model: claude-opus-5-5
+# English: "Autumn"
+#: packages/nodes/src/lawn/parametrics-flowers.tsx
+#, fuzzy
+msgid "node.lawn.season.autumn"
+msgstr "Autunno"
+
+# Source-Hash: 36a83e12c87eb96a
+# Review: required
+# AI-Provider: claude-code
+# AI-Model: claude-opus-5-5
+# English: "Spring"
+#: packages/nodes/src/lawn/parametrics-flowers.tsx
+#, fuzzy
+msgid "node.lawn.season.spring"
+msgstr "Primavera"
+
+# Source-Hash: 0ccbd59008f8e62c
+# Review: required
+# AI-Provider: claude-code
+# AI-Model: claude-opus-5-5
+# English: "Summer"
+#: packages/nodes/src/lawn/parametrics-flowers.tsx
+#, fuzzy
+msgid "node.lawn.season.summer"
+msgstr "Estate"
+
+# Source-Hash: 9da21b5019bd861a
+# Review: required
+# AI-Provider: claude-code
+# AI-Model: claude-opus-5-5
+# English: "Winter"
+#: packages/nodes/src/lawn/parametrics-flowers.tsx
+#, fuzzy
+msgid "node.lawn.season.winter"
+msgstr "Inverno"
+
+# Source-Hash: b8cb8406230fb19a
+# Review: required
+# AI-Provider: claude-code
+# AI-Model: claude-opus-5-5
+# English: "Remove stroke"
+#: packages/nodes/src/lawn/parametrics-flowers.tsx
+#, fuzzy
+msgid "node.lawn.strokes.remove"
+msgstr "Rimuovi pennellata"
+
+# Source-Hash: ef04d2ea78c1dfe4
+# Review: required
+# AI-Provider: claude-code
+# AI-Model: claude-opus-5-5
+# English: "Brush strokes"
+#: packages/nodes/src/lawn/parametrics-flowers.tsx
+#, fuzzy
+msgid "node.lawn.strokes.title"
+msgstr "Pennellate"
+
+# Source-Hash: 9659377b49ba0d79
+# Review: required
+# AI-Provider: claude-code
+# AI-Model: claude-opus-5-5
+# English: "Draw area"
+#: packages/nodes/src/lawn/definition.edit.ts
+#, fuzzy
+msgid "node.lawn.tool.area"
+msgstr "Disegna area"
+
+# Source-Hash: 1a38e9b342b83677
+# Review: required
+# AI-Provider: claude-code
+# AI-Model: claude-opus-5-5
+# English: "Brush lawn"
+#: packages/nodes/src/lawn/definition.edit.ts
+#, fuzzy
+msgid "node.lawn.tool.brush"
+msgstr "Pennello prato"
+
+# Source-Hash: be07125731528d14
+# Review: required
+# AI-Provider: claude-code
+# AI-Model: claude-opus-5-5
+# English: "Brush effect"
+#: packages/nodes/src/lawn/definition.edit.ts
+#, fuzzy
+msgid "node.lawn.tool.effect"
+msgstr "Effetto del pennello"
+
+# Source-Hash: fd620884179c3891
+# Review: required
+# AI-Provider: claude-code
+# AI-Model: claude-opus-5-5
+# English: "Keep lawn mix"
+#: packages/nodes/src/lawn/definition.edit.ts
+#, fuzzy
+msgid "node.lawn.tool.existingMix"
+msgstr "Mantieni la miscela del prato"
+
+# Source-Hash: 37913b64ebb2d275
+# Review: required
+# AI-Provider: claude-code
+# AI-Model: claude-opus-5-5
+# English: "Uses this lawn’s species and density. Configure flowers in the inspector first."
+#: packages/nodes/src/lawn/definition.edit.ts
+#, fuzzy
+msgid "node.lawn.tool.existingMixHelp"
+msgstr "Usa le specie e la densità di questo prato. Configura prima i fiori nell'ispettore."
+
+# Source-Hash: f0eeadd3db22cad3
+# Review: required
+# AI-Provider: claude-code
+# AI-Model: claude-opus-5-5
+# English: "Flower species"
+#: packages/nodes/src/lawn/definition.edit.ts
+#, fuzzy
+msgid "node.lawn.tool.flowerSpecies"
+msgstr "Specie di fiore"
+
+# Source-Hash: 4aca8a0d9a69fcbb
+# Review: required
+# AI-Provider: claude-code
+# AI-Model: claude-opus-5-5
+# English: "Lawn tool"
+#: packages/nodes/src/lawn/definition.edit.ts
+#, fuzzy
+msgid "node.lawn.tool.mode"
+msgstr "Strumento prato"
+
+# Source-Hash: 6aacbdce0ae7d3c0
+# Review: required
+# AI-Provider: claude-code
+# AI-Model: claude-opus-5-5
+# English: "Brush radius"
+#: packages/nodes/src/lawn/definition.edit.ts
+#, fuzzy
+msgid "node.lawn.tool.radius"
+msgstr "Raggio del pennello"
+
+# Source-Hash: e4bd32c922e7d5df
+# Review: required
+# AI-Provider: claude-code
+# AI-Model: claude-opus-5-5
+# English: "Replaces the lawn’s flower mix with this species when the stroke is committed."
+#: packages/nodes/src/lawn/definition.edit.ts
+#, fuzzy
+msgid "node.lawn.tool.replaceMix"
+msgstr "Sostituisce la miscela di fiori del prato con questa specie quando la pennellata viene confermata."
+
+# Source-Hash: 09f612f006a9af29
+# Review: required
+# AI-Provider: claude-code
+# AI-Model: claude-opus-5-5
+# English: "Brush strength"
+#: packages/nodes/src/lawn/definition.edit.ts
+#, fuzzy
+msgid "node.lawn.tool.strength"
+msgstr "Intensità del pennello"
+
 # Source-Hash: a9e2d7b215696e2a
 # Review: required
 # AI-Provider: claude-code
@@ -27719,231 +29199,231 @@ msgstr "R/T ruota"
 msgid "node.pipeSegment.description"
 msgstr "Tubo di scarico, scolo o sfiato DWV: disegnalo in piano o attiva una pendenza di ¼″ per foot con S."
 
-# English: "Choose an endpoint"
 # Source-Hash: 1e023cceafd26c49
 # Review: required
 # AI-Provider: claude-code
 # AI-Model: claude-sonnet-5-5
+# English: "Choose an endpoint"
 #: packages/nodes/src/pipe-segment/grade-label.ts
 #, fuzzy
 msgid "node.pipeSegment.grade.chooseEndpoint"
 msgstr "Scegli un’estremità"
 
-# English: "Level · no gravity fall"
 # Source-Hash: 1d12cd840d742517
 # Review: required
 # AI-Provider: claude-code
 # AI-Model: claude-sonnet-5-5
+# English: "Level · no gravity fall"
 #: packages/nodes/src/pipe-segment/grade-label.ts
 #, fuzzy
 msgid "node.pipeSegment.grade.level"
 msgstr "Orizzontale · nessuna caduta per gravità"
 
-# English: "{percent}%"
 # Source-Hash: 9ded568026ac7088
 # Review: required
 # AI-Provider: claude-code
 # AI-Model: claude-sonnet-5-5
+# English: "{percent}%"
 #: packages/nodes/src/pipe-segment/grade-label.ts
 #, fuzzy
 msgid "node.pipeSegment.grade.percent"
 msgstr "{percent}%"
 
-# English: "{percent} · 1:{ratio} · {direction, select, forward {start → end} other {end → start}} (down)"
 # Source-Hash: adba843f6e1128f2
 # Review: required
 # AI-Provider: claude-code
 # AI-Model: claude-sonnet-5-5
+# English: "{percent} · 1:{ratio} · {direction, select, forward {start → end} other {end → start}} (down)"
 #: packages/nodes/src/pipe-segment/grade-label.ts
 #, fuzzy
 msgid "node.pipeSegment.grade.sloped"
 msgstr "{percent} · 1:{ratio} · {direction, select, forward {inizio → fine} other {fine → inizio}} (in discesa)"
 
-# English: "Vertical · {direction, select, forward {start → end} other {end → start}} (down)"
 # Source-Hash: b25fe0ebcdadc1a1
 # Review: required
 # AI-Provider: claude-code
 # AI-Model: claude-sonnet-5-5
+# English: "Vertical · {direction, select, forward {start → end} other {end → start}} (down)"
 #: packages/nodes/src/pipe-segment/grade-label.ts
 #, fuzzy
 msgid "node.pipeSegment.grade.vertical"
 msgstr "Verticale · {direction, select, forward {inizio → fine} other {fine → inizio}} (in discesa)"
 
-# English: "Apply grade to horizontal legs"
 # Source-Hash: 1107996c9987dc5a
 # Review: required
 # AI-Provider: claude-code
 # AI-Model: claude-sonnet-5-5
+# English: "Apply grade to horizontal legs"
 #: packages/nodes/src/pipe-segment/grade-inspector.tsx
 #, fuzzy
 msgid "node.pipeSegment.gradeInspector.applyGradeToHorizontalLegs"
 msgstr "Applica la pendenza ai tratti orizzontali"
 
-# English: "Arrows show downhill direction. Level runs have no gravity fall. Editing a path point preserves each leg’s grade."
 # Source-Hash: 6348d1ecbab8e926
 # Review: required
 # AI-Provider: claude-code
 # AI-Model: claude-sonnet-5-5
+# English: "Arrows show downhill direction. Level runs have no gravity fall. Editing a path point preserves each leg’s grade."
 #: packages/nodes/src/pipe-segment/grade-inspector.tsx
 #, fuzzy
 msgid "node.pipeSegment.gradeInspector.arrowsShowDownhillDirectionLevelRuns"
 msgstr "Le frecce indicano la direzione di discesa. I tratti orizzontali non hanno caduta per gravità. Modificare un punto del percorso mantiene la pendenza di ogni tratto."
 
-# English: "Centerline elevations above level: start {start} m · end {end} m"
 # Source-Hash: 3c2d7360f5b0ec0f
 # Review: required
 # AI-Provider: claude-code
 # AI-Model: claude-sonnet-5-5
+# English: "Centerline elevations above level: start {start} m · end {end} m"
 #: packages/nodes/src/pipe-segment/grade-inspector.tsx
 #, fuzzy
 msgid "node.pipeSegment.gradeInspector.centerlineElevations"
 msgstr "Quote dell’asse sopra il piano: inizio {start} m · fine {end} m"
 
-# English: "End elevation (m)"
 # Source-Hash: 13a82ce00378a76a
 # Review: required
 # AI-Provider: claude-code
 # AI-Model: claude-sonnet-5-5
+# English: "End elevation (m)"
 #: packages/nodes/src/pipe-segment/grade-inspector.tsx
 #, fuzzy
 msgid "node.pipeSegment.gradeInspector.endElevation"
 msgstr "Quota finale (m)"
 
-# English: "End → start"
 # Source-Hash: b9958602c0675e93
 # Review: required
 # AI-Provider: claude-code
 # AI-Model: claude-sonnet-5-5
+# English: "End → start"
 #: packages/nodes/src/pipe-segment/grade-inspector.tsx
 #, fuzzy
 msgid "node.pipeSegment.gradeInspector.endStart"
 msgstr "Fine → inizio"
 
-# English: "Fixed pipe endpoint"
 # Source-Hash: eac5f522f23d244b
 # Review: required
 # AI-Provider: claude-code
 # AI-Model: claude-sonnet-5-5
+# English: "Fixed pipe endpoint"
 #: packages/nodes/src/pipe-segment/grade-inspector.tsx
 #, fuzzy
 msgid "node.pipeSegment.gradeInspector.fixedPipeEndpoint"
 msgstr "Estremità del tubo fissa"
 
-# English: "Grade (%)"
 # Source-Hash: f3d8fa71962558e5
 # Review: required
 # AI-Provider: claude-code
 # AI-Model: claude-sonnet-5-5
+# English: "Grade (%)"
 #: packages/nodes/src/pipe-segment/grade-inspector.tsx
 #, fuzzy
 msgid "node.pipeSegment.gradeInspector.grade"
 msgstr "Pendenza (%)"
 
-# English: "Grade and flow"
 # Source-Hash: bf34bb5add643aeb
 # Review: required
 # AI-Provider: claude-code
 # AI-Model: claude-sonnet-5-5
+# English: "Grade and flow"
 #: packages/nodes/src/pipe-segment/grade-inspector.tsx
 #, fuzzy
 msgid "node.pipeSegment.gradeInspector.gradeAndFlow"
 msgstr "Pendenza e flusso"
 
-# English: "Keep end elevation"
 # Source-Hash: ce41df161aeed7a6
 # Review: required
 # AI-Provider: claude-code
 # AI-Model: claude-sonnet-5-5
+# English: "Keep end elevation"
 #: packages/nodes/src/pipe-segment/grade-inspector.tsx
 #, fuzzy
 msgid "node.pipeSegment.gradeInspector.keepEndElevation"
 msgstr "Mantieni la quota finale"
 
-# English: "Keep start elevation"
 # Source-Hash: a73da2d9b324635d
 # Review: required
 # AI-Provider: claude-code
 # AI-Model: claude-sonnet-5-5
+# English: "Keep start elevation"
 #: packages/nodes/src/pipe-segment/grade-inspector.tsx
 #, fuzzy
 msgid "node.pipeSegment.gradeInspector.keepStartElevation"
 msgstr "Mantieni la quota iniziale"
 
-# English: "Leg {number}: {grade}"
 # Source-Hash: 95b18c4f1c132276
 # Review: required
 # AI-Provider: claude-code
 # AI-Model: claude-sonnet-5-5
+# English: "Leg {number}: {grade}"
 #: packages/nodes/src/pipe-segment/grade-inspector.tsx
 #, fuzzy
 msgid "node.pipeSegment.gradeInspector.leg"
 msgstr "Tratto {number}: {grade}"
 
-# English: "Move elevation, keep grades"
 # Source-Hash: af7138d6a8a07914
 # Review: required
 # AI-Provider: claude-code
 # AI-Model: claude-sonnet-5-5
+# English: "Move elevation, keep grades"
 #: packages/nodes/src/pipe-segment/grade-inspector.tsx
 #, fuzzy
 msgid "node.pipeSegment.gradeInspector.moveElevationKeepGrades"
 msgstr "Sposta la quota, mantieni le pendenze"
 
-# English: "Pipe anchor elevation"
 # Source-Hash: a61f74b4b445e76c
 # Review: required
 # AI-Provider: claude-code
 # AI-Model: claude-sonnet-5-5
+# English: "Pipe anchor elevation"
 #: packages/nodes/src/pipe-segment/grade-inspector.tsx
 #, fuzzy
 msgid "node.pipeSegment.gradeInspector.pipeAnchorElevation"
 msgstr "Quota dell’ancoraggio del tubo"
 
-# English: "Pipe downhill flow"
 # Source-Hash: a3628871eae01da3
 # Review: required
 # AI-Provider: claude-code
 # AI-Model: claude-sonnet-5-5
+# English: "Pipe downhill flow"
 #: packages/nodes/src/pipe-segment/grade-inspector.tsx
 #, fuzzy
 msgid "node.pipeSegment.gradeInspector.pipeDownhillFlow"
 msgstr "Flusso in discesa del tubo"
 
-# English: "Pipe grade percent"
 # Source-Hash: 10c942b544edcbd4
 # Review: required
 # AI-Provider: claude-code
 # AI-Model: claude-sonnet-5-5
+# English: "Pipe grade percent"
 #: packages/nodes/src/pipe-segment/grade-inspector.tsx
 #, fuzzy
 msgid "node.pipeSegment.gradeInspector.pipeGradePercent"
 msgstr "Pendenza percentuale del tubo"
 
-# English: "Start elevation (m)"
 # Source-Hash: acb2a9b9e601c85b
 # Review: required
 # AI-Provider: claude-code
 # AI-Model: claude-sonnet-5-5
+# English: "Start elevation (m)"
 #: packages/nodes/src/pipe-segment/grade-inspector.tsx
 #, fuzzy
 msgid "node.pipeSegment.gradeInspector.startElevation"
 msgstr "Quota iniziale (m)"
 
-# English: "Start → end"
 # Source-Hash: c742d28f93020b10
 # Review: required
 # AI-Provider: claude-code
 # AI-Model: claude-sonnet-5-5
+# English: "Start → end"
 #: packages/nodes/src/pipe-segment/grade-inspector.tsx
 #, fuzzy
 msgid "node.pipeSegment.gradeInspector.startEnd"
 msgstr "Inizio → fine"
 
-# English: "This edit cannot preserve the pipe grade and connected collars. Adjust the fitting or use Grade and flow."
 # Source-Hash: 42b6489db22b36a3
 # Review: required
 # AI-Provider: claude-code
 # AI-Model: claude-sonnet-5-5
+# English: "This edit cannot preserve the pipe grade and connected collars. Adjust the fitting or use Grade and flow."
 #: packages/nodes/src/pipe-segment/grade-affordance.ts
 #, fuzzy
 msgid "node.pipeSegment.gradeNotice.blocked"
@@ -27959,275 +29439,275 @@ msgstr "Questa modifica non può mantenere la pendenza del tubo e i collari conn
 msgid "node.pipeSegment.label"
 msgstr "Tubo DWV"
 
-# English: "This move would change a connected pipe’s grade. Choose another position or press Esc to cancel."
 # Source-Hash: 58c093b768f21b93
 # Review: required
 # AI-Provider: claude-code
 # AI-Model: claude-sonnet-5-5
+# English: "This move would change a connected pipe’s grade. Choose another position or press Esc to cancel."
 #: packages/nodes/src/pipe-segment/move-tool.tsx
 #, fuzzy
 msgid "node.pipeSegment.moveTool.connectedGradeBlocked"
 msgstr "Questo spostamento cambierebbe la pendenza di un tubo connesso. Scegli un’altra posizione o premi Esc per annullare."
 
-# English: "Apply pipe offset"
 # Source-Hash: 012c10b3fb071052
 # Review: required
 # AI-Provider: claude-code
 # AI-Model: claude-sonnet-5-5
+# English: "Apply pipe offset"
 #: packages/nodes/src/pipe-segment/offset-inspector.tsx
 #, fuzzy
 msgid "node.pipeSegment.offsetInspector.applyPipeOffset"
 msgstr "Applica scostamento del tubo"
 
-# English: "Check obstacle clearance. The preview does not detect collisions."
 # Source-Hash: 6abc3bcf60f7aed7
 # Review: required
 # AI-Provider: claude-code
 # AI-Model: claude-sonnet-5-5
+# English: "Check obstacle clearance. The preview does not detect collisions."
 #: packages/nodes/src/pipe-segment/offset-inspector.tsx
 #, fuzzy
 msgid "node.pipeSegment.offsetInspector.checkObstacleClearanceThePreviewDoes"
 msgstr "Controlla la distanza dagli ostacoli. L’anteprima non rileva collisioni."
 
-# English: "Choose the first and last bend by horizontal distance from the start. Positive offset goes up; negative goes down. Each connector uses the offset height in horizontal travel."
 # Source-Hash: b23728d37200c667
 # Review: required
 # AI-Provider: claude-code
 # AI-Model: claude-sonnet-5-5
+# English: "Choose the first and last bend by horizontal distance from the start. Positive offset goes up; negative goes down. Each connector uses the offset height in horizontal travel."
 #: packages/nodes/src/pipe-segment/offset-inspector.tsx
 #, fuzzy
 msgid "node.pipeSegment.offsetInspector.chooseTheFirstAndLastBend"
 msgstr "Scegli la prima e l’ultima curva in base alla distanza orizzontale dall’inizio. Uno scostamento positivo sale; uno negativo scende. Ogni connettore usa l’altezza dello scostamento nel percorso orizzontale."
 
-# English: "First bend (m)"
 # Source-Hash: 03528ff54200e797
 # Review: required
 # AI-Provider: claude-code
 # AI-Model: claude-sonnet-5-5
+# English: "First bend (m)"
 #: packages/nodes/src/pipe-segment/offset-inspector.tsx
 #, fuzzy
 msgid "node.pipeSegment.offsetInspector.firstBend"
 msgstr "Prima curva (m)"
 
-# English: "Last bend (m)"
 # Source-Hash: 4e6b6ed646a449cc
 # Review: required
 # AI-Provider: claude-code
 # AI-Model: claude-sonnet-5-5
+# English: "Last bend (m)"
 #: packages/nodes/src/pipe-segment/offset-inspector.tsx
 #, fuzzy
 msgid "node.pipeSegment.offsetInspector.lastBend"
 msgstr "Ultima curva (m)"
 
-# English: "Offset applied in one undo step. End connections stayed fixed."
 # Source-Hash: 102ac6742f497c2e
 # Review: required
 # AI-Provider: claude-code
 # AI-Model: claude-sonnet-5-5
+# English: "Offset applied in one undo step. End connections stayed fixed."
 #: packages/nodes/src/pipe-segment/offset-inspector.tsx
 #, fuzzy
 msgid "node.pipeSegment.offsetInspector.offsetAppliedInOneUndoStep"
 msgstr "Scostamento applicato in un unico passo di annullamento. Le connessioni alle estremità sono rimaste fisse."
 
-# English: "Offset around obstacle"
 # Source-Hash: aac8ab5c8fe8dc80
 # Review: required
 # AI-Provider: claude-code
 # AI-Model: claude-sonnet-5-5
+# English: "Offset around obstacle"
 #: packages/nodes/src/pipe-segment/offset-inspector.tsx
 #, fuzzy
 msgid "node.pipeSegment.offsetInspector.offsetAroundObstacle"
 msgstr "Scostamento attorno a un ostacolo"
 
-# English: "Pipe offset side profile preview"
 # Source-Hash: d6638d559a15dc79
 # Review: required
 # AI-Provider: claude-code
 # AI-Model: claude-sonnet-5-5
+# English: "Pipe offset side profile preview"
 #: packages/nodes/src/pipe-segment/offset-inspector.tsx
 #, fuzzy
 msgid "node.pipeSegment.offsetInspector.pipeOffsetSideProfilePreview"
 msgstr "Anteprima del profilo laterale dello scostamento del tubo"
 
-# English: "Side profile (schematic). Four bends · five pipe sections. Parallel sections keep the original grade; both end connections stay fixed."
 # Source-Hash: 93186c7801fe54b1
 # Review: required
 # AI-Provider: claude-code
 # AI-Model: claude-sonnet-5-5
+# English: "Side profile (schematic). Four bends · five pipe sections. Parallel sections keep the original grade; both end connections stay fixed."
 #: packages/nodes/src/pipe-segment/offset-inspector.tsx
 #, fuzzy
 msgid "node.pipeSegment.offsetInspector.sideProfileSchematicFourBendsFive"
 msgstr "Profilo laterale (schematico). Quattro curve · cinque tratti di tubo. I tratti paralleli mantengono la pendenza originale; entrambe le connessioni alle estremità restano fisse."
 
-# English: "This offset includes an uphill waste section. It does not provide continuous downhill drainage."
 # Source-Hash: ab6a00ca812999d5
 # Review: required
 # AI-Provider: claude-code
 # AI-Model: claude-sonnet-5-5
+# English: "This offset includes an uphill waste section. It does not provide continuous downhill drainage."
 #: packages/nodes/src/pipe-segment/offset-inspector.tsx
 #, fuzzy
 msgid "node.pipeSegment.offsetInspector.thisOffsetIncludesAnUphillWaste"
 msgstr "Questo scostamento include un tratto di scarico in salita. Non garantisce uno scarico continuo in discesa."
 
-# English: "Unable to apply offset."
 # Source-Hash: 9da65d7ebc4d4ba1
 # Review: human
+# English: "Unable to apply offset."
 #: packages/nodes/src/pipe-segment/offset-inspector.tsx
 msgid "node.pipeSegment.offsetInspector.unableToApplyOffset"
 msgstr "Impossibile applicare lo scostamento."
 
-# English: "Unable to plan offset."
 # Source-Hash: b9d942406a6029e3
 # Review: required
 # AI-Provider: claude-code
 # AI-Model: claude-sonnet-5-5
+# English: "Unable to plan offset."
 #: packages/nodes/src/pipe-segment/offset-inspector.tsx
 #, fuzzy
 msgid "node.pipeSegment.offsetInspector.unableToPlanOffset"
 msgstr "Impossibile pianificare lo scostamento."
 
-# English: "Vertical offset (m)"
 # Source-Hash: 2dad926bc0e26f4a
 # Review: required
 # AI-Provider: claude-code
 # AI-Model: claude-sonnet-5-5
+# English: "Vertical offset (m)"
 #: packages/nodes/src/pipe-segment/offset-inspector.tsx
 #, fuzzy
 msgid "node.pipeSegment.offsetInspector.verticalOffset"
 msgstr "Scostamento verticale (m)"
 
-# English: "Apply pipe size"
 # Source-Hash: ab7feb5e8b9ef232
 # Review: required
 # AI-Provider: claude-code
 # AI-Model: claude-sonnet-5-5
+# English: "Apply pipe size"
 #: packages/nodes/src/pipe-segment/resize-inspector.tsx
 #, fuzzy
 msgid "node.pipeSegment.resizeInspector.applyPipeSize"
 msgstr "Applica dimensione del tubo"
 
-# English: "Branches stop at junctions, size or material changes, and fixture connections. Reducers keep boundary collars fixed."
 # Source-Hash: 5a82f77707e6c422
 # Review: required
 # AI-Provider: claude-code
 # AI-Model: claude-sonnet-5-5
+# English: "Branches stop at junctions, size or material changes, and fixture connections. Reducers keep boundary collars fixed."
 #: packages/nodes/src/pipe-segment/resize-inspector.tsx
 #, fuzzy
 msgid "node.pipeSegment.resizeInspector.branchesStopAtJunctionsSizeOr"
 msgstr "I rami si fermano a incroci, cambi di dimensione o materiale e raccordi agli apparecchi. Le riduzioni mantengono fissi i collari di confine."
 
-# English: "Check resize"
 # Source-Hash: 3406d3fb87431e87
 # Review: required
 # AI-Provider: claude-code
 # AI-Model: claude-sonnet-5-5
+# English: "Check resize"
 #: packages/nodes/src/pipe-segment/resize-inspector.tsx
 #, fuzzy
 msgid "node.pipeSegment.resizeInspector.checkResize"
 msgstr "Verifica ridimensionamento"
 
-# English: "Connected branch"
 # Source-Hash: 68e3596ff2fd6e60
 # Review: required
 # AI-Provider: claude-code
 # AI-Model: claude-sonnet-5-5
+# English: "Connected branch"
 #: packages/nodes/src/pipe-segment/resize-inspector.tsx
 #, fuzzy
 msgid "node.pipeSegment.resizeInspector.connectedBranch"
 msgstr "Ramo connesso"
 
-# English: "Current diameter: {diameter} in"
 # Source-Hash: c40570d3f7df8ad2
 # Review: required
 # AI-Provider: claude-code
 # AI-Model: claude-sonnet-5-5
+# English: "Current diameter: {diameter} in"
 #: packages/nodes/src/pipe-segment/resize-inspector.tsx
 #, fuzzy
 msgid "node.pipeSegment.resizeInspector.currentDiameter"
 msgstr "Diametro attuale: {diameter} in"
 
-# English: "Diameter (in)"
 # Source-Hash: e704515c0fe2a6ca
 # Review: required
 # AI-Provider: claude-code
 # AI-Model: claude-sonnet-5-5
+# English: "Diameter (in)"
 #: packages/nodes/src/pipe-segment/resize-inspector.tsx
 #, fuzzy
 msgid "node.pipeSegment.resizeInspector.diameterIn"
 msgstr "Diametro (in)"
 
-# English: "Pipe resize diameter"
 # Source-Hash: bf4fd51ca4d3d6c6
 # Review: required
 # AI-Provider: claude-code
 # AI-Model: claude-sonnet-5-5
+# English: "Pipe resize diameter"
 #: packages/nodes/src/pipe-segment/resize-inspector.tsx
 #, fuzzy
 msgid "node.pipeSegment.resizeInspector.pipeResizeDiameter"
 msgstr "Diametro del ridimensionamento del tubo"
 
-# English: "Pipe resize scope"
 # Source-Hash: e31a6978e4744398
 # Review: required
 # AI-Provider: claude-code
 # AI-Model: claude-sonnet-5-5
+# English: "Pipe resize scope"
 #: packages/nodes/src/pipe-segment/resize-inspector.tsx
 #, fuzzy
 msgid "node.pipeSegment.resizeInspector.pipeResizeScope"
 msgstr "Ambito del ridimensionamento del tubo"
 
-# English: "Pipe size"
 # Source-Hash: 8b5479cd8378bf76
 # Review: required
 # AI-Provider: claude-code
 # AI-Model: claude-sonnet-5-5
+# English: "Pipe size"
 #: packages/nodes/src/pipe-segment/resize-inspector.tsx
 #, fuzzy
 msgid "node.pipeSegment.resizeInspector.pipeSize"
 msgstr "Dimensione del tubo"
 
-# English: "Resized in one undo step. Grades and boundary connections preserved."
 # Source-Hash: ad7c5e79e9f545f2
 # Review: required
 # AI-Provider: claude-code
 # AI-Model: claude-sonnet-5-5
+# English: "Resized in one undo step. Grades and boundary connections preserved."
 #: packages/nodes/src/pipe-segment/resize-inspector.tsx
 #, fuzzy
 msgid "node.pipeSegment.resizeInspector.resized"
 msgstr "Ridimensionato in un unico passo di annullamento. Pendenze e connessioni di confine mantenute."
 
-# English: "{runs, plural, one {# run} other {# runs}}, {fittings, plural, one {# fitting} other {# fittings}}, {reducers, plural, one {# new reducer} other {# new reducers}}. Grades stay unchanged."
 # Source-Hash: 2681a615278ea7de
 # Review: required
 # AI-Provider: claude-code
 # AI-Model: claude-sonnet-5-5
+# English: "{runs, plural, one {# run} other {# runs}}, {fittings, plural, one {# fitting} other {# fittings}}, {reducers, plural, one {# new reducer} other {# new reducers}}. Grades stay unchanged."
 #: packages/nodes/src/pipe-segment/resize-inspector.tsx
 #, fuzzy
 msgid "node.pipeSegment.resizeInspector.resizeSummary"
 msgstr "{runs, plural, one {# tratto} many {# tratti} other {# tratti}}, {fittings, plural, one {# raccordo} many {# raccordi} other {# raccordi}}, {reducers, plural, one {# nuova riduzione} many {# nuove riduzioni} other {# nuove riduzioni}}. Le pendenze restano invariate."
 
-# English: "This segment"
 # Source-Hash: d271518d800f3e1c
 # Review: required
 # AI-Provider: claude-code
 # AI-Model: claude-sonnet-5-5
+# English: "This segment"
 #: packages/nodes/src/pipe-segment/resize-inspector.tsx
 #, fuzzy
 msgid "node.pipeSegment.resizeInspector.thisSegment"
 msgstr "Questo segmento"
 
-# English: "Unable to resize pipe."
 # Source-Hash: 0518760b3747bae1
 # Review: human
+# English: "Unable to resize pipe."
 #: packages/nodes/src/pipe-segment/resize-inspector.tsx
 msgid "node.pipeSegment.resizeInspector.unableToResize"
 msgstr "Impossibile ridimensionare il tubo."
 
-# English: "{grade} · Start {start} m · End {end} m above level"
 # Source-Hash: 4019007983696a57
 # Review: required
 # AI-Provider: claude-code
 # AI-Model: claude-sonnet-5-5
+# English: "{grade} · Start {start} m · End {end} m above level"
 #: packages/nodes/src/pipe-segment/tool.tsx
 #, fuzzy
 msgid "node.pipeSegment.tool.gradeDetail"
@@ -28272,6 +29752,266 @@ msgstr "Sifone {diameter}\""
 #, fuzzy
 msgid "node.pipeTrap.tool.rTRotate"
 msgstr "R/T ruota"
+
+# Source-Hash: 8332ab41e22958f1
+# Review: required
+# AI-Provider: claude-code
+# AI-Model: claude-opus-5-5
+# English: "Area"
+#: packages/nodes/src/planting/area-control.tsx
+#, fuzzy
+msgid "node.planting.area.label"
+msgstr "Area"
+
+# Source-Hash: 2eb202d82486a2ea
+# Review: required
+# AI-Provider: claude-code
+# AI-Model: claude-opus-5-5
+# English: "This area would put the outline outside the supported Site bounds."
+#: packages/nodes/src/planting/area-control.tsx
+#, fuzzy
+msgid "node.planting.area.outsideSite"
+msgstr "Quest'area porterebbe il contorno fuori dai limiti supportati del Sito."
+
+# Source-Hash: 3ffcba4a89842257
+# Review: required
+# AI-Provider: claude-code
+# AI-Model: claude-opus-5-5
+# English: "An organic bed of layered plants, with soil or mulch and optional edging."
+#: packages/nodes/src/i18n/definition-messages.ts
+#, fuzzy
+msgid "node.planting.description"
+msgstr "Un'aiuola naturale di piante a strati, con terra o pacciamatura e bordura facoltativa."
+
+# Source-Hash: 985dadd009185cae
+# Review: required
+# AI-Provider: claude-code
+# AI-Model: claude-opus-5-5
+# English: "Planting bed"
+#: packages/nodes/src/i18n/definition-messages.ts
+#, fuzzy
+msgid "node.planting.label"
+msgstr "Aiuola"
+
+# Source-Hash: 4d58f6ce90b44de9
+# Review: required
+# AI-Provider: claude-code
+# AI-Model: claude-opus-5-5
+# English: "Add plant"
+#: packages/nodes/src/planting/plants-panel.tsx
+#, fuzzy
+msgid "node.planting.plants.add"
+msgstr "Aggiungi pianta"
+
+# Source-Hash: 7f0aeaa21a4db5dd
+# Review: required
+# AI-Provider: claude-code
+# AI-Model: claude-opus-5-5
+# English: "Flower color"
+#: packages/nodes/src/planting/plants-panel.tsx
+#, fuzzy
+msgid "node.planting.plants.flowerColour"
+msgstr "Colore dei fiori"
+
+# Source-Hash: df1490f97b2a8ed3
+# Review: required
+# AI-Provider: claude-code
+# AI-Model: claude-opus-5-5
+# English: "Flowers"
+#: packages/nodes/src/planting/plants-panel.tsx
+#, fuzzy
+msgid "node.planting.plants.flowers"
+msgstr "Fiori"
+
+# Source-Hash: a812fbea83a50111
+# Review: required
+# AI-Provider: claude-code
+# AI-Model: claude-opus-5-5
+# English: "Habit"
+#: packages/nodes/src/planting/plants-panel.tsx
+#, fuzzy
+msgid "node.planting.plants.habit"
+msgstr "Portamento"
+
+# Source-Hash: 5a0034bbb698f3cf
+# Review: required
+# AI-Provider: claude-code
+# AI-Model: claude-opus-5-5
+# English: "Ball"
+#: packages/nodes/src/planting/plants-panel.tsx
+#, fuzzy
+msgid "node.planting.plants.habit.ball"
+msgstr "A palla"
+
+# Source-Hash: e653669adc447902
+# Review: required
+# AI-Provider: claude-code
+# AI-Model: claude-opus-5-5
+# English: "Carpet"
+#: packages/nodes/src/planting/plants-panel.tsx
+#, fuzzy
+msgid "node.planting.plants.habit.carpet"
+msgstr "Tappezzante"
+
+# Source-Hash: 7f6812f905ca4912
+# Review: required
+# AI-Provider: claude-code
+# AI-Model: claude-opus-5-5
+# English: "Mound"
+#: packages/nodes/src/planting/plants-panel.tsx
+#, fuzzy
+msgid "node.planting.plants.habit.mound"
+msgstr "A cuscino"
+
+# Source-Hash: da5fad5e1ca95cc0
+# Review: required
+# AI-Provider: claude-code
+# AI-Model: claude-opus-5-5
+# English: "Spike"
+#: packages/nodes/src/planting/plants-panel.tsx
+#, fuzzy
+msgid "node.planting.plants.habit.spike"
+msgstr "A spiga"
+
+# Source-Hash: f1513585eb49da6c
+# Review: required
+# AI-Provider: claude-code
+# AI-Model: claude-opus-5-5
+# English: "Tuft"
+#: packages/nodes/src/planting/plants-panel.tsx
+#, fuzzy
+msgid "node.planting.plants.habit.tuft"
+msgstr "A ciuffo"
+
+# Source-Hash: 646ef0fbcbc58edf
+# Review: required
+# AI-Provider: claude-code
+# AI-Model: claude-opus-5-5
+# English: "Height"
+#: packages/nodes/src/planting/plants-panel.tsx
+#, fuzzy
+msgid "node.planting.plants.height"
+msgstr "Altezza"
+
+# Source-Hash: 3a1d9a5d3f1a9f45
+# Review: required
+# AI-Provider: claude-code
+# AI-Model: claude-opus-5-5
+# English: "One to eight plant types. Back is away from the seen side (+Z); edge is nearest it. Spread is the mature width; spacing and relative share control the mix."
+#: packages/nodes/src/planting/plants-panel.tsx
+#, fuzzy
+msgid "node.planting.plants.help"
+msgstr "Da uno a otto tipi di pianta. Il fondo è il lato lontano da quello visibile (+Z); il bordo è il più vicino. L'ampiezza è la larghezza da adulta; spaziatura e quota relativa regolano la miscela."
+
+# Source-Hash: d7ee1cefa20d0e32
+# Review: required
+# AI-Provider: claude-code
+# AI-Model: claude-opus-5-5
+# English: "Layer"
+#: packages/nodes/src/planting/plants-panel.tsx
+#, fuzzy
+msgid "node.planting.plants.layer"
+msgstr "Fila"
+
+# Source-Hash: 7ceade8f25b58fe9
+# Review: required
+# AI-Provider: claude-code
+# AI-Model: claude-opus-5-5
+# English: "Back"
+#: packages/nodes/src/planting/plants-panel.tsx
+#, fuzzy
+msgid "node.planting.plants.layer.back"
+msgstr "Fondo"
+
+# Source-Hash: fd827b3002a47b84
+# Review: required
+# AI-Provider: claude-code
+# AI-Model: claude-opus-5-5
+# English: "Edge"
+#: packages/nodes/src/planting/plants-panel.tsx
+#, fuzzy
+msgid "node.planting.plants.layer.edge"
+msgstr "Bordo"
+
+# Source-Hash: 23f876845c5fdc93
+# Review: required
+# AI-Provider: claude-code
+# AI-Model: claude-opus-5-5
+# English: "Middle"
+#: packages/nodes/src/planting/plants-panel.tsx
+#, fuzzy
+msgid "node.planting.plants.layer.mid"
+msgstr "Centro"
+
+# Source-Hash: 7464eb69b02c406f
+# Review: required
+# AI-Provider: claude-code
+# AI-Model: claude-opus-5-5
+# English: "Leaf color"
+#: packages/nodes/src/planting/plants-panel.tsx
+#, fuzzy
+msgid "node.planting.plants.leafColour"
+msgstr "Colore delle foglie"
+
+# Source-Hash: e29c1c7319695de8
+# Review: required
+# AI-Provider: claude-code
+# AI-Model: claude-opus-5-5
+# English: "Plant {number}"
+#: packages/nodes/src/planting/plants-panel.tsx
+#, fuzzy
+msgid "node.planting.plants.plant"
+msgstr "Pianta {number}"
+
+# Source-Hash: cba96f4ea5bb84e6
+# Review: required
+# AI-Provider: claude-code
+# AI-Model: claude-opus-5-5
+# English: "Remove plant"
+#: packages/nodes/src/planting/plants-panel.tsx
+#, fuzzy
+msgid "node.planting.plants.remove"
+msgstr "Rimuovi pianta"
+
+# Source-Hash: e3f4676ea89ca3a3
+# Review: required
+# AI-Provider: claude-code
+# AI-Model: claude-opus-5-5
+# English: "Relative share"
+#: packages/nodes/src/planting/plants-panel.tsx
+#, fuzzy
+msgid "node.planting.plants.share"
+msgstr "Quota relativa"
+
+# Source-Hash: e4698e83d02beb6c
+# Review: required
+# AI-Provider: claude-code
+# AI-Model: claude-opus-5-5
+# English: "Spacing"
+#: packages/nodes/src/planting/plants-panel.tsx
+#, fuzzy
+msgid "node.planting.plants.spacing"
+msgstr "Spaziatura"
+
+# Source-Hash: 324677a79ab15e22
+# Review: required
+# AI-Provider: claude-code
+# AI-Model: claude-opus-5-5
+# English: "Spread"
+#: packages/nodes/src/planting/plants-panel.tsx
+#, fuzzy
+msgid "node.planting.plants.spread"
+msgstr "Ampiezza"
+
+# Source-Hash: 687b54aac7170f4b
+# Review: required
+# AI-Provider: claude-code
+# AI-Model: claude-opus-5-5
+# English: "Plants"
+#: packages/nodes/src/planting/plants-panel.tsx
+#, fuzzy
+msgid "node.planting.plants.title"
+msgstr "Piante"
 
 # Source-Hash: 0efe82436b915f6d
 # Review: required
@@ -28483,6 +30223,26 @@ msgstr "Stile"
 msgid "node.ridgeVent.panel.width"
 msgstr "Larghezza"
 
+# Source-Hash: 0df24275817d421b
+# Review: required
+# AI-Provider: claude-code
+# AI-Model: claude-opus-5-5
+# English: "A boulder or outcrop on the ground that can rise through floors."
+#: packages/nodes/src/i18n/definition-messages.ts
+#, fuzzy
+msgid "node.rock.description"
+msgstr "Un masso o un affioramento sul terreno che può attraversare i solai."
+
+# Source-Hash: d2a6d9070a13dcc5
+# Review: required
+# AI-Provider: claude-code
+# AI-Model: claude-opus-5-5
+# English: "Rock"
+#: packages/nodes/src/i18n/definition-messages.ts
+#, fuzzy
+msgid "node.rock.label"
+msgstr "Roccia"
+
 # Source-Hash: c6d3976b4eb80586
 # Review: required
 # AI-Provider: claude-code
@@ -28533,31 +30293,31 @@ msgstr "Salita"
 msgid "node.roof.description"
 msgstr "Un tetto a falde, padiglione o a capanna composto da uno o più segmenti."
 
-# English: "Retry roof geometry"
 # Source-Hash: ca5fae8856e13ced
 # Review: required
 # AI-Provider: claude-code
 # AI-Model: claude-sonnet-5-5
+# English: "Retry roof geometry"
 #: packages/nodes/src/roof/geometry-notice.tsx
 #, fuzzy
 msgid "node.roof.geometryNotice.retryRoofGeometry"
 msgstr "Riprova la geometria del tetto"
 
-# English: "Roof geometry could not be rebuilt. The previous shape is still shown. Adjust the dimensions or intersections and retry."
 # Source-Hash: 50b682dbab6737df
 # Review: required
 # AI-Provider: claude-code
 # AI-Model: claude-sonnet-5-5
+# English: "Roof geometry could not be rebuilt. The previous shape is still shown. Adjust the dimensions or intersections and retry."
 #: packages/nodes/src/roof/geometry-notice.tsx
 #, fuzzy
 msgid "node.roof.geometryNotice.roofGeometryCouldNotBeRebuilt"
 msgstr "Non è stato possibile ricostruire la geometria del tetto. Resta visibile la forma precedente. Modifica le dimensioni o le intersezioni e riprova."
 
-# English: "Roof geometry is invalid. The previous shape is still shown. Adjust the dimensions or intersections and retry."
 # Source-Hash: 65436922f0b53083
 # Review: required
 # AI-Provider: claude-code
 # AI-Model: claude-sonnet-5-5
+# English: "Roof geometry is invalid. The previous shape is still shown. Adjust the dimensions or intersections and retry."
 #: packages/nodes/src/roof/geometry-notice.tsx
 #, fuzzy
 msgid "node.roof.geometryNotice.roofGeometryIsInvalidThePrevious"
@@ -30676,31 +32436,31 @@ msgstr "{spacing} o.c."
 msgid "node.shared.buildUpControls.woodPlank"
 msgstr "Tavola di legno"
 
-# English: "Route preview"
 # Source-Hash: 0fe1b70953df9304
 # Review: required
 # AI-Provider: claude-code
 # AI-Model: claude-sonnet-5-5
+# English: "Route preview"
 #: packages/nodes/src/shared/connection-feedback.tsx
 #, fuzzy
 msgid "node.shared.connectionFeedback.routePreview"
 msgstr "Anteprima del percorso"
 
-# English: "{system, select, return {Return} other {Supply}} · {size} in · {state, select, connected {Connected} other {Draw from collar}}"
 # Source-Hash: d4da45e25561382c
 # Review: required
 # AI-Provider: claude-code
 # AI-Model: claude-sonnet-5-5
+# English: "{system, select, return {Return} other {Supply}} · {size} in · {state, select, connected {Connected} other {Draw from collar}}"
 #: packages/nodes/src/shared/duct-collar-inspector.tsx
 #, fuzzy
 msgid "node.shared.ductCollarInspector.collarButton"
 msgstr "{system, select, return {Ripresa} other {Mandata}} · {size} in · {state, select, connected {Connesso} other {Disegna dal collare}}"
 
-# English: "Connect duct"
 # Source-Hash: 8ef43378888dba30
 # Review: required
 # AI-Provider: claude-code
 # AI-Model: claude-sonnet-5-5
+# English: "Connect duct"
 #: packages/nodes/src/shared/duct-collar-inspector.tsx
 #, fuzzy
 msgid "node.shared.ductCollarInspector.connectDuct"
@@ -30746,31 +32506,31 @@ msgstr "Cornice"
 msgid "node.shared.openingCasingSection.width"
 msgstr "Larghezza"
 
-# English: "Depth position"
 # Source-Hash: 226e0943453157e4
 # Review: required
 # AI-Provider: claude-code
 # AI-Model: claude-sonnet-5-5
+# English: "Depth position"
 #: packages/nodes/src/shared/opening-depth-position.tsx
 #, fuzzy
 msgid "node.shared.openingDepthPosition.depthPosition"
 msgstr "Posizione in profondità"
 
-# English: "{port, select, inlet {Inlet} outlet {Outlet} branch {Branch} branch2 {Second branch} other {Collar {number}}} · {diameter} in · {elevation} m · {state, select, connected {Connected} other {Draw from collar}}"
 # Source-Hash: dde1a07755fd0e6e
 # Review: required
 # AI-Provider: claude-code
 # AI-Model: claude-sonnet-5-5
+# English: "{port, select, inlet {Inlet} outlet {Outlet} branch {Branch} branch2 {Second branch} other {Collar {number}}} · {diameter} in · {elevation} m · {state, select, connected {Connected} other {Draw from collar}}"
 #: packages/nodes/src/shared/pipe-collar-inspector.tsx
 #, fuzzy
 msgid "node.shared.pipeCollarInspector.collarButton"
 msgstr "{port, select, inlet {Ingresso} outlet {Uscita} branch {Derivazione} branch2 {Seconda derivazione} other {Collare {number}}} · {diameter} in · {elevation} m · {state, select, connected {Connesso} other {Disegna dal collare}}"
 
-# English: "Connect pipe"
 # Source-Hash: 88a982140de95dcc
 # Review: required
 # AI-Provider: claude-code
 # AI-Model: claude-sonnet-5-5
+# English: "Connect pipe"
 #: packages/nodes/src/shared/pipe-collar-inspector.tsx
 #, fuzzy
 msgid "node.shared.pipeCollarInspector.connectPipe"
@@ -34691,6 +36451,76 @@ msgstr "Asse della griglia di costruzione permanente, con etichette di identific
 msgid "node.structuralGrid.label"
 msgstr "Griglia strutturale"
 
+# Source-Hash: 953a0fa0fa0cdd5a
+# Review: required
+# AI-Provider: claude-code
+# AI-Model: claude-opus-5-5
+# English: "A seeded garden tree, rooted on the Site ground."
+#: packages/nodes/src/i18n/definition-messages.ts
+#, fuzzy
+msgid "node.tree.description"
+msgstr "Un albero da giardino generato da un seme, radicato nel terreno del Sito."
+
+# Source-Hash: 32f9f40b4513e783
+# Review: required
+# AI-Provider: claude-code
+# AI-Model: claude-opus-5-5
+# English: "Tree"
+#: packages/nodes/src/i18n/definition-messages.ts
+#, fuzzy
+msgid "node.tree.label"
+msgstr "Albero"
+
+# Source-Hash: e7e8803af151e5a7
+# Review: required
+# AI-Provider: claude-code
+# AI-Model: claude-opus-5-5
+# English: "Plant the trunk outside the building footprint."
+#: packages/nodes/src/tree/placement-message.ts
+#, fuzzy
+msgid "node.tree.placement.insideBuilding"
+msgstr "Pianta il tronco fuori dall'ingombro dell'edificio."
+
+# Source-Hash: 0fc909bd43acb876
+# Review: required
+# AI-Provider: claude-code
+# AI-Model: claude-opus-5-5
+# English: "The tree cannot be planted here. Choose another ground position."
+#: packages/nodes/src/tree/placement-message.ts
+#, fuzzy
+msgid "node.tree.placement.invalid"
+msgstr "L'albero non può essere piantato qui. Scegli un altro punto del terreno."
+
+# Source-Hash: d2bb985f38a13d39
+# Review: required
+# AI-Provider: claude-code
+# AI-Model: claude-opus-5-5
+# English: "Choose a Site before planting a tree."
+#: packages/nodes/src/tree/placement-message.ts
+#, fuzzy
+msgid "node.tree.placement.noSite"
+msgstr "Scegli un Sito prima di piantare un albero."
+
+# Source-Hash: ee292fa43e81e186
+# Review: required
+# AI-Provider: claude-code
+# AI-Model: claude-opus-5-5
+# English: "This building transform cannot be used for tree placement."
+#: packages/nodes/src/tree/placement-message.ts
+#, fuzzy
+msgid "node.tree.placement.transform"
+msgstr "Questa trasformazione dell'edificio non può essere usata per posizionare un albero."
+
+# Source-Hash: 324677a79ab15e22
+# Review: required
+# AI-Provider: claude-code
+# AI-Model: claude-opus-5-5
+# English: "Spread"
+#: packages/nodes/src/tree/spread-control.tsx
+#, fuzzy
+msgid "node.tree.spread.label"
+msgstr "Ampiezza"
+
 # Source-Hash: 36b714210f25c284
 # Review: required
 # AI-Provider: claude-code
@@ -36081,11 +37911,11 @@ msgstr "Dimensioni"
 msgid "node.wall.panel.drywall"
 msgstr "Cartongesso"
 
-# English: "End height offset"
 # Source-Hash: 99ae1e9f13fca0ad
 # Review: required
 # AI-Provider: claude-code
 # AI-Model: claude-sonnet-5-5
+# English: "End height offset"
 #: packages/nodes/src/wall/panel.tsx
 #, fuzzy
 msgid "node.wall.panel.endHeightOffset"
@@ -37061,11 +38891,11 @@ msgstr "Profondità"
 msgid "node.window.panel.dimensions"
 msgstr "Dimensioni"
 
-# English: "Divide each sash"
 # Source-Hash: 1d8c21c3a94cecec
 # Review: required
 # AI-Provider: claude-code
 # AI-Model: claude-sonnet-5-5
+# English: "Divide each sash"
 #: packages/nodes/src/window/panel.tsx
 #, fuzzy
 msgid "node.window.panel.divideEachSash"
@@ -37111,11 +38941,11 @@ msgstr "Duplica"
 msgid "node.window.panel.enableSill"
 msgstr "Attiva davanzale"
 
-# English: "Finish"
 # Source-Hash: b3907da0ad234f10
 # Review: required
 # AI-Provider: claude-code
 # AI-Model: claude-sonnet-5-5
+# English: "Finish"
 #: packages/nodes/src/window/panel.tsx
 #, fuzzy
 msgid "node.window.panel.finish"
@@ -37181,21 +39011,21 @@ msgstr "Vetro fuso"
 msgid "node.window.panel.grid"
 msgstr "Griglia"
 
-# English: "Handle"
 # Source-Hash: 41483b645efc0c65
 # Review: required
 # AI-Provider: claude-code
 # AI-Model: claude-sonnet-5-5
+# English: "Handle"
 #: packages/nodes/src/window/panel.tsx
 #, fuzzy
 msgid "node.window.panel.handle"
 msgstr "Maniglia"
 
-# English: "Hardware"
 # Source-Hash: 8c1bc3a078056ff7
 # Review: required
 # AI-Provider: claude-code
 # AI-Model: claude-sonnet-5-5
+# English: "Hardware"
 #: packages/nodes/src/window/panel.tsx
 #, fuzzy
 msgid "node.window.panel.hardware"
@@ -37211,11 +39041,11 @@ msgstr "Ferramenta"
 msgid "node.window.panel.height"
 msgstr "Altezza"
 
-# English: "Hinges side"
 # Source-Hash: d9dc95af942941c9
 # Review: required
 # AI-Provider: claude-code
 # AI-Model: claude-sonnet-5-5
+# English: "Hinges side"
 #: packages/nodes/src/window/panel.tsx
 #, fuzzy
 msgid "node.window.panel.hingesSide"
@@ -37231,21 +39061,21 @@ msgstr "Lato delle cerniere"
 msgid "node.window.panel.individual"
 msgstr "Singoli"
 
-# English: "Inside sill"
 # Source-Hash: b31361e9a342ae79
 # Review: required
 # AI-Provider: claude-code
 # AI-Model: claude-sonnet-5-5
+# English: "Inside sill"
 #: packages/nodes/src/window/panel.tsx
 #, fuzzy
 msgid "node.window.panel.insideSill"
 msgstr "Davanzale interno"
 
-# English: "Inward"
 # Source-Hash: 1f4ad5ad3e1be222
 # Review: required
 # AI-Provider: claude-code
 # AI-Model: claude-sonnet-5-5
+# English: "Inward"
 #: packages/nodes/src/window/panel.tsx
 #, fuzzy
 msgid "node.window.panel.inward"
@@ -37271,11 +39101,11 @@ msgstr "Sinistra"
 msgid "node.window.panel.move"
 msgstr "Sposta"
 
-# English: "Open"
 # Source-Hash: 3e52f04f92e08070
 # Review: required
 # AI-Provider: claude-code
 # AI-Model: claude-sonnet-5-5
+# English: "Open"
 #: packages/nodes/src/window/panel.tsx
 #, fuzzy
 msgid "node.window.panel.open"
@@ -37301,11 +39131,11 @@ msgstr "Apertura"
 msgid "node.window.panel.openingShape"
 msgstr "Forma dell'apertura"
 
-# English: "Opens"
 # Source-Hash: 6f6bf7658cf9ed64
 # Review: required
 # AI-Provider: claude-code
 # AI-Model: claude-sonnet-5-5
+# English: "Opens"
 #: packages/nodes/src/window/panel.tsx
 #, fuzzy
 msgid "node.window.panel.opens"
@@ -37321,21 +39151,21 @@ msgstr "Apertura"
 msgid "node.window.panel.otherSide"
 msgstr "Altro lato"
 
-# English: "Outward"
 # Source-Hash: ccd8f06b8f8d27c9
 # Review: required
 # AI-Provider: claude-code
 # AI-Model: claude-sonnet-5-5
+# English: "Outward"
 #: packages/nodes/src/window/panel.tsx
 #, fuzzy
 msgid "node.window.panel.outward"
 msgstr "Verso l’esterno"
 
-# English: "Overhang"
 # Source-Hash: 88540def2ce16ac5
 # Review: required
 # AI-Provider: claude-code
 # AI-Model: claude-sonnet-5-5
+# English: "Overhang"
 #: packages/nodes/src/window/panel.tsx
 #, fuzzy
 msgid "node.window.panel.overhang"
@@ -37391,51 +39221,51 @@ msgstr "Raggio dell'incasso"
 msgid "node.window.panel.right"
 msgstr "Destra"
 
-# English: "Roller shutter"
 # Source-Hash: 7ae285832490b4c1
 # Review: required
 # AI-Provider: claude-code
 # AI-Model: claude-sonnet-5-5
+# English: "Roller shutter"
 #: packages/nodes/src/window/panel.tsx
 #, fuzzy
 msgid "node.window.panel.rollerShutter"
 msgstr "Tapparella avvolgibile"
 
-# English: "Box"
 # Source-Hash: e9a89a5e4ac8cd61
 # Review: required
 # AI-Provider: claude-code
 # AI-Model: claude-sonnet-5-5
+# English: "Box"
 #: packages/nodes/src/window/panel.tsx
 #, fuzzy
 msgid "node.window.panel.rollerShutterBox"
 msgstr "Cassonetto"
 
-# English: "Box height"
 # Source-Hash: 6530bd8318883b22
 # Review: required
 # AI-Provider: claude-code
 # AI-Model: claude-sonnet-5-5
+# English: "Box height"
 #: packages/nodes/src/window/panel.tsx
 #, fuzzy
 msgid "node.window.panel.rollerShutterBoxHeight"
 msgstr "Altezza del cassonetto"
 
-# English: "Concealed"
 # Source-Hash: aad9fc7e713bf399
 # Review: required
 # AI-Provider: claude-code
 # AI-Model: claude-sonnet-5-5
+# English: "Concealed"
 #: packages/nodes/src/window/panel.tsx
 #, fuzzy
 msgid "node.window.panel.rollerShutterConcealed"
 msgstr "Nascosto"
 
-# English: "None"
 # Source-Hash: f2953d2931e36d0c
 # Review: required
 # AI-Provider: claude-code
 # AI-Model: claude-sonnet-5-5
+# English: "None"
 #: packages/nodes/src/window/panel.tsx
 #, fuzzy
 msgid "node.window.panel.rollerShutterNone"
@@ -37471,71 +39301,71 @@ msgstr "Altezze righe"
 msgid "node.window.panel.rows"
 msgstr "Righe"
 
-# English: "Shutters"
 # Source-Hash: 6daa40e63114ad7c
 # Review: required
 # AI-Provider: claude-code
 # AI-Model: claude-sonnet-5-5
+# English: "Shutters"
 #: packages/nodes/src/window/panel.tsx
 #, fuzzy
 msgid "node.window.panel.shutters"
 msgstr "Persiane"
 
-# English: "Board and batten"
 # Source-Hash: b469abd5cad15ac3
 # Review: required
 # AI-Provider: claude-code
 # AI-Model: claude-sonnet-5-5
+# English: "Board and batten"
 #: packages/nodes/src/window/panel.tsx
 #, fuzzy
 msgid "node.window.panel.shuttersBoardBatten"
 msgstr "Doghe e coprigiunti"
 
-# English: "Sides"
 # Source-Hash: a3c72c286896ec04
 # Review: required
 # AI-Provider: claude-code
 # AI-Model: claude-sonnet-5-5
+# English: "Sides"
 #: packages/nodes/src/window/panel.tsx
 #, fuzzy
 msgid "node.window.panel.shutterSides"
 msgstr "Lati"
 
-# English: "Both"
 # Source-Hash: 69578b7dd7723fa1
 # Review: required
 # AI-Provider: claude-code
 # AI-Model: claude-sonnet-5-5
+# English: "Both"
 #: packages/nodes/src/window/panel.tsx
 #, fuzzy
 msgid "node.window.panel.shutterSidesBoth"
 msgstr "Entrambi"
 
-# English: "Louvered"
 # Source-Hash: 5746be19ba2a53be
 # Review: required
 # AI-Provider: claude-code
 # AI-Model: claude-sonnet-5-5
+# English: "Louvered"
 #: packages/nodes/src/window/panel.tsx
 #, fuzzy
 msgid "node.window.panel.shuttersLouvered"
 msgstr "Con lamelle"
 
-# English: "None"
 # Source-Hash: f2953d2931e36d0c
 # Review: required
 # AI-Provider: claude-code
 # AI-Model: claude-sonnet-5-5
+# English: "None"
 #: packages/nodes/src/window/panel.tsx
 #, fuzzy
 msgid "node.window.panel.shuttersNone"
 msgstr "Nessuno"
 
-# English: "Panel"
 # Source-Hash: 482469f5a0873f73
 # Review: required
 # AI-Provider: claude-code
 # AI-Model: claude-sonnet-5-5
+# English: "Panel"
 #: packages/nodes/src/window/panel.tsx
 #, fuzzy
 msgid "node.window.panel.shuttersPanel"
@@ -37601,31 +39431,31 @@ msgstr "Spessore"
 msgid "node.window.panel.thisSide"
 msgstr "Questo lato"
 
-# English: "Mode"
 # Source-Hash: b47ccf6a86662344
 # Review: required
 # AI-Provider: claude-code
 # AI-Model: claude-sonnet-5-5
+# English: "Mode"
 #: packages/nodes/src/window/panel.tsx
 #, fuzzy
 msgid "node.window.panel.tiltTurnMode"
 msgstr "Modalità"
 
-# English: "Tilt"
 # Source-Hash: 1615637fe68e188a
 # Review: required
 # AI-Provider: claude-code
 # AI-Model: claude-sonnet-5-5
+# English: "Tilt"
 #: packages/nodes/src/window/panel.tsx
 #, fuzzy
 msgid "node.window.panel.tiltTurnTilt"
 msgstr "Ribalta"
 
-# English: "Turn"
 # Source-Hash: 57c6c983d38e9187
 # Review: required
 # AI-Provider: claude-code
 # AI-Model: claude-sonnet-5-5
+# English: "Turn"
 #: packages/nodes/src/window/panel.tsx
 #, fuzzy
 msgid "node.window.panel.tiltTurnTurn"
@@ -37941,11 +39771,11 @@ msgstr "A ghigliottina"
 msgid "node.window.type.sliding"
 msgstr "Scorrevole"
 
-# English: "Tilt and turn"
 # Source-Hash: f59a706c9d25325b
 # Review: required
 # AI-Provider: claude-code
 # AI-Model: claude-sonnet-5-5
+# English: "Tilt and turn"
 #: packages/nodes/src/shared/opening-labels.ts
 #, fuzzy
 msgid "node.window.type.tiltTurn"
@@ -38091,281 +39921,281 @@ msgstr "Confine della zona non disponibile"
 msgid "node.zone.quantitiesPanel.zoneQuantities"
 msgstr "Quantità della zona"
 
-# English: "{action, select, open {Open {name}} close {Close {name}} on {Turn on {name}} other {Turn off {name}}}"
 # Source-Hash: d7fd9acca338cd6a
 # Review: required
 # AI-Provider: claude-code
 # AI-Model: claude-sonnet-5-5
+# English: "{action, select, open {Open {name}} close {Close {name}} on {Turn on {name}} other {Turn off {name}}}"
 #: packages/viewer/src/components/viewer/selection-callout.tsx
 #, fuzzy
 msgid "viewer.callout.action"
 msgstr "{action, select, open {Apri {name}} close {Chiudi {name}} on {Accendi {name}} other {Spegni {name}}}"
 
-# English: "Deselect"
 # Source-Hash: 5abe4ec7ade26a12
 # Review: required
 # AI-Provider: claude-code
 # AI-Model: claude-sonnet-5-5
+# English: "Deselect"
 #: packages/viewer/src/components/viewer/selection-callout.tsx
 #, fuzzy
 msgid "viewer.callout.deselect"
 msgstr "Deseleziona"
 
-# English: "Door"
 # Source-Hash: 787e10f5db16904e
 # Review: required
 # AI-Provider: claude-code
 # AI-Model: claude-sonnet-5-5
+# English: "Door"
 #: packages/viewer/src/systems/interactive/callout-actions.ts
 #, fuzzy
 msgid "viewer.callout.door"
 msgstr "Porta"
 
-# English: "Barn door"
 # Source-Hash: db337a42db3a6c57
 # Review: required
 # AI-Provider: claude-code
 # AI-Model: claude-sonnet-5-5
+# English: "Barn door"
 #: packages/viewer/src/systems/interactive/callout-actions.ts
 #, fuzzy
 msgid "viewer.callout.door.barn"
 msgstr "Porta da fienile"
 
-# English: "Double door"
 # Source-Hash: ddf96dbbf4fe7676
 # Review: required
 # AI-Provider: claude-code
 # AI-Model: claude-sonnet-5-5
+# English: "Double door"
 #: packages/viewer/src/systems/interactive/callout-actions.ts
 #, fuzzy
 msgid "viewer.callout.door.double"
 msgstr "Porta doppia"
 
-# English: "Folding door"
 # Source-Hash: b44941a92287ab10
 # Review: required
 # AI-Provider: claude-code
 # AI-Model: claude-sonnet-5-5
+# English: "Folding door"
 #: packages/viewer/src/systems/interactive/callout-actions.ts
 #, fuzzy
 msgid "viewer.callout.door.folding"
 msgstr "Porta a libro"
 
-# English: "French door"
 # Source-Hash: 3f4764e840dac031
 # Review: required
 # AI-Provider: claude-code
 # AI-Model: claude-sonnet-5-5
+# English: "French door"
 #: packages/viewer/src/systems/interactive/callout-actions.ts
 #, fuzzy
 msgid "viewer.callout.door.french"
 msgstr "Porta-finestra"
 
-# English: "Roll-up garage door"
 # Source-Hash: 31823c27167616e3
 # Review: required
 # AI-Provider: claude-code
 # AI-Model: claude-sonnet-5-5
+# English: "Roll-up garage door"
 #: packages/viewer/src/systems/interactive/callout-actions.ts
 #, fuzzy
 msgid "viewer.callout.door.garageRollup"
 msgstr "Basculante avvolgibile"
 
-# English: "Sectional garage door"
 # Source-Hash: 24e8e9cd9e871a0a
 # Review: required
 # AI-Provider: claude-code
 # AI-Model: claude-sonnet-5-5
+# English: "Sectional garage door"
 #: packages/viewer/src/systems/interactive/callout-actions.ts
 #, fuzzy
 msgid "viewer.callout.door.garageSectional"
 msgstr "Basculante sezionale"
 
-# English: "Tilt-up garage door"
 # Source-Hash: 98363ee2b9b11dda
 # Review: required
 # AI-Provider: claude-code
 # AI-Model: claude-sonnet-5-5
+# English: "Tilt-up garage door"
 #: packages/viewer/src/systems/interactive/callout-actions.ts
 #, fuzzy
 msgid "viewer.callout.door.garageTiltup"
 msgstr "Basculante a ribalta"
 
-# English: "Hinged door"
 # Source-Hash: 329252b3466b76a4
 # Review: required
 # AI-Provider: claude-code
 # AI-Model: claude-sonnet-5-5
+# English: "Hinged door"
 #: packages/viewer/src/systems/interactive/callout-actions.ts
 #, fuzzy
 msgid "viewer.callout.door.hinged"
 msgstr "Porta a battente"
 
-# English: "Pocket door"
 # Source-Hash: 039a3d3de4c98783
 # Review: required
 # AI-Provider: claude-code
 # AI-Model: claude-sonnet-5-5
+# English: "Pocket door"
 #: packages/viewer/src/systems/interactive/callout-actions.ts
 #, fuzzy
 msgid "viewer.callout.door.pocket"
 msgstr "Porta a scomparsa"
 
-# English: "Sliding door"
 # Source-Hash: f530856f6f28a285
 # Review: required
 # AI-Provider: claude-code
 # AI-Model: claude-sonnet-5-5
+# English: "Sliding door"
 #: packages/viewer/src/systems/interactive/callout-actions.ts
 #, fuzzy
 msgid "viewer.callout.door.sliding"
 msgstr "Porta scorrevole"
 
-# English: "Opening"
 # Source-Hash: e04298381837252f
 # Review: required
 # AI-Provider: claude-code
 # AI-Model: claude-sonnet-5-5
+# English: "Opening"
 #: packages/viewer/src/systems/interactive/callout-actions.ts
 #, fuzzy
 msgid "viewer.callout.opening"
 msgstr "Apertura"
 
-# English: "{action, select, close {Close the shutters of {name}} other {Open the shutters of {name}}}"
 # Source-Hash: fe1fc3c56075fce9
 # Review: required
 # AI-Provider: claude-code
 # AI-Model: claude-sonnet-5-5
+# English: "{action, select, close {Close the shutters of {name}} other {Open the shutters of {name}}}"
 #: packages/viewer/src/components/viewer/selection-callout.tsx
 #, fuzzy
 msgid "viewer.callout.shuttersAction"
 msgstr "{action, select, close {Chiudi le persiane di {name}} other {Apri le persiane di {name}}}"
 
-# English: "{state, select, open {Open} closed {Closed} on {On} other {Off}}"
 # Source-Hash: 1548587f53543270
 # Review: required
 # AI-Provider: claude-code
 # AI-Model: claude-sonnet-5-5
+# English: "{state, select, open {Open} closed {Closed} on {On} other {Off}}"
 #: packages/viewer/src/components/viewer/selection-callout.tsx
 #, fuzzy
 msgid "viewer.callout.state"
 msgstr "{state, select, open {Aperto} closed {Chiuso} on {Acceso} other {Spento}}"
 
-# English: "Window"
 # Source-Hash: aa3c35ed33e181e5
 # Review: required
 # AI-Provider: claude-code
 # AI-Model: claude-sonnet-5-5
+# English: "Window"
 #: packages/viewer/src/systems/interactive/callout-actions.ts
 #, fuzzy
 msgid "viewer.callout.window"
 msgstr "Finestra"
 
-# English: "Awning window"
 # Source-Hash: b15485fd33092d23
 # Review: required
 # AI-Provider: claude-code
 # AI-Model: claude-sonnet-5-5
+# English: "Awning window"
 #: packages/viewer/src/systems/interactive/callout-actions.ts
 #, fuzzy
 msgid "viewer.callout.window.awning"
 msgstr "Finestra a sporgere"
 
-# English: "Bay window"
 # Source-Hash: 03532a03a66cf1e0
 # Review: required
 # AI-Provider: claude-code
 # AI-Model: claude-sonnet-5-5
+# English: "Bay window"
 #: packages/viewer/src/systems/interactive/callout-actions.ts
 #, fuzzy
 msgid "viewer.callout.window.bay"
 msgstr "Finestra a bovindo"
 
-# English: "Bow window"
 # Source-Hash: f60c4e3b39f72154
 # Review: required
 # AI-Provider: claude-code
 # AI-Model: claude-sonnet-5-5
+# English: "Bow window"
 #: packages/viewer/src/systems/interactive/callout-actions.ts
 #, fuzzy
 msgid "viewer.callout.window.bow"
 msgstr "Finestra ad arco"
 
-# English: "Casement window"
 # Source-Hash: af3f32206d00774b
 # Review: required
 # AI-Provider: claude-code
 # AI-Model: claude-sonnet-5-5
+# English: "Casement window"
 #: packages/viewer/src/systems/interactive/callout-actions.ts
 #, fuzzy
 msgid "viewer.callout.window.casement"
 msgstr "Finestra a battente"
 
-# English: "Double-hung window"
 # Source-Hash: 65e81e2862cac8d5
 # Review: required
 # AI-Provider: claude-code
 # AI-Model: claude-sonnet-5-5
+# English: "Double-hung window"
 #: packages/viewer/src/systems/interactive/callout-actions.ts
 #, fuzzy
 msgid "viewer.callout.window.doubleHung"
 msgstr "Finestra a ghigliottina doppia"
 
-# English: "Fixed window"
 # Source-Hash: f5d602303a06631d
 # Review: required
 # AI-Provider: claude-code
 # AI-Model: claude-sonnet-5-5
+# English: "Fixed window"
 #: packages/viewer/src/systems/interactive/callout-actions.ts
 #, fuzzy
 msgid "viewer.callout.window.fixed"
 msgstr "Finestra fissa"
 
-# English: "Hopper window"
 # Source-Hash: 857acf0532fba09f
 # Review: required
 # AI-Provider: claude-code
 # AI-Model: claude-sonnet-5-5
+# English: "Hopper window"
 #: packages/viewer/src/systems/interactive/callout-actions.ts
 #, fuzzy
 msgid "viewer.callout.window.hopper"
 msgstr "Finestra a vasistas"
 
-# English: "Louvered window"
 # Source-Hash: 7e9cc44d46e0a73e
 # Review: required
 # AI-Provider: claude-code
 # AI-Model: claude-sonnet-5-5
+# English: "Louvered window"
 #: packages/viewer/src/systems/interactive/callout-actions.ts
 #, fuzzy
 msgid "viewer.callout.window.louvered"
 msgstr "Finestra con lamelle"
 
-# English: "Single-hung window"
 # Source-Hash: 952ef425d1aeb6f0
 # Review: required
 # AI-Provider: claude-code
 # AI-Model: claude-sonnet-5-5
+# English: "Single-hung window"
 #: packages/viewer/src/systems/interactive/callout-actions.ts
 #, fuzzy
 msgid "viewer.callout.window.singleHung"
 msgstr "Finestra a ghigliottina singola"
 
-# English: "Sliding window"
 # Source-Hash: 1b3bf9d422f1a474
 # Review: required
 # AI-Provider: claude-code
 # AI-Model: claude-sonnet-5-5
+# English: "Sliding window"
 #: packages/viewer/src/systems/interactive/callout-actions.ts
 #, fuzzy
 msgid "viewer.callout.window.sliding"
 msgstr "Finestra scorrevole"
 
-# English: "Tilt-and-turn window"
 # Source-Hash: 4cf588849369b27b
 # Review: required
 # AI-Provider: claude-code
 # AI-Model: claude-sonnet-5-5
+# English: "Tilt-and-turn window"
 #: packages/viewer/src/systems/interactive/callout-actions.ts
 #, fuzzy
 msgid "viewer.callout.window.tiltTurn"
@@ -38423,422 +40253,422 @@ msgstr "Spento"
 msgid "viewer.common.on"
 msgstr "Acceso"
 
-# English: "Sun position is approximate"
 # Source-Hash: 922fc552e352165f
 # Review: required
 # AI-Provider: claude-code
 # AI-Model: claude-sonnet-5-5
+# English: "Sun position is approximate"
 #: packages/viewer/src/ui/components/render-settings-menu.tsx
 #, fuzzy
 msgid "viewer.daylight.location.approximate"
 msgstr "La posizione del sole è approssimativa"
 
-# English: "Sun follows your location"
 # Source-Hash: 98dc046e099b6ac6
 # Review: required
 # AI-Provider: claude-code
 # AI-Model: claude-sonnet-5-5
+# English: "Sun follows your location"
 #: packages/viewer/src/ui/components/render-settings-menu.tsx
 #, fuzzy
 msgid "viewer.daylight.location.device"
 msgstr "Il sole segue la tua posizione"
 
-# English: "Use my location"
 # Source-Hash: cf7321889b128f7c
 # Review: required
 # AI-Provider: claude-code
 # AI-Model: claude-sonnet-5-5
+# English: "Use my location"
 #: packages/viewer/src/ui/components/render-settings-menu.tsx
 #: packages/viewer/src/ui/components/sky-control.tsx
 #, fuzzy
 msgid "viewer.daylight.location.use"
 msgstr "Usa la mia posizione"
 
-# English: "Afternoon"
 # Source-Hash: 18dad06b2abd1dd7
 # Review: required
 # AI-Provider: claude-code
 # AI-Model: claude-sonnet-5-5
+# English: "Afternoon"
 #: packages/viewer/src/ui/components/sky-control.tsx
 #, fuzzy
 msgid "viewer.daylight.phase.afternoon"
 msgstr "Pomeriggio"
 
-# English: "Morning"
 # Source-Hash: 5bcbec8f2f132d3a
 # Review: required
 # AI-Provider: claude-code
 # AI-Model: claude-sonnet-5-5
+# English: "Morning"
 #: packages/viewer/src/ui/components/sky-control.tsx
 #, fuzzy
 msgid "viewer.daylight.phase.morning"
 msgstr "Mattina"
 
-# English: "Auto"
 # Source-Hash: 05b65242d8c48791
 # Review: required
 # AI-Provider: claude-code
 # AI-Model: claude-sonnet-5-5
+# English: "Auto"
 #: packages/viewer/src/ui/components/render-settings-menu.tsx
 #, fuzzy
 msgid "viewer.daylight.quality.auto"
 msgstr "Auto"
 
-# English: "Picked for this device: {tier}"
 # Source-Hash: 9dda9a76be946457
 # Review: required
 # AI-Provider: claude-code
 # AI-Model: claude-sonnet-5-5
+# English: "Picked for this device: {tier}"
 #: packages/viewer/src/ui/components/render-settings-menu.tsx
 #, fuzzy
 msgid "viewer.daylight.quality.autoDetail"
 msgstr "Scelta per questo dispositivo: {tier}"
 
-# English: "High"
 # Source-Hash: b77127463c51fa94
 # Review: required
 # AI-Provider: claude-code
 # AI-Model: claude-sonnet-5-5
+# English: "High"
 #: packages/viewer/src/ui/components/render-settings-menu.tsx
 #, fuzzy
 msgid "viewer.daylight.quality.high"
 msgstr "Alta"
 
-# English: "Lighting-aware ambient occlusion and bloom"
 # Source-Hash: 51e2bcc1d08f5741
 # Review: required
 # AI-Provider: claude-code
 # AI-Model: claude-sonnet-5-5
+# English: "Lighting-aware ambient occlusion and bloom"
 #: packages/viewer/src/ui/components/render-settings-menu.tsx
 #, fuzzy
 msgid "viewer.daylight.quality.highDetail"
 msgstr "Occlusione ambientale e bagliore sensibili all’illuminazione"
 
-# English: "Low"
 # Source-Hash: 803532407fb5962b
 # Review: required
 # AI-Provider: claude-code
 # AI-Model: claude-sonnet-5-5
+# English: "Low"
 #: packages/viewer/src/ui/components/render-settings-menu.tsx
 #, fuzzy
 msgid "viewer.daylight.quality.low"
 msgstr "Bassa"
 
-# English: "Fastest — no ambient occlusion or bloom"
 # Source-Hash: 8b94a0f7e27f671d
 # Review: required
 # AI-Provider: claude-code
 # AI-Model: claude-sonnet-5-5
+# English: "Fastest — no ambient occlusion or bloom"
 #: packages/viewer/src/ui/components/render-settings-menu.tsx
 #, fuzzy
 msgid "viewer.daylight.quality.lowDetail"
 msgstr "La più veloce: senza occlusione ambientale né bagliore"
 
-# English: "Medium"
 # Source-Hash: 866bf047c116b31d
 # Review: required
 # AI-Provider: claude-code
 # AI-Model: claude-sonnet-5-5
+# English: "Medium"
 #: packages/viewer/src/ui/components/render-settings-menu.tsx
 #, fuzzy
 msgid "viewer.daylight.quality.medium"
 msgstr "Media"
 
-# English: "Half-resolution ambient occlusion"
 # Source-Hash: 3491de63f8c09e0f
 # Review: required
 # AI-Provider: claude-code
 # AI-Model: claude-sonnet-5-5
+# English: "Half-resolution ambient occlusion"
 #: packages/viewer/src/ui/components/render-settings-menu.tsx
 #, fuzzy
 msgid "viewer.daylight.quality.mediumDetail"
 msgstr "Occlusione ambientale a metà risoluzione"
 
-# English: "Quality"
 # Source-Hash: bfeb28708d3d10ce
 # Review: required
 # AI-Provider: claude-code
 # AI-Model: claude-sonnet-5-5
+# English: "Quality"
 #: packages/viewer/src/ui/components/render-settings-menu.tsx
 #, fuzzy
 msgid "viewer.daylight.quality.title"
 msgstr "Qualità"
 
-# English: "Drag the sun to set the time"
 # Source-Hash: 5cdc78a33073e842
 # Review: required
 # AI-Provider: claude-code
 # AI-Model: claude-sonnet-5-5
+# English: "Drag the sun to set the time"
 #: packages/viewer/src/ui/components/sky-control.tsx
 #, fuzzy
 msgid "viewer.daylight.sky.arc"
 msgstr "Trascina il sole per impostare l’ora"
 
-# English: "Close"
 # Source-Hash: d7cf5045c01b2eb9
 # Review: required
 # AI-Provider: claude-code
 # AI-Model: claude-sonnet-5-5
+# English: "Close"
 #: packages/viewer/src/ui/components/sky-control.tsx
 #, fuzzy
 msgid "viewer.daylight.sky.close"
 msgstr "Chiudi"
 
-# English: "Cloud cover"
 # Source-Hash: 047f94cfff30d159
 # Review: required
 # AI-Provider: claude-code
 # AI-Model: claude-sonnet-5-5
+# English: "Cloud cover"
 #: packages/viewer/src/ui/components/sky-control.tsx
 #, fuzzy
 msgid "viewer.daylight.sky.cloudCover"
 msgstr "Copertura nuvolosa"
 
-# English: "Cloud cover: {current}. Change to {next}"
 # Source-Hash: 0e5d4e93c4f657d4
 # Review: required
 # AI-Provider: claude-code
 # AI-Model: claude-sonnet-5-5
+# English: "Cloud cover: {current}. Change to {next}"
 #: packages/viewer/src/ui/components/sky-control.tsx
 #, fuzzy
 msgid "viewer.daylight.sky.cycleWeather"
 msgstr "Copertura nuvolosa: {current}. Passa a {next}"
 
-# English: "Cycle cloud cover"
 # Source-Hash: 485715dce7741562
 # Review: required
 # AI-Provider: claude-code
 # AI-Model: claude-sonnet-5-5
+# English: "Cycle cloud cover"
 #: packages/viewer/src/ui/components/sky-control.tsx
 #, fuzzy
 msgid "viewer.daylight.sky.cycleWeatherTip"
 msgstr "Cambia copertura nuvolosa"
 
-# English: "Follow the clock"
 # Source-Hash: 713190bee1f709c9
 # Review: required
 # AI-Provider: claude-code
 # AI-Model: claude-sonnet-5-5
+# English: "Follow the clock"
 #: packages/viewer/src/ui/components/sky-control.tsx
 #, fuzzy
 msgid "viewer.daylight.sky.followClock"
 msgstr "Segui l’orologio"
 
-# English: "The sun moves with your local clock."
 # Source-Hash: 65e4960f5046f388
 # Review: required
 # AI-Provider: claude-code
 # AI-Model: claude-sonnet-5-5
+# English: "The sun moves with your local clock."
 #: packages/viewer/src/ui/components/sky-control.tsx
 #, fuzzy
 msgid "viewer.daylight.sky.followClockDetail"
 msgstr "Il sole si muove con l’orologio locale."
 
-# English: "In viewport"
 # Source-Hash: ae43493ea6fa1c9b
 # Review: required
 # AI-Provider: claude-code
 # AI-Model: claude-sonnet-5-5
+# English: "In viewport"
 #: packages/viewer/src/ui/components/render-settings-menu.tsx
 #, fuzzy
 msgid "viewer.daylight.sky.inViewport"
 msgstr "Nella vista"
 
-# English: "Follows your local clock. Sun position is approximate."
 # Source-Hash: 32e941d5f1cf996a
 # Review: required
 # AI-Provider: claude-code
 # AI-Model: claude-sonnet-5-5
+# English: "Follows your local clock. Sun position is approximate."
 #: packages/viewer/src/ui/components/sky-control.tsx
 #, fuzzy
 msgid "viewer.daylight.sky.liveDetail"
 msgstr "Segue l’orologio locale. La posizione del sole è approssimativa."
 
-# English: "Time & weather"
 # Source-Hash: 942e1615fb4f395b
 # Review: required
 # AI-Provider: claude-code
 # AI-Model: claude-sonnet-5-5
+# English: "Time & weather"
 #: packages/viewer/src/ui/components/render-settings-menu.tsx
 #, fuzzy
 msgid "viewer.daylight.sky.menuItem"
 msgstr "Ora e meteo"
 
-# English: "Time and weather"
 # Source-Hash: 1e15866d9e91fed6
 # Review: required
 # AI-Provider: claude-code
 # AI-Model: claude-sonnet-5-5
+# English: "Time and weather"
 #: packages/viewer/src/ui/components/sky-control.tsx
 #, fuzzy
 msgid "viewer.daylight.sky.open"
 msgstr "Ora e meteo"
 
-# English: "Reset"
 # Source-Hash: bf91b71a9aa76e94
 # Review: required
 # AI-Provider: claude-code
 # AI-Model: claude-sonnet-5-5
+# English: "Reset"
 #: packages/viewer/src/ui/components/sky-control.tsx
 #, fuzzy
 msgid "viewer.daylight.sky.reset"
 msgstr "Ripristina"
 
-# English: "Light and weather for this view"
 # Source-Hash: 09ce200e8245250a
 # Review: required
 # AI-Provider: claude-code
 # AI-Model: claude-sonnet-5-5
+# English: "Light and weather for this view"
 #: packages/viewer/src/ui/components/sky-control.tsx
 #, fuzzy
 msgid "viewer.daylight.sky.subtitle"
 msgstr "Luce e meteo per questa vista"
 
-# English: "Sunrise"
 # Source-Hash: 1c93d60fee6d9820
 # Review: required
 # AI-Provider: claude-code
 # AI-Model: claude-sonnet-5-5
+# English: "Sunrise"
 #: packages/viewer/src/ui/components/sky-control.tsx
 #, fuzzy
 msgid "viewer.daylight.sky.sunrise"
 msgstr "Alba"
 
-# English: "Sunset"
 # Source-Hash: efe94d3ec8d8c44e
 # Review: required
 # AI-Provider: claude-code
 # AI-Model: claude-sonnet-5-5
+# English: "Sunset"
 #: packages/viewer/src/ui/components/sky-control.tsx
 #, fuzzy
 msgid "viewer.daylight.sky.sunset"
 msgstr "Tramonto"
 
-# English: "Sky"
 # Source-Hash: cd6c31c72565a084
 # Review: required
 # AI-Provider: claude-code
 # AI-Model: claude-sonnet-5-5
+# English: "Sky"
 #: packages/viewer/src/ui/components/sky-control.tsx
 #, fuzzy
 msgid "viewer.daylight.sky.title"
 msgstr "Cielo"
 
-# English: "Blue hour"
 # Source-Hash: dfa53e6471dec872
 # Review: required
 # AI-Provider: claude-code
 # AI-Model: claude-sonnet-5-5
+# English: "Blue hour"
 #: packages/viewer/src/ui/components/render-settings-menu.tsx
 #: packages/viewer/src/ui/components/sky-control.tsx
 #, fuzzy
 msgid "viewer.daylight.time.blue"
 msgstr "Ora blu"
 
-# English: "Dawn"
 # Source-Hash: bbe32d215ec26c48
 # Review: required
 # AI-Provider: claude-code
 # AI-Model: claude-sonnet-5-5
+# English: "Dawn"
 #: packages/viewer/src/ui/components/render-settings-menu.tsx
 #: packages/viewer/src/ui/components/sky-control.tsx
 #, fuzzy
 msgid "viewer.daylight.time.dawn"
 msgstr "Aurora"
 
-# English: "Golden hour"
 # Source-Hash: cbeb868b31e2efcb
 # Review: required
 # AI-Provider: claude-code
 # AI-Model: claude-sonnet-5-5
+# English: "Golden hour"
 #: packages/viewer/src/ui/components/render-settings-menu.tsx
 #: packages/viewer/src/ui/components/sky-control.tsx
 #, fuzzy
 msgid "viewer.daylight.time.golden"
 msgstr "Ora d’oro"
 
-# English: "Midday"
 # Source-Hash: 9c3d8d45d0478768
 # Review: required
 # AI-Provider: claude-code
 # AI-Model: claude-sonnet-5-5
+# English: "Midday"
 #: packages/viewer/src/ui/components/render-settings-menu.tsx
 #: packages/viewer/src/ui/components/sky-control.tsx
 #, fuzzy
 msgid "viewer.daylight.time.midday"
 msgstr "Mezzogiorno"
 
-# English: "Night"
 # Source-Hash: b399942ec5d7e1ba
 # Review: required
 # AI-Provider: claude-code
 # AI-Model: claude-sonnet-5-5
+# English: "Night"
 #: packages/viewer/src/ui/components/render-settings-menu.tsx
 #: packages/viewer/src/ui/components/sky-control.tsx
 #, fuzzy
 msgid "viewer.daylight.time.night"
 msgstr "Notte"
 
-# English: "Time of day"
 # Source-Hash: ffb31a52dd7aa8c8
 # Review: required
 # AI-Provider: claude-code
 # AI-Model: claude-sonnet-5-5
+# English: "Time of day"
 #: packages/viewer/src/ui/components/render-settings-menu.tsx
 #: packages/viewer/src/ui/components/sky-control.tsx
 #, fuzzy
 msgid "viewer.daylight.time.title"
 msgstr "Ora del giorno"
 
-# English: "Clear"
 # Source-Hash: d0f86d2093269896
 # Review: required
 # AI-Provider: claude-code
 # AI-Model: claude-sonnet-5-5
+# English: "Clear"
 #: packages/viewer/src/ui/components/render-settings-menu.tsx
 #: packages/viewer/src/ui/components/sky-control.tsx
 #, fuzzy
 msgid "viewer.daylight.weather.clear"
 msgstr "Sereno"
 
-# English: "Cloudy"
 # Source-Hash: e0b8ff55f635f9ad
 # Review: required
 # AI-Provider: claude-code
 # AI-Model: claude-sonnet-5-5
+# English: "Cloudy"
 #: packages/viewer/src/ui/components/render-settings-menu.tsx
 #: packages/viewer/src/ui/components/sky-control.tsx
 #, fuzzy
 msgid "viewer.daylight.weather.cloudy"
 msgstr "Nuvoloso"
 
-# English: "Fair"
 # Source-Hash: e31cb3c49b94b28f
 # Review: required
 # AI-Provider: claude-code
 # AI-Model: claude-sonnet-5-5
+# English: "Fair"
 #: packages/viewer/src/ui/components/render-settings-menu.tsx
 #: packages/viewer/src/ui/components/sky-control.tsx
 #, fuzzy
 msgid "viewer.daylight.weather.fair"
 msgstr "Bello"
 
-# English: "Overcast"
 # Source-Hash: f512d1b947b8ae5a
 # Review: required
 # AI-Provider: claude-code
 # AI-Model: claude-sonnet-5-5
+# English: "Overcast"
 #: packages/viewer/src/ui/components/render-settings-menu.tsx
 #: packages/viewer/src/ui/components/sky-control.tsx
 #, fuzzy
 msgid "viewer.daylight.weather.overcast"
 msgstr "Coperto"
 
-# English: "Weather"
 # Source-Hash: a1100ef1041993bd
 # Review: required
 # AI-Provider: claude-code
 # AI-Model: claude-sonnet-5-5
+# English: "Weather"
 #: packages/viewer/src/ui/components/render-settings-menu.tsx
 #, fuzzy
 msgid "viewer.daylight.weather.title"
@@ -38922,11 +40752,11 @@ msgstr "Ombre"
 msgid "viewer.display.title"
 msgstr "Impostazioni di visualizzazione"
 
-# English: "Drone: {state}"
 # Source-Hash: 793135ea48128fa7
 # Review: required
 # AI-Provider: claude-code
 # AI-Model: claude-sonnet-5-5
+# English: "Drone: {state}"
 #: packages/viewer/src/ui/components/viewer-controls-bar.tsx
 #, fuzzy
 msgid "viewer.drone.label"
@@ -39262,11 +41092,11 @@ msgstr "Visibilità"
 msgid "viewer.walkthrough.label"
 msgstr "Passeggiata: {state}"
 
-# English: "Shutters"
 # Source-Hash: 6daa40e63114ad7c
 # Review: required
 # AI-Provider: claude-code
 # AI-Model: claude-sonnet-5-5
+# English: "Shutters"
 #: packages/viewer/src/components/viewer/glb-scene.tsx
 #: packages/viewer/src/systems/interactive/callout-actions.ts
 #: packages/viewer/src/ui/components/walkthrough-touch-controls.tsx
@@ -39274,51 +41104,51 @@ msgstr "Passeggiata: {state}"
 msgid "viewer.walkthrough.shutters"
 msgstr "Persiane"
 
-# English: "Close"
 # Source-Hash: d7cf5045c01b2eb9
 # Review: required
 # AI-Provider: claude-code
 # AI-Model: claude-sonnet-5-5
+# English: "Close"
 #: packages/viewer/src/ui/components/walkthrough-touch-controls.tsx
 #, fuzzy
 msgid "viewer.walkthroughTouch.close"
 msgstr "Chiudi"
 
-# English: "Crouch"
 # Source-Hash: f6bb8786828d83ab
 # Review: required
 # AI-Provider: claude-code
 # AI-Model: claude-sonnet-5-5
+# English: "Crouch"
 #: packages/viewer/src/ui/components/walkthrough-touch-controls.tsx
 #, fuzzy
 msgid "viewer.walkthroughTouch.crouch"
 msgstr "Abbassati"
 
-# English: "Exit"
 # Source-Hash: 938aacb119b29dc1
 # Review: required
 # AI-Provider: claude-code
 # AI-Model: claude-sonnet-5-5
+# English: "Exit"
 #: packages/viewer/src/ui/components/walkthrough-touch-controls.tsx
 #, fuzzy
 msgid "viewer.walkthroughTouch.exit"
 msgstr "Esci"
 
-# English: "Interact"
 # Source-Hash: 8f7bdd564c509359
 # Review: required
 # AI-Provider: claude-code
 # AI-Model: claude-sonnet-5-5
+# English: "Interact"
 #: packages/viewer/src/ui/components/walkthrough-touch-controls.tsx
 #, fuzzy
 msgid "viewer.walkthroughTouch.interact"
 msgstr "Interagisci"
 
-# English: "Jump"
 # Source-Hash: d2be4c4b179a0f21
 # Review: required
 # AI-Provider: claude-code
 # AI-Model: claude-sonnet-5-5
+# English: "Jump"
 #: packages/viewer/src/ui/components/walkthrough-touch-controls.tsx
 #, fuzzy
 msgid "viewer.walkthroughTouch.jump"
