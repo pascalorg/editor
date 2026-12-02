@@ -6,7 +6,14 @@ import {
   type MaterialTarget,
   toLibraryMaterialRef,
 } from '@pascal-app/core'
-import { Plus } from 'lucide-react'
+import {
+  DropdownMenu,
+  DropdownMenuContent,
+  DropdownMenuRadioGroup,
+  DropdownMenuRadioItem,
+  DropdownMenuTrigger,
+} from '@pascal-app/viewer/ui'
+import { ChevronDown, Plus } from 'lucide-react'
 import { useState } from 'react'
 import { useMaterialCatalogModel } from '../../../lib/material-catalog-model'
 import { materialSwatchStyle } from '../../../lib/material-swatch-style'
@@ -64,29 +71,38 @@ export function MaterialPicker({
     <div
       className={`flex h-full min-h-0 flex-col gap-2 ${disabled ? 'pointer-events-none opacity-50' : ''}`}
     >
-      {/* Fixed category tabs — outside the scroll region. */}
-      <div className="flex shrink-0 flex-wrap gap-1">
-        {availableCategories.map((category) => (
-          <button
-            className={`rounded-full px-3 py-1 font-medium text-xs transition-colors ${
-              selectedCategory === category
-                ? 'bg-foreground text-background'
-                : 'text-muted-foreground hover:text-foreground'
-            }`}
-            key={category}
-            onClick={() => {
-              setSelectedCategory(category)
-            }}
-            type="button"
-          >
-            {getCategoryLabel(category)}
-          </button>
-        ))}
-      </div>
-      {/* Fixed source filter tabs — underline style, matching the catalog
-          browse surfaces (Items / Rooms / Build / Search) rather than the
-          pill-button category row above. */}
-      <div className="flex shrink-0 items-center gap-4 px-1">
+      {/* Fixed, outside the scroll region: one category menu, then the source
+          filter tabs — underline style, matching the catalog browse surfaces
+          (Items / Rooms / Build / Search). */}
+      <div className="flex shrink-0 items-center gap-3 border-border border-b">
+        <DropdownMenu>
+          <DropdownMenuTrigger asChild>
+            <button
+              aria-label="Material category"
+              className="mb-1 flex items-center gap-1 rounded-full border border-border px-3 py-1 font-medium text-xs transition-colors hover:border-foreground/25"
+              type="button"
+            >
+              {selectedCategory ? getCategoryLabel(selectedCategory) : 'Category'}
+              <ChevronDown className="size-3.5 text-muted-foreground" />
+            </button>
+          </DropdownMenuTrigger>
+          <DropdownMenuContent align="start" className="min-w-40">
+            <DropdownMenuRadioGroup
+              onValueChange={(category) => {
+                triggerSFX('sfx:menu-click')
+                setSelectedCategory(category as typeof selectedCategory)
+              }}
+              value={selectedCategory}
+            >
+              {availableCategories.map((category) => (
+                <DropdownMenuRadioItem key={category} value={category}>
+                  {getCategoryLabel(category)}
+                </DropdownMenuRadioItem>
+              ))}
+            </DropdownMenuRadioGroup>
+          </DropdownMenuContent>
+        </DropdownMenu>
+        <div className="ml-auto flex items-center gap-3">
         {visibleSourceFilters.map((filter) => (
           <button
             className={`-mb-px border-b-2 px-0.5 py-1.5 font-medium text-xs transition-colors ${
@@ -105,6 +121,7 @@ export function MaterialPicker({
             {filter.label}
           </button>
         ))}
+        </div>
       </div>
       {/* The only scrolling region. */}
       <div
