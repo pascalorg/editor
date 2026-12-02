@@ -1,10 +1,12 @@
 'use client'
 
 import { usePascalI18n } from '@pascal-app/core'
-import { useViewer } from '@pascal-app/viewer'
+import { isTypingTarget, useViewer } from '@pascal-app/viewer'
 import { useIsMobile } from '@pascal-app/viewer/ui'
 import { X } from 'lucide-react'
 import { type ReactNode, useCallback, useEffect, useLayoutEffect, useRef } from 'react'
+import { cancelActiveTool } from '../../hooks/use-keyboard'
+import { fieldKind, sidePanelEscape } from '../../lib/side-panel-escape'
 import {
   openSidebarPanel,
   SIDEBAR_MIN_WIDTH,
@@ -279,9 +281,8 @@ function ToolColumn({
   const setIsDragging = useSidebarStore((s) => s.setIsDragging)
   const toolRef = useRef<HTMLDivElement>(null)
 
-  // Esc closes the panel once there is nothing else for it to do: a tool in
-  // hand or a selection goes first (the editor's own Escape), dialogs and
-  // menus keep theirs, and typing keeps it unless the field is in the panel.
+  // Esc closes the panel once there is nothing else for it to do (`sidePanelEscape`); dialogs and
+  // menus keep theirs.
   useEffect(() => {
     const onKeyDown = (event: KeyboardEvent) => {
       if (event.key !== 'Escape' || event.metaKey || event.ctrlKey || event.altKey) return
@@ -289,21 +290,22 @@ function ToolColumn({
       if (target?.closest('[role="dialog"],[role="menu"],[data-radix-popper-content-wrapper]')) {
         return
       }
-      const inTool = target !== null && toolRef.current?.contains(target) === true
-      if (!inTool) {
-        if (
-          target instanceof HTMLInputElement ||
-          target instanceof HTMLTextAreaElement ||
-          target?.isContentEditable
-        ) {
-          return
-        }
-        // Paint's brush is the panel's own mode: it closes with it.
-        const mode = useEditor.getState().mode
-        if (mode !== 'select' && mode !== 'material-paint') return
-        if (useViewer.getState().selection.selectedIds.length > 0) return
+      // Paint's brush is the panel's own mode: it closes with it.
+      const mode = useEditor.getState().mode
+      const outcome = sidePanelEscape({
+        busy:
+          (mode !== 'select' && mode !== 'material-paint') ||
+          useViewer.getState().selection.selectedIds.length > 0,
+        field: target && isTypingTarget(target) ? fieldKind(target) : null,
+        inPanel: target !== null && toolRef.current?.contains(target) === true,
+      })
+      if (outcome === 'close') setIsCollapsed(true)
+      // After the field has had its own Escape: blurring first would keep what was typed.
+      else if (outcome === 'release') setTimeout(() => target?.blur())
+      else if (outcome === 'cancel') {
+        target?.blur()
+        cancelActiveTool()
       }
-      setIsCollapsed(true)
     }
     // Capture: decide on the state before the editor's Escape changes it.
     window.addEventListener('keydown', onKeyDown, true)
