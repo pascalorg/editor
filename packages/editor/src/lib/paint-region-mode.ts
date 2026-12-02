@@ -1,6 +1,7 @@
 import { isTypingTarget } from '@pascal-app/viewer'
 import { create } from 'zustand'
 import type { ActivePaintMaterial } from './material-paint'
+import { releasePaintIsolationTarget } from './paint-isolation'
 
 /**
  * What a paint click does: paint the whole surface under it, draw part of a
@@ -75,6 +76,7 @@ export function endPaintPick(): void {
 
 /** Erasing and the eyedropper end with the paint session: the next one starts on the last painting sub-mode. */
 export function endPaintSession(): void {
+  releasePaintIsolationTarget()
   const { mode, drawMode, notice, picked } = usePaintRegionMode.getState()
   if (mode !== drawMode || notice !== null || picked !== null)
     usePaintRegionMode.setState({ mode: drawMode, notice: null, picked: null })

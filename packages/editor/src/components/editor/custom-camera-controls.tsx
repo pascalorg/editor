@@ -70,6 +70,12 @@ import {
 } from '../../lib/orbit-floor-clearance'
 import { orbitNearPlane } from '../../lib/orbit-near-plane'
 import { editorOwnsOneFingerDrag } from '../../lib/touch-gesture-priority'
+import {
+  paintIsolationBounds,
+  paintIsolationViewDirection,
+  paintIsolationYaw,
+  usePaintIsolation,
+} from '../../lib/paint-isolation'
 import useEditor, { takePreviewCameraRestore } from '../../store/use-editor'
 import {
   useActiveHandleDrag,
@@ -530,8 +536,11 @@ export const CustomCameraControls = ({
       useViewer.setState({ diveAvailable: false })
     }
   }, [mayDive])
+  const paintIsolationTarget = usePaintIsolation((s) => s.targetId)
+  const paintIsolationViewRequest = usePaintIsolation((s) => s.viewRequest)
+  // Isolated painting looks square-on at a side, which a plan-style limit would tip.
   const maxPolarAngle =
-    allowUnderground || cameraMode === 'perspective'
+    allowUnderground || cameraMode === 'perspective' || paintIsolationTarget !== null
       ? MAX_ORBIT_POLAR_ANGLE
       : DEFAULT_MAX_POLAR_ANGLE
 
@@ -1529,6 +1538,73 @@ export const CustomCameraControls = ({
     }
   }, [captureMode, isFirstPersonMode])
 
+  // Isolated painting: when an object is picked, remember where the camera was
+  // and return there when it is let go; in between, each view request looks
+  // square-on at one of the object's own sides, fitted to the viewport.
+  const paintIsolationRestore = useRef<{ position: Vector3; target: Vector3 } | null>(null)
+  useEffect(() => {
+    const control = controls.current
+    if (isFirstPersonMode || !control) return
+    if (paintIsolationTarget === null) {
+      const restore = paintIsolationRestore.current
+      paintIsolationRestore.current = null
+      if (restore)
+        control.setLookAt(
+          restore.position.x,
+          restore.position.y,
+          restore.position.z,
+          restore.target.x,
+          restore.target.y,
+          restore.target.z,
+          true,
+        )
+      return
+    }
+    if (!paintIsolationRestore.current) {
+      const position = new Vector3()
+      const target = new Vector3()
+      control.getPosition(position, false)
+      control.getTarget(target, false)
+      paintIsolationRestore.current = { position, target }
+    }
+    const object = sceneRegistry.nodes.get(paintIsolationTarget)
+    if (!object) return
+    const node = useScene.getState().nodes[paintIsolationTarget]
+    const yaw = paintIsolationYaw(node, object)
+    const bounds = paintIsolationBounds(object, yaw)
+    if (!bounds) return
+    const { view } = usePaintIsolation.getState()
+    const { direction, width, height, depth } = paintIsolationViewDirection(view, yaw, bounds.size)
+    // Fit the facing side with a margin around it.
+    const margin = 1.25
+    const aspect = getCameraViewAspect(viewportSize)
+    const camera = control.camera
+    let distance: number
+    if (isPerspectiveCamera(camera)) {
+      const halfFov = (camera.getEffectiveFOV() * Math.PI) / 360
+      const fitHeight = Math.max(height, width / aspect) * margin
+      distance = fitHeight / 2 / Math.tan(halfFov) + depth / 2
+    } else {
+      distance = Math.max(width, height, depth) * 2 + 2
+      if (isOrthographicCamera(camera)) {
+        const viewHeight = camera.top - camera.bottom
+        const fitHeight = Math.max(height, width / aspect) * margin
+        control.zoomTo(clampCameraControlZoom(control, viewHeight / fitHeight), true)
+      }
+    }
+    distance = clampCameraControlDistance(control, distance)
+    const { center } = bounds
+    control.setLookAt(
+      center.x + direction.x * distance,
+      center.y + direction.y * distance,
+      center.z + direction.z * distance,
+      center.x,
+      center.y,
+      center.z,
+      true,
+    )
+  }, [paintIsolationTarget, paintIsolationViewRequest, isFirstPersonMode, viewportSize])
+
   useEffect(() => {
     const handleNodeCapture = ({ nodeId }: CameraControlEvent) => {
       if (isFirstPersonMode || !controls.current) return
@@ -1715,7 +1791,7 @@ export const CustomCameraControls = ({
   // or through a doorway rather than stopping short of the orbit's pivot.
   // Preset capture frames a single small subtree and orbits it closer still.
   const isPresetCapture = captureMode.mode === 'preset'
-  const minDistance = isPresetCapture ? 0.25 : 0.5
+  const minDistance = isPresetCapture || paintIsolationTarget !== null ? 0.25 : 0.5
   // Over modeled or mapped surroundings (a neighbourhood instead of the
   // horizon disc) the camera may pull back far enough to take it all in.
   const groundReplaced = useSceneGroundReplacement()

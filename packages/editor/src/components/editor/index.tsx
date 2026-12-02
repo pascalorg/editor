@@ -82,6 +82,7 @@ import {
 } from '../../lib/local-project-presentation-persistence'
 import { type ActivePaintMaterial, hasActivePaintMaterial } from '../../lib/material-paint'
 import { usePaintRegionHovering } from '../../lib/paint-region-hover'
+import { usePaintIsolation } from '../../lib/paint-isolation'
 import { resetPaintMode, usePaintRegionMode } from '../../lib/paint-region-mode'
 import {
   applySceneGraphToEditor,
@@ -1286,6 +1287,13 @@ const ViewerCanvas = memo(function ViewerCanvas({
   const presetIsolation = useEditor((s) =>
     s.captureMode.mode === 'preset' ? s.captureMode.isolated : null,
   )
+  // Isolated painting shows only its object (the viewer keeps its subtree:
+  // a wall's doors and windows stay).
+  const paintIsolationTarget = usePaintIsolation((s) => s.targetId)
+  const paintIsolation = useMemo(
+    () => (paintIsolationTarget ? [paintIsolationTarget] : null),
+    [paintIsolationTarget],
+  )
 
   const [isCameraControlsHintVisible, setIsCameraControlsHintVisible] = useState<boolean | null>(
     null,
@@ -1422,7 +1430,7 @@ const ViewerCanvas = memo(function ViewerCanvas({
                 defaultRender={EDITOR_DEFAULT_RENDER}
                 disablePostFx={disablePostFx}
                 hoverStyles={EDITOR_HOVER_STYLES}
-                isolate={presetIsolation}
+                isolate={presetIsolation ?? paintIsolation}
                 // Preset captures isolate one subtree and keep the exterior transparent.
                 // Other modes retain the viewer's configured background policy.
                 transparent={presetIsolation === null ? undefined : true}
