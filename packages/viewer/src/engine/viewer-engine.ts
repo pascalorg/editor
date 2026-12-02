@@ -12,6 +12,7 @@ import {
   Vector3,
 } from 'three'
 import { TimestampQuery, type WebGPURenderer } from 'three/webgpu'
+import { flushAfterViewerFrame } from '../lib/frame-demand'
 import {
   GPU_PASS_TRACKS,
   GPU_PASSES,
@@ -150,9 +151,10 @@ export class ViewerEngine implements ViewerEngineContract {
   private readonly now: () => number
   private readonly scheduler: FrameScheduler
   private readonly perf = new EnginePerfCollector()
-  private readonly telemetry: ViewportTelemetryCollector | undefined
+  private telemetry: ViewportTelemetryCollector | undefined
   private unregisterTelemetry: (() => void) | null = null
   private readonly onError?: (cause: unknown) => void
+  private readonly onFrameError?: (cause: unknown) => void
   private readonly onDeviceLost?: (info: EngineDeviceLossInfo) => void
   private readonly createSnapshotPipelineFactory?: SnapshotPipelineFactory
   private readonly trackTimestampOption: boolean | undefined
@@ -182,6 +184,7 @@ export class ViewerEngine implements ViewerEngineContract {
     this.canvas = options.canvas
     this.now = options.now ?? (() => performance.now())
     this.onError = options.onError
+    this.onFrameError = options.onFrameError ?? options.onError
     this.onDeviceLost = options.onDeviceLost
     this.telemetry = options.telemetry
     this.createSnapshotPipelineFactory = options.createSnapshotPipeline
@@ -321,6 +324,15 @@ export class ViewerEngine implements ViewerEngineContract {
     this.requestFrame('resize')
   }
 
+  /** The display's pixel ratio changed (another monitor, browser zoom) with the CSS size unchanged. */
+  setPixelRatio(dpr: number): void {
+    if (this.disposed || !Number.isFinite(dpr) || dpr <= 0 || dpr === this.requestedDpr) return
+    this.requestedDpr = dpr
+    this.dpr = clampDpr(this.requestedDpr, this.maxDpr)
+    this.applyRendererSize()
+    this.requestFrame('resize')
+  }
+
   setMaxDpr(maxDpr: number): void {
     if (this.disposed || !Number.isFinite(maxDpr) || maxDpr <= 0) return
     this.maxDpr = maxDpr
@@ -374,6 +386,15 @@ export class ViewerEngine implements ViewerEngineContract {
    */
   setRenderPass(pass: EngineRenderPass | null): void {
     this.renderPass = pass
+  }
+
+  /** Swaps the field-telemetry collector told about each delivered frame. */
+  setTelemetry(telemetry: ViewportTelemetryCollector | undefined): void {
+    if (this.disposed || this.telemetry === telemetry) return
+    this.stopTelemetryDelivery()
+    this.telemetry = telemetry
+    this.telemetry?.setFrameCap(this.scheduler.effectiveMaxFps)
+    this.syncTelemetryDelivery()
   }
 
   attachCameraControls(controls: unknown): () => void {
@@ -676,11 +697,12 @@ export class ViewerEngine implements ViewerEngineContract {
       // Render phase: phase callbacks run first, followed by at most one GPU draw.
       this.runPhase('render', dt, engineTimeSeconds)
       if (this.disposed) return
-      this.drawScene()
+      this.drawScene(dt)
       if (this.disposed) return
 
       this.runPhase('post', dt, engineTimeSeconds)
       if (this.disposed) return
+      flushAfterViewerFrame()
 
       this.perf.recordFrame(dt, Math.max(0, this.now() - frameStartMs), this.scene)
       this.telemetry?.frameEnd(wallTimeMs, this.activeCamera as unknown as ViewportCameraPose)
@@ -697,7 +719,7 @@ export class ViewerEngine implements ViewerEngineContract {
       } catch (error) {
         if (this.frameErrorReported) return
         this.frameErrorReported = true
-        if (this.onError) this.onError(error)
+        if (this.onFrameError) this.onFrameError(error)
         else console.error('[viewer-engine] a frame callback threw', error)
       }
     } finally {
@@ -715,7 +737,7 @@ export class ViewerEngine implements ViewerEngineContract {
     }
   }
 
-  private drawScene(): void {
+  private drawScene(dt: number): void {
     if (this.disposed) return
     const renderer = this.managedRenderer?.renderer ?? null
     if (!renderer || this.deviceLost || this.scheduler.isDisableDraw || isLiveFrameHeld()) {
@@ -728,7 +750,7 @@ export class ViewerEngine implements ViewerEngineContract {
       timeSpan('render-encode', () =>
         renderWithSceneMatrices(this.scene, () => {
           if (this.renderPass) {
-            this.renderPass(renderer, this.scene, this.activeCamera)
+            this.renderPass(renderer, this.scene, this.activeCamera, dt)
           } else {
             renderer.render(this.scene, this.activeCamera)
           }

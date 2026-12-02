@@ -31,7 +31,7 @@ import {
  *
  * Why patch instead of rebuild: a 129² field is 16 641 vertices, so a full
  * re-upload is ~400 KB per dab. There is no render-on-demand to hide behind —
- * `FrameLimiter` runs a perpetual rAF at 50 FPS — so a brush dragged across a
+ * the viewer engine draws every frame at 50 FPS while it moves — so a brush dragged across a
  * slope would re-upload the whole field dozens of times a second.
  */
 

@@ -14,13 +14,12 @@ import {
   type SurfaceRole,
   useScene,
 } from '@pascal-app/core'
-import { addAfterEffect } from '@react-three/fiber'
 import * as THREE from 'three'
 import { float, mix, normalView, positionViewDirection } from 'three/tsl'
 import { MeshLambertNodeMaterial, MeshStandardNodeMaterial } from 'three/webgpu'
 
 import { resolveCdnUrl } from './asset-url'
-import { requestViewerFrame } from './frame-demand'
+import { afterNextViewerFrame } from './frame-demand'
 import { isKtx2Url, ktx2Loader, whenKtx2Ready } from './ktx2-loader'
 import { getSceneTheme } from './scene-themes'
 import { stampPascalTextureRef } from './texture-reference'
@@ -935,10 +934,8 @@ export function clearMaterialCache(): void {
     }
   }
   // Consumers must rebuild sources and release batches before the old caches die.
-  const unsubscribe = addAfterEffect(() => {
-    unsubscribe()
+  afterNextViewerFrame(() => {
     for (const resource of previous) resource.dispose()
     for (const dispose of disposals) dispose()
-  })
-  requestViewerFrame('materials')
+  }, 'materials')
 }

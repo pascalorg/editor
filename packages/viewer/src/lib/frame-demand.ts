@@ -56,71 +56,23 @@ export function subscribeViewerFrameRequests(listener: FrameRequestListener): ()
   }
 }
 
-/** The parts of a camera-controls instance (yomotsu/camera-controls) the loop listens to. */
-type CameraControlsLike = {
-  addEventListener(type: string, listener: () => void): void
-  removeEventListener(type: string, listener: () => void): void
-  _needsUpdate?: boolean
-}
-
-function isCameraControls(value: unknown): value is CameraControlsLike {
-  return (
-    typeof value === 'object' &&
-    value !== null &&
-    '_needsUpdate' in value &&
-    typeof (value as CameraControlsLike).addEventListener === 'function'
-  )
-}
+const afterFrame = new Set<() => void>()
 
 /**
- * Wakes the loop for every move of a camera-controls instance, user or code.
- * The controls apply a move only inside `update()`, which runs from a frame,
- * and a move without transition (`rotateTo(a, p, false)`, `setLookAt`, a fit)
- * dispatches no event until then: every method marks `_needsUpdate`, so that
- * flag is the one place to hear it. A transition holds frames until the
- * controls rest. Returns the undo, or null when `controls` is something else.
+ * Runs `callback` once, after the next frame a viewer engine finishes (its render included):
+ * the moment resources the previous frame drew with can be released.
  */
-export function watchCameraControls(
-  controls: unknown,
-  wake: (reason: string) => void,
-): (() => void) | null {
-  if (!isCameraControls(controls)) return null
-  const own = Object.getOwnPropertyDescriptor(controls, '_needsUpdate')
-  if (own && !('value' in own)) return null
-  let needsUpdate = controls._needsUpdate === true
-  Object.defineProperty(controls, '_needsUpdate', {
-    configurable: true,
-    enumerable: true,
-    get: () => needsUpdate,
-    set: (value: boolean) => {
-      needsUpdate = value
-      if (value) wake('camera')
-    },
-  })
+export function afterNextViewerFrame(callback: () => void, reason = 'after-frame'): void {
+  afterFrame.add(callback)
+  requestViewerFrame(reason)
+}
 
-  let release: (() => void) | null = null
-  const hold = () => {
-    release ??= holdViewerFrames('camera')
-  }
-  const settle = () => {
-    release?.()
-    release = null
-  }
-  const events = { transitionstart: hold, wake: hold, rest: settle, sleep: settle }
-  for (const [type, listener] of Object.entries(events)) controls.addEventListener(type, listener)
-  if (needsUpdate) wake('camera')
-
-  return () => {
-    for (const [type, listener] of Object.entries(events))
-      controls.removeEventListener(type, listener)
-    settle()
-    Object.defineProperty(controls, '_needsUpdate', {
-      configurable: true,
-      enumerable: true,
-      writable: true,
-      value: needsUpdate,
-    })
-  }
+/** For the frame loop: called at the end of every frame. */
+export function flushAfterViewerFrame(): void {
+  if (afterFrame.size === 0) return
+  const callbacks = [...afterFrame]
+  afterFrame.clear()
+  for (const callback of callbacks) callback()
 }
 
 export type FrameDemand = {

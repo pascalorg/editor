@@ -34,7 +34,7 @@ function isCameraControls(value: unknown): value is CameraControlsLike {
 }
 
 /**
- * Engine-scoped equivalent of `watchCameraControls`: intercepts `_needsUpdate`
+ * Wakes the engine for every move of a camera-controls instance: intercepts `_needsUpdate`
  * writes (for instant/code-driven moves that emit no event before `update()`)
  * and holds engine frames across smooth transitions without mutating global holds.
  */

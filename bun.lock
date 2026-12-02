@@ -370,6 +370,7 @@
         "class-variance-authority": "^0.7.1",
         "clsx": "^2.1.1",
         "howler": "^2.2.4",
+        "its-fine": "^2.1.1",
         "lucide-react": "^1.77.0",
         "tailwind-merge": "^3.7.1",
         "three-bvh-csg": "^0.0.18",

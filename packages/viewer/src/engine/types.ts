@@ -76,7 +76,13 @@ export type EngineRendererCreateParams = RendererBackendParameters & {
 
 export type EngineRendererFactory = (params: EngineRendererCreateParams) => WebGPURenderer
 
-export type EngineRenderPass = (renderer: WebGPURenderer, scene: Scene, camera: Camera) => void
+/** The frame's one draw; `dt` is the frame's delta in seconds. */
+export type EngineRenderPass = (
+  renderer: WebGPURenderer,
+  scene: Scene,
+  camera: Camera,
+  dt: number,
+) => void
 
 export type EngineWakeSource = {
   reason: string
@@ -221,6 +227,8 @@ export type ViewerEngineOptions = {
   now?: () => number
   onDeviceLost?: (info: EngineDeviceLossInfo) => void
   onError?: (cause: unknown) => void
+  /** The first frame callback or render pass that throws (defaults to `onError`). */
+  onFrameError?: (cause: unknown) => void
 }
 
 export interface ViewerEngineContract {
@@ -238,12 +246,14 @@ export interface ViewerEngineContract {
 
   resize(width: number, height: number, dpr?: number): void
   setMaxDpr(maxDpr: number): void
+  setPixelRatio(dpr: number): void
   setCamera(camera: Camera): void
   setRenderMode(mode: EngineRenderMode): void
   setMaxFps(fps: number): void
   setPaused(paused: boolean): void
   setExternalLoop(external: boolean): void
   setRenderPass(pass: EngineRenderPass | null): void
+  setTelemetry(telemetry: ViewportTelemetryCollector | undefined): void
   attachCameraControls(controls: unknown): () => void
   requestFrame(reason?: string): void
   holdFrames(reason?: string): () => void

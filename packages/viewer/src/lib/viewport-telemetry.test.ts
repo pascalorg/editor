@@ -1,10 +1,10 @@
 import { describe, expect, spyOn, test } from 'bun:test'
 import { SiteNode, sceneRegistry, useLiveTransforms, useScene } from '@pascal-app/core'
 import { create } from '@react-three/test-renderer'
-import { createElement, Fragment } from 'react'
+import { createElement, useLayoutEffect } from 'react'
 import { Group } from 'three'
 import { SceneReadyTracker } from '../components/viewer'
-import FrameLimiter from '../components/viewer/frame-limiter'
+import { createTestEngine } from '../components/viewer/__tests__/test-engine'
 import { useViewportTelemetry } from '../components/viewer/viewport-telemetry'
 import useViewer from '../store/use-viewer'
 import * as roofBuilds from '../systems/roof/roof-system'
@@ -1157,28 +1157,30 @@ describe('telemetry lifecycle', () => {
       const first = mount()
       const second = mount()
       const now = spyOn(performance, 'now').mockReturnValue(0)
-      const tree = (paused: boolean) =>
-        createElement(
-          Fragment,
-          null,
-          createElement(FrameLimiter, { telemetry: first.collector }),
-          createElement(FrameLimiter, { telemetry: second.collector, paused }),
-        )
-      const renderer = await create(tree(true))
+      const { engine: firstEngine } = await createTestEngine({
+        telemetry: first.collector,
+        bridgeGlobalDemand: false,
+      })
+      const { engine: secondEngine } = await createTestEngine({
+        telemetry: second.collector,
+        paused: true,
+        bridgeGlobalDemand: false,
+      })
       try {
         noteViewportInput('select', undefined, { awaitBuilds: false })
         for (let i = 0; i < 12; i++) {
           notifyViewportActivity()
           first.frame(i * 20)
         }
-        await renderer.update(tree(false))
+        secondEngine.setPaused(false)
         noteViewportInput('undo', undefined, { awaitBuilds: false })
         second.frame(0)
-        await renderer.update(tree(true))
+        secondEngine.setPaused(true)
         noteViewportInput('redo', undefined, { awaitBuilds: false })
         first.frame(260)
       } finally {
-        await renderer.unmount()
+        await firstEngine.dispose()
+        await secondEngine.dispose()
         first.collector.stop()
         second.collector.stop()
         now.mockRestore()
@@ -1228,9 +1230,12 @@ describe('telemetry lifecycle', () => {
           }
         },
       })
+      const { engine } = await createTestEngine({ bridgeGlobalDemand: false })
+      // What the viewer's canvas does with the collector it is handed.
       function Owner({ enabled }: { enabled: boolean }) {
         const telemetry = useViewportTelemetry(enabled ? handler : undefined, builds)
-        return createElement(FrameLimiter, { telemetry: telemetry?.collector })
+        useLayoutEffect(() => engine.setTelemetry(telemetry?.collector), [telemetry])
+        return null
       }
       let renderer: Awaited<ReturnType<typeof create>> | undefined
       try {
@@ -1252,6 +1257,7 @@ describe('telemetry lifecycle', () => {
         expect(subscribe).toHaveBeenCalledTimes(2)
       } finally {
         await renderer?.unmount()
+        await engine.dispose()
         pageRemove.mockRestore()
         windowRemove.mockRestore()
         subscribe.mockRestore()

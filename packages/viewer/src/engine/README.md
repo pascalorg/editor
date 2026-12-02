@@ -4,27 +4,13 @@ Plain TypeScript runtime engine built directly on Three.js (no React, R3F, Zusta
 
 ## Hosting the React Three Fiber legacy island
 
-When the engine hosts the existing R3F scene tree as a compatibility island, the host adapter must preserve these invariants:
+`<Viewer>` mounts through the engine (`components/viewer/viewer-canvas.tsx` and `viewer-island.tsx`; decision E-020). What the host does, and the invariants any other host must keep:
 
-### Rendering, shadows, and after-effects
-
-- **Single render per frame.** Mount the R3F root with `frameloop: 'never'` to suppress R3F's automatic render, and disable the positive-priority `useFrame(..., 1)` draw inside `PostProcessingPasses`. Route the post-processing / direct render pass through `engine.setRenderPass(...)` so the engine performs the only GPU draw of each frame.
-- **Exactly one `renderWithSceneMatrices` wrapper.** `ViewerEngine.drawScene()` already wraps the active render pass in `renderWithSceneMatrices(scene, ...)`. A hosted `renderPass` must **not** call `renderWithSceneMatrices` again: nesting clears its module-level `hidden` restoration set, which can leave set-aside subtrees permanently hidden and consume `SHADOW_SETTLE_FRAMES` twice per frame.
-- **After-effects run after the engine render.** Move material-cache and similar after-effects (currently driven by R3F's `addAfterEffect`) to the engine's `'post'` phase so they execute after `drawScene()` rather than immediately after R3F's suppressed `advance()`.
-- **Single GPU timing producer.** `ViewerEngine.drawScene()` already resolves WebGPU timestamps, records `gpu-queue` completion, and publishes per-pass `gpu-*` samples when timestamp tracking is enabled; hosted post-processing must not run a duplicate `recordFrameGpuTiming` pass.
-
-### Demand, wake bridges, clocks, and external loops
-
-- **Explicit R3F and store wake bridges.** `FrameScheduler` already matches `FrameLimiter` for settle windows (1.5 s), nested holds, the 3 s stalled-work cutoff, rest polling, camera-controls interception, pointer/keyboard/asset/visibility wakes, rAF remainder pacing, and post-rest single-interval `dt` (and `requestFrame()` inside a frame callback does not recurse). The island host must explicitly wire:
-  - R3F `invalidate()` → `engine.requestFrame('invalidate')`;
-  - dynamic `controls` changes from the R3F store → swap `engine.attachCameraControls(...)` cleanly on change;
-  - viewer and interaction stores (`useViewer`, `useInteractive`, plus `useScene` when not already passed via `document`) as `wakeSources`;
-  - R3F's connected event container (`state.events.connected`) as `inputTarget` when it differs from the canvas.
-- **Clock baseline on resize and FPS changes.** The previous `FrameLimiter` effect recreated its frame clock (resetting the wall-time baseline) whenever `size`, `dpr`, or `fps` changed; `ViewerEngine.resize()` and `setMaxFps()` currently keep the existing clock baseline. Preserve clock-baseline resets across resize and FPS cap changes when hosting if frame pacing or first-post-resize `dt` parity requires it.
-- **External loop (WebXR).** External steps (`externalLoop: true` / `engine.step()`) bypass on-demand rest and FPS capping. When handing the loop to an XR session, preserve monotonic synthetic seconds and `XRFrame` delivery to island callbacks.
-
-### Renderer ownership, sizing, and `?disable=draw`
-
-- **Single renderer owner per canvas.** Pass `engine.renderer` directly to R3F's `createRoot(canvas).configure({ gl, scene, camera, frameloop: 'never', ... })` so R3F treats the renderer as caller-owned and does not re-initialize or dispose it. Retain one engine/renderer owner per canvas across async React StrictMode remounts.
-- **Live sizing and quality caps.** Propagate container resizes, live DPR changes, quality-tier `maxDpr`, and software-renderer FPS caps (`SOFTWARE_MAX_FPS`) into `engine.resize()`, `engine.setMaxDpr()`, and `engine.setMaxFps()`.
-- **`?disable=draw` parity.** `FrameScheduler` preserves plain-timer stepping under `?disable=draw` (avoiding Chromium's 1 Hz no-damage rAF throttle), while `ViewerEngine.drawScene()` skips rendering completely rather than submitting today's empty-scene `renderer.render(emptyScene, camera)` clear. Verify headless bake parity before retiring the empty-scene clear.
+- **One engine and renderer per canvas.** The engine is created on the canvas's first layout effect and released only on final removal (an insertion-effect cleanup, which StrictMode does not replay), after R3F's root has torn down. `engine.renderer` is passed to `createRoot(canvas).configure({ gl, scene: engine.scene, frameloop: 'never', ... })`, so R3F treats it as caller-owned. The engine starts paused and runs once the island is mounted, so no frame draws before the island's render pass exists.
+- **One render per frame.** The island advances in the `update` phase with `advance(now, false)`; R3F's global before/after effects run in `pre` and `post`, around the whole frame. A positive-priority no-op subscriber suppresses R3F's own render. Post-processing prepares in the `render` phase (backdrop easing, uniforms, isolation), draws through `engine.setRenderPass(...)`, and restores the scene in `post`.
+- **Exactly one `renderWithSceneMatrices` and one GPU timing producer.** `drawScene()` wraps the render pass in `renderWithSceneMatrices` and times it (`render-encode`, `gpu-queue`, `gpu-render`, per-pass); a render pass does neither.
+- **After-frame work** (`afterNextViewerFrame`, e.g. disposing a cleared material cache) runs at the end of a frame, after its render.
+- **Demand bridges.** R3F `invalidate()` → `engine.requestFrame('invalidate')`; the R3F store's `controls` → `attachCameraControls` (swapped on change); the store's camera → `setCamera`; the scene, viewer and interaction stores are wake sources; pointer wakes listen on the canvas container, which also receives R3F's events.
+- **Sizing and caps.** Container resizes (debounced 100 ms) → `engine.resize()` and R3F's `size`; quality-tier `maxDpr` → `setMaxDpr()` and R3F's `dpr`; the software-renderer FPS cap → `setMaxFps()`; field telemetry → `setTelemetry()`. Resize and FPS changes keep the clock's wall-time baseline (the old limiter reset it).
+- **`?disable=draw`.** The scheduler steps on a timer and `drawScene()` draws nothing; the viewer's render phase still clears an empty 64×64 scene, as before, for headless bake parity.
+- **External loop (WebXR).** An immersive session mounts with `externalLoop` and the WebGL backend: the engine owns the renderer only, and the session drives frames through R3F as before.

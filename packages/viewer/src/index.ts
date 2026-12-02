@@ -64,10 +64,7 @@ export {
   type LiveWalkthroughControllerProps,
 } from './components/viewer/live-walkthrough-controller'
 export type { HoverStyle, HoverStyles } from './components/viewer/post-processing'
-export {
-  DEFAULT_HOVER_STYLES,
-  SSGI_PARAMS,
-} from './components/viewer/post-processing'
+export { DEFAULT_HOVER_STYLES } from './components/viewer/post-processing'
 export {
   SceneAtmosphere,
   type SceneAtmosphereSource,
@@ -173,7 +170,12 @@ export {
   masonryMaterial,
   STRUCTURE_COLORS,
 } from './lib/foundation-materials'
-export { holdViewerFrames, requestViewerFrame } from './lib/frame-demand'
+export {
+  afterNextViewerFrame,
+  flushAfterViewerFrame,
+  holdViewerFrames,
+  requestViewerFrame,
+} from './lib/frame-demand'
 export { geometryShapeHash, sameGeometryShape } from './lib/geometry-shape-hash'
 export { preserveGltfUnlit } from './lib/gltf-unlit'
 export {
@@ -295,6 +297,7 @@ export {
   type ViewerBreadcrumb,
   type ViewerBreadcrumbHandler,
 } from './lib/pointer-events'
+export { SSGI_PARAMS } from './lib/post-fx-params'
 export {
   cloneOwnedMaterial,
   prepareTranslucentPreview,
