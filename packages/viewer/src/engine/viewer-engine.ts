@@ -11,9 +11,16 @@ import {
   Vector2,
   Vector3,
 } from 'three'
-import type { WebGPURenderer } from 'three/webgpu'
+import { TimestampQuery, type WebGPURenderer } from 'three/webgpu'
+import {
+  GPU_PASS_TRACKS,
+  GPU_PASSES,
+  installGpuPassTiming,
+  readGpuPassTimes,
+} from '../lib/gpu-pass-timing'
+import { PERF_OVERLAY_ENABLED } from '../lib/gpu-perf'
 import { holdLiveFrame, isLiveFrameHeld } from '../lib/live-frame-hold'
-import { timeSpan } from '../lib/perf-tracks'
+import { recordPerfSample, timeSpan } from '../lib/perf-tracks'
 import { renderWithSceneMatrices } from '../lib/scene-matrices'
 import { requestShadowUpdate } from '../lib/shadow-cache'
 import type { SnapshotCaptureResult } from '../lib/snapshot-pipeline'
@@ -32,6 +39,7 @@ import {
   type EngineFrameCallback,
   type EngineFrameDemandState,
   type EngineFramePhase,
+  type EngineGpuDeviceLike,
   type EnginePerfCounters,
   type EngineRenderMode,
   type EngineRenderPass,
@@ -147,6 +155,7 @@ export class ViewerEngine implements ViewerEngineContract {
   private readonly onError?: (cause: unknown) => void
   private readonly onDeviceLost?: (info: EngineDeviceLossInfo) => void
   private readonly createSnapshotPipelineFactory?: SnapshotPipelineFactory
+  private readonly trackTimestampOption: boolean | undefined
 
   private readonly phaseListeners: Record<EngineFramePhase, Set<EngineFrameCallback>> = {
     pre: new Set(),
@@ -158,6 +167,8 @@ export class ViewerEngine implements ViewerEngineContract {
   }
   private renderPass: EngineRenderPass | null = null
   private frameErrorReported = false
+  private resourcesReleased = false
+  private executingFrame = false
   private paused: boolean
   private externalLoop: boolean
 
@@ -173,6 +184,7 @@ export class ViewerEngine implements ViewerEngineContract {
     this.onDeviceLost = options.onDeviceLost
     this.telemetry = options.telemetry
     this.createSnapshotPipelineFactory = options.createSnapshotPipeline
+    this.trackTimestampOption = options.trackTimestamp
     this.paused = options.paused ?? false
     this.externalLoop = options.externalLoop ?? false
 
@@ -354,6 +366,10 @@ export class ViewerEngine implements ViewerEngineContract {
    * Replaces the default `renderer.render(scene, camera)` call inside the
    * `'render'` phase (used when hosting a post-processing pipeline so there is
    * never a second render per frame). Pass `null` to restore direct rendering.
+   *
+   * Hosting constraint: `drawScene()` already wraps this pass in
+   * `renderWithSceneMatrices` and records GPU/queue timings; a hosted pass must
+   * not nest another `renderWithSceneMatrices` call or duplicate GPU timing.
    */
   setRenderPass(pass: EngineRenderPass | null): void {
     this.renderPass = pass
@@ -381,7 +397,7 @@ export class ViewerEngine implements ViewerEngineContract {
   }
 
   step(nowMs?: number): void {
-    if (this.disposed) return
+    if (this.disposed || this.executingFrame) return
     this.runImperativeStep(nowMs)
   }
 
@@ -502,13 +518,7 @@ export class ViewerEngine implements ViewerEngineContract {
   dispose(): Promise<void> {
     if (this.disposePromise) return this.disposePromise
     this.disposed = true
-    this.scheduler.dispose()
-    this.stopTelemetryDelivery()
-    this.perf.dispose()
-    for (const phase of ENGINE_FRAME_PHASES) {
-      this.phaseListeners[phase].clear()
-    }
-    this.renderPass = null
+    this.releaseInstalledResources()
 
     this.disposePromise = (async () => {
       try {
@@ -525,6 +535,18 @@ export class ViewerEngine implements ViewerEngineContract {
     })()
 
     return this.disposePromise
+  }
+
+  private releaseInstalledResources(): void {
+    if (this.resourcesReleased) return
+    this.resourcesReleased = true
+    this.scheduler.dispose()
+    this.stopTelemetryDelivery()
+    this.perf.dispose()
+    for (const phase of ENGINE_FRAME_PHASES) {
+      this.phaseListeners[phase].clear()
+    }
+    this.renderPass = null
   }
 
   private async initialize(options: ViewerEngineOptions): Promise<void> {
@@ -554,6 +576,7 @@ export class ViewerEngine implements ViewerEngineContract {
       })
     } catch (error) {
       if (!this.disposed) this.onError?.(error)
+      this.releaseInstalledResources()
       throw error
     }
 
@@ -623,50 +646,75 @@ export class ViewerEngine implements ViewerEngineContract {
     wallTimeMs: number,
     fromScheduler: boolean,
   ): void {
+    if (this.disposed || this.executingFrame) return
+    this.executingFrame = true
     const catchErrors = fromScheduler && !this.stepModeImperative
     const run = () => {
       const frameStartMs = this.now()
+      const activeRenderer = this.managedRenderer?.renderer ?? null
+      if (
+        activeRenderer &&
+        !this.deviceLost &&
+        !this.scheduler.isDisableDraw &&
+        !isLiveFrameHeld()
+      ) {
+        this.perf.prepareFrame(activeRenderer)
+      }
       this.telemetry?.frameStart()
 
       this.runPhase('pre', dt, engineTimeSeconds)
+      if (this.disposed) return
       this.runPhase('update', dt, engineTimeSeconds)
+      if (this.disposed) return
       this.runPhase('build', dt, engineTimeSeconds)
+      if (this.disposed) return
       this.runPhase('compile', dt, engineTimeSeconds)
+      if (this.disposed) return
 
       // Render phase: phase callbacks run first, followed by at most one GPU draw.
       this.runPhase('render', dt, engineTimeSeconds)
+      if (this.disposed) return
       this.drawScene()
+      if (this.disposed) return
+
+      this.runPhase('post', dt, engineTimeSeconds)
+      if (this.disposed) return
 
       this.perf.recordFrame(dt, Math.max(0, this.now() - frameStartMs), this.scene)
-      this.runPhase('post', dt, engineTimeSeconds)
-
       this.telemetry?.frameEnd(wallTimeMs, this.activeCamera as unknown as ViewportCameraPose)
     }
 
-    if (!catchErrors) {
-      timeSpan('frame-cpu', run)
-      return
-    }
-
     try {
-      timeSpan('frame-cpu', run)
-    } catch (error) {
-      if (this.frameErrorReported) return
-      this.frameErrorReported = true
-      if (this.onError) this.onError(error)
-      else console.error('[viewer-engine] a frame callback threw', error)
+      if (!catchErrors) {
+        timeSpan('frame-cpu', run)
+        return
+      }
+
+      try {
+        timeSpan('frame-cpu', run)
+      } catch (error) {
+        if (this.frameErrorReported) return
+        this.frameErrorReported = true
+        if (this.onError) this.onError(error)
+        else console.error('[viewer-engine] a frame callback threw', error)
+      }
+    } finally {
+      this.executingFrame = false
     }
   }
 
   private runPhase(phase: EngineFramePhase, dt: number, now: number): void {
+    if (this.disposed) return
     const listeners = this.phaseListeners[phase]
     if (listeners.size === 0) return
     for (const fn of [...listeners]) {
+      if (this.disposed) return
       fn(dt, now)
     }
   }
 
   private drawScene(): void {
+    if (this.disposed) return
     const renderer = this.managedRenderer?.renderer ?? null
     if (!renderer || this.deviceLost || this.scheduler.isDisableDraw || isLiveFrameHeld()) {
       this.perf.skipRender()
@@ -674,16 +722,88 @@ export class ViewerEngine implements ViewerEngineContract {
     }
     this.perf.beforeRender(renderer)
     const encodeStart = this.now()
-    timeSpan('render-encode', () =>
-      renderWithSceneMatrices(this.scene, () => {
-        if (this.renderPass) {
-          this.renderPass(renderer, this.scene, this.activeCamera)
-        } else {
-          renderer.render(this.scene, this.activeCamera)
-        }
-      }),
+    try {
+      timeSpan('render-encode', () =>
+        renderWithSceneMatrices(this.scene, () => {
+          if (this.renderPass) {
+            this.renderPass(renderer, this.scene, this.activeCamera)
+          } else {
+            renderer.render(this.scene, this.activeCamera)
+          }
+        }),
+      )
+      if (this.disposed) return
+      this.perf.afterRender(renderer, Math.max(0, this.now() - encodeStart))
+      if (this.shouldRecordGpuTiming(renderer)) {
+        this.recordFrameGpuTiming(renderer, encodeStart)
+      }
+    } finally {
+      this.perf.cancelRender()
+    }
+  }
+
+  private shouldRecordGpuTiming(renderer: WebGPURenderer): boolean {
+    if (this.trackTimestampOption === false) return false
+    if (this.trackTimestampOption === true || PERF_OVERLAY_ENABLED) return true
+    return (
+      (renderer as unknown as { backend?: { trackTimestamp?: boolean } }).backend
+        ?.trackTimestamp === true
     )
-    this.perf.afterRender(renderer, Math.max(0, this.now() - encodeStart))
+  }
+
+  private publishPerfSample(track: string, ms: number): void {
+    if (PERF_OVERLAY_ENABLED) {
+      // `recordPerfSample` fans out to `subscribePerfSamples`, feeding `this.perf` once.
+      recordPerfSample(track, ms)
+    } else {
+      this.perf.recordSample(track, ms)
+    }
+  }
+
+  private recordFrameGpuTiming(renderer: WebGPURenderer, submittedAt: number): void {
+    const rendererLike = renderer as unknown as {
+      backend?: {
+        trackTimestamp?: boolean
+        device?: EngineGpuDeviceLike
+      }
+      resolveTimestampsAsync?: (type: string) => Promise<number | undefined>
+    }
+    const device = rendererLike.backend?.device ?? this.managedRenderer?.device ?? null
+    const queue = device?.queue
+    if (queue && typeof queue.onSubmittedWorkDone === 'function') {
+      queue
+        .onSubmittedWorkDone()
+        .then(() => {
+          if (this.disposed) return
+          this.publishPerfSample('gpu-queue', Math.max(0, this.now() - submittedAt))
+        })
+        .catch(() => {
+          // Device lost or destroyed mid-flight — nothing to report.
+        })
+    }
+
+    // Off unless the backend enabled timestamp queries (device advertised 'timestamp-query').
+    if (rendererLike.backend?.trackTimestamp !== true) return
+    installGpuPassTiming(renderer as unknown as Parameters<typeof installGpuPassTiming>[0])
+    rendererLike
+      .resolveTimestampsAsync?.(TimestampQuery.RENDER)
+      ?.then((ms) => {
+        if (this.disposed) return
+        if (typeof ms === 'number' && Number.isFinite(ms) && ms > 0) {
+          this.publishPerfSample('gpu-render', ms)
+          const times = readGpuPassTimes(
+            renderer as unknown as Parameters<typeof readGpuPassTimes>[0],
+          )
+          if (times) {
+            for (const pass of GPU_PASSES) {
+              this.publishPerfSample(GPU_PASS_TRACKS[pass], times[pass])
+            }
+          }
+        }
+      })
+      .catch(() => {
+        // Query pool disposed mid-flight — nothing to report.
+      })
   }
 }
 
@@ -692,6 +812,11 @@ export class ViewerEngine implements ViewerEngineContract {
  */
 export async function createViewerEngine(options: ViewerEngineOptions): Promise<ViewerEngine> {
   const engine = new ViewerEngine(options)
-  await engine.ready
-  return engine
+  try {
+    await engine.ready
+    return engine
+  } catch (error) {
+    await engine.dispose()
+    throw error
+  }
 }

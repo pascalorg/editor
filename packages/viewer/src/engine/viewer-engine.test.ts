@@ -1,4 +1,4 @@
-import { afterEach, beforeEach, describe, expect, mock, test } from 'bun:test'
+import { afterEach, beforeEach, describe, expect, mock, spyOn, test } from 'bun:test'
 import { SceneDocument } from '@pascal-app/core/document'
 import {
   BoxGeometry,
@@ -8,7 +8,7 @@ import {
   MeshBasicMaterial,
   PerspectiveCamera,
 } from 'three'
-import type { WebGPURenderer } from 'three/webgpu'
+import { TimestampQuery, WebGPURenderer } from 'three/webgpu'
 import {
   FRAME_SETTLE_MS,
   holdViewerFrames,
@@ -24,6 +24,7 @@ import {
   ENGINE_FRAME_PHASES,
   type EngineDeviceLossInfo,
   type EngineGpuDeviceLike,
+  EnginePerfCollector,
   type EngineRendererCreateParams,
   ViewerEngine,
 } from './index'
@@ -1028,6 +1029,586 @@ describe('ViewerEngine', () => {
       expect(hits[0]!.object).toBe(mesh)
     } finally {
       await engine.dispose()
+    }
+  })
+
+  test('disposal inside a phase aborts remaining callbacks and prevents any draw in the current frame', async () => {
+    const canvas = new FakeCanvas()
+    const events: string[] = []
+    const renderer = createMockRenderer(canvas as unknown as HTMLCanvasElement, {
+      onRender: () => events.push('plain-draw'),
+    })
+    const customPass = mock(() => {
+      events.push('custom-draw')
+    })
+    const engine = await createViewerEngine({
+      ...webglOnlyOptions(canvas, renderer),
+      externalLoop: true,
+    })
+    engine.setRenderPass(customPass)
+    let pendingDispose: Promise<void> | null = null
+    engine.onFrame('pre', () => {
+      events.push('pre-1')
+      pendingDispose = engine.dispose()
+    })
+    engine.onFrame('pre', () => {
+      events.push('pre-2')
+    })
+    engine.onFrame('update', () => events.push('update'))
+    engine.onFrame('render', () => events.push('render'))
+    engine.onFrame('post', () => events.push('post'))
+
+    engine.step()
+    await pendingDispose
+
+    expect(events).toEqual(['pre-1'])
+    expect(customPass).not.toHaveBeenCalled()
+    expect(renderer.render).not.toHaveBeenCalled()
+
+    // Disposing inside the render phase also aborts the draw and post phase.
+    const events2: string[] = []
+    const renderer2 = createMockRenderer(canvas as unknown as HTMLCanvasElement, {
+      onRender: () => events2.push('plain-draw'),
+    })
+    const engine2 = await createViewerEngine({
+      ...webglOnlyOptions(canvas, renderer2),
+      externalLoop: true,
+    })
+    let pendingDispose2: Promise<void> | null = null
+    engine2.onFrame('render', () => {
+      events2.push('render-1')
+      pendingDispose2 = engine2.dispose()
+    })
+    engine2.onFrame('post', () => events2.push('post'))
+
+    engine2.step()
+    await pendingDispose2
+
+    expect(events2).toEqual(['render-1'])
+    expect(renderer2.render).not.toHaveBeenCalled()
+  })
+
+  test('re-entrant step() from a frame callback is guarded and does not double-draw or skew dt', async () => {
+    const canvas = new FakeCanvas()
+    const observedDts: number[] = []
+    const renderer = createMockRenderer(canvas as unknown as HTMLCanvasElement)
+    const engine = await createViewerEngine({
+      ...webglOnlyOptions(canvas, renderer),
+      externalLoop: true,
+    })
+    try {
+      let nestedAttempted = false
+      engine.onFrame('pre', (dt) => {
+        observedDts.push(dt)
+        if (!nestedAttempted) {
+          nestedAttempted = true
+          engine.step(9999)
+        }
+      })
+
+      engine.step(1000)
+      expect(renderer.render).toHaveBeenCalledTimes(1)
+      expect(observedDts).toEqual([0])
+
+      engine.step(1020)
+      expect(renderer.render).toHaveBeenCalledTimes(2)
+      expect(observedDts[1]).toBeCloseTo(0.02)
+
+      // A throwing callback releases the frame execution guard so subsequent steps still run.
+      const stopThrow = engine.onFrame('pre', () => {
+        throw new Error('boom')
+      })
+      expect(() => engine.step(1040)).toThrow('boom')
+      stopThrow()
+      engine.step(1060)
+      expect(renderer.render).toHaveBeenCalledTimes(3)
+    } finally {
+      await engine.dispose()
+    }
+  })
+
+  test('hung WebGPU renderer.init() falls back promptly when dispose() awaits init() and cleans up later', async () => {
+    const canvas = new FakeCanvas()
+    let finishHungInit: (() => void) | null = null
+    let setRenderTargetCalled = false
+    const destroyDevice = mock(() => {})
+
+    const enginePromise = createViewerEngine({
+      canvas: canvas as unknown as HTMLCanvasElement,
+      gpu: {
+        requestAdapter: async () => ({
+          requestDevice: async () => ({ destroy: destroyDevice }),
+        }),
+      },
+      probeCanvas: { getContext: () => ({}) },
+      webgpuTimeoutMs: 15,
+      createRenderer: (params) => {
+        if (params.device) {
+          // Exercise Three's actual `WebGPURenderer.prototype.dispose()`, which
+          // awaits `this.init()` while `this._initPromise` is pending.
+          const hungRenderer = Object.assign(
+            createMockRenderer(canvas as unknown as HTMLCanvasElement),
+            {
+              _initPromise: null as Promise<unknown> | null,
+              _initialized: false,
+              setRenderTarget: mock(() => {
+                setRenderTargetCalled = true
+              }),
+            },
+          )
+          hungRenderer.init = mock(() => {
+            hungRenderer._initPromise ??= new Promise<void>((resolve) => {
+              finishHungInit = resolve
+            })
+            return hungRenderer._initPromise as Promise<void>
+          })
+          hungRenderer.dispose = mock(() =>
+            WebGPURenderer.prototype.dispose.call(hungRenderer as unknown as WebGPURenderer),
+          )
+          return hungRenderer as unknown as WebGPURenderer
+        }
+        return createMockRenderer(
+          canvas as unknown as HTMLCanvasElement,
+        ) as unknown as WebGPURenderer
+      },
+      now: () => nowMs,
+      bridgeGlobalDemand: false,
+      externalLoop: true,
+    })
+
+    const sentinel = Symbol('hung')
+    const raced = await Promise.race([
+      enginePromise,
+      new Promise<typeof sentinel>((resolve) => setTimeout(() => resolve(sentinel), 250)),
+    ])
+    expect(raced).not.toBe(sentinel)
+    const engine = raced as ViewerEngine
+    try {
+      expect(engine.isReady).toBe(true)
+      expect(engine.backend).toBe('webgl')
+      expect(destroyDevice).toHaveBeenCalledTimes(1)
+      expect(setRenderTargetCalled).toBe(false)
+
+      // Once the abandoned WebGPU init eventually resolves, Three's dispose() finishes cleanly.
+      finishHungInit?.()
+      await new Promise((resolve) => setTimeout(resolve, 0))
+      expect(setRenderTargetCalled).toBe(true)
+    } finally {
+      await engine.dispose()
+    }
+  })
+
+  test('detects Three internal WebGL fallback after init(), honours webgpu-only preference, and watches active device', async () => {
+    const canvas = new FakeCanvas()
+
+    // Case 1: auto backend — WebGPURenderer internally falls back to WebGLBackend inside init().
+    let triggerAbandonedLost: ((info: EngineDeviceLossInfo) => void) | null = null
+    const destroyAbandoned = mock(() => {})
+    const abandonedDevice: EngineGpuDeviceLike = {
+      destroy: destroyAbandoned,
+      lost: new Promise((resolve) => {
+        triggerAbandonedLost = resolve
+      }),
+    }
+    const onDeviceLost = mock(() => {})
+    const internalFallbackRenderer = createMockRenderer(canvas as unknown as HTMLCanvasElement)
+    ;(internalFallbackRenderer as unknown as { backend: unknown }).backend = {
+      isWebGPUBackend: true,
+      device: abandonedDevice,
+    }
+    internalFallbackRenderer.init = mock(async () => {
+      ;(internalFallbackRenderer as unknown as { backend: unknown }).backend = {
+        isWebGLBackend: true,
+      }
+    })
+
+    const engineAuto = await createViewerEngine({
+      canvas: canvas as unknown as HTMLCanvasElement,
+      backend: 'auto',
+      gpu: {
+        requestAdapter: async () => ({
+          requestDevice: async () => abandonedDevice,
+        }),
+      },
+      probeCanvas: { getContext: () => ({}) },
+      createRenderer: () => internalFallbackRenderer as unknown as WebGPURenderer,
+      now: () => nowMs,
+      bridgeGlobalDemand: false,
+      externalLoop: true,
+      onDeviceLost,
+    })
+    try {
+      expect(engineAuto.backend).toBe('webgl')
+      expect(destroyAbandoned).toHaveBeenCalledTimes(1)
+
+      // Losing the unused WebGPU device must NOT pause or break the working WebGL renderer.
+      triggerAbandonedLost?.({ reason: 'unknown', message: 'unused gpu reset' })
+      await Promise.resolve()
+      await Promise.resolve()
+      expect(onDeviceLost).not.toHaveBeenCalled()
+      expect(engineAuto.isDeviceLost).toBe(false)
+
+      const drawsBefore = internalFallbackRenderer.render.mock.calls.length
+      engineAuto.step()
+      expect(internalFallbackRenderer.render.mock.calls.length).toBe(drawsBefore + 1)
+    } finally {
+      await engineAuto.dispose()
+    }
+
+    // Case 2: explicit webgpu preference must fail when Three internally falls back to WebGL.
+    const destroyExplicit = mock(() => {})
+    const disposeUnwantedWebGL = mock(async () => {})
+    const explicitFallbackRenderer = createMockRenderer(canvas as unknown as HTMLCanvasElement, {
+      dispose: disposeUnwantedWebGL,
+    })
+    ;(explicitFallbackRenderer as unknown as { backend: unknown }).backend = {
+      isWebGPUBackend: true,
+    }
+    explicitFallbackRenderer.init = mock(async () => {
+      ;(explicitFallbackRenderer as unknown as { backend: unknown }).backend = {
+        isWebGLBackend: true,
+      }
+    })
+
+    await expect(
+      createViewerEngine({
+        canvas: canvas as unknown as HTMLCanvasElement,
+        backend: 'webgpu',
+        gpu: {
+          requestAdapter: async () => ({
+            requestDevice: async () => ({ destroy: destroyExplicit }),
+          }),
+        },
+        createRenderer: () => explicitFallbackRenderer as unknown as WebGPURenderer,
+        now: () => nowMs,
+        bridgeGlobalDemand: false,
+        externalLoop: true,
+      }),
+    ).rejects.toThrow()
+    expect(disposeUnwantedWebGL).toHaveBeenCalledTimes(1)
+    expect(destroyExplicit).toHaveBeenCalledTimes(1)
+
+    // Case 3: watches the device actually in use on renderer.backend.device when it differs from requested.
+    let triggerRequestedLost: ((info: EngineDeviceLossInfo) => void) | null = null
+    let triggerActiveLost: ((info: EngineDeviceLossInfo) => void) | null = null
+    const destroyRequested = mock(() => {})
+    const requestedDevice: EngineGpuDeviceLike = {
+      destroy: destroyRequested,
+      lost: new Promise((resolve) => {
+        triggerRequestedLost = resolve
+      }),
+    }
+    const activeDevice: EngineGpuDeviceLike = {
+      destroy: mock(() => {}),
+      lost: new Promise((resolve) => {
+        triggerActiveLost = resolve
+      }),
+    }
+    const onActiveDeviceLost = mock(() => {})
+    const swappedDeviceRenderer = createMockRenderer(canvas as unknown as HTMLCanvasElement)
+    ;(swappedDeviceRenderer as unknown as { backend: unknown }).backend = {
+      isWebGPUBackend: true,
+      device: activeDevice,
+    }
+
+    const engineSwapped = await createViewerEngine({
+      canvas: canvas as unknown as HTMLCanvasElement,
+      backend: 'webgpu',
+      gpu: {
+        requestAdapter: async () => ({
+          requestDevice: async () => requestedDevice,
+        }),
+      },
+      createRenderer: () => swappedDeviceRenderer as unknown as WebGPURenderer,
+      now: () => nowMs,
+      bridgeGlobalDemand: false,
+      externalLoop: true,
+      onDeviceLost: onActiveDeviceLost,
+    })
+    try {
+      expect(destroyRequested).toHaveBeenCalledTimes(1)
+      triggerRequestedLost?.({ reason: 'unknown', message: 'unused device' })
+      await Promise.resolve()
+      await Promise.resolve()
+      expect(onActiveDeviceLost).not.toHaveBeenCalled()
+      expect(engineSwapped.isDeviceLost).toBe(false)
+
+      triggerActiveLost?.({ reason: 'unknown', message: 'active device lost' })
+      await Promise.resolve()
+      await Promise.resolve()
+      expect(onActiveDeviceLost).toHaveBeenCalledWith({
+        reason: 'unknown',
+        message: 'active device lost',
+      })
+      expect(engineSwapped.isDeviceLost).toBe(true)
+    } finally {
+      await engineSwapped.dispose()
+    }
+  })
+
+  test('failed createViewerEngine disposes installed camera controls interception and perf subscription', async () => {
+    const canvas = new FakeCanvas()
+    const controls = createFakeControls()
+    const perfDisposeSpy = spyOn(EnginePerfCollector.prototype, 'dispose')
+
+    try {
+      await expect(
+        createViewerEngine({
+          canvas: canvas as unknown as HTMLCanvasElement,
+          controls,
+          gpu: null,
+          probeCanvas: { getContext: () => null },
+          now: () => nowMs,
+          bridgeGlobalDemand: false,
+        }),
+      ).rejects.toThrow()
+
+      expect(controls.listenerCount('transitionstart')).toBe(0)
+      expect(controls.listenerCount('wake')).toBe(0)
+      expect(controls.listenerCount('rest')).toBe(0)
+      expect(controls.listenerCount('sleep')).toBe(0)
+
+      const descriptor = Object.getOwnPropertyDescriptor(controls, '_needsUpdate')
+      expect(descriptor).toBeDefined()
+      expect('value' in descriptor!).toBe(true)
+      expect(descriptor!.get).toBeUndefined()
+      expect(descriptor!.set).toBeUndefined()
+
+      expect(perfDisposeSpy).toHaveBeenCalledTimes(1)
+
+      // Because `_needsUpdate` was restored to a plain data property, a subsequent
+      // engine can attach to the same controls and receive instant-move wakes.
+      const retryRenderer = createMockRenderer(canvas as unknown as HTMLCanvasElement)
+      const retryEngine = await createViewerEngine({
+        ...webglOnlyOptions(canvas, retryRenderer),
+        controls,
+        renderMode: 'on-demand',
+      })
+      try {
+        advanceRaf(FRAME_SETTLE_MS + 100)
+        expect(rafQueue.size).toBe(0)
+        controls._needsUpdate = true
+        expect(rafQueue.size).toBe(1)
+      } finally {
+        await retryEngine.dispose()
+      }
+    } finally {
+      perfDisposeSpy.mockRestore()
+    }
+  })
+
+  test('produces GPU timestamp, queue completion, and per-pass perf counters when timestamp tracking is enabled', async () => {
+    const canvas = new FakeCanvas()
+    let finishQueueWork: (() => void) | null = null
+    let finishTimestampResolve: ((ms: number) => void) | null = null
+    const timestamps = new Map<string, number>()
+
+    const device = {
+      destroy: mock(() => {}),
+      queue: {
+        onSubmittedWorkDone: mock(
+          () =>
+            new Promise<void>((resolve) => {
+              finishQueueWork = resolve
+            }),
+        ),
+      },
+    }
+
+    const inspector = {
+      beginRender: mock((_uid: string, _scene: unknown, _camera: unknown, _target: unknown) => {}),
+    }
+
+    const resolveTimestampsAsync = mock(
+      (_type: string) =>
+        new Promise<number>((resolve) => {
+          finishTimestampResolve = resolve
+        }),
+    )
+
+    const renderer = createMockRenderer(canvas as unknown as HTMLCanvasElement, {
+      onRender: (scene, camera) => {
+        inspector.beginRender('r:1:scene:f1', scene, camera, null)
+        inspector.beginRender('r:2:shadow:f1', scene, camera, {
+          texture: { name: 'ShadowMap' },
+        })
+        timestamps.set('r:1:scene:f1', 2.5)
+        timestamps.set('r:2:shadow:f1', 1.25)
+      },
+    })
+    Object.assign(renderer, {
+      inspector,
+      resolveTimestampsAsync,
+      backend: {
+        isWebGPUBackend: true,
+        trackTimestamp: true,
+        device,
+        timestampQueryPool: { render: { timestamps } },
+      },
+    })
+
+    const engine = await createViewerEngine({
+      canvas: canvas as unknown as HTMLCanvasElement,
+      gpu: {
+        requestAdapter: async () => ({
+          requestDevice: async () => device,
+        }),
+      },
+      createRenderer: () => renderer as unknown as WebGPURenderer,
+      trackTimestamp: true,
+      externalLoop: true,
+      now: () => nowMs,
+      bridgeGlobalDemand: false,
+    })
+    try {
+      nowMs = 100
+      engine.step(100)
+      expect(resolveTimestampsAsync).toHaveBeenCalledWith(TimestampQuery.RENDER)
+      expect(device.queue.onSubmittedWorkDone).toHaveBeenCalledTimes(1)
+
+      nowMs = 104
+      finishQueueWork?.()
+      finishTimestampResolve?.(3.75)
+      await Promise.resolve()
+      await Promise.resolve()
+
+      const live = engine.getPerfCounters()
+      expect(live.gpuTracked).toBe(true)
+      expect(live.gpuMs).toBeCloseTo(3.75)
+      expect(live.gpuMaxMs).toBeCloseTo(3.75)
+      expect(live.queueMs).toBeCloseTo(4)
+      expect(live.queueMaxMs).toBeCloseTo(4)
+      expect(live.tracks.find((t) => t.name === 'gpu-scene')?.totalMs).toBeCloseTo(2.5)
+      expect(live.tracks.find((t) => t.name === 'gpu-shadow')?.totalMs).toBeCloseTo(1.25)
+
+      // Flushing a 0.5 s window preserves GPU, queue, and per-pass timings in the flushed snapshot.
+      nowMs = 700
+      engine.step(700)
+      const flushed = engine.getPerfCounters()
+      expect(flushed.gpuTracked).toBe(true)
+      expect(flushed.gpuMs).toBeCloseTo(3.75)
+      expect(flushed.queueMs).toBeCloseTo(4)
+      expect(flushed.tracks.find((t) => t.name === 'gpu-scene')?.totalMs).toBeCloseTo(2.5)
+      expect(flushed.tracks.find((t) => t.name === 'gpu-shadow')?.totalMs).toBeCloseTo(1.25)
+    } finally {
+      await engine.dispose()
+    }
+  })
+
+  test('frame CPU includes post phase and draw/triangle counters handle both auto-reset and accumulating renderers', async () => {
+    const canvas = new FakeCanvas()
+
+    // Case 1: post phase work is counted in frameMs / frameMaxMs.
+    const cpuRenderer = createMockRenderer(canvas as unknown as HTMLCanvasElement)
+    const cpuEngine = await createViewerEngine({
+      ...webglOnlyOptions(canvas, cpuRenderer),
+      externalLoop: true,
+    })
+    try {
+      cpuEngine.onFrame('post', () => {
+        nowMs += 100
+      })
+      cpuEngine.step()
+      const counters = cpuEngine.getPerfCounters()
+      expect(counters.frameMs).toBeGreaterThanOrEqual(100)
+      expect(counters.frameMaxMs).toBeGreaterThanOrEqual(100)
+    } finally {
+      await cpuEngine.dispose()
+    }
+
+    // Case 2: renderer with autoReset: true that resets info inside render() and draws the same counts every frame.
+    const autoResetRenderer = createMockRenderer(canvas as unknown as HTMLCanvasElement, {
+      drawCallsPerFrame: 12,
+      trianglesPerFrame: 240,
+    })
+    autoResetRenderer.info.autoReset = true
+    autoResetRenderer.render = mock(() => {
+      autoResetRenderer.info.reset()
+      autoResetRenderer.info.render.drawCalls += 12
+      autoResetRenderer.info.render.triangles += 240
+    })
+
+    const autoResetEngine = await createViewerEngine({
+      ...webglOnlyOptions(canvas, autoResetRenderer),
+      externalLoop: true,
+    })
+    try {
+      for (let i = 0; i < 5; i++) autoResetEngine.step()
+      const counters = autoResetEngine.getPerfCounters()
+      expect(counters.drawCalls).toBe(12)
+      expect(counters.triangles).toBe(240)
+    } finally {
+      await autoResetEngine.dispose()
+    }
+
+    // Case 3: autoReset: false renderer where a custom renderPass resets info and draws the same counts again.
+    const customResetRenderer = createMockRenderer(canvas as unknown as HTMLCanvasElement, {
+      drawCallsPerFrame: 12,
+      trianglesPerFrame: 240,
+    })
+    customResetRenderer.info.autoReset = false
+    const customResetEngine = await createViewerEngine({
+      ...webglOnlyOptions(canvas, customResetRenderer),
+      externalLoop: true,
+    })
+    try {
+      customResetEngine.setRenderPass((r) => {
+        ;(r as unknown as MockRenderer).info.reset()
+        ;(r as unknown as MockRenderer).info.render.drawCalls += 12
+        ;(r as unknown as MockRenderer).info.render.triangles += 240
+      })
+      for (let i = 0; i < 4; i++) customResetEngine.step()
+      const counters = customResetEngine.getPerfCounters()
+      expect(counters.drawCalls).toBe(12)
+      expect(counters.triangles).toBe(240)
+    } finally {
+      await customResetEngine.dispose()
+    }
+
+    // Case 4: accumulating renderer with autoReset: false (never resets) still reports exact per-frame counts.
+    const accumRenderer = createMockRenderer(canvas as unknown as HTMLCanvasElement, {
+      drawCallsPerFrame: 12,
+      trianglesPerFrame: 240,
+    })
+    accumRenderer.info.autoReset = false
+    const accumEngine = await createViewerEngine({
+      ...webglOnlyOptions(canvas, accumRenderer),
+      externalLoop: true,
+    })
+    try {
+      for (let i = 0; i < 4; i++) accumEngine.step()
+      const counters = accumEngine.getPerfCounters()
+      expect(counters.drawCalls).toBe(12)
+      expect(counters.triangles).toBe(240)
+      // Must not have reset an explicitly autoReset: false renderer behind the caller's back.
+      expect(accumRenderer.info.render.drawCalls).toBe(48)
+    } finally {
+      await accumEngine.dispose()
+    }
+
+    // Case 5: multi-pass renderPass on an auto-resetting renderer sums draws across passes.
+    const multiPassRenderer = createMockRenderer(canvas as unknown as HTMLCanvasElement)
+    multiPassRenderer.info.autoReset = true
+    const multiPassEngine = await createViewerEngine({
+      ...webglOnlyOptions(canvas, multiPassRenderer),
+      externalLoop: true,
+    })
+    try {
+      multiPassEngine.setRenderPass((r) => {
+        const mockR = r as unknown as MockRenderer
+        mockR.info.reset()
+        mockR.info.render.drawCalls += 10
+        mockR.info.render.triangles += 200
+        mockR.info.reset()
+        mockR.info.render.drawCalls += 2
+        mockR.info.render.triangles += 40
+      })
+      for (let i = 0; i < 3; i++) multiPassEngine.step()
+      const counters = multiPassEngine.getPerfCounters()
+      expect(counters.drawCalls).toBe(12)
+      expect(counters.triangles).toBe(240)
+    } finally {
+      await multiPassEngine.dispose()
     }
   })
 })

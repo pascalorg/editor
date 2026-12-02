@@ -53,6 +53,9 @@ export type EngineGpuDeviceLike = {
   }
   addEventListener?: (type: string, listener: (event: unknown) => void) => void
   removeEventListener?: (type: string, listener: (event: unknown) => void) => void
+  queue?: {
+    onSubmittedWorkDone?: () => Promise<void>
+  }
 }
 
 export type EngineGpuAdapterLike = {

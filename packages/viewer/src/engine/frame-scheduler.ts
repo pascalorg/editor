@@ -269,6 +269,8 @@ export class FrameScheduler {
   setMaxFps(fps: number): void {
     this.maxFps = normalizeMaxFps(fps)
     this.intervalMs = 1000 / this.maxFps
+    // Note: unlike FrameLimiter's React effect, resize and FPS changes do not
+    // reset the frame clock's wall-time baseline here; see engine/README.md.
     if (this.started && !this.disposed && this.disableDraw && this.intervalId !== null) {
       this.stopTimers()
       this.startDrawDisabledTimer()
@@ -398,7 +400,9 @@ export class FrameScheduler {
 
     if (this.disableDraw) {
       // `?disable=draw`: Chromium throttles rAF to 1 Hz on headless no-damage
-      // pages, so step on a plain timer instead.
+      // pages, so step on a plain timer instead. Note: ViewerEngine skips
+      // drawing completely rather than submitting an empty-scene clear; verify
+      // headless bake parity when hosting the island (see engine/README.md).
       this.startDrawDisabledTimer()
       return
     }

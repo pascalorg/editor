@@ -11,8 +11,10 @@ const RENDER_TRACKS = new Set(['gpu-render', 'gpu-queue', 'render-encode', 'fram
 type Census = { meshes: number; lines: number; sprites: number; lights: number }
 
 type RendererInfoLike = {
+  autoReset?: boolean
   render?: { drawCalls?: number; triangles?: number }
   memory?: { geometries?: number; textures?: number; total?: number }
+  reset?: () => void
 }
 
 /** Recurses only visible subtrees, matching `PerfMonitor`'s census rule. */
@@ -66,6 +68,10 @@ export class EnginePerfCollector {
 
   private pendingRenderStartDraws = 0
   private pendingRenderStartTriangles = 0
+  private accumulatedResetDraws = 0
+  private accumulatedResetTriangles = 0
+  private resetObserved = false
+  private restoreResetHook: (() => void) | null = null
   private lastFrameDrawCalls = 0
   private lastFrameTriangles = 0
   private lastFrameEncodeMs = 0
@@ -85,36 +91,120 @@ export class EnginePerfCollector {
 
   constructor() {
     this.unsubscribeSamples = subscribePerfSamples((track, ms) => {
-      const bucket = this.trackBuckets.get(track)
-      if (bucket) {
-        bucket.totalMs += ms
-        bucket.count += 1
-        if (ms > bucket.maxMs) bucket.maxMs = ms
-      } else {
-        this.trackBuckets.set(track, { totalMs: ms, maxMs: ms, count: 1 })
-      }
+      this.recordSample(track, ms)
     })
   }
 
+  recordSample(track: string, ms: number): void {
+    const bucket = this.trackBuckets.get(track)
+    if (bucket) {
+      bucket.totalMs += ms
+      bucket.count += 1
+      if (ms > bucket.maxMs) bucket.maxMs = ms
+    } else {
+      this.trackBuckets.set(track, { totalMs: ms, maxMs: ms, count: 1 })
+    }
+  }
+
+  /**
+   * Mirrors Three's internal animation loop reset at the start of a frame when
+   * `info.autoReset` is enabled, before telemetry captures its frame baseline.
+   * When a caller explicitly disabled `autoReset` (e.g. to accumulate across a
+   * multi-frame window), leaves the renderer's counters untouched.
+   */
+  prepareFrame(renderer: WebGPURenderer | null): void {
+    const info = readRendererInfo(renderer)
+    if (info && info.autoReset !== false && typeof info.reset === 'function') {
+      info.reset()
+    }
+  }
+
   beforeRender(renderer: WebGPURenderer | null): void {
-    const render = readRendererInfo(renderer)?.render
+    this.cancelRender()
+    const info = readRendererInfo(renderer)
+    const render = info?.render
     this.pendingRenderStartDraws = render?.drawCalls ?? 0
     this.pendingRenderStartTriangles = render?.triangles ?? 0
+    this.accumulatedResetDraws = 0
+    this.accumulatedResetTriangles = 0
+    this.resetObserved = false
+
+    // Temporarily observe `info.reset()` during the draw so per-render or
+    // multi-pass resets are distinguished from zero-draw accumulation, even
+    // when a pass resets and draws the exact same count as the previous frame.
+    const ownReset = info ? Object.getOwnPropertyDescriptor(info, 'reset') : undefined
+    const canWrapReset =
+      info !== undefined &&
+      typeof info.reset === 'function' &&
+      (ownReset
+        ? ownReset.configurable === true || ownReset.writable === true
+        : Object.isExtensible(info))
+    if (canWrapReset && info && typeof info.reset === 'function') {
+      const originalReset = info.reset
+      const collector = this
+      info.reset = function (this: unknown, ...args: []) {
+        const currentDraws = info.render?.drawCalls ?? 0
+        const currentTriangles = info.render?.triangles ?? 0
+        if (!collector.resetObserved) {
+          collector.accumulatedResetDraws += Math.max(
+            0,
+            currentDraws - collector.pendingRenderStartDraws,
+          )
+          collector.accumulatedResetTriangles += Math.max(
+            0,
+            currentTriangles - collector.pendingRenderStartTriangles,
+          )
+          collector.resetObserved = true
+        } else {
+          collector.accumulatedResetDraws += currentDraws
+          collector.accumulatedResetTriangles += currentTriangles
+        }
+        return originalReset.apply(this, args)
+      }
+      this.restoreResetHook = () => {
+        if (ownReset) {
+          if (ownReset.configurable) {
+            Object.defineProperty(info, 'reset', ownReset)
+          } else {
+            info.reset = originalReset
+          }
+        } else {
+          delete info.reset
+        }
+      }
+    }
+  }
+
+  cancelRender(): void {
+    if (!this.restoreResetHook) return
+    const restore = this.restoreResetHook
+    this.restoreResetHook = null
+    restore()
   }
 
   afterRender(renderer: WebGPURenderer | null, encodeMs: number): void {
-    const render = readRendererInfo(renderer)?.render
+    this.cancelRender()
+    const info = readRendererInfo(renderer)
+    const render = info?.render
     const afterDraws = render?.drawCalls ?? 0
     const afterTriangles = render?.triangles ?? 0
-    // Supports both `autoReset: true` (renderer clears before draw) and `autoReset: false`.
-    this.lastFrameDrawCalls =
-      afterDraws >= this.pendingRenderStartDraws
-        ? afterDraws - this.pendingRenderStartDraws
-        : afterDraws
-    this.lastFrameTriangles =
-      afterTriangles >= this.pendingRenderStartTriangles
-        ? afterTriangles - this.pendingRenderStartTriangles
-        : afterTriangles
+
+    if (this.resetObserved) {
+      this.lastFrameDrawCalls = this.accumulatedResetDraws + afterDraws
+      this.lastFrameTriangles = this.accumulatedResetTriangles + afterTriangles
+    } else if (info?.autoReset === true && typeof info.reset !== 'function') {
+      this.lastFrameDrawCalls = afterDraws
+      this.lastFrameTriangles = afterTriangles
+    } else {
+      this.lastFrameDrawCalls =
+        afterDraws >= this.pendingRenderStartDraws
+          ? afterDraws - this.pendingRenderStartDraws
+          : afterDraws
+      this.lastFrameTriangles =
+        afterTriangles >= this.pendingRenderStartTriangles
+          ? afterTriangles - this.pendingRenderStartTriangles
+          : afterTriangles
+    }
     this.lastFrameEncodeMs = encodeMs
   }
 
@@ -173,6 +263,15 @@ export class EnginePerfCollector {
       ? Math.round(this.windowDrawCalls / framesInWindow)
       : this.lastDrawCalls
     const triangles = useLiveWindow ? this.windowTriangles / framesInWindow : this.lastTriangles
+    const liveGpuBucket = useLiveWindow ? this.trackBuckets.get('gpu-render') : undefined
+    const liveGpuAvg = averageOf(liveGpuBucket)
+    const liveQueueBucket = useLiveWindow ? this.trackBuckets.get('gpu-queue') : undefined
+    const liveQueueAvg = averageOf(liveQueueBucket)
+    const gpuMs = liveGpuAvg !== null ? liveGpuAvg : this.lastGpu.ms
+    const gpuMaxMs = liveGpuAvg !== null ? (liveGpuBucket?.maxMs ?? 0) : this.lastGpu.max
+    const gpuTracked = liveGpuAvg !== null ? true : this.lastGpu.seen
+    const queueMs = liveQueueAvg !== null ? liveQueueAvg : this.lastQueue.ms
+    const queueMaxMs = liveQueueAvg !== null ? (liveQueueBucket?.maxMs ?? 0) : this.lastQueue.max
     const tracks = useLiveWindow ? this.readTracks() : this.lastTracks.map((line) => ({ ...line }))
 
     return {
@@ -182,11 +281,11 @@ export class EnginePerfCollector {
       frameMaxMs,
       encodeMs,
       encodeMaxMs,
-      gpuMs: this.lastGpu.ms,
-      gpuMaxMs: this.lastGpu.max,
-      gpuTracked: this.lastGpu.seen,
-      queueMs: this.lastQueue.ms,
-      queueMaxMs: this.lastQueue.max,
+      gpuMs,
+      gpuMaxMs,
+      gpuTracked,
+      queueMs,
+      queueMaxMs,
       drawCalls,
       triangles,
       geometries: memory.geometries ?? 0,
@@ -203,6 +302,7 @@ export class EnginePerfCollector {
   }
 
   dispose(): void {
+    this.cancelRender()
     this.unsubscribeSamples()
     this.trackBuckets.clear()
   }

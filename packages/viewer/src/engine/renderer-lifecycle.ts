@@ -180,6 +180,7 @@ export async function acquireEngineRenderer(
           : null
 
   const result = await initializeGpuRenderer<WebGPURenderer>({
+    allowWebGLFallback: backendPreference !== 'webgpu',
     forceWebGL: backendPreference === 'webgl',
     gpu: options.gpu,
     powerPreference: options.powerPreference,
@@ -212,6 +213,7 @@ export async function acquireEngineRenderer(
   })
 
   if (result.status === 'unsupported') {
+    ownedDevice = null
     const cause = result.error
     const error = new Error(
       cause instanceof Error
@@ -222,24 +224,61 @@ export async function acquireEngineRenderer(
     throw error
   }
 
-  if (backendPreference === 'webgpu' && result.backend !== 'webgpu') {
-    try {
-      await (result.renderer.dispose as () => void | Promise<void>)?.()
-    } catch {}
-    releaseOwnedDevice(ownedDevice)
+  const renderer = result.renderer
+  const rendererBackend = (
+    renderer as unknown as {
+      backend?: {
+        isWebGLBackend?: boolean
+        isWebGPUBackend?: boolean
+        device?: EngineGpuDeviceLike | null
+      }
+    }
+  ).backend
+  const backend: EngineBackend =
+    rendererBackend?.isWebGLBackend === true
+      ? 'webgl'
+      : rendererBackend?.isWebGPUBackend === true
+        ? 'webgpu'
+        : result.backend
+
+  if (backend !== 'webgpu') {
+    if (result.backend === 'webgpu') {
+      releaseOwnedDevice(ownedDevice)
+    }
     ownedDevice = null
+  }
+
+  if (backendPreference === 'webgpu' && backend !== 'webgpu') {
+    try {
+      await (renderer.dispose as () => void | Promise<void>)?.()
+    } catch {}
     throw new Error('WebGPU backend was requested explicitly, but WebGPU initialization failed.')
   }
 
-  const renderer = result.renderer
-  const backend = result.backend
-  const rendererBackend = (renderer as unknown as { backend?: { device?: EngineGpuDeviceLike } })
-    .backend
-  const device = ownedDevice ?? rendererBackend?.device ?? null
+  // Watch the GPU device actually backing the renderer. If the renderer bound
+  // a different WebGPU device than the one we requested, reclaim the unused one
+  // and monitor the active device instead.
+  let device: EngineGpuDeviceLike | null = null
+  if (backend === 'webgpu') {
+    const backendDevice = rendererBackend?.device ?? null
+    if (backendDevice) {
+      if (ownedDevice && ownedDevice !== backendDevice) {
+        releaseOwnedDevice(ownedDevice)
+        ownedDevice = null
+      }
+      device = backendDevice
+    } else {
+      device = ownedDevice
+    }
+  }
 
   installEngineEmptyDrawGuard(renderer)
   if (supportsKtx2Detection(renderer)) ensureKtx2Support(renderer)
-  if (trackTimestamp) {
+  if (
+    options.trackTimestamp !== false &&
+    (trackTimestamp ||
+      (rendererBackend as { trackTimestamp?: boolean } | undefined)?.trackTimestamp === true)
+  ) {
     installGpuPassTiming(renderer as unknown as Parameters<typeof installGpuPassTiming>[0])
   }
 
