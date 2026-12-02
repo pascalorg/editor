@@ -46,7 +46,11 @@ import {
   wallSupportForNodes,
   type ZoneNode,
 } from '@pascal-app/core'
-import type { MaterialSlotDescriptor, PlainGeometryResult } from '@pascal-app/core/geometry'
+import type {
+  MaterialSlotDescriptor,
+  PlainGeometryResult,
+  PlainMeshPart,
+} from '@pascal-app/core/geometry'
 import { doorGlazingFraction, doorOperationForIfc } from './door-operation'
 import {
   bool,
@@ -839,9 +843,16 @@ export function buildIfcExport(input: IfcExportInput): IfcExportResult {
   }
 
   /** Rendered geometry, then plain builders, then an imported mesh's own primitives. */
-  const partsFor = (node: AnyNode, context: SpatialContext): TriangleSet[] => {
+  const partsFor = (
+    node: AnyNode,
+    context: SpatialContext,
+    include?: (part: PlainMeshPart) => boolean,
+  ): TriangleSet[] => {
     const rendered = meshes.get(node.id)
-    if (rendered && rendered.length > 0) return localTriangleSets(rendered, context.worldToLocal)
+    // An explicit role/owner filter requests plain parts, including when only
+    // the parent stair has rendered meshes and a child needs the builder fallback.
+    if (!include && rendered && rendered.length > 0)
+      return localTriangleSets(rendered, context.worldToLocal)
     const plain = plainFor(node)
     if (plain) {
       const slots = new Map(plain.materialSlots.map((slot) => [slot.slotId, slot]))
@@ -873,36 +884,50 @@ export function buildIfcExport(input: IfcExportInput): IfcExportResult {
         })
         current = parentOf(current)
       }
-      return plain.parts.flatMap((part) => {
-        const slot = slots.get(part.materialSlot)
-        const { color, opacity } = slotAppearance(slot) ?? {}
-        const matrix = part.localMatrix
-        return localTriangleSets(
-          [
-            {
-              positions: part.positions,
-              indices: part.indices,
-              color: color ? hexToRgb(color) : undefined,
-              opacity,
-            },
-          ],
-          (point) => {
-            const [x, y, z] = point
-            let p: Vec3 = matrix
-              ? [
-                  matrix[0] * x + matrix[4] * y + matrix[8] * z + matrix[12],
-                  matrix[1] * x + matrix[5] * y + matrix[9] * z + matrix[13],
-                  matrix[2] * x + matrix[6] * y + matrix[10] * z + matrix[14],
-                ]
-              : point
-            for (const { rotate, scale, position } of transforms) {
-              const rotated = rotate([p[0] * scale[0], p[1] * scale[1], p[2] * scale[2]])
-              p = [rotated[0] + position[0], rotated[1] + position[1], rotated[2] + position[2]]
-            }
-            return localToIfc(p)
-          },
-        )
-      })
+      return plain.parts
+        .filter((part) => part.visible !== false && (!include || include(part)))
+        .flatMap((part) => {
+          const count = part.instanceMatrices ? part.instanceMatrices.length / 16 : 1
+          return Array.from({ length: count }, (_, instance) => {
+            const slot = slots.get(part.materialSlot)
+            const { color, opacity } = slotAppearance(slot) ?? {}
+            const matrix = part.localMatrix
+            return localTriangleSets(
+              [
+                {
+                  positions: part.positions,
+                  indices: part.indices,
+                  color: color ? hexToRgb(color) : undefined,
+                  opacity,
+                },
+              ],
+              (point) => {
+                let [x, y, z] = point
+                const im = part.instanceMatrices
+                if (im) {
+                  const i = instance * 16
+                  const ix = im[i] * x + im[i + 4] * y + im[i + 8] * z + im[i + 12]
+                  const iy = im[i + 1] * x + im[i + 5] * y + im[i + 9] * z + im[i + 13]
+                  z = im[i + 2] * x + im[i + 6] * y + im[i + 10] * z + im[i + 14]
+                  x = ix
+                  y = iy
+                }
+                let p: Vec3 = matrix
+                  ? [
+                      matrix[0] * x + matrix[4] * y + matrix[8] * z + matrix[12],
+                      matrix[1] * x + matrix[5] * y + matrix[9] * z + matrix[13],
+                      matrix[2] * x + matrix[6] * y + matrix[10] * z + matrix[14],
+                    ]
+                  : point
+                for (const { rotate, scale, position } of transforms) {
+                  const rotated = rotate([p[0] * scale[0], p[1] * scale[1], p[2] * scale[2]])
+                  p = [rotated[0] + position[0], rotated[1] + position[1], rotated[2] + position[2]]
+                }
+                return localToIfc(p)
+              },
+            )
+          }).flat()
+        })
     }
     if (node.type !== 'imported-mesh') return []
     const imported = node as ImportedMeshNode
@@ -1722,7 +1747,7 @@ export function buildIfcExport(input: IfcExportInput): IfcExportResult {
     for (const member of [stair, ...children]) {
       handled.add(member.id)
       if (isExcluded(member)) continue
-      const groups = new Map<string, IfcMeshPart[]>()
+      const groups = new Map<string, TriangleSet[]>()
       for (const part of meshes.get(member.id) ?? []) {
         const role =
           part.role === 'railing' || part.role === 'handrail'
@@ -1732,7 +1757,23 @@ export function buildIfcExport(input: IfcExportInput): IfcExportResult {
                   (member as StairSegmentNode).segmentType === 'landing')
               ? 'landing'
               : 'flight'
-        pushTo(groups, role, part)
+        for (const triangle of localTriangleSets([part], context.worldToLocal))
+          pushTo(groups, role, triangle)
+      }
+      if (!meshes.get(member.id)?.length) {
+        const parentPlain = plainFor(stair)
+        const source = parentPlain ? stair : member
+        const plain = parentPlain ?? plainFor(member)
+        const owned = (part: PlainMeshPart) =>
+          !parentPlain || (part.metadata?.surfaceNodeId ?? stair.id) === member.id
+        const roles = new Set(
+          plain?.parts.filter(owned).map((part) => part.ifcRole ?? 'flight') ?? [],
+        )
+        for (const role of roles)
+          groups.set(
+            role,
+            partsFor(source, context, (part) => owned(part) && (part.ifcRole ?? 'flight') === role),
+          )
       }
       for (const [role, parts] of groups) {
         const cls =
@@ -1769,13 +1810,7 @@ export function buildIfcExport(input: IfcExportInput): IfcExportResult {
           member !== stair && (role === 'flight' || role === 'landing')
             ? member.id
             : `${member.id}:${role}`
-        const ref = emitMeshElement(
-          cls,
-          member,
-          localTriangleSets(parts, context.worldToLocal),
-          placement,
-          seed,
-        )
+        const ref = emitMeshElement(cls, member, parts, placement, seed)
         if (!ref) continue
         refs.push(ref)
         if (role !== 'flight') continue

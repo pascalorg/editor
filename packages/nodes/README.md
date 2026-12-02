@@ -145,3 +145,22 @@ instances while retaining separate source objects for picking, paint and
 animation. Dispose its output with `disposeObject3DResources` so shared geometry
 is released after its last source. Clone plain results before transferring
 buffers still owned by another consumer.
+
+The headless provider also builds roof shells and their separately painted/glazed segments,
+stairs (including flight, landing, guardrail and handrail roles), and declarative procedural
+items. Script compilation returns an owned `geometry` snapshot alongside its GLB. Pass these
+snapshots by artifact hash as the provider's second argument; compilation stays in the host's
+isolated worker, and export never executes a script:
+
+```ts
+const geometryByArtifact = new Map([[compiled.sha256, compiled.geometry!]])
+const buildGeometry = createBuiltinGeometryBuilder(nodes, geometryByArtifact)
+const result = buildIfcExport({ nodes, materials, buildGeometry })
+```
+
+A script snapshot preserves instance matrices and part groups; its shape is the evaluated rest
+pose, with base material colors for IFC. Live textures, lights and animation clips remain in the
+GLB. Skinned/morphed results need a pose evaluator and may omit `geometry`. A missing script
+snapshot or catalog GLB is reported as missing geometry rather than running code during export.
+Support placement from floor construction, raised slabs or terrain still requires a host-resolved
+placement or rendered meshes; this provider currently uses stored node/ancestor placement.

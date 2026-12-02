@@ -1,5 +1,18 @@
-import type { AnyNode, AnyNodeId, GeometryContext } from '@pascal-app/core'
-import { createPlainGeometryRegistry, type PlainGeometryRegistry } from '@pascal-app/core/geometry'
+import {
+  type AnyNode,
+  type AnyNodeId,
+  type GeometryContext,
+  hasSegmentMaterialOverride,
+  isIndependentRoofSegment,
+  isScriptedNode,
+} from '@pascal-app/core'
+import {
+  createPlainGeometryRegistry,
+  geometryBounds,
+  type PlainGeometryRegistry,
+  type PlainGeometryResult,
+} from '@pascal-app/core/geometry'
+import { Euler, Matrix4, Quaternion, Vector3 } from 'three'
 import { buildPlainBeamGeometry } from './beam/plain-geometry'
 import { buildPlainBlockGeometry } from './block/plain-geometry'
 import { buildPlainCabinetGeometry } from './cabinet/plain-geometry'
@@ -13,8 +26,15 @@ import { buildPlainLiquidLineGeometry } from './liquid-line/plain-geometry'
 import { buildPlainPipeFittingGeometry } from './pipe-fitting/plain-geometry'
 import { buildPlainPipeSegmentGeometry } from './pipe-segment/plain-geometry'
 import { buildPlainPipeTrapGeometry } from './pipe-trap/plain-geometry'
+import { buildPlainProceduralGeometry } from './procedural-item/plain-geometry'
+import {
+  buildPlainRoofGeometry,
+  buildPlainRoofSegmentGeometry,
+  resolveRoofGeometryDependencies,
+} from './roof/plain-geometry'
 import { resolveRecipeDependencies } from './shared/recipe-dependencies'
 import { buildPlainShelfGeometry } from './shelf/plain-geometry'
+import { buildPlainStairGeometry, buildPlainStairSegmentGeometry } from './stair/plain-geometry'
 
 export { type BeamGeometryDeps, buildPlainBeamGeometry } from './beam/plain-geometry'
 export { buildPlainBlockGeometry } from './block/plain-geometry'
@@ -30,12 +50,24 @@ export { buildPlainPipeFittingGeometry } from './pipe-fitting/plain-geometry'
 export type { PipeSegmentGeometryDeps } from './pipe-segment/plain-geometry'
 export { buildPlainPipeSegmentGeometry } from './pipe-segment/plain-geometry'
 export { buildPlainPipeTrapGeometry } from './pipe-trap/plain-geometry'
+export { buildPlainProceduralGeometry } from './procedural-item/plain-geometry'
+export {
+  buildPlainRoofGeometry,
+  buildPlainRoofSegmentGeometry,
+  resolveRoofGeometryDependencies,
+} from './roof/plain-geometry'
 export { buildPlainShelfGeometry } from './shelf/plain-geometry'
+export { buildPlainStairGeometry, buildPlainStairSegmentGeometry } from './stair/plain-geometry'
 
 /** The host owns this registry; registering a node pack does not mutate a global singleton. */
 export function registerPlainGeometryBuilders(registry: PlainGeometryRegistry): () => void {
   const removers: (() => void)[] = []
   try {
+    removers.push(registry.register('roof', buildPlainRoofGeometry))
+    removers.push(registry.register('roof-segment', buildPlainRoofSegmentGeometry))
+    removers.push(registry.register('stair', buildPlainStairGeometry))
+    removers.push(registry.register('stair-segment', buildPlainStairSegmentGeometry))
+    removers.push(registry.register('procedural-item', buildPlainProceduralGeometry))
     removers.push(registry.register('beam', buildPlainBeamGeometry))
     removers.push(registry.register('pipe-segment', buildPlainPipeSegmentGeometry))
     removers.push(registry.register('pipe-fitting', buildPlainPipeFittingGeometry))
@@ -61,7 +93,10 @@ export function registerPlainGeometryBuilders(registry: PlainGeometryRegistry): 
 }
 
 /** A headless export provider, with the same dependency slice as the live viewer. */
-export function createBuiltinGeometryBuilder(nodes: Readonly<Record<string, AnyNode>>) {
+export function createBuiltinGeometryBuilder(
+  nodes: Readonly<Record<string, AnyNode>>,
+  scriptGeometry: ReadonlyMap<string, PlainGeometryResult> = new Map(),
+) {
   const registry = createPlainGeometryRegistry()
   registerPlainGeometryBuilders(registry)
   const childrenByParent = new Map<string, AnyNode[]>()
@@ -72,6 +107,34 @@ export function createBuiltinGeometryBuilder(nodes: Readonly<Record<string, AnyN
     childrenByParent.set(node.parentId, children)
   }
   return (node: AnyNode) => {
+    if (isScriptedNode(node)) {
+      const result = scriptGeometry.get(node.source.artifact)
+      if (!result) return undefined
+      if (node.type !== 'item') return result
+      const asset = new Matrix4().compose(
+        new Vector3(...(node.asset.offset ?? [0, 0, 0])),
+        new Quaternion().setFromEuler(new Euler(...(node.asset.rotation ?? [0, 0, 0]))),
+        new Vector3(...(node.asset.scale ?? [1, 1, 1])),
+      )
+      const parts = result.parts.map((part) => ({
+        ...part,
+        localMatrix: new Float64Array(
+          asset
+            .clone()
+            .multiply(new Matrix4().fromArray(part.localMatrix ?? new Matrix4().elements)).elements,
+        ),
+      }))
+      return { ...result, parts, bounds: geometryBounds(parts) }
+    }
+    // The parent shell already contains these segments; independent/painted ones draw separately.
+    if (
+      node.type === 'roof-segment' &&
+      node.parentId &&
+      nodes[node.parentId]?.type === 'roof' &&
+      !hasSegmentMaterialOverride(node) &&
+      !isIndependentRoofSegment(node)
+    )
+      return undefined
     const builder = registry.get(node.type)
     if (!builder || node.type === 'beam') return undefined
     const ctx: GeometryContext = {
@@ -83,7 +146,12 @@ export function createBuiltinGeometryBuilder(nodes: Readonly<Record<string, AnyN
       ),
       sceneNodes: nodes as Record<AnyNodeId, AnyNode>,
     }
-    const deps = resolveRecipeDependencies(node, ctx)
+    const deps =
+      node.type === 'stair' || node.type === 'stair-segment'
+        ? { nodes: nodes as never }
+        : node.type === 'roof' || node.type === 'roof-segment'
+          ? resolveRoofGeometryDependencies(node, ctx)
+          : resolveRecipeDependencies(node, ctx)
     return builder({ node, deps, detail: 'high', depsVersion: 'export' })
   }
 }
