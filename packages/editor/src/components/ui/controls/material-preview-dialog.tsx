@@ -1,19 +1,25 @@
 'use client'
 
-import type { MaterialCatalogItem } from '@pascal-app/core'
-import { applyMaterialPresetToMaterials, ensureKtx2Support } from '@pascal-app/viewer'
+import type { MaterialCatalogItem, MaterialCategory } from '@pascal-app/core'
+import {
+  applyMaterialPresetToMaterials,
+  ensureKtx2Support,
+  materialTextureLoadState,
+} from '@pascal-app/viewer'
 import { Button } from '@pascal-app/viewer/ui'
 import { OrbitControls } from '@react-three/drei'
 import { Canvas, useFrame, useThree } from '@react-three/fiber'
-import { Box, Circle, Cylinder, Lamp, Sun, Sunset, X } from 'lucide-react'
+import { Box, Circle, Cylinder, Lamp, Shirt, Sun, Sunset, X } from 'lucide-react'
 import { useEffect, useMemo, useRef, useState } from 'react'
+import { GLTFLoader } from 'three/addons/loaders/GLTFLoader.js'
 import { HDRLoader } from 'three/addons/loaders/HDRLoader.js'
 import * as THREE from 'three/webgpu'
 import { Dialog, DialogContent, DialogDescription, DialogTitle } from '../primitives/dialog'
 import { Slider } from '../primitives/slider'
 import { SegmentedControl } from './segmented-control'
 
-export type PreviewShape = 'sphere' | 'cube' | 'cylinder'
+export type PrimitiveShape = 'sphere' | 'cube' | 'cylinder'
+export type PreviewShape = PrimitiveShape | 'cloth'
 export type PreviewLighting = 'interior' | 'morning' | 'sunset'
 
 /** Poly Haven HDRIs (CC0), 1k: enough for lighting and a softened backdrop. */
@@ -32,17 +38,60 @@ const LIGHTING_OPTIONS: { value: PreviewLighting; label: string; icon: typeof Su
 /** The slider runs on powers of two, so ×1 sits in the middle and ×0.25 / ×4 at its ends. */
 const SCALE_EXPONENT_RANGE = 2
 
-const SHAPE_OPTIONS: { value: PreviewShape; label: string; icon: typeof Circle }[] = [
-  { value: 'sphere', label: 'Sphere', icon: Circle },
-  { value: 'cube', label: 'Cube', icon: Box },
-  { value: 'cylinder', label: 'Cylinder', icon: Cylinder },
-]
+const SHAPE_OPTIONS: Record<PreviewShape, { label: string; icon: typeof Circle }> = {
+  cloth: { label: 'Cloth', icon: Shirt },
+  sphere: { label: 'Sphere', icon: Circle },
+  cube: { label: 'Cube', icon: Box },
+  cylinder: { label: 'Cylinder', icon: Cylinder },
+}
+
+const PRIMITIVE_SHAPES: PreviewShape[] = ['sphere', 'cube', 'cylinder']
+
+/**
+ * Extra preview shapes a material type opts into, listed before the
+ * primitives and opened first. By category, so every material of a type —
+ * including ones added later — gets them.
+ */
+const CATEGORY_SHAPES: Partial<Record<MaterialCategory, PreviewShape[]>> = {
+  fabric: ['cloth'],
+  leather: ['cloth'],
+}
+
+/** The shapes a material of this category can be previewed on, its default first. */
+export function previewShapesFor(category: MaterialCategory | undefined): PreviewShape[] {
+  return [...((category && CATEGORY_SHAPES[category]) ?? []), ...PRIMITIVE_SHAPES]
+}
+
+/**
+ * A square of cloth dropped on a sphere, simulated once in Blender: 1 m
+ * across, Y up, UVs in metres like the primitives.
+ */
+const CLOTH_DRAPE_PATH = '/material-preview/cloth-drape.glb'
+
+let clothDrapePromise: Promise<THREE.BufferGeometry> | null = null
+
+function loadClothDrape(): Promise<THREE.BufferGeometry> {
+  if (!clothDrapePromise) {
+    clothDrapePromise = new GLTFLoader().loadAsync(CLOTH_DRAPE_PATH).then((gltf) => {
+      let geometry: THREE.BufferGeometry | null = null
+      gltf.scene.traverse((object) => {
+        if (!geometry && (object as THREE.Mesh).isMesh) geometry = (object as THREE.Mesh).geometry
+      })
+      if (!geometry) throw new Error('The cloth drape has no mesh')
+      return geometry
+    })
+    clothDrapePromise.catch(() => {
+      clothDrapePromise = null
+    })
+  }
+  return clothDrapePromise
+}
 
 /**
  * A 1 m primitive with UVs in metres, as the app's walls and slabs are mapped,
  * so a material at ×1 tiles here exactly as it does on a surface.
  */
-export function createPreviewGeometry(shape: PreviewShape): THREE.BufferGeometry {
+export function createPreviewGeometry(shape: PrimitiveShape): THREE.BufferGeometry {
   if (shape === 'cube') {
     // Each face spans 0..1 in UV over its 1 m side already.
     return new THREE.BoxGeometry(1, 1, 1)
@@ -133,36 +182,124 @@ function PreviewEnvironment({
   return null
 }
 
+/**
+ * The geometry for a shape: built at once for a primitive, loaded for the
+ * cloth. The previous shape stays on screen until the next one is ready, and
+ * each is this mesh's own copy, since the scale slider rewrites its UVs.
+ */
+function usePreviewGeometry(shape: PreviewShape): THREE.BufferGeometry | null {
+  const [geometry, setGeometry] = useState<THREE.BufferGeometry | null>(null)
+  const current = useRef<THREE.BufferGeometry | null>(null)
+
+  useEffect(() => {
+    let active = true
+    const show = (next: THREE.BufferGeometry) => {
+      if (!active) {
+        next.dispose()
+        return
+      }
+      current.current?.dispose()
+      current.current = next
+      setGeometry(next)
+    }
+    if (shape === 'cloth') {
+      loadClothDrape()
+        .then((drape) => show(drape.clone()))
+        .catch((error) => console.warn('[material-preview] Failed to load the cloth drape', error))
+    } else {
+      show(createPreviewGeometry(shape))
+    }
+    return () => {
+      active = false
+    }
+  }, [shape])
+
+  useEffect(
+    () => () => {
+      current.current?.dispose()
+      current.current = null
+    },
+    [],
+  )
+
+  return geometry
+}
+
+/** Preset map keys and the material slots they fill (the albedo goes in `map`). */
+const PRESET_MAP_SLOTS = {
+  albedoMap: 'map',
+  normalMap: 'normalMap',
+  roughnessMap: 'roughnessMap',
+  metalnessMap: 'metalnessMap',
+  displacementMap: 'displacementMap',
+  aoMap: 'aoMap',
+  bumpMap: 'bumpMap',
+  alphaMap: 'alphaMap',
+  lightMap: 'lightMap',
+  emissiveMap: 'emissiveMap',
+} as const
+
+/**
+ * Whether every map the preset names has arrived on the material. The viewer
+ * assigns each texture when it loads and has no completion event; a map that
+ * failed never arrives, so nothing left loading anywhere also counts as done.
+ */
+function materialMapsLoaded(material: THREE.Material, item: MaterialCatalogItem): boolean {
+  const slots = material as unknown as Record<string, THREE.Texture | null | undefined>
+  const maps = item.preset.maps as Record<string, string | undefined>
+  const missing = Object.entries(PRESET_MAP_SLOTS).some(([key, slot]) => maps[key] && !slots[slot])
+  return !missing || materialTextureLoadState().pending === 0
+}
+
 function PreviewMesh({
   item,
   shape,
   scale,
+  onLoadingChange,
 }: {
   item: MaterialCatalogItem
   shape: PreviewShape
   scale: number
+  onLoadingChange: (loading: boolean) => void
 }) {
   const group = useRef<THREE.Group>(null)
-  const { geometry, baseUv } = useMemo(() => {
-    const created = createPreviewGeometry(shape)
-    const uv = created.getAttribute('uv') as THREE.BufferAttribute
-    return { geometry: created, baseUv: Float32Array.from(uv.array as Float32Array) }
-  }, [shape])
+  const geometry = usePreviewGeometry(shape)
+  const baseUv = useMemo(() => {
+    const uv = geometry?.getAttribute('uv') as THREE.BufferAttribute | undefined
+    return uv ? Float32Array.from(uv.array as Float32Array) : null
+  }, [geometry])
   const material = useMemo(() => {
     const created = new THREE.MeshStandardNodeMaterial()
     applyMaterialPresetToMaterials(created, item.preset)
     return created
   }, [item])
 
-  useEffect(() => () => geometry.dispose(), [geometry])
   useEffect(() => () => material.dispose(), [material])
-  useEffect(() => applyPreviewScale(geometry, baseUv, scale), [geometry, baseUv, scale])
+  // The drape is a single sheet: show the material on its underside too.
+  useEffect(() => {
+    const side = shape === 'cloth' ? THREE.DoubleSide : THREE.FrontSide
+    if (material.side === side) return
+    material.side = side
+    material.needsUpdate = true
+  }, [material, shape])
+  useEffect(() => {
+    if (geometry && baseUv) applyPreviewScale(geometry, baseUv, scale)
+  }, [geometry, baseUv, scale])
 
-  // A new shape grows in from 85 % instead of popping.
+  // Hidden until its shape and every map are in, then it grows in from 85 %
+  // instead of popping in half-textured.
+  const [loaded, setLoaded] = useState(false)
+  useEffect(() => {
+    setLoaded(false)
+  }, [material])
+  useEffect(() => {
+    onLoadingChange(!(loaded && geometry))
+  }, [loaded, geometry, onLoadingChange])
   useEffect(() => {
     group.current?.scale.setScalar(0.85)
-  }, [geometry])
+  }, [geometry, loaded])
   useFrame((_, delta) => {
+    if (!loaded && materialMapsLoaded(material, item)) setLoaded(true)
     const current = group.current
     if (!current) return
     const next = THREE.MathUtils.damp(current.scale.x, 1, 10, delta)
@@ -170,8 +307,8 @@ function PreviewMesh({
   })
 
   return (
-    <group ref={group}>
-      <mesh geometry={geometry} material={material} />
+    <group ref={group} visible={loaded}>
+      {geometry ? <mesh geometry={geometry} material={material} /> : null}
     </group>
   )
 }
@@ -200,23 +337,30 @@ type MaterialPreviewDialogProps = {
   onUse: (item: MaterialCatalogItem) => void
 }
 
-/** A material on a spinnable sphere, cube or cylinder, lit by an HDRI, at any texture scale. */
+/**
+ * A material on a spinnable shape — a sphere, cube or cylinder, or a shape its
+ * type adds (cloth for fabrics) — lit by an HDRI, at any texture scale.
+ */
 export function MaterialPreviewDialog({ item, onClose, onUse }: MaterialPreviewDialogProps) {
+  const shapes = useMemo(() => previewShapesFor(item?.category), [item?.category])
   const [shape, setShape] = useState<PreviewShape>('sphere')
   const [lighting, setLighting] = useState<PreviewLighting>('interior')
   const [exponent, setExponent] = useState(0)
   const [ready, setReady] = useState(false)
   const [autoRotate, setAutoRotate] = useState(true)
+  const [materialLoading, setMaterialLoading] = useState(true)
   const scale = 2 ** exponent
   const onReady = useMemo(() => () => setReady(true), [])
 
-  // Each opened material starts fresh: spinning, at ×1.
+  // Each opened material starts fresh: on its type's first shape, spinning, at ×1.
   const itemId = item?.id
+  const defaultShape = shapes[0] ?? 'sphere'
   useEffect(() => {
     if (!itemId) return
+    setShape(defaultShape)
     setExponent(0)
     setAutoRotate(true)
-  }, [itemId])
+  }, [itemId, defaultShape])
 
   return (
     <Dialog
@@ -246,7 +390,12 @@ export function MaterialPreviewDialog({ item, onClose, onUse }: MaterialPreviewD
               resize={{ offsetSize: true }}
             >
               <PreviewEnvironment lighting={lighting} onReady={onReady} />
-              <PreviewMesh item={item} scale={scale} shape={shape} />
+              <PreviewMesh
+                item={item}
+                onLoadingChange={setMaterialLoading}
+                scale={scale}
+                shape={shape}
+              />
               <OrbitControls
                 autoRotate={autoRotate}
                 autoRotateSpeed={0.8}
@@ -259,11 +408,19 @@ export function MaterialPreviewDialog({ item, onClose, onUse }: MaterialPreviewD
               />
             </Canvas>
           ) : null}
-          {!ready ? (
-            <div className="absolute inset-0 flex items-center justify-center">
-              <div className="size-6 animate-spin rounded-full border-2 border-white/25 border-t-white/80" />
+          {/* One centred loader for both waits: the lighting, then the material's maps. */}
+          <div
+            aria-hidden={ready && !materialLoading}
+            className={`pointer-events-none absolute inset-0 flex items-center justify-center transition-opacity duration-300 ${
+              !ready || materialLoading ? 'opacity-100' : 'opacity-0'
+            }`}
+            role="status"
+          >
+            <div className="flex size-12 items-center justify-center rounded-full bg-black/35 backdrop-blur">
+              <div className="size-6 animate-spin rounded-full border-2 border-white/25 border-t-white/90" />
             </div>
-          ) : null}
+            <span className="sr-only">Loading material</span>
+          </div>
           <div className="pointer-events-none absolute inset-x-0 top-0 flex items-start justify-between bg-gradient-to-b from-black/45 to-transparent p-4">
             <div className="min-w-0">
               <DialogTitle className="truncate font-semibold text-base text-white">
@@ -312,17 +469,21 @@ export function MaterialPreviewDialog({ item, onClose, onUse }: MaterialPreviewD
         </div>
         <div className="flex flex-wrap items-center gap-x-5 gap-y-3 border-border border-t px-4 py-3">
           <SegmentedControl
-            className="w-auto min-w-64"
+            className="w-auto shrink-0"
             onChange={setShape}
-            options={SHAPE_OPTIONS.map(({ value, label, icon: Icon }) => ({
-              value,
-              label: (
-                <>
-                  <Icon className="size-3.5" />
-                  {label}
-                </>
-              ),
-            }))}
+            options={shapes.map((value) => {
+              const { label, icon: Icon } = SHAPE_OPTIONS[value]
+              return {
+                value,
+                // Each chip keeps its label on one line, however many shapes a type adds.
+                label: (
+                  <span className="flex items-center gap-1.5 whitespace-nowrap px-1">
+                    <Icon className="size-3.5" />
+                    {label}
+                  </span>
+                ),
+              }
+            })}
             value={shape}
           />
           <div className="flex min-w-52 flex-1 items-center gap-3">
