@@ -3,7 +3,6 @@ import {
   type BlockFace,
   type BlockNode,
   type BlockTopology,
-  blockMaterialSlotIds,
   getBlockFaceFrame,
   getBlockFaceNormal,
 } from '@pascal-app/core'
@@ -67,7 +66,11 @@ export function buildBlockGeometry(node: BlockNode): Group {
   const normals: number[] = []
   const uvs: number[] = []
   const faceRanges: { faceId: string; start: number; count: number }[] = []
-  const slotIds = blockMaterialSlotIds(node.topology, node.slots, node.slotNames)
+  // Derive slot order solely from topology faces so appearance edits (`slots` / `slotNames`)
+  // never reorder parts or change `geometryHash`.
+  const slotIds = [
+    ...new Set([BLOCK_BODY_SLOT_ID, ...node.topology.faces.map((face) => face.materialSlot)]),
+  ]
   // One id map for the whole build: a per-face map made every rebuild O(faces × vertices).
   const vertexById = new Map(
     node.topology.vertices.map((vertex) => [vertex.id, vertex.position] as const),

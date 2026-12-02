@@ -32,6 +32,8 @@ export interface MaterialSlotDescriptor {
   defaultRef?: string
   surfaceRole?: string
   shader?: 'standard' | 'basic' | 'default' | 'glass'
+  /** Mutable animated materials are owned per mesh and never shared in the material cache. */
+  mutable?: boolean
   /** Viewer-only appearance parameters; builders never allocate renderer materials. */
   parameters?: Readonly<Record<string, string | number | boolean>>
   default?: {
@@ -67,6 +69,8 @@ export interface PlainMeshPart {
   bounds: GeometryBounds
   /** Triangle-aligned index offsets (or vertex offsets for non-indexed parts). */
   pickRanges?: readonly { start: number; count: number; subId: string }[]
+  /** Precomputed `geometryBufferHash(part)` so adapters do not re-hash immutable buffers. */
+  bufferHash?: string
   /** Mutable animated buffers are owned by one source mesh. */
   mutable?: boolean
   visible?: boolean
@@ -74,7 +78,7 @@ export interface PlainMeshPart {
   castShadow?: boolean
   receiveShadow?: boolean
   occluder?: boolean
-  side?: 'front' | 'double'
+  side?: 'front' | 'back' | 'double'
 }
 
 /** Optional transform hierarchy for addressable moving parts, such as furniture hinges. */

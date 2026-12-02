@@ -1,8 +1,12 @@
 import { expect, test } from 'bun:test'
 import { CabinetModuleNode, CabinetNode } from '@pascal-app/core'
 import { validateGeometryResult } from '@pascal-app/core/geometry'
-import { disposeObject3DResources, plainGeometryToObject3D } from '@pascal-app/viewer'
-import type { Mesh } from 'three'
+import {
+  createSurfaceRoleMaterial,
+  disposeObject3DResources,
+  plainGeometryToObject3D,
+} from '@pascal-app/viewer'
+import type { Material, Mesh } from 'three'
 import { buildPlainCabinetGeometry, createBuiltinGeometryBuilder } from '../geometry'
 import { expectRecipeContract } from '../shared/__tests__/recipe-contract'
 import { collectCabinetFlameObjects } from './flame-index'
@@ -63,4 +67,97 @@ test('animated cooktop buffers retain colors without changing another source', (
     disposeObject3DResources(first)
     disposeObject3DResources(second)
   }
+})
+
+test('flame material pulse does not share cached materials or mutate clay joinery', () => {
+  const node = CabinetModuleNode.parse({
+    stack: [
+      {
+        id: 'cooktop',
+        type: 'cooktop-gas',
+        cooktopActiveBurners: [0],
+        cooktopKnobProgress: [1, 0, 0, 0, 0],
+      },
+    ],
+  })
+  const result = buildPlainCabinetGeometry({ node, deps: {}, detail: 'high', depsVersion: 'test' })
+  const first = plainGeometryToObject3D(result, 'first')
+  const second = plainGeometryToObject3D(result, 'second')
+  try {
+    const firstRing = collectCabinetFlameObjects(first).find(
+      (o) => o.userData.cabinetFlameMaterialPulse,
+    ) as Mesh
+    const secondRing = second.getObjectByName(firstRing.name) as Mesh
+    const firstMat = firstRing.material as Material
+    const secondMat = secondRing.material as Material
+    expect(firstMat).not.toBe(secondMat)
+    expect(firstMat.userData.__pascalCachedMaterial).toBeFalsy()
+    const beforeOpacity = secondMat.opacity
+    animateCabinetFlames(collectCabinetFlameObjects(first), 0.7, false)
+    expect(secondMat.opacity).toBe(beforeOpacity)
+
+    // In clay mode, if a flame mesh holds a cached joinery material, animating must not mutate it.
+    const clayJoinery = createSurfaceRoleMaterial('joinery', 'clay')
+    const joineryOpacityBefore = clayJoinery.opacity
+    firstRing.material = clayJoinery
+    animateCabinetFlames([firstRing], 1.2, false)
+    expect(clayJoinery.opacity).toBe(joineryOpacityBefore)
+  } finally {
+    disposeObject3DResources(first)
+    disposeObject3DResources(second)
+  }
+})
+
+test('cabinet glass carries glazing surfaceRole, is non-occluder, and stays transparent in clay mode', () => {
+  const node = CabinetModuleNode.parse({
+    stack: [{ id: 'glass-doors', type: 'door', doorType: 'glass' }],
+  })
+  const result = buildPlainCabinetGeometry({ node, deps: {}, detail: 'high', depsVersion: 'test' })
+  const glassParts = result.parts.filter((part) => part.metadata?.slotId === 'glass')
+  expect(glassParts.length).toBeGreaterThan(0)
+  for (const part of glassParts) {
+    expect(part.surfaceRole).toBe('glazing')
+    expect(part.occluder).toBe(false)
+  }
+  const clay = plainGeometryToObject3D(result, node.id, { textures: false, colorPreset: 'clay' })
+  try {
+    let checked = 0
+    clay.traverse((obj) => {
+      const mesh = obj as Mesh
+      if (mesh.isMesh && mesh.userData.slotId === 'glass') {
+        checked++
+        expect(mesh.userData.surfaceRole).toBe('glazing')
+        expect((mesh.material as Material).transparent).toBe(true)
+      }
+    })
+    expect(checked).toBeGreaterThan(0)
+  } finally {
+    disposeObject3DResources(clay)
+  }
+})
+
+test('closed handleless single-left and single-right doors have distinct geometryHash', () => {
+  const left = CabinetModuleNode.parse({
+    handleStyle: 'none',
+    operationState: 0,
+    stack: [{ id: 'door', type: 'door', doorType: 'single-left' }],
+  })
+  const right = CabinetModuleNode.parse({
+    handleStyle: 'none',
+    operationState: 0,
+    stack: [{ id: 'door', type: 'door', doorType: 'single-right' }],
+  })
+  const leftResult = buildPlainCabinetGeometry({
+    node: left,
+    deps: {},
+    detail: 'high',
+    depsVersion: 'test',
+  })
+  const rightResult = buildPlainCabinetGeometry({
+    node: right,
+    deps: {},
+    detail: 'high',
+    depsVersion: 'test',
+  })
+  expect(leftResult.geometryHash).not.toBe(rightResult.geometryHash)
 })

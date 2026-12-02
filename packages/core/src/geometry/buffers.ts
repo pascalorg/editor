@@ -134,6 +134,10 @@ export function validateGeometryResult(result: PlainGeometryResult): void {
       'duplicate or empty material slot',
     )
     slots.add(slot.slotId)
+    check(
+      slot.mutable === undefined || typeof slot.mutable === 'boolean',
+      'invalid material mutable flag',
+    )
     if (slot.default) {
       check(typeof slot.default.color === 'string', 'invalid material color')
       for (const value of [
@@ -261,7 +265,15 @@ export function validateGeometryResult(result: PlainGeometryResult): void {
       )
     }
     check(
-      part.side === undefined || part.side === 'front' || part.side === 'double',
+      part.bufferHash === undefined ||
+        (typeof part.bufferHash === 'string' && part.bufferHash.length > 0),
+      'invalid buffer hash',
+    )
+    check(
+      part.side === undefined ||
+        part.side === 'front' ||
+        part.side === 'back' ||
+        part.side === 'double',
       'invalid side',
     )
     for (const flag of [
@@ -303,7 +315,12 @@ export function geometryBufferHash(part: PlainMeshPart): string {
     part.uvs2,
     part.indices,
   ]) {
-    a = Math.imul(a ^ (array?.byteLength ?? 0), 0x01000193)
+    const tag = array ? (array.BYTES_PER_ELEMENT << 1) | 1 : 0
+    a = Math.imul(a ^ tag, 0x01000193)
+    b = Math.imul(b ^ tag, 0x85ebca6b)
+    const byteLength = array?.byteLength ?? 0
+    a = Math.imul(a ^ byteLength, 0x01000193)
+    b = Math.imul(b ^ byteLength, 0x85ebca6b)
     if (!array) continue
     const bytes = new Uint8Array(array.buffer, array.byteOffset, array.byteLength)
     for (const value of bytes) {

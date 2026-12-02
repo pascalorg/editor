@@ -4,6 +4,7 @@ import {
   collectGeometryTransferables,
   createPlainGeometryRegistry,
   geometryBounds,
+  geometryBufferHash,
   geometryHash,
   type JsonValue,
   type PlainGeometryResult,
@@ -75,6 +76,20 @@ describe('shape identity', () => {
     ]) {
       expect(() => hash(value as JsonValue)).toThrow()
     }
+  })
+  test('geometryBufferHash distinguishes index presence and index element width', () => {
+    const base = triangle().parts[0]!
+    const nonIndexed = { ...base, indices: undefined }
+    const empty16 = { ...base, indices: new Uint16Array(0) }
+    const empty32 = { ...base, indices: new Uint32Array(0) }
+    expect(geometryBufferHash(nonIndexed)).not.toBe(geometryBufferHash(empty16))
+    expect(geometryBufferHash(empty16)).not.toBe(geometryBufferHash(empty32))
+
+    // Uint16Array([1, 0]) and Uint32Array([1]) share identical raw bytes on little-endian hosts.
+    const u16 = { ...base, indices: new Uint16Array([1, 0]) }
+    const u32 = { ...base, indices: new Uint32Array([1]) }
+    expect(new Uint8Array(u16.indices.buffer)).toEqual(new Uint8Array(u32.indices.buffer))
+    expect(geometryBufferHash(u16)).not.toBe(geometryBufferHash(u32))
   })
 })
 

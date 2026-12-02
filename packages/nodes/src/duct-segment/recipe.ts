@@ -193,17 +193,14 @@ function buildHelixRidge(
   for (let i = 0; i <= samples; i++) {
     const t = i / samples
     const theta = 2 * Math.PI * turns * t
-    pts.push(
-      new Vector3()
-        .addScaledVector(dir, t * length)
-        .addScaledVector(u, radius * Math.cos(theta))
-        .addScaledVector(v, radius * Math.sin(theta)),
-    )
+    // Canonical +Y helix oriented via quaternion so rotated runs of equal length share buffers.
+    pts.push(new Vector3(radius * Math.cos(theta), t * length, radius * Math.sin(theta)))
   }
   const geom = new TubeGeometry(new CatmullRomCurve3(pts), samples, ridge, 6, false)
   const mesh = new Mesh(geom, material)
   mesh.name = name
   mesh.position.copy(start)
+  mesh.quaternion.copy(new Quaternion().setFromRotationMatrix(new Matrix4().makeBasis(u, dir, v)))
   return mesh
 }
 

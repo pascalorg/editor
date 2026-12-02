@@ -250,7 +250,7 @@ export function buildSlotPreviewMaterial(
  */
 export function previewGeometrySlot(
   args: PaintPreviewArgs,
-  matches: (meshRole: string) => boolean = (meshRole) => meshRole === args.role,
+  matches: (meshRole: string, mesh: Mesh) => boolean = (meshRole) => meshRole === args.role,
 ): (() => void) | null {
   const { root, material, materialPreset } = args
   const preview = buildSlotPreviewMaterial(material, materialPreset)
@@ -268,7 +268,7 @@ export function previewGeometrySlot(
     }
     if (userData.__fromGeometry !== true) return
     const meshRole = userData.paintRole ?? userData.slotId
-    if (!(meshRole && matches(meshRole))) return
+    if (!(meshRole && matches(meshRole, mesh))) return
     restores.push(swapPreviewMaterial(mesh, preview))
   })
 

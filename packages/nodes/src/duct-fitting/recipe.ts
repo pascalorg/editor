@@ -3,7 +3,6 @@ import { DUCT_BODY_SLOT_ID } from '@pascal-app/core'
 import {
   BufferGeometry,
   CylinderGeometry,
-  DoubleSide,
   Euler,
   Float32BufferAttribute,
   Group,
@@ -42,9 +41,8 @@ const UP = new Vector3(0, 1, 0)
  * by the caller — a floor turn folds about vertical (cheek = height),
  * a wall riser folds about horizontal (cheek = width).
  *
- * Non-indexed triangles → flat face normals for the folded-metal look;
- * the closed solid renders double-sided so winding never makes a face
- * vanish.
+ * Non-indexed triangles → flat face normals for the folded-metal look,
+ * wound outward so front-side WebGPU materials render every face cleanly.
  */
 /**
  * Stadium (flat-oval) outline in profile (u, v) coordinates: u-extent
@@ -122,23 +120,22 @@ function buildMiteredElbow(
   const skin = (from: Vector3[], to: Vector3[]) => {
     for (let k = 0; k < n; k++) {
       const k2 = (k + 1) % n
-      quad(from[k]!, to[k]!, to[k2]!, from[k2]!)
+      // Corners run CCW in (w, UP) where w × UP = +travel; ring edge × travel points outward.
+      quad(from[k]!, from[k2]!, to[k2]!, to[k]!)
     }
   }
   skin(inletRing, miterRing)
   skin(miterRing, outletRing)
-  // End caps — triangle fans so any convex profile closes.
+  // End caps — outward normals point along -travelIn at the inlet and +travelOut at the outlet.
   for (let k = 1; k < n - 1; k++) {
-    tri(inletRing[0]!, inletRing[k]!, inletRing[k + 1]!)
-    tri(outletRing[k + 1]!, outletRing[k]!, outletRing[0]!)
+    tri(inletRing[0]!, inletRing[k + 1]!, inletRing[k]!)
+    tri(outletRing[0]!, outletRing[k]!, outletRing[k + 1]!)
   }
 
   const geometry = new BufferGeometry()
   geometry.setAttribute('position', new Float32BufferAttribute(positions, 3))
   geometry.computeVertexNormals()
-  const solidMaterial = material.clone()
-  solidMaterial.side = DoubleSide
-  const mesh = new Mesh(geometry, solidMaterial)
+  const mesh = new Mesh(geometry, material)
   mesh.name = `fitting-elbow-${profileShape}`
   return mesh
 }
@@ -184,18 +181,22 @@ function buildProfileLoft(
   const positions: number[] = []
   const tri = (a: Vector3, b: Vector3, c: Vector3) =>
     positions.push(a.x, a.y, a.z, b.x, b.y, b.z, c.x, c.y, c.z)
+  const forward = xRound >= xRect
   for (let i = 0; i < RADIAL_SEGMENTS; i++) {
     const j = (i + 1) % RADIAL_SEGMENTS
-    tri(rectRing[i]!, roundRing[i]!, roundRing[j]!)
-    tri(rectRing[i]!, roundRing[j]!, rectRing[j]!)
+    if (forward) {
+      tri(rectRing[i]!, roundRing[i]!, roundRing[j]!)
+      tri(rectRing[i]!, roundRing[j]!, rectRing[j]!)
+    } else {
+      tri(rectRing[i]!, roundRing[j]!, roundRing[i]!)
+      tri(rectRing[i]!, rectRing[j]!, roundRing[j]!)
+    }
   }
 
   const geometry = new BufferGeometry()
   geometry.setAttribute('position', new Float32BufferAttribute(positions, 3))
   geometry.computeVertexNormals()
-  const solidMaterial = material.clone()
-  solidMaterial.side = DoubleSide
-  const mesh = new Mesh(geometry, solidMaterial)
+  const mesh = new Mesh(geometry, material)
   mesh.name = 'fitting-transition-loft'
   return mesh
 }

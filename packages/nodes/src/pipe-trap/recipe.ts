@@ -1,4 +1,4 @@
-import { DoubleSide, Group, SphereGeometry, TorusGeometry, Vector3 } from 'three'
+import { Group, SphereGeometry, TorusGeometry, Vector3 } from 'three'
 import { INCHES_TO_METERS } from '../duct-segment/profile'
 import { buildSection } from '../duct-segment/recipe'
 import { createPipeMaterial } from '../pipe-segment/recipe'
@@ -26,9 +26,6 @@ const ARM_REACH_RADII = 3.2
 export function buildPipeTrapGeometry(node: PipeTrapNode): Group {
   const group = new Group()
   const material = createPipeMaterial({ pipeMaterial: node.pipeMaterial, system: 'waste' })
-  // Double-sided so the thin pipe walls don't drop out at grazing angles,
-  // which read as cuts/holes on the bend and stub ends.
-  material.side = DoubleSide
   const radius = (node.diameter * INCHES_TO_METERS) / 2
   const bendR = radius * 1.6
   const hubRadius = radius * HUB_RADIUS_FACTOR

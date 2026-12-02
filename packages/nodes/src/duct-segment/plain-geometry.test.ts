@@ -46,3 +46,40 @@ test('translated detailed ducts reuse geometry including their helix seams', () 
   )
   expect(second.bounds).not.toEqual(first.bounds)
 })
+
+test('integer-translated fractional runs keep identical geometryHash and rotated helix ducts share buffers', () => {
+  const base = ContractNode.parse({
+    path: [
+      [0, 2, 0],
+      [4.2, 2, 0],
+    ],
+    ductMaterial: 'spiral',
+    seamDetail: true,
+  })
+  const shifted = ContractNode.parse({
+    ...base,
+    path: [
+      [3, 2, 0],
+      [7.2, 2, 0],
+    ],
+  })
+  const rotated = ContractNode.parse({
+    ...base,
+    path: [
+      [0, 2, 0],
+      [0, 2, 4.2],
+    ],
+  })
+  const a = contractBuilder({ node: base, deps: {}, detail: 'high', depsVersion: 'test' })
+  const b = contractBuilder({ node: shifted, deps: {}, detail: 'high', depsVersion: 'test' })
+  const c = contractBuilder({ node: rotated, deps: {}, detail: 'high', depsVersion: 'test' })
+
+  expect(b.geometryHash).toBe(a.geometryHash)
+
+  const seamA = a.parts.find((p) => p.name?.includes('seam'))!
+  const seamC = c.parts.find((p) => p.name?.includes('seam'))!
+  expect(seamA).toBeDefined()
+  expect(seamC).toBeDefined()
+  expect(seamC.positions).toEqual(seamA.positions)
+  expect(seamC.normals).toEqual(seamA.normals)
+})

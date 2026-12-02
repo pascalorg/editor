@@ -408,7 +408,7 @@ function buildGeometryContext(
   }
 }
 
-function disposeChildren(group: Group) {
+export function disposeGeometryChildren(group: Group): void {
   // Only dispose meshes the geometry builder produced on the previous
   // rebuild (marked via `userData.__fromGeometry`). React-managed
   // children (hosted node renderers) get left in place — they have
@@ -421,6 +421,20 @@ function disposeChildren(group: Group) {
     group.remove(child)
     disposeObject3DResources(child)
   }
+  group.userData.__geometryDisposed = true
+}
+
+function disposeChildren(group: Group) {
+  disposeGeometryChildren(group)
+  delete group.userData.__geometryDisposed
+}
+
+function isInvisibleHitboxMaterial(material: Material | Material[]): boolean {
+  const materials = Array.isArray(material) ? material : [material]
+  return (
+    materials.length > 0 &&
+    materials.every((entry) => entry.visible === false || entry.colorWrite === false)
+  )
 }
 
 function applyDefaultSurfaceRole(
@@ -435,6 +449,7 @@ function applyDefaultSurfaceRole(
       userData: Record<string, unknown>
     }
     if (!('material' in mesh) || !mesh.material) return
+    if (isInvisibleHitboxMaterial(mesh.material)) return
 
     const role = getMeshSurfaceRole(mesh.userData.surfaceRole, defaultRole)
     mesh.userData.surfaceRole = role
@@ -496,7 +511,10 @@ export function shouldReuseGeometryBuild(
   key: string,
 ): boolean {
   const cached = cache.get(id)
-  if (cached?.group === group && cached.key === key) return true
+  if (cached?.group === group && cached.key === key && !group.userData.__geometryDisposed) {
+    return true
+  }
+  delete group.userData.__geometryDisposed
   cache.set(id, { group, key })
   return false
 }

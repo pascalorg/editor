@@ -6,6 +6,10 @@ import {
   toSceneMaterialRef,
   useScene,
 } from '@pascal-app/core'
+import { disposeObject3DResources, hideFromScene } from '@pascal-app/viewer'
+import { type Mesh, Ray, Vector3 } from 'three'
+import { isSlotPaintPreviewActive } from '../shared/slot-paint'
+import { buildBlockGeometry } from './geometry'
 import { blockPaint } from './paint'
 
 describe('block slot paint', () => {
@@ -215,5 +219,59 @@ describe('block slot paint', () => {
     if (erased?.type !== 'block') return
     expect(erased.topology.faces.find((face) => face.id === 'f-top')?.materialSlot).toBe('accent')
     expect(erased.slots).toBeUndefined()
+  })
+
+  test('resolves role on batched block meshes moved off SCENE_LAYER', () => {
+    const group = buildBlockGeometry(node)
+    try {
+      const mesh = group.children[0] as Mesh
+      hideFromScene(mesh, 'batched')
+      const ray = new Ray(new Vector3(0, 10, 0), new Vector3(0, -1, 0))
+      expect(blockPaint.resolveRole({ node, hitObject: mesh, materialIndex: 0, ray })).toBe('body')
+    } finally {
+      disposeObject3DResources(group)
+    }
+  })
+
+  test('body hover preview covers unpainted fallback-slot meshes and activates batch preview release', () => {
+    const withUnpaintedAccent: BlockNode = {
+      ...node,
+      topology: {
+        ...node.topology,
+        faces: node.topology.faces.map((face) =>
+          face.id === 'f-top' ? { ...face, materialSlot: 'accent' } : face,
+        ),
+      },
+    }
+    const group = buildBlockGeometry(withUnpaintedAccent)
+    try {
+      group.traverse((obj) => {
+        obj.userData.__fromGeometry = true
+      })
+      const bodyMesh = group.children.find((c) => c.userData.slotId === 'body') as Mesh
+      const accentMesh = group.children.find((c) => c.userData.slotId === 'accent') as Mesh
+      const prevBody = bodyMesh.material
+      const prevAccent = accentMesh.material
+
+      expect(isSlotPaintPreviewActive(withUnpaintedAccent.id)).toBe(false)
+      const restore = blockPaint.applyPreview({
+        node: withUnpaintedAccent,
+        role: 'body',
+        material: { preset: 'custom', properties: { color: '#c2410c' } },
+        materialPreset: undefined,
+        root: group,
+      })
+      expect(restore).toBeFunction()
+      expect(isSlotPaintPreviewActive(withUnpaintedAccent.id)).toBe(true)
+      expect(bodyMesh.material).not.toBe(prevBody)
+      expect(accentMesh.material).not.toBe(prevAccent)
+
+      restore?.()
+      expect(isSlotPaintPreviewActive(withUnpaintedAccent.id)).toBe(false)
+      expect(bodyMesh.material).toBe(prevBody)
+      expect(accentMesh.material).toBe(prevAccent)
+    } finally {
+      disposeObject3DResources(group)
+    }
   })
 })

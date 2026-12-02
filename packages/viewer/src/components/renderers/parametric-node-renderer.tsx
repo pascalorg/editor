@@ -11,6 +11,7 @@ import {
 import { useLayoutEffect, useRef } from 'react'
 import type { Group } from 'three'
 import { useNodeEvents } from '../../hooks/use-node-events'
+import { disposeGeometryChildren } from '../../systems/geometry/geometry-system'
 import { NodeRenderer } from './node-renderer'
 
 /**
@@ -66,6 +67,10 @@ export const ParametricNodeRenderer = ({ node }: { node: AnyNode }) => {
 
   useLayoutEffect(() => {
     useScene.getState().markDirty(node.id as AnyNodeId)
+    const group = ref.current
+    return () => {
+      if (group) disposeGeometryChildren(group)
+    }
   }, [node.id])
 
   const position = liveTransform?.position ?? overridePosition ?? n.position ?? [0, 0, 0]

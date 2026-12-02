@@ -6,10 +6,12 @@ import {
   type PlainMeshPart,
 } from '@pascal-app/core/geometry'
 import {
+  BackSide,
   Box3,
   BufferAttribute,
   BufferGeometry,
   DoubleSide,
+  Euler,
   FrontSide,
   Group,
   InstancedBufferAttribute,
@@ -20,6 +22,8 @@ import {
   MeshBasicMaterial,
   MeshStandardMaterial,
   type Object3D,
+  Quaternion,
+  type Side,
   Vector3,
 } from 'three'
 import {
@@ -51,6 +55,20 @@ registerMaterialCacheCleanup(() => {
   }
 })
 
+function isNodeMaterial(material: Material): boolean {
+  return (material as { isNodeMaterial?: boolean }).isNodeMaterial === true
+}
+
+function normalizeSurfaceRole(role: string): Parameters<typeof createSurfaceRoleMaterial>[0] {
+  return (role === 'glass' ? 'glazing' : role) as Parameters<typeof createSurfaceRoleMaterial>[0]
+}
+
+function resolveThreeSide(side: PlainMeshPart['side']): Side {
+  if (side === 'back') return BackSide
+  if (side === 'double') return DoubleSide
+  return FrontSide
+}
+
 /** Shared with every plain-buffer kind; neither slot names nor node IDs fragment this cache. */
 export function materialForGeometrySlot(
   slot: MaterialSlotDescriptor,
@@ -58,17 +76,15 @@ export function materialForGeometrySlot(
   appearance: PlainGeometryAppearance = {},
 ): Material {
   const { shading = 'rendered', textures = true, colorPreset = 'clay', sceneTheme } = appearance
+  const roleSide = side === 'back' ? BackSide : FrontSide
   let resolved: Material | null = null
   if (!textures && slot.surfaceRole) {
-    resolved =
-      slot.surfaceRole === 'glass'
-        ? glassMaterial
-        : createSurfaceRoleMaterial(
-            slot.surfaceRole as Parameters<typeof createSurfaceRoleMaterial>[0],
-            colorPreset,
-            FrontSide,
-            sceneTheme,
-          )
+    resolved = createSurfaceRoleMaterial(
+      normalizeSurfaceRole(slot.surfaceRole),
+      colorPreset,
+      roleSide,
+      sceneTheme,
+    )
   } else {
     resolved = resolveMaterialRef(slot.materialRef, appearance.materials, shading)
     if (!resolved) resolved = resolveMaterialRef(slot.fallbackRef, appearance.materials, shading)
@@ -82,17 +98,37 @@ export function materialForGeometrySlot(
       slot.surfaceRole
     )
       resolved = createSurfaceRoleMaterial(
-        slot.surfaceRole as Parameters<typeof createSurfaceRoleMaterial>[0],
+        normalizeSurfaceRole(slot.surfaceRole),
         colorPreset,
-        FrontSide,
+        roleSide,
         sceneTheme,
       )
     if (!resolved && slot.defaultRef)
       resolved = resolveSlotDefaultMaterial(slot.defaultRef, shading, slot.default?.roughness)
   }
+
+  const targetSide = resolved?.side === BackSide ? BackSide : resolveThreeSide(side)
+
+  if (slot.mutable) {
+    const owned = resolved
+      ? resolved.clone()
+      : slot.shader === 'basic'
+        ? new MeshBasicMaterial({ ...slot.parameters })
+        : new MeshStandardMaterial({ ...slot.default, ...slot.parameters })
+    if (!isNodeMaterial(owned)) owned.side = targetSide
+    delete owned.userData.__pascalCachedMaterial
+    return owned
+  }
+
+  // WebGPU NodeMaterials inside the MRT pass must never be forced to DoubleSide
+  // (which poisons pipeline validation) and must not be cloned away from async
+  // library texture assignments. Preserve BackSide when authored.
+  if (resolved && isNodeMaterial(resolved)) return resolved
+  if (resolved && resolved.side === targetSide) return resolved
+
   const key = JSON.stringify([
     resolved?.uuid ?? null,
-    side,
+    targetSide,
     slot.shader,
     slot.default,
     slot.parameters,
@@ -100,13 +136,12 @@ export function materialForGeometrySlot(
   ])
   const cached = materialCache.get(key)
   if (cached) return cached
-  if (resolved && resolved.side === (side === 'double' ? DoubleSide : FrontSide)) return resolved
   const material = resolved
     ? resolved.clone()
     : slot.shader === 'basic'
       ? new MeshBasicMaterial({ ...slot.parameters })
       : new MeshStandardMaterial({ ...slot.default, ...slot.parameters })
-  material.side = side === 'double' ? DoubleSide : FrontSide
+  material.side = targetSide
   material.userData.__pascalCachedMaterial = true
   materialCache.set(key, material)
   return material
@@ -119,7 +154,7 @@ const meshGeometry = new WeakMap<Object3D, { key: string; entry: GeometryEntry }
 
 function acquireGeometry(part: PlainMeshPart): { key: string; entry: GeometryEntry } {
   // Identity metadata belongs to the source geometry too (paint resolves face ranges from it).
-  const key = `${geometryBufferHash(part)}:${JSON.stringify([part.pickRanges, part.geometryMetadata])}:${part.mutable ? ++mutableGeometryId : ''}`
+  const key = `${part.bufferHash ?? geometryBufferHash(part)}:${JSON.stringify([part.pickRanges, part.geometryMetadata])}:${part.mutable ? ++mutableGeometryId : ''}`
   let entry = geometryCache.get(key)
   if (!entry) {
     const geometry = new BufferGeometry()
@@ -186,79 +221,108 @@ export function plainGeometryToObject3D(
   const worldMatrices = new Map<string, Matrix4>()
   const groups = new Map((result.groups ?? []).map((group) => [group.id, group]))
   const slots = new Map(result.materialSlots.map((slot) => [slot.slotId, slot]))
-  for (const group of groups.values()) {
-    const object = new Group()
-    object.name = group.name
-    object.userData = structuredClone(group.metadata ?? {})
-    object.visible = group.visible ?? true
-    new Matrix4()
-      .fromArray(group.matrix)
-      .decompose(object.position, object.quaternion, object.scale)
-    if (group.rotation) object.rotation.set(...group.rotation)
-    objects.set(group.id, object)
-  }
-  for (const part of result.parts) {
-    const slot = slots.get(part.materialSlot)
-    if (!slot) throw new Error(`Missing material slot ${part.materialSlot}`)
-    const held = acquireGeometry(part)
-    const material = materialForGeometrySlot(slot, part.side, appearance)
-    const mesh = part.instanceMatrices
-      ? new InstancedMesh(held.entry.geometry, material, part.instanceMatrices.length / 16)
-      : new Mesh(held.entry.geometry, material)
-    if (mesh instanceof InstancedMesh && part.instanceMatrices) {
-      mesh.instanceMatrix.array.set(part.instanceMatrices)
-      mesh.instanceMatrix.needsUpdate = true
-      if (part.instanceColors)
-        mesh.instanceColor = new InstancedBufferAttribute(part.instanceColors.slice(), 3)
-      mesh.computeBoundingBox()
-      mesh.computeBoundingSphere()
+  try {
+    for (const group of groups.values()) {
+      const object = new Group()
+      object.name = group.name
+      object.userData = structuredClone(group.metadata ?? {})
+      object.visible = group.visible ?? true
+      const groupMatrix = new Matrix4().fromArray(group.matrix)
+      groupMatrix.decompose(object.position, object.quaternion, object.scale)
+      if (group.rotation) {
+        // Apply unwrapped XYZ Euler angles only when they reproduce the source matrix;
+        // negative scales or non-XYZ orders keep the exact decomposed quaternion + scale.
+        const candidate = new Matrix4().compose(
+          object.position,
+          new Quaternion().setFromEuler(new Euler(...group.rotation)),
+          object.scale,
+        )
+        if (
+          candidate.elements.every(
+            (value, index) => Math.abs(value - groupMatrix.elements[index]!) <= 1e-5,
+          )
+        ) {
+          object.rotation.set(...group.rotation)
+        }
+      }
+      objects.set(group.id, object)
     }
-    meshGeometry.set(mesh, held)
-    mesh.visible = part.visible ?? true
-    mesh.renderOrder = part.renderOrder ?? 0
-    mesh.name = part.name ?? part.partId
-    mesh.userData = {
-      ...structuredClone(part.metadata ?? {}),
-      nodeId,
-      partId: part.partId,
-      materialSlot: part.materialSlot,
-      surfaceRole: part.surfaceRole,
-      ifcRole: part.ifcRole,
-      pickRanges: part.pickRanges,
-      occluder: part.occluder,
+    for (const part of result.parts) {
+      const slot = slots.get(part.materialSlot)
+      if (!slot) throw new Error(`Missing material slot ${part.materialSlot}`)
+      const held = acquireGeometry(part)
+      const material = materialForGeometrySlot(slot, part.side, appearance)
+      const mesh = part.instanceMatrices
+        ? new InstancedMesh(held.entry.geometry, material, part.instanceMatrices.length / 16)
+        : new Mesh(held.entry.geometry, material)
+      if (mesh instanceof InstancedMesh && part.instanceMatrices) {
+        mesh.instanceMatrix.array.set(part.instanceMatrices)
+        mesh.instanceMatrix.needsUpdate = true
+        if (part.instanceColors)
+          mesh.instanceColor = new InstancedBufferAttribute(part.instanceColors.slice(), 3)
+        mesh.computeBoundingBox()
+        mesh.computeBoundingSphere()
+      }
+      meshGeometry.set(mesh, held)
+      mesh.visible = part.visible ?? true
+      mesh.renderOrder = part.renderOrder ?? 0
+      mesh.name = part.name ?? part.partId
+      mesh.userData = {
+        ...structuredClone(part.metadata ?? {}),
+        nodeId,
+        partId: part.partId,
+        materialSlot: part.materialSlot,
+        surfaceRole: part.surfaceRole,
+        ifcRole: part.ifcRole,
+        pickRanges: part.pickRanges,
+        occluder: part.occluder,
+      }
+      if (!('slotId' in mesh.userData)) mesh.userData.slotId = part.materialSlot
+      mesh.castShadow = part.castShadow ?? false
+      mesh.receiveShadow = part.receiveShadow ?? false
+      objects.set(part.partId, mesh)
+      worldMatrices.set(
+        part.partId,
+        part.localMatrix ? new Matrix4().fromArray(part.localMatrix) : new Matrix4(),
+      )
     }
-    if (!('slotId' in mesh.userData)) mesh.userData.slotId = part.materialSlot
-    mesh.castShadow = part.castShadow ?? false
-    mesh.receiveShadow = part.receiveShadow ?? false
-    objects.set(part.partId, mesh)
-    worldMatrices.set(
-      part.partId,
-      part.localMatrix ? new Matrix4().fromArray(part.localMatrix) : new Matrix4(),
-    )
+    const worldMatrix = (id: string): Matrix4 => {
+      const cached = worldMatrices.get(id)
+      if (cached) return cached
+      const group = groups.get(id)
+      if (!group) throw new Error(`Missing geometry parent ${id}`)
+      const matrix = new Matrix4().fromArray(group.matrix)
+      if (group.parentId) matrix.premultiply(worldMatrix(group.parentId))
+      worldMatrices.set(id, matrix)
+      return matrix
+    }
+    const roots = [...groups.values()].filter((group) => !group.parentId)
+    if (roots.length === 1) root = objects.get(roots[0]!.id) as Group
+    for (const group of groups.values()) {
+      const object = objects.get(group.id)!
+      if (object !== root) (group.parentId ? objects.get(group.parentId)! : root).add(object)
+    }
+    for (const part of result.parts) {
+      const mesh = objects.get(part.partId)!
+      const matrix = worldMatrix(part.partId).clone()
+      if (part.parentId) matrix.premultiply(worldMatrix(part.parentId).clone().invert())
+      matrix.decompose(mesh.position, mesh.quaternion, mesh.scale)
+      mesh.rotation.set(mesh.rotation.x || 0, mesh.rotation.y || 0, mesh.rotation.z || 0)
+      ;(part.parentId ? objects.get(part.parentId)! : root).add(mesh)
+    }
+    return root
+  } catch (error) {
+    for (const object of objects.values()) {
+      releasePlainGeometry(object)
+      const material = (object as Mesh).material
+      if (Array.isArray(material)) {
+        for (const entry of material) {
+          if (!entry.userData?.__pascalCachedMaterial) entry.dispose()
+        }
+      } else if (material && !material.userData?.__pascalCachedMaterial) {
+        material.dispose()
+      }
+    }
+    throw error
   }
-  const worldMatrix = (id: string): Matrix4 => {
-    const cached = worldMatrices.get(id)
-    if (cached) return cached
-    const group = groups.get(id)
-    if (!group) throw new Error(`Missing geometry parent ${id}`)
-    const matrix = new Matrix4().fromArray(group.matrix)
-    if (group.parentId) matrix.premultiply(worldMatrix(group.parentId))
-    worldMatrices.set(id, matrix)
-    return matrix
-  }
-  const roots = [...groups.values()].filter((group) => !group.parentId)
-  if (roots.length === 1) root = objects.get(roots[0]!.id) as Group
-  for (const group of groups.values()) {
-    const object = objects.get(group.id)!
-    if (object !== root) (group.parentId ? objects.get(group.parentId)! : root).add(object)
-  }
-  for (const part of result.parts) {
-    const mesh = objects.get(part.partId)!
-    const matrix = worldMatrix(part.partId).clone()
-    if (part.parentId) matrix.premultiply(worldMatrix(part.parentId).clone().invert())
-    matrix.decompose(mesh.position, mesh.quaternion, mesh.scale)
-    mesh.rotation.set(mesh.rotation.x || 0, mesh.rotation.y || 0, mesh.rotation.z || 0)
-    ;(part.parentId ? objects.get(part.parentId)! : root).add(mesh)
-  }
-  return root
 }

@@ -33,11 +33,14 @@ import { applyShadowOnly, clearShadowOnly } from '../../../../viewer/src/lib/sha
 import { isWallInitialBuildActive } from '../../../../viewer/src/systems/wall/wall-system'
 import { blockDefinition } from '../../block/definition'
 import { buildBlockGeometry } from '../../block/geometry'
+import { blockPaint } from '../../block/paint'
 import { getCeilingMaterials } from '../../ceiling/materials'
 import { ceilingPaint } from '../../ceiling/paint'
 import { importedMeshDefinition } from '../../imported-mesh/definition'
 import { setProceduralMotionPlaying } from '../../procedural-item/animation'
 import { proceduralItemDefinition } from '../../procedural-item/definition'
+import { shelfDefinition } from '../../shelf/definition'
+import { shelfPaint } from '../../shelf/paint'
 import {
   createSlotPaintCapability,
   isSlotPaintPreviewActive,
@@ -47,11 +50,12 @@ import {
   columnBatchable,
   doorBatchable,
   itemBatchable,
+  staticBatchable,
   surfaceBatchable,
   windowBatchable,
 } from './batchable'
 import { collectBatchCandidate, collectTintedNodes } from './candidates'
-import { releaseFromBatch } from './release'
+import { hideNodeForPreview, releaseFromBatch } from './release'
 import { NodeBatchStore } from './store'
 import {
   captureChangedNodes,
@@ -1008,4 +1012,109 @@ test('two families in one material batch retain only the selected family without
   frame()
   expect(batches(root)[0]).toBe(batch)
   expect([0, 1, 2, 3].map((id) => batch.getVisibleAt(id))).toEqual([true, true, true, true])
+})
+
+test('shelf and block paint previews release batched targets and rejoin on restore', () => {
+  registerBatchable({
+    shelf: shelfDefinition.capabilities.batchable!,
+    block: blockDefinition.capabilities.batchable!,
+  })
+  const { root, meshes } = setup('shelf', 4)
+  for (const mesh of meshes) {
+    mesh.userData.__fromGeometry = true
+    mesh.userData.slotId = 'body'
+  }
+  settle()
+  expect(meshes[0]!.layers.isEnabled(SCENE_LAYER)).toBe(false)
+  const shelfNode = useScene.getState().nodes.shelf_0!
+  const restoreShelf = shelfPaint.applyPreview({
+    node: shelfNode,
+    role: 'body',
+    material: { preset: 'custom', properties: { color: '#ff0000' } },
+    materialPreset: undefined,
+    root: meshes[0]!,
+  })
+  expect(restoreShelf).toBeFunction()
+  expect(isSlotPaintPreviewActive('shelf_0')).toBe(true)
+  expect(meshes[0]!.layers.isEnabled(SCENE_LAYER)).toBe(true)
+  settle()
+  expect(meshes[0]!.layers.isEnabled(SCENE_LAYER)).toBe(true)
+  restoreShelf?.()
+  expect(isSlotPaintPreviewActive('shelf_0')).toBe(false)
+  settle()
+  expect(meshes[0]!.layers.isEnabled(SCENE_LAYER)).toBe(false)
+
+  // Verify block paint preview also releases batched targets.
+  const blockGroup = new Group()
+  const blockMesh = new Mesh(new BoxGeometry(), meshes[0]!.material)
+  blockMesh.userData.__fromGeometry = true
+  blockMesh.userData.slotId = 'body'
+  blockGroup.add(blockMesh)
+  root.add(blockGroup)
+  const blockNode = BlockNode.parse({ id: 'block_prev', parentId: 'level_test' })
+  sceneRegistry.nodes.set(blockNode.id, blockGroup)
+  sceneRegistry.byType.block.add(blockNode.id)
+  useScene.setState({
+    nodes: { ...useScene.getState().nodes, [blockNode.id]: blockNode },
+  } as never)
+  settle()
+  expect(blockMesh.layers.isEnabled(SCENE_LAYER)).toBe(false)
+  const restoreBlock = blockPaint.applyPreview({
+    node: blockNode,
+    role: 'body',
+    material: { preset: 'custom', properties: { color: '#00ff00' } },
+    materialPreset: undefined,
+    root: blockGroup,
+  })
+  expect(restoreBlock).toBeFunction()
+  expect(blockMesh.layers.isEnabled(SCENE_LAYER)).toBe(true)
+  restoreBlock?.()
+  settle()
+  expect(blockMesh.layers.isEnabled(SCENE_LAYER)).toBe(false)
+})
+
+test('hideNodeForPreview releases batched MEP nodes while hidden and re-batches on restore', () => {
+  registerBatchable({ 'pipe-fitting': staticBatchable })
+  const { root, meshes } = setup('pipe-fitting', 4)
+  settle()
+  const batch = batches(root)[0]!
+  expect(meshes[0]!.layers.isEnabled(SCENE_LAYER)).toBe(false)
+  expect(batch.getVisibleAt(0)).toBe(true)
+
+  const restore = hideNodeForPreview('pipe-fitting_0')
+  expect(meshes[0]!.visible).toBe(false)
+  expect(meshes[0]!.layers.isEnabled(SCENE_LAYER)).toBe(true)
+  expect(batch.getVisibleAt(0)).toBe(false)
+
+  // Stays out of the batch across settle windows while hidden.
+  settle()
+  expect(meshes[0]!.visible).toBe(false)
+  expect(meshes[0]!.layers.isEnabled(SCENE_LAYER)).toBe(true)
+
+  // Restoring (e.g. Esc cancel) reveals and re-queues into the batch.
+  restore()
+  expect(meshes[0]!.visible).toBe(true)
+  settle()
+  expect(meshes[0]!.layers.isEnabled(SCENE_LAYER)).toBe(false)
+})
+
+test('repeated edits on staticBatchable nodes reclaim dead geometry slots without overflow rebuilds', () => {
+  registerBatchable({ block: blockDefinition.capabilities.batchable! })
+  const { root, meshes } = setup('block', 4)
+  const store = new NodeBatchStore(() => root)
+  stores.push(store)
+  store.join(
+    meshes.map((_, i) => candidate(`block_${i}`)),
+    1,
+  )
+  expect(store.stats().overflowRebuilds).toBe(0)
+  // Repeatedly replace block_0 with a fresh geometry UUID of the same vertex size.
+  for (let i = 0; i < 60; i++) {
+    store.release('block_0')
+    meshes[0]!.geometry.dispose()
+    meshes[0]!.geometry = new BoxGeometry(1 + i * 0.01, 1, 1)
+    store.join([candidate('block_0')], 1)
+  }
+  expect(store.stats().overflowRebuilds).toBe(0)
+  expect(store.stats().instances).toBe(4)
 })

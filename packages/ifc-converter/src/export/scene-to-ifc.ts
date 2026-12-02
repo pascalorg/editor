@@ -37,6 +37,7 @@ import {
   openingHostFacing,
   prepareSlabPolygonContext,
   resolveCeilingHeight,
+  resolveMaterial,
   resolveWallExteriorSide,
   resolveWallTop,
   type SceneMaterial,
@@ -319,10 +320,49 @@ const planToIfc = (x: number, z: number): Vec2 => [x, -z]
 const localToIfc = (p: readonly number[]): Vec3 => [p[0]!, -p[2]!, p[1]!]
 
 function hexToRgb(hex: string): [number, number, number] | undefined {
+  const shortMatch = /^#?([0-9a-f]{3})$/i.exec(hex)
+  if (shortMatch) {
+    const [r, g, b] = shortMatch[1]!
+    return [
+      Number.parseInt(`${r}${r}`, 16) / 255,
+      Number.parseInt(`${g}${g}`, 16) / 255,
+      Number.parseInt(`${b}${b}`, 16) / 255,
+    ]
+  }
   const match = /^#?([0-9a-f]{6})$/i.exec(hex)
   if (!match) return undefined
   const value = Number.parseInt(match[1]!, 16)
   return [((value >> 16) & 255) / 255, ((value >> 8) & 255) / 255, (value & 255) / 255]
+}
+
+const SURFACE_ROLE_COLORS: Record<string, string> = {
+  wall: '#dcd6c7',
+  floor: '#cfc8b6',
+  ceiling: '#e4ded0',
+  roof: '#b8ad96',
+  joinery: '#c4bba6',
+  glazing: '#c8d4dc',
+  glass: '#c8d4dc',
+  furnishing: '#d2ccbe',
+}
+
+function affineDeterminant(transform: (p: Vec3) => Vec3): number {
+  const o = transform([0, 0, 0])
+  const x = transform([1, 0, 0])
+  const y = transform([0, 1, 0])
+  const z = transform([0, 0, 1])
+  const ex0 = x[0] - o[0],
+    ex1 = x[1] - o[1],
+    ex2 = x[2] - o[2]
+  const ey0 = y[0] - o[0],
+    ey1 = y[1] - o[1],
+    ey2 = y[2] - o[2]
+  const ez0 = z[0] - o[0],
+    ez1 = z[1] - o[1],
+    ez2 = z[2] - o[2]
+  return (
+    ex0 * (ey1 * ez2 - ey2 * ez1) - ex1 * (ey0 * ez2 - ey2 * ez0) + ex2 * (ey0 * ez1 - ey1 * ez0)
+  )
 }
 
 function eulerXYZ(rotation: readonly number[]): (p: Vec3) => Vec3 {
@@ -812,8 +852,9 @@ export function buildIfcExport(input: IfcExportInput): IfcExportResult {
   const localTriangleSets = (
     parts: readonly IfcMeshPart[],
     toLocal: (p: Vec3) => Vec3,
-  ): TriangleSet[] =>
-    parts.flatMap((part) => {
+  ): TriangleSet[] => {
+    const flipWinding = affineDeterminant(toLocal) < 0
+    return parts.flatMap((part) => {
       const count = Math.floor(part.positions.length / 3)
       if (count < 3) return []
       const positions = new Float64Array(count * 3)
@@ -827,25 +868,86 @@ export function buildIfcExport(input: IfcExportInput): IfcExportResult {
         positions[i * 3 + 1] = local[1]
         positions[i * 3 + 2] = local[2]
       }
-      return [{ positions, indices: part.indices ?? [], color: colorOf(part) }]
+      let indices: ArrayLike<number> = part.indices ?? []
+      if (flipWinding) {
+        if (indices.length > 0) {
+          const flipped = new Uint32Array(indices.length)
+          for (let i = 0; i < indices.length; i++) flipped[i] = indices[i]!
+          for (let i = 0; i + 2 < indices.length; i += 3) {
+            flipped[i + 1] = indices[i + 2]!
+            flipped[i + 2] = indices[i + 1]!
+          }
+          indices = flipped
+        } else {
+          const triVertices = Math.floor(count / 3) * 3
+          const flipped = new Uint32Array(triVertices)
+          for (let i = 0; i < triVertices; i += 3) {
+            flipped[i] = i
+            flipped[i + 1] = i + 2
+            flipped[i + 2] = i + 1
+          }
+          indices = flipped
+        }
+      }
+      return [{ positions, indices, color: colorOf(part) }]
     })
+  }
+
+  const appearanceFromProps = (
+    props: { color?: unknown; opacity?: unknown; transparent?: unknown } | undefined,
+  ): { color?: string; opacity: number } | undefined => {
+    if (!props) return undefined
+    const rawColor = props.color
+    const color =
+      typeof rawColor === 'string'
+        ? rawColor
+        : typeof rawColor === 'number' && Number.isFinite(rawColor)
+          ? `#${(Math.trunc(rawColor) & 0xffffff).toString(16).padStart(6, '0')}`
+          : undefined
+    const opacity =
+      props.transparent === true && typeof props.opacity === 'number' ? props.opacity : 1
+    return { color, opacity }
+  }
 
   const slotAppearance = (slot: MaterialSlotDescriptor | undefined) => {
-    for (const ref of [slot?.materialRef, slot?.fallbackRef]) {
+    if (!slot) return undefined
+    for (const ref of [slot.materialRef, slot.fallbackRef]) {
       if (!ref) continue
       if (hexToRgb(ref)) return { color: ref, opacity: 1 }
-      const scene = ref.startsWith('scene:')
-        ? input.materials?.[ref.slice(6)]?.material.properties
-        : undefined
+      if (ref.startsWith('scene:')) {
+        const sceneMat = input.materials?.[ref.slice(6)]?.material
+        if (sceneMat) return appearanceFromProps(resolveMaterial(sceneMat))
+      }
       const library = getMaterialPresetByRef(ref)?.mapProperties
-      if (scene || library) return scene ?? library
+      if (library) return appearanceFromProps(library)
     }
-    return (
-      getMaterialPresetByRef(slot?.presetRef)?.mapProperties ??
-      slot?.material?.properties ??
-      getMaterialPresetByRef(slot?.defaultRef)?.mapProperties ??
-      slot?.default
-    )
+    const presetProps = getMaterialPresetByRef(slot.presetRef)?.mapProperties
+    if (presetProps) return appearanceFromProps(presetProps)
+    if (slot.material) return appearanceFromProps(resolveMaterial(slot.material))
+    if (slot.shader === 'glass') return { color: '#e0f2fe', opacity: 0.35 }
+    if (!slot.defaultRef && (slot.shader === 'default' || !slot.default) && slot.surfaceRole) {
+      const roleColor = SURFACE_ROLE_COLORS[slot.surfaceRole]
+      if (roleColor) {
+        return {
+          color: roleColor,
+          opacity: slot.surfaceRole === 'glazing' || slot.surfaceRole === 'glass' ? 0.25 : 1,
+        }
+      }
+    }
+    if (slot.defaultRef) {
+      const defaultPreset = getMaterialPresetByRef(slot.defaultRef)?.mapProperties
+      if (defaultPreset) return appearanceFromProps(defaultPreset)
+      if (hexToRgb(slot.defaultRef)) return { color: slot.defaultRef, opacity: 1 }
+    }
+    if (slot.default || slot.parameters) {
+      return appearanceFromProps({
+        ...slot.default,
+        ...(slot.parameters as
+          | { color?: unknown; opacity?: unknown; transparent?: unknown }
+          | undefined),
+      })
+    }
+    return undefined
   }
 
   const plainCache = new Map<string, PlainGeometryResult | undefined>()
@@ -988,9 +1090,27 @@ export function buildIfcExport(input: IfcExportInput): IfcExportResult {
     const plain = plainFor(node)
     if (plain) {
       const slots = new Map(plain.materialSlots.map((slot) => [slot.slotId, slot]))
+      const groups = new Map((plain.groups ?? []).map((group) => [group.id, group]))
+      const groupVisible = (id: string | undefined): boolean => {
+        let current = id
+        for (let guard = 0; current && guard < 64; guard++) {
+          const group = groups.get(current)
+          if (!group) break
+          if (group.visible === false) return false
+          current = group.parentId
+        }
+        return true
+      }
+      const isHiddenSlot = (slot: MaterialSlotDescriptor | undefined): boolean =>
+        slot?.parameters?.colorWrite === false || slot?.parameters?.visible === false
       const transforms = transformsFor(node)
       return plain.parts
-        .filter((part) => part.visible !== false && (!include || include(part)))
+        .filter((part) => {
+          if (part.visible === false) return false
+          if (!groupVisible(part.parentId)) return false
+          if (isHiddenSlot(slots.get(part.materialSlot))) return false
+          return !include || include(part)
+        })
         .flatMap((part) => {
           const count = part.instanceMatrices ? part.instanceMatrices.length / 16 : 1
           return Array.from({ length: count }, (_, instance) => {

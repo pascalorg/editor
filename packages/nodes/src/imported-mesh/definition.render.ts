@@ -5,6 +5,18 @@ import { buildImportedMeshFloorplan } from './floorplan'
 import { buildImportedMeshGeometry } from './geometry'
 import { ImportedMeshNode } from './schema'
 
+const primitiveKeyIds = new WeakMap<ImportedMeshNode['primitives'], number>()
+let nextPrimitiveKeyId = 0
+
+function importedMeshGeometryKey(node: ImportedMeshNode): string {
+  let id = primitiveKeyIds.get(node.primitives)
+  if (id === undefined) {
+    id = ++nextPrimitiveKeyId
+    primitiveKeyIds.set(node.primitives, id)
+  }
+  return String(id)
+}
+
 export const importedMeshRenderDefinition: NodeRenderDefinition<typeof ImportedMeshNode> & {
   kind: 'imported-mesh'
 } = {
@@ -31,6 +43,7 @@ export const importedMeshRenderDefinition: NodeRenderDefinition<typeof ImportedM
     presettable: false,
   },
   geometry: buildImportedMeshGeometry,
+  geometryKey: importedMeshGeometryKey,
   floorplan: buildImportedMeshFloorplan,
   presentation: {
     label: 'Imported Mesh',

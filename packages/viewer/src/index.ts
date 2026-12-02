@@ -284,6 +284,12 @@ export {
   type ViewerBreadcrumbHandler,
 } from './lib/pointer-events'
 export {
+  cloneOwnedMaterial,
+  prepareTranslucentPreview,
+  type TranslucentPreviewOptions,
+  usePreviewObject3D,
+} from './lib/preview-object'
+export {
   cloneWithProceduralEmission,
   decorateProceduralEmission,
   proceduralSlotMeshes,

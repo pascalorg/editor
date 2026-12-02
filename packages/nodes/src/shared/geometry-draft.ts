@@ -1,4 +1,9 @@
-import type { MaterialSchema } from '@pascal-app/core'
+import {
+  getMaterialPresetByRef,
+  type MaterialSchema,
+  parseMaterialColor,
+  resolveMaterial,
+} from '@pascal-app/core'
 import {
   geometryBounds,
   geometryBufferHash,
@@ -10,7 +15,7 @@ import {
   type PlainGeometryResult,
   type PlainMeshPart,
 } from '@pascal-app/core/geometry'
-import { type BufferGeometry, DoubleSide, Object3D } from 'three'
+import { BackSide, type BufferGeometry, DoubleSide, Object3D } from 'three'
 import { copyPlainMeshPart } from './plain-geometry'
 
 /** Construction-time appearance data, never a renderer material. */
@@ -81,6 +86,32 @@ export class GeometryMesh extends Object3D {
   }
 }
 
+function descriptorIsTransparent(descriptor: Omit<MaterialSlotDescriptor, 'slotId'>): boolean {
+  for (const ref of [descriptor.materialRef, descriptor.fallbackRef]) {
+    if (!ref) continue
+    if (parseMaterialColor(ref)) return false
+    const preset = getMaterialPresetByRef(ref)
+    if (preset) return preset.mapProperties.transparent
+  }
+  if (descriptor.presetRef) {
+    const preset = getMaterialPresetByRef(descriptor.presetRef)
+    if (preset) return preset.mapProperties.transparent
+  }
+  if (descriptor.material) return resolveMaterial(descriptor.material).transparent
+  if (
+    descriptor.shader === 'glass' ||
+    descriptor.surfaceRole === 'glazing' ||
+    descriptor.surfaceRole === 'glass'
+  ) {
+    return true
+  }
+  if (descriptor.defaultRef) {
+    const preset = getMaterialPresetByRef(descriptor.defaultRef)
+    if (preset) return preset.mapProperties.transparent
+  }
+  return Boolean(descriptor.default?.transparent)
+}
+
 /** Consumes temporary geometries; all returned buffers and metadata have independent ownership. */
 export function finishGeometryDraft(
   root: Object3D,
@@ -107,7 +138,10 @@ export function finishGeometryDraft(
           parentId,
           name: object.name,
           matrix: [...object.matrix.elements],
-          rotation: [object.rotation.x, object.rotation.y, object.rotation.z],
+          rotation:
+            object.rotation.order === 'XYZ'
+              ? [object.rotation.x, object.rotation.y, object.rotation.z]
+              : undefined,
           metadata,
           visible: object.visible,
         })
@@ -115,9 +149,11 @@ export function finishGeometryDraft(
       }
       if (!object.geometry.getAttribute('position')?.count) return
       if (!object.geometry.getAttribute('normal')) object.geometry.computeVertexNormals()
-      const descriptor = {
+      const hasFlamePulse = Boolean(object.userData.cabinetFlameMaterialPulse)
+      const descriptor: Omit<MaterialSlotDescriptor, 'slotId'> = {
         ...object.material.descriptor,
-        variant: object.userData.cabinetFlameMaterialPulse
+        mutable: object.material.descriptor.mutable || hasFlamePulse || undefined,
+        variant: hasFlamePulse
           ? JSON.stringify(object.userData.cabinetFlameMaterialPulse)
           : undefined,
       }
@@ -142,12 +178,20 @@ export function finishGeometryDraft(
         slot.slotId,
         object.matrixWorld,
       )
+      const rawSurfaceRole =
+        (typeof object.userData.surfaceRole === 'string'
+          ? object.userData.surfaceRole
+          : undefined) ?? descriptor.surfaceRole
+      const surfaceRole = rawSurfaceRole === 'glass' ? 'glazing' : rawSurfaceRole
+      const bufferHash = geometryBufferHash(part)
       parts.push({
         ...part,
+        bufferHash,
         name: object.name,
         parentId,
         metadata,
         geometryMetadata: structuredClone(object.geometry.userData),
+        surfaceRole,
         pickRanges: object.geometry.userData.blockFaces?.map(
           (range: { start: number; count: number; faceId: string }) => ({
             start: range.start,
@@ -160,19 +204,46 @@ export function finishGeometryDraft(
         renderOrder: object.renderOrder,
         castShadow: object.castShadow,
         receiveShadow: object.receiveShadow,
-        side: object.material.side === DoubleSide ? 'double' : 'front',
-        occluder: !(descriptor.default?.transparent ?? false),
+        side:
+          object.material.side === BackSide
+            ? 'back'
+            : object.material.side === DoubleSide
+              ? 'double'
+              : 'front',
+        occluder: !descriptorIsTransparent(descriptor),
       })
     })
   } finally {
     for (const geometry of geometries) geometry.dispose()
   }
-  const shape = parts.map((part) => ({
-    buffers: geometryBufferHash(part),
-    matrix: Array.from(part.localMatrix!, (value, i) =>
-      i >= 12 && i <= 14 ? value - origin[i - 12]! : value,
-    ),
-  }))
+  const quantize = (value: number): number => {
+    const rounded = Math.round(value * 1e6)
+    return rounded === 0 ? 0 : rounded
+  }
+  const quantizeMatrix = (matrix: ArrayLike<number>, subtractOrigin = false): number[] =>
+    Array.from({ length: matrix.length }, (_, i) => {
+      const offset = subtractOrigin && i >= 12 && i <= 14 ? origin[i - 12]! : 0
+      return quantize(matrix[i]! - offset)
+    })
+  const shape = {
+    groups: groups.map((group) => ({
+      id: group.id,
+      parentId: group.parentId ?? null,
+      name: group.name,
+      visible: group.visible ?? true,
+      matrix: quantizeMatrix(group.matrix),
+      rotation: group.rotation ? group.rotation.map(quantize) : null,
+      metadata: group.metadata ?? null,
+    })),
+    parts: parts.map((part) => ({
+      buffers: part.bufferHash ?? geometryBufferHash(part),
+      parentId: part.parentId ?? null,
+      visible: part.visible ?? true,
+      side: part.side ?? 'front',
+      pickRanges: part.pickRanges ?? null,
+      matrix: part.localMatrix ? quantizeMatrix(part.localMatrix, true) : null,
+    })),
+  }
   return {
     parts,
     groups,

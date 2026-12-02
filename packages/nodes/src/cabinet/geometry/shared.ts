@@ -83,7 +83,7 @@ function getCabinetSlotMaterial(node: CabinetGeometryNode, slotId: CabinetSlotId
     node.slots?.[slotId],
     legacy ? node.material : undefined,
     legacy ? node.materialPreset : undefined,
-    slotId === 'glass' ? 'glass' : 'joinery',
+    slotId === 'glass' ? 'glazing' : 'joinery',
   )
 }
 

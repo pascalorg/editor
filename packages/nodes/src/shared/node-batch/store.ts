@@ -153,37 +153,47 @@ export class NodeBatchStore implements NodeBatchStoreApi {
           needed.indices,
         )
         this.batches.set(key, record)
-      } else if (
-        needed.overflow ||
-        record.instances.length + entries.length > record.capacity.instances ||
-        record.used.vertices + needed.vertices > record.capacity.vertices ||
-        record.used.indices + needed.indices > record.capacity.indices
-      ) {
-        // Only resident geometry and this join wave survive compaction. Released
-        // allocations must never contribute to the replacement container's size.
-        const live = [...record.instances.map(({ entry }) => entry), ...entries]
-        const size = this.requiredSpace(live)
-        const survivors = record.instances
-        const oldRecord = record
-        this.disposeBatch(key, record)
-        record = this.createBatch(
-          entries[0]!.levelId,
-          entries[0]!.material,
-          entries[0]!,
-          root,
-          live.length,
-          size.vertices,
-          size.indices,
-        )
-        this.batches.set(key, record)
-        for (const { entry } of survivors) {
-          const other =
-            this.instancesByNode.get(entry.nodeId)?.filter(({ record }) => record !== oldRecord) ??
-            []
-          this.instancesByNode.set(entry.nodeId, other)
+      } else {
+        if (
+          !needed.overflow &&
+          (record.used.vertices + needed.vertices > record.capacity.vertices ||
+            record.used.indices + needed.indices > record.capacity.indices)
+        ) {
+          this.compactDeadGeometries(record, entries)
         }
-        for (const { entry } of survivors) this.addEntry(key, record, entry)
-        this.counters.overflowRebuilds++
+        if (
+          needed.overflow ||
+          record.instances.length + entries.length > record.capacity.instances ||
+          record.used.vertices + needed.vertices > record.capacity.vertices ||
+          record.used.indices + needed.indices > record.capacity.indices
+        ) {
+          // Only resident geometry and this join wave survive compaction. Released
+          // allocations must never contribute to the replacement container's size.
+          const live = [...record.instances.map(({ entry }) => entry), ...entries]
+          const size = this.requiredSpace(live)
+          const survivors = record.instances
+          const oldRecord = record
+          this.disposeBatch(key, record)
+          record = this.createBatch(
+            entries[0]!.levelId,
+            entries[0]!.material,
+            entries[0]!,
+            root,
+            live.length,
+            size.vertices,
+            size.indices,
+          )
+          this.batches.set(key, record)
+          for (const { entry } of survivors) {
+            const other =
+              this.instancesByNode
+                .get(entry.nodeId)
+                ?.filter(({ record }) => record !== oldRecord) ?? []
+            this.instancesByNode.set(entry.nodeId, other)
+          }
+          for (const { entry } of survivors) this.addEntry(key, record, entry)
+          this.counters.overflowRebuilds++
+        }
       }
       for (const entry of entries) {
         this.addEntry(key, record, entry)
@@ -219,6 +229,23 @@ export class NodeBatchStore implements NodeBatchStoreApi {
       }
     }
     return { vertices, indices, overflow }
+  }
+
+  /** Reclaim dead geometry slots (zero live instances) in-place before growing a batch. */
+  private compactDeadGeometries(record: BatchRecord, incoming: readonly BatchEntry[]): void {
+    const active = new Set<string>()
+    for (const { entry } of record.instances) active.add(geometryKey(entry))
+    for (const entry of incoming) active.add(geometryKey(entry))
+    let freed = false
+    for (const [allocation, packed] of record.geometryIds) {
+      if (active.has(allocation)) continue
+      record.batched.deleteGeometry(packed.id)
+      record.geometryIds.delete(allocation)
+      record.used.vertices -= packed.reservedVertices
+      record.used.indices -= packed.reservedIndices
+      freed = true
+    }
+    if (freed) record.batched.optimize()
   }
 
   private addEntry(key: string, record: BatchRecord, entry: BatchEntry) {
