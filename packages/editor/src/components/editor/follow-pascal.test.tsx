@@ -870,6 +870,43 @@ test('a pause does not carry into the next turn when that turn begins while the 
   expect(poses.length).toBeGreaterThan(posesAfterPause)
 })
 
+test('a follow-up turn that reveals nothing does not let a leftover reveal word lift the pause', async () => {
+  usePointAsk.getState().setBusy(true)
+  await followItem(false, 'stacked', { playMs: 1200 })
+  await act(async () => {
+    useFollowPascal.getState().pause()
+  })
+  const posesAfterPause = poses.length
+
+  // The turn ends mid-reveal; a follow-up turn starts and ends without touching the scene.
+  await act(async () => {
+    usePointAsk.getState().setBusy(false)
+    usePointAsk.getState().setBusy(true)
+    usePointAsk.getState().setBusy(false)
+  })
+  expect(useFollowPascal.getState()).toMatchObject({ building: true, paused: true })
+
+  // The reveal still has words to say, after both turns are over.
+  await act(async () => {
+    runAsSceneCommitAuthor('agent', () =>
+      useScene
+        .getState()
+        .createNode(
+          ItemNode.parse({ ...useScene.getState().nodes.item_follow, id: 'item_leftover' }),
+          'level_roof',
+        ),
+    )
+    sceneRegistry.nodes.set('item_leftover', new Group())
+    for (let at = 50; at <= 4000; at += 50) {
+      driver!.tick(at)
+      await renderer!.advanceFrames(1, 0.02)
+    }
+    await renderer!.advanceFrames(10, 0.1)
+  })
+  expect(useFollowPascal.getState().paused).toBe(true)
+  expect(poses.length).toBe(posesAfterPause)
+})
+
 // The owner, 20 October, on the underground PR: with Follow Pascal on, the basement's opening
 // animation ran again and again while the agent worked. A level below grade is shown with the
 // floors above it hidden and the ground open over it; every pull-back to the finished house

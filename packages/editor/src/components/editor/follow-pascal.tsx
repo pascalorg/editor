@@ -304,6 +304,7 @@ export function FollowPascal() {
       usePointAsk.subscribe((state, before) => {
         if (!before.busy && state.busy) freshTurn.current = true
         if (before.busy && !state.busy) {
+          freshTurn.current = false
           userPausedTurn.current = false
           if (!useFollowPascal.getState().building) presentation.restore()
         }
