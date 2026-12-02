@@ -1,6 +1,10 @@
 'use client'
 
-import type { MaterialCatalogItem, MaterialCategory } from '@pascal-app/core'
+import {
+  getMaterialSwatch,
+  type MaterialCatalogItem,
+  type MaterialCategory,
+} from '@pascal-app/core'
 import {
   applyMaterialPresetToMaterials,
   ensureKtx2Support,
@@ -9,12 +13,25 @@ import {
 import { Button } from '@pascal-app/viewer/ui'
 import { OrbitControls } from '@react-three/drei'
 import { Canvas, useFrame, useThree } from '@react-three/fiber'
-import { Box, Circle, Cylinder, Lamp, Shirt, Sun, Sunset, X } from 'lucide-react'
-import { useEffect, useMemo, useRef, useState } from 'react'
+import {
+  Box,
+  ChevronDown,
+  ChevronUp,
+  Circle,
+  Cylinder,
+  Lamp,
+  Shirt,
+  Sun,
+  Sunset,
+  X,
+} from 'lucide-react'
+import { useCallback, useEffect, useMemo, useRef, useState } from 'react'
 import { GLTFLoader } from 'three/addons/loaders/GLTFLoader.js'
 import { HDRLoader } from 'three/addons/loaders/HDRLoader.js'
 import * as THREE from 'three/webgpu'
+import { materialSwatchStyle } from '../../../lib/material-swatch-style'
 import { playMaterialTap } from '../../../lib/material-tap-sound'
+import { triggerSFX } from '../../../lib/sfx-bus'
 import { Dialog, DialogContent, DialogDescription, DialogTitle } from '../primitives/dialog'
 import { Slider } from '../primitives/slider'
 import { SegmentedControl } from './segmented-control'
@@ -345,16 +362,158 @@ function createRenderer(props: { canvas?: HTMLCanvasElement }) {
 
 type MaterialPreviewDialogProps = {
   item: MaterialCatalogItem | null
+  /** The materials around it; those of its category fill the strip on the right. */
+  items?: MaterialCatalogItem[]
   onClose: () => void
+  /** Switches the preview to another material without leaving it. */
+  onItemChange?: (item: MaterialCatalogItem) => void
   onUse: (item: MaterialCatalogItem) => void
+}
+
+/**
+ * A scrolling column of the category's other materials over the preview's
+ * right edge, about four in view. Picking one swaps the preview in place.
+ */
+function MaterialStrip({
+  current,
+  items,
+  onSelect,
+}: {
+  current: MaterialCatalogItem
+  items: MaterialCatalogItem[]
+  onSelect: (item: MaterialCatalogItem) => void
+}) {
+  const list = useRef<HTMLDivElement>(null)
+  const selected = useRef<HTMLButtonElement>(null)
+  const [canScroll, setCanScroll] = useState({ up: false, down: false })
+
+  // Keep the open material in view, also when the dialog opens deep in the list.
+  // biome-ignore lint/correctness/useExhaustiveDependencies: re-run when the material changes
+  useEffect(() => {
+    selected.current?.scrollIntoView({ block: 'nearest', behavior: 'smooth' })
+  }, [current.id])
+
+  // No scrollbar: an arrow shows at each end that has more materials past it.
+  const updateArrows = useCallback(() => {
+    const element = list.current
+    if (!element) return
+    const up = element.scrollTop > 1
+    const down = element.scrollTop + element.clientHeight < element.scrollHeight - 1
+    setCanScroll((previous) =>
+      previous.up === up && previous.down === down ? previous : { up, down },
+    )
+  }, [])
+  useEffect(() => {
+    const element = list.current
+    if (!element) return
+    updateArrows()
+    const observer = new ResizeObserver(updateArrows)
+    observer.observe(element)
+    return () => observer.disconnect()
+  }, [updateArrows, items])
+
+  const scrollBy = (direction: 1 | -1) => {
+    const element = list.current
+    if (!element) return
+    triggerSFX('sfx:menu-click')
+    // Most of a page, so one material stays in view as a reference.
+    element.scrollBy({ top: direction * element.clientHeight * 0.75, behavior: 'smooth' })
+  }
+
+  const arrowClass =
+    'absolute inset-x-0 z-10 flex h-7 items-center justify-center text-white/85 transition-opacity duration-200 hover:text-white'
+
+  return (
+    <div className="absolute top-14 right-3 bottom-14 w-[5.5rem] overflow-hidden rounded-2xl bg-black/35 backdrop-blur">
+      <button
+        aria-hidden={!canScroll.up}
+        aria-label="Scroll up"
+        className={`${arrowClass} top-0 rounded-t-2xl bg-gradient-to-b from-black/60 to-transparent ${
+          canScroll.up ? 'opacity-100' : 'pointer-events-none opacity-0'
+        }`}
+        onClick={() => scrollBy(-1)}
+        tabIndex={canScroll.up ? 0 : -1}
+        type="button"
+      >
+        <ChevronUp className="size-4" />
+      </button>
+      <div
+        aria-label="Other materials"
+        className="flex h-full flex-col gap-1.5 no-scrollbar overflow-y-auto p-1.5"
+        onScroll={updateArrows}
+        ref={list}
+        role="listbox"
+      >
+        {items.map((candidate) => {
+          const active = candidate.id === current.id
+          return (
+            <button
+              aria-selected={active}
+              className={`group flex shrink-0 flex-col gap-1 rounded-xl p-1 text-left transition-colors ${
+                active ? 'bg-white/20' : 'hover:bg-white/10'
+              }`}
+              key={candidate.id}
+              onClick={() => {
+                if (active) return
+                triggerSFX('sfx:menu-click')
+                onSelect(candidate)
+              }}
+              onMouseEnter={() => triggerSFX('sfx:menu-hover')}
+              ref={active ? selected : undefined}
+              role="option"
+              title={candidate.label}
+              type="button"
+            >
+              <div
+                className={`aspect-square w-full overflow-hidden rounded-lg transition-transform duration-200 ease-out ${
+                  active ? 'ring-2 ring-white' : 'group-hover:scale-[0.96]'
+                }`}
+                style={materialSwatchStyle(getMaterialSwatch(candidate))}
+              />
+              <span
+                className={`truncate px-0.5 font-medium text-[10.5px] ${
+                  active ? 'text-white' : 'text-white/70 group-hover:text-white'
+                }`}
+              >
+                {candidate.label}
+              </span>
+            </button>
+          )
+        })}
+      </div>
+      <button
+        aria-hidden={!canScroll.down}
+        aria-label="Scroll down"
+        className={`${arrowClass} bottom-0 rounded-b-2xl bg-gradient-to-t from-black/60 to-transparent ${
+          canScroll.down ? 'opacity-100' : 'pointer-events-none opacity-0'
+        }`}
+        onClick={() => scrollBy(1)}
+        tabIndex={canScroll.down ? 0 : -1}
+        type="button"
+      >
+        <ChevronDown className="size-4" />
+      </button>
+    </div>
+  )
 }
 
 /**
  * A material on a spinnable shape — a sphere, cube or cylinder, or a shape its
  * type adds (cloth for fabrics) — lit by an HDRI, at any texture scale.
  */
-export function MaterialPreviewDialog({ item, onClose, onUse }: MaterialPreviewDialogProps) {
+export function MaterialPreviewDialog({
+  item,
+  items = [],
+  onClose,
+  onItemChange,
+  onUse,
+}: MaterialPreviewDialogProps) {
   const shapes = useMemo(() => previewShapesFor(item?.category), [item?.category])
+  const siblings = useMemo(
+    () => (item ? items.filter((candidate) => candidate.category === item.category) : []),
+    [item, items],
+  )
+  const showStrip = Boolean(item && onItemChange && siblings.length > 1)
   const [shape, setShape] = useState<PreviewShape>('sphere')
   const [lighting, setLighting] = useState<PreviewLighting>('interior')
   const [exponent, setExponent] = useState(0)
@@ -364,15 +523,17 @@ export function MaterialPreviewDialog({ item, onClose, onUse }: MaterialPreviewD
   const scale = 2 ** exponent
   const onReady = useMemo(() => () => setReady(true), [])
 
-  // Each opened material starts fresh: on its type's first shape, spinning, at ×1.
-  const itemId = item?.id
+  // Opening the dialog starts fresh: on the type's first shape, spinning, at ×1.
+  // Switching materials from the strip keeps the shape, scale and view, so
+  // neighbours compare like for like.
+  const open = item !== null
   const defaultShape = shapes[0] ?? 'sphere'
   useEffect(() => {
-    if (!itemId) return
+    if (!open) return
     setShape(defaultShape)
     setExponent(0)
     setAutoRotate(true)
-  }, [itemId, defaultShape])
+  }, [open, defaultShape])
 
   return (
     <Dialog
@@ -454,6 +615,9 @@ export function MaterialPreviewDialog({ item, onClose, onUse }: MaterialPreviewD
               <X className="size-4" />
             </button>
           </div>
+          {item && onItemChange && showStrip ? (
+            <MaterialStrip current={item} items={siblings} onSelect={onItemChange} />
+          ) : null}
           {/* Lighting: the same material in a room, outdoors in the morning, at sunset. */}
           <div
             aria-label="Lighting"

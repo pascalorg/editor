@@ -181,7 +181,9 @@ export function MaterialPicker({
       </div>
       <MaterialPreviewDialog
         item={previewItem}
+        items={catalogItems}
         onClose={() => setPreviewItem(null)}
+        onItemChange={setPreviewItem}
         onUse={(item) => {
           triggerSFX('sfx:menu-click')
           handleCatalogSelect(item.id)
