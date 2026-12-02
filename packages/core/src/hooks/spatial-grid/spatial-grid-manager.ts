@@ -1,11 +1,17 @@
 import { liftedManualSlab } from '../../lib/floor-construction-lift'
 import { selectSlabSupportForItem, slabSupportsItemFootprint } from '../../lib/item-slab-support'
 import { type PlanAabb, planFootprintAABB, planFootprintCorners } from '../../lib/plan-footprint'
-import { getRenderableSlabPolygon } from '../../lib/slab-polygon'
+import {
+  getRenderableSlabPolygon,
+  type PreparedSlabPolygonContext,
+  prepareSlabPolygonContext,
+  scopeSlabPolygonContext,
+  slabUsesRenderedPolygon,
+} from '../../lib/slab-polygon'
 import { levelBaseElevationAt } from '../../lib/terrain-support'
 import { floorPlacedCollides, nodeRegistry } from '../../registry'
 import { queryNodes } from '../../runtime/node-queries'
-import { editRecord } from '../../runtime/record-edits'
+import { changedNodeKeys, editRecord } from '../../runtime/record-edits'
 import type { AnyNode, AnyNodeId, CeilingNode, ItemNode, SlabNode, WallNode } from '../../schema'
 import { getScaledDimensions, isLowProfileItemSurface } from '../../schema'
 import { getWallTop } from '../../services/storey'
@@ -292,6 +298,7 @@ export class SpatialGridManager {
       else if (node.type === 'ceiling') this.ceilings.set(node.id, node as CeilingNode)
     }
     this.renderedSlabPolygons.clear()
+    this.preparedSlabContexts.clear()
     this.supportInputsRevision += 1
   }
 
@@ -303,9 +310,12 @@ export class SpatialGridManager {
     const levelIdOf = this.levelIdOf
     if (!levelIdOf) return false
     const changed: string[] = []
-    for (const id in after) if (after[id] !== before[id]) changed.push(id)
-    for (const id in before) if (!(id in after)) changed.push(id)
-    if (changed.length > 256) return false
+    for (const id of changedNodeKeys(before, after)) {
+      if (after[id] !== before[id]) {
+        changed.push(id)
+        if (changed.length > 256) return false
+      }
+    }
     for (const id of changed) {
       const previous = before[id]
       const next = after[id]
@@ -402,9 +412,11 @@ export class SpatialGridManager {
    * flows through the manager's create/update/delete handlers.
    */
   private readonly renderedSlabPolygons = new Map<string, Array<[number, number]>>()
+  private readonly preparedSlabContexts = new Map<string, PreparedSlabPolygonContext>()
 
   private invalidateRenderedSlabPolygons(levelId: string) {
     this.supportInputsRevision += 1
+    this.preparedSlabContexts.delete(levelId)
     const slabMap = this.slabsByLevel.get(levelId)
     if (!slabMap) return
     for (const slabId of slabMap.keys()) this.renderedSlabPolygons.delete(slabId)
@@ -467,23 +479,31 @@ export class SpatialGridManager {
   }
 
   private getRenderedSlabPolygon(levelId: string, slab: SlabNode): Array<[number, number]> {
+    if (!slabUsesRenderedPolygon(slab)) return slab.polygon
     const live = this.levelHasLivePreview(levelId)
     if (!live) {
       const cached = this.renderedSlabPolygons.get(slab.id)
       if (cached) return cached
+      let prepared = this.preparedSlabContexts.get(levelId)
+      if (!prepared) {
+        prepared = prepareSlabPolygonContext({
+          walls: this.getLevelWallNodes(levelId),
+          siblingSlabs: [...this.getSlabMap(levelId).values()],
+        })
+        this.preparedSlabContexts.set(levelId, prepared)
+      }
+      const polygon = getRenderableSlabPolygon(slab, scopeSlabPolygonContext(slab, prepared))
+      this.renderedSlabPolygons.set(slab.id, polygon)
+      return polygon
     }
 
     const siblingSlabs: SlabNode[] = []
     for (const other of this.getSlabMap(levelId).values()) {
-      if (other.id !== slab.id) siblingSlabs.push(live ? this.effectiveSlabRecord(other) : other)
+      if (other.id !== slab.id) siblingSlabs.push(this.effectiveSlabRecord(other))
     }
-    const walls = this.getLevelWallNodes(levelId)
-    const polygon = getRenderableSlabPolygon(slab, {
-      walls: live ? walls.map((wall) => this.source.effective(wall)) : walls,
-      siblingSlabs,
-    })
-    if (!live) this.renderedSlabPolygons.set(slab.id, polygon)
-    return polygon
+    const walls = this.getLevelWallNodes(levelId).map((wall) => this.source.effective(wall))
+    const prepared = prepareSlabPolygonContext({ walls, siblingSlabs })
+    return getRenderableSlabPolygon(slab, scopeSlabPolygonContext(slab, prepared))
   }
 
   /**
@@ -1306,6 +1326,7 @@ export class SpatialGridManager {
     this.ceilings.clear()
     this.itemCeilingMap.clear()
     this.renderedSlabPolygons.clear()
+    this.preparedSlabContexts.clear()
     this.supportInputs.clear()
     this.supportInputsRevision += 1
   }

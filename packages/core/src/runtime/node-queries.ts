@@ -13,11 +13,17 @@ const indexedQueries = new WeakMap<
   {
     query: (where: NodePredicate) => AnyNode[]
     orderOf?: (id: string) => number | undefined
+    immutable?: boolean
   }
 >()
+const diffableNodes = new WeakMap<object, (other: object) => Set<string> | undefined>()
 
 export function hasNodeQueries(nodes: object) {
   return indexedQueries.has(nodes)
+}
+
+export function isImmutableNodeRecord(nodes: object) {
+  return indexedQueries.get(nodes)?.immutable === true
 }
 
 /** Retained document versions keep their own query index, including earlier boundaries. */
@@ -25,8 +31,21 @@ export function registerNodeQueries(
   nodes: object,
   query: (where: NodePredicate) => AnyNode[],
   orderOf?: (id: string) => number | undefined,
+  options?: { immutable?: boolean },
 ) {
-  indexedQueries.set(nodes, { query, orderOf })
+  indexedQueries.set(nodes, { query, orderOf, immutable: options?.immutable })
+}
+
+export function registerNodeDiff(
+  nodes: object,
+  diffAgainst: (other: object) => Set<string> | undefined,
+) {
+  diffableNodes.set(nodes, diffAgainst)
+}
+
+export function diffRegisteredNodeRecords(before: object, after: object): Set<string> | undefined {
+  if (before === after) return new Set()
+  return diffableNodes.get(before)?.(after) ?? diffableNodes.get(after)?.(before)
 }
 
 /** A draft keeps existing nodes in their scene order when they enter a query's selection. */

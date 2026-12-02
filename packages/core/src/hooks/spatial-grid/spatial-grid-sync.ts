@@ -2,7 +2,14 @@ import { isDeckSlab } from '../../lib/deck-framing'
 import { resolveLevelId } from '../../lib/node-ancestry'
 import { isFloorPlate } from '../../lib/plate-surface'
 import { subtractPolygonsFromPolygon } from '../../lib/polygon-union'
-import { getRenderableSlabPolygon } from '../../lib/slab-polygon'
+import {
+  getRenderableSlabPolygon,
+  type PreparedSlabPolygonContext,
+  prepareSlabPolygonContext,
+  scopeSlabPolygonContext,
+  slabPolygonContextChanges,
+  slabUsesRenderedPolygon,
+} from '../../lib/slab-polygon'
 import {
   isLevelAtSiteDatum,
   isLevelBaseConsumer,
@@ -51,6 +58,8 @@ export function initSpatialGridSync(): () => void {
 
   // 2. Then subscribe to future changes
   const markDirty = (id: AnyNodeId) => store.getState().markDirty(id)
+  const preparedContextsByLevel = new Map<string, PreparedSlabPolygonContext>()
+  const renderedPolygonCache = new Map<string, [number, number][]>()
 
   // Subscribe to all changes
   const unsubscribeScene = store.subscribeChanges((state, prevState, changedIds) => {
@@ -165,16 +174,35 @@ export function initSpatialGridSync(): () => void {
     }
 
     if (changedRoomSupportLevels.size || changedRoomPolygonsByLevel.size) {
-      for (const node of queryNodes(state.nodes, { type: 'wall' })) {
-        if (node.type !== 'wall') continue
-        const levelId = resolveLevelId(node, state.nodes)
+      const affectedRoomLevels = new Set([
+        ...changedRoomSupportLevels,
+        ...changedRoomPolygonsByLevel.keys(),
+      ])
+      const wallsToCheck: WallNode[] = []
+      const hasNonLevel = [...affectedRoomLevels].some(
+        (levelId) => state.nodes[levelId as AnyNodeId]?.type !== 'level',
+      )
+      if (hasNonLevel) {
+        for (const node of queryNodes(state.nodes, { type: 'wall' })) {
+          if (node.type === 'wall' && affectedRoomLevels.has(resolveLevelId(node, state.nodes))) {
+            wallsToCheck.push(node as WallNode)
+          }
+        }
+      } else {
+        for (const levelId of affectedRoomLevels) {
+          for (const node of queryNodes(state.nodes, { type: 'wall', parentId: levelId })) {
+            if (node.type === 'wall') wallsToCheck.push(node as WallNode)
+          }
+        }
+      }
+      for (const wall of wallsToCheck) {
+        const levelId = resolveLevelId(wall, state.nodes)
         if (changedRoomSupportLevels.has(levelId)) {
-          markDirty(node.id)
+          markDirty(wall.id)
           continue
         }
         const polygons = changedRoomPolygonsByLevel.get(levelId)
         if (!polygons) continue
-        const wall = node as WallNode
         const thickness = wall.thickness ?? DEFAULT_WALL_THICKNESS
         const pad = thickness + Math.abs(wall.curveOffset ?? 0) + 0.05
         const wallMinX = Math.min(wall.start[0], wall.end[0]) - pad
@@ -351,9 +379,18 @@ export function initSpatialGridSync(): () => void {
     // Unchanged slabs can lose an adopted wall band or a sibling seam. Their
     // stored polygons cannot identify objects standing on the former boundary.
     if (changedSlabContextLevels.size === 0) return
-    const beforeContext = slabBoundaryContext(prevState.nodes, changedSlabContextLevels)
-    const afterContext = slabBoundaryContext(state.nodes, changedSlabContextLevels)
-    for (const context of afterContext.values()) {
+    const beforeContext = slabBoundaryContext(
+      prevState.nodes,
+      changedSlabContextLevels,
+      preparedContextsByLevel,
+    )
+    const afterContext = slabBoundaryContext(state.nodes, changedSlabContextLevels, beforeContext)
+    for (const [levelId, context] of afterContext) {
+      preparedContextsByLevel.set(levelId, context.prepared)
+      const previousContext = beforeContext.get(levelId)
+      if (!previousContext || context.slabs.length === 0) continue
+      const slabMayChange = slabPolygonContextChanges(previousContext.prepared, context.prepared)
+      let consumers: AnyNode[] | undefined
       for (const slab of context.slabs) {
         const previous = prevState.nodes[slab.id]
         if (previous?.type !== 'slab') continue
@@ -364,9 +401,12 @@ export function initSpatialGridSync(): () => void {
           slab.holes !== previous.holes
         )
           continue
-        const previousContext = beforeContext.get(resolveLevelId(previous, prevState.nodes))!
-        const beforePolygon = cachedSlabPolygon(previous, previousContext)
-        const afterPolygon = cachedSlabPolygon(slab, context)
+        if (!slabUsesRenderedPolygon(slab) && !slabUsesRenderedPolygon(previous)) continue
+        const constructionChanged =
+          slab.recessed !== previous.recessed || slab.thickness !== previous.thickness
+        if (!constructionChanged && !slabMayChange(slab)) continue
+        const beforePolygon = cachedSlabPolygon(previous, previousContext, renderedPolygonCache)
+        const afterPolygon = cachedSlabPolygon(slab, context, renderedPolygonCache)
         if (
           beforePolygon.length === afterPolygon.length &&
           beforePolygon.every((point, i) => arraysEqual(point, afterPolygon[i]!))
@@ -377,14 +417,10 @@ export function initSpatialGridSync(): () => void {
           ...subtractPolygonsFromPolygon(beforePolygon, [afterPolygon]),
           ...subtractPolygonsFromPolygon(afterPolygon, [beforePolygon]),
         ]
+        if (changedBands.length === 0) continue
+        consumers ??= levelSupportConsumers(state.nodes, levelId)
         for (const polygon of changedBands) {
-          markNodesOverlappingPolygon(
-            resolveLevelId(slab, state.nodes),
-            polygon,
-            state.nodes,
-            markDirty,
-            context.consumers,
-          )
+          markNodesOverlappingPolygon(levelId, polygon, state.nodes, markDirty, consumers)
         }
       }
     }
@@ -711,10 +747,15 @@ export function markCoveringDependentsBelow(
 }
 
 function renderableSlabPolygon(slab: SlabNode, nodes: Record<string, AnyNode>) {
+  if (!slabUsesRenderedPolygon(slab)) return slab.polygon
   const slabLevelId = resolveLevelId(slab, nodes)
   const levelWalls: WallNode[] = []
   const siblingSlabs: SlabNode[] = []
-  for (const node of queryNodes(nodes, { type: ['wall', 'slab'] })) {
+  const candidates =
+    nodes[slabLevelId]?.type === 'level'
+      ? queryNodes(nodes, { type: ['wall', 'slab'], parentId: slabLevelId })
+      : queryNodes(nodes, { type: ['wall', 'slab'] })
+  for (const node of candidates) {
     if (node.type === 'wall' && resolveLevelId(node, nodes) === slabLevelId) {
       levelWalls.push(node as WallNode)
     } else if (
@@ -725,7 +766,8 @@ function renderableSlabPolygon(slab: SlabNode, nodes: Record<string, AnyNode>) {
       siblingSlabs.push(node as SlabNode)
     }
   }
-  return getRenderableSlabPolygon(slab, { walls: levelWalls, siblingSlabs })
+  const prepared = prepareSlabPolygonContext({ walls: levelWalls, siblingSlabs })
+  return getRenderableSlabPolygon(slab, scopeSlabPolygonContext(slab, prepared))
 }
 
 /**
@@ -749,7 +791,7 @@ function markNodesOverlappingPolygon(
   renderedPolygon: [number, number][],
   nodes: Record<string, AnyNode>,
   markDirty: (id: AnyNodeId) => void,
-  candidates: Iterable<AnyNode> = supportCandidates(nodes),
+  candidates: Iterable<AnyNode> = levelSupportConsumers(nodes, slabLevelId),
 ) {
   for (const node of candidates) {
     if (node.type === 'wall') {
@@ -806,39 +848,117 @@ function markNodesOverlappingPolygon(
 type SlabBoundaryContext = {
   walls: WallNode[]
   slabs: SlabNode[]
-  consumers: AnyNode[]
+  prepared: PreparedSlabPolygonContext
   polygons: Map<string, [number, number][]>
 }
 
-function slabBoundaryContext(nodes: Record<string, AnyNode>, levels: Set<string>) {
+function slabBoundaryContext(
+  nodes: Record<string, AnyNode>,
+  levels: Set<string>,
+  previousPrepared?: Map<string, PreparedSlabPolygonContext | SlabBoundaryContext>,
+) {
   const contexts = new Map<string, SlabBoundaryContext>()
-  for (const node of supportCandidates(nodes)) {
-    const floorPlaced = nodeRegistry.get(node.type)?.capabilities?.floorPlaced
-    if (node.type !== 'wall' && node.type !== 'slab' && !floorPlaced) continue
-    const levelId = resolveLevelId(node, nodes)
-    if (!levels.has(levelId)) continue
-    let context = contexts.get(levelId)
-    if (!context) {
-      context = { walls: [], slabs: [], consumers: [], polygons: new Map() }
-      contexts.set(levelId, context)
+  const hasNonLevel = [...levels].some((levelId) => nodes[levelId]?.type !== 'level')
+  const rawByLevel = new Map<string, { walls: WallNode[]; slabs: SlabNode[] }>()
+  for (const levelId of levels) rawByLevel.set(levelId, { walls: [], slabs: [] })
+  if (hasNonLevel) {
+    for (const node of queryNodes(nodes, { type: ['wall', 'slab'] })) {
+      if (node.type !== 'wall' && node.type !== 'slab') continue
+      const levelId = resolveLevelId(node, nodes)
+      const bucket = rawByLevel.get(levelId)
+      if (!bucket) continue
+      if (node.type === 'wall') bucket.walls.push(node)
+      else bucket.slabs.push(node)
     }
-    if (node.type === 'wall') context.walls.push(node)
-    if (node.type === 'slab') context.slabs.push(node)
-    if (node.type === 'wall' || floorPlaced) context.consumers.push(node)
+  } else {
+    for (const levelId of levels) {
+      const bucket = rawByLevel.get(levelId)!
+      for (const node of queryNodes(nodes, { type: ['wall', 'slab'], parentId: levelId })) {
+        if (node.type === 'wall') bucket.walls.push(node)
+        else if (node.type === 'slab') bucket.slabs.push(node)
+      }
+    }
+  }
+  for (const [levelId, { walls, slabs }] of rawByLevel) {
+    const prevEntry = previousPrepared?.get(levelId)
+    const prev = prevEntry && 'prepared' in prevEntry ? prevEntry.prepared : prevEntry
+    const prepared = prepareSlabPolygonContext({ walls, siblingSlabs: slabs }, prev)
+    contexts.set(levelId, { walls, slabs, prepared, polygons: new Map() })
   }
   return contexts
 }
 
-function cachedSlabPolygon(slab: SlabNode, context: SlabBoundaryContext) {
+const slabNodeObjectIds = new WeakMap<object, number>()
+let nextSlabNodeObjectId = 1
+const RENDERED_SLAB_POLYGON_CACHE_LIMIT = 512
+
+function slabNodeObjectId(node: object): number {
+  let id = slabNodeObjectIds.get(node)
+  if (id === undefined) {
+    id = nextSlabNodeObjectId++
+    slabNodeObjectIds.set(node, id)
+  }
+  return id
+}
+
+function cachedSlabPolygon(
+  slab: SlabNode,
+  context: SlabBoundaryContext,
+  lru?: Map<string, [number, number][]>,
+) {
   let polygon = context.polygons.get(slab.id)
   if (!polygon) {
-    polygon = getRenderableSlabPolygon(slab, {
-      walls: context.walls,
-      siblingSlabs: context.slabs.filter((sibling) => sibling.id !== slab.id),
-    })
+    const scoped = scopeSlabPolygonContext(slab, context.prepared)
+    const cacheable =
+      lru !== undefined &&
+      Object.isFrozen(slab) &&
+      scoped.walls.every((wall) => Object.isFrozen(wall)) &&
+      scoped.siblingSlabs.every((sibling) => Object.isFrozen(sibling))
+    if (cacheable) {
+      let key = `${slabNodeObjectId(slab)}|${scoped.siblingBreakTolerance}|`
+      for (let i = 0; i < scoped.walls.length; i++) {
+        if (i > 0) key += ','
+        key += slabNodeObjectId(scoped.walls[i]!)
+      }
+      key += '|'
+      for (let i = 0; i < scoped.siblingSlabs.length; i++) {
+        if (i > 0) key += ','
+        key += slabNodeObjectId(scoped.siblingSlabs[i]!)
+      }
+      const hit = lru.get(key)
+      if (hit) {
+        lru.delete(key)
+        lru.set(key, hit)
+        context.polygons.set(slab.id, hit)
+        return hit
+      }
+      polygon = getRenderableSlabPolygon(slab, scoped)
+      lru.set(key, polygon)
+      if (lru.size > RENDERED_SLAB_POLYGON_CACHE_LIMIT) {
+        const oldest = lru.keys().next().value
+        if (oldest !== undefined) lru.delete(oldest)
+      }
+    } else {
+      polygon = getRenderableSlabPolygon(slab, scoped)
+    }
     context.polygons.set(slab.id, polygon)
   }
   return polygon
+}
+
+function supportConsumerKinds() {
+  const kinds = new Set(['wall'])
+  for (const [kind, def] of nodeRegistry.entries())
+    if (def.capabilities?.floorPlaced) kinds.add(kind)
+  return [...kinds]
+}
+
+function levelSupportConsumers(nodes: Record<string, AnyNode>, levelId: string) {
+  const kinds = supportConsumerKinds()
+  if (nodes[levelId]?.type === 'level') {
+    return queryNodes(nodes, { type: kinds, parentId: levelId })
+  }
+  return queryNodes(nodes, { type: kinds })
 }
 
 function supportCandidates(nodes: Record<string, AnyNode>) {

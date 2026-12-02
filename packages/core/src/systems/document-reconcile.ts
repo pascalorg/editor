@@ -8,6 +8,7 @@ import { resolveLevelId } from '../lib/node-ancestry'
 import { structureLevelsForChange } from '../lib/space-detection'
 import { applyStructureReconciliation } from '../lib/structure-commit'
 import type { SceneNodes } from '../lib/structure-kernel'
+import { changedNodeKeys } from '../runtime/record-edits'
 import type { AnyNode, AnyNodeId } from '../schema'
 import { generateId } from '../schema/base'
 import { roofsKeptOverStorey } from '../services/roof-move'
@@ -59,12 +60,9 @@ export function changedInputs(
     previous !== next &&
     (isInput(previous) || isInput(next)) &&
     !(options.ignoreChildLists && onlyChildListChanged(previous, next))
-  if (options.changedIds) {
-    for (const id of options.changedIds) if (differs(before[id], after[id])) return true
-    return false
+  for (const id of options.changedIds ?? changedNodeKeys(before, after)) {
+    if (differs(before[id], after[id])) return true
   }
-  for (const id in after) if (differs(before[id], after[id])) return true
-  for (const id in before) if (!(id in after) && differs(before[id], undefined)) return true
   return false
 }
 
@@ -178,13 +176,15 @@ export function reconcileDocument(
         // A roof's own child list is an input: a segment added reshapes its footprint.
         const current = nodes()
         const changed: string[] = []
-        for (const id in current)
+        for (const id of changedNodeKeys(roofsFrom, current)) {
           if (
             current[id] !== roofsFrom[id] &&
-            (current[id]?.type === 'roof' || !onlyChildListChanged(roofsFrom[id], current[id]))
+            (!current[id] ||
+              current[id]?.type === 'roof' ||
+              !onlyChildListChanged(roofsFrom[id], current[id]))
           )
             changed.push(id)
-        for (const id in roofsFrom) if (!(id in current)) changed.push(id)
+        }
         if (
           changed.some(
             (id) => isRoofElevationInput(roofsFrom[id]) || isRoofElevationInput(current[id]),

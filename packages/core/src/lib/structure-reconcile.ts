@@ -3,9 +3,9 @@ import { editRecord, recordEdits } from '../runtime/record-edits'
 import type { AnyNode, AnyNodeId } from '../schema'
 import { floorFootprintSupportClass } from './floor-foundation-datum'
 import { createFloorOpeningIndex } from './floor-opening-intent'
+import type { FloorPlatePreviewCache } from './floor-plates'
 import {
   type ExtractedRoom,
-  extractRooms,
   pointToTuple,
   sampleWallPointsForRoomDetection,
   WALL_JUNCTION_TOLERANCE,
@@ -27,6 +27,9 @@ export type SceneStructureInput = {
   levelIds?: string[]
   mintId: StructureIdFactory
   previousNodes?: SceneNodes
+  examinedWallIdsByLevel?: ReadonlyMap<string, ReadonlySet<string>>
+  extractedRoomsByLevel?: ReadonlyMap<string, ExtractedRoom[]>
+  floorPreviewCacheByLevel?: Map<string, FloorPlatePreviewCache>
 }
 export type SceneStructureResult = {
   nodes: SceneNodes
@@ -58,18 +61,20 @@ function affectedWalls(
   children: AnyNode[],
   previousChildren: AnyNode[],
 ) {
-  const changed = new Set(
-    [...children, ...previousChildren]
-      .filter(
-        (node) =>
-          node.type === 'wall' &&
-          JSON.stringify(nodes[node.id]) !== JSON.stringify(previousNodes[node.id]),
-      )
-      .map((node) => node.id),
-  )
+  const changed = new Set<string>()
+  const seen = new Set<string>()
+  for (const node of [...children, ...previousChildren]) {
+    if (node.type !== 'wall' || seen.has(node.id)) continue
+    seen.add(node.id)
+    const next = nodes[node.id]
+    const prev = previousNodes[node.id]
+    if (next !== prev && JSON.stringify(next) !== JSON.stringify(prev)) {
+      changed.add(node.id)
+    }
+  }
   if (!changed.size) return
   const index = new RoomTopologyIndex<ExtractedRoom>({
-    detectRooms: extractRooms,
+    detectRooms: () => [],
     sampleWall: (wall) => sampleWallPointsForRoomDetection(wall).map(pointToTuple),
     junctionTolerance: WALL_JUNCTION_TOLERANCE,
     includeSeparators: false,
@@ -111,6 +116,9 @@ export function reconcileSceneStructure({
   levelIds,
   mintId,
   previousNodes,
+  examinedWallIdsByLevel,
+  extractedRoomsByLevel,
+  floorPreviewCacheByLevel,
 }: SceneStructureInput): SceneStructureResult {
   const draft = hasNodeQueries(nodes) ? editRecord(nodes) : { ...nodes }
   const events: StructureEvent[] = []
@@ -145,26 +153,39 @@ export function reconcileSceneStructure({
           }
       }
     }
-    const wallIds = previousNodes
-      ? affectedWalls(levelId, nodes, previousNodes, children, previousChildren)
-      : undefined
+    let floorPreviewCache = floorPreviewCacheByLevel?.get(levelId)
+    if (floorPreviewCacheByLevel && !floorPreviewCache) {
+      floorPreviewCache = { polygons: new Map() }
+      floorPreviewCacheByLevel.set(levelId, floorPreviewCache)
+    }
     const structure = reconcileLevelStructure({
       levelId,
       nodes: draft,
       mintId,
       previousNodes,
       openingIndex,
+      extractedRooms: extractedRoomsByLevel?.get(levelId),
+      floorPreviewCache,
     })
+    let wallIdsResolved = false
+    let wallIds: ReadonlySet<string> | undefined
+    const getWallIds = () => {
+      if (!wallIdsResolved) {
+        wallIdsResolved = true
+        wallIds = previousNodes
+          ? (examinedWallIdsByLevel?.get(levelId) ??
+            affectedWalls(levelId, nodes, previousNodes, children, previousChildren))
+          : undefined
+      }
+      return wallIds
+    }
     for (const patch of structure.patches) {
       // Preserve the indexed edit's wall scope: remote legacy walls must not
       // become a full-level rebuild merely because their sides were unclassified.
-      if (
-        patch.op === 'update' &&
-        wallIds &&
-        draft[patch.id]?.type === 'wall' &&
-        !wallIds.has(patch.id)
-      )
-        continue
+      if (patch.op === 'update' && draft[patch.id]?.type === 'wall') {
+        const scopedWallIds = getWallIds()
+        if (scopedWallIds && !scopedWallIds.has(patch.id)) continue
+      }
       applyPatch(draft, patch)
     }
     events.push(...structure.events)
@@ -217,37 +238,43 @@ export function reconcileSceneStructure({
         legacyCutsBySurface.set(surfaceId, byPolygon)
       }
   }
-  const levelSet = new Set(levels)
-  for (const surface of queryNodes(draft, { type: ['slab', 'ceiling'] })) {
-    if (
-      (surface.type !== 'slab' && surface.type !== 'ceiling') ||
-      surface.boundary === 'auto' ||
-      !levelSet.has(surface.parentId ?? '')
-    )
-      continue
-    const desired = [...(legacyCutsBySurface.get(surface.id)?.values() ?? [])]
-    const retained = (surface.holes ?? []).flatMap((hole, index) => {
-      const metadata = surface.holeMetadata?.[index]
-      if (metadata?.source !== 'floor-opening')
-        return [{ hole, metadata: metadata ?? { source: 'manual' as const } }]
-      const opening = metadata.openingId ? draft[metadata.openingId] : undefined
-      // An owner's cut map is complete: a surface it no longer names must heal.
-      return opening?.type === 'floor-opening' &&
-        !opening.legacyPlateCuts &&
-        !opening.legacyCeilingCuts
-        ? [{ hole, metadata }]
-        : []
-    })
-    const holes = [...retained, ...desired]
-    if (
-      JSON.stringify([surface.holes ?? [], surface.holeMetadata ?? []]) !==
-      JSON.stringify([holes.map((entry) => entry.hole), holes.map((entry) => entry.metadata)])
-    )
-      draft[surface.id] = {
-        ...surface,
-        holes: holes.map((entry) => entry.hole),
-        holeMetadata: holes.map((entry) => entry.metadata),
-      }
+  for (const levelId of levels) {
+    for (const surface of queryNodes(draft, { type: ['slab', 'ceiling'], parentId: levelId })) {
+      if (
+        (surface.type !== 'slab' && surface.type !== 'ceiling') ||
+        surface.boundary === 'auto' ||
+        surface.parentId !== levelId
+      )
+        continue
+      const desired = [...(legacyCutsBySurface.get(surface.id)?.values() ?? [])]
+      if (
+        desired.length === 0 &&
+        !surface.holeMetadata?.some((metadata) => metadata?.source === 'floor-opening')
+      )
+        continue
+      const retained = (surface.holes ?? []).flatMap((hole, index) => {
+        const metadata = surface.holeMetadata?.[index]
+        if (metadata?.source !== 'floor-opening')
+          return [{ hole, metadata: metadata ?? { source: 'manual' as const } }]
+        const opening = metadata.openingId ? draft[metadata.openingId] : undefined
+        // An owner's cut map is complete: a surface it no longer names must heal.
+        return opening?.type === 'floor-opening' &&
+          !opening.legacyPlateCuts &&
+          !opening.legacyCeilingCuts
+          ? [{ hole, metadata }]
+          : []
+      })
+      const holes = [...retained, ...desired]
+      if (
+        JSON.stringify([surface.holes ?? [], surface.holeMetadata ?? []]) !==
+        JSON.stringify([holes.map((entry) => entry.hole), holes.map((entry) => entry.metadata)])
+      )
+        draft[surface.id] = {
+          ...surface,
+          holes: holes.map((entry) => entry.hole),
+          holeMetadata: holes.map((entry) => entry.metadata),
+        }
+    }
   }
   const patches: NodePatch[] = []
   for (const id of [
@@ -266,11 +293,9 @@ export function reconcileSceneStructure({
     }
     const data: Record<string, unknown> = {}
     for (const key of new Set([...Object.keys(before), ...Object.keys(after)])) {
+      const beforeVal = (before as unknown as Record<string, unknown>)[key]
       const value = (after as unknown as Record<string, unknown>)[key]
-      if (
-        JSON.stringify((before as unknown as Record<string, unknown>)[key]) !==
-        JSON.stringify(value)
-      )
+      if (beforeVal !== value && JSON.stringify(beforeVal) !== JSON.stringify(value))
         data[key] = value
     }
     if (Object.keys(data).length)

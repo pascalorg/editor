@@ -7,6 +7,10 @@ import { sampleWallPointsForRoomDetection } from './room-graph'
 import type { NodePatch, SceneNodes } from './structure-kernel'
 
 export function absorbWallSeparators(nodes: SceneNodes, levelId: string, mintId: () => string) {
+  const separators = queryNodes(nodes, { type: 'separator', parentId: levelId }).filter(
+    (node) => node.type === 'separator' && node.parentId === levelId,
+  )
+  if (!separators.length) return { nodes, patches: [] }
   const walls = queryNodes(nodes, { type: 'wall', parentId: levelId }).filter(
     (n): n is WallNode => n.type === 'wall' && n.parentId === levelId,
   )
@@ -16,7 +20,7 @@ export function absorbWallSeparators(nodes: SceneNodes, levelId: string, mintId:
   })
   const patches: NodePatch[] = []
   const next = hasNodeQueries(nodes) ? editRecord(nodes) : { ...nodes }
-  for (const node of queryNodes(nodes, { type: 'separator', parentId: levelId })) {
+  for (const node of separators) {
     if (node.type !== 'separator' || node.parentId !== levelId) continue
     const [x, y] = node.start,
       dx = node.end[0] - x,

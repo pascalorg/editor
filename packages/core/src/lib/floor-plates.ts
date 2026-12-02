@@ -1,3 +1,4 @@
+import { queryNodes } from '../runtime/node-queries'
 import type { AnyNode } from '../schema'
 import { DEFAULT_SLAB_ELEVATION, SlabNode } from '../schema/nodes/slab'
 import type { SurfaceHoleMetadata } from '../schema/nodes/surface-hole-metadata'
@@ -213,19 +214,25 @@ export function buildFloorPlates({
     }
     return ids
   }
+  const slabsById = new Map(slabs.map((slab) => [slab.id, slab]))
   const eligible = rooms
-    .filter(
-      (room) =>
-        room.zone.spaceRole === 'room' &&
-        room.zone.enclosureStatus !== 'open' &&
-        room.zone.hasFloor !== false &&
-        (room.zone.floor?.support === 'open' ||
-          !slabs.some(
-            (slab) =>
-              slab.id === room.zone.floor?.sourceSlabId &&
-              area(intersection(slabFootprint(room), slabFootprint(slab))) > 1e-4,
-          )),
-    )
+    .filter((room) => {
+      if (
+        room.zone.spaceRole !== 'room' ||
+        room.zone.enclosureStatus === 'open' ||
+        room.zone.hasFloor === false
+      )
+        return false
+      if (room.zone.floor?.support === 'open') return true
+      const sourceSlabId = room.zone.floor?.sourceSlabId
+      if (!sourceSlabId) return true
+      const slab = slabsById.get(sourceSlabId)
+      if (!slab) return true
+      const roomFoot = prepareFootprint(slabFootprint(room), levelId)
+      const slabFoot = footprintOf(slab)
+      if (!boundsOverlap(roomFoot, slabFoot)) return true
+      return !(area(intersection(roomFoot.polygon, slabFoot.polygon)) > 1e-4)
+    })
     .sort((a, b) => a.zone.id.localeCompare(b.zone.id))
   const sources = new Map(
     eligible.map((room) => {
@@ -372,12 +379,25 @@ export function buildFloorPlates({
           .map((footprint) => ({ footprint, group, own }))
       },
     )
-    .filter(
-      ({ footprint, group, own }) =>
-        !own || group.some((room) => area(intersection(slabFootprint(room), footprint)) > 1e-6),
-    )
+    .filter(({ footprint, group, own }) => {
+      if (!own) return true
+      const compFoot = prepareFootprint(footprint, levelId)
+      return group.some((room) => {
+        const roomFoot = prepareFootprint(slabFootprint(room), levelId)
+        return (
+          boundsOverlap(roomFoot, compFoot) &&
+          area(intersection(roomFoot.polygon, footprint)) > 1e-6
+        )
+      })
+    })
     .map(({ footprint, group, own }) => {
-      const members = group.filter((room) => area(intersection(slabFootprint(room), footprint)) > 0)
+      const compFoot = prepareFootprint(footprint, levelId)
+      const members = group.filter((room) => {
+        const roomFoot = prepareFootprint(slabFootprint(room), levelId)
+        return (
+          boundsOverlap(roomFoot, compFoot) && area(intersection(roomFoot.polygon, footprint)) > 0
+        )
+      })
       let source =
         (own ? ownSource(own) : undefined) ??
         existing
@@ -658,25 +678,29 @@ export function buildFloorPlates({
     return polygon
   }
   const authoredVolumes: Array<{ top: number; bottom: number; footprint: Polygon }> = []
-  for (const slab of slabs) {
-    if (
-      slab.boundary === 'auto' ||
-      slab.autoFromWalls ||
-      slab.support === 'open' ||
-      !(
-        slab.associatedZoneIds !== undefined ||
-        rooms.some((room) => room.zone.floor?.sourceSlabId === slab.id)
-      )
+  if (definitions.length > 0) {
+    const sourceSlabIds = new Set(
+      rooms.flatMap((room) =>
+        room.zone.floor?.sourceSlabId ? [room.zone.floor.sourceSlabId] : [],
+      ),
     )
-      continue
-    authoredVolumes.push({
-      top: slab.elevation,
-      bottom: slab.elevation - slab.thickness,
-      footprint: {
-        outer: renderedManualCuts ? manualPolygon(slab) : slab.polygon,
-        holes: slab.holes,
-      },
-    })
+    for (const slab of slabs) {
+      if (
+        slab.boundary === 'auto' ||
+        slab.autoFromWalls ||
+        slab.support === 'open' ||
+        !(slab.associatedZoneIds !== undefined || sourceSlabIds.has(slab.id))
+      )
+        continue
+      authoredVolumes.push({
+        top: slab.elevation,
+        bottom: slab.elevation - slab.thickness,
+        footprint: {
+          outer: renderedManualCuts ? manualPolygon(slab) : slab.polygon,
+          holes: slab.holes,
+        },
+      })
+    }
   }
   let baseComponent = 0
   const ownComponents = new Map<string, number>()
@@ -924,7 +948,7 @@ export function buildFloorPlates({
       }
     if (group.support === 'open') {
       const context = group.members[0]!.context
-      const arrivals = Object.values(nodes ?? {})
+      const arrivals = (nodes ? queryNodes(nodes, { type: 'stair' }) : [])
         .flatMap((node) =>
           node.type === 'stair' && node.deckSlabId === plate.id && node.visible !== false
             ? [stairArrivalOpening(node, nodes!)]

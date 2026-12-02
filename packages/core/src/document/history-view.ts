@@ -1,5 +1,5 @@
 import { matchesNodePredicate, type NodePredicate } from '../runtime/dependencies'
-import { registerNodeQueries } from '../runtime/node-queries'
+import { registerNodeDiff, registerNodeQueries } from '../runtime/node-queries'
 import type { WallNode } from '../schema'
 import type { AnyNode } from '../schema/types'
 import type { SceneSnapshot } from '../store/history-control'
@@ -10,6 +10,71 @@ import {
 } from '../systems/wall/wall-adjacency-index'
 
 const nodeRecords = new WeakMap<object, () => Record<string, AnyNode>>()
+const historyRoots = new WeakMap<object, RecordTree | undefined>()
+const NODES_PREFIX = 'nodes:'
+const NODES_LIMIT = 'nodes;'
+
+function trimToNodesRange(tree: RecordTree | undefined): RecordTree | undefined {
+  while (tree) {
+    if (tree.key < NODES_PREFIX) tree = tree.right
+    else if (tree.key >= NODES_LIMIT) tree = tree.left
+    else return tree
+  }
+  return undefined
+}
+
+function collectNodesInRange(tree: RecordTree | undefined, out: Set<string>): void {
+  if (!tree) return
+  if (tree.key < NODES_PREFIX) {
+    collectNodesInRange(tree.right, out)
+    return
+  }
+  if (tree.key >= NODES_LIMIT) {
+    collectNodesInRange(tree.left, out)
+    return
+  }
+  out.add(tree.key.slice(NODES_PREFIX.length))
+  collectNodesInRange(tree.left, out)
+  collectNodesInRange(tree.right, out)
+}
+
+function splitAt(
+  tree: RecordTree | undefined,
+  key: string,
+): [RecordTree | undefined, RecordTree | undefined, RecordTree | undefined] {
+  if (!tree) return [undefined, undefined, undefined]
+  if (tree.key === key) return [tree.left, tree, tree.right]
+  if (key < tree.key) {
+    const [left, mid, right] = splitAt(tree.left, key)
+    if (right === tree.left) return [left, mid, tree]
+    return [left, mid, { ...tree, left: right }]
+  }
+  const [left, mid, right] = splitAt(tree.right, key)
+  if (left === tree.right) return [tree, mid, right]
+  return [{ ...tree, right: left }, mid, right]
+}
+
+function diffNodeTrees(
+  a: RecordTree | undefined,
+  b: RecordTree | undefined,
+  out: Set<string>,
+): void {
+  a = trimToNodesRange(a)
+  b = trimToNodesRange(b)
+  if (a === b) return
+  if (!a) {
+    collectNodesInRange(b, out)
+    return
+  }
+  if (!b) {
+    collectNodesInRange(a, out)
+    return
+  }
+  const [bLeft, bMid, bRight] = splitAt(b, a.key)
+  if (bMid?.value !== a.value) out.add(a.key.slice(NODES_PREFIX.length))
+  diffNodeTrees(a.left, bLeft, out)
+  diffNodeTrees(a.right, bRight, out)
+}
 
 /** One plain dictionary per retained version, shared by document and store readers. */
 export function materializeNodes(nodes: Record<string, AnyNode>): Record<string, AnyNode> {
@@ -173,10 +238,19 @@ export class HistoryView {
       return typeof value === 'function' ? value() : (value ?? fallback)
     }
     const nodes = this.record<AnyNode>('nodes')
+    const diffAgainst = (other: object): Set<string> | undefined => {
+      if (!historyRoots.has(other)) return undefined
+      const changed = new Set<string>()
+      diffNodeTrees(this.root, historyRoots.get(other), changed)
+      return changed
+    }
+    historyRoots.set(nodes, this.root)
+    registerNodeDiff(nodes, diffAgainst)
     registerNodeQueries(
       nodes,
       (where) => this.query(where),
       (id) => this.entry(`nodes:${id}`)?.order,
+      { immutable: true },
     )
     registerWallAdjacencyQuery(nodes, (wall) => {
       const cells = wallAdjacencyCells(wall)
@@ -198,6 +272,8 @@ export class HistoryView {
             this.entries('nodes:').map((entry) => [entry.key.slice(6), entry.value as AnyNode]),
           ),
         )
+        historyRoots.set(plain, this.root)
+        registerNodeDiff(plain, diffAgainst)
         registerNodeQueries(
           plain,
           (where) =>
@@ -205,6 +281,7 @@ export class HistoryView {
               ? this.query(where)
               : Object.values(plain!).filter((node) => matchesNodePredicate(node, where)),
           (id) => this.entry(`nodes:${id}`)?.order,
+          { immutable: true },
         )
         registerWallAdjacencyQuery(plain, (wall) => wallAdjacencyCandidates(nodes, wall))
       }

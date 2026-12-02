@@ -7,6 +7,7 @@ import { isSpaceDetectionPaused } from '../../lib/space-detection'
 import { deletedSurfaceSupportPatch } from '../../lib/surface-support-references'
 import { nodeRegistry } from '../../registry/registry'
 import { validateNodeRelations } from '../../registry/validate-relations'
+import { queryNodes } from '../../runtime/node-queries'
 import { editRecord } from '../../runtime/record-edits'
 import {
   type AnyNode,
@@ -1124,12 +1125,16 @@ function buildWallMergePlans(
 
   for (const deletedWall of deletedWalls) {
     const junctions: Array<[number, number]> = [deletedWall.start, deletedWall.end]
+    const levelWalls =
+      deletedWall.parentId !== null
+        ? (queryNodes(nodes, { type: 'wall', parentId: deletedWall.parentId }) as WallNode[])
+        : (queryNodes(nodes, { type: 'wall' }) as WallNode[]).filter(
+            (node) => (node.parentId ?? null) === null,
+          )
 
     for (const junction of junctions) {
-      const candidates = Object.values(nodes).filter((node): node is WallNode => {
-        if (node?.type !== 'wall') return false
+      const candidates = levelWalls.filter((node) => {
         if (skippedWallIds.has(node.id) || usedWallIds.has(node.id)) return false
-        if ((node.parentId ?? null) !== (deletedWall.parentId ?? null)) return false
         return getWallEndpointAtPoint(node, junction) !== null
       })
 
@@ -1764,8 +1769,8 @@ export function planNodeDeletion(
     return id
   }
 
-  const nextNodes = { ...scene.nodes }
-  const nextCollections = { ...scene.collections }
+  const nextNodes = editRecord(scene.nodes)
+  const nextCollections = editRecord(scene.collections)
   let nextRootIds = [...scene.rootNodeIds]
 
   // Collect all ids to delete (the requested ids + all their descendants) before
@@ -1904,7 +1909,7 @@ export function planNodeDeletion(
     }
   }
 
-  for (const node of Object.values(nextNodes)) {
+  for (const node of queryNodes(nextNodes, { type: ['fence', 'stair'] })) {
     if (allIds.has(node.id)) continue
     const patch = deletedSurfaceSupportPatch(node, allIds)
     if (!patch) continue
@@ -1914,7 +1919,7 @@ export function planNodeDeletion(
 
   // A deleted door takes its step paint with it, in the same undo step; every
   // other doorway keeps its own.
-  for (const node of Object.values(nextNodes)) {
+  for (const node of queryNodes(nextNodes, { type: 'zone' })) {
     if (node.type !== 'zone' || allIds.has(node.id)) continue
     const pruned = withoutFloorStepOverrideKeys(node, allIds as ReadonlySet<string>)
     if (!pruned) continue
@@ -1927,7 +1932,7 @@ export function planNodeDeletion(
     if (nextNodes[id]?.type === 'zone') deletedZoneIds.add(id)
   }
   if (deletedZoneIds.size > 0) {
-    for (const node of Object.values(nextNodes)) {
+    for (const node of queryNodes(nextNodes, { type: 'unit' })) {
       if (node.type !== 'unit' || allIds.has(node.id)) continue
       const members = node.members.filter((id) => !deletedZoneIds.has(id))
       if (members.length === node.members.length) continue
@@ -2022,9 +2027,15 @@ function collectRefreshedDefaults(
     }
   }
   for (const id of gutterIds) out.add(id)
-  for (const node of Object.values(nodes)) {
-    if (node?.type === 'downspout' && node.gutterId && gutterIds.has(node.gutterId as AnyNodeId)) {
-      out.add(node.id as AnyNodeId)
+  if (gutterIds.size > 0) {
+    for (const node of queryNodes(nodes, { type: 'downspout' })) {
+      if (
+        node?.type === 'downspout' &&
+        node.gutterId &&
+        gutterIds.has(node.gutterId as AnyNodeId)
+      ) {
+        out.add(node.id as AnyNodeId)
+      }
     }
   }
 }

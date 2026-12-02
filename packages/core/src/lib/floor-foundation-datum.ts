@@ -1,5 +1,6 @@
 import { roofFaceShapes } from '../registry/roofs'
 import { queryNodes } from '../runtime/node-queries'
+import { nodeRecordVersion } from '../runtime/record-edits'
 import type { AnyNode, SlabNode } from '../schema'
 import { DEFAULT_SLAB_ELEVATION, MIN_SLAB_THICKNESS } from '../schema/nodes/slab'
 import { wallOverlapsSlabFootprint } from '../systems/slab/slab-support'
@@ -11,7 +12,7 @@ import { isLevelAtSiteDatum } from './terrain-support-query'
 
 const heights = new WeakMap<
   object,
-  Map<string, { sources: AnyNode[]; zoneIds: string; height: number }>
+  Map<string, { version?: number; sources?: AnyNode[]; zoneIds: string; height: number }>
 >()
 
 export function automaticFloorHeight(
@@ -25,17 +26,7 @@ export function supportDerivedFloorHeight(
   nodes: Readonly<Record<string, AnyNode>>,
   plate: SlabNode,
 ): number {
-  const sources = Object.values(nodes).filter(
-    (node) =>
-      node.type === 'site' ||
-      node.type === 'building' ||
-      node.type === 'level' ||
-      (node.parentId === plate.parentId &&
-        (node.type === 'wall' ||
-          node.type === 'separator' ||
-          node.type === 'zone' ||
-          (node.type === 'slab' && !node.autoFromWalls && node.boundary !== 'auto'))),
-  )
+  const version = nodeRecordVersion(nodes)
   const zoneIds = JSON.stringify(plate.zoneIds)
   let memo = heights.get(nodes)
   if (!memo) {
@@ -43,17 +34,34 @@ export function supportDerivedFloorHeight(
     heights.set(nodes, memo)
   }
   const hit = memo.get(plate.id)
-  if (
-    hit &&
-    hit.zoneIds === zoneIds &&
-    hit.sources.length === sources.length &&
-    sources.every((node, i) => node === hit.sources[i])
-  )
+  if (hit && version !== undefined && hit.version === version && hit.zoneIds === zoneIds)
     return hit.height
+  let sources: AnyNode[] | undefined
+  if (version === undefined) {
+    sources = [
+      ...queryNodes(nodes, { type: ['site', 'building', 'level'] }),
+      ...queryNodes(nodes, {
+        type: ['wall', 'separator', 'zone', 'slab'],
+        parentId: plate.parentId,
+      }).filter(
+        (node) => node.type !== 'slab' || (!node.autoFromWalls && node.boundary !== 'auto'),
+      ),
+    ]
+    if (
+      hit?.sources &&
+      hit.zoneIds === zoneIds &&
+      hit.sources.length === sources.length &&
+      sources.every((node, i) => node === hit.sources![i])
+    )
+      return hit.height
+  }
   const placements = automaticRoomBaseElevations(nodes, plate.parentId!)
   const values = (plate.zoneIds ?? []).map((id) => placements.get(id) ?? 0.05)
   const height = values.length ? Math.max(...values) : 0.05
-  memo.set(plate.id, { sources, zoneIds, height })
+  memo.set(
+    plate.id,
+    version !== undefined ? { version, zoneIds, height } : { sources, zoneIds, height },
+  )
   return height
 }
 
@@ -170,7 +178,7 @@ export function resolvedFootprintPlane(
   node: AnyNode,
   storedHeight: number,
 ): number {
-  const lifts = Object.values(nodes).flatMap((plate) =>
+  const lifts = queryNodes(nodes, { type: 'slab', parentId: node.parentId }).flatMap((plate) =>
     plate.type === 'slab' &&
     plate.plateRole === 'base' &&
     plate.parentId === node.parentId &&
@@ -222,7 +230,7 @@ function ceilingSupportInterior(
   let bands = levels.get(base.parentId!)
   if (!bands) {
     bands = union(
-      Object.values(nodes).flatMap((wall) =>
+      queryNodes(nodes, { type: 'wall', parentId: base.parentId }).flatMap((wall) =>
         wall.type === 'wall' && wall.parentId === base.parentId
           ? [wallOpeningBand(wall, 0, 1)]
           : [],

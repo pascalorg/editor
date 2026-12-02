@@ -62,7 +62,7 @@ function clipWallSpan(polygon: Ring, wall: WallNode, t0: number, t1: number): Ri
 function boundaryFootprints(rooms: readonly TopologyRoom[]): WallFootprint[] {
   const context = rooms[0]?.context
   if (!context) return []
-  let miters = miterCache.get(context)
+  let miters = context.miters ?? miterCache.get(context)
   if (!miters) {
     miters = calculateLevelMiters([...context.walls.values()])
     miterCache.set(context, miters)
