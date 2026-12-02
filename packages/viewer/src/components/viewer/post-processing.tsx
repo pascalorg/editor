@@ -2,7 +2,6 @@ import { useFrame, useThree } from '@react-three/fiber'
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react'
 import {
   ACESFilmicToneMapping,
-  type Camera,
   Color,
   Layers,
   Matrix4,
@@ -59,8 +58,10 @@ import { LayerPassIndex, LayerPassNode } from '../../lib/layer-pass'
 import { OVERLAY_LAYER, SCENE_LAYER, scenePassLayers, ZONE_LAYER } from '../../lib/layers'
 import { isLiveFrameHeld } from '../../lib/live-frame-hold'
 import { mergedOutline } from '../../lib/merged-outline-node'
+import { setOverlaySceneDepth } from '../../lib/overlay-scene-depth'
 import { recordPerfSample, timeSpan } from '../../lib/perf-tracks'
 import { PostProcessingResources } from '../../lib/post-processing-resources'
+import { renderDirect } from '../../lib/render-direct'
 import { renderWithSceneMatrices } from '../../lib/scene-matrices'
 import { sceneLightingMask, scenePassMrt } from '../../lib/scene-pass-mrt'
 import { packNormalToRGB, unpackRGBToNormal } from '../../lib/tsl-compat'
@@ -371,6 +372,7 @@ const PostProcessingPasses = ({
   }, [])
 
   const disposePipeline = useCallback(() => {
+    setOverlaySceneDepth(null)
     resourcesRef.current?.dispose()
     resourcesRef.current = null
   }, [])
@@ -553,6 +555,13 @@ const PostProcessingPasses = ({
       // Scene depth is shared by AO, ink, and outlines.
       // The normal MRT is only built when the medium AO, TRAA or ink needs it.
       const scenePassDepth = scenePass.getTextureNode('depth')
+      // Overlay materials that hide or dim behind the scene read its depth (`overlay-scene-depth.ts`).
+      // Only expose a single-sampled depth texture so WGSL `textureSample` stays valid when MSAA is on.
+      const overlayDepth =
+        singleSampled || ((renderer as { samples?: number }).samples ?? 0) <= 1
+          ? scenePass.getTexture('depth')
+          : null
+      setOverlaySceneDepth(overlayDepth)
       const sampleEdgeDepth = createEdgeDepthSampler(scenePassDepth, camera)
       let scenePassNormal: any = null
       if (needsNormalMRT) {
@@ -1008,24 +1017,3 @@ const PostProcessingPasses = ({
 }
 
 export default PostProcessingPasses
-
-/**
- * Without the pipeline there is no overlay composite: the scene draws without the overlay layer,
- * then overlays (selection highlights, room assemblies) draw over it with no scene-depth test,
- * like the composite, whether or not the camera already enables that layer.
- */
-function renderDirect(renderer: any, scene: Scene, camera: Camera) {
-  const mask = camera.layers.mask
-  const autoClear = renderer.autoClear
-  try {
-    camera.layers.disable(OVERLAY_LAYER)
-    renderer.render(scene, camera)
-    camera.layers.set(OVERLAY_LAYER)
-    renderer.autoClear = false
-    renderer.clearDepth()
-    renderer.render(scene, camera)
-  } finally {
-    camera.layers.mask = mask
-    renderer.autoClear = autoClear
-  }
-}

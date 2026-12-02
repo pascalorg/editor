@@ -1,6 +1,6 @@
 'use client'
 
-import { useScene } from '@pascal-app/core'
+import { usePascalI18n, useScene } from '@pascal-app/core'
 import { useViewer } from '@pascal-app/viewer'
 import { useCallback, useEffect, useLayoutEffect, useRef, useState } from 'react'
 import {
@@ -16,7 +16,13 @@ import {
 import { type Dictation, isDictationSupported, startDictation } from '../../lib/point-ask/dictation'
 import { subscribeFrame } from '../../lib/point-ask/frame-loop'
 import { type PlacementState, placeBubble } from '../../lib/point-ask/placement'
-import { freeViewport, projectBox, projectWorld, unionRect } from '../../lib/point-ask/projector'
+import {
+  freeViewportIn,
+  preferredPointViewport,
+  projectBoxIn,
+  projectWorldIn,
+  unionRect,
+} from '../../lib/point-ask/projector'
 import { regionLabel } from '../../lib/point-ask/region'
 import { closeBubble, sendBubble } from '../../lib/point-ask/session'
 import { SpringPair } from '../../lib/point-ask/spring'
@@ -128,6 +134,7 @@ function BubbleView({
   exiting: boolean
   fold: boolean
 }) {
+  const i18n = usePascalI18n()
   const wrap = useRef<HTMLDivElement>(null)
   const bub = useRef<HTMLDivElement>(null)
   const tail = useRef<HTMLSpanElement>(null)
@@ -161,14 +168,15 @@ function BubbleView({
       const current = bubbleRef.current
       const wrapEl = wrap.current
       const bubEl = bub.current
-      const viewport = freeViewport()
+      const vp = current.viewport ?? preferredPointViewport() ?? '3d'
+      const viewport = freeViewportIn(vp)
       if (!(wrapEl && bubEl && viewport)) return
       const area = current.area
       const click = area
         ? { x: area.click.x, y: area.click.y, ok: true }
-        : projectWorld(current.anchor)
+        : projectWorldIn(current.anchor, vp)
       const boxes = current.targets
-        .flatMap((t) => (t.box ? [projectBox(t.box)] : []))
+        .flatMap((t) => (t.box ? [projectBoxIn(t.box, vp)] : []))
         .flatMap((r) => (r ? [r] : []))
       const box = area?.rect ??
         unionRect(boxes) ?? { x0: click.x, y0: click.y, x1: click.x, y1: click.y }
@@ -455,8 +463,26 @@ function BubbleView({
             </span>
           ))}
           {bubble.crop.state === 'ready' && bubble.crop.dataUrl ? (
-            // biome-ignore lint/performance/noImgElement: a data URL the capture just made
-            <img alt="What Pascal will see" className="pa-thumb" src={bubble.crop.dataUrl} />
+            <span
+              className="pa-thumb-wrap"
+              title={
+                bubble.crop.enriched?.segmented
+                  ? i18n._({
+                      id: 'editor.pointAsk.bubble.colourMapCaptured',
+                      message: 'Colour map & scene layers captured',
+                    })
+                  : undefined
+              }
+            >
+              <img alt="What Pascal will see" className="pa-thumb" src={bubble.crop.dataUrl} />
+              {bubble.crop.enriched?.segmented ? (
+                <span aria-hidden className="pa-thumb-mapbadge">
+                  <i style={{ background: '#7dd3fc' }} />
+                  <i style={{ background: '#a99bff' }} />
+                  <i style={{ background: '#fbbf24' }} />
+                </span>
+              ) : null}
+            </span>
           ) : bubble.crop.state === 'failed' ? (
             <span className="pa-nopic">No picture</span>
           ) : null}

@@ -2,9 +2,16 @@
 
 import type { PointAskSubmit, PointCamera } from '@pascal-app/core'
 import { create } from 'zustand'
+import type { EnrichedCapture } from '../lib/enriched-capture/enrich'
 import type { CompareRefusal } from '../lib/point-ask/compare'
 import { createPin, type PinEvent, type PinModel, reducePin } from '../lib/point-ask/pin-machine'
-import type { PointTarget, Rect, ScreenPoint } from '../lib/point-ask/types'
+import type {
+  PointTarget,
+  PointViewport,
+  Rect,
+  ScreenPoint,
+  WorldFootprint,
+} from '../lib/point-ask/types'
 
 // Point and ask's state (the owner, 8 October). Everything the overlay draws comes from here, and
 // everything that changes per frame (positions) is derived from it, not stored in it.
@@ -25,6 +32,7 @@ export type PointHover = {
   /** The surface the pick came through when it picked its room (the "⌥ the wall" line). */
   ambiguous: boolean
   hit: PointHit
+  viewport?: PointViewport
 }
 
 export type PointCrop = {
@@ -33,6 +41,7 @@ export type PointCrop = {
   width?: number
   height?: number
   marked?: boolean
+  enriched?: EnrichedCapture
 }
 
 /** A dragged rectangle (spec 2.3): drawn while the person drags, then settled until the ask goes or is dismissed. */
@@ -54,7 +63,7 @@ export type BubbleArea = {
 
 export type PointBubble = {
   targets: BubbleTarget[]
-  /** Where the finger landed, world metres: the bubble's tail and the pin's spot. */
+  /** The exact point hit, or a dragged region's centre surface hit, in world metres. */
   anchor: [number, number, number]
   hit: PointHit
   gesture: 'click' | 'multi' | 'region'
@@ -68,6 +77,9 @@ export type PointBubble = {
   error: string | null
   /** A region's rectangle, 0-1 of the canvas, when the gesture was a drag. */
   region?: [number, number, number, number]
+  /** Friendly room or level label when pointing freely without an element target. */
+  locationLabel?: string
+  footprint?: WorldFootprint
   /** Set when the bubble is about a region: it is a view, not a selection, so it has no targets. */
   area?: BubbleArea
   /**
@@ -75,10 +87,14 @@ export type PointBubble = {
    * way while the bubble is open and goes when this ask is sent. The chips offer something else.
    */
   changesAsk?: { askId: string; after: string }
+  viewport?: PointViewport
 }
 
 export type PinRecord = {
   model: PinModel
+  /** Persistent host comments open only by click and stay until the host removes them. */
+  behavior?: 'persistent'
+  footprint?: WorldFootprint
   /** The spot in the world at send, so the pin shows where it was planted when its target is gone. */
   anchor: [number, number, number]
   /** The same spot in the first target's own frame, so it rides along when Pascal moves the element. */
@@ -86,6 +102,7 @@ export type PinRecord = {
   /** "Window · Kitchen, north wall": the chat chip's words. */
   label: string
   levelId: string | null
+  viewport?: PointViewport
   before?: PointCrop
   after?: PointCrop
   /** When the pin may retire (ms epoch), set once its turn ends and it is out of the person's way. */
@@ -121,6 +138,8 @@ type PointAskState = {
   behindQueue: boolean
   /** The pin whose card is open (hover or focus of the pin, or its own 4 s opening). */
   cardFor: string | null
+  /** Which viewport's pin opened the card (disambiguates Split 2D+3D). */
+  cardViewport: PointViewport | null
   /** The rectangle being dragged or just released. */
   region: RegionState | null
   /** The ask whose "before" is on screen while a compare control is held, or null. */
@@ -148,7 +167,7 @@ type PointAskState = {
   setPlayful: (playful: boolean) => void
   setBusy: (busy: boolean) => void
   setBehindQueue: (behindQueue: boolean) => void
-  openCard: (askId: string | null) => void
+  openCard: (askId: string | null, viewport?: PointViewport | null) => void
 }
 
 export const usePointAsk = create<PointAskState>((set) => ({
@@ -165,6 +184,7 @@ export const usePointAsk = create<PointAskState>((set) => ({
   busy: false,
   behindQueue: false,
   cardFor: null,
+  cardViewport: null,
   closeKind: 'dismiss',
   region: null,
   comparing: null,
@@ -231,13 +251,24 @@ export const usePointAsk = create<PointAskState>((set) => ({
       if (!state.pins[askId]) return state
       const pins = { ...state.pins }
       delete pins[askId]
-      return { pins, pinOrder: state.pinOrder.filter((id) => id !== askId) }
+      return {
+        pins,
+        pinOrder: state.pinOrder.filter((id) => id !== askId),
+        cardFor: state.cardFor === askId ? null : state.cardFor,
+        cardViewport: state.cardFor === askId ? null : state.cardViewport,
+      }
     }),
   setPlayful: (playful) => set((state) => (state.playful === playful ? state : { playful })),
   setBusy: (busy) => set((state) => (state.busy === busy ? state : { busy })),
   setBehindQueue: (behindQueue) =>
     set((state) => (state.behindQueue === behindQueue ? state : { behindQueue })),
-  openCard: (askId) => set((state) => (state.cardFor === askId ? state : { cardFor: askId })),
+  openCard: (askId, viewport = null) =>
+    set((state) => {
+      const nextViewport = askId ? (viewport ?? null) : null
+      return state.cardFor === askId && state.cardViewport === nextViewport
+        ? state
+        : { cardFor: askId, cardViewport: nextViewport }
+    }),
 }))
 
 /** Whether a new ask waits its turn: a turn runs, or messages already wait in the queue. */

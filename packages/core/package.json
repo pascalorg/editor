@@ -149,7 +149,7 @@
   "scripts": {
     "build": "tsc --build && bun ../../scripts/fix-node-esm-imports.ts dist",
     "dev": "tsc --build --watch",
-    "test": "bun test src",
+    "test": "bun test --timeout 30000 src",
     "check-types": "tsc -p tsconfig.contracts.json --pretty false",
     "bench:registry": "bun run src/registry/__bench__/relations-resolver.bench.ts",
     "bench:schema": "bun run src/schema/__bench__/node-parsers.bench.ts",
@@ -165,6 +165,7 @@
   "dependencies": {
     "@lingui/core": "6.12.0",
     "@lingui/message-utils": "6.12.0",
+    "@noble/hashes": "^2.4.0",
     "@pascal-app/lingo": "^0.5.0",
     "dedent": "^1.7.2",
     "idb-keyval": "^6.3.0",

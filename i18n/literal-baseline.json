@@ -237,9 +237,7 @@
       "snapshot"
     ],
     "packages/editor/src/components/editor/views/host-view.tsx": [
-      "\"{label}\" crashed",
-      "Loading…",
-      "This view isn't available"
+      "\"{label}\" crashed"
     ],
     "packages/editor/src/components/editor/views/plugins-view.tsx": [
       "About",
@@ -353,14 +351,11 @@
     "packages/editor/src/components/ui/command-palette/index.tsx": [
       "Command Palette",
       "Filter options…",
-      "Go to Level",
       "No commands found.",
-      "Rename Level",
       "Rename to",
       "Search actions…",
       "Type a new name above…",
       "Type a new name…",
-      "Wall Mode",
       "back",
       "close",
       "navigate",
@@ -750,6 +745,14 @@
       "Door",
       "Item"
     ],
+    "packages/viewer/src/components/viewer/live-walkthrough-controller.tsx": [
+      "Lights",
+      "door",
+      "door button",
+      "elevator button",
+      "item",
+      "window"
+    ],
     "packages/viewer/src/components/viewer/perf-panel.tsx": [
       "Dock panel to the side",
       "Performance",
@@ -792,14 +795,6 @@
     ],
     "packages/viewer/src/ui/floorplan/floorplan-dimension-renderer.tsx": [
       "override"
-    ],
-    "packages/viewer/src/components/viewer/live-walkthrough-controller.tsx": [
-      "Lights",
-      "door",
-      "door button",
-      "elevator button",
-      "item",
-      "window"
     ]
   }
 }

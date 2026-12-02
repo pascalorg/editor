@@ -192,6 +192,16 @@ export {
   temporarilyHideNodeTypes,
   unionRegisteredNodeBounds,
 } from './lib/hero-pose'
+export * from './lib/id-buffer'
+export {
+  buildIdResolver,
+  ID_BUFFER_MAX_EDGE,
+  type IdPassRequest,
+  type IdPassResult,
+  type IdPassStats,
+  isGlassMaterial,
+  renderIdBuffer,
+} from './lib/id-pass'
 export {
   applyIsolation,
   clearIsolation,
@@ -212,6 +222,7 @@ export {
   ZONE_LAYER,
 } from './lib/layers'
 export { holdLiveFrame } from './lib/live-frame-hold'
+export { materialShows } from './lib/material-shows'
 export {
   applyMaterialPresetToMaterials,
   BLUEPRINT_PALETTE,
@@ -251,6 +262,11 @@ export * from './lib/measurement-label'
 export * from './lib/measurement-presentation'
 export { mergedOutline } from './lib/merged-outline-node'
 export { createNodeTopSurfaceHeightSampler } from './lib/node-top-surface-height'
+export {
+  getOverlaySceneDepth,
+  setOverlaySceneDepth,
+  subscribeOverlaySceneDepth,
+} from './lib/overlay-scene-depth'
 export * from './lib/perf-actions'
 export { type PerfBatchStats, publishPerfBatchStats } from './lib/perf-panel-store'
 export * from './lib/perf-tracks'

@@ -1,4 +1,6 @@
 import { afterEach, beforeEach, describe, expect, test } from 'bun:test'
+import { readFileSync } from 'node:fs'
+import { resolve } from 'node:path'
 import {
   AnyNode,
   DoorNode,
@@ -66,8 +68,8 @@ describe('builtinPlugin', () => {
     expect(plugin.apiVersion).toBe(1)
     await loadPlugin(plugin)
     const kinds = plugin.nodes!.map((definition) => definition.kind)
-    expect(kinds).toHaveLength(56)
-    expect(new Set(kinds).size).toBe(56)
+    expect(kinds).toHaveLength(61)
+    expect(new Set(kinds).size).toBe(61)
     expect([...nodeRegistry.entries()].map(([kind]) => kind).sort()).toEqual(
       AnyNode.options.map(nodeKindOf).sort(),
     )
@@ -106,6 +108,17 @@ describe('builtinPlugin', () => {
       expect(Object.keys(render.extensions ?? {})).toEqual(['pascal:viewer'])
     }
   })
+})
+
+test('the kind-switch Biome rule names every built-in kind', () => {
+  const rule = readFileSync(
+    resolve(import.meta.dir, '../../../scripts/biome/kind-switch.grit'),
+    'utf8',
+  )
+  const listed = new Set(/\(\?:([a-z|-]+)\)\['\\"\]\$/.exec(rule)?.[1]?.split('|'))
+  expect(
+    builtinPlugin.nodes.map((definition) => definition.kind).filter((kind) => !listed.has(kind)),
+  ).toEqual([])
 })
 
 test('the render entry alone draws the read-only plan of built-in kinds', async () => {
@@ -220,7 +233,17 @@ test.each([
     const { familyForNode } = await import('@pascal-app/viewer')
     const restore = nodeRegistry._snapshot()
     const taxonomy: Record<string, string[]> = {
-      site: ['site', 'fence', 'fence-gate', 'fence-opening'],
+      site: [
+        'site',
+        'fence',
+        'fence-gate',
+        'fence-opening',
+        'hedge',
+        'planting',
+        'rock',
+        'tree',
+        'lawn',
+      ],
       floors: ['slab'],
       walls: ['wall'],
       structure: ['beam', 'column', 'block'],
