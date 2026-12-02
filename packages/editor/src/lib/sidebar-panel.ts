@@ -110,12 +110,13 @@ function changeHeaderOwner(panelId: string, by: 1 | -1): void {
 export function useOwnSidebarPanelHeader(options?: { minWidth?: number }): void {
   const panelId = useContext(SidebarPanelSlot)
   const minWidth = options?.minWidth
-  // A panel laid out for a wider column opens at that width; the person can still narrow it.
+  // A panel laid out for a wider column opens the tool column (the one that gives a slot) at that
+  // width; the person can still narrow it.
   useEffect(() => {
-    if (!minWidth) return
+    if (!(panelId && minWidth)) return
     const sidebar = useSidebarStore.getState()
     if (sidebar.width < minWidth) sidebar.setWidth(minWidth)
-  }, [minWidth])
+  }, [minWidth, panelId])
   // Before paint: the column never shows its title row for a frame over the panel's own.
   useLayoutEffect(() => {
     if (!panelId) return
