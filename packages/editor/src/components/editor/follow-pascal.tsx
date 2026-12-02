@@ -143,6 +143,8 @@ export function FollowPascal() {
   const last = useRef<FollowWant | null>(null)
   const resuming = useRef(false)
   const userPausedTurn = useRef(false)
+  /** A turn has begun since the last word: a pause from before it does not hold, even mid-build. */
+  const freshTurn = useRef(false)
   const over = useRef<ReturnType<typeof setTimeout> | null>(null)
   const scratch = useRef(new Vector3())
   const nextSightCheck = useRef(0)
@@ -225,6 +227,8 @@ export function FollowPascal() {
     const hear = (event: RevealEvent) => {
       const store = useFollowPascal.getState()
       if (over.current) clearTimeout(over.current)
+      const fresh = freshTurn.current
+      freshTurn.current = false
       if (!store.building) {
         if (userPausedTurn.current && usePointAsk.getState().busy) {
           useFollowPascal.setState({ building: true })
@@ -232,6 +236,10 @@ export function FollowPascal() {
           userPausedTurn.current = false
           store.beginBuild()
         }
+        follower.current.reset()
+        synced.current = false
+      } else if (fresh && store.paused && !userPausedTurn.current) {
+        store.beginBuild()
         follower.current.reset()
         synced.current = false
       }
@@ -271,8 +279,9 @@ export function FollowPascal() {
           userPausedTurn.current = false
           resuming.current = true
         }
-        if (!before.paused && state.paused && usePointAsk.getState().busy) {
-          userPausedTurn.current = true
+        if (!before.paused && state.paused) {
+          freshTurn.current = false
+          if (usePointAsk.getState().busy) userPausedTurn.current = true
         }
         if ((before.on && !state.on) || (!before.paused && state.paused)) {
           flying.current = false
@@ -293,6 +302,7 @@ export function FollowPascal() {
   useEffect(
     () =>
       usePointAsk.subscribe((state, before) => {
+        if (!before.busy && state.busy) freshTurn.current = true
         if (before.busy && !state.busy) {
           userPausedTurn.current = false
           if (!useFollowPascal.getState().building) presentation.restore()
