@@ -20,83 +20,16 @@ import {
 } from '@pascal-app/editor'
 import { useViewer } from '@pascal-app/viewer'
 import { Copy, Move, RotateCcw, Trash2 } from 'lucide-react'
-import {
-  type ReactNode,
-  useCallback,
-  useEffect,
-  useRef,
-  useState,
-  useSyncExternalStore,
-} from 'react'
-import {
-  robotDescriptionsGeneration,
-  shippedRobotDescription,
-  subscribeRobotDescriptions,
-} from './descriptions'
-import { holdRobotDescription } from './load'
+import { type ReactNode, useCallback, useRef, useSyncExternalStore } from 'react'
+import { robotHostInspects, subscribeRobotHostInspector } from './host'
+import { posableRobotJoints, robotJointValues, useRobotDescription } from './posing'
 import { robotPlacement } from './stored-placement'
-import type { RobotDescription, RobotJoint } from './urdf'
+import type { RobotJoint } from './urdf'
 
 const DEGREES = 180 / Math.PI
 
 /** An angle in degrees shown within (−180°, 180°]: the same turn. */
 const wrapDegrees = (degrees: number) => 180 - ((((180 - degrees) % 360) + 360) % 360)
-
-/**
- * A robot's stored joint values that are values: own entries with finite numbers (a stored node is
- * not parsed when a scene opens, so this is not assumed).
- */
-function jointValuesOf(stored: unknown): Array<[string, number]> {
-  if (!stored || typeof stored !== 'object') return []
-  return Object.entries(stored).filter(
-    (entry): entry is [string, number] => typeof entry[1] === 'number' && Number.isFinite(entry[1]),
-  )
-}
-
-/** The joints a person poses: those that move on their own (not mimic, fixed, floating or planar). */
-function posableJoints(description: RobotDescription): RobotJoint[] {
-  return description.joints.filter(
-    (joint) =>
-      !joint.mimic &&
-      (joint.type === 'revolute' || joint.type === 'prismatic' || joint.type === 'continuous'),
-  )
-}
-
-type DescriptionState = { key: string; description: RobotDescription | null }
-
-/**
- * The selected robot's description, the one the renderer draws (one shared load, held while the
- * panel shows it, read again when the host's resolver changes); a shipped one is known at once.
- * Null until known, or when it cannot be had.
- */
-function useRobotDescription(reference: unknown) {
-  const generation = useSyncExternalStore(
-    subscribeRobotDescriptions,
-    robotDescriptionsGeneration,
-    robotDescriptionsGeneration,
-  )
-  const key = reference === undefined ? '' : `${generation} ${JSON.stringify(reference)}`
-  const [state, setState] = useState<DescriptionState>({ key: '', description: null })
-  useEffect(() => {
-    if (!key) return
-    let cancelled = false
-    const hold = holdRobotDescription(JSON.parse(key.slice(key.indexOf(' ') + 1)))
-    hold.loaded.then(
-      ({ description }) => {
-        if (!cancelled) setState({ key, description })
-      },
-      () => {
-        if (!cancelled) setState({ key, description: null })
-      },
-    )
-    return () => {
-      cancelled = true
-      hold.release()
-    }
-  }, [key])
-  if (state.key === key && state.description) return state.description
-  return key ? shippedRobotDescription(reference) : null
-}
 
 function Fact({ label, value }: { label: ReactNode; value: ReactNode }) {
   return (
@@ -111,6 +44,12 @@ function Fact({ label, value }: { label: ReactNode; value: ReactNode }) {
 
 export default function RobotPanel() {
   const i18n = usePascalI18n()
+  // A host that inspects robots in its own surface shows this panel's content there.
+  const hostInspects = useSyncExternalStore(
+    subscribeRobotHostInspector,
+    robotHostInspects,
+    robotHostInspects,
+  )
   const selectedId = useViewer((state) => state.selection.selectedIds[0]) as AnyNodeId | undefined
   const setSelection = useViewer((state) => state.setSelection)
   const setMovingNode = useEditor((state) => state.setMovingNode)
@@ -154,7 +93,7 @@ export default function RobotPanel() {
   const jointValuesWith = useCallback(
     (name: string, value: number) => ({
       jointValues: Object.fromEntries([
-        ...jointValuesOf(storedRef.current?.jointValues),
+        ...robotJointValues(storedRef.current?.jointValues),
         [name, value],
       ]),
     }),
@@ -177,11 +116,11 @@ export default function RobotPanel() {
     setSelection({ selectedIds: [] })
   }, [selectedId, setSelection])
 
-  if (!(node && node.type === 'robot' && selectedId)) return null
+  if (hostInspects || !(node && node.type === 'robot' && selectedId)) return null
 
-  const joints = description ? posableJoints(description) : null
+  const joints = description ? posableRobotJoints(description) : null
   const placed = robotPlacement(node)
-  const storedJoints = jointValuesOf(node.jointValues)
+  const storedJoints = robotJointValues(node.jointValues)
   const storedValues = new Map(storedJoints)
   const reference = RobotDescriptionRef.safeParse(node.description)
 

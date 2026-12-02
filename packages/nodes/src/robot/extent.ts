@@ -1,5 +1,6 @@
 import type { FloorPlacedFootprint, RobotNode } from '@pascal-app/core'
 import { shippedRobotDescription } from './descriptions'
+import { robotStatedExtent } from './host'
 import { robotExtent } from './kinematics'
 import { robotPlacement } from './stored-placement'
 import type { Vec3 } from './urdf'
@@ -7,19 +8,21 @@ import type { Vec3 } from './urdf'
 type RobotNodeExtent = { min: Vec3; max: Vec3; known: boolean }
 
 /**
- * Until a robot's embodiment states its footprint, a description with no extent known
- * synchronously (a host's, a URL's, one with meshes, or any while a host resolver may answer for
- * it) stands in a 0.6 × 0.6 m box, 1 m tall, centred on the node.
+ * A description with no extent known synchronously (a host's, a URL's, one with meshes, or any
+ * while a host resolver may answer for it), whose host states none either, stands in a
+ * 0.6 × 0.6 m box, 1 m tall, centred on the node.
  */
 const FALLBACK: RobotNodeExtent = { min: [-0.3, 0, -0.3], max: [0.3, 1, 0.3], known: false }
 
 /**
- * What the robot occupies in its own frame, posed as authored (`jointValues`): the extent of its
- * shipped description, else the fallback box. The footprint and the plan symbol both read it.
+ * What the robot occupies in its own frame: the extent of its shipped description posed as
+ * authored (`jointValues`), else what the host's catalog measured for it standing, else the
+ * fallback box. The footprint and the plan symbol both read it.
  */
 export function robotNodeExtent(node: RobotNode): RobotNodeExtent {
   const description = shippedRobotDescription(node.description)
-  const extent = description ? robotExtent(description, node.jointValues) : null
+  const extent =
+    (description ? robotExtent(description, node.jointValues) : null) ?? robotStatedExtent(node)
   return extent ? { ...extent, known: true } : FALLBACK
 }
 

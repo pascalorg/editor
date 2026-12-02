@@ -34,6 +34,7 @@ import {
   subscribeRobotDescriptions,
 } from './descriptions'
 import { robotNodeExtent } from './extent'
+import { publishRobotLoadStatus } from './host'
 import { ROBOT_LOAD_DEADLINE_MS } from './limits'
 import { holdRobotDescription } from './load'
 import { buildRobotObject, drawnParts, type RobotObject } from './object'
@@ -118,6 +119,9 @@ export function RobotModel({
     setDrawn(null)
     setDrawable(false)
     setUnavailable(false)
+    // A ghost is the tool's preview, not a robot in the project: it has no status to report.
+    if (!ghost) publishRobotLoadStatus(nodeId, { state: 'loading' })
+    let failure: 'empty' | 'unreadable' | null = null
 
     const draw = async () => {
       const { location, description } = await untilAborted(hold.loaded, deadline.signal)
@@ -147,6 +151,7 @@ export function RobotModel({
       if (deadline.signal.aborted) missing.push((deadline.signal.reason as Error).message)
       setDrawable(parts > 0)
       if (parts === 0) {
+        failure = 'empty'
         setUnavailable(true)
         warnOnce(descriptionKey, `${name} has nothing to draw and is shown as a box`)
       }
@@ -161,11 +166,22 @@ export function RobotModel({
           descriptionKey,
           `${name} is drawn as a box: ${error instanceof Error ? error.message : String(error)}`,
         )
+        failure = 'unreadable'
         setUnavailable(true)
       })
       .finally(() => {
+        const timedOut = deadline.signal.aborted && !abandon.signal.aborted
         deadline.done()
         if (abandon.signal.aborted || loads.current !== load) return
+        if (!ghost)
+          publishRobotLoadStatus(
+            nodeId,
+            timedOut
+              ? { state: 'failed', reason: 'deadline' }
+              : failure
+                ? { state: 'failed', reason: failure }
+                : { state: 'loaded' },
+          )
         invalidate()
         settled.current?.(true)
       })
@@ -174,6 +190,7 @@ export function RobotModel({
       abandon.abort()
       deadline.done()
       hold.release()
+      if (!ghost) publishRobotLoadStatus(nodeId, null)
       // A batched copy holds this robot's geometry and materials: it lets go before they are freed.
       releaseFromBatch(nodeId)
       current?.appearance.dispose()
@@ -240,6 +257,20 @@ function RobotPlaceholder({
   )
 }
 
+const UPRIGHT: readonly [number, number] = [0, 0]
+
+/**
+ * How far a robot leans, as live state gives it (`tilt: [roll, pitch]`, radians, applied after
+ * its yaw: roll about its length, pitch nose up): a body on a staircase, or one that has gone
+ * over. It is never stored: a robot at rest in a project is upright.
+ */
+function robotTilt(override: unknown): readonly [number, number] {
+  const tilt = (override as { tilt?: unknown } | undefined)?.tilt
+  return Array.isArray(tilt) && Number.isFinite(tilt[0]) && Number.isFinite(tilt[1])
+    ? (tilt as [number, number])
+    : UPRIGHT
+}
+
 const RobotRenderer = ({ node }: { node: RobotNode }) => {
   const ref = useRef<Group>(null!)
   const override = useLiveNodeOverrides((state) => state.get(node.id as AnyNodeId))
@@ -264,13 +295,14 @@ const RobotRenderer = ({ node }: { node: RobotNode }) => {
   // Pending from the moment the root exists: a robot is settled only once a load has ended.
   const [userData] = useState(() => ({ robotSettled: false }))
   const placed = robotPlacement(effective)
+  const tilt = robotTilt(override)
 
   return (
     <group
       {...handlers}
       position={liveTransform?.position ?? placed.position}
       ref={ref}
-      rotation={[0, liveTransform?.rotation ?? placed.rotation, 0]}
+      rotation={[tilt[0], liveTransform?.rotation ?? placed.rotation, tilt[1], 'YXZ']}
       userData={userData}
       visible={effective.visible !== false}
     >

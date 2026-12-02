@@ -10,7 +10,7 @@ A robot is a node kind like any other (proposed E-021): placed, saved, undone an
 
 | Field | Meaning |
 | --- | --- |
-| `position` | Level-local metres. Y is the height above the floor under it: 0 stands on it, a drone parks higher, and moving it keeps that height. |
+| `position` | Level-local metres. Y is the height of the robot's root link above the floor under it, and moving it keeps that height: 0 for a robot whose root is at its base, the height its trunk stands at for a legged one, higher for a parked drone. |
 | `rotation` | Yaw about +Y in radians ([frames](frames.md)). The robot's forward is its frame's +X. |
 | `embodiment` | What the robot is: a namespaced id (`maker:model`), default `pascal:sample-arm`. |
 | `description` | What draws and articulates it: `{ source, id, format: 'urdf', url?, packages? }`. |
@@ -98,11 +98,25 @@ What waits on that mark, robots and items alike: the viewer's scene-ready counts
 
 ## Footprint and plan
 
-A robot is floor-placed: the slab under its footprint lifts it, and its stored Y stays its height above that floor. The footprint and the plan symbol both come from the robot's extent at its authored pose: for a shipped description, `robotExtent` of it; for any other (a host's, a URL's, one with meshes), whose extent is unknown without reading files, a 0.6 × 0.6 m box 1 m tall centred on the node, drawn dashed in the plan, until the embodiment states a footprint. While a host resolver that may answer for `pascal` is configured (one with no `sources`, or with `pascal` among them) the shipped sample's extent counts as unknown too. The plan shows that extent, a chevron toward the robot's forward and the point it stands on.
+A robot is floor-placed: the slab under its footprint lifts it, and its stored Y stays its height above that floor. The footprint and the plan symbol both come from the robot's extent: for a shipped description, `robotExtent` of it at its authored pose; for any other (a host's, a URL's, one with meshes), whose extent is unknown without reading files, what the host's catalog measured for it standing (`configureRobotExtents`), else a 0.6 × 0.6 m box 1 m tall centred on the node, drawn dashed in the plan. While a host resolver that may answer for `pascal` is configured (one with no `sources`, or with `pascal` among them) the shipped sample's extent counts as unknown too. The plan shows that extent, a chevron toward the robot's forward and the point it stands on.
 
 ## By hand
 
 The robot tool places the default robot on the floor (Y 0) where the cursor is, in 3D or in the plan, turned with R and T before the click, in one undo step; the 3D ghost stands on the selected storey. A host's Build panel lists it from its definition (a plan tool, `paletteSection: 'structure'`): the standalone editor's palette shows a Robot tile under Advanced; a host that keeps its own tile list adds it there. The inspector edits its position (Y included), its yaw in degrees, and one control per joint that moves on its own: revolute in degrees and prismatic in metres within their limits (an infinite limit leaves that side open), a continuous joint, or a revolute one unbounded both ways, edited as its stored turn without bounds and read out within ±180° (a step from 270° stores 271°, though it reads −89°); the yaw is read out within ±180° and edited without bounds; mimic and fixed joints are not shown. Changes preview live and are written once per gesture; Reset pose clears `jointValues`. Moving a robot (its 3D handle, the plan, the generic move tool through `movable.resolvePosition`) keeps its stored height, whatever surface the pointer crosses.
+
+**Live state.** A robot that is moved without being edited (a preview, a run a host plays) is drawn from live state, never from a write: `useLiveTransforms` gives its position and yaw, and `useLiveNodeOverrides` its `jointValues` and a `tilt: [roll, pitch]` in radians, applied after the yaw (roll about its length, pitch nose up), for a body that leans on a staircase or has gone over. Clearing them puts it back as stored, upright. A robot with either is drawn on its own, out of the batch.
+
+## A host's own robot surface
+
+A host that gives robots a place of their own (a catalog, the robots in the project) shares four things with the kind, all from `@pascal-app/nodes` and none of them React or three.js:
+
+- `setRobotToPlace({ embodiment, description, name?, jointValues?, height? })` chooses the robot the placement tool places; null goes back to the default one. The tool and its ghost follow the choice. `jointValues` is the pose it is placed in and `height` how high its root link stands above the floor in that pose: a quadruped's root is its trunk, so its catalog places it legs folded with its trunk that high and its feet meet the floor. `height` is where the click puts the node (its `position` Y), not a field of it.
+- `robotLoadStatus(nodeId)` with `subscribeRobotLoadStatus` says how a placed robot's model stands, as its renderer reports it: `loading`, `loaded`, or `failed` with `deadline` (the load did not end in time), `empty` (nothing to draw) or `unreadable` (not resolved or not read). A robot nothing draws yet reads as loading; the tool's ghost reports nothing.
+- `setRobotHostInspector(true)` says the host inspects a selected robot itself, and the kind's inspector stays out of the way until it is released.
+
+- `configureRobotExtents(lookup)` states what a robot occupies in its own frame (`{ min, max }`, metres, standing) when the host's catalog measured it; null removes it. Set at boot, before a robot is drawn.
+
+`useRobotDescription`, `posableRobotJoints`, `robotJointValues`, `robotPlacement` and `robotNodeExtent` are what the kind's inspector reads a robot with, exported so a host's surface shows the same joints, pose and floor space.
 
 ## Stored robots
 
@@ -119,7 +133,7 @@ Opening a scene keeps every built-in node as stored: the load fills missing fiel
 - A host resolver is called as given: work it does on its own (its own requests) is outside the robot's signal and limits; only its answer is held to them.
 - Collision geometry is read but not drawn.
 - Floating and planar joints rest at their origin: one number per joint cannot author them.
-- A description that is not shipped has the fallback footprint, and a reaching arm's footprint can elect a slab it only reaches over.
+- A description that is neither shipped nor measured by its host has the fallback footprint; a measured one keeps its standing extent whatever pose it is saved in; and a reaching arm's footprint can elect a slab it only reaches over.
 - No vertical drag handle: a robot's height is edited in the inspector.
 - No byte or geometry budget for a single large mesh file.
 - Cross-project paste copies the artifacts of scripted nodes only: a robot whose `description.url` is an `artifact://` URL keeps the URL but not its file.
