@@ -169,6 +169,7 @@ export class ViewerEngine implements ViewerEngineContract {
   private frameErrorReported = false
   private resourcesReleased = false
   private executingFrame = false
+  private timestampResolveInFlight = false
   private paused: boolean
   private externalLoop: boolean
 
@@ -547,6 +548,7 @@ export class ViewerEngine implements ViewerEngineContract {
       this.phaseListeners[phase].clear()
     }
     this.renderPass = null
+    this.timestampResolveInFlight = false
   }
 
   private async initialize(options: ViewerEngineOptions): Promise<void> {
@@ -785,9 +787,13 @@ export class ViewerEngine implements ViewerEngineContract {
     // Off unless the backend enabled timestamp queries (device advertised 'timestamp-query').
     if (rendererLike.backend?.trackTimestamp !== true) return
     installGpuPassTiming(renderer as unknown as Parameters<typeof installGpuPassTiming>[0])
-    rendererLike
-      .resolveTimestampsAsync?.(TimestampQuery.RENDER)
-      ?.then((ms) => {
+    if (this.timestampResolveInFlight) return
+    const pendingResolve = rendererLike.resolveTimestampsAsync?.(TimestampQuery.RENDER)
+    if (!pendingResolve) return
+    this.timestampResolveInFlight = true
+    pendingResolve
+      .then((ms) => {
+        this.timestampResolveInFlight = false
         if (this.disposed) return
         if (typeof ms === 'number' && Number.isFinite(ms) && ms > 0) {
           this.publishPerfSample('gpu-render', ms)
@@ -802,6 +808,7 @@ export class ViewerEngine implements ViewerEngineContract {
         }
       })
       .catch(() => {
+        this.timestampResolveInFlight = false
         // Query pool disposed mid-flight — nothing to report.
       })
   }

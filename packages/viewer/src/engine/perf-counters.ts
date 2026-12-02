@@ -43,6 +43,16 @@ function readRendererInfo(renderer: WebGPURenderer | null): RendererInfoLike | u
   return (renderer as unknown as { info?: RendererInfoLike } | null)?.info
 }
 
+function findPropertyDescriptor(obj: object, key: PropertyKey): PropertyDescriptor | undefined {
+  let current: object | null = obj
+  while (current !== null) {
+    const desc = Object.getOwnPropertyDescriptor(current, key)
+    if (desc) return desc
+    current = Object.getPrototypeOf(current)
+  }
+  return undefined
+}
+
 function averageOf(bucket: PerfCounterBucket | undefined): number | null {
   if (!bucket || bucket.count === 0) return null
   return bucket.totalMs / bucket.count
@@ -132,45 +142,54 @@ export class EnginePerfCollector {
     // Temporarily observe `info.reset()` during the draw so per-render or
     // multi-pass resets are distinguished from zero-draw accumulation, even
     // when a pass resets and draws the exact same count as the previous frame.
-    const ownReset = info ? Object.getOwnPropertyDescriptor(info, 'reset') : undefined
-    const canWrapReset =
-      info !== undefined &&
-      typeof info.reset === 'function' &&
-      (ownReset
-        ? ownReset.configurable === true || ownReset.writable === true
-        : Object.isExtensible(info))
-    if (canWrapReset && info && typeof info.reset === 'function') {
-      const originalReset = info.reset
-      const collector = this
-      info.reset = function (this: unknown, ...args: []) {
-        const currentDraws = info.render?.drawCalls ?? 0
-        const currentTriangles = info.render?.triangles ?? 0
-        if (!collector.resetObserved) {
-          collector.accumulatedResetDraws += Math.max(
-            0,
-            currentDraws - collector.pendingRenderStartDraws,
-          )
-          collector.accumulatedResetTriangles += Math.max(
-            0,
-            currentTriangles - collector.pendingRenderStartTriangles,
-          )
-          collector.resetObserved = true
-        } else {
-          collector.accumulatedResetDraws += currentDraws
-          collector.accumulatedResetTriangles += currentTriangles
-        }
-        return originalReset.apply(this, args)
-      }
-      this.restoreResetHook = () => {
-        if (ownReset) {
-          if (ownReset.configurable) {
-            Object.defineProperty(info, 'reset', ownReset)
-          } else {
-            info.reset = originalReset
+    // Skip wrapping if `reset` is non-writable, getter-only, or otherwise cannot
+    // be safely assigned — telemetry must never abort rendering.
+    if (info) {
+      try {
+        const ownReset = Object.getOwnPropertyDescriptor(info, 'reset')
+        const resetDescriptor = ownReset ?? findPropertyDescriptor(info, 'reset')
+        const canWrapReset =
+          resetDescriptor !== undefined &&
+          resetDescriptor.writable === true &&
+          typeof resetDescriptor.value === 'function' &&
+          (ownReset !== undefined || Object.isExtensible(info))
+        if (canWrapReset) {
+          const originalReset = resetDescriptor.value as () => void
+          const collector = this
+          info.reset = function (this: unknown, ...args: []) {
+            const currentDraws = info.render?.drawCalls ?? 0
+            const currentTriangles = info.render?.triangles ?? 0
+            if (!collector.resetObserved) {
+              collector.accumulatedResetDraws += Math.max(
+                0,
+                currentDraws - collector.pendingRenderStartDraws,
+              )
+              collector.accumulatedResetTriangles += Math.max(
+                0,
+                currentTriangles - collector.pendingRenderStartTriangles,
+              )
+              collector.resetObserved = true
+            } else {
+              collector.accumulatedResetDraws += currentDraws
+              collector.accumulatedResetTriangles += currentTriangles
+            }
+            return originalReset.apply(this, args)
           }
-        } else {
-          delete info.reset
+          this.restoreResetHook = () => {
+            if (ownReset) {
+              if (ownReset.configurable) {
+                Object.defineProperty(info, 'reset', ownReset)
+              } else {
+                info.reset = originalReset
+              }
+            } else {
+              delete info.reset
+            }
+          }
         }
+      } catch {
+        // Telemetry hook is best-effort; never abort rendering.
+        this.restoreResetHook = null
       }
     }
   }
@@ -179,7 +198,11 @@ export class EnginePerfCollector {
     if (!this.restoreResetHook) return
     const restore = this.restoreResetHook
     this.restoreResetHook = null
-    restore()
+    try {
+      restore()
+    } catch {
+      // Telemetry restoration must never abort or mask rendering errors.
+    }
   }
 
   afterRender(renderer: WebGPURenderer | null, encodeMs: number): void {

@@ -1611,4 +1611,185 @@ describe('ViewerEngine', () => {
       await multiPassEngine.dispose()
     }
   })
+
+  test('does not record duplicate GPU samples while a timestamp resolve is still pending', async () => {
+    const canvas = new FakeCanvas()
+    let pendingResolve: Promise<number> | null = null
+    let finishResolve: ((ms: number) => void) | null = null
+    let rejectResolve: ((err: Error) => void) | null = null
+
+    // Mirrors Three's WebGPUTimestampQueryPool: calls while a resolve is in flight
+    // share the same pending measurement rather than starting a new readback.
+    const resolveTimestampsAsync = mock(async (_type: string) => {
+      if (!pendingResolve) {
+        pendingResolve = new Promise<number>((resolve, reject) => {
+          finishResolve = (ms) => {
+            pendingResolve = null
+            resolve(ms)
+          }
+          rejectResolve = (err) => {
+            pendingResolve = null
+            reject(err)
+          }
+        })
+      }
+      return pendingResolve
+    })
+
+    const renderer = createMockRenderer(canvas as unknown as HTMLCanvasElement)
+    Object.assign(renderer, {
+      resolveTimestampsAsync,
+      backend: {
+        isWebGPUBackend: true,
+        trackTimestamp: true,
+        device: { destroy: mock(() => {}) },
+      },
+    })
+
+    const engine = await createViewerEngine({
+      canvas: canvas as unknown as HTMLCanvasElement,
+      gpu: {
+        requestAdapter: async () => ({
+          requestDevice: async () => ({ destroy: mock(() => {}) }),
+        }),
+      },
+      createRenderer: () => renderer as unknown as WebGPURenderer,
+      trackTimestamp: true,
+      externalLoop: true,
+      now: () => nowMs,
+      bridgeGlobalDemand: false,
+    })
+    try {
+      // Submit three frames while the first 9 ms measurement is still pending.
+      engine.step(100)
+      engine.step(116)
+      engine.step(132)
+
+      const flushMicrotasks = () => new Promise<void>((resolve) => setTimeout(resolve, 0))
+
+      finishResolve?.(9)
+      await flushMicrotasks()
+
+      // Submit a fourth frame that resolves to 3 ms.
+      // With one sample per measurement ([9, 3]), average is 6 ms;
+      // duplicating the pending measurement ([9, 9, 9, 3]) would bias average to 7.5 ms.
+      engine.step(148)
+      finishResolve?.(3)
+      await flushMicrotasks()
+
+      const counters = engine.getPerfCounters()
+      expect(counters.gpuTracked).toBe(true)
+      expect(counters.gpuMs).toBeCloseTo(6)
+      expect(counters.gpuMaxMs).toBeCloseTo(9)
+
+      // A rejected resolve clears the in-flight guard so later frames can still sample.
+      engine.step(164)
+      rejectResolve?.(new Error('pool reset'))
+      await flushMicrotasks()
+
+      engine.step(180)
+      finishResolve?.(12)
+      await flushMicrotasks()
+
+      const afterRecovery = engine.getPerfCounters()
+      // Samples in window: [9, 3, 12] -> average 8 ms, max 12 ms.
+      expect(afterRecovery.gpuMs).toBeCloseTo(8)
+      expect(afterRecovery.gpuMaxMs).toBeCloseTo(12)
+    } finally {
+      await engine.dispose()
+    }
+  })
+
+  test('telemetry skips wrapping non-writable or getter-only info.reset instead of aborting rendering', async () => {
+    const canvas = new FakeCanvas()
+
+    // Case 1: configurable, non-writable own `info.reset`.
+    const nonWritableRenderer = createMockRenderer(canvas as unknown as HTMLCanvasElement, {
+      drawCallsPerFrame: 12,
+      trianglesPerFrame: 240,
+    })
+    const nonWritableReset = nonWritableRenderer.info.reset
+    Object.defineProperty(nonWritableRenderer.info, 'reset', {
+      value: nonWritableReset,
+      writable: false,
+      configurable: true,
+    })
+
+    const engine1 = await createViewerEngine({
+      ...webglOnlyOptions(canvas, nonWritableRenderer),
+      externalLoop: true,
+    })
+    try {
+      expect(() => engine1.step()).not.toThrow()
+      expect(() => engine1.step()).not.toThrow()
+      expect(nonWritableRenderer.render).toHaveBeenCalledTimes(2)
+      const counters = engine1.getPerfCounters()
+      expect(counters.drawCalls).toBe(12)
+      expect(counters.triangles).toBe(240)
+    } finally {
+      await engine1.dispose()
+    }
+
+    // Case 2: configurable getter-only own `info.reset`.
+    const getterOnlyRenderer = createMockRenderer(canvas as unknown as HTMLCanvasElement, {
+      drawCallsPerFrame: 7,
+      trianglesPerFrame: 140,
+    })
+    const getterOnlyReset = getterOnlyRenderer.info.reset
+    Object.defineProperty(getterOnlyRenderer.info, 'reset', {
+      get: () => getterOnlyReset,
+      configurable: true,
+    })
+
+    const engine2 = await createViewerEngine({
+      ...webglOnlyOptions(canvas, getterOnlyRenderer),
+      externalLoop: true,
+    })
+    try {
+      expect(() => engine2.step()).not.toThrow()
+      expect(() => engine2.step()).not.toThrow()
+      expect(getterOnlyRenderer.render).toHaveBeenCalledTimes(2)
+      const counters = engine2.getPerfCounters()
+      expect(counters.drawCalls).toBe(7)
+      expect(counters.triangles).toBe(140)
+    } finally {
+      await engine2.dispose()
+    }
+
+    // Case 3: inherited getter-only `info.reset` on an extensible `info` object.
+    const inheritedRenderer = createMockRenderer(canvas as unknown as HTMLCanvasElement)
+    const proto = {}
+    const inheritedInfo = Object.create(proto) as MockRenderer['info']
+    inheritedInfo.autoReset = true
+    inheritedInfo.render = { drawCalls: 0, triangles: 0 }
+    inheritedInfo.memory = { geometries: 0, textures: 0, total: 0 }
+    const inheritedReset = () => {
+      inheritedInfo.render.drawCalls = 0
+      inheritedInfo.render.triangles = 0
+    }
+    Object.defineProperty(proto, 'reset', {
+      get: () => inheritedReset,
+      configurable: true,
+    })
+    inheritedRenderer.info = inheritedInfo
+    inheritedRenderer.render = mock(() => {
+      inheritedInfo.render.drawCalls += 5
+      inheritedInfo.render.triangles += 100
+    })
+
+    const engine3 = await createViewerEngine({
+      ...webglOnlyOptions(canvas, inheritedRenderer),
+      externalLoop: true,
+    })
+    try {
+      expect(() => engine3.step()).not.toThrow()
+      expect(() => engine3.step()).not.toThrow()
+      expect(inheritedRenderer.render).toHaveBeenCalledTimes(2)
+      const counters = engine3.getPerfCounters()
+      expect(counters.drawCalls).toBe(5)
+      expect(counters.triangles).toBe(100)
+    } finally {
+      await engine3.dispose()
+    }
+  })
 })
