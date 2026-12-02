@@ -42,7 +42,8 @@ function rotateVec(x: number, y: number, angle: number): [number, number] {
 export function resolveItemTransform(item: ItemNode, ctx: GeometryContext): Transform | null {
   let f: ReturnType<typeof restingNodePlanFrame>
   try {
-    f = restingNodePlanFrame(item, ctx.resolve)
+    // The plan reads only X, Z and heading, so skip the heights a full frame resolves.
+    f = restingNodePlanFrame(item, ctx.resolve, { planOnly: true })
   } catch {
     // A host chain that no longer resolves (a deleted host mid-edit) has no pose to draw.
     return null
