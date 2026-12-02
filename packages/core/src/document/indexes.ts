@@ -67,7 +67,10 @@ export class DocumentIndexes {
       let parent = this.nodes.get(this.nodes.get(id)?.parentId as AnyNodeId)
       const seen = new Set<AnyNodeId>([id])
       while (parent && parent.type !== 'level') {
-        if (seen.has(parent.id)) throw new Error('Parent cycle')
+        if (seen.has(parent.id)) {
+          parent = undefined
+          break
+        }
         seen.add(parent.id)
         parent = this.nodes.get(parent.parentId as AnyNodeId)
       }

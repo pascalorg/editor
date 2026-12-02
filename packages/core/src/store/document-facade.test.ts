@@ -5,7 +5,7 @@ import { SceneDocument } from '../document/scene-document'
 import { createTerrainField } from '../lib/terrain-field'
 import { nodeRegistry, registerNode } from '../registry/registry'
 import { diffSceneDocuments } from '../runtime/patch'
-import { ItemNode, LevelNode } from '../schema'
+import { ItemNode, LevelNode, SiteNode } from '../schema'
 import { BaseNode } from '../schema/base'
 import { isRestoringSceneHistory, type SceneCommit, subscribeSceneCommits } from './history-control'
 import { createSceneEnvironment } from './scene-environment'
@@ -263,6 +263,50 @@ test('an identical load publishes the normalized document and clears history', (
   expect(store.getState().nodes[level.id]?.children).toEqual([item.id])
   expect(store.getState().nodes).toEqual(store.document.snapshot().nodes)
   expect(store.temporal.getState().pastStates).toHaveLength(0)
+})
+
+test('loading and editing preserves schema-invalid stored children for validation', () => {
+  const { store } = fixture()
+  const site = { ...SiteNode.parse({ id: 'site_invalid' }), children: null }
+  store.getState().setScene({ [site.id]: site } as never, [site.id])
+  store.setState({ nodes: { [site.id]: { ...site, name: 'Inspect me' } } } as never)
+  expect(store.getState().nodes[site.id]).toMatchObject({ children: null, name: 'Inspect me' })
+  store.temporal.getState().undo()
+  expect(store.getState().nodes[site.id]).toMatchObject({ children: null })
+  expect(SiteNode.safeParse(store.getState().nodes[site.id]).success).toBe(false)
+})
+
+test('a snapshot that cannot be cloned leaves the facade and document at the previous scene', () => {
+  const { store, item } = fixture()
+  store.getState().updateNode(item.id, { name: 'Keep me' })
+  const before = store.getState().nodes,
+    revision = store.document.revision()
+  const site = SiteNode.parse({ metadata: { callback: () => {} } })
+  expect(() => store.getState().setScene({ [site.id]: site }, [site.id])).toThrow()
+  expect(store.getState().nodes).toBe(before)
+  expect(store.document.revision()).toBe(revision)
+  store.temporal.getState().undo()
+  expect(store.getState().nodes[item.id]?.name).toBeUndefined()
+})
+
+test('explicit undefined and a removed field remain distinct through facade edits and undo', () => {
+  const { store, item } = fixture()
+  store.getState().updateNode(item.id, { name: 'Named' })
+  store.setState({
+    nodes: {
+      ...store.getState().nodes,
+      [item.id]: { ...store.getState().nodes[item.id]!, name: undefined },
+    },
+  })
+  expect(Object.hasOwn(store.getState().nodes[item.id]!, 'name')).toBe(true)
+  expect(store.getState().nodes[item.id]!.name).toBeUndefined()
+  store.temporal.getState().undo()
+  expect(store.getState().nodes[item.id]!.name).toBe('Named')
+  store.temporal.getState().redo()
+  expect(Object.hasOwn(store.getState().nodes[item.id]!, 'name')).toBe(true)
+  const { name: _, ...withoutName } = store.getState().nodes[item.id]!
+  store.setState({ nodes: { ...store.getState().nodes, [item.id]: withoutName } })
+  expect(Object.hasOwn(store.getState().nodes[item.id]!, 'name')).toBe(false)
 })
 
 test('deletion dirties the parent and keeps untouched siblings clean', () => {

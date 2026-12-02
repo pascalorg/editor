@@ -2,7 +2,7 @@ import { type StateCreator, type StoreApi, type UseBoundStore, useStore } from '
 import { createStore } from 'zustand/vanilla'
 import type { HistoryToken } from '../document/history'
 import { materializeNodes } from '../document/history-view'
-import { SceneDocument } from '../document/scene-document'
+import type { SceneDocument } from '../document/scene-document'
 import type { CommitMeta, DocumentCommit, DocumentTx } from '../document/types'
 import { equal } from '../document/values'
 import { recordEdits } from '../runtime/record-edits'
@@ -148,9 +148,13 @@ function writeState(tx: DocumentTx, before: SceneState, patch: Partial<SceneStat
         if (key === 'parentId') {
           const parentId = value && nodes[value as AnyNodeId] ? value : null
           if ((current.parentId ?? null) !== parentId) data[key] = parentId
-        } else if (value === undefined) {
+        } else if (!Object.hasOwn(node, key)) {
           if (key in current) remove.push(key)
-        } else if (!equal((current as Record<string, unknown>)[key], value)) data[key] = value
+        } else if (
+          !Object.hasOwn(current, key) ||
+          !equal((current as Record<string, unknown>)[key], value)
+        )
+          data[key] = value
       }
       if (Object.keys(data).length || remove.length)
         tx.updateNode(id, data as Partial<AnyNode>, remove)
@@ -190,7 +194,11 @@ function writeState(tx: DocumentTx, before: SceneState, patch: Partial<SceneStat
         const wanted = children(node).filter((childId) => tx.get(childId)?.parentId === id)
         const order = [...new Set([...wanted, ...tx.children(id)])]
         if (!equal(order, tx.children(id))) tx.reorderChildren(id, order)
-      } else if ('children' in (before.nodes[id] ?? {}) && tx.children(id).length === 0) {
+      } else if (
+        !('children' in node) &&
+        'children' in (before.nodes[id] ?? {}) &&
+        tx.children(id).length === 0
+      ) {
         tx.updateNode(id, {}, ['children'])
       }
     }
@@ -348,25 +356,24 @@ export function createDocumentFacade(
     if (loading && dispatching) return
     if (loading) {
       const target = { ...state, ...patch }
-      // Canonicalize legacy root lists and split child order before load validation.
-      const staging = new SceneDocument()
-      staging.transact({ origin: 'load', history: 'ignore' }, (tx) =>
-        writeState(
-          tx,
-          { ...state, nodes: {}, rootNodeIds: [], collections: {}, materials: {} },
-          target,
-        ),
-      )
+      const previousTransaction = beforeTransaction,
+        previousDispatch = lastDispatched
       state = target
       beforeTransaction = before
       lastDispatched = before
-      document.load(staging.snapshot())
+      try {
+        document.load(snapshotOf(publicState(target)))
+      } catch (error) {
+        state = before
+        beforeTransaction = previousTransaction
+        lastDispatched = previousDispatch
+        throw error
+      }
       paused = false
       ownsDocumentPause = false
       resetSceneHistoryPauseDepth(store)
       clearSceneHistoryDrafts()
       temporal.setState({ isTracking: true })
-      staging.dispose()
       return
     }
     transact(() => {

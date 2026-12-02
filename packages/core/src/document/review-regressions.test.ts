@@ -245,7 +245,7 @@ test('transient entries merge by owner, reuse owned subtrees and clear only on s
   expect(doc.transient.read('a')!.overrides).toBe(overrides)
   doc.transient.publish('b', {})
   expect([...doc.transient.entries()].map(([owner]) => owner)).toEqual(['a', 'b'])
-  expect(() => doc.load({ ...before, rootNodeIds: [] })).toThrow()
+  expect(() => doc.load({ ...before, collections: null } as never)).toThrow()
   expect([...doc.transient.entries()]).toHaveLength(2)
   doc.load(before)
   expect([...doc.transient.entries()]).toEqual([])

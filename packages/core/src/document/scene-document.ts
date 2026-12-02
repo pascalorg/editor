@@ -160,6 +160,7 @@ export class SceneDocument implements DocumentReader {
   get(id: AnyNodeId): AnyNode | undefined {
     const raw = this.nodes.get(id)
     if (!raw) return raw
+    if ('children' in raw && !Array.isArray(raw.children)) return raw
     const root = this.orders.get(id)?.root
     if (!Object.hasOwn(raw, 'children') && !root) return raw
     const cached = this.views.get(raw)
@@ -386,7 +387,7 @@ export class SceneDocument implements DocumentReader {
         }
       }
       commit = this.commitOf(state, meta, id, base, revision, kind)
-      this.validate(state)
+      if (!loading) this.validate(state)
       this.indexes.flushLevels()
       if (!commit && !loading) {
         for (const undo of [...state.undo].reverse()) undo()
@@ -664,10 +665,10 @@ export class SceneDocument implements DocumentReader {
   private writeNode(id: AnyNodeId, next: AnyNode | undefined): void {
     const state = this.active!
     const previous = this.nodes.get(id)
-    if (next && Object.hasOwn(next, 'children')) {
+    if (next && 'children' in next && Array.isArray(next.children)) {
       const children = childrenOf(next)
       if (children.length) this.replaceOrder(id, children)
-      next = Object.freeze({ ...next, children: Object.freeze([]) }) as AnyNode
+      next = Object.freeze({ ...next, children: Object.freeze([]) }) as unknown as AnyNode
     }
     if (!next && previous) this.replaceOrder(id, [])
     next = freeze(shareEqual(previous, next))
@@ -919,7 +920,7 @@ export class SceneDocument implements DocumentReader {
     return node
   }
   private validate(state: Transaction): void {
-    for (const [id, { after }] of state.nodes) {
+    for (const [id, { before, after }] of state.nodes) {
       if (
         after &&
         (after.id !== id ||
@@ -929,37 +930,51 @@ export class SceneDocument implements DocumentReader {
         throw new Error(`Invalid node identity or parent: ${id}`)
       if (!after && this.indexes.memberships.has(id))
         throw new Error(`Deleted node remains in a collection: ${id}`)
+      if (!after && before && this.order(before.parentId as AnyNodeId | null).has(id))
+        throw new Error(`Deleted node remains in child/root order: ${id}`)
+    }
+    // Validate changed relationships, not unrelated defects retained by load().
+    for (const [parentId, writes] of state.orders) {
+      for (const [id, { before, after }] of writes) {
+        if (!!before === !!after) continue
+        if (!!after !== !!this.indexes.parent.get(parentId)?.has(id))
+          throw new Error(`Inconsistent child/root order: ${id}`)
+      }
     }
     for (const id of state.topology) {
       const node = this.nodes.get(id)
       if (!node) {
-        if (this.indexes.parent.has(id)) throw new Error(`Deleted parent still has children: ${id}`)
+        if (state.nodes.get(id)?.before && this.indexes.parent.has(id))
+          throw new Error(`Deleted parent still has children: ${id}`)
         continue
       }
       this.diagnostics.validations++
-      const order = this.order(id),
-        expected = this.indexes.parent.get(id)
-      if (order.size !== (expected?.size ?? 0)) throw new Error(`Inconsistent child order: ${id}`)
-      for (const child of state.orders.get(id)?.keys() ?? [])
-        if (order.has(child) !== !!expected?.has(child))
-          throw new Error(`Inconsistent child order: ${id}`)
+      const write = state.nodes.get(id)
+      if (!write || (write.before && write.before.parentId === node.parentId)) continue
       if (node.parentId) this.requireNode(node.parentId as AnyNodeId)
       const parentOrder = this.order(node.parentId as AnyNodeId | null)
       if (!parentOrder.has(id)) throw new Error(`Inconsistent child/root order: ${id}`)
-      const seen = new Set<AnyNodeId>([id])
-      let parentId = node.parentId as AnyNodeId | null
+      if (write.before && this.order(write.before.parentId as AnyNodeId | null).has(id))
+        throw new Error(`Inconsistent child/root order: ${id}`)
+      const path: AnyNodeId[] = []
+      const seen = new Map<AnyNodeId, number>()
+      let parentId: AnyNodeId | null = id
       while (parentId) {
-        if (seen.has(parentId)) throw new Error('Parent cycle')
-        seen.add(parentId)
-        parentId = this.requireNode(parentId).parentId as AnyNodeId | null
+        const start = seen.get(parentId)
+        if (start !== undefined) {
+          if (
+            path.slice(start).some((ancestor) => {
+              const change = state.nodes.get(ancestor)
+              return change && (!change.before || change.before.parentId !== change.after?.parentId)
+            })
+          )
+            throw new Error('Parent cycle')
+          break
+        }
+        seen.set(parentId, path.length)
+        path.push(parentId)
+        parentId = this.nodes.get(parentId)?.parentId as AnyNodeId | null
       }
-    }
-    if (state.orders.has(null) || state.topology.size) {
-      const order = this.order(null),
-        expected = this.indexes.parent.get(null)
-      if (order.size !== (expected?.size ?? 0)) throw new Error('Inconsistent root order')
-      for (const id of state.orders.get(null)?.keys() ?? [])
-        if (order.has(id) !== !!expected?.has(id)) throw new Error('Inconsistent root order')
     }
     for (const { after } of state.collections.values())
       if (after) {
@@ -1076,7 +1091,7 @@ export class SceneDocument implements DocumentReader {
           seen = new Set<AnyNodeId>()
         while (pending.length) {
           const current = pending.pop()!
-          if (seen.has(current)) throw new Error('Parent cycle')
+          if (seen.has(current)) continue
           seen.add(current)
           ordered.push(current)
           pending.push(...(this.indexes.parent.get(current) ?? []))
@@ -1109,9 +1124,10 @@ export class SceneDocument implements DocumentReader {
         let ancestor = parentId
         const seen = new Set([id])
         while (ancestor) {
-          if (seen.has(ancestor)) throw new Error('Parent cycle')
+          if (ancestor === id) throw new Error('Parent cycle')
+          if (seen.has(ancestor)) break
           seen.add(ancestor)
-          ancestor = this.requireNode(ancestor).parentId as AnyNodeId | null
+          ancestor = this.nodes.get(ancestor)?.parentId as AnyNodeId | null
         }
         this.detach(id, node.parentId as AnyNodeId | null)
         this.writeNode(id, freeze({ ...node, parentId } as AnyNode))

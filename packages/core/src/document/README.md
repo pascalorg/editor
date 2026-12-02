@@ -88,6 +88,29 @@ It skips settlers, replaces the revision epoch and clears history, pauses and pr
 an identical load. Existing legacy migrations and action-specific policy have not moved here.
 `dispose()` releases listeners, settlers, previews and history and rejects subsequent writes.
 
+### Invalid stored scenes
+
+Loading is a data boundary, not an edit: schema-invalid fields, missing parents, dangling child
+references and parent cycles remain available to scene validation and repair tools. Loading does
+not validate topology or replace malformed `children` values with empty arrays. Ancestry indexes
+stop at missing parents or repeated ancestors; nodes without a reachable level are indexed under
+`null`. The snapshot envelope must still contain its node, collection and material records and
+unique order lists. Clone, migration or envelope failures leave the previous document intact.
+
+Edits validate node identity, changed collection membership and changed parent/order relationships.
+A new or moved node must have an existing direct parent and reciprocal order membership; deletion
+must remove its membership and children. Changed order membership must agree with parent links.
+Ancestor walks reject cycles containing a newly created or changed parent link, while allowing
+unchanged cycles above the edited subtree. Existing inconsistencies are carried, not silently
+repaired, and ordinary field edits need not repair unrelated topology. Deleting a cyclic subtree
+visits each node once. Patch replay uses the same checks, including undo/redo: it cannot introduce
+a new inconsistency, even when replaying an inverse of a repair to an invalid scene.
+
+The facade loads migrated snapshots directly instead of recreating them through edit operations.
+Existing legacy migrations still apply their own policy. Compatibility writes retain explicit
+`undefined` fields; removing a property is a separate operation. This preserves cleanup results
+and leaves malformed stored data visible to validators after unrelated edits.
+
 A legacy store facade must bridge synchronous subscription writers **before** final document
 notification: dispatch its staged-state write phase through a registered settler, route writes into
 the active transaction, and make legacy pause/resume scoped facade bookkeeping during that phase.

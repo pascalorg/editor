@@ -651,9 +651,7 @@ test('failed load preserves revision, history and prior content', () => {
   doc.transact(local, (tx) => tx.updateNode(id('item_a'), { name: 'edited' }))
   const before = doc.snapshot(),
     revision = doc.revision()
-  expect(() =>
-    doc.load({ ...empty(), nodes: { item_orphan: node('item_orphan', 'item', 'item_missing') } }),
-  ).toThrow('Missing node')
+  expect(() => doc.load({ ...empty(), collections: null } as unknown as SceneSnapshot)).toThrow()
   expect(doc.snapshot()).toBe(before)
   expect(doc.revision()).toBe(revision)
   expect(doc.history.canUndo()).toBe(true)
