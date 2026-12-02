@@ -6589,6 +6589,10 @@ msgstr "Update snapshot"
 msgid "editor.sidebar.panels.zonePanel.viewSnapshot"
 msgstr "View snapshot"
 
+#: packages/editor/src/components/editor/index.tsx
+msgid "editor.sidebar.plugins.browse"
+msgstr "Browse plugins"
+
 #: packages/editor/src/components/ui/sidebar/plugins-menu-panel.tsx
 msgid "editor.sidebar.pluginsMenu.browse"
 msgstr "Browse plugins"
@@ -6609,6 +6613,10 @@ msgstr "Plugins"
 #: packages/editor/src/components/ui/sidebar/tab-bar.tsx
 msgid "editor.sidebar.sideMenu.showLabel"
 msgstr "Show menu"
+
+#: packages/editor/src/components/ui/sidebar/tab-bar.tsx
+msgid "editor.sidebar.sideMenu.toggleNested"
+msgstr "Show or hide {label}"
 
 #: packages/editor/src/components/editor/editor-layout-v2.tsx
 msgid "editor.sidebar.toolDock.close"

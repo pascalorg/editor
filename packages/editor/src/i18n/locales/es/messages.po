@@ -16412,6 +16412,14 @@ msgstr "Ver instantánea"
 # Source-Hash: 7890c110650ad1e5
 # Review: required
 # English: "Browse plugins"
+#: packages/editor/src/components/editor/index.tsx
+#, fuzzy
+msgid "editor.sidebar.plugins.browse"
+msgstr "Explorar complementos"
+
+# Source-Hash: 7890c110650ad1e5
+# Review: required
+# English: "Browse plugins"
 #: packages/editor/src/components/ui/sidebar/plugins-menu-panel.tsx
 #, fuzzy
 msgid "editor.sidebar.pluginsMenu.browse"
@@ -16451,6 +16459,14 @@ msgstr "Complementos"
 #, fuzzy
 msgid "editor.sidebar.sideMenu.showLabel"
 msgstr "Mostrar menú"
+
+# Source-Hash: 754e37dcaaf01fbe
+# Review: required
+# English: "Show or hide {label}"
+#: packages/editor/src/components/ui/sidebar/tab-bar.tsx
+#, fuzzy
+msgid "editor.sidebar.sideMenu.toggleNested"
+msgstr "Mostrar u ocultar {label}"
 
 # Source-Hash: 316a5e154c1e0257
 # Review: required

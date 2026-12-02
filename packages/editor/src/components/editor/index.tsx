@@ -2044,7 +2044,7 @@ function EditorContent({
 
     const tabBarTabs = [
       ...(sidebarTabs?.map(
-        ({ id, label, mobileDefaultSnap, mobileIcon, icon, noPanel, section }) => ({
+        ({
           id,
           label,
           mobileDefaultSnap,
@@ -2052,6 +2052,18 @@ function EditorContent({
           icon,
           noPanel,
           section,
+          menuActions,
+          menuNested,
+        }) => ({
+          id,
+          label,
+          mobileDefaultSnap,
+          mobileIcon,
+          icon,
+          noPanel,
+          section,
+          menuActions,
+          menuNested,
         }),
       ) ?? []),
       // Host panels appear after the explicit tabs in the rail. The icon
@@ -2063,6 +2075,10 @@ function EditorContent({
           ? {
               id: p.id,
               label: p.label,
+              menuOwnLabel: i18n._({
+                id: 'editor.sidebar.plugins.browse',
+                message: 'Browse plugins',
+              }),
               section: pluginsMenuSection ?? p.section,
               mobileDefaultSnap: 0.5,
               mobileIcon: p.icon,
