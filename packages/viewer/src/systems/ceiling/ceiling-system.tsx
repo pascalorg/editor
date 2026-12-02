@@ -21,6 +21,7 @@ import {
 import { useFrame } from '@react-three/fiber'
 import * as THREE from 'three'
 import { mergeGeometries } from 'three/examples/jsm/utils/BufferGeometryUtils.js'
+import { sameGeometryShape } from '../../lib/geometry-shape-hash'
 import { mergeSurfaceHolePolygons } from '../surface-hole-geometry'
 
 /** Name of the meshes a ceiling draws its paint regions with, one per region. */
@@ -141,8 +142,13 @@ export function updateCeilingGeometry(
     : null
   const surface = cells?.find((cell) => cell.role === CEILING_SURFACE_ROLE)
 
-  mesh.geometry.dispose()
-  mesh.geometry = cells ? flatCeilingGeometry(surface?.polygons ?? []) : newGeo
+  const nextGeometry = cells ? flatCeilingGeometry(surface?.polygons ?? []) : newGeo
+  if (sameGeometryShape(mesh.geometry, nextGeometry)) {
+    if (nextGeometry !== newGeo) nextGeometry.dispose()
+  } else {
+    mesh.geometry.dispose()
+    mesh.geometry = nextGeometry
+  }
   mesh.userData.paintRole = CEILING_SURFACE_ROLE
   syncCeilingRegionMeshes(
     mesh,
@@ -151,14 +157,20 @@ export function updateCeilingGeometry(
 
   const gridMesh = mesh.getObjectByName('ceiling-grid') as THREE.Mesh
   if (gridMesh) {
-    gridMesh.geometry.dispose()
-    gridMesh.geometry = cells ? newGeo : newGeo.clone()
+    const nextGridGeo = cells ? newGeo : newGeo.clone()
+    if (sameGeometryShape(gridMesh.geometry, nextGridGeo)) {
+      nextGridGeo.dispose()
+    } else {
+      gridMesh.geometry.dispose()
+      gridMesh.geometry = nextGridGeo
+    }
     const capMesh = mesh.getObjectByName(CEILING_CAP_MESH) as THREE.Mesh | undefined
     if (capMesh) {
       capMesh.geometry = gridMesh.geometry
       capMesh.position.y = ceilingCapLift(node, nodes)
     }
-  } else if (cells) {
+    if (mesh.geometry !== newGeo && gridMesh.geometry !== newGeo) newGeo.dispose()
+  } else if (mesh.geometry !== newGeo) {
     newGeo.dispose()
   }
 

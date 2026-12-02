@@ -1,15 +1,21 @@
 import { afterEach, beforeEach, expect, spyOn, test } from 'bun:test'
 import {
   type AnyNode,
+  type AnyNodeId,
   type BatchableConfig,
   BlockNode,
+  initSpatialGridSync,
   itemClipRegistry,
+  LevelNode,
   nodeRegistry,
   sceneRegistry,
+  spatialGridManager,
   useInteractive,
   useLiveNodeOverrides,
   useLiveTransforms,
   useScene,
+  WallNode,
+  ZoneNode,
 } from '@pascal-app/core'
 import * as viewerExports from '@pascal-app/viewer'
 import { SCENE_LAYER, useViewer } from '@pascal-app/viewer'
@@ -445,6 +451,14 @@ test('items retain loading, animation, transparency, hidden-hitbox and dirty-rej
   expect(collectBatchCandidate('item_0')).toBeNull()
   meshes[0]!.material = meshes[1]!.material
   settle()
+  // A dirty mark without any geometry, material, visibility or transform change keeps the item batched.
+  useScene.getState().dirtyNodes.add('item_0' as never)
+  captureChangedNodes()
+  useScene.getState().dirtyNodes.clear()
+  frame()
+  expect(meshes[0]!.layers.isEnabled(SCENE_LAYER)).toBe(false)
+  // An actual transform change releases the item and rejoins after the quiet window.
+  meshes[0]!.position.x = 1
   useScene.getState().dirtyNodes.add('item_0' as never)
   captureChangedNodes()
   useScene.getState().dirtyNodes.clear()
@@ -582,14 +596,17 @@ test('surface slot overflow rebuilds once from live reservations, reclaiming rel
 })
 
 test('N releases in a frame delete once per instance and publish stats once', () => {
-  const { root } = setup('slab', 20)
+  const { root, meshes } = setup('slab', 20)
   settle()
   const batch = batches(root)[0]!
   const deletion = spyOn(batch, 'deleteInstance')
   const publish = spyOn(viewerExports, 'publishPerfBatchStats')
   const flush = spyOn(NodeBatchStore.prototype, 'flushReleases')
   useLiveTransforms.getState().set('slab_0', { position: [1, 0, 0], rotation: 0 })
-  for (let i = 0; i < 15; i++) useScene.getState().dirtyNodes.add(`slab_${i}` as never)
+  for (let i = 0; i < 15; i++) {
+    if (i > 0) meshes[i]!.geometry = new BoxGeometry(2, 1, 1)
+    useScene.getState().dirtyNodes.add(`slab_${i}` as never)
+  }
   captureChangedNodes()
   useScene.getState().dirtyNodes.clear()
   frame()
@@ -646,7 +663,14 @@ test('level surfaces wait through wall override, wall queue drain and quiet, the
   let pending = 0
   const queue = spyOn(viewerExports, 'getPendingWallRebuildCount').mockImplementation(() => pending)
   useLiveNodeOverrides.getState().set('wall_drag', { visible: true } as Partial<AnyNode>)
-  for (const id of ['slab_0', 'slab_1', 'slab_3']) useScene.getState().dirtyNodes.add(id as never)
+  for (const [index, id] of [
+    [0, 'slab_0'],
+    [1, 'slab_1'],
+    [3, 'slab_3'],
+  ] as const) {
+    meshes[index]!.geometry = new BoxGeometry(2, 1, 1)
+    useScene.getState().dirtyNodes.add(id as never)
+  }
   captureChangedNodes()
   useScene.getState().dirtyNodes.clear()
   settle()
@@ -1162,6 +1186,402 @@ test('node-batch increments viewer GPU work counters only when active', () => {
       batchRebuilds: 1,
     })
   } finally {
+    viewerExports.resetGpuWorkCounters()
+  }
+})
+
+test('same-shape rebuilds never release and rejoining an unchanged shape reuses its slot without rebuilding', () => {
+  viewerExports.resetGpuWorkCounters()
+  viewerExports.installGpuWorkCounters({ createRenderPipeline: () => ({}) })
+  try {
+    const { root, meshes, material } = setup('slab', 8)
+    // Put slab_0 inside a parent group like GeometrySystem mounts.
+    const slabGroup = new Group()
+    const initialChild = new Mesh(new BoxGeometry(1, 1, 1), material)
+    slabGroup.add(initialChild)
+    root.remove(meshes[0]!)
+    root.add(slabGroup)
+    sceneRegistry.nodes.set('slab_0', slabGroup)
+
+    settle()
+    const batch = batches(root)[0]!
+    expect(initialChild.layers.isEnabled(SCENE_LAYER)).toBe(false)
+
+    const beforeNoop = viewerExports.readGpuWorkCounters()
+    // Rebuild slab_0 with a fresh Mesh and fresh BufferGeometry UUID of identical shape.
+    slabGroup.remove(initialChild)
+    const identicalChild = new Mesh(new BoxGeometry(1, 1, 1), material)
+    slabGroup.add(identicalChild)
+    useScene.getState().dirtyNodes.add('slab_0' as never)
+    captureChangedNodes()
+    useScene.getState().dirtyNodes.clear()
+    settle()
+
+    const noopDelta = viewerExports.diffGpuWorkCounters(
+      beforeNoop,
+      viewerExports.readGpuWorkCounters(),
+    )
+    expect(noopDelta).toMatchObject({ batchReleases: 0, batchMerges: 0, batchRebuilds: 0 })
+    expect(batches(root)[0]).toBe(batch)
+    // The replacement mesh was draw-hidden so it never double-draws over the batch.
+    expect(identicalChild.layers.isEnabled(SCENE_LAYER)).toBe(false)
+
+    // Releasing one node whose geometry shape hash is unchanged reuses its packed slot
+    // without copying geometry bytes or rebuilding the BatchedMesh.
+    const blockRoot = new Group()
+    const localStore = new NodeBatchStore(() => blockRoot)
+    stores.push(localStore)
+    registerBatchable({ block: blockDefinition.capabilities.batchable! })
+    const blockMeshes = Array.from({ length: 6 }, (_, i) => {
+      const m = new Mesh(new BoxGeometry(1, 1, 1), material)
+      blockRoot.add(m)
+      return m
+    })
+    localStore.join(
+      blockMeshes.map((mesh, i) => ({
+        nodeId: `b_${i}`,
+        levelId: 'level_b',
+        entries: [
+          {
+            nodeId: `b_${i}`,
+            levelId: 'level_b',
+            mesh,
+            geometry: mesh.geometry,
+            material,
+            castShadow: false,
+            receiveShadow: false,
+            matrixInLevel: new Matrix4().makeTranslation(i, 0, 0),
+          },
+        ],
+      })),
+      1,
+    )
+    const blockBatch = batches(blockRoot)[0]!
+    const bytesBefore = localStore.stats().geometryBytesCopied
+    const beforeRejoin = viewerExports.readGpuWorkCounters()
+    localStore.release('b_0')
+    localStore.flushReleases()
+    blockMeshes[0]!.geometry.dispose()
+    blockMeshes[0]!.geometry = new BoxGeometry(1, 1, 1)
+    localStore.join(
+      [
+        {
+          nodeId: 'b_0',
+          levelId: 'level_b',
+          entries: [
+            {
+              nodeId: 'b_0',
+              levelId: 'level_b',
+              mesh: blockMeshes[0]!,
+              geometry: blockMeshes[0]!.geometry,
+              material,
+              castShadow: false,
+              receiveShadow: false,
+              matrixInLevel: new Matrix4().makeTranslation(10, 0, 0),
+            },
+          ],
+        },
+      ],
+      1,
+    )
+    const rejoinDelta = viewerExports.diffGpuWorkCounters(
+      beforeRejoin,
+      viewerExports.readGpuWorkCounters(),
+    )
+    expect(batches(blockRoot)[0]).toBe(blockBatch)
+    expect(rejoinDelta).toMatchObject({ batchReleases: 1, batchMerges: 1, batchRebuilds: 0 })
+    expect(localStore.stats().geometryBytesCopied).toBe(bytesBefore)
+    expect(localStore.stats().overflowRebuilds).toBe(0)
+  } finally {
+    viewerExports.resetGpuWorkCounters()
+  }
+})
+
+test('one-wall edit in a multi-room scene with many batched items releases and merges only affected nodes', () => {
+  viewerExports.resetGpuWorkCounters()
+  viewerExports.installGpuWorkCounters({ createRenderPipeline: () => ({}) })
+  let stopSpatialSync: (() => void) | null = null
+  try {
+    const levelId = 'level_house' as AnyNodeId
+    const levelRoot = new Group()
+    sceneRegistry.nodes.set(levelId, levelRoot)
+    sceneRegistry.byType.level.add(levelId)
+
+    const material = new MeshBasicMaterial({ side: BackSide })
+    const nodes: Record<string, AnyNode> = {}
+    const levelChildren: string[] = []
+
+    // 10 walls: wall_0..wall_3 bound Room A ([0..4]×[0..4]); wall_4..wall_9 are distant rooms.
+    const wallCoords: Array<[[number, number], [number, number]]> = [
+      [
+        [0, 0],
+        [4, 0],
+      ],
+      [
+        [4, 0],
+        [4, 4],
+      ],
+      [
+        [4, 4],
+        [0, 4],
+      ],
+      [
+        [0, 4],
+        [0, 0],
+      ],
+      [
+        [20, 0],
+        [24, 0],
+      ],
+      [
+        [24, 0],
+        [24, 4],
+      ],
+      [
+        [24, 4],
+        [20, 4],
+      ],
+      [
+        [20, 4],
+        [20, 0],
+      ],
+      [
+        [30, 0],
+        [34, 0],
+      ],
+      [
+        [34, 0],
+        [34, 4],
+      ],
+    ]
+    const wallGroups = new Map<string, Group>()
+    const openingMeshes = new Map<string, Mesh>()
+    for (let w = 0; w < wallCoords.length; w++) {
+      const [start, end] = wallCoords[w]!
+      const wallId = `wall_${w}` as AnyNodeId
+      const wallGroup = new Group()
+      wallGroup.position.set(start[0], 0, start[1])
+      levelRoot.add(wallGroup)
+      sceneRegistry.nodes.set(wallId, wallGroup)
+      sceneRegistry.byType.wall.add(wallId)
+      wallGroups.set(wallId, wallGroup)
+
+      // Host 2 doors and 1 window on every wall (30 openings total across 10 walls).
+      const wallChildIds: string[] = []
+      for (let k = 0; k < 3; k++) {
+        const kind = k < 2 ? 'door' : 'window'
+        const openingId = `${kind}_${w}_${k}` as AnyNodeId
+        wallChildIds.push(openingId)
+        const openingMesh = new Mesh(new BoxGeometry(0.9, 2.1, 0.1), material)
+        openingMesh.position.set(1 + k * 1.1, 1.05, 0)
+        wallGroup.add(openingMesh)
+        sceneRegistry.nodes.set(openingId, openingMesh)
+        sceneRegistry.byType[kind].add(openingId)
+        openingMeshes.set(openingId, openingMesh)
+        nodes[openingId] = {
+          id: openingId,
+          type: kind,
+          parentId: wallId,
+          visible: true,
+          children: [],
+        } as unknown as AnyNode
+      }
+      nodes[wallId] = WallNode.parse({
+        id: wallId,
+        parentId: levelId,
+        start,
+        end,
+        thickness: 0.12,
+        children: wallChildIds,
+      })
+      levelChildren.push(wallId)
+    }
+
+    // 20 batched items + 6 batched slabs (only slab_0 belongs to Room A).
+    const itemMeshes: Mesh[] = []
+    for (let i = 0; i < 20; i++) {
+      const itemId = `item_house_${i}` as AnyNodeId
+      const mesh = new Mesh(new BoxGeometry(0.6, 0.8, 0.6), material)
+      mesh.position.set(10 + i, 0.4, 10)
+      mesh.userData.itemModelSettled = true
+      levelRoot.add(mesh)
+      sceneRegistry.nodes.set(itemId, mesh)
+      sceneRegistry.byType.item.add(itemId)
+      itemMeshes.push(mesh)
+      nodes[itemId] = {
+        id: itemId,
+        type: 'item',
+        parentId: levelId,
+        visible: true,
+        position: [10 + i, 0.4, 10],
+        rotation: [0, 0, 0],
+        scale: [1, 1, 1],
+        asset: { dimensions: [0.6, 0.8, 0.6] },
+        children: [],
+      } as unknown as AnyNode
+      levelChildren.push(itemId)
+    }
+
+    const slabMeshes: Mesh[] = []
+    for (let i = 0; i < 6; i++) {
+      const slabId = `slab_house_${i}` as AnyNodeId
+      const mesh = new Mesh(new BoxGeometry(4, 0.1, 4), material)
+      mesh.position.set(i * 10, 0, 0)
+      levelRoot.add(mesh)
+      sceneRegistry.nodes.set(slabId, mesh)
+      sceneRegistry.byType.slab.add(slabId)
+      slabMeshes.push(mesh)
+      nodes[slabId] = {
+        id: slabId,
+        type: 'slab',
+        parentId: levelId,
+        visible: true,
+        elevation: 0.05,
+        thickness: 0.05,
+        polygon: [
+          [i * 10, 0],
+          [i * 10 + 4, 0],
+          [i * 10 + 4, 4],
+          [i * 10, 4],
+        ],
+        holes: [],
+        children: [],
+      } as unknown as AnyNode
+      levelChildren.push(slabId)
+    }
+
+    const roomZone = ZoneNode.parse({
+      id: 'zone_room_a',
+      name: 'Room A',
+      parentId: levelId,
+      spaceRole: 'room',
+      polygon: [
+        [0.06, 0.06],
+        [3.94, 0.06],
+        [3.94, 3.94],
+        [0.06, 3.94],
+      ],
+    })
+    nodes[roomZone.id] = roomZone
+    levelChildren.push(roomZone.id)
+    nodes[levelId] = LevelNode.parse({ id: levelId, children: levelChildren })
+
+    useScene.setState({ nodes, rootNodeIds: [levelId], dirtyNodes: new Set() } as never)
+    spatialGridManager.clear()
+    stopSpatialSync = initSpatialGridSync()
+    useScene.setState({ dirtyNodes: new Set() })
+    settle()
+
+    // Confirm all 56 batchable nodes (30 openings + 20 items + 6 slabs) are batched.
+    for (const mesh of openingMeshes.values())
+      expect(mesh.layers.isEnabled(SCENE_LAYER)).toBe(false)
+    for (const mesh of itemMeshes) expect(mesh.layers.isEnabled(SCENE_LAYER)).toBe(false)
+    for (const mesh of slabMeshes) expect(mesh.layers.isEnabled(SCENE_LAYER)).toBe(false)
+
+    const beforeEdit = viewerExports.readGpuWorkCounters()
+
+    // Move wall_0 by +0.5 in Z, reshape Room A's zone polygon, and rebuild slab_house_0.
+    // spatial-grid-sync marks Room A's bounding walls dirty (leaving distant walls clean),
+    // and only wall_0's group actually moved.
+    const currentNodes = useScene.getState().nodes
+    useScene.setState({
+      nodes: {
+        ...currentNodes,
+        wall_0: {
+          ...currentNodes.wall_0!,
+          start: [0, 0.5],
+          end: [4, 0.5],
+        },
+        [roomZone.id]: {
+          ...roomZone,
+          polygon: [
+            [0.06, 0.56],
+            [3.94, 0.56],
+            [3.94, 3.94],
+            [0.06, 3.94],
+          ],
+        },
+      } as never,
+    })
+    useScene.getState().markDirty('wall_0' as AnyNodeId)
+    useScene.getState().markDirty('slab_house_0' as AnyNodeId)
+
+    // Distant walls were never dirtied by the room-zone update.
+    expect(useScene.getState().dirtyNodes.has('wall_4' as AnyNodeId)).toBe(false)
+    expect(useScene.getState().dirtyNodes.has('wall_9' as AnyNodeId)).toBe(false)
+
+    // Priority 1 captures dirty nodes (including bounding walls wall_1..wall_3 whose openings did not move).
+    captureChangedNodes()
+    // Priority 2/4 systems apply wall_0's new position and slab_house_0's reshaped geometry.
+    wallGroups.get('wall_0')!.position.set(0, 0, 0.5)
+    slabMeshes[0]!.geometry.dispose()
+    slabMeshes[0]!.geometry = new BoxGeometry(4, 0.1, 3.5)
+    useScene.getState().dirtyNodes.clear()
+
+    // Priority 5 releases only the 3 openings on moved wall_0 + reshaped slab_house_0.
+    frame()
+    for (const id of ['door_0_0', 'door_0_1', 'window_0_2']) {
+      expect(openingMeshes.get(id)!.layers.isEnabled(SCENE_LAYER)).toBe(true)
+    }
+    expect(slabMeshes[0]!.layers.isEnabled(SCENE_LAYER)).toBe(true)
+    // Openings on unmoved bounding walls (wall_1..wall_3) and distant walls stayed batched.
+    for (let w = 1; w < wallCoords.length; w++) {
+      for (const kind of [`door_${w}_0`, `door_${w}_1`, `window_${w}_2`]) {
+        expect(openingMeshes.get(kind)!.layers.isEnabled(SCENE_LAYER)).toBe(false)
+      }
+    }
+    for (const mesh of itemMeshes) expect(mesh.layers.isEnabled(SCENE_LAYER)).toBe(false)
+    for (const mesh of slabMeshes.slice(1)) expect(mesh.layers.isEnabled(SCENE_LAYER)).toBe(false)
+
+    // Settle and check viewer-level GPU work counters: only the 4 affected nodes released & merged.
+    now += 181
+    frame()
+    const editDelta = viewerExports.diffGpuWorkCounters(
+      beforeEdit,
+      viewerExports.readGpuWorkCounters(),
+    )
+    expect(editDelta).toMatchObject({
+      batchReleases: 4,
+      batchMerges: 4,
+      batchRebuilds: 0,
+    })
+
+    // Undo: move wall_0 back, restore Room A's zone polygon and slab_house_0 geometry.
+    const beforeUndo = viewerExports.readGpuWorkCounters()
+    useScene.setState({
+      nodes: {
+        ...useScene.getState().nodes,
+        wall_0: currentNodes.wall_0!,
+        [roomZone.id]: roomZone,
+      } as never,
+    })
+    useScene.getState().markDirty('wall_0' as AnyNodeId)
+    useScene.getState().markDirty('slab_house_0' as AnyNodeId)
+
+    expect(useScene.getState().dirtyNodes.has('wall_4' as AnyNodeId)).toBe(false)
+    expect(useScene.getState().dirtyNodes.has('wall_9' as AnyNodeId)).toBe(false)
+
+    captureChangedNodes()
+    wallGroups.get('wall_0')!.position.set(0, 0, 0)
+    slabMeshes[0]!.geometry.dispose()
+    slabMeshes[0]!.geometry = new BoxGeometry(4, 0.1, 4)
+    useScene.getState().dirtyNodes.clear()
+
+    frame()
+    now += 181
+    frame()
+    const undoDelta = viewerExports.diffGpuWorkCounters(
+      beforeUndo,
+      viewerExports.readGpuWorkCounters(),
+    )
+    expect(undoDelta).toMatchObject({
+      batchReleases: 4,
+      batchMerges: 4,
+      batchRebuilds: 0,
+    })
+  } finally {
+    stopSpatialSync?.()
+    spatialGridManager.clear()
     viewerExports.resetGpuWorkCounters()
   }
 })

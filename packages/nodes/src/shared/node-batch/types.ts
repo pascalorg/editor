@@ -96,6 +96,16 @@ export type NodeBatchStoreApi = {
   ): boolean
   /** Drops batches orphaned by a level-subtree remount; returns their nodes. */
   pruneDetached(): Set<string>
+  /**
+   * Compares a batched node's live candidate entries against what is currently
+   * packed. Returns `'same'` when nothing changed, `'mesh-refs-changed'` when
+   * geometry/material/transform are identical and only source mesh references
+   * were replaced (updated in place), or `'changed'` when the node must release.
+   */
+  syncUnchangedNode(
+    nodeId: string,
+    candidate: BatchCandidate,
+  ): 'same' | 'mesh-refs-changed' | 'changed'
   has(nodeId: string): boolean
   nodeIds(): ReadonlySet<string>
   /** Tears down every batch on a level (level deleted / isolation). */

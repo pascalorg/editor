@@ -10,10 +10,19 @@ import {
 } from '../../lib/terrain-support'
 import { nodeRegistry } from '../../registry'
 import { queryNodes } from '../../runtime/node-queries'
-import type { AnyNode, AnyNodeId, LevelNode, SiteNode, SlabNode, WallNode } from '../../schema'
+import type {
+  AnyNode,
+  AnyNodeId,
+  LevelNode,
+  SiteNode,
+  SlabNode,
+  WallNode,
+  ZoneNode,
+} from '../../schema'
 import { getLevelBelow } from '../../services/storey'
 import useLiveTerrain from '../../store/use-live-terrain'
 import useScene from '../../store/use-scene'
+import { DEFAULT_WALL_THICKNESS } from '../../systems/wall/wall-footprint'
 import { getFloorPlacedFootprints } from './floor-placed-elevation'
 import {
   itemOverlapsPolygon,
@@ -55,6 +64,40 @@ export function initSpatialGridSync(): () => void {
     if (bulkSlabs) markAllSlabDependents(state.nodes, markDirty)
     const changedSlabContextLevels = new Set<string>()
     const changedRoomSupportLevels = new Set<string>()
+    const changedRoomBoundaryWallIds = new Set<AnyNodeId>()
+    const changedRoomPolygonsByLevel = new Map<
+      string,
+      Array<{
+        polygon: [number, number][]
+        minX: number
+        maxX: number
+        minZ: number
+        maxZ: number
+      }>
+    >()
+    const recordRoomZone = (zone: ZoneNode, nodesRecord: Record<string, AnyNode>) => {
+      for (const wallId of zone.boundaryWallIds ?? []) {
+        changedRoomBoundaryWallIds.add(wallId as AnyNodeId)
+      }
+      if (zone.polygon.length < 3) return
+      const levelId = resolveLevelId(zone, nodesRecord)
+      let minX = Number.POSITIVE_INFINITY
+      let maxX = Number.NEGATIVE_INFINITY
+      let minZ = Number.POSITIVE_INFINITY
+      let maxZ = Number.NEGATIVE_INFINITY
+      for (const [x, z] of zone.polygon) {
+        if (x < minX) minX = x
+        if (x > maxX) maxX = x
+        if (z < minZ) minZ = z
+        if (z > maxZ) maxZ = z
+      }
+      let list = changedRoomPolygonsByLevel.get(levelId)
+      if (!list) {
+        list = []
+        changedRoomPolygonsByLevel.set(levelId, list)
+      }
+      list.push({ polygon: zone.polygon, minX, maxX, minZ, maxZ })
+    }
     const checkSlabContext = (id: string) => {
       const previous = prevState.nodes[id as AnyNodeId]
       const next = state.nodes[id as AnyNodeId]
@@ -95,9 +138,20 @@ export function initSpatialGridSync(): () => void {
           previous.parentId !== next.parentId ||
           previous.start !== next.start ||
           previous.end !== next.end)
-      if (roomChanged || separatorChanged) {
+      if (separatorChanged) {
         if (previous) changedRoomSupportLevels.add(resolveLevelId(previous, prevState.nodes))
         if (next) changedRoomSupportLevels.add(resolveLevelId(next, state.nodes))
+      } else if (roomChanged) {
+        if (previous?.type === 'zone') recordRoomZone(previous, prevState.nodes)
+        if (
+          next?.type === 'zone' &&
+          (previous?.type !== 'zone' ||
+            next.polygon !== previous.polygon ||
+            next.parentId !== previous.parentId ||
+            next.boundaryWallIds !== previous.boundaryWallIds)
+        ) {
+          recordRoomZone(next, state.nodes)
+        }
       }
       if (!(wallChanged || slabChanged)) return
       if (previous) changedSlabContextLevels.add(resolveLevelId(previous, prevState.nodes))
@@ -106,11 +160,55 @@ export function initSpatialGridSync(): () => void {
 
     for (const id of changedIds) checkSlabContext(id)
 
-    if (changedRoomSupportLevels.size)
+    for (const wallId of changedRoomBoundaryWallIds) {
+      if (state.nodes[wallId]?.type === 'wall') markDirty(wallId)
+    }
+
+    if (changedRoomSupportLevels.size || changedRoomPolygonsByLevel.size) {
       for (const node of queryNodes(state.nodes, { type: 'wall' })) {
-        if (node.type === 'wall' && changedRoomSupportLevels.has(resolveLevelId(node, state.nodes)))
+        if (node.type !== 'wall') continue
+        const levelId = resolveLevelId(node, state.nodes)
+        if (changedRoomSupportLevels.has(levelId)) {
           markDirty(node.id)
+          continue
+        }
+        const polygons = changedRoomPolygonsByLevel.get(levelId)
+        if (!polygons) continue
+        const wall = node as WallNode
+        const thickness = wall.thickness ?? DEFAULT_WALL_THICKNESS
+        const pad = thickness + Math.abs(wall.curveOffset ?? 0) + 0.05
+        const wallMinX = Math.min(wall.start[0], wall.end[0]) - pad
+        const wallMaxX = Math.max(wall.start[0], wall.end[0]) + pad
+        const wallMinZ = Math.min(wall.start[1], wall.end[1]) - pad
+        const wallMaxZ = Math.max(wall.start[1], wall.end[1]) + pad
+        for (const entry of polygons) {
+          if (
+            wallMaxX < entry.minX ||
+            wallMinX > entry.maxX ||
+            wallMaxZ < entry.minZ ||
+            wallMinZ > entry.maxZ
+          ) {
+            continue
+          }
+          if (
+            wallOverlapsPolygon(
+              {
+                start: wall.start,
+                end: wall.end,
+                curveOffset: wall.curveOffset ?? 0,
+                // Small face margin catches walls whose inner face coincides with the room polygon.
+                thickness: thickness + 0.02,
+                justification: wall.justification,
+              },
+              entry.polygon,
+            )
+          ) {
+            markDirty(wall.id)
+            break
+          }
+        }
       }
+    }
 
     // Detect added nodes
     for (const id of changedIds) {

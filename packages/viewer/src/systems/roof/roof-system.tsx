@@ -17,6 +17,7 @@ import { useFrame } from '@react-three/fiber'
 import { useEffect } from 'react'
 import type * as THREE from 'three'
 import { computeBoundsTree } from 'three-mesh-bvh'
+import { sameGeometryShape } from '../../lib/geometry-shape-hash'
 import useViewer from '../../store/use-viewer'
 import { isRevealAssembling } from '../construction-reveal/construction-reveal'
 import { notifyNodeGeometryRebuilt } from '../geometry/geometry-rebuild-notifications'
@@ -384,10 +385,26 @@ function updateRoofSegmentGeometry(
     return
   }
 
+  const geometryChanged = !sameGeometryShape(mesh.geometry, newGeo)
+  const transformChanged =
+    mesh.position.x !== node.position[0] ||
+    mesh.position.y !== node.position[1] ||
+    mesh.position.z !== node.position[2] ||
+    mesh.rotation.y !== node.rotation
+  if (!geometryChanged && !transformChanged) {
+    newGeo.dispose()
+    adapter?.syncGeometry(node, mesh)
+    return
+  }
+
   notifyNodeGeometryRebuilt(node.id)
-  mesh.geometry.dispose()
-  mesh.geometry = newGeo
-  if (!newGeo.userData.placeholder) computeBoundsTree.call(newGeo)
+  if (geometryChanged) {
+    mesh.geometry.dispose()
+    mesh.geometry = newGeo
+    if (!newGeo.userData.placeholder) computeBoundsTree.call(newGeo)
+  } else {
+    newGeo.dispose()
+  }
 
   mesh.position.set(node.position[0], node.position[1], node.position[2])
   mesh.rotation.y = node.rotation
@@ -471,13 +488,18 @@ function updateMergedRoofGeometry(
     framing,
     resolveRoofCuts(effective, node),
   )
-  notifyNodeGeometryRebuilt(node.id)
-  mesh.geometry.dispose()
   if (geometry.groups.some((group) => group.count > 0) && !geometry.userData.placeholder) {
     geometry.userData.plainGroups = true
     geometry.computeBoundingBox()
     geometry.computeBoundingSphere()
   }
+  if (sameGeometryShape(mesh.geometry, geometry)) {
+    geometry.dispose()
+    setGeometryFailure(node.id, null)
+    return
+  }
+  notifyNodeGeometryRebuilt(node.id)
+  mesh.geometry.dispose()
   mesh.geometry = geometry
   setGeometryFailure(node.id, null)
 }

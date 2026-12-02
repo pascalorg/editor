@@ -9,7 +9,14 @@ import {
   useLiveTransforms,
   useScene,
 } from '@pascal-app/core'
-import { hideFromScene, SCENE_LAYER, showInScene, useViewer } from '@pascal-app/viewer'
+import {
+  heldReasons,
+  hideFromScene,
+  modelLayerMask,
+  SCENE_LAYER,
+  showInScene,
+  useViewer,
+} from '@pascal-app/viewer'
 import {
   type InstancedMesh,
   type Material,
@@ -69,7 +76,24 @@ const hiddenMeshesByNode = new Map<string, Mesh[]>()
  * itself: it shows and hides with a viewer flag that rebuilds nothing, so a
  * batched copy would stay drawn after it hides.
  */
-function collectMeshes(object: Object3D, out: Mesh[], hostedRoots: ReadonlySet<Object3D>): void {
+function isMeshOnSceneLayer(mesh: Mesh, ignoreBatchedHold: boolean): boolean {
+  if (mesh.layers.isEnabled(SCENE_LAYER)) return true
+  if (!ignoreBatchedHold) return false
+  const reasons = heldReasons(mesh)
+  return (
+    reasons !== undefined &&
+    reasons.size === 1 &&
+    reasons.has('batched') &&
+    (modelLayerMask(mesh) & (1 << SCENE_LAYER)) !== 0
+  )
+}
+
+function collectMeshes(
+  object: Object3D,
+  out: Mesh[],
+  hostedRoots: ReadonlySet<Object3D>,
+  ignoreBatchedHold = false,
+): void {
   if (object.visible === false || hostedRoots.has(object)) return
   const mesh = object as Mesh
   if (
@@ -77,11 +101,11 @@ function collectMeshes(object: Object3D, out: Mesh[], hostedRoots: ReadonlySet<O
     mesh.name !== 'cutout' &&
     mesh.name !== 'ceiling-grid' &&
     mesh.name !== 'ceiling-cap' &&
-    mesh.layers.isEnabled(SCENE_LAYER)
+    isMeshOnSceneLayer(mesh, ignoreBatchedHold)
   ) {
     out.push(mesh)
   }
-  for (const child of object.children) collectMeshes(child, out, hostedRoots)
+  for (const child of object.children) collectMeshes(child, out, hostedRoots, ignoreBatchedHold)
 }
 
 /**
@@ -152,6 +176,7 @@ export function hostsBusy(
  * the host from its batch so the stale packed shell never draws over the edit.
  */
 const COMPOSITE_HOSTS = new Set(['roof', 'roof-segment', 'stair'])
+const ROOT_CONTAINERS = new Set(['level', 'building', 'site'])
 
 function hostIdOf(node: AnyNode | undefined): string | null {
   if (!node) return null
@@ -164,12 +189,29 @@ export function addCompositeAncestors(
   nodes: Record<string, AnyNode | undefined>,
   out: Set<string>,
 ): void {
-  const seen = new Set<string>([nodeId])
-  for (let id = hostIdOf(nodes[nodeId]); id && !seen.has(id); id = hostIdOf(nodes[id])) {
-    seen.add(id)
-    const host = nodes[id]
-    if (!host || host.type === 'level') return
+  let id = hostIdOf(nodes[nodeId])
+  if (!id || id === nodeId) return
+  let host = nodes[id]
+  if (!host || ROOT_CONTAINERS.has(host.type)) return
+  // A wall sits directly under a level, never inside a roof or stair.
+  if (host.type === 'wall') {
+    const wallParent = host.parentId ? nodes[host.parentId] : undefined
+    if (!wallParent || ROOT_CONTAINERS.has(wallParent.type)) return
+  }
+  let hops = 0
+  let seen: Set<string> | null = null
+  while (id) {
+    host = nodes[id]
+    if (!host || ROOT_CONTAINERS.has(host.type)) return
     if (COMPOSITE_HOSTS.has(host.type) && batchableConfig(host)) out.add(id)
+    const next = hostIdOf(host)
+    if (!next || next === id || next === nodeId) return
+    if (++hops > 4) {
+      seen ??= new Set<string>([nodeId, id])
+      if (seen.has(next)) return
+      seen.add(next)
+    }
+    id = next
   }
 }
 
@@ -230,7 +272,10 @@ export function addBatchableDescendants(
   }
 }
 
-export function collectBatchCandidate(nodeId: string): BatchCandidate | null {
+export function collectBatchCandidate(
+  nodeId: string,
+  options?: { ignoreBatchedHold?: boolean },
+): BatchCandidate | null {
   const nodes = useScene.getState().nodes
   const node = nodes[nodeId as AnyNodeId]
   const batchable = batchableConfig(node)
@@ -268,7 +313,7 @@ export function collectBatchCandidate(nodeId: string): BatchCandidate | null {
   addHostedRoots(nodeId, nodes, hostedRoots)
 
   const meshes: Mesh[] = []
-  collectMeshes(group, meshes, hostedRoots)
+  collectMeshes(group, meshes, hostedRoots, options?.ignoreBatchedHold ?? false)
   if (meshes.length === 0) return null
 
   levelRoot.updateWorldMatrix(true, false)
@@ -352,6 +397,20 @@ export function hideBatchedNode(candidate: BatchCandidate): void {
   hiddenMeshesByNode.set(candidate.nodeId, meshes)
 }
 
+/** Updates `'batched'` holds when an unchanged rebuild swapped source mesh objects. */
+export function syncBatchedMeshHolds(candidate: BatchCandidate): void {
+  const nextMeshes = [...new Set(candidate.entries.map((entry) => entry.mesh))]
+  const nextSet = new Set(nextMeshes)
+  const previous = hiddenMeshesByNode.get(candidate.nodeId)
+  if (previous) {
+    for (const mesh of previous) {
+      if (!nextSet.has(mesh)) showInScene(mesh, 'batched')
+    }
+  }
+  for (const mesh of nextMeshes) hideFromScene(mesh, 'batched')
+  hiddenMeshesByNode.set(candidate.nodeId, nextMeshes)
+}
+
 /**
  * Belt-and-braces reveal: drops the 'batched' hold from EVERY mesh under
  * every level root. Per-node reveals track the meshes they hid, but a system
@@ -391,16 +450,21 @@ export function collectTintedNodes(nodeIds: ReadonlySet<string>): Set<string> {
   for (const id of viewer.previewSelectedIds) lit.add(id)
   for (const id of viewer.externalSelectedIds) lit.add(id)
   if (viewer.hoveredId) lit.add(viewer.hoveredId)
-  const nodes = useScene.getState().nodes
   const overrides = useLiveNodeOverrides.getState()
   const liveTransforms = useLiveTransforms.getState()
+  const tinted = new Set<string>()
+  if (lit.size === 0 && overrides.overrides.size === 0 && liveTransforms.transforms.size === 0) {
+    return tinted
+  }
+  const nodes = useScene.getState().nodes
   // Selecting, hovering or dragging a segment or hosted roof accessory keeps
   // its composite parent (`roof`, `roof-segment`, `stair`) out of the batch.
-  for (const id of [...lit, ...overrides.overrides.keys(), ...liveTransforms.transforms.keys()]) {
-    addCompositeAncestors(id, nodes, lit)
+  if (lit.size > 0) {
+    for (const id of [...lit]) addCompositeAncestors(id, nodes, lit)
   }
+  for (const id of overrides.overrides.keys()) addCompositeAncestors(id, nodes, lit)
+  for (const id of liveTransforms.transforms.keys()) addCompositeAncestors(id, nodes, lit)
 
-  const tinted = new Set<string>()
   for (const id of lit) if (nodeIds.has(id)) tinted.add(id)
 
   const busy = (hostId: string) =>

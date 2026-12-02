@@ -14,6 +14,7 @@ import {
 import { useFrame } from '@react-three/fiber'
 import * as THREE from 'three'
 import { mergeGeometries } from 'three/examples/jsm/utils/BufferGeometryUtils.js'
+import { sameGeometryShape } from '../../lib/geometry-shape-hash'
 import { notifyNodeGeometryRebuilt } from '../geometry/geometry-rebuild-notifications'
 import {
   applyStraightStairMaterialGroups,
@@ -144,9 +145,15 @@ function updateStairSegmentGeometry(node: StairSegmentNode, mesh: THREE.Mesh) {
   const newGeometry = generateStairSegmentGeometry(node, absoluteHeight, effectiveParent)
   applyStraightStairMaterialGroups(newGeometry)
 
+  const nextGeometry = markPlainGroups(newGeometry)
+  if (sameGeometryShape(mesh.geometry, nextGeometry)) {
+    nextGeometry.dispose()
+    return
+  }
+
   notifyNodeGeometryRebuilt(node.id)
   mesh.geometry.dispose()
-  mesh.geometry = markPlainGroups(newGeometry)
+  mesh.geometry = nextGeometry
 
   // NOTE: position/rotation are NOT set here — they're set by syncSegmentMeshTransforms
   // which computes the chained position based on segment order and attachmentSide.
@@ -290,10 +297,17 @@ function updateMergedStairGeometry(
       )
     vertexOffset += geometry.getAttribute('position').count
   }
-  mergedMesh.userData.slotIds = bodySegments.flatMap(() => ['treads', 'body'])
-  mergedMesh.userData.surfaceNodeIds = bodySegments.flatMap((segment) => [segment.id, segment.id])
-  mergedMesh.userData.segmentIds = bodySegments.flatMap((segment) => [segment.id, segment.id])
-  replaceMeshGeometry(stairNode.id, mergedMesh, merged)
+  const nextSlotIds = bodySegments.flatMap(() => ['treads', 'body'])
+  const nextSurfaceNodeIds = bodySegments.flatMap((segment) => [segment.id, segment.id])
+  const nextSegmentIds = bodySegments.flatMap((segment) => [segment.id, segment.id])
+  const metadataChanged =
+    !sameStringList(mergedMesh.userData.slotIds, nextSlotIds) ||
+    !sameStringList(mergedMesh.userData.surfaceNodeIds, nextSurfaceNodeIds) ||
+    !sameStringList(mergedMesh.userData.segmentIds, nextSegmentIds)
+  mergedMesh.userData.slotIds = nextSlotIds
+  mergedMesh.userData.surfaceNodeIds = nextSurfaceNodeIds
+  mergedMesh.userData.segmentIds = nextSegmentIds
+  replaceMeshGeometry(stairNode.id, mergedMesh, merged, metadataChanged)
 
   // Dispose individual geometries
   for (const geo of geometries) {
@@ -301,10 +315,26 @@ function updateMergedStairGeometry(
   }
 }
 
-function replaceMeshGeometry(nodeId: string, mesh: THREE.Mesh, geometry: THREE.BufferGeometry) {
+function sameStringList(a: unknown, b: readonly string[]): boolean {
+  if (!Array.isArray(a) || a.length !== b.length) return false
+  for (let i = 0; i < b.length; i++) if (a[i] !== b[i]) return false
+  return true
+}
+
+function replaceMeshGeometry(
+  nodeId: string,
+  mesh: THREE.Mesh,
+  geometry: THREE.BufferGeometry,
+  forceNotify = false,
+) {
+  const nextGeometry = markPlainGroups(geometry)
+  if (!forceNotify && sameGeometryShape(mesh.geometry, nextGeometry)) {
+    nextGeometry.dispose()
+    return
+  }
   notifyNodeGeometryRebuilt(nodeId)
   mesh.geometry.dispose()
-  mesh.geometry = markPlainGroups(geometry)
+  mesh.geometry = nextGeometry
 }
 
 /**

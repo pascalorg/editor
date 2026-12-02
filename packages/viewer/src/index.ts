@@ -174,6 +174,7 @@ export {
   STRUCTURE_COLORS,
 } from './lib/foundation-materials'
 export { holdViewerFrames, requestViewerFrame } from './lib/frame-demand'
+export { geometryShapeHash, sameGeometryShape } from './lib/geometry-shape-hash'
 export { preserveGltfUnlit } from './lib/gltf-unlit'
 export {
   diffGpuWorkCounters,
@@ -351,6 +352,7 @@ export {
   type HiddenReason,
   heldReasons,
   hideFromScene,
+  modelLayerMask,
   showInScene,
   temporarilyShowPresentation,
   temporarilyShowShadowOnly,
