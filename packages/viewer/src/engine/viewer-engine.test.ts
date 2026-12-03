@@ -1,5 +1,5 @@
 import { afterEach, beforeEach, describe, expect, mock, spyOn, test } from 'bun:test'
-import { useScene } from '@pascal-app/core'
+import { sceneRegistry, useScene } from '@pascal-app/core'
 import { SceneDocument } from '@pascal-app/core/document'
 import { create } from '@react-three/test-renderer'
 import { createElement } from 'react'
@@ -7,6 +7,7 @@ import {
   BoxGeometry,
   DefaultLoadingManager,
   DirectionalLight,
+  Group,
   Mesh,
   MeshBasicMaterial,
   PerspectiveCamera,
@@ -325,6 +326,8 @@ describe('ViewerEngine', () => {
 
   test('daylight holds an on-demand engine from invalidation through dirty timeout and sliced commit', async () => {
     const previousScene = useScene.getState()
+    const previousWall = sceneRegistry.nodes.get('wall_waiting')
+    sceneRegistry.nodes.set('wall_waiting', new Group())
     stubGlobal('IS_REACT_ACT_ENVIRONMENT', true)
     useScene.setState({
       nodes: { wall_waiting: { id: 'wall_waiting', type: 'wall' } },
@@ -384,6 +387,8 @@ describe('ViewerEngine', () => {
       await mounted.unmount()
       await engine.dispose()
       useScene.setState(previousScene, true)
+      if (previousWall) sceneRegistry.nodes.set('wall_waiting', previousWall)
+      else sceneRegistry.nodes.delete('wall_waiting')
     }
   })
 

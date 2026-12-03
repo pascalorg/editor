@@ -10,7 +10,7 @@ import {
 } from '@pascal-app/core'
 import { useFrame, useThree } from '@react-three/fiber'
 import { useCallback, useEffect, useRef } from 'react'
-import { Box3, Matrix4, type Object3D, Vector3 } from 'three'
+import { Box3, type Object3D, Quaternion, Vector3 } from 'three'
 import { advanceGeometryWait, GEOMETRY_WAIT_TIMEOUT } from '../../lib/daylight/geometry-wait'
 import {
   flagRoomGlass,
@@ -41,11 +41,23 @@ import {
 import { holdViewerFrames, requestViewerFrame } from '../../lib/frame-demand'
 import { pendingPerfWork } from '../../lib/perf-pending-work'
 import { heldReasons } from '../../lib/scene-visibility'
+import { isTypingTarget } from '../../lib/typing-target'
 import { useItemLightPool } from '../../store/use-item-light-pool'
 import useViewer from '../../store/use-viewer'
 import { subscribeNodeGeometryRebuilds } from '../../systems/geometry/geometry-rebuild-notifications'
 
 export { roomInputsChanged } from '../../lib/daylight/scene-changes'
+
+const navigationKeys = new Set([
+  'KeyW',
+  'KeyA',
+  'KeyS',
+  'KeyD',
+  'ArrowUp',
+  'ArrowDown',
+  'ArrowLeft',
+  'ArrowRight',
+])
 
 /** Rebuild from semantic edits; presentation and switches feed the committed textures directly. */
 export function useDaylightRooms() {
@@ -61,8 +73,12 @@ export function useDaylightRooms() {
     job: null as ReturnType<typeof daylightRooms.prepare> | null,
     release: null as (() => void) | null,
     heights: new WeakMap<Object3D, number>(),
-    camera: new Matrix4(),
+    wheelRemaining: 0,
     pointers: new Set<number>(),
+    navigationKeys: new Set<string>(),
+    camera: null as Object3D | null,
+    cameraPosition: new Vector3(),
+    cameraQuaternion: new Quaternion(),
     committed: null as { live: boolean; levelObjects: (Object3D | undefined)[] } | null,
     building: null as { live: boolean; levelObjects: (Object3D | undefined)[] } | null,
     live: true,
@@ -150,18 +166,43 @@ export function useDaylightRooms() {
     })
     const down = (event: PointerEvent) => state.current.pointers.add(event.pointerId)
     const up = (event: PointerEvent) => state.current.pointers.delete(event.pointerId)
-    const blur = () => state.current.pointers.clear()
+    const clearInput = () => {
+      state.current.pointers.clear()
+      state.current.navigationKeys.clear()
+      state.current.wheelRemaining = 0
+    }
+    // Hosts expose no distinct keyboard-pan signal; require actual camera motion as well.
+    const keyDown = (event: KeyboardEvent) => {
+      if (
+        navigationKeys.has(event.code) &&
+        !(event.metaKey || event.ctrlKey || event.altKey || event.shiftKey) &&
+        !isTypingTarget(event.target)
+      )
+        state.current.navigationKeys.add(event.code)
+    }
+    const keyUp = (event: KeyboardEvent) => state.current.navigationKeys.delete(event.code)
+    const wheel = () => {
+      state.current.wheelRemaining = 0.1
+    }
     const canvas = (gl as { domElement?: HTMLElement }).domElement
     canvas?.addEventListener?.('pointerdown', down)
-    globalThis.addEventListener?.('pointerup', up)
-    globalThis.addEventListener?.('pointercancel', up)
-    globalThis.addEventListener?.('blur', blur)
+    canvas?.addEventListener?.('wheel', wheel, { passive: true })
+    globalThis.addEventListener?.('pointerup', up, true)
+    globalThis.addEventListener?.('pointercancel', up, true)
+    globalThis.addEventListener?.('blur', clearInput)
+    globalThis.addEventListener?.('keydown', keyDown, true)
+    globalThis.addEventListener?.('keyup', keyUp, true)
+    globalThis.document?.addEventListener?.('visibilitychange', clearInput)
     invalidate()
     return () => {
       canvas?.removeEventListener?.('pointerdown', down)
-      globalThis.removeEventListener?.('pointerup', up)
-      globalThis.removeEventListener?.('pointercancel', up)
-      globalThis.removeEventListener?.('blur', blur)
+      canvas?.removeEventListener?.('wheel', wheel)
+      globalThis.removeEventListener?.('pointerup', up, true)
+      globalThis.removeEventListener?.('pointercancel', up, true)
+      globalThis.removeEventListener?.('blur', clearInput)
+      globalThis.removeEventListener?.('keydown', keyDown, true)
+      globalThis.removeEventListener?.('keyup', keyUp, true)
+      globalThis.document?.removeEventListener?.('visibilitychange', clearInput)
       stopContainers()
       for (const stop of stops) stop()
       state.current.job?.cancel()
@@ -199,14 +240,23 @@ export function useDaylightRooms() {
         s.emittersDirty = false
       }
       const viewer = useViewer.getState()
+      const cameraMoved =
+        s.camera === camera &&
+        (s.cameraPosition.distanceToSquared(camera.position) > 1e-10 ||
+          s.cameraQuaternion.angleTo(camera.quaternion) > 1e-5)
+      s.camera = camera
+      s.cameraPosition.copy(camera.position)
+      s.cameraQuaternion.copy(camera.quaternion)
+      const navigating = cameraMoved && (viewer.walkthroughMode || s.navigationKeys.size > 0)
       const interacting =
+        navigating ||
         s.pointers.size > 0 ||
-        viewer.cameraDragging ||
+        s.wheelRemaining > 0 ||
         viewer.inputDragging ||
         s.moving ||
-        useLiveTransforms.getState().transforms.size > 0 ||
-        !s.camera.equals(camera.matrixWorld)
-      s.camera.copy(camera.matrixWorld)
+        useLiveTransforms.getState().transforms.size > 0
+      // cameraDragging includes transitions until rest; damping must not throttle committed edits.
+      s.wheelRemaining = Math.max(0, s.wheelRemaining - dt)
       let levelsMoved = false
       for (const object of s.levelObjects) {
         if (!object) continue

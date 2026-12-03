@@ -12,9 +12,11 @@ import {
   useLiveTransforms,
   useScene,
 } from '@pascal-app/core'
+// biome-ignore lint/style/noRestrictedImports: Integration coverage exercises built-in commit paths through their public package export.
+import { builtinPlugin, doorDefinition, windowDefinition, zoneDefinition } from '@pascal-app/nodes'
 import { useThree } from '@react-three/fiber'
 import { create } from '@react-three/test-renderer'
-import { createElement } from 'react'
+import { act, createElement } from 'react'
 import {
   Box3,
   BoxGeometry,
@@ -28,13 +30,18 @@ import { vec3 } from 'three/tsl'
 import { flagRoomGlass, notifyRoomMaterialsChanged } from '../../lib/daylight/material-events'
 import { lampFeeds, notifyLampFeeds, restRoomOpenings } from '../../lib/daylight/room-scene'
 import { daylightRooms } from '../../lib/daylight/rooms'
-import { roomFields } from '../../lib/daylight/scene-changes'
+import { roomFields, roomGeometryBusy } from '../../lib/daylight/scene-changes'
 import { areViewerFramesHeld, subscribeViewerFrameRequests } from '../../lib/frame-demand'
 import { useItemLightPool } from '../../store/use-item-light-pool'
 import useViewer from '../../store/use-viewer'
+import { DoorAnimationSystem } from '../../systems/door/door-animation-system'
 import { buildDoorDraft } from '../../systems/door/door-recipe'
+import { DoorSystem } from '../../systems/door/door-system'
 import { bakedLevelBaseY } from '../../systems/level/level-utils'
+import { WallSystem } from '../../systems/wall/wall-system'
+import { advanceWindowAnimations } from '../../systems/window/window-animation-system'
 import { buildWindowDraft } from '../../systems/window/window-recipe'
+import { WindowSystem } from '../../systems/window/window-system'
 import { GlbInteractive, type GlbInteractiveItem } from './glb-interactive'
 import { SceneAtmosphere } from './scene-atmosphere'
 import { roomInputsChanged, useDaylightRooms } from './use-daylight-rooms'
@@ -43,6 +50,9 @@ const globals = [
   'requestAnimationFrame',
   'cancelAnimationFrame',
   'IS_REACT_ACT_ENVIRONMENT',
+  'addEventListener',
+  'removeEventListener',
+  'document',
 ] as const
 let descriptors: (PropertyDescriptor | undefined)[]
 beforeEach(() => {
@@ -227,6 +237,8 @@ function Rooms() {
 async function mountedRooms(
   path: 'live' | 'baked',
   mode: 'stacked' | 'exploded' | 'solo' | 'manual',
+  makeFixture = () => roomFixture(path),
+  canvasEvents: EventTarget = new EventTarget(),
 ) {
   const previousScene = useScene.getState()
   const previousViewer = useViewer.getState()
@@ -238,7 +250,7 @@ async function mountedRooms(
   sceneRegistry.clear()
   useViewer.setState({ levelMode: mode, geometryRevision: 0 })
   useInteractive.setState({ lampDefault: true })
-  const fixture = roomFixture(path)
+  const fixture = makeFixture()
   const positions = fixture.levels.map((level) => level.position.y)
   // The host has placed the levels before the first daylight frame.
   if (mode !== 'stacked') fixture.levels[1]!.position.y += 12
@@ -271,7 +283,6 @@ async function mountedRooms(
     }
     return job
   })
-  const canvasEvents = new EventTarget()
   const renderer = await create(
     createElement('primitive', { object: fixture.root }, createElement(Rooms)),
     {
@@ -1059,9 +1070,14 @@ test('daylight slices use 12 ms at rest and 4 ms during input or camera drags', 
     expect(advance).toHaveBeenLastCalledWith(4)
     useViewer.setState({ inputDragging: false, cameraDragging: true })
     await scene.renderer.advanceFrames(1, 0.016)
-    expect(advance).toHaveBeenLastCalledWith(4)
+    expect(advance).toHaveBeenLastCalledWith(12)
     useViewer.setState({ cameraDragging: false })
     await scene.renderer.advanceFrames(1, 0.016)
+    expect(advance).toHaveBeenLastCalledWith(12)
+    scene.canvasEvents.dispatchEvent(new Event('wheel'))
+    await scene.renderer.advanceFrames(1, 0.016)
+    expect(advance).toHaveBeenLastCalledWith(4)
+    await scene.renderer.advanceFrames(8, 0.016)
     expect(advance).toHaveBeenLastCalledWith(12)
     scene.canvasEvents.dispatchEvent(Object.assign(new Event('pointerdown'), { pointerId: 1 }))
     await scene.renderer.advanceFrames(1, 0.016)
@@ -1072,15 +1088,19 @@ test('daylight slices use 12 ms at rest and 4 ms during input or camera drags', 
   }
 })
 
-test('camera movement and a furniture live transform lower the slice budget', async () => {
+test('camera damping after release uses the idle budget; live furniture still uses the input budget', async () => {
   const scene = await mountedRooms('live', 'stacked')
   try {
     await scene.renderer.advanceFrames(2, 0.016)
     const advance = spyOn(scene.jobs[0]!, 'advance').mockReturnValue(false)
-    scene.three.camera.position.x += 1
-    scene.three.camera.updateMatrixWorld()
-    await scene.renderer.advanceFrames(1, 0.016)
-    expect(advance).toHaveBeenLastCalledWith(4)
+    useViewer.setState({ cameraDragging: true })
+    for (let frame = 0; frame < 20; frame++) {
+      scene.three.camera.position.x += 0.1 / (frame + 1)
+      scene.three.camera.updateMatrixWorld()
+      await scene.renderer.advanceFrames(1, 0.016)
+      expect(advance).toHaveBeenLastCalledWith(12)
+    }
+    useViewer.setState({ cameraDragging: false })
     await scene.renderer.advanceFrames(1, 0.016)
     expect(advance).toHaveBeenLastCalledWith(12)
     useLiveTransforms.getState().set('item_unrelated', { position: [1, 0, 0], rotation: 0 })
@@ -1095,6 +1115,157 @@ test('camera movement and a furniture live transform lower the slice budget', as
     await scene.close()
   }
 })
+
+// Model the DOM capture/target/bubble path with native event listeners, without a browser.
+class InputTarget {
+  private capture = new EventTarget()
+  private bubble = new EventTarget()
+  constructor(private parent?: InputTarget) {}
+
+  private phase(options?: boolean | EventListenerOptions) {
+    return (typeof options === 'boolean' ? options : options?.capture) ? this.capture : this.bubble
+  }
+
+  addEventListener(...args: Parameters<EventTarget['addEventListener']>) {
+    this.phase(args[2]).addEventListener(...args)
+  }
+
+  removeEventListener(...args: Parameters<EventTarget['removeEventListener']>) {
+    this.phase(args[2]).removeEventListener(...args)
+  }
+
+  dispatchEvent(event: Event) {
+    let stopped = false
+    const stop = event.stopPropagation.bind(event)
+    const stopImmediate = event.stopImmediatePropagation.bind(event)
+    event.stopPropagation = () => {
+      stopped = true
+      stop()
+    }
+    event.stopImmediatePropagation = () => {
+      stopped = true
+      stopImmediate()
+    }
+    const path: InputTarget[] = []
+    for (let target: InputTarget | undefined = this; target; target = target.parent)
+      path.push(target)
+    for (const target of [...path].reverse()) {
+      target.capture.dispatchEvent(event)
+      if (stopped) return !event.defaultPrevented
+    }
+    for (const target of path) {
+      target.bubble.dispatchEvent(event)
+      if (stopped || !event.bubbles) break
+    }
+    return !event.defaultPrevented
+  }
+}
+
+function inputEvent(type: string, properties: { pointerId?: number; code?: string } = {}) {
+  return Object.assign(new Event(type, { bubbles: true }), properties)
+}
+
+function inputDom() {
+  const win = new InputTarget()
+  const doc = new InputTarget(win)
+  const canvas = new InputTarget(doc)
+  Object.assign(globalThis, {
+    addEventListener: win.addEventListener.bind(win),
+    removeEventListener: win.removeEventListener.bind(win),
+    document: doc,
+  })
+  return { win, doc, canvas }
+}
+
+test.each(['pointerup', 'pointercancel', 'blur', 'visibilitychange'])(
+  '%s releases the daylight input budget even when a tool stops propagation',
+  async (release: string) => {
+    const { win, doc, canvas } = inputDom()
+    // Like a tool committing in document capture, before the event can bubble to window.
+    if (release.startsWith('pointer'))
+      doc.addEventListener(release, (event) => event.stopImmediatePropagation(), true)
+    const scene = await mountedRooms('live', 'stacked', undefined, canvas as never)
+    try {
+      await scene.renderer.advanceFrames(2, 0.016)
+      const advance = spyOn(scene.jobs[0]!, 'advance').mockReturnValue(false)
+      canvas.dispatchEvent(inputEvent('pointerdown', { pointerId: 7 }))
+      await scene.renderer.advanceFrames(1, 0.016)
+      expect(advance).toHaveBeenLastCalledWith(4)
+      if (release === 'blur') win.dispatchEvent(new Event(release))
+      else if (release === 'visibilitychange') {
+        // Visibility is delivered to the document itself, independent of pointer propagation.
+        doc.dispatchEvent(new Event(release))
+      } else canvas.dispatchEvent(inputEvent(release, { pointerId: 7 }))
+      await scene.renderer.advanceFrames(1, 0.016)
+      expect(advance).toHaveBeenLastCalledWith(12)
+      advance.mockRestore()
+    } finally {
+      await scene.close()
+    }
+  },
+)
+
+test.each(['KeyW', 'ArrowLeft', 'walk', 'drone'])(
+  '%s navigation uses the active budget only while moving',
+  async (navigation: string) => {
+    const { canvas } = inputDom()
+    const scene = await mountedRooms('live', 'stacked', undefined, canvas as never)
+    try {
+      await scene.renderer.advanceFrames(2, 0.016)
+      const advance = spyOn(scene.jobs[0]!, 'advance').mockReturnValue(false)
+      const firstPerson = navigation === 'walk' || navigation === 'drone'
+      useViewer.setState({
+        walkthroughMode: firstPerson,
+        walkthroughMovement: navigation === 'drone' ? 'drone' : 'walk',
+      })
+      if (!firstPerson) canvas.dispatchEvent(inputEvent('keydown', { code: navigation }))
+      for (let frame = 0; frame < 5; frame++) {
+        scene.three.camera.position.x += 0.1
+        scene.three.camera.rotateY(0.01)
+        scene.three.camera.updateMatrixWorld()
+        await scene.renderer.advanceFrames(1, 0.016)
+        expect(advance).toHaveBeenLastCalledWith(4)
+      }
+      if (!firstPerson) {
+        canvas.dispatchEvent(inputEvent('keyup', { code: navigation }))
+        // Camera controls may still report dragging while release damping moves the camera.
+        useViewer.setState({ cameraDragging: true })
+        scene.three.camera.position.x += 0.01
+        scene.three.camera.updateMatrixWorld()
+      }
+      await scene.renderer.advanceFrames(1, 0.016)
+      expect(advance).toHaveBeenLastCalledWith(12)
+      advance.mockRestore()
+    } finally {
+      await scene.close()
+    }
+  },
+)
+
+test.each(['window', 'door'])(
+  'an unloaded scripted %s does not block rooms, but a loaded dirty opening does',
+  async (kind: string) => {
+    const scene = await mountedRooms('live', 'stacked')
+    try {
+      await scene.renderer.advanceFrames(20, 0.016)
+      const id = `${kind}_rooms_0`
+      const object = scene.objects.get(id)!
+      patchNode(id, { source: { manifest: {} } })
+      useScene.getState().markDirty(id as never)
+      patchNode('wall_rooms_1', { height: 3.2 })
+      await scene.renderer.advanceFrames(2, 0.016)
+      expect(scene.inputs).toHaveLength(2)
+      const artifact = new Group()
+      artifact.userData = { scriptedModel: true, itemModelSettled: true }
+      object.add(artifact)
+      expect(roomGeometryBusy()).toBe(true)
+      useScene.getState().clearDirty(id as never)
+      expect(roomGeometryBusy()).toBe(false)
+    } finally {
+      await scene.close()
+    }
+  },
+)
 
 test('late baked component feeds invalidate rooms and install their emitter materials', async () => {
   const scene = await mountedRooms('baked', 'stacked')
@@ -1283,3 +1454,261 @@ test('a suspended frame cannot consume the geometry timeout, and level motion re
     await scene.close()
   }
 })
+
+/** A 136 m² room beside a second house, using the actual opening/wall producers. */
+function editRoomFixture() {
+  const root = new Group()
+  const objects = new Map<string, Group | Mesh>()
+  const nodes: Record<string, coreSchemas.AnyNode> = {}
+  const levels: Group[] = []
+  const material = new MeshBasicMaterial()
+  const add = (node: coreSchemas.AnyNode, object: Group | Mesh, parent: Group | Mesh) => {
+    nodes[node.id] = node
+    objects.set(node.id, object)
+    sceneRegistry.nodes.set(node.id, object)
+    sceneRegistry.byType[node.type]!.add(node.id)
+    parent.add(object)
+    return object
+  }
+  for (let house = 0; house < 2; house++) {
+    const building = coreSchemas.BuildingNode.parse({
+      id: `building_edit_${house}`,
+      position: [house * 20, 0, 0],
+    })
+    const group = add(building, new Group(), root)
+    group.position.x = house * 20
+    const level = coreSchemas.LevelNode.parse({
+      id: `level_edit_${house}`,
+      parentId: building.id,
+      height: 3,
+    })
+    const floor = add(level, new Group(), group) as Group
+    levels.push(floor)
+    const polygon: [number, number][] = [
+      [0, 0],
+      [8.5, 0],
+      [8.5, 16],
+      [0, 16],
+    ]
+    const zone = coreSchemas.ZoneNode.parse({
+      id: `zone_edit_${house}`,
+      name: 'Room',
+      parentId: level.id,
+      polygon,
+    })
+    add(zone, new Group(), floor)
+    const ceiling = coreSchemas.CeilingNode.parse({
+      id: `ceiling_edit_${house}`,
+      parentId: level.id,
+      polygon,
+      height: 3,
+    })
+    const cover = add(ceiling, new Mesh(new BoxGeometry(8.7, 0.2, 16.2), material), floor)
+    cover.position.set(4.25, 3.1, 8)
+    for (let side = 0; side < 4; side++) {
+      const wall = coreSchemas.WallNode.parse({
+        id: `wall_edit_${house}_${side}`,
+        parentId: level.id,
+        start: polygon[side],
+        end: polygon[(side + 1) % 4],
+        height: 3,
+      })
+      const wallMesh = add(wall, new Mesh(new BoxGeometry(), material), floor)
+      if (side === 0) {
+        const window = coreSchemas.WindowNode.parse({
+          id: `window_edit_${house}`,
+          parentId: wall.id,
+          wallId: wall.id,
+          position: [3, 1.5, 0],
+          width: 1.2,
+          height: 1.2,
+          rollerShutter: 'box',
+        })
+        wall.children.push(window.id)
+        add(window, new Mesh(new BoxGeometry(), material), wallMesh)
+      }
+      if (side === 2) {
+        const door = coreSchemas.DoorNode.parse({
+          id: `door_edit_${house}`,
+          parentId: wall.id,
+          wallId: wall.id,
+          position: [3, 1.05, 0],
+        })
+        wall.children.push(door.id)
+        add(door, new Mesh(new BoxGeometry(), material), wallMesh)
+      }
+      level.children.push(wall.id)
+    }
+    level.children.push(zone.id, ceiling.id)
+    building.children.push(level.id)
+  }
+  useScene.setState({
+    nodes,
+    rootNodeIds: ['building_edit_0', 'building_edit_1'],
+    dirtyNodes: new Set(),
+  } as never)
+  for (const node of Object.values(nodes))
+    if (['wall', 'window', 'door'].includes(node.type)) useScene.getState().markDirty(node.id)
+  root.updateWorldMatrix(true, true)
+  const feed = { lights: () => [], intensity: () => 1 }
+  return { root, objects, levels, lamps: [], feed }
+}
+
+test.each([
+  { edit: 'window', animation: 'idle' },
+  { edit: 'window', animation: 'door swing' },
+  { edit: 'window', animation: 'window roller' },
+  { edit: 'door', animation: 'idle' },
+  { edit: 'zone', animation: 'idle' },
+  { edit: 'wall', animation: 'idle' },
+  { edit: 'window', animation: 'hidden level' },
+] as const)(
+  '$edit edit during $animation commits daylight once in a house-sized scene',
+  async ({ edit, animation }) => {
+    const restoreRegistry = coreSchemas.nodeRegistry._snapshot()
+    for (const definition of builtinPlugin.nodes!)
+      if (!coreSchemas.nodeRegistry.has(definition.kind))
+        coreSchemas.nodeRegistry._register(definition)
+    const scene = await mountedRooms('live', 'stacked', editRoomFixture)
+    let frameTime = 0
+    // Wall adjacency uses wall-clock quiet time. Advance it with the simulated frames, without sleeps.
+    const realNow = performance.now.bind(performance)
+    const clock = spyOn(performance, 'now').mockImplementation(() => frameTime + realNow())
+    const animationClock = spyOn(scene.three.clock, 'getElapsedTime').mockImplementation(
+      () => frameTime / 1000,
+    )
+    const tick = async () => {
+      frameTime += 16
+      if (animation === 'window roller') advanceWindowAnimations(frameTime)
+      await scene.renderer.advanceFrames(1, 0.016)
+    }
+    try {
+      await scene.renderer.update(
+        createElement(
+          'primitive',
+          { object: scene.root },
+          createElement(Rooms),
+          createElement(WindowSystem),
+          createElement(DoorAnimationSystem),
+          createElement(DoorSystem),
+          createElement(WallSystem),
+        ),
+      )
+      for (let i = 0; i < 60 && scene.outputs.length === 0; i++) await tick()
+      expect(scene.outputs).toHaveLength(1)
+      if (animation === 'door swing')
+        useInteractive.getState().startDoorAnimation('door_edit_1', {
+          field: 'swingAngle',
+          from: 0,
+          to: 1,
+          startedAt: null,
+          durationMs: 3000,
+          persist: false,
+        })
+      if (animation === 'window roller')
+        useInteractive.getState().startWindowAnimation('window_edit_1', {
+          field: 'rollerShutterOpen',
+          from: 0,
+          to: 1,
+          startedAt: null,
+          durationMs: 3000,
+          persist: false,
+        })
+      if (animation === 'hidden level') {
+        const level = scene.levels[1]!
+        const hidden = new Set<Group | Mesh>()
+        level.traverse((object) => hidden.add(object as Group | Mesh))
+        for (const [id, object] of scene.objects) {
+          if (!hidden.has(object)) continue
+          sceneRegistry.nodes.delete(id)
+          sceneRegistry.byType[
+            useScene.getState().nodes[id as coreSchemas.AnyNodeId]!.type
+          ]?.delete(id)
+        }
+        level.removeFromParent()
+        useScene.getState().markDirty('wall_edit_1_0')
+        expect(sceneRegistry.nodes.has('wall_edit_1_0')).toBe(false)
+      }
+      const nodes = useScene.getState().nodes
+      const modifiers = { altKey: false, shiftKey: false, ctrlKey: false, metaKey: false }
+      if (edit === 'window' || edit === 'door') {
+        const definition = edit === 'window' ? windowDefinition : doorDefinition
+        const node = nodes[`${edit}_edit_0`] as coreSchemas.WindowNode | coreSchemas.DoorNode
+        useViewer.setState({
+          selection: { ...useViewer.getState().selection, selectedIds: [node.id] },
+        })
+        const session = definition.floorplanAffordances!['resize-width']!.start({
+          node,
+          nodes,
+          payload: { side: 'end' },
+          initialPlanPoint: edit === 'window' ? [3.6, 0] : [5.5, 16],
+        } as never)
+        await act(async () => {
+          session.apply({ planPoint: edit === 'window' ? [4.6, 0] : [4.5, 16], modifiers })
+        })
+        await tick()
+        await act(async () => {
+          session.commit!()
+        })
+        expect((useScene.getState().nodes[node.id] as coreSchemas.WindowNode).width).toBeCloseTo(
+          node.width + 1,
+        )
+      } else if (edit === 'zone') {
+        const session = zoneDefinition.floorplanAffordances!['move-vertex']!.start({
+          node: nodes.zone_edit_0,
+          nodes,
+          payload: { vertexIndex: 0 },
+          initialPlanPoint: [0, 0],
+        } as never)
+        await act(async () => {
+          session.apply({ planPoint: [0.2, 0.2], modifiers })
+        })
+        expect(useScene.getState().dirtyNodes.has('zone_edit_0')).toBe(false)
+      } else {
+        await act(async () => {
+          useScene.getState().updateNode('wall_edit_0_0', { height: 3.1 })
+        })
+      }
+      expect(useLiveNodeOverrides.getState().overrides.size).toBe(0)
+      expect(useLiveTransforms.getState().transforms.size).toBe(0)
+      let readyFrame = -1
+      let preparedFrame = -1
+      let committedFrame = -1
+      for (let frame = 0; frame < 60; frame++) {
+        await tick()
+        if (scene.outputs.length < 2) expect(areViewerFramesHeld()).toBe(true)
+        if (readyFrame < 0 && !roomGeometryBusy()) readyFrame = frame
+        if (preparedFrame < 0 && scene.inputs.length === 2) preparedFrame = frame
+        if (scene.outputs.length === 2) {
+          committedFrame = frame
+          break
+        }
+      }
+      expect(readyFrame).toBeGreaterThanOrEqual(0)
+      expect(preparedFrame).toBeGreaterThanOrEqual(readyFrame)
+      expect(preparedFrame - readyFrame).toBeLessThanOrEqual(2)
+      expect(committedFrame).toBeGreaterThanOrEqual(0)
+      expect(committedFrame).toBeLessThan(30)
+      for (let i = 0; i < 10; i++) await tick()
+      expect(scene.inputs).toHaveLength(2)
+      expect(scene.outputs).toHaveLength(2)
+      expect(areViewerFramesHeld()).toBe(false)
+    } finally {
+      animationClock.mockRestore()
+      clock.mockRestore()
+      await scene.close()
+      restoreRegistry()
+      const empty = daylightRooms.prepare({
+        bounds: new Box3(),
+        levels: [],
+        zones: [],
+        covers: [],
+        walls: [],
+        openings: [],
+        lamps: [],
+      })
+      while (!empty.advance(Infinity)) {}
+      empty.commit()
+    }
+  },
+)

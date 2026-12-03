@@ -2,6 +2,7 @@ import { nodeGeometryChanged, ROOM_TYPES, sceneRegistry, useScene } from '@pasca
 import type { Object3D } from 'three'
 import { hasPendingRoofMerges } from '../../systems/roof/roof-system'
 import { getPendingWallRebuildCount } from '../../systems/wall/wall-system'
+import { SCRIPTED_MODEL_FLAG } from '../scripted-opening'
 
 export { roomFields } from '@pascal-app/core'
 
@@ -24,7 +25,21 @@ export function roomInputsChanged(
 export function roomGeometryBusy(): boolean {
   if (getPendingWallRebuildCount() || hasPendingRoofMerges()) return true
   const { nodes, dirtyNodes } = useScene.getState()
-  for (const id of dirtyNodes) if (ROOM_TYPES.has(nodes[id]?.type ?? '')) return true
+  for (const id of dirtyNodes) {
+    const node = nodes[id]
+    const object = sceneRegistry.nodes.get(id)
+    if (!node || !object || !ROOM_TYPES.has(node.type)) continue
+    // These producers keep their dirty mark until an external artifact arrives.
+    if (
+      (node.type === 'door' || node.type === 'window') &&
+      node.source &&
+      !object.children.some(
+        (child) => child.userData[SCRIPTED_MODEL_FLAG] && child.userData.itemModelSettled === true,
+      )
+    )
+      continue
+    return true
+  }
   return false
 }
 

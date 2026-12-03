@@ -877,6 +877,8 @@ test('hysteresis holds both sides near zero and switches beyond the band', () =>
 test('legacy wall extensions preserve the viewer-to-nodes dependency boundary', async () => {
   const root = new URL('../../', import.meta.url).pathname
   for (const file of new Bun.Glob('**/*.{ts,tsx}').scanSync(root)) {
+    // Integration tests may drive a built-in tool through the public nodes export.
+    if (/\.test\.tsx?$/.test(file)) continue
     const source = await Bun.file(`${root}${file}`).text()
     expect(source).not.toMatch(/(?:from|import\s*\()\s*['"]@pascal-app\/nodes/)
   }

@@ -322,6 +322,7 @@ export const WindowSystem = () => {
 
       // Merge any live override (width / height / position) so the mesh
       // rebuild reflects the in-flight drag without zustand churn.
+      const geometryDirty = dirtyNodes.has(id)
       const effectiveNode = getEffectiveNode(node as WindowNode)
       const built = timeSpan('window', () => updateWindowMesh(effectiveNode, mesh, appearance), {
         properties: [['node', id]],
@@ -340,7 +341,8 @@ export const WindowSystem = () => {
       // The editor tools will request a final wall rebuild on commit.
       const metadata = effectiveNode.metadata as Record<string, unknown> | null
       const deferParentRebuild = !!metadata?.isTransient || !!metadata?.deferParentRebuild
-      if (!deferParentRebuild && effectiveNode.parentId) {
+      // Animation-only poses do not change the wall cutout or its adjoining miters.
+      if (geometryDirty && !deferParentRebuild && effectiveNode.parentId) {
         useScene.getState().dirtyNodes.add(effectiveNode.parentId as AnyNodeId)
       }
     }
