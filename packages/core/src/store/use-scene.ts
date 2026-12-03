@@ -1,10 +1,9 @@
-import { validateElementGraphChanges } from '../registry/validate-relations'
-
-;('use client')
+'use client'
 
 import type { StateCreator } from 'zustand'
 import { toSceneMaterialRef } from '../material-library'
 import { getNodePluginId, isNodeKindEnabled, nodeRegistry } from '../registry/registry'
+import { validateElementGraphChanges } from '../registry/validate-relations'
 import { queryNodes } from '../runtime/node-queries'
 import { editRecord } from '../runtime/record-edits'
 import { BuildingNode, type GeometryScriptSource } from '../schema'
