@@ -25865,6 +25865,16 @@ msgstr "自動は壁に合わせます"
 msgid "node.door.panel.barHeight"
 msgstr "バーの高さ"
 
+# Source-Hash: 19043b52dbe171a3
+# Review: required
+# AI-Provider: claude-code
+# AI-Model: claude-opus-5-5
+# English: "Clear width"
+#: packages/nodes/src/door/panel.tsx
+#, fuzzy
+msgid "node.door.panel.clearWidth"
+msgstr "有効開口幅"
+
 # Source-Hash: 30edd1c180aac9b4
 # Review: required
 # AI-Provider: claude-code

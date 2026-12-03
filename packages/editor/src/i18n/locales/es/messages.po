@@ -25865,6 +25865,16 @@ msgstr "Auto sigue el muro"
 msgid "node.door.panel.barHeight"
 msgstr "Altura de la barra"
 
+# Source-Hash: 19043b52dbe171a3
+# Review: required
+# AI-Provider: claude-code
+# AI-Model: claude-opus-5-5
+# English: "Clear width"
+#: packages/nodes/src/door/panel.tsx
+#, fuzzy
+msgid "node.door.panel.clearWidth"
+msgstr "Paso libre"
+
 # Source-Hash: 30edd1c180aac9b4
 # Review: required
 # AI-Provider: claude-code

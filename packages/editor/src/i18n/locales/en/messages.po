@@ -10451,6 +10451,10 @@ msgid "node.door.panel.barHeight"
 msgstr "Bar height"
 
 #: packages/nodes/src/door/panel.tsx
+msgid "node.door.panel.clearWidth"
+msgstr "Clear width"
+
+#: packages/nodes/src/door/panel.tsx
 msgid "node.door.panel.columns"
 msgstr "Columns"
 
