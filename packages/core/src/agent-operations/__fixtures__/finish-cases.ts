@@ -622,24 +622,30 @@ export const SET_MATERIAL_CASES: AgentToolCase[] = [
 /** What list_materials served: the whole library, a surface, a kind, a word. */
 export const LIST_MATERIALS_CASES: AgentToolCase[] = [
   {
-    name: 'list_materials with no filter listed the library: a browse with no words lists all of it by name',
+    name: 'list_materials with no filter listed the library: a browse with no words lists it by name, a page at a time',
     tool: 'search_materials',
     scene: finishScene,
     input: { queries: [{}] },
     expect: {
       result: {},
       check: (result) => {
-        const [group] = result.groups as { results: { ref: string; label: string }[]; more?: number }[]
-        const refs = new Set(group!.results.map((material) => material.ref))
+        const [group] = result.groups as {
+          results: { ref: string; label: string }[]
+          more?: number
+          next?: number
+        }[]
         const labels = group!.results.map((material) => material.label)
+        const listed = group!.results.length + (group!.more ?? 0)
         return [
-          ...MATERIAL_CATALOG.filter((material) => !refs.has(`library:${material.id}`)).map(
-            (material) => `${material.id} is not listed`,
-          ),
+          ...(listed === MATERIAL_CATALOG.length
+            ? []
+            : [`${listed} listed or left, of ${MATERIAL_CATALOG.length}`]),
           ...(labels.join() === [...labels].sort((a, b) => a.localeCompare(b)).join()
             ? []
             : ['not by name']),
-          ...(group!.more === undefined ? [] : [`${group!.more} materials left out`]),
+          ...(group!.more === undefined || group!.next === group!.results.length
+            ? []
+            : ['the next page does not follow this one']),
         ]
       },
     },

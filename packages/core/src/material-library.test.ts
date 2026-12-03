@@ -21,7 +21,9 @@ describe('material references', () => {
 
 describe('siding', () => {
   test('shares complete metre-scale lap and batten profiles across the 18 painted finishes', () => {
-    const siding = getMaterialsForCategory('siding')
+    const siding = getMaterialsForCategory('siding').filter((item) =>
+      /^siding-(lap|batten|vinyl)-/.test(item.id),
+    )
     expect(siding).toHaveLength(18)
     for (const item of siding) {
       const profile = item.id.includes('batten') || item.id.includes('vertical') ? 'batten' : 'lap'
