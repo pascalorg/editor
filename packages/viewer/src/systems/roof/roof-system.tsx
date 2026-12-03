@@ -18,6 +18,7 @@ import { useEffect } from 'react'
 import type * as THREE from 'three'
 import { computeBoundsTree } from 'three-mesh-bvh'
 import { sameGeometryShape } from '../../lib/geometry-shape-hash'
+import { registerPerfPendingReader } from '../../lib/perf-pending-work'
 import useViewer from '../../store/use-viewer'
 import { isRevealAssembling } from '../construction-reveal/construction-reveal'
 import { notifyNodeGeometryRebuilt } from '../geometry/geometry-rebuild-notifications'
@@ -191,6 +192,10 @@ export type RoofGeometryAdapter = {
 }
 
 export const RoofSystem = ({ geometryAdapter }: { geometryAdapter?: RoofGeometryAdapter } = {}) => {
+  useEffect(
+    () => registerPerfPendingReader('roof-merges', () => getPendingRoofMergeCount() > 0),
+    [],
+  )
   const clearDirty = useScene((state) => state.clearDirty)
   const rootNodeIds = useScene((state) => state.rootNodeIds)
   // Subscribe so an override-only update (no scene write) still re-runs

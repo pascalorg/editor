@@ -27,6 +27,7 @@ import {
 import { useFrame } from '@react-three/fiber'
 import { useEffect } from 'react'
 import * as THREE from 'three'
+import { registerPerfPendingReader } from '../../lib/perf-pending-work'
 import { timeSpan } from '../../lib/perf-tracks'
 import { isRevealWaiting } from '../../lib/reveal-pending'
 import { cornerFrameStale } from '../window/corner-frame'
@@ -155,6 +156,10 @@ export type WallGeometryAdapter = {
 }
 
 export const WallSystem = ({ geometryAdapter }: { geometryAdapter?: WallGeometryAdapter } = {}) => {
+  useEffect(
+    () => registerPerfPendingReader('wall-rebuilds', () => getPendingWallRebuildCount() > 0),
+    [],
+  )
   useLiveNodeOverrides((s) => s.overrides)
   useEffect(
     () => () => {

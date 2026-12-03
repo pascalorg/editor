@@ -337,7 +337,11 @@ export function isSetAsideForRender(object: Object3D): boolean {
  * and the subtrees no pass draws set aside, so every pass sees the same, already current, matrices
  * and walks only what it can draw.
  */
-export function renderWithSceneMatrices<T>(scene: Object3D, render: () => T): T {
+export function renderWithSceneMatrices<T>(
+  scene: Object3D,
+  render: () => T,
+  shadowsEnabled = true,
+): T {
   const walk = updateSceneMatrices(scene)
   const idle = walk.shadowPending ? walk.shadowIdle : walk.colorIdle
   hidden.clear()
@@ -354,7 +358,6 @@ export function renderWithSceneMatrices<T>(scene: Object3D, render: () => T): T 
     scene.matrixWorldAutoUpdate = auto
     for (const object of hidden) object.visible = true
     hidden.clear()
-    advanceShadowFrame()
     // A light whose shadow map was (re)built during the render drew it without what this frame
     // set aside (a shadow node rebuilt with the pipeline): draw it whole next frame.
     for (const light of walk.shadowLights) {
@@ -363,5 +366,6 @@ export function renderWithSceneMatrices<T>(scene: Object3D, render: () => T): T 
       shadowMaps.set(light, map)
       if (map) light.shadow!.needsUpdate = true
     }
+    advanceShadowFrame(walk.shadowLights, shadowsEnabled)
   }
 }

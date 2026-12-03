@@ -580,3 +580,58 @@ test('a scripted door with a clip keeps drawing its own leaves while plain doors
     itemClipRegistry.delete('door_clip')
   }
 })
+
+test('a batch quiet window beyond 180 ms postpones the gesture visual receipt', () => {
+  const result = Bun.spawnSync(
+    [
+      process.execPath,
+      '-e',
+      `
+    globalThis.window = globalThis; globalThis.location = { search: '?perf' };
+    globalThis.requestAnimationFrame = fn => { raf.push(fn); return 1; };
+    globalThis.cancelAnimationFrame = () => {};
+    const raf = []; let now = 0; performance.now = () => now; console.log = () => {};
+    const assert = (ok, why) => { if (!ok) throw Error(why); };
+    const core = await import('@pascal-app/core');
+    const viewer = await import('@pascal-app/viewer');
+    const { Group, Mesh, MeshBasicMaterial, BoxGeometry } = await import('three');
+    const { runBatchFrame, resetNodeBatchState } = await import('./system.tsx');
+    core.nodeRegistry._register({ kind: 'item', schemaVersion: 1, capabilities: { batchable: { scope: 'level' } } });
+    const root = new Group(); const geometry = new BoxGeometry(); const material = new MeshBasicMaterial();
+    const nodes = { level_perf: { id: 'level_perf', type: 'level', children: [] } };
+    core.sceneRegistry.nodes.set('level_perf', root); core.sceneRegistry.byType.level.add('level_perf');
+    for (let i = 0; i < 4; i++) {
+      const id = 'item_perf_' + i;
+      const mesh = new Mesh(geometry, material); mesh.layers.set(viewer.SCENE_LAYER); mesh.position.x = i;
+      root.add(mesh); core.sceneRegistry.nodes.set(id, mesh); core.sceneRegistry.byType.item.add(id);
+      nodes[id] = { id, type: 'item', parentId: 'level_perf', children: [] }; nodes.level_perf.children.push(id);
+    }
+    core.useScene.setState({ nodes, dirtyNodes: new Set() });
+    const { createViewerEngine } = await import('@pascal-app/viewer/engine');
+    const canvas = Object.assign(new EventTarget(), { clientWidth: 100, clientHeight: 100, getContext: () => ({}) });
+    const renderer = { domElement: canvas, init: async () => {}, dispose: async () => {}, setSize() {}, setPixelRatio() {}, render() {},
+      shadowMap: { enabled: false }, info: { autoReset: false, render: {}, memory: {}, reset() {} } };
+    const engine = await createViewerEngine({ canvas, gpu: null, probeCanvas: canvas, createRenderer: () => renderer,
+      externalLoop: true, now: () => now, bridgeGlobalDemand: false });
+    engine.scene.add(root);
+    const wake = { current: null };
+    engine.onFrame('render', () => { runBatchFrame(() => {}, wake); viewer.notifyPerfActionFrame(0, 0); });
+    const draw = () => { engine.step(now); raf.splice(0).forEach(fn => fn()); raf.splice(0).forEach(fn => fn()); };
+    viewer.beginPerfAction('item-move'); viewer.commitPerfAction();
+    draw();
+    now = 100; draw();
+    assert(viewer.hasActivePerfAction(), 'batch settled before quiet window');
+    now = 181; draw();
+    assert(root.children.some(object => object.isBatchedMesh), 'batch did not rebuild');
+    const receipt = viewer.readPerfActionReceipts()[0];
+    assert(receipt?.visualSettleMs === 181, 'batch quiet window did not delay visual settle');
+    assert(receipt.pendingSources.some(s => s.source === 'node-batches' && s.endMs === 181), 'batch quiet window not registered');
+    if (wake.current) clearTimeout(wake.current);
+    await engine.dispose();
+    resetNodeBatchState();
+  `,
+    ],
+    { cwd: import.meta.dir, stdout: 'pipe', stderr: 'pipe' },
+  )
+  if (result.exitCode !== 0) throw Error(result.stderr.toString())
+})

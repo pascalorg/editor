@@ -3,10 +3,21 @@ import { useFrame, useThree } from '@react-three/fiber'
 import { useEffect, useRef } from 'react'
 import { Vector3 } from 'three'
 import { readFrameDemand } from '../../lib/frame-demand'
-import { installGpuWorkCounters, readGpuWorkCounters } from '../../lib/gpu-pass-timing'
+import {
+  flushGpuFrameSamples,
+  gpuFrameDiagnostics,
+  installGpuWorkCounters,
+  readGpuFrameSamples,
+  readGpuWorkCounters,
+} from '../../lib/gpu-pass-timing'
 import { PERF_OVERLAY_ENABLED } from '../../lib/gpu-perf'
 import { readGpuUploads } from '../../lib/gpu-upload-sources'
-import { gpuPassTotals, readPerfActionReceipts } from '../../lib/perf-actions'
+import {
+  gpuPassTotals,
+  hasActivePerfAction,
+  hasUncommittedPerfAction,
+  readPerfActionReceipts,
+} from '../../lib/perf-actions'
 import { initPerfObservers } from '../../lib/perf-observers'
 import { publishPerfStats, readPerfBatchStats } from '../../lib/perf-panel-store'
 import { readPerfHistory, readPerfSelection } from '../../lib/perf-probe-state'
@@ -101,11 +112,15 @@ export const PerfMonitor = () => {
       // GPU time per render pass (scene, shadow, outline, post) since load, summed over the
       // frames timed; undefined on a device without timestamp queries.
       gpuPasses: () => gpuPassTotals(readPerfTrackTotal),
+      flushGpuFrames: flushGpuFrameSamples,
+      gpuFrameDiagnostics,
+      gpuFrames: readGpuFrameSamples,
       // Cumulative WebGPU pipeline builds, buffer/texture uploads and node-batch churn since load.
       gpuWork: readGpuWorkCounters,
       gpuUploads: () => readGpuUploads(),
       // Recent gesture receipts, newest first, including per-gesture gpuPasses and gpuWork.
       actionReceipts: readPerfActionReceipts,
+      pendingAction: () => hasActivePerfAction() && !hasUncommittedPerfAction(),
       // Undo/redo entry counts and history pause state, and the selection path: what a
       // gesture receipt needs on a production build, where the stores have no handle.
       history: () => readPerfHistory(useScene),

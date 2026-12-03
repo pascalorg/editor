@@ -2,12 +2,16 @@ import { afterEach, expect, test } from 'bun:test'
 import path from 'node:path'
 import { OrthographicCamera, PerspectiveCamera, RenderTarget } from 'three'
 import {
+  beginGpuTimingFrame,
+  collectGpuFrameSamples,
   diffGpuWorkCounters,
+  endGpuTimingFrame,
   enterGpuPass,
   type GpuWorkCounters,
   installGpuPassTiming,
   installGpuWorkCounters,
   leaveGpuPass,
+  readGpuFrameSamples,
   readGpuPassTimes,
   readGpuWorkCounters,
   recordPerfBatchMerge,
@@ -253,6 +257,8 @@ test('with ?perf enabled, gesture receipts record exact per-gesture GPU work del
     const timing = await import(${gpuPassPath});
     const actions = await import(${perfActionsPath});
     const tracks = await import(${perfTracksPath});
+    const { observePerfFrameSubmission } = await import(${JSON.stringify(path.resolve(import.meta.dir, 'perf-pending-work.ts'))});
+    globalThis.requestAnimationFrame = (callback) => { callback(performance.now()); return 1; };
 
     const device = {
       createRenderPipeline: () => ({}),
@@ -280,6 +286,8 @@ test('with ?perf enabled, gesture receipts record exact per-gesture GPU work del
     actions.commitPerfAction();
     actions.notifyPerfActionFrame(0, 0);
     tracks.recordPerfSample('gpu-render', 14.5);
+    observePerfFrameSubmission(performance.now(), Promise.resolve());
+    await Promise.resolve();
 
     const [latest] = actions.readPerfActionReceipts();
     origLog(JSON.stringify({ id, latest, totals: timing.readGpuWorkCounters(), logLine: logs.at(-1) }));
@@ -323,10 +331,89 @@ test('with ?perf enabled, gesture receipts record exact per-gesture GPU work del
     otherBytes: 0,
     otherCalls: 0,
   })
-  expect(JSON.parse(payload.logLine.split(' — uploads: ')[1]!)).toEqual(payload.latest.gpuUploads)
+  expect(JSON.parse(payload.logLine.split(' — uploads: ')[1]!.split(' — visual: ')[0]!)).toEqual(
+    payload.latest.gpuUploads,
+  )
   expect(payload.totals.bytesUploaded).toBe(2048 + 1024 + 256)
   expect(payload.totals.batchMerges).toBe(12)
   expect(payload.logLine).toContain(
     '— gpu: pipelines=2 compute=1 buffers=1 upload=1280B batchRel=1 batchMerge=2 batchRebuild=1',
   )
+})
+
+test('retains every complete engine frame in a resolve and attributes delayed results by submission time', () => {
+  const { renderer, timestamps } = fakeRenderer(true)
+  beginGpuTimingFrame(renderer, 10)
+  renderer.inspector.beginRender('r:1:scene:f1', null, camera, null)
+  renderer.inspector.beginRender('r:2:post:f2', null, quad, null)
+  endGpuTimingFrame(renderer)
+  beginGpuTimingFrame(renderer, 20)
+  renderer.inspector.beginRender('r:3:scene:f3', null, camera, null)
+  endGpuTimingFrame(renderer)
+  timestamps.set('r:1:scene:f1', 7)
+  timestamps.set('r:2:post:f2', 3)
+  timestamps.set('r:3:scene:f3', 4)
+  collectGpuFrameSamples(renderer)
+  const samples = readGpuFrameSamples(10, 20)
+  expect(samples.map((s) => [s.submittedAt, s.sumMs, s.passCount])).toEqual([
+    [10, 10, 2],
+    [20, 4, 1],
+  ])
+  collectGpuFrameSamples(renderer)
+  expect(readGpuFrameSamples(10, 20)).toHaveLength(2)
+  beginGpuTimingFrame(renderer, 30)
+  renderer.inspector.beginRender('r:4:scene:f4', null, camera, null)
+  renderer.inspector.beginRender('r:5:post:f4', null, quad, null)
+  endGpuTimingFrame(renderer)
+  timestamps.clear()
+  timestamps.set('r:4:scene:f4', 6)
+  collectGpuFrameSamples(renderer)
+  expect(readGpuFrameSamples(30, 30)).toEqual([])
+  timestamps.clear()
+  timestamps.set('r:5:post:f4', 2)
+  collectGpuFrameSamples(renderer)
+  expect(readGpuFrameSamples(30, 30)[0]?.sumMs).toBe(8)
+})
+
+test('query identifiers survive Three counter resets; incomplete frames are counted and disposed', () => {
+  const script = `
+    globalThis.window = { location: { search: '?perf' } };
+    const assert = (ok, why) => { if (!ok) throw Error(why); };
+    const timing = await import('./gpu-pass-timing.ts');
+    const data = new WeakMap();
+    const timestamps = new Map(); const queryOffsets = new Map();
+    const backend = { trackTimestamp: true, timestampQueryPool: { render: { timestamps, queryOffsets } },
+      get(ctx) { let value = data.get(ctx); if (!value) data.set(ctx, value = {}); return value; },
+      updateTimeStampUID(ctx) { this.get(ctx).timestampUID = 'r:1:context:f1'; } };
+    const renderer = { backend, inspector: { beginRender() {} } };
+    const context = {};
+    const draw = time => {
+      timing.beginGpuTimingFrame(renderer, time);
+      backend.updateTimeStampUID(context);
+      const uid = backend.get(context).timestampUID;
+      renderer.inspector.beginRender(uid, {}, {}, null);
+      queryOffsets.set(uid, 0);
+      timing.endGpuTimingFrame(renderer);
+      return uid;
+    };
+    const first = draw(1); const second = draw(2);
+    assert(first !== second, 'Three reset collided');
+    timestamps.set(first, 2); timestamps.set(second, 3); queryOffsets.clear();
+    timing.collectGpuFrameSamples(renderer);
+    assert(timing.readGpuFrameSamples().length === 2, 'reset lost a frame');
+    draw(3); queryOffsets.clear(); timestamps.clear(); timing.collectGpuFrameSamples(renderer);
+    assert(timing.gpuFrameDiagnostics().droppedFrames === 1, 'pool drop not counted');
+    draw(4); assert(timing.gpuFrameDiagnostics().incompleteFrames === 1, 'incomplete not counted');
+    timing.disposeGpuFrameTiming(renderer);
+    assert(timing.gpuFrameDiagnostics().incompleteFrames === 0, 'dispose leaked frames');
+    assert(timing.readGpuFrameSamples().length === 0, 'dispose retained frame history');
+    assert(timing.classifyGpuPass({}, { texture: { name: 'PascalLayer' } }) === 'post', 'overlay charged to scene');
+    assert(timing.classifyGpuPass({}, null, { material: { name: 'VSMVertical' } }) === 'shadow', 'unnamed VSM target missed');
+  `
+  const result = Bun.spawnSync([process.execPath, '-e', script], {
+    cwd: import.meta.dir,
+    stdout: 'pipe',
+    stderr: 'pipe',
+  })
+  if (result.exitCode !== 0) throw Error(result.stderr.toString())
 })

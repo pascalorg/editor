@@ -15,12 +15,20 @@ import type {
 } from 'three/webgpu'
 import * as THREE from 'three/webgpu'
 import { isDaylightAtmosphere } from '../../lib/daylight/look'
+import { PERF_OVERLAY_ENABLED } from '../../lib/gpu-perf'
 import { getKeyLightDirectionOverride } from '../../lib/key-light-override'
 import { SHADOW_ONLY_LAYER } from '../../lib/layers'
-import { requestShadowUpdate } from '../../lib/shadow-cache'
+import {
+  pendingPerfWork,
+  perfPendingWork,
+  refreshPerfPendingWork,
+} from '../../lib/perf-pending-work'
+import { clearShadowPendingWork, requestShadowUpdate } from '../../lib/shadow-cache'
 import { registerSkyLights } from '../../lib/underground-ambiance'
 import { viewerShadowSignature } from '../../lib/xray'
 import useViewer, { groundVeiled } from '../../store/use-viewer'
+import { hasPendingRoofMerges } from '../../systems/roof/roof-system'
+import { getPendingWallRebuildCount } from '../../systems/wall/wall-system'
 import { useSceneAtmosphere } from './scene-atmosphere'
 import { UndergroundAmbiance } from './underground-ambiance'
 
@@ -148,6 +156,10 @@ export function Lights() {
   const shadowDir = useRef(new THREE.Vector3()) // scratch: key-light direction
   const boundsBox = useRef(new THREE.Box3()) // scratch: union AABB
   const boundsSphere = useRef(new THREE.Sphere()) // scratch: fitted sphere
+  const pendingRefitRef = useRef<ReturnType<typeof pendingPerfWork> | null>(null)
+  pendingRefitRef.current ??= pendingPerfWork('shadow-refit')
+  const pendingRefit = pendingRefitRef.current
+  const boundsReady = useRef(false)
   const lastBoundsTime = useRef(-1) // last refresh timestamp (-1 = never)
   const lastSectionSignature = useRef('')
   const shadowHelpers = useRef<Array<THREE.CameraHelper | null>>([])
@@ -173,18 +185,45 @@ export function Lights() {
 
   // Shadow maps are cached (shadow-cache.ts): edits redraw them, an orbit does not.
   useEffect(() => {
+    const invalidate = () => {
+      boundsReady.current = false
+      requestShadowUpdate()
+      pendingRefit.set(
+        shadows &&
+          !SHADOWS_DISABLED &&
+          !theme.lights[0]?.shadow?.camera &&
+          (Boolean(atmosphere) || Boolean(theme.lights[0]?.castShadow)),
+      )
+    }
     const stops = [
-      useScene.subscribe(requestShadowUpdate),
-      useLiveTransforms.subscribe(requestShadowUpdate),
-      useLiveNodeOverrides.subscribe(requestShadowUpdate),
-      useLiveTerrain.subscribe(requestShadowUpdate),
+      useScene.subscribe(invalidate),
+      useLiveTransforms.subscribe(invalidate),
+      useLiveNodeOverrides.subscribe(invalidate),
+      useLiveTerrain.subscribe(invalidate),
     ]
     return () => {
       for (const stop of stops) stop()
+      pendingRefit.set(false)
+      clearShadowPendingWork()
     }
-  }, [])
+  }, [pendingRefit, shadows, atmosphere, theme])
   // biome-ignore lint/correctness/useExhaustiveDependencies: a toggle rebuilds the maps
   useEffect(requestShadowUpdate, [shadows])
+
+  useFrame(
+    () => {
+      if (!PERF_OVERLAY_ENABLED) return
+      refreshPerfPendingWork()
+      boundsReady.current =
+        useScene.getState().dirtyNodes.size === 0 &&
+        getPendingWallRebuildCount() === 0 &&
+        !hasPendingRoofMerges() &&
+        !perfPendingWork
+          .sources()
+          .some((source) => source === 'node-batches' || source === 'wall-batches')
+    },
+    PERF_OVERLAY_ENABLED ? 6 : -1,
+  )
 
   const initialized = useRef(false)
   const lightTargets = useRef<THREE.Color[]>([])
@@ -233,10 +272,31 @@ export function Lights() {
     // Fit the single key-light shadow frustum to the BUILDING geometry rather
     // than the camera. The source controls its direction; only its distance and
     // frustum extents are derived here.
+    const canRefit =
+      shadows &&
+      !SHADOWS_DISABLED &&
+      !sourceCamera &&
+      (Boolean(atmosphere) || Boolean(theme.lights[0]?.castShadow))
+    if (!canRefit) pendingRefit.set(false)
     if (shadows) {
+      if (PERF_OVERLAY_ENABLED) refreshPerfPendingWork()
+      const dirty =
+        useScene.getState().dirtyNodes.size > 0 ||
+        (PERF_OVERLAY_ENABLED &&
+          (getPendingWallRebuildCount() > 0 ||
+            hasPendingRoofMerges() ||
+            perfPendingWork
+              .sources()
+              .some((source) => source === 'node-batches' || source === 'wall-batches')))
+      if (canRefit && dirty) pendingRefit.set(true)
       const now = state.clock.elapsedTime
-      if (!sourceCamera && now - lastBoundsTime.current >= BOUNDS_REFRESH_INTERVAL) {
+      if (
+        !sourceCamera &&
+        (!PERF_OVERLAY_ENABLED || (!dirty && boundsReady.current)) &&
+        now - lastBoundsTime.current >= BOUNDS_REFRESH_INTERVAL
+      ) {
         lastBoundsTime.current = now
+        if (!dirty) pendingRefit.set(false)
         const box = boundsBox.current.makeEmpty()
         const counted = new Set<THREE.Object3D>()
         for (const [id, obj] of sceneRegistry.nodes) {

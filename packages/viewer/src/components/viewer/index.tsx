@@ -29,8 +29,13 @@ import {
 } from '../../lib/device-tier'
 import { PERF_OVERLAY_ENABLED } from '../../lib/gpu-perf'
 import { applyIsolation, clearIsolation } from '../../lib/isolation'
-import { ensureKtx2Support } from '../../lib/ktx2-loader'
-import type { ColorPreset, RenderShading } from '../../lib/materials'
+import { ensureKtx2Support, ktx2Loader } from '../../lib/ktx2-loader'
+import {
+  type ColorPreset,
+  clearMaterialTexturePendingWork,
+  type RenderShading,
+} from '../../lib/materials'
+import { perfPendingWork } from '../../lib/perf-pending-work'
 import { choosePointerEvents, type ViewerBreadcrumbHandler } from '../../lib/pointer-events'
 import { getSceneTheme } from '../../lib/scene-themes'
 import { installTextureNodeNullGuard } from '../../lib/texture-node-guard'
@@ -124,6 +129,13 @@ type WebGPUDeviceLike = {
 }
 
 function GPUDeviceWatcher({ intentionalWebGL = false }: { intentionalWebGL?: boolean }) {
+  useEffect(
+    () => () => {
+      clearMaterialTexturePendingWork()
+      ktx2Loader.clearPendingWork()
+    },
+    [],
+  )
   const gl = useThree((s) => s.gl)
 
   useEffect(() => {
@@ -253,7 +265,10 @@ export function pendingSceneBuildCount(): number {
   return count
 }
 
-const pendingFrameWork = () => pendingSceneBuildCount() + getPendingWallRebuildCount()
+const pendingFrameWork = () =>
+  pendingSceneBuildCount() +
+  getPendingWallRebuildCount() +
+  (PERF_OVERLAY_ENABLED ? perfPendingWork.size : 0)
 
 function hasCommittedSceneRoot() {
   const { nodes, rootNodeIds } = useScene.getState()

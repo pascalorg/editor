@@ -15,6 +15,8 @@ import {
   getPendingWallRebuildCount,
   isIsolationActive,
   isNodeRevealing,
+  PERF_OVERLAY_ENABLED,
+  pendingPerfWork,
   publishPerfBatchStats,
   registerMaterialCacheCleanup,
   subscribeNodeGeometryRebuilds,
@@ -331,7 +333,31 @@ export function captureChangedNodes() {
   }
 }
 
+const pendingBatch = pendingPerfWork('node-batches')
+let perfTinted: ReadonlySet<string> = new Set()
+let perfEmptyPending = false
+
 export function runBatchFrame(
+  invalidate: () => void,
+  wakeRef: { current: ReturnType<typeof setTimeout> | null },
+) {
+  let succeeded = false
+  try {
+    runBatchFrameImpl(invalidate, wakeRef)
+    succeeded = true
+  } finally {
+    if (PERF_OVERLAY_ENABLED)
+      pendingBatch.set(
+        succeeded &&
+          !batchingSuspended &&
+          (perfEmptyPending ||
+            surfaceLevelReadyAt.size > 0 ||
+            [...staleNodes].some((id) => !perfTinted.has(id) && !isSlotPaintPreviewActive(id))),
+      )
+  }
+}
+
+function runBatchFrameImpl(
   invalidate: () => void,
   wakeRef: { current: ReturnType<typeof setTimeout> | null },
 ) {
@@ -345,6 +371,7 @@ export function runBatchFrame(
       new Set(surfaceLevelReadyAt.keys()),
       staleNodes.size > 0 ? lastNodeChangeAtMs + NODE_BATCH_SETTLE_MS : 0,
     )
+    if (PERF_OVERLAY_ENABLED) perfEmptyPending = emptyPending
     if (emptyPending && !wakeRef.current) {
       wakeRef.current = setTimeout(() => {
         wakeRef.current = null
@@ -443,6 +470,7 @@ function processBatchFrame(
   }
 
   const tinted = collectTintedNodes(nodeIds)
+  if (PERF_OVERLAY_ENABLED) perfTinted = tinted
   for (const nodeId of tinted) {
     if (!store.has(nodeId)) continue
     releaseNode(nodeId)
@@ -677,6 +705,7 @@ export const NodeBatchSystem = () => {
 const NodeBatchSystemActive = () => {
   const invalidate = useThree((state) => state.invalidate)
   const wakeRef = useRef<ReturnType<typeof setTimeout> | null>(null)
+  useEffect(() => () => pendingBatch.set(false), [])
 
   useEffect(() => subscribeBatchInteractions(invalidate), [invalidate])
 

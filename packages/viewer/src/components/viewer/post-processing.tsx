@@ -58,6 +58,7 @@ import { OVERLAY_LAYER, SCENE_LAYER, scenePassLayers, ZONE_LAYER } from '../../l
 import { isLiveFrameHeld } from '../../lib/live-frame-hold'
 import { mergedOutline } from '../../lib/merged-outline-node'
 import { setOverlaySceneDepth } from '../../lib/overlay-scene-depth'
+import { advanceTemporalTail } from '../../lib/perf-temporal-tail'
 import { GRADE_PARAMS } from '../../lib/post-fx-params'
 import { PostProcessingResources } from '../../lib/post-processing-resources'
 import { renderDirect } from '../../lib/render-direct'
@@ -942,6 +943,7 @@ const PostProcessingPasses = ({
       // Clear alpha=0 so background pixels in the output MRT attachment (index 0) get a=0,
       // making scenePassColor.a a reliable geometry mask (geometry pixels write a=1 via output node).
       ;(renderer as any).setClearAlpha(0)
+      advanceTemporalTail(!transparentBackground && renderQuality !== 'low' ? 32 : 0)
       pipeline.render()
     } catch (error) {
       hasPipelineErrorRef.current = true

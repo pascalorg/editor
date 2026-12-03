@@ -17,6 +17,7 @@ import {
   getPendingWallRebuildCount,
   isIsolationActive,
   isNodeRevealing,
+  pendingPerfWork,
   SCENE_LAYER,
   useViewer,
   type WallMaterialsResolver,
@@ -487,6 +488,7 @@ function mergeLevel(levelId: string, excludedNodeIds: ReadonlySet<string> = EMPT
 export const WallBatchSystem = () => {
   const invalidate = useThree((state) => state.invalidate)
   const wakeRef = useRef<ReturnType<typeof setTimeout> | null>(null)
+  useEffect(() => () => pendingBatch.set(false), [])
 
   useFrame(() => runBatchFrame(invalidate, wakeRef), 5)
   useEffect(
@@ -545,6 +547,7 @@ export const WallBatchSystem = () => {
 
   useEffect(
     () => () => {
+      pendingBatch.set(false)
       if (wakeRef.current) clearTimeout(wakeRef.current)
       for (const levelId of [...batchesByLevel.keys()]) disposeLevelBatches(levelId)
       changedWalls.clear()
@@ -576,7 +579,22 @@ export const WallBatchSystem = () => {
  * "did this wall move" on its own, and the per-frame cost is the size of the
  * dirty set rather than the size of the floor.
  */
+const pendingBatch = pendingPerfWork('wall-batches')
+
 export function runBatchFrame(
+  invalidate: () => void,
+  wakeRef: { current: ReturnType<typeof setTimeout> | null },
+) {
+  let succeeded = false
+  try {
+    runBatchFrameImpl(invalidate, wakeRef)
+    succeeded = true
+  } finally {
+    pendingBatch.set(succeeded && !batchingSuspended && staleLevels.size > 0)
+  }
+}
+
+function runBatchFrameImpl(
   invalidate: () => void,
   wakeRef: { current: ReturnType<typeof setTimeout> | null },
 ) {

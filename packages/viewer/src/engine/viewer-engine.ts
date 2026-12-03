@@ -14,16 +14,26 @@ import {
 import { TimestampQuery, type WebGPURenderer } from 'three/webgpu'
 import { flushAfterViewerFrame } from '../lib/frame-demand'
 import {
+  beginGpuTimingFrame,
+  collectGpuFrameSamples,
+  disposeGpuFrameTiming,
+  endGpuTimingFrame,
   GPU_PASS_TRACKS,
   GPU_PASSES,
   installGpuPassTiming,
   readGpuPassTimes,
+  setGpuFrameFlush,
 } from '../lib/gpu-pass-timing'
 import { PERF_OVERLAY_ENABLED } from '../lib/gpu-perf'
 import { holdLiveFrame, isLiveFrameHeld } from '../lib/live-frame-hold'
+import { observePerfFrameSubmission, refreshPerfPendingWork } from '../lib/perf-pending-work'
 import { recordPerfSample, timeSpan } from '../lib/perf-tracks'
 import { renderWithSceneMatrices } from '../lib/scene-matrices'
-import { requestShadowUpdate } from '../lib/shadow-cache'
+import {
+  clearShadowPendingWork,
+  requestShadowUpdate,
+  suspendShadowPendingWork,
+} from '../lib/shadow-cache'
 import type { SnapshotCaptureResult } from '../lib/snapshot-pipeline'
 import {
   registerViewportTelemetryCollector,
@@ -172,6 +182,8 @@ export class ViewerEngine implements ViewerEngineContract {
   private resourcesReleased = false
   private executingFrame = false
   private timestampResolveInFlight = false
+  private timestampResolveAgain = false
+  private timestampResolvePromise: Promise<void> | null = null
   private paused: boolean
   private externalLoop: boolean
 
@@ -562,6 +574,8 @@ export class ViewerEngine implements ViewerEngineContract {
   private releaseInstalledResources(): void {
     if (this.resourcesReleased) return
     this.resourcesReleased = true
+    clearShadowPendingWork()
+    if (this.managedRenderer) disposeGpuFrameTiming(this.managedRenderer.renderer)
     this.scheduler.dispose()
     this.stopTelemetryDelivery()
     this.perf.dispose()
@@ -741,27 +755,45 @@ export class ViewerEngine implements ViewerEngineContract {
     if (this.disposed) return
     const renderer = this.managedRenderer?.renderer ?? null
     if (!renderer || this.deviceLost || this.scheduler.isDisableDraw || isLiveFrameHeld()) {
+      if (PERF_OVERLAY_ENABLED) suspendShadowPendingWork()
       this.perf.skipRender()
       return
     }
     this.perf.beforeRender(renderer)
     const encodeStart = this.now()
+    if (PERF_OVERLAY_ENABLED) refreshPerfPendingWork()
+    if (PERF_OVERLAY_ENABLED && this.shouldRecordGpuTiming(renderer))
+      beginGpuTimingFrame(
+        renderer as unknown as Parameters<typeof beginGpuTimingFrame>[0],
+        encodeStart,
+      )
     try {
       timeSpan('render-encode', () =>
-        renderWithSceneMatrices(this.scene, () => {
-          if (this.renderPass) {
-            this.renderPass(renderer, this.scene, this.activeCamera, dt)
-          } else {
-            renderer.render(this.scene, this.activeCamera)
-          }
-        }),
+        renderWithSceneMatrices(
+          this.scene,
+          () => {
+            if (this.renderPass) {
+              this.renderPass(renderer, this.scene, this.activeCamera, dt)
+            } else {
+              renderer.render(this.scene, this.activeCamera)
+            }
+          },
+          renderer.shadowMap.enabled,
+        ),
       )
       if (this.disposed) return
       this.perf.afterRender(renderer, Math.max(0, this.now() - encodeStart))
-      if (this.shouldRecordGpuTiming(renderer)) {
+      if (PERF_OVERLAY_ENABLED)
+        endGpuTimingFrame(
+          renderer as unknown as Parameters<typeof endGpuTimingFrame>[0],
+          this.now(),
+        )
+      if (PERF_OVERLAY_ENABLED || this.shouldRecordGpuTiming(renderer)) {
         this.recordFrameGpuTiming(renderer, encodeStart)
       }
     } finally {
+      if (PERF_OVERLAY_ENABLED)
+        endGpuTimingFrame(renderer as unknown as Parameters<typeof endGpuTimingFrame>[0])
       this.perf.cancelRender()
     }
   }
@@ -795,8 +827,9 @@ export class ViewerEngine implements ViewerEngineContract {
     const device = rendererLike.backend?.device ?? this.managedRenderer?.device ?? null
     const queue = device?.queue
     if (queue && typeof queue.onSubmittedWorkDone === 'function') {
-      queue
-        .onSubmittedWorkDone()
+      const completed = queue.onSubmittedWorkDone()
+      observePerfFrameSubmission(this.now(), completed)
+      completed
         .then(() => {
           if (this.disposed) return
           this.publishPerfSample('gpu-queue', Math.max(0, this.now() - submittedAt))
@@ -804,24 +837,45 @@ export class ViewerEngine implements ViewerEngineContract {
         .catch(() => {
           // Device lost or destroyed mid-flight — nothing to report.
         })
-    }
+    } else if (PERF_OVERLAY_ENABLED) observePerfFrameSubmission(this.now(), undefined)
+    if (PERF_OVERLAY_ENABLED)
+      setGpuFrameFlush(renderer, async () => {
+        await this.timestampResolvePromise
+        // One follow-up covers queries queued before this flush, even if new draws keep arriving.
+        await this.timestampResolvePromise
+      })
+    this.resolveFrameGpuTiming(renderer)
+  }
 
+  private resolveFrameGpuTiming(renderer: WebGPURenderer): void {
+    const rendererLike = renderer as unknown as {
+      backend?: { trackTimestamp?: boolean }
+      resolveTimestampsAsync?: (type: string) => Promise<number | undefined>
+    }
     // Off unless the backend enabled timestamp queries (device advertised 'timestamp-query').
     if (rendererLike.backend?.trackTimestamp !== true) return
     installGpuPassTiming(renderer as unknown as Parameters<typeof installGpuPassTiming>[0])
-    if (this.timestampResolveInFlight) return
+    if (this.timestampResolveInFlight) {
+      this.timestampResolveAgain = true
+      return
+    }
     const pendingResolve = rendererLike.resolveTimestampsAsync?.(TimestampQuery.RENDER)
     if (!pendingResolve) return
     this.timestampResolveInFlight = true
-    pendingResolve
+    this.timestampResolvePromise = pendingResolve
       .then((ms) => {
-        this.timestampResolveInFlight = false
         if (this.disposed) return
-        if (typeof ms === 'number' && Number.isFinite(ms) && ms > 0) {
-          this.publishPerfSample('gpu-render', ms)
-          const times = readGpuPassTimes(
-            renderer as unknown as Parameters<typeof readGpuPassTimes>[0],
+        const valid = typeof ms === 'number' && Number.isFinite(ms) && ms > 0
+        const times =
+          PERF_OVERLAY_ENABLED || valid
+            ? readGpuPassTimes(renderer as unknown as Parameters<typeof readGpuPassTimes>[0])
+            : null
+        if (PERF_OVERLAY_ENABLED)
+          collectGpuFrameSamples(
+            renderer as unknown as Parameters<typeof collectGpuFrameSamples>[0],
           )
+        if (valid) {
+          this.publishPerfSample('gpu-render', ms)
           if (times) {
             for (const pass of GPU_PASSES) {
               this.publishPerfSample(GPU_PASS_TRACKS[pass], times[pass])
@@ -830,8 +884,15 @@ export class ViewerEngine implements ViewerEngineContract {
         }
       })
       .catch(() => {
-        this.timestampResolveInFlight = false
         // Query pool disposed mid-flight — nothing to report.
+      })
+      .finally(() => {
+        this.timestampResolveInFlight = false
+        this.timestampResolvePromise = null
+        if (this.timestampResolveAgain && !this.disposed) {
+          this.timestampResolveAgain = false
+          this.resolveFrameGpuTiming(renderer)
+        }
       })
   }
 }

@@ -14,6 +14,7 @@ import {
   resetGpuUploads,
   type UploadRenderer,
 } from './gpu-upload-sources'
+import { pendingPerfWork } from './perf-pending-work'
 import { recordPerfSample } from './perf-tracks'
 
 export const GPU_PASSES = ['scene', 'shadow', 'outline', 'post'] as const
@@ -69,26 +70,174 @@ function isQuadCamera(camera: PassCamera | null | undefined): boolean {
 export function classifyGpuPass(
   camera: PassCamera | null | undefined,
   target: PassTarget,
+  scene?: { material?: { name?: string } },
 ): GpuPass {
   const name = target?.texture?.name
   // three names its shadow map targets, including the VSM blur targets.
+  if (scene?.material?.name?.startsWith('VSM')) return 'shadow'
   if (name === 'ShadowMap' || name === 'PointShadowMap' || name?.startsWith('VSM')) return 'shadow'
+  if (name === 'PascalLayer') return 'post'
   if (label) return label
   return isQuadCamera(camera) ? 'post' : 'scene'
 }
 
-type TimestampPool = { timestamps?: Map<string, number> }
+type TimestampPool = { timestamps?: Map<string, number>; queryOffsets?: Map<string, unknown> }
 type TimedRenderer = {
   inspector?: {
-    beginRender?: (uid: string, scene: unknown, camera: unknown, target: unknown) => unknown
+    beginRender?(uid: string, scene: any, camera: any, target: any): unknown
   }
-  backend?: { trackTimestamp?: boolean; timestampQueryPool?: { render?: TimestampPool } }
+  backend?: {
+    trackTimestamp?: boolean
+    timestampQueryPool?: { render?: TimestampPool }
+    updateTimeStampUID?: (context: object) => void
+    get?: (context: object) => { timestampUID?: string }
+    device?: object
+  }
 }
 
 const UID = /^r:\d+:.+:f(\d+)$/
 const MAX_PENDING = 4096
 
-type Timer = { passes: Map<string, GpuPass>; lastFrame: number }
+export type GpuFrameSample = {
+  id: number
+  submittedAt: number
+  resolvedAt: number
+  passes: GpuPassTimes
+  sumMs: number
+  passCount: number
+}
+type FrameTiming = {
+  id: number
+  submittedAt: number
+  expected: Set<string>
+  values: Map<string, number>
+}
+type Timer = {
+  passes: Map<string, GpuPass>
+  lastFrame: number
+  current?: FrameTiming
+  frames: Map<number, FrameTiming>
+  uidFrames: Map<string, FrameTiming>
+  sampleIds: Set<number>
+  restore?: () => void
+}
+let frameSequence = 0
+let droppedFrames = 0
+const flushers = new Map<object, () => Promise<void>>()
+export function setGpuFrameFlush(renderer: object, flush: () => Promise<void>): void {
+  flushers.set(renderer, flush)
+}
+export async function flushGpuFrameSamples(): Promise<void> {
+  await Promise.all([...flushers.values()].map((flush) => flush()))
+}
+export function gpuFrameDiagnostics() {
+  let incompleteFrames = 0
+  for (const timer of liveTimers.values()) incompleteFrames += timer.frames.size
+  return { droppedFrames, incompleteFrames }
+}
+const liveTimers = new Map<object, Timer>()
+export function disposeGpuFrameTiming(renderer: object): void {
+  const timer = timers.get(renderer)
+  if (timer) for (const frame of [...timer.frames.values()]) dropFrame(timer, frame)
+  if (timer) {
+    timer.restore?.()
+    for (let i = gpuFrames.length - 1; i >= 0; i--)
+      if (timer.sampleIds.has(gpuFrames[i]!.id)) gpuFrames.splice(i, 1)
+    timer.sampleIds.clear()
+  }
+  const device = (renderer as TimedRenderer).backend?.device
+  if (device) {
+    for (const pending of pipelineJobs.get(device) ?? []) pending.set(false)
+    pipelineJobs.delete(device)
+  }
+  timers.delete(renderer)
+  liveTimers.delete(renderer)
+  flushers.delete(renderer)
+}
+function dropFrame(timer: Timer, frame: FrameTiming): void {
+  droppedFrames++
+  for (const uid of frame.expected) {
+    if (timer.uidFrames.get(uid) !== frame) continue
+    timer.uidFrames.delete(uid)
+    timer.passes.delete(uid)
+  }
+  timer.frames.delete(frame.id)
+  if (timer.current === frame) timer.current = undefined
+}
+const gpuFrames: GpuFrameSample[] = []
+
+/** One engine draw, including all nested scene/shadow/post render calls. */
+export function beginGpuTimingFrame(renderer: TimedRenderer, submittedAt: number): void {
+  if (!installGpuPassTiming(renderer)) return
+  const timer = timers.get(renderer)!
+  const frame: FrameTiming = {
+    id: ++frameSequence,
+    submittedAt,
+    expected: new Set(),
+    values: new Map(),
+  }
+  timer.current = frame
+  timer.frames.set(frame.id, frame)
+  if (timer.frames.size > 256) {
+    const oldest = timer.frames.values().next().value!
+    dropFrame(timer, oldest)
+  }
+}
+
+/** Stop attributing offscreen/preload renders to the engine draw. */
+export function endGpuTimingFrame(renderer: TimedRenderer, submittedAt?: number): void {
+  const timer = timers.get(renderer)
+  if (timer) {
+    if (timer.current && submittedAt !== undefined) timer.current.submittedAt = submittedAt
+    timer.current = undefined
+  }
+}
+
+/** Bounded history; source submission time, not asynchronous resolve time, defines windows. */
+export function readGpuFrameSamples(from = 0, to = Infinity): GpuFrameSample[] {
+  return gpuFrames.filter((frame) => frame.submittedAt >= from && frame.submittedAt <= to)
+}
+/** Preserve every complete engine frame in a resolve, rather than just its latest Three frame. */
+export function collectGpuFrameSamples(renderer: TimedRenderer): void {
+  const timer = timers.get(renderer)
+  const timestamps = renderer.backend?.timestampQueryPool?.render?.timestamps
+  if (!timer || !(timestamps instanceof Map)) return
+  for (const [uid, ms] of timestamps) {
+    const frame = timer.uidFrames.get(uid)
+    if (frame && Number.isFinite(ms) && ms >= 0) frame.values.set(uid, ms)
+  }
+  for (const frame of timer.frames.values()) {
+    if (!frame.expected.size || frame.values.size !== frame.expected.size) {
+      const queued = renderer.backend?.timestampQueryPool?.render?.queryOffsets
+      if (
+        queued &&
+        frame !== timer.current &&
+        [...frame.expected].some((uid) => !frame.values.has(uid) && !queued.has(uid))
+      )
+        dropFrame(timer, frame)
+      continue
+    }
+    const passes: GpuPassTimes = { scene: 0, shadow: 0, outline: 0, post: 0 }
+    for (const [uid, ms] of frame.values) {
+      passes[timer.passes.get(uid)!] += ms
+      timer.uidFrames.delete(uid)
+      timer.passes.delete(uid)
+    }
+    const sample: GpuFrameSample = {
+      id: frame.id,
+      submittedAt: frame.submittedAt,
+      resolvedAt: performance.now(),
+      passes,
+      sumMs: GPU_PASSES.reduce((sum, pass) => sum + passes[pass], 0),
+      passCount: frame.expected.size,
+    }
+    timer.sampleIds.add(sample.id)
+    if (timer.sampleIds.size > 4096) timer.sampleIds.delete(timer.sampleIds.values().next().value!)
+    gpuFrames.push(sample)
+    if (gpuFrames.length > 4096) gpuFrames.shift()
+    timer.frames.delete(frame.id)
+  }
+}
 const timers = new WeakMap<object, Timer>()
 
 /**
@@ -100,13 +249,56 @@ export function installGpuPassTiming(renderer: TimedRenderer): boolean {
   const inspector = renderer.inspector
   if (renderer.backend?.trackTimestamp !== true || typeof inspector?.beginRender !== 'function')
     return false
-  const timer: Timer = { passes: new Map(), lastFrame: -1 }
+  const timer: Timer = {
+    passes: new Map(),
+    lastFrame: -1,
+    frames: new Map(),
+    uidFrames: new Map(),
+    sampleIds: new Set(),
+  }
   timers.set(renderer, timer)
-  const begin = inspector.beginRender.bind(inspector)
+  if (PERF_OVERLAY_ENABLED) liveTimers.set(renderer, timer)
+  const originalBegin = inspector.beginRender
+  const begin = originalBegin.bind(inspector)
+  const backend = renderer.backend
+  const update = backend?.updateTimeStampUID
+  let uidSequence = 0
+  if (PERF_OVERLAY_ENABLED && backend?.get && update) {
+    backend.updateTimeStampUID = function (context) {
+      update.call(this, context)
+      const data = this.get!(context)
+      if (data.timestampUID?.startsWith('r:'))
+        data.timestampUID = data.timestampUID.replace(/^r:\d+:/, `r:${++uidSequence}:`)
+    }
+  }
+  timer.restore = () => {
+    inspector.beginRender = originalBegin
+    if (backend && update) backend.updateTimeStampUID = update
+  }
   inspector.beginRender = (uid, scene, camera, target) => {
     if (typeof uid === 'string') {
-      if (timer.passes.size >= MAX_PENDING) timer.passes.clear()
-      timer.passes.set(uid, classifyGpuPass(camera as PassCamera, target as PassTarget))
+      if (timer.passes.size >= MAX_PENDING) {
+        for (const frame of [...timer.frames.values()]) {
+          if (frame !== timer.current) dropFrame(timer, frame)
+        }
+        for (const key of timer.passes.keys()) {
+          if (!timer.uidFrames.has(key)) timer.passes.delete(key)
+        }
+      }
+      const previous = timer.uidFrames.get(uid)
+      if (previous && previous !== timer.current) dropFrame(timer, previous)
+      timer.passes.set(
+        uid,
+        classifyGpuPass(
+          camera as PassCamera,
+          target as PassTarget,
+          scene as { material?: { name?: string } },
+        ),
+      )
+      if (timer.current) {
+        timer.current.expected.add(uid)
+        timer.uidFrames.set(uid, timer.current)
+      }
     }
     return begin(uid, scene, camera, target)
   }
@@ -133,7 +325,7 @@ export function readGpuPassTimes(renderer: TimedRenderer): GpuPassTimes | null {
     const match = UID.exec(uid)
     if (!match) continue
     const pass = timer.passes.get(uid)
-    timer.passes.delete(uid)
+    if (!timer.uidFrames.has(uid)) timer.passes.delete(uid)
     if (Number(match[1]) !== frame || !pass || !(Number.isFinite(ms) && ms >= 0)) continue
     times[pass] += ms
   }
@@ -424,6 +616,7 @@ export function installGpuWorkCounters(
         device.createRenderPipelineAsync = function (this: unknown, ...args: [unknown]) {
           const result = original.apply(this, args)
           gpuWorkCounters.renderPipelines += 1
+          trackPipeline(result, 'render-pipeline', device)
           return result
         }
         wrappedAny = true
@@ -446,6 +639,7 @@ export function installGpuWorkCounters(
         device.createComputePipelineAsync = function (this: unknown, ...args: [unknown]) {
           const result = original.apply(this, args)
           gpuWorkCounters.computePipelines += 1
+          trackPipeline(result, 'compute-pipeline', device)
           return result
         }
         wrappedAny = true
@@ -565,4 +759,23 @@ export function installGpuWorkCounters(
     gpuWorkActive = true
   }
   return installed
+}
+
+const pipelineJobs = new WeakMap<object, Set<ReturnType<typeof pendingPerfWork>>>()
+function trackPipeline(result: unknown, source: string, device: object): void {
+  if (!PERF_OVERLAY_ENABLED || !result || typeof (result as Promise<unknown>).then !== 'function')
+    return
+  const pending = pendingPerfWork(source)
+  let jobs = pipelineJobs.get(device)
+  if (!jobs) {
+    jobs = new Set()
+    pipelineJobs.set(device, jobs)
+  }
+  jobs.add(pending)
+  pending.set(true)
+  const finish = () => {
+    pending.set(false)
+    jobs.delete(pending)
+  }
+  void Promise.resolve(result).then(finish, finish)
 }

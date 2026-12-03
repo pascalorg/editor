@@ -21,6 +21,7 @@ import { resolveCdnUrl } from './asset-url'
 import { afterNextViewerFrame } from './frame-demand'
 import { SOLAR_PANEL_DEFAULT_REF } from './geometry-material-refs'
 import { isKtx2Url, ktx2Loader, whenKtx2Ready } from './ktx2-loader'
+import { pendingPerfWork } from './perf-pending-work'
 import { getSceneTheme } from './scene-themes'
 import { stampPascalTextureRef } from './texture-reference'
 
@@ -116,6 +117,16 @@ const surfaceRoleMaterialCache = new Map<string, THREE.Material>()
 const textureCache = new Map<string, THREE.Texture>()
 const textureLoadPromises = new Map<string, Promise<THREE.Texture | null>>()
 const pendingTextures = new Set<string>()
+const perfTextureLoads = new Set<ReturnType<typeof pendingPerfWork>>()
+function beginMaterialTextureLoad() {
+  const pending = pendingPerfWork('material-textures')
+  pending.set(true)
+  perfTextureLoads.add(pending)
+  return () => {
+    pending.set(false)
+    perfTextureLoads.delete(pending)
+  }
+}
 const failedTextures = new Set<string>()
 const textureLoader = new THREE.TextureLoader()
 let materialTextureVersion = 0
@@ -131,21 +142,25 @@ export function materialTextureLoadState(): { pending: number; failed: number } 
 }
 
 function loadTexture(url: string, key: string): THREE.Texture {
+  const finish = beginMaterialTextureLoad()
   pendingTextures.add(key)
   try {
     return pickTextureLoader(url).load(
       url,
       () => {
+        finish()
         pendingTextures.delete(key)
         failedTextures.delete(key)
       },
       undefined,
       () => {
+        finish()
         pendingTextures.delete(key)
         failedTextures.add(key)
       },
     )
   } catch (error) {
+    finish()
     pendingTextures.delete(key)
     failedTextures.add(key)
     throw error
@@ -406,6 +421,7 @@ async function loadPresetTexture(
       ? loadFrom(resolvedPath).catch(() => loadFrom(path))
       : loadFrom(resolvedPath)
 
+  const finish = beginMaterialTextureLoad()
   const promise = load
     .then((texture) => {
       applyTextureProperties(texture, props, slot)
@@ -427,6 +443,7 @@ async function loadPresetTexture(
       return null
     })
 
+  void promise.finally(finish)
   textureLoadPromises.set(cacheKey, promise)
   return promise
 }
@@ -1011,7 +1028,13 @@ export function registerMaterialCacheCleanup(
   }
 }
 
+export function clearMaterialTexturePendingWork(): void {
+  for (const pending of perfTextureLoads) pending.set(false)
+  perfTextureLoads.clear()
+}
+
 export function clearMaterialCache(): void {
+  clearMaterialTexturePendingWork()
   const previous = [
     ...materialCache.values(),
     ...defaultMaterialCache.values(),

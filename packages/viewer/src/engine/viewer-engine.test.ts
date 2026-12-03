@@ -1793,3 +1793,63 @@ describe('ViewerEngine', () => {
     }
   })
 })
+
+test('perf engine frames settle without timestamps and drain trailing query batches independently', () => {
+  const script = `
+    globalThis.window = Object.assign(new EventTarget(), { location: { search: '?perf' }, devicePixelRatio: 1 });
+    globalThis.document = Object.assign(new EventTarget(), { visibilityState: 'visible' });
+    let now = 0; performance.now = () => now;
+    const raf = []; globalThis.requestAnimationFrame = fn => (raf.push(fn), raf.length);
+    globalThis.cancelAnimationFrame = () => {};
+    console.log = () => {};
+    const assert = (ok, why) => { if (!ok) throw Error(why); };
+    const { createViewerEngine } = await import('./viewer-engine.ts');
+    const actions = await import('../lib/perf-actions.ts');
+    const timing = await import('../lib/gpu-pass-timing.ts');
+    const canvas = Object.assign(new EventTarget(), { clientWidth: 800, clientHeight: 600, getContext: () => ({}) });
+    const timestamps = new Map(); const queryOffsets = new Map();
+    const resolves = [];
+    const inspector = { beginRender() {} };
+    const device = { destroy() {}, queue: { onSubmittedWorkDone: () => Promise.resolve() } };
+    let frame = 0;
+    const renderer = {
+      domElement: canvas, init: async () => {}, dispose: async () => {}, setSize() {}, setPixelRatio() {},
+      shadowMap: { enabled: false },
+      info: { autoReset: false, render: { drawCalls: 0, triangles: 0 }, memory: {}, reset() {} },
+      inspector,
+      backend: { isWebGPUBackend: true, trackTimestamp: true, device, timestampQueryPool: { render: { timestamps, queryOffsets } } },
+      render(scene, camera) { const uid = 'r:1:scene:f' + (++frame); inspector.beginRender(uid, scene, camera, null); queryOffsets.set(uid, 0); },
+      resolveTimestampsAsync() {
+        const ids = [...queryOffsets.keys()]; queryOffsets.clear();
+        return new Promise(resolve => resolves.push(() => { timestamps.clear(); ids.forEach(id => timestamps.set(id, 2)); resolve(0); }));
+      },
+    };
+    const engine = await createViewerEngine({ canvas, gpu: { requestAdapter: async () => ({ requestDevice: async () => device }) },
+      createRenderer: () => renderer, trackTimestamp: true, externalLoop: true, now: () => now, bridgeGlobalDemand: false });
+    const microtasks = async () => { for (let i = 0; i < 12; i++) await Promise.resolve(); };
+    actions.beginPerfAction('move'); actions.commitPerfAction();
+    engine.onFrame('render', () => actions.notifyPerfActionFrame(0, 0));
+    now = 20; engine.step(now);
+    now = 40; engine.step(now);
+    // Offscreen work between draws must not become part of the final engine draw.
+    inspector.beginRender('r:99:offscreen:f99', {}, {}, null);
+    await microtasks(); raf.splice(0).forEach(fn => fn());
+    assert(actions.readPerfActionReceipts()[0]?.outcome === 'settled', 'engine fence did not settle without timestamps');
+    assert(resolves.length === 1, 'overlapping resolves');
+    resolves.shift()(); await microtasks();
+    assert(resolves.length === 1, 'queued final frame was stranded');
+    resolves.shift()(); await microtasks();
+    const frames = timing.readGpuFrameSamples();
+    assert(frames.length === 2, 'engine timing hooks lost frames');
+    assert(frames.every(f => f.passCount === 1 && f.sumMs === 2), 'offscreen pass contaminated engine frames');
+    assert(actions.readPerfActionReceipts()[0].gpuFrames.length === 2, 'late timing absent from receipt snapshot');
+    await engine.dispose();
+    assert(timing.gpuFrameDiagnostics().incompleteFrames === 0, 'dispose leaked frame attribution');
+  `
+  const result = Bun.spawnSync([process.execPath, '-e', script], {
+    cwd: import.meta.dir,
+    stdout: 'pipe',
+    stderr: 'pipe',
+  })
+  if (result.exitCode !== 0) throw Error(result.stderr.toString())
+})
