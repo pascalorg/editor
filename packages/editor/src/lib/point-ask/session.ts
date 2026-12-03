@@ -950,14 +950,13 @@ export async function captureCommentTarget(
   const y = center?.y ?? frame.top + (frame.height * (top + bottom)) / 2
   const visibleCorners = corners?.filter((point) => point.ok) ?? []
   const allCornersOk = Boolean(corners?.length && visibleCorners.length === corners.length)
-  const cornerPoints = allCornersOk || !center?.ok ? visibleCorners : [...visibleCorners, center]
   const cornerRect =
-    cornerPoints.length > 0
+    visibleCorners.length > 0
       ? {
-          x0: Math.max(frame.left, Math.min(...cornerPoints.map((point) => point.x))),
-          y0: Math.max(frame.top, Math.min(...cornerPoints.map((point) => point.y))),
-          x1: Math.min(frame.right, Math.max(...cornerPoints.map((point) => point.x))),
-          y1: Math.min(frame.bottom, Math.max(...cornerPoints.map((point) => point.y))),
+          x0: Math.max(frame.left, Math.min(...visibleCorners.map((point) => point.x))),
+          y0: Math.max(frame.top, Math.min(...visibleCorners.map((point) => point.y))),
+          x1: Math.min(frame.right, Math.max(...visibleCorners.map((point) => point.x))),
+          y1: Math.min(frame.bottom, Math.max(...visibleCorners.map((point) => point.y))),
         }
       : null
   const hasCornerArea = Boolean(

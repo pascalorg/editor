@@ -1571,3 +1571,98 @@ test('captureCommentTarget falls back to anchor box in 3D when all corners satis
     cameraPoseStore.setState({ pose: previousPose })
   }
 })
+
+test('captureCommentTarget does not union visible anchor into partial footprint corners and falls back on single visible corner', async () => {
+  const previousFloorplan = getEditorFloorplanContext()
+  const previousLayouts = useEditor.getState().viewLayouts
+  const previousSelection = useViewer.getState().selection
+  const camera = {
+    projection: 'orthographic' as const,
+    position: [0, 10, 0] as [number, number, number],
+    target: [0, 0, 0] as [number, number, number],
+    fov: 50,
+    aspect: 800 / 600,
+    viewWidth: 10,
+  }
+  const capturedRects: Array<{ x0: number; y0: number; x1: number; y1: number }> = []
+  try {
+    useEditor.setState({
+      viewLayouts: { ...previousLayouts, edit: sceneLayout('2d') },
+    })
+    useViewer.setState({
+      selection: { ...previousSelection, levelId: level.id },
+    })
+    setEditorFloorplanContext({
+      svgElement: {} as SVGSVGElement,
+      sceneElement: null,
+      getRect: () =>
+        ({ left: 0, top: 0, right: 800, bottom: 600, width: 800, height: 600 }) as DOMRect,
+      projectWorld: (point) =>
+        point[0] === -2 && point[2] === -2
+          ? { x: -40, y: 120, ok: false }
+          : { x: 200 + point[0] * 50, y: 200 + point[2] * 50, ok: true },
+      getCamera: () => camera,
+      screenToWorld: () => null,
+      cameraRay: () => null,
+      pickAtScreenPoint: () => null,
+      getLevelY: () => 0,
+      isSpacePanPressed: () => false,
+      applyPose: () => {},
+      captureCrop: async (rect) => {
+        capturedRects.push(rect)
+        return { dataUrl: 'data:image/jpeg;base64,AQID', width: 200, height: 150 }
+      },
+    })
+    const baseContext: PointContext = {
+      kind: 'scene-point',
+      version: 1,
+      askId: 'ask_partial_no_anchor_union',
+      capturedAt: '2026-12-03T12:00:00.000Z',
+      source: 'editor',
+      viewport: '2d',
+      gesture: 'region',
+      level: { id: level.id, name: 'Level 0' },
+      targets: [],
+      camera,
+      region: [0.25, 0.25, 0.5, 0.5],
+    }
+
+    // Anchor `[0, 0, 0]` projects to `(200, 200)` (`ok: true`), outside the visible corners `(250, 250)..(350, 300)`.
+    // The partial crop must use ONLY the visible corners without unioning the anchor.
+    await captureCommentTarget(
+      baseContext,
+      [0, 0, 0],
+      {
+        center: [2, 0, 1.5],
+        normal: [0, 1, 0],
+        corners: [
+          [-2, 0, -2],
+          [1, 0, 1],
+          [3, 0, 2],
+        ],
+      },
+      new AbortController().signal,
+    )
+    expect(capturedRects[0]).toEqual({ x0: 250, y0: 250, x1: 350, y1: 300 })
+
+    // Only one visible corner (`(250, 250)`) gives zero corner area; fall back to the anchor-centered stored region.
+    await captureCommentTarget(
+      baseContext,
+      [0, 0, 0],
+      {
+        center: [0, 0, 0],
+        normal: [0, 1, 0],
+        corners: [
+          [-2, 0, -2],
+          [1, 0, 1],
+        ],
+      },
+      new AbortController().signal,
+    )
+    expect(capturedRects[1]).toEqual({ x0: 100, y0: 125, x1: 300, y1: 275 })
+  } finally {
+    useEditor.setState({ viewLayouts: previousLayouts })
+    useViewer.setState({ selection: previousSelection })
+    setEditorFloorplanContext(previousFloorplan)
+  }
+})
