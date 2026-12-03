@@ -302,6 +302,8 @@ export function plainGeometryToObject3D(
         surfaceRole: part.surfaceRole,
         ifcRole: part.ifcRole,
         pickRanges: part.pickRanges,
+        instanceKeys: part.instanceKeys ? [...part.instanceKeys] : undefined,
+        subId: part.subId,
         occluder: part.occluder,
       }
       if (!('slotId' in mesh.userData)) mesh.userData.slotId = part.materialSlot

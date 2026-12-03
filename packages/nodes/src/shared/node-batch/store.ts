@@ -419,6 +419,19 @@ export class NodeBatchStore implements NodeBatchStoreApi {
     }
     const instanceId = record.batched.addInstance(packed.id)
     packed.refCount++
+    const data = record.batched.userData
+    if (entry.subId !== undefined || data.nodeIds) {
+      // Old scenes allocate no address tables. Populate prior owners if an addressed
+      // element joins a material bucket that already contains ordinary meshes.
+      if (!data.nodeIds) {
+        data.nodeIds = []
+        data.subIds = []
+        for (const previous of record.instances)
+          data.nodeIds[previous.instanceId] = previous.entry.nodeId
+      }
+      data.nodeIds[instanceId] = entry.nodeId
+      data.subIds[instanceId] = entry.subId
+    }
     record.batched.setMatrixAt(instanceId, entry.matrixInLevel)
     if (this.visibility) record.batched.setVisibleAt(instanceId, this.visibility(entry.nodeId))
     const instance: InstanceRecord = {
@@ -464,6 +477,7 @@ export class NodeBatchStore implements NodeBatchStoreApi {
         if (
           current.batchKey !== bKey ||
           current.shapeHash !== sHash ||
+          current.entry.subId !== entry.subId ||
           !matricesEqual(current.entry.matrixInLevel, entry.matrixInLevel)
         ) {
           continue
@@ -508,6 +522,10 @@ export class NodeBatchStore implements NodeBatchStoreApi {
       // Interactions reveal sources synchronously; hide their packed draws now,
       // then compact bookkeeping once for all releases in the frame.
       record.batched.setVisibleAt(instance.instanceId, false)
+      if (record.batched.userData.nodeIds) {
+        delete record.batched.userData.nodeIds[instance.instanceId]
+        delete record.batched.userData.subIds[instance.instanceId]
+      }
       let doomed = this.pending.get(record)
       if (!doomed) {
         doomed = new Set()
@@ -525,7 +543,13 @@ export class NodeBatchStore implements NodeBatchStoreApi {
 
   flushReleases(now = performance.now()): void {
     for (const [record, doomed] of this.pending) {
-      for (const id of doomed) record.batched.deleteInstance(id)
+      for (const id of doomed) {
+        record.batched.deleteInstance(id)
+        if (record.batched.userData.nodeIds) {
+          delete record.batched.userData.nodeIds[id]
+          delete record.batched.userData.subIds[id]
+        }
+      }
       const kept: InstanceRecord[] = []
       for (const item of record.instances) {
         if (doomed.has(item.instanceId)) {

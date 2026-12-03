@@ -41,7 +41,7 @@ export const NodeRenderer = memo(function NodeRenderer({ nodeId }: { nodeId: Any
   const def = useSyncExternalStore(onRegistryChange, readDefinition, readDefinition)
   // A node an agent just built mounts on its construction-reveal turn.
   const revealPending = useRevealPending(nodeId)
-  if (!node || revealPending) return null
+  if (!node || node.type === 'element-type' || revealPending) return null
   if (!isNodeKindEnabled(node.type, installedPlugins)) return null
   if (!def) return null
   // Two-checkbox dispatch (see wiki/architecture/node-definitions.md):

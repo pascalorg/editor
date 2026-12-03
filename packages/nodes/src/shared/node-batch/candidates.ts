@@ -341,6 +341,7 @@ export function collectBatchCandidate(
         if (!material[index]) continue
         entries.push({
           nodeId,
+          subId: mesh.userData.subId,
           levelId,
           mesh,
           geometry,
@@ -363,7 +364,11 @@ export function collectBatchCandidate(
 
     mesh.updateWorldMatrix(true, false)
     const inLevel = new Matrix4().multiplyMatrices(rootInverse, mesh.matrixWorld)
-    const entry = (matrixInLevel: Matrix4): BatchEntry => ({
+    const entry = (
+      matrixInLevel: Matrix4,
+      subId = mesh.userData.subId as string | undefined,
+    ): BatchEntry => ({
+      subId,
       nodeId,
       levelId,
       allocationKey: batchable.batchKey?.(node, meshIndex),
@@ -381,7 +386,12 @@ export function collectBatchCandidate(
       // Each copy joins as its own instance of the one packed geometry.
       for (let i = 0; i < instanced.count; i++) {
         instanced.getMatrixAt(i, instanceMatrix)
-        entries.push(entry(new Matrix4().multiplyMatrices(inLevel, instanceMatrix)))
+        entries.push(
+          entry(
+            new Matrix4().multiplyMatrices(inLevel, instanceMatrix),
+            instanced.userData.instanceKeys?.[i],
+          ),
+        )
       }
       continue
     }

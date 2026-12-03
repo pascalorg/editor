@@ -11,6 +11,7 @@ import {
 import { useLayoutEffect, useRef } from 'react'
 import type { Group } from 'three'
 import { useNodeEvents } from '../../hooks/use-node-events'
+import { applyElementGroupTransform } from '../../lib/element-group-transform'
 import { disposeGeometryChildren } from '../../systems/geometry/geometry-system'
 import { NodeRenderer } from './node-renderer'
 
@@ -73,6 +74,10 @@ export const ParametricNodeRenderer = ({ node }: { node: AnyNode }) => {
     }
   }, [node.id])
 
+  useLayoutEffect(() => {
+    if (node.type === 'element' && ref.current) applyElementGroupTransform(ref.current, node.id)
+  })
+
   const position = liveTransform?.position ?? overridePosition ?? n.position ?? [0, 0, 0]
   const rawRotation = overrideRotation ?? n.rotation
   const baseRotation: [number, number, number] =
@@ -88,9 +93,9 @@ export const ParametricNodeRenderer = ({ node }: { node: AnyNode }) => {
 
   return (
     <group
-      position={position}
+      position={node.type === 'element' ? undefined : position}
       ref={ref}
-      rotation={rotation}
+      rotation={node.type === 'element' ? undefined : rotation}
       visible={n.visible !== false}
       {...handlers}
     >

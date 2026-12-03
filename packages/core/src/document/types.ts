@@ -53,6 +53,8 @@ export interface DocumentReader {
   byKind(type: string): readonly AnyNode[]
   byParent(id: AnyNodeId | null): readonly AnyNode[]
   byLevel(id: AnyNodeId | null): readonly AnyNode[]
+  byHost(id: AnyNodeId): readonly AnyNode[]
+  byType(id: AnyNodeId): readonly AnyNode[]
   byAssembly(id: AnyNodeId): readonly AnyNode[]
   byCollection(id: CollectionId): readonly AnyNode[]
   children(id: AnyNodeId): readonly AnyNodeId[]

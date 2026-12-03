@@ -646,6 +646,23 @@ export function createDocumentFacade(
           state.markDirty(id)
         for (const id of commit.changedIds) if (!state.nodes[id]) state.clearDirty(id)
       }
+      if (document.hasKind('element')) {
+        const seen = new Set<AnyNodeId>()
+        const invalidate = (id: AnyNodeId) => {
+          if (seen.has(id)) return
+          seen.add(id)
+          const node = document.get(id)
+          if (node?.type === 'element-type') {
+            for (const user of document.byType(id)) invalidate(user.id)
+          } else if (node?.type === 'element') {
+            state.markDirty(id)
+            // Hosted frames may depend on a changed surface or placement of their parent.
+            for (const child of document.byHost(id))
+              if (child.type === 'element') invalidate(child.id)
+          }
+        }
+        for (const id of commit.changedIds) invalidate(id)
+      }
       const notify = () => runWithSceneCommitNodeIds(commit.changedIds, dispatch)
       if (commit.kind !== 'edit') runAsSceneHistoryRestore(notify)
       else notify()

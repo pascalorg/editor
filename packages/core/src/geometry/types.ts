@@ -62,6 +62,9 @@ export interface PlainMeshPart {
   indices?: Uint16Array | Uint32Array
   /** One column-major local matrix per instance; shared vertex buffers stay unexpanded. */
   instanceMatrices?: Float32Array
+  /** Full semantic address per instance, independent of its draw index. */
+  instanceKeys?: readonly string[]
+  subId?: string
   instanceColors?: Float32Array
   /** Column-major affine transform from part coordinates to result coordinates. */
   localMatrix?: Float64Array

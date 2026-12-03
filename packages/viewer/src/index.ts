@@ -297,6 +297,7 @@ export {
 export {
   hasMaterialsForGroups,
   markPureRaycast,
+  resolveHitSubId,
   type ViewerBreadcrumb,
   type ViewerBreadcrumbHandler,
 } from './lib/pointer-events'

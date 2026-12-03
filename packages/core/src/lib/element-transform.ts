@@ -83,9 +83,32 @@ export function elementContracts(
  * Hosted positions are [u, v, offset] and rotations are XYZ radians in that surface chart.
  * Missing/suppressed addresses and cyclic legacy ancestry fail explicitly. No scale is applied.
  */
-export function resolveElementTransform(reader: Reader, address: ElementAddress): Float64Array {
+export function createElementTransformResolver(reader: Reader) {
+  const rows = new Map<
+    ElementNode,
+    Map<string, NonNullable<ElementNode['placements']>['rows'][number]>
+  >()
+  const placement = (node: ElementNode, id: string) => {
+    let index = rows.get(node)
+    if (!index) {
+      index = new Map(node.placements?.rows.map((row) => [row.placementId, row]))
+      rows.set(node, index)
+    }
+    const row = index.get(id)
+    if (!row || row.suppressed) throw new Error(`Missing element placement: ${id}`)
+    return row
+  }
+  const placementFrame = (node: ElementNode, id: string) => fromPose(placement(node, id).pose)
+  const frames = new Map<AnyNodeId, Float64Array>()
   const visiting = new Set<AnyNodeId>()
   const nodeFrame = (id: AnyNodeId): Float64Array => {
+    const cached = frames.get(id)
+    if (cached) return cached
+    const frame = computeNodeFrame(id)
+    frames.set(id, frame)
+    return frame
+  }
+  const computeNodeFrame = (id: AnyNodeId): Float64Array => {
     if (visiting.has(id)) throw new Error(`Element transform cycle: ${id}`)
     const node = reader.get(id)
     if (!node) throw new Error(`Missing transform node: ${id}`)
@@ -132,30 +155,48 @@ export function resolveElementTransform(reader: Reader, address: ElementAddress)
       visiting.delete(id)
     }
   }
-  const node = reader.get(address.nodeId)
-  if (node?.type !== 'element') throw new Error(`Missing element: ${address.nodeId}`)
-  let frame = nodeFrame(node.id)
-  const row = address.placementId !== undefined ? placement(node, address.placementId) : undefined
-  if (row) frame = compose(frame, fromPose(row.pose))
-  if (address.partId !== undefined) {
-    const type = node.typeId ? reader.get(node.typeId) : undefined
-    const part =
-      type?.type === 'element-type'
-        ? type.parts?.find((p) => p.partId === address.partId)
-        : undefined
-    if (!part || row?.detachedParts?.includes(address.partId))
-      throw new Error(`Missing element part: ${address.partId}`)
-    frame = compose(frame, poseMatrix(part.localPosition, part.localRotation))
-    const delta = row?.partOverrides?.[address.partId]?.poseDelta
-    if (delta) frame = compose(frame, fromPose(delta))
+  const resolve = (address: ElementAddress): Float64Array => {
+    const node = reader.get(address.nodeId)
+    if (node?.type !== 'element') throw new Error(`Missing element: ${address.nodeId}`)
+    let frame = nodeFrame(node.id)
+    const row = address.placementId !== undefined ? placement(node, address.placementId) : undefined
+    if (row) frame = compose(frame, fromPose(row.pose))
+    if (address.partId !== undefined) {
+      const type = node.typeId ? reader.get(node.typeId) : undefined
+      const part =
+        type?.type === 'element-type'
+          ? type.parts?.find((p) => p.partId === address.partId)
+          : undefined
+      if (!part || row?.detachedParts?.includes(address.partId))
+        throw new Error(`Missing element part: ${address.partId}`)
+      frame = compose(frame, poseMatrix(part.localPosition, part.localRotation))
+      const delta = row?.partOverrides?.[address.partId]?.poseDelta
+      if (delta) frame = compose(frame, fromPose(delta))
+    }
+    return frame
   }
-  return frame
+  const relativeToParent = (id: AnyNodeId): Float64Array => {
+    const node = reader.get(id)
+    if (node?.type !== 'element') throw new Error(`Missing element: ${id}`)
+    const world = nodeFrame(id)
+    if (!node.parentId) return world
+    // Pascal parents own their full frame, including level elevation. Presentation offsets
+    // (explode/lerp) never enter this calculation; they remain on the level group.
+    const parent = nodeFrame(node.parentId as AnyNodeId)
+    const inverse = identity()
+    for (let col = 0; col < 3; col++)
+      for (let row = 0; row < 3; row++) inverse[col * 4 + row] = parent[row * 4 + col]!
+    for (let row = 0; row < 3; row++)
+      inverse[12 + row] = -(
+        inverse[row]! * parent[12]! +
+        inverse[4 + row]! * parent[13]! +
+        inverse[8 + row]! * parent[14]!
+      )
+    return compose(inverse, world)
+  }
+  return { resolve, relativeToParent }
 }
-function placement(node: ElementNode, id: string) {
-  const row = node.placements?.rows.find((r) => r.placementId === id)
-  if (!row || row.suppressed) throw new Error(`Missing element placement: ${id}`)
-  return row
-}
-function placementFrame(node: ElementNode, id: string) {
-  return fromPose(placement(node, id).pose)
+
+export function resolveElementTransform(reader: Reader, address: ElementAddress): Float64Array {
+  return createElementTransformResolver(reader).resolve(address)
 }

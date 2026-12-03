@@ -19,6 +19,18 @@ export function resolveRecipeDependencies(
   node: AnyNode,
   ctx?: Partial<GeometryContext>,
 ): RecipeDependencies {
+  if (node.type === 'element') {
+    const nodes: Record<string, JsonValue> = {}
+    const addType = (id?: AnyNodeId) => {
+      if (!id || nodes[id]) return
+      const type = ctx?.resolve?.<AnyNode>(id)
+      if (type?.type !== 'element-type') return
+      nodes[id] = type as unknown as JsonValue
+      for (const part of type.parts ?? []) addType(part.typeId)
+    }
+    addType(node.typeId)
+    return { nodes }
+  }
   if (node.type === 'pipe-segment' || node.type === 'duct-segment') {
     return {
       hangers: node.autoHangers

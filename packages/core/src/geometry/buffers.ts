@@ -245,6 +245,13 @@ export function validateGeometryResult(result: PlainGeometryResult): void {
           'instance matrix must be affine',
         )
     }
+    if (part.instanceKeys)
+      check(
+        !!part.instanceMatrices &&
+          part.instanceKeys.length === part.instanceMatrices.length / 16 &&
+          part.instanceKeys.every((key) => typeof key === 'string' && key.length > 0),
+        'invalid instance keys',
+      )
     if (part.instanceColors)
       check(
         part.instanceColors instanceof Float32Array &&

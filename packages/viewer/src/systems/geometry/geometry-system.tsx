@@ -12,12 +12,14 @@ import {
   type SurfaceRole,
   sceneRegistry,
   useLiveNodeOverrides,
+  useLiveTransforms,
   useScene,
 } from '@pascal-app/core'
 import { useFrame } from '@react-three/fiber'
 import { useEffect, useRef } from 'react'
 import { FrontSide, type Group, type Material, type Mesh, type Object3D } from 'three'
 import { disposeObject3DResources } from '../../lib/dispose-object3d'
+import { applyElementGroupTransform } from '../../lib/element-group-transform'
 import {
   type ColorPreset,
   createSurfaceRoleMaterial,
@@ -80,15 +82,33 @@ export const GeometrySystem = () => {
   const liveBuildIds = useRef<Set<AnyNodeId>>(new Set())
 
   useEffect(() => {
+    const invalidate = (id: AnyNodeId, seen = new Set<AnyNodeId>()) => {
+      if (seen.has(id)) return
+      seen.add(id)
+      const node = useScene.document.get(id)
+      if (node && nodeRegistry.get(node.type)?.geometry) liveBuildIds.current.add(id)
+      if (node?.type === 'element')
+        for (const child of useScene.document.byHost(id)) invalidate(child.id, seen)
+    }
+    const unsubscribeTransforms = useLiveTransforms.subscribe((state, previous) => {
+      if (!useScene.document.hasKind('element')) return
+      for (const id of new Set([...state.transforms.keys(), ...previous.transforms.keys()])) {
+        if (
+          state.transforms.get(id) !== previous.transforms.get(id) &&
+          useScene.document.get(id as AnyNodeId)?.type === 'element'
+        )
+          invalidate(id as AnyNodeId)
+      }
+    })
     const unsubscribe = useLiveNodeOverrides.subscribe((state, previous) => {
       for (const id of new Set([...state.overrides.keys(), ...previous.overrides.keys()])) {
         if (state.overrides.get(id) === previous.overrides.get(id)) continue
-        const node = useScene.document.get(id as AnyNodeId)
-        if (node && nodeRegistry.get(node.type)?.geometry) liveBuildIds.current.add(id as AnyNodeId)
+        invalidate(id as AnyNodeId)
       }
     })
     return () => {
       unsubscribe()
+      unsubscribeTransforms()
       liveBuildIds.current.clear()
     }
   }, [])
@@ -226,6 +246,7 @@ export const GeometrySystem = () => {
       // that drives its mesh through `def.geometry` (fence, shelf, item)
       // now smooths drags through this single line.
       const effectiveNode = getEffectiveNode(node)
+      if (effectiveNode.type === 'element') applyElementGroupTransform(group, effectiveNode.id)
 
       // Skip the rebuild when the geometry inputs are unchanged (kinds that
       // opt in via `def.geometryKey`). Fold in the global rendering inputs so
@@ -311,12 +332,25 @@ function liveChildOverrideKey(node: AnyNode): string {
 }
 
 function nodeReferencesSceneMaterial(node: AnyNode): boolean {
-  const slots = (node as { slots?: Record<string, string> }).slots
-  if (!slots) return false
-  for (const ref of Object.values(slots)) {
-    if (typeof ref === 'string' && ref.startsWith('scene:')) return true
+  const hasSceneRef = (slots?: Record<string, string>) =>
+    slots ? Object.values(slots).some((ref) => ref.startsWith('scene:')) : false
+  if (hasSceneRef((node as { slots?: Record<string, string> }).slots)) return true
+  if (node.type !== 'element') return false
+  const type = node.typeId ? useScene.document.get(node.typeId) : undefined
+  if (type?.type === 'element-type') {
+    if (hasSceneRef(type.slots)) return true
+    for (const part of type.parts ?? []) {
+      const partType = part.typeId ? useScene.document.get(part.typeId) : undefined
+      if (partType?.type === 'element-type' && hasSceneRef(partType.slots)) return true
+    }
   }
-  return false
+  return (
+    node.placements?.rows.some(
+      (row) =>
+        hasSceneRef(row.slotOverrides) ||
+        Object.values(row.partOverrides ?? {}).some((part) => hasSceneRef(part.slotOverrides)),
+    ) ?? false
+  )
 }
 
 function buildGeometryContext(

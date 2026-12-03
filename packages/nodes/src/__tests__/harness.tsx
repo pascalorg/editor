@@ -51,6 +51,8 @@ import { builtinPlugin } from '../index'
 import { ItemGLTFLoader } from '../item/model-loader'
 import { MoveItemTool } from '../item/move-tool'
 
+export { default as systemViewer } from '../../../viewer/src/store/use-viewer'
+export { LevelSystem } from '../../../viewer/src/systems/level/level-system'
 export { FloorElevationSystem, GeometrySystem, ItemSystem }
 
 /** One frame of virtual time. */

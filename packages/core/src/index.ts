@@ -316,7 +316,7 @@ export {
   SECTIONAL_GARAGE_RENDER_OPEN_SCALE,
 } from './lib/door-operation'
 export { triangulatePlanPolygon } from './lib/earcut'
-export { resolveElementTransform } from './lib/element-transform'
+export { createElementTransformResolver, resolveElementTransform } from './lib/element-transform'
 export {
   resolveElevatorNodeSupportY,
   resolveElevatorSupportLevelId,

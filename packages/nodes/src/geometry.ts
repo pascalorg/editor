@@ -1,3 +1,7 @@
+import { buildPlainElementGeometry } from './element/plain-geometry'
+
+export { buildPlainElementGeometry } from './element/plain-geometry'
+
 import {
   type AnyNode,
   type AnyNodeId,
@@ -387,6 +391,7 @@ function transformParentOf(
 export function registerPlainGeometryBuilders(registry: PlainGeometryRegistry): () => void {
   const removers: (() => void)[] = []
   try {
+    removers.push(registry.register('element', buildPlainElementGeometry))
     removers.push(registry.register('roof', buildPlainRoofGeometry))
     removers.push(registry.register('roof-segment', buildPlainRoofSegmentGeometry))
     removers.push(registry.register('door', buildPlainDoorGeometry))
@@ -527,6 +532,14 @@ export function createBuiltinGeometryBuilder(
 
     const builder = registry.get(node.type)
     if (!builder) return undefined
+
+    if (node.type === 'element')
+      return builder({
+        node,
+        deps: { nodes } as unknown as JsonValue,
+        detail: 'high',
+        depsVersion: 'export',
+      })
 
     if (node.type === 'door') {
       const deps = resolveDoorGeometryDependenciesForNodes(node as DoorNode, nodes)

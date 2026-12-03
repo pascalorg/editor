@@ -36,6 +36,7 @@ import type { BufferGeometry, Material, Matrix4, Mesh, Object3D } from 'three'
 /** One batchable mesh of one node. */
 export type BatchEntry = {
   nodeId: string
+  subId?: string
   levelId: string
   /** Stable node/part identity for mutable surface geometry. */
   allocationKey?: string

@@ -36,6 +36,7 @@ test('built-in kinds declare the batch behaviour that replaced BATCH_KINDS', () 
     'duct-fitting',
     'duct-segment',
     'duct-terminal',
+    'element',
     'eyebrow-vent',
     'fence',
     'fence-gate',

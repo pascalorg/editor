@@ -317,15 +317,18 @@ export const SelectionManager = () => {
       if (strategy.isValid(event.node)) {
         event.stopPropagation()
         if (event.node.type === 'slab') {
-          useViewer.setState({ hoveredId: null })
+          useViewer.getState().setHoveredId(null)
           return
         }
-        useViewer.setState({
-          hoveredId: resolveSelectionProxyId(
-            event.node,
-            useScene.getState().nodes as Record<string, AnyNode | undefined>,
-          ),
-        })
+        useViewer
+          .getState()
+          .setHoveredId(
+            resolveSelectionProxyId(
+              event.node,
+              useScene.getState().nodes as Record<string, AnyNode | undefined>,
+            ),
+            event.subId,
+          )
       }
     }
 
@@ -341,7 +344,7 @@ export const SelectionManager = () => {
           useScene.getState().nodes as Record<string, AnyNode | undefined>,
         )
         if (useViewer.getState().hoveredId === targetId) {
-          useViewer.setState({ hoveredId: null })
+          useViewer.getState().setHoveredId(null)
         }
       }
     }
@@ -357,7 +360,7 @@ export const SelectionManager = () => {
       clickHandledRef.current = true
       strategy.handleClick(event.node, event.nativeEvent as unknown as MouseEvent)
       // Clear hover immediately after clicking on building/level/zone
-      useViewer.setState({ hoveredId: null })
+      useViewer.getState().setHoveredId(null)
     }
 
     // Subscribe to all node types. Hardcoded kinds + registry-supplied kinds
@@ -432,7 +435,7 @@ const PointerMissedHandler = ({
         const strategy = getStrategy()
         if (strategy) {
           strategy.handleDeselect()
-          useViewer.setState({ hoveredId: null })
+          useViewer.getState().setHoveredId(null)
         }
       })
     }

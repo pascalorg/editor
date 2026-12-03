@@ -198,6 +198,9 @@ export class SceneDocument implements DocumentReader {
     return this.nodes.size
   }
 
+  hasKind(type: string): boolean {
+    return (this.indexes.kind.get(type)?.size ?? 0) > 0
+  }
   byKind(type: string): readonly AnyNode[] {
     return this.selected(this.indexes.kind.get(type) ?? [])
   }
@@ -207,6 +210,12 @@ export class SceneDocument implements DocumentReader {
   byLevel(id: AnyNodeId | null): readonly AnyNode[] {
     this.indexes.flushLevels()
     return this.selected(this.indexes.level.get(id) ?? [])
+  }
+  byHost(id: AnyNodeId): readonly AnyNode[] {
+    return this.selected(this.indexes.byHost.get(id) ?? [])
+  }
+  byType(id: AnyNodeId): readonly AnyNode[] {
+    return this.selected(this.indexes.byType.get(id) ?? [])
   }
   byAssembly(id: AnyNodeId): readonly AnyNode[] {
     return this.selected(this.indexes.byAssembly.get(id) ?? [])
@@ -1106,6 +1115,8 @@ export class SceneDocument implements DocumentReader {
       byKind: guard((type) => this.byKind(type)),
       byParent: guard((id) => this.byParent(id)),
       byLevel: guard((id) => this.byLevel(id)),
+      byHost: guard((id) => this.byHost(id)),
+      byType: guard((id) => this.byType(id)),
       byAssembly: guard((id) => this.byAssembly(id)),
       byCollection: guard((id) => this.byCollection(id)),
       roots: guard(() => this.roots()),

@@ -120,6 +120,10 @@ function makeHost(kind: string) {
   const host = def.schema.parse({
     ...fields,
     ...(kind === 'elevator' ? { parentId: building.id } : {}),
+    ...(kind === 'element'
+      ? { containedIn: level.id, shape: { kind: 'recipe', recipeId: 'pascal:box', version: 1 } }
+      : {}),
+    ...(kind === 'element-type' ? { parentId: null } : {}),
   }) as AnyNode
   if ('position' in host && Array.isArray(host.position)) {
     const position: [number, number, number] = [0.7, 0.2, -0.4]
@@ -1138,6 +1142,11 @@ test('every built-in host: registry and catalog commits, rendering, JSON reload 
 test('every production renderer agrees with its child-mounting capability', async () => {
   const observations: string[] = []
   for (const [kind, def] of nodeRegistry.entries()) {
+    // A type record cannot accept even the synthetic spatial child used by this audit.
+    if (kind === 'element-type') {
+      expect(rendersHostedChildren(def)).toBe(false)
+      continue
+    }
     const { host, child } = seed(kind, 'registry')
     if (def.renderer?.kind === 'parametric') await def.renderer.module()
     const nodes = useScene.getState().nodes
