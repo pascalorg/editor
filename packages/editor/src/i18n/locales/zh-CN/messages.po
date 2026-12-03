@@ -25173,6 +25173,16 @@ msgstr "自动跟随墙体"
 msgid "node.door.panel.barHeight"
 msgstr "横档高度"
 
+# Source-Hash: 19043b52dbe171a3
+# Review: required
+# AI-Provider: claude-code
+# AI-Model: claude-opus-5-5
+# English: "Clear width"
+#: packages/nodes/src/door/panel.tsx
+#, fuzzy
+msgid "node.door.panel.clearWidth"
+msgstr "净通行宽度"
+
 # Source-Hash: 30edd1c180aac9b4
 # Review: required
 # AI-Provider: claude-code
