@@ -326,21 +326,25 @@ export function inspectItemPlanFootprint(
 
 export function proceduralNodePlanCorners(
   node: Extract<AnyNode, { type: 'procedural-item' }>,
+  preEvaluated?: ReturnType<typeof evaluateRecipe>,
 ): Vec2[] | null {
   if (!Array.isArray(node.recipe?.parts)) return null
   if (!Array.isArray(node.position) || !Array.isArray(node.rotation)) return null
   const [px, py, pz] = node.position
   const [rx, yaw, rz] = node.rotation
   if (![px, py, pz, rx, yaw, rz].every(Number.isFinite)) return null
-  let evaluated: ReturnType<typeof evaluateRecipe>
-  try {
-    evaluated = evaluateRecipe(node.recipe, node.parameters)
-  } catch {
-    return null
+  let evaluated = preEvaluated
+  if (!evaluated) {
+    try {
+      evaluated = evaluateRecipe(node.recipe, node.parameters)
+    } catch {
+      return null
+    }
   }
+  const extent = evaluated.reach ?? evaluated
   const [width, height, depth] = evaluated.dimensions
   if (
-    ![width, height, depth, ...evaluated.min, ...evaluated.max].every(Number.isFinite) ||
+    ![width, height, depth, ...extent.min, ...extent.max].every(Number.isFinite) ||
     width <= 0 ||
     depth <= 0
   ) {
@@ -352,14 +356,17 @@ export function proceduralNodePlanCorners(
     px + lx * cos + lz * sin,
     pz - lx * sin + lz * cos,
   ]
-  return [evaluated.min[0], evaluated.max[0]].flatMap((x) =>
-    [evaluated.min[2], evaluated.max[2]].map((z) => place(x, z)),
+  return [extent.min[0], extent.max[0]].flatMap((x) =>
+    [extent.min[2], extent.max[2]].map((z) => place(x, z)),
   )
 }
 
-export function proceduralNodePlanAabb(node: AnyNode): PlanAabb | null {
+export function proceduralNodePlanAabb(
+  node: AnyNode,
+  preEvaluated?: ReturnType<typeof evaluateRecipe>,
+): PlanAabb | null {
   if (node.type !== 'procedural-item') return null
-  const corners = proceduralNodePlanCorners(node)
+  const corners = proceduralNodePlanCorners(node, preEvaluated)
   if (!corners?.every((corner) => corner.every(Number.isFinite))) return null
   return {
     minX: Math.min(...corners.map(([x]) => x)),
@@ -416,7 +423,7 @@ export function inspectProceduralItemPlanFootprint(
     return { ok: false, reason: 'non_positive_plan_dimensions' }
   }
 
-  const aabb = proceduralNodePlanAabb(node)
+  const aabb = proceduralNodePlanAabb(node, evaluated)
   if (!aabb) return { ok: false, reason: 'non_finite_dimensions' }
   return {
     ok: true,

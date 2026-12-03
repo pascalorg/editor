@@ -170,7 +170,7 @@ function pairRole(node: ItemNode | ProceduralItemNode): PairRole | null {
   const named: Named =
     node.type === 'procedural-item'
       ? { id: node.recipe?.name ?? node.id, name: node.name ?? node.recipe?.name }
-      : { id: node.asset.id, name: node.name ?? node.asset.name }
+      : node.asset
   const category = foldRoomName(rawCategory).replace(/[-_]+/g, ' ')
   const filed = PAIR_ROLES.find((role) => ROLE_CATEGORY[role].test(category))
   if (filed) return filed

@@ -21,6 +21,7 @@ import {
   resolveNodeLevelId,
 } from './door-clearance'
 import { AGENT_OPERATIONS, applySceneChanges, verifyScene } from './index'
+import { itemHosts } from './item-space'
 import {
   classifyPlacement,
   collectOccupiedFootprints,
@@ -1702,6 +1703,197 @@ describe('layout-clearance', () => {
           violation: 'overlap',
         }),
       )
+    })
+    test('named attachment waives resting contact but still flags penetration into the host surface', () => {
+      const level = LevelNode.parse({ id: 'level_attach_y', name: 'G', level: 0 })
+      const tableRecipe = {
+        ...overlapBlockRecipe,
+        name: 'Procedural Table',
+        surfaces: [
+          {
+            id: 'top',
+            label: 'Tabletop',
+            position: [0, 0.9, 0],
+            size: [1.8, 1.8],
+          },
+        ],
+      }
+      const restingLamp = ItemNode.parse(
+        item(
+          'item_lamp_rest',
+          [0, 0, 0],
+          [0.25, 0.4, 0.25],
+          'Lamp',
+          0,
+          'procedural-item_attach_table',
+        ),
+      )
+      const sunkLamp = ItemNode.parse(
+        item(
+          'item_lamp_sunk',
+          [0, -0.2, 0],
+          [0.25, 0.4, 0.25],
+          'Lamp',
+          0,
+          'procedural-item_attach_table',
+        ),
+      )
+
+      const restingTable = makeProcedural(
+        'procedural-item_attach_table',
+        level.id,
+        [0, 0, 0],
+        [0, 0, 0],
+        tableRecipe,
+        { children: [restingLamp.id], attachments: { [restingLamp.id]: 'top' } },
+      )
+      expect(
+        findItemItemCollisions({ nodes: [level, restingTable, restingLamp], gap: 0.08 }),
+      ).toEqual([])
+
+      const sunkTable = makeProcedural(
+        'procedural-item_attach_table',
+        level.id,
+        [0, 0, 0],
+        [0, 0, 0],
+        tableRecipe,
+        { children: [sunkLamp.id], attachments: { [sunkLamp.id]: 'top' } },
+      )
+      const sunkHits = findItemItemCollisions({ nodes: [level, sunkTable, sunkLamp], gap: 0.08 })
+      expect(sunkHits).toHaveLength(1)
+      expect(sunkHits[0]?.violation).toBe('overlap')
+    })
+
+    test('projects swept reach X/Z bounds so a spinning ceiling fan collides with a tall cabinet in its sweep', () => {
+      const level = LevelNode.parse({ id: 'level_fan_sweep', name: 'G', level: 0, height: 2.8 })
+      const ceiling = CeilingNode.parse({
+        id: 'ceiling_sweep',
+        parentId: level.id,
+        polygon: [
+          [-2, -2],
+          [2, -2],
+          [2, 2],
+          [-2, 2],
+        ],
+        height: 2.8,
+      })
+      const fanRecipe = {
+        ...overlapBlockRecipe,
+        version: 2,
+        name: 'Sweep Fan',
+        description:
+          'Ceiling fan whose 1.2m blade extends 0.07m along Z at rest but sweeps to 0.60m',
+        mounting: { attachTo: 'ceiling', reference: 'canopy' },
+        surfaces: [{ id: 'canopy', label: 'Canopy', position: [0, 0.4, 0], size: [0.2, 0.2] }],
+        parts: [
+          {
+            id: 'rod',
+            label: 'Downrod',
+            count: 1,
+            shapes: [
+              {
+                id: 'shaft',
+                primitive: 'cylinder',
+                slot: 'wood',
+                size: [0.08, 0.4, 0.08],
+                position: [0, 0.2, 0],
+              },
+            ],
+          },
+          {
+            id: 'blades',
+            label: 'Blades',
+            count: 1,
+            motion: {
+              kind: 'spin',
+              pivot: [0, 0.05, 0],
+              axis: 'y',
+              radiansPerSecond: 4,
+            },
+            shapes: [
+              {
+                id: 'blade_x',
+                primitive: 'box',
+                slot: 'wood',
+                size: [1.2, 0.04, 0.14],
+                position: [0, 0.05, 0],
+              },
+            ],
+          },
+        ],
+      }
+      const fan = makeProcedural(
+        'procedural-item_sweep_fan',
+        ceiling.id,
+        [0, 0, 0],
+        [0, 0, 0],
+        fanRecipe,
+      )
+      // Tall cabinet at Z = 0.50m (outside static blade Z=0.07m, inside swept radius Z=0.60m) reaching fan height ~2.44m
+      const tallCabinet = ItemNode.parse(
+        item('item_tall_cab', [0, 0, 0.5], [0.4, 2.65, 0.2], 'Cabinet', 0, level.id),
+      )
+      const hits = findItemItemCollisions({ nodes: [level, ceiling, fan, tallCabinet], gap: 0 })
+      expect(
+        hits.some(
+          (h) => [h.aId, h.bId].sort().join(',') === 'item_tall_cab,procedural-item_sweep_fan',
+        ),
+      ).toBe(true)
+    })
+
+    test('collectOccupiedFootprints skips non-planar tilted procedural items', () => {
+      const level = LevelNode.parse({ id: 'level_tilt', name: 'G', level: 0 })
+      const tilted = makeProcedural('procedural-item_tilted', level.id, [0, 0, 0], [0.2, 0, 0])
+      expect(collectOccupiedFootprints([level, tilted], { levelId: level.id })).toEqual([])
+      expect(findItemItemCollisions({ nodes: [level, tilted], levelId: level.id })).toEqual([])
+    })
+
+    test('itemHosts terminates cleanly on a two-node procedural parent cycle', () => {
+      const a = makeProcedural('procedural-item_cyc_a', 'procedural-item_cyc_b', [0, 0, 0])
+      const b = makeProcedural('procedural-item_cyc_b', 'procedural-item_cyc_a', [0, 0, 0])
+      const byId = new Map<string, AnyNode>([
+        [a.id, a],
+        [b.id, b],
+      ])
+      expect([...itemHosts(a, byId)]).toEqual([b.id])
+    })
+
+    test('renaming a generic-category catalog chair preserves its dining-table clearance exemption', () => {
+      const level = LevelNode.parse({ id: 'level_rename_chair', name: 'G', level: 0 })
+      const table = ItemNode.parse({
+        id: 'item_opaque_table',
+        parentId: level.id,
+        position: [0, 0, 0],
+        rotation: [0, 0, 0],
+        name: 'T',
+        asset: {
+          id: 'opaque_tbl_01',
+          category: 'furniture',
+          name: 'Dining table',
+          src: '/items/t.glb',
+          dimensions: [1.4, 0.75, 0.9],
+          thumbnail: '',
+        },
+      })
+      const chair = ItemNode.parse({
+        id: 'item_opaque_chair',
+        parentId: level.id,
+        position: [0, 0, 0.72],
+        rotation: [0, 0, 0],
+        name: 'A',
+        asset: {
+          id: 'opaque_chr_01',
+          category: 'furniture',
+          name: 'Dining chair',
+          src: '/items/c.glb',
+          dimensions: [0.5, 0.85, 0.5],
+          thumbnail: '',
+        },
+      })
+      const issues = layoutIssuesFromScene([level, table, chair]).filter(
+        (issue) => issue.code === 'item_too_close',
+      )
+      expect(issues).toEqual([])
     })
   })
 })
