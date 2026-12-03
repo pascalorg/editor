@@ -9,7 +9,7 @@ import {
   ZoneNode,
 } from '@pascal-app/core'
 import { useViewer } from '@pascal-app/viewer'
-import { frameViewerNode } from '@pascal-app/viewer/ui'
+import { frameViewerNode, ViewerCameraControls } from '@pascal-app/viewer/ui'
 import { CameraControlsImpl } from '@react-three/drei'
 import { _roots, act, advance, createRoot, extend, useThree } from '@react-three/fiber'
 import { type ReactNode, useLayoutEffect, useMemo } from 'react'
@@ -849,5 +849,36 @@ describe('CustomCameraControls level follow around saved views and poses', () =>
       expect(useViewer.getState().cameraMode).toBe('perspective')
       expect((getCamera() as THREE.PerspectiveCamera).isPerspectiveCamera).toBe(true)
     })
+  })
+})
+
+test('the standalone viewer opens on the site view in its saved projection and zoom', async () => {
+  await withCameraStage(async ({ render, getCamera, getControls }) => {
+    useScene.setState({
+      nodes: makeProjectNodes({
+        position: [16, 12, 20],
+        target: [3, 1.5, -2],
+        mode: 'orthographic',
+        zoom: 42,
+      }),
+      readOnly: true,
+    })
+    useViewer.setState({ cameraMode: 'perspective' })
+    const viewer = (
+      <>
+        <StageCamera />
+        <ViewerCameraControls />
+      </>
+    )
+    await render(viewer)
+    await render(viewer)
+    settleControls(getControls(), 600)
+
+    expect(useViewer.getState().cameraMode).toBe('orthographic')
+    expect((getCamera() as THREE.OrthographicCamera).zoom).toBeCloseTo(42, 3)
+    const target = getControls().getTarget(new THREE.Vector3(), false)
+    expect(target.x).toBeCloseTo(3, 3)
+    expect(target.y).toBeCloseTo(1.5, 3)
+    expect(target.z).toBeCloseTo(-2, 3)
   })
 })

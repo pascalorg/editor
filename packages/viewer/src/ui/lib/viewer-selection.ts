@@ -349,25 +349,30 @@ function expandByZone(target: Box3, zone: ZoneNode, source: ViewerSource) {
   }
 }
 
+/** A saved view as a framing pose: its projection and lens too, when they were saved. */
+export function savedViewPose(
+  saved: AnyNode['camera'] | undefined,
+): CameraControlFrameEvent['pose'] | null {
+  return saved?.position && saved.target
+    ? {
+        position: saved.position,
+        target: saved.target,
+        ...(saved.mode === undefined ? {} : { mode: saved.mode }),
+        ...(typeof saved.fov === 'number' && Number.isFinite(saved.fov) && saved.fov > 0
+          ? { fov: saved.fov }
+          : {}),
+        ...(typeof saved.zoom === 'number' && Number.isFinite(saved.zoom) && saved.zoom > 0
+          ? { zoom: saved.zoom }
+          : {}),
+      }
+    : null
+}
+
 /** The frame request for a node: the box it spans, and its saved view when it has one. */
 function viewerFrameEvent(id: string, source: ViewerSource): CameraControlFrameEvent | null {
   const node = source.nodes[id]
   if (!node) return null
-  const saved = node.camera
-  const pose =
-    saved?.position && saved.target
-      ? {
-          position: saved.position,
-          target: saved.target,
-          ...(saved.mode === undefined ? {} : { mode: saved.mode }),
-          ...(typeof saved.fov === 'number' && Number.isFinite(saved.fov) && saved.fov > 0
-            ? { fov: saved.fov }
-            : {}),
-          ...(typeof saved.zoom === 'number' && Number.isFinite(saved.zoom) && saved.zoom > 0
-            ? { zoom: saved.zoom }
-            : {}),
-        }
-      : null
+  const pose = savedViewPose(node.camera)
   box.makeEmpty()
   if (node.type === 'zone') expandByZone(box, node, source)
   else if (node.type === 'unit') {
