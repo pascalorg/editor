@@ -123,6 +123,51 @@ export class IfcBuilder {
     return { wall, placement }
   }
 
+  /**
+   * A wall whose body is a positioned rectangle profile and which carries no
+   * Axis curve — the authoring pattern where the profile's own Position places
+   * it along the wall (a rectangle centred on its origin, then moved by
+   * (length/2, 0)). `profileRotation` rotates that profile in its own frame.
+   */
+  rectangleProfileWall(options: {
+    start: Vec2
+    end: Vec2
+    thickness: number
+    height?: number
+    profileOffset?: Vec2
+    profileRotation?: number
+    /** Profile XDim/YDim, when the rectangle is not the wall's own length × thickness. */
+    profileDims?: [number, number]
+  }) {
+    const dx = options.end[0] - options.start[0]
+    const dy = options.end[1] - options.start[1]
+    const length = Math.hypot(dx, dy)
+    const placement = this.placement(
+      [options.start[0], options.start[1], 0],
+      [dx / length, dy / length, 0],
+    )
+    const offset = options.profileOffset ?? [length / 2, 0]
+    const rotation = options.profileRotation ?? 0
+    const position = this.add(
+      `IFCAXIS2PLACEMENT2D(#${this.point(offset)}${
+        rotation ? `,#${this.direction([Math.cos(rotation), Math.sin(rotation)])}` : ''
+      })`,
+    )
+    const [xDim, yDim] = options.profileDims ?? [length, options.thickness]
+    const profile = this.add(
+      `IFCRECTANGLEPROFILEDEF(.AREA.,$,#${position},${num(xDim)},${num(yDim)})`,
+    )
+    const solid = this.add(
+      `IFCEXTRUDEDAREASOLID(#${profile},#6,#${this.direction([0, 0, 1])},${num(options.height ?? 2.7)})`,
+    )
+    const body = this.add(`IFCSHAPEREPRESENTATION(#8,'Body','SweptSolid',(#${solid}))`)
+    const wall = this.add(
+      `IFCWALL(${this.guid()},$,'Wall',$,$,#${placement},#${this.shape(body)},$,.STANDARD.)`,
+    )
+    this.contained.push(wall)
+    return { wall, placement }
+  }
+
   /** A door centred `station` metres along the wall from its start. */
   door(host: { wall: number; placement: number }, station: number, width = 0.9, height = 2.1) {
     const axis2 = this.add(
