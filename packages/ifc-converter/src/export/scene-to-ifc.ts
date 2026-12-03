@@ -93,6 +93,13 @@ export interface IfcExportInput {
   /** Node kinds left out entirely, with their descendants. */
   excludedNodeTypes?: readonly string[]
   /**
+   * Wall ends at junctions. `miter` (default) cuts each end at the adjoining
+   * wall's face so solids do not overlap; `none` keeps the full authored
+   * footprint from axis end to axis end, which reproduces a source IFC whose
+   * walls overlap at corners.
+   */
+  junctionTrim?: 'miter' | 'none'
+  /**
    * Vertical extent of a wall body. `attach` (default) is Pascal's model: a
    * wall whose height is the storey height is plane-bound, so a slab on the
    * level above shortens it (Revit-style automatic attach). `storey` keeps the
@@ -116,6 +123,7 @@ export interface IfcExportSummary {
   skipped: IfcExportSkip[]
   /** The conventions this file was written with; a reader can tell clamp/miter from authored geometry. */
   settings: {
+    junctionTrim: 'miter' | 'none'
     wallTop: 'attach' | 'storey'
   }
 }
@@ -329,6 +337,7 @@ export function buildIfcExport(input: IfcExportInput): IfcExportResult {
   const timestamp = input.timestamp ?? new Date()
   const projectName = input.projectName?.trim() || 'Pascal project'
   const excludedTypes = new Set(input.excludedNodeTypes ?? [])
+  const junctionTrim = input.junctionTrim ?? 'miter'
   const wallTop = input.wallTop ?? 'attach'
 
   const parentOf = (node: AnyNode): AnyNode | undefined =>
@@ -956,10 +965,12 @@ export function buildIfcExport(input: IfcExportInput): IfcExportResult {
         : [[0, 0] as Vec2, [chord, 0] as Vec2]
       const thickness = wall.thickness ?? DEFAULT_WALL_THICKNESS
       const faces = getWallFaceOffsets(wall)
-      const planFootprint = getWallPlanFootprint(wall, miters).map((p): [number, number] => [
-        p.x,
-        p.y,
-      ])
+      // `none` skips the junction miter: the footprint is the profile rectangle
+      // from axis end to axis end, so walls meet as the source drew them.
+      const planFootprint = getWallPlanFootprint(
+        wall,
+        junctionTrim === 'none' ? { junctionData: new Map(), junctions: new Map() } : miters,
+      ).map((p): [number, number] => [p.x, p.y])
       let footprint = cleanRing(planFootprint.map(([x, z]) => toWallLocal(x, z)))
       if (footprint.length === 0) {
         footprint = [
@@ -1719,7 +1730,7 @@ export function buildIfcExport(input: IfcExportInput): IfcExportResult {
     summary: {
       elements: elementCounts,
       skipped,
-      settings: { wallTop },
+      settings: { junctionTrim, wallTop },
     },
   }
 }
