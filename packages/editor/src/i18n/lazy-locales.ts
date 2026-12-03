@@ -114,3 +114,10 @@ export async function loadBundledLocale(
 export async function loadAllBundledLocales(): Promise<void> {
   await Promise.all(BUNDLED_LOCALES.map((locale) => loadBundledLocale(locale)))
 }
+
+/** @internal Test-only reset for process-global bundled locale caches. */
+export function __resetBundledLocaleStateForTests(): void {
+  loadedCatalogs.clear()
+  pendingLoads.clear()
+  registeredLocales.clear()
+}

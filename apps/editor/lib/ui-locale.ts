@@ -45,18 +45,24 @@ export function createLocaleApplier({
   loadLocale: (locale: string) => Promise<unknown>
   setLocale: (locale: string) => void
 }): {
-  apply: (nextLocale: string) => Promise<LocaleApplyResult>
-  retryPending: () => Promise<LocaleApplyResult | 'none'>
+  apply: (nextLocale: string, source?: string) => Promise<LocaleApplyResult>
+  cancelPending: (source?: string) => void
+  retryPending: (source?: string) => Promise<LocaleApplyResult | 'none'>
   getFailedLocale: () => string | null
+  getFailedSource: () => string | undefined
 } {
   let requestId = 0
+  let activeSource: string | undefined
   let failedLocale: string | null = null
+  let failedSource: string | undefined
 
-  const apply = async (nextLocale: string): Promise<LocaleApplyResult> => {
+  const apply = async (nextLocale: string, source?: string): Promise<LocaleApplyResult> => {
     const currentRequest = ++requestId
+    activeSource = source
     if (isLoaded?.(nextLocale)) {
       if (!isActive()) return 'superseded'
       failedLocale = null
+      failedSource = undefined
       setLocale(nextLocale)
       return 'applied'
     }
@@ -65,20 +71,35 @@ export function createLocaleApplier({
     } catch {
       if (currentRequest !== requestId || !isActive()) return 'superseded'
       failedLocale = nextLocale
+      failedSource = source
       return 'failed'
     }
     if (currentRequest !== requestId || !isActive()) return 'superseded'
     failedLocale = null
+    failedSource = undefined
     setLocale(nextLocale)
     return 'applied'
   }
 
   return {
     apply,
+    cancelPending(source?: string): void {
+      if (source !== undefined && activeSource !== source && failedSource !== source) return
+      if (source === undefined || activeSource === source) {
+        requestId++
+        activeSource = undefined
+      }
+      if (source === undefined || failedSource === source) {
+        failedLocale = null
+        failedSource = undefined
+      }
+    },
     getFailedLocale: () => failedLocale,
-    async retryPending(): Promise<LocaleApplyResult | 'none'> {
+    getFailedSource: () => failedSource,
+    async retryPending(source?: string): Promise<LocaleApplyResult | 'none'> {
       if (!failedLocale || !isActive()) return 'none'
-      return apply(failedLocale)
+      if (source !== undefined && failedSource !== source) return 'none'
+      return apply(failedLocale, failedSource)
     },
   }
 }

@@ -15,12 +15,7 @@ export const bundledLocalePacks: Record<BundledLocale, LocaleCatalog> = {
   ja: { locale: 'ja', messages: ja },
 }
 
-let registered = false
-
 export function registerBundledLocales(): void {
-  if (registered) return
-  registered = true
-
   for (const catalog of Object.values(bundledLocalePacks)) {
     registerBundledCatalog(catalog)
   }

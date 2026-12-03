@@ -1,11 +1,19 @@
 import { afterEach, expect, test } from 'bun:test'
 import { createI18n, setLocale, translate } from '@pascal-app/core'
 import { authoredLevelName, localizedLevelName } from '@pascal-app/viewer/ui'
-import { isBundledLocaleLoaded, loadBundledLocale, resolveBundledLocale } from './lazy-locales'
+import {
+  __resetBundledLocaleStateForTests,
+  isBundledLocaleLoaded,
+  loadBundledLocale,
+  resolveBundledLocale,
+} from './lazy-locales'
 import { bundledLocalePacks, registerBundledLocales } from './locales'
 import { locale as frenchLocale, registerLocale as registerFrenchLocale } from './locales/fr'
 
-afterEach(() => setLocale('en'))
+afterEach(() => {
+  setLocale('en')
+  __resetBundledLocaleStateForTests()
+})
 
 test('resolveBundledLocale maps exact, script, and base locales without crossing scripts', () => {
   expect(resolveBundledLocale('fr')).toBe('fr')

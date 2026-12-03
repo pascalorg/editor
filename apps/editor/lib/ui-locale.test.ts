@@ -112,3 +112,63 @@ describe('ui-locale', () => {
     expect(events).toEqual(['load:fr', 'load:ja', 'set:ja', 'load:es'])
   })
 })
+
+test('createLocaleApplier cancelPending aborts an in-flight switch and clears failed retry state', async () => {
+  const applied: string[] = []
+  let resolveSlow!: () => void
+  let shouldFail = false
+  const applier = createLocaleApplier({
+    loadLocale: (locale) => {
+      if (shouldFail) return Promise.reject(new Error(`offline: ${locale}`))
+      return new Promise<void>((resolve) => {
+        resolveSlow = resolve
+      })
+    },
+    setLocale: (locale) => {
+      applied.push(locale)
+    },
+  })
+
+  // 1. Navigating back while a switch is in-flight cancels the pending apply
+  const inFlight = applier.apply('fr')
+  applier.cancelPending()
+  resolveSlow()
+  expect(await inFlight).toBe('superseded')
+  expect(applied).toEqual([])
+
+  // 2. Navigating back after a failed switch clears retry state
+  shouldFail = true
+  expect(await applier.apply('ja')).toBe('failed')
+  expect(applier.getFailedLocale()).toBe('ja')
+  applier.cancelPending()
+  expect(applier.getFailedLocale()).toBeNull()
+  expect(await applier.retryPending()).toBe('none')
+  expect(applied).toEqual([])
+})
+
+test('createLocaleApplier isolates query cancelPending and retryPending from imperative switches', async () => {
+  const applied: string[] = []
+  let resolveImperative!: () => void
+  const applier = createLocaleApplier({
+    loadLocale: (locale) => {
+      if (locale === 'ja') return Promise.reject(new Error('offline'))
+      return new Promise<void>((resolve) => {
+        resolveImperative = resolve
+      })
+    },
+    setLocale: (locale) => {
+      applied.push(locale)
+    },
+  })
+
+  // Offline query failure followed by an in-flight imperative switch:
+  expect(await applier.apply('ja', 'query')).toBe('failed')
+  const imperative = applier.apply('fr', 'imperative')
+
+  // Query back-navigation cancels only query state, not the in-flight imperative switch
+  applier.cancelPending('query')
+  resolveImperative()
+  expect(await imperative).toBe('applied')
+  expect(applied).toEqual(['fr'])
+  expect(await applier.retryPending('query')).toBe('none')
+})

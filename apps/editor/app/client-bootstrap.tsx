@@ -1,5 +1,14 @@
 'use client'
 
+// Loads `@pascal-app/nodes`' built-in plugin into the node registry on the
+// client. Mounted from `layout.tsx` so every page in the standalone
+// editor gets the registry populated before its first `<Viewer>` /
+// `<Editor>` mounts — without this the registry is empty on the client
+// (the server registers in its own module instance, which is unreachable
+// from hydrated pages) and every `NodeRenderer` resolves to `null`. The
+// `loaded` guard inside `../lib/bootstrap` keeps the side effect
+// idempotent under HMR.
+import '../lib/bootstrap'
 import { createI18n, defaultI18n, PascalI18nProvider } from '@pascal-app/core'
 import {
   isBundledLocaleLoaded,
@@ -30,42 +39,61 @@ const useIsomorphicLayoutEffect = typeof window !== 'undefined' ? useLayoutEffec
 
 function LocaleQuerySync({
   defaultLocale,
+  onCancelPending,
   onLocaleChange,
   onRetryPending,
 }: {
   defaultLocale: string
+  onCancelPending: () => void
   onLocaleChange: (nextLocale: string) => Promise<LocaleApplyResult>
-  onRetryPending: () => Promise<LocaleApplyResult | 'none'>
+  onRetryPending: () => Promise<{ result: LocaleApplyResult | 'none'; source?: string }>
 }) {
   const searchParams = useSearchParams()
   const langParam = searchParams.get('lang')
   const committedLangRef = useRef<string | null | undefined>(undefined)
   const latestLangRef = useRef<string | null>(langParam)
-  latestLangRef.current = langParam
+  const hasUncommittedQueryRef = useRef(false)
+  const lastApplierRef = useRef(onLocaleChange)
+
+  useIsomorphicLayoutEffect(() => {
+    latestLangRef.current = langParam
+  }, [langParam])
 
   useEffect(() => {
+    if (lastApplierRef.current !== onLocaleChange) {
+      lastApplierRef.current = onLocaleChange
+      committedLangRef.current = undefined
+      hasUncommittedQueryRef.current = false
+    }
     const previousLang = committedLangRef.current
     const nextLocale = resolveClientLangNavigation(previousLang, langParam, defaultLocale)
     if (nextLocale === null) {
+      if (hasUncommittedQueryRef.current) {
+        hasUncommittedQueryRef.current = false
+        onCancelPending()
+      }
       committedLangRef.current = langParam
       return
     }
+    hasUncommittedQueryRef.current = true
     let cancelled = false
     void onLocaleChange(nextLocale).then((result) => {
       if (cancelled || latestLangRef.current !== langParam) return
       if (result === 'applied') {
+        hasUncommittedQueryRef.current = false
         committedLangRef.current = langParam
       }
     })
     return () => {
       cancelled = true
     }
-  }, [langParam, defaultLocale, onLocaleChange])
+  }, [langParam, defaultLocale, onLocaleChange, onCancelPending])
 
   useEffect(() => {
     const retry = () => {
-      void onRetryPending().then((result) => {
-        if (result === 'applied') {
+      void onRetryPending().then(({ result, source }) => {
+        if (result === 'applied' && source === 'query') {
+          hasUncommittedQueryRef.current = false
           committedLangRef.current = latestLangRef.current
         }
       })
@@ -122,12 +150,26 @@ export function ClientBootstrap({
     [i18n],
   )
 
-  const applyLocale = useCallback(
-    (nextLocale: string) => localeApplier.apply(nextLocale),
+  const applyQueryLocale = useCallback(
+    (nextLocale: string) => localeApplier.apply(nextLocale, 'query'),
     [localeApplier],
   )
 
-  const retryPendingLocale = useCallback(() => localeApplier.retryPending(), [localeApplier])
+  const applyImperativeLocale = useCallback(
+    (nextLocale: string) => localeApplier.apply(nextLocale, 'imperative'),
+    [localeApplier],
+  )
+
+  const cancelPendingQueryLocale = useCallback(
+    () => localeApplier.cancelPending('query'),
+    [localeApplier],
+  )
+
+  const retryPendingLocale = useCallback(async () => {
+    const source = localeApplier.getFailedSource()
+    const result = await localeApplier.retryPending()
+    return { result, source }
+  }, [localeApplier])
 
   useEffect(() => {
     if (!enableDevDiagnostics) return
@@ -144,16 +186,17 @@ export function ClientBootstrap({
 
   useEffect(() => {
     return defaultI18n.subscribeLocale((nextLocale) => {
-      void applyLocale(nextLocale)
+      void applyImperativeLocale(nextLocale)
     })
-  }, [applyLocale])
+  }, [applyImperativeLocale])
 
   return (
     <PascalI18nProvider i18n={i18n}>
       <Suspense fallback={null}>
         <LocaleQuerySync
           defaultLocale={locale}
-          onLocaleChange={applyLocale}
+          onCancelPending={cancelPendingQueryLocale}
+          onLocaleChange={applyQueryLocale}
           onRetryPending={retryPendingLocale}
         />
       </Suspense>

@@ -53,7 +53,7 @@
         "lingui.config.ts",
         "i18n/**",
         "packages/core/src/i18n/**",
-        "packages/editor/src/i18n/locales/**",
+        "packages/editor/src/i18n/**",
         "packages/nodes/src/index.ts"
       ],
       "outputs": []
