@@ -1229,6 +1229,7 @@ test('a hidden tab declines a crop without asking the renderer for a frame', asy
 test('captureCommentTarget captures visible footprint corners even when the anchor projects offscreen, and rejects when both are unavailable', async () => {
   const previousFloorplan = getEditorFloorplanContext()
   const previousLayouts = useEditor.getState().viewLayouts
+  const previousSelection = useViewer.getState().selection
   const camera = {
     projection: 'orthographic' as const,
     position: [0, 10, 0] as [number, number, number],
@@ -1241,6 +1242,9 @@ test('captureCommentTarget captures visible footprint corners even when the anch
   try {
     useEditor.setState({
       viewLayouts: { ...previousLayouts, edit: sceneLayout('2d') },
+    })
+    useViewer.setState({
+      selection: { ...previousSelection, levelId: level.id },
     })
     setEditorFloorplanContext({
       svgElement: {} as SVGSVGElement,
@@ -1299,6 +1303,7 @@ test('captureCommentTarget captures visible footprint corners even when the anch
     ).rejects.toThrow('outside the visible pane')
   } finally {
     useEditor.setState({ viewLayouts: previousLayouts })
+    useViewer.setState({ selection: previousSelection })
     setEditorFloorplanContext(previousFloorplan)
   }
 })
@@ -1403,60 +1408,65 @@ test('captureCommentTarget uses visible footprint corners when another corner is
 })
 
 test('PointAskPins hover popover populates summary from distinct pin.label while leaving equal-label summary empty for host overrides', () => {
-  usePointAsk.setState({
-    pins: {
-      ask_standalone: {
-        behavior: 'persistent',
-        anchor: [1, 1, 0],
-        local: null,
-        label: 'Kitchen · north wall',
-        levelId: level.id,
-        retireAt: null,
-        createdAt: 1,
-        model: {
-          askId: 'ask_standalone',
-          text: 'Move this wall 20cm',
-          targetIds: [],
-          state: 'queued',
-          ended: false,
-          kept: false,
-          undone: false,
-          landed: 0,
-          committed: false,
-          changedTargetIds: [],
-          alsoChangedIds: [],
+  const previousPoint = usePointAsk.getState()
+  try {
+    usePointAsk.setState({
+      pins: {
+        ask_standalone: {
+          behavior: 'persistent',
+          anchor: [1, 1, 0],
+          local: null,
+          label: 'Kitchen · north wall',
+          levelId: level.id,
+          retireAt: null,
+          createdAt: 1,
+          model: {
+            askId: 'ask_standalone',
+            text: 'Move this wall 20cm',
+            targetIds: [],
+            state: 'queued',
+            ended: false,
+            kept: false,
+            undone: false,
+            landed: 0,
+            committed: false,
+            changedTargetIds: [],
+            alsoChangedIds: [],
+          },
+        },
+        ask_hosted: {
+          behavior: 'persistent',
+          anchor: [2, 1, 0],
+          local: null,
+          label: 'Check the window sill',
+          levelId: level.id,
+          retireAt: null,
+          createdAt: 2,
+          model: {
+            askId: 'ask_hosted',
+            text: 'Check the window sill',
+            targetIds: [],
+            state: 'queued',
+            ended: false,
+            kept: false,
+            undone: false,
+            landed: 0,
+            committed: false,
+            changedTargetIds: [],
+            alsoChangedIds: [],
+          },
         },
       },
-      ask_hosted: {
-        behavior: 'persistent',
-        anchor: [2, 1, 0],
-        local: null,
-        label: 'Check the window sill',
-        levelId: level.id,
-        retireAt: null,
-        createdAt: 2,
-        model: {
-          askId: 'ask_hosted',
-          text: 'Check the window sill',
-          targetIds: [],
-          state: 'queued',
-          ended: false,
-          kept: false,
-          undone: false,
-          landed: 0,
-          committed: false,
-          changedTargetIds: [],
-          alsoChangedIds: [],
-        },
-      },
-    },
-    pinOrder: ['ask_standalone', 'ask_hosted'],
-    cardFor: null,
-  })
+      pinOrder: ['ask_standalone', 'ask_hosted'],
+      cardFor: null,
+    })
 
-  const html = renderCurrentMarkup(createElement(PointAskPins))
-  expect(html).toContain(
-    '<span class="pa-pin-summary">Kitchen · north wall</span>Move this wall 20cm',
-  )
-  expect(html).toContain('<span class="pa-pin-summary"></span>Check the window sill')
+    const html = renderCurrentMarkup(createElement(PointAskPins))
+    expect(html).toContain(
+      '<span class="pa-pin-summary">Kitchen · north wall</span>Move this wall 20cm',
+    )
+    expect(html).toContain('<span class="pa-pin-summary"></span>Check the window sill')
+  } finally {
+    usePointAsk.setState(previousPoint, true)
+  }
 })
