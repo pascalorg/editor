@@ -66,4 +66,52 @@ describe('IfcStair', () => {
     expect(stairs.length + reported.length).toBeGreaterThan(0)
     if (stairs.length === 0) expect(report.unconverted.length).toBeGreaterThan(0)
   })
+
+  test('the stair starts at its lower end, whichever way the treads climb', async () => {
+    const importStart = async (descending: boolean) => {
+      const builder = new IfcBuilder()
+      builder.stair({ at: [2, 1], width: 1.2, run: 4.2, rise: 2.9, risers: 16, descending })
+      const { scene } = await importStairs(builder)
+      const stair = Object.values(scene.nodes).find(
+        (node): node is StairNode => node.type === 'stair',
+      )
+      expect(stair).toBeDefined()
+      return stair!
+    }
+    // Same placement and plan bounds; only the tread elevations are reversed.
+    // IFC y runs to Pascal -z, so the run spans z = -1 .. -5.2.
+    const up = await importStart(false)
+    expect(up.position[0]).toBeCloseTo(2.6, MM)
+    expect(up.position[2]).toBeCloseTo(-1, MM)
+    expect(Math.cos(up.rotation)).toBeCloseTo(-1, MM)
+
+    const down = await importStart(true)
+    expect(down.position[0]).toBeCloseTo(2.6, MM)
+    expect(down.position[2]).toBeCloseTo(-5.2, MM)
+    expect(Math.cos(down.rotation)).toBeCloseTo(1, MM)
+  })
+
+  test('a body that does not say which end it climbs from keeps its mesh', async () => {
+    const builder = new IfcBuilder()
+    builder.stair({ at: [0, 0], flatBody: true })
+    const { scene } = await importStairs(builder)
+
+    expect(Object.values(scene.nodes).filter((node) => node.type === 'stair')).toEqual([])
+    const meshes = Object.values(scene.nodes).filter((node) => node.type === 'imported-mesh')
+    expect(meshes.map((node) => node.metadata?.ifcType)).toEqual(['IFCSTAIR'])
+  })
+
+  test('a switchback keeps each flight as its own mesh instead of one summed segment', async () => {
+    const builder = new IfcBuilder()
+    builder.switchbackStair()
+    const { scene, report } = await importStairs(builder)
+
+    expect(Object.values(scene.nodes).filter((node) => node.type === 'stair')).toEqual([])
+    const flights = Object.values(scene.nodes).filter(
+      (node) => node.type === 'imported-mesh' && node.metadata?.ifcType === 'IFCSTAIRFLIGHT',
+    )
+    expect(flights.length).toBe(2)
+    // The body-less stair is represented by its flights, not lost.
+    expect(report.unconverted).toEqual([])
+  })
 })

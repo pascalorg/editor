@@ -42,6 +42,7 @@ import {
 import { nextId, seedIds } from './ids'
 import { applyRoomFirstStructure } from './room-first'
 import { selectStoreyForElevation } from './storey-semantics'
+import { getUnitFactor } from './units'
 import { redundantWallIds } from './wall-joins'
 
 export type {
@@ -114,92 +115,6 @@ function tryParse<T>(schema: { parse: (input: unknown) => T }, kind: string, inp
     }
     throw err
   }
-}
-
-// --- Unit detection ---
-
-const SI_UNIT_POWERS: Record<string, { names: string[]; power: number }> = {
-  LENGTHUNIT: { names: ['METRE', 'METER'], power: 1 },
-  AREAUNIT: { names: ['SQUARE_METRE', 'SQUARE_METER'], power: 2 },
-  VOLUMEUNIT: { names: ['CUBIC_METRE', 'CUBIC_METER'], power: 3 },
-}
-
-function getLengthUnitFactor(ifcApi: WebIFC.IfcAPI, modelID: number): number {
-  return getUnitFactor(ifcApi, modelID, 'LENGTHUNIT') ?? 1
-}
-
-/**
- * SI factor of the project's unit of one type, or null when the project does not assign one.
- * Area and volume units are assigned independently of the length unit (millimetres with square
- * metres is the usual Revit export), so a quantity has to be scaled by its own unit.
- */
-function getUnitFactor(
-  ifcApi: WebIFC.IfcAPI,
-  modelID: number,
-  unitType: 'LENGTHUNIT' | 'AREAUNIT' | 'VOLUMEUNIT',
-): number | null {
-  const { names, power } = SI_UNIT_POWERS[unitType]!
-  const prefixFactors: Record<string, number> = {
-    EXA: 1e18,
-    PETA: 1e15,
-    TERA: 1e12,
-    GIGA: 1e9,
-    MEGA: 1e6,
-    KILO: 1e3,
-    HECTO: 1e2,
-    DECA: 1e1,
-    DECI: 1e-1,
-    CENTI: 1e-2,
-    MILLI: 1e-3,
-    MICRO: 1e-6,
-    NANO: 1e-9,
-    PICO: 1e-12,
-    FEMTO: 1e-15,
-    ATTO: 1e-18,
-  }
-
-  try {
-    const projects = ifcApi.GetLineIDsWithType(modelID, WebIFC.IFCPROJECT)
-    if (projects.size() === 0) return null
-
-    const proj = ifcApi.GetLine(modelID, projects.get(0))
-    if (!proj.UnitsInContext?.value) return null
-
-    const unitAssign = ifcApi.GetLine(modelID, proj.UnitsInContext.value)
-    if (!unitAssign.Units) return null
-
-    for (const unitRef of unitAssign.Units) {
-      const unit = ifcApi.GetLine(modelID, unitRef.value)
-      if (unit.UnitType?.value !== unitType) continue
-
-      if (names.includes(unit.Name?.value)) {
-        const prefix = unit.Prefix?.value as string | undefined
-        return prefix ? (prefixFactors[prefix] ?? 1) ** power : 1
-      }
-
-      if (
-        unitType === 'LENGTHUNIT' &&
-        (unit.Name?.value === 'FOOT' || unit.Name?.value === 'FEET')
-      ) {
-        return 0.3048
-      }
-      if (unitType === 'LENGTHUNIT' && unit.Name?.value === 'INCH') {
-        return 0.0254
-      }
-
-      // ConversionBasedUnit — read the conversion factor
-      if (unit.ConversionFactor?.value) {
-        const factor = ifcApi.GetLine(modelID, unit.ConversionFactor.value)
-        if (factor.ValueComponent?.value) {
-          return factor.ValueComponent.value
-        }
-      }
-    }
-  } catch {
-    // fall through
-  }
-
-  return null
 }
 
 // --- 4x4 matrix math ---
@@ -993,15 +908,24 @@ function stairFlightSpecs(
 /**
  * Plan footprint of a stair body, in the frame of `angle` (positive turns the
  * stair's +Z toward +X, the convention every stair helper shares): where the
- * run starts, how long it is, how wide, and the lowest point of the body.
- * IFC stairs are frequently authored with their treads at storey-local
- * coordinates under an identity placement, so the element placement alone does
- * not say where the stair stands; its own triangles do.
+ * run starts, how long it is, how wide, the lowest point of the body, and the
+ * highest point within the first and last quarter of the run (`startTop`,
+ * `endTop`), which says which end the stair climbs from. IFC stairs are
+ * frequently authored with their treads at storey-local coordinates under an
+ * identity placement, so the element placement alone does not say where the
+ * stair stands; its own triangles do.
  */
 function stairBodyFootprint(
   primitives: readonly { positions: number[] }[],
   angle: number,
-): { start: [number, number]; run: number; width: number; bottom: number } | null {
+): {
+  start: [number, number]
+  run: number
+  width: number
+  bottom: number
+  startTop: number
+  endTop: number
+} | null {
   const sin = Math.sin(angle)
   const cos = Math.cos(angle)
   let minRun = Number.POSITIVE_INFINITY
@@ -1024,12 +948,26 @@ function stairBodyFootprint(
     }
   }
   if (!(minRun <= maxRun) || !(minAcross <= maxAcross)) return null
+  const band = (maxRun - minRun) / 4
+  let startTop = Number.NEGATIVE_INFINITY
+  let endTop = Number.NEGATIVE_INFINITY
+  for (const primitive of primitives) {
+    for (let index = 0; index + 2 < primitive.positions.length; index += 3) {
+      const x = primitive.positions[index]!
+      const y = primitive.positions[index + 1]!
+      const along = x * sin + primitive.positions[index + 2]! * cos
+      if (along <= minRun + band && y > startTop) startTop = y
+      if (along >= maxRun - band && y > endTop) endTop = y
+    }
+  }
   const across = (minAcross + maxAcross) / 2
   return {
     start: [across * cos + minRun * sin, -across * sin + minRun * cos],
     run: maxRun - minRun,
     width: maxAcross - minAcross,
     bottom: Number.isFinite(bottom) ? bottom : 0,
+    startTop,
+    endTop,
   }
 }
 
@@ -1132,7 +1070,7 @@ export async function convertIfcToPascalWithReport(
   progress('Analyzing spatial relationships...', 20)
 
   // Detect length unit → meters conversion factor
-  const detectedUnitFactor = getLengthUnitFactor(ifcApi, modelID)
+  const detectedUnitFactor = getUnitFactor(ifcApi, modelID, 'LENGTHUNIT') ?? 1
   report.replaced.unitFactor = !(Number.isFinite(detectedUnitFactor) && detectedUnitFactor > 0)
   const unitFactor = report.replaced.unitFactor ? 1 : detectedUnitFactor
 
@@ -2808,9 +2746,6 @@ export async function convertIfcToPascalWithReport(
   // and which way it runs, because a stair is often authored under an
   // identity placement with its geometry in storey coordinates.
   progress('Processing stairs...', 87)
-  // The flights a converted stair owns are its steps now; the fallback table
-  // must not look for their triangles and report them as lost.
-  const claimedStairFlights = new Set<number>()
   // web-ifc does not expose inverse attributes, so the flights a stair owns
   // come from one sweep of IFCRELAGGREGATES.
   const aggregatedChildren = new Map<number, number[]>()
@@ -2844,12 +2779,15 @@ export async function convertIfcToPascalWithReport(
         const parent = parentNodeId ? nodes[parentNodeId] : undefined
         const levelElevation = parent?.type === 'level' ? Number(meta(parent).elevation ?? 0) : 0
 
-        const specs = stairFlightSpecs(
-          ifcApi,
-          modelID,
-          stair,
-          aggregatedChildren.get(stairExpressID) ?? [],
+        // One segment can hold one straight flight. A stair decomposed into
+        // several flights (a switchback, an L) is left to the mesh fallback,
+        // which keeps the stair's and every flight's own geometry.
+        const children = aggregatedChildren.get(stairExpressID) ?? []
+        const flightIds = children.filter(
+          (child) => ifcApi.GetLineType(modelID, child) === WebIFC.IFCSTAIRFLIGHT,
         )
+        if (flightIds.length > 1) throw new Error(`${flightIds.length} flights`)
+        const specs = stairFlightSpecs(ifcApi, modelID, stair, children)
         const risers = specs.reduce((sum, spec) => sum + Math.max(0, Math.round(spec.risers)), 0)
         const treads = specs.reduce((sum, spec) => sum + Math.max(0, Math.round(spec.treads)), 0)
         const rise =
@@ -2864,11 +2802,27 @@ export async function convertIfcToPascalWithReport(
           ? resolveWorldTransform(ifcApi, modelID, stair.ObjectPlacement.value)
           : identity()
         let angle = Math.atan2(worldMat[0]!, -worldMat[4]!)
-        const primitives = importedMeshPrimitivesFor(stairExpressID)
+        const ownPrimitives = importedMeshPrimitivesFor(stairExpressID)
+        const primitives =
+          ownPrimitives.length === 0 && flightIds[0] !== undefined
+            ? importedMeshPrimitivesFor(flightIds[0])
+            : ownPrimitives
         let footprint = stairBodyFootprint(primitives, angle)
         if (footprint && footprint.run < footprint.width) {
           angle += Math.PI / 2
           footprint = stairBodyFootprint(primitives, angle)
+        }
+        // The segment climbs from its start, so the start is the end with the
+        // lower treads. A body whose ends top out level cannot say which way it
+        // climbs; it keeps its mesh rather than risk a reversed stair.
+        if (footprint) {
+          if (Math.abs(footprint.endTop - footprint.startTop) < rise / 4) {
+            throw new Error('Cannot tell which end the stair climbs from')
+          }
+          if (footprint.startTop > footprint.endTop) {
+            angle += Math.PI
+            footprint = stairBodyFootprint(primitives, angle)
+          }
         }
         const origin = toPascalPoint(
           worldToScene(transformPoint3(worldMat, [0, 0, 0])),
@@ -2938,9 +2892,9 @@ export async function convertIfcToPascalWithReport(
         nodes[stairNode.id] = stairNode
         nodes[segment.id] = segment
         expressIdToNodeId.set(stairExpressID, stairNode.id)
-        for (const spec of specs) {
-          if (spec.expressId !== null) claimedStairFlights.add(spec.expressId)
-        }
+        // The flight is the segment now: its property sets travel with it, and
+        // the fallback table does not look for its triangles.
+        if (flightIds[0] !== undefined) expressIdToNodeId.set(flightIds[0], segment.id)
         attachNodeToGraph(stairNode.id, parentNodeId)
       } catch (error) {
         console.warn(`[IFC→Pascal] Could not convert stair #${stairExpressID}:`, error)
@@ -2968,8 +2922,10 @@ export async function convertIfcToPascalWithReport(
   addFallbackType(WebIFC.IFCMEMBER, 'IFCMEMBER')
   addFallbackType(WebIFC.IFCFOOTING, 'IFCFOOTING')
   addFallbackType(WebIFC.IFCGEOGRAPHICELEMENT, 'IFCGEOGRAPHICELEMENT')
-  addFallbackType(WebIFC.IFCSTAIR, 'IFCSTAIR')
+  // Flights before their stair: a body-less stair whose flights were kept is
+  // represented by them, not lost.
   addFallbackType(WebIFC.IFCSTAIRFLIGHT, 'IFCSTAIRFLIGHT')
+  addFallbackType(WebIFC.IFCSTAIR, 'IFCSTAIR')
   addFallbackType(WebIFC.IFCSPACE, 'IFCSPACE')
   addFallbackType(WebIFC.IFCWALL, 'IFCWALL')
   addFallbackType(WebIFC.IFCWALLSTANDARDCASE, 'IFCWALLSTANDARDCASE')
@@ -2989,15 +2945,19 @@ export async function convertIfcToPascalWithReport(
     }
     for (let i = 0; i < elements.size(); i++) {
       const expressId = elements.get(i)
-      if (expressIdToNodeId.has(expressId) || claimedStairFlights.has(expressId)) continue
+      if (expressIdToNodeId.has(expressId)) continue
       const element = ifcApi.GetLine(modelID, expressId)
       const parentNodeId = resolveElementParent(expressId)
       const primitives = importedMeshPrimitivesFor(expressId)
       if (primitives.length === 0) {
         // Nothing else claims this element and it has no triangles: it is
         // about to disappear from the scene. Put it in the report instead of
-        // dropping it silently, unless skippedGeometry already counts it.
-        if (!unreadableGeometry.has(expressId))
+        // dropping it silently, unless skippedGeometry already counts it or
+        // its aggregated parts were kept.
+        const representedByParts = (aggregatedChildren.get(expressId) ?? []).some((child) =>
+          expressIdToNodeId.has(child),
+        )
+        if (!unreadableGeometry.has(expressId) && !representedByParts)
           report.unconverted.push({ ifcType: ifcTypeName, expressID: expressId })
         continue
       }
@@ -3288,9 +3248,15 @@ export async function convertIfcToPascalWithReport(
     length: unitFactor,
     area: getUnitFactor(ifcApi, modelID, 'AREAUNIT') ?? unitFactor ** 2,
     volume: getUnitFactor(ifcApi, modelID, 'VOLUMEUNIT') ?? unitFactor ** 3,
-    count: 1,
+    planeAngle: getUnitFactor(ifcApi, modelID, 'PLANEANGLEUNIT') ?? 1,
   })
-  if (propertyStats.psets || propertyStats.quantities) report.properties = propertyStats
+  if (
+    propertyStats.psets ||
+    propertyStats.quantities ||
+    propertyStats.skippedProperties ||
+    propertyStats.orphanedSets
+  )
+    report.properties = propertyStats
   ifcApi.CloseModel(modelID)
 
   progress('Building scene graph...', 95)

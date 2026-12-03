@@ -5,6 +5,7 @@ import type { AnyNode } from '@pascal-app/core'
 import * as WebIFC from 'web-ifc'
 import { buildIfcExport } from '../src/export'
 import { convertIfcToPascalWithReport } from '../src/index'
+import { IfcBuilder } from './ifc-builder'
 
 const wasmPath = `${dirname(fileURLToPath(import.meta.resolve('web-ifc')))}/`
 const api = new WebIFC.IfcAPI()
@@ -46,7 +47,11 @@ function psetScene(): Record<string, AnyNode> {
       visible: true,
       metadata: {
         ifcPsets: {
-          Pset_MutinyBIM_Wall: { FireRating: 'REI60', IsLoadBearing: true, UValue: 0.24 },
+          Pset_MutinyBIM_Wall: {
+            FireRating: { type: 'IFCLABEL', value: 'REI60' },
+            IsLoadBearing: { type: 'IFCBOOLEAN', value: true },
+            UValue: { type: 'IFCTHERMALTRANSMITTANCEMEASURE', value: 0.24 },
+          },
         },
         ifcQuantities: { Qto_WallBaseQuantities: { Length: { value: 4, kind: 'length' } } },
       },
@@ -69,7 +74,12 @@ function psetScene(): Record<string, AnyNode> {
       visible: true,
       metadata: {
         ifcDerived: 'wall-loop',
-        ifcQuantities: { Qto_SpaceBaseQuantities: { NetFloorArea: { value: 99, kind: 'area' } } },
+        ifcQuantities: {
+          Qto_SpaceBaseQuantities: {
+            NetFloorArea: { value: 99, kind: 'area' },
+            NetVolume: { value: 31.2, kind: 'volume' },
+          },
+        },
       },
     } as unknown as AnyNode,
   }
@@ -138,10 +148,11 @@ describe('property sets survive the bridge', () => {
     expect(derived!.props.CountsAsArchitecturalGeometry).toBe(false)
     // 4 x 3 m polygon through the exporter's own plan mapping.
     expect(summary.quantities.netFloorArea).toBeCloseTo(12, 6)
-    // One set per space, and it is the computed one (12 m²), not the stored 99.
+    // One set per space: the computed members (12 m², not the stored 99), and the
+    // stored members the writer does not compute.
     expect((ifc.match(/Qto_SpaceBaseQuantities/g) ?? []).length).toBe(1)
-    expect(ifc).toContain('IFCQUANTITYAREA')
-    expect(ifc).toContain('NetFloorArea')
+    expect(ifc).toContain("IFCQUANTITYAREA('NetFloorArea',$,$,12.,$)")
+    expect(ifc).toContain("IFCQUANTITYVOLUME('NetVolume',$,$,31.2,$)")
     expect(ifc).not.toContain('99.')
   })
 
@@ -162,9 +173,9 @@ describe('property sets survive the bridge', () => {
     const stored = (wall.metadata as { ifcPsets?: Record<string, Record<string, unknown>> })
       .ifcPsets
     expect(stored?.Pset_MutinyBIM_Wall).toEqual({
-      FireRating: 'REI60',
-      IsLoadBearing: true,
-      UValue: 0.24,
+      FireRating: { type: 'IFCLABEL', value: 'REI60' },
+      IsLoadBearing: { type: 'IFCBOOLEAN', value: true },
+      UValue: { type: 'IFCTHERMALTRANSMITTANCEMEASURE', value: 0.24 },
     })
     const second = buildIfcExport({
       nodes: scene.nodes,
@@ -186,7 +197,12 @@ describe('property sets survive the bridge', () => {
     const wall = nodes.wall_1 as unknown as Record<string, unknown>
     wall.frontSide = 'exterior'
     wall.metadata = {
-      ifcPsets: { Pset_WallCommon: { FireRating: 'REI60', IsExternal: false } },
+      ifcPsets: {
+        Pset_WallCommon: {
+          FireRating: { type: 'IFCLABEL', value: 'REI60' },
+          IsExternal: { type: 'IFCBOOLEAN', value: false },
+        },
+      },
     }
     const { ifc } = buildIfcExport({
       nodes,
@@ -224,5 +240,127 @@ describe('property sets survive the bridge', () => {
     expect(quantities(wall)?.Qto_WallBaseQuantities?.Length?.value).toBeCloseTo(4, 6)
     const space = Object.values(scene.nodes).find((node) => node.type === 'zone')
     expect(quantities(space)?.Qto_SpaceBaseQuantities?.NetFloorArea?.value).toBeCloseTo(12, 6)
+  })
+})
+
+const MILLIMETRES = [
+  'IFCSIUNIT(*,.LENGTHUNIT.,.MILLI.,.METRE.)',
+  'IFCSIUNIT(*,.AREAUNIT.,$,.SQUARE_METRE.)',
+]
+
+async function importBuilder(builder: IfcBuilder) {
+  return convertIfcToPascalWithReport(new TextEncoder().encode(builder.toString()), undefined, {
+    simplify: false,
+    wasmPath,
+  })
+}
+
+function levelOf(scene: { nodes: Record<string, AnyNode> }) {
+  return Object.values(scene.nodes).find((node) => node.type === 'level')!
+}
+
+type StoredBundle = {
+  ifcPsets?: Record<string, Record<string, { type: string; value: unknown }>>
+  ifcQuantities?: Record<string, Record<string, { value: number; kind: string }>>
+}
+
+describe('property sets read from IFC', () => {
+  test('a quantity in its own unit is not rescaled by the project unit', async () => {
+    const builder = new IfcBuilder({ units: MILLIMETRES })
+    const metre = builder.entity('IFCSIUNIT(*,.LENGTHUNIT.,$,.METRE.)')
+    builder.defines(
+      [builder.storey],
+      builder.quantitySet('Qto_Test', [
+        ['IFCQUANTITYLENGTH', 'Length', 4, metre],
+        ['IFCQUANTITYLENGTH', 'Width', 200],
+        ['IFCQUANTITYAREA', 'Area', 12],
+      ]),
+    )
+    const { scene } = await importBuilder(builder)
+
+    const quantities = (levelOf(scene).metadata as StoredBundle).ifcQuantities?.Qto_Test
+    expect(quantities?.Length?.value).toBeCloseTo(4, 9)
+    expect(quantities?.Width?.value).toBeCloseTo(0.2, 9)
+    expect(quantities?.Area?.value).toBeCloseTo(12, 9)
+  })
+
+  test('a typed measure keeps its type and is written in the export unit', async () => {
+    const builder = new IfcBuilder({ units: MILLIMETRES })
+    const metre = builder.entity('IFCSIUNIT(*,.LENGTHUNIT.,$,.METRE.)')
+    builder.defines(
+      [builder.storey],
+      builder.propertySet('Pset_Test', [
+        ['Thickness', 'IFCLENGTHMEASURE(200.)'],
+        ['Span', 'IFCLENGTHMEASURE(3.)', metre],
+        ['Note', "IFCLABEL('x')"],
+        ['__proto__', "IFCLABEL('kept')"],
+      ]),
+    )
+    const { scene } = await importBuilder(builder)
+
+    const set = (levelOf(scene).metadata as StoredBundle).ifcPsets?.Pset_Test
+    expect(set?.Thickness).toEqual({ type: 'IFCLENGTHMEASURE', value: 0.2 })
+    expect(set?.Span).toEqual({ type: 'IFCLENGTHMEASURE', value: 3 })
+    expect(set?.Note).toEqual({ type: 'IFCLABEL', value: 'x' })
+    expect(Object.hasOwn(set!, '__proto__')).toBe(true)
+
+    const { ifc } = buildIfcExport({
+      nodes: scene.nodes,
+      timestamp: new Date(Date.UTC(2026, 0, 1)),
+    })
+    expect(ifc).toContain("IFCPROPERTYSINGLEVALUE('Thickness',$,IFCLENGTHMEASURE(0.2),$)")
+    expect(ifc).toContain("IFCPROPERTYSINGLEVALUE('Span',$,IFCLENGTHMEASURE(3.),$)")
+    expect(ifc).not.toContain('IFCREAL(')
+  })
+
+  test('a relationship carrying a set of definitions attaches every one', async () => {
+    const builder = new IfcBuilder()
+    const first = builder.propertySet('Pset_A', [['X', "IFCLABEL('a')"]])
+    const second = builder.propertySet('Pset_B', [['Y', "IFCLABEL('b')"]])
+    builder.defines([builder.storey], `IFCPROPERTYSETDEFINITIONSET((#${first},#${second}))`)
+    const { scene } = await importBuilder(builder)
+
+    const psets = (levelOf(scene).metadata as StoredBundle).ifcPsets
+    expect(Object.keys(psets ?? {}).sort()).toEqual(['Pset_A', 'Pset_B'])
+  })
+
+  test("a flight's property set travels with its segment and re-exports on the flight", async () => {
+    const builder = new IfcBuilder()
+    const { flight } = builder.stair({ at: [0, 0], width: 1.2, run: 4.2, rise: 2.9 })
+    builder.defines([flight], builder.propertySet('Pset_FlightNote', [['Note', "IFCLABEL('f')"]]))
+    const { scene, report } = await importBuilder(builder)
+
+    expect(report.properties?.orphanedSets).toBe(0)
+    const segment = Object.values(scene.nodes).find((node) => node.type === 'stair-segment')!
+    expect((segment.metadata as StoredBundle).ifcPsets?.Pset_FlightNote?.Note?.value).toBe('f')
+
+    const corners = [0, 0, 0, 1, 0, 0, 1, 1, 0, 0, 1, 0, 0, 0, 1, 1, 0, 1, 1, 1, 1, 0, 1, 1]
+    const indices = [
+      0, 1, 2, 0, 2, 3, 4, 6, 5, 4, 7, 6, 0, 4, 5, 0, 5, 1, 1, 5, 6, 1, 6, 2, 2, 6, 7, 2, 7, 3, 3,
+      7, 4, 3, 4, 0,
+    ]
+    const { ifc } = buildIfcExport({
+      nodes: scene.nodes,
+      meshes: new Map([[segment.id, [{ positions: corners, indices, role: 'flight' }]]]),
+      timestamp: new Date(Date.UTC(2026, 0, 1)),
+    })
+    const onFlights = [...psetsOf(ifc, WebIFC.IFCSTAIRFLIGHT).values()].flat()
+    const onStairs = [...psetsOf(ifc, WebIFC.IFCSTAIR).values()].flat()
+    expect(onFlights.find((row) => row.name === 'Pset_FlightNote')?.props).toEqual({ Note: 'f' })
+    expect(onStairs.find((row) => row.name === 'Pset_FlightNote')).toBeUndefined()
+  })
+
+  test('the report records sets lost to orphaned owners even when none survive', async () => {
+    const builder = new IfcBuilder()
+    builder.defines([1], builder.propertySet('Pset_Project', [['Note', "IFCLABEL('p')"]]))
+    const { report } = await importBuilder(builder)
+
+    expect(report.properties).toEqual({
+      psets: 0,
+      quantities: 0,
+      elements: 0,
+      skippedProperties: 0,
+      orphanedSets: 1,
+    })
   })
 })

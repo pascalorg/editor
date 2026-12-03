@@ -21,10 +21,50 @@ export class IfcBuilder {
 
   /** Placement of the storey: at its own elevation, as authoring tools write it. */
   private readonly storeyAxis: number
+  private readonly units: number[]
+  /** The single storey's express id. */
+  readonly storey = 33
 
-  constructor(options: { elevation?: number } = {}) {
+  /** `units` are the project's unit entities (default: metres). */
+  constructor(options: { elevation?: number; units?: string[] } = {}) {
     this.elevation = options.elevation ?? 0
     this.storeyAxis = this.add(`IFCAXIS2PLACEMENT3D(#${this.point([0, 0, this.elevation])},$,$)`)
+    this.units = (options.units ?? ['IFCSIUNIT(*,.LENGTHUNIT.,$,.METRE.)']).map((unit) =>
+      this.add(unit),
+    )
+  }
+
+  /** Any entity, written as given; returns its express id. */
+  entity(text: string) {
+    return this.add(text)
+  }
+
+  /** An IfcPropertySet of single values; each value is STEP text such as `IFCLABEL('x')`. */
+  propertySet(name: string, properties: Array<[string, string, number?]>) {
+    const ids = properties.map(([propName, value, unit]) =>
+      this.add(`IFCPROPERTYSINGLEVALUE('${propName}',$,${value},${unit ? `#${unit}` : '$'})`),
+    )
+    return this.add(
+      `IFCPROPERTYSET(${this.guid()},$,'${name}',$,(${ids.map((id) => `#${id}`).join(',')}))`,
+    )
+  }
+
+  /** An IfcElementQuantity; each entry is [entity, name, value, unit?]. */
+  quantitySet(name: string, quantities: Array<[string, string, number, number?]>) {
+    const ids = quantities.map(([entity, qName, value, unit]) =>
+      this.add(`${entity}('${qName}',$,${unit ? `#${unit}` : '$'},${num(value)},$)`),
+    )
+    return this.add(
+      `IFCELEMENTQUANTITY(${this.guid()},$,'${name}',$,$,(${ids.map((id) => `#${id}`).join(',')}))`,
+    )
+  }
+
+  /** Relates `definition` (a set definition or set-valued STEP text) to `owners`. */
+  defines(owners: number[], definition: number | string) {
+    const relating = typeof definition === 'number' ? `#${definition}` : definition
+    this.add(
+      `IFCRELDEFINESBYPROPERTIES(${this.guid()},$,$,$,(${owners.map((id) => `#${id}`).join(',')}),${relating})`,
+    )
   }
 
   private add(entity: string): number {
@@ -180,9 +220,32 @@ export class IfcBuilder {
   }
 
   /**
+   * Stepped body of a straight flight on [0, width] × [0, run]: one block per
+   * riser, climbing along +y from y = 0 (or from y = run when `descending`).
+   */
+  private steps(width: number, run: number, rise: number, risers: number, descending = false) {
+    const going = run / risers
+    const up = this.direction([0, 0, 1])
+    const solids = Array.from({ length: risers }, (_, index) => {
+      const height = ((descending ? risers - index : index + 1) * rise) / risers
+      const profile = this.profile([
+        [0, index * going],
+        [width, index * going],
+        [width, (index + 1) * going],
+        [0, (index + 1) * going],
+      ])
+      return this.add(`IFCEXTRUDEDAREASOLID(#${profile},#6,#${up},${num(height)})`)
+    })
+    return this.add(
+      `IFCSHAPEREPRESENTATION(#8,'Body','SweptSolid',(${solids.map((id) => `#${id}`).join(',')}))`,
+    )
+  }
+
+  /**
    * A stair with one decomposed IfcStairFlight that has no representation, the
    * way many exporters write the steps on the IfcStair and leave the flight
-   * empty. `withBody: false` leaves the IfcStair without one too.
+   * empty. `withBody: false` leaves the IfcStair without one too; `flatBody`
+   * gives it a plain block that does not say which end it climbs from.
    */
   stair(
     options: {
@@ -195,6 +258,8 @@ export class IfcBuilder {
       riserHeight?: number
       treadLength?: number
       withBody?: boolean
+      flatBody?: boolean
+      descending?: boolean
     } = {},
   ) {
     const at = options.at ?? [0, 0]
@@ -210,15 +275,17 @@ export class IfcBuilder {
       options.withBody === false
         ? '$'
         : `#${this.shape(
-            this.body(
-              [
-                [0, 0],
-                [width, 0],
-                [width, run],
-                [0, run],
-              ],
-              rise,
-            ),
+            options.flatBody
+              ? this.body(
+                  [
+                    [0, 0],
+                    [width, 0],
+                    [width, run],
+                    [0, run],
+                  ],
+                  rise,
+                )
+              : this.steps(width, run, rise, risers, options.descending),
           )}`
     const stair = this.add(
       `IFCSTAIR(${this.guid()},$,'Stair',$,$,#${placement},${representation},$,.STRAIGHT_RUN_STAIR.)`,
@@ -231,6 +298,35 @@ export class IfcBuilder {
     this.add(`IFCRELAGGREGATES(${this.guid()},$,$,$,#${stair},(#${flight}))`)
     this.contained.push(stair)
     return { stair, flight }
+  }
+
+  /**
+   * A body-less stair decomposed into two stepped flights that turn back on
+   * each other: up +y from the origin, then up -y beside the first, from half
+   * the rise.
+   */
+  switchbackStair(options: { width?: number; run?: number; rise?: number; risers?: number } = {}) {
+    const width = options.width ?? 1.0
+    const run = options.run ?? 2.4
+    const rise = options.rise ?? 2.9
+    const risers = options.risers ?? 16
+    const half = risers / 2
+    const placement = this.placement([0, 0, 0])
+    const stair = this.add(
+      `IFCSTAIR(${this.guid()},$,'Stair',$,$,#${placement},$,$,.HALF_TURN_STAIR.)`,
+    )
+    const flight = (origin: Vec3, xAxis: Vec3) =>
+      this.add(
+        `IFCSTAIRFLIGHT(${this.guid()},$,'Flight',$,$,#${this.placement(origin, xAxis)},#${this.shape(
+          this.steps(width, run, rise / 2, half),
+        )},$,${half},${half - 1},${num(rise / risers)},${num(run / half)},.STRAIGHT.)`,
+      )
+    const flights = [flight([0, 0, 0], [1, 0, 0]), flight([2 * width, run, rise / 2], [-1, 0, 0])]
+    this.add(
+      `IFCRELAGGREGATES(${this.guid()},$,$,$,#${stair},(${flights.map((id) => `#${id}`).join(',')}))`,
+    )
+    this.contained.push(stair)
+    return { stair, flights }
   }
 
   /** A door centred `station` metres along the wall from its start. */
@@ -358,8 +454,7 @@ export class IfcBuilder {
       '#4=IFCDIRECTION((1.,0.,0.));',
       '#6=IFCAXIS2PLACEMENT3D(#2,#3,#4);',
       "#8=IFCGEOMETRICREPRESENTATIONCONTEXT($,'Model',3,0.00001,#6,$);",
-      '#9=IFCUNITASSIGNMENT((#10));',
-      '#10=IFCSIUNIT(*,.LENGTHUNIT.,$,.METRE.);',
+      `#9=IFCUNITASSIGNMENT((${refs(this.units)}));`,
       '#13=IFCLOCALPLACEMENT($,#6);',
       "#14=IFCSITE('0000000000000000000002',$,'Site',$,$,#13,$,$,.ELEMENT.,$,$,$,$,$);",
       "#15=IFCRELAGGREGATES('0000000000000000000003',$,$,$,#1,(#14));",

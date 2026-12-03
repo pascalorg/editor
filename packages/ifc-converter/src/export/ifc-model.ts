@@ -273,7 +273,10 @@ export class IfcModel {
       relatedObjects: StepRef[]
     }
   >()
-  /** Source quantity sets; a set the writer computes from current geometry replaces them. */
+  /**
+   * Source quantity sets. The writer's computed quantities replace stored members
+   * of the same name; the other stored members are kept in the same set.
+   */
   private readonly storedQuantities = new Map<
     string,
     {
@@ -374,7 +377,12 @@ export class IfcModel {
     relatedObjects: StepRef[],
   ): boolean {
     const key = `${seed}:qto:${name}`
-    this.storedQuantities.delete(key)
+    const stored = this.storedQuantities.get(key)
+    if (stored) {
+      this.storedQuantities.delete(key)
+      const computed = new Set(quantities.map(([qName]) => qName))
+      quantities = [...stored.quantities.filter(([qName]) => !computed.has(qName)), ...quantities]
+    }
     const entity = {
       length: 'IFCQUANTITYLENGTH',
       area: 'IFCQUANTITYAREA',

@@ -495,29 +495,35 @@ export function buildIfcExport(input: IfcExportInput): IfcExportResult {
 
   const productsByNodeId = new Map<string, StepRef[]>()
   /**
-   * Re-emits what the importer parked in `metadata`: the source's property sets
-   * and element quantities (scalar values only — see `element-properties.ts`).
-   * A stored set merges into this writer's set of the same name, and a quantity
-   * set the writer computes from the exported geometry replaces the stored one,
+   * Re-emits what the importer parked in `metadata`: the source's property sets,
+   * each value under its own IFC type, and element quantities (see
+   * `element-properties.ts`; measures are stored in SI, the units this file
+   * declares). A stored set merges into this writer's set of the same name, and
+   * the writer's computed quantities replace stored members of the same name,
    * so a round trip never writes one set name twice on an object.
    */
   const storedProperties = (node: AnyNode, refs: StepRef[]) => {
     const metadata = node.metadata as
       | {
-          ifcPsets?: Record<string, Record<string, unknown>>
+          ifcPsets?: Record<string, Record<string, { type?: unknown; value?: unknown }>>
           ifcQuantities?: Record<string, Record<string, { value?: number; kind?: string }>>
         }
       | undefined
     for (const [name, properties] of Object.entries(metadata?.ifcPsets ?? {})) {
       if (name === 'Pascal' || name.startsWith('Pset_Pascal')) continue
       const entries: Array<[string, StepValue]> = []
-      for (const [propertyName, value] of Object.entries(properties ?? {})) {
-        // A bare real is read back as a string by some IFC readers; an explicit
-        // IFCREAL keeps it a number across the round trip.
-        if (typeof value === 'number' && Number.isFinite(value))
-          entries.push([propertyName, typed('IFCREAL', value)])
-        else if (typeof value === 'boolean') entries.push([propertyName, bool(value)])
-        else if (typeof value === 'string') entries.push([propertyName, label(value)])
+      for (const [propertyName, stored] of Object.entries(properties ?? {})) {
+        const type = stored?.type
+        const value = stored?.value
+        if (typeof type !== 'string' || !/^IFC[A-Z0-9]+$/.test(type)) continue
+        if (type === 'IFCLOGICAL' && typeof value !== 'boolean')
+          entries.push([propertyName, typed(type, enumValue('U'))])
+        else if (
+          (typeof value === 'number' && Number.isFinite(value)) ||
+          typeof value === 'boolean' ||
+          typeof value === 'string'
+        )
+          entries.push([propertyName, typed(type, value)])
       }
       if (entries.length === 0) {
         psetCounts.skipped++

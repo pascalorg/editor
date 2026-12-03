@@ -3,21 +3,24 @@
  *
  * The converter builds Pascal nodes from geometry; IFC property sets and element
  * quantities are the *non-geometric* half of a building element and used to be
- * dropped without a word. This module reads them once per product and parks them
- * on the node's open `metadata` object, and the IFC writer re-emits them. Names
- * and property values are kept as authored, so a `MutinyBIM_*`,
- * `Pset_WallCommon` or project-specific set is reproduced verbatim. Quantities
- * are the exception: they are stored in SI units, because the writer declares
- * metres and the source may not.
+ * dropped without a word. This module reads them once per product and parks
+ * them on the node's open `metadata` object, and the IFC writer re-emits them.
+ * Names are kept as authored, so a `MutinyBIM_*`, `Pset_WallCommon` or
+ * project-specific set is reproduced verbatim, and each property keeps its IFC
+ * value type. Lengths, areas, volumes and plane angles are stored in SI units
+ * (from the value's own unit when it names one, else the project's), because
+ * the writer declares metres and radians and the source may not.
  *
- * Only scalar values survive. An enumerated, bounded or list-valued property has
- * no scalar slot, so it is counted in `skippedProperties` instead of being turned
- * into something it is not.
+ * Only single values survive. An enumerated, bounded or list-valued property has
+ * no single slot, so it is counted in `skippedProperties` instead of being turned
+ * into something it is not; so is a measure in a unit this module cannot scale.
  */
 import type { AnyNode } from '@pascal-app/core'
 import * as WebIFC from 'web-ifc'
+import { namedUnitFactor } from './units'
 
-export type StoredPropertyValue = string | number | boolean
+/** A property value and its IFC type, e.g. `{ type: 'IFCLENGTHMEASURE', value: 0.2 }`. */
+export type StoredPropertyValue = { type: string; value: string | number | boolean }
 export type StoredQuantityKind = 'length' | 'area' | 'volume' | 'count'
 
 /** Quantities keep their kind: a 2.9 m height must not come back as 2.9 m². */
@@ -28,6 +31,9 @@ export interface StoredElementProperties {
   ifcQuantities?: Record<string, Record<string, StoredQuantity>>
 }
 
+/** SI factor of the project's unit for each measure this module scales. */
+export type ProjectUnitScale = Record<'length' | 'area' | 'volume' | 'planeAngle', number>
+
 export interface ImportedPropertyStats {
   /** Property sets attached to a surviving node. */
   psets: number
@@ -35,14 +41,31 @@ export interface ImportedPropertyStats {
   quantities: number
   /** Nodes that received at least one of either. */
   elements: number
-  /** Single properties without a scalar value (lists, enums, derived). */
+  /** Single properties without a single value (lists, enums) or in a unit that cannot be scaled. */
   skippedProperties: number
   /** Property sets whose owner element did not survive conversion (merged away). */
   orphanedSets: number
 }
 
+const MEASURE_UNITS: Record<string, keyof ProjectUnitScale> = {
+  IFCLENGTHMEASURE: 'length',
+  IFCPOSITIVELENGTHMEASURE: 'length',
+  IFCNONNEGATIVELENGTHMEASURE: 'length',
+  IFCAREAMEASURE: 'area',
+  IFCVOLUMEMEASURE: 'volume',
+  IFCPLANEANGLEMEASURE: 'planeAngle',
+  IFCPOSITIVEPLANEANGLEMEASURE: 'planeAngle',
+}
+
+const QUANTITY_KINDS: Array<{ type: number; kind: StoredQuantityKind; attribute: string }> = [
+  { type: WebIFC.IFCQUANTITYLENGTH, kind: 'length', attribute: 'LengthValue' },
+  { type: WebIFC.IFCQUANTITYAREA, kind: 'area', attribute: 'AreaValue' },
+  { type: WebIFC.IFCQUANTITYVOLUME, kind: 'volume', attribute: 'VolumeValue' },
+  { type: WebIFC.IFCQUANTITYCOUNT, kind: 'count', attribute: 'CountValue' },
+]
+
 /** Unwraps web-ifc's `{ value }` / `{ label, value }` value selects. */
-function scalarValue(value: unknown): StoredPropertyValue | null {
+function scalarValue(value: unknown): string | number | boolean | null {
   if (typeof value === 'string' || typeof value === 'number' || typeof value === 'boolean')
     return value
   if (!value || typeof value !== 'object') return null
@@ -50,6 +73,18 @@ function scalarValue(value: unknown): StoredPropertyValue | null {
   if (typeof inner === 'string' || typeof inner === 'number' || typeof inner === 'boolean')
     return inner
   return null
+}
+
+/** Express ids behind a single reference, a list of them, or a set-valued select. */
+function referencedIds(value: unknown): number[] {
+  if (Array.isArray(value)) return value.flatMap(referencedIds)
+  if (!value || typeof value !== 'object') return []
+  const inner = (value as { value?: unknown }).value
+  if (typeof inner === 'number') return [inner]
+  // A set-valued select lists bare express ids.
+  return Array.isArray(inner)
+    ? inner.flatMap((item) => (typeof item === 'number' ? [item] : referencedIds(item)))
+    : []
 }
 
 /**
@@ -61,8 +96,7 @@ export function importElementProperties(
   modelID: number,
   expressIdToNodeId: ReadonlyMap<number, string>,
   nodes: Record<string, AnyNode>,
-  /** SI factor of the project's unit for each quantity kind. */
-  unitScale: Record<StoredQuantityKind, number>,
+  projectUnits: ProjectUnitScale,
 ): ImportedPropertyStats {
   const stats: ImportedPropertyStats = {
     psets: 0,
@@ -71,92 +105,132 @@ export function importElementProperties(
     skippedProperties: 0,
     orphanedSets: 0,
   }
-  const kinds: Array<{ type: number; kind: StoredQuantityKind; attribute: string }> = [
-    { type: WebIFC.IFCQUANTITYLENGTH, kind: 'length', attribute: 'LengthValue' },
-    { type: WebIFC.IFCQUANTITYAREA, kind: 'area', attribute: 'AreaValue' },
-    { type: WebIFC.IFCQUANTITYVOLUME, kind: 'volume', attribute: 'VolumeValue' },
-    { type: WebIFC.IFCQUANTITYCOUNT, kind: 'count', attribute: 'CountValue' },
-  ]
+  // SI factor of a value: its own unit when it names one, else the project's.
+  const unitScale = (unitRef: unknown, kind: keyof ProjectUnitScale): number | null => {
+    const unitId = referencedIds(unitRef)[0]
+    return unitId === undefined ? projectUnits[kind] : namedUnitFactor(ifcApi, modelID, unitId)
+  }
 
-  const byNodeId = new Map<string, StoredElementProperties>()
+  type Sets<T> = Map<string, Map<string, T>>
+  const psetsByNode = new Map<string, Sets<StoredPropertyValue>>()
+  const quantitiesByNode = new Map<string, Sets<StoredQuantity>>()
+  const attach = <T>(
+    byNode: Map<string, Sets<T>>,
+    nodeId: string,
+    setName: string,
+    members: Map<string, T>,
+  ) => {
+    const sets = byNode.get(nodeId) ?? new Map<string, Map<string, T>>()
+    byNode.set(nodeId, sets)
+    const set = sets.get(setName) ?? new Map<string, T>()
+    sets.set(setName, set)
+    for (const [memberName, member] of members) set.set(memberName, member)
+  }
+
+  const readProperties = (definition: any) => {
+    const properties = new Map<string, StoredPropertyValue>()
+    for (const propertyId of referencedIds(definition.HasProperties)) {
+      const property = ifcApi.GetLine(modelID, propertyId)
+      const propertyName = property?.Name?.value
+      const nominal = property?.NominalValue
+      let value = scalarValue(nominal)
+      if (typeof propertyName !== 'string' || value === null) {
+        stats.skippedProperties++
+        continue
+      }
+      // web-ifc names a typed value's IFC type in `name` (`label` in older builds).
+      const declared =
+        (nominal as { name?: unknown } | null)?.name ??
+        (nominal as { label?: unknown } | null)?.label
+      const type =
+        typeof declared === 'string' && declared
+          ? declared.toUpperCase()
+          : typeof value === 'number'
+            ? 'IFCREAL'
+            : typeof value === 'boolean'
+              ? 'IFCBOOLEAN'
+              : 'IFCLABEL'
+      const measure = MEASURE_UNITS[type]
+      if (measure && typeof value === 'number') {
+        const scale = unitScale(property.Unit, measure)
+        if (scale === null) {
+          stats.skippedProperties++
+          continue
+        }
+        value *= scale
+      } else if (referencedIds(property.Unit).length > 0) {
+        // A unit the writer has no assignment for would be re-read in its SI default.
+        stats.skippedProperties++
+        continue
+      }
+      properties.set(propertyName, { type, value })
+    }
+    return properties
+  }
+
+  const readQuantities = (definition: any) => {
+    const quantities = new Map<string, StoredQuantity>()
+    for (const quantityId of referencedIds(definition.Quantities)) {
+      const quantityType = ifcApi.GetLineType(modelID, quantityId)
+      const entry = QUANTITY_KINDS.find((candidate) => candidate.type === quantityType)
+      const quantity = entry ? ifcApi.GetLine(modelID, quantityId) : null
+      const quantityName = quantity?.Name?.value
+      const value = entry ? scalarValue(quantity?.[entry.attribute]) : null
+      const scale =
+        entry?.kind === 'count' ? 1 : entry ? unitScale(quantity?.Unit, entry.kind) : null
+      if (typeof quantityName !== 'string' || typeof value !== 'number' || scale === null) {
+        stats.skippedProperties++
+        continue
+      }
+      quantities.set(quantityName, { value: value * scale, kind: entry!.kind })
+    }
+    return quantities
+  }
+
   const rels = ifcApi.GetLineIDsWithType(modelID, WebIFC.IFCRELDEFINESBYPROPERTIES)
   for (let i = 0; i < rels.size(); i++) {
     const rel = ifcApi.GetLine(modelID, rels.get(i))
-    const definitionRef = rel?.RelatingPropertyDefinition?.value
-    if (!definitionRef) continue
-    const definition = ifcApi.GetLine(modelID, definitionRef)
-    if (!definition) continue
-    const name = definition.Name?.value
-    if (typeof name !== 'string' || !name) continue
-    const relatedExpressIds: number[] = (rel.RelatedObjects ?? []).map(
-      (ref: { value: number }) => ref.value,
-    )
-    const owners = relatedExpressIds.flatMap((expressID) => {
+    const owners = referencedIds(rel?.RelatedObjects).flatMap((expressID) => {
       const nodeId = expressIdToNodeId.get(expressID)
-      return nodeId && nodes[nodeId] ? [[expressID, nodeId] as const] : []
+      return nodeId && nodes[nodeId] ? [nodeId] : []
     })
-    if (owners.length === 0) {
-      stats.orphanedSets++
-      continue
-    }
-
-    const definitionType = ifcApi.GetLineType(modelID, definitionRef)
-    const psetType = WebIFC.IFCPROPERTYSET
-    const quantityType = WebIFC.IFCELEMENTQUANTITY
-    if (definitionType === psetType) {
-      const properties: Record<string, StoredPropertyValue> = {}
-      for (const propertyRef of definition.HasProperties ?? []) {
-        const property = ifcApi.GetLine(modelID, propertyRef.value)
-        if (!property) {
-          stats.skippedProperties++
-          continue
-        }
-        const propertyName = property.Name?.value
-        const value = scalarValue(property.NominalValue)
-        if (typeof propertyName !== 'string' || value === null) {
-          stats.skippedProperties++
-          continue
-        }
-        properties[propertyName] = value
+    // IFC4 lets one relationship carry a set of definitions.
+    for (const definitionId of referencedIds(rel?.RelatingPropertyDefinition)) {
+      const definition = ifcApi.GetLine(modelID, definitionId)
+      const name = definition?.Name?.value
+      if (typeof name !== 'string' || !name) continue
+      if (owners.length === 0) {
+        stats.orphanedSets++
+        continue
       }
-      if (Object.keys(properties).length === 0) continue
-      for (const [, nodeId] of owners) {
-        const bundle = byNodeId.get(nodeId) ?? {}
-        bundle.ifcPsets = { ...(bundle.ifcPsets ?? {}), [name]: properties }
-        byNodeId.set(nodeId, bundle)
-        stats.psets++
-      }
-    } else if (definitionType === quantityType) {
-      const quantities: Record<string, StoredQuantity> = {}
-      for (const quantityRef of definition.Quantities ?? []) {
-        const quantityTypeId = ifcApi.GetLineType(modelID, quantityRef.value)
-        const entry = kinds.find((candidate) => candidate.type === quantityTypeId)
-        if (!entry) {
-          stats.skippedProperties++
-          continue
-        }
-        const quantity = ifcApi.GetLine(modelID, quantityRef.value)
-        const quantityName = quantity?.Name?.value
-        const value = scalarValue(quantity?.[entry.attribute])
-        if (typeof quantityName !== 'string' || typeof value !== 'number') {
-          stats.skippedProperties++
-          continue
-        }
-        quantities[quantityName] = { value: value * unitScale[entry.kind], kind: entry.kind }
-      }
-      if (Object.keys(quantities).length === 0) continue
-      for (const [, nodeId] of owners) {
-        const bundle = byNodeId.get(nodeId) ?? {}
-        bundle.ifcQuantities = { ...(bundle.ifcQuantities ?? {}), [name]: quantities }
-        byNodeId.set(nodeId, bundle)
-        stats.quantities++
+      const definitionType = ifcApi.GetLineType(modelID, definitionId)
+      if (definitionType === WebIFC.IFCPROPERTYSET) {
+        const properties = readProperties(definition)
+        if (properties.size === 0) continue
+        for (const nodeId of owners) attach(psetsByNode, nodeId, name, properties)
+        stats.psets += owners.length
+      } else if (definitionType === WebIFC.IFCELEMENTQUANTITY) {
+        const quantities = readQuantities(definition)
+        if (quantities.size === 0) continue
+        for (const nodeId of owners) attach(quantitiesByNode, nodeId, name, quantities)
+        stats.quantities += owners.length
       }
     }
   }
 
-  for (const [nodeId, bundle] of byNodeId) {
+  // Object.fromEntries defines every key as an own property, `__proto__` included.
+  const toRecord = <T>(sets: Sets<T> | undefined) =>
+    sets
+      ? Object.fromEntries([...sets].map(([setName, set]) => [setName, Object.fromEntries(set)]))
+      : undefined
+  for (const nodeId of new Set([...psetsByNode.keys(), ...quantitiesByNode.keys()])) {
     const node = nodes[nodeId]
     if (!node) continue
+    const bundle: StoredElementProperties = {}
+    const psets = toRecord(psetsByNode.get(nodeId))
+    const quantities = toRecord(quantitiesByNode.get(nodeId))
+    if (psets) bundle.ifcPsets = psets
+    if (quantities) bundle.ifcQuantities = quantities
     nodes[nodeId] = { ...node, metadata: { ...(node.metadata ?? {}), ...bundle } } as AnyNode
     stats.elements++
   }
