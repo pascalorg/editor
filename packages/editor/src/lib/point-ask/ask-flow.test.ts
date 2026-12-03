@@ -1185,3 +1185,20 @@ describe('pending ordinary crops and session option updates', () => {
     }
   })
 })
+
+test('a hidden tab declines a crop without asking the renderer for a frame', async () => {
+  Object.defineProperty(document, 'hidden', { value: true })
+  const requests: string[] = []
+  const onRequest = () => {
+    requests.push('capture')
+  }
+  emitter.on('camera-controls:generate-thumbnail', onRequest)
+  try {
+    await expect(captureCrop.captureViewCrop({ x0: 0, y0: 0, x1: 100, y1: 100 })).rejects.toThrow(
+      'background tab',
+    )
+    expect(requests).toEqual([])
+  } finally {
+    emitter.off('camera-controls:generate-thumbnail', onRequest)
+  }
+})

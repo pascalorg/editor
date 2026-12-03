@@ -8,6 +8,7 @@ import {
   type NodeEvent,
   type PointAskStatus,
   type PointCamera,
+  type PointContext,
   resolveLevelId,
   type SceneCommit,
   type SceneSnapshot,
@@ -75,6 +76,7 @@ import {
   canvasRect,
   preferredPointViewport,
   projectBoxIn,
+  projectWorldIn,
   unionRect,
   viewportRect,
 } from './projector'
@@ -918,6 +920,82 @@ function captureRegionCrop(
       throw error
     },
   )
+}
+
+/** Capture the pinned area as it projects in the live pane, including today's pixel evidence. */
+export async function captureCommentTarget(
+  context: PointContext,
+  anchor: [number, number, number] | null,
+  footprint: WorldFootprint | undefined,
+  signal: AbortSignal,
+): Promise<PointContext> {
+  const surface = context.viewport ?? '3d'
+  const frame = viewportRect(surface)
+  const camera = currentCamera(surface)
+  if (!frame || !camera) throw new Error('The comment view is unavailable')
+  const [left, top, right, bottom] = context.region ?? [0.35, 0.35, 0.65, 0.65]
+  const center = anchor ? projectWorldIn(anchor, surface) : null
+  const corners = footprint?.corners.map((point) => projectWorldIn(point, surface))
+  const halfWidth = (frame.width * (right - left)) / 2
+  const halfHeight = (frame.height * (bottom - top)) / 2
+  const x = center?.x ?? frame.left + (frame.width * (left + right)) / 2
+  const y = center?.y ?? frame.top + (frame.height * (top + bottom)) / 2
+  const useCorners = corners?.length && corners.every((point) => point.ok)
+  const rect = {
+    x0: Math.max(
+      frame.left,
+      useCorners ? Math.min(...corners.map((point) => point.x)) : x - halfWidth,
+    ),
+    y0: Math.max(
+      frame.top,
+      useCorners ? Math.min(...corners.map((point) => point.y)) : y - halfHeight,
+    ),
+    x1: Math.min(
+      frame.right,
+      useCorners ? Math.max(...corners.map((point) => point.x)) : x + halfWidth,
+    ),
+    y1: Math.min(
+      frame.bottom,
+      useCorners ? Math.max(...corners.map((point) => point.y)) : y + halfHeight,
+    ),
+  }
+  if (center?.ok === false || rect.x1 <= rect.x0 || rect.y1 <= rect.y0)
+    throw new Error('The comment is outside the visible pane')
+  const capturedAt = new Date()
+  const { dataUrl, width, height, enriched } = await captureRegionCrop(rect, surface, signal)
+  return buildPointContext({
+    askId: context.askId,
+    gesture: context.gesture,
+    capturedAt,
+    viewport: surface,
+    camera: enriched?.camera ?? camera,
+    targets: context.targets,
+    nodes: useScene.getState().nodes,
+    levelId: context.level.id,
+    region: regionFractions(rect, frame),
+    inRegion: enriched
+      ? {
+          ids: visibleNodeIds(enriched),
+          more: 0,
+          visible: enriched.visible,
+          rooms: enriched.rooms,
+          world: enriched.world,
+        }
+      : elementsInRegion(rect, surface),
+    image: {
+      dataUrl,
+      width,
+      height,
+      marked: false,
+      ...(enriched
+        ? {
+            segmented: enriched.segmented,
+            legend: enriched.legend,
+            legendText: enriched.legendText,
+          }
+        : {}),
+    },
+  })
 }
 
 /** The press became a drag and was let go: the shutter fires and a bubble opens on the rectangle. */

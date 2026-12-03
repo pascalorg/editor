@@ -108,6 +108,8 @@ function captureOnce(
   options: { pad?: number; idPass?: boolean; signal?: AbortSignal },
 ): Promise<CapturedCrop> {
   if (options.signal?.aborted) return Promise.reject(new Error('Capture cancelled'))
+  if (typeof document !== 'undefined' && document.hidden)
+    return Promise.reject(new Error('The 3D view is in a background tab'))
   const rect = canvasRect('3d')
   const projectId = useViewer.getState().projectId
   if (!rect || !projectId) return Promise.reject(new Error('The 3D view is not ready'))

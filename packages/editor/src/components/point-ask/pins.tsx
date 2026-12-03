@@ -321,6 +321,13 @@ function PinView({
           : null
       const display = placed ?? at
       node.style.transform = `translate3d(${display.x}px,${display.y}px,0)`
+      if (placed && frame) {
+        node.toggleAttribute('data-preview-below', display.y - frame.top < 120)
+        node.style.setProperty(
+          '--pa-preview-x',
+          `${Math.max(frame.left + 8 - display.x + 16, Math.min(36, frame.right - display.x - 212))}px`,
+        )
+      }
       const link = connector.current
       if (link) {
         link.style.visibility = hidden ? 'hidden' : ''
@@ -620,13 +627,19 @@ function PinView({
         tabIndex={0}
         title={
           persistent
-            ? pin.label
+            ? undefined
             : model.state === 'working' && model.sentence
               ? model.sentence
               : 'Sent to Pascal'
         }
       >
         {PIN_SVG}
+        {persistent && !cardOpen ? (
+          <span aria-hidden className="pa-pin-preview">
+            <span className="pa-pin-summary" />
+            {pin.label}
+          </span>
+        ) : null}
       </div>
     </>
   )
