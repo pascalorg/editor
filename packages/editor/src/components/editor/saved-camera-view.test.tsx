@@ -754,7 +754,7 @@ describe('CustomCameraControls level follow around saved views and poses', () =>
     })
   }
 
-  const selectLevel = (levelId: string) =>
+  const selectLevel = (levelId: LevelNode['id']) =>
     useViewer.setState((state) => ({ selection: { ...state.selection, levelId } }))
 
   const orthographicSiteView = {
