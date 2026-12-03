@@ -356,9 +356,12 @@ export function proceduralNodePlanCorners(
     px + lx * cos + lz * sin,
     pz - lx * sin + lz * cos,
   ]
-  return [extent.min[0], extent.max[0]].flatMap((x) =>
-    [extent.min[2], extent.max[2]].map((z) => place(x, z)),
-  )
+  return [
+    place(extent.min[0], extent.min[2]),
+    place(extent.max[0], extent.min[2]),
+    place(extent.max[0], extent.max[2]),
+    place(extent.min[0], extent.max[2]),
+  ]
 }
 
 export function proceduralNodePlanAabb(
@@ -381,7 +384,7 @@ export function inspectProceduralItemPlanFootprint(
   _options?: { floorOnly?: boolean },
 ): ItemFootprintInspection {
   const attach = node.recipe?.mounting?.attachTo
-  if (attach === 'wall-side' || attach === 'ceiling') {
+  if (node.wallId || (attach != null && (attach as string) !== 'floor')) {
     return { ok: false, reason: 'unsupported_attachment' }
   }
 
