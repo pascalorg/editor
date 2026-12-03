@@ -1089,7 +1089,7 @@ function planLevelStructure({
       const target = ceilingByFace.get(index)!
       for (const id of childIds) {
         const child = nodes[id]
-        if (!child) continue
+        if (!child || child.type === 'element-type') continue
         const position =
           'position' in child && Array.isArray(child.position)
             ? ([child.position[0], child.position[2]] as [number, number])
@@ -1148,7 +1148,10 @@ function planLevelStructure({
       deleted.add(ceiling.id)
       // Removing the derived host must not silently destroy authored contents.
       if (!related.length)
-        for (const id of ceiling.children) if (nodes[id]) put({ ...nodes[id]!, parentId: levelId })
+        for (const id of ceiling.children) {
+          const child = nodes[id]
+          if (child && child.type !== 'element-type') put({ ...child, parentId: levelId })
+        }
     }
   }
   for (const components of ceilingComponentsByFace.values())

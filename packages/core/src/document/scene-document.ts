@@ -1,3 +1,4 @@
+import { validateAffectedElementRelations } from '../registry/validate-relations'
 import type { NodePredicate } from '../runtime/dependencies'
 import type { Collection, CollectionId } from '../schema/collections'
 import type { SceneMaterial, SceneMaterialId } from '../schema/scene-material'
@@ -114,6 +115,7 @@ export class SceneDocument implements DocumentReader {
     snapshots: 0,
     orderWrites: 0,
     validations: 0,
+    elementValidationPasses: 0,
   }
 
   constructor(
@@ -919,7 +921,67 @@ export class SceneDocument implements DocumentReader {
     if (!node) throw new Error(`Missing node: ${id}`)
     return node
   }
+  private validateElements(state: Transaction): void {
+    if (!(this.indexes.kind.get('element')?.size || this.indexes.kind.get('element-type')?.size)) {
+      let hadElements = false
+      for (const { before } of state.nodes.values()) {
+        if (before?.type === 'element' || before?.type === 'element-type') {
+          hadElements = true
+          break
+        }
+      }
+      if (!hadElements) return
+    }
+    this.diagnostics.elementValidationPasses++
+    const affected = new Set(state.nodes.keys())
+    for (const parentId of [...state.topology, ...state.orders.keys()])
+      if (parentId && this.nodes.get(parentId)?.type === 'element-type') affected.add(parentId)
+    const descendants = [...state.nodes]
+      .filter(
+        ([, { before, after }]) =>
+          !before || !after || before.parentId !== after.parentId || before.type !== after.type,
+      )
+      .map(([id]) => id)
+    const visited = new Set<AnyNodeId>()
+    for (let i = 0; i < descendants.length; i++) {
+      const id = descendants[i]!
+      if (visited.has(id)) continue
+      visited.add(id)
+      if (this.nodes.get(id)?.type === 'element') affected.add(id)
+      descendants.push(...(this.indexes.parent.get(id) ?? []))
+    }
+    validateAffectedElementRelations(
+      affected,
+      (id) => {
+        const node = this.nodes.get(id)
+        return node?.type === 'element' || node?.type === 'element-type' ? this.get(id) : node
+      },
+      (id) => {
+        const node = this.nodes.get(id)
+        const write = state.nodes.get(id)
+        if (
+          node &&
+          ['site', 'building', 'level'].includes(node.type) &&
+          (!write ||
+            (write.before?.type === write.after?.type &&
+              write.before?.parentId === write.after?.parentId))
+        )
+          return []
+        const dependents = new Set<AnyNodeId>()
+        for (const index of [
+          this.indexes.byType,
+          this.indexes.byHost,
+          this.indexes.byAssembly,
+          this.indexes.bySupport,
+          this.indexes.byContainer,
+        ])
+          for (const dependent of index.get(id) ?? []) dependents.add(dependent)
+        return dependents
+      },
+    )
+  }
   private validate(state: Transaction): void {
+    this.validateElements(state)
     for (const [id, { before, after }] of state.nodes) {
       if (
         after &&
@@ -986,6 +1048,8 @@ export class SceneDocument implements DocumentReader {
   private attach(id: AnyNodeId, parentId: AnyNodeId | null, position?: number): void {
     if (parentId) {
       const parent = this.nodes.get(parentId) ?? this.requireNode(parentId)
+      if (parent.type === 'element-type')
+        throw new Error('Element types cannot contain spatial children')
       if (!Object.hasOwn(parent, 'children'))
         this.writeNode(parentId, Object.freeze({ ...parent, children: [] }) as AnyNode)
     }

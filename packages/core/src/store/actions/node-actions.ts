@@ -6,7 +6,7 @@ import { wouldCreateHierarchyCycle } from '../../lib/hierarchy'
 import { isSpaceDetectionPaused } from '../../lib/space-detection'
 import { deletedSurfaceSupportPatch } from '../../lib/surface-support-references'
 import { nodeRegistry } from '../../registry/registry'
-import { validateNodeRelations } from '../../registry/validate-relations'
+import { assertElementWriteShape, validateNodeRelations } from '../../registry/validate-relations'
 import { queryNodes } from '../../runtime/node-queries'
 import { editRecord } from '../../runtime/record-edits'
 import {
@@ -623,7 +623,10 @@ function parseStrict(schema: { parse: (value: unknown) => unknown }, candidate: 
 }
 
 function parseCreatedNode(node: AnyNode, parentId: AnyNodeId | null): AnyNode {
-  const candidate = { ...node, parentId }
+  assertElementWriteShape(node)
+  if (node.type === 'element-type' && parentId !== null)
+    throw new Error('Element types cannot be parented')
+  const candidate = node.type === 'element-type' ? node : { ...node, parentId }
   assertProvenanceWrite(candidate.id, (candidate as { provenance?: unknown }).provenance)
   const registered = nodeRegistry.get(candidate.type)?.schema
   // Generated definitions must reject invalid geometry instead of retaining a failed parse.
@@ -661,6 +664,7 @@ function parseUpdatedNode(currentNode: AnyNode, data: Partial<AnyNode>): AnyNode
   if (Object.hasOwn(data, 'provenance'))
     assertProvenanceWrite(currentNode.id, (data as { provenance?: unknown }).provenance)
   const candidate = mergeNodeUpdate(currentNode, data)
+  assertElementWriteShape(candidate)
   // Graph links survive schemas that omit children; only an explicit patch may change them.
   const preserveChildren = (updated: AnyNode): AnyNode =>
     !Object.hasOwn(data, 'children') &&
@@ -1412,7 +1416,9 @@ const applyNodeChangesActionImpl = (
           const newParent = nextNodes[newParentId] as AnyContainerNode
           nextNodes[newParent.id] = {
             ...newParent,
-            children: Array.from(new Set([...newParent.children, id])),
+            children: Array.from(
+              new Set([...(Array.isArray(newParent.children) ? newParent.children : []), id]),
+            ),
           } as AnyNode
           parentsToMarkDirty.add(newParent.id)
         }

@@ -75,7 +75,7 @@ export function computeSceneBoundsXZ(
   const frameOf = createFrameResolver(byId)
 
   for (const node of list) {
-    if (!node || typeof node !== 'object') continue
+    if (!node || typeof node !== 'object' || node.type === 'element-type') continue
     const anyNode = node as unknown as Record<string, unknown>
     // A node's own fields live in its parent's frame (a building's walls are
     // building-local), so every point goes through the ancestors' transforms.

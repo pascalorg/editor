@@ -10,6 +10,7 @@ import {
 import { generateSlabGeometry } from '@pascal-app/viewer/geometry'
 import { Box3, Mesh, type Object3D, Vector3 } from 'three'
 import { createBuiltinGeometryBuilder } from '../geometry'
+import { buildSlabGeometry } from './geometry'
 import { slabPaint } from './paint'
 import { buildPlainSlabGeometry, resolveSlabGeometryContext } from './plain-geometry'
 
@@ -44,6 +45,41 @@ afterEach(() => {
 })
 
 describe('slab plain geometry builder', () => {
+  test('builds a 5 mm slab in headless and live geometry without collapsing its thickness', () => {
+    const level = LevelNode.parse({})
+    const slab = SlabNode.parse({
+      parentId: level.id,
+      polygon: [
+        [5.00567, -8.37743],
+        [5.63429, -7.74882],
+        [5.86777, -7.9823],
+        [5.23915, -8.61092],
+      ],
+      elevation: 0.005,
+      thickness: 0.005,
+    })
+    level.children = [slab.id]
+    const nodes = { [level.id]: level, [slab.id]: slab }
+    const result = createBuiltinGeometryBuilder(nodes)(slab)!
+    validateGeometryResult(result)
+    expect(result.parts).toHaveLength(2)
+
+    const exported = plainGeometryToObject3D(result, slab.id)
+    const live = buildSlabGeometry(slab, resolveSlabGeometryContext(slab, nodes), 'solid', false)
+    try {
+      const exportedStats = measureTree(exported)
+      const liveStats = measureTree(live)
+      expect(exportedStats.triangles).toBe(12)
+      expect(exportedStats.bounds.min.y).toBeCloseTo(0, 6)
+      expect(exportedStats.bounds.max.y).toBeCloseTo(0.005, 6)
+      expect(liveStats.triangles).toBe(exportedStats.triangles)
+      expect(liveStats.bounds.equals(exportedStats.bounds)).toBe(true)
+    } finally {
+      disposeObject3DResources(exported)
+      disposeObject3DResources(live)
+    }
+  })
+
   test('matches generateSlabGeometry bounds and triangles for solid and recessed slabs', () => {
     const solid = SlabNode.parse({
       polygon: square(0, 0, 5),

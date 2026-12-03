@@ -1,4 +1,6 @@
-'use client'
+import { validateElementGraphChanges } from '../registry/validate-relations'
+
+;('use client')
 
 import type { StateCreator } from 'zustand'
 import { toSceneMaterialRef } from '../material-library'
@@ -1089,7 +1091,14 @@ function normalizeRootNodeIds(
   const siteRootIds = existingRootIds.filter((id) => nodes[id]?.type === 'site')
 
   if (siteRootIds.length > 0) {
-    return siteRootIds
+    return [
+      ...siteRootIds,
+      ...existingRootIds.filter(
+        (id) =>
+          nodes[id]?.parentId === null &&
+          (nodes[id]?.type === 'element' || nodes[id]?.type === 'element-type'),
+      ),
+    ]
   }
 
   return existingRootIds.filter((id) => nodes[id]?.parentId === null)
@@ -1402,6 +1411,7 @@ function isDirtyTrackable(
 ): boolean {
   const node = scene.nodes[id]
   if (!node) return true
+  if (node.type === 'element-type') return false
   if (!isNodeKindEnabled(node.type, scene.installedPlugins)) return false
   return nodeRegistry.get(node.type)?.dirtyTracking !== false
 }
@@ -2151,6 +2161,16 @@ export function nextSceneOperationState(
     for (const childId of change.node.children as AnyNodeId[]) {
       if (nextNodes[childId]?.parentId !== change.node.id) return null
     }
+  }
+
+  try {
+    validateElementGraphChanges(beforeState.nodes, nextNodes, [
+      ...createIds,
+      ...deleteIds,
+      ...updateIds,
+    ])
+  } catch {
+    return null
   }
 
   const materials =

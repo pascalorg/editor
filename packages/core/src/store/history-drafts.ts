@@ -55,6 +55,50 @@ const sceneHistoryDrafts = () =>
 type NodeMap = Record<AnyNodeId, AnyNode>
 
 const faceHostFields = ['roofSegmentId', 'roofFace', 'blockFaceId']
+const elementParentFields = ['hostedBy', 'partOf', 'containedIn']
+
+/** Parent, containment and bindings must be restored against the same surviving graph. */
+function restoreElementBindings(node: AnyNode, nodes: NodeMap, fallback?: AnyNode): AnyNode {
+  if (node.type !== 'element') return node
+  const restored = { ...node }
+  const boundParent = node.hostedBy?.hostId ?? node.partOf?.assemblyId ?? node.containedIn
+  if (
+    fallback?.type === 'element' &&
+    node.parentId === fallback.parentId &&
+    boundParent !== node.parentId
+  ) {
+    restored.hostedBy = fallback.hostedBy
+    restored.partOf = fallback.partOf
+    restored.containedIn = fallback.containedIn
+  }
+  const parent = restored.parentId ? nodes[restored.parentId as AnyNodeId] : undefined
+  if (parent?.type === 'element') {
+    restored.containedIn = parent.containedIn
+    if (restored.hostedBy?.hostId !== parent.id) delete restored.hostedBy
+    const assembly = restored.partOf && nodes[restored.partOf.assemblyId]
+    if (
+      assembly?.type !== 'element' ||
+      assembly.containedIn !== parent.containedIn ||
+      (!restored.hostedBy && assembly.id !== parent.id)
+    )
+      delete restored.partOf
+    restored.parentId =
+      restored.hostedBy?.hostId ?? restored.partOf?.assemblyId ?? restored.containedIn
+  } else {
+    delete restored.hostedBy
+    delete restored.partOf
+    restored.containedIn =
+      parent && ['site', 'building', 'level'].includes(parent.type)
+        ? (parent.id as typeof restored.containedIn)
+        : null
+    restored.parentId = restored.containedIn
+  }
+  if (restored.supportedBy && restored.supportedBy.nodeId !== 'ground') {
+    const support = nodes[restored.supportedBy.nodeId as AnyNodeId]
+    if (!support || support.type === 'element-type') delete restored.supportedBy
+  }
+  return restored
+}
 
 const childIdsOf = (node: AnyNode | undefined): AnyNodeId[] =>
   node && 'children' in node && Array.isArray(node.children) ? (node.children as AnyNodeId[]) : []
@@ -252,6 +296,12 @@ export function sceneHistoryDraftRevertUpdates(
       if (key === 'parentId' && baseline.value && !nodes[baseline.value as AnyNodeId]) continue
       data[key] = baseline.present ? baseline.value : undefined
     }
+    const proposed = { ...live, ...data } as AnyNode
+    const restored = restoreElementBindings(proposed, nodes, live) as Record<string, unknown>
+    for (const key of ['parentId', ...elementParentFields, 'supportedBy']) {
+      if (!sameValue(restored[key], (proposed as Record<string, unknown>)[key]))
+        data[key] = restored[key]
+    }
     if (Object.keys(data).length > 0) updates.push({ id, data })
     for (const [hostId, { baseline }] of heldHostEntries(draft, id, nodes)) {
       const pending = updates.find((update) => update.id === hostId)
@@ -359,7 +409,7 @@ export function withAdoptedDraftsAsOriginal(nodes: NodeMap, historyNodes: NodeMa
       else delete recorded[key]
     }
     result ??= editRecord(historyNodes)
-    result[id] = recorded as AnyNode
+    result[id] = restoreElementBindings(recorded as AnyNode, result, live)
     if (restoreParent) {
       placeChild(
         result,
@@ -410,7 +460,13 @@ export function withDraftsRestored(before: NodeMap, after: NodeMap): NodeMap | n
       const lostParent = live.parentId && !result[live.parentId as AnyNodeId]
       for (const key of held) {
         // A missing host's binding must not replace the jumped-to parent's valid binding.
-        if (lostParent && (key === 'parentId' || faceHostFields.includes(key))) continue
+        if (
+          lostParent &&
+          (key === 'parentId' ||
+            faceHostFields.includes(key) ||
+            (live.type === 'element' && elementParentFields.includes(key)))
+        )
+          continue
         const heldKeys = heldEntries.get(key)?.heldKeys
         if (heldKeys) {
           const metadata = { ...(restored[key] as Record<string, unknown>) }
@@ -425,7 +481,7 @@ export function withDraftsRestored(before: NodeMap, after: NodeMap): NodeMap | n
         if (Object.hasOwn(values, key)) restored[key] = values[key]
         else delete restored[key]
       }
-      result[id] = restored as AnyNode
+      result[id] = restoreElementBindings(restored as AnyNode, result, jumped)
       const parentId = live.parentId as AnyNodeId | undefined
       if (held.includes('parentId') && parentId && result[parentId]) {
         const beforeParent = before[parentId]
@@ -458,6 +514,9 @@ export function withDraftsRestored(before: NodeMap, after: NodeMap): NodeMap | n
       for (const key of faceHostFields) delete restored[key]
       result[id] = restored as AnyNode
     }
+    // Parents precede their descendants, so containment follows a carried subtree's new home.
+    for (const nodeId of subtree) result[nodeId] = restoreElementBindings(result[nodeId]!, result)
+    parentId = result[id]!.parentId as AnyNodeId | undefined
     const previousParentId = after[id]?.parentId as AnyNodeId | undefined
     const beforeParent = parentId ? before[parentId] : undefined
     placeChild(
