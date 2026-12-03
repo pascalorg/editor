@@ -1,6 +1,6 @@
 import { type CompiledTranslationMessages, registerCompiledMessages } from '@pascal-app/core'
 
-export const BUNDLED_LOCALES = ['en', 'zh-CN', 'fr', 'es', 'ja'] as const
+export const BUNDLED_LOCALES = ['en', 'zh-CN', 'fr', 'es', 'ja', 'it'] as const
 export type BundledLocale = (typeof BUNDLED_LOCALES)[number]
 
 export type LocaleCatalog = {
@@ -75,12 +75,14 @@ async function importLocaleMessages(locale: BundledLocale): Promise<CompiledTran
       return (await import('./locales/es/messages')).messages
     case 'ja':
       return (await import('./locales/ja/messages')).messages
+    case 'it':
+      return (await import('./locales/it/messages')).messages
   }
 }
 
 /**
  * Dynamically loads and registers only the active locale's catalog chunk
- * instead of pulling all five catalogs into the initial bundle.
+ * instead of pulling all catalogs into the initial bundle.
  */
 export async function loadBundledLocale(
   locale: string | null | undefined,
@@ -110,7 +112,7 @@ export async function loadBundledLocale(
   return pending
 }
 
-/** Loads and registers all five bundled catalogs on demand. */
+/** Loads and registers all bundled catalogs on demand. */
 export async function loadAllBundledLocales(): Promise<void> {
   await Promise.all(BUNDLED_LOCALES.map((locale) => loadBundledLocale(locale)))
 }

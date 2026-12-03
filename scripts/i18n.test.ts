@@ -14,6 +14,7 @@ import {
   type TranslationProvider,
   validateTranslation,
 } from './i18n'
+import { TARGET_LOCALES } from './i18n-locales'
 import { hasNodeDefinitions } from './i18n-node-messages'
 
 test('AI review notes cannot inject physical PO lines', () => {
@@ -47,7 +48,7 @@ test('PO output is stable when an unrelated source line is added', async () => {
   expect(await serialize(10)).toBe(await serialize(11))
 })
 
-const TARGETS = ['zh-CN', 'fr', 'es', 'ja'] as const
+const TARGETS = TARGET_LOCALES
 const SAMPLE = `export const messages = [
   /* i18n */ { id: 'viewer.camera.topView', message: 'Top view' },
   /* i18n */ { id: 'editor.buildPanel.advanced', message: 'Advanced' },
@@ -68,6 +69,8 @@ function catalogProject(): string {
       "include: ['packages/editor/src', 'packages/viewer/src']",
     ),
   )
+  mkdirSync(join(root, 'scripts'))
+  cpSync('scripts/i18n-locales.ts', join(root, 'scripts/i18n-locales.ts'))
   mkdirSync(join(root, 'i18n'))
   cpSync('i18n/glossary.json', join(root, 'i18n/glossary.json'))
   mkdirSync(join(root, 'packages/editor/src'), { recursive: true })

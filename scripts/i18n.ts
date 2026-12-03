@@ -15,6 +15,7 @@ import {
   resolveRevision,
 } from './i18n-git'
 import { checkRepositoryLiterals } from './i18n-literals'
+import { ALL_LOCALES, RELEASE_LOCALES, TARGET_LOCALES } from './i18n-locales'
 import { checkDefinitionMessages, writeDefinitionMessages } from './i18n-node-messages'
 
 export type SourceMessage = {
@@ -65,8 +66,6 @@ const CATALOG_ROOT = process.env.I18N_CATALOG_ROOT
   : join(ROOT, 'packages/editor/src/i18n/locales')
 const GLOSSARY_PATH = join(ROOT, 'i18n/glossary.json')
 const LINGUI_BIN = join(ROOT, 'node_modules/.bin/lingui')
-const TARGET_LOCALES = ['zh-CN', 'fr', 'es', 'ja'] as const
-const ALL_LOCALES = ['en', ...TARGET_LOCALES] as const
 /** Generated from English for layout and coverage testing; never shipped as a language. */
 export const PSEUDO_LOCALE = 'en-XA'
 const SOURCE_HASH_PREFIX = 'Source-Hash: '
@@ -967,9 +966,10 @@ function applyTranslations(
 
 export type CatalogCheckOptions = {
   /**
-   * Release sign-off: every bundled entry must be human-reviewed. Ordinary CI
-   * accepts AI drafts that are `fuzzy` + `Review: required`; they are kept out
-   * of the compiled packs, so the UI shows English until a person approves.
+   * Release sign-off: every bundled entry of a release locale must be
+   * human-reviewed. Ordinary CI, and preview locales under sign-off, accept AI
+   * drafts that are `fuzzy` + `Review: required`; they are kept out of the
+   * compiled packs, so the UI shows English until a person approves.
    */
   requireReviewed?: boolean
 }
@@ -1012,6 +1012,7 @@ export function checkTranslationEntries(
   }
 
   for (const locale of TARGET_LOCALES) {
+    const requireReviewed = options.requireReviewed && RELEASE_LOCALES.includes(locale)
     const entries = entriesByLocale[locale] ?? {}
     for (const source of sources) {
       const entry = entries[source.id]
@@ -1021,10 +1022,10 @@ export function checkTranslationEntries(
       }
       const awaitingReview = entry.fuzzy || entry.review !== 'human'
       const stale = entry.sourceHash !== hashSource(source.message)
-      if (stale && !(awaitingReview && !options.requireReviewed)) {
+      if (stale && !(awaitingReview && !requireReviewed)) {
         errors.push(`${locale}: stale "${source.id}"`)
       }
-      if (awaitingReview && options.requireReviewed) {
+      if (awaitingReview && requireReviewed) {
         errors.push(`${locale}: "${source.id}" still requires human review`)
       } else if (awaitingReview && !(entry.fuzzy && entry.review === 'required')) {
         errors.push(

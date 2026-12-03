@@ -1,5 +1,6 @@
 import type { LinguiConfig } from '@lingui/conf'
 import { formatter } from '@lingui/format-po'
+import { ALL_LOCALES } from './scripts/i18n-locales'
 
 const config: LinguiConfig = {
   catalogs: [
@@ -22,7 +23,7 @@ const config: LinguiConfig = {
     lineNumbers: false,
     origins: true,
   }),
-  locales: ['en', 'zh-CN', 'fr', 'es', 'ja'],
+  locales: [...ALL_LOCALES],
   orderBy: 'messageId',
   sourceLocale: 'en',
 }

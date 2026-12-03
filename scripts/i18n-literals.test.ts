@@ -30,6 +30,7 @@ import {
   renderJsxText,
   scanSource,
 } from './i18n-literals'
+import { PREVIEW_LOCALES, RELEASE_LOCALES, TARGET_LOCALES } from './i18n-locales'
 import { untranslatedWords } from './i18n-pseudo-audit'
 
 const allowlist = { texts: ['Pascal'], paths: {} }
@@ -561,9 +562,7 @@ const entry = (overrides: Partial<LocaleEntries[string][string]>) => ({
   ...overrides,
 })
 const everyLocale = (value: ReturnType<typeof entry>): LocaleEntries =>
-  Object.fromEntries(
-    ['zh-CN', 'fr', 'es', 'ja'].map((locale) => [locale, { [advanced.id]: value }]),
-  )
+  Object.fromEntries(TARGET_LOCALES.map((locale) => [locale, { [advanced.id]: value }]))
 
 test('AI drafts pass ordinary checks but block the reviewed release gate', () => {
   const drafts = everyLocale(entry({ review: 'required', fuzzy: true }))
@@ -575,6 +574,31 @@ test('AI drafts pass ordinary checks but block the reviewed release gate', () =>
     checkTranslationEntries([advanced], everyLocale(entry({ review: 'missing' })), {}, {}),
   ).toContain(
     'fr: "editor.buildPanel.advanced" is unreviewed but not marked fuzzy + Review: required',
+  )
+})
+
+test('preview locales keep their drafts out of the reviewed release gate', () => {
+  const gated = checkTranslationEntries(
+    [advanced],
+    everyLocale(entry({ review: 'required', fuzzy: true })),
+    {},
+    { requireReviewed: true },
+  )
+  for (const locale of RELEASE_LOCALES) {
+    expect(gated).toContain(`${locale}: "editor.buildPanel.advanced" still requires human review`)
+  }
+  for (const locale of PREVIEW_LOCALES) {
+    expect(gated.filter((error) => error.startsWith(`${locale}:`))).toEqual([])
+  }
+  expect(
+    checkTranslationEntries(
+      [advanced],
+      everyLocale(entry({ review: 'missing' })),
+      {},
+      { requireReviewed: true },
+    ),
+  ).toContain(
+    'it: "editor.buildPanel.advanced" is unreviewed but not marked fuzzy + Review: required',
   )
 })
 
@@ -616,10 +640,10 @@ test('an unrelated addition sharing English with a removed reviewed ID only warn
     fuzzy: false,
   })
   const base: LocaleEntries = Object.fromEntries(
-    ['zh-CN', 'fr', 'es', 'ja'].map((locale) => [locale, { [off.id]: reviewed('Désactivé') }]),
+    TARGET_LOCALES.map((locale) => [locale, { [off.id]: reviewed('Désactivé') }]),
   )
   const current: LocaleEntries = Object.fromEntries(
-    ['zh-CN', 'fr', 'es', 'ja'].map((locale) => [
+    TARGET_LOCALES.map((locale) => [
       locale,
       { [added.id]: { ...reviewed('Désactivé'), review: 'required' as const, fuzzy: true } },
     ]),
@@ -635,7 +659,7 @@ test('a declared rename must carry the reviewed translation over', () => {
   const base = everyLocale(entry({}))
   const declared = (overrides: Partial<LocaleEntries[string][string]>): LocaleEntries =>
     Object.fromEntries(
-      ['zh-CN', 'fr', 'es', 'ja'].map((locale) => [
+      TARGET_LOCALES.map((locale) => [
         locale,
         { [renamed.id]: entry({ renamedFrom: advanced.id, ...overrides }) },
       ]),
