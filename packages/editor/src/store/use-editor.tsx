@@ -161,9 +161,6 @@ function clampCaptureFov(fov: number): number {
  */
 export type Phase = 'site' | 'building'
 
-/** Where Build tools place: the selected level, or wherever the cursor points (`free`). */
-export type PlacementMode = 'level' | 'free'
-
 /**
  * `terrain-sculpt` is a mode, not a build tool, and that is the whole answer to
  * "how does terrain editing avoid conflicting with everything else".
@@ -506,10 +503,6 @@ type EditorState = {
   // snap. On by default; toggled from the Display menu.
   magneticSnap: boolean
   setMagneticSnap: (enabled: boolean) => void
-  // Where Build tools place: on the selected level ('level'), or on whatever the
-  // cursor points at, taking that thing's level ('free'). Picked in the Build panel.
-  placementMode: PlacementMode
-  setPlacementMode: (mode: PlacementMode) => void
   // Per-context, user-cyclable snapping mode (see `lib/snapping-mode.ts`). Each
   // activity (wall / item / polygon) keeps its own mode + default, because they
   // want different snapping — drawing a wall wants grid + angle, nudging an item
@@ -624,7 +617,6 @@ type PersistedEditorLayoutState = Pick<
   | 'floorplanSelectionTool'
   | 'gridSnapStep'
   | 'magneticSnap'
-  | 'placementMode'
   | 'lastMeasurementKind'
   | 'snappingModeByContext'
   | 'continuationByContext'
@@ -654,7 +646,6 @@ export const DEFAULT_PERSISTED_EDITOR_LAYOUT_STATE: PersistedEditorLayoutState =
   floorplanSelectionTool: 'click',
   gridSnapStep: 0.5,
   magneticSnap: true,
-  placementMode: 'level',
   lastMeasurementKind: DEFAULT_CREATABLE_MEASUREMENT_KIND,
   snappingModeByContext: {
     wall: defaultSnappingModeFor('wall'),
@@ -920,7 +911,6 @@ export function normalizePersistedEditorLayoutState(
       : DEFAULT_PERSISTED_EDITOR_LAYOUT_STATE.gridSnapStep,
     // Default on: only an explicit persisted `false` disables it.
     magneticSnap: state?.magneticSnap !== false,
-    placementMode: state?.placementMode === 'free' ? 'free' : 'level',
     lastMeasurementKind: normalizeCreatableMeasurementKind(state?.lastMeasurementKind),
     snappingModeByContext: {
       wall: migrateSnappingMode(state?.snappingModeByContext?.wall, 'wall'),
@@ -1567,8 +1557,6 @@ const useEditor = create<EditorState>()(
       },
       magneticSnap: DEFAULT_PERSISTED_EDITOR_LAYOUT_STATE.magneticSnap,
       setMagneticSnap: (enabled) => set({ magneticSnap: enabled }),
-      placementMode: DEFAULT_PERSISTED_EDITOR_LAYOUT_STATE.placementMode,
-      setPlacementMode: (placementMode) => set({ placementMode }),
       snappingModeByContext: DEFAULT_PERSISTED_EDITOR_LAYOUT_STATE.snappingModeByContext,
       setSnappingMode: (context, mode) =>
         set((state) => ({
@@ -1722,7 +1710,6 @@ const useEditor = create<EditorState>()(
         floorplanSelectionTool: state.floorplanSelectionTool,
         gridSnapStep: state.gridSnapStep,
         magneticSnap: state.magneticSnap,
-        placementMode: state.placementMode,
         lastMeasurementKind: state.lastMeasurementKind,
         snappingModeByContext: state.snappingModeByContext,
         continuationByContext: state.continuationByContext,
