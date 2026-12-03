@@ -16,7 +16,7 @@ import { levelSeparatorLines } from './separator-lines'
  * drawing starts. Stored as the wall's continuation mode (persisted with the
  * editor preferences), so the choice survives tool switches and reloads.
  */
-export type WallDrawVariant = 'rectangle' | 'walls'
+export type WallDrawVariant = 'rectangle' | 'polygon' | 'walls'
 
 export type WallDrawVariantInfo = {
   id: WallDrawVariant
@@ -33,25 +33,36 @@ export type WallDrawVariantInfo = {
 
 export const WALL_DRAW_VARIANTS: readonly WallDrawVariantInfo[] = [
   {
-    id: 'walls',
-    mode: 'single',
-    label: 'By wall',
-    title: /* i18n */ { id: 'editor.lib.wallDrawVariant.walls', message: 'Walls' },
-    iconSrc: '/icons/wall.webp',
-    caption: {
-      lead: 'Click each corner,',
-      rest: 'then the first one again to close a room. Enter or Esc keeps the walls open.',
-    },
-  },
-  {
     id: 'rectangle',
     mode: 'rectangle',
-    label: 'By rectangle',
+    label: 'Rectangle',
     title: /* i18n */ { id: 'editor.lib.wallDrawVariant.rectangleRoom', message: 'Rectangle room' },
     iconSrc: '/icons/room.webp',
     caption: {
       lead: 'Click two corners',
       rest: 'on the grid. Walls, floor and ceiling are created together.',
+    },
+  },
+  {
+    id: 'polygon',
+    mode: 'room',
+    label: 'Polygon',
+    title: /* i18n */ { id: 'editor.lib.wallDrawVariant.polygonRoom', message: 'Polygon room' },
+    iconSrc: '/icons/polygon-room.webp',
+    caption: {
+      lead: 'Click each corner,',
+      rest: 'then the first one again to close. For L-shapes and angled rooms.',
+    },
+  },
+  {
+    id: 'walls',
+    mode: 'single',
+    label: 'Walls',
+    title: /* i18n */ { id: 'editor.lib.wallDrawVariant.walls', message: 'Walls' },
+    iconSrc: '/icons/wall.webp',
+    caption: {
+      lead: 'Draw one wall at a time.',
+      rest: 'Close a loop and it becomes a room; leave it open for partitions.',
     },
   },
 ]
@@ -60,12 +71,10 @@ export const WALL_DRAW_IDLE_CAPTION =
   'Pick a shape to start. Every room brings its own walls, floor and ceiling.'
 
 export function getWallDrawVariantInfo(variant: WallDrawVariant): WallDrawVariantInfo {
-  return WALL_DRAW_VARIANTS.find((info) => info.id === variant) ?? WALL_DRAW_VARIANTS[0]!
+  return WALL_DRAW_VARIANTS.find((info) => info.id === variant) ?? WALL_DRAW_VARIANTS[1]!
 }
 
 export function wallDrawVariantOf(mode: ContinuationMode): WallDrawVariant {
-  // The retired Polygon mode draws as Walls.
-  if (mode === 'room') return 'walls'
   return WALL_DRAW_VARIANTS.find((info) => info.mode === mode)?.id ?? 'rectangle'
 }
 

@@ -17,7 +17,7 @@ describe('canopy continuation', () => {
 
 describe('wall drawing mode', () => {
   test('is picked in the Build panel, never cycled by C or a HUD chip', () => {
-    expect(CONTINUATION_PROFILES.wall.options).toEqual(['single', 'rectangle'])
+    expect(CONTINUATION_PROFILES.wall.options).toEqual(['room', 'single', 'rectangle'])
     expect(keyCyclableContinuationContext('wall')).toBeNull()
   })
 

@@ -1063,8 +1063,6 @@ export {
   addWallPolygonDraftCorner,
   commitWallPolygonDraft,
   discardWallPolygonDraft,
-  finishWallPolygonDraft,
-  isWallPolygonDraftOpen,
   startWallPolygonDraft,
   wallPolygonDraftWalls,
 } from './lib/wall-polygon-draft'
@@ -1074,6 +1072,7 @@ export {
   startWallPull,
   useWallPullRun,
   type WallPullRun,
+  wallDraftIsRun,
   wallPullTypePatch,
 } from './lib/wall-pull'
 export {
