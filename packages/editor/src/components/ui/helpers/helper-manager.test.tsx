@@ -297,6 +297,12 @@ describe('Comment tool HUD', () => {
       expect(html).toContain(label)
     }
     expect(html).not.toContain('More shortcuts')
+    const textOf = (value: { message?: string } | string | undefined) =>
+      typeof value === 'string' ? value : value?.message
+    expect(hints[0]?.keys).toEqual(['Enter'])
+    expect(textOf(hints[0]?.label)).toBe('Ask Architect')
+    expect(hints[1]?.keys).toEqual(['Cmd/Ctrl', 'Enter'])
+    expect(textOf(hints[1]?.label)).toBe('Save comment')
     expect(hints.find((hint) => hint.keys.includes('Shift'))?.active).toBe(true)
 
     const nativeBubbleHints = commentToolHints({
