@@ -11,7 +11,13 @@ import { useViewer } from '@pascal-app/viewer'
 import React, { type ReactNode } from 'react'
 import { renderToStaticMarkup } from 'react-dom/server'
 import { control, renderPanelControls, sections } from '../__tests__/panel-controls'
-import { computeScaleForDimension, editableDimensionAxes, MIN_ITEM_SCALE } from './dimensions'
+import {
+  computeScaleForDimension,
+  editableDimensionAxes,
+  MAX_ITEM_SCALE,
+  MIN_ITEM_SCALE,
+  sameScale,
+} from './dimensions'
 import ItemPanel from './panel'
 
 function makeItem(overrides: Partial<ItemNode> = {}): ItemNode {
@@ -69,6 +75,35 @@ describe('item physical dimension scale math (#1307)', () => {
 
     const clamped = computeScaleForDimension([2, 1, 1], [1, 1, 1], 0, 0.001, false)
     expect(clamped).toEqual([MIN_ITEM_SCALE, 1, 1])
+  })
+
+  test('stays within the Scale control bounds and rejects a non-finite quotient', () => {
+    expect(computeScaleForDimension([1, 1, 1], [1, 1, 1], 0, 50, false)).toEqual([
+      MAX_ITEM_SCALE,
+      1,
+      1,
+    ])
+    // Locked: the widest axis reaches the maximum first and stops the shared factor there.
+    expect(computeScaleForDimension([1, 1, 1], [1, 2, 1], 0, 50, true)).toEqual([5, 10, 5])
+    expect(computeScaleForDimension([Number.MIN_VALUE, 1, 1], [1, 1, 1], 0, 1, false)).toBeNull()
+  })
+
+  test('the aspect lock keeps proportions when an axis is at the minimum', () => {
+    expect(computeScaleForDimension([1, 1, 1], [1, MIN_ITEM_SCALE, 1], 0, 0.5, true)).toEqual([
+      1,
+      MIN_ITEM_SCALE,
+      1,
+    ])
+    expect(computeScaleForDimension([1, 1, 1], [1, 0.02, 1], 0, 0.25, true)).toEqual([
+      0.5,
+      MIN_ITEM_SCALE,
+      0.5,
+    ])
+  })
+
+  test('sameScale treats a round-trip through division as equal', () => {
+    expect(sameScale([0.14 / 1.4, 1, 1], [0.1, 1, 1])).toBe(true)
+    expect(sameScale([0.1001, 1, 1], [0.1, 1, 1])).toBe(false)
   })
 
   test('guards against missing, zero, negative, or non-finite asset dimensions', () => {
@@ -216,6 +251,58 @@ describe('ItemPanel editable dimensions (#1307)', () => {
       cancelCtrl.onCancel?.()
       expect(liveItem(item.id).scale).toEqual([1, 1, 1])
       expect(useScene.temporal.getState().pastStates.length).toBe(beforeCancelPast)
+    } finally {
+      useScene.temporal.getState().resume()
+    }
+  })
+
+  test('retyping a width that round-trips through the base dimension records no undo step', () => {
+    const item = makeItem({
+      scale: [0.1, 0.1, 0.1],
+      asset: { ...makeItem().asset, dimensions: [1.4, 0.75, 0.9] },
+    })
+    selectItem(item)
+    const beforePast = useScene.temporal.getState().pastStates.length
+    const widthCtrl = control(
+      renderPanelControls(<ItemPanel />),
+      'SliderControl',
+      'Dimensions',
+      'Width',
+    )
+    widthCtrl.onChange(0.14)
+    widthCtrl.onCommit?.(0.14)
+    expect(liveItem(item.id).scale).toEqual([0.1, 0.1, 0.1])
+    expect(useScene.temporal.getState().pastStates.length).toBe(beforePast)
+  })
+
+  test('cancelling a drag after a selection change restores the item the drag started on', () => {
+    const first = makeItem()
+    const second = makeItem({ id: 'item_dim_other' as ItemNode['id'] })
+    selectItem(first)
+    useScene.getState().createNode(second)
+    useScene.temporal.getState().clear()
+
+    try {
+      useScene.temporal.getState().pause()
+      const dragCtrl = control(
+        renderPanelControls(<ItemPanel />),
+        'SliderControl',
+        'Dimensions',
+        'Width',
+      )
+      dragCtrl.onDragStart?.()
+      dragCtrl.onChange(0.9)
+      expect(liveItem(first.id).scale).toEqual([0.5, 0.5, 0.5])
+
+      useViewer.getState().setSelection({ selectedIds: [second.id] })
+      renderPanelControls(<ItemPanel />)
+      // The slider keyed by the first item unmounts: it resumes history, then cancels.
+      useScene.temporal.getState().resume()
+      dragCtrl.onCancel?.()
+
+      expect(liveItem(first.id).scale).toEqual([1, 1, 1])
+      expect(liveItem(second.id).scale).toEqual([1, 1, 1])
+      expect(useScene.temporal.getState().pastStates.length).toBe(0)
     } finally {
       useScene.temporal.getState().resume()
     }

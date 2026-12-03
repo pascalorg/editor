@@ -1,7 +1,24 @@
+/** Bounds on each axis's scale magnitude, shared by the Scale and Dimensions controls. */
 export const MIN_ITEM_SCALE = 0.01
+export const MAX_ITEM_SCALE = 10
 
 export type DimensionAxis = 0 | 1 | 2
 export type Vec3Tuple = [number, number, number]
+
+const SCALE_TOLERANCE = 1e-9
+
+/** Equal within a relative tolerance, so a typed value that round-trips through a division is a no-op. */
+export function sameScale(a: readonly number[], b: readonly number[]): boolean {
+  return [0, 1, 2].every((axis) => {
+    const x = a[axis]!
+    const y = b[axis]!
+    return Math.abs(x - y) <= SCALE_TOLERANCE * Math.max(1, Math.abs(x), Math.abs(y))
+  })
+}
+
+function clampMagnitude(value: number): number {
+  return Math.min(MAX_ITEM_SCALE, Math.max(MIN_ITEM_SCALE, value))
+}
 
 export function isValidAssetDimension(value: unknown): value is number {
   return typeof value === 'number' && Number.isFinite(value) && value > 0
@@ -31,9 +48,11 @@ export function editableDimensionAxes(
  * - When `uniform` is `false`, updates only `axis` to `requested / baseDim`.
  * - When `uniform` is `true`, scales all three axes by the same factor so the
  *   item keeps its aspect ratio (for uniformly scaled items this sets all three
- *   axes to `requested / baseDim`).
- * - Preserves each axis sign (for mirrored items) and clamps magnitudes to at
- *   least `MIN_ITEM_SCALE`.
+ *   axes to `requested / baseDim`). The factor is limited so no axis leaves
+ *   `[MIN_ITEM_SCALE, MAX_ITEM_SCALE]`; the edited axis then stops short of
+ *   the request rather than the proportions changing.
+ * - Preserves each axis sign (for mirrored items) and keeps every magnitude
+ *   within `[MIN_ITEM_SCALE, MAX_ITEM_SCALE]`.
  */
 export function computeScaleForDimension(
   assetDimensions: readonly number[] | undefined | null,
@@ -47,44 +66,25 @@ export function computeScaleForDimension(
   if (!isValidAssetDimension(baseDim)) return null
   if (!Number.isFinite(requestedDimension) || requestedDimension <= 0) return null
 
-  const nextAxisMagnitude = Math.max(MIN_ITEM_SCALE, requestedDimension / baseDim)
-  const axisSign = currentScale[axis] < 0 ? -1 : 1
+  const requestedMagnitude = requestedDimension / baseDim
+  if (!Number.isFinite(requestedMagnitude)) return null
+  const sign = (value: number) => (value < 0 ? -1 : 1)
 
   if (!uniform) {
     const next: Vec3Tuple = [currentScale[0], currentScale[1], currentScale[2]]
-    next[axis] = axisSign * nextAxisMagnitude
+    next[axis] = sign(currentScale[axis]) * clampMagnitude(requestedMagnitude)
     return next
   }
 
-  const magnitudes: Vec3Tuple = [
-    Math.abs(currentScale[0]),
-    Math.abs(currentScale[1]),
-    Math.abs(currentScale[2]),
-  ]
-  const currentAxisMagnitude = magnitudes[axis]
-  if (!Number.isFinite(currentAxisMagnitude) || currentAxisMagnitude <= 0) {
-    return [
-      (currentScale[0] < 0 ? -1 : 1) * nextAxisMagnitude,
-      (currentScale[1] < 0 ? -1 : 1) * nextAxisMagnitude,
-      (currentScale[2] < 0 ? -1 : 1) * nextAxisMagnitude,
-    ]
+  const magnitudes = currentScale.map(Math.abs) as Vec3Tuple
+  if (magnitudes.some((magnitude) => !Number.isFinite(magnitude) || magnitude <= 0)) {
+    const magnitude = clampMagnitude(requestedMagnitude)
+    return currentScale.map((value) => sign(value) * magnitude) as Vec3Tuple
   }
 
-  const isUniformCurrent = magnitudes[0] === magnitudes[1] && magnitudes[1] === magnitudes[2]
-  if (isUniformCurrent) {
-    return [
-      (currentScale[0] < 0 ? -1 : 1) * nextAxisMagnitude,
-      (currentScale[1] < 0 ? -1 : 1) * nextAxisMagnitude,
-      (currentScale[2] < 0 ? -1 : 1) * nextAxisMagnitude,
-    ]
-  }
-
-  const factor = nextAxisMagnitude / currentAxisMagnitude
-  const next: Vec3Tuple = [
-    (currentScale[0] < 0 ? -1 : 1) * Math.max(MIN_ITEM_SCALE, magnitudes[0] * factor),
-    (currentScale[1] < 0 ? -1 : 1) * Math.max(MIN_ITEM_SCALE, magnitudes[1] * factor),
-    (currentScale[2] < 0 ? -1 : 1) * Math.max(MIN_ITEM_SCALE, magnitudes[2] * factor),
-  ]
-  next[axis] = axisSign * nextAxisMagnitude
-  return next
+  // One factor for every axis, limited by whichever axis reaches a bound first.
+  const lowest = Math.max(...magnitudes.map((magnitude) => MIN_ITEM_SCALE / magnitude))
+  const highest = Math.min(...magnitudes.map((magnitude) => MAX_ITEM_SCALE / magnitude))
+  const factor = Math.min(highest, Math.max(lowest, requestedMagnitude / magnitudes[axis]))
+  return currentScale.map((value, index) => sign(value) * magnitudes[index]! * factor) as Vec3Tuple
 }

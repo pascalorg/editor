@@ -27,7 +27,9 @@ import {
   computeScaleForDimension,
   type DimensionAxis,
   editableDimensionAxes,
+  MAX_ITEM_SCALE,
   MIN_ITEM_SCALE,
+  sameScale,
   type Vec3Tuple,
 } from './dimensions'
 
@@ -58,12 +60,13 @@ export default function ItemPanel() {
   const [uniformScale, setUniformScale] = useState(true)
   const nodeRef = useRef(node)
   nodeRef.current = node
-  const dragStateRef = useRef<{ origin: Vec3Tuple; changed: boolean } | null>(null)
-  const lastSelectedIdRef = useRef(selectedId)
-  if (lastSelectedIdRef.current !== selectedId) {
-    lastSelectedIdRef.current = selectedId
-    dragStateRef.current = null
-  }
+  // The item a gesture started on: a selection change mid-gesture remounts the dimension
+  // sliders (keyed by item), whose cancel then restores this item, not the newly selected one.
+  const dragStateRef = useRef<{
+    itemId: ItemNode['id']
+    origin: Vec3Tuple
+    changed: boolean
+  } | null>(null)
 
   const handleUpdate = useCallback(
     (updates: Partial<ItemNode>) => {
@@ -87,9 +90,23 @@ export default function ItemPanel() {
     const n = nodeRef.current
     if (!n) return
     dragStateRef.current = {
+      itemId: n.id,
       origin: [n.scale[0], n.scale[1], n.scale[2]],
       changed: false,
     }
+  }, [])
+
+  const restoreDragOrigin = useCallback((drag: { itemId: ItemNode['id']; origin: Vec3Tuple }) => {
+    const wasTracking = useScene.temporal.getState().isTracking
+    if (wasTracking) useScene.temporal.getState().pause()
+    const item = useScene.getState().nodes[drag.itemId] as ItemNode | undefined
+    if (item) {
+      useScene.getState().updateNode(drag.itemId, { scale: drag.origin })
+      if (item.asset.attachTo === 'wall' && item.parentId) {
+        requestAnimationFrame(() => useScene.getState().markDirty(item.parentId as AnyNode['id']))
+      }
+    }
+    if (wasTracking) useScene.temporal.getState().resume()
   }, [])
 
   const handleDimensionChange = useCallback(
@@ -105,12 +122,7 @@ export default function ItemPanel() {
         requestedDimension,
         uniformScale,
       )
-      if (
-        !nextScale ||
-        (nextScale[0] === n.scale[0] && nextScale[1] === n.scale[1] && nextScale[2] === n.scale[2])
-      ) {
-        return
-      }
+      if (!nextScale || sameScale(nextScale, n.scale)) return
       if (drag) drag.changed = true
       handleUpdate({ scale: nextScale })
     },
@@ -135,34 +147,20 @@ export default function ItemPanel() {
         finalDimension,
         uniformScale,
       )
-      if (
-        !nextScale ||
-        (nextScale[0] === origin[0] && nextScale[1] === origin[1] && nextScale[2] === origin[2])
-      ) {
-        useScene.temporal.getState().pause()
-        handleUpdate({ scale: origin })
-        useScene.temporal.getState().resume()
-        return
-      }
       // Restore the exact pre-drag scale while history tracking is paused so
       // the final write records a single undo entry back to `origin`.
-      useScene.temporal.getState().pause()
-      handleUpdate({ scale: origin })
-      useScene.temporal.getState().resume()
+      restoreDragOrigin(drag)
+      if (!nextScale || sameScale(nextScale, origin)) return
       handleUpdate({ scale: nextScale })
     },
-    [handleUpdate, uniformScale],
+    [handleUpdate, restoreDragOrigin, uniformScale],
   )
 
   const handleDimensionCancel = useCallback(() => {
     const drag = dragStateRef.current
     dragStateRef.current = null
-    if (!drag?.changed) return
-    const wasTracking = useScene.temporal.getState().isTracking
-    if (wasTracking) useScene.temporal.getState().pause()
-    handleUpdate({ scale: drag.origin })
-    if (wasTracking) useScene.temporal.getState().resume()
-  }, [handleUpdate])
+    if (drag?.changed) restoreDragOrigin(drag)
+  }, [restoreDragOrigin])
 
   const handleClose = useCallback(() => {
     setSelection({ selectedIds: [] })
@@ -344,10 +342,10 @@ export default function ItemPanel() {
                 </sub>
               </>
             }
-            max={10}
-            min={0.01}
+            max={MAX_ITEM_SCALE}
+            min={MIN_ITEM_SCALE}
             onChange={(value) => {
-              const v = Math.max(0.01, value)
+              const v = Math.max(MIN_ITEM_SCALE, value)
               handleUpdate({ scale: [v, v, v] })
             }}
             precision={2}
@@ -365,10 +363,12 @@ export default function ItemPanel() {
                   </sub>
                 </>
               }
-              max={10}
-              min={0.01}
+              max={MAX_ITEM_SCALE}
+              min={MIN_ITEM_SCALE}
               onChange={(value) =>
-                handleUpdate({ scale: [Math.max(0.01, value), node.scale[1], node.scale[2]] })
+                handleUpdate({
+                  scale: [Math.max(MIN_ITEM_SCALE, value), node.scale[1], node.scale[2]],
+                })
               }
               precision={2}
               step={0.1}
@@ -383,10 +383,12 @@ export default function ItemPanel() {
                   </sub>
                 </>
               }
-              max={10}
-              min={0.01}
+              max={MAX_ITEM_SCALE}
+              min={MIN_ITEM_SCALE}
               onChange={(value) =>
-                handleUpdate({ scale: [node.scale[0], Math.max(0.01, value), node.scale[2]] })
+                handleUpdate({
+                  scale: [node.scale[0], Math.max(MIN_ITEM_SCALE, value), node.scale[2]],
+                })
               }
               precision={2}
               step={0.1}
@@ -401,10 +403,12 @@ export default function ItemPanel() {
                   </sub>
                 </>
               }
-              max={10}
-              min={0.01}
+              max={MAX_ITEM_SCALE}
+              min={MIN_ITEM_SCALE}
               onChange={(value) =>
-                handleUpdate({ scale: [node.scale[0], node.scale[1], Math.max(0.01, value)] })
+                handleUpdate({
+                  scale: [node.scale[0], node.scale[1], Math.max(MIN_ITEM_SCALE, value)],
+                })
               }
               precision={2}
               step={0.1}
@@ -452,8 +456,9 @@ export default function ItemPanel() {
             </div>
             {editableAxes.map((axis) => (
               <SliderControl
-                key={axis}
+                key={`${node.id}:${axis}`}
                 label={axisLabels[axis]}
+                max={node.asset.dimensions[axis] * MAX_ITEM_SCALE}
                 min={node.asset.dimensions[axis] * MIN_ITEM_SCALE}
                 onCancel={handleDimensionCancel}
                 onChange={(value) => handleDimensionChange(axis, value)}
