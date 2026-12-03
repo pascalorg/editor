@@ -403,7 +403,9 @@ function SettingsTabList({
   return (
     <div
       aria-label="Settings sections"
-      className="flex shrink-0 gap-1 overflow-x-auto border-border/60 border-b"
+      // The baseline is an inset shadow, under the tabs' underlines: a border they overlap would
+      // overflow the row by a pixel and give it a vertical scrollbar.
+      className="flex shrink-0 gap-1 overflow-x-auto overflow-y-hidden shadow-[inset_0_-1px_0] shadow-border/60 [scrollbar-width:none]"
       onKeyDown={moveFocus}
       role="tablist"
     >
@@ -414,7 +416,7 @@ function SettingsTabList({
             aria-controls={`${panelId}-panel-${tab}`}
             aria-selected={selected}
             className={cn(
-              '-mb-px shrink-0 border-b-2 px-2.5 pt-1 pb-2 font-medium text-sm transition-colors focus-visible:outline-2 focus-visible:outline-ring',
+              'shrink-0 border-b-2 px-2.5 pt-1 pb-2 font-medium text-sm transition-colors focus-visible:outline-2 focus-visible:outline-ring',
               selected
                 ? 'border-foreground text-foreground'
                 : 'border-transparent text-muted-foreground hover:text-foreground',
