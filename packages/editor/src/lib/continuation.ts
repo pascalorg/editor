@@ -16,22 +16,22 @@ export const CONTINUATION_PROFILES: Record<
     chosenInPanel?: boolean
   }
 > = {
-  // The wall tool's drawing mode: a chain that closes into a room ('room', the
-  // Build panel's Polygon), one wall per two clicks ('single', Walls), or a
+  // The wall tool's drawing mode: a chain of walls that closes into a room or
+  // stops open on Enter / Esc ('single', the Build panel's Walls), or a
   // two-corner box of four walls ('rectangle', Rectangle). The last one picked
-  // is what B arms; Rectangle until one is.
+  // is what B arms; Rectangle until one is. The retired Polygon mode ('room')
+  // reads as Walls (`migrateContinuationMode`).
   wall: {
-    options: ['room', 'single', 'rectangle'],
+    options: ['single', 'rectangle'],
     default: 'rectangle',
     labels: {
-      room: /* i18n */ { id: 'editor.lib.continuation.polygonRoom', message: 'Polygon room' },
       single: /* i18n */ { id: 'editor.lib.continuation.walls', message: 'Walls' },
       rectangle: /* i18n */ {
         id: 'editor.lib.continuation.rectangleRoom',
         message: 'Rectangle room',
       },
     },
-    icons: { room: 'lucide:pentagon', single: 'lucide:minus', rectangle: 'lucide:square' },
+    icons: { single: 'lucide:pentagon', rectangle: 'lucide:square' },
     chosenInPanel: true,
   },
   fence: {

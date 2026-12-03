@@ -23,14 +23,15 @@ import { visibleScene } from '../store/view-layout'
 import { sfxEmitter } from './sfx-bus'
 
 /**
- * A Polygon room is draft state until it completes: its corners live in
- * `useFloorplanDraftPreview.wallPolygonDraftPoints` (drawn by the 3D tool and
- * the plan as ghosts) and no wall is written. Completing it — closing on the
- * first corner, sealing or teeing into existing walls, or a double-click —
- * writes every wall in one `applyNodeChanges` batch: one undo step, one scene
- * commit, and room detection derives the floor and ceiling from it. Esc, a
- * tool / shape / level change or a history command just drops the draft; the
- * scene, history, autosave and collaboration never saw it.
+ * A chain of plain walls (the Build panel's Walls) is draft state until it
+ * completes: its corners live in `useFloorplanDraftPreview.wallPolygonDraftPoints`
+ * (drawn by the 3D tool and the plan as ghosts) and no wall is written.
+ * Completing it — closing on the first corner, sealing or teeing into existing
+ * walls, a double-click, or Enter / Esc (`finishWallPolygonDraft`, which keeps
+ * it open) — writes every wall in one `applyNodeChanges` batch: one undo step,
+ * one scene commit, and room detection derives the floor and ceiling from a
+ * closed one. A tool / shape / level change or a history command just drops
+ * the draft; the scene, history, autosave and collaboration never saw it.
  *
  * One draft at a time: the 3D wall tool owns it, or the plan in 2D-only view.
  */
@@ -237,6 +238,19 @@ export function addWallPolygonDraftCorner(corner: WallPlanPoint): WallPolygonCor
   // answered by the build cue of the commit that follows.
   if (!joins) sfxEmitter.emit('sfx:structure-build-start')
   return joins ? 'joined' : 'open'
+}
+
+/**
+ * Enter / Esc on an open chain: writes the walls placed so far, left open, and
+ * tells the drafting tools to end their chain (`tool:cancel`). False when there
+ * is no side to keep — only a first corner, or no draft — so the key does what
+ * it otherwise would.
+ */
+export function finishWallPolygonDraft(): boolean {
+  if (!draft || points().length < 2) return false
+  commitWallPolygonDraft()
+  emitter.emit('tool:cancel')
+  return true
 }
 
 /**

@@ -163,11 +163,11 @@ export const wallEditContribution: NodeEditContribution<typeof WallNode> = {
     {
       key: 'Left click',
       label: 'Add a corner · click the first to close',
-      visible: whenWallVariant('polygon'),
+      visible: whenWallVariant('walls'),
     },
-    { key: 'Left click', label: 'Set wall start / end', visible: whenWallVariant('walls') },
-    // A started Polygon room holds square; Alt lets it go.
-    { key: 'Alt', label: 'Free angle', visible: whenWallVariant('polygon') },
+    // A started chain holds square; Alt lets it go.
+    { key: 'Alt', label: 'Free angle', visible: whenWallVariant('walls') },
+    { key: 'Enter', label: 'Keep the walls open', visible: whenWallVariant('walls') },
     { key: 'Esc', label: 'Cancel' },
   ],
   // The split session (`split-session.ts`) is the wall's own reshape; the HUD

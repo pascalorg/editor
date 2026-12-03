@@ -20,6 +20,7 @@ import {
   addWallPolygonDraftCorner,
   commitWallPolygonDraft,
   discardWallPolygonDraft,
+  finishWallPolygonDraft,
   isWallPolygonDraftOpen,
   startWallPolygonDraft,
   wallPolygonDraftWalls,
@@ -121,7 +122,7 @@ describe('Polygon room draft', () => {
     }
   })
 
-  test('Esc just drops the draft', () => {
+  test('discarding just drops the draft', () => {
     const before = useScene.getState().nodes
     drawThreeSides()
     discardWallPolygonDraft()
@@ -161,6 +162,34 @@ describe('Polygon room draft', () => {
     expect(walls()).toHaveLength(3)
     expect(history()).toEqual({ past: 1, future: 0 })
     expect(commits).toBe(1)
+  })
+
+  test('Enter / Esc keeps the open walls placed so far and ends the drafting chain', () => {
+    let toolCancels = 0
+    const onCancel = () => {
+      toolCancels += 1
+    }
+    emitter.on('tool:cancel', onCancel)
+    try {
+      startWallPolygonDraft(levelId, [0, 0])
+      addWallPolygonDraftCorner([4, 0])
+      expect(finishWallPolygonDraft()).toBe(true)
+      expect(isWallPolygonDraftOpen()).toBe(false)
+      expect(walls()).toHaveLength(2)
+      expect(history()).toEqual({ past: 1, future: 0 })
+      expect(toolCancels).toBe(1)
+    } finally {
+      emitter.off('tool:cancel', onCancel)
+    }
+  })
+
+  test('Enter / Esc with only a first corner keeps nothing and leaves the key to cancel', () => {
+    startWallPolygonDraft(levelId, [0, 0])
+    expect(finishWallPolygonDraft()).toBe(false)
+    expect(isWallPolygonDraftOpen()).toBe(true)
+    expect(sceneWrites).toBe(0)
+    discardWallPolygonDraft()
+    expect(finishWallPolygonDraft()).toBe(false)
   })
 
   test('a double-click keeps an open polygon as drawn', () => {

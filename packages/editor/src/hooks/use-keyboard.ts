@@ -44,6 +44,7 @@ import { armToolShortcut, toolShortcutForKey } from '../lib/tool-shortcuts'
 import { leaveUnitFocus } from '../lib/units'
 import { subscribeWallKindReset } from '../lib/wall-draw-variant'
 import { isWallNudgeKey, nudgeSelectedWall } from '../lib/wall-nudge'
+import { finishWallPolygonDraft } from '../lib/wall-polygon-draft'
 import useDeleteConfirmation from '../store/use-delete-confirmation'
 import useEditor, { getActiveContinuationContext, getActiveSnapContext } from '../store/use-editor'
 import useInteractionScope, {
@@ -506,9 +507,22 @@ export const useKeyboard = ({
           return
         }
 
+        // An open wall chain with a side placed keeps its walls, open; the tool stays armed.
+        if (finishWallPolygonDraft()) return
+
         // Only switch to select mode if no tool had an active mid-action to cancel.
         // (e.g. mid-wall draw or mid-slab polygon should only cancel the action, not exit the tool)
         cancelActiveTool()
+      } else if (
+        e.key === 'Enter' &&
+        !e.repeat &&
+        useEditor.getState().mode === 'build' &&
+        useEditor.getState().tool === 'wall'
+      ) {
+        // Enter ends a wall chain: a plain-wall draft is written as it stands, open; an
+        // invisible-wall or railing chain already wrote its walls and just stops.
+        e.preventDefault()
+        if (!finishWallPolygonDraft()) emitter.emit('tool:cancel')
       } else if (!e.metaKey && !e.ctrlKey && switchPhaseFromShortcut(e.key)) {
         e.preventDefault()
       } else if (e.key === 'f' && !e.metaKey && !e.ctrlKey) {

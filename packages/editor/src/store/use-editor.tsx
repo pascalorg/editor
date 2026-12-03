@@ -873,6 +873,8 @@ function migrateContinuationMode(
   value: unknown,
   context: ContinuationContext,
 ): ContinuationMode | null {
+  // Polygon room folded into Walls, which now draws the same closable chain.
+  if (context === 'wall' && value === 'room') return 'single'
   const profile = CONTINUATION_PROFILES[context]
   return profile.options.includes(value as ContinuationMode) ? (value as ContinuationMode) : null
 }
