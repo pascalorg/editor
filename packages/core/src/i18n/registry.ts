@@ -87,6 +87,19 @@ function mergedMessages(requestedLocale: string): Messages {
   return messages
 }
 
+function hasPluralSelection(message: unknown): boolean {
+  if (!Array.isArray(message)) return false
+  return message.some(
+    (token) =>
+      Array.isArray(token) &&
+      (token[1] === 'plural' ||
+        token[1] === 'selectordinal' ||
+        (token[2] !== null &&
+          typeof token[2] === 'object' &&
+          Object.values(token[2] as Record<string, unknown>).some(hasPluralSelection))),
+  )
+}
+
 function warnMissing(key: string, requestedLocale: string): void {
   if (!isDevelopment() || requestedLocale === 'en') return
   const warningId = `${requestedLocale}:${key}`
@@ -113,10 +126,17 @@ export class PascalI18n {
   private locale: string
   private version = 0
 
+  private readonly activeTranslate: LinguiI18n['_']
+
   constructor(initialLocale = 'en') {
     this.locale = canonicalLocale(initialLocale)
     this.i18n = setupI18n()
     this.englishI18n = setupI18n()
+    // `i18n` is public, so its own `_`/`t` must resolve the same runtime as `scope._()`.
+    this.activeTranslate = this.i18n._.bind(this.i18n)
+    const translate = this._.bind(this) as LinguiI18n['_']
+    this.i18n._ = translate
+    this.i18n.t = translate
     this.refresh(false)
   }
 
@@ -182,25 +202,31 @@ export class PascalI18n {
   _(descriptor: MessageDescriptor): string
   _(id: string, values?: Values, options?: MessageOptions): string
   _(idOrDescriptor: string | MessageDescriptor, values?: Values, options?: MessageOptions): string {
-    const id = typeof idOrDescriptor === 'string' ? idOrDescriptor : idOrDescriptor.id
-    let runtime: LinguiI18n | undefined
+    const id = (typeof idOrDescriptor === 'string' ? idOrDescriptor : idOrDescriptor.id) ?? ''
+    let translate: LinguiI18n['_'] | undefined
     if (this.locale === 'en') {
-      runtime = this.englishI18n
+      translate = this.englishI18n._.bind(this.englishI18n)
     } else {
       for (const candidate of this.fallbackRuntimes) {
-        if (Object.hasOwn(candidate.i18n.messages, id)) {
-          runtime = candidate.i18n
-          break
-        }
+        const message = candidate.i18n.messages[id]
+        if (message === undefined || !Object.hasOwn(candidate.i18n.messages, id)) continue
+        // Lingui takes one locale for both plural rules and number/date formatting.
+        // Only a message that pluralizes needs its catalog's rules; any other keeps
+        // the active locale's formatting (the merged runtime holds the same message).
+        translate =
+          candidate.locale === this.locale || !hasPluralSelection(message)
+            ? this.activeTranslate
+            : candidate.i18n._.bind(candidate.i18n)
+        break
       }
     }
-    if (!runtime) {
+    if (!translate) {
       warnMissing(id, this.locale)
-      runtime = this.englishI18n
+      translate = this.englishI18n._.bind(this.englishI18n)
     }
     return typeof idOrDescriptor === 'string'
-      ? runtime._(idOrDescriptor, values, options)
-      : runtime._(idOrDescriptor)
+      ? translate(idOrDescriptor, values, options)
+      : translate(idOrDescriptor)
   }
 
   refresh(notify = true): void {

@@ -120,6 +120,9 @@ describe('message registry', () => {
     await registerMessages('pt', 'viewer', {
       'test.pt-fallback-plural': '{count, plural, one {# item} other {# itens}}',
     })
+    await registerMessages('pt', 'viewer', {
+      'test.pt-pt-override-plural': '{count, plural, one {# peça} other {# peças}}',
+    })
     await registerMessages('pt-PT', 'viewer', {
       'test.pt-pt-override-plural': '{count, plural, one {# artigo} other {# artigos}}',
     })
@@ -131,7 +134,7 @@ describe('message registry', () => {
         count: 0,
       }),
     ).toBe('0 item')
-    // Message came from `pt-PT`: must use `pt-PT`'s plural rules (0 -> "other").
+    // `pt-PT` overrides the `pt` message and keeps `pt-PT`'s plural rules (0 -> "other").
     expect(
       translate(
         'viewer.test.pt-pt-override-plural',
@@ -139,6 +142,32 @@ describe('message registry', () => {
         { count: 0 },
       ),
     ).toBe('0 artigos')
+  })
+
+  test('the public Lingui runtime resolves fallback plurals like the scope', async () => {
+    await registerMessages('pt', 'viewer', {
+      'test.pt-public-runtime-plural': '{count, plural, one {# item} other {# itens}}',
+    })
+    const scope = createI18n({ locale: 'pt-PT' })
+    const id = 'viewer.test.pt-public-runtime-plural'
+
+    expect(scope._(id, { count: 0 })).toBe('0 item')
+    expect(scope.i18n._(id, { count: 0 })).toBe('0 item')
+    expect(scope.i18n.t(id, { count: 0 })).toBe('0 item')
+    scope.destroy()
+  })
+
+  test('a regional locale keeps its own number formatting for a parent-catalog message', async () => {
+    await registerMessages('de', 'viewer', { 'test.de-amount': 'Betrag: {amount, number}' })
+    const swiss = createI18n({ locale: 'de-CH' })
+
+    expect(swiss._('viewer.test.de-amount', { amount: 1234.5 })).toBe(
+      `Betrag: ${new Intl.NumberFormat('de-CH').format(1234.5)}`,
+    )
+    expect(new Intl.NumberFormat('de-CH').format(1234.5)).not.toBe(
+      new Intl.NumberFormat('de').format(1234.5),
+    )
+    swiss.destroy()
   })
 
   test('notifies subscribers for locale and active-catalog changes', async () => {
