@@ -477,6 +477,32 @@ export function frameViewerCamera(
   }
 }
 
+function cameraHasProjection(camera: Camera, mode: 'perspective' | 'orthographic'): boolean {
+  return mode === 'orthographic'
+    ? (camera as OrthographicCamera).isOrthographicCamera === true
+    : (camera as PerspectiveCamera).isPerspectiveCamera === true
+}
+
+/**
+ * Frame a saved view in the projection it was saved in. When the camera has the other one, this
+ * asks for the saved projection instead and returns false: the caller frames the same event once
+ * controls over the matching camera mount.
+ */
+export function frameViewerCameraInProjection(
+  control: CameraControlsImpl,
+  camera: Camera,
+  event: CameraControlFrameEvent,
+  setCameraMode: (mode: 'perspective' | 'orthographic') => void,
+): boolean {
+  const mode = event.pose?.mode
+  if (mode && !cameraHasProjection(camera, mode)) {
+    setCameraMode(mode)
+    return false
+  }
+  frameViewerCamera(control, camera, event)
+  return true
+}
+
 // ── Breadcrumb ───────────────────────────────────────────────────────────────
 
 export type ViewerCrumb = {

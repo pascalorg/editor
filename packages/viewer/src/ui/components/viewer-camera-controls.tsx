@@ -12,7 +12,7 @@ import {
   type CameraTouches,
   cameraBindings,
 } from '../lib/camera-bindings'
-import { frameViewerCamera } from '../lib/viewer-selection'
+import { frameViewerCameraInProjection } from '../lib/viewer-selection'
 import { useViewerCameraNavigationSync } from './use-viewer-camera-navigation-sync'
 
 export type { CameraPointerAction }
@@ -94,13 +94,22 @@ export const ViewerCameraControls = ({
     })
   }, [site, glbActive, holdOpening])
 
-  // The bar, the floor list and the sidebar frame what they select.
+  // The bar, the floor list and the sidebar frame what they select. A saved view in the other
+  // projection switches it first and frames when the matching controls mount (`camera` changes).
+  const pendingFrame = useRef<CameraControlFrameEvent | null>(null)
   useEffect(() => {
-    const onFrame = (event: CameraControlFrameEvent) => {
+    const frame = (event: CameraControlFrameEvent) => {
       const control = controls.current
       if (!control) return
-      frameViewerCamera(control, camera, event)
+      pendingFrame.current = frameViewerCameraInProjection(control, camera, event, (mode) =>
+        useViewer.getState().setCameraMode(mode),
+      )
+        ? null
+        : event
     }
+    const pending = pendingFrame.current
+    if (pending) frame(pending)
+    const onFrame = (event: CameraControlFrameEvent) => frame(event)
     emitter.on('camera-controls:frame', onFrame)
     return () => emitter.off('camera-controls:frame', onFrame)
   }, [camera])
