@@ -37,12 +37,18 @@ export interface IfcConversionReport {
     skippedProperties: number
     orphanedSets: number
   }
+  /**
+   * Elements of an otherwise supported type that were left out entirely: no
+   * native converter claimed them and their own mesh had no triangle to keep.
+   */
+  unconverted: { ifcType: string; expressID: number }[]
 }
 
 export function emptyConversionReport(): IfcConversionReport {
   return {
     skippedGeometry: { transforms: 0, vertices: 0, triangles: 0, primitives: 0, elements: 0 },
     replaced: { unitFactor: false, originOffset: false, levelElevations: 0, normals: 0 },
+    unconverted: [],
   }
 }
 
@@ -57,6 +63,7 @@ export function conversionReportHasIssues(report: IfcConversionReport): boolean 
       skippedGeometry.elements +
       replaced.levelElevations >
       0 ||
+    report.unconverted.length > 0 ||
     replaced.unitFactor ||
     replaced.originOffset
   )

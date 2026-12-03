@@ -179,6 +179,60 @@ export class IfcBuilder {
     return { wall, placement }
   }
 
+  /**
+   * A stair with one decomposed IfcStairFlight. `withBody: false` authors the
+   * flight with no representation, the way many exporters write the steps on
+   * the IfcStair and leave the flight empty.
+   */
+  stair(
+    options: {
+      at?: Vec2
+      width?: number
+      run?: number
+      rise?: number
+      risers?: number
+      treads?: number
+      riserHeight?: number
+      treadLength?: number
+      withBody?: boolean
+    } = {},
+  ) {
+    const at = options.at ?? [0, 0]
+    const width = options.width ?? 1.0
+    const run = options.run ?? 4.2
+    const rise = options.rise ?? 2.9
+    const risers = options.risers ?? 16
+    const treads = options.treads ?? 15
+    const riserHeight = options.riserHeight ?? rise / risers
+    const treadLength = options.treadLength ?? run / treads
+    const placement = this.placement([at[0], at[1], 0])
+    const representation =
+      options.withBody === false
+        ? '$'
+        : `#${this.shape(
+            this.body(
+              [
+                [0, 0],
+                [width, 0],
+                [width, run],
+                [0, run],
+              ],
+              rise,
+            ),
+          )}`
+    const stair = this.add(
+      `IFCSTAIR(${this.guid()},$,'Stair',$,$,#${placement},${representation},$,.STRAIGHT_RUN_STAIR.)`,
+    )
+    const flight = this.add(
+      `IFCSTAIRFLIGHT(${this.guid()},$,'Flight',$,$,#${placement},$,$,${risers},${treads},${num(
+        riserHeight,
+      )},${num(treadLength)},.STRAIGHT.)`,
+    )
+    this.add(`IFCRELAGGREGATES(${this.guid()},$,$,$,#${stair},(#${flight}))`)
+    this.contained.push(stair)
+    return { stair, flight }
+  }
+
   /** A door centred `station` metres along the wall from its start. */
   door(host: { wall: number; placement: number }, station: number, width = 0.9, height = 2.1) {
     const axis2 = this.add(
