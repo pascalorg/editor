@@ -27,6 +27,9 @@ export const EDITOR_GRID_INPUT_NAME = 'pascal-editor-grid-input'
 // about to snap into lights up.
 const PLACEMENT_REVEAL_RADIUS = 12
 
+// Build tools that show the level's floor grid whatever their snapping mode.
+const LEVEL_GRID_TOOLS = new Set<string>(['wall', 'room', 'door', 'window'])
+
 const UP = new Vector3(0, 1, 0)
 // PlaneGeometry faces +Z; the oriented (wall-plane) lattice turns this normal
 // into the host's. The flat lattice is laid by `layHorizontalGrid`.
@@ -325,10 +328,20 @@ export const Grid = ({
     // from the interaction scope OR the armed build tool and is true only when
     // that context resolves to grid, so it IS the gate. (Previously this also
     // required a ghost in flight, so a merely-armed draft tool showed nothing.)
-    const snapPatchVisible = isGridSnapActive() || (immersive && getActiveSnapContext() !== null)
+    // Rooms (Walls / Rectangle), doors and windows always lay the floor grid of
+    // the level they place on — as stairs and roofs do — so the user sees which
+    // level they're working on, even when their snapping is lines or angles.
+    // Visual only: snapping keeps its own mode.
+    const editorState = useEditor.getState()
+    const levelGridToolArmed =
+      editorState.mode === 'build' &&
+      editorState.tool !== null &&
+      LEVEL_GRID_TOOLS.has(editorState.tool)
+    const snapPatchVisible =
+      isGridSnapActive() || levelGridToolArmed || (immersive && getActiveSnapContext() !== null)
     revealRadiusUniform.value = PLACEMENT_REVEAL_RADIUS
     baseAlphaUniform.value = 0
-    cellSizeUniform.value = useEditor.getState().gridSnapStep
+    cellSizeUniform.value = editorState.gridSnapStep
     patchAlphaUniform.value = 1.5
     gridRef.current.visible = snapPatchVisible
   })

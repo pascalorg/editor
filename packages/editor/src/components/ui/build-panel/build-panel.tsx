@@ -1,7 +1,6 @@
 'use client'
 
 import {
-  type BuildingNode,
   type LevelNode,
   type PascalI18n,
   useLocale,
@@ -10,9 +9,8 @@ import {
 } from '@pascal-app/core'
 import { useViewer } from '@pascal-app/viewer'
 import { localizedLevelName } from '@pascal-app/viewer/ui'
-import { ChevronRight } from 'lucide-react'
+import { ChevronRight, Layers } from 'lucide-react'
 import { type ComponentPropsWithoutRef, type ReactNode, useEffect, useState } from 'react'
-import { useShallow } from 'zustand/react/shallow'
 import { cn } from '../../../lib/utils'
 import {
   selectWallKind,
@@ -369,56 +367,36 @@ function BuildPanelWallKinds() {
 }
 
 /**
- * Which floor the Build tools place on: the viewer's selected level, shown so nobody builds on
- * the wrong floor by surprise. Picking another level here selects it in the viewer.
+ * Which floor the Build tools place on: the viewer's selected level, shown at the top of the Build
+ * tab so nobody builds on the wrong floor by surprise. Read-only — the level is picked in the
+ * viewer's level stack, and this follows it.
  */
 export function BuildPanelPlacementSection() {
   const i18n = usePascalI18n()
-  return (
-    <BuildPanelSection
-      id="placement"
-      title={i18n._({ id: 'editor.buildPanel.placement.title', message: 'Placement' })}
-    >
-      <PlacementLevelPicker />
-    </BuildPanelSection>
-  )
-}
-
-/** The level Build tools place on: the viewer's level, and picking one here selects it there. */
-function PlacementLevelPicker() {
-  const i18n = usePascalI18n()
   const locale = useLocale()
   const levelId = useViewer((state) => state.selection.levelId)
-  const buildingId = useViewer((state) => state.selection.buildingId)
-  const levels = useScene(
-    useShallow((state) => {
-      const building = buildingId
-        ? state.nodes[buildingId]
-        : Object.values(state.nodes).find((node) => node?.type === 'building')
-      if (building?.type !== 'building') return [] as LevelNode[]
-      return (building as BuildingNode).children
-        .map((id) => state.nodes[id])
-        .filter((node): node is LevelNode => node?.type === 'level')
-        .sort((a, b) => a.level - b.level)
-    }),
-  )
-  if (levels.length === 0) return null
+  const level = useScene((state) => (levelId ? state.nodes[levelId] : undefined))
+  const levelName =
+    level?.type === 'level' ? localizedLevelName(level as LevelNode, i18n, locale) : null
+  if (!levelName) return null
   return (
-    <label className="flex items-center justify-between gap-2 px-0.5 text-[12px] text-muted-foreground">
-      {i18n._({ id: 'editor.buildPanel.placement.placingOn', message: 'Placing on' })}
-      <select
-        className="min-w-0 rounded-full border border-border bg-raised px-3 py-1 text-[12px] text-foreground"
-        data-build-placement-level
-        onChange={(event) => useViewer.getState().setSelection({ levelId: event.target.value as LevelNode['id'] })}
-        value={levelId ?? ''}
-      >
-        {levelId ? null : <option value="" />}
-        {levels.map((level) => (
-          <option key={level.id} value={level.id}>
-            {localizedLevelName(level, i18n, locale)}
-          </option>
-        ))}
-      </select>
-    </label>
+    <div
+      aria-live="polite"
+      className="flex items-center gap-2.5 rounded-xl border border-violet-500/50 bg-violet-500/15 px-3 py-2.5"
+      data-build-group="placement"
+    >
+      <Layers aria-hidden className="size-4.5 shrink-0 text-violet-500" />
+      <div className="flex min-w-0 flex-col">
+        <span className="text-[11px] text-muted-foreground">
+          {i18n._({ id: 'editor.buildPanel.placement.placingOn', message: 'Placing on' })}
+        </span>
+        <span
+          className="truncate font-semibold text-[14px] text-foreground animate-in fade-in"
+          key={levelName}
+        >
+          {levelName}
+        </span>
+      </div>
+    </div>
   )
 }
