@@ -1,7 +1,12 @@
 'use client'
 
 import { emitter, type GridEvent, resolveSiteGround, usePascalI18n } from '@pascal-app/core'
-import { useEditor, useRegistryToolContext, visibleScene } from '@pascal-app/editor'
+import {
+  clearPlacementSurface,
+  useEditor,
+  useRegistryToolContext,
+  visibleScene,
+} from '@pascal-app/editor'
 import { Html } from '@react-three/drei'
 import { createPortal, useThree } from '@react-three/fiber'
 import { useCallback, useEffect, useMemo, useState } from 'react'
@@ -13,7 +18,7 @@ import {
 import { GardenGhost, GardenToolTarget } from '../shared/garden-draft-preview'
 import { applyGhost } from '../shared/ghost-materials'
 import { siteFrame } from '../shared/site-frame'
-import { gridEventSiteGround } from '../shared/site-pointer-ground'
+import { gridEventSiteGround, publishSiteGroundGrid } from '../shared/site-pointer-ground'
 import { buildTreeGeometry, disposeTreeResources } from './geometry'
 import {
   drawTreeSeed,
@@ -43,7 +48,9 @@ function useTreePlacementInput(
     const groundUnder = (event: Parameters<typeof gridEventSiteGround>[0]) => {
       const site = siteFrame(context.sceneApi, context.activeLevelId)?.site ?? null
       const ground = resolveSiteGround(site?.id, context.sceneApi.nodes())
-      return gridEventSiteGround(event, camera, canvas, site, ground)
+      const point = gridEventSiteGround(event, camera, canvas, site, ground)
+      publishSiteGroundGrid(point, ground)
+      return point
     }
     const owns = (target: EventTarget | null) =>
       ownsTreePlacement('3d', target) && !context.isCameraDragging()
@@ -87,6 +94,7 @@ function useTreePlacementInput(
     })
     return () => {
       emitter.off('grid:move', move)
+      clearPlacementSurface()
       unsubscribe()
       stopViewWatch()
     }

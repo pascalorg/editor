@@ -1,5 +1,6 @@
 import type { SiteNode } from '@pascal-app/core'
-import { type Camera, Raycaster, Vector2 } from 'three'
+import { publishPlacementSurface } from '@pascal-app/editor'
+import { type Camera, Raycaster, Vector2, Vector3 } from 'three'
 import { lawnPointerPoint } from '../lawn/tool-ground'
 
 type Point = [number, number]
@@ -75,5 +76,20 @@ export function gridEventSiteGround(
       event.position[0],
       event.position[2],
     ]
+  )
+}
+
+const GROUND_UP = new Vector3(0, 1, 0)
+const groundPointScratch = new Vector3()
+
+/**
+ * Lay the editor's snap grid on the Site ground at a garden tool's cursor, so the grid shows where
+ * the hedge, bed, rock or tree lands instead of the active floor's plane. The tool clears it
+ * (`clearPlacementSurface`) when it unmounts.
+ */
+export function publishSiteGroundGrid(point: Point, ground: Ground): void {
+  publishPlacementSurface(
+    groundPointScratch.set(point[0], ground.heightAt(point[0], point[1]), point[1]),
+    GROUND_UP,
   )
 }
