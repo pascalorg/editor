@@ -121,6 +121,11 @@ export interface IfcExportSummary {
   /** Exported building elements and spaces, by IFC class. */
   elements: Record<string, number>
   skipped: IfcExportSkip[]
+  /** Property sets re-emitted from node metadata and quantities written from space geometry. */
+  psets: { written: number; skipped: number }
+  quantities: { written: number; netFloorArea: number }
+  /** Spaces whose polygon the importer's room-first pass synthesised, not the source. */
+  spacesDerived: number
   /** The conventions this file was written with; a reader can tell clamp/miter from authored geometry. */
   settings: {
     junctionTrim: 'miter' | 'none'
@@ -337,6 +342,10 @@ export function buildIfcExport(input: IfcExportInput): IfcExportResult {
   const timestamp = input.timestamp ?? new Date()
   const projectName = input.projectName?.trim() || 'Pascal project'
   const excludedTypes = new Set(input.excludedNodeTypes ?? [])
+  const psetCounts = { written: 0, skipped: 0 }
+  let quantityCount = 0
+  let netFloorArea = 0
+  let spacesDerived = 0
   const junctionTrim = input.junctionTrim ?? 'miter'
   const wallTop = input.wallTop ?? 'attach'
 
@@ -485,6 +494,54 @@ export function buildIfcExport(input: IfcExportInput): IfcExportResult {
   )
 
   const productsByNodeId = new Map<string, StepRef[]>()
+  /**
+   * Re-emits what the importer parked in `metadata`: the source's property sets
+   * and element quantities, verbatim (scalar values only — see
+   * `element-properties.ts`). Sets this writer owns are skipped so a round trip
+   * does not duplicate them.
+   */
+  const storedProperties = (node: AnyNode, refs: StepRef[]) => {
+    const metadata = node.metadata as
+      | {
+          ifcPsets?: Record<string, Record<string, unknown>>
+          ifcQuantities?: Record<string, Record<string, { value?: number; kind?: string }>>
+        }
+      | undefined
+    for (const [name, properties] of Object.entries(metadata?.ifcPsets ?? {})) {
+      if (name === 'Pascal' || name.startsWith('Pset_Pascal')) continue
+      const entries: Array<[string, StepValue]> = []
+      for (const [propertyName, value] of Object.entries(properties ?? {})) {
+        // A bare real is read back as a string by some IFC readers; an explicit
+        // IFCREAL keeps it a number across the round trip.
+        if (typeof value === 'number' && Number.isFinite(value))
+          entries.push([propertyName, typed('IFCREAL', value)])
+        else if (typeof value === 'boolean') entries.push([propertyName, bool(value)])
+        else if (typeof value === 'string') entries.push([propertyName, label(value)])
+      }
+      if (entries.length === 0) {
+        psetCounts.skipped++
+        continue
+      }
+      model.propertySet(node.id, name, entries, refs)
+      psetCounts.written++
+    }
+    for (const [name, quantities] of Object.entries(metadata?.ifcQuantities ?? {})) {
+      // A space's plan quantities are computed from the polygon actually
+      // exported; re-emitting the stored set as well would put two
+      // Qto_SpaceBaseQuantities on one space, and the reader would sum both.
+      if (node.type === 'zone' && name === 'Qto_SpaceBaseQuantities') continue
+      const list = Object.entries(quantities ?? {}).flatMap(([quantityName, quantity]) => {
+        const kind = quantity?.kind
+        return typeof quantity?.value === 'number' &&
+          (kind === 'length' || kind === 'area' || kind === 'volume' || kind === 'count')
+          ? [[quantityName, kind, quantity.value] as [string, typeof kind, number]]
+          : []
+      })
+      if (list.length === 0) continue
+      model.quantities(node.id, name, list, refs)
+      quantityCount++
+    }
+  }
   const pascalIdentity = (node: AnyNode, refs: StepRef[]) => {
     if (node.type !== 'unit') {
       for (const ref of refs) pushTo(productsByNodeId, node.id, ref)
@@ -498,6 +555,7 @@ export function buildIfcExport(input: IfcExportInput): IfcExportResult {
       ],
       refs,
     )
+    storedProperties(node, refs)
   }
 
   const nodeName = (node: AnyNode, fallback: string) => {
@@ -1329,6 +1387,54 @@ export function buildIfcExport(input: IfcExportInput): IfcExportResult {
     )
     countElement('IFCSPACE')
     pascalIdentity(zone, [ref])
+    // A space the importer synthesised from the wall loop is not source
+    // geometry. Mark it so no reader can mistake it for an authored room, and
+    // keep it out of the architectural space count.
+    const derivedFrom = (zone.metadata as { ifcDerived?: string } | undefined)?.ifcDerived
+    if (derivedFrom) {
+      spacesDerived++
+      model.propertySet(
+        zone.id,
+        'Pset_PascalDerived',
+        [
+          ['Derived', bool(true)],
+          ['DerivedFrom', label(derivedFrom)],
+          ['CountsAsArchitecturalGeometry', bool(false)],
+        ],
+        [ref],
+      )
+    }
+    // Net/gross plan area from the polygon actually exported, not from a stored
+    // number that an edit may have invalidated.
+    const ringArea = (ring: Vec2[]) => {
+      let sum = 0
+      for (let i = 0; i < ring.length; i++) {
+        const [x1, y1] = ring[i]!
+        const [x2, y2] = ring[(i + 1) % ring.length]!
+        sum += x1 * y2 - x2 * y1
+      }
+      return Math.abs(sum / 2)
+    }
+    const grossArea = regions.reduce((sum, region) => sum + ringArea(region.outer), 0)
+    const netArea = regions.reduce(
+      (sum, region) =>
+        sum +
+        ringArea(region.outer) -
+        region.holes.reduce((holes, hole) => holes + ringArea(hole), 0),
+      0,
+    )
+    model.quantities(
+      zone.id,
+      'Qto_SpaceBaseQuantities',
+      [
+        ['NetFloorArea', 'area', netArea],
+        ['GrossFloorArea', 'area', grossArea],
+        ['Height', 'length', height],
+      ],
+      [ref],
+    )
+    quantityCount++
+    netFloorArea += netArea
     spaceByZoneId.set(zone.id, ref)
     pushTo(spacesByStorey, context, ref)
   }
@@ -1730,6 +1836,9 @@ export function buildIfcExport(input: IfcExportInput): IfcExportResult {
     summary: {
       elements: elementCounts,
       skipped,
+      psets: psetCounts,
+      quantities: { written: quantityCount, netFloorArea },
+      spacesDerived,
       settings: { junctionTrim, wallTop },
     },
   }
