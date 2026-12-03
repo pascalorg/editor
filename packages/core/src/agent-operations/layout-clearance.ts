@@ -14,7 +14,7 @@ import { getRenderableSlabPolygon } from '../lib/slab-polygon'
 import { levelBaseElevationAt } from '../lib/terrain-support-query'
 import type { ProceduralItemNode } from '../procedural-items/node'
 import { proceduralFootprint } from '../procedural-items/node-frames'
-import { type Evaluation, evaluateRecipe } from '../procedural-items/recipe'
+import { type Evaluation, evaluateRecipe, shapeBounds } from '../procedural-items/recipe'
 import type { Frame } from '../procedural-items/spatial'
 import {
   type Bounds,
@@ -718,7 +718,38 @@ function proceduralHeightsInLevel(
 /** How far an item may sink into what it stands on and still be resting on it, in metres. */
 export const STACK_TOLERANCE = 0.02
 
-function namedAttachmentSurfaceLevelY(
+function convexHull2D(points: readonly Vec2[]): [number, number][] {
+  if (points.length <= 2) return points.map(([x, z]) => [x, z])
+  const sorted = [...points].sort((a, b) => (a[0] !== b[0] ? a[0] - b[0] : a[1] - b[1]))
+  const cross = (o: Vec2, a: Vec2, b: Vec2) =>
+    (a[0] - o[0]) * (b[1] - o[1]) - (a[1] - o[1]) * (b[0] - o[0])
+  const lower: Vec2[] = []
+  for (const pt of sorted) {
+    while (
+      lower.length >= 2 &&
+      cross(lower[lower.length - 2]!, lower[lower.length - 1]!, pt) <= 0
+    ) {
+      lower.pop()
+    }
+    lower.push(pt)
+  }
+  const upper: Vec2[] = []
+  for (let i = sorted.length - 1; i >= 0; i--) {
+    const pt = sorted[i]!
+    while (
+      upper.length >= 2 &&
+      cross(upper[upper.length - 2]!, upper[upper.length - 1]!, pt) <= 0
+    ) {
+      upper.pop()
+    }
+    upper.push(pt)
+  }
+  lower.pop()
+  upper.pop()
+  return [...lower, ...upper].map(([x, z]) => [x, z])
+}
+
+function namedAttachmentSupportContext(
   host: ProceduralItemNode,
   surfaceId: string,
   nodes: Record<string, AnyNode>,
@@ -726,7 +757,7 @@ function namedAttachmentSurfaceLevelY(
   finiteContext: boolean,
   evalCache: Map<string, Evaluation | null>,
   frameCache: Map<string, Frame>,
-): number | undefined {
+): { surfaceY: number; hostOriginY: number; evaluated: Evaluation } | undefined {
   if (!finiteContext) return undefined
   const evaluated = cachedEvaluateProcedural(host, evalCache)
   if (!evaluated) return undefined
@@ -747,7 +778,70 @@ function namedAttachmentSurfaceLevelY(
   const extent = evaluated.reach ?? evaluated
   const hostOriginY = hostInterval.min - extent.min[1]
   const surfaceY = hostOriginY + surface.position[1]
-  return Number.isFinite(surfaceY) ? surfaceY : undefined
+  if (!(Number.isFinite(hostOriginY) && Number.isFinite(surfaceY))) return undefined
+  return { surfaceY, hostOriginY, evaluated }
+}
+
+/**
+ * Host shapes extending above a named attachment surface that vertically overlap the attached
+ * child (for example, the shelf board above a bookcase bay, or side/back panels).
+ * Returns `null` when the host pose or shape geometry cannot be resolved conservatively.
+ */
+function hostPartsAboveSurfaceSolids(
+  host: ProceduralItemNode,
+  supportY: number,
+  hostOriginY: number,
+  childY: ItemVerticalInterval,
+  evaluated: Evaluation,
+  byId: Map<string, AnyNode>,
+  nodes: Record<string, AnyNode>,
+  frameCache: Map<string, Frame>,
+): ItemSolid[] | null {
+  const pose = proceduralItemLevelPose(host, byId, { nodes, frameCache })
+  if (!pose) return null
+  const cos = Math.cos(pose.yawDeg)
+  const sin = Math.sin(pose.yawDeg)
+  const place = (lx: number, lz: number): [number, number] => [
+    pose.position[0] + lx * cos + lz * sin,
+    pose.position[2] - lx * sin + lz * cos,
+  ]
+  const above: ItemSolid[] = []
+  for (const shape of evaluated.shapes) {
+    const bounds = shapeBounds(shape)
+    if (![...bounds.min, ...bounds.max].every(Number.isFinite)) return null
+    const y0 = hostOriginY + bounds.min[1]
+    const y1 = hostOriginY + bounds.max[1]
+    // Waive the supporting surface and anything at or below it (1 mm surface tolerance).
+    if (y1 <= supportY + 1e-3) continue
+    // Skip shapes strictly above or strictly below the attached child (1 mm touch tolerance).
+    if (childY.max <= y0 + 1e-3 || childY.min >= y1 - 1e-3) continue
+    let localPlanPoints: Vec2[]
+    if (shape.primitive !== 'ellipsoid') {
+      const half = shape.size.map((v) => v / 2) as [number, number, number]
+      const shapeFrame = frame(shape.position, shape.rotation)
+      localPlanPoints = boxCorners([-half[0], -half[1], -half[2]], [half[0], half[1], half[2]]).map(
+        (pt) => {
+          const worldPt = transformPoint(shapeFrame, pt)
+          return [worldPt[0], worldPt[2]] as Vec2
+        },
+      )
+    } else {
+      localPlanPoints = [
+        [bounds.min[0], bounds.min[2]],
+        [bounds.max[0], bounds.min[2]],
+        [bounds.max[0], bounds.max[2]],
+        [bounds.min[0], bounds.max[2]],
+      ]
+    }
+    const outer = convexHull2D(localPlanPoints.map(([lx, lz]) => place(lx, lz)))
+    if (outer.length < 3) continue
+    above.push({
+      polygons: [{ outer, holes: [] }],
+      y0,
+      y1,
+    })
+  }
+  return above
 }
 
 export function findItemItemCollisions(args: {
@@ -811,10 +905,12 @@ export function findItemItemCollisions(args: {
       })
     }
     if (!corners?.every((corner) => corner.every(Number.isFinite))) return null
+    const hull = convexHull2D(corners)
+    if (hull.length < 3) return null
     const interval = heights.get(id)
     return [
       {
-        polygons: [{ outer: corners.map(([x, z]) => [x, z] as [number, number]), holes: [] }],
+        polygons: [{ outer: hull, holes: [] }],
         y0: interval?.min ?? Number.NEGATIVE_INFINITY,
         y1: interval?.max ?? Number.POSITIVE_INFINITY,
       },
@@ -837,14 +933,15 @@ export function findItemItemCollisions(args: {
         nodeA?.type === 'procedural-item' &&
         nodeB?.parentId === nodeA.id &&
         nodeA.attachments?.[nodeB.id] !== undefined
-          ? { host: nodeA, surfaceId: nodeA.attachments[nodeB.id]!, childY: bY }
+          ? { host: nodeA, surfaceId: nodeA.attachments[nodeB.id]!, childId: b.id, childY: bY }
           : nodeB?.type === 'procedural-item' &&
               nodeA?.parentId === nodeB.id &&
               nodeB.attachments?.[nodeA.id] !== undefined
-            ? { host: nodeB, surfaceId: nodeB.attachments[nodeA.id]!, childY: aY }
+            ? { host: nodeB, surfaceId: nodeB.attachments[nodeA.id]!, childId: a.id, childY: aY }
             : null
+      let outcome: { violation: ItemCollision['violation']; reading: ItemPairReading } | undefined
       if (attachedChildToHost) {
-        const supportY = namedAttachmentSurfaceLevelY(
+        const support = namedAttachmentSupportContext(
           attachedChildToHost.host,
           attachedChildToHost.surfaceId,
           nodes,
@@ -854,47 +951,77 @@ export function findItemItemCollisions(args: {
           frameCache,
         )
         if (
-          supportY !== undefined &&
+          support !== undefined &&
           attachedChildToHost.childY !== undefined &&
-          attachedChildToHost.childY.min >= supportY - STACK_TOLERANCE
+          attachedChildToHost.childY.min >= support.surfaceY - STACK_TOLERANCE - 1e-9
         ) {
-          continue
+          const aboveSolids = hostPartsAboveSurfaceSolids(
+            attachedChildToHost.host,
+            support.surfaceY,
+            support.hostOriginY,
+            attachedChildToHost.childY,
+            support.evaluated,
+            byId,
+            nodes,
+            frameCache,
+          )
+          if (aboveSolids !== null) {
+            if (aboveSolids.length === 0) continue
+            const childSolid = isWallDressingNode(attachedChildToHost.childId)
+              ? (solidsOf(attachedChildToHost.childId) ?? boxSolid(attachedChildToHost.childId))
+              : boxSolid(attachedChildToHost.childId)
+            if (childSolid) {
+              const relation = relateSolids(aboveSolids, childSolid, {
+                stack: 0,
+                minArea: MIN_OVERLAP_AREA,
+              })
+              if (relation.overlapArea <= 0) continue
+              outcome = {
+                violation: 'overlap',
+                reading: { overlapAreaM2: roundMm(relation.overlapArea) },
+              }
+            }
+          }
         }
       }
-      if (!aabbsOverlap(a.aabb, b.aabb, gap)) continue
-      let violation: ItemCollision['violation']
-      let reading: ItemPairReading
-      if (isWallDressingNode(a.id) || isWallDressingNode(b.id)) {
-        // Wall panelling is thin strips along the walls, and its box is the room's: it is read by its
-        // strips, a piece beside it by its footprint. Nothing else is: a script's horizontal faces leave
-        // out its rails, backs and foliage, so the box stays the shape of the rest.
-        const left = solidsOf(a.id) ?? boxSolid(a.id)
-        const right = solidsOf(b.id) ?? boxSolid(b.id)
-        if (!(left && right)) continue
-        const relation = relateSolids(left, right, {
-          stack: STACK_TOLERANCE,
-          minArea: MIN_OVERLAP_AREA,
-        })
-        if (relation.overlapArea > 0) {
-          violation = 'overlap'
-          reading = { overlapAreaM2: roundMm(relation.overlapArea) }
-        } else if (relation.gap < gap) {
-          violation = 'clearance'
-          reading = { gapM: roundMm(relation.gap) }
-        } else continue
-      } else {
-        // Two boxes. One standing on the other (a lamp on a table, a vase on a console) is stacked,
-        // whether it is the other's child or a sibling in the scene: its bottom is at or above the
-        // other's top, to within what a model sinks into it. Unknown heights waive nothing.
-        if (
-          aY &&
-          bY &&
-          aY.levelId === bY.levelId &&
-          (aY.min >= bY.max - STACK_TOLERANCE - 1e-9 || bY.min >= aY.max - STACK_TOLERANCE - 1e-9)
-        )
-          continue
-        violation = aabbsOverlap(a.aabb, b.aabb, 0) ? 'overlap' : 'clearance'
-        reading = boxReading(a.aabb, b.aabb, gap)
+      if (!outcome) {
+        if (!aabbsOverlap(a.aabb, b.aabb, gap)) continue
+        if (isWallDressingNode(a.id) || isWallDressingNode(b.id)) {
+          // Wall panelling is thin strips along the walls, and its box is the room's: it is read by its
+          // strips, a piece beside it by its footprint. Nothing else is: a script's horizontal faces leave
+          // out its rails, backs and foliage, so the box stays the shape of the rest.
+          const left = solidsOf(a.id) ?? boxSolid(a.id)
+          const right = solidsOf(b.id) ?? boxSolid(b.id)
+          if (!(left && right)) continue
+          const relation = relateSolids(left, right, {
+            stack: STACK_TOLERANCE,
+            minArea: MIN_OVERLAP_AREA,
+          })
+          if (relation.overlapArea > 0) {
+            outcome = {
+              violation: 'overlap',
+              reading: { overlapAreaM2: roundMm(relation.overlapArea) },
+            }
+          } else if (relation.gap < gap) {
+            outcome = {
+              violation: 'clearance',
+              reading: { gapM: roundMm(relation.gap) },
+            }
+          } else continue
+        } else {
+          // Two boxes. One standing on the other (a lamp on a table, a vase on a console) is stacked,
+          // whether it is the other's child or a sibling in the scene: its bottom is at or above the
+          // other's top, to within what a model sinks into it. Unknown heights waive nothing.
+          if (
+            aY &&
+            bY &&
+            aY.levelId === bY.levelId &&
+            (aY.min >= bY.max - STACK_TOLERANCE - 1e-9 || bY.min >= aY.max - STACK_TOLERANCE - 1e-9)
+          )
+            continue
+          const violation = aabbsOverlap(a.aabb, b.aabb, 0) ? 'overlap' : 'clearance'
+          outcome = { violation, reading: boxReading(a.aabb, b.aabb, gap) }
+        }
       }
       collisions.push({
         aId: a.id,
@@ -903,11 +1030,11 @@ export function findItemItemCollisions(args: {
         bName: b.name,
         levelId: a.levelId ?? b.levelId,
         kind: 'item-aabb',
-        violation,
+        violation: outcome.violation,
         minimumClearanceMeters: gap,
         footprints: [roundBox(a.aabb), roundBox(b.aabb)],
-        reading,
-        message: collisionMessage(violation, gap, [a, b], reading),
+        reading: outcome.reading,
+        message: collisionMessage(outcome.violation, gap, [a, b], outcome.reading),
       })
     }
   }
