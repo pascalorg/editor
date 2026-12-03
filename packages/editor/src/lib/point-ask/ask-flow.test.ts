@@ -7,22 +7,39 @@ import {
   isScenePreviewing,
   LevelNode,
   type PointAskSubmit,
+  type PointContext,
   registerPointAskHandler,
   useScene,
   WallNode,
 } from '@pascal-app/core'
 import { useViewer } from '@pascal-app/viewer'
+import { createElement } from 'react'
 import { PerspectiveCamera, Raycaster } from 'three'
+import {
+  getEditorFloorplanContext,
+  setEditorFloorplanContext,
+} from '../../components/editor/floorplan-context-bridge'
 import {
   getEditorThreeContext,
   setEditorThreeContext,
 } from '../../components/editor/three-context-bridge'
+import { PointAskPins } from '../../components/point-ask/pins'
+import useEditor from '../../store/use-editor'
 import { asksWait, type BubbleTarget, usePointAsk } from '../../store/use-point-ask'
+import { sceneLayout } from '../../store/view-layout'
+import { renderCurrentMarkup } from '../../test-utils/render-current-markup'
 import * as enrichedCapture from '../enriched-capture/enrich'
 import * as enrichedRequests from '../enriched-capture/requests'
 import * as captureCrop from './capture-crop'
 import { setPointAskBehindQueue, setPointAskBusy } from './host-api'
-import { closeBubble, endCompare, sendBubble, startCompare, startPointAskSession } from './session'
+import {
+  captureCommentTarget,
+  closeBubble,
+  endCompare,
+  sendBubble,
+  startCompare,
+  startPointAskSession,
+} from './session'
 
 // The whole ask path with the real stores (hold to see before; an ask while Pascal is working): the session listening to the chat's
 // statuses, a turn writing the scene through the store's own actions (each a history step), the pin
@@ -1201,4 +1218,140 @@ test('a hidden tab declines a crop without asking the renderer for a frame', asy
   } finally {
     emitter.off('camera-controls:generate-thumbnail', onRequest)
   }
+})
+
+test('captureCommentTarget captures visible footprint corners even when the anchor projects offscreen, and rejects when both are unavailable', async () => {
+  const previousFloorplan = getEditorFloorplanContext()
+  const previousLayouts = useEditor.getState().viewLayouts
+  const camera = {
+    projection: 'orthographic' as const,
+    position: [0, 10, 0] as [number, number, number],
+    target: [0, 0, 0] as [number, number, number],
+    fov: 50,
+    aspect: 800 / 600,
+    viewWidth: 10,
+  }
+  const capturedRects: Array<{ x0: number; y0: number; x1: number; y1: number }> = []
+  try {
+    useEditor.setState({
+      viewLayouts: { ...previousLayouts, edit: sceneLayout('2d') },
+    })
+    setEditorFloorplanContext({
+      svgElement: {} as SVGSVGElement,
+      sceneElement: null,
+      getRect: () =>
+        ({ left: 0, top: 0, right: 800, bottom: 600, width: 800, height: 600 }) as DOMRect,
+      projectWorld: (point) =>
+        point[0] === 0 && point[2] === 0
+          ? { x: -40, y: 120, ok: false }
+          : { x: 200 + point[0] * 50, y: 200 + point[2] * 50, ok: true },
+      getCamera: () => camera,
+      screenToWorld: () => null,
+      cameraRay: () => null,
+      pickAtScreenPoint: () => null,
+      getLevelY: () => 0,
+      isSpacePanPressed: () => false,
+      applyPose: () => {},
+      captureCrop: async (rect) => {
+        capturedRects.push(rect)
+        return { dataUrl: 'data:image/jpeg;base64,AQID', width: 200, height: 150 }
+      },
+    })
+    const baseContext: PointContext = {
+      kind: 'scene-point',
+      version: 1,
+      askId: 'ask_offscreen_anchor',
+      capturedAt: '2026-12-03T12:00:00.000Z',
+      source: 'editor',
+      viewport: '2d',
+      gesture: 'region',
+      level: { id: level.id, name: 'Level 0' },
+      targets: [],
+      camera,
+      region: [0.25, 0.25, 0.5, 0.5],
+    }
+
+    const refreshed = await captureCommentTarget(
+      baseContext,
+      [0, 0, 0],
+      {
+        center: [2, 0, 1.5],
+        normal: [0, 1, 0],
+        corners: [
+          [1, 0, 1],
+          [3, 0, 2],
+        ],
+      },
+      new AbortController().signal,
+    )
+    expect(refreshed.image?.dataUrl).toBe('data:image/jpeg;base64,AQID')
+    expect(capturedRects).toHaveLength(1)
+    expect(capturedRects[0]).toEqual({ x0: 250, y0: 250, x1: 350, y1: 300 })
+
+    await expect(
+      captureCommentTarget(baseContext, [0, 0, 0], undefined, new AbortController().signal),
+    ).rejects.toThrow('outside the visible pane')
+  } finally {
+    useEditor.setState({ viewLayouts: previousLayouts })
+    setEditorFloorplanContext(previousFloorplan)
+  }
+})
+
+test('PointAskPins hover popover populates summary from distinct pin.label while leaving equal-label summary empty for host overrides', () => {
+  usePointAsk.setState({
+    pins: {
+      ask_standalone: {
+        behavior: 'persistent',
+        anchor: [1, 1, 0],
+        local: null,
+        label: 'Kitchen · north wall',
+        levelId: level.id,
+        retireAt: null,
+        createdAt: 1,
+        model: {
+          askId: 'ask_standalone',
+          text: 'Move this wall 20cm',
+          targetIds: [],
+          state: 'queued',
+          ended: false,
+          kept: false,
+          undone: false,
+          landed: 0,
+          committed: false,
+          changedTargetIds: [],
+          alsoChangedIds: [],
+        },
+      },
+      ask_hosted: {
+        behavior: 'persistent',
+        anchor: [2, 1, 0],
+        local: null,
+        label: 'Check the window sill',
+        levelId: level.id,
+        retireAt: null,
+        createdAt: 2,
+        model: {
+          askId: 'ask_hosted',
+          text: 'Check the window sill',
+          targetIds: [],
+          state: 'queued',
+          ended: false,
+          kept: false,
+          undone: false,
+          landed: 0,
+          committed: false,
+          changedTargetIds: [],
+          alsoChangedIds: [],
+        },
+      },
+    },
+    pinOrder: ['ask_standalone', 'ask_hosted'],
+    cardFor: null,
+  })
+
+  const html = renderCurrentMarkup(createElement(PointAskPins))
+  expect(html).toContain(
+    '<span class="pa-pin-summary">Kitchen · north wall</span>Move this wall 20cm',
+  )
+  expect(html).toContain('<span class="pa-pin-summary"></span>Check the window sill')
 })

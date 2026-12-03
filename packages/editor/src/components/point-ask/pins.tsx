@@ -636,8 +636,10 @@ function PinView({
         {PIN_SVG}
         {persistent && !cardOpen ? (
           <span aria-hidden className="pa-pin-preview">
-            <span className="pa-pin-summary" />
-            {pin.label}
+            <span className="pa-pin-summary">
+              {pin.label && model.text && pin.label !== model.text ? pin.label : null}
+            </span>
+            {model.text || pin.label}
           </span>
         ) : null}
       </div>

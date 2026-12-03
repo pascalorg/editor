@@ -959,7 +959,7 @@ export async function captureCommentTarget(
       useCorners ? Math.max(...corners.map((point) => point.y)) : y + halfHeight,
     ),
   }
-  if (center?.ok === false || rect.x1 <= rect.x0 || rect.y1 <= rect.y0)
+  if ((!useCorners && center?.ok === false) || rect.x1 <= rect.x0 || rect.y1 <= rect.y0)
     throw new Error('The comment is outside the visible pane')
   const capturedAt = new Date()
   const { dataUrl, width, height, enriched } = await captureRegionCrop(rect, surface, signal)
