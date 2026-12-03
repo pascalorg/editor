@@ -7351,6 +7351,10 @@ msgid "editor.toolHint.style.nf3vcm"
 msgstr "Style"
 
 #: packages/nodes/src/i18n/definition-messages.ts
+msgid "editor.toolHint.styleAllGlass.xv6597"
+msgstr "Style: All glass"
+
+#: packages/nodes/src/i18n/definition-messages.ts
 msgid "editor.toolHint.styleBarn.k9n1x"
 msgstr "Style: Barn"
 
@@ -10344,6 +10348,10 @@ msgid "node.door.panel.slide"
 msgstr "Slide"
 
 #: packages/nodes/src/door/panel.tsx
+msgid "node.door.panel.slidingBiParting"
+msgstr "Bi-parting"
+
+#: packages/nodes/src/door/panel.tsx
 msgid "node.door.panel.slidingBypass"
 msgstr "Bypass"
 
@@ -10354,6 +10362,10 @@ msgstr "Layout"
 #: packages/nodes/src/door/panel.tsx
 msgid "node.door.panel.slidingPatio"
 msgstr "Patio"
+
+#: packages/nodes/src/door/panel.tsx
+msgid "node.door.panel.slidingSingle"
+msgstr "Single"
 
 #: packages/nodes/src/door/panel.tsx
 msgid "node.door.panel.style"
@@ -10398,6 +10410,10 @@ msgstr "wall"
 #: packages/nodes/src/door/panel.tsx
 msgid "node.door.panel.width"
 msgstr "Width"
+
+#: packages/nodes/src/shared/opening-labels.ts
+msgid "node.door.style.allGlass"
+msgstr "All glass"
 
 #: packages/nodes/src/shared/opening-labels.ts
 msgid "node.door.style.barn"

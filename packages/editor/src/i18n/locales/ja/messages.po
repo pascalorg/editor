@@ -18289,6 +18289,16 @@ msgstr "1つ戻る、またはキャンセル"
 msgid "editor.toolHint.style.nf3vcm"
 msgstr "スタイル"
 
+# Source-Hash: 06935464c2fc67f3
+# Review: required
+# AI-Provider: claude-code
+# AI-Model: claude-opus-5-5
+# English: "Style: All glass"
+#: packages/nodes/src/i18n/definition-messages.ts
+#, fuzzy
+msgid "editor.toolHint.styleAllGlass.xv6597"
+msgstr "スタイル: 全面ガラス"
+
 # Source-Hash: 81f595b1c47c0080
 # Review: required
 # AI-Provider: claude-code
@@ -25763,6 +25773,16 @@ msgstr "サイズは開口枠のクリアランスを含めて壁の範囲に制
 msgid "node.door.panel.slide"
 msgstr "スライド"
 
+# Source-Hash: d0872b5d730a9cd3
+# Review: required
+# AI-Provider: claude-code
+# AI-Model: claude-opus-5-5
+# English: "Bi-parting"
+#: packages/nodes/src/door/panel.tsx
+#, fuzzy
+msgid "node.door.panel.slidingBiParting"
+msgstr "両引き"
+
 # AI-Provider: claude-code
 # AI-Model: claude-opus-5-5
 # Source-Hash: 5aebb26f969d5fa4
@@ -25792,6 +25812,16 @@ msgstr "構成"
 #, fuzzy
 msgid "node.door.panel.slidingPatio"
 msgstr "テラス戸"
+
+# Source-Hash: 62ab2eb3c775da95
+# Review: required
+# AI-Provider: claude-code
+# AI-Model: claude-opus-5-5
+# English: "Single"
+#: packages/nodes/src/door/panel.tsx
+#, fuzzy
+msgid "node.door.panel.slidingSingle"
+msgstr "片引き"
 
 # Source-Hash: 1a79a485d91f3f28
 # Review: required
@@ -25902,6 +25932,16 @@ msgstr "壁"
 #, fuzzy
 msgid "node.door.panel.width"
 msgstr "幅"
+
+# Source-Hash: 5cd02c53bd195cd0
+# Review: required
+# AI-Provider: claude-code
+# AI-Model: claude-opus-5-5
+# English: "All glass"
+#: packages/nodes/src/shared/opening-labels.ts
+#, fuzzy
+msgid "node.door.style.allGlass"
+msgstr "全面ガラス"
 
 # Source-Hash: 8421deea35cb5afc
 # Review: required

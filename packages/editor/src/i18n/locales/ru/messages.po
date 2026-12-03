@@ -13203,6 +13203,14 @@ msgstr "Шаг назад или отмена"
 msgid "editor.toolHint.style.nf3vcm"
 msgstr "Стиль"
 
+# English: "Style: All glass"
+# Source-Hash: 06935464c2fc67f3
+# Review: required
+#: packages/nodes/src/i18n/definition-messages.ts
+#, fuzzy
+msgid "editor.toolHint.styleAllGlass.xv6597"
+msgstr "Стиль: цельностеклянная"
+
 # Source-Hash: 81f595b1c47c0080
 # Review: human
 # English: "Style: Barn"
@@ -18461,6 +18469,14 @@ msgstr "Размер ограничен стеной с учётом зазор�
 msgid "node.door.panel.slide"
 msgstr "Сдвиг"
 
+# English: "Bi-parting"
+# Source-Hash: d0872b5d730a9cd3
+# Review: required
+#: packages/nodes/src/door/panel.tsx
+#, fuzzy
+msgid "node.door.panel.slidingBiParting"
+msgstr "Двустворчатая раздвижная"
+
 # Source-Hash: 5aebb26f969d5fa4
 # Review: human
 # English: "Bypass"
@@ -18481,6 +18497,14 @@ msgstr "Компоновка"
 #: packages/nodes/src/door/panel.tsx
 msgid "node.door.panel.slidingPatio"
 msgstr "Террасное"
+
+# English: "Single"
+# Source-Hash: 62ab2eb3c775da95
+# Review: required
+#: packages/nodes/src/door/panel.tsx
+#, fuzzy
+msgid "node.door.panel.slidingSingle"
+msgstr "Одностворчатая"
 
 # Source-Hash: 1a79a485d91f3f28
 # Review: human
@@ -18558,6 +18582,14 @@ msgstr "стена"
 #: packages/nodes/src/door/panel.tsx
 msgid "node.door.panel.width"
 msgstr "Ширина"
+
+# English: "All glass"
+# Source-Hash: 5cd02c53bd195cd0
+# Review: required
+#: packages/nodes/src/shared/opening-labels.ts
+#, fuzzy
+msgid "node.door.style.allGlass"
+msgstr "Цельностеклянная"
 
 # Source-Hash: 8421deea35cb5afc
 # Review: human
