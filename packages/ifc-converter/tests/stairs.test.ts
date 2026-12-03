@@ -22,12 +22,14 @@ describe('IfcStair', () => {
   test('imports as a parametric stair with its rise, steps and a flight', async () => {
     const builder = new IfcBuilder()
     builder.stair({ at: [2, 1], width: 1.2, run: 4.2, rise: 2.9, risers: 16, treads: 15 })
-    const { scene } = await importStairs(builder)
+    const { scene, report } = await importStairs(builder)
 
     const stairs = Object.values(scene.nodes).filter(
       (node): node is StairNode => node.type === 'stair',
     )
     expect(stairs.length).toBe(1)
+    // The empty flight is the converted stair's steps, not a lost element.
+    expect(report.unconverted).toEqual([])
     const stair = stairs[0]!
     expect(stair.stairType).toBe('straight')
     expect(stair.totalRise).toBeCloseTo(2.9, MM)

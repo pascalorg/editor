@@ -2808,8 +2808,9 @@ export async function convertIfcToPascalWithReport(
   // and which way it runs, because a stair is often authored under an
   // identity placement with its geometry in storey coordinates.
   progress('Processing stairs...', 87)
-  let convertedStairCount = 0
-  let skippedStairCount = 0
+  // The flights a converted stair owns are its steps now; the fallback table
+  // must not look for their triangles and report them as lost.
+  const claimedStairFlights = new Set<number>()
   // web-ifc does not expose inverse attributes, so the flights a stair owns
   // come from one sweep of IFCRELAGGREGATES.
   const aggregatedChildren = new Map<number, number[]>()
@@ -2937,15 +2938,11 @@ export async function convertIfcToPascalWithReport(
         nodes[stairNode.id] = stairNode
         nodes[segment.id] = segment
         expressIdToNodeId.set(stairExpressID, stairNode.id)
-        // The flights are this node's steps now; without this the fallback
-        // table would look for their triangles and report them as lost.
         for (const spec of specs) {
-          if (spec.expressId !== null) expressIdToNodeId.set(spec.expressId, stairNode.id)
+          if (spec.expressId !== null) claimedStairFlights.add(spec.expressId)
         }
         attachNodeToGraph(stairNode.id, parentNodeId)
-        convertedStairCount++
       } catch (error) {
-        skippedStairCount++
         console.warn(`[IFC→Pascal] Could not convert stair #${stairExpressID}:`, error)
       }
     }
@@ -2992,15 +2989,16 @@ export async function convertIfcToPascalWithReport(
     }
     for (let i = 0; i < elements.size(); i++) {
       const expressId = elements.get(i)
-      if (expressIdToNodeId.has(expressId)) continue
+      if (expressIdToNodeId.has(expressId) || claimedStairFlights.has(expressId)) continue
       const element = ifcApi.GetLine(modelID, expressId)
       const parentNodeId = resolveElementParent(expressId)
       const primitives = importedMeshPrimitivesFor(expressId)
       if (primitives.length === 0) {
         // Nothing else claims this element and it has no triangles: it is
         // about to disappear from the scene. Put it in the report instead of
-        // dropping it silently.
-        report.unconverted.push({ ifcType: ifcTypeName, expressID: expressId })
+        // dropping it silently, unless skippedGeometry already counts it.
+        if (!unreadableGeometry.has(expressId))
+          report.unconverted.push({ ifcType: ifcTypeName, expressID: expressId })
         continue
       }
 

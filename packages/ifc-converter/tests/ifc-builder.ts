@@ -180,9 +180,9 @@ export class IfcBuilder {
   }
 
   /**
-   * A stair with one decomposed IfcStairFlight. `withBody: false` authors the
-   * flight with no representation, the way many exporters write the steps on
-   * the IfcStair and leave the flight empty.
+   * A stair with one decomposed IfcStairFlight that has no representation, the
+   * way many exporters write the steps on the IfcStair and leave the flight
+   * empty. `withBody: false` leaves the IfcStair without one too.
    */
   stair(
     options: {
