@@ -1,13 +1,9 @@
-import { registerCompiledMessages } from '@pascal-app/core'
+import { registerBundledCatalog } from '../../lazy-locales'
 import { messages } from './messages'
 
 export const locale = 'en' as const
 export { messages }
 
-let registered = false
-
 export function registerLocale(): void {
-  if (registered) return
-  registered = true
-  registerCompiledMessages(locale, '', messages)
+  registerBundledCatalog({ locale, messages })
 }

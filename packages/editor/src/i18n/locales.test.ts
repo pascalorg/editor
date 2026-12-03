@@ -1,12 +1,8 @@
 import { afterEach, expect, test } from 'bun:test'
 import { createI18n, setLocale, translate } from '@pascal-app/core'
 import { authoredLevelName, localizedLevelName } from '@pascal-app/viewer/ui'
-import {
-  isBundledLocaleLoaded,
-  loadBundledLocale,
-  registerBundledLocales,
-  resolveBundledLocale,
-} from './locales'
+import { isBundledLocaleLoaded, loadBundledLocale, resolveBundledLocale } from './lazy-locales'
+import { bundledLocalePacks, registerBundledLocales } from './locales'
 import { locale as frenchLocale, registerLocale as registerFrenchLocale } from './locales/fr'
 
 afterEach(() => setLocale('en'))
@@ -26,12 +22,16 @@ test('resolveBundledLocale maps exact, script, and base locales without crossing
   expect(resolveBundledLocale('de')).toBeNull()
 })
 
-test('per-locale entry point and loadBundledLocale register only the requested locale', async () => {
+test('per-locale entry point and loadBundledLocale register only the requested locale and sync loaded state', async () => {
   expect(frenchLocale).toBe('fr')
   expect(isBundledLocaleLoaded('de')).toBe(true)
   expect(isBundledLocaleLoaded('en-XA')).toBe(true)
   expect(isBundledLocaleLoaded('ja-JP')).toBe(false)
+  expect(isBundledLocaleLoaded('fr')).toBe(false)
+
   registerFrenchLocale()
+  expect(isBundledLocaleLoaded('fr')).toBe(true)
+  expect(isBundledLocaleLoaded('fr-CA')).toBe(true)
   setLocale('fr')
   expect(translate('viewer.display.title', 'Display settings')).toBe('Paramètres d’affichage')
 
@@ -44,8 +44,10 @@ test('per-locale entry point and loadBundledLocale register only the requested l
   expect(await loadBundledLocale('zh-TW')).toBeNull()
 })
 
-test('bundled locale packs cover the converted viewer and editor surfaces', async () => {
-  await registerBundledLocales()
+test('synchronous locales entry point preserves bundledLocalePacks and registerBundledLocales', () => {
+  expect(Object.keys(bundledLocalePacks).sort()).toEqual(['en', 'es', 'fr', 'ja', 'zh-CN'])
+  const ret = registerBundledLocales()
+  expect(ret).toBeUndefined()
 
   const expectations = {
     'zh-CN': ['显示设置', '房间'],
@@ -61,8 +63,8 @@ test('bundled locale packs cover the converted viewer and editor surfaces', asyn
   }
 })
 
-test('Simplified Chinese aliases use zh-CN without affecting Traditional Chinese', async () => {
-  await registerBundledLocales()
+test('Simplified Chinese aliases use zh-CN without affecting Traditional Chinese', () => {
+  registerBundledLocales()
 
   setLocale('zh-Hans')
   expect(translate('viewer.display.title', 'Display settings')).toBe('显示设置')
@@ -77,8 +79,8 @@ test('Simplified Chinese aliases use zh-CN without affecting Traditional Chinese
   expect(translate('viewer.display.title', 'Display settings')).toBe('Display settings')
 })
 
-test('generated stored level names localize while authored names remain unchanged', async () => {
-  await registerBundledLocales()
+test('generated stored level names localize while authored names remain unchanged', () => {
+  registerBundledLocales()
   const french = createI18n({ locale: 'fr' })
   const japanese = createI18n({ locale: 'ja' })
   try {

@@ -26,10 +26,13 @@ export function resolveClientLangNavigation(
   return nextLangParam === null ? defaultLocale : resolveUiLocale(nextLangParam)
 }
 
+export type LocaleApplyResult = 'applied' | 'superseded' | 'failed'
+
 /**
  * Coordinates locale switches so bundled catalogs finish loading before the
  * active i18n locale flips, stale in-flight switches are ignored, and rejected
- * loads leave the active locale untouched.
+ * loads leave the active locale untouched while preserving the failed target
+ * for retry.
  */
 export function createLocaleApplier({
   isLoaded,
@@ -42,26 +45,40 @@ export function createLocaleApplier({
   loadLocale: (locale: string) => Promise<unknown>
   setLocale: (locale: string) => void
 }): {
-  apply: (nextLocale: string) => Promise<boolean>
+  apply: (nextLocale: string) => Promise<LocaleApplyResult>
+  retryPending: () => Promise<LocaleApplyResult | 'none'>
+  getFailedLocale: () => string | null
 } {
   let requestId = 0
+  let failedLocale: string | null = null
+
+  const apply = async (nextLocale: string): Promise<LocaleApplyResult> => {
+    const currentRequest = ++requestId
+    if (isLoaded?.(nextLocale)) {
+      if (!isActive()) return 'superseded'
+      failedLocale = null
+      setLocale(nextLocale)
+      return 'applied'
+    }
+    try {
+      await loadLocale(nextLocale)
+    } catch {
+      if (currentRequest !== requestId || !isActive()) return 'superseded'
+      failedLocale = nextLocale
+      return 'failed'
+    }
+    if (currentRequest !== requestId || !isActive()) return 'superseded'
+    failedLocale = null
+    setLocale(nextLocale)
+    return 'applied'
+  }
 
   return {
-    async apply(nextLocale: string): Promise<boolean> {
-      const currentRequest = ++requestId
-      if (isLoaded?.(nextLocale)) {
-        if (!isActive()) return false
-        setLocale(nextLocale)
-        return true
-      }
-      try {
-        await loadLocale(nextLocale)
-      } catch {
-        return false
-      }
-      if (currentRequest !== requestId || !isActive()) return false
-      setLocale(nextLocale)
-      return true
+    apply,
+    getFailedLocale: () => failedLocale,
+    async retryPending(): Promise<LocaleApplyResult | 'none'> {
+      if (!failedLocale || !isActive()) return 'none'
+      return apply(failedLocale)
     },
   }
 }

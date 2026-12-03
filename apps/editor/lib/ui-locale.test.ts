@@ -1,21 +1,13 @@
 import { describe, expect, test } from 'bun:test'
 import { createLocaleApplier, resolveClientLangNavigation, resolveUiLocale } from './ui-locale'
 
-function createDeferred<T = void>() {
-  let resolve!: (value: T | PromiseLike<T>) => void
-  let reject!: (reason?: unknown) => void
-  const promise = new Promise<T>((res, rej) => {
-    resolve = res
-    reject = rej
-  })
-  return { promise, resolve, reject }
-}
-
 describe('ui-locale', () => {
   test('resolveUiLocale canonicalizes tags and defaults empty or invalid inputs to en', () => {
-    expect(resolveUiLocale('fr-ca')).toBe('fr-CA')
-    expect(resolveUiLocale('  ')).toBe('en')
-    expect(resolveUiLocale('not_a_locale_!!!')).toBe('en')
+    expect(resolveUiLocale(null)).toBe('en')
+    expect(resolveUiLocale('   ')).toBe('en')
+    expect(resolveUiLocale('zh-cn')).toBe('zh-CN')
+    expect(resolveUiLocale('fr-fr')).toBe('fr-FR')
+    expect(resolveUiLocale('not_a_real_locale_tag_12345')).toBe('en')
   })
 
   test('resolveClientLangNavigation handles mount, updates, and clearing ?lang=', () => {
@@ -27,85 +19,96 @@ describe('ui-locale', () => {
   })
 
   test('createLocaleApplier waits for catalog load before calling setLocale', async () => {
-    const deferred = createDeferred()
-    const applied: string[] = []
+    const events: string[] = []
+    let resolveLoad!: () => void
     const applier = createLocaleApplier({
       isLoaded: () => false,
-      loadLocale: () => deferred.promise,
-      setLocale: (locale) => applied.push(locale),
+      loadLocale: (locale) =>
+        new Promise<void>((resolve) => {
+          events.push(`load:start:${locale}`)
+          resolveLoad = () => {
+            events.push(`load:done:${locale}`)
+            resolve()
+          }
+        }),
+      setLocale: (locale) => events.push(`set:${locale}`),
     })
 
     const pending = applier.apply('fr')
-    expect(applied).toEqual([])
-
-    deferred.resolve()
-    expect(await pending).toBe(true)
-    expect(applied).toEqual(['fr'])
+    expect(events).toEqual(['load:start:fr'])
+    resolveLoad()
+    expect(await pending).toBe('applied')
+    expect(events).toEqual(['load:start:fr', 'load:done:fr', 'set:fr'])
   })
 
   test('createLocaleApplier switches synchronously when the locale is already loaded', async () => {
-    const applied: string[] = []
-    let loadCalls = 0
+    const events: string[] = []
     const applier = createLocaleApplier({
-      isLoaded: (locale) => locale === 'en-XA' || locale === 'en',
+      isLoaded: () => true,
       loadLocale: async () => {
-        loadCalls += 1
+        events.push('unexpected-load')
       },
-      setLocale: (locale) => applied.push(locale),
+      setLocale: (locale) => events.push(`set:${locale}`),
     })
 
-    const pending = applier.apply('en-XA')
-    expect(applied).toEqual(['en-XA'])
-    expect(loadCalls).toBe(0)
-    expect(await pending).toBe(true)
+    const result = await applier.apply('fr')
+    expect(result).toBe('applied')
+    expect(events).toEqual(['set:fr'])
   })
 
-  test('createLocaleApplier leaves the current locale unchanged when loading fails', async () => {
-    const applied: string[] = []
+  test('createLocaleApplier distinguishes failure from supersession and retries without URL change', async () => {
+    const events: string[] = []
+    let failFirst = true
     const applier = createLocaleApplier({
       isLoaded: () => false,
-      loadLocale: () => Promise.reject(new Error('chunk failed')),
-      setLocale: (locale) => applied.push(locale),
+      loadLocale: async (locale) => {
+        events.push(`load:${locale}`)
+        if (failFirst) {
+          failFirst = false
+          throw new Error('chunk load failed')
+        }
+      },
+      setLocale: (locale) => events.push(`set:${locale}`),
     })
 
-    expect(await applier.apply('fr')).toBe(false)
-    expect(applied).toEqual([])
+    expect(await applier.apply('fr')).toBe('failed')
+    expect(applier.getFailedLocale()).toBe('fr')
+    expect(events).toEqual(['load:fr'])
+
+    // Retry succeeds for the still-current query without changing the URL.
+    expect(await applier.retryPending()).toBe('applied')
+    expect(applier.getFailedLocale()).toBeNull()
+    expect(events).toEqual(['load:fr', 'load:fr', 'set:fr'])
+    expect(await applier.retryPending()).toBe('none')
   })
 
   test('createLocaleApplier drops superseded in-flight switches and inactive mounts', async () => {
-    const frLoad = createDeferred()
-    const jaLoad = createDeferred()
-    const applied: string[] = []
+    const events: string[] = []
+    const resolvers = new Map<string, () => void>()
     let active = true
     const applier = createLocaleApplier({
       isLoaded: () => false,
       isActive: () => active,
-      loadLocale: (locale) => (locale === 'fr' ? frLoad.promise : jaLoad.promise),
-      setLocale: (locale) => applied.push(locale),
+      loadLocale: (locale) =>
+        new Promise<void>((resolve) => {
+          events.push(`load:${locale}`)
+          resolvers.set(locale, resolve)
+        }),
+      setLocale: (locale) => events.push(`set:${locale}`),
     })
 
     const first = applier.apply('fr')
     const second = applier.apply('ja')
+    resolvers.get('ja')?.()
+    expect(await second).toBe('applied')
+    resolvers.get('fr')?.()
+    expect(await first).toBe('superseded')
+    expect(events).toEqual(['load:fr', 'load:ja', 'set:ja'])
 
-    jaLoad.resolve()
-    expect(await second).toBe(true)
-    expect(applied).toEqual(['ja'])
-
-    frLoad.resolve()
-    expect(await first).toBe(false)
-    expect(applied).toEqual(['ja'])
-
-    const esLoad = createDeferred()
-    const unmountedApplier = createLocaleApplier({
-      isLoaded: () => false,
-      isActive: () => active,
-      loadLocale: () => esLoad.promise,
-      setLocale: (locale) => applied.push(locale),
-    })
-    const third = unmountedApplier.apply('es')
+    const third = applier.apply('es')
     active = false
-    esLoad.resolve()
-    expect(await third).toBe(false)
-    expect(applied).toEqual(['ja'])
+    resolvers.get('es')?.()
+    expect(await third).toBe('superseded')
+    expect(events).toEqual(['load:fr', 'load:ja', 'set:ja', 'load:es'])
   })
 })

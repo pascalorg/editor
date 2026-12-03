@@ -8,6 +8,7 @@
     ".": "./src/index.tsx",
     "./catalog": "./src/components/ui/item-catalog/catalog-items.tsx",
     "./locales": "./src/i18n/locales.ts",
+    "./locales/lazy": "./src/i18n/lazy-locales.ts",
     "./locales/en": "./src/i18n/locales/en/index.ts",
     "./locales/es": "./src/i18n/locales/es/index.ts",
     "./locales/fr": "./src/i18n/locales/fr/index.ts",

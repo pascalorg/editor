@@ -1,4 +1,4 @@
-import { loadBundledLocale } from '@pascal-app/editor/locales'
+import { loadBundledLocale } from '@pascal-app/editor/locales/lazy'
 import { Agentation } from 'agentation'
 import { GeistPixelSquare } from 'geist/font/pixel'
 import { Barlow, Inter } from 'next/font/google'
