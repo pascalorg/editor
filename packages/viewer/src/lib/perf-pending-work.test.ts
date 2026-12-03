@@ -272,7 +272,7 @@ test('material texture loading delays visual settle and cache disposal releases 
   materials.clearMaterialCache(); assert(work.perfPendingWork.size === 0, 'cache disposal leaked');
 `))
 
-test('daylight registers poll-only and dirty-geometry work, clears spurious polls, errors and unmount', () =>
+test('daylight registers deferred and dirty-geometry work, clears unchanged inputs, errors and unmount', () =>
   runPerf(`
   const { create, act } = await import('@react-three/test-renderer');
   const { createElement } = await import('react');
@@ -282,13 +282,14 @@ test('daylight registers poll-only and dirty-geometry work, clears spurious poll
   function Probe() { useDaylightRooms(); return null; }
   const renderer = await create(createElement(Probe));
   await renderer.advanceFrames(1, 0.1);
-  assert(work.perfPendingWork.sources().includes('daylight-rooms'), 'poll did not register build');
+  assert(work.perfPendingWork.sources().includes('daylight-rooms'), 'settle frame did not register build');
   await renderer.advanceFrames(10, 0.1);
   assert(work.perfPendingWork.size === 0, 'initial build leaked');
   useScene.setState({ nodes: { wall_perf: { id: 'wall_perf', type: 'wall' } }, dirtyNodes: new Set() });
   await renderer.advanceFrames(10, 0.1);
-  // Baked mode's signature has not changed; clear the pre-poll registration.
-  assert(work.perfPendingWork.size === 0, 'unchanged signature did not clear');
+  // The semantic edit completed; release the invalidation token.
+  assert(work.perfPendingWork.size === 0, 'semantic build did not clear');
+  useScene.setState({ nodes: { wall_perf: { id: 'wall_perf', type: 'wall', height: 3 } } });
   useScene.getState().dirtyNodes.add('wall_perf');
   await renderer.advanceFrames(1, 0.01);
   assert(work.perfPendingWork.sources().includes('daylight-rooms'), 'dirty room geometry not registered');
@@ -296,11 +297,11 @@ test('daylight registers poll-only and dirty-geometry work, clears spurious poll
   assert(work.perfPendingWork.size === 0, 'unmount leaked pending room work');
   useScene.setState({ nodes: {}, dirtyNodes: new Set() });
   const failing = await create(createElement(Probe));
-  const build = daylightRooms.build;
-  daylightRooms.build = () => { throw Error('build failed'); };
+  const prepare = daylightRooms.prepare;
+  daylightRooms.prepare = () => { throw Error('build failed'); };
   const frameState = failing.scene.instance.__r3f.root.getState();
-  try { for (const subscriber of frameState.internal.subscribers) subscriber.ref.current(frameState, 0.5); } catch {}
-  daylightRooms.build = build;
+  try { for (let i = 0; i < 2; i++) for (const subscriber of frameState.internal.subscribers) subscriber.ref.current(frameState, 0.5); } catch {}
+  daylightRooms.prepare = prepare;
   assert(work.perfPendingWork.size === 0, 'failed build leaked pending work');
   await failing.unmount();
 `))
@@ -324,7 +325,31 @@ test('shadow refit waits for registered batch work and releases on disabled shad
   await renderer.advanceFrames(1, 0.5);
   await renderer.advanceFrames(1, 0.5);
   assert(!work.perfPendingWork.sources().includes('shadow-refit'), 'refit did not finish');
-  useScene.setState({ nodes: {} });
+  for (const field of ['slots', 'wallFinish', 'wallOverrides', 'floorStepOverrides', 'surfaceScript', 'children', 'metadata']) {
+    useScene.setState({ nodes: { item_perf: { id: 'item_perf', type: 'item', [field]: 'paint' } }, dirtyNodes: new Set(['item_perf']) });
+    assert(!work.perfPendingWork.sources().includes('shadow-refit'), field + ' marked refit pending');
+    await renderer.advanceFrames(1, 0.016);
+    assert(!work.perfPendingWork.sources().includes('shadow-refit'), field + ' dirty work marked refit pending');
+    useScene.setState({ dirtyNodes: new Set() });
+  }
+
+  const { sceneRegistry } = await import('@pascal-app/core');
+  const { Mesh, BoxGeometry } = await import('three');
+  const building = new Mesh(new BoxGeometry(20, 10, 20));
+  building.position.x = 70;
+  building.updateWorldMatrix(true, true);
+  sceneRegistry.nodes.set('item_perf', building);
+  useScene.setState({ nodes: { item_perf: { id: 'item_perf', type: 'item', position: [70, 0, 0] } }, dirtyNodes: new Set(['item_perf']) });
+  await renderer.advanceFrames(18, 0.1);
+  assert(work.perfPendingWork.sources().includes('shadow-refit'), 'dirty producer grace period missing');
+  await renderer.advanceFrames(3, 0.1);
+  const light = renderer.scene.findAllByType('DirectionalLight')[0].instance;
+  assert(light.target.position.x === 70, 'stuck dirty item froze perf shadow bounds');
+  assert(!work.perfPendingWork.sources().includes('shadow-refit'), 'timeout retained refit token');
+  sceneRegistry.nodes.delete('item_perf');
+  building.geometry.dispose();
+
+  useScene.setState({ nodes: {}, dirtyNodes: new Set() });
   await act(async () => useViewer.setState({ shadows: false }));
   await renderer.advanceFrames(1, 0.1);
   assert(!work.perfPendingWork.sources().includes('shadow-refit'), 'disabled shadows refit pending');

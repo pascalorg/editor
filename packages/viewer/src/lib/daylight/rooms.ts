@@ -1,6 +1,5 @@
 import {
   Box3,
-  type BufferAttribute,
   type Camera,
   Color,
   DataTexture,
@@ -41,6 +40,7 @@ import {
   vec3,
   vec4,
 } from 'three/tsl'
+import { snapshotRoomInput } from './build-input'
 import { CELL, type MapLevel, type MapWalls, RoomMap, TILE, type TileCells } from './room-map'
 
 /**
@@ -207,6 +207,7 @@ export class RoomLighting {
   private data = new Float32Array(4)
   private lampTexel = new Map<RoomLamp, number>()
   private lastSky: Parameters<RoomLighting['updateSky']> | null = null
+  private doorOpenness: ((doorId: string) => number) | null = null
 
   // ---- runtime controls (the enhanced viewer's daylight preset) -------------------------------
   readonly portalGain = uniform(2.5)
@@ -243,8 +244,83 @@ export class RoomLighting {
     data: texture(emptyTexture()) as N,
   }
 
-  /** Rebuild from a scene: rooms, lamps, portals, openings, room-id map. */
+  /** A replacement owns all mutable data until commit, including map textures. */
+  prepare(input: RoomSceneInput) {
+    const snapshot = snapshotRoomInput(input)
+    const next = new RoomLighting()
+    next.map.textureLimit = this.map.textureLimit
+    next.map.warnedOverflow = this.map.warnedOverflow
+    const steps = next.buildSteps(snapshot.input)
+    let status: 'running' | 'ready' | 'committed' | 'cancelled' = 'running'
+    return {
+      next,
+      advance: (budget = 4) => {
+        if (status !== 'running') return status === 'ready'
+        const start = performance.now()
+        let result: IteratorResult<void>
+        do {
+          result = steps.next()
+        } while (!result.done && performance.now() - start < budget)
+        if (result.done) {
+          status = 'ready'
+          snapshot.dispose()
+        }
+        return !!result.done
+      },
+      cancel: () => {
+        if (status === 'committed' || status === 'cancelled') return
+        steps.return(undefined)
+        if (status === 'running') snapshot.dispose()
+        status = 'cancelled'
+        next.dispose()
+      },
+      commit: () => {
+        if (status !== 'ready') return
+        status = 'committed'
+        // Apply current switches before transferring textures and sampling the sky once.
+        if (this.doorOpenness) next.updateDoors(this.doorOpenness)
+        this.adopt(next)
+      },
+    }
+  }
+
+  private adopt(next: RoomLighting) {
+    this.rooms = next.rooms
+    this.exteriorLamps = next.exteriorLamps
+    this.portals = next.portals
+    this.openings = next.openings
+    this.levels = next.levels
+    this.portalBase = next.portalBase
+    this.activeBase = next.activeBase
+    this.data = next.data
+    this.lampTexel = next.lampTexel
+    this.map.adopt(next.map)
+    for (const key of Object.keys(this.u) as (keyof typeof this.u)[]) {
+      const old = this.u[key].value
+      this.u[key].value = next.u[key].value
+      if (old instanceof DataTexture) old.dispose()
+    }
+    if (this.lastSky) this.updateSky(...this.lastSky)
+  }
+
+  dispose() {
+    this.map.dispose()
+    ;(this.u.data.value as DataTexture).dispose()
+  }
+
   build(input: RoomSceneInput) {
+    const snapshot = snapshotRoomInput(input)
+    try {
+      for (const _ of this.buildSteps(snapshot.input)) {
+        /* synchronous reference */
+      }
+    } finally {
+      snapshot.dispose()
+    }
+  }
+
+  /** Rebuild from a scene: rooms, lamps, portals, openings, room-id map. */
+  *buildSteps(input: RoomSceneInput): Generator<void> {
     this.rooms = []
     this.exteriorLamps = []
     this.portals = []
@@ -255,7 +331,8 @@ export class RoomLighting {
     // ---- rooms ---------------------------------------------------------------------------
     const raycaster = new Raycaster()
     input.configureRaycaster?.(raycaster)
-    const coverGrid = new MeshGrid(input.covers.map((c) => c.object))
+    const coverGrid = new MeshGrid()
+    yield* coverGrid.build(input.covers.map((c) => c.object))
     const coverKind = new Map<Object3D, string>()
     for (const c of input.covers) c.object.traverse((o) => coverKind.set(o, c.kind))
     const kindOf = (o: Object3D) => {
@@ -275,6 +352,7 @@ export class RoomLighting {
       return next
     })
     for (const zone of input.zones) {
+      yield
       const levelIndex = MathUtils.clamp(zone.levelIndex, 0, this.levels.length - 1)
       const floorY = this.levels[levelIndex]!.y
       const nextY = above[levelIndex]! >= 0 ? this.levels[above[levelIndex]!]!.y : undefined
@@ -290,7 +368,7 @@ export class RoomLighting {
       // sealed interior's virtual lamp — `open` carries the side state (core `isOpenAirRoom`).
       raycaster.set(new Vector3(c.x, floorY + 1.2, c.y), new Vector3(0, 1, 0))
       raycaster.far = 30
-      const hits = intersectGeometry(raycaster, coverGrid.near(c.x, c.y, c.x, c.y), false)
+      const hits = yield* intersectGeometrySteps(raycaster, coverGrid.near(c.x, c.y, c.x, c.y))
       const hit = hits[0]
       const top = hits[hits.length - 1]
       const topKind = top ? kindOf(top.object) : ''
@@ -313,9 +391,12 @@ export class RoomLighting {
       })
     }
 
+    yield
+
     // ---- room map + openings between rooms (walked on each level's grid) ---------------------
-    const openings = this.openingSearch(input, raycaster)
-    this.map.build(
+    const openings = yield* this.openingSearch(input, raycaster)
+    const footprints = yield* wallFootprints(input.walls)
+    yield* this.map.buildSteps(
       this.levels,
       this.rooms.map((room) => ({
         level: room.levelIndex,
@@ -323,9 +404,10 @@ export class RoomLighting {
         holes: room.zone.holes,
       })),
       openings.walk,
-      wallFootprints(input.walls),
+      footprints,
     )
-    this.openings = openings.finish()
+    this.openings = yield* openings.finish()
+    yield
 
     // ---- lamps ---------------------------------------------------------------------------
     for (const lamp of input.lamps) {
@@ -376,6 +458,7 @@ export class RoomLighting {
 
     // ---- window portals (glass of windows and glazed doors) ---------------------------------
     for (const root of input.openings) {
+      yield
       const glass: Object3D[] = []
       root.object.traverse((o) => {
         if ((o as { isMesh?: boolean }).isMesh && o.userData.slotId === 'glass') glass.push(o)
@@ -466,6 +549,7 @@ export class RoomLighting {
       else if (!B) addOpening(op.a, op.normal.clone().negate(), op, 2, -1)
     }
 
+    yield
     this.allocateData()
     if (this.lastSky) this.updateSky(...this.lastSky)
   }
@@ -611,11 +695,16 @@ export class RoomLighting {
   }
 
   /** Door openness (0 closed … 1 open) → portal gain; a closed interior door leaves a crack. */
-  updateDoors(openness: (doorId: string) => number) {
+  setDoorOpenness(openness: ((doorId: string) => number) | null) {
+    this.doorOpenness = openness
+  }
+
+  updateDoors(openness: ((doorId: string) => number) | null) {
+    this.doorOpenness = openness
     let dirty = false
     this.portals.forEach((p, k) => {
       if (!p.doorId) return
-      const open = MathUtils.clamp(openness(p.doorId), 0, 1)
+      const open = MathUtils.clamp(openness ? openness(p.doorId) : 1, 0, 1)
       const gain = p.kind === 1 ? Math.max(0.06, open) : open
       if (Math.abs(gain - p.gain) < 0.01) return
       p.gain = gain
@@ -913,18 +1002,22 @@ export class RoomLighting {
    * walkable opening (doorway, arch, open-plan edge). Windows don't count (sills are above 0.35 m).
    * `walk` runs per level while its grid exists; `finish` clusters the samples into openings.
    */
-  private openingSearch(input: RoomSceneInput, ray: Raycaster) {
-    const doors = input.openings
-      .filter((o) => o.kind === 'door')
-      .map((o) => ({ id: o.id, box: new Box3().setFromObject(o.object) }))
+  private *openingSearch(input: RoomSceneInput, ray: Raycaster) {
+    const doors: { id: string; box: Box3 }[] = []
+    for (const opening of input.openings) {
+      if (opening.kind === 'door')
+        doors.push({ id: opening.id, box: new Box3().setFromObject(opening.object) })
+      yield
+    }
     const doorHoles = doors.map((door) => door.box.clone().expandByScalar(0.05))
     ray.far = 0.9
-    const wallGrid = new MeshGrid(input.walls.map((wall) => wall.object))
+    const wallGrid = new MeshGrid()
+    yield* wallGrid.build(input.walls.map((wall) => wall.object))
     const samples = new Map<string, OpeningSamples>()
     const v = new Vector3()
     const dirV = new Vector3()
 
-    const walk = (tile: TileCells) => {
+    const walk = function* (this: RoomLighting, tile: TileCells): Generator<void> {
       const { cells, stride, i0, j0, x0, z0, ci0, cj0, level: l } = tile
       // The tile lies in its building's turned frame: points and directions go back to the world.
       const [cos, sin] = tile.turn
@@ -979,23 +1072,31 @@ export class RoomLighting {
       const iEnd = i0 + TILE
       const jEnd = j0 + TILE
       if (tile.uniform) {
-        for (let j = j0; j < jEnd; j++) visit(iEnd - 1, j, 'x')
-        for (let i = i0; i < iEnd; i++) visit(i, jEnd - 1, 'z')
+        for (let j = j0; j < jEnd; j++) {
+          visit(iEnd - 1, j, 'x')
+          yield
+        }
+        for (let i = i0; i < iEnd; i++) {
+          visit(i, jEnd - 1, 'z')
+          yield
+        }
         return
       }
       for (let j = j0; j < jEnd; j++)
         for (let i = i0; i < iEnd; i++) {
           visit(i, j, 'x')
           visit(i, j, 'z')
+          if (i % 8 === 0) yield
         }
     }
 
-    const finish = () => {
+    const finish = function* (this: RoomLighting): Generator<void, Opening[]> {
       const openings: Opening[] = []
       // Boundary samples a step apart along an edge belong to one opening. Off the grid axes (a
       // rotated building) the edge is a staircase of cells, so adjacency is by distance.
       const gap = Math.max(0.45, CELL * 3)
       for (const s of samples.values()) {
+        yield
         const order = s.pts.map((_, k) => k).sort((p, q) => s.pts[p]!.x - s.pts[q]!.x)
         const seen = new Uint8Array(order.length)
         for (let seed = 0; seed < order.length; seed++) {
@@ -1023,7 +1124,7 @@ export class RoomLighting {
       }
       return openings
     }
-    return { walk, finish }
+    return { walk: walk.bind(this), finish: finish.bind(this) }
   }
 
   /** One opening from its boundary samples: measured along their own line, facing room b. */
@@ -1400,12 +1501,20 @@ export class RoomLighting {
  * The walls' footprints per level: every triangle that has an area seen from above (tops,
  * bottoms, lintels, sills), in world XZ. Read from the vertices as they are now, like `MeshGrid`.
  */
-function wallFootprints(walls: RoomSceneInput['walls']): MapWalls[] {
+function* wallFootprints(walls: RoomSceneInput['walls']): Generator<void, MapWalls[]> {
   const byLevel = new Map<number, number[]>()
   const a = new Vector3()
   const b = new Vector3()
   const c = new Vector3()
-  for (const { object, levelIndex } of walls) {
+  const meshes: { object: Object3D; levelIndex: number }[] = []
+  for (const wall of walls) {
+    wall.object.traverse((object) => {
+      if ((object as Mesh).isMesh) meshes.push({ object, levelIndex: wall.levelIndex })
+    })
+    yield
+  }
+  for (const { object, levelIndex } of meshes) {
+    yield
     const mesh = object as Mesh
     const position = mesh.isMesh ? mesh.geometry?.getAttribute('position') : undefined
     if (!position || position.count === 0) continue
@@ -1415,8 +1524,13 @@ function wallFootprints(walls: RoomSceneInput['walls']): MapWalls[] {
       byLevel.set(levelIndex, triangles)
     }
     const index = mesh.geometry.getIndex()
-    const count = index ? index.count : position.count
-    for (let k = 0; k + 2 < count; k += 3) {
+    const start = mesh.geometry.drawRange.start
+    const count = Math.min(
+      index ? index.count : position.count,
+      start + mesh.geometry.drawRange.count,
+    )
+    for (let k = start; k + 2 < count; k += 3) {
+      if (k % 192 === 0) yield
       a.fromBufferAttribute(position, index ? index.getX(k) : k).applyMatrix4(mesh.matrixWorld)
       b.fromBufferAttribute(position, index ? index.getX(k + 1) : k + 1).applyMatrix4(
         mesh.matrixWorld,
@@ -1437,6 +1551,18 @@ function wallFootprints(walls: RoomSceneInput['walls']): MapWalls[] {
  * by the cutaway, ceiling caps, batched originals) mustn't open rooms to the sky or invent
  * doorways, so the meshes' own `raycast` is bypassed.
  */
+function* intersectGeometrySteps(
+  ray: Raycaster,
+  objects: Object3D[],
+): Generator<void, Intersection[]> {
+  const hits: Intersection[] = []
+  for (const object of objects) {
+    if ((object as Mesh).isMesh) Mesh.prototype.raycast.call(object as Mesh, ray, hits)
+    yield
+  }
+  return hits.sort((a, b) => a.distance - b.distance)
+}
+
 function intersectGeometry(ray: Raycaster, objects: Object3D[], recursive: boolean) {
   const hits: Intersection[] = []
   const visit = (object: Object3D) => {
@@ -1454,29 +1580,48 @@ function intersectGeometry(ray: Raycaster, objects: Object3D[], recursive: boole
 class MeshGrid {
   private static readonly SIZE = 2
   private readonly cells = new Map<number, Mesh[]>()
-  private readonly seen = new Set<Mesh>()
+  private readonly seen = new Set<Mesh>();
 
-  constructor(roots: Object3D[]) {
-    const box = new Box3()
-    for (const root of roots)
-      root.traverse((object) => {
-        const mesh = object as Mesh
-        if (!mesh.isMesh) return
-        // From the vertices as they are now: a cached bounding box can predate geometry that was
-        // rebuilt in place (walls finishing while a large scene loads).
-        const position = mesh.geometry?.getAttribute('position')
-        if (!position || position.count === 0) return
-        box.setFromBufferAttribute(position as BufferAttribute).applyMatrix4(mesh.matrixWorld)
-        if (box.isEmpty()) return
-        const s = MeshGrid.SIZE
-        for (let iz = Math.floor(box.min.z / s); iz <= Math.floor(box.max.z / s); iz++)
-          for (let ix = Math.floor(box.min.x / s); ix <= Math.floor(box.max.x / s); ix++) {
-            const key = cellKey(ix, iz)
-            const list = this.cells.get(key)
-            if (list) list.push(mesh)
-            else this.cells.set(key, [mesh])
-          }
-      })
+  *build(roots: Object3D[]): Generator<void> {
+    const box = new Box3(),
+      point = new Vector3()
+    const bounds = new Map<Mesh['geometry'], Box3>()
+    const stack = [...roots]
+    let work = 0
+    while (stack.length) {
+      const object = stack.pop()!
+      stack.push(...object.children)
+      const mesh = object as Mesh
+      const position = mesh.geometry?.getAttribute('position')
+      if (!mesh.isMesh || !position?.count) {
+        yield
+        continue
+      }
+      let local = bounds.get(mesh.geometry)
+      if (!local) {
+        local = new Box3()
+        const index = mesh.geometry.index
+        const { start, count } = mesh.geometry.drawRange
+        const end = Math.min(start + count, index?.count ?? position.count)
+        for (let i = start; i < end; i++) {
+          local.expandByPoint(point.fromBufferAttribute(position, index ? index.getX(i) : i))
+          if (++work % 256 === 0) yield
+        }
+        bounds.set(mesh.geometry, local)
+      }
+      box.copy(local).applyMatrix4(mesh.matrixWorld)
+      if (box.isEmpty()) continue
+      const size = MeshGrid.SIZE
+      for (let iz = Math.floor(box.min.z / size); iz <= Math.floor(box.max.z / size); iz++)
+        for (let ix = Math.floor(box.min.x / size); ix <= Math.floor(box.max.x / size); ix++) {
+          const key = cellKey(ix, iz)
+          const list = this.cells.get(key)
+          if (list) list.push(mesh)
+          else this.cells.set(key, [mesh])
+          if (++work % 256 === 0) yield
+        }
+      yield
+    }
   }
 
   /** Meshes whose bounds may reach the XZ rect. */

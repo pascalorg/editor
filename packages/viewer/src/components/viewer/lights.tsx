@@ -1,4 +1,5 @@
 import {
+  nodeGeometryChanged,
   sceneRegistry,
   useLiveNodeOverrides,
   useLiveTerrain,
@@ -14,6 +15,7 @@ import type {
   OrthographicCamera,
 } from 'three/webgpu'
 import * as THREE from 'three/webgpu'
+import { advanceGeometryWait, GEOMETRY_WAIT_TIMEOUT } from '../../lib/daylight/geometry-wait'
 import { isDaylightAtmosphere } from '../../lib/daylight/look'
 import { PERF_OVERLAY_ENABLED } from '../../lib/gpu-perf'
 import { getKeyLightDirectionOverride } from '../../lib/key-light-override'
@@ -159,6 +161,9 @@ export function Lights() {
   const pendingRefitRef = useRef<ReturnType<typeof pendingPerfWork> | null>(null)
   pendingRefitRef.current ??= pendingPerfWork('shadow-refit')
   const pendingRefit = pendingRefitRef.current
+  const refitAfterEdit = useRef(false)
+  const geometryWait = useRef(0)
+  const geometryTimedOut = useRef(false)
   const boundsReady = useRef(false)
   const lastBoundsTime = useRef(-1) // last refresh timestamp (-1 = never)
   const lastSectionSignature = useRef('')
@@ -187,6 +192,7 @@ export function Lights() {
   useEffect(() => {
     const invalidate = () => {
       boundsReady.current = false
+      geometryWait.current = 0
       requestShadowUpdate()
       pendingRefit.set(
         shadows &&
@@ -196,7 +202,12 @@ export function Lights() {
       )
     }
     const stops = [
-      useScene.subscribe(invalidate),
+      useScene.subscribe((next, previous) => {
+        if (next.nodes !== previous.nodes && casterEdit(next.nodes, previous.nodes)) {
+          refitAfterEdit.current = true
+          invalidate()
+        }
+      }),
       useLiveTransforms.subscribe(invalidate),
       useLiveNodeOverrides.subscribe(invalidate),
       useLiveTerrain.subscribe(invalidate),
@@ -225,50 +236,10 @@ export function Lights() {
     PERF_OVERLAY_ENABLED ? 6 : -1,
   )
 
-  const initialized = useRef(false)
-  const lightTargets = useRef<THREE.Color[]>([])
-
-  const targets = useMemo(
-    () => ({
-      hemiSky: new THREE.Color(),
-      hemiGround: new THREE.Color(),
-      ambColor: new THREE.Color(),
-    }),
-    [],
-  )
-
-  useFrame((state, delta) => {
-    // Clamp delta to avoid huge jumps on tab switch.
-    const dt = Math.min(delta, 0.1) * 4
+  useFrame((state, dt) => {
     const sourceShadow = atmosphere ? undefined : theme.lights[0]?.shadow
     const sourceCamera = sourceShadow?.camera
-    // The daylight look: one key (sun or moon) with its own shadow settings, frustum fitted
-    // tightly around the building in light space.
-    const daylightShadow = isDaylightAtmosphere(atmosphere) ? atmosphere.shadow : undefined
-
-    // Atmosphere directions are stable mutable vectors. Keep both light
-    // resources mounted and move them imperatively so time/angle changes never
-    // rebuild materials or shadow resources.
-    if (atmosphere) {
-      for (let index = 0; index < 2; index++) {
-        const light = lightRefs.current[index]
-        if (!light) continue
-        const direction = index === 0 ? atmosphere.sunDirection : atmosphere.moonDirection
-        light.position.copy(direction).multiplyScalar(100)
-        light.target.position.set(0, 0, 0)
-        light.target.updateMatrixWorld()
-      }
-    } else {
-      for (const index of lightSlots) {
-        const light = lightRefs.current[index]
-        const config = theme.lights[index]
-        if (!light || !config || (index === 0 && shadows && !sourceCamera)) continue
-        light.position.set(...config.position)
-        light.target.position.set(...(config.target ?? [0, 0, 0]))
-        light.target.updateMatrixWorld()
-      }
-    }
-
+    const daylightShadow = isDaylightAtmosphere(atmosphere) ? atmosphere.shadow : null
     // Fit the single key-light shadow frustum to the BUILDING geometry rather
     // than the camera. The source controls its direction; only its distance and
     // frustum extents are derived here.
@@ -282,21 +253,31 @@ export function Lights() {
       if (PERF_OVERLAY_ENABLED) refreshPerfPendingWork()
       const dirty =
         useScene.getState().dirtyNodes.size > 0 ||
+        getPendingWallRebuildCount() > 0 ||
+        hasPendingRoofMerges() ||
         (PERF_OVERLAY_ENABLED &&
-          (getPendingWallRebuildCount() > 0 ||
-            hasPendingRoofMerges() ||
-            perfPendingWork
-              .sources()
-              .some((source) => source === 'node-batches' || source === 'wall-batches')))
-      if (canRefit && dirty) pendingRefit.set(true)
+          perfPendingWork
+            .sources()
+            .some((source) => source === 'node-batches' || source === 'wall-batches'))
+      if (canRefit && dirty && refitAfterEdit.current) pendingRefit.set(true)
+      geometryWait.current = dirty ? advanceGeometryWait(geometryWait.current, dt) : 0
+      const timeout = geometryWait.current >= GEOMETRY_WAIT_TIMEOUT
+      const settledEdit =
+        (!dirty || timeout) && (refitAfterEdit.current || (!dirty && geometryTimedOut.current))
       const now = state.clock.elapsedTime
       if (
         !sourceCamera &&
-        (!PERF_OVERLAY_ENABLED || (!dirty && boundsReady.current)) &&
-        now - lastBoundsTime.current >= BOUNDS_REFRESH_INTERVAL
+        (!dirty || timeout) &&
+        (!PERF_OVERLAY_ENABLED || boundsReady.current || timeout) &&
+        (settledEdit || now - lastBoundsTime.current >= BOUNDS_REFRESH_INTERVAL)
       ) {
         lastBoundsTime.current = now
-        if (!dirty) pendingRefit.set(false)
+        if (settledEdit) {
+          refitAfterEdit.current = false
+          requestShadowUpdate()
+        }
+        geometryTimedOut.current = dirty
+        pendingRefit.set(false)
         const box = boundsBox.current.makeEmpty()
         const counted = new Set<THREE.Object3D>()
         for (const [id, obj] of sceneRegistry.nodes) {
@@ -308,7 +289,10 @@ export function Lights() {
         for (const obj of counted) {
           let nested = false
           for (let p = obj.parent; p && !nested; p = p.parent) nested = counted.has(p)
-          if (!nested) expandByWorldBounds(box, obj)
+          if (!nested) {
+            if (settledEdit) obj.updateWorldMatrix(true, true)
+            expandByWorldBounds(box, obj)
+          }
         }
         // Baked artifacts stay out of the registry: frame their shadow casters instead.
         if (box.isEmpty() && daylightShadow) expandByShadowCasters(state.scene, box)
@@ -420,6 +404,51 @@ export function Lights() {
             light.shadow.needsUpdate = true
           }
         }
+      }
+    }
+  }, 6)
+
+  const initialized = useRef(false)
+  const lightTargets = useRef<THREE.Color[]>([])
+
+  const targets = useMemo(
+    () => ({
+      hemiSky: new THREE.Color(),
+      hemiGround: new THREE.Color(),
+      ambColor: new THREE.Color(),
+    }),
+    [],
+  )
+
+  useFrame((state, delta) => {
+    // Clamp delta to avoid huge jumps on tab switch.
+    const dt = Math.min(delta, 0.1) * 4
+    const sourceShadow = atmosphere ? undefined : theme.lights[0]?.shadow
+    const sourceCamera = sourceShadow?.camera
+    // The daylight look: one key (sun or moon) with its own shadow settings, frustum fitted
+    // tightly around the building in light space.
+    const daylightShadow = isDaylightAtmosphere(atmosphere) ? atmosphere.shadow : undefined
+
+    // Atmosphere directions are stable mutable vectors. Keep both light
+    // resources mounted and move them imperatively so time/angle changes never
+    // rebuild materials or shadow resources.
+    if (atmosphere) {
+      for (let index = 0; index < 2; index++) {
+        const light = lightRefs.current[index]
+        if (!light) continue
+        const direction = index === 0 ? atmosphere.sunDirection : atmosphere.moonDirection
+        light.position.copy(direction).multiplyScalar(100)
+        light.target.position.set(0, 0, 0)
+        light.target.updateMatrixWorld()
+      }
+    } else {
+      for (const index of lightSlots) {
+        const light = lightRefs.current[index]
+        const config = theme.lights[index]
+        if (!light || !config || (index === 0 && shadows && !sourceCamera)) continue
+        light.position.set(...config.position)
+        light.target.position.set(...(config.target ?? [0, 0, 0]))
+        light.target.updateMatrixWorld()
       }
     }
 
@@ -654,4 +683,11 @@ function expandByShadowCasters(scene: THREE.Object3D, box: THREE.Box3) {
     if (mesh.isEmpty() || mesh.max.x - mesh.min.x > 500 || mesh.max.z - mesh.min.z > 500) return
     box.union(mesh)
   })
+}
+
+/** An edit can need an immediate fit; paint keeps the regular bounds interval. */
+function casterEdit(next: Record<string, unknown>, previous: Record<string, unknown>): boolean {
+  for (const id of new Set([...Object.keys(next), ...Object.keys(previous)]))
+    if (nodeGeometryChanged(next[id] as never, previous[id] as never, 'shadow')) return true
+  return false
 }

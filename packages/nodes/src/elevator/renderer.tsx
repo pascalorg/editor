@@ -30,6 +30,7 @@ import {
   createDefaultMaterial,
   createSurfaceRoleMaterial,
   materialCastsShadow,
+  notifyRoomMaterialsChanged,
   type RenderShading,
   resolveMaterialRef,
   resolveSlotDefaultMaterial,
@@ -1392,6 +1393,10 @@ export const ElevatorRenderer = ({
     },
     [materials, textures],
   )
+  // biome-ignore lint/correctness/useExhaustiveDependencies: publish after React installs the replacement materials.
+  useLayoutEffect(() => {
+    if (ref.current) notifyRoomMaterialsChanged(ref.current)
+  }, [materials])
   const {
     CAB_MATERIAL,
     GLASS_MATERIAL,

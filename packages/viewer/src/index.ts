@@ -133,6 +133,7 @@ export {
   resolveLocation,
 } from './lib/daylight/location'
 export { type DaylightAtmosphereSource, isDaylightAtmosphere } from './lib/daylight/look'
+export { notifyRoomMaterialsChanged } from './lib/daylight/material-events'
 export { WEATHER_COVER, type Weather } from './lib/daylight/sky'
 export {
   presetInstant,

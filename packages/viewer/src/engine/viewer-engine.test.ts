@@ -1,5 +1,8 @@
 import { afterEach, beforeEach, describe, expect, mock, spyOn, test } from 'bun:test'
+import { useScene } from '@pascal-app/core'
 import { SceneDocument } from '@pascal-app/core/document'
+import { create } from '@react-three/test-renderer'
+import { createElement } from 'react'
 import {
   BoxGeometry,
   DefaultLoadingManager,
@@ -9,6 +12,8 @@ import {
   PerspectiveCamera,
 } from 'three'
 import { TimestampQuery, WebGPURenderer } from 'three/webgpu'
+import { useDaylightRooms } from '../components/viewer/use-daylight-rooms'
+import { daylightRooms } from '../lib/daylight/rooms'
 import {
   FRAME_SETTLE_MS,
   holdViewerFrames,
@@ -315,6 +320,70 @@ describe('ViewerEngine', () => {
       expect(rafQueue.size).toBe(0)
     } finally {
       await engine.dispose()
+    }
+  })
+
+  test('daylight holds an on-demand engine from invalidation through dirty timeout and sliced commit', async () => {
+    const previousScene = useScene.getState()
+    stubGlobal('IS_REACT_ACT_ENVIRONMENT', true)
+    useScene.setState({
+      nodes: { wall_waiting: { id: 'wall_waiting', type: 'wall' } },
+      dirtyNodes: new Set(['wall_waiting']),
+    } as never)
+    const canvas = new FakeCanvas()
+    const renderer = createMockRenderer(canvas as unknown as HTMLCanvasElement)
+    const engine = await createViewerEngine({
+      ...webglOnlyOptions(canvas, renderer),
+      bridgeGlobalDemand: true,
+      renderMode: 'on-demand',
+      maxFps: 50,
+    })
+    let allowCommit = false
+    let committed = false
+    const original = daylightRooms.prepare.bind(daylightRooms)
+    const prepare = spyOn(daylightRooms, 'prepare').mockImplementation((input) => {
+      const job = original(input)
+      const advance = job.advance,
+        commit = job.commit
+      job.advance = () => allowCommit && advance()
+      job.commit = () => {
+        commit()
+        committed = true
+      }
+      return job
+    })
+    function Rooms() {
+      useDaylightRooms()
+      return null
+    }
+    // RTTR supplies its own GL mock when there is no DOM canvas factory.
+    globals.document = undefined
+    const mounted = await create(createElement(Rooms))
+    globals.document = fakeDocument
+    const frameState = (mounted.scene.instance as any).__r3f.root.getState()
+    const stop = engine.onFrame('update', (dt) => {
+      for (const subscriber of frameState.internal.subscribers)
+        subscriber.ref.current(frameState, dt)
+    })
+    try {
+      advanceRaf(1900)
+      expect(prepare).not.toHaveBeenCalled()
+      expect(engine.getFrameDemandState().resting).toBe(false)
+      advanceRaf(4000)
+      expect(prepare).toHaveBeenCalledTimes(1)
+      expect(committed).toBe(false)
+      expect(rafQueue.size).toBeGreaterThan(0)
+      allowCommit = true
+      advanceRaf(4060)
+      expect(committed).toBe(true)
+      advanceRaf(6000)
+      expect(engine.getFrameDemandState().resting).toBe(true)
+    } finally {
+      stop()
+      prepare.mockRestore()
+      await mounted.unmount()
+      await engine.dispose()
+      useScene.setState(previousScene, true)
     }
   })
 

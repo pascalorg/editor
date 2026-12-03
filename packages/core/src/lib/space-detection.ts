@@ -29,6 +29,7 @@ import { getClampedWallCurveOffset } from '../systems/wall/wall-curve'
 import { changedLevelConstructionDisplacements } from './floor-foundation-stack'
 import { createFloorOpeningIndex, floorOpeningTargets } from './floor-opening-intent'
 import type { FloorPlatePreviewCache } from './floor-plates'
+import { geometrySignature, nodeGeometryChanged, sameGeometryValue } from './node-geometry-change'
 import { porchPartOf, porchPartSignature } from './porch-framing-sync'
 import { railingFencedRoomIds, railingWallIds } from './railing-rooms'
 import {
@@ -144,13 +145,11 @@ function levelWallSnapshot(walls: WallNode[], nodes: Record<string, any>, levelI
 }
 
 function zoneGeometrySignature(zone: ZoneNodeType) {
-  return JSON.stringify([
+  return geometrySignature([
     zone.id,
     zone.hasCeiling,
     zone.hasFloor,
     zone.floor,
-    zone.wallMaterial,
-    zone.wallOverrides,
     zone.seed,
     // A porch's type and framing settings rebuild its posts and beam.
     zone.roomType,
@@ -191,7 +190,7 @@ function levelStructureSnapshots(nodes: Record<string, any>) {
       const target = nodes[node.deckSlabId].parentId
       const arrivals = arrivalsByLevel.get(target) ?? []
       arrivals.push(
-        JSON.stringify([
+        geometrySignature([
           node.id,
           node.position,
           node.rotation,
@@ -228,7 +227,7 @@ function levelStructureSnapshots(nodes: Record<string, any>) {
     } else if ((node as any).type === 'slab') {
       const elevations = slabElevationsByLevel.get(levelId) ?? []
       elevations.push(
-        JSON.stringify([
+        geometrySignature([
           node.id,
           node.elevation ?? DEFAULT_AUTO_SLAB_ELEVATION,
           node.thickness,
@@ -373,7 +372,7 @@ function changedWallIdsByLevel(
   for (const wallId of wallIds) {
     const previous = before[wallId]?.type === 'wall' ? (before[wallId] as WallNode) : null
     const next = current[wallId]?.type === 'wall' ? (current[wallId] as WallNode) : null
-    if (previous === next) continue
+    if (!nodeGeometryChanged(next ?? undefined, previous ?? undefined)) continue
     markChanged(previous?.parentId, wallId)
     markChanged(next?.parentId, wallId)
   }
@@ -417,7 +416,7 @@ function fallbackLevelIdsForCandidates(
   }
   let checkDisplacements = false
   for (const id of candidateIds) {
-    if (before[id] === current[id] || onlyChildrenChanged(before[id], current[id])) continue
+    if (!nodeGeometryChanged(current[id], before[id])) continue
     for (const nodes of [before, current]) {
       const node = nodes[id]
       if (!node) continue
@@ -472,7 +471,28 @@ function fallbackLevelIdsForCandidates(
               JSON.stringify((old as unknown as Record<string, unknown>)[field]) !==
               JSON.stringify((next as unknown as Record<string, unknown>)[field]),
           )
-        addLevelAndLower(node.parentId, nodes, changed)
+        // Paint does not change the floor or the clamp bound of any ceiling. Do not run
+        // the kernel over a loaded level merely because one of its slabs was repainted.
+        const ownFloorChanged =
+          changed ||
+          !old ||
+          !next ||
+          [
+            'parentId',
+            'foundation',
+            'fillToTerrain',
+            'boundary',
+            'autoFromWalls',
+            'support',
+            'plateRole',
+            'zoneIds',
+            'associatedZoneIds',
+            'holeMetadata',
+            'referenceFloorElevation',
+            'recessedRimElevation',
+            'railing',
+          ].some((field) => !sameGeometryValue(old[field], next[field]))
+        if (ownFloorChanged) addLevelAndLower(node.parentId, nodes, changed)
         if (node.plateRole === 'base' && changed) checkDisplacements = true
       } else if (node.type === 'ceiling') {
         if (!(before[id] && current[id]) && node.parentId) levelIds.add(node.parentId)
@@ -526,6 +546,10 @@ export function detectSpacesForLevel(levelId: string, walls: BoundaryNode[]) {
  * resume (and a detached scene's reconciliation) re-derives.
  */
 export function changedStructureLevelIds(before: SceneNodes, after: SceneNodes): string[] {
+  if (
+    !Object.keys({ ...before, ...after }).some((id) => nodeGeometryChanged(after[id], before[id]))
+  )
+    return []
   const previous = levelStructureSnapshots(before)
   const current = levelStructureSnapshots(after)
   return [...new Set([...previous.keys(), ...current.keys()])].filter(
@@ -544,24 +568,13 @@ export function structureLevelsForChange(before: SceneNodes, after: SceneNodes):
   for (const id of changedNodeKeys(before, after)) {
     const prev = before[id]
     const next = after[id]
-    if (prev !== next && !onlyChildrenChanged(prev, next)) candidateIds.add(id as AnyNodeId)
+    if (nodeGeometryChanged(next, prev)) candidateIds.add(id as AnyNodeId)
   }
   if (!candidateIds.size) return []
   const levels = fallbackLevelIdsForCandidates(before, after, candidateIds)
   for (const levelId of changedWallIdsByLevel(before, after, candidateIds).keys())
     levels.add(levelId)
   return [...levels]
-}
-
-/**
- * A parent whose child list alone changed: the children created or deleted are candidates of
- * their own, so the parent adds nothing (an item placed on a level re-derives no structure).
- */
-function onlyChildrenChanged(before: SceneNodes[string], after: SceneNodes[string]): boolean {
-  if (!(before && after)) return false
-  for (const key of new Set([...Object.keys(before), ...Object.keys(after)]))
-    if (key !== 'children' && before[key] !== after[key]) return false
-  return true
 }
 
 function sameWallRoomTopology(before: WallNode, after: WallNode): boolean {
@@ -805,6 +818,11 @@ export function initSpaceDetectionSync(
       if (pause.depth > 0) return
 
       pendingIds.clear()
+      const edits = candidateIds ?? new Set([...Object.keys(previousNodes), ...Object.keys(nodes)])
+      if (![...edits].some((id) => nodeGeometryChanged(nodes[id], previousNodes[id]))) {
+        previousNodes = nodes
+        return
+      }
       const changedWalls = changedWallIdsByLevel(previousNodes, nodes, candidateIds)
       if (candidateIds && changedWalls.size > 0) {
         const fallbackLevels = fallbackLevelIdsForCandidates(previousNodes, nodes, candidateIds)

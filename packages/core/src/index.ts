@@ -551,6 +551,12 @@ export {
   remapMeasurementReferences,
 } from './lib/measurement-geometry'
 export { newZone } from './lib/new-zone'
+export {
+  nodeGeometryChanged,
+  ROOM_TYPES,
+  roomFields,
+  sameGeometryValue,
+} from './lib/node-geometry-change'
 export { HIDDEN_SITE_NOTE, hidesDescendants } from './lib/node-visibility'
 export {
   cutterContextNodes,

@@ -12,7 +12,9 @@ import {
 import { Box3, Color, type Material, MathUtils, type Mesh, type Object3D, Vector3 } from 'three'
 import { materialEmissive, smoothstep, uniform, vec3 } from 'three/tsl'
 import { MeshStandardNodeMaterial } from 'three/webgpu'
+import { poseDoorMovingParts } from '../../systems/door/door-recipe'
 import { bakedLevelBaseY } from '../../systems/level/level-utils'
+import { poseWindowMovingParts } from '../../systems/window/window-pose'
 import { isHighlight } from '../editor-highlight'
 import { setSurfaceRaycastLayers } from '../layers'
 import type { MapLevel } from './room-map'
@@ -46,7 +48,29 @@ type LampFeed = {
 }
 
 /** Item-light pools hand their lamps to the room system while the daylight look is active. */
-export const lampFeeds = new Set<LampFeed>()
+const feedListeners = new Set<() => void>()
+export function subscribeLampFeeds(listener: () => void) {
+  feedListeners.add(listener)
+  return () => {
+    feedListeners.delete(listener)
+  }
+}
+export function notifyLampFeeds() {
+  for (const listener of feedListeners) listener()
+}
+export const lampFeeds = new (class extends Set<LampFeed> {
+  override add(feed: LampFeed) {
+    const exists = this.has(feed)
+    super.add(feed)
+    if (!exists) notifyLampFeeds()
+    return this
+  }
+  override delete(feed: LampFeed) {
+    const removed = super.delete(feed)
+    if (removed) notifyLampFeeds()
+    return removed
+  }
+})()
 
 const COVER_TYPES = {
   ceiling: 'ceiling',
@@ -265,6 +289,42 @@ export function restRoomLevels(live: boolean, root: Object3D | null): () => void
   return () => {
     for (const { object, y } of moved) object.position.y = y
     for (const { object } of moved) object.updateWorldMatrix(true, true)
+  }
+}
+
+/** Read closed apertures even while their leaves animate; restore before anything renders. */
+export function restRoomOpenings(): () => void {
+  const saved: (() => void)[] = []
+  const roots: Object3D[] = []
+  const nodes = useScene.getState().nodes
+  for (const kind of OPENING_TYPES)
+    for (const id of sceneRegistry.byType[kind] ?? []) {
+      const object = sceneRegistry.nodes.get(id),
+        node = nodes[id as AnyNodeId]
+      if (!object || !node) continue
+      roots.push(object)
+      object.traverse((part) => {
+        const position = part.position.clone(),
+          quaternion = part.quaternion.clone(),
+          scale = part.scale.clone()
+        saved.push(() => {
+          part.position.copy(position)
+          part.quaternion.copy(quaternion)
+          part.scale.copy(scale)
+        })
+      })
+      if (node.type === 'window') poseWindowMovingParts(node, object, 0)
+      if (node.type === 'door') {
+        poseDoorMovingParts(node, object, 0)
+        object.traverse((part) => {
+          if (part.userData.pascalSwingLeaf) part.rotation.set(0, 0, 0)
+        })
+      }
+      object.updateWorldMatrix(true, true)
+    }
+  return () => {
+    for (const restore of saved) restore()
+    for (const object of roots) object.updateWorldMatrix(true, true)
   }
 }
 
