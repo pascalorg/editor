@@ -11,7 +11,8 @@ import {
   WallNode,
   ZoneNode,
 } from '@pascal-app/core'
-import { type Group, type Material, Mesh } from 'three'
+import { type Group, type Material, Mesh, Raycaster, Vector3 } from 'three'
+import { createSlabDependencyTracker } from '../dependency-tracker'
 import { buildSlabGeometry } from '../geometry'
 
 const WOOD = 'library:wood-woodplank48'
@@ -348,4 +349,53 @@ describe('plate side exposure rendering', () => {
     }
     expect(onNorth).toBeGreaterThan(0)
   })
+})
+
+test('only the wall draws the underpinned part of a solid plate perimeter', () => {
+  const facade = {
+    ...wall('wall_front', [1, 0], [3, 0]),
+    underpinning: { rim: 0.02, stem: 0.14 },
+    fillToTerrain: true,
+  }
+  const plate = SlabNode.parse({
+    id: 'slab_house',
+    parentId: 'level_1',
+    boundary: 'auto',
+    plateRole: 'base',
+    elevation: 0.2,
+    thickness: 0.1,
+    foundation: { type: 'solid' },
+    polygon: [
+      [0, -0.1],
+      [4, -0.1],
+      [4, 3],
+      [0, 3],
+    ],
+  })
+  const build = (walls: WallNode[]) => {
+    const group = buildSlabGeometry(plate, context([...walls, plate]), 'rendered', false)
+    group.updateMatrixWorld(true)
+    return (x: number, y: number) =>
+      new Raycaster(new Vector3(x, y, -1), new Vector3(0, 0, 1), 0, 1)
+        .intersectObject(group, true)
+        .map((hit) => hit.object.userData.slotId)
+  }
+  const original = build([])
+  const clipped = build([facade])
+  for (const [height, slot] of [
+    [0.15, 'edge'],
+    [0.075, 'foundation'],
+  ] as const) {
+    expect(original(2.12, height)).toContain(slot)
+    expect(clipped(2.12, height)).toEqual([])
+    expect(clipped(0.52, height)).toContain(slot)
+    expect(clipped(3.52, height)).toContain(slot)
+  }
+  const noStem = { ...facade, underpinning: undefined }
+  const level = context([facade, plate]).parent!
+  const nodes = { [level.id]: level, [plate.id]: plate, [facade.id]: facade }
+  expect(createSlabDependencyTracker(nodes)({ ...nodes, [facade.id]: noStem })).toContain(plate.id)
+  expect(build([noStem])(2.12, 0.15)).toContain('edge')
+  // The concrete below the short stem still reaches the ground.
+  expect(clipped(2.12, 0.015)).toContain('foundation')
 })

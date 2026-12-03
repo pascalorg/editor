@@ -173,16 +173,10 @@ function reverse(triangle: Triangle): Triangle {
   return [triangle[0], triangle[2], triangle[1]]
 }
 
-/**
- * Clip a triangle to `s >= limit` (or `s <= limit`), where `s` is the distance
- * along `(dirX, dirZ)` from `origin`. Vertical faces project onto a line, so
- * this is how one side quad is cut at an exposure boundary.
- */
-function clipTriangleBySlab(
+/** Clip to a span along a plate edge or a height range, interpolating the UVs at each cut. */
+function clipTriangleToRange(
   triangle: Triangle,
-  origin: readonly [number, number],
-  dirX: number,
-  dirZ: number,
+  station: (point: Vertex) => number,
   from: number,
   to: number,
 ): Triangle[] {
@@ -194,8 +188,8 @@ function clipTriangleBySlab(
     const next: Vertex[] = []
     for (const [index, current] of polygon.entries()) {
       const previous = polygon[(index + polygon.length - 1) % polygon.length]!
-      const sPrevious = (previous.x - origin[0]) * dirX + (previous.z - origin[1]) * dirZ - limit
-      const sCurrent = (current.x - origin[0]) * dirX + (current.z - origin[1]) * dirZ - limit
+      const sPrevious = station(previous) - limit
+      const sCurrent = station(current) - limit
       const insidePrevious = keepGreater ? sPrevious >= 0 : sPrevious <= 0
       const insideCurrent = keepGreater ? sCurrent >= 0 : sCurrent <= 0
       if (insidePrevious !== insideCurrent) {
@@ -458,16 +452,22 @@ export function clipPlateTerrainFill(
     const runs = plateSideRuns(partition, span.start, span.end)
     for (const run of runs) {
       if (run.dropTo !== undefined) continue
-      triangles.push(
-        ...clipTriangleBySlab(
-          triangle,
-          span.start,
-          (span.end[0] - span.start[0]) / span.length,
-          (span.end[1] - span.start[1]) / span.length,
-          run.t0 * span.length,
-          run.t1 * span.length,
-        ),
+      const dx = (span.end[0] - span.start[0]) / span.length
+      const dz = (span.end[1] - span.start[1]) / span.length
+      const strip = clipTriangleToRange(
+        triangle,
+        (p) => (p.x - span.start[0]) * dx + (p.z - span.start[1]) * dz,
+        run.t0 * span.length,
+        run.t1 * span.length,
       )
+      if (!run.underpinning) triangles.push(...strip)
+      else
+        for (const piece of strip) {
+          triangles.push(
+            ...clipTriangleToRange(piece, (p) => p.y, -Infinity, run.underpinning.bottom),
+            ...clipTriangleToRange(piece, (p) => p.y, run.underpinning.top, Infinity),
+          )
+        }
     }
   }
   return buildGeometry(triangles, geometry.getAttribute('uv') !== undefined)
