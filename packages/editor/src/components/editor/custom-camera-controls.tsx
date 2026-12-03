@@ -902,8 +902,15 @@ export const CustomCameraControls = ({
         // The saved view is the opening: the follow leaves it, and a load fit puts it back.
         const desiredMode = view.mode ?? useViewer.getState().cameraMode
         if (useViewer.getState().cameraMode !== desiredMode) {
-          // Once the view has landed, a projection change is the person's: keep it.
-          if (framedView) return true
+          // Once the view has landed, a projection change is the person's: keep it, and put the
+          // remounted camera (forced) where the view stands rather than at the default pose.
+          if (framedView) {
+            if (forced) {
+              control.setLookAt(...view.position, ...view.target, false)
+              invalidate()
+            }
+            return true
+          }
           cancelPoseApplication()
           swappedProjection = true
           useViewer.getState().setCameraMode(desiredMode)

@@ -825,7 +825,7 @@ describe('CustomCameraControls level follow around saved views and poses', () =>
   })
 
   test('a projection picked after the opening view lands is kept when the camera remounts', async () => {
-    await withCameraStage(async ({ render, getCamera }) => {
+    await withCameraStage(async ({ render, getCamera, getControls }) => {
       twoLevelProject(orthographicSiteView)
       useEditor.setState({
         isFirstPersonMode: false,
@@ -848,6 +848,14 @@ describe('CustomCameraControls level follow around saved views and poses', () =>
 
       expect(useViewer.getState().cameraMode).toBe('perspective')
       expect((getCamera() as THREE.PerspectiveCamera).isPerspectiveCamera).toBe(true)
+      // The remounted camera stands where the saved view does, not at the default pose.
+      settleControls(getControls())
+      expectCloseTuple(
+        getControls().getPosition(new THREE.Vector3(), false).toArray(),
+        [16, 12, 20],
+        3,
+      )
+      expectCloseTuple(getControls().getTarget(new THREE.Vector3(), false).toArray(), [3, 0, -2], 3)
     })
   })
 })
