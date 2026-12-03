@@ -1916,7 +1916,11 @@ export function buildIfcExport(input: IfcExportInput): IfcExportResult {
       skipped.push({ nodeId: column.id, type: column.type, reason: 'no-geometry' })
       continue
     }
-    if ((column.source || !isPlainColumn(column)) && sets.length > 0) {
+    const columnParent = parentOf(column)
+    const hasParentTransform = Boolean(
+      columnParent && !['level', 'building', 'site'].includes(columnParent.type),
+    )
+    if ((column.source || !isPlainColumn(column) || hasParentTransform) && sets.length > 0) {
       const ref = emitMeshElement(cls, column, sets, context.placement)
       if (ref) context.contained.push(ref)
       continue
