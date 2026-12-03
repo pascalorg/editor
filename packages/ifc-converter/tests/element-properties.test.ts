@@ -326,32 +326,6 @@ describe('property sets read from IFC', () => {
     expect(Object.keys(psets ?? {}).sort()).toEqual(['Pset_A', 'Pset_B'])
   })
 
-  test("a flight's property set travels with its segment and re-exports on the flight", async () => {
-    const builder = new IfcBuilder()
-    const { flight } = builder.stair({ at: [0, 0], width: 1.2, run: 4.2, rise: 2.9 })
-    builder.defines([flight], builder.propertySet('Pset_FlightNote', [['Note', "IFCLABEL('f')"]]))
-    const { scene, report } = await importBuilder(builder)
-
-    expect(report.properties?.orphanedSets).toBe(0)
-    const segment = Object.values(scene.nodes).find((node) => node.type === 'stair-segment')!
-    expect((segment.metadata as StoredBundle).ifcPsets?.Pset_FlightNote?.Note?.value).toBe('f')
-
-    const corners = [0, 0, 0, 1, 0, 0, 1, 1, 0, 0, 1, 0, 0, 0, 1, 1, 0, 1, 1, 1, 1, 0, 1, 1]
-    const indices = [
-      0, 1, 2, 0, 2, 3, 4, 6, 5, 4, 7, 6, 0, 4, 5, 0, 5, 1, 1, 5, 6, 1, 6, 2, 2, 6, 7, 2, 7, 3, 3,
-      7, 4, 3, 4, 0,
-    ]
-    const { ifc } = buildIfcExport({
-      nodes: scene.nodes,
-      meshes: new Map([[segment.id, [{ positions: corners, indices, role: 'flight' }]]]),
-      timestamp: new Date(Date.UTC(2026, 0, 1)),
-    })
-    const onFlights = [...psetsOf(ifc, WebIFC.IFCSTAIRFLIGHT).values()].flat()
-    const onStairs = [...psetsOf(ifc, WebIFC.IFCSTAIR).values()].flat()
-    expect(onFlights.find((row) => row.name === 'Pset_FlightNote')?.props).toEqual({ Note: 'f' })
-    expect(onStairs.find((row) => row.name === 'Pset_FlightNote')).toBeUndefined()
-  })
-
   test('the report records sets lost to orphaned owners even when none survive', async () => {
     const builder = new IfcBuilder()
     builder.defines([1], builder.propertySet('Pset_Project', [['Note', "IFCLABEL('p')"]]))

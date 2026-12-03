@@ -1123,9 +1123,6 @@ export const METADATA_NON_REFERENCES: readonly { path: string; reason: string }[
     'objectType',
     'predefinedType',
     'operationType',
-    'numberOfRisers',
-    'riserHeight',
-    'treadLength',
     'ifcSimplification.mergedWallCount',
   ]),
   ...described(
