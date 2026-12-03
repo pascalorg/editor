@@ -30,6 +30,7 @@ import {
   getSideFromNormal,
   isMagneticSnapActive,
   isValidWallSideFace,
+  placementAcceptsLevel,
   triggerSFX,
   useAlignmentGuides,
   useEditor,
@@ -194,7 +195,9 @@ const DoorTool: React.FC = () => {
     // free-following can re-render the floating ghost with the new facing.
     let lastFloorPoint: [number, number, number] | null = null
 
-    const getLevelId = () => useViewer.getState().selection.levelId
+    // The hovered wall's level while one is hovered: Free placement takes walls on any level.
+    let wallLevelId: string | null = null
+    const getLevelId = () => wallLevelId ?? useViewer.getState().selection.levelId
     const getLevelYOffset = () => {
       const id = getLevelId()
       return id ? (sceneRegistry.nodes.get(id as AnyNodeId)?.position.y ?? 0) : 0
@@ -571,12 +574,14 @@ const DoorTool: React.FC = () => {
       if (
         !isValidWallSideFace(event.normal) ||
         isCurvedWall(event.node) ||
-        event.node.parentId !== getLevelId()
+        !placementAcceptsLevel(event.node.parentId)
       ) {
+        wallLevelId = null
         destroyDraft()
         showWallFallbackCursor(event)
         return
       }
+      wallLevelId = event.node.parentId
       lastWallEvent = event
 
       // An outside wall's door faces out whichever face is hovered, as add_door places it; the
@@ -611,10 +616,11 @@ const DoorTool: React.FC = () => {
       if (
         !isValidWallSideFace(event.normal) ||
         isCurvedWall(event.node) ||
-        event.node.parentId !== getLevelId()
+        !placementAcceptsLevel(event.node.parentId)
       ) {
         return
       }
+      wallLevelId = event.node.parentId
 
       const hovered = getSideFromNormal(event.normal)
       const swingSide = sideFlip ? (hovered === 'front' ? 'back' : 'front') : hovered
@@ -649,6 +655,7 @@ const DoorTool: React.FC = () => {
       if (!shouldHandleOpeningHostLeave(event.nativeEvent)) return
       if (hostKind !== 'wall') return
       lastWallEvent = null
+      wallLevelId = null
       destroyDraft()
       hideCursor()
       hostKind = null

@@ -433,6 +433,7 @@ export {
 // The Build panel's grouped layout, shared by the community and standalone tabs.
 export {
   BuildPanelAdvancedSection,
+  BuildPanelPlacementSection,
   BuildPanelRoomsSection,
   BuildPanelSection,
   BuildToolGrid,
@@ -881,6 +882,11 @@ export {
   stripPlacementMetadataFlags,
 } from './lib/placement-metadata'
 export {
+  getPlacementMode,
+  PLACEMENT_MODES,
+  placementAcceptsLevel,
+} from './lib/placement-mode'
+export {
   type PlanarCursorPlacementMode,
   type PlanarPoint,
   resolvePlanarCursorPosition,
@@ -1132,6 +1138,7 @@ export type {
   CaptureMode,
   FloorplanSelectionTool,
   Mode,
+  PlacementMode,
   SnapshotCropMode,
   SnapshotStandardAspect,
   StructureTool,
