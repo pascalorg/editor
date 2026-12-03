@@ -22,6 +22,7 @@ import { migrateRoomZones } from '@pascal-app/core/scene-migrations'
 import { resolveGlbPick, useViewer } from '@pascal-app/viewer'
 import {
   frameViewerCamera,
+  frameViewerCameraInProjection,
   publishCameraPose,
   resolveViewerClick,
   resolveViewerHover,
@@ -604,6 +605,51 @@ test('orthographic sidebar framing fits every corner of a wide room at 45 degree
     expect(offset.y / Math.hypot(offset.x, offset.z)).toBeCloseTo(1, 2)
   } finally {
     control.dispose()
+    globalThis.DOMRect = previous
+  }
+})
+
+test('the viewer frames an orthographic saved view by switching projection first', () => {
+  const previous = globalThis.DOMRect
+  globalThis.DOMRect ??= class {} as typeof DOMRect
+  CameraControlsImpl.install({ THREE })
+  const event = {
+    bounds: null,
+    pose: {
+      position: [8, 12, 8] as [number, number, number],
+      target: [1, 0, 1] as [number, number, number],
+      mode: 'orthographic' as const,
+      zoom: 42,
+    },
+  }
+  const perspective = new THREE.PerspectiveCamera(50, 1, 0.1, 1000)
+  const perspectiveControl = new CameraControlsImpl(perspective)
+  const orthographic = new THREE.OrthographicCamera(-5, 5, 5, -5, 0.1, 1000)
+  const orthographicControl = new CameraControlsImpl(orthographic)
+  const requested: string[] = []
+  try {
+    perspectiveControl.setLookAt(20, 20, 20, 0, 0, 0, false)
+    expect(
+      frameViewerCameraInProjection(perspectiveControl, perspective, event, (mode) =>
+        requested.push(mode),
+      ),
+    ).toBe(false)
+    expect(requested).toEqual(['orthographic'])
+    expect(perspectiveControl.getTarget(new Vector3()).toArray()).toEqual([0, 0, 0])
+
+    // The orthographic controls mount: the same event frames there, lens included.
+    expect(
+      frameViewerCameraInProjection(orthographicControl, orthographic, event, (mode) =>
+        requested.push(mode),
+      ),
+    ).toBe(true)
+    for (let step = 0; step < 240; step++) orthographicControl.update(1 / 60)
+    expect(requested).toEqual(['orthographic'])
+    expect(orthographicControl.getTarget(new Vector3()).toArray()).toEqual([1, 0, 1])
+    expect(orthographic.zoom).toBeCloseTo(42, 3)
+  } finally {
+    perspectiveControl.dispose()
+    orthographicControl.dispose()
     globalThis.DOMRect = previous
   }
 })

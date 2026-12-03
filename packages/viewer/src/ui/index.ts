@@ -158,6 +158,7 @@ export {
   applyViewerHover,
   framedLookAt,
   frameViewerCamera,
+  frameViewerCameraInProjection,
   frameViewerNode,
   framingAnimates,
   resolveViewerClick,
