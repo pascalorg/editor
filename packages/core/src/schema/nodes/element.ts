@@ -189,6 +189,7 @@ export const PlacementRow = z.object({
   placementId: key,
   slotKey: key.optional(),
   name: z.string().optional(),
+  nameMode: z.enum(['generated', 'custom']).optional(),
   pose: Pose6,
   poseMode: z.enum(['generated', 'offset']).optional(),
   poseDelta: Pose6.optional(),

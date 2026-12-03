@@ -1,3 +1,27 @@
+export {
+  type CutOpeningInput,
+  cutOpening,
+  type DefineElementTypeInput,
+  type DetachPartOptions,
+  type DetachPartResult,
+  defineElementType,
+  detachPart,
+  type ElementOpResult,
+  type ExplicitPlacementInput,
+  type HostedPolicy,
+  type OverridePlacementResult,
+  overridePlacement,
+  type PlaceElementInput,
+  type PlaceElementSetInput,
+  type PlacementOverride,
+  placeElement,
+  placeElementSet,
+  type SetRepetitionOptions,
+  type SetRepetitionResult,
+  setRepetition,
+  type UpdateElementTypePatch,
+  updateElementType,
+} from './element-ops'
 export type { HistoryToken } from './history'
 export { RevisionConflictError, SceneDocument } from './scene-document'
 export type {

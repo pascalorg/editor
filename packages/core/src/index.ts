@@ -14,6 +14,30 @@ export type {
   PointWorld,
 } from './agent-operations/point-context'
 export * from './commands/structure'
+export {
+  type CutOpeningInput,
+  cutOpening,
+  type DefineElementTypeInput,
+  type DetachPartOptions,
+  type DetachPartResult,
+  defineElementType,
+  detachPart,
+  type ElementOpResult,
+  type ExplicitPlacementInput,
+  type HostedPolicy,
+  type OverridePlacementResult,
+  overridePlacement,
+  type PlaceElementInput,
+  type PlaceElementSetInput,
+  type PlacementOverride,
+  placeElement,
+  placeElementSet,
+  type SetRepetitionOptions,
+  type SetRepetitionResult,
+  setRepetition,
+  type UpdateElementTypePatch,
+  updateElementType,
+} from './document/element-ops'
 export { RevisionConflictError, SceneDocument } from './document/scene-document'
 export type {
   CommitMeta,
