@@ -1125,6 +1125,10 @@ export const METADATA_NON_REFERENCES: readonly { path: string; reason: string }[
     'operationType',
     'ifcSimplification.mergedWallCount',
   ]),
+  ...described(
+    "The source IFC's property sets and element quantities, carried for the writer to re-emit: set and property names with scalar values, and quantities with their kind; none of it names a node.",
+    ['ifcPsets', 'ifcQuantities'],
+  ),
   ...described('MCP template descriptor metadata, not scene-node metadata.', ['id', 'description']),
   ...described(
     'A `holeMetadata` entry held in a local named `metadata`; inventoried as holeMetadata[].',
