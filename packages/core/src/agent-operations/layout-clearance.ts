@@ -37,6 +37,7 @@ import {
   itemNodePlanAabb,
   itemNodePlanCorners,
   itemPlanAabb,
+  PLANAR_ROTATION_EPSILON,
   type PlanAabb,
   proceduralNodePlanAabb,
   resolveNodeLevelId,
@@ -265,7 +266,11 @@ function finiteVec3(value: unknown): value is [number, number, number] {
 }
 
 function planarRotation(value: unknown): value is [number, number, number] {
-  return finiteVec3(value) && value[0] === 0 && value[2] === 0
+  return (
+    finiteVec3(value) &&
+    Math.abs(value[0]) <= PLANAR_ROTATION_EPSILON &&
+    Math.abs(value[2]) <= PLANAR_ROTATION_EPSILON
+  )
 }
 
 function finiteNumbers(value: unknown): boolean {
