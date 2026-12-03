@@ -5,7 +5,10 @@ import {
   openingHostFacing,
   roofFacePointToSegment,
 } from '@pascal-app/core'
-import { buildOpeningCutoutGeometry, getOpeningCutoutBottomPadding } from '@pascal-app/viewer'
+import {
+  buildOpeningCutoutGeometry,
+  getOpeningCutoutBottomPadding,
+} from '@pascal-app/viewer/geometry'
 import * as THREE from 'three'
 
 /**

@@ -5,10 +5,10 @@ import {
   type MaterialSlotDescriptor,
   type PlainGeometryBuilder,
 } from '@pascal-app/core/geometry'
-import { SOLAR_PANEL_DEFAULT_REF } from '@pascal-app/viewer'
 import {
   getRoofOuterSurfaceFrameAtPoint,
   groupedGeometryToPlain,
+  SOLAR_PANEL_DEFAULT_REF,
 } from '@pascal-app/viewer/geometry'
 import { Matrix4, Quaternion, Vector3 } from 'three'
 import { surfaceQuatFromNormal } from '../shared/roof-surface'

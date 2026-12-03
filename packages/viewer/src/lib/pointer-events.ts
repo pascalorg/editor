@@ -50,6 +50,7 @@ import * as THREE from 'three'
 import { acceleratedRaycast } from 'three-mesh-bvh'
 import { isSectionObject } from '../components/viewer/section-group'
 import useViewer from '../store/use-viewer'
+import { pureRaycast } from './pure-raycast'
 import { filterSectionHits } from './section'
 import { filterXrayHits } from './xray'
 
@@ -73,7 +74,6 @@ type PointerCaptureTarget = {
 
 const stockIntersectObject = THREE.Raycaster.prototype.intersectObject
 const raycasterKeys = new Set(['ray', 'near', 'far', 'camera', 'layers', 'params', 'firstHitOnly'])
-const pureRaycast = Symbol('pureRaycast')
 const warnedRaycastNames = new Set<string>()
 type FallbackReason = { fnName: string; objectName: string; objectType: string }
 type PointerEventsStats = {
@@ -97,10 +97,7 @@ const supportedRaycasts = new Set([
 ])
 
 /** Opt in only when the raycast appends hits without reading prior hits or mutating scene/query state. */
-export function markPureRaycast<T extends THREE.Object3D['raycast']>(raycast: T): T {
-  Object.defineProperty(raycast, pureRaycast, { value: true })
-  return raycast
-}
+export { markPureRaycast } from './pure-raycast'
 
 function isSupportedRaycast(raycast: THREE.Object3D['raycast']) {
   // Arity admits the repo's many no-ops. Closure-mutating no-arg raycasts are out of scope:

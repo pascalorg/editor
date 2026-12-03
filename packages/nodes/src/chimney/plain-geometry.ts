@@ -10,8 +10,7 @@ import {
   type PlainGeometryResult,
   type PlainMeshPart,
 } from '@pascal-app/core/geometry'
-import { getRoofSegmentBrushes } from '@pascal-app/viewer'
-import { groupedGeometryToPlain } from '@pascal-app/viewer/geometry'
+import { getRoofSegmentBrushes, groupedGeometryToPlain } from '@pascal-app/viewer/geometry'
 import { type BufferGeometry, Matrix4, Quaternion, Vector3 } from 'three'
 import { copyPlainMeshPart } from '../shared/plain-geometry'
 import { clipGeometryByHostSegmentTrim, segmentHasTrim } from '../shared/segment-trim-clip'

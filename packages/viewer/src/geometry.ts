@@ -2,13 +2,15 @@
 
 export { applyWorldScaleBoxUVs } from './lib/box-uv'
 export * from './lib/csg-utils'
-
+export { SOLAR_PANEL_DEFAULT_REF } from './lib/geometry-material-refs'
 export { groupedGeometryToPlain, plainToGroupedGeometry } from './lib/grouped-plain-geometry'
 export {
   type MergePlainPartSpec,
   type MergePlainTreeOptions,
   mergePlainTree,
 } from './lib/merge-plain-parts'
+export { createNodeTopSurfaceHeightSampler } from './lib/node-top-surface-height'
+export { markPureRaycast } from './lib/pure-raycast'
 export { buildTerrainPerimeterFillGeometry } from './lib/terrain-perimeter-fill'
 export {
   buildPlainCeilingGeometry,

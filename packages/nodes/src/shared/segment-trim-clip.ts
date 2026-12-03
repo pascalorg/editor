@@ -1,5 +1,5 @@
 import { normalizeRoofSegmentTrim, type RoofSegmentNode } from '@pascal-app/core'
-import { clipGeometryBySegmentTrim } from '@pascal-app/viewer'
+import { clipGeometryBySegmentTrim } from '@pascal-app/viewer/geometry'
 import { type BufferGeometry, Matrix4 } from 'three'
 
 export function segmentHasTrim(segment: RoofSegmentNode | null | undefined): boolean {

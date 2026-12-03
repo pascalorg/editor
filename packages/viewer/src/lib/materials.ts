@@ -17,9 +17,9 @@ import {
 import * as THREE from 'three'
 import { float, mix, normalView, positionViewDirection } from 'three/tsl'
 import { MeshLambertNodeMaterial, MeshStandardNodeMaterial } from 'three/webgpu'
-
 import { resolveCdnUrl } from './asset-url'
 import { afterNextViewerFrame } from './frame-demand'
+import { SOLAR_PANEL_DEFAULT_REF } from './geometry-material-refs'
 import { isKtx2Url, ktx2Loader, whenKtx2Ready } from './ktx2-loader'
 import { getSceneTheme } from './scene-themes'
 import { stampPascalTextureRef } from './texture-reference'
@@ -735,7 +735,7 @@ export function resolveSlotDefaultRef(slotDefault: string): string {
   return slotDefaultOverrides?.[slotDefault] ?? slotDefault
 }
 
-export const SOLAR_PANEL_DEFAULT_REF = 'builtin:solar-panel-cells'
+export { SOLAR_PANEL_DEFAULT_REF } from './geometry-material-refs'
 
 export function createSolarPanelTexture(): THREE.CanvasTexture | null {
   if (typeof document === 'undefined' || typeof document.createElement !== 'function') return null

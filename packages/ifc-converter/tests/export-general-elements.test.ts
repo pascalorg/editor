@@ -47,7 +47,7 @@ async function cold(doc: SceneDocument): Promise<IfcExportResult> {
       `
       import { plugin } from 'bun';
       plugin({ name: 'headless-only', setup(build) {
-        build.onResolve({ filter: /geometry-script|three\\/webgpu|@react-three/ }, () => { throw new Error('Forbidden browser or compiler dependency'); });
+        build.onLoad({ filter: /packages[\\\\/]geometry-script[\\\\/]|three[\\\\/]build[\\\\/]three\\.webgpu|@react-three[\\\\/]|packages[\\\\/]viewer[\\\\/](?:dist|src)[\\\\/]index\\./ }, () => { throw new Error('Forbidden browser or compiler dependency'); });
       }});
       if (typeof document !== 'undefined' || typeof window !== 'undefined') throw new Error('Browser globals present');
       const { SceneDocument } = await import(${JSON.stringify(Bun.resolveSync('@pascal-app/core', import.meta.dir))});

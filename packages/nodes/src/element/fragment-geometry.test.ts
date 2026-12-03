@@ -430,7 +430,7 @@ test('cold process reloads pinned arch buffers from the scene with compiler impo
       entry,
       `
       import { plugin } from 'bun';
-      plugin({ name: 'no-compiler', setup(build) { build.onResolve({filter: /geometry-script/}, () => { throw new Error('Cold reload imported the script compiler') }) } });
+      plugin({ name: 'no-compiler', setup(build) { build.onLoad({filter: /packages[\\/]geometry-script[\\/]/}, () => { throw new Error('Cold reload imported the script compiler') }) } });
       const { SceneDocument } = await import(${JSON.stringify(Bun.resolveSync('@pascal-app/core', import.meta.dir))});
       const { createBuiltinGeometryBuilder } = await import(${JSON.stringify(resolve(import.meta.dir, '../geometry.ts'))});
       const doc = new SceneDocument(); doc.load(await Bun.file(${JSON.stringify(join(directory, 'scene.json'))}).json());
