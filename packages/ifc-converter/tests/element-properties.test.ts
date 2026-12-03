@@ -180,4 +180,49 @@ describe('property sets survive the bridge', () => {
       UValue: 0.24,
     })
   })
+
+  test("a stored set merges into the writer's set of the same name", () => {
+    const nodes = psetScene()
+    const wall = nodes.wall_1 as unknown as Record<string, unknown>
+    wall.frontSide = 'exterior'
+    wall.metadata = {
+      ifcPsets: { Pset_WallCommon: { FireRating: 'REI60', IsExternal: false } },
+    }
+    const { ifc } = buildIfcExport({
+      nodes,
+      projectName: 'psets',
+      timestamp: new Date(Date.UTC(2026, 0, 1)),
+    })
+    const sets = [...psetsOf(ifc, WebIFC.IFCWALL).values()]
+      .flat()
+      .filter((row) => row.name === 'Pset_WallCommon')
+    expect(sets.length).toBe(1)
+    // The writer's IsExternal comes from the scene and wins over the stored one.
+    expect(sets[0]!.props).toEqual({ FireRating: 'REI60', IsExternal: true })
+  })
+
+  test('quantities are stored in SI units, each kind by its own project unit', async () => {
+    const { ifc } = buildIfcExport({
+      nodes: psetScene(),
+      projectName: 'psets',
+      timestamp: new Date(Date.UTC(2026, 0, 1)),
+    })
+    // Millimetre lengths with square-metre areas, the usual Revit unit assignment.
+    const millimetres = ifc
+      .replace('IFCSIUNIT(*,.LENGTHUNIT.,$,.METRE.)', 'IFCSIUNIT(*,.LENGTHUNIT.,.MILLI.,.METRE.)')
+      .replace("IFCQUANTITYLENGTH('Length',$,$,4.,$)", "IFCQUANTITYLENGTH('Length',$,$,4000.,$)")
+    expect(millimetres).toContain('4000.')
+    const { scene } = await convertIfcToPascalWithReport(
+      new TextEncoder().encode(millimetres),
+      undefined,
+      { simplify: false, wasmPath },
+    )
+    const quantities = (node: AnyNode | undefined) =>
+      (node?.metadata as { ifcQuantities?: Record<string, Record<string, { value: number }>> })
+        ?.ifcQuantities
+    const wall = Object.values(scene.nodes).find((node) => node.type === 'wall')
+    expect(quantities(wall)?.Qto_WallBaseQuantities?.Length?.value).toBeCloseTo(4, 6)
+    const space = Object.values(scene.nodes).find((node) => node.type === 'zone')
+    expect(quantities(space)?.Qto_SpaceBaseQuantities?.NetFloorArea?.value).toBeCloseTo(12, 6)
+  })
 })

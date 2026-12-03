@@ -80,6 +80,8 @@ export interface TriangleSet {
 
 const MESH_DECIMALS = 5
 
+type QuantityKind = 'length' | 'area' | 'volume' | 'count'
+
 /**
  * IFC4 entity builders shared by the scene mapper. Keeps attribute order for
  * each entity in one place; the mapper only deals with Pascal semantics.
@@ -256,21 +258,88 @@ export class IfcModel {
     return this.step.add(type, this.guid(seed), this.ownerHistory, null, null, ...args)
   }
 
+  /**
+   * Source property sets carried in node metadata, waiting for the writer's own
+   * set of the same name on the same node: a set name is written once per
+   * object, so the two are merged and the writer's values win. Whatever is
+   * left is written on its own by {@link flushStoredSets}.
+   */
+  private readonly storedPsets = new Map<
+    string,
+    {
+      seed: string
+      name: string
+      properties: Array<[string, StepValue]>
+      relatedObjects: StepRef[]
+    }
+  >()
+  /** Source quantity sets; a set the writer computes from current geometry replaces them. */
+  private readonly storedQuantities = new Map<
+    string,
+    {
+      seed: string
+      name: string
+      quantities: Array<[string, QuantityKind, number]>
+      relatedObjects: StepRef[]
+    }
+  >()
+  private readonly writtenSets = new Set<string>()
+
+  storedPropertySet(
+    seed: string,
+    name: string,
+    properties: Array<[string, StepValue]>,
+    relatedObjects: StepRef[],
+  ): boolean {
+    const key = `${seed}:pset:${name}`
+    if (this.writtenSets.has(key)) return false
+    this.storedPsets.set(key, { seed, name, properties, relatedObjects })
+    return true
+  }
+
+  storedQuantitySet(
+    seed: string,
+    name: string,
+    quantities: Array<[string, QuantityKind, number]>,
+    relatedObjects: StepRef[],
+  ): void {
+    const key = `${seed}:qto:${name}`
+    if (!this.writtenSets.has(key))
+      this.storedQuantities.set(key, { seed, name, quantities, relatedObjects })
+  }
+
+  /** Writes the stored sets nothing merged or replaced; returns how many quantity sets that was. */
+  flushStoredSets(): number {
+    for (const { seed, name, properties, relatedObjects } of [...this.storedPsets.values()])
+      this.propertySet(seed, name, properties, relatedObjects)
+    let quantitySets = 0
+    for (const { seed, name, quantities, relatedObjects } of [...this.storedQuantities.values()])
+      if (this.quantities(seed, name, quantities, relatedObjects)) quantitySets++
+    return quantitySets
+  }
+
   propertySet(
     seed: string,
     name: string,
     properties: Array<[string, StepValue]>,
     relatedObjects: StepRef[],
   ): void {
-    const props = properties
-      .filter(([, value]) => value !== undefined && value !== null)
-      .map(([propName, value]) =>
-        this.step.add('IFCPROPERTYSINGLEVALUE', propName, null, value, null),
-      )
-    if (props.length === 0 || relatedObjects.length === 0) return
+    const key = `${seed}:pset:${name}`
+    let entries = properties.filter(([, value]) => value !== undefined && value !== null)
+    const stored = this.storedPsets.get(key)
+    if (stored) {
+      this.storedPsets.delete(key)
+      const own = new Set(entries.map(([propName]) => propName))
+      entries = [...stored.properties.filter(([propName]) => !own.has(propName)), ...entries]
+    }
+    if (entries.length === 0 || relatedObjects.length === 0) return
+    this.writtenSets.add(key)
+    const props = entries.map(([propName, value]) =>
+      this.step.add('IFCPROPERTYSINGLEVALUE', propName, null, value, null),
+    )
     const pset = this.step.add(
       'IFCPROPERTYSET',
-      this.guid(`${seed}:pset:${name}`),
+      this.guid(key),
       this.ownerHistory,
       name,
       null,
@@ -285,19 +354,12 @@ export class IfcModel {
     quantities: Array<[string, number]>,
     relatedObjects: StepRef[],
   ): void {
-    const refs = quantities.map(([qName, value]) =>
-      this.step.add('IFCQUANTITYLENGTH', qName, null, null, value, null),
-    )
-    const set = this.step.add(
-      'IFCELEMENTQUANTITY',
-      this.guid(`${seed}:qto:${name}`),
-      this.ownerHistory,
+    this.quantities(
+      seed,
       name,
-      null,
-      null,
-      refs,
+      quantities.map(([qName, value]) => [qName, 'length', value]),
+      relatedObjects,
     )
-    this.rel('IFCRELDEFINESBYPROPERTIES', `${seed}:rel:${name}`, relatedObjects, set)
   }
 
   /**
@@ -308,22 +370,26 @@ export class IfcModel {
   quantities(
     seed: string,
     name: string,
-    quantities: Array<[string, 'length' | 'area' | 'volume' | 'count', number]>,
+    quantities: Array<[string, QuantityKind, number]>,
     relatedObjects: StepRef[],
-  ): void {
+  ): boolean {
+    const key = `${seed}:qto:${name}`
+    this.storedQuantities.delete(key)
     const entity = {
       length: 'IFCQUANTITYLENGTH',
       area: 'IFCQUANTITYAREA',
       volume: 'IFCQUANTITYVOLUME',
       count: 'IFCQUANTITYCOUNT',
     } as const
-    const refs = quantities
-      .filter(([, , value]) => Number.isFinite(value))
-      .map(([qName, kind, value]) => this.step.add(entity[kind], qName, null, null, value, null))
-    if (refs.length === 0 || relatedObjects.length === 0) return
+    const finite = quantities.filter(([, , value]) => Number.isFinite(value))
+    if (finite.length === 0 || relatedObjects.length === 0) return false
+    this.writtenSets.add(key)
+    const refs = finite.map(([qName, kind, value]) =>
+      this.step.add(entity[kind], qName, null, null, value, null),
+    )
     const set = this.step.add(
       'IFCELEMENTQUANTITY',
-      this.guid(`${seed}:qto:${name}`),
+      this.guid(key),
       this.ownerHistory,
       name,
       null,
@@ -331,6 +397,7 @@ export class IfcModel {
       refs,
     )
     this.rel('IFCRELDEFINESBYPROPERTIES', `${seed}:rel:${name}`, relatedObjects, set)
+    return true
   }
 }
 

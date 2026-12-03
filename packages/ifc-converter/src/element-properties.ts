@@ -3,11 +3,12 @@
  *
  * The converter builds Pascal nodes from geometry; IFC property sets and element
  * quantities are the *non-geometric* half of a building element and used to be
- * dropped without a word (D6 has 193 property sets in, 0 out). This module reads
- * them once per product and parks them on the node's open `metadata` object, and
- * the IFC writer re-emits them. Nothing is interpreted: names and values are kept
- * as authored, so a `MutinyBIM_*`, `Pset_WallCommon` or project-specific set is
- * reproduced verbatim.
+ * dropped without a word. This module reads them once per product and parks them
+ * on the node's open `metadata` object, and the IFC writer re-emits them. Names
+ * and property values are kept as authored, so a `MutinyBIM_*`,
+ * `Pset_WallCommon` or project-specific set is reproduced verbatim. Quantities
+ * are the exception: they are stored in SI units, because the writer declares
+ * metres and the source may not.
  *
  * Only scalar values survive. An enumerated, bounded or list-valued property has
  * no scalar slot, so it is counted in `skippedProperties` instead of being turned
@@ -60,6 +61,8 @@ export function importElementProperties(
   modelID: number,
   expressIdToNodeId: ReadonlyMap<number, string>,
   nodes: Record<string, AnyNode>,
+  /** SI factor of the project's unit for each quantity kind. */
+  unitScale: Record<StoredQuantityKind, number>,
 ): ImportedPropertyStats {
   const stats: ImportedPropertyStats = {
     psets: 0,
@@ -139,7 +142,7 @@ export function importElementProperties(
           stats.skippedProperties++
           continue
         }
-        quantities[quantityName] = { value, kind: entry.kind }
+        quantities[quantityName] = { value: value * unitScale[entry.kind], kind: entry.kind }
       }
       if (Object.keys(quantities).length === 0) continue
       for (const [, nodeId] of owners) {

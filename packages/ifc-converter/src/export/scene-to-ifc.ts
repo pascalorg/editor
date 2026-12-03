@@ -496,9 +496,10 @@ export function buildIfcExport(input: IfcExportInput): IfcExportResult {
   const productsByNodeId = new Map<string, StepRef[]>()
   /**
    * Re-emits what the importer parked in `metadata`: the source's property sets
-   * and element quantities, verbatim (scalar values only — see
-   * `element-properties.ts`). Sets this writer owns are skipped so a round trip
-   * does not duplicate them.
+   * and element quantities (scalar values only — see `element-properties.ts`).
+   * A stored set merges into this writer's set of the same name, and a quantity
+   * set the writer computes from the exported geometry replaces the stored one,
+   * so a round trip never writes one set name twice on an object.
    */
   const storedProperties = (node: AnyNode, refs: StepRef[]) => {
     const metadata = node.metadata as
@@ -522,14 +523,10 @@ export function buildIfcExport(input: IfcExportInput): IfcExportResult {
         psetCounts.skipped++
         continue
       }
-      model.propertySet(node.id, name, entries, refs)
-      psetCounts.written++
+      if (model.storedPropertySet(node.id, name, entries, refs)) psetCounts.written++
+      else psetCounts.skipped++
     }
     for (const [name, quantities] of Object.entries(metadata?.ifcQuantities ?? {})) {
-      // A space's plan quantities are computed from the polygon actually
-      // exported; re-emitting the stored set as well would put two
-      // Qto_SpaceBaseQuantities on one space, and the reader would sum both.
-      if (node.type === 'zone' && name === 'Qto_SpaceBaseQuantities') continue
       const list = Object.entries(quantities ?? {}).flatMap(([quantityName, quantity]) => {
         const kind = quantity?.kind
         return typeof quantity?.value === 'number' &&
@@ -537,9 +534,7 @@ export function buildIfcExport(input: IfcExportInput): IfcExportResult {
           ? [[quantityName, kind, quantity.value] as [string, typeof kind, number]]
           : []
       })
-      if (list.length === 0) continue
-      model.quantities(node.id, name, list, refs)
-      quantityCount++
+      if (list.length > 0) model.storedQuantitySet(node.id, name, list, refs)
     }
   }
   const pascalIdentity = (node: AnyNode, refs: StepRef[]) => {
@@ -1819,6 +1814,8 @@ export function buildIfcExport(input: IfcExportInput): IfcExportResult {
       context.ref,
     )
   }
+
+  quantityCount += model.flushStoredSets()
 
   const ifc = step.serialize({
     description: 'ViewDefinition [DesignTransferView_V1.0]',

@@ -116,7 +116,27 @@ function tryParse<T>(schema: { parse: (input: unknown) => T }, kind: string, inp
 
 // --- Unit detection ---
 
+const SI_UNIT_POWERS: Record<string, { names: string[]; power: number }> = {
+  LENGTHUNIT: { names: ['METRE', 'METER'], power: 1 },
+  AREAUNIT: { names: ['SQUARE_METRE', 'SQUARE_METER'], power: 2 },
+  VOLUMEUNIT: { names: ['CUBIC_METRE', 'CUBIC_METER'], power: 3 },
+}
+
 function getLengthUnitFactor(ifcApi: WebIFC.IfcAPI, modelID: number): number {
+  return getUnitFactor(ifcApi, modelID, 'LENGTHUNIT') ?? 1
+}
+
+/**
+ * SI factor of the project's unit of one type, or null when the project does not assign one.
+ * Area and volume units are assigned independently of the length unit (millimetres with square
+ * metres is the usual Revit export), so a quantity has to be scaled by its own unit.
+ */
+function getUnitFactor(
+  ifcApi: WebIFC.IfcAPI,
+  modelID: number,
+  unitType: 'LENGTHUNIT' | 'AREAUNIT' | 'VOLUMEUNIT',
+): number | null {
+  const { names, power } = SI_UNIT_POWERS[unitType]!
   const prefixFactors: Record<string, number> = {
     EXA: 1e18,
     PETA: 1e15,
@@ -138,27 +158,30 @@ function getLengthUnitFactor(ifcApi: WebIFC.IfcAPI, modelID: number): number {
 
   try {
     const projects = ifcApi.GetLineIDsWithType(modelID, WebIFC.IFCPROJECT)
-    if (projects.size() === 0) return 1
+    if (projects.size() === 0) return null
 
     const proj = ifcApi.GetLine(modelID, projects.get(0))
-    if (!proj.UnitsInContext?.value) return 1
+    if (!proj.UnitsInContext?.value) return null
 
     const unitAssign = ifcApi.GetLine(modelID, proj.UnitsInContext.value)
-    if (!unitAssign.Units) return 1
+    if (!unitAssign.Units) return null
 
     for (const unitRef of unitAssign.Units) {
       const unit = ifcApi.GetLine(modelID, unitRef.value)
-      if (unit.UnitType?.value !== 'LENGTHUNIT') continue
+      if (unit.UnitType?.value !== unitType) continue
 
-      if (unit.Name?.value === 'METRE' || unit.Name?.value === 'METER') {
+      if (names.includes(unit.Name?.value)) {
         const prefix = unit.Prefix?.value as string | undefined
-        return prefix ? (prefixFactors[prefix] ?? 1) : 1
+        return prefix ? (prefixFactors[prefix] ?? 1) ** power : 1
       }
 
-      if (unit.Name?.value === 'FOOT' || unit.Name?.value === 'FEET') {
+      if (
+        unitType === 'LENGTHUNIT' &&
+        (unit.Name?.value === 'FOOT' || unit.Name?.value === 'FEET')
+      ) {
         return 0.3048
       }
-      if (unit.Name?.value === 'INCH') {
+      if (unitType === 'LENGTHUNIT' && unit.Name?.value === 'INCH') {
         return 0.0254
       }
 
@@ -174,7 +197,7 @@ function getLengthUnitFactor(ifcApi: WebIFC.IfcAPI, modelID: number): number {
     // fall through
   }
 
-  return 1
+  return null
 }
 
 // --- 4x4 matrix math ---
@@ -2996,7 +3019,12 @@ export async function convertIfcToPascalWithReport(
   fitSitePolygons()
 
   const collections = importCollections(ifcApi, modelID, nodes, expressIdToNodeId)
-  const propertyStats = importElementProperties(ifcApi, modelID, expressIdToNodeId, nodes)
+  const propertyStats = importElementProperties(ifcApi, modelID, expressIdToNodeId, nodes, {
+    length: unitFactor,
+    area: getUnitFactor(ifcApi, modelID, 'AREAUNIT') ?? unitFactor ** 2,
+    volume: getUnitFactor(ifcApi, modelID, 'VOLUMEUNIT') ?? unitFactor ** 3,
+    count: 1,
+  })
   if (propertyStats.psets || propertyStats.quantities) report.properties = propertyStats
   ifcApi.CloseModel(modelID)
 
