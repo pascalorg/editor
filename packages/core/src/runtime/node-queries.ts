@@ -62,14 +62,22 @@ export function nodeQueryOrder(nodes: object, id: string): number | undefined {
 export function queryNodes<T extends AnyNode = AnyNode>(
   nodes: Readonly<Record<string, AnyNode | undefined>>,
   where: NodePredicate & { type?: T['type'] | readonly T['type'][] },
-): T[] {
+): T[]
+export function queryNodes(
+  nodes: Readonly<Record<string, AnyNode | undefined>>,
+  where: NodePredicate,
+): AnyNode[]
+export function queryNodes(
+  nodes: Readonly<Record<string, AnyNode | undefined>>,
+  where: NodePredicate,
+): AnyNode[] {
   const indexed = indexedQueries.get(nodes)
-  if (indexed) return indexed.query(where) as T[]
+  if (indexed) return indexed.query(where) as AnyNode[]
   const reader = readerOf(nodes)
-  if (reader) return reader.query({ entity: 'node', where }) as T[]
+  if (reader) return reader.query({ entity: 'node', where }) as AnyNode[]
   return Object.values(nodes).filter(
     (node) => node !== undefined && matchesNodePredicate(node, where),
-  ) as T[]
+  ) as AnyNode[]
 }
 
 /** A node's children in order, recorded as an ordered read: for results that depend on order. */

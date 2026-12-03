@@ -1,4 +1,4 @@
-import { type ShelfNode } from '@pascal-app/core'
+import type { ShelfNode } from '@pascal-app/core'
 import { createSlotPaintCapability, previewGeometrySlot } from '../shared/slot-paint'
 
 type ShelfSlotUserData = {

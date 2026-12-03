@@ -1,3 +1,4 @@
+import { randomId } from '../lib/random-id'
 import { validateAffectedElementRelations } from '../registry/validate-relations'
 import type { NodePredicate } from '../runtime/dependencies'
 import type { Collection, CollectionId } from '../schema/collections'
@@ -89,7 +90,7 @@ export class SceneDocument implements DocumentReader {
   private readonly orders = new Map<AnyNodeId | null, NodeOrder>()
   private readonly views = new WeakMap<AnyNode, { root: OrderRoot; node: AnyNode }>()
   private plugins: PluginState = freeze({ installedPlugins: [], explicit: false })
-  private currentRevision: Revision = freeze({ epoch: crypto.randomUUID(), sequence: 0 })
+  private currentRevision: Revision = freeze({ epoch: randomId(), sequence: 0 })
   private cachedSnapshot?: SceneSnapshot
   private cachedView?: SceneSnapshot
   private readonly publicViews = new WeakMap<SceneSnapshot, SceneSnapshot>()
@@ -366,10 +367,10 @@ export class SceneDocument implements DocumentReader {
     const base = this.currentRevision
     const revision = freeze(
       loading
-        ? { epoch: crypto.randomUUID(), sequence: 0 }
+        ? { epoch: randomId(), sequence: 0 }
         : { epoch: base.epoch, sequence: base.sequence + 1 },
     )
-    const id = crypto.randomUUID()
+    const id = randomId()
     state.settlement = { meta, id, base, revision, kind }
     let result: T
     let commit: DocumentCommit | null = null
@@ -1218,7 +1219,7 @@ export class SceneDocument implements DocumentReader {
       }),
       reorderRoots: guard((ids) => this.writeRoots(ids)),
       createCollection: guard((name, nodeIds = []) => {
-        const id: CollectionId = `collection_${crypto.randomUUID()}`
+        const id: CollectionId = `collection_${randomId()}`
         this.setCollection({ id, name, nodeIds: [...new Set(nodeIds)] }, id)
         return id
       }),

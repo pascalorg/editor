@@ -27,6 +27,8 @@ import {
   CabinetModuleNode,
   CabinetNode,
   ColumnNode,
+  ElementNode,
+  ElementTypeNode,
   ItemNode,
   LevelNode,
   SiteNode,
@@ -49,6 +51,7 @@ type Nodes = Record<string, AnyNode>
 
 /** Kinds with no pose of their own: `worldPose` is null for them. */
 const NO_POSE: Record<string, string> = {
+  'element-type': 'A type describes reusable geometry and has no physical placement.',
   unit: 'A unit groups member zones (often on several levels) and stores no placement; nothing is placed in its frame. Its extent is its members’.',
 }
 
@@ -520,4 +523,55 @@ describe('worldPose reads only the scene it is given', () => {
     loadCanonicalSnapshot(useScene, snapshotOf({}))
     expect(worldPose('window_trt', nodes)).toEqual(worldPose('window_trt', scene.reader().nodes))
   })
+})
+
+test('an element pose composes its host placement and surface chart, and a type has no pose', () => {
+  const host = ElementNode.parse({
+    id: 'element_pose_host',
+    containedIn: null,
+    position: [10, 0, 0],
+    rotation: [0, Math.PI / 2, 0],
+    bimClass: 'wall',
+    placements: {
+      generator: { kind: 'explicit' },
+      rows: [{ placementId: 'row', slotKey: 'i:0', pose: [3, 0, 0, 0, 0, 0] }],
+    },
+    contracts: {
+      hostsOpening: [
+        {
+          surfaceId: 'front',
+          frame: { origin: [0, 0, 1], uAxis: [1, 0, 0], normal: [0, 0, 1] },
+          polygon: [
+            [-4, -4],
+            [4, -4],
+            [4, 4],
+            [-4, 4],
+          ],
+          thickness: 0.2,
+          cutMode: 'analytic-2d',
+        },
+      ],
+    },
+  })
+  const child = ElementNode.parse({
+    id: 'element_pose_child',
+    parentId: host.id,
+    containedIn: null,
+    bimClass: 'window',
+    hostedBy: { hostId: host.id, hostPlacementId: 'row', surfaceId: 'front', cutMode: 'none' },
+    position: [1, 2, 0.5],
+  })
+  const type = ElementTypeNode.parse({
+    bimClass: 'wall',
+    shape: { kind: 'recipe', recipeId: 'pascal:box', version: 1 },
+  })
+  const nodes = sceneOf(host, child, type)
+  expectPose(worldPose(child.id, nodes), [11.5, 2, -4], yawAxes(Math.PI / 2))
+  expect(worldPose(type.id, nodes)).toBeNull()
+  const runtime = detached(nodes)
+  try {
+    expectPose(worldPose(child.id, runtime.reader().nodes), [11.5, 2, -4], yawAxes(Math.PI / 2))
+  } finally {
+    runtime.dispose()
+  }
 })

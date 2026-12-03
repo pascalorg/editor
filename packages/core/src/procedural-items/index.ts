@@ -10,6 +10,7 @@ export * from './node'
 export {
   ceilingFrame,
   chimneyFrame,
+  elementFrame,
   isProceduralItem,
   itemFrame,
   openingFrame,

@@ -372,7 +372,7 @@ export class SceneBridge {
   createNode(input: AnyNode, parentId?: AnyNodeId): AnyNodeId {
     // The store takes its own copy: a detached scene freezes what it holds.
     const copy = structuredClone(materialize(input))
-    const parsed = parseNode(parentId ? { ...copy, parentId } : copy)
+    const parsed = parseRegisteredNode(parentId ? { ...copy, parentId } : copy)
     if (!parsed.success) throw new Error(`invalid create node: ${parsed.error.message}`)
     const node = parsed.data
     this.write(() => {

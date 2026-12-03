@@ -412,8 +412,6 @@ export function getOpeningWallPlacement(
   if (!placement) return { position: opening.position, rotation: opening.rotation }
   const support = wallSupportForNodes(wall, nodes)
   placement.position[1] =
-    opening.position[1] +
-    getOpeningFloorDatum(wall, opening, nodes, support) -
-    support.elevation
+    opening.position[1] + getOpeningFloorDatum(wall, opening, nodes, support) - support.elevation
   return placement
 }

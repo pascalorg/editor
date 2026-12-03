@@ -1302,7 +1302,14 @@ export function generateExtrudedWall(
       tJunctions,
     )
     return withWallFinishData(
-      mergeWallTerrainFill(splitGeometry, belowBaseFills, wallNode, boundaryEdges, finish, tJunctions),
+      mergeWallTerrainFill(
+        splitGeometry,
+        belowBaseFills,
+        wallNode,
+        boundaryEdges,
+        finish,
+        tJunctions,
+      ),
       finish,
     )
   }
@@ -1358,7 +1365,14 @@ export function generateExtrudedWall(
   )
 
   return withWallFinishData(
-    mergeWallTerrainFill(splitResultGeometry, belowBaseFills, wallNode, boundaryEdges, finish, tJunctions),
+    mergeWallTerrainFill(
+      splitResultGeometry,
+      belowBaseFills,
+      wallNode,
+      boundaryEdges,
+      finish,
+      tJunctions,
+    ),
     finish,
   )
 }

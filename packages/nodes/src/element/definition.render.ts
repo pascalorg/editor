@@ -1,4 +1,5 @@
 import { ElementNode, ElementTypeNode } from '@pascal-app/core'
+import { elementFrame } from '@pascal-app/core/procedural-items'
 import type { NodeRenderDefinition } from '../definition-contributions'
 import { staticBatchable } from '../shared/node-batch/batchable'
 import { renderPlainGeometry } from '../shared/render-plain-geometry'
@@ -13,6 +14,7 @@ export const elementRenderDefinition: NodeRenderDefinition<typeof ElementNode> &
   kind: 'element'
 } = {
   kind: 'element',
+  frame: elementFrame,
   extensions: { 'pascal:viewer': { family: 'other' } },
   schema: ElementNode,
   schemaVersion: 1,
@@ -54,6 +56,7 @@ export const elementTypeRenderDefinition: NodeRenderDefinition<typeof ElementTyp
   kind: 'element-type'
 } = {
   kind: 'element-type',
+  frame: () => null,
   extensions: { 'pascal:viewer': { family: null } },
   rendersChildren: false,
   schema: ElementTypeNode,

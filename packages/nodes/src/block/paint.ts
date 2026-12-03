@@ -118,10 +118,7 @@ const base = createSlotPaintCapability({
   erasedLook: ({ node, role, materials }) => {
     if (node.type !== 'block') return declaredSlotLook(node, role)
     if (role !== BLOCK_BODY_SLOT_ID) {
-      const bodyLook = slotPaintMaterial(
-        node.slots?.[BLOCK_BODY_SLOT_ID],
-        materials ?? {},
-      )
+      const bodyLook = slotPaintMaterial(node.slots?.[BLOCK_BODY_SLOT_ID], materials ?? {})
       if (bodyLook) return bodyLook
     }
     return declaredSlotLook(node, BLOCK_BODY_SLOT_ID)

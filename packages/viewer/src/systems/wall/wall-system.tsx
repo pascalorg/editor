@@ -56,8 +56,8 @@ export {
   generateExtrudedWall,
   mergeWallCutoutBrushes,
   repairDeferredWallTJunctions,
-  type WallTJunctionMode,
   type WallFinishContext,
+  type WallTJunctionMode,
   wallTopYAt,
 } from './wall-geometry'
 export { drainRebuiltWalls } from './wall-rebuild-notifications'
