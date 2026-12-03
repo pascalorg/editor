@@ -16,12 +16,18 @@ afterEach(() => {
 })
 
 describe('Rooms variants', () => {
-  test('are Rectangle, Polygon and Walls, in the Build panel order', () => {
+  test('are Walls and Rectangle, in the Build panel order', () => {
     expect(WALL_DRAW_VARIANTS.map((variant) => [variant.id, variant.label, variant.mode])).toEqual([
-      ['rectangle', 'Rectangle', 'rectangle'],
-      ['polygon', 'Polygon', 'room'],
-      ['walls', 'Walls', 'single'],
+      ['walls', 'By wall', 'single'],
+      ['rectangle', 'By rectangle', 'rectangle'],
     ])
+  })
+
+  test('read the retired Polygon mode as Walls', () => {
+    expect(wallDrawVariantOf('room')).toBe('walls')
+    useEditor.getState().setContinuation('wall', 'room')
+    expect(useEditor.getState().getContinuation('wall')).toBe('single')
+    expect(getWallDrawVariant()).toBe('walls')
   })
 
   test('default to Rectangle', () => {
@@ -66,7 +72,7 @@ describe('Rooms variants', () => {
       icon: { kind: 'url', src: '/icons/room.webp' },
       shortcut: 'B',
     })
-    expect(toolHudTitle('wall', 'room')?.label.message).toBe('Polygon room')
+    expect(toolHudTitle('wall', 'room')?.label.message).toBe('Walls')
     expect(toolHudTitle('wall', 'single')?.label.message).toBe('Walls')
   })
 })

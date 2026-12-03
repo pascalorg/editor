@@ -3,7 +3,7 @@
  * draws the next wall from that end.
  *
  * Pressing the grip arms the wall tool on Walls, as a run (each wall starts
- * where the last ended, `wallDraftIsRun`) already started at the pulled end,
+ * where the last ended) already started at the pulled end,
  * with the pulled wall's type: its assembly, thickness, height and finishes.
  * The drag shows the next wall; letting go places it, and the run carries on
  * from its far end, click by click, until Esc, a double-click, closing the loop
@@ -31,7 +31,7 @@ import { useViewer } from '@pascal-app/viewer'
 import { create } from 'zustand'
 import useEditor from '../store/use-editor'
 import type { ContinuationMode } from './continuation'
-import { getWallDrawVariant, selectWallDrawVariant } from './wall-draw-variant'
+import { selectWallDrawVariant } from './wall-draw-variant'
 import { publishWallRunFeedback } from './wall-run-snap'
 
 export type WallPullRun = {
@@ -55,16 +55,6 @@ type WallPullState = { run: WallPullRun | null }
 
 /** The open pull run, if any. */
 export const useWallPullRun = create<WallPullState>(() => ({ run: null }))
-
-/**
- * Whether the wall tool's open segment belongs to a run: a Polygon room's sides, or the walls
- * pulled from a wall end. A run's segment holds square to the one before it (`wall-run-snap.ts`)
- * and the next chains from its end. Otherwise it is a Walls segment: one wall, locked to 15° rays
- * from its start, and the tool stops once it is placed.
- */
-export function wallDraftIsRun(): boolean {
-  return getWallDrawVariant() !== 'walls' || useWallPullRun.getState().run !== null
-}
 
 /**
  * The wall tool defaults that draw walls of `wall`'s type (core

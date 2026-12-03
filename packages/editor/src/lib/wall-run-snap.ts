@@ -1,7 +1,6 @@
 /**
  * Snapping for the wall tool's line runs once their first point is placed —
- * a Polygon room's sides and a run pulled from a wall end (`wall-pull.ts`,
- * `wallDraftIsRun`); a Walls segment is one wall and snaps as its first point.
+ * every Walls chain, including a run pulled from a wall end (`wall-pull.ts`).
  *
  * Each wall holds square: straight on from the wall before it, square to it,
  * or along the house's axes within about 7°, and on 15° steps past that, with

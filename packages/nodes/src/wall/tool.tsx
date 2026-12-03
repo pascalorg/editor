@@ -43,9 +43,9 @@ import {
   type HorizontalConstructionPlane,
   invisibleWallDraftSnapLines,
   isAlignmentGuideActive,
-  isAngleSnapActive,
   isMagneticSnapActive,
   isTypingTarget,
+  isWallPolygonDraftOpen,
   isWallRunFree,
   LocalizedHtml,
   markToolCancelConsumed,
@@ -80,7 +80,6 @@ import {
   WALL_JOIN_SNAP_RADIUS,
   type WallPlanPoint,
   type WallPullRun,
-  wallDraftIsRun,
   wallPolygonDraftWalls,
   wallRunDirection,
 } from '@pascal-app/editor'
@@ -856,26 +855,23 @@ const LineWallTool: React.FC = () => {
       if (typedFromFloorplan) {
         gridPosition = localPoint
         useWallSnapIndicator.getState().set(null)
-      } else if (buildingState.current === 1 && wallDraftIsRun()) {
+      } else if (buildingState.current === 1) {
         // A started run holds square and shows its guides and snap marker.
         const runSnap = snapRun(localPoint, event)
         gridPosition = runSnap.point
         if (fromCanvas(event)) publishWallRunFeedback(runSnap)
       } else {
-        // A Walls segment locks to 15° rays from its start.
-        const angleLocked = buildingState.current === 1 && isAngleSnapActive()
+        // The run's first point keeps the tool's own snapping.
         const snapResult = snapWallDraftPointDetailed({
           point: localPoint,
           walls: snapWalls,
-          start: angleLocked ? [startingPoint.current.x, startingPoint.current.z] : undefined,
-          angleSnap: angleLocked,
           magnetic: isMagneticSnapActive(),
           captureWallBodies: true,
           bodyWalls,
         })
         // A point locked onto a wall stays on it: alignment only shows its guides.
         gridPosition = alignPoint(snapResult.point, {
-          applySnap: !angleLocked && snapResult.snap === null,
+          applySnap: snapResult.snap === null,
         })
         // Stand the magnetic beacon at the endpoint when it locked onto an
         // existing wall corner / wall point; clear it for plain grid/angle moves.
@@ -957,7 +953,10 @@ const LineWallTool: React.FC = () => {
         })
         triggerSFX('sfx:structure-build-start')
         const levelId = useViewer.getState().selection.levelId
-        if (getWallDrawVariant() === 'polygon' && levelId) {
+        // Plain walls draft as a polygon: nothing is written until it closes,
+        // seals, tees or is finished with Enter / Esc. Invisible walls and
+        // railings write each wall as it is placed.
+        if (getWallDrawVariant() === 'walls' && getWallLineKind() === null && levelId) {
           startWallPolygonDraft(levelId as AnyNodeId, snappedStart, {
             supportCap: plane.elevation ?? null,
             preferredSupportSlabId: plane.supportSlabId ?? null,
@@ -977,25 +976,7 @@ const LineWallTool: React.FC = () => {
         // from the pointer so keys typed since the last move count, and is
         // never re-snapped.
         const typedCommit = typedDraftEnd(draftPointer ?? localClick)
-        const angleLocked = isAngleSnapActive()
-        const snappedEnd =
-          typedCommit ??
-          (wallDraftIsRun()
-            ? snapRun(localClick, event).point
-            : alignPoint(
-                snapWallDraftPointDetailed({
-                  point: localClick,
-                  walls: snapWalls,
-                  start: angleLocked
-                    ? [startingPoint.current.x, startingPoint.current.z]
-                    : undefined,
-                  angleSnap: angleLocked,
-                  magnetic: isMagneticSnapActive(),
-                  captureWallBodies: true,
-                  bodyWalls,
-                }).point,
-                { applySnap: !angleLocked },
-              ))
+        const snappedEnd = typedCommit ?? snapRun(localClick, event).point
         const dx = snappedEnd[0] - startingPoint.current.x
         const dz = snappedEnd[1] - startingPoint.current.z
         if (dx * dx + dz * dz < 0.01 * 0.01) return
@@ -1004,8 +985,8 @@ const LineWallTool: React.FC = () => {
         // segment can still elect the slab it visibly crosses instead of
         // being capped at the first click's elevation.
         let nextStart: WallPlanPoint
-        if (getWallDrawVariant() === 'polygon') {
-          // A Polygon room writes nothing until it completes: the corner joins
+        if (isWallPolygonDraftOpen()) {
+          // A polygon draft writes nothing until it completes: the corner joins
           // the draft, and closing / sealing / teeing commits every wall at once.
           const outcome = addWallPolygonDraftCorner(snappedEnd)
           usePlacementTyping.getState().clear()
@@ -1059,12 +1040,6 @@ const LineWallTool: React.FC = () => {
           refreshAlignmentCandidates()
           useAlignmentGuides.getState().clear()
           useWallSnapIndicator.getState().clear()
-
-          // Walls draws one wall per two clicks.
-          if (!wallDraftIsRun()) {
-            stopDrafting()
-            return
-          }
 
           const closedToChainStart =
             chainFirstVertex.current &&

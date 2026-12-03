@@ -18,14 +18,7 @@ import { useViewer } from '@pascal-app/viewer'
 import { createWallOnCurrentLevel } from '../components/tools/wall/wall-drafting'
 import type { WallPlanPoint } from '../components/tools/wall/wall-snap-geometry'
 import useEditor from '../store/use-editor'
-import { selectWallDrawVariant } from './wall-draw-variant'
-import {
-  endWallPullRun,
-  startWallPull,
-  useWallPullRun,
-  wallDraftIsRun,
-  wallPullTypePatch,
-} from './wall-pull'
+import { endWallPullRun, startWallPull, useWallPullRun, wallPullTypePatch } from './wall-pull'
 import { isWallRunFree, snapWallRunDraftPoint, wallRunDirection } from './wall-run-snap'
 
 // `updateNodes` batches its dirty-marking through requestAnimationFrame,
@@ -96,7 +89,7 @@ describe('pulling the next wall from a wall end', () => {
       defaults: () => WallSchema.parse({ start: [0, 0], end: [1, 0] }),
       capabilities: {},
     } as never)
-    useEditor.getState().setContinuation('wall', 'room')
+    useEditor.getState().setContinuation('wall', 'rectangle')
     useEditor.getState().setSnappingMode('wall', 'grid')
     useEditor.getState().armToolMode({ mode: 'select' })
     useViewer.setState({
@@ -155,7 +148,7 @@ describe('pulling the next wall from a wall end', () => {
     endWallPullRun()
     expect(useWallPullRun.getState().run).toBeNull()
     expect(useEditor.getState().mode).toBe('select')
-    expect(useEditor.getState().getContinuation('wall')).toBe('room')
+    expect(useEditor.getState().getContinuation('wall')).toBe('rectangle')
     expect(useEditor.getState().toolDefaults.wall).toBeUndefined()
   })
 
@@ -219,27 +212,12 @@ describe('pulling the next wall from a wall end', () => {
     ])
   })
 
-  // The Walls variant had become a run that chained every wall from the last; it draws one wall
-  // per two clicks and stops. A Polygon room's sides and a pulled run still chain.
-  test('a Walls segment is one wall; Polygon sides and a pulled run chain', () => {
-    selectWallDrawVariant('walls')
-    expect(wallDraftIsRun()).toBe(false)
-    selectWallDrawVariant('polygon')
-    expect(wallDraftIsRun()).toBe(true)
-    startWallPull({ wallId: 'wall_source', endpoint: 'end', origin: '2d' })
-    expect(useEditor.getState().getContinuation('wall')).toBe('single')
-    expect(wallDraftIsRun()).toBe(true)
-    endWallPullRun()
-    selectWallDrawVariant('walls')
-    expect(wallDraftIsRun()).toBe(false)
-  })
-
   test('leaving the wall tool ends the run without leaving Select behind', () => {
     startWallPull({ wallId: 'wall_source', endpoint: 'start', origin: '2d' })
     expect(useWallPullRun.getState().run?.start).toEqual([-4, 0])
     useEditor.getState().armToolMode({ mode: 'build', tool: 'slab' })
     expect(useWallPullRun.getState().run).toBeNull()
     expect(useEditor.getState().tool).toBe('slab')
-    expect(useEditor.getState().getContinuation('wall')).toBe('room')
+    expect(useEditor.getState().getContinuation('wall')).toBe('rectangle')
   })
 })
