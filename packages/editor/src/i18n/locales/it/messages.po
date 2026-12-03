@@ -18791,6 +18791,16 @@ msgstr "Torna indietro o annulla"
 msgid "editor.toolHint.style.nf3vcm"
 msgstr "Stile"
 
+# Source-Hash: 06935464c2fc67f3
+# Review: required
+# AI-Provider: claude-code
+# AI-Model: claude-opus-5-5
+# English: "Style: All glass"
+#: packages/nodes/src/i18n/definition-messages.ts
+#, fuzzy
+msgid "editor.toolHint.styleAllGlass.xv6597"
+msgstr "Stile: tutto vetro"
+
 # Source-Hash: 81f595b1c47c0080
 # Review: required
 # AI-Provider: claude-code
@@ -26251,6 +26261,16 @@ msgstr "La dimensione è limitata al muro, gioco per il telaio dell'apertura inc
 msgid "node.door.panel.slide"
 msgstr "Scorrevole"
 
+# Source-Hash: d0872b5d730a9cd3
+# Review: required
+# AI-Provider: claude-code
+# AI-Model: claude-opus-5-5
+# English: "Bi-parting"
+#: packages/nodes/src/door/panel.tsx
+#, fuzzy
+msgid "node.door.panel.slidingBiParting"
+msgstr "Due ante"
+
 # Source-Hash: 5aebb26f969d5fa4
 # Review: required
 # AI-Provider: claude-code
@@ -26280,6 +26300,16 @@ msgstr "Disposizione"
 #, fuzzy
 msgid "node.door.panel.slidingPatio"
 msgstr "Patio"
+
+# Source-Hash: 62ab2eb3c775da95
+# Review: required
+# AI-Provider: claude-code
+# AI-Model: claude-opus-5-5
+# English: "Single"
+#: packages/nodes/src/door/panel.tsx
+#, fuzzy
+msgid "node.door.panel.slidingSingle"
+msgstr "Anta singola"
 
 # Source-Hash: 1a79a485d91f3f28
 # Review: required
@@ -26390,6 +26420,16 @@ msgstr "muro"
 #, fuzzy
 msgid "node.door.panel.width"
 msgstr "Larghezza"
+
+# Source-Hash: 5cd02c53bd195cd0
+# Review: required
+# AI-Provider: claude-code
+# AI-Model: claude-opus-5-5
+# English: "All glass"
+#: packages/nodes/src/shared/opening-labels.ts
+#, fuzzy
+msgid "node.door.style.allGlass"
+msgstr "Tutto vetro"
 
 # Source-Hash: 8421deea35cb5afc
 # Review: required

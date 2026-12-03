@@ -18981,6 +18981,16 @@ msgstr "后退一步或取消"
 msgid "editor.toolHint.style.nf3vcm"
 msgstr "样式"
 
+# Source-Hash: 06935464c2fc67f3
+# Review: required
+# AI-Provider: claude-code
+# AI-Model: claude-opus-5-5
+# English: "Style: All glass"
+#: packages/nodes/src/i18n/definition-messages.ts
+#, fuzzy
+msgid "editor.toolHint.styleAllGlass.xv6597"
+msgstr "样式：全玻璃"
+
 # Source-Hash: 81f595b1c47c0080
 # Review: required
 # AI-Provider: claude-code
@@ -26455,6 +26465,16 @@ msgstr "尺寸受墙体限制，包括洞口框的间隙。"
 msgid "node.door.panel.slide"
 msgstr "推拉"
 
+# Source-Hash: d0872b5d730a9cd3
+# Review: required
+# AI-Provider: claude-code
+# AI-Model: claude-opus-5-5
+# English: "Bi-parting"
+#: packages/nodes/src/door/panel.tsx
+#, fuzzy
+msgid "node.door.panel.slidingBiParting"
+msgstr "双向分开"
+
 # AI-Provider: claude-code
 # AI-Model: claude-opus-5-5
 # Source-Hash: 5aebb26f969d5fa4
@@ -26484,6 +26504,16 @@ msgstr "布局"
 #, fuzzy
 msgid "node.door.panel.slidingPatio"
 msgstr "露台推拉门"
+
+# Source-Hash: 62ab2eb3c775da95
+# Review: required
+# AI-Provider: claude-code
+# AI-Model: claude-opus-5-5
+# English: "Single"
+#: packages/nodes/src/door/panel.tsx
+#, fuzzy
+msgid "node.door.panel.slidingSingle"
+msgstr "单扇"
 
 # Source-Hash: 1a79a485d91f3f28
 # Review: required
@@ -26594,6 +26624,16 @@ msgstr "墙体"
 #, fuzzy
 msgid "node.door.panel.width"
 msgstr "宽度"
+
+# Source-Hash: 5cd02c53bd195cd0
+# Review: required
+# AI-Provider: claude-code
+# AI-Model: claude-opus-5-5
+# English: "All glass"
+#: packages/nodes/src/shared/opening-labels.ts
+#, fuzzy
+msgid "node.door.style.allGlass"
+msgstr "全玻璃"
 
 # Source-Hash: 8421deea35cb5afc
 # Review: required

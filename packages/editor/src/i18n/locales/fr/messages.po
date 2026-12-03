@@ -18981,6 +18981,16 @@ msgstr "Revenir en arrière ou annuler"
 msgid "editor.toolHint.style.nf3vcm"
 msgstr "Style"
 
+# Source-Hash: 06935464c2fc67f3
+# Review: required
+# AI-Provider: claude-code
+# AI-Model: claude-opus-5-5
+# English: "Style: All glass"
+#: packages/nodes/src/i18n/definition-messages.ts
+#, fuzzy
+msgid "editor.toolHint.styleAllGlass.xv6597"
+msgstr "Style : tout verre"
+
 # Source-Hash: 81f595b1c47c0080
 # Review: required
 # AI-Provider: claude-code
@@ -26455,6 +26465,16 @@ msgstr "La taille est limitée au mur, dégagement du cadre d’ouverture compri
 msgid "node.door.panel.slide"
 msgstr "Coulisser"
 
+# Source-Hash: d0872b5d730a9cd3
+# Review: required
+# AI-Provider: claude-code
+# AI-Model: claude-opus-5-5
+# English: "Bi-parting"
+#: packages/nodes/src/door/panel.tsx
+#, fuzzy
+msgid "node.door.panel.slidingBiParting"
+msgstr "Bi-parting"
+
 # AI-Provider: claude-code
 # AI-Model: claude-opus-5-5
 # Source-Hash: 5aebb26f969d5fa4
@@ -26484,6 +26504,16 @@ msgstr "Disposition"
 #, fuzzy
 msgid "node.door.panel.slidingPatio"
 msgstr "Baie coulissante"
+
+# Source-Hash: 62ab2eb3c775da95
+# Review: required
+# AI-Provider: claude-code
+# AI-Model: claude-opus-5-5
+# English: "Single"
+#: packages/nodes/src/door/panel.tsx
+#, fuzzy
+msgid "node.door.panel.slidingSingle"
+msgstr "Simple"
 
 # Source-Hash: 1a79a485d91f3f28
 # Review: required
@@ -26594,6 +26624,16 @@ msgstr "mur"
 #, fuzzy
 msgid "node.door.panel.width"
 msgstr "Largeur"
+
+# Source-Hash: 5cd02c53bd195cd0
+# Review: required
+# AI-Provider: claude-code
+# AI-Model: claude-opus-5-5
+# English: "All glass"
+#: packages/nodes/src/shared/opening-labels.ts
+#, fuzzy
+msgid "node.door.style.allGlass"
+msgstr "Tout verre"
 
 # Source-Hash: 8421deea35cb5afc
 # Review: required
