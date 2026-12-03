@@ -1,26 +1,28 @@
-import { downloadProjectFile } from '../../../../../lib/download-project-file'
 import {
-  getProjectFileSink,
-  clearSceneHistory,
-  DEFAULT_LEVEL_HEIGHT,
-  getArtifactStore,
-  getLevelDisplayName,
-  LevelNode,
   type AnyNodeId,
   type BuildingNode,
+  clearSceneHistory,
+  getArtifactStore,
+  getLevelDisplayName,
+  getProjectFileSink,
   isNodeKindEnabled,
+  type LevelNode,
+  type MessageDescriptor,
   nodeRegistry,
   type ParsedBuildJson,
+  usePascalI18n,
   useRegistryVersion,
   useScene,
   validateBuildJson,
 } from '@pascal-app/core'
 import { useViewer, viewerPresentationRegistry } from '@pascal-app/viewer'
+import { Button, Switch } from '@pascal-app/viewer/ui'
 import { TreeView, VisualJson } from '@visual-json/react'
 import {
   ArrowDown,
   ArrowUp,
   Check,
+  ChevronDown,
   Copy,
   Download,
   Layers,
@@ -29,7 +31,6 @@ import {
   Monitor,
   Moon,
   Save,
-  ChevronDown,
   Send,
   Sun,
   Trash2,
@@ -48,18 +49,9 @@ import {
   useSyncExternalStore,
 } from 'react'
 import { useShallow } from 'zustand/react/shallow'
-import {
-  exportFloorplanPdf,
-  type FloorplanExportScope,
-} from '../../../../../lib/floorplan/floorplan-export'
-import {
-  LocalAppError,
-  probeLocalApp,
-  sendGlbToLocalApp,
-  waitForLocalImport,
-} from '../../../../../lib/send-to-app'
+import { refusedObjectsNotice } from './../../../../../components/editor/group-actions'
 import { SegmentedControl } from './../../../../../components/ui/controls/segmented-control'
-import { Button } from '@pascal-app/viewer/ui'
+import { offerExteriorWallCopy } from './../../../../../components/ui/level-wall-copy-prompt'
 import {
   Dialog,
   DialogContent,
@@ -67,18 +59,26 @@ import {
   DialogTrigger,
 } from './../../../../../components/ui/primitives/dialog'
 import { Input } from './../../../../../components/ui/primitives/input'
-import { Switch } from '@pascal-app/viewer/ui'
-import { cn } from './../../../../../lib/utils'
-import { refusedObjectsNotice } from './../../../../../components/editor/group-actions'
 import { addStoreyBelow, addStoreyOnTop } from './../../../../../lib/add-storey'
-import { offerExteriorWallCopy } from './../../../../../components/ui/level-wall-copy-prompt'
+import { downloadProjectFile } from '../../../../../lib/download-project-file'
+import {
+  exportFloorplanPdf,
+  type FloorplanExportScope,
+} from '../../../../../lib/floorplan/floorplan-export'
 import { deleteLevelWithFallbackSelection } from './../../../../../lib/level-selection'
 import { bringBuildArtifacts } from './../../../../../lib/scene-clipboard'
+import {
+  LocalAppError,
+  probeLocalApp,
+  sendGlbToLocalApp,
+  waitForLocalImport,
+} from '../../../../../lib/send-to-app'
+import { cn } from './../../../../../lib/utils'
 import useEditor, { selectDefaultBuildingAndLevel } from './../../../../../store/use-editor'
 import useFloorplanMode from './../../../../../store/use-floorplan-mode'
 import { type SendToAppStep, useSendToApp } from './../../../../../store/use-send-to-app'
-import { AudioSettingsDialog } from './audio-settings-dialog'
 import { AnimationSpeedSetting } from './animation-speed-setting'
+import { AudioSettingsDialog } from './audio-settings-dialog'
 import { ConstructionAnimationSetting } from './construction-animation-setting'
 import { KeyboardShortcutsDialog } from './keyboard-shortcuts-dialog'
 import { LoadBuildDialog, type PendingImport } from './load-build-dialog'
@@ -370,11 +370,11 @@ export function InterfaceThemeRow({
 
 type SettingsTab = 'project' | 'scene' | 'export' | 'preferences'
 
-const SETTINGS_TAB_LABELS: Record<SettingsTab, string> = {
-  project: 'Project',
-  scene: 'Scene',
-  export: 'Export',
-  preferences: 'Preferences',
+const SETTINGS_TAB_LABELS: Record<SettingsTab, MessageDescriptor> = {
+  project: /* i18n */ { id: 'editor.settings.tab.project', message: 'Project' },
+  scene: /* i18n */ { id: 'editor.settings.tab.scene', message: 'Scene' },
+  export: /* i18n */ { id: 'editor.settings.tab.export', message: 'Export' },
+  preferences: /* i18n */ { id: 'editor.settings.tab.preferences', message: 'Preferences' },
 }
 
 /** The tab a reopened panel lands on: the one last viewed in this page. */
@@ -391,6 +391,7 @@ function SettingsTabList({
   tabs: SettingsTab[]
   value: SettingsTab
 }) {
+  const i18n = usePascalI18n()
   const moveFocus = (event: KeyboardEvent<HTMLDivElement>) => {
     const step = event.key === 'ArrowRight' ? 1 : event.key === 'ArrowLeft' ? -1 : 0
     if (!step) return
@@ -402,7 +403,7 @@ function SettingsTabList({
   }
   return (
     <div
-      aria-label="Settings sections"
+      aria-label={i18n._({ id: 'editor.settings.tabs', message: 'Settings sections' })}
       // The baseline is an inset shadow, under the tabs' underlines: a border they overlap would
       // overflow the row by a pixel and give it a vertical scrollbar.
       className="flex shrink-0 gap-1 overflow-x-auto overflow-y-hidden shadow-[inset_0_-1px_0] shadow-border/60 [scrollbar-width:none]"
@@ -428,7 +429,7 @@ function SettingsTabList({
             tabIndex={selected ? 0 : -1}
             type="button"
           >
-            {SETTINGS_TAB_LABELS[tab]}
+            {i18n._(SETTINGS_TAB_LABELS[tab])}
           </button>
         )
       })}
@@ -485,6 +486,7 @@ export interface SettingsPanelProps {
 }
 
 function FloorSettingsSection() {
+  const i18n = usePascalI18n()
   const selectedBuildingId = useViewer((state) => state.selection.buildingId)
   const selectedLevelId = useViewer((state) => state.selection.levelId)
   const setSelection = useViewer((state) => state.setSelection)
@@ -529,7 +531,13 @@ function FloorSettingsSection() {
   }
 
   return (
-    <SettingsSection description="Add storeys and pick the active one." title="Floors">
+    <SettingsSection
+      description={i18n._({
+        id: 'editor.settings.floors.description',
+        message: 'Add storeys and pick the active one.',
+      })}
+      title="Floors"
+    >
       <div className="grid grid-cols-2 gap-2">
         <Button
           className="justify-start"
@@ -595,7 +603,10 @@ function FloorSettingsSection() {
         )}
       </div>
       <p className="text-muted-foreground text-xs">
-        The ground floor is always kept as the building datum.
+        {i18n._({
+          id: 'editor.settings.floors.groundFloorNote',
+          message: 'The ground floor is always kept as the building datum.',
+        })}
       </p>
     </SettingsSection>
   )
@@ -610,6 +621,7 @@ export function SettingsPanel({
   preferences,
   thumbnail,
 }: SettingsPanelProps = {}) {
+  const i18n = usePascalI18n()
   const tabPanelId = useId()
   const tabs: SettingsTab[] = projectId
     ? ['project', 'scene', 'export', 'preferences']
@@ -1062,7 +1074,10 @@ export function SettingsPanel({
             </SettingsSection>
             {thumbnail ? (
               <SettingsSection
-                description="The preview shown in your project list."
+                description={i18n._({
+                  id: 'editor.settings.thumbnail.description',
+                  message: 'The preview shown in your project list.',
+                })}
                 title="Thumbnail"
               >
                 {thumbnail}
@@ -1403,8 +1418,20 @@ export function SettingsPanel({
           panelId={tabPanelId}
           tab="preferences"
         >
-          {preferences ? <SettingsSection title="General">{preferences}</SettingsSection> : null}
-          <SettingsSection description="How the scene draws and builds." title="Viewer">
+          {preferences ? (
+            <SettingsSection
+              title={i18n._({ id: 'editor.settings.general.title', message: 'General' })}
+            >
+              {preferences}
+            </SettingsSection>
+          ) : null}
+          <SettingsSection
+            description={i18n._({
+              id: 'editor.settings.viewer.description',
+              message: 'How the scene draws and builds.',
+            })}
+            title="Viewer"
+          >
             <SettingsSwitchRow
               checked={shadows}
               description="Cast shadows from lights."
@@ -1414,7 +1441,12 @@ export function SettingsPanel({
             <ConstructionAnimationSetting />
             <AnimationSpeedSetting />
           </SettingsSection>
-          <SettingsSection title="Sound and shortcuts">
+          <SettingsSection
+            title={i18n._({
+              id: 'editor.settings.soundAndShortcuts.title',
+              message: 'Sound and shortcuts',
+            })}
+          >
             <div className="grid gap-2 @sm:grid-cols-2">
               <AudioSettingsDialog />
               <KeyboardShortcutsDialog />
