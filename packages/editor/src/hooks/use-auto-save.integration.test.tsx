@@ -433,3 +433,26 @@ test('exiting during version preview defers the dirty scene until the preview en
   window.dispatchEvent(new Event('pagehide'))
   expect(writes).toEqual([9])
 })
+
+test('save and exit guards use the maintained count without recounting the payload', async () => {
+  const { controls, writes } = await mount(12)
+  agentAddsColumn()
+  const keys = Object.keys
+  let guardCounts = 0
+  const spy = spyOn(Object, 'keys').mockImplementation((value: object) => {
+    if ('column_autosave_0' in value) guardCounts++
+    return keys(value)
+  })
+  try {
+    controls.saveNow()
+    await Bun.sleep(0)
+    useScene.getState().updateNode('column_autosave_0' as never, { name: 'Exit edit' })
+    window.dispatchEvent(new Event('pagehide'))
+    await Bun.sleep(0)
+    expect(writes).toHaveLength(2)
+    // Only the fixture's onSave observer counts its payload; the guards do not.
+    expect(guardCounts).toBe(writes.length)
+  } finally {
+    spy.mockRestore()
+  }
+})

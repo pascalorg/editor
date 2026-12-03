@@ -573,8 +573,11 @@ export function createDocumentFacade(
       const before = projectSnapshot(snapshotOf(beforeTransaction), freshIds)
       const after = projectSnapshot(snapshotOf(state), freshIds)
       const ids = new Set(commit.changedIds)
-      for (const view of [before, after])
-        for (const id of recordEdits(view.nodes)?.keys() ?? []) ids.add(id as AnyNodeId)
+      for (const [view, base] of [
+        [before, beforeTransaction],
+        [after, state],
+      ] as const)
+        for (const id of recordEdits(view.nodes, base.nodes)?.keys() ?? []) ids.add(id as AnyNodeId)
       const patch = snapshotPatch(before, after, ids)
       if (patchIsEmpty(patch)) {
         projectedCommit = null

@@ -187,7 +187,11 @@ export function useAutoSave({
         installedPlugins,
       } as SceneGraph
 
-      const currentNodeCount = Object.keys(nodes).length
+      // Draft-filtered payloads can omit nodes still present in the live document.
+      const currentNodeCount =
+        nodes === useScene.getState().nodes
+          ? useScene.document.nodeCount
+          : Object.keys(nodes).length
       const previousNodeCount = storedNodeCount.count
       if (
         guardAgainstSceneWipeRef.current &&
@@ -285,9 +289,10 @@ export function useAutoSave({
       endScenePreview()
       if (isVersionPreviewModeRef.current || !hasDirtyChangesRef.current) return
       const document = isLoadingSceneRef.current ? null : getSavedSceneDocument()
-      const currentNodeCount = document
-        ? Object.keys(document.nodes).length
-        : useScene.document.nodeCount
+      const currentNodeCount =
+        !document || document.nodes === useScene.getState().nodes
+          ? useScene.document.nodeCount
+          : Object.keys(document.nodes).length
       const previousNodeCount = storedNodeCount.count
       const decision = decideExitFlush({
         isLoadingScene: isLoadingSceneRef.current,

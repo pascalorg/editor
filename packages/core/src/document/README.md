@@ -188,7 +188,8 @@ subscription for derived systems. It supplies retained, indexed records without 
 whole scene, including paused writes and history replay. Derivations can write synchronously into
 the originating transaction. Durable observers such as autosave use `subscribeSceneCommits` and
 its `patch`/`inverse` instead; reading a commit's legacy `before`/`current` dictionaries still
-materializes a cloneable snapshot on demand.
+materializes a cloneable snapshot on demand. `readSceneSnapshot(commit.before)` (or `current`)
+provides retained indexed records for patch consumers; scope lookups to the patch's changed ids.
 
 Retained views support `queryNodes` by kind and parent. Wall history invalidation queries spatial
 cells at both boundaries to include former junctions. `document.diagnostics.nodeEnumerations`

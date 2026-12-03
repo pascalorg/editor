@@ -7,7 +7,13 @@ import { nodeRegistry, registerNode } from '../registry/registry'
 import { diffSceneDocuments } from '../runtime/patch'
 import { ItemNode, LevelNode, SiteNode } from '../schema'
 import { BaseNode } from '../schema/base'
-import { isRestoringSceneHistory, type SceneCommit, subscribeSceneCommits } from './history-control'
+import {
+  isRestoringSceneHistory,
+  readSceneSnapshot,
+  type SceneCommit,
+  sceneSnapshotBoundary,
+  subscribeSceneCommits,
+} from './history-control'
 import { createSceneEnvironment } from './scene-environment'
 import useLiveNodeOverrides from './use-live-node-overrides'
 import useLiveTerrain from './use-live-terrain'
@@ -376,4 +382,25 @@ test('preview owners merge, cancel independently, and all channels clear on snap
   expect([...transient.entries()]).toHaveLength(0)
   expect(useLiveTerrain.getState().strokes.size).toBe(0)
   expect(useLiveTransforms.getState().transforms.size).toBe(0)
+})
+
+test('commit readers retain indexed boundaries without materializing cloneable snapshots', () => {
+  const { environment, store, item } = fixture()
+  const commits: SceneCommit[] = []
+  const stop = environment.run(() => subscribeSceneCommits((commit) => commits.push(commit)))
+  try {
+    store.getState().updateNode(item.id, { name: 'Edited' })
+    const commit = commits[0]!
+    const enumerations = store.document.diagnostics.nodeEnumerations
+    expect(readSceneSnapshot(commit.before).nodes[item.id]?.name).not.toBe('Edited')
+    const retained = readSceneSnapshot(sceneSnapshotBoundary(commit.current))
+    expect(retained.nodes[item.id]?.name).toBe('Edited')
+    expect(store.document.diagnostics.nodeEnumerations).toBe(enumerations)
+    store.getState().updateNode(item.id, { name: 'Later' })
+    expect(retained.nodes[item.id]?.name).toBe('Edited')
+    expect(structuredClone(commit.current).nodes[item.id]?.name).toBe('Edited')
+  } finally {
+    stop()
+    environment.dispose()
+  }
 })

@@ -14,6 +14,7 @@ import {
   nodeRegistry,
   useLocale,
   usePascalI18n,
+  useRegistryVersion,
   useScene,
   worldToFloorplanLocalPoint,
 } from '@pascal-app/core'
@@ -307,16 +308,17 @@ export function FloorplanPreview({
 }: FloorplanPreviewProps) {
   const i18n = usePascalI18n()
   const locale = useLocale()
+  const registryVersion = useRegistryVersion()
   const storeNodes = useScene((state) => (scene ? EMPTY_PREVIEW_NODES : state.nodes))
   const storeInstalledPlugins = useScene((state) =>
     scene ? EMPTY_INSTALLED_PLUGINS : state.installedPlugins,
   )
   const unit = useViewer((state) => state.unit)
   const metricNotation = useViewer((state) => state.metricNotation)
-  const externalNodes = useMemo(
-    () => (scene?.nodes ? normalizeFloorplanPreviewNodes(scene.nodes) : null),
-    [scene?.nodes],
-  )
+  const externalNodes = useMemo(() => {
+    void registryVersion
+    return scene?.nodes ? normalizeFloorplanPreviewNodes(scene.nodes) : null
+  }, [scene?.nodes, registryVersion])
   const nodes = externalNodes ?? storeNodes
   const installedPlugins = scene ? scene.installedPlugins : storeInstalledPlugins
   const levels = useMemo(
@@ -346,13 +348,12 @@ export function FloorplanPreview({
   )
   const buildingRotationY = activeBuilding?.type === 'building' ? activeBuilding.rotation[1] : 0
   const buildingRotationDeg = (buildingRotationY * 180) / Math.PI
-  const renderEntries = useMemo(
-    () =>
-      activeLevel
-        ? buildFloorplanGeometries(nodes, installedPlugins, activeLevel, unit, metricNotation)
-        : [],
-    [activeLevel, installedPlugins, metricNotation, nodes, unit],
-  )
+  const renderEntries = useMemo(() => {
+    void registryVersion
+    return activeLevel
+      ? buildFloorplanGeometries(nodes, installedPlugins, activeLevel, unit, metricNotation)
+      : []
+  }, [activeLevel, installedPlugins, metricNotation, nodes, unit, registryVersion])
   const framingEntries = useMemo(() => {
     const structural = renderEntries.filter((entry) => entry.includeInInitialFit)
     return structural.length > 0 ? structural : renderEntries

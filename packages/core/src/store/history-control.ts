@@ -301,9 +301,16 @@ export function noteDerivedNodeWrites(
 }
 
 const snapshotRecords = new WeakMap<object, object>()
+const snapshotSources = new WeakMap<SceneSnapshot, SceneSnapshot>()
+
+/** Retained indexed records for patch consumers; enumerate only for an explicit full diff. */
+export function readSceneSnapshot(snapshot: SceneSnapshot): SceneSnapshot {
+  return snapshotSources.get(snapshot) ?? snapshot
+}
 /** Legacy snapshots remain cloneable; patch readers never pay for these dictionaries. */
 export function sceneSnapshotBoundary(source: SceneSnapshot): SceneSnapshot {
   const snapshot = {} as SceneSnapshot
+  snapshotSources.set(snapshot, readSceneSnapshot(source))
   for (const key of [
     'nodes',
     'rootNodeIds',

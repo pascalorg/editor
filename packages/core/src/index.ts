@@ -1064,6 +1064,7 @@ export {
   isApplyingRemoteSceneChange,
   isRestoringSceneHistory,
   pauseSceneHistory,
+  readSceneSnapshot,
   resetSceneHistoryPauseDepth,
   resumeSceneHistory,
   runAsSceneCommitAuthor,
