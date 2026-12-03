@@ -29,14 +29,28 @@ export const EDITOR_GRID_INPUT_NAME = 'pascal-editor-grid-input'
 const PLACEMENT_REVEAL_RADIUS = 12
 
 // Build tools that always show the grid they place on, whatever their snapping mode: the
-// level's floor for rooms, fences, doors and windows; the Site ground (published by the tool)
-// for the garden kinds.
+// level's floor for rooms, fences, doors, windows and the Advanced kinds (structure, spawn and
+// MEP); the Site ground (published by the tool) for the garden kinds.
 const LEVEL_GRID_TOOLS = new Set<string>([
   'wall',
   'room',
   'door',
   'window',
   'fence',
+  'slab',
+  'ceiling',
+  'column',
+  'beam',
+  'elevator',
+  'block',
+  'spawn',
+  'duct-segment',
+  'duct-terminal',
+  'hvac-equipment',
+  'lineset',
+  'liquid-line',
+  'pipe-segment',
+  'pipe-trap',
   ...SITE_GROUND_TOOLS,
 ])
 
