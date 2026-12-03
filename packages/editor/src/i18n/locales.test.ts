@@ -9,6 +9,7 @@ import {
 } from './lazy-locales'
 import { bundledLocalePacks, registerBundledLocales } from './locales'
 import { locale as frenchLocale, registerLocale as registerFrenchLocale } from './locales/fr'
+import { locale as italianLocale, registerLocale as registerItalianLocale } from './locales/it'
 
 afterEach(() => {
   setLocale('en')
@@ -20,6 +21,7 @@ test('resolveBundledLocale maps exact, script, and base locales without crossing
   expect(resolveBundledLocale('fr-CA')).toBe('fr')
   expect(resolveBundledLocale('es-MX')).toBe('es')
   expect(resolveBundledLocale('ja-JP')).toBe('ja')
+  expect(resolveBundledLocale('it-IT')).toBe('it')
   expect(resolveBundledLocale('zh-CN')).toBe('zh-CN')
   expect(resolveBundledLocale('zh-Hans')).toBe('zh-CN')
   expect(resolveBundledLocale('zh-Hans-CN')).toBe('zh-CN')
@@ -53,7 +55,7 @@ test('per-locale entry point and loadBundledLocale register only the requested l
 })
 
 test('synchronous locales entry point preserves bundledLocalePacks and registerBundledLocales', () => {
-  expect(Object.keys(bundledLocalePacks).sort()).toEqual(['en', 'es', 'fr', 'ja', 'zh-CN'])
+  expect(Object.keys(bundledLocalePacks).sort()).toEqual(['en', 'es', 'fr', 'it', 'ja', 'zh-CN'])
   const ret = registerBundledLocales()
   expect(ret).toBeUndefined()
 
@@ -71,12 +73,25 @@ test('synchronous locales entry point preserves bundledLocalePacks and registerB
   }
 })
 
-test('the Italian pack serves the reviewed entries in Italian', () => {
-  registerBundledLocales()
-  setLocale('it')
+test('the Italian entry point registers only Italian', () => {
+  expect(italianLocale).toBe('it')
+  expect(isBundledLocaleLoaded('it-IT')).toBe(false)
+  registerItalianLocale()
+  expect(isBundledLocaleLoaded('it-IT')).toBe(true)
+  expect(isBundledLocaleLoaded('fr')).toBe(false)
+})
+
+test('loading Italian on demand serves reviewed entries and keeps drafts in English', async () => {
+  expect(isBundledLocaleLoaded('it-IT')).toBe(false)
+  const loaded = await loadBundledLocale('it-IT')
+  expect(loaded?.locale).toBe('it')
+  expect(isBundledLocaleLoaded('fr')).toBe(false)
+  setLocale('it-IT')
 
   // Entries a native reviewer approved (Review: human) are compiled; drafts stay English.
   expect(translate('editor.actionMenu.structureTools.window', 'Window')).toBe('Finestra')
+  // Same English, still a draft (also “Finestra” in the PO): it must fall back, so shipping it fails here.
+  expect(translate('app.lib.buildPalette.window', 'Window')).toBe('Window')
   expect(translate('editor.sidebar.panels.sitePanel.site', 'Site')).toBe('Sito')
 })
 
