@@ -949,7 +949,6 @@ export async function captureCommentTarget(
   const x = center?.x ?? frame.left + (frame.width * (left + right)) / 2
   const y = center?.y ?? frame.top + (frame.height * (top + bottom)) / 2
   const visibleCorners = corners?.filter((point) => point.ok) ?? []
-  const allCornersOk = Boolean(corners?.length && visibleCorners.length === corners.length)
   const cornerRect =
     visibleCorners.length > 0
       ? {
@@ -969,7 +968,7 @@ export async function captureCommentTarget(
       center.y >= frame.top &&
       center.y <= frame.bottom,
   )
-  const useCorners = hasCornerArea || (allCornersOk && !centerInPane)
+  const useCorners = hasCornerArea
   const rect =
     useCorners && cornerRect
       ? cornerRect
@@ -979,11 +978,8 @@ export async function captureCommentTarget(
           x1: Math.min(frame.right, x + halfWidth),
           y1: Math.min(frame.bottom, y + halfHeight),
         }
-  if (
-    (!useCorners && (center?.ok === false || (Boolean(corners?.length) && !center))) ||
-    rect.x1 <= rect.x0 ||
-    rect.y1 <= rect.y0
-  )
+  const fallbackAnchorInvalid = center !== null ? !centerInPane : Boolean(corners?.length)
+  if ((!useCorners && fallbackAnchorInvalid) || rect.x1 <= rect.x0 || rect.y1 <= rect.y0)
     throw new Error('The comment is outside the visible pane')
   const capturedAt = new Date()
   const { dataUrl, width, height, enriched } = await captureRegionCrop(rect, surface, signal)

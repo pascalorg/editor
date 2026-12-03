@@ -1563,6 +1563,28 @@ test('captureCommentTarget falls back to anchor box in 3D when all corners satis
       ),
     ).rejects.toThrow('outside the visible pane')
     expect(capturedRects).toHaveLength(1)
+
+    // When some corners are behind the camera (`ok === false`), others are off-screen to the right
+    // (`x > frame.right`), and the anchor projects in front of the near plane (`ok === true`) yet
+    // outside the pane (`x ≈ 850 > 800`), reject instead of cropping the anchor edge.
+    await expect(
+      captureCommentTarget(
+        baseContext,
+        [7, 2, 0],
+        {
+          center: [7, 2, 0],
+          normal: [0, 0, 1],
+          corners: [
+            [0, 1, 15],
+            [0, 3, 15],
+            [20, 1, 0],
+            [25, 3, 0],
+          ],
+        },
+        new AbortController().signal,
+      ),
+    ).rejects.toThrow('outside the visible pane')
+    expect(capturedRects).toHaveLength(1)
   } finally {
     cropSpy.mockRestore()
     useEditor.setState({ viewLayouts: previousLayouts })
