@@ -1877,6 +1877,20 @@ describe('layout-clearance', () => {
       const level = LevelNode.parse({ id: 'level_tilt', name: 'G', level: 0 })
       const tilted = makeProcedural('procedural-item_tilted', level.id, [0, 0, 0], [0.2, 0, 0])
       expect(collectOccupiedFootprints([level, tilted], { levelId: level.id })).toEqual([])
+      // Near-zero Euler round-trip tilt (<= 1e-6) matches inspectProceduralItemPlanFootprint and stays checked
+      const nearZero = makeProcedural(
+        'procedural-item_near_zero_tilt',
+        level.id,
+        [0, 0, 0],
+        [1e-9, 0, -1e-9],
+      )
+      const neighbor = makeProcedural('procedural-item_near_zero_neighbor', level.id, [0, 0, 0])
+      expect(
+        collectOccupiedFootprints([level, nearZero], { levelId: level.id }).map((f) => f.id),
+      ).toEqual([nearZero.id])
+      expect(
+        findItemItemCollisions({ nodes: [level, nearZero, neighbor], levelId: level.id }),
+      ).toHaveLength(1)
       expect(findItemItemCollisions({ nodes: [level, tilted], levelId: level.id })).toEqual([])
     })
 
