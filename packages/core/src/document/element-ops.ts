@@ -26,7 +26,7 @@ import {
 import type { Provenance } from '../schema/provenance'
 import type { AnyNode, AnyNodeId, PartKey } from '../schema/types'
 import type { SceneDocument } from './scene-document'
-import type { CommitMeta, DocumentCommit, DocumentTx } from './types'
+import type { CommitMeta, DocumentCommit, DocumentReader, DocumentTx } from './types'
 
 export type HostedPolicy = 'error' | 'delete-hosted' | 'detach-host'
 
@@ -1072,7 +1072,7 @@ function buildElementNode(
 }
 
 function hostedChildrenForPlacements(
-  tx: DocumentTx,
+  tx: Pick<DocumentReader, 'byParent'>,
   hostId: ElementNodeId,
   placementIds: ReadonlySet<string>,
 ): ElementNode[] {
@@ -1491,12 +1491,76 @@ function detachContainerChild(
   }
 }
 
+export type DetachEligibility = { ok: true } | { ok: false; reason: string }
+
+/**
+ * Whether `detachPart` can detach `address` from the document as it is: the reason it
+ * would refuse, without writing. `detachPart` refuses with exactly this reason.
+ */
+export function canDetachPart(reader: DocumentReader, address: ElementAddress): DetachEligibility {
+  const refuse = (reason: string): DetachEligibility => ({ ok: false, reason })
+  const source = reader.get(address.nodeId)
+  if (source?.type !== 'element') return refuse(`Missing element: ${address.nodeId}`)
+
+  if (address.placementId === undefined) {
+    if (address.partId === undefined) {
+      return source.partOf
+        ? { ok: true }
+        : refuse(`Element is not a part of an assembly: ${source.id}`)
+    }
+    const matches = reader
+      .byAssembly(source.id)
+      .filter(
+        (child) =>
+          child.type === 'element' &&
+          child.partOf?.assemblyId === source.id &&
+          child.partOf.partId === address.partId,
+      )
+    if (matches.length === 1) return { ok: true }
+    if (matches.length > 1)
+      return refuse(
+        `Ambiguous assembly partId "${address.partId}"; address the child element directly`,
+      )
+    return refuse('Detaching a composite assembly part requires a placementId')
+  }
+
+  const row = source.placements?.rows.find((r) => r.placementId === address.placementId)
+  if (!row || row.suppressed) return refuse(`Missing element placement: ${address.placementId}`)
+  if (address.partId === undefined) return { ok: true }
+
+  const sourceType = source.typeId ? reader.get(source.typeId) : undefined
+  const part =
+    sourceType?.type === 'element-type'
+      ? sourceType.parts?.find((p) => p.partId === address.partId)
+      : undefined
+  if (!part) return refuse(`Missing element part: ${address.partId}`)
+  if (row.detachedParts?.includes(address.partId))
+    return refuse(`Element part is already detached: ${address.partId}`)
+  if (part.typeId && reader.get(part.typeId)?.type !== 'element-type')
+    return refuse(`Missing element type: ${part.typeId}`)
+  // Openings hosted on this part move to the standalone element, which must offer their surface.
+  const surfaces = elementContracts(reader, {
+    typeId: part.typeId,
+  } as ElementNode)?.hostsOpening
+  for (const child of hostedChildrenForPlacements(reader, source.id, new Set([row.placementId]))) {
+    const ref = child.hostedBy!
+    if (assemblyPartIdFromPartKey(ref.partKey) !== address.partId) continue
+    if (!surfaces?.some((surface) => surface.surfaceId === ref.surfaceId))
+      return refuse(
+        `Cannot re-anchor opening ${child.id}: detached part lacks surface ${ref.surfaceId}`,
+      )
+  }
+  return { ok: true }
+}
+
 export function detachPart(
   doc: SceneDocument,
   address: ElementAddress,
   options?: DetachPartOptions,
 ): DetachPartResult {
   const { result, commit } = doc.transact(commitMeta('Detach part', options?.meta), (tx) => {
+    const eligibility = canDetachPart(tx, address)
+    if (!eligibility.ok) throw new Error(eligibility.reason)
     const source = resolveElementNode(tx, address.nodeId)
 
     // Mode 1: container assembly child (addressed directly by child nodeId or via { assemblyId, partId }).

@@ -419,6 +419,7 @@ type NodeDeps = {
   metricNotation: 'meters' | 'millimeters'
   wallDimensionFaces?: FloorplanWallDimensionFaces
   selected: boolean
+  selectedSubId: string | null
   highlighted: boolean
   hovered: boolean
   moving: boolean
@@ -560,6 +561,12 @@ function floorplanEntryYieldsToToolNow(): boolean {
 // hidden; committed scene edits still flow through `useScene`.
 const EMPTY_LIVE_OVERRIDES: Map<string, LiveNodeOverrides> = new Map()
 const NO_MEMBER_IDS: readonly string[] = []
+
+/** The sub-target address of the clicked primitive's `group.subId`, if it sits in one. */
+export function floorplanSubIdFromEvent(event: { target: EventTarget | null }): string | null {
+  const target = event.target as Element | null
+  return target?.closest?.('[data-sub-id]')?.getAttribute('data-sub-id') ?? null
+}
 
 export const FloorplanRegistryLayer = memo(function FloorplanRegistryLayer() {
   const selectedLevelId = useViewer((s) => s.selection.levelId)
@@ -741,7 +748,10 @@ export const FloorplanRegistryLayer = memo(function FloorplanRegistryLayer() {
   }, [bumpAffectedSiblingEpochs])
 
   const applyEntrySelection = useCallback(
-    (id: AnyNodeId, options: { shouldToggle: boolean; isolateMember: boolean }) => {
+    (
+      id: AnyNodeId,
+      options: { shouldToggle: boolean; isolateMember: boolean; subId?: string | null },
+    ) => {
       const focusedUnitId = useViewer.getState().focusedUnitId
       const clickedNode = useScene.getState().nodes[id]
       if (focusedUnitId && clickedNode?.type === 'zone') {
@@ -786,8 +796,12 @@ export const FloorplanRegistryLayer = memo(function FloorplanRegistryLayer() {
         const expanded = expandSessionSelectionForNode(id)
         nextSelectedIds = expanded && expanded.length > 1 ? expanded : [id]
       }
-      setSelection({ selectedIds: nextSelectedIds })
-      if (nextSelectedIds.length === 1 && nextSelectedIds[0] === id) {
+      const single = nextSelectedIds.length === 1 && nextSelectedIds[0] === id
+      setSelection({
+        selectedIds: nextSelectedIds,
+        ...(single && options.subId ? { selectedSubId: options.subId } : {}),
+      })
+      if (single) {
         const node = useScene.getState().nodes[id]
         if (node) emitCanvasNodeSelection(node)
       }
@@ -811,6 +825,7 @@ export const FloorplanRegistryLayer = memo(function FloorplanRegistryLayer() {
       applyEntrySelection(id, {
         shouldToggle: event.metaKey || event.ctrlKey || event.shiftKey,
         isolateMember: event.altKey && !(event.metaKey || event.ctrlKey || event.shiftKey),
+        subId: floorplanSubIdFromEvent(event),
       })
     },
     [applyEntrySelection],
@@ -851,6 +866,7 @@ export const FloorplanRegistryLayer = memo(function FloorplanRegistryLayer() {
       const startX = event.clientX
       const startY = event.clientY
       const pointerId = event.pointerId
+      const subId = floorplanSubIdFromEvent(event)
       let engaged = false
 
       const cleanup = () => {
@@ -898,6 +914,7 @@ export const FloorplanRegistryLayer = memo(function FloorplanRegistryLayer() {
           applyEntrySelection(id, {
             shouldToggle: commandModifier,
             isolateMember: false,
+            subId,
           })
         }
       }
@@ -2135,6 +2152,7 @@ const FloorplanRegistryEntry = memo(function FloorplanRegistryEntry({
   const revealActive = useRevealPlanActive(nodeId)
   const entryRef = useRef<SVGGElement>(null)
   const selected = useViewer((state) => state.selection.selectedIds.includes(nodeId))
+  const selectedSubId = useViewer((state) => (selected ? state.selectedSubId : null))
   const highlighted = useViewer((state) => state.previewSelectedIds.includes(nodeId))
   const multiSelected = useViewer(
     (state) =>
@@ -2318,6 +2336,7 @@ const FloorplanRegistryEntry = memo(function FloorplanRegistryEntry({
     palette,
     unitFocus,
     selected,
+    selectedSubId,
     siblingEpoch,
     unit,
     metricNotation,
@@ -2391,6 +2410,8 @@ type BuildFloorplanEntryGeometryArgs = {
   palette: FloorplanPalette | undefined
   unitFocus?: FloorplanUnitFocus
   selected: boolean
+  /** Defaults to null: no sub-target. */
+  selectedSubId?: string | null
   siblingEpoch: number
   unit: 'metric' | 'imperial'
   metricNotation: 'meters' | 'millimeters'
@@ -2451,6 +2472,7 @@ export function buildFloorplanEntryGeometry({
   palette,
   unitFocus,
   selected,
+  selectedSubId = null,
   siblingEpoch,
   unit,
   metricNotation,
@@ -2484,6 +2506,7 @@ export function buildFloorplanEntryGeometry({
     metricNotation,
     wallDimensionFaces,
     selected,
+    selectedSubId,
     highlighted,
     hovered,
     moving,
@@ -2566,6 +2589,7 @@ export function buildFloorplanEntryGeometry({
   const viewState = {
     automaticDimensions,
     selected,
+    selectedSubId,
     unit,
     metricNotation,
     roomLabelOverlay: true,
@@ -2601,6 +2625,7 @@ export function buildFloorplanEntryGeometry({
         viewState: palette
           ? {
               selected,
+              selectedSubId,
               unit,
               highlighted,
               hovered,
@@ -2835,6 +2860,7 @@ export const InteractiveGeometry = memo(function InteractiveGeometry({
               floorplanAnnotationObstacleMode(g) ??
               (isFloorplanAnnotationObstacleGeometry(g) ? '' : undefined)
             }
+            data-sub-id={g.subId}
             key={keyHint}
             transform={transform}
           >
@@ -3857,6 +3883,7 @@ function nodeDepsEqual(a: NodeDeps, b: NodeDeps): boolean {
     'metricNotation',
     'wallDimensionFaces',
     'selected',
+    'selectedSubId',
     'highlighted',
     'hovered',
     'moving',

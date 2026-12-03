@@ -2,7 +2,12 @@ import { ElementNode, ElementTypeNode } from '@pascal-app/core'
 import type { NodeRenderDefinition } from '../definition-contributions'
 import { staticBatchable } from '../shared/node-batch/batchable'
 import { renderPlainGeometry } from '../shared/render-plain-geometry'
+import { buildElementFloorplan } from './floorplan'
 import { buildPlainElementGeometry } from './plain-geometry'
+
+/** The element's level when it is contained directly in one, else undefined. */
+const levelParentOf = (node: ElementNode) =>
+  node.containedIn?.startsWith('level_') ? node.containedIn : undefined
 
 export const elementRenderDefinition: NodeRenderDefinition<typeof ElementNode> & {
   kind: 'element'
@@ -26,7 +31,20 @@ export const elementRenderDefinition: NodeRenderDefinition<typeof ElementNode> &
     bimClass: 'building-element-proxy',
     shape: { kind: 'recipe', recipeId: 'pascal:box', version: 1 },
   }),
-  capabilities: { selectable: { hitVolume: 'mesh' }, batchable: staticBatchable, deletable: true },
+  capabilities: {
+    selectable: { hitVolume: 'mesh' },
+    batchable: staticBatchable,
+    deletable: true,
+    movable: {
+      axes: ['x', 'z'],
+      gridSnap: true,
+      // The generic mover writes level-plan coordinates. Only an element whose parent is its
+      // level stores them; hosted ([u, v, offset]) and assembly-relative poses stay put.
+      override: ({ node }) =>
+        node.type === 'element' && node.parentId !== levelParentOf(node) ? { axes: [] } : null,
+    },
+  },
+  floorplan: buildElementFloorplan,
   geometry: renderPlainGeometry(buildPlainElementGeometry),
   presentation: { label: 'Element', icon: { kind: 'iconify', name: 'lucide:box' } },
 }

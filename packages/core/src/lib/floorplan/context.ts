@@ -189,6 +189,7 @@ export function readFloorplanMetricNotationOverride(
 export type FloorplanViewState = {
   automaticDimensions?: boolean
   selected: boolean
+  selectedSubId?: string | null
   unit: 'metric' | 'imperial'
   metricNotation?: 'meters' | 'millimeters'
   purpose?: 'edit' | 'document'
@@ -252,6 +253,7 @@ export function buildFloorplanContext(
     viewState: viewState.palette
       ? {
           selected: viewState.selected,
+          selectedSubId: viewState.selectedSubId ?? null,
           unit: viewState.unit,
           highlighted: viewState.highlighted,
           hovered: viewState.hovered,

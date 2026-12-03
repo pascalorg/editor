@@ -3,7 +3,6 @@ import {
   type AnyNodeId,
   createElementTransformResolver,
   type ElementNode,
-  type ElementTypeNode,
 } from '@pascal-app/core'
 import {
   geometryBounds,
@@ -13,6 +12,7 @@ import {
   type PlainGeometryBuilder,
   type PlainMeshPart,
 } from '@pascal-app/core/geometry'
+import { isBoxShape, partParams, rowParams } from './params'
 
 export type ElementGeometryDeps = { nodes?: Record<string, JsonValue> }
 
@@ -94,8 +94,6 @@ function box(width: number, depth: number, height: number) {
     bounds: [-x, 0, -z, x, height, z] as const,
   }
 }
-const defaults = (type?: ElementTypeNode) =>
-  Object.fromEntries(type?.paramSchema.map((p) => [p.id, p.default]) ?? [])
 
 /** Groups by shape and appearance; changing one row never expands its unchanged siblings. */
 export const buildPlainElementGeometry: PlainGeometryBuilder<ElementNode, ElementGeometryDeps> = ({
@@ -130,31 +128,19 @@ export const buildPlainElementGeometry: PlainGeometryBuilder<ElementNode, Elemen
   const hashes = new Set<string>()
   for (const row of node.placements?.rows ?? [undefined]) {
     if (row?.suppressed) continue
-    const baseParams = {
-      ...defaults(type),
-      ...type?.params,
-      ...node.params,
-      ...row?.paramOverrides,
-    }
+    const baseParams = rowParams(type, node, row)
     const baseSlots = { ...type?.slots, ...node.slots, ...row?.slotOverrides }
     for (const part of type?.parts?.length ? type.parts : [undefined]) {
       if (part && row?.detachedParts?.includes(part.partId)) continue
       const partType = typeOf(part?.typeId)
       const override = part ? row?.partOverrides?.[part.partId] : undefined
-      const bindings = Object.fromEntries(
-        Object.entries(part?.paramBindings ?? {}).flatMap(([key, source]) =>
-          source in baseParams ? [[key, baseParams[source]]] : [],
-        ),
-      )
-      const params = part
-        ? { ...defaults(partType), ...partType?.params, ...bindings, ...override?.paramOverrides }
-        : baseParams
+      const params = part ? partParams(baseParams, part, partType, row) : baseParams
       const appearance = part
         ? { ...(partType ? partType.slots : baseSlots), ...override?.slotOverrides }
         : baseSlots
       const shape = part ? (part.shape ?? partType?.shape) : (node.shape ?? type?.shape)
       if (!shape || shape.kind === 'none') continue
-      if (shape.kind !== 'recipe' || shape.recipeId !== 'pascal:box' || shape.version !== 1)
+      if (!isBoxShape(shape))
         throw new Error('Unsupported element shape; expected pascal:box version 1')
       const dimensions = ['width', 'depth', 'height'].map((key) => {
         const value = params[key] ?? 1

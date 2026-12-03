@@ -1,7 +1,9 @@
 export {
   type CutOpeningInput,
+  canDetachPart,
   cutOpening,
   type DefineElementTypeInput,
+  type DetachEligibility,
   type DetachPartOptions,
   type DetachPartResult,
   defineElementType,
