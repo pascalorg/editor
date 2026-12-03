@@ -1460,6 +1460,7 @@ export {
   getWallFaceLine,
   getWallFaceOffsets,
   getWallLocalFaceZ,
+  getWallMountedItemZ,
   justificationForFaceOnLine,
   planWallJustification,
   reverseWallDirection,
