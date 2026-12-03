@@ -1,5 +1,6 @@
-// Writes tiny IFC4 files for importer regression tests: one storey at z = 0,
-// metres, elements placed in IFC plan coordinates (x east, y north).
+// Writes tiny IFC4 files for importer regression tests: one storey (at z = 0
+// unless an elevation is given), metres, elements placed in IFC plan
+// coordinates (x east, y north).
 
 type Vec2 = [number, number]
 type Vec3 = [number, number, number]
@@ -15,6 +16,16 @@ export class IfcBuilder {
   private nextGuid = 100
   private readonly contained: number[] = []
   private readonly spaces: number[] = []
+  /** Elevation of the single storey, metres (IFC datum, may be negative). */
+  private readonly elevation: number
+
+  /** Placement of the storey: at its own elevation, as authoring tools write it. */
+  private readonly storeyAxis: number
+
+  constructor(options: { elevation?: number } = {}) {
+    this.elevation = options.elevation ?? 0
+    this.storeyAxis = this.add(`IFCAXIS2PLACEMENT3D(#${this.point([0, 0, this.elevation])},$,$)`)
+  }
 
   private add(entity: string): number {
     const id = this.nextId++
@@ -301,8 +312,8 @@ export class IfcBuilder {
       '#22=IFCLOCALPLACEMENT(#13,#6);',
       "#23=IFCBUILDING('0000000000000000000004',$,'Building',$,$,#22,$,$,.ELEMENT.,$,$,$);",
       "#24=IFCRELAGGREGATES('0000000000000000000005',$,$,$,#14,(#23));",
-      '#32=IFCLOCALPLACEMENT(#22,#6);',
-      "#33=IFCBUILDINGSTOREY('0000000000000000000006',$,'Ground',$,$,#32,$,$,.ELEMENT.,0.);",
+      `#32=IFCLOCALPLACEMENT(#22,#${this.storeyAxis});`,
+      `#33=IFCBUILDINGSTOREY('0000000000000000000006',$,'Ground',$,$,#32,$,$,.ELEMENT.,${num(this.elevation)});`,
       "#34=IFCRELAGGREGATES('0000000000000000000007',$,$,$,#23,(#33));",
       ...this.lines,
       ...(this.contained.length

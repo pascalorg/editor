@@ -1458,7 +1458,9 @@ export async function convertIfcToPascalWithReport(
   }
 
   // Pascal stacks levels from their stored heights. Match those heights to
-  // IFC storey elevations, while normalizing the lowest IFC storey to y=0.
+  // IFC storey elevations, and keep the datum: the lowest storey of a building
+  // carries its own elevation as baseElevation, so the exported stack starts
+  // where the IFC model says it does instead of at y=0.
   const storeysByBuilding = new Map<number | null, number[]>()
   for (let i = 0; i < storeys.size(); i++) {
     const storeyExpressId = storeys.get(i)
@@ -1483,6 +1485,13 @@ export async function convertIfcToPascalWithReport(
         : (grossHeightByExpressId.get(expressId) ?? DEFAULT_LEVEL_HEIGHT)
       level.level = index
       level.height = height > 0.1 ? height : DEFAULT_LEVEL_HEIGHT
+      // baseElevation is an additive offset on top of the stack, so only the
+      // group's lowest storey needs it; the rest inherit it through the
+      // cumulative stack and keep their floor-to-floor heights.
+      if (index === 0) {
+        const datum = storeyElevationByExpressId.get(expressId)
+        if (typeof datum === 'number' && Number.isFinite(datum)) level.baseElevation = datum
+      }
     }
   }
 
