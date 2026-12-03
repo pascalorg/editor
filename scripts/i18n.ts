@@ -283,15 +283,17 @@ function plurals(tokens: CompiledToken[]): Map<string, { type: string; categorie
   return found
 }
 
-function selects(tokens: CompiledToken[]): Map<string, Set<string>> {
-  const found = new Map<string, Set<string>>()
+function selects(tokens: CompiledToken[]): Map<string, Set<string>[]> {
+  const found = new Map<string, Set<string>[]>()
   const visit = (entries: CompiledToken[]) => {
     for (const token of entries) {
       if (typeof token === 'string') continue
       const type = token[1]
       const choices = token[2]
       if (type === 'select' && choices && typeof choices === 'object') {
-        found.set(token[0], new Set(Object.keys(choices)))
+        const list = found.get(token[0]) ?? []
+        list.push(new Set(Object.keys(choices)))
+        found.set(token[0], list)
       }
       if (!(choices && typeof choices === 'object')) continue
       for (const branch of Object.values(choices)) {
@@ -301,6 +303,43 @@ function selects(tokens: CompiledToken[]): Map<string, Set<string>> {
   }
   visit(tokens)
   return found
+}
+
+function isBranchSuperset(candidate: Set<string>, required: Set<string>): boolean {
+  for (const branch of required) {
+    if (!candidate.has(branch)) return false
+  }
+  return true
+}
+
+function findMaxSelectMatches(
+  sourceOccurrences: Set<string>[],
+  translatedOccurrences: Set<string>[],
+): Map<number, number> {
+  // Bipartite matching (source occurrence -> distinct translated occurrence that covers all its branches).
+  const matchedToSource = new Map<number, number>()
+  const augment = (srcIdx: number, visited: Set<number>): boolean => {
+    const req = sourceOccurrences[srcIdx]!
+    for (let tIdx = 0; tIdx < translatedOccurrences.length; tIdx++) {
+      if (visited.has(tIdx)) continue
+      if (!isBranchSuperset(translatedOccurrences[tIdx]!, req)) continue
+      visited.add(tIdx)
+      const prev = matchedToSource.get(tIdx)
+      if (prev === undefined || augment(prev, visited)) {
+        matchedToSource.set(tIdx, srcIdx)
+        return true
+      }
+    }
+    return false
+  }
+  for (let sIdx = 0; sIdx < sourceOccurrences.length; sIdx++) {
+    augment(sIdx, new Set())
+  }
+  const sourceToTranslated = new Map<number, number>()
+  for (const [tIdx, sIdx] of matchedToSource) {
+    sourceToTranslated.set(sIdx, tIdx)
+  }
+  return sourceToTranslated
 }
 
 function requiredPluralCategories(locale: string, type: string): Intl.LDMLPluralRule[] {
@@ -393,23 +432,52 @@ export function validateTranslation(
 
   const sourceSelects = selects(sourceTokens)
   const translatedSelects = selects(translatedTokens)
-  for (const [name, sourceBranches] of sourceSelects) {
-    const translatedBranches = translatedSelects.get(name)
-    if (!translatedBranches) {
+  for (const [name, sourceOccurrences] of sourceSelects) {
+    const translatedOccurrences = translatedSelects.get(name)
+    if (!translatedOccurrences || translatedOccurrences.length === 0) {
       errors.push(`select selector "${name}" is missing or changed`)
       continue
     }
-    for (const branch of sourceBranches) {
-      if (!translatedBranches.has(branch)) {
-        errors.push(`select selector "${name}" is missing branch "${branch}"`)
+    const matched = findMaxSelectMatches(sourceOccurrences, translatedOccurrences)
+    const usedTranslated = new Set(matched.values())
+    for (let sIdx = 0; sIdx < sourceOccurrences.length; sIdx++) {
+      if (matched.has(sIdx)) continue
+      const sourceBranches = sourceOccurrences[sIdx]!
+      let bestIdx = -1
+      let bestOverlap = -1
+      for (let tIdx = 0; tIdx < translatedOccurrences.length; tIdx++) {
+        if (usedTranslated.has(tIdx)) continue
+        let overlap = 0
+        for (const branch of sourceBranches) {
+          if (translatedOccurrences[tIdx]!.has(branch)) overlap++
+        }
+        if (overlap > bestOverlap) {
+          bestOverlap = overlap
+          bestIdx = tIdx
+        }
+      }
+      if (bestIdx === -1) {
+        errors.push(`select selector "${name}" is missing or changed`)
+        continue
+      }
+      usedTranslated.add(bestIdx)
+      const translatedBranches = translatedOccurrences[bestIdx]!
+      for (const branch of sourceBranches) {
+        if (!translatedBranches.has(branch)) {
+          errors.push(`select selector "${name}" is missing branch "${branch}"`)
+        }
       }
     }
-    if (!translatedBranches.has('other')) {
-      errors.push(`select selector "${name}" is missing "other"`)
+    for (const translatedBranches of translatedOccurrences) {
+      if (!translatedBranches.has('other')) {
+        errors.push(`select selector "${name}" is missing "other"`)
+        break
+      }
     }
   }
-  for (const [name, translatedBranches] of translatedSelects) {
-    if (!sourceSelects.has(name) && !translatedBranches.has('other')) {
+  for (const [name, translatedOccurrences] of translatedSelects) {
+    if (sourceSelects.has(name)) continue
+    if (translatedOccurrences.some((branches) => !branches.has('other'))) {
       errors.push(`select selector "${name}" is missing "other"`)
     }
   }
