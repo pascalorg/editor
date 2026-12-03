@@ -172,3 +172,30 @@ test('createLocaleApplier isolates query cancelPending and retryPending from imp
   expect(applied).toEqual(['fr'])
   expect(await applier.retryPending('query')).toBe('none')
 })
+
+test('createLocaleApplier clears stale failed locale when a newer switch starts so retryPending cannot supersede it', async () => {
+  const applied: string[] = []
+  let resolveEs!: () => void
+  const applier = createLocaleApplier({
+    loadLocale: (locale) => {
+      if (locale === 'ja') return Promise.reject(new Error('offline'))
+      return new Promise<void>((resolve) => {
+        resolveEs = resolve
+      })
+    },
+    setLocale: (locale) => {
+      applied.push(locale)
+    },
+  })
+
+  expect(await applier.apply('ja', 'query')).toBe('failed')
+  expect(applier.getFailedLocale()).toBe('ja')
+
+  const inFlightEs = applier.apply('es', 'query')
+  expect(applier.getFailedLocale()).toBeNull()
+  expect(await applier.retryPending()).toBe('none')
+
+  resolveEs()
+  expect(await inFlightEs).toBe('applied')
+  expect(applied).toEqual(['es'])
+})

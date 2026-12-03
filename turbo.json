@@ -53,6 +53,8 @@
         "lingui.config.ts",
         "i18n/**",
         "packages/core/src/i18n/**",
+        "packages/editor/package.json",
+        "packages/editor/src/index.tsx",
         "packages/editor/src/i18n/**",
         "packages/nodes/src/index.ts"
       ],

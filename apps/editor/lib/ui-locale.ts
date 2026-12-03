@@ -59,6 +59,8 @@ export function createLocaleApplier({
   const apply = async (nextLocale: string, source?: string): Promise<LocaleApplyResult> => {
     const currentRequest = ++requestId
     activeSource = source
+    failedLocale = null
+    failedSource = undefined
     if (isLoaded?.(nextLocale)) {
       if (!isActive()) return 'superseded'
       failedLocale = null
