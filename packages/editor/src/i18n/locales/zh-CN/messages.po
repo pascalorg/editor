@@ -15469,6 +15469,116 @@ msgstr "工作间"
 msgid "editor.sceneData.pending"
 msgstr "项目仍在加载中。加载完成前暂停编辑。"
 
+# Source-Hash: de08a723510c9449
+# Review: required
+# AI-Provider: claude-code
+# AI-Model: claude-opus-5-5
+# English: "Add storeys and pick the active one."
+#: packages/editor/src/components/ui/sidebar/panels/settings-panel/index.tsx
+#, fuzzy
+msgid "editor.settings.floors.description"
+msgstr "添加楼层并选择当前楼层。"
+
+# Source-Hash: 4e36124085d9e747
+# Review: required
+# AI-Provider: claude-code
+# AI-Model: claude-opus-5-5
+# English: "The ground floor is always kept as the building datum."
+#: packages/editor/src/components/ui/sidebar/panels/settings-panel/index.tsx
+#, fuzzy
+msgid "editor.settings.floors.groundFloorNote"
+msgstr "首层始终保留为建筑基准。"
+
+# Source-Hash: 468d61a94d9f9d93
+# Review: required
+# AI-Provider: claude-code
+# AI-Model: claude-opus-5-5
+# English: "General"
+#: packages/editor/src/components/ui/sidebar/panels/settings-panel/index.tsx
+#, fuzzy
+msgid "editor.settings.general.title"
+msgstr "常规"
+
+# Source-Hash: a8a8cc1d7f71e794
+# Review: required
+# AI-Provider: claude-code
+# AI-Model: claude-opus-5-5
+# English: "Sound and shortcuts"
+#: packages/editor/src/components/ui/sidebar/panels/settings-panel/index.tsx
+#, fuzzy
+msgid "editor.settings.soundAndShortcuts.title"
+msgstr "声音和快捷键"
+
+# Source-Hash: 99926cd22134f3db
+# Review: required
+# AI-Provider: claude-code
+# AI-Model: claude-opus-5-5
+# English: "Export"
+#: packages/editor/src/components/ui/sidebar/panels/settings-panel/index.tsx
+#, fuzzy
+msgid "editor.settings.tab.export"
+msgstr "导出"
+
+# Source-Hash: 83adb5c50b2303db
+# Review: required
+# AI-Provider: claude-code
+# AI-Model: claude-opus-5-5
+# English: "Preferences"
+#: packages/editor/src/components/ui/sidebar/panels/settings-panel/index.tsx
+#, fuzzy
+msgid "editor.settings.tab.preferences"
+msgstr "偏好设置"
+
+# Source-Hash: 6c6b7df3070f112f
+# Review: required
+# AI-Provider: claude-code
+# AI-Model: claude-opus-5-5
+# English: "Project"
+#: packages/editor/src/components/ui/sidebar/panels/settings-panel/index.tsx
+#, fuzzy
+msgid "editor.settings.tab.project"
+msgstr "项目"
+
+# Source-Hash: 8dc78e215a97d9fc
+# Review: required
+# AI-Provider: claude-code
+# AI-Model: claude-opus-5-5
+# English: "Scene"
+#: packages/editor/src/components/ui/sidebar/panels/settings-panel/index.tsx
+#, fuzzy
+msgid "editor.settings.tab.scene"
+msgstr "场景"
+
+# Source-Hash: 97baca7b3b915a0e
+# Review: required
+# AI-Provider: claude-code
+# AI-Model: claude-opus-5-5
+# English: "Settings sections"
+#: packages/editor/src/components/ui/sidebar/panels/settings-panel/index.tsx
+#, fuzzy
+msgid "editor.settings.tabs"
+msgstr "设置分区"
+
+# Source-Hash: 86a4b1940db3236b
+# Review: required
+# AI-Provider: claude-code
+# AI-Model: claude-opus-5-5
+# English: "The preview shown in your project list."
+#: packages/editor/src/components/ui/sidebar/panels/settings-panel/index.tsx
+#, fuzzy
+msgid "editor.settings.thumbnail.description"
+msgstr "项目列表中显示的预览图。"
+
+# Source-Hash: fc60cc64c1cda298
+# Review: required
+# AI-Provider: claude-code
+# AI-Model: claude-opus-5-5
+# English: "How the scene draws and builds."
+#: packages/editor/src/components/ui/sidebar/panels/settings-panel/index.tsx
+#, fuzzy
+msgid "editor.settings.viewer.description"
+msgstr "场景的绘制和构建方式。"
+
 # Source-Hash: 83909f82446ee9c3
 # Review: required
 # AI-Provider: claude-code
