@@ -657,6 +657,7 @@ export function SettingsPanel({
   const [includedPresentationIds, setIncludedPresentationIds] = useState<string[]>([])
   const [activeModelExport, setActiveModelExport] = useState<ModelExportFormat | null>(null)
   const [modelExportError, setModelExportError] = useState<string | null>(null)
+  const [saveLoadError, setSaveLoadError] = useState<string | null>(null)
   const [modelExportWarning, setModelExportWarning] = useState<string | null>(null)
   const sendToBlenderStep = useSendToApp((state) => state.step)
   const sendToBlenderMessage = useSendToApp((state) => state.message)
@@ -752,15 +753,16 @@ export function SettingsPanel({
     const json = JSON.stringify(sceneData, null, 2)
     const blob = new Blob([json], { type: 'application/json' })
     const date = new Date().toISOString().split('T')[0]
-    setModelExportError(null)
+    setSaveLoadError(null)
     void downloadProjectFile(blob, `layout_${date}.json`).catch((error: unknown) => {
-      setModelExportError(error instanceof Error ? error.message : 'Could not save the file')
+      setSaveLoadError(error instanceof Error ? error.message : 'Could not save the file')
     })
   }
 
   const handleFileLoad = (e: React.ChangeEvent<HTMLInputElement>) => {
     const file = e.target.files?.[0]
     if (!file) return
+    setSaveLoadError(null)
 
     const fileSink = getProjectFileSink()
     const reader = new FileReader()
@@ -796,7 +798,7 @@ export function SettingsPanel({
         try {
           await fileSink?.({ blob: file, name: file.name })
         } catch (error) {
-          setModelExportError(
+          setSaveLoadError(
             error instanceof Error ? error.message : 'Could not save the source file',
           )
           return
@@ -1110,6 +1112,11 @@ export function SettingsPanel({
                 Load build
               </Button>
             </div>
+            {saveLoadError ? (
+              <p className="text-destructive text-xs" role="alert">
+                {saveLoadError}
+              </p>
+            ) : null}
 
             <input
               accept="application/json"
