@@ -13,8 +13,9 @@ import { selectSlabSupportForItem } from '../lib/item-slab-support'
 import { getRenderableSlabPolygon } from '../lib/slab-polygon'
 import { levelBaseElevationAt } from '../lib/terrain-support-query'
 import type { ProceduralItemNode } from '../procedural-items/node'
-import { proceduralFootprint } from '../procedural-items/query'
-import { evaluateRecipe } from '../procedural-items/recipe'
+import { proceduralFootprint } from '../procedural-items/node-frames'
+import { type Evaluation, evaluateRecipe } from '../procedural-items/recipe'
+import type { Frame } from '../procedural-items/spatial'
 import {
   type Bounds,
   boundsOf,
@@ -172,12 +173,41 @@ function hasNonFloorHost(node: AnyNode, byId: Map<string, AnyNode>): boolean {
   return false
 }
 
+function cachedEvaluateProcedural(
+  node: ProceduralItemNode,
+  cache: Map<string, Evaluation | null>,
+): Evaluation | null {
+  if (cache.has(node.id)) return cache.get(node.id) ?? null
+  if (!Array.isArray(node.recipe?.parts)) {
+    cache.set(node.id, null)
+    return null
+  }
+  try {
+    const evaluated = evaluateRecipe(node.recipe, node.parameters)
+    cache.set(node.id, evaluated)
+    return evaluated
+  } catch {
+    cache.set(node.id, null)
+    return null
+  }
+}
+
 export function collectOccupiedFootprints(
   nodes: Iterable<AnyNode>,
-  options?: { levelId?: string; excludeIds?: Set<string>; floorOnly?: boolean },
+  options?: {
+    levelId?: string
+    excludeIds?: Set<string>
+    floorOnly?: boolean
+    evalCache?: Map<string, Evaluation | null>
+    frameCache?: Map<string, Frame>
+    nodesRecord?: Record<string, AnyNode>
+  },
 ): OccupiedFootprint[] {
   const list = [...nodes]
   const byId = new Map<string, AnyNode>(list.map((n) => [n.id, n]))
+  const nodesRecord = options?.nodesRecord ?? Object.fromEntries(list.map((n) => [n.id, n]))
+  const evalCache = options?.evalCache ?? new Map<string, Evaluation | null>()
+  const frameCache = options?.frameCache ?? new Map<string, Frame>()
   const out: OccupiedFootprint[] = []
   for (const node of list) {
     if (node.type !== 'item' && node.type !== 'procedural-item') continue
@@ -188,7 +218,14 @@ export function collectOccupiedFootprints(
       if (options?.levelId && levelId !== options.levelId) continue
       if (levelId && node.parentId === levelId && isFloorUnderlay(node)) continue
       if (node.wallId || (node.parentId && byId.get(node.parentId)?.type === 'wall')) continue
-      const aabb = proceduralPlanAabbInLevel(node, byId)
+      if (!planarRotation(node.rotation)) continue
+      const evaluated = cachedEvaluateProcedural(node, evalCache)
+      if (!evaluated) continue
+      const aabb = proceduralPlanAabbInLevel(node, byId, {
+        nodes: nodesRecord,
+        frameCache,
+        evaluated,
+      })
       if (!aabb) continue
       const name = node.name ?? node.recipe?.name
       out.push({
@@ -204,7 +241,7 @@ export function collectOccupiedFootprints(
     if (levelId && node.parentId === levelId && isFloorUnderlay(node)) continue
     // A wall's children keep wall-local coordinates and are read by the wall observations.
     if (node.parentId && byId.get(node.parentId)?.type === 'wall') continue
-    const aabb = itemPlanAabbInLevel(node, byId)
+    const aabb = itemPlanAabbInLevel(node, byId, { nodes: nodesRecord, frameCache })
     if (!aabb) continue
     const name = node.name ?? node.asset?.name
     out.push({
@@ -593,6 +630,8 @@ function proceduralHeightsInLevel(
   nodes: Record<string, AnyNode>,
   byId: Map<string, AnyNode>,
   finiteContext = true,
+  evalCache?: Map<string, Evaluation | null>,
+  frameCache?: Map<string, Frame>,
 ): ItemVerticalInterval | undefined {
   if (
     !finiteContext ||
@@ -603,12 +642,16 @@ function proceduralHeightsInLevel(
   ) {
     return undefined
   }
-  let evaluated: ReturnType<typeof evaluateRecipe>
-  try {
-    evaluated = evaluateRecipe(node.recipe, node.parameters)
-  } catch {
-    return undefined
-  }
+  const evaluated = evalCache
+    ? cachedEvaluateProcedural(node, evalCache)
+    : (() => {
+        try {
+          return evaluateRecipe(node.recipe, node.parameters)
+        } catch {
+          return null
+        }
+      })()
+  if (!evaluated) return undefined
   const extent = evaluated.reach ?? evaluated
   if (
     !finiteVec3(extent.min) ||
@@ -640,7 +683,7 @@ function proceduralHeightsInLevel(
     }
   }
   if (node.recipe.mounting) return undefined
-  const pose = proceduralItemLevelPose(node, byId)
+  const pose = proceduralItemLevelPose(node, byId, { nodes, frameCache })
   if (!pose) return undefined
   let root: ItemNode | ProceduralItemNode = node
   for (let depth = 0; depth < 16; depth++) {
@@ -660,6 +703,38 @@ function proceduralHeightsInLevel(
 /** How far an item may sink into what it stands on and still be resting on it, in metres. */
 export const STACK_TOLERANCE = 0.02
 
+function namedAttachmentSurfaceLevelY(
+  host: ProceduralItemNode,
+  surfaceId: string,
+  nodes: Record<string, AnyNode>,
+  byId: Map<string, AnyNode>,
+  finiteContext: boolean,
+  evalCache: Map<string, Evaluation | null>,
+  frameCache: Map<string, Frame>,
+): number | undefined {
+  if (!finiteContext) return undefined
+  const evaluated = cachedEvaluateProcedural(host, evalCache)
+  if (!evaluated) return undefined
+  const surface = evaluated.surfaces.find((entry) => entry.id === surfaceId)
+  if (!surface || !finiteVec3(surface.position)) return undefined
+  if (Math.abs(surface.rotation[0]) > 1e-6 || Math.abs(surface.rotation[2]) > 1e-6) {
+    return undefined
+  }
+  const hostInterval = proceduralHeightsInLevel(
+    host,
+    nodes,
+    byId,
+    finiteContext,
+    evalCache,
+    frameCache,
+  )
+  if (!hostInterval) return undefined
+  const extent = evaluated.reach ?? evaluated
+  const hostOriginY = hostInterval.min - extent.min[1]
+  const surfaceY = hostOriginY + surface.position[1]
+  return Number.isFinite(surfaceY) ? surfaceY : undefined
+}
+
 export function findItemItemCollisions(args: {
   nodes: Iterable<AnyNode>
   levelId?: string
@@ -668,7 +743,14 @@ export function findItemItemCollisions(args: {
   const gap = args.gap ?? DEFAULT_ITEM_GAP
   const list = [...args.nodes]
   const nodes = Object.fromEntries(list.map((node) => [node.id, node]))
-  const footprints = collectOccupiedFootprints(list, { levelId: args.levelId })
+  const evalCache = new Map<string, Evaluation | null>()
+  const frameCache = new Map<string, Frame>()
+  const footprints = collectOccupiedFootprints(list, {
+    levelId: args.levelId,
+    evalCache,
+    frameCache,
+    nodesRecord: nodes,
+  })
   // Drawing fallbacks on invalid support heights cannot prove collision separation.
   const finiteContext = list.every(
     (node) => node.type === 'item' || node.type === 'procedural-item' || finiteNumbers(node),
@@ -680,7 +762,7 @@ export function findItemItemCollisions(args: {
     heights.set(
       id,
       target?.type === 'procedural-item'
-        ? proceduralHeightsInLevel(target, nodes, byId, finiteContext)
+        ? proceduralHeightsInLevel(target, nodes, byId, finiteContext, evalCache, frameCache)
         : target?.type === 'item'
           ? itemHeightsInLevel(target, nodes, byId, finiteContext)
           : undefined,
@@ -702,7 +784,8 @@ export function findItemItemCollisions(args: {
     const node = nodes[id]
     let corners: Vec2[] | null = null
     if (node?.type === 'procedural-item') {
-      corners = proceduralPlanCornersInLevel(node, byId)
+      const evaluated = cachedEvaluateProcedural(node, evalCache) ?? undefined
+      corners = proceduralPlanCornersInLevel(node, byId, { nodes, frameCache, evaluated })
     } else if (node?.type === 'item') {
       const pose = itemLevelPose(node, byId)
       if (!pose) return null
@@ -733,19 +816,37 @@ export function findItemItemCollisions(args: {
       const b = footprints[j]!
       if (a.levelId && b.levelId && a.levelId !== b.levelId) continue
       const [nodeA, nodeB] = [nodes[a.id], nodes[b.id]]
-      if (
-        (nodeA?.type === 'procedural-item' &&
-          nodeB?.parentId === nodeA.id &&
-          nodeA.attachments?.[nodeB.id] !== undefined) ||
-        (nodeB?.type === 'procedural-item' &&
-          nodeA?.parentId === nodeB.id &&
-          nodeB.attachments?.[nodeA.id] !== undefined)
-      ) {
-        continue
-      }
-      if (!aabbsOverlap(a.aabb, b.aabb, gap)) continue
       const aY = heights.get(a.id)
       const bY = heights.get(b.id)
+      const attachedChildToHost =
+        nodeA?.type === 'procedural-item' &&
+        nodeB?.parentId === nodeA.id &&
+        nodeA.attachments?.[nodeB.id] !== undefined
+          ? { host: nodeA, surfaceId: nodeA.attachments[nodeB.id]!, childY: bY }
+          : nodeB?.type === 'procedural-item' &&
+              nodeA?.parentId === nodeB.id &&
+              nodeB.attachments?.[nodeA.id] !== undefined
+            ? { host: nodeB, surfaceId: nodeB.attachments[nodeA.id]!, childY: aY }
+            : null
+      if (attachedChildToHost) {
+        const supportY = namedAttachmentSurfaceLevelY(
+          attachedChildToHost.host,
+          attachedChildToHost.surfaceId,
+          nodes,
+          byId,
+          finiteContext,
+          evalCache,
+          frameCache,
+        )
+        if (
+          supportY !== undefined &&
+          attachedChildToHost.childY !== undefined &&
+          attachedChildToHost.childY.min >= supportY - STACK_TOLERANCE
+        ) {
+          continue
+        }
+      }
+      if (!aabbsOverlap(a.aabb, b.aabb, gap)) continue
       let violation: ItemCollision['violation']
       let reading: ItemPairReading
       if (isWallDressingNode(a.id) || isWallDressingNode(b.id)) {
