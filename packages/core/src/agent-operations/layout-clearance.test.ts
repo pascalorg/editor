@@ -1457,6 +1457,36 @@ describe('layout-clearance', () => {
         ...overlapBlockRecipe,
         name: 'Hanging Shelf',
         mounting: { attachTo: 'ceiling', reference: 'mount' },
+        parts: [
+          {
+            id: 'shelf',
+            label: 'Shelf',
+            count: 1,
+            shapes: [
+              {
+                id: 'deck_board',
+                primitive: 'box',
+                slot: 'wood',
+                size: [1, 0.1, 0.4],
+                position: [0, 0.05, 0],
+              },
+              {
+                id: 'left_rod',
+                primitive: 'box',
+                slot: 'wood',
+                size: [0.04, 0.7, 0.04],
+                position: [-0.48, 0.45, 0],
+              },
+              {
+                id: 'right_rod',
+                primitive: 'box',
+                slot: 'wood',
+                size: [0.04, 0.7, 0.04],
+                position: [0.48, 0.45, 0],
+              },
+            ],
+          },
+        ],
         surfaces: [
           { id: 'mount', label: 'Mount', position: [0.5, 0.8, 0], size: [0.2, 0.2] },
           { id: 'deck', label: 'Deck', position: [0, 0.1, 0], size: [0.8, 0.4] },
@@ -1893,7 +1923,7 @@ describe('layout-clearance', () => {
         },
       })
       const issues = layoutIssuesFromScene([level, table, chair]).filter(
-        (issue) => issue.code === 'item_too_close',
+        (issue) => issue.type === 'item_too_close',
       )
       expect(issues).toEqual([])
     })
@@ -1937,6 +1967,183 @@ describe('layout-clearance', () => {
       expect(inspectProceduralItemPlanFootprint(wallProc)).toEqual({
         ok: false,
         reason: 'unsupported_attachment',
+      })
+    })
+
+    test('named mid-height bookcase shelf waives the supporting shelf only and flags a too-tall vase intersecting the shelf above', () => {
+      const level = LevelNode.parse({ id: 'level_bookcase', name: 'G', level: 0 })
+      // Bookcase: width 0.80 m, depth 0.30 m, height 1.24 m.
+      // Middle shelf top at y = 0.42 m (named surface), upper shelf at y = [0.82, 0.84] -> 0.40 m clear bay.
+      // Left/right side panels at x = [-0.40, -0.38] and [0.38, 0.40], back panel at z = [-0.15, -0.13].
+      const bookcaseRecipe = {
+        ...overlapBlockRecipe,
+        name: 'Bookcase',
+        parts: [
+          {
+            id: 'frame',
+            label: 'Frame',
+            count: 1,
+            shapes: [
+              {
+                id: 'bottom',
+                primitive: 'box',
+                slot: 'wood',
+                size: [0.8, 0.02, 0.3],
+                position: [0, 0.01, 0],
+              },
+              {
+                id: 'mid',
+                primitive: 'box',
+                slot: 'wood',
+                size: [0.76, 0.02, 0.3],
+                position: [0, 0.41, 0],
+              },
+              {
+                id: 'upper',
+                primitive: 'box',
+                slot: 'wood',
+                size: [0.76, 0.02, 0.3],
+                position: [0, 0.83, 0],
+              },
+              {
+                id: 'top',
+                primitive: 'box',
+                slot: 'wood',
+                size: [0.8, 0.02, 0.3],
+                position: [0, 1.23, 0],
+              },
+              {
+                id: 'left',
+                primitive: 'box',
+                slot: 'wood',
+                size: [0.02, 1.24, 0.3],
+                position: [-0.39, 0.62, 0],
+              },
+              {
+                id: 'right',
+                primitive: 'box',
+                slot: 'wood',
+                size: [0.02, 1.24, 0.3],
+                position: [0.39, 0.62, 0],
+              },
+              {
+                id: 'back',
+                primitive: 'box',
+                slot: 'wood',
+                size: [0.8, 1.24, 0.02],
+                position: [0, 0.62, -0.14],
+              },
+            ],
+          },
+        ],
+        surfaces: [
+          {
+            id: 'mid_shelf',
+            label: 'Middle shelf',
+            position: [0, 0.42, 0.02],
+            size: [0.76, 0.28],
+          },
+        ],
+      }
+
+      const makeVase = (id: string, height: number, xOffset = 0) =>
+        ItemNode.parse({
+          id,
+          parentId: 'procedural-item_bookcase',
+          position: [xOffset, 0, 0],
+          rotation: [0, 0, 0],
+          name: id,
+          asset: {
+            id: `vase_${height}`,
+            category: 'decor',
+            name: 'Vase',
+            src: '/items/vase.glb',
+            dimensions: [0.16, height, 0.16],
+            thumbnail: '',
+          },
+        })
+
+      // 1. Short 30 cm vase fits inside the 40 cm shelf opening (even within 5 cm of the back panel)
+      const shortVase = makeVase('item_short_vase', 0.3)
+      const bookcaseWithShort = makeProcedural(
+        'procedural-item_bookcase',
+        level.id,
+        [2, 0, 2],
+        [0, Math.PI / 2, 0],
+        bookcaseRecipe,
+        { children: [shortVase.id], attachments: { [shortVase.id]: 'mid_shelf' } },
+      )
+      expect(
+        findItemItemCollisions({ nodes: [level, bookcaseWithShort, shortVase], levelId: level.id }),
+      ).toEqual([])
+
+      // 2. Too-tall 60 cm vase intersects the 2 cm upper shelf board (40 cm above mid_shelf) -> overlap!
+      const tallVase = makeVase('item_tall_vase', 0.6)
+      const bookcaseWithTall = makeProcedural(
+        'procedural-item_bookcase',
+        level.id,
+        [2, 0, 2],
+        [0, Math.PI / 2, 0],
+        bookcaseRecipe,
+        { children: [tallVase.id], attachments: { [tallVase.id]: 'mid_shelf' } },
+      )
+      const tallHits = findItemItemCollisions({
+        nodes: [level, bookcaseWithTall, tallVase],
+        levelId: level.id,
+      })
+      expect(tallHits).toHaveLength(1)
+      expect(tallHits[0]).toMatchObject({
+        aId: bookcaseWithTall.id,
+        bId: tallVase.id,
+        violation: 'overlap',
+      })
+
+      // 3. Short vase shifted into the left side panel -> overlap!
+      const sidePenetratingVase = makeVase('item_side_vase', 0.3, -0.35)
+      const bookcaseWithSideHit = makeProcedural(
+        'procedural-item_bookcase',
+        level.id,
+        [2, 0, 2],
+        [0, Math.PI / 2, 0],
+        bookcaseRecipe,
+        {
+          children: [sidePenetratingVase.id],
+          attachments: { [sidePenetratingVase.id]: 'mid_shelf' },
+        },
+      )
+      const sideHits = findItemItemCollisions({
+        nodes: [level, bookcaseWithSideHit, sidePenetratingVase],
+        levelId: level.id,
+      })
+      expect(sideHits).toHaveLength(1)
+      expect(sideHits[0]).toMatchObject({
+        aId: bookcaseWithSideHit.id,
+        bId: sidePenetratingVase.id,
+        violation: 'overlap',
+      })
+
+      // 4. Child elevated to slice the bottom 15 mm of the 20 mm upper shelf board ([0.82, 0.84]) -> overlap!
+      const slicingVase = ItemNode.parse({
+        ...makeVase('item_slicing_vase', 0.25),
+        position: [0, 0.405, 0],
+      })
+      const bookcaseWithSlicing = makeProcedural(
+        'procedural-item_bookcase',
+        level.id,
+        [2, 0, 2],
+        [0, Math.PI / 4, 0],
+        bookcaseRecipe,
+        { children: [slicingVase.id], attachments: { [slicingVase.id]: 'mid_shelf' } },
+      )
+      const sliceHits = findItemItemCollisions({
+        nodes: [level, bookcaseWithSlicing, slicingVase],
+        levelId: level.id,
+      })
+      expect(sliceHits).toHaveLength(1)
+      expect(sliceHits[0]).toMatchObject({
+        aId: bookcaseWithSlicing.id,
+        bId: slicingVase.id,
+        violation: 'overlap',
       })
     })
   })
