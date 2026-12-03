@@ -17,7 +17,9 @@ import savedWallScreen from './__fixtures__/wall-screen.json'
 import {
   aabbsOverlap,
   inspectItemPlanFootprint,
+  inspectProceduralItemPlanFootprint,
   itemNodePlanAabb,
+  proceduralNodePlanCorners,
   resolveNodeLevelId,
 } from './door-clearance'
 import { AGENT_OPERATIONS, applySceneChanges, verifyScene } from './index'
@@ -1894,6 +1896,48 @@ describe('layout-clearance', () => {
         (issue) => issue.code === 'item_too_close',
       )
       expect(issues).toEqual([])
+    })
+
+    test('proceduralNodePlanCorners returns corners in non-self-intersecting perimeter winding order', () => {
+      const proc = makeProcedural(
+        'procedural-item_winding',
+        'level_1',
+        [1, 0, 2],
+        [0, Math.PI / 4, 0],
+      )
+      const corners = proceduralNodePlanCorners(proc)
+      expect(corners).not.toBeNull()
+      expect(corners!.length).toBe(4)
+      // Signed shoelace area must be strictly positive (non-bowtie rectangle), not 0!
+      let twiceArea = 0
+      for (let i = 0; i < 4; i++) {
+        const [x1, z1] = corners![i]!
+        const [x2, z2] = corners![(i + 1) % 4]!
+        twiceArea += x1 * z2 - x2 * z1
+      }
+      expect(Math.abs(twiceArea) / 2).toBeGreaterThan(0.5)
+      // Opposite edges must have equal lengths (a bowtie has diagonals on two edges)
+      const edges = corners!.map((a, i) => {
+        const b = corners![(i + 1) % 4]!
+        return Math.hypot(b[0] - a[0], b[1] - a[1])
+      })
+      expect(edges[0]!).toBeCloseTo(edges[2]!, 5)
+      expect(edges[1]!).toBeCloseTo(edges[3]!, 5)
+    })
+
+    test('inspectProceduralItemPlanFootprint rejects wallId procedural items consistently', () => {
+      const wallProc = makeProcedural(
+        'procedural-item_wall_mounted',
+        'wall_1',
+        [1, 1, 0],
+        [0, 0, 0],
+        overlapBlockRecipe,
+        { wallId: 'wall_1' },
+      )
+      expect(inspectProceduralItemPlanFootprint(wallProc)).toEqual({
+        ok: false,
+        reason: 'unsupported_attachment',
+      })
     })
   })
 })

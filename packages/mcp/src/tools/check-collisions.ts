@@ -239,7 +239,7 @@ export function registerCheckCollisions(server: McpServer, bridge: SceneOperatio
         if (!isCollisionTarget(node)) continue
         const name =
           node.type === 'procedural-item'
-            ? (node.name ?? node.recipe.name ?? node.id)
+            ? (node.name ?? node.recipe?.name ?? node.id)
             : (node.name ?? node.asset.name ?? node.id)
         const resolvedLevelId =
           node === candidateNode ? candidate!.levelId : bridge.resolveLevelId(node.id)
@@ -286,7 +286,7 @@ export function registerCheckCollisions(server: McpServer, bridge: SceneOperatio
           source:
             node.type === 'procedural-item'
               ? {
-                  assetId: node.recipe.name || node.id,
+                  assetId: node.recipe?.name || node.id,
                   uri: 'procedural://recipe',
                   catalog: 'procedural',
                 }

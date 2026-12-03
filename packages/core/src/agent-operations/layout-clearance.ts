@@ -541,9 +541,14 @@ function hostedToLevel(node: ItemNode, nodes: Record<string, AnyNode>): ToLevel 
   )
     return
   let root: ItemNode | ProceduralItemNode = node
-  for (let depth = 0; depth < 16; depth++) {
-    const parent: AnyNode | undefined = root.parentId ? nodes[root.parentId] : undefined
+  const seen = new Set<string>([node.id])
+  while (root.parentId) {
+    const parentKey: string = root.parentId
+    if (seen.has(parentKey)) return undefined
+    seen.add(parentKey)
+    const parent: AnyNode | undefined = nodes[parentKey]
     if (parent?.type !== 'item' && parent?.type !== 'procedural-item') break
+    seen.add(parent.id)
     root = parent
   }
   const resolvedRoot = resolveHostChainBaseElevation(root, nodes)
@@ -613,9 +618,14 @@ export function itemHeightsInLevel(
   if (measured) return measured
   const range = itemLevelHeightRange(node, byId)
   let root: ItemNode | ProceduralItemNode = node
-  for (let depth = 0; depth < 16; depth++) {
-    const parent: AnyNode | undefined = root.parentId ? nodes[root.parentId] : undefined
+  const seen = new Set<string>([node.id])
+  while (root.parentId) {
+    const parentKey: string = root.parentId
+    if (seen.has(parentKey)) return undefined
+    seen.add(parentKey)
+    const parent: AnyNode | undefined = nodes[parentKey]
     if (parent?.type !== 'item' && parent?.type !== 'procedural-item') break
+    seen.add(parent.id)
     root = parent
   }
   const levelId = resolveNodeLevelId(node.id, byId)
@@ -686,9 +696,14 @@ function proceduralHeightsInLevel(
   const pose = proceduralItemLevelPose(node, byId, { nodes, frameCache })
   if (!pose) return undefined
   let root: ItemNode | ProceduralItemNode = node
-  for (let depth = 0; depth < 16; depth++) {
-    const nextParent: AnyNode | undefined = root.parentId ? nodes[root.parentId] : undefined
+  const seen = new Set<string>([node.id])
+  while (root.parentId) {
+    const parentKey: string = root.parentId
+    if (seen.has(parentKey)) return undefined
+    seen.add(parentKey)
+    const nextParent: AnyNode | undefined = nodes[parentKey]
     if (nextParent?.type !== 'item' && nextParent?.type !== 'procedural-item') break
+    seen.add(nextParent.id)
     root = nextParent
   }
   const levelId = resolveNodeLevelId(node.id, byId)
