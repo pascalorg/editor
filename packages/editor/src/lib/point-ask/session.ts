@@ -963,7 +963,14 @@ export async function captureCommentTarget(
   const hasCornerArea = Boolean(
     cornerRect && cornerRect.x1 > cornerRect.x0 && cornerRect.y1 > cornerRect.y0,
   )
-  const useCorners = allCornersOk || hasCornerArea
+  const centerInPane = Boolean(
+    center?.ok &&
+      center.x >= frame.left &&
+      center.x <= frame.right &&
+      center.y >= frame.top &&
+      center.y <= frame.bottom,
+  )
+  const useCorners = hasCornerArea || (allCornersOk && !centerInPane)
   const rect =
     useCorners && cornerRect
       ? cornerRect

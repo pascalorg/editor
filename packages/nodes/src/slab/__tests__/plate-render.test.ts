@@ -471,3 +471,35 @@ test('rotated facades keep underpinned perimeter ownership across oblique angles
     expect(cast(2.12, 0.015)).toContain('foundation')
   }
 })
+
+test('an adjacent exterior slab abutting an underpinned wall is not clipped by that wall stem', () => {
+  clearPlateSurfaceCaches()
+  const facade = {
+    ...wall('wall_front', [1, 0], [3, 0]),
+    underpinning: { rim: 0.02, stem: 0.14 },
+    fillToTerrain: true,
+  }
+  const porch = SlabNode.parse({
+    id: 'slab_porch',
+    parentId: 'level_1',
+    boundary: 'auto',
+    plateRole: 'platform',
+    elevation: 0.2,
+    thickness: 0.1,
+    foundation: { type: 'solid' },
+    polygon: [
+      [1, -1.5],
+      [3, -1.5],
+      [3, -0.1],
+      [1, -0.1],
+    ],
+  })
+  const partition = computePlateSurfacePartition(porch, {
+    slabs: [porch],
+    zones: [],
+    walls: [facade],
+    openings: [],
+    resolve: () => undefined,
+  })
+  expect(partition.sides.some((side) => side.underpinning)).toBe(false)
+})

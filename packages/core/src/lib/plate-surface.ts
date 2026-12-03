@@ -733,10 +733,12 @@ function classifySides(
       midpoint[0] - (dz / length) * 0.002,
       midpoint[1] + (dx / length) * 0.002,
     ]
-    // The wall owns its rim and stem on the face plane. Keep exposed slab
-    // above/below a short stem and along the rest of a partially covered edge.
-    const stem = stems.find((entry) =>
-      sharesFaceSegment(entry.polygon, start, end, dx / length, dz / length, length, midpoint),
+    // The wall owns its rim and stem on the face plane when this plate carries that wall.
+    // Adjacent plates abutting the exterior side of the wall stay unclipped.
+    const stem = stems.find(
+      (entry) =>
+        containsPoint(entry.polygon, inside) &&
+        sharesFaceSegment(entry.polygon, start, end, dx / length, dz / length, length, midpoint),
     )
     const underpinning = stem?.wall.underpinning
       ? {

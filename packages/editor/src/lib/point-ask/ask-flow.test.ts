@@ -13,6 +13,7 @@ import {
   WallNode,
 } from '@pascal-app/core'
 import { useViewer } from '@pascal-app/viewer'
+import { cameraPoseStore } from '@pascal-app/viewer/ui'
 import { createElement } from 'react'
 import { PerspectiveCamera, Raycaster } from 'three'
 import {
@@ -1468,5 +1469,105 @@ test('PointAskPins hover popover populates summary from distinct pin.label while
     expect(html).toContain('<span class="pa-pin-summary"></span>Check the window sill')
   } finally {
     usePointAsk.setState(previousPoint, true)
+  }
+})
+
+test('captureCommentTarget falls back to anchor box in 3D when all corners satisfy depth ok but project offscreen while anchor is in-pane', async () => {
+  const previousLayouts = useEditor.getState().viewLayouts
+  const previousSelection = useViewer.getState().selection
+  const previousThree = getEditorThreeContext()
+  const previousPose = cameraPoseStore.getState().pose
+  const capturedRects: Array<{ x0: number; y0: number; x1: number; y1: number }> = []
+  const cropSpy = spyOn(captureCrop, 'captureViewCrop').mockImplementation(async (rect) => {
+    capturedRects.push(rect)
+    return { dataUrl: 'data:image/jpeg;base64,AQID', width: 200, height: 150 }
+  })
+  try {
+    useEditor.setState({ viewLayouts: { ...previousLayouts, edit: sceneLayout('3d') } })
+    useViewer.setState({ selection: { ...previousSelection, levelId: level.id } })
+    cameraPoseStore.setState({
+      pose: {
+        projection: 'perspective',
+        position: [0, 2, 10],
+        target: [0, 2, 0],
+        fov: 50,
+      },
+    })
+    const camera = new PerspectiveCamera(50, 800 / 600, 0.1, 100)
+    camera.position.set(0, 2, 10)
+    camera.lookAt(0, 2, 0)
+    camera.updateMatrixWorld(true)
+    const domElement = {
+      getBoundingClientRect: () =>
+        ({ left: 0, top: 0, right: 800, bottom: 600, width: 800, height: 600 }) as DOMRect,
+    } as HTMLCanvasElement
+    setEditorThreeContext({
+      camera,
+      raycaster: new Raycaster(),
+      domElement,
+    })
+
+    const baseContext: PointContext = {
+      kind: 'scene-point',
+      version: 1,
+      askId: 'ask_offscreen_corners_3d',
+      capturedAt: '2026-12-03T12:00:00.000Z',
+      source: 'editor',
+      viewport: '3d',
+      gesture: 'region',
+      level: { id: level.id, name: 'Level 0' },
+      targets: [],
+      camera: {
+        projection: 'perspective',
+        position: [0, 2, 10],
+        target: [0, 2, 0],
+        fov: 50,
+        aspect: 800 / 600,
+      },
+      region: [0.4, 0.4, 0.6, 0.6],
+    }
+
+    // All corners lie between near and far planes (`ok === true`) cleanly to the right of the viewport,
+    // while the anchor `(0, 2, 0)` is dead-center inside the pane.
+    const refreshed = await captureCommentTarget(
+      baseContext,
+      [0, 2, 0],
+      {
+        center: [0, 2, 0],
+        normal: [0, 0, 1],
+        corners: [
+          [20, 1, 0],
+          [25, 3, 0],
+        ],
+      },
+      new AbortController().signal,
+    )
+    expect(refreshed.image?.dataUrl).toBe('data:image/jpeg;base64,AQID')
+    expect(capturedRects).toHaveLength(1)
+    expect(capturedRects[0]).toEqual({ x0: 320, y0: 240, x1: 480, y1: 360 })
+
+    // When the anchor is ALSO off-screen along with the corners, reject instead of falling back.
+    await expect(
+      captureCommentTarget(
+        baseContext,
+        [22, 2, 0],
+        {
+          center: [22, 2, 0],
+          normal: [0, 0, 1],
+          corners: [
+            [20, 1, 0],
+            [25, 3, 0],
+          ],
+        },
+        new AbortController().signal,
+      ),
+    ).rejects.toThrow('outside the visible pane')
+    expect(capturedRects).toHaveLength(1)
+  } finally {
+    cropSpy.mockRestore()
+    useEditor.setState({ viewLayouts: previousLayouts })
+    useViewer.setState({ selection: previousSelection })
+    setEditorThreeContext(previousThree)
+    cameraPoseStore.setState({ pose: previousPose })
   }
 })
