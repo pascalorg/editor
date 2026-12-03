@@ -29,6 +29,11 @@ export function resolveRecipeDependencies(
       for (const part of type.parts ?? []) addType(part.typeId)
     }
     addType(node.typeId)
+    for (const child of ctx?.hosted?.(node.id) ?? ctx?.children ?? []) {
+      if (child.type !== 'element' || child.hostedBy?.hostId !== node.id) continue
+      nodes[child.id] = child as unknown as JsonValue
+      addType(child.typeId)
+    }
     return { nodes }
   }
   if (node.type === 'pipe-segment' || node.type === 'duct-segment') {

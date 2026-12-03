@@ -1,6 +1,11 @@
 import { buildPlainElementGeometry } from './element/plain-geometry'
+import { buildElementRecipe, ELEMENT_RECIPE_IDS } from './element/recipes'
 
+export { elementCapabilityReport, reportElementCapabilities } from './element/capabilities'
+export { resolveElementCuts } from './element/cuts'
 export { buildPlainElementGeometry } from './element/plain-geometry'
+export { buildElementRecipe, ELEMENT_RECIPE_IDS } from './element/recipes'
+export { decodeElementGeometry } from './element/serialized'
 
 import {
   type AnyNode,
@@ -12,6 +17,8 @@ import {
   type DoorNode,
   type DormerNode,
   type DownspoutNode,
+  type ElementContracts,
+  type ElementNode,
   type ElevatorNode,
   type FenceFeatureNode,
   type FenceNode,
@@ -392,6 +399,19 @@ export function registerPlainGeometryBuilders(registry: PlainGeometryRegistry): 
   const removers: (() => void)[] = []
   try {
     removers.push(registry.register('element', buildPlainElementGeometry))
+    for (const id of ELEMENT_RECIPE_IDS) {
+      removers.push(
+        registry.register<{
+          type: string
+          params: ElementNode['params']
+          contracts?: ElementContracts
+        }>(id, (input) => ({
+          ...buildElementRecipe(id, 1, input.node.params, input.detail, input.node.contracts),
+          depsVersion: input.depsVersion,
+          previewGeneration: input.previewGeneration,
+        })),
+      )
+    }
     removers.push(registry.register('roof', buildPlainRoofGeometry))
     removers.push(registry.register('roof-segment', buildPlainRoofSegmentGeometry))
     removers.push(registry.register('door', buildPlainDoorGeometry))
@@ -456,9 +476,15 @@ export function createBuiltinGeometryBuilder(
   const registry = createPlainGeometryRegistry()
   registerPlainGeometryBuilders(registry)
   const childrenByParent = new Map<string, AnyNode[]>()
+  const openingsByHost = new Map<string, AnyNode[]>()
   let hasLeanTo = false
   for (const node of Object.values(nodes)) {
     if (node.type === 'lean-to-extension') hasLeanTo = true
+    if (node.type === 'element' && node.hostedBy) {
+      const children = openingsByHost.get(node.hostedBy.hostId) ?? []
+      children.push(node)
+      openingsByHost.set(node.hostedBy.hostId, children)
+    }
     if (!node.parentId) continue
     const children = childrenByParent.get(node.parentId) ?? []
     children.push(node)
@@ -536,7 +562,10 @@ export function createBuiltinGeometryBuilder(
     if (node.type === 'element')
       return builder({
         node,
-        deps: { nodes } as unknown as JsonValue,
+        deps: resolveRecipeDependencies(node, {
+          resolve: (id) => nodes[id] as never,
+          hosted: (id) => openingsByHost.get(id) ?? [],
+        }) as unknown as JsonValue,
         detail: 'high',
         depsVersion: 'export',
       })

@@ -1,6 +1,6 @@
 import type { GeometryDetail, JsonValue } from './types'
 
-function canonical(value: JsonValue, ancestors = new Set<object>()): string {
+export function canonical(value: JsonValue, ancestors = new Set<object>()): string {
   if (value === null || typeof value === 'boolean' || typeof value === 'string')
     return JSON.stringify(value)
   if (typeof value === 'number') {

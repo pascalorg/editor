@@ -26,6 +26,8 @@ import type { CloneNodesIntoOptions, Subtree } from './subtree'
 // entire level) from registry dispatchers into pure builders.
 
 export type GeometryContext = {
+  /** Hosted dependents, independent of containment children. */
+  hosted?: (hostId: AnyNodeId) => readonly AnyNode[]
   /** Look up any node by ID. Returns undefined if the node doesn't exist. */
   resolve: <N = AnyNode>(id: AnyNodeId) => N | undefined
   /** Resolved children of this node (filters out unresolvable IDs). */

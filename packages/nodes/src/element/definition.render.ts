@@ -45,7 +45,9 @@ export const elementRenderDefinition: NodeRenderDefinition<typeof ElementNode> &
     },
   },
   floorplan: buildElementFloorplan,
-  geometry: renderPlainGeometry(buildPlainElementGeometry),
+  geometry: renderPlainGeometry((input) =>
+    buildPlainElementGeometry({ ...input, node: input.node as ElementNode }),
+  ),
   presentation: { label: 'Element', icon: { kind: 'iconify', name: 'lucide:box' } },
 }
 export const elementTypeRenderDefinition: NodeRenderDefinition<typeof ElementTypeNode> & {

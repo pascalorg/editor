@@ -651,11 +651,15 @@ export function createDocumentFacade(
         const invalidate = (id: AnyNodeId) => {
           if (seen.has(id)) return
           seen.add(id)
+          const previous = beforeTransaction?.nodes[id]
+          if (previous?.type === 'element' && previous.hostedBy)
+            invalidate(previous.hostedBy.hostId)
           const node = document.get(id)
           if (node?.type === 'element-type') {
             for (const user of document.byType(id)) invalidate(user.id)
           } else if (node?.type === 'element') {
             state.markDirty(id)
+            if (node.hostedBy) invalidate(node.hostedBy.hostId)
             // Hosted frames may depend on a changed surface or placement of their parent.
             for (const child of document.byHost(id))
               if (child.type === 'element') invalidate(child.id)

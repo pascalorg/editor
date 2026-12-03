@@ -1,6 +1,7 @@
 import { z } from 'zod'
 import { type Recipe, RecipeSchema } from '../../procedural-items/recipe'
 import { BaseNode, nodeType, objectId } from '../base'
+import { CutShape } from '../cut'
 import { BimClass } from '../element-classes'
 import { GeometryScriptSource } from '../geometry-source'
 import { MaterialSchema } from '../material'
@@ -250,6 +251,7 @@ export const ElementTypeNode = BaseNode.extend({
   params: params.default({}),
   slots: slots.default({}),
   contracts: ElementContracts.optional(),
+  aperture: CutShape.optional(),
   parts: z.array(AssemblyPartSpec).optional(),
 })
   .superRefine((node, ctx) => {
@@ -278,6 +280,7 @@ export const ElementNode = BaseNode.extend({
   params: params.default({}),
   slots: slots.default({}),
   contracts: ElementContracts.optional(),
+  aperture: CutShape.optional(),
   placements: PlacementTable.optional(),
   children: z.array(z.string()).default([]),
 }).superRefine((node, ctx) => {

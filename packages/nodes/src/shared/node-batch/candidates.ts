@@ -177,11 +177,12 @@ export function hostsBusy(
  * `stair-segment`). An edit, gesture or selection on a descendant must release
  * the host from its batch so the stale packed shell never draws over the edit.
  */
-const COMPOSITE_HOSTS = new Set(['roof', 'roof-segment', 'stair', 'dormer', 'fence'])
+const COMPOSITE_HOSTS = new Set(['roof', 'roof-segment', 'stair', 'dormer', 'fence', 'element'])
 const ROOT_CONTAINERS = new Set(['level', 'building', 'site'])
 
 function hostIdOf(node: AnyNode | undefined): string | null {
   if (!node) return null
+  if (node.type === 'element' && node.hostedBy) return node.hostedBy.hostId
   return node.parentId ?? (node as { roofSegmentId?: string }).roofSegmentId ?? null
 }
 
@@ -191,6 +192,14 @@ export function addCompositeAncestors(
   nodes: Record<string, AnyNode | undefined>,
   out: Set<string>,
 ): void {
+  if (nodes[nodeId]?.type === 'element-type') {
+    for (const node of Object.values(nodes))
+      if (node?.type === 'element' && node.typeId === nodeId) {
+        out.add(node.id)
+        addCompositeAncestors(node.id, nodes, out)
+      }
+    return
+  }
   let id = hostIdOf(nodes[nodeId])
   if (!id || id === nodeId) return
   let host = nodes[id]
@@ -225,6 +234,15 @@ export function compositeDescendantsBusy(
 ): boolean {
   const node = nodes[nodeId]
   if (!node || !COMPOSITE_HOSTS.has(node.type)) return false
+  if (node.type === 'element') {
+    for (const child of Object.values(nodes))
+      if (
+        child?.type === 'element' &&
+        child.hostedBy?.hostId === nodeId &&
+        (busy(child.id) || (child.typeId && busy(child.typeId)))
+      )
+        return true
+  }
   const seen = new Set<string>([nodeId])
   const walk = (id: string): boolean => {
     const children = (nodes[id] as { children?: unknown } | undefined)?.children

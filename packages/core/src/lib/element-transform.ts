@@ -62,6 +62,19 @@ export function validateElementSurfaceFrame(frame: SurfaceFrame): void {
   )
     throw new Error('Element surface frame must be orthonormal')
 }
+export function validateElementSurfaceChart(surface: {
+  surfaceId: string
+  frame: SurfaceFrame
+}): void {
+  validateElementSurfaceFrame(surface.frame)
+  const { uAxis: u, normal: n } = surface.frame
+  if (
+    (surface.surfaceId === 'top' || surface.surfaceId === 'underside') &&
+    Math.abs(n[1]) > 1 - 1e-8 &&
+    (u[0] !== 1 || u[1] !== 0 || u[2] !== 0)
+  )
+    throw new Error('Horizontal top/underside surface uAxis must be [1, 0, 0]')
+}
 function surfaceMatrix(frame: SurfaceFrame): Float64Array {
   validateElementSurfaceFrame(frame)
   const { origin: o, uAxis: u, normal: n } = frame
@@ -126,6 +139,7 @@ export function createElementTransformResolver(reader: Reader) {
           (s) => s.surfaceId === ref.surfaceId,
         )
         if (!surface) throw new Error(`Unknown element surface: ${ref.surfaceId}`)
+        validateElementSurfaceChart(surface)
         return compose(
           compose(frame, surfaceMatrix(surface.frame)),
           poseMatrix(node.position, node.rotation),

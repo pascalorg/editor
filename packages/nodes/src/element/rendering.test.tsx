@@ -273,3 +273,153 @@ test.each(['stacked', 'exploded'] as const)(
     }
   },
 )
+
+test('hosted opening edits, type edits and live overrides rebuild the same cap as headless export', async () => {
+  const { ElementNode, ElementTypeNode } = await import('@pascal-app/core')
+  const { createBuiltinGeometryBuilder } = await import('../geometry')
+  const { addCompositeAncestors } = await import('../shared/node-batch/candidates')
+  registerNode(elementRenderDefinition)
+  const level = LevelNode.parse({ id: 'level_opening_edits' })
+  const host = ElementNode.parse({
+    id: 'element_slab_edits',
+    bimClass: 'slab',
+    parentId: level.id,
+    containedIn: level.id,
+    shape: { kind: 'recipe', recipeId: 'pascal:extruded-slab', version: 1 },
+    contracts: {
+      hostsOpening: [
+        {
+          surfaceId: 'top',
+          frame: { origin: [0, 0.2, 0], uAxis: [1, 0, 0], normal: [0, 1, 0] },
+          polygon: [
+            [-4, -4],
+            [4, -4],
+            [4, 4],
+            [-4, 4],
+          ],
+          thickness: 0.2,
+          cutMode: 'analytic-2d',
+        },
+      ],
+    },
+  })
+  const type = ElementTypeNode.parse({
+    id: 'element-type_aperture',
+    bimClass: 'opening-element',
+    shape: { kind: 'none' },
+    params: { width: 1, height: 1 },
+  })
+  const child = ElementNode.parse({
+    id: 'element_aperture',
+    bimClass: 'opening-element',
+    typeId: type.id,
+    parentId: host.id,
+    containedIn: level.id,
+    hostedBy: { hostId: host.id, surfaceId: 'top', cutMode: 'through' },
+  })
+  level.children = [host.id]
+  host.children = [child.id]
+  useScene.setState({
+    nodes: { [level.id]: level, [host.id]: host, [child.id]: child, [type.id]: type },
+    rootNodeIds: [level.id],
+  })
+  const renderer = await create(
+    <>
+      <NodeRenderer nodeId={level.id} />
+      <GeometrySystem />
+      <LevelSystem />
+    </>,
+  )
+  const frame = async () => {
+    await act(async () => {
+      await renderer.advanceFrames(1, 1 / 60)
+    })
+  }
+  const area = (positions: ArrayLike<number>, indices?: ArrayLike<number>) => {
+    let sum = 0
+    for (let i = 0; i < (indices?.length ?? positions.length / 3); i += 3) {
+      const p = [0, 1, 2].map((j) => {
+        const k = (indices?.[i + j] ?? i + j) * 3
+        return [positions[k]!, positions[k + 1]!, positions[k + 2]!]
+      })
+      if (!p.every((v) => Math.abs(v[1]! - 0.2) < 1e-6)) continue
+      const [a, b, c] = p as [number[], number[], number[]]
+      sum += Math.abs((b[0]! - a[0]!) * (c[2]! - a[2]!) - (b[2]! - a[2]!) * (c[0]! - a[0]!)) / 2
+    }
+    return sum
+  }
+  const check = (expected: number, effectiveNodes = useScene.getState().nodes) => {
+    const group = sceneRegistry.nodes.get(host.id) as Group
+    const mesh = group.children.find((c) => (c as InstancedMesh).isInstancedMesh) as InstancedMesh
+    const live = area(mesh.geometry.getAttribute('position').array, mesh.geometry.index?.array)
+    const result = createBuiltinGeometryBuilder(effectiveNodes)(effectiveNodes[host.id]!)!
+    expect(live).toBeCloseTo(expected, 5)
+    expect(live).toBeCloseTo(area(result.parts[0]!.positions, result.parts[0]!.indices), 5)
+  }
+  try {
+    useScene.getState().markDirty(host.id)
+    await frame()
+    check(63)
+    await act(async () =>
+      useScene.transaction(() =>
+        useScene.document.transact({ origin: 'local', history: 'record' }, (tx) =>
+          tx.updateNode(child.id, { params: { width: 2, height: 2 } }),
+        ),
+      ),
+    )
+    expect(useScene.getState().dirtyNodes.has(host.id)).toBe(true)
+    const release = new Set<string>()
+    addCompositeAncestors(child.id, useScene.getState().nodes, release)
+    expect(release.has(host.id)).toBe(true)
+    await frame()
+    check(60)
+    await act(async () =>
+      useScene.transaction(() => {
+        useScene.document.transact({ origin: 'local', history: 'record' }, (tx) =>
+          tx.updateNode(child.id, { params: {} }),
+        )
+        updateElementType(useScene.document, type.id, { params: { width: 3, height: 2 } })
+      }),
+    )
+    expect(useScene.getState().dirtyNodes.has(host.id)).toBe(true)
+    await frame()
+    check(58)
+    await act(async () =>
+      useLiveNodeOverrides.getState().set(child.id, { params: { width: 3, height: 3 } }),
+    )
+    await frame()
+    const nodes = useScene.getState().nodes
+    check(55, {
+      ...nodes,
+      [child.id]: { ...nodes[child.id]!, params: { width: 3, height: 3 } },
+    } as typeof nodes)
+    await act(async () => useLiveNodeOverrides.getState().clear(child.id))
+    await frame()
+    check(58)
+    await act(async () =>
+      useLiveNodeOverrides.getState().set(type.id, { params: { width: 4, height: 2 } }),
+    )
+    await frame()
+    check(56, {
+      ...useScene.getState().nodes,
+      [type.id]: { ...useScene.getState().nodes[type.id]!, params: { width: 4, height: 2 } },
+    } as typeof nodes)
+    await act(async () => useLiveNodeOverrides.getState().clear(type.id))
+    await frame()
+    check(58)
+    await act(async () =>
+      useScene.transaction(() =>
+        useScene.document.transact({ origin: 'local', history: 'record' }, (tx) =>
+          tx.deleteNode(child.id),
+        ),
+      ),
+    )
+    expect(useScene.getState().dirtyNodes.has(host.id)).toBe(true)
+    await frame()
+    check(64)
+  } finally {
+    useLiveNodeOverrides.getState().clear(child.id)
+    useLiveNodeOverrides.getState().clear(type.id)
+    await renderer.unmount()
+  }
+})

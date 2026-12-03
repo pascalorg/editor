@@ -16,6 +16,8 @@ placement, appearance, element IDs and request freshness. Material descriptors a
 can change while the shape hash stays the same: do not reuse an entire result by hash alone.
 The hash is a deterministic, non-cryptographic cache key. Bump the builder version when its
 geometry algorithm changes. Builders may initially produce identical detail levels.
+Elements retain shape-only hashes on each bucket and include the row/part instance layout and
+multiplicity in the result hash. Material-driven bucket splits do not change that layout hash.
 
 The caller compares `depsVersion` and `previewGeneration` with its current request before
 accepting a worker result. These fields are not part of shape identity.

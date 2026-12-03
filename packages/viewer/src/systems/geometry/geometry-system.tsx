@@ -87,8 +87,12 @@ export const GeometrySystem = () => {
       seen.add(id)
       const node = useScene.document.get(id)
       if (node && nodeRegistry.get(node.type)?.geometry) liveBuildIds.current.add(id)
-      if (node?.type === 'element')
+      if (node?.type === 'element-type')
+        for (const user of useScene.document.byType(id)) invalidate(user.id, seen)
+      if (node?.type === 'element') {
+        if (node.hostedBy) invalidate(node.hostedBy.hostId, seen)
         for (const child of useScene.document.byHost(id)) invalidate(child.id, seen)
+      }
     }
     const unsubscribeTransforms = useLiveTransforms.subscribe((state, previous) => {
       if (!useScene.document.hasKind('element')) return
@@ -431,6 +435,7 @@ function buildGeometryContext(
   }
   return {
     resolve,
+    hosted: (id) => useScene.document.byHost(id).map((child) => getEffectiveNode(child)),
     children,
     siblings,
     parent,
