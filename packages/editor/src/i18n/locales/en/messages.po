@@ -10523,6 +10523,22 @@ msgid "node.door.panel.flipSide"
 msgstr "Flip side"
 
 #: packages/nodes/src/door/panel.tsx
+msgid "node.door.panel.floorGuide"
+msgstr "Floor guide"
+
+#: packages/nodes/src/door/panel.tsx
+msgid "node.door.panel.floorGuideNone"
+msgstr "None"
+
+#: packages/nodes/src/door/panel.tsx
+msgid "node.door.panel.floorGuidePins"
+msgstr "Pins"
+
+#: packages/nodes/src/door/panel.tsx
+msgid "node.door.panel.floorGuideTrack"
+msgstr "Track"
+
+#: packages/nodes/src/door/panel.tsx
 msgid "node.door.panel.fold"
 msgstr "Fold"
 
@@ -10607,6 +10623,26 @@ msgid "node.door.panel.leftSidelight"
 msgstr "Left sidelight"
 
 #: packages/nodes/src/door/panel.tsx
+msgid "node.door.panel.mounting"
+msgstr "Mounting"
+
+#: packages/nodes/src/door/panel.tsx
+msgid "node.door.panel.mountingFace"
+msgstr "On the face"
+
+#: packages/nodes/src/door/panel.tsx
+msgid "node.door.panel.mountingOffset"
+msgstr "Offset from wall"
+
+#: packages/nodes/src/door/panel.tsx
+msgid "node.door.panel.mountingOverlap"
+msgstr "Overlap"
+
+#: packages/nodes/src/door/panel.tsx
+msgid "node.door.panel.mountingReveal"
+msgstr "In the reveal"
+
+#: packages/nodes/src/door/panel.tsx
 msgid "node.door.panel.move"
 msgstr "Move"
 
@@ -10621,6 +10657,30 @@ msgstr "Opening"
 #: packages/nodes/src/door/panel.tsx
 msgid "node.door.panel.openingShape"
 msgstr "Opening shape"
+
+#: packages/nodes/src/door/panel.tsx
+msgid "node.door.panel.operator"
+msgstr "Operator"
+
+#: packages/nodes/src/door/panel.tsx
+msgid "node.door.panel.operatorExposed"
+msgstr "Exposed"
+
+#: packages/nodes/src/door/panel.tsx
+msgid "node.door.panel.operatorFlush"
+msgstr "Flush"
+
+#: packages/nodes/src/door/panel.tsx
+msgid "node.door.panel.operatorHeight"
+msgstr "Operator height"
+
+#: packages/nodes/src/door/panel.tsx
+msgid "node.door.panel.operatorHidden"
+msgstr "Hidden"
+
+#: packages/nodes/src/door/panel.tsx
+msgid "node.door.panel.operatorNone"
+msgstr "None"
 
 #: packages/nodes/src/door/panel.tsx
 msgid "node.door.panel.outward"
