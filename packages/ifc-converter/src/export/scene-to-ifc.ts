@@ -11,6 +11,11 @@ import {
   DEFAULT_WALL_THICKNESS,
   type DoorNode,
   difference,
+  ELEMENT_CLASSES,
+  type ElementAddress,
+  type ElementNode,
+  type ElementTypeNode,
+  formatNamePattern,
   getBlockFaceFrame,
   getDoorOpeningSize,
   getDormerWallFaceFrame,
@@ -49,15 +54,21 @@ import {
   scriptedSize,
   type UnitNode,
   union,
+  varsFromSlotKey,
   type WallNode,
   type WindowNode,
   wallSupportForNodes,
   type ZoneNode,
 } from '@pascal-app/core'
-import type {
-  MaterialSlotDescriptor,
-  PlainGeometryResult,
-  PlainMeshPart,
+import {
+  createElementTransformResolver,
+  elementContracts,
+} from '@pascal-app/core/element-transform'
+import {
+  geometryBufferHash,
+  type MaterialSlotDescriptor,
+  type PlainGeometryResult,
+  type PlainMeshPart,
 } from '@pascal-app/core/geometry'
 import {
   type Evaluation,
@@ -113,7 +124,7 @@ export interface IfcExportInput {
   organization?: string
   /** Header and owner-history time; defaults to now. */
   timestamp?: Date
-  /** Skip nodes hidden in the editor (`visible: false` on the node or an ancestor). */
+  /** Exclude hidden products and their dependents. Retain voids when their exported hosts are cut. */
   onlyVisible?: boolean
   /** Node kinds left out entirely, with their descendants. */
   excludedNodeTypes?: readonly string[]
@@ -139,7 +150,7 @@ export interface IfcExportInput {
 export interface IfcExportSkip {
   nodeId: string
   type: string
-  reason: 'no-geometry' | 'degenerate' | 'no-level'
+  reason: 'no-geometry' | 'degenerate' | 'no-level' | 'non-cutting-opening'
 }
 
 export interface IfcExportSummary {
@@ -156,6 +167,7 @@ export interface IfcExportSummary {
     junctionTrim: 'miter' | 'none'
     wallTop: 'attach' | 'storey'
   }
+  substitutions?: Array<{ nodeId: string; from: string; to: string }>
 }
 
 export interface IfcExportResult {
@@ -177,6 +189,7 @@ const NON_PHYSICAL_TYPES = new Set([
   'scan',
   'structural-grid',
   'floor-opening',
+  'element-type',
 ])
 
 const NATIVE_TYPES = new Set(['wall', 'slab', 'ceiling', 'column', 'door', 'window'])
@@ -327,6 +340,200 @@ function meshClassFor(node: AnyNode): ElementClass {
   }
 }
 
+// IFC4 ADD2 TC1 explicit attribute counts (including inherited attributes).
+const IFC4_ELEMENT_ATTRIBUTES: Record<string, number> = {
+  IFCBEAM: 9,
+  IFCBUILDINGELEMENTPROXY: 9,
+  IFCCHIMNEY: 9,
+  IFCCOLUMN: 9,
+  IFCCOVERING: 9,
+  IFCCURTAINWALL: 9,
+  IFCDOOR: 13,
+  IFCFOOTING: 9,
+  IFCMEMBER: 9,
+  IFCPILE: 10,
+  IFCPLATE: 9,
+  IFCRAILING: 9,
+  IFCRAMP: 9,
+  IFCRAMPFLIGHT: 9,
+  IFCROOF: 9,
+  IFCSHADINGDEVICE: 9,
+  IFCSLAB: 9,
+  IFCSTAIR: 9,
+  IFCSTAIRFLIGHT: 13,
+  IFCWALL: 9,
+  IFCWINDOW: 13,
+  IFCBUILDINGELEMENTPART: 9,
+  IFCDISCRETEACCESSORY: 9,
+  IFCELEMENTASSEMBLY: 10,
+  IFCFASTENER: 9,
+  IFCMECHANICALFASTENER: 11,
+  IFCOPENINGELEMENT: 9,
+  IFCREINFORCINGBAR: 14,
+  IFCREINFORCINGMESH: 18,
+  IFCTENDON: 17,
+  IFCTENDONANCHOR: 10,
+  IFCVIBRATIONISOLATOR: 9,
+  IFCFURNISHINGELEMENT: 8,
+  IFCFURNITURE: 9,
+  IFCSYSTEMFURNITUREELEMENT: 9,
+  IFCTRANSPORTELEMENT: 9,
+  IFCGEOGRAPHICELEMENT: 9,
+  IFCCIVILELEMENT: 8,
+  IFCAIRTERMINAL: 9,
+  IFCAIRTERMINALBOX: 9,
+  IFCAIRTOAIRHEATRECOVERY: 9,
+  IFCBOILER: 9,
+  IFCBURNER: 9,
+  IFCCHILLER: 9,
+  IFCCOIL: 9,
+  IFCCOMPRESSOR: 9,
+  IFCCONDENSER: 9,
+  IFCCOOLEDBEAM: 9,
+  IFCCOOLINGTOWER: 9,
+  IFCDAMPER: 9,
+  IFCDUCTFITTING: 9,
+  IFCDUCTSEGMENT: 9,
+  IFCDUCTSILENCER: 9,
+  IFCENGINE: 9,
+  IFCEVAPORATIVECOOLER: 9,
+  IFCEVAPORATOR: 9,
+  IFCFAN: 9,
+  IFCFILTER: 9,
+  IFCFLOWMETER: 9,
+  IFCHEATEXCHANGER: 9,
+  IFCHUMIDIFIER: 9,
+  IFCPIPEFITTING: 9,
+  IFCPIPESEGMENT: 9,
+  IFCPUMP: 9,
+  IFCSPACEHEATER: 9,
+  IFCTANK: 9,
+  IFCTUBEBUNDLE: 9,
+  IFCUNITARYEQUIPMENT: 9,
+  IFCVALVE: 9,
+  IFCFIRESUPPRESSIONTERMINAL: 9,
+  IFCINTERCEPTOR: 9,
+  IFCSANITARYTERMINAL: 9,
+  IFCSTACKTERMINAL: 9,
+  IFCWASTETERMINAL: 9,
+  IFCMEDICALDEVICE: 9,
+  IFCAUDIOVISUALAPPLIANCE: 9,
+  IFCCABLECARRIERFITTING: 9,
+  IFCCABLECARRIERSEGMENT: 9,
+  IFCCABLEFITTING: 9,
+  IFCCABLESEGMENT: 9,
+  IFCCOMMUNICATIONSAPPLIANCE: 9,
+  IFCELECTRICAPPLIANCE: 9,
+  IFCELECTRICDISTRIBUTIONBOARD: 9,
+  IFCELECTRICFLOWSTORAGEDEVICE: 9,
+  IFCELECTRICGENERATOR: 9,
+  IFCELECTRICMOTOR: 9,
+  IFCELECTRICTIMECONTROL: 9,
+  IFCJUNCTIONBOX: 9,
+  IFCLAMP: 9,
+  IFCLIGHTFIXTURE: 9,
+  IFCMOTORCONNECTION: 9,
+  IFCOUTLET: 9,
+  IFCPROTECTIVEDEVICE: 9,
+  IFCSOLARDEVICE: 9,
+  IFCSWITCHINGDEVICE: 9,
+  IFCTRANSFORMER: 9,
+  IFCFLOWSTORAGEDEVICE: 8,
+  IFCACTUATOR: 9,
+  IFCALARM: 9,
+  IFCCONTROLLER: 9,
+  IFCFLOWINSTRUMENT: 9,
+  IFCSENSOR: 9,
+  IFCUNITARYCONTROLELEMENT: 9,
+  IFCPROTECTIVEDEVICETRIPPINGUNIT: 9,
+  IFCDISTRIBUTIONCHAMBERELEMENT: 9,
+  IFCDISTRIBUTIONCONTROLELEMENT: 8,
+  IFCDISTRIBUTIONFLOWELEMENT: 8,
+  IFCENERGYCONVERSIONDEVICE: 8,
+  IFCFLOWCONTROLLER: 8,
+  IFCFLOWFITTING: 8,
+  IFCFLOWMOVINGDEVICE: 8,
+  IFCFLOWSEGMENT: 8,
+  IFCFLOWTERMINAL: 8,
+  IFCFLOWTREATMENTDEVICE: 8,
+}
+
+const positiveMeasure = (value: unknown): value is number =>
+  typeof value === 'number' && Number.isFinite(value) && value > 0
+
+function generalElementClass(
+  bimClass: ElementNode['bimClass'],
+  predefinedType: string | undefined,
+  params: Record<string, unknown>,
+): ElementClass {
+  const requested = ELEMENT_CLASSES[bimClass].ifcClass.toUpperCase()
+  if (!(requested in IFC4_ELEMENT_ATTRIBUTES))
+    return { ...PROXY, objectType: ELEMENT_CLASSES[bimClass].ifcClass }
+  const entity = requested
+  const predefined = enumValue(
+    predefinedType && /^[A-Z_]+$/.test(predefinedType) ? predefinedType : 'NOTDEFINED',
+  )
+  const dimension = (key: string) => (positiveMeasure(params[key]) ? params[key] : null)
+  return {
+    entity,
+    objectType: predefinedType === 'USERDEFINED' ? ELEMENT_CLASSES[bimClass].label : undefined,
+    tail: (tag) => {
+      switch (bimClass) {
+        case 'assembly':
+          return [tag, enumValue('NOTDEFINED'), predefined]
+        case 'window':
+        case 'door':
+          return [
+            tag,
+            dimension('height'),
+            dimension('width'),
+            predefined,
+            enumValue('NOTDEFINED'),
+            null,
+          ]
+        case 'communications-appliance':
+        case 'electric-appliance':
+        case 'cable-carrier-segment':
+        case 'unitary-equipment':
+        case 'slab':
+        case 'plate':
+        case 'member':
+        case 'column':
+        case 'discrete-accessory':
+        case 'opening-element':
+          return [tag, predefined]
+        default:
+          return [tag, ...Array<null>(IFC4_ELEMENT_ATTRIBUTES[entity]! - 8).fill(null)]
+      }
+    },
+  }
+}
+
+const elementSeed = (address: ElementAddress) =>
+  `${address.nodeId}:${address.placementId ?? ''}:${address.partId ?? ''}`
+const elementKey = (address: ElementAddress) =>
+  `${address.nodeId}${address.placementId !== undefined ? `#${address.placementId}` : ''}${address.partId !== undefined ? `/${address.partId}` : ''}`
+
+function matrixPoint(matrix: ArrayLike<number>, p: Vec3, offset = 0): Vec3 {
+  return [0, 1, 2].map(
+    (i) =>
+      matrix[offset + i] * p[0] +
+      matrix[offset + i + 4] * p[1] +
+      matrix[offset + i + 8] * p[2] +
+      matrix[offset + i + 12],
+  ) as Vec3
+}
+
+/** Inverse of the resolver's rigid frame, retaining any source-local mesh transform. */
+function inversePoint(matrix: ArrayLike<number>, p: Vec3): Vec3 {
+  return [0, 1, 2].map(
+    (i) =>
+      matrix[i * 4] * (p[0] - matrix[12]) +
+      matrix[i * 4 + 1] * (p[1] - matrix[13]) +
+      matrix[i * 4 + 2] * (p[2] - matrix[14]),
+  ) as Vec3
+}
+
 // Pascal is Y-up with plan axes (x, z); IFC is Z-up. Seen from above, Pascal
 // +z is IFC -Y — the exact inverse of the importer's `worldToScene`.
 const planToIfc = (x: number, z: number): Vec2 => [x, -z]
@@ -430,6 +637,7 @@ export function buildIfcExport(input: IfcExportInput): IfcExportResult {
   const model = new IfcModel()
   const step = model.step
   const skipped: IfcExportSkip[] = []
+  const substitutions: NonNullable<IfcExportSummary['substitutions']> = []
   const timestamp = input.timestamp ?? new Date()
   const projectName = input.projectName?.trim() || 'Pascal project'
   const excludedTypes = new Set(input.excludedNodeTypes ?? [])
@@ -464,8 +672,20 @@ export function buildIfcExport(input: IfcExportInput): IfcExportResult {
     typeExcludedCache.set(node.id, result)
     return result
   }
-  const isExcluded = (node: AnyNode) =>
-    isTypeExcluded(node) || (input.onlyVisible === true && isHidden(node))
+  const exclusionCache = new Map<string, boolean>()
+  const isExcluded = (node: AnyNode): boolean => {
+    const cached = exclusionCache.get(node.id)
+    if (cached !== undefined) return cached
+    exclusionCache.set(node.id, false)
+    const dependencies =
+      node.type === 'element' ? [node.partOf?.assemblyId, node.hostedBy?.hostId] : []
+    const excluded =
+      isTypeExcluded(node) ||
+      (input.onlyVisible === true && isHidden(node)) ||
+      dependencies.some((id) => id && nodes[id] && isExcluded(nodes[id]!))
+    exclusionCache.set(node.id, excluded)
+    return excluded
+  }
 
   const ancestorOfType = <T extends AnyNode>(node: AnyNode, type: T['type']): T | undefined => {
     let current: AnyNode | undefined = node
@@ -636,12 +856,12 @@ export function buildIfcExport(input: IfcExportInput): IfcExportResult {
       if (list.length > 0) model.storedQuantitySet(node.id, name, list, refs)
     }
   }
-  const pascalIdentity = (node: AnyNode, refs: StepRef[]) => {
+  const pascalIdentity = (node: AnyNode, refs: StepRef[], seed = node.id as string) => {
     if (node.type !== 'unit') {
       for (const ref of refs) pushTo(productsByNodeId, node.id, ref)
     }
     model.propertySet(
-      node.id,
+      seed,
       'Pascal',
       [
         ['NodeId', identifier(node.id)],
@@ -2179,8 +2399,401 @@ export function buildIfcExport(input: IfcExportInput): IfcExportResult {
     context.contained.push(ref)
   }
 
+  // General elements retain address identity even when the builder batches their geometry.
+  const elementReader = {
+    get: (id: AnyNodeId) => nodes[id],
+    query: () => sortedNodes,
+  }
+  const elementTransforms = createElementTransformResolver(elementReader)
+  const elementTypes = new Map<string, StepRef>()
+  const typedElements = new Map<string, StepRef[]>()
+  const addressProducts = new Map<string, StepRef>()
+  const addressPlacements = new Map<string, StepRef>()
+  const aggregates = new Map<string, StepRef[]>()
+  const elementShapes = new Map<string, StepRef>()
+  const elementRecords: Array<{
+    node: ElementNode
+    address: ElementAddress
+    ref: StepRef
+    opening?: StepRef
+  }> = []
+  const typeFor = (id: ElementNode['typeId']) => {
+    const type = id ? nodes[id] : undefined
+    if (id && type?.type !== 'element-type') throw new Error(`Missing element type: ${id}`)
+    return type?.type === 'element-type' ? type : undefined
+  }
+  const defaultsFor = (type: ElementTypeNode | undefined) => ({
+    ...Object.fromEntries(type?.paramSchema.map((p) => [p.id, p.default]) ?? []),
+    ...type?.params,
+  })
+  const elementContext = (node: ElementNode) =>
+    (node.containedIn &&
+      (storeyContexts.get(node.containedIn) ??
+        buildingContexts.get(node.containedIn) ??
+        siteContexts.get(node.containedIn))) ||
+    defaultSite
+
+  for (const type of ofType<ElementTypeNode>('element-type')) {
+    elementTypes.set(
+      type.id,
+      step.add(
+        'IFCTYPEPRODUCT',
+        model.guid(type.id),
+        ownerHistory,
+        nodeName(type, ELEMENT_CLASSES[type.bimClass].label),
+        null,
+        null,
+        null,
+        null,
+        type.id,
+      ),
+    )
+  }
+
+  const elements = ofType<ElementNode>('element')
+  const containers = new Set(
+    elements.flatMap((node) => (node.partOf ? [node.partOf.assemblyId] : [])),
+  )
+  // Host placements must exist before their opening placements.
+  const orderedElements: ElementNode[] = []
+  const ordered = new Set<string>()
+  const order = (node: ElementNode) => {
+    if (ordered.has(node.id)) return
+    ordered.add(node.id)
+    const host = node.hostedBy && nodes[node.hostedBy.hostId]
+    if (host?.type === 'element') order(host)
+    orderedElements.push(node)
+  }
+  for (const node of elements) order(node)
+  for (const node of orderedElements) {
+    const excluded = isExcluded(node)
+    const host = node.hostedBy && nodes[node.hostedBy.hostId]
+    // The supplied builder still cuts hidden cutters: retain their void, without the filling.
+    const voidOnly =
+      excluded &&
+      node.hostedBy?.cutMode === 'through' &&
+      host?.type === 'element' &&
+      !isExcluded(host)
+    if (excluded && !voidOnly) continue
+    const type = typeFor(node.typeId)
+    const context = elementContext(node)
+    const plain = voidOnly || node.bimClass === 'opening-element' ? undefined : plainFor(node)
+    const localNode: ElementNode = {
+      ...node,
+      parentId: null,
+      hostedBy: undefined,
+      position: [0, 0, 0],
+      rotation: [0, 0, 0],
+    }
+    const localTransforms = createElementTransformResolver({
+      get: (id: AnyNodeId) => (id === node.id ? localNode : nodes[id]),
+      query: () => [],
+    })
+    // Index once: a large repeated set must not scan all instance keys for every product.
+    const addressParts = new Map<string, Array<{ part: PlainMeshPart; instance: number }>>()
+    for (const part of plain?.parts ?? []) {
+      if (part.visible === false) continue
+      for (
+        let instance = 0;
+        instance < (part.instanceMatrices ? part.instanceMatrices.length / 16 : 1);
+        instance++
+      ) {
+        const key = part.instanceKeys?.[instance]
+        if (!key) throw new Error(`Element geometry lacks address identity: ${node.id}`)
+        pushTo(addressParts, key, { part, instance })
+      }
+    }
+    const slots = new Map(plain?.materialSlots.map((slot) => [slot.slotId, slot]))
+    const hasContainerRoot = !!node.placements && containers.has(node.id)
+    for (const row of hasContainerRoot
+      ? [undefined, ...node.placements!.rows]
+      : (node.placements?.rows ?? [undefined])) {
+      if (row?.suppressed) continue
+      const rowAddress: ElementAddress = { nodeId: node.id, placementId: row?.placementId }
+      const baseParams = { ...defaultsFor(type), ...node.params, ...row?.paramOverrides }
+      const containerRoot = hasContainerRoot && !row
+      const specs =
+        type?.parts?.length && !containerRoot && !voidOnly
+          ? [undefined, ...type.parts]
+          : [undefined]
+      for (const partSpec of specs) {
+        if (partSpec && row?.detachedParts?.includes(partSpec.partId)) continue
+        const address = { ...rowAddress, partId: partSpec?.partId }
+        const seed =
+          voidOnly && node.bimClass !== 'opening-element'
+            ? `${elementSeed(address)}:opening`
+            : elementSeed(address)
+        const partType = partSpec ? typeFor(partSpec.typeId) : type
+        const params = partSpec
+          ? {
+              ...defaultsFor(partType),
+              ...Object.fromEntries(
+                Object.entries(partSpec.paramBindings ?? {}).flatMap(([key, source]) =>
+                  source in baseParams ? [[key, baseParams[source]]] : [],
+                ),
+              ),
+              ...row?.partOverrides?.[partSpec.partId]?.paramOverrides,
+            }
+          : baseParams
+        const bimClass = voidOnly ? 'opening-element' : (partSpec?.bimClass ?? node.bimClass)
+        if (
+          bimClass === 'opening-element' &&
+          (!node.hostedBy || node.hostedBy.cutMode === 'none')
+        ) {
+          skipped.push({ nodeId: node.id, type: node.type, reason: 'non-cutting-opening' })
+          continue
+        }
+        const cls = generalElementClass(
+          bimClass,
+          partSpec ? partType?.predefinedType : (node.predefinedType ?? type?.predefinedType),
+          params,
+        )
+        const worldFrame = elementTransforms.resolve(address)
+        const makePlacement = (parent: StepRef, toLocal: (point: Vec3) => Vec3) => {
+          const origin = toLocal(matrixPoint(worldFrame, [0, 0, 0]))
+          const axis = (point: Vec3) => {
+            const end = toLocal(matrixPoint(worldFrame, point))
+            return end.map((v, i) => v - origin[i]!) as Vec3
+          }
+          return step.add(
+            'IFCLOCALPLACEMENT',
+            parent,
+            step.add(
+              'IFCAXIS2PLACEMENT3D',
+              model.point3(origin),
+              model.direction(axis([0, 1, 0])),
+              model.direction(axis([1, 0, 0])),
+            ),
+          )
+        }
+        const localFrame = localTransforms.resolve(address)
+        const addressedParts =
+          bimClass === 'opening-element' || containerRoot
+            ? []
+            : (addressParts.get(elementKey(address)) ?? [])
+        const sources: unknown[] = []
+        let sourceSpace = true
+        const sets = addressedParts.flatMap(({ part, instance }) => {
+          const slot = slots.get(part.materialSlot)
+          if (slot?.parameters?.visible === false || slot?.parameters?.colorWrite === false)
+            return []
+          const { color, opacity } = slotAppearance(slot) ?? {}
+          const sourceMatrix = part.geometryMetadata?.sourceLocalMatrix
+          const source =
+            Array.isArray(sourceMatrix) &&
+            sourceMatrix.length === 16 &&
+            sourceMatrix.every((v) => typeof v === 'number' && Number.isFinite(v))
+              ? (sourceMatrix as number[])
+              : undefined
+          sourceSpace &&= source !== undefined
+          sources.push({ hash: geometryBufferHash(part), matrix: source, color, opacity })
+          return localTriangleSets(
+            [
+              {
+                positions: part.positions,
+                indices: part.indices,
+                color: color ? hexToRgb(color) : undefined,
+                opacity,
+              },
+            ],
+            (point) => {
+              if (source) return localToIfc(matrixPoint(source, point))
+              let p = part.instanceMatrices
+                ? matrixPoint(part.instanceMatrices, point, instance * 16)
+                : point
+              if (part.localMatrix) p = matrixPoint(part.localMatrix, p)
+              return localToIfc(inversePoint(localFrame, p))
+            },
+          )
+        })
+        // Source buffers + source-local transforms + appearance are independent of the occurrence pose.
+        const shapeKey = JSON.stringify(sourceSpace ? sources : { sources, sets })
+        let shape = elementShapes.get(shapeKey) ?? null
+        if (!shape && sets.length) {
+          shape = tessellatedShape(sets)
+          if (shape) elementShapes.set(shapeKey, shape)
+        }
+        let openingShape: StepRef | null = null
+        const hostRef = !partSpec ? node.hostedBy : undefined
+        if (hostRef && hostRef.cutMode !== 'none') {
+          const host = nodes[hostRef.hostId]
+          if (host?.type !== 'element') throw new Error(`Missing element host: ${hostRef.hostId}`)
+          const surface = elementContracts(elementReader, host)?.hostsOpening?.find(
+            (s) => s.surfaceId === hostRef.surfaceId,
+          )
+          if (
+            surface?.cutMode !== 'analytic-2d' ||
+            !positiveMeasure(surface.thickness) ||
+            hostRef.cutMode !== 'through' ||
+            hostRef.taper ||
+            hostRef.partKey
+          )
+            throw new Error('IFC element openings require a planar whole-surface through cut')
+          const aperture = node.aperture ?? type?.aperture
+          let profile: StepRef
+          if (aperture?.kind === 'circle') {
+            if (!positiveMeasure(aperture.radius) || !aperture.center.every(Number.isFinite))
+              throw new Error('Invalid opening dimensions')
+            profile = step.add(
+              'IFCCIRCLEPROFILEDEF',
+              enumValue('AREA'),
+              null,
+              step.add('IFCAXIS2PLACEMENT2D', model.point2(aperture.center), null),
+              aperture.radius,
+            )
+          } else if (aperture?.kind === 'polygon') {
+            const ring = cleanRing(aperture.ring)
+            if (ring.length < 3 || !ring.flat().every(Number.isFinite))
+              throw new Error('Invalid opening dimensions')
+            profile = model.polygonProfile(ring)
+          } else {
+            const width = params.width ?? 1,
+              height = params.height ?? 1
+            if (!positiveMeasure(width) || !positiveMeasure(height))
+              throw new Error('Invalid opening dimensions')
+            profile = model.rectangleProfile(width, height, [0, height / 2])
+          }
+          // Aperture XY is the hosted chart, with depth into its negative normal.
+          const solid = step.add(
+            'IFCEXTRUDEDAREASOLID',
+            profile,
+            step.add(
+              'IFCAXIS2PLACEMENT3D',
+              model.point3([0, 0, 0]),
+              model.direction([0, -1, 0]),
+              model.direction([1, 0, 0]),
+            ),
+            model.direction([0, 0, -1]),
+            surface.thickness,
+          )
+          openingShape = model.shape([model.bodyRepresentation('SweptSolid', [solid])])
+          if (bimClass === 'opening-element') shape = openingShape
+        }
+        const container = !partSpec && (type?.parts?.length || containers.has(node.id))
+        if (!shape && !openingShape && bimClass !== 'assembly' && !container) {
+          skipped.push({ nodeId: node.id, type: node.type, reason: 'no-geometry' })
+          continue
+        }
+        const name = partSpec
+          ? formatNamePattern(partSpec.namePattern, {
+              ...varsFromSlotKey(row?.slotKey),
+              parent: row?.name ?? node.name ?? '',
+              partId: partSpec.partId,
+            })
+          : (row?.name ?? nodeName(node, ELEMENT_CLASSES[bimClass].label))
+        let opening: StepRef | undefined
+        let openingPlacement: StepRef | undefined
+        if (openingShape) {
+          const hostAddress = { nodeId: hostRef!.hostId, placementId: hostRef!.hostPlacementId }
+          const hostPlacement = addressPlacements.get(elementSeed(hostAddress))
+          if (!hostPlacement) throw new Error(`Missing exported opening host: ${hostRef!.hostId}`)
+          const hostFrame = elementTransforms.resolve(hostAddress)
+          openingPlacement = makePlacement(hostPlacement, (point) =>
+            localToIfc(inversePoint(hostFrame, point)),
+          )
+          if (bimClass !== 'opening-element') {
+            const openingSeed = `${seed}:opening`
+            opening = step.add(
+              'IFCOPENINGELEMENT',
+              model.guid(openingSeed),
+              ownerHistory,
+              `${name} opening`,
+              null,
+              null,
+              openingPlacement,
+              openingShape,
+              openingSeed,
+              enumValue('OPENING'),
+            )
+            countElement('IFCOPENINGELEMENT')
+            pascalIdentity(node, [opening], openingSeed)
+          }
+        }
+        const filling = bimClass === 'window' || bimClass === 'door'
+        const placement =
+          bimClass === 'opening-element'
+            ? openingPlacement!
+            : filling && openingPlacement
+              ? step.add(
+                  'IFCLOCALPLACEMENT',
+                  openingPlacement,
+                  model.axis2Placement3D(IDENTITY_FRAME),
+                )
+              : makePlacement(context.placement, context.worldToLocal)
+        const ref = step.add(
+          cls.entity,
+          model.guid(seed),
+          ownerHistory,
+          name,
+          null,
+          cls.objectType ?? null,
+          placement,
+          shape,
+          ...cls.tail(seed, node),
+        )
+        countElement(cls.entity)
+        if (cls.entity !== ELEMENT_CLASSES[bimClass].ifcClass.toUpperCase())
+          substitutions.push({
+            nodeId: node.id,
+            from: ELEMENT_CLASSES[bimClass].ifcClass,
+            to: 'IfcBuildingElementProxy',
+          })
+        pascalIdentity(node, [ref], seed)
+        addressProducts.set(seed, ref)
+        addressPlacements.set(seed, placement)
+        if (!voidOnly && partType && elementTypes.has(partType.id))
+          pushTo(typedElements, partType.id, ref)
+        if (bimClass === 'opening-element') opening = ref
+        else if (opening && filling) model.rel('IFCRELFILLSELEMENT', `${seed}:fills`, opening, ref)
+        elementRecords.push({ node, address, ref, opening })
+      }
+    }
+  }
+  for (const { node, address, ref, opening } of elementRecords) {
+    if (opening) {
+      const host = node.hostedBy!
+      const hostProduct = addressProducts.get(
+        elementSeed({ nodeId: host.hostId, placementId: host.hostPlacementId }),
+      )
+      if (!hostProduct) throw new Error(`Missing exported opening host: ${host.hostId}`)
+      model.rel('IFCRELVOIDSELEMENT', `${elementSeed(address)}:voids`, hostProduct, opening)
+    }
+    // IFC4 WR1: an aggregated product is not also spatially contained. Voids are features.
+    if (ref === opening) continue
+    const assemblySeed =
+      address.partId !== undefined
+        ? elementSeed({ ...address, partId: undefined })
+        : address.placementId !== undefined && containers.has(node.id)
+          ? elementSeed({ nodeId: node.id })
+          : node.partOf
+            ? elementSeed({ nodeId: node.partOf.assemblyId })
+            : undefined
+    if (assemblySeed) {
+      if (!addressProducts.has(assemblySeed))
+        throw new Error(`Missing exported assembly: ${assemblySeed}`)
+      pushTo(aggregates, assemblySeed, ref)
+    } else elementContext(node).contained.push(ref)
+  }
+  for (const [assemblySeed, parts] of aggregates)
+    model.rel(
+      'IFCRELAGGREGATES',
+      `${assemblySeed}:parts`,
+      addressProducts.get(assemblySeed)!,
+      parts,
+    )
+  for (const [typeId, products] of typedElements)
+    step.add(
+      'IFCRELDEFINESBYTYPE',
+      model.guid(`${typeId}:instances`),
+      ownerHistory,
+      null,
+      null,
+      products,
+      elementTypes.get(typeId)!,
+    )
+
   for (const node of sortedNodes) {
-    if (handled.has(node.id) || isExcluded(node)) continue
+    if (handled.has(node.id) || isExcluded(node) || node.type === 'element') continue
     if (NON_PHYSICAL_TYPES.has(node.type)) continue
     if (NATIVE_TYPES.has(node.type) && node.type !== 'door' && node.type !== 'window') continue
     const context = contextFor(node)
@@ -2292,6 +2905,7 @@ export function buildIfcExport(input: IfcExportInput): IfcExportResult {
       quantities: { written: quantityCount, netFloorArea },
       spacesDerived,
       settings: { junctionTrim, wallTop },
+      ...(substitutions.length ? { substitutions } : {}),
     },
   }
 }

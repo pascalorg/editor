@@ -111,7 +111,10 @@ export const buildPlainElementGeometry: PlainGeometryBuilder<ElementNode, Elemen
           Object.entries(descriptor).sort(([a], [b]) => a.localeCompare(b)),
         )
         if (!slots.has(slotId)) slots.set(slotId, { ...descriptor, slotId })
-        const key = `${hash}:${geometryBufferHash(sourcePart)}:${sourcePart.partId}:${slotId}`
+        const sourceLocalMatrix = Array.from(
+          sourcePart.localMatrix ?? [1, 0, 0, 0, 0, 1, 0, 0, 0, 0, 1, 0, 0, 0, 0, 1],
+        )
+        const key = `${hash}:${geometryBufferHash(sourcePart)}:${JSON.stringify(sourceLocalMatrix)}:${sourcePart.partId}:${slotId}`
         let bucket = buckets.get(key)
         if (!bucket) {
           bucket = {
@@ -120,7 +123,12 @@ export const buildPlainElementGeometry: PlainGeometryBuilder<ElementNode, Elemen
               localMatrix: undefined,
               partId: `shape-${buckets.size}`,
               materialSlot: slotId,
-              geometryMetadata: { ...sourcePart.geometryMetadata, geometryHash: hash },
+              geometryMetadata: {
+                ...sourcePart.geometryMetadata,
+                geometryHash: hash,
+                // Export extracts buffers before instancing; Float32 instance poses lose this precision.
+                sourceLocalMatrix,
+              },
               castShadow: true,
               receiveShadow: true,
             },

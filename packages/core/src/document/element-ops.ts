@@ -464,7 +464,7 @@ function pad(value: number, width: number): string {
   return String(value).padStart(width, '0')
 }
 
-function formatNamePattern(pattern: string, vars: NameVars): string {
+export function formatNamePattern(pattern: string, vars: NameVars): string {
   if (!pattern.includes('{')) return pattern
   return pattern.replace(
     /\{([a-zA-Z]+)(?::0(\d+))?\}/g,
@@ -507,7 +507,7 @@ function formatNamePattern(pattern: string, vars: NameVars): string {
   )
 }
 
-function varsFromSlotKey(slotKey: string | undefined): NameVars {
+export function varsFromSlotKey(slotKey: string | undefined): NameVars {
   if (!slotKey) return {}
   const linear = /^i:(\d+)$/.exec(slotKey)
   if (linear) {

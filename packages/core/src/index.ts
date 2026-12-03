@@ -26,6 +26,7 @@ export {
   detachPart,
   type ElementOpResult,
   type ExplicitPlacementInput,
+  formatNamePattern,
   type HostedPolicy,
   type OverridePlacementResult,
   overridePlacement,
@@ -39,6 +40,7 @@ export {
   setRepetition,
   type UpdateElementTypePatch,
   updateElementType,
+  varsFromSlotKey,
 } from './document/element-ops'
 export { RevisionConflictError, SceneDocument } from './document/scene-document'
 export type {
