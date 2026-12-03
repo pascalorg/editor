@@ -16,6 +16,22 @@ import type { RoomSceneInput } from './rooms'
 
 /** Copy only the ray inputs. No live geometry, transforms, materials or photometry survive prepare. */
 export function snapshotRoomInput(input: RoomSceneInput) {
+  const steps = snapshotRoomInputSteps(input)
+  let result = steps.next()
+  while (!result.done) result = steps.next()
+  return result.value
+}
+
+export type RoomSnapshotOptions = {
+  sliced?: boolean
+  restOpening?: (object: Object3D, id?: string) => () => void
+}
+
+/** A root is an atomic copy; preparation yields between structural roots and openings. */
+export function* snapshotRoomInputSteps(
+  input: RoomSceneInput,
+  restOpening?: RoomSnapshotOptions['restOpening'],
+): Generator<void, { input: RoomSceneInput; dispose: () => void }> {
   const geometries = new Map<BufferGeometry, BufferGeometry>()
   const materials = new Map<Material, Material>()
   const objects = new Map<Object3D, Object3D>()
@@ -122,7 +138,7 @@ export function snapshotRoomInput(input: RoomSceneInput) {
               instanceGeometry = part
             }
             const instance = new Mesh(instanceGeometry, material)
-            instance.userData = { slotId: source.userData.slotId }
+            instance.userData = { slotId: source.userData.slotId, roomRevision: ++revision }
             instance.layers.mask = source.layers.mask
             instance.matrixAutoUpdate = false
             if (batch.isBatchedMesh) batch.getMatrixAt(i, instance.matrix)
@@ -134,7 +150,7 @@ export function snapshotRoomInput(input: RoomSceneInput) {
       copy.name = source.name
       copy.matrixAutoUpdate = false
       copy.matrix.copy(world ? source.matrixWorld : source.matrix)
-      copy.userData = { slotId: source.userData.slotId }
+      copy.userData = { slotId: source.userData.slotId, roomRevision: ++revision }
       copy.layers.mask = source.layers.mask
       if (opening && door && mesh.isMesh && mesh.geometry && mesh.userData.slotId !== 'glass') {
         const instances = mesh as InstancedMesh | BatchedMesh
@@ -169,6 +185,7 @@ export function snapshotRoomInput(input: RoomSceneInput) {
       copy.add(new Mesh(geometry, boundsMaterial))
     }
     copy.updateMatrixWorld(true)
+    copy.userData.roomSourceId = root.uuid
     objects.set(root, copy)
     return copy
   }
@@ -182,39 +199,131 @@ export function snapshotRoomInput(input: RoomSceneInput) {
     },
     bounds: input.bounds.clone(),
     levels: input.levels.map((level) => ({ ...level })),
-    zones: input.zones.map((zone) => ({
-      ...zone,
-      polygon: zone.polygon.map(([x, z]) => [x, z]),
-      holes: zone.holes?.map((ring) => ring.map(([x, z]) => [x, z])),
-    })),
-    walls: input.walls.map((wall) => ({ ...wall, object: copyRoot(wall.object) })),
-    covers: input.covers.map((cover) => ({ ...cover, object: copyRoot(cover.object) })),
-    openings: input.openings.map((opening) => ({
-      ...opening,
-      object: copyRoot(opening.object, true, opening.kind === 'door'),
-    })),
-    lamps: input.lamps.map((lamp) => ({
-      ...lamp,
-      position: lamp.position.clone(),
-      color: lamp.color.clone(),
-      spot: lamp.spot ? { ...lamp.spot, direction: lamp.spot.direction.clone() } : undefined,
-    })),
+    zones: [],
+    walls: [],
+    covers: [],
+    openings: [],
+    lamps: [],
   }
-  return {
-    input: snapshot,
-    dispose() {
-      const disposed = new Set<BufferGeometry>()
-      for (const root of objects.values())
-        root.traverse((object) => {
-          const geometry = (object as Mesh).geometry
-          if (geometry && !disposed.has(geometry)) {
-            geometry.dispose()
-            disposed.add(geometry)
-          }
+  const dispose = () => {
+    const disposed = new Set<BufferGeometry>()
+    for (const root of objects.values())
+      root.traverse((object) => {
+        const geometry = (object as Mesh).geometry
+        if (geometry && !disposed.has(geometry)) {
+          geometry.dispose()
+          disposed.add(geometry)
+        }
+      })
+    for (const geometry of geometries.values()) if (!disposed.has(geometry)) geometry.dispose()
+    for (const material of materials.values()) material.dispose()
+    boundsMaterial.dispose()
+  }
+  let complete = false
+  try {
+    for (const zone of input.zones) {
+      snapshot.zones.push({
+        ...zone,
+        polygon: zone.polygon.map(([x, z]) => [x, z]),
+        holes: zone.holes?.map((ring) => ring.map(([x, z]) => [x, z])),
+      })
+      yield
+    }
+    for (const wall of input.walls) {
+      snapshot.walls.push({ ...wall, object: copyRoot(wall.object) })
+      yield
+    }
+    for (const cover of input.covers) {
+      snapshot.covers.push({ ...cover, object: copyRoot(cover.object) })
+      yield
+    }
+    for (const opening of input.openings) {
+      const restore = restOpening?.(opening.object, opening.id)
+      try {
+        snapshot.openings.push({
+          ...opening,
+          object: copyRoot(opening.object, true, opening.kind === 'door'),
         })
-      for (const geometry of geometries.values()) if (!disposed.has(geometry)) geometry.dispose()
-      for (const material of materials.values()) material.dispose()
-      boundsMaterial.dispose()
-    },
+      } finally {
+        restore?.()
+      }
+      yield
+    }
+    for (const lamp of input.lamps) {
+      snapshot.lamps.push({
+        ...lamp,
+        position: lamp.position.clone(),
+        color: lamp.color.clone(),
+        spot: lamp.spot ? { ...lamp.spot, direction: lamp.spot.direction.clone() } : undefined,
+      })
+      yield
+    }
+    complete = true
+    return { input: snapshot, dispose }
+  } finally {
+    if (!complete) dispose()
   }
+}
+
+/** Compare immutable snapshots inside the sliced job, never on prepare's critical path. */
+export function* reuseRoomInputRevisions(
+  input: RoomSceneInput,
+  previous?: RoomSceneInput,
+): Generator<void> {
+  if (!previous) return
+  const previousRoots = new Map<string, Object3D>()
+  for (const entry of [...previous.walls, ...previous.covers, ...previous.openings])
+    previousRoots.set(entry.object.userData.roomSourceId, entry.object)
+  const seen = new Set<Object3D>()
+  for (const { object } of [...input.walls, ...input.covers, ...input.openings]) {
+    if (seen.has(object)) continue
+    seen.add(object)
+    matchRevisions(object, previousRoots.get(object.userData.roomSourceId))
+    yield
+  }
+}
+
+let revision = 0
+
+function equalNumbers(a: ArrayLike<number>, b: ArrayLike<number>) {
+  if (a.length !== b.length) return false
+  for (let i = 0; i < a.length; i++) if (a[i] !== b[i]) return false
+  return true
+}
+
+/** Exact comparisons against the last immutable snapshot also catch in-place buffer edits. */
+function matchRevisions(object: Object3D, previous?: Object3D): boolean {
+  let same =
+    !!previous &&
+    object.children.length === previous.children.length &&
+    equalNumbers(object.matrixWorld.elements, previous.matrixWorld.elements) &&
+    object.userData.slotId === previous.userData.slotId &&
+    object.layers.mask === previous.layers.mask
+  const mesh = object as Mesh,
+    old = previous as Mesh | undefined
+  if (mesh.isMesh) {
+    const geometry = mesh.geometry,
+      before = old?.geometry
+    same =
+      same &&
+      !!before &&
+      equalNumbers(
+        geometry.getAttribute('position')?.array ?? [],
+        before.getAttribute('position')?.array ?? [],
+      ) &&
+      equalNumbers(geometry.index?.array ?? [], before.index?.array ?? []) &&
+      geometry.drawRange.start === before.drawRange.start &&
+      geometry.drawRange.count === before.drawRange.count &&
+      JSON.stringify(geometry.groups) === JSON.stringify(before.groups) &&
+      JSON.stringify(
+        (Array.isArray(mesh.material) ? mesh.material : [mesh.material]).map((m) => m.side),
+      ) ===
+        JSON.stringify(
+          (Array.isArray(old!.material) ? old!.material : [old!.material]).map((m) => m.side),
+        )
+  } else if (old?.isMesh) same = false
+  for (let i = 0; i < object.children.length; i++)
+    if (!matchRevisions(object.children[i]!, previous?.children[i])) same = false
+  object.userData.roomRevision = same ? previous!.userData.roomRevision : ++revision
+  return same
 }

@@ -497,3 +497,150 @@ test('atlas, directory and texture uploads remain interruptible within their wor
     map.dispose()
   }
 })
+
+test('unchanged empty structural meshes can be compared across incremental snapshots', () => {
+  const lighting = new RoomLighting()
+  const input: RoomSceneInput = {
+    bounds: new Box3(),
+    levels: [],
+    zones: [],
+    covers: [],
+    openings: [],
+    lamps: [],
+    walls: [{ object: new Mesh(new BufferGeometry(), new MeshBasicMaterial()), levelIndex: 0 }],
+    virtualLampsOn: false,
+  }
+  drain(lighting, input)
+  drain(lighting, input)
+  expect(lighting.rooms).toEqual([])
+  lighting.dispose()
+})
+
+test('westward zones on another level cannot shift cached opening samples', () => {
+  const material = new MeshBasicMaterial()
+  const mesh = (x: number, y: number, z: number, w: number, h: number, d: number) => {
+    const object = new Mesh(new BoxGeometry(w, h, d), material)
+    object.position.set(x, y, z)
+    return object
+  }
+  const front = new Group()
+  front.add(mesh(0.75, 1.5, 0, 1.5, 3, 0.1), mesh(6.1, 1.5, 0, 3.8, 3, 0.1))
+  const input: RoomSceneInput = {
+    bounds: new Box3(new Vector3(0, 0, 0), new Vector3(8, 6, 4)),
+    levels: [
+      { y: 0, building: 0 },
+      { y: 3, building: 0 },
+    ],
+    zones: [
+      {
+        id: 'room',
+        levelIndex: 0,
+        polygon: [
+          [0, 0],
+          [8, 0],
+          [8, 4],
+          [0, 4],
+        ],
+      },
+    ],
+    walls: [
+      front,
+      mesh(4, 1.5, 4, 8, 3, 0.1),
+      mesh(0, 1.5, 2, 0.1, 3, 4),
+      mesh(8, 1.5, 2, 0.1, 3, 4),
+    ].map((object) => ({ object, levelIndex: 0 })),
+    covers: [{ object: mesh(4, 3, 2, 8, 0.1, 4), kind: 'ceiling' }],
+    openings: [],
+    lamps: [],
+  }
+  const lighting = new RoomLighting(),
+    full = new RoomLighting()
+  try {
+    drain(lighting, input)
+    const before = structuredClone(lighting.openings)
+    expect(before.length).toBeGreaterThan(0)
+    input.zones.push({
+      id: 'west',
+      levelIndex: 1,
+      open: true,
+      polygon: [
+        [-1.6, 0],
+        [0, 0],
+        [0, 1.6],
+        [-1.6, 1.6],
+      ],
+    })
+    drain(lighting, input)
+    full.build(input)
+    expect(lighting.map.reusedRows).toBeGreaterThan(0)
+    expect(lighting.openings).toEqual(before)
+    expect(lighting.openings).toEqual(full.openings)
+    expect(textures(lighting)).toEqual(textures(full))
+  } finally {
+    lighting.dispose()
+    full.dispose()
+  }
+})
+
+test('sliced preparation budgets snapshot and rest-pose work and restores before every yield', () => {
+  const input = benchmarkHouse(),
+    lighting = new RoomLighting()
+  let now = 0,
+    posed = false,
+    poses = 0,
+    copies = 0
+  const clock = spyOn(performance, 'now').mockImplementation(() => now)
+  const position = input.walls[0]!.object as Mesh
+  const attributePrototype = Object.getPrototypeOf(position.geometry.getAttribute('position'))
+  const cloneAttribute = attributePrototype.clone
+  const copy = spyOn(attributePrototype, 'clone').mockImplementation(function (
+    this: unknown,
+    ...args: unknown[]
+  ) {
+    now += 1
+    copies++
+    return cloneAttribute.apply(this, args)
+  })
+  try {
+    const job = lighting.prepare(input, {
+      sliced: true,
+      restOpening: () => {
+        posed = true
+        poses++
+        now += 1
+        return () => {
+          posed = false
+        }
+      },
+    })
+    expect(copies).toBe(0)
+    expect(poses).toBe(0)
+    let turns = 0
+    while (true) {
+      const start = now
+      const done = job.advance(3)
+      expect(now - start).toBeLessThanOrEqual(4) // one mesh may copy position and index together
+      expect(posed).toBe(false)
+      turns++
+      if (done) break
+    }
+    expect(turns).toBeGreaterThan(100)
+    expect(poses).toBe(input.openings.length)
+    job.commit()
+    const full = new RoomLighting()
+    full.build(input)
+    expect(textures(lighting)).toEqual(textures(full))
+    full.dispose()
+    // Cancellation halfway through copying releases the allocated snapshot geometry.
+    const dispose = spyOn(BufferGeometry.prototype, 'dispose')
+    const cancelled = lighting.prepare(input, { sliced: true })
+    for (let i = 0; i < input.zones.length + 2; i++) cancelled.advance(0)
+    cancelled.cancel()
+    expect(dispose).toHaveBeenCalled()
+    dispose.mockRestore()
+  } finally {
+    copy.mockRestore()
+    clock.mockRestore()
+    lighting.dispose()
+  }
+})

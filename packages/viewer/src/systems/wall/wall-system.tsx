@@ -27,6 +27,7 @@ import {
 import { useFrame } from '@react-three/fiber'
 import { useEffect } from 'react'
 import * as THREE from 'three'
+import { sameGeometryShape } from '../../lib/geometry-shape-hash'
 import { registerPerfPendingReader } from '../../lib/perf-pending-work'
 import { timeSpan } from '../../lib/perf-tracks'
 import { isRevealWaiting } from '../../lib/reveal-pending'
@@ -373,11 +374,15 @@ function consumeWallBuildFrame(initialBuild: boolean, geometryAdapter?: WallGeom
 
       const mesh = sceneRegistry.nodes.get(wallId) as THREE.Mesh
       if (mesh) {
-        timeSpan('wall-rebuild', () => updateWallGeometry(wallId, miterData, geometryAdapter), {
-          properties: [['node', wallId]],
-        })
+        const roomShape = timeSpan(
+          'wall-rebuild',
+          () => updateWallGeometry(wallId, miterData, geometryAdapter),
+          {
+            properties: [['node', wallId]],
+          },
+        )
         clearDirty(wallId as AnyNodeId)
-        notifyWallRebuilt(wallId)
+        notifyWallRebuilt(wallId, roomShape ?? false)
         const firstBuild = !initiallyBuiltWalls.has(wallId)
         if (firstBuild) {
           initiallyBuiltWalls.add(wallId)
@@ -456,10 +461,14 @@ function consumeWallBuildFrame(initialBuild: boolean, geometryAdapter?: WallGeom
 
         const mesh = sceneRegistry.nodes.get(wallId) as THREE.Mesh
         if (mesh) {
-          timeSpan('wall-rebuild', () => updateWallGeometry(wallId, miterData, geometryAdapter), {
-            properties: [['node', wallId]],
-          })
-          notifyWallRebuilt(wallId)
+          const roomShape = timeSpan(
+            'wall-rebuild',
+            () => updateWallGeometry(wallId, miterData, geometryAdapter),
+            {
+              properties: [['node', wallId]],
+            },
+          )
+          notifyWallRebuilt(wallId, roomShape ?? false)
           drainStats.wallsConsumedThisFrame++
           if (initiallyBuiltWalls.has(wallId)) drainStats.reinvalidationBuilds++
           else {
@@ -631,6 +640,12 @@ function updateWallGeometry(
     geometryAdapter?.buildGeometry?.(node, builtGeo, prepared.renderChildren) ?? builtGeo
   const newGeo = applyWorldPlanarWallUVs(renderedGeo, wallWorldMatrix)
 
+  const roomShape =
+    !sameGeometryShape(mesh.geometry, newGeo) ||
+    mesh.position.x !== node.start[0] ||
+    mesh.position.y !== slabElevation ||
+    mesh.position.z !== node.start[1] ||
+    mesh.rotation.y !== -wallAngle
   mesh.geometry.dispose()
   // A degenerate rebuild (zero-length or fully cut wall) yields as few vertices
   // as the mount-time placeholder; the stamp keeps the sweep from re-marking it.
@@ -674,6 +689,7 @@ function updateWallGeometry(
   // its windows rebuild their frames once (they read the pair only then).
   for (const child of childrenNodes)
     if (cornerFrameStale(child, nodes)) useScene.getState().markDirty(child.id)
+  return roomShape
 }
 
 /**

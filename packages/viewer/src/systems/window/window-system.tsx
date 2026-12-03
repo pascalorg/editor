@@ -5,6 +5,7 @@ import {
   getLibraryMaterialsVersion,
   getOpeningWallPlacement,
   getWallThickness,
+  nodeGeometryChanged,
   resolveOpeningFrameDepth,
   sceneRegistry,
   scriptedSize,
@@ -351,11 +352,15 @@ export const WindowSystem = () => {
   return null
 }
 
+const roomNodes = new WeakMap<THREE.Mesh, WindowNode>()
+
 export function updateWindowMesh(
   rawNode: WindowNode,
   mesh: THREE.Mesh,
   appearance: PlainGeometryAppearance = currentWindowAppearance(),
 ): boolean {
+  const roomShape = nodeGeometryChanged(rawNode, roomNodes.get(mesh), 'structure')
+  roomNodes.set(mesh, rawNode)
   const nodes = useScene.document.view().nodes
   const parent = rawNode.parentId ? nodes[rawNode.parentId as AnyNodeId] : undefined
   const wall = parent?.type === 'wall' ? getEffectiveNode(parent as WallNode) : undefined
@@ -427,7 +432,7 @@ export function updateWindowMesh(
       mesh.userData.__windowPoseKey = poseKey
       mesh.userData.__windowOperationState = operationState
       if (!(rawNode.id in useInteractive.getState().windowAnimations)) {
-        notifyNodeGeometryRebuilt(rawNode.id)
+        notifyNodeGeometryRebuilt(rawNode.id, false)
       }
       syncWindowCutout(rawNode, mesh, wallThickness)
       return true
@@ -462,7 +467,7 @@ export function updateWindowMesh(
     mesh.userData.__windowPoseKey = poseKey
     mesh.userData.__windowOperationState = operationState
     mesh.userData.__windowAppearanceKey = appKey
-    notifyNodeGeometryRebuilt(rawNode.id)
+    notifyNodeGeometryRebuilt(rawNode.id, roomShape)
   }
 
   syncWindowCutout(rawNode, mesh, wallThickness)

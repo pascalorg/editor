@@ -1,6 +1,7 @@
 'use client'
 
 import {
+  ROOM_TYPES,
   sceneRegistry,
   subscribeLibraryMaterials,
   useInteractive,
@@ -10,8 +11,15 @@ import {
 } from '@pascal-app/core'
 import { useFrame, useThree } from '@react-three/fiber'
 import { useCallback, useEffect, useRef } from 'react'
-import { Box3, type Object3D, Quaternion, Vector3 } from 'three'
-import { advanceGeometryWait, GEOMETRY_WAIT_TIMEOUT } from '../../lib/daylight/geometry-wait'
+import {
+  Box3,
+  type Mesh,
+  type MeshStandardMaterial,
+  type Object3D,
+  Quaternion,
+  Vector3,
+} from 'three'
+import { scheduleDaylightTask } from '../../lib/daylight/build-task'
 import {
   flagRoomGlass,
   observeRoomContainers,
@@ -23,11 +31,12 @@ import {
   bakedRoomScene,
   feedLamps,
   lampFeeds,
+  lampGeometryKey,
   liveDoorOpenness,
   liveLevelObjects,
   liveRoomScene,
   restRoomLevels,
-  restRoomOpenings,
+  restRoomOpening,
   subscribeLampFeeds,
   syncLampEmitters,
 } from '../../lib/daylight/room-scene'
@@ -36,15 +45,18 @@ import {
   nodeRoomChanged,
   registeredRoomObjects,
   roomGeometryBusy,
-  roomInputsChanged,
 } from '../../lib/daylight/scene-changes'
-import { holdViewerFrames, requestViewerFrame } from '../../lib/frame-demand'
+import { requestViewerFrame } from '../../lib/frame-demand'
 import { pendingPerfWork } from '../../lib/perf-pending-work'
 import { heldReasons } from '../../lib/scene-visibility'
 import { isTypingTarget } from '../../lib/typing-target'
 import { useItemLightPool } from '../../store/use-item-light-pool'
 import useViewer from '../../store/use-viewer'
-import { subscribeNodeGeometryRebuilds } from '../../systems/geometry/geometry-rebuild-notifications'
+import {
+  subscribeNodeGeometryRebuilds,
+  subscribeRoomGeometryInvalidations,
+} from '../../systems/geometry/geometry-rebuild-notifications'
+import { subscribeWallRebuilds } from '../../systems/wall/wall-rebuild-notifications'
 
 export { roomInputsChanged } from '../../lib/daylight/scene-changes'
 
@@ -63,17 +75,26 @@ const navigationKeys = new Set([
 export function useDaylightRooms() {
   const scene = useThree((s) => s.scene)
   const gl = useThree((s) => s.gl)
+  const camera = useThree((s) => s.camera)
+  const wake = useRef<() => void>(() => {})
+  const tick = useRef<(frame: boolean) => number | null>(() => null)
   const pendingRef = useRef<ReturnType<typeof pendingPerfWork> | null>(null)
-  pendingRef.current ??= pendingPerfWork('daylight-rooms')
+  pendingRef.current ??= pendingPerfWork('daylight-rooms', { frames: false })
   const pending = pendingRef.current
   const state = useRef({
     invalid: true,
-    readyFrame: false,
-    elapsed: 0,
+    invalidSince: 0,
+    capped: false,
+    awaitingGeometry: false,
+    roomIds: new Set<string>(),
+    version: 0,
+    frameVersion: -1,
+    producerFrame: false,
+    readyToCommit: false,
+    navigating: false,
     job: null as ReturnType<typeof daylightRooms.prepare> | null,
-    release: null as (() => void) | null,
     heights: new WeakMap<Object3D, number>(),
-    wheelRemaining: 0,
+    wheelUntil: 0,
     pointers: new Set<number>(),
     navigationKeys: new Set<string>(),
     camera: null as Object3D | null,
@@ -88,65 +109,156 @@ export function useDaylightRooms() {
     objects: new Map<string, Object3D>(),
     refresh: true,
     emittersDirty: true,
+    lampKey: lampGeometryKey(),
     moving: false,
-    // A timeout may build before a real producer finishes. Revisit once that producer drains.
-    timedOut: false,
+    movingIds: new Set<string>(),
   })
-  const invalidate = useCallback(() => {
-    const s = state.current
-    s.invalid = true
-    s.readyFrame = false
-    s.elapsed = 0
-    s.job?.cancel()
-    s.job = null
-    s.refresh = true
-    s.release ??= holdViewerFrames('daylight-rooms')
-    pending.set(true)
-  }, [pending])
+  const invalidate = useCallback(
+    (ids?: Iterable<string>, rearm = false) => {
+      const s = state.current
+      for (const id of ids ?? registeredRoomObjects().keys()) s.roomIds.add(id)
+      if (!rearm) s.invalidSince = performance.now()
+      s.capped = false
+      s.awaitingGeometry = false
+      s.invalid = true
+      s.version++
+      s.producerFrame = false
+      s.job?.cancel()
+      s.job = null
+      s.readyToCommit = false
+      s.refresh = true
+      requestViewerFrame('daylight-readiness')
+      pending.set(true)
+      wake.current()
+    },
+    [pending],
+  )
+  const fail = useCallback(
+    (error: unknown) => {
+      const s = state.current
+      s.job?.cancel()
+      s.job = null
+      s.readyToCommit = false
+      s.invalid = false
+      pending.set(false)
+      console.error(
+        '[daylight] Room build failed; retaining previous lighting until the next edit',
+        error,
+      )
+    },
+    [pending],
+  )
+  useEffect(() => {
+    let cancel: (() => void) | null = null
+    let active = true
+    let running = false
+    const schedule = (delay = 0) => {
+      if (!active || cancel) return
+      cancel = scheduleDaylightTask(() => {
+        cancel = null
+        running = true
+        const delay = tick.current(false)
+        running = false
+        if (delay !== null) schedule(delay)
+      }, delay)
+    }
+    wake.current = () => {
+      if (running) return
+      schedule()
+    }
+    return () => {
+      active = false
+      cancel?.()
+      wake.current = () => {}
+    }
+  }, [])
   useEffect(() => {
     const materialsChanged = () => {
+      if (state.current.invalid) wake.current()
       if (state.current.emittersDirty) return
       state.current.emittersDirty = true
       requestViewerFrame('daylight-materials')
     }
+    const lampsChanged = () => {
+      materialsChanged()
+      const key = lampGeometryKey()
+      if (key === state.current.lampKey) return
+      state.current.lampKey = key
+      invalidate([])
+    }
     const transientChanged = () => {
       const nodes = useScene.getState().nodes
       const lampIds = lampNodeIds()
-      let moving = false
+      const movingIds = new Set<string>()
       for (const [id, patch] of useLiveNodeOverrides.getState().overrides) {
         const node = nodes[id as keyof typeof nodes]
-        if (node && nodeRoomChanged({ ...node, ...patch }, node, lampIds.has(id))) moving = true
+        if (node && nodeRoomChanged({ ...node, ...patch }, node, lampIds.has(id))) {
+          movingIds.add(id)
+          if (node.parentId) movingIds.add(node.parentId)
+        }
       }
       for (const id of useLiveTransforms.getState().transforms.keys()) {
         const node = nodes[id as keyof typeof nodes]
-        if (node && nodeRoomChanged(undefined, node, lampIds.has(id))) moving = true
+        if (node && nodeRoomChanged(undefined, node, lampIds.has(id))) {
+          movingIds.add(id)
+          if (node.parentId) movingIds.add(node.parentId)
+        }
       }
-      if (moving || state.current.moving) invalidate()
-      state.current.moving = moving
+      if (movingIds.size || state.current.moving)
+        invalidate(new Set([...movingIds, ...state.current.movingIds]))
+      state.current.movingIds = movingIds
+      state.current.moving = movingIds.size > 0
+      if (state.current.invalid) wake.current()
+    }
+    const geometrySettled = () => {
+      if (state.current.awaitingGeometry && !roomGeometryBusy()) invalidate([], true)
+    }
+    const geometryRebuilt = (id: string, roomShape = true) => {
+      const s = state.current
+      if (roomShape && s.roomIds.has(id) && (s.invalid || s.job || s.awaitingGeometry))
+        invalidate([], true)
+      geometrySettled()
+      // Some producers clear their pending queue after broadcasting the rebuild.
+      // Observe that event once on the next task, without restarting idle polling.
+      if (s.awaitingGeometry) wake.current()
+      materialsChanged()
     }
     const stops = [
       useScene.subscribe((next, previous) => {
+        geometrySettled()
+        if (state.current.invalid) wake.current()
         if (next.nodes !== previous.nodes || next.materials !== previous.materials)
           materialsChanged()
         if (next.nodes !== previous.nodes) {
-          if (roomInputsChanged(next.nodes, previous.nodes, lampNodeIds())) invalidate()
+          const lamps = lampNodeIds()
+          const changed = new Set<string>()
+          for (const id of new Set([...Object.keys(next.nodes), ...Object.keys(previous.nodes)])) {
+            const node = next.nodes[id as keyof typeof next.nodes]
+            const before = previous.nodes[id as keyof typeof previous.nodes]
+            if (!nodeRoomChanged(node, before, lamps.has(id))) continue
+            changed.add(id)
+            // Opening edits also rebuild their host aperture.
+            if (node?.parentId) changed.add(node.parentId)
+            if (before?.parentId) changed.add(before.parentId)
+          }
+          if (changed.size) invalidate(changed)
         }
       }),
       useLiveNodeOverrides.subscribe(transientChanged),
       useLiveTransforms.subscribe(transientChanged),
-      subscribeLampFeeds(() => {
-        state.current.emittersDirty = true
-        invalidate()
-      }),
+      subscribeLampFeeds(lampsChanged),
       useItemLightPool.subscribe((next, previous) => {
-        if (next.registrations !== previous.registrations) {
-          state.current.emittersDirty = true
-          invalidate()
-        }
+        if (next.registrations !== previous.registrations) lampsChanged()
       }),
       subscribeRoomMaterials(materialsChanged),
       subscribeLibraryMaterials(materialsChanged),
-      subscribeNodeGeometryRebuilds(materialsChanged),
+      subscribeNodeGeometryRebuilds(geometryRebuilt),
+      subscribeWallRebuilds(geometryRebuilt),
+      subscribeRoomGeometryInvalidations((id) => {
+        const node =
+          useScene.getState().nodes[id as keyof ReturnType<typeof useScene.getState>['nodes']]
+        if (node && ROOM_TYPES.has(node.type)) invalidate([id])
+      }),
       useViewer.subscribe((next, previous) => {
         if (
           next.geometryRevision !== previous.geometryRevision ||
@@ -159,17 +271,29 @@ export function useDaylightRooms() {
       }),
     ]
     const stopContainers = observeRoomContainers(scene, (child) => {
+      // Helpers and gizmos carry no room inputs. Live structure is owned by the registry;
+      // imported item subtrees can carry export tags without being building containers.
+      let relevant = false
       child.traverse((object) => {
-        if (['site', 'building', 'level'].includes(object.userData.kind)) invalidate()
+        if (
+          (object as Object3D & { isMesh?: boolean }).isMesh &&
+          (object.userData.slotId === 'glass' || hasEmission(object))
+        )
+          relevant = true
+        if (!(sceneRegistry.byType.zone?.size ?? 0) && ROOM_TYPES.has(object.userData.kind)) {
+          relevant = true
+          invalidate()
+        }
       })
-      materialsChanged()
+      if (relevant) materialsChanged()
     })
     const down = (event: PointerEvent) => state.current.pointers.add(event.pointerId)
     const up = (event: PointerEvent) => state.current.pointers.delete(event.pointerId)
     const clearInput = () => {
       state.current.pointers.clear()
       state.current.navigationKeys.clear()
-      state.current.wheelRemaining = 0
+      state.current.navigating = false
+      state.current.wheelUntil = 0
     }
     // Hosts expose no distinct keyboard-pan signal; require actual camera motion as well.
     const keyDown = (event: KeyboardEvent) => {
@@ -182,7 +306,7 @@ export function useDaylightRooms() {
     }
     const keyUp = (event: KeyboardEvent) => state.current.navigationKeys.delete(event.code)
     const wheel = () => {
-      state.current.wheelRemaining = 0.1
+      state.current.wheelUntil = performance.now() + 100
     }
     const canvas = (gl as { domElement?: HTMLElement }).domElement
     canvas?.addEventListener?.('pointerdown', down)
@@ -206,16 +330,41 @@ export function useDaylightRooms() {
       stopContainers()
       for (const stop of stops) stop()
       state.current.job?.cancel()
-      state.current.release?.()
-      state.current.release = null
       pending.set(false)
     }
   }, [scene, gl, pending, invalidate])
 
-  // Geometry and level systems finish at priorities 3–5. Read their final state in this frame.
-  useFrame(({ camera }, dt) => {
+  // Publish before atmosphere metering and every render consumer. Tasks only stage results.
+  useFrame(() => {
+    const s = state.current
+    s.frameVersion = s.version
+    if (!s.readyToCommit) return
+    tick.current(true)
+    if (!s.readyToCommit || !s.job) return
+    if (!s.capped && roomGeometryBusy()) {
+      s.readyToCommit = false
+      wake.current()
+      return
+    }
+    try {
+      daylightRooms.setDoorOpenness(s.building!.live ? liveDoorOpenness : null)
+      s.job.commit()
+      s.committed = s.building!
+      s.building = null
+      s.job = null
+      s.readyToCommit = false
+      if (!s.awaitingGeometry) s.roomIds.clear()
+      present()
+      pending.set(false)
+    } catch (error) {
+      fail(error)
+    }
+  }, -100)
+
+  tick.current = (frame) => {
     const s = state.current
     try {
+      if (s.awaitingGeometry && !roomGeometryBusy()) invalidate([], true)
       const lampDefault = useInteractive.getState().lampDefault
       if (s.registry !== sceneRegistry.revision) {
         const objects = registeredRoomObjects()
@@ -247,108 +396,130 @@ export function useDaylightRooms() {
       s.camera = camera
       s.cameraPosition.copy(camera.position)
       s.cameraQuaternion.copy(camera.quaternion)
-      const navigating = cameraMoved && (viewer.walkthroughMode || s.navigationKeys.size > 0)
+      if (frame || cameraMoved)
+        s.navigating = cameraMoved && (viewer.walkthroughMode || s.navigationKeys.size > 0)
       const interacting =
-        navigating ||
+        s.navigating ||
         s.pointers.size > 0 ||
-        s.wheelRemaining > 0 ||
+        performance.now() < s.wheelUntil ||
         viewer.inputDragging ||
         s.moving ||
         useLiveTransforms.getState().transforms.size > 0
       // cameraDragging includes transitions until rest; damping must not throttle committed edits.
-      s.wheelRemaining = Math.max(0, s.wheelRemaining - dt)
-      let levelsMoved = false
-      for (const object of s.levelObjects) {
-        if (!object) continue
-        const y = object.getWorldPosition(scratch).y
-        if (Math.abs(y - (s.heights.get(object) ?? y)) > 1e-4) levelsMoved = true
-        s.heights.set(object, y)
-      }
-      const geometryBusy = (s.invalid || s.job || s.timedOut) && roomGeometryBusy()
-      if (s.timedOut && !geometryBusy) {
-        s.timedOut = false
-        invalidate()
-      }
-      if (s.job && s.moving) invalidate()
-      if (s.invalid) {
-        s.elapsed = s.moving || levelsMoved ? 0 : advanceGeometryWait(s.elapsed, dt)
-        const timeout = s.elapsed >= GEOMETRY_WAIT_TIMEOUT
-        const busy = s.moving || levelsMoved || (geometryBusy && !timeout)
-        if (busy) s.readyFrame = false
-        else if (!s.readyFrame) s.readyFrame = true
-        else {
-          const restore = restRoomLevels(s.live, s.bakedRoot)
-          const restoreOpenings = s.live ? restRoomOpenings() : () => {}
-          try {
-            const input = s.live
-              ? liveRoomScene(lampDefault)
-              : s.bakedRoot
-                ? bakedRoomScene(s.bakedRoot, lampDefault)
-                : null
-            s.building = { live: s.live, levelObjects: [...s.levelObjects] }
-            daylightRooms.map.textureLimit = textureLimit(gl)
-            s.job = daylightRooms.prepare(
-              input ?? {
-                bounds: emptyBounds,
-                levels: [],
-                zones: [],
-                covers: [],
-                walls: [],
-                openings: [],
-                lamps: feedLamps(),
-                virtualLampsOn: lampDefault,
-              },
-            )
-            s.invalid = false
-            s.timedOut = !!geometryBusy && timeout
-          } finally {
-            restoreOpenings()
-            restore()
-          }
+      // Only rendered producer frames may observe level motion. Task observations must not
+      // consume it and mistake two checks between animation frames for a stable level.
+      if (frame) {
+        let levelsMoved = false
+        for (const object of s.levelObjects) {
+          if (!object) continue
+          const y = object.getWorldPosition(scratch).y
+          if (!s.heights.has(object) || Math.abs(y - s.heights.get(object)!) > 1e-4)
+            levelsMoved = true
+          s.heights.set(object, y)
         }
-      } else if (s.job?.advance(interacting ? 4 : 12)) {
-        daylightRooms.setDoorOpenness(s.building!.live ? liveDoorOpenness : null)
-        s.job.commit()
-        s.committed = s.building!
-        s.building = null
-        s.job = null
+        if (levelsMoved && (s.invalid || s.job)) invalidate([], true)
       }
-      if (!s.invalid && !s.job) {
-        s.release?.()
-        s.release = null
+      if (s.job && s.moving) invalidate([], true)
+      let nextTask: number | null = null
+      if (!frame && s.invalid) {
+        if (!s.producerFrame) return null
+        if (s.moving) return 100
+        if (roomGeometryBusy()) {
+          if (performance.now() - s.invalidSince < 2000) return 100
+          s.capped = true
+          s.awaitingGeometry = true
+        }
+        const restore = restRoomLevels(s.live, s.bakedRoot)
+        try {
+          const input = s.live
+            ? liveRoomScene(lampDefault)
+            : s.bakedRoot
+              ? bakedRoomScene(s.bakedRoot, lampDefault)
+              : null
+          s.building = { live: s.live, levelObjects: [...s.levelObjects] }
+          daylightRooms.map.textureLimit = textureLimit(gl)
+          s.job = daylightRooms.prepare(
+            input ?? {
+              bounds: emptyBounds,
+              levels: [],
+              zones: [],
+              covers: [],
+              walls: [],
+              openings: [],
+              lamps: feedLamps(),
+              virtualLampsOn: lampDefault,
+            },
+            { sliced: true, restOpening: s.live ? restRoomOpening : undefined },
+          )
+          s.invalid = false
+          nextTask = 0
+        } finally {
+          restore()
+          s.lampKey = lampGeometryKey()
+        }
+      } else if (!frame && s.job && !s.readyToCommit) {
+        if (!s.capped && roomGeometryBusy()) {
+          if (performance.now() - s.invalidSince < 2000) return 100
+          s.capped = true
+          s.awaitingGeometry = true
+        }
+        // Snapshot chunks read assembled coordinates, but always restore presentation before
+        // yielding to input or a render. Opening leaves are restored per copied opening.
+        const restore = restRoomLevels(s.live, s.bakedRoot)
+        let ready = false
+        try {
+          ready = s.job.advance(interacting ? 3 : 8)
+        } finally {
+          restore()
+        }
+        // A resting engine may render synchronously when requested. Never publish while
+        // the live scene is still in the temporary assembled pose used by the snapshot.
+        if (ready) {
+          s.readyToCommit = true
+          requestViewerFrame('daylight-commit')
+        } else nextTask = 0
       }
       pending.set(s.invalid || !!s.job)
-      if (!s.committed) return
-      const levels = daylightRooms.levels
-      const presentedLevels = s.committed.levelObjects
-      const offsets = presentedLevels.map((object, index) =>
-        object ? object.getWorldPosition(scratch).y - (levels[index]?.y ?? 0) : 0,
-      )
-      const shown = presentedLevels.map((object) => !!object && presented(object))
-      const focus = selectedFocusLevel()
-      daylightRooms.setLevelPresentation(
-        offsets,
-        shown,
-        presentedLevels.map((object) => !!object && object === focus),
-      )
-      daylightRooms.cameraY.value = camera.position.y
-      const lit = litFeedKeys()
-      if (daylightRooms.setLampStates((lamp) => (lamp.itemId ? lit.has(lamp.itemId) : lampDefault)))
-        syncLampEmitters()
-      daylightRooms.updateDoors(s.committed.live ? liveDoorOpenness : null)
+      if (frame) present()
+      return nextTask
     } catch (error) {
-      s.job?.cancel()
-      s.job = null
-      s.release?.()
-      s.release = null
-      s.invalid = false
-      s.timedOut = false
-      pending.set(false)
-      console.error(
-        '[daylight] Room build failed; retaining previous lighting until the next edit',
-        error,
-      )
+      fail(error)
+      return null
     }
+  }
+
+  function present() {
+    const s = state.current
+    if (!s.committed) return
+    const levels = daylightRooms.levels
+    const presentedLevels = s.committed.levelObjects
+    const offsets = presentedLevels.map((object, index) =>
+      object ? object.getWorldPosition(scratch).y - (levels[index]?.y ?? 0) : 0,
+    )
+    const shown = presentedLevels.map((object) => !!object && presented(object))
+    const focus = selectedFocusLevel()
+    daylightRooms.setLevelPresentation(
+      offsets,
+      shown,
+      presentedLevels.map((object) => !!object && object === focus),
+    )
+    daylightRooms.cameraY.value = camera.position.y
+    const lit = litFeedKeys()
+    if (
+      daylightRooms.setLampStates((lamp) =>
+        lamp.itemId ? lit.has(lamp.itemId) : useInteractive.getState().lampDefault,
+      )
+    )
+      syncLampEmitters()
+    daylightRooms.updateDoors(s.committed.live ? liveDoorOpenness : null)
+  }
+
+  // Producers finish at priorities 3–5. Keep presentation and registry checks on frames too.
+  useFrame(() => {
+    tick.current(true)
+    const s = state.current
+    if (s.frameVersion === s.version) s.producerFrame = true
+    if (s.invalid && s.producerFrame) wake.current()
   }, 7)
 }
 
@@ -422,4 +593,12 @@ function textureLimit(gl: unknown): number {
     backend?.device?.limits?.maxTextureDimension2D ??
     (backend?.gl?.getParameter(backend.gl.MAX_TEXTURE_SIZE) as number | undefined)
   return limit && limit > 0 ? limit : DEFAULT_TEXTURE_LIMIT
+}
+
+function hasEmission(object: Object3D): boolean {
+  const material = (object as Mesh).material
+  return (Array.isArray(material) ? material : [material]).some((material) => {
+    const emission = (material as MeshStandardMaterial | undefined)?.emissive
+    return emission && (emission.r > 0 || emission.g > 0 || emission.b > 0)
+  })
 }

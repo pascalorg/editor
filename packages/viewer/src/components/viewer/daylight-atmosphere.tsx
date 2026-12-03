@@ -11,6 +11,7 @@ import {
   type RenderTarget,
   type WebGPURenderer,
 } from 'three/webgpu'
+import { daylightAdaptationAlpha } from '../../lib/daylight/adaptation'
 import type { DaylightAtmosphereSource } from '../../lib/daylight/look'
 import { installDaylightMaterialHooks } from '../../lib/daylight/material-hooks'
 import { restoreLampEmitters } from '../../lib/daylight/room-scene'
@@ -314,6 +315,7 @@ export function DaylightAtmosphere() {
   useFrame(({ camera, invalidate }, delta) => {
     try {
       const dt = Math.min(delta, 0.1)
+      const adaptation = daylightAdaptationAlpha(delta)
       // The ground must be fully fogged before the far plane clips it (no hard horizon line).
       source.fogEnd = Math.min(FOG_END, camera.far * 0.9)
       source.fogStart = Math.min(FOG_START, source.fogEnd * 0.1)
@@ -338,7 +340,7 @@ export function DaylightAtmosphere() {
         MathUtils.clamp(Math.log2(METER_REF / Math.max(E, 1e-4)) * 0.6 + bias, -0.5, max)
       const indoorEV = (E: number) => meterEV(E, INTERIOR_EV, INTERIOR_BIAS_EV)
       const target = inside ? indoorEV(viewed.sceneE) : meterEV(viewed.sceneE, 2.2)
-      meter.current.ev += (target - meter.current.ev) * Math.min(1, dt * 3)
+      meter.current.ev += (target - meter.current.ev) * adaptation
       source.exposure = 2 ** meter.current.ev
       // Glows (window panes, lamp shades) stay out of the night exposure lift.
       daylightUniforms.glowComp.value = 1 / 2 ** Math.max(0, meter.current.ev - 0.5)
@@ -350,7 +352,7 @@ export function DaylightAtmosphere() {
           ? 1
           : 2 ** (-LAMP_VIEW_COMP * Math.max(0, meter.current.ev - indoorEV(viewed.roomsE)))
       const shown = daylightRooms.lampView.value as number
-      daylightRooms.lampView.value = shown + (lampView - shown) * Math.min(1, dt * 3)
+      daylightRooms.lampView.value = shown + (lampView - shown) * adaptation
       // Eye-like chromatic adaptation (von Kries): divide out the illuminant where the camera is,
       // partially (golden hour and lamplight keep some warmth), luminance-preserving; a bit less
       // at night (moonlight stays blue-ish).
@@ -370,8 +372,8 @@ export function DaylightAtmosphere() {
         wbTarget.clampScalar(0.5, 2)
         wbTarget.divideScalar(0.2126 * wbTarget.x + 0.7152 * wbTarget.y + 0.0722 * wbTarget.z)
       }
-      source.whiteBalance.lerp(wbTarget, Math.min(1, dt * 2))
-      // Exposure and white balance adapt over seconds: an on-demand loop draws until they arrive.
+      source.whiteBalance.lerp(wbTarget, adaptation)
+      // An on-demand loop keeps drawing until exposure, lamp compensation and white balance settle.
       const adapting =
         Math.abs(target - meter.current.ev) > 0.01 ||
         Math.abs(lampView - (daylightRooms.lampView.value as number)) > 0.005 ||

@@ -42,6 +42,7 @@ import {
 } from '../../lib/reveal-schedule'
 import { revealWipeLevelOf } from '../../lib/reveal-wipe'
 import useViewer from '../../store/use-viewer'
+import { subscribeRoomGeometryInvalidations } from '../geometry/geometry-rebuild-notifications'
 import { GeometrySystem } from '../geometry/geometry-system'
 import { heldLevelY } from '../level/level-hold'
 import { LevelSystem } from '../level/level-system'
@@ -2451,6 +2452,8 @@ describe('an opening and its wall', () => {
       useScene.getState().createNode(wall, levelId!)
       useScene.getState().createNode(pane, wall.id as AnyNodeId)
     })
+    const roomChanges: string[] = []
+    const stopRooms = subscribeRoomGeometryInvalidations((id) => roomChanges.push(id))
     const marks: number[] = []
     const markDirty = useScene.getState().markDirty
     useScene.setState({
@@ -2470,8 +2473,10 @@ describe('an opening and its wall', () => {
       }
       expect(turn).not.toBeNull()
       expect(marks).toContain(turn!)
+      expect(roomChanges).toEqual([wall.id])
     } finally {
       stop()
+      stopRooms()
     }
   })
 

@@ -92,9 +92,27 @@ test('a delayed daylight rebuild extends the real receipt beyond geometry and re
   expect(mutation.stderr.toString()).toContain('settled before daylight rebuild')
 })
 
-test('the daylight hook registers an edit before its delayed signature poll and clears after building', () => {
+const daylightTasks = `
+  const tasks = [];
+  globalThis.scheduler = { postTask: (callback, { signal, delay }) => {
+    tasks.push({ callback, signal, due: performance.now() + delay });
+    return Promise.resolve();
+  } };
+  function runDaylightTasks() {
+    for (let count = 0; count < 1000; count++) {
+      const index = tasks.findIndex(task => task.due <= performance.now() + 1);
+      if (index < 0) return;
+      const task = tasks.splice(index, 1)[0];
+      if (!task.signal.aborted) task.callback();
+    }
+    throw Error('daylight tasks never became idle');
+  }
+`
+
+test('the daylight hook registers an edit immediately and clears after task completion and a frame', () => {
   const here = (file: string) => JSON.stringify(path.resolve(import.meta.dir, file))
   const script = `
+    ${daylightTasks}
     globalThis.window = globalThis;
     globalThis.location = { search: '?perf' };
     globalThis.requestAnimationFrame = () => 0;
@@ -107,6 +125,8 @@ test('the daylight hook registers an edit before its delayed signature poll and 
     const { perfPendingWork } = await import(${here('perf-pending-work.ts')});
     function Probe() { useDaylightRooms(); return null; }
     const renderer = await create(createElement(Probe));
+    await renderer.advanceFrames(2, 0.1);
+    runDaylightTasks();
     await renderer.advanceFrames(10, 0.1);
     if (perfPendingWork.sources().length) throw new Error('initial build never completed');
     sceneRegistry.byType.zone.add('zone_perf');
@@ -114,6 +134,7 @@ test('the daylight hook registers an edit before its delayed signature poll and 
     if (!perfPendingWork.sources().includes('daylight-rooms')) throw new Error('edit not registered before poll');
     await renderer.advanceFrames(1, 0.1);
     if (!perfPendingWork.sources().includes('daylight-rooms')) throw new Error('edit cleared before rebuild');
+    runDaylightTasks();
     await renderer.advanceFrames(20, 0.1);
     if (perfPendingWork.sources().length) throw new Error('room rebuild never completed');
     await renderer.unmount();
@@ -274,6 +295,7 @@ test('material texture loading delays visual settle and cache disposal releases 
 
 test('daylight registers deferred and dirty-geometry work, clears unchanged inputs, errors and unmount', () =>
   runPerf(`
+  ${daylightTasks}
   const { create, act } = await import('@react-three/test-renderer');
   const { createElement } = await import('react');
   const { sceneRegistry, useScene } = await import('@pascal-app/core');
@@ -283,9 +305,12 @@ test('daylight registers deferred and dirty-geometry work, clears unchanged inpu
   const renderer = await create(createElement(Probe));
   await renderer.advanceFrames(1, 0.1);
   assert(work.perfPendingWork.sources().includes('daylight-rooms'), 'settle frame did not register build');
+  runDaylightTasks();
   await renderer.advanceFrames(10, 0.1);
   assert(work.perfPendingWork.size === 0, 'initial build leaked');
   useScene.setState({ nodes: { wall_perf: { id: 'wall_perf', type: 'wall' } }, dirtyNodes: new Set() });
+  await renderer.advanceFrames(2, 0.1);
+  runDaylightTasks();
   await renderer.advanceFrames(10, 0.1);
   // The semantic edit completed; release the invalidation token.
   assert(work.perfPendingWork.size === 0, 'semantic build did not clear');
@@ -299,8 +324,8 @@ test('daylight registers deferred and dirty-geometry work, clears unchanged inpu
   const failing = await create(createElement(Probe));
   const prepare = daylightRooms.prepare;
   daylightRooms.prepare = () => { throw Error('build failed'); };
-  const frameState = failing.scene.instance.__r3f.root.getState();
-  try { for (let i = 0; i < 2; i++) for (const subscriber of frameState.internal.subscribers) subscriber.ref.current(frameState, 0.5); } catch {}
+  await failing.advanceFrames(2, 0.1);
+  runDaylightTasks();
   daylightRooms.prepare = prepare;
   assert(work.perfPendingWork.size === 0, 'failed build leaked pending work');
   await failing.unmount();
@@ -404,3 +429,23 @@ test('perf-off producer tokens are shared no-ops and shadow frames do not scan l
   )
   if (result.exitCode !== 0) throw Error(result.stderr.toString())
 })
+
+test('daylight perf tracking does not hold frames while waiting or building', () =>
+  runPerf(`
+  const { areViewerFramesHeld } = await import('./frame-demand.ts');
+  const { pendingFrameWork } = await import('../components/viewer/index.tsx');
+  const baseline = pendingFrameWork();
+  const daylight = work.pendingPerfWork('daylight-rooms', { frames: false });
+  daylight.set(true); await Promise.resolve();
+  assert(work.perfPendingWork.sources().includes('daylight-rooms'), 'daylight lost pending tracking');
+  assert(!areViewerFramesHeld(), 'daylight diagnostics acquired a frame hold');
+  assert(pendingFrameWork() === baseline, 'daylight diagnostics pumped pending frames');
+  const producer = work.pendingPerfWork('geometry');
+  producer.set(true); await Promise.resolve();
+  assert(areViewerFramesHeld(), 'geometry producer lost its own demand');
+  assert(pendingFrameWork() > baseline, 'geometry producer lost pending frames');
+  producer.set(false); await Promise.resolve();
+  assert(!areViewerFramesHeld(), 'daylight retained geometry frame hold');
+  daylight.set(false); await Promise.resolve();
+  assert(work.perfPendingWork.size === 0, 'daylight token leaked');
+`))

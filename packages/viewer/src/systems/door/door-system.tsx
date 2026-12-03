@@ -7,6 +7,7 @@ import {
   getLibraryMaterialsVersion,
   getOpeningWallPlacement,
   getWallThickness,
+  nodeGeometryChanged,
   nodeRegistry,
   resolveOpeningFrameDepth,
   sceneRegistry,
@@ -318,6 +319,8 @@ export const DoorSystem = () => {
   return null
 }
 
+const roomNodes = new WeakMap<THREE.Mesh, DoorNode>()
+
 export function updateDoorMesh(
   rawNode: DoorNode,
   mesh: THREE.Mesh,
@@ -377,6 +380,8 @@ export function updateDoorMesh(
     operationState,
   })
 
+  const roomShape = nodeGeometryChanged(normalized, roomNodes.get(mesh), 'structure')
+  roomNodes.set(mesh, normalized)
   const appKey = appearanceSignature(normalized, appearance)
   const staticKey = doorStaticSignature(
     normalized,
@@ -403,7 +408,7 @@ export function updateDoorMesh(
     if (mesh.userData.__doorPoseKey !== poseKey) {
       mesh.userData.__doorPoseKey = poseKey
       if (!(normalized.id in useInteractive.getState().doorAnimations)) {
-        notifyNodeGeometryRebuilt(normalized.id)
+        notifyNodeGeometryRebuilt(normalized.id, false)
       }
     }
     syncDoorCutout(normalized, mesh)
@@ -439,7 +444,7 @@ export function updateDoorMesh(
     mesh.userData.__doorStaticKey = staticKey
     mesh.userData.__doorPoseKey = poseKey
     mesh.userData.__doorAppearanceKey = appKey
-    notifyNodeGeometryRebuilt(normalized.id)
+    notifyNodeGeometryRebuilt(normalized.id, roomShape)
   }
 
   syncDoorCutout(normalized, mesh)

@@ -6,19 +6,26 @@ export type PendingWorkEvent = { source: string; pending: boolean; at: number }
 /** Owner tokens prevent one producer from clearing another producer with the same name. */
 export class PendingWorkRegistry {
   private owners = new Map<object, string>()
+  private frameOwners = new Set<object>()
   private listeners = new Set<(event: PendingWorkEvent) => void>()
   revision = 0
 
   constructor(private now: () => number = () => performance.now()) {}
 
-  begin(source: string): () => void {
+  begin(source: string, frames = true): () => void {
     const owner = {}
     this.owners.set(owner, source)
+    if (frames) this.frameOwners.add(owner)
     this.emit(source, true)
     return () => {
       if (!this.owners.delete(owner)) return
+      this.frameOwners.delete(owner)
       this.emit(source, this.sources().includes(source))
     }
+  }
+
+  get needsFrames(): boolean {
+    return this.frameOwners.size > 0
   }
 
   get size(): number {
@@ -54,7 +61,7 @@ if (PERF_OVERLAY_ENABLED) {
     // registration before allowing that draw to read or clear its token.
     queueMicrotask(() => {
       queued = false
-      if (perfPendingWork.size) release ??= holdViewerFrames('perf-pending')
+      if (perfPendingWork.needsFrames) release ??= holdViewerFrames('perf-pending')
       else {
         release?.()
         release = undefined
@@ -64,13 +71,13 @@ if (PERF_OVERLAY_ENABLED) {
 }
 
 /** An idempotent pending flag owned by one mounted producer. No work outside ?perf. */
-export function pendingPerfWork(source: string) {
+export function pendingPerfWork(source: string, { frames = true }: { frames?: boolean } = {}) {
   if (!PERF_OVERLAY_ENABLED) return idlePendingWork
   let finish: (() => void) | undefined
   return {
     set(pending: boolean) {
       if (!PERF_OVERLAY_ENABLED) return
-      if (pending) finish ??= perfPendingWork.begin(source)
+      if (pending) finish ??= perfPendingWork.begin(source, frames)
       else {
         finish?.()
         finish = undefined

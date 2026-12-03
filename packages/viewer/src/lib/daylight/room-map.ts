@@ -91,6 +91,8 @@ export type TileCells = {
   cells: Uint16Array
   /** Every cell of the tile itself holds the same value (no edge inside). */
   uniform: boolean
+  /** Immutable strip identity, retained when its exact raster inputs are unchanged. */
+  revision?: object
 }
 
 type Cluster = {
@@ -153,6 +155,8 @@ export class RoomMap {
   }
   private levelData = new Float32Array(8)
 
+  private rows = new Map<string, { key: string; cells: Uint16Array }>()
+  reusedRows = 0
   builtRows = 0
 
   /** Transfer CPU state and texture values without replacing shader node identities. */
@@ -169,6 +173,7 @@ export class RoomMap {
   }
 
   dispose() {
+    this.rows.clear()
     for (const node of Object.values(this.u))
       if (node.value instanceof DataTexture) node.value.dispose()
   }
@@ -193,8 +198,12 @@ export class RoomMap {
     rooms: MapRoom[],
     onTile?: (tile: TileCells) => void | Generator<void>,
     walls: MapWalls[] = [],
+    previous?: RoomMap,
   ): Generator<void> {
     this.builtRows = 0
+    this.reusedRows = 0
+    const previousRows = previous?.rows
+    this.rows = new Map()
     this.levels = levels.map((l) => ({ y: l.y, building: l.building, clusters: [] }))
     this.order = levels
       .map((_, i) => i)
@@ -389,28 +398,48 @@ export class RoomMap {
           const cj0 = tz * TILE - MARGIN
           const x0 = this.originX + ci0 * CELL
           const z0 = this.originZ + cj0 * CELL
-          strip.fill(0)
-          for (const ri of [...inRow].sort((a, b) => area[b]! - area[a]! || a - b))
-            rasterize(used[ri]!, ri + 1, strip, stride, rowH, x0, z0)
-          // Growth only fills empty cells: inside a big room there are none.
-          if (strip.includes(0)) {
-            const rowWalls = wallRows[li]!.get(tz)
-            if (rowWalls) {
-              wallStrip.fill(0)
-              for (let w = 0; w < rowWalls.length; w += 2)
-                markWall(
-                  footprints[rowWalls[w]!]!,
-                  rowWalls[w + 1]!,
-                  wallStrip,
-                  stride,
-                  rowH,
-                  x0,
-                  z0,
-                )
+          const rowWalls = wallRows[li]!.get(tz)
+          const orderedRooms = [...inRow].sort((a, b) => area[b]! - area[a]! || a - b)
+          // Include exact dependencies, not a lossy hash: overlapping rooms and moved walls
+          // must invalidate both sides of the boundary, including the dilation margin.
+          const wallValues: number[] = []
+          if (rowWalls)
+            for (let w = 0; w < rowWalls.length; w += 2) {
+              const values = footprints[rowWalls[w]!]!,
+                at = rowWalls[w + 1]!
+              for (let k = at; k < at + 6; k++) wallValues.push(values[k]!)
             }
-            dilate(strip, scratch, stride, rowH, rowWalls ? wallStrip : undefined)
+          const key = JSON.stringify([orderedRooms.map((ri) => [ri, used[ri]]), wallValues])
+          const address = `${li}|${x0}|${z0}|${stride}`
+          const cached = previousRows?.get(address)
+          if (cached?.key === key) {
+            strip.set(cached.cells)
+            this.rows.set(address, cached)
+            this.reusedRows++
+          } else {
+            strip.fill(0)
+            for (const ri of orderedRooms) rasterize(used[ri]!, ri + 1, strip, stride, rowH, x0, z0)
+            // Growth only fills empty cells: inside a big room there are none.
+            if (strip.includes(0)) {
+              if (rowWalls) {
+                wallStrip.fill(0)
+                for (let w = 0; w < rowWalls.length; w += 2)
+                  markWall(
+                    footprints[rowWalls[w]!]!,
+                    rowWalls[w + 1]!,
+                    wallStrip,
+                    stride,
+                    rowH,
+                    x0,
+                    z0,
+                  )
+              }
+              dilate(strip, scratch, stride, rowH, rowWalls ? wallStrip : undefined)
+            }
+
+            this.rows.set(address, { key, cells: strip.slice() })
+            this.builtRows++
           }
-          this.builtRows++
           yield
           for (let tx = tx0; tx <= tx1; tx++) {
             const t = (tz - tz0) * cluster.tw + (tx - tx0)
@@ -454,6 +483,7 @@ export class RoomMap {
               j0: MARGIN,
               cells: strip,
               uniform: same,
+              revision: this.rows.get(address),
             })
             if (visits) yield* visits
             yield

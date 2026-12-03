@@ -106,6 +106,15 @@ export function feedLamps(): RoomLamp[] {
   return lamps
 }
 
+/** Feed registration/remounts are relevant only when their actual light geometry changes. */
+export function lampGeometryKey(): string {
+  return JSON.stringify(
+    feedLamps()
+      .map(({ on: _on, ...lamp }) => lamp)
+      .sort((a, b) => (a.itemId ?? '').localeCompare(b.itemId ?? '')),
+  )
+}
+
 /** A spot's cone, as the light pools read it (half-angle = angle / 2, penumbra = softness). */
 function lampSpot(light: LampFeedLight): RoomLamp['spot'] {
   const direction = new Vector3(...(light.spot?.direction ?? [0, -1, 0]))
@@ -294,37 +303,43 @@ export function restRoomLevels(live: boolean, root: Object3D | null): () => void
 
 /** Read closed apertures even while their leaves animate; restore before anything renders. */
 export function restRoomOpenings(): () => void {
-  const saved: (() => void)[] = []
-  const roots: Object3D[] = []
-  const nodes = useScene.getState().nodes
+  const restores: (() => void)[] = []
   for (const kind of OPENING_TYPES)
     for (const id of sceneRegistry.byType[kind] ?? []) {
-      const object = sceneRegistry.nodes.get(id),
-        node = nodes[id as AnyNodeId]
-      if (!object || !node) continue
-      roots.push(object)
-      object.traverse((part) => {
-        const position = part.position.clone(),
-          quaternion = part.quaternion.clone(),
-          scale = part.scale.clone()
-        saved.push(() => {
-          part.position.copy(position)
-          part.quaternion.copy(quaternion)
-          part.scale.copy(scale)
-        })
-      })
-      if (node.type === 'window') poseWindowMovingParts(node, object, 0)
-      if (node.type === 'door') {
-        poseDoorMovingParts(node, object, 0)
-        object.traverse((part) => {
-          if (part.userData.pascalSwingLeaf) part.rotation.set(0, 0, 0)
-        })
-      }
-      object.updateWorldMatrix(true, true)
+      const object = sceneRegistry.nodes.get(id)
+      if (object) restores.push(restRoomOpening(object, id))
     }
   return () => {
+    for (const restore of restores) restore()
+  }
+}
+
+/** Pose just the opening being copied, and restore it before the task yields. */
+export function restRoomOpening(object: Object3D, id?: string): () => void {
+  const node = id ? useScene.getState().nodes[id as AnyNodeId] : undefined
+  if (!node) return () => {}
+  const saved: (() => void)[] = []
+  object.traverse((part) => {
+    const position = part.position.clone(),
+      quaternion = part.quaternion.clone(),
+      scale = part.scale.clone()
+    saved.push(() => {
+      part.position.copy(position)
+      part.quaternion.copy(quaternion)
+      part.scale.copy(scale)
+    })
+  })
+  if (node.type === 'window') poseWindowMovingParts(node, object, 0)
+  if (node.type === 'door') {
+    poseDoorMovingParts(node, object, 0)
+    object.traverse((part) => {
+      if (part.userData.pascalSwingLeaf) part.rotation.set(0, 0, 0)
+    })
+  }
+  object.updateWorldMatrix(true, true)
+  return () => {
     for (const restore of saved) restore()
-    for (const object of roots) object.updateWorldMatrix(true, true)
+    object.updateWorldMatrix(true, true)
   }
 }
 

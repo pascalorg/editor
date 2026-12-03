@@ -324,7 +324,22 @@ describe('ViewerEngine', () => {
     }
   })
 
-  test('daylight holds an on-demand engine from invalidation through dirty timeout and sliced commit', async () => {
+  test('daylight lets an on-demand engine rest during readiness and task work, then wakes for publication', async () => {
+    const tasks: { callback: () => void; signal: AbortSignal; due: number }[] = []
+    stubGlobal('scheduler', {
+      postTask(callback: () => void, { signal, delay }: { signal: AbortSignal; delay: number }) {
+        tasks.push({ callback, signal, due: nowMs + delay })
+        return Promise.resolve()
+      },
+    })
+    const clock = spyOn(performance, 'now').mockImplementation(() => nowMs)
+    const advanceDaylight = (until: number) => {
+      while (nowMs < until) {
+        advanceRaf(Math.min(until, nowMs + 20))
+        const index = tasks.findIndex((task) => !task.signal.aborted && task.due <= nowMs)
+        if (index >= 0) tasks.splice(index, 1)[0]!.callback()
+      }
+    }
     const previousScene = useScene.getState()
     const previousWall = sceneRegistry.nodes.get('wall_waiting')
     sceneRegistry.nodes.set('wall_waiting', new Group())
@@ -344,8 +359,8 @@ describe('ViewerEngine', () => {
     let allowCommit = false
     let committed = false
     const original = daylightRooms.prepare.bind(daylightRooms)
-    const prepare = spyOn(daylightRooms, 'prepare').mockImplementation((input) => {
-      const job = original(input)
+    const prepare = spyOn(daylightRooms, 'prepare').mockImplementation((input, options) => {
+      const job = original(input, options)
       const advance = job.advance,
         commit = job.commit
       job.advance = () => allowCommit && advance()
@@ -369,19 +384,23 @@ describe('ViewerEngine', () => {
         subscriber.ref.current(frameState, dt)
     })
     try {
-      advanceRaf(1900)
+      advanceDaylight(1900)
       expect(prepare).not.toHaveBeenCalled()
-      expect(engine.getFrameDemandState().resting).toBe(false)
-      advanceRaf(4000)
+      expect(engine.getFrameDemandState().resting).toBe(true)
+      useScene.setState({ dirtyNodes: new Set() })
+      const draws = renderer.render.mock.calls.length
+      advanceDaylight(4000)
       expect(prepare).toHaveBeenCalledTimes(1)
       expect(committed).toBe(false)
-      expect(rafQueue.size).toBeGreaterThan(0)
+      expect(rafQueue.size).toBe(0)
+      expect(renderer.render.mock.calls.length).toBe(draws)
       allowCommit = true
-      advanceRaf(4060)
+      advanceDaylight(4060)
       expect(committed).toBe(true)
-      advanceRaf(6000)
+      advanceDaylight(6000)
       expect(engine.getFrameDemandState().resting).toBe(true)
     } finally {
+      clock.mockRestore()
       stop()
       prepare.mockRestore()
       await mounted.unmount()

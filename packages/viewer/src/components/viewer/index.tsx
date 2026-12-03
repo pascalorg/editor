@@ -265,10 +265,10 @@ export function pendingSceneBuildCount(): number {
   return count
 }
 
-const pendingFrameWork = () =>
+export const pendingFrameWork = () =>
   pendingSceneBuildCount() +
   getPendingWallRebuildCount() +
-  (PERF_OVERLAY_ENABLED ? perfPendingWork.size : 0)
+  (PERF_OVERLAY_ENABLED && perfPendingWork.needsFrames ? 1 : 0)
 
 function hasCommittedSceneRoot() {
   const { nodes, rootNodeIds } = useScene.getState()

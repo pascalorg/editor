@@ -77,6 +77,7 @@ import {
   setRevealWipe,
 } from '../../lib/reveal-wipe'
 import useViewer from '../../store/use-viewer'
+import { invalidateRoomGeometry } from '../geometry/geometry-rebuild-notifications'
 import { releaseLevel, setHeldLevelY } from '../level/level-hold'
 import { getLevelPresentationY } from '../level/level-utils'
 import { ConstructionDust } from './construction-dust'
@@ -514,7 +515,10 @@ function released(candidate: RevealCandidate) {
   notifyPending(candidate.id)
   if (candidate.style !== 'cut') return
   const hostId = useScene.getState().nodes[candidate.id as AnyNodeId]?.parentId as AnyNodeId | null
-  if (hostId) useScene.getState().markDirty(hostId)
+  if (hostId) {
+    invalidateRoomGeometry(hostId)
+    useScene.getState().markDirty(hostId)
+  }
 }
 
 function subscribePending(id: string, listener: () => void): () => void {
