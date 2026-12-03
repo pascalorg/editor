@@ -306,12 +306,13 @@ export function SliderControl({
           })
         : null
       const bare = parseSliderBareValue(text, locale)
-      const stored = parsed ?? (bare === null ? null : toStored(bare))
-      return stored === null
-        ? null
-        : clamp(toStored(Number.parseFloat(toDisplay(stored).toFixed(precision))))
+      // A bare number is in the display unit, so it rounds there. A measurement typed with its
+      // own unit is kept exactly: rounding it in the display unit would move it (`1 m` read as
+      // `3.28 ft` stores 0.999744 m).
+      if (bare !== null) return clamp(toStored(Number.parseFloat(bare.toFixed(precision))))
+      return parsed === null ? null : clamp(parsed)
     },
-    [unit, parseUnit, locale, isImperial, toStored, clamp, toDisplay, precision],
+    [unit, parseUnit, locale, isImperial, toStored, clamp, precision],
   )
 
   const submitValue = useCallback(() => {
@@ -354,16 +355,30 @@ export function SliderControl({
       } else if (e.key === 'Escape') {
         cancelEdit()
       } else if (e.key === 'ArrowUp' || e.key === 'ArrowDown') {
+        // Nudge the draft only: Enter or blur commits it once and Escape discards it.
         e.preventDefault()
         inputDirtyRef.current = true
         const direction = e.key === 'ArrowUp' ? 1 : -1
         const adjustedStep = getAdjustedStep(step, e)
-        const newV = applyDisplayDelta(value, direction * adjustedStep, adjustedStep)
-        onChange(newV)
+        const draft = parseInputValue(inputValue) ?? value
+        const newV = applyDisplayDelta(draft, direction * adjustedStep, adjustedStep)
+        if (previewWhileTyping) onChange(newV)
         setInputValue(formatDisplay(toDisplay(newV)))
       }
     },
-    [submitValue, cancelEdit, value, step, applyDisplayDelta, onChange, toDisplay, formatDisplay],
+    [
+      submitValue,
+      cancelEdit,
+      inputValue,
+      parseInputValue,
+      value,
+      step,
+      applyDisplayDelta,
+      previewWhileTyping,
+      onChange,
+      toDisplay,
+      formatDisplay,
+    ],
   )
 
   const displayValue = toDisplay(shown)
