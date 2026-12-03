@@ -10,6 +10,7 @@ import {
 } from '@pascal-app/core'
 import {
   BuildPanelAdvancedSection,
+  BuildPanelPlacementSection,
   BuildPanelRoomsSection,
   BuildPanelSection,
   BuildToolGrid,
@@ -268,6 +269,7 @@ export function BuildTab() {
                     activateBuildTool('wall')
                 }}
               />
+              <BuildPanelPlacementSection />
               <BuildPanelSection
                 id="add"
                 title={i18n._({ id: 'app.buildTab.addToRooms', message: 'Add to rooms' })}

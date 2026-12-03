@@ -1,9 +1,21 @@
 'use client'
 
-import { type PascalI18n, usePascalI18n } from '@pascal-app/core'
+import {
+  type BuildingNode,
+  type LevelNode,
+  type PascalI18n,
+  useLocale,
+  usePascalI18n,
+  useScene,
+} from '@pascal-app/core'
+import { useViewer } from '@pascal-app/viewer'
+import { localizedLevelName } from '@pascal-app/viewer/ui'
 import { ChevronRight } from 'lucide-react'
 import { type ComponentPropsWithoutRef, type ReactNode, useEffect, useState } from 'react'
+import { useShallow } from 'zustand/react/shallow'
+import { PLACEMENT_MODES } from '../../../lib/placement-mode'
 import { cn } from '../../../lib/utils'
+import useEditor, { type PlacementMode } from '../../../store/use-editor'
 import {
   selectWallKind,
   useWallKind,
@@ -355,5 +367,92 @@ function BuildPanelWallKinds() {
         {wallKindHelp(kind, i18n)}
       </p>
     </div>
+  )
+}
+
+/**
+ * Where Build tools place. On level shows the level things go on, follows the
+ * viewer's level and can pick another; Free placement goes wherever the cursor
+ * points, on the level of what it hits.
+ */
+export function BuildPanelPlacementSection() {
+  const i18n = usePascalI18n()
+  const placementMode = useEditor((state) => state.placementMode)
+  const setPlacementMode = useEditor((state) => state.setPlacementMode)
+  return (
+    <BuildPanelSection
+      id="placement"
+      title={i18n._({ id: 'editor.buildPanel.placement.title', message: 'Placement' })}
+    >
+      <div className="flex flex-col gap-2">
+        <SegmentedControl
+          onChange={setPlacementMode}
+          options={PLACEMENT_MODES.map((mode) => ({
+            value: mode,
+            label: placementModeLabel(mode, i18n),
+          }))}
+          value={placementMode}
+        />
+        {placementMode === 'level' ? <PlacementLevelPicker /> : null}
+        <p className="px-0.5 text-[11.5px] text-muted-foreground leading-relaxed">
+          {placementMode === 'level'
+            ? i18n._({
+                id: 'editor.buildPanel.placement.levelHelp',
+                message: 'Doors, windows and items go on this level only.',
+              })
+            : i18n._({
+                id: 'editor.buildPanel.placement.freeHelp',
+                message:
+                  'Doors and windows go on the wall you point at, on whatever level it stands.',
+              })}
+        </p>
+      </div>
+    </BuildPanelSection>
+  )
+}
+
+function placementModeLabel(mode: PlacementMode, i18n: PascalI18n): string {
+  if (mode === 'free') {
+    return i18n._({ id: 'editor.buildPanel.placement.free', message: 'Free placement' })
+  }
+  return i18n._({ id: 'editor.buildPanel.placement.level', message: 'On level' })
+}
+
+/** The level On level places on: the viewer's level, and picking one here selects it there. */
+function PlacementLevelPicker() {
+  const i18n = usePascalI18n()
+  const locale = useLocale()
+  const levelId = useViewer((state) => state.selection.levelId)
+  const buildingId = useViewer((state) => state.selection.buildingId)
+  const levels = useScene(
+    useShallow((state) => {
+      const building = buildingId
+        ? state.nodes[buildingId]
+        : Object.values(state.nodes).find((node) => node?.type === 'building')
+      if (building?.type !== 'building') return [] as LevelNode[]
+      return (building as BuildingNode).children
+        .map((id) => state.nodes[id])
+        .filter((node): node is LevelNode => node?.type === 'level')
+        .sort((a, b) => a.level - b.level)
+    }),
+  )
+  if (levels.length === 0) return null
+  return (
+    <label className="flex items-center justify-between gap-2 px-0.5 text-[12px] text-muted-foreground">
+      {i18n._({ id: 'editor.buildPanel.placement.placingOn', message: 'Placing on' })}
+      <select
+        className="min-w-0 rounded-full border border-border bg-raised px-3 py-1 text-[12px] text-foreground"
+        data-build-placement-level
+        onChange={(event) => useViewer.getState().setSelection({ levelId: event.target.value as LevelNode['id'] })}
+        value={levelId ?? ''}
+      >
+        {levelId ? null : <option value="" />}
+        {levels.map((level) => (
+          <option key={level.id} value={level.id}>
+            {localizedLevelName(level, i18n, locale)}
+          </option>
+        ))}
+      </select>
+    </label>
   )
 }
