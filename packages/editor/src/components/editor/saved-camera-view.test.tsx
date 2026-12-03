@@ -716,3 +716,138 @@ describe('CustomCameraControls saved view round-trip (#1280)', () => {
     })
   })
 })
+
+describe('CustomCameraControls level follow around saved views and poses', () => {
+  const stage = (
+    <>
+      <StageCamera />
+      <CustomCameraControls sceneReady />
+    </>
+  )
+
+  function twoLevelProject(siteCamera?: Record<string, unknown>) {
+    const level0 = LevelNode.parse({ id: 'level_0', parentId: 'building_0', level: 0 })
+    const level1 = LevelNode.parse({ id: 'level_1', parentId: 'building_0', level: 1 })
+    const building = BuildingNode.parse({
+      id: 'building_0',
+      parentId: 'site_0',
+      children: [level0.id, level1.id],
+    })
+    const site = SiteNode.parse({
+      id: 'site_0',
+      children: [building.id],
+      ...(siteCamera ? { camera: siteCamera } : {}),
+    })
+    useScene.setState({
+      nodes: {
+        [site.id]: site,
+        [building.id]: building,
+        [level0.id]: level0,
+        [level1.id]: level1,
+      } as Record<string, AnyNode>,
+      readOnly: false,
+    })
+    useViewer.setState({
+      cameraMode: 'perspective',
+      levelMode: 'stacked',
+      selection: { buildingId: building.id, levelId: level0.id, zoneId: null, selectedIds: [] },
+    })
+  }
+
+  const selectLevel = (levelId: string) =>
+    useViewer.setState((state) => ({ selection: { ...state.selection, levelId } }))
+
+  const orthographicSiteView = {
+    position: [16, 12, 20],
+    target: [3, 0, -2],
+    mode: 'orthographic',
+    zoom: 42,
+  }
+
+  test('a floor picked while a pose interpolates ends the pose and follows the floor', async () => {
+    await withCameraStage(async ({ render, getControls, stepFrames }) => {
+      twoLevelProject()
+      useEditor.setState({
+        isFirstPersonMode: false,
+        isPreviewMode: false,
+        openingCameraSettled: true,
+      })
+      await render(stage)
+      getControls().setLookAt(12, 9, 14, 2, 1, -1, false)
+      getControls().update(0)
+      const groundTarget = getControls().getTarget(new THREE.Vector3(), false).y
+
+      await act(async () => {
+        emitter.emit('camera-controls:apply-pose', {
+          position: [20, 6, 20],
+          target: [0, -3, 0],
+          projection: 'perspective',
+        })
+      })
+      await act(async () => selectLevel('level_1'))
+      await render(stage)
+      stepFrames(240)
+      settleControls(getControls())
+
+      expect(getControls().getTarget(new THREE.Vector3(), false).y).toBeGreaterThan(
+        groundTarget + 1,
+      )
+    })
+  })
+
+  test('a saved view whose projection was switched away before it mounted does not hold the floor follow', async () => {
+    await withCameraStage(async ({ render, getControls }) => {
+      twoLevelProject(orthographicSiteView)
+      useEditor.setState({
+        isFirstPersonMode: false,
+        isPreviewMode: false,
+        openingCameraSettled: true,
+      })
+      await render(stage)
+      getControls().setLookAt(12, 9, 14, 2, 1, -1, false)
+      getControls().update(0)
+      const groundTarget = getControls().getTarget(new THREE.Vector3(), false).y
+
+      await act(async () => {
+        emitter.emit('camera-controls:view', { nodeId: 'site_0' as never })
+        useViewer.getState().setCameraMode('perspective')
+      })
+      await render(stage)
+      await act(async () => selectLevel('level_1'))
+      await render(stage)
+      settleControls(getControls())
+
+      expect(useViewer.getState().cameraMode).toBe('perspective')
+      expect(getControls().getTarget(new THREE.Vector3(), false).y).toBeGreaterThan(
+        groundTarget + 1,
+      )
+    })
+  })
+
+  test('a projection picked after the opening view lands is kept when the camera remounts', async () => {
+    await withCameraStage(async ({ render, getCamera }) => {
+      twoLevelProject(orthographicSiteView)
+      useEditor.setState({
+        isFirstPersonMode: false,
+        isPreviewMode: false,
+        openingCameraSettled: false,
+      })
+      await render(
+        <>
+          <StageCamera />
+          <CustomCameraControls sceneReady={false} />
+        </>,
+      )
+      await render(stage)
+      await render(stage)
+      expect(useViewer.getState().cameraMode).toBe('orthographic')
+
+      await act(async () => useViewer.getState().setCameraMode('perspective'))
+      await render(stage)
+      await render(stage)
+
+      expect(useViewer.getState().cameraMode).toBe('perspective')
+      expect((getCamera() as THREE.PerspectiveCamera).isPerspectiveCamera).toBe(true)
+    })
+  })
+})

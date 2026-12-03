@@ -752,7 +752,11 @@ export const CustomCameraControls = ({
     if (isFirstPersonMode || isRestoringFirstPersonPose()) return
     if (!controls.current) return
     const pendingSaved = pendingSavedViewRef.current
-    if (pendingSaved) {
+    // The projection changed again before the saved view's controls mounted: that view is
+    // stale, and the floor handling below runs on this change.
+    if (pendingSaved?.view.mode && pendingSaved.view.mode !== useViewer.getState().cameraMode) {
+      pendingSavedViewRef.current = null
+    } else if (pendingSaved) {
       const desiredMode = pendingSaved.view.mode ?? useViewer.getState().cameraMode
       firstLoad.current = false
       previousLevelIdRef.current = currentLevelId
@@ -771,11 +775,19 @@ export const CustomCameraControls = ({
       return
     }
     if (pendingAppliedPose.current || activePoseInterpolation.current) {
-      firstLoad.current = false
-      previousLevelIdRef.current = currentLevelId
-      previousLevelModeRef.current = levelMode
-      previousCameraRef.current = camera
-      return
+      // A camera remount mid-pose keeps the pose; a floor or level mode picked meanwhile is a
+      // newer command, so it ends the pose and the camera follows it.
+      const floorPicked =
+        (previousLevelIdRef.current !== null && previousLevelIdRef.current !== currentLevelId) ||
+        previousLevelModeRef.current !== levelMode
+      if (!floorPicked) {
+        firstLoad.current = false
+        previousLevelIdRef.current = currentLevelId
+        previousLevelModeRef.current = levelMode
+        previousCameraRef.current = camera
+        return
+      }
+      cancelPoseApplication()
     }
     if (isPreviewMode) return
     // Analytic destination, not `sceneRegistry` mesh position: a level created
@@ -842,6 +854,7 @@ export const CustomCameraControls = ({
     controls.current.moveTo(currentTarget.x, targetY, currentTarget.z, true)
   }, [
     camera,
+    cancelPoseApplication,
     currentLevelId,
     invalidate,
     levelMode,
@@ -889,6 +902,8 @@ export const CustomCameraControls = ({
         // The saved view is the opening: the follow leaves it, and a load fit puts it back.
         const desiredMode = view.mode ?? useViewer.getState().cameraMode
         if (useViewer.getState().cameraMode !== desiredMode) {
+          // Once the view has landed, a projection change is the person's: keep it.
+          if (framedView) return true
           cancelPoseApplication()
           swappedProjection = true
           useViewer.getState().setCameraMode(desiredMode)
