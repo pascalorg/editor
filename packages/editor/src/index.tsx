@@ -882,11 +882,6 @@ export {
   stripPlacementMetadataFlags,
 } from './lib/placement-metadata'
 export {
-  getPlacementMode,
-  PLACEMENT_MODES,
-  placementAcceptsLevel,
-} from './lib/placement-mode'
-export {
   type PlanarCursorPlacementMode,
   type PlanarPoint,
   resolvePlanarCursorPosition,
@@ -1138,7 +1133,6 @@ export type {
   CaptureMode,
   FloorplanSelectionTool,
   Mode,
-  PlacementMode,
   SnapshotCropMode,
   SnapshotStandardAspect,
   StructureTool,

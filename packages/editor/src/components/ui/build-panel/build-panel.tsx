@@ -13,9 +13,7 @@ import { localizedLevelName } from '@pascal-app/viewer/ui'
 import { ChevronRight } from 'lucide-react'
 import { type ComponentPropsWithoutRef, type ReactNode, useEffect, useState } from 'react'
 import { useShallow } from 'zustand/react/shallow'
-import { PLACEMENT_MODES } from '../../../lib/placement-mode'
 import { cn } from '../../../lib/utils'
-import useEditor, { type PlacementMode } from '../../../store/use-editor'
 import {
   selectWallKind,
   useWallKind,
@@ -371,54 +369,22 @@ function BuildPanelWallKinds() {
 }
 
 /**
- * Where Build tools place. On level shows the level things go on, follows the
- * viewer's level and can pick another; Free placement goes wherever the cursor
- * points, on the level of what it hits.
+ * Which floor the Build tools place on: the viewer's selected level, shown so nobody builds on
+ * the wrong floor by surprise. Picking another level here selects it in the viewer.
  */
 export function BuildPanelPlacementSection() {
   const i18n = usePascalI18n()
-  const placementMode = useEditor((state) => state.placementMode)
-  const setPlacementMode = useEditor((state) => state.setPlacementMode)
   return (
     <BuildPanelSection
       id="placement"
       title={i18n._({ id: 'editor.buildPanel.placement.title', message: 'Placement' })}
     >
-      <div className="flex flex-col gap-2">
-        <SegmentedControl
-          onChange={setPlacementMode}
-          options={PLACEMENT_MODES.map((mode) => ({
-            value: mode,
-            label: placementModeLabel(mode, i18n),
-          }))}
-          value={placementMode}
-        />
-        {placementMode === 'level' ? <PlacementLevelPicker /> : null}
-        <p className="px-0.5 text-[11.5px] text-muted-foreground leading-relaxed">
-          {placementMode === 'level'
-            ? i18n._({
-                id: 'editor.buildPanel.placement.levelHelp',
-                message: 'Doors, windows and items go on this level only.',
-              })
-            : i18n._({
-                id: 'editor.buildPanel.placement.freeHelp',
-                message:
-                  'Doors and windows go on the wall you point at, on whatever level it stands.',
-              })}
-        </p>
-      </div>
+      <PlacementLevelPicker />
     </BuildPanelSection>
   )
 }
 
-function placementModeLabel(mode: PlacementMode, i18n: PascalI18n): string {
-  if (mode === 'free') {
-    return i18n._({ id: 'editor.buildPanel.placement.free', message: 'Free placement' })
-  }
-  return i18n._({ id: 'editor.buildPanel.placement.level', message: 'On level' })
-}
-
-/** The level On level places on: the viewer's level, and picking one here selects it there. */
+/** The level Build tools place on: the viewer's level, and picking one here selects it there. */
 function PlacementLevelPicker() {
   const i18n = usePascalI18n()
   const locale = useLocale()

@@ -40,7 +40,6 @@ import {
   isMagneticSnapActive,
   isTypingTarget,
   isValidWallSideFace,
-  placementAcceptsLevel,
   publishPlacementSurface,
   snapToHalf,
   triggerSFX,
@@ -247,9 +246,7 @@ const WindowTool: React.FC = () => {
     // while free-following can re-render the floating ghost with the new facing.
     let lastFloorPoint: { pos: [number, number, number]; floorY: number } | null = null
 
-    // The hovered wall's level while one is hovered: Free placement takes walls on any level.
-    let wallLevelId: string | null = null
-    const getLevelId = () => wallLevelId ?? activeLevelId
+    const getLevelId = () => activeLevelId
     const getLevelYOffset = () => {
       const id = getLevelId()
       return id ? (sceneRegistry.nodes.get(id as AnyNodeId)?.position.y ?? 0) : 0
@@ -782,14 +779,12 @@ const WindowTool: React.FC = () => {
         !isValidWallSideFace(event.normal) ||
         isCurvedWall(event.node) ||
         isRailingWall(event.node) ||
-        !placementAcceptsLevel(event.node.parentId)
+        event.node.parentId !== getLevelId()
       ) {
-        wallLevelId = null
         destroyDraft()
         showWallFallbackCursor(event)
         return
       }
-      wallLevelId = event.node.parentId
       // The Alt toggle re-runs the last event: only a new one says whether Alt is held.
       if (event !== lastWallEvent) altDown = event.nativeEvent?.altKey === true
       lastWallEvent = event
@@ -827,11 +822,10 @@ const WindowTool: React.FC = () => {
         !isValidWallSideFace(event.normal) ||
         isCurvedWall(event.node) ||
         isRailingWall(event.node) ||
-        !placementAcceptsLevel(event.node.parentId)
+        event.node.parentId !== getLevelId()
       ) {
         return
       }
-      wallLevelId = event.node.parentId
 
       const faceSide = getSideFromNormal(event.normal)
       const side = sideFlip ? (faceSide === 'front' ? 'back' : 'front') : faceSide
@@ -865,7 +859,6 @@ const WindowTool: React.FC = () => {
       if (!shouldHandleOpeningHostLeave(event.nativeEvent)) return
       if (hostKind !== 'wall') return
       lastWallEvent = null
-      wallLevelId = null
       destroyDraft()
       hideCursor()
       hostKind = null
