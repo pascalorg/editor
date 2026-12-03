@@ -33,15 +33,20 @@ describe('IfcStair', () => {
     const stair = stairs[0]!
     expect(stair.stairType).toBe('straight')
     expect(stair.totalRise).toBeCloseTo(2.9, MM)
-    expect(stair.stepCount).toBe(15)
+    // Pascal counts risers: 16 of them, the last arriving flush with the floor.
+    expect(stair.stepCount).toBe(16)
     expect(stair.width).toBeCloseTo(1.2, 2)
 
     const segments = stair.children
       .map((id) => scene.nodes[id])
       .filter((node): node is StairSegmentNode => node?.type === 'stair-segment')
     expect(segments.length).toBe(1)
-    expect(segments[0]!.length).toBeCloseTo(4.2, MM)
-    expect(segments[0]!.height).toBeCloseTo(2.9, MM)
+    const segment = segments[0]!
+    expect(segment.stepCount).toBe(16)
+    expect(segment.height).toBeCloseTo(2.9, MM)
+    // The first tread stands one source riser (2.9 / 16) up, one source going (4.2 / 15) in.
+    expect(segment.height / segment.stepCount).toBeCloseTo(0.18125, MM)
+    expect(segment.length / segment.stepCount).toBeCloseTo(0.28, MM)
   })
 
   test('a stair whose flights carry no geometry is still imported, not dropped', async () => {
@@ -113,5 +118,58 @@ describe('IfcStair', () => {
     expect(flights.length).toBe(2)
     // The body-less stair is represented by its flights, not lost.
     expect(report.unconverted).toEqual([])
+  })
+
+  test('a flight that carries the body is measured in its own frame', async () => {
+    const builder = new IfcBuilder()
+    builder.stair({ at: [0, 0], width: 1.2, run: 4.2, rise: 2.9, flightRotation: Math.PI / 6 })
+    const { scene } = await importStairs(builder)
+
+    const stair = Object.values(scene.nodes).find(
+      (node): node is StairNode => node.type === 'stair',
+    )
+    expect(stair).toBeDefined()
+    expect(stair!.width).toBeCloseTo(1.2, MM)
+    // Up the flight's local +y: IFC (-sin 30°, cos 30°), Pascal (x, -y).
+    expect(Math.sin(stair!.rotation)).toBeCloseTo(-0.5, MM)
+    expect(Math.cos(stair!.rotation)).toBeCloseTo(-Math.sqrt(3) / 2, MM)
+    expect(stair!.position[0]).toBeCloseTo(0.6 * Math.cos(Math.PI / 6), MM)
+    expect(stair!.position[2]).toBeCloseTo(-0.6 * Math.sin(Math.PI / 6), MM)
+  })
+
+  test('a body that is not square to its frame keeps its mesh', async () => {
+    const builder = new IfcBuilder()
+    builder.stair({ at: [0, 0], bodyRotation: Math.PI / 6 })
+    const { scene } = await importStairs(builder)
+
+    expect(Object.values(scene.nodes).filter((node) => node.type === 'stair')).toEqual([])
+    const meshes = Object.values(scene.nodes).filter((node) => node.type === 'imported-mesh')
+    expect(meshes.map((node) => node.metadata?.ifcType)).toEqual(['IFCSTAIR'])
+  })
+
+  test('a curved or spiral stair keeps its mesh until its arc can be fitted', async () => {
+    for (const predefinedType of ['CURVED_RUN_STAIR', 'SPIRAL_STAIR']) {
+      const builder = new IfcBuilder()
+      builder.stair({ at: [0, 0], predefinedType })
+      const { scene } = await importStairs(builder)
+
+      expect(Object.values(scene.nodes).filter((node) => node.type === 'stair')).toEqual([])
+      const meshes = Object.values(scene.nodes).filter((node) => node.type === 'imported-mesh')
+      expect(meshes.map((node) => node.metadata?.ifcType)).toEqual(['IFCSTAIR'])
+    }
+  })
+
+  test('the Z-up preset keeps the stair mesh rather than misread its axes', async () => {
+    const builder = new IfcBuilder()
+    builder.stair({ at: [0, 0] })
+    const { scene } = await convertIfcToPascalWithReport(
+      new TextEncoder().encode(builder.toString()),
+      undefined,
+      { wasmPath, simplify: false, swapYZ: false },
+    )
+
+    expect(Object.values(scene.nodes).filter((node) => node.type === 'stair')).toEqual([])
+    const meshes = Object.values(scene.nodes).filter((node) => node.type === 'imported-mesh')
+    expect(meshes.map((node) => node.metadata?.ifcType)).toEqual(['IFCSTAIR'])
   })
 })

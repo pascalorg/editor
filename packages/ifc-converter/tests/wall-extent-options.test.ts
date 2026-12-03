@@ -175,4 +175,20 @@ describe('wall vertical extent', () => {
     expect(wall.min[2]).toBeCloseTo(0, 3)
     expect(wall.max[2] - wall.min[2]).toBeCloseTo(2.9, 3)
   })
+
+  test("wallTop: 'storey' uses the level's effective height when none is stored", () => {
+    const nodes = cornerScene()
+    for (const id of ['level_l0', 'level_l1', 'wall_a', 'wall_b'])
+      delete (nodes[id] as { height?: number }).height
+    const { ifc } = buildIfcExport({
+      nodes,
+      wallTop: 'storey',
+      timestamp: new Date(Date.UTC(2026, 0, 1)),
+    })
+    const wall = wallsByName(ifc).get('wall_a')
+    expect(wall).toBeDefined()
+    expect(wall!.min[2]).toBeCloseTo(0, 3)
+    // DEFAULT_LEVEL_HEIGHT: the storey plane a level without a stored height has.
+    expect(wall!.max[2] - wall!.min[2]).toBeCloseTo(2.5, 3)
+  })
 })

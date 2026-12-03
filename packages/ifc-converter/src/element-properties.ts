@@ -34,6 +34,11 @@ export interface StoredElementProperties {
 /** SI factor of the project's unit for each measure this module scales. */
 export type ProjectUnitScale = Record<'length' | 'area' | 'volume' | 'planeAngle', number>
 
+export interface ProjectUnits extends ProjectUnitScale {
+  /** Unit types the project assigns in something other than their SI unit (see `units.ts`). */
+  nonSiUnitTypes: ReadonlySet<string>
+}
+
 export interface ImportedPropertyStats {
   /** Property sets attached to a surviving node. */
   psets: number
@@ -57,6 +62,21 @@ const MEASURE_UNITS: Record<string, keyof ProjectUnitScale> = {
   IFCPOSITIVEPLANEANGLEMEASURE: 'planeAngle',
 }
 
+/** Measures without a unit: kept as they are whatever the project assigns. */
+const DIMENSIONLESS_MEASURES = new Set([
+  'IFCCOUNTMEASURE',
+  'IFCNUMERICMEASURE',
+  'IFCRATIOMEASURE',
+  'IFCPOSITIVERATIOMEASURE',
+  'IFCNORMALISEDRATIOMEASURE',
+  'IFCDESCRIPTIVEMEASURE',
+])
+
+/** The IfcUnitEnum / IfcDerivedUnitEnum name of a measure: IFCMASSMEASURE → MASSUNIT. */
+function measureUnitType(type: string): string {
+  return `${type.replace(/^IFC(POSITIVE|NONNEGATIVE)?/, '').replace(/MEASURE$/, '')}UNIT`
+}
+
 const QUANTITY_KINDS: Array<{ type: number; kind: StoredQuantityKind; attribute: string }> = [
   { type: WebIFC.IFCQUANTITYLENGTH, kind: 'length', attribute: 'LengthValue' },
   { type: WebIFC.IFCQUANTITYAREA, kind: 'area', attribute: 'AreaValue' },
@@ -76,7 +96,7 @@ function scalarValue(value: unknown): string | number | boolean | null {
 }
 
 /** Express ids behind a single reference, a list of them, or a set-valued select. */
-function referencedIds(value: unknown): number[] {
+export function referencedIds(value: unknown): number[] {
   if (Array.isArray(value)) return value.flatMap(referencedIds)
   if (!value || typeof value !== 'object') return []
   const inner = (value as { value?: unknown }).value
@@ -88,6 +108,32 @@ function referencedIds(value: unknown): number[] {
 }
 
 /**
+ * One IfcPhysicalSimpleQuantity in SI: scaled by its own Unit when it names one,
+ * else by the project's unit for its kind. Null when it is of a kind this module
+ * does not carry, has no number, or names a unit that cannot be scaled.
+ */
+export function readQuantity(
+  ifcApi: WebIFC.IfcAPI,
+  modelID: number,
+  quantityId: number,
+  projectUnits: ProjectUnitScale,
+): { name: string; quantity: StoredQuantity } | null {
+  const entry = QUANTITY_KINDS.find(
+    (candidate) => candidate.type === ifcApi.GetLineType(modelID, quantityId),
+  )
+  if (!entry) return null
+  const quantity = ifcApi.GetLine(modelID, quantityId)
+  const name = quantity?.Name?.value
+  const value = scalarValue(quantity?.[entry.attribute])
+  if (typeof name !== 'string' || typeof value !== 'number') return null
+  if (entry.kind === 'count') return { name, quantity: { value, kind: 'count' } }
+  const unitId = referencedIds(quantity.Unit)[0]
+  const scale =
+    unitId === undefined ? projectUnits[entry.kind] : namedUnitFactor(ifcApi, modelID, unitId)
+  return scale === null ? null : { name, quantity: { value: value * scale, kind: entry.kind } }
+}
+
+/**
  * Reads every IfcRelDefinesByProperties once and attaches the sets to the nodes
  * the converter produced. Called before the IFC model is closed.
  */
@@ -96,7 +142,7 @@ export function importElementProperties(
   modelID: number,
   expressIdToNodeId: ReadonlyMap<number, string>,
   nodes: Record<string, AnyNode>,
-  projectUnits: ProjectUnitScale,
+  projectUnits: ProjectUnits,
 ): ImportedPropertyStats {
   const stats: ImportedPropertyStats = {
     psets: 0,
@@ -158,8 +204,14 @@ export function importElementProperties(
           continue
         }
         value *= scale
-      } else if (referencedIds(property.Unit).length > 0) {
-        // A unit the writer has no assignment for would be re-read in its SI default.
+      } else if (
+        referencedIds(property.Unit).length > 0 ||
+        (type.endsWith('MEASURE') &&
+          !DIMENSIONLESS_MEASURES.has(type) &&
+          projectUnits.nonSiUnitTypes.has(measureUnitType(type)))
+      ) {
+        // The writer assigns no unit of this type, so a reader takes the value in
+        // its SI unit; one in any other unit would come back wrong.
         stats.skippedProperties++
         continue
       }
@@ -171,18 +223,9 @@ export function importElementProperties(
   const readQuantities = (definition: any) => {
     const quantities = new Map<string, StoredQuantity>()
     for (const quantityId of referencedIds(definition.Quantities)) {
-      const quantityType = ifcApi.GetLineType(modelID, quantityId)
-      const entry = QUANTITY_KINDS.find((candidate) => candidate.type === quantityType)
-      const quantity = entry ? ifcApi.GetLine(modelID, quantityId) : null
-      const quantityName = quantity?.Name?.value
-      const value = entry ? scalarValue(quantity?.[entry.attribute]) : null
-      const scale =
-        entry?.kind === 'count' ? 1 : entry ? unitScale(quantity?.Unit, entry.kind) : null
-      if (typeof quantityName !== 'string' || typeof value !== 'number' || scale === null) {
-        stats.skippedProperties++
-        continue
-      }
-      quantities.set(quantityName, { value: value * scale, kind: entry!.kind })
+      const read = readQuantity(ifcApi, modelID, quantityId, projectUnits)
+      if (read) quantities.set(read.name, read.quantity)
+      else stats.skippedProperties++
     }
     return quantities
   }

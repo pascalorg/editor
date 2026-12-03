@@ -221,19 +221,35 @@ export class IfcBuilder {
 
   /**
    * Stepped body of a straight flight on [0, width] × [0, run]: one block per
-   * riser, climbing along +y from y = 0 (or from y = run when `descending`).
+   * riser, climbing along +y from y = 0 (or from y = run when `descending`),
+   * turned by `rotation` radians about the origin.
    */
-  private steps(width: number, run: number, rise: number, risers: number, descending = false) {
+  private steps(
+    width: number,
+    run: number,
+    rise: number,
+    risers: number,
+    descending = false,
+    rotation = 0,
+  ) {
     const going = run / risers
     const up = this.direction([0, 0, 1])
+    const turn = ([x, y]: Vec2): Vec2 => [
+      x * Math.cos(rotation) - y * Math.sin(rotation),
+      x * Math.sin(rotation) + y * Math.cos(rotation),
+    ]
     const solids = Array.from({ length: risers }, (_, index) => {
       const height = ((descending ? risers - index : index + 1) * rise) / risers
-      const profile = this.profile([
-        [0, index * going],
-        [width, index * going],
-        [width, (index + 1) * going],
-        [0, (index + 1) * going],
-      ])
+      const profile = this.profile(
+        (
+          [
+            [0, index * going],
+            [width, index * going],
+            [width, (index + 1) * going],
+            [0, (index + 1) * going],
+          ] as Vec2[]
+        ).map(turn),
+      )
       return this.add(`IFCEXTRUDEDAREASOLID(#${profile},#6,#${up},${num(height)})`)
     })
     return this.add(
@@ -245,7 +261,10 @@ export class IfcBuilder {
    * A stair with one decomposed IfcStairFlight that has no representation, the
    * way many exporters write the steps on the IfcStair and leave the flight
    * empty. `withBody: false` leaves the IfcStair without one too; `flatBody`
-   * gives it a plain block that does not say which end it climbs from.
+   * gives it a plain block that does not say which end it climbs from;
+   * `bodyRotation` turns the body inside the stair's frame (radians).
+   * `flightRotation` (radians) moves the body onto the flight instead, under its
+   * own placement turned that far, and leaves the stair body-less.
    */
   stair(
     options: {
@@ -260,6 +279,9 @@ export class IfcBuilder {
       withBody?: boolean
       flatBody?: boolean
       descending?: boolean
+      bodyRotation?: number
+      flightRotation?: number
+      predefinedType?: string
     } = {},
   ) {
     const at = options.at ?? [0, 0]
@@ -271,8 +293,14 @@ export class IfcBuilder {
     const riserHeight = options.riserHeight ?? rise / risers
     const treadLength = options.treadLength ?? run / treads
     const placement = this.placement([at[0], at[1], 0])
+    const onFlight = options.flightRotation !== undefined
+    const flightTurn = options.flightRotation ?? 0
+    const flightPlacement = onFlight
+      ? this.placement([at[0], at[1], 0], [Math.cos(flightTurn), Math.sin(flightTurn), 0])
+      : placement
+    const flightBody = onFlight ? `#${this.shape(this.steps(width, run, rise, risers))}` : '$'
     const representation =
-      options.withBody === false
+      options.withBody === false || onFlight
         ? '$'
         : `#${this.shape(
             options.flatBody
@@ -285,13 +313,13 @@ export class IfcBuilder {
                   ],
                   rise,
                 )
-              : this.steps(width, run, rise, risers, options.descending),
+              : this.steps(width, run, rise, risers, options.descending, options.bodyRotation),
           )}`
     const stair = this.add(
-      `IFCSTAIR(${this.guid()},$,'Stair',$,$,#${placement},${representation},$,.STRAIGHT_RUN_STAIR.)`,
+      `IFCSTAIR(${this.guid()},$,'Stair',$,$,#${placement},${representation},$,.${options.predefinedType ?? 'STRAIGHT_RUN_STAIR'}.)`,
     )
     const flight = this.add(
-      `IFCSTAIRFLIGHT(${this.guid()},$,'Flight',$,$,#${placement},$,$,${risers},${treads},${num(
+      `IFCSTAIRFLIGHT(${this.guid()},$,'Flight',$,$,#${flightPlacement},${flightBody},$,${risers},${treads},${num(
         riserHeight,
       )},${num(treadLength)},.STRAIGHT.)`,
     )

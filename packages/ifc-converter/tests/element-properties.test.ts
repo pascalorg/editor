@@ -293,6 +293,7 @@ describe('property sets read from IFC', () => {
         ['Thickness', 'IFCLENGTHMEASURE(200.)'],
         ['Span', 'IFCLENGTHMEASURE(3.)', metre],
         ['Note', "IFCLABEL('x')"],
+        ['Count', 'IFCINTEGER(3)'],
         ['__proto__', "IFCLABEL('kept')"],
       ]),
     )
@@ -310,6 +311,7 @@ describe('property sets read from IFC', () => {
     })
     expect(ifc).toContain("IFCPROPERTYSINGLEVALUE('Thickness',$,IFCLENGTHMEASURE(0.2),$)")
     expect(ifc).toContain("IFCPROPERTYSINGLEVALUE('Span',$,IFCLENGTHMEASURE(3.),$)")
+    expect(ifc).toContain("IFCPROPERTYSINGLEVALUE('Count',$,IFCINTEGER(3),$)")
     expect(ifc).not.toContain('IFCREAL(')
   })
 
@@ -362,5 +364,71 @@ describe('property sets read from IFC', () => {
       skippedProperties: 0,
       orphanedSets: 1,
     })
+  })
+
+  test("a storey's GrossHeight in its own unit sets the level height and re-exports as 4 m", async () => {
+    const builder = new IfcBuilder({ units: MILLIMETRES })
+    const metre = builder.entity('IFCSIUNIT(*,.LENGTHUNIT.,$,.METRE.)')
+    builder.defines(
+      [builder.storey],
+      builder.quantitySet('Qto_BuildingStoreyBaseQuantities', [
+        ['IFCQUANTITYLENGTH', 'GrossHeight', 4, metre],
+      ]),
+    )
+    const { scene } = await importBuilder(builder)
+
+    expect((levelOf(scene) as { height?: number }).height).toBeCloseTo(4, 9)
+    const { ifc } = buildIfcExport({
+      nodes: scene.nodes,
+      timestamp: new Date(Date.UTC(2026, 0, 1)),
+    })
+    expect(ifc).toContain("IFCQUANTITYLENGTH('GrossHeight',$,$,4.,$)")
+  })
+
+  test('a measure in a unit the export does not declare is skipped, not mislabelled', async () => {
+    const builder = new IfcBuilder({
+      units: [...MILLIMETRES, 'IFCSIUNIT(*,.MASSUNIT.,$,.GRAM.)'],
+    })
+    builder.defines(
+      [builder.storey],
+      builder.propertySet('Pset_Test', [
+        ['Mass', 'IFCMASSMEASURE(5000.)'],
+        ['UValue', 'IFCTHERMALTRANSMITTANCEMEASURE(0.24)'],
+      ]),
+    )
+    const { scene, report } = await importBuilder(builder)
+
+    // Grams are not the kilogram a reader assumes; the U-value has no project unit, so it is SI.
+    const set = (levelOf(scene).metadata as StoredBundle).ifcPsets?.Pset_Test
+    expect(set?.Mass).toBeUndefined()
+    expect(set?.UValue).toEqual({ type: 'IFCTHERMALTRANSMITTANCEMEASURE', value: 0.24 })
+    expect(report.properties?.skippedProperties).toBe(1)
+  })
+
+  test('a derived space stays derived through import and a second export', async () => {
+    const first = buildIfcExport({
+      nodes: psetScene(),
+      projectName: 'psets',
+      timestamp: new Date(Date.UTC(2026, 0, 1)),
+    })
+    const { scene } = await convertIfcToPascalWithReport(
+      new TextEncoder().encode(first.ifc),
+      undefined,
+      { simplify: false, wasmPath },
+    )
+    const zone = Object.values(scene.nodes).find((node) => node.type === 'zone')!
+    expect((zone.metadata as { ifcDerived?: string }).ifcDerived).toBe('wall-loop')
+
+    const second = buildIfcExport({
+      nodes: scene.nodes,
+      projectName: 'psets',
+      timestamp: new Date(Date.UTC(2026, 0, 1)),
+    })
+    expect(second.summary.spacesDerived).toBe(1)
+    const derived = [...psetsOf(second.ifc, WebIFC.IFCSPACE).values()]
+      .flat()
+      .filter((row) => row.name === 'Pset_PascalDerived')
+    expect(derived.length).toBe(1)
+    expect(derived[0]!.props.DerivedFrom).toBe('wall-loop')
   })
 })

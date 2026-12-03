@@ -69,6 +69,36 @@ export function namedUnitFactor(
 }
 
 /**
+ * Unit types the project assigns in something other than their SI unit: a prefixed
+ * IfcSIUnit (kilogram excepted, the SI unit of mass), a conversion-based unit, or a
+ * derived unit. A value of such a type is not in the unit a reader assumes when the
+ * file it lands in declares none.
+ */
+export function nonSiUnitTypes(ifcApi: WebIFC.IfcAPI, modelID: number): Set<string> {
+  const types = new Set<string>()
+  try {
+    const projects = ifcApi.GetLineIDsWithType(modelID, WebIFC.IFCPROJECT)
+    if (projects.size() === 0) return types
+    const project = ifcApi.GetLine(modelID, projects.get(0))
+    if (!project.UnitsInContext?.value) return types
+    const assignment = ifcApi.GetLine(modelID, project.UnitsInContext.value)
+    for (const unitRef of assignment.Units ?? []) {
+      const unit = ifcApi.GetLine(modelID, unitRef.value)
+      const unitType = unit?.UnitType?.value
+      if (typeof unitType !== 'string') continue
+      const prefix = unit.Prefix?.value
+      const siBase =
+        ifcApi.GetLineType(modelID, unitRef.value) === WebIFC.IFCSIUNIT &&
+        (unit.Name?.value === 'GRAM' ? prefix === 'KILO' : !prefix)
+      if (!siBase) types.add(unitType)
+    }
+  } catch {
+    // no readable assignment
+  }
+  return types
+}
+
+/**
  * SI factor of the project's unit of one type, or null when the project does not assign one.
  * Area and volume units are assigned independently of the length unit (millimetres with square
  * metres is the usual Revit export), so a quantity has to be scaled by its own unit.

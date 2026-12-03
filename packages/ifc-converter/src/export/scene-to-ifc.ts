@@ -6,6 +6,7 @@ import {
   type Collection,
   type ColumnNode,
   calculateLevelMiters,
+  DEFAULT_LEVEL_HEIGHT,
   DEFAULT_WALL_THICKNESS,
   type DoorNode,
   difference,
@@ -518,6 +519,8 @@ export function buildIfcExport(input: IfcExportInput): IfcExportResult {
         if (typeof type !== 'string' || !/^IFC[A-Z0-9]+$/.test(type)) continue
         if (type === 'IFCLOGICAL' && typeof value !== 'boolean')
           entries.push([propertyName, typed(type, enumValue('U'))])
+        else if (INTEGER_TYPES.has(type) && typeof value === 'number' && Number.isInteger(value))
+          entries.push([propertyName, typed(type, int(value))])
         else if (
           (typeof value === 'number' && Number.isFinite(value)) ||
           typeof value === 'boolean' ||
@@ -993,16 +996,19 @@ export function buildIfcExport(input: IfcExportInput): IfcExportResult {
       const chord = Math.hypot(endPlan[0] - startPlan[0], endPlan[1] - startPlan[1])
       const support = wallSupportForNodes(wall, nodes)
       const base = support.elevation
-      const storeyHeight = (nodes[levelId] as { height?: number } | undefined)?.height ?? null
-      // `storey` keeps the authored wall plane even when a slab on the level
-      // above covers it; `attach` lets that slab shorten the wall (core's rule).
+      // `storey` keeps the storey plane even when a slab on the level above
+      // covers it; `attach` lets that slab shorten the wall (core's rule). The
+      // plane is the level's effective height, its default when none is stored.
+      const authoredStoreyHeight =
+        (nodes[levelId] as { height?: number } | undefined)?.height ?? null
+      const storeyPlane = elevations.get(levelId)?.height ?? DEFAULT_LEVEL_HEIGHT
       const startTop =
         wallTop === 'storey'
-          ? resolveWallTop(wall, storeyHeight ?? base, base, storeyHeight, 0)
+          ? resolveWallTop(wall, storeyPlane, base, authoredStoreyHeight, 0)
           : getWallTop(wall, levelId, nodes as Record<AnyNodeId, AnyNode>, base, 0)
       const endTop =
         wallTop === 'storey'
-          ? resolveWallTop(wall, storeyHeight ?? base, base, storeyHeight, 1)
+          ? resolveWallTop(wall, storeyPlane, base, authoredStoreyHeight, 1)
           : getWallTop(wall, levelId, nodes as Record<AnyNodeId, AnyNode>, base, 1)
       const top = Math.max(startTop, endTop)
       const cells = wallBaseCells(wall, support, top)
@@ -1846,6 +1852,17 @@ export function buildIfcExport(input: IfcExportInput): IfcExportResult {
     },
   }
 }
+
+/** IFC defined types over INTEGER: written without a decimal point. */
+const INTEGER_TYPES = new Set([
+  'IFCINTEGER',
+  'IFCPOSITIVEINTEGER',
+  'IFCTIMESTAMP',
+  'IFCDAYINMONTHNUMBER',
+  'IFCDAYINWEEKNUMBER',
+  'IFCMONTHINYEARNUMBER',
+  'IFCINTEGERCOUNTRATEMEASURE',
+])
 
 const CEILING_THICKNESS = 0.01
 

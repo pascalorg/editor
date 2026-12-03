@@ -32,7 +32,13 @@ import { extractBeamGeometry } from './beam-geometry'
 import { type IfcConversionSimplificationOptions, simplifyConvertedSceneGraph } from './cleanup'
 import { importCollections } from './collections'
 import { doorGlazingStyle, doorStyleFromIfcOperation } from './door-semantics'
-import { importElementProperties } from './element-properties'
+import {
+  importElementProperties,
+  type ProjectUnits,
+  readQuantity,
+  referencedIds,
+  type StoredElementProperties,
+} from './element-properties'
 import {
   emptyConversionReport,
   type IfcConversionReport,
@@ -42,7 +48,7 @@ import {
 import { nextId, seedIds } from './ids'
 import { applyRoomFirstStructure } from './room-first'
 import { selectStoreyForElevation } from './storey-semantics'
-import { getUnitFactor } from './units'
+import { getUnitFactor, nonSiUnitTypes } from './units'
 import { redundantWallIds } from './wall-joins'
 
 export type {
@@ -971,6 +977,40 @@ function stairBodyFootprint(
   }
 }
 
+/**
+ * Whether `angle` is the frame a straight flight's body is drawn in: a rectangular
+ * flight has its smallest plan bounding box when measured square to its treads, so
+ * a frame that some other heading beats is not the flight's own.
+ */
+function stairBodyFitsFrame(primitives: readonly { positions: number[] }[], angle: number) {
+  const area = (heading: number) => {
+    const sin = Math.sin(heading)
+    const cos = Math.cos(heading)
+    let minA = Number.POSITIVE_INFINITY
+    let maxA = Number.NEGATIVE_INFINITY
+    let minB = Number.POSITIVE_INFINITY
+    let maxB = Number.NEGATIVE_INFINITY
+    for (const primitive of primitives) {
+      for (let index = 0; index + 2 < primitive.positions.length; index += 3) {
+        const x = primitive.positions[index]!
+        const z = primitive.positions[index + 2]!
+        const a = x * sin + z * cos
+        const b = x * cos - z * sin
+        if (a < minA) minA = a
+        if (a > maxA) maxA = a
+        if (b < minB) minB = b
+        if (b > maxB) maxB = b
+      }
+    }
+    return (maxA - minA) * (maxB - minB)
+  }
+  const own = area(angle)
+  for (let step = 1; step < 30; step++) {
+    if (area(angle + (step * Math.PI) / 60) < own * 0.98) return false
+  }
+  return true
+}
+
 // --- Main converter ---
 
 export interface ConversionOptions {
@@ -1073,6 +1113,13 @@ export async function convertIfcToPascalWithReport(
   const detectedUnitFactor = getUnitFactor(ifcApi, modelID, 'LENGTHUNIT') ?? 1
   report.replaced.unitFactor = !(Number.isFinite(detectedUnitFactor) && detectedUnitFactor > 0)
   const unitFactor = report.replaced.unitFactor ? 1 : detectedUnitFactor
+  const projectUnits: ProjectUnits = {
+    length: unitFactor,
+    area: getUnitFactor(ifcApi, modelID, 'AREAUNIT') ?? unitFactor ** 2,
+    volume: getUnitFactor(ifcApi, modelID, 'VOLUMEUNIT') ?? unitFactor ** 3,
+    planeAngle: getUnitFactor(ifcApi, modelID, 'PLANEANGLEUNIT') ?? 1,
+    nonSiUnitTypes: nonSiUnitTypes(ifcApi, modelID),
+  }
 
   // Compute scene origin offset to center georeferenced models near (0,0,0)
   let originOffset: number[] = [0, 0, 0]
@@ -1173,23 +1220,25 @@ export async function convertIfcToPascalWithReport(
     for (let i = 0; i < relDefines.size(); i++) {
       try {
         const rel = ifcApi.GetLine(modelID, relDefines.get(i))
-        if (!rel.RelatedObjects || !rel.RelatingPropertyDefinition?.value) continue
-        const definition = ifcApi.GetLine(modelID, rel.RelatingPropertyDefinition.value)
-        if (definition.Name?.value === 'Pascal' && definition.HasProperties) {
-          const values: Record<string, unknown> = {}
-          for (const ref of definition.HasProperties) {
-            const property = ifcApi.GetLine(modelID, ref.value)
-            if (property.Name?.value) values[property.Name.value] = property.NominalValue?.value
+        const objects = referencedIds(rel.RelatedObjects)
+        for (const definitionId of referencedIds(rel.RelatingPropertyDefinition)) {
+          const definition = ifcApi.GetLine(modelID, definitionId)
+          if (definition.Name?.value === 'Pascal' && definition.HasProperties) {
+            const values: Record<string, unknown> = {}
+            for (const ref of definition.HasProperties) {
+              const property = ifcApi.GetLine(modelID, ref.value)
+              if (property.Name?.value) values[property.Name.value] = property.NominalValue?.value
+            }
+            if (typeof values.NodeId !== 'string' || typeof values.NodeType !== 'string') continue
+            for (const object of objects)
+              pascalIdentity.set(object, { id: values.NodeId, type: values.NodeType })
           }
-          if (typeof values.NodeId !== 'string' || typeof values.NodeType !== 'string') continue
-          for (const object of rel.RelatedObjects)
-            pascalIdentity.set(object.value, { id: values.NodeId, type: values.NodeType })
-        }
-        for (const ref of definition.Quantities ?? []) {
-          const quantity = ifcApi.GetLine(modelID, ref.value)
-          if (quantity.Name?.value !== 'GrossHeight' || !(quantity.LengthValue?.value > 0)) continue
-          for (const object of rel.RelatedObjects)
-            grossHeightByExpressId.set(object.value, quantity.LengthValue.value * unitFactor)
+          for (const quantityId of referencedIds(definition.Quantities)) {
+            const read = readQuantity(ifcApi, modelID, quantityId, projectUnits)
+            if (read?.name !== 'GrossHeight' || read.quantity.kind !== 'length') continue
+            if (!(read.quantity.value > 0)) continue
+            for (const object of objects) grossHeightByExpressId.set(object, read.quantity.value)
+          }
         }
       } catch {
         /* skip rel */
@@ -2779,50 +2828,74 @@ export async function convertIfcToPascalWithReport(
         const parent = parentNodeId ? nodes[parentNodeId] : undefined
         const levelElevation = parent?.type === 'level' ? Number(meta(parent).elevation ?? 0) : 0
 
-        // One segment can hold one straight flight. A stair decomposed into
-        // several flights (a switchback, an L) is left to the mesh fallback,
-        // which keeps the stair's and every flight's own geometry.
+        // One segment holds one straight flight. Anything else (several
+        // flights, a landing, a winding or curved stair, or a body the checks
+        // below cannot fit) is left to the mesh fallback, which keeps the
+        // stair's and every part's own geometry instead of guessing.
+        if (!opts.swapYZ) throw new Error('Stair fitting expects the Y-up preset')
         const children = aggregatedChildren.get(stairExpressID) ?? []
-        const flightIds = children.filter(
-          (child) => ifcApi.GetLineType(modelID, child) === WebIFC.IFCSTAIRFLIGHT,
-        )
+        const childTypes = children.map((child) => ifcApi.GetLineType(modelID, child))
+        const flightIds = children.filter((_, index) => childTypes[index] === WebIFC.IFCSTAIRFLIGHT)
         if (flightIds.length > 1) throw new Error(`${flightIds.length} flights`)
-        const specs = stairFlightSpecs(ifcApi, modelID, stair, children)
-        const risers = specs.reduce((sum, spec) => sum + Math.max(0, Math.round(spec.risers)), 0)
-        const treads = specs.reduce((sum, spec) => sum + Math.max(0, Math.round(spec.treads)), 0)
-        const rise =
-          specs.reduce((sum, spec) => sum + spec.risers * spec.riserHeight, 0) * unitFactor
-        const going =
-          specs.reduce((sum, spec) => sum + spec.treads * spec.treadLength, 0) * unitFactor
-        if (!(rise > 0)) throw new Error('No risers or riser height')
+        if (childTypes.includes(WebIFC.IFCSLAB)) throw new Error('Stair has a landing')
+        const stairType = String(stair.PredefinedType?.value ?? 'NOTDEFINED')
+        if (stairType !== 'STRAIGHT_RUN_STAIR' && stairType !== 'NOTDEFINED')
+          throw new Error(`${stairType} is not a single straight run`)
+        const flight = flightIds[0] !== undefined ? ifcApi.GetLine(modelID, flightIds[0]) : null
+        const flightType = String(flight?.PredefinedType?.value ?? 'NOTDEFINED')
+        if (flightType !== 'STRAIGHT' && flightType !== 'NOTDEFINED')
+          throw new Error(`${flightType} flight`)
 
-        // The placement's X axis is the usual run direction; the body then
-        // decides, since a stair wider than it is long is not a stair.
-        const worldMat = stair.ObjectPlacement?.value
-          ? resolveWorldTransform(ifcApi, modelID, stair.ObjectPlacement.value)
+        const specs = stairFlightSpecs(ifcApi, modelID, stair, children)
+        const spec = specs[0]
+        const risers = Math.round(spec?.risers ?? 0)
+        const rise = (spec ? spec.risers * spec.riserHeight : 0) * unitFactor
+        if (!(rise > 0) || risers < 2) throw new Error('No risers or riser height')
+        // A Pascal segment climbs stepCount risers over stepCount goings, its last
+        // step flush with the floor it arrives at: IFC's risers - 1 treads plus that
+        // arrival, or a flight that draws its top tread (treads = risers).
+        const treads = Math.round(spec!.treads)
+        if (treads !== risers - 1 && treads !== risers)
+          throw new Error(`${risers} risers with ${treads} treads`)
+        const treadLength = spec!.treadLength * unitFactor
+
+        // The frame comes from the element whose body is measured: the stair's
+        // own, or its flight's when the stair has none.
+        const ownPrimitives = importedMeshPrimitivesFor(stairExpressID)
+        const bodyOwner =
+          ownPrimitives.length === 0 && flight && flightIds[0] !== undefined
+            ? { element: flight, primitives: importedMeshPrimitivesFor(flightIds[0]) }
+            : { element: stair, primitives: ownPrimitives }
+        const primitives = bodyOwner.primitives
+        const worldMat = bodyOwner.element.ObjectPlacement?.value
+          ? resolveWorldTransform(ifcApi, modelID, bodyOwner.element.ObjectPlacement.value)
           : identity()
         let angle = Math.atan2(worldMat[0]!, -worldMat[4]!)
-        const ownPrimitives = importedMeshPrimitivesFor(stairExpressID)
-        const primitives =
-          ownPrimitives.length === 0 && flightIds[0] !== undefined
-            ? importedMeshPrimitivesFor(flightIds[0])
-            : ownPrimitives
         let footprint = stairBodyFootprint(primitives, angle)
-        if (footprint && footprint.run < footprint.width) {
-          angle += Math.PI / 2
-          footprint = stairBodyFootprint(primitives, angle)
-        }
-        // The segment climbs from its start, so the start is the end with the
-        // lower treads. A body whose ends top out level cannot say which way it
-        // climbs; it keeps its mesh rather than risk a reversed stair.
         if (footprint) {
-          if (Math.abs(footprint.endTop - footprint.startTop) < rise / 4) {
-            throw new Error('Cannot tell which end the stair climbs from')
+          // The run is the axis the treads climb along, whichever side is longer.
+          const across = stairBodyFootprint(primitives, angle + Math.PI / 2)!
+          const climb = (f: NonNullable<typeof footprint>) => Math.abs(f.endTop - f.startTop)
+          if (climb(across) > climb(footprint)) {
+            angle += Math.PI / 2
+            footprint = across
           }
+          if (climb(footprint) < rise / 4)
+            throw new Error('Cannot tell which end the stair climbs from')
           if (footprint.startTop > footprint.endTop) {
             angle += Math.PI
-            footprint = stairBodyFootprint(primitives, angle)
+            footprint = stairBodyFootprint(primitives, angle)!
           }
+          const tolerance = (length: number) => Math.max(0.05, length * 0.1)
+          if (!stairBodyFitsFrame(primitives, angle))
+            throw new Error('Body is not square to its frame')
+          if (Math.abs(footprint.endTop - footprint.bottom - rise) > tolerance(rise))
+            throw new Error('Body height does not match the rise')
+          if (
+            treadLength > 0 &&
+            Math.abs(footprint.run - treads * treadLength) > tolerance(footprint.run)
+          )
+            throw new Error('Body run does not match the treads')
         }
         const origin = toPascalPoint(
           worldToScene(transformPoint3(worldMat, [0, 0, 0])),
@@ -2835,9 +2908,11 @@ export async function convertIfcToPascalWithReport(
           start ? start[1] : origin[2]!,
         ]
         const width = footprint && footprint.width > 0.05 ? footprint.width : undefined
-        const run = footprint && footprint.run > 0.05 ? footprint.run : going
-        const stepCount = Math.max(2, treads || risers - 1)
-        const predefinedType = String(stair.PredefinedType?.value ?? '')
+        const going =
+          treadLength > 0 ? treadLength : footprint ? footprint.run / treads : Number.NaN
+        if (!(going > 0)) throw new Error('No going')
+        const stepCount = risers
+        const run = stepCount * going
 
         const stairNode = tryParse(StairNode, 'stair', {
           object: 'node',
@@ -2848,12 +2923,7 @@ export async function convertIfcToPascalWithReport(
           visible: true,
           position,
           rotation: angle,
-          stairType:
-            predefinedType === 'SPIRAL_STAIR'
-              ? 'spiral'
-              : predefinedType === 'CURVED_RUN_STAIR'
-                ? 'curved'
-                : 'straight',
+          stairType: 'straight',
           fromLevelId: parentNodeId ?? null,
           width,
           stepCount,
@@ -2865,9 +2935,9 @@ export async function convertIfcToPascalWithReport(
             expressID: stairExpressID,
             globalId: stair.GlobalId?.value,
             predefinedType: stair.PredefinedType?.value,
-            numberOfRisers: risers || undefined,
-            riserHeight: specs[0] ? specs[0].riserHeight * unitFactor : undefined,
-            treadLength: specs[0] ? specs[0].treadLength * unitFactor : undefined,
+            numberOfRisers: risers,
+            riserHeight: spec!.riserHeight * unitFactor,
+            treadLength: treadLength || undefined,
           }),
         })
 
@@ -3244,12 +3314,26 @@ export async function convertIfcToPascalWithReport(
   fitSitePolygons()
 
   const collections = importCollections(ifcApi, modelID, nodes, expressIdToNodeId)
-  const propertyStats = importElementProperties(ifcApi, modelID, expressIdToNodeId, nodes, {
-    length: unitFactor,
-    area: getUnitFactor(ifcApi, modelID, 'AREAUNIT') ?? unitFactor ** 2,
-    volume: getUnitFactor(ifcApi, modelID, 'VOLUMEUNIT') ?? unitFactor ** 3,
-    planeAngle: getUnitFactor(ifcApi, modelID, 'PLANEANGLEUNIT') ?? 1,
-  })
+  const propertyStats = importElementProperties(
+    ifcApi,
+    modelID,
+    expressIdToNodeId,
+    nodes,
+    projectUnits,
+  )
+  // A space a Pascal export marked as derived is still derived: restore the marker
+  // the writer turned into Pset_PascalDerived.
+  for (const node of Object.values(nodes)) {
+    if (node.type !== 'zone') continue
+    const psets = (node.metadata as StoredElementProperties | undefined)?.ifcPsets
+    const derivedFrom = psets?.Pset_PascalDerived?.DerivedFrom?.value
+    if (typeof derivedFrom !== 'string' || !derivedFrom) continue
+    const { Pset_PascalDerived: _marker, ...rest } = psets!
+    nodes[node.id] = {
+      ...node,
+      metadata: { ...(node.metadata ?? {}), ifcPsets: rest, ifcDerived: derivedFrom },
+    } as AnyNode
+  }
   if (
     propertyStats.psets ||
     propertyStats.quantities ||
