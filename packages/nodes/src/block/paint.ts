@@ -143,9 +143,9 @@ export const blockPaint: PaintCapability = {
   buildPatch: buildBlockFacePaintPatch,
   commit: commitBlockFacePaint,
   applyPreview: previewBlockFace,
-  getEffectiveMaterial: ({ node, role }) => {
+  getEffectiveMaterial: ({ node, role, materials = {} }) => {
     if (node.type !== 'block') return null
     const ref = node.slots?.[role] ?? node.slots?.[BLOCK_BODY_SLOT_ID]
-    return slotPaintMaterial(ref, useScene.getState().materials)
+    return slotPaintMaterial(ref, materials)
   },
 }

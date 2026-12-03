@@ -608,6 +608,7 @@ describe('measure in world space', () => {
       'gutter',
       'hvac-equipment',
       'ridge-vent',
+      'robot',
       'skylight',
       'solar-panel',
       'spawn',

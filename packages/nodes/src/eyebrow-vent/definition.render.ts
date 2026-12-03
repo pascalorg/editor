@@ -1,4 +1,8 @@
-import { EyebrowVentNode as EyebrowVentNodeSchema, eyebrowVentSlots } from '@pascal-app/core'
+import {
+  EyebrowVentNode as EyebrowVentNodeSchema,
+  eyebrowVentSlots,
+  storedPlacementFrame,
+} from '@pascal-app/core'
 import type { NodeRenderDefinition } from '../definition-contributions'
 import { buildEyebrowVentFloorplan } from './floorplan'
 import { EyebrowVentNode } from './schema'
@@ -10,6 +14,7 @@ export const eyebrowVentRenderDefinition: NodeRenderDefinition<typeof EyebrowVen
   extensions: { 'pascal:viewer': { family: 'roof-services' } },
   schemaVersion: 3,
   schema: EyebrowVentNode,
+  frame: storedPlacementFrame,
   category: 'structure',
   surfaceRole: 'roof',
   defaults: () => {

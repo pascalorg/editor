@@ -5814,6 +5814,7 @@ export function FloorplanPanel({
         siblings: [],
         parent: referenceFloorLevel,
         viewState: undefined,
+        sceneNodes: useScene.getState().nodes,
       }
       const geometry = builder(node, ctx)
       if (!geometry) {

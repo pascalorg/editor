@@ -1,4 +1,4 @@
-import { type DuctFittingNode, type ParametricDescriptor, useScene } from '@pascal-app/core'
+import type { AnyNode, DuctFittingNode, ParametricDescriptor } from '@pascal-app/core'
 import { Vector3 } from 'three'
 import { getDuctFittingPorts } from '../duct-fitting/ports'
 import { findAutomaticRunEndCapIds } from '../shared/automatic-run-end-cap'
@@ -25,7 +25,10 @@ function dist2(a: readonly [number, number, number], b: readonly [number, number
  * lands 90° off the elbow it rises from. Returns null when no fitting is
  * mated (roll 0 — the natural horizontal orientation — is correct).
  */
-function rollFromMatedFitting(duct: DuctSegmentNode): number | null {
+function rollFromMatedFitting(
+  duct: DuctSegmentNode,
+  nodes: Readonly<Record<string, AnyNode | undefined>>,
+): number | null {
   if (duct.path.length < 2) return null
   const first = duct.path[0]!
   const last = duct.path[duct.path.length - 1]!
@@ -34,8 +37,8 @@ function rollFromMatedFitting(duct: DuctSegmentNode): number | null {
     { point: last, away: duct.path[duct.path.length - 2]! },
   ]
   const tol2 = MATE_TOL_M * MATE_TOL_M
-  for (const node of Object.values(useScene.getState().nodes)) {
-    if (node.type !== 'duct-fitting') continue
+  for (const node of Object.values(nodes)) {
+    if (node?.type !== 'duct-fitting') continue
     const fitting = node as DuctFittingNode
     if (fitting.fittingType === 'reducer') continue
     const ports = getDuctFittingPorts(fitting)
@@ -47,9 +50,9 @@ function rollFromMatedFitting(duct: DuctSegmentNode): number | null {
       // the tee's run when this duct is the branch.
       const source = ports.find((p) => p.id !== mated.id && p.id !== 'branch')
       if (!source) continue
-      const srcDuct = Object.values(useScene.getState().nodes).find(
+      const srcDuct = Object.values(nodes).find(
         (n) =>
-          n.type === 'duct-segment' &&
+          n?.type === 'duct-segment' &&
           n.id !== duct.id &&
           ((n as DuctSegmentNode).path.length >= 2
             ? dist2((n as DuctSegmentNode).path[0]!, source.position) <= tol2 ||
@@ -85,7 +88,7 @@ export const ductSegmentParametrics: ParametricDescriptor<DuctSegmentNode> = {
   // the world-axis fallback. Spiral is a round-only construction, so a
   // non-round run can never hold it: leaving round (or picking spiral on
   // a rect / oval run) falls back to plain sheet metal.
-  derive: (next, patch) => {
+  derive: (next, patch, _previous, nodes = {}) => {
     const out: Partial<DuctSegmentNode> = next.autoHangers
       ? {
           hangerStyle: next.hangerStyle ?? 'single',
@@ -97,7 +100,7 @@ export const ductSegmentParametrics: ParametricDescriptor<DuctSegmentNode> = {
       out.ductMaterial = 'sheet-metal'
     }
     if ('shape' in patch && next.shape !== 'round') {
-      const roll = rollFromMatedFitting(next)
+      const roll = rollFromMatedFitting(next, nodes)
       if (roll !== null) out.roll = roll
     }
     return out

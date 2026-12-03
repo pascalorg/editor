@@ -18,6 +18,7 @@ import {
   type RailingWallSlotId,
   resolveWallFaceChain,
   resolveWallFinish,
+  type SceneMaterial,
   type SceneMaterialId,
   sceneRegistry,
   useScene,
@@ -172,7 +173,7 @@ export function resolveWallRole(args: {
 
 function zoneOf(
   zoneId: string,
-  nodes: Readonly<Record<string, AnyNode | undefined>> = useScene.getState().nodes,
+  nodes: Readonly<Record<string, AnyNode | undefined>>,
 ): ZoneNode | null {
   const node = nodes[zoneId]
   return node?.type === 'zone' ? node : null
@@ -182,7 +183,7 @@ function zoneOf(
 function currentRoleRef(
   wall: WallNode,
   role: ResolvedWallPaintRole,
-  nodes?: Readonly<Record<string, AnyNode | undefined>>,
+  nodes: Readonly<Record<string, AnyNode | undefined>>,
 ): string | undefined {
   if (role.kind === 'region') {
     return wall.faceRegions?.find((region) => region.id === role.regionId)?.finish
@@ -198,11 +199,14 @@ function currentRoleRef(
   return wall.slots?.[role.slotId]
 }
 
-function refToEffective(ref: string | undefined) {
+function refToEffective(
+  ref: string | undefined,
+  materials: Readonly<Record<SceneMaterialId, SceneMaterial>> | undefined,
+) {
   const parsed = parseMaterialRef(ref)
   if (parsed?.kind === 'library') return { material: undefined, materialPreset: ref }
   if (parsed?.kind === 'scene') {
-    const sceneMaterial = useScene.getState().materials[parsed.id as SceneMaterialId]
+    const sceneMaterial = materials?.[parsed.id as SceneMaterialId]
     if (sceneMaterial) return { material: sceneMaterial.material, materialPreset: undefined }
   }
   return null
@@ -488,12 +492,6 @@ export const wallPaint: PaintCapability = {
     const parsed = parseWallPaintRole(args.role)
     if (!parsed) return null
     if (parsed.kind === 'slot') return base.getEffectiveMaterial?.(args) ?? null
-    return refToEffective(
-      currentRoleRef(
-        args.node as WallNode,
-        parsed,
-        args.nodes as Readonly<Record<string, AnyNode | undefined>> | undefined,
-      ),
-    )
+    return refToEffective(currentRoleRef(args.node as WallNode, parsed, args.nodes), args.materials)
   },
 }

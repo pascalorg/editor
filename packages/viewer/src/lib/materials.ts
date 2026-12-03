@@ -1,4 +1,5 @@
 import {
+  type AnyNodeId,
   getMaterialPresetByRef,
   type MaterialMapProperties,
   type MaterialPresetPayload,
@@ -11,6 +12,7 @@ import {
   type SceneMaterial,
   type SceneMaterialId,
   type SurfaceRole,
+  useScene,
 } from '@pascal-app/core'
 import { addAfterEffect, invalidate } from '@react-three/fiber'
 import * as THREE from 'three'
@@ -891,10 +893,17 @@ export function disposeMaterial(material: THREE.Material): void {
 }
 
 type MaterialCacheCleanup = (() => void) | (() => () => void)
-const materialCacheCleanups = new Set<MaterialCacheCleanup>()
+type MaterialCacheCleanupOptions = {
+  /** The node kind whose built geometry holds this cache's materials: all its nodes rebuild. */
+  rebuild?: string
+}
+const materialCacheCleanups = new Map<MaterialCacheCleanup, MaterialCacheCleanupOptions>()
 
-export function registerMaterialCacheCleanup(cleanup: MaterialCacheCleanup): () => void {
-  materialCacheCleanups.add(cleanup)
+export function registerMaterialCacheCleanup(
+  cleanup: MaterialCacheCleanup,
+  options: MaterialCacheCleanupOptions = {},
+): () => void {
+  materialCacheCleanups.set(cleanup, options)
   return () => {
     materialCacheCleanups.delete(cleanup)
   }
@@ -915,9 +924,14 @@ export function clearMaterialCache(): void {
   pendingTextures.clear()
   failedTextures.clear()
   const disposals: Array<() => void> = []
-  for (const cleanup of materialCacheCleanups) {
+  for (const [cleanup, { rebuild }] of materialCacheCleanups) {
     const dispose = cleanup()
     if (dispose) disposals.push(dispose)
+    if (rebuild) {
+      const scene = useScene.getState()
+      for (const node of Object.values(scene.nodes))
+        if (node.type === rebuild) scene.markDirty(node.id as AnyNodeId)
+    }
   }
   // Consumers must rebuild sources and release batches before the old caches die.
   const unsubscribe = addAfterEffect(() => {

@@ -2561,6 +2561,7 @@ export function buildFloorplanEntryGeometry({
         siblings: ctxOverrides.siblings,
         parent: ctxOverrides.parent,
         levelData,
+        sceneNodes: contextNodes,
         extensions: createFloorplanContextExtensions({
           automaticDimensions,
           metricNotation,

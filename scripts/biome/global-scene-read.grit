@@ -1,0 +1,102 @@
+// Non-UI code in the built-in kinds computes on the scene it is handed (DECISIONS.md E-018): a
+// detached scene, a definition hook's context, a store or runtime passed in. Flags every use of
+// the editor's own store and the singletons that read it (`useScene`, `spatialGridManager`,
+// `getSceneDocument`, `liveSceneRuntime`) as `@pascal-app/core` exports them: a reference to the
+// imported binding (read, write, subscription, hook call, hand-off, kept in a variable), a renamed
+// import or re-export, a member of a namespace import or of a dynamic import, and a destructuring
+// of either. A parameter, or a declaration in a block enclosing the use, of the same name (an
+// injected store) shadows the import; types, comments and strings are not uses.
+language js
+
+pattern scene_global() {
+  r"^(?:useScene|spatialGridManager|getSceneDocument|liveSceneRuntime)$"
+}
+
+pattern core_source() {
+  r"^['\"]@pascal-app/core(?:/[\w/-]+)?['\"]$"
+}
+
+// A namespace import of core bound to the name `$name` reads.
+pattern core_namespace($name) {
+  contains JsImportNamespaceClause(source = $source) as $clause where {
+    $source <: core_source(),
+    $clause <: contains JsIdentifierBinding() as $namespace where { $namespace <: $name }
+  }
+}
+
+pattern shadows($name) {
+  or {
+    within or {
+      JsArrowFunctionExpression(parameters = $params),
+      JsFunctionDeclaration(parameters = $params),
+      JsFunctionExpression(parameters = $params),
+      JsMethodClassMember(parameters = $params),
+      JsMethodObjectMember(parameters = $params)
+    } where { $params <: contains JsIdentifierBinding() as $binding where { $binding <: $name } },
+    within or {
+      JsFunctionBody(statements = $statements),
+      JsBlockStatement(statements = $statements)
+    } where {
+      $statements <: some JsVariableStatement(declaration = $declaration) where {
+        $declaration <: contains JsVariableDeclarator(id = $id) where {
+          $id <: contains JsIdentifierBinding() as $binding where { $binding <: $name }
+        }
+      }
+    }
+  }
+}
+
+or {
+  or {
+    JsIdentifierExpression(name = $name),
+    JsShorthandPropertyObjectMember(name = $name)
+  } as $site where {
+    $name <: scene_global(),
+    $program <: contains JsImportNamedClause(source = $source, named_specifiers = $specifiers) where {
+      $source <: core_source(),
+      $specifiers <: contains JsShorthandNamedImportSpecifier(local_name = $local) where {
+        $local <: $name
+      }
+    },
+    not $site <: shadows($name)
+  },
+  JsNamedImportSpecifier(name = $name) as $site where {
+    $name <: scene_global(),
+    $site <: within JsImportNamedClause(source = $source) where { $source <: core_source() }
+  },
+  JsExportNamedFromSpecifier(source_name = $name) as $site where {
+    $name <: scene_global(),
+    $site <: within JsExportNamedFromClause(source = $source) where { $source <: core_source() }
+  },
+  JsStaticMemberExpression(object = $object, member = $member) as $site where {
+    $member <: scene_global(),
+    or {
+      $object <: contains `import($source)` where { $source <: core_source() },
+      and {
+        $program <: core_namespace($object),
+        not $site <: shadows($object)
+      }
+    }
+  },
+  or {
+    JsObjectBindingPatternShorthandProperty(identifier = $name),
+    JsObjectBindingPatternProperty(member = $name)
+  } as $site where {
+    $name <: scene_global(),
+    $site <: within JsVariableDeclarator(initializer = $init) where {
+      or {
+        $init <: contains `import($source)` where { $source <: core_source() },
+        $init <: contains JsIdentifierExpression() as $namespace where {
+          $program <: core_namespace($namespace),
+          not $site <: shadows($namespace)
+        }
+      }
+    }
+  }
+} where {
+  register_diagnostic(
+    span = $site,
+    message = "This reads the editor's live scene, so it computes on the wrong scene when a detached one (an agent run, a branch, a simulation) is being computed. Read the scene the hook is handed (its `nodes`, `materials` or GeometryContext, a store or runtime passed in, `activeSpatialGrid()`) and pass it down. Live interaction (drag sessions, tool commits, paint, inspector actions) belongs in a `.tsx` or an exempt file. See DECISIONS.md E-018.",
+    severity = "error"
+  )
+}

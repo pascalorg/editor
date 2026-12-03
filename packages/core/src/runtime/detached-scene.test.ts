@@ -763,6 +763,19 @@ describe('what a detached scene hands out', () => {
     expect(Object.keys(draft)).toEqual(Object.keys(copy))
   })
 
+  test('a draft entry written as absent is selected by no query', () => {
+    const { level, upper, building } = storeys()
+    const roof = RoofNode.parse({ id: 'roof_a', parentId: upper.id })
+    const scene = open(document(building, level, { ...upper, children: [roof.id] }, roof))
+    const draft = draftOf(scene.reader().nodes as Readonly<Record<string, AnyNode | undefined>>)
+    draft[roof.id] = undefined
+    draft.roof_gone = undefined
+    expect(queryNodes(draft, { type: 'roof' })).toEqual([])
+    expect(scene.dependencies()).toContainEqual(
+      expect.objectContaining({ kind: 'query', predicate: { type: 'roof' } }),
+    )
+  })
+
   test('materials read are dependencies', () => {
     const { level, upper, building } = storeys()
     const red = SceneMaterial.parse({ id: 'mat_red', name: 'Red', material: { color: '#ff0000' } })

@@ -24,12 +24,13 @@ const wall = (end: [number, number]): WallNode =>
     children: [],
   }) as WallNode
 
-const resolveFrom = (nodes: AnyNode[]) => {
+/** A resolver over `nodes` and the scene record they make, as the dispatchers pass them. */
+const sceneOf = (nodes: AnyNode[]) => {
   const byId = Object.fromEntries(nodes.map((node) => [node.id, node])) as Record<
     AnyNodeId,
     AnyNode
   >
-  return (id: AnyNodeId) => byId[id]
+  return [(id: AnyNodeId) => byId[id], byId] as const
 }
 
 describe('associative measurement resolution', () => {
@@ -60,8 +61,8 @@ describe('associative measurement resolution', () => {
       },
     }
 
-    const first = resolveMeasurementNode(measurement, resolveFrom([wall([3, 0])]))
-    const edited = resolveMeasurementNode(measurement, resolveFrom([wall([5, 0])]))
+    const first = resolveMeasurementNode(measurement, ...sceneOf([wall([3, 0])]))
+    const edited = resolveMeasurementNode(measurement, ...sceneOf([wall([5, 0])]))
 
     expect(first.dangling).toEqual([])
     expect(edited.dangling).toEqual([])
@@ -99,8 +100,8 @@ describe('associative measurement resolution', () => {
       },
     }
 
-    const original = resolveMeasurementNode(measurement, resolveFrom(before))
-    const expanded = resolveMeasurementNode(measurement, resolveFrom(after))
+    const original = resolveMeasurementNode(measurement, ...sceneOf(before))
+    const expanded = resolveMeasurementNode(measurement, ...sceneOf(after))
 
     expect(original.payload.kind).toBe('area')
     expect(expanded.payload.kind).toBe('area')
@@ -138,7 +139,7 @@ describe('associative measurement resolution', () => {
       },
     }
 
-    const resolved = resolveMeasurementNode(measurement, resolveFrom([host]))
+    const resolved = resolveMeasurementNode(measurement, ...sceneOf([host]))
 
     expect(resolved.anchorNormals[0]?.[0]).toBeCloseTo(0)
     expect(resolved.anchorNormals[0]?.[1]).toBeCloseTo(0)
@@ -186,7 +187,7 @@ describe('associative measurement resolution', () => {
           points: [featureAnchor(0), featureAnchor(1)],
         },
       },
-      resolveFrom([roof, segment]),
+      ...sceneOf([roof, segment]),
     )
 
     expect(resolved.dangling).toEqual([])
@@ -206,7 +207,7 @@ describe('associative measurement resolution', () => {
         [4, 2, 3] as [number, number, number],
       ] as const,
     }
-    const resolved = resolveMeasurementNode({ measurement }, () => undefined)
+    const resolved = resolveMeasurementNode({ measurement }, () => undefined, {})
     const remapped = remapMeasurementReferences(measurement, new Map([['wall_host', 'wall_clone']]))
 
     expect(resolved.payload.points[0]).toEqual([1, 2, 3])

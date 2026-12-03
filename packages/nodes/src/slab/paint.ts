@@ -58,9 +58,10 @@ import { swapPreviewMaterial } from '../shared/swap-preview-material'
  */
 
 type ZoneFinish = NonNullable<ZoneNode['floor']>['finish']
+type Nodes = Readonly<Record<string, AnyNode | undefined>>
 
-function zoneOf(zoneId: string): ZoneNode | null {
-  const node = useScene.getState().nodes[zoneId as AnyNodeId]
+function zoneOf(zoneId: string, nodes: Nodes): ZoneNode | null {
+  const node = nodes[zoneId]
   return node?.type === 'zone' ? node : null
 }
 
@@ -68,11 +69,14 @@ function zoneOf(zoneId: string): ZoneNode | null {
  * The footprint whose edge band a room's edge falls back to: the base plate of
  * the level that overlaps `shape` most, as the renderer picks it.
  */
-function edgeBandBase(shape: {
-  parentId?: string | null
-  polygon: SlabNode['polygon']
-  holes?: SlabNode['holes']
-}): SlabNode | undefined {
+function edgeBandBase(
+  shape: {
+    parentId?: string | null
+    polygon: SlabNode['polygon']
+    holes?: SlabNode['holes']
+  },
+  nodes: Nodes,
+): SlabNode | undefined {
   const overlap = (slab: SlabNode) =>
     area(
       intersection(
@@ -80,10 +84,10 @@ function edgeBandBase(shape: {
         { outer: shape.polygon, holes: shape.holes ?? [] },
       ),
     )
-  return Object.values(useScene.getState().nodes)
+  return Object.values(nodes)
     .filter(
       (node): node is SlabNode =>
-        node.type === 'slab' && node.plateRole === 'base' && node.parentId === shape.parentId,
+        node?.type === 'slab' && node.plateRole === 'base' && node.parentId === shape.parentId,
     )
     .sort((a, b) => overlap(b) - overlap(a) || a.id.localeCompare(b.id))[0]
 }
@@ -98,34 +102,34 @@ function sideRole(role: string) {
 }
 
 /** The rooms on `zone`'s level — where a doorway's step paint may be stored. */
-function levelZones(zone: ZoneNode): ZoneNode[] {
-  return Object.values(useScene.getState().nodes).filter(
-    (node): node is ZoneNode => node.type === 'zone' && node.parentId === zone.parentId,
+function levelZones(zone: ZoneNode, nodes: Nodes): ZoneNode[] {
+  return Object.values(nodes).filter(
+    (node): node is ZoneNode => node?.type === 'zone' && node.parentId === zone.parentId,
   )
 }
 
 /** A doorway's own step paint, wherever it is stored. */
-function stepOverride(zone: ZoneNode, key: string | null, step: number | null) {
-  return key ? floorStepOverrideFor(zone, key, step, levelZones(zone)) : undefined
+function stepOverride(zone: ZoneNode, key: string | null, step: number | null, nodes: Nodes) {
+  return key ? floorStepOverrideFor(zone, key, step, levelZones(zone, nodes)) : undefined
 }
 
-function readFinish(role: string): ZoneFinish | undefined {
+function readFinish(role: string, nodes: Nodes): ZoneFinish | undefined {
   const side = sideRole(role)
   if (side) {
-    const zone = zoneOf(side.zoneId)
+    const zone = zoneOf(side.zoneId, nodes)
     if (side.field === 'floorStepFinish')
       return (
-        (zone && stepOverride(zone, side.key, side.step)?.finish) ??
+        (zone && stepOverride(zone, side.key, side.step, nodes)?.finish) ??
         zone?.floorStepFinish ??
         zone?.floor?.finish ??
         SLAB_TOP_SLOT_DEFAULT
       )
     if (zone?.floorEdgeFinish) return zone.floorEdgeFinish
-    return zone ? edgeBandBase(zone)?.slots?.edge : undefined
+    return zone ? edgeBandBase(zone, nodes)?.slots?.edge : undefined
   }
   const parsed = parseRoomFinishRole(role)
   if (!parsed) return undefined
-  const zone = zoneOf(parsed.zoneId)
+  const zone = zoneOf(parsed.zoneId, nodes)
   if (!zone) return undefined
   if (!parsed.regionId || parsed.regionId === ROOM_WIDE) return zone.floor?.finish
   return zone.floor?.regions?.find((region) => region.id === parsed.regionId)?.finish
@@ -189,14 +193,15 @@ function previewRoomFloor(
   zoneId: string,
   wide: boolean,
 ): (() => void) | null {
-  const zone = zoneOf(zoneId)
+  const nodes = useScene.getState().nodes
+  const zone = zoneOf(zoneId, nodes)
   if (!zone) return null
   const erasing = args.material === undefined && args.materialPreset === undefined
   const paint = erasing ? null : buildSlotPreviewMaterial(args.material, args.materialPreset)
   const floorRole = roomFinishRole(zoneId)
   const followingStep = (role: string) => {
     const step = parseFloorStepRole(role)
-    return step?.zoneId === zoneId && !stepOverride(zone, step.key, step.step) ? step : null
+    return step?.zoneId === zoneId && !stepOverride(zone, step.key, step.step, nodes) ? step : null
   }
   return swapPreviews(args.root, (role) => {
     const step = followingStep(role)
@@ -220,7 +225,8 @@ function previewEdgeBand(args: PaintPreviewArgs): (() => void) | null {
   const paint = erasing ? null : buildSlotPreviewMaterial(args.material, args.materialPreset)
   return swapPreviews(args.root, (role) => {
     const edge = /^edge:(.+)$/.exec(role)
-    if (role !== 'edge' && !(edge && !zoneOf(edge[1]!)?.floorEdgeFinish)) return null
+    if (role !== 'edge' && !(edge && !zoneOf(edge[1]!, useScene.getState().nodes)?.floorEdgeFinish))
+      return null
     return paint ?? lookMaterial(bareSideLook(args.node, 'edge'))
   })
 }
@@ -351,8 +357,9 @@ function commitStepFinish(
 
 function baseSurfaceRoom(node: AnyNode, point?: readonly [number, number, number]): string | null {
   if (node.type !== 'slab' || node.plateRole !== 'base') return null
+  const nodes = useScene.getState().nodes
   const zones = (node.zoneIds ?? [])
-    .map(zoneOf)
+    .map((zoneId) => zoneOf(zoneId, nodes))
     .filter((zone): zone is ZoneNode => !!zone && zone.hasFloor !== false)
   if (point)
     zones.sort((a, b) => {
@@ -400,7 +407,10 @@ function bareSideLook(node: AnyNode, slot: 'edge' | 'riser' | 'underside'): Pain
 /** A room edge with no edge finish: its footprint's band, else the bare face. */
 function footprintEdgeLook(node: AnyNode): PaintLook | null {
   const plate = node as SlabNode
-  return finishLook(edgeBandBase(plate)?.slots?.edge) ?? bareSideLook(node, 'edge')
+  return (
+    finishLook(edgeBandBase(plate, useScene.getState().nodes)?.slots?.edge) ??
+    bareSideLook(node, 'edge')
+  )
 }
 
 /**
@@ -413,9 +423,10 @@ export function erasedSlabLook({ node, role }: PaintPreviewArgs): PaintLook | nu
   if (role === 'foundation') return declaredSlotLook(node, role)
   if ((node as SlabNode).boundary === 'auto' && (role === 'riser' || role === 'underside'))
     return bareSideLook(node, role)
+  const nodes = useScene.getState().nodes
   const side = sideRole(role)
   if (side) {
-    const zone = zoneOf(side.zoneId)
+    const zone = zoneOf(side.zoneId, nodes)
     // A doorway falls back to the room's steps, the room's steps to its floor,
     // then to the unpainted step; a room's edge to its footprint's band.
     return side.field === 'floorStepFinish'
@@ -426,7 +437,7 @@ export function erasedSlabLook({ node, role }: PaintPreviewArgs): PaintLook | nu
   }
   const parsed = parseRoomFinishRole(role)
   if (!parsed) return declaredSlotLook(node, role)
-  const floor = parsed.regionId ? zoneOf(parsed.zoneId)?.floor?.finish : undefined
+  const floor = parsed.regionId ? zoneOf(parsed.zoneId, nodes)?.floor?.finish : undefined
   return finishLook(floor) ?? plateSlotLook(node, 'surface')
 }
 
@@ -485,9 +496,10 @@ export const slabPaint: PaintCapability & {
     const zoneId = side?.zoneId ?? parseRoomFinishRole(role)?.zoneId
     if (!zoneId) return null
     const part = side ? (side.field === 'floorStepFinish' ? 'Steps' : 'Floor edge') : 'Floor'
-    const room = zoneOf(zoneId)?.name?.trim() || 'Room'
+    const nodes = useScene.getState().nodes
+    const room = zoneOf(zoneId, nodes)?.name?.trim() || 'Room'
     if (!side?.key) return `${part} · ${room}`
-    const through = useScene.getState().nodes[side.key as AnyNodeId]
+    const through = nodes[side.key as AnyNodeId]
     const label =
       through?.type === 'zone'
         ? through.name?.trim() || 'Room'
@@ -543,7 +555,7 @@ export const slabPaint: PaintCapability & {
     const finish =
       args.role === 'foundation'
         ? ((args.node as SlabNode).foundation?.material ?? FOUNDATION_SLOT_DEFAULT)
-        : readFinish(args.role)
+        : readFinish(args.role, args.nodes)
     if (finish === undefined) {
       // Unpainted, a room's floor shows the plate's own top and its edge the
       // plate's edge band — each the slot's value, else its declared default.
@@ -568,7 +580,7 @@ export const slabPaint: PaintCapability & {
     const parsed = parseMaterialRef(finish)
     if (parsed?.kind === 'library') return { material: undefined, materialPreset: finish }
     if (parsed?.kind === 'scene') {
-      const sceneMaterial = useScene.getState().materials[parsed.id as SceneMaterialId]
+      const sceneMaterial = args.materials?.[parsed.id as SceneMaterialId]
       if (sceneMaterial) return { material: sceneMaterial.material, materialPreset: undefined }
     }
     return null

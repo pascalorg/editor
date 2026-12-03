@@ -350,12 +350,16 @@ export const MeasurementRenderer = ({ node }: { node: MeasurementNode }) => {
   )
   useScene(useShallow((state) => dependencyIds.map((id) => state.nodes[id])))
   useLiveNodeOverrides(useShallow((state) => dependencyIds.map((id) => state.overrides.get(id))))
-  const resolved = resolveMeasurementNode(effectiveNode, (id) => {
-    const referencedNode = useScene.getState().nodes[id]
-    if (!referencedNode) return undefined
-    const liveOverride = useLiveNodeOverrides.getState().overrides.get(id)
-    return liveOverride ? ({ ...referencedNode, ...liveOverride } as AnyNode) : referencedNode
-  })
+  const resolved = resolveMeasurementNode(
+    effectiveNode,
+    (id) => {
+      const referencedNode = useScene.getState().nodes[id]
+      if (!referencedNode) return undefined
+      const liveOverride = useLiveNodeOverrides.getState().overrides.get(id)
+      return liveOverride ? ({ ...referencedNode, ...liveOverride } as AnyNode) : referencedNode
+    },
+    useScene.getState().nodes,
+  )
   const data = buildRenderData(resolved.payload)
   const label = useMemo(() => {
     const value = formatMeasurement(resolved.payload, unit, metricNotation)

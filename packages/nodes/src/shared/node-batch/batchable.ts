@@ -39,6 +39,13 @@ export const itemBatchable: BatchableConfig = {
   settled: (userData) => userData.itemModelSettled === true && userData.itemHasAnimations !== true,
 }
 
+// A robot draws once its description and every mesh read have ended, loaded or not (its renderer
+// publishes `robotSettled`): until then its dirty mark is held, so scene-ready waits for it.
+export const robotBatchable: BatchableConfig = {
+  scope: 'level',
+  settled: (userData) => userData.robotSettled === true,
+}
+
 // Mid-swing openings rebuild per tick off their animation record; the
 // completion dirty mark re-joins them at the settled pose. One built from a
 // script animates its own subtree (its leaves slide through a clip): under a

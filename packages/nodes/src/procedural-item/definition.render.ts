@@ -7,6 +7,7 @@ import {
 
 import {
   evaluateRecipe,
+  itemFrame,
   ProceduralItemNode,
   proceduralCeilingHole,
   proceduralFootprint,
@@ -26,6 +27,7 @@ export const proceduralItemRenderDefinition: NodeRenderDefinition<typeof Procedu
   extensions: { 'pascal:viewer': { family: 'items' } },
   schemaVersion: 1,
   schema: ProceduralItemNode,
+  frame: itemFrame,
   category: 'furnish',
   surfaceRole: 'furnishing',
   defaults: () => ({

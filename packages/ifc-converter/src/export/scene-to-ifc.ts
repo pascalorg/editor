@@ -6,6 +6,7 @@ import {
   type Collection,
   type ColumnNode,
   calculateLevelMiters,
+  DEFAULT_LEVEL_HEIGHT,
   DEFAULT_WALL_THICKNESS,
   type DoorNode,
   difference,
@@ -31,6 +32,7 @@ import {
   prepareSlabPolygonContext,
   resolveCeilingHeight,
   resolveWallExteriorSide,
+  resolveWallTop,
   type SlabNode,
   type StairNode,
   type StairSegmentNode,
@@ -91,6 +93,23 @@ export interface IfcExportInput {
   onlyVisible?: boolean
   /** Node kinds left out entirely, with their descendants. */
   excludedNodeTypes?: readonly string[]
+  /**
+   * Wall ends at junctions. `miter` (default) cuts each end at the adjoining
+   * wall's face so solids do not overlap; `none` keeps the full authored
+   * footprint from axis end to axis end, which reproduces a source IFC whose
+   * walls overlap at corners.
+   */
+  junctionTrim?: 'miter' | 'none'
+  /**
+   * Vertical extent of a wall body. `attach` (default) is Pascal's model: a
+   * wall whose height is the storey height is plane-bound, so a slab on the
+   * level above shortens it (Revit-style automatic attach). `storey` keeps the
+   * authored extent — the wall runs the full storey height and overlaps the
+   * floor structure above, which is how a source IFC that draws walls
+   * storey-to-storey authors them. Use `storey` to reproduce such a source
+   * exactly; `attach` is the clean solid model (no double-counted volume).
+   */
+  wallTop?: 'attach' | 'storey'
 }
 
 export interface IfcExportSkip {
@@ -103,6 +122,16 @@ export interface IfcExportSummary {
   /** Exported building elements and spaces, by IFC class. */
   elements: Record<string, number>
   skipped: IfcExportSkip[]
+  /** Property sets re-emitted from node metadata and quantities written from space geometry. */
+  psets: { written: number; skipped: number }
+  quantities: { written: number; netFloorArea: number }
+  /** Spaces whose polygon the importer's room-first pass synthesised, not the source. */
+  spacesDerived: number
+  /** The conventions this file was written with; a reader can tell clamp/miter from authored geometry. */
+  settings: {
+    junctionTrim: 'miter' | 'none'
+    wallTop: 'attach' | 'storey'
+  }
 }
 
 export interface IfcExportResult {
@@ -314,6 +343,12 @@ export function buildIfcExport(input: IfcExportInput): IfcExportResult {
   const timestamp = input.timestamp ?? new Date()
   const projectName = input.projectName?.trim() || 'Pascal project'
   const excludedTypes = new Set(input.excludedNodeTypes ?? [])
+  const psetCounts = { written: 0, skipped: 0 }
+  let quantityCount = 0
+  let netFloorArea = 0
+  let spacesDerived = 0
+  const junctionTrim = input.junctionTrim ?? 'miter'
+  const wallTop = input.wallTop ?? 'attach'
 
   const parentOf = (node: AnyNode): AnyNode | undefined =>
     node.parentId ? nodes[node.parentId] : undefined
@@ -460,6 +495,57 @@ export function buildIfcExport(input: IfcExportInput): IfcExportResult {
   )
 
   const productsByNodeId = new Map<string, StepRef[]>()
+  /**
+   * Re-emits what the importer parked in `metadata`: the source's property sets,
+   * each value under its own IFC type, and element quantities (see
+   * `element-properties.ts`; measures are stored in SI, the units this file
+   * declares). A stored set merges into this writer's set of the same name, and
+   * the writer's computed quantities replace stored members of the same name,
+   * so a round trip never writes one set name twice on an object.
+   */
+  const storedProperties = (node: AnyNode, refs: StepRef[]) => {
+    const metadata = node.metadata as
+      | {
+          ifcPsets?: Record<string, Record<string, { type?: unknown; value?: unknown }>>
+          ifcQuantities?: Record<string, Record<string, { value?: number; kind?: string }>>
+        }
+      | undefined
+    for (const [name, properties] of Object.entries(metadata?.ifcPsets ?? {})) {
+      if (name === 'Pascal' || name.startsWith('Pset_Pascal')) continue
+      const entries: Array<[string, StepValue]> = []
+      for (const [propertyName, stored] of Object.entries(properties ?? {})) {
+        const type = stored?.type
+        const value = stored?.value
+        if (typeof type !== 'string' || !/^IFC[A-Z0-9]+$/.test(type)) continue
+        if (type === 'IFCLOGICAL' && typeof value !== 'boolean')
+          entries.push([propertyName, typed(type, enumValue('U'))])
+        else if (INTEGER_TYPES.has(type) && typeof value === 'number' && Number.isInteger(value))
+          entries.push([propertyName, typed(type, int(value))])
+        else if (
+          (typeof value === 'number' && Number.isFinite(value)) ||
+          typeof value === 'boolean' ||
+          typeof value === 'string'
+        )
+          entries.push([propertyName, typed(type, value)])
+      }
+      if (entries.length === 0) {
+        psetCounts.skipped++
+        continue
+      }
+      if (model.storedPropertySet(node.id, name, entries, refs)) psetCounts.written++
+      else psetCounts.skipped++
+    }
+    for (const [name, quantities] of Object.entries(metadata?.ifcQuantities ?? {})) {
+      const list = Object.entries(quantities ?? {}).flatMap(([quantityName, quantity]) => {
+        const kind = quantity?.kind
+        return typeof quantity?.value === 'number' &&
+          (kind === 'length' || kind === 'area' || kind === 'volume' || kind === 'count')
+          ? [[quantityName, kind, quantity.value] as [string, typeof kind, number]]
+          : []
+      })
+      if (list.length > 0) model.storedQuantitySet(node.id, name, list, refs)
+    }
+  }
   const pascalIdentity = (node: AnyNode, refs: StepRef[]) => {
     if (node.type !== 'unit') {
       for (const ref of refs) pushTo(productsByNodeId, node.id, ref)
@@ -473,6 +559,7 @@ export function buildIfcExport(input: IfcExportInput): IfcExportResult {
       ],
       refs,
     )
+    storedProperties(node, refs)
   }
 
   const nodeName = (node: AnyNode, fallback: string) => {
@@ -909,8 +996,20 @@ export function buildIfcExport(input: IfcExportInput): IfcExportResult {
       const chord = Math.hypot(endPlan[0] - startPlan[0], endPlan[1] - startPlan[1])
       const support = wallSupportForNodes(wall, nodes)
       const base = support.elevation
-      const startTop = getWallTop(wall, levelId, nodes as Record<AnyNodeId, AnyNode>, base, 0)
-      const endTop = getWallTop(wall, levelId, nodes as Record<AnyNodeId, AnyNode>, base, 1)
+      // `storey` keeps the storey plane even when a slab on the level above
+      // covers it; `attach` lets that slab shorten the wall (core's rule). The
+      // plane is the level's effective height, its default when none is stored.
+      const authoredStoreyHeight =
+        (nodes[levelId] as { height?: number } | undefined)?.height ?? null
+      const storeyPlane = elevations.get(levelId)?.height ?? DEFAULT_LEVEL_HEIGHT
+      const startTop =
+        wallTop === 'storey'
+          ? resolveWallTop(wall, storeyPlane, base, authoredStoreyHeight, 0)
+          : getWallTop(wall, levelId, nodes as Record<AnyNodeId, AnyNode>, base, 0)
+      const endTop =
+        wallTop === 'storey'
+          ? resolveWallTop(wall, storeyPlane, base, authoredStoreyHeight, 1)
+          : getWallTop(wall, levelId, nodes as Record<AnyNodeId, AnyNode>, base, 1)
       const top = Math.max(startTop, endTop)
       const cells = wallBaseCells(wall, support, top)
       if (chord < 1e-6 || cells.every((cell) => top - cell.bottom <= 1e-4)) {
@@ -931,10 +1030,12 @@ export function buildIfcExport(input: IfcExportInput): IfcExportResult {
         : [[0, 0] as Vec2, [chord, 0] as Vec2]
       const thickness = wall.thickness ?? DEFAULT_WALL_THICKNESS
       const faces = getWallFaceOffsets(wall)
-      const planFootprint = getWallPlanFootprint(wall, miters).map((p): [number, number] => [
-        p.x,
-        p.y,
-      ])
+      // `none` skips the junction miter: the footprint is the profile rectangle
+      // from axis end to axis end, so walls meet as the source drew them.
+      const planFootprint = getWallPlanFootprint(
+        wall,
+        junctionTrim === 'none' ? { junctionData: new Map(), junctions: new Map() } : miters,
+      ).map((p): [number, number] => [p.x, p.y])
       let footprint = cleanRing(planFootprint.map(([x, z]) => toWallLocal(x, z)))
       if (footprint.length === 0) {
         footprint = [
@@ -1293,6 +1394,54 @@ export function buildIfcExport(input: IfcExportInput): IfcExportResult {
     )
     countElement('IFCSPACE')
     pascalIdentity(zone, [ref])
+    // A space the importer synthesised from the wall loop is not source
+    // geometry. Mark it so no reader can mistake it for an authored room, and
+    // keep it out of the architectural space count.
+    const derivedFrom = (zone.metadata as { ifcDerived?: string } | undefined)?.ifcDerived
+    if (derivedFrom) {
+      spacesDerived++
+      model.propertySet(
+        zone.id,
+        'Pset_PascalDerived',
+        [
+          ['Derived', bool(true)],
+          ['DerivedFrom', label(derivedFrom)],
+          ['CountsAsArchitecturalGeometry', bool(false)],
+        ],
+        [ref],
+      )
+    }
+    // Net/gross plan area from the polygon actually exported, not from a stored
+    // number that an edit may have invalidated.
+    const ringArea = (ring: Vec2[]) => {
+      let sum = 0
+      for (let i = 0; i < ring.length; i++) {
+        const [x1, y1] = ring[i]!
+        const [x2, y2] = ring[(i + 1) % ring.length]!
+        sum += x1 * y2 - x2 * y1
+      }
+      return Math.abs(sum / 2)
+    }
+    const grossArea = regions.reduce((sum, region) => sum + ringArea(region.outer), 0)
+    const netArea = regions.reduce(
+      (sum, region) =>
+        sum +
+        ringArea(region.outer) -
+        region.holes.reduce((holes, hole) => holes + ringArea(hole), 0),
+      0,
+    )
+    model.quantities(
+      zone.id,
+      'Qto_SpaceBaseQuantities',
+      [
+        ['NetFloorArea', 'area', netArea],
+        ['GrossFloorArea', 'area', grossArea],
+        ['Height', 'length', height],
+      ],
+      [ref],
+    )
+    quantityCount++
+    netFloorArea += netArea
     spaceByZoneId.set(zone.id, ref)
     pushTo(spacesByStorey, context, ref)
   }
@@ -1678,6 +1827,8 @@ export function buildIfcExport(input: IfcExportInput): IfcExportResult {
     )
   }
 
+  quantityCount += model.flushStoredSets()
+
   const ifc = step.serialize({
     description: 'ViewDefinition [DesignTransferView_V1.0]',
     fileName: `${projectName}.ifc`,
@@ -1689,8 +1840,29 @@ export function buildIfcExport(input: IfcExportInput): IfcExportResult {
     schema: 'IFC4',
   })
 
-  return { ifc, summary: { elements: elementCounts, skipped } }
+  return {
+    ifc,
+    summary: {
+      elements: elementCounts,
+      skipped,
+      psets: psetCounts,
+      quantities: { written: quantityCount, netFloorArea },
+      spacesDerived,
+      settings: { junctionTrim, wallTop },
+    },
+  }
 }
+
+/** IFC defined types over INTEGER: written without a decimal point. */
+const INTEGER_TYPES = new Set([
+  'IFCINTEGER',
+  'IFCPOSITIVEINTEGER',
+  'IFCTIMESTAMP',
+  'IFCDAYINMONTHNUMBER',
+  'IFCDAYINWEEKNUMBER',
+  'IFCMONTHINYEARNUMBER',
+  'IFCINTEGERCOUNTRATEMEASURE',
+])
 
 const CEILING_THICKNESS = 0.01
 

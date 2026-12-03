@@ -1,4 +1,4 @@
-import { FenceGateNode, FenceOpeningNode } from '@pascal-app/core'
+import { FenceGateNode, FenceOpeningNode, storedPlacementFrame } from '@pascal-app/core'
 
 import { AnimationClip, type Object3D, QuaternionKeyframeTrack } from 'three'
 import type { NodeRenderDefinition } from '../definition-contributions'
@@ -43,6 +43,7 @@ export const fenceGateRenderDefinition: NodeRenderDefinition<
   kind: 'fence-gate',
   extensions: { 'pascal:viewer': { family: 'site' } },
   schema: FenceGateNode,
+  frame: storedPlacementFrame,
   exportAnimation: ({ node, object }) =>
     node.type === 'fence-gate' ? bakeFenceGateClip(node.id, object) : null,
   defaults: () => {
@@ -73,6 +74,7 @@ export const fenceOpeningRenderDefinition: NodeRenderDefinition<
   kind: 'fence-opening',
   extensions: { 'pascal:viewer': { family: 'site' } },
   schema: FenceOpeningNode,
+  frame: storedPlacementFrame,
   defaults: () => {
     const { id, type, ...rest } = FenceOpeningNode.parse({})
     return rest

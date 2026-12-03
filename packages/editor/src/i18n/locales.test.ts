@@ -1,12 +1,61 @@
 import { afterEach, expect, test } from 'bun:test'
 import { createI18n, setLocale, translate } from '@pascal-app/core'
 import { authoredLevelName, localizedLevelName } from '@pascal-app/viewer/ui'
-import { registerBundledLocales } from './locales'
+import {
+  __resetBundledLocaleStateForTests,
+  isBundledLocaleLoaded,
+  loadBundledLocale,
+  resolveBundledLocale,
+} from './lazy-locales'
+import { bundledLocalePacks, registerBundledLocales } from './locales'
+import { locale as frenchLocale, registerLocale as registerFrenchLocale } from './locales/fr'
 
-afterEach(() => setLocale('en'))
+afterEach(() => {
+  setLocale('en')
+  __resetBundledLocaleStateForTests()
+})
 
-test('bundled locale packs cover the converted viewer and editor surfaces', () => {
-  registerBundledLocales()
+test('resolveBundledLocale maps exact, script, and base locales without crossing scripts', () => {
+  expect(resolveBundledLocale('fr')).toBe('fr')
+  expect(resolveBundledLocale('fr-CA')).toBe('fr')
+  expect(resolveBundledLocale('es-MX')).toBe('es')
+  expect(resolveBundledLocale('ja-JP')).toBe('ja')
+  expect(resolveBundledLocale('zh-CN')).toBe('zh-CN')
+  expect(resolveBundledLocale('zh-Hans')).toBe('zh-CN')
+  expect(resolveBundledLocale('zh-Hans-CN')).toBe('zh-CN')
+  expect(resolveBundledLocale('zh-Hant')).toBeNull()
+  expect(resolveBundledLocale('zh-Hant-CN')).toBeNull()
+  expect(resolveBundledLocale('zh-TW')).toBeNull()
+  expect(resolveBundledLocale('en-XA')).toBeNull()
+  expect(resolveBundledLocale('de')).toBeNull()
+})
+
+test('per-locale entry point and loadBundledLocale register only the requested locale and sync loaded state', async () => {
+  expect(frenchLocale).toBe('fr')
+  expect(isBundledLocaleLoaded('de')).toBe(true)
+  expect(isBundledLocaleLoaded('en-XA')).toBe(true)
+  expect(isBundledLocaleLoaded('ja-JP')).toBe(false)
+  expect(isBundledLocaleLoaded('fr')).toBe(false)
+
+  registerFrenchLocale()
+  expect(isBundledLocaleLoaded('fr')).toBe(true)
+  expect(isBundledLocaleLoaded('fr-CA')).toBe(true)
+  setLocale('fr')
+  expect(translate('viewer.display.title', 'Display settings')).toBe('Paramètres d’affichage')
+
+  const loadedJa = await loadBundledLocale('ja-JP')
+  expect(loadedJa?.locale).toBe('ja')
+  expect(isBundledLocaleLoaded('ja-JP')).toBe(true)
+  setLocale('ja')
+  expect(translate('viewer.display.title', 'Display settings')).toBe('表示設定')
+
+  expect(await loadBundledLocale('zh-TW')).toBeNull()
+})
+
+test('synchronous locales entry point preserves bundledLocalePacks and registerBundledLocales', () => {
+  expect(Object.keys(bundledLocalePacks).sort()).toEqual(['en', 'es', 'fr', 'ja', 'zh-CN'])
+  const ret = registerBundledLocales()
+  expect(ret).toBeUndefined()
 
   const expectations = {
     'zh-CN': ['显示设置', '房间'],

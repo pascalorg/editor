@@ -2,8 +2,8 @@ import { FIND_BY_TYPE_LIMIT } from '../agent-tools/find-by-type'
 import { refuse } from '../agent-tools/refusal'
 import { isScriptedNode } from '../lib/geometry-script-node'
 import { measurementCentroid } from '../lib/measurement-geometry'
-import { nodeLevelFrame } from '../procedural-items/query'
 import { type Frame, transformPoint } from '../procedural-items/spatial'
+import { nodeLevelFrame } from '../procedural-items/world-pose'
 import { nodeRegistry } from '../registry'
 import {
   type AnyNode,

@@ -1,3 +1,4 @@
+import { storedPlacementFrame } from '@pascal-app/core'
 import type { NodeRenderDefinition } from '../definition-contributions'
 import { perNodeGeometryBatchable } from '../shared/node-batch/batchable'
 import { buildImportedMeshFloorplan } from './floorplan'
@@ -11,6 +12,7 @@ export const importedMeshRenderDefinition: NodeRenderDefinition<typeof ImportedM
   extensions: { 'pascal:viewer': { family: 'other' } },
   schemaVersion: 1,
   schema: ImportedMeshNode,
+  frame: storedPlacementFrame,
   category: 'structure',
   defaults: () => ({
     object: 'node',

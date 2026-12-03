@@ -6589,6 +6589,10 @@ msgstr "Update snapshot"
 msgid "editor.sidebar.panels.zonePanel.viewSnapshot"
 msgstr "View snapshot"
 
+#: packages/editor/src/components/editor/index.tsx
+msgid "editor.sidebar.plugins.browse"
+msgstr "Browse plugins"
+
 #: packages/editor/src/components/ui/sidebar/plugins-menu-panel.tsx
 msgid "editor.sidebar.pluginsMenu.browse"
 msgstr "Browse plugins"
@@ -6609,6 +6613,10 @@ msgstr "Plugins"
 #: packages/editor/src/components/ui/sidebar/tab-bar.tsx
 msgid "editor.sidebar.sideMenu.showLabel"
 msgstr "Show menu"
+
+#: packages/editor/src/components/ui/sidebar/tab-bar.tsx
+msgid "editor.sidebar.sideMenu.toggleNested"
+msgstr "Show or hide {label}"
 
 #: packages/editor/src/components/editor/editor-layout-v2.tsx
 msgid "editor.sidebar.toolDock.close"
@@ -7067,6 +7075,10 @@ msgid "editor.toolHint.placeRidgeVentOnRoof.2tpd8r"
 msgstr "Place ridge vent on roof"
 
 #: packages/nodes/src/i18n/definition-messages.ts
+msgid "editor.toolHint.placeRobot.1up3z1o"
+msgstr "Place robot"
+
+#: packages/nodes/src/i18n/definition-messages.ts
 msgid "editor.toolHint.placeShelf.y4l3iw"
 msgstr "Place shelf"
 
@@ -7165,6 +7177,10 @@ msgstr "Rotate ghost ±15°"
 #: packages/nodes/src/i18n/definition-messages.ts
 msgid "editor.toolHint.rotateOrFlipTheRunSide.t5ior7"
 msgstr "Rotate or flip the run side"
+
+#: packages/nodes/src/i18n/definition-messages.ts
+msgid "editor.toolHint.rotateRobot.1gomp76"
+msgstr "Rotate robot"
 
 #: packages/nodes/src/i18n/definition-messages.ts
 msgid "editor.toolHint.rotateSpawnPoint.1opcuu7"
@@ -11469,6 +11485,10 @@ msgid "node.item.panel.delete"
 msgstr "Delete"
 
 #: packages/nodes/src/item/panel.tsx
+msgid "node.item.panel.depth"
+msgstr "Depth"
+
+#: packages/nodes/src/item/panel.tsx
 msgid "node.item.panel.dimensions"
 msgstr "Dimensions"
 
@@ -11477,8 +11497,12 @@ msgid "node.item.panel.duplicate"
 msgstr "Duplicate"
 
 #: packages/nodes/src/item/panel.tsx
-msgid "node.item.panel.info"
-msgstr "Info"
+msgid "node.item.panel.height"
+msgstr "Height"
+
+#: packages/nodes/src/item/panel.tsx
+msgid "node.item.panel.lockAspectRatio"
+msgstr "Lock Aspect Ratio"
 
 #: packages/nodes/src/item/panel.tsx
 msgid "node.item.panel.move"
@@ -11511,6 +11535,10 @@ msgstr "scale"
 #: packages/nodes/src/item/panel.tsx
 msgid "node.item.panel.uniformScale"
 msgstr "Uniform Scale"
+
+#: packages/nodes/src/item/panel.tsx
+msgid "node.item.panel.width"
+msgstr "Width"
 
 #: packages/nodes/src/item/panel.tsx
 msgid "node.item.panel.xyz"
@@ -12219,6 +12247,74 @@ msgstr "Style"
 #: packages/nodes/src/ridge-vent/panel.tsx
 msgid "node.ridgeVent.panel.width"
 msgstr "Width"
+
+#: packages/nodes/src/i18n/definition-messages.ts
+msgid "node.robot.description"
+msgstr "A robot standing in the building: what it is, where it stands and its rest pose."
+
+#: packages/nodes/src/i18n/definition-messages.ts
+msgid "node.robot.label"
+msgstr "Robot"
+
+#: packages/nodes/src/robot/panel.tsx
+msgid "node.robot.panel.actions"
+msgstr "Actions"
+
+#: packages/nodes/src/robot/panel.tsx
+msgid "node.robot.panel.catalog"
+msgstr "Catalog"
+
+#: packages/nodes/src/robot/panel.tsx
+msgid "node.robot.panel.delete"
+msgstr "Delete"
+
+#: packages/nodes/src/robot/panel.tsx
+msgid "node.robot.panel.duplicate"
+msgstr "Duplicate"
+
+#: packages/nodes/src/robot/panel.tsx
+msgid "node.robot.panel.embodiment"
+msgstr "Embodiment"
+
+#: packages/nodes/src/robot/panel.tsx
+msgid "node.robot.panel.entry"
+msgstr "Entry"
+
+#: packages/nodes/src/robot/panel.tsx
+msgid "node.robot.panel.facing"
+msgstr "Facing"
+
+#: packages/nodes/src/robot/panel.tsx
+msgid "node.robot.panel.move"
+msgstr "Move"
+
+#: packages/nodes/src/robot/panel.tsx
+msgid "node.robot.panel.noJoints"
+msgstr "No joint to pose."
+
+#: packages/nodes/src/robot/panel.tsx
+msgid "node.robot.panel.position"
+msgstr "Position"
+
+#: packages/nodes/src/robot/panel.tsx
+msgid "node.robot.panel.resetPose"
+msgstr "Reset pose"
+
+#: packages/nodes/src/robot/panel.tsx
+msgid "node.robot.panel.restPose"
+msgstr "Rest pose"
+
+#: packages/nodes/src/robot/panel.tsx
+msgid "node.robot.panel.robot"
+msgstr "Robot"
+
+#: packages/nodes/src/robot/panel.tsx
+msgid "node.robot.panel.robotSection"
+msgstr "What it is"
+
+#: packages/nodes/src/robot/panel.tsx
+msgid "node.robot.panel.yaw"
+msgstr "Yaw"
 
 #: packages/nodes/src/i18n/definition-messages.ts
 msgid "node.rock.description"

@@ -12,7 +12,7 @@ import {
   type CameraTouches,
   cameraBindings,
 } from '../lib/camera-bindings'
-import { frameViewerCamera } from '../lib/viewer-selection'
+import { frameViewerCameraInProjection, savedViewPose } from '../lib/viewer-selection'
 import { useViewerCameraNavigationSync } from './use-viewer-camera-navigation-sync'
 
 export type { CameraPointerAction }
@@ -66,6 +66,22 @@ export const ViewerCameraControls = ({
     if (tapEnabled) return trackPointerGestures(canvas, { maxTravelPx, maxDurationMs })
   }, [canvas, tapEnabled, maxTravelPx, maxDurationMs])
 
+  // A saved view in the other projection switches it first and frames when the matching
+  // controls mount (`camera` changes).
+  const pendingFrame = useRef<CameraControlFrameEvent | null>(null)
+  const frame = useCallback(
+    (event: CameraControlFrameEvent) => {
+      const control = controls.current
+      if (!control) return
+      pendingFrame.current = frameViewerCameraInProjection(control, camera, event, (mode) =>
+        useViewer.getState().setCameraMode(mode),
+      )
+        ? null
+        : event
+    },
+    [camera],
+  )
+
   // The parametric scene opens on the site's saved view (the baked one frames
   // itself in `GlbScene`). After that only the navigation moves the camera.
   useEffect(() => {
@@ -79,31 +95,19 @@ export const ViewerCameraControls = ({
     }
     if (opened.current || !site) return
     opened.current = true
-    if (holdOpening || !site.camera) return
-    const { position, target } = site.camera
-    requestAnimationFrame(() => {
-      controls.current?.setLookAt(
-        position[0],
-        position[1],
-        position[2],
-        target[0],
-        target[1],
-        target[2],
-        true,
-      )
-    })
-  }, [site, glbActive, holdOpening])
+    const pose = holdOpening ? null : savedViewPose(site.camera)
+    if (!pose) return
+    requestAnimationFrame(() => frame({ bounds: null, pose }))
+  }, [site, glbActive, holdOpening, frame])
 
   // The bar, the floor list and the sidebar frame what they select.
   useEffect(() => {
-    const onFrame = (event: CameraControlFrameEvent) => {
-      const control = controls.current
-      if (!control) return
-      frameViewerCamera(control, camera, event)
-    }
+    const pending = pendingFrame.current
+    if (pending) frame(pending)
+    const onFrame = (event: CameraControlFrameEvent) => frame(event)
     emitter.on('camera-controls:frame', onFrame)
     return () => emitter.off('camera-controls:frame', onFrame)
-  }, [camera])
+  }, [frame])
 
   useEffect(() => {
     const handleTopView = () => {

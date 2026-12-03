@@ -1,4 +1,4 @@
-import { SeparatorNode } from '@pascal-app/core'
+import { SeparatorNode, storedPlacementFrame } from '@pascal-app/core'
 
 import type { NodeRenderDefinition } from '../definition-contributions'
 import { buildSeparatorFloorplan } from './floorplan'
@@ -11,6 +11,7 @@ export const separatorRenderDefinition: NodeRenderDefinition<typeof SeparatorNod
   bake: 'strip',
   schemaVersion: 1,
   schema: SeparatorNode,
+  frame: storedPlacementFrame,
   category: 'structure',
   defaults: () => {
     const { id: _id, type: _type, ...rest } = SeparatorNode.parse({ start: [0, 0], end: [1, 0] })

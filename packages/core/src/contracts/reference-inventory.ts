@@ -647,6 +647,14 @@ export const EXISTING_REFERENCES: readonly ExistingReference[] = [
       note: 'Inline catalog asset (about 1 KB per item); F8 moves it to an asset reference.',
     }),
   ),
+  ...(['description.id', 'description.url', 'description.packages.*'] as const).map((path) =>
+    row({
+      kind: 'robot',
+      path,
+      ...policy('asset', 'content', 'freeze', 'keep'),
+      note: "The robot's catalog description: an entry, its URDF and its mesh roots, kept like an item's asset.",
+    }),
+  ),
   ...(['scan', 'guide'] as const).map((kind) =>
     row({ kind, path: 'url', ...policy('asset', 'content', 'freeze', 'keep') }),
   ),
@@ -793,6 +801,8 @@ export const NON_REFERENCES: readonly { kind: string; path: string; reason: stri
     reason: 'Inline versioned recipe (R7 stores recipes above 24 KiB by hash).',
   },
   { kind: 'procedural-item', path: 'parameters.@key', reason: 'Recipe parameter name.' },
+  { kind: 'robot', path: 'description.packages.@key', reason: 'ROS package name of a mesh root.' },
+  { kind: 'robot', path: 'jointValues.@key', reason: "URDF joint name in the robot's rest pose." },
   // Scripted nodes (an authored item, or a window or door built from code) share one `source`;
   // a room's floor script keeps the same record on its zone, a slab's surface script on its slab,
   // a wall face's script on its wall.
@@ -1115,6 +1125,10 @@ export const METADATA_NON_REFERENCES: readonly { path: string; reason: string }[
     'operationType',
     'ifcSimplification.mergedWallCount',
   ]),
+  ...described(
+    "The source IFC's property sets and element quantities, carried for the writer to re-emit: set and property names with scalar values, and quantities with their kind; none of it names a node.",
+    ['ifcPsets', 'ifcQuantities'],
+  ),
   ...described('MCP template descriptor metadata, not scene-node metadata.', ['id', 'description']),
   ...described(
     'A `holeMetadata` entry held in a local named `metadata`; inventoried as holeMetadata[].',

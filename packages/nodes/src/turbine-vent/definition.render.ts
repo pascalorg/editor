@@ -1,4 +1,8 @@
-import { TurbineVentNode as TurbineVentNodeSchema, turbineVentSlots } from '@pascal-app/core'
+import {
+  storedPlacementFrame,
+  TurbineVentNode as TurbineVentNodeSchema,
+  turbineVentSlots,
+} from '@pascal-app/core'
 import type { NodeRenderDefinition } from '../definition-contributions'
 import { buildTurbineVentFloorplan } from './floorplan'
 import { TurbineVentNode } from './schema'
@@ -10,6 +14,7 @@ export const turbineVentRenderDefinition: NodeRenderDefinition<typeof TurbineVen
   extensions: { 'pascal:viewer': { family: 'roof-services' } },
   schemaVersion: 3,
   schema: TurbineVentNode,
+  frame: storedPlacementFrame,
   category: 'structure',
   surfaceRole: 'roof',
   defaults: () => {

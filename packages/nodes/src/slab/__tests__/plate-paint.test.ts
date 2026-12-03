@@ -3,7 +3,9 @@ import {
   type AnyNode,
   type AnyNodeId,
   MaterialSchema,
+  SceneMaterial,
   SlabNode,
+  toSceneMaterialRef,
   useScene,
   ZoneFloorScript,
   type ZoneNode,
@@ -211,6 +213,26 @@ describe('slab paint commit', () => {
 })
 
 describe('slab paint effective material', () => {
+  test("reads a room finish from the scene and palette it is handed, not the editor's", () => {
+    const handed = SceneMaterial.parse({
+      id: 'mat_slab_handed',
+      name: 'Handed',
+      material: { properties: { color: '#ff0000' } },
+    })
+    useScene.setState({
+      materials: { [handed.id]: { ...handed, material: { properties: { color: '#0000ff' } } } },
+    })
+    const branch = ZoneSchema.parse({ ...zone, floor: { finish: toSceneMaterialRef(handed.id) } })
+    expect(
+      slabPaint.getEffectiveMaterial?.({
+        materials: { [handed.id]: handed },
+        nodes: { [plate.id]: plate, [branch.id]: branch } as Record<AnyNodeId, AnyNode>,
+        node: plate,
+        role: 'room:zone_a',
+      })?.material?.properties?.color,
+    ).toBe('#ff0000')
+  })
+
   test('reads a room finish back for the picker', () => {
     expect(
       slabPaint.getEffectiveMaterial?.({

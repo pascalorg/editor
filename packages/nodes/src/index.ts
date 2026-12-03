@@ -101,6 +101,37 @@ export { pipeSegmentDefinition } from './pipe-segment'
 export { pipeTrapDefinition } from './pipe-trap'
 export { plantingDefinition } from './planting'
 export { ridgeVentDefinition } from './ridge-vent'
+export {
+  configureRobotDescriptions,
+  configureRobotExtents,
+  parseUrdf,
+  posableRobotJoints,
+  ROBOT_LOAD_DEADLINE_MS,
+  type RobotDescription,
+  type RobotDescriptionLocation,
+  type RobotDescriptionResolver,
+  type RobotGeometry,
+  type RobotJoint,
+  type RobotJointType,
+  type RobotLoadStatus,
+  type RobotShape,
+  type RobotStatedExtent,
+  type RobotToPlace,
+  type RobotVisual,
+  resolveRobotDescription,
+  resolveRobotMeshUrl,
+  robotDefinition,
+  robotExtent,
+  robotJointValues,
+  robotLinkFrames,
+  robotLoadStatus,
+  robotNodeExtent,
+  robotPlacement,
+  setRobotHostInspector,
+  setRobotToPlace,
+  subscribeRobotLoadStatus,
+  useRobotDescription,
+} from './robot'
 export { rockDefinition } from './rock'
 export { type RoofFootprintSourceChoice, roofDefinition, useRoofFootprintSource } from './roof'
 export { glazedRoofGeometryAdapter } from './roof/glazed-geometry'
@@ -132,5 +163,7 @@ export { buildTreeFarGeometry, buildTreeGeometry, treeDefinition } from './tree'
 export { turbineVentDefinition } from './turbine-vent'
 export { unitDefinition } from './unit'
 export { wallDefinition } from './wall'
+export { getCurtainAwareWallMaterials } from './wall/curtain-wall-materials'
+export { setWallMaterialsResolver } from './wall/materials-resolver'
 export { windowDefinition } from './window'
 export { zoneDefinition } from './zone'

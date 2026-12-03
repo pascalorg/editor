@@ -1,16 +1,20 @@
 import {
+  type AnyNode,
+  type AnyNodeId,
   getWallCurveFrameAt,
   getWallCurveLength,
   getWallThickness,
   type QuickMeasurementReport,
-  useScene,
   type WallNode,
 } from '@pascal-app/core'
 import { resolveWallOpeningCeiling } from '../shared/wall-opening-ceiling'
 
-export function wallQuickMeasurement(node: WallNode): QuickMeasurementReport {
+export function wallQuickMeasurement(
+  node: WallNode,
+  nodes: Readonly<Record<AnyNodeId, AnyNode>>,
+): QuickMeasurementReport {
   const length = getWallCurveLength(node)
-  const height = resolveWallOpeningCeiling(node, useScene.getState().nodes, 0.5)
+  const height = resolveWallOpeningCeiling(node, nodes, 0.5)
   const frame = getWallCurveFrameAt(node, 0.5)
 
   return {

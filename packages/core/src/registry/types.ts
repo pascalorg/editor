@@ -2,6 +2,7 @@ import type { ComponentType } from 'react'
 import type { AnimationClip, BufferGeometry, Object3D, Ray } from 'three'
 import type { ZodObject, z } from 'zod'
 import type { MessageDescriptor } from '../i18n'
+import type { Frame } from '../procedural-items/spatial'
 import type { CutIntent } from '../schema/cut'
 import type { MaterialSchema, MaterialTarget } from '../schema/material'
 import type { AssetInput, ItemNode } from '../schema/nodes/item'
@@ -1030,6 +1031,20 @@ export type Plugin = {
 
 // ─── NodeDefinition ──────────────────────────────────────────────────
 
+/**
+ * What `NodeDefinition.frame` reads, with the node it is called with. Both come from one view of
+ * the scene: the record given to `worldPose` with every parent link that exists only in a
+ * `children` array written into the child's `parentId`. When no link is missing (a loaded scene),
+ * that view is the given record itself, the same object. `nodeLevelFrame` passes the record as
+ * given. See wiki/architecture/frames.md.
+ */
+export type FrameContext = {
+  /** The scene being read, as above. Never a store. */
+  nodes: Readonly<Record<string, AnyNode>>
+  /** The node's parent in `nodes` (`nodes[node.parentId]`), or null at the root. */
+  parent: AnyNode | null
+}
+
 export type AnyNodeDefinition = NodeDefinition<ZodObject<any>>
 
 export type SurfaceRole =
@@ -1297,6 +1312,12 @@ export type NodeDefinition<S extends ZodObject<any>> = {
     node: z.infer<S>,
     ctx: { nodes: Readonly<Record<string, AnyNode>>; live?: LiveTransformLike },
   ) => PlacementNotice | null
+  /**
+   * The node's frame in its parent's frame, or null when the node has no pose of its own. Pure.
+   * `worldPose` composes it on the parent's pose. A kind without one gets core's frame for it when
+   * it is one of core's kinds, else `storedPlacementFrame`. See wiki/architecture/frames.md.
+   */
+  frame?: (node: z.infer<S>, ctx: FrameContext) => Frame | null
   /** Stable semantic geometry that associative measurement anchors may reference. */
   measurement?: MeasurementContribution<z.infer<S>>
   /**
@@ -2981,10 +3002,17 @@ export type ParametricDescriptor<N> = {
    * from the inspector. Called with the node AFTER `patch` is merged
    * plus the patch itself (so the hook can tell which field the user
    * touched); whatever it returns is folded into the same update.
+   * `nodes` is the scene the edit lands in, for a kind that sizes itself
+   * off its neighbours; without it the hook sees no neighbours.
    * Direct store/MCP writes bypass it — keep real invariants in
    * `invariants`.
    */
-  derive?: (next: N, patch: Partial<N>, previous?: N) => Partial<N>
+  derive?: (
+    next: N,
+    patch: Partial<N>,
+    previous?: N,
+    nodes?: Readonly<Record<string, AnyNode | undefined>>,
+  ) => Partial<N>
   /**
    * Cross-node companion to `derive`: after an inspector edit lands on
    * this node, return patches for OTHER nodes that must follow to keep

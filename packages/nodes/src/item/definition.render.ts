@@ -1,4 +1,5 @@
 import { type AnyNode, getScaledDimensions, type ItemNode as ItemNodeType } from '@pascal-app/core'
+import { itemFrame } from '@pascal-app/core/procedural-items'
 import type { NodeRenderDefinition } from '../definition-contributions'
 import { itemMechanism } from '../shared/item-interactions'
 import { itemBatchable } from '../shared/node-batch/batchable'
@@ -11,6 +12,7 @@ export const itemRenderDefinition: NodeRenderDefinition<typeof ItemNode> & { kin
   extensions: { 'pascal:viewer': { family: 'items' } },
   schemaVersion: 2,
   schema: ItemNode,
+  frame: itemFrame,
   category: 'furnish',
   surfaceRole: 'furnishing',
   // Defaults shape is cast: the schema requires a fully-typed `asset`

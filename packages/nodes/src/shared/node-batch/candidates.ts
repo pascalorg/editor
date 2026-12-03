@@ -10,7 +10,14 @@ import {
   useScene,
 } from '@pascal-app/core'
 import { hideFromScene, SCENE_LAYER, showInScene, useViewer } from '@pascal-app/viewer'
-import { type Material, Matrix4, type Mesh, type Object3D } from 'three'
+import {
+  type InstancedMesh,
+  type Material,
+  Matrix4,
+  type Mesh,
+  type Object3D,
+  type SkinnedMesh,
+} from 'three'
 import { isSlotPaintPreviewActive } from '../slot-paint'
 import type { BatchCandidate, BatchEntry } from './types'
 
@@ -213,6 +220,14 @@ export function collectBatchCandidate(nodeId: string): BatchCandidate | null {
     if (Array.isArray(material)) continue
     if (!material || material.transparent === true || material.visible === false) continue
     if (!mesh.geometry?.getAttribute('position')) continue
+    // A batch instance is one rigid matrix per mesh: an instanced mesh's copies, a skin's bones and
+    // morph targets would be lost in it, so those meshes keep drawing themselves.
+    if (
+      (mesh as InstancedMesh).isInstancedMesh ||
+      (mesh as SkinnedMesh).isSkinnedMesh ||
+      Object.keys(mesh.geometry.morphAttributes).length > 0
+    )
+      continue
 
     mesh.updateWorldMatrix(true, false)
     entries.push({
