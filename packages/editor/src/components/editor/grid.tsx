@@ -16,6 +16,7 @@ import { useCeilingEvents } from '../../hooks/use-ceiling-events'
 import { useGridEvents } from '../../hooks/use-grid-events'
 import { getPlacementSurface, usesOrientedPlacementPlane } from '../../lib/active-placement-surface'
 import { gridLocalNormal, gridLocalPoint, layHorizontalGrid } from '../../lib/grid-frame'
+import { SITE_GROUND_TOOLS } from '../../lib/site-ground-tools'
 import { getActiveGridPose } from '../../lib/world-grid-snap'
 import useEditor, { getActiveSnapContext, isGridSnapActive } from '../../store/use-editor'
 import { getMovingNode } from '../../store/use-interaction-scope'
@@ -27,8 +28,17 @@ export const EDITOR_GRID_INPUT_NAME = 'pascal-editor-grid-input'
 // about to snap into lights up.
 const PLACEMENT_REVEAL_RADIUS = 12
 
-// Build tools that show the level's floor grid whatever their snapping mode.
-const LEVEL_GRID_TOOLS = new Set<string>(['wall', 'room', 'door', 'window'])
+// Build tools that always show the grid they place on, whatever their snapping mode: the
+// level's floor for rooms, fences, doors and windows; the Site ground (published by the tool)
+// for the garden kinds.
+const LEVEL_GRID_TOOLS = new Set<string>([
+  'wall',
+  'room',
+  'door',
+  'window',
+  'fence',
+  ...SITE_GROUND_TOOLS,
+])
 
 const UP = new Vector3(0, 1, 0)
 // PlaneGeometry faces +Z; the oriented (wall-plane) lattice turns this normal
@@ -328,7 +338,7 @@ export const Grid = ({
     // from the interaction scope OR the armed build tool and is true only when
     // that context resolves to grid, so it IS the gate. (Previously this also
     // required a ghost in flight, so a merely-armed draft tool showed nothing.)
-    // Rooms (Walls / Rectangle), doors and windows always lay the floor grid of
+    // Rooms (Walls / Rectangle), fences, doors and windows always lay the floor grid of
     // the level they place on — as stairs and roofs do — so the user sees which
     // level they're working on, even when their snapping is lines or angles.
     // Visual only: snapping keeps its own mode.

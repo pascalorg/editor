@@ -1,7 +1,12 @@
 'use client'
 
 import { emitter, type GridEvent, resolveSiteGround } from '@pascal-app/core'
-import { useEditor, useRegistryToolContext, visibleScene } from '@pascal-app/editor'
+import {
+  clearPlacementSurface,
+  useEditor,
+  useRegistryToolContext,
+  visibleScene,
+} from '@pascal-app/editor'
 import { Html } from '@react-three/drei'
 import { createPortal, useThree } from '@react-three/fiber'
 import { useCallback, useEffect } from 'react'
@@ -12,7 +17,7 @@ import {
 } from '../shared/floor-placement'
 import { GardenDraftPreview } from '../shared/garden-draft-preview'
 import { siteFrame } from '../shared/site-frame'
-import { gridEventSiteGround } from '../shared/site-pointer-ground'
+import { gridEventSiteGround, publishSiteGroundGrid } from '../shared/site-pointer-ground'
 import { snapPlantingDraftPoint, usePlantingDraft, usePlantingDraftController } from './draft'
 
 export default function PlantingTool() {
@@ -38,7 +43,9 @@ export default function PlantingTool() {
     const groundUnder = (event: Parameters<typeof gridEventSiteGround>[0]) => {
       const site = siteFrame(context.sceneApi, context.activeLevelId)?.site ?? null
       const ground = resolveSiteGround(site?.id, context.sceneApi.nodes())
-      return gridEventSiteGround(event, camera, canvas, site, ground)
+      const point = gridEventSiteGround(event, camera, canvas, site, ground)
+      publishSiteGroundGrid(point, ground)
+      return point
     }
     const move = (event: GridEvent) => {
       if (!owns(event.nativeEvent)) return
@@ -64,6 +71,7 @@ export default function PlantingTool() {
     })
     return () => {
       emitter.off('grid:move', move)
+      clearPlacementSurface()
       unsubscribe()
       stopDoubleClicks()
     }

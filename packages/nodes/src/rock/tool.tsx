@@ -1,7 +1,12 @@
 'use client'
 
 import { emitter, type GridEvent, resolveSiteGround } from '@pascal-app/core'
-import { useEditor, useRegistryToolContext, visibleScene } from '@pascal-app/editor'
+import {
+  clearPlacementSurface,
+  useEditor,
+  useRegistryToolContext,
+  visibleScene,
+} from '@pascal-app/editor'
 import { createPortal, useThree } from '@react-three/fiber'
 import { useEffect, useMemo, useState } from 'react'
 import type { Mesh } from 'three'
@@ -12,7 +17,7 @@ import {
 import { GardenGhost, GardenToolTarget } from '../shared/garden-draft-preview'
 import { applyGhost } from '../shared/ghost-materials'
 import { siteFrame } from '../shared/site-frame'
-import { gridEventSiteGround } from '../shared/site-pointer-ground'
+import { gridEventSiteGround, publishSiteGroundGrid } from '../shared/site-pointer-ground'
 import { buildRockGeometry } from './geometry'
 import {
   drawRockSeed,
@@ -54,13 +59,10 @@ export default function RockTool() {
     // Under the pointer's own ray, not on the active floor's plane (see `sitePointerGround`).
     const groundUnder = (event: Parameters<typeof gridEventSiteGround>[0]) => {
       const site = siteFrame(sceneApi, activeLevelId)?.site ?? null
-      return gridEventSiteGround(
-        event,
-        camera,
-        canvas,
-        site,
-        resolveSiteGround(site?.id, sceneApi.nodes()),
-      )
+      const ground = resolveSiteGround(site?.id, sceneApi.nodes())
+      const point = gridEventSiteGround(event, camera, canvas, site, ground)
+      publishSiteGroundGrid(point, ground)
+      return point
     }
     const move = (event: GridEvent) => {
       if (!ownsRockPlacement('3d', event.nativeEvent?.target ?? null) || isCameraDragging()) return
@@ -94,6 +96,7 @@ export default function RockTool() {
     })
     return () => {
       emitter.off('grid:move', move)
+      clearPlacementSurface()
       unsubscribe()
       stopViewWatch()
     }

@@ -11,7 +11,9 @@ import { useViewer } from '@pascal-app/viewer'
 import { localizedLevelName } from '@pascal-app/viewer/ui'
 import { ChevronRight, Layers } from 'lucide-react'
 import { type ComponentPropsWithoutRef, type ReactNode, useEffect, useState } from 'react'
+import { placesOnSiteGround } from '../../../lib/site-ground-tools'
 import { cn } from '../../../lib/utils'
+import useEditor from '../../../store/use-editor'
 import {
   selectWallKind,
   useWallKind,
@@ -368,16 +370,21 @@ function BuildPanelWallKinds() {
 
 /**
  * Which floor the Build tools place on: the viewer's selected level, shown at the top of the Build
- * tab so nobody builds on the wrong floor by surprise. Read-only — the level is picked in the
- * viewer's level stack, and this follows it.
+ * tab so nobody builds on the wrong floor by surprise — or Ground while a garden tool, which always
+ * places on the Site ground, is armed. Read-only: the level is picked in the viewer's level stack.
  */
 export function BuildPanelPlacementSection() {
   const i18n = usePascalI18n()
   const locale = useLocale()
   const levelId = useViewer((state) => state.selection.levelId)
   const level = useScene((state) => (levelId ? state.nodes[levelId] : undefined))
-  const levelName =
-    level?.type === 'level' ? localizedLevelName(level as LevelNode, i18n, locale) : null
+  // Garden tools place on the Site ground whatever level is selected, so the banner says Ground.
+  const onSiteGround = useEditor((state) => state.mode === 'build' && placesOnSiteGround(state.tool))
+  const levelName = onSiteGround
+    ? i18n._({ id: 'editor.buildPanel.placement.siteGround', message: 'Ground' })
+    : level?.type === 'level'
+      ? localizedLevelName(level as LevelNode, i18n, locale)
+      : null
   if (!levelName) return null
   return (
     <div
