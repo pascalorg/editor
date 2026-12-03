@@ -396,6 +396,9 @@ function exposureFootprints(
   return prepared
 }
 
+const PARALLEL_SIN_TOL = 1e-2
+const PARALLEL_DIST_TOL = 5e-4
+
 /** Passing a topology context reuses its joined footprints across every plate in that revision. */
 export function exposedIntervals(
   plate: MultiPolygon,
@@ -427,29 +430,55 @@ export function exposedIntervals(
   for (const { start, dx, dz, polygonIndex, edgeIndex } of plateEdges) {
     const lengthSq = dx * dx + dz * dz
     if (!lengthSq) continue
+    const edgeLen = Math.sqrt(lengthSq)
+    const ux = dx / edgeLen
+    const uz = dz / edgeLen
     const at = (t: number): [number, number] => [start[0] + t * dx, start[1] + t * dz]
     const cuts = [0, 1]
     for (const { start: a, end: b, dx: ex, dz: ez } of cuttingEdges) {
-      const ax = a[0] - start[0],
-        az = a[1] - start[1]
-      const cross = dx * ez - dz * ex
-      if (Math.abs(cross) < 1e-12) {
-        if (Math.abs(ax * dz - az * dx) < 1e-12) {
-          for (const p of [a, b])
-            cuts.push(
-              Math.max(
-                0,
-                Math.min(1, ((p[0] - start[0]) * dx + (p[1] - start[1]) * dz) / lengthSq),
-              ),
-            )
+      const cutLen = Math.hypot(ex, ez)
+      if (!cutLen) continue
+      const vx = ex / cutLen
+      const vz = ez / cutLen
+      const ax = a[0] - start[0]
+      const az = a[1] - start[1]
+      const sinAngle = Math.abs(ux * vz - uz * vx)
+      // Polygon booleans quantize vertices onto a 0.1 mm grid, so rotated collinear edges
+      // can drift slightly laterally and fail exact crossing or zero-cross checks.
+      if (sinAngle <= PARALLEL_SIN_TOL) {
+        const da = (a[0] - start[0]) * uz - (a[1] - start[1]) * ux
+        const db = (b[0] - start[0]) * uz - (b[1] - start[1]) * ux
+        if (Math.abs(da) <= PARALLEL_DIST_TOL && Math.abs(db) <= PARALLEL_DIST_TOL) {
+          const ta = ((a[0] - start[0]) * dx + (a[1] - start[1]) * dz) / lengthSq
+          const tb = ((b[0] - start[0]) * dx + (b[1] - start[1]) * dz) / lengthSq
+          if (Math.max(ta, tb) > 0 && Math.min(ta, tb) < 1) {
+            cuts.push(Math.max(0, Math.min(1, ta)), Math.max(0, Math.min(1, tb)))
+          }
+          continue
         }
-        continue
       }
+      const cross = dx * ez - dz * ex
+      if (Math.abs(cross) < 1e-12) continue
       const t = (ax * ez - az * ex) / cross
       const u = (ax * dz - az * dx) / cross
       if (t > 0 && t < 1 && u >= 0 && u <= 1) cuts.push(t)
     }
-    const ordered = [...new Set(cuts)].sort((a, b) => a - b)
+    const sorted = [...cuts].sort((a, b) => a - b)
+    const minCutGap = 1e-5 / edgeLen
+    const ordered: number[] = []
+    for (const c of sorted) {
+      if (ordered.length === 0) {
+        ordered.push(c)
+        continue
+      }
+      const last = ordered.at(-1)!
+      if (c === 1) {
+        if (last > 1 - minCutGap && last !== 0) ordered[ordered.length - 1] = 1
+        else if (last !== 1) ordered.push(1)
+        continue
+      }
+      if (c - last > minCutGap) ordered.push(c)
+    }
     for (let i = 0; i < ordered.length - 1; i++) {
       const t0 = ordered[i]!,
         t1 = ordered[i + 1]!

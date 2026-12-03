@@ -24,7 +24,6 @@ import { getOpeningWallCut, wallSupportForNodes } from './opening-floor-datum'
 import {
   area,
   difference,
-  distanceToBoundary,
   intersection,
   type MultiPolygon,
   containsPoint as polygonContainsPoint,
@@ -620,6 +619,41 @@ function prepareLevel(context: PlateLevelContext) {
   }
 }
 
+const FACE_MATCH_TOL = 5e-4
+
+function sharesFaceSegment(
+  polygon: MultiPolygon,
+  start: readonly [number, number],
+  end: readonly [number, number],
+  ux: number,
+  uz: number,
+  length: number,
+  midpoint: readonly [number, number],
+): boolean {
+  for (const { outer, holes } of polygon) {
+    for (const ring of [outer, ...holes]) {
+      for (let index = 0; index < ring.length; index += 1) {
+        const a = ring[index]!
+        const b = ring[(index + 1) % ring.length]!
+        const ex = b[0] - a[0]
+        const ez = b[1] - a[1]
+        const segLen = Math.hypot(ex, ez)
+        if (segLen < 1e-7) continue
+        const vx = ex / segLen
+        const vz = ez / segLen
+        if (Math.abs(ux * vx + uz * vz) < 0.999) continue
+        const lateral = Math.abs((midpoint[0] - a[0]) * vz - (midpoint[1] - a[1]) * vx)
+        if (lateral > FACE_MATCH_TOL) continue
+        const p0 = (start[0] - a[0]) * vx + (start[1] - a[1]) * vz
+        const p1 = (end[0] - a[0]) * vx + (end[1] - a[1]) * vz
+        const overlap = Math.min(Math.max(p0, p1), segLen) - Math.max(Math.min(p0, p1), 0)
+        if (overlap >= length * 0.5 && overlap > 1e-7) return true
+      }
+    }
+  }
+  return false
+}
+
 export function plateOpeningLandings(context: PlateLevelContext) {
   return levelInputs(context).landings
 }
@@ -701,7 +735,9 @@ function classifySides(
     ]
     // The wall owns its rim and stem on the face plane. Keep exposed slab
     // above/below a short stem and along the rest of a partially covered edge.
-    const stem = stems.find((entry) => distanceToBoundary(entry.polygon, midpoint) < 1e-6)
+    const stem = stems.find((entry) =>
+      sharesFaceSegment(entry.polygon, start, end, dx / length, dz / length, length, midpoint),
+    )
     const underpinning = stem?.wall.underpinning
       ? {
           top: stem.support.elevation,

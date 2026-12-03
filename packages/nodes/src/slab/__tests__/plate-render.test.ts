@@ -4,6 +4,7 @@ import {
   type AnyNodeId,
   BuildingNode,
   clearPlateSurfaceCaches,
+  computePlateSurfacePartition,
   type GeometryContext,
   LevelNode,
   SiteNode,
@@ -398,4 +399,75 @@ test('only the wall draws the underpinned part of a solid plate perimeter', () =
   expect(build([noStem])(2.12, 0.15)).toContain('edge')
   // The concrete below the short stem still reaches the ground.
   expect(clipped(2.12, 0.015)).toContain('foundation')
+})
+
+test('rotated facades keep underpinned perimeter ownership across oblique angles', () => {
+  const rotate = ([x, z]: readonly [number, number], deg: number): [number, number] => {
+    const rad = (deg * Math.PI) / 180
+    const c = Math.cos(rad)
+    const s = Math.sin(rad)
+    return [x * c - z * s, x * s + z * c]
+  }
+  for (const deg of [0, 10, 20, 30, 40, 50]) {
+    clearPlateSurfaceCaches()
+    const facade = {
+      ...wall('wall_front', rotate([1, 0], deg), rotate([3, 0], deg)),
+      underpinning: { rim: 0.02, stem: 0.14 },
+      fillToTerrain: true,
+    }
+    const plate = SlabNode.parse({
+      id: 'slab_house',
+      parentId: 'level_1',
+      boundary: 'auto',
+      plateRole: 'base',
+      elevation: 0.2,
+      thickness: 0.1,
+      foundation: { type: 'solid' },
+      polygon: [
+        [0, -0.1],
+        [4, -0.1],
+        [4, 3],
+        [0, 3],
+      ].map((p) => rotate(p as [number, number], deg)),
+    })
+    const partition = computePlateSurfacePartition(plate, {
+      slabs: [plate],
+      zones: [],
+      walls: [facade],
+      openings: [],
+      resolve: () => undefined,
+    })
+    const underpinned = partition.sides.filter((side) => side.underpinning)
+    expect(underpinned).toHaveLength(1)
+    expect(
+      Math.hypot(
+        underpinned[0]!.end[0] - underpinned[0]!.start[0],
+        underpinned[0]!.end[1] - underpinned[0]!.start[1],
+      ),
+    ).toBeCloseTo(2, 2)
+    expect(underpinned[0]!.underpinning).toEqual({
+      top: 0.2,
+      bottom: expect.closeTo(0.04, 6),
+    })
+
+    const group = buildSlabGeometry(plate, context([facade, plate]), 'rendered', false)
+    group.updateMatrixWorld(true)
+    const rad = (deg * Math.PI) / 180
+    const dir = new Vector3(-Math.sin(rad), 0, Math.cos(rad)).normalize()
+    const cast = (u: number, y: number) => {
+      const [ox, oz] = rotate([u, -1], deg)
+      return new Raycaster(new Vector3(ox, y, oz), dir, 0, 2)
+        .intersectObject(group, true)
+        .map((hit) => hit.object.userData.slotId)
+    }
+    for (const [height, slot] of [
+      [0.15, 'edge'],
+      [0.075, 'foundation'],
+    ] as const) {
+      expect(cast(2.12, height)).toEqual([])
+      expect(cast(0.52, height)).toContain(slot)
+      expect(cast(3.52, height)).toContain(slot)
+    }
+    expect(cast(2.12, 0.015)).toContain('foundation')
+  }
 })
