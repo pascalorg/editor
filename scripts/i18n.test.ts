@@ -272,6 +272,52 @@ test('ICU select validation catches removed branches and missing other branches'
   ).toContain('plural selector "count" is missing "other"')
 })
 
+test('ICU select validation compares every occurrence when a selector variable repeats', () => {
+  const english =
+    '{role, select, admin {Admin} editor {Editor} other {Member}} ({role, select, guest {Guest} other {User}})'
+
+  // Dropping a branch from the first occurrence must still fail even when the second occurrence is intact.
+  expect(
+    validateTranslation(
+      english,
+      '{role, select, editor {Éditeur} other {Membre}} ({role, select, guest {Invité} other {Utilisateur}})',
+      'fr',
+    ),
+  ).toContain('select selector "role" is missing branch "admin"')
+
+  // Dropping "other" from an earlier occurrence must also fail.
+  expect(
+    validateTranslation(
+      english,
+      '{role, select, admin {Admin} editor {Éditeur}} ({role, select, guest {Invité} other {Utilisateur}})',
+      'fr',
+    ),
+  ).toContain('select selector "role" is missing "other"')
+
+  // Reordering the two select clauses in a translation remains valid when every occurrence keeps its branches.
+  expect(
+    validateTranslation(
+      english,
+      '({role, select, guest {Invité} other {Utilisateur}}) {role, select, admin {Admin} editor {Éditeur} other {Membre}}',
+      'fr',
+    ),
+  ).toEqual([])
+
+  // Removing one of the duplicate select expressions altogether must fail.
+  expect(
+    validateTranslation(
+      english,
+      '{role, select, admin {Admin} editor {Éditeur} other {Membre}}',
+      'fr',
+    ),
+  ).toContain('select selector "role" is missing or changed')
+
+  // Duplicate occurrences on an extra selector not in English still require "other" on every occurrence.
+  expect(
+    validateTranslation('Hello', '{extra, select, a {A}} {extra, select, b {B} other {O}}', 'fr'),
+  ).toContain('select selector "extra" is missing "other"')
+})
+
 test('source drift fails checking, then extraction updates English and flags translations', () => {
   const root = catalogProject()
   const sample = join(root, 'packages/editor/src/sample.tsx')
