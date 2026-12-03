@@ -848,11 +848,14 @@ function updateRegionDrag(press: Down, event: PointerEvent) {
 }
 
 /** The elements of the level in view that show inside the rectangle, the biggest first. */
-function elementsInRegion(rect: Rect, surface: PointViewport) {
+function elementsInRegion(rect: Rect, surface: PointViewport, targetLevelId?: string | null) {
   const nodes = useScene.getState().nodes as Record<string, AnyNode>
-  const levelId = useEditor.getState().isFirstPersonMode
-    ? null
-    : useViewer.getState().selection.levelId
+  const levelId =
+    targetLevelId !== undefined
+      ? targetLevelId
+      : useEditor.getState().isFirstPersonMode
+        ? null
+        : useViewer.getState().selection.levelId
   const candidates: { id: string; rect: Rect | null }[] = []
   for (const node of Object.values(nodes)) {
     if (!REGION_KINDS.has(node.type) || node.visible === false) continue
@@ -933,6 +936,11 @@ export async function captureCommentTarget(
   const frame = viewportRect(surface)
   const camera = currentCamera(surface)
   if (!frame || !camera) throw new Error('The comment view is unavailable')
+  const activeLevelId = () =>
+    useEditor.getState().isFirstPersonMode ? null : useViewer.getState().selection.levelId
+  const currentLevelId = activeLevelId()
+  if (context.level.id && currentLevelId && currentLevelId !== context.level.id)
+    throw new Error('The comment is on another level')
   const [left, top, right, bottom] = context.region ?? [0.35, 0.35, 0.65, 0.65]
   const center = anchor ? projectWorldIn(anchor, surface) : null
   const corners = footprint?.corners.map((point) => projectWorldIn(point, surface))
@@ -940,29 +948,44 @@ export async function captureCommentTarget(
   const halfHeight = (frame.height * (bottom - top)) / 2
   const x = center?.x ?? frame.left + (frame.width * (left + right)) / 2
   const y = center?.y ?? frame.top + (frame.height * (top + bottom)) / 2
-  const useCorners = corners?.length && corners.every((point) => point.ok)
-  const rect = {
-    x0: Math.max(
-      frame.left,
-      useCorners ? Math.min(...corners.map((point) => point.x)) : x - halfWidth,
-    ),
-    y0: Math.max(
-      frame.top,
-      useCorners ? Math.min(...corners.map((point) => point.y)) : y - halfHeight,
-    ),
-    x1: Math.min(
-      frame.right,
-      useCorners ? Math.max(...corners.map((point) => point.x)) : x + halfWidth,
-    ),
-    y1: Math.min(
-      frame.bottom,
-      useCorners ? Math.max(...corners.map((point) => point.y)) : y + halfHeight,
-    ),
-  }
-  if ((!useCorners && center?.ok === false) || rect.x1 <= rect.x0 || rect.y1 <= rect.y0)
+  const visibleCorners = corners?.filter((point) => point.ok) ?? []
+  const allCornersOk = Boolean(corners?.length && visibleCorners.length === corners.length)
+  const cornerPoints = allCornersOk || !center?.ok ? visibleCorners : [...visibleCorners, center]
+  const cornerRect =
+    cornerPoints.length > 0
+      ? {
+          x0: Math.max(frame.left, Math.min(...cornerPoints.map((point) => point.x))),
+          y0: Math.max(frame.top, Math.min(...cornerPoints.map((point) => point.y))),
+          x1: Math.min(frame.right, Math.max(...cornerPoints.map((point) => point.x))),
+          y1: Math.min(frame.bottom, Math.max(...cornerPoints.map((point) => point.y))),
+        }
+      : null
+  const hasCornerArea = Boolean(
+    cornerRect && cornerRect.x1 > cornerRect.x0 && cornerRect.y1 > cornerRect.y0,
+  )
+  const useCorners = allCornersOk || hasCornerArea
+  const rect =
+    useCorners && cornerRect
+      ? cornerRect
+      : {
+          x0: Math.max(frame.left, x - halfWidth),
+          y0: Math.max(frame.top, y - halfHeight),
+          x1: Math.min(frame.right, x + halfWidth),
+          y1: Math.min(frame.bottom, y + halfHeight),
+        }
+  if (
+    (!useCorners && (center?.ok === false || (Boolean(corners?.length) && !center))) ||
+    rect.x1 <= rect.x0 ||
+    rect.y1 <= rect.y0
+  )
     throw new Error('The comment is outside the visible pane')
   const capturedAt = new Date()
   const { dataUrl, width, height, enriched } = await captureRegionCrop(rect, surface, signal)
+  const levelAfterCapture = activeLevelId()
+  if (context.level.id && levelAfterCapture && levelAfterCapture !== context.level.id)
+    throw new Error('The comment is on another level')
+  const resolvedLevelId = context.level.id || levelAfterCapture || ''
+  const inRegionLevelId = useEditor.getState().isFirstPersonMode ? null : resolvedLevelId || null
   return buildPointContext({
     askId: context.askId,
     gesture: context.gesture,
@@ -971,7 +994,7 @@ export async function captureCommentTarget(
     camera: enriched?.camera ?? camera,
     targets: context.targets,
     nodes: useScene.getState().nodes,
-    levelId: context.level.id,
+    levelId: resolvedLevelId,
     region: regionFractions(rect, frame),
     inRegion: enriched
       ? {
@@ -981,7 +1004,7 @@ export async function captureCommentTarget(
           rooms: enriched.rooms,
           world: enriched.world,
         }
-      : elementsInRegion(rect, surface),
+      : elementsInRegion(rect, surface, inRegionLevelId),
     image: {
       dataUrl,
       width,

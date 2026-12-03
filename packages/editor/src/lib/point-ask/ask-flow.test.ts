@@ -1303,6 +1303,105 @@ test('captureCommentTarget captures visible footprint corners even when the anch
   }
 })
 
+test('captureCommentTarget uses visible footprint corners when another corner is offscreen, and rejects when viewer is on another level', async () => {
+  const previousFloorplan = getEditorFloorplanContext()
+  const previousLayouts = useEditor.getState().viewLayouts
+  const previousSelection = useViewer.getState().selection
+  const camera = {
+    projection: 'orthographic' as const,
+    position: [0, 10, 0] as [number, number, number],
+    target: [0, 0, 0] as [number, number, number],
+    fov: 50,
+    aspect: 800 / 600,
+    viewWidth: 10,
+  }
+  const capturedRects: Array<{ x0: number; y0: number; x1: number; y1: number }> = []
+  try {
+    useEditor.setState({
+      viewLayouts: { ...previousLayouts, edit: sceneLayout('2d') },
+    })
+    useViewer.setState({
+      selection: { ...previousSelection, levelId: level.id },
+    })
+    setEditorFloorplanContext({
+      svgElement: {} as SVGSVGElement,
+      sceneElement: null,
+      getRect: () =>
+        ({ left: 0, top: 0, right: 800, bottom: 600, width: 800, height: 600 }) as DOMRect,
+      projectWorld: (point) =>
+        (point[0] === 0 && point[2] === 0) || (point[0] === -2 && point[2] === -2)
+          ? { x: -40, y: 120, ok: false }
+          : { x: 200 + point[0] * 50, y: 200 + point[2] * 50, ok: true },
+      getCamera: () => camera,
+      screenToWorld: () => null,
+      cameraRay: () => null,
+      pickAtScreenPoint: () => null,
+      getLevelY: () => 0,
+      isSpacePanPressed: () => false,
+      applyPose: () => {},
+      captureCrop: async (rect) => {
+        capturedRects.push(rect)
+        return { dataUrl: 'data:image/jpeg;base64,AQID', width: 200, height: 150 }
+      },
+    })
+    const baseContext: PointContext = {
+      kind: 'scene-point',
+      version: 1,
+      askId: 'ask_partial_footprint',
+      capturedAt: '2026-12-03T12:00:00.000Z',
+      source: 'editor',
+      viewport: '2d',
+      gesture: 'region',
+      level: { id: level.id, name: 'Level 0' },
+      targets: [],
+      camera,
+      region: [0.25, 0.25, 0.5, 0.5],
+    }
+
+    const refreshed = await captureCommentTarget(
+      baseContext,
+      [0, 0, 0],
+      {
+        center: [2, 0, 1.5],
+        normal: [0, 1, 0],
+        corners: [
+          [-2, 0, -2],
+          [1, 0, 1],
+          [3, 0, 2],
+        ],
+      },
+      new AbortController().signal,
+    )
+    expect(refreshed.image?.dataUrl).toBe('data:image/jpeg;base64,AQID')
+    expect(capturedRects).toHaveLength(1)
+    expect(capturedRects[0]).toEqual({ x0: 250, y0: 250, x1: 350, y1: 300 })
+
+    useViewer.setState({
+      selection: { ...previousSelection, levelId: 'level_other' },
+    })
+    await expect(
+      captureCommentTarget(
+        baseContext,
+        [2, 0, 1.5],
+        {
+          center: [2, 0, 1.5],
+          normal: [0, 1, 0],
+          corners: [
+            [1, 0, 1],
+            [3, 0, 2],
+          ],
+        },
+        new AbortController().signal,
+      ),
+    ).rejects.toThrow('another level')
+    expect(capturedRects).toHaveLength(1)
+  } finally {
+    useEditor.setState({ viewLayouts: previousLayouts })
+    useViewer.setState({ selection: previousSelection })
+    setEditorFloorplanContext(previousFloorplan)
+  }
+})
+
 test('PointAskPins hover popover populates summary from distinct pin.label while leaving equal-label summary empty for host overrides', () => {
   usePointAsk.setState({
     pins: {
