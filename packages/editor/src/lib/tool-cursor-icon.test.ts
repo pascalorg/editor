@@ -13,7 +13,7 @@ test('the wall cursor bubble shows the Rooms tile icon of the variant in hand', 
   }
   expect(
     new Set(WALL_DRAW_VARIANTS.map((variant) => wallCursorIcon(variant.mode).iconSrc)).size,
-  ).toBe(2)
+  ).toBe(3)
   expect(getWallDrawVariantInfo('walls').iconSrc).toBe('/icons/wall.webp')
 })
 

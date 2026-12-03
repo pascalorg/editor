@@ -177,11 +177,15 @@ import {
   addWallPolygonDraftCorner,
   commitWallPolygonDraft,
   discardWallPolygonDraft,
-  isWallPolygonDraftOpen,
   startWallPolygonDraft,
   wallPolygonDraftWalls,
 } from '../../lib/wall-polygon-draft'
-import { endWallPullRun, releaseWallPullDrag, useWallPullRun } from '../../lib/wall-pull'
+import {
+  endWallPullRun,
+  releaseWallPullDrag,
+  useWallPullRun,
+  wallDraftIsRun,
+} from '../../lib/wall-pull'
 import {
   isWallRunFree,
   publishWallRunFeedback,
@@ -9822,7 +9826,7 @@ export function FloorplanPanel({
         ...wallPolygonDraftWalls(),
         ...invisibleWallDraftSnapLines(),
       ]
-      if (draftStart) {
+      if (draftStart && wallDraftIsRun()) {
         const runSnap = snapWallRunDraftPoint({
           point: planPoint,
           start: draftStart,
@@ -9834,9 +9838,12 @@ export function FloorplanPanel({
         snappedPoint = runSnap.point
         publishWallRunFeedback(runSnap)
       } else {
+        const wallAngleSnap = draftStart !== null && isAngleSnapActive()
         const wallSnap = snapWallDraftPointDetailed({
           point: planPoint,
           walls: draftSnapWalls,
+          start: draftStart ?? undefined,
+          angleSnap: wallAngleSnap,
           magnetic: isMagneticSnapActive(),
           // Same as the click: an end aimed into a wall's body joins it.
           captureWallBodies: true,
@@ -9850,9 +9857,9 @@ export function FloorplanPanel({
           useAlignmentGuides.getState().clear()
         } else {
           // Alignment lines show in every mode; the pull applies only when
-          // magnetic ('lines').
+          // magnetic ('lines') and the segment isn't angle-locked.
           snappedPoint = alignFloorplanDraftPoint(wallSnapped, {
-            applySnap: isMagneticSnapActive(),
+            applySnap: isMagneticSnapActive() && !wallAngleSnap,
           })
         }
         useWallSnapIndicator
@@ -10145,13 +10152,11 @@ export function FloorplanPanel({
               useEditor.getState().toolDefaults.wall,
             )
           : undefined
-        // 2D-only owns a plain-wall polygon draft; split view leaves it to the
-        // 3D tool. Invisible walls and railings write each wall as placed.
+        // 2D-only owns a Polygon room's draft; split view leaves it to the 3D tool.
         if (
           levelId &&
           visibleScene(useEditor.getState()) === '2d' &&
-          getWallDrawVariant() === 'walls' &&
-          getWallLineKind() === null
+          getWallDrawVariant() === 'polygon'
         ) {
           startWallPolygonDraft(levelId as AnyNodeId, point, wallConstructionOptionsRef.current)
         }
@@ -10185,9 +10190,9 @@ export function FloorplanPanel({
       // view, so split / 3D keep their single-owner tool commit.
       const viewIs2DOnly = visibleScene(useEditor.getState()) === '2d'
       let createdWall: WallNode | SeparatorNode | null = null
-      // 2D-only polygon draft: the corner joins the draft; nothing is written
-      // until it closes, seals, tees or is finished (then every wall at once).
-      if (viewIs2DOnly && isWallPolygonDraftOpen()) {
+      // 2D-only Polygon room: the corner joins the draft; nothing is written
+      // until it closes, seals or tees (then every wall at once).
+      if (viewIs2DOnly && getWallDrawVariant() === 'polygon') {
         if (addWallPolygonDraftCorner(point) !== 'open') {
           commitWallPolygonDraft()
           clearWallPlacementDraft()
@@ -10221,7 +10226,10 @@ export function FloorplanPanel({
         ? (createdWall.end as WallPlanPoint)
         : (publishedNextStart ?? point)
 
-      if (wallChainFirstVertex && isWithinWallJoinSnapRadius(nextStart, wallChainFirstVertex)) {
+      if (
+        !wallDraftIsRun() ||
+        (wallChainFirstVertex && isWithinWallJoinSnapRadius(nextStart, wallChainFirstVertex))
+      ) {
         clearWallPlacementDraft()
         setCursorPoint(null)
         return

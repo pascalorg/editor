@@ -367,10 +367,12 @@ describe('wall tool hints', () => {
     try {
       selectWallDrawVariant('rectangle')
       expect(visibleClickHints()).toEqual(['Set one corner, then the opposite'])
-      selectWallDrawVariant('walls')
+      selectWallDrawVariant('polygon')
       expect(visibleClickHints()).toEqual(['Add a corner · click the first to close'])
-    } finally {
       selectWallDrawVariant('walls')
+      expect(visibleClickHints()).toEqual(['Set wall start / end'])
+    } finally {
+      selectWallDrawVariant('polygon')
     }
   })
 })

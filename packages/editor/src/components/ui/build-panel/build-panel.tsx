@@ -13,7 +13,6 @@ import { ChevronRight, Layers } from 'lucide-react'
 import { type ComponentPropsWithoutRef, type ReactNode, useEffect, useState } from 'react'
 import { placesOnSiteGround } from '../../../lib/site-ground-tools'
 import { cn } from '../../../lib/utils'
-import useEditor from '../../../store/use-editor'
 import {
   selectWallKind,
   useWallKind,
@@ -22,6 +21,7 @@ import {
   type WallDrawVariant,
   type WallKind,
 } from '../../../lib/wall-draw-variant'
+import useEditor from '../../../store/use-editor'
 import { SegmentedControl } from '../controls/segmented-control'
 
 /**
@@ -131,9 +131,9 @@ export function BuildPanelAdvancedSection({
   )
 }
 
-export function BuildToolGrid({ children, columns }: { children: ReactNode; columns: 2 | 3 | 4 }) {
+export function BuildToolGrid({ children, columns }: { children: ReactNode; columns: 3 | 4 }) {
   return (
-    <div className={cn('grid gap-1', columns === 2 ? 'grid-cols-2' : columns === 3 ? 'grid-cols-3' : 'grid-cols-4')}>
+    <div className={cn('grid gap-1', columns === 3 ? 'grid-cols-3' : 'grid-cols-4')}>
       {children}
     </div>
   )
@@ -254,7 +254,7 @@ export function BuildPanelRoomsSection({
       id="rooms"
       title={i18n._({ id: 'editor.buildPanel.rooms.title', message: 'Rooms' })}
     >
-      <BuildToolGrid columns={2}>
+      <BuildToolGrid columns={3}>
         {WALL_DRAW_VARIANTS.map((variant) => {
           const messages = roomVariantMessages(variant.id, i18n)
           return (
@@ -297,7 +297,7 @@ function roomVariantMessages(variant: WallDrawVariant, i18n: PascalI18n) {
     return {
       label: i18n._({
         id: 'editor.buildPanel.rooms.rectangle.label',
-        message: 'By rectangle',
+        message: 'Rectangle',
       }),
       title: i18n._({
         id: 'editor.buildPanel.rooms.rectangle.title',
@@ -314,12 +314,30 @@ function roomVariantMessages(variant: WallDrawVariant, i18n: PascalI18n) {
       }),
     }
   }
-  // Armed, Walls shows its kinds in place of a caption (`BuildPanelWallKinds`).
+  if (variant === 'walls') {
+    // Armed, Walls shows its kinds in place of a caption (`BuildPanelWallKinds`).
+    return {
+      label: i18n._({ id: 'editor.buildPanel.rooms.walls.label', message: 'Walls' }),
+      title: i18n._({ id: 'editor.buildPanel.rooms.walls.title', message: 'Walls' }),
+      lead: undefined,
+      caption: undefined,
+    }
+  }
   return {
-    label: i18n._({ id: 'editor.buildPanel.rooms.walls.label', message: 'By wall' }),
-    title: i18n._({ id: 'editor.buildPanel.rooms.walls.title', message: 'Walls' }),
-    lead: undefined,
-    caption: undefined,
+    label: i18n._({ id: 'editor.buildPanel.rooms.polygon.label', message: 'Polygon' }),
+    title: i18n._({
+      id: 'editor.buildPanel.rooms.polygon.title',
+      message: 'Polygon room',
+    }),
+    lead: i18n._({
+      id: 'editor.buildPanel.rooms.polygon.lead',
+      message: 'Click each corner,',
+    }),
+    caption: i18n._({
+      id: 'editor.buildPanel.rooms.polygon.caption',
+      message: '{lead} then the first one again to close. For L-shapes and angled rooms.',
+      values: { lead: CAPTION_LEAD_MARKER },
+    }),
   }
 }
 
