@@ -73,6 +73,7 @@ import {
 import { paintCommitRoute } from '../../lib/paint-commit-route'
 import { eyedropperMaterial, paintMaterialKey } from '../../lib/paint-eyedropper'
 import {
+  bindPaintIsolationEscape,
   isolatedPaintScopes,
   paintIsolationAwaitingTarget,
   paintIsolationContains,
@@ -1195,6 +1196,7 @@ export const SelectionManager = () => {
       onEnter(lastEnterEvent)
     })
     const releasePickHold = bindPaintPickHold(window)
+    const releaseIsolationEscape = bindPaintIsolationEscape(window)
     // So does switching the sub-mode (the eyedropper held on Alt, a mode icon).
     const unsubscribePaintMode = usePaintRegionMode.subscribe((state, prev) => {
       if (state.mode === prev.mode || !lastEnterEvent) return
@@ -1207,6 +1209,7 @@ export const SelectionManager = () => {
       unsubscribePaintScope()
       unsubscribePaintMode()
       releasePickHold()
+      releaseIsolationEscape()
       for (const type of subscribedKinds) {
         emitter.off(`${type}:enter` as any, onEnter as any)
         emitter.off(`${type}:move` as any, onEnter as any)

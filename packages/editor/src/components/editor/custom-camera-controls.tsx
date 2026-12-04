@@ -1550,19 +1550,25 @@ export const CustomCameraControls = ({
   // object picked before it arrives keeps that pose as its bookmark, not the
   // in-between one (the live zoom has no end value to read). It lasts only
   // for that animation: the camera coming to rest, or the user taking over,
-  // drops it, so it can never stand in for a view left later.
+  // drops it, so it can never stand in for a view left later. So does first
+  // person: it takes the camera off the orbit controls, whose events then
+  // never come to say the animation is over.
   const paintIsolationReturning = useRef<typeof paintIsolationRestore.current>(null)
   useEffect(() => {
     const control = controls.current
-    if (isFirstPersonMode || !control) return
     const settle = () => {
       paintIsolationReturning.current = null
+    }
+    if (isFirstPersonMode || !control) {
+      settle()
+      return
     }
     control.addEventListener('sleep', settle)
     control.addEventListener('controlstart', settle)
     return () => {
       control.removeEventListener('sleep', settle)
       control.removeEventListener('controlstart', settle)
+      settle()
     }
   }, [isFirstPersonMode])
   // Read at framing time, not a dependency: a resize must not undo the user's

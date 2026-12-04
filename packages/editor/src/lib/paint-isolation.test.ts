@@ -19,6 +19,7 @@ import { resolveFloorRegion3D } from '../components/editor/floor-region-controls
 import useEditor from '../store/use-editor'
 import { installImmediateAnimationFrames } from '../test-utils/immediate-animation-frames'
 import {
+  bindPaintIsolationEscape,
   isolatedPaintScopes,
   paintIsolationAllowsFloorRegion,
   paintIsolationBoundaryChanged,
@@ -253,5 +254,53 @@ describe('isolated painting stays inside its object', () => {
     expect(paintIsolationBoundaryChanged(off, isolated)).toBe(true)
     // Only the view changed: the draft stays.
     expect(paintIsolationBoundaryChanged({ ...isolated }, isolated)).toBe(false)
+  })
+})
+
+describe('Escape while an object is isolated', () => {
+  const realDocument = (globalThis as { document?: unknown }).document
+  let overlayOpen = false
+  beforeEach(() => {
+    overlayOpen = false
+    ;(globalThis as { document?: unknown }).document = {
+      querySelector: () => (overlayOpen ? {} : null),
+    }
+  })
+  afterEach(() => {
+    ;(globalThis as { document?: unknown }).document = realDocument
+    usePaintIsolation.setState({ enabled: false, targetId: null })
+  })
+
+  const pressEscape = (target: EventTarget) => {
+    const event = Object.assign(new Event('keydown', { cancelable: true }), { key: 'Escape' })
+    target.dispatchEvent(event)
+    return event
+  }
+
+  test('lets the object go with no paint panel mounted', () => {
+    const host = new EventTarget()
+    const release = bindPaintIsolationEscape(host)
+    usePaintIsolation.setState({ enabled: true, targetId: 'item_chair' as AnyNodeId })
+    expect(pressEscape(host).defaultPrevented).toBe(true)
+    expect(usePaintIsolation.getState().targetId).toBeNull()
+    release()
+  })
+
+  test('leaves Escape to an open dialog', () => {
+    const host = new EventTarget()
+    const release = bindPaintIsolationEscape(host)
+    usePaintIsolation.setState({ enabled: true, targetId: 'item_chair' as AnyNodeId })
+    overlayOpen = true
+    expect(pressEscape(host).defaultPrevented).toBe(false)
+    expect(usePaintIsolation.getState().targetId).toBe('item_chair' as AnyNodeId)
+    release()
+  })
+
+  test('does nothing with nothing isolated, so the editor keeps its Escape', () => {
+    const host = new EventTarget()
+    const release = bindPaintIsolationEscape(host)
+    usePaintIsolation.setState({ enabled: true, targetId: null })
+    expect(pressEscape(host).defaultPrevented).toBe(false)
+    release()
   })
 })

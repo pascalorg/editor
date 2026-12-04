@@ -8,7 +8,6 @@ import {
   type SceneMaterialId,
   useScene,
 } from '@pascal-app/core'
-import { isTypingTarget } from '@pascal-app/viewer'
 import {
   CircleHelp,
   Eraser,
@@ -20,7 +19,7 @@ import {
   Pipette,
   Plus,
 } from 'lucide-react'
-import { type ReactNode, useEffect, useState } from 'react'
+import { type ReactNode, useState } from 'react'
 import type { ActivePaintMaterial } from '../../../lib/material-paint'
 import { useMaterialPaintPanelModel } from '../../../lib/material-paint-panel-model'
 import { MaterialSwatchFill } from './material-swatch-fill'
@@ -317,25 +316,6 @@ function ViewGlyph({ view }: { view: PaintIsolationView }) {
 }
 
 /**
- * Overlays that close on Escape: dialogs, popovers, menus and listboxes. Not
- * tooltips, nor a hover card marked `data-escape-passthrough` — those never
- * take focus or close on Escape, so deferring to them would leave Escape dead.
- */
-const ESCAPE_OVERLAY =
-  '[role="dialog"]:not([data-escape-passthrough]), [role="alertdialog"], [role="menu"], [role="listbox"]'
-
-/**
- * An open dialog, menu or popover owns Escape: it closes that first, and only
- * an Escape with nothing over the canvas lets the isolated object go.
- */
-export function escapeBelongsToOverlay(event: KeyboardEvent): boolean {
-  if (event.defaultPrevented) return true
-  const target = event.target as Element | null
-  if (target?.closest?.(ESCAPE_OVERLAY)) return true
-  return document.querySelector(ESCAPE_OVERLAY) !== null
-}
-
-/**
  * Regular painting works in the scene as it is. Isolated painting takes one
  * object out of it: the next click picks the object, everything else hides,
  * and the view buttons look square-on at its own sides. Escape lets the
@@ -350,19 +330,6 @@ function IsolationControl() {
     const node = targetId ? s.nodes[targetId] : undefined
     return node ? nodeDisplayLabel(node) : null
   })
-
-  useEffect(() => {
-    if (!targetId) return
-    const onKeyDown = (event: KeyboardEvent) => {
-      if (event.key !== 'Escape' || isTypingTarget(event.target) || escapeBelongsToOverlay(event))
-        return
-      event.preventDefault()
-      event.stopPropagation()
-      usePaintIsolation.getState().setTarget(null)
-    }
-    window.addEventListener('keydown', onKeyDown, true)
-    return () => window.removeEventListener('keydown', onKeyDown, true)
-  }, [targetId])
 
   const choose = (next: 'regular' | 'isolated') => {
     usePaintIsolation.getState().setEnabled(next === 'isolated')

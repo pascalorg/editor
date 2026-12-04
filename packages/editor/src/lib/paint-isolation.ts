@@ -7,6 +7,7 @@ import {
   sceneRegistry,
   useScene,
 } from '@pascal-app/core'
+import { isTypingTarget } from '@pascal-app/viewer'
 import { Box3, type Mesh, type Object3D, Vector3 } from 'three'
 import { create } from 'zustand'
 
@@ -168,6 +169,43 @@ export function paintIsolationFloorClear(
 /** Leaving paint mode lets the object go (the camera returns); the choice of mode stays. */
 export function releasePaintIsolationTarget(): void {
   if (usePaintIsolation.getState().targetId !== null) usePaintIsolation.setState({ targetId: null })
+}
+
+/**
+ * Overlays that close on Escape: dialogs, popovers, menus and listboxes. Not
+ * tooltips, nor a hover card marked `data-escape-passthrough` — those never
+ * take focus or close on Escape, so deferring to them would leave Escape dead.
+ */
+const ESCAPE_OVERLAY =
+  '[role="dialog"]:not([data-escape-passthrough]), [role="alertdialog"], [role="menu"], [role="listbox"]'
+
+/**
+ * An open dialog, menu or popover owns Escape: it closes that first, and only
+ * an Escape with nothing over the canvas lets the isolated object go.
+ */
+export function escapeBelongsToOverlay(event: KeyboardEvent): boolean {
+  if (event.defaultPrevented) return true
+  const target = event.target as Element | null
+  if (target?.closest?.(ESCAPE_OVERLAY)) return true
+  return document.querySelector(ESCAPE_OVERLAY) !== null
+}
+
+/**
+ * Escape lets the isolated object go (the camera returns), ahead of the
+ * editor's other Escape handling. Bound for the whole paint session, not by
+ * the paint panel: closed, the panel must not leave isolation without a way out.
+ */
+export function bindPaintIsolationEscape(target: EventTarget): () => void {
+  const onKeyDown = (event: Event) => {
+    const key = event as KeyboardEvent
+    if (key.key !== 'Escape' || usePaintIsolation.getState().targetId === null) return
+    if (isTypingTarget(key.target) || escapeBelongsToOverlay(key)) return
+    key.preventDefault()
+    key.stopPropagation()
+    usePaintIsolation.getState().setTarget(null)
+  }
+  target.addEventListener('keydown', onKeyDown, true)
+  return () => target.removeEventListener('keydown', onKeyDown, true)
 }
 
 /**
