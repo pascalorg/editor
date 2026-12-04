@@ -2,7 +2,6 @@
 import type { PlainMeshPart } from '@pascal-app/core/geometry'
 import {
   BatchedMesh,
-  Box3,
   BoxGeometry,
   DirectionalLight,
   Frustum,
@@ -10,10 +9,8 @@ import {
   Matrix4,
   MeshStandardMaterial,
   OrthographicCamera,
-  Vector3,
 } from 'three'
 import { RenderCompiler } from '../../packages/viewer/src/engine/compiler/render-compiler'
-import { clampShadowToView } from '../../packages/viewer/src/lib/visible-shadow-bounds'
 
 const geometry = new BoxGeometry(1, 1, 1)
 const material = new MeshStandardMaterial()
@@ -68,10 +65,6 @@ for (const [name, count, columns] of [
   const light = new DirectionalLight()
   light.castShadow = true
   light.shadow.mapSize.set(2048, 2048)
-  const sceneBounds = new Box3(
-    new Vector3(-1, -1, -1),
-    new Vector3(columns * 2, 14, (count / 5 / columns) * 2),
-  )
   const countPass = (eye: typeof camera, enabled: boolean, instanceCulling = true) => {
     const frustum = new Frustum().setFromProjectionMatrix(
       new Matrix4().multiplyMatrices(eye.projectionMatrix, eye.matrixWorldInverse),
@@ -122,10 +115,6 @@ for (const [name, count, columns] of [
   light.target.updateMatrixWorld(true)
   light.shadow.updateMatrices(light)
   const baselineShadow = countPass(light.shadow.camera, false)
-  const fitStart = performance.now()
-  clampShadowToView(light, camera, sceneBounds, new Vector3(-1, 2, 1).normalize())
-  const fitMs = performance.now() - fitStart
-  light.shadow.updateMatrices(light)
   const start = performance.now()
   const after = compiler.renderCulled(camera, [light], () => ({
     scene: countPass(camera, true),
@@ -143,7 +132,6 @@ for (const [name, count, columns] of [
       before: { scene: baselineScene, shadow: baselineShadow },
       after,
       withoutInstanceCulling,
-      fitMs,
       countMs,
     }),
   )

@@ -153,6 +153,7 @@ export class RenderCompiler {
     lights: readonly (Light & { shadow?: LightShadow })[],
     render: () => T,
   ): T {
+    camera.updateWorldMatrix(true, false)
     const frustum = new Frustum().setFromProjectionMatrix(
       new Matrix4().multiplyMatrices(camera.projectionMatrix, camera.matrixWorldInverse),
       camera.coordinateSystem,

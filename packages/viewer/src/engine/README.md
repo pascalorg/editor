@@ -63,14 +63,13 @@ tests use each pass's own camera, so an off-camera caster still reaches the shad
 lights conservatively retain cells because their six shadow views are not collected here.
 The island retains Three's native mesh culling.
 
-Automatic directional shadows keep the calibrated full-view fit. Partial views fit the intersection
-of the eye frustum with scene/ground receiver bounds, snap the light-space center to shadow texels,
-and retain the upstream caster column and visible receiver depth. Authored shadow cameras retain
-their explicit coverage. The normal shadow-cache signature detects a changed fit.
+Automatic directional shadows retain the whole-building fit, quantisation and cache signature.
+The eye camera does not change shadow coverage. Custom pipelines (including multiple cameras)
+skip cell visibility culling and retain each mesh's native per-pass frustum tests.
 
 `bun scripts/perf/compiler-culling.bench.ts` counts camera and shadow submissions without a GPU
-for mixed repeated/unique 50k-element scenes, including a kilometre footprint. The measured partial
-views leave 17 camera draws and 30 shadow draws; instance tests further reduce submitted triangles.
+for mixed repeated/unique 50k-element scenes, including a kilometre footprint. It compares page and
+instance submissions with the same whole-building shadow camera before and after culling.
 Compiler occlusion remains deferred: these counts establish a frustum-culling benefit, but do not
 establish that a depth rasterization pass would repay its CPU cost. GPU pass timings and visual
 comparison are still required before claiming an occlusion benefit or a rendering-time budget pass.

@@ -2226,6 +2226,8 @@ export type PaintResolveArgs = {
   hitObjectName?: string
   /** Optional: the three.js object that received the pointer hit. Items read userData.slotId off it. */
   hitObject?: Object3D
+  /** Instance hit within an uncompiled InstancedMesh. */
+  instanceId?: number
   /**
    * Optional: the pointer's world ray, so a kind can re-raycast its OWN subtree
    * to pick the precise sub-mesh under the cursor — independent of what the

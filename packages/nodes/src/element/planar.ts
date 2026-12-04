@@ -211,17 +211,19 @@ export function extrude(surface: PlanarSurface, inputs: Point2[][] = []): PlainM
     const flip = normal.reduce((sum, x, i) => sum + x * wanted[i]!, 0) < 0
     positions.push(...a, ...(flip ? c : b), ...(flip ? b : c))
     const unit = normal.map((x) => (x / length) * (flip ? -1 : 1)) as Point3
-    const dotU = unit.reduce((sum, x, i) => sum + x * u[i]!, 0)
-    const axis = Math.abs(dotU) > 0.99 ? v : u
-    const dot = unit.reduce((sum, x, i) => sum + x * axis[i]!, 0)
-    const tangent = axis.map((x, i) => x - dot * unit[i]!)
-    const scale = Math.hypot(...tangent)
-    const t = tangent.map((x) => x / scale)
-    const bAxis = [
-      unit[1] * t[2]! - unit[2] * t[1]!,
-      unit[2] * t[0]! - unit[0] * t[2]!,
-      unit[0] * t[1]! - unit[1] * t[0]!,
-    ]
+    // Caps share the authored chart on both sides. Reveals keep world-up vertical,
+    // with extrusion depth horizontal on jambs instead of rotating the finish.
+    const cap = Math.abs(unit.reduce((sum, x, i) => sum + x * n[i]!, 0)) > 0.99
+    const up = [0, 1, 0].map((x, i) => x - unit[1] * unit[i]!)
+    const upLength = Math.hypot(...up)
+    const bAxis = cap ? v : upLength > EPS ? up.map((x) => x / upLength) : n
+    const t = cap
+      ? u
+      : [
+          bAxis[1]! * unit[2] - bAxis[2]! * unit[1],
+          bAxis[2]! * unit[0] - bAxis[0]! * unit[2],
+          bAxis[0]! * unit[1] - bAxis[1]! * unit[0],
+        ]
     // An orthonormal chart preserves metre-scale finishes on tilted caps and cut reveals too.
     for (const vertex of [a, flip ? c : b, flip ? b : c]) {
       normals.push(...unit)

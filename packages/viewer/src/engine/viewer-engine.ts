@@ -809,14 +809,16 @@ export class ViewerEngine implements ViewerEngineContract {
       timeSpan('render-encode', () =>
         renderWithSceneMatrices(
           this.scene,
-          (lights) =>
-            this.compiler.renderCulled(this.activeCamera, lights, () => {
-              if (this.renderPass) {
-                this.renderPass(renderer, this.scene, this.activeCamera, dt)
-              } else {
-                renderer.render(this.scene, this.activeCamera)
-              }
-            }),
+          (lights) => {
+            // A custom pipeline may render several cameras; each renderer pass owns its frustum.
+            if (this.renderPass) {
+              this.renderPass(renderer, this.scene, this.activeCamera, dt)
+            } else {
+              this.compiler.renderCulled(this.activeCamera, lights, () =>
+                renderer.render(this.scene, this.activeCamera),
+              )
+            }
+          },
           renderer.shadowMap.enabled,
         ),
       )

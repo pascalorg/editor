@@ -291,3 +291,40 @@ test('paintable recipe triangles have metre-scale UVs on boxes, caps and opening
     }
   }
 })
+
+test.each([
+  'pascal:extruded-plate',
+  'pascal:extruded-slab',
+  'pascal:framed-opening',
+  'pascal:extruded-profile',
+])('%s caps and vertical reveals keep texture V increasing upward', async (recipe) => {
+  const { buildElementRecipe } = await import('./recipes')
+  const result = buildElementRecipe(
+    recipe,
+    1,
+    { width: 3, height: 4 },
+    'high',
+    undefined,
+    recipe === 'pascal:extruded-plate'
+      ? [
+          [
+            [-0.5, 1],
+            [0.5, 1],
+            [0.5, 3],
+            [-0.5, 3],
+          ],
+        ]
+      : [],
+  )
+  const part = result.parts[0]!
+  const tested = new Set<number>()
+  for (let i = 0; i < part.positions.length / 3; i++) {
+    const nx = part.normals[i * 3]!,
+      nz = part.normals[i * 3 + 2]!
+    if (Math.abs(nx) > 0.99 || Math.abs(nz) > 0.99) {
+      expect(part.uvs![i * 2 + 1]).toBeCloseTo(part.positions[i * 3 + 1]!, 5)
+      tested.add(nx || nz * 2)
+    }
+  }
+  expect([...tested].sort()).toEqual([-1, -2, 1, 2])
+})

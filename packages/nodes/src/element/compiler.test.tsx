@@ -216,6 +216,23 @@ test('a 10k-row document edit builds one row, one page, and undoes without chang
     expect(
       [...engine.compiler.pages.values()].filter((page) => untouched.includes(page.mesh)),
     ).toHaveLength(19)
+    const { elementPaint } = await import('./paint')
+    const beforeProxies = [...engine.compiler.identity.slots.values()].filter((s) => s.proxy).length
+    const role = JSON.stringify([`${element.id}#row_0`, 'body'])
+    const restore = elementPaint.applyPreview({
+      node: element,
+      role,
+      root: sceneRegistry.nodes.get(element.id)!,
+      material: { properties: { color: '#ff0000' } },
+      materialPreset: undefined,
+    })!
+    expect(
+      [...engine.compiler.identity.slots.values()].filter((s) => s.proxy).length - beforeProxies,
+    ).toBeLessThanOrEqual(1)
+    expect(engine.compiler.overrides.size).toBe(1)
+    ;(restore as typeof restore & { commit(): void }).commit()
+    expect(engine.compiler.overrides.size).toBe(0)
+
     expect(sceneRegistry.nodes.get(element.id)?.userData.compilerStandIn).toBe(true)
   } finally {
     await renderer.unmount()
@@ -614,6 +631,18 @@ test.each(['placement', 'part'] as const)(
       ).toBe(true)
       restore()
       expect(look('first')).toBe(initial)
+      const picked = paint.getEffectiveMaterial!({ node, role, nodes: useScene.getState().nodes })
+      expect(picked).not.toBeNull()
+      for (const readOnly of [false, true]) {
+        useScene.setState({ readOnly })
+        const click = { ...args, material: readOnly ? args.material : undefined }
+        const finish = paint.applyPreview(click)! as (() => void) & { commit(): void }
+        paint.commit!(click)
+        finish.commit()
+        expect(engine.compiler.overrides.size).toBe(0)
+        expect(look('first')).toBe(initial)
+      }
+      useScene.setState({ readOnly: false })
       await act(async () => {
         paint.commit!(args)
         await settle()

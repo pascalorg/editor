@@ -39,6 +39,7 @@ import {
   useViewer,
   useViewerEngine,
 } from '@pascal-app/viewer'
+import type { CompilerStandIn } from '@pascal-app/viewer/engine'
 import {
   type SelectionModifierKeys,
   sameRoom,
@@ -346,6 +347,23 @@ function getRegisteredMesh(nodeId: string): Mesh | null {
 function meshSlotRoles(node: AnyNode): string[] {
   const root = getRegisteredNodeObject(node.id)
   if (!root) return []
+  if (root.userData.compilerStandIn) {
+    const { compiler } = root as CompilerStandIn
+    const slots = compiler.identity.nodes.get(node.id) ?? []
+    return [
+      ...new Set(
+        [...slots].flatMap((key) => {
+          const part = compiler.identity.slots.get(key)!.primitive.part
+          const tag = Object.hasOwn(part.metadata ?? {}, 'slotId')
+            ? part.metadata!.slotId
+            : part.materialSlot
+          return (Array.isArray(tag) ? tag : [tag]).filter(
+            (slot): slot is string => typeof slot === 'string',
+          )
+        }),
+      ),
+    ]
+  }
   const roles = new Set<string>()
   root.traverse((object) => {
     const mesh = object as Mesh
@@ -865,6 +883,7 @@ export const SelectionManager = () => {
           localPosition: event.localPosition as readonly [number, number, number] | undefined,
           hitObjectName: event.nativeEvent.object?.name,
           hitObject: getEventObject(event),
+          instanceId: event.nativeEvent.instanceId,
           ray: event.nativeEvent.ray,
         })
         // Not claiming the hover lets the pointer event reach the surface behind:
@@ -1762,6 +1781,7 @@ export const SelectionManager = () => {
               localPosition: event.localPosition as readonly [number, number, number] | undefined,
               hitObjectName: event.nativeEvent.object?.name,
               hitObject: getEventObject(event),
+              instanceId: event.nativeEvent.instanceId,
               ray: event.nativeEvent.ray,
             })
             if (role) {

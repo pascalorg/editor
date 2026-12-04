@@ -10,6 +10,7 @@ import {
   Matrix4,
   MeshStandardMaterial,
   OrthographicCamera,
+  PointLight,
   Raycaster,
   Vector3,
 } from 'three'
@@ -80,6 +81,7 @@ test('unique opaque buffers merge into material pages; transparent and mutable p
   expect(c.pages.size).toBe(3)
   const page = c.pages.get(c.identity.slots.get(entry(0).key)!.pageId)!
   expect(page.mesh.geometry.attributes.position!.count).toBe((part.positions.length / 3) * 2)
+  for (const page of c.pages.values()) expect(page.mesh.frustumCulled).toBe(true)
   c.clear()
   transparent.dispose()
 })
@@ -397,7 +399,10 @@ test('cell culling preserves off-camera shadow casters, storey visibility and se
   c.root.updateMatrixWorld(true)
   c.renderCulled(camera, [], () => expect(visible()).toBe(2))
   c.setVisibility('storey', 'level_a', { visible: false })
-  c.renderCulled(camera, [light], () => expect(c.storeys.get('level_a')!.visible).toBe(false))
+  c.renderCulled(camera, [], () => {
+    expect(c.storeys.get('level_a')!.visible).toBe(false)
+    expect(visible()).toBe(3)
+  })
   c.clear()
 })
 
@@ -432,4 +437,47 @@ test('page and per-instance frusta use each pass camera without hiding semantic 
   page.onBeforeRender({} as never, {} as never, camera, page.geometry, material, null as never)
   expect((page as unknown as { _multiDrawCount: number })._multiDrawCount).toBe(1)
   c.clear()
+})
+
+test('culling updates an external moving camera and retains all point-light views', () => {
+  const c = compiler()
+  c.apply({ revision, upsert: [entry(0, 0), entry(1, 1000)] })
+  c.root.updateMatrixWorld(true)
+  const camera = new OrthographicCamera(-5, 5, 5, -5, 0.1, 100)
+  camera.position.z = 20
+  camera.updateMatrixWorld(true)
+  camera.position.x = 1000
+  const visible = () => [...c.cells.values()].filter((cell) => cell.group.visible)
+  c.renderCulled(camera, [], () => {
+    expect(visible()).toHaveLength(1)
+    expect(visible()[0]!.bounds.min.x).toBeGreaterThan(900)
+  })
+  const point = new PointLight()
+  point.castShadow = true
+  c.renderCulled(camera, [point], () => expect(visible()).toHaveLength(2))
+  expect(() =>
+    c.renderCulled(camera, [], () => {
+      throw new Error('render')
+    }),
+  ).toThrow('render')
+  expect(visible()).toHaveLength(2)
+  c.clear()
+})
+
+test('material preview meshes use frustum culling and retain the source receive-shadow flag', () => {
+  const c = compiler()
+  const source = { ...entry(0), part: { ...part, receiveShadow: true } }
+  c.apply({ revision, upsert: [source] })
+  const previewMaterial = material.clone()
+  c.setOverride(source.address, previewMaterial)
+  const preview = [...c.cells.values()][0]!.group.children.find(
+    (o) => 'material' in o && o.material === previewMaterial,
+  ) as import('three').Mesh
+  expect(preview).toBeDefined()
+  expect(preview.frustumCulled).toBe(true)
+  expect(preview.receiveShadow).toBe(true)
+  c.setOverride(source.address, null)
+  expect(preview.parent).toBeNull()
+  c.clear()
+  previewMaterial.dispose()
 })

@@ -671,7 +671,7 @@ test('engine picking includes compiled addresses, transformed drag hits and pick
   }
 })
 
-test('engine render passes cull compiled cells and restore them even when a pass throws', async () => {
+test('custom render pipelines retain cells for capture cameras even when a pass throws', async () => {
   const { BoxGeometry, Matrix4, MeshStandardMaterial, PerspectiveCamera } = await import('three')
   const { engine } = await webglEngine({ externalLoop: true })
   const geometry = new BoxGeometry()
@@ -706,7 +706,15 @@ test('engine render passes cull compiled cells and restore them even when a pass
     const visible = () =>
       [...engine.compiler.cells.values()].filter((cell) => cell.group.visible).length
     engine.setRenderPass(() => {
-      expect(visible()).toBe(1)
+      expect(visible()).toBe(2)
+      const capture = new PerspectiveCamera(60, 1, 0.1, 100)
+      capture.position.set(1000, 0, 5)
+      engine.compiler.renderCulled(capture, [], () => {
+        expect(visible()).toBe(1)
+        const visibleCell = [...engine.compiler.cells.values()].find((cell) => cell.group.visible)!
+        expect(visibleCell.bounds.min.x).toBeGreaterThan(900)
+      })
+      expect(visible()).toBe(2)
       throw new Error('pass failed')
     })
     expect(() => engine.step()).toThrow('pass failed')
