@@ -14,136 +14,90 @@ afterEach(() => {
   useScene.setState(saved, true)
   clearSceneHistory()
 })
-
+const undo = () => useScene.temporal.getState().undo()
+const redo = () => useScene.temporal.getState().redo()
+const asset = { id: 'box', name: 'Box', category: 'decor', src: '/box.glb', thumbnail: '' }
+const corners = [0, 4, 4, 0].map((x, i) => [x, i < 2 ? 0 : 4])
+/** Two closed rooms on separate levels, an item on the first, and spied space detection. */
 function fixture() {
   const levels = [LevelNode.parse({ id: 'level_first' }), LevelNode.parse({ id: 'level_other' })]
   const nodes: Record<AnyNodeId, AnyNode> = {}
   for (const level of levels) {
-    const points = [
-      [0, 0],
-      [4, 0],
-      [4, 4],
-      [0, 4],
-    ] as [number, number][]
-    const walls = points.map((start, i) =>
+    const walls = corners.map((start, i) =>
       WallNode.parse({
         id: `wall_${level.id}_${i}`,
         parentId: level.id,
         start,
-        end: points[(i + 1) % 4],
+        end: corners[(i + 1) % 4],
       }),
     )
     level.children = walls.map((wall) => wall.id)
     for (const node of [level, ...walls]) nodes[node.id] = node
   }
-  const item = ItemNode.parse({
-    id: 'item_move',
-    parentId: levels[0]!.id,
-    asset: { id: 'box', name: 'Box', category: 'decor', src: '/box.glb', thumbnail: '' },
-  })
+  const item = ItemNode.parse({ id: 'item_move', parentId: levels[0]!.id, asset })
   nodes[item.id] = item
   levels[0]!.children.push(item.id)
-  useScene.setState({
-    nodes,
-    rootNodeIds: levels.map((level) => level.id),
-    collections: {},
-    materials: {},
-    readOnly: false,
-  })
+  const rootNodeIds = levels.map((level) => level.id)
+  useScene.setState({ nodes, rootNodeIds, collections: {}, materials: {}, readOnly: false })
   clearSceneHistory()
   const detect = spyOn(roomGraph, 'extractRooms')
-  cleanup.push(() => detect.mockRestore())
-  let spaces: Record<string, Space> = {}
-  let publishes = 0
+  const holder = { spaces: {} as Record<string, Space>, publishes: 0 }
+  const setSpaces = (next: Record<string, Space>) =>
+    Object.assign(holder, { spaces: next, publishes: holder.publishes + 1 })
   cleanup.push(
-    initSpaceDetectionSync(useScene, {
-      getState: () => ({
-        spaces,
-        setSpaces: (next: typeof spaces) => {
-          spaces = next
-          publishes++
-        },
-      }),
-    }),
+    () => detect.mockRestore(),
+    initSpaceDetectionSync(useScene, { getState: () => ({ spaces: holder.spaces, setSpaces }) }),
   )
-  useScene.getState().updateNode(levels[0]!.children[0]!, { thickness: 0.3 })
+  const wallId = levels[0]!.children[0]!
+  useScene.getState().updateNode(wallId, { thickness: 0.3 })
   clearSceneHistory()
   const rebuild = spyOn(RoomTopologyIndex.prototype, 'rebuildLevel')
   cleanup.push(() => rebuild.mockRestore())
-  return { levels, item, rebuild, detect, spaces: () => spaces, publishes: () => publishes }
+  /** Runs `replay` and returns the rebuilt levels, extraction count and publication count. */
+  const measure = (replay: () => void) => {
+    rebuild.mockClear()
+    detect.mockClear()
+    const publishes = holder.publishes
+    replay()
+    const rebuilt = rebuild.mock.calls.map(([level]) => level)
+    return [rebuilt, detect.mock.calls.length, holder.publishes - publishes]
+  }
+  return { levels, item, wallId, holder, measure }
 }
 
-test('undo and redo rebuild a changed level once and retain spaces on untouched levels', () => {
-  const f = fixture()
-  const wallId = f.levels[0]!.children[0]!
+test('single and multi-step replays rebuild the changed level once and keep other spaces', () => {
+  const { levels, wallId, holder, measure } = fixture()
   useScene.getState().updateNode(wallId, { thickness: 0.4 })
-  const otherSpaces = Object.values(f.spaces()).filter((space) => space.levelId === f.levels[1]!.id)
-  expect(otherSpaces).toHaveLength(1)
-  for (const replay of [
-    () => useScene.temporal.getState().undo(),
-    () => useScene.temporal.getState().redo(),
-  ]) {
-    f.rebuild.mockClear()
-    f.detect.mockClear()
-    const publishes = f.publishes()
-    replay()
-    expect(f.rebuild.mock.calls.map(([level]) => level)).toEqual([f.levels[0]!.id])
-    expect(f.publishes() - publishes).toBe(1)
-    expect(f.detect).toHaveBeenCalledTimes(1)
-    for (const space of otherSpaces) expect(f.spaces()[space.id]).toBe(space)
-  }
-})
-
-test('item moves and wall/slab names undo/redo do not rebuild or republish spaces', () => {
-  const f = fixture()
-  const slab = useScene.document.byKind('slab')[0]!
-  expect(slab).toBeDefined()
-  for (const [editedId, edit] of [
-    [f.item.id, () => useScene.getState().updateNode(f.item.id, { position: [3, 0, 2] })],
-    [slab.id, () => useScene.getState().updateNode(slab.id, { name: 'Renamed' })],
-    [
-      f.levels[0]!.children[0]!,
-      () => useScene.getState().updateNode(f.levels[0]!.children[0]!, { name: 'Renamed' }),
-    ],
-  ] as const) {
-    edit()
-    const spaces = f.spaces(),
-      publishes = f.publishes()
-    const before = useScene.document.view().nodes
-    f.rebuild.mockClear()
-    f.detect.mockClear()
-    for (const replay of [
-      () => useScene.temporal.getState().undo(),
-      () => useScene.temporal.getState().redo(),
-    ]) {
-      replay()
-      expect(f.rebuild).not.toHaveBeenCalled()
-      expect(f.detect).not.toHaveBeenCalled()
-      expect(f.publishes()).toBe(publishes)
-      expect(f.spaces()).toBe(spaces)
-      for (const node of Object.values(before)) {
-        if (node.id === editedId) continue
-        expect(useScene.document.get(node.id)).toBe(node)
-      }
-    }
-  }
-})
-
-test('multi-step replay detects only the final committed topology once', () => {
-  const f = fixture()
-  const wallId = f.levels[0]!.children[0]!
-  useScene.getState().updateNode(wallId, { thickness: 0.4 })
+  const other = Object.values(holder.spaces).filter((space) => space.levelId === levels[1]!.id)
+  expect(other).toHaveLength(1)
   useScene.getState().updateNode(wallId, { thickness: 0.5 })
   for (const replay of [
+    undo,
+    redo,
     () => useScene.temporal.getState().undo(2),
     () => useScene.document.history.redo(2),
   ]) {
-    f.rebuild.mockClear()
-    f.detect.mockClear()
-    const publishes = f.publishes()
-    replay()
-    expect(f.rebuild.mock.calls.map(([level]) => level)).toEqual([f.levels[0]!.id])
-    expect(f.detect).toHaveBeenCalledTimes(1)
-    expect(f.publishes() - publishes).toBe(1)
+    expect(measure(replay)).toEqual([[levels[0]!.id], 1, 1])
+    for (const space of other) expect(holder.spaces[space.id]).toBe(space)
+  }
+})
+test('item moves and wall/slab names undo/redo do not rebuild or republish spaces', () => {
+  const { item, wallId, holder, measure } = fixture()
+  const slab = useScene.document.byKind('slab')[0]!
+  expect(slab).toBeDefined()
+  for (const [editedId, data] of [
+    [item.id, { position: [3, 0, 2] }],
+    [slab.id, { name: 'Renamed' }],
+    [wallId, { name: 'Renamed' }],
+  ] as const) {
+    useScene.getState().updateNode(editedId, data)
+    const spaces = holder.spaces
+    const before = useScene.document.view().nodes
+    for (const replay of [undo, redo]) {
+      expect(measure(replay)).toEqual([[], 0, 0])
+      expect(holder.spaces).toBe(spaces)
+      for (const node of Object.values(before))
+        if (node.id !== editedId) expect(useScene.document.get(node.id)).toBe(node)
+    }
   }
 })

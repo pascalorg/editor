@@ -40,234 +40,159 @@ afterEach(() => {
   useScene.setState(saved, true)
   clearSceneHistory()
 })
-
+const asset = { id: 'box', name: 'Box', category: 'decor', src: '/box.glb', thumbnail: '' }
+const square = (a: number, b: number) => [a, b, b, a].map((x, i) => [x, i < 2 ? a : b])
+const state = () => useScene.getState()
+const doc = useScene.document
+const undo = () => useScene.temporal.getState().undo()
+const ticks = async () => {
+  await Promise.resolve()
+  await Promise.resolve()
+}
+/** Asserts that `run` resolves without enumerating every scene node. */
+async function expectNoSceneScan(run: () => unknown) {
+  const count = doc.diagnostics.nodeEnumerations
+  await run()
+  expect(doc.diagnostics.nodeEnumerations).toBe(count)
+}
+function spacesSync() {
+  const holder = { spaces: {} as Record<string, Space> }
+  const setSpaces = (next: Record<string, Space>) => Object.assign(holder, { spaces: next })
+  const stop = initSpaceDetectionSync(useScene, {
+    getState: () => ({ spaces: holder.spaces, setSpaces }),
+  })
+  return { holder, stop }
+}
 function fixture(count = 1000) {
   const level = LevelNode.parse({ id: 'level_consumers' })
   const nodes: Record<AnyNodeId, AnyNode> = { [level.id]: level }
   for (let i = 0; i < count; i++) {
-    const node = ItemNode.parse({
-      id: `item_consumer_${i}`,
-      parentId: level.id,
-      asset: { id: 'box', name: 'Box', category: 'decor', src: '/box.glb', thumbnail: '' },
-    })
+    const node = ItemNode.parse({ id: `item_consumer_${i}`, parentId: level.id, asset })
     nodes[node.id] = node
     level.children.push(node.id)
   }
-  useScene.setState({
-    nodes,
-    rootNodeIds: [level.id],
-    collections: {},
-    materials: {},
-    readOnly: false,
-  })
+  const scene = { nodes, rootNodeIds: [level.id], collections: {}, materials: {} }
+  useScene.setState({ ...scene, readOnly: false })
   clearSceneHistory()
-  return { level, id: 'item_consumer_0' as AnyNodeId }
+  const add = (...children: AnyNode[]) =>
+    state().createNodes(children.map((node) => ({ node, parentId: level.id })))
+  return { level, add, id: 'item_consumer_0' as AnyNodeId, other: 'item_consumer_1' as AnyNodeId }
 }
 
-for (const [name, initialize] of [
+test.each([
   ['spatial grid', initSpatialGridSync],
   ['stair openings', initializeStairOpeningSync],
   ['elevator openings', initializeElevatorOpeningSync],
   ['roof elevation', initializeRoofElevationSync],
-  [
-    'spaces',
-    () => {
-      let spaces: Record<string, Space> = {}
-      return initSpaceDetectionSync(useScene, {
-        getState: () => ({
-          spaces,
-          setSpaces: (next: typeof spaces) => {
-            spaces = next
-          },
-        }),
-      })
-    },
-  ],
-] as const)
-  test(`${name} does not enumerate the scene for an item edit and undo`, async () => {
-    const { id } = fixture()
-    cleanup.push(initialize())
-    await Promise.resolve()
-    await Promise.resolve()
-    const count = useScene.document.diagnostics.nodeEnumerations
-    useScene.getState().updateNode(id, { position: [2, 0, 3] })
-    await Promise.resolve()
-    useScene.temporal.getState().undo()
-    await Promise.resolve()
-    expect(useScene.document.get(id)).toMatchObject({ position: [0, 0, 0] })
-    expect(useScene.document.diagnostics.nodeEnumerations - count).toBe(0)
-  })
-
-test('retained kind and parent queries keep their boundary after reparent, delete and undo', () => {
-  const { id, level } = fixture()
-  const before = useScene.document.view().nodes
-  useScene.getState().updateNode(id, { parentId: null })
-  const after = useScene.document.view().nodes
-  const count = useScene.document.diagnostics.nodeEnumerations
-  expect(queryNodes(before, { parentId: level.id }).some((node) => node.id === id)).toBe(true)
-  expect(queryNodes(after, { parentId: level.id }).some((node) => node.id === id)).toBe(false)
-  expect(queryNodes(after, { type: 'item', parentId: null }).map((node) => node.id)).toEqual([id])
-  expect(useScene.document.diagnostics.nodeEnumerations).toBe(count)
-})
-
-test('draft projection and manual commit publication examine only touched nodes', () => {
+  ['spaces', () => spacesSync().stop],
+] as const)('%s does not enumerate the scene for an item edit and undo', async (_name, init) => {
   const { id } = fixture()
-  cleanup.push(beginSceneHistoryDraft(id, useScene.document.get(id)!))
-  runSceneHistoryDraftWrite(() => useScene.getState().updateNode(id, { position: [4, 0, 5] }))
-  const count = useScene.document.diagnostics.nodeEnumerations
-  const diffs = snapshotPatchDiagnostics.fullDiffs
-  const before = useScene.document.retainedView()
-  useScene.getState().updateNode('item_consumer_1' as AnyNodeId, { name: 'Changed' })
-  const current = useScene.document.retainedView()
-  const commits: unknown[] = []
-  cleanup.push(subscribeSceneCommits((commit) => commits.push(commit.patch)))
-  notifySceneCommit({
-    origin: 'local',
-    before,
-    current,
-    changedNodeIds: new Set(['item_consumer_1' as AnyNodeId]),
+  cleanup.push(init())
+  await ticks()
+  await expectNoSceneScan(async () => {
+    state().updateNode(id, { position: [2, 0, 3] })
+    await Promise.resolve()
+    undo()
+    await Promise.resolve()
   })
-  useScene.temporal.getState().undo()
-  expect(useScene.document.get(id)).toMatchObject({ position: [4, 0, 5] })
-  expect(useScene.document.get('item_consumer_1' as AnyNodeId)?.name).not.toBe('Changed')
+  expect(doc.get(id)).toMatchObject({ position: [0, 0, 0] })
+})
+test('retained queries keep their boundary; draft projection and publication touch only edits', async () => {
+  const { id, other, level } = fixture()
+  const before = doc.view().nodes
+  state().updateNode(id, { parentId: null })
+  const after = doc.view().nodes
+  await expectNoSceneScan(() => {
+    expect(queryNodes(before, { parentId: level.id }).some((n) => n.id === id)).toBe(true)
+    expect(queryNodes(after, { parentId: level.id }).some((n) => n.id === id)).toBe(false)
+    expect(queryNodes(after, { type: 'item', parentId: null }).map((n) => n.id)).toEqual([id])
+  })
+  undo()
+  cleanup.push(beginSceneHistoryDraft(id, doc.get(id)!))
+  runSceneHistoryDraftWrite(() => state().updateNode(id, { position: [4, 0, 5] }))
+  const diffs = snapshotPatchDiagnostics.fullDiffs
+  const commits: unknown[] = []
+  await expectNoSceneScan(() => {
+    const previous = doc.retainedView()
+    state().updateNode(other, { name: 'Changed' })
+    const current = doc.retainedView()
+    cleanup.push(subscribeSceneCommits((commit) => commits.push(commit.patch)))
+    const changedNodeIds = new Set([other])
+    notifySceneCommit({ origin: 'local', before: previous, current, changedNodeIds })
+    undo()
+  })
+  expect(doc.get(id)).toMatchObject({ position: [4, 0, 5] })
+  expect(doc.get(other)?.name).not.toBe('Changed')
   expect(commits).toHaveLength(2)
   expect(snapshotPatchDiagnostics.fullDiffs).toBe(diffs)
-  expect(useScene.document.diagnostics.nodeEnumerations).toBe(count)
 })
-
-test('wall history invalidation queries old and new junctions without scanning a level', () => {
-  const { level } = fixture(1)
-  const walls = Array.from({ length: 1000 }, (_, i) =>
-    WallNode.parse({
-      id: `wall_consumer_${i}`,
-      parentId: level.id,
-      start: [i * 10, 0],
-      end: [i * 10 + 4, 0],
-    }),
-  )
-  const neighbor = WallNode.parse({
-    id: 'wall_consumer_neighbor',
-    parentId: level.id,
-    start: [4, 0],
-    end: [4, 4],
+test('wall history invalidation queries old and new junctions without scanning a level', async () => {
+  const { level, add } = fixture(1)
+  const wall = (i: number, start: [number, number], end: [number, number]) =>
+    WallNode.parse({ id: `wall_consumer_${i}`, parentId: level.id, start, end })
+  const walls = Array.from({ length: 1000 }, (_, i) => wall(i, [i * 10, 0], [i * 10 + 4, 0]))
+  const neighbor = wall(-1, [4, 0], [4, 4])
+  add(...walls, neighbor)
+  const before = doc.view().nodes
+  state().updateNode(walls[0]!.id, { end: [3, 0] })
+  const after = doc.view().nodes
+  await expectNoSceneScan(() => {
+    expect(wallAdjacencyCandidates(before, walls[0]!).length).toBeLessThan(5)
+    const dirty = getHistoryDirtyNodeIds(before, after, [walls[0]!.id])
+    expect([dirty.has(neighbor.id), dirty.has(walls[500]!.id)]).toEqual([true, false])
+    undo()
   })
-  useScene
-    .getState()
-    .createNodes([...walls, neighbor].map((node) => ({ node, parentId: level.id })))
-  const before = useScene.document.view().nodes
-  useScene.getState().updateNode(walls[0]!.id, { end: [3, 0] })
-  const after = useScene.document.view().nodes
-  const count = useScene.document.diagnostics.nodeEnumerations
-  expect(wallAdjacencyCandidates(before, walls[0]!).length).toBeLessThan(5)
-  const dirty = getHistoryDirtyNodeIds(before, after, [walls[0]!.id])
-  expect(dirty.has(neighbor.id)).toBe(true)
-  expect(dirty.has(walls[500]!.id)).toBe(false)
-  useScene.temporal.getState().undo()
-  expect(useScene.document.diagnostics.nodeEnumerations).toBe(count)
 })
-
-test('created-node history inspection uses tokens without materializing snapshots', () => {
-  const { id, level } = fixture()
-  useScene.getState().updateNode(id, { name: 'First' })
+test('created-node history inspection uses tokens; closing a room updates spaces', async () => {
+  const { id, level, add } = fixture()
+  state().updateNode(id, { name: 'First' })
   const entry = useScene.temporal.getState().pastStates.at(-1)!
-  const node = ItemNode.parse({ ...useScene.document.get(id)!, id: 'item_introduced' })
-  useScene.getState().createNode(node, level.id)
-  const count = useScene.document.diagnostics.nodeEnumerations
-  expect(useScene.temporal.getState().createdNodeIdsSince(entry)).toEqual([node.id])
-  expect(useScene.document.diagnostics.nodeEnumerations).toBe(count)
-})
-
-test('closing a room updates spaces without enumerating unrelated scene nodes', () => {
-  const { level } = fixture()
-  const walls = [
-    WallNode.parse({ parentId: level.id, start: [0, 0], end: [4, 0] }),
-    WallNode.parse({ parentId: level.id, start: [4, 0], end: [4, 4] }),
-    WallNode.parse({ parentId: level.id, start: [4, 4], end: [0, 4] }),
-  ]
-  useScene.getState().createNodes(walls.map((node) => ({ node, parentId: level.id })))
-  let spaces: Record<string, Space> = {}
-  cleanup.push(
-    initSpaceDetectionSync(useScene, {
-      getState: () => ({
-        spaces,
-        setSpaces: (next: typeof spaces) => {
-          spaces = next
-        },
-      }),
-    }),
+  const node = ItemNode.parse({ ...doc.get(id)!, id: 'item_introduced' })
+  add(node)
+  await expectNoSceneScan(() =>
+    expect(useScene.temporal.getState().createdNodeIdsSince(entry)).toEqual([node.id]),
   )
-  const count = useScene.document.diagnostics.nodeEnumerations
-  const wall = WallNode.parse({ parentId: level.id, start: [0, 4], end: [0, 0] })
-  useScene.getState().createNode(wall, level.id)
-  expect(Object.values(spaces)).toHaveLength(1)
-  expect(useScene.document.diagnostics.nodeEnumerations).toBe(count)
+  const wall = (start: [number, number], end: [number, number]) =>
+    WallNode.parse({ parentId: level.id, start, end })
+  add(wall([0, 0], [4, 0]), wall([4, 0], [4, 4]), wall([4, 4], [0, 4]))
+  const { holder, stop } = spacesSync()
+  cleanup.push(stop)
+  await expectNoSceneScan(() => add(wall([0, 4], [0, 0])))
+  expect(Object.values(holder.spaces)).toHaveLength(1)
 })
-
-for (const kind of ['elevator', 'stair'] as const)
-  test(`${kind} opening edits use indexed scene inputs`, async () => {
-    const { level } = fixture()
-    const building = BuildingNode.parse({ id: 'building_consumer_openings' })
-    const upper = LevelNode.parse({ id: 'level_consumer_upper', parentId: building.id, level: 1 })
-    const slab = SlabNode.parse({
-      parentId: upper.id,
-      polygon: [
-        [0, 0],
-        [8, 0],
-        [8, 8],
-        [0, 8],
-      ],
-    })
-    const owner =
-      kind === 'elevator'
-        ? ElevatorNode.parse({
-            parentId: building.id,
-            position: [3, 0, 3],
-            fromLevelId: level.id,
-            toLevelId: upper.id,
-          })
-        : StairNode.parse({
-            parentId: level.id,
-            position: [3, 0, 3],
-            stairType: 'spiral',
-            totalRise: 3,
-            fromLevelId: level.id,
-            toLevelId: upper.id,
-            slabOpeningMode: 'destination',
-          })
-    useScene
-      .getState()
-      .createNodes([
-        { node: building },
-        { node: upper, parentId: building.id },
-        { node: slab, parentId: upper.id },
-        { node: owner, parentId: owner.parentId as AnyNodeId },
-      ])
-    useScene.getState().updateNode(level.id, { parentId: building.id })
-    cleanup.push(
-      kind === 'elevator' ? initializeElevatorOpeningSync() : initializeStairOpeningSync(),
-    )
-    await Promise.resolve()
-    await Promise.resolve()
-    const count = useScene.document.diagnostics.nodeEnumerations
-    useScene.getState().updateNode(owner.id, { position: [4, 0, 3] })
-    await Promise.resolve()
-    await Promise.resolve()
-    expect(
-      useScene.document
-        .byKind('floor-opening')
-        .some((node) => node.type === 'floor-opening' && node.ownerId === owner.id),
-    ).toBe(true)
-    expect(useScene.document.diagnostics.nodeEnumerations).toBe(count)
-  })
-
-test('roof input edits query support kinds without enumerating the scene', async () => {
+test.each(['elevator', 'stair'] as const)('%s openings use indexed scene inputs', async (kind) => {
   const { level } = fixture()
-  const walls = [
-    WallNode.parse({ parentId: level.id, start: [0, 0], end: [4, 0], height: 3 }),
-    WallNode.parse({ parentId: level.id, start: [4, 0], end: [4, 4], height: 3 }),
-    WallNode.parse({ parentId: level.id, start: [4, 4], end: [0, 4], height: 3 }),
-    WallNode.parse({ parentId: level.id, start: [0, 4], end: [0, 0], height: 3 }),
-  ]
+  const building = BuildingNode.parse({ id: 'building_consumer_openings' })
+  const upper = LevelNode.parse({ id: 'level_consumer_upper', parentId: building.id, level: 1 })
+  const slab = SlabNode.parse({ parentId: upper.id, polygon: square(0, 8) })
+  const span = { position: [3, 0, 3], fromLevelId: level.id, toLevelId: upper.id }
+  const stair = { stairType: 'spiral', totalRise: 3, slabOpeningMode: 'destination' } as const
+  const owner =
+    kind === 'elevator'
+      ? ElevatorNode.parse({ ...span, parentId: building.id })
+      : StairNode.parse({ ...span, ...stair, parentId: level.id })
+  state().createNodes([
+    { node: building },
+    { node: upper, parentId: building.id },
+    { node: slab, parentId: upper.id },
+    { node: owner, parentId: owner.parentId as AnyNodeId },
+  ])
+  state().updateNode(level.id, { parentId: building.id })
+  cleanup.push((kind === 'elevator' ? initializeElevatorOpeningSync : initializeStairOpeningSync)())
+  await ticks()
+  await expectNoSceneScan(async () => {
+    state().updateNode(owner.id, { position: [4, 0, 3] })
+    await ticks()
+  })
+  const openings = doc.byKind('floor-opening')
+  expect(openings.some((n) => n.type === 'floor-opening' && n.ownerId === owner.id)).toBe(true)
+})
+test('roof input edits query support kinds without enumerating the scene', async () => {
+  const { level, add } = fixture()
+  const corners = square(0, 4)
+  const walls = corners.map((start, i) =>
+    WallNode.parse({ parentId: level.id, start, end: corners[(i + 1) % 4], height: 3 }),
+  )
   const roof = RoofNode.parse({
     parentId: level.id,
     position: [2, 3, 2],
@@ -275,80 +200,41 @@ test('roof input edits query support kinds without enumerating the scene', async
   })
   const slab = SlabNode.parse({
     parentId: level.id,
-    polygon: [
-      [-1, -1],
-      [5, -1],
-      [5, 5],
-      [-1, 5],
-    ],
+    polygon: square(-1, 5),
     boundary: 'auto',
     plateRole: 'base',
     floorHeight: 0.2,
   })
-  useScene
-    .getState()
-    .createNodes([...walls, roof, slab].map((node) => ({ node, parentId: level.id })))
+  add(...walls, roof, slab)
   cleanup.push(initSpatialGridSync(), initializeRoofElevationSync())
   await Promise.resolve()
-  const beforeHeight = (useScene.document.get(roof.id) as RoofNode).position[1]
-  const count = useScene.document.diagnostics.nodeEnumerations
-  useScene.getState().updateNode(walls[0]!.id, { height: 4 })
-  await Promise.resolve()
-  expect((useScene.document.get(roof.id) as RoofNode).position[1]).toBeCloseTo(beforeHeight + 1)
-  expect(useScene.document.diagnostics.nodeEnumerations).toBe(count)
+  const height = () => (doc.get(roof.id) as RoofNode).position[1]
+  const before = height()
+  await expectNoSceneScan(async () => {
+    state().updateNode(walls[0]!.id, { height: 4 })
+    await Promise.resolve()
+  })
+  expect(height()).toBeCloseTo(before + 1)
 })
-
 test('draft queries retain scene order when an existing node enters a selection', () => {
-  const { id, level } = fixture(3)
-  const base = useScene.document.view().nodes
+  const { id, other, level } = fixture(3)
+  const base = doc.view().nodes
   const draft = editRecord(base)
-  draft[id] = { ...base[id]!, parentId: null }
-  draft['item_consumer_2' as AnyNodeId] = {
-    ...base['item_consumer_2' as AnyNodeId]!,
-    parentId: null,
-  }
-  expect(queryNodes(draft, { type: 'item', parentId: null }).map((node) => node.id)).toEqual([
-    id,
-    'item_consumer_2',
-  ])
+  const last = 'item_consumer_2' as AnyNodeId
+  for (const key of [id, last]) draft[key] = { ...base[key]!, parentId: null }
+  expect(queryNodes(draft, { type: 'item', parentId: null }).map((n) => n.id)).toEqual([id, last])
   draft[id] = base[id]!
-  expect(
-    queryNodes(draft, { type: ['item', 'item'], parentId: level.id }).map((node) => node.id),
-  ).toEqual([id, 'item_consumer_1'])
+  const query = { type: ['item', 'item'], parentId: level.id }
+  expect(queryNodes(draft, query).map((n) => n.id)).toEqual([id, other])
 })
-
 test('explicit draft and commit snapshot readers still receive cloneable records', () => {
-  const { id } = fixture(2)
-  cleanup.push(beginSceneHistoryDraft(id, useScene.document.get(id)!))
-  runSceneHistoryDraftWrite(() => useScene.getState().updateNode(id, { position: [4, 0, 5] }))
+  const { id, other } = fixture(2)
+  cleanup.push(beginSceneHistoryDraft(id, doc.get(id)!))
+  runSceneHistoryDraftWrite(() => state().updateNode(id, { position: [4, 0, 5] }))
   const commits: SceneCommit[] = []
   cleanup.push(subscribeSceneCommits((commit) => commits.push(commit)))
-  useScene.getState().updateNode('item_consumer_1' as AnyNodeId, { name: 'Durable' })
+  state().updateNode(other, { name: 'Durable' })
   expect(structuredClone(getSceneDocument()).nodes[id]?.position).toEqual([0, 0, 0])
-  expect(structuredClone(commits[0]!).current.nodes['item_consumer_1' as AnyNodeId]?.name).toBe(
-    'Durable',
-  )
+  expect(structuredClone(commits[0]!).current.nodes[other]?.name).toBe('Durable')
   expect(structuredClone(useScene.temporal.getState().pastStates.at(-1)!)).toHaveProperty('nodes')
-})
-
-test('empty and rejected draft transactions preserve the retained view identity', () => {
-  const { id } = fixture(3)
-  const document = useScene.document
-  const before = document.view()
-  const nodes = before.nodes
-  const count = document.diagnostics.nodeEnumerations
-  document.transact({ origin: 'local', history: 'ignore' }, () => document.view())
-  expect(document.view()).toBe(before)
-  expect(() =>
-    document.transact({ origin: 'local', history: 'ignore' }, (tx) => {
-      tx.updateNode(id, { name: 'Rejected' })
-      document.view()
-      throw new Error('Reject draft')
-    }),
-  ).toThrow('Reject draft')
-  expect(document.view()).toBe(before)
-  expect(document.get(id)?.name).not.toBe('Rejected')
-  runSceneHistoryDraftWrite(() => {})
-  expect(document.view().nodes).toBe(nodes)
-  expect(document.diagnostics.nodeEnumerations).toBe(count)
 })

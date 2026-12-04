@@ -7,70 +7,66 @@ import useScene, { beginSceneHistoryDraft, runSceneHistoryDraftWrite } from './u
 
 globalThis.requestAnimationFrame ??= () => 0
 globalThis.cancelAnimationFrame ??= () => {}
-
-function sortedPatch(patch: SceneCommit['patch']) {
-  return {
-    ...patch,
-    nodeCreates: [...patch.nodeCreates].sort((a, b) => a.node.id.localeCompare(b.node.id)),
-    nodeDeletes: [...patch.nodeDeletes].sort((a, b) => a.node.id.localeCompare(b.node.id)),
-    nodeUpdates: [...patch.nodeUpdates].sort((a, b) => a.id.localeCompare(b.id)),
-    childOrders: [...(patch.childOrders ?? [])].sort((a, b) => a.id.localeCompare(b.id)),
-  }
-}
+const byKey = (entry: { id?: string; node?: AnyNode }) => entry.id ?? entry.node!.id
+const sorted = <T extends { id?: string; node?: AnyNode }>(items: readonly T[] = []) =>
+  [...items].sort((a, b) => byKey(a).localeCompare(byKey(b)))
+const sortedPatch = ({
+  nodeCreates,
+  nodeDeletes,
+  nodeUpdates,
+  childOrders,
+  ...rest
+}: SceneCommit['patch']) => ({
+  ...rest,
+  nodeCreates: sorted(nodeCreates),
+  nodeDeletes: sorted(nodeDeletes),
+  nodeUpdates: sorted(nodeUpdates),
+  childOrders: sorted(childOrders),
+})
 
 test.each([false, true])(
   'nested adopted and fresh drafts emit complete patches (attachment=%s)',
   (attachment) => {
-    const store = useScene
-    const saved = store.getState()
+    const saved = useScene.getState()
+    const state = () => useScene.getState()
+    const level = LevelNode.parse({ id: 'level_draft_patch' })
+    const carried = ColumnNode.parse({ id: 'column_carried_patch', parentId: level.id })
+    const column = ColumnNode.parse({ parentId: level.id })
+    const host = { ...column, id: 'procedural-item_host', type: 'procedural-item', attachments: {} }
+    level.children = [carried.id, host.id]
+    const nodes = {
+      [level.id]: level,
+      [carried.id]: carried,
+      [host.id]: host as unknown as AnyNode,
+    }
+    state().setScene(nodes, [level.id])
+    const end = beginSceneHistoryDraft(carried.id, state().nodes[carried.id]!)
+    const commits: SceneCommit[] = []
+    const stop = subscribeSceneCommits((commit) => commits.push(commit))
     try {
-      const level = LevelNode.parse({ id: 'level_draft_patch' })
-      const carried = ColumnNode.parse({ id: 'column_carried_patch', parentId: level.id })
-      const host = {
-        ...ColumnNode.parse({ parentId: level.id }),
-        id: 'procedural-item_host',
-        type: 'procedural-item',
-        attachments: {},
-      } as unknown as AnyNode
-      level.children = [carried.id, host.id]
-      store
-        .getState()
-        .setScene({ [level.id]: level, [carried.id]: carried, [host.id]: host }, [level.id])
-      const end = beginSceneHistoryDraft(carried.id, store.getState().nodes[carried.id]!)
-      const commits: SceneCommit[] = []
-      const stop = subscribeSceneCommits((commit) => commits.push(commit))
-      try {
-        runSceneHistoryDraftWrite(() =>
-          store.getState().updateNode(carried.id, { position: [4, 0, 5] }),
-        )
-        const fresh = ColumnNode.parse({
-          id: 'column_fresh_patch',
-          parentId: attachment ? host.id : level.id,
-          metadata: { isNew: true },
-        })
-        const child = ColumnNode.parse({ id: 'column_child_patch', parentId: fresh.id })
-        store.getState().createNodes([
-          { node: fresh, parentId: fresh.parentId! },
-          { node: child, parentId: fresh.id },
-        ])
-        if (attachment)
-          store.getState().updateNode(host.id, { attachments: { [fresh.id]: 'top' } } as never)
-        commits.length = 0
-        const fullDiffs = snapshotPatchDiagnostics.fullDiffs
-        store.getState().updateNode(fresh.id, { metadata: {} })
-        expect(commits).toHaveLength(1)
-        expect(snapshotPatchDiagnostics.fullDiffs).toBe(fullDiffs)
-        const commit = commits[0]!
-        const before = readSceneSnapshot(commit.before)
-        const after = readSceneSnapshot(commit.current)
-        expect(sortedPatch(commit.patch)).toEqual(sortedPatch(snapshotPatch(before, after)))
-        expect(sortedPatch(commit.inverse)).toEqual(sortedPatch(snapshotPatch(after, before)))
-      } finally {
-        stop()
-        end()
-      }
+      runSceneHistoryDraftWrite(() => state().updateNode(carried.id, { position: [4, 0, 5] }))
+      const parentId = attachment ? host.id : level.id
+      const metadata = { isNew: true }
+      const fresh = ColumnNode.parse({ id: 'column_fresh_patch', parentId, metadata })
+      const child = ColumnNode.parse({ id: 'column_child_patch', parentId: fresh.id })
+      state().createNodes([
+        { node: fresh, parentId },
+        { node: child, parentId: fresh.id },
+      ])
+      if (attachment) state().updateNode(host.id, { attachments: { [fresh.id]: 'top' } } as never)
+      commits.length = 0
+      const fullDiffs = snapshotPatchDiagnostics.fullDiffs
+      state().updateNode(fresh.id, { metadata: {} })
+      expect(commits).toHaveLength(1)
+      expect(snapshotPatchDiagnostics.fullDiffs).toBe(fullDiffs)
+      const before = readSceneSnapshot(commits[0]!.before)
+      const after = readSceneSnapshot(commits[0]!.current)
+      expect(sortedPatch(commits[0]!.patch)).toEqual(sortedPatch(snapshotPatch(before, after)))
+      expect(sortedPatch(commits[0]!.inverse)).toEqual(sortedPatch(snapshotPatch(after, before)))
     } finally {
-      store.setState(saved, true)
+      stop()
+      end()
+      useScene.setState(saved, true)
     }
   },
 )

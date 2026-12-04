@@ -727,56 +727,23 @@ test('zone floor intent creates platforms in one commit while retaining the base
   expect(useScene.getState().nodes[plate.id]).toMatchObject({ elevation: 0.05 })
 })
 
-test('painting a loaded slab preserves authored ceiling heights and changes only that slab', () => {
-  const slab = SlabNode.parse({
-    id: 'slab_paint',
-    parentId: levelId,
-    polygon,
-    elevation: 0.005,
-    thickness: 0.005,
-  })
-  const ceilings = [3.9624, 3.8195].map((height, i) =>
-    CeilingNode.parse({ id: `ceiling_paint_${i}`, parentId: levelId, polygon, height }),
-  )
-  const nodes = [
-    BuildingNode.parse({ id: buildingId, children: [levelId] }),
-    LevelNode.parse({
-      id: levelId,
-      parentId: buildingId,
-      level: 0,
-      height: 3.5,
-      children: [slab.id, ...ceilings.map((c) => c.id)],
-    }),
-    slab,
-    ...ceilings,
-  ]
-  useScene.setState({
-    nodes: Object.fromEntries(nodes.map((node) => [node.id, node])),
-    rootNodeIds: [buildingId],
-    dirtyNodes: new Set(),
-  })
-  startDetection()
-  const before = useScene.getState().nodes
-  const commits: SceneCommit[] = []
-  stopCommits = subscribeSceneCommits((commit) => commits.push(commit))
-  useScene.getState().updateNode(slab.id, { material: { preset: 'brick' } })
-  const after = useScene.getState().nodes
-  expect(
-    Object.keys(after).filter(
-      (id) => JSON.stringify(after[id as AnyNodeId]) !== JSON.stringify(before[id as AnyNodeId]),
-    ),
-  ).toEqual([slab.id])
-  expect(ceilings.map((ceiling) => (after[ceiling.id] as CeilingNode).height)).toEqual([
-    3.9624, 3.8195,
-  ])
-  expect(commits).toHaveLength(1)
-})
-
 const housePath = new URL(
   '../../../../../bench/fixtures/next-house/scene.full-native.json',
   import.meta.url,
 )
+const paint = { preset: 'brick' }
+const edits: Record<string, (old: any) => object> = {
+  material: () => ({ material: paint }),
+  slots: (old) => ({ slots: { ...old.slots, body: paint } }),
+  faceRegions: () => ({ faceRegions: { front: [{ id: 'paint', material: paint }] } }),
+  swingAngle: () => ({ swingAngle: 0.7 }),
+  wallMaterial: () => ({ wallMaterial: 'brick' }),
+  floor: (old) => ({ floor: { ...old.floor, finish: 'wood' } }),
+  foundation: (old) => ({ foundation: { ...old.foundation, material: 'brick' } }),
+}
 test.each([
+  ['slab', 'material'],
+  ['slab', 'foundation'],
   ['wall', 'slots'],
   ['wall', 'faceRegions'],
   ['door', 'slots'],
@@ -784,46 +751,32 @@ test.each([
   ['door', 'swingAngle'],
   ['zone', 'wallMaterial'],
   ['zone', 'floor'],
-  ['slab', 'foundation'],
 ] as const)('%s %s edits change only their authored node in a loaded house', (kind, field) => {
   if (existsSync(housePath)) {
     const scene = JSON.parse(readFileSync(housePath, 'utf8'))
     useScene.getState().setScene(scene.nodes, scene.rootNodeIds, scene)
   } else {
+    // Without the bench fixture, rebuild its shape: openings and ceilings above the storey height.
     closeRoom()
     stopDetection()
     const wall = Object.values(useScene.getState().nodes).find((node) => node.type === 'wall')!
-    useScene.getState().createNode({ id: 'door_paint', type: 'door', parentId: wall.id } as never)
-    useScene
-      .getState()
-      .createNode({ id: 'window_paint', type: 'window', parentId: wall.id } as never)
+    for (const type of ['door', 'window'])
+      useScene.getState().createNode({ id: `${type}_paint`, type, parentId: wall.id } as never)
     for (const ceiling of surfaces().filter((node) => node.type === 'ceiling'))
       useScene.getState().updateNode(ceiling.id, { height: 3.9624 } as never)
   }
   startDetection()
   const before = useScene.getState().nodes
-  const node = Object.values(before).find((node) => node.type === kind)!
-  expect(node).toBeDefined()
-  const old = node as any
-  const patch =
-    field === 'swingAngle'
-      ? { swingAngle: 0.7 }
-      : field === 'floor'
-        ? { floor: { ...old.floor, finish: 'wood' } }
-        : field === 'foundation'
-          ? { foundation: { ...old.foundation, material: 'brick' } }
-          : field === 'faceRegions'
-            ? { faceRegions: { front: [{ id: 'paint', material: { preset: 'brick' } }] } }
-            : field === 'wallMaterial'
-              ? { wallMaterial: 'brick' }
-              : { slots: { ...old.slots, body: { preset: 'brick' } } }
-  useScene.getState().updateNode(node.id, patch as never)
+  const commits: SceneCommit[] = []
+  stopCommits = subscribeSceneCommits((commit) => commits.push(commit))
+  const node = Object.values(before).find((candidate) => candidate.type === kind)!
+  useScene.getState().updateNode(node.id, edits[field]!(node) as never)
   const after = useScene.getState().nodes
-  expect(
-    Object.keys({ ...before, ...after }).filter(
-      (id) => JSON.stringify(before[id as AnyNodeId]) !== JSON.stringify(after[id as AnyNodeId]),
-    ),
-  ).toEqual([node.id])
+  const changed = Object.keys({ ...before, ...after }).filter(
+    (id) => JSON.stringify(before[id as AnyNodeId]) !== JSON.stringify(after[id as AnyNodeId]),
+  )
+  expect(changed).toEqual([node.id])
+  expect(commits).toHaveLength(1)
   expect(structureLevelsForChange(before, after)).toEqual([])
   expect(changedStructureLevelIds(before, after)).toEqual([])
 })
