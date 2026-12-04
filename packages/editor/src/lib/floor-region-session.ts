@@ -31,6 +31,7 @@ import {
 } from './floor-region-snap'
 import { beginGesture, type GestureHandle } from './gesture-lifecycle'
 import { hasActivePaintMaterial } from './material-paint'
+import { paintIsolationFloorClear } from './paint-isolation'
 import { isPaintErasing, usePaintRegionMode } from './paint-region-mode'
 import { addCeilingRegion, addFloorRegion } from './paint-regions'
 
@@ -352,6 +353,14 @@ const PAINT_CEILING_REGION: FloorDraftPurpose = {
       : { ok: false, message: usePaintRegionMode.getState().notice ?? '' },
 }
 
+/** A paint draft's room with its clear area narrowed to what isolation shows. */
+function paintDraftRoom(room: FloorRegionRoom): FloorRegionRoom {
+  const purpose = purposeOf(room)
+  if (purpose !== PAINT_FLOOR_REGION && purpose !== PAINT_CEILING_REGION) return room
+  const clear = paintIsolationFloorClear(room)
+  return clear === room.clear ? room : { ...room, clear }
+}
+
 function purposeOf(room: FloorRegionRoom) {
   return room.purpose ?? PAINT_FLOOR_REGION
 }
@@ -430,8 +439,12 @@ export function pressFloorRegion(
 ): boolean {
   const current = useFloorRegionDraft.getState().draft
   if (!(current || (purposeOf(room).canStart?.() ?? true))) return true
-  const draftRoom = mode === 'polygon' && current?.kind === 'polygon' ? current.room : room
-  if (current && current.room !== draftRoom) cancelFloorRegion()
+  const continuing = mode === 'polygon' && current?.kind === 'polygon' ? current.room : room
+  const reused = current?.room === continuing
+  if (current && !reused) cancelFloorRegion()
+  // A new paint draft is bounded by isolation from its first point on: its
+  // preview and commit then stop at the isolated surface, however far it drags.
+  const draftRoom = reused ? continuing : paintDraftRoom(continuing)
   ownDraft(draftRoom)
   const point = snap(draftRoom, raw, settings)
   if (mode === 'rectangle') {

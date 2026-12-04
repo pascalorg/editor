@@ -1,6 +1,8 @@
 import {
   type AnyNode,
   type AnyNodeId,
+  intersection,
+  type MultiPolygon,
   pointInPolygon2D,
   sceneRegistry,
   useScene,
@@ -142,6 +144,25 @@ export function paintIsolationAllowsFloorRegion(
     target.parentId === room.levelId &&
     pointInPolygon2D([point[0], point[1]], target.polygon)
   )
+}
+
+/**
+ * Where a floor or ceiling paint draft may reach under isolation: the room's
+ * whole clear area when the room or ceiling is what is isolated (or nothing
+ * is), only the part an isolated slab covers, and nothing otherwise. The draft
+ * keeps this as its bounds, so its preview, snapping and commit all stop at
+ * the isolated surface however far the pointer drags.
+ */
+export function paintIsolationFloorClear(
+  room: { zoneId: string; levelId: string; ceilingId?: string; clear: MultiPolygon },
+  nodes: Record<string, AnyNode> = useScene.getState().nodes,
+): MultiPolygon {
+  const { targetId } = usePaintIsolation.getState()
+  if (!targetId || paintIsolationContains(room.ceilingId ?? room.zoneId, nodes)) return room.clear
+  const target = nodes[targetId]
+  if (room.ceilingId === undefined && target?.type === 'slab' && target.parentId === room.levelId)
+    return intersection(room.clear, { outer: target.polygon, holes: target.holes ?? [] })
+  return []
 }
 
 /** Leaving paint mode lets the object go (the camera returns); the choice of mode stays. */

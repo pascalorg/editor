@@ -41,6 +41,7 @@ import {
   floorRegionSnapTargets,
   snapFloorRegionPoint,
 } from './floor-region-snap'
+import { usePaintIsolation } from './paint-isolation'
 import { usePaintRegionMode } from './paint-region-mode'
 import { applyRoomPlan } from './room-structure-commands'
 
@@ -140,6 +141,7 @@ beforeEach(() => {
   useFloorRegionDraft.setState({ draft: null, hover: null })
 })
 afterEach(() => {
+  usePaintIsolation.setState({ enabled: false, targetId: null })
   useScene.setState(before)
   usePaintRegionMode.getState().setMode('surface')
   useFloorRegionDraft.setState({ draft: null, hover: null })
@@ -307,6 +309,39 @@ describe('floor region draft', () => {
     const [region] = regions()
     expect(area([{ outer: region!.polygon, holes: [] }])).toBeCloseTo(1)
     expect(Math.max(...region!.polygon.map(([x]) => x))).toBeCloseTo(4)
+  })
+
+  test('rectangle: under an isolated slab, a drag past it paints only the slab', () => {
+    // The slab covers the room's left half; isolation hides the rest.
+    const slab = {
+      id: 'slab_isolated',
+      type: 'slab',
+      parentId: 'level_floor_region',
+      polygon: [
+        [0, 0],
+        [2, 0],
+        [2, 3],
+        [0, 3],
+      ],
+      holes: [],
+    }
+    useScene.setState((state) => ({ nodes: { ...state.nodes, [slab.id]: slab as never } }))
+    usePaintIsolation.setState({ enabled: true, targetId: slab.id as AnyNodeId })
+    pressFloorRegion('rectangle', room, [1, 1], OFF, CLOSE)
+    moveFloorRegion([3.5, 2.5], OFF, CLOSE)
+    releaseFloorRegion(CLOSE)
+    const [region] = regions()
+    expect(Math.max(...region!.polygon.map(([x]) => x))).toBeCloseTo(2)
+    expect(area([{ outer: region!.polygon, holes: [] }])).toBeCloseTo(1.5)
+  })
+
+  test('rectangle: with an object isolated that is not this floor, nothing is painted', () => {
+    usePaintIsolation.setState({ enabled: true, targetId: 'item_chair' as AnyNodeId })
+    pressFloorRegion('rectangle', room, [1, 1], OFF, CLOSE)
+    moveFloorRegion([3, 2], OFF, CLOSE)
+    releaseFloorRegion(CLOSE)
+    expect(regions()).toEqual([])
+    expect(history()).toBe(0)
   })
 
   test('rectangle: a click without a drag paints nothing', () => {
