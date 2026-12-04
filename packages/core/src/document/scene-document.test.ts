@@ -312,6 +312,21 @@ describe('validation, ownership and subscriptions', () => {
     expect([doc.history.canUndo(), doc.history.canRedo()]).toEqual([false, false])
     expect(doc.byKind('item')).toEqual([])
   })
+  test('replay settlers derive state from a load without adding history', () => {
+    const doc = new SceneDocument()
+    doc.registerSettler(
+      (_commit, tx) => {
+        const { installedPlugins } = doc.view()
+        if (!installedPlugins.includes('derived'))
+          tx.setInstalledPlugins([...installedPlugins, 'derived'], { explicit: false })
+      },
+      { replay: true },
+    )
+    doc.load(fixture().snapshot())
+    expect(doc.view().installedPlugins).toContain('derived')
+    expect(doc.view().hasExplicitPluginInstallState).toBe(false)
+    expect(doc.history.canUndo()).toBe(false)
+  })
   test('subscribers receive only matching changes, including deleted nodes and old/new kinds', () => {
     const doc = fixture()
     const counts = { all: 0, a: 0, b: 0, item: 0, wall: 0 }

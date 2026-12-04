@@ -800,6 +800,18 @@ export class SceneDocument implements DocumentReader {
       } finally {
         this.notifying = false
       }
+      // Replay settlers derive state from loaded content (e.g. a legacy install list); they
+      // settle the published load in a follow-up commit that records no history.
+      if (this.replaySettlers.size)
+        this.run(
+          { origin: 'load', history: 'ignore' },
+          (tx) => {
+            for (const settle of [...this.replaySettlers])
+              this.assertSynchronous(settle(commit, tx))
+          },
+          false,
+          'load',
+        )
       return commit
     }
   }
