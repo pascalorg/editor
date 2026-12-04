@@ -79,11 +79,19 @@ export function withoutSceneNodeAnnotations<T extends NodeRecord>(node: T): T {
 }
 
 /** A node as history may restore it: images of another build are dropped. */
-export function withSceneNodeBuildImages<T extends NodeRecord>(node: T): T {
-  const images = readSceneNodeField(node, SCENE_IMAGE_FIELD)
-  return images === undefined || imagesForBuild(sourceOf(node)?.artifact, undefined, images)
-    ? node
-    : withoutSceneNodeAnnotations(node)
+export function withSceneNodeBuildImages<T extends NodeRecord>(node: T, live?: NodeRecord): T {
+  const own = readSceneNodeField(node, SCENE_IMAGE_FIELD)
+  const kept = imagesForBuild(
+    sourceOf(node)?.artifact,
+    live && readSceneNodeField(live, SCENE_IMAGE_FIELD),
+    own,
+  )
+  if (kept === own) return node
+  return (
+    kept
+      ? writeSceneNodeField(node, SCENE_IMAGE_FIELD, kept, true)
+      : withoutSceneNodeAnnotations(node)
+  ) as T
 }
 
 const annotationFreeNodes = new WeakMap<object, Record<AnyNodeId, AnyNode>>()
@@ -111,16 +119,8 @@ export function retainSceneAnnotations(
   for (const [id, node] of Object.entries(after)) {
     const previous = before[id as AnyNodeId]
     if (previous === node) continue
-    const own = readSceneNodeField(node as NodeRecord, SCENE_IMAGE_FIELD)
-    const kept = imagesForBuild(
-      sourceOf(node as NodeRecord)?.artifact,
-      previous && readSceneNodeField(previous as NodeRecord, SCENE_IMAGE_FIELD),
-      own,
-    )
-    if (kept === own) continue
-    const restored = kept
-      ? writeSceneNodeField(node as NodeRecord, SCENE_IMAGE_FIELD, kept, true)
-      : withoutSceneNodeAnnotations(node as NodeRecord)
+    const restored = withSceneNodeBuildImages(node, previous)
+    if (restored === node) continue
     if (nodes === after) nodes = { ...after }
     nodes[id as AnyNodeId] = restored as AnyNode
   }

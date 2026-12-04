@@ -59,6 +59,10 @@ keys, share one step until the last release. Net-zero gestures leave no undo ste
 preserves stacks and gesture ownership. `undo(steps)` and `redo(steps)` each produce one atomic
 commit for the requested available entries.
 
+Before each replayed patch, history captures live build images into the patch for the return trip.
+Replay keeps matching live images first, then matching carried images, and drops images of another
+build, including when restoring deleted nodes. Annotation commits still add no history step.
+
 `history.subscribe(listener)` observes stack and pause changes. `entries()` returns frozen
 `{ past, future }` arrays of stable, read-only tokens in stack order (the top is last).
 `materialize(token)` lazily returns the exact state before a past entry or after a future entry,
@@ -111,6 +115,11 @@ Existing legacy migrations still apply their own policy. Compatibility writes re
 `undefined` fields; removing a property is a separate operation. This preserves cleanup results
 and leaves malformed stored data visible to validators after unrelated edits.
 
+Store writes requested during a load's legacy subscription notification are queued until the load
+action and history reset finish. They then run synchronously, in order, as one published transaction
+with ignored history. Functional `setState` updaters read the preceding queued writes. A failed
+queued transaction rolls back its writes and throws to the load caller; the loaded scene remains.
+
 A legacy store facade must bridge synchronous subscription writers **before** final document
 notification: dispatch its staged-state write phase through a registered settler, route writes into
 the active transaction, and make legacy pause/resume scoped facade bookkeeping during that phase.
@@ -152,7 +161,9 @@ boundary; `temporal.setState` can restore retained token arrays for cancellation
 pause/resume API owns at most one document pause. Pauses inside the settler bridge are scoped facade
 bookkeeping. Fresh/carry drafts use a history projection; that compatibility path can enumerate the
 scene, while ordinary actions and undo do not. Build images are annotations, and source changes keep
-only images of their own artifact.
+only images of their own artifact. The legacy operation interpreter forwards explicit
+`source.images` writes and removals to document transactions before its whole-source compatibility
+write, so journal annotation changes remain exact while ordinary same-build source edits keep images.
 
 Preview owners merge in publication order, with newer transform/terrain entries taking precedence
 and override fields merging. Legacy clear methods clear only their own owner; loading clears every

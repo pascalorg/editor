@@ -65,7 +65,11 @@ export class DocumentHistory {
   private gesture?: { token: symbol; holders: number }
   private readonly listeners = new Set<() => void>()
   constructor(
-    private readonly replay: (patches: readonly DocumentPatch[], kind: 'undo' | 'redo') => void,
+    private readonly replay: (
+      patches: readonly DocumentPatch[],
+      kind: 'undo' | 'redo',
+      returning: readonly DocumentPatch[],
+    ) => readonly DocumentPatch[] | undefined,
     private readonly assertIdle: () => void,
     private readonly notify: (run: () => void) => void = (run) => run(),
   ) {}
@@ -236,14 +240,21 @@ export class DocumentHistory {
     to.push(...entries)
     this.replaying = true
     try {
-      this.replay(
-        entries.flatMap((entry) =>
-          kind === 'undo'
-            ? [...entry.pairs].reverse().map((p) => p.inverse)
-            : entry.pairs.map((p) => p.patch),
-        ),
-        kind,
+      const pairs = entries.flatMap((entry) =>
+        kind === 'undo' ? [...entry.pairs].reverse() : entry.pairs,
       )
+      const forward = kind === 'undo' ? 'inverse' : 'patch'
+      const backward = kind === 'undo' ? 'patch' : 'inverse'
+      const returning = this.replay(
+        pairs.map((pair) => pair[forward]),
+        kind,
+        pairs.map((pair) => pair[backward]),
+      )
+      // Publish captured annotations only after the entire replay succeeds.
+      if (returning)
+        pairs.forEach((pair, index) => {
+          pair[backward] = returning[index]!
+        })
     } catch (error) {
       to.splice(to.length - count)
       from.push(...entries.reverse())

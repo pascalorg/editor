@@ -262,6 +262,7 @@ export function createDocumentFacade(
   let compatibilityDepth = 0
   let dispatching = false
   let loading: false | 'default' | 'snapshot' = false
+  const pendingLoadWrites: (() => void)[] = []
   let paused = false
   let ownsDocumentPause = false
   let beforeTransaction: SceneState
@@ -325,6 +326,10 @@ export function createDocumentFacade(
     }
   }
   const write: StoreApi<SceneState>['setState'] = (partial, replace) => {
+    if (loading && dispatching) {
+      pendingLoadWrites.push(() => write(partial as SceneState, replace as true))
+      return
+    }
     const before = state
     const patch = typeof partial === 'function' ? partial(state) : partial
     if (patch === state) return
@@ -353,7 +358,6 @@ export function createDocumentFacade(
       invalidatePendingHydration()
       if (state.hydrationToken) state = { ...state, hydrationToken: null }
     }
-    if (loading && dispatching) return
     if (loading) {
       const target = { ...state, ...patch }
       const previousTransaction = beforeTransaction,
@@ -405,6 +409,10 @@ export function createDocumentFacade(
     getInitialState: () => publicState(initial),
     setState: ((partial, replace) =>
       environment.run(() => {
+        if (loading && dispatching) {
+          pendingLoadWrites.push(() => api.setState(partial as SceneState, replace as true))
+          return
+        }
         const publicBefore = publicState(state)
         const patch = typeof partial === 'function' ? partial(publicBefore) : partial
         if (patch === publicBefore) return
@@ -724,12 +732,29 @@ export function createDocumentFacade(
       environment.run(() => {
         if (key === 'setScene' || key === 'loadScene' || key === 'unloadScene') {
           const previous = loading
+          const pendingStart = pendingLoadWrites.length
           loading = key === 'loadScene' ? 'default' : 'snapshot'
+          let result: unknown
           try {
-            return (value as (...args: unknown[]) => unknown)(...args)
+            result = (value as (...args: unknown[]) => unknown)(...args)
+          } catch (error) {
+            pendingLoadWrites.splice(pendingStart)
+            throw error
           } finally {
             loading = previous
           }
+          if (!loading && pendingLoadWrites.length) {
+            const writes = pendingLoadWrites.splice(0)
+            // Load observers run after commit, when the document rejects writes. Apply their
+            // initialization in one published transaction once loading and history reset finish.
+            store.transaction(
+              () => {
+                for (const apply of writes) apply()
+              },
+              { origin: 'local', history: 'ignore', publish: true },
+            )
+          }
+          return result
         }
         return (value as (...args: unknown[]) => unknown)(...args)
       })

@@ -1,8 +1,7 @@
 import { expect, test } from 'bun:test'
 import type { AnyNode, AnyNodeId } from '../schema/types'
 import { DocumentHistory } from './history'
-import { SceneDocument } from './scene-document'
-import type { DocumentTx } from './types'
+import { type DocumentCommit, type DocumentTx, SceneDocument } from './index'
 
 const id = (s: string) => s as AnyNodeId
 const local = { origin: 'local', history: 'record' } as const
@@ -88,6 +87,129 @@ test('source replacement and image path compose; removing absent images is a no-
   expect(updated.source).toEqual({ kind: 'script', artifact: 'v2', images: ['image'] })
   const removal = (tx: DocumentTx) => tx.updateNode(id('item_0'), {}, ['source.images'])
   expect(fixture().transact(local, removal).commit).toBeNull()
+})
+
+const buildImages = (artifact: string, thumbnail = 'thumbnail') => ({
+  artifact,
+  thumbnail,
+  floorPlan: 'floor-plan',
+})
+const scriptSource = (artifact: string, images?: ReturnType<typeof buildImages>) => ({
+  kind: 'script',
+  artifact,
+  ...(images ? { images } : {}),
+})
+const sourceOf = (doc: SceneDocument) =>
+  (doc.get(id('item_0')) as AnyNode & { source: ReturnType<typeof scriptSource> })?.source
+const setSource = (artifact: string) => (tx: DocumentTx) =>
+  tx.updateNode(id('item_0'), { source: scriptSource(artifact) } as never)
+const captureImages = (doc: SceneDocument, artifact: string, thumbnail?: string) =>
+  doc.transact(ignored, (tx) =>
+    tx.updateNode(id('item_0'), {
+      'source.images': buildImages(artifact, thumbnail),
+    } as never),
+  )
+function scriptedFixture(imageArtifact = 'A') {
+  const doc = fixture()
+  doc.transact(ignored, (tx) =>
+    tx.updateNode(id('item_0'), {
+      source: scriptSource('A'),
+      'source.images': buildImages(imageArtifact),
+    } as never),
+  )
+  return doc
+}
+function expectExactCommit(before: SceneDocument, commit: DocumentCommit, after: SceneDocument) {
+  const original = before.snapshot()
+  before.apply(commit.patch, before.revision(), ignored)
+  expect(before.snapshot()).toEqual(after.snapshot())
+  before.apply(commit.inverse, before.revision(), ignored)
+  expect(before.snapshot()).toEqual(original)
+}
+
+test('redo restores images captured after a build edit without an annotation undo step', () => {
+  const doc = scriptedFixture()
+  expect(doc.history.canUndo()).toBe(false)
+  doc.transact(local, setSource('E'))
+  const token = doc.history.entries().past[0]!
+  captureImages(doc, 'E')
+  expect(doc.history.entries().past).toEqual([token])
+  const commits: DocumentCommit[] = []
+  doc.subscribe((commit) => commits.push(commit))
+  for (let round = 0; round < 2; round++) {
+    const beforeUndo = new SceneDocument(doc.snapshot())
+    doc.history.undo()
+    expect(sourceOf(doc)).toEqual(scriptSource('A', buildImages('A')))
+    expect(doc.history.canUndo()).toBe(false)
+    expectExactCommit(beforeUndo, commits.at(-1)!, doc)
+    const beforeRedo = new SceneDocument(doc.snapshot())
+    doc.history.redo()
+    expect(sourceOf(doc)).toEqual(scriptSource('E', buildImages('E')))
+    expect(doc.history.entries().past).toEqual([token])
+    expectExactCommit(beforeRedo, commits.at(-1)!, doc)
+  }
+  expect(commits.map((commit) => commit.kind)).toEqual(['undo', 'redo', 'undo', 'redo'])
+})
+
+test.each(['A', 'another-build'])(
+  'delete undo restores only matching build images (%s)',
+  (artifact) => {
+    const doc = scriptedFixture(artifact)
+    doc.transact(local, (tx) => tx.deleteNode(id('item_0')))
+    const commits: DocumentCommit[] = []
+    doc.subscribe((commit) => commits.push(commit))
+    const deleted = new SceneDocument(doc.snapshot())
+    doc.history.undo()
+    expect(sourceOf(doc)).toEqual(
+      scriptSource('A', artifact === 'A' ? buildImages('A') : undefined),
+    )
+    expect(doc.history.canUndo()).toBe(false)
+    expectExactCommit(deleted, commits[0]!, doc)
+    doc.history.redo()
+    expect(doc.get(id('item_0'))).toBeUndefined()
+    expect(commits.map((commit) => commit.kind)).toEqual(['undo', 'redo'])
+  },
+)
+
+test.each([false, true])(
+  'build annotations survive atomic history steps and gestures (%p)',
+  (gesture) => {
+    const doc = scriptedFixture()
+    const release = gesture ? doc.history.beginGesture('builds') : () => {}
+    doc.transact(local, setSource('E'))
+    doc.transact(local, setSource('F'))
+    release()
+    captureImages(doc, 'F')
+    const commits: DocumentCommit[] = []
+    doc.subscribe((commit) => commits.push(commit))
+    doc.history.undo(gesture ? 1 : 2)
+    expect(sourceOf(doc)).toEqual(scriptSource('A', buildImages('A')))
+    expect(doc.history.canUndo()).toBe(false)
+    doc.history.redo(gesture ? 1 : 2)
+    expect(sourceOf(doc)).toEqual(scriptSource('F', buildImages('F')))
+    expect(commits.map((commit) => commit.kind)).toEqual(['undo', 'redo'])
+  },
+)
+
+test('images captured after creation and while undone survive repeated restoration', () => {
+  const doc = fixture()
+  doc.transact(ignored, (tx) => tx.deleteNode(id('item_0')))
+  doc.transact(local, (tx) =>
+    tx.createNode(node('item_0', 'level_a', { source: scriptSource('A') })),
+  )
+  captureImages(doc, 'A')
+  doc.history.undo()
+  doc.history.redo()
+  expect(sourceOf(doc)).toEqual(scriptSource('A', buildImages('A')))
+  doc.transact(local, setSource('E'))
+  captureImages(doc, 'E')
+  doc.history.undo()
+  captureImages(doc, 'A', 'new-thumbnail')
+  expect(doc.history.canRedo()).toBe(true)
+  doc.history.redo()
+  doc.history.undo()
+  expect(sourceOf(doc)).toEqual(scriptSource('A', buildImages('A', 'new-thumbnail')))
+  expect(doc.history.entries().past).toHaveLength(1)
 })
 test('gestures: net-zero has no step, overlapping keys share one, failed replay keeps grouping', () => {
   const doc = fixture()
