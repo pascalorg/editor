@@ -24,4 +24,24 @@ describe('randomId', () => {
     crypto.randomUUID = undefined
     expect(randomId()).toMatch(/^[0-9a-z]{16}$/)
   })
+
+  // A workflow run's sandbox has no Node globals.
+  test('works without Buffer', () => {
+    const buffer = globalThis.Buffer
+    // @ts-expect-error simulating a sandbox with no Node globals
+    globalThis.Buffer = undefined
+    try {
+      expect(randomId(64)).toMatch(/^[0-9a-z]{64}$/)
+    } finally {
+      globalThis.Buffer = buffer
+    }
+  })
+
+  test('draws every character, none favoured', () => {
+    const counts = new Map<string, number>()
+    for (const char of randomId(36_000)) counts.set(char, (counts.get(char) ?? 0) + 1)
+    expect(counts.size).toBe(36)
+    // 1000 expected each; a bias of the modulo kind would push some past 1200.
+    for (const count of counts.values()) expect(count).toBeLessThan(1200)
+  })
 })

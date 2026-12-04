@@ -205,7 +205,6 @@
     "dedent": "^1.7.2",
     "idb-keyval": "^6.3.0",
     "mitt": "^3.0.1",
-    "nanoid": "^6.0.2",
     "polygon-clipping": "0.15.7",
     "zod": ">=4.6.7 <4.7",
     "zustand": "^5"
