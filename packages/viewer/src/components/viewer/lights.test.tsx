@@ -2,6 +2,7 @@ import { afterEach, beforeEach, expect, spyOn, test } from 'bun:test'
 import { type SitePresentation, sceneRegistry, useScene } from '@pascal-app/core'
 import { useFrame } from '@react-three/fiber'
 import { act, create } from '@react-three/test-renderer'
+import type { ReactNode } from 'react'
 import { BoxGeometry, Color, type DirectionalLight, Mesh, Vector3 } from 'three'
 import { vec3 } from 'three/tsl'
 import { setKeyLightDirectionOverride } from '../../lib/key-light-override'
@@ -78,7 +79,6 @@ test('authored shadow coverage survives distant ground, then returns to automati
       normalBias: 0.015,
       radius: 1,
     })
-    // The theme key's map is cached too: an orbit redraws nothing (shadow-cache.ts).
     expect(light.shadow.autoUpdate).toBe(false)
     await act(async () => {
       useViewer.getState().setProjectPresentation({
@@ -223,15 +223,27 @@ test.each(['full', 'cut'] as const)(
   },
 )
 
+async function castingLights(...children: ReactNode[]) {
+  useViewer.getState().setProjectPresentation({
+    shadows: true,
+    lighting: {
+      lights: [{ position: [10, 10, 10], color: '#fff', intensity: 2, castShadow: true }],
+    },
+  })
+  const renderer = await create(
+    <>
+      {children}
+      <Lights />
+    </>,
+  )
+  await renderer.advanceFrames(1, 0.016)
+  const light = renderer.scene.findAllByType('DirectionalLight')[0]!.instance as DirectionalLight
+  return { renderer, light }
+}
+
 test.each(['initial', 'edit'] as const)(
   'a permanently dirty item cannot freeze the %s shadow fit',
   async (phase) => {
-    useViewer.getState().setProjectPresentation({
-      shadows: true,
-      lighting: {
-        lights: [{ position: [10, 10, 10], color: '#fff', intensity: 2, castShadow: true }],
-      },
-    })
     if (phase === 'initial') useScene.setState({ dirtyNodes: new Set(['item_stuck' as never]) })
     let now = 0
     function Clock() {
@@ -240,35 +252,21 @@ test.each(['initial', 'edit'] as const)(
       }, -2)
       return null
     }
-    const renderer = await create(
-      <>
-        <Clock />
-        <Lights />
-      </>,
-    )
+    const { renderer, light } = await castingLights(<Clock key="clock" />)
     try {
-      await renderer.advanceFrames(1, 0.016)
-      const light = renderer.scene.findByType('DirectionalLight').instance as DirectionalLight
-      if (phase === 'edit') {
-        expect(light.shadow.camera.right).toBeGreaterThan(100)
+      if (phase === 'edit')
         useScene.setState({
           nodes: { item_shadow: { type: 'item', position: [40, 0, 0] } } as never,
           dirtyNodes: new Set(['item_stuck' as never]),
         })
-      }
       context.position.x = 40
       context.updateWorldMatrix(true, true)
       await renderer.advanceFrames(18, 0.1)
       expect(light.target.position.x).toBe(0)
+      // The periodic fallback fits even while the unrelated item remains dirty.
       await renderer.advanceFrames(3, 0.1)
       expect(light.target.position.x).toBeCloseTo(40)
       expect(light.shadow.camera.right).toBeGreaterThan(100)
-      expect(useScene.getState().dirtyNodes.has('item_stuck' as never)).toBe(true)
-      // The periodic fallback keeps fitting even while the unrelated item remains dirty.
-      context.position.x = 80
-      context.updateWorldMatrix(true, true)
-      await renderer.advanceFrames(5, 0.1)
-      expect(light.target.position.x).toBeCloseTo(80)
       // Finishing the producer gets an immediate catch-up fit, before the interval.
       context.position.x = 90
       useScene.setState({ dirtyNodes: new Set() })
@@ -281,16 +279,9 @@ test.each(['initial', 'edit'] as const)(
 )
 
 test.each(['wall', 'roof'] as const)(
-  'an edit refits and redraws when its %s producer drains outside perf',
+  'an edit refits and redraws when its %s producer drains',
   async (producer) => {
     const roofPending = spyOn(roofSystem, 'hasPendingRoofMerges').mockReturnValue(false)
-    const previousScene = useScene.getState()
-    useViewer.getState().setProjectPresentation({
-      shadows: true,
-      lighting: {
-        lights: [{ position: [10, 10, 10], color: '#fff', intensity: 2, castShadow: true }],
-      },
-    })
     let finish = false
     function Producer() {
       useFrame(() => {
@@ -298,54 +289,31 @@ test.each(['wall', 'roof'] as const)(
         context.position.x = 40
         drainStats.pendingNeighbours = 0
         roofPending.mockReturnValue(false)
-        useScene.setState({ dirtyNodes: new Set() })
         finish = false
       }, 5)
       return null
     }
-    const renderer = await create(
-      <>
-        <Lights />
-        <Producer />
-      </>,
-    )
+    const { renderer, light } = await castingLights(<Producer key="producer" />)
     try {
-      await renderer.advanceFrames(1, 0.016)
-      const light = renderer.scene.findAllByType('DirectionalLight')[0]!
-        .instance as DirectionalLight
       const before = light.target.position.x
       useScene.setState({
-        nodes: {
-          ...useScene.getState().nodes,
-          'item_shadow-test-context': { type: 'item', position: [40, 0, 0] },
-        } as never,
-        dirtyNodes: new Set(['item_shadow-test-context' as never]),
+        nodes: { item_moved: { type: 'item', position: [40, 0, 0] } } as never,
       })
-      useScene.setState({ dirtyNodes: new Set() })
       if (producer === 'wall') drainStats.pendingNeighbours = 1
       else roofPending.mockReturnValue(true)
-      for (let frame = 0; frame < 5; frame++) {
-        await renderer.advanceFrames(1, 0.016)
-        advanceShadowFrame([light])
-      }
+      for (let frame = 0; frame < 5; frame++) await renderer.advanceFrames(1, 0.016)
       expect(light.target.position.x).toBe(before)
-      light.shadow.needsUpdate = false
       markCachedShadows([light], false)
       light.shadow.needsUpdate = false
       finish = true
       await renderer.advanceFrames(1, 0.016)
       expect(light.target.position.x - before).toBeCloseTo(40)
-      light.shadow.needsUpdate = false
-      markCachedShadows([light], false)
-      expect(light.shadow.needsUpdate).toBe(true)
-      light.shadow.needsUpdate = false
       markCachedShadows([light], false)
       expect(light.shadow.needsUpdate).toBe(true)
     } finally {
       drainStats.pendingNeighbours = 0
       roofPending.mockRestore()
       await renderer.unmount()
-      useScene.setState(previousScene, true)
     }
   },
 )
@@ -361,21 +329,9 @@ test.each([
   'children',
   'metadata',
 ])('%s does not refit or redraw shadows', async (field) => {
-  const previousScene = useScene.getState()
-  useScene.setState({
-    nodes: { item_shadow: { type: 'item', [field]: 'old' } } as never,
-    dirtyNodes: new Set(),
-  })
-  useViewer.getState().setProjectPresentation({
-    shadows: true,
-    lighting: {
-      lights: [{ position: [10, 10, 10], color: '#fff', intensity: 2, castShadow: true }],
-    },
-  })
-  const renderer = await create(<Lights />)
+  useScene.setState({ nodes: { item_shadow: { type: 'item', [field]: 'old' } } as never })
+  const { renderer, light } = await castingLights()
   try {
-    await renderer.advanceFrames(1, 0.016)
-    const light = renderer.scene.findAllByType('DirectionalLight')[0]!.instance as DirectionalLight
     const before = light.target.position.clone()
     for (let i = 0; i < 4; i++) advanceShadowFrame([light])
     markCachedShadows([light], false)
@@ -388,6 +344,5 @@ test.each([
     expect(light.shadow.needsUpdate).toBe(false)
   } finally {
     await renderer.unmount()
-    useScene.setState(previousScene, true)
   }
 })

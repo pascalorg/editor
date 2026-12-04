@@ -22,13 +22,9 @@ test.each([2, 10, 30, 60, 144])(
   },
 )
 
-test('daylight keeps a visual ease on ordinary frames', () => {
-  const alpha = daylightAdaptationAlpha(1 / 60)
-  expect(alpha).toBeGreaterThan(0)
-  expect(alpha).toBeLessThan(0.5)
-})
-
-test('idle and slow deltas never snap exposure or white balance', () => {
+test('ordinary frames ease, and idle or slow deltas never snap exposure or white balance', () => {
+  expect(daylightAdaptationAlpha(1 / 60)).toBeGreaterThan(0)
+  expect(daylightAdaptationAlpha(1 / 60)).toBeLessThan(0.5)
   expect(daylightAdaptationAlpha(30)).toBe(daylightAdaptationAlpha(0.1))
   expect(daylightAdaptationAlpha(30)).toBeLessThan(0.9)
   expect(daylightAdaptationAlpha(0)).toBe(0)
