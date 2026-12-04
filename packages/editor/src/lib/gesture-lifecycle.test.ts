@@ -602,14 +602,11 @@ describe('throwing commits', () => {
 })
 
 describe('field telemetry', () => {
-  /** A collecting viewer, as `<Viewer onTelemetry>` mounts one, with a frame to deliver by hand. */
+  /** A collecting viewer, as `<Viewer onTelemetry>` mounts one; the returned call delivers a frame. */
   function collect() {
     const events: ViewportTelemetryEvent[] = []
-    const camera = {
-      position: { x: 0, y: 0, z: 0 },
-      quaternion: { x: 0, y: 0, z: 0, w: 1 },
-      zoom: 1,
-    }
+    const origin = { x: 0, y: 0, z: 0 }
+    const camera = { position: origin, quaternion: { ...origin, w: 1 }, zoom: 1 }
     const collector = new ViewportTelemetryCollector({
       emit: (event) => events.push(event),
       now: () => performance.now(),
@@ -629,90 +626,71 @@ describe('field telemetry', () => {
       return events.find((event) => event.type === 'viewport_window')
     }
   }
+  const input = { input_delay_samples: 1, input_kinds: { other: 1 } }
 
-  const handleDrag = () =>
-    beginGesture({
-      kind: 'handle-drag',
-      onCancel: () => {},
-      scope: { kind: 'handle-drag', nodeId: wallId, handle: 'test-handle' },
-    })
-
-  test('a handle drag released through `end` is an input; a cancelled one is not', () => {
-    const released = collect()
-    handleDrag().end()
-    expect(released()).toMatchObject({ input_delay_samples: 1, input_kinds: { other: 1 } })
-
-    const cancelled = collect()
-    handleDrag().cancel()
-    expect(cancelled()).toBeUndefined()
-  })
-
-  test('an undo under a live handle drag is recorded as nothing: the drag is reverted, no jump made', () => {
+  // Only a released drag is an input; a cancel, or an undo that reverts a live drag, is nothing.
+  test.each([
+    ['end', input],
+    ['cancel', undefined],
+    ['undo', undefined],
+  ] as const)('a handle drag finished by %s records %p', (finish, expected) => {
     const sent = collect()
-    handleDrag()
-    runHistoryShortcut('undo')
-    expect(sent()).toBeUndefined()
+    const scope = { kind: 'handle-drag', nodeId: wallId, handle: 'test-handle' } as const
+    const gesture = beginGesture({ kind: 'handle-drag', onCancel: () => {}, scope })
+    if (finish === 'undo') runHistoryShortcut('undo')
+    else gesture[finish]()
+    if (expected) expect(sent()).toMatchObject(expected)
+    else expect(sent()).toBeUndefined()
   })
 
-  for (const trigger of ['Escape', 'undo', 'Delete', 'pointercancel', 'release'] as const) {
-    test(`a manual 3D group move records only a release, trigger: ${trigger}`, () => {
-      const walls = Object.values(nodes())
+  test.each(['Escape', 'undo', 'Delete', 'pointercancel', 'release'])(
+    'a manual 3D group move records only a release, trigger: %s',
+    (trigger) => {
+      const ids = Object.values(nodes())
         .filter((node) => node.type === 'wall')
         .slice(0, 2)
-      const previousMeshes = walls.map((wall) => sceneRegistry.nodes.get(wall.id))
+        .map((wall) => wall.id)
+      const previousMeshes = ids.map((id) => sceneRegistry.nodes.get(id))
       const geometry = new BoxGeometry(1, 1, 1)
       const sent = collect()
       try {
-        for (const wall of walls) {
-          const mesh = new Mesh(geometry)
-          mesh.position.y = 0.5
-          sceneRegistry.nodes.set(wall.id, mesh)
-        }
-        useViewer.getState().setSelection({ selectedIds: walls.map((wall) => wall.id) })
+        for (const id of ids) sceneRegistry.nodes.set(id, new Mesh(geometry).translateY(0.5))
+        useViewer.getState().setSelection({ selectedIds: ids })
         const camera = new OrthographicCamera(-10, 10, 10, -10, 0.1, 100)
         camera.position.set(0, 10, 0)
         camera.up.set(0, 0, -1)
         camera.lookAt(0, 0, 0)
         camera.updateMatrixWorld(true)
-        expect(
-          armGroupMove3d({
-            nodeId: walls[0]!.id,
-            clientX: 50,
-            clientY: 50,
-            pointerId: 7,
-            nativeEvent: {} as PointerEvent,
-            camera,
-            raycaster: new Raycaster(),
-            domElement: {
-              style: { cursor: '' },
-              getBoundingClientRect: () => ({ left: 0, top: 0, width: 100, height: 100 }),
-            } as unknown as HTMLCanvasElement,
-          }),
-        ).toBe(true)
+        const rect = () => ({ left: 0, top: 0, width: 100, height: 100 })
+        const domElement = { style: { cursor: '' }, getBoundingClientRect: rect } as never
+        const pointer = { clientX: 50, clientY: 50, pointerId: 7, nativeEvent: {} as PointerEvent }
+        const raycaster = new Raycaster()
+        expect(armGroupMove3d({ nodeId: ids[0]!, ...pointer, camera, raycaster, domElement })).toBe(
+          true,
+        )
         fire('pointermove', { pointerId: 7, clientX: 70, clientY: 50, altKey: false })
         expect(useInteractionScope.getState().scope.kind).toBe('handle-drag')
-        if (trigger === 'pointercancel' || trigger === 'release') {
-          fire(trigger === 'release' ? 'pointerup' : 'pointercancel', { pointerId: 7 })
-        } else {
+        const noop = () => {}
+        if (trigger === 'release') fire('pointerup', { pointerId: 7 })
+        else if (trigger === 'pointercancel') fire('pointercancel', { pointerId: 7 })
+        else
           fire('keydown', {
             key: trigger === 'undo' ? 'z' : trigger,
             metaKey: trigger === 'undo',
-            preventDefault: () => {},
-            stopPropagation: () => {},
+            preventDefault: noop,
+            stopPropagation: noop,
           })
-        }
         expect(useInteractionScope.getState().scope.kind).toBe('idle')
         if (trigger === 'release') expect(sent()).toMatchObject({ input_kinds: { other: 1 } })
         else expect(sent()).toBeUndefined()
       } finally {
         fire('pointercancel', { pointerId: 7 })
-        for (const [index, wall] of walls.entries()) {
-          const mesh = previousMeshes[index]
-          if (mesh) sceneRegistry.nodes.set(wall.id, mesh)
-          else sceneRegistry.nodes.delete(wall.id)
-        }
+        ids.forEach((id, i) => {
+          if (previousMeshes[i]) sceneRegistry.nodes.set(id, previousMeshes[i])
+          else sceneRegistry.nodes.delete(id)
+        })
         geometry.dispose()
       }
-    })
-  }
+    },
+  )
 })

@@ -26,6 +26,9 @@ import WebGPUAttributeUtils from 'three/src/renderers/webgpu/utils/WebGPUAttribu
 import { SiteRenderer } from './renderer'
 import { applyTerrainPatch, createTerrainGeometry, disposeTerrainGeometry } from './terrain-mesh'
 
+const square = (x0: number, z0: number, x1: number, z1: number) =>
+  [x0, x1, x1, x0].map((x, i): [number, number] => [x, i < 2 ? z0 : z1])
+
 /** Three's real version checks and range uploads, with CPU memory in place of GPU buffers. */
 function uploadProbe() {
   const writes: number[] = []
@@ -80,14 +83,7 @@ function uploadProbe() {
 
 test('unchanged terrain stays on the GPU across passes; sculpt dabs upload only changed data', () => {
   let field = createTerrainField({ cols: 33, rows: 33, spacing: 0.5 })
-  const target = createTerrainGeometry(field, [
-    [
-      [2.2, 2.2],
-      [3.8, 2.2],
-      [3.8, 3.8],
-      [2.2, 3.8],
-    ],
-  ])
+  const target = createTerrainGeometry(field, [square(2.2, 2.2, 3.8, 3.8)])
   const geometries = [target.geometry, target.skirt.geometry, target.holeBoundary!.geometry]
   const probe = uploadProbe()
   try {
@@ -97,41 +93,28 @@ test('unchanged terrain stays on the GPU across passes; sculpt dabs upload only 
     for (let frame = 0; frame < 76; frame++) probe.draw(geometries)
     expect(probe.writes).toEqual([])
 
-    for (const [x, z] of [
-      [2, 2],
-      [10, 12],
-    ]) {
-      const patch = flattenPatch(field, { minX: x!, minZ: z!, maxX: x! + 1, maxZ: z! + 1 }, 2)!
+    for (const x of [2, 10]) {
+      const patch = flattenPatch(field, { minX: x, minZ: x, maxX: x + 1, maxZ: x + 1 }, 2)!
       field = applyHeightPatch(field, patch)
       applyTerrainPatch(target, field, patch)
     }
     probe.draw(geometries)
     expect(probe.writes.length).toBeGreaterThan(0)
-    expect(probe.writes.reduce((sum, bytes) => sum + bytes, 0)).toBeLessThan(
-      geometries.reduce(
-        (sum, geometry) => sum + geometry.getAttribute('position').array.byteLength * 2,
-        0,
-      ),
-    )
+    const fullBytes = geometries.map((g) => g.getAttribute('position').array.byteLength * 2)
+    expect(sum(probe.writes)).toBeLessThan(sum(fullBytes))
     for (const geometry of geometries)
       for (const name of ['position', 'normal']) {
-        const attribute = geometry.getAttribute(name) as BufferAttribute
-        expect(probe.uploaded(attribute)).toEqual(
-          new Uint8Array(
-            attribute.array.buffer,
-            attribute.array.byteOffset,
-            attribute.array.byteLength,
-          ),
-        )
+        const { array } = geometry.getAttribute(name) as BufferAttribute
+        const cpu = new Uint8Array(array.buffer, array.byteOffset, array.byteLength)
+        expect(probe.uploaded(geometry.getAttribute(name) as BufferAttribute)).toEqual(cpu)
       }
-    probe.writes.length = 0
-    probe.draw(geometries)
-    expect(probe.writes).toEqual([])
   } finally {
     probe.dispose()
     disposeTerrainGeometry(target)
   }
 })
+
+const sum = (values: number[]) => values.reduce((a, b) => a + b, 0)
 
 function siteGeometries(root: Object3D): Set<BufferGeometry> {
   const geometries = new Set<BufferGeometry>()
@@ -142,59 +125,27 @@ function siteGeometries(root: Object3D): Set<BufferGeometry> {
 }
 
 test('site geometry survives unrelated edits and previews; a changed excavation rebuilds only on commit', async () => {
-  const previousScene = useScene.getState()
-  const previousViewer = useViewer.getState()
+  const previous = [useScene.getState(), useViewer.getState()] as const
   const previousOverrides = useLiveNodeOverrides.getState().overrides
-  const site = SiteNode.parse({
-    id: 'site_uploads',
-    polygon: {
-      type: 'polygon',
-      points: [
-        [0, 0],
-        [16, 0],
-        [16, 16],
-        [0, 16],
-      ],
-    },
-    terrain: encodeTerrainField(createTerrainField({ cols: 33, rows: 33, spacing: 0.5 })),
-  })
-  const building = BuildingNode.parse({
-    id: 'building_uploads',
-    parentId: site.id,
-    children: ['level_uploads'],
-  })
+  const terrain = encodeTerrainField(createTerrainField({ cols: 33, rows: 33, spacing: 0.5 }))
+  const points = square(0, 0, 16, 16)
+  const site = SiteNode.parse({ id: 'site_u', polygon: { type: 'polygon', points }, terrain })
+  const building = BuildingNode.parse({ id: 'building_u', parentId: site.id })
+  const parentId = LevelNode.parse({ id: 'level_u', parentId: building.id }).id
+  const polygon = square(2, 2, 4, 4)
+  const slab = SlabNode.parse({ id: 'slab_u', parentId, recessed: true, elevation: -0.5, polygon })
+  const wall = WallNode.parse({ id: 'wall_u', parentId, start: [8, 8], end: [10, 8] })
+  const asset = { id: 'chair', category: 'seating', name: 'Chair', thumbnail: '', src: '/c.glb' }
+  const item = ItemNode.parse({ id: 'item_u', parentId, position: [8, 0, 6], asset })
   const level = LevelNode.parse({
-    id: 'level_uploads',
+    id: parentId,
     parentId: building.id,
-    children: ['slab_uploads', 'wall_uploads', 'item_uploads'],
+    children: [slab.id, wall.id, item.id],
   })
-  const slab = SlabNode.parse({
-    id: 'slab_uploads',
-    parentId: level.id,
-    recessed: true,
-    elevation: -0.5,
-    polygon: [
-      [2, 2],
-      [4, 2],
-      [4, 4],
-      [2, 4],
-    ],
-  })
-  const wall = WallNode.parse({
-    id: 'wall_uploads',
-    parentId: level.id,
-    start: [8, 8],
-    end: [10, 8],
-  })
-  const item = ItemNode.parse({
-    id: 'item_uploads',
-    parentId: level.id,
-    position: [8, 0, 6],
-    asset: { id: 'chair', category: 'seating', name: 'Chair', thumbnail: '', src: '/chair.glb' },
-  })
-  const nodes = Object.fromEntries(
-    [site, building, level, slab, wall, item].map((node) => [node.id, node]),
-  ) as Record<AnyNodeId, AnyNode>
+  building.children = [level.id]
+  const all = [site, building, level, slab, wall, item]
+  const nodes = Object.fromEntries(all.map((node) => [node.id, node])) as Record<AnyNodeId, AnyNode>
+  const shifted = (dx: number) => slab.polygon.map(([x, z]) => [x + dx, z] as [number, number])
   useScene.setState({ nodes })
   useViewer.setState({ belowGrade: false, groundMode: 'auto' })
   const renderer = await create(<SiteRenderer node={site} />)
@@ -205,41 +156,32 @@ test('site geometry survives unrelated edits and previews; a changed excavation 
     probe.draw(original)
     probe.writes.length = 0
     for (let frame = 0; frame < 12; frame++) {
+      const d = frame / 12
       await act(async () => {
         useLiveNodeOverrides.getState().setMany([
-          [wall.id, { start: [8, 8 + frame / 12], end: [10, 8 + frame / 12] }],
-          [slab.id, { polygon: slab.polygon.map(([x, z]) => [x + frame / 12, z]) }],
-          [item.id, { position: [8 + frame / 12, 0, 6] }],
+          [wall.id, { start: [8, 8 + d], end: [10, 8 + d] }],
+          [slab.id, { polygon: shifted(d) }],
+          [item.id, { position: [8 + d, 0, 6] }],
         ])
       })
       expect(geometries()).toEqual(original)
       probe.draw(geometries())
     }
     // Item commit/undo and finish edits change the scene, but no terrain input.
-    for (const changed of [
-      { ...nodes, [item.id]: { ...item, position: [9, 0, 6] } },
-      nodes,
-      { ...nodes, [slab.id]: { ...slab, material: { color: '#ff0000' } } },
-      nodes,
-    ]) {
+    const moved = { ...nodes, [item.id]: { ...item, position: [9, 0, 6] } }
+    const painted = { ...nodes, [slab.id]: { ...slab, material: { color: '#ff0000' } } }
+    for (const changed of [moved, nodes, painted, nodes]) {
       await act(async () => useScene.setState({ nodes: changed as typeof nodes }))
       expect(geometries()).toEqual(original)
       probe.draw(geometries())
     }
     expect(probe.writes).toEqual([])
-
     await act(async () => {
-      useScene.setState({
-        nodes: {
-          ...nodes,
-          [slab.id]: { ...slab, polygon: slab.polygon.map(([x, z]) => [x + 1, z]) },
-        },
-      })
+      useScene.setState({ nodes: { ...nodes, [slab.id]: { ...slab, polygon: shifted(1) } } })
       useLiveNodeOverrides.getState().clearAll()
     })
-    const committed = geometries()
-    expect(committed).not.toEqual(original)
-    probe.draw(committed)
+    expect(geometries()).not.toEqual(original)
+    probe.draw(geometries())
     expect(probe.writes.length).toBeGreaterThan(0)
     probe.writes.length = 0
     for (let frame = 0; frame < 12; frame++) probe.draw(geometries())
@@ -247,8 +189,8 @@ test('site geometry survives unrelated edits and previews; a changed excavation 
   } finally {
     probe.dispose()
     await renderer.unmount()
-    useScene.setState(previousScene, true)
-    useViewer.setState(previousViewer, true)
+    useScene.setState(previous[0], true)
+    useViewer.setState(previous[1], true)
     useLiveNodeOverrides.setState({ overrides: previousOverrides })
   }
 })

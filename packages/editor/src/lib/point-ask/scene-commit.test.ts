@@ -258,31 +258,33 @@ describe('Point commits through the real scene authority and history', () => {
 })
 
 describe('optional node metadata on a semantic commit', () => {
+  const local = (before: SceneSnapshot, current: SceneSnapshot) => ({
+    origin: 'local' as const,
+    before,
+    current,
+    patch: diffSceneDocuments(before, current),
+    inverse: diffSceneDocuments(current, before),
+  })
+
   test('derives creation and deletion IDs and classifies both snapshots', () => {
     const f = fixture()
     const created = ItemNode.parse({ ...f.fridge, id: 'item_created' })
     const nodes: Record<AnyNodeId, AnyNode> = { ...f.snapshot.nodes, [created.id]: created }
     delete nodes[f.fridge.id]
-    const event = pointCommitEvent(
-      {
-        origin: 'local',
-        before: f.snapshot,
-        current: { ...f.snapshot, nodes },
-        patch: {
-          nodeCreates: [{ node: created, position: -1 }],
-          nodeDeletes: [{ node: f.fridge, position: -1 }],
-          nodeUpdates: [],
-          materialChanges: [],
-        },
-        inverse: {
-          nodeCreates: [{ node: f.fridge, position: -1 }],
-          nodeDeletes: [{ node: created, position: -1 }],
-          nodeUpdates: [],
-          materialChanges: [],
-        },
-      },
-      [f.room.id],
-    )
+    // The swap leaves child lists stale, so its patch is written out rather than diffed.
+    const change = (create: AnyNode, remove: AnyNode) => ({
+      nodeCreates: [{ node: create, position: -1 }],
+      nodeDeletes: [{ node: remove, position: -1 }],
+      nodeUpdates: [],
+      materialChanges: [],
+    })
+    const commit = {
+      origin: 'local' as const,
+      before: f.snapshot,
+      current: { ...f.snapshot, nodes },
+    }
+    const patches = { patch: change(created, f.fridge), inverse: change(f.fridge, created) }
+    const event = pointCommitEvent({ ...commit, ...patches }, [f.room.id])
 
     if (!event) throw new Error('A local semantic commit must produce a Point event')
     expect(new Set(event.changedNodeIds)).toEqual(new Set([f.fridge.id, created.id]))
@@ -297,17 +299,7 @@ describe('optional node metadata on a semantic commit', () => {
       nodes: { ...f.snapshot.nodes, [f.fridge.id]: { ...f.fridge, position: [8, 0, 2] } },
     }
     for (const changedNodeIds of [undefined, new Set<AnyNodeId>()]) {
-      const event = pointCommitEvent(
-        {
-          origin: 'local',
-          before: f.snapshot,
-          current,
-          changedNodeIds,
-          patch: diffSceneDocuments(f.snapshot, current),
-          inverse: diffSceneDocuments(current, f.snapshot),
-        },
-        [f.room.id],
-      )
+      const event = pointCommitEvent({ ...local(f.snapshot, current), changedNodeIds }, [f.room.id])
       if (!event) throw new Error('A local semantic commit must produce a Point event')
       expect(event.changedNodeIds).toEqual([f.fridge.id])
       expect(event.isInTargets?.(f.fridge.id)).toBe(true)
@@ -323,16 +315,7 @@ describe('optional node metadata on a semantic commit', () => {
       ]),
     ) as Record<AnyNodeId, AnyNode>
     const current = { ...f.snapshot, nodes, installedPlugins: ['test:plugin'] }
-    const event = pointCommitEvent(
-      {
-        origin: 'local',
-        before: f.snapshot,
-        current,
-        patch: diffSceneDocuments(f.snapshot, current),
-        inverse: diffSceneDocuments(current, f.snapshot),
-      },
-      [f.room.id],
-    )
+    const event = pointCommitEvent(local(f.snapshot, current), [f.room.id])
 
     if (!event) throw new Error('A local semantic commit must produce a Point event')
     expect(event.changedNodeIds).toEqual([])

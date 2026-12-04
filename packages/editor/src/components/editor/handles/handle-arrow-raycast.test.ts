@@ -87,10 +87,7 @@ test('mounted handles disable synchronously during placement drags and restore a
 })
 
 test('hitAreaRaycast is tagged with markPureRaycast so pointer-events stays cached', () => {
-  const probe = markPureRaycast(function probeRaycast(_raycaster, _intersects) {})
-  const pureSymbols = Object.getOwnPropertySymbols(probe)
-  expect(pureSymbols.length).toBeGreaterThan(0)
-  for (const sym of pureSymbols) {
-    expect((hitAreaRaycast as unknown as Record<symbol, unknown>)[sym]).toBe(true)
-  }
+  const marks = Object.getOwnPropertySymbols(markPureRaycast(() => {}))
+  expect(marks.length).toBeGreaterThan(0)
+  for (const mark of marks) expect(Reflect.get(hitAreaRaycast, mark)).toBe(true)
 })

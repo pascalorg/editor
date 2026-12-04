@@ -285,46 +285,40 @@ describe('buildBlockGeometry', () => {
     ).toBe(false)
   })
 
-  for (const textures of [true, false])
-    test(`previews every face of a slot without changing other slots (textures ${textures})`, () => {
+  test.each([true, false])(
+    'previews every face of a slot, other slots untouched (textures %p)',
+    (textures) => {
       const base = BlockNode.parse({ slots: { accent: '#f5f5f5' } })
-      const node = {
-        ...base,
-        topology: {
-          ...base.topology,
-          faces: base.topology.faces.map((face, i) => ({
-            ...face,
-            materialSlot: i === 1 || i === 2 ? 'accent' : 'body',
-          })),
-        },
-      }
+      const faces = base.topology.faces.map((face, i) => ({
+        ...face,
+        materialSlot: i === 1 || i === 2 ? 'accent' : 'body',
+      }))
+      const node = { ...base, topology: { ...base.topology, faces } }
       const group = buildBlockGeometry(node, undefined, 'rendered', textures)
-      const accent = group.children.find((child) => child.userData.slotId === 'accent') as Mesh
-      const body = group.children.find((child) => child.userData.slotId === 'body') as Mesh
-      group.traverse((object) => {
-        object.userData.__fromGeometry = true
-      })
+      group.traverse((object) => Object.assign(object.userData, { __fromGeometry: true }))
+      const [accent, body] = ['accent', 'body'].map(
+        (slot) => group.children.find((child) => child.userData.slotId === slot) as Mesh,
+      )
       const ray = new Ray(new Vector3(0, 10, 0), new Vector3(0, -1, 0))
-      expect(blockPaint.resolveRole({ node, hitObject: accent, materialIndex: 0, ray })).toBe(
+      expect(blockPaint.resolveRole({ node, hitObject: accent!, materialIndex: 0, ray })).toBe(
         'accent',
       )
-      const previous = accent.material,
-        other = body.material
-      const ranges = structuredClone(accent.geometry.userData.blockFaces)
+      const [previous, other] = [accent!.material, body!.material]
+      const ranges = structuredClone(accent!.geometry.userData.blockFaces)
+      const material = { preset: 'custom' as const, properties: { color: '#c2410c' } }
       const restore = blockPaint.applyPreview({
         node,
         role: 'accent',
-        material: { preset: 'custom', properties: { color: '#c2410c' } },
+        material,
         materialPreset: undefined,
         root: group,
-      })
-      expect(restore).toBeFunction()
-      expect(accent.material).not.toBe(previous)
-      expect(body.material).toBe(other)
-      expect(accent.geometry.userData.blockFaces).toEqual(ranges)
-      restore?.()
-      expect(accent.material).toBe(previous)
-    })
+      })!
+      expect([accent!.material !== previous, body!.material === other]).toEqual([true, true])
+      expect(accent!.geometry.userData.blockFaces).toEqual(ranges)
+      restore()
+      expect(accent!.material).toBe(previous)
+    },
+  )
 
   test('rebuilds the extruded topology into additional face triangles', () => {
     const node = BlockNode.parse({ name: 'Box' })

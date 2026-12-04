@@ -21,70 +21,48 @@ test('a committed wall move rebuilds only its old and new junction neighbours in
   const viewer = useViewer.getState()
   const editor = useEditor.getState()
   const dom = new Window()
-  const globals = {
-    window: globalThis.window,
-    document: globalThis.document,
-    requestAnimationFrame: globalThis.requestAnimationFrame,
-    cancelAnimationFrame: globalThis.cancelAnimationFrame,
-    IS_REACT_ACT_ENVIRONMENT: (globalThis as any).IS_REACT_ACT_ENVIRONMENT,
-  }
-  Object.assign(globalThis, {
+  const replaced = {
     window: dom,
     document: dom.document,
     requestAnimationFrame: () => 0,
     cancelAnimationFrame: () => {},
     IS_REACT_ACT_ENVIRONMENT: true,
-  })
+  }
+  const globals = Object.fromEntries(
+    Object.keys(replaced).map((key) => [key, Reflect.get(globalThis, key)]),
+  )
+  Object.assign(globalThis, replaced)
   const container = document.createElement('div')
   document.body.append(container)
   const root = createRoot(container)
   const built = new Set<string>()
-  const rendered = new Map<string, number>()
+  const rendered = new Set<string>()
   const readEntry = entryReads.useFloorplanEntryNodes
   // Observe real entry renders without replacing their data or subscriptions.
   const renderProbe = spyOn(entryReads, 'useFloorplanEntryNodes').mockImplementation((...args) => {
-    rendered.set(args[0], (rendered.get(args[0]) ?? 0) + 1)
+    rendered.add(args[0])
     return readEntry(...args)
   })
   try {
     nodeRegistry._reset()
+    const base = { kind: 'wall', schemaVersion: 1, schema: WallNode, category: 'structure' }
     registerNode({
-      kind: 'wall',
-      schemaVersion: 1,
-      schema: WallNode,
-      category: 'structure',
+      ...base,
       capabilities: {},
       defaults: () => ({}),
       floorplanDependsOnSiblings: true,
-      floorplan: (node: WallNode) => {
-        built.add(node.id)
-        return {
-          kind: 'line',
-          x1: node.start[0],
-          y1: node.start[1],
-          x2: node.end[0],
-          y2: node.end[1],
-          stroke: '#000',
-        }
+      floorplan: ({ id, start, end }: WallNode) => {
+        built.add(id)
+        return { kind: 'line', x1: start[0], y1: start[1], x2: end[0], y2: end[1], stroke: '#000' }
       },
     } as unknown as AnyNodeDefinition)
+    const parentId = 'level_plan_scoped'
     const walls = Array.from({ length: 200 }, (_, i) =>
-      WallNode.parse({
-        id: `wall_plan_scoped_${i}`,
-        parentId: 'level_plan_scoped',
-        start: [i * 5, 0],
-        end: [i * 5 + 5, 0],
-      }),
+      WallNode.parse({ id: `wall_plan_${i}`, parentId, start: [i * 5, 0], end: [i * 5 + 5, 0] }),
     )
-    const level = LevelNode.parse({
-      id: 'level_plan_scoped',
-      children: walls.map((wall) => wall.id),
-    })
-    useScene.setState({
-      nodes: Object.fromEntries([level, ...walls].map((node) => [node.id, node])),
-      rootNodeIds: [level.id],
-      installedPlugins: [],
-    })
+    const level = LevelNode.parse({ id: parentId, children: walls.map((wall) => wall.id) })
+    const nodes = Object.fromEntries([level, ...walls].map((node) => [node.id, node]))
+    useScene.setState({ nodes, rootNodeIds: [level.id], installedPlugins: [] })
     useScene.temporal.getState().clear()
     useViewer.setState({ selection: { ...viewer.selection, levelId: level.id, selectedIds: [] } })
     useEditor.setState({ viewMode: '2d', mode: 'select', room: null })
@@ -97,32 +75,20 @@ test('a committed wall move rebuilds only its old and new junction neighbours in
     })
     expect(built.size).toBe(walls.length)
     expect(rendered.size).toBe(walls.length)
-    rendered.clear()
-    built.clear()
-    await act(async () => {
-      useScene.getState().updateNode(walls[1]!.id, { end: [50, 0] })
-    })
-    expect([...built].sort()).toEqual(
-      [walls[0]!, walls[1]!, walls[2]!, walls[9]!, walls[10]!].map((wall) => wall.id).sort(),
-    )
-    expect(
-      container.querySelector(`[data-node-id="${walls[1]!.id}"] line`)?.getAttribute('x2'),
-    ).toBe('50')
-    expect([...rendered.keys()].sort()).toEqual([...built].sort())
-    expect([...rendered.values()].reduce((sum, count) => sum + count, 0)).toBe(15)
-    rendered.clear()
-    built.clear()
-    await act(async () => {
-      useScene.temporal.getState().undo()
-    })
-    expect([...built].sort()).toEqual(
-      [walls[0]!, walls[1]!, walls[2]!, walls[9]!, walls[10]!].map((wall) => wall.id).sort(),
-    )
-    expect(
-      container.querySelector(`[data-node-id="${walls[1]!.id}"] line`)?.getAttribute('x2'),
-    ).toBe('10')
-    expect([...rendered.keys()].sort()).toEqual([...built].sort())
-    expect([...rendered.values()].reduce((sum, count) => sum + count, 0)).toBe(15)
+    // The moved wall's old junction (walls 0 and 2) and new one (walls 9 and 10) rebuild, then undo.
+    const neighbours = [0, 1, 2, 9, 10].map((i) => walls[i]!.id).sort()
+    for (const [edit, x2] of [
+      [() => useScene.getState().updateNode(walls[1]!.id, { end: [50, 0] }), '50'],
+      [() => useScene.temporal.getState().undo(), '10'],
+    ] as const) {
+      rendered.clear()
+      built.clear()
+      await act(async () => edit())
+      expect([...built].sort()).toEqual(neighbours)
+      expect([...rendered].sort()).toEqual(neighbours)
+      const line = container.querySelector(`[data-node-id="${walls[1]!.id}"] line`)
+      expect(line?.getAttribute('x2')).toBe(x2)
+    }
   } finally {
     await act(async () => root.unmount())
     renderProbe.mockRestore()

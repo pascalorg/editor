@@ -2,46 +2,29 @@ import { expect, test } from 'bun:test'
 import { BackSide, BoxGeometry, DoubleSide, Group } from 'three'
 import { finishGeometryDraft, GeometryMesh, standardMaterial } from './geometry-draft'
 
-function buildSingleMeshHash(configure: (mesh: GeometryMesh, root: Group) => void) {
+type Configure = (mesh: GeometryMesh, root: Group) => unknown
+function draft(configure: Configure = () => {}) {
   const root = new Group()
-  const geometry = new BoxGeometry(1, 1, 1)
-  const material = standardMaterial({ color: '#cccccc' })
-  const mesh = new GeometryMesh(geometry, material)
+  const mesh = new GeometryMesh(new BoxGeometry(1, 1, 1), standardMaterial({ color: '#cccccc' }))
   root.add(mesh)
   configure(mesh, root)
-  return finishGeometryDraft(root, {
-    node: { type: 'test' },
-    detail: 'high',
-    deps: {},
-    depsVersion: '1',
-  })
+  const deps = { node: { type: 'test' }, detail: 'high' as const, deps: {}, depsVersion: '1' }
+  return finishGeometryDraft(root, deps)
 }
+const backSide: Configure = (mesh) => Object.assign(mesh.material, { side: BackSide })
+const blockFaces = [{ faceId: 'f-top', start: 0, count: 6 }]
 
-test('finishGeometryDraft hashes visibility, side, pickRanges, and precomputes bufferHash', () => {
-  const base = buildSingleMeshHash(() => {})
-  expect(base.parts[0]!.bufferHash).toBeString()
-  expect(base.parts[0]!.bufferHash!.length).toBeGreaterThan(0)
+test('a draft precomputes part buffer hashes and records the material side', () => {
+  expect(draft().parts[0]!.bufferHash).toBeString()
+  expect(draft(backSide).parts[0]!.side).toBe('back')
+})
 
-  const hiddenPart = buildSingleMeshHash((mesh) => {
-    mesh.visible = false
-  })
-  const hiddenGroup = buildSingleMeshHash((_mesh, root) => {
-    root.visible = false
-  })
-  const doubleSided = buildSingleMeshHash((mesh) => {
-    mesh.material.side = DoubleSide
-  })
-  const backSided = buildSingleMeshHash((mesh) => {
-    mesh.material.side = BackSide
-  })
-  const withPickRanges = buildSingleMeshHash((mesh) => {
-    mesh.geometry.userData.blockFaces = [{ faceId: 'f-top', start: 0, count: 6 }]
-  })
-
-  expect(hiddenPart.geometryHash).not.toBe(base.geometryHash)
-  expect(hiddenGroup.geometryHash).not.toBe(base.geometryHash)
-  expect(doubleSided.geometryHash).not.toBe(base.geometryHash)
-  expect(backSided.geometryHash).not.toBe(base.geometryHash)
-  expect(backSided.parts[0]!.side).toBe('back')
-  expect(withPickRanges.geometryHash).not.toBe(base.geometryHash)
+test.each<[string, Configure]>([
+  ['a hidden part', (mesh) => Object.assign(mesh, { visible: false })],
+  ['a hidden group', (_, root) => Object.assign(root, { visible: false })],
+  ['a double side', (mesh) => Object.assign(mesh.material, { side: DoubleSide })],
+  ['a back side', backSide],
+  ['pick ranges', (mesh) => Object.assign(mesh.geometry.userData, { blockFaces })],
+])('the geometry hash covers %s', (_, configure) => {
+  expect(draft(configure).geometryHash).not.toBe(draft().geometryHash)
 })

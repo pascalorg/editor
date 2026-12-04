@@ -89,13 +89,8 @@ afterAll(() => {
 
 beforeEach(() => {
   frames.clear()
-  globalThis.requestAnimationFrame = (callback) => {
-    frames.set(++frameId, callback)
-    return frameId
-  }
-  globalThis.cancelAnimationFrame = (id) => {
-    frames.delete(id)
-  }
+  globalThis.requestAnimationFrame = (callback) => frames.set(++frameId, callback) && frameId
+  globalThis.cancelAnimationFrame = (id) => frames.delete(id)
   useInteractionScope.getState().end()
   useScene.temporal.getState().resume()
   ;({ stop } = seedRoundTripScene('building_wall_round_trip', LEVEL))

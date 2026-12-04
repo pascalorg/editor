@@ -426,28 +426,20 @@ test('deferred dirty walls whose rebuild changes nothing stay batched and do not
     rebuilt = []
   })
   try {
-    // Simulate 9 dirty walls (above MIN_BATCH_WALLS=8) where WallSystem deferred them
-    // on frame 1 and only wall_0 actually changed when rebuilt.
-    useScene.setState({
-      dirtyNodes: new Set(walls.slice(0, 9).map((_, index) => `wall_${index}`)),
-    } as never)
+    // Nine deferred dirty walls (above the batch minimum) stay batched while pending rebuild.
+    const nine = walls.slice(0, 9).map((_, index) => `wall_${index}`)
+    useScene.setState({ dirtyNodes: new Set(nine) } as never)
     nowMs = 300
     runFrame()
-    // None of the 9 walls should have been prematurely released while still pending rebuild.
-    expect(walls.every((wall) => !wall.layers.isEnabled(SCENE_LAYER))).toBe(true)
-    expect(root.children.find((child) => child.name === 'wall-batch')).toBe(batch)
-
-    // WallSystem clears dirty marks and notifies all 9 rebuilt walls, where only
-    // wall_0 moved; wall_1..wall_8 rebuilt with identical geometry and stay batched.
+    expect(walls.some((wall) => wall.layers.isEnabled(SCENE_LAYER))).toBe(false)
+    // All nine rebuild but only wall_0 changed: only it leaves the batch; the floor batch stays.
     useScene.setState({ dirtyNodes: new Set() } as never)
     walls[0]!.position.set(1, 0, 0)
-    rebuilt = walls.slice(0, 9).map((_, index) => `wall_${index}`)
+    rebuilt = nine
     nowMs = 320
     runFrame()
-    expect(walls[0]!.layers.isEnabled(SCENE_LAYER)).toBe(true)
-    expect(walls.slice(1).every((wall) => !wall.layers.isEnabled(SCENE_LAYER))).toBe(true)
-
-    // After settle, unbatched count is 1 (< 8), so the existing floor batch stays untouched.
+    const released = walls.map((wall) => wall.layers.isEnabled(SCENE_LAYER))
+    expect(released).toEqual(walls.map((_, i) => i === 0))
     nowMs = 520
     runFrame()
     expect(root.children.find((child) => child.name === 'wall-batch')).toBe(batch)

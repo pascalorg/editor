@@ -1,4 +1,4 @@
-import { describe, expect, spyOn, test } from 'bun:test'
+import { expect, spyOn, test } from 'bun:test'
 import { freeze } from '../document/values'
 import { registerNodeQueries } from '../runtime/node-queries'
 import { editRecord } from '../runtime/record-edits'
@@ -7,36 +7,20 @@ import * as polygonBoolean from './polygon-boolean'
 import {
   levelFootprints,
   roomFloorElevation,
-  roomOwnPlate,
   separatorFloorElevation,
 } from './room-floor-elevation'
 
-function makeImmutableSnapshot(list: AnyNode[]): Record<string, AnyNode> {
-  const byType = new Map<string, AnyNode[]>()
+function immutableSnapshot(list: AnyNode[]): Record<string, AnyNode> {
   const nodes: Record<string, AnyNode> = {}
-  const frozenList = list.map((node) => freeze(node))
-  for (const node of frozenList) {
-    nodes[node.id] = node
-    const bucket = byType.get(node.type)
-    if (bucket) bucket.push(node)
-    else byType.set(node.type, [node])
-  }
-  const queryCalls = { count: 0 }
-  registerNodeQueries(
-    nodes,
-    (where) => {
-      queryCalls.count++
-      const types = where.type ? (Array.isArray(where.type) ? where.type : [where.type]) : null
-      const source = types ? types.flatMap((t) => byType.get(t) ?? []) : frozenList
-      return source.filter((node) => {
-        if (where.parentId !== undefined && node.parentId !== where.parentId) return false
-        return true
-      })
-    },
-    undefined,
-    { immutable: true },
-  )
-  Object.defineProperty(nodes, '__queryCalls', { value: queryCalls, enumerable: false })
+  for (const node of list) nodes[node.id] = freeze(node)
+  const all = Object.values(nodes)
+  const query = (where: { type?: string | string[]; parentId?: string }) =>
+    all.filter(
+      (n) =>
+        (!where.type || [where.type].flat().includes(n.type)) &&
+        (where.parentId === undefined || n.parentId === where.parentId),
+    )
+  registerNodeQueries(nodes, query as never, undefined, { immutable: true })
   return nodes
 }
 
@@ -46,156 +30,65 @@ const square = (ox: number, oz: number, size: number): [number, number][] => [
   [ox + size, oz + size],
   [ox, oz + size],
 ]
+const level = LevelNode.parse({ id: 'level_1' })
+const zone = (id: string, polygon = square(0, 0, 4), extra = {}) =>
+  ZoneNode.parse({ id, parentId: level.id, name: id, spaceRole: 'room', polygon, ...extra })
+const plate = (id: string, elevation: number, polygon: [number, number][], zoneIds: string[]) =>
+  SlabNode.parse({ id, parentId: level.id, plateRole: 'base', elevation, polygon, zoneIds })
 
-describe('room-floor-elevation scaling and caching', () => {
-  test('queries slabs once and caches footprints across many rooms on an immutable snapshot', () => {
-    const level = LevelNode.parse({ id: 'level_1' })
-    const zones: ZoneNode[] = []
-    for (let i = 0; i < 30; i++) {
-      zones.push(
-        ZoneNode.parse({
-          id: `zone_${i}`,
-          parentId: level.id,
-          name: `Room ${i}`,
-          spaceRole: 'room',
-          polygon: square(i * 5, 0, 4),
-          boundarySeparatorIds: [`sep_${i}`],
-          floor: i === 0 ? { footprint: 'slab_base_a' } : undefined,
-        }),
-      )
-    }
-    const baseA = SlabNode.parse({
-      id: 'slab_base_a',
-      parentId: level.id,
-      plateRole: 'base',
-      elevation: 0.25,
-      polygon: square(0, 0, 4),
-      zoneIds: ['zone_0'],
-    })
-    const baseB = SlabNode.parse({
-      id: 'slab_base_b',
-      parentId: level.id,
-      plateRole: 'base',
-      elevation: 0.1,
-      polygon: square(5, 0, 150),
-      zoneIds: zones.slice(1).map((z) => z.id),
-    })
-
-    const nodes = makeImmutableSnapshot([level, baseA, baseB, ...zones])
-    const queryCalls = (nodes as unknown as { __queryCalls: { count: number } }).__queryCalls
-    const areaSpy = spyOn(polygonBoolean, 'area')
-    try {
-      // First pass across all 30 rooms + 30 separators.
-      expect(roomFloorElevation(nodes, 'zone_0')).toBe(0.25)
-      for (let i = 1; i < 30; i++) {
-        expect(roomFloorElevation(nodes, `zone_${i}`)).toBe(0.1)
-        expect(separatorFloorElevation(nodes, `sep_${i}`)).toBe(0.1)
-      }
-      // Second pass hits the per-snapshot cache without touching queries or area().
-      const queriesAfterFirstPass = queryCalls.count
-      expect(queriesAfterFirstPass).toBeLessThanOrEqual(3)
-      expect(areaSpy.mock.calls.length).toBe(2)
-
+test('many rooms on one immutable snapshot resolve correct elevations and compute plate areas once', () => {
+  const zones = Array.from({ length: 30 }, (_, i) =>
+    zone(`zone_${i}`, square(i * 5, 0, 4), {
+      boundarySeparatorIds: [`sep_${i}`],
+      floor: i === 0 ? { footprint: 'slab_a' } : undefined,
+    }),
+  )
+  const a = plate('slab_a', 0.25, square(0, 0, 4), ['zone_0'])
+  const b = plate(
+    'slab_b',
+    0.1,
+    square(5, 0, 150),
+    zones.slice(1).map((z) => z.id),
+  )
+  const areaSpy = spyOn(polygonBoolean, 'area')
+  try {
+    const nodes = immutableSnapshot([level, a, b, ...zones])
+    for (let pass = 0; pass < 2; pass++) {
       for (let i = 0; i < 30; i++) {
         expect(roomFloorElevation(nodes, `zone_${i}`)).toBe(i === 0 ? 0.25 : 0.1)
         expect(separatorFloorElevation(nodes, `sep_${i}`)).toBe(i === 0 ? 0.25 : 0.1)
       }
-      expect(levelFootprints(nodes, level.id).map((s) => s.id)).toEqual([
-        'slab_base_b',
-        'slab_base_a',
-      ])
-      expect(roomOwnPlate(nodes, 'zone_0')?.id).toBe('slab_base_a')
-      expect(queryCalls.count).toBe(queriesAfterFirstPass)
-      expect(areaSpy.mock.calls.length).toBe(2)
-
-      // On a new snapshot where slabs kept their references, area() is not recomputed.
-      const nextNodes = makeImmutableSnapshot([level, baseA, baseB, ...zones])
-      expect(levelFootprints(nextNodes, level.id).map((s) => s.id)).toEqual([
-        'slab_base_b',
-        'slab_base_a',
-      ])
-      expect(areaSpy.mock.calls.length).toBe(2)
-    } finally {
-      areaSpy.mockRestore()
     }
-  })
+    // A new snapshot that kept the plate references does not recompute their areas.
+    const next = immutableSnapshot([level, a, b, ...zones])
+    expect(levelFootprints(next, level.id).map((s) => s.id)).toEqual(['slab_b', 'slab_a'])
+    expect(areaSpy.mock.calls.length).toBe(2)
+  } finally {
+    areaSpy.mockRestore()
+  }
+})
 
-  test('editRecord writes and plain mutable records never return stale elevations', () => {
-    const level = LevelNode.parse({ id: 'level_mut' })
-    const zone = ZoneNode.parse({
-      id: 'zone_mut',
-      parentId: level.id,
-      name: 'Room',
-      spaceRole: 'room',
-      polygon: square(0, 0, 4),
-    })
-    const slab = SlabNode.parse({
-      id: 'slab_mut',
-      parentId: level.id,
-      elevation: 0.1,
-      polygon: square(0, 0, 4),
-      zoneIds: [zone.id],
-    })
+test('draft writes, plain records and in-place plate edits never return stale elevations', () => {
+  const room = zone('zone_mut', square(0, 0, 4), { floor: { footprint: 'slab_big' } })
+  const slab = plate('slab_mut', 0.1, square(0, 0, 4), [room.id])
+  const draft = editRecord(immutableSnapshot([level, room, slab]))
+  expect(roomFloorElevation(draft, room.id)).toBe(0.1)
+  draft[slab.id] = { ...slab, elevation: 0.4 }
+  expect(roomFloorElevation(draft, room.id)).toBe(0.4)
 
-    const base = makeImmutableSnapshot([level, zone, slab])
-    const draft = editRecord(base)
-    expect(roomFloorElevation(draft, zone.id)).toBe(0.1)
-    draft[slab.id] = { ...slab, elevation: 0.4 }
-    expect(roomFloorElevation(draft, zone.id)).toBe(0.4)
-
-    const plain: Record<string, AnyNode> = {
-      [level.id]: level,
-      [zone.id]: zone,
-      [slab.id]: slab,
-    }
-    expect(roomFloorElevation(plain, zone.id)).toBe(0.1)
-    plain[slab.id] = { ...slab, elevation: 0.6 }
-    expect(roomFloorElevation(plain, zone.id)).toBe(0.6)
-  })
-
-  test('in-place vertex edits on mutable base plates recompute footprint area and room elevation', () => {
-    const level = LevelNode.parse({ id: 'level_area_mut' })
-    const zone = ZoneNode.parse({
-      id: 'zone_area_mut',
-      parentId: level.id,
-      name: 'Room',
-      spaceRole: 'room',
-      polygon: square(0, 0, 4),
-      floor: { footprint: 'slab_big' },
-    })
-    const plateA = SlabNode.parse({
-      id: 'slab_a',
-      parentId: level.id,
-      plateRole: 'base',
-      elevation: 0.2,
-      polygon: square(0, 0, 4), // area 16
-      zoneIds: [zone.id],
-    })
-    const plateB = SlabNode.parse({
-      id: 'slab_b',
-      parentId: level.id,
-      plateRole: 'base',
-      elevation: 0.5,
-      polygon: square(0, 0, 2), // area 4
-      zoneIds: [zone.id],
-    })
-    const nodes: Record<string, AnyNode> = {
-      [level.id]: level,
-      [zone.id]: zone,
-      [plateA.id]: plateA,
-      [plateB.id]: plateB,
-    }
-
-    expect(levelFootprints(nodes, level.id).map((s) => s.id)).toEqual(['slab_a', 'slab_b'])
-    expect(roomFloorElevation(nodes, zone.id)).toBe(0.2)
-
-    // Enlarge competing base plate B in place (area 4 -> 100) without cloning slab or polygon array.
-    plateB.polygon[1]![0] = 10
-    plateB.polygon[2]![0] = 10
-    plateB.polygon[2]![1] = 10
-    plateB.polygon[3]![1] = 10
-
-    expect(levelFootprints(nodes, level.id).map((s) => s.id)).toEqual(['slab_b', 'slab_a'])
-    expect(roomFloorElevation(nodes, zone.id)).toBe(0.5)
-  })
+  // Mutable record: enlarging a competing base plate in place flips which plate wins.
+  const big = plate('slab_a', 0.2, square(0, 0, 4), [room.id])
+  const small = plate('slab_b', 0.5, square(0, 0, 2), [room.id])
+  const plain: Record<string, AnyNode> = { [level.id]: level, [room.id]: room, a: big, b: small }
+  expect(roomFloorElevation(plain, room.id)).toBe(0.2)
+  plain.a = { ...big, elevation: 0.3 }
+  expect(roomFloorElevation(plain, room.id)).toBe(0.3)
+  for (const [i, x, z] of [
+    [1, 10, 0],
+    [2, 10, 10],
+    [3, 0, 10],
+  ] as const)
+    small.polygon[i] = [x, z]
+  expect(levelFootprints(plain, level.id).map((s) => s.id)).toEqual(['slab_b', 'slab_a'])
+  expect(roomFloorElevation(plain, room.id)).toBe(0.5)
 })

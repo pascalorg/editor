@@ -64,18 +64,8 @@ describe('shape identity', () => {
   test('rejects values that JSON would erase or silently change', () => {
     const cyclic: Record<string, JsonValue> = {}
     cyclic.self = cyclic
-    for (const value of [
-      NaN,
-      Infinity,
-      undefined,
-      () => 1,
-      new Date(),
-      cyclic,
-      [undefined],
-      Array(2),
-    ]) {
-      expect(() => hash(value as JsonValue)).toThrow()
-    }
+    const values = [NaN, Infinity, undefined, () => 1, new Date(), cyclic, [undefined], Array(2)]
+    for (const value of values) expect(() => hash(value as JsonValue)).toThrow()
   })
   test('geometryBufferHash distinguishes index presence and index element width', () => {
     const base = triangle().parts[0]!
@@ -137,128 +127,39 @@ describe('buffer ownership and validation', () => {
     result.bounds = [0, 0, 0, 1, 1, 0]
     expect(() => validateGeometryResult(result)).toThrow('bounds')
   })
-  const invalid: [string, (r: PlainGeometryResult) => void][] = [
-    [
-      'non-finite position',
-      (r) => {
-        r.parts[0]!.positions[0] = NaN
-      },
-    ],
-    [
-      'non-finite normal',
-      (r) => {
-        r.parts[0]!.normals[0] = Infinity
-      },
-    ],
-    [
-      'non-finite UV',
-      (r) => {
-        r.parts[0]!.uvs![0] = Infinity
-      },
-    ],
-    [
-      'normal count',
-      (r) => {
-        r.parts[0]!.normals = new Float32Array(3)
-      },
-    ],
-    [
-      'UV count',
-      (r) => {
-        r.parts[0]!.uvs2 = new Float32Array(2)
-      },
-    ],
-    [
-      'index outside vertex buffer',
-      (r) => {
-        r.parts[0]!.indices![2] = 3
-      },
-    ],
-    [
-      'incomplete triangle',
-      (r) => {
-        r.parts[0]!.indices = new Uint16Array([0, 1])
-      },
-    ],
-    [
-      'range outside index buffer',
-      (r) => {
-        r.parts[0]!.pickRanges = [{ start: 3, count: 3, subId: 'bad' }]
-      },
-    ],
-    [
-      'range inside triangle',
-      (r) => {
-        r.parts[0]!.pickRanges = [{ start: 1, count: 2, subId: 'bad' }]
-      },
-    ],
-    [
-      'part bounds',
-      (r) => {
-        r.parts[0]!.bounds = [0, 0, 0, 0.5, 1, 0]
-      },
-    ],
-    [
-      'inverted bounds',
-      (r) => {
-        r.bounds = [1, 0, 0, 0, 1, 0]
-      },
-    ],
-    [
-      'non-finite bounds',
-      (r) => {
-        r.bounds = [0, 0, 0, Infinity, 1, 0]
-      },
-    ],
-    [
-      'short matrix',
-      (r) => {
-        r.parts[0]!.localMatrix = new Float64Array(4)
-      },
-    ],
-    [
-      'projective matrix',
-      (r) => {
-        r.parts[0]!.localMatrix = new Float64Array(16)
-      },
-    ],
-    [
-      'duplicate part ID',
-      (r) => {
-        r.parts = [r.parts[0]!, r.parts[0]!]
-      },
-    ],
-    [
-      'undeclared slot',
-      (r) => {
-        r.parts[0]!.materialSlot = 'missing'
-      },
-    ],
+  type Part = PlainGeometryResult['parts'][number]
+  const range = (start: number, count: number) => ({ pickRanges: [{ start, count, subId: 'x' }] })
+  test.each<[string, (r: PlainGeometryResult, p: Part) => unknown]>([
+    ['non-finite position', (_, p) => Object.assign(p.positions, [NaN])],
+    ['non-finite normal', (_, p) => Object.assign(p.normals, [Infinity])],
+    ['non-finite UV', (_, p) => Object.assign(p.uvs!, [Infinity])],
+    ['normal count', (_, p) => Object.assign(p, { normals: new Float32Array(3) })],
+    ['UV count', (_, p) => Object.assign(p, { uvs2: new Float32Array(2) })],
+    ['index outside vertex buffer', (_, p) => Object.assign(p.indices!, { 2: 3 })],
+    ['incomplete triangle', (_, p) => Object.assign(p, { indices: new Uint16Array([0, 1]) })],
+    ['range outside index buffer', (_, p) => Object.assign(p, range(3, 3))],
+    ['range inside triangle', (_, p) => Object.assign(p, range(1, 2))],
+    ['part bounds', (_, p) => Object.assign(p, { bounds: [0, 0, 0, 0.5, 1, 0] })],
+    ['inverted bounds', (r) => Object.assign(r, { bounds: [1, 0, 0, 0, 1, 0] })],
+    ['non-finite bounds', (r) => Object.assign(r, { bounds: [0, 0, 0, Infinity, 1, 0] })],
+    ['short matrix', (_, p) => Object.assign(p, { localMatrix: new Float64Array(4) })],
+    ['projective matrix', (_, p) => Object.assign(p, { localMatrix: new Float64Array(16) })],
+    ['duplicate part ID', (r, p) => Object.assign(r, { parts: [p, p] })],
+    ['undeclared slot', (_, p) => Object.assign(p, { materialSlot: 'missing' })],
     [
       'non-finite material parameter',
-      (r) => {
-        r.materialSlots[0]!.default!.opacity = NaN
-      },
+      (r) => Object.assign(r.materialSlots[0]!.default!, { opacity: NaN }),
     ],
-    [
-      'invalid generation',
-      (r) => {
-        r.previewGeneration = -1
-      },
-    ],
+    ['invalid generation', (r) => Object.assign(r, { previewGeneration: -1 })],
     [
       'shared buffer',
-      (r) => {
-        r.parts[0]!.positions = new Float32Array(new SharedArrayBuffer(36))
-      },
+      (_, p) => Object.assign(p, { positions: new Float32Array(new SharedArrayBuffer(36)) }),
     ],
-  ]
-  for (const [name, corrupt] of invalid)
-    test(`rejects ${name}`, () => {
-      const result = triangle()
-      corrupt(result)
-      expect(() => validateGeometryResult(result)).toThrow()
-    })
+  ])('rejects %s', (_, corrupt) => {
+    const result = triangle()
+    corrupt(result, result.parts[0]!)
+    expect(() => validateGeometryResult(result)).toThrow()
+  })
   test('allows non-indexed triangles and an empty result', () => {
     const result = triangle()
     result.parts[0]!.indices = undefined

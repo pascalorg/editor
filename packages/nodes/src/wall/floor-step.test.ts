@@ -1,9 +1,15 @@
-import { afterEach, expect, test } from 'bun:test'
+import { afterEach, expect, spyOn, test } from 'bun:test'
 import {
+  type AnyNode,
   computeWallSlabSupport,
+  ItemNode,
+  SlabNode,
   spatialGridManager,
+  useLiveNodeOverrides,
   useScene,
+  WallNode,
   type WallTrimConfig,
+  ZoneNode,
 } from '@pascal-app/core'
 import { floorStepFixture } from '../../../core/src/systems/slab/__fixtures__/floor-step'
 import { createSlabDependencyTracker } from '../slab/dependency-tracker'
@@ -115,77 +121,63 @@ test('unrelated live transforms and scene edits do not recompute wall support', 
   }
 })
 
-test('editing one room slab recomputes wall support only for walls near that slab', async () => {
-  const { spyOn } = await import('bun:test')
-  const { ItemNode, LevelNode, SlabNode, WallNode, ZoneNode } = await import('@pascal-app/core')
-  const levelId = 'level_many_rooms'
-  const nodes: Record<string, import('@pascal-app/core').AnyNode> = {}
-  const childIds: string[] = []
-  const slabs: import('@pascal-app/core').SlabNode[] = []
-  // 8 separated 4x4 rooms placed 10 m apart (32 walls total).
-  for (let r = 0; r < 8; r++) {
-    const ox = r * 10
-    const corners: [number, number][] = [
-      [ox, 0],
-      [ox + 4, 0],
-      [ox + 4, 4],
-      [ox, 4],
-    ]
-    const wallIds: string[] = []
-    for (let i = 0; i < 4; i++) {
-      const w = WallNode.parse({
-        id: `wall_r${r}_${i}`,
-        parentId: levelId,
-        start: corners[i],
-        end: corners[(i + 1) % 4],
-      })
-      nodes[w.id] = w
-      childIds.push(w.id)
-      wallIds.push(w.id)
-    }
-    const zone = ZoneNode.parse({
-      id: `zone_r${r}`,
-      parentId: levelId,
-      name: `Room ${r}`,
-      spaceRole: 'room',
-      polygon: corners,
-      boundaryWallIds: wallIds,
-    })
-    const slab = SlabNode.parse({
-      id: `slab_r${r}`,
-      parentId: levelId,
-      elevation: 0.05,
-      polygon: corners,
-      zoneIds: [zone.id],
-    })
-    nodes[zone.id] = zone
-    nodes[slab.id] = slab
-    childIds.push(zone.id, slab.id)
-    slabs.push(slab)
+const farRing = [20, 24, 24, 20].map((x, i): [number, number] => [x, i < 2 ? 0 : 4])
+// The separated two-room step scene as base plates, plus a disconnected room 20 m away that has
+// its own plate, or (`sharedLift`) shares the low room's plate with an automatic floor lift.
+function farRoomScene(sharedLift = false) {
+  const fx = floorStepFixture(true)
+  const parentId = fx.level.id
+  const farWalls = farRing.map((start, i) =>
+    WallNode.parse({ id: `wall_far_${i}`, parentId, start, end: farRing[(i + 1) % 4] }),
+  )
+  const farZone = ZoneNode.parse({
+    id: 'zone_far',
+    parentId,
+    name: 'Far',
+    spaceRole: 'room',
+    enclosureStatus: 'enclosed',
+    polygon: farRing,
+    floor: sharedLift ? undefined : { elevation: 0.15 },
+  })
+  const slabs: SlabNode[] = fx.slabs.map((slab, i) =>
+    sharedLift && i === 1
+      ? { ...slab, plateRole: 'base', floorHeight: 0.55, zoneIds: [...slab.zoneIds!, farZone.id] }
+      : { ...slab, plateRole: 'base' },
+  )
+  if (!sharedLift) {
+    const farSlab = { plateRole: 'base', boundary: 'auto', elevation: 0.15, polygon: farRing }
+    slabs.push(SlabNode.parse({ id: 'slab_far', parentId, zoneIds: [farZone.id], ...farSlab }))
   }
-  const level = LevelNode.parse({ id: levelId, children: childIds })
-  nodes[level.id] = level
-
+  const added = [...farWalls, farZone, ...slabs]
+  const children = [...new Set([...fx.level.children, ...added.map((node) => node.id)])]
+  const level = { ...fx.level, children }
+  const nodes: Record<string, AnyNode> = {
+    ...fx.nodes,
+    ...Object.fromEntries(added.map((node) => [node.id, node])),
+    [level.id]: level,
+  }
   useScene.setState({ nodes, dirtyNodes: new Set([level.id]) })
-  for (const node of Object.values(nodes)) spatialGridManager.handleNodeCreated(node, levelId)
+  for (const node of Object.values(nodes)) spatialGridManager.handleNodeCreated(node, level.id)
   updateWallTreatmentLevels()
+  const walls = [...fx.walls, ...farWalls]
+  const supports = () => useWallTreatmentLevelData.getState().byLevelId.get(level.id)!.supports!
+  const fresh = (wall: WallNode, edit: Record<string, AnyNode>) =>
+    computeWallSlabSupport(wall, slabs, walls, undefined, undefined, 0, { ...nodes, ...edit })
+  return { ...fx, nodes, level, walls, slabs, supports, fresh }
+}
 
+test('unrelated children and a far slab edit recompute only the walls near that slab', () => {
+  const { nodes, level, slabs } = farRoomScene()
   const spy = spyOn(spatialGridManager, 'getSlabSupportForWall')
   try {
-    // Adding an unrelated item to level.children recomputes zero walls.
-    const item = ItemNode.parse({
-      id: 'item_unrelated',
-      parentId: levelId,
-      position: [1, 0, 1],
-      asset: {
-        id: 'chair',
-        category: 'furniture',
-        name: 'Chair',
-        thumbnail: '/chair.png',
-        src: '/chair.glb',
-        dimensions: [0.5, 0.8, 0.5],
-      },
-    })
+    const asset = {
+      id: 'chair',
+      category: 'furniture',
+      name: 'Chair',
+      thumbnail: '/c.png',
+      src: '/c.glb',
+    }
+    const item = ItemNode.parse({ id: 'item_unrelated', parentId: level.id, asset })
     const withItem = {
       ...nodes,
       [item.id]: item,
@@ -194,12 +186,9 @@ test('editing one room slab recomputes wall support only for walls near that sla
     useScene.setState({ nodes: withItem, dirtyNodes: new Set() })
     updateWallTreatmentLevels()
     expect(spy).toHaveBeenCalledTimes(0)
-
-    // Raising room 0's slab recomputes only room 0's 4 walls, not the other 28 walls.
-    const raised = { ...slabs[0]!, elevation: 0.35 }
-    const nextNodes = { ...withItem, [raised.id]: raised }
-    useScene.setState({ nodes: nextNodes, dirtyNodes: new Set() })
-    spatialGridManager.handleNodeUpdated(raised, levelId)
+    const raised = { ...slabs.at(-1)!, elevation: 0.35 }
+    useScene.setState({ nodes: { ...withItem, [raised.id]: raised }, dirtyNodes: new Set() })
+    spatialGridManager.handleNodeUpdated(raised, level.id)
     updateWallTreatmentLevels()
     expect(spy).toHaveBeenCalledTimes(4)
   } finally {
@@ -207,214 +196,51 @@ test('editing one room slab recomputes wall support only for walls near that sla
   }
 })
 
-test('shortening or removing a room separator invalidates the far exterior wall face datum', async () => {
-  const { useLiveNodeOverrides, LevelNode, SlabNode, WallNode, ZoneNode } = await import(
-    '@pascal-app/core'
-  )
-  const { walls, boundary, zones, slabs, level, nodes } = floorStepFixture(true)
-  const baseSlabs = slabs.map((slab) => ({ ...slab, plateRole: 'base' as const }))
-  // Add an unrelated disconnected room 20 m away to verify topology invalidation stays scoped to affected rooms.
-  const farCorners: [number, number][] = [
-    [20, 0],
-    [24, 0],
-    [24, 4],
-    [20, 4],
-  ]
-  const farWalls = farCorners.map((start, i) =>
-    WallNode.parse({
-      id: `wall_far_${i}`,
-      parentId: level.id,
-      start,
-      end: farCorners[(i + 1) % 4],
-      thickness: 0.2,
-    }),
-  )
-  const farZone = ZoneNode.parse({
-    id: 'zone_far',
-    parentId: level.id,
-    name: 'Far Room',
-    spaceRole: 'room',
-    enclosureStatus: 'enclosed',
-    polygon: farCorners,
-    floor: { elevation: 0.15 },
-  })
-  const farSlab = SlabNode.parse({
-    id: 'slab_far',
-    parentId: level.id,
-    plateRole: 'base',
-    boundary: 'auto',
-    zoneIds: [farZone.id],
-    elevation: 0.15,
-    thickness: 0.1,
-    polygon: farCorners,
-  })
-  const nextLevel = LevelNode.parse({
-    ...level,
-    children: [...level.children, ...farWalls.map((w) => w.id), farZone.id, farSlab.id],
-  })
-  const baseNodes: Record<string, import('@pascal-app/core').AnyNode> = {
-    ...nodes,
-    [nextLevel.id]: nextLevel,
-    [baseSlabs[0]!.id]: baseSlabs[0]!,
-    [baseSlabs[1]!.id]: baseSlabs[1]!,
-    ...Object.fromEntries(farWalls.map((w) => [w.id, w])),
-    [farZone.id]: farZone,
-    [farSlab.id]: farSlab,
-  }
-  const farWall = walls[1]! // [8, 0] -> [8, 4], 4 m away from separator at x = 4
-
-  useScene.setState({ nodes: baseNodes, dirtyNodes: new Set([nextLevel.id]) })
-  for (const node of Object.values(baseNodes)) {
-    spatialGridManager.handleNodeCreated(node, nextLevel.id)
-  }
-
-  const { spyOn } = await import('bun:test')
+test('shortening or removing a room separator updates the far exterior wall face datum', () => {
+  const { nodes, level, walls, boundary, supports, fresh } = farRoomScene()
+  const farWall = walls[1]! // x = 8, faces the low room (-0.4 m)
+  const datum = () => supports().get(farWall.id)!.faceDatum.a[0]!.elevation
+  expect(datum()).toBeCloseTo(-0.4, 6)
+  const spy = spyOn(spatialGridManager, 'getSlabSupportForWall')
   try {
+    // A shortened separator merges both rooms; the higher room wins the tie-break.
+    useLiveNodeOverrides.getState().set(boundary.id, { end: [4, 2] })
+    useScene.setState({ dirtyNodes: new Set() })
     updateWallTreatmentLevels()
-    const initialSupport = useWallTreatmentLevelData
-      .getState()
-      .byLevelId.get(nextLevel.id)!
-      .supports!.get(farWall.id)!
-    // Face a of [8,0]->[8,4] faces interior (-x) into zone_step_1 (-0.4 m).
-    expect(initialSupport.faceDatum.a[0]!.elevation).toBeCloseTo(-0.4, 6)
-
-    const spy = spyOn(spatialGridManager, 'getSlabSupportForWall')
-    try {
-      // Shorten the separator via live override so the two rooms merge into one 8x4 room
-      // (tie-break selects zone_step_0 at +0.05 m).
-      useLiveNodeOverrides.getState().set(boundary.id, { end: [4, 2] })
-      useScene.setState({ dirtyNodes: new Set() })
-      updateWallTreatmentLevels()
-
-      const shortenedSupport = useWallTreatmentLevelData
-        .getState()
-        .byLevelId.get(nextLevel.id)!
-        .supports!.get(farWall.id)!
-      const freshShortened = computeWallSlabSupport(
-        farWall,
-        [...baseSlabs, farSlab],
-        [...walls, ...farWalls],
-        undefined,
-        undefined,
-        0,
-        {
-          ...baseNodes,
-          [boundary.id]: { ...boundary, end: [4, 2] as [number, number] },
-        },
-      )
-      expect(shortenedSupport.faceDatum.a[0]!.elevation).toBeCloseTo(0.05, 6)
-      expect(shortenedSupport.faceDatum.a[0]!.elevation).toBeCloseTo(
-        freshShortened.faceDatum.a[0]!.elevation,
-        6,
-      )
-      // Only the 4 walls of the merged room recomputed; the 4 walls of the far disconnected room were reused.
-      expect(spy).toHaveBeenCalledTimes(4)
-
-      // Clear override: rooms split again and far exterior wall returns to -0.4 m.
-      useLiveNodeOverrides.getState().clear(boundary.id)
-      updateWallTreatmentLevels()
-      const restoredSupport = useWallTreatmentLevelData
-        .getState()
-        .byLevelId.get(nextLevel.id)!
-        .supports!.get(farWall.id)!
-      expect(restoredSupport.faceDatum.a[0]!.elevation).toBeCloseTo(-0.4, 6)
-
-      // Remove the separator from the scene completely: far exterior wall updates to +0.05 m.
-      const withoutSepNodes = { ...baseNodes }
-      delete withoutSepNodes[boundary.id]
-      withoutSepNodes[nextLevel.id] = {
-        ...nextLevel,
-        children: nextLevel.children.filter((id) => id !== boundary.id),
-      }
-      spy.mockClear()
-      useScene.setState({ nodes: withoutSepNodes, dirtyNodes: new Set() })
-      updateWallTreatmentLevels()
-
-      const removedSupport = useWallTreatmentLevelData
-        .getState()
-        .byLevelId.get(nextLevel.id)!
-        .supports!.get(farWall.id)!
-      expect(removedSupport.faceDatum.a[0]!.elevation).toBeCloseTo(0.05, 6)
-      expect(spy).toHaveBeenCalledTimes(4)
-    } finally {
-      spy.mockRestore()
-    }
+    const shortened = fresh(farWall, { [boundary.id]: { ...boundary, end: [4, 2] } as AnyNode })
+    expect(datum()).toBeCloseTo(0.05, 6)
+    expect(datum()).toBeCloseTo(shortened.faceDatum.a[0]!.elevation, 6)
+    expect(spy).toHaveBeenCalledTimes(4) // the merged room's walls, not the far room's
+    useLiveNodeOverrides.getState().clear(boundary.id)
+    updateWallTreatmentLevels()
+    expect(datum()).toBeCloseTo(-0.4, 6)
+    const { [boundary.id]: _removed, ...withoutSeparator } = nodes
+    const children = level.children.filter((id) => id !== boundary.id)
+    spy.mockClear()
+    const next = { ...withoutSeparator, [level.id]: { ...level, children } }
+    useScene.setState({ nodes: next, dirtyNodes: new Set() })
+    updateWallTreatmentLevels()
+    expect(datum()).toBeCloseTo(0.05, 6)
+    expect(spy).toHaveBeenCalledTimes(4)
   } finally {
+    spy.mockRestore()
     useLiveNodeOverrides.getState().clearAll()
   }
 })
 
-test('a topology change recomputes the level when a base plate lift is automatic', async () => {
-  const { useLiveNodeOverrides, LevelNode, WallNode, ZoneNode } = await import('@pascal-app/core')
-  const { walls: roomWalls, boundary, slabs, level, nodes } = floorStepFixture(true)
-  // A disconnected room 20 m away shares the right room's plate, so the topology edit below
-  // touches none of its walls directly.
-  const farCorners: [number, number][] = [
-    [20, 0],
-    [24, 0],
-    [24, 4],
-    [20, 4],
-  ]
-  const farWalls = farCorners.map((start, i) =>
-    WallNode.parse({
-      id: `wall_far_${i}`,
-      parentId: level.id,
-      start,
-      end: farCorners[(i + 1) % 4],
-      thickness: 0.2,
-    }),
-  )
-  const farZone = ZoneNode.parse({
-    id: 'zone_far',
-    parentId: level.id,
-    name: 'Far Room',
-    spaceRole: 'room',
-    enclosureStatus: 'enclosed',
-    polygon: farCorners,
-  })
-  // floorHeight without referenceFloorElevation: the lift follows room topology.
-  const liftedSlabs = slabs.map((slab, i) => ({
-    ...slab,
-    plateRole: 'base' as const,
-    ...(i === 1 ? { floorHeight: 0.55, zoneIds: [...(slab.zoneIds ?? []), farZone.id] } : {}),
-  }))
-  const nextLevel = LevelNode.parse({
-    ...level,
-    children: [...level.children, ...farWalls.map((w) => w.id), farZone.id],
-  })
-  const walls = [...roomWalls, ...farWalls]
-  const baseNodes: Record<string, import('@pascal-app/core').AnyNode> = {
-    ...nodes,
-    [nextLevel.id]: nextLevel,
-    ...Object.fromEntries(liftedSlabs.map((slab) => [slab.id, slab])),
-    ...Object.fromEntries(farWalls.map((w) => [w.id, w])),
-    [farZone.id]: farZone,
-  }
-  useScene.setState({ nodes: baseNodes, dirtyNodes: new Set([nextLevel.id]) })
-  for (const node of Object.values(baseNodes))
-    spatialGridManager.handleNodeCreated(node, nextLevel.id)
-
-  const { spyOn } = await import('bun:test')
+test('a topology change recomputes the level when a base plate lift is automatic', () => {
+  const { walls, boundary, supports, fresh } = farRoomScene(true)
+  const spy = spyOn(spatialGridManager, 'getSlabSupportForWall')
   try {
+    useLiveNodeOverrides.getState().set(boundary.id, { end: [4, 2] })
+    useScene.setState({ dirtyNodes: new Set() })
     updateWallTreatmentLevels()
-    const spy = spyOn(spatialGridManager, 'getSlabSupportForWall')
-    try {
-      useLiveNodeOverrides.getState().set(boundary.id, { end: [4, 2] })
-      useScene.setState({ dirtyNodes: new Set() })
-      updateWallTreatmentLevels()
-      const supports = useWallTreatmentLevelData.getState().byLevelId.get(nextLevel.id)!.supports!
-      expect(spy).toHaveBeenCalledTimes(walls.length)
-      for (const wall of walls) {
-        const fresh = computeWallSlabSupport(wall, liftedSlabs, walls, undefined, undefined, 0, {
-          ...baseNodes,
-          [boundary.id]: { ...boundary, end: [4, 2] as [number, number] },
-        })
-        expect(supports.get(wall.id)!.faceDatum).toEqual(fresh.faceDatum)
-      }
-    } finally {
-      spy.mockRestore()
-    }
+    expect(spy).toHaveBeenCalledTimes(walls.length)
+    const edit = { [boundary.id]: { ...boundary, end: [4, 2] } as AnyNode }
+    for (const wall of walls)
+      expect(supports().get(wall.id)!.faceDatum).toEqual(fresh(wall, edit).faceDatum)
   } finally {
+    spy.mockRestore()
     useLiveNodeOverrides.getState().clearAll()
   }
 })

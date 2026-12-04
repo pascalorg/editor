@@ -231,65 +231,31 @@ describe('a wall T-joined into a wall body', () => {
 })
 
 describe('getAdjacentWallIds', () => {
-  function naiveAdjacent(allWalls: WallNode[], dirtyWallIds: Set<string>): Set<string> {
-    const onSeg = (p: [number, number], w: WallNode) => {
-      const pk = pointToKey({ x: p[0], y: p[1] })
-      if (
-        pk === pointToKey({ x: w.start[0], y: w.start[1] }) ||
-        pk === pointToKey({ x: w.end[0], y: w.end[1] })
-      )
-        return false
-      const vx = w.end[0] - w.start[0]
-      const vy = w.end[1] - w.start[1]
-      const L = Math.hypot(vx, vy)
-      if (L < 1e-9) return false
-      const t = (vx * (p[0] - w.start[0]) + vy * (p[1] - w.start[1])) / (L * L)
-      if (t < 0.001 || t > 0.999) return false
-      return Math.hypot(p[0] - (w.start[0] + t * vx), p[1] - (w.start[1] + t * vy)) < 0.001
-    }
-    const out = new Set<string>()
-    for (const id of dirtyWallIds) {
-      const dw = allWalls.find((w) => w.id === id)
-      if (!dw) continue
-      const dsk = pointToKey({ x: dw.start[0], y: dw.start[1] })
-      const dek = pointToKey({ x: dw.end[0], y: dw.end[1] })
-      for (const w of allWalls) {
-        if (w.id === id) continue
-        const wsk = pointToKey({ x: w.start[0], y: w.start[1] })
-        const wek = pointToKey({ x: w.end[0], y: w.end[1] })
-        if (wsk === dsk || wsk === dek || wek === dsk || wek === dek) {
-          out.add(w.id)
-          continue
-        }
-        if (onSeg(dw.start, w) || onSeg(dw.end, w) || onSeg(w.start, dw) || onSeg(w.end, dw)) {
-          out.add(w.id)
-        }
-      }
-    }
-    return out
+  // Ten boxes, each with a stem T-joined into its north wall, plus a 140m corridor (well past the
+  // spatial-grid cell span) with a spur T-joined into its middle.
+  const walls: WallNode[] = [wall('corridor', [0, 10], [140, 10]), wall('spur', [60, 10], [60, 14])]
+  for (let i = 0; i < 10; i++) {
+    const x = i * 6
+    walls.push(
+      wall(`r${i}_n`, [x, 0], [x + 4, 0]),
+      wall(`r${i}_e`, [x + 4, 0], [x + 4, 4]),
+      wall(`r${i}_s`, [x + 4, 4], [x, 4]),
+      wall(`r${i}_w`, [x, 4], [x, 0]),
+      wall(`r${i}_t`, [x + 2, 0], [x + 2, -2]),
+    )
   }
-
-  test('matches naive adjacency on corners, T-junctions, reverse T-junctions and oversized walls for small and large dirty sets', () => {
-    const walls: WallNode[] = []
-    // 10 room boxes (40 walls) + T-junction stems + one oversized 140m corridor wall.
-    for (let i = 0; i < 10; i++) {
-      const x = i * 6
-      walls.push(
-        wall(`r${i}_n`, [x, 0], [x + 4, 0]),
-        wall(`r${i}_e`, [x + 4, 0], [x + 4, 4]),
-        wall(`r${i}_s`, [x + 4, 4], [x, 4]),
-        wall(`r${i}_w`, [x, 4], [x, 0]),
-        // Forward/reverse T-junction meeting the midpoint of r{i}_n
-        wall(`r${i}_t`, [x + 2, 0], [x + 2, -2]),
-      )
-    }
-    // Oversized wall spanning > 64 grid cells with a spur T-joined into its middle.
-    walls.push(wall('corridor', [0, 10], [140, 10]), wall('spur', [60, 10], [60, 14]))
-
-    const smallDirty = new Set(['r3_n', 'corridor'])
-    expect(getAdjacentWallIds(walls, smallDirty)).toEqual(naiveAdjacent(walls, smallDirty))
-
-    const largeDirty = new Set(['r0_n', 'r1_e', 'r2_t', 'r4_n', 'r4_e', 'r5_t', 'corridor', 'spur'])
-    expect(getAdjacentWallIds(walls, largeDirty)).toEqual(naiveAdjacent(walls, largeDirty))
+  test.each([
+    [
+      ['r3_n', 'corridor'],
+      ['r3_e', 'r3_w', 'r3_t', 'spur'],
+    ],
+    [['r2_t'], ['r2_n']],
+    [['spur'], ['corridor']],
+    [
+      ['r4_e', 'r5_s'],
+      ['r4_n', 'r4_s', 'r5_e', 'r5_w'],
+    ],
+  ])('dirty %p touches corners, T-junctions and long walls: %p', (dirty, expected) => {
+    expect([...getAdjacentWallIds(walls, new Set(dirty))].sort()).toEqual(expected.sort())
   })
 })

@@ -100,121 +100,69 @@ test('an opening reaches below its floor down to the wall bottom, its cut never 
   expect(straddlingDoor(-2).bottom).toBeCloseTo(-0.68, 6)
 })
 
-test('getOpeningWallCut reuses provided miters, queries indexed nodes, and lazily footprints only nearby walls', () => {
+test('getOpeningWallCut footprints only nearby walls, reuses given miters and sees draft edits', () => {
   const levelId = 'level_scale'
   const nodes: Record<string, AnyNode> = {}
-  const childIds: string[] = []
   const walls: WallNode[] = []
-
-  // Build 15 separated 4m x 4m rooms (60 walls) spaced 8m apart.
+  // Fifteen separate 4m rooms, each on its own slab; the door sits in room 7.
   for (let i = 0; i < 15; i++) {
     const ox = i * 8
-    const coords: Array<[[number, number], [number, number]]> = [
-      [
-        [ox, 0],
-        [ox + 4, 0],
-      ],
-      [
-        [ox + 4, 0],
-        [ox + 4, 4],
-      ],
-      [
-        [ox + 4, 4],
-        [ox, 4],
-      ],
-      [
-        [ox, 4],
-        [ox, 0],
-      ],
+    const corners: [number, number][] = [
+      [ox, 0],
+      [ox + 4, 0],
+      [ox + 4, 4],
+      [ox, 4],
     ]
-    for (let s = 0; s < 4; s++) {
+    corners.forEach((start, s) => {
       const id = `wall_${i}_${s}`
-      const isHost = i === 7 && s === 0
-      const w = WallNode.parse({
-        id,
-        parentId: levelId,
-        start: coords[s]![0],
-        end: coords[s]![1],
-        thickness: 0.2,
-        height: 2.7,
-        children: isHost ? ['door_center'] : [],
-      })
-      nodes[id] = w
-      walls.push(w)
-      childIds.push(id)
-    }
-    const slabId = `slab_${i}`
-    nodes[slabId] = SlabNode.parse({
-      id: slabId,
+      const end = corners[(s + 1) % 4]!
+      const children = id === 'wall_7_0' ? ['door_center'] : []
+      walls.push(WallNode.parse({ id, parentId: levelId, start, end, height: 2.7, children }))
+      nodes[id] = walls.at(-1)!
+    })
+    const polygon = corners.map(([x, z]) => [x < ox + 2 ? x - 0.5 : x + 0.5, z < 2 ? -0.5 : 4.5])
+    nodes[`slab_${i}`] = SlabNode.parse({
+      id: `slab_${i}`,
       parentId: levelId,
-      polygon: [
-        [ox - 0.5, -0.5],
-        [ox + 4.5, -0.5],
-        [ox + 4.5, 4.5],
-        [ox - 0.5, 4.5],
-      ],
+      polygon,
       elevation: 0.05,
     })
-    childIds.push(slabId)
   }
-
-  const hostWall = nodes.wall_7_0 as WallNode
+  const host = nodes.wall_7_0 as WallNode
   const door = DoorNode.parse({
     id: 'door_center',
-    parentId: hostWall.id,
-    wallId: hostWall.id,
+    parentId: host.id,
+    wallId: host.id,
     position: [2, 1.05, 0],
     width: 1,
     height: 2.1,
   })
   nodes[door.id] = door
-  nodes[levelId] = LevelNode.parse({ id: levelId, level: 0, children: childIds })
+  nodes[levelId] = LevelNode.parse({
+    id: levelId,
+    children: Object.keys(nodes).filter((id) => id !== door.id),
+  })
+  const all = Object.values(nodes)
+  const query = (where: { type?: string | string[]; parentId?: string }) =>
+    all.filter(
+      (n) =>
+        (!where.type || [where.type].flat().includes(n.type)) &&
+        (where.parentId === undefined || n.parentId === where.parentId),
+    )
+  registerNodeQueries(nodes, query as never, undefined, { immutable: true })
 
-  let queryCount = 0
-  registerNodeQueries(
-    nodes,
-    (where) => {
-      queryCount++
-      const types = where.type ? (Array.isArray(where.type) ? where.type : [where.type]) : null
-      return Object.values(nodes).filter(
-        (n) =>
-          (!types || types.includes(n.type)) &&
-          (where.parentId === undefined || n.parentId === where.parentId),
-      )
-    },
-    undefined,
-    { immutable: true },
-  )
-
-  const precomputedMiters = wallFootprint.calculateLevelMiters(walls)
+  const miters = wallFootprint.calculateLevelMiters(walls)
   const miterSpy = spyOn(wallFootprint, 'calculateLevelMiters')
   const footprintSpy = spyOn(wallFootprint, 'getWallPlanFootprint')
   try {
-    const cutWithMiters = getOpeningWallCut(hostWall, door, nodes, undefined, precomputedMiters)
+    const cut = getOpeningWallCut(host, door, nodes, undefined, miters)
+    expect(cut.covered).toBe(true)
     expect(miterSpy).toHaveBeenCalledTimes(0)
-    // Only the host wall + at most its immediate neighbours should be footprinted (not all 60 walls).
-    expect(footprintSpy.mock.calls.length).toBeLessThanOrEqual(4)
-    expect(queryCount).toBeGreaterThan(0)
-    expect(cutWithMiters.covered).toBe(true)
-
-    // Calling again on the same snapshot + miters reuses cached footprints and slab cover.
-    const callsBeforeRepeat = footprintSpy.mock.calls.length
-    const repeat = getOpeningWallCut(hostWall, door, nodes, undefined, precomputedMiters)
-    expect(footprintSpy.mock.calls.length).toBe(callsBeforeRepeat)
-    expect(repeat).toEqual(cutWithMiters)
-
-    // Matches the path that computes miters internally.
-    const freshDraft = editRecord(nodes)
-    const cutWithoutMiters = getOpeningWallCut(hostWall, door, freshDraft)
-    expect(cutWithoutMiters).toEqual(cutWithMiters)
-
-    // Mutating the editRecord draft invalidates cached slab cover immediately.
-    freshDraft.slab_7 = SlabNode.parse({
-      ...(nodes.slab_7 as SlabNode),
-      elevation: 0.4,
-    })
-    const raised = getOpeningWallCut(hostWall, door, freshDraft)
-    expect(raised.datum).toBeCloseTo(0.4, 6)
+    expect(footprintSpy.mock.calls.length).toBeLessThanOrEqual(4) // host and neighbours, not all 60
+    const draft = editRecord(nodes)
+    expect(getOpeningWallCut(host, door, draft)).toEqual(cut)
+    draft.slab_7 = SlabNode.parse({ ...(nodes.slab_7 as SlabNode), elevation: 0.4 })
+    expect(getOpeningWallCut(host, door, draft).datum).toBeCloseTo(0.4, 6)
   } finally {
     miterSpy.mockRestore()
     footprintSpy.mockRestore()

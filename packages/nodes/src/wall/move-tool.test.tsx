@@ -64,13 +64,8 @@ beforeEach(() => {
   savedCancelRaf = globalThis.cancelAnimationFrame
   globalThis.window = new EventTarget() as Window & typeof globalThis
   frames.clear()
-  globalThis.requestAnimationFrame = (callback) => {
-    frames.set(++frameId, callback)
-    return frameId
-  }
-  globalThis.cancelAnimationFrame = (id) => {
-    frames.delete(id)
-  }
+  globalThis.requestAnimationFrame = (callback) => frames.set(++frameId, callback) && frameId
+  globalThis.cancelAnimationFrame = (id) => frames.delete(id)
 
   useScene.setState({
     nodes: { [LEVEL_ID]: LevelNode.parse({ id: LEVEL_ID, level: 0, height: 3, children: [] }) },
@@ -769,20 +764,16 @@ test('wall pointer bursts publish one surface plan on the frame, with the last p
   const renderer = await armWall(DIVIDER_ID)
   const zoneId = nodesOfType('zone')[0]!.id
   const polygons: number[][][] = []
-  const stop = useLiveNodeOverrides.subscribe((next, previous) => {
-    const polygon = next.overrides.get(zoneId)?.polygon
-    if (polygon && polygon !== previous.overrides.get(zoneId)?.polygon)
-      polygons.push(polygon as number[][])
+  const stop = useLiveNodeOverrides.subscribe(({ overrides }, previous) => {
+    const polygon = overrides.get(zoneId)?.polygon as number[][] | undefined
+    if (polygon && polygon !== previous.overrides.get(zoneId)?.polygon) polygons.push(polygon)
   })
   try {
     await moveCursor(2)
-    await moveCursor(2.5, false)
-    await moveCursor(3, false)
-    await moveCursor(3.5, false)
+    for (const x of [2.5, 3, 3.5]) await moveCursor(x, false)
     expect(polygons).toHaveLength(0)
     await act(async () => advanceFrame())
-    expect(polygons).toHaveLength(1)
-    expect(polygons[0]!.some(([x]) => x === 3.5)).toBe(true)
+    expect(polygons.map((polygon) => polygon.some(([x]) => x === 3.5))).toEqual([true])
   } finally {
     stop()
     await act(async () => emitter.emit('tool:cancel'))

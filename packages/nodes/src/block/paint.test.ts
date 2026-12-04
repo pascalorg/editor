@@ -233,43 +233,26 @@ describe('block slot paint', () => {
     }
   })
 
-  test('body hover preview covers unpainted fallback-slot meshes and activates batch preview release', () => {
-    const withUnpaintedAccent: BlockNode = {
-      ...node,
-      topology: {
-        ...node.topology,
-        faces: node.topology.faces.map((face) =>
-          face.id === 'f-top' ? { ...face, materialSlot: 'accent' } : face,
-        ),
-      },
-    }
-    const group = buildBlockGeometry(withUnpaintedAccent)
+  test('body hover preview covers unpainted fallback-slot meshes and marks the preview active', () => {
+    const faces = node.topology.faces.map((face) =>
+      face.id === 'f-top' ? { ...face, materialSlot: 'accent' } : face,
+    )
+    const target: BlockNode = { ...node, topology: { ...node.topology, faces } }
+    const group = buildBlockGeometry(target)
     try {
-      group.traverse((obj) => {
-        obj.userData.__fromGeometry = true
-      })
-      const bodyMesh = group.children.find((c) => c.userData.slotId === 'body') as Mesh
-      const accentMesh = group.children.find((c) => c.userData.slotId === 'accent') as Mesh
-      const prevBody = bodyMesh.material
-      const prevAccent = accentMesh.material
-
-      expect(isSlotPaintPreviewActive(withUnpaintedAccent.id)).toBe(false)
-      const restore = blockPaint.applyPreview({
-        node: withUnpaintedAccent,
-        role: 'body',
-        material: { preset: 'custom', properties: { color: '#c2410c' } },
-        materialPreset: undefined,
-        root: group,
-      })
-      expect(restore).toBeFunction()
-      expect(isSlotPaintPreviewActive(withUnpaintedAccent.id)).toBe(true)
-      expect(bodyMesh.material).not.toBe(prevBody)
-      expect(accentMesh.material).not.toBe(prevAccent)
-
-      restore?.()
-      expect(isSlotPaintPreviewActive(withUnpaintedAccent.id)).toBe(false)
-      expect(bodyMesh.material).toBe(prevBody)
-      expect(accentMesh.material).toBe(prevAccent)
+      group.traverse((obj) => Object.assign(obj.userData, { __fromGeometry: true }))
+      const meshes = ['body', 'accent'].map(
+        (slot) => group.children.find((c) => c.userData.slotId === slot) as Mesh,
+      )
+      const previous = meshes.map((mesh) => mesh.material)
+      const material = { preset: 'custom' as const, properties: { color: '#c2410c' } }
+      const preview = { node: target, role: 'body', material, materialPreset: undefined }
+      const restore = blockPaint.applyPreview({ ...preview, root: group })!
+      expect(isSlotPaintPreviewActive(target.id)).toBe(true)
+      for (const [i, mesh] of meshes.entries()) expect(mesh.material).not.toBe(previous[i])
+      restore()
+      expect(isSlotPaintPreviewActive(target.id)).toBe(false)
+      for (const [i, mesh] of meshes.entries()) expect(mesh.material).toBe(previous[i])
     } finally {
       disposeObject3DResources(group)
     }

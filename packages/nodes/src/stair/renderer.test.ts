@@ -784,173 +784,121 @@ test('stair paint resolves inherited finishes from the supplied scene snapshot',
   }
 })
 
-test('defect 3: legacy stair railing world matrices update after resizing a flight', async () => {
-  const previousScene = useScene.getState()
-  const previousViewer = useViewer.getState()
-  const previousRaf = globalThis.requestAnimationFrame
-  const previousCancel = globalThis.cancelAnimationFrame
+/** Mounts a stair over a fresh scene with frame callbacks stubbed, restoring global state after. */
+async function withMountedStair(
+  stair: StairNode,
+  segments: StairSegmentNode[],
+  run: (renderer: Awaited<ReturnType<typeof create>>) => Promise<void>,
+  selected = false,
+) {
+  const previous = [useScene.getState(), useViewer.getState()] as const
+  const raf = [globalThis.requestAnimationFrame, globalThis.cancelAnimationFrame] as const
   globalThis.requestAnimationFrame = () => 1
   globalThis.cancelAnimationFrame = () => {}
   let renderer: Awaited<ReturnType<typeof create>> | undefined
   try {
-    const first = StairSegmentNode.parse({ length: 2, height: 1.5, stepCount: 6 })
-    const second = StairSegmentNode.parse({
-      length: 2,
-      height: 1.5,
-      stepCount: 6,
-      attachmentSide: 'front',
-    })
-    const stair = StairNode.parse({
-      totalRise: 3,
-      railingMode: 'both',
-      railingPath: 'original',
-      children: [first.id, second.id],
-    })
-    first.parentId = stair.id
-    second.parentId = stair.id
+    for (const segment of segments) segment.parentId = stair.id
+    const all = [stair, ...segments]
     useScene.setState({
-      nodes: { [stair.id]: stair, [first.id]: first, [second.id]: second },
+      nodes: Object.fromEntries(all.map((node) => [node.id, node])),
       rootNodeIds: [stair.id],
-      dirtyNodes: new Set([stair.id, first.id, second.id]),
+      dirtyNodes: new Set(all.map((node) => node.id)),
       materials: {},
       readOnly: false,
     })
-    useViewer.setState({ textures: true, shading: 'rendered' })
+    const selection = { ...useViewer.getState().selection, selectedIds: selected ? [stair.id] : [] }
+    useViewer.setState({ textures: true, shading: 'rendered', selection })
     renderer = await mountStair(stair)
     await renderer.advanceFrames(4, 1 / 60)
+    await run(renderer)
+  } finally {
+    await renderer?.unmount()
+    ;[globalThis.requestAnimationFrame, globalThis.cancelAnimationFrame] = raf
+    useScene.setState(previous[0], true)
+    useViewer.setState(previous[1], true)
+  }
+}
 
-    const stairGroup = sceneRegistry.nodes.get(stair.id)!
-    stairGroup.updateMatrixWorld()
+test('legacy stair railing world matrices update after resizing a flight', async () => {
+  const first = StairSegmentNode.parse({ length: 2, height: 1.5, stepCount: 6 })
+  const second = StairSegmentNode.parse({
+    length: 2,
+    height: 1.5,
+    stepCount: 6,
+    attachmentSide: 'front',
+  })
+  const children = [first.id, second.id]
+  const stair = StairNode.parse({
+    totalRise: 3,
+    railingMode: 'both',
+    railingPath: 'original',
+    children,
+  })
+  await withMountedStair(stair, [first, second], async (renderer) => {
+    const group = sceneRegistry.nodes.get(stair.id)!
+    group.updateMatrixWorld()
+    // Flight 2 owns railing meshes 2..3; per-mesh queries call updateWorldMatrix(true, false).
     const flight2RailingZ = () => {
-      // Flight 1 owns meshes 0..1 (left/right), flight 2 owns meshes 2..3.
-      // Per-mesh world matrix queries (raycast, batching, Box3) call `updateWorldMatrix(true, false)`.
-      const mesh = railingMeshes(stairGroup)[2]!
+      const mesh = railingMeshes(group)[2]!
       mesh.updateWorldMatrix(true, false)
       return mesh.matrixWorld.elements[14]!
     }
-    const beforeZ = flight2RailingZ()
-
-    await act(async () => {
-      useScene.getState().updateNode(first.id, { length: 4 })
-    })
+    const before = flight2RailingZ()
+    await act(async () => useScene.getState().updateNode(first.id, { length: 4 }))
     await renderer.advanceFrames(2, 1 / 60)
-
-    const afterZ = flight2RailingZ()
-    expect(afterZ - beforeZ).toBeCloseTo(2, 3)
-  } finally {
-    await renderer?.unmount()
-    globalThis.requestAnimationFrame = previousRaf
-    globalThis.cancelAnimationFrame = previousCancel
-    useScene.setState(previousScene, true)
-    useViewer.setState(previousViewer, true)
-  }
-})
-
-test('defect 4: editing stair construction and structure while selected rebuilds visible segments', async () => {
-  const previousScene = useScene.getState()
-  const previousViewer = useViewer.getState()
-  const previousRaf = globalThis.requestAnimationFrame
-  const previousCancel = globalThis.cancelAnimationFrame
-  globalThis.requestAnimationFrame = () => 1
-  globalThis.cancelAnimationFrame = () => {}
-  let renderer: Awaited<ReturnType<typeof create>> | undefined
-  try {
-    const flight = StairSegmentNode.parse({ length: 3, height: 2.4, stepCount: 12 })
-    const stair = StairNode.parse({
-      totalRise: 2.4,
-      construction: { mode: 'solid' },
-      children: [flight.id],
-    })
-    flight.parentId = stair.id
-    useScene.setState({
-      nodes: { [stair.id]: stair, [flight.id]: flight },
-      rootNodeIds: [stair.id],
-      dirtyNodes: new Set([stair.id, flight.id]),
-      materials: {},
-      readOnly: false,
-    })
-    useViewer.setState({
-      textures: true,
-      shading: 'rendered',
-      selection: { ...useViewer.getState().selection, selectedIds: [stair.id] },
-    })
-    renderer = await mountStair(stair)
-    await renderer.advanceFrames(4, 1 / 60)
-
-    const Root = (await stairDefinition.renderer!.module()).default
-    const segMesh = sceneRegistry.nodes.get(flight.id) as Mesh
-    const solidGeometry = segMesh.geometry
-    const solidVerts = solidGeometry.getAttribute('position').count
-
-    // Edit construction while selected (preserving `stair.children` reference, as `updateNode` does): solid -> open.
-    await act(async () => {
-      useScene.getState().updateNode(stair.id, {
-        construction: StairNode.parse({ construction: { mode: 'open' } }).construction,
-      })
-    })
-    const openStair = useScene.getState().nodes[stair.id] as StairNode
-    await renderer.update(
-      createElement(
-        'group',
-        null,
-        createElement(Root, { node: openStair }),
-        createElement(StairSystem),
-        createElement(StairEditSystem),
-      ),
-    )
-    await renderer.advanceFrames(4, 1 / 60)
-    const openGeometry = segMesh.geometry
-    expect(openGeometry).not.toBe(solidGeometry)
-    expect(openGeometry.getAttribute('position').count).not.toBe(solidVerts)
-
-    // Edit structure while selected: drop explicit construction and apply wood-stringers.
-    await act(async () => {
-      useScene.getState().updateNode(stair.id, {
-        construction: undefined,
-        structure: StairNode.parse({ structure: { type: 'wood-stringers' } }).structure,
-      })
-    })
-    const stringerStair = useScene.getState().nodes[stair.id] as StairNode
-    await renderer.update(
-      createElement(
-        'group',
-        null,
-        createElement(Root, { node: stringerStair }),
-        createElement(StairSystem),
-        createElement(StairEditSystem),
-      ),
-    )
-    await renderer.advanceFrames(4, 1 / 60)
-    expect(segMesh.geometry).not.toBe(openGeometry)
-  } finally {
-    await renderer?.unmount()
-    globalThis.requestAnimationFrame = previousRaf
-    globalThis.cancelAnimationFrame = previousCancel
-    useScene.setState(previousScene, true)
-    useViewer.setState(previousViewer, true)
-  }
-})
-
-test('defect 5: stair segment inline material wins over parent materialPreset', () => {
-  const stair = StairNode.parse({ materialPreset: 'library:wood-oak' })
-  const segment = StairSegmentNode.parse({
-    parentId: stair.id,
-    material: { properties: { color: '#00ff00' } },
+    expect(flight2RailingZ() - before).toBeCloseTo(2, 3)
   })
-  const slots = stairMaterialSlots(stair, segment)
-  expect(slots[0]!.presetRef).toBeUndefined()
-  expect(slots[0]!.material?.properties?.color).toBe('#00ff00')
-  expect(slots[1]!.presetRef).toBeUndefined()
-  expect(slots[1]!.material?.properties?.color).toBe('#00ff00')
+})
 
-  const [treadMat, bodyMat] = resolveStairSegmentMaterials(
+test('editing stair construction and structure while selected rebuilds visible segments', async () => {
+  const flight = StairSegmentNode.parse({ length: 3, height: 2.4, stepCount: 12 })
+  const construction = { mode: 'solid' as const }
+  const stair = StairNode.parse({ totalRise: 2.4, construction, children: [flight.id] })
+  const Root = (await stairDefinition.renderer!.module()).default
+  const edits: Partial<StairNode>[] = [
+    { construction: StairNode.parse({ construction: { mode: 'open' } }).construction },
+    {
+      construction: undefined,
+      structure: StairNode.parse({ structure: { type: 'wood-stringers' } }).structure,
+    },
+  ]
+  await withMountedStair(
+    stair,
+    [flight],
+    async (renderer) => {
+      const mesh = sceneRegistry.nodes.get(flight.id) as Mesh
+      for (const edit of edits) {
+        const before = mesh.geometry
+        await act(async () => useScene.getState().updateNode(stair.id, edit))
+        const node = useScene.getState().nodes[stair.id] as StairNode
+        const tree = [createElement(Root, { node }), createElement(StairSystem)]
+        await renderer.update(createElement('group', null, ...tree, createElement(StairEditSystem)))
+        await renderer.advanceFrames(4, 1 / 60)
+        expect(mesh.geometry).not.toBe(before)
+        expect(mesh.geometry.getAttribute('position').count).not.toBe(
+          before.getAttribute('position').count,
+        )
+      }
+    },
+    true,
+  )
+})
+
+test('a stair segment inline material wins over the parent material preset', () => {
+  const stair = StairNode.parse({ materialPreset: 'library:wood-oak' })
+  const material = { properties: { color: '#00ff00' } }
+  const segment = StairSegmentNode.parse({ parentId: stair.id, material })
+  for (const slot of stairMaterialSlots(stair, segment).slice(0, 2)) {
+    expect(slot.presetRef).toBeUndefined()
+    expect(slot.material?.properties?.color).toBe('#00ff00')
+  }
+  for (const resolved of resolveStairSegmentMaterials(
     segment,
     stair,
     {},
     'rendered',
     true,
     'clay',
-  )
-  expect((treadMat as MeshStandardMaterial).color.getHexString()).toBe('00ff00')
-  expect((bodyMat as MeshStandardMaterial).color.getHexString()).toBe('00ff00')
+  ).slice(0, 2))
+    expect((resolved as MeshStandardMaterial).color.getHexString()).toBe('00ff00')
 })

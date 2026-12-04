@@ -64,9 +64,11 @@ describe('SceneBridge', () => {
     })
   })
 
-  test('creates root element types and elements with consistent containment', () => {
+  const elementType = () => ElementTypeNode.parse({ bimClass: 'column', shape: { kind: 'none' } })
+
+  test('creates root element types and contained elements, and refuses invalid parents unwritten', () => {
     const level = bridge.findNodes({ type: 'level' })[0]!
-    const type = ElementTypeNode.parse({ bimClass: 'column', shape: { kind: 'none' } })
+    const type = elementType()
     bridge.createNode(type)
     const element = ElementNode.parse({
       bimClass: 'column',
@@ -75,26 +77,24 @@ describe('SceneBridge', () => {
       typeId: type.id,
     })
     bridge.applyPatch([{ op: 'create', node: element, parentId: level.id }])
-    expect(bridge.getNode(type.id)?.parentId).toBeNull()
-    expect(bridge.getNode(element.id)?.parentId).toBe(level.id)
-  })
-
-  test('rejects parent overrides that violate element schemas before writing', () => {
-    const level = bridge.findNodes({ type: 'level' })[0]!
-    const type = ElementTypeNode.parse({ bimClass: 'column', shape: { kind: 'none' } })
-    const element = ElementNode.parse({ bimClass: 'column', containedIn: null })
-    for (const node of [type, element]) {
+    expect([bridge.getNode(type.id)?.parentId, bridge.getNode(element.id)?.parentId]).toEqual([
+      null,
+      level.id,
+    ])
+    // A type under a level, or an uncontained element under one, violates the schema.
+    for (const node of [
+      elementType(),
+      ElementNode.parse({ bimClass: 'column', containedIn: null }),
+    ]) {
       expect(() => bridge.createNode(node, level.id)).toThrow()
-      expect(bridge.getNode(node.id)).toBeNull()
       const wall = WallNode.parse({ start: [0, 0], end: [5, 0] })
-      expect(() =>
-        bridge.applyPatch([
-          { op: 'create', node: wall, parentId: level.id },
-          { op: 'create', node, parentId: level.id },
-        ]),
-      ).toThrow()
-      expect(bridge.getNode(wall.id)).toBeNull()
-      expect(bridge.getNode(node.id)).toBeNull()
+      const patch = [wall, node].map((n) => ({
+        op: 'create' as const,
+        node: n,
+        parentId: level.id,
+      }))
+      expect(() => bridge.applyPatch(patch)).toThrow()
+      expect([bridge.getNode(node.id), bridge.getNode(wall.id)]).toEqual([null, null])
     }
   })
 
