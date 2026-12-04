@@ -1,7 +1,11 @@
 import { placementRowEdit } from '../lib/placement-table'
 import type { PlacementTable } from '../schema/nodes/element'
 import type { AnyNode, AnyNodeId } from '../schema/types'
-import { readSceneNodeField, writeSceneNodeField } from '../store/scene-annotations'
+import {
+  readSceneNodeField,
+  writeSceneNodeField,
+  writeSceneNodeFields,
+} from '../store/scene-annotations'
 import type { SceneNodePatch } from '../store/use-scene'
 import { areSemanticValuesEqual } from '../utils/semantic-equal'
 export const equal = areSemanticValuesEqual
@@ -148,35 +152,17 @@ export function updateFields(
   data: Record<string, unknown>,
   remove: readonly string[],
 ): AnyNode {
-  let result = { ...node } as Record<string, unknown>
-  const rowFields = Object.keys(data).filter((field) => /^placements\.rows\.\d+$/.test(field))
-  const batchedRows =
-    rowFields.length > 1 && node.type === 'element' && node.placements
-      ? node.placements.rows.slice()
-      : undefined
-  for (const [field, value] of Object.entries(data)) {
-    if (batchedRows && /^placements\.rows\.\d+$/.test(field)) {
-      const index = Number(field.slice('placements.rows.'.length))
-      if (!Number.isSafeInteger(index) || index > batchedRows.length)
-        throw new Error('Invalid placement row index')
-      batchedRows[index] = value as PlacementTable['rows'][number]
-      continue
-    }
-    if (batchedRows && field === 'placements.rows.length') {
-      if (!Number.isSafeInteger(value) || (value as number) < 0)
-        throw new Error('Invalid placement row length')
-      batchedRows.length = value as number
-      continue
-    }
-    if (field === 'source.images') continue
-    result = writeSceneNodeField(result, field, value, true) ?? result
-  }
-  if (batchedRows)
-    result.placements = { ...(result.placements as PlacementTable), rows: batchedRows }
+  const { 'source.images': images, ...fields } = data
+  let result = writeSceneNodeFields(
+    node as Record<string, unknown>,
+    fields,
+    remove.filter((field) => field !== 'source.images'),
+  )
+  if (!result) throw new Error('Invalid scene node fields')
   if (Object.hasOwn(data, 'source.images'))
-    result.source = { ...(result.source as object), images: data['source.images'] }
-  for (const field of remove)
-    result = writeSceneNodeField(result, field, undefined, false) ?? result
+    result = { ...result, source: { ...(result.source as object), images } }
+  if (remove.includes('source.images'))
+    result = writeSceneNodeField(result, 'source.images', undefined, false) ?? result
 
   return result as AnyNode
 }

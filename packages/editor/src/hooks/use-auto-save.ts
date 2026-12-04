@@ -7,7 +7,6 @@ import {
   subscribeScenePreview,
   useScene,
 } from '@pascal-app/core'
-import { sameRevision } from '@pascal-app/core/document'
 import { useCallback, useEffect, useRef } from 'react'
 import { getSavedSceneDocument, type SceneGraph, saveSceneToLocalStorage } from '../lib/scene'
 
@@ -160,8 +159,8 @@ export function useAutoSave({
   // Stable subscription to scene changes
   useEffect(() => {
     const storedNodeCount = createStoredNodeCountTracker(useScene.document.nodeCount)
-    let observedRevision = useScene.document.revision()
-    let dirtyRevision = observedRevision
+    const observedCommits = new WeakSet<object>()
+    let dirtyCommit: object | undefined
     const stopTrackingLoads = useScene.document.subscribe(() => {
       if (isLoadingSceneRef.current && !isScenePreviewing())
         storedNodeCount.trackLoadedGraph(useScene.document.nodeCount)
@@ -206,7 +205,7 @@ export function useAutoSave({
         return
       }
 
-      const savingRevision = dirtyRevision
+      const savingCommit = dirtyCommit
       const savingEpoch = loadEpochRef.current
       isSavingRef.current = true
       pendingSaveRef.current = false
@@ -220,7 +219,7 @@ export function useAutoSave({
         }
         if (loadEpochRef.current !== savingEpoch) return
         storedNodeCount.trackLoadedGraph(currentNodeCount)
-        if (sameRevision(dirtyRevision, savingRevision)) hasDirtyChangesRef.current = false
+        if (dirtyCommit === savingCommit) hasDirtyChangesRef.current = false
         setSaveStatus(hasDirtyChangesRef.current ? 'pending' : 'saved')
       } catch {
         setSaveStatus('error')
@@ -241,9 +240,8 @@ export function useAutoSave({
     executeSaveRef.current = executeSave
 
     const unsubscribe = subscribeSceneCommits((commit) => {
-      const revision = useScene.document.revision()
-      const changed = !sameRevision(revision, observedRevision)
-      observedRevision = revision
+      if (observedCommits.has(commit.patch)) return
+      observedCommits.add(commit.patch)
       if (isLoadingSceneRef.current) {
         storedNodeCount.trackLoadedGraph(useScene.document.nodeCount)
         return
@@ -253,7 +251,6 @@ export function useAutoSave({
         setSaveStatus('paused')
         return
       }
-      if (!changed) return
       // Late plugin registration changes defaults, not the user's authored install state.
       const patch = commit.patch
       if (
@@ -263,12 +260,13 @@ export function useAutoSave({
         !patch.nodeUpdates.length &&
         !patch.materialChanges.length &&
         !patch.collectionChanges?.length &&
+        !patch.pluginChanges?.length &&
         !patch.orderChanges?.length &&
         !patch.childOrders?.length &&
         !patch.rootNodeIds
       )
         return
-      dirtyRevision = revision
+      dirtyCommit = commit.patch
       hasDirtyChangesRef.current = true
       onDirtyRef.current?.()
       setSaveStatus('pending')

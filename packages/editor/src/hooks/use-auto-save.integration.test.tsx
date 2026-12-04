@@ -476,3 +476,82 @@ test('duplicate commit delivery for an acknowledged revision does not arm anothe
   expect(mounted!.writes).toEqual([13])
   expect(mounted!.statuses.at(-1)).toBe('saved')
 })
+
+test('a nested default-plugin commit cannot hide a local edit or let an older save acknowledge it', async () => {
+  let armed = false
+  const unsubscribe = core.subscribeSceneCommits((commit) => {
+    if (!armed || commit.origin !== 'local') return
+    armed = false
+    useScene.getState().setInstalledPlugins(['nested-default'], { explicit: false })
+  })
+  const idle = Promise.withResolvers<void>()
+  try {
+    const { writes, statuses, controls } = await mount(12, true, () => idle.promise)
+    agentAddsColumn()
+    controls.saveNow()
+    armed = true
+    // Temporal-only callers publish the batch after document notification has returned.
+    core.runAsSingleSceneHistoryStep({ temporal: useScene.temporal }, () =>
+      useScene.getState().updateNode('column_agent' as never, { name: 'Local after save began' }),
+    )
+    expect(useScene.getState().installedPlugins).toContain('nested-default')
+    idle.resolve()
+    await Bun.sleep(0)
+    expect(statuses.at(-1)).toBe('pending')
+    controls.saveNow()
+    await Bun.sleep(0)
+    expect(writes).toEqual([13, 13])
+    expect(statuses.at(-1)).toBe('saved')
+  } finally {
+    idle.resolve()
+    unsubscribe()
+  }
+})
+
+test('a local edit with a nested default-plugin commit arms autosave from a clean state', async () => {
+  let armed = false
+  const unsubscribe = core.subscribeSceneCommits((commit) => {
+    if (!armed || commit.origin !== 'local') return
+    armed = false
+    useScene.getState().setInstalledPlugins(['nested-clean-default'], { explicit: false })
+  })
+  try {
+    const { writes, statuses } = await mount(12)
+    armed = true
+    core.runAsSingleSceneHistoryStep({ temporal: useScene.temporal }, agentAddsColumn)
+    expect(useScene.getState().installedPlugins).toContain('nested-clean-default')
+    expect(statuses.at(-1)).toBe('pending')
+    window.dispatchEvent(new Event('pagehide'))
+    expect(writes).toEqual([13])
+  } finally {
+    unsubscribe()
+  }
+})
+
+test('plugin changes stay dirty even when carried alongside default install state', async () => {
+  let observer: core.SceneCommitListener | undefined
+  const subscribe = core.subscribeSceneCommits
+  const spy = spyOn(core, 'subscribeSceneCommits').mockImplementation((listener) => {
+    observer = listener
+    return subscribe(listener)
+  })
+  let mounted: Awaited<ReturnType<typeof mount>>
+  try {
+    mounted = await mount(12)
+  } finally {
+    spy.mockRestore()
+  }
+  const snapshot = useScene.document.snapshot()
+  const patch = {
+    nodeCreates: [],
+    nodeDeletes: [],
+    nodeUpdates: [],
+    materialChanges: [],
+    pluginInstallState: { installedPlugins: ['default'], explicit: false },
+    pluginChanges: [{ id: 'authored', installed: true }],
+  }
+  observer!({ patch, inverse: patch, origin: 'local', before: snapshot, current: snapshot })
+  expect(mounted!.statuses.at(-1)).toBe('pending')
+  window.dispatchEvent(new Event('pagehide'))
+  expect(mounted!.writes).toEqual([12])
+})

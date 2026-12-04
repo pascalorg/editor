@@ -139,7 +139,7 @@ export class SceneDocument implements DocumentReader {
           () => {
             for (const [index, patch] of patches.entries()) {
               captured.push(this.capturePatchAnnotations(returning[index]!))
-              this.writePatch(patch, true)
+              this.writePatch(patch, true, returning[index])
             }
           },
           false,
@@ -643,7 +643,9 @@ export class SceneDocument implements DocumentReader {
       if (order.size) orders.set(id, order)
     }
     for (const id in migrated.nodes) {
-      const node = yield* copyLoadValue(migrateElementShape(migrated.nodes[id as AnyNodeId]!))
+      const copied = yield* copyLoadValue(migrateElementShape(migrated.nodes[id as AnyNodeId]!))
+      const previous = this.get(copied.id)
+      const node = previous && equal(previous, copied) ? previous : copied
       if (node.type === 'element' && node.placements) {
         try {
           yield* preparePlacementTable(node.placements)
@@ -660,13 +662,22 @@ export class SceneDocument implements DocumentReader {
       this.views.set(raw, { root: orders.get(node.id)?.root, node })
       canonical.nodes[node.id] = node
       indexes.node(undefined, node)
-      changed.add(node.id)
-      kinds.add(node.type)
-      patch.nodeCreates.push({ node, position: -1 })
-      inverse.nodeDeletes.push({ node, position: -1 })
+      if (node !== previous) {
+        changed.add(node.id)
+        kinds.add(node.type)
+        if (previous) {
+          kinds.add(previous.type)
+          patch.nodeUpdates.push(nodeFields(previous, node))
+          inverse.nodeUpdates.push(nodeFields(node, previous))
+        } else {
+          patch.nodeCreates.push({ node, position: -1 })
+          inverse.nodeDeletes.push({ node, position: -1 })
+        }
+      }
       yield
     }
     for (const node of this.nodes.values()) {
+      if (nodes.has(node.id)) continue
       changed.add(node.id)
       kinds.add(node.type)
       patch.nodeDeletes.push({ node: this.get(node.id)!, position: -1 })
@@ -780,12 +791,12 @@ export class SceneDocument implements DocumentReader {
       }
       try {
         this.transient.clearAll()
-        for (const listener of this.listeners) notify(() => listener(commit))
-        for (const [id, listeners] of this.nodeListeners)
+        for (const listener of [...this.listeners]) notify(() => listener(commit))
+        for (const [id, listeners] of [...this.nodeListeners])
           if (changed.has(id))
-            for (const listener of listeners) notify(() => listener(this.get(id)))
-        for (const [kind, listeners] of this.kindListeners)
-          if (kinds.has(kind)) for (const listener of listeners) notify(() => listener(commit))
+            for (const listener of [...listeners]) notify(() => listener(this.get(id)))
+        for (const [kind, listeners] of [...this.kindListeners])
+          if (kinds.has(kind)) for (const listener of [...listeners]) notify(() => listener(commit))
       } finally {
         this.notifying = false
       }
@@ -1087,7 +1098,7 @@ export class SceneDocument implements DocumentReader {
       }),
     })
   }
-  private writePatch(patch: DocumentPatch, tolerant = false): void {
+  private writePatch(patch: DocumentPatch, tolerant = false, expected?: DocumentPatch): void {
     for (const { node } of patch.nodeDeletes) {
       if (tolerant && !this.nodes.has(node.id)) continue
       if (!this.nodes.has(node.id)) throw new Error(`Missing node: ${node.id}`)
@@ -1100,10 +1111,40 @@ export class SceneDocument implements DocumentReader {
     for (const { id, data, removeFields } of patch.nodeUpdates) {
       if (tolerant && !this.nodes.has(id)) continue
       const node = this.nodes.get(id) ?? this.requireNode(id)
-      const ownedData = own(data) as Record<string, unknown>
+      let ownedData = own(data) as Record<string, unknown>
+      let removed = removeFields
+      if (
+        tolerant &&
+        [...Object.keys(data), ...removeFields].some((field) => field.startsWith('placements.'))
+      ) {
+        const table = node.type === 'element' ? node.placements : undefined
+        const previous = expected?.nodeUpdates.find((update) => update.id === id)?.data as
+          | Record<string, unknown>
+          | undefined
+        const expectedLength = previous?.['placements.rows.length']
+        const fits =
+          table &&
+          (expectedLength === undefined || expectedLength === table.rows.length) &&
+          Object.entries(data).every(([field, value]) => {
+            if (!/^placements\.rows\.\d+$/.test(field)) return true
+            const index = Number(field.slice(16))
+            const current = table.rows[index]
+            const expectedRow = previous?.[field] as { placementId: string } | undefined
+            if (expectedRow) return current?.placementId === expectedRow.placementId
+            if (current)
+              return current.placementId === (value as { placementId: string }).placementId
+            return expectedLength !== undefined && index >= table.rows.length
+          })
+        if (!fits) {
+          ownedData = Object.fromEntries(
+            Object.entries(ownedData).filter(([field]) => !field.startsWith('placements.')),
+          )
+          removed = removeFields.filter((field) => !field.startsWith('placements.'))
+        }
+      }
       if (Object.hasOwn(ownedData, 'children'))
         this.replaceOrder(id, ownedData.children as AnyNodeId[])
-      const next = updateFields(node, ownedData, removeFields)
+      const next = updateFields(node, ownedData, removed)
       if (next.id !== id) throw new Error('A node id cannot change')
       this.writeNode(id, freeze(tolerant ? withSceneNodeBuildImages(next, node) : next))
     }

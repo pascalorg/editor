@@ -80,7 +80,7 @@ import {
   settleSceneHistoryDrafts,
   withAdoptedDraftsAsOriginal,
 } from './history-drafts'
-import { withoutSceneNodeAnnotations, writeSceneNodeField } from './scene-annotations'
+import { withoutSceneNodeAnnotations, writeSceneNodeFields } from './scene-annotations'
 import {
   bindSceneEnvironment,
   liveSceneEnvironment,
@@ -2092,17 +2092,15 @@ export function nextSceneOperationState(
       return null
     }
     updateIds.add(id)
-    let candidate = { ...node } as Record<string, unknown>
-    for (const [field, value] of Object.entries(data)) {
-      const written = writeSceneNodeField(candidate, field, value, true)
-      if (!written) return null
-      candidate = written
+    let previousRow = -1
+    for (const field of Object.keys(data)) {
+      if (!/^placements\.rows\.(0|[1-9]\d*)$/.test(field)) continue
+      const index = Number(field.slice(16))
+      if (index <= previousRow) return null
+      previousRow = index
     }
-    for (const field of removeFields) {
-      const written = writeSceneNodeField(candidate, field, undefined, false)
-      if (!written) return null
-      candidate = written
-    }
+    const candidate = writeSceneNodeFields(node as Record<string, unknown>, data, removeFields)
+    if (!candidate) return null
     const validated = parseSceneOperationPatchNode(candidate)
     if (
       !validated ||

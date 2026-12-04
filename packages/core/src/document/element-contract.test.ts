@@ -417,3 +417,75 @@ describe('clone and paste', () => {
     },
   )
 })
+
+test('invalid row patches are refused atomically and row conflicts read nested fields', () => {
+  const { doc, host } = fixture()
+  const before = doc.snapshot()
+  const row = (before.nodes[host.id] as ElementNode).placements!.rows[0]!
+  const saved = useScene.document.snapshot()
+  const change = (data: Record<string, unknown>) =>
+    patch({ nodeUpdates: [{ id: host.id, data, removeFields: [] }] })
+  try {
+    useScene.document.load(before)
+    for (const data of [
+      { 'placements.rows.': row },
+      { 'placements.rows.01': row },
+      { 'placements.rows.-1': row },
+      { 'placements.rows.2': row },
+      { 'placements.rows.0': null },
+      { 'placements.rows.0': { placementId: 'invalid' } },
+      { 'placements.rows.length': 100 },
+      {
+        'placements.rows.1': { ...row, placementId: 'new', slotKey: 'i:1' },
+        'placements.rows.0': row,
+      },
+    ]) {
+      expect(nextSceneOperationState(before, change(data))).toBeNull()
+      expect(applySceneOperationPatch(change(data))).toBe(false)
+      expect(useScene.document.snapshot()).toEqual(before)
+    }
+    const appended = Object.fromEntries(
+      Array.from({ length: 11 }, (_, offset) => {
+        const index = offset + 1
+        return [
+          `placements.rows.${index}`,
+          { ...row, placementId: `extra_${index}`, slotKey: `i:${index}` },
+        ]
+      }),
+    )
+    expect(
+      applySceneOperationPatch(change({ ...appended, 'placements.rows.length': 12 }), {
+        undoable: true,
+      }),
+    ).toBe(true)
+    expect((useScene.document.get(host.id) as ElementNode).placements!.rows).toHaveLength(12)
+    useScene.document.history.undo()
+    expect(useScene.document.snapshot()).toEqual(before)
+    const without = structuredClone(before)
+    delete (without.nodes[host.id] as ElementNode).placements
+    useScene.document.load(without)
+    expect(applySceneOperationPatch(change({ 'placements.rows.0': row }))).toBe(false)
+    const current = structuredClone(before)
+    ;(current.nodes[host.id] as ElementNode).placements!.rows[0]!.name = 'Concurrent'
+    const result = applyPatchWithDependencies(
+      current,
+      change({ 'placements.rows.0': { ...row, name: 'Ours' } }),
+      [],
+      before,
+    )
+    expect(result).toEqual({
+      ok: false,
+      changed: [{ kind: 'node', id: host.id, field: 'placements.rows.0', reason: 'write' }],
+    })
+    expect(
+      applyPatchWithDependencies(
+        current,
+        patch({}),
+        [{ kind: 'node', id: host.id, fields: ['placements.rows.0'] }],
+        before,
+      ).ok,
+    ).toBe(false)
+  } finally {
+    useScene.document.load(saved)
+  }
+})

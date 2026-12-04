@@ -12,13 +12,23 @@ export function placementRowEdit(previous: unknown, next: unknown): number | und
 const indexes = new WeakMap<PlacementTable['rows'], ReadonlyMap<string, number>>()
 const validated = new WeakSet<PlacementTable>()
 const validRows = new WeakSet<PlacementRow>()
+const immutableRows = new WeakSet<PlacementTable['rows']>()
+function frozenRows(rows: PlacementTable['rows']): boolean {
+  if (immutableRows.has(rows)) return true
+  if (!Object.isFrozen(rows) || !rows.every((row) => Object.isFrozen(row))) return false
+  immutableRows.add(rows)
+  return true
+}
+function frozenTable(table: PlacementTable): boolean {
+  return Object.isFrozen(table) && frozenRows(table.rows)
+}
 
 /** Immutable tables share their address index across edits that preserve row identity. */
 export function placementIndex(table: PlacementTable, id: string): number {
   let index = indexes.get(table.rows)
   if (!index) {
     index = new Map(table.rows.map((row, i) => [row.placementId, i]))
-    if (Object.isFrozen(table.rows)) indexes.set(table.rows, index)
+    if (frozenTable(table)) indexes.set(table.rows, index)
   }
   return index.get(id) ?? -1
 }
@@ -67,7 +77,12 @@ export function* preparePlacementTable(table: PlacementTable): Generator<void> {
     PlacementTable.shape.retainedOverrides.unwrap().keyType.parse(key)
     yield
   }
-  if (Object.isFrozen(table)) {
+  if (
+    frozenTable(table) &&
+    (!table.retainedOverrides ||
+      (Object.isFrozen(table.retainedOverrides) &&
+        Object.values(table.retainedOverrides).every((row) => Object.isFrozen(row))))
+  ) {
     validated.add(table)
     indexes.set(table.rows, index)
   }
@@ -84,10 +99,12 @@ export function replacePlacementRow(
   const rows = table.rows.slice()
   rows[index] = row
   const next = { ...table, rows }
-  if (Object.isFrozen(table) && Object.isFrozen(row)) {
+  if (frozenTable(table) && Object.isFrozen(row)) {
     Object.freeze(rows)
+    immutableRows.add(rows)
     Object.freeze(next)
   }
+  if (!frozenTable(next)) return next
   rowEdits.set(next, { previous: new WeakRef(table), index })
   if (previous.placementId === row.placementId && previous.slotKey === row.slotKey) {
     const addressIndex = indexes.get(table.rows)

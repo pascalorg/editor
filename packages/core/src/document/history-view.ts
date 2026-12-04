@@ -15,6 +15,7 @@ type HistoryBase = {
   snapshot: SceneSnapshot
   entries: Map<string, RecordTree[]>
   nodeOrder?: Map<string, number>
+  indexed?: boolean
 }
 const NODES_PREFIX = 'nodes:'
 const NODES_LIMIT = 'nodes;'
@@ -76,7 +77,7 @@ function diffNodeTrees(
     return
   }
   const [bLeft, bMid, bRight] = splitAt(b, a.key)
-  if (bMid?.value !== a.value) out.add(a.key.slice(NODES_PREFIX.length))
+  if (!bMid || bMid.value !== a.value) out.add(a.key.slice(NODES_PREFIX.length))
   diffNodeTrees(a.left, bLeft, out)
   diffNodeTrees(a.right, bRight, out)
 }
@@ -150,6 +151,7 @@ export class HistoryView {
   }
   private nodeOrder(id: string): number | undefined {
     const entry = this.entry(`nodes:${id}`)
+    if (entry?.value === undefined) return undefined
     return entry && entry.order >= 0 ? entry.order : (this.baselineOrder(id) ?? entry?.order)
   }
   private baseEntry(key: string): RecordTree | undefined {
@@ -158,10 +160,14 @@ export class HistoryView {
     const section = key.slice(0, colon)
     const id = key.slice(colon + 1)
     const snapshot = this.base.snapshot
-    const value =
+    const record =
       section === 'scene'
-        ? snapshot[id as keyof SceneSnapshot]
-        : (snapshot[section as keyof SceneSnapshot] as Record<string, unknown> | undefined)?.[id]
+        ? snapshot
+        : Object.hasOwn(snapshot, section)
+          ? (snapshot[section as keyof SceneSnapshot] as Record<string, unknown>)
+          : undefined
+    const value =
+      record && Object.hasOwn(record, id) ? (record as Record<string, unknown>)[id] : undefined
     return value === undefined ? undefined : { key, value, priority: 0, order: -1 }
   }
   private baseEntries(prefix: string): RecordTree[] {
@@ -180,28 +186,40 @@ export class HistoryView {
       })
     }
     if (prefix === 'nodes:') {
-      for (const id in snapshot.nodes)
+      for (const id of Object.keys(snapshot.nodes))
         push(`nodes:${id}`, snapshot.nodes[id as keyof typeof snapshot.nodes])
     } else if (prefix === 'collections:' || prefix === 'materials:') {
       const section = prefix === 'collections:' ? snapshot.collections : snapshot.materials
       for (const [id, value] of Object.entries(section)) push(`${prefix}${id}`, value)
     } else {
-      for (const [id, node] of Object.entries(snapshot.nodes)) {
-        const keys = prefix.startsWith('wallcell:')
-          ? node.type === 'wall'
-            ? (wallAdjacencyCells(node) ?? ['overflow']).map(
-                (cell) => `wallcell:${JSON.stringify(node.parentId)}:${cell}:${id}`,
-              )
-            : []
-          : prefix.startsWith('kind-parent:')
-            ? [
-                `kind-parent:${JSON.stringify(node.type)}:${JSON.stringify(node.parentId ?? null)}:${id}`,
-              ]
-            : prefix.startsWith('kind:')
-              ? [`kind:${JSON.stringify(node.type)}:${id}`]
-              : [`parent:${JSON.stringify(node.parentId ?? null)}:${id}`]
-        for (const key of keys) if (key.startsWith(prefix)) push(key, node)
+      if (!this.base.indexed) {
+        for (const [id, node] of Object.entries(snapshot.nodes)) {
+          const parent = JSON.stringify(node.parentId ?? null)
+          const buckets = [
+            `parent:${parent}:`,
+            `kind:${JSON.stringify(node.type)}:`,
+            `kind-parent:${JSON.stringify(node.type)}:${parent}:`,
+          ]
+          if (node.type === 'wall')
+            for (const cell of wallAdjacencyCells(node) ?? ['overflow'])
+              buckets.push(`wallcell:${JSON.stringify(node.parentId)}:${cell}:`)
+          for (const bucket of buckets) {
+            let entries = this.base.entries.get(bucket)
+            if (!entries) {
+              entries = []
+              this.base.entries.set(bucket, entries)
+            }
+            entries.push({
+              key: `${bucket}${id}`,
+              value: node,
+              priority: 0,
+              order: this.baselineOrder(id)!,
+            })
+          }
+        }
+        this.base.indexed = true
       }
+      return this.base.entries.get(prefix) ?? []
     }
     this.base.entries.set(prefix, result)
     return result
@@ -363,6 +381,13 @@ export class HistoryView {
       const otherHistory = historyRoots.get(other)!
       if (otherHistory.base !== this.base) return undefined
       diffNodeTrees(this.root, otherHistory.root, changed)
+      for (const id of changed) {
+        const key = `nodes:${id}`
+        let entry = otherHistory.root
+        while (entry && entry.key !== key) entry = key < entry.key ? entry.left : entry.right
+        const otherValue = entry ? entry.value : this.baseEntry(key)?.value
+        if (this.get(key) === otherValue) changed.delete(id)
+      }
       return changed
     }
     historyRoots.set(nodes, { root: this.root, base: this.base })

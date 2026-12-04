@@ -1,4 +1,4 @@
-import { expect, test } from 'bun:test'
+import { expect, spyOn, test } from 'bun:test'
 import type { ElementNode, ElementNodeId } from '../schema/nodes/element'
 import type { AnyNode, AnyNodeId } from '../schema/types'
 import { detachPart, overridePlacement, placeElementSet, setRepetition } from './element-ops'
@@ -245,4 +245,117 @@ test('loaded history queries preserve order across edits and append recreated id
   doc.transact(local, (tx) => tx.createNode(nodes[0]!))
   expect(Object.keys(doc.snapshot().nodes)).toEqual([nodes[1]!.id, nodes[2]!.id, nodes[0]!.id])
   expect(Object.keys(before.nodes)).toEqual(nodes.map((node) => node.id))
+})
+
+test('load reports only changed nodes and snapshots each listener set during notification', () => {
+  const { doc, id } = repeated(2)
+  const before = doc.snapshot()
+  let nodeCalls = 0,
+    kindCalls = 0,
+    lateCalls = 0
+  doc.subscribeNode(id, () => {
+    nodeCalls++
+    doc.subscribeNode(id, () => lateCalls++)
+  })
+  doc.subscribeKind('element', () => {
+    kindCalls++
+    doc.subscribeKind('element', () => lateCalls++)
+  })
+  const unchanged = doc.load(structuredClone(before))
+  expect([...unchanged.changedIds]).toEqual([])
+  expect(unchanged.patch.nodeCreates).toEqual([])
+  expect(unchanged.patch.nodeDeletes).toEqual([])
+  expect(unchanged.patch.nodeUpdates).toEqual([])
+  expect(doc.get(id)).toBe(before.nodes[id])
+  expect(nodeCalls + kindCalls).toBe(0)
+  let commitCalls = 0
+  doc.subscribe(() => {
+    commitCalls++
+    doc.subscribe(() => lateCalls++)
+  })
+  const changed = structuredClone(before)
+  changed.nodes[id]!.name = 'Reloaded'
+  const commit = doc.load(changed)
+  expect([...commit.changedIds]).toEqual([id])
+  expect(commit.patch.nodeCreates).toEqual([])
+  expect(commit.patch.nodeDeletes).toEqual([])
+  expect(commit.patch.nodeUpdates).toHaveLength(1)
+  expect([commitCalls, nodeCalls, kindCalls, lateCalls]).toEqual([1, 1, 1, 0])
+})
+
+test('undo skips rows removed or shifted by a host edit without wedging history', () => {
+  for (const mode of ['remove', 'shrink', 'shift'] as const) {
+    const { doc, id } = repeated(3)
+    const rows = element(doc, id).placements!.rows
+    overridePlacement(doc, { nodeId: id, placementId: rows[1]!.placementId }, { name: 'Local' })
+    doc.transact({ origin: 'host', history: 'ignore' }, (tx) => {
+      if (mode === 'remove') tx.updateNode(id, {}, ['placements'])
+      else
+        tx.updateNode(id, {
+          placements: {
+            generator: { kind: 'explicit' },
+            rows: mode === 'shrink' ? [rows[0]!] : [rows[1]!, rows[2]!],
+          },
+        } as Partial<AnyNode>)
+    })
+    const host = doc.snapshot()
+    expect(() => doc.history.undo()).not.toThrow()
+    expect(doc.snapshot()).toEqual(host)
+    expect(doc.history.canUndo()).toBe(false)
+    expect(() => doc.history.redo()).not.toThrow()
+    expect(doc.snapshot()).toEqual(host)
+  }
+})
+
+test('truncated overrides restore with their identity, clear retained state, and survive detach then repetition', () => {
+  const { doc, id } = repeated(12)
+  const last = element(doc, id).placements!.rows[11]!
+  overridePlacement(doc, { nodeId: id, placementId: last.placementId }, { name: 'Retained' })
+  const full = doc.snapshot()
+  setRepetition(doc, id, generator(2))
+  const shrunk = doc.snapshot()
+  expect(element(doc, id).placements!.retainedOverrides?.[last.slotKey!]?.name).toBe('Retained')
+  doc.history.undo()
+  expect(doc.snapshot()).toEqual(full)
+  doc.history.redo()
+  expect(doc.snapshot()).toEqual(shrunk)
+  setRepetition(doc, id, generator(12))
+  expect(element(doc, id).placements!.rows[11]!.placementId).toBe(last.placementId)
+  expect(element(doc, id).placements!.rows[11]!.name).toBe('Retained')
+  expect(element(doc, id).placements!.retainedOverrides?.[last.slotKey!]).toBeUndefined()
+  const restored = doc.snapshot()
+  detachPart(doc, { nodeId: id, placementId: last.placementId })
+  const detached = doc.snapshot()
+  setRepetition(doc, id, generator(13))
+  expect(element(doc, id).placements!.rows[11]!.suppressed).toBe(true)
+  doc.history.undo()
+  expect(doc.snapshot()).toEqual(detached)
+  doc.history.undo()
+  expect(doc.snapshot()).toEqual(restored)
+})
+
+test('overriding one generated placement computes only its requested slot', () => {
+  const doc = new SceneDocument()
+  const { node } = placeElementSet(doc, {
+    bimClass: 'column',
+    generator: {
+      kind: 'ellipse',
+      count: 1000,
+      rx: 4,
+      rz: 3,
+      startAngle: 0,
+      sweep: Math.PI * 2,
+      faceOutward: true,
+      namePattern: '{i}',
+    },
+  })
+  const row = node.placements!.rows[500]!
+  const cos = spyOn(Math, 'cos')
+  try {
+    overridePlacement(doc, { nodeId: node.id, placementId: row.placementId }, { name: null })
+    expect(cos.mock.calls.length).toBeLessThan(20)
+    expect(element(doc, node.id).placements!.rows[500]!.pose).toEqual(row.pose)
+  } finally {
+    cos.mockRestore()
+  }
 })

@@ -1,5 +1,5 @@
 import { replacePlacementRow } from '../lib/placement-table'
-import type { PlacementRow, PlacementTable } from '../schema/nodes/element'
+import { PlacementRow, type PlacementTable } from '../schema/nodes/element'
 import type { AnyNode, AnyNodeId } from '../schema/types'
 
 export const SCENE_IMAGE_FIELD = 'source.images'
@@ -13,7 +13,8 @@ export function readSceneNodeField(node: NodeRecord, field: string): unknown {
     const table = node.placements as PlacementTable | undefined
     const key = field.slice('placements.'.length)
     if (key === 'rows.length') return table?.rows.length
-    if (key.startsWith('rows.')) return table?.rows[Number(key.slice(5))]
+    if (key.startsWith('rows.'))
+      return /^rows\.(0|[1-9]\d*)$/.test(key) ? table?.rows[Number(key.slice(5))] : undefined
     return table?.[key as keyof PlacementTable]
   }
   if (field === SCENE_IMAGE_FIELD) {
@@ -51,18 +52,29 @@ export function writeSceneNodeField(
   const next = { ...node }
   if (field.startsWith('placements.')) {
     const table = node.placements as PlacementTable | undefined
-    if (!table) throw new Error('Missing placement table')
+    if (!table || !Array.isArray(table.rows)) return null
     const key = field.slice('placements.'.length)
     if (key === 'rows.length') {
-      if (!present || !Number.isSafeInteger(value) || (value as number) < 0)
-        throw new Error('Invalid placement row length')
+      if (
+        !present ||
+        !Number.isSafeInteger(value) ||
+        (value as number) < 0 ||
+        (value as number) > table.rows.length
+      )
+        return null
       const rows = table.rows.slice()
       rows.length = value as number
       next.placements = { ...table, rows }
     } else if (key.startsWith('rows.')) {
       const index = Number(key.slice(5))
-      if (!present || !Number.isSafeInteger(index) || index < 0 || index > table.rows.length)
-        throw new Error('Invalid placement row index')
+      if (
+        !present ||
+        !/^rows\.(0|[1-9]\d*)$/.test(key) ||
+        !Number.isSafeInteger(index) ||
+        index > table.rows.length ||
+        !PlacementRow.safeParse(value).success
+      )
+        return null
       next.placements =
         index < table.rows.length
           ? replacePlacementRow(table, index, value as PlacementRow)
@@ -72,7 +84,7 @@ export function writeSceneNodeField(
       if (present) changed[key] = value
       else delete changed[key]
       next.placements = changed
-    } else throw new Error(`Unknown placement field: ${field}`)
+    } else return null
     return next
   }
   if (field === SCENE_IMAGE_FIELD) {
@@ -105,6 +117,73 @@ export function writeSceneNodeField(
   } else if (present) next[field] = value
   else delete next[field]
   return next
+}
+
+/** Numeric row order permits appended rows past 9; the length lands after their values. */
+export function writeSceneNodeFields(
+  node: NodeRecord,
+  data: Record<string, unknown>,
+  remove: readonly string[],
+): NodeRecord | null {
+  const rowFields = Object.keys(data)
+    .filter((field) => /^placements\.rows\.(0|[1-9]\d*)$/.test(field))
+    .sort((a, b) => Number(a.slice(16)) - Number(b.slice(16)))
+  const rowKeys = new Set(rowFields)
+  let result = node
+  for (const [field, value] of Object.entries(data)) {
+    if (rowKeys.has(field) || field === 'placements.rows.length') continue
+    const next = writeSceneNodeField(result, field, value, true)
+    if (!next) return null
+    result = next
+  }
+  if (rowFields.length > 1) {
+    const table = result.placements as PlacementTable | undefined
+    if (!table || !Array.isArray(table.rows)) return null
+    const rows = table.rows.slice()
+    for (const field of rowFields) {
+      const index = Number(field.slice(16))
+      const row = data[field]
+      if (
+        !Number.isSafeInteger(index) ||
+        index > rows.length ||
+        !PlacementRow.safeParse(row).success
+      )
+        return null
+      rows[index] = row as PlacementRow
+    }
+    if (Object.hasOwn(data, 'placements.rows.length')) {
+      const length = data['placements.rows.length']
+      if (
+        !Number.isSafeInteger(length) ||
+        (length as number) < 0 ||
+        (length as number) > rows.length
+      )
+        return null
+      rows.length = length as number
+    }
+    result = { ...result, placements: { ...table, rows } }
+  } else if (rowFields.length) {
+    const field = rowFields[0]!
+    const next = writeSceneNodeField(result, field, data[field], true)
+    if (!next) return null
+    result = next
+  }
+  if (rowFields.length <= 1 && Object.hasOwn(data, 'placements.rows.length')) {
+    const next = writeSceneNodeField(
+      result,
+      'placements.rows.length',
+      data['placements.rows.length'],
+      true,
+    )
+    if (!next) return null
+    result = next
+  }
+  for (const field of remove) {
+    const next = writeSceneNodeField(result, field, undefined, false)
+    if (!next) return null
+    result = next
+  }
+  return result
 }
 
 export function withoutSceneNodeAnnotations<T extends NodeRecord>(node: T): T {
