@@ -129,7 +129,8 @@ export function isolatedPaintScopes<Scope extends string>(
 /**
  * Whether a floor or ceiling region at plan `point` stays inside isolation:
  * its ceiling or room is the isolated object (or under it), or the isolated
- * object is a floor slab of that level covering the point. The 3D pointer
+ * object is a floor slab of that level covering the point (not one of its
+ * holes). The 3D pointer
  * checks against the rendered surface instead; this is for the plan, where
  * there is no isolated mesh to aim at.
  */
@@ -146,7 +147,10 @@ export function paintIsolationAllowsFloorRegion(
     room.ceilingId === undefined &&
     target?.type === 'slab' &&
     target.parentId === room.levelId &&
-    pointInPolygon2D([point[0], point[1]], target.polygon)
+    pointInPolygon2D([point[0], point[1]], target.polygon) &&
+    // An opening in the slab (a stairwell) is not slab: the draft bounds
+    // clip it too, so a gesture may not start there.
+    !(target.holes ?? []).some((hole) => pointInPolygon2D([point[0], point[1]], hole))
   )
 }
 

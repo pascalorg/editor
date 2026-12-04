@@ -245,6 +245,33 @@ describe('isolated painting stays inside its object', () => {
     expect(paintIsolationAllowsFloorRegion(room, [2, 2])).toBe(true)
   })
 
+  test('in plan, a hole in an isolated slab is not slab', () => {
+    const slab = {
+      id: 'slab_isolated',
+      type: 'slab',
+      parentId: LEVEL,
+      polygon: [
+        [0, 0],
+        [4, 0],
+        [4, 4],
+        [0, 4],
+      ],
+      holes: [
+        [
+          [1, 1],
+          [2, 1],
+          [2, 2],
+          [1, 2],
+        ],
+      ],
+    } as unknown as AnyNode
+    const nodes = { ...useScene.getState().nodes, [slab.id]: slab } as Record<string, AnyNode>
+    const room = { zoneId: 'zone_elsewhere', levelId: LEVEL }
+    usePaintIsolation.setState({ enabled: true, targetId: slab.id as AnyNodeId })
+    expect(paintIsolationAllowsFloorRegion(room, [3, 3], nodes)).toBe(true)
+    expect(paintIsolationAllowsFloorRegion(room, [1.5, 1.5], nodes)).toBe(false)
+  })
+
   test('a paint draft drops when isolation turns on, before any object is picked', () => {
     const off = { enabled: false, targetId: null }
     const picking = { enabled: true, targetId: null }
