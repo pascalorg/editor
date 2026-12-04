@@ -386,6 +386,38 @@ describe('roofsOver', () => {
     expect(isFoundationSupportLevel(multi, bFoundation)).toBe(false)
   })
 
+  test('resolves array-shaped settings.foundation.published entries for raised and basement foundations', () => {
+    const raised = wingHouse([['roof_porch', 'level_1', 9, 0.1532, 6]])
+    raised.hdproject_1 = {
+      id: 'hdproject_1',
+      type: 'home-designer:project',
+      settings: {
+        foundation: {
+          published: [{ buildingId: 'building_h', foundationLevelId: 'level_g', type: 'raised' }],
+        },
+      },
+    } as unknown as AnyNode
+    expect(isFoundationSupportLevel(raised, raised.level_g as LevelNode)).toBe(true)
+    expect(coveredStoreyId(raised, raised.roof_porch as RoofNode)).toBe('level_1')
+
+    const basement = wingHouse([['roof_porch', 'level_1', 9, 0.1532, 6]])
+    basement.building_h = {
+      ...(basement.building_h as BuildingNode),
+      metadata: { foundation: { type: 'raised' } },
+    }
+    basement.hdproject_1 = {
+      id: 'hdproject_1',
+      type: 'home-designer:project',
+      settings: {
+        foundation: {
+          published: [{ buildingId: 'building_h', foundationLevelId: 'level_g', type: 'basement' }],
+        },
+      },
+    } as unknown as AnyNode
+    expect(isFoundationSupportLevel(basement, basement.level_g as LevelNode)).toBe(false)
+    expect(coveredStoreyId(basement, basement.roof_porch as RoofNode)).toBe('level_g')
+  })
+
   // A porch roof drawn by hand stands on the upper storey, by the rule, at its floor: it covered
   // the upper storey too, so create_roof refused the house's own roof as roof_exists.
   test("a lower wing's roof on the storey above covers the storey below, not that one", () => {

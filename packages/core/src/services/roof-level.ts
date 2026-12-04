@@ -232,18 +232,32 @@ const isRecord = (value: unknown): value is Record<string, unknown> =>
 
 function publishedFoundationEntries(
   nodes: Nodes,
-): Array<{ buildingId: string; entry: Record<string, unknown> }> {
-  const out: Array<{ buildingId: string; entry: Record<string, unknown> }> = []
+): Array<{ buildingId: string | undefined; entry: Record<string, unknown> }> {
+  const out: Array<{ buildingId: string | undefined; entry: Record<string, unknown> }> = []
   for (const node of Object.values(nodes)) {
     if ((node as { type?: unknown }).type !== 'home-designer:project') continue
     const settings = isRecord((node as Record<string, unknown>).settings)
       ? ((node as Record<string, unknown>).settings as Record<string, unknown>)
       : undefined
     const foundation = isRecord(settings?.foundation) ? settings.foundation : undefined
-    const published = isRecord(foundation?.published) ? foundation.published : undefined
-    if (!published) continue
-    for (const [buildingId, entry] of Object.entries(published)) {
-      if (isRecord(entry)) out.push({ buildingId, entry })
+    const published = foundation?.published
+    if (Array.isArray(published)) {
+      for (const entry of published) {
+        if (!isRecord(entry)) continue
+        out.push({
+          buildingId: typeof entry.buildingId === 'string' ? entry.buildingId : undefined,
+          entry,
+        })
+      }
+      continue
+    }
+    if (!isRecord(published)) continue
+    for (const [keyBuildingId, entry] of Object.entries(published)) {
+      if (!isRecord(entry)) continue
+      out.push({
+        buildingId: typeof entry.buildingId === 'string' ? entry.buildingId : keyBuildingId,
+        entry,
+      })
     }
   }
   return out
