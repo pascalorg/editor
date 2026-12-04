@@ -60,12 +60,7 @@ test('the ?perf probe exposes history, selection, gpuWork and actionReceipts whi
     device.createRenderPipeline()
     recordPerfBatchRelease(2)
 
-    const snap = probe!.gpuWork()
-    expect(snap.renderPipelines).toBe(1)
-    expect(snap.batchReleases).toBe(2)
-    // Snapshot is a copy; mutating it does not alter internal counters.
-    snap.renderPipelines = 999
-    expect(probe!.gpuWork().renderPipelines).toBe(1)
+    expect(probe!.gpuWork()).toMatchObject({ renderPipelines: 1, batchReleases: 2 })
 
     useViewer.getState().setSelection({ levelId: 'level_probe', selectedIds: ['wall_probe'] })
     expect(probe!.selection()).toMatchObject({

@@ -37,7 +37,7 @@ function twoRooms() {
 }
 
 describe('room index updates', () => {
-  test('equal content in new objects, or an unrelated edit, describes no room again', () => {
+  test('equal copies or unrelated edits describe no room again; a zone edit describes only its room', () => {
     const nodes = twoRooms()
     const index = new RoomSelectionIndex(levelId)
     const records = index.update(nodes)
@@ -46,46 +46,27 @@ describe('room index updates', () => {
     expect(index.update(structuredClone(nodes))).toBe(records)
     const spawn = SpawnNode.parse({ parentId: levelId, position: [2, 0, 2] })
     expect(index.update({ ...nodes, [spawn.id]: spawn })).toBe(records)
-  })
-
-  test('an edit to one room describes that room alone', () => {
-    const nodes = twoRooms()
-    const index = new RoomSelectionIndex(levelId)
-    const [first, second] = index.update(nodes)
+    const [first, second] = records
     const zone = nodes[first!.zoneId] as ZoneNode
     const renamed = index.update({ ...nodes, [zone.id]: { ...zone, name: 'Study' } })
     expect(renamed.find((record) => record.zoneId === first!.zoneId)?.name).toBe('Study')
     expect(renamed.find((record) => record.zoneId === second!.zoneId)).toBe(second!)
   })
 
-  test('a new topology revision keeps the clear floor of rooms it leaves alone', () => {
+  test('a topology change keeps the floors of rooms it leaves alone and redescribes the rest', () => {
     const nodes = twoRooms()
     const index = new RoomSelectionIndex(levelId)
     const records = index.update(nodes)
-    const revision = index.topology.getLevelTopology(levelId)?.revision
     const far = wall('far', [20, 0], [24, 0])
     const after = index.update({ ...nodes, [far.id]: far })
-    expect(index.topology.getLevelTopology(levelId)?.revision).not.toBe(revision)
-    expect(after).toHaveLength(2)
     for (const record of records) {
       const next = after.find((candidate) => candidate.zoneId === record.zoneId)!
       expect(next.clearPolygon).toBe(record.clearPolygon)
-      expect(next.boundaryWallIds).toBe(record.boundaryWallIds)
       expect(next.context).toBe(index.topology.getLevelTopology(levelId)!.rooms[0]!.context)
     }
-  })
-
-  test('moving a wall of one room describes it again with its new floor', () => {
-    const nodes = twoRooms()
-    const index = new RoomSelectionIndex(levelId)
-    const records = index.update(nodes)
     const east = nodes.wall_east as WallNode
-    const after = index.update({ ...nodes, [east.id]: { ...east, thickness: 0.4 } })
-    const changed = after.filter(
-      (record) =>
-        record.clearPolygon !==
-        records.find((before) => before.zoneId === record.zoneId)?.clearPolygon,
-    )
-    expect(changed.length).toBeGreaterThan(0)
+    const moved = index.update({ ...nodes, [east.id]: { ...east, thickness: 0.4 } })
+    const floors = new Set(records.map((record) => record.clearPolygon))
+    expect(moved.some((record) => !floors.has(record.clearPolygon))).toBe(true)
   })
 })

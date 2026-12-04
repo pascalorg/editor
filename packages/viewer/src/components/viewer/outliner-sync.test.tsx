@@ -6,6 +6,9 @@ import { Object3D } from 'three'
 import useViewer from '../../store/use-viewer'
 import { OutlinerSync } from './selection-manager'
 
+const unscoped = { buildingId: null, levelId: null, zoneId: null }
+const selection = (selectedIds: string[]) => ({ ...unscoped, selectedIds })
+
 afterEach(() => {
   sceneRegistry.clear()
   useScene.getState().unloadScene()
@@ -16,11 +19,8 @@ test('the outline lists refill only when the outlined ids or their nodes change'
   const selected = WallNode.parse({ parentId: level.id, start: [0, 0], end: [4, 0] })
   const other = WallNode.parse({ parentId: level.id, start: [4, 0], end: [4, 4] })
   level.children = [selected.id, other.id]
-  useScene
-    .getState()
-    .setScene(Object.fromEntries([level, selected, other].map((node) => [node.id, node])), [
-      level.id,
-    ])
+  const nodes = Object.fromEntries([level, selected, other].map((node) => [node.id, node]))
+  useScene.getState().setScene(nodes, [level.id])
   for (const node of [selected, other]) sceneRegistry.nodes.set(node.id, new Object3D())
 
   // Every refill starts by emptying the list; count those.
@@ -34,7 +34,7 @@ test('the outline lists refill only when the outlined ids or their nodes change'
   const previousOutliner = useViewer.getState().outliner
   useViewer.setState({
     outliner: { selectedObjects, hoveredObjects: [] },
-    selection: { buildingId: null, levelId: null, zoneId: null, selectedIds: [selected.id] },
+    selection: selection([selected.id]),
     hoveredId: null,
   })
 
@@ -56,18 +56,11 @@ test('the outline lists refill only when the outlined ids or their nodes change'
     await act(async () => useScene.getState().updateNode(selected.id, { height: 4 }))
     expect(rebuilds).toBe(2)
 
-    await act(async () =>
-      useViewer.setState({
-        selection: { buildingId: null, levelId: null, zoneId: null, selectedIds: [other.id] },
-      }),
-    )
+    await act(async () => useViewer.setState({ selection: selection([other.id]) }))
     expect(rebuilds).toBe(3)
     expect(selectedObjects).toEqual([sceneRegistry.nodes.get(other.id)!])
   } finally {
     await renderer.unmount()
-    useViewer.setState({
-      outliner: previousOutliner,
-      selection: { buildingId: null, levelId: null, zoneId: null, selectedIds: [] },
-    })
+    useViewer.setState({ outliner: previousOutliner, selection: selection([]) })
   }
 })

@@ -1,4 +1,4 @@
-import { describe, expect, test } from 'bun:test'
+import { expect, test } from 'bun:test'
 import {
   BoxGeometry,
   BufferAttribute,
@@ -8,89 +8,40 @@ import {
 } from 'three'
 import { geometryShapeHash, sameGeometryShape } from './geometry-shape-hash'
 
-describe('geometryShapeHash', () => {
-  test('hashes identical geometries equally regardless of uuid and distinguishes shape changes', () => {
-    const a = new BoxGeometry(1, 2, 3)
-    const b = new BoxGeometry(1, 2, 3)
-    const c = new BoxGeometry(1, 2, 4)
+const triangle = (values: number[], interleaved = false) => {
+  const geometry = new BufferGeometry()
+  const array = new Float32Array(values)
+  const attribute = interleaved
+    ? new InterleavedBufferAttribute(new InterleavedBuffer(array, 3), 3, 0)
+    : new BufferAttribute(array, 3)
+  return geometry.setAttribute('position', attribute)
+}
 
-    expect(a.uuid).not.toBe(b.uuid)
-    expect(geometryShapeHash(a)).toBe(geometryShapeHash(b))
-    expect(sameGeometryShape(a, b)).toBe(true)
-    expect(geometryShapeHash(a)).not.toBe(geometryShapeHash(c))
-    expect(sameGeometryShape(a, c)).toBe(false)
+test('equal shapes hash equally regardless of uuid or signed zero; shape changes differ', () => {
+  expect(geometryShapeHash(new BoxGeometry(1, 2, 3))).toBe(
+    geometryShapeHash(new BoxGeometry(1, 2, 3)),
+  )
+  expect(sameGeometryShape(new BoxGeometry(1, 2, 3), new BoxGeometry(1, 2, 4))).toBe(false)
+  expect(sameGeometryShape(triangle([-0, 1, 2]), triangle([0, 1, 2]))).toBe(true)
+  expect(sameGeometryShape(triangle([0, 0, 1], true), triangle([0, 0, 2], true))).toBe(false)
+  const grouped = new BoxGeometry()
+  grouped.clearGroups()
+  grouped.addGroup(0, 18, 0)
+  grouped.addGroup(18, 18, 1)
+  expect(sameGeometryShape(grouped, new BoxGeometry())).toBe(false)
+  const placeholder = new BufferGeometry()
+  placeholder.userData.placeholder = true
+  const otherPlaceholder = new BoxGeometry()
+  otherPlaceholder.userData.placeholder = true
+  expect(sameGeometryShape(placeholder, otherPlaceholder)).toBe(true)
+  expect(sameGeometryShape(placeholder, grouped)).toBe(false)
+})
 
-    a.dispose()
-    b.dispose()
-    c.dispose()
-  })
-
-  test('canonicalizes -0 and +0 floats and invalidates cache when attribute version bumps', () => {
-    const a = new BufferGeometry()
-    const b = new BufferGeometry()
-    a.setAttribute(
-      'position',
-      new BufferAttribute(new Float32Array([-0, 1, 2, 3, 4, 5, 6, 7, 8]), 3),
-    )
-    b.setAttribute(
-      'position',
-      new BufferAttribute(new Float32Array([0, 1, 2, 3, 4, 5, 6, 7, 8]), 3),
-    )
-    expect(sameGeometryShape(a, b)).toBe(true)
-
-    const before = geometryShapeHash(a)
-    const pos = a.getAttribute('position') as BufferAttribute
-    pos.setX(0, 99)
-    pos.needsUpdate = true
-    expect(geometryShapeHash(a)).not.toBe(before)
-    expect(sameGeometryShape(a, b)).toBe(false)
-
-    a.dispose()
-    b.dispose()
-  })
-
-  test('accounts for groups, drawRange, placeholders and interleaved attributes', () => {
-    const a = new BoxGeometry(1, 1, 1)
-    const b = new BoxGeometry(1, 1, 1)
-    a.clearGroups()
-    b.clearGroups()
-    a.addGroup(0, 18, 0)
-    a.addGroup(18, 18, 1)
-    b.addGroup(0, 36, 0)
-    expect(sameGeometryShape(a, b)).toBe(false)
-
-    const p1 = new BufferGeometry()
-    p1.userData.placeholder = true
-    const p2 = new BoxGeometry(1, 1, 1)
-    p2.userData.placeholder = true
-    expect(sameGeometryShape(p1, p2)).toBe(true)
-    expect(sameGeometryShape(p1, a)).toBe(false)
-
-    const ia = new BufferGeometry()
-    const ib = new BufferGeometry()
-    ia.setAttribute(
-      'position',
-      new InterleavedBufferAttribute(
-        new InterleavedBuffer(new Float32Array([0, 0, 0, 1, 0, 0, 0, 1, 0]), 3),
-        3,
-        0,
-      ),
-    )
-    ib.setAttribute(
-      'position',
-      new InterleavedBufferAttribute(
-        new InterleavedBuffer(new Float32Array([0, 0, 0, 1, 0, 0, 0, 2, 0]), 3),
-        3,
-        0,
-      ),
-    )
-    expect(sameGeometryShape(ia, ib)).toBe(false)
-
-    a.dispose()
-    b.dispose()
-    p1.dispose()
-    p2.dispose()
-    ia.dispose()
-    ib.dispose()
-  })
+test('the cached hash is invalidated when an attribute version bumps', () => {
+  const a = triangle([0, 1, 2])
+  const before = geometryShapeHash(a)
+  const position = a.getAttribute('position') as BufferAttribute
+  position.setX(0, 99)
+  position.needsUpdate = true
+  expect(geometryShapeHash(a)).not.toBe(before)
 })

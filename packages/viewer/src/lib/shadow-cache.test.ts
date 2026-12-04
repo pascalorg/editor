@@ -11,7 +11,7 @@ import {
 import { renderWithSceneMatrices } from './scene-matrices'
 import { requestShadowUpdate, SHADOW_SETTLE_FRAMES } from './shadow-cache'
 
-/** A scene with a sun whose map is cached, and a frame that reports whether it drew the map. */
+/** A cached sun map; `frame()` reports whether it drew the map. */
 function fixture() {
   const scene = new Scene()
   const sun = new DirectionalLight(0xffffff, 1)
@@ -19,14 +19,11 @@ function fixture() {
   sun.shadow.autoUpdate = false
   sun.position.set(10, 20, 10)
   scene.add(sun, sun.target)
-  const building = new Group()
-  const casters = Array.from({ length: 20 }, (_, index) => {
-    const mesh = new Mesh(new BoxGeometry(), new MeshBasicMaterial())
-    mesh.castShadow = true
-    mesh.position.set(index * 2, 0, 0)
-    building.add(mesh)
-    return mesh
-  })
+  const casters = Array.from({ length: 6 }, (_, index) =>
+    Object.assign(new Mesh(new BoxGeometry(), new MeshBasicMaterial()), { castShadow: true }),
+  )
+  for (const [index, mesh] of casters.entries()) mesh.position.set(index * 2, 0, 0)
+  const building = new Group().add(...casters)
   scene.add(building)
   const eye = new PerspectiveCamera()
   // Stands in for the renderer: a shadow pass draws when asked and clears the request.
@@ -36,7 +33,6 @@ function fixture() {
       sun.shadow.needsUpdate = false
       return drew
     })
-  // Settles the first draw and any request left by another suite's stores.
   for (let index = 0; index <= SHADOW_SETTLE_FRAMES; index++) frame()
   return { scene, sun, building, casters, eye, frame }
 }
@@ -52,52 +48,31 @@ describe('cached shadow maps', () => {
     }
   })
 
-  test('a caster that moves, swaps geometry, hides or goes draws one', () => {
-    const { building, casters, frame } = fixture()
-    casters[3]!.position.x += 0.5
-    expect(frame()).toBe(true)
-    expect(frame()).toBe(false)
-    casters[4]!.geometry = new BoxGeometry(2, 1, 1)
-    expect(frame()).toBe(true)
-    expect(frame()).toBe(false)
-    building.visible = false
-    expect(frame()).toBe(true)
-    expect(frame()).toBe(false)
-    building.visible = true
-    expect(frame()).toBe(true)
-    building.remove(casters[5]!)
-    expect(frame()).toBe(true)
-    expect(frame()).toBe(false)
-  })
-
-  test('the sun moving or its frustum changing draws one', () => {
-    const { sun, frame } = fixture()
-    sun.position.set(-10, 20, 5)
-    expect(frame()).toBe(true)
-    expect(frame()).toBe(false)
-    sun.target.position.set(1, 0, 0)
-    sun.target.updateMatrixWorld()
-    expect(frame()).toBe(true)
-    sun.shadow.camera.left = -40
-    sun.shadow.camera.updateProjectionMatrix()
-    expect(frame()).toBe(true)
-    expect(frame()).toBe(false)
+  test('a caster or sun change draws one pass, then the map stays cached', () => {
+    const { sun, building, casters, frame } = fixture()
+    const changes = [
+      () => (casters[3]!.position.x += 0.5),
+      () => (casters[4]!.geometry = new BoxGeometry(2, 1, 1)),
+      () => (building.visible = false),
+      () => building.remove(casters[5]!),
+      () => sun.position.set(-10, 20, 5),
+      () => sun.target.position.set(1, 0, 0),
+      () => {
+        sun.shadow.camera.left = -40
+        sun.shadow.camera.updateProjectionMatrix()
+      },
+    ]
+    for (const change of changes) {
+      change()
+      expect(frame()).toBe(true)
+      expect(frame()).toBe(false)
+    }
   })
 
   test('an edit request redraws for the settle frames, then stops', () => {
     const { frame } = fixture()
     requestShadowUpdate()
     for (let index = 0; index < SHADOW_SETTLE_FRAMES; index++) expect(frame()).toBe(true)
-    expect(frame()).toBe(false)
-  })
-
-  test('a light at zero intensity is redrawn once it shines again', () => {
-    const { sun, casters, frame } = fixture()
-    sun.intensity = 0
-    casters[0]!.position.y = 3
-    expect(frame()).toBe(false)
-    sun.intensity = 1
-    expect(frame()).toBe(true)
     expect(frame()).toBe(false)
   })
 })

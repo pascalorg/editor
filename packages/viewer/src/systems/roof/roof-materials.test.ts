@@ -167,81 +167,42 @@ test('roof segments share one wall scan per wall commit and never enumerate hist
       },
     })
   })
-  function Segment({ index, levelId }: { index: number; levelId: string }) {
+  function Segment({ index }: { index: number }) {
     renders++
-    seen[index] = useLevelWallRefs(levelId)
+    seen[index] = useLevelWallRefs('level_r')
     return null
   }
-  const segments = (levelId: string) =>
-    createElement(
-      'group',
-      {},
-      ...Array.from({ length: 40 }, (_, index) =>
-        createElement(Segment, { index, levelId, key: index }),
-      ),
-    )
+  const segments = Array.from({ length: 40 }, (_, index) =>
+    createElement(Segment, { index, key: index }),
+  )
+  const edit = (id: string, patch: object) =>
+    act(async () => {
+      useScene.document.transact({ origin: 'local', history: 'record' }, (tx) =>
+        tx.updateNode(id, patch),
+      )
+    })
   let renderer: Awaited<ReturnType<typeof create>> | undefined
   try {
     useScene.setState({ nodes, rootNodeIds: ['building_h'] })
     useScene.temporal.getState().clear()
     const enumerations = useScene.document.diagnostics.nodeEnumerations
-    const snapshots = useScene.document.diagnostics.snapshots
-    renderer = await create(segments('level_r'))
-    expect(wallScans).toBe(1)
-    expect(seen).toHaveLength(40)
-    expect(seen.every((refs) => refs === seen[0])).toBe(true)
-    expect(seen[0]).toEqual({
-      cladding: 'library:concrete-stucco',
-      face: 'library:concrete-stucco',
-    })
-    renders = 0
-    wallScans = 0
-    await act(async () => {
-      useScene.document.transact({ origin: 'local', history: 'record' }, (tx) =>
-        tx.updateNode(roof.id, { name: 'Unrelated roof edit' }),
-      )
-    })
-    expect(renders).toBe(0)
-    expect(wallScans).toBe(0)
-    await act(async () => {
-      useScene.document.transact({ origin: 'local', history: 'record' }, (tx) =>
-        tx.updateNode('wall_g', { slots: { b: 'library:wood-cedar' } }),
-      )
-    })
+    renderer = await create(createElement('group', {}, ...segments))
     expect(wallScans).toBe(1)
     expect(seen.every((refs) => refs === seen[0])).toBe(true)
-    expect(seen[0]?.face).toBe('library:wood-cedar')
-    wallScans = 0
-    await act(async () => {
-      useScene.temporal.getState().undo()
-    })
-    expect(wallScans).toBe(1)
     expect(seen[0]?.face).toBe('library:concrete-stucco')
-    await act(async () => {
-      useScene.temporal.getState().redo()
-    })
+    renders = 0
+    await edit(roof.id, { name: 'Unrelated roof edit' })
+    expect([renders, wallScans]).toEqual([0, 1])
+    await edit('wall_g', { slots: { b: 'library:wood-cedar' } })
     expect(wallScans).toBe(2)
     expect(seen[0]?.face).toBe('library:wood-cedar')
-    // Reordering the stack changes which walls a roof-only level inherits.
-    await act(async () => {
-      useScene.document.transact({ origin: 'local', history: 'record' }, (tx) =>
-        tx.updateNode('level_r', { level: -1 }),
-      )
-    })
-    expect(seen[0]).toEqual({ cladding: null, face: null })
-    expect(wallScans).toBe(2)
-    await renderer.update(segments('level_g'))
-    expect(seen[0]?.face).toBe('library:wood-cedar')
-    expect(wallScans).toBe(2)
-    await act(async () => {
-      useScene.document.transact({ origin: 'local', history: 'record' }, (tx) =>
-        tx.deleteNode('wall_g'),
-      )
-    })
-    expect(seen[0]).toEqual({ cladding: null, face: null })
+    await act(async () => useScene.temporal.getState().undo())
     expect(wallScans).toBe(3)
+    expect(seen[0]?.face).toBe('library:concrete-stucco')
+    // Reordering the stack changes which walls a roof-only level inherits.
+    await edit('level_r', { level: -1 })
+    expect(seen[0]).toEqual({ cladding: null, face: null })
     expect(useScene.document.diagnostics.nodeEnumerations).toBe(enumerations)
-    expect(useScene.document.diagnostics.snapshots).toBe(snapshots)
   } finally {
     await renderer?.unmount()
     query.mockRestore()

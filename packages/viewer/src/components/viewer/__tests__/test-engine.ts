@@ -26,17 +26,14 @@ export function createTestRenderer() {
   }
 }
 
-function createTestCanvas() {
-  return {
-    clientWidth: 800,
-    clientHeight: 600,
-    width: 800,
-    height: 600,
-    addEventListener() {},
-    removeEventListener() {},
-    getContext: () => ({}),
-  }
-}
+const noop = () => {}
+const createTestCanvas = () => ({
+  clientWidth: 800,
+  clientHeight: 600,
+  addEventListener: noop,
+  removeEventListener: noop,
+  getContext: () => ({}),
+})
 
 export type TestRenderer = ReturnType<typeof createTestRenderer>
 

@@ -51,12 +51,8 @@ test('engine runtime import graph pulls in no React, R3F, or editor code', async
   expect(result.logs).toEqual([])
   expect(loadedFiles.size).toBeGreaterThan(1)
 
-  for (const pkg of externalPackages) {
-    for (const pattern of FORBIDDEN_PACKAGES) {
-      expect(pattern.test(pkg)).toBe(false)
-    }
-    expect(pkg === 'three' || pkg.startsWith('three/')).toBe(true)
-  }
+  // Only three is external; forbidden packages already throw during resolution.
+  for (const pkg of externalPackages) expect(pkg === 'three' || pkg.startsWith('three/')).toBe(true)
 
   for (const file of loadedFiles) {
     expect(file.endsWith('.tsx')).toBe(false)

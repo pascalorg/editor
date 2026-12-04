@@ -65,12 +65,11 @@ test('rebuilds the visible stair body from a live snapped flight', async () => {
 })
 
 test('does not replace geometry or emit rebuild notifications when rebuilt stair geometry is unchanged', async () => {
+  const flight = { height: 0.7, length: 1.4, stepCount: 4 }
   const segment = StairSegmentNode.parse({
     id: 'sseg_same_body',
     parentId: 'stair_same_body',
-    height: 0.7,
-    length: 1.4,
-    stepCount: 4,
+    ...flight,
   })
   const stair = StairNode.parse({
     id: 'stair_same_body',

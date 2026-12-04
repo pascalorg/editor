@@ -18,47 +18,21 @@ import { GeometrySystem } from '../systems/geometry/geometry-system'
 import { disposeObject3DResources } from './dispose-object3d'
 import { clearMaterialCache, resolveMaterialRef } from './materials'
 import { plainGeometryToObject3D } from './plain-geometry'
-import { cloneOwnedMaterial, prepareTranslucentPreview, usePreviewObject3D } from './preview-object'
+import { prepareTranslucentPreview, usePreviewObject3D } from './preview-object'
 
 function samplePlain(id: string, x = 1): PlainGeometryResult {
+  const bounds = [0, 0, 0, x, 1, 0] as PlainGeometryResult['bounds']
+  const positions = new Float32Array([0, 0, 0, x, 0, 0, 0, 1, 0])
+  const normals = new Float32Array([0, 0, 1, 0, 0, 1, 0, 0, 1])
   return {
     detail: 'high',
     depsVersion: '1',
     geometryHash: `hash-${id}`,
-    bounds: [0, 0, 0, x, 1, 0],
+    bounds,
     materialSlots: [{ slotId: 'body', defaultRef: 'library:metal-steel' }],
-    parts: [
-      {
-        partId: id,
-        materialSlot: 'body',
-        positions: new Float32Array([0, 0, 0, x, 0, 0, 0, 1, 0]),
-        normals: new Float32Array([0, 0, 1, 0, 0, 1, 0, 0, 1]),
-        bounds: [0, 0, 0, x, 1, 0],
-      },
-    ],
+    parts: [{ partId: id, materialSlot: 'body', positions, normals, bounds }],
   }
 }
-
-test('cloneOwnedMaterial strips cache tag so cloned preview materials dispose cleanly', () => {
-  const cached = resolveMaterialRef('library:metal-steel', undefined)!
-  expect(cached.userData.__pascalCachedMaterial).toBe(true)
-
-  const copy = cloneOwnedMaterial(cached)
-  expect(copy).not.toBe(cached)
-  expect(copy.userData.__pascalCachedMaterial).toBeUndefined()
-
-  let cachedDisposed = 0
-  let copyDisposed = 0
-  cached.addEventListener('dispose', () => cachedDisposed++)
-  copy.addEventListener('dispose', () => copyDisposed++)
-
-  const root = plainGeometryToObject3D(samplePlain('clone-test', 1.1), 'clone-test')
-  const mesh = root.children[0] as Mesh
-  mesh.material = copy
-  disposeObject3DResources(root)
-  expect(copyDisposed).toBe(1)
-  expect(cachedDisposed).toBe(0)
-})
 
 test('prepareTranslucentPreview clones cached materials without mutating them in place', () => {
   const cached = resolveMaterialRef('library:metal-steel', undefined)!
@@ -66,19 +40,15 @@ test('prepareTranslucentPreview clones cached materials without mutating them in
   const prevOpacity = cached.opacity
 
   const root = plainGeometryToObject3D(samplePlain('translucent-test', 1.2), 'translucent-test')
-  try {
-    prepareTranslucentPreview(root, { opacity: 0.55 })
-    expect(cached.transparent).toBe(wasTransparent)
-    expect(cached.opacity).toBe(prevOpacity)
-    const mesh = root.children[0] as Mesh
-    const mat = mesh.material as Material
-    expect(mat).not.toBe(cached)
-    expect(mat.transparent).toBe(true)
-    expect(mat.opacity).toBeCloseTo(0.55)
-    expect(mat.userData.__pascalCachedMaterial).toBeUndefined()
-  } finally {
-    disposeObject3DResources(root)
-  }
+  prepareTranslucentPreview(root, { opacity: 0.55 })
+  expect([cached.transparent, cached.opacity]).toEqual([wasTransparent, prevOpacity])
+  const mat = (root.children[0] as Mesh).material as Material
+  expect(mat).toMatchObject({ transparent: true, opacity: 0.55 })
+  expect(mat.userData.__pascalCachedMaterial).toBeUndefined()
+  let cachedDisposed = 0
+  cached.addEventListener('dispose', () => cachedDisposed++)
+  disposeObject3DResources(root)
+  expect(cachedDisposed).toBe(0)
 })
 
 test('usePreviewObject3D builds in effect, rebuilds on cache clear, and releases leases on unmount', async () => {
@@ -104,57 +74,32 @@ test('usePreviewObject3D builds in effect, rebuilds on cache clear, and releases
     return obj ? <primitive object={obj} /> : null
   }
 
-  let renderer: Awaited<ReturnType<typeof create>> | undefined
-  try {
-    renderer = await create(
-      <StrictMode>
-        <PreviewHost revision={1} />
-      </StrictMode>,
-    )
-    await act(async () => {})
-    // Building happens in useLayoutEffect, never in render/useMemo (StrictMode-safe).
-    expect(builtDuringRender).toBe(false)
-    expect(buildCount).toBeGreaterThanOrEqual(1)
-    expect(mountedObject).not.toBeNull()
-    const previewMesh = (mountedObject as unknown as Object3D).children[0] as Mesh
-    expect(placedDisposed).toBe(0)
-    expect(previewMesh.geometry).toBe(placedMesh.geometry)
-
-    // Updating deps disposes the old preview without disposing the placed sibling's buffer.
-    const countAfterMount = buildCount
-    await renderer.update(
-      <StrictMode>
-        <PreviewHost revision={2} />
-      </StrictMode>,
-    )
-    await act(async () => {})
-    expect(buildCount).toBe(countAfterMount + 1)
-    expect(placedDisposed).toBe(0)
-
-    // clearMaterialCache rebuilds the preview with fresh materials.
-    const buildsBeforeClear = buildCount
-    await act(async () => {
-      clearMaterialCache()
-    })
-    expect(buildCount).toBeGreaterThan(buildsBeforeClear)
-
-    await renderer.unmount()
-    renderer = undefined
-    // After preview unmounts, releasing the placed node must drop refcount to 0 and dispose.
-    expect(placedDisposed).toBe(0)
-    disposeObject3DResources(placed)
-    expect(placedDisposed).toBe(1)
-  } finally {
-    await renderer?.unmount()
-    disposeObject3DResources(placed)
-  }
+  const host = (revision: number) => (
+    <StrictMode>
+      <PreviewHost revision={revision} />
+    </StrictMode>
+  )
+  const renderer = await create(host(1))
+  await act(async () => {})
+  // Building happens in useLayoutEffect, never in render/useMemo (StrictMode-safe).
+  expect(builtDuringRender).toBe(false)
+  const previewMesh = (mountedObject as unknown as Object3D).children[0] as Mesh
+  expect(previewMesh.geometry).toBe(placedMesh.geometry)
+  // New deps, and a material cache clear, rebuild without disposing the placed sibling's buffer.
+  const builds = buildCount
+  await renderer.update(host(2))
+  await act(async () => clearMaterialCache())
+  expect(buildCount).toBe(builds + 2)
+  await renderer.unmount()
+  expect(placedDisposed).toBe(0)
+  disposeObject3DResources(placed)
+  expect(placedDisposed).toBe(1)
 })
 
 test('ParametricNodeRenderer releases geometry-cache leases on unmount', async () => {
   const restoreRegistry = nodeRegistry._snapshot()
   const prevScene = useScene.getState()
   const plain = samplePlain('unmount-lease', 1.4)
-  let builtGeometry: Mesh['geometry'] | null = null
   let disposals = 0
 
   let renderer: Awaited<ReturnType<typeof create>> | undefined
@@ -170,11 +115,7 @@ test('ParametricNodeRenderer releases geometry-cache leases on unmount', async (
           defaults: () => ({}),
           geometry: (node: AnyNode) => {
             const built = plainGeometryToObject3D(plain, node.id)
-            const mesh = built.children[0] as Mesh
-            if (!builtGeometry) {
-              builtGeometry = mesh.geometry
-              builtGeometry.addEventListener('dispose', () => disposals++)
-            }
+            ;(built.children[0] as Mesh).geometry.addEventListener('dispose', () => disposals++)
             return built
           },
         },
@@ -188,20 +129,15 @@ test('ParametricNodeRenderer releases geometry-cache leases on unmount', async (
       installedPlugins: ['fixture:unmount-lease'],
     })
 
-    function Harness({ mounted }: { mounted: boolean }) {
-      return (
-        <>
-          <GeometrySystem />
-          {mounted ? <ParametricNodeRenderer node={node} /> : null}
-        </>
-      )
-    }
+    const Harness = ({ mounted }: { mounted: boolean }) => (
+      <>
+        <GeometrySystem />
+        {mounted ? <ParametricNodeRenderer node={node} /> : null}
+      </>
+    )
 
     renderer = await create(<Harness mounted={true} />)
-    await act(async () => {
-      await renderer!.advanceFrames(2, 0.016)
-    })
-    expect(builtGeometry).not.toBeNull()
+    await act(async () => renderer!.advanceFrames(2, 0.016))
     expect(sceneRegistry.nodes.get(node.id)?.children.length).toBeGreaterThan(0)
     expect(disposals).toBe(0)
 

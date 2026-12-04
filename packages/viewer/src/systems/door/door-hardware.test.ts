@@ -28,37 +28,29 @@ function buildDoorDraftAtPose(node: DoorNode): THREE.Group {
   return draft
 }
 
-function hardwareBoundsAndTriangles(root: THREE.Object3D): { box: THREE.Box3; triangles: number } {
+function hardwareBoundsAndTriangles(root: THREE.Object3D) {
   root.updateMatrixWorld(true)
   const box = new THREE.Box3()
-  const point = new THREE.Vector3()
   let triangles = 0
   root.traverse((part) => {
-    if (part instanceof THREE.Mesh && part.userData.slotId === 'hardware') {
-      const pos = part.geometry.getAttribute('position')
-      if (!pos || pos.count === 0) return
-      triangles += (part.geometry.index?.count ?? pos.count) / 3
-      for (let i = 0; i < pos.count; i++) {
-        point.fromBufferAttribute(pos, i).applyMatrix4(part.matrixWorld)
-        box.expandByPoint(point)
-      }
-    }
+    if (!(part instanceof THREE.Mesh) || part.userData.slotId !== 'hardware') return
+    const count = part.geometry.index?.count ?? part.geometry.getAttribute('position')?.count ?? 0
+    triangles += count / 3
+    if (count > 0) box.expandByObject(part, true)
   })
   return { box, triangles }
 }
 
+/** The merged preview carries the same hardware as the per-part draft. */
 function expectMergedHardwareParity(node: DoorNode, draft: THREE.Object3D) {
   const merged = buildDoorPreviewMesh(node)
-  try {
-    const d = hardwareBoundsAndTriangles(draft)
-    const m = hardwareBoundsAndTriangles(merged)
-    expect(m.triangles).toBe(d.triangles)
-    if (d.triangles > 0) {
-      expect(m.box.min.distanceTo(d.box.min)).toBeLessThan(1e-5)
-      expect(m.box.max.distanceTo(d.box.max)).toBeLessThan(1e-5)
-    }
-  } finally {
-    disposeObject3DResources(merged)
+  const d = hardwareBoundsAndTriangles(draft)
+  const m = hardwareBoundsAndTriangles(merged)
+  disposeObject3DResources(merged)
+  expect(m.triangles).toBe(d.triangles)
+  if (d.triangles > 0) {
+    expect(m.box.min.distanceTo(d.box.min)).toBeLessThan(1e-5)
+    expect(m.box.max.distanceTo(d.box.max)).toBeLessThan(1e-5)
   }
 }
 

@@ -4,33 +4,24 @@ import { act, create } from '@react-three/test-renderer'
 import { PostProcessingResources } from '../../lib/post-processing-resources'
 import PostProcessingPasses from './post-processing'
 
-const globals = globalThis as {
-  navigator?: unknown
-  cancelAnimationFrame?: unknown
-  IS_REACT_ACT_ENVIRONMENT?: boolean
+const globals = globalThis as Record<string, unknown>
+const names = ['navigator', 'cancelAnimationFrame', 'IS_REACT_ACT_ENVIRONMENT'] as const
+let saved: unknown[] = []
+const define = (values: unknown[]) => {
+  for (const [i, name] of names.entries())
+    Object.defineProperty(globalThis, name, {
+      configurable: true,
+      writable: true,
+      value: values[i],
+    })
 }
-let savedNavigator: unknown
-let savedCancel: unknown
-let savedAct: boolean | undefined
 
+// The pipeline is only built where WebGPU is available.
 beforeEach(() => {
-  savedNavigator = globals.navigator
-  savedCancel = globals.cancelAnimationFrame
-  savedAct = globals.IS_REACT_ACT_ENVIRONMENT
-  globals.cancelAnimationFrame ??= () => {}
-  globals.IS_REACT_ACT_ENVIRONMENT = true
-  // The pipeline is only built where WebGPU is available.
-  Object.defineProperty(globalThis, 'navigator', {
-    configurable: true,
-    value: { gpu: {} },
-  })
+  saved = names.map((name) => globals[name])
+  define([{ gpu: {} }, globals.cancelAnimationFrame ?? (() => {}), true])
 })
-
-afterEach(() => {
-  globals.cancelAnimationFrame = savedCancel
-  globals.IS_REACT_ACT_ENVIRONMENT = savedAct
-  Object.defineProperty(globalThis, 'navigator', { configurable: true, value: savedNavigator })
-})
+afterEach(() => define(saved))
 
 type SetSize = RootState['setSize']
 

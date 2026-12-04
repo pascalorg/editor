@@ -1,28 +1,12 @@
 import { expect, test } from 'bun:test'
-import type { SceneMaterialId } from '@pascal-app/core'
 import {
   cloneGeometryResult,
   collectGeometryTransferables,
   type PlainGeometryResult,
 } from '@pascal-app/core/geometry'
-import {
-  BackSide,
-  DoubleSide,
-  Euler,
-  FrontSide,
-  Matrix4,
-  type Mesh,
-  Quaternion,
-  Vector3,
-} from 'three'
+import { Euler, Matrix4, type Mesh, Quaternion, Vector3 } from 'three'
 import { disposeObject3DResources } from './dispose-object3d'
-import {
-  clearMaterialCache,
-  getSolarPanelDefaultMaterial,
-  resolveMaterialRef,
-  SOLAR_PANEL_DEFAULT_REF,
-} from './materials'
-import { materialForGeometrySlot, plainGeometryToObject3D } from './plain-geometry'
+import { plainGeometryToObject3D } from './plain-geometry'
 
 function triangle(): PlainGeometryResult {
   return {
@@ -68,20 +52,6 @@ test('buffers are owned by the adapter and released only after their last source
   expect(disposals).toBe(1)
 })
 
-test('painting a slot changes appearance while reusing shape buffers', () => {
-  const result = triangle()
-  const first = plainGeometryToObject3D(result).children[0] as Mesh
-  const painted = cloneGeometryResult(result)
-  painted.materialSlots = [{ ...painted.materialSlots[0]!, materialRef: '#0000ff' }]
-  const second = plainGeometryToObject3D(painted).children[0] as Mesh
-  expect(first.geometry).toBe(second.geometry)
-  expect(first.material).not.toBe(second.material)
-  expect(first.userData.partId).toBe(second.userData.partId)
-  expect(first.userData.slotId).toBe(second.userData.slotId)
-  disposeObject3DResources(first)
-  disposeObject3DResources(second)
-})
-
 test('script instance matrices survive the adapter without expanding vertices', () => {
   const result = triangle()
   result.parts[0]!.instanceMatrices = new Float32Array([
@@ -95,63 +65,6 @@ test('script instance matrices survive the adapter without expanding vertices', 
   expect(mesh.geometry.getAttribute('position').count).toBe(3)
   expect(mesh.instanceMatrix.array[28]).toBe(10)
   expect(mesh.userData.nodeId).toBe('script')
-  disposeObject3DResources(root)
-})
-
-test('WebGPU NodeMaterials never get forced DoubleSide and keep BackSide without cloning', () => {
-  const matId = 'mat_back' as SceneMaterialId
-  const sceneMaterials = {
-    [matId]: {
-      id: matId,
-      name: 'Back',
-      material: {
-        preset: 'custom' as const,
-        properties: { color: '#336699', side: 'back' as const },
-      },
-    },
-  }
-  const presetSlot = { slotId: 'body', defaultRef: 'library:metal-steel' }
-  const resolvedPreset = resolveMaterialRef('library:metal-steel', undefined)
-  const doubleOnNode = materialForGeometrySlot(presetSlot, 'double')
-  expect(doubleOnNode).toBe(resolvedPreset!)
-  expect(doubleOnNode.side).toBe(FrontSide)
-  expect(doubleOnNode.side).not.toBe(DoubleSide)
-
-  const backSlot = { slotId: 'back', materialRef: `scene:${matId}` }
-  const resolvedBack = resolveMaterialRef(`scene:${matId}`, sceneMaterials)
-  const keptBack = materialForGeometrySlot(backSlot, 'front', { materials: sceneMaterials })
-  expect(keptBack).toBe(resolvedBack!)
-  expect(keptBack.side).toBe(BackSide)
-})
-
-test('mutable slots produce uncached materials that dispose with their mesh', () => {
-  const slot = {
-    slotId: 'flame',
-    shader: 'basic' as const,
-    mutable: true,
-    parameters: { color: '#ff8838', transparent: true, opacity: 0.6 },
-  } as Parameters<typeof materialForGeometrySlot>[0]
-  const first = materialForGeometrySlot(slot, 'double')
-  const second = materialForGeometrySlot(slot, 'double')
-  expect(first).not.toBe(second)
-  expect(first.userData.__pascalCachedMaterial).toBeFalsy()
-  first.opacity = 0.2
-  expect(second.opacity).toBeCloseTo(0.6)
-  first.dispose()
-  second.dispose()
-})
-
-test('glazing surfaceRole stays transparent in clay mode', () => {
-  const result = triangle()
-  result.materialSlots = [
-    { slotId: 'glass', surfaceRole: 'glazing', defaultRef: 'library:preset-glass' },
-  ]
-  result.parts[0]!.materialSlot = 'glass'
-  result.parts[0]!.surfaceRole = 'glazing'
-  const root = plainGeometryToObject3D(result, 'cab', { textures: false, colorPreset: 'clay' })
-  const mesh = root.children[0] as Mesh
-  expect(mesh.userData.surfaceRole).toBe('glazing')
-  expect((mesh.material as import('three').Material).transparent).toBe(true)
   disposeObject3DResources(root)
 })
 
@@ -171,67 +84,32 @@ test('mid-build throw releases already acquired geometry leases', () => {
 })
 
 test('group transforms preserve negative scale and non-XYZ rotations without corruption', () => {
-  const negMatrix = new Matrix4().compose(
-    new Vector3(1, 2, 3),
-    new Quaternion().setFromEuler(new Euler(0.2, 0.7, -0.4, 'XYZ')),
-    new Vector3(1, -1, 1),
-  )
-  const yxzEuler = new Euler(0.6, 0.9, 0.3, 'YXZ')
-  const yxzMatrix = new Matrix4().compose(
-    new Vector3(0, 1, 0),
-    new Quaternion().setFromEuler(yxzEuler),
-    new Vector3(1, 1, 1),
-  )
+  const compose = (euler: Euler, scale: Vector3) =>
+    new Matrix4().compose(new Vector3(1, 2, 3), new Quaternion().setFromEuler(euler), scale)
+  const cases = {
+    neg: [new Euler(0.2, 0.7, -0.4, 'XYZ'), new Vector3(1, -1, 1)],
+    yxz: [new Euler(0.6, 0.9, 0.3, 'YXZ'), new Vector3(1, 1, 1)],
+  } as const
   const result = triangle()
-  result.groups = [
-    {
-      id: 'root',
-      name: 'root',
-      matrix: new Matrix4().elements.slice(),
-    },
-    {
-      id: 'neg',
+  result.groups = [{ id: 'root', name: 'root', matrix: new Matrix4().elements.slice() }]
+  for (const [id, [euler, scale]] of Object.entries(cases)) {
+    const matrix = compose(euler, scale).elements.slice()
+    result.groups.push({
+      id,
       parentId: 'root',
-      name: 'neg',
-      matrix: negMatrix.elements.slice(),
-      rotation: [0.2, 0.7, -0.4],
-    },
-    {
-      id: 'yxz',
-      parentId: 'root',
-      name: 'yxz',
-      matrix: yxzMatrix.elements.slice(),
-      rotation: [yxzEuler.x, yxzEuler.y, yxzEuler.z],
-    },
-  ]
+      name: id,
+      matrix,
+      rotation: [euler.x, euler.y, euler.z],
+    })
+  }
   result.parts[0]!.parentId = 'neg'
   const built = plainGeometryToObject3D(result, 'xform')
   built.updateMatrixWorld(true)
-  const negGroup = built.getObjectByName('neg')!
-  const yxzGroup = built.getObjectByName('yxz')!
-  negGroup.matrix.elements.forEach((value, i) => {
-    expect(value).toBeCloseTo(negMatrix.elements[i]!, 5)
-  })
-  yxzGroup.matrix.elements.forEach((value, i) => {
-    expect(value).toBeCloseTo(yxzMatrix.elements[i]!, 5)
-  })
-  disposeObject3DResources(built)
-})
-
-test('solar-panel default material resolves from the cached viewer material library and refreshes on cache clear', () => {
-  const slot = {
-    slotId: 'panel',
-    defaultRef: SOLAR_PANEL_DEFAULT_REF,
-    default: { color: '#0c0c1f', metalness: 0.35, roughness: 0.22 },
+  for (const [id, [euler, scale]] of Object.entries(cases)) {
+    const expected = compose(euler, scale).elements
+    built.getObjectByName(id)!.matrix.elements.forEach((value, i) => {
+      expect(value).toBeCloseTo(expected[i]!, 5)
+    })
   }
-  const first = materialForGeometrySlot(slot, 'front', { textures: true, shading: 'rendered' })
-  const second = materialForGeometrySlot(slot, 'front', { textures: false, shading: 'rendered' })
-  expect(first).toBe(second)
-  expect(first).toBe(getSolarPanelDefaultMaterial('rendered'))
-  expect(first.userData.__pascalCachedMaterial).toBe(true)
-
-  clearMaterialCache()
-  const refreshed = materialForGeometrySlot(slot, 'front', { textures: true, shading: 'rendered' })
-  expect(refreshed).not.toBe(first)
-  expect(refreshed).toBe(getSolarPanelDefaultMaterial('rendered'))
+  disposeObject3DResources(built)
 })

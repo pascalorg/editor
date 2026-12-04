@@ -1,4 +1,4 @@
-import { describe, expect, test } from 'bun:test'
+import { expect, test } from 'bun:test'
 import { DoorNode, GeometryArtifactManifest, WindowNode } from '@pascal-app/core'
 import * as THREE from 'three'
 import { buildDoorPreviewMesh, updateDoorMesh } from '../systems/door/door-system'
@@ -16,123 +16,61 @@ const SCRIPTED_SOURCE = {
   }),
 }
 
-function collectSharedGeometries(root: THREE.Object3D): Set<THREE.BufferGeometry> {
+function sharedGeometries(root: THREE.Object3D) {
   const geometries = new Set<THREE.BufferGeometry>()
   root.traverse((object) => {
-    if (object === root) return
     const geometry = (object as THREE.Mesh).geometry
-    if (geometry?.userData?.shared) geometries.add(geometry)
+    if (object !== root && geometry?.userData?.shared) geometries.add(geometry)
   })
   return geometries
 }
 
-describe('scripted opening conversion lease management', () => {
-  test('converting a parametric door to scripted releases its cache leases without disposing another door’s shared geometry', () => {
-    const doorA = DoorNode.parse({ id: 'door_script_a', width: 0.9137, height: 2.137 })
-    const doorB = DoorNode.parse({ id: 'door_script_b', width: 0.9137, height: 2.137 })
-    const doorC = DoorNode.parse({ id: 'door_script_c', width: 0.9137, height: 2.137 })
+const kinds = {
+  door: {
+    parse: (id: string, extra = {}) =>
+      DoorNode.parse({ id, width: 0.9137, height: 2.137, ...extra }),
+    build: (node: unknown) => buildDoorPreviewMesh(node as DoorNode),
+    update: (node: unknown, mesh: THREE.Object3D) =>
+      updateDoorMesh(node as DoorNode, mesh as never),
+  },
+  window: {
+    parse: (id: string, extra = {}) =>
+      WindowNode.parse({ id, width: 1.237, height: 1.437, ...extra }),
+    build: (node: unknown) => buildWindowPreviewMesh(node as WindowNode),
+    update: (node: unknown, mesh: THREE.Object3D) =>
+      updateWindowMesh(node as WindowNode, mesh as never),
+  },
+}
 
-    const meshA = buildDoorPreviewMesh(doorA)
-    const meshB = buildDoorPreviewMesh(doorB)
-    const sharedA = collectSharedGeometries(meshA)
-    const sharedB = collectSharedGeometries(meshB)
-    expect(sharedA.size).toBeGreaterThan(0)
-    expect(sharedB.size).toBe(sharedA.size)
-    for (const geometry of sharedB) expect(sharedA.has(geometry)).toBe(true)
-
+test.each(Object.entries(kinds))(
+  'converting a parametric %s to scripted releases its leases without disposing a sibling’s shared geometry',
+  (kind, { parse, build, update }) => {
+    const meshA = build(parse(`${kind}_script_a`))
+    const meshB = build(parse(`${kind}_script_b`))
+    const shared = sharedGeometries(meshB)
+    expect(shared.size).toBeGreaterThan(0)
+    expect([...shared].every((geometry) => sharedGeometries(meshA).has(geometry))).toBe(true)
     const disposed = new Map<THREE.BufferGeometry, number>()
-    for (const geometry of sharedB) {
+    for (const geometry of shared) {
       disposed.set(geometry, 0)
-      geometry.addEventListener('dispose', () => {
-        disposed.set(geometry, (disposed.get(geometry) ?? 0) + 1)
-      })
+      geometry.addEventListener('dispose', () =>
+        disposed.set(geometry, disposed.get(geometry)! + 1),
+      )
     }
-
     const scriptedChild = new THREE.Group()
     scriptedChild.userData[SCRIPTED_MODEL_FLAG] = true
     scriptedChild.userData.itemModelSettled = true
     meshA.add(scriptedChild)
-
-    const settled = updateDoorMesh(DoorNode.parse({ ...doorA, source: SCRIPTED_SOURCE }), meshA)
-    expect(settled).toBe(true)
+    expect(update(parse(`${kind}_script_a`, { source: SCRIPTED_SOURCE }), meshA)).toBe(true)
     expect(meshA.children).toEqual([scriptedChild])
-
-    // Door B still owns its lease, so converting door A must not dispose any shared buffer.
-    for (const geometry of sharedB) {
-      expect(disposed.get(geometry)).toBe(0)
-    }
-
-    // Disposing door B drops the final lease and evicts every shared buffer from the cache.
+    // The sibling still holds its lease; disposing it drops the last one.
+    expect([...disposed.values()].every((count) => count === 0)).toBe(true)
     disposeObject3DResources(meshB)
-    for (const geometry of sharedB) {
-      expect(disposed.get(geometry)).toBe(1)
-    }
-
-    // A third identical door receives freshly allocated geometry rather than a leaked cached entry.
-    const meshC = buildDoorPreviewMesh(doorC)
-    const sharedC = collectSharedGeometries(meshC)
-    expect(sharedC.size).toBe(sharedB.size)
-    for (const geometry of sharedC) {
-      expect(sharedB.has(geometry)).toBe(false)
-    }
-
+    expect([...disposed.values()].every((count) => count === 1)).toBe(true)
+    // A third identical opening gets fresh geometry, not a leaked cache entry.
+    const meshC = build(parse(`${kind}_script_c`))
+    expect([...sharedGeometries(meshC)].some((geometry) => shared.has(geometry))).toBe(false)
     disposeObject3DResources(meshC)
     disposeObject3DResources(meshA)
-  })
-
-  test('converting a parametric window to scripted releases its cache leases without disposing another window’s shared geometry', () => {
-    const windowA = WindowNode.parse({ id: 'window_script_a', width: 1.237, height: 1.437 })
-    const windowB = WindowNode.parse({ id: 'window_script_b', width: 1.237, height: 1.437 })
-    const windowC = WindowNode.parse({ id: 'window_script_c', width: 1.237, height: 1.437 })
-
-    const meshA = buildWindowPreviewMesh(windowA)
-    const meshB = buildWindowPreviewMesh(windowB)
-    const sharedA = collectSharedGeometries(meshA)
-    const sharedB = collectSharedGeometries(meshB)
-    expect(sharedA.size).toBeGreaterThan(0)
-    expect(sharedB.size).toBe(sharedA.size)
-    for (const geometry of sharedB) expect(sharedA.has(geometry)).toBe(true)
-
-    const disposed = new Map<THREE.BufferGeometry, number>()
-    for (const geometry of sharedB) {
-      disposed.set(geometry, 0)
-      geometry.addEventListener('dispose', () => {
-        disposed.set(geometry, (disposed.get(geometry) ?? 0) + 1)
-      })
-    }
-
-    const scriptedChild = new THREE.Group()
-    scriptedChild.userData[SCRIPTED_MODEL_FLAG] = true
-    scriptedChild.userData.itemModelSettled = true
-    meshA.add(scriptedChild)
-
-    const settled = updateWindowMesh(
-      WindowNode.parse({ ...windowA, source: SCRIPTED_SOURCE }),
-      meshA,
-    )
-    expect(settled).toBe(true)
-    expect(meshA.children).toEqual([scriptedChild])
-
-    // Window B still owns its lease, so converting window A must not dispose any shared buffer.
-    for (const geometry of sharedB) {
-      expect(disposed.get(geometry)).toBe(0)
-    }
-
-    // Disposing window B drops the final lease and evicts every shared buffer from the cache.
-    disposeObject3DResources(meshB)
-    for (const geometry of sharedB) {
-      expect(disposed.get(geometry)).toBe(1)
-    }
-
-    // A third identical window receives freshly allocated geometry rather than a leaked cached entry.
-    const meshC = buildWindowPreviewMesh(windowC)
-    const sharedC = collectSharedGeometries(meshC)
-    expect(sharedC.size).toBe(sharedB.size)
-    for (const geometry of sharedC) {
-      expect(sharedB.has(geometry)).toBe(false)
-    }
-
-    disposeObject3DResources(meshC)
-    disposeObject3DResources(meshA)
-  })
-})
+  },
+)

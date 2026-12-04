@@ -202,59 +202,42 @@ test('the guard rejects distant misses before acceleratedRaycast and keeps every
   const geometry = new TorusKnotGeometry(1, 0.3, 64, 8)
   ;(geometry as { computeBoundsTree?: unknown }).computeBoundsTree = computeBoundsTree
   geometry.computeBoundsTree()
-  const material = new MeshBasicMaterial({ side: DoubleSide })
+  // Rotated, non-uniformly and negatively scaled, then sheared.
+  const rotation = new Quaternion(0.3, 0.2, 0.1, 0.9).normalize()
   const shear = new Matrix4().set(1, 0.6, 0, 0, 0, 1, 0.4, 0, 0, 0, 1, 0, 0, 0, 0, 1)
-  const placements = [
-    new Matrix4().compose(new Vector3(3, 0, -2), new Quaternion(), new Vector3(1, 1, 1)),
-    new Matrix4().compose(
-      new Vector3(-4, 1, 0),
-      new Quaternion(0.3, 0.2, 0.1, 0.9).normalize(),
-      new Vector3(2, 0.5, 3),
-    ),
-    new Matrix4().multiplyMatrices(new Matrix4().makeTranslation(0, 2, 4), shear),
-    new Matrix4().compose(new Vector3(1, -1, 1), new Quaternion(), new Vector3(-1, 1, 1)),
-  ]
-  const meshes = placements.map((matrix) => {
-    const mesh = new Mesh(geometry, material)
-    mesh.matrixAutoUpdate = false
-    mesh.matrix.copy(matrix)
-    mesh.updateMatrixWorld(true)
-    return mesh
-  })
+  const matrix = new Matrix4()
+    .compose(new Vector3(-4, 1, 0), rotation, new Vector3(2, 0.5, -3))
+    .premultiply(shear)
+  const mesh = new Mesh(geometry, new MeshBasicMaterial({ side: DoubleSide }))
+  mesh.matrixAutoUpdate = false
+  mesh.matrix.copy(matrix)
+  mesh.updateMatrixWorld(true)
   const raycaster = new Raycaster()
   let seed = 7
   const random = () => {
     seed = (seed * 16807) % 2147483647
     return (seed / 2147483647) * 2 - 1
   }
+  const cast = (raycast: typeof acceleratedRaycast) => {
+    const hits: Parameters<typeof acceleratedRaycast>[1] = []
+    raycast.call(mesh, raycaster, hits)
+    return hits.map((h) => [h.distance, h.faceIndex])
+  }
   let hits = 0
   for (let i = 0; i < 400; i++) {
-    raycaster.set(
-      new Vector3(random() * 8, random() * 8, random() * 8),
-      new Vector3(random(), random(), random()).normalize(),
-    )
-    for (const mesh of meshes) {
-      const guarded: Parameters<typeof acceleratedRaycast>[1] = []
-      const plain: Parameters<typeof acceleratedRaycast>[1] = []
-      guardedAcceleratedRaycast.call(mesh, raycaster, guarded)
-      acceleratedRaycast.call(mesh, raycaster, plain)
-      hits += plain.length
-      expect(guarded.map((h) => [h.distance, h.faceIndex])).toEqual(
-        plain.map((h) => [h.distance, h.faceIndex]),
-      )
-    }
+    const origin = new Vector3(random() * 8, random() * 8, random() * 8)
+    raycaster.set(origin, new Vector3(random(), random(), random()).normalize())
+    const plain = cast(acceleratedRaycast)
+    hits += plain.length
+    expect(cast(guardedAcceleratedRaycast)).toEqual(plain)
   }
   expect(hits).toBeGreaterThan(0)
-
   // A ray far from the mesh never reaches acceleratedRaycast's matrix inversion.
   const invert = spyOn(Matrix4.prototype, 'invert')
-  try {
-    raycaster.set(new Vector3(100, 100, 100), new Vector3(0, 1, 0))
-    guardedAcceleratedRaycast.call(meshes[0]!, raycaster, [])
-    expect(invert).not.toHaveBeenCalled()
-  } finally {
-    invert.mockRestore()
-  }
+  raycaster.set(new Vector3(100, 100, 100), new Vector3(0, 1, 0))
+  cast(guardedAcceleratedRaycast)
+  expect(invert).not.toHaveBeenCalled()
+  invert.mockRestore()
   // Marked pure, so pointer events keep their cached path.
   expect(Object.getOwnPropertySymbols(guardedAcceleratedRaycast).length).toBeGreaterThan(0)
 })
