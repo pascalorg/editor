@@ -291,7 +291,7 @@ export {
 } from './lib/overlay-scene-depth'
 export * from './lib/perf-actions'
 export { type PerfBatchStats, publishPerfBatchStats } from './lib/perf-panel-store'
-export { pendingPerfWork } from './lib/perf-pending-work'
+export { pendingPerfWork, pendingSceneWork } from './lib/perf-pending-work'
 export * from './lib/perf-tracks'
 export {
   acquirePlainGeometryBuffers,

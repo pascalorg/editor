@@ -35,7 +35,7 @@ import {
   clearMaterialTexturePendingWork,
   type RenderShading,
 } from '../../lib/materials'
-import { perfPendingWork } from '../../lib/perf-pending-work'
+import { perfPendingWork, scenePendingWork } from '../../lib/perf-pending-work'
 import { choosePointerEvents, type ViewerBreadcrumbHandler } from '../../lib/pointer-events'
 import { getSceneTheme } from '../../lib/scene-themes'
 import { installTextureNodeNullGuard } from '../../lib/texture-node-guard'
@@ -239,7 +239,8 @@ function hasPendingSceneBuildWork() {
   return false
 }
 
-const hasQueuedSceneBuilds = () => getPendingWallRebuildCount() > 0 || hasPendingRoofMerges()
+const hasQueuedSceneBuilds = () =>
+  getPendingWallRebuildCount() > 0 || hasPendingRoofMerges() || scenePendingWork.size > 0
 
 /** Inputs wait for changed node references, excluding unchanged, already-pending builds. */
 const sceneBuildProbe: ViewportBuildProbe = createViewportBuildProbe(
@@ -258,7 +259,7 @@ export function pendingSceneBuildCount(): number {
   if (!hasCommittedSceneRoot()) return 1
   const state = useScene.getState()
   // A roof's dirty mark clears when its merged shell is queued, frames before it is built.
-  let count = getPendingRoofMergeCount()
+  let count = getPendingRoofMergeCount() + scenePendingWork.size
   for (const id of state.dirtyNodes) {
     if (isPendingSceneBuild(id, state)) count++
   }
@@ -339,8 +340,11 @@ export function SceneReadyTracker({
       (!capReached || telemetryRef.current !== undefined) &&
       (!hasCommittedSceneRoot() ||
         hasPendingSceneBuildWork() ||
+        scenePendingWork.size > 0 ||
         (telemetryRef.current !== undefined && hasPendingRoofMerges()))
-    if (!capReached && pending) {
+    // Queued treatment is finite work, unlike a dirty mark with no mounted consumer.
+    // Large levels can legitimately outlast the dirty-node readiness timeout.
+    if (scenePendingWork.size > 0 || (!capReached && pending)) {
       settledFramesRef.current = 0
       invalidate()
       return

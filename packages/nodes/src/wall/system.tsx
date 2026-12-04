@@ -13,12 +13,13 @@ import {
   spatialGridManager,
   useLiveNodeOverrides,
   useLiveTerrain,
+  useLiveTransforms,
   useScene,
   type WallNode,
   type WallSlabSupport,
   type ZoneNode,
 } from '@pascal-app/core'
-import { pendingPerfWork, timeSpan, WallCutout, WallSystem } from '@pascal-app/viewer'
+import { pendingSceneWork, timeSpan, WallCutout, WallSystem } from '@pascal-app/viewer'
 import { useFrame, useThree } from '@react-three/fiber'
 import { useEffect, useSyncExternalStore } from 'react'
 import { curtainWallGeometryAdapter } from './curtain-wall-adapter'
@@ -172,9 +173,19 @@ function sameStringArray(
 function effectiveSupportNode(
   node: SupportNode,
   overrides: ReturnType<typeof useLiveNodeOverrides.getState>['overrides'],
+  transforms: ReturnType<typeof useLiveTransforms.getState>['transforms'],
 ): SupportNode {
   const override = overrides.get(node.id)
-  return override ? ({ ...node, ...override } as SupportNode) : node
+  const effective = override ? ({ ...node, ...override } as SupportNode) : node
+  const transform = node.type === 'slab' ? transforms.get(node.id) : undefined
+  if (!transform || effective.type !== 'slab') return effective
+  const [dx, dy, dz] = transform.position
+  return {
+    ...effective,
+    polygon: effective.polygon.map(([x, z]) => [x + dx, z + dz]),
+    holes: effective.holes?.map((hole) => hole.map(([x, z]) => [x + dx, z + dz])),
+    elevation: (effective.elevation ?? 0.05) + dy,
+  }
 }
 
 function nodeFullBox(node: SupportNode): Box2D | null {
@@ -485,6 +496,7 @@ type LevelInputState = {
   supportKey: string
   terrain: object
   ancestors: readonly AnyNode[]
+  transforms: readonly unknown[]
   supportInputs: readonly unknown[]
   supportNodesById: Map<string, SupportNode>
   supports: Map<WallNode['id'], WallSlabSupport>
@@ -495,8 +507,6 @@ let effectiveWalls = new WeakMap<
   WallNode,
   { override: ReturnType<ReturnType<typeof useLiveNodeOverrides.getState>['get']>; wall: WallNode }
 >()
-let previousNodes: ReturnType<typeof useScene.getState>['nodes'] | undefined
-let previousOverrides: ReturnType<typeof useLiveNodeOverrides.getState>['overrides'] | undefined
 
 function effectiveWall(wall: WallNode): WallNode {
   const override = useLiveNodeOverrides.getState().get(wall.id)
@@ -508,20 +518,24 @@ function effectiveWall(wall: WallNode): WallNode {
   return effective
 }
 
-const pendingTreatment = pendingPerfWork('wall-treatment-levels')
-const pendingTreatmentLevels = new Set<string>()
-let treatmentWork: Generator<void> | undefined
+const pendingTreatment = pendingSceneWork('wall-treatment-levels')
+type TreatmentJob = {
+  state: LevelInputState
+  pendingWalls: Set<WallNode['id']>
+  proudOffsets: number[]
+}
+const treatmentJobs = new Map<string, TreatmentJob>()
+// Geometry clears its dirty marks independently, before treatment may finish.
+const pendingDirtyWalls = new Set<AnyNodeId>()
 let treatmentWorkInputs: readonly unknown[] = []
 
 export function resetWallTreatmentLevels(): void {
   pendingTreatment.set(false)
-  treatmentWork = undefined
+  treatmentJobs.clear()
+  pendingDirtyWalls.clear()
   treatmentWorkInputs = []
-  pendingTreatmentLevels.clear()
   levelInputs.clear()
   effectiveWalls = new WeakMap()
-  previousNodes = undefined
-  previousOverrides = undefined
   clearWallTreatmentMiterCache()
   useWallTreatmentLevelData.setState({ byLevelId: new Map() })
 }
@@ -533,169 +547,184 @@ export function updateWallTreatmentLevels(): void {
 
 /** Returns true while treatment data still needs another frame. */
 export function advanceWallTreatmentLevels(budgetMs = 4): boolean {
+  const startedAt = performance.now()
+  const { nodes, dirtyNodes } = useScene.getState()
   const inputs = [
-    useScene.getState().nodes,
+    nodes,
     useLiveNodeOverrides.getState().overrides,
     useLiveTerrain.getState(),
+    useLiveTransforms.getState().transforms,
   ]
   const changed = inputs.some((input, index) => input !== treatmentWorkInputs[index])
-  if (!treatmentWork && !changed) return false
-  if (!treatmentWork || changed) {
-    treatmentWork = wallTreatmentWork()
+  if (changed) {
+    for (const id of dirtyNodes) if (nodes[id]?.type === 'wall') pendingDirtyWalls.add(id)
+    refreshTreatmentJobs()
     treatmentWorkInputs = inputs
   }
-  const startedAt = performance.now()
-  do {
-    if (treatmentWork.next().done) {
-      treatmentWork = undefined
-      pendingTreatment.set(false)
-      return false
+  // Rotate levels after each support query so a busy level cannot starve its neighbours.
+  while (treatmentJobs.size) {
+    const [levelId, job] = treatmentJobs.entries().next().value!
+    const id = job.pendingWalls.values().next().value
+    if (id !== undefined) {
+      const wall = job.state.wallById.get(id)!
+      job.state.supports.set(
+        id,
+        spatialGridManager.getSlabSupportForWall(
+          levelId,
+          wall.start,
+          wall.end,
+          wall.curveOffset ?? 0,
+          wall.thickness,
+          wall.supportSlabId,
+          undefined,
+          wall.supportOffset,
+          wall.justification,
+        ),
+      )
+      job.pendingWalls.delete(id)
     }
-  } while (performance.now() - startedAt < budgetMs)
-  pendingTreatment.set(true)
-  return true
+    treatmentJobs.delete(levelId)
+    if (job.pendingWalls.size) treatmentJobs.set(levelId, job)
+    else publishTreatmentLevel(levelId, job)
+    if (performance.now() - startedAt >= budgetMs) break
+  }
+  pendingTreatment.set(treatmentJobs.size > 0)
+  return treatmentJobs.size > 0
 }
 
-function* wallTreatmentWork(): Generator<void> {
-  const { dirtyNodes: currentDirty, nodes } = useScene.getState()
-  const dirtyNodes = new Set(currentDirty)
+function sameInputs(a: readonly unknown[], b: readonly unknown[]): boolean {
+  return a.length === b.length && a.every((input, i) => input === b[i])
+}
+
+function refreshTreatmentJobs(): void {
+  const { nodes } = useScene.getState()
   const { overrides } = useLiveNodeOverrides.getState()
-  const dirtyLevelIds = new Set([...levelInputs.keys(), ...pendingTreatmentLevels])
-  for (const id of dirtyNodes) {
-    const node = nodes[id]
-    if (node?.type === 'wall' && node.parentId) dirtyLevelIds.add(node.parentId)
-    else if (node?.type === 'level') dirtyLevelIds.add(node.id)
-  }
-
-  // Include unmounted levels on input changes so a later mount needs no repeated storey scan.
-  if (nodes !== previousNodes || overrides !== previousOverrides) {
-    for (const level of queryNodes(nodes, { type: 'level' })) dirtyLevelIds.add(level.id)
-    previousNodes = nodes
-    previousOverrides = overrides
-  }
-
-  for (const id of dirtyLevelIds) pendingTreatmentLevels.add(id)
+  const { transforms } = useLiveTransforms.getState()
   const terrain = useLiveTerrain.getState()
-  const ancestors = dirtyLevelIds.size
-    ? queryNodes(nodes, { type: ['site', 'building', 'level'] })
-    : []
-  for (const levelId of dirtyLevelIds) {
-    const level = nodes[levelId as AnyNodeId]
-    if (level?.type !== 'level') {
-      pendingTreatmentLevels.delete(levelId)
-      levelInputs.delete(levelId)
-      clearWallTreatmentMiterCache(levelId)
-      useWallTreatmentLevelData.getState().removeLevelData(levelId)
-      continue
-    }
+  const levels = queryNodes(nodes, { type: 'level' }).filter(
+    (node): node is LevelNode => node.type === 'level',
+  )
+  const levelIds = new Set(levels.map((level) => level.id as string))
+  for (const levelId of new Set([...levelInputs.keys(), ...treatmentJobs.keys()])) {
+    if (levelIds.has(levelId)) continue
+    treatmentJobs.delete(levelId)
+    levelInputs.delete(levelId)
+    clearWallTreatmentMiterCache(levelId)
+    useWallTreatmentLevelData.getState().removeLevelData(levelId)
+  }
+  for (const id of pendingDirtyWalls) if (!nodes[id]) pendingDirtyWalls.delete(id)
+  const ancestors = queryNodes(nodes, { type: ['site', 'building', 'level'] })
+  for (const level of levels) {
+    const levelId = level.id
     const walls = level.children
       .map((id) => nodes[id])
       .filter((node): node is WallNode => node?.type === 'wall')
       .map(effectiveWall)
     const proudOffsets = walls.flatMap(wallTreatmentProudOffsets)
     const proudKey = treatmentProudKeys(proudOffsets).join(',')
-    const previous = levelInputs.get(levelId)
+    const currentJob = treatmentJobs.get(levelId)
+    const previous = currentJob?.state ?? levelInputs.get(levelId)
     const sameWalls = previous?.proudKey === proudKey && sameTreatmentWalls(previous.walls, walls)
     const supportNodesById = new Map<string, SupportNode>()
     const separators: SeparatorNode[] = []
     let hasBasePlate = false
-    const supportInputs: unknown[] = [...ancestors]
+    const supportInputs: unknown[] = []
+    const levelTransforms: unknown[] = []
     for (const id of level.children) {
       const node: AnyNode | undefined = nodes[id]
       if (node && (node.type === 'slab' || node.type === 'zone' || node.type === 'separator')) {
         supportInputs.push(node, overrides.get(id))
-        const effective = effectiveSupportNode(node, overrides)
+        // Slab support reads translation deltas as well as polygon overrides.
+        if (node.type === 'slab') levelTransforms.push(id, transforms.get(id))
+        const effective = effectiveSupportNode(node, overrides, transforms)
         supportNodesById.set(id, effective)
         if (effective.type === 'separator') separators.push(effective)
         else if (effective.type === 'slab' && effective.plateRole === 'base') hasBasePlate = true
       }
     }
-    const sameSupportInputs =
-      previous !== undefined &&
-      previous.supportInputs.length === supportInputs.length &&
-      supportInputs.every((input, i) => input === previous.supportInputs[i])
-    const sameTerrain = previous?.terrain === terrain
-    if (sameWalls && sameSupportInputs && sameTerrain) {
-      pendingTreatmentLevels.delete(levelId)
-      continue
-    }
-
     const sameAncestors =
       previous !== undefined && sameAncestorSupport(previous.ancestors, ancestors)
+    const sameSupportInputs =
+      previous !== undefined && sameInputs(previous.supportInputs, supportInputs)
+    const sameTransforms =
+      previous !== undefined && sameInputs(previous.transforms, levelTransforms)
+    const sameTerrain = previous?.terrain === terrain
+    if (sameWalls && sameAncestors && sameSupportInputs && sameTransforms && sameTerrain) continue
+
     const diff =
-      previous && sameAncestors && (sameTerrain || sameSupportInputs)
+      previous && sameAncestors && (sameTerrain || (sameSupportInputs && sameTransforms))
         ? changedSupportScope(previous, supportNodesById, walls, separators, hasBasePlate, nodes)
         : null
     const dirtyScope = diff?.scope ?? null
-
-    const wallById = new Map<string, WallNode>()
+    const wallById = new Map(walls.map((wall) => [wall.id, wall]))
     const supports = new Map<WallNode['id'], WallSlabSupport>()
-    let anySupportRecomputed = !previous || walls.length !== previous.walls.length
+    // Preserve the unfinished queue's order. Repeated edits append invalidated work,
+    // rather than repeatedly restarting at wall zero during a live gesture.
+    const pendingWalls = new Set(currentJob?.pendingWalls)
+    for (const id of pendingWalls) if (!wallById.has(id)) pendingWalls.delete(id)
     for (const wall of walls) {
-      yield
-      wallById.set(wall.id, wall)
-      const prevWall = previous?.wallById.get(wall.id)
-      const prevSupport = prevWall === wall ? previous?.supports.get(wall.id) : undefined
-      let canReuse = false
-      if (prevSupport && (sameTerrain || !dirtyNodes.has(wall.id)) && dirtyScope !== null) {
-        if (!dirtyScope.wallIds.has(wall.id)) {
-          const wb = wallBox(wall)
-          canReuse = !dirtyScope.boxes.some((box) => boxesOverlap(wb, box))
-        }
-      }
-      if (canReuse) {
-        supports.set(wall.id, prevSupport!)
-      } else {
-        anySupportRecomputed = true
-        supports.set(
-          wall.id,
-          spatialGridManager.getSlabSupportForWall(
-            levelId,
-            wall.start,
-            wall.end,
-            wall.curveOffset ?? 0,
-            wall.thickness,
-            wall.supportSlabId,
-            undefined,
-            wall.supportOffset,
-            wall.justification,
-          ),
-        )
-      }
+      const prevSupport =
+        previous?.wallById.get(wall.id) === wall ? previous?.supports.get(wall.id) : undefined
+      const canReuse =
+        prevSupport &&
+        (sameTerrain || !pendingDirtyWalls.has(wall.id)) &&
+        dirtyScope !== null &&
+        !dirtyScope.wallIds.has(wall.id) &&
+        !dirtyScope.boxes.some((box) => boxesOverlap(wallBox(wall), box))
+      if (canReuse) supports.set(wall.id, prevSupport)
+      else pendingWalls.add(wall.id)
     }
-    const supportKey =
-      !anySupportRecomputed && previous
-        ? previous.supportKey
-        : JSON.stringify(
-            [...supports].map(([id, support]) => [id, support.elevation, support.faceDatum]),
-          )
-    yield
-    levelInputs.set(levelId, {
-      walls,
-      wallById,
-      separators,
-      hasBasePlate,
-      rooms: diff ? diff.nextRooms : null,
-      proudKey,
-      supportKey,
-      ancestors,
-      supportInputs,
-      supportNodesById,
-      supports,
-      terrain,
-    })
-    pendingTreatmentLevels.delete(levelId)
-    if (sameWalls && previous?.supportKey === supportKey) continue
-
-    timeSpan('wall-treatment-level', () => {
-      useWallTreatmentLevelData
-        .getState()
-        .setLevelData(levelId, buildWallTreatmentLevelData(levelId, walls, proudOffsets, supports))
+    treatmentJobs.set(levelId, {
+      state: {
+        walls,
+        wallById,
+        separators,
+        hasBasePlate,
+        rooms: diff ? diff.nextRooms : null,
+        proudKey,
+        supportKey: '',
+        ancestors,
+        supportInputs,
+        supportNodesById,
+        supports,
+        terrain,
+        transforms: levelTransforms,
+      },
+      pendingWalls,
+      proudOffsets,
     })
   }
 }
 
-const WallTreatmentMiterSystem = () => {
+function publishTreatmentLevel(levelId: string, job: TreatmentJob): void {
+  const { state, proudOffsets } = job
+  // Use wall order, independent of the order sliced queries completed in.
+  state.supportKey = JSON.stringify(
+    state.walls.map(({ id }) => {
+      const support = state.supports.get(id)!
+      return [id, support.elevation, support.faceDatum]
+    }),
+  )
+  const previous = levelInputs.get(levelId)
+  levelInputs.set(levelId, state)
+  for (const wall of state.walls) pendingDirtyWalls.delete(wall.id)
+  if (
+    previous?.proudKey === state.proudKey &&
+    sameTreatmentWalls(previous.walls, state.walls) &&
+    previous.supportKey === state.supportKey
+  )
+    return
+  timeSpan('wall-treatment-level', () => {
+    useWallTreatmentLevelData
+      .getState()
+      .setLevelData(
+        levelId,
+        buildWallTreatmentLevelData(levelId, state.walls, proudOffsets, state.supports),
+      )
+  })
+}
+
+export const WallTreatmentMiterSystem = () => {
   const invalidate = useThree((state) => state.invalidate)
   useEffect(() => resetWallTreatmentLevels, [])
   useFrame(() => {

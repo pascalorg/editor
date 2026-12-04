@@ -1,4 +1,5 @@
 import { afterEach, beforeEach, expect, spyOn, test } from 'bun:test'
+import * as core from '@pascal-app/core'
 import {
   type AnyNode,
   type AnyNodeId,
@@ -11,6 +12,7 @@ import {
 } from '@pascal-app/core'
 import * as THREE from 'three'
 import { beginFrameWork, endFrameWork } from '../../lib/frame-work'
+import * as miterCache from './level-miter-cache'
 import { drainStats } from './wall-build-lifecycle'
 import { subscribeWallRebuilds } from './wall-rebuild-notifications'
 import { getPendingWallRebuildCount, runWallBuildFrame } from './wall-system'
@@ -313,4 +315,80 @@ test('a progressive level invalidation rebuilds each wall once without cycling b
   } finally {
     stop()
   }
+})
+
+test('wall frames reuse the level wall array and use solved junctions for adjacency', async () => {
+  const walls = await mountedRoom()
+  const miters = spyOn(miterCache, 'getCachedLevelMiters')
+  const scan = spyOn(core, 'getAdjacentWallIds')
+  const solved = spyOn(miterCache, 'getMiterAdjacentWallIds')
+  try {
+    for (let frame = 0; frame < 3; frame++) {
+      useScene.getState().markDirty(walls.b.id)
+      runWallBuildFrame()
+    }
+    expect(miters.mock.calls.length).toBeGreaterThanOrEqual(3)
+    const initial = miters.mock.calls[0]![1]
+    expect(miters.mock.calls.every((call) => call[1] === initial)).toBe(true)
+    expect(solved.mock.calls.length).toBeGreaterThan(0)
+    expect(scan).not.toHaveBeenCalled()
+
+    useLiveNodeOverrides.getState().set(walls.b.id, { thickness: 0.4 })
+    useScene.getState().markDirty(walls.b.id)
+    runWallBuildFrame()
+    const preview = miters.mock.calls.at(-1)![1]
+    expect(preview).not.toBe(initial)
+    expect(preview.find((wall) => wall.id === walls.b.id)?.thickness).toBe(0.4)
+    useLiveNodeOverrides.getState().clearAll()
+    useScene.getState().markDirty(walls.b.id)
+    runWallBuildFrame()
+    expect(miters.mock.calls.at(-1)![1].find((wall) => wall.id === walls.b.id)?.thickness).toBe(
+      walls.b.thickness,
+    )
+
+    useScene.setState({
+      nodes: { ...useScene.getState().nodes, [walls.b.id]: { ...walls.b, thickness: 0.5 } },
+    })
+    useScene.getState().markDirty(walls.b.id)
+    runWallBuildFrame()
+    expect(miters.mock.calls.at(-1)![1].find((wall) => wall.id === walls.b.id)?.thickness).toBe(0.5)
+  } finally {
+    miters.mockRestore()
+    scan.mockRestore()
+    solved.mockRestore()
+  }
+})
+
+test('override changes reopen already built neighbours while the same dirty wave is pending', async () => {
+  const level = LevelNode.parse({ height: 3 })
+  const walls = Array.from({ length: 20 }, (_, i) =>
+    WallNode.parse({ parentId: level.id, start: [i * 4, 0], end: [(i + 1) * 4, 0] }),
+  )
+  level.children = walls.map((wall) => wall.id)
+  useScene
+    .getState()
+    .setScene(Object.fromEntries([level, ...walls].map((node) => [node.id, node])), [level.id])
+  await Promise.resolve()
+  for (const wall of walls) {
+    const mesh = new THREE.Mesh(new THREE.BoxGeometry())
+    meshes.push(mesh)
+    sceneRegistry.nodes.set(wall.id, mesh)
+    sceneRegistry.byType.wall.add(wall.id)
+  }
+  runWallBuildFrame()
+  useScene.getState().invalidateHydration()
+  for (const wall of walls) useScene.getState().markDirty(wall.id)
+  const costly = {
+    buildGeometry: (_wall: WallNode, geometry: THREE.BufferGeometry) => {
+      now += 8
+      return geometry
+    },
+  }
+  runWallBuildFrame(costly)
+  expect(useScene.getState().dirtyNodes.has(walls[0]!.id)).toBe(false)
+  expect(useScene.getState().dirtyNodes.has(walls[1]!.id)).toBe(true)
+  const before = drainStats.neighbourEnqueues
+  useLiveNodeOverrides.getState().set(walls[1]!.id, { thickness: 0.4 })
+  runWallBuildFrame(costly)
+  expect(drainStats.neighbourEnqueues - before).toBe(1)
 })

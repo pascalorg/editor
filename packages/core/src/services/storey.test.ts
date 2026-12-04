@@ -12,6 +12,7 @@ import {
   getLevelBelow,
   getLevelElevations,
   getStoredLevelHeight,
+  getWallCoveringSlabs,
   getWallPlaneTop,
   isLevelBelowGrade,
   levelPlateUndersideWorldY,
@@ -754,6 +755,11 @@ test('covering queries inspect local slab polygons independently of storey size'
     expect(getWallPlaneTop(wall, 'level_0', nodes)).toBeCloseTo(2.7)
     polygonReads = 0
     expect(getWallPlaneTop(wall, 'level_0', nodes)).toBeCloseTo(2.7)
+    expect(polygonReads).toBeLessThan(10)
+    polygonReads = 0
+    expect(getWallCoveringSlabs(wall, 'level_0', nodes).map(({ slab }) => slab.id)).toEqual([
+      slabs[0]!.id,
+    ])
     expect(polygonReads).toBeLessThan(10)
     const changed = { ...nodes[slabs[0]!.id], thickness: 0.7 } as SlabNode
     nodes[changed.id] = changed
