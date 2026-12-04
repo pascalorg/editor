@@ -20,6 +20,7 @@ import { installImmediateAnimationFrames } from '../test-utils/immediate-animati
 import {
   isolatedPaintScopes,
   paintIsolationAllowsFloorRegion,
+  paintIsolationBoundaryChanged,
   usePaintIsolation,
   withinPaintIsolation,
 } from './paint-isolation'
@@ -175,5 +176,16 @@ describe('isolated painting stays inside its object', () => {
     expect(paintIsolationAllowsFloorRegion(room, [2, 2])).toBe(false)
     usePaintIsolation.setState({ targetId: zoneId as AnyNodeId })
     expect(paintIsolationAllowsFloorRegion(room, [2, 2])).toBe(true)
+  })
+
+  test('a paint draft drops when isolation turns on, before any object is picked', () => {
+    const off = { enabled: false, targetId: null }
+    const picking = { enabled: true, targetId: null }
+    const isolated = { enabled: true, targetId: 'item_chair_a' as AnyNodeId }
+    expect(paintIsolationBoundaryChanged(picking, off)).toBe(true)
+    expect(paintIsolationBoundaryChanged(isolated, picking)).toBe(true)
+    expect(paintIsolationBoundaryChanged(off, isolated)).toBe(true)
+    // Only the view changed: the draft stays.
+    expect(paintIsolationBoundaryChanged({ ...isolated }, isolated)).toBe(false)
   })
 })

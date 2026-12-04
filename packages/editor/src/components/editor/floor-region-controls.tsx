@@ -76,6 +76,7 @@ import {
 import {
   isolatedPaintObject,
   paintIsolationAllowsFloorRegion,
+  paintIsolationBoundaryChanged,
   usePaintIsolation,
 } from '../../lib/paint-isolation'
 import { paintableLevelIds } from '../../lib/paint-levels'
@@ -334,11 +335,11 @@ function useFloorRegionLifetime(mode: FloorRegionMode | null) {
       markToolCancelConsumed()
     }
     emitter.on('tool:cancel', onToolCancel)
-    // A paint draft belongs to what isolation showed when it began: taking
-    // another object (or letting it go) drops the draft rather than letting
-    // it land on a surface that is now hidden.
+    // A paint draft belongs to what isolation showed when it began: turning
+    // isolation on or off, or taking another object, drops the draft rather
+    // than letting it land on a surface that is now hidden.
     const stopIsolation = usePaintIsolation.subscribe((state, previous) => {
-      if (state.targetId === previous.targetId) return
+      if (!paintIsolationBoundaryChanged(state, previous)) return
       setFloorRegionHover(null)
       if (useFloorRegionDraft.getState().draft && useEditor.getState().mode === 'material-paint')
         cancelFloorRegion()

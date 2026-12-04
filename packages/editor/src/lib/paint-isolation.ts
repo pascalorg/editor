@@ -47,6 +47,19 @@ export function paintIsolationAwaitingTarget(): boolean {
   return enabled && targetId === null
 }
 
+/**
+ * Whether what isolation shows changed: turned on or off (even before an
+ * object is picked, the next click is about to hide the rest), or another
+ * object taken. A paint draft begun under the old boundary must not finish
+ * under the new one. A change of view alone keeps it.
+ */
+export function paintIsolationBoundaryChanged(
+  state: { enabled: boolean; targetId: AnyNodeId | null },
+  previous: { enabled: boolean; targetId: AnyNodeId | null },
+): boolean {
+  return state.enabled !== previous.enabled || state.targetId !== previous.targetId
+}
+
 /** The rendered root of the isolated object, while one is isolated and mounted. */
 export function isolatedPaintObject(): Object3D | null {
   const { targetId } = usePaintIsolation.getState()

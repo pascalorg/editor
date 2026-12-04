@@ -33,7 +33,11 @@ import {
 import { LineBasicNodeMaterial, MeshBasicNodeMaterial } from 'three/webgpu'
 import { markToolCancelConsumed } from '../../../hooks/use-keyboard'
 import { EDITOR_LAYER } from '../../../lib/constants'
-import { paintIsolationContains, usePaintIsolation } from '../../../lib/paint-isolation'
+import {
+  paintIsolationBoundaryChanged,
+  paintIsolationContains,
+  usePaintIsolation,
+} from '../../../lib/paint-isolation'
 import { paintableLevelIds } from '../../../lib/paint-levels'
 import { paintRegionTargets, usePaintRegionMode } from '../../../lib/paint-region-mode'
 import {
@@ -311,9 +315,10 @@ function useWallRegionPointer(canvas: HTMLCanvasElement, camera: Camera) {
     window.addEventListener('keydown', onKey, true)
     window.addEventListener('keyup', onKey, true)
     emitter.on('tool:cancel', onToolCancel)
-    // A region drawn on one isolated wall must not finish on a wall that is now hidden.
+    // A region begun under one isolation boundary (none included) must not
+    // finish on a wall the new one hides.
     const stopIsolation = usePaintIsolation.subscribe((state, previous) => {
-      if (state.targetId !== previous.targetId) cancelWallRegion()
+      if (paintIsolationBoundaryChanged(state, previous)) cancelWallRegion()
     })
     return () => {
       stopIsolation()
