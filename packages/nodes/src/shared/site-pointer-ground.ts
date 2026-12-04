@@ -179,6 +179,8 @@ export function installSiteGroundInput({
     ['click', click],
     ['dblclick', doubleClick],
     ['pointercancel', cancel],
+    // Off the canvas (into a panel, out of the window): nothing stands under the pointer.
+    ['pointerleave', leave],
   ]
   for (const [type, listener] of listeners) canvas.addEventListener(type, listener, true)
   return () => {
