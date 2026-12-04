@@ -736,7 +736,9 @@ export and hosts outside ViewerEngine. When the engine claims a definition, the 
 node fibers and source meshes; the compiler owns rendering, address identity and bounds.
 
 A static asset adapter may provide `compiledAsset: { eligible, load }`. The loader resolves the
-existing authored material/asset policy and returns a local object for buffer extraction, or null
-when animation or another unsupported feature requires the island renderer. The extracted object
-is never added to the live scene. See `packages/viewer/src/engine/README.md` for page and picking
+existing authored material/asset policy and returns `{ root, release }` for buffer extraction, or
+null when animation or another unsupported feature requires the island renderer. The extracted
+object is never added to the live scene. `release` relinquishes that load’s shared source ownership;
+the bridge calls it on replacement, fallback, stale completion, scene load and disposal. Pending
+assets retain their island renderer until compiled primitives are ready. See `packages/viewer/src/engine/README.md` for page and picking
 ownership.

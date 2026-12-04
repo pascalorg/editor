@@ -1,4 +1,5 @@
 import { expect, test } from 'bun:test'
+import { sceneRegistry } from '@pascal-app/core'
 import type { PlainMeshPart } from '@pascal-app/core/geometry'
 import {
   BatchedMesh,
@@ -39,6 +40,7 @@ function entry(index: number, x = index * 2): CompilerPrimitive {
 }
 function compiler() {
   const compiler = new RenderCompiler(new Group())
+  compiler.connectRegistry(sceneRegistry)
   compiler.expectRevision(revision)
   return compiler
 }
@@ -228,5 +230,132 @@ test('unique shapes use one merged draw per material page and matrix-only update
   expect(c.pages.size).toBe(2)
   c.preview(entry(0).key, null)
   expect(page.mesh.geometry.index!.array).toEqual(original)
+  c.clear()
+})
+
+test('registry stand-ins are lazy, movable handle frames and material overrides reach only their address', async () => {
+  const { sceneRegistry } = await import('@pascal-app/core')
+  const c = compiler()
+  c.apply({ revision, upsert: [entry(0), { ...entry(1), nodeId: 'element_other' }] })
+  const frame = sceneRegistry.nodes.get('element_table')!
+  expect(frame.userData.nodeId).toBe('element_table')
+  expect(frame.children).toHaveLength(0)
+  frame.traverse(() => {})
+  expect(frame.children).toHaveLength(1)
+  const proxy = c.outline(entry(0).address)[0]!
+  const tint = new MeshStandardMaterial({ color: '#ff0000' })
+  proxy.material = tint
+  const slot = c.identity.slots.get(entry(0).key)!
+  const page = c.pages.get(slot.pageId)!
+  expect((page.mesh as BatchedMesh).getVisibleAt(slot.instanceId)).toBe(false)
+  const preview = page.cell.group.children.find(
+    (object) => (object as import('three').Mesh).material === tint,
+  )!
+  expect(preview).toBeDefined()
+  const sibling = c.identity.slots.get(entry(1).key)!
+  expect((page.mesh as BatchedMesh).getVisibleAt(sibling.instanceId)).toBe(true)
+  c.preview(entry(0).key, new Matrix4().makeTranslation(3, 0, 0))
+  expect(frame.getWorldPosition(new Vector3()).x).toBe(3)
+  expect(proxy.matrixWorld.elements[12]).toBe(3)
+  proxy.material = material
+  expect(preview.parent).toBeNull()
+  expect((page.mesh as BatchedMesh).getVisibleAt(slot.instanceId)).toBe(true)
+  c.clear()
+  expect(sceneRegistry.nodes.has('element_table')).toBe(false)
+  expect(proxy.parent).toBeNull()
+  expect(proxy.visible).toBe(false)
+  tint.dispose()
+})
+
+test('per-node x-ray/isolation and storey shadow-only compose and restore existing draws', async () => {
+  const { hideFromScene, showInScene } = await import('../../lib/scene-visibility')
+  const { SCENE_LAYER, SHADOW_ONLY_LAYER } = await import('../../lib/layers')
+  const c = compiler()
+  c.apply({ revision, upsert: [entry(0), entry(1)] })
+  const ray = new Raycaster(new Vector3(0, 0, 5), new Vector3(0, 0, -1))
+  const frame = c.standIns.get('element_table')!
+  hideFromScene(frame, 'xray')
+  expect(c.pick(ray)).toHaveLength(0)
+  c.setVisibility('storey', 'level_a', { mask: 1 << SHADOW_ONLY_LAYER })
+  showInScene(frame, 'xray')
+  expect(c.pick(ray)).toHaveLength(0)
+  expect([...c.pages.values()][0]!.mesh.layers.isEnabled(SHADOW_ONLY_LAYER)).toBe(true)
+  hideFromScene(frame, 'isolated')
+  for (const slot of c.identity.slots.values()) {
+    const page = c.pages.get(slot.pageId)!
+    expect((page.mesh as BatchedMesh).getVisibleAt(slot.instanceId)).toBe(false)
+    for (const child of page.cell.group.children)
+      if (child !== page.mesh) expect(child.layers.isEnabled(SHADOW_ONLY_LAYER)).toBe(false)
+  }
+  showInScene(frame, 'isolated')
+  c.setVisibility('storey', 'level_a', { mask: 1 << SCENE_LAYER })
+  expect(c.pick(ray)).toHaveLength(2)
+  c.clear()
+})
+
+test('hidden merged parts stay hidden throughout pose and material previews', () => {
+  const c = compiler()
+  c.apply({ revision, upsert: [{ ...entry(0), part: { ...part, visible: false } }] })
+  c.preview(entry(0).key, new Matrix4().makeTranslation(3, 0, 0))
+  for (const page of c.pages.values()) {
+    for (const object of page.cell.group.children) {
+      if (object === page.mesh) continue
+      expect(object.visible).toBe(false)
+    }
+  }
+  c.preview(entry(0).key, null)
+  expect(c.pick(new Raycaster(new Vector3(0, 0, 5), new Vector3(0, 0, -1)))).toHaveLength(0)
+  c.clear()
+})
+
+test('material shadow policy also governs separate glass pages', async () => {
+  const { glassMaterial } = await import('../../lib/materials')
+  const c = compiler()
+  c.apply({ revision, upsert: [{ ...entry(0), material: glassMaterial }] })
+  expect([...c.pages.values()][0]!.mesh.castShadow).toBe(false)
+  c.clear()
+})
+
+test('a failed merge leaves no empty cells and removed outliner proxies cannot outlive buffers', () => {
+  const c = compiler()
+  c.apply({ revision, upsert: [entry(0)] })
+  const proxy = c.outline(entry(0).address)[0]!
+  const incompatible = [
+    { ...entry(1, 80), geometryHash: 'new' },
+    {
+      ...entry(2, 80),
+      geometryHash: 'bad',
+      part: { ...part, normals: new Float64Array(part.normals) as unknown as Float32Array },
+    },
+  ]
+  expect(() => c.apply({ revision, upsert: incompatible })).toThrow()
+  expect(c.cells.size).toBe(1)
+  c.apply({ revision, remove: [entry(0).key], upsert: [] })
+  expect(c.cells.size).toBe(0)
+  expect(c.storeys.size).toBe(0)
+  expect(proxy.parent).toBeNull()
+  expect(proxy.geometry.boundsTree).toBeUndefined()
+  c.clear()
+})
+
+test('family filtering reaches a compiled plugin without an explicit family, then restores it', async () => {
+  const { createFamilyVisibility } = await import('../../lib/xray')
+  const c = compiler()
+  c.apply({ revision, upsert: [entry(0)] })
+  const visibility = createFamilyVisibility()
+  const frame = c.standIns.get('element_table')!
+  const owner = (object: import('three').Object3D) =>
+    object === frame
+      ? ({
+          id: 'element_table',
+          type: 'example:part',
+        } as unknown as import('@pascal-app/core').AnyNode)
+      : undefined
+  const ray = new Raycaster(new Vector3(0, 0, 5), new Vector3(0, 0, -1))
+  visibility.update(c.root, owner, { xrayFamily: 'walls' })
+  expect(c.pick(ray)).toHaveLength(0)
+  visibility.update(c.root, owner, { xrayFamily: null })
+  expect(c.pick(ray).length).toBeGreaterThan(0)
+  visibility.clear()
   c.clear()
 })

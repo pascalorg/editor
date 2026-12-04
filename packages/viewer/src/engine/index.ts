@@ -5,6 +5,7 @@
 
 export { CompilerIdentityTable } from './compiler/identity'
 export { RenderCompiler } from './compiler/render-compiler'
+export { compiledSceneGeometry } from './compiler/scene-geometry'
 export type { CompilerPatch, CompilerPrimitive, CompilerSlot } from './compiler/types'
 export { createEngineFrameClock, type EngineFrameClock } from './frame-clock'
 export {

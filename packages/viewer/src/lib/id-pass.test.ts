@@ -205,3 +205,31 @@ test('addressed batch containers and vacant capacity produce no spurious ID entr
     subId: 'element_boxes#seven',
   })
 })
+
+test('separate transparent compiler pages resolve their scalar node and address', () => {
+  const scene = new THREE.Scene()
+  const glass = mesh(new THREE.MeshBasicMaterial({ transparent: true, opacity: 0.35 }))
+  glass.userData = {
+    compilerPage: true,
+    compilerMerged: false,
+    nodeIds: ['element_transparent'],
+    subIds: ['element_transparent#one'],
+  }
+  scene.add(glass)
+  const previous = useScene.getState().nodes
+  const node = ElementNode.parse({
+    id: 'element_transparent',
+    containedIn: null,
+    bimClass: 'building-element-proxy',
+    shapeSource: { kind: 'recipe', recipeId: 'pascal:box', version: 1 },
+  })
+  useScene.setState({ nodes: { ...previous, [node.id]: node } })
+  restores.push(() => useScene.setState({ nodes: previous }))
+  const resolver = buildIdResolver(scene)
+  const index = resolver.resolve(glass)
+  expect(index).not.toBe(0)
+  expect(resolver.entries.find((entry) => entry.index === index)).toMatchObject({
+    nodeId: 'element_transparent',
+    subId: 'element_transparent#one',
+  })
+})

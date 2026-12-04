@@ -1230,7 +1230,10 @@ export type NodeDefinition<S extends ZodObject<any>> = {
   /** Static asset adapter. Null leaves animated or unsupported assets on the renderer island. */
   compiledAsset?: {
     eligible: (node: z.infer<S>) => boolean
-    load: (node: z.infer<S>, ctx: GeometryContext) => Promise<Object3D | null>
+    load: (
+      node: z.infer<S>,
+      ctx: GeometryContext,
+    ) => Promise<{ root: Object3D; release: () => void } | null>
   }
   /** Engine-owned rendering: pure buffer builder and a host-side dependency resolver. */
   compiledGeometry?: {

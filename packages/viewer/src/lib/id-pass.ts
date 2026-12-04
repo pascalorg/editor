@@ -59,6 +59,14 @@ export function buildIdResolver(scene: THREE.Object3D) {
   const resolve = (object: THREE.Object3D, instanceId = -1): number => {
     // Addressed batch capacity and the batch container itself are not semantic targets.
     const instanceIds = object.userData.nodeIds as readonly string[] | undefined
+    if (
+      instanceId < 0 &&
+      object.userData.compilerPage &&
+      !(object as THREE.BatchedMesh).isBatchedMesh &&
+      !(object as THREE.InstancedMesh).isInstancedMesh &&
+      !object.userData.compilerMerged
+    )
+      instanceId = 0
     if (instanceIds && (instanceId < 0 || !instanceIds[instanceId])) return BACKGROUND_INDEX
     let cached = byObject.get(object)
     const known = cached?.get(instanceId)

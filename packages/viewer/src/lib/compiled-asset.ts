@@ -10,7 +10,7 @@ import { type BufferGeometry, Matrix4, type Mesh, type Object3D } from 'three'
 import type { CompilerPrimitive } from '../engine/compiler/types'
 import { groupedGeometryToPlain } from './grouped-plain-geometry'
 
-const assetBuffers = new WeakMap<BufferGeometry, PlainGeometryResult>()
+const assetBuffers = new WeakMap<BufferGeometry, Map<boolean, PlainGeometryResult>>()
 
 /** Resolve an asset's ordinary node pose with the same ancestor frames as elements. */
 export function compiledAssetMatrix(node: AnyNode, ctx: GeometryContext): Matrix4 {
@@ -51,27 +51,47 @@ export function compileAssetPrimitives(
     if (!mesh.isMesh) return
     const materials = Array.isArray(mesh.material) ? mesh.material : [mesh.material]
     const slots = materials.map((_, index) => ({ slotId: String(index) }))
-    let geometry = assetBuffers.get(mesh.geometry)
+    const multiMaterial = Array.isArray(mesh.material)
+    let variants = assetBuffers.get(mesh.geometry)
+    if (!variants) {
+      variants = new Map()
+      assetBuffers.set(mesh.geometry, variants)
+    }
+    let geometry = variants.get(multiMaterial)
     if (!geometry) {
-      geometry = groupedGeometryToPlain(
-        mesh.geometry,
-        { node, deps: {}, depsVersion: 'asset', detail: 'high' },
-        slots,
-      )
-      assetBuffers.set(mesh.geometry, geometry)
+      // Three ignores groups for a scalar material; the compiler must use that same draw range.
+      const source = multiMaterial ? mesh.geometry : mesh.geometry.clone()
+      if (!multiMaterial) source.clearGroups()
+      try {
+        geometry = groupedGeometryToPlain(
+          source,
+          { node, deps: {}, depsVersion: 'asset', detail: 'high' },
+          slots,
+        )
+      } finally {
+        if (!multiMaterial) source.dispose()
+      }
+      variants.set(multiMaterial, geometry)
     }
     for (const part of geometry.parts) {
       const materialIndex = Number(part.materialSlot)
-      const authoredSlot = mesh.userData.slotId?.[materialIndex]
+      const authoredSlot = Array.isArray(mesh.userData.slotId)
+        ? mesh.userData.slotId[materialIndex]
+        : mesh.userData.slotId
       const matrix = new Matrix4().multiplyMatrices(world, mesh.matrixWorld)
       primitives.push({
         key: `${node.id}\0${meshIndex}\0${part.partId}`,
         address: node.id,
         nodeId: node.id,
+        parentId: node.parentId,
+        nodeType: node.type,
+        nodeVisible: node.visible !== false,
+        frame: world,
         storeyId,
         part: {
           ...part,
           materialSlot: authoredSlot ?? part.materialSlot,
+          metadata: { ...part.metadata, slotId: authoredSlot ?? null },
           castShadow: mesh.castShadow,
           receiveShadow: mesh.receiveShadow,
           visible: node.visible !== false,

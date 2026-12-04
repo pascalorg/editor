@@ -13,6 +13,7 @@ import { type ComponentType, lazy, memo, Suspense, useCallback, useSyncExternalS
 import { useRevealPending } from '../../systems/construction-reveal/construction-reveal'
 import { ownsCompiledNode } from '../viewer/compiler-bridge'
 import { useViewerEngine } from '../viewer/viewer-island'
+import { CompiledChildFrame, NodeChildren } from './node-children'
 import { ParametricNodeRenderer } from './parametric-node-renderer'
 
 // Cache lazy components by their RendererSource so React.lazy isn't re-invoked
@@ -51,7 +52,13 @@ export const NodeRenderer = memo(function NodeRenderer({ nodeId }: { nodeId: Any
   const revealPending = useRevealPending(nodeId)
   if (!node || node.type === 'element-type' || revealPending) return null
   if (!isNodeKindEnabled(node.type, installedPlugins)) return null
-  if (!def || (engine && ownsCompiledNode(node, engine))) return null
+  if (!def) return null
+  if (engine && ownsCompiledNode(node, engine))
+    return 'children' in node && node.children?.length ? (
+      <CompiledChildFrame nodeId={node.id}>
+        <NodeChildren ids={node.children} />
+      </CompiledChildFrame>
+    ) : null
   // Two-checkbox dispatch (see wiki/architecture/node-definitions.md):
   //  1. Custom renderer — JSX-side composition for kinds that need GLB,
   //     drei, <Html>, instancing, shader materials.

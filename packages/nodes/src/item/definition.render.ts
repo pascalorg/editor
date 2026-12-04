@@ -11,6 +11,7 @@ export const itemRenderDefinition: NodeRenderDefinition<typeof ItemNode> & { kin
   kind: 'item',
   compiledAsset: {
     eligible: (node) =>
+      !node.metadata?.isTransient &&
       !node.source &&
       !node.asset.interactive &&
       !node.asset.attachTo &&

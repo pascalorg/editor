@@ -324,6 +324,10 @@ const useItemGltf = (url: string): LoadedItemGltf => {
   const gltf = useLoader(ItemGLTFLoader, url, (loader) =>
     configureItemModelLoader(loader, renderer),
   ) as LoadedItemGltf
+  useEffect(() => {
+    const release = retainItemModel(url)
+    return () => release(gltf)
+  }, [gltf, url])
   return useMemo(() => {
     stampItemTextureReferences(gltf, url)
     return gltf
@@ -939,13 +943,64 @@ export const ScriptedModel = ({
 
 export default ItemRenderer
 
-const compiledItemLoads = new Map<string, Promise<GLTF>>()
+const itemModelConsumers = new Map<
+  string,
+  { count: number; source?: GLTF; timer?: ReturnType<typeof setTimeout> }
+>()
+
+function retainItemModel(url: string): (source?: GLTF) => void {
+  let entry = itemModelConsumers.get(url)
+  if (!entry) {
+    entry = { count: 0 }
+    itemModelConsumers.set(url, entry)
+  }
+  if (entry.timer) clearTimeout(entry.timer)
+  entry.count++
+  let released = false
+  return (source) => {
+    if (released) return
+    released = true
+    if (source) entry.source = source
+    if (--entry.count) return
+    entry.timer = setTimeout(() => {
+      if (entry.count || itemModelConsumers.get(url) !== entry) return
+      itemModelConsumers.delete(url)
+      useLoader.clear(ItemGLTFLoader, url)
+      const resources = new Set<{ dispose(): void }>()
+      entry.source?.scene.traverse((object) => {
+        const mesh = object as Mesh
+        if (!mesh.isMesh) return
+        resources.add(mesh.geometry)
+        for (const material of Array.isArray(mesh.material) ? mesh.material : [mesh.material]) {
+          resources.add(material)
+          for (const value of Object.values(material))
+            if (value instanceof Texture) resources.add(value)
+        }
+      })
+      for (const resource of resources) resource.dispose()
+    }, 0)
+  }
+}
+
+// R3F's loader is a Suspense cache read (no React dispatcher). Await the same
+// thrown promise outside React so fallback and compiler loads share one source.
+async function readItemModel(url: string, renderer: unknown): Promise<GLTF> {
+  const read = useLoader
+  for (;;) {
+    try {
+      return read(ItemGLTFLoader, url, (loader) => configureItemModelLoader(loader, renderer))
+    } catch (pending) {
+      if (!pending || typeof (pending as Promise<unknown>).then !== 'function') throw pending
+      await pending
+    }
+  }
+}
 
 /** Shared GLB source; only static primitives enter compiler pages. */
 export async function loadCompiledItem(
   node: ItemNode,
   ctx: GeometryContext,
-): Promise<Object3D | null> {
+): Promise<{ root: Object3D; release: () => void } | null> {
   const appearance = ctx.extensions?.['pascal:viewer'] as {
     renderer: unknown
     shading: RenderShading
@@ -954,59 +1009,82 @@ export async function loadCompiledItem(
   }
   const url = resolveCdnUrl(node.asset.src)
   if (!url) return null
-  let pending = compiledItemLoads.get(url)
-  if (!pending) {
-    const loader = new ItemGLTFLoader()
-    configureItemModelLoader(loader, appearance.renderer)
-    pending = loader.loadAsync(url)
-    compiledItemLoads.set(url, pending)
-    pending.catch(() => compiledItemLoads.delete(url))
+  const release = retainItemModel(url)
+  let gltf: GLTF
+  try {
+    gltf = await readItemModel(url, appearance.renderer)
+  } catch (error) {
+    release()
+    throw error
   }
-  const gltf = await pending
-  if (
-    gltf.animations.length ||
-    getUnavailableItemAsset(gltf) ||
-    getItemResourceFailures(gltf).length
-  )
+  const reject = () => {
+    release(gltf)
     return null
-  let unsupported = false
-  gltf.scene.traverse((object) => {
-    const mesh = object as Mesh & { isSkinnedMesh?: boolean }
-    if (mesh.isSkinnedMesh || mesh.morphTargetInfluences?.length) unsupported = true
-  })
-  if (unsupported) return null
-  stampItemTextureReferences(gltf as LoadedItemGltf, url)
-  const root = new ThreeGroup()
-  root.scale.fromArray(node.scale)
-  const asset = new ThreeGroup()
-  asset.position.fromArray(node.asset.offset ?? [0, 0, 0])
-  asset.rotation.fromArray([...(node.asset.rotation ?? [0, 0, 0]), 'XYZ'])
-  asset.scale.fromArray(node.asset.scale ?? [1, 1, 1])
-  root.add(asset)
-  const scene = gltf.scene.clone(true)
-  asset.add(scene)
-  scene.traverse((object) => {
-    const mesh = object as Mesh
-    if (!mesh.isMesh) return
-    const name = typeof mesh.userData.name === 'string' ? mesh.userData.name : mesh.name
-    if (isCutterName(name) || name === 'collider') {
-      mesh.visible = false
-      return
-    }
-    const authored = Array.isArray(mesh.material) ? mesh.material : [mesh.material]
-    const slots = authored.map(getAuthoredSlotId)
-    const materials = authored.map((material, index) =>
-      resolveItemMaterial(material, slots[index]!, curatedRefFromMaterial(material), {
-        ...appearance,
-        nodeSlots: node.slots,
-        sceneMaterials: ctx.materials ?? {},
-      }),
+  }
+  try {
+    if (
+      gltf.animations.length ||
+      getUnavailableItemAsset(gltf) ||
+      getItemResourceFailures(gltf).length
     )
-    mesh.material = Array.isArray(mesh.material) ? materials : materials[0]!
-    mesh.userData = { ...mesh.userData, slotId: slots }
-    mesh.castShadow = materialCastsShadow(mesh.material)
-    mesh.receiveShadow = !materials.some(isLegacyGlassMaterial)
-  })
-  root.updateMatrixWorld(true)
-  return root
+      return reject()
+    let unsupported = false
+    gltf.scene.traverse((object) => {
+      const mesh = object as Mesh & { isSkinnedMesh?: boolean }
+      const name = typeof object.userData.name === 'string' ? object.userData.name : object.name
+      if (isCutterName(name)) unsupported = true
+      if (mesh.isSkinnedMesh || mesh.morphTargetInfluences?.length) unsupported = true
+      if (mesh.isMesh && Array.isArray(mesh.material)) {
+        const materialCount = mesh.material.length
+        const count = mesh.geometry.index?.count ?? mesh.geometry.getAttribute('position').count
+        if (
+          mesh.geometry.groups.some(
+            (group) =>
+              (group.materialIndex ?? 0) >= materialCount ||
+              group.start < 0 ||
+              group.start + group.count > count,
+          )
+        )
+          unsupported = true
+      }
+    })
+    if (unsupported) return reject()
+    stampItemTextureReferences(gltf as LoadedItemGltf, url)
+    const root = new ThreeGroup()
+    root.scale.fromArray(node.scale)
+    const asset = new ThreeGroup()
+    asset.position.fromArray(node.asset.offset ?? [0, 0, 0])
+    asset.rotation.fromArray([...(node.asset.rotation ?? [0, 0, 0]), 'XYZ'])
+    asset.scale.fromArray(node.asset.scale ?? [1, 1, 1])
+    root.add(asset)
+    const scene = gltf.scene.clone(true)
+    asset.add(scene)
+    scene.traverse((object) => {
+      const mesh = object as Mesh
+      if (!mesh.isMesh) return
+      const name = typeof mesh.userData.name === 'string' ? mesh.userData.name : mesh.name
+      if (isCutterName(name) || name === 'collider') {
+        mesh.visible = false
+        return
+      }
+      const authored = Array.isArray(mesh.material) ? mesh.material : [mesh.material]
+      const slots = authored.map(getAuthoredSlotId)
+      const materials = authored.map((material, index) =>
+        resolveItemMaterial(material, slots[index]!, curatedRefFromMaterial(material), {
+          ...appearance,
+          nodeSlots: node.slots,
+          sceneMaterials: ctx.materials ?? {},
+        }),
+      )
+      mesh.material = Array.isArray(mesh.material) ? materials : materials[0]!
+      mesh.userData = { ...mesh.userData, slotId: slots }
+      mesh.castShadow = materialCastsShadow(mesh.material)
+      mesh.receiveShadow = !materials.some(isLegacyGlassMaterial)
+    })
+    root.updateMatrixWorld(true)
+    return { root, release: () => release(gltf) }
+  } catch (error) {
+    release(gltf)
+    throw error
+  }
 }

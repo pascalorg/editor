@@ -22,14 +22,27 @@ adapter supplies registered `compiledGeometry` builders, resolved dependencies a
 material policy; the compiler imports neither React nor stores. `NodeChildren` filters compiled
 nodes before creating fibers, and `NodeRenderer` declines the same ownership. Static GLB assets
 enter through `compiledAsset`; animation, skinning, morph targets and interactive assets retain
-their island renderer. Walls keep their existing system.
+their island renderer. Transient/dragged items, live item overrides, hosted items, scenes with slab
+lifts, and GLBs needing group repair or cutouts also remain on the island until the compiler can
+represent their dependencies. The item loader shares the island’s Suspense cache and releases
+sources after the last consumer. Walls keep their existing system.
 
 A storey contains 32 m XZ cells. Opaque repeated hashes use bounded instanced BatchedMesh pages;
 unique shapes merge into bounded material pages. Transparent/mutable primitives remain separate.
 Addresses can own several primitive slots. `CompilerIdentityTable` provides both address-to-slot
 and slot-to-address lookup; merged pages also carry a per-vertex entity attribute for ID readback.
 Rays reject storeys/cells and instance bounds before querying a lazy, shared geometry BVH.
-Selection and hover use detached proxies and never change page membership.
+The host connects `sceneRegistry` through `connectRegistry`; the engine never imports it. Each
+compiled node has a registered stand-in frame with its semantic local pose and current world
+matrix. Its source meshes are materialized on demand for handles, outlines, paint, bounds and
+colliders, and stay on `BATCHED_LAYER`. Assigning a proxy material forwards a slot override to a
+split-out draw; clearing it restores the page. Geometry sharing survives selection and preview.
+
+`setVisibility` owns per-storey and per-node masks/visibility. The bridge carries level presentation
+to storeys; family visibility and isolation use the same scene-visibility callbacks on stand-ins.
+Synchronous level captures flush compilation and synchronize presentation before drawing and on
+restore. `compiledSceneGeometry` supplies semantic, unbatched roots to export/bake and collider
+consumers. Export owns its clones and keeps node/placement identity without exporting GPU pages.
 
 Document row patches build only the affected rows. All affected pages are prepared before their
 geometry and identity publish together; revision mismatches are rejected. Previews write matrices.

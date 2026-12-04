@@ -1,3 +1,7 @@
+import { GLASS_OPACITY_THRESHOLD } from './material-shadow'
+
+export { materialCastsShadow } from './material-shadow'
+
 import {
   type AnyNodeId,
   getMaterialPresetByRef,
@@ -533,20 +537,6 @@ function applyMaterialMapProperties(
   )
   applyTexturePropertiesToMaterial(material, mapProperties)
   material.needsUpdate = true
-}
-
-// Glass-like transparency threshold: any standard material authored as
-// `transparent` with opacity below this gets the fresnel treatment.
-const GLASS_OPACITY_THRESHOLD = 0.6
-
-/** Glass lets light through; shadow maps would otherwise treat it as a solid panel. */
-export function materialCastsShadow(material: THREE.Material | THREE.Material[]): boolean {
-  const materials = Array.isArray(material) ? material : [material]
-  return !materials.some(
-    (entry) =>
-      (entry as THREE.MeshPhysicalMaterial).transmission > 0 ||
-      (entry.transparent && entry.opacity < GLASS_OPACITY_THRESHOLD),
-  )
 }
 
 /**

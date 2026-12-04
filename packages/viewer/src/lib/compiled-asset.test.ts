@@ -47,3 +47,22 @@ test('repeated GLB primitives share buffers and preserve authored materials, slo
   geometry.dispose()
   for (const material of materials) material.dispose()
 })
+
+test('scalar GLB materials ignore geometry groups and non-slot assets do not invent a paint role', () => {
+  const source = new Group()
+  const geometry = new BoxGeometry()
+  const material = new MeshStandardMaterial()
+  source.add(new Mesh(geometry, material))
+  const node = { id: 'item_plain', type: 'item', visible: true } as AnyNode
+  const primitives = compileAssetPrimitives(source, node, '', new Matrix4())
+  expect(primitives).toHaveLength(1)
+  expect(primitives[0]!.material).toBe(material)
+  const compiler = new RenderCompiler(new Group())
+  const revision = { epoch: 'scalar', sequence: 0 }
+  compiler.expectRevision(revision)
+  compiler.apply({ revision, upsert: primitives })
+  expect(compiler.outline(node.id)[0]!.userData.slotId).toBeNull()
+  compiler.clear()
+  geometry.dispose()
+  material.dispose()
+})

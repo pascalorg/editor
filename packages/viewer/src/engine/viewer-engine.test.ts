@@ -616,3 +616,57 @@ test('producer budgets include earlier frame phases and reset outside the frame'
     clock.mockRestore()
   }
 })
+
+test('engine picking includes compiled addresses, transformed drag hits and picking suppression', async () => {
+  const { BoxGeometry, Matrix4, MeshStandardMaterial, PerspectiveCamera } = await import('three')
+  const { engine } = await webglEngine({ paused: true })
+  const geometry = new BoxGeometry()
+  const material = new MeshStandardMaterial()
+  const camera = new PerspectiveCamera(60, 1, 0.1, 100)
+  camera.position.set(0, 0, 5)
+  camera.lookAt(0, 0, 0)
+  engine.setCamera(camera)
+  const revision = { epoch: 'pick', sequence: 1 }
+  engine.compiler.expectRevision(revision)
+  try {
+    engine.compiler.apply({
+      revision,
+      upsert: [
+        {
+          key: 'element_pick#one',
+          address: 'element_pick#one',
+          nodeId: 'element_pick',
+          storeyId: '',
+          geometryHash: 'box',
+          material,
+          matrix: new Matrix4(),
+          part: {
+            partId: 'body',
+            materialSlot: 'body',
+            bounds: [-0.5, -0.5, -0.5, 0.5, 0.5, 0.5],
+            positions: geometry.attributes.position!.array as Float32Array,
+            normals: geometry.attributes.normal!.array as Float32Array,
+            indices: geometry.index!.array as Uint16Array,
+          },
+        },
+      ],
+    })
+    expect(engine.pick(0, 0)[0]).toMatchObject({
+      nodeId: 'element_pick',
+      subId: 'element_pick#one',
+      slotId: 'body',
+    })
+    const restore = engine.compiler.suppressPicking('element_pick')
+    expect(engine.pick(0, 0)).toHaveLength(0)
+    restore()
+    engine.compiler.preview('element_pick#one', new Matrix4().makeTranslation(3, 0, 0))
+    expect(engine.pick(0, 0)).toHaveLength(0)
+    camera.position.x = 3
+    camera.lookAt(3, 0, 0)
+    expect(engine.pick(0, 0)[0]!.point[0]).toBeCloseTo(3)
+  } finally {
+    await engine.dispose()
+    geometry.dispose()
+    material.dispose()
+  }
+})

@@ -10,6 +10,7 @@ import {
   nodeRegistry,
   onRegistryChange,
   sceneRegistry,
+  useLiveNodeOverrides,
   useLiveTransforms,
   useScene,
 } from '@pascal-app/core'
@@ -21,20 +22,35 @@ import type { ViewerEngine } from '../../engine'
 import type { CompilerPrimitive } from '../../engine/compiler/types'
 import { createNodeEventHandlers } from '../../hooks/use-node-events'
 import { compileAssetPrimitives, compiledAssetMatrix } from '../../lib/compiled-asset'
+import { registerCompiledFrameSync } from '../../lib/compiled-frame-sync'
 import { registerMaterialCacheCleanup } from '../../lib/materials'
 import { materialForGeometrySlot } from '../../lib/plain-geometry'
 import { markPureRaycast } from '../../lib/pure-raycast'
+import { sceneMaskIgnoring } from '../../lib/scene-visibility'
 import useViewer from '../../store/use-viewer'
 import { SectionGroup } from './section-group'
 
-export function ownsCompiledNode(node: AnyNode, engine?: ViewerEngine): boolean {
+export function canCompileNode(node: AnyNode, engine?: ViewerEngine): boolean {
+  if (engine?.compiler.islandNodes.has(node.id)) return false
   const definition = nodeRegistry.get(node.type)
-  return (
-    !!(
-      definition?.compiledGeometry ||
-      (definition?.compiledAsset?.eligible(node) && !engine?.compiler.islandNodes.has(node.id))
-    ) && isNodeKindEnabled(node.type, useScene.document.installedPlugins())
+  if (!isNodeKindEnabled(node.type, useScene.document.installedPlugins())) return false
+  if (definition?.compiledGeometry) return true
+  if (!definition?.compiledAsset?.eligible(node)) return false
+  if (
+    getEffectiveNode(node) !== node ||
+    useLiveTransforms.getState().get(node.id) ||
+    useLiveNodeOverrides.getState().get(node.id)
   )
+    return false
+  const parent = node.parentId ? useScene.document.get(node.parentId as AnyNodeId) : undefined
+  if (parent && parent.type !== 'level') return false
+  // Floor lifts are not yet compiler dependencies. Keep the existing floor owner in charge.
+  if (useScene.document.byKind('slab').length) return false
+  return true
+}
+
+export function ownsCompiledNode(node: AnyNode, engine?: ViewerEngine): boolean {
+  return !!engine?.compiler.identity.nodes.has(node.id)
 }
 
 function nodeMatrix(node: AnyNode, live = false): Matrix4 {
@@ -70,19 +86,26 @@ export function CompilerBridge({ engine }: { engine: ViewerEngine }) {
   useLayoutEffect(() => {
     markPureRaycast(engine.compiledRoot.raycast)
     const document = useScene.document
+    const disconnectRegistry = engine.compiler.connectRegistry(sceneRegistry)
     let disposed = false
     let appearanceVersion = 0
+    const builtFrames = new Map<string, Matrix4>()
     const assets = new Map<
       string,
       {
         node: AnyNode
+        release: () => void
         version: number
         primitives: CompilerPrimitive[]
         world: Matrix4
         materials: unknown
       }
     >()
-    const pendingAssets = new Set<string>()
+    const clearAssets = () => {
+      for (const asset of assets.values()) asset.release()
+      assets.clear()
+    }
+    const pendingAssets = new Map<string, object>()
     const context = (node: AnyNode) => ({
       resolve: <N = AnyNode>(id: AnyNodeId) => document.get(id) as N | undefined,
       children: [...document.byParent(node.id)],
@@ -94,7 +117,13 @@ export function CompilerBridge({ engine }: { engine: ViewerEngine }) {
       extensions: { 'pascal:viewer': { ...useViewer.getState(), renderer: engine.renderer } },
     })
     const detach = engine.compileDocument(document, {
-      owns: (node) => ownsCompiledNode(node, engine),
+      owns: (node) => canCompileNode(node, engine),
+      reset: () => {
+        clearAssets()
+        builtFrames.clear()
+        pendingAssets.clear()
+        appearanceVersion++
+      },
       build: (stored, rows) => {
         let node = getEffectiveNode(stored)
         if (rows && node.type === 'element' && node.placements)
@@ -131,6 +160,7 @@ export function CompilerBridge({ engine }: { engine: ViewerEngine }) {
               cached.primitives = cached.primitives.map((entry) => ({
                 ...entry,
                 matrix: entry.matrix.clone().premultiply(delta),
+                frame: world,
               }))
               cached.world = world
             }
@@ -138,46 +168,74 @@ export function CompilerBridge({ engine }: { engine: ViewerEngine }) {
           }
           if (!pendingAssets.has(node.id)) {
             const version = appearanceVersion
-            const revision = document.revision()
+            const epoch = document.revision().epoch
+            const materials = document.view().materials
             const current = node
-            pendingAssets.add(node.id)
+            const ticket = {}
+            pendingAssets.set(node.id, ticket)
+            const currentRequest = () =>
+              !disposed &&
+              pendingAssets.get(current.id) === ticket &&
+              document.revision().epoch === epoch &&
+              document.get(current.id) === stored &&
+              document.view().materials === materials &&
+              version === appearanceVersion
+            const retry = () => {
+              if (pendingAssets.get(current.id) !== ticket) return
+              pendingAssets.delete(current.id)
+              if (!disposed) {
+                engine.documentCompiler?.invalidateNode(current.id)
+                engine.requestFrame('compiler-asset')
+              }
+            }
             nodeRegistry
               .get(node.type)!
               .compiledAsset!.load(node, context(node))
-              .then((root) => {
-                if (disposed) return
-                pendingAssets.delete(current.id)
-                if (document.revision() !== revision || version !== appearanceVersion) {
-                  engine.documentCompiler?.invalidateNode(current.id)
-                  engine.requestFrame('compiler-asset')
+              .then((loaded) => {
+                if (!currentRequest()) {
+                  loaded?.release()
+                  retry()
                   return
                 }
-                if (!root) engine.compiler.setIslandNode(current.id)
-                else
-                  assets.set(current.id, {
-                    node: current,
-                    version,
-                    world: compiledAssetMatrix(current, context(current)),
-                    materials: document.view().materials,
-                    primitives: compileAssetPrimitives(
-                      root,
-                      current,
-                      findLevelAncestorId(current.id, document.view().nodes) ?? '',
-                      compiledAssetMatrix(current, context(current)),
-                    ),
-                  })
+                if (!loaded) engine.compiler.setIslandNode(current.id)
+                else {
+                  const { root, release } = loaded
+                  assets.get(current.id)?.release()
+                  try {
+                    assets.set(current.id, {
+                      node: current,
+                      release,
+                      version,
+                      world: compiledAssetMatrix(current, context(current)),
+                      materials: document.view().materials,
+                      primitives: compileAssetPrimitives(
+                        root,
+                        current,
+                        findLevelAncestorId(current.id, document.view().nodes) ?? '',
+                        compiledAssetMatrix(current, context(current)),
+                      ),
+                    })
+                  } catch (error) {
+                    release()
+                    throw error
+                  }
+                }
+                pendingAssets.delete(current.id)
                 engine.documentCompiler?.invalidateNode(current.id)
                 engine.requestFrame('compiler-asset')
               })
               .catch(() => {
-                if (disposed) return
+                if (!currentRequest()) {
+                  retry()
+                  return
+                }
                 pendingAssets.delete(current.id)
                 engine.compiler.setIslandNode(current.id)
                 engine.documentCompiler?.invalidateNode(current.id)
                 engine.requestFrame('compiler-asset')
               })
           }
-          return { primitives: [], dependencies }
+          return { primitives: cached?.primitives ?? [], dependencies }
         }
         const deps = definition.dependencies(node, {
           resolve: <N = AnyNode>(id: AnyNodeId) => document.get(id) as N | undefined,
@@ -193,12 +251,21 @@ export function CompilerBridge({ engine }: { engine: ViewerEngine }) {
           detail: 'high',
           depsVersion: String(document.revision().sequence),
         })
+        let nodeVisible = node.visible !== false
+        let visibleParent = node.parentId
+        while (visibleParent) {
+          const parent = document.get(visibleParent as AnyNodeId)
+          if (!parent) break
+          if (getEffectiveNode(parent).visible === false) nodeVisible = false
+          visibleParent = parent.parentId
+        }
         const state = useViewer.getState()
         const slots = new Map(result.materialSlots.map((slot) => [slot.slotId, slot]))
-        const world = nodeMatrix(stored)
+        const world = nodeMatrix(stored, true)
+        builtFrames.set(node.id, world.clone())
         const storeyId = findLevelAncestorId(node.id, document.view().nodes) ?? ''
         const primitives: CompilerPrimitive[] = []
-        for (const part of result.parts) {
+        for (const [partIndex, part] of result.parts.entries()) {
           const material = materialForGeometrySlot(slots.get(part.materialSlot)!, part.side, {
             ...state,
             materials: document.view().materials,
@@ -216,11 +283,15 @@ export function CompilerBridge({ engine }: { engine: ViewerEngine }) {
             if (part.localMatrix) matrix.multiply(new Matrix4().fromArray(part.localMatrix))
             matrix.premultiply(world)
             primitives.push({
-              key: `${address}\0${part.geometryMetadata?.sourcePartId ?? part.partId}\0${part.materialSlot}`,
+              key: `${address}\0${part.geometryMetadata?.sourcePartId ?? part.partId}\0${part.materialSlot}\0${part.partId}\0${partIndex}`,
               address,
               nodeId: node.id,
+              parentId: node.parentId,
+              nodeType: node.type,
+              nodeVisible,
+              frame: world,
               storeyId,
-              part: { ...part, visible: node.visible !== false && part.visible !== false },
+              part: { ...part, visible: nodeVisible && part.visible !== false },
               geometryHash: hash,
               material,
               matrix,
@@ -250,7 +321,15 @@ export function CompilerBridge({ engine }: { engine: ViewerEngine }) {
             ? ({
                 ...effective,
                 position: pose.position,
-                rotation: [0, pose.rotation, 0],
+                rotation: [
+                  'rotation' in effective && Array.isArray(effective.rotation)
+                    ? effective.rotation[0]
+                    : 0,
+                  pose.rotation,
+                  'rotation' in effective && Array.isArray(effective.rotation)
+                    ? effective.rotation[2]
+                    : 0,
+                ],
               } as AnyNode)
             : effective
           return compiledAssetMatrix(live, context(live)).multiply(
@@ -268,9 +347,20 @@ export function CompilerBridge({ engine }: { engine: ViewerEngine }) {
           )
         )
           return null
-        return nodeMatrix(node, true).multiply(nodeMatrix(node).invert())
+        return nodeMatrix(node, true).multiply(
+          (builtFrames.get(node.id)?.clone() ?? nodeMatrix(node)).invert(),
+        )
       },
-      changed: () => {
+      changed: (ids) => {
+        for (const id of ids) {
+          const asset = assets.get(id)
+          if (!asset) continue
+          const node = document.get(id as AnyNodeId)
+          if (!node || !canCompileNode(node, engine)) {
+            asset.release()
+            assets.delete(id)
+          }
+        }
         const scene = useScene.getState()
         for (const id of scene.dirtyNodes) {
           const node = document.get(id)
@@ -287,7 +377,7 @@ export function CompilerBridge({ engine }: { engine: ViewerEngine }) {
     })
     const invalidate = () => {
       appearanceVersion++
-      assets.clear()
+      clearAssets()
       engine.documentCompiler?.invalidateAll()
       engine.requestFrame('compiler')
     }
@@ -306,7 +396,8 @@ export function CompilerBridge({ engine }: { engine: ViewerEngine }) {
     })
     // The legacy level system owns animated floor display. Carry its presentation delta
     // onto compiled storeys without changing semantic placement matrices or page membership.
-    const sync = engine.onFrame('compile', () => {
+    const syncFrames = () => {
+      const changedStoreys = new Set<string>()
       for (const [id, group] of engine.compiler.storeys) {
         const source = sceneRegistry.nodes.get(id)
         if (!source) continue
@@ -325,22 +416,59 @@ export function CompilerBridge({ engine }: { engine: ViewerEngine }) {
           query: () => document.query({}),
           view: () => document.view(),
         }).resolve({ nodeId: synthetic.id as `element_${string}` })
-        group.matrixAutoUpdate = false
-        group.matrix.copy(source.matrixWorld).multiply(new Matrix4().fromArray(base).invert())
-        group.matrixWorldNeedsUpdate = true
-        group.visible = true
+        const matrix = source.matrixWorld.clone().multiply(new Matrix4().fromArray(base).invert())
+        if (!matrix.equals(group.matrix)) {
+          group.matrixAutoUpdate = false
+          group.matrix.copy(matrix)
+          group.matrixWorldNeedsUpdate = true
+          changedStoreys.add(id)
+        }
+        let visible = true
         for (let parent: typeof source | null = source; parent; parent = parent.parent)
-          if (!parent.visible) group.visible = false
+          if (!parent.visible) visible = false
+        engine.compiler.setVisibility('storey', id, {
+          visible,
+          mask: sceneMaskIgnoring(source, ['isolated', 'xray']),
+        })
+      }
+      engine.compiler.syncFrames(changedStoreys)
+    }
+    const sync = engine.onFrame('compile', syncFrames)
+    const stopSync = registerCompiledFrameSync(() => {
+      engine.documentCompiler?.flush()
+      syncFrames()
+    })
+    let hasFloorLifts = document.byKind('slab').length > 0
+    const eligibility = document.subscribe((commit) => {
+      for (const id of commit.changedIds)
+        if (!document.get(id)) {
+          assets.get(id)?.release()
+          assets.delete(id)
+          pendingAssets.delete(id)
+          builtFrames.delete(id)
+        }
+      if (
+        commit.patch.nodeCreates.length ||
+        commit.patch.nodeDeletes.length ||
+        commit.kind === 'load'
+      ) {
+        const next = document.byKind('slab').length > 0
+        if (next !== hasFloorLifts) engine.documentCompiler?.invalidateAll()
+        hasFloorLifts = next
       }
     })
     return () => {
       disposed = true
-      assets.clear()
+      clearAssets()
+      builtFrames.clear()
       sync()
+      stopSync()
+      eligibility()
       registry()
       appearance()
       materials()
       detach()
+      disconnectRegistry()
     }
   }, [engine])
 
@@ -360,7 +488,7 @@ export function CompilerBridge({ engine }: { engine: ViewerEngine }) {
         let node = useScene.document.get(event.object.userData.nodeId)
         while (node) {
           createNodeEventHandlers(node, node.type)[name](event as ThreeEvent<PointerEvent>)
-          if (event.stopped) break
+          if (event.stopped && name !== 'onPointerLeave') break
           node = node.parentId ? useScene.document.get(node.parentId as AnyNodeId) : undefined
         }
       }

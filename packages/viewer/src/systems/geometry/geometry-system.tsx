@@ -189,8 +189,7 @@ export const GeometrySystem = () => {
         continue
       }
       const def = nodeRegistry.get(node.type)
-      if (engine && def?.compiledGeometry) {
-        clearDirty(id as AnyNodeId)
+      if (engine && def?.compiledGeometry && !engine.compiler.islandNodes.has(id)) {
         liveBuildIds.current.delete(id as AnyNodeId)
         continue
       }

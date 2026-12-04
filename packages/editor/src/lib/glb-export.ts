@@ -35,6 +35,7 @@ import {
   type ViewerPresentationContribution,
   viewerPresentationRegistry,
 } from '@pascal-app/viewer'
+import { compiledSceneGeometry } from '@pascal-app/viewer/engine'
 import { nodeDisplayLabel } from '@pascal-app/viewer/ui'
 import type { Object3D } from 'three'
 import * as THREE from 'three'
@@ -531,6 +532,16 @@ function startSceneExportPreparation(
 
   const cloneByOriginal = new Map<THREE.Object3D, THREE.Object3D>()
   const scene = cloneSceneForExport(source, excludedObjects, cloneByOriginal)
+  source.updateWorldMatrix(true, false)
+  for (const original of compiledSceneGeometry(source)) {
+    if (cloneByOriginal.has(original) || excludedObjects.has(original)) continue
+    const id = original.userData.nodeId
+    if (!nodes[id]) continue
+    const clone = cloneSceneForExport(original, excludedObjects, cloneByOriginal)
+    clone.matrix.copy(source.matrixWorld).invert().multiply(original.matrixWorld)
+    clone.matrix.decompose(clone.position, clone.quaternion, clone.scale)
+    scene.add(clone)
+  }
   cloneSkinnedSkeletons(cloneByOriginal)
   if (options.onlyVisible ?? true) {
     pruneHiddenSceneNodes(cloneByOriginal, nodes, registryEntries)
@@ -936,8 +947,11 @@ function cloneSceneForExport(
   // LOD.copy clones every level even when called through clone(false). Export
   // walks the children itself, and plugin LOD constructors may require inputs.
   const clone =
-    source instanceof THREE.LOD ? new THREE.Group().copy(source, false) : source.clone(false)
+    source instanceof THREE.LOD || source.userData.compilerStandIn
+      ? new THREE.Group().copy(source, false)
+      : source.clone(false)
   clone.userData = cloneExportUserData(source.userData)
+  if (source.userData.compilerProxy) clone.layers.set(SCENE_LAYER)
   const renderable = source as THREE.Mesh
   const renderableClone = clone as THREE.Mesh
   if (renderable.geometry) {

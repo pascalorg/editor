@@ -1,17 +1,23 @@
 import { expect, jest, test } from 'bun:test'
 import {
+  BuildingNode,
   ElementNode,
   emitter,
+  ItemNode,
   LevelNode,
   overridePlacement,
   registerNode,
   sceneRegistry,
+  useLiveNodeOverrides,
   useLiveTransforms,
+  useRegistry,
   useScene,
 } from '@pascal-app/core'
 import { act, create } from '@react-three/test-renderer'
+import { useRef } from 'react'
 import {
   Box3,
+  Group,
   type InstancedMesh,
   type Material,
   Matrix4,
@@ -20,10 +26,14 @@ import {
   Vector3,
 } from 'three'
 import {
+  CompiledNodeRenderer,
   createTestEngine,
   installMountedScene,
+  LevelSystem,
   CompiledNodeChildren as NodeChildren,
   OutlinerSync,
+  snapLevelsToTruePositions,
+  syncCompiledFrames,
   systemViewer as useViewer,
   ViewerIsland,
 } from '../__tests__/harness'
@@ -61,7 +71,7 @@ test('compiled elements mount without source meshes, retain row picking and outl
   )
   try {
     await act(async () => engine.documentCompiler!.flush())
-    expect(sceneRegistry.nodes.has(element.id)).toBe(false)
+    expect(sceneRegistry.nodes.get(element.id)?.userData.compilerStandIn).toBe(true)
     expect(engine.compiler.identity.nodes.get(element.id)?.size).toBe(2)
     expect(engine.compiler.pages.size).toBe(2)
     const ancestry: string[] = []
@@ -104,7 +114,17 @@ test('compiled elements mount without source meshes, retain row picking and outl
       useLiveTransforms.getState().set(element.id, { position: [2, 0, 0], rotation: 0 }),
     )
     expect([...engine.compiler.pages.values()][0]!.mesh).toBe(page)
+    const moved = engine.compiler.outline(`${element.id}#first`)[0]!
+    expect(moved.matrixWorld.elements[12]).toBe(2)
+    const handlesFrame = sceneRegistry.nodes.get(element.id)!
+    expect(handlesFrame.position.x).toBe(2)
+    expect(handlesFrame.getWorldPosition(new Vector3()).x).toBe(2)
+    expect(engine.compiler.pick(ray)).toHaveLength(0)
+    ray.ray.origin.x = 2
+    expect(engine.compiler.pick(ray)[0]!.object.userData.subId).toBe(`${element.id}#first`)
     await act(async () => useLiveTransforms.getState().clear(element.id))
+    expect(handlesFrame.position.x).toBe(0)
+    ray.ray.origin.x = 0
     await act(async () => {
       overridePlacement(
         useScene.document,
@@ -195,7 +215,7 @@ test('a 10k-row document edit builds one row, one page, and undoes without chang
     expect(
       [...engine.compiler.pages.values()].filter((page) => untouched.includes(page.mesh)),
     ).toHaveLength(19)
-    expect(sceneRegistry.nodes.has(element.id)).toBe(false)
+    expect(sceneRegistry.nodes.get(element.id)?.userData.compilerStandIn).toBe(true)
   } finally {
     await renderer.unmount()
     await engine.dispose()
@@ -283,3 +303,237 @@ test.each(['rack-hall', 'colosseum-arc'] as const)(
     }
   },
 )
+
+test('level switches preserve compiled shadows, suppress picks, and snap/restore outline frames for capture', async () => {
+  registerNode(elementRenderDefinition)
+  const building = BuildingNode.parse({
+    id: 'building_compiled',
+    children: ['level_lower', 'level_upper'],
+  })
+  const lower = LevelNode.parse({ id: 'level_lower', parentId: building.id, level: 0, height: 3 })
+  const upper = LevelNode.parse({
+    id: 'level_upper',
+    parentId: building.id,
+    level: 1,
+    children: ['element_upper'],
+  })
+  const node = ElementNode.parse({
+    id: 'element_upper',
+    parentId: upper.id,
+    containedIn: upper.id,
+    bimClass: 'building-element-proxy',
+    shapeSource: { kind: 'recipe', recipeId: 'pascal:box', version: 1 },
+  })
+  useScene.setState({
+    nodes: { [building.id]: building, [lower.id]: lower, [upper.id]: upper, [node.id]: node },
+    rootNodeIds: [building.id],
+  })
+  const source = new Group()
+  const lowerFrame = new Group(),
+    upperFrame = new Group()
+  source.add(lowerFrame, upperFrame)
+  sceneRegistry.nodes.set(lower.id, lowerFrame)
+  sceneRegistry.nodes.set(upper.id, upperFrame)
+  sceneRegistry.byType.level!.add(lower.id)
+  sceneRegistry.byType.level!.add(upper.id)
+  useViewer.setState({
+    selection: { buildingId: building.id, levelId: lower.id, zoneId: null, selectedIds: [] },
+    hideLevelsAboveSelection: true,
+    levelMode: 'stacked',
+  })
+  const { engine } = await createTestEngine({ paused: true, externalLoop: true })
+  const renderer = await create(
+    <ViewerIsland engine={engine} drivesFrames={false} paused>
+      <LevelSystem />
+    </ViewerIsland>,
+  )
+  try {
+    await act(async () => {
+      engine.documentCompiler!.flush()
+      await renderer.advanceFrames(1, 0.016)
+      syncCompiledFrames()
+    })
+    const page = [...engine.compiler.pages.values()][0]!
+    const proxy = engine.compiler.outline(node.id)[0]!
+    const hiddenMask = page.mesh.layers.mask
+    expect(hiddenMask & 1).toBe(0)
+    expect(page.mesh.castShadow).toBe(true)
+    const ray = new Raycaster(
+      new Vector3(0, upperFrame.position.y + 0.25, 5),
+      new Vector3(0, 0, -1),
+    )
+    expect(engine.compiler.pick(ray)).toHaveLength(0)
+    const restore = snapLevelsToTruePositions({ readOnly: true })
+    expect(page.mesh.layers.mask & 1).toBe(1)
+    expect(engine.compiler.pick(ray).length).toBeGreaterThan(0)
+    restore()
+    expect(page.mesh.layers.mask).toBe(hiddenMask)
+    upperFrame.position.y += 9
+    upperFrame.updateMatrixWorld(true)
+    syncCompiledFrames()
+    expect(proxy.matrixWorld.elements[13]).toBeCloseTo(upperFrame.position.y)
+    expect(sceneRegistry.nodes.get(node.id)!.position.y).toBeCloseTo(0)
+    const restoreExploded = snapLevelsToTruePositions({ readOnly: true })
+    expect(proxy.matrixWorld.elements[13]).toBeCloseTo(upperFrame.position.y)
+    restoreExploded()
+    expect(proxy.matrixWorld.elements[13]).toBeCloseTo(upperFrame.position.y)
+    useViewer.setState({
+      selection: { buildingId: building.id, levelId: upper.id, zoneId: null, selectedIds: [] },
+    })
+    await renderer.advanceFrames(1, 0.016)
+    syncCompiledFrames()
+    expect(page.mesh.layers.mask & 1).toBe(1)
+  } finally {
+    await renderer.unmount()
+    await engine.dispose()
+  }
+})
+
+test('stopped ancestor hover still emits leave for every semantic ancestor', async () => {
+  registerNode(elementRenderDefinition)
+  const level = LevelNode.parse({ id: 'level_hover', children: ['element_hover'] })
+  const node = ElementNode.parse({
+    id: 'element_hover',
+    parentId: level.id,
+    containedIn: level.id,
+    bimClass: 'building-element-proxy',
+    shapeSource: { kind: 'recipe', recipeId: 'pascal:box', version: 1 },
+  })
+  useScene.setState({ nodes: { [level.id]: level, [node.id]: node }, rootNodeIds: [level.id] })
+  const { engine } = await createTestEngine({ paused: true, externalLoop: true })
+  const renderer = await create(<ViewerIsland engine={engine} drivesFrames={false} paused />)
+  const left: string[] = []
+  const leave = (event: { node: { id: string } }) => left.push(event.node.id)
+  emitter.on('node:leave', leave)
+  try {
+    await act(async () => engine.documentCompiler!.flush())
+    const root = engine.compiledRoot as typeof engine.compiledRoot & {
+      __r3f: { handlers: { onPointerLeave: (event: unknown) => void } }
+    }
+    root.__r3f.handlers.onPointerLeave({
+      stopped: true,
+      object: engine.compiler.outline(node.id)[0],
+      point: new Vector3(),
+      stopPropagation() {},
+    })
+    expect(left).toEqual([node.id, level.id])
+  } finally {
+    emitter.off('node:leave', leave)
+    await renderer.unmount()
+    await engine.dispose()
+  }
+})
+
+test('shape overrides retain the live pose and legacy children under a compiled parent retain visibility and frame', async () => {
+  registerNode(elementRenderDefinition)
+  const node = ElementNode.parse({
+    id: 'element_parent',
+    children: ['item_child'],
+    containedIn: null,
+    bimClass: 'building-element-proxy',
+    shapeSource: { kind: 'recipe', recipeId: 'pascal:box', version: 1 },
+  })
+  const child = ItemNode.parse({
+    id: 'item_child',
+    parentId: node.id,
+    asset: {
+      id: 'test',
+      name: 'Test',
+      category: 'misc',
+      thumbnail: '',
+      src: '/test.glb',
+      dimensions: [1, 1, 1],
+      source: 'library',
+    },
+  })
+  const { itemRenderDefinition } = await import('../item/definition.render')
+  function Child({ node }: { node: typeof child }) {
+    const ref = useRef<Group>(null!)
+    useRegistry(node.id, node.type, ref)
+    return <group ref={ref} />
+  }
+  registerNode({
+    ...itemRenderDefinition,
+    compiledAsset: undefined,
+    renderer: { kind: 'parametric', module: async () => ({ default: Child }) },
+  })
+  useScene.setState({ nodes: { [node.id]: node, [child.id]: child }, rootNodeIds: [node.id] })
+  const { engine } = await createTestEngine({ paused: true, externalLoop: true })
+  const renderer = await create(
+    <ViewerIsland engine={engine} drivesFrames={false} paused>
+      <CompiledNodeRenderer nodeId={node.id} />
+    </ViewerIsland>,
+  )
+  try {
+    await act(async () => {
+      engine.documentCompiler!.flush()
+    })
+    await act(async () => {
+      useLiveTransforms.getState().set(node.id, { position: [5, 0, 0], rotation: 0.2 })
+      useLiveNodeOverrides.getState().set(node.id, { params: { width: 2 } })
+      engine.documentCompiler!.flush()
+      await renderer.advanceFrames(1, 0.016)
+    })
+    expect(engine.compiler.outline(node.id)[0]!.matrixWorld.elements[12]).toBe(5)
+    const childFrame = sceneRegistry.nodes.get(child.id)!
+    expect(childFrame).toBeDefined()
+    expect(childFrame.getWorldPosition(new Vector3()).x).toBe(5)
+    await act(async () => {
+      useLiveNodeOverrides.getState().clear(node.id)
+      engine.documentCompiler!.flush()
+    })
+    expect(engine.compiler.outline(node.id)[0]!.matrixWorld.elements[12]).toBe(5)
+    await act(async () => {
+      useScene.getState().updateNode(node.id, { visible: false })
+      engine.documentCompiler!.flush()
+      await renderer.advanceFrames(1, 0.016)
+    })
+    expect(childFrame.parent!.visible).toBe(false)
+  } finally {
+    await renderer.unmount()
+    await engine.dispose()
+  }
+})
+
+test('split parts with the same authored source and material keep distinct compiled identities', async () => {
+  const original = elementRenderDefinition.compiledGeometry!
+  registerNode({
+    ...elementRenderDefinition,
+    compiledGeometry: {
+      ...original,
+      build: (input) => {
+        const result = original.build(input)
+        return {
+          ...result,
+          parts: result.parts.flatMap((part) =>
+            [0, 1].map((index) => ({
+              ...part,
+              partId: `piece-${index}`,
+              geometryMetadata: { sourcePartId: 'shared-source' },
+            })),
+          ),
+        }
+      },
+    },
+  })
+  const node = ElementNode.parse({
+    id: 'element_split',
+    containedIn: null,
+    bimClass: 'building-element-proxy',
+    shapeSource: { kind: 'recipe', recipeId: 'pascal:box', version: 1 },
+  })
+  useScene.setState({ nodes: { [node.id]: node }, rootNodeIds: [node.id] })
+  const { engine } = await createTestEngine({ paused: true, externalLoop: true })
+  const renderer = await create(<ViewerIsland engine={engine} drivesFrames={false} paused />)
+  try {
+    await act(async () => engine.documentCompiler!.flush())
+    expect(engine.compiler.identity.nodes.get(node.id)?.size).toBe(2)
+    expect(engine.compiler.outline(node.id).map((mesh) => mesh.userData.partId)).toEqual([
+      'piece-0',
+      'piece-1',
+    ])
+  } finally {
+    await renderer.unmount()
+    await engine.dispose()
+  }
+})

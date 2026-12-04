@@ -74,6 +74,7 @@ export function createFamilyVisibility() {
       const hidden = new Set<Object3D>()
       const nextObserved = new Set<Object3D>()
       const visit = (object: Object3D, owner?: AnyNode) => {
+        if (object.userData.compilerPage || object.userData.compilerProxy) return
         nextObserved.add(object)
         if (!observed.has(object)) {
           object.addEventListener('childadded', markDirty)
@@ -81,7 +82,9 @@ export function createFamilyVisibility() {
         }
         const node = ownerOf(object) ?? owner
         // Classify each owned draw, rather than guessing from an unloaded definition.
-        const draws = Boolean((object as Object3D & { geometry?: BufferGeometry }).geometry)
+        const draws =
+          object.userData.compilerStandIn === true ||
+          Boolean((object as Object3D & { geometry?: BufferGeometry }).geometry)
         const family = node && familyForNode(node, draws)
         // Collective draws have their own member filter / unmerged fallback.
         if (
