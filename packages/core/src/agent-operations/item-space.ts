@@ -5,6 +5,7 @@ import { nodeLevelFrame } from '../procedural-items/world-pose'
 import { type AnyNode, getScaledDimensions, type ItemNode } from '../schema'
 import {
   itemNodePlanAabb,
+  PLANAR_ROTATION_EPSILON,
   type PlanAabb,
   proceduralNodePlanAabb,
   proceduralNodePlanCorners,
@@ -215,7 +216,15 @@ export function itemLevelHeightRange(
   byId: Map<string, AnyNode>,
   options?: { nodes?: NodesRecord; frameCache?: Map<string, Frame> },
 ): { min: number; max: number } | null {
-  if (node.rotation[0] !== 0 || node.rotation[2] !== 0) return null
+  if (
+    !Array.isArray(node.rotation) ||
+    node.rotation.length !== 3 ||
+    !(
+      Math.abs(node.rotation[0]) <= PLANAR_ROTATION_EPSILON &&
+      Math.abs(node.rotation[2]) <= PLANAR_ROTATION_EPSILON
+    )
+  )
+    return null
   if (node.scale.some((v) => !(v > 0)) || (node.asset.scale ?? [1, 1, 1]).some((v) => !(v > 0)))
     return null
   const pose = itemLevelPose(node, byId, options)
