@@ -3027,6 +3027,26 @@ msgstr "Torna alla home"
 msgid "editor.buildPanel.advanced"
 msgstr "Avanzate"
 
+# Source-Hash: 2305fa45cf59bddb
+# Review: required
+# AI-Provider: claude-code
+# AI-Model: claude-opus-5-5
+# English: "Placing on"
+#: packages/editor/src/components/ui/build-panel/build-panel.tsx
+#, fuzzy
+msgid "editor.buildPanel.placement.placingOn"
+msgstr "Posizionamento su"
+
+# Source-Hash: 94cc8e9f1ee16edb
+# Review: required
+# AI-Provider: claude-code
+# AI-Model: claude-opus-5-5
+# English: "Ground"
+#: packages/editor/src/components/ui/build-panel/build-panel.tsx
+#, fuzzy
+msgid "editor.buildPanel.placement.siteGround"
+msgstr "Terreno"
+
 # Source-Hash: fb40866c2d6db5fb
 # Review: required
 # AI-Provider: claude-code

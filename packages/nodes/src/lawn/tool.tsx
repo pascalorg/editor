@@ -1,7 +1,12 @@
 'use client'
 
 import { type AnyNode, resolveSiteGround, type SceneApi } from '@pascal-app/core'
-import { useEditor, useRegistryToolContext, visibleScene } from '@pascal-app/editor'
+import {
+  clearGroundGridCursor,
+  useEditor,
+  useRegistryToolContext,
+  visibleScene,
+} from '@pascal-app/editor'
 import { Html } from '@react-three/drei'
 import { createPortal, useThree } from '@react-three/fiber'
 import { useCallback, useEffect, useState } from 'react'
@@ -9,6 +14,7 @@ import type { Camera } from 'three'
 import { GardenDraftPreview, GardenToolTarget } from '../shared/garden-draft-preview'
 import { GardenPreviewLine } from '../shared/garden-preview-line'
 import { siteFrame } from '../shared/site-frame'
+import { publishSiteGroundGrid } from '../shared/site-pointer-ground'
 import { lawnBrushColor, useLawnAuthoring } from './brush'
 import { useLawnBrushController, useLawnNavigationGuard } from './brush-controller'
 import { useLawnDraft, useLawnDraftController } from './draft'
@@ -78,10 +84,12 @@ function moveLawnCursor(event: PointerEvent, context: LawnCanvasInput, press: La
     context.setCursor(null)
     return
   }
+  const landing = context.mode === 'brush' ? point : snapLawnPoint(point, event.altKey)
+  publishSiteGroundGrid(landing, resolveSiteGround(context.siteId, context.sceneApi.nodes()))
   if (context.mode === 'brush') {
     context.setCursor(point)
     context.brush.move(point, event)
-  } else useLawnDraft.setState({ hover: snapLawnPoint(point, event.altKey) })
+  } else useLawnDraft.setState({ hover: landing })
 }
 
 function beginLawnPress(event: PointerEvent, context: LawnCanvasInput, press: LawnPress) {
@@ -140,6 +148,7 @@ function installLawnCanvasInput(context: LawnCanvasInput) {
   context.canvas.addEventListener('click', click, true)
   context.canvas.addEventListener('pointercancel', cancel, true)
   return () => {
+    clearGroundGridCursor()
     context.canvas.removeEventListener('dblclick', doubleClick, true)
     context.canvas.removeEventListener('pointermove', move, true)
     context.canvas.removeEventListener('pointerdown', down, true)

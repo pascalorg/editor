@@ -16,7 +16,8 @@ import { useCeilingEvents } from '../../hooks/use-ceiling-events'
 import { useGridEvents } from '../../hooks/use-grid-events'
 import { getPlacementSurface, usesOrientedPlacementPlane } from '../../lib/active-placement-surface'
 import { gridLocalNormal, gridLocalPoint, layHorizontalGrid } from '../../lib/grid-frame'
-import { SITE_GROUND_TOOLS } from '../../lib/site-ground-tools'
+import { getGroundGridCursor } from '../../lib/site-ground-grid'
+import { placesOnSiteGround } from '../../lib/site-ground-tools'
 import { getActiveGridPose } from '../../lib/world-grid-snap'
 import useEditor, { getActiveSnapContext, isGridSnapActive } from '../../store/use-editor'
 import { getMovingNode } from '../../store/use-interaction-scope'
@@ -30,7 +31,7 @@ const PLACEMENT_REVEAL_RADIUS = 12
 
 // Build tools that always show the grid they place on, whatever their snapping mode: the
 // level's floor for rooms, fences, doors, windows and the Advanced kinds (structure, spawn and
-// MEP); the Site ground (published by the tool) for the garden kinds.
+// MEP). Site-ground kinds (`placesOnSiteGround`) show the Site ground's grid instead.
 const LEVEL_GRID_TOOLS = new Set<string>([
   'wall',
   'room',
@@ -51,7 +52,6 @@ const LEVEL_GRID_TOOLS = new Set<string>([
   'liquid-line',
   'pipe-segment',
   'pipe-trap',
-  ...SITE_GROUND_TOOLS,
 ])
 
 const UP = new Vector3(0, 1, 0)
@@ -278,8 +278,18 @@ export const Grid = ({
       surfacePoint = gridLocalPoint(gridMesh.parent, surfacePoint, localSurfaceRef.current)
       surfaceNormal = gridLocalNormal(gridMesh.parent, surfaceNormal, localNormalRef.current)
     }
+    // A Site-ground tool's landing point: the lattice lies on the ground there, on the Site's axes
+    // (the frame those tools snap in). Visual only — the event plane (`gridY`) is not moved, so the
+    // pointer plane never hangs at a hovered terrain height.
+    const groundCursor = published || movingForGrid ? null : getGroundGridCursor()
     const onOrientedPlane = surfacePoint != null && usesOrientedPlacementPlane(surfaceNormal)
-    if (onOrientedPlane && surfacePoint) {
+    if (groundCursor) {
+      const local = gridLocalPoint(gridMesh.parent, groundCursor, localSurfaceRef.current)
+      layHorizontalGrid(null, local.y + 0.001, gridMesh.position, gridMesh.quaternion)
+      invQuatRef.current.copy(gridMesh.quaternion).invert()
+      local.sub(gridMesh.position).applyQuaternion(invQuatRef.current)
+      cursorPositionRef.current.set(local.x, local.y)
+    } else if (onOrientedPlane && surfacePoint) {
       // Surface-anchored lattice: orient the plane into the host and pin the mesh to
       // the plane's FOOT (the point on the wall plane closest to the world origin)
       // — never the moving ghost. Sliding the opening along the wall then only
@@ -357,12 +367,15 @@ export const Grid = ({
     // level they're working on, even when their snapping is lines or angles.
     // Visual only: snapping keeps its own mode.
     const editorState = useEditor.getState()
+    const armedTool = editorState.mode === 'build' ? editorState.tool : null
+    // A Site-ground tool shows only the ground's grid, once it has a landing point: never the
+    // selected floor's, which is not where it places.
+    const siteGroundToolArmed = placesOnSiteGround(armedTool)
     const levelGridToolArmed =
-      editorState.mode === 'build' &&
-      editorState.tool !== null &&
-      LEVEL_GRID_TOOLS.has(editorState.tool)
+      armedTool !== null && (LEVEL_GRID_TOOLS.has(armedTool) || siteGroundToolArmed)
     const snapPatchVisible =
-      isGridSnapActive() || levelGridToolArmed || (immersive && getActiveSnapContext() !== null)
+      (!siteGroundToolArmed || groundCursor !== null) &&
+      (isGridSnapActive() || levelGridToolArmed || (immersive && getActiveSnapContext() !== null))
     revealRadiusUniform.value = PLACEMENT_REVEAL_RADIUS
     baseAlphaUniform.value = 0
     cellSizeUniform.value = editorState.gridSnapStep

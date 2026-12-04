@@ -1,8 +1,8 @@
 'use client'
 
-import { emitter, type GridEvent, resolveSiteGround } from '@pascal-app/core'
+import { resolveSiteGround } from '@pascal-app/core'
 import {
-  clearPlacementSurface,
+  clearGroundGridCursor,
   useEditor,
   useRegistryToolContext,
   visibleScene,
@@ -10,14 +10,10 @@ import {
 import { createPortal, useThree } from '@react-three/fiber'
 import { useEffect, useMemo, useState } from 'react'
 import type { Mesh } from 'three'
-import {
-  stopPlacementCommitPropagation,
-  subscribeFloorPlacementClicks,
-} from '../shared/floor-placement'
 import { GardenGhost, GardenToolTarget } from '../shared/garden-draft-preview'
 import { applyGhost } from '../shared/ghost-materials'
 import { siteFrame } from '../shared/site-frame'
-import { gridEventSiteGround, publishSiteGroundGrid } from '../shared/site-pointer-ground'
+import { installSiteGroundInput, publishSiteGroundGrid } from '../shared/site-pointer-ground'
 import { buildRockGeometry } from './geometry'
 import {
   drawRockSeed,
@@ -55,49 +51,41 @@ export default function RockTool() {
     [ghost],
   )
   useEffect(() => {
-    let groundCursor: [number, number] | null = null
-    // Under the pointer's own ray, not on the active floor's plane (see `sitePointerGround`).
-    const groundUnder = (event: Parameters<typeof gridEventSiteGround>[0]) => {
+    const frame = () => {
       const site = siteFrame(sceneApi, activeLevelId)?.site ?? null
-      const ground = resolveSiteGround(site?.id, sceneApi.nodes())
-      const point = gridEventSiteGround(event, camera, canvas, site, ground)
-      publishSiteGroundGrid(point, ground)
-      return point
+      return { site, ground: resolveSiteGround(site?.id, sceneApi.nodes()) }
     }
-    const move = (event: GridEvent) => {
-      if (!ownsRockPlacement('3d', event.nativeEvent?.target ?? null) || isCameraDragging()) return
-      groundCursor = groundUnder(event)
-      // The target stands where a click would set the rock, snapping included.
-      const landing = snapRockPlacementPoint(groundCursor, event.nativeEvent?.altKey)
-      setTarget((current) =>
-        current && current[0] === landing[0] && current[1] === landing[1] ? current : landing,
-      )
-    }
-    emitter.on('grid:move', move)
-    const unsubscribe = subscribeFloorPlacementClicks((event) => {
-      if (!ownsRockPlacement('3d', event.nativeEvent?.target ?? null) || isCameraDragging()) return
-      stopPlacementCommitPropagation(event)
-      // A face hit commits the last ground cursor, not a point halfway up a wall.
-      const raw = 'node' in event ? groundCursor : groundUnder(event)
-      if (!raw) return
-      const at = snapRockPlacementPoint([raw[0]!, raw[1]!], event.nativeEvent?.altKey)
-      const frame = siteFrame(sceneApi, activeLevelId)
-      if (placeRock(sceneApi, at, selectNode, frame?.site.id, undefined, seed)) {
-        // The rock stands; its ghost and target go.
-        setTarget(null)
-        useEditor.getState().setTool(null)
-        useEditor.getState().setMode('select')
-      }
+    const uninstall = installSiteGroundInput({
+      canvas,
+      camera,
+      frame,
+      owns: (event) => ownsRockPlacement('3d', event.target) && !isCameraDragging(),
+      onMove: (point, event) => {
+        // The target stands where a click would set the rock, snapping included.
+        const landing = snapRockPlacementPoint(point, event.altKey)
+        publishSiteGroundGrid(landing, frame().ground)
+        setTarget((current) =>
+          current && current[0] === landing[0] && current[1] === landing[1] ? current : landing,
+        )
+      },
+      onClick: (point, event) => {
+        const at = snapRockPlacementPoint(point, event.altKey)
+        if (placeRock(sceneApi, at, selectNode, frame().site?.id, undefined, seed)) {
+          // The rock stands; its ghost and target go.
+          setTarget(null)
+          useEditor.getState().setTool(null)
+          useEditor.getState().setMode('select')
+        }
+      },
     })
     const stopViewWatch = useEditor.subscribe((state, before) => {
       if (visibleScene(state) === visibleScene(before)) return
-      groundCursor = null
+      clearGroundGridCursor()
       setTarget(null)
     })
     return () => {
-      emitter.off('grid:move', move)
-      clearPlacementSurface()
-      unsubscribe()
+      uninstall()
+      clearGroundGridCursor()
       stopViewWatch()
     }
   }, [sceneApi, activeLevelId, selectNode, isCameraDragging, camera, canvas, seed])
