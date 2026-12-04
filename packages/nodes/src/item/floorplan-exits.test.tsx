@@ -283,7 +283,7 @@ function fixture(
     host,
     level,
     slab,
-    baseline: structuredClone(nodes),
+    baseline: structuredClone(useScene.getState().nodes),
   }
 }
 async function pointer(type: string, p: readonly number[]) {

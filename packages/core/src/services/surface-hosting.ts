@@ -76,6 +76,7 @@ export type SurfacePlacement = {
 }
 
 export const NON_PHYSICAL_HOST_KINDS: readonly string[] = [
+  'element-type',
   'guide',
   'measurement',
   'scan',

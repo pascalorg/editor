@@ -26,6 +26,8 @@ import type { CloneNodesIntoOptions, Subtree } from './subtree'
 // entire level) from registry dispatchers into pure builders.
 
 export type GeometryContext = {
+  /** Hosted dependents, independent of containment children. */
+  hosted?: (hostId: AnyNodeId) => readonly AnyNode[]
   /** Look up any node by ID. Returns undefined if the node doesn't exist. */
   resolve: <N = AnyNode>(id: AnyNodeId) => N | undefined
   /** Resolved children of this node (filters out unresolvable IDs). */
@@ -95,6 +97,8 @@ export type GeometryContext = {
    */
   viewState?: {
     selected: boolean
+    /** The selected sub-target address (the viewer's `selectedSubId`) while this node is selected. */
+    selectedSubId?: string | null
     unit: 'metric' | 'imperial'
     /** Marquee or programmatic highlight — shows selected chrome without keyboard focus. */
     highlighted: boolean
@@ -535,6 +539,8 @@ export type FloorplanGeometry =
       children: FloorplanGeometry[]
       /** Optional transform applied to all children. Rotation in radians. */
       transform?: { translate?: FloorplanPoint; rotate?: number }
+      /** A sub-target address (`nodeId#placementId[/partId]`): a click inside selects it. */
+      subId?: string
       /** Opaque renderer/plugin metadata. Core never interprets these values. */
       metadata?: Readonly<Record<string, unknown>>
     }
@@ -3081,6 +3087,35 @@ export type ParametricDescriptor<N> = {
    * inspector just slots it in.
    */
   trailingSection?: () => Promise<{ default: ComponentType<{ node: N }> }>
+  /**
+   * Inspector for the selected sub-target (an address such as
+   * `nodeId#placementId/partId` in the viewer's `selectedSubId`) or the node
+   * itself. When present, the generated inspector renders these groups in
+   * place of `groups`, reads field values through `value`, previews with live
+   * overrides and commits each edit once. Kinds without sub-targets omit it.
+   */
+  target?: ParametricTarget<N>
+}
+
+/** Values of target fields, keyed by `ParamField.key`. */
+export type ParamValues = Record<string, unknown>
+
+export type ParametricTargetContext = {
+  sceneApi: SceneApi
+  /** The selected sub-target address, or null when the node itself is selected. */
+  subId: string | null
+  /** Replace the selection, for actions that create the node the user continues with. */
+  select: (nodeId: AnyNodeId) => void
+}
+
+export type ParametricTarget<N> = {
+  groups: (node: N, context: ParametricTargetContext) => ParamGroup<ParamValues>[]
+  value: (node: N, key: string, context: ParametricTargetContext) => unknown
+  /** Live-only node fields that show `patch` while a slider drags; null when an edit has no preview. */
+  preview: (node: N, patch: ParamValues, context: ParametricTargetContext) => Partial<N> | null
+  /** Writes `patch` as one undoable commit. */
+  commit: (node: N, patch: ParamValues, context: ParametricTargetContext) => void
+  actions?: (node: N, context: ParametricTargetContext) => ParamAction<N>[]
 }
 
 export type ParamAction<N> = {
@@ -3136,6 +3171,14 @@ export type ParamField<N> =
       /** Defaults to 'select' (dropdown). 'segmented' renders the inline
        *  tabbed switcher — better for short option lists (2-4 items). */
       display?: 'select' | 'segmented'
+      visibleIf?: (n: N) => boolean
+    }
+  | {
+      key: keyof N
+      label?: string
+      kind: 'text'
+      /** Shows the value without an input. */
+      readOnly?: boolean
       visibleIf?: (n: N) => boolean
     }
   | { key: keyof N; label?: string; kind: 'vec3'; visibleIf?: (n: N) => boolean }

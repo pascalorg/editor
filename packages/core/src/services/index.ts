@@ -155,6 +155,7 @@ export {
   EXPLODED_GAP,
   findLevelAboveId,
   findLevelBelowId,
+  getAuthoredLevelElevations,
   getCeilingClampBound,
   getCeilingMinHeight,
   getCoveringSlabUndersideAt,

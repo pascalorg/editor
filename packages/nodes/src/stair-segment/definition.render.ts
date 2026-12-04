@@ -22,6 +22,7 @@ export const stairSegmentRenderDefinition: NodeRenderDefinition<typeof StairSegm
     return rest
   },
   capabilities: {
+    batchable: { scope: 'level' },
     selectable: { hitVolume: 'bbox' },
     duplicable: false,
     deletable: true,

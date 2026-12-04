@@ -1,4 +1,4 @@
-import { type AnyNodeId, useScene, usePascalI18n, type WallNode } from '@pascal-app/core'
+import { type AnyNodeId, useScene, useSceneNodeSelector, usePascalI18n, type WallNode } from '@pascal-app/core'
 import { useViewer } from '@pascal-app/viewer'
 import Image from 'next/image'
 import { memo, useCallback, useEffect, useRef, useState } from 'react'
@@ -22,9 +22,9 @@ export const WallTreeNode = memo(function WallTreeNode({
   const i18n = usePascalI18n()
   const [expanded, setExpanded] = useState(false)
   const [isEditing, setIsEditing] = useState(false)
-  const isVisible = useScene((s) => s.nodes[nodeId as AnyNodeId]?.visible !== false)
-  const children = useScene(
-    useShallow((s) => (s.nodes[nodeId as AnyNodeId] as WallNode | undefined)?.children ?? []),
+  const isVisible = useSceneNodeSelector((nodes) => nodes[nodeId as AnyNodeId]?.visible !== false)
+  const children = useSceneNodeSelector(
+    useShallow((nodes) => (nodes[nodeId as AnyNodeId] as WallNode | undefined)?.children ?? []),
   )
   const isSelected = useViewer((state) => state.selection.selectedIds.includes(nodeId))
   const isHovered = useViewer((state) => state.hoveredId === nodeId)

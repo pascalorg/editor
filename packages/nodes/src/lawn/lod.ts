@@ -44,9 +44,12 @@ export type LawnDetail = {
   live?: LawnLive
 }
 const details = new WeakMap<Object3D, LawnDetail>()
+/** Every registered lawn, so a frame visits lawns instead of walking the scene for them. */
+const registered = new Set<WeakRef<LawnDetail>>()
 const builds = new Map<string, WeakRef<LawnDetail>[]>()
 export function registerLawnDetail(detail: LawnDetail) {
   details.set(detail.group, detail)
+  registered.add(new WeakRef(detail))
   if (!detail.live) return
   const kept = (builds.get(detail.live.nodeId) ?? []).filter((build) => build.deref())
   builds.set(detail.live.nodeId, [...kept, new WeakRef(detail)])
@@ -62,7 +65,32 @@ export function mountedLawnDetail(nodeId: string): LawnDetail | undefined {
   return undefined
 }
 export function unregisterLawnDetail(group: Object3D) {
+  const detail = details.get(group)
   details.delete(group)
+  if (!detail) return
+  for (const ref of registered) if (ref.deref() === detail) registered.delete(ref)
+}
+
+/** Whether `object` is drawn under `root`: inside it, with it and every ancestor up to it visible. */
+function visibleUnder(object: Object3D, root: Object3D): boolean {
+  let current: Object3D | null = object
+  while (current) {
+    if (!current.visible) return false
+    if (current === root) return true
+    current = current.parent
+  }
+  return false
+}
+
+/** The registered lawns drawn under `root`, in registration order; collected ones are dropped. */
+function lawnsUnder(root: Object3D): LawnDetail[] {
+  const lawns: LawnDetail[] = []
+  for (const ref of registered) {
+    const detail = ref.deref()
+    if (!detail || details.get(detail.group) !== detail) registered.delete(ref)
+    else if (visibleUnder(detail.group, root)) lawns.push(detail)
+  }
+  return lawns
 }
 
 export const LAWN_VIEW_LIMITS = { near: 64000, mid: 32000, flowers: 1024 } as const
@@ -162,13 +190,19 @@ function allocateFlowers(
   })
 }
 
-/** A single allocation pass over every lawn in the view; camera motion changes counts only. */
+/**
+ * A single allocation pass over every lawn in the view; camera motion changes counts only.
+ * Visits only the registered lawns drawn under `root` and brings only their matrices up to date;
+ * with no lawn it returns before touching the scene or the camera.
+ */
 export function updateLawnLOD(
   root: Object3D,
   camera: Camera,
   viewportHeight = 900,
 ): LawnViewCounts {
-  root.updateWorldMatrix(true, true)
+  const lawns = lawnsUnder(root)
+  if (lawns.length === 0) return { near: 0, mid: 0, flowers: 0 }
+  for (const detail of lawns) detail.group.updateWorldMatrix(true, false)
   camera.updateWorldMatrix(true, false)
   const view: LawnView = {
     frustum: new Frustum().setFromProjectionMatrix(
@@ -179,13 +213,7 @@ export function updateLawnLOD(
     projectionScale: (Math.abs(camera.projectionMatrix.elements[5] ?? 1) * viewportHeight) / 2,
   }
   const visible: VisibleChunk[] = []
-  const lawns: LawnDetail[] = []
-  root.traverseVisible((object) => {
-    const detail = details.get(object)
-    if (!detail) return
-    lawns.push(detail)
-    visible.push(...visibleChunks(detail, view))
-  })
+  for (const detail of lawns) visible.push(...visibleChunks(detail, view))
   visible.sort((first, second) => first.distance - second.distance)
   const counts = { near: 0, mid: 0, flowers: 0 }
   allocateTier(visible, 'near', counts)

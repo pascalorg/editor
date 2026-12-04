@@ -129,7 +129,9 @@ beforeEach(() => {
     globalThis.window = new EventTarget() as Window & typeof globalThis
     stubbed.push('window')
   }
-  useScene.setState({ nodes: { [zone.id]: zone }, materials: {}, readOnly: false })
+  const level = LevelNode.parse({ id: zone.parentId, children: [zone.id] })
+  const nodes = { [level.id]: level, [zone.id]: zone }
+  useScene.setState({ nodes, materials: {}, readOnly: false })
   useScene.temporal.getState().resume()
   clearSceneHistory()
   useEditor.setState({

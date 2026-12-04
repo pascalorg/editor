@@ -46,6 +46,10 @@
       "dependsOn": ["build"],
       "outputs": []
     },
+    "@pascal-app/ifc-converter#test": {
+      "dependsOn": ["^build", "@pascal-app/nodes#build"],
+      "outputs": []
+    },
     "//#test:i18n-scripts": {
       "dependsOn": ["@pascal-app/core#build"],
       "inputs": [

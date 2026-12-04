@@ -113,8 +113,13 @@ export function createSceneApi(store: SceneStoreLike): SceneApi {
     },
 
     upsert(node, parentId) {
+      if (node.type === 'element-type' && parentId != null)
+        throw new Error('Element types cannot be parented')
       if (store.getState().nodes[node.id]) {
-        this.update(node.id, parentId === undefined ? node : { ...node, parentId })
+        this.update(
+          node.id,
+          parentId === undefined || node.type === 'element-type' ? node : { ...node, parentId },
+        )
         return node.id
       }
       const [create] = filterDerivedNodeWrites(store.getState().nodes, {
@@ -215,19 +220,14 @@ export function createSceneApi(store: SceneStoreLike): SceneApi {
     },
 
     cloneNodesInto(nodes, opts: CloneNodesIntoOptions) {
-      const { rootId, nodes: cloned } = runCloneNodesInto(nodes, opts)
+      const { rootId, nodes: cloned } = runCloneNodesInto(
+        nodes,
+        opts,
+        (id) => store.getState().nodes[id],
+      )
       const root = cloned[0]
       if (!root) return null
-      const ops: { node: AnyNode; parentId?: AnyNodeId }[] = []
-      for (let i = 0; i < cloned.length; i += 1) {
-        const node = cloned[i]!
-        if (i === 0) {
-          ops.push(opts.parentId ? { node, parentId: opts.parentId } : { node })
-        } else {
-          ops.push({ node })
-        }
-      }
-      this.createMany!(ops)
+      this.createMany!(cloned.map((node) => ({ node })))
       return rootId
     },
   }

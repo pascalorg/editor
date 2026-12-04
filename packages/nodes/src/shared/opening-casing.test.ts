@@ -225,10 +225,10 @@ test('casing paint targets each host side, inherits the frame, and previews and 
               const side = part.userData.slotId === 'casing-a' ? 1 : -1
               part.geometry.computeBoundingBox()
               const local = part.geometry.boundingBox!.getCenter(new Vector3())
-              if (part.geometry.type === 'ExtrudeGeometry') {
-                local.x = node.width / 2 + openingCasingWidth(node) / 2
-                local.y = 0
-              }
+              // Casing parts merge all boards of a face into one hollow frame around the opening,
+              // so aim at the vertical leg rather than the hollow center of the bounding box.
+              local.x = node.width / 2 + openingCasingWidth(node) / 2
+              local.y = 0
               const center = local.applyMatrix4(mesh.matrixWorld)
               expect((center.z - node.position[2]) * side).toBeGreaterThan(0)
               const ray = new Ray(

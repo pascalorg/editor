@@ -646,6 +646,7 @@ export function SettingsPanel({
   const resetSelection = useViewer((state) => state.resetSelection)
   const modelExport = useEditor((state) => state.modelExport)
   const shadows = useViewer((state) => state.shadows)
+  const keepMotion = useEditor((state) => state.keepMotion)
   const setPhase = useEditor((state) => state.setPhase)
   const floorplanMode = useFloorplanMode((state) => state.mode)
   const registryVersion = useRegistryVersion()
@@ -1444,6 +1445,18 @@ export function SettingsPanel({
               description="Cast shadows from lights."
               label="Shadows"
               onCheckedChange={(checked) => useViewer.getState().setShadows(checked)}
+            />
+            <SettingsSwitchRow
+              checked={keepMotion}
+              description={i18n._({
+                id: 'editor.settings.keepMotion.description',
+                message: 'Keep wind and fans moving while you are not editing. Uses more power.',
+              })}
+              label={i18n._({
+                id: 'editor.settings.keepMotion.label',
+                message: 'Keep motion on',
+              })}
+              onCheckedChange={(checked) => useEditor.getState().setKeepMotion(checked)}
             />
             <ConstructionAnimationSetting />
             <AnimationSpeedSetting />

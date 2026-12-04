@@ -28,11 +28,11 @@ import {
   clearMaterialCache,
   disposeObject3DResources,
   FloorElevationSystem,
+  flushAfterViewerFrame,
   resolveSlotDefaultMaterial,
   SCENE_LAYER,
   useViewer,
 } from '@pascal-app/viewer'
-import { flushGlobalEffects } from '@react-three/fiber'
 import { act, create } from '@react-three/test-renderer'
 import type { ReactElement } from 'react'
 import { BoxGeometry, BufferGeometry, Group, type Material, Mesh, MeshBasicMaterial } from 'three'
@@ -97,11 +97,11 @@ afterEach(async () => {
 async function mount(element: ReactElement) {
   const renderer = await create(element)
   mounted.push(renderer)
-  // One frame of R3F's loop: every subscriber in priority order, then the global after-effects.
+  // One engine frame: every subscriber in priority order, then the after-frame work.
   const frame = () =>
     act(async () => {
       await renderer.advanceFrames(1, 1 / 60)
-      flushGlobalEffects('after', now)
+      flushAfterViewerFrame()
     })
   return {
     frame,
@@ -168,7 +168,8 @@ test('slab top, side and skirt are collected with shared defaults; a transparent
   const [, side, skirt] = first.children as Mesh[]
   expect(side!.material).toBe((second.children[1] as Mesh).material)
   expect(side!.material).toBe(skirt!.material)
-  expect(side!.geometry).not.toBe((second.children[1] as Mesh).geometry)
+  expect(side!.geometry).toBe((second.children[1] as Mesh).geometry)
+  expect(side!.geometry.userData.shared).toBe(true)
 
   root.add(first)
   sceneRegistry.nodes.set(slab.id, first)
@@ -246,7 +247,7 @@ test('clearing the material cache disposes shared slab materials only after the 
   expect((buildSlabGeometry(slab, ctx, 'solid').children[0] as Mesh).material).toBe(
     (replacement.children[0] as Mesh).material,
   )
-  flushGlobalEffects('after', 0)
+  flushAfterViewerFrame()
   expect(topDisposals()).toBe(1)
   expect(sideDisposals()).toBe(1)
   expect(resolveSlotDefaultMaterial('#cccccc', 'solid', 0.8)).not.toBe(

@@ -50,6 +50,7 @@ import * as THREE from 'three'
 import { acceleratedRaycast } from 'three-mesh-bvh'
 import { isSectionObject } from '../components/viewer/section-group'
 import useViewer from '../store/use-viewer'
+import { pureRaycast } from './pure-raycast'
 import { filterSectionHits } from './section'
 import { filterXrayHits } from './xray'
 
@@ -73,7 +74,6 @@ type PointerCaptureTarget = {
 
 const stockIntersectObject = THREE.Raycaster.prototype.intersectObject
 const raycasterKeys = new Set(['ray', 'near', 'far', 'camera', 'layers', 'params', 'firstHitOnly'])
-const pureRaycast = Symbol('pureRaycast')
 const warnedRaycastNames = new Set<string>()
 type FallbackReason = { fnName: string; objectName: string; objectType: string }
 type PointerEventsStats = {
@@ -97,10 +97,7 @@ const supportedRaycasts = new Set([
 ])
 
 /** Opt in only when the raycast appends hits without reading prior hits or mutating scene/query state. */
-export function markPureRaycast<T extends THREE.Object3D['raycast']>(raycast: T): T {
-  Object.defineProperty(raycast, pureRaycast, { value: true })
-  return raycast
-}
+export { markPureRaycast } from './pure-raycast'
 
 function isSupportedRaycast(raycast: THREE.Object3D['raycast']) {
   // Arity admits the repo's many no-ops. Closure-mutating no-arg raycasts are out of scope:
@@ -405,9 +402,27 @@ export function createPascalPointerEvents(
   return manager
 }
 
+/** Resolves both source-instance hits and direct BatchedMesh hits without changing node ownership. */
+export function resolveHitSubId(hit: {
+  object: THREE.Object3D
+  instanceId?: number
+  batchId?: number
+}): string | undefined {
+  const data = hit.object.userData
+  const index = hit.batchId ?? hit.instanceId
+  return index === undefined
+    ? data.subId
+    : (data.subIds?.[index] ?? data.instanceKeys?.[index] ?? data.subId)
+}
+
 function makeId(event: Intersection) {
-  // biome-ignore lint/style/useTemplate: Keep the vendored dispatch identical to R3F 9.8.2.
-  return (event.eventObject || event.object).uuid + '/' + event.index + event.instanceId
+  return (
+    (event.eventObject || event.object).uuid +
+    '/' +
+    event.index +
+    event.instanceId +
+    (resolveHitSubId(event) ?? '')
+  )
 }
 
 /**
@@ -727,7 +742,7 @@ function createEvents(store: RootStore, onBreadcrumb?: ViewerBreadcrumbHandler) 
 
   function cancelPointer(intersections: Intersection[]) {
     const { internal } = store.getState()
-    for (const hoveredObj of internal.hovered.values()) {
+    for (const [storedKey, hoveredObj] of internal.hovered) {
       // When no objects were hit or the hovered object wasn't found underneath the cursor
       // we call onPointerOut and delete the object from the hovered-elements map
       if (
@@ -736,12 +751,13 @@ function createEvents(store: RootStore, onBreadcrumb?: ViewerBreadcrumbHandler) 
           (hit) =>
             hit.object === hoveredObj.object &&
             hit.index === hoveredObj.index &&
-            hit.instanceId === hoveredObj.instanceId,
+            hit.instanceId === hoveredObj.instanceId &&
+            makeId(hit) === storedKey,
         )
       ) {
         const eventObject = hoveredObj.eventObject
         const instance = (eventObject as Instance<THREE.Object3D>['object']).__r3f
-        internal.hovered.delete(makeId(hoveredObj))
+        internal.hovered.delete(storedKey)
         if (instance?.eventCount) {
           const handlers = instance.handlers
           // Clear out intersects, they are outdated by now

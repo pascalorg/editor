@@ -6,6 +6,7 @@ import {
   type NodeEvent,
 } from '@pascal-app/core'
 import type { ThreeEvent } from '@react-three/fiber'
+import { resolveHitSubId } from '../lib/pointer-events'
 import { selectionClickAllowed } from '../lib/pointer-gesture'
 import useViewer from '../store/use-viewer'
 
@@ -20,8 +21,11 @@ export function useNodeEvents<K extends AnyNodeType>(node: NodeByKind<K>, type: 
   const emit = (suffix: EventSuffix, e: ThreeEvent<PointerEvent>) => {
     const eventKey = `${type}:${suffix}` as `${K}:${EventSuffix}`
     const localPoint = e.object.worldToLocal(e.point.clone())
+    const hitSubId = resolveHitSubId(e)
+    const subId = hitSubId?.split(/[/#]/)[0] === node.id ? hitSubId : undefined
     const payload: NodeEvent<NodeByKind<K>> = {
       node,
+      subId,
       position: [e.point.x, e.point.y, e.point.z],
       localPosition: [localPoint.x, localPoint.y, localPoint.z],
       normal: e.face ? [e.face.normal.x, e.face.normal.y, e.face.normal.z] : undefined,
@@ -34,8 +38,24 @@ export function useNodeEvents<K extends AnyNodeType>(node: NodeByKind<K>, type: 
     // `emitter.emit` is typed over a fixed union of `${kind}:${suffix}`
     // keys; the `as never` cast lets us emit a kind-specific payload
     // through that generic surface without enumerating every kind.
+    const previous = payload.subId ? useViewer.getState() : undefined
     emitter.emit(eventKey, payload as never)
     emitter.emit(`node:${suffix}`, payload)
+    // Selection managers retain policy and node ownership. Add the physical target only
+    // after they accept the event, including hosts that still consume node IDs alone.
+    if (payload.subId) {
+      const state = useViewer.getState()
+      if (
+        suffix === 'click' &&
+        state.selection !== previous?.selection &&
+        state.selection.selectedIds.includes(node.id)
+      )
+        state.setSelectedSubId(payload.subId)
+      if (suffix === 'leave' && state.hoveredSubId === payload.subId && state.hoveredId !== node.id)
+        state.setHoveredId(state.hoveredId)
+      if ((suffix === 'enter' || suffix === 'move') && state.hoveredId === node.id)
+        state.setHoveredId(node.id, payload.subId)
+    }
   }
 
   // Camera drags (orbit / pan / dolly) suppress ALL node pointer events.

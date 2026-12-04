@@ -40,6 +40,7 @@ import {
 } from '../shared/fitting-endpoint-reaim'
 import { useHandleDragScope } from '../shared/handle-drag-scope'
 import { PipeFittingGhost, PipeSegmentGhost } from '../shared/mep-ghost'
+import { hideNodeForPreview } from '../shared/node-batch/release'
 import { DWV_PORT_SYSTEMS } from '../shared/port-systems'
 import { ContinuePlusHandle, HandleCube, MoveChevron } from '../shared/selection-handles'
 import { refreshWallRunAttachment } from '../shared/wall-run-move'
@@ -576,7 +577,7 @@ const PipePointHandles = ({ pipe, target }: { pipe: PipeSegmentNode; target: Obj
       }),
       nodesById,
     })
-    const previewHiddenIds = new Set<AnyNodeId>()
+    const previewHidden = new Map<AnyNodeId, () => void>()
 
     pauseSceneHistory(useScene)
 
@@ -625,16 +626,14 @@ const PipePointHandles = ({ pipe, target }: { pipe: PipeSegmentNode; target: Obj
     }
     const setPreviewHidden = (ids: readonly AnyNodeId[]) => {
       const next = new Set(ids)
-      for (const id of previewHiddenIds) {
+      for (const [id, restore] of previewHidden) {
         if (next.has(id)) continue
-        const object = sceneRegistry.nodes.get(id)
-        if (object) object.visible = true
-        previewHiddenIds.delete(id)
+        restore()
+        previewHidden.delete(id)
       }
       for (const id of next) {
-        const object = sceneRegistry.nodes.get(id)
-        if (object) object.visible = false
-        previewHiddenIds.add(id)
+        if (previewHidden.has(id)) continue
+        previewHidden.set(id, hideNodeForPreview(id))
       }
     }
 

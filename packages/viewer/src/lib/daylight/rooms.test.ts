@@ -544,3 +544,59 @@ function bare(input: Pick<RoomSceneInput, 'levels' | 'zones'>): RoomSceneInput {
     for (const [x, z] of zone.polygon) bounds.expandByPoint(new Vector3(x, 0, z))
   return { ...input, bounds, covers: [], walls: [], openings: [], lamps: [], virtualLampsOn: false }
 }
+
+const daySky = [
+  () => new Color(0.4, 0.5, 0.7),
+  new Vector3(1, 1, 0).normalize(),
+  new Color(1, 0.9, 0.7),
+  3,
+] as const
+const duskSky = [
+  () => new Color(0.2, 0.3, 0.4),
+  new Vector3(-1, 1, 0).normalize(),
+  new Color(1, 0.6, 0.4),
+  1,
+] as const
+const hole: [number, number][] = [
+  [1, 1],
+  [2, 1],
+  [2, 2],
+  [1, 2],
+]
+const changes = {
+  wall: (input: RoomSceneInput) => (input.walls[0]!.object.position.z += 0.3),
+  window: (input: RoomSceneInput) => (input.openings[0]!.object.position.z += 0.2),
+  cover: (input: RoomSceneInput) => (input.covers[0]!.object.position.y += 0.4),
+  zone: (input: RoomSceneInput) => (input.zones[0]!.holes = [hole]),
+  lamp: (input: RoomSceneInput) => (input.lamps[0]!.position.x -= 4),
+  level: (input: RoomSceneInput) => (input.levels[0]!.y += 0.1),
+}
+test.each(Object.keys(changes) as (keyof typeof changes)[])(
+  'staged %s edit retains full-build texture and portal parity',
+  (change) => {
+    const input = twoRooms()
+    const staged = new RoomLighting()
+    staged.build(input)
+    staged.updateSky(...daySky)
+    changes[change](input)
+    const replacement = staged.prepare(input)
+    replacement.advance(0)
+    // The sky can keep changing while geometry is being built.
+    staged.updateSky(...duskSky)
+    while (!replacement.advance()) {}
+    replacement.commit()
+    const full = new RoomLighting()
+    full.build(input)
+    full.updateSky(...duskSky)
+    for (const key of ['atlas', 'index', 'levels'] as const)
+      expect(staged.map.u[key].value.image.data).toEqual(full.map.u[key].value.image.data)
+    expect((staged as any).u.data.value.image.data).toEqual((full as any).u.data.value.image.data)
+    expect([staged.rooms, staged.portals, staged.openings]).toEqual([
+      full.rooms,
+      full.portals,
+      full.openings,
+    ])
+    staged.dispose()
+    full.dispose()
+  },
+)

@@ -60,7 +60,7 @@ test('switching preset previews cancels cleanly and applying is one undoable edi
   const preview = createColumnPropertyPreview(original.id)
   const ids = Object.keys(COLUMN_PRESETS) as ColumnPresetId[]
   preview.preview(columnPresetUpdates(ids[1]!))
-  expect(useScene.getState().nodes[original.id]).toBe(original)
+  expect(useScene.getState().nodes[original.id]).toEqual(original)
   preview.cancel()
   expect(useLiveNodeOverrides.getState().get(original.id)).toBeUndefined()
   expect(useScene.temporal.getState().pastStates).toHaveLength(0)

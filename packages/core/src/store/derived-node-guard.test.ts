@@ -205,7 +205,7 @@ function plateWithRoomHole() {
   })
   useScene.setState({ nodes: { ...useScene.getState().nodes, [node.id]: node } })
   clearSceneHistory()
-  return node
+  return useScene.getState().nodes[node.id] as SlabNode
 }
 
 test('relabeling a room hole makes no store notification, commit or node object', () => {

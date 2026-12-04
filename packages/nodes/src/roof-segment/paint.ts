@@ -15,7 +15,11 @@ import {
 import { buildRoofSegmentSurfaceMaterialPatch } from '@pascal-app/editor'
 import type { Mesh } from 'three'
 import { GLAZED_ROOF_SLOTS } from '../roof/glazed-materials'
-import { buildSlotPreviewMaterial, createSlotPaintCapability } from '../shared/slot-paint'
+import {
+  buildSlotPreviewMaterial,
+  createSlotPaintCapability,
+  withSlotPaintPreview,
+} from '../shared/slot-paint'
 import { swapPreviewMaterial } from '../shared/swap-preview-material'
 
 function glazingLook(node: RoofSegmentNode, role: string) {
@@ -123,7 +127,7 @@ export const roofSegmentPaint: PaintCapability = {
     const next = mesh.material.map((existing, index) =>
       standardRole(index) === args.role ? material : existing,
     )
-    return swapPreviewMaterial(mesh, next)
+    return withSlotPaintPreview(args.node.id, () => swapPreviewMaterial(mesh, next))
   },
   getEffectiveMaterial(args) {
     const node = args.node as RoofSegmentNode

@@ -1,4 +1,5 @@
 import { resolveLevelId } from '../../lib/node-ancestry'
+import { queryNodes } from '../../runtime/node-queries'
 import type {
   AnyNode,
   AnyNodeId,
@@ -133,11 +134,13 @@ function getElevatorOpeningPolygon(elevator: ElevatorNode): Point2D[] {
 }
 
 export function syncAutoElevatorOpenings(nodes: Record<string, AnyNode>) {
-  const elevators = Object.values(nodes).filter(
+  const elevators = queryNodes(nodes, { type: 'elevator' }).filter(
     (node): node is ElevatorNode => node.type === 'elevator' && node.visible !== false,
   )
-  const slabs = Object.values(nodes).filter((node): node is SlabNode => node.type === 'slab')
-  const ceilings = Object.values(nodes).filter(
+  const slabs = queryNodes(nodes, { type: 'slab' }).filter(
+    (node): node is SlabNode => node.type === 'slab',
+  )
+  const ceilings = queryNodes(nodes, { type: 'ceiling' }).filter(
     (node): node is CeilingNode => node.type === 'ceiling',
   )
   const updates: Array<{ id: AnyNodeId; data: Partial<SlabNode | CeilingNode> }> = []

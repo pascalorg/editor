@@ -87,7 +87,7 @@ describe('duplicateStairSubtree', () => {
     })
     useScene.setState((state) => ({
       nodes: {
-        ...state.nodes,
+        ...Object.fromEntries(Object.entries(state.nodes).filter(([id]) => id !== SEGMENT_ID)),
         [LEVEL_ID]: { ...state.nodes[LEVEL_ID], children: [STAIR_ID] } as AnyNode,
         [STAIR_ID]: curved as AnyNode,
       },

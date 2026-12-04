@@ -8,39 +8,28 @@ import {
   useRegistry,
   useScene,
 } from '@pascal-app/core'
-import {
-  type ColorPreset,
-  createMaterial,
-  createMaterialFromPresetRef,
-  createSurfaceRoleMaterial,
-  resolveMaterialRef,
-  useNodeEvents,
-  useViewer,
-} from '@pascal-app/viewer'
+import type { JsonValue } from '@pascal-app/core/geometry'
+import { type ColorPreset, useNodeEvents, useViewer } from '@pascal-app/viewer'
 import { useFrame } from '@react-three/fiber'
-import { useEffect, useMemo, useRef } from 'react'
-import * as THREE from 'three'
-import { getAnalyticalNormal, surfaceQuatFromNormal } from '../shared/roof-surface'
-import { useSegmentTrimClippedGeometry } from '../shared/use-segment-trim-clip'
-import { buildTurbineVentBase, buildTurbineVentHead } from './geometry'
-
-const defaultMaterial = new THREE.MeshStandardMaterial({
-  color: 0xff_ff_ff,
-  roughness: 0.6,
-  metalness: 0.35,
-})
+import { useMemo, useRef } from 'react'
+import type * as THREE from 'three'
+import { slopeSeatedSegmentLocalPose } from '../shared/roof-accessory-plain'
+import { segmentHasTrim, segmentTrimKey } from '../shared/segment-trim-clip'
+import {
+  useNotifyBatchOnChange,
+  usePlainPartBuffer,
+  usePlainSlotMaterials,
+} from '../shared/use-plain-geometry-render'
+import {
+  buildPlainTurbineVentGeometry,
+  turbineVentMaterialSlots,
+  turbineVentNeckHeight,
+} from './plain-geometry'
 
 /**
- * Turbine vent renderer. Reproduces the box-vent transform stack
- * (segment → slope tilt → yaw) so the vent rides whatever roof face it
- * sits on, then adds the one thing no other vent has: the head spins.
- *
- * The mesh is split into a static base (flange + throat) and a head
- * (finned crown + cap + knob) mounted in an inner `<group>` that
- * `useFrame` rotates about its own vertical axis at `node.spinSpeed`
- * rad/s (0 = static). The spin lives entirely below the registered ref
- * group, so the handle frame — read off the registered group — is
- * untouched.
+ * Turbine vent renderer. Splits into static base and optionally spinning head
+ * leased from the plain-buffer cache; paused turbines (`spinSpeed === 0`)
+ * batch statically while spinning turbines draw themselves.
  */
 const TurbineVentRenderer = ({ node: storeNode }: { node: TurbineVentNode }) => {
   const ref = useRef<THREE.Group>(null!)
@@ -53,8 +42,6 @@ const TurbineVentRenderer = ({ node: storeNode }: { node: TurbineVentNode }) => 
   const sceneTheme = useViewer((s) => s.sceneTheme)
   const sceneMaterials = useScene((s) => s.materials)
 
-  // Merge live overrides (panel slider drags) on top of the store node so
-  // the mesh updates frame-by-frame without polluting undo history.
   const overrides = useLiveNodeOverrides(
     (s) => s.get(storeNode.id as AnyNodeId) as Partial<TurbineVentNode> | undefined,
   )
@@ -67,24 +54,51 @@ const TurbineVentRenderer = ({ node: storeNode }: { node: TurbineVentNode }) => 
       ? (state.nodes[node.roofSegmentId as AnyNodeId] as RoofSegmentNode | undefined)
       : undefined,
   )
-
-  // biome-ignore lint/correctness/useExhaustiveDependencies: deps deliberately list the build inputs; depending on the whole object would rebuild on unrelated field changes.
-  const baseGeometry = useMemo(
-    () => buildTurbineVentBase(node),
-    [node.diameter, node.height, node.neckHeight, node.baseOverhang],
+  const segmentOverrides = useLiveNodeOverrides((s) =>
+    node.roofSegmentId
+      ? (s.get(node.roofSegmentId as AnyNodeId) as Partial<RoofSegmentNode> | undefined)
+      : undefined,
   )
-  // biome-ignore lint/correctness/useExhaustiveDependencies: deps deliberately list the build inputs; depending on the whole object would rebuild on unrelated field changes.
-  const headGeometry = useMemo(
-    () => buildTurbineVentHead(node),
-    [node.style, node.diameter, node.height, node.neckHeight, node.vaneCount],
-  )
-  useEffect(() => () => baseGeometry.dispose(), [baseGeometry])
-  useEffect(() => () => headGeometry.dispose(), [headGeometry])
+  const effectiveSegment: RoofSegmentNode | undefined = segment
+    ? segmentOverrides
+      ? ({ ...segment, ...segmentOverrides } as RoofSegmentNode)
+      : segment
+    : undefined
 
-  // Idle spin. `delta` keeps it frame-rate independent; speed 0 holds the
-  // head still (the default — turbines start paused). Reads `node.spinSpeed`
-  // through the render closure so the panel slider / Play toggle take effect
-  // live.
+  const hasTrim = Boolean(effectiveSegment && segmentHasTrim(effectiveSegment))
+  const trimKey = hasTrim ? segmentTrimKey(effectiveSegment) : 'none'
+
+  // biome-ignore lint/correctness/useExhaustiveDependencies: deps list shape inputs (and trim inputs only when host segment has trim) so paint/spin edits never rebuild vertices.
+  const plainResult = useMemo(
+    () =>
+      buildPlainTurbineVentGeometry({
+        node,
+        // i18n-ignore: geometry detail level, not display copy
+        detail: 'high',
+        deps: hasTrim ? { segment: effectiveSegment as unknown as JsonValue } : {},
+        depsVersion: trimKey,
+      }),
+    [
+      node.style,
+      node.diameter,
+      node.height,
+      node.neckHeight,
+      node.baseOverhang,
+      node.vaneCount,
+      hasTrim,
+      trimKey,
+      hasTrim ? node.position[0] : 0,
+      hasTrim ? node.position[1] : 0,
+      hasTrim ? node.position[2] : 0,
+      hasTrim ? node.rotation : 0,
+      hasTrim ? effectiveSegment : undefined,
+    ],
+  )
+  const basePart = plainResult.parts.find((part) => part.partId === 'base')
+  const headPart = plainResult.parts.find((part) => part.partId === 'head')
+  const baseGeometry = usePlainPartBuffer(basePart)
+  const headGeometry = usePlainPartBuffer(headPart)
+
   const spin = node.spinSpeed ?? 0
   useFrame((_, delta) => {
     if (headRef.current && spin !== 0) {
@@ -92,111 +106,64 @@ const TurbineVentRenderer = ({ node: storeNode }: { node: TurbineVentNode }) => 
     }
   })
 
-  // Orient the vent to whatever roof face it sits on — same analytical
-  // normal the box-vent / solar-panel / skylight share.
-  const surfaceQuat = useMemo(() => {
-    if (!segment) return new THREE.Quaternion()
-    const normal = getAnalyticalNormal(node.position[0] ?? 0, node.position[2] ?? 0, segment)
-    return surfaceQuatFromNormal(normal, new THREE.Quaternion())
-  }, [segment, node.position[0], node.position[2]])
-
-  const material = useMemo(() => {
-    const roleDefault = createSurfaceRoleMaterial('roof', colorPreset, THREE.FrontSide, sceneTheme)
-    const resolve = (role: 'base' | 'head') => {
-      if (!textures) return roleDefault
-      const slotMaterial = resolveMaterialRef(node.slots?.[role], sceneMaterials, shading)
-      if (slotMaterial) return slotMaterial
-      if (node.material) return createMaterial(node.material, shading)
-      if (node.materialPreset) {
-        return createMaterialFromPresetRef(node.materialPreset, shading) ?? defaultMaterial
-      }
-      return roleDefault
-    }
-    return {
-      base: resolve('base'),
-      head: resolve('head'),
-    }
-  }, [
+  const materialSlots = useMemo(
+    () => turbineVentMaterialSlots(node),
+    [node.slots, node.material, node.materialPreset],
+  )
+  const [baseMaterial, headMaterial] = usePlainSlotMaterials(materialSlots, {
+    materials: sceneMaterials,
+    shading,
     textures,
     colorPreset,
     sceneTheme,
-    shading,
-    node.slots,
-    node.material,
-    node.materialPreset,
-    sceneMaterials,
-  ])
+  })
 
-  // Compose slope tilt + yaw onto a single quaternion so the registered
-  // ref's local frame is vent-mesh-local (handles read this frame).
-  const yAxis = useMemo(() => new THREE.Vector3(0, 1, 0), [])
-  const composedQuat = useMemo(() => {
-    const yawQuat = new THREE.Quaternion().setFromAxisAngle(yAxis, node.rotation ?? 0)
-    return new THREE.Quaternion().copy(surfaceQuat).multiply(yawQuat)
-  }, [surfaceQuat, node.rotation, yAxis])
-
-  const neckHForClip = Math.max(
-    0.02,
-    Math.min(node.neckHeight ?? 0.09, Math.max(0.12, node.height) * 0.5),
-  )
-  // Map vent-local geometry into the host segment's local frame (where the trim
-  // cut prisms live). The base sits at the inner group's pose; the head is
-  // nested one level deeper at [0, neckH, 0], so its clip matrix composes that
-  // offset. (When the head is spinning — opt-in, default paused — the cut edge
-  // rotates with it, which is acceptable for the animation.)
-  const baseLocalToSegment = useMemo(
+  const pose = useMemo(
     () =>
-      new THREE.Matrix4().compose(
-        new THREE.Vector3(node.position[0] ?? 0, node.position[1] ?? 0, node.position[2] ?? 0),
-        composedQuat,
-        new THREE.Vector3(1, 1, 1),
-      ),
-    [node.position[0], node.position[1], node.position[2], composedQuat],
+      effectiveSegment
+        ? slopeSeatedSegmentLocalPose(node.position, node.rotation, effectiveSegment)
+        : null,
+    [effectiveSegment, node.position[0], node.position[1], node.position[2], node.rotation],
   )
-  const headLocalToSegment = useMemo(
-    () =>
-      new THREE.Matrix4()
-        .copy(baseLocalToSegment)
-        .multiply(new THREE.Matrix4().makeTranslation(0, neckHForClip, 0)),
-    [baseLocalToSegment, neckHForClip],
+
+  const neckH = turbineVentNeckHeight(node)
+  const segPos = effectiveSegment?.position ?? [0, 0, 0]
+  const segRotY = effectiveSegment?.rotation ?? 0
+  const poseKey = pose
+    ? `${segPos.join(',')}|${segRotY}|${pose.position.join(',')}|${pose.quaternion.toArray().join(',')}|${neckH}|${spin !== 0}|${node.visible !== false}`
+    : 'none'
+  useNotifyBatchOnChange(
+    storeNode.id,
+    Boolean(effectiveSegment && (baseGeometry || headGeometry) && pose),
+    [baseGeometry, headGeometry, baseMaterial, headMaterial, poseKey],
   )
-  const clippedBase = useSegmentTrimClippedGeometry(baseGeometry, segment, baseLocalToSegment)
-  const clippedHead = useSegmentTrimClippedGeometry(headGeometry, segment, headLocalToSegment)
 
-  if (!segment) return null
-
-  // Replicate the parent segment's roof-local transform — see the long
-  // note in box-vent's renderer for why segment-local coords must be
-  // bridged through the segment frame here.
-  const segPos = segment.position ?? [0, 0, 0]
-  const segRotY = segment.rotation ?? 0
-  const neckH = Math.max(0.02, Math.min(node.neckHeight ?? 0.09, Math.max(0.12, node.height) * 0.5))
+  if (!effectiveSegment || !pose) return null
 
   return (
     <group position={segPos} rotation-y={segRotY}>
-      <group
-        position={[node.position[0] ?? 0, node.position[1] ?? 0, node.position[2] ?? 0]}
-        quaternion={composedQuat}
-        ref={ref}
-        visible={node.visible}
-      >
-        <mesh
-          castShadow
-          geometry={clippedBase ?? baseGeometry}
-          material={material.base}
-          name="turbine-vent-base"
-          receiveShadow
-          {...handlers}
-        />
-        <group position={[0, neckH, 0]} ref={headRef}>
+      <group position={pose.position} quaternion={pose.quaternion} ref={ref} visible={node.visible}>
+        {baseGeometry && baseMaterial && (
           <mesh
             castShadow
-            geometry={clippedHead ?? headGeometry}
-            material={material.head}
-            name="turbine-vent-head"
+            geometry={baseGeometry}
+            material={baseMaterial}
+            name="turbine-vent-base"
             receiveShadow
             {...handlers}
           />
+        )}
+        <group position={[0, neckH, 0]} ref={headRef}>
+          {headGeometry && headMaterial && (
+            <mesh
+              castShadow
+              geometry={headGeometry}
+              material={headMaterial}
+              name="turbine-vent-head"
+              receiveShadow
+              {...handlers}
+            />
+          )}
         </group>
       </group>
     </group>

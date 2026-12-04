@@ -1,3 +1,5 @@
+import { queryNodes } from '../runtime/node-queries'
+import { nodeRecordVersion } from '../runtime/record-edits'
 import type { AnyNode, DoorNode, SlabNode, WallNode, WindowNode } from '../schema'
 import { getWallTopOver } from '../services/storey'
 import {
@@ -8,46 +10,50 @@ import {
 import { getWallCurveFrameAt, getWallCurveLength } from '../systems/wall/wall-curve'
 import { calculateLevelMiters, getWallPlanFootprint } from '../systems/wall/wall-footprint'
 import { getWallBodyCenterOffset } from '../systems/wall/wall-frame'
+import type { WallMiterData } from '../systems/wall/wall-mitering'
 import { getDoorOpeningSize } from './door-opening'
 import {
   isFloorAnchoredOpening,
-  openingAperture,
+  openingApertureForBounds,
   wallOpeningBand,
 } from './floor-opening-footprints'
 import { openingHostFacing } from './opening-casing'
-import { area, intersection, union } from './polygon-boolean'
+import { area, intersection, type Ring, union } from './polygon-boolean'
 import { levelBaseElevationAt } from './terrain-support-query'
 
 const supportCache = new WeakMap<
   Readonly<Record<string, AnyNode>>,
-  Map<WallNode, WallSlabSupport>
+  { version: number | undefined; map: Map<WallNode, WallSlabSupport> }
 >()
 const childrenCache = new WeakMap<
   Readonly<Record<string, AnyNode>>,
-  Map<string, { walls: WallNode[]; slabs: SlabNode[] }>
+  { version: number | undefined; map: Map<string, { walls: WallNode[]; slabs: SlabNode[] }> }
 >()
 
 export function wallSupportForNodes(
   wall: WallNode,
   nodes: Readonly<Record<string, AnyNode>>,
 ): WallSlabSupport {
-  let cached = supportCache.get(nodes)
-  if (!cached) {
-    cached = new Map()
-    supportCache.set(nodes, cached)
+  const version = nodeRecordVersion(nodes)
+  let supportEntry = supportCache.get(nodes)
+  if (!supportEntry || supportEntry.version !== version) {
+    supportEntry = { version, map: new Map() }
+    supportCache.set(nodes, supportEntry)
   }
+  const cached = supportEntry.map
   const previous = cached.get(wall)
   if (previous) return previous
-  let levels = childrenCache.get(nodes)
-  if (!levels) {
-    levels = new Map()
-    childrenCache.set(nodes, levels)
+  let levelsEntry = childrenCache.get(nodes)
+  if (!levelsEntry || levelsEntry.version !== version) {
+    levelsEntry = { version, map: new Map() }
+    childrenCache.set(nodes, levelsEntry)
   }
+  const levels = levelsEntry.map
   let level = levels.get(wall.parentId!)
   if (!level) {
-    const children = Object.values(nodes)
-      .filter((node) => node.parentId === wall.parentId)
-      .sort((a, b) => a.id.localeCompare(b.id))
+    const children = queryNodes(nodes, { type: ['wall', 'slab'], parentId: wall.parentId }).sort(
+      (a, b) => a.id.localeCompare(b.id),
+    )
     level = {
       walls: children.filter((n): n is WallNode => n.type === 'wall'),
       slabs: children.filter((n): n is SlabNode => n.type === 'slab'),
@@ -180,57 +186,159 @@ export function getOpeningFloorDatum(
   return openingFitsAtDatum(wall, opening, target, nodes, support) ? target : support.elevation
 }
 
+type BoundedWall = {
+  wall: WallNode
+  minX: number
+  maxX: number
+  minZ: number
+  maxZ: number
+}
+
+type LevelCutPlan = {
+  walls: WallNode[]
+  wallById: Map<string, WallNode>
+  wallBounds: BoundedWall[]
+  slabs: SlabNode[] | null
+  miters: WallMiterData | null
+  covers: Map<number, ReturnType<typeof union>>
+}
+
 const cutPlans = new WeakMap<
   Readonly<Record<string, AnyNode>>,
-  Map<
-    string,
-    { footprints: Map<string, [number, number][]>; covers: Map<number, ReturnType<typeof union>> }
-  >
+  { version: number | undefined; levels: Map<string, LevelCutPlan> }
 >()
+
+// Lazy per-miter footprint rings so callers that already computed `miterData` (wall rebuilds,
+// plate surface preparation) only compute footprints for the host wall and nearby candidates.
+const miterFootprints = new WeakMap<WallMiterData, Map<string, Ring>>()
+
+function wallFootprintForMiter(
+  wall: WallNode,
+  miters: WallMiterData,
+  cache: Map<string, Ring>,
+): Ring {
+  let ring = cache.get(wall.id)
+  if (!ring) {
+    const pts = getWallPlanFootprint(wall, miters)
+    ring = new Array<[number, number]>(pts.length)
+    for (let i = 0; i < pts.length; i++) {
+      const p = pts[i]!
+      ring[i] = [p.x, p.y]
+    }
+    cache.set(wall.id, ring)
+  }
+  return ring
+}
+
+function buildWallBounds(walls: WallNode[]): BoundedWall[] {
+  let maxThickness = 0.15
+  for (let i = 0; i < walls.length; i++) {
+    const t = walls[i]!.thickness ?? 0.15
+    if (t > maxThickness) maxThickness = t
+  }
+  // Miter joints are capped at MITER_LIMIT (10x) half-thickness; pad conservatively so no
+  // overlapping neighbour wall can be skipped regardless of justification or curve sagitta.
+  const bounds = new Array<BoundedWall>(walls.length)
+  for (let i = 0; i < walls.length; i++) {
+    const w = walls[i]!
+    const pad =
+      Math.abs(w.curveOffset ?? 0) + Math.max(w.thickness ?? 0.15, maxThickness) * 11 + 0.1
+    const sx = w.start[0]
+    const sz = w.start[1]
+    const ex = w.end[0]
+    const ez = w.end[1]
+    bounds[i] = {
+      wall: w,
+      minX: (sx < ex ? sx : ex) - pad,
+      maxX: (sx < ex ? ex : sx) + pad,
+      minZ: (sz < ez ? sz : ez) - pad,
+      maxZ: (sz < ez ? ez : sz) + pad,
+    }
+  }
+  return bounds
+}
 
 export function getOpeningWallCut(
   wall: WallNode,
   opening: DoorNode | WindowNode,
   nodes: Readonly<Record<string, AnyNode>>,
   support = wallSupportForNodes(wall, nodes),
+  miterData?: WallMiterData,
 ) {
-  let levels = cutPlans.get(nodes)
-  if (!levels) {
-    levels = new Map()
-    cutPlans.set(nodes, levels)
+  const version = nodeRecordVersion(nodes)
+  let recordEntry = cutPlans.get(nodes)
+  if (!recordEntry || recordEntry.version !== version) {
+    recordEntry = { version, levels: new Map() }
+    cutPlans.set(nodes, recordEntry)
   }
-  let plan = levels.get(wall.parentId!)
+  const levelId = wall.parentId!
+  let plan = recordEntry.levels.get(levelId)
   if (!plan) {
-    const walls = Object.values(nodes).filter(
-      (n): n is WallNode => n.type === 'wall' && n.parentId === wall.parentId,
-    )
-    if (!walls.some((w) => w.id === wall.id)) walls.push(wall)
-    const miters = calculateLevelMiters(walls)
-    const footprints = new Map(
-      walls.map((w) => [
-        w.id as string,
-        getWallPlanFootprint(w, miters).map(({ x, y }): [number, number] => [x, y]),
-      ]),
-    )
-    plan = { footprints, covers: new Map() }
-    levels.set(wall.parentId!, plan)
+    const walls = queryNodes(nodes, { type: 'wall', parentId: levelId }) as WallNode[]
+    const wallById = new Map<string, WallNode>()
+    for (let i = 0; i < walls.length; i++) {
+      const w = walls[i]!
+      wallById.set(w.id, w)
+    }
+    plan = {
+      walls,
+      wallById,
+      wallBounds: buildWallBounds(walls),
+      slabs: null,
+      miters: null,
+      covers: new Map(),
+    }
+    recordEntry.levels.set(levelId, plan)
   }
-  const { footprints, covers } = plan
-  const aperture = openingAperture(wall, opening, footprints)
+
+  let activeMiters = miterData
+  if (!activeMiters) {
+    if (plan.wallById.get(wall.id) === wall) {
+      if (!plan.miters) plan.miters = calculateLevelMiters(plan.walls)
+      activeMiters = plan.miters
+    } else {
+      const wallsWithHost = plan.wallById.has(wall.id)
+        ? plan.walls.map((w) => (w.id === wall.id ? wall : w))
+        : [...plan.walls, wall]
+      activeMiters = calculateLevelMiters(wallsWithHost)
+    }
+  }
+
+  let fpCache = miterFootprints.get(activeMiters)
+  if (!fpCache) {
+    fpCache = new Map()
+    miterFootprints.set(activeMiters, fpCache)
+  }
+
+  const hostRing = wallFootprintForMiter(wall, activeMiters, fpCache)
+  const aperture = openingApertureForBounds(wall, opening, hostRing, (minX, maxX, minZ, maxZ) => {
+    const rings: Ring[] = []
+    const wallBounds = plan.wallBounds
+    for (let i = 0; i < wallBounds.length; i++) {
+      const entry = wallBounds[i]!
+      if (entry.wall.id === wall.id) continue
+      if (entry.maxX < minX || entry.minX > maxX || entry.maxZ < minZ || entry.minZ > maxZ) continue
+      rings.push(wallFootprintForMiter(entry.wall, activeMiters, fpCache))
+    }
+    return rings
+  })
+
   const datum = getOpeningFloorDatum(wall, opening, nodes, support)
-  const cover =
-    covers.get(datum) ??
-    union(
-      Object.values(nodes).flatMap((n) =>
-        n.type === 'slab' &&
-        n.parentId === wall.parentId &&
-        n.support !== 'open' &&
-        Math.abs(n.elevation - datum) < 0.001 - 1e-9
-          ? [{ outer: n.polygon, holes: n.holes }]
-          : [],
-      ),
-    )
-  covers.set(datum, cover)
+  let cover = plan.covers.get(datum)
+  if (cover === undefined) {
+    if (plan.slabs === null) {
+      plan.slabs = queryNodes(nodes, { type: 'slab', parentId: levelId }) as SlabNode[]
+    }
+    const matchingSlabs: Array<{ outer: SlabNode['polygon']; holes: SlabNode['holes'] }> = []
+    for (let i = 0; i < plan.slabs.length; i++) {
+      const n = plan.slabs[i]!
+      if (n.support !== 'open' && Math.abs(n.elevation - datum) < 0.001 - 1e-9) {
+        matchingSlabs.push({ outer: n.polygon, holes: n.holes })
+      }
+    }
+    cover = union(matchingSlabs)
+    plan.covers.set(datum, cover)
+  }
   const covered =
     area(aperture) > 0 && area(intersection(aperture, cover)) >= area(aperture) - 0.00001
   const length = getWallCurveLength(wall)
@@ -302,9 +410,8 @@ export function getOpeningWallPlacement(
 ) {
   const placement = getOpeningWallPlanPlacement(wall, opening)
   if (!placement) return { position: opening.position, rotation: opening.rotation }
+  const support = wallSupportForNodes(wall, nodes)
   placement.position[1] =
-    opening.position[1] +
-    getOpeningFloorDatum(wall, opening, nodes) -
-    wallSupportForNodes(wall, nodes).elevation
+    opening.position[1] + getOpeningFloorDatum(wall, opening, nodes, support) - support.elevation
   return placement
 }

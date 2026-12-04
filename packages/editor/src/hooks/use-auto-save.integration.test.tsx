@@ -367,3 +367,55 @@ test('the save shortcut under a held preview writes the live scene', async () =>
   expect(isScenePreviewing()).toBe(false)
   expect(writes).toEqual([13])
 })
+
+test('dirty detection reads patches without enumerating the scene', async () => {
+  const { statuses, writes } = await mount(1003)
+  const count = useScene.document.diagnostics.nodeEnumerations
+  useScene.getState().markDirty('column_autosave_0' as never)
+  expect(statuses).toEqual([])
+  useScene.getState().updateNode('column_autosave_0' as never, { name: 'Edited' })
+  useScene.temporal.getState().undo()
+  useScene.temporal.getState().redo()
+  expect(statuses).toEqual(['pending', 'pending', 'pending'])
+  expect(writes).toEqual([])
+  expect(useScene.document.diagnostics.nodeEnumerations).toBe(count)
+})
+
+test('a completed save keeps a newer edit dirty for the exit flush', async () => {
+  let finish = () => {}
+  let calls = 0
+  const firstSaveHangs = () =>
+    ++calls === 1 ? new Promise<void>((resolve) => (finish = resolve)) : Promise.resolve()
+  const { controls, writes } = await mount(8, true, firstSaveHangs)
+  useScene.getState().updateNode('column_autosave_0' as never, { name: 'First' })
+  controls.saveNow()
+  agentAddsColumn()
+  finish()
+  await Bun.sleep(0)
+  window.dispatchEvent(new Event('pagehide'))
+  expect(writes).toEqual([8, 9])
+})
+
+test('a failed save does not lower the stored baseline and permit a wipe on retry', async () => {
+  const { controls, writes, statuses } = await mount(12, true, async () => {
+    throw new Error('Offline')
+  })
+  useScene.setState(graph(5))
+  controls.saveNow()
+  await Bun.sleep(0)
+  useScene.setState(graph(4))
+  controls.saveNow()
+  expect(writes).toEqual([5])
+  expect(statuses.at(-1)).toBe('error')
+})
+
+test('exiting during version preview defers the dirty scene until the preview ends', async () => {
+  const { writes, update } = await mount(8)
+  agentAddsColumn()
+  await update({ isVersionPreviewMode: true })
+  window.dispatchEvent(new Event('pagehide'))
+  expect(writes).toEqual([])
+  await update({ isVersionPreviewMode: false })
+  window.dispatchEvent(new Event('pagehide'))
+  expect(writes).toEqual([9])
+})

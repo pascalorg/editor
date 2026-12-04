@@ -8,6 +8,7 @@ import { expandFloorIntentChanges, floorIntentConflicts } from '../lib/floor-int
 import { ownFloorIntentChanges } from '../lib/own-floor-intent'
 import { type Ring, union } from '../lib/polygon-boolean'
 import { surfaceIntentZoneIds } from '../lib/surface-intent'
+import { queryNodes } from '../runtime/node-queries'
 import type { AnyNode, AnyNodeId, CeilingNode, SlabNode, ZoneNode } from '../schema'
 import { FloorOpeningNode, generateId } from '../schema'
 import { DEFAULT_SLAB_ELEVATION } from '../schema/nodes/slab'
@@ -721,11 +722,12 @@ export function derivedDeletionIntent(
   nodes: Readonly<Record<string, AnyNode>>,
   ids: readonly AnyNodeId[],
 ): { id: AnyNodeId; data: Partial<AnyNode> }[] {
+  if (!ids.some((id) => isDerivedNode(nodes[id]))) return []
   const deleted = new Set<AnyNodeId>(ids)
   const intent = new Map<AnyNodeId, Partial<ZoneNode>>()
   // The plates still standing after the delete: a room on one of its own keeps its floor.
-  const plates = Object.values(nodes).filter(
-    (node) => node.type === 'slab' && !deleted.has(node.id as AnyNodeId),
+  const plates = queryNodes(nodes, { type: 'slab' }).filter(
+    (node) => !deleted.has(node.id as AnyNodeId),
   )
   for (const id of ids) {
     const node = nodes[id]

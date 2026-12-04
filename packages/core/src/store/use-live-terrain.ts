@@ -1,5 +1,5 @@
-import { create } from 'zustand'
 import type { HeightPatch, TerrainField } from '../lib/terrain-field'
+import { createTransientFacade } from './transient-facade'
 
 /**
  * In-progress terrain edits, held as a live `TerrainField` rather than as node
@@ -76,71 +76,75 @@ type LiveTerrainState = {
   endAll(): void
 }
 
-const useLiveTerrain = create<LiveTerrainState>((set, get) => ({
-  strokes: new Map(),
-  remoteStrokes: new Map(),
+const useLiveTerrain = createTransientFacade<LiveTerrainState>(
+  'use-live-terrain',
+  { strokes: 'terrain', remoteStrokes: 'remoteTerrain' },
+  (set, get) => ({
+    strokes: new Map(),
+    remoteStrokes: new Map(),
 
-  begin: (siteId, field) =>
-    set((state) => {
-      const next = new Map(state.strokes)
-      next.set(siteId, { snapshot: field, field, lastPatch: null })
-      return { strokes: next }
-    }),
+    begin: (siteId, field) =>
+      set((state) => {
+        const next = new Map(state.strokes)
+        next.set(siteId, { snapshot: field, field, lastPatch: null })
+        return { strokes: next }
+      }),
 
-  advance: (siteId, field, patch) =>
-    set((state) => {
-      const current = state.strokes.get(siteId)
-      // A dab with no stroke is a bug in the caller, not something to paper over
-      // by inventing a snapshot — that would silently disable the saturating
-      // model and reintroduce compounding.
-      if (!current) return state
-      const next = new Map(state.strokes)
-      next.set(siteId, { snapshot: current.snapshot, field, lastPatch: patch })
-      return { strokes: next }
-    }),
+    advance: (siteId, field, patch) =>
+      set((state) => {
+        const current = state.strokes.get(siteId)
+        // A dab with no stroke is a bug in the caller, not something to paper over
+        // by inventing a snapshot — that would silently disable the saturating
+        // model and reintroduce compounding.
+        if (!current) return state
+        const next = new Map(state.strokes)
+        next.set(siteId, { snapshot: current.snapshot, field, lastPatch: patch })
+        return { strokes: next }
+      }),
 
-  fieldOf: (siteId) => get().strokes.get(siteId)?.field ?? get().remoteStrokes.get(siteId)?.field,
-  strokeOf: (siteId) => get().strokes.get(siteId),
-  remoteStrokeOf: (siteId) => get().remoteStrokes.get(siteId),
+    fieldOf: (siteId) => get().strokes.get(siteId)?.field ?? get().remoteStrokes.get(siteId)?.field,
+    strokeOf: (siteId) => get().strokes.get(siteId),
+    remoteStrokeOf: (siteId) => get().remoteStrokes.get(siteId),
 
-  previewRemote: (siteId, sourceId, field, patch) =>
-    set((state) => {
-      const next = new Map(state.remoteStrokes)
-      next.set(siteId, { sourceId, field, lastPatch: patch })
-      return { remoteStrokes: next }
-    }),
+    previewRemote: (siteId, sourceId, field, patch) =>
+      set((state) => {
+        const next = new Map(state.remoteStrokes)
+        next.set(siteId, { sourceId, field, lastPatch: patch })
+        return { remoteStrokes: next }
+      }),
 
-  endRemote: (siteId, sourceId) =>
-    set((state) => {
-      if (state.remoteStrokes.get(siteId)?.sourceId !== sourceId) return state
-      const next = new Map(state.remoteStrokes)
-      next.delete(siteId)
-      return { remoteStrokes: next }
-    }),
+    endRemote: (siteId, sourceId) =>
+      set((state) => {
+        if (state.remoteStrokes.get(siteId)?.sourceId !== sourceId) return state
+        const next = new Map(state.remoteStrokes)
+        next.delete(siteId)
+        return { remoteStrokes: next }
+      }),
 
-  endRemoteSource: (sourceId) =>
-    set((state) => {
-      const next = new Map(state.remoteStrokes)
-      for (const [siteId, stroke] of next) {
-        if (stroke.sourceId === sourceId) next.delete(siteId)
-      }
-      return next.size === state.remoteStrokes.size ? state : { remoteStrokes: next }
-    }),
+    endRemoteSource: (sourceId) =>
+      set((state) => {
+        const next = new Map(state.remoteStrokes)
+        for (const [siteId, stroke] of next) {
+          if (stroke.sourceId === sourceId) next.delete(siteId)
+        }
+        return next.size === state.remoteStrokes.size ? state : { remoteStrokes: next }
+      }),
 
-  end: (siteId) =>
-    set((state) => {
-      if (!state.strokes.has(siteId)) return state
-      const next = new Map(state.strokes)
-      next.delete(siteId)
-      return { strokes: next }
-    }),
+    end: (siteId) =>
+      set((state) => {
+        if (!state.strokes.has(siteId)) return state
+        const next = new Map(state.strokes)
+        next.delete(siteId)
+        return { strokes: next }
+      }),
 
-  endAll: () =>
-    set((state) =>
-      state.strokes.size === 0 && state.remoteStrokes.size === 0
-        ? state
-        : { remoteStrokes: new Map(), strokes: new Map() },
-    ),
-}))
+    endAll: () =>
+      set((state) =>
+        state.strokes.size === 0 && state.remoteStrokes.size === 0
+          ? state
+          : { remoteStrokes: new Map(), strokes: new Map() },
+      ),
+  }),
+)
 
 export default useLiveTerrain

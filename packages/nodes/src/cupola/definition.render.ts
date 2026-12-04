@@ -5,6 +5,7 @@ import {
   storedPlacementFrame,
 } from '@pascal-app/core'
 import type { NodeRenderDefinition } from '../definition-contributions'
+import { staticBatchable } from '../shared/node-batch/batchable'
 import { buildCupolaFloorplan } from './floorplan'
 import { CupolaNode } from './schema'
 
@@ -35,6 +36,7 @@ export const cupolaRenderDefinition: NodeRenderDefinition<typeof CupolaNode> & {
       // slope — no `buildCut`, just the dirty cascade so the parent roof's
       // merged shell rebuilds when the cupola moves / resizes.
       roofAccessory: {},
+      batchable: staticBatchable,
     },
     rendersChildren: false,
     renderer: {

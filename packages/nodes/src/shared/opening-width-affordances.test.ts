@@ -62,7 +62,7 @@ describe('opening width floor-plan affordances', () => {
 
       session.apply({ planPoint: [3, 0], modifiers })
 
-      expect(useScene.getState().nodes[opening.id]).toBe(opening)
+      expect(useScene.getState().nodes[opening.id]).toEqual(opening)
       expect(useLiveNodeOverrides.getState().get(opening.id as AnyNodeId)).toMatchObject({
         width: 1.5,
         position: [2.25, 1.05, 0],
@@ -90,6 +90,7 @@ describe('floor-plan affordance preview policy', () => {
       radius: 0.5,
     }
     useScene.setState({ nodes: { [column.id]: column } } as never)
+    const stored = useScene.getState().nodes[column.id]
     const session = columnResizeAffordance.start({
       node: column as never,
       payload: { dim: 'width', planAxis: [1, 0] },
@@ -100,7 +101,7 @@ describe('floor-plan affordance preview policy', () => {
 
     session.apply({ planPoint: [0.75, 0], modifiers })
 
-    expect(useScene.getState().nodes[column.id]).toBe(column)
+    expect(useScene.getState().nodes[column.id]).toBe(stored)
     expect(useLiveNodeOverrides.getState().get(column.id as AnyNodeId)).toMatchObject({
       width: 1.5,
     })
@@ -119,6 +120,7 @@ describe('floor-plan affordance preview policy', () => {
       rotation: 0,
     }
     useScene.setState({ nodes: { [spawn.id]: spawn } } as never)
+    const stored = useScene.getState().nodes[spawn.id]
     const session = spawnRotateAffordance.start({
       node: spawn as never,
       payload: undefined,
@@ -129,7 +131,7 @@ describe('floor-plan affordance preview policy', () => {
 
     session.apply({ planPoint: [0, 1], modifiers })
 
-    expect(useScene.getState().nodes[spawn.id]).toBe(spawn)
+    expect(useScene.getState().nodes[spawn.id]).toBe(stored)
     expect(useLiveNodeOverrides.getState().get(spawn.id as AnyNodeId)?.rotation).toBeCloseTo(
       -Math.PI / 2,
     )

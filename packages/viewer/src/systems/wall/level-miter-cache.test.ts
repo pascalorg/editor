@@ -51,6 +51,9 @@ describe('level miter cache', () => {
       ['end', { end: [5, 0] }],
       ['thickness', { thickness: 0.4 }],
       ['curveOffset', { curveOffset: 0.5 }],
+      ['justification', { justification: 'a' }],
+      ['frontSide', { frontSide: 'exterior' }],
+      ['backSide', { backSide: 'exterior' }],
     ])('rejects a change to %s', (_field, change) => {
       expect(sameMiterInputs([wall({ id: 'wall_a' })], [wall({ id: 'wall_a', ...change })])).toBe(
         false,

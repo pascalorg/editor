@@ -1,6 +1,7 @@
 'use client'
 
 import {
+  type AnyNode,
   type AnyNodeId,
   emitter,
   sceneRegistry,
@@ -14,8 +15,11 @@ import {
   getPendingWallRebuildCount,
   isIsolationActive,
   isNodeRevealing,
+  PERF_OVERLAY_ENABLED,
+  pendingPerfWork,
   publishPerfBatchStats,
   registerMaterialCacheCleanup,
+  subscribeNodeGeometryRebuilds,
   useViewer,
   xrayActive,
 } from '@pascal-app/viewer'
@@ -25,14 +29,17 @@ import type { Object3D } from 'three'
 import { isSlotPaintPreviewActive, subscribeSlotPaintPreviews } from '../slot-paint'
 import {
   addBatchableDescendants,
+  addCompositeAncestors,
   batchableConfig,
   collectBatchCandidate,
   collectTintedNodes,
+  compositeDescendantsBusy,
   getBatchableNodeIds,
   hideBatchedNode,
   hostsBusy,
   revealAllBatchedHolds,
   revealBatchedNode,
+  syncBatchedMeshHolds,
 } from './candidates'
 import { subscribeBatchReleases } from './release'
 import { NodeBatchStore } from './store'
@@ -55,10 +62,61 @@ const store = new NodeBatchStore(
  * Marks captured before the consuming systems (priority 2+) clear them — the
  * walls' `drainRebuiltWalls` ledger, done from the outside: a priority-1 pass
  * snapshots which nodes this frame touched. A dirty host cascades to the
- * batchable nodes it carries: a wall edit moves its doors and windows, a
- * cabinet run edit its modules, in level space without marking them.
+ * batchable nodes it carries, and each already-batched node is verified at
+ * priority 5 so unchanged rebuilds and unmoved hosts never release instances.
  */
-const changedNodes = new Set<string>()
+const dirtyCheckNodes = new Set<string>()
+/** Unconditional releases from interactions, rebuild notifications and composite-host cascades. */
+const forcedChangedNodes = new Set<string>()
+/** Transform, visibility and material-slot signature captured when each node joined its batch. */
+const nodeStateByNode = new Map<string, string>()
+
+function encodeNumericField(value: unknown): string {
+  if (typeof value === 'number') return String(value)
+  if (Array.isArray(value)) return value.join(',')
+  return ''
+}
+
+function encodeSlots(slots: unknown): string {
+  if (!slots || typeof slots !== 'object') return ''
+  const entries = Object.entries(slots as Record<string, unknown>)
+  if (entries.length === 0) return ''
+  entries.sort(([a], [b]) => (a < b ? -1 : a > b ? 1 : 0))
+  let out = ''
+  for (let i = 0; i < entries.length; i++) {
+    if (i > 0) out += ','
+    out += `${entries[i]![0]}=${String(entries[i]![1] ?? '')}`
+  }
+  return out
+}
+
+function encodeMaterialField(value: unknown): string {
+  if (value == null) return ''
+  if (typeof value === 'string' || typeof value === 'number' || typeof value === 'boolean') {
+    return String(value)
+  }
+  if (typeof value === 'object') {
+    const record = value as Record<string, unknown>
+    return `${String(record.preset ?? '')}:${String(record.color ?? '')}:${String(record.roughness ?? '')}:${String(record.metalness ?? '')}:${String(record.opacity ?? '')}`
+  }
+  return ''
+}
+
+function nodeBatchState(node: AnyNode | undefined): string {
+  if (!node) return ''
+  const record = node as Record<string, unknown>
+  return [
+    node.parentId ?? '',
+    node.visible !== false ? '1' : '0',
+    encodeNumericField(record.position),
+    encodeNumericField(record.rotation),
+    encodeNumericField(record.scale),
+    encodeSlots(record.slots),
+    encodeMaterialField(record.material),
+    encodeMaterialField(record.materialPreset),
+    encodeMaterialField(record.color),
+  ].join('|')
+}
 /** Scene containers: their children are organised under them, not carried by them. */
 const CONTAINER_TYPES = new Set(['level', 'building', 'site'])
 const surfaceLevelReadyAt = new Map<string, number>()
@@ -132,7 +190,9 @@ export function resetNodeBatchState() {
   visibilityFamily = undefined
   visibilityNodes = undefined
   releaseAll()
-  changedNodes.clear()
+  dirtyCheckNodes.clear()
+  forcedChangedNodes.clear()
+  nodeStateByNode.clear()
   surfaceLevelReadyAt.clear()
   staleNodes.clear()
   partialNodes.clear()
@@ -171,6 +231,7 @@ function publishBatchStats() {
 function releaseNode(nodeId: string) {
   partialNodes.delete(nodeId)
   leftoverNodes.delete(nodeId)
+  nodeStateByNode.delete(nodeId)
   store.release(nodeId)
   revealBatchedNode(nodeId)
 }
@@ -209,12 +270,13 @@ export function subscribeBatchInteractions(invalidate: () => void): () => void {
   const changed = (nodeId: string) => {
     const nodes = useScene.getState().nodes
     const ids = new Set<string>()
-    if (batchableConfig(nodes[nodeId as AnyNodeId])) ids.add(nodeId)
+    if (batchableConfig(nodes[nodeId as AnyNodeId]) || store.has(nodeId)) ids.add(nodeId)
     addBatchableDescendants(nodeId, nodes, ids)
+    addCompositeAncestors(nodeId, nodes, ids)
     if (ids.size === 0) return
     for (const id of ids) {
       releaseNode(id)
-      changedNodes.add(id)
+      forcedChangedNodes.add(id)
     }
     invalidate()
   }
@@ -238,9 +300,10 @@ export function subscribeBatchInteractions(invalidate: () => void): () => void {
   })
   const unsubscribePreviews = subscribeSlotPaintPreviews(changed)
   const unsubscribeReleases = subscribeBatchReleases(changed)
+  const unsubscribeRebuilds = subscribeNodeGeometryRebuilds(changed)
   const unsubscribeMaterials = registerMaterialCacheCleanup(() => {
     releaseAll()
-    for (const nodeId of getBatchableNodeIds()) changedNodes.add(nodeId)
+    for (const nodeId of getBatchableNodeIds()) forcedChangedNodes.add(nodeId)
     invalidate()
   })
   return () => {
@@ -248,6 +311,7 @@ export function subscribeBatchInteractions(invalidate: () => void): () => void {
     unsubscribeTransforms()
     unsubscribePreviews()
     unsubscribeReleases()
+    unsubscribeRebuilds()
     unsubscribeMaterials()
   }
 }
@@ -259,15 +323,41 @@ export function captureChangedNodes() {
   for (const id of dirty) {
     const node = nodes[id]
     if (!node) continue
-    if (batchableConfig(node)) changedNodes.add(id as string)
-    // The host edit moved what it carries in level space; their own marks may never come. A
+    if (batchableConfig(node)) dirtyCheckNodes.add(id as string)
+    // The host edit may move what it carries in level space; their own marks may never come. A
     // level, building or site carries nothing that way: its child list is bookkeeping (it changes
     // whenever furniture is re-parented), and cascading from it released the whole floor.
-    if (!CONTAINER_TYPES.has(node.type)) addBatchableDescendants(id as string, nodes, changedNodes)
+    if (!CONTAINER_TYPES.has(node.type))
+      addBatchableDescendants(id as string, nodes, dirtyCheckNodes)
+    addCompositeAncestors(id as string, nodes, forcedChangedNodes)
   }
 }
 
+const pendingBatch = pendingPerfWork('node-batches')
+let perfTinted: ReadonlySet<string> = new Set()
+let perfEmptyPending = false
+
 export function runBatchFrame(
+  invalidate: () => void,
+  wakeRef: { current: ReturnType<typeof setTimeout> | null },
+) {
+  let succeeded = false
+  try {
+    runBatchFrameImpl(invalidate, wakeRef)
+    succeeded = true
+  } finally {
+    if (PERF_OVERLAY_ENABLED)
+      pendingBatch.set(
+        succeeded &&
+          !batchingSuspended &&
+          (perfEmptyPending ||
+            surfaceLevelReadyAt.size > 0 ||
+            [...staleNodes].some((id) => !perfTinted.has(id) && !isSlotPaintPreviewActive(id))),
+      )
+  }
+}
+
+function runBatchFrameImpl(
   invalidate: () => void,
   wakeRef: { current: ReturnType<typeof setTimeout> | null },
 ) {
@@ -281,6 +371,7 @@ export function runBatchFrame(
       new Set(surfaceLevelReadyAt.keys()),
       staleNodes.size > 0 ? lastNodeChangeAtMs + NODE_BATCH_SETTLE_MS : 0,
     )
+    if (PERF_OVERLAY_ENABLED) perfEmptyPending = emptyPending
     if (emptyPending && !wakeRef.current) {
       wakeRef.current = setTimeout(() => {
         wakeRef.current = null
@@ -311,7 +402,7 @@ function processBatchFrame(
     else if (frameNow >= readyAt) surfaceLevelReadyAt.delete(level)
   }
 
-  let changed = changedNodes.size > 0
+  let changed = forcedChangedNodes.size > 0
 
   // A level-subtree remount (thumbnail capture, tool-state swings) replaces
   // the registry groups: batches die with the old groups and fresh sources
@@ -322,11 +413,45 @@ function processBatchFrame(
     changed = true
   }
 
-  for (const nodeId of changedNodes) {
+  for (const nodeId of forcedChangedNodes) {
     releaseNode(nodeId)
     staleNodes.add(nodeId)
   }
-  changedNodes.clear()
+  forcedChangedNodes.clear()
+
+  const currentDirty = useScene.getState().dirtyNodes
+  if (dirtyCheckNodes.size > 0) {
+    const deferredChecks: string[] = []
+    for (const nodeId of dirtyCheckNodes) {
+      if (!store.has(nodeId)) {
+        staleNodes.add(nodeId)
+        changed = true
+        continue
+      }
+      const node = sceneNodes[nodeId as AnyNodeId]
+      const stateChanged = nodeStateByNode.get(nodeId) !== nodeBatchState(node)
+      const candidate = stateChanged
+        ? null
+        : collectBatchCandidate(nodeId, { ignoreBatchedHold: true })
+      const sync =
+        stateChanged || !candidate ? 'changed' : store.syncUnchangedNode(nodeId, candidate)
+      if (sync === 'changed') {
+        releaseNode(nodeId)
+        staleNodes.add(nodeId)
+        changed = true
+      } else {
+        if (sync === 'mesh-refs-changed' && candidate) syncBatchedMeshHolds(candidate)
+        if (
+          currentDirty.has(nodeId as AnyNodeId) ||
+          hostsBusy(nodeId, sceneNodes, (hostId) => currentDirty.has(hostId as AnyNodeId))
+        ) {
+          deferredChecks.push(nodeId)
+        }
+      }
+    }
+    dirtyCheckNodes.clear()
+    for (const nodeId of deferredChecks) dirtyCheckNodes.add(nodeId)
+  }
 
   const viewer = useViewer.getState()
   if (
@@ -345,6 +470,7 @@ function processBatchFrame(
   }
 
   const tinted = collectTintedNodes(nodeIds)
+  if (PERF_OVERLAY_ENABLED) perfTinted = tinted
   for (const nodeId of tinted) {
     if (!store.has(nodeId)) continue
     releaseNode(nodeId)
@@ -364,11 +490,19 @@ function processBatchFrame(
   // A live override on a batched node — a collaborator's remote drag, a
   // programmatic move — has no local selection to tint it; the batch copy
   // would freeze at the join pose while the real meshes move.
-  for (const nodeId of useLiveNodeOverrides.getState().overrides.keys()) {
-    if (!store.has(nodeId)) continue
-    releaseNode(nodeId)
-    staleNodes.add(nodeId)
-    changed = true
+  const liveOverrides = useLiveNodeOverrides.getState().overrides
+  if (liveOverrides.size > 0) {
+    const affected = new Set<string>()
+    for (const nodeId of liveOverrides.keys()) {
+      affected.add(nodeId)
+      addCompositeAncestors(nodeId, sceneNodes, affected)
+    }
+    for (const id of affected) {
+      if (!store.has(id)) continue
+      releaseNode(id)
+      staleNodes.add(id)
+      changed = true
+    }
   }
 
   // A door/window whose animation record just appeared must draw its own
@@ -486,6 +620,15 @@ function processBatchFrame(
         sceneNodes,
         (hostId) => dirty.has(hostId as AnyNodeId) || isNodeRevealing(hostId),
       ) ||
+      compositeDescendantsBusy(
+        nodeId,
+        sceneNodes,
+        (descId) =>
+          dirty.has(descId as AnyNodeId) ||
+          isNodeRevealing(descId) ||
+          overrides.get(descId) !== undefined ||
+          useLiveTransforms.getState().get(descId) !== undefined,
+      ) ||
       overrides.get(nodeId) !== undefined ||
       useLiveTransforms.getState().get(nodeId) !== undefined ||
       isSlotPaintPreviewActive(nodeId)
@@ -526,6 +669,7 @@ function processBatchFrame(
       levelId: candidate.levelId,
       entries: joinedEntries,
     })
+    nodeStateByNode.set(candidate.nodeId, nodeBatchState(sceneNodes[candidate.nodeId as AnyNodeId]))
     if (joinedEntries.length < candidate.entries.length) partialNodes.add(candidate.nodeId)
   }
   staleNodes.clear()
@@ -561,6 +705,7 @@ export const NodeBatchSystem = () => {
 const NodeBatchSystemActive = () => {
   const invalidate = useThree((state) => state.invalidate)
   const wakeRef = useRef<ReturnType<typeof setTimeout> | null>(null)
+  useEffect(() => () => pendingBatch.set(false), [])
 
   useEffect(() => subscribeBatchInteractions(invalidate), [invalidate])
 

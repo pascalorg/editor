@@ -542,6 +542,10 @@ type EditorState = {
   setShowCeilings: (show: boolean) => void
   showRoofCeilings: boolean
   setShowRoofCeilings: (show: boolean) => void
+  // The 3D view draws every frame so ambient motion (wind, fans) keeps playing.
+  // Off, it draws only while something changes. Persisted.
+  keepMotion: boolean
+  setKeepMotion: (keep: boolean) => void
   // Development-only camera debug flag for inspecting underside geometry
   allowUndergroundCamera: boolean
   setAllowUndergroundCamera: (enabled: boolean) => void
@@ -628,6 +632,7 @@ type PersistedEditorLayoutState = Pick<
   | 'showWallsAbove'
   | 'showCeilings'
   | 'showRoofCeilings'
+  | 'keepMotion'
 >
 type PersistedEditorState = PersistedEditorUiState & PersistedEditorLayoutState
 
@@ -668,6 +673,7 @@ export const DEFAULT_PERSISTED_EDITOR_LAYOUT_STATE: PersistedEditorLayoutState =
   showWallsAbove: false,
   showCeilings: false,
   showRoofCeilings: true,
+  keepMotion: false,
 }
 
 const GRID_SNAP_STEPS: GridSnapStep[] = [0.5, 0.25, 0.1, 0.05]
@@ -932,6 +938,7 @@ export function normalizePersistedEditorLayoutState(
     showWallsAbove: state?.showWallsAbove === true,
     showCeilings: state?.showCeilings === true,
     showRoofCeilings: state?.showRoofCeilings !== false,
+    keepMotion: state?.keepMotion === true,
   }
 }
 
@@ -1608,6 +1615,8 @@ const useEditor = create<EditorState>()(
       setShowCeilings: (show) => set({ showCeilings: show }),
       showRoofCeilings: DEFAULT_PERSISTED_EDITOR_LAYOUT_STATE.showRoofCeilings,
       setShowRoofCeilings: (show) => set({ showRoofCeilings: show }),
+      keepMotion: DEFAULT_PERSISTED_EDITOR_LAYOUT_STATE.keepMotion,
+      setKeepMotion: (keep) => set({ keepMotion: keep }),
       allowUndergroundCamera: false,
       setAllowUndergroundCamera: (enabled) => set({ allowUndergroundCamera: enabled }),
       show2dVoronoi: false,
@@ -1719,6 +1728,7 @@ const useEditor = create<EditorState>()(
         showWallsAbove: state.showWallsAbove,
         showCeilings: state.showCeilings,
         showRoofCeilings: state.showRoofCeilings,
+        keepMotion: state.keepMotion,
       }),
       skipHydration: true,
     },

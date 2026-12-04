@@ -30,6 +30,7 @@ import {
   Color,
   CylinderGeometry,
   DoubleSide,
+  Euler,
   Float32BufferAttribute,
   type Group,
   Matrix4,
@@ -93,6 +94,21 @@ const MEASUREMENT_SURFACE_EXCLUDE_USER_DATA = { measurementSurface: false }
 // Tilt that stands a flat XZ-plane move cross up into a node's facing plane
 // (its local XY = a wall face) for `plane: 'node-normal'` handles.
 const NODE_NORMAL_TILT: [number, number, number] = [Math.PI / 2, 0, 0]
+
+const _frameQuaternion = new Quaternion()
+const _axisQuaternion = new Quaternion()
+const _frameEuler = new Euler()
+const _yAxis = new Vector3(0, 1, 0)
+
+function composeFrameRotation(
+  frame: readonly [number, number, number],
+  axisRotationY: number,
+): [number, number, number] {
+  _frameQuaternion.setFromEuler(_frameEuler.set(frame[0], frame[1], frame[2]))
+  _axisQuaternion.setFromAxisAngle(_yAxis, axisRotationY)
+  _frameEuler.setFromQuaternion(_frameQuaternion.multiply(_axisQuaternion))
+  return [_frameEuler.x, _frameEuler.y, _frameEuler.z]
+}
 
 function axisVector(axis: 'x' | 'y' | 'z', target: Vector3) {
   target.set(0, 0, 0)
@@ -223,6 +239,10 @@ export function NodeArrowHandles() {
   const isCurveReshape = useIsCurveReshape()
 
   const selectedId = selectedIds.length === 1 ? selectedIds[0] : activeRotateNodeId
+  // Handles follow the selected placement row or part when the kind has sub-targets.
+  const selectedSubId = useViewer((state) =>
+    selectedIds.length === 1 ? state.selectedSubId : null,
+  )
   const rawNode = useScene((state) => {
     if (!selectedId) return null
     return state.nodes[selectedId as AnyNodeId] ?? null
@@ -253,7 +273,7 @@ export function NodeArrowHandles() {
     if (!(node && def?.handles)) return null
     const all =
       typeof def.handles === 'function'
-        ? def.handles(node as never, descriptorSceneApi)
+        ? def.handles(node as never, descriptorSceneApi, { subId: selectedSubId })
         : (def.handles as HandleDescriptor[])
     return all.filter((descriptor) => {
       if (activeGroup)
@@ -266,7 +286,7 @@ export function NodeArrowHandles() {
       if ('shape' in descriptor && descriptor.shape === 'move-cross') return visible === true
       return visible !== false
     })
-  }, [node, def, descriptorSceneApi, activeGroup])
+  }, [node, def, descriptorSceneApi, activeGroup, selectedSubId])
 
   const shouldRender =
     Boolean(node && descriptors?.length) &&
@@ -288,7 +308,13 @@ export function NodeArrowHandles() {
   // (right local placements, wrong frame) until the resolve effect happened
   // to catch up. Remounting re-resolves both refs synchronously for the new
   // node, so the arrows land in the right place the instant it's selected.
-  return <NodeArrowHandlesForNode descriptors={descriptors} key={node.id} node={node} />
+  return (
+    <NodeArrowHandlesForNode
+      descriptors={descriptors}
+      key={`${node.id}${selectedSubId ?? ''}`}
+      node={node}
+    />
+  )
 }
 
 // Resolves the portal target + ride mesh chain. Descriptor-level `portal`
@@ -803,6 +829,15 @@ function LinearArrow({
   // For axis === 'y' we orient the chevron up. Z-rotation by π/2 then
   // Y-rotation chains via the parent <group> below.
   const rotationY = baseRotationY + axisRotationY
+  // A descriptor on a tilted sub-frame supplies that frame's full rotation; the
+  // axis turn composes inside it so the arrow points along its `dragAxis`.
+  const frameRotation =
+    descriptor.kind === 'linear-resize'
+      ? descriptor.placement.rotation?.(node, placementSceneApi)
+      : undefined
+  const arrowRotation = frameRotation
+    ? composeFrameRotation(frameRotation, axisRotationY)
+    : ([0, rotationY, 0] as [number, number, number])
 
   const activate = useHandleDrag({
     kind: 'drag',
@@ -1013,7 +1048,7 @@ function LinearArrow({
         indicatorRotation={innerRotation}
         onHoverChange={setIsHovered}
         onPointerDown={activate}
-        placement={{ position, rotation: [0, rotationY, 0], baseScale }}
+        placement={{ position, rotation: arrowRotation, baseScale }}
         shape="chevron"
         thin
       >

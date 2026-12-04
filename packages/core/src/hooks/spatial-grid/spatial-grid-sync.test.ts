@@ -695,8 +695,8 @@ describe('temporal writes update slab support dependencies', () => {
       expect(useScene.getState().dirtyNodes.has(item.id)).toBe(true)
       expect(elevation()).toBeCloseTo(expected)
       await Promise.resolve()
-      expect(useScene.getState().nodes[item.id]).toBe(item)
-      expect(useScene.getState().nodes[slab.id]).toBe(slab)
+      expect(useScene.getState().nodes[item.id]).toEqual(item)
+      expect(useScene.getState().nodes[slab.id]).toEqual(slab)
       for (const unaffected of [
         remote,
         interior,

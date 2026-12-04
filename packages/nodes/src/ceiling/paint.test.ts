@@ -149,7 +149,7 @@ test('a manual ceiling keeps its regions on itself', () => {
   expect((current(manual.id) as CeilingNode).regions?.[0]?.finish).toBe('library:red')
   paint(current(manual.id), 'region:own')
   expect((current(manual.id) as CeilingNode).regions).toBeUndefined()
-  expect(current(zone.id)).toBe(zone)
+  expect(current(zone.id)).toEqual(zone)
 })
 
 test('the hover preview swaps exactly the region mesh; erase shows the ceiling under it', () => {

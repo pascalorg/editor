@@ -44,6 +44,8 @@ type MeasurePayload = {
 /** Fields a kind needs beyond its schema defaults (mirrors core's node fixtures). */
 const REQUIRED_FIELDS: Record<string, Record<string, unknown>> = {
   'procedural-item': { recipe: shelfRecipe },
+  element: { bimClass: 'column', containedIn: null },
+  'element-type': { bimClass: 'column', shapeSource: { kind: 'none' } },
   beam: { start: [0, 0], end: [4, 0] },
   ceiling: {
     polygon: [
@@ -592,7 +594,12 @@ describe('measure in world space', () => {
     for (const node of minimalNodes()) {
       if (covered.has(node.type) || hosts[node.type]) continue
       covered.add(node.type)
+      if (node.type === 'element-type') {
+        patches.push({ op: 'create', node })
+        continue
+      }
       const host = hosts[hostOf[node.type] ?? ''] ?? level
+      if (node.type === 'element' && level.type === 'level') node.containedIn = level.id
       const data = node as Record<string, unknown>
       if (host.type === 'wall') data.wallId = host.id
       if (host.type === 'roof-segment') data.roofSegmentId = host.id

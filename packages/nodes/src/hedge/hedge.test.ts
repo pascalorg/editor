@@ -389,7 +389,7 @@ describe('a hedge in the scene', () => {
     const node = hedge({ gaps: [{ at: 4, width: 1 }] })
     useScene.setState({ nodes: { [site.id]: site, [node.id]: node } } as never)
     const session = hedgeFloorplanMoveTarget({
-      node,
+      node: useScene.getState().nodes[node.id as AnyNodeId],
       nodes: useScene.getState().nodes as Record<AnyNodeId, AnyNode>,
     } as never)
     // The first point is where the hedge is grabbed; it then follows the cursor from there.
@@ -402,7 +402,7 @@ describe('a hedge in the scene', () => {
         modifiers: { shiftKey: true, altKey: false, ctrlKey: false, metaKey: false },
       } as never)
 
-    expect(useScene.getState().nodes[node.id as AnyNodeId]).toBe(node)
+    expect(useScene.getState().nodes[node.id as AnyNodeId]).toEqual(node)
     expect(useLiveNodeOverrides.getState().get(node.id)).toMatchObject({
       path: [
         [3, 2],

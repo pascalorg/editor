@@ -1,5 +1,6 @@
 import { storedPlacementFrame } from '@pascal-app/core'
 import type { NodeRenderDefinition } from '../definition-contributions'
+import { staticBatchable } from '../shared/node-batch/batchable'
 import { buildPipeSegmentFloorplan } from './floorplan'
 import { buildPipeSegmentGeometry } from './geometry'
 import { PipeSegmentNode } from './schema'
@@ -32,6 +33,7 @@ export const pipeSegmentRenderDefinition: NodeRenderDefinition<typeof PipeSegmen
     system: 'waste',
   }),
   capabilities: {
+    batchable: staticBatchable,
     selectable: { hitVolume: 'bbox' },
     duplicable: true,
     deletable: true,

@@ -4,12 +4,10 @@ import {
   type AnyNode,
   type AnyNodeId,
   DEFAULT_LEVEL_HEIGHT,
-  deleteZone,
   emitter,
   formatLinearMeasurement,
   type Point,
   roomFloorElevation,
-  type StructureNodes,
   sceneRegistry,
   useScene,
 } from '@pascal-app/core'
@@ -128,26 +126,15 @@ export function startZoneRoomTransform(node: AnyNode, kind: RoomTransformKind): 
 }
 
 /**
- * Why the room's trash is off, or undefined when it can be deleted: a room
- * inside walls other rooms share has nothing of its own to remove.
- */
-export function roomDeleteBlockedReason(nodes: StructureNodes, zoneId: string) {
-  if (nodes[zoneId]?.type !== 'zone') return undefined
-  const plan = deleteZone(nodes, { zoneId, contents: 'keep' })
-  return plan.payload.mode === 'blocked' ? plan.conflicts?.[0]?.message : undefined
-}
-
-/**
  * The selected room's action pill — the node action menu every selection
  * gets, in a wall pill's order: Move, Rotate left / right (the Curve slot), the room's own
  * contribution where a wall shows Split (Divide), Duplicate,
- * Delete.
+ * Delete. Delete plans the room's removal only when pressed, so scene edits cost the pill
+ * nothing; a room it cannot remove says why under the pill.
  */
 export function RoomActionMenu({ room }: { room: RoomSelectionRecord }) {
   const zoneId = room.zoneId
   const levelId = room.key.levelId
-  const nodes = useScene((s) => s.nodes)
-  const deleteBlocked = useMemo(() => roomDeleteBlockedReason(nodes, zoneId), [nodes, zoneId])
   const pickUp = (kind: 'move' | 'duplicate') => (event: MouseEvent) => {
     event.stopPropagation()
     startRoomTransform(kind, roomTransformSource(room))
@@ -169,7 +156,6 @@ export function RoomActionMenu({ room }: { room: RoomSelectionRecord }) {
   return (
     <div className="flex flex-col items-center gap-1">
       <NodeActionMenu
-        deleteDisabledReason={deleteBlocked}
         deleteLabel={mezzanine ? 'Delete mezzanine' : 'Delete room'}
         onDelete={(event) => {
           event.stopPropagation()

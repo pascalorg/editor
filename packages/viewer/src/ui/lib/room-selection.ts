@@ -134,31 +134,33 @@ export function describeZoneOutline(levelId: string, zone: ZoneNode): RoomSelect
   }
 }
 
+/** What a slab, ceiling or zone is to a room: its floor, its ceiling, its zone, or nothing. */
+function candidateRole(
+  geometry: RoomSelectionGeometry,
+  node: AnyNode,
+): 'slab' | 'ceiling' | 'zone' | null {
+  const { zoneId } = geometry.key
+  if (node.type === 'zone') return node.id === zoneId ? 'zone' : null
+  if (node.type === 'ceiling') return node.zoneId === zoneId ? 'ceiling' : null
+  if (node.type !== 'slab') return null
+  if (geometry.mezzanine)
+    return node.support === 'open' && node.zoneIds?.includes(zoneId) ? 'slab' : null
+  return node.support !== 'open' &&
+    node.autoFromWalls &&
+    (polygonMatchesZoneFootprint(node.polygon, geometry.polygon) ||
+      geometry.clearPolygon.some(({ outer }) => polygonMatchesZoneFootprint(node.polygon, outer)))
+    ? 'slab'
+    : null
+}
+
 function describeRoom(
   geometry: RoomSelectionGeometry,
   candidates: readonly AnyNode[],
 ): RoomSelectionRecord {
-  const { clearPolygon } = geometry
-  const matches = (node: AnyNode) =>
-    (node.type === 'zone' || node.type === 'slab' || node.type === 'ceiling') &&
-    (polygonMatchesZoneFootprint(node.polygon, geometry.polygon) ||
-      clearPolygon.some(({ outer }) => polygonMatchesZoneFootprint(node.polygon, outer)))
-  const slab = geometry.mezzanine
-    ? candidates.find(
-        (node) =>
-          node.type === 'slab' &&
-          node.support === 'open' &&
-          !!node.zoneIds?.includes(geometry.key.zoneId),
-      )
-    : candidates.find(
-        (node) =>
-          node.type === 'slab' && node.support !== 'open' && node.autoFromWalls && matches(node),
-      )
-  const ceiling = candidates.find(
-    (node) => node.type === 'ceiling' && node.zoneId === geometry.key.zoneId,
-  )
+  const slab = candidates.find((node) => candidateRole(geometry, node) === 'slab')
+  const ceiling = candidates.find((node) => candidateRole(geometry, node) === 'ceiling')
   const zone = candidates.find(
-    (node): node is ZoneNode => node.type === 'zone' && node.id === geometry.key.zoneId,
+    (node): node is ZoneNode => candidateRole(geometry, node) === 'zone',
   )!
   return {
     ...geometry,
@@ -171,6 +173,90 @@ function describeRoom(
     ceilingId: ceiling?.id ?? null,
     ceilingName: ceiling ? ceiling.name || 'Ceiling' : null,
   }
+}
+
+type Point = readonly [number, number]
+
+function sameRing(a: readonly Point[], b: readonly Point[]): boolean {
+  if (a === b) return true
+  if (a.length !== b.length) return false
+  for (let i = 0; i < a.length; i++) {
+    const p = a[i]!
+    const q = b[i]!
+    if (p[0] !== q[0] || p[1] !== q[1]) return false
+  }
+  return true
+}
+
+function sameRings(a: readonly (readonly Point[])[], b: readonly (readonly Point[])[]): boolean {
+  return a === b || (a.length === b.length && a.every((ring, i) => sameRing(ring, b[i]!)))
+}
+
+function sameZoneOutline(a: ZoneNode, b: ZoneNode): boolean {
+  return a === b || (sameRing(a.polygon, b.polygon) && sameRings(a.holes ?? [], b.holes ?? []))
+}
+
+/** The fields of a slab, ceiling or zone that rooms are matched and described from. */
+function candidateSignature(node: AnyNode): string {
+  if (node.type === 'zone')
+    return JSON.stringify([
+      node.name,
+      node.polygon,
+      node.holes,
+      node.spaceRole,
+      node.enclosureStatus,
+      node.floor?.support,
+      node.boundaryWallIds,
+      node.boundarySeparatorIds,
+      node.seed,
+      node.hostZoneId,
+    ])
+  if (node.type === 'slab')
+    return JSON.stringify([node.name, node.polygon, node.support, node.autoFromWalls, node.zoneIds])
+  if (node.type === 'ceiling') return JSON.stringify([node.name, node.zoneId])
+  return ''
+}
+
+/** The same candidate for room matching and description (an undo replay mints equal copies). */
+function sameCandidate(a: AnyNode, b: AnyNode): boolean {
+  return (
+    a === b ||
+    (a.type === b.type &&
+      a.parentId === b.parentId &&
+      candidateSignature(a) === candidateSignature(b))
+  )
+}
+
+/**
+ * Two detected rooms describe the same room: same outline, same boundary spans,
+ * and the same walls along them (shape and mitred footprint), so their clear
+ * floor and area are the same.
+ */
+function sameTopologyRoom(a: TopologyRoom, b: TopologyRoom): boolean {
+  if (a === b) return true
+  if (a.id !== b.id || !sameRing(a.polygon, b.polygon) || !sameRings(a.holes, b.holes)) return false
+  if (a.spans.length !== b.spans.length) return false
+  for (let i = 0; i < a.spans.length; i++) {
+    const x = a.spans[i]!
+    const y = b.spans[i]!
+    if (
+      x.roomId !== y.roomId ||
+      x.boundaryId !== y.boundaryId ||
+      x.kind !== y.kind ||
+      x.face !== y.face ||
+      x.t0 !== y.t0 ||
+      x.t1 !== y.t1
+    )
+      return false
+    if (x.kind !== 'wall') continue
+    const wallA = a.context.walls.get(x.boundaryId)
+    const wallB = b.context.walls.get(x.boundaryId)
+    if (wallA ? !sameBoundary(wallA, wallB) : wallB) return false
+    const footprintA = a.context.wallFootprints.get(x.boundaryId)
+    const footprintB = b.context.wallFootprints.get(x.boundaryId)
+    if (footprintA ? !footprintB || !sameRing(footprintA, footprintB) : footprintB) return false
+  }
+  return true
 }
 
 type RoomHitIndex = Pick<
@@ -304,6 +390,11 @@ export class RoomSelectionIndex {
   private candidates: AnyNode[] = []
   private revision = -1
   private readonly roomsById = new Map<string, RoomSelectionGeometry>()
+  /** The detected room and zone each geometry was described from. */
+  private readonly sources = new WeakMap<
+    RoomSelectionGeometry,
+    { room: TopologyRoom; zone: ZoneNode }
+  >()
 
   roomAtPoint(_levelId: string, point: [number, number]): RoomSelectionGeometry | null {
     for (const room of this.geometry)
@@ -361,57 +452,124 @@ export class RoomSelectionIndex {
         node.parentId === this.levelId &&
         (node.type === 'slab' || node.type === 'ceiling' || node.type === 'zone'),
     )
-    const candidatesChanged =
-      candidates.length !== this.candidates.length ||
-      candidates.some((node, i) => node !== this.candidates[i])
-    if (!geometryChanged && !candidatesChanged) return this.records
-    if (geometryChanged || candidatesChanged) {
-      this.revision = topology?.revision ?? -1
-      const previous = new Map(this.geometry.map((room) => [room.key.zoneId, room]))
-      const matched = new Set<string>()
-      const zones = candidates
-        .filter(
-          (node): node is ZoneNode =>
-            node.type === 'zone' &&
-            node.spaceRole === 'room' &&
-            node.enclosureStatus !== 'open' &&
-            !isMezzanineZone(node),
-        )
-        .sort((a, b) => a.id.localeCompare(b.id))
-      this.geometry = (topology?.rooms ?? []).flatMap((room) => {
-        const boundaryIds = [...new Set(room.spans.map((span) => span.boundaryId))].sort().join('|')
-        const available = zones.filter((zone) => !matched.has(zone.id))
-        const zone =
-          available.find(
-            (node) =>
-              [...node.boundaryWallIds, ...node.boundarySeparatorIds].sort().join('|') ===
-              boundaryIds,
-          ) ??
-          available.find(
-            (node) =>
-              !!node.seed && containsPoint([{ outer: room.polygon, holes: room.holes }], node.seed),
-          )
-        if (!zone) return []
-        matched.add(zone.id)
-        return [
-          (!geometryChanged && previous.get(zone.id)) ||
-            describeRoomGeometry(this.levelId, room, zone),
-        ]
-      })
-      const context = topology?.rooms[0]?.context
-      if (context)
-        for (const zone of candidates) {
-          if (!isMezzanineZone(zone) || zone.spaceRole !== 'room') continue
-          const hosted =
-            zone.hostZoneId && this.geometry.some((room) => room.key.zoneId === zone.hostZoneId)
-          if (!hosted) continue
-          this.geometry.push(describeMezzanineGeometry(this.levelId, zone, context))
-        }
-      this.roomsById.clear()
-      for (const room of this.geometry) this.roomsById.set(room.id, room)
+    // The slabs, ceilings and zones that are new, gone or changed since the last update.
+    const changedCandidates: AnyNode[] = []
+    const before = new Map(this.candidates.map((node) => [node.id, node]))
+    for (const node of candidates) {
+      const old = before.get(node.id)
+      before.delete(node.id)
+      if (old && sameCandidate(old, node)) continue
+      changedCandidates.push(node)
+      if (old) changedCandidates.push(old)
     }
+    changedCandidates.push(...before.values())
+    if (!geometryChanged && changedCandidates.length === 0) {
+      this.candidates = candidates
+      return this.records
+    }
+    this.revision = topology?.revision ?? -1
+    const previous = new Map(this.geometry.map((room) => [room.key.zoneId, room]))
+    // Rooms whose outline, spans and walls are unchanged keep their clear floor and area.
+    const kept = new Set<RoomSelectionGeometry>()
+    const matched = new Set<string>()
+    const zones = candidates
+      .filter(
+        (node): node is ZoneNode =>
+          node.type === 'zone' &&
+          node.spaceRole === 'room' &&
+          node.enclosureStatus !== 'open' &&
+          !isMezzanineZone(node),
+      )
+      .sort((a, b) => a.id.localeCompare(b.id))
+    const zoneBoundaries = new Map(
+      zones.map((zone) => [
+        zone,
+        [...zone.boundaryWallIds, ...zone.boundarySeparatorIds].sort().join('|'),
+      ]),
+    )
+    this.geometry = (topology?.rooms ?? []).flatMap((room) => {
+      const boundaryIds = [...new Set(room.spans.map((span) => span.boundaryId))].sort().join('|')
+      const available = zones.filter((zone) => !matched.has(zone.id))
+      const zone =
+        available.find((node) => zoneBoundaries.get(node) === boundaryIds) ??
+        available.find(
+          (node) =>
+            !!node.seed && containsPoint([{ outer: room.polygon, holes: room.holes }], node.seed),
+        )
+      if (!zone) return []
+      matched.add(zone.id)
+      const old = previous.get(zone.id)
+      const source = old && this.sources.get(old)
+      let geometry: RoomSelectionGeometry
+      if (old && source && sameZoneOutline(source.zone, zone) && source.room === room) {
+        geometry = old
+        kept.add(geometry)
+      } else if (
+        old &&
+        source &&
+        !old.mezzanine &&
+        sameZoneOutline(source.zone, zone) &&
+        sameTopologyRoom(source.room, room)
+      ) {
+        // The same room in a new topology revision: take the new revision's frame, keep the rest.
+        geometry = {
+          ...room,
+          key: old.key,
+          boundaryWallIds: old.boundaryWallIds,
+          clearPolygon: old.clearPolygon,
+          area: old.area,
+          hitPolygon: [{ outer: room.polygon, holes: room.holes }],
+          mezzanine: null,
+        }
+        kept.add(geometry)
+      } else geometry = describeRoomGeometry(this.levelId, room, zone)
+      this.sources.set(geometry, { room, zone })
+      return [geometry]
+    })
+    const context = topology?.rooms[0]?.context
+    if (context)
+      for (const zone of candidates) {
+        if (!isMezzanineZone(zone) || zone.spaceRole !== 'room') continue
+        const hosted =
+          zone.hostZoneId && this.geometry.some((room) => room.key.zoneId === zone.hostZoneId)
+        if (!hosted) continue
+        const old = previous.get(zone.id)
+        const source = old && this.sources.get(old)
+        const reuse =
+          old?.mezzanine &&
+          old.context === context &&
+          old.mezzanine.hostZoneId === (zone.hostZoneId ?? '') &&
+          source &&
+          sameZoneOutline(source.zone, zone)
+        const geometry = reuse ? old : describeMezzanineGeometry(this.levelId, zone, context)
+        if (reuse) kept.add(geometry)
+        else this.sources.set(geometry, { room: geometry, zone })
+        this.geometry.push(geometry)
+      }
+    this.roomsById.clear()
+    for (const room of this.geometry) this.roomsById.set(room.id, room)
     this.candidates = candidates
-    this.records = this.geometry.map((room) => describeRoom(room, candidates))
+    // Only rooms whose geometry changed, or that a changed slab, ceiling or zone
+    // belongs to (before or after the change), are described again.
+    const previousRecords = new Map(this.records.map((record) => [record.zoneId, record]))
+    const records = this.geometry.map((room) => {
+      const old = previousRecords.get(room.key.zoneId)
+      if (
+        !old ||
+        !kept.has(room) ||
+        changedCandidates.some(
+          (node) =>
+            candidateRole(room, node) !== null || candidateRole(old.geometry, node) !== null,
+        )
+      )
+        return describeRoom(room, candidates)
+      return old.geometry === room ? old : { ...old, ...room, area: old.area, geometry: room }
+    })
+    if (
+      records.length !== this.records.length ||
+      records.some((record, i) => record !== this.records[i])
+    )
+      this.records = records
     return this.records
   }
 }

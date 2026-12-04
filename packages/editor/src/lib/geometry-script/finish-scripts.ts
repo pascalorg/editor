@@ -28,7 +28,11 @@ export async function compileAndStoreFinishScript(
     inputs: FinishScriptInputs
   },
 ): Promise<CompiledGeometryScript> {
-  const { glb, ...compiled } = await compileGeometryScriptInWorker({
+  const {
+    glb,
+    geometry: _geometry,
+    ...compiled
+  } = await compileGeometryScriptInWorker({
     code: input.code,
     params: input.params,
     inputs: input.inputs,

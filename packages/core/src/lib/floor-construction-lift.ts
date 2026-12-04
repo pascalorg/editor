@@ -1,3 +1,4 @@
+import { queryNodes } from '../runtime/node-queries'
 import type { AnyNode, SlabNode } from '../schema'
 import { sampleFenceCenterline } from '../systems/fence/fence-centerline'
 import { getWallCurveFrameAt } from '../systems/wall/wall-curve'
@@ -21,7 +22,7 @@ export function floorConstructionLift(
   const hit = cache.get(node)
   if (hit !== undefined) return hit
   let lift = 0
-  for (const base of Object.values(nodes)) {
+  for (const base of queryNodes<SlabNode>(nodes, { type: 'slab', parentId: node.parentId })) {
     if (
       base.type !== 'slab' ||
       base.plateRole !== 'base' ||

@@ -28,12 +28,13 @@ export function isGlassMaterial(material: THREE.Material | THREE.Material[]): bo
 }
 
 const isCollectiveBatch = (object: THREE.Object3D) =>
-  object.name === 'item-batch' || object.name === 'wall-batch'
+  (object.name === 'item-batch' || object.name === 'wall-batch') && !object.userData.nodeIds
 
 /**
  * Snapshot the registered owners in this scene. Kit instances inherit their semantic owner;
  * multi-node InstancedMesh/BatchedMesh producers may supply userData.nodeIds[instanceId].
- * Collective batches must first release their sources through the thumbnail capture lifecycle.
+ * Addressed collective batches supply nodeIds/subIds; legacy collective batches release their
+ * sources through the thumbnail capture lifecycle.
  */
 export function buildIdResolver(scene: THREE.Object3D) {
   const objects = new Set<THREE.Object3D>()
@@ -55,10 +56,12 @@ export function buildIdResolver(scene: THREE.Object3D) {
     return undefined
   }
   const resolve = (object: THREE.Object3D, instanceId = -1): number => {
+    // Addressed batch capacity and the batch container itself are not semantic targets.
+    const instanceIds = object.userData.nodeIds as readonly string[] | undefined
+    if (instanceIds && (instanceId < 0 || !instanceIds[instanceId])) return BACKGROUND_INDEX
     let cached = byObject.get(object)
     const known = cached?.get(instanceId)
     if (known !== undefined) return known
-    const instanceIds = object.userData.nodeIds as readonly string[] | undefined
     let nodeId = instanceId >= 0 && instanceIds ? instanceIds[instanceId] : ownerOf(object)
     let node = nodeId ? nodes[nodeId] : undefined
     const mesh = object as THREE.Mesh
@@ -87,13 +90,21 @@ export function buildIdResolver(scene: THREE.Object3D) {
             ? 'glass'
             : 'node'
     const semantic = kind === 'node' || kind === 'glass' ? nodeId : undefined
-    const key = `${kind}:${semantic ?? ''}`
+    const subId =
+      instanceId >= 0
+        ? (object.userData.subIds?.[instanceId] ??
+          object.userData.instanceKeys?.[instanceId] ??
+          object.userData.subId)
+        : object.userData.subId
+    const key = `${kind}:${semantic ?? ''}:${subId ?? ''}`
     let entry = byKey.get(key)
     if (!entry) {
       entry = {
         index: entries.length,
         kind,
-        ...(semantic ? { nodeId: semantic, nodeType: node?.type } : {}),
+        ...(semantic
+          ? { nodeId: semantic, nodeType: node?.type, ...(subId ? { subId } : {}) }
+          : {}),
       }
       entries.push(entry)
       byKey.set(key, entry)

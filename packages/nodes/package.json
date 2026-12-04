@@ -26,6 +26,11 @@
       "import": "./dist/agent-operations/index.js",
       "default": "./dist/agent-operations/index.js"
     },
+    "./geometry": {
+      "types": "./dist/geometry.d.ts",
+      "import": "./dist/geometry.js",
+      "default": "./dist/geometry.js"
+    },
     "./render": {
       "types": "./dist/render.d.ts",
       "import": "./dist/render.js",
@@ -45,6 +50,7 @@
     "build": "NODE_OPTIONS=--max-old-space-size=6144 tsc --build && bun ../../scripts/fix-node-esm-imports.ts dist",
     "dev": "tsc --build --watch",
     "test": "bun test",
+    "uniformity": "bun src/__tests__/uniformity-counts.ts",
     "prepublishOnly": "bun run build && bun test",
     "bench:elevator": "bun test ./src/elevator/__bench__/rendering.bench.tsx && bun ./src/elevator/__bench__/runtime.ts"
   },

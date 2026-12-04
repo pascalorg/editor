@@ -91,6 +91,8 @@ export type TileCells = {
   cells: Uint16Array
   /** Every cell of the tile itself holds the same value (no edge inside). */
   uniform: boolean
+  /** Immutable strip identity, retained when its exact raster inputs are unchanged. */
+  revision?: object
 }
 
 type Cluster = {
@@ -130,7 +132,7 @@ export class RoomMap {
   private atlasTilesW = 1
   private atlasTiles = 0
   private indexBytes = 0
-  private warnedOverflow = false
+  warnedOverflow = false
 
   readonly u = {
     origin: uniform(new Vector2()) as N,
@@ -153,16 +155,55 @@ export class RoomMap {
   }
   private levelData = new Float32Array(8)
 
+  private rows = new Map<string, { key: string; cells: Uint16Array }>()
+  reusedRows = 0
+  builtRows = 0
+
+  /** Transfer CPU state and texture values without replacing shader node identities. */
+  adopt(next: RoomMap) {
+    for (const key of Object.keys(next)) {
+      if (key === 'u' || key === 'roomAtNode') continue
+      ;(this as any)[key] = (next as any)[key]
+    }
+    for (const key of Object.keys(this.u) as (keyof typeof this.u)[]) {
+      const old = this.u[key].value
+      this.u[key].value = next.u[key].value
+      if (old instanceof DataTexture) old.dispose()
+    }
+  }
+
+  dispose() {
+    this.rows.clear()
+    for (const node of Object.values(this.u))
+      if (node.value instanceof DataTexture) node.value.dispose()
+  }
+
+  build(
+    levels: MapLevel[],
+    rooms: MapRoom[],
+    onTile?: (tile: TileCells) => void | Generator<void>,
+    walls: MapWalls[] = [],
+  ) {
+    for (const _ of this.buildSteps(levels, rooms, onTile, walls)) {
+      /* synchronous reference */
+    }
+  }
+
   /**
    * Rebuild from rooms. `onTile` sees every built tile (the doorway search walks room edges).
    * `walls` keep a room from growing out through them: a wall's far side stays outside.
    */
-  build(
+  *buildSteps(
     levels: MapLevel[],
     rooms: MapRoom[],
-    onTile?: (tile: TileCells) => void,
+    onTile?: (tile: TileCells) => void | Generator<void>,
     walls: MapWalls[] = [],
-  ) {
+    previous?: RoomMap,
+  ): Generator<void> {
+    this.builtRows = 0
+    this.reusedRows = 0
+    const previousRows = previous?.rows
+    this.rows = new Map()
     this.levels = levels.map((l) => ({ y: l.y, building: l.building, clusters: [] }))
     this.order = levels
       .map((_, i) => i)
@@ -186,6 +227,7 @@ export class RoomMap {
     // (walls at right angles agree) and weighted by length.
     const sums = Array.from({ length: buildings }, () => [0, 0] as [number, number])
     for (const room of rooms.slice(0, MAX_ROOMS)) {
+      yield
       const sum = sums[levels[room.level]?.building ?? -1]
       if (!sum) continue
       for (const ring of [room.polygon, ...(room.holes ?? [])])
@@ -217,18 +259,24 @@ export class RoomMap {
             holes: room.holes?.map((hole) => turned(hole, turn)),
           }
     })
-    const footprints = walls.map((wall) => {
+    const footprints: Array<ArrayLike<number>> = []
+    for (const wall of walls) {
+      yield
       const turn = turnOf(wall.level)
       const t = wall.triangles
-      if (turn === IDENTITY) return t
+      if (turn === IDENTITY) {
+        footprints.push(t)
+        continue
+      }
       const [cos, sin] = turn
       const out = new Float64Array(t.length)
       for (let k = 0; k + 1 < t.length; k += 2) {
         out[k] = t[k]! * cos + t[k + 1]! * sin
         out[k + 1] = t[k + 1]! * cos - t[k]! * sin
+        if (k % 384 === 0) yield
       }
-      return out
-    })
+      footprints.push(out)
+    }
 
     // Site origin on the tile grid; every rect below is in whole tiles from it.
     let minX = Number.POSITIVE_INFINITY
@@ -273,11 +321,13 @@ export class RoomMap {
     // Wall triangles per level and tile row (a row's strip reaches a margin into the next rows).
     const wallRows: Map<number, number[]>[] = levels.map(() => new Map())
     const reach = MARGIN * CELL + WALL_REACH
-    walls.forEach((wall, wi) => {
+    for (const [wi, wall] of walls.entries()) {
+      yield
       const rows = wallRows[wall.level]
-      if (!rows) return
+      if (!rows) continue
       const t = footprints[wi]!
       for (let k = 0; k + 5 < t.length; k += 6) {
+        if (k % 384 === 0) yield
         const zMin = Math.min(t[k + 1]!, t[k + 3]!, t[k + 5]!)
         const zMax = Math.max(t[k + 1]!, t[k + 3]!, t[k + 5]!)
         const r0 = Math.floor((zMin - reach - this.originZ) / TILE_M)
@@ -288,7 +338,7 @@ export class RoomMap {
           else rows.set(r, [wi, k])
         }
       }
-    })
+    }
 
     // Where rooms overlap (an automatic room under drawn ones, a unit around its rooms), the
     // smallest wins: rasterized last, so each level's rooms go largest first.
@@ -348,27 +398,49 @@ export class RoomMap {
           const cj0 = tz * TILE - MARGIN
           const x0 = this.originX + ci0 * CELL
           const z0 = this.originZ + cj0 * CELL
-          strip.fill(0)
-          for (const ri of [...inRow].sort((a, b) => area[b]! - area[a]! || a - b))
-            rasterize(used[ri]!, ri + 1, strip, stride, rowH, x0, z0)
-          // Growth only fills empty cells: inside a big room there are none.
-          if (strip.includes(0)) {
-            const rowWalls = wallRows[li]!.get(tz)
-            if (rowWalls) {
-              wallStrip.fill(0)
-              for (let w = 0; w < rowWalls.length; w += 2)
-                markWall(
-                  footprints[rowWalls[w]!]!,
-                  rowWalls[w + 1]!,
-                  wallStrip,
-                  stride,
-                  rowH,
-                  x0,
-                  z0,
-                )
+          const rowWalls = wallRows[li]!.get(tz)
+          const orderedRooms = [...inRow].sort((a, b) => area[b]! - area[a]! || a - b)
+          // Include exact dependencies, not a lossy hash: overlapping rooms and moved walls
+          // must invalidate both sides of the boundary, including the dilation margin.
+          const wallValues: number[] = []
+          if (rowWalls)
+            for (let w = 0; w < rowWalls.length; w += 2) {
+              const values = footprints[rowWalls[w]!]!,
+                at = rowWalls[w + 1]!
+              for (let k = at; k < at + 6; k++) wallValues.push(values[k]!)
             }
-            dilate(strip, scratch, stride, rowH, rowWalls ? wallStrip : undefined)
+          const key = JSON.stringify([orderedRooms.map((ri) => [ri, used[ri]]), wallValues])
+          const address = `${li}|${x0}|${z0}|${stride}`
+          const cached = previousRows?.get(address)
+          if (cached?.key === key) {
+            strip.set(cached.cells)
+            this.rows.set(address, cached)
+            this.reusedRows++
+          } else {
+            strip.fill(0)
+            for (const ri of orderedRooms) rasterize(used[ri]!, ri + 1, strip, stride, rowH, x0, z0)
+            // Growth only fills empty cells: inside a big room there are none.
+            if (strip.includes(0)) {
+              if (rowWalls) {
+                wallStrip.fill(0)
+                for (let w = 0; w < rowWalls.length; w += 2)
+                  markWall(
+                    footprints[rowWalls[w]!]!,
+                    rowWalls[w + 1]!,
+                    wallStrip,
+                    stride,
+                    rowH,
+                    x0,
+                    z0,
+                  )
+              }
+              dilate(strip, scratch, stride, rowH, rowWalls ? wallStrip : undefined)
+            }
+
+            this.rows.set(address, { key, cells: strip.slice() })
+            this.builtRows++
           }
+          yield
           for (let tx = tx0; tx <= tx1; tx++) {
             const t = (tz - tz0) * cluster.tw + (tx - tx0)
             if (!buckets[t]!.length) continue
@@ -399,7 +471,7 @@ export class RoomMap {
               detailTiles.push(tile)
               cluster.entries[t] = -detailTiles.length
             }
-            onTile?.({
+            const visits = onTile?.({
               level: li,
               ci0,
               cj0,
@@ -411,7 +483,10 @@ export class RoomMap {
               j0: MARGIN,
               cells: strip,
               uniform: same,
+              revision: this.rows.get(address),
             })
+            if (visits) yield* visits
+            yield
           }
         }
       }
@@ -423,7 +498,7 @@ export class RoomMap {
     const atlasRows = Math.max(1, Math.ceil(detailTiles.length / atlasTilesW))
     const aw = atlasTilesW * TILE
     this.atlas = new Uint8Array(aw * atlasRows * TILE * 2)
-    detailTiles.forEach((tile, a) => {
+    for (const [a, tile] of detailTiles.entries()) {
       const ox = (a % atlasTilesW) * TILE
       const oz = Math.floor(a / atlasTilesW) * TILE
       for (let j = 0; j < TILE; j++)
@@ -433,7 +508,8 @@ export class RoomMap {
           this.atlas[k] = v & 255
           this.atlas[k + 1] = v >> 8
         }
-    })
+      yield
+    }
 
     // Directory: per cell, the buildings whose clusters reach it (coarser cells on vast sites).
     // On the world axes: each cluster's rect, turned back, as a world box.
@@ -460,6 +536,7 @@ export class RoomMap {
             box.z1 = Math.max(box.z1, z)
           }
         boxes.push(box)
+        yield
       }
     }
     this.dirX = boxes.reduce((min, box) => Math.min(min, box.x0), Number.POSITIVE_INFINITY)
@@ -487,9 +564,10 @@ export class RoomMap {
         ) {
           const list = this.dirLists[dz * this.dirW + dx]!
           if (!list.includes(box.building)) list.push(box.building)
+          yield
         }
 
-    this.upload()
+    yield* this.upload()
   }
 
   /** CPU lookup in assembled space (same rule as the shader). */
@@ -586,7 +664,7 @@ export class RoomMap {
     return { atlasTiles: this.atlasTiles, dirW: this.dirW, dirH: this.dirH }
   }
 
-  private upload() {
+  private *upload(): Generator<void> {
     // index: [directory cells] [directory lists] [clusters, 2 texels] [entries]
     const dirCells = this.dirW * this.dirH
     const listTexels = this.dirLists.reduce((s, l) => s + l.length, 0)
@@ -603,7 +681,7 @@ export class RoomMap {
       console.warn('[daylight] room map index exceeds the device texture limit')
     const index = new Float32Array(indexW * rows * 4)
     let list = dirCells
-    this.dirLists.forEach((buildings, c) => {
+    for (const [c, buildings] of this.dirLists.entries()) {
       index[c * 4] = list
       index[c * 4 + 1] = buildings.length
       for (const b of buildings) {
@@ -611,19 +689,24 @@ export class RoomMap {
         index.set([start, count, ...this.turns[b]!], list * 4)
         list++
       }
-    })
+      if (c % 128 === 0) yield
+    }
     const clusterStart = new Array<number>(this.levels.length).fill(0)
     let cluster = list
     let entry = list + clusterCount * 2
-    this.levels.forEach((l, li) => {
+    for (const [li, l] of this.levels.entries()) {
       clusterStart[li] = cluster
       for (const c of l.clusters) {
         index.set([c.tx0, c.tz0, c.tw, c.th, entry, 0, 0, 0], cluster * 4)
-        for (let k = 0; k < c.entries.length; k++) index[(entry + k) * 4] = c.entries[k]!
+        for (let k = 0; k < c.entries.length; k++) {
+          index[(entry + k) * 4] = c.entries[k]!
+          if (k % 256 === 0) yield
+        }
         entry += c.entries.length
         cluster += 2
       }
-    })
+      yield
+    }
     this.indexBytes = index.byteLength
 
     // levels (GPU order): [liveY, clusterStart, clusterCount, 0] [0, 0, offset, flags]
@@ -636,7 +719,9 @@ export class RoomMap {
 
     const aw = this.atlasTilesW * TILE
     replace(this.u.index, floatTexture(index, indexW, rows))
+    yield
     replace(this.u.levels, floatTexture(this.levelData, LEVEL_W, levelRows))
+    yield
     replace(this.u.atlas, byteTexture(this.atlas, aw, this.atlas.length / 2 / aw))
     ;(this.u.origin.value as Vector2).set(this.originX, this.originZ)
     ;(this.u.dirOrigin.value as Vector2).set(this.dirX, this.dirZ)

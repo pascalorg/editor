@@ -11,6 +11,7 @@ import {
   type RenderTarget,
   type WebGPURenderer,
 } from 'three/webgpu'
+import { daylightAdaptationAlpha } from '../../lib/daylight/adaptation'
 import type { DaylightAtmosphereSource } from '../../lib/daylight/look'
 import { installDaylightMaterialHooks } from '../../lib/daylight/material-hooks'
 import { restoreLampEmitters } from '../../lib/daylight/room-scene'
@@ -24,6 +25,7 @@ import {
   solarLight,
 } from '../../lib/daylight/solar'
 import { useDaylightSite } from '../../lib/daylight/use-daylight-site'
+import { pendingPerfWork } from '../../lib/perf-pending-work'
 import useViewer, { type RenderQuality } from '../../store/use-viewer'
 import { SceneAtmosphere } from './scene-atmosphere'
 import { useDaylightRooms } from './use-daylight-rooms'
@@ -146,6 +148,10 @@ export function DaylightAtmosphere() {
   const solar = useRef<SolarLight | null>(null)
   const meter = useRef({ ev: 0, keyE: 0, night: 0, skyLum: 0, outdoor: new Color(1, 1, 1) })
   const wbTarget = useMemo(() => new Vector3(1, 1, 1), [])
+  const easingRef = useRef<ReturnType<typeof pendingPerfWork> | null>(null)
+  easingRef.current ??= pendingPerfWork('daylight-easing')
+  const easing = easingRef.current
+  useEffect(() => () => easing.set(false), [easing])
   useDaylightRooms()
 
   // Materials attach their daylight hooks for this renderer only (thumbnail canvases elsewhere
@@ -306,65 +312,78 @@ export function DaylightAtmosphere() {
     [environment],
   )
 
-  useFrame(({ camera }, delta) => {
-    const dt = Math.min(delta, 0.1)
-    // The ground must be fully fogged before the far plane clips it (no hard horizon line).
-    source.fogEnd = Math.min(FOG_END, camera.far * 0.9)
-    source.fogStart = Math.min(FOG_START, source.fogEnd * 0.1)
-    ;(sky.cloudTime.value as number) += dt
-    // Metered exposure: the irradiance where the camera stands — outside: sun + sky; inside a
-    // room: its windows + bounce + lamps — exposed towards mid-grey with partial adaptation (dark
-    // scenes stay a bit dark), up to +2 EV indoors.
-    const { room, inside } = daylightRooms.isEnclosedAt(camera.position)
-    daylightUniforms.cameraOutside.value = inside ? 0 : 1
-    const skyE = Math.PI * 0.45 * luminance(sky.radianceCpu(UP)) * ENV_INTENSITY
-    // Outside, the lit rooms in view count too: a cutaway of lamplit rooms exposes for them.
-    const viewed = inside
-      ? { sceneE: daylightRooms.meter(room, skyE), roomsE: 0, illuminant: null }
-      : daylightRooms.viewedMeter(
-          camera,
-          meter.current.keyE + skyE,
-          skyE,
-          meter.current.outdoor,
-          meter.current.skyLum,
+  useFrame(({ camera, invalidate }, delta) => {
+    try {
+      const dt = Math.min(delta, 0.1)
+      const adaptation = daylightAdaptationAlpha(delta)
+      // The ground must be fully fogged before the far plane clips it (no hard horizon line).
+      source.fogEnd = Math.min(FOG_END, camera.far * 0.9)
+      source.fogStart = Math.min(FOG_START, source.fogEnd * 0.1)
+      ;(sky.cloudTime.value as number) += dt
+      // Metered exposure: the irradiance where the camera stands — outside: sun + sky; inside a
+      // room: its windows + bounce + lamps — exposed towards mid-grey with partial adaptation (dark
+      // scenes stay a bit dark), up to +2 EV indoors.
+      const { room, inside } = daylightRooms.isEnclosedAt(camera.position)
+      daylightUniforms.cameraOutside.value = inside ? 0 : 1
+      const skyE = Math.PI * 0.45 * luminance(sky.radianceCpu(UP)) * ENV_INTENSITY
+      // Outside, the lit rooms in view count too: a cutaway of lamplit rooms exposes for them.
+      const viewed = inside
+        ? { sceneE: daylightRooms.meter(room, skyE), roomsE: 0, illuminant: null }
+        : daylightRooms.viewedMeter(
+            camera,
+            meter.current.keyE + skyE,
+            skyE,
+            meter.current.outdoor,
+            meter.current.skyLum,
+          )
+      const meterEV = (E: number, max: number, bias = 0) =>
+        MathUtils.clamp(Math.log2(METER_REF / Math.max(E, 1e-4)) * 0.6 + bias, -0.5, max)
+      const indoorEV = (E: number) => meterEV(E, INTERIOR_EV, INTERIOR_BIAS_EV)
+      const target = inside ? indoorEV(viewed.sceneE) : meterEV(viewed.sceneE, 2.2)
+      meter.current.ev += (target - meter.current.ev) * adaptation
+      source.exposure = 2 ** meter.current.ev
+      // Glows (window panes, lamp shades) stay out of the night exposure lift.
+      daylightUniforms.glowComp.value = 1 / 2 ** Math.max(0, meter.current.ev - 0.5)
+      daylightUniforms.emitterExpInv.value = 1 / source.exposure
+      // Lamp light seen from outside gives back most of the exposure it gets above what those rooms
+      // meter at from inside (back to 1 indoors), so lit rooms look from out there as they do in them.
+      const lampView =
+        inside || viewed.roomsE <= 0
+          ? 1
+          : 2 ** (-LAMP_VIEW_COMP * Math.max(0, meter.current.ev - indoorEV(viewed.roomsE)))
+      const shown = daylightRooms.lampView.value as number
+      daylightRooms.lampView.value = shown + (lampView - shown) * adaptation
+      // Eye-like chromatic adaptation (von Kries): divide out the illuminant where the camera is,
+      // partially (golden hour and lamplight keep some warmth), luminance-preserving; a bit less
+      // at night (moonlight stays blue-ish).
+      // Outside, the eye adapts towards the lit rooms in view too (by their pull on the meter).
+      const illum =
+        (inside
+          ? daylightRooms.roomIlluminant(room, meter.current.outdoor, meter.current.skyLum)
+          : viewed.illuminant) ?? meter.current.outdoor
+      const L = luminance(illum)
+      if (L > 1e-5) {
+        const k = WHITE_BALANCE * (1 - 0.35 * meter.current.night)
+        wbTarget.set(
+          MathUtils.lerp(1, L / Math.max(illum.r, 1e-4), k),
+          MathUtils.lerp(1, L / Math.max(illum.g, 1e-4), k),
+          MathUtils.lerp(1, L / Math.max(illum.b, 1e-4), k),
         )
-    const meterEV = (E: number, max: number, bias = 0) =>
-      MathUtils.clamp(Math.log2(METER_REF / Math.max(E, 1e-4)) * 0.6 + bias, -0.5, max)
-    const indoorEV = (E: number) => meterEV(E, INTERIOR_EV, INTERIOR_BIAS_EV)
-    const target = inside ? indoorEV(viewed.sceneE) : meterEV(viewed.sceneE, 2.2)
-    meter.current.ev += (target - meter.current.ev) * Math.min(1, dt * 3)
-    source.exposure = 2 ** meter.current.ev
-    // Glows (window panes, lamp shades) stay out of the night exposure lift.
-    daylightUniforms.glowComp.value = 1 / 2 ** Math.max(0, meter.current.ev - 0.5)
-    daylightUniforms.emitterExpInv.value = 1 / source.exposure
-    // Lamp light seen from outside gives back most of the exposure it gets above what those rooms
-    // meter at from inside (back to 1 indoors), so lit rooms look from out there as they do in them.
-    const lampView =
-      inside || viewed.roomsE <= 0
-        ? 1
-        : 2 ** (-LAMP_VIEW_COMP * Math.max(0, meter.current.ev - indoorEV(viewed.roomsE)))
-    const shown = daylightRooms.lampView.value as number
-    daylightRooms.lampView.value = shown + (lampView - shown) * Math.min(1, dt * 3)
-    // Eye-like chromatic adaptation (von Kries): divide out the illuminant where the camera is,
-    // partially (golden hour and lamplight keep some warmth), luminance-preserving; a bit less
-    // at night (moonlight stays blue-ish).
-    // Outside, the eye adapts towards the lit rooms in view too (by their pull on the meter).
-    const illum =
-      (inside
-        ? daylightRooms.roomIlluminant(room, meter.current.outdoor, meter.current.skyLum)
-        : viewed.illuminant) ?? meter.current.outdoor
-    const L = luminance(illum)
-    if (L > 1e-5) {
-      const k = WHITE_BALANCE * (1 - 0.35 * meter.current.night)
-      wbTarget.set(
-        MathUtils.lerp(1, L / Math.max(illum.r, 1e-4), k),
-        MathUtils.lerp(1, L / Math.max(illum.g, 1e-4), k),
-        MathUtils.lerp(1, L / Math.max(illum.b, 1e-4), k),
-      )
-      wbTarget.clampScalar(0.5, 2)
-      wbTarget.divideScalar(0.2126 * wbTarget.x + 0.7152 * wbTarget.y + 0.0722 * wbTarget.z)
+        wbTarget.clampScalar(0.5, 2)
+        wbTarget.divideScalar(0.2126 * wbTarget.x + 0.7152 * wbTarget.y + 0.0722 * wbTarget.z)
+      }
+      source.whiteBalance.lerp(wbTarget, adaptation)
+      // An on-demand loop keeps drawing until exposure, lamp compensation and white balance settle.
+      const adapting =
+        Math.abs(target - meter.current.ev) > 0.01 ||
+        Math.abs(lampView - (daylightRooms.lampView.value as number)) > 0.005 ||
+        source.whiteBalance.distanceToSquared(wbTarget) > 1e-5
+      easing.set(adapting)
+      if (adapting) invalidate()
+    } catch (error) {
+      easing.set(false)
+      throw error
     }
-    source.whiteBalance.lerp(wbTarget, Math.min(1, dt * 2))
   }, -2)
 
   return <SceneAtmosphere source={source} />

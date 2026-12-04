@@ -5,7 +5,7 @@ import {
   storedPlacementFrame,
 } from '@pascal-app/core'
 import type { NodeRenderDefinition } from '../definition-contributions'
-import { perNodeGeometryBatchable } from '../shared/node-batch/batchable'
+import { staticBatchable } from '../shared/node-batch/batchable'
 import { blockFaceHost } from './face-host'
 import { buildBlockFloorplan } from './floorplan'
 import { buildBlockGeometry } from './geometry'
@@ -82,7 +82,7 @@ export const blockRenderDefinition: NodeRenderDefinition<typeof BlockNode> & { k
     slotNames: { body: 'Body' },
   }),
   capabilities: {
-    batchable: perNodeGeometryBatchable,
+    batchable: staticBatchable,
     selectable: { hitVolume: 'bbox' },
     surfaces: {
       hosting: blockSurfaceProvider,

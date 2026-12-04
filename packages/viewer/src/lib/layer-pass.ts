@@ -192,6 +192,7 @@ export class LayerPassNode extends PassNode {
     private readonly mainPass: PassNode,
   ) {
     super(PassNode.COLOR, index.source, camera)
+    this.renderTarget.texture.name = 'PascalLayer'
     // A scene view, not cloned meshes: callbacks, environment, fog, materials,
     // skeletons and world matrices retain their original owners and values.
     this.scene = new Proxy(index.source, {

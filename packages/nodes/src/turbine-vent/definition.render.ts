@@ -4,6 +4,7 @@ import {
   turbineVentSlots,
 } from '@pascal-app/core'
 import type { NodeRenderDefinition } from '../definition-contributions'
+import { turbineVentBatchable } from '../shared/node-batch/batchable'
 import { buildTurbineVentFloorplan } from './floorplan'
 import { TurbineVentNode } from './schema'
 
@@ -32,6 +33,7 @@ export const turbineVentRenderDefinition: NodeRenderDefinition<typeof TurbineVen
     // slope — no `buildCut`, just the dirty cascade so the parent roof's
     // merged shell rebuilds when the vent moves / resizes.
     roofAccessory: {},
+    batchable: turbineVentBatchable,
   },
   rendersChildren: false,
   renderer: {

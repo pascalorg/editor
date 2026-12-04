@@ -172,10 +172,11 @@ describe('a room floor owner (legacy floors)', () => {
     const layered = { ...graph, [top.id]: top }
     expect(roomFloorOwner(layered, shedId)?.id).toBe(top.id)
     useScene.setState({ nodes: layered as never })
+    const beforeRefused = nodes()[shedId]
     const refused = setRoomRelativeFloorHeight(shedId, 0.5)
     expect(refused.status).toBe('conflict')
     expect(refused.status === 'conflict' && refused.message).toContain('Slab 4')
-    expect(nodes()[shedId]).toBe(layered[shedId]!)
+    expect(nodes()[shedId]).toBe(beforeRefused)
     // Thickness reaches the slab the room visibly stands on.
     expect(applyRoomFloorConstruction(shedId, { thickness: 0.2 })).toBeNull()
     expect((nodes()[top.id] as SlabNode).thickness).toBeCloseTo(0.2)
@@ -478,11 +479,11 @@ describe('floor footprints', () => {
     drag.preview(0.6)
     expect(drag.commit(0)).toBeNull()
     expect(history()).toBe(0)
-    expect(nodes()[house.id]).toBe(origin[house.id])
+    expect(nodes()[house.id]).toEqual(origin[house.id])
     const cancelled = beginFootprintHeightPreview(house.id)
     cancelled.preview(0.3)
     cancelled.cancel()
-    expect(nodes()[house.id]).toBe(origin[house.id])
+    expect(nodes()[house.id]).toEqual(origin[house.id])
     expect(history()).toBe(0)
   })
 

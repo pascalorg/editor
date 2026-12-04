@@ -18,6 +18,7 @@ import { useFrame } from '@react-three/fiber'
 import { useCallback, useEffect, useRef, useState, useSyncExternalStore } from 'react'
 import { Box3, type Object3D, Vector3 } from 'three'
 import { DustPool, emitAlongBase, emitAroundFoot } from '../../lib/construction-dust'
+import { requestViewerFrame } from '../../lib/frame-demand'
 import { SCENE_LAYER } from '../../lib/layers'
 import {
   type ChangeCandidate,
@@ -76,6 +77,7 @@ import {
   setRevealWipe,
 } from '../../lib/reveal-wipe'
 import useViewer from '../../store/use-viewer'
+import { invalidateRoomGeometry } from '../geometry/geometry-rebuild-notifications'
 import { releaseLevel, setHeldLevelY } from '../level/level-hold'
 import { getLevelPresentationY } from '../level/level-utils'
 import { ConstructionDust } from './construction-dust'
@@ -513,7 +515,10 @@ function released(candidate: RevealCandidate) {
   notifyPending(candidate.id)
   if (candidate.style !== 'cut') return
   const hostId = useScene.getState().nodes[candidate.id as AnyNodeId]?.parentId as AnyNodeId | null
-  if (hostId) useScene.getState().markDirty(hostId)
+  if (hostId) {
+    invalidateRoomGeometry(hostId)
+    useScene.getState().markDirty(hostId)
+  }
 }
 
 function subscribePending(id: string, listener: () => void): () => void {
@@ -2778,6 +2783,9 @@ export function ConstructionReveal({
     request = requestAnimationFrame(step)
     return () => cancelAnimationFrame(request)
   }, [renderPaused])
+
+  // A reveal notifies on each tick it is still working: it keeps an on-demand loop drawing.
+  useEffect(() => subscribeRevealTicks(() => requestViewerFrame('reveal')), [])
 
   useFrame((_, delta) => {
     clockRef.current += Math.min(MAX_STEP_MS, delta * 1000)

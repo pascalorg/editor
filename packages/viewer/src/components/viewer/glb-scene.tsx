@@ -39,6 +39,7 @@ import { acceleratedRaycast, computeBoundsTree, disposeBoundsTree } from 'three-
 import { useGLTFKTX2 } from '../../hooks/use-gltf-ktx2'
 import { createDaylightGroundMaterial, DAYLIGHT_PARCEL } from '../../lib/daylight/ground'
 import { isDaylightAtmosphere } from '../../lib/daylight/look'
+import { notifyRoomMaterialsChanged } from '../../lib/daylight/material-events'
 import { type GlbMerge, mergeBakedStatic } from '../../lib/glb-merge'
 import { setSurfaceRaycastLayers } from '../../lib/layers'
 import { createSurfaceRoleMaterial } from '../../lib/materials'
@@ -464,6 +465,7 @@ export function GlbScene({
       })
     })
     for (const batch of mergeRef.current?.batches ?? []) applyBatchLook(batch, textures, sceneTheme)
+    notifyRoomMaterialsChanged(gltf.scene)
   }, [gltf.scene, textures, sceneTheme, mergeVersion])
 
   // Baked meshes take part in the sun's shadows (the bake carries no shadow flags). Transparent

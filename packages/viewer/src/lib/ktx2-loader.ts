@@ -10,6 +10,7 @@ import {
 // LottieLoader/TTFLoader, whose CDN URL imports (`lottie-web`, `opentype.js`)
 // crash bun's test runtime for every consumer of the viewer barrel.
 import { KTX2Loader } from 'three/examples/jsm/loaders/KTX2Loader.js'
+import { pendingPerfWork } from './perf-pending-work'
 import { getViewerConfig } from './viewer-config'
 
 /** The private KTX2Loader surface this module relies on (stable across three
@@ -54,6 +55,7 @@ export function ktx2TextureLoadState(): { pending: number; failed: number } {
  * textures have no alignment requirement.
  */
 class AlignmentSafeKTX2Loader extends KTX2Loader {
+  private readonly perfLoads = new Set<ReturnType<typeof pendingPerfWork>>()
   private rgbaFallback: KTX2Loader | null = null
 
   override load(
@@ -62,9 +64,14 @@ class AlignmentSafeKTX2Loader extends KTX2Loader {
     onProgress?: (event: ProgressEvent) => void,
     onError?: (error: unknown) => void,
   ): void {
+    const pending = pendingPerfWork('ktx2-textures')
+    pending.set(true)
+    this.perfLoads.add(pending)
     const token = Symbol(url)
     pendingTextureLoads.add(token)
     const settle = (failed: boolean) => {
+      pending.set(false)
+      this.perfLoads.delete(pending)
       pendingTextureLoads.delete(token)
       // A later successful request cannot repair a GLTF already resolved with
       // a missing texture. Keep failures conservative for this shared cache.
@@ -78,14 +85,10 @@ class AlignmentSafeKTX2Loader extends KTX2Loader {
           onLoad?.(texture)
         },
         onProgress,
-        // Preserve the loader's absent-error-callback behavior. Such a failed
-        // fire-and-forget request conservatively remains pending for capture.
-        onError
-          ? (error) => {
-              settle(true)
-              onError(error)
-            }
-          : undefined,
+        (error) => {
+          settle(true)
+          onError?.(error)
+        },
       )
     } catch (error) {
       settle(true)
@@ -114,6 +117,21 @@ class AlignmentSafeKTX2Loader extends KTX2Loader {
   /** Both `load()` and GLTFLoader's KHR_texture_basisu path funnel through
    *  this internal — overriding it covers every entry point. */
   async _createTexture(buffer: ArrayBuffer, config?: Record<string, unknown>): Promise<unknown> {
+    const pending = pendingPerfWork('ktx2-textures')
+    pending.set(true)
+    this.perfLoads.add(pending)
+    try {
+      return await this.createAlignedTexture(buffer, config)
+    } finally {
+      pending.set(false)
+      this.perfLoads.delete(pending)
+    }
+  }
+
+  private async createAlignedTexture(
+    buffer: ArrayBuffer,
+    config?: Record<string, unknown>,
+  ): Promise<unknown> {
     const misaligned = readMisalignedBasisSize(buffer)
     if (misaligned) {
       console.warn(
@@ -148,7 +166,13 @@ class AlignmentSafeKTX2Loader extends KTX2Loader {
     )
   }
 
+  clearPendingWork(): void {
+    for (const pending of this.perfLoads) pending.set(false)
+    this.perfLoads.clear()
+  }
+
   dispose(): this {
+    this.clearPendingWork()
     this.rgbaFallback?.dispose()
     this.rgbaFallback = null
     super.dispose()

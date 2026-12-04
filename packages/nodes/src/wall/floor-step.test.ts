@@ -1,9 +1,15 @@
-import { afterEach, expect, test } from 'bun:test'
+import { afterEach, expect, spyOn, test } from 'bun:test'
 import {
+  type AnyNode,
   computeWallSlabSupport,
+  ItemNode,
+  SlabNode,
   spatialGridManager,
+  useLiveNodeOverrides,
   useScene,
+  WallNode,
   type WallTrimConfig,
+  ZoneNode,
 } from '@pascal-app/core'
 import { floorStepFixture } from '../../../core/src/systems/slab/__fixtures__/floor-step'
 import { createSlabDependencyTracker } from '../slab/dependency-tracker'
@@ -112,6 +118,130 @@ test('unrelated live transforms and scene edits do not recompute wall support', 
   } finally {
     spy.mockRestore()
     useLiveTransforms.getState().clearAll()
+  }
+})
+
+const farRing = [20, 24, 24, 20].map((x, i): [number, number] => [x, i < 2 ? 0 : 4])
+// The separated two-room step scene as base plates, plus a disconnected room 20 m away that has
+// its own plate, or (`sharedLift`) shares the low room's plate with an automatic floor lift.
+function farRoomScene(sharedLift = false) {
+  const fx = floorStepFixture(true)
+  const parentId = fx.level.id
+  const farWalls = farRing.map((start, i) =>
+    WallNode.parse({ id: `wall_far_${i}`, parentId, start, end: farRing[(i + 1) % 4] }),
+  )
+  const farZone = ZoneNode.parse({
+    id: 'zone_far',
+    parentId,
+    name: 'Far',
+    spaceRole: 'room',
+    enclosureStatus: 'enclosed',
+    polygon: farRing,
+    floor: sharedLift ? undefined : { elevation: 0.15 },
+  })
+  const slabs: SlabNode[] = fx.slabs.map((slab, i) =>
+    sharedLift && i === 1
+      ? { ...slab, plateRole: 'base', floorHeight: 0.55, zoneIds: [...slab.zoneIds!, farZone.id] }
+      : { ...slab, plateRole: 'base' },
+  )
+  if (!sharedLift) {
+    const farSlab = { plateRole: 'base', boundary: 'auto', elevation: 0.15, polygon: farRing }
+    slabs.push(SlabNode.parse({ id: 'slab_far', parentId, zoneIds: [farZone.id], ...farSlab }))
+  }
+  const added = [...farWalls, farZone, ...slabs]
+  const children = [...new Set([...fx.level.children, ...added.map((node) => node.id)])]
+  const level = { ...fx.level, children }
+  const nodes: Record<string, AnyNode> = {
+    ...fx.nodes,
+    ...Object.fromEntries(added.map((node) => [node.id, node])),
+    [level.id]: level,
+  }
+  useScene.setState({ nodes, dirtyNodes: new Set([level.id]) })
+  for (const node of Object.values(nodes)) spatialGridManager.handleNodeCreated(node, level.id)
+  updateWallTreatmentLevels()
+  const walls = [...fx.walls, ...farWalls]
+  const supports = () => useWallTreatmentLevelData.getState().byLevelId.get(level.id)!.supports!
+  const fresh = (wall: WallNode, edit: Record<string, AnyNode>) =>
+    computeWallSlabSupport(wall, slabs, walls, undefined, undefined, 0, { ...nodes, ...edit })
+  return { ...fx, nodes, level, walls, slabs, supports, fresh }
+}
+
+test('unrelated children and a far slab edit recompute only the walls near that slab', () => {
+  const { nodes, level, slabs } = farRoomScene()
+  const spy = spyOn(spatialGridManager, 'getSlabSupportForWall')
+  try {
+    const asset = {
+      id: 'chair',
+      category: 'furniture',
+      name: 'Chair',
+      thumbnail: '/c.png',
+      src: '/c.glb',
+    }
+    const item = ItemNode.parse({ id: 'item_unrelated', parentId: level.id, asset })
+    const withItem = {
+      ...nodes,
+      [item.id]: item,
+      [level.id]: { ...level, children: [...level.children, item.id] },
+    }
+    useScene.setState({ nodes: withItem, dirtyNodes: new Set() })
+    updateWallTreatmentLevels()
+    expect(spy).toHaveBeenCalledTimes(0)
+    const raised = { ...slabs.at(-1)!, elevation: 0.35 }
+    useScene.setState({ nodes: { ...withItem, [raised.id]: raised }, dirtyNodes: new Set() })
+    spatialGridManager.handleNodeUpdated(raised, level.id)
+    updateWallTreatmentLevels()
+    expect(spy).toHaveBeenCalledTimes(4)
+  } finally {
+    spy.mockRestore()
+  }
+})
+
+test('shortening or removing a room separator updates the far exterior wall face datum', () => {
+  const { nodes, level, walls, boundary, supports, fresh } = farRoomScene()
+  const farWall = walls[1]! // x = 8, faces the low room (-0.4 m)
+  const datum = () => supports().get(farWall.id)!.faceDatum.a[0]!.elevation
+  expect(datum()).toBeCloseTo(-0.4, 6)
+  const spy = spyOn(spatialGridManager, 'getSlabSupportForWall')
+  try {
+    // A shortened separator merges both rooms; the higher room wins the tie-break.
+    useLiveNodeOverrides.getState().set(boundary.id, { end: [4, 2] })
+    useScene.setState({ dirtyNodes: new Set() })
+    updateWallTreatmentLevels()
+    const shortened = fresh(farWall, { [boundary.id]: { ...boundary, end: [4, 2] } as AnyNode })
+    expect(datum()).toBeCloseTo(0.05, 6)
+    expect(datum()).toBeCloseTo(shortened.faceDatum.a[0]!.elevation, 6)
+    expect(spy).toHaveBeenCalledTimes(4) // the merged room's walls, not the far room's
+    useLiveNodeOverrides.getState().clear(boundary.id)
+    updateWallTreatmentLevels()
+    expect(datum()).toBeCloseTo(-0.4, 6)
+    const { [boundary.id]: _removed, ...withoutSeparator } = nodes
+    const children = level.children.filter((id) => id !== boundary.id)
+    spy.mockClear()
+    const next = { ...withoutSeparator, [level.id]: { ...level, children } }
+    useScene.setState({ nodes: next, dirtyNodes: new Set() })
+    updateWallTreatmentLevels()
+    expect(datum()).toBeCloseTo(0.05, 6)
+    expect(spy).toHaveBeenCalledTimes(4)
+  } finally {
+    spy.mockRestore()
+    useLiveNodeOverrides.getState().clearAll()
+  }
+})
+
+test('a topology change recomputes the level when a base plate lift is automatic', () => {
+  const { walls, boundary, supports, fresh } = farRoomScene(true)
+  const spy = spyOn(spatialGridManager, 'getSlabSupportForWall')
+  try {
+    useLiveNodeOverrides.getState().set(boundary.id, { end: [4, 2] })
+    useScene.setState({ dirtyNodes: new Set() })
+    updateWallTreatmentLevels()
+    expect(spy).toHaveBeenCalledTimes(walls.length)
+    const edit = { [boundary.id]: { ...boundary, end: [4, 2] } as AnyNode }
+    for (const wall of walls)
+      expect(supports().get(wall.id)!.faceDatum).toEqual(fresh(wall, edit).faceDatum)
+  } finally {
+    spy.mockRestore()
+    useLiveNodeOverrides.getState().clearAll()
   }
 })
 

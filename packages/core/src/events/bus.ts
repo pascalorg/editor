@@ -102,6 +102,8 @@ export interface GridEvent {
 }
 
 export interface NodeEvent<T extends AnyNode = AnyNode> {
+  /** Full address of the hit placement/part, when the mesh provides one. */
+  subId?: string
   node: T
   position: [number, number, number]
   localPosition: [number, number, number]

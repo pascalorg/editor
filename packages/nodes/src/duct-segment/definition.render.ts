@@ -1,5 +1,6 @@
 import { ductBodySlots, storedPlacementFrame } from '@pascal-app/core'
 import type { NodeRenderDefinition } from '../definition-contributions'
+import { staticBatchable } from '../shared/node-batch/batchable'
 import { buildDuctSegmentFloorplan } from './floorplan'
 import { buildDuctSegmentGeometry } from './geometry'
 import { ductPortDiameterIn } from './profile'
@@ -40,6 +41,7 @@ export const ductSegmentRenderDefinition: NodeRenderDefinition<typeof DuctSegmen
     roll: 0,
   }),
   capabilities: {
+    batchable: staticBatchable,
     selectable: { hitVolume: 'bbox' },
     duplicable: true,
     deletable: true,

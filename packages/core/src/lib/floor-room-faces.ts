@@ -5,17 +5,15 @@ const facesByGeometry = new Map<string, ExtractedRoom[]>()
 
 export function floorRoomFaces(boundaries: BoundaryNode[]): ExtractedRoom[] {
   const ordered = [...boundaries].sort((a, b) => a.id.localeCompare(b.id))
-  const signature = JSON.stringify(
-    ordered.map((boundary) => [
-      boundary.id,
-      boundary.type,
-      boundary.start,
-      boundary.end,
-      boundary.type === 'wall'
-        ? [boundary.curveOffset, boundary.thickness, boundary.justification]
-        : null,
-    ]),
-  )
+  let signature = ''
+  for (const boundary of ordered) {
+    if (boundary.metadata?.roomBoundary === false) continue
+    if (boundary.type === 'wall') {
+      signature += `${boundary.id},w,${boundary.start?.[0]},${boundary.start?.[1]},${boundary.end?.[0]},${boundary.end?.[1]},${boundary.curveOffset ?? 0},${boundary.thickness ?? ''},${boundary.justification ?? ''};`
+    } else {
+      signature += `${boundary.id},s,${boundary.start?.[0]},${boundary.start?.[1]},${boundary.end?.[0]},${boundary.end?.[1]};`
+    }
+  }
   const cached = facesByGeometry.get(signature)
   if (cached) return cached
   const faces = extractRooms(ordered)

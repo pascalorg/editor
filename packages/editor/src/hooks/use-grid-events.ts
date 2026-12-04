@@ -15,6 +15,7 @@ import { Matrix3, type Object3D, Plane, Raycaster, Vector2, Vector3 } from 'thre
 import { getPlacementSurface } from '../lib/active-placement-surface'
 import { raycastCeilingUnderside } from '../lib/ceiling-surface-raycast'
 import { resolveTerrainGroundHit } from '../lib/ground-surface'
+import { markGesturePointerMove } from '../lib/input-marks'
 import {
   type DraftingSurfaceExtension,
   registeredDraftingConfig,
@@ -294,6 +295,7 @@ export function useGridEvents(gridY: number) {
         lastCameraDragMove = Number.NEGATIVE_INFINITY
       }
       timeSpan('pointer', () => emit('move', e))
+      markGesturePointerMove()
     }
 
     const handleDoubleClick = (e: MouseEvent) => {

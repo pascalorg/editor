@@ -9,6 +9,7 @@ export type IdEntry = {
   kind: IdClassKind
   /** The owning node, for `node` and `glass` (its opening). Ground is not a node. */
   nodeId?: string
+  subId?: string
   nodeType?: string
   /** For `unknown`: the names of the meshes that drew there, to find the missing rule. */
   objectNames?: string[]
@@ -72,6 +73,7 @@ export type VisibleShare = {
   index: number
   kind: IdClassKind
   nodeId?: string
+  subId?: string
   nodeType?: string
   pixels: number
   /** Of the region's pixels, 0-1; all the shares of a region sum to 1. */
@@ -130,6 +132,7 @@ export function visibleShares(
         index,
         kind: entry?.kind ?? ('unknown' as const),
         ...(entry?.nodeId ? { nodeId: entry.nodeId } : {}),
+        ...(entry?.subId ? { subId: entry.subId } : {}),
         ...(entry?.nodeType ? { nodeType: entry.nodeType } : {}),
         pixels,
         share: pixels / total,
@@ -336,6 +339,7 @@ export type LegendRow = {
   colourName: string
   kind: IdClassKind
   nodeId?: string
+  subId?: string
   nodeType?: string
   label: string
   /** Percent of the region, one decimal. */
@@ -379,6 +383,7 @@ export function buildLegend(
       colourName: colour.name,
       kind: share.kind,
       ...(share.nodeId ? { nodeId: share.nodeId } : {}),
+      ...(share.subId ? { subId: share.subId } : {}),
       ...(share.nodeType ? { nodeType: share.nodeType } : {}),
       label: base,
       percent: Math.round(share.share * 1000) / 10,

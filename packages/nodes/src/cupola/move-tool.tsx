@@ -7,7 +7,6 @@ import {
   type RoofEvent,
   type RoofNode,
   type RoofSegmentNode,
-  sceneRegistry,
   useScene,
 } from '@pascal-app/core'
 import {
@@ -21,6 +20,7 @@ import {
 } from '@pascal-app/editor'
 import { useCallback, useEffect, useState } from 'react'
 import * as THREE from 'three'
+import { hideNodeForPreview } from '../shared/node-batch/release'
 import {
   createRelativeRoofDrag,
   type RelativeRoofDragTarget,
@@ -67,8 +67,7 @@ export default function MoveCupolaTool({ node }: { node: CupolaNode }) {
         : {}
     const isNew = !!meta.isNew
 
-    const cupolaObj = sceneRegistry.nodes.get(node.id)
-    if (cupolaObj) cupolaObj.visible = false
+    const restoreVisibility = hideNodeForPreview(node.id)
 
     let lastSnap: [number, number] | null = null
     let lastTarget: RelativeRoofDragTarget | null = null
@@ -170,8 +169,7 @@ export default function MoveCupolaTool({ node }: { node: CupolaNode }) {
       st.dirtyNodes.add(targetSegmentId)
       st.dirtyNodes.add(node.id as AnyNodeId)
 
-      const obj = sceneRegistry.nodes.get(node.id)
-      if (obj) obj.visible = true
+      restoreVisibility()
 
       triggerSFX('sfx:item-place')
       clearRoofSurfacePlacementGuides()
@@ -208,8 +206,7 @@ export default function MoveCupolaTool({ node }: { node: CupolaNode }) {
       if (original.roofSegmentId) {
         useScene.getState().dirtyNodes.add(original.roofSegmentId as AnyNodeId)
       }
-      const obj = sceneRegistry.nodes.get(node.id)
-      if (obj) obj.visible = true
+      restoreVisibility()
 
       useScene.temporal.getState().resume()
       markToolCancelConsumed()
@@ -241,8 +238,7 @@ export default function MoveCupolaTool({ node }: { node: CupolaNode }) {
       emitter.off('tool:cancel', onCancel)
       window.removeEventListener('pointerup', onPlacementDragPointerUp)
 
-      const obj = sceneRegistry.nodes.get(node.id)
-      if (obj) obj.visible = true
+      restoreVisibility()
       clearRoofSurfacePlacementGuides()
       useScene.temporal.getState().resume()
     }

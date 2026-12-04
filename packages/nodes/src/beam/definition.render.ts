@@ -1,5 +1,6 @@
 import { storedPlacementFrame } from '@pascal-app/core'
 import type { NodeRenderDefinition } from '../definition-contributions'
+import { staticBatchable } from '../shared/node-batch/batchable'
 import { buildBeamFloorplan } from './floorplan'
 import { BeamNode } from './schema'
 
@@ -20,6 +21,7 @@ export const beamRenderDefinition: NodeRenderDefinition<typeof BeamNode> & { kin
     duplicable: true,
     deletable: true,
     drawTool: true,
+    batchable: staticBatchable,
   },
   // The renderer reads the scene and live overrides itself; nothing consumes a dirty mark.
   dirtyTracking: false,

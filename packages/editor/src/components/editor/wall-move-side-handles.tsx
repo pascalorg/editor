@@ -47,6 +47,7 @@ import {
   resolveStructuralElevationSnap,
 } from '../../lib/elevation-guides'
 import { isHistoryShortcut } from '../../lib/history'
+import { markGestureCancelled } from '../../lib/input-marks'
 import { endpointReshapeScope } from '../../lib/interaction/scope'
 import { useRoomHandleDrag, wallPushHandles } from '../../lib/room-handle-drag'
 import { sfxEmitter } from '../../lib/sfx-bus'
@@ -1050,6 +1051,7 @@ function WallHeightArrowHandle({ wall }: { wall: WallNode }) {
       cleanup()
     }
     const onCancel = () => {
+      markGestureCancelled()
       // Revert: drop the override, mark dirty so the geometry rebuilds
       // against the original scene height.
       useLiveNodeOverrides.getState().clear(wallId)

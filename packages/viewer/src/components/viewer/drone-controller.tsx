@@ -13,6 +13,7 @@ import {
   stepDroneFlight,
   turnFirstPersonLook,
 } from '../../lib/drone-flight'
+import { holdViewerFrames } from '../../lib/frame-demand'
 import { isTypingTarget } from '../../lib/typing-target'
 import useViewer from '../../store/use-viewer'
 import { WALKTHROUGH_FOV } from './glb-walkthrough-controller'
@@ -44,6 +45,8 @@ export type DroneControllerProps = {
  * P frees the cursor (click or P resumes) and Esc leaves.
  */
 export function DroneController({ paused = false, onExit }: DroneControllerProps) {
+  // Moves every frame on its own: an on-demand loop keeps drawing while it is mounted.
+  useEffect(() => holdViewerFrames('drone'), [])
   const camera = useThree((state) => state.camera)
   const gl = useThree((state) => state.gl)
   const lookRef = useRef<DroneLook>({ yaw: 0, pitch: 0 })

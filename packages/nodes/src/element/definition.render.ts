@@ -1,0 +1,79 @@
+import { ElementNode, ElementTypeNode } from '@pascal-app/core'
+import { elementFrame } from '@pascal-app/core/procedural-items'
+import type { NodeRenderDefinition } from '../definition-contributions'
+import { staticBatchable } from '../shared/node-batch/batchable'
+import { renderPlainGeometry } from '../shared/render-plain-geometry'
+import { buildElementFloorplan } from './floorplan'
+import { buildPlainElementGeometry } from './plain-geometry'
+
+/** The element's level when it is contained directly in one, else undefined. */
+const levelParentOf = (node: ElementNode) =>
+  node.containedIn?.startsWith('level_') ? node.containedIn : undefined
+
+export const elementRenderDefinition: NodeRenderDefinition<typeof ElementNode> & {
+  kind: 'element'
+} = {
+  kind: 'element',
+  frame: elementFrame,
+  extensions: { 'pascal:viewer': { family: 'other' } },
+  schema: ElementNode,
+  schemaVersion: 2,
+  category: 'structure',
+  defaults: () => ({
+    object: 'node',
+    parentId: null,
+    visible: true,
+    metadata: {},
+    slots: {},
+    params: {},
+    children: [],
+    containedIn: null,
+    position: [0, 0, 0],
+    rotation: [0, 0, 0],
+    bimClass: 'building-element-proxy',
+    shapeSource: { kind: 'recipe', recipeId: 'pascal:box', version: 1 },
+  }),
+  capabilities: {
+    selectable: { hitVolume: 'mesh' },
+    batchable: staticBatchable,
+    deletable: true,
+    movable: {
+      axes: ['x', 'z'],
+      gridSnap: true,
+      // The generic mover writes level-plan coordinates. Only an element whose parent is its
+      // level stores them; hosted ([u, v, offset]) and assembly-relative poses stay put.
+      override: ({ node }) =>
+        node.type === 'element' && node.parentId !== levelParentOf(node) ? { axes: [] } : null,
+    },
+  },
+  floorplan: buildElementFloorplan,
+  geometry: renderPlainGeometry((input) =>
+    buildPlainElementGeometry({ ...input, node: input.node as ElementNode }),
+  ),
+  presentation: { label: 'Element', icon: { kind: 'iconify', name: 'lucide:box' } },
+}
+export const elementTypeRenderDefinition: NodeRenderDefinition<typeof ElementTypeNode> & {
+  kind: 'element-type'
+} = {
+  kind: 'element-type',
+  frame: () => null,
+  extensions: { 'pascal:viewer': { family: null } },
+  rendersChildren: false,
+  schema: ElementTypeNode,
+  schemaVersion: 2,
+  category: 'structure',
+  dirtyTracking: false,
+  defaults: () => ({
+    object: 'node',
+    parentId: null,
+    visible: true,
+    metadata: {},
+    slots: {},
+    params: {},
+    paramSchema: [],
+    bimClass: 'building-element-proxy',
+    shapeSource: { kind: 'none' },
+  }),
+  capabilities: {},
+  presentation: { label: 'Element type', icon: { kind: 'iconify', name: 'lucide:box' } },
+}

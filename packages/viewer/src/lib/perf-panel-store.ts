@@ -1,9 +1,6 @@
-// Bridge between the in-canvas collector (perf-monitor.tsx, R3F reconciler)
-// and the DOM panel (perf-panel.tsx). react-dom portals can't cross the R3F
-// renderer boundary, so the collector publishes here and the panel — mounted
-// outside <Canvas> — subscribes via useSyncExternalStore.
-
-import { useSyncExternalStore } from 'react'
+// Bridge between the in-canvas collector (perf-monitor.tsx) and the DOM panel
+// (perf-panel.tsx), which is mounted outside the canvas and subscribes here.
+// Plain module: no React, so the engine side can publish without it.
 
 export type PerfTrackLine = { name: string; totalMs: number; count: number; maxMs: number }
 
@@ -42,17 +39,15 @@ export function publishPerfStats(stats: PerfStats): void {
   for (const listener of listeners) listener()
 }
 
-function subscribe(listener: () => void): () => void {
+export function subscribePerfStats(listener: () => void): () => void {
   listeners.add(listener)
-  return () => listeners.delete(listener)
+  return () => {
+    listeners.delete(listener)
+  }
 }
 
-export function usePerfStats(): PerfStats | null {
-  return useSyncExternalStore(
-    subscribe,
-    () => current,
-    () => null,
-  )
+export function readPerfStats(): PerfStats | null {
+  return current
 }
 
 /**

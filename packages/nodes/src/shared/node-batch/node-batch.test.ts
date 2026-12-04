@@ -1,15 +1,21 @@
 import { afterEach, beforeEach, expect, spyOn, test } from 'bun:test'
 import {
   type AnyNode,
+  type AnyNodeId,
   type BatchableConfig,
   BlockNode,
+  initSpatialGridSync,
   itemClipRegistry,
+  LevelNode,
   nodeRegistry,
   sceneRegistry,
+  spatialGridManager,
   useInteractive,
   useLiveNodeOverrides,
   useLiveTransforms,
   useScene,
+  WallNode,
+  ZoneNode,
 } from '@pascal-app/core'
 import * as viewerExports from '@pascal-app/viewer'
 import { SCENE_LAYER, useViewer } from '@pascal-app/viewer'
@@ -17,7 +23,9 @@ import {
   BackSide,
   type BatchedMesh,
   BoxGeometry,
+  Color,
   Group,
+  InstancedMesh,
   Matrix4,
   Mesh,
   MeshBasicMaterial,
@@ -36,6 +44,8 @@ import { ceilingPaint } from '../../ceiling/paint'
 import { importedMeshDefinition } from '../../imported-mesh/definition'
 import { setProceduralMotionPlaying } from '../../procedural-item/animation'
 import { proceduralItemDefinition } from '../../procedural-item/definition'
+import { shelfDefinition } from '../../shelf/definition'
+import { shelfPaint } from '../../shelf/paint'
 import {
   createSlotPaintCapability,
   isSlotPaintPreviewActive,
@@ -45,11 +55,12 @@ import {
   columnBatchable,
   doorBatchable,
   itemBatchable,
+  staticBatchable,
   surfaceBatchable,
   windowBatchable,
 } from './batchable'
 import { collectBatchCandidate, collectTintedNodes } from './candidates'
-import { releaseFromBatch } from './release'
+import { hideNodeForPreview, releaseFromBatch } from './release'
 import { NodeBatchStore } from './store'
 import {
   captureChangedNodes,
@@ -331,6 +342,33 @@ test('external selection releases sources for outline masks and reoffers after c
   expect(meshes[1]!.layers.isEnabled(SCENE_LAYER)).toBe(false)
 })
 
+test("an item's instanced repeats join as one packed geometry drawn at every copy", () => {
+  const { root, meshes, material } = setup('item', 2)
+  const posts = new InstancedMesh(new BoxGeometry(0.1, 1, 0.1), material, 3)
+  for (let i = 0; i < 3; i++) posts.setMatrixAt(i, new Matrix4().makeTranslation(i, 0, 0))
+  meshes[0]!.add(posts)
+  const tinted = new InstancedMesh(new BoxGeometry(), material, 2)
+  tinted.setColorAt(0, new Color(1, 0, 0))
+  meshes[1]!.add(tinted)
+  meshes[0]!.position.set(0, 0, 5)
+  root.updateMatrixWorld(true)
+
+  const entries = candidate('item_0').entries.filter((entry) => entry.mesh === posts)
+  expect(entries.map((entry) => entry.matrixInLevel.elements.slice(12, 15))).toEqual([
+    [0, 0, 5],
+    [1, 0, 5],
+    [2, 0, 5],
+  ])
+  // Per-copy colours cannot ride in a batch: that mesh keeps drawing itself.
+  expect(candidate('item_1').entries.some((entry) => entry.mesh === tinted)).toBe(false)
+
+  const store = new NodeBatchStore(() => root)
+  stores.push(store)
+  store.join([candidate('item_0'), candidate('item_1')], 1)
+  const packed = batches(root).find((batch) => batch.instanceCount === 5)
+  expect(packed).toBeDefined()
+})
+
 test('a node still revealing draws itself, then joins once the reveal ends', () => {
   const { meshes } = setup('item', 4)
   let rising = true
@@ -412,6 +450,14 @@ test('items retain loading, animation, transparency, hidden-hitbox and dirty-rej
   expect(collectBatchCandidate('item_0')).toBeNull()
   meshes[0]!.material = meshes[1]!.material
   settle()
+  // A dirty mark without any geometry, material, visibility or transform change keeps the item batched.
+  useScene.getState().dirtyNodes.add('item_0' as never)
+  captureChangedNodes()
+  useScene.getState().dirtyNodes.clear()
+  frame()
+  expect(meshes[0]!.layers.isEnabled(SCENE_LAYER)).toBe(false)
+  // An actual transform change releases the item and rejoins after the quiet window.
+  meshes[0]!.position.x = 1
   useScene.getState().dirtyNodes.add('item_0' as never)
   captureChangedNodes()
   useScene.getState().dirtyNodes.clear()
@@ -549,14 +595,17 @@ test('surface slot overflow rebuilds once from live reservations, reclaiming rel
 })
 
 test('N releases in a frame delete once per instance and publish stats once', () => {
-  const { root } = setup('slab', 20)
+  const { root, meshes } = setup('slab', 20)
   settle()
   const batch = batches(root)[0]!
   const deletion = spyOn(batch, 'deleteInstance')
   const publish = spyOn(viewerExports, 'publishPerfBatchStats')
   const flush = spyOn(NodeBatchStore.prototype, 'flushReleases')
   useLiveTransforms.getState().set('slab_0', { position: [1, 0, 0], rotation: 0 })
-  for (let i = 0; i < 15; i++) useScene.getState().dirtyNodes.add(`slab_${i}` as never)
+  for (let i = 0; i < 15; i++) {
+    if (i > 0) meshes[i]!.geometry = new BoxGeometry(2, 1, 1)
+    useScene.getState().dirtyNodes.add(`slab_${i}` as never)
+  }
   captureChangedNodes()
   useScene.getState().dirtyNodes.clear()
   frame()
@@ -613,7 +662,14 @@ test('level surfaces wait through wall override, wall queue drain and quiet, the
   let pending = 0
   const queue = spyOn(viewerExports, 'getPendingWallRebuildCount').mockImplementation(() => pending)
   useLiveNodeOverrides.getState().set('wall_drag', { visible: true } as Partial<AnyNode>)
-  for (const id of ['slab_0', 'slab_1', 'slab_3']) useScene.getState().dirtyNodes.add(id as never)
+  for (const [index, id] of [
+    [0, 'slab_0'],
+    [1, 'slab_1'],
+    [3, 'slab_3'],
+  ] as const) {
+    meshes[index]!.geometry = new BoxGeometry(2, 1, 1)
+    useScene.getState().dirtyNodes.add(id as never)
+  }
   captureChangedNodes()
   useScene.getState().dirtyNodes.clear()
   settle()
@@ -724,7 +780,7 @@ test('level remount releases orphaned draws and restores sources before collecti
   expect(meshes.every((mesh) => !mesh.layers.isEnabled(SCENE_LAYER))).toBe(true)
 })
 
-test('paint apply throwing after publication ends fan-out holds without restoring and dirties every target', () => {
+test('a rejected paint transaction rolls back the scene and releases every preview hold', () => {
   const { meshes } = setup()
   const targets = ['ceiling_0', 'ceiling_1', 'ceiling_2'].map((nodeId) => ({
     nodeId,
@@ -749,7 +805,8 @@ test('paint apply throwing after publication ends fan-out holds without restorin
   })!
   const cancel = interaction.preview!()!
   const previews = meshes.slice(0, 3).map((mesh) => mesh.material)
-  const failure = new Error('subscriber failed after write')
+  const before = useScene.getState().nodes
+  const failure = new Error('subscriber rejected staged write')
   const unsubscribeScene = useScene.subscribe((state, previous) => {
     if (state.nodes !== previous.nodes) throw failure
   })
@@ -760,10 +817,7 @@ test('paint apply throwing after publication ends fan-out holds without restorin
   }
   cancel()
   for (const { nodeId } of targets) {
-    expect(
-      (useScene.getState().nodes[nodeId] as AnyNode & { slots: Record<string, string> }).slots
-        .surface,
-    ).toBe('library:test/finish')
+    expect(useScene.getState().nodes[nodeId]).toBe(before[nodeId])
     expect(isSlotPaintPreviewActive(nodeId)).toBe(false)
     expect(useScene.getState().dirtyNodes.has(nodeId as never)).toBe(true)
   }
@@ -882,7 +936,7 @@ test('procedural items batch while static; a playing motion or part lights draw 
 })
 
 test.each(['block', 'imported-mesh'])(
-  '%s batches per node and a rebuild replaces its slot',
+  '%s batches immutable shapes and a rebuild leaves sibling allocations intact',
   (kind) => {
     registerBatchable({
       block: blockDefinition.capabilities.batchable!,
@@ -895,20 +949,23 @@ test.each(['block', 'imported-mesh'])(
       meshes.map((_, i) => candidate(`${kind}_${i}`)),
       1,
     )
-    expect(candidate(`${kind}_0`).entries[0]!.allocationKey).toBe(`${kind}_0:0`)
+    expect(candidate(`${kind}_0`).entries[0]!.allocationKey).toBeUndefined()
+    const siblingGeometry = meshes[1]!.geometry
     expect(batches(root)).toHaveLength(1)
     store.release(`${kind}_0`)
     meshes[0]!.geometry = new BoxGeometry()
     store.join([candidate(`${kind}_0`)], 1)
-    expect(store.stats().geometryReplacements).toBe(1)
+    expect(store.stats().geometryReplacements).toBe(0)
+    expect(store.stats().instances).toBe(meshes.length)
+    expect(meshes[1]!.geometry).toBe(siblingGeometry)
     expect(store.stats().overflowRebuilds).toBe(0)
-    // A multi-slot block draws with a material array and keeps its own draw.
+    // Legacy array-material sources still retain their own draw.
     meshes[1]!.material = [material, material]
     expect(collectBatchCandidate(`${kind}_1`)).toBeNull()
   },
 )
 
-test('a built single-slot block joins the batch; a painted multi-slot block keeps its own draw', () => {
+test('single-slot and painted multi-slot blocks both join with their paint identities', () => {
   registerBatchable({ block: blockDefinition.capabilities.batchable! })
   const { root, meshes } = setup('block', 2)
   const plain = BlockNode.parse({ id: 'block_0', name: 'Plain' })
@@ -930,7 +987,12 @@ test('a built single-slot block joins the batch; a painted multi-slot block keep
     sceneRegistry.nodes.set(node.id, group)
   }
   expect(candidate('block_0').entries).toHaveLength(1)
-  expect(collectBatchCandidate('block_1')).toBeNull()
+  const paintedCandidate = candidate('block_1')
+  expect(paintedCandidate.entries).toHaveLength(2)
+  expect(paintedCandidate.entries.map((entry) => entry.mesh.userData.slotId)).toEqual([
+    'body',
+    'accent',
+  ])
 })
 
 test('two families in one material batch retain only the selected family without rejoining', () => {
@@ -973,4 +1035,189 @@ test('two families in one material batch retain only the selected family without
   frame()
   expect(batches(root)[0]).toBe(batch)
   expect([0, 1, 2, 3].map((id) => batch.getVisibleAt(id))).toEqual([true, true, true, true])
+})
+
+test('a shelf paint preview releases the batched target until it is restored', () => {
+  registerBatchable({ shelf: shelfDefinition.capabilities.batchable! })
+  const { meshes } = setup('shelf', 4)
+  for (const mesh of meshes) Object.assign(mesh.userData, { __fromGeometry: true, slotId: 'body' })
+  settle()
+  expect(meshes[0]!.layers.isEnabled(SCENE_LAYER)).toBe(false)
+  const restore = shelfPaint.applyPreview({
+    node: useScene.getState().nodes.shelf_0!,
+    role: 'body',
+    material: { preset: 'custom', properties: { color: '#ff0000' } },
+    materialPreset: undefined,
+    root: meshes[0]!,
+  })
+  expect(meshes[0]!.layers.isEnabled(SCENE_LAYER)).toBe(true)
+  settle()
+  expect(meshes[0]!.layers.isEnabled(SCENE_LAYER)).toBe(true)
+  restore!()
+  expect(isSlotPaintPreviewActive('shelf_0')).toBe(false)
+  settle()
+  expect(meshes[0]!.layers.isEnabled(SCENE_LAYER)).toBe(false)
+})
+
+test('a node hidden for a move preview stays out of the batch until its restore', () => {
+  registerBatchable({ 'pipe-fitting': staticBatchable })
+  const { root, meshes } = setup('pipe-fitting', 4)
+  settle()
+  const batch = batches(root)[0]!
+  const restore = hideNodeForPreview('pipe-fitting_0')
+  expect(meshes[0]!.visible).toBe(false)
+  expect(batch.getVisibleAt(0)).toBe(false)
+  settle()
+  expect(meshes[0]!.layers.isEnabled(SCENE_LAYER)).toBe(true)
+  restore()
+  expect(meshes[0]!.visible).toBe(true)
+  settle()
+  expect(meshes[0]!.layers.isEnabled(SCENE_LAYER)).toBe(false)
+})
+
+test('repeated edits of a static node reclaim dead geometry slots without overflow rebuilds', () => {
+  registerBatchable({ block: blockDefinition.capabilities.batchable! })
+  const { root, meshes } = setup('block', 4)
+  const store = new NodeBatchStore(() => root)
+  stores.push(store)
+  store.join(
+    meshes.map((_, i) => candidate(`block_${i}`)),
+    1,
+  )
+  for (let i = 0; i < 60; i++) {
+    store.release('block_0')
+    meshes[0]!.geometry.dispose()
+    meshes[0]!.geometry = new BoxGeometry(1 + i * 0.01, 1, 1)
+    store.join([candidate('block_0')], 1)
+  }
+  expect(store.stats()).toMatchObject({ overflowRebuilds: 0, instances: 4 })
+  // An unchanged shape rejoins into its old slot without copying geometry bytes.
+  const copied = store.stats().geometryBytesCopied
+  store.release('block_0')
+  store.flushReleases()
+  meshes[0]!.geometry = new BoxGeometry(1.59, 1, 1)
+  store.join([candidate('block_0')], 1)
+  expect(store.stats().geometryBytesCopied).toBe(copied)
+})
+
+function counting(run: () => void) {
+  viewerExports.resetGpuWorkCounters()
+  viewerExports.installGpuWorkCounters({ createRenderPipeline: () => ({}) })
+  try {
+    run()
+  } finally {
+    viewerExports.resetGpuWorkCounters()
+  }
+}
+const counted = (before: ReturnType<typeof viewerExports.readGpuWorkCounters>) =>
+  viewerExports.diffGpuWorkCounters(before, viewerExports.readGpuWorkCounters())
+
+test('a same-shape rebuild under its node group never releases or re-merges', () =>
+  counting(() => {
+    const { root, meshes, material } = setup('slab', 8)
+    const group = new Group().add(new Mesh(new BoxGeometry(), material))
+    root.remove(meshes[0]!)
+    root.add(group)
+    sceneRegistry.nodes.set('slab_0', group)
+    settle()
+    const batch = batches(root)[0]!
+    const before = viewerExports.readGpuWorkCounters()
+    const identical = new Mesh(new BoxGeometry(), material)
+    group.clear().add(identical)
+    useScene.getState().dirtyNodes.add('slab_0' as never)
+    captureChangedNodes()
+    useScene.getState().dirtyNodes.clear()
+    settle()
+    expect(counted(before)).toMatchObject({ batchReleases: 0, batchMerges: 0, batchRebuilds: 0 })
+    expect(batches(root)[0]).toBe(batch)
+    // The replacement is draw-hidden so it never double-draws over the batch.
+    expect(identical.layers.isEnabled(SCENE_LAYER)).toBe(false)
+  }))
+
+test('a one-wall edit releases and merges only the openings it moved and the slab it reshaped', () => {
+  let stopSpatialSync: (() => void) | null = null
+  counting(() => {
+    const levelId = 'level_house' as AnyNodeId
+    const levelRoot = new Group()
+    sceneRegistry.nodes.set(levelId, levelRoot)
+    sceneRegistry.byType.level.add(levelId)
+    const material = new MeshBasicMaterial()
+    const nodes: Record<string, AnyNode> = {}
+    const meshes = new Map<string, Mesh>()
+    const add = (id: string, type: string, parent: Group, node: Partial<AnyNode> = {}) => {
+      const mesh = new Mesh(new BoxGeometry(), material)
+      mesh.userData.itemModelSettled = true
+      parent.add(mesh)
+      sceneRegistry.nodes.set(id as AnyNodeId, mesh)
+      sceneRegistry.byType[type]!.add(id)
+      meshes.set(id, mesh)
+      nodes[id] = { id, type, visible: true, children: [], ...node } as unknown as AnyNode
+      return mesh
+    }
+    // Walls 0-3 bound room A and wall 4 a distant room; each hosts a door and a window.
+    const xz = [0, 0, 4, 0, 4, 4, 0, 4, 20, 0, 24, 0]
+    const corner = (i: number): [number, number] => [xz[2 * i]!, xz[2 * i + 1]!]
+    const ends = [1, 2, 3, 0, 5]
+    const wallGroups = ends.map((end, w) => {
+      const id = `wall_${w}`
+      const group = new Group()
+      group.position.set(corner(w)[0], 0, corner(w)[1])
+      levelRoot.add(group)
+      sceneRegistry.nodes.set(id as AnyNodeId, group)
+      sceneRegistry.byType.wall.add(id)
+      const children = ['door', 'window'].map((kind, k) => {
+        add(`${kind}_${w}`, kind, group, { parentId: id } as never).position.x = 1 + k
+        return `${kind}_${w}`
+      })
+      const start = corner(w)
+      nodes[id] = WallNode.parse({ id, parentId: levelId, start, end: corner(end), children })
+      return group
+    })
+    const slabs = [0, 10].map((x, i) => {
+      const polygon = [0, 1, 1, 0].map((u, k) => [x + u * 4, k > 1 ? 4 : 0])
+      const slab = { parentId: levelId, elevation: 0.05, thickness: 0.05, polygon, holes: [] }
+      return add(`slab_house_${i}`, 'slab', levelRoot, slab as never)
+    })
+    const polygon = [0, 1, 1, 0].map((u, k) => [0.06 + u * 3.88, k > 1 ? 3.94 : 0.06])
+    const room = { name: 'Room A', parentId: levelId, spaceRole: 'room', polygon } as const
+    const zone = ZoneNode.parse({ id: 'zone_room_a', ...room })
+    nodes[zone.id] = zone
+    const children = [...ends.map((_, w) => `wall_${w}`), 'slab_house_0', 'slab_house_1', zone.id]
+    nodes[levelId] = LevelNode.parse({ id: levelId, children })
+    useScene.setState({ nodes, rootNodeIds: [levelId], dirtyNodes: new Set() } as never)
+    spatialGridManager.clear()
+    stopSpatialSync = initSpatialGridSync()
+    useScene.setState({ dirtyNodes: new Set() })
+    settle()
+    expect([...meshes.values()].every((mesh) => !mesh.layers.isEnabled(SCENE_LAYER))).toBe(true)
+
+    const original = useScene.getState().nodes
+    const moved = { ...original.wall_0!, start: [0, 0.5], end: [4, 0.5] }
+    const reshaped = { ...zone, polygon: zone.polygon.map(([x, y]) => [x, y < 1 ? 0.56 : y]) }
+    for (const [wall, room, z, depth] of [
+      [moved, reshaped, 0.5, 3.5],
+      [original.wall_0!, zone, 0, 4],
+    ] as const) {
+      const before = viewerExports.readGpuWorkCounters()
+      useScene.setState({
+        nodes: { ...useScene.getState().nodes, wall_0: wall, [zone.id]: room } as never,
+      })
+      useScene.getState().markDirty('wall_0' as AnyNodeId)
+      useScene.getState().markDirty('slab_house_0' as AnyNodeId)
+      // The room-zone update dirties room A's bounding walls, never distant ones.
+      expect(useScene.getState().dirtyNodes.has('wall_4' as AnyNodeId)).toBe(false)
+      captureChangedNodes()
+      wallGroups[0]!.position.set(0, 0, z)
+      slabs[0]!.geometry = new BoxGeometry(4, 0.1, depth)
+      useScene.getState().dirtyNodes.clear()
+      frame()
+      const released = [...meshes].filter(([, mesh]) => mesh.layers.isEnabled(SCENE_LAYER))
+      expect(released.map(([id]) => id).sort()).toEqual(['door_0', 'slab_house_0', 'window_0'])
+      now += 181
+      frame()
+      expect(counted(before)).toMatchObject({ batchReleases: 3, batchMerges: 3, batchRebuilds: 0 })
+    }
+  })
+  stopSpatialSync?.()
+  spatialGridManager.clear()
 })
