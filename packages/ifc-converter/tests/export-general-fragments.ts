@@ -4,6 +4,7 @@ import {
   defineElementType,
   type ElementContracts,
   type ElementShapeSource,
+  type ElementTypeNode,
   LevelNode,
   overridePlacement,
   placeElement,
@@ -38,38 +39,26 @@ export function base() {
   })
   return { doc, level }
 }
-export const front: ElementContracts = {
+type Vec3 = [number, number, number]
+const surface = (
+  surfaceId: string,
+  origin: Vec3,
+  normal: Vec3,
+  [x0, y0, x1, y1]: number[],
+  thickness: number,
+): ElementContracts => ({
   hostsOpening: [
     {
-      surfaceId: 'front',
-      frame: { origin: [0, 0, 0.3], uAxis: [1, 0, 0], normal: [0, 0, 1] },
-      polygon: [
-        [-4, 0],
-        [4, 0],
-        [4, 6],
-        [-4, 6],
-      ],
-      thickness: 0.3,
+      surfaceId,
+      frame: { origin, uAxis: [1, 0, 0], normal },
+      polygon: [x0, x1, x1, x0].map((x, k): [number, number] => [x, k < 2 ? y0! : y1!]),
+      thickness,
       cutMode: 'analytic-2d',
     },
   ],
-}
-const top: ElementContracts = {
-  hostsOpening: [
-    {
-      surfaceId: 'top',
-      frame: { origin: [0, 0.4, 0], uAxis: [1, 0, 0], normal: [0, 1, 0] },
-      polygon: [
-        [-5, -4],
-        [5, -4],
-        [5, 4],
-        [-5, 4],
-      ],
-      thickness: 0.4,
-      cutMode: 'analytic-2d',
-    },
-  ],
-}
+})
+export const front = surface('front', [0, 0, 0.3], [0, 0, 1], [-4, 0, 4, 6], 0.3)
+const top = surface('top', [0, 0.4, 0], [0, 1, 0], [-5, -4, 5, 4], 0.4)
 export function rackHall() {
   const { doc, level } = base()
   const rackType = defineElementType(doc, {
@@ -170,6 +159,20 @@ export function rackHall() {
     opening,
   }
 }
+const part = (
+  partId: string,
+  type: ElementTypeNode,
+  prefix: string,
+  localPosition: Vec3,
+  localRotation: Vec3 = [0, 0, 0],
+) => ({
+  partId,
+  bimClass: type.bimClass,
+  typeId: type.id,
+  namePattern: `${prefix}-{parent}`,
+  localPosition,
+  localRotation,
+})
 export function colosseumBay() {
   const { doc, level } = base()
   const columnType = defineElementType(doc, {
@@ -195,30 +198,9 @@ export function colosseumBay() {
     bimClass: 'assembly',
     shape: { kind: 'none' },
     parts: [
-      {
-        partId: 'halfcolumn',
-        bimClass: 'column',
-        typeId: columnType.id,
-        namePattern: 'HC-{parent}',
-        localPosition: [-3, 0, 0],
-        localRotation: [0, 0.2, 0],
-      },
-      {
-        partId: 'arch',
-        bimClass: 'member',
-        typeId: archType.id,
-        namePattern: 'Arch-{parent}',
-        localPosition: [0, 0, 0],
-        localRotation: [0, 0, 0],
-      },
-      {
-        partId: 'corbel',
-        bimClass: 'discrete-accessory',
-        typeId: corbelType.id,
-        namePattern: 'Corbel-{parent}',
-        localPosition: [3, 4, 0],
-        localRotation: [0, 0, 0],
-      },
+      part('halfcolumn', columnType, 'HC', [-3, 0, 0], [0, 0.2, 0]),
+      part('arch', archType, 'Arch', [0, 0, 0]),
+      part('corbel', corbelType, 'Corbel', [3, 4, 0]),
     ],
   }).node
   const bay = placeElementSet(doc, {
