@@ -475,8 +475,16 @@ function queueTextureAssignment(
     materialTextureVersion++
   }
 
+  // A material disposed while its map was in flight (a preview swapped to
+  // another material) takes nothing: the late clone would never be freed.
+  let disposed = false
+  const onDispose = () => {
+    disposed = true
+  }
+  material.addEventListener('dispose', onDispose)
   loadPresetTexture(path, props, slot).then((texture) => {
-    if (!texture) return
+    material.removeEventListener('dispose', onDispose)
+    if (!texture || disposed) return
     textureMaterial[slot] = createAssignedTexture(texture, props, slot)
     material.needsUpdate = true
     materialTextureVersion++

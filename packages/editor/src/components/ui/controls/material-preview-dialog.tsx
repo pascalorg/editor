@@ -8,6 +8,7 @@ import {
 import {
   applyMaterialPresetToMaterials,
   ensureKtx2Support,
+  initializeGpuRenderer,
   materialTextureLoadState,
 } from '@pascal-app/viewer'
 import { Button } from '@pascal-app/viewer/ui'
@@ -29,7 +30,7 @@ import { useCallback, useEffect, useMemo, useRef, useState } from 'react'
 import { GLTFLoader } from 'three/addons/loaders/GLTFLoader.js'
 import { HDRLoader } from 'three/addons/loaders/HDRLoader.js'
 import * as THREE from 'three/webgpu'
-import { materialSwatchStyle } from '../../../lib/material-swatch-style'
+import { MaterialSwatchFill } from './material-swatch-fill'
 import { playMaterialTap } from '../../../lib/material-tap-sound'
 import { triggerSFX } from '../../../lib/sfx-bus'
 import { Dialog, DialogContent, DialogDescription, DialogTitle } from '../primitives/dialog'
@@ -269,6 +270,17 @@ function materialMapsLoaded(material: THREE.Material, item: MaterialCatalogItem)
   return !missing || materialTextureLoadState().pending === 0
 }
 
+/** Disposes a preview material and the map clones it holds (never the cached sources). */
+export function disposePreviewMaterial(material: THREE.Material): void {
+  const slots = material as unknown as Record<string, THREE.Texture | null | undefined>
+  for (const slot of Object.values(PRESET_MAP_SLOTS)) {
+    const texture = slots[slot]
+    if (texture?.isTexture) texture.dispose()
+    slots[slot] = null
+  }
+  material.dispose()
+}
+
 function PreviewMesh({
   item,
   shape,
@@ -292,7 +304,9 @@ function PreviewMesh({
     return created
   }, [item])
 
-  useEffect(() => () => material.dispose(), [material])
+  // The maps on it are this preview's own clones of the shared textures:
+  // free them with it, leaving the shared cache alone.
+  useEffect(() => () => disposePreviewMaterial(material), [material])
   // The drape is a single sheet: show the material on its underside too.
   useEffect(() => {
     const side = shape === 'cloth' ? THREE.DoubleSide : THREE.FrontSide
@@ -344,20 +358,44 @@ function PreviewMesh({
 
 const RENDERER_CACHE = new WeakMap<HTMLCanvasElement, Promise<THREE.WebGPURenderer>>()
 
-function createRenderer(props: { canvas?: HTMLCanvasElement }) {
-  const canvas = props.canvas
-  const cached = canvas ? RENDERER_CACHE.get(canvas) : undefined
-  if (cached) return cached
-  const promise = (async () => {
-    const renderer = new THREE.WebGPURenderer({ ...(props as object), antialias: true, alpha: false })
-    await renderer.init()
-    renderer.toneMapping = THREE.ACESFilmicToneMapping
-    renderer.toneMappingExposure = 1
-    ensureKtx2Support(renderer)
-    return renderer
-  })()
-  if (canvas) RENDERER_CACHE.set(canvas, promise)
-  return promise
+/**
+ * R3F's renderer factory for the preview: WebGPU, falling back to WebGL as the
+ * viewer does. When neither starts, the cache entry goes (a reopened preview
+ * tries again) and `onFailed` swaps the canvas for a static swatch.
+ */
+function previewRendererFactory(onFailed: () => void) {
+  return (props: { canvas?: HTMLCanvasElement }) => {
+    const canvas = props.canvas
+    const cached = canvas ? RENDERER_CACHE.get(canvas) : undefined
+    if (cached) return cached
+    const promise = (async () => {
+      const result = await initializeGpuRenderer({
+        createRenderer: (backendParameters) => {
+          const renderer = new THREE.WebGPURenderer({
+            ...(props as object),
+            ...(backendParameters as THREE.WebGPURendererParameters),
+            antialias: true,
+            alpha: false,
+          })
+          renderer.toneMapping = THREE.ACESFilmicToneMapping
+          renderer.toneMappingExposure = 1
+          return renderer
+        },
+      })
+      if (result.status === 'ready') {
+        ensureKtx2Support(result.renderer)
+        return result.renderer
+      }
+      if (canvas) RENDERER_CACHE.delete(canvas)
+      console.warn('[material-preview] The renderer failed to start', result.error)
+      onFailed()
+      // Never settles, as in the viewer: R3F awaits this without a catch, and
+      // the failure state unmounts the Canvas, which releases it.
+      return new Promise<never>(() => undefined)
+    })()
+    if (canvas) RENDERER_CACHE.set(canvas, promise)
+    return promise
+  }
 }
 
 type MaterialPreviewDialogProps = {
@@ -464,11 +502,11 @@ function MaterialStrip({
               title={candidate.label}
               type="button"
             >
-              <div
+              <MaterialSwatchFill
                 className={`aspect-square w-full overflow-hidden rounded-lg transition-transform duration-200 ease-out ${
                   active ? 'ring-2 ring-white' : 'group-hover:scale-[0.96]'
                 }`}
-                style={materialSwatchStyle(getMaterialSwatch(candidate))}
+                swatch={getMaterialSwatch(candidate)}
               />
               <span
                 className={`truncate px-0.5 font-medium text-[10.5px] ${
@@ -520,6 +558,8 @@ export function MaterialPreviewDialog({
   const [ready, setReady] = useState(false)
   const [autoRotate, setAutoRotate] = useState(true)
   const [materialLoading, setMaterialLoading] = useState(true)
+  const [rendererFailed, setRendererFailed] = useState(false)
+  const createRenderer = useMemo(() => previewRendererFactory(() => setRendererFailed(true)), [])
   const scale = 2 ** exponent
   const onReady = useMemo(() => () => setReady(true), [])
 
@@ -530,6 +570,7 @@ export function MaterialPreviewDialog({
   const defaultShape = shapes[0] ?? 'sphere'
   useEffect(() => {
     if (!open) return
+    setRendererFailed(false)
     setShape(defaultShape)
     setExponent(0)
     setAutoRotate(true)
@@ -550,7 +591,19 @@ export function MaterialPreviewDialog({
         showCloseButton={false}
       >
         <div className="relative aspect-[16/10] w-full bg-neutral-900">
-          {item ? (
+          {item && rendererFailed ? (
+            // No 3D here: the material's own swatch, so the preview still shows it.
+            <div
+              className="absolute inset-0 flex flex-col items-center justify-center gap-3"
+              data-material-preview-fallback
+            >
+              <MaterialSwatchFill
+                className="size-40 rounded-full shadow-2xl"
+                swatch={getMaterialSwatch(item)}
+              />
+              <span className="text-white/70 text-xs">3D preview is not available on this device</span>
+            </div>
+          ) : item ? (
             <Canvas
               // Three-quarters, a little above: a cube shows its top, and the
               // outdoor HDRIs still show their horizon behind it.
@@ -583,9 +636,9 @@ export function MaterialPreviewDialog({
           ) : null}
           {/* One centred loader for both waits: the lighting, then the material's maps. */}
           <div
-            aria-hidden={ready && !materialLoading}
+            aria-hidden={rendererFailed || (ready && !materialLoading)}
             className={`pointer-events-none absolute inset-0 flex items-center justify-center transition-opacity duration-300 ${
-              !ready || materialLoading ? 'opacity-100' : 'opacity-0'
+              !rendererFailed && (!ready || materialLoading) ? 'opacity-100' : 'opacity-0'
             }`}
             role="status"
           >

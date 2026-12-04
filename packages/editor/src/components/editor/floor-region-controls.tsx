@@ -73,6 +73,11 @@ import {
   mezzanineDraftActive,
   useMezzanineDraft,
 } from '../../lib/mezzanine-draft'
+import {
+  isolatedPaintObject,
+  paintIsolationAllowsFloorRegion,
+  usePaintIsolation,
+} from '../../lib/paint-isolation'
 import { paintableLevelIds } from '../../lib/paint-levels'
 import { usePaintRegionMode } from '../../lib/paint-region-mode'
 import {
@@ -329,9 +334,19 @@ function useFloorRegionLifetime(mode: FloorRegionMode | null) {
       markToolCancelConsumed()
     }
     emitter.on('tool:cancel', onToolCancel)
+    // A paint draft belongs to what isolation showed when it began: taking
+    // another object (or letting it go) drops the draft rather than letting
+    // it land on a surface that is now hidden.
+    const stopIsolation = usePaintIsolation.subscribe((state, previous) => {
+      if (state.targetId === previous.targetId) return
+      setFloorRegionHover(null)
+      if (useFloorRegionDraft.getState().draft && useEditor.getState().mode === 'material-paint')
+        cancelFloorRegion()
+    })
     editingSurfaces++
     return () => {
       stopViewer()
+      stopIsolation()
       emitter.off('tool:cancel', onToolCancel)
       cancelFloorRegion()
       setFloorRegionHover(null)
@@ -384,6 +399,8 @@ function nearestWallDistance(raycaster: Raycaster, levelIds: ReadonlySet<string>
 }
 
 const UP = new Vector3(0, 1, 0)
+/** How far (m) a floor plane may sit from the isolated object's surface and still be it. */
+const ISOLATED_SURFACE_TOLERANCE = 0.05
 
 /**
  * The 3D pointer on a room floor. With a draft open (or the mezzanine tool
@@ -393,7 +410,7 @@ const UP = new Vector3(0, 1, 0)
  * nearer along the ray — then the wall's paint gesture owns the press. Paint
  * reaches every level the view shows; other tools stay on the selected one.
  */
-function resolveFloorRegion3D(
+export function resolveFloorRegion3D(
   event: PointerEvent,
   element: HTMLElement,
   camera: Camera,
@@ -438,12 +455,26 @@ function resolveFloorRegion3D(
     point: FloorRegionPoint
     distance: number
   } | null
+  // Isolated painting shows one object: a floor or ceiling plane counts only
+  // where that object's own surface lies under the pointer, never a hidden
+  // room's floor that the plane math still reaches.
+  const isolated = painting ? isolatedPaintObject() : null
+  const isolatedHits = isolated
+    ? raycaster.intersectObject(isolated, true).filter((hit) => visibleSurface(hit.object))
+    : null
   for (const levelId of levelIds) {
     const level = sceneRegistry.nodes.get(levelId)
     if (!level) continue
     const ray = levelRay(level)
     const consider = (hit: Vector3, room: () => FloorRegionRoom) => {
       const distance = raycaster.ray.origin.distanceTo(level.localToWorld(hit.clone()))
+      if (
+        isolatedHits &&
+        !isolatedHits.some(
+          (onObject) => Math.abs(onObject.distance - distance) < ISOLATED_SURFACE_TOLERANCE,
+        )
+      )
+        return
       if (!best || distance < best.distance) best = { room, point: [hit.x, hit.z], distance }
     }
     for (const record of getRoomSelectionIndex(levelId).update(nodes)) {
@@ -727,7 +758,14 @@ export function resolveFloorRegionPlanPoint(
     useTerraceDraft.getState().host
   if (fixed) return fixed.levelId === levelId ? { room: fixed, point: plan } : null
   const room = resolveFloorRegionRoom(levelId, plan)
-  return room ? { room, point: plan } : null
+  if (!room) return null
+  // The plan shows every room, but isolated painting only reaches its object.
+  if (
+    useEditor.getState().mode === 'material-paint' &&
+    !paintIsolationAllowsFloorRegion(room, plan)
+  )
+    return null
+  return { room, point: plan }
 }
 
 const MARKER_GLOW_PX = 10

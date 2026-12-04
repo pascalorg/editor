@@ -33,6 +33,7 @@ import {
 import { LineBasicNodeMaterial, MeshBasicNodeMaterial } from 'three/webgpu'
 import { markToolCancelConsumed } from '../../../hooks/use-keyboard'
 import { EDITOR_LAYER } from '../../../lib/constants'
+import { paintIsolationContains, usePaintIsolation } from '../../../lib/paint-isolation'
 import { paintableLevelIds } from '../../../lib/paint-levels'
 import { paintRegionTargets, usePaintRegionMode } from '../../../lib/paint-region-mode'
 import {
@@ -162,7 +163,7 @@ function hoverHit(raycaster: Raycaster): WallRegionHit | null {
   })
   for (const childId of walls) {
     const wall = nodes[childId as AnyNodeId]
-    if (wall?.type !== 'wall') continue
+    if (wall?.type !== 'wall' || !paintIsolationContains(wall.id, nodes)) continue
     const mesh = sceneRegistry.nodes.get(wall.id) as Mesh | undefined
     if (!(mesh?.isMesh && visibleSurface(mesh))) continue
     const hit = raycaster.intersectObject(mesh, false)[0]
@@ -310,7 +311,12 @@ function useWallRegionPointer(canvas: HTMLCanvasElement, camera: Camera) {
     window.addEventListener('keydown', onKey, true)
     window.addEventListener('keyup', onKey, true)
     emitter.on('tool:cancel', onToolCancel)
+    // A region drawn on one isolated wall must not finish on a wall that is now hidden.
+    const stopIsolation = usePaintIsolation.subscribe((state, previous) => {
+      if (state.targetId !== previous.targetId) cancelWallRegion()
+    })
     return () => {
+      stopIsolation()
       cancelWallRegion()
       dropPending()
       useWallPaintRegionSession.setState({ preview: null })

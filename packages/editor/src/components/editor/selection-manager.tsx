@@ -72,7 +72,13 @@ import {
 } from '../../lib/material-paint'
 import { paintCommitRoute } from '../../lib/paint-commit-route'
 import { eyedropperMaterial, paintMaterialKey } from '../../lib/paint-eyedropper'
-import { paintIsolationAwaitingTarget, usePaintIsolation } from '../../lib/paint-isolation'
+import {
+  isolatedPaintScopes,
+  paintIsolationAwaitingTarget,
+  paintIsolationContains,
+  usePaintIsolation,
+  withinPaintIsolation,
+} from '../../lib/paint-isolation'
 import { isNodePaintableLevel } from '../../lib/paint-levels'
 import {
   openingPartHidden,
@@ -97,6 +103,7 @@ import {
   effectivePaintScope,
   nodeSlotRoles,
   type PaintHoverInfo,
+  type PaintScope,
   paintHoverInfo,
   paintScopeRole,
   paintSurfaceLabel,
@@ -837,6 +844,8 @@ export const SelectionManager = () => {
       const node = event.node
 
       if (!isNodePaintableLevel(node)) return null
+      // Isolated painting reaches only what isolation shows.
+      if (!paintIsolationContains(node.id)) return null
 
       // The eraser clears a surface back to its default by painting with an
       // empty material — every `build*SurfaceMaterialPatch` interprets
@@ -899,41 +908,51 @@ export const SelectionManager = () => {
         // / all matching / room). The scope is part of the key so cycling it
         // (Shift) re-keys the interaction → the preview re-applies for the new
         // spread instead of being deduped to the single-surface preview.
-        const hover = compatible && role ? paintHoverInfo(node, role, slotRoles) : null
-        // A scope carried over from another surface paints what the chip
-        // shows for this one: the narrowest when it isn't offered here.
-        const scope = effectivePaintScope(
-          useEditor.getState().paintScope,
-          hover?.scopes ?? ['single'],
-        )
         const wallHit = resolveWallPaintHit(event)
-        const scopeTargets =
+        const targetsFor = (forScope: PaintScope) =>
           compatible && role
             ? resolvePaintScopeTargets({
                 node,
                 role,
-                scope,
+                scope: forScope,
                 nodes: useScene.getState().nodes,
                 spaces: useEditor.getState().spaces,
                 slotRolesOf: () => slotRoles,
                 wallHit,
               })
             : []
+        const ownHover = compatible && role ? paintHoverInfo(node, role, slotRoles) : null
+        // Under isolation the chip offers only spreads that stay inside it:
+        // "All matching" must not reach a hidden copy, nor "Whole room" a
+        // hidden wall. Offered scopes, preview and commit share this boundary.
+        const hover = ownHover
+          ? { ...ownHover, scopes: isolatedPaintScopes(ownHover.scopes, targetsFor) }
+          : null
+        // A scope carried over from another surface paints what the chip
+        // shows for this one: the narrowest when it isn't offered here.
+        const scope = effectivePaintScope(
+          useEditor.getState().paintScope,
+          hover?.scopes.length ? hover.scopes : ['single'],
+        )
+        const scopeTargets = withinPaintIsolation(targetsFor(scope))
         // What the click changes on floor plates, fallbacks included (a room's
         // floor carries its unpainted steps): the outline. The preview draws
         // the same set, each follower through the surface it follows.
         const scopeRole = compatible && role ? paintScopeRole(node, role, scope) : null
         const sceneNodes = useScene.getState().nodes
-        const affected = scopeRole
+        const affectedAll = scopeRole
           ? (plateAffectedSurfaces(sceneNodes, node, scopeRole, { erasing: eraser }) ??
             ceilingAffectedSurfaces(node, scopeRole))
           : null
-        const previewTargets = mergePaintSurfaces(
-          scopeTargets,
-          scopeRole
-            ? (platePreviewSurfaces(sceneNodes, node, scopeRole) ??
-                ceilingAffectedSurfaces(node, scopeRole))
-            : null,
+        const affected = affectedAll ? withinPaintIsolation(affectedAll) : null
+        const previewTargets = withinPaintIsolation(
+          mergePaintSurfaces(
+            scopeTargets,
+            scopeRole
+              ? (platePreviewSurfaces(sceneNodes, node, scopeRole) ??
+                  ceilingAffectedSurfaces(node, scopeRole))
+              : null,
+          ),
         )
         const scopeTargetKey = previewTargets
           .map((target) => `${target.nodeId}:${target.role}`)

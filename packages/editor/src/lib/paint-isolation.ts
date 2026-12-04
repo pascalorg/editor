@@ -1,4 +1,10 @@
-import type { AnyNode, AnyNodeId } from '@pascal-app/core'
+import {
+  type AnyNode,
+  type AnyNodeId,
+  pointInPolygon2D,
+  sceneRegistry,
+  useScene,
+} from '@pascal-app/core'
 import { Box3, type Mesh, type Object3D, Vector3 } from 'three'
 import { create } from 'zustand'
 
@@ -41,26 +47,96 @@ export function paintIsolationAwaitingTarget(): boolean {
   return enabled && targetId === null
 }
 
+/** The rendered root of the isolated object, while one is isolated and mounted. */
+export function isolatedPaintObject(): Object3D | null {
+  const { targetId } = usePaintIsolation.getState()
+  return targetId ? (sceneRegistry.nodes.get(targetId) ?? null) : null
+}
+
+/**
+ * Whether paint may reach `id`: always without isolation; under it, only what
+ * the viewer still shows — the isolated object's rendered subtree (a wall's
+ * doors and windows included). Falls back to the scene graph for a node whose
+ * object has not mounted.
+ */
+export function paintIsolationContains(
+  id: string,
+  nodes: Record<string, AnyNode> = useScene.getState().nodes,
+): boolean {
+  const { targetId } = usePaintIsolation.getState()
+  if (!targetId || id === targetId) return true
+  const root = sceneRegistry.nodes.get(targetId)
+  const object = sceneRegistry.nodes.get(id)
+  if (root && object) {
+    for (let at: Object3D | null = object.parent; at; at = at.parent) if (at === root) return true
+    return false
+  }
+  for (let at = nodes[id]?.parentId; at; at = nodes[at]?.parentId ?? null)
+    if (at === targetId) return true
+  return false
+}
+
+/** The paint targets that stay inside the isolation boundary. */
+export function withinPaintIsolation<T extends { nodeId: string }>(targets: T[]): T[] {
+  if (usePaintIsolation.getState().targetId === null) return targets
+  const nodes = useScene.getState().nodes
+  return targets.filter((target) => paintIsolationContains(target.nodeId, nodes))
+}
+
+/**
+ * The scopes a hovered surface may offer under isolation: those whose whole
+ * spread stays inside it. "All matching" with its other copy hidden, or
+ * "Whole room" reaching hidden walls, is not offered — the click then paints
+ * no more than what the user can see.
+ */
+export function isolatedPaintScopes<Scope extends string>(
+  scopes: Scope[],
+  targetsFor: (scope: Scope) => Array<{ nodeId: string }>,
+): Scope[] {
+  if (usePaintIsolation.getState().targetId === null) return scopes
+  return scopes.filter((scope) => {
+    const targets = targetsFor(scope)
+    return withinPaintIsolation(targets).length === targets.length
+  })
+}
+
+/**
+ * Whether a floor or ceiling region at plan `point` stays inside isolation:
+ * its ceiling or room is the isolated object (or under it), or the isolated
+ * object is a floor slab of that level covering the point. The 3D pointer
+ * checks against the rendered surface instead; this is for the plan, where
+ * there is no isolated mesh to aim at.
+ */
+export function paintIsolationAllowsFloorRegion(
+  room: { zoneId: string; levelId: string; ceilingId?: string },
+  point: readonly [number, number],
+  nodes: Record<string, AnyNode> = useScene.getState().nodes,
+): boolean {
+  const { targetId } = usePaintIsolation.getState()
+  if (!targetId) return true
+  if (paintIsolationContains(room.ceilingId ?? room.zoneId, nodes)) return true
+  const target = nodes[targetId]
+  return (
+    room.ceilingId === undefined &&
+    target?.type === 'slab' &&
+    target.parentId === room.levelId &&
+    pointInPolygon2D([point[0], point[1]], target.polygon)
+  )
+}
+
 /** Leaving paint mode lets the object go (the camera returns); the choice of mode stays. */
 export function releasePaintIsolationTarget(): void {
   if (usePaintIsolation.getState().targetId !== null) usePaintIsolation.setState({ targetId: null })
 }
 
 /**
- * The object's own facing, as a yaw about +Y: the direction its front looks.
- * A wall's front is the +normal side of start → end (its geometry is built in
- * plan coordinates, so its group carries no rotation); anything else faces
- * along its local +Z, read off the rendered object so parents' turns count.
+ * The object's own facing, as a yaw about +Y in world space: the direction its
+ * front looks, its local +Z read off the rendered object so every parent's
+ * turn counts (a rotated building or level). A wall is no exception: its mesh
+ * is turned along start → end, so its +Z is the front face's normal already —
+ * deriving that normal from the plan endpoints as well would turn it twice.
  */
-export function paintIsolationYaw(node: AnyNode | undefined, object: Object3D): number {
-  if (node?.type === 'wall' && 'start' in node && 'end' in node) {
-    const [sx, sz] = node.start as [number, number]
-    const [ex, ez] = node.end as [number, number]
-    const dx = ex - sx
-    const dz = ez - sz
-    // The normal perp(end - start) = (-dz, dx), as a yaw: atan2(x, z).
-    if (dx !== 0 || dz !== 0) return Math.atan2(-dz, dx)
-  }
+export function paintIsolationYaw(object: Object3D): number {
   object.updateWorldMatrix(true, false)
   const forward = new Vector3(0, 0, 1).transformDirection(object.matrixWorld)
   return Math.atan2(forward.x, forward.z)
@@ -88,7 +164,11 @@ export function paintIsolationBounds(
     if (!box || box.isEmpty()) return
     for (let i = 0; i < 8; i++) {
       corner
-        .set(i & 1 ? box.max.x : box.min.x, i & 2 ? box.max.y : box.min.y, i & 4 ? box.max.z : box.min.z)
+        .set(
+          i & 1 ? box.max.x : box.min.x,
+          i & 2 ? box.max.y : box.min.y,
+          i & 4 ? box.max.z : box.min.z,
+        )
         .applyMatrix4(mesh.matrixWorld)
       // Into the object's frame: undo its yaw.
       local.expandByPoint(
@@ -117,8 +197,7 @@ export function paintIsolationViewDirection(
   yaw: number,
   size: Vector3,
 ): { direction: Vector3; width: number; height: number; depth: number } {
-  const side = (turn: number) =>
-    new Vector3(Math.sin(yaw + turn), 0, Math.cos(yaw + turn))
+  const side = (turn: number) => new Vector3(Math.sin(yaw + turn), 0, Math.cos(yaw + turn))
   switch (view) {
     case 'front':
       return { direction: side(0), width: size.x, height: size.y, depth: size.z }

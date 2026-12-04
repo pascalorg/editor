@@ -71,6 +71,13 @@ const ROOF_TARGETS: MaterialTarget[] = [
 
 const CEILING_TARGETS: MaterialTarget[] = [MaterialTargetSchema.enum.ceiling]
 
+/**
+ * Sources: the numbered textured finishes (Bricks 002, Fabric 008, Leather 004,
+ * Roofing tiles 001, Wood floor 003 and the like) are ambientCG assets of the
+ * same name (https://ambientcg.com/view?id=Bricks002), released under CC0 1.0
+ * (https://docs.ambientcg.com/license/), re-encoded to KTX2 with rendered
+ * thumbnails. The rest are Pascal's own.
+ */
 export const MATERIAL_CATALOG: MaterialCatalogItem[] = [
   {
     id: 'wood-finewood27',

@@ -112,6 +112,7 @@ import { ActionMenu } from '../ui/action-menu'
 import { TOP_MENU_CLEARANCE } from '../ui/action-menu/placement'
 import { CommandPalette, type CommandPaletteEmptyAction } from '../ui/command-palette'
 import { EditorCommands } from '../ui/command-palette/editor-commands'
+import { useSwatchImage } from '../ui/controls/material-swatch-fill'
 import { FloatingLevelSelector } from '../ui/floating-level-selector'
 import { HelperManager } from '../ui/helpers/helper-manager'
 import { PanelManager } from '../ui/panels/panel-manager'
@@ -1198,7 +1199,11 @@ function PaintCursorLayer({
             : 'blocked'
   const swatchMaterial = picking ? picked : activePaintMaterial
   const swatchColor = getActivePaintMaterialSwatchColor(swatchMaterial, sceneMaterials)
-  const swatchImageUrl = getActivePaintMaterialSwatchImageUrl(swatchMaterial, sceneMaterials)
+  // Found where the swatch tiles find it (the host, else the asset base).
+  const swatchImage = useSwatchImage(
+    getActivePaintMaterialSwatchImageUrl(swatchMaterial, sceneMaterials),
+  )
+  const swatchImageUrl = swatchImage.url ?? undefined
   const swatchTinted = isActivePaintMaterialSwatchTinted(swatchMaterial)
 
   if (!active || !position) return null

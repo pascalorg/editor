@@ -1,0 +1,179 @@
+import { afterEach, beforeEach, describe, expect, test } from 'bun:test'
+import {
+  type AnyNode,
+  type AnyNodeId,
+  BuildingNode,
+  clearSceneHistory,
+  createZone,
+  generateId,
+  type ItemNode,
+  initSpaceDetectionSync,
+  LevelNode,
+  sceneRegistry,
+  useScene,
+} from '@pascal-app/core'
+import { useViewer } from '@pascal-app/viewer'
+import { BoxGeometry, Group, Mesh, PerspectiveCamera } from 'three'
+import { resolveFloorRegion3D } from '../components/editor/floor-region-controls'
+import useEditor from '../store/use-editor'
+import { installImmediateAnimationFrames } from '../test-utils/immediate-animation-frames'
+import {
+  isolatedPaintScopes,
+  paintIsolationAllowsFloorRegion,
+  usePaintIsolation,
+  withinPaintIsolation,
+} from './paint-isolation'
+import { commitPaintScopeFanout, type PaintScope, resolvePaintScopeTargets } from './paint-scope'
+import { applyRoomPlan } from './room-structure-commands'
+
+const LEVEL = 'level_paint_isolation'
+const BUILDING = 'building_paint_isolation'
+
+let stop = () => {}
+let restoreFrames = () => {}
+let zoneId = ''
+
+function chair(id: string): ItemNode {
+  return {
+    id,
+    type: 'item',
+    parentId: LEVEL,
+    asset: { id: 'chair-asset' },
+    slots: { seat: 'library:original' },
+  } as unknown as ItemNode
+}
+
+beforeEach(() => {
+  restoreFrames = installImmediateAnimationFrames()
+  const building = BuildingNode.parse({ id: BUILDING, children: [LEVEL] })
+  const level = LevelNode.parse({ id: LEVEL, parentId: building.id })
+  useScene.setState({
+    nodes: { [building.id]: building, [level.id]: level } as Record<AnyNodeId, AnyNode>,
+    rootNodeIds: [building.id as AnyNodeId],
+    dirtyNodes: new Set(),
+    materials: {},
+    collections: {},
+    readOnly: false,
+  })
+  stop = initSpaceDetectionSync(useScene, { getState: () => ({ spaces: {}, setSpaces: () => {} }) })
+  const plan = createZone(useScene.getState().nodes, {
+    levelId: LEVEL,
+    polygon: [
+      [0, 0],
+      [8, 0],
+      [8, 4],
+      [0, 4],
+    ],
+    enclose: true,
+    mintId: generateId,
+  })
+  applyRoomPlan(plan)
+  zoneId = plan.zoneId
+  const a = chair('item_chair_a')
+  const b = chair('item_chair_b')
+  useScene.setState((state) => ({
+    nodes: { ...state.nodes, [a.id]: a, [b.id]: b } as Record<AnyNodeId, AnyNode>,
+  }))
+  useViewer
+    .getState()
+    .setSelection({ buildingId: BUILDING, levelId: LEVEL, selectedIds: [], zoneId: null })
+  useEditor.setState({ mode: 'material-paint' })
+  clearSceneHistory()
+})
+
+afterEach(() => {
+  usePaintIsolation.setState({ enabled: false, targetId: null })
+  sceneRegistry.clear()
+  stop()
+  restoreFrames()
+  useEditor.setState({ mode: 'select' })
+})
+
+describe('isolated painting stays inside its object', () => {
+  test('"All matching" is not offered and never repaints the hidden copy', () => {
+    usePaintIsolation.setState({ enabled: true, targetId: 'item_chair_a' as AnyNodeId })
+    const nodes = useScene.getState().nodes
+    const node = nodes['item_chair_a' as AnyNodeId]!
+    const targetsFor = (scope: PaintScope) =>
+      resolvePaintScopeTargets({
+        node,
+        role: 'seat',
+        scope,
+        nodes,
+        spaces: {},
+        slotRolesOf: () => ['seat'],
+      })
+    // Without isolation both copies are in reach.
+    expect(
+      targetsFor('matching')
+        .map((target) => target.nodeId)
+        .sort(),
+    ).toEqual(['item_chair_a', 'item_chair_b'])
+    expect(isolatedPaintScopes<PaintScope>(['single', 'matching'], targetsFor)).toEqual(['single'])
+
+    // Even a carried-over "matching" commit is bounded by isolation.
+    commitPaintScopeFanout(withinPaintIsolation(targetsFor('matching')), undefined, 'library:new')
+    const after = useScene.getState().nodes as Record<
+      string,
+      ItemNode & { slots?: Record<string, string> }
+    >
+    expect(after.item_chair_a?.slots?.seat).toBe('library:new')
+    expect(after.item_chair_b?.slots?.seat).toBe('library:original')
+  })
+
+  test('"All matching" stays available when isolation is off', () => {
+    const nodes = useScene.getState().nodes
+    const node = nodes['item_chair_a' as AnyNodeId]!
+    const targetsFor = (scope: PaintScope) =>
+      resolvePaintScopeTargets({
+        node,
+        role: 'seat',
+        scope,
+        nodes,
+        spaces: {},
+        slotRolesOf: () => ['seat'],
+      })
+    expect(isolatedPaintScopes<PaintScope>(['single', 'matching'], targetsFor)).toEqual([
+      'single',
+      'matching',
+    ])
+  })
+
+  test('a rectangle over a hidden room floor is not claimed in 3D', () => {
+    // The level and the isolated chair, as the viewer registers them.
+    const root = new Group()
+    const level = new Group()
+    root.add(level)
+    const chairMesh = new Mesh(new BoxGeometry(0.5, 0.8, 0.5))
+    chairMesh.position.set(6, 0.4, 2)
+    level.add(chairMesh)
+    root.updateMatrixWorld(true)
+    sceneRegistry.nodes.set(LEVEL, level)
+    sceneRegistry.byType.level?.add(LEVEL)
+    sceneRegistry.nodes.set('item_chair_a', chairMesh)
+
+    // Straight down onto the room's floor at (2, 2), away from the chair.
+    const camera = new PerspectiveCamera(40, 1, 0.1, 100)
+    camera.position.set(2, 10, 2)
+    camera.lookAt(2, 0, 2)
+    camera.updateMatrixWorld(true)
+    const element = {
+      getBoundingClientRect: () => ({ left: 0, top: 0, width: 100, height: 100 }),
+    } as HTMLElement
+    const press = { clientX: 50, clientY: 50 } as PointerEvent
+
+    expect(resolveFloorRegion3D(press, element, camera)?.room.zoneId).toBe(zoneId)
+
+    usePaintIsolation.setState({ enabled: true, targetId: 'item_chair_a' as AnyNodeId })
+    expect(resolveFloorRegion3D(press, element, camera)).toBeNull()
+  })
+
+  test('the plan refuses a floor region outside the isolated object', () => {
+    const room = { zoneId, levelId: LEVEL }
+    expect(paintIsolationAllowsFloorRegion(room, [2, 2])).toBe(true)
+    usePaintIsolation.setState({ enabled: true, targetId: 'item_chair_a' as AnyNodeId })
+    expect(paintIsolationAllowsFloorRegion(room, [2, 2])).toBe(false)
+    usePaintIsolation.setState({ targetId: zoneId as AnyNodeId })
+    expect(paintIsolationAllowsFloorRegion(room, [2, 2])).toBe(true)
+  })
+})

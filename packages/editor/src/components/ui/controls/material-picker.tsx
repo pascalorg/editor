@@ -16,7 +16,7 @@ import {
 import { ChevronDown, Plus } from 'lucide-react'
 import { useState } from 'react'
 import { useMaterialCatalogModel } from '../../../lib/material-catalog-model'
-import { materialSwatchStyle } from '../../../lib/material-swatch-style'
+import { MaterialSwatchFill } from './material-swatch-fill'
 import { triggerSFX } from '../../../lib/sfx-bus'
 import { MaterialPreviewDialog } from './material-preview-dialog'
 
@@ -162,11 +162,11 @@ export function MaterialPicker({
                 onMouseEnter={() => triggerSFX('sfx:menu-hover')}
                 type="button"
               >
-                <div
+                <MaterialSwatchFill
                   aria-label={item.label}
                   className="relative aspect-square w-full overflow-hidden rounded-lg transition-transform duration-200 ease-out group-hover/tile:scale-[0.96]"
                   role="img"
-                  style={materialSwatchStyle(getMaterialSwatch(item))}
+                  swatch={getMaterialSwatch(item)}
                 />
                 <span className="truncate px-0.5 text-left font-medium text-[11px] text-muted-foreground group-hover:text-foreground">
                   {item.label}

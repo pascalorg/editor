@@ -69,13 +69,13 @@ import {
   overviewEyeY,
 } from '../../lib/orbit-floor-clearance'
 import { orbitNearPlane } from '../../lib/orbit-near-plane'
-import { editorOwnsOneFingerDrag } from '../../lib/touch-gesture-priority'
 import {
   paintIsolationBounds,
   paintIsolationViewDirection,
   paintIsolationYaw,
   usePaintIsolation,
 } from '../../lib/paint-isolation'
+import { editorOwnsOneFingerDrag } from '../../lib/touch-gesture-priority'
 import useEditor, { takePreviewCameraRestore } from '../../store/use-editor'
 import {
   useActiveHandleDrag,
@@ -1541,23 +1541,34 @@ export const CustomCameraControls = ({
   // Isolated painting: when an object is picked, remember where the camera was
   // and return there when it is let go; in between, each view request looks
   // square-on at one of the object's own sides, fitted to the viewport.
-  const paintIsolationRestore = useRef<{ position: Vector3; target: Vector3 } | null>(null)
+  const paintIsolationRestore = useRef<{
+    position: Vector3
+    target: Vector3
+    zoom: number
+  } | null>(null)
+  // Read at framing time, not a dependency: a resize must not undo the user's
+  // orbit around the isolated object, only a view request re-frames it.
+  const paintIsolationViewport = useRef(viewportSize)
+  paintIsolationViewport.current = viewportSize
+  // biome-ignore lint/correctness/useExhaustiveDependencies: each view request re-frames, even for the same view
   useEffect(() => {
     const control = controls.current
     if (isFirstPersonMode || !control) return
     if (paintIsolationTarget === null) {
       const restore = paintIsolationRestore.current
       paintIsolationRestore.current = null
-      if (restore)
-        control.setLookAt(
-          restore.position.x,
-          restore.position.y,
-          restore.position.z,
-          restore.target.x,
-          restore.target.y,
-          restore.target.z,
-          true,
-        )
+      if (!restore) return
+      // The isolation fit zooms an orthographic camera: put the zoom back too.
+      if (control.camera.zoom !== restore.zoom) control.zoomTo(restore.zoom, true)
+      control.setLookAt(
+        restore.position.x,
+        restore.position.y,
+        restore.position.z,
+        restore.target.x,
+        restore.target.y,
+        restore.target.z,
+        true,
+      )
       return
     }
     if (!paintIsolationRestore.current) {
@@ -1565,19 +1576,18 @@ export const CustomCameraControls = ({
       const target = new Vector3()
       control.getPosition(position, false)
       control.getTarget(target, false)
-      paintIsolationRestore.current = { position, target }
+      paintIsolationRestore.current = { position, target, zoom: control.camera.zoom }
     }
     const object = sceneRegistry.nodes.get(paintIsolationTarget)
     if (!object) return
-    const node = useScene.getState().nodes[paintIsolationTarget]
-    const yaw = paintIsolationYaw(node, object)
+    const yaw = paintIsolationYaw(object)
     const bounds = paintIsolationBounds(object, yaw)
     if (!bounds) return
     const { view } = usePaintIsolation.getState()
     const { direction, width, height, depth } = paintIsolationViewDirection(view, yaw, bounds.size)
     // Fit the facing side with a margin around it.
     const margin = 1.25
-    const aspect = getCameraViewAspect(viewportSize)
+    const aspect = getCameraViewAspect(paintIsolationViewport.current)
     const camera = control.camera
     let distance: number
     if (isPerspectiveCamera(camera)) {
@@ -1603,7 +1613,7 @@ export const CustomCameraControls = ({
       center.z,
       true,
     )
-  }, [paintIsolationTarget, paintIsolationViewRequest, isFirstPersonMode, viewportSize])
+  }, [paintIsolationTarget, paintIsolationViewRequest, isFirstPersonMode])
 
   useEffect(() => {
     const handleNodeCapture = ({ nodeId }: CameraControlEvent) => {

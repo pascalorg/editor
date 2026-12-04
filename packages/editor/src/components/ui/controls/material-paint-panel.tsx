@@ -23,7 +23,7 @@ import {
 import { type ReactNode, useEffect, useRef, useState } from 'react'
 import type { ActivePaintMaterial } from '../../../lib/material-paint'
 import { useMaterialPaintPanelModel } from '../../../lib/material-paint-panel-model'
-import { materialSwatchStyle } from '../../../lib/material-swatch-style'
+import { MaterialSwatchFill } from './material-swatch-fill'
 import {
   PAINT_ISOLATION_VIEWS,
   type PaintIsolationView,
@@ -328,6 +328,19 @@ function ViewGlyph({ view }: { view: PaintIsolationView }) {
 }
 
 /**
+ * An open dialog, menu or popover owns Escape: it closes that first, and only
+ * an Escape with nothing over the canvas lets the isolated object go.
+ */
+export function escapeBelongsToOverlay(event: KeyboardEvent): boolean {
+  if (event.defaultPrevented) return true
+  const target = event.target as Element | null
+  const overlay =
+    '[role="dialog"], [role="alertdialog"], [role="menu"], [role="listbox"], [data-radix-popper-content-wrapper]'
+  if (target?.closest?.(overlay)) return true
+  return document.querySelector(overlay) !== null
+}
+
+/**
  * Regular painting works in the scene as it is. Isolated painting takes one
  * object out of it: the next click picks the object, everything else hides,
  * and the view buttons look square-on at its own sides. Escape lets the
@@ -346,7 +359,8 @@ function IsolationControl() {
   useEffect(() => {
     if (!targetId) return
     const onKeyDown = (event: KeyboardEvent) => {
-      if (event.key !== 'Escape' || isTypingTarget(event.target)) return
+      if (event.key !== 'Escape' || isTypingTarget(event.target) || escapeBelongsToOverlay(event))
+        return
       event.preventDefault()
       event.stopPropagation()
       usePaintIsolation.getState().setTarget(null)
@@ -499,7 +513,7 @@ function ActiveMaterialCard({ material }: { material: ActivePaintMaterial | null
         )}
       >
         {swatch ? (
-          <div className="size-full rounded-full" style={materialSwatchStyle(swatch)} />
+          <MaterialSwatchFill className="size-full rounded-full" swatch={swatch} />
         ) : null}
       </div>
       <div className="min-w-0 flex-1">
