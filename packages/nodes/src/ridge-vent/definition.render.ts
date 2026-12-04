@@ -1,5 +1,6 @@
 import { RidgeVentNode as RidgeVentNodeSchema, storedPlacementFrame } from '@pascal-app/core'
 import type { NodeRenderDefinition } from '../definition-contributions'
+import { staticBatchable } from '../shared/node-batch/batchable'
 import { buildRidgeVentFloorplan } from './floorplan'
 import { RidgeVentNode } from './schema'
 
@@ -30,6 +31,7 @@ export const ridgeVentRenderDefinition: NodeRenderDefinition<typeof RidgeVentNod
     // ridge — no `buildCut`, just the dirty cascade so the parent
     // roof's merged shell rebuilds when the vent moves / resizes.
     roofAccessory: {},
+    batchable: staticBatchable,
   },
   rendersChildren: false,
   renderer: {

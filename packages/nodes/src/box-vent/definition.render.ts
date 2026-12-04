@@ -4,6 +4,7 @@ import {
   storedPlacementFrame,
 } from '@pascal-app/core'
 import type { NodeRenderDefinition } from '../definition-contributions'
+import { staticBatchable } from '../shared/node-batch/batchable'
 import { buildBoxVentFloorplan } from './floorplan'
 import { BoxVentNode } from './schema'
 
@@ -32,6 +33,7 @@ export const boxVentRenderDefinition: NodeRenderDefinition<typeof BoxVentNode> &
     // slope — no `buildCut`, just the dirty cascade so the parent
     // roof's merged shell rebuilds when the vent moves / resizes.
     roofAccessory: {},
+    batchable: staticBatchable,
   },
   rendersChildren: false,
   renderer: {

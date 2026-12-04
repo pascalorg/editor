@@ -340,12 +340,15 @@ describe('planting atomic scene edits', () => {
   test('moving stages a live preview, keeps validation pure and persists exactly once', () => {
     const node = bed()
     useScene.setState({ nodes: nodesOf(site, node) } as never)
-    const session = createPlantingMoveSession({ node, nodes: useScene.getState().nodes } as never)!
+    const session = createPlantingMoveSession({
+      node: useScene.getState().nodes[node.id],
+      nodes: useScene.getState().nodes,
+    } as never)!
     const modifiers = { altKey: true, shiftKey: false, ctrlKey: false, metaKey: false }
     session.apply({ planPoint: [0, 0], modifiers } as never)
     session.apply({ planPoint: [2, 3], modifiers } as never)
     const expected = outline.map(([x, z]) => [x + 2, z + 3])
-    expect(useScene.getState().nodes[node.id]).toBe(node)
+    expect(useScene.getState().nodes[node.id]).toEqual(node)
     expect(useLiveNodeOverrides.getState().get(node.id)).toMatchObject({ outline: expected })
     let writes = 0
     const unsubscribe = useScene.subscribe((next, prev) => {
@@ -378,7 +381,10 @@ describe('planting atomic scene edits', () => {
       center: [9998, 0],
     })
     useScene.setState({ nodes: nodesOf(site, node) } as never)
-    const session = createPlantingMoveSession({ node, nodes: useScene.getState().nodes } as never)!
+    const session = createPlantingMoveSession({
+      node: useScene.getState().nodes[node.id],
+      nodes: useScene.getState().nodes,
+    } as never)!
     const modifiers = { altKey: true, shiftKey: false, ctrlKey: false, metaKey: false }
     session.apply({ planPoint: [9998, 0], modifiers } as never)
     session.apply({ planPoint: [9999, 0], modifiers } as never)
@@ -390,12 +396,12 @@ describe('planting atomic scene edits', () => {
     const preview = PlantingNode.parse({ ...node, ...useLiveNodeOverrides.getState().get(node.id) })
     expect(() => buildPlantingFloorplan(preview, context(preview))).not.toThrow()
     expect(() => buildPlantingGeometry(preview, context(preview))).not.toThrow()
-    expect(useScene.getState().nodes[node.id]).toBe(node)
+    expect(useScene.getState().nodes[node.id]).toEqual(node)
     expect(session.canCommit?.()).toBe(false)
     // The invalid drop is refused rather than silently committing an unseen location.
     session.commit?.()
     const after = useScene.getState().nodes[node.id] as PlantingNode
-    expect(after).toBe(node)
+    expect(after).toEqual(node)
     expect(PlantingNode.safeParse(after).success).toBe(true)
     expect(after.center[0]).toBeLessThanOrEqual(9999.000001)
   })

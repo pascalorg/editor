@@ -14,6 +14,44 @@ export type {
   PointWorld,
 } from './agent-operations/point-context'
 export * from './commands/structure'
+export {
+  type CutOpeningInput,
+  canDetachPart,
+  cutOpening,
+  type DefineElementTypeInput,
+  type DetachEligibility,
+  type DetachPartOptions,
+  type DetachPartResult,
+  defineElementType,
+  detachPart,
+  type ElementOpResult,
+  type ExplicitPlacementInput,
+  formatNamePattern,
+  type HostedPolicy,
+  type OverridePlacementResult,
+  overridePlacement,
+  type PlaceElementInput,
+  type PlaceElementSetInput,
+  type PlacementOverride,
+  placeElement,
+  placeElementSet,
+  type SetRepetitionOptions,
+  type SetRepetitionResult,
+  setRepetition,
+  type UpdateElementTypePatch,
+  updateElementType,
+  varsFromSlotKey,
+} from './document/element-ops'
+export { RevisionConflictError, SceneDocument } from './document/scene-document'
+export type {
+  CommitMeta,
+  DocumentCommit,
+  DocumentPatch,
+  DocumentTx,
+  Preview,
+  Revision,
+  SceneDocumentOptions,
+} from './document/types'
 export type {
   BlockEvent,
   BoxVentEvent,
@@ -282,6 +320,7 @@ export {
   SECTIONAL_GARAGE_RENDER_OPEN_SCALE,
 } from './lib/door-operation'
 export { triangulatePlanPolygon } from './lib/earcut'
+export { createElementTransformResolver, resolveElementTransform } from './lib/element-transform'
 export {
   resolveElevatorNodeSupportY,
   resolveElevatorSupportLevelId,
@@ -331,6 +370,7 @@ export {
   floorScriptPaintRefusal,
   slabSurfaceScriptPaintRefusal,
 } from './lib/floor-plate-paint'
+export { floorRoomFaces, roomPolygonKey } from './lib/floor-room-faces'
 export {
   FLOOR_SCRIPT_LIFT,
   type FloorScriptInputs,
@@ -511,6 +551,12 @@ export {
   remapMeasurementReferences,
 } from './lib/measurement-geometry'
 export { newZone } from './lib/new-zone'
+export {
+  nodeGeometryChanged,
+  ROOM_TYPES,
+  roomFields,
+  sameGeometryValue,
+} from './lib/node-geometry-change'
 export { HIDDEN_SITE_NOTE, hidesDescendants } from './lib/node-visibility'
 export {
   cutterContextNodes,
@@ -1010,6 +1056,8 @@ export * from './registry'
 // reachable from server-safe graphs (schema → spatial grid → registry)
 // and must stay free of React imports.
 export { useRegistryVersion } from './registry/use-registry-version'
+export { queryNodes } from './runtime/node-queries'
+export { editRecord } from './runtime/record-edits'
 export * from './schema'
 export * from './schema/nodes/stair-defaults'
 export * from './services'
@@ -1051,6 +1099,7 @@ export {
   isApplyingRemoteSceneChange,
   isRestoringSceneHistory,
   pauseSceneHistory,
+  readSceneSnapshot,
   resetSceneHistoryPauseDepth,
   resumeSceneHistory,
   runAsSceneCommitAuthor,
@@ -1131,6 +1180,13 @@ export {
   sceneHistoryDraftRevertUpdates,
   settleSceneHistoryDrafts,
 } from './store/use-scene'
+export {
+  useChildIds,
+  useNode,
+  useNodes,
+  useNodesOfKind,
+  useSceneNodeSelector,
+} from './store/use-scene-nodes'
 export { resolveElevatorDispatchTarget } from './systems/elevator/elevator-dispatch'
 export {
   ELEVATOR_MIN_CAB_DIMENSION,

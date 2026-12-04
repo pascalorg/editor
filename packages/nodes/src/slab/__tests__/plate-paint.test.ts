@@ -2,6 +2,7 @@ import { afterEach, beforeEach, describe, expect, test } from 'bun:test'
 import {
   type AnyNode,
   type AnyNodeId,
+  LevelNode,
   MaterialSchema,
   SceneMaterial,
   SlabNode,
@@ -89,10 +90,12 @@ beforeEach(() => {
     },
   })
   useScene.setState({
-    nodes: { [plate.id]: plate, [manual.id]: manual, [zone.id]: zone } as Record<
-      AnyNodeId,
-      AnyNode
-    >,
+    nodes: {
+      level_1: LevelNode.parse({ id: 'level_1' }),
+      [plate.id]: plate,
+      [manual.id]: manual,
+      [zone.id]: zone,
+    } as Record<AnyNodeId, AnyNode>,
     materials: {},
     dirtyNodes: new Set(),
     readOnly: false,

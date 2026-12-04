@@ -64,10 +64,7 @@ export {
   type LiveWalkthroughControllerProps,
 } from './components/viewer/live-walkthrough-controller'
 export type { HoverStyle, HoverStyles } from './components/viewer/post-processing'
-export {
-  DEFAULT_HOVER_STYLES,
-  SSGI_PARAMS,
-} from './components/viewer/post-processing'
+export { DEFAULT_HOVER_STYLES } from './components/viewer/post-processing'
 export {
   SceneAtmosphere,
   type SceneAtmosphereSource,
@@ -136,6 +133,7 @@ export {
   resolveLocation,
 } from './lib/daylight/location'
 export { type DaylightAtmosphereSource, isDaylightAtmosphere } from './lib/daylight/look'
+export { notifyRoomMaterialsChanged } from './lib/daylight/material-events'
 export { WEATHER_COVER, type Weather } from './lib/daylight/sky'
 export {
   presetInstant,
@@ -173,7 +171,25 @@ export {
   masonryMaterial,
   STRUCTURE_COLORS,
 } from './lib/foundation-materials'
+export {
+  afterNextViewerFrame,
+  flushAfterViewerFrame,
+  holdViewerFrames,
+  requestViewerFrame,
+} from './lib/frame-demand'
+export { geometryShapeHash, sameGeometryShape } from './lib/geometry-shape-hash'
 export { preserveGltfUnlit } from './lib/gltf-unlit'
+export {
+  diffGpuWorkCounters,
+  type GpuWorkCounters,
+  installGpuWorkCounters,
+  readGpuWorkCounters,
+  recordPerfBatchMerge,
+  recordPerfBatchRebuild,
+  recordPerfBatchRelease,
+  resetGpuWorkCounters,
+  zeroGpuWorkCounters,
+} from './lib/gpu-pass-timing'
 export { PERF_OVERLAY_ENABLED } from './lib/gpu-perf'
 export {
   groundWindowBoxNow,
@@ -234,6 +250,7 @@ export {
   createMaterial,
   createMaterialFromPreset,
   createMaterialFromPresetRef,
+  createSolarPanelTexture,
   createSurfaceRoleMaterial,
   DEFAULT_CEILING_MATERIAL,
   DEFAULT_DOOR_MATERIAL,
@@ -245,6 +262,7 @@ export {
   DEFAULT_WINDOW_MATERIAL,
   disposeMaterial,
   getMaterialTextureVersion,
+  getSolarPanelDefaultMaterial,
   glassMaterial,
   MONO_PALETTE,
   materialCastsShadow,
@@ -255,6 +273,7 @@ export {
   resolveMaterialRef,
   resolveSlotDefaultMaterial,
   resolveSurfaceColor,
+  SOLAR_PANEL_DEFAULT_REF,
   setSlotDefaultOverrides,
   WHITE_PALETTE,
 } from './lib/materials'
@@ -269,13 +288,28 @@ export {
 } from './lib/overlay-scene-depth'
 export * from './lib/perf-actions'
 export { type PerfBatchStats, publishPerfBatchStats } from './lib/perf-panel-store'
+export { pendingPerfWork } from './lib/perf-pending-work'
 export * from './lib/perf-tracks'
+export {
+  acquirePlainGeometryBuffers,
+  materialForGeometrySlot,
+  type PlainGeometryAppearance,
+  plainGeometryToObject3D,
+} from './lib/plain-geometry'
 export {
   hasMaterialsForGroups,
   markPureRaycast,
+  resolveHitSubId,
   type ViewerBreadcrumb,
   type ViewerBreadcrumbHandler,
 } from './lib/pointer-events'
+export { SSGI_PARAMS } from './lib/post-fx-params'
+export {
+  cloneOwnedMaterial,
+  prepareTranslucentPreview,
+  type TranslucentPreviewOptions,
+  usePreviewObject3D,
+} from './lib/preview-object'
 export {
   cloneWithProceduralEmission,
   decorateProceduralEmission,
@@ -327,6 +361,7 @@ export {
   type HiddenReason,
   heldReasons,
   hideFromScene,
+  modelLayerMask,
   showInScene,
   temporarilyShowPresentation,
   temporarilyShowShadowOnly,
@@ -392,6 +427,20 @@ export {
   getViewerConfig,
   type ViewerConfig,
 } from './lib/viewer-config'
+export {
+  beginViewportInput,
+  commitViewportInput,
+  discardViewportInput,
+  isViewportTelemetryActive,
+  noteViewportInput,
+  notifyViewportActivity,
+  registerViewportTelemetryCollector,
+  type ViewportBuildBaseline,
+  type ViewportInputOptions,
+  ViewportTelemetryCollector,
+  type ViewportTelemetryOptions,
+  viewportBuildBaseline,
+} from './lib/viewport-telemetry'
 export { createWalkthroughInput, type WalkthroughInput } from './lib/walkthrough-input'
 export {
   WALKTHROUGH_DEFAULT_SPEEDS,
@@ -482,6 +531,10 @@ export { ElevatorInteractionSystem } from './systems/elevator/elevator-interacti
 // that used to live inside `ItemSystem`.
 export { FloorElevationSystem } from './systems/floor-elevation/floor-elevation-system'
 export {
+  notifyNodeGeometryRebuilt,
+  subscribeNodeGeometryRebuilds,
+} from './systems/geometry/geometry-rebuild-notifications'
+export {
   type GeometryFailure,
   setGeometryFailure,
   useGeometryStatus,
@@ -520,6 +573,7 @@ export {
   getRoofMaterialArray,
   levelWallCladdingRef,
   levelWallFaceRef,
+  useLevelWallRefs,
 } from './systems/roof/roof-materials'
 // Generic roof-segment primitives. Kinds that compose CSG against
 // the roof shell (chimney's self-trim, dormer's virtual-segment cut)
@@ -604,4 +658,5 @@ export {
 export { restoreWindowRollerShutter } from './systems/window/window-roller-shutter'
 export { buildWindowPreviewMesh, WindowSystem } from './systems/window/window-system'
 export { ZoneSystem } from './systems/zone/zone-system'
+export * from './telemetry'
 export { useImmersiveXRPresentation } from './xr/presentation-context'

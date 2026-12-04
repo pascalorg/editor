@@ -136,10 +136,45 @@
       "import": "./dist/agent-operations/index.js",
       "default": "./dist/agent-operations/index.js"
     },
+    "./geometry": {
+      "types": "./dist/geometry/index.d.ts",
+      "import": "./dist/geometry/index.js",
+      "default": "./dist/geometry/index.js"
+    },
+    "./document": {
+      "types": "./dist/document/index.d.ts",
+      "import": "./dist/document/index.js",
+      "default": "./dist/document/index.js"
+    },
     "./runtime": {
       "types": "./dist/runtime/index.d.ts",
       "import": "./dist/runtime/index.js",
       "default": "./dist/runtime/index.js"
+    },
+    "./earcut": {
+      "types": "./dist/lib/earcut.d.ts",
+      "import": "./dist/lib/earcut.js",
+      "default": "./dist/lib/earcut.js"
+    },
+    "./element-transform": {
+      "types": "./dist/lib/element-transform.d.ts",
+      "import": "./dist/lib/element-transform.js",
+      "default": "./dist/lib/element-transform.js"
+    },
+    "./definition-hash": {
+      "types": "./dist/lib/definition-hash.d.ts",
+      "import": "./dist/lib/definition-hash.js",
+      "default": "./dist/lib/definition-hash.js"
+    },
+    "./procedural-items/kernel": {
+      "types": "./dist/procedural-items/kernel.d.ts",
+      "import": "./dist/procedural-items/kernel.js",
+      "default": "./dist/procedural-items/kernel.js"
+    },
+    "./element-schema": {
+      "types": "./dist/schema/nodes/element.d.ts",
+      "import": "./dist/schema/nodes/element.js",
+      "default": "./dist/schema/nodes/element.js"
     }
   },
   "files": [
@@ -170,10 +205,8 @@
     "dedent": "^1.7.2",
     "idb-keyval": "^6.3.0",
     "mitt": "^3.0.1",
-    "nanoid": "^6.0.2",
     "polygon-clipping": "0.15.7",
     "zod": ">=4.6.7 <4.7",
-    "zundo": "^2.3.0",
     "zustand": "^5"
   },
   "devDependencies": {

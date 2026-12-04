@@ -58,7 +58,7 @@ export function subscribeSlotPaintPreviews(listener: (nodeId: string) => void): 
   }
 }
 
-function beginSlotPaintPreview(nodeId: string): () => void {
+export function beginSlotPaintPreview(nodeId: string): () => void {
   const count = previewCounts.get(nodeId) ?? 0
   previewCounts.set(nodeId, count + 1)
   try {
@@ -76,6 +76,42 @@ function beginSlotPaintPreview(nodeId: string): () => void {
       for (const listener of previewListeners) listener(nodeId)
     }
   }
+}
+
+/**
+ * Releases `nodeId` from the node batch for the duration of a paint hover
+ * preview (including `matching` / `room` sibling targets), runs `apply`, and
+ * returns a restore callback whose `.commit()` marks the node dirty instead of
+ * putting back the old material.
+ */
+export function withSlotPaintPreview(
+  nodeId: string,
+  apply: () => (() => void) | null,
+): ((() => void) & { commit: () => void }) | null {
+  const end = beginSlotPaintPreview(nodeId)
+  let restore: (() => void) | null
+  try {
+    restore = apply()
+  } catch (error) {
+    end()
+    throw error
+  }
+  if (!restore) {
+    end()
+    return null
+  }
+  let ended = false
+  const finish = (committed: boolean) => {
+    if (ended) return
+    ended = true
+    try {
+      if (committed) useScene.getState().markDirty(nodeId as AnyNodeId)
+      else restore()
+    } finally {
+      end()
+    }
+  }
+  return Object.assign(() => finish(false), { commit: () => finish(true) })
 }
 
 type SlotsNode = AnyNode & { slots?: Record<string, string> }
@@ -214,7 +250,7 @@ export function buildSlotPreviewMaterial(
  */
 export function previewGeometrySlot(
   args: PaintPreviewArgs,
-  matches: (meshRole: string) => boolean = (meshRole) => meshRole === args.role,
+  matches: (meshRole: string, mesh: Mesh) => boolean = (meshRole) => meshRole === args.role,
 ): (() => void) | null {
   const { root, material, materialPreset } = args
   const preview = buildSlotPreviewMaterial(material, materialPreset)
@@ -232,7 +268,7 @@ export function previewGeometrySlot(
     }
     if (userData.__fromGeometry !== true) return
     const meshRole = userData.paintRole ?? userData.slotId
-    if (!(meshRole && matches(meshRole))) return
+    if (!(meshRole && matches(meshRole, mesh))) return
     restores.push(swapPreviewMaterial(mesh, preview))
   })
 
@@ -350,9 +386,6 @@ export function createSlotPaintCapability(config: SlotPaintConfig): PaintCapabil
     commit: ({ node, role, material, materialPreset }) =>
       commitSlotPaint(node as SlotsNode, role, material, materialPreset),
     applyPreview: (args) => {
-      // Release before swapping materials, including each room/all-matching target.
-      const end = beginSlotPaintPreview(args.node.id)
-      let restore: (() => void) | null
       // The eraser previews what the surface looks like once erased.
       const erasing = args.material === undefined && args.materialPreset === undefined
       const look = erasing
@@ -360,28 +393,10 @@ export function createSlotPaintCapability(config: SlotPaintConfig): PaintCapabil
           ? config.erasedLook(args)
           : declaredSlotLook(args.node, args.role)
         : null
-      try {
-        restore = config.applyPreview(look ? { ...args, ...look } : args)
-      } catch (error) {
-        end()
-        throw error
-      }
-      if (!restore) {
-        end()
-        return null
-      }
-      let ended = false
-      const finish = (committed: boolean) => {
-        if (ended) return
-        ended = true
-        try {
-          if (committed) useScene.getState().markDirty(args.node.id as AnyNodeId)
-          else restore()
-        } finally {
-          end()
-        }
-      }
-      return Object.assign(() => finish(false), { commit: () => finish(true) })
+      // Release before swapping materials, including each room/all-matching target.
+      return withSlotPaintPreview(args.node.id, () =>
+        config.applyPreview(look ? { ...args, ...look } : args),
+      )
     },
     getEffectiveMaterial: ({ node, role, materials = {} }) =>
       slotPaintMaterial((node as SlotsNode).slots?.[role], materials) ??

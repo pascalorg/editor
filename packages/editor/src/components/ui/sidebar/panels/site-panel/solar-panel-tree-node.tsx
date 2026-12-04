@@ -1,4 +1,4 @@
-import { type AnyNodeId, type SolarPanelNode, useScene, usePascalI18n } from '@pascal-app/core'
+import { type AnyNodeId, type SolarPanelNode, useSceneNodeSelector, usePascalI18n } from '@pascal-app/core'
 import { useViewer } from '@pascal-app/viewer'
 import Image from 'next/image'
 import { memo, useCallback, useState } from 'react'
@@ -21,8 +21,8 @@ export const SolarPanelTreeNode = memo(function SolarPanelTreeNode({
 }: SolarPanelTreeNodeProps) {
   const i18n = usePascalI18n()
   const [isEditing, setIsEditing] = useState(false)
-  const isVisible = useScene((s) => s.nodes[nodeId]?.visible !== false)
-  const node = useScene((s) => s.nodes[nodeId] as SolarPanelNode | undefined)
+  const isVisible = useSceneNodeSelector((nodes) => nodes[nodeId]?.visible !== false)
+  const node = useSceneNodeSelector((nodes) => nodes[nodeId] as SolarPanelNode | undefined)
   const isSelected = useViewer((state) => state.selection.selectedIds.includes(nodeId))
   const isHovered = useViewer((state) => state.hoveredId === nodeId)
   const setSelection = useViewer((state) => state.setSelection)

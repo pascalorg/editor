@@ -134,11 +134,21 @@ function inspectorMessage(scope: 'action' | 'field' | 'group' | 'option', englis
   }
 }
 
+// Target groups are computed from scene data, so the definition extractor cannot enumerate them.
+const targetGroupMessages = new Map<string, MessageDescriptor>([
+  ['Identity', /* i18n */ { id: 'editor.inspector.group.identity', message: 'Identity' }],
+  ['Parameters', /* i18n */ { id: 'editor.inspector.group.parameters', message: 'Parameters' }],
+  ['Repetition', /* i18n */ { id: 'editor.inspector.group.repetition', message: 'Repetition' }],
+])
+
 export function inspectorGroupDescriptor(label: string): MessageDescriptor {
-  return inspectorMessage('group', label)
+  return targetGroupMessages.get(label) ?? inspectorMessage('group', label)
 }
 
 export function inspectorActionDescriptor(label: string): MessageDescriptor {
+  if (label === 'Detach part') {
+    return /* i18n */ { id: 'editor.inspector.action.detachPart', message: 'Detach part' }
+  }
   return inspectorMessage('action', label)
 }
 

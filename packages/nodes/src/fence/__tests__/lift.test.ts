@@ -17,6 +17,7 @@ import {
   resolveCeilingHeight,
   SlabNode,
 } from '@pascal-app/core'
+import { disposeObject3DResources } from '@pascal-app/viewer'
 import { Box3, Mesh } from 'three'
 import { blockDefinition } from '../../block/definition'
 import { ceilingDefinition } from '../../ceiling/definition'
@@ -251,9 +252,7 @@ test('curved hosted fence geometry and handles retain the lifted slab datum', ()
   expect(typeof position === 'function' ? position(railing, sceneApi)[1] : position[1]).toBeCloseTo(
     2.5,
   )
-  geometry.traverse((object) => {
-    if (object instanceof Mesh) object.geometry.dispose()
-  })
+  disposeObject3DResources(geometry)
 })
 
 test('a fence and its gate on a height-less ceiling stand under the thick floor above', () => {

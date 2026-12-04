@@ -443,7 +443,6 @@
         "!packages/nodes/src/roof-segment/paint.ts",
         "!packages/nodes/src/roof/paint.ts",
         "!packages/nodes/src/shared/slot-paint.ts",
-        "!packages/nodes/src/shelf/paint.ts",
         "!packages/nodes/src/slab/paint.ts",
         "!packages/nodes/src/wall/paint.ts",
         // Live previews.

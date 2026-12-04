@@ -1,0 +1,2163 @@
+{
+ "nodes": {
+  "site_pe0qtt0tiiolkgva": {
+   "id": "site_pe0qtt0tiiolkgva",
+   "type": "site",
+   "object": "node",
+   "polygon": {
+    "type": "polygon",
+    "points": [
+     [
+      -10,
+      -15
+     ],
+     [
+      10,
+      -15
+     ],
+     [
+      10,
+      15
+     ],
+     [
+      -10,
+      15
+     ]
+    ]
+   },
+   "visible": true,
+   "children": [
+    "building_3by6cgnjlr176w59"
+   ],
+   "metadata": {},
+   "parentId": null
+  },
+  "building_3by6cgnjlr176w59": {
+   "id": "building_3by6cgnjlr176w59",
+   "type": "building",
+   "object": "node",
+   "visible": true,
+   "children": [
+    "level_asfdb55ff0",
+    "level_asfeb56183",
+    "level_as85431253"
+   ],
+   "metadata": {},
+   "parentId": "site_pe0qtt0tiiolkgva",
+   "position": [
+    0,
+    -0.25,
+    0
+   ],
+   "rotation": [
+    0,
+    0,
+    0
+   ]
+  },
+  "level_asfdb55ff0": {
+   "id": "level_asfdb55ff0",
+   "name": "L1",
+   "type": "level",
+   "level": 1,
+   "height": 3,
+   "object": "node",
+   "visible": true,
+   "children": [],
+   "metadata": {},
+   "parentId": "building_3by6cgnjlr176w59",
+   "baseElevation": -0.2
+  },
+  "level_as85431253": {
+   "id": "level_as85431253",
+   "name": "Roof",
+   "type": "level",
+   "level": 2,
+   "height": 2.098384461697494,
+   "object": "node",
+   "visible": true,
+   "children": [],
+   "metadata": {},
+   "parentId": "building_3by6cgnjlr176w59",
+   "baseElevation": 0
+  },
+  "level_asfeb56183": {
+   "id": "level_asfeb56183",
+   "name": "L0",
+   "type": "level",
+   "level": 0,
+   "height": 3,
+   "object": "node",
+   "visible": true,
+   "children": [
+    "wall_asfc3d190f",
+    "wall_asf83d12c3",
+    "wall_as063d28cd",
+    "wall_ase83cf993",
+    "wall_ase71213e2",
+    "wall_as1ff6281e",
+    "wall_asa8f91a58",
+    "wall_as9a3ed74c",
+    "wall_as1a8690e9",
+    "wall_as6003f19d",
+    "wall_aseb7dc02b",
+    "wall_as3930231b",
+    "slab_asc3367900",
+    "zone_0001ciynn1wqghk6",
+    "zone_0002g80j5ogotejj",
+    "zone_0000n295ur119f9l",
+    "zone_000377p7x8ro5udy",
+    "zone_0002w014ks5u1gug",
+    "zone_00010k70bb849d93",
+    "zone_0001g5nid4t589f2",
+    "zone_0001wgxfzjrelomn",
+    "ceiling_as24141ca2",
+    "ceiling_as3d69bf60",
+    "ceiling_as541c1868",
+    "ceiling_as53721058",
+    "ceiling_as38724dd6",
+    "ceiling_ase31083ad",
+    "ceiling_as5aba8514",
+    "ceiling_as71402857",
+    "slab_as20cc60ce"
+   ],
+   "metadata": {},
+   "parentId": "building_3by6cgnjlr176w59",
+   "baseElevation": 0
+  },
+  "wall_asfc3d190f": {
+   "id": "wall_asfc3d190f",
+   "end": [
+    5.85,
+    4.35
+   ],
+   "name": "W-L0-F",
+   "type": "wall",
+   "start": [
+    -5.85,
+    4.35
+   ],
+   "height": 2.75,
+   "object": "node",
+   "visible": true,
+   "backSide": "interior",
+   "children": [],
+   "metadata": {},
+   "parentId": "level_asfeb56183",
+   "skirting": {
+    "proud": 0.015,
+    "sides": "b",
+    "height": 0.1,
+    "enabled": true,
+    "profile": "flat"
+   },
+   "frontSide": "exterior",
+   "thickness": 0.3,
+   "finishScripts": {
+    "b": {
+     "u0": 6.63,
+     "u1": 8.63,
+     "kind": "script",
+     "inputs": "c9c3f7ae273e59a4",
+     "params": {},
+     "script": "a3ac7d79482b706763798187fe3519ad146da9c7146ae2aabbf3255256a90220",
+     "artifact": "8abbb1737b7ac1c7d3862b97568887ce638d8835b1ec40212786dcb136edfc32",
+     "language": "three",
+     "manifest": {
+      "parts": [],
+      "shape": {
+       "bands": [
+        {
+         "y0": 0.001,
+         "y1": 0.9,
+         "polygons": [
+          {
+           "outer": [
+            [
+             6.63,
+             0
+            ],
+            [
+             8.635,
+             0
+            ],
+            [
+             8.635,
+             0.01
+            ],
+            [
+             6.63,
+             0.01
+            ]
+           ]
+          }
+         ]
+        },
+        {
+         "y0": 0.9,
+         "y1": 1.199,
+         "polygons": [
+          {
+           "outer": [
+            [
+             6.63,
+             0
+            ],
+            [
+             8.55,
+             0
+            ],
+            [
+             8.55,
+             0.01
+            ],
+            [
+             6.63,
+             0.01
+            ]
+           ]
+          }
+         ]
+        }
+       ],
+       "tolerance": 0.009
+      },
+      "slots": [
+       {
+        "id": "grout",
+        "color": "#aaa99f",
+        "label": "grout",
+        "emissive": false,
+        "metalness": 0,
+        "roughness": 0.9,
+        "transparent": false
+       },
+       {
+        "id": "ceramic_tile",
+        "color": "#d9e0d9",
+        "label": "ceramic_tile",
+        "emissive": false,
+        "metalness": 0,
+        "roughness": 0.38,
+        "transparent": false
+       }
+      ],
+      "bounds": {
+       "max": [
+        8.63,
+        1.199,
+        0.007
+       ],
+       "min": [
+        6.63,
+        0.001,
+        0
+       ]
+      },
+      "cutout": false,
+      "lights": [],
+      "params": [],
+      "anchors": [],
+      "cutters": [],
+      "collider": false,
+      "coverage": 1,
+      "surfaces": [],
+      "triangles": 826,
+      "uncovered": [],
+      "animations": [],
+      "undersides": []
+     },
+     "toHeight": 1.2
+    }
+   }
+  },
+  "wall_asf83d12c3": {
+   "id": "wall_asf83d12c3",
+   "end": [
+    5.85,
+    -4.35
+   ],
+   "name": "W-L0-B",
+   "type": "wall",
+   "start": [
+    -5.85,
+    -4.35
+   ],
+   "height": 2.75,
+   "object": "node",
+   "visible": true,
+   "backSide": "exterior",
+   "children": [],
+   "metadata": {},
+   "parentId": "level_asfeb56183",
+   "skirting": {
+    "proud": 0.015,
+    "sides": "a",
+    "height": 0.1,
+    "enabled": true,
+    "profile": "flat"
+   },
+   "frontSide": "interior",
+   "thickness": 0.3
+  },
+  "wall_as063d28cd": {
+   "id": "wall_as063d28cd",
+   "end": [
+    -5.85,
+    4.35
+   ],
+   "name": "W-L0-L",
+   "type": "wall",
+   "start": [
+    -5.85,
+    -4.35
+   ],
+   "height": 2.75,
+   "object": "node",
+   "visible": true,
+   "backSide": "interior",
+   "children": [],
+   "metadata": {},
+   "parentId": "level_asfeb56183",
+   "skirting": {
+    "proud": 0.015,
+    "sides": "b",
+    "height": 0.1,
+    "enabled": true,
+    "profile": "flat"
+   },
+   "frontSide": "exterior",
+   "thickness": 0.3
+  },
+  "wall_ase83cf993": {
+   "id": "wall_ase83cf993",
+   "end": [
+    5.85,
+    4.35
+   ],
+   "name": "W-L0-R",
+   "type": "wall",
+   "start": [
+    5.85,
+    -4.35
+   ],
+   "height": 2.75,
+   "object": "node",
+   "visible": true,
+   "backSide": "exterior",
+   "children": [],
+   "metadata": {},
+   "parentId": "level_asfeb56183",
+   "skirting": {
+    "proud": 0.015,
+    "sides": "a",
+    "height": 0.1,
+    "enabled": true,
+    "profile": "flat"
+   },
+   "frontSide": "interior",
+   "thickness": 0.3,
+   "finishScripts": {
+    "a": {
+     "u0": 2.504,
+     "u1": 4.35,
+     "kind": "script",
+     "inputs": "d6d5ad7a6ca90d14",
+     "params": {},
+     "script": "a3ac7d79482b706763798187fe3519ad146da9c7146ae2aabbf3255256a90220",
+     "artifact": "918270b6ef0b0a89089e39b5a632fd784dab839e69018e7fbcd50b93522fef81",
+     "language": "three",
+     "manifest": {
+      "parts": [],
+      "shape": {
+       "bands": [
+        {
+         "y0": 0.001,
+         "y1": 0.9,
+         "polygons": [
+          {
+           "outer": [
+            [
+             2.504,
+             0
+            ],
+            [
+             4.354,
+             0
+            ],
+            [
+             4.354,
+             0.01
+            ],
+            [
+             2.504,
+             0.01
+            ]
+           ]
+          }
+         ]
+        },
+        {
+         "y0": 0.9,
+         "y1": 1.199,
+         "polygons": [
+          {
+           "outer": [
+            [
+             2.504,
+             0
+            ],
+            [
+             3.754,
+             0
+            ],
+            [
+             3.754,
+             0.01
+            ],
+            [
+             2.504,
+             0.01
+            ]
+           ]
+          }
+         ]
+        }
+       ],
+       "tolerance": 0.009
+      },
+      "slots": [
+       {
+        "id": "grout",
+        "color": "#aaa99f",
+        "label": "grout",
+        "emissive": false,
+        "metalness": 0,
+        "roughness": 0.9,
+        "transparent": false
+       },
+       {
+        "id": "ceramic_tile",
+        "color": "#d9e0d9",
+        "label": "ceramic_tile",
+        "emissive": false,
+        "metalness": 0,
+        "roughness": 0.38,
+        "transparent": false
+       }
+      ],
+      "bounds": {
+       "max": [
+        4.35,
+        1.199,
+        0.007
+       ],
+       "min": [
+        2.504,
+        0.001,
+        0
+       ]
+      },
+      "cutout": false,
+      "lights": [],
+      "params": [],
+      "anchors": [],
+      "cutters": [],
+      "collider": false,
+      "coverage": 1,
+      "surfaces": [],
+      "triangles": 778,
+      "uncovered": [],
+      "animations": [],
+      "undersides": []
+     },
+     "toHeight": 1.2
+    }
+   }
+  },
+  "wall_ase71213e2": {
+   "id": "wall_ase71213e2",
+   "end": [
+    -2.16,
+    4.35
+   ],
+   "name": "W-L0-Living",
+   "type": "wall",
+   "start": [
+    -2.16,
+    -4.35
+   ],
+   "height": 2.75,
+   "object": "node",
+   "visible": true,
+   "backSide": "interior",
+   "children": [],
+   "metadata": {},
+   "parentId": "level_asfeb56183",
+   "skirting": {
+    "proud": 0.015,
+    "sides": "both",
+    "height": 0.1,
+    "enabled": true,
+    "profile": "flat"
+   },
+   "frontSide": "interior",
+   "thickness": 0.12
+  },
+  "wall_as1ff6281e": {
+   "id": "wall_as1ff6281e",
+   "end": [
+    5.85,
+    0
+   ],
+   "name": "W-L0-Spine",
+   "type": "wall",
+   "start": [
+    -2.16,
+    0
+   ],
+   "height": 2.75,
+   "object": "node",
+   "visible": true,
+   "backSide": "interior",
+   "children": [],
+   "metadata": {},
+   "parentId": "level_asfeb56183",
+   "skirting": {
+    "proud": 0.015,
+    "sides": "both",
+    "height": 0.1,
+    "enabled": true,
+    "profile": "flat"
+   },
+   "frontSide": "interior",
+   "thickness": 0.24,
+   "finishScripts": {
+    "b": {
+     "u0": 6,
+     "kind": "script",
+     "inputs": "60d26de8c93728a6",
+     "params": {},
+     "script": "a3ac7d79482b706763798187fe3519ad146da9c7146ae2aabbf3255256a90220",
+     "artifact": "de17456b8d5a24f2d88b735ee65f2c5d72e0e8fd480b61b5b928d1d98b65def6",
+     "language": "three",
+     "manifest": {
+      "parts": [],
+      "shape": {
+       "bands": [
+        {
+         "y0": 0.001,
+         "y1": 1.199,
+         "polygons": [
+          {
+           "outer": [
+            [
+             6.001,
+             0
+            ],
+            [
+             7.861,
+             0
+            ],
+            [
+             7.861,
+             0.01
+            ],
+            [
+             6.001,
+             0.01
+            ]
+           ]
+          }
+         ]
+        }
+       ],
+       "tolerance": 0.009
+      },
+      "slots": [
+       {
+        "id": "grout",
+        "color": "#aaa99f",
+        "label": "grout",
+        "emissive": false,
+        "metalness": 0,
+        "roughness": 0.9,
+        "transparent": false
+       },
+       {
+        "id": "ceramic_tile",
+        "color": "#d9e0d9",
+        "label": "ceramic_tile",
+        "emissive": false,
+        "metalness": 0,
+        "roughness": 0.38,
+        "transparent": false
+       }
+      ],
+      "bounds": {
+       "max": [
+        7.86,
+        1.199,
+        0.007
+       ],
+       "min": [
+        6.001,
+        0.001,
+        0
+       ]
+      },
+      "cutout": false,
+      "lights": [],
+      "params": [],
+      "anchors": [],
+      "cutters": [],
+      "collider": false,
+      "coverage": 1,
+      "surfaces": [],
+      "triangles": 756,
+      "uncovered": [],
+      "animations": [],
+      "undersides": []
+     },
+     "toHeight": 1.2
+    }
+   }
+  },
+  "wall_asa8f91a58": {
+   "id": "wall_asa8f91a58",
+   "end": [
+    0.78,
+    4.35
+   ],
+   "name": "W-L0-Hall",
+   "type": "wall",
+   "start": [
+    0.78,
+    0
+   ],
+   "height": 2.75,
+   "object": "node",
+   "visible": true,
+   "backSide": "interior",
+   "children": [],
+   "metadata": {},
+   "parentId": "level_asfeb56183",
+   "skirting": {
+    "proud": 0.015,
+    "sides": "both",
+    "height": 0.1,
+    "enabled": true,
+    "profile": "flat"
+   },
+   "frontSide": "interior",
+   "thickness": 0.12,
+   "finishScripts": {
+    "b": {
+     "u0": 1.09,
+     "kind": "script",
+     "inputs": "261edfbaf36aed88",
+     "params": {},
+     "script": "a3ac7d79482b706763798187fe3519ad146da9c7146ae2aabbf3255256a90220",
+     "artifact": "25042987df13b567fd8b9ffdaf05e8d063e0cc552a472d5e32cdc217d08bf9d5",
+     "language": "three",
+     "manifest": {
+      "parts": [],
+      "shape": {
+       "bands": [
+        {
+         "y0": 0.001,
+         "y1": 1.199,
+         "polygons": [
+          {
+           "outer": [
+            [
+             1.09,
+             0
+            ],
+            [
+             1.4,
+             0
+            ],
+            [
+             1.4,
+             0.01
+            ],
+            [
+             1.09,
+             0.01
+            ]
+           ]
+          },
+          {
+           "outer": [
+            [
+             2.3,
+             0
+            ],
+            [
+             4.2,
+             0
+            ],
+            [
+             4.2,
+             0.01
+            ],
+            [
+             2.3,
+             0.01
+            ]
+           ]
+          }
+         ]
+        }
+       ],
+       "tolerance": 0.009
+      },
+      "slots": [
+       {
+        "id": "grout",
+        "color": "#aaa99f",
+        "label": "grout",
+        "emissive": false,
+        "metalness": 0,
+        "roughness": 0.9,
+        "transparent": false
+       },
+       {
+        "id": "ceramic_tile",
+        "color": "#d9e0d9",
+        "label": "ceramic_tile",
+        "emissive": false,
+        "metalness": 0,
+        "roughness": 0.38,
+        "transparent": false
+       }
+      ],
+      "bounds": {
+       "max": [
+        4.199,
+        1.199,
+        0.007
+       ],
+       "min": [
+        1.09,
+        0.001,
+        0
+       ]
+      },
+      "cutout": false,
+      "lights": [],
+      "params": [],
+      "anchors": [],
+      "cutters": [],
+      "collider": false,
+      "coverage": 1,
+      "surfaces": [],
+      "triangles": 1086,
+      "uncovered": [],
+      "animations": [],
+      "undersides": []
+     },
+     "toHeight": 1.2
+    }
+   }
+  },
+  "wall_as9a3ed74c": {
+   "id": "wall_as9a3ed74c",
+   "end": [
+    2.78,
+    4.35
+   ],
+   "name": "W-L0-Study",
+   "type": "wall",
+   "start": [
+    2.78,
+    0
+   ],
+   "height": 2.75,
+   "object": "node",
+   "visible": true,
+   "backSide": "interior",
+   "children": [],
+   "metadata": {},
+   "parentId": "level_asfeb56183",
+   "skirting": {
+    "proud": 0.015,
+    "sides": "both",
+    "height": 0.1,
+    "enabled": true,
+    "profile": "flat"
+   },
+   "frontSide": "interior",
+   "thickness": 0.12,
+   "finishScripts": {
+    "a": {
+     "u0": 1.09,
+     "kind": "script",
+     "inputs": "b94f417b30f8fca9",
+     "params": {},
+     "script": "a3ac7d79482b706763798187fe3519ad146da9c7146ae2aabbf3255256a90220",
+     "artifact": "5c73889a5164e95f7e97da2e993b69c10f25e26937a742b68c34ebd3b4ced15f",
+     "language": "three",
+     "manifest": {
+      "parts": [],
+      "shape": {
+       "bands": [
+        {
+         "y0": 0.001,
+         "y1": 1.199,
+         "polygons": [
+          {
+           "outer": [
+            [
+             1.09,
+             0
+            ],
+            [
+             4.2,
+             0
+            ],
+            [
+             4.2,
+             0.01
+            ],
+            [
+             1.09,
+             0.01
+            ]
+           ]
+          }
+         ]
+        }
+       ],
+       "tolerance": 0.009
+      },
+      "slots": [
+       {
+        "id": "grout",
+        "color": "#aaa99f",
+        "label": "grout",
+        "emissive": false,
+        "metalness": 0,
+        "roughness": 0.9,
+        "transparent": false
+       },
+       {
+        "id": "ceramic_tile",
+        "color": "#d9e0d9",
+        "label": "ceramic_tile",
+        "emissive": false,
+        "metalness": 0,
+        "roughness": 0.38,
+        "transparent": false
+       }
+      ],
+      "bounds": {
+       "max": [
+        4.199,
+        1.199,
+        0.007
+       ],
+       "min": [
+        1.09,
+        0.001,
+        0
+       ]
+      },
+      "cutout": false,
+      "lights": [],
+      "params": [],
+      "anchors": [],
+      "cutters": [],
+      "collider": false,
+      "coverage": 1,
+      "surfaces": [],
+      "triangles": 1138,
+      "uncovered": [],
+      "animations": [],
+      "undersides": []
+     },
+     "toHeight": 1.2
+    }
+   }
+  },
+  "wall_as1a8690e9": {
+   "id": "wall_as1a8690e9",
+   "end": [
+    2.78,
+    1.09
+   ],
+   "name": "W-L0-Utility",
+   "type": "wall",
+   "start": [
+    0.78,
+    1.09
+   ],
+   "height": 2.75,
+   "object": "node",
+   "visible": true,
+   "backSide": "interior",
+   "children": [],
+   "metadata": {},
+   "parentId": "level_asfeb56183",
+   "skirting": {
+    "proud": 0.015,
+    "sides": "both",
+    "height": 0.1,
+    "enabled": true,
+    "profile": "flat"
+   },
+   "frontSide": "interior",
+   "thickness": 0.12,
+   "finishScripts": {
+    "a": {
+     "kind": "script",
+     "inputs": "2f9e886cfb32b912",
+     "params": {},
+     "script": "a3ac7d79482b706763798187fe3519ad146da9c7146ae2aabbf3255256a90220",
+     "artifact": "cdaf2fd85c9c79c1d755fdd8411fef1743cd7ae51d1d13178776824d3fdcf7ff",
+     "language": "three",
+     "manifest": {
+      "parts": [],
+      "shape": {
+       "bands": [
+        {
+         "y0": 0.001,
+         "y1": 1.199,
+         "polygons": [
+          {
+           "outer": [
+            [
+             0.06,
+             0
+            ],
+            [
+             0.55,
+             0
+            ],
+            [
+             0.55,
+             0.01
+            ],
+            [
+             0.06,
+             0.01
+            ]
+           ]
+          },
+          {
+           "outer": [
+            [
+             1.45,
+             0
+            ],
+            [
+             1.945,
+             0
+            ],
+            [
+             1.945,
+             0.01
+            ],
+            [
+             1.45,
+             0.01
+            ]
+           ]
+          }
+         ]
+        }
+       ],
+       "tolerance": 0.009
+      },
+      "slots": [
+       {
+        "id": "grout",
+        "color": "#aaa99f",
+        "label": "grout",
+        "emissive": false,
+        "metalness": 0,
+        "roughness": 0.9,
+        "transparent": false
+       },
+       {
+        "id": "ceramic_tile",
+        "color": "#d9e0d9",
+        "label": "ceramic_tile",
+        "emissive": false,
+        "metalness": 0,
+        "roughness": 0.38,
+        "transparent": false
+       }
+      ],
+      "bounds": {
+       "max": [
+        1.94,
+        1.199,
+        0.007
+       ],
+       "min": [
+        0.06,
+        0.001,
+        0
+       ]
+      },
+      "cutout": false,
+      "lights": [],
+      "params": [],
+      "anchors": [],
+      "cutters": [],
+      "collider": false,
+      "coverage": 1,
+      "surfaces": [],
+      "triangles": 754,
+      "uncovered": [],
+      "animations": [],
+      "undersides": []
+     },
+     "toHeight": 1.2
+    }
+   }
+  },
+  "wall_as6003f19d": {
+   "id": "wall_as6003f19d",
+   "end": [
+    3.84,
+    0
+   ],
+   "name": "W-L0-WC",
+   "type": "wall",
+   "start": [
+    3.84,
+    -1.846
+   ],
+   "height": 2.75,
+   "object": "node",
+   "visible": true,
+   "backSide": "interior",
+   "children": [],
+   "metadata": {},
+   "parentId": "level_asfeb56183",
+   "skirting": {
+    "proud": 0.015,
+    "sides": "both",
+    "height": 0.1,
+    "enabled": true,
+    "profile": "flat"
+   },
+   "frontSide": "interior",
+   "thickness": 0.12,
+   "finishScripts": {
+    "b": {
+     "kind": "script",
+     "inputs": "34e1edfb2644eea9",
+     "params": {},
+     "script": "a3ac7d79482b706763798187fe3519ad146da9c7146ae2aabbf3255256a90220",
+     "artifact": "592dafc3dc2ad116d62ce95987b1c0de5c5a58c68ae22cef9b46b8c4938ebb33",
+     "language": "three",
+     "manifest": {
+      "parts": [],
+      "shape": {
+       "bands": [
+        {
+         "y0": 0.001,
+         "y1": 1.199,
+         "polygons": [
+          {
+           "outer": [
+            [
+             0.06,
+             0
+            ],
+            [
+             1.73,
+             0
+            ],
+            [
+             1.73,
+             0.01
+            ],
+            [
+             0.06,
+             0.01
+            ]
+           ]
+          }
+         ]
+        }
+       ],
+       "tolerance": 0.009
+      },
+      "slots": [
+       {
+        "id": "grout",
+        "color": "#aaa99f",
+        "label": "grout",
+        "emissive": false,
+        "metalness": 0,
+        "roughness": 0.9,
+        "transparent": false
+       },
+       {
+        "id": "ceramic_tile",
+        "color": "#d9e0d9",
+        "label": "ceramic_tile",
+        "emissive": false,
+        "metalness": 0,
+        "roughness": 0.38,
+        "transparent": false
+       }
+      ],
+      "bounds": {
+       "max": [
+        1.726,
+        1.199,
+        0.007
+       ],
+       "min": [
+        0.06,
+        0.001,
+        0
+       ]
+      },
+      "cutout": false,
+      "lights": [],
+      "params": [],
+      "anchors": [],
+      "cutters": [],
+      "collider": false,
+      "coverage": 1,
+      "surfaces": [],
+      "triangles": 712,
+      "uncovered": [],
+      "animations": [],
+      "undersides": []
+     },
+     "toHeight": 1.2
+    }
+   }
+  },
+  "wall_aseb7dc02b": {
+   "id": "wall_aseb7dc02b",
+   "end": [
+    5.85,
+    -1.846
+   ],
+   "name": "W-L0-WC-back",
+   "type": "wall",
+   "start": [
+    2.22,
+    -1.846
+   ],
+   "height": 2.75,
+   "object": "node",
+   "visible": true,
+   "backSide": "interior",
+   "children": [],
+   "metadata": {},
+   "parentId": "level_asfeb56183",
+   "skirting": {
+    "proud": 0.015,
+    "sides": "both",
+    "height": 0.1,
+    "enabled": true,
+    "profile": "flat"
+   },
+   "frontSide": "interior",
+   "thickness": 0.12,
+   "finishScripts": {
+    "a": {
+     "u0": 1.62,
+     "kind": "script",
+     "inputs": "24aaa8a25a1c2394",
+     "params": {},
+     "script": "a3ac7d79482b706763798187fe3519ad146da9c7146ae2aabbf3255256a90220",
+     "artifact": "ef69bd4e62892466a3975195cc838a91b55aefdb07623f289def0307c8cd6dc2",
+     "language": "three",
+     "manifest": {
+      "parts": [],
+      "shape": {
+       "bands": [
+        {
+         "y0": 0.001,
+         "y1": 1.199,
+         "polygons": [
+          {
+           "outer": [
+            [
+             1.62,
+             0
+            ],
+            [
+             2.1,
+             0
+            ],
+            [
+             2.1,
+             0.01
+            ],
+            [
+             1.62,
+             0.01
+            ]
+           ]
+          },
+          {
+           "outer": [
+            [
+             3,
+             0
+            ],
+            [
+             3.485,
+             0
+            ],
+            [
+             3.485,
+             0.01
+            ],
+            [
+             3,
+             0.01
+            ]
+           ]
+          }
+         ]
+        }
+       ],
+       "tolerance": 0.009
+      },
+      "slots": [
+       {
+        "id": "grout",
+        "color": "#aaa99f",
+        "label": "grout",
+        "emissive": false,
+        "metalness": 0,
+        "roughness": 0.9,
+        "transparent": false
+       },
+       {
+        "id": "ceramic_tile",
+        "color": "#d9e0d9",
+        "label": "ceramic_tile",
+        "emissive": false,
+        "metalness": 0,
+        "roughness": 0.38,
+        "transparent": false
+       }
+      ],
+      "bounds": {
+       "max": [
+        3.48,
+        1.199,
+        0.007
+       ],
+       "min": [
+        1.62,
+        0.001,
+        0
+       ]
+      },
+      "cutout": false,
+      "lights": [],
+      "params": [],
+      "anchors": [],
+      "cutters": [],
+      "collider": false,
+      "coverage": 1,
+      "surfaces": [],
+      "triangles": 554,
+      "uncovered": [],
+      "animations": [],
+      "undersides": []
+     },
+     "toHeight": 1.2
+    }
+   }
+  },
+  "wall_as3930231b": {
+   "id": "wall_as3930231b",
+   "end": [
+    2.22,
+    0
+   ],
+   "name": "W-L0-Pantry",
+   "type": "wall",
+   "start": [
+    2.22,
+    -1.846
+   ],
+   "height": 2.75,
+   "object": "node",
+   "visible": true,
+   "backSide": "interior",
+   "children": [],
+   "metadata": {},
+   "parentId": "level_asfeb56183",
+   "skirting": {
+    "proud": 0.015,
+    "sides": "both",
+    "height": 0.1,
+    "enabled": true,
+    "profile": "flat"
+   },
+   "frontSide": "interior",
+   "thickness": 0.12
+  },
+  "slab_asc3367900": {
+   "id": "slab_asc3367900",
+   "name": "Porch paving",
+   "type": "slab",
+   "holes": [],
+   "object": "node",
+   "polygon": [
+    [
+     -3,
+     4.5
+    ],
+    [
+     3,
+     4.5
+    ],
+    [
+     3,
+     6.3
+    ],
+    [
+     -3,
+     6.3
+    ]
+   ],
+   "visible": true,
+   "metadata": {},
+   "parentId": "level_asfeb56183",
+   "recessed": false,
+   "elevation": 0.25,
+   "thickness": 0.15,
+   "holeMetadata": [],
+   "autoFromWalls": false
+  },
+  "zone_0001ciynn1wqghk6": {
+   "id": "zone_0001ciynn1wqghk6",
+   "name": "Living room",
+   "seed": [
+    -4.005,
+    0
+   ],
+   "type": "zone",
+   "color": "#3b82f6",
+   "floor": {
+    "finish": "library:wood-woodparquet14"
+   },
+   "holes": [],
+   "object": "node",
+   "polygon": [
+    [
+     -5.85,
+     -4.35
+    ],
+    [
+     -2.16,
+     -4.35
+    ],
+    [
+     -2.16,
+     0
+    ],
+    [
+     -2.16,
+     4.35
+    ],
+    [
+     -5.85,
+     4.35
+    ]
+   ],
+   "visible": true,
+   "metadata": {},
+   "parentId": "level_asfeb56183",
+   "occupancy": "",
+   "spaceRole": "room",
+   "roomNumber": "",
+   "wallFinish": "",
+   "floorFinish": "",
+   "autoFromWalls": true,
+   "ceilingFinish": "",
+   "ceilingHeight": 2.7,
+   "boundaryWallIds": [
+    "wall_as063d28cd",
+    "wall_ase71213e2",
+    "wall_asf83d12c3",
+    "wall_asfc3d190f"
+   ],
+   "enclosureStatus": "enclosed",
+   "boundarySeparatorIds": [],
+   "clearDimensionPolicy": "none"
+  },
+  "zone_0002g80j5ogotejj": {
+   "id": "zone_0002g80j5ogotejj",
+   "name": "Kitchen and dining",
+   "seed": [
+    1.3235418576588018,
+    -2.473112143475424
+   ],
+   "type": "zone",
+   "color": "#3b82f6",
+   "floor": {
+    "finish": "library:wood-woodparquet14"
+   },
+   "holes": [],
+   "object": "node",
+   "polygon": [
+    [
+     -2.16,
+     -4.35
+    ],
+    [
+     5.85,
+     -4.35
+    ],
+    [
+     5.85,
+     -1.846
+    ],
+    [
+     3.84,
+     -1.846
+    ],
+    [
+     2.22,
+     -1.846
+    ],
+    [
+     2.22,
+     0
+    ],
+    [
+     0.78,
+     0
+    ],
+    [
+     -2.16,
+     0
+    ]
+   ],
+   "visible": true,
+   "metadata": {},
+   "parentId": "level_asfeb56183",
+   "occupancy": "",
+   "spaceRole": "room",
+   "roomNumber": "",
+   "wallFinish": "",
+   "floorFinish": "",
+   "autoFromWalls": true,
+   "ceilingFinish": "",
+   "ceilingHeight": 2.7,
+   "boundaryWallIds": [
+    "wall_as1ff6281e",
+    "wall_as3930231b",
+    "wall_ase71213e2",
+    "wall_ase83cf993",
+    "wall_aseb7dc02b",
+    "wall_asf83d12c3"
+   ],
+   "enclosureStatus": "enclosed",
+   "boundarySeparatorIds": [],
+   "clearDimensionPolicy": "none"
+  },
+  "zone_0000n295ur119f9l": {
+   "id": "zone_0000n295ur119f9l",
+   "name": "Study",
+   "seed": [
+    4.314999999999999,
+    2.1749999999999994
+   ],
+   "type": "zone",
+   "color": "#3b82f6",
+   "floor": {
+    "finish": "library:wood-woodparquet14"
+   },
+   "holes": [],
+   "object": "node",
+   "polygon": [
+    [
+     2.78,
+     0
+    ],
+    [
+     3.84,
+     0
+    ],
+    [
+     5.85,
+     0
+    ],
+    [
+     5.85,
+     4.35
+    ],
+    [
+     2.78,
+     4.35
+    ],
+    [
+     2.78,
+     1.09
+    ]
+   ],
+   "visible": true,
+   "metadata": {},
+   "parentId": "level_asfeb56183",
+   "occupancy": "",
+   "spaceRole": "room",
+   "roomNumber": "",
+   "wallFinish": "",
+   "floorFinish": "",
+   "autoFromWalls": true,
+   "ceilingFinish": "",
+   "ceilingHeight": 2.7,
+   "boundaryWallIds": [
+    "wall_as1ff6281e",
+    "wall_as9a3ed74c",
+    "wall_ase83cf993",
+    "wall_asfc3d190f"
+   ],
+   "enclosureStatus": "enclosed",
+   "boundarySeparatorIds": [],
+   "clearDimensionPolicy": "none"
+  },
+  "zone_000377p7x8ro5udy": {
+   "id": "zone_000377p7x8ro5udy",
+   "name": "Hall",
+   "seed": [
+    -0.6900000000000001,
+    2.175
+   ],
+   "type": "zone",
+   "color": "#3b82f6",
+   "floor": {
+    "finish": "library:wood-woodparquet14"
+   },
+   "holes": [],
+   "object": "node",
+   "polygon": [
+    [
+     -2.16,
+     0
+    ],
+    [
+     0.78,
+     0
+    ],
+    [
+     0.78,
+     1.09
+    ],
+    [
+     0.78,
+     4.35
+    ],
+    [
+     -2.16,
+     4.35
+    ]
+   ],
+   "visible": true,
+   "metadata": {},
+   "parentId": "level_asfeb56183",
+   "occupancy": "",
+   "spaceRole": "room",
+   "roomNumber": "",
+   "wallFinish": "",
+   "floorFinish": "",
+   "autoFromWalls": true,
+   "ceilingFinish": "",
+   "ceilingHeight": 2.7,
+   "boundaryWallIds": [
+    "wall_as1ff6281e",
+    "wall_asa8f91a58",
+    "wall_ase71213e2",
+    "wall_asfc3d190f"
+   ],
+   "enclosureStatus": "enclosed",
+   "boundarySeparatorIds": [],
+   "clearDimensionPolicy": "none"
+  },
+  "zone_0002w014ks5u1gug": {
+   "id": "zone_0002w014ks5u1gug",
+   "name": "Utility",
+   "seed": [
+    1.7799999999999998,
+    2.7199999999999998
+   ],
+   "type": "zone",
+   "color": "#3b82f6",
+   "floor": {
+    "finish": "library:flooring-tile20"
+   },
+   "holes": [],
+   "object": "node",
+   "polygon": [
+    [
+     0.78,
+     1.09
+    ],
+    [
+     2.78,
+     1.09
+    ],
+    [
+     2.78,
+     4.35
+    ],
+    [
+     0.78,
+     4.35
+    ]
+   ],
+   "visible": true,
+   "metadata": {},
+   "parentId": "level_asfeb56183",
+   "occupancy": "",
+   "spaceRole": "room",
+   "roomNumber": "",
+   "wallFinish": "",
+   "floorFinish": "",
+   "autoFromWalls": true,
+   "ceilingFinish": "",
+   "ceilingHeight": 2.7,
+   "boundaryWallIds": [
+    "wall_as1a8690e9",
+    "wall_as9a3ed74c",
+    "wall_asa8f91a58",
+    "wall_asfc3d190f"
+   ],
+   "enclosureStatus": "enclosed",
+   "boundarySeparatorIds": [],
+   "clearDimensionPolicy": "none"
+  },
+  "zone_00010k70bb849d93": {
+   "id": "zone_00010k70bb849d93",
+   "name": "WC",
+   "seed": [
+    4.845000000000001,
+    -0.923
+   ],
+   "type": "zone",
+   "color": "#3b82f6",
+   "floor": {
+    "finish": "library:flooring-tile20"
+   },
+   "holes": [],
+   "object": "node",
+   "polygon": [
+    [
+     3.84,
+     -1.846
+    ],
+    [
+     5.85,
+     -1.846
+    ],
+    [
+     5.85,
+     0
+    ],
+    [
+     3.84,
+     0
+    ]
+   ],
+   "visible": true,
+   "metadata": {},
+   "parentId": "level_asfeb56183",
+   "occupancy": "",
+   "spaceRole": "room",
+   "roomNumber": "",
+   "wallFinish": "",
+   "floorFinish": "",
+   "autoFromWalls": true,
+   "ceilingFinish": "",
+   "ceilingHeight": 2.7,
+   "boundaryWallIds": [
+    "wall_as1ff6281e",
+    "wall_as6003f19d",
+    "wall_ase83cf993",
+    "wall_aseb7dc02b"
+   ],
+   "enclosureStatus": "enclosed",
+   "boundarySeparatorIds": [],
+   "clearDimensionPolicy": "none"
+  },
+  "zone_0001g5nid4t589f2": {
+   "id": "zone_0001g5nid4t589f2",
+   "name": "Pantry",
+   "seed": [
+    3.0300000000000002,
+    -0.9229999999999999
+   ],
+   "type": "zone",
+   "color": "#3b82f6",
+   "floor": {
+    "finish": "library:wood-woodparquet14"
+   },
+   "holes": [],
+   "object": "node",
+   "polygon": [
+    [
+     2.22,
+     -1.846
+    ],
+    [
+     3.84,
+     -1.846
+    ],
+    [
+     3.84,
+     0
+    ],
+    [
+     2.78,
+     0
+    ],
+    [
+     2.22,
+     0
+    ]
+   ],
+   "visible": true,
+   "metadata": {},
+   "parentId": "level_asfeb56183",
+   "occupancy": "",
+   "spaceRole": "room",
+   "roomNumber": "",
+   "wallFinish": "",
+   "floorFinish": "",
+   "autoFromWalls": true,
+   "ceilingFinish": "",
+   "ceilingHeight": 2.7,
+   "boundaryWallIds": [
+    "wall_as1ff6281e",
+    "wall_as3930231b",
+    "wall_as6003f19d",
+    "wall_aseb7dc02b"
+   ],
+   "enclosureStatus": "enclosed",
+   "boundarySeparatorIds": [],
+   "clearDimensionPolicy": "none"
+  },
+  "zone_0001wgxfzjrelomn": {
+   "id": "zone_0001wgxfzjrelomn",
+   "name": "Service lobby",
+   "seed": [
+    1.7799999999999996,
+    0.545
+   ],
+   "type": "zone",
+   "color": "#3b82f6",
+   "floor": {
+    "finish": "library:wood-woodparquet14"
+   },
+   "holes": [],
+   "object": "node",
+   "polygon": [
+    [
+     0.78,
+     0
+    ],
+    [
+     2.22,
+     0
+    ],
+    [
+     2.78,
+     0
+    ],
+    [
+     2.78,
+     1.09
+    ],
+    [
+     0.78,
+     1.09
+    ]
+   ],
+   "visible": true,
+   "metadata": {},
+   "parentId": "level_asfeb56183",
+   "occupancy": "",
+   "spaceRole": "room",
+   "roomNumber": "",
+   "wallFinish": "",
+   "floorFinish": "",
+   "autoFromWalls": true,
+   "ceilingFinish": "",
+   "ceilingHeight": 2.7,
+   "boundaryWallIds": [
+    "wall_as1a8690e9",
+    "wall_as1ff6281e",
+    "wall_as9a3ed74c",
+    "wall_asa8f91a58"
+   ],
+   "enclosureStatus": "enclosed",
+   "boundarySeparatorIds": [],
+   "clearDimensionPolicy": "none"
+  },
+  "ceiling_as24141ca2": {
+   "id": "ceiling_as24141ca2",
+   "name": "Kitchen and dining Ceiling",
+   "type": "ceiling",
+   "holes": [],
+   "object": "node",
+   "zoneId": "zone_0002g80j5ogotejj",
+   "polygon": [
+    [
+     -2.16,
+     -4.35
+    ],
+    [
+     5.85,
+     -4.35
+    ],
+    [
+     5.85,
+     -1.846
+    ],
+    [
+     3.84,
+     -1.846
+    ],
+    [
+     2.22,
+     -1.846
+    ],
+    [
+     2.22,
+     0
+    ],
+    [
+     0.78,
+     0
+    ],
+    [
+     -2.16,
+     0
+    ]
+   ],
+   "visible": true,
+   "boundary": "auto",
+   "children": [],
+   "metadata": {},
+   "parentId": "level_asfeb56183",
+   "holeMetadata": [],
+   "autoFromWalls": true
+  },
+  "ceiling_as3d69bf60": {
+   "id": "ceiling_as3d69bf60",
+   "name": "Hall Ceiling",
+   "type": "ceiling",
+   "holes": [],
+   "object": "node",
+   "zoneId": "zone_000377p7x8ro5udy",
+   "polygon": [
+    [
+     -2.16,
+     0
+    ],
+    [
+     0.78,
+     0
+    ],
+    [
+     0.78,
+     1.09
+    ],
+    [
+     0.78,
+     4.35
+    ],
+    [
+     -2.16,
+     4.35
+    ]
+   ],
+   "visible": true,
+   "boundary": "auto",
+   "children": [],
+   "metadata": {},
+   "parentId": "level_asfeb56183",
+   "holeMetadata": [],
+   "autoFromWalls": true
+  },
+  "ceiling_as541c1868": {
+   "id": "ceiling_as541c1868",
+   "name": "Service lobby Ceiling",
+   "type": "ceiling",
+   "holes": [],
+   "object": "node",
+   "zoneId": "zone_0001wgxfzjrelomn",
+   "polygon": [
+    [
+     0.78,
+     0
+    ],
+    [
+     2.22,
+     0
+    ],
+    [
+     2.78,
+     0
+    ],
+    [
+     2.78,
+     1.09
+    ],
+    [
+     0.78,
+     1.09
+    ]
+   ],
+   "visible": true,
+   "boundary": "auto",
+   "children": [],
+   "metadata": {},
+   "parentId": "level_asfeb56183",
+   "holeMetadata": [],
+   "autoFromWalls": true
+  },
+  "ceiling_as53721058": {
+   "id": "ceiling_as53721058",
+   "name": "Utility Ceiling",
+   "type": "ceiling",
+   "holes": [],
+   "object": "node",
+   "zoneId": "zone_0002w014ks5u1gug",
+   "polygon": [
+    [
+     0.78,
+     1.09
+    ],
+    [
+     2.78,
+     1.09
+    ],
+    [
+     2.78,
+     4.35
+    ],
+    [
+     0.78,
+     4.35
+    ]
+   ],
+   "visible": true,
+   "boundary": "auto",
+   "children": [],
+   "metadata": {},
+   "parentId": "level_asfeb56183",
+   "holeMetadata": [],
+   "autoFromWalls": true
+  },
+  "ceiling_as38724dd6": {
+   "id": "ceiling_as38724dd6",
+   "name": "Pantry Ceiling",
+   "type": "ceiling",
+   "holes": [],
+   "object": "node",
+   "zoneId": "zone_0001g5nid4t589f2",
+   "polygon": [
+    [
+     2.22,
+     -1.846
+    ],
+    [
+     3.84,
+     -1.846
+    ],
+    [
+     3.84,
+     0
+    ],
+    [
+     2.78,
+     0
+    ],
+    [
+     2.22,
+     0
+    ]
+   ],
+   "visible": true,
+   "boundary": "auto",
+   "children": [],
+   "metadata": {},
+   "parentId": "level_asfeb56183",
+   "holeMetadata": [],
+   "autoFromWalls": true
+  },
+  "ceiling_ase31083ad": {
+   "id": "ceiling_ase31083ad",
+   "name": "Study Ceiling",
+   "type": "ceiling",
+   "holes": [],
+   "object": "node",
+   "zoneId": "zone_0000n295ur119f9l",
+   "polygon": [
+    [
+     2.78,
+     0
+    ],
+    [
+     3.84,
+     0
+    ],
+    [
+     5.85,
+     0
+    ],
+    [
+     5.85,
+     4.35
+    ],
+    [
+     2.78,
+     4.35
+    ],
+    [
+     2.78,
+     1.09
+    ]
+   ],
+   "visible": true,
+   "boundary": "auto",
+   "children": [],
+   "metadata": {},
+   "parentId": "level_asfeb56183",
+   "holeMetadata": [],
+   "autoFromWalls": true
+  },
+  "ceiling_as5aba8514": {
+   "id": "ceiling_as5aba8514",
+   "name": "WC Ceiling",
+   "type": "ceiling",
+   "holes": [],
+   "object": "node",
+   "zoneId": "zone_00010k70bb849d93",
+   "polygon": [
+    [
+     3.84,
+     -1.846
+    ],
+    [
+     5.85,
+     -1.846
+    ],
+    [
+     5.85,
+     0
+    ],
+    [
+     3.84,
+     0
+    ]
+   ],
+   "visible": true,
+   "boundary": "auto",
+   "children": [],
+   "metadata": {},
+   "parentId": "level_asfeb56183",
+   "holeMetadata": [],
+   "autoFromWalls": true
+  },
+  "ceiling_as71402857": {
+   "id": "ceiling_as71402857",
+   "name": "Living room Ceiling",
+   "type": "ceiling",
+   "holes": [],
+   "object": "node",
+   "zoneId": "zone_0001ciynn1wqghk6",
+   "polygon": [
+    [
+     -5.85,
+     -4.35
+    ],
+    [
+     -2.16,
+     -4.35
+    ],
+    [
+     -2.16,
+     0
+    ],
+    [
+     -2.16,
+     4.35
+    ],
+    [
+     -5.85,
+     4.35
+    ]
+   ],
+   "visible": true,
+   "boundary": "auto",
+   "children": [],
+   "metadata": {},
+   "parentId": "level_asfeb56183",
+   "holeMetadata": [],
+   "autoFromWalls": true
+  },
+  "slab_as20cc60ce": {
+   "id": "slab_as20cc60ce",
+   "name": "SL-L0",
+   "type": "slab",
+   "holes": [],
+   "object": "node",
+   "polygon": [
+    [
+     -6,
+     -4.5
+    ],
+    [
+     6,
+     -4.5
+    ],
+    [
+     6,
+     4.5
+    ],
+    [
+     -6,
+     4.5
+    ]
+   ],
+   "visible": true,
+   "zoneIds": [
+    "zone_0000n295ur119f9l",
+    "zone_00010k70bb849d93",
+    "zone_0001ciynn1wqghk6",
+    "zone_0001g5nid4t589f2",
+    "zone_0001wgxfzjrelomn",
+    "zone_0002g80j5ogotejj",
+    "zone_0002w014ks5u1gug",
+    "zone_000377p7x8ro5udy"
+   ],
+   "boundary": "auto",
+   "metadata": {},
+   "parentId": "level_asfeb56183",
+   "recessed": false,
+   "elevation": 0.25,
+   "plateRole": "base",
+   "thickness": 0.25,
+   "foundation": {
+    "type": "none"
+   },
+   "holeMetadata": [],
+   "autoFromWalls": true
+  }
+ },
+ "rootNodeIds": [
+  "site_pe0qtt0tiiolkgva"
+ ]
+}

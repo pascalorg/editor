@@ -2,6 +2,7 @@ import { FenceGateNode, FenceOpeningNode, storedPlacementFrame } from '@pascal-a
 
 import { AnimationClip, type Object3D, QuaternionKeyframeTrack } from 'three'
 import type { NodeRenderDefinition } from '../definition-contributions'
+import { staticBatchable } from '../shared/node-batch/batchable'
 import { buildFenceFeatureFloorplan } from './floorplan'
 import { buildFenceFeatureGeometry } from './geometry'
 
@@ -38,6 +39,7 @@ export const fenceGateRenderDefinition: NodeRenderDefinition<
     exterior: true,
     selectable: { hitVolume: 'bbox' as const },
     deletable: true,
+    batchable: staticBatchable,
   },
   geometry: buildFenceFeatureGeometry,
   kind: 'fence-gate',
@@ -69,6 +71,7 @@ export const fenceOpeningRenderDefinition: NodeRenderDefinition<
     exterior: true,
     selectable: { hitVolume: 'bbox' as const },
     deletable: true,
+    batchable: staticBatchable,
   },
   geometry: buildFenceFeatureGeometry,
   kind: 'fence-opening',

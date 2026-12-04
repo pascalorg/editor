@@ -22,6 +22,7 @@ import {
   createSurfaceRoleMaterial,
   materialCastsShadow,
   NodeRenderer,
+  notifyRoomMaterialsChanged,
   proceduralSlotMeshes,
   resolveMaterialRef,
   resolveSlotDefaultMaterial,
@@ -332,6 +333,10 @@ export default function ProceduralRenderer({ node }: { node: ProceduralItemNode 
       rest: built?.rest?.map((batch) => make(batch)) ?? [],
     }
   }, [built, materials])
+  // biome-ignore lint/correctness/useExhaustiveDependencies: publish after React installs the replacement materials.
+  useLayoutEffect(() => {
+    if (ref.current) notifyRoomMaterialsChanged(ref.current)
+  }, [meshes])
   const motions = built?.evaluation.motions ?? []
   const motionGroup = (motion: EvaluatedMotion): ReactNode => (
     <group

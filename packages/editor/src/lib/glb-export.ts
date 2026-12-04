@@ -1882,7 +1882,9 @@ function stampIdentity(
           activeWindow?: [number, number]
         }
       | undefined
+    const surfaceNodeId = object.userData.surfaceNodeId
     const surfaceNodeIds = object.userData.surfaceNodeIds
+    const plainIfcRole = object.userData.ifcRole
     const ifcRole = object.userData.pascalIfcRole
     const ifcParts = object.userData.pascalIfcParts
     const slotId = object.userData.slotId
@@ -1893,6 +1895,9 @@ function stampIdentity(
       surfaceNodeIds.every((id) => typeof id === 'string' && nodes[id])
     )
       object.userData.surfaceNodeIds = surfaceNodeIds
+    if (typeof surfaceNodeId === 'string' && nodes[surfaceNodeId])
+      object.userData.surfaceNodeId = surfaceNodeId
+    if (typeof plainIfcRole === 'string') object.userData.ifcRole = plainIfcRole
     if (typeof ifcRole === 'string') object.userData.pascalIfcRole = ifcRole
     if (Array.isArray(ifcParts) && ifcParts.every(isIfcRolePart))
       object.userData.pascalIfcParts = ifcParts

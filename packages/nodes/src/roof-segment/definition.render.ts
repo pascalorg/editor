@@ -28,6 +28,7 @@ export const roofSegmentRenderDefinition: NodeRenderDefinition<typeof RoofSegmen
     return rest
   },
   capabilities: {
+    batchable: { scope: 'level' },
     exterior: true,
     revealOnEdit: [
       'roofType',

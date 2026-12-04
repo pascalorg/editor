@@ -7,7 +7,6 @@ import {
   emitter,
   type GridEvent,
   LiquidLineNode,
-  sceneRegistry,
   useScene,
 } from '@pascal-app/core'
 import {
@@ -31,6 +30,7 @@ import {
   collectGhostAlignmentCandidates,
   resolveGhostAlignment,
 } from '../shared/ghost-alignment'
+import { hideNodeForPreview } from '../shared/node-batch/release'
 
 type Vec3 = [number, number, number]
 
@@ -126,16 +126,14 @@ export const MoveLiquidLineTool: React.FC<{ node: AnyNode }> = ({ node }) => {
       useViewer.getState().selection.levelId ?? node.parentId,
     )
 
-    // Moving an existing run: hide its 3D MESH imperatively (NOT the store
-    // `visible` flag — the 2D floor plan skips `visible:false` nodes, so a
-    // store hide makes the run vanish in 2D / split view). The ghost stands
-    // in until commit; the real mesh is restored on cancel / unmount.
+    // Moving an existing run: release from the node batch and hide its 3D mesh
+    // imperatively (NOT the store `visible` flag — 2D floor plan skips
+    // `visible:false` nodes). Restoring reveals and re-queues it on cancel.
     const existedAtStart = !isNew && !!useScene.getState().nodes[nodeId]
+    const restoreHidden = existedAtStart ? hideNodeForPreview(nodeId) : null
     const setMeshHidden = (hidden: boolean) => {
-      const obj = sceneRegistry.nodes.get(nodeId)
-      if (obj) obj.visible = !hidden
+      if (!hidden) restoreHidden?.()
     }
-    if (existedAtStart) setMeshHidden(true)
 
     const setPreview = (path: Vec3[]) => {
       previewPathRef.current = path

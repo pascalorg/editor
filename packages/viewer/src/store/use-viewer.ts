@@ -11,6 +11,7 @@ import type {
   UnitNode,
   ZoneNode,
 } from '@pascal-app/core'
+import { type AnyNodeId, resolveElementTransform, useScene } from '@pascal-app/core'
 import type { Object3D } from 'three'
 import { create } from 'zustand'
 import { createJSONStorage, persist } from 'zustand/middleware'
@@ -71,8 +72,11 @@ type ViewerState = {
   setPointedIds: (ids: BaseNode['id'][] | null) => void
   hoverHighlightMode: string
   setHoverHighlightMode: (mode: string) => void
+  selectedSubId: string | null
+  setSelectedSubId: (subId: string | null) => void
+  hoveredSubId: string | null
   hoveredId: AnyNode['id'] | ZoneNode['id'] | null
-  setHoveredId: (id: AnyNode['id'] | ZoneNode['id'] | null) => void
+  setHoveredId: (id: AnyNode['id'] | ZoneNode['id'] | null, subId?: string | null) => void
 
   cameraMode: 'perspective' | 'orthographic'
   setCameraMode: (mode: 'perspective' | 'orthographic') => void
@@ -314,7 +318,7 @@ type ViewerState = {
   >
 
   // Smart selection update
-  setSelection: (updates: Partial<SelectionPath>) => void
+  setSelection: (updates: Partial<SelectionPath> & { selectedSubId?: string | null }) => void
   resetSelection: () => void
 
   outliner: Outliner // No setter as we will manipulate directly the arrays
@@ -683,8 +687,24 @@ const useViewer = create<ViewerState>()(
       hoverHighlightMode: 'default',
       setHoverHighlightMode: (mode) =>
         set((state) => (state.hoverHighlightMode === mode ? state : { hoverHighlightMode: mode })),
+      selectedSubId: null,
+      setSelectedSubId: (subId) =>
+        set((state) => {
+          const selectedSubId =
+            subId && state.selection.selectedIds.includes(subId.split(/[/#]/)[0]!) ? subId : null
+          return state.selectedSubId === selectedSubId ? state : { selectedSubId }
+        }),
+      hoveredSubId: null,
       hoveredId: null,
-      setHoveredId: (id) => set((state) => (state.hoveredId === id ? state : { hoveredId: id })),
+      setHoveredId: (id, subId) =>
+        set((state) => {
+          const candidate =
+            subId === undefined && state.hoveredId === id ? state.hoveredSubId : subId
+          const hoveredSubId = candidate && candidate.split(/[/#]/)[0] === id ? candidate : null
+          return state.hoveredId === id && state.hoveredSubId === hoveredSubId
+            ? state
+            : { hoveredId: id, hoveredSubId }
+        }),
 
       cameraMode: 'perspective',
       setCameraMode: (mode) => set({ cameraMode: mode }),
@@ -918,7 +938,8 @@ const useViewer = create<ViewerState>()(
 
       setSelection: (updates) =>
         set((state) => {
-          const newSelection = { ...state.selection, ...updates }
+          const { selectedSubId, ...path } = updates
+          const newSelection = { ...state.selection, ...path }
 
           // Hierarchy Guard: If we change a high-level parent, reset the children unless explicitly provided
           if (updates.buildingId !== undefined) {
@@ -934,11 +955,19 @@ const useViewer = create<ViewerState>()(
             if (updates.selectedIds === undefined) newSelection.selectedIds = []
           }
 
-          return { selection: newSelection, previewSelectedIds: [] }
+          return {
+            selection: newSelection,
+            selectedSubId:
+              selectedSubId && newSelection.selectedIds.includes(selectedSubId.split(/[/#]/)[0]!)
+                ? selectedSubId
+                : null,
+            previewSelectedIds: [],
+          }
         }),
 
       resetSelection: () =>
         set({
+          selectedSubId: null,
           selection: {
             buildingId: null,
             levelId: null,
@@ -1043,6 +1072,67 @@ const useViewer = create<ViewerState>()(
     },
   ),
 )
+
+// Raw writes used by editor hover routing obey the same owner invariant, atomically.
+const setViewerState = useViewer.setState
+useViewer.setState = ((partial: Parameters<typeof setViewerState>[0], replace?: boolean) => {
+  const previous = useViewer.getState()
+  const patch = typeof partial === 'function' ? partial(previous) : partial
+  if (patch === previous) return
+  const id = 'hoveredId' in patch ? patch.hoveredId : previous.hoveredId
+  const candidate = 'hoveredSubId' in patch ? patch.hoveredSubId : previous.hoveredSubId
+  const hoveredSubId = candidate && candidate.split(/[/#]/)[0] === id ? candidate : null
+  const normalized = hoveredSubId === candidate ? patch : { ...patch, hoveredSubId }
+  if (replace) setViewerState(normalized as ViewerState, true)
+  else setViewerState(normalized)
+}) as typeof setViewerState
+
+// One subscription covers bare viewers as well as editors, including history restores.
+let hadElements = useScene.document.hasKind('element')
+useScene.subscribe((scene, previous) => {
+  const state = useViewer.getState()
+  const hasElements = useScene.document.hasKind('element')
+  const needsValidation = hadElements || hasElements || state.selectedSubId || state.hoveredSubId
+  hadElements = hasElements
+  if (!needsValidation || scene.nodes === previous.nodes) return
+  const valid = (subId: string | null) => {
+    if (!subId) return true
+    const [owner, partId] = subId.split('/')
+    const [nodeId, placementId] = owner!.split('#')
+    try {
+      resolveElementTransform(
+        {
+          get: (id) => scene.nodes[id],
+          query: () => Object.values(scene.nodes),
+          view: () => ({ nodes: scene.nodes }),
+        },
+        { nodeId: nodeId as `element_${string}`, placementId, partId },
+      )
+      return true
+    } catch {
+      return false
+    }
+  }
+  const selectedSubId = valid(state.selectedSubId) ? state.selectedSubId : null
+  const hoveredSubId = valid(state.hoveredSubId) ? state.hoveredSubId : null
+  const selectedIds = state.selection.selectedIds.filter((id) => scene.nodes[id as AnyNodeId])
+  const hoveredId =
+    state.hoveredId && scene.nodes[state.hoveredId as AnyNodeId] ? state.hoveredId : null
+  if (
+    selectedSubId !== state.selectedSubId ||
+    hoveredSubId !== state.hoveredSubId ||
+    selectedIds.length !== state.selection.selectedIds.length ||
+    hoveredId !== state.hoveredId
+  )
+    useViewer.setState({
+      selectedSubId,
+      hoveredSubId,
+      hoveredId,
+      ...(selectedIds.length !== state.selection.selectedIds.length
+        ? { selection: { ...state.selection, selectedIds } }
+        : {}),
+    })
+})
 
 /**
  * Over a level below grade the ground is `auto`: drawn as a faint veil, so the floor under it is

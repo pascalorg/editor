@@ -4,6 +4,7 @@ import { messages as es } from './locales/es/messages'
 import { messages as fr } from './locales/fr/messages'
 import { messages as it } from './locales/it/messages'
 import { messages as ja } from './locales/ja/messages'
+import { messages as ru } from './locales/ru/messages'
 import { messages as zhCN } from './locales/zh-CN/messages'
 
 export type { BundledLocale, LocaleCatalog }
@@ -15,6 +16,7 @@ export const bundledLocalePacks: Record<BundledLocale, LocaleCatalog> = {
   es: { locale: 'es', messages: es },
   ja: { locale: 'ja', messages: ja },
   it: { locale: 'it', messages: it },
+  ru: { locale: 'ru', messages: ru },
 }
 
 export function registerBundledLocales(): void {

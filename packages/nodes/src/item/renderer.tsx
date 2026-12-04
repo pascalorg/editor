@@ -31,6 +31,7 @@ import {
   glassMaterial,
   materialCastsShadow,
   NodeRenderer,
+  notifyRoomMaterialsChanged,
   type RenderShading,
   resolveCdnUrl,
   resolveMaterialRef,
@@ -725,6 +726,7 @@ const LoadedModelRenderer = ({
       mesh.castShadow = materialCastsShadow(mesh.material)
       mesh.receiveShadow = !hasLegacyGlass
     }
+    notifyRoomMaterialsChanged(root)
   }, [shading, textures, colorPreset, node.slots, sceneMaterials])
 
   const interactive = interactiveRef.current

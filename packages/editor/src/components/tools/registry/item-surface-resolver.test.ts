@@ -135,6 +135,7 @@ test('the registry asks the shared resolver with host-local input and keeps the 
   const event = hit()
   const session = createRegistryItemSurfaceMove(child)!
   // Captured from resolveItemSurfacePlacement at ad2a57b8 with snapping off.
+  const originalHost = useScene.getState().nodes[host.id]!
   const expected: {
     position: [number, number, number]
     worldPosition: [number, number, number]
@@ -147,7 +148,7 @@ test('the registry asks the shared resolver with host-local input and keeps the 
   expect(session.enter(event, dimensions, 0.3)).toEqual(expected)
   expect(resolver).toHaveBeenCalledTimes(1)
   const args = resolver.mock.calls[0]![0]
-  expect(args.host).toBe(host)
+  expect(args.host).toBe(originalHost)
   expect(args.childKind).toBe(child.type)
   expect(args.childFootprint.size).toEqual(dimensions)
   expect(args.childFootprint.rotationY).toBe(expected!.rotationY)
@@ -172,7 +173,7 @@ test('a null resolver result leaves the fresh floor draft and live transform unt
   expect(useScene.getState().nodes).toBe(before)
   expect(useLiveTransforms.getState().get(child.id)?.position).toEqual([8, 0, 9])
   session.restore()
-  expect(useScene.getState().nodes[child.id]).toBe(child)
+  expect(useScene.getState().nodes[child.id]).toBe(before[child.id])
 })
 
 test('registry entry and subsequent moves keep checking fit; commit uses the accepted stored pose', () => {

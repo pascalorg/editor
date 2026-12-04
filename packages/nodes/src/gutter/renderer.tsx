@@ -8,60 +8,30 @@ import {
   useRegistry,
   useScene,
 } from '@pascal-app/core'
-import {
-  type ColorPreset,
-  createMaterial,
-  createMaterialFromPresetRef,
-  createSurfaceRoleMaterial,
-  resolveMaterialRef,
-  useNodeEvents,
-  useViewer,
-} from '@pascal-app/viewer'
-import { useEffect, useMemo, useRef } from 'react'
-import * as THREE from 'three'
+import type { JsonValue } from '@pascal-app/core/geometry'
+import { type ColorPreset, useNodeEvents, useViewer } from '@pascal-app/viewer'
+import { useMemo, useRef } from 'react'
+import type * as THREE from 'three'
 import { useShallow } from 'zustand/react/shallow'
-import { useSegmentTrimClippedGeometry } from '../shared/use-segment-trim-clip'
+import { segmentHasTrim, segmentTrimKey } from '../shared/segment-trim-clip'
+import {
+  useNotifyBatchOnChange,
+  usePlainPartBuffer,
+  usePlainSlotMaterials,
+} from '../shared/use-plain-geometry-render'
 import { computeGutterMitres, type GutterWithSegment, NO_MITRES } from './corner-mitre'
 import { computeSharedEaveY } from './eave-align'
-import { computeEaveY } from './eave-snap'
-import { buildGutterGeometry } from './geometry'
+import {
+  buildPlainGutterGeometry,
+  gutterMaterialSlots,
+  gutterSegmentLocalPose,
+  leanToJointMitres,
+} from './plain-geometry'
 import { segmentForGutterTrimClip } from './trim-clip'
-
-const defaultMaterial = new THREE.MeshStandardMaterial({
-  color: 0xff_ff_ff,
-  roughness: 0.7,
-  metalness: 0.25,
-})
-
-function leanToJointMitres(node: GutterNode) {
-  const metadata =
-    node.metadata && typeof node.metadata === 'object' && !Array.isArray(node.metadata)
-      ? (node.metadata as Record<string, unknown>)
-      : {}
-  const value = metadata.leanToGutterMitres
-  if (!(value && typeof value === 'object' && !Array.isArray(value))) return NO_MITRES
-  const mitres = value as Record<string, unknown>
-  return {
-    left: typeof mitres.left === 'number' && Number.isFinite(mitres.left) ? mitres.left : 0,
-    right: typeof mitres.right === 'number' && Number.isFinite(mitres.right) ? mitres.right : 0,
-  }
-}
 
 /**
  * Gutter renderer. Mounts at the eave of the host roof-segment — the
  * gutter hangs level off the eave line (gravity wins; no slope tilt).
- * Transform stack:
- *
- *   segment.position → segment.rotation (Y) → gutter.position
- *     → gutter.rotation (Y) → mesh
- *
- * The registered ref sits on the inner group that applies position +
- * rotation, so `NodeArrowHandles` reads gutter-mesh-local coords for
- * its chevron placements (same pattern as ridge-vent).
- *
- * `useLiveNodeOverrides` merges in-flight handle drags onto the store
- * node so the mesh tracks the drag without flushing zustand each
- * frame.
  */
 const GutterRenderer = ({ node: storeNode }: { node: GutterNode }) => {
   const ref = useRef<THREE.Group>(null!)
@@ -84,12 +54,6 @@ const GutterRenderer = ({ node: storeNode }: { node: GutterNode }) => {
       : undefined,
   )
 
-  // While the user is dragging the segment's wall-height / overhang /
-  // pitch handle, the drag pipeline writes to useLiveNodeOverrides
-  // instead of the scene store — the scene entry above stays at the
-  // pre-drag value until pointer-up. Subscribing to the segment's live
-  // overrides too lets the gutter's `computeEaveY` see the in-flight
-  // height and slide up/down on every frame of the drag.
   const segmentOverrides = useLiveNodeOverrides((s) =>
     node.roofSegmentId
       ? (s.get(node.roofSegmentId as AnyNodeId) as Partial<RoofSegmentNode> | undefined)
@@ -101,12 +65,6 @@ const GutterRenderer = ({ node: storeNode }: { node: GutterNode }) => {
       : segment
     : undefined
 
-  // Corner-mitre inputs: every other gutter under the SAME ROOF, plus
-  // the roof's segments (for the frame lift). A flat array of node refs
-  // keeps `useShallow` stable — it only re-renders when one of those
-  // nodes actually changes. Cross-segment so gutters on different
-  // segments mitre where their segments meet (the mitres useMemo pairs
-  // each gutter back to its segment).
   const mitreNodes = useScene(
     useShallow((state) => {
       const segmentId = node.roofSegmentId as AnyNodeId | undefined
@@ -135,22 +93,17 @@ const GutterRenderer = ({ node: storeNode }: { node: GutterNode }) => {
           if (candidate?.type !== 'gutter' || candidate.id === storeNode.id) continue
           const candidateMetadata = candidate.metadata as Record<string, unknown> | undefined
           if (typeof candidateMetadata?.managedByLeanTo !== 'string') continue
-          const segment = candidate.roofSegmentId
+          const seg2 = candidate.roofSegmentId
             ? (state.nodes[candidate.roofSegmentId as AnyNodeId] as RoofSegmentNode | undefined)
             : undefined
-          if (!segment || out.some((node) => node.id === segment.id)) continue
-          out.push(segment, candidate as GutterNode)
+          if (!seg2 || out.some((entry) => entry.id === seg2.id)) continue
+          out.push(seg2, candidate as GutterNode)
         }
       }
       return out
     }),
   )
 
-  // Mitres AND the run's shared eave height come from the same sibling
-  // walk: both key off which gutters meet at corners. `siblings` carries
-  // the FULL host segment (the alignment needs wallHeight / overhang /
-  // pitch / roofType to derive each eave Y), which is a superset of what
-  // the mitre detector reads — so one list feeds both.
   // biome-ignore lint/correctness/useExhaustiveDependencies: deps deliberately list the build inputs; depending on the whole object would rebuild on unrelated field changes.
   const { mitres, sharedEaveY } = useMemo(() => {
     if (!effectiveSegment) return { mitres: NO_MITRES, sharedEaveY: undefined }
@@ -167,10 +120,6 @@ const GutterRenderer = ({ node: storeNode }: { node: GutterNode }) => {
     }
     return {
       mitres: computeGutterMitres(node, effectiveSegment, siblings),
-      // `siblings` is typed for the mitre detector (position/rotation),
-      // but the segment objects are the full RoofSegmentNodes from
-      // `mitreNodes`, so `computeSharedEaveY` gets the eave-Y inputs it
-      // needs at runtime.
       sharedEaveY: computeSharedEaveY(
         node,
         effectiveSegment,
@@ -198,9 +147,31 @@ const GutterRenderer = ({ node: storeNode }: { node: GutterNode }) => {
     right: jointMitres.right || mitres.right,
   }
 
+  const clipSegment = segmentForGutterTrimClip(node, effectiveSegment)
+  const trimKey = segmentTrimKey(clipSegment)
+  const hasTrim = segmentHasTrim(clipSegment)
+  const pose = useMemo(
+    () => (effectiveSegment ? gutterSegmentLocalPose(node, effectiveSegment, sharedEaveY) : null),
+    [effectiveSegment, node.position[0], node.position[2], node.rotation, sharedEaveY],
+  )
+  const outletsKey = JSON.stringify(node.outlets)
+
   // biome-ignore lint/correctness/useExhaustiveDependencies: deps deliberately list the build inputs; depending on the whole object would rebuild on unrelated field changes.
-  const geometry = useMemo(
-    () => buildGutterGeometry(node, renderedMitres),
+  const plainResult = useMemo(
+    () =>
+      buildPlainGutterGeometry({
+        node,
+        // i18n-ignore: geometry detail level, not display copy
+        detail: 'high',
+        depsVersion: `${renderedMitres.left}|${renderedMitres.right}|${trimKey}`,
+        deps: {
+          mitres: renderedMitres,
+          ...(sharedEaveY !== undefined ? { sharedEaveY } : {}),
+          ...(hasTrim && effectiveSegment
+            ? { segment: effectiveSegment as unknown as JsonValue }
+            : {}),
+        },
+      }),
     [
       node.length,
       node.size,
@@ -213,107 +184,62 @@ const GutterRenderer = ({ node: storeNode }: { node: GutterNode }) => {
       node.arc?.centerX,
       node.arc?.centerZ,
       node.arc?.radius,
-      // Value-compare the outlets array so the CSG drills only rebuild
-      // when an outlet's offset / diameter changes or one is added.
-      JSON.stringify(node.outlets),
+      outletsKey,
       renderedMitres.left,
       renderedMitres.right,
+      hasTrim ? node.position[0] : 0,
+      hasTrim ? node.position[2] : 0,
+      hasTrim ? node.rotation : 0,
+      hasTrim ? pose?.position[1] : 0,
+      trimKey,
     ],
   )
-  useEffect(() => () => geometry.dispose(), [geometry])
 
-  // Paint surface: explicit material wins, then preset, then the cached
-  // default. FrontSide everywhere — DoubleSide on any NodeMaterial inside
-  // the MRT scenePass compiles a back-face shader variant that doesn't
-  // declare outputs for every MRT target and poisons the render context
-  // (see `materials.ts` line 77, and the glazing FrontSide fix in
-  // 9400f1c5). The U-channel cross-section in `geometry.ts` is traced as
-  // a single closed polygon around the material — both the exterior shell
-  // and the interior trough walls are part of the same outward-wound
-  // boundary, so ExtrudeGeometry produces outward-facing normals on every
-  // visible face. FrontSide is therefore sufficient and DoubleSide is not
-  // needed.
-  const material = useMemo(() => {
-    if (!textures) {
-      return createSurfaceRoleMaterial('roof', colorPreset, THREE.FrontSide, sceneTheme)
-    }
-    const slotMaterial = resolveMaterialRef(node.slots?.gutter, sceneMaterials, shading)
-    if (slotMaterial) return slotMaterial
-    if (!node.material && !node.materialPreset) {
-      return createSurfaceRoleMaterial('roof', colorPreset, THREE.FrontSide, sceneTheme)
-    }
-    return node.material
-      ? createMaterial(node.material, shading)
-      : (createMaterialFromPresetRef(node.materialPreset, shading) ?? defaultMaterial)
-  }, [
+  const geometry = usePlainPartBuffer(plainResult.parts[0])
+  const materialSlots = useMemo(
+    () => gutterMaterialSlots(node),
+    [node.slots?.gutter, node.material, node.materialPreset],
+  )
+  const [material] = usePlainSlotMaterials(materialSlots, {
+    materials: sceneMaterials,
+    shading,
     textures,
     colorPreset,
     sceneTheme,
-    shading,
-    node.slots?.gutter,
-    node.material,
-    node.materialPreset,
-    sceneMaterials,
+  })
+
+  useNotifyBatchOnChange(storeNode.id, Boolean(segment && effectiveSegment && geometry), [
+    geometry,
+    material,
+    node.visible,
+    pose?.position[0],
+    pose?.position[1],
+    pose?.position[2],
+    pose?.rotationY,
+    segment?.position?.[0],
+    segment?.position?.[1],
+    segment?.position?.[2],
+    segment?.rotation,
   ])
 
-  // Map gutter-local geometry into the host segment's local frame (where the
-  // trim cut prisms live) — same pose the inner mesh group is mounted with
-  // (position [x, liveEaveY, z] + yaw). Computed before the early return so the
-  // hook order stays stable.
-  const liveEaveYForClip = sharedEaveY ?? (effectiveSegment ? computeEaveY(effectiveSegment) : 0)
-  const localToSegment = useMemo(
-    () =>
-      new THREE.Matrix4().compose(
-        new THREE.Vector3(node.position[0] ?? 0, liveEaveYForClip, node.position[2] ?? 0),
-        new THREE.Quaternion().setFromAxisAngle(new THREE.Vector3(0, 1, 0), node.rotation ?? 0),
-        new THREE.Vector3(1, 1, 1),
-      ),
-    [node.position[0], node.position[2], node.rotation, liveEaveYForClip],
-  )
-  const clippedGeometry = useSegmentTrimClippedGeometry(
-    geometry,
-    segmentForGutterTrimClip(node, effectiveSegment),
-    localToSegment,
-  )
+  if (!segment || !effectiveSegment || !pose) return null
 
-  if (!segment || !effectiveSegment) return null
-
-  // `node.position` is segment-local — the placement tool resolves the
-  // eave click via `segObj.worldToLocal`. The renderer mounts under
-  // `roof-elements` (only the roof transform inherited), so we
-  // re-apply the segment's roof-local transform here. Mirrors the
-  // ridge-vent / box-vent pattern; without this gutters on rotated
-  // segments would land on the first segment instead.
-  //
-  // Y is derived live from `effectiveSegment` (scene + drag overrides)
-  // instead of trusting `node.position[1]` — so changing wallHeight,
-  // overhang, or pitch on the parent segment moves the gutter on the
-  // very next frame, including while a segment-height handle is
-  // mid-drag. Matches the chimney/box-vent pattern of pulling host-
-  // segment geometry at draw time rather than caching it at placement.
   const segPos = segment.position ?? [0, 0, 0]
   const segRotY = segment.rotation ?? 0
-  // Prefer the connected run's shared height (aligns gutters meeting at
-  // a corner whose segments derive different eave Ys); fall back to this
-  // segment's own eave Y for an isolated gutter.
-  const liveEaveY = sharedEaveY ?? computeEaveY(effectiveSegment)
 
   return (
     <group position={segPos} rotation-y={segRotY}>
-      <group
-        position={[node.position[0] ?? 0, liveEaveY, node.position[2] ?? 0]}
-        ref={ref}
-        rotation-y={node.rotation ?? 0}
-        visible={node.visible}
-      >
-        <mesh
-          castShadow
-          geometry={clippedGeometry ?? geometry}
-          material={material}
-          name="gutter-surface"
-          receiveShadow
-          {...handlers}
-        />
+      <group position={pose.position} ref={ref} rotation-y={pose.rotationY} visible={node.visible}>
+        {geometry && material && (
+          <mesh
+            castShadow
+            geometry={geometry}
+            material={material}
+            name="gutter-surface"
+            receiveShadow
+            {...handlers}
+          />
+        )}
       </group>
     </group>
   )

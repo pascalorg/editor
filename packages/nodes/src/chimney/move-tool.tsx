@@ -22,6 +22,7 @@ import {
 import { useViewer } from '@pascal-app/viewer'
 import { useEffect, useMemo, useRef, useState } from 'react'
 import * as THREE from 'three'
+import { hideNodeForPreview } from '../shared/node-batch/release'
 import {
   createRelativeRoofDrag,
   type RelativeRoofDragTarget,
@@ -99,10 +100,7 @@ const MoveChimneyTool = ({ node }: { node: ChimneyNode }) => {
         : {}
     const isNew = !!meta.isNew
 
-    if (node.id) {
-      const chimneyObj = sceneRegistry.nodes.get(node.id)
-      if (chimneyObj) chimneyObj.visible = false
-    }
+    const restoreVisibility = node.id ? hideNodeForPreview(node.id) : null
 
     const computeSegmentXform = (segmentId: string): SegmentTransform | null => {
       const buildingObj = sceneRegistry.nodes.get(activeBuildingId as AnyNodeId)
@@ -252,8 +250,7 @@ const MoveChimneyTool = ({ node }: { node: ChimneyNode }) => {
         state.dirtyNodes.add(node.id as AnyNodeId)
         setSelection({ selectedIds: [node.id] })
       }
-      const obj = node.id && !isNew ? sceneRegistry.nodes.get(node.id) : null
-      if (obj) obj.visible = true
+      if (!isNew) restoreVisibility?.()
       clearRoofSurfacePlacementGuides()
       setMovingNode(null)
       triggerSFX('sfx:item-place')
@@ -292,8 +289,7 @@ const MoveChimneyTool = ({ node }: { node: ChimneyNode }) => {
         if (original.roofSegmentId) {
           useScene.getState().dirtyNodes.add(original.roofSegmentId as AnyNodeId)
         }
-        const obj = sceneRegistry.nodes.get(node.id)
-        if (obj) obj.visible = true
+        restoreVisibility?.()
       }
 
       useScene.temporal.getState().resume()
@@ -326,10 +322,7 @@ const MoveChimneyTool = ({ node }: { node: ChimneyNode }) => {
       emitter.off('tool:cancel', onCancel)
       window.removeEventListener('pointerup', onPlacementDragPointerUp)
 
-      if (node.id) {
-        const obj = sceneRegistry.nodes.get(node.id)
-        if (obj) obj.visible = true
-      }
+      restoreVisibility?.()
       clearRoofSurfacePlacementGuides()
       useScene.temporal.getState().resume()
     }

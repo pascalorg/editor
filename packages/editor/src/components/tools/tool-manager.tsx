@@ -11,6 +11,7 @@ import {
   type SlabNode,
   storeyOf,
   useScene,
+  useSceneNodeSelector,
   type WallNode,
   type ZoneNode,
 } from '@pascal-app/core'
@@ -178,7 +179,11 @@ export const ToolManager: React.FC = () => {
   const activeLevelId = useViewer((state) => state.selection.levelId)
   const unit = useViewer((state) => state.unit)
   const setSelection = useViewer((state) => state.setSelection)
-  const nodes = useScene((state) => state.nodes)
+  const nodes = useSceneNodeSelector((sceneNodes) =>
+    Object.fromEntries(
+      [...selectedIds, ...(buildingId ? [buildingId] : [])].map((id) => [id, sceneNodes[id]]),
+    ),
+  )
   // Placing a roof makes its level active (selectPlacedNode); a wall, room, slab, stair or item tool
   // armed there, then or after a level change, draws on the storey the roof level covers.
   useEffect(() => {

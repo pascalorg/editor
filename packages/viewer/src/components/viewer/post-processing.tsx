@@ -1,5 +1,5 @@
-import { useFrame, useThree } from '@react-three/fiber'
-import { useCallback, useEffect, useMemo, useRef, useState } from 'react'
+import { useThree } from '@react-three/fiber'
+import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react'
 import {
   ACESFilmicToneMapping,
   Color,
@@ -40,7 +40,7 @@ import {
   vec4,
   velocity,
 } from 'three/tsl'
-import { RenderPipeline, TimestampQuery, type WebGPURenderer } from 'three/webgpu'
+import { RenderPipeline, type WebGPURenderer } from 'three/webgpu'
 import { backdropColors, backdropGradient, flatBackdropOutput } from '../../lib/backdrop'
 import {
   DAYLIGHT_BLOOM,
@@ -51,7 +51,6 @@ import {
 } from '../../lib/daylight/look'
 import { daylightRoomContext } from '../../lib/daylight/room-context'
 import { edgeColorFor, edgeOpacityScaleFor } from '../../lib/edge-style'
-import { PERF_OVERLAY_ENABLED } from '../../lib/gpu-perf'
 import { createEdgeDepthSampler, inkedEdges } from '../../lib/ink-edges'
 import { refreshIsolation } from '../../lib/isolation'
 import { LayerPassIndex, LayerPassNode } from '../../lib/layer-pass'
@@ -59,10 +58,10 @@ import { OVERLAY_LAYER, SCENE_LAYER, scenePassLayers, ZONE_LAYER } from '../../l
 import { isLiveFrameHeld } from '../../lib/live-frame-hold'
 import { mergedOutline } from '../../lib/merged-outline-node'
 import { setOverlaySceneDepth } from '../../lib/overlay-scene-depth'
-import { recordPerfSample, timeSpan } from '../../lib/perf-tracks'
+import { advanceTemporalTail } from '../../lib/perf-temporal-tail'
+import { GRADE_PARAMS } from '../../lib/post-fx-params'
 import { PostProcessingResources } from '../../lib/post-processing-resources'
 import { renderDirect } from '../../lib/render-direct'
-import { renderWithSceneMatrices } from '../../lib/scene-matrices'
 import { sceneLightingMask, scenePassMrt } from '../../lib/scene-pass-mrt'
 import { packNormalToRGB, unpackRGBToNormal } from '../../lib/tsl-compat'
 import {
@@ -79,6 +78,7 @@ import {
 } from '../../lib/underground-ambiance'
 import useViewer from '../../store/use-viewer'
 import { useSceneAtmosphere } from './scene-atmosphere'
+import { useViewerEngine } from './viewer-island'
 
 /** GTAO over the whole image (enhanced viewer's `gtao-whole`: strength 0.6 × 0.8). */
 const AO_BLEND = 0.48
@@ -92,29 +92,6 @@ const NEIGHBOURS_3X3 = [
   [0, 1],
   [1, 1],
 ] as const
-
-// A mild mid-gray contrast and saturation lift separates surfaces before the
-// output transform. Saved project looks can turn it off.
-export const GRADE_PARAMS = {
-  contrast: 1.05,
-  saturation: 1.1,
-}
-
-// SSGI parameters for the snapshot pipeline's ambient occlusion.
-export const SSGI_PARAMS = {
-  enabled: true,
-  sliceCount: 1,
-  stepCount: 4,
-  radius: 1,
-  expFactor: 1.5,
-  thickness: 0.5,
-  backfaceLighting: 0.5,
-  aoIntensity: 1.5,
-  giIntensity: 0,
-  useLinearThickness: false,
-  useScreenSpaceSampling: true,
-  useTemporalFiltering: false,
-}
 
 // Diagnostic toggles for thermal A/B testing. Add
 // `?disable=ao,denoise,outline,postFx`
@@ -175,6 +152,8 @@ const PERF_DRAW_DISABLED =
 // Stand-in scene for `?disable=draw` frames — cleared, never populated.
 const emptyScene = new Scene()
 
+function noop() {}
+
 const MAX_PIPELINE_RETRIES = 3
 const RETRY_DELAY_MS = 500
 
@@ -215,36 +194,6 @@ function sanitizeOutlineObjects(objects: Object3D[]) {
   objects.length = nextIndex
 }
 
-// Two independent GPU readings per frame, both `?perf`-only:
-//  - `gpu-render`: three's WebGPU timestamp queries — the summed GPU duration of
-//    the frame's render passes, measured on the device. The only honest "GPU ms".
-//  - `gpu-queue`: submit → `onSubmittedWorkDone()` wall time. That covers queue
-//    backlog and CPU work that ran before the microtask got to resume, so it is
-//    a backpressure signal, not GPU time.
-// `resolveTimestampsAsync` returns the previous resolve's value while one is in
-// flight, so calling it every frame is safe (and required — the query pool warns
-// once it fills).
-function recordFrameGpuTiming(renderer: any, submittedAt: number): void {
-  const queue = renderer.backend?.device?.queue as
-    | { onSubmittedWorkDone?: () => Promise<void> }
-    | undefined
-  queue?.onSubmittedWorkDone?.().then(() => {
-    recordPerfSample('gpu-queue', performance.now() - submittedAt)
-  })
-
-  // Off unless the device advertised 'timestamp-query' at init — the backend
-  // clears its own flag when the feature is missing, so this is the truth.
-  if (renderer.backend?.trackTimestamp !== true) return
-  renderer
-    .resolveTimestampsAsync?.(TimestampQuery.RENDER)
-    ?.then((ms: number | undefined) => {
-      if (typeof ms === 'number' && ms > 0) recordPerfSample('gpu-render', ms)
-    })
-    .catch(() => {
-      // Pool disposed mid-flight (pipeline rebuild / unmount) — nothing to report.
-    })
-}
-
 const PostProcessingPasses = ({
   hoverStyles = DEFAULT_HOVER_STYLES,
   disablePostFx = false,
@@ -254,7 +203,14 @@ const PostProcessingPasses = ({
   disablePostFx?: boolean
 }) => {
   const { gl: renderer, invalidate, scene, camera, size } = useThree()
+  const engine = useViewerEngine()
   const resourcesRef = useRef<PostProcessingResources | null>(null)
+  const frameRef = useRef<{
+    drawing: boolean
+    direct: boolean
+    previousBackgroundNode: Scene['backgroundNode']
+    restoreAtmosphere: () => void
+  }>({ drawing: false, direct: false, previousBackgroundNode: null, restoreAtmosphere: noop })
   const atmosphere = useSceneAtmosphere()
   // Under the ground the sky is the dark mode's: the same mix the pipeline's backdrop makes.
   const directSkyNode = useMemo(
@@ -414,11 +370,14 @@ const PostProcessingPasses = ({
     invalidate,
   ])
 
+  // The pipeline is built for a canvas with area, not for its size: every pass
+  // resizes its own targets to the drawing buffer each frame, so a resize keeps
+  // the pipeline (compiled shaders, temporal history) instead of rebuilding it
+  // for every step of a window or pane drag.
+  const hasArea = Math.floor(size.width) >= 1 && Math.floor(size.height) >= 1
+
   // Build / rebuild the post-processing pipeline
   useEffect(() => {
-    const width = Math.floor(size.width)
-    const height = Math.floor(size.height)
-
     if (!(renderer && scene && camera)) {
       console.warn('[viewer/post-processing] Skipping pipeline build — missing dependency.', {
         hasRenderer: !!renderer,
@@ -428,7 +387,7 @@ const PostProcessingPasses = ({
       return
     }
 
-    if (width < 1 || height < 1) {
+    if (!hasArea) {
       skippedZeroSizeRef.current = true
       hasPipelineErrorRef.current = false
       disposePipeline()
@@ -442,7 +401,7 @@ const PostProcessingPasses = ({
     const perfDisable = readPerfDisableFlags()
 
     // postFx off (host prop or ?disable=postFx): never allocate the pipeline —
-    // useFrame's null-pipeline branch direct-renders. Before this check the
+    // the frame's null-pipeline branch direct-renders. Before this check the
     // URL flag only skipped the pipeline at render time; the build still
     // allocated every pass.
     if (disablePostFx || perfDisable.postFx) {
@@ -483,8 +442,6 @@ const PostProcessingPasses = ({
       colorGrading,
       transparentBackground,
       rendererCtor: (renderer as any).constructor?.name,
-      width,
-      height,
     })
 
     hasPipelineErrorRef.current = false
@@ -495,7 +452,7 @@ const PostProcessingPasses = ({
     // pipeline either throws silently or produces a broken output where
     // the scene renders for a few frames and then goes black as the retry
     // loop fights the direct-render fallback path. Short-circuit here so
-    // `useFrame` uses the direct `renderer.render(scene, camera)` path
+    // the frame uses the direct `renderer.render(scene, camera)` path
     // exclusively and never attempts the TSL pipeline.
     const hasWebGPU = typeof navigator !== 'undefined' && 'gpu' in navigator
     if (!hasWebGPU) {
@@ -536,7 +493,7 @@ const PostProcessingPasses = ({
 
       const scenePassColor = scenePass.getTextureNode('output')
 
-      // Background detection via alpha: renderer clears with alpha=0 (setClearAlpha(0) in useFrame),
+      // Background detection via alpha: renderer clears with alpha=0 (setClearAlpha(0) in drawFrame),
       // so background pixels have scenePassColor.a=0 while geometry pixels have output.a=1.
       // WebGPU only applies clearColorValue to MRT attachment 0 (output), so scenePassColor.a
       // is the reliable geometry mask — no normals, no flicker.
@@ -877,29 +834,26 @@ const PostProcessingPasses = ({
     renderQuality,
     whiteBalance,
     exposureInverse,
-    size.height,
-    size.width,
+    hasArea,
     zoneLayers,
     sceneOnlyLayers,
     overlayLayers,
   ])
 
-  useFrame((_, delta) => {
-    if (size.width < 1 || size.height < 1) {
-      return
-    }
+  // One frame in three steps around the engine's single draw: the render phase eases the
+  // backdrop, pushes uniforms and applies isolation; the render pass draws (the engine wraps it
+  // in `renderWithSceneMatrices` and times it); the post phase puts the scene back.
+  const prepareFrame = (delta: number) => {
+    const frame = frameRef.current
+    if (frame.drawing) finishFrame()
+    if (size.width < 1 || size.height < 1) return
 
     // A capture is working on the shared scene: the canvas keeps its last frame.
     if (isLiveFrameHeld()) return
 
-    // `?disable=draw`: nothing downstream wants pixels — render an EMPTY scene
-    // instead of the real one. This is the only render call (positive-priority
-    // useFrame subscribers already disable R3F's automatic render), so the real
-    // scene is never drawn: per-frame vertex/draw cost drops to a single 64×64
-    // clear, which is what makes headless bakes viable on SwiftShader (CPU).
-    // Rendering nothing at all is NOT an option — with zero submitted frames
-    // Chromium's no-damage scheduler throttles rAF to 1Hz (measured), stalling
-    // the useFrame systems the bake still needs.
+    // `?disable=draw`: nothing downstream wants pixels, and the engine draws nothing. Clear an
+    // EMPTY scene instead, as the viewer always has: per-frame vertex/draw cost drops to a
+    // single 64x64 clear, which is what makes headless bakes viable on SwiftShader (CPU).
     if (PERF_DRAW_DISABLED) {
       try {
         ;(renderer as any).render(emptyScene, camera)
@@ -924,11 +878,19 @@ const PostProcessingPasses = ({
     bgSkyDeepTarget.current.set(backdrop.skyDeep)
     bgSkyDeepCurrent.current.lerp(bgSkyDeepTarget.current, Math.min(delta, 0.1) * 4)
     bgSkyDeepUniform.current.value.copy(bgSkyDeepCurrent.current)
+    if (
+      colorsApart(bgCurrent.current, bgTarget.current) ||
+      colorsApart(bgSkyCurrent.current, bgSkyTarget.current) ||
+      colorsApart(bgHazeCurrent.current, bgHazeTarget.current) ||
+      colorsApart(bgSkyDeepCurrent.current, bgSkyDeepTarget.current)
+    ) {
+      invalidate()
+    }
     if (isDaylight(atmosphere)) whiteBalance.value.copy(atmosphere.whiteBalance)
     exposureInverse.value = 1 / Math.max(renderer.toneMappingExposure, 1e-3)
     camProjInvUniform.current.value.copy(camera.projectionMatrixInverse)
     camWorldUniform.current.value.copy(camera.matrixWorld)
-    // Ink colour follows the (lerping) background luminance — snaps dark↔light. The daylight
+    // Ink colour follows the (lerping) background luminance — snaps dark/light. The daylight
     // look ignores the scene theme: its edges are always the light-backdrop ink.
     const bgHex = isDaylight(atmosphere)
       ? DAYLIGHT_INK_BACKDROP
@@ -937,18 +899,25 @@ const PostProcessingPasses = ({
     inkOpacityScaleUniform.current.value = edgeOpacityScaleFor(bgHex)
 
     const outliner = useViewer.getState().outliner
-    const restoreAtmosphere = refreshIsolation(scene)
+    frame.restoreAtmosphere = refreshIsolation(scene)
     sanitizeOutlineObjects(outliner.selectedObjects)
     sanitizeOutlineObjects(outliner.hoveredObjects)
 
-    if (
+    frame.direct =
       disablePostFx ||
       PERF_POST_FX_DISABLED ||
       hasPipelineErrorRef.current ||
       !resourcesRef.current?.pipeline
-    ) {
-      const previousBackgroundNode = scene.backgroundNode
-      if (directSkyNode && !transparentBackground) scene.backgroundNode = directSkyNode
+    frame.previousBackgroundNode = scene.backgroundNode
+    if (frame.direct && directSkyNode && !transparentBackground) {
+      scene.backgroundNode = directSkyNode
+    }
+    frame.drawing = true
+  }
+
+  const drawFrame = () => {
+    if (!frameRef.current.drawing) return
+    if (frameRef.current.direct) {
       try {
         const clearAlpha = transparentBackground ? 0 : 1
         // Without the pipeline there is no fog and no vignette: the clear colour is the dark mode's.
@@ -961,30 +930,21 @@ const PostProcessingPasses = ({
         } else if ((renderer as any).setClearAlpha) {
           ;(renderer as any).setClearAlpha(clearAlpha)
         }
-        const submittedAt = PERF_OVERLAY_ENABLED ? performance.now() : 0
-        timeSpan('render-encode', () => {
-          renderWithSceneMatrices(scene, () => renderDirect(renderer, scene, camera))
-        })
-        if (PERF_OVERLAY_ENABLED) recordFrameGpuTiming(renderer, submittedAt)
+        renderDirect(renderer, scene, camera)
       } catch (fallbackError) {
         console.error('[viewer/post-processing] Fallback render failed.', fallbackError)
-      } finally {
-        scene.backgroundNode = previousBackgroundNode
-        restoreAtmosphere()
       }
       return
     }
 
-    const pipeline = resourcesRef.current.pipeline
+    const pipeline = resourcesRef.current?.pipeline
+    if (!pipeline) return
     try {
       // Clear alpha=0 so background pixels in the output MRT attachment (index 0) get a=0,
       // making scenePassColor.a a reliable geometry mask (geometry pixels write a=1 via output node).
       ;(renderer as any).setClearAlpha(0)
-      const submittedAt = PERF_OVERLAY_ENABLED ? performance.now() : 0
-      timeSpan('render-encode', () => {
-        renderWithSceneMatrices(scene, () => pipeline.render())
-      })
-      if (PERF_OVERLAY_ENABLED) recordFrameGpuTiming(renderer, submittedAt)
+      advanceTemporalTail(!transparentBackground && renderQuality !== 'low' ? 32 : 0)
+      pipeline.render()
     } catch (error) {
       hasPipelineErrorRef.current = true
       // A failed MRT pass may leave its target bound; clear it before the fallback render.
@@ -1008,12 +968,45 @@ const PostProcessingPasses = ({
           '[viewer/post-processing] Retries exhausted. Rendering without post FX for this session.',
         )
       }
-    } finally {
-      restoreAtmosphere()
     }
-  }, 1)
+  }
+
+  const finishFrame = () => {
+    const frame = frameRef.current
+    if (!frame.drawing) return
+    frame.drawing = false
+    scene.backgroundNode = frame.previousBackgroundNode
+    frame.previousBackgroundNode = null
+    const restoreAtmosphere = frame.restoreAtmosphere
+    frame.restoreAtmosphere = noop
+    restoreAtmosphere()
+  }
+
+  const frameSteps = useRef({ prepareFrame, drawFrame, finishFrame })
+  frameSteps.current = { prepareFrame, drawFrame, finishFrame }
+  useLayoutEffect(() => {
+    if (!engine) return
+    const stops = [
+      engine.onFrame('render', (dt) => frameSteps.current.prepareFrame(dt)),
+      engine.onFrame('post', () => frameSteps.current.finishFrame()),
+    ]
+    engine.setRenderPass(() => frameSteps.current.drawFrame())
+    return () => {
+      for (const stop of stops) stop()
+      engine.setRenderPass(null)
+      frameSteps.current.finishFrame()
+    }
+  }, [engine])
 
   return null
 }
 
 export default PostProcessingPasses
+
+/** Whether an easing background colour is still visibly short of its target. */
+function colorsApart(
+  a: { r: number; g: number; b: number },
+  b: { r: number; g: number; b: number },
+): boolean {
+  return Math.abs(a.r - b.r) + Math.abs(a.g - b.g) + Math.abs(a.b - b.b) > 1 / 256
+}

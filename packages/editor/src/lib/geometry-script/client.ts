@@ -14,12 +14,26 @@ const FRAME_CSP =
   "default-src 'none'; script-src 'unsafe-inline' 'unsafe-eval' blob:; worker-src blob:"
 const FRAME_HTML = `<!doctype html><meta http-equiv="Content-Security-Policy" content="${FRAME_CSP}"><script>
 let worker
+const PART_BUFFER_KEYS = ['positions', 'normals', 'colors', 'uvs', 'uvs2', 'indices', 'localMatrix', 'instanceMatrices', 'instanceColors']
+const transferablesFor = (output) => {
+  if (!output) return []
+  const buffers = new Set()
+  if (output.glb instanceof ArrayBuffer) buffers.add(output.glb)
+  else if (output.glb && output.glb.buffer instanceof ArrayBuffer) buffers.add(output.glb.buffer)
+  for (const part of (output.geometry && output.geometry.parts) || []) {
+    for (const key of PART_BUFFER_KEYS) {
+      const view = part[key]
+      if (view && view.buffer instanceof ArrayBuffer) buffers.add(view.buffer)
+    }
+  }
+  return [...buffers]
+}
 addEventListener('message', (event) => {
   if (event.source !== parent) return
   const data = event.data
   if (data && data.type === 'start') {
     worker = new Worker(URL.createObjectURL(new Blob([data.source], { type: 'text/javascript' })))
-    worker.onmessage = (e) => parent.postMessage(e.data, '*', e.data && e.data.output ? [e.data.output.glb] : [])
+    worker.onmessage = (e) => parent.postMessage(e.data, '*', transferablesFor(e.data && e.data.output))
     worker.onerror = (e) => parent.postMessage({ crashed: e.message || 'The compile worker crashed' }, '*')
     return
   }

@@ -15,6 +15,7 @@ import { downspoutEditContribution } from './downspout/definition.edit'
 import { ductFittingEditContribution } from './duct-fitting/definition.edit'
 import { ductSegmentEditContribution } from './duct-segment/definition.edit'
 import { ductTerminalEditContribution } from './duct-terminal/definition.edit'
+import { elementEditContribution, elementTypeEditContribution } from './element/definition.edit'
 import { elevatorEditContribution } from './elevator/definition.edit'
 import { eyebrowVentEditContribution } from './eyebrow-vent/definition.edit'
 import { fenceEditContribution } from './fence/definition.edit'
@@ -64,6 +65,8 @@ import { windowEditContribution } from './window/definition.edit'
 import { zoneEditContribution } from './zone/definition.edit'
 
 export const builtinEditContributions = {
+  element: elementEditContribution,
+  'element-type': elementTypeEditContribution,
   shelf: shelfEditContribution,
   block: blockEditContribution,
   spawn: spawnEditContribution,

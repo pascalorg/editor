@@ -1,5 +1,6 @@
 import { storedPlacementFrame } from '@pascal-app/core'
 import type { NodeRenderDefinition } from '../definition-contributions'
+import { staticBatchable } from '../shared/node-batch/batchable'
 import { buildLiquidLineFloorplan } from './floorplan'
 import { buildLiquidLineGeometry } from './geometry'
 import { LiquidLineNode } from './schema'
@@ -26,6 +27,7 @@ export const liquidLineRenderDefinition: NodeRenderDefinition<typeof LiquidLineN
     diameter: 0.375,
   }),
   capabilities: {
+    batchable: staticBatchable,
     selectable: { hitVolume: 'bbox' },
     duplicable: true,
     deletable: true,

@@ -419,8 +419,7 @@ for (const childKind of ['item', 'procedural-item'] as const) {
   test(`pitched named retention renders and commits ${childKind}`, async () => {
     const { child, host, level } = fixture('named', childKind, true)
     const nodes = useScene.getState().nodes
-    const generated = nodes[host.id] as ProceduralItemNode
-    generated.recipe = structuredClone(generated.recipe)
+    const generated = structuredClone(nodes[host.id]) as ProceduralItemNode
     generated.recipe.surfaces[0]!.rotation = [0.2, 0.4, 0]
     if (child.type === 'procedural-item') {
       child.recipe = structuredClone(child.recipe)
@@ -432,7 +431,7 @@ for (const childKind of ['item', 'procedural-item'] as const) {
         slot: 'body',
       })
     }
-    useScene.setState({ nodes: { ...nodes, [child.id]: child } })
+    useScene.setState({ nodes: { ...nodes, [generated.id]: generated, [child.id]: child } })
     const attachments = structuredClone(generated.attachments)
     const renderer = await create(<RenderedScene levelId={level.id} />)
     try {

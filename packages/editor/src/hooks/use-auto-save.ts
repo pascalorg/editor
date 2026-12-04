@@ -3,6 +3,7 @@
 import {
   endScenePreview,
   isScenePreviewing,
+  subscribeSceneCommits,
   subscribeScenePreview,
   useScene,
 } from '@pascal-app/core'
@@ -126,6 +127,7 @@ export function useAutoSave({
   const pendingSaveRef = useRef(false)
   const executeSaveRef = useRef<(() => Promise<void>) | null>(null)
   const hasDirtyChangesRef = useRef(false)
+  const loadEpochRef = useRef(0)
 
   // Keep latest callback/value refs so the stable subscription always uses current values
   const onSaveRef = useRef(onSave)
@@ -156,17 +158,12 @@ export function useAutoSave({
 
   // Stable subscription to scene changes
   useEffect(() => {
-    let lastNodesSnapshot = JSON.stringify(useScene.getState().nodes)
-    const storedNodeCount = createStoredNodeCountTracker(
-      Object.keys(useScene.getState().nodes).length,
-    )
-    // Collections + scene materials are document-level state that persists with
-    // the graph but lives outside `nodes`. Track them by reference (zustand
-    // hands out a new object on every mutation) so a material edit or a
-    // collection change still triggers a save.
-    let lastCollectionsRef = useScene.getState().collections
-    let lastMaterialsRef = useScene.getState().materials
-    let lastInstalledPluginsRef = useScene.getState().installedPlugins
+    const storedNodeCount = createStoredNodeCountTracker(useScene.document.nodeCount)
+    let dirtyVersion = 0
+    const stopTrackingLoads = useScene.document.subscribe(() => {
+      if (isLoadingSceneRef.current && !isScenePreviewing())
+        storedNodeCount.trackLoadedGraph(useScene.document.nodeCount)
+    })
 
     async function executeSave() {
       // A held scene preview is on screen, not in the document: wait for it to end.
@@ -190,9 +187,16 @@ export function useAutoSave({
         installedPlugins,
       } as SceneGraph
 
-      const currentNodeCount = Object.keys(nodes).length
+      // Draft-filtered payloads can omit nodes still present in the live document.
+      const currentNodeCount =
+        nodes === useScene.getState().nodes
+          ? useScene.document.nodeCount
+          : Object.keys(nodes).length
       const previousNodeCount = storedNodeCount.count
-      if (!storedNodeCount.allowWrite(currentNodeCount, guardAgainstSceneWipeRef.current)) {
+      if (
+        guardAgainstSceneWipeRef.current &&
+        isSuspiciousNodeDrop(previousNodeCount, currentNodeCount)
+      ) {
         console.warn(
           `[autosave] Blocked: scene dropped from ${previousNodeCount} to ${currentNodeCount} nodes. Likely accidental deletion.`,
         )
@@ -200,6 +204,8 @@ export function useAutoSave({
         return
       }
 
+      const savingVersion = dirtyVersion
+      const savingEpoch = loadEpochRef.current
       isSavingRef.current = true
       pendingSaveRef.current = false
       setSaveStatus('saving')
@@ -210,8 +216,10 @@ export function useAutoSave({
         } else {
           saveSceneToLocalStorage(sceneGraph)
         }
-        hasDirtyChangesRef.current = false
-        setSaveStatus('saved')
+        if (loadEpochRef.current !== savingEpoch) return
+        storedNodeCount.trackLoadedGraph(currentNodeCount)
+        if (dirtyVersion === savingVersion) hasDirtyChangesRef.current = false
+        setSaveStatus(hasDirtyChangesRef.current ? 'pending' : 'saved')
       } catch {
         setSaveStatus('error')
       } finally {
@@ -230,46 +238,30 @@ export function useAutoSave({
 
     executeSaveRef.current = executeSave
 
-    const unsubscribe = useScene.subscribe((state) => {
+    const unsubscribe = subscribeSceneCommits((commit) => {
       if (isLoadingSceneRef.current) {
-        lastNodesSnapshot = JSON.stringify(state.nodes)
-        storedNodeCount.trackLoadedGraph(Object.keys(state.nodes).length)
-        lastCollectionsRef = state.collections
-        lastMaterialsRef = state.materials
-        lastInstalledPluginsRef = state.installedPlugins
+        storedNodeCount.trackLoadedGraph(useScene.document.nodeCount)
         return
       }
-
-      // The store shows another state for a moment: it is not a change, and the live scene it
-      // gives back is what the last snapshot already holds.
-      if (isScenePreviewing()) return
-
+      if (isScenePreviewing() || commit.origin !== 'local') return
       if (isVersionPreviewModeRef.current) {
         setSaveStatus('paused')
-        lastNodesSnapshot = JSON.stringify(state.nodes)
-        lastCollectionsRef = state.collections
-        lastMaterialsRef = state.materials
-        lastInstalledPluginsRef = state.installedPlugins
         return
       }
-
-      // A plugin set the user never chose is the host's defaults, re-derived on
-      // every load: a plugin registering after the load (hosted plugins arrive
-      // late) syncs it without anyone editing the scene.
-      const pluginsEdited =
-        state.installedPlugins !== lastInstalledPluginsRef && state.hasExplicitPluginInstallState
-      lastInstalledPluginsRef = state.installedPlugins
-      const currentNodesSnapshot = JSON.stringify(state.nodes)
+      const patch = commit.patch
       const changed =
-        currentNodesSnapshot !== lastNodesSnapshot ||
-        state.collections !== lastCollectionsRef ||
-        state.materials !== lastMaterialsRef ||
-        pluginsEdited
+        patch.nodeCreates.length ||
+        patch.nodeDeletes.length ||
+        patch.nodeUpdates.length ||
+        patch.orderChanges?.length ||
+        patch.childOrders?.length ||
+        patch.rootNodeIds ||
+        patch.materialChanges.length ||
+        patch.collectionChanges?.length ||
+        patch.pluginChanges?.length ||
+        (patch.pluginInstallState?.explicit && patch.pluginInstallState)
       if (!changed) return
-
-      lastNodesSnapshot = currentNodesSnapshot
-      lastCollectionsRef = state.collections
-      lastMaterialsRef = state.materials
+      dirtyVersion++
       hasDirtyChangesRef.current = true
       onDirtyRef.current?.()
       setSaveStatus('pending')
@@ -295,9 +287,12 @@ export function useAutoSave({
     function flushOnExit() {
       // What is on screen may be a preview: write the live scene, never that.
       endScenePreview()
-      const { nodes, rootNodeIds, collections, materials, installedPlugins } =
-        getSavedSceneDocument()
-      const currentNodeCount = Object.keys(nodes).length
+      if (isVersionPreviewModeRef.current || !hasDirtyChangesRef.current) return
+      const document = isLoadingSceneRef.current ? null : getSavedSceneDocument()
+      const currentNodeCount =
+        !document || document.nodes === useScene.getState().nodes
+          ? useScene.document.nodeCount
+          : Object.keys(document.nodes).length
       const previousNodeCount = storedNodeCount.count
       const decision = decideExitFlush({
         isLoadingScene: isLoadingSceneRef.current,
@@ -320,8 +315,8 @@ export function useAutoSave({
         setSaveStatus('error')
         return
       }
-      // 'flush' — adopt the write as the new stored baseline.
-      storedNodeCount.allowWrite(currentNodeCount, guardAgainstSceneWipeRef.current)
+      const { nodes, rootNodeIds, collections, materials, installedPlugins } = document!
+      const flushingEpoch = loadEpochRef.current
 
       hasDirtyChangesRef.current = false
       const sceneGraph = {
@@ -332,9 +327,18 @@ export function useAutoSave({
         installedPlugins,
       } as SceneGraph
       if (onSaveRef.current) {
-        onSaveRef.current(sceneGraph, { keepalive: true }).catch(() => {})
+        onSaveRef
+          .current(sceneGraph, { keepalive: true })
+          .then(() => {
+            if (loadEpochRef.current === flushingEpoch)
+              storedNodeCount.trackLoadedGraph(currentNodeCount)
+          })
+          .catch(() => {
+            if (loadEpochRef.current === flushingEpoch) hasDirtyChangesRef.current = true
+          })
       } else {
         saveSceneToLocalStorage(sceneGraph)
+        storedNodeCount.trackLoadedGraph(currentNodeCount)
       }
     }
 
@@ -350,6 +354,7 @@ export function useAutoSave({
 
     return () => {
       stopWatchingPreview()
+      stopTrackingLoads()
       executeSaveRef.current = null
       window.removeEventListener('beforeunload', flushOnExit)
       window.removeEventListener('pagehide', flushOnExit)
@@ -410,6 +415,7 @@ export function useAutoSave({
   }, [])
 
   const beginSceneLoad = useCallback(() => {
+    loadEpochRef.current++
     isLoadingSceneRef.current = true
   }, [])
 

@@ -6,6 +6,7 @@ import {
   Float32BufferAttribute,
   Group,
   InstancedMesh,
+  Matrix4,
   Mesh,
   MeshBasicMaterial,
   Skeleton,
@@ -13,12 +14,6 @@ import {
 } from 'three'
 import { robotBatchable } from './batchable'
 import { collectBatchCandidate } from './candidates'
-
-/**
- * A batch draws each mesh it holds with one rigid matrix: a loaded robot's instanced, skinned and
- * morph-target meshes would lose their copies, bones or morphs in it, so they keep their own draw
- * while its plain meshes batch.
- */
 
 let restoreRegistry: () => void
 beforeEach(() => {
@@ -36,7 +31,7 @@ afterEach(() => {
   useScene.setState({ nodes: {}, dirtyNodes: new Set(), rootNodeIds: [] } as never)
 })
 
-test("only a robot's plain meshes are batch candidates", () => {
+test('a robot batches rigid meshes and each instance while preserving skinning and morphs', () => {
   const material = new MeshBasicMaterial()
   const level = new Group()
   const robot = new Group()
@@ -44,6 +39,8 @@ test("only a robot's plain meshes are batch candidates", () => {
   level.add(robot)
   const plain = new Mesh(new BoxGeometry(), material)
   const instanced = new InstancedMesh(new BoxGeometry(), material, 4)
+  for (let i = 0; i < instanced.count; i++)
+    instanced.setMatrixAt(i, new Matrix4().makeTranslation(i, 0, 0))
   const skinned = new SkinnedMesh(new BoxGeometry(), material)
   skinned.bind(new Skeleton([new Bone()]))
   const morphing = new Mesh(new BoxGeometry(), material)
@@ -60,5 +57,7 @@ test("only a robot's plain meshes are batch candidates", () => {
       robot_b: { id: 'robot_b', type: 'robot', parentId: 'level_b', visible: true },
     },
   } as never)
-  expect(collectBatchCandidate('robot_b')?.entries.map((entry) => entry.mesh)).toEqual([plain])
+  const entries = collectBatchCandidate('robot_b')!.entries
+  expect(entries.map((entry) => entry.mesh)).toEqual([plain, ...Array(4).fill(instanced)])
+  expect(entries.slice(1).map((entry) => entry.matrixInLevel.elements[12])).toEqual([0, 1, 2, 3])
 })

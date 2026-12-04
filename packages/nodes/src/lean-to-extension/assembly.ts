@@ -13,14 +13,20 @@ import {
   heightAt,
   type LeanToExtensionNode,
   levelBaseElevationAt,
+  persistedTerrainFieldOf,
   RoofNode,
   type RoofNode as RoofNodeType,
   RoofSegmentNode,
   type RoofSegmentNode as RoofSegmentNodeType,
+  resolveLevelId,
   terrainFieldOf,
   type WallNode,
 } from '@pascal-app/core'
-import { activeSpatialGrid } from '@pascal-app/core/spatial-grid'
+import {
+  activeSpatialGrid,
+  createSnapshotSpatialGrid,
+  withSpatialGrid,
+} from '@pascal-app/core/spatial-grid'
 import { resolveEaveSnap } from '../gutter/eave-snap'
 import { isLeanToPostOmitted } from '../shared/lean-to-post-omissions'
 import { getRoofTopSurfaceY } from '../shared/roof-surface'
@@ -293,6 +299,7 @@ function siteGroundYInLevelFrame(
   levelId: string,
   x: number,
   z: number,
+  headless = false,
 ): number {
   const elevation = getLevelElevations(nodes).get(levelId)
   if (!elevation) return levelBaseElevationAt(nodes, levelId, x, z)
@@ -306,10 +313,24 @@ function siteGroundYInLevelFrame(
   const worldX = buildingPosition[0] + x * cos + z * sin
   const worldZ = buildingPosition[2] - x * sin + z * cos
   const site = Object.values(nodes).find((node) => node.type === 'site')
-  const terrain = terrainFieldOf(site)
+  const terrain = headless ? persistedTerrainFieldOf(site) : terrainFieldOf(site)
   const groundWorldY = terrain ? heightAt(terrain, worldX, worldZ) : 0
   const levelWorldY = buildingPosition[1] + elevation.baseY
   return groundWorldY - levelWorldY
+}
+
+let activeHeadlessGridNodes: Record<string, AnyNode> | null = null
+
+export function withHeadlessSpatialGrid<T>(nodes: Record<string, AnyNode>, run: () => T): T {
+  if (activeHeadlessGridNodes === nodes) return run()
+  const grid = createSnapshotSpatialGrid(() => nodes, resolveLevelId)
+  const previous = activeHeadlessGridNodes
+  activeHeadlessGridNodes = nodes
+  try {
+    return withSpatialGrid(() => grid, run)
+  } finally {
+    activeHeadlessGridNodes = previous
+  }
 }
 
 export function resolveLeanToPostBaseY(
@@ -318,6 +339,7 @@ export function resolveLeanToPostBaseY(
   nodes: Record<string, AnyNode>,
   index: number,
   side: LeanToPostSide = 'low',
+  headless = false,
 ): number {
   const layout = resolveLeanToLayout(leanTo)
   const postX = layout.postXs[index] ?? 0
@@ -328,7 +350,7 @@ export function resolveLeanToPostBaseY(
         ? 0
         : layout.beamZ
   const bent = bendLocalPoint(leanTo, postX, postZ)
-  return resolveLeanToPostBaseYAtLocalPosition(leanTo, wall, nodes, [bent.x, 0, bent.y])
+  return resolveLeanToPostBaseYAtLocalPosition(leanTo, wall, nodes, [bent.x, 0, bent.y], headless)
 }
 
 export function resolveLeanToPostBaseYAtLocalPosition(
@@ -336,6 +358,7 @@ export function resolveLeanToPostBaseYAtLocalPosition(
   wall: WallNode | undefined,
   nodes: Record<string, AnyNode>,
   localPosition: readonly [number, number, number],
+  headless = false,
 ): number {
   const levelId = wall?.parentId ?? leanTo.parentId
   if (!levelId || nodes[levelId]?.type !== 'level') return 0
@@ -363,23 +386,28 @@ export function resolveLeanToPostBaseYAtLocalPosition(
         0,
         leanTo.position[2] - postX * leanSin + postZ * leanCos,
       ]
-  const wallAngle = wall ? Math.atan2(wall.end[1] - wall.start[1], wall.end[0] - wall.start[0]) : 0
-  const support = activeSpatialGrid().getSlabSupportForItem(
-    levelId,
-    position,
-    [leanTo.postWidth, 1, leanTo.postDepth],
-    [0, -wallAngle + leanRotation, 0],
-  )
-  const groundY =
-    support.slabId === null
-      ? siteGroundYInLevelFrame(nodes, levelId, position[0], position[2])
-      : support.elevation
-  return (
-    groundY -
-    (wall ? getWallBaseElevationForNodes(wall, nodes) : 0) -
-    leanTo.position[1] -
-    POST_GROUND_EMBED
-  )
+  const computeBaseY = () => {
+    const wallAngle = wall
+      ? Math.atan2(wall.end[1] - wall.start[1], wall.end[0] - wall.start[0])
+      : 0
+    const support = activeSpatialGrid().getSlabSupportForItem(
+      levelId,
+      position,
+      [leanTo.postWidth, 1, leanTo.postDepth],
+      [0, -wallAngle + leanRotation, 0],
+    )
+    const groundY =
+      support.slabId === null
+        ? siteGroundYInLevelFrame(nodes, levelId, position[0], position[2], headless)
+        : support.elevation
+    return (
+      groundY -
+      (wall ? getWallBaseElevationForNodes(wall, nodes) : 0) -
+      leanTo.position[1] -
+      POST_GROUND_EMBED
+    )
+  }
+  return headless ? withHeadlessSpatialGrid(nodes, computeBaseY) : computeBaseY()
 }
 
 export function createManagedLeanToPost(

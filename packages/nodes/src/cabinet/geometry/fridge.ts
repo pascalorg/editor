@@ -3,10 +3,10 @@ import {
   BufferGeometry,
   Float32BufferAttribute,
   Group,
-  Mesh,
   type Object3D,
   PlaneGeometry,
 } from 'three'
+import { GeometryMesh as Mesh } from '../../shared/geometry-draft'
 import type { CabinetFridgeCompartmentType } from '../stack'
 import { addHandleFeature, buildFrontGeometry } from './fronts'
 import {

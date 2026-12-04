@@ -1,9 +1,20 @@
 import type { SeparatorNode, WallNode } from '../schema'
 import { getClampedWallCurveOffset } from '../systems/wall/wall-curve'
 
-import { calculateLevelMiters, getWallPlanFootprint } from '../systems/wall/wall-footprint'
+import {
+  calculateLevelMiters,
+  getWallPlanFootprint,
+  type WallMiterData,
+} from '../systems/wall/wall-footprint'
 import { containsPoint, type Ring } from './polygon-boolean'
-import { boundariesCross, junctionReach, TEE_REACH } from './room-graph'
+import {
+  boundariesCross,
+  junctionReach,
+  type Point2D,
+  pointFromTuple,
+  polygonArea,
+  TEE_REACH,
+} from './room-graph'
 
 export type BoundaryNode = WallNode | SeparatorNode
 export type BoundarySpan = {
@@ -19,6 +30,7 @@ export type LevelFootprintContext = {
   revision: number
   walls: ReadonlyMap<string, WallNode>
   wallFootprints: ReadonlyMap<string, Ring>
+  miters?: WallMiterData
 }
 export type TopologyRoom = {
   id: string
@@ -40,15 +52,20 @@ type Point = [number, number]
 type IndexedRoom = {
   id: string
   referencePolygon: Ring
+  polygon?: Point2D[]
   holes: Ring[]
   spans: BoundarySpan[]
   boundaryFaces: Array<{ wallId: WallNode['id'] }>
 }
 
+type Box = { minX: number; minY: number; maxX: number; maxY: number }
+
 type IndexedLevelTopology<TRoom extends IndexedRoom> = {
   revision: number
   topology?: LevelTopology
   walls: Map<string, BoundaryNode>
+  sampledByWallId: Map<string, Point[]>
+  bboxByWallId: Map<string, Box>
   rooms: TRoom[]
   wallIdsByCell: Map<string, Set<string>>
   cellKeysByWallId: Map<string, string[]>
@@ -76,22 +93,36 @@ type RoomTopologyIndexOptions<TRoom extends IndexedRoom> = {
 
 const CELL_SIZE = 2
 const MAX_CELL_ENTRIES = 4096
+const roomBoxCache = new WeakMap<object, Box>()
 
-function bboxOf(points: Point[]) {
+function roomBbox(room: IndexedRoom): Box {
+  let box = roomBoxCache.get(room.referencePolygon)
+  if (!box) {
+    box = bboxOf(room.referencePolygon)
+    roomBoxCache.set(room.referencePolygon, box)
+  }
+  return box
+}
+
+function indexedRoomArea(room: IndexedRoom): number {
+  return Math.abs(polygonArea(room.polygon ?? room.referencePolygon.map(pointFromTuple)))
+}
+
+function bboxOf(points: Point[]): Box {
   let minX = Number.POSITIVE_INFINITY
   let minY = Number.POSITIVE_INFINITY
   let maxX = Number.NEGATIVE_INFINITY
   let maxY = Number.NEGATIVE_INFINITY
   for (const [x, y] of points) {
-    minX = Math.min(minX, x)
-    minY = Math.min(minY, y)
-    maxX = Math.max(maxX, x)
-    maxY = Math.max(maxY, y)
+    if (x < minX) minX = x
+    if (y < minY) minY = y
+    if (x > maxX) maxX = x
+    if (y > maxY) maxY = y
   }
   return { minX, minY, maxX, maxY }
 }
 
-function expandedBbox(box: ReturnType<typeof bboxOf>, margin: number) {
+function expandedBbox(box: Box, margin: number): Box {
   return {
     minX: box.minX - margin,
     minY: box.minY - margin,
@@ -100,7 +131,7 @@ function expandedBbox(box: ReturnType<typeof bboxOf>, margin: number) {
   }
 }
 
-function cellKeysForBbox(box: ReturnType<typeof bboxOf>) {
+function cellKeysForBbox(box: Box) {
   const minX = Math.floor(box.minX / CELL_SIZE)
   const maxX = Math.floor(box.maxX / CELL_SIZE)
   const minY = Math.floor(box.minY / CELL_SIZE)
@@ -186,6 +217,10 @@ export class RoomTopologyIndex<TRoom extends IndexedRoom> {
     return level
   }
 
+  getLevelRooms(levelId: string): TRoom[] | undefined {
+    return this.levels.get(levelId)?.rooms
+  }
+
   applyWallDelta(
     levelId: string,
     changedWallIds: ReadonlySet<string>,
@@ -211,6 +246,18 @@ export class RoomTopologyIndex<TRoom extends IndexedRoom> {
     }
 
     const beforeComponentIds = this.connectedWallIds(level, changedWallIds)
+    let examinedMinX = Number.POSITIVE_INFINITY
+    let examinedMinY = Number.POSITIVE_INFINITY
+    let examinedMaxX = Number.NEGATIVE_INFINITY
+    let examinedMaxY = Number.NEGATIVE_INFINITY
+    const includeBox = (box: Box | undefined) => {
+      if (!box) return
+      if (box.minX < examinedMinX) examinedMinX = box.minX
+      if (box.minY < examinedMinY) examinedMinY = box.minY
+      if (box.maxX > examinedMaxX) examinedMaxX = box.maxX
+      if (box.maxY > examinedMaxY) examinedMaxY = box.maxY
+    }
+    for (const wallId of beforeComponentIds) includeBox(level.bboxByWallId.get(wallId))
     for (const wallId of changedWallIds) {
       const current = currentNodes[wallId]
       if (this.isBoundary(current) && current.parentId === levelId) {
@@ -225,6 +272,57 @@ export class RoomTopologyIndex<TRoom extends IndexedRoom> {
     }
     const currentComponentIds = this.connectedWallIds(level, currentSeedIds)
     const examinedIds = new Set([...changedWallIds, ...beforeComponentIds, ...currentComponentIds])
+    for (const wallId of examinedIds) includeBox(level.bboxByWallId.get(wallId))
+    // Pull in any enclosing/enclosed disconnected components (courtyard/island holes)
+    // whose rooms or walls overlap the changed region's bounding box.
+    const margin = this.queryMargin
+    for (;;) {
+      const extraSeeds = new Set<string>()
+      for (const room of level.rooms) {
+        const box = roomBbox(room)
+        const overlaps =
+          examinedMinX <= examinedMaxX &&
+          box.minX <= examinedMaxX + margin &&
+          box.maxX >= examinedMinX - margin &&
+          box.minY <= examinedMaxY + margin &&
+          box.maxY >= examinedMinY - margin
+        if (!overlaps && !roomUsesAnyWall(room, examinedIds)) continue
+        for (const span of room.spans) {
+          if (!examinedIds.has(span.boundaryId)) extraSeeds.add(span.boundaryId)
+        }
+      }
+      if (examinedMinX <= examinedMaxX) {
+        for (const [wallId, box] of level.bboxByWallId) {
+          if (examinedIds.has(wallId)) continue
+          if (
+            box.minX <= examinedMaxX + margin &&
+            box.maxX >= examinedMinX - margin &&
+            box.minY <= examinedMaxY + margin &&
+            box.maxY >= examinedMinY - margin
+          ) {
+            extraSeeds.add(wallId)
+          }
+        }
+      }
+      if (extraSeeds.size === 0) break
+      const expanded = this.connectedWallIds(level, extraSeeds)
+      let grew = false
+      for (const wallId of extraSeeds) {
+        if (!examinedIds.has(wallId)) {
+          examinedIds.add(wallId)
+          includeBox(level.bboxByWallId.get(wallId))
+          grew = true
+        }
+      }
+      for (const wallId of expanded) {
+        if (!examinedIds.has(wallId)) {
+          examinedIds.add(wallId)
+          includeBox(level.bboxByWallId.get(wallId))
+          grew = true
+        }
+      }
+      if (!grew) break
+    }
     const beforeRooms = level.rooms.filter((room) => roomUsesAnyWall(room, examinedIds))
     const previousWalls = this.wallsFromNodes(beforeNodes, levelId, examinedIds)
     const currentWalls = this.wallsFromNodes(currentNodes, levelId, examinedIds)
@@ -237,7 +335,7 @@ export class RoomTopologyIndex<TRoom extends IndexedRoom> {
     const allCurrentRooms = [
       ...level.rooms.filter((room) => !roomUsesAnyWall(room, examinedIds)),
       ...currentRooms,
-    ]
+    ].sort((a, b) => indexedRoomArea(b) - indexedRoomArea(a))
     level.rooms = allCurrentRooms
     level.revision = ++this.revision
     level.topology = undefined
@@ -275,6 +373,7 @@ export class RoomTopologyIndex<TRoom extends IndexedRoom> {
           getWallPlanFootprint(wall, miters).map(({ x, y }): [number, number] => [x, y]),
         ]),
       ),
+      miters,
     }
     const rooms = level.rooms
       .map(
@@ -373,6 +472,8 @@ export class RoomTopologyIndex<TRoom extends IndexedRoom> {
     const level: IndexedLevelTopology<TRoom> = {
       revision: ++this.revision,
       walls: new Map(),
+      sampledByWallId: new Map(),
+      bboxByWallId: new Map(),
       rooms: this.options.detectRooms(walls),
       wallIdsByCell: new Map(),
       cellKeysByWallId: new Map(),
@@ -383,12 +484,8 @@ export class RoomTopologyIndex<TRoom extends IndexedRoom> {
     return level
   }
 
-  private wallBbox(wall: BoundaryNode) {
-    return bboxOf(this.options.sampleWall(wall))
-  }
-
-  private cellKeysForWall(wall: BoundaryNode) {
-    return cellKeysForBbox(expandedBbox(this.wallBbox(wall), this.queryMargin))
+  private cellKeysForBox(box: Box) {
+    return cellKeysForBbox(expandedBbox(box, this.queryMargin))
   }
 
   private removeWall(level: IndexedLevelTopology<TRoom>, wallId: string) {
@@ -399,14 +496,20 @@ export class RoomTopologyIndex<TRoom extends IndexedRoom> {
       if (ids?.size === 0) level.wallIdsByCell.delete(key)
     }
     level.cellKeysByWallId.delete(wallId)
+    level.sampledByWallId.delete(wallId)
+    level.bboxByWallId.delete(wallId)
     level.walls.delete(wallId)
   }
 
   private setWall(level: IndexedLevelTopology<TRoom>, wall: BoundaryNode) {
     this.removeWall(level, wall.id)
     level.walls.set(wall.id, wall)
+    const points = this.options.sampleWall(wall)
+    const box = bboxOf(points)
+    level.sampledByWallId.set(wall.id, points)
+    level.bboxByWallId.set(wall.id, box)
     if (level.flat) return
-    const keys = this.cellKeysForWall(wall)
+    const keys = this.cellKeysForBox(box)
     if (!keys || level.cellEntries + keys.length > MAX_CELL_ENTRIES) {
       level.flat = true
       level.wallIdsByCell.clear()
@@ -417,16 +520,19 @@ export class RoomTopologyIndex<TRoom extends IndexedRoom> {
     level.cellEntries += keys.length
     level.cellKeysByWallId.set(wall.id, keys)
     for (const key of keys) {
-      const ids = level.wallIdsByCell.get(key) ?? new Set<string>()
+      let ids = level.wallIdsByCell.get(key)
+      if (!ids) {
+        ids = new Set<string>()
+        level.wallIdsByCell.set(key, ids)
+      }
       ids.add(wall.id)
-      level.wallIdsByCell.set(key, ids)
     }
   }
 
   private queryWalls(level: IndexedLevelTopology<TRoom>, wall: BoundaryNode) {
-    if (level.flat) return new Set(level.walls.keys())
-    const keys = this.cellKeysForWall(wall)
-    if (!keys) return new Set(level.walls.keys())
+    if (level.flat) return level.walls.keys()
+    const keys = level.cellKeysByWallId.get(wall.id)
+    if (!keys) return level.walls.keys()
     const ids = new Set<string>()
     for (const key of keys) {
       for (const id of level.wallIdsByCell.get(key) ?? []) ids.add(id)
@@ -434,13 +540,30 @@ export class RoomTopologyIndex<TRoom extends IndexedRoom> {
     return ids
   }
 
-  private wallsTouch(left: BoundaryNode, right: BoundaryNode) {
-    const leftPoints = this.options.sampleWall(left)
-    const rightPoints = this.options.sampleWall(right)
+  private wallsTouch(level: IndexedLevelTopology<TRoom>, left: BoundaryNode, right: BoundaryNode) {
     // Detection joins a wall end to another wall's body as far as the bodies can touch.
     const reach = Math.max(this.options.junctionTolerance, junctionReach(left, right))
+    const leftBox = level.bboxByWallId.get(left.id)
+    const rightBox = level.bboxByWallId.get(right.id)
+    if (
+      leftBox &&
+      rightBox &&
+      (leftBox.minX > rightBox.maxX + reach ||
+        rightBox.minX > leftBox.maxX + reach ||
+        leftBox.minY > rightBox.maxY + reach ||
+        rightBox.minY > leftBox.maxY + reach)
+    ) {
+      return false
+    }
+    const leftPoints = level.sampledByWallId.get(left.id) ?? this.options.sampleWall(left)
+    const rightPoints = level.sampledByWallId.get(right.id) ?? this.options.sampleWall(right)
     const touchesPolyline = (points: Point[], other: Point[]) => {
-      const endpoints = [points[0], points.at(-1)].filter((point): point is Point => Boolean(point))
+      const endpoints =
+        points.length > 1
+          ? [points[0]!, points[points.length - 1]!]
+          : points.length
+            ? [points[0]!]
+            : []
       for (const endpoint of endpoints) {
         for (let index = 0; index < other.length - 1; index += 1) {
           if (distanceToSegment(endpoint, other[index]!, other[index + 1]!) <= reach) {
@@ -462,6 +585,10 @@ export class RoomTopologyIndex<TRoom extends IndexedRoom> {
   private connectedWallIds(level: IndexedLevelTopology<TRoom>, seedIds: Iterable<string>) {
     const connected = new Set<string>()
     const queue = [...seedIds]
+    let minX = Number.POSITIVE_INFINITY
+    let minY = Number.POSITIVE_INFINITY
+    let maxX = Number.NEGATIVE_INFINITY
+    let maxY = Number.NEGATIVE_INFINITY
     do {
       while (queue.length > 0) {
         const wallId = queue.pop()!
@@ -469,27 +596,25 @@ export class RoomTopologyIndex<TRoom extends IndexedRoom> {
         const wall = level.walls.get(wallId)
         if (!wall) continue
         connected.add(wallId)
+        const box = level.bboxByWallId.get(wallId)
+        if (box) {
+          if (box.minX < minX) minX = box.minX
+          if (box.minY < minY) minY = box.minY
+          if (box.maxX > maxX) maxX = box.maxX
+          if (box.maxY > maxY) maxY = box.maxY
+        }
         for (const neighborId of this.queryWalls(level, wall)) {
           if (connected.has(neighborId)) continue
           const neighbor = level.walls.get(neighborId)
-          if (neighbor && this.wallsTouch(wall, neighbor)) queue.push(neighborId)
+          if (neighbor && this.wallsTouch(level, wall, neighbor)) queue.push(neighborId)
         }
       }
       if (this.options.includeHoles === false || !connected.size) break
       // Disconnected enclosures still share a face. Bounds conservatively expand
       // the affected component; extraction decides actual containment by booleans.
-      const bounds = bboxOf(
-        [...connected].flatMap((id) => this.options.sampleWall(level.walls.get(id)!)),
-      )
       for (const room of level.rooms) {
-        const box = bboxOf(room.referencePolygon)
-        if (
-          box.minX > bounds.maxX ||
-          box.maxX < bounds.minX ||
-          box.minY > bounds.maxY ||
-          box.maxY < bounds.minY
-        )
-          continue
+        const box = roomBbox(room)
+        if (box.minX > maxX || box.maxX < minX || box.minY > maxY || box.maxY < minY) continue
         for (const span of room.spans) {
           if (!connected.has(span.boundaryId) && level.walls.has(span.boundaryId))
             queue.push(span.boundaryId)

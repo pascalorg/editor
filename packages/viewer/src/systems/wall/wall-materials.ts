@@ -37,6 +37,7 @@ import {
   createSurfaceRoleMaterial,
   materialPresetRefSignature,
   type RenderShading,
+  registerMaterialCacheCleanup,
   resolveMaterialRef,
   resolveSlotDefaultRef,
   resolveSurfaceColor,
@@ -85,6 +86,25 @@ export type WallMaterialsResolver = (
 ) => WallMaterials
 
 const wallMaterialCache = new Map<string, WallMaterials>()
+const structureMaterials = new Map<ExposedStructure, Material>()
+
+registerMaterialCacheCleanup(() => {
+  for (const entry of wallMaterialCache.values()) {
+    disposeOwnedMaterials([
+      ...(entry.ownedVisible ? [entry.ownedVisible] : []),
+      entry.invisible,
+      entry.translucent,
+      entry.deleteVisible,
+      entry.deleteInvisible,
+      entry.deleteTranslucent,
+    ])
+  }
+  wallMaterialCache.clear()
+  for (const material of structureMaterials.values()) {
+    material.dispose()
+  }
+  structureMaterials.clear()
+})
 
 const dotPattern = Fn(() => {
   const scale = float(0.1)
@@ -146,7 +166,6 @@ function wallFaceExposedStructure(wallNode: WallNode, face: WallFace): ExposedSt
 // The bare structure (courses, joints and colours), made once:
 // the block's bond runs along the face's world-planar U, the wall's own metres. Solid shading
 // keeps to a flat colour, like every other wall finish.
-const structureMaterials = new Map<ExposedStructure, Material>()
 function exposedStructureMaterial(structure: ExposedStructure, shading: RenderShading): Material {
   if (shading !== 'rendered')
     return createDefaultMaterial(STRUCTURE_COLORS[structure], 0.9, shading)
@@ -481,7 +500,13 @@ export function getMaterialsForWall(
   const cacheKey = `${wallNode.id}-${shading}-${textures}-${colorPreset}-${sceneTheme ?? 'base'}`
   const materialHash = textures
     ? getWallMaterialHash(wallNode, shading, sceneMaterials, finishRefs, override?.hash)
-    : JSON.stringify({ textures, colorPreset, sceneTheme, finishes: finishRefs.length })
+    : JSON.stringify({
+        textures,
+        colorPreset,
+        sceneTheme,
+        wallType: wallNode.wallType ?? 'standard',
+        finishes: finishRefs.length,
+      })
 
   const existing = wallMaterialCache.get(cacheKey)
   if (existing && existing.materialHash === materialHash) {
@@ -515,7 +540,13 @@ export function getMaterialsForWall(
           resolveWallFaceMaterial(wallNode, 'b', shading, sceneMaterials),
           ...finishRefs.map((ref) => resolveWallFinishMaterial(ref, shading, sceneMaterials)),
         ]
-      : Array.from({ length: 3 + finishRefs.length }, () => wallRoleMaterial)
+      : wallNode.wallType === 'curtain'
+        ? [
+            wallRoleMaterial,
+            createSurfaceRoleMaterial('glazing', colorPreset, undefined, sceneTheme),
+            wallRoleMaterial,
+          ]
+        : Array.from({ length: 3 + finishRefs.length }, () => wallRoleMaterial)
 
   const wallRoleColor = resolveSurfaceColor('wall', colorPreset, sceneTheme)
   const variantShading = textures ? shading : 'solid'

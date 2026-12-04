@@ -8,26 +8,18 @@ import {
   useRegistry,
   useScene,
 } from '@pascal-app/core'
+import type { JsonValue } from '@pascal-app/core/geometry'
+import { type ColorPreset, useNodeEvents, useViewer } from '@pascal-app/viewer'
+import { useMemo, useRef } from 'react'
+import type * as THREE from 'three'
+import { slopeSeatedSegmentLocalPose } from '../shared/roof-accessory-plain'
+import { segmentHasTrim, segmentTrimKey } from '../shared/segment-trim-clip'
 import {
-  type ColorPreset,
-  createMaterial,
-  createMaterialFromPresetRef,
-  createSurfaceRoleMaterial,
-  resolveMaterialRef,
-  useNodeEvents,
-  useViewer,
-} from '@pascal-app/viewer'
-import { useEffect, useMemo, useRef } from 'react'
-import * as THREE from 'three'
-import { getAnalyticalNormal, surfaceQuatFromNormal } from '../shared/roof-surface'
-import { useSegmentTrimClippedGeometry } from '../shared/use-segment-trim-clip'
-import { buildCupolaGeometry } from './geometry'
-
-const defaultMaterial = new THREE.MeshStandardMaterial({
-  color: 0xff_ff_ff,
-  roughness: 0.7,
-  metalness: 0.2,
-})
+  useNotifyBatchOnChange,
+  usePlainGroupedBuffer,
+  usePlainSlotMaterials,
+} from '../shared/use-plain-geometry-render'
+import { buildPlainCupolaGeometry, cupolaMaterialSlots } from './plain-geometry'
 
 /**
  * Cupola renderer. Same transform stack as the box vent — the cupola is
@@ -50,89 +42,112 @@ const CupolaRenderer = ({ node: storeNode }: { node: CupolaNode }) => {
   )
   const node: CupolaNode = overrides ? ({ ...storeNode, ...overrides } as CupolaNode) : storeNode
 
-  const segment = useScene((state) =>
+  const segmentStore = useScene((state) =>
     node.roofSegmentId
       ? (state.nodes[node.roofSegmentId as AnyNodeId] as RoofSegmentNode | undefined)
       : undefined,
   )
+  const segmentOverrides = useLiveNodeOverrides((s) =>
+    node.roofSegmentId
+      ? (s.get(node.roofSegmentId as AnyNodeId) as Partial<RoofSegmentNode> | undefined)
+      : undefined,
+  )
+  const segment = useMemo<RoofSegmentNode | undefined>(
+    () =>
+      segmentStore
+        ? segmentOverrides
+          ? ({ ...segmentStore, ...segmentOverrides } as RoofSegmentNode)
+          : segmentStore
+        : undefined,
+    [segmentStore, segmentOverrides],
+  )
+
+  const hasTrim = Boolean(segment && segmentHasTrim(segment))
+  const trimKey = hasTrim ? segmentTrimKey(segment) : 'none'
+  const pose = useMemo(
+    () => (segment ? slopeSeatedSegmentLocalPose(node.position, node.rotation, segment) : null),
+    [segment, node.position[0], node.position[1], node.position[2], node.rotation],
+  )
 
   // biome-ignore lint/correctness/useExhaustiveDependencies: deps deliberately list the build inputs; depending on the whole object would rebuild on unrelated field changes.
-  const geometry = useMemo(
-    () => buildCupolaGeometry(node),
-    [node.width, node.depth, node.height, node.roofStyle, node.finial],
+  const plainResult = useMemo(
+    () =>
+      buildPlainCupolaGeometry({
+        node,
+        // i18n-ignore: geometry detail level, not display copy
+        detail: 'high',
+        depsVersion: trimKey,
+        deps: hasTrim && segment ? { segment: segment as unknown as JsonValue } : {},
+      }),
+    [
+      node.width,
+      node.depth,
+      node.height,
+      node.roofStyle,
+      node.finial,
+      hasTrim,
+      trimKey,
+      hasTrim ? node.position[0] : 0,
+      hasTrim ? node.position[1] : 0,
+      hasTrim ? node.position[2] : 0,
+      hasTrim ? node.rotation : 0,
+      hasTrim ? segment : undefined,
+      hasTrim ? pose?.quaternion.x : 0,
+      hasTrim ? pose?.quaternion.y : 0,
+      hasTrim ? pose?.quaternion.z : 0,
+      hasTrim ? pose?.quaternion.w : 1,
+    ],
   )
-  useEffect(() => () => geometry.dispose(), [geometry])
 
-  const surfaceQuat = useMemo(() => {
-    if (!segment) return new THREE.Quaternion()
-    const normal = getAnalyticalNormal(node.position[0] ?? 0, node.position[2] ?? 0, segment)
-    return surfaceQuatFromNormal(normal, new THREE.Quaternion())
-  }, [segment, node.position[0], node.position[2]])
-
-  const material = useMemo(() => {
-    const roleDefault = createSurfaceRoleMaterial('roof', colorPreset, THREE.FrontSide, sceneTheme)
-    const resolve = (role: 'base' | 'body' | 'roof' | 'louvers') => {
-      if (!textures) return roleDefault
-      const slotMaterial = resolveMaterialRef(node.slots?.[role], sceneMaterials, shading)
-      if (slotMaterial) return slotMaterial
-      if (node.material) return createMaterial(node.material, shading)
-      if (node.materialPreset) {
-        return createMaterialFromPresetRef(node.materialPreset, shading) ?? defaultMaterial
-      }
-      return roleDefault
-    }
-    return [resolve('base'), resolve('body'), resolve('roof'), resolve('louvers')]
-  }, [
+  const geometry = usePlainGroupedBuffer(plainResult)
+  const materialSlots = useMemo(
+    () => cupolaMaterialSlots(node),
+    [node.slots, node.material, node.materialPreset],
+  )
+  const material = usePlainSlotMaterials(materialSlots, {
+    materials: sceneMaterials,
+    shading,
     textures,
     colorPreset,
     sceneTheme,
-    shading,
-    node.slots,
-    node.material,
-    node.materialPreset,
-    sceneMaterials,
+  })
+
+  useNotifyBatchOnChange(storeNode.id, Boolean(segment && geometry), [
+    geometry,
+    material,
+    node.visible,
+    node.position[0],
+    node.position[1],
+    node.position[2],
+    node.rotation,
+    segment?.position?.[0],
+    segment?.position?.[1],
+    segment?.position?.[2],
+    segment?.rotation,
+    pose?.quaternion.x,
+    pose?.quaternion.y,
+    pose?.quaternion.z,
+    pose?.quaternion.w,
   ])
 
-  const yAxis = useMemo(() => new THREE.Vector3(0, 1, 0), [])
-  const composedQuat = useMemo(() => {
-    const yawQuat = new THREE.Quaternion().setFromAxisAngle(yAxis, node.rotation ?? 0)
-    return new THREE.Quaternion().copy(surfaceQuat).multiply(yawQuat)
-  }, [surfaceQuat, node.rotation, yAxis])
-
-  // Map cupola-local geometry into the host segment's local frame (where the
-  // trim cut prisms live) — same pose the inner mesh group is mounted with.
-  const localToSegment = useMemo(
-    () =>
-      new THREE.Matrix4().compose(
-        new THREE.Vector3(node.position[0] ?? 0, node.position[1] ?? 0, node.position[2] ?? 0),
-        composedQuat,
-        new THREE.Vector3(1, 1, 1),
-      ),
-    [node.position[0], node.position[1], node.position[2], composedQuat],
-  )
-  const clippedGeometry = useSegmentTrimClippedGeometry(geometry, segment, localToSegment)
-
-  if (!segment) return null
+  if (!(segment && pose)) return null
 
   const segPos = segment.position ?? [0, 0, 0]
   const segRotY = segment.rotation ?? 0
 
   return (
     <group position={segPos} rotation-y={segRotY}>
-      <group
-        position={[node.position[0] ?? 0, node.position[1] ?? 0, node.position[2] ?? 0]}
-        quaternion={composedQuat}
-        ref={ref}
-        visible={node.visible}
-      >
-        <mesh
-          castShadow
-          geometry={clippedGeometry ?? geometry}
-          material={material}
-          name="cupola-surface"
-          receiveShadow
-          {...handlers}
-        />
+      <group position={pose.position} quaternion={pose.quaternion} ref={ref} visible={node.visible}>
+        {geometry && (
+          <mesh
+            castShadow
+            geometry={geometry}
+            material={material}
+            name="cupola-surface"
+            receiveShadow
+            {...handlers}
+          />
+        )}
       </group>
     </group>
   )

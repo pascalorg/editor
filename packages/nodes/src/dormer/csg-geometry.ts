@@ -21,7 +21,7 @@ import {
   remapRoofShellFaces,
   roofCsgDummyMats,
   SUBTRACTION,
-} from '@pascal-app/viewer'
+} from '@pascal-app/viewer/geometry'
 import * as THREE from 'three'
 import { buildDormerShellGeometry, getDormerBodyYaw } from './geometry'
 

@@ -4,7 +4,7 @@ import {
   type RoofSegmentNode,
   roofFaceOf,
   useRegistryVersion,
-  useScene,
+  useScene, useSceneNodeSelector,
   usePascalI18n,
 } from '@pascal-app/core'
 import { useViewer } from '@pascal-app/viewer'
@@ -34,7 +34,7 @@ export const RoofTreeNode = memo(function RoofTreeNode({
   const i18n = usePascalI18n()
   const [isEditing, setIsEditing] = useState(false)
   const [expanded, setExpanded] = useState(false)
-  const isVisible = useScene((s) => s.nodes[nodeId]?.visible !== false)
+  const isVisible = useSceneNodeSelector((nodes) => nodes[nodeId]?.visible !== false)
   const isSelected = useViewer((state) => state.selection.selectedIds.includes(nodeId))
   const isHovered = useViewer((state) => state.hoveredId === nodeId)
   const setSelection = useViewer((state) => state.setSelection)
@@ -42,12 +42,12 @@ export const RoofTreeNode = memo(function RoofTreeNode({
   const setRoofHostDragArmedId = useEditor((state) => state.setRoofHostDragArmedId)
   const { drag, dropTarget } = useTreeNodeDrag()
 
-  const segments = useScene(
-    useShallow((s) => {
-      const n = s.nodes[nodeId] as RoofNode | undefined
+  const segments = useSceneNodeSelector(
+    useShallow((nodes) => {
+      const n = nodes[nodeId] as RoofNode | undefined
       if (!n) return [] as RoofSegmentNode[]
       return (n.children ?? [])
-        .map((childId) => s.nodes[childId as AnyNodeId] as RoofSegmentNode | undefined)
+        .map((childId) => nodes[childId as AnyNodeId] as RoofSegmentNode | undefined)
         .filter((n): n is RoofSegmentNode => n?.type === 'roof-segment')
     }),
   )

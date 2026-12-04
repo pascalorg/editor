@@ -5,12 +5,12 @@ import {
   type DormerNode,
   DormerNode as DormerNodeSchema,
   type RoofSegmentNode,
-  sceneRegistry,
   useScene,
 } from '@pascal-app/core'
 import { commitFreshPlacementSubtree, useEditor } from '@pascal-app/editor'
 import { useViewer } from '@pascal-app/viewer'
-import { useEffect, useMemo } from 'react'
+import { useEffect, useMemo, useRef } from 'react'
+import { hideNodeForPreview } from '../shared/node-batch/release'
 import { DormerPlacementGuides } from './placement-guides'
 import DormerPreview from './preview'
 import { useDormerPlacement } from './use-dormer-placement'
@@ -52,6 +52,8 @@ const MoveDormerTool = ({ node }: { node: DormerNode }) => {
   const originalRotation = node.rotation ?? 0
   const originalMetadata = node.metadata
 
+  const restoreVisibilityRef = useRef<(() => void) | null>(null)
+
   // biome-ignore lint/correctness/useExhaustiveDependencies: capture-on-mount; meta is intentionally not re-read on changes.
   useEffect(() => {
     if (!isNew) {
@@ -59,14 +61,13 @@ const MoveDormerTool = ({ node }: { node: DormerNode }) => {
         metadata: { ...meta, isTransient: true },
       })
     }
-    const dormerObj = sceneRegistry.nodes.get(node.id)
-    const prevVisible = dormerObj?.visible
-    if (dormerObj) dormerObj.visible = false
+    const restoreVisibility = node.id ? hideNodeForPreview(node.id) : null
+    restoreVisibilityRef.current = restoreVisibility
 
     return () => {
       // Restore visibility + metadata if the move was cancelled.
-      const obj = sceneRegistry.nodes.get(node.id)
-      if (obj) obj.visible = prevVisible ?? true
+      restoreVisibility?.()
+      restoreVisibilityRef.current = null
       if (isNew) {
         if (node.id && useScene.getState().nodes[node.id]) {
           useScene.getState().deleteNode(node.id as AnyNodeId)
@@ -169,8 +170,7 @@ const MoveDormerTool = ({ node }: { node: DormerNode }) => {
           }
           setSelection({ selectedIds: [node.id] })
         }
-        const dormerObj = sceneRegistry.nodes.get(node.id)
-        if (dormerObj) dormerObj.visible = true
+        restoreVisibilityRef.current?.()
         setMovingNode(null)
       },
     })

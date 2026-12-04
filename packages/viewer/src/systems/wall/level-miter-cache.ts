@@ -24,7 +24,10 @@ export function sameMiterInputs(a: WallNode[], b: WallNode[]): boolean {
       x.end[0] !== y.end[0] ||
       x.end[1] !== y.end[1] ||
       x.thickness !== y.thickness ||
-      x.curveOffset !== y.curveOffset
+      x.curveOffset !== y.curveOffset ||
+      x.justification !== y.justification ||
+      x.frontSide !== y.frontSide ||
+      x.backSide !== y.backSide
     ) {
       return false
     }

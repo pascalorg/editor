@@ -25,12 +25,12 @@ import { initializeObjectCutInvalidation } from './object-cut-invalidation'
  */
 export const ItemSystem = () => {
   useEffect(initializeObjectCutInvalidation, [])
-  const dirtyNodes = useScene((state) => state.dirtyNodes)
   const clearDirty = useScene((state) => state.clearDirty)
 
   useFrame(() => {
+    const dirtyNodes = useScene.getState().dirtyNodes
     if (dirtyNodes.size === 0) return
-    const nodes = useScene.getState().nodes
+    const nodes = useScene.document.view().nodes
 
     dirtyNodes.forEach((id) => {
       const node = nodes[id]

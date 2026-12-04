@@ -1,3 +1,4 @@
+import { queryNodes } from '../runtime/node-queries'
 import type { AnyNode, AnyNodeId, SlabNode, ZoneNode } from '../schema'
 import type { BeamNode } from '../schema/nodes/beam'
 import type { ColumnNode } from '../schema/nodes/column'
@@ -216,7 +217,7 @@ export function reconcilePorchFraming({
   const put: AnyNode[] = []
   const remove: AnyNodeId[] = []
   const owned = new Map<string, PorchPart[]>()
-  for (const node of Object.values(nodes)) {
+  for (const node of queryNodes(nodes, { type: ['column', 'beam'], parentId: levelId })) {
     const part = porchPartOf(node)
     if (!part || node.parentId !== levelId) continue
     const latest = (current(node.id) ?? node) as PorchPart
@@ -255,7 +256,10 @@ export function reconcilePorchFraming({
       // A part of the plan gone since the edit before: deleted by hand. (One the plan dropped
       // went with an earlier pass.)
       const planned = new Set([...plan.posts, ...plan.beams].map((part) => part.key))
-      const deleted = Object.values(previousNodes ?? {}).some((node) => {
+      const deleted = queryNodes(previousNodes ?? {}, {
+        type: ['column', 'beam'],
+        parentId: levelId,
+      }).some((node) => {
         const part = porchPartOf(node)
         return part?.porchOf === zone.id && planned.has(part.porchPart) && !nodes[node.id]
       })

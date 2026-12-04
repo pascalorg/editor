@@ -16,6 +16,7 @@ import { DownspoutNode } from './nodes/downspout'
 import { DuctFittingNode } from './nodes/duct-fitting'
 import { DuctSegmentNode } from './nodes/duct-segment'
 import { DuctTerminalNode } from './nodes/duct-terminal'
+import { ElementNode, ElementTypeNode } from './nodes/element'
 import { ElevatorNode } from './nodes/elevator'
 import { EyebrowVentNode } from './nodes/eyebrow-vent'
 import { FenceNode } from './nodes/fence'
@@ -157,6 +158,8 @@ export const AnyNode = nodeUnion([
   PipeFittingNode,
   PipeTrapNode,
   RobotNode,
+  ElementNode,
+  ElementTypeNode,
 ])
 
 export type AnyNode = z.infer<typeof AnyNode>

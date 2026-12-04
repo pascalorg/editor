@@ -1,6 +1,7 @@
 'use client'
 
 import { usePascalI18n } from '@pascal-app/core'
+import { useEffect, useState } from 'react'
 import type { AnyNode, ParamField } from '@pascal-app/core'
 import { SegmentedControl } from '../controls/segmented-control'
 import { SliderControl } from '../controls/slider-control'
@@ -14,6 +15,8 @@ interface ParametricFieldControlProps {
   mixed?: boolean
   onChange: (patch: Partial<AnyNode>) => void
   onCommit?: (patch: Partial<AnyNode>) => void
+  /** A slider gesture or typed value was abandoned; the caller drops its preview. */
+  onCancel?: () => void
 }
 
 export function ParametricFieldControl({
@@ -22,6 +25,7 @@ export function ParametricFieldControl({
   mixed = false,
   onChange,
   onCommit,
+  onCancel,
 }: ParametricFieldControlProps) {
   const i18n = usePascalI18n()
   const key = String(field.key)
@@ -37,6 +41,7 @@ export function ParametricFieldControl({
           max={field.max}
           min={field.min}
           mixed={mixed}
+          onCancel={onCancel}
           onChange={(next) => onChange({ [key]: next } as Partial<AnyNode>)}
           onCommit={onCommit ? (next) => onCommit({ [key]: next } as Partial<AnyNode>) : undefined}
           precision={precision}
@@ -101,6 +106,34 @@ export function ParametricFieldControl({
             ))}
           </select>
         </div>
+      )
+    }
+
+    case 'text': {
+      const label = i18n._(inspectorFieldDescriptor(key))
+      const text = mixed
+        ? i18n._({ id: 'editor.panels.mixed', message: 'Mixed' })
+        : typeof value === 'string'
+          ? value
+          : ''
+      if (field.readOnly) {
+        return (
+          <div className="flex items-center justify-between gap-2 px-3 py-2">
+            <span className="text-foreground/80 text-xs">{label}</span>
+            <span className="truncate text-foreground text-xs">{text}</span>
+          </div>
+        )
+      }
+      return (
+        <TextFieldInput
+          label={label}
+          onSubmit={(next) => {
+            const patch = { [key]: next } as Partial<AnyNode>
+            onChange(patch)
+            onCommit?.(patch)
+          }}
+          value={text}
+        />
       )
     }
 
@@ -173,4 +206,38 @@ export function ParametricFieldControl({
     default:
       return null
   }
+}
+
+// Edits locally and submits once on Enter or blur, so one rename is one commit.
+function TextFieldInput({
+  label,
+  onSubmit,
+  value,
+}: {
+  label: string
+  onSubmit: (next: string) => void
+  value: string
+}) {
+  const [draft, setDraft] = useState(value)
+  useEffect(() => setDraft(value), [value])
+  const submit = () => {
+    if (draft !== value) onSubmit(draft)
+  }
+  return (
+    <div className="flex items-center justify-between gap-2 px-3 py-2">
+      <span className="text-foreground/80 text-xs">{label}</span>
+      <input
+        aria-label={label}
+        className="w-36 rounded-md border border-border/50 bg-black/4 dark:bg-[#2C2C2E] px-2 py-1 text-foreground text-xs focus:outline-none focus:ring-1 focus:ring-foreground/30"
+        onBlur={submit}
+        onChange={(e) => setDraft(e.target.value)}
+        onKeyDown={(e) => {
+          if (e.key === 'Enter') e.currentTarget.blur()
+          if (e.key === 'Escape') setDraft(value)
+        }}
+        type="text"
+        value={draft}
+      />
+    </div>
+  )
 }

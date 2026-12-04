@@ -7,7 +7,8 @@
       "es": "techo",
       "ja": "天井",
       "note": "A generic overhead room surface, not necessarily a suspended ceiling.",
-      "it": "soffitto"
+      "it": "soffitto",
+      "ru": "потолок"
     },
     "floor plan": {
       "zh-CN": "平面图",
@@ -15,7 +16,8 @@
       "es": "plano de planta",
       "ja": "平面図",
       "note": "A 2D architectural drawing, not a project plan.",
-      "it": "pianta"
+      "it": "pianta",
+      "ru": "план этажа"
     },
     "level": {
       "zh-CN": "楼层",
@@ -30,7 +32,8 @@
       "fr": "pièce",
       "es": "estancia",
       "ja": "部屋",
-      "it": "stanza"
+      "it": "stanza",
+      "ru": "комната"
     },
     "scan": {
       "zh-CN": "扫描模型",
@@ -40,12 +43,17 @@
       "note": "A captured 3D reference, not the verb scan.",
       "it": "scansione"
     },
+    "unit": {
+      "ru": "помещение",
+      "note": "A self-contained part of a building (apartment, suite, commercial space), not a measurement unit."
+    },
     "wall": {
       "zh-CN": "墙体",
       "fr": "mur",
       "es": "muro",
       "ja": "壁",
-      "it": "muro"
+      "it": "muro",
+      "ru": "стена"
     },
     "walkthrough": {
       "zh-CN": "漫游",
@@ -53,7 +61,8 @@
       "es": "recorrido",
       "ja": "ウォークスルー",
       "note": "First-person navigation through the building.",
-      "it": "passeggiata"
+      "it": "passeggiata",
+      "ru": "прогулка"
     }
   }
 }

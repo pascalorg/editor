@@ -5156,6 +5156,14 @@ msgstr "Girar"
 msgid "editor.helpers.registeredToolHelper.guidedConstraintsBypassed"
 msgstr "Restricciones guiadas omitidas"
 
+# Source-Hash: ee1aea20da912bab
+# Review: required
+# English: "Detach part"
+#: packages/editor/src/i18n/node-messages.ts
+#, fuzzy
+msgid "editor.inspector.action.detachPart"
+msgstr "Separar pieza"
+
 # Source-Hash: 487ffdc11bd86645
 # Review: required
 # AI-Provider: anthropic
@@ -8230,6 +8238,14 @@ msgstr "Herrajes"
 msgid "editor.inspector.group.hungWall.1ftr1gz"
 msgstr "Muro colgado"
 
+# Source-Hash: 82d403bffe6e2638
+# Review: required
+# English: "Identity"
+#: packages/editor/src/i18n/node-messages.ts
+#, fuzzy
+msgid "editor.inspector.group.identity"
+msgstr "Identidad"
+
 # Source-Hash: 7d6ed24c02ab0c5c
 # Review: required
 # AI-Provider: claude-code
@@ -8331,6 +8347,14 @@ msgstr "Abertura"
 msgid "editor.inspector.group.panelDimensions.b59qe6"
 msgstr "Dimensiones del panel"
 
+# Source-Hash: 373b929318436fe3
+# Review: required
+# English: "Parameters"
+#: packages/editor/src/i18n/node-messages.ts
+#, fuzzy
+msgid "editor.inspector.group.parameters"
+msgstr "Parámetros"
+
 # Source-Hash: 4712c449e9a42d3b
 # Review: required
 # AI-Provider: claude-code
@@ -8380,6 +8404,14 @@ msgstr "Perfil"
 #, fuzzy
 msgid "editor.inspector.group.railing.19a5bnr"
 msgstr "Barandilla"
+
+# Source-Hash: 4674afa462db657e
+# Review: required
+# English: "Repetition"
+#: packages/editor/src/i18n/node-messages.ts
+#, fuzzy
+msgid "editor.inspector.group.repetition"
+msgstr "Repetición"
 
 # Source-Hash: 2e0aa7113b021c67
 # Review: required
@@ -12782,6 +12814,14 @@ msgstr "Acciones"
 msgid "editor.panels.parametricInspector.delete"
 msgstr "Eliminar"
 
+# Source-Hash: ae980a431cc893cf
+# Review: required
+# English: "Delete element"
+#: packages/editor/src/components/ui/panels/parametric-inspector.tsx
+#, fuzzy
+msgid "editor.panels.parametricInspector.deleteElement"
+msgstr "Eliminar elemento"
+
 # Source-Hash: e2411929697b7ed4
 # Review: required
 # AI-Provider: claude-code
@@ -12801,6 +12841,14 @@ msgstr "Eliminar con el contenido"
 #, fuzzy
 msgid "editor.panels.parametricInspector.move"
 msgstr "Mover"
+
+# Source-Hash: 2e5eccd807828933
+# Review: required
+# English: "Move element"
+#: packages/editor/src/components/ui/panels/parametric-inspector.tsx
+#, fuzzy
+msgid "editor.panels.parametricInspector.moveElement"
+msgstr "Mover elemento"
 
 # Source-Hash: c0774c185060fc13
 # Review: required
@@ -15498,6 +15546,22 @@ msgstr "La planta baja se mantiene siempre como referencia del edificio."
 #, fuzzy
 msgid "editor.settings.general.title"
 msgstr "General"
+
+# Source-Hash: d77ae91438c9fcb3
+# Review: required
+# English: "Keep wind and fans moving while you are not editing. Uses more power."
+#: packages/editor/src/components/ui/sidebar/panels/settings-panel/index.tsx
+#, fuzzy
+msgid "editor.settings.keepMotion.description"
+msgstr "Mantener el viento y los ventiladores en movimiento mientras no editas. Consume más energía."
+
+# Source-Hash: 8d1993d09c1f0226
+# Review: required
+# English: "Keep motion on"
+#: packages/editor/src/components/ui/sidebar/panels/settings-panel/index.tsx
+#, fuzzy
+msgid "editor.settings.keepMotion.label"
+msgstr "Mantener el movimiento"
 
 # Source-Hash: a8a8cc1d7f71e794
 # Review: required
@@ -26895,6 +26959,22 @@ msgstr "R/T girar"
 #, fuzzy
 msgid "node.ductTerminal.tool.snappedToDuct"
 msgstr "Ajustado al conducto"
+
+# Source-Hash: 1ed985052874ab93
+# Review: required
+# English: "Element"
+#: packages/nodes/src/i18n/definition-messages.ts
+#, fuzzy
+msgid "node.element.label"
+msgstr "Elemento"
+
+# Source-Hash: 125be9849a3cc635
+# Review: required
+# English: "Element type"
+#: packages/nodes/src/i18n/definition-messages.ts
+#, fuzzy
+msgid "node.elementType.label"
+msgstr "Tipo de elemento"
 
 # Source-Hash: d0afa386e65cd3a4
 # Review: required

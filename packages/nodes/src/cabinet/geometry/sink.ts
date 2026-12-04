@@ -1,20 +1,23 @@
 import {
-  Brush,
+  type Brush,
+  createGeometryBrush,
   csgEvaluator,
   csgGeometry,
   prepareBrushForCSG,
   SUBTRACTION,
-} from '@pascal-app/viewer'
+} from '@pascal-app/viewer/geometry'
 import {
   BoxGeometry,
   CylinderGeometry,
   Group,
-  type Material,
-  Mesh,
   RingGeometry,
   SphereGeometry,
   TorusGeometry,
 } from 'three'
+import {
+  type GeometryMaterial as Material,
+  GeometryMesh as Mesh,
+} from '../../shared/geometry-draft'
 import {
   BASIN_WALL,
   FAUCET_BASE_RADIUS,
@@ -43,7 +46,7 @@ export function cutSinkIntoCountertop(
   countertopThickness: number,
 ): Mesh {
   const slotId = countertop.userData.slotId
-  let result = new Brush(countertop.geometry, countertop.material)
+  let result = createGeometryBrush(countertop.geometry)
   result.position.copy(countertop.position)
   prepareBrushForCSG(result)
 
@@ -51,7 +54,9 @@ export function cutSinkIntoCountertop(
     // Rim reveal: the opening is slightly smaller than the basin shell so
     // the undermount lip tucks under the countertop.
     const opening = sinkOpening(bowl)
-    const cutter = new Brush(new BoxGeometry(opening.width, countertopThickness * 4, opening.depth))
+    const cutter = createGeometryBrush(
+      new BoxGeometry(opening.width, countertopThickness * 4, opening.depth),
+    )
     cutter.position.set(cutCenterX + bowl.centerX, countertop.position.y, cutCenterZ)
     prepareBrushForCSG(cutter)
     const next = csgEvaluator.evaluate(result, cutter, SUBTRACTION) as Brush
