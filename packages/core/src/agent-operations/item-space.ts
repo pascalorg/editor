@@ -15,7 +15,7 @@ import type { Vec2 } from './plan-geometry'
 type NodesRecord = Readonly<Record<string, AnyNode>>
 
 function recordFromMap(byId: Map<string, AnyNode>): NodesRecord {
-  const out: Record<string, AnyNode> = {}
+  const out: Record<string, AnyNode> = Object.create(null)
   for (const [id, node] of byId) out[id] = node
   return out
 }
@@ -27,7 +27,7 @@ function hasDisallowedHost(
   if (node.type === 'procedural-item') {
     if (node.wallId) return true
     const attach = node.recipe?.mounting?.attachTo
-    if (attach === 'wall-side') return true
+    if (attach != null && (attach as string) !== 'floor' && attach !== 'ceiling') return true
     if (attach === 'ceiling') {
       const parent = node.parentId ? byId.get(node.parentId) : undefined
       if (parent?.type !== 'ceiling' || !Array.isArray(node.recipe?.parts)) return true
@@ -42,7 +42,7 @@ function hasDisallowedHost(
     if (parent.type === 'procedural-item') {
       if (parent.wallId) return true
       const attach = parent.recipe?.mounting?.attachTo
-      if (attach === 'wall-side') return true
+      if (attach != null && (attach as string) !== 'floor' && attach !== 'ceiling') return true
       if (attach === 'ceiling') {
         const nextParent = parent.parentId ? byId.get(parent.parentId) : undefined
         if (nextParent?.type !== 'ceiling' || !Array.isArray(parent.recipe?.parts)) return true
@@ -85,7 +85,7 @@ function resolvePlanLevelPose(
   const needsOverride = Boolean(missingRoot) || nonFiniteItemY
   let nodes = baseNodes
   if (needsOverride) {
-    const copy: Record<string, AnyNode> = { ...baseNodes }
+    const copy: Record<string, AnyNode> = Object.assign(Object.create(null), baseNodes)
     if (missingRoot) {
       copy[missingRoot] = {
         id: missingRoot,
@@ -115,8 +115,9 @@ function resolvePlanLevelPose(
     return null
   }
   if (
-    Math.abs(node.rotation[0]) <= 1e-6 &&
-    Math.abs(node.rotation[2]) <= 1e-6 &&
+    (node.type === 'procedural-item' ||
+      (Math.abs(node.rotation[0]) <= PLANAR_ROTATION_EPSILON &&
+        Math.abs(node.rotation[2]) <= PLANAR_ROTATION_EPSILON)) &&
     !isPlanarUpAxis(resolved)
   ) {
     return null

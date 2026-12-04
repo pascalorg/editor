@@ -164,13 +164,28 @@ function hasNonFloorHost(node: AnyNode, byId: Map<string, AnyNode>): boolean {
   while (current && current.type !== 'level') {
     if (seen.has(current.id)) return true
     seen.add(current.id)
-    if (current.type === 'ceiling' || current.type === 'wall') return true
+    if (
+      current.type === 'ceiling' ||
+      current.type === 'wall' ||
+      current.type === 'roof' ||
+      current.type === 'roof-segment' ||
+      current.type === 'block'
+    )
+      return true
     if (current.type === 'procedural-item') {
       const attach = current.recipe?.mounting?.attachTo
-      if (current.wallId || attach === 'wall-side' || attach === 'ceiling') return true
+      if (current.wallId || (attach != null && (attach as string) !== 'floor')) return true
     } else if (current.type === 'item') {
       const attach = current.asset?.attachTo
-      if (attach === 'wall' || attach === 'wall-side' || attach === 'ceiling') return true
+      if (
+        attach === 'wall' ||
+        attach === 'wall-side' ||
+        attach === 'ceiling' ||
+        current.roofSegmentId ||
+        current.roofFace ||
+        current.blockFaceId
+      )
+        return true
     }
     current = current.parentId ? byId.get(current.parentId) : undefined
   }
@@ -1006,7 +1021,9 @@ export function findItemItemCollisions(args: {
       if (seen.has(current.id)) return undefined
       seen.add(current.id)
       if (current.parentId === host.id) {
-        return host.attachments?.[current.id]
+        return host.attachments && Object.hasOwn(host.attachments, current.id)
+          ? host.attachments[current.id]
+          : undefined
       }
       const parent: AnyNode | undefined = nodes[current.parentId]
       if (!parent || (parent.type !== 'item' && parent.type !== 'procedural-item')) {
@@ -1032,14 +1049,20 @@ export function findItemItemCollisions(args: {
       const surfaceOnA =
         nodeA?.type === 'procedural-item' ? attachedSurfaceOnHost(nodeA, nodeB) : undefined
       const surfaceOnB =
-        !surfaceOnA && nodeB?.type === 'procedural-item'
+        surfaceOnA === undefined && nodeB?.type === 'procedural-item'
           ? attachedSurfaceOnHost(nodeB, nodeA)
           : undefined
-      const attachedChildToHost = surfaceOnA
-        ? { host: nodeA as ProceduralItemNode, surfaceId: surfaceOnA, childId: b.id, childY: bY }
-        : surfaceOnB
-          ? { host: nodeB as ProceduralItemNode, surfaceId: surfaceOnB, childId: a.id, childY: aY }
-          : null
+      const attachedChildToHost =
+        surfaceOnA !== undefined
+          ? { host: nodeA as ProceduralItemNode, surfaceId: surfaceOnA, childId: b.id, childY: bY }
+          : surfaceOnB !== undefined
+            ? {
+                host: nodeB as ProceduralItemNode,
+                surfaceId: surfaceOnB,
+                childId: a.id,
+                childY: aY,
+              }
+            : null
       let outcome: { violation: ItemCollision['violation']; reading: ItemPairReading } | undefined
       if (attachedChildToHost) {
         const support = namedAttachmentSupportContext(
