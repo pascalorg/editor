@@ -416,38 +416,6 @@ export function notifySceneCommit(commit: SceneCommitInput): void {
   emitSceneCommit(control, contextualCommit)
 }
 
-/**
- * Makes `commit` the one `store`'s open transaction (`runAsSingleSceneHistoryStep`) emits: the
- * pending commit, if any, keeps its origin, author and `before` and takes `commit`'s `current`,
- * with both sets of changed ids. Outside a transaction, `commit` is emitted.
- */
-export function settlePendingSceneCommit(store: object, commit: SceneCommitInput): void {
-  const control = of(store)
-  if (control.commitTransactionDepth === 0) {
-    sceneEnvironmentOf(store).run(() => notifySceneCommit(commit))
-    return
-  }
-  const pending = control.pendingCommit
-  const author = pending?.author ?? commit.author ?? activeSceneCommitAuthor()
-  control.pendingCommit = {
-    patch: snapshotPatch(
-      pending?.before ?? commit.before,
-      commit.current,
-      mergedNodeIds(pending?.changedNodeIds, commit.changedNodeIds),
-    ),
-    inverse: snapshotPatch(
-      commit.current,
-      pending?.before ?? commit.before,
-      mergedNodeIds(pending?.changedNodeIds, commit.changedNodeIds),
-    ),
-    origin: pending?.origin ?? commit.origin,
-    ...(author ? { author } : {}),
-    before: pending?.before ?? commit.before,
-    current: commit.current,
-    changedNodeIds: mergedNodeIds(pending?.changedNodeIds, commit.changedNodeIds),
-  }
-}
-
 function pendingSceneCommitIsNoOp(control: HistoryControlState): boolean {
   const pending = control.pendingCommit
   return Boolean(pending && patchIsEmpty(pending.patch))

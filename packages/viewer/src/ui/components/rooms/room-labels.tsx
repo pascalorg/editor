@@ -493,10 +493,6 @@ function pillContentKey(element: HTMLElement): string | null {
   return `${element.dataset.roomLabelView ?? ''}\0${label}`
 }
 
-export function clearPillSizeCache(): void {
-  PILL_SIZE_CACHE.clear()
-}
-
 function cachePillSize(key: string, size: PillSize): void {
   if (PILL_SIZE_CACHE.size >= PILL_SIZE_CACHE_LIMIT) {
     const oldest = PILL_SIZE_CACHE.keys().next().value

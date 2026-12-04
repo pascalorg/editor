@@ -15,7 +15,6 @@ import {
   type UploadRenderer,
 } from './gpu-upload-sources'
 import { pendingPerfWork } from './perf-pending-work'
-import { recordPerfSample } from './perf-tracks'
 
 export const GPU_PASSES = ['scene', 'shadow', 'outline', 'post'] as const
 export type GpuPass = (typeof GPU_PASSES)[number]
@@ -330,13 +329,6 @@ export function readGpuPassTimes(renderer: TimedRenderer): GpuPassTimes | null {
     times[pass] += ms
   }
   return times
-}
-
-/** Records the latest resolved frame's pass times on the `gpu-*` pass tracks. */
-export function recordGpuPassTimes(renderer: TimedRenderer): void {
-  const times = readGpuPassTimes(renderer)
-  if (!times) return
-  for (const pass of GPU_PASSES) recordPerfSample(GPU_PASS_TRACKS[pass], times[pass])
 }
 
 /**
