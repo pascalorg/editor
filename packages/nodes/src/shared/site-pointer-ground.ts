@@ -89,7 +89,8 @@ const CLICK_SLOP_PX = 5
 /**
  * Garden tool input read straight off the canvas, as Lawn does: each move and click takes the
  * ground under that event's own ray, so nothing depends on the editor's grid plane being hit.
- * Clicks it handles are consumed, so the editor's grid and node clicks never place a second time.
+ * A click whose press it took is consumed, placed or not, so the editor's grid and node clicks
+ * never act on it.
  * Returns the uninstaller.
  */
 export function installSiteGroundInput({
@@ -141,16 +142,17 @@ export function installSiteGroundInput({
   const click: Listener = (event) => {
     const start = press
     press = null
-    if (!start || (event.button ?? 0) !== 0 || !owns(event)) return
-    if (Math.hypot(event.clientX - start.x, event.clientY - start.y) > CLICK_SLOP_PX) return
-    if (onDoubleClick && (event.detail ?? 1) > 1) {
-      consume(event)
-      return
-    }
-    const point = groundAt(event)
-    if (!point) return
+    if (!start || (event.button ?? 0) !== 0) return
+    // The tool took this press, so its click is the tool's whether or not it places: an orbit
+    // released over the model, a click while the camera drags, or one on the sky never reaches
+    // the editor's grid or node clicks.
     consume(event)
-    onClick(point, event)
+    if (!owns(event)) return
+    if (Math.hypot(event.clientX - start.x, event.clientY - start.y) > CLICK_SLOP_PX) return
+    // A tool that finishes on double-click: the double-click's second click is not a placement.
+    if (onDoubleClick && (event.detail ?? 1) > 1) return
+    const point = groundAt(event)
+    if (point) onClick(point, event)
   }
   const doubleClick: Listener = (event) => {
     if (!onDoubleClick || (event.button ?? 0) !== 0 || !owns(event)) return
