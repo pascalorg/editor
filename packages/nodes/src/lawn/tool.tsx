@@ -81,9 +81,10 @@ function moveLawnCursor(event: PointerEvent, context: LawnCanvasInput, press: La
   }
   if (!ownsLawnInput(event, context)) return dropLawnCursor(context)
   if (!context.navigationAllows(event)) {
+    // A navigation key is held: the pointer steers the camera, so nothing stands under it.
     press.clickEligible = false
     context.brush.cancel()
-    context.setCursor(null)
+    dropLawnCursor(context)
     return
   }
   const point = lawnGroundPoint(event, context)
