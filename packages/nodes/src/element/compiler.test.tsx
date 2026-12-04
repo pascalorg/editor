@@ -2,6 +2,7 @@ import { expect, jest, test } from 'bun:test'
 import {
   BuildingNode,
   ElementNode,
+  ElementTypeNode,
   emitter,
   ItemNode,
   LevelNode,
@@ -538,3 +539,117 @@ test('split parts with the same authored source and material keep distinct compi
     await engine.dispose()
   }
 })
+
+test.each(['placement', 'part'] as const)(
+  'element paint previews, commits, erases and undoes one compiled %s without recoloring siblings',
+  async (scope) => {
+    const { composeNodeDefinition } = await import('../definition-contributions')
+    const { elementEditContribution } = await import('./definition.edit')
+    const definition = composeNodeDefinition(elementRenderDefinition, elementEditContribution)
+    registerNode(definition)
+    const type = ElementTypeNode.parse({
+      id: 'element-type_paint',
+      bimClass: 'assembly',
+      shapeSource: { kind: 'none' },
+      parts: ['left', 'right'].map((partId, index) => ({
+        partId,
+        namePattern: partId,
+        bimClass: 'building-element-proxy',
+        shape: { kind: 'recipe', recipeId: 'pascal:box', version: 1 },
+        localPosition: [index * 2, 0, 0],
+        localRotation: [0, 0, 0],
+      })),
+    })
+    const node = ElementNode.parse({
+      id: 'element_paint',
+      containedIn: null,
+      bimClass: 'building-element-proxy',
+      shapeSource: { kind: 'recipe', recipeId: 'pascal:box', version: 1 },
+      typeId: scope === 'part' ? type.id : undefined,
+      placements: {
+        generator: { kind: 'explicit' },
+        rows: [
+          { placementId: 'first', pose: [39, 0, 0, 0, 0, 0] },
+          { placementId: 'second', pose: [79, 0, 0, 0, 0, 0] },
+        ],
+      },
+    })
+    useScene.setState({ nodes: { [node.id]: node, [type.id]: type }, rootNodeIds: [node.id] })
+    const { engine } = await createTestEngine({ paused: true, externalLoop: true })
+    const renderer = await create(<ViewerIsland engine={engine} drivesFrames={false} paused />)
+    const paint = definition.capabilities!.paint!
+    const settle = () => engine.documentCompiler!.settle(() => Promise.resolve())
+    const current = () => useScene.document.get(node.id) as typeof node
+    const address = (row: string) => `${node.id}#${row}${scope === 'part' ? '/left' : ''}`
+    const look = (row: string) =>
+      engine.compiler.outline(address(row))[0]!.material as MeshStandardMaterial
+    try {
+      await act(settle)
+      const hit = engine.compiler.outline(address('first'))[0]!
+      const role = paint.resolveRole({ node, materialIndex: 0, hitObject: hit })!
+      expect(role).toBeTruthy()
+      const initial = look('first')
+      const sibling = look('second')
+      const otherPart = () =>
+        scope === 'part'
+          ? engine.compiler.outline(`${node.id}#first/right`)[0]!.material
+          : undefined
+      const otherMaterial = otherPart()
+      const args = {
+        node,
+        role,
+        root: sceneRegistry.nodes.get(node.id)!,
+        material: { properties: { color: '#ff0000' } },
+        materialPreset: undefined,
+      }
+      const restore = paint.applyPreview(args)!
+      expect(restore).toBeTypeOf('function')
+      expect(look('first').color.getHexString()).toBe('ff0000')
+      expect(look('second')).toBe(sibling)
+      expect(otherPart()).toBe(otherMaterial)
+      expect(
+        [...engine.compiler.cells.values()]
+          .flatMap((cell) => cell.group.children)
+          .some((mesh) => (mesh as InstancedMesh).material === look('first')),
+      ).toBe(true)
+      restore()
+      expect(look('first')).toBe(initial)
+      await act(async () => {
+        paint.commit!(args)
+        await settle()
+      })
+      expect(look('first').color.getHexString()).toBe('ff0000')
+      expect(look('second')).toBe(sibling)
+      const first = current().placements!.rows[0]!
+      expect(
+        (scope === 'part' ? first.partOverrides?.left?.slotOverrides : first.slotOverrides)?.body,
+      ).toMatch(/^scene:/)
+      expect(otherPart()).toBe(otherMaterial)
+      expect(current().placements!.rows[1]!.slotOverrides).toBeUndefined()
+      const erase = { ...args, node: current(), material: undefined }
+      const cancelErase = paint.applyPreview(erase)!
+      expect(look('first').color.getHexString()).toBe(initial.color.getHexString())
+      cancelErase()
+      expect(look('first').color.getHexString()).toBe('ff0000')
+      await act(async () => {
+        paint.commit!(erase)
+        await settle()
+      })
+      expect(look('first').color.getHexString()).toBe(initial.color.getHexString())
+      await act(async () => {
+        useScene.document.history.undo()
+        await settle()
+      })
+      expect(look('first').color.getHexString()).toBe('ff0000')
+      await act(async () => {
+        useScene.document.history.undo()
+        await settle()
+      })
+      expect(look('first').color.getHexString()).toBe(initial.color.getHexString())
+      expect(current()).toEqual(node)
+    } finally {
+      await renderer.unmount()
+      await engine.dispose()
+    }
+  },
+)

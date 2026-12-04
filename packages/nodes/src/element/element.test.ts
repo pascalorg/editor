@@ -264,3 +264,30 @@ test.each(retirements)('a selected and hovered row is retired by %s', (_, prepar
   expect(useViewer.getState().selectedSubId).toBeNull()
   expect(useViewer.getState().hoveredSubId).toBeNull()
 })
+
+test('paintable recipe triangles have metre-scale UVs on boxes, caps and opening reveals', async () => {
+  const { buildElementRecipe, ELEMENT_RECIPE_IDS } = await import('./recipes')
+  for (const recipe of ELEMENT_RECIPE_IDS) {
+    const result = buildElementRecipe(recipe, 1, { width: 3, depth: 2, height: 4 }, 'high')
+    for (const part of result.parts) {
+      expect(part.uvs?.length).toBe((part.positions.length / 3) * 2)
+      const indices = part.indices ?? Array.from({ length: part.positions.length / 3 }, (_, i) => i)
+      for (let i = 0; i < indices.length; i += 3) {
+        for (let edge = 0; edge < 3; edge++) {
+          const a = indices[i + edge]!,
+            b = indices[i + ((edge + 1) % 3)]!
+          const distance = Math.hypot(
+            ...[0, 1, 2].map(
+              (axis) => part.positions[a * 3 + axis]! - part.positions[b * 3 + axis]!,
+            ),
+          )
+          const uvDistance = Math.hypot(
+            part.uvs![a * 2]! - part.uvs![b * 2]!,
+            part.uvs![a * 2 + 1]! - part.uvs![b * 2 + 1]!,
+          )
+          expect(uvDistance).toBeCloseTo(distance, 5)
+        }
+      }
+    }
+  }
+})

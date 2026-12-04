@@ -809,13 +809,14 @@ export class ViewerEngine implements ViewerEngineContract {
       timeSpan('render-encode', () =>
         renderWithSceneMatrices(
           this.scene,
-          () => {
-            if (this.renderPass) {
-              this.renderPass(renderer, this.scene, this.activeCamera, dt)
-            } else {
-              renderer.render(this.scene, this.activeCamera)
-            }
-          },
+          (lights) =>
+            this.compiler.renderCulled(this.activeCamera, lights, () => {
+              if (this.renderPass) {
+                this.renderPass(renderer, this.scene, this.activeCamera, dt)
+              } else {
+                renderer.render(this.scene, this.activeCamera)
+              }
+            }),
           renderer.shadowMap.enabled,
         ),
       )

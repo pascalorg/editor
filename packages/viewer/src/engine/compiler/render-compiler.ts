@@ -5,14 +5,19 @@ import {
   Box3,
   BufferAttribute,
   BufferGeometry,
+  type Camera,
+  Frustum,
   Group,
   InstancedMesh,
   type Intersection,
+  type Light,
+  type LightShadow,
   type Material,
   Matrix4,
   Mesh,
   Object3D,
   type Raycaster,
+  Sphere,
   Vector3,
 } from 'three'
 import { acceleratedRaycast, MeshBVH } from 'three-mesh-bvh'
@@ -142,6 +147,43 @@ export class RenderCompiler {
     }
   }
 
+  /** Visibility is temporary: picking, bounds and cached-shadow tracking see authored state. */
+  renderCulled<T>(
+    camera: Camera,
+    lights: readonly (Light & { shadow?: LightShadow })[],
+    render: () => T,
+  ): T {
+    const frustum = new Frustum().setFromProjectionMatrix(
+      new Matrix4().multiplyMatrices(camera.projectionMatrix, camera.matrixWorldInverse),
+      camera.coordinateSystem,
+      camera.reversedDepth,
+    )
+    const shadows: Frustum[] = []
+    for (const light of lights) {
+      if (!light.castShadow || light.intensity <= 0 || !light.shadow) continue
+      // Point lights use six views. Until all six are available, keep their cells conservatively.
+      if ('isPointLight' in light) return render()
+      light.shadow.updateMatrices(light)
+      shadows.push(light.shadow.getFrustum().clone())
+    }
+    const hidden: Group[] = []
+    const worldBounds = new Box3()
+    for (const cell of this.cells.values()) {
+      const storey = cell.group.parent!
+      if (!storey.visible || !cell.group.visible) continue
+      worldBounds.copy(cell.bounds).applyMatrix4(storey.matrixWorld)
+      if (frustum.intersectsBox(worldBounds)) continue
+      if (shadows.some((shadow) => shadow.intersectsBox(worldBounds))) continue
+      cell.group.visible = false
+      hidden.push(cell.group)
+    }
+    try {
+      return render()
+    } finally {
+      for (const group of hidden) group.visible = true
+    }
+  }
+
   expectRevision(revision: Revision): void {
     this.revision = revision
   }
@@ -225,7 +267,7 @@ export class RenderCompiler {
     mesh.castShadow = (first.part.castShadow ?? false) && materialCastsShadow(first.material)
     mesh.receiveShadow = first.part.receiveShadow ?? false
     mesh.renderOrder = first.part.renderOrder ?? 0
-    mesh.frustumCulled = false
+    mesh.frustumCulled = true
     mesh.userData = {
       pageId: id,
       nodeIds: [],
@@ -263,6 +305,10 @@ export class RenderCompiler {
       if (mesh instanceof BatchedMesh) mesh.dispose()
       else if (merged) mesh.geometry.dispose()
       throw error
+    }
+    if (mesh instanceof BatchedMesh) {
+      mesh.boundingSphere = pageBounds.getBoundingSphere(new Sphere())
+      mesh.boundingSphere.center.sub(cell.group.position)
     }
     // Exact semantic rays run through cells and cached source BVHs, never the merged atlas.
     mesh.raycast = () => {}
@@ -678,7 +724,7 @@ export class RenderCompiler {
     if (split) {
       if (!preview) {
         const mesh = new InstancedMesh(this.shape(entry).geometry, material, 1)
-        mesh.frustumCulled = false
+        mesh.frustumCulled = true
         mesh.raycast = () => {}
         mesh.userData = {
           nodeIds: [entry.nodeId],
@@ -708,6 +754,7 @@ export class RenderCompiler {
       preview.mesh.receiveShadow = page.mesh.receiveShadow
       preview.mesh.setMatrixAt(0, this.cellMatrix(page.cell, pose))
       preview.mesh.instanceMatrix.needsUpdate = true
+      preview.mesh.computeBoundingSphere()
     }
     if (page.mesh instanceof BatchedMesh) {
       page.mesh.setMatrixAt(slot.instanceId, this.cellMatrix(page.cell, pose))
@@ -717,7 +764,12 @@ export class RenderCompiler {
       page.mesh.matrixWorldNeedsUpdate = true
       page.mesh.visible = !split && visible
     }
-    page.cell.bounds.union(bounds(entry.part, pose))
+    page.bounds.union(bounds(entry.part, pose))
+    page.cell.bounds.union(page.bounds)
+    if (page.mesh instanceof BatchedMesh) {
+      page.bounds.getBoundingSphere(page.mesh.boundingSphere!)
+      page.mesh.boundingSphere!.center.sub(page.cell.group.position)
+    }
     if (slot.proxy) this.proxy(slot)
   }
 

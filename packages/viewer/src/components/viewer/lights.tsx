@@ -23,6 +23,7 @@ import { SHADOW_ONLY_LAYER } from '../../lib/layers'
 import { pendingPerfWork } from '../../lib/perf-pending-work'
 import { clearShadowPendingWork, requestShadowUpdate } from '../../lib/shadow-cache'
 import { registerSkyLights } from '../../lib/underground-ambiance'
+import { clampShadowToView } from '../../lib/visible-shadow-bounds'
 import { viewerShadowSignature } from '../../lib/xray'
 import useViewer, { groundVeiled } from '../../store/use-viewer'
 import { hasPendingRoofMerges } from '../../systems/roof/roof-system'
@@ -184,7 +185,7 @@ export function Lights() {
     [],
   )
 
-  // Shadow maps are cached (shadow-cache.ts): edits redraw them, an orbit does not.
+  // Shadow maps are cached; edits and a changed visible fit redraw them.
   useEffect(() => {
     const invalidate = () => {
       boundsReady.current = false
@@ -232,9 +233,8 @@ export function Lights() {
     const sourceShadow = atmosphere ? undefined : theme.lights[0]?.shadow
     const sourceCamera = sourceShadow?.camera
     const daylightShadow = isDaylightAtmosphere(atmosphere) ? atmosphere.shadow : null
-    // Fit the single key-light shadow frustum to the BUILDING geometry rather
-    // than the camera. The source controls its direction; only its distance and
-    // frustum extents are derived here.
+    // Retain the calibrated whole-building fit for full views, then clamp partial views.
+    // The source controls the direction; only the distance and frustum are derived here.
     const canRefit =
       shadows &&
       !SHADOWS_DISABLED &&
@@ -381,9 +381,13 @@ export function Lights() {
             helper.update()
           }
         }
+        if (cam && !sourceCamera) {
+          state.camera.updateWorldMatrix(true, false)
+          clampShadowToView(light, state.camera, boundsBox.current, shadowDir.current)
+        }
         if (cam) {
           // The map is cached: it redraws when the light, a caster or the section changes
-          // (shadow-cache.ts), not when only the eye moves.
+          // (shadow-cache.ts), including a changed camera-clamped projection.
           light.shadow.autoUpdate = false
           const sectionSignature = viewerShadowSignature(useViewer.getState())
           if (sectionSignature !== lastSectionSignature.current) {

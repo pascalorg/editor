@@ -670,3 +670,50 @@ test('engine picking includes compiled addresses, transformed drag hits and pick
     material.dispose()
   }
 })
+
+test('engine render passes cull compiled cells and restore them even when a pass throws', async () => {
+  const { BoxGeometry, Matrix4, MeshStandardMaterial, PerspectiveCamera } = await import('three')
+  const { engine } = await webglEngine({ externalLoop: true })
+  const geometry = new BoxGeometry()
+  const material = new MeshStandardMaterial()
+  const camera = new PerspectiveCamera(60, 1, 0.1, 100)
+  camera.position.set(0, 0, 5)
+  camera.updateMatrixWorld(true)
+  engine.setCamera(camera)
+  const revision = { epoch: 'cull', sequence: 1 }
+  engine.compiler.expectRevision(revision)
+  try {
+    engine.compiler.apply({
+      revision,
+      upsert: [0, 1000].map((x) => ({
+        key: `element_${x}`,
+        address: `element_${x}`,
+        nodeId: `element_${x}`,
+        storeyId: '',
+        geometryHash: 'box',
+        material,
+        matrix: new Matrix4().makeTranslation(x, 0, 0),
+        part: {
+          partId: 'body',
+          materialSlot: 'body',
+          bounds: [-0.5, -0.5, -0.5, 0.5, 0.5, 0.5],
+          positions: geometry.attributes.position!.array as Float32Array,
+          normals: geometry.attributes.normal!.array as Float32Array,
+          indices: geometry.index!.array as Uint16Array,
+        },
+      })),
+    })
+    const visible = () =>
+      [...engine.compiler.cells.values()].filter((cell) => cell.group.visible).length
+    engine.setRenderPass(() => {
+      expect(visible()).toBe(1)
+      throw new Error('pass failed')
+    })
+    expect(() => engine.step()).toThrow('pass failed')
+    expect(visible()).toBe(2)
+  } finally {
+    await engine.dispose()
+    geometry.dispose()
+    material.dispose()
+  }
+})

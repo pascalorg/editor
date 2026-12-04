@@ -4,9 +4,12 @@ import type { PlainMeshPart } from '@pascal-app/core/geometry'
 import {
   BatchedMesh,
   BoxGeometry,
+  DirectionalLight,
+  Frustum,
   Group,
   Matrix4,
   MeshStandardMaterial,
+  OrthographicCamera,
   Raycaster,
   Vector3,
 } from 'three'
@@ -357,5 +360,76 @@ test('family filtering reaches a compiled plugin without an explicit family, the
   visibility.update(c.root, owner, { xrayFamily: null })
   expect(c.pick(ray).length).toBeGreaterThan(0)
   visibility.clear()
+  c.clear()
+})
+
+test('cell culling preserves off-camera shadow casters, storey visibility and semantic world proxies', () => {
+  const c = compiler()
+  c.apply({ revision, upsert: [entry(0, 7), entry(1, 39), entry(2, 1000)] })
+  const camera = new OrthographicCamera(-5, 5, 5, -5, 0.1, 100)
+  camera.position.set(7, 0, 20)
+  camera.updateMatrixWorld(true)
+  const light = new DirectionalLight()
+  light.castShadow = true
+  light.position.set(30, 0, 20)
+  light.target.position.set(30, 0, 0)
+  Object.assign(light.shadow.camera, {
+    left: -35,
+    right: 35,
+    top: 10,
+    bottom: -10,
+    near: 0.1,
+    far: 100,
+  })
+  light.shadow.camera.updateProjectionMatrix()
+  light.updateMatrixWorld(true)
+  light.target.updateMatrixWorld(true)
+  c.root.updateMatrixWorld(true)
+  const visible = () => [...c.cells.values()].filter((cell) => cell.group.visible).length
+  c.renderCulled(camera, [light], () => expect(visible()).toBe(2))
+  c.renderCulled(camera, [], () => expect(visible()).toBe(1))
+  expect(visible()).toBe(3)
+  expect(c.outline(entry(1).address)[0]!.matrixWorld.elements[12]).toBe(39)
+  expect(
+    c.pick(new Raycaster(new Vector3(39, 0, 10), new Vector3(0, 0, -1)))[0]?.object.userData.subId,
+  ).toBe(entry(1).address)
+  c.preview(entry(2).key, new Matrix4().makeTranslation(7, 0, 0))
+  c.root.updateMatrixWorld(true)
+  c.renderCulled(camera, [], () => expect(visible()).toBe(2))
+  c.setVisibility('storey', 'level_a', { visible: false })
+  c.renderCulled(camera, [light], () => expect(c.storeys.get('level_a')!.visible).toBe(false))
+  c.clear()
+})
+
+test('page and per-instance frusta use each pass camera without hiding semantic instances', () => {
+  const c = compiler()
+  c.apply({ revision, upsert: Array.from({ length: 100 }, (_, i) => entry(i, i * 0.3)) })
+  c.root.updateMatrixWorld(true)
+  const page = [...c.pages.values()][0]!.mesh as BatchedMesh
+  expect(page.frustumCulled).toBe(true)
+  const camera = new OrthographicCamera(-2, 2, 2, -2, 0.1, 100)
+  camera.position.set(0, 0, 20)
+  camera.updateMatrixWorld(true)
+  // Three builds the actual multi-draw submission here; no renderer or GPU is needed.
+  page.onBeforeRender({} as never, {} as never, camera, page.geometry, material, null as never)
+  const draws = (page as unknown as { _multiDrawCount: number })._multiDrawCount
+  expect(draws).toBeGreaterThan(0)
+  expect(draws).toBeLessThanOrEqual(10)
+  const shadow = new OrthographicCamera(-40, 40, 40, -40, 0.1, 100)
+  shadow.position.z = 20
+  shadow.updateMatrixWorld(true)
+  page.onBeforeShadow({} as never, page, camera, shadow, page.geometry, material, null as never)
+  expect((page as unknown as { _multiDrawCount: number })._multiDrawCount).toBe(100)
+  expect(page.getVisibleAt(99)).toBe(true)
+  c.preview(entry(99).key, new Matrix4().makeTranslation(1000, 0, 0))
+  c.root.updateMatrixWorld(true)
+  camera.position.x = 1000
+  camera.updateMatrixWorld(true)
+  const movedFrustum = new Frustum().setFromProjectionMatrix(
+    new Matrix4().multiplyMatrices(camera.projectionMatrix, camera.matrixWorldInverse),
+  )
+  expect(movedFrustum.intersectsObject(page)).toBe(true)
+  page.onBeforeRender({} as never, {} as never, camera, page.geometry, material, null as never)
+  expect((page as unknown as { _multiDrawCount: number })._multiDrawCount).toBe(1)
   c.clear()
 })

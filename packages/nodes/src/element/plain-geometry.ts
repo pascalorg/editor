@@ -80,7 +80,12 @@ export const buildPlainElementGeometry: PlainGeometryBuilder<ElementNode, Elemen
       const override = part ? row?.partOverrides?.[part.partId] : undefined
       const params = part ? partParams(baseParams, part, partType, row) : baseParams
       const appearance = part
-        ? { ...(partType ? partType.slots : baseSlots), ...override?.slotOverrides }
+        ? {
+            ...(partType ? partType.slots : type?.slots),
+            ...node.slots,
+            ...row?.slotOverrides,
+            ...override?.slotOverrides,
+          }
         : baseSlots
       const shape = part
         ? (part.shape ?? partType?.shapeSource)
@@ -156,6 +161,7 @@ export const buildPlainElementGeometry: PlainGeometryBuilder<ElementNode, Elemen
               localMatrix: undefined,
               partId: `shape-${buckets.size}`,
               materialSlot: slotId,
+              metadata: { ...sourcePart.metadata, slotId: sourceSlot.slotId },
               geometryMetadata: {
                 ...sourcePart.geometryMetadata,
                 geometryHash: hash,

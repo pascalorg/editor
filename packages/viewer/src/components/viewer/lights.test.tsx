@@ -6,7 +6,7 @@ import { type SitePresentation, sceneRegistry, useScene } from '@pascal-app/core
 import { useFrame } from '@react-three/fiber'
 import { act, create } from '@react-three/test-renderer'
 import type { ReactNode } from 'react'
-import { BoxGeometry, Color, type DirectionalLight, Group, Mesh, Vector3 } from 'three'
+import { BoxGeometry, type Camera, Color, type DirectionalLight, Group, Mesh, Vector3 } from 'three'
 import { vec3 } from 'three/tsl'
 import { setKeyLightDirectionOverride } from '../../lib/key-light-override'
 import { perfPendingWork } from '../../lib/perf-pending-work'
@@ -239,11 +239,50 @@ async function castingLights(...children: ReactNode[]) {
       {children}
       <Lights />
     </>,
+    { camera: { position: [0, 0, 1000], far: 5000 } },
   )
   await renderer.advanceFrames(1, 0.016)
   const light = renderer.scene.findAllByType('DirectionalLight')[0]!.instance as DirectionalLight
   return { renderer, light }
 }
+
+test('moving into a partial view refits the cached shadow and returning restores the full-view fit', async () => {
+  let eye: Camera
+  function Eye() {
+    useFrame((state) => {
+      eye = state.camera
+    })
+    return null
+  }
+  const { renderer, light } = await castingLights(<Eye key="eye" />)
+  try {
+    const fullProjection = light.shadow.camera.projectionMatrix.toArray()
+    const fullWidth = light.shadow.camera.right - light.shadow.camera.left
+    const fullPosition = light.position.toArray()
+    for (let frame = 0; frame < 5; frame++) advanceShadowFrame([light], true)
+    markCachedShadows([light], false)
+    light.shadow.needsUpdate = false
+    eye!.position.set(0, 8, 10)
+    eye!.lookAt(0, 0, 0)
+    await renderer.advanceFrames(1, 0.016)
+    expect(light.shadow.camera.right - light.shadow.camera.left).toBeLessThan(fullWidth / 2)
+    markCachedShadows([light], false)
+    expect(light.shadow.needsUpdate).toBe(true)
+    light.shadow.needsUpdate = false
+    await renderer.advanceFrames(1, 0.016)
+    markCachedShadows([light], false)
+    expect(light.shadow.needsUpdate).toBe(false)
+    eye!.position.set(0, 0, 1000)
+    eye!.lookAt(0, 0, 0)
+    await renderer.advanceFrames(1, 0.016)
+    expect(light.shadow.camera.projectionMatrix.toArray()).toEqual(fullProjection)
+    expect(light.position.toArray()).toEqual(fullPosition)
+    markCachedShadows([light], false)
+    expect(light.shadow.needsUpdate).toBe(true)
+  } finally {
+    await renderer.unmount()
+  }
+})
 
 test('batch swaps do not delay shadow fitting or change source bounds', async () => {
   const root = new Group()

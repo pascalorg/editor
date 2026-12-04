@@ -339,7 +339,7 @@ export function isSetAsideForRender(object: Object3D): boolean {
  */
 export function renderWithSceneMatrices<T>(
   scene: Object3D,
-  render: () => T,
+  render: (lights: readonly ShadowLight[]) => T,
   shadowsEnabled = true,
 ): T {
   const walk = updateSceneMatrices(scene)
@@ -353,7 +353,7 @@ export function renderWithSceneMatrices<T>(
   const auto = scene.matrixWorldAutoUpdate
   scene.matrixWorldAutoUpdate = false
   try {
-    return render()
+    return render(shadowsEnabled ? walk.shadowLights : [])
   } finally {
     scene.matrixWorldAutoUpdate = auto
     for (const object of hidden) object.visible = true

@@ -56,6 +56,25 @@ range. Commits rebuild bounded pages in the old/new cells. Floor presentation of
 to storey containers independently of semantic transforms. GPU matrices and merged positions are
 relative to 32 m cell origins; semantic transforms and picking retain world precision.
 
+Rendering rejects hidden storeys first, then cells whose world AABBs miss both the eye and every
+shadow-casting light's frustum. This visibility lasts only for the render; picking, bounds and
+shadow-cache signatures retain authored visibility. Page bounds and Three's BatchedMesh instance
+tests use each pass's own camera, so an off-camera caster still reaches the shadow pass. Point
+lights conservatively retain cells because their six shadow views are not collected here.
+The island retains Three's native mesh culling.
+
+Automatic directional shadows keep the calibrated full-view fit. Partial views fit the intersection
+of the eye frustum with scene/ground receiver bounds, snap the light-space center to shadow texels,
+and retain the upstream caster column and visible receiver depth. Authored shadow cameras retain
+their explicit coverage. The normal shadow-cache signature detects a changed fit.
+
+`bun scripts/perf/compiler-culling.bench.ts` counts camera and shadow submissions without a GPU
+for mixed repeated/unique 50k-element scenes, including a kilometre footprint. The measured partial
+views leave 17 camera draws and 30 shadow draws; instance tests further reduce submitted triangles.
+Compiler occlusion remains deferred: these counts establish a frustum-culling benefit, but do not
+establish that a depth rasterization pass would repay its CPU cost. GPU pass timings and visual
+comparison are still required before claiming an occlusion benefit or a rendering-time budget pass.
+
 The island connects patch-fed worker pools and material policy. Element and slab definitions
 provide their worker factory. Door/window recipes and standard wall envelopes run in the viewer
 worker alongside merged pages and per-shape BVHs. Terrain samplers and rendered-mesh cutters
