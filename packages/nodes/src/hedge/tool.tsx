@@ -57,9 +57,16 @@ export default function HedgeTool() {
       onLeave: () => useHedgeDraft.setState({ hover: null }),
       onClick: (point, event) => addPoint(snapHedgeDraftPoint(point, event.altKey)),
     })
+    // A view change (2D, split) leaves no ground point under the pointer, as Tree and Rock do.
+    const stopViewWatch = useEditor.subscribe((state, before) => {
+      if (visibleScene(state) === visibleScene(before)) return
+      clearGroundGridCursor()
+      useHedgeDraft.setState({ hover: null })
+    })
     return () => {
       uninstall()
       clearGroundGridCursor()
+      stopViewWatch()
     }
   }, [addPoint, context.isCameraDragging, context.sceneApi, context.activeLevelId, camera, canvas])
   const points = useHedgeDraft((draft) => draft.points)

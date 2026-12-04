@@ -52,9 +52,16 @@ export default function PlantingTool() {
       // The double-click's second click adds no point; the outline closes.
       onDoubleClick: () => finish(),
     })
+    // A view change (2D, split) leaves no ground point under the pointer, as Tree and Rock do.
+    const stopViewWatch = useEditor.subscribe((state, before) => {
+      if (visibleScene(state) === visibleScene(before)) return
+      clearGroundGridCursor()
+      usePlantingDraft.setState({ hover: null })
+    })
     return () => {
       uninstall()
       clearGroundGridCursor()
+      stopViewWatch()
     }
   }, [
     addPoint,

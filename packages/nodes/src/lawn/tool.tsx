@@ -65,14 +65,21 @@ function lawnGroundPoint(event: MouseEvent, context: LawnCanvasInput) {
   )
 }
 
+/** No ground point under the pointer any more: the cursor, the area hover and the ground grid go. */
+function dropLawnCursor(context: LawnCanvasInput) {
+  context.setCursor(null)
+  clearGroundGridCursor()
+  if (context.mode !== 'brush') useLawnDraft.setState({ hover: null })
+}
+
 function moveLawnCursor(event: PointerEvent, context: LawnCanvasInput, press: LawnPress) {
   if (context.isCameraDragging()) {
     press.clickEligible = false
     context.brush.cancel()
-    context.setCursor(null)
+    dropLawnCursor(context)
     return
   }
-  if (!ownsLawnInput(event, context)) return
+  if (!ownsLawnInput(event, context)) return dropLawnCursor(context)
   if (!context.navigationAllows(event)) {
     press.clickEligible = false
     context.brush.cancel()
@@ -80,12 +87,7 @@ function moveLawnCursor(event: PointerEvent, context: LawnCanvasInput, press: La
     return
   }
   const point = lawnGroundPoint(event, context)
-  if (!point) {
-    context.setCursor(null)
-    clearGroundGridCursor()
-    if (context.mode !== 'brush') useLawnDraft.setState({ hover: null })
-    return
-  }
+  if (!point) return dropLawnCursor(context)
   const landing = context.mode === 'brush' ? point : snapLawnPoint(point, event.altKey)
   publishSiteGroundGrid(landing, resolveSiteGround(context.siteId, context.sceneApi.nodes()))
   if (context.mode === 'brush') {
@@ -145,6 +147,10 @@ function installLawnCanvasInput(context: LawnCanvasInput) {
     consumeLawnInput(event)
     context.finish()
   }
+  // A view change (2D, split) leaves no ground point under the pointer, as Tree and Rock do.
+  const stopViewWatch = useEditor.subscribe((state, before) => {
+    if (visibleScene(state) !== visibleScene(before)) dropLawnCursor(context)
+  })
   context.canvas.addEventListener('dblclick', doubleClick, true)
   context.canvas.addEventListener('pointermove', move, true)
   context.canvas.addEventListener('pointerdown', down, true)
@@ -152,6 +158,7 @@ function installLawnCanvasInput(context: LawnCanvasInput) {
   context.canvas.addEventListener('pointercancel', cancel, true)
   return () => {
     clearGroundGridCursor()
+    stopViewWatch()
     context.canvas.removeEventListener('dblclick', doubleClick, true)
     context.canvas.removeEventListener('pointermove', move, true)
     context.canvas.removeEventListener('pointerdown', down, true)
