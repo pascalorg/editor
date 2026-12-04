@@ -47,8 +47,9 @@ export default function PlantingTool() {
         publishSiteGroundGrid(hover, frame().ground)
         usePlantingDraft.setState({ hover })
       },
+      onLeave: () => usePlantingDraft.setState({ hover: null }),
       onClick: (point, event) => addPoint(snapPlantingDraftPoint(point, event.altKey)),
-      // The second click of a double-click repeats the last point and is dropped; the outline closes.
+      // The double-click's second click adds no point; the outline closes.
       onDoubleClick: () => finish(),
     })
     return () => {
