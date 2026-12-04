@@ -14,6 +14,7 @@ import type { Mesh, MeshStandardMaterial, Object3D } from 'three'
 import { GardenGhost, GardenToolTarget } from '../shared/garden-draft-preview'
 import { applyGhost } from '../shared/ghost-materials'
 import { siteFrame } from '../shared/site-frame'
+import { useSiteGroundNavigationGuard } from '../shared/site-ground-navigation'
 import { buildTreeGeometry, disposeTreeResources } from './geometry'
 import { drawTreeSeed, ownsTreePlacement, previewTree, treePlacementRefusal } from './placement'
 import { installTreePlacementInput } from './placement-input'
@@ -31,6 +32,7 @@ function useTreePlacementInput(
 ) {
   const camera = useThree((state) => state.camera)
   const canvas = useThree((state) => state.gl.domElement)
+  const navigationAllows = useSiteGroundNavigationGuard()
   useEffect(() => {
     const uninstall = installTreePlacementInput({
       canvas,
@@ -38,7 +40,10 @@ function useTreePlacementInput(
       sceneApi: context.sceneApi,
       activeLevelId: context.activeLevelId,
       selectNode: context.selectNode,
-      owns: (event) => ownsTreePlacement('3d', event.target) && !context.isCameraDragging(),
+      owns: (event) =>
+        ownsTreePlacement('3d', event.target) &&
+        !context.isCameraDragging() &&
+        navigationAllows(event),
       seed,
       onTarget,
       onRefusal,
@@ -64,6 +69,7 @@ function useTreePlacementInput(
     context.activeLevelId,
     context.selectNode,
     context.isCameraDragging,
+    navigationAllows,
     onRefusal,
     onTarget,
     seed,

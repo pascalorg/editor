@@ -12,11 +12,13 @@ import { createPortal, useThree } from '@react-three/fiber'
 import { useCallback, useEffect } from 'react'
 import { GardenDraftPreview } from '../shared/garden-draft-preview'
 import { siteFrame } from '../shared/site-frame'
+import { useSiteGroundNavigationGuard } from '../shared/site-ground-navigation'
 import { installSiteGroundInput, publishSiteGroundGrid } from '../shared/site-pointer-ground'
 import { snapPlantingDraftPoint, usePlantingDraft, usePlantingDraftController } from './draft'
 
 export default function PlantingTool() {
   const context = useRegistryToolContext()
+  const navigationAllows = useSiteGroundNavigationGuard()
   const scene = useThree((state) => state.scene)
   const camera = useThree((state) => state.camera)
   const canvas = useThree((state) => state.gl.domElement)
@@ -41,7 +43,8 @@ export default function PlantingTool() {
         visibleScene(useEditor.getState()) !== '2d' &&
         typeof HTMLCanvasElement !== 'undefined' &&
         event.target instanceof HTMLCanvasElement &&
-        !context.isCameraDragging(),
+        !context.isCameraDragging() &&
+        navigationAllows(event),
       onMove: (point, event) => {
         const hover = snapPlantingDraftPoint(point, event.altKey)
         publishSiteGroundGrid(hover, frame().ground)
@@ -67,6 +70,7 @@ export default function PlantingTool() {
     addPoint,
     finish,
     context.isCameraDragging,
+    navigationAllows,
     context.sceneApi,
     context.activeLevelId,
     camera,
