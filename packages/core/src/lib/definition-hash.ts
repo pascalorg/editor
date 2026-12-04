@@ -3,7 +3,7 @@ import type { JsonValue } from '../geometry/types'
 import { sha256 } from '../runtime/ids'
 
 /** RFC 8785 uses ECMAScript number serialization and UTF-16 property ordering. */
-export function definitionHash(payload: JsonValue): string {
+export function definitionHash(payload: JsonValue): `sha256:${string}` {
   const text = canonical(payload)
   // JCS rejects lone surrogates instead of hashing their JSON escape sequences.
   const check = (value: JsonValue): void => {
