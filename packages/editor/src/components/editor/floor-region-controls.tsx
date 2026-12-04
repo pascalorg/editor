@@ -77,6 +77,7 @@ import {
   isolatedPaintObject,
   paintIsolationAllowsFloorRegion,
   paintIsolationBoundaryChanged,
+  paintIsolationContains,
   usePaintIsolation,
 } from '../../lib/paint-isolation'
 import { paintableLevelIds } from '../../lib/paint-levels'
@@ -388,6 +389,8 @@ function nearestWallDistance(raycaster: Raycaster, levelIds: ReadonlySet<string>
   for (const id of sceneRegistry.byType.wall ?? []) {
     const parentId = nodes[id as keyof typeof nodes]?.parentId
     if (!(parentId && levelIds.has(parentId))) continue
+    // A wall isolation hides is not there to stand in front of the floor.
+    if (!paintIsolationContains(id, nodes)) continue
     const object = sceneRegistry.nodes.get(id)
     const hit = object
       ? raycaster

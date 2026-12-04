@@ -1548,8 +1548,23 @@ export const CustomCameraControls = ({
   } | null>(null)
   // The pose the camera is animating back to after isolation ends. Another
   // object picked before it arrives keeps that pose as its bookmark, not the
-  // in-between one (the live zoom has no end value to read).
+  // in-between one (the live zoom has no end value to read). It lasts only
+  // for that animation: the camera coming to rest, or the user taking over,
+  // drops it, so it can never stand in for a view left later.
   const paintIsolationReturning = useRef<typeof paintIsolationRestore.current>(null)
+  useEffect(() => {
+    const control = controls.current
+    if (isFirstPersonMode || !control) return
+    const settle = () => {
+      paintIsolationReturning.current = null
+    }
+    control.addEventListener('sleep', settle)
+    control.addEventListener('controlstart', settle)
+    return () => {
+      control.removeEventListener('sleep', settle)
+      control.removeEventListener('controlstart', settle)
+    }
+  }, [isFirstPersonMode])
   // Read at framing time, not a dependency: a resize must not undo the user's
   // orbit around the isolated object, only a view request re-frames it.
   const paintIsolationViewport = useRef(viewportSize)
@@ -1580,14 +1595,14 @@ export const CustomCameraControls = ({
     if (isFirstPersonMode || !control) return
     if (!paintIsolationRestore.current) {
       const returning = paintIsolationReturning.current
-      if (returning && control.active) {
+      if (returning) {
         paintIsolationRestore.current = returning
       } else {
-        // Where the camera is headed, should it still be settling.
+        // One moment for all three: the live pose and the live zoom.
         const position = new Vector3()
         const target = new Vector3()
-        control.getPosition(position, true)
-        control.getTarget(target, true)
+        control.getPosition(position, false)
+        control.getTarget(target, false)
         paintIsolationRestore.current = { position, target, zoom: control.camera.zoom }
       }
     }

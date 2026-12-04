@@ -198,6 +198,43 @@ describe('isolated painting stays inside its object', () => {
     expect(resolveFloorRegion3D(press, element, camera)?.room.zoneId).toBe(zoneId)
   })
 
+  test('a wall isolation hides does not block the isolated floor behind it', () => {
+    const root = new Group()
+    const level = new Group()
+    root.add(level)
+    const elevation = roomFloorElevation(useScene.getState().nodes, zoneId)
+    const floor = new Mesh(new PlaneGeometry(8, 4))
+    floor.rotation.x = -Math.PI / 2
+    floor.position.set(4, elevation, 2)
+    level.add(floor)
+    // One of the room's own walls, standing between the camera and the floor.
+    const wallId = Object.values(useScene.getState().nodes).find(
+      (node) => node.type === 'wall' && node.parentId === LEVEL,
+    )!.id
+    const wall = new Mesh(new BoxGeometry(0.2, 3, 8))
+    wall.position.set(1, 1.5, 2)
+    level.add(wall)
+    root.updateMatrixWorld(true)
+    sceneRegistry.nodes.set(LEVEL, level)
+    sceneRegistry.byType.level?.add(LEVEL)
+    sceneRegistry.nodes.set(zoneId, floor)
+    sceneRegistry.nodes.set(wallId, wall)
+    sceneRegistry.byType.wall?.add(wallId)
+
+    const camera = new PerspectiveCamera(40, 1, 0.1, 100)
+    camera.position.set(-1, 2.5, 2)
+    camera.lookAt(5, elevation, 2)
+    camera.updateMatrixWorld(true)
+    const element = {
+      getBoundingClientRect: () => ({ left: 0, top: 0, width: 100, height: 100 }),
+    } as HTMLElement
+    const press = { clientX: 50, clientY: 50 } as PointerEvent
+    // Without isolation the wall is in front: no floor under the pointer.
+    expect(resolveFloorRegion3D(press, element, camera)).toBeNull()
+    usePaintIsolation.setState({ enabled: true, targetId: zoneId as AnyNodeId })
+    expect(resolveFloorRegion3D(press, element, camera)?.room.zoneId).toBe(zoneId)
+  })
+
   test('the plan refuses a floor region outside the isolated object', () => {
     const room = { zoneId, levelId: LEVEL }
     expect(paintIsolationAllowsFloorRegion(room, [2, 2])).toBe(true)
