@@ -322,14 +322,20 @@ function PinView({
       const display = placed ?? at
       node.style.transform = `translate3d(${display.x}px,${display.y}px,0)`
       if (record.behavior === 'persistent' && frame && !hidden) {
+        const rightSpace = frame.right - display.x - 28
+        const leftSpace = display.x - frame.left - 28
+        const flipLeft = rightSpace < 220 && leftSpace > rightSpace
+        const sideSpace = flipLeft ? leftSpace : rightSpace
         node.toggleAttribute('data-preview-below', display.y - frame.top < 120)
+        node.toggleAttribute('data-preview-left', flipLeft)
         node.style.setProperty(
-          '--pa-preview-x',
-          `${Math.max(frame.left + 8 - display.x + 16, Math.min(36, frame.right - display.x - 212))}px`,
+          '--pa-preview-max-w',
+          `${Math.max(80, Math.min(220, Math.floor(sideSpace)))}px`,
         )
       } else {
         node.removeAttribute('data-preview-below')
-        node.style.removeProperty('--pa-preview-x')
+        node.removeAttribute('data-preview-left')
+        node.style.removeProperty('--pa-preview-max-w')
       }
       const link = connector.current
       if (link) {
