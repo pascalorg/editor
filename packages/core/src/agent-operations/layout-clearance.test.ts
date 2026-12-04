@@ -33,6 +33,7 @@ import {
   itemPlanAabb,
   layoutIssuesFromScene,
   scriptItemBoundsInLevel,
+  scriptItemToLevel,
 } from './layout-clearance'
 
 function item(
@@ -2159,6 +2160,156 @@ describe('layout-clearance', () => {
         bId: slicingVase.id,
         violation: 'overlap',
       })
+
+      // 5. Script-backed catalog item on a procedural host resolves manifest bounds through
+      //    corrective asset pose, attachment frame, and host floor lift before waiving support.
+      const slab = SlabNode.parse({
+        id: 'slab_bookcase_floor',
+        parentId: level.id,
+        polygon: [
+          [0, 0],
+          [6, 0],
+          [6, 6],
+          [0, 6],
+        ],
+        elevation: 0.05,
+        thickness: 0.05,
+      })
+      const makeScriptLamp = (id: string) => {
+        const lamp = authoredItem(id, 'procedural-item_bookcase', {
+          name: 'Shelf Lamp',
+          category: 'lighting',
+          size: [0.16, 0.3, 0.16],
+        })
+        lamp.position = [0, 0, 0]
+        lamp.rotation = [0, 0, 0]
+        lamp.scale = [1, 1, 1]
+        lamp.asset.offset = [0, 0, 0]
+        lamp.asset.rotation = [0, 0, 0]
+        lamp.asset.scale = [1, 1, 1]
+        lamp.source!.manifest.bounds = {
+          min: [-0.08, -0.2, -0.08],
+          max: [0.08, 0.1, 0.08],
+        }
+        return lamp
+      }
+
+      // 5a. Identity asset corrections with bounds [-0.20, +0.10] at local Y=0 on mid_shelf (0.42 + 0.05 slab lift):
+      //     occupies level Y [0.27, 0.57], piercing the 0.45..0.47 board -> must report overlap.
+      const piercingLamp = makeScriptLamp('item_script_lamp_piercing')
+      const bookcaseWithPiercingLamp = makeProcedural(
+        'procedural-item_bookcase',
+        level.id,
+        [2, 0, 2],
+        [0, Math.PI / 2, 0],
+        bookcaseRecipe,
+        { children: [piercingLamp.id], attachments: { [piercingLamp.id]: 'mid_shelf' } },
+      )
+      const piercingNodes = {
+        [level.id]: level,
+        [slab.id]: slab,
+        [bookcaseWithPiercingLamp.id]: bookcaseWithPiercingLamp,
+        [piercingLamp.id]: piercingLamp,
+      }
+      const measuredPiercing = scriptItemBoundsInLevel(piercingLamp, piercingNodes)
+      expect(measuredPiercing?.levelId).toBe(level.id)
+      expect(measuredPiercing?.bounds.min[1]).toBeCloseTo(0.27, 6)
+      expect(measuredPiercing?.bounds.max[1]).toBeCloseTo(0.57, 6)
+      const toLevel = scriptItemToLevel(piercingLamp, piercingNodes)
+      expect(toLevel?.([0, -0.2, 0])[1]).toBeCloseTo(0.27, 6)
+      const piercingHits = findItemItemCollisions({
+        nodes: [level, slab, bookcaseWithPiercingLamp, piercingLamp],
+        levelId: level.id,
+      })
+      expect(piercingHits).toHaveLength(1)
+      expect(piercingHits[0]).toMatchObject({
+        aId: bookcaseWithPiercingLamp.id,
+        bId: piercingLamp.id,
+        violation: 'overlap',
+      })
+
+      // 5b. Corrective asset.offset [0, 0.20, 0] seats the lamp cleanly on mid_shelf ([0.47, 0.77]) -> fits in 40 cm bay.
+      const seatedLamp = makeScriptLamp('item_script_lamp_seated')
+      seatedLamp.asset.offset = [0, 0.2, 0]
+      const bookcaseWithSeatedLamp = makeProcedural(
+        'procedural-item_bookcase',
+        level.id,
+        [2, 0, 2],
+        [0, Math.PI / 2, 0],
+        bookcaseRecipe,
+        { children: [seatedLamp.id], attachments: { [seatedLamp.id]: 'mid_shelf' } },
+      )
+      expect(
+        findItemItemCollisions({
+          nodes: [level, slab, bookcaseWithSeatedLamp, seatedLamp],
+          levelId: level.id,
+        }),
+      ).toEqual([])
+
+      // 5c. Corrective offset + 2x vertical node scale puts the top at 1.07 (hitting 0.87..0.89 upper board) -> overlap.
+      const tallScriptLamp = makeScriptLamp('item_script_lamp_tall')
+      tallScriptLamp.asset.offset = [0, 0.2, 0]
+      tallScriptLamp.scale = [1, 2, 1]
+      const bookcaseWithTallScriptLamp = makeProcedural(
+        'procedural-item_bookcase',
+        level.id,
+        [2, 0, 2],
+        [0, Math.PI / 2, 0],
+        bookcaseRecipe,
+        { children: [tallScriptLamp.id], attachments: { [tallScriptLamp.id]: 'mid_shelf' } },
+      )
+      const tallScriptHits = findItemItemCollisions({
+        nodes: [level, slab, bookcaseWithTallScriptLamp, tallScriptLamp],
+        levelId: level.id,
+      })
+      expect(tallScriptHits).toHaveLength(1)
+      expect(tallScriptHits[0]).toMatchObject({
+        aId: bookcaseWithTallScriptLamp.id,
+        bId: tallScriptLamp.id,
+        violation: 'overlap',
+      })
+
+      // 5d. Animated script lamp cannot fall back to catalog itemLevelHeightRange to waive the host board.
+      const animatedLamp = makeScriptLamp('item_script_lamp_animated')
+      animatedLamp.source!.manifest.bounds = {
+        min: [-0.08, 0, -0.08],
+        max: [0.08, 0.3, 0.08],
+      }
+      animatedLamp.source!.manifest.animations = [{ name: 'flicker', duration: 1 }]
+      const bookcaseWithAnimatedLamp = makeProcedural(
+        'procedural-item_bookcase',
+        level.id,
+        [2, 0, 2],
+        [0, Math.PI / 2, 0],
+        bookcaseRecipe,
+        { children: [animatedLamp.id], attachments: { [animatedLamp.id]: 'mid_shelf' } },
+      )
+      expect(
+        findItemItemCollisions({
+          nodes: [level, slab, bookcaseWithAnimatedLamp, animatedLamp],
+          levelId: level.id,
+        }),
+      ).toHaveLength(1)
+
+      // 5e. Plain catalog item with near-zero Euler tilt still resolves height via PLANAR_ROTATION_EPSILON.
+      const microTiltedVase = ItemNode.parse({
+        ...makeVase('item_micro_tilted_vase', 0.3),
+        rotation: [1e-9, 0, -1e-9],
+      })
+      const bookcaseWithMicroTilt = makeProcedural(
+        'procedural-item_bookcase',
+        level.id,
+        [2, 0, 2],
+        [0, Math.PI / 2, 0],
+        bookcaseRecipe,
+        { children: [microTiltedVase.id], attachments: { [microTiltedVase.id]: 'mid_shelf' } },
+      )
+      expect(
+        findItemItemCollisions({
+          nodes: [level, slab, bookcaseWithMicroTilt, microTiltedVase],
+          levelId: level.id,
+        }),
+      ).toEqual([])
     })
   })
 })

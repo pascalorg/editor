@@ -24,6 +24,7 @@ import {
   rotateVector,
   transformPoint,
 } from '../procedural-items/spatial'
+import { nodeLevelFrame } from '../procedural-items/world-pose'
 import { type AnyNode, getScaledDimensions, type ItemNode } from '../schema'
 import { resolveCeilingHeight } from '../services/level-height'
 import { CEILING_DRAW_OFFSET } from '../services/storey'
@@ -43,7 +44,7 @@ import {
   resolveNodeLevelId,
 } from './door-clearance'
 import { designedTogether, isFloorUnderlay, isWallDressing, wallBoundWord } from './furniture-kind'
-import { type ItemSolid, manifestSolids, relateSolids, type ToLevel } from './item-solids'
+import { type ItemSolid, manifestSolids, relateSolids } from './item-solids'
 import {
   itemLevelHeightRange,
   itemLevelPose,
@@ -380,14 +381,45 @@ function resolveHostChainBaseElevation(
   return undefined
 }
 
-/**
- * Only script manifests supply raw bounds for the renderer's corrective asset pose.
- * Catalog dimensions describe a plan box, not proof of the raw model's Y origin.
- */
-export function scriptItemBoundsInLevel(
+function isPlanarFrame(pose: Frame): boolean {
+  const up = pose.axes[1]
+  return Math.abs(up[0]) <= 1e-5 && Math.abs(up[1] - 1) <= 1e-5 && Math.abs(up[2]) <= 1e-5
+}
+
+function transformScriptManifestPoint(
+  node: ItemNode,
+  assetScale: [number, number, number],
+  pose: Frame,
+  point: [number, number, number],
+): [number, number, number] {
+  // Match the model groups: corrective asset pose is inside the node-scale group.
+  const rotated = rotateVector(
+    point.map((value, axis) => value * assetScale[axis]!) as [number, number, number],
+    node.asset.rotation,
+  )
+  return transformPoint(
+    pose,
+    rotated.map((value, axis) => (value + node.asset.offset[axis]!) * node.scale[axis]!) as [
+      number,
+      number,
+      number,
+    ],
+  )
+}
+
+function scriptItemLevelFrame(
   node: AnyNode | undefined,
   nodes: Record<string, AnyNode>,
-): { levelId: string; bounds: Bounds; corners: [number, number, number][] } | undefined {
+  frameCache?: Map<string, Frame>,
+):
+  | {
+      node: ItemNode
+      levelId: string
+      pose: Frame
+      bounds: { min: [number, number, number]; max: [number, number, number] }
+      assetScale: [number, number, number]
+    }
+  | undefined {
   if (node?.type !== 'item' || node.roofSegmentId || node.blockFaceId) return
   const bounds = node.source?.manifest?.bounds
   const assetScale = node.asset.scale ?? [1, 1, 1]
@@ -410,40 +442,90 @@ export function scriptItemBoundsInLevel(
   )
     return
   const parent = node.parentId ? nodes[node.parentId] : undefined
-  const level =
-    parent?.type === 'level'
-      ? parent
-      : parent?.type === 'ceiling' && parent.parentId
-        ? nodes[parent.parentId]
-        : undefined
-  if (level?.type !== 'level' || !finiteNumbers(level) || !finiteNumbers(parent)) return
+  if (parent?.type === 'level' || (parent?.type === 'ceiling' && parent.parentId)) {
+    const level = parent.type === 'level' ? parent : nodes[parent.parentId!]
+    if (level?.type !== 'level' || !finiteNumbers(level) || !finiteNumbers(parent)) return
+    try {
+      const hostY =
+        parent.type === 'ceiling'
+          ? resolveCeilingHeight(parent, nodes) - CEILING_DRAW_OFFSET
+          : itemFloorLift(node, nodes)
+      if (!Number.isFinite(hostY)) return
+      const pose = frame(
+        [node.position[0], hostY + node.position[1], node.position[2]],
+        node.rotation,
+      )
+      return { node, levelId: level.id, pose, bounds, assetScale }
+    } catch {
+      // Malformed or unsupported support geometry is not evidence of separation.
+      return
+    }
+  }
+  if (parent?.type !== 'item' && parent?.type !== 'procedural-item') return
+  // Wall- or ceiling-mounted catalog items hosted under another item are malformed placements.
+  if (node.asset.attachTo) return
+  let root: ItemNode | ProceduralItemNode = node
+  const seen = new Set<string>([node.id])
+  while (root.parentId) {
+    const parentKey: string = root.parentId
+    if (seen.has(parentKey)) return
+    seen.add(parentKey)
+    const nextParent: AnyNode | undefined = nodes[parentKey]
+    if (nextParent?.type !== 'item' && nextParent?.type !== 'procedural-item') break
+    if (!finiteNumbers(nextParent)) return
+    if (nextParent.type === 'procedural-item') {
+      if (nextParent.wallId) return
+      const attach = nextParent.recipe?.mounting?.attachTo
+      if (attach === 'wall-side') return
+      if (nextParent.recipe?.mounting && attach !== 'ceiling') return
+      if (attach === 'ceiling') {
+        const grandParent = nextParent.parentId ? nodes[nextParent.parentId] : undefined
+        if (grandParent?.type !== 'ceiling' || !Array.isArray(nextParent.recipe?.parts)) return
+      }
+    } else if (nextParent.roofSegmentId || nextParent.blockFaceId || nextParent.asset.attachTo) {
+      return
+    }
+    root = nextParent
+  }
+  const resolvedRoot = resolveHostChainBaseElevation(root, nodes)
+  if (!resolvedRoot) return
   try {
-    const hostY =
-      parent?.type === 'ceiling'
-        ? resolveCeilingHeight(parent, nodes) - CEILING_DRAW_OFFSET
-        : itemFloorLift(node, nodes)
-    const pose = frame(
-      [node.position[0], hostY + node.position[1], node.position[2]],
-      node.rotation,
-    )
-    // Match the model groups: corrective asset pose is inside the node-scale group.
-    const corners = boxCorners(bounds.min, bounds.max).map((point) => {
-      const rotated = rotateVector(
-        point.map((value, axis) => value * assetScale[axis]!) as [number, number, number],
-        node.asset.rotation,
-      )
-      return transformPoint(
-        pose,
-        rotated.map((value, axis) => (value + node.asset.offset[axis]!) * node.scale[axis]!) as [
-          number,
-          number,
-          number,
-        ],
-      )
+    const localFrame = nodeLevelFrame(node.id, nodes, new Set(), {
+      planOnly: true,
+      cache: frameCache,
     })
-    if (corners.every(finiteVec3)) return { levelId: level.id, bounds: boundsOf(corners), corners }
+    if (!finiteVec3(localFrame.position) || !localFrame.axes.every(finiteVec3)) return
+    const pose: Frame = {
+      position: [
+        localFrame.position[0],
+        localFrame.position[1] + resolvedRoot.baseY,
+        localFrame.position[2],
+      ],
+      axes: localFrame.axes,
+    }
+    if (!finiteVec3(pose.position)) return
+    return { node, levelId: resolvedRoot.levelId, pose, bounds, assetScale }
   } catch {
-    // Malformed or unsupported support geometry is not evidence of separation.
+    // Malformed or unsupported host-chain geometry is not evidence of separation.
+    return
+  }
+}
+
+/**
+ * Only script manifests supply raw bounds for the renderer's corrective asset pose.
+ * Catalog dimensions describe a plan box, not proof of the raw model's Y origin.
+ */
+export function scriptItemBoundsInLevel(
+  node: AnyNode | undefined,
+  nodes: Record<string, AnyNode>,
+): { levelId: string; bounds: Bounds; corners: [number, number, number][] } | undefined {
+  const resolved = scriptItemLevelFrame(node, nodes)
+  if (!resolved) return
+  const corners = boxCorners(resolved.bounds.min, resolved.bounds.max).map((point) =>
+    transformScriptManifestPoint(resolved.node, resolved.assetScale, resolved.pose, point),
+  )
+  if (corners.every(finiteVec3)) {
+    return { levelId: resolved.levelId, bounds: boundsOf(corners), corners }
   }
 }
 
@@ -456,36 +538,20 @@ export function scriptItemToLevel(
   node: ItemNode,
   nodes: Record<string, AnyNode>,
 ): ((point: [number, number, number]) => [number, number, number]) | undefined {
-  const resolved = scriptItemBoundsInLevel(node, nodes)
-  const origin = node.source?.manifest.bounds.min
-  const corner = resolved?.corners[0]
-  if (!(origin && corner)) return
-  const corrected = (point: [number, number, number]) => {
-    const asset = rotateVector(
-      point.map((value, axis) => value * (node.asset.scale?.[axis] ?? 1)) as [
-        number,
-        number,
-        number,
-      ],
-      node.asset.rotation,
-    )
-    return rotateVector(
-      asset.map(
-        (value, axis) => (value + (node.asset.offset[axis] ?? 0)) * (node.scale[axis] ?? 1),
-      ) as [number, number, number],
-      node.rotation,
-    )
-  }
-  // The elected attachment translation comes from the shared bounds resolver, not a guessed floor Y.
-  const first = corrected(origin)
-  const shift = corner.map((value, axis) => value - (first[axis] ?? 0))
+  const resolved = scriptItemLevelFrame(node, nodes)
+  if (!resolved) return
+  const corners = boxCorners(resolved.bounds.min, resolved.bounds.max).map((point) =>
+    transformScriptManifestPoint(resolved.node, resolved.assetScale, resolved.pose, point),
+  )
+  if (!corners.every(finiteVec3)) return
   return (point) =>
-    corrected(point).map((value, axis) => value + shift[axis]!) as [number, number, number]
+    transformScriptManifestPoint(resolved.node, resolved.assetScale, resolved.pose, point)
 }
 
 function itemVerticalInterval(
   node: AnyNode | undefined,
   nodes: Record<string, AnyNode>,
+  frameCache?: Map<string, Frame>,
 ): ItemVerticalInterval | undefined {
   // Keep the existing plan-layout evidence limited to yaw-only model poses.
   if (
@@ -494,23 +560,24 @@ function itemVerticalInterval(
     !planarRotation(node.asset.rotation)
   )
     return
-  const resolved = scriptItemBoundsInLevel(node, nodes)
-  if (resolved)
-    return {
-      levelId: resolved.levelId,
-      min: resolved.bounds.min[1],
-      max: resolved.bounds.max[1],
-    }
+  const resolved = scriptItemLevelFrame(node, nodes, frameCache)
+  if (!resolved || !isPlanarFrame(resolved.pose)) return
+  const corners = boxCorners(resolved.bounds.min, resolved.bounds.max).map((point) =>
+    transformScriptManifestPoint(resolved.node, resolved.assetScale, resolved.pose, point),
+  )
+  if (!corners.every(finiteVec3)) return
+  const bounds = boundsOf(corners)
+  return {
+    levelId: resolved.levelId,
+    min: bounds.min[1],
+    max: bounds.max[1],
+  }
 }
 
-/**
- * An item's real shape in its level's frame (see `item-solids`), or null where there is none to read:
- * a script with no faces, a catalogue model, a tilted or animated one. A thing hosted by another item
- * stands at its host chain's pose, on the floor construction under the item at the chain's root.
- */
-export function itemSolidsInLevel(
+function resolveItemSolidsInLevel(
   node: ItemNode,
   nodes: Record<string, AnyNode>,
+  frameCache?: Map<string, Frame>,
 ): ItemSolid[] | null {
   const manifest = node.source?.manifest
   if (
@@ -520,9 +587,14 @@ export function itemSolidsInLevel(
     !planarRotation(node.asset.rotation)
   )
     return null
-  const direct = scriptItemToLevel(node, nodes)
-  const toLevel = direct ?? hostedToLevel(node, nodes)
-  if (!toLevel) return null
+  const resolved = scriptItemLevelFrame(node, nodes, frameCache)
+  if (!resolved || !isPlanarFrame(resolved.pose)) return null
+  const corners = boxCorners(resolved.bounds.min, resolved.bounds.max).map((point) =>
+    transformScriptManifestPoint(resolved.node, resolved.assetScale, resolved.pose, point),
+  )
+  if (!corners.every(finiteVec3)) return null
+  const toLevel = (point: [number, number, number]) =>
+    transformScriptManifestPoint(resolved.node, resolved.assetScale, resolved.pose, point)
   try {
     const solids = manifestSolids(manifest, toLevel)
     return solids?.every((solid) => Number.isFinite(solid.y0) && Number.isFinite(solid.y1))
@@ -534,53 +606,16 @@ export function itemSolidsInLevel(
   }
 }
 
-/** The map of a manifest point to the level for an item hosted by other items, or undefined. */
-function hostedToLevel(node: ItemNode, nodes: Record<string, AnyNode>): ToLevel | undefined {
-  // biome-ignore lint/plugin: an item hosted by other items resolves each parent through the whole scene
-  const byId = new Map(Object.entries(nodes))
-  const pose = itemLevelPose(node, byId)
-  if (
-    !pose ||
-    !node.scale.every((value) => value > 0) ||
-    !(node.asset.scale ?? [1, 1, 1]).every((value) => value > 0)
-  )
-    return
-  let root: ItemNode | ProceduralItemNode = node
-  const seen = new Set<string>([node.id])
-  while (root.parentId) {
-    const parentKey: string = root.parentId
-    if (seen.has(parentKey)) return undefined
-    seen.add(parentKey)
-    const parent: AnyNode | undefined = nodes[parentKey]
-    if (parent?.type !== 'item' && parent?.type !== 'procedural-item') break
-    seen.add(parent.id)
-    root = parent
-  }
-  const resolvedRoot = resolveHostChainBaseElevation(root, nodes)
-  if (!resolvedRoot) return
-  const lift = resolvedRoot.baseY
-  if (!Number.isFinite(lift)) return
-  const assetScale = node.asset.scale ?? [1, 1, 1]
-  const turn: [number, number, number] = [node.rotation[0], pose.yawDeg, node.rotation[2]]
-  return (point) => {
-    const asset = rotateVector(
-      point.map((value, axis) => value * assetScale[axis]!) as [number, number, number],
-      node.asset.rotation,
-    )
-    const placed = rotateVector(
-      asset.map((value, axis) => (value + node.asset.offset[axis]!) * node.scale[axis]!) as [
-        number,
-        number,
-        number,
-      ],
-      turn,
-    )
-    return [
-      placed[0] + pose.position[0],
-      placed[1] + pose.position[1] + lift,
-      placed[2] + pose.position[2],
-    ]
-  }
+/**
+ * An item's real shape in its level's frame (see `item-solids`), or null where there is none to read:
+ * a script with no faces, a catalogue model, a tilted or animated one. A thing hosted by another item
+ * stands at its host chain's pose, on the floor construction under the item at the chain's root.
+ */
+export function itemSolidsInLevel(
+  node: ItemNode,
+  nodes: Record<string, AnyNode>,
+): ItemSolid[] | null {
+  return resolveItemSolidsInLevel(node, nodes)
 }
 
 /**
@@ -613,15 +648,17 @@ export const MIN_OVERLAP_AREA = 0.001
  * above its host, lifted by the floor construction under the item at the root of its host chain. A
  * thing hosted by a ceiling or a wall, or one whose heights are unknown, has none.
  */
-export function itemHeightsInLevel(
+function resolveItemHeightsInLevel(
   node: ItemNode,
   nodes: Record<string, AnyNode>,
   byId: Map<string, AnyNode>,
   finiteContext = true,
+  frameCache?: Map<string, Frame>,
 ): ItemVerticalInterval | undefined {
-  const measured = finiteContext ? itemVerticalInterval(node, nodes) : undefined
-  if (measured) return measured
-  const range = itemLevelHeightRange(node, byId)
+  if (node.source) {
+    return finiteContext ? itemVerticalInterval(node, nodes, frameCache) : undefined
+  }
+  const range = itemLevelHeightRange(node, byId, { nodes, frameCache })
   let root: ItemNode | ProceduralItemNode = node
   const seen = new Set<string>([node.id])
   while (root.parentId) {
@@ -638,6 +675,15 @@ export function itemHeightsInLevel(
   const resolvedRoot = resolveHostChainBaseElevation(root, nodes)
   if (!resolvedRoot || resolvedRoot.levelId !== levelId) return undefined
   return { levelId, min: range.min + resolvedRoot.baseY, max: range.max + resolvedRoot.baseY }
+}
+
+export function itemHeightsInLevel(
+  node: ItemNode,
+  nodes: Record<string, AnyNode>,
+  byId: Map<string, AnyNode>,
+  finiteContext = true,
+): ItemVerticalInterval | undefined {
+  return resolveItemHeightsInLevel(node, nodes, byId, finiteContext)
 }
 
 function proceduralHeightsInLevel(
@@ -878,7 +924,7 @@ export function findItemItemCollisions(args: {
       target?.type === 'procedural-item'
         ? proceduralHeightsInLevel(target, nodes, byId, finiteContext, evalCache, frameCache)
         : target?.type === 'item'
-          ? itemHeightsInLevel(target, nodes, byId, finiteContext)
+          ? resolveItemHeightsInLevel(target, nodes, byId, finiteContext, frameCache)
           : undefined,
     )
   }
@@ -889,7 +935,9 @@ export function findItemItemCollisions(args: {
       const target = nodes[id]
       solids.set(
         id,
-        finiteContext && target?.type === 'item' ? itemSolidsInLevel(target, nodes) : null,
+        finiteContext && target?.type === 'item'
+          ? resolveItemSolidsInLevel(target, nodes, frameCache)
+          : null,
       )
     }
     return solids.get(id) ?? null
