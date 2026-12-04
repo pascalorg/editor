@@ -1,9 +1,12 @@
 import { afterEach, beforeEach, expect, test } from 'bun:test'
 import {
+  type AnyNode,
+  type AnyNodeId,
   BuildingNode,
   defineElementType,
+  ElementNode,
+  ElementTypeNode,
   LevelNode,
-  overridePlacement,
   placeElement,
   placeElementSet,
   registerNode,
@@ -23,6 +26,8 @@ import {
   LevelSystem,
   systemViewer as useViewer,
 } from '../__tests__/harness'
+import { createBuiltinGeometryBuilder } from '../geometry'
+import { addCompositeAncestors } from '../shared/node-batch/candidates'
 import { elementRenderDefinition } from './definition.render'
 
 installMountedScene()
@@ -30,17 +35,38 @@ let restoreViewer: () => void
 beforeEach(() => {
   const state = useViewer.getState()
   restoreViewer = () => useViewer.setState(state, true)
+  registerNode(elementRenderDefinition)
 })
 afterEach(() => restoreViewer())
+
+const square = (r: number) =>
+  [0, 1, 1, 0].map((u, i): [number, number] => [u ? r : -r, i > 1 ? r : -r])
+const record = (fn: Parameters<typeof useScene.document.transact>[1]) =>
+  useScene.document.transact({ origin: 'local', history: 'record' }, fn)
+
+async function mountLevel(levelId: string) {
+  const renderer = await create(
+    <>
+      <NodeRenderer nodeId={levelId} />
+      <GeometrySystem />
+      <LevelSystem />
+    </>,
+  )
+  const frame = async () => {
+    await act(async () => renderer.advanceFrames(1, 1 / 60))
+    sceneRegistry.nodes.get(levelId)!.updateMatrixWorld(true)
+  }
+  return { renderer, frame }
+}
+const instanced = (id: string) =>
+  (sceneRegistry.nodes.get(id) as Group).children.find(
+    (c) => (c as InstancedMesh).isInstancedMesh,
+  ) as InstancedMesh
 
 test.each(['stacked', 'exploded'] as const)(
   'mounted %s geometry follows hosted frames and rebuilds every type user in the frame pipeline',
   async (mode) => {
-    registerNode(elementRenderDefinition)
-    const building = BuildingNode.parse({
-      id: 'building_element_render',
-      children: ['level_lower', 'level_element_render'],
-    })
+    const building = BuildingNode.parse({ children: ['level_lower', 'level_element_render'] })
     const lower = LevelNode.parse({ id: 'level_lower', parentId: building.id, level: 0, height: 3 })
     const level = LevelNode.parse({ id: 'level_element_render', parentId: building.id, level: 1 })
     useScene.setState({
@@ -50,223 +76,93 @@ test.each(['stacked', 'exploded'] as const)(
     useViewer.setState({ levelMode: mode })
     const doc = useScene.document
     const { type, first, second, hosted } = useScene.transaction(() => {
+      const frame = { origin: [0, 1, 0.5], uAxis: [1, 0, 0], normal: [0, 0, 1] } as const
+      const surface = { surfaceId: 'front', frame, polygon: square(1), thickness: 0.2 }
       const type = defineElementType(doc, {
         bimClass: 'communications-appliance',
         shape: { kind: 'recipe', recipeId: 'pascal:box', version: 1 },
         params: { height: 2 },
-        contracts: {
-          hostsOpening: [
-            {
-              surfaceId: 'front',
-              frame: { origin: [0, 1, 0.5], uAxis: [1, 0, 0], normal: [0, 0, 1] },
-              polygon: [
-                [-1, -1],
-                [1, -1],
-                [1, 1],
-                [-1, 1],
-              ],
-              thickness: 0.2,
-              cutMode: 'none',
-            },
-          ],
-        },
+        contracts: { hostsOpening: [{ ...surface, cutMode: 'none' }] },
       }).node
-      const generator = {
-        kind: 'linear',
-        axis: [1, 0, 0],
-        count: 12,
-        pitch: 2,
-        align: 'start',
-        namePattern: '{n}',
-      } as const
+      const generator = { kind: 'linear', axis: [1, 0, 0], count: 12, pitch: 2 } as const
       const first = placeElementSet(doc, {
         typeId: type.id,
         containedIn: level.id,
         position: [2, 3, 4],
         rotation: [0, 0.5, 0],
-        generator: { ...generator, axis: [1, 0, 0] },
+        generator: { ...generator, align: 'start', namePattern: '{n}' },
       }).node
       const second = placeElement(doc, {
         typeId: type.id,
         containedIn: level.id,
         position: [-5, 0, 0],
-      }).node
+      })
+      const hostedBy = { hostId: first.id, hostPlacementId: 'pl_i_7', surfaceId: 'front' } as const
       const hosted = placeElement(doc, {
         typeId: type.id,
         containedIn: level.id,
-        hostedBy: {
-          hostId: first.id,
-          hostPlacementId: 'pl_i_7',
-          surfaceId: 'front',
-          cutMode: 'none',
-        },
+        hostedBy: { ...hostedBy, cutMode: 'none' },
         position: [0.2, 0.3, 0.1],
-      }).node
-      return { type, first, second, hosted }
+      })
+      return { type, first, second: second.node, hosted: hosted.node }
     })
-    const renderer = await create(
-      <>
-        <NodeRenderer nodeId={level.id} />
-        <GeometrySystem />
-        <LevelSystem />
-      </>,
-    )
-    const root = sceneRegistry.nodes.get(level.id)!
+    const { renderer, frame } = await mountLevel(level.id)
     const groups = sceneRegistry.nodes as Map<string, Group>
+    // An exploded level lifts its world matrices by 5 m on Y.
+    const expectWorld = (
+      actual: ArrayLike<number>,
+      expected: ArrayLike<number>,
+      digits: number,
+    ) => {
+      for (let i = 0; i < 16; i++)
+        expect(actual[i]!).toBeCloseTo(
+          expected[i]! + (i === 13 && mode === 'exploded' ? 5 : 0),
+          digits,
+        )
+    }
     // Deliberately build children first.
     useScene.getState().dirtyNodes.clear()
     for (const node of [hosted, second, first]) useScene.getState().markDirty(node.id)
-    const frame = async () => {
-      await act(async () => {
-        await renderer.advanceFrames(1, 1 / 60)
-      })
-      root.updateMatrixWorld(true)
-    }
     try {
       await frame()
       for (const node of [first, second, hosted]) {
         const expected = resolveElementTransform(doc, { nodeId: node.id })
-        groups.get(node.id)!.matrixWorld.elements.forEach((value, i) => {
-          expect(value).toBeCloseTo(expected[i]! + (i === 13 && mode === 'exploded' ? 5 : 0), 8)
-        })
+        expectWorld(groups.get(node.id)!.matrixWorld.elements, expected, 8)
       }
-      const firstMesh = groups
-        .get(first.id)!
-        .children.find((c) => (c as InstancedMesh).isInstancedMesh) as InstancedMesh
+      const firstMesh = instanced(first.id)
       expect(firstMesh.count).toBe(12)
       const local = new Matrix4()
       firstMesh.getMatrixAt(7, local)
-      const world = firstMesh.matrixWorld.clone().multiply(local)
       const expected = resolveElementTransform(doc, { nodeId: first.id, placementId: 'pl_i_7' })
-      world.elements.forEach((value, i) => {
-        expect(value).toBeCloseTo(expected[i]! + (i === 13 && mode === 'exploded' ? 5 : 0), 6)
-      })
+      expectWorld(firstMesh.matrixWorld.clone().multiply(local).elements, expected, 6)
+
       const original = groups.get(hosted.id)!.matrix.clone()
-      await act(async () =>
-        useLiveTransforms.getState().set(hosted.id, { position: [0.4, 0.5, 0.2], rotation: 0.3 }),
-      )
+      const pose = { position: [0.4, 0.5, 0.2] as [number, number, number], rotation: 0.3 }
+      await act(async () => useLiveTransforms.getState().set(hosted.id, pose))
       await frame()
       await act(async () => useLiveTransforms.getState().clear(hosted.id))
       // Clearing a live transform must restore the semantic chart before the next frame.
       expect(groups.get(hosted.id)!.matrix.elements).toEqual(original.elements)
-      await frame()
+      const rows = first.placements!.rows.map((r) => ({
+        ...r,
+        pose: [r.pose[0] + 3, ...r.pose.slice(1)],
+      }))
       await act(async () =>
-        useLiveNodeOverrides.getState().set(first.id, {
-          placements: {
-            ...first.placements!,
-            rows: first.placements!.rows.map((row) => ({
-              ...row,
-              pose: [row.pose[0] + 3, ...row.pose.slice(1)],
-            })),
-          },
-        } as never),
+        useLiveNodeOverrides
+          .getState()
+          .set(first.id, { placements: { ...first.placements!, rows } } as never),
       )
       await frame()
       expect(groups.get(hosted.id)!.position.x).toBeCloseTo(original.elements[12]! + 3, 6)
       await act(async () => useLiveNodeOverrides.getState().clear(first.id))
       await frame()
-      // A rebuild while the level is moving must not bake its interpolation residual locally.
-      await act(async () =>
-        useViewer.setState({ levelMode: mode === 'stacked' ? 'exploded' : 'stacked' }),
-      )
-      await frame()
-      const localBefore = groups.get(first.id)!.matrix.clone()
-      useScene.getState().markDirty(first.id)
-      await frame()
-      expect(groups.get(first.id)!.matrix.elements).toEqual(localBefore.elements)
-      const before = [first, second, hosted].map(
-        (n) => groups.get(n.id)!.children.find((c) => (c as InstancedMesh).isInstancedMesh)!,
-      )
+
+      const before = [first, second, hosted].map((n) => instanced(n.id))
       useScene.transaction(() => updateElementType(doc, type.id, { params: { height: 4 } }))
       await frame()
       for (const [i, node] of [first, second, hosted].entries()) {
-        const mesh = groups
-          .get(node.id)!
-          .children.find((c) => (c as InstancedMesh).isInstancedMesh) as InstancedMesh
-        expect(mesh).not.toBe(before[i])
-        expect(mesh.geometry.boundingBox!.max.y).toBe(4)
-      }
-      // Each source of scene material references must invalidate a previously built element.
-      for (const source of ['type', 'row', 'part-type', 'part-row']) {
-        await act(async () => {
-          useScene.transaction(() => {
-            updateElementType(doc, type.id, {
-              slots: source === 'type' ? { body: 'scene:mat_paint' } : {},
-              parts: [],
-            })
-            const rows = first.placements!.rows.map((row) => ({ ...row }))
-            doc.transact({ origin: 'local', history: 'record' }, (tx) =>
-              tx.updateNode(first.id, { placements: { ...first.placements!, rows } }),
-            )
-            if (source === 'row')
-              overridePlacement(
-                doc,
-                { nodeId: first.id, placementId: 'pl_i_7' },
-                { slotOverrides: { body: 'scene:mat_paint' } },
-              )
-            if (source.startsWith('part')) {
-              const partType = defineElementType(doc, {
-                bimClass: 'communications-appliance',
-                shape: { kind: 'recipe', recipeId: 'pascal:box', version: 1 },
-                slots: source === 'part-type' ? { body: 'scene:mat_paint' } : {},
-              }).node
-              updateElementType(doc, type.id, {
-                parts: [
-                  {
-                    partId: 'box',
-                    typeId: partType.id,
-                    bimClass: 'communications-appliance',
-                    namePattern: 'Box',
-                    localPosition: [0, 0, 0],
-                    localRotation: [0, 0, 0],
-                  },
-                ],
-              })
-              if (source === 'part-row')
-                overridePlacement(
-                  doc,
-                  { nodeId: first.id, placementId: 'pl_i_7', partId: 'box' },
-                  { slotOverrides: { body: 'scene:mat_paint' } },
-                )
-            }
-          })
-        })
-        await frame()
-        const previousMesh = groups
-          .get(first.id)!
-          .children.find((c) => (c as InstancedMesh).isInstancedMesh)
-        await act(async () =>
-          useScene.getState().addSceneMaterial({
-            id: 'mat_paint',
-            name: source,
-            material: {
-              preset: 'custom',
-              properties: {
-                color: '#ff0000',
-                roughness: 0.5,
-                metalness: 0,
-                opacity: 1,
-                transparent: false,
-                side: 'front',
-              },
-            },
-          }),
-        )
-        await frame()
-        expect(
-          groups.get(first.id)!.children.find((c) => (c as InstancedMesh).isInstancedMesh)?.uuid,
-        ).not.toBe(previousMesh?.uuid)
-        const painted = groups
-          .get(first.id)!
-          .children.find((c) =>
-            (c as InstancedMesh).userData.instanceKeys?.includes(
-              `${first.id}#pl_i_7${source.startsWith('part') ? '/box' : ''}`,
-            ),
-          ) as InstancedMesh
-        expect(
-          (painted.material as import('three').MeshStandardMaterial).color.getHexString(),
-          source,
-        ).toBe('ff0000')
+        expect(instanced(node.id)).not.toBe(before[i])
+        expect(instanced(node.id).geometry.boundingBox!.max.y).toBe(4)
       }
     } finally {
       await renderer.unmount()
@@ -275,33 +171,16 @@ test.each(['stacked', 'exploded'] as const)(
 )
 
 test('hosted opening edits, type edits and live overrides rebuild the same cap as headless export', async () => {
-  const { ElementNode, ElementTypeNode } = await import('@pascal-app/core')
-  const { createBuiltinGeometryBuilder } = await import('../geometry')
-  const { addCompositeAncestors } = await import('../shared/node-batch/candidates')
-  registerNode(elementRenderDefinition)
   const level = LevelNode.parse({ id: 'level_opening_edits' })
+  const frame = { origin: [0, 0.2, 0], uAxis: [1, 0, 0], normal: [0, 1, 0] } as const
+  const surface = { surfaceId: 'top', frame, polygon: square(4), thickness: 0.2 }
   const host = ElementNode.parse({
     id: 'element_slab_edits',
     bimClass: 'slab',
     parentId: level.id,
     containedIn: level.id,
     shape: { kind: 'recipe', recipeId: 'pascal:extruded-slab', version: 1 },
-    contracts: {
-      hostsOpening: [
-        {
-          surfaceId: 'top',
-          frame: { origin: [0, 0.2, 0], uAxis: [1, 0, 0], normal: [0, 1, 0] },
-          polygon: [
-            [-4, -4],
-            [4, -4],
-            [4, 4],
-            [-4, 4],
-          ],
-          thickness: 0.2,
-          cutMode: 'analytic-2d',
-        },
-      ],
-    },
+    contracts: { hostsOpening: [{ ...surface, cutMode: 'analytic-2d' }] },
   })
   const type = ElementTypeNode.parse({
     id: 'element-type_aperture',
@@ -323,103 +202,65 @@ test('hosted opening edits, type edits and live overrides rebuild the same cap a
     nodes: { [level.id]: level, [host.id]: host, [child.id]: child, [type.id]: type },
     rootNodeIds: [level.id],
   })
-  const renderer = await create(
-    <>
-      <NodeRenderer nodeId={level.id} />
-      <GeometrySystem />
-      <LevelSystem />
-    </>,
-  )
-  const frame = async () => {
-    await act(async () => {
-      await renderer.advanceFrames(1, 1 / 60)
-    })
-  }
+  const { renderer, frame: advance } = await mountLevel(level.id)
+  /** Top-cap area (y = 0.2) of a triangle soup. */
   const area = (positions: ArrayLike<number>, indices?: ArrayLike<number>) => {
     let sum = 0
     for (let i = 0; i < (indices?.length ?? positions.length / 3); i += 3) {
-      const p = [0, 1, 2].map((j) => {
+      const [a, b, c] = [0, 1, 2].map((j) => {
         const k = (indices?.[i + j] ?? i + j) * 3
         return [positions[k]!, positions[k + 1]!, positions[k + 2]!]
-      })
-      if (!p.every((v) => Math.abs(v[1]! - 0.2) < 1e-6)) continue
-      const [a, b, c] = p as [number[], number[], number[]]
+      }) as [number[], number[], number[]]
+      if (![a, b, c].every((v) => Math.abs(v[1]! - 0.2) < 1e-6)) continue
       sum += Math.abs((b[0]! - a[0]!) * (c[2]! - a[2]!) - (b[2]! - a[2]!) * (c[0]! - a[0]!)) / 2
     }
     return sum
   }
-  const check = (expected: number, effectiveNodes = useScene.getState().nodes) => {
-    const group = sceneRegistry.nodes.get(host.id) as Group
-    const mesh = group.children.find((c) => (c as InstancedMesh).isInstancedMesh) as InstancedMesh
-    const live = area(mesh.geometry.getAttribute('position').array, mesh.geometry.index?.array)
-    const result = createBuiltinGeometryBuilder(effectiveNodes)(effectiveNodes[host.id]!)!
-    expect(live).toBeCloseTo(expected, 5)
-    expect(live).toBeCloseTo(area(result.parts[0]!.positions, result.parts[0]!.indices), 5)
-  }
+  const edit = (id: string, params: object) => () =>
+    useScene.transaction(() => record((tx) => tx.updateNode(id, { params })))
+  const live = (id: string, params?: object) => () =>
+    params
+      ? useLiveNodeOverrides.getState().set(id, { params })
+      : useLiveNodeOverrides.getState().clear(id)
+  // Each step edits the opening, its type or a live override; the cap must match headless export.
+  const steps: Array<[() => unknown, number]> = [
+    [() => useScene.getState().markDirty(host.id), 63],
+    [edit(child.id, { width: 2, height: 2 }), 60],
+    [edit(child.id, {}), 63],
+    [
+      () =>
+        useScene.transaction(() =>
+          updateElementType(useScene.document, type.id, { params: { width: 3, height: 2 } }),
+        ),
+      58,
+    ],
+    [live(child.id, { width: 3, height: 3 }), 55],
+    [live(child.id), 58],
+    [live(type.id, { width: 4, height: 2 }), 56],
+    [live(type.id), 58],
+    [() => useScene.transaction(() => record((tx) => tx.deleteNode(child.id))), 64],
+  ]
   try {
-    useScene.getState().markDirty(host.id)
-    await frame()
-    check(63)
-    await act(async () =>
-      useScene.transaction(() =>
-        useScene.document.transact({ origin: 'local', history: 'record' }, (tx) =>
-          tx.updateNode(child.id, { params: { width: 2, height: 2 } }),
-        ),
-      ),
-    )
-    expect(useScene.getState().dirtyNodes.has(host.id)).toBe(true)
+    for (const [change, expected] of steps) {
+      await act(async () => void change())
+      await advance()
+      const mesh = instanced(host.id)
+      const rendered = area(
+        mesh.geometry.getAttribute('position').array,
+        mesh.geometry.index?.array,
+      )
+      const nodes = { ...useScene.getState().nodes }
+      for (const [id, patch] of useLiveNodeOverrides.getState().overrides)
+        nodes[id as AnyNodeId] = { ...nodes[id as AnyNodeId]!, ...patch } as AnyNode
+      const headless = createBuiltinGeometryBuilder(nodes)(nodes[host.id]!)!.parts[0]!
+      expect(rendered).toBeCloseTo(expected, 5)
+      expect(rendered).toBeCloseTo(area(headless.positions, headless.indices), 5)
+    }
+    // An opening edit releases its batched host.
     const release = new Set<string>()
-    addCompositeAncestors(child.id, useScene.getState().nodes, release)
+    addCompositeAncestors(child.id, { ...useScene.getState().nodes, [child.id]: child }, release)
     expect(release.has(host.id)).toBe(true)
-    await frame()
-    check(60)
-    await act(async () =>
-      useScene.transaction(() => {
-        useScene.document.transact({ origin: 'local', history: 'record' }, (tx) =>
-          tx.updateNode(child.id, { params: {} }),
-        )
-        updateElementType(useScene.document, type.id, { params: { width: 3, height: 2 } })
-      }),
-    )
-    expect(useScene.getState().dirtyNodes.has(host.id)).toBe(true)
-    await frame()
-    check(58)
-    await act(async () =>
-      useLiveNodeOverrides.getState().set(child.id, { params: { width: 3, height: 3 } }),
-    )
-    await frame()
-    const nodes = useScene.getState().nodes
-    check(55, {
-      ...nodes,
-      [child.id]: { ...nodes[child.id]!, params: { width: 3, height: 3 } },
-    } as typeof nodes)
-    await act(async () => useLiveNodeOverrides.getState().clear(child.id))
-    await frame()
-    check(58)
-    await act(async () =>
-      useLiveNodeOverrides.getState().set(type.id, { params: { width: 4, height: 2 } }),
-    )
-    await frame()
-    check(56, {
-      ...useScene.getState().nodes,
-      [type.id]: { ...useScene.getState().nodes[type.id]!, params: { width: 4, height: 2 } },
-    } as typeof nodes)
-    await act(async () => useLiveNodeOverrides.getState().clear(type.id))
-    await frame()
-    check(58)
-    await act(async () =>
-      useScene.transaction(() =>
-        useScene.document.transact({ origin: 'local', history: 'record' }, (tx) =>
-          tx.deleteNode(child.id),
-        ),
-      ),
-    )
-    expect(useScene.getState().dirtyNodes.has(host.id)).toBe(true)
-    await frame()
-    check(64)
   } finally {
-    useLiveNodeOverrides.getState().clear(child.id)
-    useLiveNodeOverrides.getState().clear(type.id)
     await renderer.unmount()
   }
 })

@@ -15,12 +15,7 @@ import type { BatchCandidate } from './types'
 /** What the WebGPU backend draws for a batch this frame: one instanced draw per merged run. */
 function drawCalls(batched: BatchedMesh, camera: PerspectiveCamera): number {
   const internals = batched as unknown as {
-    _updateDrawParameters(
-      camera: unknown,
-      geometry: unknown,
-      material: unknown,
-      format: string,
-    ): void
+    _updateDrawParameters(...args: unknown[]): void
     _mergedDrawCount: number
   }
   internals._updateDrawParameters(camera, batched.geometry, batched.material, 'merged')
@@ -37,21 +32,13 @@ test('a row of repeated chairs and tables draws once per geometry, not once per 
   const candidates: BatchCandidate[] = Array.from({ length: 100 }, (_, index) => {
     const geometry = index % 2 === 0 ? chair : table
     const nodeId = `item_${index}`
+    const mesh = new Mesh(geometry, material)
+    const matrixInLevel = new Matrix4().makeTranslation(0, 0, -2 - index)
+    const entry = { nodeId, levelId: 'level_0', mesh, geometry, material, matrixInLevel }
     return {
       nodeId,
       levelId: 'level_0',
-      entries: [
-        {
-          nodeId,
-          levelId: 'level_0',
-          mesh: new Mesh(geometry, material),
-          geometry,
-          material,
-          castShadow: false,
-          receiveShadow: false,
-          matrixInLevel: new Matrix4().makeTranslation(0, 0, -2 - index),
-        },
-      ],
+      entries: [{ ...entry, castShadow: false, receiveShadow: false }],
     }
   })
   store.join(candidates, 1)

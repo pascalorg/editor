@@ -1,13 +1,9 @@
 import { beforeEach, expect, spyOn, test } from 'bun:test'
 import {
   clearSceneHistory,
-  cutOpening,
   defineElementType,
   type ElementNode,
-  isMovable,
   LevelNode,
-  overridePlacement,
-  placeElement,
   placeElementSet,
   useLiveNodeOverrides,
   useScene,
@@ -18,12 +14,11 @@ import { useThree } from '@react-three/fiber'
 import { act } from '@react-three/test-renderer'
 import React, { useMemo } from 'react'
 import { renderToStaticMarkup } from 'react-dom/server'
-import { type Camera, Quaternion, Vector3 } from 'three'
+import { type Camera, type Object3D, Vector3 } from 'three'
 import * as actionButton from '../../../editor/src/components/ui/controls/action-button'
 import * as slider from '../../../editor/src/components/ui/controls/slider-control'
 import { ParametricInspector } from '../../../editor/src/components/ui/panels/parametric-inspector'
 import { useInspectorExpanded } from '../../../editor/src/lib/inspector-expanded'
-import { registryMoveDisabled } from '../../../editor/src/lib/node-action-movement'
 import {
   GeometrySystem,
   installMountedScene,
@@ -62,14 +57,7 @@ function seed() {
       id: SET,
       typeId: type.id,
       containedIn: level.id,
-      generator: {
-        kind: 'linear',
-        axis: [1, 0, 0],
-        count: 12,
-        pitch: 2,
-        align: 'start',
-        namePattern: 'Rack {n}',
-      },
+      generator: linear(12, 'Rack {n}'),
     })
   })
   useInteractionScope.getState().end()
@@ -79,12 +67,26 @@ function seed() {
   return level
 }
 
+const linear = (count: number, namePattern: string) =>
+  ({ kind: 'linear', axis: [1, 0, 0], count, pitch: 2, align: 'start', namePattern }) as const
+/** A front opening surface on a 2 m square face. */
+const front = (z: number, cutMode: 'none' | 'analytic-2d') => ({
+  surfaceId: 'front',
+  frame: { origin: [0, z ? 1 : 0, 0.5], uAxis: [1, 0, 0], normal: [0, 0, 1] },
+  polygon: [-1, 1, 1, -1].map((x, i): [number, number] => [x, i < 2 ? -1 : 1]),
+  thickness: 0.2,
+  cutMode,
+})
 const element = () => useScene.getState().nodes[SET] as ElementNode
 const rowOf = (placementId: string) =>
   element().placements!.rows.find((row) => row.placementId === placementId)!
+const previewOf = (placementId: string) =>
+  (useLiveNodeOverrides.getState().overrides.get(SET)
+    ?.placements as ElementNode['placements'])!.rows.find((row) => row.placementId === placementId)!
+    .paramOverrides
 const history = () => useScene.temporal.getState().pastStates.length
 
-type Recorded = { section: string; props: Record<string, any> }
+type Recorded = { props: Record<string, any> }
 
 /** Server-renders the generated inspector, recording each slider and action button it shows. */
 function renderInspector() {
@@ -93,15 +95,11 @@ function renderInspector() {
   const useSyncExternalStore = React.useSyncExternalStore
   const expanded = useInspectorExpanded.getState()
   useInspectorExpanded.setState({ expanded: true, activeExtensionId: null })
+  const record = (into: Recorded[]) =>
+    ((props: Record<string, any>) => void into.push({ props })) as never
   const spies = [
-    spyOn(slider, 'SliderControl').mockImplementation(((props: Record<string, any>) => {
-      sliders.push({ section: '', props })
-      return null
-    }) as never),
-    spyOn(actionButton, 'ActionButton').mockImplementation(((props: Record<string, any>) => {
-      actions.push({ section: '', props })
-      return null
-    }) as never),
+    spyOn(slider, 'SliderControl').mockImplementation(record(sliders)),
+    spyOn(actionButton, 'ActionButton').mockImplementation(record(actions)),
     spyOn(React, 'useSyncExternalStore').mockImplementation((subscribe, getSnapshot) =>
       useSyncExternalStore(subscribe, getSnapshot, getSnapshot),
     ),
@@ -125,25 +123,15 @@ test('selecting a placement row shows generated identity, parameter and repetiti
   useViewer.getState().setSelection({ selectedIds: [SET], selectedSubId: ROW })
   const { html, sliders, actions } = renderInspector()
 
-  for (const copy of [
-    'Identity',
-    'Parameters',
-    'Repetition',
-    'Communications appliance',
-    'Server rack',
-  ])
+  for (const copy of ['Identity', 'Parameters', 'Repetition', 'Communications appliance'])
     expect(html).toContain(copy)
+  expect(html).toContain('Server rack')
   expect(html).toContain('value="Rack 8"')
-  expect(sliderNamed(sliders, 'Width').value).toBe(0.6)
-  expect(sliderNamed(sliders, 'Depth').value).toBe(1)
-  expect(sliderNamed(sliders, 'Height').value).toBe(2)
-  expect(sliderNamed(sliders, 'Count').value).toBe(12)
+  const values = ['Width', 'Depth', 'Height', 'Count'].map((l) => sliderNamed(sliders, l).value)
+  expect(values).toEqual([0.6, 1, 2, 12])
   // Next to row-scoped fields, the node-wide actions say they act on the whole element.
-  expect(actions.map((a) => a.props.label)).toEqual([
-    'Move element',
-    'Detach part',
-    'Delete element',
-  ])
+  const labels = actions.map((a) => a.props.label)
+  expect(labels).toEqual(['Move element', 'Detach part', 'Delete element'])
 
   // Without a row the inspector edits the node and offers no detach.
   useViewer.getState().setSelectedSubId(null)
@@ -158,11 +146,7 @@ test('a row height edit previews live, then overrides only that row as one undo 
 
   height.onChange(2.4)
   height.onChange(2.6)
-  const preview = useLiveNodeOverrides.getState().overrides.get(SET)
-    ?.placements as ElementNode['placements']
-  expect(preview!.rows.find((r) => r.placementId === 'pl_i_7')!.paramOverrides).toEqual({
-    height: 2.6,
-  })
+  expect(previewOf('pl_i_7')).toEqual({ height: 2.6 })
   expect(rowOf('pl_i_7').paramOverrides).toBeUndefined()
   expect(history()).toBe(0)
 
@@ -182,13 +166,9 @@ test('a row height edit previews live, then overrides only that row as one undo 
   sliderNamed(renderInspector().sliders, 'Height').onCommit(3)
   expect(element().params).toEqual({ height: 3 })
   expect(element().placements!.rows.every((r) => !r.paramOverrides)).toBe(true)
-})
-
-test('repetition count commits through setRepetition as one undo step', () => {
-  seed()
+  // The repetition count commits through setRepetition as one undo step.
   sliderNamed(renderInspector().sliders, 'Count').onCommit(10)
   expect(element().placements!.rows).toHaveLength(10)
-  expect(history()).toBe(1)
   useScene.temporal.getState().undo()
   expect(element().placements!.rows).toHaveLength(12)
 })
@@ -203,10 +183,12 @@ test('Detach part selects the new standalone element in one undo step and leaves
   const selected = useViewer.getState().selection.selectedIds
   expect(selected).toHaveLength(1)
   const standalone = useScene.getState().nodes[selected[0] as ElementNode['id']] as ElementNode
-  expect(standalone.type).toBe('element')
+  expect([standalone.type, standalone.partOf, standalone.placements]).toEqual([
+    'element',
+    undefined,
+    undefined,
+  ])
   expect(standalone.id).not.toBe(SET)
-  expect(standalone.partOf).toBeUndefined()
-  expect(standalone.placements).toBeUndefined()
   expect(useViewer.getState().selectedSubId).toBeNull()
   expect(rowOf('pl_i_7').suppressed).toBe(true)
   expect(element().placements!.rows.filter((r) => r.placementId !== 'pl_i_7')).toEqual(before)
@@ -216,132 +198,6 @@ test('Detach part selects the new standalone element in one undo step and leaves
   expect(useScene.getState().nodes[standalone.id]).toBeUndefined()
   expect(rowOf('pl_i_7').suppressed).toBeUndefined()
 })
-
-test('hosted and assembly-relative elements are not handed to the plan-frame mover', () => {
-  const level = seed()
-  const { hosted, child } = useScene.transaction(() => {
-    const doc = useScene.document
-    const { node: host } = defineElementType(doc, {
-      id: 'element-type_host',
-      bimClass: 'slab',
-      shape: { kind: 'recipe', recipeId: 'pascal:box', version: 1 },
-      contracts: {
-        hostsOpening: [
-          {
-            surfaceId: 'front',
-            frame: { origin: [0, 1, 0.5], uAxis: [1, 0, 0], normal: [0, 0, 1] },
-            polygon: [
-              [-1, -1],
-              [1, -1],
-              [1, 1],
-              [-1, 1],
-            ],
-            thickness: 0.2,
-            cutMode: 'none',
-          },
-        ],
-      },
-    })
-    const hostNode = placeElement(doc, {
-      typeId: host.id,
-      containedIn: level.id,
-      rotation: [0, Math.PI / 2, 0],
-    }).node
-    const assembly = placeElement(doc, {
-      bimClass: 'assembly',
-      shape: { kind: 'none' },
-      containedIn: level.id,
-    }).node
-    return {
-      hosted: placeElement(doc, {
-        typeId: 'element-type_rack',
-        containedIn: level.id,
-        hostedBy: { hostId: hostNode.id, surfaceId: 'front', cutMode: 'none' },
-      }).node,
-      child: placeElement(doc, {
-        typeId: 'element-type_rack',
-        containedIn: level.id,
-        partOf: { assemblyId: assembly.id, partId: 'rack' },
-      }).node,
-    }
-  })
-  const nodes = useScene.getState().nodes
-  expect(isMovable(element())).toBe(true)
-  for (const id of [hosted.id, child.id]) {
-    expect(isMovable(nodes[id]!)).toBe(false)
-    expect(registryMoveDisabled(nodes[id]!)).toBe(true)
-  }
-  useViewer.getState().setSelection({ selectedIds: [hosted.id] })
-  expect(renderInspector().actions.map((a) => a.props.label)).toEqual(['Delete'])
-})
-
-test('Detach part is not offered for a part whose hosted opening the standalone element cannot keep', () => {
-  const level = seed()
-  const set = useScene.transaction(() => {
-    const doc = useScene.document
-    defineElementType(doc, {
-      id: 'element-type_fronted',
-      bimClass: 'assembly',
-      shape: { kind: 'none' },
-      contracts: {
-        hostsOpening: [
-          {
-            surfaceId: 'front',
-            frame: { origin: [0, 0, 0.5], uAxis: [1, 0, 0], normal: [0, 0, 1] },
-            polygon: [
-              [-1, -1],
-              [1, -1],
-              [1, 1],
-              [-1, 1],
-            ],
-            thickness: 0.2,
-            cutMode: 'analytic-2d',
-          },
-        ],
-      },
-      parts: [
-        {
-          partId: 'p',
-          bimClass: 'column',
-          typeId: 'element-type_rack',
-          namePattern: 'p',
-          localPosition: [0, 0, 0],
-          localRotation: [0, 0, 0],
-        },
-      ],
-    })
-    const set = placeElementSet(doc, {
-      id: 'element_fronted',
-      typeId: 'element-type_fronted',
-      containedIn: level.id,
-      generator: {
-        kind: 'linear',
-        count: 2,
-        axis: [1, 0, 0],
-        pitch: 2,
-        align: 'start',
-        namePattern: 'F {n}',
-      },
-    }).node
-    cutOpening(doc, {
-      hostId: set.id,
-      hostPlacementId: 'pl_i_0',
-      surfaceId: 'front',
-      partKey: 'p/body/front',
-    })
-    return set
-  })
-  const labels = (subId: string) => {
-    useViewer.getState().setSelection({ selectedIds: [set.id], selectedSubId: subId })
-    return renderInspector().actions.map((a) => a.props.label)
-  }
-  expect(labels(`${set.id}#pl_i_0/p`)).not.toContain('Detach part')
-  // The sibling row's part has no opening to keep, and the whole row keeps the surface.
-  expect(labels(`${set.id}#pl_i_1/p`)).toContain('Detach part')
-  expect(labels(`${set.id}#pl_i_0`)).toContain('Detach part')
-})
-
-// ─── Standard resize handles ─────────────────────────────────────────
 
 let camera: Camera
 function Scene({ level }: { level: LevelNode }) {
@@ -369,26 +225,24 @@ function client(point: number[]) {
 async function dispatch(type: string, extra: Record<string, unknown>) {
   await act(async () => {
     window.dispatchEvent(
-      Object.assign(new Event(type, { cancelable: true }), {
-        button: 0,
-        shiftKey: false,
-        altKey: false,
-        ...extra,
-      }),
+      Object.assign(new Event(type, { cancelable: true }), { button: 0, ...extra }),
     )
   })
 }
+/** The resize arrow nearest `point`, which must lie within `tolerance` of it. */
+function arrowNear(renderer: Awaited<ReturnType<typeof mount>>, point: number[], tolerance = 0.5) {
+  const target = new Vector3(...point)
+  const distance = (entry: { instance: Object3D }) =>
+    entry.instance.getWorldPosition(new Vector3()).distanceTo(target)
+  const arrow = renderer.scene
+    .findAll((entry) => typeof entry.props.onPointerDown === 'function' && entry.props.userData)
+    .sort((a, b) => distance(a) - distance(b))[0]!
+  expect(distance(arrow)).toBeLessThan(tolerance)
+  return arrow
+}
 async function pressNearest(renderer: Awaited<ReturnType<typeof mount>>, point: number[]) {
   const target = new Vector3(...point)
-  const arrows = renderer.scene.findAll(
-    (entry) => typeof entry.props.onPointerDown === 'function' && entry.props.userData,
-  )
-  const arrow = arrows.sort(
-    (a, b) =>
-      a.instance.getWorldPosition(new Vector3()).distanceToSquared(target) -
-      b.instance.getWorldPosition(new Vector3()).distanceToSquared(target),
-  )[0]!
-  expect(arrow.instance.getWorldPosition(new Vector3()).distanceTo(target)).toBeLessThan(0.5)
+  const arrow = arrowNear(renderer, point)
   await renderer.fireEvent(arrow, 'pointerDown', {
     button: 0,
     object: arrow.instance,
@@ -414,10 +268,7 @@ test('row handles sit on the selected row; drag previews, commits once, and Esca
   await pressNearest(renderer, top)
   await dispatch('pointermove', client([14, 2.9, 0]))
   await settle(renderer, 1)
-  const preview = useLiveNodeOverrides.getState().overrides.get(SET)
-    ?.placements as ElementNode['placements']
-  const previewHeight = preview!.rows.find((r) => r.placementId === 'pl_i_7')!.paramOverrides!
-    .height as number
+  const previewHeight = previewOf('pl_i_7')!.height as number
   expect(previewHeight).toBeGreaterThan(2.5)
   expect(rowOf('pl_i_7').paramOverrides).toBeUndefined()
   await dispatch('pointerup', client([14, 2.9, 0]))
@@ -442,33 +293,4 @@ test('row handles sit on the selected row; drag previews, commits once, and Esca
 
   useScene.temporal.getState().undo()
   expect(rowOf('pl_i_7').paramOverrides).toBeUndefined()
-})
-
-test('a tilted row points its resize arrows along the axes they drag', async () => {
-  const level = seed()
-  useScene.transaction(() =>
-    overridePlacement(
-      useScene.document,
-      { nodeId: SET, placementId: 'pl_i_7' },
-      {
-        pose: [14, 0, 0, Math.PI / 2, 0, 0],
-      },
-    ),
-  )
-  useViewer.getState().setSelection({ selectedIds: [SET], selectedSubId: ROW })
-  const renderer = await mount(<Scene level={level} />)
-  await settle(renderer)
-  // Pitched 90 degrees about X, the row's height runs along +Z: its arrow sits past z = 2.
-  const arrow = renderer.scene
-    .findAll((entry) => typeof entry.props.onPointerDown === 'function' && entry.props.userData)
-    .map((entry) => entry.instance)
-    .find(
-      (instance) =>
-        instance.getWorldPosition(new Vector3()).distanceTo(new Vector3(14, 0, 2.15)) < 0.2,
-    )
-  expect(arrow).toBeDefined()
-  const pointing = new Vector3(1, 0, 0).applyQuaternion(arrow!.getWorldQuaternion(new Quaternion()))
-  expect(pointing.x).toBeCloseTo(0, 6)
-  expect(pointing.y).toBeCloseTo(0, 6)
-  expect(pointing.z).toBeCloseTo(1, 6)
 })

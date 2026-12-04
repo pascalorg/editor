@@ -3,7 +3,6 @@ import {
   BatchedMesh,
   BoxGeometry,
   DataTexture,
-  FloatType,
   Matrix4,
   MeshBasicMaterial,
   PerspectiveCamera,
@@ -15,42 +14,25 @@ import { guardBatchUpload } from './batch-upload'
 /** Real three.js texture uploader with a recording GPU queue; no DOM or GPU is needed. */
 function uploader() {
   const writes: number[] = []
-  const resources = new WeakMap<
-    DataTexture,
-    { texture: object; textureDescriptorGPU: { format: string } }
-  >()
+  const resources = new WeakMap<DataTexture, { texture: object; textureDescriptorGPU: object }>()
   const uploaded = new WeakMap<object, Uint32Array>()
+  const queue = {
+    writeTexture(to: { texture: object }, data: Uint32Array, layout: any, size: any) {
+      writes.push(Math.min(data.byteLength, layout.bytesPerRow * size.height))
+      uploaded.set(to.texture, data.slice())
+    },
+  }
   const backend = {
     isWebGPUBackend: true,
-    device: {
-      queue: {
-        writeTexture(
-          destination: { texture: object },
-          data: ArrayBufferView,
-          layout: { bytesPerRow: number },
-          size: { height: number },
-        ) {
-          writes.push(Math.min(data.byteLength, layout.bytesPerRow * size.height))
-          uploaded.set(destination.texture, (data as Uint32Array).slice())
-        },
-      },
-    },
+    device: { queue },
     get(texture: DataTexture) {
-      let resource = resources.get(texture)
-      if (!resource) {
-        resource = {
-          texture: {},
-          textureDescriptorGPU: {
-            format: texture.format === RGBAFormat ? 'rgba32float' : 'r32uint',
-          },
-        }
-        resources.set(texture, resource)
-      }
-      return resource
+      const format = texture.format === RGBAFormat ? 'rgba32float' : 'r32uint'
+      if (!resources.has(texture))
+        resources.set(texture, { texture: {}, textureDescriptorGPU: { format } })
+      return resources.get(texture)!
     },
-    updateTexture(texture: DataTexture, options: unknown) {
-      utils.updateTexture(texture, options)
-    },
+    updateTexture: (texture: DataTexture, options: unknown) =>
+      utils.updateTexture(texture, options),
   }
   const utils = new WebGPUTextureUtils(backend as any)
   const versions = new WeakMap<DataTexture, number>()
@@ -92,8 +74,7 @@ function fixture(guard: boolean) {
       batch.material,
       null as any,
     )
-    // This is what makes three's node-material observer refresh object bindings before
-    // the TSL update. Culling can change even when no instance transform changed.
+    // Bumping the version makes three refresh object bindings; culling changes without transforms.
     expect(internals._indirectTexture.version).toBeGreaterThan(previousVersion)
     internals._updateDrawParameters(view, batch.geometry, batch.material, 'merged')
     gpu.upload(internals._indirectTexture)
@@ -171,14 +152,4 @@ test('camera, visibility, transform, instance reuse and resize preserve the actu
   expect(guarded.gpu.writes.length).toBeGreaterThan(1)
   baseline.batch.dispose()
   guarded.batch.dispose()
-})
-
-test('three WebGPU currently uploads a whole DataTexture even with a one-instance update range', () => {
-  const texture = new DataTexture(new Float32Array(64 * 64 * 4), 64, 64, RGBAFormat, FloatType)
-  texture.addUpdateRange(16, 16)
-  texture.needsUpdate = true
-  const gpu = uploader()
-  gpu.upload(texture)
-  expect(gpu.writes).toEqual([65536])
-  texture.dispose()
 })

@@ -1,4 +1,4 @@
-import { afterAll, afterEach, beforeAll, describe, expect, test } from 'bun:test'
+import { afterAll, afterEach, beforeAll, expect, test } from 'bun:test'
 import {
   type AnyNode,
   type AnyNodeDefinition,
@@ -8,6 +8,7 @@ import {
   DoorNode,
   LevelNode,
   nodeRegistry,
+  type PaintCapability,
   RoofNode,
   RoofSegmentNode,
   SlabNode,
@@ -38,6 +39,7 @@ import {
   Group,
   Mesh,
   MeshBasicMaterial,
+  type Object3D,
   PerspectiveCamera,
   Raycaster,
   Vector3,
@@ -62,9 +64,9 @@ import {
 } from './candidates'
 import { NodeBatchStore } from './store'
 import { resetNodeBatchState } from './system'
-import type { BatchCandidate } from './types'
 
-function countBatchedDraws(level: Group, camera: PerspectiveCamera): number {
+function countBatchedDraws(level: Object3D, camera: PerspectiveCamera): number {
+  camera.updateMatrixWorld()
   let draws = 0
   for (const object of level.children) {
     const batch = object as BatchedMesh & {
@@ -80,24 +82,7 @@ function countBatchedDraws(level: Group, camera: PerspectiveCamera): number {
   return draws
 }
 
-function registerTree(id: string, type: string, object: Group | Mesh) {
-  sceneRegistry.nodes.set(id as AnyNodeId, object)
-  let set = sceneRegistry.byType[type]
-  if (!set) {
-    set = new Set()
-    sceneRegistry.byType[type] = set
-  }
-  set.add(id)
-}
-
-function cleanupRegistry(ids: Array<[string, string]>) {
-  for (const [id, type] of ids) {
-    revealBatchedNode(id)
-    sceneRegistry.nodes.delete(id as AnyNodeId)
-    sceneRegistry.byType[type]?.delete(id)
-  }
-}
-
+const cleanup: Array<() => void> = []
 let restoreRegistry: (() => void) | null = null
 
 beforeAll(() => {
@@ -106,892 +91,309 @@ beforeAll(() => {
     if (!nodeRegistry.get(def.kind)) nodeRegistry._register(def as AnyNodeDefinition)
   }
 })
-
-afterAll(() => {
-  restoreRegistry?.()
-  restoreRegistry = null
-})
-
+afterAll(() => restoreRegistry?.())
 afterEach(() => {
+  for (const fn of cleanup.splice(0).reverse()) fn()
   useLiveNodeOverrides.getState().clearAll()
   useLiveTransforms.getState().clearAll()
-  const interactive = useInteractive.getState()
-  for (const id of Object.keys(interactive.doorAnimations)) {
-    interactive.cancelDoorAnimation(id as AnyNodeId)
-  }
-  for (const id of Object.keys(interactive.windowAnimations)) {
-    interactive.cancelWindowAnimation(id as AnyNodeId)
-  }
+  const { doorAnimations, windowAnimations, ...interactive } = useInteractive.getState()
+  for (const id of Object.keys(doorAnimations)) interactive.cancelDoorAnimation(id as AnyNodeId)
+  for (const id of Object.keys(windowAnimations)) interactive.cancelWindowAnimation(id as AnyNodeId)
   resetNodeBatchState()
   clearMaterialCache()
 })
 
-describe('wave 4 door batching, paint identity, release, and animation', () => {
-  test('repeated doors across walls and roof segments collapse draws into shared batches', () => {
-    const levelNode = LevelNode.parse({})
-    const wall = WallNode.parse({
-      parentId: levelNode.id,
-      start: [0, 0],
-      end: [20, 0],
-      thickness: 0.2,
-      height: 2.8,
+/** Seeds the scene and registers each object under its node; unparented objects join the level. */
+function mount(nodes: AnyNode[], objects: Record<string, Object3D>) {
+  useScene.setState({
+    nodes: Object.fromEntries(nodes.map((n) => [n.id, n])) as Record<AnyNodeId, AnyNode>,
+  })
+  const level = new Group()
+  const byId = new Map(nodes.map((n) => [n.id, n]))
+  for (const [id, object] of [[nodes[0]!.id, level] as const, ...Object.entries(objects)]) {
+    const type = byId.get(id as AnyNodeId)!.type
+    if (object !== level && !object.parent) level.add(object)
+    sceneRegistry.nodes.set(id as AnyNodeId, object)
+    sceneRegistry.byType[type] ??= new Set()
+    sceneRegistry.byType[type]!.add(id)
+    cleanup.push(() => {
+      revealBatchedNode(id)
+      sceneRegistry.nodes.delete(id as AnyNodeId)
+      sceneRegistry.byType[type]?.delete(id)
+      if (object !== level) disposeObject3DResources(object)
     })
-    const roof = RoofNode.parse({ parentId: levelNode.id, position: [0, 2.8, 0] })
-    const segment = RoofSegmentNode.parse({
-      parentId: roof.id,
-      width: 10,
-      depth: 8,
-      pitch: 30,
-      wallHeight: 0.4,
+  }
+  level.updateMatrixWorld(true)
+  const store = new NodeBatchStore(() => level)
+  cleanup.push(() => store.disposeAll())
+  return { level, store }
+}
+
+/** A door or window root as the renderer mounts it: hidden hitbox mesh carrying merged parts. */
+const hitbox = (w: number, h: number, d: number) =>
+  new Mesh(new BoxGeometry(w, h, d), new MeshBasicMaterial({ visible: false }))
+function opening(node: DoorNode | WindowNode) {
+  const root = hitbox(node.width, node.height, 0.2)
+  root.position.set(...node.position)
+  const args = { deps: { wallThickness: 0.2 }, detail: 'high', depsVersion: 't' } as const
+  const plain =
+    node.type === 'door'
+      ? buildPlainDoorGeometry({ node, ...args })
+      : buildPlainWindowGeometry({ node, ...args })
+  root.add(...plainGeometryToObject3D(plain, node.id).children)
+  root.traverse((obj) => obj !== root && obj.layers.enable(SCENE_LAYER))
+  // The wall cutout proxy is what a paint ray hits once the batch hides the parts.
+  root.add(Object.assign(hitbox(node.width, node.height, 0.25), { name: 'cutout' }))
+  return root
+}
+
+function column(node: ColumnNode) {
+  const root = new Group()
+  root.position.set(...node.position)
+  const body = new Group()
+  body.name = 'column-body'
+  const plain = buildPlainColumnGeometry({ node, deps: {}, detail: 'high', depsVersion: 't' })
+  body.add(...plainGeometryToObject3D(plain, node.id).children)
+  body.traverse((obj) => obj.layers.enable(SCENE_LAYER))
+  root.add(body)
+  return root
+}
+
+function batchAll(ids: string[], level: Object3D, store: NodeBatchStore) {
+  let sourceMeshes = 0
+  const candidates = ids.map((id) => {
+    const candidate = collectBatchCandidate(id)
+    expect(candidate).not.toBeNull()
+    sceneRegistry.nodes.get(id as AnyNodeId)!.traverse((obj) => {
+      if (obj instanceof Mesh && (obj.material as MeshBasicMaterial).visible) sourceMeshes++
     })
+    return candidate!
+  })
+  const joined = store.join(candidates, 3).length
+  for (const candidate of candidates) hideBatchedNode(candidate)
+  const camera = new PerspectiveCamera(50, 1, 0.1, 100)
+  camera.position.set(10, 5, 20)
+  camera.lookAt(10, 1, 0)
+  return { sourceMeshes, joined, draws: countBatchedDraws(level, camera) }
+}
 
-    const doors = [
-      ...Array.from({ length: 8 }, (_, i) =>
-        DoorNode.parse({
-          parentId: wall.id,
-          position: [2 + i * 2, 1.05, 0],
-          doorType: 'hinged',
-          width: 0.9,
-          height: 2.1,
-        }),
-      ),
-      ...Array.from({ length: 2 }, (_, i) =>
-        DoorNode.parse({
-          parentId: segment.id,
-          roofSegmentId: segment.id,
-          position: [-2 + i * 4, 1.05, 4],
-          doorType: 'hinged',
-          width: 0.9,
-          height: 2.1,
-        }),
-      ),
-    ]
-    wall.children = doors.slice(0, 8).map((d) => d.id)
-    segment.children = doors.slice(8).map((d) => d.id)
-    roof.children = [segment.id]
-    levelNode.children = [wall.id, roof.id]
-
-    const nodes = Object.fromEntries(
-      [levelNode, wall, roof, segment, ...doors].map((n) => [n.id, n]),
-    ) as Record<AnyNodeId, AnyNode>
-    useScene.setState({ nodes })
-
-    const levelGroup = new Group()
-    const wallGroup = new Group()
-    const roofGroup = new Group()
-    const segmentGroup = new Group()
-    levelGroup.add(wallGroup, roofGroup)
-    roofGroup.add(segmentGroup)
-
-    const registered: Array<[string, string]> = [
-      [levelNode.id, 'level'],
-      [wall.id, 'wall'],
-      [roof.id, 'roof'],
-      [segment.id, 'roof-segment'],
-    ]
-    registerTree(levelNode.id, 'level', levelGroup)
-    registerTree(wall.id, 'wall', wallGroup)
-    registerTree(roof.id, 'roof', roofGroup)
-    registerTree(segment.id, 'roof-segment', segmentGroup)
-
-    const doorObjects: Mesh[] = []
-    let sourceMeshes = 0
-    for (const door of doors) {
-      const root = new Mesh(
-        new BoxGeometry(0.9, 2.1, 0.2),
-        new MeshBasicMaterial({ visible: false }),
+test.each([
+  {
+    // Doors on walls and on roof segments share one level-scoped batch.
+    kind: 'door',
+    expected: { sourceMeshes: 40, joined: 40, draws: 4 },
+    scene: () => {
+      const level = LevelNode.parse({})
+      const wall = WallNode.parse({ parentId: level.id, start: [0, 0], end: [20, 0] })
+      const roof = RoofNode.parse({ parentId: level.id, position: [0, 2.8, 0] })
+      const segment = RoofSegmentNode.parse({ parentId: roof.id, width: 10, depth: 8 })
+      const doors = Array.from({ length: 10 }, (_, i) =>
+        i < 8
+          ? DoorNode.parse({ parentId: wall.id, position: [2 + i * 2, 1.05, 0] })
+          : DoorNode.parse({
+              parentId: segment.id,
+              roofSegmentId: segment.id,
+              position: [-2 + (i - 8) * 4, 1.05, 4],
+            }),
       )
-      root.position.set(...door.position)
-      const plain = buildPlainDoorGeometry({
-        node: door,
-        deps: { wallThickness: 0.2 },
-        detail: 'high',
-        depsVersion: 't',
-      })
-      const built = plainGeometryToObject3D(plain, door.id)
-      for (const child of [...built.children]) root.add(child)
-      root.traverse((obj) => {
-        if (obj instanceof Mesh && obj !== root) {
-          obj.layers.enable(SCENE_LAYER)
-          sourceMeshes += 1
-        }
-      })
-      if (door.roofSegmentId) segmentGroup.add(root)
-      else wallGroup.add(root)
-      registerTree(door.id, 'door', root)
-      registered.push([door.id, 'door'])
-      doorObjects.push(root)
-    }
-    levelGroup.updateMatrixWorld(true)
-
-    const store = new NodeBatchStore((id) => (id === levelNode.id ? levelGroup : undefined))
-    try {
-      const candidates: BatchCandidate[] = []
-      for (const door of doors) {
-        const candidate = collectBatchCandidate(door.id)
-        expect(candidate).not.toBeNull()
-        candidates.push(candidate!)
-      }
-      // All 10 doors (8 wall-hosted + 2 roof-segment-hosted) qualify under level scope.
-      expect(candidates).toHaveLength(10)
-
-      const joined = store.join(candidates, 3)
-      expect(joined.length).toBeGreaterThanOrEqual(30)
-      for (const candidate of candidates) hideBatchedNode(candidate)
-
-      const camera = new PerspectiveCamera(50, 1, 0.1, 100)
-      camera.position.set(10, 5, 20)
-      camera.lookAt(10, 1, 0)
-      camera.updateMatrixWorld()
-
-      const batchedDraws = countBatchedDraws(levelGroup, camera)
-      // 10 identical doors (panel + frame + hardware = 40+ merged parts -> 4 draws total,
-      // compared to 40 unbatched source draws and 300+ pre-Wave-4 meshes).
-      expect(sourceMeshes).toBeLessThanOrEqual(50)
-      expect(batchedDraws).toBeLessThanOrEqual(5)
-    } finally {
-      store.disposeAll()
-      cleanupRegistry(registered)
-      for (const obj of doorObjects) disposeObject3DResources(obj)
-    }
-  })
-
-  test('door paint identity, preview release, live host override, and animation exclusion work', () => {
-    const levelNode = LevelNode.parse({})
-    const wall = WallNode.parse({
-      parentId: levelNode.id,
-      start: [0, 0],
-      end: [6, 0],
-      thickness: 0.2,
-      height: 2.8,
-    })
-    const door = DoorNode.parse({
-      parentId: wall.id,
-      position: [3, 1.05, 0],
-      doorType: 'hinged',
-      width: 0.9,
-      height: 2.1,
-    })
-    wall.children = [door.id]
-    levelNode.children = [wall.id]
-    useScene.setState({
-      nodes: {
-        [levelNode.id]: levelNode,
-        [wall.id]: wall,
-        [door.id]: door,
-      } as Record<AnyNodeId, AnyNode>,
-    })
-
-    const levelGroup = new Group()
-    const wallGroup = new Group()
-    levelGroup.add(wallGroup)
-    const root = new Mesh(new BoxGeometry(0.9, 2.1, 0.2), new MeshBasicMaterial({ visible: false }))
-    root.position.set(...door.position)
-    const plain = buildPlainDoorGeometry({
-      node: door,
-      deps: { wallThickness: 0.2 },
-      detail: 'high',
-      depsVersion: 't',
-    })
-    const built = plainGeometryToObject3D(plain, door.id)
-    for (const child of [...built.children]) root.add(child)
-    // Add cutout proxy so resolveSlotByReRaycast exercises the exact live paint path.
-    const cutout = new Mesh(
-      new BoxGeometry(0.9, 2.1, 0.25),
-      new MeshBasicMaterial({ visible: false }),
-    )
-    cutout.name = 'cutout'
-    root.add(cutout)
-    wallGroup.add(root)
-    levelGroup.updateMatrixWorld(true)
-
-    const registered: Array<[string, string]> = [
-      [levelNode.id, 'level'],
-      [wall.id, 'wall'],
-      [door.id, 'door'],
-    ]
-    registerTree(levelNode.id, 'level', levelGroup)
-    registerTree(wall.id, 'wall', wallGroup)
-    registerTree(door.id, 'door', root)
-
-    try {
-      // 1. Re-raycast paint identity resolves panel slot even when source meshes are draw-hidden by batching.
-      const doorCandidate = collectBatchCandidate(door.id)
-      expect(doorCandidate).not.toBeNull()
-      hideBatchedNode(doorCandidate!)
-      const ray = new Raycaster(new Vector3(3, 1.05, 2), new Vector3(0, 0, -1))
-      const resolved = doorPaint.resolveRole({
-        node: door,
-        hit: { object: cutout, point: new Vector3(3, 1.05, 0.12) } as never,
-        ray: ray.ray,
-        root,
-      })
-      expect(resolved).toBe('panel')
-      revealBatchedNode(door.id)
-
-      // 2. Paint hover preview releases the door from batching and restores cleanly.
-      expect(collectBatchCandidate(door.id)).not.toBeNull()
-      const restore = doorPaint.applyPreview!({
-        node: door,
-        role: 'panel',
-        material: { properties: { color: '#336699' } },
-        materialPreset: undefined,
-        root,
-      })
-      expect(restore).not.toBeNull()
-      expect(isSlotPaintPreviewActive(door.id)).toBe(true)
-      expect(collectBatchCandidate(door.id)).toBeNull()
-      restore!()
-      expect(isSlotPaintPreviewActive(door.id)).toBe(false)
-      expect(collectBatchCandidate(door.id)).not.toBeNull()
-
-      // 3. Live transform release on door & host wall override release.
-      useLiveTransforms.getState().set(door.id, { position: [3.2, 1.05, 0] })
-      expect(collectBatchCandidate(door.id)).toBeNull()
-      useLiveTransforms.getState().clearAll()
-      expect(collectBatchCandidate(door.id)).not.toBeNull()
-
-      useLiveNodeOverrides.getState().set(wall.id, { thickness: 0.3 })
-      const tinted = collectTintedNodes(new Set([wall.id, door.id]))
-      expect(tinted.has(door.id)).toBe(true)
-      useLiveNodeOverrides.getState().clearAll()
-
-      // 4. Door animation excludes door from batching until cancelled.
-      useInteractive.getState().startDoorAnimation(door.id, {
-        field: 'swingAngle',
-        from: 0,
-        to: Math.PI / 2,
-        startedAt: 0,
-        durationMs: 300,
-        persist: false,
-      })
-      expect(collectBatchCandidate(door.id)).toBeNull()
-      useInteractive.getState().cancelDoorAnimation(door.id)
-      expect(collectBatchCandidate(door.id)).not.toBeNull()
-    } finally {
-      cleanupRegistry(registered)
-      disposeObject3DResources(root)
-    }
-  })
-})
-
-describe('wave 4 window batching, paint identity, release, and animation', () => {
-  test('wall-hosted and level-hosted windows batch together and collapse opaque draws', () => {
-    const levelNode = LevelNode.parse({})
-    const wall = WallNode.parse({
-      parentId: levelNode.id,
-      start: [0, 0],
-      end: [20, 0],
-      thickness: 0.2,
-      height: 3.0,
-    })
-    const windows = [
-      ...Array.from({ length: 6 }, (_, i) =>
+      return { nodes: [level, wall, roof, segment, ...doors], items: doors, build: opening }
+    },
+  },
+  {
+    // Frames and sills of wall- and level-hosted windows join; glass stays transparent.
+    kind: 'window',
+    expected: { sourceMeshes: 30, joined: 20, draws: 2 },
+    scene: () => {
+      const level = LevelNode.parse({})
+      const wall = WallNode.parse({ parentId: level.id, start: [0, 0], end: [20, 0] })
+      const windows = Array.from({ length: 10 }, (_, i) =>
         WindowNode.parse({
-          parentId: wall.id,
-          position: [2 + i * 2.5, 1.4, 0],
+          parentId: i < 6 ? wall.id : level.id,
+          position: [2 + (i % 6) * 2.5, i < 6 ? 1.4 : 4.2, 0],
           windowType: 'fixed',
-          width: 1.2,
-          height: 1.4,
           columnRatios: [1, 1, 1],
           rowRatios: [1, 1],
         }),
-      ),
-      ...Array.from({ length: 4 }, (_, i) =>
-        WindowNode.parse({
-          parentId: levelNode.id,
-          position: [2 + i * 2.5, 4.2, 0],
-          windowType: 'fixed',
-          width: 1.2,
-          height: 1.4,
-          columnRatios: [1, 1, 1],
-          rowRatios: [1, 1],
-        }),
-      ),
-    ]
-    wall.children = windows.slice(0, 6).map((w) => w.id)
-    levelNode.children = [wall.id, ...windows.slice(6).map((w) => w.id)]
-
-    const nodes = Object.fromEntries([levelNode, wall, ...windows].map((n) => [n.id, n])) as Record<
-      AnyNodeId,
-      AnyNode
-    >
-    useScene.setState({ nodes })
-
-    const levelGroup = new Group()
-    const wallGroup = new Group()
-    levelGroup.add(wallGroup)
-
-    const registered: Array<[string, string]> = [
-      [levelNode.id, 'level'],
-      [wall.id, 'wall'],
-    ]
-    registerTree(levelNode.id, 'level', levelGroup)
-    registerTree(wall.id, 'wall', wallGroup)
-
-    const winObjects: Mesh[] = []
-    let sourceMeshes = 0
-    for (const win of windows) {
-      const root = new Mesh(
-        new BoxGeometry(1.2, 1.4, 0.2),
-        new MeshBasicMaterial({ visible: false }),
       )
-      root.position.set(...win.position)
-      const plain = buildPlainWindowGeometry({
-        node: win,
-        deps: { wallThickness: 0.2 },
-        detail: 'high',
-        depsVersion: 't',
-      })
-      const built = plainGeometryToObject3D(plain, win.id)
-      for (const child of [...built.children]) root.add(child)
-      root.traverse((obj) => {
-        if (obj instanceof Mesh && obj !== root) {
-          obj.layers.enable(SCENE_LAYER)
-          sourceMeshes += 1
-        }
-      })
-      if (win.parentId === wall.id) wallGroup.add(root)
-      else levelGroup.add(root)
-      registerTree(win.id, 'window', root)
-      registered.push([win.id, 'window'])
-      winObjects.push(root)
-    }
-    levelGroup.updateMatrixWorld(true)
-
-    const store = new NodeBatchStore((id) => (id === levelNode.id ? levelGroup : undefined))
-    try {
-      const candidates: BatchCandidate[] = []
-      for (const win of windows) {
-        const candidate = collectBatchCandidate(win.id)
-        expect(candidate).not.toBeNull()
-        candidates.push(candidate!)
-      }
-      // All 10 windows (6 wall-hosted + 4 level-hosted) qualify under level scope.
-      expect(candidates).toHaveLength(10)
-
-      const joined = store.join(candidates, 3)
-      // Frame + sill opaque parts across all 10 windows join (20 instances); glass stays transparent.
-      expect(joined.length).toBe(20)
-      for (const c of candidates) hideBatchedNode(c)
-
-      const camera = new PerspectiveCamera(50, 1, 0.1, 100)
-      camera.position.set(10, 5, 20)
-      camera.lookAt(10, 2, 0)
-      camera.updateMatrixWorld()
-
-      // 10 windows * 3 merged meshes (frame + glass + sill) = 30 source meshes (vs 150+ pre-Wave-4).
-      expect(sourceMeshes).toBe(30)
-      // 20 opaque frame + sill instances collapse into 2 BatchedMesh draws.
-      expect(countBatchedDraws(levelGroup, camera)).toBe(2)
-    } finally {
-      store.disposeAll()
-      cleanupRegistry(registered)
-      for (const obj of winObjects) disposeObject3DResources(obj)
-    }
-  })
-
-  test('window paint identity, preview release, host wall override, and animation exclusion work', () => {
-    const levelNode = LevelNode.parse({})
-    const wall = WallNode.parse({
-      parentId: levelNode.id,
-      start: [0, 0],
-      end: [6, 0],
-      thickness: 0.2,
-      height: 3.0,
-    })
-    const win = WindowNode.parse({
-      parentId: wall.id,
-      position: [3, 1.4, 0],
-      windowType: 'casement',
-      width: 1.2,
-      height: 1.4,
-    })
-    wall.children = [win.id]
-    levelNode.children = [wall.id]
-    useScene.setState({
-      nodes: {
-        [levelNode.id]: levelNode,
-        [wall.id]: wall,
-        [win.id]: win,
-      } as Record<AnyNodeId, AnyNode>,
-    })
-
-    const levelGroup = new Group()
-    const wallGroup = new Group()
-    levelGroup.add(wallGroup)
-    const root = new Mesh(new BoxGeometry(1.2, 1.4, 0.2), new MeshBasicMaterial({ visible: false }))
-    root.position.set(...win.position)
-    const plain = buildPlainWindowGeometry({
-      node: win,
-      deps: { wallThickness: 0.2 },
-      detail: 'high',
-      depsVersion: 't',
-    })
-    const built = plainGeometryToObject3D(plain, win.id)
-    for (const child of [...built.children]) root.add(child)
-    const cutout = new Mesh(
-      new BoxGeometry(1.2, 1.4, 0.25),
-      new MeshBasicMaterial({ visible: false }),
-    )
-    cutout.name = 'cutout'
-    root.add(cutout)
-    wallGroup.add(root)
-    levelGroup.updateMatrixWorld(true)
-
-    const registered: Array<[string, string]> = [
-      [levelNode.id, 'level'],
-      [wall.id, 'wall'],
-      [win.id, 'window'],
-    ]
-    registerTree(levelNode.id, 'level', levelGroup)
-    registerTree(wall.id, 'wall', wallGroup)
-    registerTree(win.id, 'window', root)
-
-    try {
-      // 1. Re-raycast resolves glass slot at window center even when batched source meshes are hidden.
-      const candidate = collectBatchCandidate(win.id)
-      expect(candidate).not.toBeNull()
-      hideBatchedNode(candidate!)
-      const ray = new Raycaster(new Vector3(3, 1.4, 2), new Vector3(0, 0, -1))
-      const resolved = windowPaint.resolveRole({
-        node: win,
-        hit: { object: cutout, point: new Vector3(3, 1.4, 0.12) } as never,
-        ray: ray.ray,
-        root,
-      })
-      expect(resolved).toBe('glass')
-      revealBatchedNode(win.id)
-
-      // 2. Paint preview releases from batch and restores cleanly.
-      const restore = windowPaint.applyPreview!({
-        node: win,
-        role: 'frame',
-        material: { properties: { color: '#224466' } },
-        materialPreset: undefined,
-        root,
-      })
-      expect(restore).not.toBeNull()
-      expect(isSlotPaintPreviewActive(win.id)).toBe(true)
-      expect(collectBatchCandidate(win.id)).toBeNull()
-      restore!()
-      expect(isSlotPaintPreviewActive(win.id)).toBe(false)
-      expect(collectBatchCandidate(win.id)).not.toBeNull()
-
-      // 3. Live transform and host wall override release.
-      useLiveTransforms.getState().set(win.id, { position: [3.2, 1.4, 0] })
-      expect(collectBatchCandidate(win.id)).toBeNull()
-      useLiveTransforms.getState().clearAll()
-      expect(collectBatchCandidate(win.id)).not.toBeNull()
-
-      useLiveNodeOverrides.getState().set(wall.id, { thickness: 0.3 })
-      const tinted = collectTintedNodes(new Set([wall.id, win.id]))
-      expect(tinted.has(win.id)).toBe(true)
-      useLiveNodeOverrides.getState().clearAll()
-
-      // 4. Window animation excludes window from batching until cancelled.
-      useInteractive.getState().startWindowAnimation(win.id, {
-        field: 'operationState',
-        from: 0,
-        to: 1,
-        startedAt: 0,
-        durationMs: 300,
-        persist: false,
-      })
-      expect(collectBatchCandidate(win.id)).toBeNull()
-      useInteractive.getState().cancelWindowAnimation(win.id)
-      expect(collectBatchCandidate(win.id)).not.toBeNull()
-    } finally {
-      cleanupRegistry(registered)
-      disposeObject3DResources(root)
-    }
-  })
+      return { nodes: [level, wall, ...windows], items: windows, build: opening }
+    },
+  },
+  {
+    // Decorated columns merge into base, shaft and capital slots.
+    kind: 'column',
+    expected: { sourceMeshes: 18, joined: 18, draws: 3 },
+    scene: () => {
+      const level = LevelNode.parse({})
+      const columns = Array.from({ length: 6 }, (_, i) =>
+        ColumnNode.parse({
+          parentId: level.id,
+          position: [i * 3, 0, 0],
+          crossSection: 'square',
+          baseStyle: 'simple-square',
+          capitalStyle: 'simple-slab',
+          capitalBandCount: 2,
+        }),
+      )
+      return { nodes: [level, ...columns], items: columns, build: column }
+    },
+  },
+] as const)('repeated $kind nodes collapse into a few batched draws', ({ scene, expected }) => {
+  const { nodes, items, build } = scene()
+  const objects = Object.fromEntries(
+    items.map((n) => [n.id, (build as (n: AnyNode) => Object3D)(n)]),
+  )
+  const { level, store } = mount(nodes as AnyNode[], objects)
+  expect(batchAll(Object.keys(objects), level, store)).toEqual(expected)
 })
 
-describe('wave 4 column batching, paint identity, and release', () => {
-  test('repeated decorated columns collapse into 1 draw per slot and release on paint/transform/override', () => {
-    const levelNode = LevelNode.parse({})
-    const columns = Array.from({ length: 6 }, (_, i) =>
-      ColumnNode.parse({
-        parentId: levelNode.id,
-        position: [i * 3, 0, 0],
-        crossSection: 'square',
-        baseStyle: 'simple-square',
-        capitalStyle: 'simple-slab',
-        capitalBandCount: 2,
-      }),
-    )
-    levelNode.children = columns.map((c) => c.id)
+type Paint = { applyPreview: NonNullable<PaintCapability['applyPreview']> }
+const preview = {
+  material: { preset: 'custom', properties: { color: '#336699' } } as never,
+  materialPreset: undefined,
+}
 
-    useScene.setState({
-      nodes: Object.fromEntries([levelNode, ...columns].map((n) => [n.id, n])) as Record<
-        AnyNodeId,
-        AnyNode
-      >,
+/** Each case mounts one batchable node beside its host and names how it is released. */
+const releaseCases: Record<string, () => ReturnType<typeof selfReleasing>> = {
+  door: () => hostedOpening(DoorNode.parse({ position: [3, 1.05, 0] }), doorPaint, 'panel'),
+  window: () => hostedOpening(WindowNode.parse({ position: [3, 1.4, 0] }), windowPaint, 'frame'),
+  column: () => {
+    const level = LevelNode.parse({})
+    const node = ColumnNode.parse({ parentId: level.id })
+    const root = column(node)
+    mount([level, node], { [node.id]: root })
+    return selfReleasing(node, [() => paint(columnPaint, node, 'capital', root)], { height: 3.5 })
+  },
+  ceiling: () => {
+    const level = LevelNode.parse({ height: 2.8 })
+    const node = CeilingNode.parse({ parentId: level.id, polygon: square(0, 3), height: 2.8 })
+    const plain = buildPlainCeilingGeometry({ node, deps: {}, detail: 'high', depsVersion: 't' })
+    const mesh = new Mesh(plainPartToOwnedGeometry(plain.parts[0]!), new MeshBasicMaterial())
+    mesh.userData.paintRole = 'surface'
+    mesh.layers.enable(SCENE_LAYER)
+    mount([level, node], { [node.id]: mesh })
+    return selfReleasing(node, [() => paint(ceilingPaint, node, 'surface', mesh)], { height: 3.1 })
+  },
+  // A base floor plate also previews per room through `room:<zoneId>`.
+  slab: () => {
+    const level = LevelNode.parse({ height: 2.8 })
+    const zone = ZoneNode.parse({ name: 'Room', parentId: level.id, polygon: square(0, 4) })
+    const base = { plateRole: 'base', boundary: 'auto' } as const
+    const node = SlabNode.parse({ parentId: level.id, polygon: square(0, 4), ...base })
+    const nodes = { [level.id]: level, [zone.id]: zone, [node.id]: node } as never
+    const root = buildSlabGeometry(node, resolveSlabGeometryContext(node, nodes), 'rendered', false)
+    root.traverse((obj) => {
+      obj.userData.__fromGeometry = true
+      obj.layers.enable(SCENE_LAYER)
     })
-
-    const levelGroup = new Group()
-    const registered: Array<[string, string]> = [[levelNode.id, 'level']]
-    registerTree(levelNode.id, 'level', levelGroup)
-
-    const colObjects: Group[] = []
-    let sourceMeshes = 0
-    for (const col of columns) {
-      const root = new Group()
-      root.position.set(...col.position)
-      const body = new Group()
-      body.name = 'column-body'
-      const plain = buildPlainColumnGeometry({
-        node: col,
-        deps: {},
-        detail: 'high',
-        depsVersion: 't',
-      })
-      const built = plainGeometryToObject3D(plain, col.id)
-      for (const child of [...built.children]) body.add(child)
-      body.traverse((obj) => {
-        if (obj instanceof Mesh) {
-          obj.layers.enable(SCENE_LAYER)
-          sourceMeshes += 1
-        }
-      })
-      root.add(body)
-      levelGroup.add(root)
-      registerTree(col.id, 'column', root)
-      registered.push([col.id, 'column'])
-      colObjects.push(root)
-    }
-    levelGroup.updateMatrixWorld(true)
-
-    const store = new NodeBatchStore((id) => (id === levelNode.id ? levelGroup : undefined))
-    try {
-      const candidates: BatchCandidate[] = []
-      for (const col of columns) {
-        const candidate = collectBatchCandidate(col.id)
-        expect(candidate).not.toBeNull()
-        candidates.push(candidate!)
-      }
-      // 6 decorated columns * 3 merged slots (base, shaft, capital) = 18 meshes (vs 126 pre-Wave-4!).
-      expect(sourceMeshes).toBe(18)
-
-      const joined = store.join(candidates, 3)
-      expect(joined.length).toBe(18)
-      for (const c of candidates) hideBatchedNode(c)
-
-      const camera = new PerspectiveCamera(50, 1, 0.1, 100)
-      camera.position.set(8, 3, 15)
-      camera.lookAt(8, 1.5, 0)
-      camera.updateMatrixWorld()
-
-      // 18 instances collapse into 3 BatchedMesh draws (base, shaft, capital).
-      expect(countBatchedDraws(levelGroup, camera)).toBe(3)
-
-      // Paint hover preview releases the column and restores cleanly.
-      const firstCol = columns[0]!
-      const firstRoot = colObjects[0]!
-      revealBatchedNode(firstCol.id)
-      const restore = columnPaint.applyPreview!({
-        node: firstCol,
-        role: 'capital',
-        material: { properties: { color: '#cc5500' } },
-        materialPreset: undefined,
-        root: firstRoot,
-      })
-      expect(restore).not.toBeNull()
-      expect(isSlotPaintPreviewActive(firstCol.id)).toBe(true)
-      expect(collectBatchCandidate(firstCol.id)).toBeNull()
-      restore!()
-      expect(isSlotPaintPreviewActive(firstCol.id)).toBe(false)
-      expect(collectBatchCandidate(firstCol.id)).not.toBeNull()
-
-      // Live transform and live node override release the column.
-      useLiveTransforms.getState().set(firstCol.id, { position: [0.5, 0, 0] })
-      expect(collectBatchCandidate(firstCol.id)).toBeNull()
-      useLiveTransforms.getState().clearAll()
-      expect(collectBatchCandidate(firstCol.id)).not.toBeNull()
-
-      useLiveNodeOverrides.getState().set(firstCol.id, { height: 3.5 })
-      expect(collectBatchCandidate(firstCol.id)).toBeNull()
-      useLiveNodeOverrides.getState().clearAll()
-      expect(collectBatchCandidate(firstCol.id)).not.toBeNull()
-    } finally {
-      store.disposeAll()
-      cleanupRegistry(registered)
-      for (const obj of colObjects) disposeObject3DResources(obj)
-    }
-  })
-})
-
-describe('wave 4 ceiling batching, paint preview release, and live overrides', () => {
-  test('ceilings join surface batches and release cleanly on paint preview, transform, and override', () => {
-    const levelNode = LevelNode.parse({ height: 2.8 })
-    const ceilings = Array.from({ length: 4 }, (_, i) =>
-      CeilingNode.parse({
-        parentId: levelNode.id,
-        polygon: [
-          [i * 4, 0],
-          [i * 4 + 3, 0],
-          [i * 4 + 3, 3],
-          [i * 4, 3],
-        ],
-        height: 2.8,
-      }),
-    )
-    levelNode.children = ceilings.map((c) => c.id)
-    const nodes = Object.fromEntries([levelNode, ...ceilings].map((n) => [n.id, n])) as Record<
-      AnyNodeId,
-      AnyNode
-    >
-    useScene.setState({ nodes })
-
-    const levelGroup = new Group()
-    const registered: Array<[string, string]> = [[levelNode.id, 'level']]
-    registerTree(levelNode.id, 'level', levelGroup)
-
-    const sharedMat = new MeshBasicMaterial({ color: '#eeeeee' })
-    const ceilingMeshes: Mesh[] = []
-    for (const c of ceilings) {
-      const plain = buildPlainCeilingGeometry({
-        node: c,
-        deps: {},
-        detail: 'high',
-        depsVersion: 't',
-      })
-      const mesh = new Mesh(plainPartToOwnedGeometry(plain.parts[0]!), sharedMat)
-      mesh.castShadow = true
-      mesh.receiveShadow = true
-      mesh.position.y = c.height - 0.01
-      mesh.userData.paintRole = 'surface'
-      mesh.layers.enable(SCENE_LAYER)
-      levelGroup.add(mesh)
-      registerTree(c.id, 'ceiling', mesh)
-      registered.push([c.id, 'ceiling'])
-      ceilingMeshes.push(mesh)
-    }
-    levelGroup.updateMatrixWorld(true)
-
-    const store = new NodeBatchStore((id) => (id === levelNode.id ? levelGroup : undefined))
-    try {
-      const candidates = ceilings.map((c) => {
-        const cand = collectBatchCandidate(c.id)
-        expect(cand).not.toBeNull()
-        return cand!
-      })
-      const joined = store.join(candidates, 3)
-      expect(joined.length).toBe(4)
-
-      // Paint hover preview releases the ceiling from batching via withSlotPaintPreview.
-      const target = ceilings[0]!
-      const targetMesh = ceilingMeshes[0]!
-      const restore = ceilingPaint.applyPreview!({
-        node: target,
-        role: 'surface',
-        material: { preset: 'custom', properties: { color: '#336699' } } as never,
-        materialPreset: undefined,
-        root: targetMesh,
-      })
-      expect(restore).not.toBeNull()
-      expect(isSlotPaintPreviewActive(target.id)).toBe(true)
-      expect(collectBatchCandidate(target.id)).toBeNull()
-      restore!()
-      expect(isSlotPaintPreviewActive(target.id)).toBe(false)
-      expect(collectBatchCandidate(target.id)).not.toBeNull()
-
-      // Live transform & live override release the ceiling cleanly.
-      useLiveTransforms.getState().set(target.id, { position: [1, 0, 0] })
-      expect(collectBatchCandidate(target.id)).toBeNull()
-      useLiveTransforms.getState().clearAll()
-      expect(collectBatchCandidate(target.id)).not.toBeNull()
-
-      useLiveNodeOverrides.getState().set(target.id, { height: 3.1 })
-      expect(collectBatchCandidate(target.id)).toBeNull()
-      useLiveNodeOverrides.getState().clearAll()
-      expect(collectBatchCandidate(target.id)).not.toBeNull()
-    } finally {
-      store.disposeAll()
-      cleanupRegistry(registered)
-      for (const m of ceilingMeshes) m.geometry.dispose()
-      sharedMat.dispose()
-    }
-  })
-})
-
-describe('wave 4 slab batching, floor-plate paint preview release, and live overrides', () => {
-  test('slabs join surface batches and release cleanly on surface/room paint preview, transform, and override', () => {
-    const levelNode = LevelNode.parse({ height: 2.8 })
-    const zone = ZoneNode.parse({
-      parentId: levelNode.id,
-      name: 'Living Room',
-      polygon: [
-        [0, 0],
-        [4, 0],
-        [4, 4],
-        [0, 4],
+    mount([level, zone, node], { [node.id]: root })
+    return selfReleasing(
+      node,
+      [
+        () => paint(slabPaint, node, 'surface', root),
+        () => paint(slabPaint, node, `room:${zone.id}`, root),
       ],
-    })
-    const slabs = Array.from({ length: 3 }, (_, i) =>
-      SlabNode.parse({
-        parentId: levelNode.id,
-        polygon: [
-          [i * 5, 0],
-          [i * 5 + 4, 0],
-          [i * 5 + 4, 4],
-          [i * 5, 4],
-        ],
-        elevation: 0.05,
-        ...(i === 0 ? { plateRole: 'base' as const, boundary: 'auto' as const } : {}),
-      }),
+      { elevation: 0.25 },
     )
-    levelNode.children = [zone.id, ...slabs.map((s) => s.id)]
-    const nodes = Object.fromEntries([levelNode, zone, ...slabs].map((n) => [n.id, n])) as Record<
-      AnyNodeId,
-      AnyNode
-    >
-    useScene.setState({ nodes })
-
-    const levelGroup = new Group()
-    const registered: Array<[string, string]> = [[levelNode.id, 'level']]
-    registerTree(levelNode.id, 'level', levelGroup)
-
-    const slabRoots: Group[] = []
-    for (const s of slabs) {
-      const root = buildSlabGeometry(s, resolveSlabGeometryContext(s, nodes), 'rendered', false)
-      root.traverse((obj) => {
-        if (obj instanceof Mesh) {
-          obj.userData.__fromGeometry = true
-          obj.layers.enable(SCENE_LAYER)
-        }
-      })
-      levelGroup.add(root)
-      registerTree(s.id, 'slab', root)
-      registered.push([s.id, 'slab'])
-      slabRoots.push(root)
+  },
+  // Walls batch in their own system; a tinted wall is one released from it.
+  wall: () => {
+    const level = LevelNode.parse({ height: 2.8 })
+    const node = WallNode.parse({ parentId: level.id, start: [0, 0], end: [5, 0] })
+    const geometry = new BoxGeometry(5, 2.8, 0.2)
+    geometry.clearGroups()
+    geometry.addGroup(0, geometry.index!.count, 1)
+    const mesh = new Mesh(
+      geometry,
+      [0, 1, 2].map(() => new MeshBasicMaterial()),
+    )
+    mount([level, node], { [node.id]: mesh })
+    return {
+      id: node.id,
+      released: () => collectTintedWalls(new Set([node.id])).has(node.id),
+      previews: [() => paint(wallPaint, node, 'a', mesh)],
+      override: [node.id, { thickness: 0.35 }],
     }
-    levelGroup.updateMatrixWorld(true)
+  },
+}
 
-    const store = new NodeBatchStore((id) => (id === levelNode.id ? levelGroup : undefined))
-    try {
-      const candidates = slabs.map((s) => {
-        const cand = collectBatchCandidate(s.id)
-        expect(cand).not.toBeNull()
-        return cand!
-      })
-      const joined = store.join(candidates, 3)
-      expect(joined.length).toBeGreaterThanOrEqual(slabs.length)
+function square(x: number, size: number) {
+  return [0, 1, 1, 0].map((u, i): [number, number] => [x + u * size, i > 1 ? size : 0])
+}
+function paint(capability: unknown, node: AnyNode, role: string, root: Object3D) {
+  return (capability as Paint).applyPreview({ node, role, root, ...preview })
+}
+function selfReleasing(node: AnyNode, previews: Array<() => (() => void) | null>, patch: object) {
+  return {
+    id: node.id,
+    released: () =>
+      collectBatchCandidate(node.id) === null ||
+      collectTintedNodes(new Set([node.id])).has(node.id),
+    previews,
+    override: [node.id, patch] as [string, object],
+  }
+}
+function hostedOpening(draft: DoorNode | WindowNode, capability: unknown, role: string) {
+  const level = LevelNode.parse({})
+  const wall = WallNode.parse({ parentId: level.id, start: [0, 0], end: [6, 0] })
+  const node = { ...draft, parentId: wall.id } as DoorNode | WindowNode
+  wall.children = [node.id]
+  const root = opening(node)
+  mount([level, wall, node], { [wall.id]: new Group(), [node.id]: root })
+  // A drag on the host wall releases its openings too.
+  return {
+    ...selfReleasing(node, [() => paint(capability, node, role, root)], {}),
+    override: [wall.id, { thickness: 0.3 }] as [string, object],
+  }
+}
 
-      // 1. Plain slab surface paint hover preview releases the slab from batching.
-      const plainSlab = slabs[1]!
-      const plainRoot = slabRoots[1]!
-      const restorePlain = slabPaint.applyPreview!({
-        node: plainSlab,
-        role: 'surface',
-        material: { preset: 'custom', properties: { color: '#778899' } } as never,
-        materialPreset: undefined,
-        root: plainRoot,
-      })
-      expect(restorePlain).not.toBeNull()
-      expect(isSlotPaintPreviewActive(plainSlab.id)).toBe(true)
-      expect(collectBatchCandidate(plainSlab.id)).toBeNull()
-      restorePlain!()
-      expect(isSlotPaintPreviewActive(plainSlab.id)).toBe(false)
-      expect(collectBatchCandidate(plainSlab.id)).not.toBeNull()
-
-      // 2. Floor plate room:<zoneId> hover preview releases via withSlotPaintPreview.
-      const basePlate = slabs[0]!
-      const baseRoot = slabRoots[0]!
-      const restoreRoom = slabPaint.applyPreview!({
-        node: basePlate,
-        role: `room:${zone.id}`,
-        material: { preset: 'custom', properties: { color: '#aa6633' } } as never,
-        materialPreset: undefined,
-        root: baseRoot,
-      })
-      expect(restoreRoom).not.toBeNull()
-      expect(isSlotPaintPreviewActive(basePlate.id)).toBe(true)
-      expect(collectBatchCandidate(basePlate.id)).toBeNull()
-      restoreRoom!()
-      expect(isSlotPaintPreviewActive(basePlate.id)).toBe(false)
-      expect(collectBatchCandidate(basePlate.id)).not.toBeNull()
-
-      // 3. Live transform and live node override release the slab cleanly.
-      useLiveTransforms.getState().set(plainSlab.id, { position: [0.5, 0, 0] })
-      expect(collectBatchCandidate(plainSlab.id)).toBeNull()
-      useLiveTransforms.getState().clearAll()
-      expect(collectBatchCandidate(plainSlab.id)).not.toBeNull()
-
-      useLiveNodeOverrides.getState().set(plainSlab.id, { elevation: 0.25 })
-      expect(collectBatchCandidate(plainSlab.id)).toBeNull()
-      useLiveNodeOverrides.getState().clearAll()
-      expect(collectBatchCandidate(plainSlab.id)).not.toBeNull()
-    } finally {
-      store.disposeAll()
-      cleanupRegistry(registered)
-      for (const root of slabRoots) disposeObject3DResources(root)
-    }
-  })
-})
-
-describe('wave 4 wall batch release on paint preview, live transform, and live override', () => {
-  test('collectTintedWalls immediately releases batched walls for paint preview, live transforms, and overrides', () => {
-    const levelNode = LevelNode.parse({ height: 2.8 })
-    const wall = WallNode.parse({
-      parentId: levelNode.id,
-      start: [0, 0],
-      end: [5, 0],
-      height: 2.8,
-      thickness: 0.2,
-    })
-    levelNode.children = [wall.id]
-    useScene.setState({
-      nodes: { [levelNode.id]: levelNode, [wall.id]: wall } as Record<AnyNodeId, AnyNode>,
-    })
-
-    const wallGeo = new BoxGeometry(5, 2.8, 0.2)
-    wallGeo.clearGroups()
-    wallGeo.addGroup(0, wallGeo.index!.count, 1)
-    const mats = [
-      new MeshBasicMaterial({ color: '#cccccc' }),
-      new MeshBasicMaterial({ color: '#eeeeee' }),
-      new MeshBasicMaterial({ color: '#dddddd' }),
-    ]
-    const wallMesh = new Mesh(wallGeo, mats)
-    const registered: Array<[string, string]> = [[wall.id, 'wall']]
-    registerTree(wall.id, 'wall', wallMesh)
-    const wallIds = new Set<string>([wall.id])
-
-    try {
-      expect(collectTintedWalls(wallIds).has(wall.id)).toBe(false)
-
-      // 1. Paint hover preview releases the wall via withSlotPaintPreview.
-      const restore = wallPaint.applyPreview!({
-        node: wall,
-        role: 'a',
-        material: { preset: 'custom', properties: { color: '#335577' } } as never,
-        materialPreset: undefined,
-        root: wallMesh,
-      })
-      expect(restore).not.toBeNull()
-      expect(isSlotPaintPreviewActive(wall.id)).toBe(true)
-      expect(collectTintedWalls(wallIds).has(wall.id)).toBe(true)
+test.each(Object.keys(releaseCases))(
+  'a batched %s leaves the batch for paint previews, live transforms and overrides, then rejoins',
+  (kind) => {
+    const { id, released, previews, override } = releaseCases[kind]!()
+    expect(released()).toBe(false)
+    for (const preview of previews) {
+      const restore = preview()
+      expect(isSlotPaintPreviewActive(id)).toBe(true)
+      expect(released()).toBe(true)
       restore!()
-      expect(isSlotPaintPreviewActive(wall.id)).toBe(false)
-      expect(collectTintedWalls(wallIds).has(wall.id)).toBe(false)
-
-      // 2. Live transform immediately releases the wall.
-      useLiveTransforms.getState().set(wall.id, { position: [1, 0, 0] })
-      expect(collectTintedWalls(wallIds).has(wall.id)).toBe(true)
-      useLiveTransforms.getState().clearAll()
-      expect(collectTintedWalls(wallIds).has(wall.id)).toBe(false)
-
-      // 3. Live node override immediately releases the wall.
-      useLiveNodeOverrides.getState().set(wall.id, { thickness: 0.35 })
-      expect(collectTintedWalls(wallIds).has(wall.id)).toBe(true)
-      useLiveNodeOverrides.getState().clearAll()
-      expect(collectTintedWalls(wallIds).has(wall.id)).toBe(false)
-    } finally {
-      cleanupRegistry(registered)
-      wallGeo.dispose()
-      for (const m of mats) m.dispose()
+      expect(isSlotPaintPreviewActive(id)).toBe(false)
+      expect(released()).toBe(false)
     }
-  })
-})
+    useLiveTransforms.getState().set(id, { position: [0.5, 0, 0] })
+    expect(released()).toBe(true)
+    useLiveTransforms.getState().clearAll()
+    useLiveNodeOverrides.getState().set(override[0] as AnyNodeId, override[1])
+    expect(released()).toBe(true)
+    useLiveNodeOverrides.getState().clearAll()
+    expect(released()).toBe(false)
+  },
+)
+
+test.each([
+  ['door', DoorNode.parse({ position: [3, 1.05, 0] }), doorPaint, 'panel', 'swingAngle'],
+  ['window', WindowNode.parse({ position: [3, 1.4, 0] }), windowPaint, 'glass', 'operationState'],
+] as const)(
+  'a %s resolves its paint slot while draw-hidden by the batch and stays out while animating',
+  (kind, node, capability, slot, field) => {
+    const { id } = hostedOpening(node, capability, slot)
+    const root = sceneRegistry.nodes.get(id as AnyNodeId)!
+    hideBatchedNode(collectBatchCandidate(id)!)
+    const y = node.position[1]
+    const resolved = capability.resolveRole({
+      node,
+      hit: { object: root.getObjectByName('cutout'), point: new Vector3(3, y, 0.12) } as never,
+      ray: new Raycaster(new Vector3(3, y, 2), new Vector3(0, 0, -1)).ray,
+      root,
+    })
+    expect(resolved).toBe(slot)
+    revealBatchedNode(id)
+
+    const animation = { field, from: 0, to: 1, startedAt: 0, durationMs: 300, persist: false }
+    const i = useInteractive.getState()
+    const door = kind === 'door'
+    ;(door ? i.startDoorAnimation : i.startWindowAnimation)(id as AnyNodeId, animation as never)
+    expect(collectBatchCandidate(id)).toBeNull()
+    ;(door ? i.cancelDoorAnimation : i.cancelWindowAnimation)(id as AnyNodeId)
+    expect(collectBatchCandidate(id)).not.toBeNull()
+  },
+)
