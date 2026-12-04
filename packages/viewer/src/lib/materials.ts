@@ -123,6 +123,18 @@ export function getMaterialTextureVersion(): number {
   return materialTextureVersion
 }
 
+/** Cold map loads still in flight for each material, until each lands or fails. */
+const materialPendingMaps = new WeakMap<THREE.Material, number>()
+
+/**
+ * Whether every map queued for this material has settled: assigned, or failed
+ * (a failed map never arrives). Unlike `materialTextureLoadState`, other
+ * materials' loads do not count.
+ */
+export function materialMapsSettled(material: THREE.Material): boolean {
+  return (materialPendingMaps.get(material) ?? 0) === 0
+}
+
 /** Conservative capture readiness across the current material cache. */
 export function materialTextureLoadState(): { pending: number; failed: number } {
   return { pending: pendingTextures.size + textureLoadPromises.size, failed: failedTextures.size }
@@ -482,13 +494,18 @@ function queueTextureAssignment(
     disposed = true
   }
   material.addEventListener('dispose', onDispose)
-  loadPresetTexture(path, props, slot).then((texture) => {
-    material.removeEventListener('dispose', onDispose)
-    if (!texture || disposed) return
-    textureMaterial[slot] = createAssignedTexture(texture, props, slot)
-    material.needsUpdate = true
-    materialTextureVersion++
-  })
+  materialPendingMaps.set(material, (materialPendingMaps.get(material) ?? 0) + 1)
+  // Settles either way, so the material's pending count always comes down.
+  loadPresetTexture(path, props, slot)
+    .catch(() => null)
+    .then((texture) => {
+      material.removeEventListener('dispose', onDispose)
+      materialPendingMaps.set(material, (materialPendingMaps.get(material) ?? 1) - 1)
+      if (!texture || disposed) return
+      textureMaterial[slot] = createAssignedTexture(texture, props, slot)
+      material.needsUpdate = true
+      materialTextureVersion++
+    })
 }
 
 function applyMaterialMapProperties(

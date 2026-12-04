@@ -9,7 +9,7 @@ import {
   applyMaterialPresetToMaterials,
   ensureKtx2Support,
   initializeGpuRenderer,
-  materialTextureLoadState,
+  materialMapsSettled,
 } from '@pascal-app/viewer'
 import { Button } from '@pascal-app/viewer/ui'
 import { OrbitControls } from '@react-three/drei'
@@ -208,7 +208,6 @@ function PreviewEnvironment({
  */
 function usePreviewGeometry(shape: PreviewShape): THREE.BufferGeometry | null {
   const [geometry, setGeometry] = useState<THREE.BufferGeometry | null>(null)
-  const current = useRef<THREE.BufferGeometry | null>(null)
 
   useEffect(() => {
     let active = true
@@ -217,8 +216,6 @@ function usePreviewGeometry(shape: PreviewShape): THREE.BufferGeometry | null {
         next.dispose()
         return
       }
-      current.current?.dispose()
-      current.current = next
       setGeometry(next)
     }
     if (shape === 'cloth') {
@@ -233,13 +230,9 @@ function usePreviewGeometry(shape: PreviewShape): THREE.BufferGeometry | null {
     }
   }, [shape])
 
-  useEffect(
-    () => () => {
-      current.current?.dispose()
-      current.current = null
-    },
-    [],
-  )
+  // A shape is freed only once the next one is on the mesh (this cleanup runs
+  // after that commit), or when the preview closes: never while still drawn.
+  useEffect(() => () => geometry?.dispose(), [geometry])
 
   return geometry
 }
@@ -257,18 +250,6 @@ const PRESET_MAP_SLOTS = {
   lightMap: 'lightMap',
   emissiveMap: 'emissiveMap',
 } as const
-
-/**
- * Whether every map the preset names has arrived on the material. The viewer
- * assigns each texture when it loads and has no completion event; a map that
- * failed never arrives, so nothing left loading anywhere also counts as done.
- */
-function materialMapsLoaded(material: THREE.Material, item: MaterialCatalogItem): boolean {
-  const slots = material as unknown as Record<string, THREE.Texture | null | undefined>
-  const maps = item.preset.maps as Record<string, string | undefined>
-  const missing = Object.entries(PRESET_MAP_SLOTS).some(([key, slot]) => maps[key] && !slots[slot])
-  return !missing || materialTextureLoadState().pending === 0
-}
 
 /** Disposes a preview material and the map clones it holds (never the cached sources). */
 export function disposePreviewMaterial(material: THREE.Material): void {
@@ -331,7 +312,9 @@ function PreviewMesh({
     group.current?.scale.setScalar(0.85)
   }, [geometry, loaded])
   useFrame((_, delta) => {
-    if (!loaded && materialMapsLoaded(material, item)) setLoaded(true)
+    // This material's own maps only: each landed, or failed and never will.
+    // Other textures still loading in the scene do not hold the preview back.
+    if (!loaded && materialMapsSettled(material)) setLoaded(true)
     const current = group.current
     if (!current) return
     const next = THREE.MathUtils.damp(current.scale.x, 1, 10, delta)

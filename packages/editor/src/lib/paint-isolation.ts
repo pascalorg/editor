@@ -41,6 +41,13 @@ export const usePaintIsolation = create<PaintIsolationState>((set) => ({
   setView: (view) => set((state) => ({ view, viewRequest: state.viewRequest + 1 })),
 }))
 
+/** Back to regular painting with nothing isolated, as a new project starts. */
+export function resetPaintIsolation(): void {
+  const { enabled, targetId, view } = usePaintIsolation.getState()
+  if (enabled || targetId !== null || view !== 'front')
+    usePaintIsolation.setState({ enabled: false, targetId: null, view: 'front' })
+}
+
 /** Isolated painting is on and waiting for the click that picks its object. */
 export function paintIsolationAwaitingTarget(): boolean {
   const { enabled, targetId } = usePaintIsolation.getState()

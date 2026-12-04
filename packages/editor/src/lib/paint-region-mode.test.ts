@@ -51,4 +51,11 @@ describe('the paint area while isolated painting waits for its object', () => {
     expect(usePaintRegionMode.getState().mode).toBe('surface')
     expect(usePaintRegionMode.getState().drawMode).toBe('surface')
   })
+
+  test('a new project starts on regular painting, nothing isolated', () => {
+    usePaintIsolation.setState({ enabled: true, targetId: chair, view: 'top' })
+    resetPaintMode()
+    const { enabled, targetId, view } = usePaintIsolation.getState()
+    expect({ enabled, targetId, view }).toEqual({ enabled: false, targetId: null, view: 'front' })
+  })
 })

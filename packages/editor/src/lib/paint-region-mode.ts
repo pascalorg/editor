@@ -4,6 +4,7 @@ import type { ActivePaintMaterial } from './material-paint'
 import {
   paintIsolationAwaitingTarget,
   releasePaintIsolationTarget,
+  resetPaintIsolation,
   usePaintIsolation,
 } from './paint-isolation'
 
@@ -114,8 +115,12 @@ export function endPaintSession(): void {
     usePaintRegionMode.setState({ mode: drawMode, notice: null, picked: null })
 }
 
-/** A new project starts on whole-surface paint. */
+/**
+ * A new project starts on regular, whole-surface paint: no isolation carried
+ * over, whose object (and hidden scene) belonged to the last project.
+ */
 export function resetPaintMode(): void {
+  resetPaintIsolation()
   usePaintRegionMode.setState({
     mode: 'surface',
     drawMode: 'surface',

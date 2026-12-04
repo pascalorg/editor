@@ -248,6 +248,7 @@ export {
   glassMaterial,
   MONO_PALETTE,
   materialCastsShadow,
+  materialMapsSettled,
   materialTextureLoadState,
   PRESET_PALETTES,
   type RenderShading,
