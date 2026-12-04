@@ -23,12 +23,6 @@ import {
   planAttachedWallUpdates,
   planWallMoveJunctions,
 } from '../systems/wall/wall-move'
-import {
-  referenceExtractRooms,
-  referenceGetRenderableSlabPolygon,
-  referenceReconcileLevelStructure,
-  referenceReconcileSceneStructure,
-} from './__fixtures__/incremental-oracle'
 import { type ExtractedRoom, extractRooms, pointToTuple, polygonSignature } from './room-graph'
 import {
   getRenderableSlabPolygon,
@@ -38,6 +32,25 @@ import {
 } from './slab-polygon'
 import { createRoomTopologyIndex, initSpaceDetectionSync, type Space } from './space-detection'
 import { reconcileLevelStructure } from './structure-kernel'
+import { reconcileSceneStructure } from './structure-reconcile'
+
+// Fresh inputs bypass identity caches; full extraction skips component reuse.
+const fullExtractRooms = (walls: Parameters<typeof extractRooms>[0]) =>
+  extractRooms(structuredClone(walls), { bypassCache: true })
+const fullSlabPolygon = (...args: Parameters<typeof getRenderableSlabPolygon>) =>
+  getRenderableSlabPolygon(...structuredClone(args))
+const fullLevelStructure = (input: Parameters<typeof reconcileLevelStructure>[0]) =>
+  reconcileLevelStructure({
+    ...input,
+    nodes: structuredClone({ ...input.nodes }),
+    previousNodes: input.previousNodes ? structuredClone({ ...input.previousNodes }) : undefined,
+  })
+const fullSceneStructure = (input: Parameters<typeof reconcileSceneStructure>[0]) =>
+  reconcileSceneStructure({
+    ...input,
+    nodes: structuredClone({ ...input.nodes }),
+    previousNodes: input.previousNodes ? structuredClone({ ...input.previousNodes }) : undefined,
+  })
 
 const savedSceneState = useScene.getState()
 const cleanup: Array<() => void> = []
@@ -204,7 +217,7 @@ function normalizeExtractedRooms(rooms: ExtractedRoom[]) {
 }
 
 function expectedSpacesRecord(levelId: string, walls: WallNode[]): Record<string, Space> {
-  const rooms = referenceExtractRooms(walls)
+  const rooms = fullExtractRooms(walls)
   const out: Record<string, Space> = {}
   for (const room of rooms) {
     const sig = polygonSignature(room.polygon)
@@ -380,7 +393,7 @@ describe('incremental structure and space detection parity', () => {
             (n): n is WallNode => n.type === 'wall' && n.parentId === levelId,
           )
           const cached = extractRooms(walls)
-          const reference = referenceExtractRooms(walls)
+          const reference = fullExtractRooms(walls)
           expect(normalizeExtractedRooms(cached), `${stepLabel} ${levelId} extractRooms`).toEqual(
             normalizeExtractedRooms(reference),
           )
@@ -414,7 +427,7 @@ describe('incremental structure and space detection parity', () => {
         const rawAfter: Record<string, AnyNode> = { ...beforeNodes }
         rawMutate(rawAfter)
         let mintSeq = 0
-        const full = referenceReconcileSceneStructure({
+        const full = fullSceneStructure({
           nodes: rawAfter,
           previousNodes: beforeNodes,
           levelIds: [fixture.level0Id],
@@ -638,7 +651,7 @@ describe('incremental structure and space detection parity', () => {
       const levelWalls = Object.values(after).filter(
         (n): n is WallNode => n.type === 'wall' && n.parentId === level.id,
       )
-      const expected = referenceExtractRooms(levelWalls)
+      const expected = fullExtractRooms(levelWalls)
       expect(normalizeExtractedRooms(delta.allCurrentRooms), label).toEqual(
         normalizeExtractedRooms(expected),
       )
@@ -736,7 +749,7 @@ describe('incremental structure and space detection parity', () => {
       const rawAfter: Record<string, AnyNode> = { ...beforeNodes }
       rawMutate(rawAfter)
       let mintSeq = 0
-      const full = referenceReconcileSceneStructure({
+      const full = fullSceneStructure({
         nodes: rawAfter,
         previousNodes: beforeNodes,
         levelIds: [fixture.level0Id],
@@ -919,34 +932,19 @@ describe('incremental structure and space detection parity', () => {
         id: 'slab_left',
         parentId: level.id,
         elevation: 0.05,
-        polygon: [
-          [0, 0],
-          [4, 0],
-          [4, 4],
-          [0, 4],
-        ],
+        polygon: rectangle(0, 0, 4, 4),
       }),
       SlabNode.parse({
         id: 'slab_right',
         parentId: level.id,
         elevation: 0.25,
-        polygon: [
-          [4, 0],
-          [8, 0],
-          [8, 4],
-          [4, 4],
-        ],
+        polygon: rectangle(4, 0, 8, 4),
       }),
       SlabNode.parse({
         id: 'slab_far',
         parentId: level.id,
         elevation: 0.05,
-        polygon: [
-          [20, 0],
-          [26, 0],
-          [26, 4],
-          [20, 4],
-        ],
+        polygon: rectangle(20, 0, 26, 4),
       }),
     ]
     const items = [
@@ -973,7 +971,7 @@ describe('incremental structure and space detection parity', () => {
     const prepared = prepareSlabPolygonContext({ walls: levelWalls, siblingSlabs: slabs })
     for (const slab of slabs) {
       const scoped = getRenderableSlabPolygon(slab, scopeSlabPolygonContext(slab, prepared))
-      const unfilteredReference = referenceGetRenderableSlabPolygon(slab, {
+      const unfilteredReference = fullSlabPolygon(slab, {
         walls: levelWalls,
         siblingSlabs: slabs.filter((s) => s.id !== slab.id),
       })
@@ -1086,7 +1084,7 @@ describe('incremental structure and space detection parity', () => {
           slab,
           scopeSlabPolygonContext(slab, preparedBefore),
         )
-        const expectedRef = referenceGetRenderableSlabPolygon(slab, {
+        const expectedRef = fullSlabPolygon(slab, {
           walls,
           siblingSlabs: slabs.filter((s) => s.id !== slab.id),
         })
@@ -1111,11 +1109,11 @@ describe('incremental structure and space detection parity', () => {
       )
       const mayChange = slabPolygonContextChanges(preparedBefore, preparedAfter)
       for (const slab of slabs) {
-        const beforeRef = referenceGetRenderableSlabPolygon(slab, {
+        const beforeRef = fullSlabPolygon(slab, {
           walls,
           siblingSlabs: slabs.filter((s) => s.id !== slab.id),
         })
-        const afterRef = referenceGetRenderableSlabPolygon(slab, {
+        const afterRef = fullSlabPolygon(slab, {
           walls: nextWalls,
           siblingSlabs: slabs.filter((s) => s.id !== slab.id),
         })
@@ -1163,12 +1161,7 @@ describe('incremental structure and space detection parity', () => {
       name: 'Orphan Auto Ceiling',
       boundary: 'auto',
       autoFromWalls: true,
-      polygon: [
-        [0.5, 0.5],
-        [5.5, 0.5],
-        [5.5, 3.5],
-        [0.5, 3.5],
-      ],
+      polygon: rectangle(0.5, 0.5, 5.5, 3.5),
     })
     nodes[unlinkedCeiling.id] = unlinkedCeiling
     const updatedLevel = nodes[level.id] as LevelNode
@@ -1185,7 +1178,7 @@ describe('incremental structure and space detection parity', () => {
       mintId: (kind) => `${kind}_chk_${++actualSeq}`,
     })
     let refSeq = 0
-    const reference = referenceReconcileLevelStructure({
+    const reference = fullLevelStructure({
       levelId: level.id,
       nodes,
       mintId: (kind) => `${kind}_chk_${++refSeq}`,
@@ -1236,7 +1229,7 @@ describe('incremental structure and space detection parity', () => {
       mintId: (kind) => `${kind}_after_${++actualSeq}`,
     })
     let refSeq = 0
-    const reference = referenceReconcileLevelStructure({
+    const reference = fullLevelStructure({
       levelId: level.id,
       nodes,
       mintId: (kind) => `${kind}_after_${++refSeq}`,
@@ -1254,3 +1247,12 @@ describe('incremental structure and space detection parity', () => {
     expect(afterMutate.patches).toEqual(reference.patches)
   })
 })
+
+function rectangle(x0: number, z0: number, x1: number, z1: number): [number, number][] {
+  return [
+    [x0, z0],
+    [x1, z0],
+    [x1, z1],
+    [x0, z1],
+  ]
+}
