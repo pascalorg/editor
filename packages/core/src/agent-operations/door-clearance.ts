@@ -220,7 +220,7 @@ export function itemNodePlanCorners(node: Extract<AnyNode, { type: 'item' }>): V
     node.position[0] + lx * Math.cos(yaw) + lz * Math.sin(yaw),
     node.position[2] - lx * Math.sin(yaw) + lz * Math.cos(yaw),
   ]
-  const bounds = node.source?.manifest.bounds
+  const bounds = node.source?.manifest?.bounds
   if (!bounds) {
     const [width, , depth] = node.asset.dimensions
     return [-width / 2, width / 2].flatMap((x) =>
@@ -728,7 +728,7 @@ export function findBlockedDoors(args: {
 
     const aabb = itemPlanAabbInLevel(node, byId)
     if (!aabb) continue
-    const heights = args.heightsOf?.(node) ?? itemLevelHeightRange(node, byId)
+    const heights = args.heightsOf ? args.heightsOf(node) : itemLevelHeightRange(node, byId)
     const solids = args.solidsOf?.(node) ?? null
 
     const vehicle = isVehicle(node)

@@ -9,9 +9,11 @@
  */
 
 import { floorConstructionLift, liftedManualSlab } from '../lib/floor-construction-lift'
+import { floorFinishTopAt } from '../lib/floor-script'
 import { selectSlabSupportForItem } from '../lib/item-slab-support'
 import { getRenderableSlabPolygon } from '../lib/slab-polygon'
 import { levelBaseElevationAt } from '../lib/terrain-support-query'
+import { jointReach } from '../procedural-items/joints'
 import type { ProceduralItemNode } from '../procedural-items/node'
 import { proceduralFootprint } from '../procedural-items/node-frames'
 import { type Evaluation, evaluateRecipe, shapeBounds } from '../procedural-items/recipe'
@@ -291,8 +293,9 @@ function electFloorPlacedLift(
   nodes: Record<string, AnyNode>,
 ): number {
   const levelId = node.parentId!
+  // Sample ground at the node's own XZ origin to match floor-placed-elevation.ts.
   const ground = () =>
-    levelBaseElevationAt(nodes, levelId, footprint.position[0], footprint.position[2]) +
+    levelBaseElevationAt(nodes, levelId, node.position[0], node.position[2]) +
     floorConstructionLift(nodes, node)
   if (node.supportSlabId === 'ground') return ground()
   const list = queryNodes(nodes, { type: ['slab', 'wall'] })
@@ -320,7 +323,11 @@ function electFloorPlacedLift(
       }),
     { preferredSlabId: node.supportSlabId },
   )
-  return support ? support.elevation : ground()
+  if (!support) return ground()
+  return (
+    floorFinishTopAt(nodes, levelId, support.id, footprint.position[0], footprint.position[2]) ??
+    support.elevation
+  )
 }
 
 /** Snapshot counterpart of the item floorPlaced support election; never reads the live grid. */
@@ -858,7 +865,19 @@ function hostPartsAboveSurfaceSolids(
   ]
   const above: ItemSolid[] = []
   for (const shape of evaluated.shapes) {
-    const bounds = shapeBounds(shape)
+    let bounds = shapeBounds(shape)
+    let sweptMotion = false
+    if (shape.motionGroup) {
+      let swept: ReturnType<typeof jointReach>
+      try {
+        swept = jointReach(evaluated.motions, [shape], shapeBounds)
+      } catch {
+        return null
+      }
+      if (swept.length === 0) return null
+      bounds = boundsOf(swept.flatMap((entry) => [entry.bounds.min, entry.bounds.max]))
+      sweptMotion = true
+    }
     if (![...bounds.min, ...bounds.max].every(Number.isFinite)) return null
     const y0 = hostOriginY + bounds.min[1]
     const y1 = hostOriginY + bounds.max[1]
@@ -867,7 +886,7 @@ function hostPartsAboveSurfaceSolids(
     // Skip shapes strictly above or strictly below the attached child (1 mm touch tolerance).
     if (childY.max <= y0 + 1e-3 || childY.min >= y1 - 1e-3) continue
     let localPlanPoints: Vec2[]
-    if (shape.primitive !== 'ellipsoid') {
+    if (!sweptMotion && shape.primitive !== 'ellipsoid') {
       const half = shape.size.map((v) => v / 2) as [number, number, number]
       const shapeFrame = frame(shape.position, shape.rotation)
       localPlanPoints = boxCorners([-half[0], -half[1], -half[2]], [half[0], half[1], half[2]]).map(
@@ -942,32 +961,60 @@ export function findItemItemCollisions(args: {
     }
     return solids.get(id) ?? null
   }
+  const boxSolids = new Map<string, readonly ItemSolid[] | null>()
   const boxSolid = (id: string): readonly ItemSolid[] | null => {
-    const node = nodes[id]
-    let corners: Vec2[] | null = null
-    if (node?.type === 'procedural-item') {
-      const evaluated = cachedEvaluateProcedural(node, evalCache) ?? undefined
-      corners = proceduralPlanCornersInLevel(node, byId, { nodes, frameCache, evaluated })
-    } else if (node?.type === 'item') {
-      const pose = itemLevelPose(node, byId)
-      if (!pose) return null
-      corners = itemNodePlanCorners({
-        ...node,
-        position: pose.position,
-        rotation: [node.rotation[0], pose.yawDeg, node.rotation[2]],
-      })
+    if (boxSolids.has(id)) return boxSolids.get(id) ?? null
+    const compute = (): readonly ItemSolid[] | null => {
+      const node = nodes[id]
+      let corners: Vec2[] | null = null
+      if (node?.type === 'procedural-item') {
+        const evaluated = cachedEvaluateProcedural(node, evalCache) ?? undefined
+        corners = proceduralPlanCornersInLevel(node, byId, { nodes, frameCache, evaluated })
+      } else if (node?.type === 'item') {
+        const pose = itemLevelPose(node, byId, { nodes, frameCache })
+        if (!pose) return null
+        corners = itemNodePlanCorners({
+          ...node,
+          position: pose.position,
+          rotation: [node.rotation[0], pose.yawDeg, node.rotation[2]],
+        })
+      }
+      if (!corners?.every((corner) => corner.every(Number.isFinite))) return null
+      const hull = convexHull2D(corners)
+      if (hull.length < 3) return null
+      const interval = heights.get(id)
+      return [
+        {
+          polygons: [{ outer: hull, holes: [] }],
+          y0: interval?.min ?? Number.NEGATIVE_INFINITY,
+          y1: interval?.max ?? Number.POSITIVE_INFINITY,
+        },
+      ]
     }
-    if (!corners?.every((corner) => corner.every(Number.isFinite))) return null
-    const hull = convexHull2D(corners)
-    if (hull.length < 3) return null
-    const interval = heights.get(id)
-    return [
-      {
-        polygons: [{ outer: hull, holes: [] }],
-        y0: interval?.min ?? Number.NEGATIVE_INFINITY,
-        y1: interval?.max ?? Number.POSITIVE_INFINITY,
-      },
-    ]
+    const result = compute()
+    boxSolids.set(id, result)
+    return result
+  }
+  const attachedSurfaceOnHost = (
+    host: ProceduralItemNode,
+    candidate: AnyNode | undefined,
+  ): string | undefined => {
+    if (!candidate) return undefined
+    let current: AnyNode | undefined = candidate
+    const seen = new Set<string>([host.id])
+    while (current?.parentId) {
+      if (seen.has(current.id)) return undefined
+      seen.add(current.id)
+      if (current.parentId === host.id) {
+        return host.attachments?.[current.id]
+      }
+      const parent: AnyNode | undefined = nodes[current.parentId]
+      if (!parent || (parent.type !== 'item' && parent.type !== 'procedural-item')) {
+        return undefined
+      }
+      current = parent
+    }
+    return undefined
   }
   const isWallDressingNode = (id: string): boolean => {
     const target = nodes[id]
@@ -982,16 +1029,17 @@ export function findItemItemCollisions(args: {
       const [nodeA, nodeB] = [nodes[a.id], nodes[b.id]]
       const aY = heights.get(a.id)
       const bY = heights.get(b.id)
-      const attachedChildToHost =
-        nodeA?.type === 'procedural-item' &&
-        nodeB?.parentId === nodeA.id &&
-        nodeA.attachments?.[nodeB.id] !== undefined
-          ? { host: nodeA, surfaceId: nodeA.attachments[nodeB.id]!, childId: b.id, childY: bY }
-          : nodeB?.type === 'procedural-item' &&
-              nodeA?.parentId === nodeB.id &&
-              nodeB.attachments?.[nodeA.id] !== undefined
-            ? { host: nodeB, surfaceId: nodeB.attachments[nodeA.id]!, childId: a.id, childY: aY }
-            : null
+      const surfaceOnA =
+        nodeA?.type === 'procedural-item' ? attachedSurfaceOnHost(nodeA, nodeB) : undefined
+      const surfaceOnB =
+        !surfaceOnA && nodeB?.type === 'procedural-item'
+          ? attachedSurfaceOnHost(nodeB, nodeA)
+          : undefined
+      const attachedChildToHost = surfaceOnA
+        ? { host: nodeA as ProceduralItemNode, surfaceId: surfaceOnA, childId: b.id, childY: bY }
+        : surfaceOnB
+          ? { host: nodeB as ProceduralItemNode, surfaceId: surfaceOnB, childId: a.id, childY: aY }
+          : null
       let outcome: { violation: ItemCollision['violation']; reading: ItemPairReading } | undefined
       if (attachedChildToHost) {
         const support = namedAttachmentSupportContext(
