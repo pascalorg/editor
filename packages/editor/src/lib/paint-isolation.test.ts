@@ -354,6 +354,24 @@ describe('Escape while an object is isolated', () => {
     release()
   })
 
+  test('the release spends the key: a later window listener never sees it', () => {
+    const host = new EventTarget()
+    const release = bindPaintIsolationEscape(host, () => drafting)
+    let panelSaw = false
+    host.addEventListener(
+      'keydown',
+      () => {
+        panelSaw = true
+      },
+      true,
+    )
+    usePaintIsolation.setState({ enabled: true, targetId: 'item_chair' as AnyNodeId })
+    pressEscape(host)
+    expect(usePaintIsolation.getState().targetId).toBeNull()
+    expect(panelSaw).toBe(false)
+    release()
+  })
+
   test('leaves Escape to an open dialog', () => {
     const host = new EventTarget()
     const release = bindPaintIsolationEscape(host, () => drafting)

@@ -286,7 +286,8 @@ function ToolColumn({
     const onKeyDown = (event: KeyboardEvent) => {
       if (event.key !== 'Escape' || event.metaKey || event.ctrlKey || event.altKey) return
       // Isolated painting's Escape lets its object go first; the panel stays.
-      if (usePaintIsolation.getState().targetId !== null) return
+      // Already handled (that release included), the key is spent.
+      if (event.defaultPrevented || usePaintIsolation.getState().targetId !== null) return
       const target = event.target instanceof HTMLElement ? event.target : null
       if (target?.closest('[role="dialog"],[role="menu"],[data-radix-popper-content-wrapper]')) {
         return

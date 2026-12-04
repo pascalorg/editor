@@ -213,7 +213,9 @@ export function bindPaintIsolationEscape(
     if (key.key !== 'Escape' || usePaintIsolation.getState().targetId === null) return
     if (isTypingTarget(key.target) || escapeBelongsToOverlay(key) || draftActive()) return
     key.preventDefault()
-    key.stopPropagation()
+    // Immediate: other capture listeners on the window (the panel's own
+    // Escape) would otherwise still run, and see isolation already over.
+    key.stopImmediatePropagation()
     usePaintIsolation.getState().setTarget(null)
   }
   target.addEventListener('keydown', onKeyDown, true)
