@@ -858,8 +858,9 @@ function LiveWalkthroughSession({
   } | null>(null)
   const rideLockedRef = useRef(false)
   const worldRef = useRef<FirstPersonColliderWorld | null>(null)
-  // Scene builds still pending when the world was last built, and when that count last moved.
-  const pendingBuildsRef = useRef({ atBuild: 0, last: 0, changedAt: 0 })
+  // Whether scene builds were pending when the world was last built, whether their count has
+  // moved since, and its last value and when that changed.
+  const pendingBuildsRef = useRef({ waiting: false, moved: false, last: 0, changedAt: 0 })
   const elevatorColliderMeshesRef = useRef<ElevatorColliderMesh[]>([])
   const [world, setWorld] = useState<FirstPersonColliderWorld | null>(null)
   const [elevatorColliderMeshes, setElevatorColliderMeshes] = useState<ElevatorColliderMesh[]>([])
@@ -920,7 +921,12 @@ function LiveWalkthroughSession({
 
   const rebuildColliderWorld = useCallback(() => {
     const pending = pendingSceneBuildCount()
-    pendingBuildsRef.current = { atBuild: pending, last: pending, changedAt: performance.now() }
+    pendingBuildsRef.current = {
+      waiting: pending > 0,
+      moved: false,
+      last: pending,
+      changedAt: performance.now(),
+    }
     replaceColliderWorld(buildFirstPersonColliderWorldFromRegistry())
     replaceElevatorColliderMeshes(buildElevatorColliderMeshes())
   }, [replaceColliderWorld, replaceElevatorColliderMeshes])
@@ -1438,18 +1444,20 @@ function LiveWalkthroughSession({
 
   // A world built while walls, roofs, stairs or item models were still on their mount-time
   // placeholders (a walk started right after the viewer mounted) lets the player through them.
-  // Rebuild as those builds settle: none left, or a lower count that stopped moving (a node no
-  // system settles).
+  // Rebuild as those builds settle: none left, or a count that moved since the last build and then
+  // stopped (a node no system settles). Moved, not lower: the count reads 1 before the scene root
+  // mounts, and other nodes can become pending while walls finish.
   useFrame(() => {
     const builds = pendingBuildsRef.current
-    if (isDroneMode || builds.atBuild === 0) return
+    if (isDroneMode || !builds.waiting) return
     const pending = pendingSceneBuildCount()
     const now = performance.now()
     if (pending !== builds.last) {
       builds.last = pending
+      builds.moved = true
       builds.changedAt = now
     }
-    const stalled = pending < builds.atBuild && now - builds.changedAt >= PENDING_BUILD_STALL_MS
+    const stalled = builds.moved && now - builds.changedAt >= PENDING_BUILD_STALL_MS
     if (pending === 0 || stalled) rebuildColliderWorld()
   })
 

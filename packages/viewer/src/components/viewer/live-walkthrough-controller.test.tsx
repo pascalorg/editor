@@ -427,8 +427,14 @@ for (const kind of ['live', 'baked'] as const) {
   })
 }
 
-for (const stalled of [false, true]) {
-  test(`live: walls that build after the walk started block the player (${stalled ? 'another node never settles' : 'every build settles'})`, async () => {
+for (const variant of [
+  'every build settles',
+  'another node never settles',
+  'the scene root mounts after the walk started',
+] as const) {
+  test(`live: walls that build after the walk started block the player (${variant})`, async () => {
+    const stalled = variant !== 'every build settles'
+    const rootLater = variant === 'the scene root mounts after the walk started'
     const site = SiteNode.parse({ id: 'site_late', children: ['building_late'] })
     const building = BuildingNode.parse({
       id: 'building_late',
@@ -451,6 +457,14 @@ for (const stalled of [false, true]) {
     const placeholder = new BufferGeometry()
     placeholder.setAttribute('position', new Float32BufferAttribute(new Float32Array(9), 3))
     const mesh = new Mesh(placeholder, new MeshBasicMaterial())
+    const mountGraph = () => {
+      for (const node of [site, building, level]) {
+        sceneRegistry.nodes.set(node.id, new Group())
+        sceneRegistry.byType[node.type]!.add(node.id)
+      }
+      sceneRegistry.nodes.set(wall.id, mesh)
+      sceneRegistry.byType.wall!.add(wall.id)
+    }
     const restoreRegistry = nodeRegistry._snapshot()
     let now = 0
     const clock = spyOn(performance, 'now').mockImplementation(() => now)
@@ -466,13 +480,16 @@ for (const stalled of [false, true]) {
         useScene
           .getState()
           .setScene(Object.fromEntries(nodes.map((node) => [node.id, node])), [site.id])
-        for (const node of [site, building, level]) {
-          sceneRegistry.nodes.set(node.id, new Group())
-          sceneRegistry.byType[node.type]!.add(node.id)
-        }
-        sceneRegistry.nodes.set(wall.id, mesh)
-        sceneRegistry.byType.wall!.add(wall.id)
+        if (!rootLater) mountGraph()
       })
+      if (rootLater) {
+        // Before the graph mounts the count reads 1, the same as the ceiling left pending later.
+        expect(pendingSceneBuildCount()).toBe(1)
+        mountGraph()
+        await act(async () => {
+          await frames(2)
+        })
+      }
       expect(pendingSceneBuildCount()).toBe(stalled ? 2 : 1)
 
       for (let frame = 0; frame < 20 && useScene.getState().dirtyNodes.has(wall.id); frame++) {
