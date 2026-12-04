@@ -103,7 +103,7 @@ export function isFloorUnderlay(node: ItemNode | ProceduralItemNode): boolean {
     Math.abs(node.rotation[2]) > 1e-6
   )
     return false
-  const bounds = node.source?.manifest.bounds
+  const bounds = node.source?.manifest?.bounds
   const bottom = bounds ? bounds.min[1] * node.scale[1] : 0
   const top = bounds ? bounds.max[1] * node.scale[1] : dims[1]
   return (
