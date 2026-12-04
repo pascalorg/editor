@@ -1349,10 +1349,27 @@ export const CustomCameraControls = ({
     }
   }, [beginLocalCameraInteraction, cameraDraggingLifecycle, cameraMode, gl, isFirstPersonMode])
 
+  const paintIsolationRestore = useRef<{
+    position: Vector3
+    target: Vector3
+    zoom: number
+    /** Which projection `zoom` belongs to. */
+    orthographic: boolean
+  } | null>(null)
+  // The pose the camera is animating back to after isolation ends. Another
+  // object picked before it arrives keeps that pose as its bookmark, not the
+  // in-between one (the live zoom has no end value to read). It lasts only
+  // for that animation: the camera coming to rest, or the user taking over,
+  // drops it, so it can never stand in for a view left later. Cleared from the
+  // controls' own rest and start callbacks, which follow the live instance (a
+  // projection switch builds a new one). First person drops it too: it takes
+  // the camera off the orbit controls, whose events then never come.
+  const paintIsolationReturning = useRef<typeof paintIsolationRestore.current>(null)
   // `controlstart` fires only for user pointer interactions. Pointerdowns
   // mapped to ACTION.NONE must not flag the camera as dragging because no
   // rest/sleep event follows to clear the flag.
   const handleControlStart = useCallback(() => {
+    paintIsolationReturning.current = null
     beginLocalCameraInteraction({
       dragging: controls.current
         ? controls.current.currentAction !== CameraControlsImpl.ACTION.NONE
@@ -1539,41 +1556,14 @@ export const CustomCameraControls = ({
     }
   }, [captureMode, isFirstPersonMode])
 
+  // First person takes the camera off the orbit controls: no rest will come
+  // to end a return from isolation, so the bookmark of it goes now.
+  useEffect(() => {
+    if (isFirstPersonMode) paintIsolationReturning.current = null
+  }, [isFirstPersonMode])
   // Isolated painting: when an object is picked, remember where the camera was
   // and return there when it is let go; in between, each view request looks
   // square-on at one of the object's own sides, fitted to the viewport.
-  const paintIsolationRestore = useRef<{
-    position: Vector3
-    target: Vector3
-    zoom: number
-    /** Which projection `zoom` belongs to. */
-    orthographic: boolean
-  } | null>(null)
-  // The pose the camera is animating back to after isolation ends. Another
-  // object picked before it arrives keeps that pose as its bookmark, not the
-  // in-between one (the live zoom has no end value to read). It lasts only
-  // for that animation: the camera coming to rest, or the user taking over,
-  // drops it, so it can never stand in for a view left later. So does first
-  // person: it takes the camera off the orbit controls, whose events then
-  // never come to say the animation is over.
-  const paintIsolationReturning = useRef<typeof paintIsolationRestore.current>(null)
-  useEffect(() => {
-    const control = controls.current
-    const settle = () => {
-      paintIsolationReturning.current = null
-    }
-    if (isFirstPersonMode || !control) {
-      settle()
-      return
-    }
-    control.addEventListener('sleep', settle)
-    control.addEventListener('controlstart', settle)
-    return () => {
-      control.removeEventListener('sleep', settle)
-      control.removeEventListener('controlstart', settle)
-      settle()
-    }
-  }, [isFirstPersonMode])
   // Read at framing time, not a dependency: a resize must not undo the user's
   // orbit around the isolated object, only a view request re-frames it.
   const paintIsolationViewport = useRef(viewportSize)
@@ -1824,6 +1814,8 @@ export const CustomCameraControls = ({
   }, [cameraDraggingLifecycle])
 
   const onRest = useCallback(() => {
+    // The camera came to rest: a return from isolation, if any, has arrived.
+    paintIsolationReturning.current = null
     cameraDraggingLifecycle.end()
   }, [cameraDraggingLifecycle])
 
