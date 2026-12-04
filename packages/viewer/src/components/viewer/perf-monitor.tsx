@@ -2,6 +2,7 @@ import { sceneRegistry, subscribeSceneCommits, useScene } from '@pascal-app/core
 import { useFrame, useThree } from '@react-three/fiber'
 import { useEffect, useRef } from 'react'
 import { Vector3 } from 'three'
+import { readCompilerCensus } from '../../lib/compiler-census'
 import { readFrameDemand } from '../../lib/frame-demand'
 import {
   flushGpuFrameSamples,
@@ -103,6 +104,8 @@ export const PerfMonitor = () => {
     })
     const probe = {
       longTasks: readPerfLongTasks,
+      // Document compiler queues, page count and worker-pool stats.
+      compiler: readCompilerCensus,
       batchStats: readPerfBatchStats,
       // React commits of the editor tree and their total render time. Stays at zero on a
       // build whose react-dom does not profile: `<Profiler>` reports nothing there.

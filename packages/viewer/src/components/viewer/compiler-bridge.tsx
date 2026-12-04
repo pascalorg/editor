@@ -30,7 +30,12 @@ import type { CompilerPrimitive } from '../../engine/compiler/types'
 import { createNodeEventHandlers } from '../../hooks/use-node-events'
 import { compileAssetPrimitives, compiledAssetMatrix } from '../../lib/compiled-asset'
 import { registerCompiledFrameSync } from '../../lib/compiled-frame-sync'
-import { connectGeometryWorkers, connectPlainWorkerReader } from '../../lib/geometry-workers'
+import { provideCompilerCensus } from '../../lib/compiler-census'
+import {
+  connectGeometryWorkers,
+  connectPlainWorkerReader,
+  WORKER_MAX_PENDING,
+} from '../../lib/geometry-workers'
 import { registerMaterialCacheCleanup } from '../../lib/materials'
 import { pendingSceneWork } from '../../lib/perf-pending-work'
 import { materialForGeometrySlot } from '../../lib/plain-geometry'
@@ -146,6 +151,17 @@ export function CompilerBridge({ engine }: { engine: ViewerEngine }) {
       string,
       { revision: object; result?: GeometryWorkerOutput; failed?: boolean }
     >()
+    const poolCensus = (pool: DocumentWorkerPool<unknown, unknown>) => ({
+      available: pool.available,
+      pending: pool.pending,
+      ...pool.stats,
+    })
+    const stopCensus = provideCompilerCensus(() => ({
+      ...engine.documentCompiler?.census(),
+      pages: engine.compiler.pages.size,
+      legacyPool: geometryWorkers ? poolCensus(geometryWorkers.pool as never) : null,
+      builderPools: [...workers.values()].map((pool) => poolCensus(pool as never)),
+    }))
     const stopPlainReader = connectPlainWorkerReader((nodeId, create) => {
       if (typeof Worker === 'undefined' || !document.get(nodeId)) return undefined
       const revision = document.revision()
@@ -158,7 +174,7 @@ export function CompilerBridge({ engine }: { engine: ViewerEngine }) {
       }
       const pool = workerFor(create)
       if (!pool.available) return undefined
-      if (pool.pending >= 8) return 'pending'
+      if (pool.pending >= WORKER_MAX_PENDING) return 'pending'
       const ticket: { revision: object; result?: GeometryWorkerOutput; failed?: boolean } = {
         revision,
       }
@@ -552,6 +568,7 @@ export function CompilerBridge({ engine }: { engine: ViewerEngine }) {
     })
     return () => {
       disposed = true
+      stopCensus()
       stopPlainReader()
       plainRequests.clear()
       geometryWorkers?.dispose()

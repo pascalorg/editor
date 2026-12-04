@@ -748,12 +748,19 @@ const NodeBatchSystemActive = () => {
       store.disposeAll()
       revealAllBatchedHolds()
       lastNodeChangeAtMs = performance.now()
+      // A capture runs outside the frame loop, often on a resting engine: wake it once the
+      // settle window passes, or the released nodes stay unbatched (and stale) indefinitely.
+      if (wakeRef.current) clearTimeout(wakeRef.current)
+      wakeRef.current = setTimeout(() => {
+        wakeRef.current = null
+        invalidate()
+      }, batchSettleMs() + 20)
     }
     emitter.on('thumbnail:before-capture', restoreForCapture)
     return () => {
       emitter.off('thumbnail:before-capture', restoreForCapture)
     }
-  }, [])
+  }, [invalidate])
 
   // Scripted-probe hook, ?perf sessions only (mirrors __pascalPerf).
   useEffect(() => {

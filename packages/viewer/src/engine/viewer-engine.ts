@@ -295,7 +295,12 @@ export class ViewerEngine implements ViewerEngineContract {
 
   compileDocument(document: SceneDocument, adapter: DocumentCompilerAdapter): () => void {
     this.compilerStop?.()
-    const compiler = new DocumentCompiler(this.compiler, document, adapter)
+    // Between frames, compilation continues on tasks only while the engine runs: a paused engine
+    // (hidden, or driven by its host) compiles on the frames and flushes it is given.
+    const compiler = new DocumentCompiler(this.compiler, document, {
+      ...adapter,
+      continueOnTasks: () => !this.paused && !this.disposed,
+    })
     this.documentCompiler = compiler
     const stops = [
       this.onFrame('compile', () => compiler.flush()),

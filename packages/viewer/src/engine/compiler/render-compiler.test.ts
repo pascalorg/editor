@@ -14,7 +14,7 @@ import {
   Raycaster,
   Vector3,
 } from 'three'
-import { RenderCompiler } from './render-compiler'
+import { COMPILER_CELL_SIZE, RenderCompiler } from './render-compiler'
 import type { CompilerPrimitive } from './types'
 
 const revision = { epoch: 'test', sequence: 1 }
@@ -29,6 +29,8 @@ const part: PlainMeshPart = {
   bounds: [-0.5, -0.5, -0.5, 0.5, 0.5, 0.5],
   castShadow: true,
 }
+/** Layouts below were written for 32 m cells; positions scale with the cell size. */
+const S = COMPILER_CELL_SIZE / 32
 function entry(index: number, x = index * 2): CompilerPrimitive {
   const address = `element_table#row_${index}/body`
   return {
@@ -51,7 +53,7 @@ function compiler() {
 
 test('cell pages share geometry and preserve bidirectional semantic and GPU identity', () => {
   const c = compiler()
-  c.apply({ revision, upsert: [entry(0), entry(1), entry(2, 40)] })
+  c.apply({ revision, upsert: [entry(0), entry(1), entry(2, 40 * S)] })
   expect(c.cells.size).toBe(2)
   expect(c.pages.size).toBe(2)
   const slot = c.identity.slots.get(entry(1).key)!
@@ -88,7 +90,7 @@ test('unique opaque buffers merge into material pages; transparent and mutable p
 
 test('edits replace only affected pages atomically, reject stale results and restore exact undo poses', () => {
   const c = compiler()
-  c.apply({ revision, upsert: [entry(0), entry(1, 40)] })
+  c.apply({ revision, upsert: [entry(0), entry(1, 40 * S)] })
   const sibling = c.pages.get(c.identity.slots.get(entry(1).key)!.pageId)!.mesh
   const next = { epoch: 'test', sequence: 2 }
   c.expectRevision(next)
@@ -101,7 +103,7 @@ test('edits replace only affected pages atomically, reject stale results and res
   expect(c.identity.slots.get(entry(0).key)!.primitive.matrix.elements).toEqual(
     entry(0).matrix.elements,
   )
-  c.apply({ revision: next, upsert: [entry(0, 90)] })
+  c.apply({ revision: next, upsert: [entry(0, 90 * S)] })
   expect(c.cells.size).toBe(2)
   expect(c.identity.fromGpu(c.identity.slots.get(entry(0).key)!.pageId, 0)?.primitive.address).toBe(
     entry(0).address,
@@ -367,17 +369,17 @@ test('family filtering reaches a compiled plugin without an explicit family, the
 
 test('cell culling preserves off-camera shadow casters, storey visibility and semantic world proxies', () => {
   const c = compiler()
-  c.apply({ revision, upsert: [entry(0, 7), entry(1, 39), entry(2, 1000)] })
+  c.apply({ revision, upsert: [entry(0, 7 * S), entry(1, 39 * S), entry(2, 1000 * S)] })
   const camera = new OrthographicCamera(-5, 5, 5, -5, 0.1, 100)
-  camera.position.set(7, 0, 20)
+  camera.position.set(7 * S, 0, 20)
   camera.updateMatrixWorld(true)
   const light = new DirectionalLight()
   light.castShadow = true
-  light.position.set(30, 0, 20)
-  light.target.position.set(30, 0, 0)
+  light.position.set(30 * S, 0, 20)
+  light.target.position.set(30 * S, 0, 0)
   Object.assign(light.shadow.camera, {
-    left: -35,
-    right: 35,
+    left: -35 * S,
+    right: 35 * S,
     top: 10,
     bottom: -10,
     near: 0.1,
@@ -391,11 +393,12 @@ test('cell culling preserves off-camera shadow casters, storey visibility and se
   c.renderCulled(camera, [light], () => expect(visible()).toBe(2))
   c.renderCulled(camera, [], () => expect(visible()).toBe(1))
   expect(visible()).toBe(3)
-  expect(c.outline(entry(1).address)[0]!.matrixWorld.elements[12]).toBe(39)
+  expect(c.outline(entry(1).address)[0]!.matrixWorld.elements[12]).toBe(39 * S)
   expect(
-    c.pick(new Raycaster(new Vector3(39, 0, 10), new Vector3(0, 0, -1)))[0]?.object.userData.subId,
+    c.pick(new Raycaster(new Vector3(39 * S, 0, 10), new Vector3(0, 0, -1)))[0]?.object.userData
+      .subId,
   ).toBe(entry(1).address)
-  c.preview(entry(2).key, new Matrix4().makeTranslation(7, 0, 0))
+  c.preview(entry(2).key, new Matrix4().makeTranslation(7 * S, 0, 0))
   c.root.updateMatrixWorld(true)
   c.renderCulled(camera, [], () => expect(visible()).toBe(2))
   c.setVisibility('storey', 'level_a', { visible: false })

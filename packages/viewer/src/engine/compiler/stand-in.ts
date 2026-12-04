@@ -3,6 +3,21 @@ import { BATCHED_LAYER } from '../../lib/layers'
 import { SCENE_VISIBILITY_CHANGED } from '../../lib/scene-visibility'
 import type { RenderCompiler } from './render-compiler'
 
+/**
+ * `traverse` for scene-wide scans: a stand-in is read through its compiled parts (see
+ * `RenderCompiler.forEachSource`) instead of materializing a proxy per part; proxies are skipped.
+ */
+export function traverseCompiled(
+  root: Object3D,
+  visit: (object: Object3D) => void,
+  visitStandIn: (standIn: CompilerStandIn) => void,
+): void {
+  if (root instanceof CompilerStandIn) visitStandIn(root)
+  else if (root.userData.compilerProxy) return
+  else visit(root)
+  for (const child of root.children) traverseCompiled(child, visit, visitStandIn)
+}
+
 /** A semantic frame with source meshes materialized only when a consumer asks for them. */
 export class CompilerStandIn extends Group {
   private materializing = false

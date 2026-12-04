@@ -2,7 +2,7 @@ import { expect, test } from 'bun:test'
 import { ElementNode } from '@pascal-app/core'
 import { SceneDocument } from '@pascal-app/core/document'
 import { BoxGeometry, Group, Matrix4, MeshStandardMaterial } from 'three'
-import { DocumentCompiler } from './document-compiler'
+import { type CompilerBuild, DocumentCompiler } from './document-compiler'
 import { RenderCompiler } from './render-compiler'
 
 const box = new BoxGeometry(1, 1, 1)
@@ -189,3 +189,98 @@ for (const removed of [39, 7]) {
     }
   })
 }
+
+test('worker builds publish as one batch, and builds keep starting while an apply runs', async () => {
+  const doc = new SceneDocument()
+  const element = (id: string, x: number) =>
+    ElementNode.parse({
+      id,
+      containedIn: null,
+      bimClass: 'building-element-proxy',
+      shapeSource: { kind: 'recipe', recipeId: 'pascal:box', version: 1 },
+      placements: {
+        generator: { kind: 'explicit' },
+        rows: [{ placementId: 'a', pose: [x, 0, 0, 0, 0, 0] }],
+      },
+    })
+  doc.transact(meta, (tx) =>
+    tx.createNodes(
+      ['element_a', 'element_b', 'element_c'].map((id, i) => ({ node: element(id, i) })),
+    ),
+  )
+  const compiler = new RenderCompiler(new Group())
+  // Page work is held open to observe dispatch during an apply.
+  let releasePages = () => {}
+  const pagesHeld = new Promise<void>((resolve) => {
+    releasePages = resolve
+  })
+  compiler.workers = { run: async () => (await pagesHeld, {}) }
+  let applies = 0
+  const applyAsync = compiler.applyAsync.bind(compiler)
+  compiler.applyAsync = (...args) => {
+    applies++
+    return applyAsync(...args)
+  }
+  const pending = new Map<string, (built: CompilerBuild) => void>()
+  let immediate = false
+  const adapter = new DocumentCompiler(compiler, doc, {
+    owns: (node) => node.type === 'element',
+    preview: () => null,
+    changed: () => {},
+    build: (node) =>
+      immediate
+        ? Promise.resolve(built(node.id, 0))
+        : new Promise<CompilerBuild>((resolve) => {
+            pending.set(node.id, resolve)
+          }),
+  })
+  const built = (id: string, x: number): CompilerBuild => ({
+    dependencies: [],
+    primitives: [
+      {
+        key: `${id}#a`,
+        address: `${id}#a`,
+        nodeId: id,
+        storeyId: '',
+        geometryHash: 'box',
+        material,
+        matrix: new Matrix4().makeTranslation(x, 0, 0),
+        part: {
+          partId: 'body',
+          materialSlot: 'body',
+          positions: box.attributes.position!.array as Float32Array,
+          normals: box.attributes.normal!.array as Float32Array,
+          indices: box.index!.array as Uint16Array,
+          bounds: [-0.5, -0.5, -0.5, 0.5, 0.5, 0.5],
+        },
+      },
+    ],
+  })
+  try {
+    await adapter.flush()
+    expect([...pending.keys()].sort()).toEqual(['element_a', 'element_b', 'element_c'])
+    // A result that finishes while others are in flight waits for its batch.
+    pending.get('element_a')!(built('element_a', 0))
+    await Promise.resolve()
+    await adapter.flush()
+    expect(applies).toBe(0)
+    pending.get('element_b')!(built('element_b', 1))
+    pending.get('element_c')!(built('element_c', 2))
+    await Promise.resolve()
+    const publication = adapter.flush()
+    expect(applies).toBe(1)
+    // The apply waits on page work; a new node still starts building meanwhile.
+    doc.transact(meta, (tx) => tx.createNodes([{ node: element('element_d', 3) }]))
+    void adapter.flush()
+    expect(pending.has('element_d')).toBe(true)
+    releasePages()
+    // The new node changed the revision, so that apply is rejected and its nodes rebuild.
+    await publication
+    immediate = true
+    pending.get('element_d')!(built('element_d', 3))
+    await adapter.settle()
+    expect(compiler.identity.nodes.size).toBe(4)
+  } finally {
+    adapter.dispose()
+  }
+})

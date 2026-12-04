@@ -10,6 +10,13 @@ import type {
   LegacyWorkerRequest,
 } from '../systems/geometry/legacy-worker-protocol'
 
+/**
+ * Jobs a geometry pool may hold before readers report `pending` without queueing more. Workers
+ * pipeline their jobs, and frame-polled systems queue a frame's worth at once: a cap of 8 made
+ * legacy loads advance about 8 builds per frame.
+ */
+export const WORKER_MAX_PENDING = 128
+
 let active: ReturnType<typeof connectGeometryWorkers> | undefined
 export function connectGeometryWorkers(document: SceneDocument, wake: () => void) {
   const pool = new DocumentWorkerPool<LegacyWorkerRequest, LegacyWorkerOutput>(
@@ -36,7 +43,7 @@ export function connectGeometryWorkers(document: SceneDocument, wake: () => void
       if (request?.key.startsWith(`${revision.epoch}:${revision.sequence}:`))
         return !request.failed && !request.output
       // Do not prepare dependencies repeatedly while every worker slot is occupied.
-      return pool.pending >= 8
+      return pool.pending >= WORKER_MAX_PENDING
     },
     read(
       id: string,
@@ -53,7 +60,7 @@ export function connectGeometryWorkers(document: SceneDocument, wake: () => void
         requests.delete(id)
         return request.output
       }
-      if (pool.pending >= 8) return 'pending'
+      if (pool.pending >= WORKER_MAX_PENDING) return 'pending'
       request = { key }
       requests.set(id, request)
       const ticket = request

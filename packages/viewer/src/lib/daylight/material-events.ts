@@ -1,4 +1,5 @@
-import type { Mesh, Object3D } from 'three'
+import type { Material, Mesh, Object3D } from 'three'
+import { traverseCompiled } from '../../engine/compiler/stand-in'
 
 const listeners = new Set<(object: Object3D) => void>()
 
@@ -15,15 +16,24 @@ export function subscribeRoomMaterials(listener: (object: Object3D) => void): ()
 }
 
 export function flagRoomGlass(root: Object3D): void {
-  root.traverse((object) => {
-    const mesh = object as Mesh
-    if (!mesh.isMesh || mesh.userData.slotId !== 'glass' || !mesh.material) return
-    for (const material of Array.isArray(mesh.material) ? mesh.material : [mesh.material]) {
-      if (!material || material.userData.isGlass) continue
-      material.userData.isGlass = true
-      material.needsUpdate = true
-    }
-  })
+  const flag = (material: Material | null | undefined) => {
+    if (!material || material.userData.isGlass) return
+    material.userData.isGlass = true
+    material.needsUpdate = true
+  }
+  traverseCompiled(
+    root,
+    (object) => {
+      const mesh = object as Mesh
+      if (!mesh.isMesh || mesh.userData.slotId !== 'glass' || !mesh.material) return
+      for (const material of Array.isArray(mesh.material) ? mesh.material : [mesh.material])
+        flag(material)
+    },
+    (standIn) =>
+      standIn.compiler.forEachSource(standIn.nodeId, (source) => {
+        if (source.slotId === 'glass') flag(source.material)
+      }),
+  )
 }
 
 /** Observe structural containers only; meshes never receive observers or property wrappers. */

@@ -1,8 +1,14 @@
 import type { DocumentCommit, SceneDocument } from '@pascal-app/core/document'
 import type { AnyNode, AnyNodeId } from '@pascal-app/core/schema'
 import type { Matrix4 } from 'three'
+import { postTask } from '../../lib/yield-task'
 import type { RenderCompiler } from './render-compiler'
 import type { CompilerPrimitive } from './types'
+
+/** How long finished worker builds may wait for the rest of their batch before publishing. */
+const BATCH_WAIT_MS = 150
+const MAX_IN_FLIGHT = 256
+const WORKER_ROW_SLICE = 512
 
 export type CompilerBuild = { primitives: CompilerPrimitive[]; dependencies: readonly string[] }
 export type DocumentCompilerAdapter = {
@@ -10,6 +16,8 @@ export type DocumentCompilerAdapter = {
   build(node: AnyNode, rows?: readonly number[]): CompilerBuild | Promise<CompilerBuild>
   preview(node: AnyNode): Matrix4 | null
   wake?(): void
+  /** Whether work may continue on tasks between frames; frames and explicit flushes always run. */
+  continueOnTasks?(): boolean
   reset?(): void
   changed(ids: readonly AnyNodeId[]): void
 }
@@ -36,6 +44,9 @@ export class DocumentCompiler {
     { rows: Set<number> | null; built?: CompilerBuild; error?: unknown }
   >()
   private readonly stops: (() => void)[]
+  private readySince = 0
+  private scheduledAt?: number
+  private activeFlush?: Promise<void>
 
   constructor(
     readonly compiler: RenderCompiler,
@@ -55,6 +66,7 @@ export class DocumentCompiler {
   }
 
   private dirty(id: AnyNodeId, rows?: Set<number>): void {
+    this.schedule()
     this.generations.set(id, (this.generations.get(id) ?? 0) + 1)
     const ready = this.ready.get(id)
     if (ready) {
@@ -150,6 +162,20 @@ export class DocumentCompiler {
       if (this.adapter.owns(node) || this.compiler.identity.nodes.has(node.id)) this.dirty(node.id)
   }
 
+  /** Queue sizes for the perf probe. */
+  census(): Record<string, number | boolean> {
+    let pendingRows = 0
+    for (const rows of this.pending.values()) pendingRows += rows?.size ?? 0
+    return {
+      pending: this.pending.size,
+      pendingRows,
+      inFlight: this.inFlight.size,
+      ready: this.ready.size,
+      applying: this.applying,
+      scheduled: this.scheduledAt !== undefined,
+    }
+  }
+
   get pendingCount(): number {
     return this.pending.size + this.inFlight.size + this.ready.size + Number(this.applying)
   }
@@ -168,10 +194,173 @@ export class DocumentCompiler {
     }
   }
 
-  async flush(budgetMs = 6): Promise<void> {
+  /**
+   * Start builds within the task budget. `budget` means dispatchable work remains for another
+   * task; `full` means the in-flight cap holds it, and completions will schedule the next flush.
+   * During an apply, builds keep the workers busy, but nothing touches the compiler.
+   */
+  private dispatch(
+    started: number,
+    budgetMs: number,
+    capped: boolean,
+    duringApply = false,
+  ): 'budget' | 'full' | false {
+    for (const [id, requestedRows] of this.pending) {
+      if (this.inFlight.has(id)) continue
+      const waiting = this.ready.get(id)
+      // Only further row slices may build while a node's earlier result awaits publication.
+      if (waiting && (!waiting.rows || !requestedRows)) continue
+      if (this.inFlight.size >= MAX_IN_FLIGHT) return 'full'
+      if (performance.now() - started >= budgetMs) return 'budget'
+      if (capped && this.ready.size >= 128) return 'full'
+      const node = this.document.get(id)
+      let rows = requestedRows
+      // A main-thread build is one task, so its slice stays small. A worker slice costs the main
+      // thread only its upload, and small slices made a 40k-row node a thousand round trips.
+      const slice = capped ? 32 : WORKER_ROW_SLICE
+      const sliced =
+        node?.type === 'element' &&
+        !!node.placements &&
+        (rows?.size ?? node.placements.rows.length) > slice
+      // A full rebuild of a sliced node first removes its pages: never in the middle of an apply.
+      if (sliced && rows === null && duringApply) continue
+      this.pending.delete(id)
+      if (sliced && node?.type === 'element' && node.placements) {
+        if (rows === null) {
+          const keys = this.compiler.identity.nodes.get(id)
+          if (keys?.size)
+            this.compiler.apply({
+              revision: this.document.revision(),
+              remove: [...keys],
+              upsert: [],
+            })
+          this.rowAddresses.delete(id)
+          this.compiler.notifyOwnership()
+        }
+        const remaining = rows ?? new Set(node.placements.rows.keys())
+        rows = new Set<number>()
+        for (const row of remaining) {
+          rows.add(row)
+          remaining.delete(row)
+          if (rows.size === slice) break
+        }
+        if (remaining.size) this.pending.set(id, remaining)
+      }
+      try {
+        const built =
+          node && this.adapter.owns(node)
+            ? this.adapter.build(node, rows ? [...rows] : undefined)
+            : undefined
+        if (built instanceof Promise) {
+          const ticket = {}
+          const revision = this.document.revision()
+          const generation = this.generations.get(id)
+          this.inFlight.set(id, ticket)
+          const finish = (result: { built?: CompilerBuild; error?: unknown }) => {
+            if (this.disposed || this.inFlight.get(id) !== ticket) return
+            this.inFlight.delete(id)
+            if (
+              generation !== this.generations.get(id) ||
+              revision.epoch !== this.document.revision().epoch ||
+              revision.sequence !== this.document.revision().sequence ||
+              (result.error instanceof Error && result.error.name === 'StaleWorkerResultError')
+            )
+              this.dirty(id, rows ?? undefined)
+            else this.addReady(id, rows, result)
+            this.schedule()
+            this.adapter.wake?.()
+          }
+          const task = built.then(
+            (built) => finish({ built }),
+            (error) => finish({ error }),
+          )
+          this.builds.add(task)
+          void task.finally(() => this.builds.delete(task))
+          continue
+        }
+        this.addReady(id, rows, { built })
+      } catch (error) {
+        this.addReady(id, rows, { error })
+      }
+    }
+    return false
+  }
+
+  /** Row slices of one node accumulate into one publication. */
+  private addReady(
+    id: AnyNodeId,
+    rows: Set<number> | null,
+    result: { built?: CompilerBuild; error?: unknown },
+  ): void {
+    if (!this.ready.size) this.readySince = performance.now()
+    const previous = this.ready.get(id)
+    if (!previous?.rows || !rows) {
+      this.ready.set(id, { rows, ...result })
+      return
+    }
+    for (const row of rows) previous.rows.add(row)
+    if (previous.error !== undefined || !previous.built) return
+    if (!result.built) {
+      previous.built = undefined
+      previous.error = result.error
+      return
+    }
+    previous.built = {
+      primitives: [...previous.built.primitives, ...result.built.primitives],
+      dependencies: [...previous.built.dependencies, ...result.built.dependencies],
+    }
+  }
+
+  /** Continue on a task, not a frame: rendering interleaves, but idle time is not lost. */
+  private schedule(delayMs = 0): void {
+    if (this.disposed || this.adapter.continueOnTasks?.() === false) return
+    const due = performance.now() + delayMs
+    if (this.scheduledAt !== undefined && this.scheduledAt <= due) return
+    this.scheduledAt = due
+    const run = () => {
+      if (this.scheduledAt !== due) return
+      this.scheduledAt = undefined
+      if (!this.disposed) void this.flush()
+    }
+    if (delayMs > 0) setTimeout(run, delayMs)
+    else postTask(run)
+  }
+
+  /** Callers during an apply share it: a resolved flush means that publication finished. */
+  flush(budgetMs = 6): Promise<void> {
+    if (this.applying && this.activeFlush) {
+      // An apply spans several tasks and frames: keep the workers fed meanwhile.
+      const more = this.dispatch(performance.now(), budgetMs, !this.compiler.workers, true)
+      if (more === 'budget') this.schedule()
+      return this.activeFlush
+    }
+    const flush = this.flushOnce(budgetMs).finally(() => {
+      if (this.activeFlush === flush) this.activeFlush = undefined
+    })
+    this.activeFlush = flush
+    return flush
+  }
+
+  private async flushOnce(budgetMs: number): Promise<void> {
     if (this.applying) return
     if (!this.pending.size && !this.ready.size) return
     const started = performance.now()
+    // Without workers every build is synchronous: keep each apply small.
+    const capped = !this.compiler.workers
+    const more = this.dispatch(started, budgetMs, capped)
+    if (!this.ready.size) {
+      if (more === 'budget') this.schedule()
+      return
+    }
+    // Worker results publish together: an apply rebuilds every page it touches as new meshes
+    // (and new pipelines), so publishing results one by one rebuilds the same filling pages.
+    if (!capped && (this.inFlight.size || more)) {
+      const waited = performance.now() - this.readySince
+      if (waited < BATCH_WAIT_MS) {
+        this.schedule(more === 'budget' ? 0 : BATCH_WAIT_MS - waited)
+        return
+      }
+    }
     const remove: string[] = [],
       upsert: CompilerPrimitive[] = []
     const dependencies = new Map<string, readonly string[]>()
@@ -180,86 +369,16 @@ export class DocumentCompiler {
     const errors = new Map<AnyNodeId, unknown>()
     let primitiveCount = 0
     for (const [id, result] of this.ready) {
-      if (pending.size && primitiveCount + (result.built?.primitives.length ?? 0) > 128) break
+      if (capped && pending.size && primitiveCount + (result.built?.primitives.length ?? 0) > 128)
+        break
       this.ready.delete(id)
       pending.set(id, result.rows)
       if (result.built) builds.set(id, result.built)
       else errors.set(id, result.error)
       primitiveCount += result.built?.primitives.length ?? 0
-      if (pending.size >= 128 || performance.now() - started >= budgetMs) break
+      if (capped && pending.size >= 128) break
     }
-    if (!pending.size)
-      for (const [id, requestedRows] of this.pending) {
-        if (this.inFlight.has(id)) continue
-        if (this.inFlight.size >= 128 || performance.now() - started >= budgetMs) break
-        this.pending.delete(id)
-        const node = this.document.get(id)
-        let rows = requestedRows
-        if (
-          node?.type === 'element' &&
-          node.placements &&
-          (rows?.size ?? node.placements.rows.length) > 32
-        ) {
-          if (rows === null) {
-            this.compiler.apply({
-              revision: this.document.revision(),
-              remove: [...(this.compiler.identity.nodes.get(id) ?? [])],
-              upsert: [],
-            })
-            this.rowAddresses.delete(id)
-            this.compiler.notifyOwnership()
-          }
-          const remaining = rows ?? new Set(node.placements.rows.keys())
-          rows = new Set<number>()
-          for (const row of remaining) {
-            rows.add(row)
-            remaining.delete(row)
-            if (rows.size === 32) break
-          }
-          this.pending.set(id, remaining)
-        }
-        try {
-          const built =
-            node && this.adapter.owns(node)
-              ? this.adapter.build(node, rows ? [...rows] : undefined)
-              : undefined
-          if (built instanceof Promise) {
-            const ticket = {}
-            const revision = this.document.revision()
-            const generation = this.generations.get(id)
-            this.inFlight.set(id, ticket)
-            const finish = (result: { built?: CompilerBuild; error?: unknown }) => {
-              if (this.disposed || this.inFlight.get(id) !== ticket) return
-              this.inFlight.delete(id)
-              if (
-                generation !== this.generations.get(id) ||
-                revision.epoch !== this.document.revision().epoch ||
-                revision.sequence !== this.document.revision().sequence ||
-                (result.error instanceof Error && result.error.name === 'StaleWorkerResultError')
-              )
-                this.dirty(id, rows ?? undefined)
-              else this.ready.set(id, { rows, ...result })
-              this.adapter.wake?.()
-            }
-            const task = built.then(
-              (built) => finish({ built }),
-              (error) => finish({ error }),
-            )
-            this.builds.add(task)
-            void task.finally(() => this.builds.delete(task))
-            continue
-          }
-          if (built) builds.set(id, built)
-        } catch (error) {
-          errors.set(id, error)
-        }
-        pending.set(id, rows)
-        break
-      }
-    if (!pending.size) {
-      if (this.pending.size && this.inFlight.size < 128) this.adapter.wake?.()
-      return
-    }
+    this.readySince = performance.now()
     const before = new Map(
       [...pending.keys()].map((id) => [id, this.compiler.identity.nodes.has(id)]),
     )
@@ -371,7 +490,10 @@ export class DocumentCompiler {
       this.compiler.notifyOwnership()
     this.preview(false)
     this.adapter.changed([...pending.keys()])
-    if (this.pending.size || this.ready.size) this.adapter.wake?.()
+    if (this.pending.size || this.ready.size) {
+      this.schedule()
+      this.adapter.wake?.()
+    }
   }
 
   private preview(rebuild = true): void {

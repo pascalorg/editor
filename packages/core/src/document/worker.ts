@@ -26,6 +26,8 @@ export type DocumentWorkerResult<O> = {
   id: number
   revision: Revision
   output?: O
+  /** Worker time spent building the output, for pool stats. */
+  ms?: number
   error?: string
   reseed?: boolean
   /** Answers `hello`: the worker script evaluated and its handler is listening. */
@@ -105,8 +107,10 @@ export function createDocumentWorkerHandler<I, O>(
             )
             throw new StaleWorkerResultError()
           }
+          const start = performance.now()
           const output = build(document, message.input)
-          send({ id: message.id, revision, output }, transfer(output))
+          const transfers = transfer(output)
+          send({ id: message.id, revision, output, ms: performance.now() - start }, transfers)
           break
         }
       }
@@ -136,11 +140,44 @@ type Job<I, O> = {
   revision: Revision
   resolve: (output: O) => void
   reject: (error: Error) => void
+  posted: number
 }
 
-/** At most one job per worker is posted; queued jobs never clone a scene graph. */
+/**
+ * Each worker holds a short pipeline of jobs, so it keeps building while the main thread is busy
+ * receiving earlier results; one job at a time left workers idle for a whole main-thread task.
+ * Queued jobs never clone a scene graph.
+ */
+const WORKER_PIPELINE = 16
+/** Main-thread time a snapshot stream may take before yielding. */
+const SEED_TASK_MS = 4
+
+const channel = typeof MessageChannel === 'undefined' ? undefined : new MessageChannel()
+const resumes: (() => void)[] = []
+if (channel) {
+  channel.port1.onmessage = () => {
+    for (const resume of resumes.splice(0)) resume()
+  }
+  ;(channel.port1 as { unref?: () => void }).unref?.()
+}
+/** A task continuation: unlike nested `setTimeout(0)`, a message is not clamped to 4 ms. */
+function yieldToTask(): Promise<void> {
+  return new Promise((resolve) => {
+    if (!channel) {
+      setTimeout(resolve, 0)
+      return
+    }
+    resumes.push(resolve)
+    if (resumes.length === 1) channel.port2.postMessage(null)
+  })
+}
+
 export class DocumentWorkerPool<I, O> {
-  private readonly slots: { port: DocumentWorkerPort; job?: Job<I, O>; ready?: boolean }[] = []
+  private readonly slots: {
+    port: DocumentWorkerPort
+    jobs: Map<number, Job<I, O>>
+    ready?: boolean
+  }[] = []
   private readonly queue: Job<I, O>[] = []
   private nextId = 0
   private generation = 0
@@ -156,6 +193,8 @@ export class DocumentWorkerPool<I, O> {
     rejectedResults: 0,
     failedJobs: 0,
     completedJobs: 0,
+    workerMs: 0,
+    roundTripMs: 0,
     maxPostMs: 0,
   }
 
@@ -165,7 +204,7 @@ export class DocumentWorkerPool<I, O> {
     private readonly count = documentWorkerCount(
       typeof navigator === 'undefined' ? 4 : navigator.hardwareConcurrency,
     ),
-    private readonly yieldTask = () => new Promise<void>((resolve) => setTimeout(resolve, 0)),
+    private readonly yieldTask = yieldToTask,
     private readonly handshakeMs = DOCUMENT_WORKER_HANDSHAKE_MS,
   ) {
     this.stop = document.subscribe((commit) => {
@@ -190,7 +229,7 @@ export class DocumentWorkerPool<I, O> {
   private start(): void {
     try {
       for (let i = 0; i < this.count; i++) {
-        const slot: (typeof this.slots)[number] = { port: this.createWorker() }
+        const slot: (typeof this.slots)[number] = { port: this.createWorker(), jobs: new Map() }
         this.slots.push(slot)
         slot.port.addEventListener('message', (event: MessageEvent<DocumentWorkerResult<O>>) => {
           if (!this.slots.includes(slot)) return
@@ -206,9 +245,9 @@ export class DocumentWorkerPool<I, O> {
             else this.fail(new Error(result.error ?? 'Worker hydration failed'))
             return
           }
-          const job = slot.job
-          if (!job || job.id !== result.id) return
-          slot.job = undefined
+          const job = slot.jobs.get(result.id)
+          if (!job) return
+          slot.jobs.delete(result.id)
           if (!sameRevision(result.revision, this.document.revision())) {
             this.stats.rejectedResults++
             job.reject(new StaleWorkerResultError())
@@ -217,6 +256,8 @@ export class DocumentWorkerPool<I, O> {
             job.reject(new Error(result.error))
           } else {
             this.stats.completedJobs++
+            this.stats.workerMs += result.ms ?? 0
+            this.stats.roundTripMs += performance.now() - job.posted
             job.resolve(result.output!)
           }
           this.pump()
@@ -263,6 +304,14 @@ export class DocumentWorkerPool<I, O> {
     const revision = this.document.revision()
     const snapshot = this.document.snapshot()
     const { nodes, ...metadata } = snapshot
+    // Messages stay bounded; yields follow time, not a fixed count of messages.
+    let started = performance.now()
+    const yieldIfDue = async () => {
+      if (performance.now() - started < SEED_TASK_MS) return true
+      await this.yieldTask()
+      started = performance.now()
+      return !this.disposed && generation === this.generation
+    }
     try {
       this.broadcast({ kind: 'begin', snapshot: metadata })
       let chunk: AnyNode[] = []
@@ -283,8 +332,7 @@ export class DocumentWorkerPool<I, O> {
               id: node.id,
               rows: node.placements.rows.slice(offset, offset + 256),
             })
-            await this.yieldTask()
-            if (this.disposed || generation !== this.generation) return
+            if (!(await yieldIfDue())) return
           }
           continue
         }
@@ -292,8 +340,7 @@ export class DocumentWorkerPool<I, O> {
         if (chunk.length < 64) continue
         this.broadcast({ kind: 'nodes', nodes: chunk })
         chunk = []
-        await this.yieldTask()
-        if (this.disposed || generation !== this.generation) return
+        if (!(await yieldIfDue())) return
       }
       if (chunk.length) this.broadcast({ kind: 'nodes', nodes: chunk })
       this.broadcast({ kind: 'ready', revision })
@@ -316,6 +363,7 @@ export class DocumentWorkerPool<I, O> {
         revision: this.document.revision(),
         resolve,
         reject,
+        posted: 0,
       })
       this.pump()
     })
@@ -323,21 +371,30 @@ export class DocumentWorkerPool<I, O> {
 
   private pump(): void {
     if (!this.seeded || this.disposed || this.failure) return
-    for (const slot of this.slots) {
-      if (slot.job || !slot.ready) continue
-      let job = this.queue.shift()
-      while (job && !sameRevision(job.revision, this.document.revision())) {
-        this.stats.rejectedResults++
-        job.reject(new StaleWorkerResultError())
-        job = this.queue.shift()
-      }
-      if (!job) break
-      slot.job = job
-      try {
-        slot.port.postMessage({ kind: 'job', id: job.id, revision: job.revision, input: job.input })
-      } catch (error) {
-        this.fail(error instanceof Error ? error : new Error(String(error)))
-        break
+    // Round-robin by depth, so a short queue still spreads across workers.
+    for (let depth = 1; depth <= WORKER_PIPELINE; depth++) {
+      for (const slot of this.slots) {
+        if (!slot.ready || slot.jobs.size >= depth) continue
+        let job = this.queue.shift()
+        while (job && !sameRevision(job.revision, this.document.revision())) {
+          this.stats.rejectedResults++
+          job.reject(new StaleWorkerResultError())
+          job = this.queue.shift()
+        }
+        if (!job) return
+        slot.jobs.set(job.id, job)
+        job.posted = performance.now()
+        try {
+          slot.port.postMessage({
+            kind: 'job',
+            id: job.id,
+            revision: job.revision,
+            input: job.input,
+          })
+        } catch (error) {
+          this.fail(error instanceof Error ? error : new Error(String(error)))
+          return
+        }
       }
     }
   }
@@ -349,8 +406,8 @@ export class DocumentWorkerPool<I, O> {
     this.generation++
     this.commits.length = 0
     for (const slot of this.slots) {
-      slot.job?.reject(error)
-      slot.job = undefined
+      for (const job of slot.jobs.values()) job.reject(error)
+      slot.jobs.clear()
       slot.port.terminate()
     }
     this.slots.length = 0
@@ -362,7 +419,9 @@ export class DocumentWorkerPool<I, O> {
   }
 
   get pending(): number {
-    return this.queue.length + this.slots.filter((slot) => slot.job).length
+    let posted = 0
+    for (const slot of this.slots) posted += slot.jobs.size
+    return this.queue.length + posted
   }
 
   dispose(): void {

@@ -23,6 +23,7 @@ import {
 import { acceleratedRaycast, MeshBVH } from 'three-mesh-bvh'
 import { BATCHED_LAYER, SCENE_LAYER } from '../../lib/layers'
 import { materialCastsShadow } from '../../lib/material-shadow'
+import { yieldTask } from '../../lib/yield-task'
 import { CompilerIdentityTable } from './identity'
 import { type MergedRange, mergePage } from './merged-page'
 import {
@@ -35,9 +36,16 @@ import { trackCompiledGeometry } from './scene-geometry'
 import { CompilerStandIn } from './stand-in'
 import type { CompilerPatch, CompilerPrimitive, CompilerSceneRegistry, CompilerSlot } from './types'
 
-const CELL_SIZE = 32
+/**
+ * Cells bound float32 error (about 10 µm at 128 m) and give culling its granularity. Smaller cells
+ * split spread-out rows into thousands of small pages: a draw and a pipeline build each, per pass.
+ */
+export const COMPILER_CELL_SIZE = 128
+const CELL_SIZE = COMPILER_CELL_SIZE
 const PAGE_SIZE = 512
 const PAGE_VERTICES = 32768
+/** CPU time one page-building task may take before yielding. */
+const PAGE_TASK_MS = 6
 const scratch = new Vector3()
 const local = new Matrix4()
 
@@ -78,9 +86,14 @@ function cellOrigin(entry: CompilerPrimitive): [number, number, number] {
     Math.floor(entry.matrix.elements[14]! / CELL_SIZE) * CELL_SIZE,
   ]
 }
+/**
+ * Repeated shapes of one material share BatchedMesh pages (each holds several geometries, within
+ * the instance and vertex bounds). The renderer builds a pipeline per BatchedMesh and pass, so a
+ * page per shape hash made thousands of builds for an element scene.
+ */
 function bucketKey(entry: CompilerPrimitive): string {
   const p = entry.part
-  return `${cellKey(entry)}:${entry.material.uuid}:${!!p.uvs}:${!!p.uvs2}:${!!p.colors}:${!!p.indices}:${!!p.castShadow}:${!!p.receiveShadow}:${p.renderOrder ?? 0}:${separate(entry) ? entry.key : entry.repeated ? entry.geometryHash : 'unique'}`
+  return `${cellKey(entry)}:${entry.material.uuid}:${!!p.uvs}:${!!p.uvs2}:${!!p.colors}:${!!p.indices}:${!!p.castShadow}:${!!p.receiveShadow}:${p.renderOrder ?? 0}:${separate(entry) ? entry.key : entry.repeated ? 'repeated' : 'unique'}`
 }
 
 /** Cell-local pages retain semantic identity without source meshes for opaque geometry. */
@@ -508,19 +521,16 @@ export class RenderCompiler {
           }
           const page = this.buildPage(id, entries, buffers.get(id))
           replacements.set(id, page)
+          rebuiltPages = replacements.size
           bytes +=
             Object.values(page.mesh.geometry.attributes).reduce(
               (size, attribute) => size + attribute.array.byteLength,
               0,
             ) + (page.mesh.geometry.index?.array.byteLength ?? 0)
-          rebuiltPages = replacements.size
-          if (performance.now() - started >= 4 || bytes >= 2 * 1024 * 1024) {
-            await (yieldUpload?.() ??
-              new Promise<void>((resolve) =>
-                typeof requestAnimationFrame === 'undefined'
-                  ? setTimeout(resolve, 0)
-                  : requestAnimationFrame(() => resolve()),
-              ))
+          // Time and copied bytes bound a task. Yield to a task, not a frame: rendering still
+          // interleaves, but idle time keeps building.
+          if (performance.now() - started >= PAGE_TASK_MS || bytes >= 2 * 1024 * 1024) {
+            await (yieldUpload?.() ?? yieldTask())
             started = performance.now()
             bytes = 0
           }
@@ -835,6 +845,27 @@ export class RenderCompiler {
   syncFrames(storeys: Iterable<string>): void {
     for (const storey of storeys)
       for (const id of this.storeyNodes.get(storey) ?? []) this.syncStandIn(id)
+  }
+
+  /**
+   * A node's compiled parts without materializing proxies: scene-wide scans (glass flags,
+   * shadow bounds) read these, since materializing every stand-in costs a mesh per part.
+   */
+  forEachSource(
+    nodeId: string,
+    callback: (source: { slotId: unknown; material: Material; bounds: Box3 }) => void,
+  ): void {
+    for (const key of this.identity.nodes.get(nodeId) ?? []) {
+      const primitive = this.identity.slots.get(key)?.primitive
+      if (!primitive) continue
+      callback({
+        slotId: Object.hasOwn(primitive.part.metadata ?? {}, 'slotId')
+          ? primitive.part.metadata!.slotId
+          : primitive.part.materialSlot,
+        material: this.overrides.get(key) ?? primitive.material,
+        bounds: bounds(primitive.part, this.previews.get(key) ?? primitive.matrix),
+      })
+    }
   }
 
   proxy(slot: CompilerSlot): Mesh {

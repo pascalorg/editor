@@ -55,7 +55,8 @@ test('compiled elements mount without source meshes, retain row picking and outl
       generator: { kind: 'explicit' },
       rows: [
         { placementId: 'first', pose: [0, 0, 0, 0, 0, 0] },
-        { placementId: 'second', pose: [40, 0, 0, 0, 0, 0] },
+        // Another 128 m compiler cell, so the rows land on separate pages.
+        { placementId: 'second', pose: [200, 0, 0, 0, 0, 0] },
       ],
     },
   })

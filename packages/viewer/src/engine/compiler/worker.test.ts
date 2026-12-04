@@ -39,7 +39,7 @@ import {
   resolveWindowGeometryDependencies,
 } from '../../systems/window/window-recipe'
 import { buildWindowPreviewMesh } from '../../systems/window/window-system'
-import { RenderCompiler } from './render-compiler'
+import { COMPILER_CELL_SIZE, RenderCompiler } from './render-compiler'
 import { compiledSceneGeometry, trackCompiledGeometry } from './scene-geometry'
 import type { CompilerPrimitive } from './types'
 
@@ -97,10 +97,11 @@ test('worker merged pages and cached BVHs preserve long-building picking, previe
       5,
     )
     const page = [...compiler.pages.values()][0]!
-    expect(page.cell.group.position.x).toBe(992)
+    const origin = Math.floor(1000 / COMPILER_CELL_SIZE) * COMPILER_CELL_SIZE
+    expect(page.cell.group.position.x).toBe(origin)
     const matrix = new Matrix4()
     ;(page.mesh as BatchedMesh).getMatrixAt(0, matrix)
-    expect(matrix.elements[12]).toBeCloseTo(8.00001, 5)
+    expect(matrix.elements[12]).toBeCloseTo(1000.00001 - origin, 5)
     const ray = new Raycaster(new Vector3(1000.00001, 0, 5), new Vector3(0, 0, -1))
     expect(compiler.pick(ray)[0]?.object.userData.subId).toBe('element_box#1000.00001')
     compiler.preview('1000.00001', new Matrix4().makeTranslation(1004, 0, 0))
@@ -113,7 +114,7 @@ test('worker merged pages and cached BVHs preserve long-building picking, previe
     })
     const merged = [...compiler.pages.values()][0]!
     expect(merged.ranges?.size).toBe(2)
-    expect(merged.mesh.geometry.attributes.position!.getX(0)).toBeLessThan(32)
+    expect(merged.mesh.geometry.attributes.position!.getX(0)).toBeLessThan(COMPILER_CELL_SIZE)
     expect(compiler.pick(ray)[0]?.object.userData.subId).toBe('element_box#1000.00001')
     const proxy = compiler.outline('element_box#1000.00001')[0]!
     const paint = new MeshStandardMaterial({ color: '#ff0000' })

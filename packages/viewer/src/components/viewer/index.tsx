@@ -208,6 +208,20 @@ function ImmersiveXRBackground() {
   return <color args={[background]} attach="background" />
 }
 
+// Scene arrays are replaced, never mutated: one lookup set per array keeps the per-frame dirty
+// scan linear. `includes` per dirty node was quadratic (5k dirty elements under one level).
+const memberSets = new WeakMap<readonly string[], Set<string>>()
+function hasMember(list: readonly string[] | undefined, id: string): boolean {
+  if (!list) return false
+  if (list.length < 16) return list.includes(id)
+  let members = memberSets.get(list)
+  if (!members) {
+    members = new Set(list)
+    memberSets.set(list, members)
+  }
+  return members.has(id)
+}
+
 function isPendingSceneBuild(
   id: AnyNodeId,
   { nodes, rootNodeIds }: Pick<ReturnType<typeof useScene.getState>, 'nodes' | 'rootNodeIds'>,
@@ -222,8 +236,8 @@ function isPendingSceneBuild(
   // bake of that scene waiting out the full readiness cap).
   const parent = node.parentId ? nodes[node.parentId as AnyNodeId] : undefined
   const reachable = parent
-    ? (parent as { children?: string[] }).children?.includes(id) === true
-    : rootNodeIds.includes(id)
+    ? hasMember((parent as { children?: string[] }).children, id)
+    : hasMember(rootNodeIds, id)
   if (!reachable) return false
   const def = nodeRegistry.get(node.type)
   return Boolean(

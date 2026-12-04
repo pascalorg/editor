@@ -27,8 +27,9 @@ lifts, and GLBs needing group repair or cutouts also remain on the island until 
 represent their dependencies. The item loader shares the island’s Suspense cache and releases
 sources after the last consumer. Walls keep their existing system.
 
-A storey contains 32 m XZ cells. Opaque repeated hashes use bounded instanced BatchedMesh pages;
-unique shapes merge into bounded material pages. Transparent/mutable primitives remain separate.
+A storey contains 128 m XZ cells; 32 m cells split spread-out rows into thousands of small pages,
+each a draw and a pipeline build per pass. Opaque repeated hashes use bounded instanced
+BatchedMesh pages; unique shapes merge into bounded material pages. Transparent/mutable primitives remain separate.
 Addresses can own several primitive slots. `CompilerIdentityTable` provides both address-to-slot
 and slot-to-address lookup; merged pages also carry a per-vertex entity attribute for ID readback.
 Rays reject storeys/cells and instance bounds before querying a shared geometry BVH built in a worker when available.
@@ -54,7 +55,7 @@ A unique shape starts a drag by masking its merged index range and allocating a 
 preview; subsequent drag frames update only that instance matrix. Ending the preview restores the
 range. Commits rebuild bounded pages in the old/new cells. Floor presentation offsets are applied
 to storey containers independently of semantic transforms. GPU matrices and merged positions are
-relative to 32 m cell origins; semantic transforms and picking retain world precision.
+relative to 128 m cell origins; semantic transforms and picking retain world precision.
 
 Rendering rejects hidden storeys first, then cells whose world AABBs miss both the eye and every
 shadow-casting light's frustum. This visibility lasts only for the render; picking, bounds and

@@ -326,3 +326,42 @@ test('a worker that starts but never answers hands its work to the main thread',
   })
   expect(loaded.nodeCount).toBe(5)
 })
+
+test('a worker receives later jobs before its earlier results are read', async () => {
+  const document = new SceneDocument(scene())
+  const listeners: ((event: MessageEvent) => void)[] = []
+  const held: unknown[] = []
+  let jobs = 0
+  const handle = createDocumentWorkerHandler<{ n: number }, number>(
+    (_, input) => input.n * 2,
+    (result) => {
+      // Job results wait, as they do while the main thread is busy; handshakes pass.
+      if (result.id === 0)
+        queueMicrotask(() => {
+          for (const listener of listeners) listener({ data: result } as MessageEvent)
+        })
+      else held.push(result)
+    },
+  )
+  const port: DocumentWorkerPort = {
+    postMessage(message) {
+      if ((message as { kind: string }).kind === 'job') jobs++
+      queueMicrotask(() => handle(structuredClone(message) as DocumentWorkerMessage<{ n: number }>))
+    },
+    addEventListener(type, listener) {
+      if (type === 'message') listeners.push(listener as (event: MessageEvent) => void)
+    },
+    terminate() {},
+  }
+  const pool = new DocumentWorkerPool<{ n: number }, number>(document, () => port, 1)
+  try {
+    const results = [1, 2, 3].map((n) => pool.run({ n }))
+    await new Promise((resolve) => setTimeout(resolve, 10))
+    expect(jobs).toBe(3)
+    for (const result of held.splice(0))
+      for (const listener of listeners) listener({ data: result } as MessageEvent)
+    expect(await Promise.all(results)).toEqual([2, 4, 6])
+  } finally {
+    pool.dispose()
+  }
+})
