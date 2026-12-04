@@ -52,6 +52,7 @@ export function installTreePlacementInput({
       publishSiteGroundGrid(landing, frame().ground)
       onTarget(landing)
     },
+    onLeave: () => onTarget(null),
     onClick: (point, event) => {
       const at = snapTreePlacementPoint(point, event.altKey)
       const siteId = frame().site?.id

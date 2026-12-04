@@ -68,6 +68,7 @@ export default function RockTool() {
           current && current[0] === landing[0] && current[1] === landing[1] ? current : landing,
         )
       },
+      onLeave: () => setTarget(null),
       onClick: (point, event) => {
         const at = snapRockPlacementPoint(point, event.altKey)
         if (placeRock(sceneApi, at, selectNode, frame().site?.id, undefined, seed)) {

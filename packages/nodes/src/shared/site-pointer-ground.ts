@@ -1,5 +1,5 @@
 import type { SiteNode } from '@pascal-app/core'
-import { publishGroundGridCursor } from '@pascal-app/editor'
+import { clearGroundGridCursor, publishGroundGridCursor } from '@pascal-app/editor'
 import { type Camera, Raycaster, Vector2 } from 'three'
 import { lawnPointerPoint } from '../lawn/tool-ground'
 
@@ -70,6 +70,8 @@ export type SiteGroundPointerEvent = {
   clientX: number
   clientY: number
   button?: number
+  /** The click count: 2 on the second click of a double-click. */
+  detail?: number
   altKey?: boolean
   isPrimary?: boolean
   preventDefault?: () => void
@@ -98,6 +100,7 @@ export function installSiteGroundInput({
   onMove,
   onClick,
   onDoubleClick,
+  onLeave,
 }: {
   canvas: SiteGroundCanvas
   camera: Camera
@@ -106,7 +109,10 @@ export function installSiteGroundInput({
   owns: (event: SiteGroundPointerEvent) => boolean
   onMove: (point: Point, event: SiteGroundPointerEvent) => void
   onClick: (point: Point, event: SiteGroundPointerEvent) => void
+  /** A tool that finishes on double-click: the double-click's second click is not a placement. */
   onDoubleClick?: (event: SiteGroundPointerEvent) => void
+  /** The pointer moved off the ground: the tool drops its target (the ground grid is cleared). */
+  onLeave?: () => void
 }): () => void {
   let press: { x: number; y: number } | null = null
   const groundAt = (event: SiteGroundPointerEvent) => {
@@ -121,6 +127,10 @@ export function installSiteGroundInput({
     if (!owns(event)) return
     const point = groundAt(event)
     if (point) onMove(point, event)
+    else {
+      clearGroundGridCursor()
+      onLeave?.()
+    }
   }
   const down: Listener = (event) => {
     press =
@@ -133,6 +143,10 @@ export function installSiteGroundInput({
     press = null
     if (!start || (event.button ?? 0) !== 0 || !owns(event)) return
     if (Math.hypot(event.clientX - start.x, event.clientY - start.y) > CLICK_SLOP_PX) return
+    if (onDoubleClick && (event.detail ?? 1) > 1) {
+      consume(event)
+      return
+    }
     const point = groundAt(event)
     if (!point) return
     consume(event)

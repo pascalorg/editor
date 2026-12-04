@@ -54,6 +54,7 @@ export default function HedgeTool() {
         publishSiteGroundGrid(hover, frame().ground)
         useHedgeDraft.setState({ hover })
       },
+      onLeave: () => useHedgeDraft.setState({ hover: null }),
       onClick: (point, event) => addPoint(snapHedgeDraftPoint(point, event.altKey)),
     })
     return () => {

@@ -82,6 +82,8 @@ function moveLawnCursor(event: PointerEvent, context: LawnCanvasInput, press: La
   const point = lawnGroundPoint(event, context)
   if (!point) {
     context.setCursor(null)
+    clearGroundGridCursor()
+    if (context.mode !== 'brush') useLawnDraft.setState({ hover: null })
     return
   }
   const landing = context.mode === 'brush' ? point : snapLawnPoint(point, event.altKey)
@@ -122,7 +124,8 @@ function clickLawnArea(event: MouseEvent, context: LawnCanvasInput, press: LawnP
   )
     return
   consumeLawnInput(event)
-  if (context.mode !== 'area') return
+  // The double-click's second click adds no point: the double-click closes the outline.
+  if (context.mode !== 'area' || event.detail > 1) return
   const point = lawnGroundPoint(event, context)
   if (point) context.addPoint(snapLawnPoint(point, event.altKey))
 }
@@ -136,7 +139,7 @@ function installLawnCanvasInput(context: LawnCanvasInput) {
     press.clickEligible = false
     context.brush.cancel()
   }
-  // The second click of a double-click repeats the last point and is dropped; the outline closes.
+  // A double-click closes the outline.
   const doubleClick = (event: MouseEvent) => {
     if (context.mode !== 'area' || event.button !== 0 || !ownsLawnInput(event, context)) return
     consumeLawnInput(event)
