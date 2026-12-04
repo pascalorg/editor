@@ -203,14 +203,24 @@ const ESCAPE_OVERLAY =
   '[role="dialog"]:not([data-escape-passthrough]), [role="alertdialog"], [role="menu"], [role="listbox"]'
 
 /**
+ * Whether an overlay is open: not one on its way out (a closed dialog stays in
+ * the page while its exit animation runs) nor one mounted but not shown.
+ */
+function overlayOpen(overlay: Element): boolean {
+  if (overlay.getAttribute('data-state') === 'closed') return false
+  return overlay.getClientRects().length > 0
+}
+
+/**
  * An open dialog, menu or popover owns Escape: it closes that first, and only
- * an Escape with nothing over the canvas lets the isolated object go.
+ * an Escape with nothing open over the canvas lets the isolated object go.
  */
 export function escapeBelongsToOverlay(event: KeyboardEvent): boolean {
   if (event.defaultPrevented) return true
   const target = event.target as Element | null
-  if (target?.closest?.(ESCAPE_OVERLAY)) return true
-  return document.querySelector(ESCAPE_OVERLAY) !== null
+  const around = target?.closest?.(ESCAPE_OVERLAY)
+  if (around && overlayOpen(around)) return true
+  return Array.from(document.querySelectorAll(ESCAPE_OVERLAY)).some(overlayOpen)
 }
 
 /**

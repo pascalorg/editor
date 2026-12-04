@@ -344,8 +344,17 @@ describe('Escape while an object is isolated', () => {
   beforeEach(() => {
     overlayOpen = false
     drafting = false
+    // The page's overlays: one open dialog when `overlayOpen`, and always a
+    // dialog closing (still in the page while it animates out).
+    const overlay = (state: 'open' | 'closed') => ({
+      getAttribute: (name: string) => (name === 'data-state' ? state : null),
+      getClientRects: () => [{}],
+    })
     ;(globalThis as { document?: unknown }).document = {
-      querySelector: () => (overlayOpen ? {} : null),
+      // The first match in page order: the closing dialog.
+      querySelector: () => overlay('closed'),
+      querySelectorAll: () =>
+        overlayOpen ? [overlay('closed'), overlay('open')] : [overlay('closed')],
     }
   })
   afterEach(() => {

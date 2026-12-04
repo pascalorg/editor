@@ -1568,9 +1568,64 @@ export const CustomCameraControls = ({
   // orbit around the isolated object, only a view request re-frames it.
   const paintIsolationViewport = useRef(viewportSize)
   paintIsolationViewport.current = viewportSize
+  // Looks square-on at the isolated object's side for the current view, fitted
+  // to the viewport; false while the object is not mounted or has no bounds yet.
+  const framePaintIsolation = (control: CameraControlsImpl, targetId: AnyNodeId): boolean => {
+    const object = sceneRegistry.nodes.get(targetId)
+    if (!object) return false
+    const yaw = paintIsolationYaw(object)
+    const bounds = paintIsolationBounds(object, yaw)
+    if (!bounds) return false
+    const { view } = usePaintIsolation.getState()
+    const { direction, width, height, depth } = paintIsolationViewDirection(view, yaw, bounds.size)
+    // Fit the facing side with a margin around it.
+    const margin = 1.25
+    const aspect = getCameraViewAspect(paintIsolationViewport.current)
+    const camera = control.camera
+    let distance: number
+    if (isPerspectiveCamera(camera)) {
+      const halfFov = (camera.getEffectiveFOV() * Math.PI) / 360
+      const fitHeight = Math.max(height, width / aspect) * margin
+      distance = fitHeight / 2 / Math.tan(halfFov) + depth / 2
+    } else {
+      distance = Math.max(width, height, depth) * 2 + 2
+      if (isOrthographicCamera(camera)) {
+        const viewHeight = camera.top - camera.bottom
+        const fitHeight = Math.max(height, width / aspect) * margin
+        control.zoomTo(clampCameraControlZoom(control, viewHeight / fitHeight), true)
+      }
+    }
+    distance = clampCameraControlDistance(control, distance)
+    const { center } = bounds
+    control.setLookAt(
+      center.x + direction.x * distance,
+      center.y + direction.y * distance,
+      center.z + direction.z * distance,
+      center.x,
+      center.y,
+      center.z,
+      true,
+    )
+    return true
+  }
+  // The isolated object the framing still waits for, retried each frame.
+  const paintIsolationFramePending = useRef<AnyNodeId | null>(null)
+  useFrame(() => {
+    const targetId = paintIsolationFramePending.current
+    if (!targetId) return
+    const control = controls.current
+    if (!control) return
+    if (
+      isFirstPersonMode ||
+      usePaintIsolation.getState().targetId !== targetId ||
+      framePaintIsolation(control, targetId)
+    )
+      paintIsolationFramePending.current = null
+  })
   // biome-ignore lint/correctness/useExhaustiveDependencies: each view request re-frames, even for the same view
   useEffect(() => {
     const control = controls.current
+    paintIsolationFramePending.current = null
     if (paintIsolationTarget === null) {
       // Let go of the saved pose even while walking: kept, it would land on
       // the camera later, when first person ends.
@@ -1613,41 +1668,11 @@ export const CustomCameraControls = ({
       }
     }
     paintIsolationReturning.current = null
-    const object = sceneRegistry.nodes.get(paintIsolationTarget)
-    if (!object) return
-    const yaw = paintIsolationYaw(object)
-    const bounds = paintIsolationBounds(object, yaw)
-    if (!bounds) return
-    const { view } = usePaintIsolation.getState()
-    const { direction, width, height, depth } = paintIsolationViewDirection(view, yaw, bounds.size)
-    // Fit the facing side with a margin around it.
-    const margin = 1.25
-    const aspect = getCameraViewAspect(paintIsolationViewport.current)
-    const camera = control.camera
-    let distance: number
-    if (isPerspectiveCamera(camera)) {
-      const halfFov = (camera.getEffectiveFOV() * Math.PI) / 360
-      const fitHeight = Math.max(height, width / aspect) * margin
-      distance = fitHeight / 2 / Math.tan(halfFov) + depth / 2
-    } else {
-      distance = Math.max(width, height, depth) * 2 + 2
-      if (isOrthographicCamera(camera)) {
-        const viewHeight = camera.top - camera.bottom
-        const fitHeight = Math.max(height, width / aspect) * margin
-        control.zoomTo(clampCameraControlZoom(control, viewHeight / fitHeight), true)
-      }
-    }
-    distance = clampCameraControlDistance(control, distance)
-    const { center } = bounds
-    control.setLookAt(
-      center.x + direction.x * distance,
-      center.y + direction.y * distance,
-      center.z + direction.z * distance,
-      center.x,
-      center.y,
-      center.z,
-      true,
-    )
+    // Not there yet (still mounting, or a model still loading its meshes):
+    // framed from the frame loop once it is.
+    paintIsolationFramePending.current = framePaintIsolation(control, paintIsolationTarget)
+      ? null
+      : paintIsolationTarget
   }, [paintIsolationTarget, paintIsolationViewRequest, isFirstPersonMode])
 
   useEffect(() => {
