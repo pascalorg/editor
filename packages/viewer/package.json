@@ -26,6 +26,11 @@
       "import": "./dist/sfx/index.js",
       "default": "./dist/sfx/index.js"
     },
+    "./telemetry": {
+      "types": "./dist/telemetry/index.d.ts",
+      "import": "./dist/telemetry/index.js",
+      "default": "./dist/telemetry/index.js"
+    },
     "./ui": {
       "types": "./dist/ui/index.d.ts",
       "import": "./dist/ui/index.js",
@@ -34,6 +39,16 @@
     "./ui/theme.css": {
       "style": "./dist/ui/theme.css",
       "default": "./dist/ui/theme.css"
+    },
+    "./geometry": {
+      "types": "./dist/geometry.d.ts",
+      "import": "./dist/geometry.js",
+      "default": "./dist/geometry.js"
+    },
+    "./engine": {
+      "types": "./dist/engine/index.d.ts",
+      "import": "./dist/engine/index.js",
+      "default": "./dist/engine/index.js"
     }
   },
   "files": [
@@ -64,6 +79,7 @@
     "class-variance-authority": "^0.7.1",
     "clsx": "^2.1.1",
     "howler": "^2.2.4",
+    "its-fine": "^2.1.1",
     "lucide-react": "^1.77.0",
     "tailwind-merge": "^3.7.1",
     "three-bvh-csg": "^0.0.18",

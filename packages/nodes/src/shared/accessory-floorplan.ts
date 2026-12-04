@@ -4,6 +4,7 @@ import type {
   GeometryContext,
   PipeFittingNode,
 } from '@pascal-app/core'
+import { disposeObject3DResources } from '@pascal-app/viewer'
 import { Euler, type Group, Mesh, Vector3 } from 'three'
 
 type Point = [number, number]
@@ -53,10 +54,8 @@ export function accessoryFloorplan(
         strokeWidth: 1,
         vectorEffect: 'non-scaling-stroke',
       })
-    object.geometry.dispose()
-    for (const material of Array.isArray(object.material) ? object.material : [object.material])
-      material.dispose()
   })
+  disposeObject3DResources(group)
   if (selected) children.push({ kind: 'move-handle', point: [node.position[0], node.position[2]] })
   return { kind: 'group', children }
 }

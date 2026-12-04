@@ -2097,6 +2097,10 @@ msgstr "Rotate"
 msgid "editor.helpers.registeredToolHelper.guidedConstraintsBypassed"
 msgstr "Guided constraints bypassed"
 
+#: packages/editor/src/i18n/node-messages.ts
+msgid "editor.inspector.action.detachPart"
+msgstr "Detach part"
+
 #: packages/nodes/src/i18n/definition-messages.ts
 msgid "editor.inspector.action.randomise.xcy1a1"
 msgstr "Randomise"
@@ -3321,6 +3325,10 @@ msgstr "Hardware"
 msgid "editor.inspector.group.hungWall.1ftr1gz"
 msgstr "Hung wall"
 
+#: packages/editor/src/i18n/node-messages.ts
+msgid "editor.inspector.group.identity"
+msgstr "Identity"
+
 #: packages/nodes/src/i18n/definition-messages.ts
 msgid "editor.inspector.group.insulation.1kyo5e7"
 msgstr "Insulation"
@@ -3361,6 +3369,10 @@ msgstr "Opening"
 msgid "editor.inspector.group.panelDimensions.b59qe6"
 msgstr "Panel dimensions"
 
+#: packages/editor/src/i18n/node-messages.ts
+msgid "editor.inspector.group.parameters"
+msgstr "Parameters"
+
 #: packages/nodes/src/i18n/definition-messages.ts
 msgid "editor.inspector.group.patternDistribution.fmam51"
 msgstr "Pattern distribution"
@@ -3380,6 +3392,10 @@ msgstr "Profile"
 #: packages/nodes/src/i18n/definition-messages.ts
 msgid "editor.inspector.group.railing.19a5bnr"
 msgstr "Railing"
+
+#: packages/editor/src/i18n/node-messages.ts
+msgid "editor.inspector.group.repetition"
+msgstr "Repetition"
 
 #: packages/nodes/src/i18n/definition-messages.ts
 msgid "editor.inspector.group.return.1klrjrz"
@@ -5144,12 +5160,20 @@ msgid "editor.panels.parametricInspector.delete"
 msgstr "Delete"
 
 #: packages/editor/src/components/ui/panels/parametric-inspector.tsx
+msgid "editor.panels.parametricInspector.deleteElement"
+msgstr "Delete element"
+
+#: packages/editor/src/components/ui/panels/parametric-inspector.tsx
 msgid "editor.panels.parametricInspector.deleteWithContents"
 msgstr "Delete with contents"
 
 #: packages/editor/src/components/ui/panels/parametric-inspector.tsx
 msgid "editor.panels.parametricInspector.move"
 msgstr "Move"
+
+#: packages/editor/src/components/ui/panels/parametric-inspector.tsx
+msgid "editor.panels.parametricInspector.moveElement"
+msgstr "Move element"
 
 #: packages/editor/src/components/ui/panels/reference-panel.tsx
 msgid "editor.panels.referencePanel.cancel"
@@ -6232,6 +6256,14 @@ msgstr "The ground floor is always kept as the building datum."
 #: packages/editor/src/components/ui/sidebar/panels/settings-panel/index.tsx
 msgid "editor.settings.general.title"
 msgstr "General"
+
+#: packages/editor/src/components/ui/sidebar/panels/settings-panel/index.tsx
+msgid "editor.settings.keepMotion.description"
+msgstr "Keep wind and fans moving while you are not editing. Uses more power."
+
+#: packages/editor/src/components/ui/sidebar/panels/settings-panel/index.tsx
+msgid "editor.settings.keepMotion.label"
+msgstr "Keep motion on"
 
 #: packages/editor/src/components/ui/sidebar/panels/settings-panel/index.tsx
 msgid "editor.settings.soundAndShortcuts.title"
@@ -10799,6 +10831,14 @@ msgstr "R/T rotate"
 #: packages/nodes/src/duct-terminal/tool.tsx
 msgid "node.ductTerminal.tool.snappedToDuct"
 msgstr "Snapped to duct"
+
+#: packages/nodes/src/i18n/definition-messages.ts
+msgid "node.element.label"
+msgstr "Element"
+
+#: packages/nodes/src/i18n/definition-messages.ts
+msgid "node.elementType.label"
+msgstr "Element type"
 
 #: packages/nodes/src/i18n/definition-messages.ts
 msgid "node.elevator.description"

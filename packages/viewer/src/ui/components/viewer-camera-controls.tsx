@@ -1,6 +1,6 @@
 'use client'
 
-import { type CameraControlFrameEvent, emitter, useScene } from '@pascal-app/core'
+import { type CameraControlFrameEvent, emitter, useNodesOfKind } from '@pascal-app/core'
 import { CameraControls, type CameraControlsImpl } from '@react-three/drei'
 import { useThree } from '@react-three/fiber'
 import { useCallback, useEffect, useMemo, useRef } from 'react'
@@ -46,7 +46,7 @@ export const ViewerCameraControls = ({
 }: ViewerCameraControlsProps = {}) => {
   const controls = useRef<CameraControlsImpl>(null!)
   const keyState = useRef({ space: false }).current
-  const site = useScene((s) => Object.values(s.nodes).find((node) => node.type === 'site'))
+  const site = useNodesOfKind('site')[0]
   const cameraMode = useViewer((s) => s.cameraMode)
   const walkthroughMode = useViewer((s) => s.walkthroughMode)
   const firstLoad = useRef(true)

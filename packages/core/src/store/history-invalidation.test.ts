@@ -168,7 +168,7 @@ describe('history dependency closure', () => {
     expect(ids(before, { ...before, [level.id]: { ...level, height: 4 } })).toEqual([level.id])
   })
 
-  test('subtree delete/restore filters missing ids and preserves the deletion sibling rule', () => {
+  test('subtree delete/restore filters missing ids and leaves untouched siblings clean', () => {
     const door = DoorNode.parse({ parentId: wall.id })
     const full = nodes(
       { ...level, children: [wall.id, remote.id] },
@@ -177,7 +177,7 @@ describe('history dependency closure', () => {
       door,
     )
     const removed = nodes({ ...level, children: [remote.id] }, remote)
-    expect(ids(full, removed)).toEqual([level.id, remote.id].sort())
+    expect(ids(full, removed)).toEqual([level.id])
     expect(ids(removed, full)).toEqual([level.id, wall.id, door.id].sort())
     expect(ids(full, full)).toEqual([])
   })
@@ -255,14 +255,17 @@ describe('consecutive temporal wall moves', () => {
       readOnly: false,
     })
     clearSceneHistory()
-    const justified = { ...wall, justification: 'a' as const }
+    const canonicalWall = useScene.getState().nodes[wall.id] as WallNode
+    const justified = { ...canonicalWall, justification: 'a' as const }
     useScene.setState({ nodes: { ...useScene.getState().nodes, [wall.id]: justified } })
 
     for (const direction of ['undo', 'redo'] as const) {
       useScene.getState().dirtyNodes.clear()
       useScene.temporal.getState()[direction]()
       await Promise.resolve()
-      expect(useScene.getState().nodes[wall.id]).toBe(direction === 'undo' ? wall : justified)
+      expect(useScene.getState().nodes[wall.id]).toEqual(
+        direction === 'undo' ? canonicalWall : justified,
+      )
       expect([...useScene.getState().dirtyNodes].sort()).toEqual(
         [level.id, wall.id, door.id, window.id, item.id].sort(),
       )
@@ -334,7 +337,7 @@ describe('consecutive temporal wall moves', () => {
         useScene.getState().dirtyNodes.clear()
         useScene.temporal.getState()[direction]()
         await Promise.resolve()
-        expect(useScene.getState().nodes[wall.id]).toBe(layouts[afterIndex])
+        expect(useScene.getState().nodes[wall.id]).toEqual(layouts[afterIndex])
         expect([...useScene.getState().dirtyNodes].sort()).toEqual(
           [level.id, wall.id, neighbours[beforeIndex]!.id, neighbours[afterIndex]!.id].sort(),
         )

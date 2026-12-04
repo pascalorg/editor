@@ -2,16 +2,35 @@
 import { expect, test } from 'bun:test'
 import { DoorNode } from '@pascal-app/core'
 import { Mesh } from 'three'
+import { disposeObject3DResources } from '../../lib/dispose-object3d'
 import { buildDoorPreviewMesh } from './door-system'
 
 function hingePositions(patch: Partial<DoorNode>) {
   const mesh = buildDoorPreviewMesh(DoorNode.parse(patch))
-  const positions = mesh.children
-    .filter((child) => child instanceof Mesh && child.userData.slotId === 'hardware')
-    .map((child) => [Math.sign(child.position.x), Number(child.position.y.toFixed(3))])
-  mesh.traverse((child) => {
-    if (child instanceof Mesh) child.geometry.dispose()
-  })
+  const bands = new Map<string, { sign: number; minY: number; maxY: number }>()
+  for (const child of mesh.children) {
+    if (!(child instanceof Mesh) || child.userData.slotId !== 'hardware') continue
+    const pos = child.geometry.getAttribute('position')
+    if (!pos) continue
+    for (let i = 0; i < pos.count; i++) {
+      const x = pos.getX(i)
+      const y = pos.getY(i)
+      const sign = Math.sign(x)
+      const bucketY = Math.round(y * 4) / 4
+      const key = `${sign}:${bucketY}`
+      const existing = bands.get(key)
+      if (existing) {
+        existing.minY = Math.min(existing.minY, y)
+        existing.maxY = Math.max(existing.maxY, y)
+      } else {
+        bands.set(key, { sign, minY: y, maxY: y })
+      }
+    }
+  }
+  const positions = [...bands.values()]
+    .sort((a, b) => a.sign - b.sign || a.minY - b.minY)
+    .map(({ sign, minY, maxY }) => [sign, Number(((minY + maxY) / 2).toFixed(3))])
+  disposeObject3DResources(mesh)
   return positions
 }
 

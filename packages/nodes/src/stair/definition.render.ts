@@ -25,6 +25,7 @@ export const stairRenderDefinition: NodeRenderDefinition<typeof StairNode> & { k
     return rest
   },
   capabilities: {
+    batchable: { scope: 'level' },
     reveal: { phase: 'circulation', style: 'drop', height: 2.5 },
     revealOnEdit: [
       'stairType',

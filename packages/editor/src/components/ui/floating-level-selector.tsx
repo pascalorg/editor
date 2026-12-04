@@ -28,7 +28,7 @@ import {
   LevelNode,
   useScene,
 } from '@pascal-app/core'
-import { markPerfAction, useViewer } from '@pascal-app/viewer'
+import { useViewer } from '@pascal-app/viewer'
 import {
   ArrowDownToLine,
   ClipboardPaste,
@@ -69,6 +69,7 @@ import {
 } from '@pascal-app/viewer/ui'
 import { messageWithSlot } from '../../i18n/message-slot'
 import { addStoreyBelow, addStoreyOnTop, setGroundFloor } from '../../lib/add-storey'
+import { markLevelSwitch } from '../../lib/input-marks'
 import { deleteLevelWithFallbackSelection } from '../../lib/level-selection'
 import { unitMemberLevels, leaveUnitFocus } from '../../lib/units'
 import { useLinearDisplay } from '../../lib/use-linear-display'
@@ -855,7 +856,7 @@ export function FloatingLevelSelector() {
                         onRequestDelete={() => setDeletingLevel(level)}
                         onSetGround={() => handleSetGround(level.id)}
                         onSelect={() => {
-                          if (!isSelected) markPerfAction('level-switch', level.id)
+                          if (!isSelected) markLevelSwitch(level.id)
                           setSelection(
                             resolvedBuildingId
                               ? { buildingId: resolvedBuildingId, levelId: level.id }

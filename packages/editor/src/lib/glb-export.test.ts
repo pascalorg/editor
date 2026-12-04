@@ -1446,7 +1446,8 @@ describe('prepareSceneForExport', () => {
           const liveHardware = leaves[i]!.children.filter(
             (part) => part.userData.slotId === 'hardware',
           )
-          expect(exportedHardware).toHaveLength(2)
+          expect(exportedHardware).toHaveLength(1)
+          expect(liveHardware).toHaveLength(1)
           for (const [j, part] of exportedHardware.entries()) {
             const source = liveHardware[j]!
             expect(

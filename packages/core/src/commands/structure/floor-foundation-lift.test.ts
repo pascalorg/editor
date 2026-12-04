@@ -197,10 +197,23 @@ test('migration removes only explicit wall heights equal to footprint following'
     wall_lift0_0: { ...nodes.wall_lift0_0, height: 2.95 },
     wall_lift0_1: { ...nodes.wall_lift0_1, height: 1.7 },
   } as Record<string, AnyNode>
-  const first = reconcileStructureOnLoad(old).nodes
+  // Saved before base plates existed: the load creates the plate from legacy data.
+  const { [plate.id]: _plate, ...savedWithoutPlate } = old
+  const first = reconcileStructureOnLoad(old, savedWithoutPlate).nodes
   expect(first.wall_lift0_0).not.toHaveProperty('height')
   expect(first.wall_lift0_1).toHaveProperty('height', 1.7)
   expect(reconcileStructureOnLoad(first).nodes).toEqual(first)
+})
+
+test('a scene saved with its base plates keeps authored wall heights on load', () => {
+  const nodes = scene()
+  const plate = base(nodes)
+  const saved = {
+    ...nodes,
+    [plate.id]: { ...plate, floorHeight: 0.55 },
+    wall_lift0_0: { ...nodes.wall_lift0_0, height: 2.95 },
+  } as Record<string, AnyNode>
+  expect(reconcileStructureOnLoad(saved).nodes.wall_lift0_0).toHaveProperty('height', 2.95)
 })
 
 test('a rotated custom roof follows its segment footprint even when its origin is outside the house', () => {

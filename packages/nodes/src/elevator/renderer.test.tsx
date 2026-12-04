@@ -1,4 +1,4 @@
-import { expect, test } from 'bun:test'
+import { expect, spyOn, test } from 'bun:test'
 import {
   BuildingNode,
   ElevatorNode,
@@ -7,6 +7,7 @@ import {
   useInteractive,
   useScene,
 } from '@pascal-app/core'
+import * as viewer from '@pascal-app/viewer'
 import { useViewer } from '@pascal-app/viewer'
 import { Box3, type Material, Mesh, Raycaster, Vector3 } from 'three'
 import { installMountedScene, mount } from '../__tests__/harness'
@@ -34,6 +35,25 @@ test('a glass elevator shaft receives shadows without casting them, like window 
   expect(glass.some((mesh) => mesh.receiveShadow)).toBe(true)
   expect(opaqueCasters.length).toBeGreaterThan(0)
   await renderer.unmount()
+})
+
+test('elevator material replacement publishes once for the complete subtree', async () => {
+  const node = ElevatorNode.parse({ shaftStyle: 'glass' })
+  const materialsChanged = spyOn(viewer, 'notifyRoomMaterialsChanged')
+  const renderer = await mount(<ElevatorRenderer node={node} />)
+  try {
+    materialsChanged.mockClear()
+    await renderer.update(<ElevatorRenderer node={{ ...node, slots: { glass: '#abcdef' } }} />)
+    expect(materialsChanged).toHaveBeenCalledTimes(1)
+    const glass: Mesh[] = []
+    materialsChanged.mock.calls[0]![0].traverse((object) => {
+      if (object instanceof Mesh && object.userData.slotId === 'glass') glass.push(object)
+    })
+    expect(glass.length).toBeGreaterThan(1)
+  } finally {
+    await renderer.unmount()
+    materialsChanged.mockRestore()
+  }
 })
 
 for (const doorPanelStyle of ['glass-frame', 'solid-panel', 'segmented-panel'] as const) {

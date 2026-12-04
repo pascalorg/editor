@@ -84,6 +84,7 @@
     "@types/react-dom": "19.3.0",
     "@types/three": "^0.187",
     "fast-xml-parser": "^5.12.1",
+    "happy-dom": "^21.0.4",
     "typescript": "7.0.2"
   },
   "repository": {

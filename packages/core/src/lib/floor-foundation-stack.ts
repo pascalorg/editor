@@ -1,3 +1,5 @@
+import { queryNodes } from '../runtime/node-queries'
+import { changedNodeKeys, nodeRecordVersion } from '../runtime/record-edits'
 import type { AnyNode, AnyNodeId, SlabNode } from '../schema'
 import { getAuthoredLevelElevations } from '../services/storey'
 import { floorFootprintName } from './floor-footprint-name'
@@ -22,17 +24,25 @@ export function isMeaningfulFloorFootprint(
   )
 }
 
-const supportMemo = new WeakMap<object, { sources: AnyNode[]; result: Map<string, SlabNode[]> }>()
+const supportMemo = new WeakMap<
+  object,
+  { version?: number; sources?: AnyNode[]; result: Map<string, SlabNode[]> }
+>()
 
 export function upperStoreyFootprints(
   nodes: Readonly<Record<string, AnyNode>>,
 ): ReadonlyMap<string, SlabNode[]> {
-  const values = Object.values(nodes)
+  const version = nodeRecordVersion(nodes)
   const cached = supportMemo.get(nodes)
+  if (cached && version !== undefined && cached.version === version) return cached.result
+  const values = queryNodes(nodes, {
+    type: ['building', 'level', 'slab', 'zone', 'wall', 'ceiling', 'site', 'roof'],
+  })
   if (
-    cached &&
+    version === undefined &&
+    cached?.sources &&
     cached.sources.length === values.length &&
-    values.every((node, index) => node === cached.sources[index])
+    values.every((node, index) => node === cached.sources![index])
   )
     return cached.result
   const elevations = getAuthoredLevelElevations(nodes)
@@ -81,7 +91,7 @@ export function upperStoreyFootprints(
       }
     result.set(id, [...owners.values()])
   }
-  supportMemo.set(nodes, { sources: values, result })
+  supportMemo.set(nodes, version !== undefined ? { version, result } : { sources: values, result })
   return result
 }
 
@@ -117,7 +127,7 @@ export function changedLevelConstructionDisplacements(
     'parentId',
     'plateRole',
   ] as const
-  const ids = new Set([...Object.keys(before), ...Object.keys(after)])
+  const ids = changedNodeKeys(before, after)
   let geometryChanged = false
   let anyChanged = false
   for (const id of ids) {
@@ -166,7 +176,9 @@ export function footprintStackChanges(
     if (delta) deltas.set(id, delta)
   }
   if (!deltas.size) return { updates: [], conflicts: [] }
-  const values = Object.values(nodes)
+  const values = queryNodes(nodes, {
+    type: ['building', 'level', 'slab', 'zone', 'wall', 'ceiling', 'site', 'roof'],
+  })
   const bases = values.filter(
     (node): node is SlabNode =>
       node.type === 'slab' && node.plateRole === 'base' && isMeaningfulFloorFootprint(nodes, node),
@@ -214,8 +226,8 @@ export function footprintStackChanges(
     if (!moved) continue
     const delta = deltas.get(moved.id)!
     if (nodes[id]?.type !== 'level') continue
-    const contents = values
-      .filter((node) => node.parentId === id && node.type !== 'roof')
+    const contents = queryNodes(nodes, { parentId: id })
+      .filter((node) => node.type !== 'roof')
       .sort((a, b) => Number(a.type === 'wall') - Number(b.type === 'wall'))
     for (const plate of values) {
       if (

@@ -5,6 +5,7 @@ import {
   storedPlacementFrame,
 } from '@pascal-app/core'
 import type { NodeRenderDefinition } from '../definition-contributions'
+import { staticBatchable } from '../shared/node-batch/batchable'
 import { buildDormerRoofCut } from './csg-geometry'
 import { buildDormerFloorplan } from './floorplan'
 import { DormerNode } from './schema'
@@ -41,6 +42,7 @@ export const dormerRenderDefinition: NodeRenderDefinition<typeof DormerNode> & {
         buildCut: (node: AnyNode, _hostSegment: AnyNode) =>
           buildDormerRoofCut(node as DormerNodeType),
       },
+      batchable: staticBatchable,
     },
     relations: {
       hosts: ['window'],

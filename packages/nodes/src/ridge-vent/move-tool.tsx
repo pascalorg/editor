@@ -7,7 +7,6 @@ import {
   type RoofEvent,
   type RoofNode,
   type RoofSegmentNode,
-  sceneRegistry,
   useScene,
 } from '@pascal-app/core'
 import {
@@ -19,6 +18,7 @@ import {
   useEditor,
 } from '@pascal-app/editor'
 import { useCallback, useEffect, useState } from 'react'
+import { hideNodeForPreview } from '../shared/node-batch/release'
 import {
   createRelativeRoofDrag,
   type RelativeRoofDragTarget,
@@ -70,8 +70,7 @@ export default function MoveRidgeVentTool({ node }: { node: RidgeVentNode }) {
         : {}
     const isNew = !!meta.isNew
 
-    const ventObj = sceneRegistry.nodes.get(node.id)
-    if (ventObj) ventObj.visible = false
+    const restoreHidden = hideNodeForPreview(node.id)
 
     let lastSnap: [number, number] | null = null
     let lastTarget: RidgeVentDragTarget | null = null
@@ -177,8 +176,7 @@ export default function MoveRidgeVentTool({ node }: { node: RidgeVentNode }) {
       st.dirtyNodes.add(targetSegmentId)
       st.dirtyNodes.add(node.id as AnyNodeId)
 
-      const obj = sceneRegistry.nodes.get(node.id)
-      if (obj) obj.visible = true
+      restoreHidden()
 
       triggerSFX('sfx:item-place')
       clearRoofSurfacePlacementGuides()
@@ -215,8 +213,7 @@ export default function MoveRidgeVentTool({ node }: { node: RidgeVentNode }) {
       if (original.roofSegmentId) {
         useScene.getState().dirtyNodes.add(original.roofSegmentId as AnyNodeId)
       }
-      const obj = sceneRegistry.nodes.get(node.id)
-      if (obj) obj.visible = true
+      restoreHidden()
 
       useScene.temporal.getState().resume()
       markToolCancelConsumed()
@@ -248,8 +245,7 @@ export default function MoveRidgeVentTool({ node }: { node: RidgeVentNode }) {
       emitter.off('tool:cancel', onCancel)
       window.removeEventListener('pointerup', onPlacementDragPointerUp)
 
-      const obj = sceneRegistry.nodes.get(node.id)
-      if (obj) obj.visible = true
+      restoreHidden()
       clearRoofSurfacePlacementGuides()
       useScene.temporal.getState().resume()
     }

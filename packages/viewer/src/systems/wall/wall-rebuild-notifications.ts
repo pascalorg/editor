@@ -3,14 +3,16 @@
 // Dirty marks disappear before later systems run. Keep the batch drain and
 // cutout subscribers independent, including deferred neighbour rebuilds.
 const rebuiltWalls = new Set<string>()
-const listeners = new Set<(wallId: string) => void>()
+const listeners = new Set<(wallId: string, roomShape: boolean) => void>()
 
-export function notifyWallRebuilt(wallId: string): void {
+export function notifyWallRebuilt(wallId: string, roomShape = true): void {
   rebuiltWalls.add(wallId)
-  for (const listener of listeners) listener(wallId)
+  for (const listener of listeners) listener(wallId, roomShape)
 }
 
-export function subscribeWallRebuilds(listener: (wallId: string) => void): () => void {
+export function subscribeWallRebuilds(
+  listener: (wallId: string, roomShape: boolean) => void,
+): () => void {
   listeners.add(listener)
   return () => {
     listeners.delete(listener)

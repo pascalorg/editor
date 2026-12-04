@@ -1,6 +1,7 @@
 import { afterEach, beforeEach, expect, setSystemTime, spyOn, test } from 'bun:test'
 import { SiteNode, useInteractive, useScene } from '@pascal-app/core'
 import { act, create } from '@react-three/test-renderer'
+import { Color } from 'three'
 import { DaylightAtmosphere } from '../../components/viewer/daylight-atmosphere'
 import {
   type SceneAtmosphereSource,
@@ -16,6 +17,8 @@ import {
   transitionTimeOfDay,
   useViewer,
 } from '../../index'
+import type { DaylightAtmosphereSource } from './look'
+import { daylightRooms } from './rooms'
 import { daylightUniforms } from './runtime'
 import { cancelTimeTransition } from './time-transition'
 
@@ -253,3 +256,57 @@ test('a resting -2.5 degree sun keeps lamps on and exposure settles with the liv
     await renderer.unmount()
   }
 })
+
+test.each([2, 60])(
+  'atmosphere applies changed room metering over about 350 ms of rendered time at %i fps',
+  async (fps) => {
+    let source: DaylightAtmosphereSource | null = null
+    function Probe() {
+      source = useSceneAtmosphere() as DaylightAtmosphereSource | null
+      return null
+    }
+    const enclosure = spyOn(daylightRooms, 'isEnclosedAt').mockReturnValue({
+      room: -1,
+      inside: false,
+    })
+    const viewed = spyOn(daylightRooms, 'viewedMeter').mockReturnValue({
+      sceneE: 8,
+      roomsE: 0,
+      illuminant: new Color(1, 0.3, 0.1),
+    })
+    const renderer = await create(
+      <>
+        <DaylightAtmosphere />
+        <Probe />
+      </>,
+    )
+    try {
+      await renderer.advanceFrames(120, 1 / 60)
+      const beforeExposure = source!.exposure
+      const beforeBalance = source!.whiteBalance.clone()
+      viewed.mockReturnValue({ sceneE: 0.1, roomsE: 0.1, illuminant: new Color(0.1, 0.4, 1) })
+      await renderer.advanceFrames(1, 30) // wake after a long on-demand idle
+      const firstExposure = source!.exposure
+      const firstBalance = source!.whiteBalance.clone()
+      const invalidate = spyOn((renderer.scene.instance as any).__r3f.root.getState(), 'invalidate')
+      await renderer.advanceFrames(Math.ceil(0.35 / Math.min(0.1, 1 / fps)), 1 / fps)
+      expect(invalidate).toHaveBeenCalled()
+      invalidate.mockRestore()
+      const exposure = source!.exposure
+      const balance = source!.whiteBalance.clone()
+      const lampView = daylightRooms.lampView.value as number
+      expect(Math.abs(exposure - beforeExposure)).toBeGreaterThan(1)
+      expect(balance.distanceTo(beforeBalance)).toBeGreaterThan(0.1)
+      await renderer.advanceFrames(180, 1 / 60)
+      expect(Math.abs(Math.log2(firstExposure / source!.exposure))).toBeGreaterThan(0.01)
+      expect(firstBalance.distanceToSquared(source!.whiteBalance)).toBeGreaterThan(1e-5)
+      expect(Math.abs(Math.log2(exposure / source!.exposure))).toBeLessThan(0.01)
+      expect(balance.distanceToSquared(source!.whiteBalance)).toBeLessThan(1e-5)
+      expect(Math.abs(lampView - (daylightRooms.lampView.value as number))).toBeLessThan(0.005)
+    } finally {
+      await renderer.unmount()
+      enclosure.mockRestore()
+      viewed.mockRestore()
+    }
+  },
+)

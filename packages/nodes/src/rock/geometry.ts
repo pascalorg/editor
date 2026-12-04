@@ -11,7 +11,7 @@ import {
   rockSpan,
   terrainFieldOf,
 } from '@pascal-app/core'
-import { markPureRaycast } from '@pascal-app/viewer'
+import { markPureRaycast } from '@pascal-app/viewer/geometry'
 import { BufferAttribute, BufferGeometry, Group, LOD, Mesh, MeshStandardMaterial } from 'three'
 import { MeshStandardNodeMaterial } from 'three/webgpu'
 import { ROCK_BASE_COLORS, rockMaterial } from './geology'

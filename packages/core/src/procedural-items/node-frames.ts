@@ -1,4 +1,5 @@
 import { getFloorPlacedFootprints } from '../hooks/spatial-grid/floor-placed-footprints'
+import { createElementTransformResolver } from '../lib/element-transform'
 import { liftedManualSlab } from '../lib/floor-construction-lift'
 import { selectSlabSupportForItem } from '../lib/item-slab-support'
 import { getOpeningWallPlacement, getOpeningWallPlanPlacement } from '../lib/opening-floor-datum'
@@ -11,6 +12,7 @@ import type { CabinetModuleNode, CabinetNode } from '../schema/nodes/cabinet'
 import type { CeilingNode } from '../schema/nodes/ceiling'
 import type { ChimneyNode } from '../schema/nodes/chimney'
 import type { DoorNode } from '../schema/nodes/door'
+import type { ElementNode } from '../schema/nodes/element'
 import type { ItemNode } from '../schema/nodes/item'
 import type { LevelNode } from '../schema/nodes/level'
 import { getRoofSegmentSurfaceY } from '../schema/nodes/roof-segment'
@@ -175,6 +177,24 @@ function onAttachmentSurface(node: AnyNode, { parent }: FrameContext, local: Fra
   )
   if (!surface) throw new Error('Missing attachment surface')
   return composeFrames(frame(surface.position, surface.rotation), local)
+}
+
+/** Hosted elements store their pose in a surface chart, relative to one host placement. */
+export function elementFrame(node: ElementNode, ctx: FrameContext): Frame {
+  if (!node.hostedBy) return frame(node.position, node.rotation)
+  const matrix = createElementTransformResolver({
+    get: (id) => ctx.nodes[id],
+    query: () => [],
+    view: () => ({ nodes: ctx.nodes }),
+  }).relativeToParent(node.id)
+  return {
+    position: [matrix[12]!, matrix[13]!, matrix[14]!],
+    axes: [
+      [matrix[0]!, matrix[1]!, matrix[2]!],
+      [matrix[4]!, matrix[5]!, matrix[6]!],
+      [matrix[8]!, matrix[9]!, matrix[10]!],
+    ],
+  }
 }
 
 /**

@@ -5176,6 +5176,14 @@ msgstr "旋转"
 msgid "editor.helpers.registeredToolHelper.guidedConstraintsBypassed"
 msgstr "已绕过引导约束"
 
+# Source-Hash: ee1aea20da912bab
+# Review: required
+# English: "Detach part"
+#: packages/editor/src/i18n/node-messages.ts
+#, fuzzy
+msgid "editor.inspector.action.detachPart"
+msgstr "分离部件"
+
 # Source-Hash: 487ffdc11bd86645
 # Review: required
 # AI-Provider: anthropic
@@ -8250,6 +8258,14 @@ msgstr "五金件"
 msgid "editor.inspector.group.hungWall.1ftr1gz"
 msgstr "悬挂墙"
 
+# Source-Hash: 82d403bffe6e2638
+# Review: required
+# English: "Identity"
+#: packages/editor/src/i18n/node-messages.ts
+#, fuzzy
+msgid "editor.inspector.group.identity"
+msgstr "标识信息"
+
 # Source-Hash: 7d6ed24c02ab0c5c
 # Review: required
 # AI-Provider: claude-code
@@ -8351,6 +8367,14 @@ msgstr "开口"
 msgid "editor.inspector.group.panelDimensions.b59qe6"
 msgstr "面板尺寸"
 
+# Source-Hash: 373b929318436fe3
+# Review: required
+# English: "Parameters"
+#: packages/editor/src/i18n/node-messages.ts
+#, fuzzy
+msgid "editor.inspector.group.parameters"
+msgstr "参数"
+
 # Source-Hash: 4712c449e9a42d3b
 # Review: required
 # AI-Provider: claude-code
@@ -8400,6 +8424,14 @@ msgstr "轮廓"
 #, fuzzy
 msgid "editor.inspector.group.railing.19a5bnr"
 msgstr "栏杆"
+
+# Source-Hash: 4674afa462db657e
+# Review: required
+# English: "Repetition"
+#: packages/editor/src/i18n/node-messages.ts
+#, fuzzy
+msgid "editor.inspector.group.repetition"
+msgstr "重复"
 
 # Source-Hash: 2e0aa7113b021c67
 # Review: required
@@ -12802,6 +12834,14 @@ msgstr "操作"
 msgid "editor.panels.parametricInspector.delete"
 msgstr "删除"
 
+# Source-Hash: ae980a431cc893cf
+# Review: required
+# English: "Delete element"
+#: packages/editor/src/components/ui/panels/parametric-inspector.tsx
+#, fuzzy
+msgid "editor.panels.parametricInspector.deleteElement"
+msgstr "删除元素"
+
 # Source-Hash: e2411929697b7ed4
 # Review: required
 # AI-Provider: claude-code
@@ -12821,6 +12861,14 @@ msgstr "连同内容一起删除"
 #, fuzzy
 msgid "editor.panels.parametricInspector.move"
 msgstr "移动"
+
+# Source-Hash: 2e5eccd807828933
+# Review: required
+# English: "Move element"
+#: packages/editor/src/components/ui/panels/parametric-inspector.tsx
+#, fuzzy
+msgid "editor.panels.parametricInspector.moveElement"
+msgstr "移动元素"
 
 # Source-Hash: c0774c185060fc13
 # Review: required
@@ -15518,6 +15566,22 @@ msgstr "首层始终保留为建筑基准。"
 #, fuzzy
 msgid "editor.settings.general.title"
 msgstr "常规"
+
+# Source-Hash: d77ae91438c9fcb3
+# Review: required
+# English: "Keep wind and fans moving while you are not editing. Uses more power."
+#: packages/editor/src/components/ui/sidebar/panels/settings-panel/index.tsx
+#, fuzzy
+msgid "editor.settings.keepMotion.description"
+msgstr "在未进行编辑时继续模拟风并保持风扇转动。这会增加耗电量。"
+
+# Source-Hash: 8d1993d09c1f0226
+# Review: required
+# English: "Keep motion on"
+#: packages/editor/src/components/ui/sidebar/panels/settings-panel/index.tsx
+#, fuzzy
+msgid "editor.settings.keepMotion.label"
+msgstr "保持运动"
 
 # Source-Hash: a8a8cc1d7f71e794
 # Review: required
@@ -26915,6 +26979,22 @@ msgstr "R/T 旋转"
 #, fuzzy
 msgid "node.ductTerminal.tool.snappedToDuct"
 msgstr "已吸附到风管"
+
+# Source-Hash: 1ed985052874ab93
+# Review: required
+# English: "Element"
+#: packages/nodes/src/i18n/definition-messages.ts
+#, fuzzy
+msgid "node.element.label"
+msgstr "元素"
+
+# Source-Hash: 125be9849a3cc635
+# Review: required
+# English: "Element type"
+#: packages/nodes/src/i18n/definition-messages.ts
+#, fuzzy
+msgid "node.elementType.label"
+msgstr "元素类型"
 
 # Source-Hash: d0afa386e65cd3a4
 # Review: required

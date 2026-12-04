@@ -24,6 +24,7 @@ import {
   useEditor,
   useInteractionScope,
 } from '@pascal-app/editor'
+import { setSurfaceRaycastLayers } from '@pascal-app/viewer'
 import { Html } from '@react-three/drei'
 import { createPortal, type ThreeEvent, useFrame, useThree } from '@react-three/fiber'
 import {
@@ -1842,6 +1843,7 @@ function BlockEditor({
       if (xray) return true
       target.updateWorldMatrix(true, true)
       const raycaster = new Raycaster()
+      setSurfaceRaycastLayers(raycaster.layers)
       raycaster.ray.copy(event.ray)
       const nearestSurface = raycaster.intersectObject(target, true)[0]
       if (!nearestSurface) return true

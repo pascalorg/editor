@@ -7,11 +7,22 @@ import type { SceneStore } from '../store/use-scene'
 
 /** Re-derives the structure of every level an owned opening change cut into or out of. */
 export function reconcileOwnedFloorOpeningChanges(
-  store: Pick<SceneStore, 'getState'>,
+  store: Pick<SceneStore, 'getState'> & Partial<Pick<SceneStore, 'document'>>,
   before: SceneNodes,
   changes: NodePatch[],
 ) {
-  const after = store.getState().nodes
+  const readingStore = {
+    getState: () => {
+      const state = store.getState()
+      return {
+        nodes: store.document?.retainedView().nodes ?? state.nodes,
+        createNodes: state.createNodes,
+        updateNodes: state.updateNodes,
+        deleteNodes: state.deleteNodes,
+      }
+    },
+  }
+  const after = readingStore.getState().nodes
   const oldIndex = createFloorOpeningIndex(before)
   const newIndex = createFloorOpeningIndex(after)
   const levels = new Set<string>()
@@ -27,5 +38,5 @@ export function reconcileOwnedFloorOpeningChanges(
     }
   }
   if (levels.size)
-    applyStructureReconciliation(store, { levelIds: [...levels], mintId: generateId })
+    applyStructureReconciliation(readingStore, { levelIds: [...levels], mintId: generateId })
 }

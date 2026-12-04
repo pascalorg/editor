@@ -1,6 +1,7 @@
 import { resolveBuildingForLevel, resolveLevelId } from '../../lib/node-ancestry'
 import { area, difference, union } from '../../lib/polygon-boolean'
 import { type Point2D, polygonContainsPolygon, polygonsOverlap } from '../../lib/polygon-relations'
+import { queryNodes } from '../../runtime/node-queries'
 import type {
   AnyNode,
   AnyNodeId,
@@ -90,7 +91,7 @@ function getBuildingLevels(buildingId: string | null, nodes: Record<string, AnyN
     const child = nodes[childId as AnyNodeId]
     if (child?.type === 'level') levels.set(child.id, child)
   }
-  for (const candidate of Object.values(nodes)) {
+  for (const candidate of queryNodes(nodes, { type: 'level' })) {
     if (candidate?.type === 'level' && candidate.parentId === building.id) {
       levels.set(candidate.id, candidate)
     }
@@ -218,7 +219,11 @@ export function changedStairOpeningOwners(
         : null,
     ])
   }
-  for (const id of new Set([...Object.keys(before), ...Object.keys(after)])) {
+  for (const id of new Set(
+    [...queryNodes(before, { type: 'stair' }), ...queryNodes(after, { type: 'stair' })].map(
+      (node) => node.id,
+    ),
+  )) {
     const previous = before[id]
     const current = after[id]
     if (previous?.type !== 'stair' && current?.type !== 'stair') continue
@@ -386,11 +391,13 @@ export function syncAutoStairOpenings(
   nodes: Record<string, AnyNode>,
   resolveOpening: OpeningResolver = getStairOpeningPolygons,
 ) {
-  const stairs = Object.values(nodes).filter(
+  const stairs = queryNodes(nodes, { type: 'stair' }).filter(
     (node): node is StairNode => node.type === 'stair' && node.visible !== false,
   )
-  const slabs = Object.values(nodes).filter((node): node is SlabNode => node.type === 'slab')
-  const ceilings = Object.values(nodes).filter(
+  const slabs = queryNodes(nodes, { type: 'slab' }).filter(
+    (node): node is SlabNode => node.type === 'slab',
+  )
+  const ceilings = queryNodes(nodes, { type: 'ceiling' }).filter(
     (node): node is CeilingNode => node.type === 'ceiling',
   )
   const updates: Array<{ id: AnyNodeId; data: Partial<SlabNode | CeilingNode> }> = []

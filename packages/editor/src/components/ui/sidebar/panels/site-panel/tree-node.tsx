@@ -4,7 +4,7 @@ import {
   emitter,
   nodeRegistry,
   usePascalI18n,
-  useScene,
+  useSceneNodeSelector,
 } from '@pascal-app/core'
 import { useViewer } from '@pascal-app/viewer'
 import { ChevronRight } from 'lucide-react'
@@ -174,12 +174,12 @@ export function getTreeNodeComponent(nodeType: string): TreeNodeComponent {
 export const TreeNode = memo(function TreeNode({ nodeId, depth = 0, isLast }: TreeNodeProps) {
   // Registry-driven row hiding (`def.tree.hidden`) — primitive boolean
   // selector so unrelated scene updates don't re-render every row.
-  const shouldHide = useScene((state) => {
-    const node = state.nodes[nodeId]
+  const shouldHide = useSceneNodeSelector((nodes) => {
+    const node = nodes[nodeId]
     if (!node) return false
-    return nodeRegistry.get(node.type)?.tree?.hidden?.(node, state.nodes) ?? false
+    return nodeRegistry.get(node.type)?.tree?.hidden?.(node, nodes) ?? false
   })
-  const nodeType = useScene((state) => state.nodes[nodeId]?.type)
+  const nodeType = useSceneNodeSelector((nodes) => nodes[nodeId]?.type)
   if (shouldHide) return null
   if (!nodeType) return null
   const Component = getTreeNodeComponent(nodeType)

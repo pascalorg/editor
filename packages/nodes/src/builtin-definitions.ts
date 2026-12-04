@@ -16,6 +16,7 @@ import { downspoutRenderDefinition } from './downspout/definition.render'
 import { ductFittingRenderDefinition } from './duct-fitting/definition.render'
 import { ductSegmentRenderDefinition } from './duct-segment/definition.render'
 import { ductTerminalRenderDefinition } from './duct-terminal/definition.render'
+import { elementRenderDefinition, elementTypeRenderDefinition } from './element/definition.render'
 import { elevatorRenderDefinition } from './elevator/definition.render'
 import { eyebrowVentRenderDefinition } from './eyebrow-vent/definition.render'
 import { fenceRenderDefinition } from './fence/definition.render'
@@ -65,6 +66,8 @@ import { windowRenderDefinition } from './window/definition.render'
 import { zoneRenderDefinition } from './zone/definition.render'
 
 export const builtinRenderDefinitions = [
+  elementRenderDefinition,
+  elementTypeRenderDefinition,
   shelfRenderDefinition,
   blockRenderDefinition,
   spawnRenderDefinition,

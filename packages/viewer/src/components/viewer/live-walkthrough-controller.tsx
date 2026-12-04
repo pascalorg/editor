@@ -40,6 +40,7 @@ import {
   toggleNodeMechanism,
   toggleWindowOpenState,
   useInteractive,
+  useNodesOfKind,
   useScene,
 } from '@pascal-app/core'
 import {
@@ -78,6 +79,7 @@ import {
   stepDroneFlight,
   turnFirstPersonLook,
 } from '../../lib/drone-flight'
+import { holdViewerFrames } from '../../lib/frame-demand'
 import { setSurfaceRaycastLayers } from '../../lib/layers'
 import { isTypingTarget } from '../../lib/typing-target'
 import {
@@ -757,13 +759,6 @@ function disposeElevatorColliderMeshes(meshes: ElevatorColliderMesh[]) {
   }
 }
 
-const resolvePlacedSpawnNode = (nodes: ReturnType<typeof useScene.getState>['nodes']) => {
-  const candidates = Object.values(nodes).filter((node) => node.type === 'spawn')
-  if (candidates.length === 0) return null
-
-  return [...candidates].sort((a, b) => a.id.localeCompare(b.id))[0] ?? null
-}
-
 export type LiveWalkthroughControllerProps = {
   speeds?: WalkthroughSpeeds
   /** Identification range in metres, independent of the existing 2.5 m activation reach. */
@@ -806,6 +801,8 @@ function LiveWalkthroughSession({
   suspendOnUnlock = false,
   onExit,
 }: LiveWalkthroughControllerProps) {
+  // Moves every frame on its own: an on-demand loop keeps drawing while it is mounted.
+  useEffect(() => holdViewerFrames('walkthrough'), [])
   const hostRef = useRef({
     paused,
     externalOverlayActive,
@@ -831,7 +828,11 @@ function LiveWalkthroughSession({
   const touch = useViewer((state) => state.walkthroughInputMode === 'touch')
   useWalkthroughInputLifecycle()
   const resolveJump = useWalkthroughJump()
-  const placedSpawnNode = useScene((state) => resolvePlacedSpawnNode(state.nodes))
+  const spawns = useNodesOfKind('spawn')
+  const placedSpawnNode = useMemo(
+    () => [...spawns].sort((a, b) => a.id.localeCompare(b.id))[0] ?? null,
+    [spawns],
+  )
   const isDroneMode = useViewer((state) => state.walkthroughMovement === 'drone')
   const controllerRef = useRef<BVHEcctrlApi | null>(null)
   const movementInputRef = useRef<MovementInput>({ ...inactiveMovementInput })

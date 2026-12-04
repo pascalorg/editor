@@ -276,7 +276,7 @@ function aimLightsAtFace(
   }
 }
 
-/** The step, in seconds of R3F's clock, a frame run by hand takes (FrameLimiter's own `kick`). */
+/** The step, in seconds of R3F's clock, a frame run by hand takes (the engine's own resume kick). */
 const PUMPED_FRAME_SECONDS = 1 / 1000
 
 /**
@@ -284,7 +284,7 @@ const PUMPED_FRAME_SECONDS = 1 / 1000
  * render — a macrotask apart so React's commits land between the frames.
  *
  * With `frameloop="never"` R3F takes each frame's delta as `timestamp −
- * clock.elapsedTime`, and the viewer's FrameLimiter keeps that clock in
+ * clock.elapsedTime`, and the viewer engine keeps that clock in
  * SECONDS since it mounted. A pumped frame steps it by a millisecond and puts
  * it back, so the next real frame gets exactly its own delta. (Pumping it with
  * `performance.now()` — milliseconds — handed the next real frame a delta of

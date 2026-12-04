@@ -144,7 +144,13 @@ export function planHostedEdit(
     ...surfaceScene(after),
     update(id, data) {
       if (!after[id]) return
-      after[id] = { ...after[id], ...data } as AnyNode
+      // The sparse preview inherits a frozen scene record; shadow its read-only properties.
+      Object.defineProperty(after, id, {
+        value: { ...after[id], ...data } as AnyNode,
+        writable: true,
+        enumerable: true,
+        configurable: true,
+      })
       updates.set(id, { ...updates.get(id), ...data } as Partial<AnyNode>)
     },
     upsert(node) {

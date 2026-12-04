@@ -48,7 +48,24 @@ export function subscribePerfSamples(listener: PerfSampleListener): () => void {
   return () => sampleListeners.delete(listener)
 }
 
+// Running totals per track, never drained: a scripted run reads them before
+// and after a phase instead of racing the overlay's half-second drain.
+const totals = new Map<string, { totalMs: number; count: number }>()
+
+/** Samples and total milliseconds recorded on `track` since the page loaded. */
+export function readPerfTrackTotal(track: string): { totalMs: number; count: number } {
+  const total = totals.get(track)
+  return { totalMs: total?.totalMs ?? 0, count: total?.count ?? 0 }
+}
+
 function record(track: string, ms: number): void {
+  const total = totals.get(track)
+  if (total) {
+    total.totalMs += ms
+    total.count += 1
+  } else {
+    totals.set(track, { totalMs: ms, count: 1 })
+  }
   const bucket = counters.get(track)
   if (bucket) {
     bucket.totalMs += ms

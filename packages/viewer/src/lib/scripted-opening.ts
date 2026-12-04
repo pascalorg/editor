@@ -1,4 +1,5 @@
 import type * as THREE from 'three'
+import { disposeObject3DResources } from './dispose-object3d'
 
 /** The group a scripted window or door renders its artifact into; the opening's system leaves it alone. */
 export const SCRIPTED_MODEL_FLAG = 'scriptedModel'
@@ -16,8 +17,8 @@ export function settleScriptedOpening(mesh: THREE.Object3D): boolean {
       settled = child.userData.itemModelSettled === true
       continue
     }
+    disposeObject3DResources(child)
     mesh.remove(child)
-    child.traverse((object) => (object as THREE.Mesh).geometry?.dispose())
   }
   return settled
 }

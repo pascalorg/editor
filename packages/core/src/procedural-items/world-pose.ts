@@ -4,6 +4,7 @@ import type { AnyNode, AnyNodeType } from '../schema/types'
 import {
   ceilingFrame,
   chimneyFrame,
+  elementFrame,
   inPlanMode,
   itemFrame,
   openingFrame,
@@ -88,6 +89,8 @@ const BUILTIN_FRAMES: {
   'pipe-fitting': storedPlacementFrame,
   'pipe-trap': storedPlacementFrame,
   robot: storedPlacementFrame,
+  element: elementFrame,
+  'element-type': () => null,
 }
 
 /**

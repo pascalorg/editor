@@ -97,7 +97,13 @@ function sectionOf(input: HedgeFormInput, columns: number): Float64Array {
   return points
 }
 
-function buildRun(input: HedgeFormInput, run: HedgeFootRun, runIndex: number, meshes: HedgeMesh[]) {
+function buildRun(
+  input: HedgeFormInput,
+  run: HedgeFootRun,
+  runIndex: number,
+  meshes: HedgeMesh[],
+  bodyOnly = false,
+) {
   const cellRows = cellRowsOf(run)
   if (cellRows <= 0) return
   const { columns, leavesPerM, shootsPerM } = hedgeBudgetOf(input)
@@ -190,40 +196,44 @@ function buildRun(input: HedgeFormInput, run: HedgeFootRun, runIndex: number, me
 
   // 3. How many leaves stand on each cell: by its share of the run's surface, to the leaf.
   const cells = cellRows * (columns - 1)
-  const area = new Float64Array(cells)
-  let surface = 0
-  for (let i = 0; i < cellRows; i++)
-    for (let j = 0; j < columns - 1; j++) {
-      const a = (i * columns + j) * 3
-      const d = (((i + 1) % rows) * columns + j) * 3
-      const [ux, uy, uz] = [
-        (points[a + 3] as number) - (points[a] as number),
-        (points[a + 4] as number) - (points[a + 1] as number),
-        (points[a + 5] as number) - (points[a + 2] as number),
-      ]
-      const [vx, vy, vz] = [
-        (points[d] as number) - (points[a] as number),
-        (points[d + 1] as number) - (points[a + 1] as number),
-        (points[d + 2] as number) - (points[a + 2] as number),
-      ]
-      const [cx, cy, cz] = [uy * vz - uz * vy, uz * vx - ux * vz, ux * vy - uy * vx]
-      const size = Math.sqrt(cx * cx + cy * cy + cz * cz)
-      area[i * (columns - 1) + j] = size
-      surface += size
-    }
-  const leafTotal = leavesOf(run, leavesPerM)
   const leafCount = new Int32Array(cells)
-  let [covered, placed] = [0, 0]
-  for (let cell = 0; cell < cells; cell++) {
-    covered += area[cell] as number
-    const upTo =
-      cell === cells - 1 || !(surface > 0) ? leafTotal : Math.floor((leafTotal * covered) / surface)
-    leafCount[cell] = Math.max(0, upTo - placed)
-    placed += leafCount[cell] as number
+  if (!bodyOnly) {
+    const area = new Float64Array(cells)
+    let surface = 0
+    for (let i = 0; i < cellRows; i++)
+      for (let j = 0; j < columns - 1; j++) {
+        const a = (i * columns + j) * 3
+        const d = (((i + 1) % rows) * columns + j) * 3
+        const [ux, uy, uz] = [
+          (points[a + 3] as number) - (points[a] as number),
+          (points[a + 4] as number) - (points[a + 1] as number),
+          (points[a + 5] as number) - (points[a + 2] as number),
+        ]
+        const [vx, vy, vz] = [
+          (points[d] as number) - (points[a] as number),
+          (points[d + 1] as number) - (points[a + 1] as number),
+          (points[d + 2] as number) - (points[a + 2] as number),
+        ]
+        const [cx, cy, cz] = [uy * vz - uz * vy, uz * vx - ux * vz, ux * vy - uy * vx]
+        const size = Math.sqrt(cx * cx + cy * cy + cz * cz)
+        area[i * (columns - 1) + j] = size
+        surface += size
+      }
+    const leafTotal = leavesOf(run, leavesPerM)
+    let [covered, placed] = [0, 0]
+    for (let cell = 0; cell < cells; cell++) {
+      covered += area[cell] as number
+      const upTo =
+        cell === cells - 1 || !(surface > 0)
+          ? leafTotal
+          : Math.floor((leafTotal * covered) / surface)
+      leafCount[cell] = Math.max(0, upTo - placed)
+      placed += leafCount[cell] as number
+    }
   }
 
   // 4. Tufts above and beside the loose body, with an independent seed per tuft.
-  const shootTotal = shootsOf(run, shootsPerM)
+  const shootTotal = bodyOnly ? 0 : shootsOf(run, shootsPerM)
   const shootRow = new Int32Array(shootTotal)
   for (let q = 0; q < shootTotal; q++)
     shootRow[q] = Math.min(
@@ -429,12 +439,14 @@ function buildRun(input: HedgeFormInput, run: HedgeFootRun, runIndex: number, me
 export function buildHedge(
   node: HedgeNode,
   ground: GroundRead,
+  options?: { bodyOnly?: boolean },
 ): { plan: HedgePlan; meshes: HedgeMesh[] } {
   const plan = planHedge(node, ground)
   if (!plan.withinBudget) return { plan, meshes: [] }
   const meshes: HedgeMesh[] = []
+  const bodyOnly = options?.bodyOnly ?? false
   plan.input.runs.forEach((run, index) => {
-    buildRun(plan.input, run, index, meshes)
+    buildRun(plan.input, run, index, meshes, bodyOnly)
   })
   return { plan, meshes }
 }

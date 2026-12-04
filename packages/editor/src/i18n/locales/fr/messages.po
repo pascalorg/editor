@@ -5176,6 +5176,14 @@ msgstr "Pivoter"
 msgid "editor.helpers.registeredToolHelper.guidedConstraintsBypassed"
 msgstr "Contraintes guidées ignorées"
 
+# Source-Hash: ee1aea20da912bab
+# Review: required
+# English: "Detach part"
+#: packages/editor/src/i18n/node-messages.ts
+#, fuzzy
+msgid "editor.inspector.action.detachPart"
+msgstr "Détacher la pièce"
+
 # Source-Hash: 487ffdc11bd86645
 # Review: required
 # AI-Provider: anthropic
@@ -8250,6 +8258,14 @@ msgstr "Quincaillerie"
 msgid "editor.inspector.group.hungWall.1ftr1gz"
 msgstr "Mur suspendu"
 
+# Source-Hash: 82d403bffe6e2638
+# Review: required
+# English: "Identity"
+#: packages/editor/src/i18n/node-messages.ts
+#, fuzzy
+msgid "editor.inspector.group.identity"
+msgstr "Identité"
+
 # Source-Hash: 7d6ed24c02ab0c5c
 # Review: required
 # AI-Provider: claude-code
@@ -8351,6 +8367,14 @@ msgstr "Ouverture"
 msgid "editor.inspector.group.panelDimensions.b59qe6"
 msgstr "Dimensions des panneaux"
 
+# Source-Hash: 373b929318436fe3
+# Review: required
+# English: "Parameters"
+#: packages/editor/src/i18n/node-messages.ts
+#, fuzzy
+msgid "editor.inspector.group.parameters"
+msgstr "Paramètres"
+
 # Source-Hash: 4712c449e9a42d3b
 # Review: required
 # AI-Provider: claude-code
@@ -8400,6 +8424,14 @@ msgstr "Profil"
 #, fuzzy
 msgid "editor.inspector.group.railing.19a5bnr"
 msgstr "Garde-corps"
+
+# Source-Hash: 4674afa462db657e
+# Review: required
+# English: "Repetition"
+#: packages/editor/src/i18n/node-messages.ts
+#, fuzzy
+msgid "editor.inspector.group.repetition"
+msgstr "Répétition"
 
 # Source-Hash: 2e0aa7113b021c67
 # Review: required
@@ -12802,6 +12834,14 @@ msgstr "Actions"
 msgid "editor.panels.parametricInspector.delete"
 msgstr "Supprimer"
 
+# Source-Hash: ae980a431cc893cf
+# Review: required
+# English: "Delete element"
+#: packages/editor/src/components/ui/panels/parametric-inspector.tsx
+#, fuzzy
+msgid "editor.panels.parametricInspector.deleteElement"
+msgstr "Supprimer l’élément"
+
 # Source-Hash: e2411929697b7ed4
 # Review: required
 # AI-Provider: claude-code
@@ -12821,6 +12861,14 @@ msgstr "Supprimer avec le contenu"
 #, fuzzy
 msgid "editor.panels.parametricInspector.move"
 msgstr "Déplacer"
+
+# Source-Hash: 2e5eccd807828933
+# Review: required
+# English: "Move element"
+#: packages/editor/src/components/ui/panels/parametric-inspector.tsx
+#, fuzzy
+msgid "editor.panels.parametricInspector.moveElement"
+msgstr "Déplacer l’élément"
 
 # Source-Hash: c0774c185060fc13
 # Review: required
@@ -15518,6 +15566,22 @@ msgstr "Le rez-de-chaussée reste toujours le niveau de référence du bâtiment
 #, fuzzy
 msgid "editor.settings.general.title"
 msgstr "Général"
+
+# Source-Hash: d77ae91438c9fcb3
+# Review: required
+# English: "Keep wind and fans moving while you are not editing. Uses more power."
+#: packages/editor/src/components/ui/sidebar/panels/settings-panel/index.tsx
+#, fuzzy
+msgid "editor.settings.keepMotion.description"
+msgstr "Maintenir le vent et les ventilateurs en mouvement lorsque vous ne modifiez rien. Consomme plus d’énergie."
+
+# Source-Hash: 8d1993d09c1f0226
+# Review: required
+# English: "Keep motion on"
+#: packages/editor/src/components/ui/sidebar/panels/settings-panel/index.tsx
+#, fuzzy
+msgid "editor.settings.keepMotion.label"
+msgstr "Maintenir le mouvement"
 
 # Source-Hash: a8a8cc1d7f71e794
 # Review: required
@@ -26915,6 +26979,22 @@ msgstr "R/T pivoter"
 #, fuzzy
 msgid "node.ductTerminal.tool.snappedToDuct"
 msgstr "Accroché à la gaine"
+
+# Source-Hash: 1ed985052874ab93
+# Review: required
+# English: "Element"
+#: packages/nodes/src/i18n/definition-messages.ts
+#, fuzzy
+msgid "node.element.label"
+msgstr "Élément"
+
+# Source-Hash: 125be9849a3cc635
+# Review: required
+# English: "Element type"
+#: packages/nodes/src/i18n/definition-messages.ts
+#, fuzzy
+msgid "node.elementType.label"
+msgstr "Type d’élément"
 
 # Source-Hash: d0afa386e65cd3a4
 # Review: required

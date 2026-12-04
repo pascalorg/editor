@@ -7,7 +7,6 @@ import {
   DuctFittingNode,
   emitter,
   type GridEvent,
-  sceneRegistry,
   useScene,
 } from '@pascal-app/core'
 import {
@@ -24,7 +23,7 @@ import {
   useAlignmentGuides,
   useEditor,
 } from '@pascal-app/editor'
-import { useViewer } from '@pascal-app/viewer'
+import { usePreviewObject3D, useViewer } from '@pascal-app/viewer'
 import { useEffect, useMemo, useState } from 'react'
 import { Box3, Euler, type Material, type Mesh, MeshBasicMaterial, Vector3 } from 'three'
 import { autoOffsetInvalidationUpdates } from '../shared/auto-offset-tag'
@@ -33,6 +32,7 @@ import {
   collectGhostAlignmentCandidates,
   resolveGhostAlignment,
 } from '../shared/ghost-alignment'
+import { hideNodeForPreview } from '../shared/node-batch/release'
 import { type RunMoveConnectivity, startRunMoveConnectivity } from '../shared/run-move-connectivity'
 import { buildDuctFittingGeometry } from './geometry'
 
@@ -114,11 +114,15 @@ export const MoveDuctFittingTool: React.FC<{ node: AnyNode }> = ({ node }) => {
   // Translucent stand-in built from the fitting's real geometry. Rotation is
   // a geometry input (it decides the elbow's profile roles), so the ghost
   // matches what lands. Rebuilt only if the source changes.
-  const ghost = useMemo(() => {
+  const ghost = usePreviewObject3D(() => {
     const group = buildDuctFittingGeometry(fitting)
+    const replaced = new Set<Material>()
     group.traverse((obj) => {
       const mesh = obj as Mesh
       if ((mesh as { isMesh?: boolean }).isMesh) {
+        const prev = mesh.material as Material | Material[]
+        if (Array.isArray(prev)) for (const m of prev) replaced.add(m)
+        else if (prev) replaced.add(prev)
         mesh.material = new MeshBasicMaterial({
           color: GHOST_COLOR,
           transparent: true,
@@ -129,32 +133,23 @@ export const MoveDuctFittingTool: React.FC<{ node: AnyNode }> = ({ node }) => {
       }
       obj.layers.set(EDITOR_LAYER)
     })
+    for (const m of replaced) {
+      if (!m.userData?.__pascalCachedMaterial) m.dispose()
+    }
     return group
   }, [fitting])
 
   // Footprint box that wraps the oriented geometry (size + centre offset),
   // measured once from the ghost.
   const bounds = useMemo(() => {
+    if (!ghost) return null
     const box = new Box3().setFromObject(ghost)
     if (box.isEmpty()) return { size: [0.3, 0.3, 0.3] as Vec3, offset: [0, 0, 0] as Vec3 }
     return rotatedBounds(box, rotation)
   }, [ghost, rotation])
 
   useEffect(() => {
-    return () => {
-      ghost.traverse((obj) => {
-        const mesh = obj as Mesh
-        if ((mesh as { isMesh?: boolean }).isMesh) {
-          mesh.geometry?.dispose?.()
-          const mat = mesh.material as Material | Material[]
-          if (Array.isArray(mat)) for (const m of mat) m.dispose?.()
-          else mat?.dispose?.()
-        }
-      })
-    }
-  }, [ghost])
-
-  useEffect(() => {
+    if (!bounds) return
     const nodeId = node.id as AnyNodeId
     const [hx, , hz] = [bounds.size[0] / 2, 0, bounds.size[2] / 2]
     const [ox, , oz] = bounds.offset
@@ -170,16 +165,14 @@ export const MoveDuctFittingTool: React.FC<{ node: AnyNode }> = ({ node }) => {
       useViewer.getState().selection.levelId ?? node.parentId,
     )
 
-    // Moving an existing fitting: hide its 3D MESH imperatively (NOT the
-    // store `visible` flag — the 2D floor plan skips `visible:false` nodes,
-    // so a store hide makes it vanish in 2D / split view). The ghost stands
-    // in until commit; the real mesh is restored on cancel / unmount.
+    // Moving an existing fitting: release from the node batch and hide its 3D
+    // mesh imperatively (NOT the store `visible` flag — 2D floor plan skips
+    // `visible:false` nodes). Restoring reveals and re-queues it on cancel.
     const existedAtStart = !isNew && !!useScene.getState().nodes[nodeId]
+    const restoreHidden = existedAtStart ? hideNodeForPreview(nodeId) : null
     const setMeshHidden = (hidden: boolean) => {
-      const obj = sceneRegistry.nodes.get(nodeId)
-      if (obj) obj.visible = !hidden
+      if (!hidden) restoreHidden?.()
     }
-    if (existedAtStart) setMeshHidden(true)
 
     // Carry connected ducts as the fitting slides: the part of the move along
     // a run's axis stretches it, the part across translates the whole run (and
@@ -358,6 +351,8 @@ export const MoveDuctFittingTool: React.FC<{ node: AnyNode }> = ({ node }) => {
       useScene.temporal.getState().resume()
     }
   }, [bounds, isNew, node, originalPosition])
+
+  if (!ghost || !bounds) return null
 
   return (
     <group>

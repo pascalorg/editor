@@ -1,4 +1,4 @@
-import { type AnyNodeId, usePascalI18n, useScene } from '@pascal-app/core'
+import { type AnyNodeId, usePascalI18n, useScene, useSceneNodeSelector } from '@pascal-app/core'
 import { Pencil } from 'lucide-react'
 import { memo, useCallback, useEffect, useRef, useState } from 'react'
 import { displayRoomName } from '@pascal-app/viewer/ui'
@@ -31,7 +31,7 @@ export const InlineRenameInput = memo(function InlineRenameInput({
   ...props
 }: InlineRenameInputProps) {
   const updateNode = useScene((s) => s.updateNode)
-  const stored = useScene((s) => s.nodes[nodeId]?.name)
+  const stored = useSceneNodeSelector((nodes) => nodes[nodeId]?.name)
   const name = editableName ? editableName(stored) : stored
   const handleRename = useCallback(
     (next: string | undefined) => updateNode(nodeId, { name: next }),
@@ -50,7 +50,7 @@ export const RoomRenameInput = memo(function RoomRenameInput({
   ...props
 }: Omit<InlineRenameInputProps, 'editableName' | 'displayName'>) {
   const i18n = usePascalI18n()
-  const stored = useScene((s) => s.nodes[nodeId]?.name)
+  const stored = useSceneNodeSelector((nodes) => nodes[nodeId]?.name)
   const handleRename = useCallback(
     (next: string | undefined) => commitTreeRoomRename(nodeId, next, i18n),
     [nodeId, i18n],

@@ -11,26 +11,29 @@ import {
   getEffectiveNode,
   hostedCutterHoles,
   isScriptedNode,
-  type MultiPolygon,
   nodeRegistry,
   resolveCeilingHeight,
   sceneRegistry,
+  useLiveNodeOverrides,
   useLiveTransforms,
   useScene,
 } from '@pascal-app/core'
 import { useFrame } from '@react-three/fiber'
+import { useEffect, useRef } from 'react'
 import * as THREE from 'three'
-import { mergeGeometries } from 'three/examples/jsm/utils/BufferGeometryUtils.js'
+import { sameGeometryShape } from '../../lib/geometry-shape-hash'
+import { notifyNodeGeometryRebuilt } from '../geometry/geometry-rebuild-notifications'
 import { mergeSurfaceHolePolygons } from '../surface-hole-geometry'
+import {
+  buildPlainCeilingGeometry,
+  CEILING_CAP_MESH,
+  CEILING_REGION_MESH,
+  flatCeilingGeometry,
+  generateCeilingGeometry,
+  plainPartToOwnedGeometry,
+} from './ceiling-recipe'
 
-/** Name of the meshes a ceiling draws its paint regions with, one per region. */
-export const CEILING_REGION_MESH = 'ceiling-region'
-
-/**
- * Name of the mesh that draws a ceiling's upper face while `showCeilingTops` is on. It shares the
- * grid's geometry, which covers the whole ceiling, and stands on top of the ceiling's build-up.
- */
-export const CEILING_CAP_MESH = 'ceiling-cap'
+export { CEILING_CAP_MESH, CEILING_REGION_MESH, generateCeilingGeometry }
 
 /**
  * The material a ceiling draws a region finish with. The ceiling's renderer
@@ -41,25 +44,48 @@ export type CeilingRegionMaterial = (finish: CeilingSurfaceCell['finish']) => TH
 
 type SceneNodes = ReturnType<typeof useScene.getState>['nodes']
 
-function ensureUv2Attribute(geometry: THREE.BufferGeometry) {
-  const uv = geometry.getAttribute('uv')
-  if (!uv) return
-
-  geometry.setAttribute('uv2', new THREE.Float32BufferAttribute(Array.from(uv.array), 2))
-}
-
 // ============================================================================
 // CEILING SYSTEM
 // ============================================================================
 
 export const CeilingSystem = () => {
-  const dirtyNodes = useScene((state) => state.dirtyNodes)
   const clearDirty = useScene((state) => state.clearDirty)
+  const liveOverrides = useLiveNodeOverrides((s) => s.overrides)
+  const prevLiveOverridesRef = useRef(liveOverrides)
+
+  // Live override on a ceiling or its linked zone marks the ceiling dirty on
+  // both set and clear so drags/resizes update without zustand scene writes.
+  useEffect(() => {
+    const prev = prevLiveOverridesRef.current
+    prevLiveOverridesRef.current = liveOverrides
+    if (prev === liveOverrides) return
+    const changedIds = new Set<string>()
+    for (const [id, value] of liveOverrides) {
+      if (prev.get(id) !== value) changedIds.add(id)
+    }
+    for (const id of prev.keys()) {
+      if (!liveOverrides.has(id)) changedIds.add(id)
+    }
+    if (changedIds.size === 0) return
+    const nodes = useScene.document.view().nodes
+    const dirty = useScene.getState().dirtyNodes
+    for (const node of Object.values(nodes)) {
+      if (node?.type !== 'ceiling') continue
+      if (
+        changedIds.has(node.id) ||
+        (node.zoneId && changedIds.has(node.zoneId)) ||
+        (node.parentId && changedIds.has(node.parentId))
+      ) {
+        dirty.add(node.id as AnyNodeId)
+      }
+    }
+  }, [liveOverrides])
 
   useFrame(() => {
+    const dirtyNodes = useScene.getState().dirtyNodes
     if (dirtyNodes.size === 0) return
 
-    const nodes = useScene.getState().nodes
+    const nodes = useScene.document.view().nodes
     // Process dirty ceilings
     dirtyNodes.forEach((id) => {
       const node = nodes[id]
@@ -118,19 +144,24 @@ function collectCeilingHoles(
   return holes
 }
 
+function disposeIfUnowned(
+  candidate: THREE.BufferGeometry | undefined,
+  keepA: THREE.BufferGeometry | undefined,
+  keepB: THREE.BufferGeometry | undefined,
+) {
+  if (!candidate || candidate === keepA || candidate === keepB || candidate.userData?.shared) return
+  candidate.dispose()
+}
+
 /**
- * Updates the geometry for a single ceiling
+ * Updates the geometry for a single ceiling using the pure plain-buffer recipe.
  */
 export function updateCeilingGeometry(
   node: CeilingNode,
   mesh: THREE.Mesh,
   extraHoles: Array<Array<[number, number]>> = [],
-  nodes: SceneNodes = useScene.getState().nodes,
+  nodes: SceneNodes = useScene.document.view().nodes,
 ) {
-  const newGeo = generateCeilingGeometry(node, extraHoles)
-  // Painted regions partition the underside: the ceiling's own mesh keeps what
-  // no region covers, and each region draws as its own single-material mesh,
-  // so batching buckets them by material like any other surface.
   const regions = node.polygon.length >= 3 ? ceilingPaintRegions(node, nodes) : []
   const cells = regions.length
     ? computeCeilingSurfaceCells(
@@ -139,40 +170,82 @@ export function updateCeilingGeometry(
         regions,
       )
     : null
-  const surface = cells?.find((cell) => cell.role === CEILING_SURFACE_ROLE)
 
-  mesh.geometry.dispose()
-  mesh.geometry = cells ? flatCeilingGeometry(surface?.polygons ?? []) : newGeo
+  const plain = buildPlainCeilingGeometry({
+    node,
+    deps: { extraHoles, paintRegions: regions } as never,
+    // i18n-ignore: geometry detail level, not display copy
+    detail: 'high',
+    depsVersion: 'live',
+  })
+
+  const surfacePart = plain.parts.find((part) => part.partId === CEILING_SURFACE_ROLE)
+  const nextSurfaceGeo = surfacePart
+    ? plainPartToOwnedGeometry(surfacePart)
+    : generateCeilingGeometry({ ...node, polygon: [] })
+
+  let geometryChanged = false
+  if (sameGeometryShape(mesh.geometry, nextSurfaceGeo)) {
+    nextSurfaceGeo.dispose()
+  } else {
+    disposeIfUnowned(mesh.geometry, undefined, mesh.userData.__ceilingFullGeometry)
+    mesh.geometry = nextSurfaceGeo
+    geometryChanged = true
+  }
   mesh.userData.paintRole = CEILING_SURFACE_ROLE
-  syncCeilingRegionMeshes(
-    mesh,
-    (cells ?? []).filter((cell) => cell.role !== CEILING_SURFACE_ROLE),
-  )
+  mesh.userData.__ceilingGeometryHash = plain.geometryHash
 
-  const gridMesh = mesh.getObjectByName('ceiling-grid') as THREE.Mesh
-  if (gridMesh) {
-    gridMesh.geometry.dispose()
-    gridMesh.geometry = cells ? newGeo : newGeo.clone()
-    const capMesh = mesh.getObjectByName(CEILING_CAP_MESH) as THREE.Mesh | undefined
-    if (capMesh) {
-      capMesh.geometry = gridMesh.geometry
-      capMesh.position.y = ceilingCapLift(node, nodes)
+  const regionParts = plain.parts.filter((part) => part.partId !== CEILING_SURFACE_ROLE)
+  const regionCells = (cells ?? []).filter((cell) => cell.role !== CEILING_SURFACE_ROLE)
+  const regionsChanged = syncCeilingRegionMeshes(mesh, regionCells, regionParts)
+  if (regionsChanged) geometryChanged = true
+
+  // Full un-split geometry for the optional top cap and lazy ceiling-grid overlay.
+  // When no painted regions partition the underside, `mesh.geometry` IS already
+  // the full ceiling geometry — zero duplicate BufferGeometry needed.
+  const prevFullGeo = mesh.userData.__ceilingFullGeometry as THREE.BufferGeometry | undefined
+  let fullGeo: THREE.BufferGeometry
+  if (cells) {
+    const candidateFull = generateCeilingGeometry(node, extraHoles)
+    if (prevFullGeo && sameGeometryShape(prevFullGeo, candidateFull)) {
+      candidateFull.dispose()
+      fullGeo = prevFullGeo
+    } else {
+      disposeIfUnowned(prevFullGeo, mesh.geometry, undefined)
+      mesh.userData.__ceilingFullGeometry = candidateFull
+      fullGeo = candidateFull
     }
-  } else if (cells) {
-    newGeo.dispose()
+  } else {
+    disposeIfUnowned(prevFullGeo, mesh.geometry, undefined)
+    delete mesh.userData.__ceilingFullGeometry
+    fullGeo = mesh.geometry
+  }
+
+  const gridMesh = mesh.getObjectByName('ceiling-grid') as THREE.Mesh | undefined
+  if (gridMesh) {
+    const oldGridGeo = gridMesh.geometry
+    gridMesh.geometry = fullGeo
+    disposeIfUnowned(oldGridGeo, mesh.geometry, fullGeo)
+  }
+
+  const capMesh = mesh.getObjectByName(CEILING_CAP_MESH) as THREE.Mesh | undefined
+  if (capMesh) {
+    const oldCapGeo = capMesh.geometry
+    capMesh.geometry = fullGeo
+    capMesh.position.y = ceilingCapLift(node, nodes)
+    disposeIfUnowned(oldCapGeo, mesh.geometry, fullGeo)
+  }
+
+  if (geometryChanged) {
+    notifyNodeGeometryRebuilt(node.id)
   }
 
   // Position at the ceiling height and reset X/Z so live-drag mesh
   // offsets (set by move tools during the drag) don't leak into the
-  // canonical position after the rebuild. Matches the pattern used by
-  // FenceSystem.updateFenceGeometry / GeometrySystem (both fully reset
-  // position+rotation after rebuild).
+  // canonical position after the rebuild.
   const liveTransform = useLiveTransforms.getState().get(node.id)
   mesh.position.x = liveTransform?.position[0] ?? 0
   mesh.position.z = liveTransform?.position[2] ?? 0
-  // Resolved height: explicit when stored, else the level-top bound — so a
-  // follows-mode ceiling re-parks under the current plane on every rebuild
-  // (level-height edits / covering-slab changes dirty-mark ceilings).
   // Slight offset to avoid z-fighting with upper-level slabs.
   mesh.position.y =
     resolveCeilingHeight(node, nodes) - CEILING_DRAW_OFFSET + (liveTransform?.position[1] ?? 0)
@@ -182,12 +255,19 @@ export function updateCeilingGeometry(
  * One child mesh per region cell, reused by position so a repaint keeps its
  * mesh; surplus meshes go. The material comes from the renderer's resolver.
  */
-function syncCeilingRegionMeshes(mesh: THREE.Mesh, cells: readonly CeilingSurfaceCell[]) {
+function syncCeilingRegionMeshes(
+  mesh: THREE.Mesh,
+  cells: readonly CeilingSurfaceCell[],
+  parts: readonly import('@pascal-app/core/geometry').PlainMeshPart[],
+): boolean {
   const existing = mesh.children.filter(
     (child): child is THREE.Mesh =>
       (child as THREE.Mesh).isMesh && child.name === CEILING_REGION_MESH,
   )
   const resolve = mesh.userData.ceilingRegionMaterial as CeilingRegionMaterial | undefined
+  const partByRole = new Map(parts.map((part) => [part.partId, part]))
+  let changed = existing.length !== cells.length
+
   cells.forEach((cell, index) => {
     let region = existing[index]
     if (!region) {
@@ -196,110 +276,32 @@ function syncCeilingRegionMeshes(mesh: THREE.Mesh, cells: readonly CeilingSurfac
       region.castShadow = true
       region.receiveShadow = true
       mesh.add(region)
-    } else region.geometry.dispose()
-    region.geometry = flatCeilingGeometry(cell.polygons)
+      changed = true
+    }
+    const part = partByRole.get(cell.role)
+    const nextGeo = part ? plainPartToOwnedGeometry(part) : flatCeilingGeometry(cell.polygons)
+    if (sameGeometryShape(region.geometry, nextGeo)) {
+      nextGeo.dispose()
+    } else {
+      region.geometry.dispose()
+      region.geometry = nextGeo
+      changed = true
+    }
     region.userData.paintRole = cell.role
     region.userData.finish = cell.finish
     region.userData.__fromGeometry = true
-    region.material = resolve?.(cell.finish) ?? (mesh.material as THREE.Material)
+    const nextMaterial = resolve?.(cell.finish) ?? (mesh.material as THREE.Material)
+    if (region.material !== nextMaterial) {
+      region.material = nextMaterial
+      changed = true
+    }
   })
+
   for (const surplus of existing.slice(cells.length)) {
     surplus.geometry.dispose()
     surplus.removeFromParent()
-  }
-}
-
-/** Flat geometry for level-XZ pieces, laid out the way `generateCeilingGeometry` lays a ceiling. */
-function flatCeilingGeometry(pieces: MultiPolygon): THREE.BufferGeometry {
-  const parts = pieces
-    .filter((piece) => piece.outer.length >= 3)
-    .map((piece) => {
-      const shape = new THREE.Shape(piece.outer.map(([x, z]) => new THREE.Vector2(x, -z)))
-      for (const hole of piece.holes)
-        if (hole.length >= 3)
-          shape.holes.push(new THREE.Path(hole.map(([x, z]) => new THREE.Vector2(x, -z))))
-      const geometry = new THREE.ShapeGeometry(shape)
-      geometry.rotateX(-Math.PI / 2)
-      geometry.computeVertexNormals()
-      ensureUv2Attribute(geometry)
-      return geometry
-    })
-  if (parts.length === 0) return generateCeilingGeometry({ polygon: [] } as unknown as CeilingNode)
-  if (parts.length === 1) return parts[0]!
-  const merged = mergeGeometries(parts) ?? parts[0]!
-  for (const part of parts) if (part !== merged) part.dispose()
-  return merged
-}
-
-/**
- * Generates flat ceiling geometry from polygon (no extrusion).
- *
- * `extraHoles` are transient, derived cutouts (e.g. recessed-fixture
- * footprints) that are cut alongside the node's persisted `holes` but never
- * stored on the node — they are recomputed on every rebuild.
- */
-export function generateCeilingGeometry(
-  ceilingNode: CeilingNode,
-  extraHoles: Array<Array<[number, number]>> = [],
-): THREE.BufferGeometry {
-  const polygon = ceilingNode.polygon
-
-  if (polygon.length < 3) {
-    // A degenerate ceiling (fewer than 3 points, e.g. mid-edit) still gets a
-    // non-empty position buffer — three zero-vertices forming one invisible
-    // triangle. An empty attribute (count 0) would leave WebGPU vertex buffer
-    // slot 0 unbound when this mesh (and its cloned grid overlay) is drawn,
-    // which the validator rejects ("slot 0 … was not set") and which poisons
-    // the whole command encoder.
-    const degenerate = new THREE.BufferGeometry()
-    degenerate.setAttribute('position', new THREE.Float32BufferAttribute(new Float32Array(9), 3))
-    degenerate.setAttribute('normal', new THREE.Float32BufferAttribute(new Float32Array(9), 3))
-    degenerate.setAttribute('uv', new THREE.Float32BufferAttribute(new Float32Array(6), 2))
-    degenerate.setAttribute('uv2', new THREE.Float32BufferAttribute(new Float32Array(6), 2))
-    return degenerate
+    changed = true
   }
 
-  // Create shape from polygon
-  // Shape is in X-Y plane, we'll rotate to X-Z plane
-  const shape = new THREE.Shape()
-  const firstPt = polygon[0]!
-
-  // Negate Y (which becomes Z) to get correct orientation after rotation
-  shape.moveTo(firstPt[0], -firstPt[1])
-
-  for (let i = 1; i < polygon.length; i++) {
-    const pt = polygon[i]!
-    shape.lineTo(pt[0], -pt[1])
-  }
-  shape.closePath()
-
-  // Add holes to the shape: persisted structural openings (stair/elevator/
-  // manual, merged to dissolve overlaps) plus transient recessed-fixture
-  // cutouts. Both are in the same ceiling-local [x, z] space.
-  const holes = [...mergeSurfaceHolePolygons(ceilingNode.holes || []), ...extraHoles]
-  for (const holePolygon of holes) {
-    if (holePolygon.length < 3) continue
-
-    const holePath = new THREE.Path()
-    const holeFirstPt = holePolygon[0]!
-    holePath.moveTo(holeFirstPt[0], -holeFirstPt[1])
-
-    for (let i = 1; i < holePolygon.length; i++) {
-      const pt = holePolygon[i]!
-      holePath.lineTo(pt[0], -pt[1])
-    }
-    holePath.closePath()
-
-    shape.holes.push(holePath)
-  }
-
-  // Create flat shape geometry (no extrusion)
-  const geometry = new THREE.ShapeGeometry(shape)
-
-  // Rotate so the shape lies flat in X-Z plane
-  geometry.rotateX(-Math.PI / 2)
-  geometry.computeVertexNormals()
-  ensureUv2Attribute(geometry)
-
-  return geometry
+  return changed
 }

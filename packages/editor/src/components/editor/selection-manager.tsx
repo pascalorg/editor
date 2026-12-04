@@ -26,12 +26,15 @@ import {
   useLiveNodeOverrides,
   useRegistryVersion,
   useScene,
+  useSceneNodeSelector,
   wallFaceScriptPaintRefusal,
 } from '@pascal-app/core'
 import {
+  commitViewportInput,
   markHighlight,
   ROOF_HEEL_MATERIAL_INDEX,
   registerMaterialCacheCleanup,
+  timeSpan,
   tintEmissive,
   useViewer,
 } from '@pascal-app/viewer'
@@ -64,6 +67,13 @@ import {
   isRoomOwnedPlate,
   roomOwnedPlateDrillTarget,
 } from '../../lib/floor-footprints'
+import {
+  beginInput,
+  beginPaintMark,
+  beginSelectionMark,
+  endPaintMark,
+  endSelectionMark,
+} from '../../lib/input-marks'
 import { selectionEnabled } from '../../lib/interaction/scope'
 import {
   type ActivePaintMaterial,
@@ -939,16 +949,20 @@ export const SelectionManager = () => {
                     wallFaceScriptPaintRefusal(node, role)
                   usePaintRegionMode.getState().setNotice(refusal?.message ?? null)
                   if (refusal) return
+                  const paintMark = beginPaintMark(node.type, event.nativeEvent?.timeStamp)
                   // Spread targets are all the same slot-model kind, so one
                   // batched commit writes them in a single undo step; only
                   // the hovered surface itself keeps the kind's own commit
                   // (covers non-slot kinds too) — see `paintCommitRoute`.
                   if (paintCommitRoute(scopeTargets, node.id, role) === 'fanout') {
-                    commitPaintScopeFanout(
-                      scopeTargets,
-                      paintSpec.material,
-                      paintSpec.materialPreset,
+                    timeSpan('store-commit', () =>
+                      commitPaintScopeFanout(
+                        scopeTargets,
+                        paintSpec.material,
+                        paintSpec.materialPreset,
+                      ),
                     )
+                    endPaintMark(paintMark)
                     return
                   }
                   const args = {
@@ -957,16 +971,19 @@ export const SelectionManager = () => {
                     material: paintSpec.material,
                     materialPreset: paintSpec.materialPreset,
                   }
-                  if (paintCap.commit) {
-                    paintCap.commit(args)
-                  } else {
-                    useScene
-                      .getState()
-                      .updateNode(
-                        node.id as AnyNodeId,
-                        paintCap.buildPatch(args) as Partial<AnyNode>,
-                      )
-                  }
+                  timeSpan('store-commit', () => {
+                    if (paintCap.commit) {
+                      paintCap.commit(args)
+                    } else {
+                      useScene
+                        .getState()
+                        .updateNode(
+                          node.id as AnyNodeId,
+                          paintCap.buildPatch(args) as Partial<AnyNode>,
+                        )
+                    }
+                  })
+                  endPaintMark(paintMark)
                 }
               : null,
           preview:
@@ -1714,12 +1731,14 @@ export const SelectionManager = () => {
           return
         }
 
+        const selectionMark = beginSelectionMark(nodeToSelect.id, event.nativeEvent?.timeStamp)
         activeStrategy.handleSelect(
           nodeToSelect,
           event.nativeEvent,
           modifierKeysRef.current,
           selectedIdsBeforeRouting,
         )
+        endSelectionMark(selectionMark)
         emitCanvasNodeSelection(nodeToSelect)
 
         let nextMaterialTargetHandled = false
@@ -1840,7 +1859,9 @@ export const SelectionManager = () => {
         if (zone) paintZoneMembership(focusedUnitId, zone.id)
         return
       }
+      const selectionMark = beginSelectionMark('', nativeEvent?.timeStamp)
       SELECTION_STRATEGIES[useEditor.getState().phase].handleDeselect()
+      endSelectionMark(selectionMark)
       useEditor.getState().setSelectedMaterialTarget(null)
     }
     emitter.on('grid:click', onGridClick)
@@ -1954,12 +1975,14 @@ export const SelectionManager = () => {
         if (zone) {
           event.stopPropagation()
           cancelPendingZonePaint(zone.id)
+          const selectionMark = beginSelectionMark(zone.id, event.nativeEvent?.timeStamp)
           SELECTION_STRATEGIES.building.handleSelect(
             zone,
             event.nativeEvent,
             modifierKeysRef.current,
             [],
           )
+          endSelectionMark(selectionMark)
           return
         }
       }
@@ -1968,12 +1991,14 @@ export const SelectionManager = () => {
       // into the segment under the cursor.
       if (node.type === 'roof-segment' || node.type === 'stair-segment') {
         event.stopPropagation()
+        const selectionMark = beginSelectionMark(node.id, event.nativeEvent?.timeStamp)
         SELECTION_STRATEGIES.building.handleSelect(
           node,
           event.nativeEvent,
           modifierKeysRef.current,
           useViewer.getState().selection.selectedIds,
         )
+        endSelectionMark(selectionMark)
       }
     }
 
@@ -2034,8 +2059,10 @@ export const SelectionManager = () => {
       // Play appropriate SFX
       emitDeleteSFX(node.type)
 
+      const input = beginInput('delete', event.nativeEvent?.timeStamp)
       useScene.getState().deleteNode(node.id as AnyNodeId)
       if (node.parentId) useScene.getState().dirtyNodes.add(node.parentId as AnyNodeId)
+      commitViewportInput(input)
 
       // Clear hover since the node is gone
       if (useViewer.getState().hoveredId === node.id) {
@@ -2355,7 +2382,17 @@ const EditorOutlinerSync = () => {
   const geometryRevision = useViewer((s) => s.geometryRevision)
   const registryVersion = useRegistryVersion()
   const outliner = useViewer((s) => s.outliner)
-  const nodes = useScene((s) => s.nodes)
+  const nodes = useSceneNodeSelector((sceneNodes) => {
+    for (const id of [
+      ...selection.selectedIds,
+      ...previewSelectedIds,
+      ...(hoveredId ? [hoveredId] : []),
+    ]) {
+      const node = sceneNodes[id]
+      if (node && phase === 'site') isSelectableSiteNode(node, sceneNodes)
+    }
+    return useScene.document.view().nodes
+  })
   const paintOutline = usePaintOutline((s) => s.surfaces)
 
   useEffect(() => {

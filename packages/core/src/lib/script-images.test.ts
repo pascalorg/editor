@@ -1,5 +1,6 @@
 import { afterEach, expect, test } from 'bun:test'
 import { addObject, applySceneChanges } from '../agent-operations'
+import { SceneDocument } from '../document/scene-document'
 import {
   applySceneOperationPatch,
   subscribeSceneCommits,
@@ -14,6 +15,7 @@ import {
   ItemNode,
   LevelNode,
 } from '../schema'
+import type { SceneCommit } from '../store/history-control'
 import { configureArtifactStore } from './artifact-store'
 import { loadAssetUrl } from './asset-storage'
 import { scriptImages } from './geometry-script-node'
@@ -165,6 +167,101 @@ test('scripted item creation and rebuild remain JSON scene records for the colla
   const next = applySceneChanges({ [original.id]: original }, rebuilt.changes)[original.id]
   expect(original).toStrictEqual(JSON.parse(JSON.stringify(original)))
   expect(next).toStrictEqual(JSON.parse(JSON.stringify(next)))
+})
+
+test.each([false, true])(
+  'explicit image removal applies and rolls back exactly (annotation=%s)',
+  (annotation) => {
+    const initial = useScene.getState()
+    const node = ItemNode.parse({
+      ...created(),
+      parentId: null,
+      source: { ...created().source, images },
+    })
+    const commits: SceneCommit[] = []
+    const unsubscribe = subscribeSceneCommits((commit) => commits.push(commit))
+    try {
+      useScene.getState().setScene({ [node.id]: node }, [node.id])
+      useScene.setState({ readOnly: false })
+      const before = useScene.document.snapshot()
+      commits.length = 0
+      const changes = {
+        nodeCreates: [],
+        nodeDeletes: [],
+        materialChanges: [],
+        nodeUpdates: [{ id: node.id, data: {}, removeFields: ['source.images'] }],
+      }
+      expect(applySceneOperationPatch(changes, { annotation })).toBe(true)
+      expect((useScene.getState().nodes[node.id] as ItemNode).source).not.toHaveProperty('images')
+      expect(commits).toHaveLength(1)
+      expect(commits[0]!.origin).toBe(annotation ? 'local' : 'host')
+      expect(commits[0]!.patch.nodeUpdates).toEqual(changes.nodeUpdates)
+      expect(useScene.temporal.getState().pastStates).toHaveLength(0)
+      const mirror = new SceneDocument(before)
+      const meta = { origin: 'host', history: 'ignore' } as const
+      mirror.apply(commits[0]!.patch, mirror.revision(), meta)
+      expect(mirror.snapshot()).toEqual(useScene.document.snapshot())
+      mirror.apply(commits[0]!.inverse, mirror.revision(), meta)
+      expect(mirror.snapshot()).toEqual(before)
+      expect(applySceneOperationPatch(changes, { annotation })).toBe(false)
+      expect(
+        applySceneOperationPatch(
+          {
+            ...changes,
+            nodeUpdates: [{ id: node.id, data: { 'source.images': images }, removeFields: [] }],
+          },
+          { annotation },
+        ),
+      ).toBe(true)
+      expect(useScene.document.snapshot()).toEqual(before)
+    } finally {
+      unsubscribe()
+      useScene.setState(initial)
+      useScene.temporal.getState().clear()
+    }
+  },
+)
+
+test('authored same-build source edits retain images while explicit annotations replace them', () => {
+  const initial = useScene.getState()
+  const node = ItemNode.parse({
+    ...created(),
+    parentId: null,
+    source: { ...created().source, images },
+  })
+  try {
+    useScene.getState().setScene({ [node.id]: node }, [node.id])
+    useScene.setState({ readOnly: false })
+    const source = { ...created().source!, meta: { description: 'Authored edit' } }
+    useScene.getState().updateNode(node.id, { source })
+    expect((useScene.getState().nodes[node.id] as ItemNode).source).toEqual({ ...source, images })
+    const journalSource = { ...source, meta: { description: 'Journal edit' } }
+    const patch = {
+      nodeCreates: [],
+      nodeDeletes: [],
+      materialChanges: [],
+      nodeUpdates: [{ id: node.id, data: { source: journalSource }, removeFields: [] }],
+    }
+    expect(applySceneOperationPatch(patch)).toBe(true)
+    expect((useScene.getState().nodes[node.id] as ItemNode).source).toEqual({
+      ...journalSource,
+      images,
+    })
+    const replacement = { ...images, thumbnail: 'e'.repeat(64) }
+    expect(
+      applySceneOperationPatch(
+        {
+          ...patch,
+          nodeUpdates: [{ id: node.id, data: { 'source.images': replacement }, removeFields: [] }],
+        },
+        { annotation: true },
+      ),
+    ).toBe(true)
+    expect((useScene.getState().nodes[node.id] as ItemNode).source?.images).toEqual(replacement)
+  } finally {
+    useScene.setState(initial)
+    useScene.temporal.getState().clear()
+  }
 })
 
 test('annotation exclusion preserves another source kind’s authored images', () => {

@@ -1,7 +1,17 @@
-import { describe, expect, test } from 'bun:test'
+import { describe, expect, spyOn, test } from 'bun:test'
+import * as core from '@pascal-app/core'
 import { DEFAULT_LEVEL_HEIGHT, LevelNode, type Polygon, roomCounts } from '@pascal-app/core'
 import { ZoneNode } from '@pascal-app/core/schema'
+import { useThree } from '@react-three/fiber'
+import { act, create } from '@react-three/test-renderer'
+import { createContext, createElement, memo, useContext } from 'react'
+import * as reactDomClient from 'react-dom/client'
+import { renderToStaticMarkup } from 'react-dom/server'
 import { Matrix4, Object3D, PerspectiveCamera, Vector3 } from 'three'
+import {
+  ViewerDomOverlayContext,
+  ViewerDomOverlayStore,
+} from '../../../components/viewer/viewer-dom-overlay'
 import type { RoomSelectionRecord } from '../../lib/room-selection'
 import {
   candidates3D,
@@ -9,6 +19,7 @@ import {
   type LabelRect,
   LabelReveal,
   measureFullPill,
+  measureFullPills,
   PILL_GAP,
   type PillCandidate,
   type PillPlacement,
@@ -21,10 +32,13 @@ import {
   REVEAL_GRACE_MS,
   RoomAnchors,
   type RoomHit,
+  RoomLabelAnchor3D,
   type RoomLabelEntry,
   type RoomLabelSelection,
+  RoomPillsLayer3D,
   roomAt,
   roomLabelEntries,
+  roomLabelPoint,
   roomLabelsVisible,
   sectionRoomLabel,
   suppressedBy,
@@ -963,3 +977,163 @@ test.each([
     })
   },
 )
+
+describe('room label placement keyed by content', () => {
+  // Coordinates far from other tests' rooms, so the shared placement cache starts cold.
+  const zoneAt = (id: string, cx: number) =>
+    ZoneNode.parse({ id, name: id, polygon: square(cx, 5_000, 4).outer })
+  const level = () => [5_000, 5_010, 5_020].map((cx, i) => zoneAt(`zone_cache_${i}`, cx))
+
+  test('equal outlines search once; edits re-place only their own room', () => {
+    const search = spyOn(core, 'polygonInteriorPoint')
+    try {
+      const first = roomLabelEntries([], level())
+      expect(search).toHaveBeenCalledTimes(3)
+      // The same list of the same entries comes back, so every label memo holds.
+      expect(roomLabelEntries([], structuredClone(level()), first)).toBe(first)
+      const moved = level()
+      moved[1] = zoneAt('zone_cache_1', 5_011)
+      const second = roomLabelEntries([], moved, first)
+      expect(search).toHaveBeenCalledTimes(4)
+      expect(second.map((entry, i) => entry === first[i])).toEqual([true, false, true])
+      const renamed = moved.map((zone) => ({ ...zone, name: 'Renamed' }))
+      expect(roomLabelEntries([], renamed, second)).toBe(second)
+      // A label at rest sits on the cached point of its outline.
+      const entry = first[0]!
+      const label = sectionRoomLabel(
+        { polygon: structuredClone(entry.polygon), holes: [] },
+        0,
+        DEFAULT_LEVEL_HEIGHT,
+        new Matrix4(),
+        { sectionEnabled: false, sectionAxis: 'y', sectionPosition: 0, sectionFlipped: false },
+      )!
+      expect([label.position.x, label.position.z]).toEqual(roomLabelPoint(entry.polygon, []))
+      expect(search).toHaveBeenCalledTimes(4)
+    } finally {
+      search.mockRestore()
+    }
+  })
+
+  test('batched pill measurement performs one write-to-read transition across many pills', () => {
+    const ops: Array<'write' | 'read'> = []
+    const pills = Array.from({ length: 20 }, (_, i): [string, HTMLElement] => {
+      let tier: string | undefined = i % 2 === 0 ? 'dot' : 'name'
+      const write = (value: string | undefined) => {
+        ops.push('write')
+        tier = value
+        return true
+      }
+      const dataset = new Proxy(
+        {},
+        {
+          get: (_, prop) => (prop === 'roomLabelTier' ? tier : undefined),
+          set: (_, prop, value) => prop !== 'roomLabelTier' || write(value),
+          deleteProperty: (_, prop) => prop !== 'roomLabelTier' || write(undefined),
+        },
+      )
+      return [`zone_${i}`, { dataset, querySelector: () => ({}) } as unknown as HTMLElement]
+    })
+    const sizes = measureFullPills(pills, (target) => {
+      ops.push('read')
+      if (!('dataset' in target)) return { width: '36px', height: '16px', columnGap: 'normal' }
+      const dot = (target as HTMLElement).dataset.roomLabelTier !== undefined
+      return { width: dot ? '16px' : '120px', height: '24px', columnGap: '6px' }
+    })
+    pills.forEach(([id, element], i) => {
+      expect(sizes.get(id)).toEqual([120, 24, 78])
+      expect(element.dataset.roomLabelTier).toBe(i % 2 === 0 ? 'dot' : 'name')
+    })
+    // Every strip-tier write precedes every style read, so layout runs once instead of 20 times.
+    expect(ops.filter((op, i) => op === 'read' && ops[i - 1] === 'write')).toHaveLength(1)
+  })
+
+  test('RoomPillsLayer3D renders custom labels in the host tree without nested React roots', async () => {
+    const keys = ['document', 'window', 'IS_REACT_ACT_ENVIRONMENT'] as const
+    const saved = keys.map((k) => [k, Object.getOwnPropertyDescriptor(globalThis, k)] as const)
+    const appended: unknown[] = []
+    const element = () => ({
+      style: {},
+      dataset: {},
+      append: (...nodes: unknown[]) => appended.push(...nodes),
+      remove() {
+        appended.splice(appended.indexOf(this), 1)
+      },
+      addEventListener() {},
+      removeEventListener() {},
+    })
+    Object.assign(globalThis, {
+      document: Object.assign(new EventTarget(), { createElement: element, body: element() }),
+      window: new EventTarget(),
+      IS_REACT_ACT_ENVIRONMENT: true,
+    })
+    const HostContext = createContext('default-host')
+    const overlayStore = new ViewerDomOverlayStore()
+    const level = new Object3D()
+    const [entryA, entryB] = roomLabelEntries(
+      [],
+      [0, 10].map((cx, i) =>
+        ZoneNode.parse({ id: `zone_ctx_${i}`, name: `${i}`, polygon: square(cx, 0, 4).outer }),
+      ),
+    ) as [RoomLabelEntry, RoomLabelEntry]
+    const renders: Record<string, number> = {}
+    const CustomLabel = memo(function CustomLabel(props: {
+      entry: RoomLabelEntry
+      anchors: Map<string, Vector3>
+    }) {
+      const host = useContext(HostContext)
+      const scene = useThree((s) => s.scene)
+      renders[props.entry.zoneId] = (renders[props.entry.zoneId] ?? 0) + 1
+      const text = `${host}|${props.entry.zoneId}|${Boolean(scene)}`
+      return createElement(RoomLabelAnchor3D, { ...props, floorY: 0 }, text)
+    })
+    const tree = (host: string, entries: readonly RoomLabelEntry[]) =>
+      createElement(
+        ViewerDomOverlayContext.Provider,
+        { value: overlayStore },
+        createElement(
+          HostContext.Provider,
+          { value: host },
+          createElement(RoomPillsLayer3D, {
+            entries,
+            levelObject: () => level,
+            renderDetail: () => null,
+            renderLabel: (entry, anchors) => createElement(CustomLabel, { anchors, entry }),
+          }),
+        ),
+      )
+    const markup = () =>
+      overlayStore
+        .getSnapshot()
+        .map((item) => renderToStaticMarkup(item.element))
+        .join('')
+    const canvas = Object.assign(element(), { parentNode: element() })
+    const gl = { domElement: canvas, render() {}, setSize() {}, setPixelRatio() {}, dispose() {} }
+    const createRoot = spyOn(reactDomClient, 'createRoot')
+    let renderer: Awaited<ReturnType<typeof create>> | null = null
+    try {
+      renderer = await create(tree('host-v1', [entryA, entryB]), { gl: (() => gl) as never })
+      const mounted = renderer
+      expect(appended).toHaveLength(2)
+      expect(markup()).toContain('host-v1|zone_ctx_0|true')
+      // One room's entry change re-renders only that room's memoized label.
+      const updated = { ...entryA, area: entryA.area + 1 }
+      await act(async () => mounted.update(tree('host-v1', [updated, entryB])))
+      expect(renders).toEqual({ zone_ctx_0: 2, zone_ctx_1: 1 })
+      await act(async () => mounted.update(tree('host-v2', [updated, entryB])))
+      expect(markup()).toContain('host-v2|zone_ctx_1|true')
+      expect(createRoot).not.toHaveBeenCalled()
+      renderer = null
+      await act(async () => mounted.unmount())
+      expect(overlayStore.getSnapshot()).toHaveLength(0)
+      expect(appended).toHaveLength(0)
+    } finally {
+      const leftover = renderer
+      if (leftover) await act(async () => leftover.unmount())
+      createRoot.mockRestore()
+      for (const [k, desc] of saved) {
+        if (desc) Object.defineProperty(globalThis, k, desc)
+        else Reflect.deleteProperty(globalThis, k)
+      }
+    }
+  })
+})

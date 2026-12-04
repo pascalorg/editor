@@ -13,9 +13,10 @@ import {
   type ZoneNode,
 } from '@pascal-app/core'
 import { useFrame, useThree } from '@react-three/fiber'
+import { FiberProvider, useContainer, useContextBridge } from 'its-fine'
 import {
   createContext,
-  Fragment,
+  memo,
   type MouseEvent as ReactMouseEvent,
   type ReactNode,
   type PointerEvent as ReactPointerEvent,
@@ -29,17 +30,9 @@ import {
   useSyncExternalStore,
 } from 'react'
 import { createPortal } from 'react-dom'
-import {
-  type Camera,
-  type Group,
-  Matrix4,
-  type Object3D,
-  Plane,
-  Ray,
-  Raycaster,
-  Vector2,
-  Vector3,
-} from 'three'
+import { createRoot, type Root } from 'react-dom/client'
+import { type Camera, Matrix4, type Object3D, Plane, Ray, Raycaster, Vector2, Vector3 } from 'three'
+import { useViewerDomOverlayStore } from '../../../components/viewer/viewer-dom-overlay'
 import { timeSpan } from '../../../lib/perf-tracks'
 import {
   type SectionState,
@@ -390,11 +383,11 @@ export class DeclutterClock {
 export class PillElements extends Map<string, HTMLElement> {
   onMount: ((id: string, element: HTMLElement) => void) | null = null
   onUnmount: ((element: HTMLElement) => void) | null = null
-  onMeasure: ((id: string, element: HTMLElement) => void) | null = null
+  onMeasure: ((id: string, element: HTMLElement, force?: boolean) => void) | null = null
 
-  measure(id: string) {
+  measure(id: string, force = false) {
     const element = this.get(id)
-    if (element) this.onMeasure?.(id, element)
+    if (element) this.onMeasure?.(id, element, force)
   }
 
   override set(id: string, element: HTMLElement) {
@@ -440,7 +433,7 @@ export function measureFullPill(
   ) => Pick<CSSStyleDeclaration, 'width' | 'height' | 'columnGap'> = getComputedStyle,
 ): PillSize {
   const tier = element.dataset.roomLabelTier
-  delete element.dataset.roomLabelTier
+  if (tier !== undefined) delete element.dataset.roomLabelTier
   try {
     const style = read(element)
     const width = Number.parseFloat(style.width)
@@ -452,6 +445,60 @@ export function measureFullPill(
   } finally {
     if (tier !== undefined) element.dataset.roomLabelTier = tier
   }
+}
+
+/**
+ * Measure a batch of pills in one layout pass: strip tiers on all pills first (writes),
+ * read computed sizes for all pills together (one reflow), then restore tiers (writes).
+ */
+export function measureFullPills(
+  entries: Iterable<readonly [string, HTMLElement]>,
+  read: (
+    element: Element,
+  ) => Pick<CSSStyleDeclaration, 'width' | 'height' | 'columnGap'> = getComputedStyle,
+): Map<string, PillSize> {
+  const items: Array<{ id: string; element: HTMLElement; tier: string | undefined }> = []
+  for (const [id, element] of entries) {
+    const tier = element.dataset.roomLabelTier
+    if (tier !== undefined) delete element.dataset.roomLabelTier
+    items.push({ id, element, tier })
+  }
+  const results = new Map<string, PillSize>()
+  try {
+    for (let i = 0; i < items.length; i++) {
+      const { id, element } = items[i]!
+      const style = read(element)
+      const width = Number.parseFloat(style.width)
+      const areaLabel = element.querySelector('[data-room-label-area]')
+      const areaWidth = areaLabel
+        ? Number.parseFloat(read(areaLabel).width) + Number.parseFloat(style.columnGap)
+        : 0
+      results.set(id, [width, Number.parseFloat(style.height), width - areaWidth])
+    }
+  } finally {
+    for (let i = 0; i < items.length; i++) {
+      const { element, tier } = items[i]!
+      if (tier !== undefined) element.dataset.roomLabelTier = tier
+    }
+  }
+  return results
+}
+
+const PILL_SIZE_CACHE = new Map<string, PillSize>()
+const PILL_SIZE_CACHE_LIMIT = 4096
+
+function pillContentKey(element: HTMLElement): string | null {
+  const label = element.getAttribute?.('aria-label')
+  if (!label) return null
+  return `${element.dataset.roomLabelView ?? ''}\0${label}`
+}
+
+function cachePillSize(key: string, size: PillSize): void {
+  if (PILL_SIZE_CACHE.size >= PILL_SIZE_CACHE_LIMIT) {
+    const oldest = PILL_SIZE_CACHE.keys().next().value
+    if (oldest !== undefined) PILL_SIZE_CACHE.delete(oldest)
+  }
+  PILL_SIZE_CACHE.set(key, size)
 }
 
 type Timer = ReturnType<typeof setTimeout>
@@ -532,6 +579,17 @@ export class PillPlacer {
   /** Remount hidden pills invisibly so changed text or fonts can be measured. */
   remeasure() {
     if (this.gone.size) this.setGone(new Set())
+  }
+
+  /** Remount only specific hidden pills whose content or outline changed. */
+  remeasureIds(ids: Iterable<string>) {
+    if (this.gone.size === 0) return
+    let changed = false
+    const next = new Set(this.gone)
+    for (const id of ids) {
+      if (next.delete(id)) changed = true
+    }
+    if (changed) this.setGone(next)
   }
 
   /** Fade every mounted pill out (the layer is leaving), or the placed ones back in. */
@@ -728,6 +786,7 @@ class PillLayer {
   /** The pointer over the host in client px while no button is down, null off it. */
   pointer: PointerAt | null = null
   pointerMoved = false
+  flushMeasurements: () => void = () => {}
   private candidates = new Map<string, PillCandidate>()
   private rects = new Map<string, LabelRect>()
   private bounds: PaneSize = { width: 0, height: 0 }
@@ -844,13 +903,72 @@ function usePillLayer(
   shownRef.current = shown
   useEffect(() => {
     const { clock, elements, placer, sizes } = layer
-    elements.onMeasure = (id, element) => {
-      const size = measureFullPill(element)
+    const pending = new Map<string, boolean>()
+    let scheduled = false
+    let disposed = false
+
+    const applySize = (id: string, size: PillSize) => {
       if (!(size[0] > 0 && size[1] > 0 && size[2] > 0)) return
       const previous = sizes.get(id)
       if (previous?.every((value, i) => samePx(value, size[i]!))) return
       sizes.set(id, size)
       clock.invalidate()
+    }
+
+    const flush = () => {
+      scheduled = false
+      if (disposed || pending.size === 0) {
+        pending.clear()
+        return
+      }
+      const toMeasure: Array<readonly [string, HTMLElement]> = []
+      for (const [id, force] of pending) {
+        const element = elements.get(id)
+        if (!element) continue
+        if (!force) {
+          const key = pillContentKey(element)
+          const cached = key ? PILL_SIZE_CACHE.get(key) : undefined
+          if (cached) {
+            applySize(id, cached)
+            continue
+          }
+        }
+        toMeasure.push([id, element])
+      }
+      pending.clear()
+      if (toMeasure.length === 0) return
+      const measured = measureFullPills(toMeasure)
+      for (const [id, element] of toMeasure) {
+        const size = measured.get(id)
+        if (!size) continue
+        if (size[0] > 0 && size[1] > 0 && size[2] > 0) {
+          const key = pillContentKey(element)
+          if (key) cachePillSize(key, size)
+          applySize(id, size)
+        }
+      }
+    }
+
+    const scheduleMeasure = (id: string, element: HTMLElement, force = false) => {
+      if (!force) {
+        const key = pillContentKey(element)
+        const cached = key ? PILL_SIZE_CACHE.get(key) : undefined
+        if (cached) {
+          pending.delete(id)
+          applySize(id, cached)
+          return
+        }
+      }
+      pending.set(id, force || pending.get(id) === true)
+      if (!scheduled) {
+        scheduled = true
+        queueMicrotask(flush)
+      }
+    }
+
+    layer.flushMeasurements = flush
+    elements.onMeasure = (id, element, force = false) => {
+      scheduleMeasure(id, element, force)
     }
     const observer =
       typeof ResizeObserver === 'undefined'
@@ -874,12 +992,14 @@ function usePillLayer(
                 samePx(expected[1], box.blockSize)
               )
                 continue
-              elements.measure(id)
+              const key = pillContentKey(element)
+              if (key) PILL_SIZE_CACHE.delete(key)
+              elements.measure(id, true)
             }
           })
     elements.onMount = (id, element) => {
       placer.mount(id, element)
-      elements.measure(id)
+      scheduleMeasure(id, element, false)
       observer?.observe(element)
       clock.invalidate()
     }
@@ -889,11 +1009,15 @@ function usePillLayer(
     }
     for (const [id, element] of elements) elements.onMount(id, element)
     const fontsChanged = () => {
+      PILL_SIZE_CACHE.clear()
       placer.remeasure()
-      for (const id of elements.keys()) elements.measure(id)
+      for (const id of elements.keys()) elements.measure(id, true)
     }
     document.fonts?.addEventListener('loadingdone', fontsChanged)
     return () => {
+      disposed = true
+      pending.clear()
+      layer.flushMeasurements = () => {}
       elements.onMount = null
       elements.onUnmount = null
       elements.onMeasure = null
@@ -903,9 +1027,24 @@ function usePillLayer(
       layer.reveal.clear()
     }
   }, [layer])
-  // biome-ignore lint/correctness/useExhaustiveDependencies: Hidden pills must remount to measure changed entries or units.
+  const prevEntriesRef = useRef<Map<string, LabelEntry> | null>(null)
+  const prevUnitRef = useRef(unit)
   useEffect(() => {
-    layer.placer.remeasure()
+    const prevEntries = prevEntriesRef.current
+    const unitChanged = prevUnitRef.current !== unit
+    prevUnitRef.current = unit
+    const nextMap = new Map<string, LabelEntry>()
+    for (const entry of entries) nextMap.set(entry.zoneId, entry)
+    prevEntriesRef.current = nextMap
+    if (!prevEntries || unitChanged) {
+      layer.placer.remeasure()
+    } else {
+      const changedIds: string[] = []
+      for (const entry of entries) {
+        if (prevEntries.get(entry.zoneId) !== entry) changedIds.push(entry.zoneId)
+      }
+      if (changedIds.length > 0) layer.placer.remeasureIds(changedIds)
+    }
     layer.clock.invalidate()
   }, [entries, layer, unit])
   useEffect(() => {
@@ -975,15 +1114,79 @@ function usePillLayer(
   return { layer, gone }
 }
 
+type Point = readonly [number, number]
+type RingLike = readonly Point[]
+
+function sameRing(a: RingLike, b: RingLike): boolean {
+  if (a === b) return true
+  if (a.length !== b.length) return false
+  for (let i = 0; i < a.length; i++) {
+    const p = a[i]!
+    const q = b[i]!
+    if (p[0] !== q[0] || p[1] !== q[1]) return false
+  }
+  return true
+}
+
+function sameRings(a: readonly RingLike[], b: readonly RingLike[]): boolean {
+  return a === b || (a.length === b.length && a.every((ring, i) => sameRing(ring, b[i]!)))
+}
+
+function ringsKey(polygon: RingLike, holes: readonly RingLike[]): string {
+  let key = ''
+  for (const ring of [polygon, ...holes]) {
+    for (const [x, z] of ring) key += `${x},${z};`
+    key += '|'
+  }
+  return key
+}
+
+const LABEL_POINTS = new Map<string, Point>()
+const LABEL_POINT_LIMIT = 4096
+
+/**
+ * Where a room's label sits: the pole of its outline, holes excluded. Cached by
+ * the outline's vertices, so the same outline handed back as new arrays (an
+ * undo, a replayed patch) costs a lookup, not a new search.
+ */
+export function roomLabelPoint(polygon: Ring, holes: readonly Ring[] = []): Point {
+  const key = ringsKey(polygon, holes)
+  let point = LABEL_POINTS.get(key)
+  if (!point) {
+    const [x, z] = polygonInteriorPoint({ polygon, holes: [...holes] })
+    point = [x, z]
+    if (LABEL_POINTS.size >= LABEL_POINT_LIMIT) {
+      const oldest = LABEL_POINTS.keys().next().value
+      if (oldest !== undefined) LABEL_POINTS.delete(oldest)
+    }
+    LABEL_POINTS.set(key, point)
+  }
+  return point
+}
+
+function sameEntry(a: RoomLabelEntry, b: RoomLabelEntry): boolean {
+  return (
+    a.zoneId === b.zoneId &&
+    a.area === b.area &&
+    sameRing(a.polygon, b.polygon) &&
+    sameRings(a.holes, b.holes)
+  )
+}
+
 /**
  * The pills of one level: every detected room, and every drawn zone that
  * bounds none. A smaller one inside a larger one (a zone drawn in a room) is
  * a hole in the larger: the label there, and the room under the pointer
  * there, are the smaller one's.
+ *
+ * Pass the previous result as `previous`: an entry whose outline, holes and
+ * area are unchanged comes back as the same object, and when every entry does,
+ * the previous array itself comes back, so memos keyed on them hold.
  */
 export function roomLabelEntries(
   rooms: readonly RoomSelectionRecord[],
   zones: readonly ZoneNode[],
+  previous?: RoomLabelEntry[],
 ): RoomLabelEntry[] {
   const zonesById = new Map<string, ZoneNode>(zones.map((zone) => [zone.id, zone]))
   const roomIds = new Set(rooms.map((room) => room.zoneId))
@@ -1005,18 +1208,35 @@ export function roomLabelEntries(
         area: area([{ outer: zone.polygon, holes: zone.holes ?? [] }]),
       })),
   ]
-  const insides = entries.map((entry) =>
-    polygonInteriorPoint({ polygon: entry.polygon, holes: entry.holes }),
-  )
-  return entries.map((entry) => {
+  const insides = entries.map((entry) => roomLabelPoint(entry.polygon, entry.holes))
+  const boxes = entries.map((entry) => ringBox(entry.polygon))
+  const before = new Map(previous?.map((entry) => [entry.zoneId, entry]))
+  const next = entries.map((entry, index) => {
     const outline = [{ outer: entry.polygon, holes: entry.holes }]
-    const nested = entries.filter(
-      (other, i) => other.area < entry.area && containsPoint(outline, insides[i]!),
-    )
-    return nested.length === 0
-      ? entry
-      : { ...entry, holes: [...entry.holes, ...nested.map((other) => other.polygon)] }
+    const box = boxes[index]!
+    const nested = entries.filter((other, i) => {
+      const [x, z] = insides[i]!
+      return (
+        other.area < entry.area &&
+        x >= box.left &&
+        x <= box.right &&
+        z >= box.top &&
+        z <= box.bottom &&
+        containsPoint(outline, [x, z])
+      )
+    })
+    const placed =
+      nested.length === 0
+        ? entry
+        : { ...entry, holes: [...entry.holes, ...nested.map((other) => other.polygon)] }
+    const old = before.get(placed.zoneId)
+    return old && sameEntry(old, placed) ? old : placed
   })
+  return previous &&
+    previous.length === next.length &&
+    next.every((entry, i) => entry === previous[i])
+    ? previous
+    : next
 }
 
 /** A label's colour dot, name and area: a pill hides what its tier leaves out, the detail shows all. */
@@ -1061,7 +1281,7 @@ function LabelParts({
  * The pill itself, a button: a colour dot, the name (cut at 160 px) and the
  * area in the active unit, as much of it as its placement shows.
  */
-export function RoomPillChip({
+export const RoomPillChip = memo(function RoomPillChip({
   zoneId,
   view,
   color,
@@ -1085,8 +1305,13 @@ export function RoomPillChip({
   const unit = useViewer((s) => s.unit)
   const locale = useLocale()
   const areaLabel = formatRoomArea(areaM2, unit, locale)
+  const mountedRef = useRef(false)
   // biome-ignore lint/correctness/useExhaustiveDependencies: A dot's border box does not resize when its hidden text changes.
   useLayoutEffect(() => {
+    if (!mountedRef.current) {
+      mountedRef.current = true
+      return
+    }
     if (elements instanceof PillElements) elements.measure(zoneId)
   }, [areaM2, elements, locale, name, unit, zoneId])
   const register = useCallback(
@@ -1121,7 +1346,7 @@ export function RoomPillChip({
       <LabelParts areaLabel={areaLabel} color={color} full={false} name={name} />
     </button>
   )
-}
+})
 
 /**
  * The detail chip: the open room's whole label, wrapping to fit its layer.
@@ -1362,18 +1587,218 @@ function pick3D(
   })
 }
 
-// The detail chip's own Html sits at its layer's top-left corner and places
-// the chip itself, so drei must never hide it: the object it rides is not
-// where it shows.
-const atLayerOrigin = () => [0, 0]
-const keepShown = () => {}
+class PillSlotStore {
+  private readonly slots = new Map<string, ReactNode>()
+  private readonly slotListeners = new Map<string, Set<() => void>>()
+  private readonly idListeners = new Set<() => void>()
+  private idsSnapshot: readonly string[] = []
+
+  subscribeIds = (listener: () => void): (() => void) => {
+    this.idListeners.add(listener)
+    return () => {
+      this.idListeners.delete(listener)
+    }
+  }
+
+  getIds = (): readonly string[] => this.idsSnapshot
+
+  subscribeSlot(id: string, listener: () => void): () => void {
+    let set = this.slotListeners.get(id)
+    if (!set) {
+      set = new Set()
+      this.slotListeners.set(id, set)
+    }
+    set.add(listener)
+    return () => {
+      set.delete(listener)
+      if (set.size === 0) this.slotListeners.delete(id)
+    }
+  }
+
+  getSlot(id: string): ReactNode {
+    return this.slots.get(id) ?? null
+  }
+
+  setSlot(id: string, content: ReactNode): void {
+    const existed = this.slots.has(id)
+    const prev = this.slots.get(id)
+    if (existed && prev === content) return
+    this.slots.set(id, content)
+    if (!existed) {
+      this.idsSnapshot = [...this.slots.keys()]
+      for (const listener of this.idListeners) listener()
+    }
+    const listeners = this.slotListeners.get(id)
+    if (listeners) {
+      for (const listener of listeners) listener()
+    }
+  }
+
+  deleteSlot(id: string): void {
+    if (!this.slots.delete(id)) return
+    this.idsSnapshot = [...this.slots.keys()]
+    for (const listener of this.idListeners) listener()
+    const listeners = this.slotListeners.get(id)
+    if (listeners) {
+      for (const listener of listeners) listener()
+    }
+  }
+}
+
+type PillAnchor3DHost = {
+  isDomTree: boolean
+  pillsContainer: HTMLElement | null
+  registerWrapper: (id: string, element: HTMLElement | null) => void
+  setPillContent: (id: string, content: ReactNode) => void
+  deletePillContent: (id: string) => void
+}
+const PillAnchor3DContext = createContext<PillAnchor3DHost | null>(null)
+const PillHiddenContext = createContext<boolean | undefined>(undefined)
+
+const DomPillOverlaySlot = memo(function DomPillOverlaySlot({
+  id,
+  store,
+  registerWrapper,
+}: {
+  id: string
+  store: PillSlotStore
+  registerWrapper: (id: string, element: HTMLElement | null) => void
+}) {
+  const subscribe = useCallback((cb: () => void) => store.subscribeSlot(id, cb), [id, store])
+  const getSnapshot = useCallback(() => store.getSlot(id), [id, store])
+  const content = useSyncExternalStore(subscribe, getSnapshot, getSnapshot)
+  const ref = useCallback(
+    (element: HTMLDivElement | null) => {
+      registerWrapper(id, element)
+    },
+    [id, registerWrapper],
+  )
+  if (content == null) return null
+  return (
+    <div
+      ref={ref}
+      style={{
+        position: 'absolute',
+        top: 0,
+        left: 0,
+        pointerEvents: 'none',
+        display: 'none',
+      }}
+    >
+      <div
+        style={{
+          position: 'absolute',
+          transform: 'translate3d(-50%,-50%,0)',
+          pointerEvents: 'none',
+        }}
+      >
+        {content}
+      </div>
+    </div>
+  )
+})
+
+const DomPillOverlayList = memo(function DomPillOverlayList({
+  store,
+  registerWrapper,
+}: {
+  store: PillSlotStore
+  registerWrapper: (id: string, element: HTMLElement | null) => void
+}) {
+  const ids = useSyncExternalStore(store.subscribeIds, store.getIds, store.getIds)
+  return ids.map((id) => (
+    <DomPillOverlaySlot id={id} key={id} registerWrapper={registerWrapper} store={store} />
+  ))
+})
+
+const RoomPillSlot3D = memo(function RoomPillSlot3D({
+  entry,
+  hidden,
+  anchors,
+  elements,
+  renderLabel,
+  wrapWithFiberProvider,
+}: {
+  entry: LabelEntry
+  hidden: boolean
+  anchors: Map<string, Vector3>
+  elements: Map<string, HTMLElement>
+  renderLabel: (
+    entry: LabelEntry,
+    anchors: Map<string, Vector3>,
+    elements: Map<string, HTMLElement>,
+  ) => ReactNode
+  wrapWithFiberProvider: boolean
+}) {
+  const content = (
+    <PillHiddenContext.Provider value={hidden}>
+      {renderLabel(entry, anchors, elements)}
+    </PillHiddenContext.Provider>
+  )
+  return wrapWithFiberProvider ? <FiberProvider>{content}</FiberProvider> : content
+})
+
+function PillList3D({
+  entries,
+  gone,
+  anchors,
+  elements,
+  renderLabel,
+  wrapWithFiberProvider,
+}: {
+  entries: readonly LabelEntry[]
+  gone: ReadonlySet<string>
+  anchors: Map<string, Vector3>
+  elements: Map<string, HTMLElement>
+  renderLabel: (
+    entry: LabelEntry,
+    anchors: Map<string, Vector3>,
+    elements: Map<string, HTMLElement>,
+  ) => ReactNode
+  wrapWithFiberProvider: boolean
+}) {
+  return entries.map((entry) => (
+    <RoomPillSlot3D
+      anchors={anchors}
+      elements={elements}
+      entry={entry}
+      hidden={gone.has(entry.zoneId)}
+      key={entry.zoneId}
+      renderLabel={renderLabel}
+      wrapWithFiberProvider={wrapWithFiberProvider}
+    />
+  ))
+}
+
+function positionPillWrapper(element: HTMLElement, anchor: Vector3, size: PaneSize): void {
+  const at = screenPoint(anchor.x, anchor.y, anchor.z, size)
+  if (!at || Math.abs(at[2]) > 1) {
+    if (element.style.display !== 'none') element.style.display = 'none'
+    return
+  }
+  const transform = `translate3d(${at[0]}px,${at[1]}px,0)`
+  if (element.style.transform !== transform) element.style.transform = transform
+  const zIndex = String(Math.max(0, Math.min(20, Math.round((1 - (at[2] + 1) / 2) * 20))))
+  if (element.style.zIndex !== zIndex) element.style.zIndex = zIndex
+  if (element.style.display !== '') element.style.display = ''
+}
+
+function isDomElementNode(value: unknown): value is Element {
+  return (
+    typeof value === 'object' &&
+    value !== null &&
+    'nodeType' in value &&
+    (value as { nodeType?: unknown }).nodeType === 1 &&
+    typeof (value as { appendChild?: unknown }).appendChild === 'function'
+  )
+}
 
 /**
  * The pills of one level in 3D, riding the level's object (so they follow
- * level stacking) and placed from where their anchors land on screen. They
- * live in their own stacking layer clipped to the canvas, so every piece of
- * UI over the canvas stays above them; the open room's chip, the label being
- * read, has a layer of its own above the canvas's flags.
+ * level stacking) and placed from where their anchors land on screen. Label
+ * components stay in the host's React tree (preserving caller and Canvas
+ * contexts), while their DOM pills project into the canvas overlay via host
+ * portals without spawning per-pill roots or `scene.updateMatrixWorld()` walks.
  */
 export function RoomPillsLayer3D({
   entries,
@@ -1392,12 +1817,57 @@ export function RoomPillsLayer3D({
   renderDetail: (entry: LabelEntry) => ReactNode
   shown?: boolean
 }) {
-  const ref = useRef<Group>(null)
+  return (
+    <RoomLabelSection levelObject={levelObject}>
+      <FiberProvider>
+        <RoomPillsLayer3DInner
+          entries={entries}
+          levelObject={levelObject}
+          renderDetail={renderDetail}
+          renderLabel={renderLabel}
+          shown={shown}
+        />
+      </FiberProvider>
+    </RoomLabelSection>
+  )
+}
+
+function RoomPillsLayer3DInner({
+  entries,
+  levelObject,
+  renderLabel,
+  renderDetail,
+  shown = true,
+}: {
+  entries: readonly LabelEntry[]
+  levelObject: () => Object3D | undefined
+  renderLabel: (
+    entry: LabelEntry,
+    anchors: Map<string, Vector3>,
+    elements: Map<string, HTMLElement>,
+  ) => ReactNode
+  renderDetail: (entry: LabelEntry) => ReactNode
+  shown?: boolean
+}) {
   const [anchors] = useState(() => new RoomAnchors())
+  const [wrappers] = useState(() => new Map<string, HTMLElement>())
+  const [pillSlots] = useState(() => new PillSlotStore())
+  const [pillsOverlayKey] = useState(() => ({}))
+  const [detailOverlayKey] = useState(() => ({}))
   const view = useRef(new Float64Array(50))
-  const host = useThree((s) => (s.events.connected ?? s.gl.domElement.parentNode) as HTMLElement)
+  const lastProjView = useRef(new Float64Array(50).fill(Number.NaN))
+  const lastSize = useRef<PaneSize | null>(null)
+  const lastMatrix = useRef(new Matrix4())
+  const projDirtyRef = useRef(true)
+  const container = useContainer()
+  const isDomTree = isDomElementNode(container)
+  const overlayStore = useViewerDomOverlayStore()
+  const LayerContextBridge = useContextBridge()
+  const host = useThree(
+    (s) => (s.events.connected || s.gl.domElement.parentNode) as HTMLElement | null,
+  )
   const [portals] = useState(() =>
-    typeof document === 'undefined'
+    typeof document === 'undefined' || typeof document.createElement !== 'function'
       ? null
       : {
           pills: { current: document.createElement('div') },
@@ -1412,7 +1882,42 @@ export function RoomPillsLayer3D({
     () => portals?.pills.current ?? null,
     () => canvas,
   )
-  useEffect(() => {
+
+  const registerWrapper = useCallback(
+    (id: string, element: HTMLElement | null) => {
+      if (element) {
+        wrappers.set(id, element)
+        const anchor = anchors.get(id)
+        const size = lastSize.current
+        if (anchor && size) {
+          toScreen.copy(lastMatrix.current)
+          positionPillWrapper(element, anchor, size)
+        }
+        projDirtyRef.current = true
+      } else {
+        wrappers.delete(id)
+      }
+    },
+    [anchors, wrappers],
+  )
+
+  const anchorHost = useMemo<PillAnchor3DHost>(
+    () => ({
+      isDomTree,
+      pillsContainer: portals?.pills.current ?? null,
+      registerWrapper,
+      setPillContent: (id, content) => pillSlots.setSlot(id, content),
+      deletePillContent: (id) => pillSlots.deleteSlot(id),
+    }),
+    [isDomTree, pillSlots, portals, registerWrapper],
+  )
+
+  const pillOverlayElement = useMemo(
+    () => <DomPillOverlayList registerWrapper={registerWrapper} store={pillSlots} />,
+    [pillSlots, registerWrapper],
+  )
+
+  useLayoutEffect(() => {
     if (!(host && portals)) return
     const { pills, detail } = portals
     pills.current.className = 'pointer-events-none absolute inset-0 isolate z-0 overflow-hidden'
@@ -1425,8 +1930,84 @@ export function RoomPillsLayer3D({
     }
   }, [host, portals])
 
+  // Path 2 (inside `<ViewerCanvas>`): portal DOM pills and detail through the host React DOM tree.
+  useLayoutEffect(() => {
+    if (isDomTree || !overlayStore) return
+    return () => {
+      overlayStore.delete(pillsOverlayKey)
+      overlayStore.delete(detailOverlayKey)
+    }
+  }, [detailOverlayKey, isDomTree, overlayStore, pillsOverlayKey])
+
+  useLayoutEffect(() => {
+    if (isDomTree || !overlayStore || !portals) return
+    if (entries.length === 0) {
+      overlayStore.delete(pillsOverlayKey)
+      overlayStore.delete(detailOverlayKey)
+      return
+    }
+    overlayStore.set(pillsOverlayKey, portals.pills.current, pillOverlayElement)
+    overlayStore.set(
+      detailOverlayKey,
+      portals.detail.current,
+      <LayerContextBridge>
+        <OpenRoomLabelDetail entries={entries} layer={layer} renderDetail={renderDetail} />
+      </LayerContextBridge>,
+    )
+  })
+
+  // Path 3 (standalone R3F root without `<ViewerCanvas>`): one shared DOM root bridged with all
+  // host contexts; `renderLabel` itself still executes directly inside the host R3F tree below.
+  const canUseFallbackDomRoot =
+    !isDomTree && !overlayStore && portals !== null && isDomElementNode(portals.pills.current)
+  const domRootRef = useRef<{ root: Root; pending: Timer | null } | null>(null)
+  useLayoutEffect(() => {
+    if (!canUseFallbackDomRoot || !portals) return
+    let current = domRootRef.current
+    if (current?.pending !== null && current?.pending !== undefined) {
+      stopTimer(current.pending)
+      current.pending = null
+    }
+    if (!current) {
+      current = { root: createRoot(portals.pills.current), pending: null }
+      domRootRef.current = current
+    }
+    return () => {
+      const target = current
+      target.pending = startTimer(() => {
+        target.pending = null
+        if (domRootRef.current === target) domRootRef.current = null
+        target.root.unmount()
+      }, 0)
+    }
+  }, [canUseFallbackDomRoot, portals])
+
+  useLayoutEffect(() => {
+    if (!canUseFallbackDomRoot || !portals) return
+    const current = domRootRef.current
+    if (!current) return
+    if (entries.length === 0) {
+      current.root.render(null)
+      return
+    }
+    current.root.render(
+      <>
+        {pillOverlayElement}
+        {createPortal(
+          <LayerContextBridge>
+            <OpenRoomLabelDetail entries={entries} layer={layer} renderDetail={renderDetail} />
+          </LayerContextBridge>,
+          portals.detail.current,
+        )}
+      </>,
+    )
+  })
+
   useEffect(() => {
-    anchors.onMove = () => layer.clock.invalidate()
+    anchors.onMove = () => {
+      projDirtyRef.current = true
+      layer.clock.invalidate()
+    }
     return () => {
       anchors.onMove = null
     }
@@ -1435,20 +2016,20 @@ export function RoomPillsLayer3D({
   useEffect(() => {
     const ids = new Set(entries.map((entry) => entry.zoneId))
     for (const id of anchors.keys()) if (!ids.has(id)) anchors.delete(id)
+    projDirtyRef.current = true
     layer.clock.invalidate()
   }, [anchors, entries, layer])
 
   useFrame(({ camera, clock: frameClock, size }) => {
-    if (!ref.current) return
+    if (entries.length === 0) return
     const level = levelObject()
-    ref.current.visible = !!level
-    if (!level) return
-    level.updateWorldMatrix(true, false)
-    if (!ref.current.matrix.equals(level.matrixWorld)) {
-      ref.current.matrix.copy(level.matrixWorld)
-      ref.current.matrixWorldNeedsUpdate = true
+    if (!level) {
+      for (const element of wrappers.values()) {
+        if (element.style.display !== 'none') element.style.display = 'none'
+      }
+      return
     }
-    if (!shown) return
+    level.updateWorldMatrix(true, false)
 
     const flat = view.current
     flat.set(camera.matrixWorld.elements, 0)
@@ -1456,8 +2037,38 @@ export function RoomPillsLayer3D({
     flat.set(level.matrixWorld.elements, 32)
     flat[48] = size.width
     flat[49] = size.height
+
+    const prev = lastProjView.current
+    let viewChanged = projDirtyRef.current
+    if (!viewChanged) {
+      for (let i = 0; i < 50; i++) {
+        if (flat[i] !== prev[i]) {
+          viewChanged = true
+          break
+        }
+      }
+    }
+    if (viewChanged) {
+      prev.set(flat)
+      projDirtyRef.current = false
+      toScreen.multiplyMatrices(camera.projectionMatrix, camera.matrixWorldInverse)
+      toScreen.multiply(level.matrixWorld)
+      lastMatrix.current.copy(toScreen)
+      lastSize.current = { width: size.width, height: size.height }
+      for (const [id, element] of wrappers) {
+        const anchor = anchors.get(id)
+        if (!anchor) {
+          if (element.style.display !== 'none') element.style.display = 'none'
+          continue
+        }
+        positionPillWrapper(element, anchor, size)
+      }
+    }
+
+    if (!shown) return
     const placed = layer.clock.shouldRead(flat, frameClock.elapsedTime)
     if (placed) {
+      layer.flushMeasurements()
       timeSpan('room-labels', () =>
         layer.place(candidates3D(entries, anchors, layer.sizes, camera, level, size), size),
       )
@@ -1465,27 +2076,26 @@ export function RoomPillsLayer3D({
     layer.settle(placed, (pointer) => pick3D(entries, anchors, pointer, camera, level, size))
   })
 
-  if (entries.length === 0 || !portals) return null
+  if (!portals || entries.length === 0) return null
   return (
-    <RoomLabelSection levelObject={levelObject}>
-      <PillPortalContext.Provider value={portals.pills}>
-        <HiddenPillsContext.Provider value={gone}>
-          <group matrixAutoUpdate={false} ref={ref}>
-            {entries.map((entry) => (
-              <Fragment key={entry.zoneId}>{renderLabel(entry, anchors, layer.elements)}</Fragment>
-            ))}
-            <LocalizedHtml
-              calculatePosition={atLayerOrigin}
-              onOcclude={keepShown}
-              portal={portals.detail}
-              style={{ pointerEvents: 'none' }}
-            >
-              <OpenRoomLabelDetail entries={entries} layer={layer} renderDetail={renderDetail} />
-            </LocalizedHtml>
-          </group>
-        </HiddenPillsContext.Provider>
-      </PillPortalContext.Provider>
-    </RoomLabelSection>
+    <PillPortalContext.Provider value={portals.pills}>
+      <PillAnchor3DContext.Provider value={anchorHost}>
+        <PillList3D
+          anchors={anchors}
+          elements={layer.elements}
+          entries={entries}
+          gone={gone}
+          renderLabel={renderLabel}
+          wrapWithFiberProvider={!isDomTree}
+        />
+        {isDomTree
+          ? createPortal(
+              <OpenRoomLabelDetail entries={entries} layer={layer} renderDetail={renderDetail} />,
+              portals.detail.current,
+            )
+          : null}
+      </PillAnchor3DContext.Provider>
+    </PillPortalContext.Provider>
   )
 }
 
@@ -1501,7 +2111,7 @@ export function sectionRoomLabel(
   section: SectionState,
   restY = floorY + LABEL_HEIGHT,
 ): { position: Vector3; polygon: Ring; holes: Ring[] } | null {
-  const [x, z] = polygonInteriorPoint({ polygon: entry.polygon, holes: entry.holes })
+  const [x, z] = roomLabelPoint(entry.polygon, entry.holes)
   const position = new Vector3(x, restY, z)
   if (!sectionActive(section)) return { position, polygon: entry.polygon, holes: entry.holes }
   const plane = updateSectionPlane(new Plane(), section).applyMatrix4(world.clone().invert())
@@ -1650,8 +2260,30 @@ export function useSectionRoomLabel(
   }, [polygon, holes, floorY, topY, restY, section])
 }
 
+function RoomLabelAnchor3DContent({
+  id,
+  anchorHost,
+  children,
+}: {
+  id: string
+  anchorHost: PillAnchor3DHost
+  children: ReactNode
+}) {
+  const ContextBridge = useContextBridge()
+  useLayoutEffect(() => {
+    anchorHost.setPillContent(id, <ContextBridge>{children}</ContextBridge>)
+  })
+  useLayoutEffect(
+    () => () => {
+      anchorHost.deletePillContent(id)
+    },
+    [anchorHost, id],
+  )
+  return null
+}
+
 /** Where a room's pill floats: over its interior, at mid-storey above its floor. */
-export function RoomLabelAnchor3D({
+export const RoomLabelAnchor3D = memo(function RoomLabelAnchor3D({
   entry,
   floorY,
   topY = floorY + DEFAULT_LEVEL_HEIGHT,
@@ -1664,6 +2296,8 @@ export function RoomLabelAnchor3D({
   anchors: Map<string, Vector3>
   children: ReactNode
 }) {
+  const anchorHost = useContext(PillAnchor3DContext)
+  const hiddenSlot = useContext(PillHiddenContext)
   const portal = useContext(PillPortalContext)
   const gone = useContext(HiddenPillsContext)
   const label = useSectionRoomLabel(entry, floorY, topY)
@@ -1684,7 +2318,46 @@ export function RoomLabelAnchor3D({
     },
     [anchors, entry.zoneId],
   )
-  if (!label || gone.has(entry.zoneId)) return null
+  const registerWrapper = useCallback(
+    (element: HTMLDivElement | null) => {
+      anchorHost?.registerWrapper(entry.zoneId, element)
+    },
+    [anchorHost, entry.zoneId],
+  )
+  const isHidden = hiddenSlot ?? gone.has(entry.zoneId)
+  if (!label || isHidden) return null
+  if (anchorHost) {
+    if (anchorHost.isDomTree && anchorHost.pillsContainer) {
+      return createPortal(
+        <div
+          ref={registerWrapper}
+          style={{
+            position: 'absolute',
+            top: 0,
+            left: 0,
+            pointerEvents: 'none',
+            display: 'none',
+          }}
+        >
+          <div
+            style={{
+              position: 'absolute',
+              transform: 'translate3d(-50%,-50%,0)',
+              pointerEvents: 'none',
+            }}
+          >
+            {children}
+          </div>
+        </div>,
+        anchorHost.pillsContainer,
+      )
+    }
+    return (
+      <RoomLabelAnchor3DContent anchorHost={anchorHost} id={entry.zoneId}>
+        {children}
+      </RoomLabelAnchor3DContent>
+    )
+  }
   return (
     <LocalizedHtml
       center
@@ -1696,7 +2369,36 @@ export function RoomLabelAnchor3D({
       {children}
     </LocalizedHtml>
   )
-}
+})
+
+const RoomPillSlot2D = memo(function RoomPillSlot2D({
+  entry,
+  nodes,
+  elements,
+  renderLabel,
+}: {
+  entry: LabelEntry
+  nodes: PillElements
+  elements: Map<string, HTMLElement>
+  renderLabel: (entry: LabelEntry, elements: Map<string, HTMLElement>) => ReactNode
+}) {
+  const register = useCallback(
+    (element: HTMLDivElement | null) => {
+      if (element) nodes.set(entry.zoneId, element)
+      else nodes.delete(entry.zoneId)
+    },
+    [entry.zoneId, nodes],
+  )
+  return (
+    <div
+      className="pointer-events-none absolute -translate-x-1/2 -translate-y-1/2"
+      ref={register}
+      style={{ display: 'none' }}
+    >
+      {renderLabel(entry, elements)}
+    </div>
+  )
+})
 
 /**
  * The same pills over a 2D plan, mounted inside the plan's SVG: screen-positioned
@@ -1729,12 +2431,7 @@ export function RoomPillsLayer2D({
   shownRef.current = shown
   const anchors = useMemo(
     () =>
-      new Map(
-        entries.map((entry) => [
-          entry.zoneId,
-          polygonInteriorPoint({ polygon: entry.polygon, holes: entry.holes }),
-        ]),
-      ),
+      new Map(entries.map((entry) => [entry.zoneId, roomLabelPoint(entry.polygon, entry.holes)])),
     [entries],
   )
 
@@ -1799,6 +2496,7 @@ export function RoomPillsLayer2D({
       if (!shownRef.current) return
       const placed = layer.clock.shouldRead(view, now / 1000)
       if (placed) {
+        layer.flushMeasurements()
         timeSpan('room-labels', () => {
           const candidates: PillCandidate[] = []
           for (const entry of entries) {
@@ -1848,17 +2546,13 @@ export function RoomPillsLayer2D({
             {entries
               .filter((entry) => !gone.has(entry.zoneId))
               .map((entry) => (
-                <div
-                  className="pointer-events-none absolute -translate-x-1/2 -translate-y-1/2"
+                <RoomPillSlot2D
+                  elements={layer.elements}
+                  entry={entry}
                   key={entry.zoneId}
-                  ref={(element) => {
-                    if (element) nodes.set(entry.zoneId, element)
-                    else nodes.delete(entry.zoneId)
-                  }}
-                  style={{ display: 'none' }}
-                >
-                  {renderLabel(entry, layer.elements)}
-                </div>
+                  nodes={nodes}
+                  renderLabel={renderLabel}
+                />
               ))}
             <OpenRoomLabelDetail entries={entries} layer={layer} renderDetail={renderDetail} />
           </div>,

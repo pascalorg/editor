@@ -12,7 +12,9 @@ import {
 import { Box3, Color, type Material, MathUtils, type Mesh, type Object3D, Vector3 } from 'three'
 import { materialEmissive, smoothstep, uniform, vec3 } from 'three/tsl'
 import { MeshStandardNodeMaterial } from 'three/webgpu'
+import { poseDoorMovingParts } from '../../systems/door/door-recipe'
 import { bakedLevelBaseY } from '../../systems/level/level-utils'
+import { poseWindowMovingParts } from '../../systems/window/window-pose'
 import { isHighlight } from '../editor-highlight'
 import { setSurfaceRaycastLayers } from '../layers'
 import type { MapLevel } from './room-map'
@@ -46,7 +48,29 @@ type LampFeed = {
 }
 
 /** Item-light pools hand their lamps to the room system while the daylight look is active. */
-export const lampFeeds = new Set<LampFeed>()
+const feedListeners = new Set<() => void>()
+export function subscribeLampFeeds(listener: () => void) {
+  feedListeners.add(listener)
+  return () => {
+    feedListeners.delete(listener)
+  }
+}
+export function notifyLampFeeds() {
+  for (const listener of feedListeners) listener()
+}
+export const lampFeeds = new (class extends Set<LampFeed> {
+  override add(feed: LampFeed) {
+    const exists = this.has(feed)
+    super.add(feed)
+    if (!exists) notifyLampFeeds()
+    return this
+  }
+  override delete(feed: LampFeed) {
+    const removed = super.delete(feed)
+    if (removed) notifyLampFeeds()
+    return removed
+  }
+})()
 
 const COVER_TYPES = {
   ceiling: 'ceiling',
@@ -80,6 +104,15 @@ export function feedLamps(): RoomLamp[] {
     }
   }
   return lamps
+}
+
+/** Feed registration/remounts are relevant only when their actual light geometry changes. */
+export function lampGeometryKey(): string {
+  return JSON.stringify(
+    feedLamps()
+      .map(({ on: _on, ...lamp }) => lamp)
+      .sort((a, b) => (a.itemId ?? '').localeCompare(b.itemId ?? '')),
+  )
 }
 
 /** A spot's cone, as the light pools read it (half-angle = angle / 2, penumbra = softness). */
@@ -265,6 +298,48 @@ export function restRoomLevels(live: boolean, root: Object3D | null): () => void
   return () => {
     for (const { object, y } of moved) object.position.y = y
     for (const { object } of moved) object.updateWorldMatrix(true, true)
+  }
+}
+
+/** Read closed apertures even while their leaves animate; restore before anything renders. */
+export function restRoomOpenings(): () => void {
+  const restores: (() => void)[] = []
+  for (const kind of OPENING_TYPES)
+    for (const id of sceneRegistry.byType[kind] ?? []) {
+      const object = sceneRegistry.nodes.get(id)
+      if (object) restores.push(restRoomOpening(object, id))
+    }
+  return () => {
+    for (const restore of restores) restore()
+  }
+}
+
+/** Pose just the opening being copied, and restore it before the task yields. */
+export function restRoomOpening(object: Object3D, id?: string): () => void {
+  const node = id ? useScene.getState().nodes[id as AnyNodeId] : undefined
+  if (!node) return () => {}
+  const saved: (() => void)[] = []
+  object.traverse((part) => {
+    const position = part.position.clone(),
+      quaternion = part.quaternion.clone(),
+      scale = part.scale.clone()
+    saved.push(() => {
+      part.position.copy(position)
+      part.quaternion.copy(quaternion)
+      part.scale.copy(scale)
+    })
+  })
+  if (node.type === 'window') poseWindowMovingParts(node, object, 0)
+  if (node.type === 'door') {
+    poseDoorMovingParts(node, object, 0)
+    object.traverse((part) => {
+      if (part.userData.pascalSwingLeaf) part.rotation.set(0, 0, 0)
+    })
+  }
+  object.updateWorldMatrix(true, true)
+  return () => {
+    for (const restore of saved) restore()
+    object.updateWorldMatrix(true, true)
   }
 }
 

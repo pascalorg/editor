@@ -417,3 +417,33 @@ test('family activation hands walls back before the next viewport draw', async (
     else Reflect.deleteProperty(globalThis, 'window')
   }
 })
+
+test('deferred dirty walls whose rebuild changes nothing stay batched and do not re-merge the floor', () => {
+  const { batch, root, walls } = setupBatchedLevel(10)
+  let rebuilt: string[] = []
+  const drain = spyOn(viewerExports, 'drainRebuiltWalls').mockImplementation((into) => {
+    for (const id of rebuilt) into.add(id)
+    rebuilt = []
+  })
+  try {
+    // Nine deferred dirty walls (above the batch minimum) stay batched while pending rebuild.
+    const nine = walls.slice(0, 9).map((_, index) => `wall_${index}`)
+    useScene.setState({ dirtyNodes: new Set(nine) } as never)
+    nowMs = 300
+    runFrame()
+    expect(walls.some((wall) => wall.layers.isEnabled(SCENE_LAYER))).toBe(false)
+    // All nine rebuild but only wall_0 changed: only it leaves the batch; the floor batch stays.
+    useScene.setState({ dirtyNodes: new Set() } as never)
+    walls[0]!.position.set(1, 0, 0)
+    rebuilt = nine
+    nowMs = 320
+    runFrame()
+    const released = walls.map((wall) => wall.layers.isEnabled(SCENE_LAYER))
+    expect(released).toEqual(walls.map((_, i) => i === 0))
+    nowMs = 520
+    runFrame()
+    expect(root.children.find((child) => child.name === 'wall-batch')).toBe(batch)
+  } finally {
+    drain.mockRestore()
+  }
+})

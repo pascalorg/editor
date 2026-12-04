@@ -137,14 +137,62 @@ export function electAdoptedZones(
   return elected
 }
 
+function ringsEqual(a: Ring, b: Ring) {
+  if (a === b) return true
+  if (a.length !== b.length) return false
+  for (let i = 0; i < a.length; i += 1) {
+    if (a[i]![0] !== b[i]![0] || a[i]![1] !== b[i]![1]) return false
+  }
+  return true
+}
+
+function polygonsEqual(a: Polygon, b: Polygon) {
+  if (!ringsEqual(a.outer, b.outer)) return false
+  if (a.holes.length !== b.holes.length) return false
+  for (let i = 0; i < a.holes.length; i += 1) {
+    if (!ringsEqual(a.holes[i]!, b.holes[i]!)) return false
+  }
+  return true
+}
+
+function pointInBox(point: readonly [number, number], box: ReturnType<typeof bounds>) {
+  return (
+    point[0] >= box.minX - EPSILON &&
+    point[0] <= box.maxX + EPSILON &&
+    point[1] >= box.minY - EPSILON &&
+    point[1] <= box.maxY + EPSILON
+  )
+}
+
 function iou(a: Polygon, b: Polygon) {
+  if (!overlaps(bounds([a.outer]), bounds([b.outer]))) return 0
+  if (polygonsEqual(a, b)) return area([a]) > 0 ? 1 : 0
   const overlap = area(intersection(a, b))
   const combined = area([a]) + area([b]) - overlap
   return combined > 0 ? overlap / combined : 0
 }
 
-const boundaryKey = (walls: readonly string[] = [], separators: readonly string[] = []) =>
-  JSON.stringify([[...walls].sort(), [...separators].sort()])
+const boundaryKey = (walls: readonly string[] = [], separators: readonly string[] = []) => {
+  if (walls.length === 0 && separators.length === 0) return ''
+  return `${[...walls].sort().join(',')}|${[...separators].sort().join(',')}`
+}
+
+const faceMetaCache = new WeakMap<
+  readonly IdentityFace[],
+  Array<{ box: ReturnType<typeof bounds>; boundaryKey: string }>
+>()
+
+function identityFaceMeta(faces: readonly IdentityFace[]) {
+  let meta = faceMetaCache.get(faces)
+  if (!meta) {
+    meta = faces.map((face) => ({
+      box: bounds([face.polygon.outer]),
+      boundaryKey: boundaryKey(face.boundaryWallIds, face.boundarySeparatorIds),
+    }))
+    faceMetaCache.set(faces, meta)
+  }
+  return meta
+}
 
 /**
  * The face an existing room keeps: the face with exactly its boundaries (nothing
@@ -164,15 +212,28 @@ export function existingRoomFace(
   const holes = room.holes ?? []
   const separators = room.boundarySeparatorIds ?? []
   const own = boundaryKey(room.boundaryWallIds, separators)
-  return faces
-    .map((face, index) => ({
+  const meta = identityFaceMeta(faces)
+  const candidates: Array<{
+    index: number
+    key: string
+    exact: boolean
+    overlap: number
+    seed: boolean
+    islandOuter: boolean
+  }> = []
+  for (let index = 0; index < faces.length; index += 1) {
+    const face = faces[index]!
+    const faceInfo = meta[index]!
+    const overlap = overlaps[index]!
+    const seed =
+      !!room.seed && pointInBox(room.seed, faceInfo.box) && containsPoint([face.polygon], room.seed)
+    if (!seed && !(overlap > 0)) continue
+    candidates.push({
       index,
       key: face.key,
-      exact:
-        own !== boundaryKey() &&
-        boundaryKey(face.boundaryWallIds, face.boundarySeparatorIds) === own,
-      overlap: overlaps[index]!,
-      seed: !!room.seed && containsPoint([face.polygon], room.seed),
+      exact: own !== '' && faceInfo.boundaryKey === own,
+      overlap,
+      seed,
       // A new separator island takes area from the room, never its identity,
       // even when the old seed lies inside the new island.
       islandOuter:
@@ -180,16 +241,19 @@ export function existingRoomFace(
         face.boundarySeparatorIds.some((id) => !separators.includes(id)) &&
         iou({ outer: room.polygon, holes: [] }, { outer: face.polygon.outer, holes: [] }) >
           1 - 1e-6,
-    }))
-    .filter(({ overlap, seed }) => seed || overlap > 0)
-    .sort(
-      (a, b) =>
-        Number(b.exact) - Number(a.exact) ||
-        Number(b.islandOuter) - Number(a.islandOuter) ||
-        Number(b.seed) - Number(a.seed) ||
-        b.overlap - a.overlap ||
-        (a.key < b.key ? -1 : a.key > b.key ? 1 : 0),
-    )[0]?.index
+    })
+  }
+  if (candidates.length === 0) return undefined
+  if (candidates.length === 1) return candidates[0]!.index
+  candidates.sort(
+    (a, b) =>
+      Number(b.exact) - Number(a.exact) ||
+      Number(b.islandOuter) - Number(a.islandOuter) ||
+      Number(b.seed) - Number(a.seed) ||
+      b.overlap - a.overlap ||
+      (a.key < b.key ? -1 : a.key > b.key ? 1 : 0),
+  )
+  return candidates[0]?.index
 }
 
 /** Among existing rooms keeping one face, the one covering most of it survives. */

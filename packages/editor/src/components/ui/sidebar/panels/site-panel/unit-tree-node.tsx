@@ -3,7 +3,7 @@ import {
   type LevelNode,
   type UnitNode,
   unitWarnings,
-  useScene,
+  useScene, useSceneNodeSelector,
   type ZoneNode, usePascalI18n,
   useLocale,
 } from '@pascal-app/core'
@@ -45,9 +45,9 @@ export const UnitZoneRow = memo(function UnitZoneRow({
 }: UnitZoneRowProps) {
   const i18n = usePascalI18n()
   const locale = useLocale()
-  const zone = useScene((s) => s.nodes[zoneId] as ZoneNode | undefined)
-  const levelLabel = useScene((s) => {
-    const level = zone?.parentId ? (s.nodes[zone.parentId as AnyNodeId] as LevelNode | undefined) : undefined
+  const zone = useSceneNodeSelector((nodes) => nodes[zoneId] as ZoneNode | undefined)
+  const levelLabel = useSceneNodeSelector((nodes) => {
+    const level = zone?.parentId ? (nodes[zone.parentId as AnyNodeId] as LevelNode | undefined) : undefined
     return level?.type === 'level' ? localizedLevelName(level, i18n, locale) : null
   })
   const isSelected = useViewer((s) => s.selection.zoneId === zoneId)
@@ -130,14 +130,14 @@ export const UnitTreeNode = memo(function UnitTreeNode({
   const [expanded, setExpanded] = useState(false)
   const updateNode = useScene((s) => s.updateNode)
   const deleteNode = useScene((s) => s.deleteNode)
-  const color = useScene((s) => (s.nodes[nodeId] as UnitNode | undefined)?.color)
-  const members = useScene(
-    useShallow((s) => (s.nodes[nodeId] as UnitNode | undefined)?.members ?? []),
+  const color = useSceneNodeSelector((nodes) => (nodes[nodeId] as UnitNode | undefined)?.color)
+  const members = useSceneNodeSelector(
+    useShallow((nodes) => (nodes[nodeId] as UnitNode | undefined)?.members ?? []),
   )
-  const warningCodes = useScene(
-    useShallow((s) => {
-      const unit = s.nodes[nodeId]
-      return unit?.type === 'unit' ? unitWarnings(unit, s.nodes).map((w) => w.code) : []
+  const warningCodes = useSceneNodeSelector(
+    useShallow((nodes) => {
+      const unit = nodes[nodeId]
+      return unit?.type === 'unit' ? unitWarnings(unit, nodes).map((w) => w.code) : []
     }),
   )
   const isSelected = useViewer((s) => s.selection.selectedIds.includes(nodeId))

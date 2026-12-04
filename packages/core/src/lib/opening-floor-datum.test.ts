@@ -1,5 +1,8 @@
-import { expect, test } from 'bun:test'
+import { expect, spyOn, test } from 'bun:test'
+import { registerNodeQueries } from '../runtime/node-queries'
+import { editRecord } from '../runtime/record-edits'
 import { type AnyNode, DoorNode, LevelNode, SlabNode, WallNode } from '../schema'
+import * as wallFootprint from '../systems/wall/wall-footprint'
 import { getWallBodyCenterOffset } from '../systems/wall/wall-frame'
 import { getOpeningWallCut } from './opening-floor-datum'
 import { area, difference } from './polygon-boolean'
@@ -95,4 +98,73 @@ test('an opening reaches below its floor down to the wall bottom, its cut never 
   expect(lowered.top).toBeCloseTo(0.05 - 0.4 + 2.2, 6)
   // Asked under the garage floor, the wall is cut down to that floor and no further.
   expect(straddlingDoor(-2).bottom).toBeCloseTo(-0.68, 6)
+})
+
+test('getOpeningWallCut footprints only nearby walls, reuses given miters and sees draft edits', () => {
+  const levelId = 'level_scale'
+  const nodes: Record<string, AnyNode> = {}
+  const walls: WallNode[] = []
+  // Fifteen separate 4m rooms, each on its own slab; the door sits in room 7.
+  for (let i = 0; i < 15; i++) {
+    const ox = i * 8
+    const corners: [number, number][] = [
+      [ox, 0],
+      [ox + 4, 0],
+      [ox + 4, 4],
+      [ox, 4],
+    ]
+    corners.forEach((start, s) => {
+      const id = `wall_${i}_${s}`
+      const end = corners[(s + 1) % 4]!
+      const children = id === 'wall_7_0' ? ['door_center'] : []
+      walls.push(WallNode.parse({ id, parentId: levelId, start, end, height: 2.7, children }))
+      nodes[id] = walls.at(-1)!
+    })
+    const polygon = corners.map(([x, z]) => [x < ox + 2 ? x - 0.5 : x + 0.5, z < 2 ? -0.5 : 4.5])
+    nodes[`slab_${i}`] = SlabNode.parse({
+      id: `slab_${i}`,
+      parentId: levelId,
+      polygon,
+      elevation: 0.05,
+    })
+  }
+  const host = nodes.wall_7_0 as WallNode
+  const door = DoorNode.parse({
+    id: 'door_center',
+    parentId: host.id,
+    wallId: host.id,
+    position: [2, 1.05, 0],
+    width: 1,
+    height: 2.1,
+  })
+  nodes[door.id] = door
+  nodes[levelId] = LevelNode.parse({
+    id: levelId,
+    children: Object.keys(nodes).filter((id) => id !== door.id),
+  })
+  const all = Object.values(nodes)
+  const query = (where: { type?: string | string[]; parentId?: string }) =>
+    all.filter(
+      (n) =>
+        (!where.type || [where.type].flat().includes(n.type)) &&
+        (where.parentId === undefined || n.parentId === where.parentId),
+    )
+  registerNodeQueries(nodes, query as never, undefined, { immutable: true })
+
+  const miters = wallFootprint.calculateLevelMiters(walls)
+  const miterSpy = spyOn(wallFootprint, 'calculateLevelMiters')
+  const footprintSpy = spyOn(wallFootprint, 'getWallPlanFootprint')
+  try {
+    const cut = getOpeningWallCut(host, door, nodes, undefined, miters)
+    expect(cut.covered).toBe(true)
+    expect(miterSpy).toHaveBeenCalledTimes(0)
+    expect(footprintSpy.mock.calls.length).toBeLessThanOrEqual(4) // host and neighbours, not all 60
+    const draft = editRecord(nodes)
+    expect(getOpeningWallCut(host, door, draft)).toEqual(cut)
+    draft.slab_7 = SlabNode.parse({ ...(nodes.slab_7 as SlabNode), elevation: 0.4 })
+    expect(getOpeningWallCut(host, door, draft).datum).toBeCloseTo(0.4, 6)
+  } finally {
+    miterSpy.mockRestore()
+    footprintSpy.mockRestore()
+  }
 })

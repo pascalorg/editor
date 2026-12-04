@@ -756,6 +756,8 @@ export const definitionMessages = [
   /* i18n */ { id: "node.ductSegment.label", message: "Duct" },
   /* i18n */ { id: "node.ductTerminal.description", message: "Duct terminal — supply register, ceiling diffuser, or return grille. Duct runs end at its collar." },
   /* i18n */ { id: "node.ductTerminal.label", message: "Register" },
+  /* i18n */ { id: "node.element.label", message: "Element" },
+  /* i18n */ { id: "node.elementType.label", message: "Element type" },
   /* i18n */ { id: "node.elevator.description", message: "A multi-level elevator shaft with configurable openings per level." },
   /* i18n */ { id: "node.elevator.label", message: "Elevator" },
   /* i18n */ { id: "node.eyebrowVent.description", message: "Low curved lens-shaped roof vent with a louvered front." },

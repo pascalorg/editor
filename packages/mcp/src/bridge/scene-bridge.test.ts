@@ -5,6 +5,8 @@ import {
   BaseNode,
   BuildingNode,
   DoorNode,
+  ElementNode,
+  ElementTypeNode,
   ItemNode,
   LevelNode,
   nodeType,
@@ -60,6 +62,41 @@ describe('SceneBridge', () => {
     test('getNode returns null for unknown id', () => {
       expect(bridge.getNode('wall_does_not_exist')).toBeNull()
     })
+  })
+
+  const elementType = () =>
+    ElementTypeNode.parse({ bimClass: 'column', shapeSource: { kind: 'none' } })
+
+  test('creates root element types and contained elements, and refuses invalid parents unwritten', () => {
+    const level = bridge.findNodes({ type: 'level' })[0]!
+    const type = elementType()
+    bridge.createNode(type)
+    const element = ElementNode.parse({
+      bimClass: 'column',
+      containedIn: level.id,
+      parentId: level.id,
+      typeId: type.id,
+    })
+    bridge.applyPatch([{ op: 'create', node: element, parentId: level.id }])
+    expect([bridge.getNode(type.id)?.parentId, bridge.getNode(element.id)?.parentId]).toEqual([
+      null,
+      level.id,
+    ])
+    // A type under a level, or an uncontained element under one, violates the schema.
+    for (const node of [
+      elementType(),
+      ElementNode.parse({ bimClass: 'column', containedIn: null }),
+    ]) {
+      expect(() => bridge.createNode(node, level.id)).toThrow()
+      const wall = WallNode.parse({ start: [0, 0], end: [5, 0] })
+      const patch = [wall, node].map((n) => ({
+        op: 'create' as const,
+        node: n,
+        parentId: level.id,
+      }))
+      expect(() => bridge.applyPatch(patch)).toThrow()
+      expect([bridge.getNode(node.id), bridge.getNode(wall.id)]).toEqual([null, null])
+    }
   })
 
   describe('createNode', () => {

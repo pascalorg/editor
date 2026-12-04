@@ -1,6 +1,8 @@
 import type { AnyNode, AnyNodeId } from '../schema'
 import { DERIVED_WRITER_TOKEN, type DerivedWriteOptions } from '../store/derived-node-guard'
 import { omitUndefined } from '../utils/omit-undefined'
+import type { FloorPlatePreviewCache } from './floor-plates'
+import type { ExtractedRoom } from './room-graph'
 import type { NodePatch, SceneNodes } from './structure-kernel'
 import { reconcileSceneStructure, type StructureIdFactory } from './structure-reconcile'
 
@@ -38,6 +40,9 @@ export function applyStructureReconciliation(
     levelIds?: string[]
     previousNodes?: SceneNodes
     mintId: StructureIdFactory
+    examinedWallIdsByLevel?: ReadonlyMap<string, ReadonlySet<string>>
+    extractedRoomsByLevel?: ReadonlyMap<string, ExtractedRoom[]>
+    floorPreviewCacheByLevel?: Map<string, FloorPlatePreviewCache>
   },
 ): NodePatch[] {
   const capability: DerivedWriteOptions = { derivedWriter: DERIVED_WRITER_TOKEN }
@@ -46,6 +51,9 @@ export function applyStructureReconciliation(
     nodes: sceneStore.getState().nodes,
     previousNodes: options.previousNodes,
     mintId: options.mintId,
+    examinedWallIdsByLevel: options.examinedWallIdsByLevel,
+    extractedRoomsByLevel: options.extractedRoomsByLevel,
+    floorPreviewCacheByLevel: options.floorPreviewCacheByLevel,
   })
   const state = sceneStore.getState()
   const creates = patches.flatMap((patch) =>

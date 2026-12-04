@@ -1,7 +1,7 @@
 'use client'
 
 import { EDITOR_LAYER } from '@pascal-app/editor'
-import { buildWindowPreviewMesh } from '@pascal-app/viewer'
+import { buildWindowPreviewMesh, disposeObject3DResources } from '@pascal-app/viewer'
 import { useEffect, useMemo } from 'react'
 import { applyGhost } from '../shared/ghost-materials'
 import type { WindowNode } from './schema'
@@ -37,14 +37,10 @@ const WindowPreview = ({
   // its cleanup only disposes the clones it made.
   useEffect(() => applyGhost(mesh, { invalid, valid }), [mesh, invalid, valid])
 
-  // Geometry is freshly built per `mesh` and owned here — dispose it only
-  // when the mesh itself is replaced/unmounted, never on an `invalid` toggle.
+  // Release leased plain geometry buffers and dispose unshared preview resources.
   useEffect(
     () => () => {
-      mesh.traverse((obj) => {
-        const m = obj as { geometry?: { dispose: () => void } }
-        m.geometry?.dispose()
-      })
+      disposeObject3DResources(mesh)
     },
     [mesh],
   )

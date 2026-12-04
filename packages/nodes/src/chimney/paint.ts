@@ -6,6 +6,7 @@ import type {
 } from '@pascal-app/core'
 import { createMaterial, createMaterialFromPresetRef } from '@pascal-app/viewer'
 import type { Material, Mesh } from 'three'
+import { withSlotPaintPreview } from '../shared/slot-paint'
 import { swapPreviewMaterial } from '../shared/swap-preview-material'
 
 /**
@@ -102,10 +103,12 @@ export const chimneyPaint: PaintCapability = {
   resolveRole: ({ materialIndex }) => resolveChimneyRole(materialIndex),
   buildPatch: ({ role, material, materialPreset }) =>
     buildChimneyMaterialPatch(role as ChimneyMaterialRole, material, materialPreset),
-  applyPreview: ({ role, material, materialPreset, root }) => {
+  applyPreview: ({ node, role, material, materialPreset, root }) => {
     const previewMaterial = buildPreviewMaterial(material, materialPreset)
     if (!previewMaterial) return null
-    return applyChimneyPreview(role as ChimneyMaterialRole, previewMaterial, root)
+    return withSlotPaintPreview(node.id, () =>
+      applyChimneyPreview(role as ChimneyMaterialRole, previewMaterial, root),
+    )
   },
   getEffectiveMaterial: ({ node, role }) =>
     getEffectiveChimneyMaterial(node as ChimneyNode, role as ChimneyMaterialRole),

@@ -58,11 +58,9 @@ const services = () => ({
     replaceLatest: (depth: number, replace: () => boolean) => {
       if (depth !== useScene.temporal.getState().pastStates.length) return false
       let ok = false
-      runAsSingleSceneHistoryStep(useScene, () => {
-        useScene.temporal.getState().undo()
-        ok = replace()
-        if (!ok) useScene.temporal.getState().redo()
-      })
+      useScene.temporal.getState().undo()
+      ok = runAsSingleSceneHistoryStep(useScene, replace)
+      if (!ok) useScene.temporal.getState().redo()
       return ok
     },
   },
