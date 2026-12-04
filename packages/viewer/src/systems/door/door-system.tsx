@@ -418,6 +418,7 @@ export function updateDoorMesh(
   const result = buildPlainDoorGeometry({
     node: normalized,
     deps: deps as never,
+    // i18n-ignore: geometry detail level, not display copy
     detail: 'high',
     depsVersion: 'live',
   })

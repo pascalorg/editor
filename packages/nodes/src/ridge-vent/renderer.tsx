@@ -114,6 +114,7 @@ const RidgeVentRenderer = ({ node: storeNode }: { node: RidgeVentNode }) => {
       segment
         ? buildPlainRidgeVentGeometry({
             node,
+            // i18n-ignore: geometry detail level, not display copy
             detail: 'high',
             deps: {
               segment: segment as unknown as JsonValue,

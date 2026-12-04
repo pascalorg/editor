@@ -442,6 +442,7 @@ export function updateWindowMesh(
   const result = buildPlainWindowGeometry({
     node: rawNode,
     deps: deps as never,
+    // i18n-ignore: geometry detail level, not display copy
     detail: 'high',
     depsVersion: 'live',
   })

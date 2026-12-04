@@ -161,6 +161,7 @@ const GutterRenderer = ({ node: storeNode }: { node: GutterNode }) => {
     () =>
       buildPlainGutterGeometry({
         node,
+        // i18n-ignore: geometry detail level, not display copy
         detail: 'high',
         depsVersion: `${renderedMitres.left}|${renderedMitres.right}|${trimKey}`,
         deps: {

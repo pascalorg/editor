@@ -74,6 +74,7 @@ const CupolaRenderer = ({ node: storeNode }: { node: CupolaNode }) => {
     () =>
       buildPlainCupolaGeometry({
         node,
+        // i18n-ignore: geometry detail level, not display copy
         detail: 'high',
         depsVersion: trimKey,
         deps: hasTrim && segment ? { segment: segment as unknown as JsonValue } : {},

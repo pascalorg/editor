@@ -115,6 +115,7 @@ const DownspoutRenderer = ({ node: storeNode }: { node: DownspoutNode }) => {
     () =>
       buildPlainDownspoutGeometry({
         node,
+        // i18n-ignore: geometry detail level, not display copy
         detail: 'high',
         depsVersion: trimKey,
         deps: {

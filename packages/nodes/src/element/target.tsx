@@ -160,13 +160,16 @@ function groupsFor(target: ElementTarget): ParamGroup<ParamValues>[] {
     ...(target.type ? [{ key: 'elementType', kind: 'text', readOnly: true } as const] : []),
   ]
   const groups: ParamGroup<ParamValues>[] = [
+    // i18n-ignore: translated at display time by the editor inspector descriptor
     { label: 'Identity', fields: identity.filter((field) => !isParam(field.key)) },
   ]
   if (target.schema.length > 0)
+    // i18n-ignore: translated at display time by the editor inspector descriptor
     groups.push({ label: 'Parameters', fields: target.schema.map(fieldFor) })
   const repetition = repetitionKeys(target.node).filter((key) => !isParam(key))
   if (repetition.length > 0)
     groups.push({
+      // i18n-ignore: translated at display time by the editor inspector descriptor
       label: 'Repetition',
       fields: repetition.map((key) => ({ key, kind: 'number', min: 0, step: 1 })),
     })
@@ -252,6 +255,7 @@ export const elementParametrics: ParametricDescriptor<ElementNode> = {
       if (!(target.row && canDetachPart(useScene.document, addressOf(target)).ok)) return []
       return [
         {
+          // i18n-ignore: translated at display time by the editor inspector descriptor
           label: 'Detach part',
           onClick: (live) =>
             select(detachElementTarget(resolveElementTarget(live, subId, getter(sceneApi)))),

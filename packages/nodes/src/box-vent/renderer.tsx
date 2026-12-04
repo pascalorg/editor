@@ -64,6 +64,7 @@ const BoxVentRenderer = ({ node: storeNode }: { node: BoxVentNode }) => {
     () =>
       buildPlainBoxVentGeometry({
         node,
+        // i18n-ignore: geometry detail level, not display copy
         detail: 'high',
         deps: hasTrim ? { segment: effectiveSegment as unknown as JsonValue } : {},
         depsVersion: trimKey,

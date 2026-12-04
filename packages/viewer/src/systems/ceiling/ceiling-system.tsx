@@ -174,6 +174,7 @@ export function updateCeilingGeometry(
   const plain = buildPlainCeilingGeometry({
     node,
     deps: { extraHoles, paintRegions: regions } as never,
+    // i18n-ignore: geometry detail level, not display copy
     detail: 'high',
     depsVersion: 'live',
   })

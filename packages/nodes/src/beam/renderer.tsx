@@ -51,6 +51,7 @@ export default function BeamRenderer({ node: stored }: { node: BeamNode }) {
       length > 0
         ? buildPlainBeamGeometry({
             node,
+            // i18n-ignore: geometry detail level, not display copy
             detail: 'high',
             deps: { top },
             depsVersion: 'live',

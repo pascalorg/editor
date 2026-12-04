@@ -183,6 +183,7 @@ export const ColumnPreview = ({ node }: { node: ColumnNode }) => {
         : buildPlainColumnGeometry({
             node: nodeRef.current,
             deps: {},
+            // i18n-ignore: geometry detail level, not display copy
             detail: 'high',
             depsVersion: 'preview',
           }),
@@ -234,6 +235,7 @@ export const ColumnRenderer = ({ node: rawNode }: { node: ColumnNode }) => {
         : buildPlainColumnGeometry({
             node: nodeRef.current,
             deps: {},
+            // i18n-ignore: geometry detail level, not display copy
             detail: 'high',
             depsVersion: 'live',
           }),

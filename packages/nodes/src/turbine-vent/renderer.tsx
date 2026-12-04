@@ -73,6 +73,7 @@ const TurbineVentRenderer = ({ node: storeNode }: { node: TurbineVentNode }) => 
     () =>
       buildPlainTurbineVentGeometry({
         node,
+        // i18n-ignore: geometry detail level, not display copy
         detail: 'high',
         deps: hasTrim ? { segment: effectiveSegment as unknown as JsonValue } : {},
         depsVersion: trimKey,

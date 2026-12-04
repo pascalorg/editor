@@ -1448,8 +1448,14 @@ export function SettingsPanel({
             />
             <SettingsSwitchRow
               checked={keepMotion}
-              description="Keep wind and fans moving while you are not editing. Uses more power."
-              label="Keep motion on"
+              description={i18n._({
+                id: 'editor.settings.keepMotion.description',
+                message: 'Keep wind and fans moving while you are not editing. Uses more power.',
+              })}
+              label={i18n._({
+                id: 'editor.settings.keepMotion.label',
+                message: 'Keep motion on',
+              })}
               onCheckedChange={(checked) => useEditor.getState().setKeepMotion(checked)}
             />
             <ConstructionAnimationSetting />

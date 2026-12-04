@@ -69,6 +69,7 @@ const SolarPanelRenderer = ({ node: storeNode }: { node: SolarPanelNode }) => {
     () =>
       buildPlainSolarPanelGeometry({
         node,
+        // i18n-ignore: geometry detail level, not display copy
         detail: 'high',
         deps: hasTrim ? { segment: effectiveSegment as unknown as JsonValue } : {},
         depsVersion: trimKey,
