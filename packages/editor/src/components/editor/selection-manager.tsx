@@ -64,6 +64,7 @@ import {
   isRoomOwnedPlate,
   roomOwnedPlateDrillTarget,
 } from '../../lib/floor-footprints'
+import { useFloorRegionDraft } from '../../lib/floor-region-session'
 import { selectionEnabled } from '../../lib/interaction/scope'
 import {
   type ActivePaintMaterial,
@@ -138,6 +139,7 @@ import {
   zoneAtLevelPoint,
   zoneAtWorldPoint,
 } from '../../lib/units'
+import { isWallRegionGestureActive } from '../../lib/wall-paint-region-session'
 import useDirectManipulationFeedback from '../../store/use-direct-manipulation-feedback'
 import useEditor, { type MaterialTargetRole, type Phase } from './../../store/use-editor'
 import useInteractionScope, {
@@ -1196,7 +1198,10 @@ export const SelectionManager = () => {
       onEnter(lastEnterEvent)
     })
     const releasePickHold = bindPaintPickHold(window)
-    const releaseIsolationEscape = bindPaintIsolationEscape(window)
+    const releaseIsolationEscape = bindPaintIsolationEscape(
+      window,
+      () => useFloorRegionDraft.getState().draft !== null || isWallRegionGestureActive(),
+    )
     // So does switching the sub-mode (the eyedropper held on Alt, a mode icon).
     const unsubscribePaintMode = usePaintRegionMode.subscribe((state, prev) => {
       if (state.mode === prev.mode || !lastEnterEvent) return

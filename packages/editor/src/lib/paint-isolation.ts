@@ -201,12 +201,17 @@ export function escapeBelongsToOverlay(event: KeyboardEvent): boolean {
  * Escape lets the isolated object go (the camera returns), ahead of the
  * editor's other Escape handling. Bound for the whole paint session, not by
  * the paint panel: closed, the panel must not leave isolation without a way out.
+ * A paint draft in progress (a rectangle being dragged, a shape being drawn)
+ * goes first: Escape cancels only that, through the editor's own cancel.
  */
-export function bindPaintIsolationEscape(target: EventTarget): () => void {
+export function bindPaintIsolationEscape(
+  target: EventTarget,
+  draftActive: () => boolean,
+): () => void {
   const onKeyDown = (event: Event) => {
     const key = event as KeyboardEvent
     if (key.key !== 'Escape' || usePaintIsolation.getState().targetId === null) return
-    if (isTypingTarget(key.target) || escapeBelongsToOverlay(key)) return
+    if (isTypingTarget(key.target) || escapeBelongsToOverlay(key) || draftActive()) return
     key.preventDefault()
     key.stopPropagation()
     usePaintIsolation.getState().setTarget(null)

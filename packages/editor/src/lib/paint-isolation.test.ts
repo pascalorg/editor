@@ -171,6 +171,37 @@ describe('isolated painting stays inside its object', () => {
     expect(resolveFloorRegion3D(press, element, camera)).toBeNull()
   })
 
+  test('an isolated rug on the floor does not open the hidden floor under it', () => {
+    const root = new Group()
+    const level = new Group()
+    root.add(level)
+    // A rug: flat, lying right on the room's floor plane.
+    const elevation = roomFloorElevation(useScene.getState().nodes, zoneId)
+    const rug = new Mesh(new PlaneGeometry(2, 2))
+    rug.rotation.x = -Math.PI / 2
+    rug.position.set(2, elevation, 2)
+    level.add(rug)
+    root.updateMatrixWorld(true)
+    sceneRegistry.nodes.set(LEVEL, level)
+    sceneRegistry.byType.level?.add(LEVEL)
+    sceneRegistry.nodes.set('item_chair_a', rug)
+
+    const camera = new PerspectiveCamera(40, 1, 0.1, 100)
+    camera.position.set(2, 10, 2)
+    camera.lookAt(2, 0, 2)
+    camera.updateMatrixWorld(true)
+    const element = {
+      getBoundingClientRect: () => ({ left: 0, top: 0, width: 100, height: 100 }),
+    } as HTMLElement
+    const press = { clientX: 50, clientY: 50 } as PointerEvent
+    usePaintIsolation.setState({ enabled: true, targetId: 'item_chair_a' as AnyNodeId })
+    expect(resolveFloorRegion3D(press, element, camera)).toBeNull()
+
+    // An isolated object not mounted (yet, or any more) opens nothing either.
+    sceneRegistry.nodes.delete('item_chair_a')
+    expect(resolveFloorRegion3D(press, element, camera)).toBeNull()
+  })
+
   test('an isolated surface 1 cm off its plane still takes a shallow view', () => {
     const root = new Group()
     const level = new Group()
@@ -287,8 +318,10 @@ describe('isolated painting stays inside its object', () => {
 describe('Escape while an object is isolated', () => {
   const realDocument = (globalThis as { document?: unknown }).document
   let overlayOpen = false
+  let drafting = false
   beforeEach(() => {
     overlayOpen = false
+    drafting = false
     ;(globalThis as { document?: unknown }).document = {
       querySelector: () => (overlayOpen ? {} : null),
     }
@@ -306,7 +339,7 @@ describe('Escape while an object is isolated', () => {
 
   test('lets the object go with no paint panel mounted', () => {
     const host = new EventTarget()
-    const release = bindPaintIsolationEscape(host)
+    const release = bindPaintIsolationEscape(host, () => drafting)
     usePaintIsolation.setState({ enabled: true, targetId: 'item_chair' as AnyNodeId })
     expect(pressEscape(host).defaultPrevented).toBe(true)
     expect(usePaintIsolation.getState().targetId).toBeNull()
@@ -315,7 +348,7 @@ describe('Escape while an object is isolated', () => {
 
   test('leaves Escape to an open dialog', () => {
     const host = new EventTarget()
-    const release = bindPaintIsolationEscape(host)
+    const release = bindPaintIsolationEscape(host, () => drafting)
     usePaintIsolation.setState({ enabled: true, targetId: 'item_chair' as AnyNodeId })
     overlayOpen = true
     expect(pressEscape(host).defaultPrevented).toBe(false)
@@ -323,9 +356,19 @@ describe('Escape while an object is isolated', () => {
     release()
   })
 
+  test('leaves Escape to a paint draft in progress, which it cancels', () => {
+    const host = new EventTarget()
+    const release = bindPaintIsolationEscape(host, () => drafting)
+    usePaintIsolation.setState({ enabled: true, targetId: 'item_chair' as AnyNodeId })
+    drafting = true
+    expect(pressEscape(host).defaultPrevented).toBe(false)
+    expect(usePaintIsolation.getState().targetId).toBe('item_chair' as AnyNodeId)
+    release()
+  })
+
   test('does nothing with nothing isolated, so the editor keeps its Escape', () => {
     const host = new EventTarget()
-    const release = bindPaintIsolationEscape(host)
+    const release = bindPaintIsolationEscape(host, () => drafting)
     usePaintIsolation.setState({ enabled: true, targetId: null })
     expect(pressEscape(host).defaultPrevented).toBe(false)
     release()

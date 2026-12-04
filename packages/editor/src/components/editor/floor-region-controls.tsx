@@ -469,6 +469,7 @@ export function resolveFloorRegion3D(
   // Isolated painting shows one object: a floor or ceiling plane counts only
   // where that object's own surface lies under the pointer, never a hidden
   // room's floor that the plane math still reaches.
+  const isolating = painting && usePaintIsolation.getState().targetId !== null
   const isolated = painting ? isolatedPaintObject() : null
   const isolatedHits = isolated
     ? raycaster.intersectObject(isolated, true).filter((hit) => visibleSurface(hit.object))
@@ -487,7 +488,17 @@ export function resolveFloorRegion3D(
         )
       )
         return
-      if (!best || distance < best.distance) best = { room, point: [hit.x, hit.z], distance }
+      if (best && distance >= best.distance) return
+      if (isolating) {
+        // Lining up with the object is not enough: a rug or chair rests at
+        // the hidden floor's height. The region itself must be what is
+        // isolated, as in the plan (an object not mounted yet included).
+        const resolved = room()
+        if (!paintIsolationAllowsFloorRegion(resolved, [hit.x, hit.z], nodes)) return
+        best = { room: () => resolved, point: [hit.x, hit.z], distance }
+        return
+      }
+      best = { room, point: [hit.x, hit.z], distance }
     }
     for (const record of getRoomSelectionIndex(levelId).update(nodes)) {
       const hit = onFloor(ray, roomFloorElevation(nodes, record.zoneId))

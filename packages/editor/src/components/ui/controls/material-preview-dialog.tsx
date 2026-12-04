@@ -571,7 +571,12 @@ export function MaterialPreviewDialog({
   const open = item !== null
   const defaultShape = typeShapes[0] ?? 'sphere'
   useEffect(() => {
-    if (!open) return
+    // However it closed (Use included, which closes it from outside), the
+    // next opening waits for its lighting again before showing the canvas.
+    if (!open) {
+      setReady(false)
+      return
+    }
     setRendererFailed(false)
     setUnavailable([])
     setShape(defaultShape)
@@ -582,10 +587,7 @@ export function MaterialPreviewDialog({
   return (
     <Dialog
       onOpenChange={(open) => {
-        if (!open) {
-          onClose()
-          setReady(false)
-        }
+        if (!open) onClose()
       }}
       open={item !== null}
     >
@@ -663,10 +665,7 @@ export function MaterialPreviewDialog({
             <button
               aria-label="Close preview"
               className="pointer-events-auto flex size-8 shrink-0 items-center justify-center rounded-full bg-black/35 text-white backdrop-blur transition-colors hover:bg-black/55"
-              onClick={() => {
-                onClose()
-                setReady(false)
-              }}
+              onClick={onClose}
               type="button"
             >
               <X className="size-4" />
