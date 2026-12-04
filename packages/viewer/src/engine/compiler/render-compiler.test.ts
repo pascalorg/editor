@@ -1,8 +1,9 @@
-import { expect, test } from 'bun:test'
+import { expect, spyOn, test } from 'bun:test'
 import { sceneRegistry } from '@pascal-app/core'
 import type { PlainMeshPart } from '@pascal-app/core/geometry'
 import {
   BatchedMesh,
+  Box3,
   BoxGeometry,
   DirectionalLight,
   Frustum,
@@ -483,4 +484,182 @@ test('material preview meshes use frustum culling and retain the source receive-
   expect(preview.parent).toBeNull()
   c.clear()
   previewMaterial.dispose()
+})
+
+test('repeated shapes share one draw across nodes within 128 metres', () => {
+  const c = compiler()
+  try {
+    c.apply({
+      revision,
+      upsert: [0, 40, 80, 100, 129].map((x, i) => ({
+        ...entry(i, x),
+        nodeId: `element_${i}`,
+        geometryHash: i % 2 ? 'other-box' : 'box',
+      })),
+    })
+    expect(c.pages.size).toBe(2)
+    const first = c.identity.slots.get(entry(0).key)!
+    expect(c.identity.slots.get(entry(2).key)!.pageId).toBe(first.pageId)
+    const page = c.pages.get(first.pageId)!
+    expect(page.mesh).toBeInstanceOf(BatchedMesh)
+    expect(page.mesh.geometry.attributes.position!.count).toBe((part.positions.length / 3) * 2)
+  } finally {
+    c.clear()
+  }
+})
+
+test('shared-page replacement retains sibling paint and emitter overrides until released', () => {
+  const c = compiler()
+  const paint = material.clone(),
+    emitter = material.clone()
+  emitter.emissive.set('white')
+  try {
+    c.apply({ revision, upsert: [entry(0), entry(1), entry(2)] })
+    c.setOverride(entry(1).address, paint)
+    c.setOverride(entry(2).address, emitter)
+    c.apply({ revision, upsert: [entry(0, 4)] })
+    for (const [i, override] of [
+      [1, paint],
+      [2, emitter],
+    ] as const) {
+      const slot = c.identity.slots.get(entry(i).key)!
+      const page = c.pages.get(slot.pageId)!
+      expect(c.proxy(slot).material).toBe(override)
+      expect((page.mesh as BatchedMesh).getVisibleAt(slot.instanceId)).toBe(false)
+      expect(
+        page.cell.group.children.some(
+          (child) => 'material' in child && child.material === override,
+        ),
+      ).toBe(true)
+      c.setOverride(entry(i).address, null)
+      expect((page.mesh as BatchedMesh).getVisibleAt(slot.instanceId)).toBe(true)
+    }
+  } finally {
+    c.clear()
+    paint.dispose()
+    emitter.dispose()
+  }
+})
+
+test('source scans include root, elevated storey and preview transforms without making proxies', () => {
+  const c = compiler()
+  try {
+    c.apply({ revision, upsert: [entry(0, 2)] })
+    c.root.position.set(10, 20, 30)
+    const storey = c.storeys.get('level_a')!
+    storey.position.y = 12
+    c.preview(entry(0).key, new Matrix4().makeTranslation(3, 4, 5))
+    c.forEachSource('element_table', (source) => {
+      expect(source.bounds.min.toArray()).toEqual([12.5, 35.5, 34.5])
+      expect(source.bounds.max.toArray()).toEqual([13.5, 36.5, 35.5])
+      expect(source.material).toBe(material)
+    })
+    const world = new Box3()
+    c.expandWorldBounds(world)
+    expect(world.max.toArray()).toEqual([13.5, 36.5, 35.5])
+    expect(c.standIns.get('element_table')!.children).toHaveLength(0)
+    expect(c.identity.slots.get(entry(0).key)!.proxy).toBeUndefined()
+  } finally {
+    c.clear()
+  }
+})
+
+for (const interruption of ['load', 'pause', 'throw'] as const) {
+  test(`async page upload stops at the first yield after ${interruption}`, async () => {
+    const c = compiler()
+    c.workers = { run: async () => ({}) }
+    let running = true,
+      yields = 0,
+      now = 0
+    const clock = spyOn(performance, 'now').mockImplementation(() => (now += 10))
+    try {
+      const applied = await c.applyAsync(
+        {
+          revision,
+          upsert: Array.from({ length: 8 }, (_, i) => ({ ...entry(i, i * 200), repeated: true })),
+        },
+        async () => {
+          yields++
+          if (interruption === 'load') {
+            c.expectRevision({ epoch: 'new', sequence: 0 })
+            c.clear()
+          } else {
+            running = false
+            if (interruption === 'throw') throw new Error('upload failed')
+          }
+        },
+        () => running,
+      )
+      expect(applied).toBe(false)
+      expect(yields).toBe(1)
+      expect(c.pages.size).toBe(0)
+      expect(c.cells.size).toBe(0)
+    } finally {
+      clock.mockRestore()
+      c.clear()
+    }
+  })
+}
+
+test('picking and hover outlines work immediately while deferred BVHs are still pending', async () => {
+  const c = compiler()
+  let requested = 0
+  c.workers = {
+    run: async () => {
+      requested++
+      return await new Promise(() => {})
+    },
+  }
+  try {
+    await c.applyAsync({ revision, upsert: [entry(0), entry(1)] })
+    expect(requested).toBe(1)
+    const proxy = c.outline(entry(0).address)[0]!
+    expect(proxy.geometry.boundsTree).toBeUndefined()
+    const hit = c.pick(new Raycaster(new Vector3(0, 0, 5), new Vector3(0, 0, -1)))[0]!
+    expect(hit.distance).toBeCloseTo(4.5)
+    expect(hit.object).toBe(proxy)
+    expect(hit.object.userData.subId).toBe(entry(0).address)
+  } finally {
+    c.clear()
+  }
+})
+
+test('daylight glass scans flag compiled materials without materializing stand-ins', async () => {
+  const { flagRoomGlass } = await import('../../lib/daylight/material-events')
+  const c = compiler(),
+    glass = material.clone()
+  try {
+    c.apply({
+      revision,
+      upsert: [{ ...entry(0), material: glass, part: { ...part, materialSlot: 'glass' } }],
+    })
+    const standIn = c.standIns.get('element_table')!
+    flagRoomGlass(standIn)
+    expect(glass.userData.isGlass).toBe(true)
+    expect(standIn.children).toHaveLength(0)
+    expect(c.identity.slots.get(entry(0).key)!.proxy).toBeUndefined()
+  } finally {
+    c.clear()
+    glass.dispose()
+  }
+})
+
+test('budgeted page uploads let other task work run before publication', async () => {
+  const { postTask } = await import('../../lib/yield-task')
+  const c = compiler()
+  c.workers = { run: async () => ({}) }
+  let now = 0,
+    taskRan = false
+  const clock = spyOn(performance, 'now').mockImplementation(() => (now += 10))
+  try {
+    postTask(() => {
+      taskRan = true
+    })
+    await c.applyAsync({ revision, upsert: [entry(0), entry(1, 200)] })
+    expect(taskRan).toBe(true)
+    expect(c.pages.size).toBe(2)
+  } finally {
+    clock.mockRestore()
+    c.clear()
+  }
 })

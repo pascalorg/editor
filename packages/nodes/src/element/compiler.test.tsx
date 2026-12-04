@@ -1,4 +1,4 @@
-import { expect, jest, test } from 'bun:test'
+import { expect, jest, spyOn, test } from 'bun:test'
 import {
   BuildingNode,
   ElementNode,
@@ -683,3 +683,86 @@ test.each(['placement', 'part'] as const)(
     }
   },
 )
+
+test('cheap main-thread and worker routing publish identical geometry and material slots', async () => {
+  jest.useRealTimers()
+  const original = elementRenderDefinition.compiledGeometry!
+  let now = 0,
+    cost = 0.25,
+    localBuilds = 0,
+    workerJobs = 0
+  const ready: Promise<void>[] = []
+  const clock = spyOn(performance, 'now').mockImplementation(() => now)
+  registerNode({
+    ...elementRenderDefinition,
+    compiledGeometry: {
+      ...original,
+      build: (input) => {
+        localBuilds++
+        const result = original.build(input)
+        now += cost
+        return result
+      },
+      createWorker: () => {
+        const worker = new Worker(new URL('../shared/geometry.worker.ts', import.meta.url))
+        ready.push(
+          new Promise((resolve) =>
+            worker.addEventListener('message', (event) => {
+              if (event.data.hello) resolve()
+            }),
+          ),
+        )
+        const post = worker.postMessage.bind(worker)
+        worker.postMessage = (message, options) => {
+          if (message.kind === 'job') workerJobs++
+          post(message, options)
+        }
+        return worker
+      },
+    },
+  })
+  const node = ElementNode.parse({
+    id: 'element_route',
+    containedIn: null,
+    bimClass: 'building-element-proxy',
+    shapeSource: { kind: 'recipe', recipeId: 'pascal:box', version: 1 },
+  })
+  useScene.setState({ nodes: { [node.id]: node }, rootNodeIds: [node.id] })
+  const { engine } = await createTestEngine({ paused: true, externalLoop: true })
+  const renderer = await create(<ViewerIsland engine={engine} drivesFrames={false} paused />)
+  const settle = () => engine.documentCompiler!.settle(() => Promise.resolve())
+  const geometry = () =>
+    [...engine.compiler.identity.slots.values()].map(({ primitive: p }) => ({
+      part: { ...p.part, bufferHash: undefined },
+      matrix: p.matrix.toArray(),
+      address: p.address,
+      hash: p.geometryHash,
+      color: (p.material as MeshStandardMaterial).color.getHexString(),
+    }))
+  try {
+    await act(settle)
+    await Promise.all(ready)
+    const expected = geometry()
+    expect(expected.length).toBeGreaterThan(0)
+    const initialBuilds = localBuilds
+    engine.documentCompiler!.invalidateNode(node.id)
+    await act(settle)
+    expect(localBuilds).toBe(initialBuilds + 1)
+    expect(workerJobs).toBe(0)
+    expect(geometry()).toEqual(expected)
+    cost = 40
+    engine.documentCompiler!.invalidateNode(node.id)
+    await act(settle)
+    const beforeWorker = localBuilds
+    engine.documentCompiler!.invalidateNode(node.id)
+    await act(settle)
+    expect(workerJobs).toBeGreaterThan(0)
+    expect(localBuilds).toBe(beforeWorker)
+    expect(geometry()).toEqual(expected)
+  } finally {
+    await renderer.unmount()
+    await engine.dispose()
+    clock.mockRestore()
+    jest.useFakeTimers()
+  }
+}, 15000)

@@ -299,7 +299,12 @@ export class ViewerEngine implements ViewerEngineContract {
     // (hidden, or driven by its host) compiles on the frames and flushes it is given.
     const compiler = new DocumentCompiler(this.compiler, document, {
       ...adapter,
-      continueOnTasks: () => !this.paused && !this.disposed,
+      continueOnTasks: () =>
+        !this.paused &&
+        !this.disposed &&
+        !this.externalLoop &&
+        !this.deviceLost &&
+        globalThis.document?.visibilityState !== 'hidden',
     })
     this.documentCompiler = compiler
     const stops = [

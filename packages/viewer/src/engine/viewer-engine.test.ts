@@ -725,3 +725,59 @@ test('custom render pipelines retain cells for capture cameras even when a pass 
     material.dispose()
   }
 })
+
+for (const suspended of ['paused', 'hidden', 'external', 'lost'] as const) {
+  test(`compiler task continuations stop when the engine becomes ${suspended}`, async () => {
+    const { ElementNode } = await import('@pascal-app/core')
+    const document = new SceneDocument()
+    document.transact({ origin: 'local', history: 'record' }, (tx) =>
+      tx.createNodes([
+        {
+          node: ElementNode.parse({
+            id: 'element_task',
+            containedIn: null,
+            bimClass: 'building-element-proxy',
+          }),
+        },
+      ]),
+    )
+    const active = losableDevice()
+    const canvas = createCanvas()
+    const renderer = createMockRenderer(canvas, {
+      backend: { isWebGPUBackend: true, device: active.device },
+    })
+    const engine = await createViewerEngine({
+      ...baseOptions(canvas, () => renderer),
+      backend: 'webgpu',
+      gpu: gpuFor(active.device),
+    })
+    let builds = 0
+    const detach = engine.compileDocument(document, {
+      owns: () => true,
+      preview: () => null,
+      changed: () => {},
+      build: () => {
+        builds++
+        return { primitives: [], dependencies: [] }
+      },
+    })
+    try {
+      engine.documentCompiler!.invalidateAll()
+      if (suspended === 'paused') engine.setPaused(true)
+      if (suspended === 'external') engine.setExternalLoop(true)
+      if (suspended === 'hidden') Object.assign(fakeDocument, { visibilityState: 'hidden' })
+      if (suspended === 'lost') {
+        active.lose('test loss')
+        await Promise.resolve()
+      }
+      await new Promise((resolve) => setTimeout(resolve, 20))
+      expect(builds).toBe(0)
+      await engine.documentCompiler!.flush(Infinity)
+      expect(builds).toBe(1)
+    } finally {
+      detach()
+      await engine.dispose()
+      document.dispose()
+    }
+  })
+}

@@ -287,8 +287,7 @@ export function Lights() {
         }
         // Every compiled node has a registered stand-in, so the pages' world bounds are the
         // union of their parts: one box per page instead of one per part.
-        for (const compiler of compilers)
-          for (const page of compiler.pages.values()) box.union(page.bounds)
+        for (const compiler of compilers) compiler.expandWorldBounds(box)
         // Baked artifacts stay out of the registry: frame their shadow casters instead.
         if (box.isEmpty() && daylightShadow) expandByShadowCasters(state.scene, box)
         box.getBoundingSphere(boundsSphere.current)

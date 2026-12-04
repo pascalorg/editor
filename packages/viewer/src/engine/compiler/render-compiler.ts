@@ -480,7 +480,11 @@ export class RenderCompiler {
       )
   }
 
-  async applyAsync(patch: CompilerPatch, yieldUpload?: () => Promise<void>): Promise<boolean> {
+  async applyAsync(
+    patch: CompilerPatch,
+    yieldUpload?: () => Promise<void>,
+    canContinue: () => boolean = () => true,
+  ): Promise<boolean> {
     const workers = this.workers
     if (!workers || workers.available === false) return this.apply(patch)
     const changed = this.stagePatch(patch)
@@ -510,6 +514,7 @@ export class RenderCompiler {
         }),
       )
       if (
+        !canContinue() ||
         !(
           patch.revision.epoch === this.revision.epoch &&
           patch.revision.sequence === this.revision.sequence
@@ -538,6 +543,14 @@ export class RenderCompiler {
           // interleaves, but idle time keeps building.
           if (performance.now() - started >= PAGE_TASK_MS || bytes >= 2 * 1024 * 1024) {
             await (yieldUpload?.() ?? yieldTask())
+            if (
+              !canContinue() ||
+              patch.revision.epoch !== this.revision.epoch ||
+              patch.revision.sequence !== this.revision.sequence
+            ) {
+              this.stats.rejectedResults++
+              return false
+            }
             started = performance.now()
             bytes = 0
           }
@@ -565,7 +578,8 @@ export class RenderCompiler {
         this.collectShapes()
       }
     } catch (error) {
-      if (error instanceof Error && error.name === 'StaleWorkerResultError') return false
+      if (!canContinue() || (error instanceof Error && error.name === 'StaleWorkerResultError'))
+        return false
       return this.apply(patch)
     }
   }
@@ -592,7 +606,6 @@ export class RenderCompiler {
           proxies.set(key, proxy)
         }
         this.identity.delete(key)
-        this.overrides.delete(key)
         if (--this.shapes.get(entry.geometryHash)!.users === 0)
           this.unusedShapes.add(entry.geometryHash)
       }
@@ -855,6 +868,17 @@ export class RenderCompiler {
       for (const id of this.storeyNodes.get(storey) ?? []) this.syncStandIn(id)
   }
 
+  /** Page bounds are in storey space, including live preview poses. */
+  expandWorldBounds(target: Box3): void {
+    const world = new Box3()
+    for (const page of this.pages.values()) {
+      const storey = page.cell.group.parent
+      if (!storey) continue
+      storey.updateWorldMatrix(true, false)
+      target.union(world.copy(page.bounds).applyMatrix4(storey.matrixWorld))
+    }
+  }
+
   /**
    * A node's compiled parts without materializing proxies: scene-wide scans (glass flags,
    * shadow bounds) read these, since materializing every stand-in costs a mesh per part.
@@ -866,12 +890,18 @@ export class RenderCompiler {
     for (const key of this.identity.nodes.get(nodeId) ?? []) {
       const primitive = this.identity.slots.get(key)?.primitive
       if (!primitive) continue
+      const matrix = (this.previews.get(key) ?? primitive.matrix).clone()
+      const storey = this.storeys.get(primitive.storeyId)
+      if (storey) {
+        storey.updateWorldMatrix(true, false)
+        matrix.premultiply(storey.matrixWorld)
+      }
       callback({
         slotId: Object.hasOwn(primitive.part.metadata ?? {}, 'slotId')
           ? primitive.part.metadata!.slotId
           : primitive.part.materialSlot,
         material: this.overrides.get(key) ?? primitive.material,
-        bounds: bounds(primitive.part, this.previews.get(key) ?? primitive.matrix),
+        bounds: bounds(primitive.part, matrix),
       })
     }
   }

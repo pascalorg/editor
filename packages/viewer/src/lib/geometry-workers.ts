@@ -74,9 +74,13 @@ export function connectGeometryWorkers(document: SceneDocument, wake: () => void
           ticket.output = output
           wake()
         },
-        () => {
+        (error) => {
           if (requests.get(id) !== ticket) return
-          if (document.revision() !== revision) requests.delete(id)
+          if (
+            document.revision() !== revision ||
+            (error instanceof Error && error.name === 'StaleWorkerResultError')
+          )
+            requests.delete(id)
           else ticket.failed = true
           wake()
         },

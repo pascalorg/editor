@@ -1,4 +1,4 @@
-import { expect, test } from 'bun:test'
+import { expect, spyOn, test } from 'bun:test'
 import { BuildingNode } from '../schema/nodes/building'
 import { ElementNode } from '../schema/nodes/element'
 import { LevelNode } from '../schema/nodes/level'
@@ -130,6 +130,9 @@ test('pool rejects a queued result after a revision changes and bounds concurren
 function controlledWorker() {
   const listeners = new Map<string, ((event: MessageEvent & Event) => void)[]>()
   let dead = false
+  const posted: DocumentWorkerMessage<{}>[] = []
+  let holdResults = false
+  const held: unknown[] = []
   let dropPatch = false
   let throwPost = false
   const emit = (type: string, data?: unknown) => {
@@ -139,13 +142,16 @@ function controlledWorker() {
     (document) => ({ json: JSON.stringify(document.snapshot()), nodeCount: document.nodeCount }),
     (result) =>
       queueMicrotask(() => {
-        if (!dead) emit('message', result)
+        if (dead) return
+        if (holdResults && result.id !== 0) held.push(result)
+        else emit('message', result)
       }),
   )
   const port: DocumentWorkerPort = {
     postMessage(message) {
       if (throwPost) throw new Error('post denied')
       const msg = message as DocumentWorkerMessage<{}>
+      posted.push(msg)
       if (dropPatch && msg.kind === 'patch') {
         dropPatch = false
         return
@@ -163,6 +169,14 @@ function controlledWorker() {
   }
   return {
     port,
+    posted,
+    holdResults: () => {
+      holdResults = true
+    },
+    releaseResults: () => {
+      holdResults = false
+      for (const result of held.splice(0)) emit('message', result)
+    },
     crash: () => emit('error'),
     missPatch: () => {
       dropPatch = true
@@ -218,6 +232,7 @@ test('missed worker patches reseed from the current snapshot', async () => {
       document.transact({ origin: 'local', history: 'record' }, (tx) =>
         tx.updateNode('element_active', { name }),
       )
+    await expect(serializer.checkpoint()).rejects.toBeInstanceOf(StaleWorkerResultError)
     expect((await serializer.checkpoint()).json).toBe(JSON.stringify(document.snapshot()))
     const completed = serializer.pool.stats.completedJobs
     expect((await serializer.checkpoint()).json).toBe(JSON.stringify(document.snapshot()))
@@ -365,5 +380,115 @@ test('a worker receives later jobs before its earlier results are read', async (
     expect(await Promise.all(results)).toEqual([2, 4, 6])
   } finally {
     pool.dispose()
+  }
+})
+
+test('a missed patch releases the whole pipeline and coalesces recovery across workers', async () => {
+  const document = new SceneDocument(scene())
+  const workers = [controlledWorker(), controlledWorker()]
+  let index = 0
+  const pool = new DocumentWorkerPool<{}, { json: string }>(
+    document,
+    () => workers[index++]!.port,
+    2,
+  )
+  try {
+    await pool.run({})
+    for (const worker of workers) {
+      worker.holdResults()
+      worker.missPatch()
+    }
+    document.transact({ origin: 'local', history: 'record' }, (tx) =>
+      tx.updateNode('element_active', { name: 'missed' }),
+    )
+    const outcomes = await Promise.all(
+      Array.from({ length: 32 }, () => pool.run({}).catch((error) => error)),
+    )
+    expect(outcomes.every((error) => error instanceof StaleWorkerResultError)).toBe(true)
+    expect(pool.pending).toBe(0)
+    for (const worker of workers) worker.releaseResults()
+    expect(JSON.parse((await pool.run({})).json).nodes.element_active.name).toBe('missed')
+    for (const worker of workers)
+      expect(worker.posted.filter((message) => message.kind === 'begin')).toHaveLength(2)
+  } finally {
+    pool.dispose()
+  }
+})
+
+test('worker stale exceptions retain their type even at the current revision', async () => {
+  const document = new SceneDocument(scene())
+  const listeners: ((event: MessageEvent) => void)[] = []
+  const handler = createDocumentWorkerHandler(
+    () => {
+      throw new StaleWorkerResultError()
+    },
+    (result) => {
+      queueMicrotask(() =>
+        listeners.forEach((listener) => {
+          listener({ data: result } as MessageEvent)
+        }),
+      )
+    },
+  )
+  const pool = new DocumentWorkerPool(
+    document,
+    () => ({
+      postMessage: (message) =>
+        queueMicrotask(() => handler(message as DocumentWorkerMessage<unknown>)),
+      addEventListener: (type, listener) => {
+        if (type === 'message') listeners.push(listener as (event: MessageEvent) => void)
+      },
+      terminate() {},
+    }),
+    1,
+  )
+  try {
+    await expect(pool.run({})).rejects.toBeInstanceOf(StaleWorkerResultError)
+    expect(pool.pending).toBe(0)
+  } finally {
+    pool.dispose()
+  }
+})
+
+test('snapshot streaming yields on elapsed work before sending the remaining nodes', async () => {
+  const sample = scene()
+  const nodes = Object.fromEntries(
+    Array.from({ length: 256 }, (_, i) => {
+      const node = ElementNode.parse({
+        id: `element_seed${i}`,
+        containedIn: null,
+        bimClass: 'building-element-proxy',
+      })
+      return [node.id, node]
+    }),
+  )
+  const document = new SceneDocument({ ...sample, nodes, rootNodeIds: [] })
+  const worker = controlledWorker()
+  let now = 0
+  const time = spyOn(performance, 'now').mockImplementation(() => now)
+  const post = worker.port.postMessage.bind(worker.port)
+  worker.port.postMessage = (message) => {
+    post(message)
+    now += 2
+  }
+  const resumes: (() => void)[] = []
+  const pool = new DocumentWorkerPool(
+    document,
+    () => worker.port,
+    1,
+    () => new Promise((resolve) => resumes.push(resolve)),
+  )
+  try {
+    expect(resumes).toHaveLength(1)
+    expect(worker.posted.some((message) => message.kind === 'ready')).toBe(false)
+    while (!pool.ready) {
+      resumes.shift()?.()
+      for (let i = 0; i < 10; i++) await Promise.resolve()
+    }
+    expect(worker.posted.filter((message) => message.kind === 'nodes')).toHaveLength(4)
+    await pool.run({})
+  } finally {
+    pool.dispose()
+    time.mockRestore()
   }
 })

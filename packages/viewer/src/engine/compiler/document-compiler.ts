@@ -1,4 +1,4 @@
-import type { DocumentCommit, SceneDocument } from '@pascal-app/core/document'
+import type { DocumentCommit, Revision, SceneDocument } from '@pascal-app/core/document'
 import type { AnyNode, AnyNodeId } from '@pascal-app/core/schema'
 import type { Matrix4 } from 'three'
 import { postTask } from '../../lib/yield-task'
@@ -44,7 +44,7 @@ export class DocumentCompiler {
   private flying = 0
   private readonly ready = new Map<
     AnyNodeId,
-    { rows: Set<number> | null; built?: CompilerBuild; error?: unknown }
+    { rows: Set<number> | null; revision: Revision; built?: CompilerBuild; error?: unknown }
   >()
   private readonly stops: (() => void)[]
   private readySince = 0
@@ -252,6 +252,7 @@ export class DocumentCompiler {
         }
         if (remaining.size) this.pending.set(id, remaining)
       }
+      const revision = this.document.revision()
       try {
         const built =
           node && this.adapter.owns(node)
@@ -259,7 +260,6 @@ export class DocumentCompiler {
             : undefined
         if (built instanceof Promise) {
           const ticket = {}
-          const revision = this.document.revision()
           const generation = this.generations.get(id)
           let builds = this.inFlight.get(id)
           if (!builds) {
@@ -280,7 +280,7 @@ export class DocumentCompiler {
               (result.error instanceof Error && result.error.name === 'StaleWorkerResultError')
             )
               this.dirty(id, rows ?? undefined)
-            else this.addReady(id, rows, result)
+            else this.addReady(id, rows, revision, result)
             this.schedule()
             this.adapter.wake?.()
           }
@@ -292,9 +292,9 @@ export class DocumentCompiler {
           void task.finally(() => this.builds.delete(task))
           continue
         }
-        this.addReady(id, rows, { built })
+        this.addReady(id, rows, revision, { built })
       } catch (error) {
-        this.addReady(id, rows, { error })
+        this.addReady(id, rows, revision, { error })
       }
     }
     return false
@@ -304,12 +304,13 @@ export class DocumentCompiler {
   private addReady(
     id: AnyNodeId,
     rows: Set<number> | null,
+    revision: Revision,
     result: { built?: CompilerBuild; error?: unknown },
   ): void {
     if (!this.ready.size) this.readySince = performance.now()
     const previous = this.ready.get(id)
     if (!previous?.rows || !rows) {
-      this.ready.set(id, { rows, ...result })
+      this.ready.set(id, { rows, revision, ...result })
       return
     }
     for (const row of rows) previous.rows.add(row)
@@ -334,7 +335,8 @@ export class DocumentCompiler {
     const run = () => {
       if (this.scheduledAt !== due) return
       this.scheduledAt = undefined
-      if (!this.disposed) void this.flush()
+      if (!this.disposed && this.adapter.continueOnTasks?.() !== false)
+        void this.flush().catch(() => this.adapter.wake?.())
     }
     if (delayMs > 0) setTimeout(run, delayMs)
     else postTask(run)
@@ -358,6 +360,16 @@ export class DocumentCompiler {
   private async flushOnce(budgetMs: number): Promise<void> {
     if (this.applying) return
     if (!this.pending.size && !this.ready.size) return
+    const allowSuspended = this.adapter.continueOnTasks?.() === false
+    const canContinue = () =>
+      !this.disposed && (allowSuspended || this.adapter.continueOnTasks?.() !== false)
+    // Results retain the document stamp they were built against, including dependencies that
+    // have not been published yet. Never relabel held geometry with a newer revision.
+    for (const [id, result] of this.ready) {
+      const current = this.document.revision()
+      if (result.revision.epoch !== current.epoch || result.revision.sequence !== current.sequence)
+        this.dirty(id, result.rows ?? undefined)
+    }
     const started = performance.now()
     // Without workers every build is synchronous: keep each apply small.
     const capped = !this.compiler.workers
@@ -368,7 +380,7 @@ export class DocumentCompiler {
     }
     // Worker results publish together: an apply rebuilds every page it touches as new meshes
     // (and new pipelines), so publishing results one by one rebuilds the same filling pages.
-    if (!capped && (this.inFlight.size || more)) {
+    if (!capped && !allowSuspended && (this.inFlight.size || more)) {
       const waited = performance.now() - this.readySince
       if (waited < BATCH_WAIT_MS) {
         this.schedule(more === 'budget' ? 0 : BATCH_WAIT_MS - waited)
@@ -441,20 +453,17 @@ export class DocumentCompiler {
     try {
       const patch = { revision: this.document.revision(), remove, upsert }
       this.activeApply = this.compiler.workers
-        ? this.compiler.applyAsync(patch, this.uploadYield)
+        ? this.compiler.applyAsync(patch, this.uploadYield, canContinue)
         : undefined
       const applied = this.activeApply ? await this.activeApply : this.compiler.apply(patch)
-      this.activeApply = undefined
       if (!applied) {
-        this.applying = false
-        for (const [id, rows] of pending) this.dirty(id, rows ?? undefined)
+        if (!this.disposed && applyingRevision.epoch === this.document.revision().epoch)
+          for (const [id, rows] of pending) this.dirty(id, rows ?? undefined)
         this.adapter.wake?.()
         return
       }
     } catch (error) {
-      this.activeApply = undefined
-      this.applying = false
-      if (this.disposed) return
+      if (this.disposed || applyingRevision.epoch !== this.document.revision().epoch) return
       if (
         applyingRevision !== this.document.revision() ||
         (error instanceof Error && error.name === 'StaleWorkerResultError')
@@ -472,8 +481,10 @@ export class DocumentCompiler {
         ]),
         upsert: [],
       })
+    } finally {
+      this.activeApply = undefined
+      this.applying = false
     }
-    this.applying = false
     for (const [id, addresses] of addressesAfter) {
       if (addresses && !failed.has(id)) this.rowAddresses.set(id, addresses)
       else this.rowAddresses.delete(id)

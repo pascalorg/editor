@@ -214,7 +214,12 @@ test('worker builds publish as one batch, and builds keep starting while an appl
   const pagesHeld = new Promise<void>((resolve) => {
     releasePages = resolve
   })
-  compiler.workers = { run: async () => (await pagesHeld, {}) }
+  compiler.workers = {
+    run: async () => {
+      await pagesHeld
+      return {}
+    },
+  }
   let applies = 0
   const applyAsync = compiler.applyAsync.bind(compiler)
   compiler.applyAsync = (...args) => {
@@ -282,5 +287,247 @@ test('worker builds publish as one batch, and builds keep starting while an appl
     expect(compiler.identity.nodes.size).toBe(4)
   } finally {
     adapter.dispose()
+  }
+})
+
+function heldFixture(count = 2) {
+  const doc = new SceneDocument()
+  doc.transact(meta, (tx) =>
+    tx.createNodes(
+      Array.from({ length: count }, (_, i) => ({
+        node: ElementNode.parse({
+          id: `element_hold${i}`,
+          containedIn: null,
+          bimClass: 'building-element-proxy',
+        }),
+      })),
+    ),
+  )
+  const compiler = new RenderCompiler(new Group())
+  compiler.workers = { ready: false, run: async () => ({}) }
+  const releases: (() => void)[] = []
+  let held = true,
+    running = true,
+    builds = 0
+  const adapter = new DocumentCompiler(compiler, doc, {
+    owns: (node) => node.type === 'element',
+    preview: () => null,
+    changed: () => {},
+    continueOnTasks: () => running,
+    build: (node, rows) => {
+      builds++
+      const built: CompilerBuild = {
+        dependencies: ['material:mat_hold', 'level_hold', 'element_host'],
+        primitives: (rows ?? [0]).map((i) => ({
+          key: `${node.id}#${i}`,
+          address: `${node.id}#${i}`,
+          nodeId: node.id,
+          storeyId: '',
+          geometryHash: 'box',
+          material,
+          repeated: true,
+          matrix: new Matrix4().makeTranslation(doc.revision().sequence, 0, 0),
+          part: {
+            partId: 'body',
+            materialSlot: 'body',
+            positions: box.attributes.position!.array as Float32Array,
+            normals: box.attributes.normal!.array as Float32Array,
+            indices: box.index!.array as Uint16Array,
+            bounds: [-0.5, -0.5, -0.5, 0.5, 0.5, 0.5],
+          },
+        })),
+      }
+      return held
+        ? new Promise<CompilerBuild>((resolve) => releases.push(() => resolve(built)))
+        : built
+    },
+  })
+  return {
+    doc,
+    compiler,
+    adapter,
+    releases,
+    builds: () => builds,
+    immediate: () => {
+      held = false
+    },
+    pause: () => {
+      running = false
+    },
+    dispose: () => {
+      adapter.dispose()
+      doc.dispose()
+    },
+  }
+}
+
+for (const edit of ['material', 'ancestor', 'host', 'undo'] as const) {
+  test(`held geometry rebuilds after a ${edit} change before its first publication`, async () => {
+    const f = heldFixture()
+    try {
+      await f.adapter.flush(Infinity)
+      f.releases.shift()!()
+      await Promise.resolve()
+      await f.adapter.flush()
+      expect(f.compiler.identity.nodes.size).toBe(0)
+      if (edit === 'material' || edit === 'undo') {
+        f.doc.transact(meta, (tx) =>
+          tx.addSceneMaterial({ id: 'mat_hold', name: 'held', material: { color: '#ff0000' } }),
+        )
+        if (edit === 'undo') f.doc.history.undo()
+      } else {
+        const { LevelNode } = await import('@pascal-app/core')
+        f.doc.transact(meta, (tx) =>
+          tx.createNodes([
+            {
+              node:
+                edit === 'ancestor'
+                  ? LevelNode.parse({ id: 'level_hold', height: 10 })
+                  : ElementNode.parse({
+                      id: 'element_host',
+                      containedIn: null,
+                      bimClass: 'building-element-proxy',
+                    }),
+            },
+          ]),
+        )
+      }
+      f.immediate()
+      for (const release of f.releases.splice(0)) release()
+      await f.adapter.settle()
+      expect(f.builds()).toBeGreaterThan(2)
+      for (const slot of f.compiler.identity.slots.values())
+        expect(slot.primitive.matrix.elements[12]).toBe(f.doc.revision().sequence)
+    } finally {
+      f.dispose()
+    }
+  })
+}
+
+test('finished geometry publishes by the hold deadline even when a sibling never finishes', async () => {
+  const f = heldFixture()
+  try {
+    await f.adapter.flush(Infinity)
+    f.releases.shift()!()
+    await Promise.resolve()
+    await f.adapter.flush()
+    expect(f.compiler.identity.nodes.size).toBe(0)
+    await new Promise((resolve) => setTimeout(resolve, 700))
+    expect(f.compiler.identity.nodes.has('element_hold0')).toBe(true)
+  } finally {
+    f.dispose()
+  }
+})
+
+test('paused explicit flush publishes ready work without waiting for a background task', async () => {
+  const f = heldFixture()
+  try {
+    await f.adapter.flush(Infinity)
+    f.releases.shift()!()
+    await Promise.resolve()
+    f.pause()
+    await f.adapter.flush()
+    expect(f.compiler.identity.nodes.has('element_hold0')).toBe(true)
+  } finally {
+    f.dispose()
+  }
+})
+
+test('a queued continuation rechecks suspension before dispatching', async () => {
+  const f = heldFixture(1)
+  try {
+    f.adapter.invalidateAll()
+    f.pause()
+    await new Promise((resolve) => setTimeout(resolve, 20))
+    expect(f.builds()).toBe(0)
+    f.immediate()
+    await f.adapter.flush(Infinity)
+    expect(f.builds()).toBe(1)
+  } finally {
+    f.dispose()
+  }
+})
+
+test('worker row slices merge into one publication without lost placements', async () => {
+  const f = heldFixture(1)
+  try {
+    f.doc.transact(meta, (tx) =>
+      tx.updateNode('element_hold0', {
+        placements: {
+          generator: { kind: 'explicit' },
+          rows: Array.from({ length: 1100 }, (_, i) => ({
+            placementId: `${i}`,
+            pose: [0, 0, 0, 0, 0, 0],
+          })),
+        },
+      }),
+    )
+    await f.adapter.flush(Infinity)
+    expect(f.releases).toHaveLength(3)
+    for (const release of f.releases.splice(0)) release()
+    await Promise.resolve()
+    await f.adapter.flush(Infinity)
+    expect(f.compiler.identity.slots.size).toBe(1100)
+    expect(f.adapter.pendingCount).toBe(0)
+  } finally {
+    f.dispose()
+  }
+})
+
+test('legacy synchronous dispatch is bounded to 128 nodes per flush', async () => {
+  const f = heldFixture(300)
+  try {
+    f.compiler.workers = undefined
+    f.immediate()
+    f.pause()
+    await f.adapter.flush(Infinity)
+    expect(f.builds()).toBe(128)
+    expect(f.compiler.identity.nodes.size).toBe(128)
+    await f.adapter.settle()
+    expect(f.compiler.identity.nodes.size).toBe(300)
+  } finally {
+    f.dispose()
+  }
+})
+
+test('load during publication never requeues the previous epoch and apply errors release the flag', async () => {
+  const f = heldFixture(1)
+  try {
+    f.immediate()
+    let release!: (applied: boolean) => void
+    const original = f.compiler.applyAsync.bind(f.compiler)
+    f.compiler.applyAsync = () =>
+      new Promise((resolve) => {
+        release = resolve
+      })
+    const publication = f.adapter.flush(Infinity)
+    f.doc.load({ ...f.doc.snapshot(), nodes: {}, rootNodeIds: [] })
+    release(false)
+    await publication
+    expect(f.adapter.pendingCount).toBe(0)
+    expect(f.compiler.cells.size).toBe(0)
+    f.compiler.applyAsync = original
+    f.doc.load({
+      ...f.doc.snapshot(),
+      nodes: {
+        element_new: ElementNode.parse({
+          id: 'element_new',
+          containedIn: null,
+          bimClass: 'building-element-proxy',
+        }),
+      },
+      rootNodeIds: [],
+    })
+    f.compiler.applyAsync = async () => {
+      throw new Error('upload')
+    }
+    await f.adapter.flush(Infinity)
+    expect(f.adapter.census().applying).toBe(false)
+    f.compiler.applyAsync = original
+    f.adapter.invalidateAll()
+    await f.adapter.settle()
+    expect(f.compiler.identity.nodes.has('element_new')).toBe(true)
+  } finally {
+    f.dispose()
   }
 })

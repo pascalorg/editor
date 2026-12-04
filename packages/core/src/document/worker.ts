@@ -12,7 +12,7 @@ export interface DocumentWorkerPort {
 }
 export type DocumentWorkerMessage<I> =
   | { kind: 'hello' }
-  | { kind: 'begin'; snapshot: Omit<SceneSnapshot, 'nodes'> }
+  | { kind: 'begin'; snapshot: Omit<SceneSnapshot, 'nodes'>; generation: number }
   | { kind: 'nodes'; nodes: AnyNode[] }
   | {
       kind: 'rows'
@@ -29,6 +29,8 @@ export type DocumentWorkerResult<O> = {
   /** Worker time spent building the output, for pool stats. */
   ms?: number
   error?: string
+  errorName?: string
+  generation?: number
   reseed?: boolean
   /** Answers `hello`: the worker script evaluated and its handler is listening. */
   hello?: true
@@ -53,13 +55,22 @@ export const documentWorkerCount = (cores = 4): number =>
 /** Runs inside a worker. The document is fed once, then only exact committed writes cross over. */
 export function createDocumentWorkerHandler<I, O>(
   build: (document: SceneDocument, input: I) => O,
-  send: (result: DocumentWorkerResult<O>, transfer: Transferable[]) => void,
+  deliver: (result: DocumentWorkerResult<O>, transfer: Transferable[]) => void,
   transfer: (output: O) => Transferable[] = () => [],
 ): (message: DocumentWorkerMessage<I>) => void {
   const document = new SceneDocument()
   let snapshot: SceneSnapshot | undefined
   let revision: Revision | undefined
   let failure: string | undefined
+  let generation = 0
+  let reseedRequested = false
+  const send = (result: DocumentWorkerResult<O>, transfers: Transferable[]) =>
+    deliver({ ...result, generation }, transfers)
+  const requestReseed = (revision: Revision, error: string) => {
+    if (reseedRequested) return
+    reseedRequested = true
+    send({ id: 0, revision, error, reseed: true }, [])
+  }
   return (message) => {
     try {
       switch (message.kind) {
@@ -67,6 +78,8 @@ export function createDocumentWorkerHandler<I, O>(
           send({ id: 0, revision: revision ?? { epoch: '', sequence: 0 }, hello: true }, [])
           break
         case 'begin':
+          generation = message.generation
+          reseedRequested = false
           snapshot = { ...message.snapshot, nodes: {} }
           revision = undefined
           failure = undefined
@@ -96,15 +109,7 @@ export function createDocumentWorkerHandler<I, O>(
           break
         case 'job': {
           if (failure || !revision || !sameRevision(revision, message.revision)) {
-            send(
-              {
-                id: 0,
-                revision: message.revision,
-                error: failure ?? 'Missed document patch',
-                reseed: true,
-              },
-              [],
-            )
+            requestReseed(message.revision, failure ?? 'Missed document patch')
             throw new StaleWorkerResultError()
           }
           const start = performance.now()
@@ -117,18 +122,27 @@ export function createDocumentWorkerHandler<I, O>(
     } catch (error) {
       const reason = error instanceof Error ? error.message : String(error)
       if (message.kind === 'job')
-        send({ id: message.id, revision: message.revision, error: reason }, [])
-      else {
-        failure = reason
         send(
           {
-            id: 0,
-            revision: revision ?? { epoch: '', sequence: 0 },
+            id: message.id,
+            revision: message.revision,
             error: reason,
-            reseed: message.kind === 'patch',
+            errorName: error instanceof Error ? error.name : undefined,
           },
           [],
         )
+      else {
+        failure = reason
+        if (message.kind === 'patch') requestReseed(revision ?? { epoch: '', sequence: 0 }, reason)
+        else
+          send(
+            {
+              id: 0,
+              revision: revision ?? { epoch: '', sequence: 0 },
+              error: reason,
+            },
+            [],
+          )
       }
     }
   }
@@ -156,7 +170,8 @@ const channel = typeof MessageChannel === 'undefined' ? undefined : new MessageC
 const resumes: (() => void)[] = []
 if (channel) {
   channel.port1.onmessage = () => {
-    for (const resume of resumes.splice(0)) resume()
+    resumes.shift()?.()
+    if (resumes.length) channel.port2.postMessage(null)
   }
   ;(channel.port1 as { unref?: () => void }).unref?.()
 }
@@ -254,6 +269,7 @@ export class DocumentWorkerPool<I, O> {
             return
           }
           if (result.id === 0) {
+            if (result.generation !== this.generation) return
             if (result.reseed) void this.seed()
             else this.fail(new Error(result.error ?? 'Worker hydration failed'))
             return
@@ -261,7 +277,10 @@ export class DocumentWorkerPool<I, O> {
           const job = slot.jobs.get(result.id)
           if (!job) return
           slot.jobs.delete(result.id)
-          if (!sameRevision(result.revision, this.document.revision())) {
+          if (
+            result.errorName === 'StaleWorkerResultError' ||
+            !sameRevision(result.revision, this.document.revision())
+          ) {
             this.stats.rejectedResults++
             job.reject(new StaleWorkerResultError())
           } else if (result.error) {
@@ -313,6 +332,13 @@ export class DocumentWorkerPool<I, O> {
     if (!this.available) return
     const generation = ++this.generation
     this.seeded = false
+    for (const slot of this.slots) {
+      for (const job of slot.jobs.values()) {
+        this.stats.rejectedResults++
+        job.reject(new StaleWorkerResultError())
+      }
+      slot.jobs.clear()
+    }
     this.commits.length = 0
     const revision = this.document.revision()
     const snapshot = this.document.snapshot()
@@ -326,7 +352,7 @@ export class DocumentWorkerPool<I, O> {
       return !this.disposed && generation === this.generation
     }
     try {
-      this.broadcast({ kind: 'begin', snapshot: metadata })
+      this.broadcast({ kind: 'begin', snapshot: metadata, generation })
       let chunk: AnyNode[] = []
       for (const id in nodes) {
         const node = nodes[id as AnyNodeId]!

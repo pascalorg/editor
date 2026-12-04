@@ -5,9 +5,17 @@
  */
 const channel = typeof MessageChannel === 'undefined' ? undefined : new MessageChannel()
 const queue: (() => void)[] = []
+let running = false
 if (channel) {
   channel.port1.onmessage = () => {
-    for (const task of queue.splice(0)) task()
+    running = true
+    const task = queue.shift()
+    try {
+      task?.()
+    } finally {
+      running = false
+      if (queue.length) channel.port2.postMessage(null)
+    }
   }
   // A waiting port must not keep a test process alive.
   ;(channel.port1 as { unref?: () => void }).unref?.()
@@ -19,7 +27,7 @@ export function postTask(task: () => void): void {
     return
   }
   queue.push(task)
-  if (queue.length === 1) channel.port2.postMessage(null)
+  if (!running && queue.length === 1) channel.port2.postMessage(null)
 }
 
 export function yieldTask(): Promise<void> {
