@@ -71,6 +71,7 @@ import {
 import { orbitNearPlane } from '../../lib/orbit-near-plane'
 import {
   paintIsolationBounds,
+  paintIsolationRestoreZoom,
   paintIsolationViewDirection,
   paintIsolationYaw,
   usePaintIsolation,
@@ -1545,6 +1546,8 @@ export const CustomCameraControls = ({
     position: Vector3
     target: Vector3
     zoom: number
+    /** Which projection `zoom` belongs to. */
+    orthographic: boolean
   } | null>(null)
   // The pose the camera is animating back to after isolation ends. Another
   // object picked before it arrives keeps that pose as its bookmark, not the
@@ -1584,8 +1587,10 @@ export const CustomCameraControls = ({
       const restore = paintIsolationRestore.current
       paintIsolationRestore.current = null
       if (!restore || isFirstPersonMode || !control) return
-      // The isolation fit zooms an orthographic camera: put the zoom back too.
-      if (control.camera.zoom !== restore.zoom) control.zoomTo(restore.zoom, true)
+      // The isolation fit zooms an orthographic camera: put the zoom back too,
+      // unless the projection changed meanwhile and the zoom is not its own.
+      const zoom = paintIsolationRestoreZoom(restore, control.camera)
+      if (zoom !== null) control.zoomTo(zoom, true)
       control.setLookAt(
         restore.position.x,
         restore.position.y,
@@ -1609,7 +1614,12 @@ export const CustomCameraControls = ({
         const target = new Vector3()
         control.getPosition(position, false)
         control.getTarget(target, false)
-        paintIsolationRestore.current = { position, target, zoom: control.camera.zoom }
+        paintIsolationRestore.current = {
+          position,
+          target,
+          zoom: control.camera.zoom,
+          orthographic: isOrthographicCamera(control.camera),
+        }
       }
     }
     paintIsolationReturning.current = null

@@ -1,9 +1,6 @@
 'use client'
 
 import {
-  getCatalogMaterialById,
-  getLibraryMaterialIdFromRef,
-  getMaterialSwatch,
   getSceneMaterialIdFromRef,
   type SceneMaterialId,
   useScene,
@@ -20,7 +17,7 @@ import {
   Plus,
 } from 'lucide-react'
 import { type ReactNode, useState } from 'react'
-import type { ActivePaintMaterial } from '../../../lib/material-paint'
+import { type ActivePaintMaterial, describeActivePaintMaterial } from '../../../lib/material-paint'
 import { useMaterialPaintPanelModel } from '../../../lib/material-paint-panel-model'
 import { MaterialSwatchFill } from './material-swatch-fill'
 import {
@@ -447,21 +444,7 @@ function ActiveMaterialCard({ material }: { material: ActivePaintMaterial | null
   const sceneMaterial = useScene((s) =>
     sceneId ? s.materials[sceneId as SceneMaterialId] : undefined,
   )
-  const catalogItem = getCatalogMaterialById(
-    getLibraryMaterialIdFromRef(material?.materialPreset) ?? material?.material?.id,
-  )
-
-  const swatch = catalogItem
-    ? getMaterialSwatch(catalogItem)
-    : sceneMaterial
-      ? { color: sceneMaterial.material.properties?.color ?? '#ffffff', imageUrl: null }
-      : null
-  const name = catalogItem?.label ?? sceneMaterial?.name ?? 'No material chosen'
-  const source = catalogItem
-    ? catalogItem.category.charAt(0).toUpperCase() + catalogItem.category.slice(1)
-    : sceneMaterial
-      ? 'Scene material'
-      : 'Pick one below'
+  const { swatch, name, source } = describeActivePaintMaterial(material, sceneMaterial)
 
   return (
     <div

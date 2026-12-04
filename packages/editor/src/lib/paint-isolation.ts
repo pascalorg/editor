@@ -8,7 +8,7 @@ import {
   useScene,
 } from '@pascal-app/core'
 import { isTypingTarget } from '@pascal-app/viewer'
-import { Box3, type Mesh, type Object3D, Vector3 } from 'three'
+import { Box3, type Camera, type Mesh, type Object3D, Vector3 } from 'three'
 import { create } from 'zustand'
 
 /**
@@ -231,6 +231,21 @@ export function paintIsolationYaw(object: Object3D): number {
   object.updateWorldMatrix(true, false)
   const forward = new Vector3(0, 0, 1).transformDirection(object.matrixWorld)
   return Math.atan2(forward.x, forward.z)
+}
+
+/**
+ * The zoom to put back when isolation ends, or null to leave the camera's own.
+ * A zoom belongs to its projection: orthographic zoom is scale, perspective
+ * zoom narrows the field of view. Switched between the two while isolated, the
+ * saved one would be wrong on the other camera, which keeps the zoom it has.
+ */
+export function paintIsolationRestoreZoom(
+  saved: { zoom: number; orthographic: boolean },
+  camera: Camera & { zoom: number },
+): number | null {
+  const orthographic = (camera as { isOrthographicCamera?: boolean }).isOrthographicCamera === true
+  if (orthographic !== saved.orthographic || camera.zoom === saved.zoom) return null
+  return saved.zoom
 }
 
 const corner = new Vector3()

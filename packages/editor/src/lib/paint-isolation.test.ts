@@ -14,7 +14,14 @@ import {
   useScene,
 } from '@pascal-app/core'
 import { useViewer } from '@pascal-app/viewer'
-import { BoxGeometry, Group, Mesh, PerspectiveCamera, PlaneGeometry } from 'three'
+import {
+  BoxGeometry,
+  Group,
+  Mesh,
+  OrthographicCamera,
+  PerspectiveCamera,
+  PlaneGeometry,
+} from 'three'
 import { resolveFloorRegion3D } from '../components/editor/floor-region-controls'
 import useEditor from '../store/use-editor'
 import { installImmediateAnimationFrames } from '../test-utils/immediate-animation-frames'
@@ -23,6 +30,7 @@ import {
   isolatedPaintScopes,
   paintIsolationAllowsFloorRegion,
   paintIsolationBoundaryChanged,
+  paintIsolationRestoreZoom,
   usePaintIsolation,
   withinPaintIsolation,
 } from './paint-isolation'
@@ -389,5 +397,21 @@ describe('choosing the isolation mode', () => {
     usePaintIsolation.getState().setEnabled(false)
     const { enabled, targetId } = usePaintIsolation.getState()
     expect({ enabled, targetId }).toEqual({ enabled: false, targetId: null })
+  })
+})
+
+describe('the zoom put back when isolation ends', () => {
+  test('goes back onto the projection it was saved on', () => {
+    const camera = new OrthographicCamera()
+    camera.zoom = 3
+    expect(paintIsolationRestoreZoom({ zoom: 1.5, orthographic: true }, camera)).toBe(1.5)
+  })
+
+  test('is left alone when the projection changed while isolated', () => {
+    const perspective = new PerspectiveCamera()
+    expect(paintIsolationRestoreZoom({ zoom: 40, orthographic: true }, perspective)).toBeNull()
+    const orthographic = new OrthographicCamera()
+    orthographic.zoom = 12
+    expect(paintIsolationRestoreZoom({ zoom: 1, orthographic: false }, orthographic)).toBeNull()
   })
 })
