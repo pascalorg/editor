@@ -10,6 +10,8 @@ import {
   WindowNode,
 } from '@pascal-app/core'
 import * as THREE from 'three'
+import { beginFrameWork, endFrameWork } from '../../lib/frame-work'
+import { drainStats } from './wall-build-lifecycle'
 import { subscribeWallRebuilds } from './wall-rebuild-notifications'
 import { getPendingWallRebuildCount, runWallBuildFrame } from './wall-system'
 
@@ -140,7 +142,7 @@ test('commit and undo rebuild junction neighbours in the commit frame with ident
       rebuilt.length = 0
       now += 16
       runWallBuildFrame()
-      expect(new Set(rebuilt)).toEqual(new Set([walls.a.id, walls.b.id, walls.c.id]))
+      expect(rebuilt.sort()).toEqual([walls.a.id, walls.b.id, walls.c.id].sort())
       expect(getPendingWallRebuildCount()).toBe(0)
       if (node !== walls.b) expect(positions()).not.toEqual(before)
     }
@@ -148,4 +150,112 @@ test('commit and undo rebuild junction neighbours in the commit frame with ident
   } finally {
     stop()
   }
+})
+
+async function mountedRoom() {
+  const { level, walls } = room()
+  for (const wall of Object.values(walls)) wall.children = []
+  useScene
+    .getState()
+    .setScene(Object.fromEntries([level, ...Object.values(walls)].map((node) => [node.id, node])), [
+      level.id,
+    ])
+  await new Promise<void>((resolve) => queueMicrotask(resolve))
+  for (const wall of Object.values(walls)) {
+    const mesh = new THREE.Mesh(new THREE.BoxGeometry())
+    sceneRegistry.nodes.set(wall.id, mesh)
+    sceneRegistry.byType.wall.add(wall.id)
+    meshes.push(mesh)
+  }
+  runWallBuildFrame()
+  return walls
+}
+
+test('a pending neighbour dirtied before release rebuilds once, with dirty walls first', async () => {
+  const walls = await mountedRoom()
+  useLiveNodeOverrides.getState().set(walls.b.id, { thickness: 0.3 })
+  useScene.getState().markDirty(walls.b.id)
+  runWallBuildFrame()
+  expect(getPendingWallRebuildCount()).toBe(2)
+  useLiveNodeOverrides.getState().clearAll()
+  for (const wall of [walls.a, walls.b, walls.c]) useScene.getState().markDirty(wall.id)
+  const rebuilt: string[] = []
+  const stop = subscribeWallRebuilds((id) => rebuilt.push(id))
+  try {
+    runWallBuildFrame()
+    expect(rebuilt.slice(0, 3).sort()).toEqual([walls.a.id, walls.b.id, walls.c.id].sort())
+    expect(rebuilt.slice(3)).toEqual([walls.d.id])
+    expect(getPendingWallRebuildCount()).toBe(0)
+  } finally {
+    stop()
+  }
+})
+
+test('small live room pushes keep linked walls together even across the progressive budget', async () => {
+  const walls = await mountedRoom()
+  const linked = [walls.a, walls.b, walls.c]
+  useLiveNodeOverrides.getState().setMany(linked.map((wall) => [wall.id, { thickness: 0.3 }]))
+  for (const wall of linked) useScene.getState().markDirty(wall.id)
+  const rebuilt: string[] = []
+  const stop = subscribeWallRebuilds((id) => rebuilt.push(id))
+  try {
+    runWallBuildFrame({
+      buildGeometry: (_wall, geometry) => {
+        now += 5
+        return geometry
+      },
+    })
+    expect(rebuilt).toEqual(linked.map((wall) => wall.id))
+  } finally {
+    stop()
+  }
+})
+
+test('heavy dirty walls retain priority over pending neighbours and preserve the heavy exit', async () => {
+  const walls = await mountedRoom()
+  const openings = Array.from({ length: 6 }, () =>
+    WindowNode.parse({ parentId: walls.b.id, wallId: walls.b.id }),
+  )
+  useScene.setState({
+    nodes: {
+      ...useScene.getState().nodes,
+      [walls.b.id]: { ...walls.b, children: openings.map((node) => node.id) },
+      ...Object.fromEntries(openings.map((node) => [node.id, node])),
+    },
+  })
+  useScene.getState().dirtyNodes.clear()
+  useScene.getState().markDirty(walls.a.id)
+  useScene.getState().markDirty(walls.b.id)
+  const rebuilt: string[] = []
+  const stop = subscribeWallRebuilds((id) => rebuilt.push(id))
+  const heavyBefore = drainStats.heavyExits
+  try {
+    runWallBuildFrame()
+    expect(rebuilt).toEqual([walls.a.id])
+    expect(drainStats.heavyExits).toBe(heavyBefore + 1)
+    expect(useScene.getState().dirtyNodes.has(walls.b.id)).toBe(true)
+    expect(getPendingWallRebuildCount()).toBeGreaterThan(0)
+    rebuilt.length = 0
+    runWallBuildFrame()
+    expect(rebuilt[0]).toBe(walls.b.id)
+    expect(new Set(rebuilt).size).toBe(rebuilt.length)
+  } finally {
+    stop()
+  }
+})
+
+test('work before WallSystem spends the frame budget before any indivisible build starts', async () => {
+  const walls = await mountedRoom()
+  useScene.getState().markDirty(walls.b.id)
+  beginFrameWork()
+  now += 9
+  try {
+    runWallBuildFrame()
+    expect(useScene.getState().dirtyNodes.has(walls.b.id)).toBe(true)
+    expect(drainStats.wallsConsumedThisFrame).toBe(0)
+  } finally {
+    endFrameWork()
+  }
+  runWallBuildFrame()
+  expect(useScene.getState().dirtyNodes.has(walls.b.id)).toBe(false)
 })

@@ -117,6 +117,13 @@ function remove(tree: RecordTree | undefined, key: string): RecordTree | undefin
     ? { ...tree, left: remove(tree.left, key) }
     : { ...tree, right: remove(tree.right, key) }
 }
+
+function replaceValue(tree: RecordTree, key: string, value: unknown): RecordTree {
+  if (tree.key === key) return tree.value === value ? tree : { ...tree, value }
+  return key < tree.key
+    ? { ...tree, left: replaceValue(tree.left!, key, value) }
+    : { ...tree, right: replaceValue(tree.right!, key, value) }
+}
 let nextRecordOrder = 0
 export class HistoryView {
   constructor(
@@ -158,14 +165,9 @@ export class HistoryView {
       current = key < current.key ? current.left : current.right
     const order = current?.order ?? nextRecordOrder++
     let root = this.root
+    const writes = new Map<string, unknown>()
     const put = (entryKey: string, entryValue: unknown) => {
-      root = remove(root, entryKey)
-      if (entryValue === undefined) return
-      const [left, right] = partition(root, entryKey)
-      root = join(
-        join(left, { key: entryKey, value: entryValue, priority: Math.random(), order }),
-        right,
-      )
+      writes.set(entryKey, entryValue)
     }
     if (key.startsWith('nodes:')) {
       const old = current?.value as AnyNode | undefined
@@ -196,6 +198,24 @@ export class HistoryView {
       }
     }
     put(key, value)
+    // An index entry that stays in the same bucket is an update, not a remove/reinsert.
+    // Retaining its priority and untouched subtrees keeps the next history diff local.
+    for (const [entryKey, entryValue] of writes) {
+      let existing = root
+      while (existing && existing.key !== entryKey)
+        existing = entryKey < existing.key ? existing.left : existing.right
+      if (entryValue === undefined) {
+        if (existing) root = remove(root, entryKey)
+      } else if (existing) {
+        root = replaceValue(root!, entryKey, entryValue)
+      } else {
+        const [left, right] = partition(root, entryKey)
+        root = join(
+          join(left, { key: entryKey, value: entryValue, priority: Math.random(), order }),
+          right,
+        )
+      }
+    }
     return new HistoryView(root, this.onEnumerate)
   }
   private entry(key: string): RecordTree | undefined {

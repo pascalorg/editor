@@ -13,6 +13,7 @@ import {
 } from 'three'
 import { TimestampQuery, type WebGPURenderer } from 'three/webgpu'
 import { flushAfterViewerFrame } from '../lib/frame-demand'
+import { beginFrameWork, endFrameWork } from '../lib/frame-work'
 import {
   beginGpuTimingFrame,
   collectGpuFrameSamples,
@@ -687,6 +688,7 @@ export class ViewerEngine implements ViewerEngineContract {
     this.executingFrame = true
     const catchErrors = fromScheduler && !this.stepModeImperative
     const run = () => {
+      beginFrameWork()
       const frameStartMs = this.now()
       const activeRenderer = this.managedRenderer?.renderer ?? null
       if (
@@ -737,6 +739,7 @@ export class ViewerEngine implements ViewerEngineContract {
         else console.error('[viewer-engine] a frame callback threw', error)
       }
     } finally {
+      endFrameWork()
       this.executingFrame = false
     }
   }

@@ -18,7 +18,7 @@ import {
   ZoneNode,
 } from '@pascal-app/core'
 import * as viewerExports from '@pascal-app/viewer'
-import { SCENE_LAYER, useViewer } from '@pascal-app/viewer'
+import { notifyUserEditCommitted, SCENE_LAYER, useViewer } from '@pascal-app/viewer'
 import {
   BackSide,
   type BatchedMesh,
@@ -694,9 +694,16 @@ test('level surfaces join as soon as the committed wall queue drains', () => {
   expect(meshes[3]!.layers.isEnabled(SCENE_LAYER)).toBe(false)
   expect(batches(root)[0]!.instanceCount).toBe(1)
   pending = 2
+  now += 20_000
+  notifyUserEditCommitted()
+  now += 181
+  notifyUserEditCommitted()
+  const timeout = spyOn(globalThis, 'setTimeout')
   useLiveNodeOverrides.getState().clearAll()
   settle()
   expect(meshes[0]!.layers.isEnabled(SCENE_LAYER)).toBe(true)
+  expect(timeout.mock.calls.at(-1)?.[1]).toBe(52)
+  timeout.mockRestore()
   pending = 0
   join.mockClear()
   now += 16
@@ -758,20 +765,25 @@ test('superseded, cancelled and failed paint interactions end holds once without
   expect(isSlotPaintPreviewActive('ceiling_0')).toBe(false)
 })
 
-test('deleting the last members disposes empty containers in the same frame', () => {
+test('deleting the last members coalesces empty containers and cancels the pending wake', () => {
   const { root } = setup('slab', 3)
   settle()
   const batch = batches(root)[0]!
-  if (wakeRef.current) clearTimeout(wakeRef.current)
-  wakeRef.current = null
+  const timer = setTimeout(() => {}, 10_000)
+  wakeRef.current = timer
+  const clear = spyOn(globalThis, 'clearTimeout')
   for (let i = 0; i < 3; i++) {
     sceneRegistry.nodes.delete(`slab_${i}`)
     sceneRegistry.byType.slab.delete(`slab_${i}`)
   }
   frame()
   expect(batch.instanceCount).toBe(0)
+  now += 181
+  frame()
   expect(batches(root)).toHaveLength(0)
   expect(wakeRef.current).toBeNull()
+  expect(clear).toHaveBeenCalledWith(timer)
+  clear.mockRestore()
 })
 
 test('level remount releases orphaned draws and restores sources before collecting replacement batches', () => {
@@ -863,7 +875,7 @@ test('a throwing preview listener rolls back its hold before preview creation', 
 })
 
 test.each([true, false])(
-  'dirty hosts postpone joins only until their next stable frame (initial build = %s)',
+  'dirty hosts keep streaming joins coalesced until quiet (initial build = %s)',
   (initial) => {
     const { root } = setup('item')
     useScene.setState({
@@ -890,6 +902,9 @@ test.each([true, false])(
       expect(batches(root)).toHaveLength(0)
     }
     now = 316
+    frame()
+    expect(batches(root)).toHaveLength(0)
+    now = 481
     frame()
     expect(batches(root)).toHaveLength(1)
   },
@@ -1225,4 +1240,67 @@ test('a one-wall edit releases and merges only the openings it moved and the sla
   })
   stopSpatialSync?.()
   spatialGridManager.clear()
+})
+
+test('streaming arrivals coalesce until quiet, then load has no stale batch or wake', () => {
+  const { root, meshes } = setup('item', 8)
+  const join = spyOn(NodeBatchStore.prototype, 'join')
+  try {
+    frame()
+    for (let wave = 0; wave < 20; wave++) {
+      now += 40
+      meshes[0]!.geometry = new BoxGeometry(1 + wave / 10, 1, 1)
+      releaseFromBatch('item_0')
+      frame()
+      now += 16
+      frame()
+    }
+    expect(join).not.toHaveBeenCalled()
+    now += 181
+    frame()
+    expect(join).toHaveBeenCalledTimes(1)
+    expect(batches(root)).toHaveLength(1)
+    expect(batches(root)[0]!.userData.shadowBoundsSource).toBe(false)
+    expect(wakeRef.current).toBeNull()
+    for (let i = 0; i < 180; i++) {
+      now += 16
+      frame()
+    }
+    expect(join).toHaveBeenCalledTimes(1)
+    expect(wakeRef.current).toBeNull()
+  } finally {
+    join.mockRestore()
+  }
+})
+
+test('a user commit rejoins after two quiet frames once; repeated commits keep coalescing', () => {
+  const { meshes } = setup('item', 8)
+  settle()
+  now += 10_000
+  const change = () => {
+    releaseFromBatch('item_0')
+    meshes[0]!.position.x++
+    frame()
+  }
+  notifyUserEditCommitted()
+  now += 181
+  change()
+  notifyUserEditCommitted()
+  now += 16
+  frame()
+  expect(meshes[0]!.layers.isEnabled(SCENE_LAYER)).toBe(true)
+  now += 16
+  frame()
+  expect(meshes[0]!.layers.isEnabled(SCENE_LAYER)).toBe(false)
+  for (let i = 0; i < 5; i++) {
+    now += 40
+    change()
+    notifyUserEditCommitted()
+    now += 32
+    frame()
+    expect(meshes[0]!.layers.isEnabled(SCENE_LAYER)).toBe(true)
+  }
+  now += 181
+  frame()
+  expect(meshes[0]!.layers.isEnabled(SCENE_LAYER)).toBe(false)
 })

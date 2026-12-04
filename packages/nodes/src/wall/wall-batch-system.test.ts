@@ -1,7 +1,7 @@
 import { afterAll, afterEach, describe, expect, spyOn, test } from 'bun:test'
 import { sceneRegistry, useLiveNodeOverrides, useScene } from '@pascal-app/core'
 import * as viewerExports from '@pascal-app/viewer'
-import { SCENE_LAYER, useViewer } from '@pascal-app/viewer'
+import { notifyUserEditCommitted, SCENE_LAYER, useViewer } from '@pascal-app/viewer'
 import { act, create } from '@react-three/test-renderer'
 import { createElement } from 'react'
 import {
@@ -96,6 +96,7 @@ function setupBatchedLevel(count = 8) {
 
   const batch = root.children.find((child) => child.name === 'wall-batch') as Mesh | undefined
   if (!batch) throw new Error('wall batch expected')
+  expect(batch.userData.shadowBoundsSource).toBe(false)
   return { batch, root, runFrame, walls }
 }
 
@@ -316,7 +317,7 @@ test('wall batches keep waiting for pending neighbours even after the dirty cens
   }
 })
 
-test('wall batches retain the drag quiet window and rejoin the next frame after release', () => {
+test('wall batches retain the drag quiet window and rejoin after an isolated user commit', () => {
   const { root, walls } = setupBatchedLevel()
   useLiveNodeOverrides.getState().set('wall_0', { height: 4 } as never)
   try {
@@ -329,6 +330,10 @@ test('wall batches retain the drag quiet window and rejoin the next frame after 
     expect(walls.every((wall) => wall.layers.isEnabled(SCENE_LAYER))).toBe(true)
     useLiveNodeOverrides.getState().clearAll()
     useScene.getState().dirtyNodes.clear()
+    nowMs += 2000
+    notifyUserEditCommitted()
+    nowMs += 181
+    notifyUserEditCommitted()
     nowMs += 16
     runFrame()
     nowMs += 16
@@ -469,5 +474,20 @@ test('deferred dirty walls whose rebuild changes nothing stay batched and do not
     expect(root.children.find((child) => child.name === 'wall-batch')).toBe(batch)
   } finally {
     drain.mockRestore()
+  }
+})
+
+test('drained wall batches cancel the actual scheduled wake', () => {
+  setupBatchedLevel()
+  const timer = setTimeout(() => {}, 10_000)
+  wakeRef.current = timer
+  const clear = spyOn(globalThis, 'clearTimeout')
+  try {
+    runFrame()
+    expect(clear).toHaveBeenCalledWith(timer)
+    expect(wakeRef.current).toBeNull()
+  } finally {
+    clear.mockRestore()
+    clearTimeout(timer)
   }
 })

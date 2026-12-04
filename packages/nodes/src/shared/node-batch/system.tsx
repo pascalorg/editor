@@ -11,6 +11,7 @@ import {
   useScene,
 } from '@pascal-app/core'
 import {
+  createBatchSettleWindow,
   familyForNode,
   getPendingWallRebuildCount,
   isIsolationActive,
@@ -187,6 +188,7 @@ function appearanceChanged(): boolean {
 }
 
 export function resetNodeBatchState() {
+  settleWindow.drained()
   visibilityFamily = undefined
   visibilityNodes = undefined
   releaseAll()
@@ -357,12 +359,14 @@ export function runBatchFrame(
   }
 }
 
+const settleWindow = createBatchSettleWindow(NODE_BATCH_SETTLE_MS)
+
 function batchSettleMs(): number {
-  return useViewer.getState().inputDragging ||
-    useLiveNodeOverrides.getState().overrides.size > 0 ||
-    useLiveTransforms.getState().transforms.size > 0
-    ? NODE_BATCH_SETTLE_MS
-    : 0
+  return settleWindow.delay(
+    useViewer.getState().inputDragging ||
+      useLiveNodeOverrides.getState().overrides.size > 0 ||
+      useLiveTransforms.getState().transforms.size > 0,
+  )
 }
 
 function runBatchFrameImpl(
@@ -382,6 +386,8 @@ function runBatchFrameImpl(
       settleMs,
     )
     if (PERF_OVERLAY_ENABLED) perfEmptyPending = emptyPending
+    if (!emptyPending && staleNodes.size === 0 && pendingSurfaceLevels.size === 0)
+      settleWindow.drained()
     if (
       !emptyPending &&
       staleNodes.size === 0 &&
@@ -699,7 +705,7 @@ function processBatchFrame(
     wakeRef.current = setTimeout(() => {
       wakeRef.current = null
       invalidate()
-    }, NODE_BATCH_SETTLE_MS + 20)
+    }, settleMs + 20)
   }
 }
 

@@ -1,6 +1,7 @@
 'use client'
 
 import {
+  changedNodeKeys,
   ROOM_TYPES,
   sceneRegistry,
   subscribeLibraryMaterials,
@@ -168,7 +169,8 @@ export function useDaylightRooms() {
     }
     wake.current = () => {
       if (running) return
-      // A producer completed: do not leave its work behind a busy retry timer.
+      // Preserve the retry while producers are busy. Only readiness can preempt it.
+      if (cancel && (state.current.moving || roomGeometryBusy())) return
       cancel?.()
       cancel = null
       schedule()
@@ -239,7 +241,7 @@ export function useDaylightRooms() {
         if (next.nodes !== previous.nodes) {
           const lamps = lampNodeIds()
           const changed = new Set<string>()
-          for (const id of new Set([...Object.keys(next.nodes), ...Object.keys(previous.nodes)])) {
+          for (const id of changedNodeKeys(previous.nodes, next.nodes)) {
             const node = next.nodes[id as keyof typeof next.nodes]
             const before = previous.nodes[id as keyof typeof previous.nodes]
             if (!nodeRoomChanged(node, before, lamps.has(id))) continue

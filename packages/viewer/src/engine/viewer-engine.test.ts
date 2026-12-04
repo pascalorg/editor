@@ -8,6 +8,7 @@ import { TimestampQuery, WebGPURenderer } from 'three/webgpu'
 import { useDaylightRooms } from '../components/viewer/use-daylight-rooms'
 import { daylightRooms } from '../lib/daylight/rooms'
 import { FRAME_SETTLE_MS, holdViewerFrames, requestViewerFrame } from '../lib/frame-demand'
+import { frameWorkStartedAt } from '../lib/frame-work'
 import {
   createViewerEngine,
   ENGINE_FRAME_PHASES,
@@ -596,4 +597,22 @@ describe('ViewerEngine perf counters', () => {
     expect(engine.getPerfCounters()).toMatchObject({ drawCalls: 12, triangles: 240 })
     await engine.dispose()
   })
+})
+
+test('producer budgets include earlier frame phases and reset outside the frame', async () => {
+  let now = 100
+  const clock = spyOn(performance, 'now').mockImplementation(() => now)
+  const { engine } = await webglEngine({ externalLoop: true })
+  try {
+    engine.onFrame('pre', () => {
+      now += 9
+    })
+    engine.onFrame('build', () => expect(now - frameWorkStartedAt()).toBe(9))
+    engine.step(1000)
+    now += 20
+    expect(frameWorkStartedAt()).toBe(now)
+  } finally {
+    await engine.dispose()
+    clock.mockRestore()
+  }
 })

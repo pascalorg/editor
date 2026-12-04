@@ -48,10 +48,13 @@ describe('progressive wall budget', () => {
   })
 
   test('retains the eight-wall and eight-millisecond limits while allowing initial progress', () => {
-    expect(shouldDeferWallRebuild(cheap.id, nodes, 7, 7.9)).toBe(false)
+    expect(shouldDeferWallRebuild(cheap.id, nodes, 7, 7.9)).toBe(true)
     expect(shouldDeferWallRebuild(cheap.id, nodes, 8, 0)).toBe(true)
     expect(shouldDeferWallRebuild(cheap.id, nodes, 1, 8)).toBe(true)
-    expect(shouldDeferWallRebuild(heavy.id, nodes, 0, 100)).toBe(false)
+    expect(shouldDeferWallRebuild(heavy.id, nodes, 0, 100)).toBe(true)
+    expect(shouldDeferWallRebuild(heavy.id, nodes, 0, 0)).toBe(false)
+    const five = { ...heavy, children: heavy.children.slice(0, 5) }
+    expect(shouldDeferWallRebuild(five.id, { ...nodes, [five.id]: five }, 1, 7)).toBe(true)
   })
 
   test('counts item cutout proxies but skips ordinary items', () => {

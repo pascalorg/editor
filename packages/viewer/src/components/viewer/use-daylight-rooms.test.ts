@@ -1061,3 +1061,31 @@ test('publication frame requests observe restored exploded levels', async () => 
     await scene.close()
   }
 })
+
+test('busy frames and rebuild events preserve one backoff until geometry actually drains', async () => {
+  const scene = await mountedRooms('live', 'stacked')
+  try {
+    await scene.renderer.advanceFrames(30, 0.016)
+    const id = 'wall_rooms_0'
+    invalidateRoomGeometry(id)
+    useScene.getState().markDirty(id)
+    await scene.renderFrames(2, 0.016)
+    drainTasks()
+    const retry = queuedTasks()[0]!
+    expect(retry.due).toBeGreaterThan(taskTime + 50)
+    for (let i = 0; i < 5; i++) {
+      taskTime += 10
+      notifyWallRebuilt(id)
+      await scene.renderFrames(1, 0.016)
+      expect(queuedTasks()).toEqual([retry])
+      expect(runTask()).toBe(false)
+    }
+    useScene.getState().clearDirty(id)
+    notifyWallRebuilt(id)
+    expect(retry.signal.aborted).toBe(true)
+    drainTasks()
+    expect(scene.inputs).toHaveLength(2)
+  } finally {
+    await scene.close()
+  }
+})

@@ -27,6 +27,7 @@ import {
 import { useFrame } from '@react-three/fiber'
 import { useEffect } from 'react'
 import * as THREE from 'three'
+import { frameWorkStartedAt } from '../../lib/frame-work'
 import { sameGeometryShape } from '../../lib/geometry-shape-hash'
 import { registerPerfPendingReader } from '../../lib/perf-pending-work'
 import { timeSpan } from '../../lib/perf-tracks'
@@ -93,8 +94,8 @@ function wallRebuildExitReason(
   initialBuild = false,
 ): 'cap' | 'budget' | 'heavy' | null {
   if (!initialBuild && rebuiltThisFrame >= MAX_WALL_REBUILDS_PER_FRAME) return 'cap'
-  if (rebuiltThisFrame === 0) return null
   if (elapsedMs >= WALL_PROGRESSIVE_TIME_BUDGET_MS) return 'budget'
+  if (rebuiltThisFrame === 0) return null
   const wall = nodes[wallId as AnyNodeId]
   if (wall?.type !== 'wall') return null
   let cutouts = 0
@@ -111,11 +112,16 @@ function wallRebuildExitReason(
     }
     if (child?.type === 'door' || child?.type === 'window' || hasCutter) {
       cutouts++
-      if (cutouts >= HEAVY_WALL_OPENINGS) return 'heavy'
+      if (rebuiltThisFrame > 0 && cutouts >= HEAVY_WALL_OPENINGS) return 'heavy'
     }
   }
+  // Reserve time before starting an indivisible cutout build; measured costs follow each wall.
+  const estimate = Math.max(1 + cutouts * 2, wallBuildCosts.get(wallId) ?? 0)
+  if (elapsedMs > 0 && elapsedMs + estimate > WALL_PROGRESSIVE_TIME_BUDGET_MS) return 'budget'
   return null
 }
+
+const wallBuildCosts = new Map<string, number>()
 
 export function shouldDeferWallRebuild(
   wallId: string,
@@ -177,10 +183,11 @@ export function runWallBuildFrame(geometryAdapter?: WallGeometryAdapter) {
   if (token !== stalledHydrationToken) {
     unmountedFrames = 0
     stalledHydrationToken = token
+    wallBuildCosts.clear()
   }
   drainStats.wallsConsumedThisFrame = 0
   try {
-    consumeWallBuildFrame(initialBuild, geometryAdapter)
+    consumeWallBuildFrame(initialBuild, frameWorkStartedAt(), geometryAdapter)
   } finally {
     publishWallDrainStats()
   }
@@ -241,9 +248,8 @@ export function markWallsForZoneFinishChanges(): void {
     for (const id of zone.boundaryWallIds ?? []) walls.add(id)
     for (const entry of zone.wallOverrides ?? []) walls.add(entry.wallId)
   }
-  for (const id in nodes) {
-    const node = nodes[id as AnyNodeId]
-    if (node?.type !== 'zone') continue
+  for (const node of queryNodes<ZoneNode>(nodes, { type: 'zone' })) {
+    const id = node.id
     seen.add(id)
     const previous = zoneFinishRecords.get(id)
     if (previous?.zone === node) continue
@@ -268,7 +274,11 @@ export function markWallsForZoneFinishChanges(): void {
   }
 }
 
-function consumeWallBuildFrame(initialBuild: boolean, geometryAdapter?: WallGeometryAdapter) {
+function consumeWallBuildFrame(
+  initialBuild: boolean,
+  rebuildFrameStartedAt: number,
+  geometryAdapter?: WallGeometryAdapter,
+) {
   markWallsForZoneFinishChanges()
   const clearDirty = useScene.getState().clearDirty
   // Self-heal: any registered wall still on its mount-time placeholder
@@ -328,8 +338,11 @@ function consumeWallBuildFrame(initialBuild: boolean, geometryAdapter?: WallGeom
     lastWallDirtyAtMs = now
   }
 
+  const previewing =
+    useLiveNodeOverrides.getState().overrides.size > 0 ||
+    useLiveTransforms.getState().transforms.size > 0
+  const progressive = initialBuild || !previewing || dirtyWallCount > MAX_WALL_REBUILDS_PER_FRAME
   let rebuiltWallsThisFrame = 0
-  const rebuildFrameStartedAt = now
   let deferWallRebuilds = false
   let exitReason: 'cap' | 'budget' | 'heavy' | null = null
 
@@ -345,13 +358,15 @@ function consumeWallBuildFrame(initialBuild: boolean, geometryAdapter?: WallGeom
 
     // Dirty walls take priority over deferred neighbours within the shared frame budget.
     for (const wallId of dirtyWallIds) {
-      exitReason = wallRebuildExitReason(
-        wallId,
-        nodes,
-        rebuiltWallsThisFrame,
-        performance.now() - rebuildFrameStartedAt,
-        initialBuild,
-      )
+      exitReason = progressive
+        ? wallRebuildExitReason(
+            wallId,
+            nodes,
+            rebuiltWallsThisFrame,
+            performance.now() - rebuildFrameStartedAt,
+            initialBuild,
+          )
+        : null
       if (exitReason) {
         deferWallRebuilds = true
         break
@@ -359,6 +374,7 @@ function consumeWallBuildFrame(initialBuild: boolean, geometryAdapter?: WallGeom
 
       const mesh = sceneRegistry.nodes.get(wallId) as THREE.Mesh
       if (mesh) {
+        const buildStartedAt = performance.now()
         const roomShape = timeSpan(
           'wall-rebuild',
           () => updateWallGeometry(wallId, miterData, geometryAdapter),
@@ -366,6 +382,7 @@ function consumeWallBuildFrame(initialBuild: boolean, geometryAdapter?: WallGeom
             properties: [['node', wallId]],
           },
         )
+        wallBuildCosts.set(wallId, performance.now() - buildStartedAt)
         clearDirty(wallId as AnyNodeId)
         if (pendingAdjacentByLevel.get(levelId)?.delete(wallId)) drainStats.pendingNeighbours--
         notifyWallRebuilt(wallId, roomShape ?? false)
@@ -414,13 +431,10 @@ function consumeWallBuildFrame(initialBuild: boolean, geometryAdapter?: WallGeom
     if (deferWallRebuilds) break
   }
 
-  // The preview stores distinguish a committed edit from a pause in a drag.
-  const previewing =
-    useLiveNodeOverrides.getState().overrides.size > 0 ||
-    useLiveTransforms.getState().transforms.size > 0
+  // Never flush neighbours ahead of dirty walls deferred by the shared budget.
   const quiet =
     (!initialBuild && !previewing) || (!hasDirtyWalls && now - lastWallDirtyAtMs >= DRAG_FLUSH_MS)
-  if (quiet && pendingAdjacentByLevel.size > 0) {
+  if (!deferWallRebuilds && quiet && pendingAdjacentByLevel.size > 0) {
     let rebuiltAdjacentThisFrame = rebuiltWallsThisFrame
     let deferAdjacentRebuilds = false
 
@@ -443,6 +457,7 @@ function consumeWallBuildFrame(initialBuild: boolean, geometryAdapter?: WallGeom
 
         const mesh = sceneRegistry.nodes.get(wallId) as THREE.Mesh
         if (mesh) {
+          const buildStartedAt = performance.now()
           const roomShape = timeSpan(
             'wall-rebuild',
             () => updateWallGeometry(wallId, miterData, geometryAdapter),
@@ -450,6 +465,7 @@ function consumeWallBuildFrame(initialBuild: boolean, geometryAdapter?: WallGeom
               properties: [['node', wallId]],
             },
           )
+          wallBuildCosts.set(wallId, performance.now() - buildStartedAt)
           notifyWallRebuilt(wallId, roomShape ?? false)
           drainStats.wallsConsumedThisFrame++
           if (initiallyBuiltWalls.has(wallId)) drainStats.reinvalidationBuilds++
