@@ -45,9 +45,11 @@ restore. Hosts can await `DocumentCompiler.settle()` when they need a complete c
 consumers. Export owns its clones and keeps node/placement identity without exporting GPU pages.
 
 Document row patches build only the affected rows. Large tables build in bounded row slices.
+A full rebuild removes all previous addresses before slicing, and row indices acquire their new
+addresses only when the corresponding upload commits.
 Worker jobs carry node and revision identity; commits and transient invalidations reject superseded
-results. Each page publishes geometry and identity together. Address moves link their old and new
-pages so those pages swap together. Previews write matrices.
+results. All pages in an upload patch publish geometry and identity atomically for one revision.
+Previews write matrices; transient nodes absent from the document build synchronously.
 A unique shape starts a drag by masking its merged index range and allocating a one-instance
 preview; subsequent drag frames update only that instance matrix. Ending the preview restores the
 range. Commits rebuild bounded pages in the old/new cells. Floor presentation offsets are applied
@@ -58,6 +60,6 @@ The island connects patch-fed worker pools and material policy. Element and slab
 provide their worker factory. Door/window recipes and standard wall envelopes run in the viewer
 worker alongside merged pages and per-shape BVHs. Terrain samplers and rendered-mesh cutters
 retain the sliced island path. Upload preparation targets 4 ms tasks and 2 MB per frame, yielding
-between independent page publications; indivisible pages and subscriber/driver work must still be
+between page preparation tasks before one atomic publication; indivisible pages and subscriber/driver work must still be
 measured. `?perf` exposes cumulative long-task count, duration and maximum through
 `window.__pascalPerf.longTasks()`. GPU-free benchmarks are under `scripts/perf/`.

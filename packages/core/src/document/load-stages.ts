@@ -36,7 +36,7 @@ export function sceneLoadStages(snapshot: SceneSnapshot, activeLevel?: string): 
   const visible = new Set<AnyNodeId>()
   for (const node of Object.values(nodes)) {
     const level = findLevel(node)
-    if (level === null || level === active.id) visible.add(node.id)
+    if (level === null || level === active.id || node.type === 'level') visible.add(node.id)
   }
   // Parent chains, type references and explicit hosts must be coherent at every publication.
   const include = (id: AnyNodeId | null | undefined) => {

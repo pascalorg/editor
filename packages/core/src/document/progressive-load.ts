@@ -1,6 +1,8 @@
 import { randomId } from '../lib/random-id'
-import type { AnyNode, AnyNodeId } from '../schema/types'
+import type { AnyNode } from '../schema/types'
 import type { SceneSnapshot } from '../store/history-control'
+import { prepareSceneSnapshot } from '../store/use-scene'
+import { sceneLoadStages } from './load-stages'
 import type { SceneDocument } from './scene-document'
 import type { DocumentWorkerPort } from './worker'
 
@@ -26,97 +28,168 @@ export async function loadSceneProgressively(
   } = {},
 ): Promise<void> {
   options.signal?.throwIfAborted()
-  const worker: DocumentWorkerPort =
-    options.createWorker?.() ??
-    new Worker(new URL('./load.worker.js', import.meta.url), { type: 'module' })
+  const previous = document.snapshot()
+  let expected = document.revision()
   const epoch = randomId()
-  const yieldTask = () => new Promise<void>((resolve) => setTimeout(resolve, 0))
-  let snapshot: SceneSnapshot
-  try {
-    await new Promise<void>((resolve, reject) => {
-      const abort = () => reject(options.signal?.reason ?? new Error('Scene load aborted'))
-      options.signal?.addEventListener('abort', abort, { once: true })
-      const finish = (error?: unknown) => {
-        options.signal?.removeEventListener('abort', abort)
-        if (error) reject(error)
-        else resolve()
-      }
-      worker.addEventListener('error', () => finish(new Error('Scene load worker failed')))
-      worker.addEventListener('messageerror', () =>
-        finish(new Error('Unreadable scene load reply')),
-      )
-      worker.addEventListener('message', (event) => {
-        const message = event.data
-        if (message.kind === 'error') {
-          finish(new Error(message.error))
-          return
-        }
-        if (message.kind === 'done') {
-          finish()
-          return
-        }
-        if (message.kind === 'begin') snapshot = { ...message.header, nodes: {} }
-        else if (message.kind === 'nodes') {
-          const started = performance.now()
-          const nodes = Object.fromEntries(
-            (message.nodes as AnyNode[]).map((node) => [node.id, node]),
-          )
-          Object.assign(snapshot.nodes, options.prepareNodes?.(nodes) ?? nodes)
+  const check = () => {
+    options.signal?.throwIfAborted()
+    if (document.revision() !== expected) throw new Error('Scene load superseded')
+  }
+  const publish = async (snapshot: SceneSnapshot, final: boolean) => {
+    check()
+    if (options.prepareNodes) {
+      const nodes: SceneSnapshot['nodes'] = {}
+      const entries = Object.entries(snapshot.nodes)
+      let started = performance.now()
+      for (let offset = 0; offset < entries.length; offset += 64) {
+        check()
+        Object.assign(
+          nodes,
+          options.prepareNodes(Object.fromEntries(entries.slice(offset, offset + 64))),
+        )
+        if (performance.now() - started >= 4) {
           options.onTask?.(performance.now() - started)
+          await new Promise<void>((resolve) => setTimeout(resolve, 0))
+          started = performance.now()
+        }
+      }
+      snapshot = { ...snapshot, nodes }
+    }
+    check()
+    await document.loadChunked(snapshot, {
+      budgetMs: 4,
+      epoch,
+      expectedEpoch: expected.epoch,
+      signal: options.signal,
+      onChunk: options.onTask,
+    })
+    expected = document.revision()
+    await options.onStage?.(final)
+    check()
+  }
+  let worker: DocumentWorkerPort | undefined
+  let workerFailed = false
+  try {
+    try {
+      worker =
+        options.createWorker?.() ??
+        new Worker(new URL('./load.worker.js', import.meta.url), { type: 'module' })
+    } catch {
+      workerFailed = true
+    }
+    if (worker) {
+      const port = worker
+      let snapshot: SceneSnapshot
+      let waiting:
+        | {
+            resolve: (value: { snapshot: SceneSnapshot; final: boolean } | null) => void
+            reject: (error: Error) => void
+          }
+        | undefined
+      let failure: Error | undefined
+      const fail = (error: Error) => {
+        failure = error
+        waiting?.reject(error)
+        waiting = undefined
+      }
+      const abort = () => fail(new Error('Scene load aborted'))
+      options.signal?.addEventListener('abort', abort, { once: true })
+      port.addEventListener('error', () => {
+        workerFailed = true
+        fail(new Error('Scene load worker failed'))
+      })
+      port.addEventListener('messageerror', () => {
+        workerFailed = true
+        fail(new Error('Unreadable scene load reply'))
+      })
+      port.addEventListener('message', (event) => {
+        if (failure) return
+        const message = event.data
+        if (message.kind === 'error') fail(new Error(message.error))
+        else if (message.kind === 'begin') snapshot = { ...message.header, nodes: {} }
+        else if (message.kind === 'nodes') {
+          for (const node of message.nodes as AnyNode[]) snapshot.nodes[node.id] = node
         } else if (message.kind === 'publish') {
-          void document
-            .loadChunked(snapshot, {
-              budgetMs: 4,
-              epoch,
-              signal: options.signal,
-              onChunk: options.onTask,
-            })
-            .then(async () => {
-              options.signal?.throwIfAborted()
-              await options.onStage?.(message.final)
-              await yieldTask()
-              options.signal?.throwIfAborted()
-              worker.postMessage({ kind: 'next' })
-            })
-            .catch(finish)
+          waiting?.resolve({ snapshot, final: message.final })
+          waiting = undefined
+        } else if (message.kind === 'done') {
+          waiting?.resolve(null)
+          waiting = undefined
         }
       })
-      void (async () => {
-        if (typeof input === 'string')
-          worker.postMessage({
-            kind: 'prepare',
-            json: input,
-            activeLevel: options.activeLevel,
-            defaultInstalledPlugins: options.defaultInstalledPlugins,
-          })
-        else {
-          const { nodes, ...header } = input
-          worker.postMessage({
-            kind: 'begin',
-            header: {
-              ...header,
-              hasExplicitPluginInstallState: header.installedPlugins !== undefined,
-            },
-          })
-          let chunk: unknown[] = []
-          for (const id in nodes) {
-            chunk.push(nodes[id as AnyNodeId])
-            if (chunk.length < 64) continue
-            options.signal?.throwIfAborted()
-            worker.postMessage({ kind: 'nodes', nodes: chunk })
-            chunk = []
-            await yieldTask()
-          }
-          if (chunk.length) worker.postMessage({ kind: 'nodes', nodes: chunk })
-          worker.postMessage({
-            kind: 'prepare',
-            activeLevel: options.activeLevel,
-            defaultInstalledPlugins: options.defaultInstalledPlugins,
-          })
+      const send = (message: unknown) => {
+        try {
+          port.postMessage(message)
+        } catch (error) {
+          workerFailed = true
+          fail(error instanceof Error ? error : new Error(String(error)))
         }
-      })().catch(finish)
-    })
+      }
+      const receive = (start: () => void | Promise<void>) =>
+        new Promise<{ snapshot: SceneSnapshot; final: boolean } | null>((resolve, reject) => {
+          if (failure) {
+            reject(failure)
+            return
+          }
+          waiting = { resolve, reject }
+          Promise.resolve().then(start).catch(reject)
+        })
+      try {
+        let stage = await receive(async () => {
+          if (typeof input === 'string')
+            send({
+              kind: 'prepare',
+              json: input,
+              activeLevel: options.activeLevel,
+              defaultInstalledPlugins: options.defaultInstalledPlugins,
+            })
+          else {
+            const { nodes, ...header } = input
+            send({ kind: 'begin', header })
+            const values = Object.values(nodes)
+            for (let offset = 0; offset < values.length; offset += 64) {
+              check()
+              if (failure) throw failure
+              send({ kind: 'nodes', nodes: values.slice(offset, offset + 64) })
+              await new Promise<void>((resolve) => setTimeout(resolve, 0))
+            }
+            send({
+              kind: 'prepare',
+              activeLevel: options.activeLevel,
+              defaultInstalledPlugins: options.defaultInstalledPlugins,
+            })
+          }
+        })
+        while (stage) {
+          await publish(stage.snapshot, stage.final)
+          stage = await receive(() => send({ kind: 'next' }))
+        }
+        return
+      } catch (error) {
+        if (!workerFailed) throw error
+      } finally {
+        options.signal?.removeEventListener('abort', abort)
+      }
+    }
+    check()
+    const raw = typeof input === 'string' ? JSON.parse(input) : input
+    if (!raw.nodes || !Array.isArray(raw.rootNodeIds)) throw new Error('Invalid scene graph')
+    const snapshot = prepareSceneSnapshot(
+      raw.rootNodeIds.length ? raw.nodes : {},
+      raw.rootNodeIds,
+      {
+        ...raw,
+        installedPlugins: raw.installedPlugins ?? options.defaultInstalledPlugins ?? [],
+        hasExplicitPluginInstallState: raw.installedPlugins !== undefined,
+      },
+    )
+    const stages = sceneLoadStages(snapshot, options.activeLevel)
+    for (const [index, stage] of stages.entries()) await publish(stage, index === stages.length - 1)
+  } catch (error) {
+    // A superseding load owns the document now; only roll back our own publication.
+    if (document.revision() === expected && expected.epoch === epoch) document.load(previous)
+    throw error
   } finally {
-    worker.terminate()
+    worker?.terminate()
   }
 }

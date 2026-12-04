@@ -200,6 +200,15 @@ export class DocumentCompiler {
           node.placements &&
           (rows?.size ?? node.placements.rows.length) > 32
         ) {
+          if (rows === null) {
+            this.compiler.apply({
+              revision: this.document.revision(),
+              remove: [...(this.compiler.identity.nodes.get(id) ?? [])],
+              upsert: [],
+            })
+            this.rowAddresses.delete(id)
+            this.compiler.notifyOwnership()
+          }
           const remaining = rows ?? new Set(node.placements.rows.keys())
           rows = new Set<number>()
           for (const row of remaining) {
@@ -255,6 +264,7 @@ export class DocumentCompiler {
       [...pending.keys()].map((id) => [id, this.compiler.identity.nodes.has(id)]),
     )
     const failed = new Set<string>()
+    const addressesAfter = new Map<string, Map<number, string> | undefined>()
     for (const [id, rows] of pending) {
       const node = this.document.get(id)
       const keys = this.compiler.identity.nodes.get(id)
@@ -268,7 +278,7 @@ export class DocumentCompiler {
       dependencies.set(id, [])
       if (!node || !this.adapter.owns(node)) {
         if (!node) this.compiler.islandNodes.delete(id)
-        this.rowAddresses.delete(id)
+        addressesAfter.set(id, undefined)
         continue
       }
       try {
@@ -280,15 +290,13 @@ export class DocumentCompiler {
           rows ? [...(this.dependencies.get(id) ?? []), ...built.dependencies] : built.dependencies,
         )
         if (node.type === 'element') {
-          const addresses = rows
-            ? (this.rowAddresses.get(id) ?? new Map())
-            : new Map<number, string>()
+          const addresses = rows ? new Map(this.rowAddresses.get(id)) : new Map<number, string>()
           for (const index of rows ?? node.placements?.rows.keys() ?? []) {
             const row = node.placements?.rows[index]
             if (row) addresses.set(index, `${id}#${row.placementId}`)
             else addresses.delete(index)
           }
-          this.rowAddresses.set(id, addresses)
+          addressesAfter.set(id, addresses)
         }
       } catch (error) {
         failed.add(id)
@@ -307,6 +315,7 @@ export class DocumentCompiler {
       if (!applied) {
         this.applying = false
         for (const [id, rows] of pending) this.dirty(id, rows ?? undefined)
+        this.adapter.wake?.()
         return
       }
     } catch (error) {
@@ -332,6 +341,10 @@ export class DocumentCompiler {
       })
     }
     this.applying = false
+    for (const [id, addresses] of addressesAfter) {
+      if (addresses && !failed.has(id)) this.rowAddresses.set(id, addresses)
+      else this.rowAddresses.delete(id)
+    }
     for (const id of failed) {
       this.compiler.setIslandNode(id)
       this.owned.delete(id)

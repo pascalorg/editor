@@ -5,6 +5,8 @@ import {
   DoorNode,
   getOpeningWallPlacement,
   LevelNode,
+  sceneRegistry,
+  useScene,
   WallNode,
   WindowNode,
 } from '@pascal-app/core'
@@ -12,18 +14,21 @@ import { DocumentWorkerPool, SceneDocument } from '@pascal-app/core/document'
 import { geometryBufferHash } from '@pascal-app/core/geometry'
 import {
   type BatchedMesh,
+  Box3,
   BoxGeometry,
   Group,
   Matrix4,
+  Mesh,
   MeshStandardMaterial,
   Raycaster,
   Vector3,
 } from 'three'
-import { workerBufferGeometry } from '../../lib/geometry-workers'
+import { connectGeometryWorkers, workerBufferGeometry } from '../../lib/geometry-workers'
 import {
   buildPlainDoorGeometry,
   resolveDoorGeometryDependencies,
 } from '../../systems/door/door-recipe'
+import { buildDoorPreviewMesh } from '../../systems/door/door-system'
 import type {
   LegacyWorkerOutput,
   LegacyWorkerRequest,
@@ -33,7 +38,9 @@ import {
   buildPlainWindowGeometry,
   resolveWindowGeometryDependencies,
 } from '../../systems/window/window-recipe'
+import { buildWindowPreviewMesh } from '../../systems/window/window-system'
 import { RenderCompiler } from './render-compiler'
+import { compiledSceneGeometry, trackCompiledGeometry } from './scene-geometry'
 import type { CompilerPrimitive } from './types'
 
 const box = new BoxGeometry(1, 1, 1)
@@ -76,12 +83,19 @@ test('worker merged pages and cached BVHs preserve long-building picking, previe
   const workers = pool(document)
   const compiler = new RenderCompiler(new Group())
   compiler.workers = workers
+  compiler.connectRegistry(sceneRegistry)
+  trackCompiledGeometry(compiler, true)
   compiler.expectRevision(document.revision())
   try {
     await compiler.applyAsync({
       revision: document.revision(),
       upsert: [primitive(1000.00001), primitive(1002.00001)],
     })
+    expect(compiler.outline('element_box')[0]!.matrixWorld.elements[12]).toBeCloseTo(1000.00001, 5)
+    expect(sceneRegistry.nodes.get('element_box')!.getWorldPosition(new Vector3()).x).toBeCloseTo(
+      1000.00001,
+      5,
+    )
     const page = [...compiler.pages.values()][0]!
     expect(page.cell.group.position.x).toBe(992)
     const matrix = new Matrix4()
@@ -101,7 +115,25 @@ test('worker merged pages and cached BVHs preserve long-building picking, previe
     expect(merged.ranges?.size).toBe(2)
     expect(merged.mesh.geometry.attributes.position!.getX(0)).toBeLessThan(32)
     expect(compiler.pick(ray)[0]?.object.userData.subId).toBe('element_box#1000.00001')
+    const proxy = compiler.outline('element_box#1000.00001')[0]!
+    const paint = new MeshStandardMaterial({ color: '#ff0000' })
+    proxy.material = paint
+    const painted = merged.cell.group.children.find(
+      (object) => object instanceof Mesh && object.material === paint,
+    )!
+    painted.updateWorldMatrix(true, false)
+    ;(painted as BatchedMesh).getMatrixAt(0, matrix)
+    matrix.premultiply(painted.matrixWorld)
+    expect(matrix.elements[12]).toBeCloseTo(1000.00001, 5)
+    const roots = compiledSceneGeometry(compiler.root)
+    expect(roots).toHaveLength(1)
+    const exportedBounds = new Box3().setFromObject(roots[0]!)
+    expect(exportedBounds.min.x).toBeCloseTo(999.50001, 5)
+    expect(exportedBounds.max.x).toBeCloseTo(1002.50001, 5)
+    proxy.material = material
+    paint.dispose()
   } finally {
+    trackCompiledGeometry(compiler, false)
     compiler.clear()
     workers.dispose()
   }
@@ -212,6 +244,77 @@ test('legacy worker returns identical wall, opening, and collision buffers', asy
     geometry.dispose()
     expected.dispose()
   } finally {
+    workers.dispose()
+  }
+})
+
+test('door and window ghosts build synchronously with connected workers', () => {
+  const service = connectGeometryWorkers(useScene.document, () => {})
+  try {
+    for (const mesh of [
+      buildDoorPreviewMesh(DoorNode.parse({ id: 'door_ghost' })),
+      buildWindowPreviewMesh(WindowNode.parse({ id: 'window_ghost' })),
+    ]) {
+      expect(mesh.children.length).toBeGreaterThan(0)
+    }
+    expect(service.pool.pending).toBe(0)
+  } finally {
+    service.dispose()
+  }
+})
+
+test('compiler preserves picking when worker construction fails', async () => {
+  const document = new SceneDocument()
+  const workers = new DocumentWorkerPool<LegacyWorkerRequest, LegacyWorkerOutput>(document, () => {
+    throw new Error('CSP')
+  })
+  const compiler = new RenderCompiler(new Group())
+  compiler.workers = workers
+  compiler.expectRevision(document.revision())
+  try {
+    expect(
+      await compiler.applyAsync({ revision: document.revision(), upsert: [primitive(1000)] }),
+    ).toBe(true)
+    expect(compiler.outline('element_box')[0]!.matrixWorld.elements[12]).toBe(1000)
+    expect(
+      compiler.pick(new Raycaster(new Vector3(1000, 0, 5), new Vector3(0, 0, -1)))[0]?.object
+        .userData.subId,
+    ).toBe('element_box#1000')
+  } finally {
+    compiler.clear()
+    workers.dispose()
+  }
+})
+
+test('a revision superseded during uploads publishes no partial pages', async () => {
+  const document = new SceneDocument()
+  const workers = pool(document)
+  const compiler = new RenderCompiler(new Group())
+  compiler.workers = workers
+  compiler.expectRevision(document.revision())
+  let yielded = false
+  try {
+    const entries = [primitive(0, 'large'), primitive(1000, 'large')].map((entry) => {
+      const positions = new Float32Array(300_000)
+      positions.set(entry.part.positions)
+      const normals = new Float32Array(positions.length)
+      normals.set(entry.part.normals!)
+      return { ...entry, part: { ...entry.part, positions, normals } }
+    })
+    const applied = await compiler.applyAsync(
+      { revision: document.revision(), upsert: entries },
+      async () => {
+        yielded = true
+        expect(compiler.identity.slots.size).toBe(0)
+        compiler.expectRevision({ epoch: 'replacement', sequence: 0 })
+      },
+    )
+    expect(yielded).toBe(true)
+    expect(applied).toBe(false)
+    expect(compiler.identity.slots.size).toBe(0)
+    expect(compiler.pages.size).toBe(0)
+  } finally {
+    compiler.clear()
     workers.dispose()
   }
 })

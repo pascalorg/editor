@@ -404,75 +404,46 @@ export class RenderCompiler {
     for (const entries of changed.values())
       for (const entry of entries.values())
         if (!this.shapes.get(entry.geometryHash)?.bvh) shapes.set(entry.geometryHash, entry)
-    const bvhs = await Promise.all(
-      [...shapes].map(
-        async ([hash, entry]) =>
-          [hash, (await workers.run({ kind: 'bvh', part: entry.part })).bvh!] as const,
-      ),
-    )
-    const merged = await Promise.all(
-      [...changed].map(async ([id, entries]) => {
-        const first = entries.values().next().value
-        if (!first || separate(first) || first.repeated) return [id, undefined] as const
-        const result = await workers.run({
-          kind: 'merge',
-          origin: cellOrigin(first),
-          entries: [...entries.values()].map((entry) => ({
-            key: entry.key,
-            part: entry.part,
-            matrix: entry.matrix.elements,
-          })),
-        })
-        return [id, result.merged] as const
-      }),
-    )
-    if (
-      !(
-        patch.revision.epoch === this.revision.epoch &&
-        patch.revision.sequence === this.revision.sequence
-      )
-    ) {
-      this.stats.rejectedResults++
-      return false
-    }
-    const trees = new Map(bvhs)
-    const buffers = new Map(merged)
-    // A moved address links its old and new pages; those pages must swap together.
-    const parent = new Map([...changed.keys()].map((id) => [id, id]))
-    const root = (id: number): number => {
-      let current = id
-      while (parent.get(current) !== current) current = parent.get(current)!
-      return current
-    }
-    for (const [id, entries] of changed)
-      for (const key of entries.keys()) {
-        const previous = this.identity.slots.get(key)?.pageId
-        if (previous !== undefined && parent.has(previous)) parent.set(root(id), root(previous))
-      }
-    const groups = new Map<number, Map<number, Map<string, CompilerPrimitive>>>()
-    for (const [id, entries] of changed) {
-      const key = root(id)
-      let group = groups.get(key)
-      if (!group) {
-        group = new Map()
-        groups.set(key, group)
-      }
-      group.set(id, entries)
-    }
-    const replacements = new Map<number, Page>()
-    let started = performance.now()
-    let bytes = 0
-    let rebuiltPages = 0
     try {
-      for (const group of groups.values()) {
-        if (
-          patch.revision.epoch !== this.revision.epoch ||
-          patch.revision.sequence !== this.revision.sequence
-        ) {
-          this.stats.rejectedResults++
-          return false
-        }
-        for (const [id, entries] of group) {
+      const bvhs = await Promise.all(
+        [...shapes].map(
+          async ([hash, entry]) =>
+            [hash, (await workers.run({ kind: 'bvh', part: entry.part })).bvh!] as const,
+        ),
+      )
+      const merged = await Promise.all(
+        [...changed].map(async ([id, entries]) => {
+          const first = entries.values().next().value
+          if (!first || separate(first) || first.repeated) return [id, undefined] as const
+          const result = await workers.run({
+            kind: 'merge',
+            origin: cellOrigin(first),
+            entries: [...entries.values()].map((entry) => ({
+              key: entry.key,
+              part: entry.part,
+              matrix: entry.matrix.elements,
+            })),
+          })
+          return [id, result.merged] as const
+        }),
+      )
+      if (
+        !(
+          patch.revision.epoch === this.revision.epoch &&
+          patch.revision.sequence === this.revision.sequence
+        )
+      ) {
+        this.stats.rejectedResults++
+        return false
+      }
+      const trees = new Map(bvhs)
+      const buffers = new Map(merged)
+      const replacements = new Map<number, Page>()
+      let started = performance.now()
+      let bytes = 0
+      let rebuiltPages = 0
+      try {
+        for (const [id, entries] of changed) {
           if (!entries.size) continue
           for (const entry of entries.values()) {
             const tree = trees.get(entry.geometryHash)
@@ -492,30 +463,40 @@ export class RenderCompiler {
               (size, attribute) => size + attribute.array.byteLength,
               0,
             ) + (page.mesh.geometry.index?.array.byteLength ?? 0)
+          rebuiltPages = replacements.size
+          if (performance.now() - started >= 4 || bytes >= 2 * 1024 * 1024) {
+            await (yieldUpload?.() ??
+              new Promise<void>((resolve) =>
+                typeof requestAnimationFrame === 'undefined'
+                  ? setTimeout(resolve, 0)
+                  : requestAnimationFrame(() => resolve()),
+              ))
+            started = performance.now()
+            bytes = 0
+          }
         }
-        rebuiltPages += replacements.size
-        this.publishPages(group, replacements)
+        if (
+          patch.revision.epoch !== this.revision.epoch ||
+          patch.revision.sequence !== this.revision.sequence
+        ) {
+          this.stats.rejectedResults++
+          return false
+        }
+        this.publishPages(changed, replacements)
         replacements.clear()
-        if (performance.now() - started >= 4 || bytes >= 2 * 1024 * 1024) {
-          await (yieldUpload?.() ??
-            new Promise<void>((resolve) =>
-              typeof requestAnimationFrame === 'undefined'
-                ? setTimeout(resolve, 0)
-                : requestAnimationFrame(() => resolve()),
-            ))
-          started = performance.now()
-          bytes = 0
+        this.stats.rebuiltPages = rebuiltPages
+        return true
+      } finally {
+        for (const page of replacements.values()) {
+          if (page.mesh instanceof BatchedMesh) page.mesh.dispose()
+          else if (page.ranges) page.mesh.geometry.dispose()
         }
+        this.pruneCells()
+        this.collectShapes()
       }
-      this.stats.rebuiltPages = rebuiltPages
-      return true
-    } finally {
-      for (const page of replacements.values()) {
-        if (page.mesh instanceof BatchedMesh) page.mesh.dispose()
-        else if (page.ranges) page.mesh.geometry.dispose()
-      }
-      this.pruneCells()
-      this.collectShapes()
+    } catch (error) {
+      if (error instanceof Error && error.name === 'StaleWorkerResultError') return false
+      return this.apply(patch)
     }
   }
 
@@ -838,7 +819,7 @@ export class RenderCompiler {
         )
           return
         const source = this.shape(entry)
-        if (!source.bvh && !this.workers) {
+        if (!source.bvh) {
           source.geometry.boundsTree = new MeshBVH(source.geometry, { indirect: true })
           source.bvh = true
         }
@@ -935,7 +916,7 @@ export class RenderCompiler {
             .premultiply(cell.group.parent!.matrixWorld)
           if (!raycaster.ray.intersectsBox(bounds(entry.part, local))) continue
           const shape = this.shape(entry)
-          if (!shape.bvh && !this.workers) {
+          if (!shape.bvh) {
             shape.geometry.boundsTree = new MeshBVH(shape.geometry, { indirect: true })
             shape.bvh = true
           }

@@ -409,7 +409,10 @@ export function applySceneGraphToEditor(sceneGraph?: SceneGraph | null) {
       })
   } else {
     useScene.getState().clearScene()
-    useScene.getState().setInstalledPlugins(defaultInstalledPlugins, { explicit: false })
+    useScene.setState({
+      installedPlugins: defaultInstalledPlugins,
+      hasExplicitPluginInstallState: false,
+    })
   }
 
   // The loaded scene is the undo floor. Loading records history entries of
@@ -427,8 +430,9 @@ export async function applySceneGraphToEditorChunked(
   signal?: AbortSignal,
   onStage?: () => void,
 ) {
-  if (!sceneGraph || typeof Worker === 'undefined') {
-    applySceneGraphToEditor(typeof sceneGraph === 'string' ? JSON.parse(sceneGraph) : sceneGraph)
+  signal?.throwIfAborted()
+  if (typeof sceneGraph !== 'string' && !hasUsableSceneGraph(sceneGraph)) {
+    applySceneGraphToEditor(sceneGraph)
     return
   }
   const activeLevel = readPersistedSelection()?.levelId ?? undefined
@@ -454,6 +458,7 @@ export async function applySceneGraphToEditorChunked(
       onStage?.()
     },
   })
+  if (!hasUsableSceneGraph(useScene.document.snapshot())) applySceneGraphToEditor(null)
 }
 
 export function loadSceneTextFromLocalStorage(): string | null {

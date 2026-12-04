@@ -162,3 +162,30 @@ test('load resets island decisions, preview matrices, dependencies and registry 
     f.doc.dispose()
   }
 })
+
+for (const removed of [39, 7]) {
+  test(`a full row rebuild removes row ${removed} without ghosts or missing shifted rows`, async () => {
+    const f = fixture()
+    try {
+      const rows = Array.from({ length: 40 }, (_, i) => ({
+        placementId: `row${i}`,
+        pose: [i, 0, 0, 0, 0, 0],
+      }))
+      f.doc.transact(meta, (tx) =>
+        tx.updateNode(f.node.id, { placements: { generator: { kind: 'explicit' }, rows } }),
+      )
+      await f.adapter.settle()
+      expect(f.compiler.identity.placements.size).toBe(40)
+      rows.splice(removed, 1)
+      f.doc.transact(meta, (tx) =>
+        tx.updateNode(f.node.id, { placements: { generator: { kind: 'explicit' }, rows } }),
+      )
+      await f.adapter.settle()
+      expect([...f.compiler.identity.placements.keys()].sort()).toEqual(
+        rows.map((row) => `${f.node.id}#${row.placementId}`).sort(),
+      )
+    } finally {
+      f.adapter.dispose()
+    }
+  })
+}

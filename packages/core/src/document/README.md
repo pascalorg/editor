@@ -238,15 +238,23 @@ then edits and undo/redo send only patches. Each queued and returned job is revi
 termination rejects pending work. Geometry hosts use two workers on smaller machines, up to
 four with additional CPU cores, divided between legacy/page work and registered builders.
 Workers transfer owned geometry arrays; their caches never lose buffers to a transfer.
+Construction, transport and runtime failures reject the affected work so callers can use their
+main-thread implementation. A failed pool restarts once from the current snapshot; a second failure
+terminates its ports and subscription. Revision gaps request a fresh snapshot before further work.
 
-`SceneSerializer` maintains one save worker. `checkpoint()` returns JSON and the saved node count.
+`SceneSerializer` maintains one save worker. `checkpoint()` returns the canonical snapshot JSON
+(including explicit plugin-install state) and the saved node count, with main-thread serialization
+as the fallback when the worker fails.
 The editor's `onSaveSerialized` callback receives that payload; the original `onSave` callback
 continues to accept a graph. Draft projections and synchronous exit flushes retain the existing
 save guards. Storage and network acknowledgement remain host responsibilities.
 
 `loadSceneProgressively` parses, migrates and validates in a worker using the synchronous loader's
 preparation function. It publishes the requested active level and its dependencies first, then the
-complete document through `loadChunked`, retaining one load epoch. Hosts must keep editing and
+complete document through `loadChunked`, retaining one load epoch. The first stage includes all
+level records so upper-storey elevations are final. A superseding load aborts this load; a later
+stage failure restores the preceding snapshot only while this load still owns the document.
+Worker failures use the same preparation and staged publication on the main thread. Hosts must keep editing and
 saving locked until the final stage. A signal cancels transport and unfinished hydration.
 Registered plugin defaults are applied to bounded chunks by the host; custom executable schemas
 are not cloned into the worker.

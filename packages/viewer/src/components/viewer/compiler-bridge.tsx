@@ -129,7 +129,14 @@ export function CompilerBridge({ engine }: { engine: ViewerEngine }) {
         pool = new DocumentWorkerPool<GeometryWorkerRequest, GeometryWorkerOutput>(
           document,
           create,
-          Math.max(1, Math.floor(documentWorkerCount(navigator.hardwareConcurrency) / 2)),
+          Math.max(
+            1,
+            Math.floor(
+              documentWorkerCount(
+                typeof navigator === 'undefined' ? 4 : navigator.hardwareConcurrency,
+              ) / 2,
+            ),
+          ),
         )
         workers.set(create, pool)
       }
@@ -140,7 +147,7 @@ export function CompilerBridge({ engine }: { engine: ViewerEngine }) {
       { revision: object; result?: GeometryWorkerOutput; failed?: boolean }
     >()
     const stopPlainReader = connectPlainWorkerReader((nodeId, create) => {
-      if (typeof Worker === 'undefined') return undefined
+      if (typeof Worker === 'undefined' || !document.get(nodeId)) return undefined
       const revision = document.revision()
       const pending = plainRequests.get(nodeId)
       if (pending?.revision === revision) {
@@ -150,6 +157,7 @@ export function CompilerBridge({ engine }: { engine: ViewerEngine }) {
         return pending.result.result
       }
       const pool = workerFor(create)
+      if (!pool.available) return undefined
       if (pool.pending >= 8) return 'pending'
       const ticket: { revision: object; result?: GeometryWorkerOutput; failed?: boolean } = {
         revision,
@@ -187,7 +195,7 @@ export function CompilerBridge({ engine }: { engine: ViewerEngine }) {
         pendingAssets.clear()
         appearanceVersion++
       },
-      build: async (stored, rows) => {
+      build: (stored, rows) => {
         let node = getEffectiveNode(stored)
         if (rows && node.type === 'element' && node.placements)
           node = {
@@ -307,84 +315,91 @@ export function CompilerBridge({ engine }: { engine: ViewerEngine }) {
           parent: node.parentId ? (document.get(node.parentId as AnyNodeId) ?? null) : null,
           hosted: (id) => document.byHost(id),
         })
-        const result =
-          definition.createWorker && typeof Worker !== 'undefined'
-            ? (
-                await workerFor(definition.createWorker).run({
-                  nodeId: stored.id,
-                  rows,
-                  override:
-                    getEffectiveNode(stored) !== stored ? getEffectiveNode(stored) : undefined,
-                })
-              ).result
-            : definition.build({
-                node,
-                deps,
-                // i18n-ignore: Geometry detail is a builder enum, not UI text.
-                detail: 'high',
-                depsVersion: String(document.revision().sequence),
-              })
-        let nodeVisible = node.visible !== false
-        let visibleParent = node.parentId
-        while (visibleParent) {
-          const parent = document.get(visibleParent as AnyNodeId)
-          if (!parent) break
-          if (getEffectiveNode(parent).visible === false) nodeVisible = false
-          visibleParent = parent.parentId
-        }
-        const state = useViewer.getState()
-        const slots = new Map(result.materialSlots.map((slot) => [slot.slotId, slot]))
-        const world = nodeMatrix(stored, true)
-        builtFrames.set(node.id, world.clone())
-        const storeyId = findLevelAncestorId(node.id, document.view().nodes) ?? ''
-        const primitives: CompilerPrimitive[] = []
-        for (const [partIndex, part] of result.parts.entries()) {
-          const material = materialForGeometrySlot(slots.get(part.materialSlot)!, part.side, {
-            ...state,
-            materials: document.view().materials,
+        const build = () =>
+          definition.build({
+            node,
+            deps,
+            // i18n-ignore: Geometry detail is a builder enum, not UI text.
+            detail: 'high',
+            depsVersion: String(document.revision().sequence),
           })
-          const hash = part.bufferHash ?? geometryBufferHash(part)
-          for (
-            let index = 0;
-            index < (part.instanceMatrices ? part.instanceMatrices.length / 16 : 1);
-            index++
-          ) {
-            const address = part.instanceKeys?.[index] ?? node.id
-            const matrix = part.instanceMatrices
-              ? new Matrix4().fromArray(part.instanceMatrices, index * 16)
-              : new Matrix4()
-            if (part.localMatrix) matrix.multiply(new Matrix4().fromArray(part.localMatrix))
-            matrix.premultiply(world)
-            primitives.push({
-              key: `${address}\0${part.geometryMetadata?.sourcePartId ?? part.partId}\0${part.materialSlot}\0${part.partId}\0${partIndex}`,
-              address,
-              nodeId: node.id,
-              parentId: node.parentId,
-              nodeType: node.type,
-              nodeVisible,
-              frame: world,
-              storeyId,
-              part: { ...part, visible: nodeVisible && part.visible !== false },
-              geometryHash: hash,
-              material,
-              matrix,
-            })
+        const finish = (result: ReturnType<typeof build>) => {
+          let nodeVisible = node.visible !== false
+          let visibleParent = node.parentId
+          while (visibleParent) {
+            const parent = document.get(visibleParent as AnyNodeId)
+            if (!parent) break
+            if (getEffectiveNode(parent).visible === false) nodeVisible = false
+            visibleParent = parent.parentId
           }
+          const state = useViewer.getState()
+          const slots = new Map(result.materialSlots.map((slot) => [slot.slotId, slot]))
+          const world = nodeMatrix(stored, true)
+          builtFrames.set(node.id, world.clone())
+          const storeyId = findLevelAncestorId(node.id, document.view().nodes) ?? ''
+          const primitives: CompilerPrimitive[] = []
+          for (const [partIndex, part] of result.parts.entries()) {
+            const material = materialForGeometrySlot(slots.get(part.materialSlot)!, part.side, {
+              ...state,
+              materials: document.view().materials,
+            })
+            const hash = part.bufferHash ?? geometryBufferHash(part)
+            for (
+              let index = 0;
+              index < (part.instanceMatrices ? part.instanceMatrices.length / 16 : 1);
+              index++
+            ) {
+              const address = part.instanceKeys?.[index] ?? node.id
+              const matrix = part.instanceMatrices
+                ? new Matrix4().fromArray(part.instanceMatrices, index * 16)
+                : new Matrix4()
+              if (part.localMatrix) matrix.multiply(new Matrix4().fromArray(part.localMatrix))
+              matrix.premultiply(world)
+              primitives.push({
+                key: `${address}\0${part.geometryMetadata?.sourcePartId ?? part.partId}\0${part.materialSlot}\0${part.partId}\0${partIndex}`,
+                address,
+                nodeId: node.id,
+                parentId: node.parentId,
+                nodeType: node.type,
+                nodeVisible,
+                frame: world,
+                storeyId,
+                part: { ...part, visible: nodeVisible && part.visible !== false },
+                geometryHash: hash,
+                material,
+                matrix,
+              })
+            }
+          }
+          const dependencies = new Set(
+            Object.keys((deps as { nodes?: Record<string, JsonValue> }).nodes ?? {}),
+          )
+          for (const slot of result.materialSlots) {
+            for (const ref of [slot.materialRef, slot.fallbackRef])
+              if (ref?.startsWith('scene:')) dependencies.add(`material:${ref.slice(6)}`)
+          }
+          let ancestor = node.parentId
+          while (ancestor) {
+            dependencies.add(ancestor)
+            ancestor = document.get(ancestor as AnyNodeId)?.parentId ?? null
+          }
+          if (node.type === 'element' && node.hostedBy) dependencies.add(node.hostedBy.hostId)
+          return { primitives, dependencies: [...dependencies] }
         }
-        const dependencies = new Set(
-          Object.keys((deps as { nodes?: Record<string, JsonValue> }).nodes ?? {}),
-        )
-        for (const slot of result.materialSlots) {
-          for (const ref of [slot.materialRef, slot.fallbackRef])
-            if (ref?.startsWith('scene:')) dependencies.add(`material:${ref.slice(6)}`)
-        }
-        let ancestor = node.parentId
-        while (ancestor) {
-          dependencies.add(ancestor)
-          ancestor = document.get(ancestor as AnyNodeId)?.parentId ?? null
-        }
-        if (node.type === 'element' && node.hostedBy) dependencies.add(node.hostedBy.hostId)
-        return { primitives, dependencies: [...dependencies] }
+        if (!definition.createWorker || typeof Worker === 'undefined') return finish(build())
+        return workerFor(definition.createWorker)
+          .run({
+            nodeId: stored.id,
+            rows,
+            override: getEffectiveNode(stored) !== stored ? getEffectiveNode(stored) : undefined,
+          })
+          .then(
+            (output) => finish(output.result),
+            (error) => {
+              if (error instanceof Error && error.name === 'StaleWorkerResultError') throw error
+              return finish(build())
+            },
+          )
       },
       preview: (node) => {
         if (node.type !== 'element') {

@@ -1806,8 +1806,6 @@ function EditorContent({
       try {
         const sceneGraph = onLoad ? await onLoad() : loadSceneTextFromLocalStorage()
         if (!cancelled && attempt === sceneLoadAttempt) {
-          // Default scenes and workerless hosts use the synchronous store write path.
-          if (!sceneGraph || typeof Worker === 'undefined') releaseLoadingLock()
           await applySceneGraphToEditorChunked(sceneGraph, loadController.signal, () =>
             setHasPublishedScene(true),
           )
@@ -1831,6 +1829,7 @@ function EditorContent({
           releaseLoadingLock()
           releaseLoadingLock = acquireSceneReadOnlyLease()
           console.error('[editor] scene load failed', error)
+          setHasPublishedScene(false)
           setSceneLoadError(error ?? new Error('Scene load failed'))
         }
       } finally {

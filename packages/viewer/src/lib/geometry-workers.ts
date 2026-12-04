@@ -18,12 +18,19 @@ export function connectGeometryWorkers(document: SceneDocument, wake: () => void
       new Worker(new URL('../systems/geometry/legacy.worker.js', import.meta.url), {
         type: 'module',
       }),
-    Math.max(1, Math.floor(documentWorkerCount(navigator.hardwareConcurrency) / 2)),
+    Math.max(
+      1,
+      Math.floor(
+        documentWorkerCount(typeof navigator === 'undefined' ? 4 : navigator.hardwareConcurrency) /
+          2,
+      ),
+    ),
   )
   const requests = new Map<string, { key: string; output?: LegacyWorkerOutput; failed?: boolean }>()
   const service = {
     pool,
     pending(id: string): boolean {
+      if (!pool.available || !document.get(id as never)) return false
       const request = requests.get(id)
       const revision = document.revision()
       if (request?.key.startsWith(`${revision.epoch}:${revision.sequence}:`))
@@ -36,6 +43,7 @@ export function connectGeometryWorkers(document: SceneDocument, wake: () => void
       key: string,
       input: LegacyWorkerRequest,
     ): LegacyWorkerOutput | 'pending' | undefined {
+      if (!pool.available || !document.get(id as never)) return undefined
       const revision = document.revision()
       key = `${revision.epoch}:${revision.sequence}:${key}`
       let request = requests.get(id)

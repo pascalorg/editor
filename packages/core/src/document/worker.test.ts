@@ -2,10 +2,18 @@ import { expect, test } from 'bun:test'
 import { BuildingNode } from '../schema/nodes/building'
 import { ElementNode } from '../schema/nodes/element'
 import { LevelNode } from '../schema/nodes/level'
+import { getLevelElevations } from '../services/storey'
 import { loadSceneProgressively } from './progressive-load'
 import { SceneDocument } from './scene-document'
 import { SceneSerializer } from './serializer'
-import { DocumentWorkerPool, documentWorkerCount, StaleWorkerResultError } from './worker'
+import {
+  createDocumentWorkerHandler,
+  type DocumentWorkerMessage,
+  DocumentWorkerPool,
+  type DocumentWorkerPort,
+  documentWorkerCount,
+  StaleWorkerResultError,
+} from './worker'
 
 function scene() {
   const building = BuildingNode.parse({
@@ -56,6 +64,7 @@ test('serializer worker follows edits, undo, and replacement epochs without rese
   try {
     const original = await serializer.checkpoint()
     expect(original.nodeCount).toBe(5)
+    expect(original.json).toBe(JSON.stringify(document.snapshot()))
     document.transact({ origin: 'local', history: 'record' }, (tx) =>
       tx.updateNode('element_active', { name: 'Changed' }),
     )
@@ -80,6 +89,7 @@ test('progressive worker publishes the requested active level before other geome
     onStage: () => {
       publications.push(document.query({}).map((node) => node.id))
       epochs.push(document.revision().epoch)
+      expect(getLevelElevations(document.view().nodes).get('level_active')?.baseY).toBe(2.5)
     },
   })
   expect(publications).toHaveLength(2)
@@ -115,3 +125,155 @@ test('pool rejects a queued result after a revision changes and bounds concurren
     pool.dispose()
   }
 })
+
+function controlledWorker() {
+  const listeners = new Map<string, ((event: MessageEvent & Event) => void)[]>()
+  let dead = false
+  let dropPatch = false
+  let throwPost = false
+  const emit = (type: string, data?: unknown) => {
+    for (const listener of listeners.get(type) ?? []) listener({ data } as MessageEvent)
+  }
+  const handle = createDocumentWorkerHandler<{}, { json: string; nodeCount: number }>(
+    (document) => ({ json: JSON.stringify(document.snapshot()), nodeCount: document.nodeCount }),
+    (result) =>
+      queueMicrotask(() => {
+        if (!dead) emit('message', result)
+      }),
+  )
+  const port: DocumentWorkerPort = {
+    postMessage(message) {
+      if (throwPost) throw new Error('post denied')
+      const msg = message as DocumentWorkerMessage<{}>
+      if (dropPatch && msg.kind === 'patch') {
+        dropPatch = false
+        return
+      }
+      queueMicrotask(() => {
+        if (!dead) handle(structuredClone(msg))
+      })
+    },
+    addEventListener(type, listener) {
+      listeners.set(type, [...(listeners.get(type) ?? []), listener])
+    },
+    terminate() {
+      dead = true
+    },
+  }
+  return {
+    port,
+    crash: () => emit('error'),
+    missPatch: () => {
+      dropPatch = true
+    },
+    denyPost: () => {
+      throwPost = true
+    },
+  }
+}
+
+test('serializer falls back on construction, crashes and post failures; restart is bounded', async () => {
+  const document = new SceneDocument(scene())
+  const denied = new SceneSerializer(document, () => {
+    throw new Error('CSP')
+  })
+  expect((await denied.checkpoint()).json).toBe(JSON.stringify(document.snapshot()))
+  denied.dispose()
+  const ports: ReturnType<typeof controlledWorker>[] = []
+  const serializer = new SceneSerializer(document, () => {
+    const worker = controlledWorker()
+    ports.push(worker)
+    return worker.port
+  })
+  try {
+    await serializer.checkpoint()
+    const pending = serializer.checkpoint()
+    ports[0]!.crash()
+    expect((await pending).json).toBe(JSON.stringify(document.snapshot()))
+    document.transact({ origin: 'local', history: 'record' }, (tx) =>
+      tx.updateNode('element_active', { name: 'after crash' }),
+    )
+    expect((await serializer.checkpoint()).json).toBe(JSON.stringify(document.snapshot()))
+    ports[1]!.denyPost()
+    document.transact({ origin: 'local', history: 'record' }, (tx) =>
+      tx.updateNode('element_active', { name: 'after post failure' }),
+    )
+    expect((await serializer.checkpoint()).json).toBe(JSON.stringify(document.snapshot()))
+    expect(ports).toHaveLength(2)
+    expect(serializer.pool.available).toBe(false)
+  } finally {
+    serializer.dispose()
+  }
+})
+
+test('missed worker patches reseed from the current snapshot', async () => {
+  const document = new SceneDocument(scene())
+  const worker = controlledWorker()
+  const serializer = new SceneSerializer(document, () => worker.port)
+  try {
+    await serializer.checkpoint()
+    worker.missPatch()
+    for (const name of ['missed'])
+      document.transact({ origin: 'local', history: 'record' }, (tx) =>
+        tx.updateNode('element_active', { name }),
+      )
+    expect((await serializer.checkpoint()).json).toBe(JSON.stringify(document.snapshot()))
+    const completed = serializer.pool.stats.completedJobs
+    expect((await serializer.checkpoint()).json).toBe(JSON.stringify(document.snapshot()))
+    expect(serializer.pool.stats.completedJobs).toBe(completed + 1)
+  } finally {
+    serializer.dispose()
+  }
+})
+
+for (const workerless of [false, true]) {
+  test(`a superseding load cannot be overwritten by a later stage (workerless=${workerless})`, async () => {
+    const document = new SceneDocument()
+    const replacement = { ...scene(), nodes: {}, rootNodeIds: [] }
+    await expect(
+      loadSceneProgressively(document, scene(), {
+        ...(workerless
+          ? {
+              createWorker: () => {
+                throw new Error('CSP')
+              },
+            }
+          : {}),
+        onStage: (final) => {
+          if (!final) document.load(replacement)
+        },
+      }),
+    ).rejects.toThrow('superseded')
+    expect(document.nodeCount).toBe(0)
+  })
+}
+
+test('a later stage failure restores the preceding document', async () => {
+  const document = new SceneDocument(scene())
+  const before = document.snapshot()
+  await expect(
+    loadSceneProgressively(document, scene(), {
+      onStage: (final) => {
+        if (final) throw new Error('stage failed')
+      },
+    }),
+  ).rejects.toThrow('stage failed')
+  expect(document.snapshot()).toEqual(before)
+})
+
+for (const mode of ['construction', 'post', 'crash']) {
+  test(`progressive load continues on the main thread after worker ${mode} failure`, async () => {
+    const document = new SceneDocument()
+    await loadSceneProgressively(document, scene(), {
+      createWorker: () => {
+        if (mode === 'construction') throw new Error('CSP')
+        const worker = controlledWorker()
+        if (mode === 'post') worker.denyPost()
+        else queueMicrotask(worker.crash)
+        return worker.port
+      },
+    })
+    expect(document.nodeCount).toBe(5)
+    expect(document.get('element_active')).toBeDefined()
+  })
+}

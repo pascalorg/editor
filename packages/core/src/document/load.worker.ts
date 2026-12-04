@@ -36,7 +36,11 @@ self.onmessage = (event) => {
       if (!input.nodes || !Array.isArray(input.rootNodeIds)) throw new Error('Invalid scene graph')
       input.hasExplicitPluginInstallState = input.installedPlugins !== undefined
       input.installedPlugins ??= message.defaultInstalledPlugins ?? []
-      const prepared = prepareSceneSnapshot(input.nodes, input.rootNodeIds as AnyNodeId[], input)
+      const prepared = prepareSceneSnapshot(
+        input.rootNodeIds.length ? input.nodes : {},
+        input.rootNodeIds as AnyNodeId[],
+        input,
+      )
       stages = sceneLoadStages(prepared, message.activeLevel)
       input = {}
       next()

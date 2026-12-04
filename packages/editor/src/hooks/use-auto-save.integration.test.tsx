@@ -11,7 +11,9 @@ import {
   SiteNode,
   useScene,
 } from '@pascal-app/core'
+import { SceneSerializer } from '@pascal-app/core/document'
 import { create } from '@react-three/test-renderer'
+import { getSavedSceneDocument } from '../lib/scene'
 import { type SaveStatus, useAutoSave } from './use-auto-save'
 
 const originalWindow = globalThis.window
@@ -115,6 +117,7 @@ function agentAddsColumn() {
 }
 
 test('serialized autosave sends the committed worker payload to the host', async () => {
+  const checkpoint = spyOn(SceneSerializer.prototype, 'checkpoint')
   globalThis.window = new EventTarget() as unknown as Window & typeof globalThis
   useScene.setState({ ...graph(0), readOnly: false })
   clearSceneHistory()
@@ -133,6 +136,9 @@ test('serialized autosave sends the committed worker payload to the host', async
   agentAddsColumn()
   controls!.saveNow()
   const scene = await result
+  expect(checkpoint).toHaveBeenCalled()
+  checkpoint.mockRestore()
+  expect(scene.json).toBe(JSON.stringify(getSavedSceneDocument()))
   expect(scene.nodeCount).toBe(7)
   expect(JSON.parse(scene.json).nodes.column_agent.parentId).toBe('level_autosave')
 })

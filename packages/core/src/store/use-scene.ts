@@ -1198,7 +1198,7 @@ export function prepareSceneSnapshot(
   }
 
   return {
-    nodes: cleanedNodes,
+    nodes: ensureSceneOpenings(cleanedNodes).nodes,
     rootNodeIds: normalizedRootNodeIds,
     collections: extra?.collections ?? {},
     materials,

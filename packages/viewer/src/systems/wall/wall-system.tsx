@@ -736,22 +736,30 @@ function updateWallGeometry(
         containsPoint(fillMasks, [x, z]) ? slabElevation : terrainSupportLift(nodes, levelId, x, z)
     : undefined
 
+  const finishLayout = buildWallFinishLayout(node, getCachedLevelZones(node, nodes))
   const workerResult =
     !node.fillToTerrain &&
     node === sceneNode &&
-    prepared.envelopeChildren.every((child) => child.type === 'door' || child.type === 'window') &&
+    prepared.envelopeChildren.every(
+      (child) => (child.type === 'door' || child.type === 'window') && !child.source,
+    ) &&
     !useLiveNodeOverrides.getState().overrides.size &&
     !useLiveTransforms.getState().transforms.size
       ? readWorkerGeometry(
           node.id,
-          `wall:${prepared.envelopeChildren.map((child) => child.id).join(',')}`,
+          JSON.stringify({
+            children: prepared.envelopeChildren,
+            support: slabSupport,
+            planeTop,
+            finish: finishLayout,
+          }),
           {
             kind: 'wall',
             nodeId: node.id,
             support: slabSupport,
             planeTop,
             children: prepared.envelopeChildren,
-            finish: buildWallFinishLayout(node, getCachedLevelZones(node, nodes)),
+            finish: finishLayout,
           },
         )
       : undefined

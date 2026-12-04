@@ -26,6 +26,7 @@ export type DocumentWorkerResult<O> = {
   revision: Revision
   output?: O
   error?: string
+  reseed?: boolean
 }
 
 export class StaleWorkerResultError extends Error {
@@ -80,9 +81,18 @@ export function createDocumentWorkerHandler<I, O>(
           revision = message.revision
           break
         case 'job': {
-          if (failure) throw new Error(failure)
-          if (!revision || !sameRevision(revision, message.revision))
+          if (failure || !revision || !sameRevision(revision, message.revision)) {
+            send(
+              {
+                id: 0,
+                revision: message.revision,
+                error: failure ?? 'Missed document patch',
+                reseed: true,
+              },
+              [],
+            )
             throw new StaleWorkerResultError()
+          }
           const output = build(document, message.input)
           send({ id: message.id, revision, output }, transfer(output))
           break
@@ -92,7 +102,18 @@ export function createDocumentWorkerHandler<I, O>(
       const reason = error instanceof Error ? error.message : String(error)
       if (message.kind === 'job')
         send({ id: message.id, revision: message.revision, error: reason }, [])
-      else failure = reason
+      else {
+        failure = reason
+        send(
+          {
+            id: 0,
+            revision: revision ?? { epoch: '', sequence: 0 },
+            error: reason,
+            reseed: message.kind === 'patch',
+          },
+          [],
+        )
+      }
     }
   }
 }
@@ -113,7 +134,8 @@ export class DocumentWorkerPool<I, O> {
   private generation = 0
   private seeded = false
   private disposed = false
-  private stop: () => void
+  private stop: () => void = () => {}
+  private restarts = 0
   private failure?: Error
   private readonly commits: DocumentCommit[] = []
   readonly stats = {
@@ -126,42 +148,69 @@ export class DocumentWorkerPool<I, O> {
 
   constructor(
     private readonly document: SceneDocument,
-    createWorker: () => DocumentWorkerPort,
-    count = documentWorkerCount(
+    private readonly createWorker: () => DocumentWorkerPort,
+    private readonly count = documentWorkerCount(
       typeof navigator === 'undefined' ? 4 : navigator.hardwareConcurrency,
     ),
     private readonly yieldTask = () => new Promise<void>((resolve) => setTimeout(resolve, 0)),
   ) {
-    for (let i = 0; i < count; i++) {
-      const slot: (typeof this.slots)[number] = { port: createWorker() }
-      slot.port.addEventListener('message', (event: MessageEvent<DocumentWorkerResult<O>>) => {
-        const result = event.data
-        const job = slot.job
-        if (!job || job.id !== result.id) return
-        slot.job = undefined
-        if (!sameRevision(result.revision, document.revision())) {
-          this.stats.rejectedResults++
-          job.reject(new StaleWorkerResultError())
-        } else if (result.error) {
-          this.stats.failedJobs++
-          job.reject(new Error(result.error))
-        } else {
-          this.stats.completedJobs++
-          job.resolve(result.output!)
-        }
-        this.pump()
-      })
-      const fail = () => this.fail(new Error('Document worker failed'))
-      slot.port.addEventListener('error', fail)
-      slot.port.addEventListener('messageerror', fail)
-      this.slots.push(slot)
-    }
     this.stop = document.subscribe((commit) => {
+      if (this.failure || this.disposed) return
       if (commit.kind === 'load') void this.seed()
       else if (!this.seeded) this.commits.push(commit)
-      else this.patch(commit)
+      else {
+        try {
+          this.patch(commit)
+        } catch (error) {
+          this.fail(error instanceof Error ? error : new Error(String(error)))
+        }
+      }
     })
-    void this.seed()
+    this.start()
+  }
+
+  get available(): boolean {
+    return !this.disposed && !this.failure
+  }
+
+  private start(): void {
+    try {
+      for (let i = 0; i < this.count; i++) {
+        const slot: (typeof this.slots)[number] = { port: this.createWorker() }
+        this.slots.push(slot)
+        slot.port.addEventListener('message', (event: MessageEvent<DocumentWorkerResult<O>>) => {
+          if (!this.slots.includes(slot)) return
+          const result = event.data
+          if (result.id === 0) {
+            if (result.reseed) void this.seed()
+            else this.fail(new Error(result.error ?? 'Worker hydration failed'))
+            return
+          }
+          const job = slot.job
+          if (!job || job.id !== result.id) return
+          slot.job = undefined
+          if (!sameRevision(result.revision, this.document.revision())) {
+            this.stats.rejectedResults++
+            job.reject(new StaleWorkerResultError())
+          } else if (result.error) {
+            this.stats.failedJobs++
+            job.reject(new Error(result.error))
+          } else {
+            this.stats.completedJobs++
+            job.resolve(result.output!)
+          }
+          this.pump()
+        })
+        const fail = () => {
+          if (this.slots.includes(slot)) this.fail(new Error('Document worker failed'))
+        }
+        slot.port.addEventListener('error', fail)
+        slot.port.addEventListener('messageerror', fail)
+      }
+      void this.seed()
+    } catch (error) {
+      this.fail(error instanceof Error ? error : new Error(String(error)))
+    }
   }
 
   private broadcast(message: DocumentWorkerMessage<I>): void {
@@ -181,6 +230,7 @@ export class DocumentWorkerPool<I, O> {
   }
 
   private async seed(): Promise<void> {
+    if (!this.available) return
     const generation = ++this.generation
     this.seeded = false
     this.commits.length = 0
@@ -268,11 +318,20 @@ export class DocumentWorkerPool<I, O> {
 
   private fail(error: Error): void {
     this.failure = error
+    this.seeded = false
+    this.generation++
+    this.commits.length = 0
     for (const slot of this.slots) {
       slot.job?.reject(error)
       slot.job = undefined
+      slot.port.terminate()
     }
+    this.slots.length = 0
     for (const job of this.queue.splice(0)) job.reject(error)
+    if (!this.disposed && this.restarts++ === 0) {
+      this.failure = undefined
+      this.start()
+    } else this.stop()
   }
 
   get pending(): number {
@@ -284,6 +343,5 @@ export class DocumentWorkerPool<I, O> {
     this.generation++
     this.stop()
     this.fail(new Error('Worker pool disposed'))
-    for (const slot of this.slots) slot.port.terminate()
   }
 }

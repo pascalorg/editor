@@ -580,11 +580,14 @@ export class SceneDocument implements DocumentReader {
       onChunk?: (milliseconds: number) => void
       signal?: AbortSignal
       epoch?: string
+      expectedEpoch?: string
     } = {},
   ): Promise<DocumentCommit> {
     const budget = options.budgetMs ?? 8
     if (!(budget > 0 && Number.isFinite(budget))) throw new Error('Invalid load chunk budget')
     const base = this.currentRevision
+    if (options.expectedEpoch !== undefined && base.epoch !== options.expectedEpoch)
+      throw new RevisionConflictError({ epoch: options.expectedEpoch, sequence: 0 }, base)
     const work = this.stageLoad(snapshot, options.epoch)
     const yieldTask =
       options.yieldTask ?? (() => new Promise<void>((resolve) => setTimeout(resolve, 0)))

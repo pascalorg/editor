@@ -75,7 +75,7 @@ async function fixture() {
     </ViewerIsland>,
   )
   await act(async () => {
-    engine.documentCompiler!.flush()
+    await engine.documentCompiler!.flush()
   })
   return {
     node,
@@ -94,7 +94,7 @@ async function complete(f: Awaited<ReturnType<typeof fixture>>, index: number, l
     await Promise.resolve()
   })
   await act(async () => {
-    f.engine.documentCompiler!.flush()
+    await f.engine.documentCompiler!.flush()
   })
 }
 
@@ -114,21 +114,21 @@ test('loading keeps the island drawn; unrelated commits do not discard an asset;
     expect(sceneRegistry.nodes.get(f.node.id)?.userData.compilerStandIn).toBe(true)
     await act(async () => {
       useLiveNodeOverrides.getState().set(f.node.id, { scale: [2, 2, 2] })
-      f.engine.documentCompiler!.flush()
+      await f.engine.documentCompiler!.flush()
     })
     expect(f.engine.compiler.identity.nodes.has(f.node.id)).toBe(false)
     expect(sceneRegistry.nodes.get(f.node.id)?.userData.island).toBe(true)
     expect(loaded.release).toHaveBeenCalledTimes(1)
     await act(async () => {
       useLiveNodeOverrides.getState().clear(f.node.id)
-      f.engine.documentCompiler!.flush()
+      await f.engine.documentCompiler!.flush()
     })
     expect(f.loads).toHaveLength(2)
     await complete(f, 1, asset())
     expect(sceneRegistry.nodes.get(f.node.id)?.userData.compilerStandIn).toBe(true)
     await act(async () => {
       useLiveTransforms.getState().set(f.node.id, { position: [4, 0, 0], rotation: 0 })
-      f.engine.documentCompiler!.flush()
+      await f.engine.documentCompiler!.flush()
     })
     expect(sceneRegistry.nodes.get(f.node.id)?.userData.island).toBe(true)
     expect(f.engine.compiler.identity.nodes.has(f.node.id)).toBe(false)
@@ -145,7 +145,7 @@ test.each(['success', 'failure'] as const)(
     try {
       await act(async () => {
         useScene.getState().updateNode(f.node.id, { position: [7, 0, 0] })
-        f.engine.documentCompiler!.flush()
+        await f.engine.documentCompiler!.flush()
         if (result === 'success') f.loads[0]!.resolve(stale)
         else f.loads[0]!.reject(new Error('old failure'))
         await Promise.resolve()
@@ -171,7 +171,7 @@ test.each(['success', 'failure'] as const)(
     try {
       await act(async () => {
         useScene.document.load(useScene.document.snapshot())
-        f.engine.documentCompiler!.flush()
+        await f.engine.documentCompiler!.flush()
         if (result === 'success') f.loads[0]!.resolve(stale)
         else f.loads[0]!.reject(new Error('old document'))
         await Promise.resolve()

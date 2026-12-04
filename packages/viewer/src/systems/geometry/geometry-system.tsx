@@ -12,6 +12,7 @@ import {
   type SurfaceRole,
   sceneRegistry,
   useLiveNodeOverrides,
+  useLiveTerrain,
   useLiveTransforms,
   useScene,
 } from '@pascal-app/core'
@@ -288,10 +289,17 @@ export const GeometrySystem = () => {
       const workerResult =
         def.geometryWorker &&
         effectiveNode === node &&
-        !useLiveNodeOverrides.getState().overrides.size
+        !useLiveNodeOverrides.getState().overrides.size &&
+        !useLiveTransforms.getState().transforms.size &&
+        !useLiveTerrain.getState().strokes.size &&
+        !useLiveTerrain.getState().remoteStrokes.size
           ? readPlainWorkerGeometry(node.id, def.geometryWorker)
           : undefined
-      if (workerResult === 'pending') continue
+      if (workerResult === 'pending') {
+        builtGeometryKeyRef.current.delete(id)
+        continue
+      }
+      if (workerResult) noteLevelBaseConsumer(node.type)
       const built = workerResult
         ? (plainGeometryToObject3D(workerResult, node.id, {
             materials: sceneMaterials,
