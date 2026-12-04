@@ -122,6 +122,7 @@ import {
   STAND_FLOAT_HEIGHT,
   WALKTHROUGH_FOV,
 } from './glb-walkthrough-controller'
+import { pendingSceneBuildCount } from './index'
 import { applyWalkthroughCameraClipping } from './viewer-camera'
 
 const CAMERA_EYE_OFFSET = 0.45
@@ -134,6 +135,7 @@ const ELEVATOR_COLLIDER_FLOOR_THICKNESS = 0.08
 const ELEVATOR_COLLIDER_DOOR_DEPTH = 0.12
 const ELEVATOR_ENTRY_DOOR_OPEN_THRESHOLD = 0.72
 const VOID_FALL_RESPAWN_DEPTH = 12
+const PENDING_BUILD_STALL_MS = 1000
 const HUD_LABEL_SAMPLE_FRAMES = 10
 
 type MovementKeyName = Exclude<keyof MovementInput, 'joystick'>
@@ -856,6 +858,8 @@ function LiveWalkthroughSession({
   } | null>(null)
   const rideLockedRef = useRef(false)
   const worldRef = useRef<FirstPersonColliderWorld | null>(null)
+  // Scene builds still pending when the world was last built, and when that count last moved.
+  const pendingBuildsRef = useRef({ atBuild: 0, last: 0, changedAt: 0 })
   const elevatorColliderMeshesRef = useRef<ElevatorColliderMesh[]>([])
   const [world, setWorld] = useState<FirstPersonColliderWorld | null>(null)
   const [elevatorColliderMeshes, setElevatorColliderMeshes] = useState<ElevatorColliderMesh[]>([])
@@ -915,6 +919,8 @@ function LiveWalkthroughSession({
   }, [])
 
   const rebuildColliderWorld = useCallback(() => {
+    const pending = pendingSceneBuildCount()
+    pendingBuildsRef.current = { atBuild: pending, last: pending, changedAt: performance.now() }
     replaceColliderWorld(buildFirstPersonColliderWorldFromRegistry())
     replaceElevatorColliderMeshes(buildElevatorColliderMeshes())
   }, [replaceColliderWorld, replaceElevatorColliderMeshes])
@@ -1429,6 +1435,23 @@ function LiveWalkthroughSession({
       stopWatching()
     }
   }, [isDroneMode, rebuildColliderWorld])
+
+  // A world built while walls, roofs, stairs or item models were still on their mount-time
+  // placeholders (a walk started right after the viewer mounted) lets the player through them.
+  // Rebuild as those builds settle: none left, or a lower count that stopped moving (a node no
+  // system settles).
+  useFrame(() => {
+    const builds = pendingBuildsRef.current
+    if (isDroneMode || builds.atBuild === 0) return
+    const pending = pendingSceneBuildCount()
+    const now = performance.now()
+    if (pending !== builds.last) {
+      builds.last = pending
+      builds.changedAt = now
+    }
+    const stalled = pending < builds.atBuild && now - builds.changedAt >= PENDING_BUILD_STALL_MS
+    if (pending === 0 || stalled) rebuildColliderWorld()
+  })
 
   // A walk session started before a drone detour would otherwise resume at its
   // original spawn; drop it so the next walk re-derives one.
