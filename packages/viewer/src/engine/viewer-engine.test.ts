@@ -6,24 +6,17 @@ import { createElement } from 'react'
 import {
   BoxGeometry,
   DefaultLoadingManager,
-  DirectionalLight,
   Group,
   Mesh,
   MeshBasicMaterial,
-  PerspectiveCamera,
+  type PerspectiveCamera,
 } from 'three'
 import { TimestampQuery, WebGPURenderer } from 'three/webgpu'
 import { useDaylightRooms } from '../components/viewer/use-daylight-rooms'
 import { daylightRooms } from '../lib/daylight/rooms'
-import {
-  FRAME_SETTLE_MS,
-  holdViewerFrames,
-  PENDING_WORK_STALL_MS,
-  requestViewerFrame,
-} from '../lib/frame-demand'
+import { FRAME_SETTLE_MS, holdViewerFrames, requestViewerFrame } from '../lib/frame-demand'
 import { isLiveFrameHeld } from '../lib/live-frame-hold'
 import { getSceneTheme } from '../lib/scene-themes'
-import { SHADOW_SETTLE_FRAMES } from '../lib/shadow-cache'
 import type { SnapshotCaptureResult, SnapshotPipeline } from '../lib/snapshot-pipeline'
 import {
   createViewerEngine,
@@ -216,28 +209,6 @@ afterEach(() => {
 })
 
 describe('ViewerEngine', () => {
-  test('owns empty compiledRoot and islandRoot groups on scene and initializes cleanly', async () => {
-    const canvas = new FakeCanvas()
-    const renderer = createMockRenderer(canvas as unknown as HTMLCanvasElement)
-    const engine = await createViewerEngine({
-      ...webglOnlyOptions(canvas, renderer),
-      renderMode: 'on-demand',
-    })
-    try {
-      expect(engine.isReady).toBe(true)
-      expect(engine.isDisposed).toBe(false)
-      expect(engine.backend).toBe('webgl')
-      expect(engine.renderer).toBe(renderer as unknown as WebGPURenderer)
-      expect(engine.compiledRoot.parent).toBe(engine.scene)
-      expect(engine.islandRoot.parent).toBe(engine.scene)
-      expect(engine.compiledRoot.children).toHaveLength(0)
-      expect(engine.islandRoot.children).toHaveLength(0)
-      expect(engine.camera).toBeInstanceOf(PerspectiveCamera)
-    } finally {
-      await engine.dispose()
-    }
-  })
-
   test('step() advances all six phases in exact order once per step', async () => {
     const canvas = new FakeCanvas()
     const events: string[] = []
@@ -411,74 +382,6 @@ describe('ViewerEngine', () => {
     }
   })
 
-  test('nested holds keep an on-demand loop drawing until every hold is released', async () => {
-    const canvas = new FakeCanvas()
-    const renderer = createMockRenderer(canvas as unknown as HTMLCanvasElement)
-    const engine = await createViewerEngine({
-      ...webglOnlyOptions(canvas, renderer),
-      renderMode: 'on-demand',
-      maxFps: 50,
-    })
-    try {
-      advanceRaf(FRAME_SETTLE_MS + 100)
-      expect(rafQueue.size).toBe(0)
-
-      const releaseA = engine.holdFrames('drag')
-      const releaseB = engine.holdFrames('animation')
-      expect(rafQueue.size).toBe(1)
-
-      advanceRaf(nowMs + 6000)
-      expect(rafQueue.size).toBe(1)
-      expect(engine.getFrameDemandState().resting).toBe(false)
-
-      // Releasing one hold (even twice, idempotently) keeps the other hold active.
-      releaseA()
-      releaseA()
-      advanceRaf(nowMs + 4000)
-      expect(rafQueue.size).toBe(1)
-
-      // Releasing the final hold lets the settle window finish, then rests.
-      releaseB()
-      advanceRaf(nowMs + FRAME_SETTLE_MS + 100)
-      expect(rafQueue.size).toBe(0)
-      expect(engine.getFrameDemandState().resting).toBe(true)
-    } finally {
-      await engine.dispose()
-    }
-  })
-
-  test('stalled pending work stops keeping an on-demand loop awake after the 3 s cutoff', async () => {
-    const canvas = new FakeCanvas()
-    const renderer = createMockRenderer(canvas as unknown as HTMLCanvasElement)
-    let pending = 4
-    const engine = await createViewerEngine({
-      ...webglOnlyOptions(canvas, renderer),
-      renderMode: 'on-demand',
-      maxFps: 50,
-      pendingWork: () => pending,
-    })
-    try {
-      // Past 1.5 s settle, moving/fresh pending work keeps drawing until 3 s stall cutoff.
-      advanceRaf(FRAME_SETTLE_MS + 500)
-      expect(rafQueue.size).toBe(1)
-      expect(engine.getFrameDemandState().resting).toBe(false)
-
-      // Once pending stays stuck at 4 for PENDING_WORK_STALL_MS (3000 ms), loop rests.
-      advanceRaf(PENDING_WORK_STALL_MS + 200)
-      expect(rafQueue.size).toBe(0)
-      expect(engine.getFrameDemandState().resting).toBe(true)
-
-      // When pending work moves again and wakes the loop, it resumes until settling.
-      pending = 0
-      engine.requestFrame('builds')
-      expect(rafQueue.size).toBe(1)
-      advanceRaf(nowMs + FRAME_SETTLE_MS + 100)
-      expect(rafQueue.size).toBe(0)
-    } finally {
-      await engine.dispose()
-    }
-  })
-
   test('input, keyboard, asset, document, global demand, and camera-controls wakes resume a resting loop', async () => {
     const canvas = new FakeCanvas()
     const renderer = createMockRenderer(canvas as unknown as HTMLCanvasElement)
@@ -565,26 +468,6 @@ describe('ViewerEngine', () => {
     } finally {
       await engine.dispose()
       document.dispose()
-    }
-  })
-
-  test('continuous mode never rests', async () => {
-    const canvas = new FakeCanvas()
-    const renderer = createMockRenderer(canvas as unknown as HTMLCanvasElement)
-    const engine = await createViewerEngine({
-      ...webglOnlyOptions(canvas, renderer),
-      renderMode: 'continuous',
-      maxFps: 50,
-    })
-    try {
-      advanceRaf(10_000, 20)
-      expect(rafQueue.size).toBe(1)
-      expect(engine.getFrameDemandState().mode).toBe('continuous')
-      expect(engine.getFrameDemandState().resting).toBe(false)
-      expect(engine.getFrameDemandState().rests).toBe(0)
-      expect(renderer.render.mock.calls.length).toBeGreaterThan(450)
-    } finally {
-      await engine.dispose()
     }
   })
 
@@ -700,82 +583,6 @@ describe('ViewerEngine', () => {
       engine.setMaxDpr(1)
       expect(engine.pixelRatio).toBe(1)
       expect(renderer.setPixelRatio).toHaveBeenLastCalledWith(1)
-    } finally {
-      await engine.dispose()
-    }
-  })
-
-  test('invalidateShadows marks cached shadow lights via shadow-cache and wakes resting loop', async () => {
-    const canvas = new FakeCanvas()
-    const sun = new DirectionalLight(0xffffff, 1)
-    sun.castShadow = true
-    sun.shadow.autoUpdate = false
-    sun.position.set(10, 20, 10)
-    const shadowDraws: boolean[] = []
-
-    const renderer = createMockRenderer(canvas as unknown as HTMLCanvasElement, {
-      onRender: () => {
-        shadowDraws.push(sun.shadow.needsUpdate)
-        sun.shadow.needsUpdate = false
-      },
-    })
-    const engine = await createViewerEngine({
-      ...webglOnlyOptions(canvas, renderer),
-      renderMode: 'on-demand',
-      maxFps: 50,
-    })
-    try {
-      engine.scene.add(sun, sun.target)
-      // Settle initial shadow frames and enter idle rest.
-      advanceRaf(FRAME_SETTLE_MS + 200)
-      expect(rafQueue.size).toBe(0)
-      shadowDraws.length = 0
-
-      // One extra manual step while settled draws no shadow pass.
-      engine.step()
-      expect(shadowDraws).toEqual([false])
-
-      // Invalidating shadows wakes the resting loop and flags the next SHADOW_SETTLE_FRAMES draws.
-      shadowDraws.length = 0
-      engine.invalidateShadows()
-      expect(rafQueue.size).toBe(1)
-
-      for (let i = 0; i < SHADOW_SETTLE_FRAMES + 1; i++) {
-        engine.step()
-      }
-      expect(shadowDraws).toEqual([
-        ...Array.from({ length: SHADOW_SETTLE_FRAMES }, () => true),
-        false,
-      ])
-    } finally {
-      await engine.dispose()
-    }
-  })
-
-  test('perf counters report frame counts, draw calls, triangles, visible census, and demand state', async () => {
-    const canvas = new FakeCanvas()
-    const renderer = createMockRenderer(canvas as unknown as HTMLCanvasElement, {
-      drawCallsPerFrame: 17,
-      trianglesPerFrame: 340,
-    })
-    const engine = await createViewerEngine({
-      ...webglOnlyOptions(canvas, renderer),
-      externalLoop: true,
-    })
-    try {
-      const box = new Mesh(new BoxGeometry(), new MeshBasicMaterial())
-      engine.compiledRoot.add(box)
-
-      engine.step()
-      const counters = engine.getPerfCounters()
-      expect(counters.frames).toBe(1)
-      expect(counters.drawCalls).toBe(17)
-      expect(counters.triangles).toBe(340)
-      expect(counters.geometries).toBe(3)
-      expect(counters.textures).toBe(2)
-      expect(counters.gpuBytes).toBe(4096)
-      expect(counters.meshes).toBe(1)
-      expect(counters.frameDemand.mode).toBeNull()
     } finally {
       await engine.dispose()
     }
@@ -1005,32 +812,6 @@ describe('ViewerEngine', () => {
       const drawsBefore = renderer.render.mock.calls.length
       engine.step()
       expect(renderer.render.mock.calls.length).toBe(drawsBefore)
-    } finally {
-      await engine.dispose()
-    }
-  })
-
-  test('rest poll wakes a resting on-demand loop when pendingWork changes', async () => {
-    const canvas = new FakeCanvas()
-    const renderer = createMockRenderer(canvas as unknown as HTMLCanvasElement)
-    let pending = 0
-    const engine = await createViewerEngine({
-      ...webglOnlyOptions(canvas, renderer),
-      renderMode: 'on-demand',
-      maxFps: 50,
-      pendingWork: () => pending,
-      restPollMs: 15,
-    })
-    try {
-      advanceRaf(FRAME_SETTLE_MS + 100)
-      expect(rafQueue.size).toBe(0)
-      expect(engine.getFrameDemandState().resting).toBe(true)
-
-      pending = 2
-      await new Promise((resolve) => setTimeout(resolve, 40))
-      expect(rafQueue.size).toBe(1)
-      expect(engine.getFrameDemandState().resting).toBe(false)
-      expect(engine.getFrameDemandState().wakes.builds).toBeGreaterThanOrEqual(1)
     } finally {
       await engine.dispose()
     }

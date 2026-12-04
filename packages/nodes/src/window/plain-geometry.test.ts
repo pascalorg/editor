@@ -8,31 +8,9 @@ import {
   plainGeometryToObject3D,
 } from '@pascal-app/viewer'
 import { buildPlainWindowGeometry, buildWindowDraft } from '@pascal-app/viewer/geometry'
-import { Box3, Mesh, type Object3D, Vector3 } from 'three'
 import { createBuiltinGeometryBuilder } from '../geometry'
+import { measureTree } from '../shared/__tests__/measure-tree'
 import { resolveWindowGeometryDependenciesForNodes } from './plain-geometry'
-
-function measureTree(root: Object3D): { bounds: Box3; triangles: number; meshes: number } {
-  root.updateMatrixWorld(true)
-  const bounds = new Box3()
-  const v = new Vector3()
-  let triangles = 0
-  let meshes = 0
-  root.traverse((child) => {
-    if (!(child instanceof Mesh) || !child.visible) return
-    meshes += 1
-    const geom = child.geometry
-    const pos = geom.getAttribute('position')
-    if (!pos) return
-    const idx = geom.getIndex()
-    triangles += (idx ? idx.count : pos.count) / 3
-    for (let i = 0; i < pos.count; i++) {
-      v.fromBufferAttribute(pos, i).applyMatrix4(child.matrixWorld)
-      bounds.expandByPoint(v)
-    }
-  })
-  return { bounds, triangles, meshes }
-}
 
 afterEach(() => {
   clearMaterialCache()

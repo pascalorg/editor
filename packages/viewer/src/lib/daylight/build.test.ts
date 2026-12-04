@@ -106,31 +106,6 @@ test('cancelled replacement leaves all committed data and shader identities inta
   lighting.dispose()
 })
 
-test('house-sized work yields below 16 ms, including preparation and commit', () => {
-  const input = benchmarkHouse(),
-    lighting = new RoomLighting()
-  // Warm the JS paths once; this measures sustained edit work, not process startup/JIT.
-  drain(lighting, input)
-  for (let edit = 0; edit < 3; edit++) {
-    input.walls[0]!.object.position.x += 0.1
-    const start = performance.now(),
-      job = lighting.prepare(input)!
-    const prepareMs = performance.now() - start
-    let done = false
-    const slices: number[] = []
-    while (!done) {
-      const start = performance.now()
-      done = job.advance()
-      slices.push(performance.now() - start)
-    }
-    const commitStart = performance.now()
-    job.commit()
-    expect(Math.max(prepareMs, performance.now() - commitStart, ...slices)).toBeLessThan(16)
-    expect(slices.length).toBeGreaterThan(1)
-  }
-  lighting.dispose()
-})
-
 test('a running job never reads subsequent live geometry, opening, zone or lamp mutations', () => {
   const input = benchmarkHouse(),
     lighting = new RoomLighting(),

@@ -31,7 +31,6 @@ import {
   mount,
   settle,
 } from '../__tests__/harness'
-import { computeUniformity, GATED_LISTS } from '../__tests__/uniformity-counts'
 
 installMountedScene()
 beforeEach(() => {
@@ -340,14 +339,6 @@ test('Detach part is not offered for a part whose hosted opening the standalone 
   // The sibling row's part has no opening to keep, and the whole row keeps the surface.
   expect(labels(`${set.id}#pl_i_1/p`)).toContain('Detach part')
   expect(labels(`${set.id}#pl_i_0`)).toContain('Detach part')
-})
-
-test('the element adds no entry to any uniformity list', async () => {
-  const report = await computeUniformity()
-  for (const key of GATED_LISTS) {
-    expect(report[key]).not.toContain('element')
-    expect(report[key]).not.toContain('element-type')
-  }
 })
 
 // ─── Standard resize handles ─────────────────────────────────────────

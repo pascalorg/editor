@@ -22,7 +22,7 @@ function fixture(size = 1) {
   return doc
 }
 for (const paused of [false, true])
-  test(`1: undo preserves unrecorded siblings (paused=${paused})`, () => {
+  test(`undo preserves unrecorded siblings (paused=${paused})`, () => {
     const doc = fixture()
     doc.transact(local, (tx) => tx.createNode(node('item_b')))
     if (paused) doc.history.pause()
@@ -33,7 +33,7 @@ for (const paused of [false, true])
     doc.history.redo()
     expect(doc.children(id('level_a'))).toEqual(['item_0', 'item_b', 'item_c'])
   })
-test('1: ignored deletion does not strand an edited history entry', () => {
+test('ignored deletion does not strand an edited history entry', () => {
   const doc = fixture()
   doc.transact(local, (tx) => tx.updateNode(id('item_0'), { name: 'B' }))
   doc.transact(ignored, (tx) => tx.deleteNode(id('item_0')))
@@ -42,7 +42,7 @@ test('1: ignored deletion does not strand an edited history entry', () => {
   expect(doc.get(id('item_0'))).toBeUndefined()
 })
 for (const paused of [false, true])
-  test(`2: unrecorded preview preserves redo (paused=${paused})`, () => {
+  test(`unrecorded preview preserves redo (paused=${paused})`, () => {
     const doc = fixture()
     doc.transact(local, (tx) => tx.updateNode(id('item_0'), { name: 'B' }))
     doc.history.undo()
@@ -54,7 +54,7 @@ for (const paused of [false, true])
     doc.history.redo()
     expect(doc.get(id('item_0'))?.name).toBe('B')
   })
-test('3: structural patch size is independent of sibling count', () => {
+test('structural patch size is independent of sibling count', () => {
   const sizes = [1000, 10000].map((size) => {
     const doc = fixture(size)
     const commit = doc.transact(local, (tx) => tx.createNode(node('item_new'))).commit!
@@ -62,7 +62,7 @@ test('3: structural patch size is independent of sibling count', () => {
   })
   expect(sizes[1]!).toBeLessThan(sizes[0]! * 2)
 })
-test('4: source replacement and image path compose; removing absent images is a no-op', () => {
+test('source replacement and image path compose; removing absent images is a no-op', () => {
   const doc = fixture()
   doc.transact(local, (tx) =>
     tx.updateNode(id('item_0'), { source: { kind: 'script', artifact: 'v1' } } as never),
@@ -83,7 +83,7 @@ test('4: source replacement and image path compose; removing absent images is a 
     fresh.transact(local, (tx) => tx.updateNode(id('item_0'), {}, ['source.images'])).commit,
   ).toBeNull()
 })
-test('5: net-zero gesture has no undo step', () => {
+test('net-zero gesture has no undo step', () => {
   const doc = fixture(),
     end = doc.history.beginGesture('g')
   doc.transact(local, (tx) => tx.updateNode(id('item_0'), { name: 'B' }))
@@ -91,7 +91,7 @@ test('5: net-zero gesture has no undo step', () => {
   end()
   expect(doc.history.canUndo()).toBe(false)
 })
-test('5: failed replay preserves gesture grouping', () => {
+test('failed replay preserves gesture grouping', () => {
   let fail = true
   const doc = fixture(),
     commits: DocumentCommit[] = []
@@ -113,7 +113,7 @@ test('5: failed replay preserves gesture grouping', () => {
   history.undo()
   expect(history.canUndo()).toBe(false)
 })
-test('6: a caught settler failure stops later settlers', () => {
+test('a caught settler failure stops later settlers', () => {
   const doc = fixture(),
     before = doc.snapshot()
   let observed = false
@@ -130,14 +130,14 @@ test('6: a caught settler failure stops later settlers', () => {
   expect(observed).toBe(false)
   expect(doc.snapshot()).toBe(before)
 })
-test('7: omitted parent means root', () => {
+test('omitted parent means root', () => {
   const doc = new SceneDocument()
   doc.transact(local, (tx) =>
     tx.createNode({ id: id('site_1'), type: 'site', object: 'node' } as AnyNode),
   )
   expect(doc.roots()).toEqual(['site_1'])
 })
-test('7: batch respects declared child order', () => {
+test('batch respects declared child order', () => {
   const doc = new SceneDocument()
   doc.transact(local, (tx) =>
     tx.createNodes([
@@ -148,7 +148,7 @@ test('7: batch respects declared child order', () => {
   )
   expect(doc.children(id('level_a'))).toEqual(['item_1', 'item_2'])
 })
-test('7: previews own typed arrays and cyclic data without throwing', () => {
+test('previews own typed arrays and cyclic data without throwing', () => {
   const doc = fixture(),
     buffer = new Float32Array([1, 2]),
     cycle: any = {}

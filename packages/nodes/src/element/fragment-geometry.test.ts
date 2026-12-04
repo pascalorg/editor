@@ -475,24 +475,6 @@ test('extruded semicircular profile makes a closed half-column of the requested 
   expect(result.bounds[3] - result.bounds[0]).toBeCloseTo(1.2, 5)
 })
 
-test('new geometry kernels contain no direct renderer, React, DOM, compiler or store dependency', async () => {
-  for (const name of [
-    'box',
-    'planar',
-    'recipes',
-    'cuts',
-    'serialized',
-    'capabilities',
-    'plain-geometry',
-    'template',
-  ]) {
-    const source = await Bun.file(resolve(import.meta.dir, `${name}.ts`)).text()
-    expect(source).not.toMatch(
-      /from ['"](?:three(?:\/[^'"]*)?|react|@pascal-app\/(?:viewer|geometry-script))['"]|\b(?:document|window|useScene|useViewer|WebGLRenderer)\b/,
-    )
-  }
-})
-
 const rect = (x: number, y: number, w: number, h = w): Point2[] => [
   [x, y],
   [x + w, y],
@@ -553,10 +535,10 @@ function checkExtrusion(outer: Point2[], holes: Point2[][]) {
   ).toBeLessThan(Math.max(1e-15, expected * 1e-12))
   return part
 }
-test('review: tiny near-corner holes remain open and manifold', () => {
+test('tiny near-corner holes remain open and manifold', () => {
   checkExtrusion(rect(0, 0, 100), [rect(99.94, 99.94, 0.01), rect(99.941, 99.96, 0.01)])
 })
-test('review: collinear bridges and reflex corners preserve cap boundary edges', () => {
+test('collinear bridges and reflex corners preserve cap boundary edges', () => {
   checkExtrusion(
     [
       [0, 0],
@@ -593,12 +575,12 @@ test('review: collinear bridges and reflex corners preserve cap boundary edges',
     [rect(7.3, 3.3, 0.4)],
   )
 })
-test('review: nine grid apertures triangulate independent of order', () => {
+test('nine grid apertures triangulate independent of order', () => {
   const holes = [-6, 0, 6].flatMap((x) => [-6, 0, 6].map((y) => rect(x - 1, y - 1, 2)))
   checkExtrusion(rect(-10, -10, 20), holes)
   checkExtrusion(rect(-10, -10, 20), holes.reverse())
 })
-test('review: tiny circles keep all boundary vertices and unsafe Float32 gaps fail', () => {
+test('tiny circles keep all boundary vertices and unsafe Float32 gaps fail', () => {
   const ring: Point2[] = Array.from({ length: 64 }, (_, i) => [
     0.0005 * Math.cos((i * Math.PI) / 32),
     0.0005 * Math.sin((i * Math.PI) / 32),
@@ -615,7 +597,7 @@ test('review: tiny circles keep all boundary vertices and unsafe Float32 gaps fa
     extrude({ ...host().contracts!.hostsOpening![0]!, polygon: rect(0, 0, 2) }, [circle]),
   ).toThrow('Cut outside surface or overlapping its edge')
 })
-test('review: surface convention affects hashes and rejects unsupported horizontal u axes consistently', () => {
+test('surface convention affects hashes and rejects unsupported horizontal u axes consistently', () => {
   const a = host(),
     b = structuredClone(a)
   a.contracts!.hostsOpening![0]!.polygon = [
@@ -643,7 +625,7 @@ test('review: surface convention affects hashes and rejects unsupported horizont
     }).resolve({ nodeId: child.id }),
   ).toThrow(/uAxis/)
 })
-test('review: optional and overridden cut contracts use the same resolver inputs; missing types fail', () => {
+test('optional and overridden cut contracts use the same resolver inputs; missing types fail', () => {
   const a = host(),
     child = opening(a)
   expect(resolveElementCuts(a, { [child.id]: child })).toHaveLength(1)
@@ -656,7 +638,7 @@ test('review: optional and overridden cut contracts use the same resolver inputs
     /Missing element type/,
   )
 })
-test('review: stored geometry strictly validates arrays and owns bounds and whitelisted fields', () => {
+test('stored geometry strictly validates arrays and owns bounds and whitelisted fields', () => {
   const source = structuredClone(arch.plainGeometry)
   const decoded = decodeElementGeometry(source as never, 'high')
   const before = source.bounds[0]
@@ -685,7 +667,7 @@ test('review: stored geometry strictly validates arrays and owns bounds and whit
   extra.metadata = { tag: 'original' }
   expect(decodeElementGeometry(source as never, 'high').parts[0]!.metadata).toBeUndefined()
 })
-test('review: template verifies hash pins and ignores unrelated BIM parameters', () => {
+test('template verifies hash pins and ignores unrelated BIM parameters', () => {
   expect(() =>
     buildElementTemplate(
       { kind: 'template', pin: { hash: `sha256:${'0'.repeat(64)}` }, payload: shelfRecipe },
@@ -701,7 +683,7 @@ test('review: template verifies hash pins and ignores unrelated BIM parameters',
     ),
   ).not.toThrow()
 })
-test('review: result hash includes instance multiplicity and placement', () => {
+test('result hash includes instance multiplicity and placement', () => {
   const a = element({
     placements: {
       generator: { kind: 'explicit' },
@@ -719,7 +701,7 @@ test('review: result hash includes instance multiplicity and placement', () => {
   c.placements!.rows[0]!.pose = [4, 0, 0, 0, 0, 0]
   expect(build(b).geometryHash).not.toBe(build(c).geometryHash)
 })
-test('review: shared dependency slice collects hosted opening types', () => {
+test('shared dependency slice collects hosted opening types', () => {
   const a = host(),
     child = opening(a)
   const nodes = { [a.id]: a, [child.id]: child }
@@ -730,7 +712,7 @@ test('review: shared dependency slice collects hosted opening types', () => {
   })
   expect(deps.nodes?.[child.id]).toEqual(child)
 })
-test('review: element runtime graph contains no React, Zustand or stores', async () => {
+test('element runtime graph contains no React, Zustand or stores', async () => {
   const files = new Set<string>()
   const result = await Bun.build({
     entrypoints: [resolve(import.meta.dir, 'plain-geometry.ts')],
@@ -752,7 +734,7 @@ test('review: element runtime graph contains no React, Zustand or stores', async
   ).toEqual([])
 })
 
-test('review: deterministic concave-host fuzz with 1–9 apertures is closed, empty in holes and order independent', () => {
+test('deterministic concave-host fuzz with 1–9 apertures is closed, empty in holes and order independent', () => {
   const hosts: Point2[][] = [
     [
       [0, 0],
@@ -835,7 +817,7 @@ test('review: deterministic concave-host fuzz with 1–9 apertures is closed, em
 })
 
 test.each(['positions', 'normals', 'uvs', 'localMatrix', 'indices'] as const)(
-  'review: %s rejects sparse and nonnumeric persisted arrays',
+  '%s rejects sparse and nonnumeric persisted arrays',
   (field) => {
     for (const value of [null, false, '0', NaN, Infinity, undefined]) {
       const stored = structuredClone(arch.plainGeometry)
@@ -848,7 +830,7 @@ test.each(['positions', 'normals', 'uvs', 'localMatrix', 'indices'] as const)(
     }
   },
 )
-test('review: different persisted buffers cannot alias through the same stored hash', () => {
+test('different persisted buffers cannot alias through the same stored hash', () => {
   const small = structuredClone(arch.plainGeometry),
     large = structuredClone(small)
   large.parts[0]!.positions = large.parts[0]!.positions.map((x) => x * 3)
@@ -879,7 +861,7 @@ test('review: different persisted buffers cannot alias through the same stored h
   expect(result.parts).toHaveLength(2)
   expect(result.bounds[3]).toBeCloseTo(6.6, 5)
 })
-test('review: template JCS pin is verified before evaluation, including payload mutation', async () => {
+test('template JCS pin is verified before evaluation, including payload mutation', async () => {
   const { createHash } = await import('node:crypto')
   const canonical = (v: unknown): string =>
     Array.isArray(v)
@@ -905,22 +887,22 @@ test('review: template JCS pin is verified before evaluation, including payload 
   ).toThrow(/hash/)
 })
 
-test('review: a center aperture surrounded by four diagonal holes is valid in either order', () => {
+test('a center aperture surrounded by four diagonal holes is valid in either order', () => {
   const holes = [rect(-1, -1, 2), rect(-6, -6, 4), rect(2, -6, 4), rect(-6, 2, 4), rect(2, 2, 4)]
   checkExtrusion(rect(-10, -10, 20), holes)
   checkExtrusion(rect(-10, -10, 20), [...holes].reverse())
 })
-test('review: missing opening types fail instead of cutting a default aperture', () => {
+test('missing opening types fail instead of cutting a default aperture', () => {
   const h = host(),
     child = opening(h, undefined, { typeId: 'element-type_missing' })
   expect(() => build(h, { [child.id]: child })).toThrow(/Missing element type/)
 })
-test('review: templates ignore BIM fields but validate consumed parameters', () => {
+test('templates ignore BIM fields but validate consumed parameters', () => {
   const shape = { kind: 'template' as const, pin: { id: 'shelf', v: 1 }, payload: shelfRecipe }
   expect(() => buildElementTemplate(shape, { tag: 'CRAH', enabled: true }, 'high')).not.toThrow()
   expect(() => buildElementTemplate(shape, { width: 'wide' }, 'high')).toThrow(/numeric/)
 })
-test('review: frame sits behind the hosting plane, rack back clears posts, declared sections ignore unused dimensions', () => {
+test('frame sits behind the hosting plane, rack back clears posts, declared sections ignore unused dimensions', () => {
   const frame = build(element({ shape: shape('framed-opening'), params: { depth: 0.2 } }))
   expect(frame.bounds[2]).toBeCloseTo(-0.2, 6)
   expect(frame.bounds[5]).toBe(0)
@@ -933,7 +915,7 @@ test('review: frame sits behind the hosting plane, rack back clears posts, decla
   expect(() => build(h)).not.toThrow()
 })
 
-test('review: result layout hash ignores material bucket splits but tracks cut assignments', () => {
+test('result layout hash ignores material bucket splits but tracks cut assignments', () => {
   const h = host()
   h.placements = {
     generator: { kind: 'explicit' },

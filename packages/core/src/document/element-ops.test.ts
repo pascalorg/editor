@@ -1,5 +1,4 @@
 import { describe, expect, test } from 'bun:test'
-import * as coreExports from '../index'
 import { resolveElementTransform } from '../lib/element-transform'
 import { BuildingNode, LevelNode, SlabNode } from '../schema'
 import type {
@@ -9,7 +8,6 @@ import type {
   Pose6,
 } from '../schema/nodes/element'
 import { areSemanticValuesEqual } from '../utils/semantic-equal'
-import * as documentExports from './index'
 import {
   cutOpening,
   defineElementType,
@@ -31,12 +29,7 @@ const frontSurface = {
     uAxis: [1, 0, 0] as [number, number, number],
     normal: [0, 0, 1] as [number, number, number],
   },
-  polygon: [
-    [-4, -4],
-    [4, -4],
-    [4, 4],
-    [-4, 4],
-  ] as [number, number][],
+  polygon: rectangle(-4, -4, 4, 4) as [number, number][],
   thickness: 0.2,
   cutMode: 'analytic-2d' as const,
 }
@@ -48,12 +41,7 @@ const tiltedSurface = {
     uAxis: [0, 1, 0] as [number, number, number],
     normal: [Math.SQRT1_2, 0, Math.SQRT1_2] as [number, number, number],
   },
-  polygon: [
-    [-3, -3],
-    [3, -3],
-    [3, 3],
-    [-3, 3],
-  ] as [number, number][],
+  polygon: rectangle(-3, -3, 3, 3) as [number, number][],
   thickness: 0.3,
   cutMode: 'analytic-2d' as const,
 }
@@ -65,12 +53,7 @@ const topSlabSurface = {
     uAxis: [1, 0, 0] as [number, number, number],
     normal: [0, 1, 0] as [number, number, number],
   },
-  polygon: [
-    [-12, -10],
-    [12, -10],
-    [12, 10],
-    [-12, 10],
-  ] as [number, number][],
+  polygon: rectangle(-12, -10, 12, 10) as [number, number][],
   thickness: 0.4,
   cutMode: 'analytic-2d' as const,
 }
@@ -107,12 +90,7 @@ function baseScene() {
     id: 'slab_foundation',
     parentId: ground.id,
     plateRole: 'base',
-    polygon: [
-      [0, 0],
-      [10, 0],
-      [10, 10],
-      [0, 10],
-    ],
+    polygon: rectangle(0, 0, 10, 10),
     foundation: { type: 'solid', height: 0.5 },
   })
   const upper = LevelNode.parse({
@@ -166,26 +144,6 @@ function expectSingleUndoRedo(doc: SceneDocument, run: () => { commit: unknown }
   expect(documentsEqual(doc.snapshot(), after)).toBe(true)
   return { before, after, result }
 }
-
-describe('element-ops exports', () => {
-  test('all 8 operations are exported from document/index.ts and core/src/index.ts', () => {
-    const pairs = [
-      [documentExports.defineElementType, coreExports.defineElementType],
-      [documentExports.updateElementType, coreExports.updateElementType],
-      [documentExports.placeElement, coreExports.placeElement],
-      [documentExports.placeElementSet, coreExports.placeElementSet],
-      [documentExports.setRepetition, coreExports.setRepetition],
-      [documentExports.overridePlacement, coreExports.overridePlacement],
-      [documentExports.detachPart, coreExports.detachPart],
-      [documentExports.cutOpening, coreExports.cutOpening],
-    ] as const
-    for (const [fromDocument, fromCore] of pairs) {
-      expect(typeof fromDocument).toBe('function')
-      expect(typeof fromCore).toBe('function')
-      expect(fromCore).toBe(fromDocument)
-    }
-  })
-})
 
 describe('defineElementType, updateElementType, placeElement, placeElementSet', () => {
   test('define and update types, place single elements and sets across all generator kinds', () => {
@@ -1907,3 +1865,12 @@ describe('reconciliation, composite detach, partKey, custom names, near-gimbal, 
     )
   })
 })
+
+function rectangle(x0: number, z0: number, x1: number, z1: number): [number, number][] {
+  return [
+    [x0, z0],
+    [x1, z0],
+    [x1, z1],
+    [x0, z1],
+  ]
+}

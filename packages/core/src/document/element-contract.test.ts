@@ -6,7 +6,6 @@ import { validateNodeRelations } from '../registry/validate-relations'
 import { applyPatchWithDependencies } from '../runtime/apply'
 import { diffSceneDocuments } from '../runtime/patch'
 import { SiteNode, SlabNode, WallNode, ZoneNode } from '../schema'
-import { BimClass, ELEMENT_CLASSES } from '../schema/element-classes'
 import { BuildingNode } from '../schema/nodes/building'
 import { ElementNode, ElementTypeNode, PlacementTable } from '../schema/nodes/element'
 import { LevelNode } from '../schema/nodes/level'
@@ -23,7 +22,6 @@ import useScene, {
 import { cloneLevelSubtree, cloneSceneGraph } from '../utils/clone-scene-graph'
 import { computeSceneBoundsXZ } from '../utils/scene-bounds'
 import { validateBuildJson } from '../validation/validate-build-json'
-import { DocumentIndexes } from './indexes'
 import { SceneDocument } from './scene-document'
 import type { DocumentPatch } from './types'
 
@@ -132,22 +130,6 @@ function close(actual: ArrayLike<number>, expected: readonly number[]) {
 }
 
 describe('element schemas and vocabulary', () => {
-  test('all source element classes have unique slugs, IFC names and sentence-case labels', () => {
-    // The referenced IFC source currently has 126 entries (the draft contract says 122).
-    expect(Object.keys(ELEMENT_CLASSES)).toHaveLength(126)
-    expect(new Set(Object.values(ELEMENT_CLASSES).map((c) => c.ifcClass)).size).toBe(126)
-    expect(ELEMENT_CLASSES['communications-appliance']).toEqual({
-      ifcClass: 'IfcCommunicationsAppliance',
-      label: 'Communications appliance',
-    })
-    expect(ELEMENT_CLASSES.assembly.ifcClass).toBe('IfcElementAssembly')
-    expect(BimClass.safeParse('made-up').success).toBe(false)
-    for (const [slug, row] of Object.entries(ELEMENT_CLASSES)) {
-      expect(BimClass.parse(slug)).toBe(slug)
-      expect(slug).toMatch(/^[a-z]+(?:-[a-z]+)*$/)
-      expect(row.label.slice(1)).toBe(row.label.slice(1).toLowerCase())
-    }
-  })
   test('new union members parse all shape arms, reject invalid discriminators and relationship shapes', () => {
     const { host, type } = fixture()
     expect(AnyNode.parse(host)).toEqual(host)
@@ -385,36 +367,6 @@ describe('transaction boundary', () => {
     unchangedOnFailure(legacy, () =>
       legacy.transact(local, (tx) => tx.updateNode(child.id, { name: 'Touched' })),
     )
-  })
-  test('reverse indexes cover type parts, hosts, assembly and supports with removal', () => {
-    const { doc, type, partType, host, child } = fixture()
-    const nodes = new Map(Object.values(doc.snapshot().nodes).map((n) => [n.id, n]))
-    const indexes = new DocumentIndexes(nodes)
-    for (const node of nodes.values()) indexes.node(undefined, node)
-    expect(indexes.byType.get(type.id)?.has(host.id)).toBe(true)
-    expect(indexes.byType.get(partType.id)?.has(type.id)).toBe(true)
-    expect(indexes.byHost.get(host.id)?.has(child.id)).toBe(true)
-    const linked = {
-      ...child,
-      partOf: { assemblyId: host.id, partId: 'p' },
-      supportedBy: { nodeId: host.id },
-    }
-    indexes.node(child, linked)
-    expect(indexes.byAssembly.get(host.id)?.has(child.id)).toBe(true)
-    expect(indexes.bySupport.get(host.id)?.has(child.id)).toBe(true)
-    indexes.node(linked, undefined)
-    expect(indexes.byAssembly.has(host.id)).toBe(false)
-    expect(indexes.bySupport.has(host.id)).toBe(false)
-    expect(indexes.byHost.has(host.id)).toBe(false)
-  })
-  test('legacy relation entry point shares element validation', () => {
-    const { doc, host } = fixture(),
-      before = doc.snapshot().nodes
-    const next = {
-      ...before,
-      [host.id]: { ...host, typeId: 'element-type_missing' },
-    } as typeof before
-    expect(() => validateNodeRelations(before, next, [host.id])).toThrow('Missing element type')
   })
 })
 

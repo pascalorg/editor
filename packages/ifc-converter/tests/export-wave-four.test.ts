@@ -16,60 +16,7 @@ import {
 import { createBuiltinGeometryBuilder } from '@pascal-app/nodes/geometry'
 import * as WebIFC from 'web-ifc'
 import { buildIfcExport } from '../src/export'
-
-async function inspectIfcMeshesByTag(ifc: string) {
-  const api = new WebIFC.IfcAPI()
-  api.SetWasmPath(`${dirname(fileURLToPath(import.meta.resolve('web-ifc')))}/`, true)
-  await api.Init()
-  const model = api.OpenModel(new TextEncoder().encode(ifc))
-  const byTag = new Map<
-    string,
-    {
-      type: number
-      predefinedType?: string
-      triangles: number
-      min: [number, number, number]
-      max: [number, number, number]
-    }
-  >()
-  try {
-    api.StreamAllMeshes(model, (mesh) => {
-      const line = api.GetLine(model, mesh.expressID)
-      const tag = line.Tag?.value as string | undefined
-      if (!tag) return
-      const entry = byTag.get(tag) ?? {
-        type: line.type,
-        predefinedType: line.PredefinedType?.value,
-        triangles: 0,
-        min: [Infinity, Infinity, Infinity],
-        max: [-Infinity, -Infinity, -Infinity],
-      }
-      for (let i = 0; i < mesh.geometries.size(); i++) {
-        const placed = mesh.geometries.get(i)
-        const m = placed.flatTransformation
-        const g = api.GetGeometry(model, placed.geometryExpressID)
-        entry.triangles += g.GetIndexDataSize() / 3
-        const verts = api.GetVertexArray(g.GetVertexData(), g.GetVertexDataSize())
-        for (let j = 0; j < verts.length; j += 6) {
-          const vx = verts[j]!,
-            vy = verts[j + 1]!,
-            vz = verts[j + 2]!
-          for (let axis = 0; axis < 3; axis++) {
-            const v = m[axis]! * vx + m[axis + 4]! * vy + m[axis + 8]! * vz + m[axis + 12]!
-            entry.min[axis] = Math.min(entry.min[axis]!, v)
-            entry.max[axis] = Math.max(entry.max[axis]!, v)
-          }
-        }
-        g.delete()
-      }
-      byTag.set(tag, entry)
-    })
-  } finally {
-    api.CloseModel(model)
-    api.Dispose()
-  }
-  return byTag
-}
+import { inspectIfcMeshesByTag } from './inspect-ifc-meshes'
 
 test('headless IFC carries doors in closed, open-swung, and roof-segment-hosted poses', async () => {
   const level = LevelNode.parse({ height: 3.0 })
@@ -303,20 +250,8 @@ test('headless IFC carries ceilings with holes at resolved level elevation', asy
   const level = LevelNode.parse({ height: 2.9 })
   const ceiling = CeilingNode.parse({
     parentId: level.id,
-    polygon: [
-      [0, 0],
-      [6, 0],
-      [6, 4],
-      [0, 4],
-    ],
-    holes: [
-      [
-        [2, 1],
-        [4, 1],
-        [4, 3],
-        [2, 3],
-      ],
-    ],
+    polygon: rectangle(0, 0, 6, 4),
+    holes: [rectangle(2, 1, 4, 3)],
     height: 2.9,
   })
   level.children = [ceiling.id]
@@ -339,23 +274,13 @@ test('headless IFC carries solid slabs, recessed pools, and deck slabs without s
   const level = LevelNode.parse({ height: 3.0 })
   const solid = SlabNode.parse({
     parentId: level.id,
-    polygon: [
-      [0, 0],
-      [6, 0],
-      [6, 4],
-      [0, 4],
-    ],
+    polygon: rectangle(0, 0, 6, 4),
     elevation: 0.1,
     thickness: 0.15,
   })
   const pool = SlabNode.parse({
     parentId: level.id,
-    polygon: [
-      [8, 0],
-      [12, 0],
-      [12, 4],
-      [8, 4],
-    ],
+    polygon: rectangle(8, 0, 12, 4),
     elevation: -1.4,
     recessed: true,
     recessedRimElevation: 0.05,
@@ -364,21 +289,11 @@ test('headless IFC carries solid slabs, recessed pools, and deck slabs without s
     name: 'Deck',
     parentId: level.id,
     roomType: 'deck',
-    polygon: [
-      [0, 6],
-      [5, 6],
-      [5, 9],
-      [0, 9],
-    ],
+    polygon: rectangle(0, 6, 5, 9),
   })
   const deck = SlabNode.parse({
     parentId: level.id,
-    polygon: [
-      [0, 6],
-      [5, 6],
-      [5, 9],
-      [0, 9],
-    ],
+    polygon: rectangle(0, 6, 5, 9),
     elevation: 0.6,
     thickness: 0.15,
     boundary: 'auto',
@@ -597,3 +512,12 @@ test('tessellated curtain wall keeps IfcOpeningElement, IfcRelVoidsElement, and 
   expect((windowEntry!.min[0] + windowEntry!.max[0]) / 2).toBeCloseTo(5.5, 1)
   expect((windowEntry!.min[2] + windowEntry!.max[2]) / 2).toBeCloseTo(2.0, 1)
 })
+
+function rectangle(x0: number, z0: number, x1: number, z1: number): [number, number][] {
+  return [
+    [x0, z0],
+    [x1, z0],
+    [x1, z1],
+    [x0, z1],
+  ]
+}

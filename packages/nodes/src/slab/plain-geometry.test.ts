@@ -8,8 +8,9 @@ import {
   plainGeometryToObject3D,
 } from '@pascal-app/viewer'
 import { generateSlabGeometry } from '@pascal-app/viewer/geometry'
-import { Box3, Mesh, type Object3D, Vector3 } from 'three'
+import { Mesh } from 'three'
 import { createBuiltinGeometryBuilder } from '../geometry'
+import { measureTree } from '../shared/__tests__/measure-tree'
 import { buildSlabGeometry } from './geometry'
 import { slabPaint } from './paint'
 import { buildPlainSlabGeometry, resolveSlabGeometryContext } from './plain-geometry'
@@ -20,25 +21,6 @@ const square = (x: number, z: number, size: number): [number, number][] => [
   [x + size, z + size],
   [x, z + size],
 ]
-
-function measureTree(root: Object3D): { bounds: Box3; triangles: number } {
-  root.updateMatrixWorld(true)
-  const bounds = new Box3()
-  const v = new Vector3()
-  let triangles = 0
-  root.traverse((child) => {
-    if (!(child instanceof Mesh) || !child.visible) return
-    const pos = child.geometry.getAttribute('position')
-    if (!pos) return
-    const idx = child.geometry.getIndex()
-    triangles += (idx ? idx.count : pos.count) / 3
-    for (let i = 0; i < pos.count; i++) {
-      v.fromBufferAttribute(pos, i).applyMatrix4(child.matrixWorld)
-      bounds.expandByPoint(v)
-    }
-  })
-  return { bounds, triangles }
-}
 
 afterEach(() => {
   clearMaterialCache()

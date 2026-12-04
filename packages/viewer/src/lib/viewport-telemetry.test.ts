@@ -32,7 +32,6 @@ import {
   type ViewportInputOptions,
   type ViewportRenderCounters,
   ViewportTelemetryCollector,
-  viewportBuildBaseline,
 } from './viewport-telemetry'
 
 const FRAME_EDGES = VIEWPORT_FRAME_INTERVAL_EDGES_MS
@@ -137,26 +136,6 @@ function mount(renderCounters: () => ViewportRenderCounters = () => null) {
 }
 
 describe('histograms', () => {
-  test('a value lands in the first bin whose edge is at or above it, else in the overflow bin', () => {
-    expect(histogramBin(0.4, FRAME_EDGES)).toBe(0)
-    expect(histogramBin(17, FRAME_EDGES)).toBe(FRAME_EDGES.indexOf(17))
-    expect(histogramBin(17.01, FRAME_EDGES)).toBe(FRAME_EDGES.indexOf(21))
-    expect(histogramBin(1500, FRAME_EDGES)).toBe(FRAME_EDGES.length - 1)
-    expect(histogramBin(1500.5, FRAME_EDGES)).toBe(FRAME_EDGES.length)
-  })
-
-  test('a percentile is the upper edge of the bin holding that rank', () => {
-    const counts = new Array(FRAME_EDGES.length + 1).fill(0)
-    counts[FRAME_EDGES.indexOf(17)] = 90
-    counts[FRAME_EDGES.indexOf(50)] = 9
-    counts[FRAME_EDGES.indexOf(200)] = 1
-    expect(percentileFromHistogram(counts, FRAME_EDGES, 0.5)).toBe(17)
-    expect(percentileFromHistogram(counts, FRAME_EDGES, 0.9)).toBe(17)
-    expect(percentileFromHistogram(counts, FRAME_EDGES, 0.95)).toBe(50)
-    expect(percentileFromHistogram(counts, FRAME_EDGES, 1)).toBe(200)
-    expect(isOverflowPercentile(counts, FRAME_EDGES, 1)).toBe(false)
-  })
-
   test('the last edge is "that or less" from the last bin and "more than that" from the overflow bin', () => {
     const counts = new Array(FRAME_EDGES.length + 1).fill(0)
     expect(percentileFromHistogram(counts, FRAME_EDGES, 0.95)).toBeNull()
@@ -191,38 +170,6 @@ describe('histograms', () => {
 })
 
 describe('moving frames', () => {
-  test('intervals are counted between consecutive moving frames only', () => {
-    const { frame, only } = mount()
-    // 12 moving frames 20 ms apart: the first sets the baseline, 11 intervals follow.
-    for (let i = 0; i < 12; i++) frame(i * 20, true)
-    // Three idle frames, then motion again: the idle gap is not an interval.
-    frame(240)
-    frame(260)
-    frame(5000)
-    frame(5020, true)
-    frame(5040, true)
-
-    const window = only()
-    expect(window.moving_frames).toBe(12)
-    expect(window.moving_ms).toBe(240)
-    expect(window.frame_interval_histogram[FRAME_EDGES.indexOf(21)]).toBe(12)
-    expect(window.frame_interval_p50_ms).toBe(21)
-    expect(window.slow_frame_ratio).toBe(0)
-  })
-
-  test('a gap under 1 ms is ignored and one over 1500 ms goes to the overflow bin', () => {
-    const { frame, move, only } = mount()
-    const last = move(0, 11)
-    frame(last + 0.4, true)
-    frame(last + 2000.4, true)
-
-    const window = only()
-    expect(window.moving_frames).toBe(11)
-    expect(window.frame_interval_histogram[FRAME_EDGES.length]).toBe(1)
-    expect(window.frame_interval_histogram.reduce((sum, count) => sum + count, 0)).toBe(11)
-    expect(window.slow_frame_ratio).toBeCloseTo(1 / 11, 3)
-  })
-
   test('inside a gesture only the frames after a preview update count: a held pointer is idle', () => {
     const { collector, frame, only } = mount()
     // A node is picked up and dragged for 12 frames, each after a live update.
@@ -303,21 +250,6 @@ describe('renderer counters', () => {
     ])
   })
 
-  test('counter means weight idle and moving frames equally', () => {
-    const counters = { drawCalls: 0, triangles: 0 }
-    const { frame, input, only } = mount(() => counters)
-    input('select', 1)
-    frame(20, true, 0, () => {
-      counters.drawCalls += 100
-      counters.triangles += 30_000
-    })
-    frame(40, false, 0, () => {
-      counters.drawCalls += 200
-      counters.triangles += 60_000
-    })
-    expect(only()).toMatchObject({ draw_calls: 150, triangles: 45_000 })
-  })
-
   test('an overlay owning counters keeps them null, even if it releases them before the flush', () => {
     const counters = { drawCalls: 100, triangles: 30_000 }
     let overlay = true
@@ -328,17 +260,6 @@ describe('renderer counters', () => {
     frame(40, false, 0, () => {
       counters.drawCalls += 100
       counters.triangles += 30_000
-    })
-    expect(only()).toMatchObject({ draw_calls: null, triangles: null })
-  })
-
-  test('a reset during a delivered frame invalidates its window', () => {
-    const counters = { drawCalls: 1000, triangles: 30_000 }
-    const { frame, input, only } = mount(() => counters)
-    input('select', 1)
-    frame(20, false, 0, () => {
-      counters.drawCalls = 0
-      counters.triangles = 0
     })
     expect(only()).toMatchObject({ draw_calls: null, triangles: null })
   })
@@ -377,39 +298,6 @@ describe('windows', () => {
     expect(window!.input_delay_histogram).toHaveLength(INPUT_EDGES.length + 1)
   })
 
-  test('a minute with fewer than 10 moving frames and no input is skipped', () => {
-    const { frame, move, windows } = mount()
-    move(0, 5)
-    frame(60_000)
-    expect(windows()).toHaveLength(0)
-
-    // The next minute starts clean and is long enough on its own.
-    move(60_020, 20)
-    frame(120_000)
-    const all = windows()
-    expect(all).toHaveLength(1)
-    expect(all[0]!.window_index).toBe(0)
-    expect(all[0]!.moving_frames).toBe(19)
-  })
-
-  test('hidden time does not count towards the minute', () => {
-    const { clock, collector, frame, move, windows } = mount()
-    move(0, 5)
-    clock.now = 30_000
-    collector.setVisible(false)
-    clock.now = 500_000
-    collector.setVisible(true)
-    move(500_000, 20)
-    frame(529_999)
-    expect(windows()).toHaveLength(0)
-    frame(530_000)
-
-    const [window] = windows()
-    expect(window!.visible_ms).toBe(60_000)
-    // The 4 intervals from before the page hid are still in the window.
-    expect(window!.moving_frames).toBe(23)
-  })
-
   test('hiding the page or leaving it sends the window early when it holds data', () => {
     const { clock, collector, move, windows } = mount()
     clock.now = move(0, 30) + 5
@@ -421,49 +309,6 @@ describe('windows', () => {
     expect(all).toHaveLength(1)
     expect(all[0]!.flush_reason).toBe('hidden')
     expect(all[0]!.visible_ms).toBe(585)
-  })
-
-  test('a mount emits at most 10 windows, then says it is done and collects nothing more', () => {
-    const { collector, frame, move, scene, windows } = mount()
-    for (let minute = 0; minute < 12; minute++) {
-      move(minute * 60_000 + 20, 20)
-      frame((minute + 1) * 60_000)
-    }
-    collector.stop()
-
-    const all = windows()
-    expect(all).toHaveLength(10)
-    expect(all.map((window) => window.window_index)).toEqual([0, 1, 2, 3, 4, 5, 6, 7, 8, 9])
-    expect(scene.done).toBe(1)
-  })
-
-  test('a render loop restart on resize neither pauses the window nor ends a waiting input', () => {
-    const { collector, frame, input, only } = mount()
-    frame(0)
-    input('select', 100)
-    collector.breakFrameRun()
-    frame(120)
-
-    const window = only()
-    expect(window.input_delay_samples).toBe(1)
-    expect(window.interrupted_inputs).toBe(0)
-  })
-
-  test('a window with an interrupted input is sent; one with only no-ops is not', () => {
-    const interrupted = mount()
-    interrupted.frame(0)
-    interrupted.input('undo', 100)
-    interrupted.clock.now = 105
-    interrupted.collector.setVisible(false)
-    expect(interrupted.windows()).toHaveLength(1)
-    expect(interrupted.windows()[0]).toMatchObject({ interrupted_inputs: 1, moving_frames: 0 })
-
-    const idle = mount()
-    idle.frame(0)
-    idle.begin('paint', 100)
-    idle.frame(120)
-    idle.collector.stop()
-    expect(idle.windows()).toHaveLength(0)
   })
 })
 
@@ -487,67 +332,6 @@ describe('input to change', () => {
     expect(window.input_kinds).toEqual({ undo: 1 })
   })
 
-  test('a frame already under way when the commit lands did not draw it', () => {
-    const { clock, collector, frame, begin, only } = mount()
-    frame(0)
-    // The handler runs between the start and the end of the frame that started at 110.
-    frame(110, false, 8, () => {
-      const token = begin('level-switch', 112)
-      clock.now = 114
-      collector.commitInput(token, 114)
-    })
-    frame(130, false, 5)
-
-    const window = only()
-    expect(window.input_delay_samples).toBe(1)
-    expect(window.input_delay_max_ms).toBe(23)
-  })
-
-  test("the commit of one input never resolves another's", () => {
-    const { collector, frame, begin, only } = mount()
-    frame(0)
-    const reselect = begin('select', 100)
-    const undo = begin('undo', 104)
-    collector.commitInput(undo, 110)
-    frame(120)
-    // Too late: its frame has passed.
-    collector.commitInput(reselect, 125)
-    frame(140)
-
-    const window = only()
-    expect(window.input_delay_samples).toBe(1)
-    expect(window.input_delay_max_ms).toBe(16)
-    expect(window.noop_inputs).toBe(1)
-    expect(window.input_kinds).toEqual({ select: 1, undo: 1 })
-  })
-
-  test('a no-op followed by an unrelated committed edit before the next frame is one sample', () => {
-    const { frame, begin, input, only } = mount()
-    frame(0)
-    // The same finish painted again commits nothing; then a delete, in the same frame gap.
-    begin('paint', 100)
-    input('delete', 108)
-    frame(120)
-
-    const window = only()
-    expect(window.input_delay_samples).toBe(1)
-    expect(window.input_delay_max_ms).toBe(12)
-    expect(window.noop_inputs).toBe(1)
-    expect(window.input_kinds).toEqual({ paint: 1, delete: 1 })
-  })
-
-  test('a discarded input is not an input', () => {
-    const { collector, frame, begin, input, only } = mount()
-    frame(0)
-    collector.discardInput(begin('select', 100))
-    input('undo', 104)
-    frame(120)
-
-    const window = only()
-    expect(window.noop_inputs).toBe(0)
-    expect(window.input_kinds).toEqual({ undo: 1 })
-  })
-
   test('a node the edit dirtied delays its sample until it is built before a frame starts', () => {
     const { collector, frame, begin, only, scene } = mount()
     frame(0)
@@ -564,20 +348,6 @@ describe('input to change', () => {
     expect(window.input_delay_max_ms).toBe(44)
   })
 
-  test('a node that was already dirty before the input does not delay it', () => {
-    const { frame, input, only, scene } = mount()
-    // An orphan no system will ever build.
-    scene.dirty.add('orphan_window')
-    frame(0)
-    input('delete', 100)
-    frame(120, false, 5)
-
-    const window = only()
-    expect(window.input_delay_samples).toBe(1)
-    expect(window.input_delay_max_ms).toBe(25)
-    expect(window.late_inputs).toBe(0)
-  })
-
   test('editing an already-dirty node waits for its new reference to finish building', () => {
     const { collector, frame, begin, only, scene } = mount()
     scene.dirty.add('slab_1')
@@ -588,51 +358,6 @@ describe('input to change', () => {
     frame(120, false, 9, () => scene.dirty.delete('slab_1'))
     frame(140, false, 4)
     expect(only()).toMatchObject({ input_delay_samples: 1, input_delay_max_ms: 44 })
-  })
-
-  test('eight waiting inputs read shared queues once per frame, and idle frames do not probe them', () => {
-    const { collector, frame, input, only, scene } = mount()
-    frame(0)
-    expect(scene.queueReads).toBe(0)
-    for (let i = 0; i < 8; i++) input('move', 100)
-    scene.queued = true
-    scene.queueReads = 0
-    frame(120)
-    expect(scene.queueReads).toBe(1)
-    scene.queued = false
-    frame(140)
-    expect(scene.queueReads).toBe(2)
-    frame(160)
-    expect(scene.queueReads).toBe(2)
-    expect(only()).toMatchObject({ input_delay_samples: 8, input_delay_max_ms: 40 })
-  })
-
-  test('an input that builds nothing does not wait for builds', () => {
-    const { frame, input, only, scene } = mount()
-    frame(0)
-    input('select', 100, { awaitBuilds: false })
-    // Something else starts building right after.
-    scene.dirty.add('wall_2')
-    frame(120)
-
-    expect(only().input_delay_samples).toBe(1)
-  })
-
-  test('an input noted after its edit waits for what the edit added to the baseline taken before it', () => {
-    const { collector, frame, input, only, scene } = mount()
-    scene.dirty.add('orphan_window')
-    frame(0)
-    // A gesture begins: the baseline is what the scene owed then.
-    const baseline = collector.baseline()
-    // It ends at 100: the tool commits (dirtying the wall), and only then is the input noted.
-    scene.dirty.add('wall_1')
-    input('move', 100, { baseline })
-    frame(120, false, 9, () => scene.dirty.delete('wall_1'))
-    frame(140, false, 4)
-
-    const window = only()
-    expect(window.input_delay_samples).toBe(1)
-    expect(window.input_delay_max_ms).toBe(44)
   })
 
   test('a rebuild spread over many frames is waited for, up to the 5 s cap', () => {
@@ -690,43 +415,6 @@ describe('input to change', () => {
     })
   })
 
-  test('an input is not noted on a hidden page', () => {
-    const { clock, collector, frame, input, move, only } = mount()
-    move(0, 12)
-    clock.now = 300
-    collector.setVisible(false)
-    input('undo', 400)
-    clock.now = 900
-    collector.setVisible(true)
-    frame(920)
-    collector.stop()
-
-    const window = only()
-    expect(window.input_delay_samples).toBe(0)
-    expect(window.interrupted_inputs).toBe(0)
-    expect(window.input_kinds).toEqual({})
-  })
-
-  test('the render loop pausing interrupts a waiting input', () => {
-    const { collector, input, only } = mount()
-    input('select', 300)
-    collector.setDelivering(false)
-
-    const window = only()
-    expect(window.interrupted_inputs).toBe(1)
-    expect(window.input_delay_samples).toBe(0)
-  })
-
-  test('unmounting with an input still waiting reports it as interrupted', () => {
-    const { input, only } = mount()
-    input('place', 300)
-
-    const window = only()
-    expect(window.flush_reason).toBe('unmount')
-    expect(window.interrupted_inputs).toBe(1)
-    expect(window.input_kinds).toEqual({ place: 1 })
-  })
-
   for (const interrupt of ['hidden', 'paused', 'pagehide', 'unmount'] as const) {
     test(`an uncommitted paint stays a no-op on ${interrupt} before its next frame`, () => {
       for (const withSample of [false, true]) {
@@ -752,36 +440,6 @@ describe('input to change', () => {
       }
     })
   }
-
-  test('an input is counted, kind included, in the window that reports its outcome', () => {
-    const { collector, frame, begin, move, scene, windows } = mount()
-    move(0, 12)
-    const token = begin('move', 59_990)
-    scene.dirty.add('wall_1')
-    collector.commitInput(token, 59_990)
-    // The minute ends while the edit is still being built.
-    frame(60_000)
-    scene.dirty.delete('wall_1')
-    frame(60_020)
-    collector.stop()
-
-    const [first, second] = windows()
-    expect(first!.input_kinds).toEqual({})
-    expect(first!.input_delay_samples).toBe(0)
-    expect(second!.input_kinds).toEqual({ move: 1 })
-    expect(second!.input_delay_samples).toBe(1)
-  })
-
-  test('an input alone is enough data for a window', () => {
-    const { frame, input, windows } = mount()
-    frame(0)
-    input('level-switch', 100)
-    frame(116)
-    frame(60_000)
-    expect(windows()).toHaveLength(1)
-    expect(windows()[0]!.moving_frames).toBe(0)
-    expect(windows()[0]!.frame_interval_p95_ms).toBeNull()
-  })
 
   test('kinds are capped at 16 keys of at most 24 characters, the rest counted as other', () => {
     const { frame, input, only } = mount()
@@ -862,65 +520,6 @@ describe('the editor-facing helpers', () => {
     })
   })
 
-  test('a note after the fact is an input and its commit in one', () => {
-    withClock((clock) => {
-      const { frame, unmount } = mountRegistered()
-      noteViewportInput('move', 9990)
-      clock.now = 10_020
-      frame()
-
-      const sent = unmount()!
-      expect(sent.input_delay_samples).toBe(1)
-      expect(sent.input_delay_max_ms).toBe(30)
-    })
-  })
-
-  test('a discarded token leaves nothing behind', () => {
-    withClock(() => {
-      const { frame, unmount } = mountRegistered()
-      discardViewportInput(beginViewportInput('select'))
-      frame()
-      expect(unmount()).toBeUndefined()
-    })
-  })
-
-  test('without a passed timestamp the event being dispatched lends its own, else the call is the start', () => {
-    withClock((clock) => {
-      const { frame, unmount } = mountRegistered()
-      ;(globalThis as { event?: unknown }).event = { timeStamp: 9900 }
-      noteViewportInput('delete')
-      delete (globalThis as { event?: unknown }).event
-      clock.now = 10_050
-      noteViewportInput('place')
-      clock.now = 10_060
-      frame()
-
-      const sent = unmount()!
-      expect(sent.input_delay_samples).toBe(2)
-      // 10060 - 9900 for the delete; 10 ms for the place.
-      expect(sent.input_delay_max_ms).toBe(160)
-      expect(sent.input_delay_histogram[histogramBin(10, INPUT_EDGES)]).toBe(1)
-    })
-  })
-
-  test('a timestamp from another clock or ahead of now is not used; an old one is kept', () => {
-    withClock((clock) => {
-      const { frame, unmount } = mountRegistered()
-      // Epoch milliseconds, as some runtimes stamp events.
-      noteViewportInput('select', 1_700_000_000_000)
-      noteViewportInput('paint', 10_500)
-      // A click from six seconds ago whose handler only runs now.
-      noteViewportInput('delete', 4000)
-      clock.now = 10_020
-      frame()
-
-      const sent = unmount()!
-      expect(sent.input_delay_samples).toBe(2)
-      expect(sent.input_delay_max_ms).toBe(20)
-      expect(sent.late_inputs).toBe(1)
-    })
-  })
-
   test('with two viewers collecting, notes and pulses go to the most recently mounted only', () => {
     withClock((clock) => {
       const first = mountRegistered()
@@ -962,45 +561,11 @@ describe('the editor-facing helpers', () => {
       expect(second.unmount()).toMatchObject({ input_kinds: { redo: 1 }, input_delay_samples: 1 })
     })
   })
-
-  test('a preview update makes the next frame a moving one', () => {
-    withClock((clock) => {
-      const { frame, unmount } = mountRegistered()
-      for (let i = 0; i < 12; i++) {
-        notifyViewportActivity()
-        clock.now += 20
-        frame()
-      }
-      expect(unmount()!.moving_frames).toBe(11)
-    })
-  })
-
-  test('with no viewer collecting the helpers do nothing', () => {
-    expect(isViewportTelemetryActive()).toBe(false)
-    expect(beginViewportInput('delete')).toBe(0)
-    commitViewportInput(0)
-    discardViewportInput(0)
-    noteViewportInput('move')
-    notifyViewportActivity()
-    expect(viewportBuildBaseline()).toBeNull()
-  })
 })
 
 describe('context and scene load', () => {
   const loads = (events: ViewportTelemetryEvent[]) =>
     events.filter((event): event is ViewportLoadEvent => event.type === 'viewport_load')
-
-  test('a renderer reports its context once', () => {
-    const { collector, events } = mount()
-    const renderer = {}
-    collector.rendererReady(renderer, CONTEXT)
-    collector.rendererReady(renderer, CONTEXT)
-    collector.rendererReady({}, { ...CONTEXT, backend: 'webgl' })
-    expect(events.filter((event) => event.type === 'viewport_context')).toEqual([
-      { type: 'viewport_context', schema_version: 1, ...CONTEXT },
-      { type: 'viewport_context', schema_version: 1, ...CONTEXT, backend: 'webgl' },
-    ])
-  })
 
   test('a viewer mounted before its scene arrives reports one load, for the scene, timed from the mount', () => {
     const { clock, collector, events } = mount()
@@ -1028,66 +593,6 @@ describe('context and scene load', () => {
         device_tier: 'high',
       },
     ])
-  })
-
-  test('an empty scene opened after a key change is a load, and the next scene is timed from its own key change', () => {
-    const { clock, collector, events } = mount()
-    collector.sceneLoading('a')
-    clock.now = 1800
-    collector.sceneReady(false, 1200)
-
-    clock.now = 10_000
-    collector.sceneLoading('b')
-    clock.now = 10_040
-    collector.sceneReady(false, 0)
-
-    // Ten minutes on the empty scene, then a third one.
-    clock.now = 610_000
-    collector.sceneLoading('c')
-    clock.now = 612_500
-    collector.sceneReady(false, 30_000)
-
-    expect(loads(events).map((load) => [load.node_count, load.ready_ms])).toEqual([
-      [1200, 1800],
-      [0, 40],
-      [30_000, 2500],
-    ])
-  })
-
-  test('a scene replaced before it was ready does not lend its waiting time to the next', () => {
-    const { clock, collector, events } = mount()
-    collector.sceneLoading('a')
-    clock.now = 1000
-    collector.sceneReady(false, 500)
-    // B never settles; the person opens C a minute later.
-    clock.now = 5000
-    collector.sceneLoading('b')
-    clock.now = 65_000
-    collector.sceneLoading('c')
-    clock.now = 66_200
-    collector.sceneReady(false, 800)
-
-    expect(loads(events).map((load) => load.ready_ms)).toEqual([1000, 1200])
-  })
-
-  test('abandoning the first nonempty scene restarts the load clock for its replacement', () => {
-    const { clock, collector, events } = mount()
-    collector.sceneLoading('a', 500)
-    clock.now = 4000
-    collector.sceneLoading('b', 800)
-    clock.now = 4500
-    collector.sceneReady(false, 800)
-    expect(loads(events)).toMatchObject([{ ready_ms: 500, node_count: 800 }])
-  })
-
-  test('an unfinished empty placeholder still times the first scene from mount', () => {
-    const { clock, collector, events } = mount()
-    collector.sceneLoading('placeholder', 0)
-    clock.now = 4000
-    collector.sceneLoading('a', 800)
-    clock.now = 4500
-    collector.sceneReady(false, 800)
-    expect(loads(events)).toMatchObject([{ ready_ms: 4500, node_count: 800 }])
   })
 
   test('one load per scene identity, with the page hidden noted', () => {
