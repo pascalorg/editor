@@ -1,4 +1,4 @@
-import { BufferAttribute, type BufferGeometry, Mesh } from 'three'
+import { BufferAttribute, type BufferGeometry, Mesh, type Vector3 } from 'three'
 import { mergeGeometries } from 'three/addons/utils/BufferGeometryUtils.js'
 import type { CompilerPrimitive } from './types'
 
@@ -8,6 +8,7 @@ export type MergedRange = { start: number; count: number }
 export function mergePage(
   entries: Map<string, CompilerPrimitive>,
   geometryFor: (entry: CompilerPrimitive) => BufferGeometry,
+  origin?: Vector3,
 ) {
   const geometries: BufferGeometry[] = []
   const ranges = new Map<string, MergedRange>()
@@ -15,7 +16,12 @@ export function mergePage(
     entity = 0
   try {
     for (const [key, entry] of entries) {
-      const geometry = geometryFor(entry).clone().applyMatrix4(entry.matrix)
+      const matrix = entry.matrix.clone()
+      if (origin) {
+        matrix.elements[12]! -= origin.x
+        matrix.elements[14]! -= origin.z
+      }
+      const geometry = geometryFor(entry).clone().applyMatrix4(matrix)
       const count = geometry.getAttribute('position').count
       if (!geometry.index) geometry.setIndex(Array.from({ length: count }, (_, index) => index))
       if (entry.matrix.determinant() < 0) {

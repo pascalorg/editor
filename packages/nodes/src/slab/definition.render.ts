@@ -1,6 +1,7 @@
 import { type SlabNode as SlabNodeType, slabSlots } from '@pascal-app/core'
 import { slabFrame } from '@pascal-app/core/procedural-items'
 import type { NodeRenderDefinition } from '../definition-contributions'
+import { createGeometryWorker } from '../shared/geometry-worker'
 import { surfaceBatchable } from '../shared/node-batch/batchable'
 import { polygonMeasurementFeatures } from '../shared/polygon-measurement'
 import { buildSlabFloorplan } from './floorplan'
@@ -75,6 +76,7 @@ export const slabRenderDefinition: NodeRenderDefinition<typeof SlabNode> & { kin
   },
   // Stage B: pure geometry function.
   geometry: buildSlabGeometry,
+  geometryWorker: createGeometryWorker,
   // Dependency tracker only — dirties level slabs when walls / sibling
   // slabs change, since the renderable polygon derives from level context.
   system: {

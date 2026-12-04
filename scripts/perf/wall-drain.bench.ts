@@ -20,6 +20,7 @@ import {
   resetWallTreatmentLevels,
 } from '../../packages/nodes/src/wall/system'
 import { beginFrameWork, endFrameWork } from '../../packages/viewer/src/lib/frame-work'
+import { connectGeometryWorkers } from '../../packages/viewer/src/lib/geometry-workers'
 import { updateDoorMesh } from '../../packages/viewer/src/systems/door/door-system'
 import { drainStats } from '../../packages/viewer/src/systems/wall/wall-build-lifecycle'
 import {
@@ -37,11 +38,12 @@ for (const file of process.argv.slice(2)) {
     nodeRegistry._register({ kind, schemaVersion: 1, capabilities: { batchable } } as never)
   }
   const graph = JSON.parse(readFileSync(file, 'utf8'))
-  const nodes = Object.fromEntries(
+  const parsedNodes = Object.fromEntries(
     Object.entries(graph.nodes).map(([id, node]) => [id, AnyNode.parse(node)]),
   )
-  useScene.getState().setScene(nodes, graph.rootNodeIds)
+  useScene.getState().setScene(parsedNodes, graph.rootNodeIds)
   await Promise.resolve()
+  const nodes = useScene.document.view().nodes
   const stopSpatial = initSpatialGridSync()
   const meshes: Mesh[] = []
   const material = new MeshBasicMaterial()
@@ -76,25 +78,33 @@ for (const file of process.argv.slice(2)) {
   const batches = new NodeBatchStore((id) => roots.get(id))
   const durations: number[] = []
   const wallDurations: number[] = []
+  const slowFrames: { frame: number; treatment: number; openings: number; walls: number }[] = []
   let treatmentPending = false
   let frames = 0
   let stalled = 0
+  const workers =
+    process.env.PASCAL_GEOMETRY_WORKERS === '1'
+      ? connectGeometryWorkers(useScene.document, () => {})
+      : undefined
   const start = performance.now()
   while (
     (dirty.size || getPendingWallRebuildCount() || treatmentPending) &&
-    frames < 10000 &&
-    stalled < 30
+    frames < 100000 &&
+    stalled < 30 &&
+    performance.now() - start < 120_000
   ) {
     const before = dirty.size
     const at = performance.now()
     beginFrameWork()
     treatmentPending = advanceWallTreatmentLevels()
+    const treatmentEnd = performance.now()
     for (const kind of ['door', 'window']) {
       const openingStart = performance.now()
       let count = 0
       for (const id of dirty) {
         const node = nodes[id]!
         if (node.type !== kind) continue
+        if (workers && performance.now() - at >= 4) break
         const mesh = sceneRegistry.nodes.get(id) as Mesh
         const built =
           node.type === 'door'
@@ -113,18 +123,44 @@ for (const file of process.argv.slice(2)) {
     runWallBuildFrame()
     wallDurations.push(performance.now() - wallStart)
     endFrameWork()
-    durations.push(performance.now() - at)
-    if (before === dirty.size && drainStats.wallsConsumedThisFrame === 0 && !treatmentPending)
+    const duration = performance.now() - at
+    durations.push(duration)
+    if (duration > 20)
+      slowFrames.push({
+        frame: frames,
+        treatment: treatmentEnd - at,
+        openings: wallStart - treatmentEnd,
+        walls: performance.now() - wallStart,
+      })
+    if (
+      before === dirty.size &&
+      drainStats.wallsConsumedThisFrame === 0 &&
+      !treatmentPending &&
+      !workers?.pool.pending
+    )
       stalled++
     else stalled = 0
     frames++
+    if (workers && frames % 500 === 0)
+      console.error(
+        JSON.stringify({
+          frames,
+          dirty: dirty.size,
+          queued: workers.pool.pending,
+          firstBuilds: drainStats.firstBuilds,
+          elapsed: performance.now() - start,
+        }),
+      )
+    if (workers) await new Promise<void>((resolve) => setTimeout(resolve, 0))
   }
   const cpuMs = performance.now() - start
   const loadRemaining = dirty.size
   // Use the real opening candidate collector and batch store, without a renderer/GPU.
   const batchStart = performance.now()
+  const batchDurations: number[] = []
   let candidateCount = 0
   for (let offset = 0; offset < openingIds.length; offset += 32) {
+    const taskStart = performance.now()
     const candidates = openingIds
       .slice(offset, offset + 32)
       .filter((id) => !dirty.has(id) && !dirty.has(nodes[id]!.parentId as AnyNodeId))
@@ -138,21 +174,34 @@ for (const file of process.argv.slice(2)) {
       if (batches.syncUnchangedNode(candidate.nodeId, candidate) !== 'same')
         throw new Error('Unstable batch')
     }
+    batchDurations.push(performance.now() - taskStart)
+    if (workers) await new Promise<void>((resolve) => setTimeout(resolve, 0))
   }
   const batchMs = performance.now() - batchStart
   const switchStart = performance.now()
   const switchIds = wallIds.filter((id) => nodes[id]!.parentId === nodes[wallIds[0]!]!.parentId)
   for (const id of switchIds) dirty.add(id)
   let switchFrames = 0
-  while ((dirty.size || getPendingWallRebuildCount()) && switchFrames++ < 2000) runWallBuildFrame()
+  while (!loadRemaining && (dirty.size || getPendingWallRebuildCount()) && switchFrames++ < 20000) {
+    runWallBuildFrame()
+    if (workers) await new Promise<void>((resolve) => setTimeout(resolve, 0))
+  }
   wallDurations.sort((a, b) => a - b)
   durations.sort((a, b) => a - b)
+  batchDurations.sort((a, b) => a - b)
+  const maxBatchTaskMs = batchDurations.at(-1) ?? 0
+  const p95BatchTaskMs = batchDurations[Math.floor(batchDurations.length * 0.95)] ?? 0
   console.log(
     JSON.stringify({
       file: file.split('/').pop(),
       walls: wallIds.length,
       openings: openingIds.length,
-      cpuMs,
+      elapsedMs: cpuMs,
+      cpuMs: durations.reduce((sum, ms) => sum + ms, 0),
+      workers: !!workers,
+      maxWorkerPostMs: workers?.pool.stats.maxPostMs,
+      workerJobs: workers?.pool.stats.completedJobs,
+      failedWorkerJobs: workers?.pool.stats.failedJobs,
       frames,
       loadRemaining,
       remaining: dirty.size,
@@ -161,7 +210,13 @@ for (const file of process.argv.slice(2)) {
       pending: getPendingWallRebuildCount(),
       p95Ms: durations[Math.floor(durations.length * 0.95)],
       maxMs: durations.at(-1),
+      slowFrames: slowFrames
+        .sort((a, b) => b.treatment + b.openings + b.walls - (a.treatment + a.openings + a.walls))
+        .slice(0, 10),
       batchMs,
+      batchCpuMs: batchDurations.reduce((sum, ms) => sum + ms, 0),
+      maxBatchTaskMs,
+      p95BatchTaskMs,
       batchNodes: batches.stats().nodes,
       candidateCount,
       switchMs: performance.now() - switchStart,
@@ -171,6 +226,15 @@ for (const file of process.argv.slice(2)) {
     }),
   )
   if (loadRemaining || dirty.size || getPendingWallRebuildCount()) process.exitCode = 1
+  if (
+    workers &&
+    (durations.at(-1)! > 50 ||
+      durations[Math.floor(durations.length * 0.95)]! > 8 ||
+      maxBatchTaskMs > 50 ||
+      p95BatchTaskMs > 8)
+  )
+    process.exitCode = 1
+  workers?.dispose()
   stopSpatial()
   resetWallTreatmentLevels()
   restoreRegistry()

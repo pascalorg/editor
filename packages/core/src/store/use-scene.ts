@@ -1159,6 +1159,54 @@ function mirrorItemMembership(
   return next
 }
 
+/** Canonical load preparation shared by synchronous hosts and the parse worker. */
+export function prepareSceneSnapshot(
+  nodes: Record<string, any>,
+  rootNodeIds: AnyNodeId[],
+  extra?: Partial<Omit<SceneSnapshot, 'nodes' | 'rootNodeIds'>>,
+): SceneSnapshot {
+  // Apply backward compatibility migrations
+  const { nodes: patchedNodes, mintedMaterials } = migrateNodes(nodes)
+  // Scene materials minted by the legacy→slots migrations join the
+  // loaded palette. Their ids are content-derived, so an existing entry
+  // with the same id (the hosted authority minted it) is the same material.
+  const materials = { ...mintedMaterials, ...(extra?.materials ?? {}) }
+
+  // Remove orphans: nodes whose parentId points to a non-existent node
+  const cleanedNodes = { ...patchedNodes }
+  for (const node of Object.values(cleanedNodes)) {
+    if (node.parentId && !cleanedNodes[node.parentId]) {
+      console.warn(
+        '[Scene] Removing orphan node',
+        node.id,
+        '(parentId',
+        node.parentId,
+        'not found)',
+      )
+      delete cleanedNodes[node.id]
+    }
+  }
+
+  const normalizedRootNodeIds = normalizeRootNodeIds(cleanedNodes, rootNodeIds)
+  const reachableNodeIds = collectReachableNodeIds(cleanedNodes, normalizedRootNodeIds)
+  if (normalizedRootNodeIds.length > 0) {
+    for (const node of Object.values(cleanedNodes)) {
+      if (reachableNodeIds.has(node.id as AnyNodeId)) continue
+      console.warn('[Scene] Removing unreachable node', node.id)
+      delete cleanedNodes[node.id]
+    }
+  }
+
+  return {
+    nodes: cleanedNodes,
+    rootNodeIds: normalizedRootNodeIds,
+    collections: extra?.collections ?? {},
+    materials,
+    installedPlugins: Array.from(new Set(extra?.installedPlugins ?? [])),
+    hasExplicitPluginInstallState: extra?.hasExplicitPluginInstallState ?? false,
+  }
+}
+
 export type SceneState = {
   // 1. The Data: A flat dictionary of all nodes
   nodes: Record<AnyNodeId, AnyNode>
@@ -1513,37 +1561,8 @@ function sceneStoreConfig(storeOf: () => UseSceneStore): StateCreator<SceneState
 
     setScene: (nodes, rootNodeIds, extra) => {
       runSceneWriteGuards()
-      // Apply backward compatibility migrations
-      const { nodes: patchedNodes, mintedMaterials } = migrateNodes(nodes)
-      // Scene materials minted by the legacy→slots migrations join the
-      // loaded palette. Their ids are content-derived, so an existing entry
-      // with the same id (the hosted authority minted it) is the same material.
-      const materials = { ...mintedMaterials, ...(extra?.materials ?? {}) }
-
-      // Remove orphans: nodes whose parentId points to a non-existent node
-      const cleanedNodes = { ...patchedNodes }
-      for (const node of Object.values(cleanedNodes)) {
-        if (node.parentId && !cleanedNodes[node.parentId]) {
-          console.warn(
-            '[Scene] Removing orphan node',
-            node.id,
-            '(parentId',
-            node.parentId,
-            'not found)',
-          )
-          delete cleanedNodes[node.id]
-        }
-      }
-
-      const normalizedRootNodeIds = normalizeRootNodeIds(cleanedNodes, rootNodeIds)
-      const reachableNodeIds = collectReachableNodeIds(cleanedNodes, normalizedRootNodeIds)
-      if (normalizedRootNodeIds.length > 0) {
-        for (const node of Object.values(cleanedNodes)) {
-          if (reachableNodeIds.has(node.id as AnyNodeId)) continue
-          console.warn('[Scene] Removing unreachable node', node.id)
-          delete cleanedNodes[node.id]
-        }
-      }
+      const prepared = prepareSceneSnapshot(nodes, rootNodeIds, extra)
+      const { nodes: cleanedNodes, rootNodeIds: normalizedRootNodeIds, materials } = prepared
 
       // Publish the fully migrated scene as one load boundary; history starts empty.
       const hydrationId = {}

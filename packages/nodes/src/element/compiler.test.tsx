@@ -70,7 +70,7 @@ test('compiled elements mount without source meshes, retain row picking and outl
     </ViewerIsland>,
   )
   try {
-    await act(async () => engine.documentCompiler!.flush())
+    await act(async () => await engine.documentCompiler!.settle(() => Promise.resolve()))
     expect(sceneRegistry.nodes.get(element.id)?.userData.compilerStandIn).toBe(true)
     expect(engine.compiler.identity.nodes.get(element.id)?.size).toBe(2)
     expect(engine.compiler.pages.size).toBe(2)
@@ -131,13 +131,13 @@ test('compiled elements mount without source meshes, retain row picking and outl
         { nodeId: element.id, placementId: 'first' },
         { paramOverrides: { width: 2 } },
       )
-      engine.documentCompiler!.flush()
+      await engine.documentCompiler!.settle(() => Promise.resolve())
     })
     expect(engine.compiler.stats.rebuiltPages).toBe(1)
     expect(engine.compiler.pages.get(siblingSlot.pageId)!.mesh).toBe(siblingPage)
     await act(async () => {
       useScene.document.history.undo()
-      engine.documentCompiler!.flush()
+      await engine.documentCompiler!.settle(() => Promise.resolve())
     })
     for (const [key, slot] of engine.compiler.identity.slots)
       expect(slot.primitive.matrix.toArray()).toEqual(original.get(key))
@@ -187,7 +187,7 @@ test('a 10k-row document edit builds one row, one page, and undoes without chang
     </ViewerIsland>,
   )
   try {
-    engine.documentCompiler!.flush()
+    await engine.documentCompiler!.settle(() => Promise.resolve())
     expect(engine.compiler.pages.size).toBe(20)
     const untouched = [...engine.compiler.pages.values()].slice(1).map((page) => page.mesh)
     const times: number[] = []
@@ -198,7 +198,7 @@ test('a 10k-row document edit builds one row, one page, and undoes without chang
         { pose: [0.01 * i, 0, 0, 0, 0, 0] },
       )
       const start = process.threadCpuUsage()
-      engine.documentCompiler!.flush()
+      await engine.documentCompiler!.settle(() => Promise.resolve())
       const cpu = process.threadCpuUsage(start)
       times.push((cpu.user + cpu.system) / 1000)
       expect(engine.compiler.stats.rebuiltPages).toBeLessThanOrEqual(1)
@@ -235,7 +235,7 @@ test.each(['rack-hall', 'colosseum-arc'] as const)(
     const { engine } = await createTestEngine({ paused: true, externalLoop: true })
     const renderer = await create(<ViewerIsland engine={engine} drivesFrames={false} paused />)
     try {
-      engine.documentCompiler!.flush()
+      await engine.documentCompiler!.settle(() => Promise.resolve())
       const transforms = createElementTransformResolver(useScene.document)
       for (const node of useScene.document.byKind('element')) {
         const source = elementRenderDefinition.geometry!(node as never, {
@@ -349,7 +349,7 @@ test('level switches preserve compiled shadows, suppress picks, and snap/restore
   )
   try {
     await act(async () => {
-      engine.documentCompiler!.flush()
+      await engine.documentCompiler!.settle(() => Promise.resolve())
       await renderer.advanceFrames(1, 0.016)
       syncCompiledFrames()
     })
@@ -406,7 +406,7 @@ test('stopped ancestor hover still emits leave for every semantic ancestor', asy
   const leave = (event: { node: { id: string } }) => left.push(event.node.id)
   emitter.on('node:leave', leave)
   try {
-    await act(async () => engine.documentCompiler!.flush())
+    await act(async () => await engine.documentCompiler!.settle(() => Promise.resolve()))
     const root = engine.compiledRoot as typeof engine.compiledRoot & {
       __r3f: { handlers: { onPointerLeave: (event: unknown) => void } }
     }
@@ -466,12 +466,12 @@ test('shape overrides retain the live pose and legacy children under a compiled 
   )
   try {
     await act(async () => {
-      engine.documentCompiler!.flush()
+      await engine.documentCompiler!.settle(() => Promise.resolve())
     })
     await act(async () => {
       useLiveTransforms.getState().set(node.id, { position: [5, 0, 0], rotation: 0.2 })
       useLiveNodeOverrides.getState().set(node.id, { params: { width: 2 } })
-      engine.documentCompiler!.flush()
+      await engine.documentCompiler!.settle(() => Promise.resolve())
       await renderer.advanceFrames(1, 0.016)
     })
     expect(engine.compiler.outline(node.id)[0]!.matrixWorld.elements[12]).toBe(5)
@@ -480,12 +480,12 @@ test('shape overrides retain the live pose and legacy children under a compiled 
     expect(childFrame.getWorldPosition(new Vector3()).x).toBe(5)
     await act(async () => {
       useLiveNodeOverrides.getState().clear(node.id)
-      engine.documentCompiler!.flush()
+      await engine.documentCompiler!.settle(() => Promise.resolve())
     })
     expect(engine.compiler.outline(node.id)[0]!.matrixWorld.elements[12]).toBe(5)
     await act(async () => {
       useScene.getState().updateNode(node.id, { visible: false })
-      engine.documentCompiler!.flush()
+      await engine.documentCompiler!.settle(() => Promise.resolve())
       await renderer.advanceFrames(1, 0.016)
     })
     expect(childFrame.parent!.visible).toBe(false)
@@ -501,6 +501,7 @@ test('split parts with the same authored source and material keep distinct compi
     ...elementRenderDefinition,
     compiledGeometry: {
       ...original,
+      createWorker: undefined,
       build: (input) => {
         const result = original.build(input)
         return {
@@ -526,7 +527,7 @@ test('split parts with the same authored source and material keep distinct compi
   const { engine } = await createTestEngine({ paused: true, externalLoop: true })
   const renderer = await create(<ViewerIsland engine={engine} drivesFrames={false} paused />)
   try {
-    await act(async () => engine.documentCompiler!.flush())
+    await act(async () => await engine.documentCompiler!.settle(() => Promise.resolve()))
     expect(engine.compiler.identity.nodes.get(node.id)?.size).toBe(2)
     expect(engine.compiler.outline(node.id).map((mesh) => mesh.userData.partId)).toEqual([
       'piece-0',

@@ -31,7 +31,7 @@ A storey contains 32 m XZ cells. Opaque repeated hashes use bounded instanced Ba
 unique shapes merge into bounded material pages. Transparent/mutable primitives remain separate.
 Addresses can own several primitive slots. `CompilerIdentityTable` provides both address-to-slot
 and slot-to-address lookup; merged pages also carry a per-vertex entity attribute for ID readback.
-Rays reject storeys/cells and instance bounds before querying a lazy, shared geometry BVH.
+Rays reject storeys/cells and instance bounds before querying a shared geometry BVH built in a worker when available.
 The host connects `sceneRegistry` through `connectRegistry`; the engine never imports it. Each
 compiled node has a registered stand-in frame with its semantic local pose and current world
 matrix. Its source meshes are materialized on demand for handles, outlines, paint, bounds and
@@ -40,14 +40,24 @@ split-out draw; clearing it restores the page. Geometry sharing survives selecti
 
 `setVisibility` owns per-storey and per-node masks/visibility. The bridge carries level presentation
 to storeys; family visibility and isolation use the same scene-visibility callbacks on stand-ins.
-Synchronous level captures flush compilation and synchronize presentation before drawing and on
-restore. `compiledSceneGeometry` supplies semantic, unbatched roots to export/bake and collider
+Captures wait for geometry readiness, then synchronize presentation before drawing and on
+restore. Hosts can await `DocumentCompiler.settle()` when they need a complete compiled snapshot. `compiledSceneGeometry` supplies semantic, unbatched roots to export/bake and collider
 consumers. Export owns its clones and keeps node/placement identity without exporting GPU pages.
 
-Document row patches build only the affected rows. All affected pages are prepared before their
-geometry and identity publish together; revision mismatches are rejected. Previews write matrices.
+Document row patches build only the affected rows. Large tables build in bounded row slices.
+Worker jobs carry node and revision identity; commits and transient invalidations reject superseded
+results. Each page publishes geometry and identity together. Address moves link their old and new
+pages so those pages swap together. Previews write matrices.
 A unique shape starts a drag by masking its merged index range and allocating a one-instance
 preview; subsequent drag frames update only that instance matrix. Ending the preview restores the
 range. Commits rebuild bounded pages in the old/new cells. Floor presentation offsets are applied
-to storey containers independently of semantic transforms. Workers and progressive upload are not
-part of this synchronous compiler.
+to storey containers independently of semantic transforms. GPU matrices and merged positions are
+relative to 32 m cell origins; semantic transforms and picking retain world precision.
+
+The island connects patch-fed worker pools and material policy. Element and slab definitions
+provide their worker factory. Door/window recipes and standard wall envelopes run in the viewer
+worker alongside merged pages and per-shape BVHs. Terrain samplers and rendered-mesh cutters
+retain the sliced island path. Upload preparation targets 4 ms tasks and 2 MB per frame, yielding
+between independent page publications; indivisible pages and subscriber/driver work must still be
+measured. `?perf` exposes cumulative long-task count, duration and maximum through
+`window.__pascalPerf.longTasks()`. GPU-free benchmarks are under `scripts/perf/`.

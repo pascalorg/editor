@@ -1,0 +1,289 @@
+import type { AnyNode, AnyNodeId } from '../schema/types'
+import type { SceneSnapshot } from '../store/history-control'
+import { SceneDocument } from './scene-document'
+import { sameRevision } from './serialization'
+import type { DocumentCommit, DocumentPatch, Revision } from './types'
+
+export interface DocumentWorkerPort {
+  postMessage(message: unknown, transfer?: Transferable[]): void
+  addEventListener(type: 'message', listener: (event: MessageEvent) => void): void
+  addEventListener(type: 'error' | 'messageerror', listener: (event: Event) => void): void
+  terminate(): void
+}
+export type DocumentWorkerMessage<I> =
+  | { kind: 'begin'; snapshot: Omit<SceneSnapshot, 'nodes'> }
+  | { kind: 'nodes'; nodes: AnyNode[] }
+  | {
+      kind: 'rows'
+      id: AnyNodeId
+      rows: NonNullable<import('../schema/nodes/element').ElementNode['placements']>['rows']
+    }
+  | { kind: 'ready'; revision: Revision }
+  | { kind: 'patch'; base: Revision; revision: Revision; patch: DocumentPatch }
+  | { kind: 'job'; id: number; revision: Revision; input: I }
+export type DocumentWorkerResult<O> = {
+  id: number
+  revision: Revision
+  output?: O
+  error?: string
+}
+
+export class StaleWorkerResultError extends Error {
+  constructor() {
+    super('Document changed while the worker was building')
+    this.name = 'StaleWorkerResultError'
+  }
+}
+
+export const documentWorkerCount = (cores = 4): number =>
+  Math.max(2, Math.min(4, Math.floor(cores / 2)))
+
+/** Runs inside a worker. The document is fed once, then only exact committed writes cross over. */
+export function createDocumentWorkerHandler<I, O>(
+  build: (document: SceneDocument, input: I) => O,
+  send: (result: DocumentWorkerResult<O>, transfer: Transferable[]) => void,
+  transfer: (output: O) => Transferable[] = () => [],
+): (message: DocumentWorkerMessage<I>) => void {
+  const document = new SceneDocument()
+  let snapshot: SceneSnapshot | undefined
+  let revision: Revision | undefined
+  let failure: string | undefined
+  return (message) => {
+    try {
+      switch (message.kind) {
+        case 'begin':
+          snapshot = { ...message.snapshot, nodes: {} }
+          revision = undefined
+          failure = undefined
+          break
+        case 'nodes':
+          if (!snapshot) throw new Error('Worker snapshot has not started')
+          for (const node of message.nodes) snapshot.nodes[node.id] = node
+          break
+        case 'rows': {
+          const node = snapshot?.nodes[message.id]
+          if (node?.type !== 'element' || !node.placements)
+            throw new Error('Missing placement table during worker hydration')
+          node.placements.rows.push(...message.rows)
+          break
+        }
+        case 'ready':
+          if (!snapshot) throw new Error('Worker snapshot has not started')
+          document.load(snapshot)
+          snapshot = undefined
+          revision = message.revision
+          break
+        case 'patch':
+          if (failure) throw new Error(failure)
+          if (!revision || !sameRevision(revision, message.base)) throw new StaleWorkerResultError()
+          document.apply(message.patch, document.revision(), { origin: 'host', history: 'ignore' })
+          revision = message.revision
+          break
+        case 'job': {
+          if (failure) throw new Error(failure)
+          if (!revision || !sameRevision(revision, message.revision))
+            throw new StaleWorkerResultError()
+          const output = build(document, message.input)
+          send({ id: message.id, revision, output }, transfer(output))
+          break
+        }
+      }
+    } catch (error) {
+      const reason = error instanceof Error ? error.message : String(error)
+      if (message.kind === 'job')
+        send({ id: message.id, revision: message.revision, error: reason }, [])
+      else failure = reason
+    }
+  }
+}
+
+type Job<I, O> = {
+  id: number
+  input: I
+  revision: Revision
+  resolve: (output: O) => void
+  reject: (error: Error) => void
+}
+
+/** At most one job per worker is posted; queued jobs never clone a scene graph. */
+export class DocumentWorkerPool<I, O> {
+  private readonly slots: { port: DocumentWorkerPort; job?: Job<I, O> }[] = []
+  private readonly queue: Job<I, O>[] = []
+  private nextId = 0
+  private generation = 0
+  private seeded = false
+  private disposed = false
+  private stop: () => void
+  private failure?: Error
+  private readonly commits: DocumentCommit[] = []
+  readonly stats = {
+    postedPatches: 0,
+    rejectedResults: 0,
+    failedJobs: 0,
+    completedJobs: 0,
+    maxPostMs: 0,
+  }
+
+  constructor(
+    private readonly document: SceneDocument,
+    createWorker: () => DocumentWorkerPort,
+    count = documentWorkerCount(
+      typeof navigator === 'undefined' ? 4 : navigator.hardwareConcurrency,
+    ),
+    private readonly yieldTask = () => new Promise<void>((resolve) => setTimeout(resolve, 0)),
+  ) {
+    for (let i = 0; i < count; i++) {
+      const slot: (typeof this.slots)[number] = { port: createWorker() }
+      slot.port.addEventListener('message', (event: MessageEvent<DocumentWorkerResult<O>>) => {
+        const result = event.data
+        const job = slot.job
+        if (!job || job.id !== result.id) return
+        slot.job = undefined
+        if (!sameRevision(result.revision, document.revision())) {
+          this.stats.rejectedResults++
+          job.reject(new StaleWorkerResultError())
+        } else if (result.error) {
+          this.stats.failedJobs++
+          job.reject(new Error(result.error))
+        } else {
+          this.stats.completedJobs++
+          job.resolve(result.output!)
+        }
+        this.pump()
+      })
+      const fail = () => this.fail(new Error('Document worker failed'))
+      slot.port.addEventListener('error', fail)
+      slot.port.addEventListener('messageerror', fail)
+      this.slots.push(slot)
+    }
+    this.stop = document.subscribe((commit) => {
+      if (commit.kind === 'load') void this.seed()
+      else if (!this.seeded) this.commits.push(commit)
+      else this.patch(commit)
+    })
+    void this.seed()
+  }
+
+  private broadcast(message: DocumentWorkerMessage<I>): void {
+    const start = performance.now()
+    for (const { port } of this.slots) port.postMessage(message)
+    this.stats.maxPostMs = Math.max(this.stats.maxPostMs, performance.now() - start)
+  }
+
+  private patch(commit: DocumentCommit): void {
+    this.broadcast({
+      kind: 'patch',
+      base: commit.base,
+      revision: commit.revision,
+      patch: commit.patch,
+    })
+    this.stats.postedPatches++
+  }
+
+  private async seed(): Promise<void> {
+    const generation = ++this.generation
+    this.seeded = false
+    this.commits.length = 0
+    const revision = this.document.revision()
+    const snapshot = this.document.snapshot()
+    const { nodes, ...metadata } = snapshot
+    try {
+      this.broadcast({ kind: 'begin', snapshot: metadata })
+      let chunk: AnyNode[] = []
+      for (const id in nodes) {
+        const node = nodes[id as AnyNodeId]!
+        if (node.type === 'element' && node.placements && node.placements.rows.length > 256) {
+          if (chunk.length) {
+            this.broadcast({ kind: 'nodes', nodes: chunk })
+            chunk = []
+          }
+          this.broadcast({
+            kind: 'nodes',
+            nodes: [{ ...node, placements: { ...node.placements, rows: [] } }],
+          })
+          for (let offset = 0; offset < node.placements.rows.length; offset += 256) {
+            this.broadcast({
+              kind: 'rows',
+              id: node.id,
+              rows: node.placements.rows.slice(offset, offset + 256),
+            })
+            await this.yieldTask()
+            if (this.disposed || generation !== this.generation) return
+          }
+          continue
+        }
+        chunk.push(node)
+        if (chunk.length < 64) continue
+        this.broadcast({ kind: 'nodes', nodes: chunk })
+        chunk = []
+        await this.yieldTask()
+        if (this.disposed || generation !== this.generation) return
+      }
+      if (chunk.length) this.broadcast({ kind: 'nodes', nodes: chunk })
+      this.broadcast({ kind: 'ready', revision })
+      for (const commit of this.commits) this.patch(commit)
+      this.commits.length = 0
+      this.seeded = true
+      this.pump()
+    } catch (error) {
+      this.fail(error instanceof Error ? error : new Error(String(error)))
+    }
+  }
+
+  run(input: I): Promise<O> {
+    if (this.disposed || this.failure)
+      return Promise.reject(this.failure ?? new Error('Worker pool disposed'))
+    return new Promise((resolve, reject) => {
+      this.queue.push({
+        id: ++this.nextId,
+        input,
+        revision: this.document.revision(),
+        resolve,
+        reject,
+      })
+      this.pump()
+    })
+  }
+
+  private pump(): void {
+    if (!this.seeded || this.disposed || this.failure) return
+    for (const slot of this.slots) {
+      if (slot.job) continue
+      let job = this.queue.shift()
+      while (job && !sameRevision(job.revision, this.document.revision())) {
+        this.stats.rejectedResults++
+        job.reject(new StaleWorkerResultError())
+        job = this.queue.shift()
+      }
+      if (!job) break
+      slot.job = job
+      try {
+        slot.port.postMessage({ kind: 'job', id: job.id, revision: job.revision, input: job.input })
+      } catch (error) {
+        this.fail(error instanceof Error ? error : new Error(String(error)))
+        break
+      }
+    }
+  }
+
+  private fail(error: Error): void {
+    this.failure = error
+    for (const slot of this.slots) {
+      slot.job?.reject(error)
+      slot.job = undefined
+    }
+    for (const job of this.queue.splice(0)) job.reject(error)
+  }
+
+  get pending(): number {
+    return this.queue.length + this.slots.filter((slot) => slot.job).length
+  }
+
+  dispose(): void {
+    this.disposed = true
+    this.generation++
+    this.stop()
+    this.fail(new Error('Worker pool disposed'))
+    for (const slot of this.slots) slot.port.terminate()
+  }
+}

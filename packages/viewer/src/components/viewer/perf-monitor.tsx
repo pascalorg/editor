@@ -18,6 +18,7 @@ import {
   hasUncommittedPerfAction,
   readPerfActionReceipts,
 } from '../../lib/perf-actions'
+import { readPerfLongTasks } from '../../lib/perf-long-tasks'
 import { initPerfObservers } from '../../lib/perf-observers'
 import { publishPerfStats, readPerfBatchStats } from '../../lib/perf-panel-store'
 import { readPerfHistory, readPerfSelection } from '../../lib/perf-probe-state'
@@ -101,6 +102,7 @@ export const PerfMonitor = () => {
       sceneCommits++
     })
     const probe = {
+      longTasks: readPerfLongTasks,
       batchStats: readPerfBatchStats,
       // React commits of the editor tree and their total render time. Stays at zero on a
       // build whose react-dom does not profile: `<Profiler>` reports nothing there.

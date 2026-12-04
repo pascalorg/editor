@@ -14,6 +14,13 @@ import {
   useLiveTransforms,
   useScene,
 } from '@pascal-app/core'
+import {
+  DocumentWorkerPool,
+  type DocumentWorkerPort,
+  documentWorkerCount,
+  type GeometryWorkerOutput,
+  type GeometryWorkerRequest,
+} from '@pascal-app/core/document'
 import { geometryBufferHash, type JsonValue } from '@pascal-app/core/geometry'
 import type { EventHandlers, ThreeEvent } from '@react-three/fiber'
 import { useLayoutEffect, useMemo } from 'react'
@@ -23,7 +30,9 @@ import type { CompilerPrimitive } from '../../engine/compiler/types'
 import { createNodeEventHandlers } from '../../hooks/use-node-events'
 import { compileAssetPrimitives, compiledAssetMatrix } from '../../lib/compiled-asset'
 import { registerCompiledFrameSync } from '../../lib/compiled-frame-sync'
+import { connectGeometryWorkers, connectPlainWorkerReader } from '../../lib/geometry-workers'
 import { registerMaterialCacheCleanup } from '../../lib/materials'
+import { pendingSceneWork } from '../../lib/perf-pending-work'
 import { materialForGeometrySlot } from '../../lib/plain-geometry'
 import { markPureRaycast } from '../../lib/pure-raycast'
 import { sceneMaskIgnoring } from '../../lib/scene-visibility'
@@ -86,6 +95,11 @@ export function CompilerBridge({ engine }: { engine: ViewerEngine }) {
   useLayoutEffect(() => {
     markPureRaycast(engine.compiledRoot.raycast)
     const document = useScene.document
+    const geometryWorkers =
+      typeof Worker === 'undefined'
+        ? undefined
+        : connectGeometryWorkers(document, () => engine.requestFrame('geometry-worker'))
+    engine.compiler.workers = geometryWorkers?.pool
     const disconnectRegistry = engine.compiler.connectRegistry(sceneRegistry)
     let disposed = false
     let appearanceVersion = 0
@@ -105,6 +119,54 @@ export function CompilerBridge({ engine }: { engine: ViewerEngine }) {
       for (const asset of assets.values()) asset.release()
       assets.clear()
     }
+    const workers = new Map<
+      () => DocumentWorkerPort,
+      DocumentWorkerPool<GeometryWorkerRequest, GeometryWorkerOutput>
+    >()
+    const workerFor = (create: () => DocumentWorkerPort) => {
+      let pool = workers.get(create)
+      if (!pool) {
+        pool = new DocumentWorkerPool<GeometryWorkerRequest, GeometryWorkerOutput>(
+          document,
+          create,
+          Math.max(1, Math.floor(documentWorkerCount(navigator.hardwareConcurrency) / 2)),
+        )
+        workers.set(create, pool)
+      }
+      return pool
+    }
+    const plainRequests = new Map<
+      string,
+      { revision: object; result?: GeometryWorkerOutput; failed?: boolean }
+    >()
+    const stopPlainReader = connectPlainWorkerReader((nodeId, create) => {
+      if (typeof Worker === 'undefined') return undefined
+      const revision = document.revision()
+      const pending = plainRequests.get(nodeId)
+      if (pending?.revision === revision) {
+        if (pending.failed) return undefined
+        if (!pending.result) return 'pending'
+        plainRequests.delete(nodeId)
+        return pending.result.result
+      }
+      const pool = workerFor(create)
+      if (pool.pending >= 8) return 'pending'
+      const ticket: { revision: object; result?: GeometryWorkerOutput; failed?: boolean } = {
+        revision,
+      }
+      plainRequests.set(nodeId, ticket)
+      void pool.run({ nodeId }).then(
+        (result) => {
+          ticket.result = result
+          engine.requestFrame('plain-worker')
+        },
+        () => {
+          ticket.failed = true
+          engine.requestFrame('plain-worker')
+        },
+      )
+      return 'pending'
+    })
     const pendingAssets = new Map<string, object>()
     const context = (node: AnyNode) => ({
       resolve: <N = AnyNode>(id: AnyNodeId) => document.get(id) as N | undefined,
@@ -117,6 +179,7 @@ export function CompilerBridge({ engine }: { engine: ViewerEngine }) {
       extensions: { 'pascal:viewer': { ...useViewer.getState(), renderer: engine.renderer } },
     })
     const detach = engine.compileDocument(document, {
+      wake: () => engine.requestFrame('compiler-work'),
       owns: (node) => canCompileNode(node, engine),
       reset: () => {
         clearAssets()
@@ -124,7 +187,7 @@ export function CompilerBridge({ engine }: { engine: ViewerEngine }) {
         pendingAssets.clear()
         appearanceVersion++
       },
-      build: (stored, rows) => {
+      build: async (stored, rows) => {
         let node = getEffectiveNode(stored)
         if (rows && node.type === 'element' && node.placements)
           node = {
@@ -244,13 +307,23 @@ export function CompilerBridge({ engine }: { engine: ViewerEngine }) {
           parent: node.parentId ? (document.get(node.parentId as AnyNodeId) ?? null) : null,
           hosted: (id) => document.byHost(id),
         })
-        const result = definition.build({
-          node,
-          deps,
-          // i18n-ignore: Geometry detail is a builder enum, not UI text.
-          detail: 'high',
-          depsVersion: String(document.revision().sequence),
-        })
+        const result =
+          definition.createWorker && typeof Worker !== 'undefined'
+            ? (
+                await workerFor(definition.createWorker).run({
+                  nodeId: stored.id,
+                  rows,
+                  override:
+                    getEffectiveNode(stored) !== stored ? getEffectiveNode(stored) : undefined,
+                })
+              ).result
+            : definition.build({
+                node,
+                deps,
+                // i18n-ignore: Geometry detail is a builder enum, not UI text.
+                detail: 'high',
+                depsVersion: String(document.revision().sequence),
+              })
         let nodeVisible = node.visible !== false
         let visibleParent = node.parentId
         while (visibleParent) {
@@ -367,6 +440,7 @@ export function CompilerBridge({ engine }: { engine: ViewerEngine }) {
           if (
             node &&
             ownsCompiledNode(node, engine) &&
+            engine.documentCompiler?.pendingCount === 0 &&
             (!nodeRegistry.get(node.type)?.compiledAsset || assets.has(id))
           )
             scene.clearDirty(id)
@@ -433,7 +507,11 @@ export function CompilerBridge({ engine }: { engine: ViewerEngine }) {
       }
       engine.compiler.syncFrames(changedStoreys)
     }
-    const sync = engine.onFrame('compile', syncFrames)
+    const pending = pendingSceneWork('compiler')
+    const sync = engine.onFrame('compile', () => {
+      syncFrames()
+      pending.set((engine.documentCompiler?.pendingCount ?? 0) > 0)
+    })
     const stopSync = registerCompiledFrameSync(() => {
       engine.documentCompiler?.flush()
       syncFrames()
@@ -459,9 +537,15 @@ export function CompilerBridge({ engine }: { engine: ViewerEngine }) {
     })
     return () => {
       disposed = true
+      stopPlainReader()
+      plainRequests.clear()
+      geometryWorkers?.dispose()
+      engine.compiler.workers = undefined
+      for (const pool of workers.values()) pool.dispose()
       clearAssets()
       builtFrames.clear()
       sync()
+      pending.set(false)
       stopSync()
       eligibility()
       registry()

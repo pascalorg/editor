@@ -114,6 +114,29 @@ function agentAddsColumn() {
     )
 }
 
+test('serialized autosave sends the committed worker payload to the host', async () => {
+  globalThis.window = new EventTarget() as unknown as Window & typeof globalThis
+  useScene.setState({ ...graph(0), readOnly: false })
+  clearSceneHistory()
+  let controls: ReturnType<typeof useAutoSave> | undefined
+  let saved!: (value: { json: string; nodeCount: number }) => void
+  const result = new Promise<{ json: string; nodeCount: number }>((resolve) => {
+    saved = resolve
+  })
+  function Host() {
+    controls = useAutoSave({ onSaveSerialized: async (scene) => saved(scene) })
+    return null
+  }
+  renderer = await create(<Host />)
+  hydrate(6)
+  controls!.completeSceneLoad()
+  agentAddsColumn()
+  controls!.saveNow()
+  const scene = await result
+  expect(scene.nodeCount).toBe(7)
+  expect(JSON.parse(scene.json).nodes.column_agent.parentId).toBe('level_autosave')
+})
+
 /** A hidden tab: requestAnimationFrame callbacks never run. */
 function hideDocument() {
   const frames: FrameRequestCallback[] = []

@@ -1227,6 +1227,8 @@ export type NodeDefinition<S extends ZodObject<any>> = {
    * work (animations, named-mesh material poking).
    */
   geometry?: (node: z.infer<S>, ctx: GeometryContext) => Object3D
+  /** Optional plain-buffer worker implementing the document geometry request protocol. */
+  geometryWorker?: () => import('../document/worker').DocumentWorkerPort
   /** Static asset adapter. Null leaves animated or unsupported assets on the renderer island. */
   compiledAsset?: {
     eligible: (node: z.infer<S>) => boolean
@@ -1237,6 +1239,7 @@ export type NodeDefinition<S extends ZodObject<any>> = {
   }
   /** Engine-owned rendering: pure buffer builder and a host-side dependency resolver. */
   compiledGeometry?: {
+    createWorker?: () => import('../document/worker').DocumentWorkerPort
     build: (input: PlainGeometryInput<z.infer<S>>) => PlainGeometryResult
     dependencies: (node: z.infer<S>, ctx: GeometryContext) => JsonValue
   }

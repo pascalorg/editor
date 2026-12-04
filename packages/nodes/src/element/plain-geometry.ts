@@ -160,7 +160,7 @@ export const buildPlainElementGeometry: PlainGeometryBuilder<ElementNode, Elemen
                 ...sourcePart.geometryMetadata,
                 geometryHash: hash,
                 sourcePartId: sourcePart.partId,
-                // Export extracts buffers before instancing; Float32 instance poses lose this precision.
+                // Export needs the source-local transform before expanding instances.
                 sourceLocalMatrix,
               },
               castShadow: true,
@@ -189,7 +189,7 @@ export const buildPlainElementGeometry: PlainGeometryBuilder<ElementNode, Elemen
   }
   const parts = [...buckets.values()].map(({ part, matrices, keys }) => ({
     ...part,
-    instanceMatrices: new Float32Array(matrices),
+    instanceMatrices: new Float64Array(matrices),
     instanceKeys: keys,
   }))
   return {

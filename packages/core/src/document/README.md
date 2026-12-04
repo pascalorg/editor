@@ -227,15 +227,29 @@ replacing newer work. Invalid stored fields remain available for repair. Synchro
 `load` uses the same hydration path. Loaded history starts from an immutable baseline;
 its persistent tree contains subsequent edits, and baseline query indexes are lazy.
 User migration callbacks, arbitrary subscriber work, and non-plain binary values can
-still be indivisible work; the chunk timer measures hydration rather than those consumers.
+still be indivisible work; the final chunk includes publication and subscriber time.
 
 `serializeSceneSnapshot` is a pure JSON encoder. `SceneSaveReplica` accepts an initial
 snapshot and revision, then `saveReplicaPatch(commit)` envelopes, including undo/redo.
 It rejects revision gaps before mutation and returns revision-tagged checkpoints. A host
 can run the replica and encoding in a worker: per-edit transport clones only the patch.
-Worker startup/checkpoint transfer, draft projection, storage and network acknowledgements
-remain host responsibilities. This does not move the editor's existing whole-graph
-`onSave` callback into a worker.
+`DocumentWorkerPool` implements the transport: snapshots stream in bounded node/row chunks,
+then edits and undo/redo send only patches. Each queued and returned job is revision checked;
+termination rejects pending work. Geometry hosts use two workers on smaller machines, up to
+four with additional CPU cores, divided between legacy/page work and registered builders.
+Workers transfer owned geometry arrays; their caches never lose buffers to a transfer.
+
+`SceneSerializer` maintains one save worker. `checkpoint()` returns JSON and the saved node count.
+The editor's `onSaveSerialized` callback receives that payload; the original `onSave` callback
+continues to accept a graph. Draft projections and synchronous exit flushes retain the existing
+save guards. Storage and network acknowledgement remain host responsibilities.
+
+`loadSceneProgressively` parses, migrates and validates in a worker using the synchronous loader's
+preparation function. It publishes the requested active level and its dependencies first, then the
+complete document through `loadChunked`, retaining one load epoch. Hosts must keep editing and
+saving locked until the final stage. A signal cancels transport and unfinished hydration.
+Registered plugin defaults are applied to bounded chunks by the host; custom executable schemas
+are not cloned into the worker.
 
 Run `PASCAL_BLENDER=/nonexistent bun run src/document/__bench__/scene-document.bench.ts --scale`
 from core for 10k/30k/50k load and 10k-row edit/undo, checkpoint serialization, worker

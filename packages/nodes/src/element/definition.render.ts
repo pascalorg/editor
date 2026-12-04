@@ -1,6 +1,7 @@
 import { ELEMENT_CLASSES, ElementNode, ElementTypeNode } from '@pascal-app/core'
 import { elementFrame } from '@pascal-app/core/procedural-items'
 import type { NodeRenderDefinition } from '../definition-contributions'
+import { createGeometryWorker } from '../shared/geometry-worker'
 import { staticBatchable } from '../shared/node-batch/batchable'
 import { resolveRecipeDependencies } from '../shared/recipe-dependencies'
 import { renderPlainGeometry } from '../shared/render-plain-geometry'
@@ -55,6 +56,7 @@ export const elementRenderDefinition: NodeRenderDefinition<typeof ElementNode> &
   },
   floorplan: buildElementFloorplan,
   compiledGeometry: {
+    createWorker: createGeometryWorker,
     build: (input) =>
       buildPlainElementGeometry({ ...input, deps: input.deps as ElementGeometryDeps }),
     dependencies: resolveRecipeDependencies,

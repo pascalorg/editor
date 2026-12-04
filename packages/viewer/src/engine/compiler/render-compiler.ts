@@ -20,13 +20,19 @@ import { BATCHED_LAYER, SCENE_LAYER } from '../../lib/layers'
 import { materialCastsShadow } from '../../lib/material-shadow'
 import { CompilerIdentityTable } from './identity'
 import { type MergedRange, mergePage } from './merged-page'
+import {
+  mergedGeometry,
+  type PageBuffers,
+  type PageWorkerOutput,
+  type PageWorkerRequest,
+} from './page-worker'
 import { trackCompiledGeometry } from './scene-geometry'
 import { CompilerStandIn } from './stand-in'
 import type { CompilerPatch, CompilerPrimitive, CompilerSceneRegistry, CompilerSlot } from './types'
 
 const CELL_SIZE = 32
 const PAGE_SIZE = 512
-const PAGE_VERTICES = 131072
+const PAGE_VERTICES = 32768
 const scratch = new Vector3()
 const local = new Matrix4()
 
@@ -60,12 +66,19 @@ function cellKey(entry: CompilerPrimitive): string {
   scratch.setFromMatrixPosition(entry.matrix)
   return `${entry.storeyId}:${Math.floor(scratch.x / CELL_SIZE)}:${Math.floor(scratch.z / CELL_SIZE)}`
 }
+function cellOrigin(entry: CompilerPrimitive): [number, number, number] {
+  return [
+    Math.floor(entry.matrix.elements[12]! / CELL_SIZE) * CELL_SIZE,
+    0,
+    Math.floor(entry.matrix.elements[14]! / CELL_SIZE) * CELL_SIZE,
+  ]
+}
 function bucketKey(entry: CompilerPrimitive): string {
   const p = entry.part
   return `${cellKey(entry)}:${entry.material.uuid}:${!!p.uvs}:${!!p.uvs2}:${!!p.colors}:${!!p.indices}:${!!p.castShadow}:${!!p.receiveShadow}:${p.renderOrder ?? 0}:${separate(entry) ? entry.key : entry.repeated ? entry.geometryHash : 'unique'}`
 }
 
-/** Synchronous, bounded compilation. No source meshes are retained for opaque geometry. */
+/** Cell-local pages retain semantic identity without source meshes for opaque geometry. */
 export class RenderCompiler {
   registry?: CompilerSceneRegistry
 
@@ -117,6 +130,7 @@ export class RenderCompiler {
   private readonly pickingSuppressions = new Map<string, number>()
   private revision: Revision = { epoch: '', sequence: 0 }
   private nextPage = 0
+  workers?: { run(input: PageWorkerRequest): Promise<PageWorkerOutput> }
 
   constructor(readonly root: Group) {
     root.raycast = (raycaster, hits) => {
@@ -162,13 +176,26 @@ export class RenderCompiler {
     }
     const group = new Group()
     group.name = `compiled-cell:${key}`
+    group.position.fromArray(cellOrigin(entry))
+    group.updateMatrix()
     storey.add(group)
     cell = { group, pages: new Set(), bounds: new Box3() }
     this.cells.set(key, cell)
     return cell
   }
 
-  private buildPage(id: number, entries: Map<string, CompilerPrimitive>): Page {
+  private cellMatrix(cell: Cell, matrix: Matrix4): Matrix4 {
+    const result = matrix.clone()
+    result.elements[12]! -= cell.group.position.x
+    result.elements[14]! -= cell.group.position.z
+    return result
+  }
+
+  private buildPage(
+    id: number,
+    entries: Map<string, CompilerPrimitive>,
+    buffers?: PageBuffers,
+  ): Page {
     const first = entries.values().next().value!
     const cell = this.cell(first)
     const shapes = new Map<string, BufferGeometry>()
@@ -181,9 +208,10 @@ export class RenderCompiler {
       vertices += geometry.getAttribute('position').count
       indices += geometry.index?.count ?? 0
     }
-    const merged =
-      !separate(first) && !first.repeated
-        ? mergePage(entries, (entry) => this.shape(entry).geometry)
+    const merged = buffers
+      ? { mesh: new Mesh(mergedGeometry(buffers), first.material), ranges: new Map(buffers.ranges) }
+      : !separate(first) && !first.repeated
+        ? mergePage(entries, (entry) => this.shape(entry).geometry, cell.group.position)
         : undefined
     const mesh =
       merged?.mesh ??
@@ -217,11 +245,11 @@ export class RenderCompiler {
             geometries.set(entry.geometryHash, geometryId)
           }
           instance = mesh.addInstance(geometryId)
-          mesh.setMatrixAt(instance, matrix)
+          mesh.setMatrixAt(instance, this.cellMatrix(cell, matrix))
           mesh.setVisibleAt(instance, entry.part.visible !== false)
         } else if (!merged) {
           mesh.matrixAutoUpdate = false
-          mesh.matrix.copy(matrix)
+          mesh.matrix.copy(this.cellMatrix(cell, matrix))
           mesh.visible = entry.part.visible !== false
         }
         mesh.userData.nodeIds[instance] = entry.nodeId
@@ -247,13 +275,13 @@ export class RenderCompiler {
   }
 
   /** Prepare every affected page before publishing any GPU or identity replacement. */
-  apply(patch: CompilerPatch): boolean {
+  private stagePatch(patch: CompilerPatch): Map<number, Map<string, CompilerPrimitive>> | null {
     if (
       patch.revision.epoch !== this.revision.epoch ||
       patch.revision.sequence !== this.revision.sequence
     ) {
       this.stats.rejectedResults++
-      return false
+      return null
     }
     for (const { part, matrix } of patch.upsert) {
       if (
@@ -279,6 +307,7 @@ export class RenderCompiler {
       return { ...entry, repeated: (multiplicity.get(entry.geometryHash) ?? 0) + users > 1 }
     })
     const changed = new Map<number, Map<string, CompilerPrimitive>>()
+    const occupancy = new Map<number, { hashes: Set<string>; vertices: number }>()
     const stagedBuckets = new Map<string, Set<number>>()
     const editPage = (id: number) => {
       let entries = changed.get(id)
@@ -290,7 +319,10 @@ export class RenderCompiler {
     }
     const remove = (key: string) => {
       const slot = this.identity.slots.get(key)
-      if (slot) editPage(slot.pageId).delete(key)
+      if (slot) {
+        editPage(slot.pageId).delete(key)
+        occupancy.delete(slot.pageId)
+      }
     }
     for (const key of patch.remove ?? []) remove(key)
     for (const entry of entries) {
@@ -298,6 +330,7 @@ export class RenderCompiler {
       const bucket = bucketKey(entry)
       if (old && this.pages.get(old.pageId)?.bucket === bucket) {
         editPage(old.pageId).set(entry.key, entry)
+        occupancy.delete(old.pageId)
         continue
       }
       remove(entry.key)
@@ -311,11 +344,23 @@ export class RenderCompiler {
         const entries = changed.get(id) ?? this.pages.get(id)!.entries
         if (entries.size >= PAGE_SIZE || separate(entry)) continue
         // Bound unique buffers as well as instance count. Repeats share one geometry allocation.
-        const unique = new Map(
-          [...entries.values()].map((e) => [e.geometryHash, e.part.positions.length / 3]),
-        )
-        unique.set(entry.geometryHash, entry.part.positions.length / 3)
-        if ([...unique.values()].reduce((a, b) => a + b, 0) <= PAGE_VERTICES) {
+        let space = occupancy.get(id)
+        if (!space) {
+          const unique = new Map(
+            [...entries.values()].map((e) => [e.geometryHash, e.part.positions.length / 3]),
+          )
+          space = {
+            hashes: new Set(unique.keys()),
+            vertices: [...unique.values()].reduce((a, b) => a + b, 0),
+          }
+          occupancy.set(id, space)
+        }
+        const additional = space.hashes.has(entry.geometryHash)
+          ? 0
+          : entry.part.positions.length / 3
+        if (space.vertices + additional <= PAGE_VERTICES) {
+          space.hashes.add(entry.geometryHash)
+          space.vertices += additional
           target = id
           break
         }
@@ -327,6 +372,13 @@ export class RenderCompiler {
       }
       editPage(target).set(entry.key, entry)
     }
+    return changed
+  }
+
+  /** Prepare every affected page before publishing any GPU or identity replacement. */
+  apply(patch: CompilerPatch): boolean {
+    const changed = this.stagePatch(patch)
+    if (!changed) return false
     const replacements = new Map<number, Page>()
     try {
       for (const [id, entries] of changed)
@@ -340,6 +392,137 @@ export class RenderCompiler {
       this.collectShapes()
       throw error
     }
+    return this.publishPages(changed, replacements)
+  }
+
+  async applyAsync(patch: CompilerPatch, yieldUpload?: () => Promise<void>): Promise<boolean> {
+    const workers = this.workers
+    if (!workers) return this.apply(patch)
+    const changed = this.stagePatch(patch)
+    if (!changed) return false
+    const shapes = new Map<string, CompilerPrimitive>()
+    for (const entries of changed.values())
+      for (const entry of entries.values())
+        if (!this.shapes.get(entry.geometryHash)?.bvh) shapes.set(entry.geometryHash, entry)
+    const bvhs = await Promise.all(
+      [...shapes].map(
+        async ([hash, entry]) =>
+          [hash, (await workers.run({ kind: 'bvh', part: entry.part })).bvh!] as const,
+      ),
+    )
+    const merged = await Promise.all(
+      [...changed].map(async ([id, entries]) => {
+        const first = entries.values().next().value
+        if (!first || separate(first) || first.repeated) return [id, undefined] as const
+        const result = await workers.run({
+          kind: 'merge',
+          origin: cellOrigin(first),
+          entries: [...entries.values()].map((entry) => ({
+            key: entry.key,
+            part: entry.part,
+            matrix: entry.matrix.elements,
+          })),
+        })
+        return [id, result.merged] as const
+      }),
+    )
+    if (
+      !(
+        patch.revision.epoch === this.revision.epoch &&
+        patch.revision.sequence === this.revision.sequence
+      )
+    ) {
+      this.stats.rejectedResults++
+      return false
+    }
+    const trees = new Map(bvhs)
+    const buffers = new Map(merged)
+    // A moved address links its old and new pages; those pages must swap together.
+    const parent = new Map([...changed.keys()].map((id) => [id, id]))
+    const root = (id: number): number => {
+      let current = id
+      while (parent.get(current) !== current) current = parent.get(current)!
+      return current
+    }
+    for (const [id, entries] of changed)
+      for (const key of entries.keys()) {
+        const previous = this.identity.slots.get(key)?.pageId
+        if (previous !== undefined && parent.has(previous)) parent.set(root(id), root(previous))
+      }
+    const groups = new Map<number, Map<number, Map<string, CompilerPrimitive>>>()
+    for (const [id, entries] of changed) {
+      const key = root(id)
+      let group = groups.get(key)
+      if (!group) {
+        group = new Map()
+        groups.set(key, group)
+      }
+      group.set(id, entries)
+    }
+    const replacements = new Map<number, Page>()
+    let started = performance.now()
+    let bytes = 0
+    let rebuiltPages = 0
+    try {
+      for (const group of groups.values()) {
+        if (
+          patch.revision.epoch !== this.revision.epoch ||
+          patch.revision.sequence !== this.revision.sequence
+        ) {
+          this.stats.rejectedResults++
+          return false
+        }
+        for (const [id, entries] of group) {
+          if (!entries.size) continue
+          for (const entry of entries.values()) {
+            const tree = trees.get(entry.geometryHash)
+            if (!tree) continue
+            const shape = this.shape(entry)
+            if (!shape.bvh) {
+              shape.geometry.boundsTree = MeshBVH.deserialize(tree, shape.geometry, {
+                setIndex: tree.index !== null,
+              })
+              shape.bvh = true
+            }
+          }
+          const page = this.buildPage(id, entries, buffers.get(id))
+          replacements.set(id, page)
+          bytes +=
+            Object.values(page.mesh.geometry.attributes).reduce(
+              (size, attribute) => size + attribute.array.byteLength,
+              0,
+            ) + (page.mesh.geometry.index?.array.byteLength ?? 0)
+        }
+        rebuiltPages += replacements.size
+        this.publishPages(group, replacements)
+        replacements.clear()
+        if (performance.now() - started >= 4 || bytes >= 2 * 1024 * 1024) {
+          await (yieldUpload?.() ??
+            new Promise<void>((resolve) =>
+              typeof requestAnimationFrame === 'undefined'
+                ? setTimeout(resolve, 0)
+                : requestAnimationFrame(() => resolve()),
+            ))
+          started = performance.now()
+          bytes = 0
+        }
+      }
+      this.stats.rebuiltPages = rebuiltPages
+      return true
+    } finally {
+      for (const page of replacements.values()) {
+        if (page.mesh instanceof BatchedMesh) page.mesh.dispose()
+        else if (page.ranges) page.mesh.geometry.dispose()
+      }
+      this.pruneCells()
+      this.collectShapes()
+    }
+  }
+
+  private publishPages(
+    changed: Map<number, Map<string, CompilerPrimitive>>,
+    replacements: Map<number, Page>,
+  ): boolean {
     const affectedNodes = new Set<string>()
     const proxies = new Map<string, Mesh>()
     for (const id of changed.keys()) {
@@ -537,14 +720,14 @@ export class RenderCompiler {
       preview.mesh.layers.mask = mask
       preview.mesh.castShadow = (entry.part.castShadow ?? false) && materialCastsShadow(material)
       preview.mesh.receiveShadow = page.mesh.receiveShadow
-      preview.mesh.setMatrixAt(0, pose)
+      preview.mesh.setMatrixAt(0, this.cellMatrix(page.cell, pose))
       preview.mesh.instanceMatrix.needsUpdate = true
     }
     if (page.mesh instanceof BatchedMesh) {
-      page.mesh.setMatrixAt(slot.instanceId, pose)
+      page.mesh.setMatrixAt(slot.instanceId, this.cellMatrix(page.cell, pose))
       page.mesh.setVisibleAt(slot.instanceId, !split && visible)
     } else if (!page.ranges) {
-      page.mesh.matrix.copy(pose)
+      page.mesh.matrix.copy(this.cellMatrix(page.cell, pose))
       page.mesh.matrixWorldNeedsUpdate = true
       page.mesh.visible = !split && visible
     }
@@ -655,7 +838,7 @@ export class RenderCompiler {
         )
           return
         const source = this.shape(entry)
-        if (!source.bvh) {
+        if (!source.bvh && !this.workers) {
           source.geometry.boundsTree = new MeshBVH(source.geometry, { indirect: true })
           source.bvh = true
         }
@@ -674,7 +857,7 @@ export class RenderCompiler {
     const group = this.pages.get(slot.pageId)!.cell.group
     group.updateWorldMatrix(true, false)
     proxy.matrixWorld.multiplyMatrices(
-      group.matrixWorld,
+      group.parent!.matrixWorld,
       this.previews.get(primitive.key) ?? primitive.matrix,
     )
     const standIn = this.standIns.get(primitive.nodeId)
@@ -731,7 +914,9 @@ export class RenderCompiler {
       if (
         !cell.group.visible ||
         !cell.group.parent?.visible ||
-        !raycaster.ray.intersectsBox(cell.bounds.clone().applyMatrix4(cell.group.matrixWorld))
+        !raycaster.ray.intersectsBox(
+          cell.bounds.clone().applyMatrix4(cell.group.parent!.matrixWorld),
+        )
       )
         continue
       for (const pageId of cell.pages) {
@@ -745,10 +930,12 @@ export class RenderCompiler {
             this.pickingSuppressions.has(entry.nodeId)
           )
             continue
-          local.copy(this.previews.get(key) ?? entry.matrix).premultiply(cell.group.matrixWorld)
+          local
+            .copy(this.previews.get(key) ?? entry.matrix)
+            .premultiply(cell.group.parent!.matrixWorld)
           if (!raycaster.ray.intersectsBox(bounds(entry.part, local))) continue
           const shape = this.shape(entry)
-          if (!shape.bvh) {
+          if (!shape.bvh && !this.workers) {
             shape.geometry.boundsTree = new MeshBVH(shape.geometry, { indirect: true })
             shape.bvh = true
           }

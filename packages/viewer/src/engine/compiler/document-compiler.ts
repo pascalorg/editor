@@ -7,14 +7,16 @@ import type { CompilerPrimitive } from './types'
 export type CompilerBuild = { primitives: CompilerPrimitive[]; dependencies: readonly string[] }
 export type DocumentCompilerAdapter = {
   owns(node: AnyNode): boolean
-  build(node: AnyNode, rows?: readonly number[]): CompilerBuild
+  build(node: AnyNode, rows?: readonly number[]): CompilerBuild | Promise<CompilerBuild>
   preview(node: AnyNode): Matrix4 | null
+  wake?(): void
   reset?(): void
   changed(ids: readonly AnyNodeId[]): void
 }
 
 /** Maps exact document/row patches to bounded compiler inputs; builder registration lives in the host. */
 export class DocumentCompiler {
+  private readonly generations = new Map<AnyNodeId, number>()
   private readonly rowAddresses = new Map<string, Map<number, string>>()
   private readonly owned = new Set<string>()
   private readonly dependencies = new Map<string, Set<string>>()
@@ -23,6 +25,16 @@ export class DocumentCompiler {
   private readonly shapePreviews = new Set<AnyNodeId>()
   private readonly transientIds = new Set<string>()
   private readonly previewKeys = new Set<string>()
+  private disposed = false
+  private applying = false
+  private uploadYield?: () => Promise<void>
+  private activeApply?: Promise<boolean>
+  private readonly builds = new Set<Promise<void>>()
+  private readonly inFlight = new Map<AnyNodeId, object>()
+  private readonly ready = new Map<
+    AnyNodeId,
+    { rows: Set<number> | null; built?: CompilerBuild; error?: unknown }
+  >()
   private readonly stops: (() => void)[]
 
   constructor(
@@ -43,6 +55,12 @@ export class DocumentCompiler {
   }
 
   private dirty(id: AnyNodeId, rows?: Set<number>): void {
+    this.generations.set(id, (this.generations.get(id) ?? 0) + 1)
+    const ready = this.ready.get(id)
+    if (ready) {
+      this.ready.delete(id)
+      rows = rows && ready.rows ? new Set([...rows, ...ready.rows]) : undefined
+    }
     if (this.pending.get(id) === null) return
     if (!rows) this.pending.set(id, null)
     else {
@@ -57,7 +75,10 @@ export class DocumentCompiler {
 
   private commit(commit: DocumentCommit): void {
     this.compiler.expectRevision(commit.revision)
-    if (commit.kind === 'load') {
+    if (commit.kind === 'load' && commit.base.epoch !== commit.revision.epoch) {
+      this.inFlight.clear()
+      this.ready.clear()
+      this.generations.clear()
       this.adapter.reset?.()
       this.compiler.clear()
       this.owned.clear()
@@ -129,16 +150,110 @@ export class DocumentCompiler {
       if (this.adapter.owns(node) || this.compiler.identity.nodes.has(node.id)) this.dirty(node.id)
   }
 
-  flush(): void {
-    if (!this.pending.size) return
+  get pendingCount(): number {
+    return this.pending.size + this.inFlight.size + this.ready.size + Number(this.applying)
+  }
+
+  async settle(yieldUpload?: () => Promise<void>): Promise<void> {
+    this.uploadYield = yieldUpload
+    try {
+      while (!this.disposed && this.pendingCount) {
+        await this.flush(Number.POSITIVE_INFINITY)
+        await Promise.all(this.builds)
+        if (this.activeApply) await this.activeApply.catch(() => {})
+        await (yieldUpload?.() ?? new Promise<void>((resolve) => setTimeout(resolve, 0)))
+      }
+    } finally {
+      this.uploadYield = undefined
+    }
+  }
+
+  async flush(budgetMs = 6): Promise<void> {
+    if (this.applying) return
+    if (!this.pending.size && !this.ready.size) return
+    const started = performance.now()
     const remove: string[] = [],
       upsert: CompilerPrimitive[] = []
     const dependencies = new Map<string, readonly string[]>()
+    const pending = new Map<AnyNodeId, Set<number> | null>()
+    const builds = new Map<AnyNodeId, CompilerBuild>()
+    const errors = new Map<AnyNodeId, unknown>()
+    let primitiveCount = 0
+    for (const [id, result] of this.ready) {
+      if (pending.size && primitiveCount + (result.built?.primitives.length ?? 0) > 128) break
+      this.ready.delete(id)
+      pending.set(id, result.rows)
+      if (result.built) builds.set(id, result.built)
+      else errors.set(id, result.error)
+      primitiveCount += result.built?.primitives.length ?? 0
+      if (pending.size >= 128 || performance.now() - started >= budgetMs) break
+    }
+    if (!pending.size)
+      for (const [id, requestedRows] of this.pending) {
+        if (this.inFlight.has(id)) continue
+        if (this.inFlight.size >= 128 || performance.now() - started >= budgetMs) break
+        this.pending.delete(id)
+        const node = this.document.get(id)
+        let rows = requestedRows
+        if (
+          node?.type === 'element' &&
+          node.placements &&
+          (rows?.size ?? node.placements.rows.length) > 32
+        ) {
+          const remaining = rows ?? new Set(node.placements.rows.keys())
+          rows = new Set<number>()
+          for (const row of remaining) {
+            rows.add(row)
+            remaining.delete(row)
+            if (rows.size === 32) break
+          }
+          this.pending.set(id, remaining)
+        }
+        try {
+          const built =
+            node && this.adapter.owns(node)
+              ? this.adapter.build(node, rows ? [...rows] : undefined)
+              : undefined
+          if (built instanceof Promise) {
+            const ticket = {}
+            const revision = this.document.revision()
+            const generation = this.generations.get(id)
+            this.inFlight.set(id, ticket)
+            const finish = (result: { built?: CompilerBuild; error?: unknown }) => {
+              if (this.disposed || this.inFlight.get(id) !== ticket) return
+              this.inFlight.delete(id)
+              if (
+                generation !== this.generations.get(id) ||
+                revision.epoch !== this.document.revision().epoch ||
+                revision.sequence !== this.document.revision().sequence ||
+                (result.error instanceof Error && result.error.name === 'StaleWorkerResultError')
+              )
+                this.dirty(id, rows ?? undefined)
+              else this.ready.set(id, { rows, ...result })
+              this.adapter.wake?.()
+            }
+            const task = built.then(
+              (built) => finish({ built }),
+              (error) => finish({ error }),
+            )
+            this.builds.add(task)
+            void task.finally(() => this.builds.delete(task))
+            continue
+          }
+          if (built) builds.set(id, built)
+        } catch (error) {
+          errors.set(id, error)
+        }
+        pending.set(id, rows)
+        break
+      }
+    if (!pending.size) {
+      if (this.pending.size && this.inFlight.size < 128) this.adapter.wake?.()
+      return
+    }
     const before = new Map(
-      [...this.pending.keys()].map((id) => [id, this.compiler.identity.nodes.has(id)]),
+      [...pending.keys()].map((id) => [id, this.compiler.identity.nodes.has(id)]),
     )
-    const pending = new Map(this.pending)
-    this.pending.clear()
     const failed = new Set<string>()
     for (const [id, rows] of pending) {
       const node = this.document.get(id)
@@ -157,7 +272,8 @@ export class DocumentCompiler {
         continue
       }
       try {
-        const built = this.adapter.build(node, rows ? [...rows] : undefined)
+        if (errors.has(id)) throw errors.get(id)
+        const built = builds.get(id)!
         upsert.push(...built.primitives)
         dependencies.set(
           id,
@@ -174,17 +290,37 @@ export class DocumentCompiler {
           }
           this.rowAddresses.set(id, addresses)
         }
-      } catch {
+      } catch (error) {
         failed.add(id)
         if (keys) remove.push(...keys)
       }
     }
+    const applyingRevision = this.document.revision()
+    this.applying = true
     try {
-      if (!this.compiler.apply({ revision: this.document.revision(), remove, upsert })) {
+      const patch = { revision: this.document.revision(), remove, upsert }
+      this.activeApply = this.compiler.workers
+        ? this.compiler.applyAsync(patch, this.uploadYield)
+        : undefined
+      const applied = this.activeApply ? await this.activeApply : this.compiler.apply(patch)
+      this.activeApply = undefined
+      if (!applied) {
+        this.applying = false
         for (const [id, rows] of pending) this.dirty(id, rows ?? undefined)
         return
       }
-    } catch {
+    } catch (error) {
+      this.activeApply = undefined
+      this.applying = false
+      if (this.disposed) return
+      if (
+        applyingRevision !== this.document.revision() ||
+        (error instanceof Error && error.name === 'StaleWorkerResultError')
+      ) {
+        for (const [id, rows] of pending) this.dirty(id, rows ?? undefined)
+        this.adapter.wake?.()
+        return
+      }
       // A malformed builder must not prevent the viewer from drawing the island.
       for (const id of pending.keys()) failed.add(id)
       this.compiler.apply({
@@ -195,6 +331,7 @@ export class DocumentCompiler {
         upsert: [],
       })
     }
+    this.applying = false
     for (const id of failed) {
       this.compiler.setIslandNode(id)
       this.owned.delete(id)
@@ -221,6 +358,7 @@ export class DocumentCompiler {
       this.compiler.notifyOwnership()
     this.preview(false)
     this.adapter.changed([...pending.keys()])
+    if (this.pending.size || this.ready.size) this.adapter.wake?.()
   }
 
   private preview(rebuild = true): void {
@@ -277,6 +415,9 @@ export class DocumentCompiler {
   }
 
   dispose(): void {
+    this.disposed = true
+    this.ready.clear()
+    this.inFlight.clear()
     for (const stop of this.stops) stop()
     this.compiler.clear()
   }

@@ -21,6 +21,7 @@ import { FrontSide, type Group, type Material, type Mesh, type Object3D } from '
 import { useViewerEngine } from '../../components/viewer/viewer-island'
 import { disposeObject3DResources } from '../../lib/dispose-object3d'
 import { applyElementGroupTransform } from '../../lib/element-group-transform'
+import { readPlainWorkerGeometry } from '../../lib/geometry-workers'
 import {
   type ColorPreset,
   createSurfaceRoleMaterial,
@@ -30,6 +31,7 @@ import {
 } from '../../lib/materials'
 import { createNodeTopSurfaceHeightSampler } from '../../lib/node-top-surface-height'
 import { timeSpan } from '../../lib/perf-tracks'
+import { plainGeometryToObject3D } from '../../lib/plain-geometry'
 import { createSceneSupportHeightSampler } from '../../lib/scene-support-height'
 import useViewer from '../../store/use-viewer'
 
@@ -238,7 +240,9 @@ export const GeometrySystem = () => {
 
     // Phase 3 — per-node rebuild. Each node receives its batch's
     // precomputed `levelData` in ctx.
+    const buildStarted = performance.now()
     for (const id of dirtyIds) {
+      if (performance.now() - buildStarted >= 6) break
       const node = nodes[id]
       if (!node) continue
 
@@ -281,21 +285,36 @@ export const GeometrySystem = () => {
       // The builder is typed against the kind's specific node — at the
       // generic system level we lose that refinement, so the cast lands
       // here. Builders are responsible for trusting their schema.
-      const built = timeSpan(
-        'geometry',
-        () =>
-          (
-            builder as (
-              n: AnyNode,
-              c: GeometryContext,
-              shading: RenderShading,
-              textures: boolean,
-              colorPreset: ColorPreset,
-              sceneTheme: string,
-            ) => { children: unknown[] }
-          )(effectiveNode, ctx, shading, textures, colorPreset, sceneTheme) as unknown as Group,
-        { name: `geometry:${node.type}`, properties: [['node', id]] },
-      )
+      const workerResult =
+        def.geometryWorker &&
+        effectiveNode === node &&
+        !useLiveNodeOverrides.getState().overrides.size
+          ? readPlainWorkerGeometry(node.id, def.geometryWorker)
+          : undefined
+      if (workerResult === 'pending') continue
+      const built = workerResult
+        ? (plainGeometryToObject3D(workerResult, node.id, {
+            materials: sceneMaterials,
+            shading,
+            textures,
+            colorPreset,
+            sceneTheme,
+          }) as Group)
+        : timeSpan(
+            'geometry',
+            () =>
+              (
+                builder as (
+                  n: AnyNode,
+                  c: GeometryContext,
+                  shading: RenderShading,
+                  textures: boolean,
+                  colorPreset: ColorPreset,
+                  sceneTheme: string,
+                ) => { children: unknown[] }
+              )(effectiveNode, ctx, shading, textures, colorPreset, sceneTheme) as unknown as Group,
+            { name: `geometry:${node.type}`, properties: [['node', id]] },
+          )
 
       if (!textures && def.surfaceRole) {
         applyDefaultSurfaceRole(built, def.surfaceRole, colorPreset, sceneTheme)

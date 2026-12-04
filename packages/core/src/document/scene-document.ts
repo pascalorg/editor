@@ -579,12 +579,13 @@ export class SceneDocument implements DocumentReader {
       yieldTask?: () => Promise<void>
       onChunk?: (milliseconds: number) => void
       signal?: AbortSignal
+      epoch?: string
     } = {},
   ): Promise<DocumentCommit> {
     const budget = options.budgetMs ?? 8
     if (!(budget > 0 && Number.isFinite(budget))) throw new Error('Invalid load chunk budget')
     const base = this.currentRevision
-    const work = this.stageLoad(snapshot)
+    const work = this.stageLoad(snapshot, options.epoch)
     const yieldTask =
       options.yieldTask ?? (() => new Promise<void>((resolve) => setTimeout(resolve, 0)))
     for (;;) {
@@ -593,17 +594,22 @@ export class SceneDocument implements DocumentReader {
       const start = performance.now()
       let step = work.next()
       while (!step.done && performance.now() - start < budget) step = work.next()
-      options.onChunk?.(performance.now() - start)
+      if (!step.done) options.onChunk?.(performance.now() - start)
       if (step.done) {
         options.signal?.throwIfAborted()
         if (base !== this.currentRevision)
           throw new RevisionConflictError(base, this.currentRevision)
-        return step.value()
+        const commit = step.value()
+        options.onChunk?.(performance.now() - start)
+        return commit
       }
       await yieldTask()
     }
   }
-  private *stageLoad(snapshot: SceneSnapshot): Generator<void, () => DocumentCommit> {
+  private *stageLoad(
+    snapshot: SceneSnapshot,
+    epoch?: string,
+  ): Generator<void, () => DocumentCommit> {
     this.assertIdle()
     // Migration callbacks may mutate their input; canonical hydration owns each value only once.
     let migrated = snapshot
@@ -758,7 +764,10 @@ export class SceneDocument implements DocumentReader {
       kind: 'load',
       id: randomId(),
       base: this.currentRevision,
-      revision: freeze({ epoch: randomId(), sequence: 0 }),
+      revision: freeze({
+        epoch: epoch ?? randomId(),
+        sequence: epoch === this.currentRevision.epoch ? this.currentRevision.sequence + 1 : 0,
+      }),
       patch,
       inverse,
       changedIds,

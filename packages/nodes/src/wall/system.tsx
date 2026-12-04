@@ -528,12 +528,14 @@ const treatmentJobs = new Map<string, TreatmentJob>()
 // Geometry clears its dirty marks independently, before treatment may finish.
 const pendingDirtyWalls = new Set<AnyNodeId>()
 let treatmentWorkInputs: readonly unknown[] = []
+let treatmentRefresh: Generator<void> | undefined
 
 export function resetWallTreatmentLevels(): void {
   pendingTreatment.set(false)
   treatmentJobs.clear()
   pendingDirtyWalls.clear()
   treatmentWorkInputs = []
+  treatmentRefresh = undefined
   levelInputs.clear()
   effectiveWalls = new WeakMap()
   clearWallTreatmentMiterCache()
@@ -558,8 +560,23 @@ export function advanceWallTreatmentLevels(budgetMs = 4): boolean {
   const changed = inputs.some((input, index) => input !== treatmentWorkInputs[index])
   if (changed) {
     for (const id of dirtyNodes) if (nodes[id]?.type === 'wall') pendingDirtyWalls.add(id)
-    refreshTreatmentJobs()
+    treatmentRefresh = refreshTreatmentJobs()
     treatmentWorkInputs = inputs
+    // Keep already-started levels progressing under continuous preview invalidation.
+    if (
+      useLiveNodeOverrides.getState().overrides.size ||
+      useLiveTransforms.getState().transforms.size
+    ) {
+      while (!treatmentRefresh.next().done) {}
+      treatmentRefresh = undefined
+    }
+  }
+  while (treatmentRefresh) {
+    if (treatmentRefresh.next().done) treatmentRefresh = undefined
+    if (performance.now() - startedAt >= budgetMs) {
+      pendingTreatment.set(!!treatmentRefresh || treatmentJobs.size > 0)
+      return !!treatmentRefresh || treatmentJobs.size > 0
+    }
   }
   // Rotate levels after each support query so a busy level cannot starve its neighbours.
   while (treatmentJobs.size) {
@@ -596,7 +613,7 @@ function sameInputs(a: readonly unknown[], b: readonly unknown[]): boolean {
   return a.length === b.length && a.every((input, i) => input === b[i])
 }
 
-function refreshTreatmentJobs(): void {
+function* refreshTreatmentJobs(): Generator<void> {
   const { nodes } = useScene.getState()
   const { overrides } = useLiveNodeOverrides.getState()
   const { transforms } = useLiveTransforms.getState()
@@ -604,6 +621,7 @@ function refreshTreatmentJobs(): void {
   const levels = queryNodes(nodes, { type: 'level' }).filter(
     (node): node is LevelNode => node.type === 'level',
   )
+  yield
   const levelIds = new Set(levels.map((level) => level.id as string))
   for (const levelId of new Set([...levelInputs.keys(), ...treatmentJobs.keys()])) {
     if (levelIds.has(levelId)) continue
@@ -614,7 +632,9 @@ function refreshTreatmentJobs(): void {
   }
   for (const id of pendingDirtyWalls) if (!nodes[id]) pendingDirtyWalls.delete(id)
   const ancestors = queryNodes(nodes, { type: ['site', 'building', 'level'] })
+  yield
   for (const level of levels) {
+    yield
     const levelId = level.id
     const walls = level.children
       .map((id) => nodes[id])
