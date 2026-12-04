@@ -1,11 +1,15 @@
-import { afterEach, beforeEach, expect, test } from 'bun:test'
+import { afterEach, beforeEach, expect, spyOn, test } from 'bun:test'
 import {
+  BuildingNode,
+  CeilingNode,
   DoorNode,
+  LevelNode,
   nodeRegistry,
   SiteNode,
   sceneRegistry,
   useInteractive,
   useScene,
+  WallNode,
 } from '@pascal-app/core'
 import {
   createWalkthroughInput,
@@ -13,6 +17,7 @@ import {
   GlbWalkthroughController,
   LiveWalkthroughController,
   type LiveWalkthroughControllerProps,
+  pendingSceneBuildCount,
   useFirstPersonHud,
   useViewer,
 } from '@pascal-app/viewer'
@@ -22,13 +27,16 @@ import { act, create } from '@react-three/test-renderer'
 import {
   AnimationClip,
   BoxGeometry,
+  BufferGeometry,
   Euler,
+  Float32BufferAttribute,
   Group,
   Mesh,
   MeshBasicMaterial,
   NumberKeyframeTrack,
   PerspectiveCamera,
 } from 'three'
+import { runWallBuildFrame } from '../../systems/wall/wall-system'
 
 // Exercise the real controller with deterministic frames and pointer/key events, without a browser.
 const originalGlobals = new Map(
@@ -233,13 +241,14 @@ async function mountWalk(
   kind: 'live' | 'baked',
   touch = true,
   props: Pick<LiveWalkthroughControllerProps, 'speeds' | 'seeDistance'> = {},
+  seedScene = ground,
 ) {
   if (touch) useViewer.getState().setWalkthroughInputMode('touch')
   useViewer.getState().setWalkthroughMode(true)
   const camera = new PerspectiveCamera(47)
   camera.position.set(0, 1.65, 0)
   if (kind === 'live') {
-    ground()
+    seedScene()
     renderer = await create(<LiveWalkthroughController {...props} />, {
       camera,
       beforeReturn: (element) => {
@@ -415,6 +424,80 @@ for (const kind of ['live', 'baked'] as const) {
     expect(camera.position.y).toBeCloseTo(groundedY, 1)
     await frames(30)
     expect(camera.position.y).toBeCloseTo(groundedY, 1)
+  })
+}
+
+for (const stalled of [false, true]) {
+  test(`live: walls that build after the walk started block the player (${stalled ? 'another node never settles' : 'every build settles'})`, async () => {
+    const site = SiteNode.parse({ id: 'site_late', children: ['building_late'] })
+    const building = BuildingNode.parse({
+      id: 'building_late',
+      parentId: site.id,
+      children: ['level_late'],
+    })
+    const level = LevelNode.parse({ id: 'level_late', parentId: building.id, height: 3 })
+    const wall = WallNode.parse({ parentId: level.id, start: [1, -2], end: [1, 2], height: 3 })
+    // Nothing builds a ceiling in this test, so it stays pending for good.
+    const ceiling = CeilingNode.parse({
+      parentId: level.id,
+      polygon: [
+        [-3, -3],
+        [-2, -3],
+        [-2, -2],
+      ],
+    })
+    level.children = stalled ? [wall.id, ceiling.id] : [wall.id]
+    // The wall mounts as its renderer mounts it, on a placeholder the wall system replaces later.
+    const placeholder = new BufferGeometry()
+    placeholder.setAttribute('position', new Float32BufferAttribute(new Float32Array(9), 3))
+    const mesh = new Mesh(placeholder, new MeshBasicMaterial())
+    const restoreRegistry = nodeRegistry._snapshot()
+    let now = 0
+    const clock = spyOn(performance, 'now').mockImplementation(() => now)
+    try {
+      nodeRegistry._register({
+        kind: 'wall',
+        schemaVersion: 1,
+        category: 'structure',
+        capabilities: {},
+      } as never)
+      const camera = await mountWalk('live', true, {}, () => {
+        const nodes = [site, building, level, wall, ...(stalled ? [ceiling] : [])]
+        useScene
+          .getState()
+          .setScene(Object.fromEntries(nodes.map((node) => [node.id, node])), [site.id])
+        for (const node of [site, building, level]) {
+          sceneRegistry.nodes.set(node.id, new Group())
+          sceneRegistry.byType[node.type]!.add(node.id)
+        }
+        sceneRegistry.nodes.set(wall.id, mesh)
+        sceneRegistry.byType.wall!.add(wall.id)
+      })
+      expect(pendingSceneBuildCount()).toBe(stalled ? 2 : 1)
+
+      for (let frame = 0; frame < 20 && useScene.getState().dirtyNodes.has(wall.id); frame++) {
+        now += 200
+        runWallBuildFrame()
+      }
+      expect(useScene.getState().dirtyNodes.has(wall.id)).toBe(false)
+      await act(async () => {
+        await frames(2)
+      })
+      if (stalled) {
+        now += 1500
+        await act(async () => {
+          await frames(2)
+        })
+      }
+      createWalkthroughInput().setMove(1, 0)
+      await frames(90)
+      expect(camera.position.x).toBeGreaterThan(0.3)
+      expect(camera.position.x).toBeLessThan(0.9)
+    } finally {
+      useScene.getState().clearDirty(ceiling.id)
+      clock.mockRestore()
+      restoreRegistry()
+    }
   })
 }
 
