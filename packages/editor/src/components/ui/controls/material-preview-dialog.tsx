@@ -351,6 +351,41 @@ function PreviewMesh({
 
 const RENDERER_CACHE = new WeakMap<HTMLCanvasElement, Promise<THREE.WebGPURenderer>>()
 
+// One probe canvas for every opening: checking WebGL support takes a webgl2
+// context from it, and a fresh canvas each time would keep taking new ones.
+let probeCanvas: HTMLCanvasElement | null = null
+const previewProbeCanvas = () => {
+  if (!probeCanvas && typeof document !== 'undefined') probeCanvas = document.createElement('canvas')
+  return probeCanvas
+}
+
+/**
+ * The preview's renderer runs on a GPU device it was handed, which three
+ * leaves to its owner (us) to destroy, and R3F's own teardown does not dispose
+ * a WebGPU renderer. The preview mounts a canvas on every opening, so on its
+ * way out it frees the renderer and then the device, or each opening would
+ * hold one more device for the life of the page.
+ */
+function ReleasePreviewRenderer() {
+  const gl = useThree((state) => state.gl)
+  useEffect(
+    () => () => {
+      const device = (gl as unknown as { backend?: { device?: { destroy?: () => void } } })
+        .backend?.device
+      Promise.resolve()
+        .then(() => (gl as unknown as { dispose: () => unknown }).dispose())
+        .catch(() => undefined)
+        .finally(() => {
+          try {
+            device?.destroy?.()
+          } catch {}
+        })
+    },
+    [gl],
+  )
+  return null
+}
+
 /**
  * R3F's renderer factory for the preview: WebGPU, falling back to WebGL as the
  * viewer does. When neither starts, the cache entry goes (a reopened preview
@@ -363,6 +398,7 @@ function previewRendererFactory(onFailed: () => void) {
     if (cached) return cached
     const promise = (async () => {
       const result = await initializeGpuRenderer({
+        probeCanvas: previewProbeCanvas(),
         createRenderer: (backendParameters) => {
           const renderer = new THREE.WebGPURenderer({
             ...(props as object),
@@ -621,6 +657,7 @@ export function MaterialPreviewDialog({
               // transformed box, or the canvas stays 5 % short of its frame.
               resize={{ offsetSize: true }}
             >
+              <ReleasePreviewRenderer />
               <PreviewEnvironment lighting={lighting} onReady={onReady} />
               <PreviewMesh
                 item={item}
