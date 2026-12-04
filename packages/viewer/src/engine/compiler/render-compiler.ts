@@ -485,8 +485,10 @@ export class RenderCompiler {
           this.stats.rejectedResults++
           return false
         }
-        this.publishPages(changed, replacements)
+        // Publication owns the pages from here: a throw inside it must not dispose live meshes.
+        const published = new Map(replacements)
         replacements.clear()
+        this.publishPages(changed, published)
         this.stats.rebuiltPages = rebuiltPages
         return true
       } finally {

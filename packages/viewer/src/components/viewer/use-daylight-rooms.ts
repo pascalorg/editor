@@ -283,7 +283,10 @@ export function useDaylightRooms() {
       // Helpers and gizmos carry no room inputs. Live structure is owned by the registry;
       // imported item subtrees can carry export tags without being building containers.
       let relevant = false
-      child.traverse((object) => {
+      // Walk children directly: this runs inside a `childadded` dispatch, and `traverse` on a
+      // compiler stand-in materializes proxies. That nested `add` clears three's shared event
+      // `child` for the listeners after this one. Compiled pages are observed on their own.
+      const visit = (object: Object3D) => {
         if (
           (object as Object3D & { isMesh?: boolean }).isMesh &&
           (object.userData.slotId === 'glass' || hasEmission(object))
@@ -293,7 +296,9 @@ export function useDaylightRooms() {
           relevant = true
           invalidate()
         }
-      })
+        for (const next of object.children) visit(next)
+      }
+      visit(child)
       if (relevant) materialsChanged()
     })
     const down = (event: PointerEvent) => state.current.pointers.add(event.pointerId)

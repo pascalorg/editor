@@ -318,3 +318,31 @@ test('a revision superseded during uploads publishes no partial pages', async ()
     workers.dispose()
   }
 })
+
+test('a publish that throws midway leaves no disposed page in the scene', async () => {
+  const document = new SceneDocument()
+  const workers = pool(document)
+  const root = new Group()
+  const compiler = new RenderCompiler(root)
+  compiler.workers = workers
+  compiler.expectRevision(document.revision())
+  let throws = 1
+  // Stand-ins are added during publication, after the page meshes are already live.
+  root.addEventListener('childadded', ({ child }) => {
+    if (child.userData.compilerStandIn && throws-- > 0) throw new Error('scene observer failed')
+  })
+  try {
+    // Repeated geometry publishes a BatchedMesh page, which cannot be disposed twice.
+    const applied = await compiler.applyAsync({
+      revision: document.revision(),
+      upsert: [primitive(0), primitive(1)],
+    })
+    expect(applied).toBe(true)
+    expect(compiler.identity.slots.size).toBe(2)
+    for (const key of ['0', '1'])
+      expect(() => compiler.preview(key, new Matrix4().makeTranslation(5, 0, 0))).not.toThrow()
+  } finally {
+    compiler.clear()
+    workers.dispose()
+  }
+})
