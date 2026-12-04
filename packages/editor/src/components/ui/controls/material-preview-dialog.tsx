@@ -206,7 +206,10 @@ function PreviewEnvironment({
  * cloth. The previous shape stays on screen until the next one is ready, and
  * each is this mesh's own copy, since the scale slider rewrites its UVs.
  */
-function usePreviewGeometry(shape: PreviewShape): THREE.BufferGeometry | null {
+function usePreviewGeometry(
+  shape: PreviewShape,
+  onUnavailable: (shape: PreviewShape) => void,
+): THREE.BufferGeometry | null {
   const [geometry, setGeometry] = useState<THREE.BufferGeometry | null>(null)
 
   useEffect(() => {
@@ -221,7 +224,11 @@ function usePreviewGeometry(shape: PreviewShape): THREE.BufferGeometry | null {
     if (shape === 'cloth') {
       loadClothDrape()
         .then((drape) => show(drape.clone()))
-        .catch((error) => console.warn('[material-preview] Failed to load the cloth drape', error))
+        .catch((error) => {
+          console.warn('[material-preview] Failed to load the cloth drape', error)
+          // Nothing to wait for: the dialog falls back to another shape.
+          if (active) onUnavailable(shape)
+        })
     } else {
       show(createPreviewGeometry(shape))
     }
@@ -267,14 +274,16 @@ function PreviewMesh({
   shape,
   scale,
   onLoadingChange,
+  onShapeUnavailable,
 }: {
   item: MaterialCatalogItem
   shape: PreviewShape
   scale: number
   onLoadingChange: (loading: boolean) => void
+  onShapeUnavailable: (shape: PreviewShape) => void
 }) {
   const group = useRef<THREE.Group>(null)
-  const geometry = usePreviewGeometry(shape)
+  const geometry = usePreviewGeometry(shape, onShapeUnavailable)
   const baseUv = useMemo(() => {
     const uv = geometry?.getAttribute('uv') as THREE.BufferAttribute | undefined
     return uv ? Float32Array.from(uv.array as Float32Array) : null
@@ -529,7 +538,17 @@ export function MaterialPreviewDialog({
   onItemChange,
   onUse,
 }: MaterialPreviewDialogProps) {
-  const shapes = useMemo(() => previewShapesFor(item?.category), [item?.category])
+  const typeShapes = useMemo(() => previewShapesFor(item?.category), [item?.category])
+  // A shape whose model failed to load leaves the chips until the dialog reopens.
+  const [unavailable, setUnavailable] = useState<PreviewShape[]>([])
+  const shapes = useMemo(
+    () => typeShapes.filter((value) => !unavailable.includes(value)),
+    [typeShapes, unavailable],
+  )
+  const onShapeUnavailable = useCallback((failed: PreviewShape) => {
+    setUnavailable((current) => (current.includes(failed) ? current : [...current, failed]))
+    setShape((current) => (current === failed ? 'sphere' : current))
+  }, [])
   const siblings = useMemo(
     () => (item ? items.filter((candidate) => candidate.category === item.category) : []),
     [item, items],
@@ -550,10 +569,11 @@ export function MaterialPreviewDialog({
   // Switching materials from the strip keeps the shape, scale and view, so
   // neighbours compare like for like.
   const open = item !== null
-  const defaultShape = shapes[0] ?? 'sphere'
+  const defaultShape = typeShapes[0] ?? 'sphere'
   useEffect(() => {
     if (!open) return
     setRendererFailed(false)
+    setUnavailable([])
     setShape(defaultShape)
     setExponent(0)
     setAutoRotate(true)
@@ -602,6 +622,7 @@ export function MaterialPreviewDialog({
               <PreviewMesh
                 item={item}
                 onLoadingChange={setMaterialLoading}
+                onShapeUnavailable={onShapeUnavailable}
                 scale={scale}
                 shape={shape}
               />
