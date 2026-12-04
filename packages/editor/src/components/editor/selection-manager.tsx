@@ -77,6 +77,7 @@ import {
   bindPaintIsolationEscape,
   isolatedPaintScopes,
   paintIsolationAwaitingTarget,
+  paintIsolationBoundaryChanged,
   paintIsolationContains,
   usePaintIsolation,
   withinPaintIsolation,
@@ -1226,9 +1227,19 @@ export const SelectionManager = () => {
       onEnter(lastEnterEvent)
     })
 
+    // Isolation taken up or let go changes what a click does (pick or paint,
+    // which scopes) and flies the camera, so the last hover no longer lies
+    // under the pointer: drop it, as a leave would, until the pointer moves.
+    const unsubscribePaintIsolation = usePaintIsolation.subscribe((state, prev) => {
+      if (!paintIsolationBoundaryChanged(state, prev) || !lastEnterEvent) return
+      claimedEvent = null
+      onLeave(lastEnterEvent)
+    })
+
     return () => {
       unsubscribePaintScope()
       unsubscribePaintMode()
+      unsubscribePaintIsolation()
       releasePickHold()
       releaseIsolationEscape()
       for (const type of subscribedKinds) {
