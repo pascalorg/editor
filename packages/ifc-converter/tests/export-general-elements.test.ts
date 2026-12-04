@@ -334,6 +334,25 @@ test('detach keeps rotated poses and moves compact/composite parts from aggregat
   }
 })
 
+test('surviving products keep their GUIDs after the first repeated sibling detaches', () => {
+  const f = rackHall()
+  const guids = (doc: SceneDocument) => {
+    const roots = [...expectWellFormedStep(warm(doc).ifc).values()].filter(
+      (e) => !/^IFC(REL|PROPERTYSET)/.test(e.type) && /^'[0-3][\w$]{21}'$/.test(e.args[0]!),
+    )
+    const byKey = new Map(roots.map((e) => [`${e.type}:${e.args[2]}:${e.args[7]}`, e.args[0]]))
+    expect(byKey.size).toBe(roots.length)
+    return byKey
+  }
+  const before = guids(f.doc)
+  const placementId = f.racks.placements!.rows[0]!.placementId
+  detachPart(f.doc, { nodeId: f.racks.id, placementId }, { id: 'element_detached' })
+  const after = guids(f.doc)
+  const kept = [...before].filter(([key]) => after.has(key))
+  expect(kept.length).toBeGreaterThan(before.size / 2)
+  for (const [key, guid] of kept) expect(after.get(key), key).toBe(guid)
+})
+
 test('polygon and circle apertures void the host; a closed ring has one closing edge; a no-cut window has no void', async () => {
   const f = colosseumBay()
   f.doc.transact({ origin: 'local' }, (tx) => {

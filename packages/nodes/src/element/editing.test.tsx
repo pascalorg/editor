@@ -1,6 +1,7 @@
 import { beforeEach, expect, spyOn, test } from 'bun:test'
 import {
   clearSceneHistory,
+  cutOpening,
   defineElementType,
   type ElementNode,
   LevelNode,
@@ -197,6 +198,51 @@ test('Detach part selects the new standalone element in one undo step and leaves
   useScene.temporal.getState().undo()
   expect(useScene.getState().nodes[standalone.id]).toBeUndefined()
   expect(rowOf('pl_i_7').suppressed).toBeUndefined()
+})
+
+test('Detach part is not offered for a part whose hosted opening the standalone element cannot keep', () => {
+  const level = seed()
+  const set = useScene.transaction(() => {
+    const doc = useScene.document
+    defineElementType(doc, {
+      id: 'element-type_fronted',
+      bimClass: 'assembly',
+      shape: { kind: 'none' },
+      contracts: { hostsOpening: [front(0, 'analytic-2d')] },
+      parts: [
+        {
+          partId: 'p',
+          bimClass: 'column',
+          typeId: 'element-type_rack',
+          namePattern: 'p',
+          localPosition: [0, 0, 0],
+          localRotation: [0, 0, 0],
+        },
+      ],
+    })
+    const set = placeElementSet(doc, {
+      id: 'element_fronted',
+      typeId: 'element-type_fronted',
+      containedIn: level.id,
+      generator: linear(2, 'F {n}'),
+    }).node
+    cutOpening(doc, {
+      hostId: set.id,
+      hostPlacementId: 'pl_i_0',
+      surfaceId: 'front',
+      partKey: 'p/body/front',
+    })
+    return set
+  })
+  const labels = (subId: string) => {
+    useViewer
+      .getState()
+      .setSelection({ selectedIds: [set.id], selectedSubId: `${set.id}#${subId}` })
+    return renderInspector().actions.map((a) => a.props.label)
+  }
+  expect(labels('pl_i_0/p')).not.toContain('Detach part')
+  // The sibling row's part has no opening to keep, and the whole row keeps the surface.
+  expect([labels('pl_i_1/p'), labels('pl_i_0')].every((l) => l.includes('Detach part'))).toBe(true)
 })
 
 let camera: Camera

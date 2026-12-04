@@ -220,7 +220,8 @@ describe('computeWallSlabSupport base-plate polygon mutability', () => {
       const wall = WallNode.parse({ id: 'wall_mut', start: [0, 0], end: [4, 0] })
       const polygon: Array<[number, number]> = SQUARE.map(([x, z]) => [x + 20, z + 20])
       const slab = SlabNode.parse({ id: 'slab_mut', plateRole: 'base', elevation: 0.5, polygon })
-      if (frozen) Object.freeze(Object.freeze(slab).polygon)
+      // Containers frozen, vertices not: only the per-vertex check sees the edit.
+      if (frozen) for (const part of [slab, slab.polygon, slab.holes]) Object.freeze(part)
       expect(computeWallSlabSupport(wall, [slab], [wall]).elevation).toBe(0)
       for (const [i, [x, z]] of SQUARE.entries()) slab.polygon[i]!.splice(0, 2, x * 1.5 - 1, z - 1)
       expect(computeWallSlabSupport(wall, [slab], [wall]).elevation).toBeCloseTo(0.5)

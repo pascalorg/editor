@@ -100,8 +100,9 @@ test('unchanged terrain stays on the GPU across passes; sculpt dabs upload only 
     }
     probe.draw(geometries)
     expect(probe.writes.length).toBeGreaterThan(0)
-    const fullBytes = geometries.map((g) => g.getAttribute('position').array.byteLength * 2)
-    expect(sum(probe.writes)).toBeLessThan(sum(fullBytes))
+    // Interior dabs upload a range, never the whole position + normal buffers.
+    const fullBytes = target.geometry.getAttribute('position').array.byteLength * 2
+    expect(sum(probe.writes)).toBeLessThan(fullBytes)
     for (const geometry of geometries)
       for (const name of ['position', 'normal']) {
         const { array } = geometry.getAttribute(name) as BufferAttribute
