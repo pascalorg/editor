@@ -132,11 +132,18 @@ test('selecting a placement row shows generated identity, parameter and repetiti
   expect(values).toEqual([0.6, 1, 2, 12])
   // Next to row-scoped fields, the node-wide actions say they act on the whole element.
   const labels = actions.map((a) => a.props.label)
-  expect(labels).toEqual(['Move element', 'Detach part', 'Delete element'])
+  expect(labels).toEqual([
+    'Move whole communications appliance',
+    'Detach part',
+    'Delete whole communications appliance',
+  ])
 
   // Without a row the inspector edits the node and offers no detach.
   useViewer.getState().setSelectedSubId(null)
-  expect(renderInspector().actions.map((a) => a.props.label)).toEqual(['Move', 'Delete'])
+  expect(renderInspector().actions.map((a) => a.props.label)).toEqual([
+    'Move communications appliance',
+    'Delete communications appliance',
+  ])
 })
 
 test('a row height edit previews live, then overrides only that row as one undo step', () => {
@@ -243,6 +250,44 @@ test('Detach part is not offered for a part whose hosted opening the standalone 
   expect(labels('pl_i_0/p')).not.toContain('Detach part')
   // The sibling row's part has no opening to keep, and the whole row keeps the surface.
   expect([labels('pl_i_1/p'), labels('pl_i_0')].every((l) => l.includes('Detach part'))).toBe(true)
+})
+
+test('a selected part is named by its class, and the actions by the whole element’s class', () => {
+  const level = seed()
+  const set = useScene.transaction(() => {
+    const doc = useScene.document
+    defineElementType(doc, {
+      id: 'element-type_bay',
+      bimClass: 'assembly',
+      shape: { kind: 'none' },
+      parts: [
+        {
+          partId: 'pier',
+          bimClass: 'column',
+          typeId: 'element-type_rack',
+          namePattern: 'PI-{parent}',
+          localPosition: [0, 0, 0],
+          localRotation: [0, 0, 0],
+        },
+      ],
+    })
+    return placeElementSet(doc, {
+      id: 'element_bays',
+      typeId: 'element-type_bay',
+      containedIn: level.id,
+      generator: linear(2, 'Bay {n}'),
+    }).node
+  })
+  useViewer
+    .getState()
+    .setSelection({ selectedIds: [set.id], selectedSubId: `${set.id}#pl_i_1/pier` })
+  const { html, actions } = renderInspector()
+  expect(html).toContain('>Column<')
+  expect(actions.map((a) => a.props.label)).toEqual([
+    'Move whole assembly',
+    'Detach part',
+    'Delete whole assembly',
+  ])
 })
 
 let camera: Camera

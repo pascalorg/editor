@@ -1651,6 +1651,16 @@ export type Presentation = {
   label: string
   /** Optional longer tooltip / help text. */
   description?: string
+  /**
+   * Per-node names for a kind that spans several building classes (the general element).
+   * `of` returns the class of a node, or of the part `subId` addresses; `labels` names every
+   * class in sentence-case English, so the editor extracts and translates them like `label`
+   * and titles, actions and hints say "Move column" rather than "Move element".
+   */
+  classes?: {
+    labels: Readonly<Record<string, string>>
+    of: (node: AnyNode, subId: string | null, get: (id: AnyNodeId) => AnyNode | undefined) => string
+  }
   /** Icon for palette buttons and tree views. */
   icon: IconRef
   /** Show this kind's registry icon in the canvas/plan placement cursor bubble. */
