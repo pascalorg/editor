@@ -16,7 +16,7 @@ import {
 } from '@pascal-app/core/geometry'
 import { shelfRecipe } from '@pascal-app/core/procedural-items'
 import { registerPlainGeometryBuilders } from '../geometry'
-import arch from './__fixtures__/arch.json'
+import { ARCH_SHAPE as arch } from './fragments/__fixtures__/arch'
 import { buildPlainElementGeometry } from './plain-geometry'
 import { extrude, inside, type Point2, signedArea } from './planar'
 import { ELEMENT_RECIPE_IDS } from './recipes'
