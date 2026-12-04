@@ -1,4 +1,5 @@
-import { afterEach, expect, test } from 'bun:test'
+import { afterEach, expect, spyOn, test } from 'bun:test'
+import * as core from '@pascal-app/core'
 import {
   BuildingNode,
   beginScenePreview,
@@ -418,4 +419,60 @@ test('exiting during version preview defers the dirty scene until the preview en
   await update({ isVersionPreviewMode: false })
   window.dispatchEvent(new Event('pagehide'))
   expect(writes).toEqual([9])
+})
+
+test('save acknowledgements track authored revisions while default plugin revisions stay clean', async () => {
+  const idle = Promise.withResolvers<void>()
+  const { writes, statuses, controls } = await mount(12, true, () => idle.promise)
+  agentAddsColumn()
+  controls.saveNow()
+  useScene.getState().setInstalledPlugins(['late-default'], { explicit: false })
+  idle.resolve()
+  await Bun.sleep(0)
+  expect(statuses.at(-1)).toBe('saved')
+  window.dispatchEvent(new Event('pagehide'))
+  expect(writes).toEqual([13])
+})
+
+test('an older save acknowledgement cannot clear a newer authored revision', async () => {
+  const idle = Promise.withResolvers<void>()
+  const { writes, statuses, controls } = await mount(12, true, () => idle.promise)
+  agentAddsColumn()
+  controls.saveNow()
+  useScene.getState().updateNode('column_agent' as never, { name: 'New revision' })
+  idle.resolve()
+  await Bun.sleep(0)
+  expect(statuses.at(-1)).toBe('pending')
+  controls.saveNow()
+  await Bun.sleep(0)
+  expect(writes).toEqual([13, 13])
+  expect(statuses.at(-1)).toBe('saved')
+})
+
+test('duplicate commit delivery for an acknowledged revision does not arm another save', async () => {
+  let observer: core.SceneCommitListener | undefined
+  let delivered: core.SceneCommit | undefined
+  const subscribe = core.subscribeSceneCommits
+  const spy = spyOn(core, 'subscribeSceneCommits').mockImplementation((listener) => {
+    observer = listener
+    return subscribe((commit) => {
+      delivered = commit
+      listener(commit)
+    })
+  })
+  let mounted: Awaited<ReturnType<typeof mount>>
+  try {
+    mounted = await mount(12)
+  } finally {
+    spy.mockRestore()
+  }
+  agentAddsColumn()
+  mounted!.controls.saveNow()
+  await Bun.sleep(0)
+  expect(mounted!.writes).toEqual([13])
+  expect(delivered).toBeDefined()
+  observer!(delivered!)
+  window.dispatchEvent(new Event('pagehide'))
+  expect(mounted!.writes).toEqual([13])
+  expect(mounted!.statuses.at(-1)).toBe('saved')
 })

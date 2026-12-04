@@ -208,3 +208,36 @@ counts whole-node-record reads, while `useScene.diagnostics.fullDiffs` counts ar
 `setState` calls. Draft history projects touched IDs and keeps carry-owned fields through replay.
 `useScene.temporal.getState().createdNodeIdsSince(entry)` inspects entry patches without reading
 its lazy snapshot. Serialization remains part of an actual save, load, or explicit snapshot read.
+
+### Large documents and placement rows
+
+Placement table patches use indexed node fields (`placements.rows.12`) plus a final
+`placements.rows.length` when the table changes size. Generator and retained overrides
+use `placements.generator` and `placements.retainedOverrides`. A row edit carries only
+that row in each direction; unchanged rows retain their identity. These fields follow
+the same read/write interpreter as `source.images`. Canonical snapshots still contain
+ordinary placement arrays. Repetition changes can touch many rows; replay copies their
+array once per node update. Indices address a specific revision, not a collaboration
+merge across reordered tables.
+
+`loadChunked(snapshot, { budgetMs, yieldTask, onChunk, signal })` stages owned values,
+orders and query indexes before publishing one load commit. Its default task budget is
+8 ms. Edits or another load during hydration reject the staged result instead of
+replacing newer work. Invalid stored fields remain available for repair. Synchronous
+`load` uses the same hydration path. Loaded history starts from an immutable baseline;
+its persistent tree contains subsequent edits, and baseline query indexes are lazy.
+User migration callbacks, arbitrary subscriber work, and non-plain binary values can
+still be indivisible work; the chunk timer measures hydration rather than those consumers.
+
+`serializeSceneSnapshot` is a pure JSON encoder. `SceneSaveReplica` accepts an initial
+snapshot and revision, then `saveReplicaPatch(commit)` envelopes, including undo/redo.
+It rejects revision gaps before mutation and returns revision-tagged checkpoints. A host
+can run the replica and encoding in a worker: per-edit transport clones only the patch.
+Worker startup/checkpoint transfer, draft projection, storage and network acknowledgements
+remain host responsibilities. This does not move the editor's existing whole-graph
+`onSave` callback into a worker.
+
+Run `PASCAL_BLENDER=/nonexistent bun run src/document/__bench__/scene-document.bench.ts --scale`
+from core for 10k/30k/50k load and 10k-row edit/undo, checkpoint serialization, worker
+message preparation, and measured hydration chunks. Timings are observations, not hard
+real-time guarantees under GC or competing work.

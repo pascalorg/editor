@@ -1,3 +1,4 @@
+import { preparePlacementTable } from '../lib/placement-table'
 import { randomId } from '../lib/random-id'
 import { validateAffectedElementRelations } from '../registry/validate-relations'
 import type { NodePredicate } from '../runtime/dependencies'
@@ -29,6 +30,7 @@ import type {
 } from './types'
 import {
   childrenOf,
+  copyLoadValue,
   equal,
   freeze,
   nodeFields,
@@ -90,10 +92,10 @@ export class RevisionConflictError extends Error {
 
 /** Plain synchronous document. Edits never enumerate the complete scene. */
 export class SceneDocument implements DocumentReader {
-  private readonly nodes = new Map<AnyNodeId, AnyNode>()
-  private readonly collections = new Map<CollectionId, Collection>()
-  private readonly materials = new Map<SceneMaterialId, SceneMaterial>()
-  private readonly orders = new Map<AnyNodeId | null, NodeOrder>()
+  private nodes = new Map<AnyNodeId, AnyNode>()
+  private collections = new Map<CollectionId, Collection>()
+  private materials = new Map<SceneMaterialId, SceneMaterial>()
+  private orders = new Map<AnyNodeId | null, NodeOrder>()
   private readonly views = new WeakMap<AnyNode, { root: OrderRoot; node: AnyNode }>()
   private plugins: PluginState = freeze({ installedPlugins: [], explicit: false })
   private currentRevision: Revision = freeze({ epoch: randomId(), sequence: 0 })
@@ -107,7 +109,7 @@ export class SceneDocument implements DocumentReader {
   private active?: Transaction
   private disposed = false
   private notifying = false
-  private readonly indexes = new DocumentIndexes(this.nodes)
+  private indexes = new DocumentIndexes(this.nodes)
   private readonly listeners = new Set<(commit: DocumentCommit) => void>()
   private readonly nodeListeners = new Map<AnyNodeId, Set<(node: AnyNode | undefined) => void>>()
   private readonly kindListeners = new Map<string, Set<(commit: DocumentCommit) => void>>()
@@ -140,7 +142,6 @@ export class SceneDocument implements DocumentReader {
               this.writePatch(patch, true)
             }
           },
-          false,
           false,
           kind,
         )
@@ -311,7 +312,7 @@ export class SceneDocument implements DocumentReader {
         next.materials = previous.materials
       if (!state.orders.has(null))
         Object.defineProperty(next, 'rootNodeIds', {
-          value: previous.rootNodeIds,
+          get: () => previous.rootNodeIds,
           enumerable: true,
         })
       if (!state.plugins) next.installedPlugins = previous.installedPlugins
@@ -347,8 +348,7 @@ export class SceneDocument implements DocumentReader {
     meta: CommitMeta,
     run: (tx: DocumentTx) => T,
     settle: boolean,
-    loading = false,
-    kind: CommitKind = loading ? 'load' : 'edit',
+    kind: CommitKind = 'edit',
   ): { result: T; commit: DocumentCommit | null } {
     this.assertAlive()
     if (this.notifying) throw new Error('Cannot write during document notification')
@@ -376,11 +376,7 @@ export class SceneDocument implements DocumentReader {
     state.tx = this.makeTx(state)
     this.active = state
     const base = this.currentRevision
-    const revision = freeze(
-      loading
-        ? { epoch: randomId(), sequence: 0 }
-        : { epoch: base.epoch, sequence: base.sequence + 1 },
-    )
+    const revision = freeze({ epoch: base.epoch, sequence: base.sequence + 1 })
     const id = randomId()
     state.settlement = { meta, id, base, revision, kind }
     let result: T
@@ -413,23 +409,12 @@ export class SceneDocument implements DocumentReader {
         }
       }
       commit = this.commitOf(state, meta, id, base, revision, kind)
-      if (!loading) this.validate(state)
+      this.validate(state)
       this.indexes.flushLevels()
-      if (!commit && !loading) {
+      if (!commit) {
         for (const undo of [...state.undo].reverse()) undo()
         this.indexes.flushLevels()
       }
-      if (loading && !commit)
-        commit = freeze({
-          ...meta,
-          kind,
-          id,
-          base,
-          revision,
-          patch: emptyPatch(),
-          inverse: emptyPatch(),
-          changedIds: readonlySet<AnyNodeId>([]),
-        })
     } catch (error) {
       commit = null
       for (const undo of state.undo.reverse()) undo()
@@ -477,15 +462,7 @@ export class SceneDocument implements DocumentReader {
           this.plugins.explicit,
         )
       }
-      if (loading) {
-        this.history.clear()
-        this.notifying = true
-        try {
-          this.transient.clearAll()
-        } finally {
-          this.notifying = false
-        }
-      } else this.history.record(commit, before, this.lazyHistorySnapshot(this.historyView))
+      this.history.record(commit, before, this.lazyHistorySnapshot(this.historyView))
       this.emit(commit, state)
     }
     return { result, commit }
@@ -589,35 +566,231 @@ export class SceneDocument implements DocumentReader {
   }
   /** Canonical snapshots need no migration; legacy loaders supply explicit migration functions. */
   load(snapshot: SceneSnapshot): DocumentCommit {
+    const work = this.stageLoad(snapshot)
+    let step = work.next()
+    while (!step.done) step = work.next()
+    return step.value()
+  }
+  /** Hydrate privately, yielding to the host between bounded tasks; publish one complete epoch. */
+  async loadChunked(
+    snapshot: SceneSnapshot,
+    options: {
+      budgetMs?: number
+      yieldTask?: () => Promise<void>
+      onChunk?: (milliseconds: number) => void
+      signal?: AbortSignal
+    } = {},
+  ): Promise<DocumentCommit> {
+    const budget = options.budgetMs ?? 8
+    if (!(budget > 0 && Number.isFinite(budget))) throw new Error('Invalid load chunk budget')
+    const base = this.currentRevision
+    const work = this.stageLoad(snapshot)
+    const yieldTask =
+      options.yieldTask ?? (() => new Promise<void>((resolve) => setTimeout(resolve, 0)))
+    for (;;) {
+      options.signal?.throwIfAborted()
+      if (base !== this.currentRevision) throw new RevisionConflictError(base, this.currentRevision)
+      const start = performance.now()
+      let step = work.next()
+      while (!step.done && performance.now() - start < budget) step = work.next()
+      options.onChunk?.(performance.now() - start)
+      if (step.done) {
+        options.signal?.throwIfAborted()
+        if (base !== this.currentRevision)
+          throw new RevisionConflictError(base, this.currentRevision)
+        return step.value()
+      }
+      await yieldTask()
+    }
+  }
+  private *stageLoad(snapshot: SceneSnapshot): Generator<void, () => DocumentCommit> {
     this.assertIdle()
-    let migrated = structuredClone(snapshot)
-    for (const migrate of this.options.migrations ?? []) migrated = migrate(migrated)
-    return this.run(
-      { origin: 'load', history: 'ignore' },
-      () => {
-        for (const id of this.nodes.keys())
-          if (!Object.hasOwn(migrated.nodes, id)) this.writeNode(id, undefined)
-        for (const node of Object.values(migrated.nodes)) {
-          this.replaceOrder(node.id, childrenOf(node))
-          this.writeNode(node.id, own(migrateElementShape(node)))
+    // Migration callbacks may mutate their input; canonical hydration owns each value only once.
+    let migrated = snapshot
+    if (this.options.migrations?.length) {
+      migrated = structuredClone(snapshot)
+      for (const migrate of this.options.migrations) migrated = migrate(migrated)
+    }
+    for (const section of ['nodes', 'collections', 'materials'] as const)
+      if (
+        !migrated[section] ||
+        typeof migrated[section] !== 'object' ||
+        Array.isArray(migrated[section])
+      )
+        throw new Error(`Invalid snapshot ${section}`)
+    if (!Array.isArray(migrated.rootNodeIds) || !Array.isArray(migrated.installedPlugins))
+      throw new Error('Invalid snapshot order or plugins')
+    const nodes = new Map<AnyNodeId, AnyNode>()
+    const collections = new Map<CollectionId, Collection>()
+    const materials = new Map<SceneMaterialId, SceneMaterial>()
+    const orders = new Map<AnyNodeId | null, NodeOrder>()
+    const indexes = new DocumentIndexes(nodes)
+    const canonical: SceneSnapshot = {
+      nodes: {},
+      collections: {},
+      materials: {},
+      rootNodeIds: [],
+      installedPlugins: own(migrated.installedPlugins),
+      hasExplicitPluginInstallState: migrated.hasExplicitPluginInstallState ?? false,
+    }
+    const patch = emptyPatch(),
+      inverse = emptyPatch()
+    const changed = new Set<AnyNodeId>()
+    const kinds = new Set<string>()
+    const buildOrder = function* (id: AnyNodeId | null, ids: readonly AnyNodeId[]) {
+      const order = new NodeOrder()
+      yield* order.hydrate(ids)
+      if (order.size) orders.set(id, order)
+    }
+    for (const id in migrated.nodes) {
+      const node = yield* copyLoadValue(migrateElementShape(migrated.nodes[id as AnyNodeId]!))
+      if (node.type === 'element' && node.placements) {
+        try {
+          yield* preparePlacementTable(node.placements)
+        } catch {
+          // Loading preserves invalid stored fields for repair; edits still validate them.
         }
-        for (const id of this.collections.keys())
-          if (!Object.hasOwn(migrated.collections, id)) this.writeCollection(id, undefined)
-        for (const collection of Object.values(migrated.collections))
-          this.writeCollection(collection.id, own(collection))
-        for (const id of this.materials.keys())
-          if (!Object.hasOwn(migrated.materials, id)) this.writeMaterial(id, undefined)
-        for (const material of Object.values(migrated.materials))
-          this.writeMaterial(material.id as SceneMaterialId, own(material))
-        this.writeRoots(migrated.rootNodeIds)
-        this.writePlugins({
-          installedPlugins: [...migrated.installedPlugins],
-          explicit: migrated.hasExplicitPluginInstallState ?? false,
-        })
-      },
-      false,
-      true,
-    ).commit!
+      }
+      yield* buildOrder(node.id, childrenOf(node))
+      const raw =
+        'children' in node && Array.isArray(node.children)
+          ? (Object.freeze({ ...node, children: Object.freeze([]) }) as unknown as AnyNode)
+          : node
+      nodes.set(node.id, raw)
+      this.views.set(raw, { root: orders.get(node.id)?.root, node })
+      canonical.nodes[node.id] = node
+      indexes.node(undefined, node)
+      changed.add(node.id)
+      kinds.add(node.type)
+      patch.nodeCreates.push({ node, position: -1 })
+      inverse.nodeDeletes.push({ node, position: -1 })
+      yield
+    }
+    for (const node of this.nodes.values()) {
+      changed.add(node.id)
+      kinds.add(node.type)
+      patch.nodeDeletes.push({ node: this.get(node.id)!, position: -1 })
+      inverse.nodeCreates.push({ node: this.get(node.id)!, position: -1 })
+      yield
+    }
+    for (const id in migrated.collections) {
+      const collection = yield* copyLoadValue(migrated.collections[id as CollectionId]!)
+      collections.set(collection.id, collection)
+      canonical.collections[collection.id] = collection
+      indexes.collectionChange(undefined, collection)
+      yield
+    }
+    for (const id in migrated.materials) {
+      const material = yield* copyLoadValue(migrated.materials[id as SceneMaterialId]!)
+      materials.set(material.id as SceneMaterialId, material)
+      canonical.materials[material.id as SceneMaterialId] = material
+      yield
+    }
+    canonical.rootNodeIds = yield* copyLoadValue(migrated.rootNodeIds)
+    yield* buildOrder(null, canonical.rootNodeIds)
+    yield* indexes.hydrateLevels()
+    // Load patches are replacement inputs; edits continue to emit anchored deltas.
+    patch.rootNodeIds = canonical.rootNodeIds
+    inverse.rootNodeIds = this.roots()
+    patch.collectionChanges = [...collections].map(([id, collection]) => ({ id, collection }))
+    for (const [id, collection] of this.collections) {
+      inverse.collectionChanges ??= []
+      inverse.collectionChanges.push({ id, collection })
+      if (!collections.has(id)) patch.collectionChanges.push({ id, collection: null })
+    }
+    for (const id of collections.keys())
+      if (!this.collections.has(id)) {
+        inverse.collectionChanges ??= []
+        inverse.collectionChanges.push({ id, collection: null })
+      }
+    patch.materialChanges = [...materials].map(([id, material]) => ({ id, material }))
+    for (const [id, material] of this.materials) {
+      inverse.materialChanges.push({ id, material })
+      if (!materials.has(id)) patch.materialChanges.push({ id, material: null })
+    }
+    for (const id of materials.keys())
+      if (!this.materials.has(id)) inverse.materialChanges.push({ id, material: null })
+    const plugins = freeze({
+      installedPlugins: canonical.installedPlugins,
+      explicit: canonical.hasExplicitPluginInstallState!,
+    })
+    patch.pluginInstallState = plugins
+    inverse.pluginInstallState = this.plugins
+    // Freeze the envelopes incrementally; node values are already owned and frozen.
+    for (const list of [
+      patch.nodeCreates,
+      patch.nodeDeletes,
+      inverse.nodeCreates,
+      inverse.nodeDeletes,
+    ]) {
+      for (const entry of list) {
+        Object.freeze(entry)
+        yield
+      }
+      Object.freeze(list)
+    }
+    Object.freeze(canonical.nodes)
+    yield
+    Object.freeze(canonical.collections)
+    Object.freeze(canonical.materials)
+    Object.freeze(canonical)
+    yield
+    const changedIds = readonlySet(changed)
+    yield
+    freeze(patch)
+    yield
+    freeze(inverse)
+    yield
+    const commit: DocumentCommit = Object.freeze({
+      origin: 'load',
+      history: 'ignore',
+      kind: 'load',
+      id: randomId(),
+      base: this.currentRevision,
+      revision: freeze({ epoch: randomId(), sequence: 0 }),
+      patch,
+      inverse,
+      changedIds,
+    })
+    const historyView = HistoryView.fromSnapshot(
+      canonical,
+      () => this.diagnostics.nodeEnumerations++,
+    )
+    return () => {
+      this.assertIdle()
+      this.nodes = nodes
+      this.collections = collections
+      this.materials = materials
+      this.orders = orders
+      this.indexes = indexes
+      this.plugins = plugins
+      this.historyView = historyView
+      this.currentRevision = commit.revision
+      this.cachedSnapshot = undefined
+      this.cachedView = undefined
+      this.viewedRevision = undefined
+      this.history.clear()
+      this.notifying = true
+      const notify = (run: () => void) => {
+        try {
+          run()
+        } catch (error) {
+          console.error('Document listener failed', error)
+        }
+      }
+      try {
+        this.transient.clearAll()
+        for (const listener of this.listeners) notify(() => listener(commit))
+        for (const [id, listeners] of this.nodeListeners)
+          if (changed.has(id))
+            for (const listener of listeners) notify(() => listener(this.get(id)))
+        for (const [kind, listeners] of this.kindListeners)
+          if (kinds.has(kind)) for (const listener of listeners) notify(() => listener(commit))
+      } finally {
+        this.notifying = false
+      }
+      return commit
+    }
   }
   registerSettler(
     settle: (commit: DocumentCommit, tx: DocumentTx) => void,

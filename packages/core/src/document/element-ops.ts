@@ -3,6 +3,7 @@ import {
   resolveElementTransform,
   validateElementSurfaceFrame,
 } from '../lib/element-transform'
+import { placementIndex } from '../lib/placement-table'
 import { generateId } from '../schema/base'
 import type { BimClass } from '../schema/element-classes'
 import {
@@ -528,8 +529,12 @@ export function varsFromSlotKey(slotKey: string | undefined): NameVars {
   return { slotKey }
 }
 
-function generatePlacementSlots(generator: PlacementGenerator): GeneratedSlot[] {
+function generatePlacementSlots(
+  generator: PlacementGenerator,
+  onlySlotKey?: string,
+): GeneratedSlot[] {
   const parsed = PlacementGenerator.parse(generator)
+  const requested = onlySlotKey === undefined ? undefined : varsFromSlotKey(onlySlotKey)
   if (parsed.kind === 'explicit') return []
   if (parsed.kind === 'linear') {
     const [ax, ay, az] = parsed.axis
@@ -547,7 +552,12 @@ function generatePlacementSlots(generator: PlacementGenerator): GeneratedSlot[] 
     const dir: Vec3 = [ax / len, ay / len, az / len]
     const step = hasPitch ? parsed.pitch! : parsed.count > 1 ? parsed.span! / (parsed.count - 1) : 0
     const slots: GeneratedSlot[] = []
-    for (let k = 0; k < parsed.count; k++) {
+    if (requested && (!onlySlotKey!.startsWith('i:') || requested.i === undefined)) return []
+    for (
+      let k = requested?.i ?? 0;
+      k < Math.min(parsed.count, requested ? requested.i! + 1 : parsed.count);
+      k++
+    ) {
       const offset =
         parsed.align === 'start'
           ? k * step
@@ -574,9 +584,18 @@ function generatePlacementSlots(generator: PlacementGenerator): GeneratedSlot[] 
     if (!Number.isFinite(parsed.pitchX) || !Number.isFinite(parsed.pitchZ))
       throw new Error('Grid placement generator pitch values must be finite')
     const slots: GeneratedSlot[] = []
-    let index = 0
-    for (let r = 0; r < parsed.countZ; r++) {
-      for (let c = 0; c < parsed.countX; c++) {
+    if (requested && (requested.r === undefined || requested.c === undefined)) return []
+    for (
+      let r = requested?.r ?? 0;
+      r < Math.min(parsed.countZ, requested ? requested.r! + 1 : parsed.countZ);
+      r++
+    ) {
+      for (
+        let c = requested?.c ?? 0;
+        c < Math.min(parsed.countX, requested ? requested.c! + 1 : parsed.countX);
+        c++
+      ) {
+        const index = r * parsed.countX + c
         const x =
           parsed.align === 'center'
             ? (c - (parsed.countX - 1) / 2) * parsed.pitchX
@@ -597,7 +616,6 @@ function generatePlacementSlots(generator: PlacementGenerator): GeneratedSlot[] 
             slotKey,
           }),
         })
-        index++
       }
     }
     return slots
@@ -612,7 +630,12 @@ function generatePlacementSlots(generator: PlacementGenerator): GeneratedSlot[] 
     throw new Error('Ellipse placement generator dimensions and angles must be finite')
   const sign = parsed.faceOutward ? 1 : -1
   const slots: GeneratedSlot[] = []
-  for (let k = 0; k < parsed.count; k++) {
+  if (requested && (!onlySlotKey!.startsWith('bay:') || requested.i === undefined)) return []
+  for (
+    let k = requested?.i ?? 0;
+    k < Math.min(parsed.count, requested ? requested.i! + 1 : parsed.count);
+    k++
+  ) {
     const theta = parsed.startAngle + (k * parsed.sweep) / parsed.count
     const x = parsed.rx * Math.cos(theta)
     const z = parsed.rz * Math.sin(theta)
@@ -1325,7 +1348,7 @@ export function overridePlacement(
     const node = resolveElementNode(tx, address.nodeId)
     const table = node.placements
     if (!table) throw new Error(`Missing element placement: ${address.placementId}`)
-    const index = table.rows.findIndex((row) => row.placementId === address.placementId)
+    const index = placementIndex(table, address.placementId)
     if (index < 0 || table.rows[index]!.suppressed)
       throw new Error(`Missing element placement: ${address.placementId}`)
     const currentRow = table.rows[index]!
@@ -1373,13 +1396,7 @@ export function overridePlacement(
         ...currentRow,
         partOverrides: Object.keys(nextPartOverrides).length > 0 ? nextPartOverrides : undefined,
       })
-      const nextRows = table.rows.map((r, i) => (i === index ? nextRow : cleanRow(r)))
-      const nextTable = PlacementTable.parse({
-        generator: table.generator,
-        rows: nextRows,
-        ...(table.retainedOverrides ? { retainedOverrides: table.retainedOverrides } : {}),
-      })
-      tx.updateNode(node.id, { placements: nextTable } as Partial<AnyNode>)
+      tx.updateNode(node.id, { [`placements.rows.${index}`]: nextRow } as Partial<AnyNode>)
       return { node: tx.get(node.id) as ElementNode, row: nextRow }
     }
 
@@ -1387,8 +1404,12 @@ export function overridePlacement(
       throw new Error('Cannot specify both pose and poseDelta in overridePlacement')
 
     let slotInfo: GeneratedSlot | undefined
-    if (table.generator.kind !== 'explicit' && currentRow.slotKey !== undefined) {
-      slotInfo = generatePlacementSlots(table.generator).find(
+    if (
+      table.generator.kind !== 'explicit' &&
+      currentRow.slotKey !== undefined &&
+      (override.pose !== undefined || override.poseDelta !== undefined || override.name === null)
+    ) {
+      slotInfo = generatePlacementSlots(table.generator, currentRow.slotKey).find(
         (slot) => slot.slotKey === currentRow.slotKey,
       )
     }
@@ -1452,13 +1473,7 @@ export function overridePlacement(
       slotOverrides: nextSlots && Object.keys(nextSlots).length > 0 ? nextSlots : undefined,
     })
 
-    const nextRows = table.rows.map((r, i) => (i === index ? nextRow : cleanRow(r)))
-    const nextTable = PlacementTable.parse({
-      generator: table.generator,
-      rows: nextRows,
-      ...(table.retainedOverrides ? { retainedOverrides: table.retainedOverrides } : {}),
-    })
-    tx.updateNode(node.id, { placements: nextTable } as Partial<AnyNode>)
+    tx.updateNode(node.id, { [`placements.rows.${index}`]: nextRow } as Partial<AnyNode>)
     return { node: tx.get(node.id) as ElementNode, row: nextRow }
   })
   return { ...result, commit }
@@ -1589,7 +1604,7 @@ export function detachPart(
 
     const table = source.placements
     if (!table) throw new Error(`Missing element placement: ${address.placementId}`)
-    const rowIndex = table.rows.findIndex((row) => row.placementId === address.placementId)
+    const rowIndex = placementIndex(table, address.placementId)
     if (rowIndex < 0 || table.rows[rowIndex]!.suppressed)
       throw new Error(`Missing element placement: ${address.placementId}`)
     const row = table.rows[rowIndex]!
@@ -1665,11 +1680,6 @@ export function detachPart(
         ...row,
         detachedParts: [...(row.detachedParts ?? []), address.partId],
       })
-      const nextTable = PlacementTable.parse({
-        generator: table.generator,
-        rows: table.rows.map((r, i) => (i === rowIndex ? nextRow : cleanRow(r))),
-        ...(table.retainedOverrides ? { retainedOverrides: table.retainedOverrides } : {}),
-      })
 
       tx.createNode(detached)
       for (const plan of reanchorPlans) {
@@ -1680,7 +1690,7 @@ export function detachPart(
           rotation: plan.rotation,
         } as Partial<AnyNode>)
       }
-      tx.updateNode(source.id, { placements: nextTable } as Partial<AnyNode>)
+      tx.updateNode(source.id, { [`placements.rows.${rowIndex}`]: nextRow } as Partial<AnyNode>)
 
       return {
         node: tx.get(detached.id) as ElementNode,
@@ -1749,11 +1759,6 @@ export function detachPart(
 
     const hosted = hostedChildrenForPlacements(tx, source.id, new Set([row.placementId]))
     const nextRow = cleanRow({ ...row, suppressed: true })
-    const nextTable = PlacementTable.parse({
-      generator: table.generator,
-      rows: table.rows.map((r, i) => (i === rowIndex ? nextRow : cleanRow(r))),
-      ...(table.retainedOverrides ? { retainedOverrides: table.retainedOverrides } : {}),
-    })
 
     tx.createNode(detached)
     const reanchoredOpeningIds: ElementNodeId[] = []
@@ -1768,7 +1773,7 @@ export function detachPart(
       } as Partial<AnyNode>)
       reanchoredOpeningIds.push(child.id)
     }
-    tx.updateNode(source.id, { placements: nextTable } as Partial<AnyNode>)
+    tx.updateNode(source.id, { [`placements.rows.${rowIndex}`]: nextRow } as Partial<AnyNode>)
 
     return {
       node: tx.get(detached.id) as ElementNode,

@@ -1,3 +1,5 @@
+import { replacePlacementRow } from '../lib/placement-table'
+import type { PlacementRow, PlacementTable } from '../schema/nodes/element'
 import type { AnyNode, AnyNodeId } from '../schema/types'
 
 export const SCENE_IMAGE_FIELD = 'source.images'
@@ -7,6 +9,13 @@ const sourceOf = (node: NodeRecord): NodeRecord | undefined =>
   node.source && typeof node.source === 'object' ? (node.source as NodeRecord) : undefined
 
 export function readSceneNodeField(node: NodeRecord, field: string): unknown {
+  if (field.startsWith('placements.')) {
+    const table = node.placements as PlacementTable | undefined
+    const key = field.slice('placements.'.length)
+    if (key === 'rows.length') return table?.rows.length
+    if (key.startsWith('rows.')) return table?.rows[Number(key.slice(5))]
+    return table?.[key as keyof PlacementTable]
+  }
   if (field === SCENE_IMAGE_FIELD) {
     const source = sourceOf(node)
     return source?.kind === 'script' ? source.images : undefined
@@ -40,6 +49,32 @@ export function writeSceneNodeField(
   present: boolean,
 ): NodeRecord | null {
   const next = { ...node }
+  if (field.startsWith('placements.')) {
+    const table = node.placements as PlacementTable | undefined
+    if (!table) throw new Error('Missing placement table')
+    const key = field.slice('placements.'.length)
+    if (key === 'rows.length') {
+      if (!present || !Number.isSafeInteger(value) || (value as number) < 0)
+        throw new Error('Invalid placement row length')
+      const rows = table.rows.slice()
+      rows.length = value as number
+      next.placements = { ...table, rows }
+    } else if (key.startsWith('rows.')) {
+      const index = Number(key.slice(5))
+      if (!present || !Number.isSafeInteger(index) || index < 0 || index > table.rows.length)
+        throw new Error('Invalid placement row index')
+      next.placements =
+        index < table.rows.length
+          ? replacePlacementRow(table, index, value as PlacementRow)
+          : { ...table, rows: [...table.rows, value] }
+    } else if (key === 'generator' || key === 'retainedOverrides') {
+      const changed = { ...table } as Record<string, unknown>
+      if (present) changed[key] = value
+      else delete changed[key]
+      next.placements = changed
+    } else throw new Error(`Unknown placement field: ${field}`)
+    return next
+  }
   if (field === SCENE_IMAGE_FIELD) {
     const source = sourceOf(node)
     if (source?.kind !== 'script') return null

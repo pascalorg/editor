@@ -1,4 +1,5 @@
 import { elementContracts, validateElementSurfaceFrame } from '../lib/element-transform'
+import { validatePlacementTable } from '../lib/placement-table'
 import { queryNodes } from '../runtime/node-queries'
 import { ElementNode, ElementTypeNode } from '../schema/nodes/element'
 import type { AnyNode, AnyNodeId } from '../schema/types'
@@ -38,7 +39,10 @@ export function validateElementRelations(
 ): void {
   if (node.type !== 'element' && node.type !== 'element-type') return
   assertElementWriteShape(node)
-  const parsed = (node.type === 'element' ? ElementNode : ElementTypeNode).safeParse(node)
+  if (node.type === 'element' && node.placements) validatePlacementTable(node.placements)
+  const parsed = (node.type === 'element' ? ElementNode : ElementTypeNode).safeParse(
+    node.type === 'element' && node.placements ? { ...node, placements: undefined } : node,
+  )
   if (!parsed.success) throw new Error(`Invalid ${node.type} ${node.id}: ${parsed.error.message}`)
   // Parsing checks the proposed record without normalizing the persisted write.
   const requireType = (id: AnyNodeId) => {

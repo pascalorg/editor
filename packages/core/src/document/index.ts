@@ -26,6 +26,13 @@ export {
 } from './element-ops'
 export type { HistoryToken } from './history'
 export { RevisionConflictError, SceneDocument } from './scene-document'
+export {
+  type SaveReplicaMessage,
+  SceneSaveReplica,
+  sameRevision,
+  saveReplicaPatch,
+  serializeSceneSnapshot,
+} from './serialization'
 export type {
   CommitKind,
   CommitMeta,
