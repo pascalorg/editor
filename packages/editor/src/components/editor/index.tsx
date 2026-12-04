@@ -1232,6 +1232,31 @@ function SceneDataPendingNotice() {
 // ── Viewer canvas: memoized, subscribes to the view layout internally ──
 // This prevents Editor from re-rendering when the layout changes.
 
+/** Style for non-3D panes (2D plan and host views): hidden with `display: none`. */
+export function resolveEditorPaneStyle(pane: ViewPaneIndex | null): CSSProperties {
+  return pane === null ? { display: 'none' } : { gridColumn: pane + 1, gridRow: 1 }
+}
+
+/**
+ * Style for the 3D viewer pane. Unlike 2D/host panes, hiding it with
+ * `display: none` collapses the WebGPU/WebGL canvas to 0×0 and stalls headless
+ * or sheet captures when 3D has never been opened. Keeping it mounted out of
+ * grid flow with non-zero dimensions, `visibility: hidden`, `pointerEvents: none`,
+ * and `zIndex: -1` lets the canvas initialize without intercepting input or
+ * disturbing the grid.
+ */
+export function resolveViewer3dPaneStyle(pane: ViewPaneIndex | null): CSSProperties {
+  return pane === null
+    ? {
+        position: 'absolute',
+        inset: 0,
+        visibility: 'hidden',
+        pointerEvents: 'none',
+        zIndex: -1,
+      }
+    : { gridColumn: pane + 1, gridRow: 1 }
+}
+
 const ViewerCanvas = memo(function ViewerCanvas({
   isVersionPreviewMode,
   isLoading,
@@ -1358,8 +1383,7 @@ const ViewerCanvas = memo(function ViewerCanvas({
   // Panes are grid cells placed by `gridColumn`, in a fixed DOM order: moving a
   // view to the other pane restyles it rather than reparenting it, so the 3D
   // canvas keeps its WebGL context and the plan its session through a swap.
-  const paneStyle = (pane: ViewPaneIndex | null): CSSProperties =>
-    pane === null ? { display: 'none' } : { gridColumn: pane + 1, gridRow: 1 }
+  const paneStyle = resolveEditorPaneStyle
   const hostPanes = ([0, 1] as const).filter(
     (pane) => (pane === 0 || layout.split) && !isSceneView(layout.panes[pane]),
   )
@@ -1406,15 +1430,17 @@ const ViewerCanvas = memo(function ViewerCanvas({
             {isSceneDataLoading && loadingOverlay}
           </div>
 
-          {/* 3D viewer — always mounted, hidden via CSS to avoid destroying the WebGL context */}
+          {/* 3D viewer — always mounted, hidden out-of-flow with non-zero size so the
+              WebGPU/WebGL canvas initializes even when 3D has never been opened */}
           <div
             aria-busy={showLoader}
+            aria-hidden={!show3d}
             className="relative min-w-0 overflow-hidden"
             data-pascal-viewer-3d
             data-view-pane={pane3d ?? undefined}
             onPointerDownCapture={pane3d === null ? undefined : focusPane(pane3d)}
             ref={viewer3dRef}
-            style={paneStyle(pane3d)}
+            style={resolveViewer3dPaneStyle(pane3d)}
           >
             <div className="relative isolate h-full">
               <DeleteCursorLayer

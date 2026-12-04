@@ -8,6 +8,7 @@ import {
   getRoofSegmentVisibleTopBounds,
   RoofNode,
   RoofSegmentNode,
+  readFloorplanGeometryMetadata,
 } from '@pascal-app/core'
 import { buildRoofFloorplan } from './floorplan'
 
@@ -418,6 +419,123 @@ describe('roof plan slope annotation', () => {
   test('a flat roof is not annotated with a pitch it does not have', () => {
     const geometry = cottageRoof({ roofType: 'flat', pitch: 0 })
     expect(labels(geometry).filter((label) => /:12$/.test(label.text))).toHaveLength(0)
+  })
+
+  test('each pitch tag sits in its own wrapper group so hip-roof tags are not merged into one block', () => {
+    const geometry = cottageRoof({ roofType: 'hip' })
+    const allGroups = (
+      g: FloorplanGeometry | null,
+    ): Extract<FloorplanGeometry, { kind: 'group' }>[] => {
+      if (g?.kind !== 'group') return []
+      return [g, ...g.children.flatMap(allGroups)]
+    }
+    const groupsWithText = allGroups(geometry).filter((g) =>
+      g.children.some((child) => child.kind === 'text'),
+    )
+    expect(groupsWithText).toHaveLength(4)
+    for (const group of groupsWithText) {
+      expect(group.children).toHaveLength(1)
+      expect(group.children[0]?.kind).toBe('text')
+    }
+  })
+
+  test('crease lines carry roofLine metadata (and roof-plan role in drafting mode)', () => {
+    const draftedHip = cottageRoof({ roofType: 'hip' }, true)
+    const draftedLines = flat(draftedHip).filter(
+      (child): child is Extract<FloorplanGeometry, { kind: 'line' }> =>
+        child.kind === 'line' && Boolean(child.metadata?.roofLine),
+    )
+    expect(draftedLines.filter((l) => l.metadata?.roofLine === 'ridge')).toHaveLength(1)
+    expect(draftedLines.filter((l) => l.metadata?.roofLine === 'hip')).toHaveLength(4)
+    for (const line of draftedLines) {
+      expect(readFloorplanGeometryMetadata(line).annotationRole).toBe('roof-plan')
+    }
+
+    // Non-planar mansard (breaks + hips) and gambrel (breaks + ridge) emit via plan.* paths.
+    const draftedMansard = cottageRoof({ roofType: 'mansard' }, true)
+    const mansardLines = flat(draftedMansard).filter(
+      (child): child is Extract<FloorplanGeometry, { kind: 'line' }> =>
+        child.kind === 'line' && Boolean(child.metadata?.roofLine),
+    )
+    expect(mansardLines.some((l) => l.metadata?.roofLine === 'break')).toBe(true)
+    expect(mansardLines.some((l) => l.metadata?.roofLine === 'hip')).toBe(true)
+    for (const line of mansardLines) {
+      expect(readFloorplanGeometryMetadata(line).annotationRole).toBe('roof-plan')
+    }
+
+    const draftedGambrel = cottageRoof({ roofType: 'gambrel' }, true)
+    const gambrelLines = flat(draftedGambrel).filter(
+      (child): child is Extract<FloorplanGeometry, { kind: 'line' }> =>
+        child.kind === 'line' && Boolean(child.metadata?.roofLine),
+    )
+    expect(gambrelLines.some((l) => l.metadata?.roofLine === 'break')).toBe(true)
+    expect(gambrelLines.some((l) => l.metadata?.roofLine === 'ridge')).toBe(true)
+    for (const line of gambrelLines) {
+      expect(readFloorplanGeometryMetadata(line).annotationRole).toBe('roof-plan')
+    }
+
+    // In editor mode (drafting=false), crease lines keep roofLine without annotationRole='roof-plan'
+    // so editor annotation filtering with roofPlan=false does not hide them.
+    const editorHip = cottageRoof({ roofType: 'hip' }, false)
+    const editorLines = flat(editorHip).filter(
+      (child): child is Extract<FloorplanGeometry, { kind: 'line' }> =>
+        child.kind === 'line' && Boolean(child.metadata?.roofLine),
+    )
+    expect(editorLines).toHaveLength(5)
+    for (const line of editorLines) {
+      expect(readFloorplanGeometryMetadata(line).annotationRole).toBeUndefined()
+    }
+  })
+
+  test('valley creases between intersecting roofs carry roofLine="valley" metadata', () => {
+    const main = RoofNode.parse({ id: 'roof_main', type: 'roof', children: ['rseg_main'] })
+    const wing = RoofNode.parse({
+      id: 'roof_wing',
+      type: 'roof',
+      position: [0, 0, 5],
+      children: ['rseg_wing'],
+    })
+    const mainSegment = RoofSegmentNode.parse({
+      id: 'rseg_main',
+      type: 'roof-segment',
+      parentId: main.id,
+      roofType: 'gable',
+      width: 10,
+      depth: 8,
+      pitch: 30,
+      wallHeight: 0,
+      ...FLUSH,
+    })
+    const wingSegment = RoofSegmentNode.parse({
+      id: 'rseg_wing',
+      type: 'roof-segment',
+      parentId: wing.id,
+      roofType: 'gable',
+      width: 10,
+      depth: 4,
+      pitch: 30,
+      wallHeight: 0,
+      rotation: Math.PI / 2,
+      ...FLUSH,
+    })
+    const nodes = {
+      [main.id]: main,
+      [wing.id]: wing,
+      [mainSegment.id]: mainSegment,
+      [wingSegment.id]: wingSegment,
+    }
+    const draftedMain = buildRoofFloorplan(
+      main,
+      buildContext(main, [mainSegment], [wing], nodes, true),
+    )
+    const valleys = flat(draftedMain).filter(
+      (child): child is Extract<FloorplanGeometry, { kind: 'line' }> =>
+        child.kind === 'line' && child.metadata?.roofLine === 'valley',
+    )
+    expect(valleys).toHaveLength(2)
+    for (const valley of valleys) {
+      expect(readFloorplanGeometryMetadata(valley).annotationRole).toBe('roof-plan')
+    }
   })
 })
 
