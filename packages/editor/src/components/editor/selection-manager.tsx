@@ -72,6 +72,8 @@ import {
 } from '../../lib/material-paint'
 import { paintCommitRoute } from '../../lib/paint-commit-route'
 import { eyedropperMaterial, paintMaterialKey } from '../../lib/paint-eyedropper'
+import { paintIsolationAwaitingTarget, usePaintIsolation } from '../../lib/paint-isolation'
+import { isNodePaintableLevel } from '../../lib/paint-levels'
 import {
   openingPartHidden,
   paintPassesThrough,
@@ -813,6 +815,20 @@ export const SelectionManager = () => {
     }
 
     const resolvePaintInteraction = (event: NodeEvent): PaintInteraction | null => {
+      // Isolated painting without its object yet: a click picks the object
+      // under it instead of painting.
+      if (paintIsolationAwaitingTarget()) {
+        const node = event.node
+        if (!isNodePaintableLevel(node)) return null
+        return {
+          key: `isolate:${node.id}`,
+          hoveredId: node.id as AnyNodeId,
+          hoverMode: 'paint-ready',
+          paintHover: null,
+          apply: () => usePaintIsolation.getState().setTarget(node.id as AnyNodeId),
+          preview: null,
+        }
+      }
       // A region sub-mode draws its own region before painting; the
       // whole-surface hover and click stand down.
       if (paintRegionModeActive('material-paint')) return null
@@ -820,7 +836,7 @@ export const SelectionManager = () => {
       const activePaintMaterial = resolveActivePaintMaterial()
       const node = event.node
 
-      if (!isNodeInCurrentLevel(node)) return null
+      if (!isNodePaintableLevel(node)) return null
 
       // The eraser clears a surface back to its default by painting with an
       // empty material — every `build*SurfaceMaterialPatch` interprets
@@ -1105,7 +1121,8 @@ export const SelectionManager = () => {
 
       // Picking switches sub-mode synchronously and replays the hover, replacing
       // the event claim. Consume this click before a farther hit can paint.
-      if (isPaintPicking()) event.stopPropagation()
+      // Picking the isolated object likewise must not reach a farther surface.
+      if (isPaintPicking() || interaction.key.startsWith('isolate:')) event.stopPropagation()
       interaction.apply()
       sfxEmitter.emit('sfx:paint-apply')
       if (activePreview?.key === interaction.key) {

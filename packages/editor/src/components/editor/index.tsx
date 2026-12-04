@@ -81,6 +81,7 @@ import {
   type LocalProjectPresentationPersistence,
 } from '../../lib/local-project-presentation-persistence'
 import { type ActivePaintMaterial, hasActivePaintMaterial } from '../../lib/material-paint'
+import { usePaintIsolation } from '../../lib/paint-isolation'
 import { usePaintRegionHovering } from '../../lib/paint-region-hover'
 import { resetPaintMode, usePaintRegionMode } from '../../lib/paint-region-mode'
 import {
@@ -177,8 +178,9 @@ const PAINT_CURSOR_BADGE_OFFSET_Y = 14
 const PRESENTATION_PROJECT_NOT_RESTORED = Symbol('presentation-project-not-restored')
 const useClientLayoutEffect = typeof window === 'undefined' ? useEffect : useLayoutEffect
 // `aim`: a region sub-mode off what it draws on — the HUD says where to go; no
-// forbidden sign, since nothing is refused.
-type PaintCursorBadgeState = 'empty' | 'ready' | 'aim' | 'blocked'
+// forbidden sign, since nothing is refused. `isolate`: isolated painting waits
+// for the click that picks its object — any object takes it.
+type PaintCursorBadgeState = 'empty' | 'ready' | 'aim' | 'blocked' | 'isolate'
 const recordEditorRender: ProfilerOnRenderCallback = (_id, _phase, actualDuration) => {
   if (PERF_OVERLAY_ENABLED) recordPerfSample('react-render', actualDuration)
 }
@@ -845,12 +847,19 @@ function PaintCursorBadge({
   isPicker?: boolean
 }) {
   const accentColor =
-    state === 'ready'
-      ? isEraser
-        ? ERASE_CURSOR_BADGE_COLOR
-        : swatchColor
-      : PAINT_CURSOR_BADGE_DISABLED_COLOR
-  const iconOpacity = state === 'ready' ? 1 : state === 'blocked' || state === 'aim' ? 0.62 : 0.42
+    state === 'isolate'
+      ? ERASE_CURSOR_BADGE_COLOR
+      : state === 'ready'
+        ? isEraser
+          ? ERASE_CURSOR_BADGE_COLOR
+          : swatchColor
+        : PAINT_CURSOR_BADGE_DISABLED_COLOR
+  const iconOpacity =
+    state === 'ready' || state === 'isolate'
+      ? 1
+      : state === 'blocked' || state === 'aim'
+        ? 0.62
+        : 0.42
   const lineHeight = 18
 
   return (
@@ -858,7 +867,9 @@ function PaintCursorBadge({
       aria-hidden="true"
       className="pointer-events-none absolute z-40"
       data-paint-cursor-state={state}
-      data-paint-cursor-tool={isEraser ? 'erase' : isPicker ? 'pick' : 'paint'}
+      data-paint-cursor-tool={
+        state === 'isolate' ? 'isolate' : isEraser ? 'erase' : isPicker ? 'pick' : 'paint'
+      }
       style={{
         left: position.x,
         top: position.y,
@@ -880,14 +891,21 @@ function PaintCursorBadge({
           transform: `translate(-50%, calc(-100% - ${lineHeight}px))`,
         }}
       >
-        {isPicker || isEraser ? (
-          // The eyedropper and the eraser carry their own tool, never a paint colour.
+        {state === 'isolate' || isPicker || isEraser ? (
+          // Picking the isolated object, the eyedropper and the eraser carry
+          // their own tool, never a paint colour.
           <Icon
             aria-hidden="true"
             className="text-white"
             color="currentColor"
             height={18}
-            icon={isEraser ? 'mdi:eraser-variant' : 'lucide:pipette'}
+            icon={
+              state === 'isolate'
+                ? 'lucide:focus'
+                : isEraser
+                  ? 'mdi:eraser-variant'
+                  : 'lucide:pipette'
+            }
             style={{ opacity: iconOpacity }}
             width={18}
           />
@@ -918,7 +936,7 @@ function PaintCursorBadge({
               }}
             />
           )
-        ) : state === 'blocked' ? (
+        ) : state === 'isolate' ? null : state === 'blocked' ? (
           <span className="-right-1 -bottom-1 absolute flex h-3.5 w-3.5 items-center justify-center rounded-full border border-white/30 bg-zinc-950 text-rose-300 shadow-[0_2px_6px_rgba(0,0,0,0.45)]">
             <Icon
               aria-hidden="true"
@@ -1108,6 +1126,7 @@ function PaintCursorLayer({
   const paintEraser = paintMode === 'erase'
   const picking = paintMode === 'pick'
   const paintHover = useEditor((s) => s.paintHover)
+  const awaitingIsolation = usePaintIsolation((s) => s.enabled && s.targetId === null)
   const sceneMaterials = useScene((s) => s.materials)
   const [position, setPosition] = useState<{ x: number; y: number } | null>(null)
   const active = mode === 'material-paint' && !isVersionPreviewMode
@@ -1162,19 +1181,21 @@ function PaintCursorLayer({
   // A region sub-mode reads its own surfaces (walls, floors), not the whole-surface hover.
   const regionMode = paintMode === 'rectangle' || paintMode === 'polygon'
   const regionHovering = usePaintRegionHovering()
-  const badgeState: PaintCursorBadgeState = !hasPaint
-    ? 'empty'
-    : picking
-      ? picked
-        ? 'ready'
-        : 'aim'
-      : regionMode
-        ? regionHovering
+  const badgeState: PaintCursorBadgeState = awaitingIsolation
+    ? 'isolate'
+    : !hasPaint
+      ? 'empty'
+      : picking
+        ? picked
           ? 'ready'
           : 'aim'
-        : paintHover != null
-          ? 'ready'
-          : 'blocked'
+        : regionMode
+          ? regionHovering
+            ? 'ready'
+            : 'aim'
+          : paintHover != null
+            ? 'ready'
+            : 'blocked'
   const swatchMaterial = picking ? picked : activePaintMaterial
   const swatchColor = getActivePaintMaterialSwatchColor(swatchMaterial, sceneMaterials)
   const swatchImageUrl = getActivePaintMaterialSwatchImageUrl(swatchMaterial, sceneMaterials)
@@ -1285,6 +1306,13 @@ const ViewerCanvas = memo(function ViewerCanvas({
   useEditorLevelDisplay(wholeBuilding)
   const presetIsolation = useEditor((s) =>
     s.captureMode.mode === 'preset' ? s.captureMode.isolated : null,
+  )
+  // Isolated painting shows only its object (the viewer keeps its subtree:
+  // a wall's doors and windows stay).
+  const paintIsolationTarget = usePaintIsolation((s) => s.targetId)
+  const paintIsolation = useMemo(
+    () => (paintIsolationTarget ? [paintIsolationTarget] : null),
+    [paintIsolationTarget],
   )
 
   const [isCameraControlsHintVisible, setIsCameraControlsHintVisible] = useState<boolean | null>(
@@ -1422,7 +1450,7 @@ const ViewerCanvas = memo(function ViewerCanvas({
                 defaultRender={EDITOR_DEFAULT_RENDER}
                 disablePostFx={disablePostFx}
                 hoverStyles={EDITOR_HOVER_STYLES}
-                isolate={presetIsolation}
+                isolate={presetIsolation ?? paintIsolation}
                 // Preset captures isolate one subtree and keep the exterior transparent.
                 // Other modes retain the viewer's configured background policy.
                 transparent={presetIsolation === null ? undefined : true}
