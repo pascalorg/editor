@@ -288,17 +288,24 @@ function PreviewMesh({
     const uv = geometry?.getAttribute('uv') as THREE.BufferAttribute | undefined
     return uv ? Float32Array.from(uv.array as Float32Array) : null
   }, [geometry])
-  const material = useMemo(() => {
-    const created = new THREE.MeshStandardNodeMaterial()
-    applyMaterialPresetToMaterials(created, item.preset)
-    return created
-  }, [item])
-
+  // Hidden until its shape and every map are in, then it grows in from 85 %
+  // instead of popping in half-textured.
+  const [loaded, setLoaded] = useState(false)
+  // Made by the effect that frees it, so each mount has its own: a memo would
+  // hand a remount (StrictMode's included) the material its cleanup freed.
   // The maps on it are this preview's own clones of the shared textures:
   // free them with it, leaving the shared cache alone.
-  useEffect(() => () => disposePreviewMaterial(material), [material])
+  const [material, setMaterial] = useState<THREE.MeshStandardNodeMaterial | null>(null)
+  useEffect(() => {
+    const created = new THREE.MeshStandardNodeMaterial()
+    applyMaterialPresetToMaterials(created, item.preset)
+    setLoaded(false)
+    setMaterial(created)
+    return () => disposePreviewMaterial(created)
+  }, [item])
   // The drape is a single sheet: show the material on its underside too.
   useEffect(() => {
+    if (!material) return
     const side = shape === 'cloth' ? THREE.DoubleSide : THREE.FrontSide
     if (material.side === side) return
     material.side = side
@@ -308,12 +315,6 @@ function PreviewMesh({
     if (geometry && baseUv) applyPreviewScale(geometry, baseUv, scale)
   }, [geometry, baseUv, scale])
 
-  // Hidden until its shape and every map are in, then it grows in from 85 %
-  // instead of popping in half-textured.
-  const [loaded, setLoaded] = useState(false)
-  useEffect(() => {
-    setLoaded(false)
-  }, [material])
   useEffect(() => {
     onLoadingChange(!(loaded && geometry))
   }, [loaded, geometry, onLoadingChange])
@@ -323,7 +324,7 @@ function PreviewMesh({
   useFrame((_, delta) => {
     // This material's own maps only: each landed, or failed and never will.
     // Other textures still loading in the scene do not hold the preview back.
-    if (!loaded && materialMapsSettled(material)) setLoaded(true)
+    if (!loaded && material && materialMapsSettled(material)) setLoaded(true)
     const current = group.current
     if (!current) return
     const next = THREE.MathUtils.damp(current.scale.x, 1, 10, delta)
@@ -332,7 +333,7 @@ function PreviewMesh({
 
   return (
     <group ref={group} visible={loaded}>
-      {geometry ? (
+      {geometry && material ? (
         <mesh
           geometry={geometry}
           material={material}

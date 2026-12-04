@@ -311,6 +311,20 @@ describe('isolated painting stays inside its object', () => {
     expect(paintIsolationAllowsFloorRegion(room, [1.5, 1.5], nodes)).toBe(false)
   })
 
+  test('deleting the isolated object lets it go instead of hiding everything', () => {
+    usePaintIsolation.setState({ enabled: true, targetId: 'item_chair_a' as AnyNodeId })
+    useScene.getState().deleteNode('item_chair_a' as AnyNodeId)
+    const { enabled, targetId } = usePaintIsolation.getState()
+    // Still isolating: the next click picks another object.
+    expect({ enabled, targetId }).toEqual({ enabled: true, targetId: null })
+  })
+
+  test('another edit keeps the isolated object', () => {
+    usePaintIsolation.setState({ enabled: true, targetId: 'item_chair_a' as AnyNodeId })
+    useScene.getState().deleteNode('item_chair_b' as AnyNodeId)
+    expect(usePaintIsolation.getState().targetId).toBe('item_chair_a' as AnyNodeId)
+  })
+
   test('a paint draft drops when isolation turns on, before any object is picked', () => {
     const off = { enabled: false, targetId: null }
     const picking = { enabled: true, targetId: null }

@@ -47,6 +47,22 @@ export const usePaintIsolation = create<PaintIsolationState>((set) => ({
   setView: (view) => set((state) => ({ view, viewRequest: state.viewRequest + 1 })),
 }))
 
+/**
+ * The isolated object gone from the scene (deleted, or undone away): let it go
+ * and wait for the next pick. Kept, the viewer would isolate a node that no
+ * longer exists, which hides everything.
+ */
+export function releaseMissingPaintIsolationTarget(
+  nodes: Record<string, AnyNode> = useScene.getState().nodes,
+): void {
+  const { targetId } = usePaintIsolation.getState()
+  if (targetId !== null && !nodes[targetId]) usePaintIsolation.getState().setTarget(null)
+}
+
+useScene.subscribe((state, previous) => {
+  if (state.nodes !== previous.nodes) releaseMissingPaintIsolationTarget(state.nodes)
+})
+
 /** Back to regular painting with nothing isolated, as a new project starts. */
 export function resetPaintIsolation(): void {
   const { enabled, targetId, view } = usePaintIsolation.getState()

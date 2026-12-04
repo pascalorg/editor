@@ -824,12 +824,45 @@ export const SelectionManager = () => {
       }
     }
 
+    // Not claiming the hover lets the pointer event reach the surface behind:
+    // an empty door or window, or a wall's collision hit in one of its holes.
+    const hitPassesThrough = (node: AnyNode, role: string | null, event: NodeEvent) =>
+      paintPassesThrough(node, role) ||
+      ((node.type === 'door' || node.type === 'window') &&
+        openingPartHidden(
+          getRegisteredNodeObject(node.id),
+          event.nativeEvent.ray,
+          event.nativeEvent.intersections,
+        )) ||
+      (node.type === 'wall' &&
+        wallHitInOpening(
+          getRegisteredNodeObject(node.id),
+          event.nativeEvent.ray,
+          event.nativeEvent.distance,
+        ))
+
     const resolvePaintInteraction = (event: NodeEvent): PaintInteraction | null => {
       // Isolated painting without its object yet: a click picks the object
       // under it instead of painting.
       if (paintIsolationAwaitingTarget()) {
         const node = event.node
         if (!isNodePaintableLevel(node)) return null
+        // Through a doorway or window hole, the pick goes to what is seen
+        // behind it, as paint would: not to the wall around the hole.
+        const paintCap = nodeRegistry.get(node.type)?.capabilities?.paint
+        const role = paintCap
+          ? paintCap.resolveRole({
+              node,
+              materialIndex:
+                getIntersectionMaterialIndex(getEventObject(event), event.faceIndex) ?? null,
+              normal: event.normal,
+              localPosition: event.localPosition as readonly [number, number, number] | undefined,
+              hitObjectName: event.nativeEvent.object?.name,
+              hitObject: getEventObject(event),
+              ray: event.nativeEvent.ray,
+            })
+          : null
+        if (hitPassesThrough(node, role, event)) return null
         return {
           key: `isolate:${node.id}`,
           hoveredId: node.id as AnyNodeId,
@@ -884,24 +917,7 @@ export const SelectionManager = () => {
           hitObject: getEventObject(event),
           ray: event.nativeEvent.ray,
         })
-        // Not claiming the hover lets the pointer event reach the surface behind:
-        // an empty door or window, or a wall's collision hit in one of its holes.
-        if (
-          paintPassesThrough(node, role) ||
-          ((node.type === 'door' || node.type === 'window') &&
-            openingPartHidden(
-              getRegisteredNodeObject(node.id),
-              event.nativeEvent.ray,
-              event.nativeEvent.intersections,
-            )) ||
-          (node.type === 'wall' &&
-            wallHitInOpening(
-              getRegisteredNodeObject(node.id),
-              event.nativeEvent.ray,
-              event.nativeEvent.distance,
-            ))
-        )
-          return null
+        if (hitPassesThrough(node, role, event)) return null
         if (isPaintPicking()) return pickInteraction(node, role, event, materialIndex ?? null)
         const compatible = role !== null && paintEnabled
         // Derive the node's slots (declared, else mesh tags) once — drives both
