@@ -10,6 +10,7 @@ import {
 import { bundledLocalePacks, registerBundledLocales } from './locales'
 import { locale as frenchLocale, registerLocale as registerFrenchLocale } from './locales/fr'
 import { locale as italianLocale, registerLocale as registerItalianLocale } from './locales/it'
+import { registerLocale as registerRussianLocale, locale as russianLocale } from './locales/ru'
 
 afterEach(() => {
   setLocale('en')
@@ -22,6 +23,8 @@ test('resolveBundledLocale maps exact, script, and base locales without crossing
   expect(resolveBundledLocale('es-MX')).toBe('es')
   expect(resolveBundledLocale('ja-JP')).toBe('ja')
   expect(resolveBundledLocale('it-IT')).toBe('it')
+  expect(resolveBundledLocale('ru')).toBe('ru')
+  expect(resolveBundledLocale('ru-RU')).toBe('ru')
   expect(resolveBundledLocale('zh-CN')).toBe('zh-CN')
   expect(resolveBundledLocale('zh-Hans')).toBe('zh-CN')
   expect(resolveBundledLocale('zh-Hans-CN')).toBe('zh-CN')
@@ -55,7 +58,15 @@ test('per-locale entry point and loadBundledLocale register only the requested l
 })
 
 test('synchronous locales entry point preserves bundledLocalePacks and registerBundledLocales', () => {
-  expect(Object.keys(bundledLocalePacks).sort()).toEqual(['en', 'es', 'fr', 'it', 'ja', 'zh-CN'])
+  expect(Object.keys(bundledLocalePacks).sort()).toEqual([
+    'en',
+    'es',
+    'fr',
+    'it',
+    'ja',
+    'ru',
+    'zh-CN',
+  ])
   const ret = registerBundledLocales()
   expect(ret).toBeUndefined()
 
@@ -64,6 +75,7 @@ test('synchronous locales entry point preserves bundledLocalePacks and registerB
     fr: ['Paramètres d’affichage', 'Pièces'],
     es: ['Ajustes de visualización', 'Estancias'],
     ja: ['表示設定', '部屋'],
+    ru: ['Настройки отображения', 'Комнаты'],
   } as const
 
   for (const [locale, [display, rooms]] of Object.entries(expectations)) {
@@ -93,6 +105,40 @@ test('loading Italian on demand serves reviewed entries and keeps drafts in Engl
   // Same English, still a draft (also “Finestra” in the PO): it must fall back, so shipping it fails here.
   expect(translate('app.lib.buildPalette.window', 'Window')).toBe('Window')
   expect(translate('editor.sidebar.panels.sitePanel.site', 'Site')).toBe('Sito')
+})
+
+test('the Russian entry point registers only Russian', () => {
+  expect(russianLocale).toBe('ru')
+  expect(isBundledLocaleLoaded('ru-RU')).toBe(false)
+  registerRussianLocale()
+  expect(isBundledLocaleLoaded('ru-RU')).toBe(true)
+  expect(isBundledLocaleLoaded('fr')).toBe(false)
+})
+
+test('loading Russian on demand serves reviewed entries and keeps drafts in English', async () => {
+  expect(isBundledLocaleLoaded('ru-RU')).toBe(false)
+  const loaded = await loadBundledLocale('ru-RU')
+  expect(loaded?.locale).toBe('ru')
+  expect(isBundledLocaleLoaded('ru')).toBe(true)
+  expect(isBundledLocaleLoaded('fr')).toBe(false)
+  setLocale('ru-RU')
+
+  expect(translate('viewer.display.title', 'Display settings')).toBe('Настройки отображения')
+  const toolCount = '{count, plural, one {# tool} other {# tools}}'
+  expect(translate('app.lib.buildPanelModel.toolCount', toolCount, { count: 1 })).toBe(
+    '1 инструмент',
+  )
+  expect(translate('app.lib.buildPanelModel.toolCount', toolCount, { count: 2 })).toBe(
+    '2 инструмента',
+  )
+  expect(translate('app.lib.buildPanelModel.toolCount', toolCount, { count: 5 })).toBe(
+    '5 инструментов',
+  )
+  expect(translate('app.lib.buildPanelModel.toolCount', toolCount, { count: 21 })).toBe(
+    '21 инструмент',
+  )
+  // A draft (fuzzy, Review: required) is not compiled, so it falls back to English.
+  expect(translate('node.hedge.label', 'Hedge')).toBe('Hedge')
 })
 
 test('Simplified Chinese aliases use zh-CN without affecting Traditional Chinese', () => {

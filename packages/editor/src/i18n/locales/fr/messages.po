@@ -15489,6 +15489,116 @@ msgstr "Atelier"
 msgid "editor.sceneData.pending"
 msgstr "Le projet est encore en cours de chargement. La modification est suspendue jusqu’à la fin."
 
+# Source-Hash: de08a723510c9449
+# Review: required
+# AI-Provider: claude-code
+# AI-Model: claude-opus-5-5
+# English: "Add storeys and pick the active one."
+#: packages/editor/src/components/ui/sidebar/panels/settings-panel/index.tsx
+#, fuzzy
+msgid "editor.settings.floors.description"
+msgstr "Ajoutez des niveaux et choisissez le niveau actif."
+
+# Source-Hash: 4e36124085d9e747
+# Review: required
+# AI-Provider: claude-code
+# AI-Model: claude-opus-5-5
+# English: "The ground floor is always kept as the building datum."
+#: packages/editor/src/components/ui/sidebar/panels/settings-panel/index.tsx
+#, fuzzy
+msgid "editor.settings.floors.groundFloorNote"
+msgstr "Le rez-de-chaussée reste toujours le niveau de référence du bâtiment."
+
+# Source-Hash: 468d61a94d9f9d93
+# Review: required
+# AI-Provider: claude-code
+# AI-Model: claude-opus-5-5
+# English: "General"
+#: packages/editor/src/components/ui/sidebar/panels/settings-panel/index.tsx
+#, fuzzy
+msgid "editor.settings.general.title"
+msgstr "Général"
+
+# Source-Hash: a8a8cc1d7f71e794
+# Review: required
+# AI-Provider: claude-code
+# AI-Model: claude-opus-5-5
+# English: "Sound and shortcuts"
+#: packages/editor/src/components/ui/sidebar/panels/settings-panel/index.tsx
+#, fuzzy
+msgid "editor.settings.soundAndShortcuts.title"
+msgstr "Son et raccourcis"
+
+# Source-Hash: 99926cd22134f3db
+# Review: required
+# AI-Provider: claude-code
+# AI-Model: claude-opus-5-5
+# English: "Export"
+#: packages/editor/src/components/ui/sidebar/panels/settings-panel/index.tsx
+#, fuzzy
+msgid "editor.settings.tab.export"
+msgstr "Exporter"
+
+# Source-Hash: 83adb5c50b2303db
+# Review: required
+# AI-Provider: claude-code
+# AI-Model: claude-opus-5-5
+# English: "Preferences"
+#: packages/editor/src/components/ui/sidebar/panels/settings-panel/index.tsx
+#, fuzzy
+msgid "editor.settings.tab.preferences"
+msgstr "Préférences"
+
+# Source-Hash: 6c6b7df3070f112f
+# Review: required
+# AI-Provider: claude-code
+# AI-Model: claude-opus-5-5
+# English: "Project"
+#: packages/editor/src/components/ui/sidebar/panels/settings-panel/index.tsx
+#, fuzzy
+msgid "editor.settings.tab.project"
+msgstr "Projet"
+
+# Source-Hash: 8dc78e215a97d9fc
+# Review: required
+# AI-Provider: claude-code
+# AI-Model: claude-opus-5-5
+# English: "Scene"
+#: packages/editor/src/components/ui/sidebar/panels/settings-panel/index.tsx
+#, fuzzy
+msgid "editor.settings.tab.scene"
+msgstr "Scène"
+
+# Source-Hash: 97baca7b3b915a0e
+# Review: required
+# AI-Provider: claude-code
+# AI-Model: claude-opus-5-5
+# English: "Settings sections"
+#: packages/editor/src/components/ui/sidebar/panels/settings-panel/index.tsx
+#, fuzzy
+msgid "editor.settings.tabs"
+msgstr "Sections des réglages"
+
+# Source-Hash: 86a4b1940db3236b
+# Review: required
+# AI-Provider: claude-code
+# AI-Model: claude-opus-5-5
+# English: "The preview shown in your project list."
+#: packages/editor/src/components/ui/sidebar/panels/settings-panel/index.tsx
+#, fuzzy
+msgid "editor.settings.thumbnail.description"
+msgstr "L’aperçu affiché dans votre liste de projets."
+
+# Source-Hash: fc60cc64c1cda298
+# Review: required
+# AI-Provider: claude-code
+# AI-Model: claude-opus-5-5
+# English: "How the scene draws and builds."
+#: packages/editor/src/components/ui/sidebar/panels/settings-panel/index.tsx
+#, fuzzy
+msgid "editor.settings.viewer.description"
+msgstr "Comment la scène s’affiche et se construit."
+
 # Source-Hash: 83909f82446ee9c3
 # Review: required
 # AI-Provider: claude-code

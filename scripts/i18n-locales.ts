@@ -2,7 +2,7 @@
  * The bundled locales, in a side-effect-free module shared by the i18n
  * scripts, their tests and the Lingui config.
  */
-export const TARGET_LOCALES = ['zh-CN', 'fr', 'es', 'ja', 'it'] as const
+export const TARGET_LOCALES = ['zh-CN', 'fr', 'es', 'ja', 'it', 'ru'] as const
 export type TargetLocale = (typeof TARGET_LOCALES)[number]
 export const ALL_LOCALES = ['en', ...TARGET_LOCALES] as const
 
@@ -11,7 +11,7 @@ export const ALL_LOCALES = ['en', ...TARGET_LOCALES] as const
  * reviewed-release gate until a person has reviewed them. Their drafts are
  * still kept out of the compiled pack, so the UI shows English.
  */
-export const PREVIEW_LOCALES: readonly TargetLocale[] = ['it']
+export const PREVIEW_LOCALES: readonly TargetLocale[] = ['it', 'ru']
 
 /** The targets that `check --reviewed` holds to human review. */
 export const RELEASE_LOCALES: readonly TargetLocale[] = TARGET_LOCALES.filter(

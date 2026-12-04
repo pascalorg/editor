@@ -6221,6 +6221,50 @@ msgstr "Workshop"
 msgid "editor.sceneData.pending"
 msgstr "Still loading the project. Editing is paused until it finishes."
 
+#: packages/editor/src/components/ui/sidebar/panels/settings-panel/index.tsx
+msgid "editor.settings.floors.description"
+msgstr "Add storeys and pick the active one."
+
+#: packages/editor/src/components/ui/sidebar/panels/settings-panel/index.tsx
+msgid "editor.settings.floors.groundFloorNote"
+msgstr "The ground floor is always kept as the building datum."
+
+#: packages/editor/src/components/ui/sidebar/panels/settings-panel/index.tsx
+msgid "editor.settings.general.title"
+msgstr "General"
+
+#: packages/editor/src/components/ui/sidebar/panels/settings-panel/index.tsx
+msgid "editor.settings.soundAndShortcuts.title"
+msgstr "Sound and shortcuts"
+
+#: packages/editor/src/components/ui/sidebar/panels/settings-panel/index.tsx
+msgid "editor.settings.tab.export"
+msgstr "Export"
+
+#: packages/editor/src/components/ui/sidebar/panels/settings-panel/index.tsx
+msgid "editor.settings.tab.preferences"
+msgstr "Preferences"
+
+#: packages/editor/src/components/ui/sidebar/panels/settings-panel/index.tsx
+msgid "editor.settings.tab.project"
+msgstr "Project"
+
+#: packages/editor/src/components/ui/sidebar/panels/settings-panel/index.tsx
+msgid "editor.settings.tab.scene"
+msgstr "Scene"
+
+#: packages/editor/src/components/ui/sidebar/panels/settings-panel/index.tsx
+msgid "editor.settings.tabs"
+msgstr "Settings sections"
+
+#: packages/editor/src/components/ui/sidebar/panels/settings-panel/index.tsx
+msgid "editor.settings.thumbnail.description"
+msgstr "The preview shown in your project list."
+
+#: packages/editor/src/components/ui/sidebar/panels/settings-panel/index.tsx
+msgid "editor.settings.viewer.description"
+msgstr "How the scene draws and builds."
+
 #: packages/editor/src/components/ui/sidebar/icon-rail.tsx
 msgid "editor.sidebar.iconRail.settings"
 msgstr "Settings"

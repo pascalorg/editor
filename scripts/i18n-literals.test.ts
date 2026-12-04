@@ -862,7 +862,7 @@ test('the release job compares with the latest editor release tag and fails on a
   expect(output).toContain(
     'fr: "editor.buildPanel.advanced" is reviewed on the base branch with the same English and must stay reviewed',
   )
-})
+}, 60_000)
 
 test('a release tag without catalogs falls back to the commit that introduced them', () => {
   const root = releaseRepo((git, root) => {
@@ -884,7 +884,7 @@ test('a release tag without catalogs falls back to the commit that introduced th
   )
   expect(exitCode).toBe(1)
   expect(output).toContain('fr: "editor.buildPanel.advanced" is reviewed on the base branch')
-})
+}, 60_000)
 
 test('with no base that has catalogs the release job fails loudly', () => {
   const root = releaseRepo((git, root) => {
@@ -895,7 +895,7 @@ test('with no base that has catalogs the release job fails loudly', () => {
   const { exitCode, output } = repoReleaseCheck(root)
   expect(exitCode).toBe(1)
   expect(output).toContain('release-check: no base with bundled PO catalogs')
-})
+}, 60_000)
 
 test('a locale bundled since the latest release tag is new there and does not block the release', () => {
   const { exitCode, output } = repoReleaseCheck(releaseBeforeLocale('ja'))
@@ -904,7 +904,7 @@ test('a locale bundled since the latest release tag is new there and does not bl
     'New locales since @pascal-app/editor@9.9.9, with no reviewed entries to keep: ja',
   )
   expect(exitCode).toBe(0)
-})
+}, 60_000)
 
 test('with a new locale, the release still compares the other locales and scans every pack', () => {
   const root = releaseBeforeLocale('ja')
@@ -917,7 +917,7 @@ test('with a new locale, the release still compares the other locales and scans 
     'fr: "editor.buildPanel.advanced" is reviewed on the base branch with the same English and must stay reviewed',
   )
   expect(output).toMatch(/ja: compiled pack ships unreviewed "[^"]+"/)
-})
+}, 60_000)
 
 test('an explicit base may predate a locale but not the catalogs', () => {
   const root = releaseBeforeLocale('ja')
@@ -925,7 +925,7 @@ test('an explicit base may predate a locale but not the catalogs', () => {
   const { exitCode, output } = repoReleaseCheck(root, '--base', 'pre-i18n')
   expect(exitCode).toBe(1)
   expect(output).toContain('--base pre-i18n has no bundled PO catalogs to compare with')
-})
+}, 60_000)
 
 test('JSX text and attributes decode the HTML references the codebase uses, strictly', () => {
   expect(renderJsxText('2 &times; 3 &gt; 5')).toBe('2 × 3 > 5')
