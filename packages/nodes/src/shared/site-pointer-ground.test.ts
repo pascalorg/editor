@@ -104,6 +104,18 @@ describe('site ground input', () => {
     expect(left).toBe(1)
   })
 
+  test('the ground grid clears and the tool hears of it when the pointer leaves the canvas', () => {
+    let left = 0
+    const { dispatch, uninstall } = flatSiteInput({ onLeave: () => left++ })
+    dispatch('pointermove', { clientX: 500, clientY: 700 })
+    expect(getGroundGridCursor()).not.toBeNull()
+    // Into the Build panel: the last event the canvas sees is its pointerleave.
+    dispatch('pointerleave', { clientX: 1000, clientY: 700 })
+    uninstall()
+    expect(getGroundGridCursor()).toBeNull()
+    expect(left).toBe(1)
+  })
+
   test('the ground grid clears when the pointer stops being the tool’s (a camera drag)', () => {
     let left = 0
     let cameraDragging = false

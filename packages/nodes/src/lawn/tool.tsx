@@ -142,6 +142,9 @@ function installLawnCanvasInput(context: LawnCanvasInput) {
     press.clickEligible = false
     context.brush.cancel()
   }
+  // Off the canvas (into a panel, out of the window): the cursor and the ground grid go. A brush
+  // stroke in progress keeps going (the brush follows its own pointer).
+  const leave = () => dropLawnCursor(context)
   // A double-click closes the outline.
   const doubleClick = (event: MouseEvent) => {
     if (context.mode !== 'area' || event.button !== 0 || !ownsLawnInput(event, context)) return
@@ -157,6 +160,7 @@ function installLawnCanvasInput(context: LawnCanvasInput) {
   context.canvas.addEventListener('pointerdown', down, true)
   context.canvas.addEventListener('click', click, true)
   context.canvas.addEventListener('pointercancel', cancel, true)
+  context.canvas.addEventListener('pointerleave', leave)
   return () => {
     clearGroundGridCursor()
     stopViewWatch()
@@ -165,6 +169,7 @@ function installLawnCanvasInput(context: LawnCanvasInput) {
     context.canvas.removeEventListener('pointerdown', down, true)
     context.canvas.removeEventListener('click', click, true)
     context.canvas.removeEventListener('pointercancel', cancel, true)
+    context.canvas.removeEventListener('pointerleave', leave)
   }
 }
 
