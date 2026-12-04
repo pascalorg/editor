@@ -15,7 +15,7 @@ import {
 } from './tree-node'
 import { TreeNodeActions } from './tree-node-actions'
 import { resolveTreeChildIds, treeContainsDescendant } from './tree-structure'
-import { nodeLabelDescriptor } from '../../../../../i18n/node-messages'
+import { nodeSubjectDescriptor } from '../../../../../lib/node-subject'
 
 interface RegistryTreeNodeProps {
   nodeId: AnyNodeId
@@ -73,11 +73,12 @@ export const RegistryTreeNode = memo(function RegistryTreeNode({
       />
     )
   const snapTarget = resolveNodeSnapTarget(node)
+  const subject = node ? nodeSubjectDescriptor(node, useScene.getState().nodes) : undefined
   const defaultName =
     (node &&
       (tree?.label?.(node, useScene.getState().nodes) ||
         node.name ||
-        (presentation?.label && i18n._(nodeLabelDescriptor(node.type, presentation.label))))) ||
+        (subject && i18n._(subject)))) ||
     i18n._({ id: 'editor.layers.defaultName.node', message: 'Node' })
   const hasChildren = children.length > 0 || hasHostChildren
 

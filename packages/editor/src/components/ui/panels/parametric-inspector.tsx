@@ -32,7 +32,8 @@ import { PanelSection } from '../controls/panel-section'
 import { ParametricFieldControl } from './parametric-field-control'
 import { previewMultiNodeFields } from './multi-field-value'
 import { InspectorFooterContext, PanelWrapper } from './panel-wrapper'
-import { inspectorActionDescriptor, inspectorGroupDescriptor, nodeLabel } from '../../../i18n/node-messages'
+import { inspectorActionDescriptor, inspectorGroupDescriptor } from '../../../i18n/node-messages'
+import { subjectInSentence, useNodeSubject } from '../../../lib/node-subject'
 
 /**
  * Auto-derived right-panel inspector for any registry-backed node.
@@ -76,6 +77,11 @@ export function ParametricInspector({
   // a drag re-renders the entire panel + every field + every SliderControl.
   // Per-field subscriptions live on FieldRenderer below.
   const nodeType = useScene((s) => (selectedId ? (s.nodes[selectedId]?.type ?? null) : null))
+
+  // What the panel shows (the selected row or part) and what Move and Delete act on (the
+  // node), each by its class when the kind names classes.
+  const targetSubject = useNodeSubject(selectedId, subId)
+  const nodeSubject = useNodeSubject(selectedId)
 
   const def = nodeType ? nodeRegistry.get(nodeType) : undefined
   const parametrics = def?.parametrics
@@ -175,7 +181,8 @@ export function ParametricInspector({
   }
 
   const presentation = def.presentation
-  const title = presentation?.label && nodeType ? nodeLabel(nodeType, presentation.label, i18n) : (nodeType ?? '')
+  const title = targetSubject ? i18n._(targetSubject) : (nodeType ?? '')
+  const kind = nodeSubject ? subjectInSentence(nodeSubject, i18n) : (nodeType ?? '')
   const iconNode = renderIcon(presentation?.icon)
   const canMove = !!def.capabilities.movable && !moveDisabled
   // With a row or part shown, the node-wide actions say they act on the whole element.
@@ -237,8 +244,8 @@ export function ParametricInspector({
                 icon={<Move className="h-4 w-4" />}
                 label={
                   wholeElementScope
-                    ? i18n._({ id: 'editor.panels.parametricInspector.moveElement', message: 'Move element' })
-                    : i18n._({ id: 'editor.panels.parametricInspector.move', message: 'Move' })
+                    ? i18n._({ id: 'editor.panels.parametricInspector.moveWholeKind', message: 'Move whole {kind}', values: { kind } })
+                    : i18n._({ id: 'editor.panels.parametricInspector.moveKind', message: 'Move {kind}', values: { kind } })
                 }
                 onClick={handleMove}
               />
@@ -252,7 +259,7 @@ export function ParametricInspector({
                   <ActionButton
                     className="w-full flex-none"
                     icon={<Trash2 className="h-4 w-4 text-red-600 dark:text-red-400" />}
-                    label={i18n._({ id: 'editor.panels.parametricInspector.delete', message: 'Delete' })}
+                    label={i18n._({ id: 'editor.panels.parametricInspector.deleteKind', message: 'Delete {kind}', values: { kind } })}
                     onClick={() => handleDelete(false)}
                   />
                   <ActionButton
@@ -268,8 +275,8 @@ export function ParametricInspector({
                   icon={<Trash2 className="h-4 w-4" />}
                   label={
                     wholeElementScope
-                      ? i18n._({ id: 'editor.panels.parametricInspector.deleteElement', message: 'Delete element' })
-                      : i18n._({ id: 'editor.panels.parametricInspector.delete', message: 'Delete' })
+                      ? i18n._({ id: 'editor.panels.parametricInspector.deleteWholeKind', message: 'Delete whole {kind}', values: { kind } })
+                      : i18n._({ id: 'editor.panels.parametricInspector.deleteKind', message: 'Delete {kind}', values: { kind } })
                   }
                   onClick={() => handleDelete()}
                 />

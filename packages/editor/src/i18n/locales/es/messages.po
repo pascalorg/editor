@@ -1144,6 +1144,36 @@ msgstr "Un agua"
 msgid "app.lib.buildTabState.wall"
 msgstr "Muro"
 
+# Source-Hash: 69ea9157ee69c463
+# Review: required
+# AI-Provider: claude-code
+# AI-Model: claude-opus-5-5
+# English: "The sample scene could not be built."
+#: apps/editor/app/samples/[id]/sample-client.tsx
+#, fuzzy
+msgid "app.samples.buildFailed"
+msgstr "No se pudo construir la escena de ejemplo."
+
+# Source-Hash: 45f2c0179f2b50ba
+# Review: required
+# AI-Provider: claude-code
+# AI-Model: claude-opus-5-5
+# English: "Creating the sample project failed ({status})."
+#: apps/editor/app/samples/[id]/sample-client.tsx
+#, fuzzy
+msgid "app.samples.createFailed"
+msgstr "No se pudo crear el proyecto de ejemplo ({status})."
+
+# Source-Hash: 764f6dab4cfb8448
+# Review: required
+# AI-Provider: claude-code
+# AI-Model: claude-opus-5-5
+# English: "Creating the sample project…"
+#: apps/editor/app/samples/[id]/sample-client.tsx
+#, fuzzy
+msgid "app.samples.creating"
+msgstr "Creando el proyecto de ejemplo…"
+
 # Source-Hash: 8d17e7556ce142da
 # Review: required
 # AI-Provider: claude-code
@@ -11383,6 +11413,16 @@ msgstr "Recortar"
 msgid "editor.nodeActionMenu.delete"
 msgstr "Eliminar"
 
+# Source-Hash: c5e2442adb5d9501
+# Review: required
+# AI-Provider: claude-code
+# AI-Model: claude-opus-5-5
+# English: "Delete {kind}"
+#: packages/editor/src/components/editor/node-action-menu.tsx
+#, fuzzy
+msgid "editor.nodeActionMenu.deleteKind"
+msgstr "Eliminar {kind}"
+
 # Source-Hash: 34dc96fe77a31e51
 # Review: required
 # AI-Provider: claude-code
@@ -11392,6 +11432,16 @@ msgstr "Eliminar"
 #, fuzzy
 msgid "editor.nodeActionMenu.duplicate"
 msgstr "Duplicar"
+
+# Source-Hash: f2a194af91dade1a
+# Review: required
+# AI-Provider: claude-code
+# AI-Model: claude-opus-5-5
+# English: "Duplicate {kind}"
+#: packages/editor/src/components/editor/node-action-menu.tsx
+#, fuzzy
+msgid "editor.nodeActionMenu.duplicateKind"
+msgstr "Duplicar {kind}"
 
 # Source-Hash: 94b212bd79c05141
 # Review: required
@@ -11432,6 +11482,16 @@ msgstr "Agrupar selección"
 #, fuzzy
 msgid "editor.nodeActionMenu.move"
 msgstr "Mover"
+
+# Source-Hash: c48c4129c9ed249a
+# Review: required
+# AI-Provider: claude-code
+# AI-Model: claude-opus-5-5
+# English: "Move {kind}"
+#: packages/editor/src/components/editor/node-action-menu.tsx
+#, fuzzy
+msgid "editor.nodeActionMenu.moveKind"
+msgstr "Mover {kind}"
 
 # Source-Hash: 473a9d4463761107
 # Review: required
@@ -12804,23 +12864,25 @@ msgstr "Mixto"
 msgid "editor.panels.parametricInspector.actions"
 msgstr "Acciones"
 
-# Source-Hash: b26de372b4b0eaac
+# Source-Hash: c5e2442adb5d9501
 # Review: required
 # AI-Provider: claude-code
 # AI-Model: claude-opus-5-5
-# English: "Delete"
+# English: "Delete {kind}"
 #: packages/editor/src/components/ui/panels/parametric-inspector.tsx
 #, fuzzy
-msgid "editor.panels.parametricInspector.delete"
-msgstr "Eliminar"
+msgid "editor.panels.parametricInspector.deleteKind"
+msgstr "Eliminar {kind}"
 
-# Source-Hash: ae980a431cc893cf
+# Source-Hash: 7c77ac38427c11d0
 # Review: required
-# English: "Delete element"
+# AI-Provider: claude-code
+# AI-Model: claude-opus-5-5
+# English: "Delete whole {kind}"
 #: packages/editor/src/components/ui/panels/parametric-inspector.tsx
 #, fuzzy
-msgid "editor.panels.parametricInspector.deleteElement"
-msgstr "Eliminar elemento"
+msgid "editor.panels.parametricInspector.deleteWholeKind"
+msgstr "Eliminar {kind} completo"
 
 # Source-Hash: e2411929697b7ed4
 # Review: required
@@ -12832,23 +12894,25 @@ msgstr "Eliminar elemento"
 msgid "editor.panels.parametricInspector.deleteWithContents"
 msgstr "Eliminar con el contenido"
 
-# Source-Hash: bd02c614454fbd2b
+# Source-Hash: c48c4129c9ed249a
 # Review: required
 # AI-Provider: claude-code
 # AI-Model: claude-opus-5-5
-# English: "Move"
+# English: "Move {kind}"
 #: packages/editor/src/components/ui/panels/parametric-inspector.tsx
 #, fuzzy
-msgid "editor.panels.parametricInspector.move"
-msgstr "Mover"
+msgid "editor.panels.parametricInspector.moveKind"
+msgstr "Mover {kind}"
 
-# Source-Hash: 2e5eccd807828933
+# Source-Hash: 43075d6cbd259d90
 # Review: required
-# English: "Move element"
+# AI-Provider: claude-code
+# AI-Model: claude-opus-5-5
+# English: "Move whole {kind}"
 #: packages/editor/src/components/ui/panels/parametric-inspector.tsx
 #, fuzzy
-msgid "editor.panels.parametricInspector.moveElement"
-msgstr "Mover elemento"
+msgid "editor.panels.parametricInspector.moveWholeKind"
+msgstr "Mover {kind} completo"
 
 # Source-Hash: c0774c185060fc13
 # Review: required
@@ -26959,6 +27023,1266 @@ msgstr "R/T girar"
 #, fuzzy
 msgid "node.ductTerminal.tool.snappedToDuct"
 msgstr "Ajustado al conducto"
+
+# Source-Hash: 5269f49d37399810
+# Review: required
+# AI-Provider: claude-code
+# AI-Model: claude-opus-5-5
+# English: "Actuator"
+#: packages/nodes/src/i18n/definition-messages.ts
+#, fuzzy
+msgid "node.element.class.actuator"
+msgstr "Actuador"
+
+# Source-Hash: 166994e59775e23b
+# Review: required
+# AI-Provider: claude-code
+# AI-Model: claude-opus-5-5
+# English: "Air terminal"
+#: packages/nodes/src/i18n/definition-messages.ts
+#, fuzzy
+msgid "node.element.class.airTerminal"
+msgstr "Terminal de aire"
+
+# Source-Hash: 88027771d92f35d0
+# Review: required
+# AI-Provider: claude-code
+# AI-Model: claude-opus-5-5
+# English: "Air terminal box"
+#: packages/nodes/src/i18n/definition-messages.ts
+#, fuzzy
+msgid "node.element.class.airTerminalBox"
+msgstr "Caja de terminal de aire"
+
+# Source-Hash: 3bfa5bdddde32b6d
+# Review: required
+# AI-Provider: claude-code
+# AI-Model: claude-opus-5-5
+# English: "Air to air heat recovery"
+#: packages/nodes/src/i18n/definition-messages.ts
+#, fuzzy
+msgid "node.element.class.airToAirHeatRecovery"
+msgstr "Recuperador de calor aire-aire"
+
+# Source-Hash: be39ebc810866f40
+# Review: required
+# AI-Provider: claude-code
+# AI-Model: claude-opus-5-5
+# English: "Alarm"
+#: packages/nodes/src/i18n/definition-messages.ts
+#, fuzzy
+msgid "node.element.class.alarm"
+msgstr "Alarma"
+
+# Source-Hash: 67d2ec01cdce2bdc
+# Review: required
+# AI-Provider: claude-code
+# AI-Model: claude-opus-5-5
+# English: "Assembly"
+#: packages/nodes/src/i18n/definition-messages.ts
+#, fuzzy
+msgid "node.element.class.assembly"
+msgstr "Conjunto"
+
+# Source-Hash: 79f071a37e79e68a
+# Review: required
+# AI-Provider: claude-code
+# AI-Model: claude-opus-5-5
+# English: "Audio visual appliance"
+#: packages/nodes/src/i18n/definition-messages.ts
+#, fuzzy
+msgid "node.element.class.audioVisualAppliance"
+msgstr "Equipo audiovisual"
+
+# Source-Hash: e14858b33b6e2623
+# Review: required
+# AI-Provider: claude-code
+# AI-Model: claude-opus-5-5
+# English: "Beam"
+#: packages/nodes/src/i18n/definition-messages.ts
+#, fuzzy
+msgid "node.element.class.beam"
+msgstr "Viga"
+
+# Source-Hash: e0434a6a94fd43a3
+# Review: required
+# AI-Provider: claude-code
+# AI-Model: claude-opus-5-5
+# English: "Bearing"
+#: packages/nodes/src/i18n/definition-messages.ts
+#, fuzzy
+msgid "node.element.class.bearing"
+msgstr "Apoyo"
+
+# Source-Hash: 8c190b3c3c3fd190
+# Review: required
+# AI-Provider: claude-code
+# AI-Model: claude-opus-5-5
+# English: "Boiler"
+#: packages/nodes/src/i18n/definition-messages.ts
+#, fuzzy
+msgid "node.element.class.boiler"
+msgstr "Caldera"
+
+# Source-Hash: f021ee3c443f9dc1
+# Review: required
+# AI-Provider: claude-code
+# AI-Model: claude-opus-5-5
+# English: "Building element part"
+#: packages/nodes/src/i18n/definition-messages.ts
+#, fuzzy
+msgid "node.element.class.buildingElementPart"
+msgstr "Parte de elemento constructivo"
+
+# Source-Hash: f182ba292d47313e
+# Review: required
+# AI-Provider: claude-code
+# AI-Model: claude-opus-5-5
+# English: "Building element proxy"
+#: packages/nodes/src/i18n/definition-messages.ts
+#, fuzzy
+msgid "node.element.class.buildingElementProxy"
+msgstr "Elemento constructivo genérico"
+
+# Source-Hash: 57334ceb5159452b
+# Review: required
+# AI-Provider: claude-code
+# AI-Model: claude-opus-5-5
+# English: "Burner"
+#: packages/nodes/src/i18n/definition-messages.ts
+#, fuzzy
+msgid "node.element.class.burner"
+msgstr "Quemador"
+
+# Source-Hash: 47140c826dd101ac
+# Review: required
+# AI-Provider: claude-code
+# AI-Model: claude-opus-5-5
+# English: "Cable carrier fitting"
+#: packages/nodes/src/i18n/definition-messages.ts
+#, fuzzy
+msgid "node.element.class.cableCarrierFitting"
+msgstr "Accesorio de bandeja portacables"
+
+# Source-Hash: fc4d9574f96cae1e
+# Review: required
+# AI-Provider: claude-code
+# AI-Model: claude-opus-5-5
+# English: "Cable carrier segment"
+#: packages/nodes/src/i18n/definition-messages.ts
+#, fuzzy
+msgid "node.element.class.cableCarrierSegment"
+msgstr "Tramo de bandeja portacables"
+
+# Source-Hash: fafead1f7ae453bb
+# Review: required
+# AI-Provider: claude-code
+# AI-Model: claude-opus-5-5
+# English: "Cable fitting"
+#: packages/nodes/src/i18n/definition-messages.ts
+#, fuzzy
+msgid "node.element.class.cableFitting"
+msgstr "Accesorio de cable"
+
+# Source-Hash: 41210551d8a99e5b
+# Review: required
+# AI-Provider: claude-code
+# AI-Model: claude-opus-5-5
+# English: "Cable segment"
+#: packages/nodes/src/i18n/definition-messages.ts
+#, fuzzy
+msgid "node.element.class.cableSegment"
+msgstr "Tramo de cable"
+
+# Source-Hash: 731ab4e1f681c73a
+# Review: required
+# AI-Provider: claude-code
+# AI-Model: claude-opus-5-5
+# English: "Chiller"
+#: packages/nodes/src/i18n/definition-messages.ts
+#, fuzzy
+msgid "node.element.class.chiller"
+msgstr "Enfriadora"
+
+# Source-Hash: 95169058fec6db14
+# Review: required
+# AI-Provider: claude-code
+# AI-Model: claude-opus-5-5
+# English: "Chimney"
+#: packages/nodes/src/i18n/definition-messages.ts
+#, fuzzy
+msgid "node.element.class.chimney"
+msgstr "Chimenea"
+
+# Source-Hash: 057da64c0b4e6336
+# Review: required
+# AI-Provider: claude-code
+# AI-Model: claude-opus-5-5
+# English: "Civil element"
+#: packages/nodes/src/i18n/definition-messages.ts
+#, fuzzy
+msgid "node.element.class.civilElement"
+msgstr "Elemento de obra civil"
+
+# Source-Hash: e4103679ee4225b3
+# Review: required
+# AI-Provider: claude-code
+# AI-Model: claude-opus-5-5
+# English: "Coil"
+#: packages/nodes/src/i18n/definition-messages.ts
+#, fuzzy
+msgid "node.element.class.coil"
+msgstr "Batería"
+
+# Source-Hash: 3530ac1f4046cd22
+# Review: required
+# AI-Provider: claude-code
+# AI-Model: claude-opus-5-5
+# English: "Column"
+#: packages/nodes/src/i18n/definition-messages.ts
+#, fuzzy
+msgid "node.element.class.column"
+msgstr "Pilar"
+
+# Source-Hash: 0017e1f73b6f6fcb
+# Review: required
+# AI-Provider: claude-code
+# AI-Model: claude-opus-5-5
+# English: "Communications appliance"
+#: packages/nodes/src/i18n/definition-messages.ts
+#, fuzzy
+msgid "node.element.class.communicationsAppliance"
+msgstr "Equipo de comunicaciones"
+
+# Source-Hash: dc4da0617916895f
+# Review: required
+# AI-Provider: claude-code
+# AI-Model: claude-opus-5-5
+# English: "Compressor"
+#: packages/nodes/src/i18n/definition-messages.ts
+#, fuzzy
+msgid "node.element.class.compressor"
+msgstr "Compresor"
+
+# Source-Hash: a3804c4f5e6aefbc
+# Review: required
+# AI-Provider: claude-code
+# AI-Model: claude-opus-5-5
+# English: "Condenser"
+#: packages/nodes/src/i18n/definition-messages.ts
+#, fuzzy
+msgid "node.element.class.condenser"
+msgstr "Condensador"
+
+# Source-Hash: aef824d6fd372909
+# Review: required
+# AI-Provider: claude-code
+# AI-Model: claude-opus-5-5
+# English: "Controller"
+#: packages/nodes/src/i18n/definition-messages.ts
+#, fuzzy
+msgid "node.element.class.controller"
+msgstr "Controlador"
+
+# Source-Hash: e429f7b00050497a
+# Review: required
+# AI-Provider: claude-code
+# AI-Model: claude-opus-5-5
+# English: "Cooled beam"
+#: packages/nodes/src/i18n/definition-messages.ts
+#, fuzzy
+msgid "node.element.class.cooledBeam"
+msgstr "Viga fría"
+
+# Source-Hash: e3ce000c13d5fad5
+# Review: required
+# AI-Provider: claude-code
+# AI-Model: claude-opus-5-5
+# English: "Cooling tower"
+#: packages/nodes/src/i18n/definition-messages.ts
+#, fuzzy
+msgid "node.element.class.coolingTower"
+msgstr "Torre de refrigeración"
+
+# Source-Hash: e230c7d79e4e534d
+# Review: required
+# AI-Provider: claude-code
+# AI-Model: claude-opus-5-5
+# English: "Course"
+#: packages/nodes/src/i18n/definition-messages.ts
+#, fuzzy
+msgid "node.element.class.course"
+msgstr "Capa"
+
+# Source-Hash: 75168c15633cbad3
+# Review: required
+# AI-Provider: claude-code
+# AI-Model: claude-opus-5-5
+# English: "Covering"
+#: packages/nodes/src/i18n/definition-messages.ts
+#, fuzzy
+msgid "node.element.class.covering"
+msgstr "Revestimiento"
+
+# Source-Hash: 9736e0a78294e68d
+# Review: required
+# AI-Provider: claude-code
+# AI-Model: claude-opus-5-5
+# English: "Curtain wall"
+#: packages/nodes/src/i18n/definition-messages.ts
+#, fuzzy
+msgid "node.element.class.curtainWall"
+msgstr "Muro cortina"
+
+# Source-Hash: 53f224e2828d5ab7
+# Review: required
+# AI-Provider: claude-code
+# AI-Model: claude-opus-5-5
+# English: "Damper"
+#: packages/nodes/src/i18n/definition-messages.ts
+#, fuzzy
+msgid "node.element.class.damper"
+msgstr "Compuerta"
+
+# Source-Hash: 983817442eccaf27
+# Review: required
+# AI-Provider: claude-code
+# AI-Model: claude-opus-5-5
+# English: "Deep foundation"
+#: packages/nodes/src/i18n/definition-messages.ts
+#, fuzzy
+msgid "node.element.class.deepFoundation"
+msgstr "Cimentación profunda"
+
+# Source-Hash: 0bfbde450dfa6176
+# Review: required
+# AI-Provider: claude-code
+# AI-Model: claude-opus-5-5
+# English: "Discrete accessory"
+#: packages/nodes/src/i18n/definition-messages.ts
+#, fuzzy
+msgid "node.element.class.discreteAccessory"
+msgstr "Accesorio discreto"
+
+# Source-Hash: 818322c90afe5db1
+# Review: required
+# AI-Provider: claude-code
+# AI-Model: claude-opus-5-5
+# English: "Distribution chamber element"
+#: packages/nodes/src/i18n/definition-messages.ts
+#, fuzzy
+msgid "node.element.class.distributionChamberElement"
+msgstr "Elemento de cámara de distribución"
+
+# Source-Hash: fe176f4f068c0ff8
+# Review: required
+# AI-Provider: claude-code
+# AI-Model: claude-opus-5-5
+# English: "Distribution control element"
+#: packages/nodes/src/i18n/definition-messages.ts
+#, fuzzy
+msgid "node.element.class.distributionControlElement"
+msgstr "Elemento de control de distribución"
+
+# Source-Hash: 57187e2a9cc3ef7e
+# Review: required
+# AI-Provider: claude-code
+# AI-Model: claude-opus-5-5
+# English: "Distribution flow element"
+#: packages/nodes/src/i18n/definition-messages.ts
+#, fuzzy
+msgid "node.element.class.distributionFlowElement"
+msgstr "Elemento de flujo de distribución"
+
+# Source-Hash: 787e10f5db16904e
+# Review: required
+# AI-Provider: claude-code
+# AI-Model: claude-opus-5-5
+# English: "Door"
+#: packages/nodes/src/i18n/definition-messages.ts
+#, fuzzy
+msgid "node.element.class.door"
+msgstr "Puerta"
+
+# Source-Hash: 343bba15181f52e1
+# Review: required
+# AI-Provider: claude-code
+# AI-Model: claude-opus-5-5
+# English: "Duct fitting"
+#: packages/nodes/src/i18n/definition-messages.ts
+#, fuzzy
+msgid "node.element.class.ductFitting"
+msgstr "Accesorio de conducto"
+
+# Source-Hash: 4ba2e1ff3a6fdb33
+# Review: required
+# AI-Provider: claude-code
+# AI-Model: claude-opus-5-5
+# English: "Duct segment"
+#: packages/nodes/src/i18n/definition-messages.ts
+#, fuzzy
+msgid "node.element.class.ductSegment"
+msgstr "Tramo de conducto"
+
+# Source-Hash: 770d056ce17c7967
+# Review: required
+# AI-Provider: claude-code
+# AI-Model: claude-opus-5-5
+# English: "Duct silencer"
+#: packages/nodes/src/i18n/definition-messages.ts
+#, fuzzy
+msgid "node.element.class.ductSilencer"
+msgstr "Silenciador de conducto"
+
+# Source-Hash: fa6fa56c7b6bd26c
+# Review: required
+# AI-Provider: claude-code
+# AI-Model: claude-opus-5-5
+# English: "Earthworks cut"
+#: packages/nodes/src/i18n/definition-messages.ts
+#, fuzzy
+msgid "node.element.class.earthworksCut"
+msgstr "Desmonte"
+
+# Source-Hash: 9259a911477428bc
+# Review: required
+# AI-Provider: claude-code
+# AI-Model: claude-opus-5-5
+# English: "Earthworks fill"
+#: packages/nodes/src/i18n/definition-messages.ts
+#, fuzzy
+msgid "node.element.class.earthworksFill"
+msgstr "Terraplén"
+
+# Source-Hash: b7cf576a5fd3d172
+# Review: required
+# AI-Provider: claude-code
+# AI-Model: claude-opus-5-5
+# English: "Electric appliance"
+#: packages/nodes/src/i18n/definition-messages.ts
+#, fuzzy
+msgid "node.element.class.electricAppliance"
+msgstr "Electrodoméstico"
+
+# Source-Hash: 9e8334ce586eca91
+# Review: required
+# AI-Provider: claude-code
+# AI-Model: claude-opus-5-5
+# English: "Electric distribution board"
+#: packages/nodes/src/i18n/definition-messages.ts
+#, fuzzy
+msgid "node.element.class.electricDistributionBoard"
+msgstr "Cuadro de distribución eléctrica"
+
+# Source-Hash: aad63fdca9ef4436
+# Review: required
+# AI-Provider: claude-code
+# AI-Model: claude-opus-5-5
+# English: "Electric flow storage device"
+#: packages/nodes/src/i18n/definition-messages.ts
+#, fuzzy
+msgid "node.element.class.electricFlowStorageDevice"
+msgstr "Dispositivo de almacenamiento eléctrico"
+
+# Source-Hash: c617aa01107e5d08
+# Review: required
+# AI-Provider: claude-code
+# AI-Model: claude-opus-5-5
+# English: "Electric generator"
+#: packages/nodes/src/i18n/definition-messages.ts
+#, fuzzy
+msgid "node.element.class.electricGenerator"
+msgstr "Generador eléctrico"
+
+# Source-Hash: 10b46849f9a83d64
+# Review: required
+# AI-Provider: claude-code
+# AI-Model: claude-opus-5-5
+# English: "Electric motor"
+#: packages/nodes/src/i18n/definition-messages.ts
+#, fuzzy
+msgid "node.element.class.electricMotor"
+msgstr "Motor eléctrico"
+
+# Source-Hash: 07c8fa3117c55198
+# Review: required
+# AI-Provider: claude-code
+# AI-Model: claude-opus-5-5
+# English: "Electric time control"
+#: packages/nodes/src/i18n/definition-messages.ts
+#, fuzzy
+msgid "node.element.class.electricTimeControl"
+msgstr "Temporizador eléctrico"
+
+# Source-Hash: 1b98747347e549fc
+# Review: required
+# AI-Provider: claude-code
+# AI-Model: claude-opus-5-5
+# English: "Energy conversion device"
+#: packages/nodes/src/i18n/definition-messages.ts
+#, fuzzy
+msgid "node.element.class.energyConversionDevice"
+msgstr "Dispositivo de conversión de energía"
+
+# Source-Hash: 009991d2aeeb22f2
+# Review: required
+# AI-Provider: claude-code
+# AI-Model: claude-opus-5-5
+# English: "Engine"
+#: packages/nodes/src/i18n/definition-messages.ts
+#, fuzzy
+msgid "node.element.class.engine"
+msgstr "Motor de combustión"
+
+# Source-Hash: 8e01080246b963ec
+# Review: required
+# AI-Provider: claude-code
+# AI-Model: claude-opus-5-5
+# English: "Evaporative cooler"
+#: packages/nodes/src/i18n/definition-messages.ts
+#, fuzzy
+msgid "node.element.class.evaporativeCooler"
+msgstr "Enfriador evaporativo"
+
+# Source-Hash: 213903e11f7ea491
+# Review: required
+# AI-Provider: claude-code
+# AI-Model: claude-opus-5-5
+# English: "Evaporator"
+#: packages/nodes/src/i18n/definition-messages.ts
+#, fuzzy
+msgid "node.element.class.evaporator"
+msgstr "Evaporador"
+
+# Source-Hash: 0ef19959ee933a66
+# Review: required
+# AI-Provider: claude-code
+# AI-Model: claude-opus-5-5
+# English: "Fan"
+#: packages/nodes/src/i18n/definition-messages.ts
+#, fuzzy
+msgid "node.element.class.fan"
+msgstr "Ventilador"
+
+# Source-Hash: bb2b5ea78bf6a570
+# Review: required
+# AI-Provider: claude-code
+# AI-Model: claude-opus-5-5
+# English: "Fastener"
+#: packages/nodes/src/i18n/definition-messages.ts
+#, fuzzy
+msgid "node.element.class.fastener"
+msgstr "Fijación"
+
+# Source-Hash: 806fd7d0fadddfcd
+# Review: required
+# AI-Provider: claude-code
+# AI-Model: claude-opus-5-5
+# English: "Filter"
+#: packages/nodes/src/i18n/definition-messages.ts
+#, fuzzy
+msgid "node.element.class.filter"
+msgstr "Filtro"
+
+# Source-Hash: 5c45c3657d8a4b67
+# Review: required
+# AI-Provider: claude-code
+# AI-Model: claude-opus-5-5
+# English: "Fire suppression terminal"
+#: packages/nodes/src/i18n/definition-messages.ts
+#, fuzzy
+msgid "node.element.class.fireSuppressionTerminal"
+msgstr "Terminal de extinción de incendios"
+
+# Source-Hash: 7a747b3d284a7c30
+# Review: required
+# AI-Provider: claude-code
+# AI-Model: claude-opus-5-5
+# English: "Flow controller"
+#: packages/nodes/src/i18n/definition-messages.ts
+#, fuzzy
+msgid "node.element.class.flowController"
+msgstr "Controlador de flujo"
+
+# Source-Hash: 4f3bd006a37c8823
+# Review: required
+# AI-Provider: claude-code
+# AI-Model: claude-opus-5-5
+# English: "Flow fitting"
+#: packages/nodes/src/i18n/definition-messages.ts
+#, fuzzy
+msgid "node.element.class.flowFitting"
+msgstr "Accesorio de flujo"
+
+# Source-Hash: 388104a6c13f6fa6
+# Review: required
+# AI-Provider: claude-code
+# AI-Model: claude-opus-5-5
+# English: "Flow instrument"
+#: packages/nodes/src/i18n/definition-messages.ts
+#, fuzzy
+msgid "node.element.class.flowInstrument"
+msgstr "Instrumento de flujo"
+
+# Source-Hash: 74ddf27b9195aa49
+# Review: required
+# AI-Provider: claude-code
+# AI-Model: claude-opus-5-5
+# English: "Flow meter"
+#: packages/nodes/src/i18n/definition-messages.ts
+#, fuzzy
+msgid "node.element.class.flowMeter"
+msgstr "Caudalímetro"
+
+# Source-Hash: d158f5f01282ff81
+# Review: required
+# AI-Provider: claude-code
+# AI-Model: claude-opus-5-5
+# English: "Flow moving device"
+#: packages/nodes/src/i18n/definition-messages.ts
+#, fuzzy
+msgid "node.element.class.flowMovingDevice"
+msgstr "Dispositivo de impulsión de flujo"
+
+# Source-Hash: 2818825423d83ac8
+# Review: required
+# AI-Provider: claude-code
+# AI-Model: claude-opus-5-5
+# English: "Flow segment"
+#: packages/nodes/src/i18n/definition-messages.ts
+#, fuzzy
+msgid "node.element.class.flowSegment"
+msgstr "Tramo de flujo"
+
+# Source-Hash: 6f948dabff0fd4f5
+# Review: required
+# AI-Provider: claude-code
+# AI-Model: claude-opus-5-5
+# English: "Flow storage device"
+#: packages/nodes/src/i18n/definition-messages.ts
+#, fuzzy
+msgid "node.element.class.flowStorageDevice"
+msgstr "Dispositivo de almacenamiento de flujo"
+
+# Source-Hash: 9b26289cebdb3dd0
+# Review: required
+# AI-Provider: claude-code
+# AI-Model: claude-opus-5-5
+# English: "Flow terminal"
+#: packages/nodes/src/i18n/definition-messages.ts
+#, fuzzy
+msgid "node.element.class.flowTerminal"
+msgstr "Terminal de flujo"
+
+# Source-Hash: 67061201abbf6f53
+# Review: required
+# AI-Provider: claude-code
+# AI-Model: claude-opus-5-5
+# English: "Flow treatment device"
+#: packages/nodes/src/i18n/definition-messages.ts
+#, fuzzy
+msgid "node.element.class.flowTreatmentDevice"
+msgstr "Dispositivo de tratamiento de flujo"
+
+# Source-Hash: 874e0f0ae5a23e93
+# Review: required
+# AI-Provider: claude-code
+# AI-Model: claude-opus-5-5
+# English: "Footing"
+#: packages/nodes/src/i18n/definition-messages.ts
+#, fuzzy
+msgid "node.element.class.footing"
+msgstr "Zapata"
+
+# Source-Hash: 69545f96ab708468
+# Review: required
+# AI-Provider: claude-code
+# AI-Model: claude-opus-5-5
+# English: "Furnishing element"
+#: packages/nodes/src/i18n/definition-messages.ts
+#, fuzzy
+msgid "node.element.class.furnishingElement"
+msgstr "Elemento de mobiliario"
+
+# Source-Hash: ed68e72f5353712b
+# Review: required
+# AI-Provider: claude-code
+# AI-Model: claude-opus-5-5
+# English: "Furniture"
+#: packages/nodes/src/i18n/definition-messages.ts
+#, fuzzy
+msgid "node.element.class.furniture"
+msgstr "Mueble"
+
+# Source-Hash: 64c4687beabf36ba
+# Review: required
+# AI-Provider: claude-code
+# AI-Model: claude-opus-5-5
+# English: "Geographic element"
+#: packages/nodes/src/i18n/definition-messages.ts
+#, fuzzy
+msgid "node.element.class.geographicElement"
+msgstr "Elemento geográfico"
+
+# Source-Hash: 47586df683fc89e7
+# Review: required
+# AI-Provider: claude-code
+# AI-Model: claude-opus-5-5
+# English: "Heat exchanger"
+#: packages/nodes/src/i18n/definition-messages.ts
+#, fuzzy
+msgid "node.element.class.heatExchanger"
+msgstr "Intercambiador de calor"
+
+# Source-Hash: 4e7e9074bca4292a
+# Review: required
+# AI-Provider: claude-code
+# AI-Model: claude-opus-5-5
+# English: "Humidifier"
+#: packages/nodes/src/i18n/definition-messages.ts
+#, fuzzy
+msgid "node.element.class.humidifier"
+msgstr "Humidificador"
+
+# Source-Hash: 147a9bc22f77215b
+# Review: required
+# AI-Provider: claude-code
+# AI-Model: claude-opus-5-5
+# English: "Interceptor"
+#: packages/nodes/src/i18n/definition-messages.ts
+#, fuzzy
+msgid "node.element.class.interceptor"
+msgstr "Separador"
+
+# Source-Hash: a90c82617189ee4d
+# Review: required
+# AI-Provider: claude-code
+# AI-Model: claude-opus-5-5
+# English: "Junction box"
+#: packages/nodes/src/i18n/definition-messages.ts
+#, fuzzy
+msgid "node.element.class.junctionBox"
+msgstr "Caja de conexiones"
+
+# Source-Hash: ce83b98f93761ed3
+# Review: required
+# AI-Provider: claude-code
+# AI-Model: claude-opus-5-5
+# English: "Kerb"
+#: packages/nodes/src/i18n/definition-messages.ts
+#, fuzzy
+msgid "node.element.class.kerb"
+msgstr "Bordillo"
+
+# Source-Hash: 7c9b12b09d3bccdd
+# Review: required
+# AI-Provider: claude-code
+# AI-Model: claude-opus-5-5
+# English: "Lamp"
+#: packages/nodes/src/i18n/definition-messages.ts
+#, fuzzy
+msgid "node.element.class.lamp"
+msgstr "Lámpara"
+
+# Source-Hash: 6655b299b9b3d698
+# Review: required
+# AI-Provider: claude-code
+# AI-Model: claude-opus-5-5
+# English: "Light fixture"
+#: packages/nodes/src/i18n/definition-messages.ts
+#, fuzzy
+msgid "node.element.class.lightFixture"
+msgstr "Luminaria"
+
+# Source-Hash: a44f296f4bf02905
+# Review: required
+# AI-Provider: claude-code
+# AI-Model: claude-opus-5-5
+# English: "Liquid terminal"
+#: packages/nodes/src/i18n/definition-messages.ts
+#, fuzzy
+msgid "node.element.class.liquidTerminal"
+msgstr "Terminal de líquido"
+
+# Source-Hash: 87c8a327f3ae0bcc
+# Review: required
+# AI-Provider: claude-code
+# AI-Model: claude-opus-5-5
+# English: "Mechanical fastener"
+#: packages/nodes/src/i18n/definition-messages.ts
+#, fuzzy
+msgid "node.element.class.mechanicalFastener"
+msgstr "Fijación mecánica"
+
+# Source-Hash: 3fd576547f5e29f9
+# Review: required
+# AI-Provider: claude-code
+# AI-Model: claude-opus-5-5
+# English: "Medical device"
+#: packages/nodes/src/i18n/definition-messages.ts
+#, fuzzy
+msgid "node.element.class.medicalDevice"
+msgstr "Dispositivo médico"
+
+# Source-Hash: d6d9c22c28ce8657
+# Review: required
+# AI-Provider: claude-code
+# AI-Model: claude-opus-5-5
+# English: "Member"
+#: packages/nodes/src/i18n/definition-messages.ts
+#, fuzzy
+msgid "node.element.class.member"
+msgstr "Elemento estructural lineal"
+
+# Source-Hash: b9fc97e1440e94b1
+# Review: required
+# AI-Provider: claude-code
+# AI-Model: claude-opus-5-5
+# English: "Mobile telecommunications appliance"
+#: packages/nodes/src/i18n/definition-messages.ts
+#, fuzzy
+msgid "node.element.class.mobileTelecommunicationsAppliance"
+msgstr "Equipo de telecomunicaciones móviles"
+
+# Source-Hash: 13fd43fba12ba4d9
+# Review: required
+# AI-Provider: claude-code
+# AI-Model: claude-opus-5-5
+# English: "Motor connection"
+#: packages/nodes/src/i18n/definition-messages.ts
+#, fuzzy
+msgid "node.element.class.motorConnection"
+msgstr "Conexión de motor"
+
+# Source-Hash: 33bea575c7da6180
+# Review: required
+# AI-Provider: claude-code
+# AI-Model: claude-opus-5-5
+# English: "Opening element"
+#: packages/nodes/src/i18n/definition-messages.ts
+#, fuzzy
+msgid "node.element.class.openingElement"
+msgstr "Elemento de hueco"
+
+# Source-Hash: fb3f44576d5ff82e
+# Review: required
+# AI-Provider: claude-code
+# AI-Model: claude-opus-5-5
+# English: "Outlet"
+#: packages/nodes/src/i18n/definition-messages.ts
+#, fuzzy
+msgid "node.element.class.outlet"
+msgstr "Toma"
+
+# Source-Hash: 14f4383afb65f81d
+# Review: required
+# AI-Provider: claude-code
+# AI-Model: claude-opus-5-5
+# English: "Pavement"
+#: packages/nodes/src/i18n/definition-messages.ts
+#, fuzzy
+msgid "node.element.class.pavement"
+msgstr "Pavimento"
+
+# Source-Hash: 3ea36cb02404e85b
+# Review: required
+# AI-Provider: claude-code
+# AI-Model: claude-opus-5-5
+# English: "Pile"
+#: packages/nodes/src/i18n/definition-messages.ts
+#, fuzzy
+msgid "node.element.class.pile"
+msgstr "Pilote"
+
+# Source-Hash: 9686313389202ecd
+# Review: required
+# AI-Provider: claude-code
+# AI-Model: claude-opus-5-5
+# English: "Pipe fitting"
+#: packages/nodes/src/i18n/definition-messages.ts
+#, fuzzy
+msgid "node.element.class.pipeFitting"
+msgstr "Accesorio de tubería"
+
+# Source-Hash: a975197a5c5bdf1d
+# Review: required
+# AI-Provider: claude-code
+# AI-Model: claude-opus-5-5
+# English: "Pipe segment"
+#: packages/nodes/src/i18n/definition-messages.ts
+#, fuzzy
+msgid "node.element.class.pipeSegment"
+msgstr "Tramo de tubería"
+
+# Source-Hash: 244d8513c40c8de8
+# Review: required
+# AI-Provider: claude-code
+# AI-Model: claude-opus-5-5
+# English: "Plate"
+#: packages/nodes/src/i18n/definition-messages.ts
+#, fuzzy
+msgid "node.element.class.plate"
+msgstr "Placa"
+
+# Source-Hash: 447546b7d674f51e
+# Review: required
+# AI-Provider: claude-code
+# AI-Model: claude-opus-5-5
+# English: "Protective device"
+#: packages/nodes/src/i18n/definition-messages.ts
+#, fuzzy
+msgid "node.element.class.protectiveDevice"
+msgstr "Dispositivo de protección"
+
+# Source-Hash: 673a4b39b1c1e18b
+# Review: required
+# AI-Provider: claude-code
+# AI-Model: claude-opus-5-5
+# English: "Protective device tripping unit"
+#: packages/nodes/src/i18n/definition-messages.ts
+#, fuzzy
+msgid "node.element.class.protectiveDeviceTrippingUnit"
+msgstr "Unidad de disparo de protección"
+
+# Source-Hash: 9c062373b09f4fc5
+# Review: required
+# AI-Provider: claude-code
+# AI-Model: claude-opus-5-5
+# English: "Pump"
+#: packages/nodes/src/i18n/definition-messages.ts
+#, fuzzy
+msgid "node.element.class.pump"
+msgstr "Bomba"
+
+# Source-Hash: 240ed9c77627b9a1
+# Review: required
+# AI-Provider: claude-code
+# AI-Model: claude-opus-5-5
+# English: "Railing"
+#: packages/nodes/src/i18n/definition-messages.ts
+#, fuzzy
+msgid "node.element.class.railing"
+msgstr "Barandilla"
+
+# Source-Hash: 7da6d25dcae5fbc1
+# Review: required
+# AI-Provider: claude-code
+# AI-Model: claude-opus-5-5
+# English: "Ramp"
+#: packages/nodes/src/i18n/definition-messages.ts
+#, fuzzy
+msgid "node.element.class.ramp"
+msgstr "Rampa"
+
+# Source-Hash: 7dffb2906149b43f
+# Review: required
+# AI-Provider: claude-code
+# AI-Model: claude-opus-5-5
+# English: "Ramp flight"
+#: packages/nodes/src/i18n/definition-messages.ts
+#, fuzzy
+msgid "node.element.class.rampFlight"
+msgstr "Tramo de rampa"
+
+# Source-Hash: 4d2a36d918fb318b
+# Review: required
+# AI-Provider: claude-code
+# AI-Model: claude-opus-5-5
+# English: "Reinforcing bar"
+#: packages/nodes/src/i18n/definition-messages.ts
+#, fuzzy
+msgid "node.element.class.reinforcingBar"
+msgstr "Barra de armadura"
+
+# Source-Hash: 186301be2ffccce5
+# Review: required
+# AI-Provider: claude-code
+# AI-Model: claude-opus-5-5
+# English: "Reinforcing mesh"
+#: packages/nodes/src/i18n/definition-messages.ts
+#, fuzzy
+msgid "node.element.class.reinforcingMesh"
+msgstr "Malla de armadura"
+
+# Source-Hash: f5f730969df63d1d
+# Review: required
+# AI-Provider: claude-code
+# AI-Model: claude-opus-5-5
+# English: "Roof"
+#: packages/nodes/src/i18n/definition-messages.ts
+#, fuzzy
+msgid "node.element.class.roof"
+msgstr "Cubierta"
+
+# Source-Hash: 94f40df7ddba35e3
+# Review: required
+# AI-Provider: claude-code
+# AI-Model: claude-opus-5-5
+# English: "Sanitary terminal"
+#: packages/nodes/src/i18n/definition-messages.ts
+#, fuzzy
+msgid "node.element.class.sanitaryTerminal"
+msgstr "Aparato sanitario"
+
+# Source-Hash: f766ed032aecc4c8
+# Review: required
+# AI-Provider: claude-code
+# AI-Model: claude-opus-5-5
+# English: "Sensor"
+#: packages/nodes/src/i18n/definition-messages.ts
+#, fuzzy
+msgid "node.element.class.sensor"
+msgstr "Sensor"
+
+# Source-Hash: de7365111fb2fae7
+# Review: required
+# AI-Provider: claude-code
+# AI-Model: claude-opus-5-5
+# English: "Shading device"
+#: packages/nodes/src/i18n/definition-messages.ts
+#, fuzzy
+msgid "node.element.class.shadingDevice"
+msgstr "Dispositivo de sombreado"
+
+# Source-Hash: bb0e814fba3dbe5b
+# Review: required
+# AI-Provider: claude-code
+# AI-Model: claude-opus-5-5
+# English: "Sign"
+#: packages/nodes/src/i18n/definition-messages.ts
+#, fuzzy
+msgid "node.element.class.sign"
+msgstr "Señal"
+
+# Source-Hash: 77b06095c13308a0
+# Review: required
+# AI-Provider: claude-code
+# AI-Model: claude-opus-5-5
+# English: "Signal"
+#: packages/nodes/src/i18n/definition-messages.ts
+#, fuzzy
+msgid "node.element.class.signal"
+msgstr "Semáforo"
+
+# Source-Hash: 8775bc8dc9593964
+# Review: required
+# AI-Provider: claude-code
+# AI-Model: claude-opus-5-5
+# English: "Slab"
+#: packages/nodes/src/i18n/definition-messages.ts
+#, fuzzy
+msgid "node.element.class.slab"
+msgstr "Losa"
+
+# Source-Hash: 4ebf87e3cd89879b
+# Review: required
+# AI-Provider: claude-code
+# AI-Model: claude-opus-5-5
+# English: "Solar device"
+#: packages/nodes/src/i18n/definition-messages.ts
+#, fuzzy
+msgid "node.element.class.solarDevice"
+msgstr "Dispositivo solar"
+
+# Source-Hash: 1d1d823aaa0c829b
+# Review: required
+# AI-Provider: claude-code
+# AI-Model: claude-opus-5-5
+# English: "Space heater"
+#: packages/nodes/src/i18n/definition-messages.ts
+#, fuzzy
+msgid "node.element.class.spaceHeater"
+msgstr "Calefactor"
+
+# Source-Hash: f4ea70a3cf75785b
+# Review: required
+# AI-Provider: claude-code
+# AI-Model: claude-opus-5-5
+# English: "Stack terminal"
+#: packages/nodes/src/i18n/definition-messages.ts
+#, fuzzy
+msgid "node.element.class.stackTerminal"
+msgstr "Terminal de bajante"
+
+# Source-Hash: 53d7084bc41c1ad6
+# Review: required
+# AI-Provider: claude-code
+# AI-Model: claude-opus-5-5
+# English: "Stair"
+#: packages/nodes/src/i18n/definition-messages.ts
+#, fuzzy
+msgid "node.element.class.stair"
+msgstr "Escalera"
+
+# Source-Hash: 50525d2f9100e0ce
+# Review: required
+# AI-Provider: claude-code
+# AI-Model: claude-opus-5-5
+# English: "Stair flight"
+#: packages/nodes/src/i18n/definition-messages.ts
+#, fuzzy
+msgid "node.element.class.stairFlight"
+msgstr "Tramo de escalera"
+
+# Source-Hash: 584c08ffb4035f6e
+# Review: required
+# AI-Provider: claude-code
+# AI-Model: claude-opus-5-5
+# English: "Switching device"
+#: packages/nodes/src/i18n/definition-messages.ts
+#, fuzzy
+msgid "node.element.class.switchingDevice"
+msgstr "Dispositivo de conmutación"
+
+# Source-Hash: 2fc25d427daa7cb3
+# Review: required
+# AI-Provider: claude-code
+# AI-Model: claude-opus-5-5
+# English: "System furniture element"
+#: packages/nodes/src/i18n/definition-messages.ts
+#, fuzzy
+msgid "node.element.class.systemFurnitureElement"
+msgstr "Elemento de mobiliario de sistema"
+
+# Source-Hash: cea12325bcd7df8a
+# Review: required
+# AI-Provider: claude-code
+# AI-Model: claude-opus-5-5
+# English: "Tank"
+#: packages/nodes/src/i18n/definition-messages.ts
+#, fuzzy
+msgid "node.element.class.tank"
+msgstr "Depósito"
+
+# Source-Hash: 7b29b811e0cce236
+# Review: required
+# AI-Provider: claude-code
+# AI-Model: claude-opus-5-5
+# English: "Tendon"
+#: packages/nodes/src/i18n/definition-messages.ts
+#, fuzzy
+msgid "node.element.class.tendon"
+msgstr "Tendón"
+
+# Source-Hash: 7f51faece2532968
+# Review: required
+# AI-Provider: claude-code
+# AI-Model: claude-opus-5-5
+# English: "Tendon anchor"
+#: packages/nodes/src/i18n/definition-messages.ts
+#, fuzzy
+msgid "node.element.class.tendonAnchor"
+msgstr "Anclaje de tendón"
+
+# Source-Hash: e06459bfac7192ff
+# Review: required
+# AI-Provider: claude-code
+# AI-Model: claude-opus-5-5
+# English: "Transformer"
+#: packages/nodes/src/i18n/definition-messages.ts
+#, fuzzy
+msgid "node.element.class.transformer"
+msgstr "Transformador"
+
+# Source-Hash: 508a96f5e2ef7f63
+# Review: required
+# AI-Provider: claude-code
+# AI-Model: claude-opus-5-5
+# English: "Transport element"
+#: packages/nodes/src/i18n/definition-messages.ts
+#, fuzzy
+msgid "node.element.class.transportElement"
+msgstr "Elemento de transporte"
+
+# Source-Hash: 1de010bbd3025cec
+# Review: required
+# AI-Provider: claude-code
+# AI-Model: claude-opus-5-5
+# English: "Tube bundle"
+#: packages/nodes/src/i18n/definition-messages.ts
+#, fuzzy
+msgid "node.element.class.tubeBundle"
+msgstr "Haz de tubos"
+
+# Source-Hash: 69bbd01a4e54f21f
+# Review: required
+# AI-Provider: claude-code
+# AI-Model: claude-opus-5-5
+# English: "Unitary control element"
+#: packages/nodes/src/i18n/definition-messages.ts
+#, fuzzy
+msgid "node.element.class.unitaryControlElement"
+msgstr "Elemento de control unitario"
+
+# Source-Hash: ece6b78ed0d815cb
+# Review: required
+# AI-Provider: claude-code
+# AI-Model: claude-opus-5-5
+# English: "Unitary equipment"
+#: packages/nodes/src/i18n/definition-messages.ts
+#, fuzzy
+msgid "node.element.class.unitaryEquipment"
+msgstr "Equipo unitario"
+
+# Source-Hash: 9ef8a57ac88a1b35
+# Review: required
+# AI-Provider: claude-code
+# AI-Model: claude-opus-5-5
+# English: "Valve"
+#: packages/nodes/src/i18n/definition-messages.ts
+#, fuzzy
+msgid "node.element.class.valve"
+msgstr "Válvula"
+
+# Source-Hash: 15d698f734a3ae48
+# Review: required
+# AI-Provider: claude-code
+# AI-Model: claude-opus-5-5
+# English: "Vehicle"
+#: packages/nodes/src/i18n/definition-messages.ts
+#, fuzzy
+msgid "node.element.class.vehicle"
+msgstr "Vehículo"
+
+# Source-Hash: 09618ca47efe348e
+# Review: required
+# AI-Provider: claude-code
+# AI-Model: claude-opus-5-5
+# English: "Vibration isolator"
+#: packages/nodes/src/i18n/definition-messages.ts
+#, fuzzy
+msgid "node.element.class.vibrationIsolator"
+msgstr "Aislador de vibraciones"
+
+# Source-Hash: 2210e5ee50b74dc9
+# Review: required
+# AI-Provider: claude-code
+# AI-Model: claude-opus-5-5
+# English: "Wall"
+#: packages/nodes/src/i18n/definition-messages.ts
+#, fuzzy
+msgid "node.element.class.wall"
+msgstr "Muro"
+
+# Source-Hash: 2d692e664bc11e6b
+# Review: required
+# AI-Provider: claude-code
+# AI-Model: claude-opus-5-5
+# English: "Waste terminal"
+#: packages/nodes/src/i18n/definition-messages.ts
+#, fuzzy
+msgid "node.element.class.wasteTerminal"
+msgstr "Terminal de desagüe"
+
+# Source-Hash: aa3c35ed33e181e5
+# Review: required
+# AI-Provider: claude-code
+# AI-Model: claude-opus-5-5
+# English: "Window"
+#: packages/nodes/src/i18n/definition-messages.ts
+#, fuzzy
+msgid "node.element.class.window"
+msgstr "Ventana"
 
 # Source-Hash: 1ed985052874ab93
 # Review: required

@@ -43,6 +43,11 @@ export function nodeLabelDescriptor(kind: string, english: string): MessageDescr
   return { id: `node.${nodeKindKey(kind)}.label`, message: literal(english) }
 }
 
+/** One building class a kind names through `presentation.classes`. */
+export function nodeClassDescriptor(kind: string, key: string, english: string): MessageDescriptor {
+  return { id: `node.${nodeKindKey(kind)}.class.${nodeKindKey(key)}`, message: literal(english) }
+}
+
 export function nodeDescriptionDescriptor(kind: string, english: string): MessageDescriptor {
   return { id: `node.${nodeKindKey(kind)}.description`, message: literal(english) }
 }

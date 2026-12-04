@@ -1,14 +1,19 @@
-import { ElementNode, ElementTypeNode } from '@pascal-app/core'
+import { ELEMENT_CLASSES, ElementNode, ElementTypeNode } from '@pascal-app/core'
 import { elementFrame } from '@pascal-app/core/procedural-items'
 import type { NodeRenderDefinition } from '../definition-contributions'
 import { staticBatchable } from '../shared/node-batch/batchable'
 import { renderPlainGeometry } from '../shared/render-plain-geometry'
+import { elementClassAt } from './capabilities'
 import { buildElementFloorplan } from './floorplan'
 import { buildPlainElementGeometry } from './plain-geometry'
 
 /** The element's level when it is contained directly in one, else undefined. */
 const levelParentOf = (node: ElementNode) =>
   node.containedIn?.startsWith('level_') ? node.containedIn : undefined
+
+const CLASS_LABELS = Object.fromEntries(
+  Object.entries(ELEMENT_CLASSES).map(([bimClass, { label }]) => [bimClass, label]),
+)
 
 export const elementRenderDefinition: NodeRenderDefinition<typeof ElementNode> & {
   kind: 'element'
@@ -50,7 +55,14 @@ export const elementRenderDefinition: NodeRenderDefinition<typeof ElementNode> &
   geometry: renderPlainGeometry((input) =>
     buildPlainElementGeometry({ ...input, node: input.node as ElementNode }),
   ),
-  presentation: { label: 'Element', icon: { kind: 'iconify', name: 'lucide:box' } },
+  presentation: {
+    label: 'Element',
+    icon: { kind: 'iconify', name: 'lucide:box' },
+    classes: {
+      labels: CLASS_LABELS,
+      of: (node, subId, get) => elementClassAt(node as ElementNode, subId, get),
+    },
+  },
 }
 export const elementTypeRenderDefinition: NodeRenderDefinition<typeof ElementTypeNode> & {
   kind: 'element-type'
