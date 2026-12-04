@@ -104,6 +104,22 @@ describe('site ground input', () => {
     expect(left).toBe(1)
   })
 
+  test('the ground grid clears when the pointer stops being the tool’s (a camera drag)', () => {
+    let left = 0
+    let cameraDragging = false
+    const { dispatch, uninstall } = flatSiteInput({
+      onLeave: () => left++,
+      owns: () => !cameraDragging,
+    })
+    dispatch('pointermove', { clientX: 500, clientY: 700 })
+    expect(getGroundGridCursor()).not.toBeNull()
+    cameraDragging = true
+    dispatch('pointermove', { clientX: 560, clientY: 690 })
+    uninstall()
+    expect(getGroundGridCursor()).toBeNull()
+    expect(left).toBe(1)
+  })
+
   test('a click from a press the tool took never reaches node selection, even when it places nothing', () => {
     const clicks: Point[] = []
     let cameraDragging = false

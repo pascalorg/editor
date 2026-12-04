@@ -112,7 +112,10 @@ export function installSiteGroundInput({
   onClick: (point: Point, event: SiteGroundPointerEvent) => void
   /** A tool that finishes on double-click: the double-click's second click is not a placement. */
   onDoubleClick?: (event: SiteGroundPointerEvent) => void
-  /** The pointer moved off the ground: the tool drops its target (the ground grid is cleared). */
+  /**
+   * The pointer moved off the ground or stopped being the tool's (a camera drag): the tool drops
+   * its target (the ground grid is cleared).
+   */
   onLeave?: () => void
 }): () => void {
   let press: { x: number; y: number } | null = null
@@ -124,14 +127,17 @@ export function installSiteGroundInput({
     event.preventDefault?.()
     event.stopImmediatePropagation?.()
   }
+  const leave = () => {
+    clearGroundGridCursor()
+    onLeave?.()
+  }
   const move: Listener = (event) => {
-    if (!owns(event)) return
+    // The pointer is not the tool's (the camera is dragging) or meets no ground: nothing stands
+    // at the last point any more.
+    if (!owns(event)) return leave()
     const point = groundAt(event)
     if (point) onMove(point, event)
-    else {
-      clearGroundGridCursor()
-      onLeave?.()
-    }
+    else leave()
   }
   const down: Listener = (event) => {
     press =
