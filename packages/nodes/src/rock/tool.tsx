@@ -13,6 +13,7 @@ import type { Mesh } from 'three'
 import { GardenGhost, GardenToolTarget } from '../shared/garden-draft-preview'
 import { applyGhost } from '../shared/ghost-materials'
 import { siteFrame } from '../shared/site-frame'
+import { useSiteGroundNavigationGuard } from '../shared/site-ground-navigation'
 import { installSiteGroundInput, publishSiteGroundGrid } from '../shared/site-pointer-ground'
 import { buildRockGeometry } from './geometry'
 import {
@@ -28,6 +29,7 @@ import { useRockPlacementScope } from './placement-scope'
 export default function RockTool() {
   useRockPlacementScope()
   const { sceneApi, activeLevelId, selectNode, isCameraDragging } = useRegistryToolContext()
+  const navigationAllows = useSiteGroundNavigationGuard()
   const scene = useThree((state) => state.scene)
   const camera = useThree((state) => state.camera)
   const canvas = useThree((state) => state.gl.domElement)
@@ -59,7 +61,8 @@ export default function RockTool() {
       canvas,
       camera,
       frame,
-      owns: (event) => ownsRockPlacement('3d', event.target) && !isCameraDragging(),
+      owns: (event) =>
+        ownsRockPlacement('3d', event.target) && !isCameraDragging() && navigationAllows(event),
       onMove: (point, event) => {
         // The target stands where a click would set the rock, snapping included.
         const landing = snapRockPlacementPoint(point, event.altKey)
@@ -89,7 +92,16 @@ export default function RockTool() {
       clearGroundGridCursor()
       stopViewWatch()
     }
-  }, [sceneApi, activeLevelId, selectNode, isCameraDragging, camera, canvas, seed])
+  }, [
+    sceneApi,
+    activeLevelId,
+    selectNode,
+    isCameraDragging,
+    navigationAllows,
+    camera,
+    canvas,
+    seed,
+  ])
   const ground = resolveSiteGround(siteId, sceneApi.nodes())
   // ToolManager mounts under the active building; the Site-space target must not inherit it.
   return createPortal(

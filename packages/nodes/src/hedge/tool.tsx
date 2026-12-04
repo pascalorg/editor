@@ -12,6 +12,7 @@ import { createPortal, useThree } from '@react-three/fiber'
 import { useCallback, useEffect } from 'react'
 import { GardenDraftPreview } from '../shared/garden-draft-preview'
 import { siteFrame } from '../shared/site-frame'
+import { useSiteGroundNavigationGuard } from '../shared/site-ground-navigation'
 import { installSiteGroundInput, publishSiteGroundGrid } from '../shared/site-pointer-ground'
 import { snapHedgeDraftPoint, useHedgeDraft, useHedgeDraftController } from './draft'
 
@@ -24,6 +25,7 @@ const HEDGE_DRAFT_VOLUME = {
 /** Canvas input and the SVG tool share one Site-space draft, never the same pointer event. */
 export default function HedgeTool() {
   const context = useRegistryToolContext()
+  const navigationAllows = useSiteGroundNavigationGuard()
   const scene = useThree((state) => state.scene)
   const camera = useThree((state) => state.camera)
   const canvas = useThree((state) => state.gl.domElement)
@@ -48,7 +50,8 @@ export default function HedgeTool() {
         visibleScene(useEditor.getState()) !== '2d' &&
         typeof HTMLCanvasElement !== 'undefined' &&
         event.target instanceof HTMLCanvasElement &&
-        !context.isCameraDragging(),
+        !context.isCameraDragging() &&
+        navigationAllows(event),
       onMove: (point, event) => {
         const hover = snapHedgeDraftPoint(point, event.altKey)
         publishSiteGroundGrid(hover, frame().ground)
@@ -68,7 +71,15 @@ export default function HedgeTool() {
       clearGroundGridCursor()
       stopViewWatch()
     }
-  }, [addPoint, context.isCameraDragging, context.sceneApi, context.activeLevelId, camera, canvas])
+  }, [
+    addPoint,
+    context.isCameraDragging,
+    navigationAllows,
+    context.sceneApi,
+    context.activeLevelId,
+    camera,
+    canvas,
+  ])
   const points = useHedgeDraft((draft) => draft.points)
   const hover = useHedgeDraft((draft) => draft.hover)
   const ground = resolveSiteGround(frame?.site.id, context.sceneApi.nodes())

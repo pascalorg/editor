@@ -73,6 +73,11 @@ export type SiteGroundPointerEvent = {
   /** The click count: 2 on the second click of a double-click. */
   detail?: number
   altKey?: boolean
+  shiftKey?: boolean
+  ctrlKey?: boolean
+  metaKey?: boolean
+  /** The pressed buttons (bit 1 right, bit 2 middle): those presses steer the camera. */
+  buttons?: number
   isPrimary?: boolean
   preventDefault?: () => void
   stopImmediatePropagation?: () => void
