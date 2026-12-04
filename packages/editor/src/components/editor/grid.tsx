@@ -16,7 +16,7 @@ import { useCeilingEvents } from '../../hooks/use-ceiling-events'
 import { useGridEvents } from '../../hooks/use-grid-events'
 import { getPlacementSurface, usesOrientedPlacementPlane } from '../../lib/active-placement-surface'
 import { gridLocalNormal, gridLocalPoint, layHorizontalGrid } from '../../lib/grid-frame'
-import { getGroundGridCursor } from '../../lib/site-ground-grid'
+import { getGroundGridCursor, groundLatticeStep } from '../../lib/site-ground-grid'
 import { placesOnSiteGround } from '../../lib/site-ground-tools'
 import { getActiveGridPose } from '../../lib/world-grid-snap'
 import useEditor, { getActiveSnapContext, isGridSnapActive } from '../../store/use-editor'
@@ -286,11 +286,13 @@ export const Grid = ({
     if (groundCursor) {
       const local = gridLocalPoint(gridMesh.parent, groundCursor, localSurfaceRef.current)
       layHorizontalGrid(null, local.y + 0.001, gridMesh.position, gridMesh.quaternion)
-      // Centre the plane on the landing point, at whole sections so the lattice stays on the
-      // Site's lines: anchored at the origin, the plane's distance fade (and its finite size)
-      // left the patch faint or missing around an offset lot.
-      gridMesh.position.x = Math.round(local.x / sectionSize) * sectionSize
-      gridMesh.position.z = Math.round(local.z / sectionSize) * sectionSize
+      // Centre the plane on the landing point: anchored at the origin, the plane's distance fade
+      // (and its finite size) left the patch faint or missing around an offset lot. It moves in
+      // steps that are whole cells AND whole sections, so both line sets stay on the Site's snap
+      // lines whatever the snap step.
+      const step = groundLatticeStep(useEditor.getState().gridSnapStep, sectionSize)
+      gridMesh.position.x = step ? Math.round(local.x / step) * step : 0
+      gridMesh.position.z = step ? Math.round(local.z / step) * step : 0
       invQuatRef.current.copy(gridMesh.quaternion).invert()
       local.sub(gridMesh.position).applyQuaternion(invQuatRef.current)
       cursorPositionRef.current.set(local.x, local.y)
