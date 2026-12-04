@@ -304,3 +304,20 @@ describe('Escape while an object is isolated', () => {
     release()
   })
 })
+
+describe('choosing the isolation mode', () => {
+  afterEach(() => usePaintIsolation.setState({ enabled: false, targetId: null }))
+
+  test('choosing Isolated again keeps the isolated object', () => {
+    usePaintIsolation.setState({ enabled: true, targetId: 'item_chair' as AnyNodeId })
+    usePaintIsolation.getState().setEnabled(true)
+    expect(usePaintIsolation.getState().targetId).toBe('item_chair' as AnyNodeId)
+  })
+
+  test('switching to Regular lets the object go', () => {
+    usePaintIsolation.setState({ enabled: true, targetId: 'item_chair' as AnyNodeId })
+    usePaintIsolation.getState().setEnabled(false)
+    const { enabled, targetId } = usePaintIsolation.getState()
+    expect({ enabled, targetId }).toEqual({ enabled: false, targetId: null })
+  })
+})

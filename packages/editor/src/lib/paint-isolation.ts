@@ -38,7 +38,10 @@ export const usePaintIsolation = create<PaintIsolationState>((set) => ({
   targetId: null,
   view: 'front',
   viewRequest: 0,
-  setEnabled: (enabled) => set({ enabled, targetId: null }),
+  // Choosing the mode already on keeps its object: the control reports a
+  // re-click on the selected option too, which must not let the object go.
+  setEnabled: (enabled) =>
+    set((state) => (state.enabled === enabled ? {} : { enabled, targetId: null })),
   setTarget: (targetId) =>
     set((state) => ({ targetId, view: 'front', viewRequest: state.viewRequest + 1 })),
   setView: (view) => set((state) => ({ view, viewRequest: state.viewRequest + 1 })),
