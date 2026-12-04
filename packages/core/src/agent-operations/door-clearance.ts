@@ -402,14 +402,17 @@ export function inspectProceduralItemPlanFootprint(
     return { ok: false, reason: 'non_finite_position' }
   }
 
-  const rotation = Array.isArray(node.rotation) ? node.rotation : [0, 0, 0]
-  const rotationX = rotation[0] ?? Number.NaN
-  const rotationY = rotation[1] ?? Number.NaN
-  const rotationZ = rotation[2] ?? Number.NaN
+  if (!Array.isArray(node.rotation) || node.rotation.length !== 3) {
+    return { ok: false, reason: 'non_finite_rotation' }
+  }
+  const [rotationX, rotationY, rotationZ] = node.rotation
   if (!(Number.isFinite(rotationX) && Number.isFinite(rotationY) && Number.isFinite(rotationZ))) {
     return { ok: false, reason: 'non_finite_rotation' }
   }
-  if (Math.abs(rotationX) > 1e-6 || Math.abs(rotationZ) > 1e-6) {
+  if (
+    Math.abs(rotationX) > PLANAR_ROTATION_EPSILON ||
+    Math.abs(rotationZ) > PLANAR_ROTATION_EPSILON
+  ) {
     return { ok: false, reason: 'non_planar_rotation' }
   }
 
@@ -433,11 +436,20 @@ export function inspectProceduralItemPlanFootprint(
 
   const aabb = proceduralNodePlanAabb(node, evaluated)
   if (!aabb) return { ok: false, reason: 'non_finite_dimensions' }
+  const extent = evaluated.reach ?? evaluated
+  const effectiveDimensions: [number, number, number] = [
+    extent.max[0] - extent.min[0],
+    extent.max[1] - extent.min[1],
+    extent.max[2] - extent.min[2],
+  ]
+  if (!effectiveDimensions.every(Number.isFinite)) {
+    return { ok: false, reason: 'non_finite_dimensions' }
+  }
   return {
     ok: true,
     aabb,
     sourceDimensions: [width, height, depth],
-    effectiveDimensions: [width, height, depth],
+    effectiveDimensions,
     rotationY,
   }
 }

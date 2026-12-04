@@ -27,7 +27,7 @@ import {
 } from './door-clearance'
 import { isFloorUnderlay } from './furniture-kind'
 import { AGENT_OPERATIONS, applySceneChanges, verifyScene } from './index'
-import { itemHosts } from './item-space'
+import { itemHosts, proceduralItemLevelPose } from './item-space'
 import {
   classifyPlacement,
   collectOccupiedFootprints,
@@ -2803,6 +2803,56 @@ describe('layout-clearance', () => {
       expect(() => itemNodePlanCorners(rawSourceItem)).not.toThrow()
       expect(() => isFloorUnderlay(rawSourceItem)).not.toThrow()
       expect(isFloorUnderlay(rawSourceItem)).toBe(true)
+    })
+
+    test('inspectProceduralItemPlanFootprint enforces 3-tuple rotation and proceduralItemLevelPose rejects self-tilted procedural items', () => {
+      const level = LevelNode.parse({ id: 'level_proc_rot_guard', name: 'G', level: 0 })
+      const baseProc = makeProcedural('procedural-item_rot_guard', level.id, [1, 0, 1])
+
+      const nonArrayRot = { ...baseProc, rotation: null } as unknown as ProceduralItemNode
+      expect(inspectProceduralItemPlanFootprint(nonArrayRot)).toEqual({
+        ok: false,
+        reason: 'non_finite_rotation',
+      })
+
+      const shortTupleRot = { ...baseProc, rotation: [0, 1] } as unknown as ProceduralItemNode
+      expect(inspectProceduralItemPlanFootprint(shortTupleRot)).toEqual({
+        ok: false,
+        reason: 'non_finite_rotation',
+      })
+
+      const tiltedProc = makeProcedural(
+        'procedural-item_self_tilted',
+        level.id,
+        [1, 0, 1],
+        [Math.PI / 2, 0, 0],
+      )
+      const byId = new Map<string, AnyNode>([
+        [level.id, level],
+        [tiltedProc.id, tiltedProc],
+      ])
+      expect(proceduralItemLevelPose(tiltedProc, byId)).toBeNull()
+
+      // Roof-mounted and block-mounted items are excluded from floorOnly footprints.
+      const roofMounted = ItemNode.parse({
+        id: 'item_roof_mounted',
+        parentId: level.id,
+        position: [2, 0, 2],
+        rotation: [0, 0, 0],
+        roofSegmentId: 'roof-segment_1',
+        name: 'Roof Mounted',
+        asset: {
+          id: 'roof_unit',
+          category: 'equipment',
+          name: 'Unit',
+          src: '/items/u.glb',
+          dimensions: [1, 1, 1],
+          thumbnail: '',
+        },
+      })
+      expect(
+        collectOccupiedFootprints([level, roofMounted], { levelId: level.id, floorOnly: true }),
+      ).toEqual([])
     })
   })
 })
