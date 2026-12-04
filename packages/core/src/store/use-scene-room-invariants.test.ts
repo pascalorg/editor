@@ -762,6 +762,18 @@ test.each([
     const wall = Object.values(useScene.getState().nodes).find((node) => node.type === 'wall')!
     for (const type of ['door', 'window'])
       useScene.getState().createNode({ id: `${type}_paint`, type, parentId: wall.id } as never)
+    // A drawn slab: a room's generated plate takes its material from the room's floor finish.
+    useScene.getState().createNode({
+      id: 'slab_paint',
+      type: 'slab',
+      parentId: wall.parentId,
+      polygon: [
+        [20, 20],
+        [22, 20],
+        [22, 22],
+        [20, 22],
+      ],
+    } as never)
     for (const ceiling of surfaces().filter((node) => node.type === 'ceiling'))
       useScene.getState().updateNode(ceiling.id, { height: 3.9624 } as never)
   }
@@ -769,7 +781,9 @@ test.each([
   const before = useScene.getState().nodes
   const commits: SceneCommit[] = []
   stopCommits = subscribeSceneCommits((commit) => commits.push(commit))
-  const node = Object.values(before).find((candidate) => candidate.type === kind)!
+  const node =
+    before[`${kind}_paint` as AnyNodeId] ??
+    Object.values(before).find((candidate) => candidate.type === kind)!
   useScene.getState().updateNode(node.id, edits[field]!(node) as never)
   const after = useScene.getState().nodes
   const changed = Object.keys({ ...before, ...after }).filter(
