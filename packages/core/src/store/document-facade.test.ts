@@ -234,6 +234,77 @@ test('same-id type replacement roundtrips through the legacy operation interpret
   }
 })
 
+test('load notification writes apply in order after loading, publish exactly and leave history empty', () => {
+  const { store, item, level, state, temporal, commits } = fixture()
+  let requested = false
+  const stop = store.subscribe(() => {
+    if (requested) return
+    requested = true
+    state().setInstalledPlugins(['test:legacy'], { explicit: true })
+    store.setState((current) => ({
+      installedPlugins: [...current.installedPlugins, 'test:second'],
+    }))
+    store.setState((current) => ({ installedPlugins: [...current.installedPlugins, 'test:third'] }))
+    state().updateNode(item.id, { name: 'Initialized' })
+  })
+  const loaded = {
+    nodes: { [level.id]: level, [item.id]: item },
+    rootNodeIds: [level.id],
+    collections: {},
+    materials: {},
+    installedPlugins: [],
+    hasExplicitPluginInstallState: false,
+  }
+  temporal().pause()
+  state().setScene(loaded.nodes, loaded.rootNodeIds)
+  stop()
+  expect(state().installedPlugins).toEqual(['test:legacy', 'test:second', 'test:third'])
+  expect(state().hasExplicitPluginInstallState).toBe(true)
+  expect(state().nodes[item.id]?.name).toBe('Initialized')
+  expect(state().nodes).toEqual(store.document.snapshot().nodes)
+  expect(temporal().pastStates).toHaveLength(0)
+  expect(temporal().futureStates).toHaveLength(0)
+  expect(temporal().isTracking).toBe(true)
+  expect(store.document.history.isPaused()).toBe(false)
+  expect(commits).toHaveLength(1)
+  const mirror = new SceneDocument(commits[0]!.before)
+  expect(mirror.get(item.id)?.name).toBeUndefined()
+  expect(mirror.installedPlugins()).toEqual([])
+  mirror.apply(commits[0]!.patch, mirror.revision(), host)
+  expect(mirror.snapshot()).toEqual(store.document.snapshot())
+  mirror.apply(commits[0]!.inverse, mirror.revision(), host)
+  expect(mirror.snapshot()).toEqual(commits[0]!.before)
+  state().updateNode(item.id, { name: 'Authored' })
+  expect(temporal().pastStates).toHaveLength(1)
+  temporal().undo()
+  expect(state().nodes[item.id]?.name).toBe('Initialized')
+})
+
+test('a failed queued load write rolls back initialization, keeps the loaded scene and can retry', () => {
+  const { store, item, state, temporal, commits } = fixture()
+  const node = { ...item, parentId: null, name: 'Loaded' }
+  let requested = false
+  const stop = store.subscribe(() => {
+    if (requested) return
+    requested = true
+    state().setInstalledPlugins(['test:rolled-back'])
+    store.setState(() => {
+      throw new Error('Initialization failed')
+    })
+  })
+  expect(() => state().setScene({ [node.id]: node }, [node.id])).toThrow('Initialization failed')
+  stop()
+  expect(state().nodes).toEqual({ [node.id]: node })
+  expect(state().nodes).toEqual(store.document.snapshot().nodes)
+  expect(state().installedPlugins).toEqual([])
+  expect(temporal().pastStates).toHaveLength(0)
+  expect(commits).toHaveLength(0)
+  state().setScene({ [node.id]: node }, [node.id])
+  state().setInstalledPlugins(['test:retry'])
+  expect(state().installedPlugins).toEqual(['test:retry'])
+  expect(commits).toHaveLength(1)
+})
+
 afterEach(() => useScene.document.transient.clearAll())
 test('preview owners merge, cancel independently, and all channels clear on snapshot load', () => {
   const transient = useScene.document.transient

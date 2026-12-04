@@ -2289,7 +2289,8 @@ export function applySceneOperationPatch(
       changes.pluginInstallState ||
       changes.nodeUpdates.some(
         ({ data, removeFields }) =>
-          removeFields.length || Object.keys(data).some((field) => field !== 'source.images'),
+          removeFields.some((field) => field !== 'source.images') ||
+          Object.keys(data).some((field) => field !== 'source.images'),
       ))
   )
     return false
@@ -2305,6 +2306,24 @@ export function applySceneOperationPatch(
       () => {
         if (shouldScopeHistoryPause) pauseSceneHistory(useScene)
         try {
+          // Preserve explicit annotation intent before the whole-source compatibility write,
+          // which deliberately retains live images for ordinary authored edits.
+          useScene.document.transact({ origin: 'host', history: 'ignore' }, (tx) => {
+            for (const { id, data, removeFields } of changes.nodeUpdates) {
+              const removesImages = removeFields.includes('source.images')
+              if (!(removesImages || Object.hasOwn(data, 'source.images'))) continue
+              tx.updateNode(
+                id,
+                {
+                  ...('source' in data ? { source: data.source } : {}),
+                  ...(Object.hasOwn(data, 'source.images')
+                    ? { 'source.images': data['source.images'] }
+                    : {}),
+                } as Partial<AnyNode>,
+                removesImages ? ['source.images'] : [],
+              )
+            }
+          })
           useScene.setState(next)
         } finally {
           if (shouldScopeHistoryPause) resumeSceneHistory(useScene)
