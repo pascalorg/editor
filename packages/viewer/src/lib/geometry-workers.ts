@@ -42,6 +42,8 @@ export function connectGeometryWorkers(document: SceneDocument, wake: () => void
       const revision = document.revision()
       if (request?.key.startsWith(`${revision.epoch}:${revision.sequence}:`))
         return !request.failed && !request.output
+      // A pool still starting builds nothing yet: callers build on the main thread meanwhile.
+      if (!pool.ready) return false
       // Do not prepare dependencies repeatedly while every worker slot is occupied.
       return pool.pending >= WORKER_MAX_PENDING
     },
@@ -60,6 +62,8 @@ export function connectGeometryWorkers(document: SceneDocument, wake: () => void
         requests.delete(id)
         return request.output
       }
+      // Until the pool has seeded and every worker answered, a job would only wait for start-up.
+      if (!pool.ready) return undefined
       if (pool.pending >= WORKER_MAX_PENDING) return 'pending'
       request = { key }
       requests.set(id, request)

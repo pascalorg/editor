@@ -5,8 +5,9 @@ import { postTask } from '../../lib/yield-task'
 import type { RenderCompiler } from './render-compiler'
 import type { CompilerPrimitive } from './types'
 
-/** How long finished worker builds may wait for the rest of their batch before publishing. */
-const BATCH_WAIT_MS = 150
+/** How long finished builds may wait for the rest of their batch (each publication rebuilds the
+ * pages it touches, with new pipelines). Edits publish at once: nothing else is outstanding. */
+const BATCH_WAIT_MS = 600
 const MAX_IN_FLIGHT = 256
 const WORKER_ROW_SLICE = 512
 
@@ -38,7 +39,9 @@ export class DocumentCompiler {
   private uploadYield?: () => Promise<void>
   private activeApply?: Promise<boolean>
   private readonly builds = new Set<Promise<void>>()
-  private readonly inFlight = new Map<AnyNodeId, object>()
+  /** Builds per node. Row slices of one node may be in flight together; a full build is alone. */
+  private readonly inFlight = new Map<AnyNodeId, { tickets: Set<object>; rows: boolean }>()
+  private flying = 0
   private readonly ready = new Map<
     AnyNodeId,
     { rows: Set<number> | null; built?: CompilerBuild; error?: unknown }
@@ -89,6 +92,7 @@ export class DocumentCompiler {
     this.compiler.expectRevision(commit.revision)
     if (commit.kind === 'load' && commit.base.epoch !== commit.revision.epoch) {
       this.inFlight.clear()
+      this.flying = 0
       this.ready.clear()
       this.generations.clear()
       this.adapter.reset?.()
@@ -206,11 +210,13 @@ export class DocumentCompiler {
     duringApply = false,
   ): 'budget' | 'full' | false {
     for (const [id, requestedRows] of this.pending) {
-      if (this.inFlight.has(id)) continue
+      // Row slices of a node build together, so they land and publish as one batch.
+      const flying = this.inFlight.get(id)
+      if (flying && (!flying.rows || !requestedRows)) continue
       const waiting = this.ready.get(id)
       // Only further row slices may build while a node's earlier result awaits publication.
       if (waiting && (!waiting.rows || !requestedRows)) continue
-      if (this.inFlight.size >= MAX_IN_FLIGHT) return 'full'
+      if (this.flying >= MAX_IN_FLIGHT) return 'full'
       if (performance.now() - started >= budgetMs) return 'budget'
       if (capped && this.ready.size >= 128) return 'full'
       const node = this.document.get(id)
@@ -255,10 +261,18 @@ export class DocumentCompiler {
           const ticket = {}
           const revision = this.document.revision()
           const generation = this.generations.get(id)
-          this.inFlight.set(id, ticket)
+          let builds = this.inFlight.get(id)
+          if (!builds) {
+            builds = { tickets: new Set(), rows: !!rows }
+            this.inFlight.set(id, builds)
+          }
+          builds.tickets.add(ticket)
+          this.flying++
           const finish = (result: { built?: CompilerBuild; error?: unknown }) => {
-            if (this.disposed || this.inFlight.get(id) !== ticket) return
-            this.inFlight.delete(id)
+            const current = this.inFlight.get(id)
+            if (this.disposed || !current?.tickets.delete(ticket)) return
+            this.flying--
+            if (!current.tickets.size) this.inFlight.delete(id)
             if (
               generation !== this.generations.get(id) ||
               revision.epoch !== this.document.revision().epoch ||
@@ -553,6 +567,7 @@ export class DocumentCompiler {
     this.disposed = true
     this.ready.clear()
     this.inFlight.clear()
+    this.flying = 0
     for (const stop of this.stops) stop()
     this.compiler.clear()
   }

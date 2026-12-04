@@ -20,6 +20,7 @@ import {
   Quaternion,
   Vector3,
 } from 'three'
+import { traverseCompiled } from '../../engine/compiler/stand-in'
 import { scheduleDaylightTask } from '../../lib/daylight/build-task'
 import {
   flagRoomGlass,
@@ -574,11 +575,17 @@ function litFeedKeys(): Set<string> {
 /** The baked artifact's root (the first object carrying export identities), if any. */
 function findBakedRoot(scene: Object3D): Object3D | null {
   let found: Object3D | null = null
-  scene.traverse((object) => {
-    if (found) return
-    const kind = (object.userData as { kind?: string }).kind
-    if (kind === 'site' || kind === 'building' || kind === 'level') found = object.parent ?? object
-  })
+  // Compiled stand-ins are live nodes, never baked identities: skip them unmaterialized.
+  traverseCompiled(
+    scene,
+    (object) => {
+      if (found) return
+      const kind = (object.userData as { kind?: string }).kind
+      if (kind === 'site' || kind === 'building' || kind === 'level')
+        found = object.parent ?? object
+    },
+    () => {},
+  )
   return found
 }
 

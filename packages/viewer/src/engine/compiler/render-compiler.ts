@@ -150,6 +150,7 @@ export class RenderCompiler {
   private nextPage = 0
   workers?: {
     readonly available?: boolean
+    readonly ready?: boolean
     run(input: PageWorkerRequest): Promise<PageWorkerOutput>
   }
 
@@ -458,6 +459,27 @@ export class RenderCompiler {
     return this.publishPages(changed, replacements)
   }
 
+  /**
+   * Picking BVHs build in workers after publication: waiting for them first held every load
+   * behind a job per new shape. A pick before one lands builds it on demand, as before.
+   */
+  private prefetchBvhs(shapes: Map<string, CompilerPrimitive>): void {
+    const workers = this.workers
+    if (!workers) return
+    for (const [hash, entry] of shapes)
+      workers.run({ kind: 'bvh', part: entry.part }).then(
+        ({ bvh }) => {
+          const shape = this.shapes.get(hash)
+          if (!bvh || !shape || shape.bvh) return
+          shape.geometry.boundsTree = MeshBVH.deserialize(bvh, shape.geometry, {
+            setIndex: bvh.index !== null,
+          })
+          shape.bvh = true
+        },
+        () => {},
+      )
+  }
+
   async applyAsync(patch: CompilerPatch, yieldUpload?: () => Promise<void>): Promise<boolean> {
     const workers = this.workers
     if (!workers || workers.available === false) return this.apply(patch)
@@ -467,17 +489,14 @@ export class RenderCompiler {
     for (const entries of changed.values())
       for (const entry of entries.values())
         if (!this.shapes.get(entry.geometryHash)?.bvh) shapes.set(entry.geometryHash, entry)
+    // A pool still starting would only delay publication: merge here instead.
+    const offload = workers.ready !== false
     try {
-      const bvhs = await Promise.all(
-        [...shapes].map(
-          async ([hash, entry]) =>
-            [hash, (await workers.run({ kind: 'bvh', part: entry.part })).bvh!] as const,
-        ),
-      )
       const merged = await Promise.all(
         [...changed].map(async ([id, entries]) => {
           const first = entries.values().next().value
-          if (!first || separate(first) || first.repeated) return [id, undefined] as const
+          if (!offload || !first || separate(first) || first.repeated)
+            return [id, undefined] as const
           const result = await workers.run({
             kind: 'merge',
             origin: cellOrigin(first),
@@ -499,7 +518,6 @@ export class RenderCompiler {
         this.stats.rejectedResults++
         return false
       }
-      const trees = new Map(bvhs)
       const buffers = new Map(merged)
       const replacements = new Map<number, Page>()
       let started = performance.now()
@@ -508,17 +526,6 @@ export class RenderCompiler {
       try {
         for (const [id, entries] of changed) {
           if (!entries.size) continue
-          for (const entry of entries.values()) {
-            const tree = trees.get(entry.geometryHash)
-            if (!tree) continue
-            const shape = this.shape(entry)
-            if (!shape.bvh) {
-              shape.geometry.boundsTree = MeshBVH.deserialize(tree, shape.geometry, {
-                setIndex: tree.index !== null,
-              })
-              shape.bvh = true
-            }
-          }
           const page = this.buildPage(id, entries, buffers.get(id))
           replacements.set(id, page)
           rebuiltPages = replacements.size
@@ -547,6 +554,7 @@ export class RenderCompiler {
         replacements.clear()
         this.publishPages(changed, published)
         this.stats.rebuiltPages = rebuiltPages
+        if (offload) this.prefetchBvhs(shapes)
         return true
       } finally {
         for (const page of replacements.values()) {

@@ -15,6 +15,7 @@ import type {
   OrthographicCamera,
 } from 'three/webgpu'
 import * as THREE from 'three/webgpu'
+import type { RenderCompiler } from '../../engine/compiler/render-compiler'
 import { traverseCompiled } from '../../engine/compiler/stand-in'
 import { advanceGeometryWait, GEOMETRY_WAIT_TIMEOUT } from '../../lib/daylight/geometry-wait'
 import { isDaylightAtmosphere } from '../../lib/daylight/look'
@@ -274,15 +275,20 @@ export function Lights() {
         }
         // A counted node's subtree already holds the nodes below it: walk each mesh once, not
         // once per counted ancestor (building, level, wall, item…).
+        const compilers = new Set<RenderCompiler>()
         for (const obj of counted) {
           let nested = false
           for (let p = obj.parent; p && !nested; p = p.parent) nested = counted.has(p)
           if (!nested) {
             // A stand-in's bounds come from its compiled parts, not its world matrix.
             if (settledEdit && !obj.userData.compilerStandIn) obj.updateWorldMatrix(true, true)
-            expandByWorldBounds(box, obj)
+            expandByWorldBounds(box, obj, compilers)
           }
         }
+        // Every compiled node has a registered stand-in, so the pages' world bounds are the
+        // union of their parts: one box per page instead of one per part.
+        for (const compiler of compilers)
+          for (const page of compiler.pages.values()) box.union(page.bounds)
         // Baked artifacts stay out of the registry: frame their shadow casters instead.
         if (box.isEmpty() && daylightShadow) expandByShadowCasters(state.scene, box)
         box.getBoundingSphere(boundsSphere.current)
@@ -641,7 +647,11 @@ const _objectBox = new THREE.Box3()
  * ~10k matrices per refresh: the frame's render already brought world matrices up to date
  * (scene-matrices.ts), and bounds a frame old are fine for fitting the shadow frustum.
  */
-function expandByWorldBounds(box: THREE.Box3, root: THREE.Object3D) {
+function expandByWorldBounds(
+  box: THREE.Box3,
+  root: THREE.Object3D,
+  compilers: Set<RenderCompiler>,
+) {
   traverseCompiled(
     root,
     (object) => {
@@ -664,9 +674,8 @@ function expandByWorldBounds(box: THREE.Box3, root: THREE.Object3D) {
       _objectBox.applyMatrix4(object.matrixWorld)
       box.union(_objectBox)
     },
-    // Compiled parts carry world bounds; materializing every stand-in costs a mesh per part.
-    (standIn) =>
-      standIn.compiler.forEachSource(standIn.nodeId, (source) => box.union(source.bounds)),
+    // Compiled parts are framed by their pages; materializing every stand-in costs a mesh each.
+    (standIn) => compilers.add(standIn.compiler),
   )
 }
 

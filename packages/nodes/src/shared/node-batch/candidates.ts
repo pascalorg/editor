@@ -511,7 +511,10 @@ export function getBatchableNodeIds(): ReadonlySet<string> {
   const out = new Set<string>()
   for (const kind of batchableKinds().keys()) {
     const ids = sceneRegistry.byType[kind]
-    if (ids) for (const id of ids) out.add(id)
+    if (!ids) continue
+    // A compiled node is drawn by compiler pages; its stand-in has nothing to batch, and
+    // offering it cost every wave a candidate scan per compiled node.
+    for (const id of ids) if (!sceneRegistry.nodes.get(id)?.userData.compilerStandIn) out.add(id)
   }
   return out
 }

@@ -226,6 +226,19 @@ export class DocumentWorkerPool<I, O> {
     return !this.disposed && !this.failure
   }
 
+  /**
+   * Seeded, with every worker answering. Until then a job only waits for start-up (chunk load,
+   * handshake, snapshot), so callers with a main-thread build use it instead of queueing.
+   */
+  get ready(): boolean {
+    return (
+      this.available &&
+      this.seeded &&
+      this.slots.length > 0 &&
+      this.slots.every((slot) => slot.ready)
+    )
+  }
+
   private start(): void {
     try {
       for (let i = 0; i < this.count; i++) {

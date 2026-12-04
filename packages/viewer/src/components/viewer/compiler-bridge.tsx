@@ -44,6 +44,9 @@ import { sceneMaskIgnoring } from '../../lib/scene-visibility'
 import useViewer from '../../store/use-viewer'
 import { SectionGroup } from './section-group'
 
+/** Predicted main-thread build time above which a compiled build goes to a worker. */
+const MAIN_BUILD_MS = 1
+
 export function canCompileNode(node: AnyNode, engine?: ViewerEngine): boolean {
   if (engine?.compiler.islandNodes.has(node.id)) return false
   const definition = nodeRegistry.get(node.type)
@@ -147,6 +150,8 @@ export function CompilerBridge({ engine }: { engine: ViewerEngine }) {
       }
       return pool
     }
+    /** Decaying main-thread build time per builder, in ms and rows built. */
+    const mainBuildCost = new Map<() => DocumentWorkerPort, { ms: number; rows: number }>()
     const plainRequests = new Map<
       string,
       { revision: object; result?: GeometryWorkerOutput; failed?: boolean }
@@ -173,7 +178,7 @@ export function CompilerBridge({ engine }: { engine: ViewerEngine }) {
         return pending.result.result
       }
       const pool = workerFor(create)
-      if (!pool.available) return undefined
+      if (!pool.ready) return undefined
       if (pool.pending >= WORKER_MAX_PENDING) return 'pending'
       const ticket: { revision: object; result?: GeometryWorkerOutput; failed?: boolean } = {
         revision,
@@ -403,7 +408,27 @@ export function CompilerBridge({ engine }: { engine: ViewerEngine }) {
           return { primitives, dependencies: [...dependencies] }
         }
         if (!definition.createWorker || typeof Worker === 'undefined') return finish(build())
-        return workerFor(definition.createWorker)
+        // The pool starts on first use; until it answers, a job would only wait for start-up.
+        const pool = workerFor(definition.createWorker)
+        // A worker round trip costs milliseconds of messaging and a frame of latency, so builds
+        // predicted to take under a millisecond stay on the main thread (within the compiler's
+        // task budget). Most element builds cost a fraction of that.
+        const rowCount =
+          rows?.length ?? (node.type === 'element' ? (node.placements?.rows.length ?? 1) : 1)
+        const cost = mainBuildCost.get(definition.createWorker)
+        const predicted = cost ? (cost.ms / cost.rows) * Math.max(1, rowCount) : undefined
+        if (!pool.ready || (predicted === undefined ? rowCount <= 32 : predicted < MAIN_BUILD_MS)) {
+          const started = performance.now()
+          const result = build()
+          const sample = { ms: performance.now() - started, rows: Math.max(1, rowCount) }
+          // Keep a decaying total so the estimate follows the current scene.
+          mainBuildCost.set(
+            definition.createWorker,
+            cost ? { ms: cost.ms * 0.9 + sample.ms, rows: cost.rows * 0.9 + sample.rows } : sample,
+          )
+          return finish(result)
+        }
+        return pool
           .run({
             nodeId: stored.id,
             rows,

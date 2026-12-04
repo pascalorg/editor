@@ -6,6 +6,14 @@ import { sceneLoadStages } from './load-stages'
 import type { SceneDocument } from './scene-document'
 import { DOCUMENT_WORKER_HANDSHAKE_MS, type DocumentWorkerPort } from './worker'
 
+/**
+ * Inputs below these sizes load on the main thread in one stage (JSON characters, or graph
+ * nodes), as before workers: booting the load worker and compiling the active storey first,
+ * then the rest, cost more than parsing and publishing a house of this size at once.
+ */
+const SMALL_LOAD_CHARS = 2 * 1024 * 1024
+const SMALL_LOAD_NODES = 2000
+
 export async function loadSceneProgressively(
   document: SceneDocument,
   input:
@@ -25,6 +33,8 @@ export async function loadSceneProgressively(
     onTask?: (milliseconds: number) => void
     createWorker?: () => DocumentWorkerPort
     handshakeMs?: number
+    /** JSON size below which a load runs on the main thread in one stage (tests set 0). */
+    smallLoadChars?: number
     prepareNodes?: (nodes: Record<string, unknown>) => Record<string, unknown>
   } = {},
 ): Promise<void> {
@@ -71,11 +81,19 @@ export async function loadSceneProgressively(
   let worker: DocumentWorkerPort | undefined
   let workerFailed = false
   let handshake: ReturnType<typeof setTimeout> | undefined
+  // A house parses and migrates on the main thread faster than a worker chunk boots; the worker
+  // and the active-storey stage earn their start-up only on large inputs.
+  const small =
+    !options.createWorker &&
+    (typeof input === 'string'
+      ? input.length < (options.smallLoadChars ?? SMALL_LOAD_CHARS)
+      : (options.smallLoadChars ?? 1) > 0 && Object.keys(input.nodes).length < SMALL_LOAD_NODES)
   try {
     try {
-      worker =
-        options.createWorker?.() ??
-        new Worker(new URL('./load.worker.js', import.meta.url), { type: 'module' })
+      if (!small)
+        worker =
+          options.createWorker?.() ??
+          new Worker(new URL('./load.worker.js', import.meta.url), { type: 'module' })
     } catch {
       workerFailed = true
     }
@@ -192,7 +210,7 @@ export async function loadSceneProgressively(
         hasExplicitPluginInstallState: raw.installedPlugins !== undefined,
       },
     )
-    const stages = sceneLoadStages(snapshot, options.activeLevel)
+    const stages = small ? [snapshot] : sceneLoadStages(snapshot, options.activeLevel)
     for (const [index, stage] of stages.entries()) await publish(stage, index === stages.length - 1)
   } catch (error) {
     // A superseding load owns the document now; only roll back our own publication.

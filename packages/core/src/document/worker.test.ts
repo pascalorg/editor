@@ -86,6 +86,7 @@ test('progressive worker publishes the requested active level before other geome
   const epochs: string[] = []
   await loadSceneProgressively(document, JSON.stringify(scene()), {
     activeLevel: 'level_active',
+    smallLoadChars: 0,
     onStage: () => {
       publications.push(document.query({}).map((node) => node.id))
       epochs.push(document.revision().epoch)
@@ -232,6 +233,7 @@ for (const workerless of [false, true]) {
     const replacement = { ...scene(), nodes: {}, rootNodeIds: [] }
     await expect(
       loadSceneProgressively(document, scene(), {
+        smallLoadChars: 0,
         ...(workerless
           ? {
               createWorker: () => {
