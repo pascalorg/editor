@@ -20,6 +20,7 @@ test('the sandbox iframe transfers the glb and every plain-geometry buffer', asy
   let onMessage: (event: { source: unknown; data: unknown }) => void = () => {}
   let worker: { onmessage?: (event: { data: unknown }) => void } = {}
   class FakeWorker {
+    onmessage?: (event: { data: unknown }) => void
     postMessage() {}
     constructor() {
       worker = this

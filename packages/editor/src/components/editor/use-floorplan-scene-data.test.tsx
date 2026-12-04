@@ -18,7 +18,7 @@ const edit = (end: number, index?: number) =>
       wall_a: { ...(nodes.wall_a as WallNode), end: [end, 0] },
     }
     if (index !== undefined) {
-      const id = `wall_${index}`
+      const id = `wall_${index}` as WallNode['id']
       next[id] = WallNode.parse({ id, parentId: level.id, start: [index, 2], end: [index + 1, 2] })
       next[level.id] = { ...level, children: [...level.children, id] }
     }
