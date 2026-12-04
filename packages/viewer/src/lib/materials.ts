@@ -569,7 +569,12 @@ function applyGlassFresnel(material: MeshStandardNodeMaterial) {
   material.envMapIntensity = 1.4
 }
 
-function maybeApplyGlassFresnel(material: THREE.Material) {
+/**
+ * Glass (a transparent material below the glass opacity) gets its fresnel
+ * edges, as every scene material does once its preset is applied. Exported for
+ * a material built outside the shared cache (the material preview's own).
+ */
+export function maybeApplyGlassFresnel(material: THREE.Material) {
   if (
     material instanceof MeshStandardNodeMaterial &&
     material.transparent &&

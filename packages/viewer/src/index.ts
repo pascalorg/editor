@@ -250,6 +250,7 @@ export {
   materialCastsShadow,
   materialMapsSettled,
   materialTextureLoadState,
+  maybeApplyGlassFresnel,
   PRESET_PALETTES,
   type RenderShading,
   registerMaterialCacheCleanup,

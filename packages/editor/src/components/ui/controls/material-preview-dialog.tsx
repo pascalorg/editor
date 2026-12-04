@@ -10,6 +10,7 @@ import {
   ensureKtx2Support,
   initializeGpuRenderer,
   materialMapsSettled,
+  maybeApplyGlassFresnel,
 } from '@pascal-app/viewer'
 import { Button } from '@pascal-app/viewer/ui'
 import { OrbitControls } from '@react-three/drei'
@@ -299,6 +300,8 @@ function PreviewMesh({
   useEffect(() => {
     const created = new THREE.MeshStandardNodeMaterial()
     applyMaterialPresetToMaterials(created, item.preset)
+    // Glass shows as it does on a painted surface: fresnel edges, not a flat tint.
+    maybeApplyGlassFresnel(created)
     setLoaded(false)
     setMaterial(created)
     return () => disposePreviewMaterial(created)
