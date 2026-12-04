@@ -2,8 +2,9 @@ import { Box3, BoxGeometry, Mesh, MeshBasicMaterial, Vector3 } from 'three'
 import { mergeGeometries } from 'three/addons/utils/BufferGeometryUtils.js'
 import type { RoomSceneInput } from './rooms'
 
-/** Public synthetic apartment block: five floors, 66 rooms, 284 wall meshes, 132 openings. */
-export function daylightScaleFixture(): RoomSceneInput {
+/** Public synthetic apartment block; the default is five floors, 66 rooms, 284 wall meshes, 132 openings. */
+export function daylightScaleFixture(rooms = 66): RoomSceneInput {
+  const floors = Math.ceil(rooms / 14)
   const material = new MeshBasicMaterial()
   const box = (x: number, y: number, z: number, w: number, h: number, d: number) =>
     new BoxGeometry(w, h, d, 2, 2, 2).translate(x, y, z)
@@ -13,8 +14,8 @@ export function daylightScaleFixture(): RoomSceneInput {
     return new Mesh(geometry, material)
   }
   const input: RoomSceneInput = {
-    bounds: new Box3(new Vector3(0, 0, 0), new Vector3(28, 15, 8)),
-    levels: Array.from({ length: 5 }, (_, i) => ({ y: i * 3, building: 0 })),
+    bounds: new Box3(new Vector3(0, 0, 0), new Vector3(28, floors * 3, 8)),
+    levels: Array.from({ length: floors }, (_, i) => ({ y: i * 3, building: 0 })),
     zones: [],
     walls: [],
     covers: [],
@@ -22,7 +23,7 @@ export function daylightScaleFixture(): RoomSceneInput {
     lamps: [],
     virtualLampsOn: true,
   }
-  for (let i = 0; i < 66; i++) {
+  for (let i = 0; i < rooms; i++) {
     const levelIndex = Math.floor(i / 14),
       x = ((i % 14) % 7) * 4,
       z = Math.floor((i % 14) / 7) * 4,
@@ -66,15 +67,15 @@ export function daylightScaleFixture(): RoomSceneInput {
     )
     input.covers.push({ kind: 'ceiling', object: mesh([box(x + 2, y + 2.9, z + 2, 4, 0.2, 4)]) })
   }
-  for (let i = 0; i < 20; i++)
+  for (let i = 0; i < floors * 4; i++)
     input.walls.push({
-      levelIndex: i % 5,
-      object: mesh([box(-2, (i % 5) * 3 + 1.4, Math.floor(i / 5) * 2, 0.2, 2.8, 1)]),
+      levelIndex: i % floors,
+      object: mesh([box(-2, (i % floors) * 3 + 1.4, Math.floor(i / floors) * 2, 0.2, 2.8, 1)]),
     })
   for (let i = 0; i < 19; i++)
     input.covers.push({
       kind: 'slab',
-      object: mesh([box((i % 7) * 4 + 2, 15, Math.floor(i / 7) * 4 + 2, 4, 0.2, 4)]),
+      object: mesh([box((i % 7) * 4 + 2, floors * 3, Math.floor(i / 7) * 4 + 2, 4, 0.2, 4)]),
     })
   return input
 }

@@ -49,6 +49,7 @@ const globals = [
 ] as const
 let descriptors: (PropertyDescriptor | undefined)[]
 // Frames and tasks are independent clocks; advanceFrames takes one task turn per frame.
+// performance.now reads only the task clock, so slice budgets never depend on machine speed.
 let rafId = 0
 let rafCallbacks = new Map<number, FrameRequestCallback>()
 let taskTime = 0
@@ -76,8 +77,7 @@ beforeEach(() => {
   taskTime = 0
   tasks = []
   rafCallbacks = new Map()
-  const realNow = performance.now.bind(performance)
-  clock = spyOn(performance, 'now').mockImplementation(() => taskTime + realNow())
+  clock = spyOn(performance, 'now').mockImplementation(() => taskTime)
   descriptors = globals.map((key) => Object.getOwnPropertyDescriptor(globalThis, key))
   Object.assign(globalThis, {
     requestAnimationFrame: (callback: FrameRequestCallback) => {

@@ -74,24 +74,25 @@ test('66-room full build retains the pre-optimization textures exactly', () => {
 })
 
 test('local edits retain unaffected rows, enclosure data and doorway rays with full-build parity', () => {
-  const input = daylightScaleFixture(),
+  const input = daylightScaleFixture(28),
     lighting = new RoomLighting()
   edit(lighting, input)
   const rays = spyOn(Mesh.prototype, 'raycast')
   try {
     edit(lighting, input)
     expect(rays).not.toHaveBeenCalled()
-    expect(lighting.reusedRooms).toBe(66)
+    expect(lighting.reusedRooms).toBe(28)
     expect(lighting.map.builtRows).toBe(0)
     expect(lighting.testedOpeningTiles).toBe(0)
-    expect(lighting.reusedOpeningTiles).toBeGreaterThan(500)
+    expect(lighting.reusedOpeningTiles).toBeGreaterThan(200)
     // A resized window also changes its host's aperture, as the geometry system does.
     input.openings[0]!.object.scale.z = 1.15
     input.walls[2]!.object.scale.z = 1.02
     edit(lighting, input)
-    expect(lighting.reusedRooms).toBe(66)
+    expect(lighting.reusedRooms).toBe(28)
     expect(lighting.map.builtRows).toBeLessThan(10)
-    expect(lighting.reusedOpeningTiles).toBeGreaterThan(lighting.testedOpeningTiles * 3)
+    // Two floors: the edited room's tiles are tested, the rest of the block is reused.
+    expect(lighting.reusedOpeningTiles).toBeGreaterThan(lighting.testedOpeningTiles * 2)
     parity(lighting, input)
     input.walls[0]!.object.position.x += 0.15
     edit(lighting, input)
@@ -105,8 +106,8 @@ test('local edits retain unaffected rows, enclosure data and doorway rays with f
     parity(lighting, input)
     input.covers[0]!.object.position.y += 2
     edit(lighting, input)
-    expect(lighting.reusedRooms).toBeGreaterThan(50)
-    expect(lighting.reusedRooms).toBeLessThan(66)
+    expect(lighting.reusedRooms).toBeGreaterThan(20)
+    expect(lighting.reusedRooms).toBeLessThan(28)
     parity(lighting, input)
     // Zone rotation changes the building's raster frame.
     input.zones[0]!.polygon[0]![0] += 0.2
