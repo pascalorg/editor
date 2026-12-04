@@ -5,6 +5,11 @@ import type { Collection, CollectionId } from '../schema/collections'
 import type { SceneMaterial, SceneMaterialId } from '../schema/scene-material'
 import type { AnyNode, AnyNodeId } from '../schema/types'
 import type { SceneSnapshot } from '../store/history-control'
+import {
+  readSceneNodeField,
+  SCENE_IMAGE_FIELD,
+  withSceneNodeBuildImages,
+} from '../store/scene-annotations'
 import type { SceneNodePatch } from '../store/use-scene'
 import { migrateElementShape } from '../utils/element-shape-migration'
 import { DocumentHistory } from './history'
@@ -125,16 +130,21 @@ export class SceneDocument implements DocumentReader {
     private readonly options: SceneDocumentOptions = {},
   ) {
     this.history = new DocumentHistory(
-      (patches, kind) => {
+      (patches, kind, returning) => {
+        const captured: DocumentPatch[] = []
         this.run(
           { origin: 'local', history: 'ignore' },
           () => {
-            for (const patch of patches) this.writePatch(patch, true)
+            for (const [index, patch] of patches.entries()) {
+              captured.push(this.capturePatchAnnotations(returning[index]!))
+              this.writePatch(patch, true)
+            }
           },
           false,
           false,
           kind,
         )
+        return captured
       },
       () => this.assertIdle(),
       (notify) => {
@@ -882,6 +892,28 @@ export class SceneDocument implements DocumentReader {
       changedIds: readonlySet(changedIds),
     })
   }
+  private capturePatchAnnotations(patch: DocumentPatch): DocumentPatch {
+    return freeze({
+      ...patch,
+      nodeCreates: patch.nodeCreates.map((create) => ({
+        ...create,
+        node: withSceneNodeBuildImages(create.node, this.nodes.get(create.node.id)),
+      })),
+      nodeUpdates: patch.nodeUpdates.map((update) => {
+        if (!Object.hasOwn(update.data, 'source')) return update
+        const live = this.nodes.get(update.id)
+        const images = live && readSceneNodeField(withSceneNodeBuildImages(live), SCENE_IMAGE_FIELD)
+        if (!images) return update
+        const restored = withSceneNodeBuildImages(update.data, live)
+        if (readSceneNodeField(restored, SCENE_IMAGE_FIELD) !== images) return update
+        return {
+          ...update,
+          data: { ...update.data, [SCENE_IMAGE_FIELD]: images } as SceneNodePatch['data'],
+          removeFields: update.removeFields.filter((field) => field !== SCENE_IMAGE_FIELD),
+        }
+      }),
+    })
+  }
   private writePatch(patch: DocumentPatch, tolerant = false): void {
     for (const { node } of patch.nodeDeletes) {
       if (tolerant && !this.nodes.has(node.id)) continue
@@ -890,7 +922,7 @@ export class SceneDocument implements DocumentReader {
     }
     for (const { node } of patch.nodeCreates) {
       if (this.nodes.has(node.id)) throw new Error(`Duplicate node: ${node.id}`)
-      this.writeNode(node.id, own(node))
+      this.writeNode(node.id, own(tolerant ? withSceneNodeBuildImages(node) : node))
     }
     for (const { id, data, removeFields } of patch.nodeUpdates) {
       if (tolerant && !this.nodes.has(id)) continue
@@ -900,7 +932,7 @@ export class SceneDocument implements DocumentReader {
         this.replaceOrder(id, ownedData.children as AnyNodeId[])
       const next = updateFields(node, ownedData, removeFields)
       if (next.id !== id) throw new Error('A node id cannot change')
-      this.writeNode(id, freeze(next))
+      this.writeNode(id, freeze(tolerant ? withSceneNodeBuildImages(next, node) : next))
     }
     for (const { parentId, id, position } of patch.orderChanges ?? []) {
       if (tolerant && position && (!this.nodes.has(id) || (parentId && !this.nodes.has(parentId))))

@@ -59,6 +59,10 @@ keys, share one step until the last release. Net-zero gestures leave no undo ste
 preserves stacks and gesture ownership. `undo(steps)` and `redo(steps)` each produce one atomic
 commit for the requested available entries.
 
+Before each replayed patch, history captures live build images into the patch for the return trip.
+Replay keeps matching live images first, then matching carried images, and drops images of another
+build, including when restoring deleted nodes. Annotation commits still add no history step.
+
 `history.subscribe(listener)` observes stack and pause changes. `entries()` returns frozen
 `{ past, future }` arrays of stable, read-only tokens in stack order (the top is last).
 `materialize(token)` lazily returns the exact state before a past entry or after a future entry,
