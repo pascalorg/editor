@@ -58,7 +58,7 @@ export function resolveElementTarget(
   const nodeTarget: ElementTarget = {
     node,
     type,
-    schema: elementParamSchema(type, node.shape ?? type?.shape),
+    schema: elementParamSchema(type, node.shapeSource ?? type?.shapeSource),
     params: rowParams(type, node, undefined),
   }
   if (!subId) return nodeTarget
@@ -77,7 +77,7 @@ export function resolveElementTarget(
     row,
     part,
     type: partType,
-    schema: elementParamSchema(partType, part.shape ?? partType?.shape),
+    schema: elementParamSchema(partType, part.shape ?? partType?.shapeSource),
     params: partParams(base, part, partType, row),
   }
 }

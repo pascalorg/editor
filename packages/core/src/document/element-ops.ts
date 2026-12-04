@@ -1057,7 +1057,7 @@ function buildElementNode(
     hostedBy: input.hostedBy ? stripUndefined({ ...input.hostedBy }) : undefined,
     supportedBy: input.supportedBy ? stripUndefined({ ...input.supportedBy }) : undefined,
     typeId: input.typeId,
-    shape: input.shape,
+    shapeSource: input.shape,
     position: input.position ? cleanVec3(input.position) : [0, 0, 0],
     rotation: input.rotation ? cleanVec3(input.rotation) : [0, 0, 0],
     params: input.params ? { ...input.params } : {},
@@ -1119,7 +1119,7 @@ export function defineElementType(
       parentId: null,
       bimClass: input.bimClass,
       predefinedType: input.predefinedType,
-      shape: input.shape,
+      shapeSource: input.shape,
       paramSchema: input.paramSchema ? [...input.paramSchema] : [],
       params: input.params ? { ...input.params } : {},
       slots: input.slots ? { ...input.slots } : {},
@@ -1158,7 +1158,7 @@ export function updateElementType(
       if (patch.predefinedType === null) removeFields.push('predefinedType')
       else data.predefinedType = patch.predefinedType
     }
-    if (patch.shape !== undefined) data.shape = patch.shape
+    if (patch.shape !== undefined) data.shapeSource = patch.shape
     if (patch.paramSchema !== undefined) data.paramSchema = [...patch.paramSchema]
     if (patch.params !== undefined) data.params = mergeRecord(current.params, patch.params)
     if (patch.slots !== undefined) data.slots = mergeRecord(current.slots, patch.slots)
@@ -1626,7 +1626,7 @@ export function detachPart(
           bimClass: part.bimClass,
           predefinedType: partType?.predefinedType,
           typeId: part.typeId,
-          shape: part.shape,
+          shapeSource: part.shape,
           position,
           rotation,
           params: effectiveParams,
@@ -1735,7 +1735,7 @@ export function detachPart(
         bimClass: source.bimClass,
         predefinedType: source.predefinedType,
         typeId: source.typeId,
-        shape: source.shape,
+        shapeSource: source.shapeSource,
         contracts: source.contracts,
         supportedBy: source.supportedBy,
         position,
@@ -1847,7 +1847,7 @@ export function cutOpening(
         partOf: input.partOf,
         supportedBy: input.supportedBy ? stripUndefined({ ...input.supportedBy }) : undefined,
         typeId: input.typeId,
-        shape: input.shape,
+        shapeSource: input.shape,
         position: input.position ? cleanVec3(input.position) : [0, 0, 0],
         rotation: input.rotation ? cleanVec3(input.rotation) : [0, 0, 0],
         params: input.params ? { ...input.params } : {},

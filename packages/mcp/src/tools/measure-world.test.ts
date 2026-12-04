@@ -45,7 +45,7 @@ type MeasurePayload = {
 const REQUIRED_FIELDS: Record<string, Record<string, unknown>> = {
   'procedural-item': { recipe: shelfRecipe },
   element: { bimClass: 'column', containedIn: null },
-  'element-type': { bimClass: 'column', shape: { kind: 'none' } },
+  'element-type': { bimClass: 'column', shapeSource: { kind: 'none' } },
   beam: { start: [0, 0], end: [4, 0] },
   ceiling: {
     polygon: [

@@ -64,7 +64,8 @@ describe('SceneBridge', () => {
     })
   })
 
-  const elementType = () => ElementTypeNode.parse({ bimClass: 'column', shape: { kind: 'none' } })
+  const elementType = () =>
+    ElementTypeNode.parse({ bimClass: 'column', shapeSource: { kind: 'none' } })
 
   test('creates root element types and contained elements, and refuses invalid parents unwritten', () => {
     const level = bridge.findNodes({ type: 'level' })[0]!

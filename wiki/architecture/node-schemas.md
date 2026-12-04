@@ -103,6 +103,15 @@ Saved scenes are persisted JSON parsed back through `AnyNode` at load (`SceneSta
 
 When in doubt, load an old scene (or a fixture) after the change and confirm it still parses and renders.
 
+Elements and element types store their geometry payload in `shapeSource`. Their former
+object-valued `shape` collided with the string-valued field used by existing plugins.
+`migrateElementShape` moves that payload on both store and standalone document loads;
+assembly parts retain their nested `shape`, and element operation inputs still accept
+`shape`. Element types inherit `BaseNode.parentId`'s `string | null` TypeScript type
+so generic node-copy helpers remain assignable; their schema refinement still requires
+`null` at runtime. These plugin intersections are checked in
+`core/src/contracts/plugin-node-shape.ts`.
+
 ## Real Examples
 
 - **Derived-by-default field**: `frameDepth` on `door.ts` / `window.ts` is optional; undefined means *auto*, exactly the host wall's thickness, resolved at read time by `resolveOpeningFrameDepth` (`packages/core/src/lib/opening-frame-depth.ts`). A stored number stays explicit. Readers never touch the raw field.

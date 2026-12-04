@@ -17,7 +17,7 @@ export const elementRenderDefinition: NodeRenderDefinition<typeof ElementNode> &
   frame: elementFrame,
   extensions: { 'pascal:viewer': { family: 'other' } },
   schema: ElementNode,
-  schemaVersion: 1,
+  schemaVersion: 2,
   category: 'structure',
   defaults: () => ({
     object: 'node',
@@ -31,7 +31,7 @@ export const elementRenderDefinition: NodeRenderDefinition<typeof ElementNode> &
     position: [0, 0, 0],
     rotation: [0, 0, 0],
     bimClass: 'building-element-proxy',
-    shape: { kind: 'recipe', recipeId: 'pascal:box', version: 1 },
+    shapeSource: { kind: 'recipe', recipeId: 'pascal:box', version: 1 },
   }),
   capabilities: {
     selectable: { hitVolume: 'mesh' },
@@ -60,7 +60,7 @@ export const elementTypeRenderDefinition: NodeRenderDefinition<typeof ElementTyp
   extensions: { 'pascal:viewer': { family: null } },
   rendersChildren: false,
   schema: ElementTypeNode,
-  schemaVersion: 1,
+  schemaVersion: 2,
   category: 'structure',
   dirtyTracking: false,
   defaults: () => ({
@@ -72,7 +72,7 @@ export const elementTypeRenderDefinition: NodeRenderDefinition<typeof ElementTyp
     params: {},
     paramSchema: [],
     bimClass: 'building-element-proxy',
-    shape: { kind: 'none' },
+    shapeSource: { kind: 'none' },
   }),
   capabilities: {},
   presentation: { label: 'Element type', icon: { kind: 'iconify', name: 'lucide:box' } },

@@ -54,7 +54,7 @@ function element(input: Record<string, unknown> = {}) {
     bimClass: 'slab',
     containedIn: null,
     parentId: null,
-    shape: shape('extruded-slab'),
+    shapeSource: shape('extruded-slab'),
     ...input,
   })
 }
@@ -71,7 +71,7 @@ function build(node: ElementNode, nodes: Record<string, AnyNode> = {}) {
 function host(plate = false) {
   const n = plate ? [0, 0, 1] : [0, 1, 0]
   return element({
-    shape: shape(plate ? 'extruded-plate' : 'extruded-slab'),
+    shapeSource: shape(plate ? 'extruded-plate' : 'extruded-slab'),
     bimClass: plate ? 'plate' : 'slab',
     contracts: {
       hostsOpening: [
@@ -94,7 +94,7 @@ function opening(
   return element({
     id: 'element_opening',
     bimClass: 'opening-element',
-    shape: { kind: 'none' },
+    shapeSource: { kind: 'none' },
     parentId: host.id,
     hostedBy: {
       hostId: host.id,
@@ -178,11 +178,11 @@ test('all fragment recipe registry entries produce valid, distinct physical buff
     validateGeometryResult(result)
     expect(result.parts.length).toBeGreaterThan(0)
     hashes.add(result.geometryHash)
-    const built = build(element({ shape: { kind: 'recipe', recipeId: id, version: 1 } }))
+    const built = build(element({ shapeSource: { kind: 'recipe', recipeId: id, version: 1 } }))
     expect(built.parts.length).toBe(result.parts.length)
   }
   expect(hashes.size).toBe(ELEMENT_RECIPE_IDS.length)
-  expect(() => build(element({ shape: { ...shape('equipment-rack'), version: 2 } }))).toThrow(
+  expect(() => build(element({ shapeSource: { ...shape('equipment-rack'), version: 2 } }))).toThrow(
     'Unsupported',
   )
 })
@@ -344,11 +344,15 @@ test('persisted geometry decodes into owned, validated buffers', () => {
 })
 
 test('a cold process rebuilds pinned arch buffers from the scene without the script compiler', () => {
-  const type = ElementTypeNode.parse({ id: 'element-type_arch', bimClass: 'member', shape: arch })
+  const type = ElementTypeNode.parse({
+    id: 'element-type_arch',
+    bimClass: 'member',
+    shapeSource: arch,
+  })
   const node = element({
     id: 'element_arch',
     typeId: type.id,
-    shape: undefined,
+    shapeSource: undefined,
     bimClass: 'member',
   })
   const doc = new SceneDocument()

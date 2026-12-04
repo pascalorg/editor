@@ -191,7 +191,7 @@ test('addressed batch containers and vacant capacity produce no spurious ID entr
         parentId: 'level_one',
         containedIn: 'level_one',
         bimClass: 'building-element-proxy',
-        shape: { kind: 'none' },
+        shapeSource: { kind: 'none' },
       }),
     },
   })

@@ -63,7 +63,9 @@ export const buildPlainElementGeometry: PlainGeometryBuilder<ElementNode, Elemen
       const appearance = part
         ? { ...(partType ? partType.slots : baseSlots), ...override?.slotOverrides }
         : baseSlots
-      const shape = part ? (part.shape ?? partType?.shape) : (node.shape ?? type?.shape)
+      const shape = part
+        ? (part.shape ?? partType?.shapeSource)
+        : (node.shapeSource ?? type?.shapeSource)
       if (!shape || shape.kind === 'none') {
         if (cuts.some((c) => c.placementId === row?.placementId))
           throw new Error('Cut host has no geometry')

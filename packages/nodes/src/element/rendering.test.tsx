@@ -179,13 +179,13 @@ test('hosted opening edits, type edits and live overrides rebuild the same cap a
     bimClass: 'slab',
     parentId: level.id,
     containedIn: level.id,
-    shape: { kind: 'recipe', recipeId: 'pascal:extruded-slab', version: 1 },
+    shapeSource: { kind: 'recipe', recipeId: 'pascal:extruded-slab', version: 1 },
     contracts: { hostsOpening: [{ ...surface, cutMode: 'analytic-2d' }] },
   })
   const type = ElementTypeNode.parse({
     id: 'element-type_aperture',
     bimClass: 'opening-element',
-    shape: { kind: 'none' },
+    shapeSource: { kind: 'none' },
     params: { width: 1, height: 1 },
   })
   const child = ElementNode.parse({

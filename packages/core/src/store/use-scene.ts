@@ -36,6 +36,7 @@ import { WindowNode as WindowNodeSchema } from '../schema/nodes/window'
 import { SceneMaterial, type SceneMaterialId } from '../schema/scene-material'
 import { type AnyNode, type AnyNodeId, AnyNode as AnyNodeSchema } from '../schema/types'
 import { DEFAULT_LEVEL_HEIGHT } from '../services/level-height'
+import { migrateElementShape } from '../utils/element-shape-migration'
 import { ensureSceneOpenings } from '../utils/ensure-scene-openings'
 import { migrateFloorPlates, migrateSlabSlots } from '../utils/floor-plate-migration'
 import { healSceneNodes } from '../utils/heal-scene-graph'
@@ -641,7 +642,7 @@ function migrateNodes(nodes: Record<string, any>): {
   const mintedMaterials: Record<SceneMaterialId, SceneMaterial> = {}
 
   for (const [id, node] of Object.entries(patchedNodes)) {
-    const [nextId, nextNode] = migrateBlockRename(id, node, patchedNodes)
+    const [nextId, nextNode] = migrateBlockRename(id, migrateElementShape(node), patchedNodes)
     if (nextId !== id) {
       delete patchedNodes[id]
     }

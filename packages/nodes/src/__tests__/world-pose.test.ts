@@ -557,7 +557,7 @@ test('an element pose composes its host placement and surface chart, and a type 
     position: [1, 2, 0.5],
   })
   const shape = { kind: 'recipe', recipeId: 'pascal:box', version: 1 }
-  const type = ElementTypeNode.parse({ bimClass: 'wall', shape })
+  const type = ElementTypeNode.parse({ bimClass: 'wall', shapeSource: shape })
   const nodes = sceneOf(host, child, type)
   const runtime = detached(nodes)
   try {

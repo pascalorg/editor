@@ -242,11 +242,10 @@ export type ElementAddress = z.infer<typeof ElementAddress>
 export const ElementTypeNode = BaseNode.extend({
   id: objectId('element-type'),
   type: nodeType('element-type'),
-  parentId: z.null().default(null),
   scale: z.never().optional(),
   bimClass: BimClass,
   predefinedType: z.string().optional(),
-  shape: ElementShapeSource,
+  shapeSource: ElementShapeSource,
   paramSchema: z.array(ParamSpec).default([]),
   params: params.default({}),
   slots: slots.default({}),
@@ -255,6 +254,8 @@ export const ElementTypeNode = BaseNode.extend({
   parts: z.array(AssemblyPartSpec).optional(),
 })
   .superRefine((node, ctx) => {
+    if (node.parentId !== null)
+      ctx.addIssue({ code: 'custom', path: ['parentId'], message: 'Element types must be roots' })
     if (new Set(node.parts?.map((part) => part.partId)).size !== (node.parts?.length ?? 0))
       ctx.addIssue({ code: 'custom', message: 'Duplicate assembly partId' })
   })
@@ -274,7 +275,7 @@ export const ElementNode = BaseNode.extend({
     .object({ nodeId: key, surfaceId: key.optional(), offset: z.number().optional() })
     .optional(),
   typeId: typeId.optional(),
-  shape: ElementShapeSource.optional(),
+  shapeSource: ElementShapeSource.optional(),
   position: Vec3.default([0, 0, 0]),
   rotation: Vec3.default([0, 0, 0]),
   params: params.default({}),

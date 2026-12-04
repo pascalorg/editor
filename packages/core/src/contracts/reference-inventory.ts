@@ -140,8 +140,8 @@ const measurementAnchorRows = (
 
 const ELEMENT_CLONES: readonly ReferenceRemapSite[] = [...CLONES, 'clone-nodes-into']
 const ELEMENT_SHAPES = [
-  { kind: 'element', prefix: 'shape' },
-  { kind: 'element-type', prefix: 'shape' },
+  { kind: 'element', prefix: 'shapeSource' },
+  { kind: 'element-type', prefix: 'shapeSource' },
   { kind: 'element-type', prefix: 'parts[].shape' },
 ]
 const elementShapeReferences = ELEMENT_SHAPES.flatMap(({ kind, prefix }) => [

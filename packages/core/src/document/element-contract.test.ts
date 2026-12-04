@@ -17,6 +17,7 @@ import useScene, {
   type SceneOperationPatch,
 } from '../store/use-scene'
 import { cloneLevelSubtree, cloneSceneGraph } from '../utils/clone-scene-graph'
+import { migrateElementShape } from '../utils/element-shape-migration'
 import { validateBuildJson } from '../validation/validate-build-json'
 import { SceneDocument } from './scene-document'
 import type { DocumentPatch } from './types'
@@ -36,10 +37,19 @@ function fixture() {
   const level = LevelNode.parse({ id: 'level_l', parentId: building.id, baseElevation: 2 })
   level.height = 3
   const shape = { kind: 'none' }
-  const partType = ElementTypeNode.parse({ id: 'element-type_part', bimClass: 'column', shape })
+  const partType = ElementTypeNode.parse({
+    id: 'element-type_part',
+    bimClass: 'column',
+    shapeSource: shape,
+  })
   const pier = { partId: 'pier', typeId: partType.id, bimClass: 'column', namePattern: 'Pier' }
   const parts = [{ ...pier, localPosition: [1, 0, 0], localRotation: [0, 0, Math.PI / 2] }]
-  const typeInput = { bimClass: 'assembly', shape, parts, contracts: { hostsOpening: [surface] } }
+  const typeInput = {
+    bimClass: 'assembly',
+    shapeSource: shape,
+    parts,
+    contracts: { hostsOpening: [surface] },
+  }
   const type = ElementTypeNode.parse({ id: 'element-type_t', ...typeInput })
   const pose = [3, 0, 0, 0, 0, Math.PI / 2]
   const partOverrides = { pier: { poseDelta: [2, 0, 0, 0, 0, 0] } }
@@ -101,9 +111,46 @@ describe('element schemas', () => {
       { kind: 'recipe', recipeId: 'pascal:box', version: 1 },
       { kind: 'template', pin: { id: 'box', v: 1 } },
       { kind: 'mesh', plainGeometry: { ...plainGeometry, parts: [] } },
-    ])
-      expect(ElementTypeNode.parse({ ...type, shape }).shape).toMatchObject(shape)
-    expect(ElementTypeNode.safeParse({ ...type, shape: { kind: 'script' } }).success).toBe(false)
+    ]) {
+      const current = ElementTypeNode.parse({ ...type, shapeSource: shape })
+      expect(current.shapeSource).toMatchObject(shape)
+      const { shapeSource, ...legacy } = current
+      expect(AnyNode.parse(migrateElementShape({ ...legacy, shape: shapeSource }))).toEqual(current)
+    }
+    expect(ElementTypeNode.safeParse({ ...type, shapeSource: { kind: 'script' } }).success).toBe(
+      false,
+    )
+  })
+  test('saved element shapes migrate through both document and store loads without losing payloads', () => {
+    const { doc, host, type } = fixture()
+    doc.transact(local, (tx) =>
+      tx.updateNode(host.id, {
+        shapeSource: { kind: 'recipe', recipeId: 'pascal:box', version: 1 },
+      }),
+    )
+    const current = doc.snapshot()
+    const saved = JSON.parse(JSON.stringify(current))
+    for (const node of Object.values(saved.nodes) as Record<string, unknown>[]) {
+      if (!('shapeSource' in node)) continue
+      node.shape = node.shapeSource
+      delete node.shapeSource
+    }
+    const legacyJson = JSON.stringify(saved)
+    const loaded = new SceneDocument(saved)
+    expect(loaded.snapshot()).toEqual(current)
+    expect(JSON.stringify(saved)).toBe(legacyJson)
+    for (const id of [host.id, type.id]) {
+      const node = loaded.get(id)!
+      expect(AnyNode.parse(node)).toEqual(node)
+      expect(migrateElementShape(node)).toBe(node)
+    }
+    withStore(doc, (store) => {
+      store.getState().setScene(saved.nodes, saved.rootNodeIds)
+      expect(store.getState().nodes[host.id]).toEqual(current.nodes[host.id])
+      expect(store.getState().nodes[type.id]).toEqual(current.nodes[type.id])
+    })
+    const slab = { type: 'plugin:surface', shape: 'rectangle' }
+    expect(migrateElementShape(slab)).toBe(slab)
   })
   test('placement tables round-trip retained rows and reject retained rows that are also active', () => {
     const row = { placementId: 'old', slotKey: 'i:11', pose: [22, 0, 0, 0, 1, 0], suppressed: true }

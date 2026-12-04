@@ -39,7 +39,7 @@ function elementInstances(node: ElementNode, get: Get) {
           node,
           part,
           type: partType,
-          schema: elementParamSchema(partType, part.shape ?? partType?.shape),
+          schema: elementParamSchema(partType, part.shape ?? partType?.shapeSource),
           params: partParams(rowParams(type, node, undefined), part, partType, undefined),
         },
       })

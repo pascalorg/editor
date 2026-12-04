@@ -6,6 +6,7 @@ import type { SceneMaterial, SceneMaterialId } from '../schema/scene-material'
 import type { AnyNode, AnyNodeId } from '../schema/types'
 import type { SceneSnapshot } from '../store/history-control'
 import type { SceneNodePatch } from '../store/use-scene'
+import { migrateElementShape } from '../utils/element-shape-migration'
 import { DocumentHistory } from './history'
 import { HistoryView, materializeNodes } from './history-view'
 import { add, DocumentIndexes, remove } from './indexes'
@@ -588,7 +589,7 @@ export class SceneDocument implements DocumentReader {
           if (!Object.hasOwn(migrated.nodes, id)) this.writeNode(id, undefined)
         for (const node of Object.values(migrated.nodes)) {
           this.replaceOrder(node.id, childrenOf(node))
-          this.writeNode(node.id, own(node))
+          this.writeNode(node.id, own(migrateElementShape(node)))
         }
         for (const id of this.collections.keys())
           if (!Object.hasOwn(migrated.collections, id)) this.writeCollection(id, undefined)
