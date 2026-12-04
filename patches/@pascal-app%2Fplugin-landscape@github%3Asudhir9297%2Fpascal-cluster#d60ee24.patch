@@ -1,0 +1,48 @@
+diff --git a/src/ground-access/shared/stair-attachment.ts b/src/ground-access/shared/stair-attachment.ts
+index ce232f4f8bfdce7a903db6917e9d9f299691834e..7cc6837189a9da5746351b49dc9aa60e98064182 100644
+--- a/src/ground-access/shared/stair-attachment.ts
++++ b/src/ground-access/shared/stair-attachment.ts
+@@ -10,7 +10,7 @@ type Surface = AnyNode & {
+   position: [number, number, number]
+   rotation: [number, number, number]
+ }
+-type Stair = AnyNode & Pose & { destinationSurfaceId?: string; stairType: string;
++type Stair = Extract<AnyNode, { type: 'stair' }> & Pose & { destinationSurfaceId?: string; stairType: string;
+   children: string[]; totalRise?: number; stepCount: number }
+ type Flight = AnyNode & { segmentType: string; length: number; height: number; stepCount: number }
+ type AttachmentPatch = Partial<Pose> & { parentId?: string | null;
+diff --git a/src/pergola/domain/support-surface.ts b/src/pergola/domain/support-surface.ts
+index 1c278fc2c736b8d4a0b8e3760edf721d58b9083a..be89f50ff13604d8213b1097e643c9b8cf8d9c60 100644
+--- a/src/pergola/domain/support-surface.ts
++++ b/src/pergola/domain/support-surface.ts
+@@ -31,9 +31,11 @@ type SurfaceLike = {
+   drainDirection?: string
+ }
+ 
++type SupportFrame = Pick<SurfaceLike, 'id' | 'position' | 'rotation'>
++
+ export type SupportPose = { x: number; z: number; yaw: number }
+ 
+-export function pergolaSupportPose(surface: SurfaceLike): SupportPose {
++export function pergolaSupportPose(surface: SupportFrame): SupportPose {
+   const rotation = surface.rotation
+   return {
+     x: surface.position?.[0] ?? 0,
+@@ -42,7 +44,7 @@ export function pergolaSupportPose(surface: SurfaceLike): SupportPose {
+   }
+ }
+ 
+-export function pergolaPointOnSupport(surface: SurfaceLike, point: Point): Point {
++export function pergolaPointOnSupport(surface: SupportFrame, point: Point): Point {
+   const position = surface.position ?? [0, 0, 0]
+   const rawRotation = surface.rotation
+   const angle = Array.isArray(rawRotation) ? Number(rawRotation[1] ?? 0) : Number(rawRotation ?? 0)
+@@ -52,7 +54,7 @@ export function pergolaPointOnSupport(surface: SurfaceLike, point: Point): Point
+     dx * Math.sin(angle) + dz * Math.cos(angle)]
+ }
+ 
+-export function pergolaPointFromSupport(surface: SurfaceLike, point: Point): Point {
++export function pergolaPointFromSupport(surface: SupportFrame, point: Point): Point {
+   const { x, z, yaw } = pergolaSupportPose(surface)
+   const c = Math.cos(yaw), s = Math.sin(yaw)
+   return [x + c * point[0] + s * point[1], z - s * point[0] + c * point[1]]

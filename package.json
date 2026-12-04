@@ -91,6 +91,7 @@
   "patchedDependencies": {
     "iwer@2.3.0": "patches/iwer@2.3.0.patch",
     "three-bvh-csg@0.0.18": "patches/three-bvh-csg@0.0.18.patch",
-    "three@0.187.0": "patches/three@0.187.0.patch"
+    "three@0.187.0": "patches/three@0.187.0.patch",
+    "@pascal-app/plugin-landscape@github:sudhir9297/pascal-cluster#d60ee24": "patches/@pascal-app%2Fplugin-landscape@github%3Asudhir9297%2Fpascal-cluster#d60ee24.patch"
   }
 }
