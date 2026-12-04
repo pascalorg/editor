@@ -42,6 +42,7 @@ function flatSiteInput(handlers: {
   onClick?: (point: Point) => void
   onDoubleClick?: () => void
   onLeave?: () => void
+  owns?: () => boolean
 }) {
   const site = SiteNode.parse({ id: 'site_flat' })
   useScene.setState({
@@ -58,7 +59,7 @@ function flatSiteInput(handlers: {
     canvas,
     camera,
     frame,
-    owns: () => true,
+    owns: () => handlers.owns?.() ?? true,
     onMove: (point) => publishSiteGroundGrid(point, frame().ground),
     onClick: (point) => handlers.onClick?.(point),
     onDoubleClick: handlers.onDoubleClick,
@@ -101,5 +102,46 @@ describe('site ground input', () => {
     uninstall()
     expect(getGroundGridCursor()).toBeNull()
     expect(left).toBe(1)
+  })
+
+  test('a click from a press the tool took never reaches node selection, even when it places nothing', () => {
+    const clicks: Point[] = []
+    let cameraDragging = false
+    const { dispatch, uninstall } = flatSiteInput({
+      onClick: (point) => clicks.push(point),
+      owns: () => !cameraDragging,
+    })
+    const releaseConsumed = (event: Omit<SiteGroundPointerEvent, 'target'>) => {
+      let consumed = false
+      dispatch('click', { ...event, stopImmediatePropagation: () => (consumed = true) })
+      return consumed
+    }
+    // An orbit: pressed on the ground, released 80 px away over the model.
+    dispatch('pointerdown', { button: 0, clientX: 400, clientY: 700 })
+    expect(releaseConsumed({ button: 0, clientX: 480, clientY: 640 })).toBe(true)
+    // The camera is still dragging when the click arrives.
+    dispatch('pointerdown', { button: 0, clientX: 500, clientY: 700 })
+    cameraDragging = true
+    expect(releaseConsumed({ button: 0, clientX: 500, clientY: 700 })).toBe(true)
+    cameraDragging = false
+    // Pressed and released on the sky: the ray meets no ground.
+    dispatch('pointerdown', { button: 0, clientX: 500, clientY: 100 })
+    expect(releaseConsumed({ button: 0, clientX: 500, clientY: 100 })).toBe(true)
+    uninstall()
+    expect(clicks).toHaveLength(0)
+  })
+
+  test('a click whose press the tool did not take passes on', () => {
+    const { dispatch, uninstall } = flatSiteInput({ owns: () => false })
+    let consumed = false
+    dispatch('pointerdown', { button: 0, clientX: 500, clientY: 700 })
+    dispatch('click', {
+      button: 0,
+      clientX: 500,
+      clientY: 700,
+      stopImmediatePropagation: () => (consumed = true),
+    })
+    uninstall()
+    expect(consumed).toBe(false)
   })
 })
