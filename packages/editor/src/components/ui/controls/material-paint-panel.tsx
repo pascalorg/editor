@@ -20,7 +20,7 @@ import {
   Pipette,
   Plus,
 } from 'lucide-react'
-import { type ReactNode, useEffect, useRef, useState } from 'react'
+import { type ReactNode, useEffect, useState } from 'react'
 import type { ActivePaintMaterial } from '../../../lib/material-paint'
 import { useMaterialPaintPanelModel } from '../../../lib/material-paint-panel-model'
 import { MaterialSwatchFill } from './material-swatch-fill'
@@ -208,19 +208,8 @@ function PaintModeControl() {
     if (painting) usePaintRegionMode.getState().setMode(next)
     else armMaterialPaint(undefined, next)
   }
-  // While isolated painting waits for its object, the click picks it rather
-  // than starting a rectangle or shape: the area rests on Whole until then.
-  const resumeArea = useRef<PaintRegionMode | null>(null)
-  useEffect(() => {
-    const regionMode = mode === 'rectangle' || mode === 'polygon'
-    if (awaitingIsolation && regionMode) {
-      resumeArea.current = mode
-      usePaintRegionMode.getState().setMode('surface')
-    } else if (!awaitingIsolation && resumeArea.current) {
-      if (mode === 'surface') usePaintRegionMode.getState().setMode(resumeArea.current)
-      resumeArea.current = null
-    }
-  }, [awaitingIsolation, mode])
+  // While isolated painting waits for its object the area rests on Whole and
+  // comes back after (`syncPaintAreaWithIsolation`); the area row hides meanwhile.
   const tool: PaintTool | null = !painting
     ? null
     : mode === 'erase' || mode === 'pick'
@@ -328,16 +317,22 @@ function ViewGlyph({ view }: { view: PaintIsolationView }) {
 }
 
 /**
+ * Overlays that close on Escape: dialogs, popovers, menus and listboxes. Not
+ * tooltips, nor a hover card marked `data-escape-passthrough` — those never
+ * take focus or close on Escape, so deferring to them would leave Escape dead.
+ */
+const ESCAPE_OVERLAY =
+  '[role="dialog"]:not([data-escape-passthrough]), [role="alertdialog"], [role="menu"], [role="listbox"]'
+
+/**
  * An open dialog, menu or popover owns Escape: it closes that first, and only
  * an Escape with nothing over the canvas lets the isolated object go.
  */
 export function escapeBelongsToOverlay(event: KeyboardEvent): boolean {
   if (event.defaultPrevented) return true
   const target = event.target as Element | null
-  const overlay =
-    '[role="dialog"], [role="alertdialog"], [role="menu"], [role="listbox"], [data-radix-popper-content-wrapper]'
-  if (target?.closest?.(overlay)) return true
-  return document.querySelector(overlay) !== null
+  if (target?.closest?.(ESCAPE_OVERLAY)) return true
+  return document.querySelector(ESCAPE_OVERLAY) !== null
 }
 
 /**

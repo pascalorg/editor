@@ -216,6 +216,8 @@ export function PaintModePreviewRow({
       <PopoverContent
         align="start"
         className={`rounded-[14px] p-2.5 ${shown.current.length > 1 ? 'w-[380px]' : 'w-[200px]'}`}
+        // A hover card, never focused: Escape is not its to take.
+        data-escape-passthrough=""
         onCloseAutoFocus={(event) => event.preventDefault()}
         onOpenAutoFocus={(event) => event.preventDefault()}
         onPointerEnter={() => schedule(shown.current, 0)}

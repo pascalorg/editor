@@ -172,17 +172,19 @@ export function MaterialPicker({
                   {item.label}
                 </span>
               </button>
-              {/* Hover / focus actions over the swatch: use it, or open it in the preview. */}
+              {/* Hover / focus actions over the swatch: use it, or open it in the preview. They take
+                  clicks only while shown (a hovering pointer or keyboard focus), so a tap on a touch
+                  screen, or a click before they appear, reaches the tile and uses the material. */}
               <div className="pointer-events-none absolute inset-x-1.5 top-1.5 flex aspect-square flex-col items-center justify-center gap-1 opacity-0 transition-opacity duration-200 ease-out group-focus-within/tile:opacity-100 group-hover/tile:opacity-100">
                 <button
-                  className="pointer-events-auto w-[min(100%,4.5rem)] translate-y-1 rounded-full bg-white/95 px-2 py-0.5 font-medium text-[10.5px] text-neutral-900 shadow-sm transition-[transform,background-color] duration-200 ease-out hover:bg-white group-hover/tile:translate-y-0 group-focus-within/tile:translate-y-0"
+                  className="pointer-events-none w-[min(100%,4.5rem)] translate-y-1 rounded-full group-focus-within/tile:pointer-events-auto group-hover/tile:pointer-events-auto bg-white/95 px-2 py-0.5 font-medium text-[10.5px] text-neutral-900 shadow-sm transition-[transform,background-color] duration-200 ease-out hover:bg-white group-hover/tile:translate-y-0 group-focus-within/tile:translate-y-0"
                   onClick={use}
                   type="button"
                 >
                   Use
                 </button>
                 <button
-                  className="pointer-events-auto w-[min(100%,4.5rem)] translate-y-1 rounded-full bg-black/55 px-2 py-0.5 font-medium text-[10.5px] text-white shadow-sm backdrop-blur transition-[transform,background-color] delay-[25ms] duration-200 ease-out hover:bg-black/75 group-hover/tile:translate-y-0 group-focus-within/tile:translate-y-0"
+                  className="pointer-events-none w-[min(100%,4.5rem)] translate-y-1 rounded-full group-focus-within/tile:pointer-events-auto group-hover/tile:pointer-events-auto bg-black/55 px-2 py-0.5 font-medium text-[10.5px] text-white shadow-sm backdrop-blur transition-[transform,background-color] delay-[25ms] duration-200 ease-out hover:bg-black/75 group-hover/tile:translate-y-0 group-focus-within/tile:translate-y-0"
                   onClick={() => {
                     triggerSFX('sfx:menu-click')
                     setPreviewItem(item)

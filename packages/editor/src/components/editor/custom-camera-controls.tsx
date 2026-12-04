@@ -1553,11 +1553,12 @@ export const CustomCameraControls = ({
   // biome-ignore lint/correctness/useExhaustiveDependencies: each view request re-frames, even for the same view
   useEffect(() => {
     const control = controls.current
-    if (isFirstPersonMode || !control) return
     if (paintIsolationTarget === null) {
+      // Let go of the saved pose even while walking: kept, it would land on
+      // the camera later, when first person ends.
       const restore = paintIsolationRestore.current
       paintIsolationRestore.current = null
-      if (!restore) return
+      if (!restore || isFirstPersonMode || !control) return
       // The isolation fit zooms an orthographic camera: put the zoom back too.
       if (control.camera.zoom !== restore.zoom) control.zoomTo(restore.zoom, true)
       control.setLookAt(
@@ -1571,6 +1572,7 @@ export const CustomCameraControls = ({
       )
       return
     }
+    if (isFirstPersonMode || !control) return
     if (!paintIsolationRestore.current) {
       const position = new Vector3()
       const target = new Vector3()
