@@ -534,7 +534,11 @@ test.each([
   expect(isWallInitialBuildActive()).toBe(false)
   runWallBuildFrame()
   expect(stats().wallsConsumedThisFrame).toBe(8)
-  expect(stats().neighbourEnqueues).toBeGreaterThan(0)
+  // A later wave must not enqueue the walls the previous wave already built.
+  if (interaction !== 'override') expect(stats().neighbourEnqueues).toBe(0)
+  for (let frame = 0; frame < 5; frame++) runWallBuildFrame()
+  expect(stats().firstBuilds).toBe(20)
+  expect(getPendingWallRebuildCount()).toBe(0)
 })
 
 test('opening completion can re-dirty a parent; initial build waits for pending neighbours after dirty drains', () => {

@@ -18,8 +18,8 @@ import {
   type WallSlabSupport,
   type ZoneNode,
 } from '@pascal-app/core'
-import { timeSpan, WallCutout, WallSystem } from '@pascal-app/viewer'
-import { useFrame } from '@react-three/fiber'
+import { pendingPerfWork, timeSpan, WallCutout, WallSystem } from '@pascal-app/viewer'
+import { useFrame, useThree } from '@react-three/fiber'
 import { useEffect, useSyncExternalStore } from 'react'
 import { curtainWallGeometryAdapter } from './curtain-wall-adapter'
 import { getWallMaterialsResolver, subscribeWallMaterialsResolver } from './materials-resolver'
@@ -508,7 +508,16 @@ function effectiveWall(wall: WallNode): WallNode {
   return effective
 }
 
+const pendingTreatment = pendingPerfWork('wall-treatment-levels')
+const pendingTreatmentLevels = new Set<string>()
+let treatmentWork: Generator<void> | undefined
+let treatmentWorkInputs: readonly unknown[] = []
+
 export function resetWallTreatmentLevels(): void {
+  pendingTreatment.set(false)
+  treatmentWork = undefined
+  treatmentWorkInputs = []
+  pendingTreatmentLevels.clear()
   levelInputs.clear()
   effectiveWalls = new WeakMap()
   previousNodes = undefined
@@ -517,23 +526,55 @@ export function resetWallTreatmentLevels(): void {
   useWallTreatmentLevelData.setState({ byLevelId: new Map() })
 }
 
+/** Synchronous settlement for headless callers. The viewer advances the same work in slices. */
 export function updateWallTreatmentLevels(): void {
-  const { dirtyNodes, nodes } = useScene.getState()
+  advanceWallTreatmentLevels(Infinity)
+}
+
+/** Returns true while treatment data still needs another frame. */
+export function advanceWallTreatmentLevels(budgetMs = 4): boolean {
+  const inputs = [
+    useScene.getState().nodes,
+    useLiveNodeOverrides.getState().overrides,
+    useLiveTerrain.getState(),
+  ]
+  const changed = inputs.some((input, index) => input !== treatmentWorkInputs[index])
+  if (!treatmentWork && !changed) return false
+  if (!treatmentWork || changed) {
+    treatmentWork = wallTreatmentWork()
+    treatmentWorkInputs = inputs
+  }
+  const startedAt = performance.now()
+  do {
+    if (treatmentWork.next().done) {
+      treatmentWork = undefined
+      pendingTreatment.set(false)
+      return false
+    }
+  } while (performance.now() - startedAt < budgetMs)
+  pendingTreatment.set(true)
+  return true
+}
+
+function* wallTreatmentWork(): Generator<void> {
+  const { dirtyNodes: currentDirty, nodes } = useScene.getState()
+  const dirtyNodes = new Set(currentDirty)
   const { overrides } = useLiveNodeOverrides.getState()
-  const dirtyLevelIds = new Set<string>()
+  const dirtyLevelIds = new Set([...levelInputs.keys(), ...pendingTreatmentLevels])
   for (const id of dirtyNodes) {
     const node = nodes[id]
     if (node?.type === 'wall' && node.parentId) dirtyLevelIds.add(node.parentId)
     else if (node?.type === 'level') dirtyLevelIds.add(node.id)
   }
 
-  // Removed walls and cleared overrides can leave no dirty wall to identify their old level.
+  // Include unmounted levels on input changes so a later mount needs no repeated storey scan.
   if (nodes !== previousNodes || overrides !== previousOverrides) {
-    for (const levelId of levelInputs.keys()) dirtyLevelIds.add(levelId)
+    for (const level of queryNodes(nodes, { type: 'level' })) dirtyLevelIds.add(level.id)
     previousNodes = nodes
     previousOverrides = overrides
   }
 
+  for (const id of dirtyLevelIds) pendingTreatmentLevels.add(id)
   const terrain = useLiveTerrain.getState()
   const ancestors = dirtyLevelIds.size
     ? queryNodes(nodes, { type: ['site', 'building', 'level'] })
@@ -541,6 +582,7 @@ export function updateWallTreatmentLevels(): void {
   for (const levelId of dirtyLevelIds) {
     const level = nodes[levelId as AnyNodeId]
     if (level?.type !== 'level') {
+      pendingTreatmentLevels.delete(levelId)
       levelInputs.delete(levelId)
       clearWallTreatmentMiterCache(levelId)
       useWallTreatmentLevelData.getState().removeLevelData(levelId)
@@ -573,7 +615,10 @@ export function updateWallTreatmentLevels(): void {
       previous.supportInputs.length === supportInputs.length &&
       supportInputs.every((input, i) => input === previous.supportInputs[i])
     const sameTerrain = previous?.terrain === terrain
-    if (sameWalls && sameSupportInputs && sameTerrain) continue
+    if (sameWalls && sameSupportInputs && sameTerrain) {
+      pendingTreatmentLevels.delete(levelId)
+      continue
+    }
 
     const sameAncestors =
       previous !== undefined && sameAncestorSupport(previous.ancestors, ancestors)
@@ -587,6 +632,7 @@ export function updateWallTreatmentLevels(): void {
     const supports = new Map<WallNode['id'], WallSlabSupport>()
     let anySupportRecomputed = !previous || walls.length !== previous.walls.length
     for (const wall of walls) {
+      yield
       wallById.set(wall.id, wall)
       const prevWall = previous?.wallById.get(wall.id)
       const prevSupport = prevWall === wall ? previous?.supports.get(wall.id) : undefined
@@ -623,6 +669,7 @@ export function updateWallTreatmentLevels(): void {
         : JSON.stringify(
             [...supports].map(([id, support]) => [id, support.elevation, support.faceDatum]),
           )
+    yield
     levelInputs.set(levelId, {
       walls,
       wallById,
@@ -637,6 +684,7 @@ export function updateWallTreatmentLevels(): void {
       supports,
       terrain,
     })
+    pendingTreatmentLevels.delete(levelId)
     if (sameWalls && previous?.supportKey === supportKey) continue
 
     timeSpan('wall-treatment-level', () => {
@@ -648,8 +696,11 @@ export function updateWallTreatmentLevels(): void {
 }
 
 const WallTreatmentMiterSystem = () => {
+  const invalidate = useThree((state) => state.invalidate)
   useEffect(() => resetWallTreatmentLevels, [])
-  useFrame(updateWallTreatmentLevels, -1)
+  useFrame(() => {
+    if (advanceWallTreatmentLevels()) invalidate()
+  }, -1)
 
   return null
 }

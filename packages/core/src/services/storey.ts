@@ -16,6 +16,7 @@ import {
 } from '../systems/slab/slab-support'
 import { getWallChordFractionAt } from '../systems/wall/wall-curve'
 import { resolveWallTop } from '../systems/wall/wall-top'
+import { CoveringSlabIndex } from './covering-slab-index'
 import { DEFAULT_LEVEL_HEIGHT } from './level-height'
 
 /**
@@ -359,6 +360,7 @@ type CoveringSlabContext = {
   floorToFloorHeight: number
   /** Non-recessed slab children of the level above. */
   slabs: SlabNode[]
+  slabIndex: CoveringSlabIndex
   slabBounds: Array<readonly [number, number, number, number]>
   planeHeight: number
   footprintPlanes: Array<{ slab: SlabNode; top: number }>
@@ -457,6 +459,7 @@ function resolveCoveringSlabContext(
     floorToFloorHeight,
     planeHeight: authoredHeight,
     slabs,
+    slabIndex: new CoveringSlabIndex(slabs),
     slabBounds,
     footprintPlanes: footprints.map(({ slab, lift }) => ({
       slab,
@@ -629,7 +632,8 @@ export function getWallCoveringSlabs(
 ): Array<{ slab: SlabNode; underside: number; top: number }> {
   const context = resolveCoveringSlabContext(levelId, nodes)
   if (!context) return []
-  return context.slabs
+  return context.slabIndex
+    .query(wall)
     .filter((slab) => wallOverlapsSlabFootprint(wall, slab.polygon, slab.holes))
     .map((slab) => ({
       slab,
@@ -659,7 +663,7 @@ function wallPlaneTop(
   let plane = footprints.length
     ? Math.max(...footprints.map(({ top }) => top))
     : context.planeHeight
-  for (const slab of context.slabs) {
+  for (const slab of context.slabIndex.query(wall)) {
     const underside = coveringUndersideY(context.floorToFloorHeight, slab)
     if (underside >= plane) continue
     if (!wallOverlapsSlabFootprint(wall, slab.polygon, slab.holes)) continue

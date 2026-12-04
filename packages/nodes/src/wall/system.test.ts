@@ -1,6 +1,10 @@
 import { afterEach, describe, expect, test } from 'bun:test'
 import { type AnyNodeId, useLiveNodeOverrides, useScene, type WallNode } from '@pascal-app/core'
-import { resetWallTreatmentLevels, updateWallTreatmentLevels } from './system'
+import {
+  advanceWallTreatmentLevels,
+  resetWallTreatmentLevels,
+  updateWallTreatmentLevels,
+} from './system'
 import { useWallTreatmentLevelData } from './treatment-level-data'
 
 const originalScene = useScene.getState()
@@ -191,4 +195,40 @@ describe('wall treatment frame updates', () => {
     expect(after).toEqual(before)
     expect(after?.miterDataByProud.get(0)).not.toBe(before?.miterDataByProud.get(0))
   })
+})
+
+test('treatment support settles across bounded slices and discards superseded input', () => {
+  const walls = Array.from(
+    { length: 100 },
+    (_, index) =>
+      ({
+        ...wall(`wall_slice${index}`),
+        start: [index * 4, 0],
+        end: [index * 4 + 3, 0],
+      }) as WallNode,
+  )
+  setWalls(walls)
+  const { writes, unsubscribe } = countWrites()
+  try {
+    expect(advanceWallTreatmentLevels(0)).toBe(true)
+    expect(writes).toEqual([])
+    expect(advanceWallTreatmentLevels(0)).toBe(true)
+    const changed = { ...walls[0]!, thickness: 0.4 }
+    // Geometry can drain the dirty marks while treatment work is still queued.
+    setWalls([changed, ...walls.slice(1)], [])
+    let frames = 0
+    while (advanceWallTreatmentLevels(0) && frames++ < 120) {
+      expect(writes).toEqual([])
+    }
+    expect(frames).toBeGreaterThan(90)
+    expect(frames).toBeLessThan(120)
+    expect(writes).toEqual(['level_a'])
+    expect(useWallTreatmentLevelData.getState().byLevelId.get('level_a')?.walls[0]?.thickness).toBe(
+      0.4,
+    )
+    expect(advanceWallTreatmentLevels(0)).toBe(false)
+    expect(writes).toEqual(['level_a'])
+  } finally {
+    unsubscribe()
+  }
 })

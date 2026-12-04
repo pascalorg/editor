@@ -259,3 +259,58 @@ test('work before WallSystem spends the frame budget before any indivisible buil
   runWallBuildFrame()
   expect(useScene.getState().dirtyNodes.has(walls.b.id)).toBe(false)
 })
+
+test('persistent upstream budget exhaustion cannot strand dirty walls or pending neighbours', async () => {
+  const walls = await mountedRoom()
+  useScene.getState().updateNode(walls.b.id, { thickness: 0.4 })
+  useScene.getState().markDirty(walls.b.id)
+  const rebuilt: string[] = []
+  const stop = subscribeWallRebuilds((id) => rebuilt.push(id))
+  try {
+    for (let frame = 0; frame < 12; frame++) {
+      beginFrameWork()
+      now += 9
+      runWallBuildFrame()
+      endFrameWork()
+      expect(drainStats.wallsConsumedThisFrame).toBeLessThanOrEqual(1)
+    }
+    expect(useScene.getState().dirtyNodes.has(walls.b.id)).toBe(false)
+    expect(getPendingWallRebuildCount()).toBe(0)
+    expect(rebuilt.sort()).toEqual([walls.a.id, walls.b.id, walls.c.id].sort())
+  } finally {
+    endFrameWork()
+    stop()
+  }
+})
+
+test('a progressive level invalidation rebuilds each wall once without cycling back across waves', async () => {
+  const level = LevelNode.parse({ height: 3 })
+  const walls = Array.from({ length: 80 }, (_, i) =>
+    WallNode.parse({ parentId: level.id, start: [i * 4, 0], end: [(i + 1) * 4, 0] }),
+  )
+  level.children = walls.map((wall) => wall.id)
+  useScene
+    .getState()
+    .setScene(Object.fromEntries([level, ...walls].map((node) => [node.id, node])), [level.id])
+  await Promise.resolve()
+  for (const wall of walls) {
+    const mesh = new THREE.Mesh(new THREE.BoxGeometry())
+    sceneRegistry.nodes.set(wall.id, mesh)
+    sceneRegistry.byType.wall.add(wall.id)
+    meshes.push(mesh)
+  }
+  runWallBuildFrame()
+  useScene.getState().invalidateHydration()
+  for (const wall of walls) useScene.getState().markDirty(wall.id)
+  const rebuilt: string[] = []
+  const stop = subscribeWallRebuilds((id) => rebuilt.push(id))
+  try {
+    for (let frame = 0; frame < 30; frame++) runWallBuildFrame()
+    expect(rebuilt.length).toBe(walls.length)
+    expect(new Set(rebuilt).size).toBe(walls.length)
+    expect(getPendingWallRebuildCount()).toBe(0)
+    expect(walls.some((wall) => useScene.getState().dirtyNodes.has(wall.id))).toBe(false)
+  } finally {
+    stop()
+  }
+})

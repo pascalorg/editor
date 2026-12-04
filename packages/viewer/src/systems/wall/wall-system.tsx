@@ -3,7 +3,6 @@ import {
   type AnyNodeId,
   buildWallFinishLayout,
   containsPoint,
-  getAdjacentWallIds,
   getEffectiveNode,
   getOpeningWallCut,
   getWallFaceOffsets,
@@ -33,7 +32,11 @@ import { registerPerfPendingReader } from '../../lib/perf-pending-work'
 import { timeSpan } from '../../lib/perf-tracks'
 import { isRevealWaiting } from '../../lib/reveal-pending'
 import { cornerFrameStale } from '../window/corner-frame'
-import { clearLevelMiterCache, getCachedLevelMiters } from './level-miter-cache'
+import {
+  clearLevelMiterCache,
+  getCachedLevelMiters,
+  getMiterAdjacentWallIds,
+} from './level-miter-cache'
 import {
   drainStats,
   endInitialBuild,
@@ -85,6 +88,11 @@ const HEAVY_WALL_OPENINGS = 6
 let lastWallDirtyAtMs = 0
 let unmountedFrames = 0
 let stalledHydrationToken: object | null = null
+let budgetStarved = false
+const rebuiltInWave = new Set<string>()
+let deferredDirtyWalls = new Set<string>()
+let waveNodes: object | undefined
+let waveOverrides: object | undefined
 
 function wallRebuildExitReason(
   wallId: string,
@@ -92,8 +100,12 @@ function wallRebuildExitReason(
   rebuiltThisFrame: number,
   elapsedMs: number,
   initialBuild = false,
+  allowProgress = false,
 ): 'cap' | 'budget' | 'heavy' | null {
   if (!initialBuild && rebuiltThisFrame >= MAX_WALL_REBUILDS_PER_FRAME) return 'cap'
+  // A producer earlier in the frame must not deny this queue every frame.
+  // After a budget-only stall, admit one indivisible build before yielding again.
+  if (allowProgress && rebuiltThisFrame === 0) return null
   if (elapsedMs >= WALL_PROGRESSIVE_TIME_BUDGET_MS) return 'budget'
   if (rebuiltThisFrame === 0) return null
   const wall = nodes[wallId as AnyNodeId]
@@ -166,6 +178,14 @@ export const WallSystem = ({ geometryAdapter }: { geometryAdapter?: WallGeometry
   useEffect(
     () => () => {
       clearLevelMiterCache()
+      levelWallInputs.clear()
+      levelWallNodes = undefined
+      levelWallOverrides = undefined
+      rebuiltInWave.clear()
+      deferredDirtyWalls.clear()
+      waveNodes = undefined
+      waveOverrides = undefined
+      budgetStarved = false
       zoneFinishRecords.clear()
       zoneFinishNodes = null
       levelZones.clear()
@@ -184,10 +204,15 @@ export function runWallBuildFrame(geometryAdapter?: WallGeometryAdapter) {
     unmountedFrames = 0
     stalledHydrationToken = token
     wallBuildCosts.clear()
+    budgetStarved = false
+    rebuiltInWave.clear()
+    deferredDirtyWalls.clear()
   }
   drainStats.wallsConsumedThisFrame = 0
   try {
-    consumeWallBuildFrame(initialBuild, frameWorkStartedAt(), geometryAdapter)
+    const allowProgress = budgetStarved
+    budgetStarved = false
+    consumeWallBuildFrame(initialBuild, frameWorkStartedAt(), geometryAdapter, allowProgress)
   } finally {
     publishWallDrainStats()
   }
@@ -278,6 +303,7 @@ function consumeWallBuildFrame(
   initialBuild: boolean,
   rebuildFrameStartedAt: number,
   geometryAdapter?: WallGeometryAdapter,
+  allowProgress = false,
 ) {
   markWallsForZoneFinishChanges()
   const clearDirty = useScene.getState().clearDirty
@@ -333,6 +359,21 @@ function consumeWallBuildFrame(
     })
   }
 
+  // Keep a completed wall out of later waves of this same input snapshot.
+  // New dirty arrivals or changed preview/document inputs start a fresh wave.
+  const overrides = useLiveNodeOverrides.getState().overrides
+  const currentDirtyWalls = new Set<string>()
+  for (const ids of dirtyWallsByLevel.values()) for (const id of ids) currentDirtyWalls.add(id)
+  if (
+    nodes !== waveNodes ||
+    overrides !== waveOverrides ||
+    [...currentDirtyWalls].some((id) => !deferredDirtyWalls.has(id))
+  )
+    rebuiltInWave.clear()
+  waveNodes = nodes
+  waveOverrides = overrides
+  deferredDirtyWalls = currentDirtyWalls
+
   const hasDirtyWalls = dirtyWallCount > unmountedWallCount
   if (hasDirtyWalls) {
     lastWallDirtyAtMs = now
@@ -365,6 +406,7 @@ function consumeWallBuildFrame(
             rebuiltWallsThisFrame,
             performance.now() - rebuildFrameStartedAt,
             initialBuild,
+            allowProgress,
           )
         : null
       if (exitReason) {
@@ -383,6 +425,8 @@ function consumeWallBuildFrame(
           },
         )
         wallBuildCosts.set(wallId, performance.now() - buildStartedAt)
+        rebuiltInWave.add(wallId)
+        deferredDirtyWalls.delete(wallId)
         clearDirty(wallId as AnyNodeId)
         if (pendingAdjacentByLevel.get(levelId)?.delete(wallId)) drainStats.pendingNeighbours--
         notifyWallRebuilt(wallId, roomShape ?? false)
@@ -414,13 +458,14 @@ function consumeWallBuildFrame(
     // Only subsequent invalidations need the adjacency scan and trailing flush.
     // Adjacent walls sharing junctions — *defer* during active drag
     // (dirty arrived this frame), flush on the trailing edge.
-    const adjacentWallIds = getAdjacentWallIds(levelWalls, rebuiltWallIds)
+    const adjacentWallIds = getMiterAdjacentWallIds(miterData, rebuiltWallIds)
     let pending = pendingAdjacentByLevel.get(levelId)
     if (!pending) {
       pending = new Set()
       pendingAdjacentByLevel.set(levelId, pending)
     }
     for (const wallId of adjacentWallIds) {
+      if (rebuiltInWave.has(wallId)) continue
       if (!(dirtyWallIds.has(wallId) || pending.has(wallId))) {
         pending.add(wallId)
         drainStats.pendingNeighbours++
@@ -449,6 +494,7 @@ function consumeWallBuildFrame(
           rebuiltAdjacentThisFrame,
           performance.now() - rebuildFrameStartedAt,
           initialBuild,
+          allowProgress,
         )
         if (exitReason) {
           deferAdjacentRebuilds = true
@@ -466,6 +512,8 @@ function consumeWallBuildFrame(
             },
           )
           wallBuildCosts.set(wallId, performance.now() - buildStartedAt)
+          rebuiltInWave.add(wallId)
+          deferredDirtyWalls.delete(wallId)
           notifyWallRebuilt(wallId, roomShape ?? false)
           drainStats.wallsConsumedThisFrame++
           if (initiallyBuiltWalls.has(wallId)) drainStats.reinvalidationBuilds++
@@ -502,6 +550,7 @@ function consumeWallBuildFrame(
       useScene.getState().invalidateHydration()
     }
   } else unmountedFrames = 0
+  budgetStarved = exitReason === 'budget' && drainStats.wallsConsumedThisFrame === 0
   if (exitReason === 'budget') drainStats.budgetExits++
   else if (exitReason === 'heavy') drainStats.heavyExits++
   else if (exitReason === 'cap') drainStats.capExits++
@@ -530,8 +579,20 @@ function getEffectiveWall(wall: WallNode): WallNode {
  * merged in so miters compute against the cursor-driven positions
  * (not the pre-drag scene state).
  */
+const levelWallInputs = new Map<string, WallNode[]>()
+let levelWallNodes: object | undefined
+let levelWallOverrides: object | undefined
+
 function getLevelWalls(levelId: string): WallNode[] {
   const { nodes } = useScene.getState()
+  const overrides = useLiveNodeOverrides.getState().overrides
+  if (nodes !== levelWallNodes || overrides !== levelWallOverrides) {
+    levelWallInputs.clear()
+    levelWallNodes = nodes
+    levelWallOverrides = overrides
+  }
+  const cached = levelWallInputs.get(levelId)
+  if (cached) return cached
   const level = nodes[levelId as AnyNodeId]
 
   if (level?.type !== 'level') return []
@@ -544,6 +605,7 @@ function getLevelWalls(levelId: string): WallNode[] {
     }
   }
 
+  levelWallInputs.set(levelId, walls)
   return walls
 }
 
