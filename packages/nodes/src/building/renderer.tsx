@@ -1,7 +1,7 @@
 'use client'
 
 import { type BuildingNode, useRegistry } from '@pascal-app/core'
-import { NodeRenderer, useNodeEvents } from '@pascal-app/viewer'
+import { NodeChildren, useNodeEvents } from '@pascal-app/viewer'
 import { useRef } from 'react'
 import type { Group } from 'three'
 
@@ -19,9 +19,7 @@ export const BuildingRenderer = ({ node }: { node: BuildingNode }) => {
       visible={node.visible !== false}
       {...handlers}
     >
-      {(node.children ?? []).map((childId) => (
-        <NodeRenderer key={childId} nodeId={childId} />
-      ))}
+      <NodeChildren ids={node.children ?? []} />
     </group>
   )
 }

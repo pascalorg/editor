@@ -1,6 +1,7 @@
 import { sceneRegistry, useScene } from '@pascal-app/core'
 import * as THREE from 'three'
 import {
+  attribute,
   batchIndirectIndex,
   instanceIndex,
   ivec2,
@@ -226,7 +227,8 @@ export function renderIdBuffer(
       isBatchedMesh?: boolean
       maxInstanceCount?: number
     }
-    const multi = instances.isInstancedMesh || instances.isBatchedMesh
+    const merged = object.userData.compilerMerged === true
+    const multi = instances.isInstancedMesh || instances.isBatchedMesh || merged
     const key = `${source.side}|${from.wireframe === true}|${keyOf(from.positionNode)}|${keyOf(from.maskNode)}|${keyOf(source.clippingPlanes)}:${source.clipIntersection}|${cut ? `${source.alphaTest}:${source.opacity}:${keyOf(from.map)}:${keyOf(from.alphaMap)}` : '-'}|${multi ? object.uuid : ''}`
     const cached = materials.get(key)
     if (cached) return cached
@@ -254,7 +256,11 @@ export function renderIdBuffer(
     if (multi) {
       const count = Math.max(
         1,
-        instances.isInstancedMesh ? instances.count : (instances.maxInstanceCount ?? 0),
+        merged
+          ? object.userData.nodeIds.length
+          : instances.isInstancedMesh
+            ? instances.count
+            : (instances.maxInstanceCount ?? 0),
       )
       const textureWidth = Math.min(1024, count)
       const data = new Float32Array(textureWidth * Math.ceil(count / textureWidth) * 4)
@@ -268,7 +274,11 @@ export function renderIdBuffer(
       )
       ids.needsUpdate = true
       textures.push(ids)
-      const at = instances.isBatchedMesh ? batchIndirectIndex : instanceIndex
+      const at = merged
+        ? attribute('pascalEntity', 'float').toInt()
+        : instances.isBatchedMesh
+          ? batchIndirectIndex.toInt()
+          : instanceIndex.toInt()
       material.outputNode = vec4(
         textureLoad(ids, ivec2(at.mod(textureWidth).toInt(), at.div(textureWidth).toInt())).r,
         positionWorld,

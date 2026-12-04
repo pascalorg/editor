@@ -3,6 +3,9 @@
  * Imports no React and no editor code.
  */
 
+export { CompilerIdentityTable } from './compiler/identity'
+export { RenderCompiler } from './compiler/render-compiler'
+export type { CompilerPatch, CompilerPrimitive, CompilerSlot } from './compiler/types'
 export { createEngineFrameClock, type EngineFrameClock } from './frame-clock'
 export {
   DEFAULT_MAX_FPS,

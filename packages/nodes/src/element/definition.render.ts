@@ -2,9 +2,11 @@ import { ELEMENT_CLASSES, ElementNode, ElementTypeNode } from '@pascal-app/core'
 import { elementFrame } from '@pascal-app/core/procedural-items'
 import type { NodeRenderDefinition } from '../definition-contributions'
 import { staticBatchable } from '../shared/node-batch/batchable'
+import { resolveRecipeDependencies } from '../shared/recipe-dependencies'
 import { renderPlainGeometry } from '../shared/render-plain-geometry'
 import { elementClassAt } from './capabilities'
 import { buildElementFloorplan } from './floorplan'
+import type { ElementGeometryDeps } from './plain-geometry'
 import { buildPlainElementGeometry } from './plain-geometry'
 
 /** The element's level when it is contained directly in one, else undefined. */
@@ -52,6 +54,11 @@ export const elementRenderDefinition: NodeRenderDefinition<typeof ElementNode> &
     },
   },
   floorplan: buildElementFloorplan,
+  compiledGeometry: {
+    build: (input) =>
+      buildPlainElementGeometry({ ...input, deps: input.deps as ElementGeometryDeps }),
+    dependencies: resolveRecipeDependencies,
+  },
   geometry: renderPlainGeometry((input) =>
     buildPlainElementGeometry({ ...input, node: input.node as ElementNode }),
   ),

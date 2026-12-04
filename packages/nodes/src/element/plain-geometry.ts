@@ -159,6 +159,7 @@ export const buildPlainElementGeometry: PlainGeometryBuilder<ElementNode, Elemen
               geometryMetadata: {
                 ...sourcePart.geometryMetadata,
                 geometryHash: hash,
+                sourcePartId: sourcePart.partId,
                 // Export extracts buffers before instancing; Float32 instance poses lose this precision.
                 sourceLocalMatrix,
               },

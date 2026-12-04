@@ -4,6 +4,7 @@ import {
   type AnimationEffect,
   type AnyNodeId,
   deriveSlotId,
+  type GeometryContext,
   getScaledDimensions,
   type Interactive,
   type ItemNode,
@@ -56,7 +57,7 @@ import {
   useState,
 } from 'react'
 import type { AnimationAction, AnimationClip, Group, Material, Mesh, Object3D } from 'three'
-import { MathUtils, Texture } from 'three'
+import { MathUtils, Texture, Group as ThreeGroup } from 'three'
 import { DRACOLoader } from 'three/examples/jsm/loaders/DRACOLoader.js'
 import type { GLTF } from 'three/examples/jsm/loaders/GLTFLoader.js'
 import { positionLocal, smoothstep, time } from 'three/tsl'
@@ -937,3 +938,75 @@ export const ScriptedModel = ({
 }) => <ModelWithRetry events={false} key={view.asset.src} node={view} setSettled={setSettled} />
 
 export default ItemRenderer
+
+const compiledItemLoads = new Map<string, Promise<GLTF>>()
+
+/** Shared GLB source; only static primitives enter compiler pages. */
+export async function loadCompiledItem(
+  node: ItemNode,
+  ctx: GeometryContext,
+): Promise<Object3D | null> {
+  const appearance = ctx.extensions?.['pascal:viewer'] as {
+    renderer: unknown
+    shading: RenderShading
+    textures: boolean
+    colorPreset: ColorPreset
+  }
+  const url = resolveCdnUrl(node.asset.src)
+  if (!url) return null
+  let pending = compiledItemLoads.get(url)
+  if (!pending) {
+    const loader = new ItemGLTFLoader()
+    configureItemModelLoader(loader, appearance.renderer)
+    pending = loader.loadAsync(url)
+    compiledItemLoads.set(url, pending)
+    pending.catch(() => compiledItemLoads.delete(url))
+  }
+  const gltf = await pending
+  if (
+    gltf.animations.length ||
+    getUnavailableItemAsset(gltf) ||
+    getItemResourceFailures(gltf).length
+  )
+    return null
+  let unsupported = false
+  gltf.scene.traverse((object) => {
+    const mesh = object as Mesh & { isSkinnedMesh?: boolean }
+    if (mesh.isSkinnedMesh || mesh.morphTargetInfluences?.length) unsupported = true
+  })
+  if (unsupported) return null
+  stampItemTextureReferences(gltf as LoadedItemGltf, url)
+  const root = new ThreeGroup()
+  root.scale.fromArray(node.scale)
+  const asset = new ThreeGroup()
+  asset.position.fromArray(node.asset.offset ?? [0, 0, 0])
+  asset.rotation.fromArray([...(node.asset.rotation ?? [0, 0, 0]), 'XYZ'])
+  asset.scale.fromArray(node.asset.scale ?? [1, 1, 1])
+  root.add(asset)
+  const scene = gltf.scene.clone(true)
+  asset.add(scene)
+  scene.traverse((object) => {
+    const mesh = object as Mesh
+    if (!mesh.isMesh) return
+    const name = typeof mesh.userData.name === 'string' ? mesh.userData.name : mesh.name
+    if (isCutterName(name) || name === 'collider') {
+      mesh.visible = false
+      return
+    }
+    const authored = Array.isArray(mesh.material) ? mesh.material : [mesh.material]
+    const slots = authored.map(getAuthoredSlotId)
+    const materials = authored.map((material, index) =>
+      resolveItemMaterial(material, slots[index]!, curatedRefFromMaterial(material), {
+        ...appearance,
+        nodeSlots: node.slots,
+        sceneMaterials: ctx.materials ?? {},
+      }),
+    )
+    mesh.material = Array.isArray(mesh.material) ? materials : materials[0]!
+    mesh.userData = { ...mesh.userData, slotId: slots }
+    mesh.castShadow = materialCastsShadow(mesh.material)
+    mesh.receiveShadow = !materials.some(isLegacyGlassMaterial)
+  })
+  root.updateMatrixWorld(true)
+  return root
+}

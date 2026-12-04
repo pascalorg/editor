@@ -18,6 +18,7 @@ import {
 import { useFrame } from '@react-three/fiber'
 import { useEffect, useRef } from 'react'
 import { FrontSide, type Group, type Material, type Mesh, type Object3D } from 'three'
+import { useViewerEngine } from '../../components/viewer/viewer-island'
 import { disposeObject3DResources } from '../../lib/dispose-object3d'
 import { applyElementGroupTransform } from '../../lib/element-group-transform'
 import {
@@ -64,6 +65,7 @@ import useViewer from '../../store/use-viewer'
  * declare `def.geometry`.
  */
 export const GeometrySystem = () => {
+  const engine = useViewerEngine()
   const clearDirty = useScene((s) => s.clearDirty)
   const shading = useViewer((s) => s.shading)
   const textures = useViewer((s) => s.textures)
@@ -187,6 +189,11 @@ export const GeometrySystem = () => {
         continue
       }
       const def = nodeRegistry.get(node.type)
+      if (engine && def?.compiledGeometry) {
+        clearDirty(id as AnyNodeId)
+        liveBuildIds.current.delete(id as AnyNodeId)
+        continue
+      }
       if (!def?.geometry) {
         liveBuildIds.current.delete(id as AnyNodeId)
         continue

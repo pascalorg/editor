@@ -17,7 +17,7 @@ import useViewer from '../store/use-viewer'
 // shape, `NodeEvent<T>` adapts the bus payload to that shape.
 type NodeByKind<K extends AnyNodeType> = Extract<AnyNode, { type: K }>
 
-export function useNodeEvents<K extends AnyNodeType>(node: NodeByKind<K>, type: K) {
+export function createNodeEventHandlers<K extends AnyNodeType>(node: NodeByKind<K>, type: K) {
   const emit = (suffix: EventSuffix, e: ThreeEvent<PointerEvent>) => {
     const eventKey = `${type}:${suffix}` as `${K}:${EventSuffix}`
     const localPoint = e.object.worldToLocal(e.point.clone())
@@ -117,3 +117,5 @@ export function useNodeEvents<K extends AnyNodeType>(node: NodeByKind<K>, type: 
     },
   }
 }
+
+export const useNodeEvents = createNodeEventHandlers

@@ -24,6 +24,7 @@ import { useEffect, useMemo, useRef } from 'react'
 import { Vector3 } from 'three'
 import { selectionClickAllowed } from '../../lib/pointer-gesture'
 import useViewer from '../../store/use-viewer'
+import { useViewerEngine } from './viewer-island'
 
 const tempWorldPos = new Vector3()
 
@@ -453,6 +454,9 @@ const PointerMissedHandler = ({
 
 /** Fills the outline's object lists; reruns only when the outlined ids or their nodes change. */
 export const OutlinerSync = () => {
+  const engine = useViewerEngine()
+  const selectedSubId = useViewer((s) => s.selectedSubId)
+  const hoveredSubId = useViewer((s) => s.hoveredSubId)
   const selection = useViewer((s) => s.selection)
   const externalSelectedIds = useViewer((s) => s.externalSelectedIds)
   const hoveredId = useViewer((s) => s.hoveredId)
@@ -483,8 +487,13 @@ export const OutlinerSync = () => {
     for (const id of new Set([...selection.selectedIds, ...externalSelectedIds])) {
       const node = nodes[id as AnyNodeId]
       if (node?.type === 'slab') continue
-      const obj = sceneRegistry.nodes.get(id)
-      if (obj) outliner.selectedObjects.push(obj)
+      const compiled =
+        engine?.compiler.outline(selectedSubId?.startsWith(id) ? selectedSubId : id) ?? []
+      if (compiled.length) outliner.selectedObjects.push(...compiled)
+      else {
+        const obj = sceneRegistry.nodes.get(id)
+        if (obj) outliner.selectedObjects.push(obj)
+      }
     }
 
     // Sync hovered objects, then the ones a chat chip points at (Point and ask).
@@ -492,8 +501,12 @@ export const OutlinerSync = () => {
     if (hoveredId) {
       const hoveredNode = nodes[hoveredId as AnyNodeId]
       if (hoveredNode?.type !== 'slab') {
-        const obj = sceneRegistry.nodes.get(hoveredId)
-        if (obj) outliner.hoveredObjects.push(obj)
+        const compiled = engine?.compiler.outline(hoveredSubId ?? hoveredId) ?? []
+        if (compiled.length) outliner.hoveredObjects.push(...compiled)
+        else {
+          const obj = sceneRegistry.nodes.get(hoveredId)
+          if (obj) outliner.hoveredObjects.push(obj)
+        }
       }
     }
     for (const id of new Set(pointedIds)) {
@@ -501,7 +514,18 @@ export const OutlinerSync = () => {
       const obj = sceneRegistry.nodes.get(id)
       if (obj && !outliner.hoveredObjects.includes(obj)) outliner.hoveredObjects.push(obj)
     }
-  }, [selection, externalSelectedIds, hoveredId, pointedIds, outliner, nodes, geometryRevision])
+  }, [
+    engine,
+    selectedSubId,
+    hoveredSubId,
+    selection,
+    externalSelectedIds,
+    hoveredId,
+    pointedIds,
+    outliner,
+    nodes,
+    geometryRevision,
+  ])
 
   return null
 }

@@ -11,6 +11,8 @@ import {
 } from '@pascal-app/core'
 import { type ComponentType, lazy, memo, Suspense, useCallback, useSyncExternalStore } from 'react'
 import { useRevealPending } from '../../systems/construction-reveal/construction-reveal'
+import { ownsCompiledNode } from '../viewer/compiler-bridge'
+import { useViewerEngine } from '../viewer/viewer-island'
 import { ParametricNodeRenderer } from './parametric-node-renderer'
 
 // Cache lazy components by their RendererSource so React.lazy isn't re-invoked
@@ -31,6 +33,12 @@ export function getRegistryRenderer(
 }
 
 export const NodeRenderer = memo(function NodeRenderer({ nodeId }: { nodeId: AnyNode['id'] }) {
+  const engine = useViewerEngine()
+  useSyncExternalStore(
+    engine?.compiler.subscribeOwnership ?? (() => () => {}),
+    engine?.compiler.readOwnership ?? (() => 0),
+    () => 0,
+  )
   const node = useNode(nodeId)
   const installedPlugins = useScene((state) => state.installedPlugins)
   // Plugins register after the first mount (async discovery). Subscribe to this
@@ -43,7 +51,7 @@ export const NodeRenderer = memo(function NodeRenderer({ nodeId }: { nodeId: Any
   const revealPending = useRevealPending(nodeId)
   if (!node || node.type === 'element-type' || revealPending) return null
   if (!isNodeKindEnabled(node.type, installedPlugins)) return null
-  if (!def) return null
+  if (!def || (engine && ownsCompiledNode(node, engine))) return null
   // Two-checkbox dispatch (see wiki/architecture/node-definitions.md):
   //  1. Custom renderer — JSX-side composition for kinds that need GLB,
   //     drei, <Html>, instancing, shader materials.

@@ -1,6 +1,7 @@
 import type { ComponentType } from 'react'
 import type { AnimationClip, BufferGeometry, Object3D, Ray } from 'three'
 import type { ZodObject, z } from 'zod'
+import type { JsonValue, PlainGeometryInput, PlainGeometryResult } from '../geometry/types'
 import type { MessageDescriptor } from '../i18n'
 import type { Frame } from '../procedural-items/spatial'
 import type { CutIntent } from '../schema/cut'
@@ -1226,6 +1227,16 @@ export type NodeDefinition<S extends ZodObject<any>> = {
    * work (animations, named-mesh material poking).
    */
   geometry?: (node: z.infer<S>, ctx: GeometryContext) => Object3D
+  /** Static asset adapter. Null leaves animated or unsupported assets on the renderer island. */
+  compiledAsset?: {
+    eligible: (node: z.infer<S>) => boolean
+    load: (node: z.infer<S>, ctx: GeometryContext) => Promise<Object3D | null>
+  }
+  /** Engine-owned rendering: pure buffer builder and a host-side dependency resolver. */
+  compiledGeometry?: {
+    build: (input: PlainGeometryInput<z.infer<S>>) => PlainGeometryResult
+    dependencies: (node: z.infer<S>, ctx: GeometryContext) => JsonValue
+  }
   /**
    * Optional GLB export animation hook for kind-owned moving parts. The
    * exporter calls this against the cloned export subtree after material/mesh

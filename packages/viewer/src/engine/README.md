@@ -14,3 +14,27 @@ Plain TypeScript runtime engine built directly on Three.js (no React, R3F, Zusta
 - **Sizing and caps.** Container resizes (debounced 100 ms) → `engine.resize()` and R3F's `size`; quality-tier `maxDpr` → `setMaxDpr()` and R3F's `dpr`; the software-renderer FPS cap → `setMaxFps()`; field telemetry → `setTelemetry()`. Resize and FPS changes keep the clock's wall-time baseline (the old limiter reset it).
 - **`?disable=draw`.** The scheduler steps on a timer and `drawScene()` draws nothing; the viewer's render phase still clears an empty 64×64 scene, as before, for headless bake parity.
 - **External loop (WebXR).** An immersive session mounts with `externalLoop` and the WebGL backend: the engine owns the renderer only, and the session drives frames through R3F as before.
+
+## Render compiler
+
+The engine owns `RenderCompiler` and its document subscription (`compileDocument`). The island
+adapter supplies registered `compiledGeometry` builders, resolved dependencies and the existing
+material policy; the compiler imports neither React nor stores. `NodeChildren` filters compiled
+nodes before creating fibers, and `NodeRenderer` declines the same ownership. Static GLB assets
+enter through `compiledAsset`; animation, skinning, morph targets and interactive assets retain
+their island renderer. Walls keep their existing system.
+
+A storey contains 32 m XZ cells. Opaque repeated hashes use bounded instanced BatchedMesh pages;
+unique shapes merge into bounded material pages. Transparent/mutable primitives remain separate.
+Addresses can own several primitive slots. `CompilerIdentityTable` provides both address-to-slot
+and slot-to-address lookup; merged pages also carry a per-vertex entity attribute for ID readback.
+Rays reject storeys/cells and instance bounds before querying a lazy, shared geometry BVH.
+Selection and hover use detached proxies and never change page membership.
+
+Document row patches build only the affected rows. All affected pages are prepared before their
+geometry and identity publish together; revision mismatches are rejected. Previews write matrices.
+A unique shape starts a drag by masking its merged index range and allocating a one-instance
+preview; subsequent drag frames update only that instance matrix. Ending the preview restores the
+range. Commits rebuild bounded pages in the old/new cells. Floor presentation offsets are applied
+to storey containers independently of semantic transforms. Workers and progressive upload are not
+part of this synchronous compiler.

@@ -37,6 +37,7 @@ import {
   timeSpan,
   tintEmissive,
   useViewer,
+  useViewerEngine,
 } from '@pascal-app/viewer'
 import {
   type SelectionModifierKeys,
@@ -2375,6 +2376,9 @@ const SelectionMaterialSync = () => {
 }
 
 const EditorOutlinerSync = () => {
+  const engine = useViewerEngine()
+  const selectedSubId = useViewer((s) => s.selectedSubId)
+  const hoveredSubId = useViewer((s) => s.hoveredSubId)
   const phase = useEditor((s) => s.phase)
   const selection = useViewer((s) => s.selection)
   const previewSelectedIds = useViewer((s) => s.previewSelectedIds)
@@ -2420,8 +2424,13 @@ const EditorOutlinerSync = () => {
     for (const id of idsToHighlight) {
       const node = nodes[id as AnyNodeId]
       if (!(node && isSelectionHighlightEnabled(node.type))) continue
-      const obj = sceneRegistry.nodes.get(id)
-      if (obj?.parent) outliner.selectedObjects.push(obj)
+      const compiled =
+        engine?.compiler.outline(selectedSubId?.startsWith(id) ? selectedSubId : id) ?? []
+      if (compiled.length) outliner.selectedObjects.push(...compiled)
+      else {
+        const obj = sceneRegistry.nodes.get(id)
+        if (obj?.parent) outliner.selectedObjects.push(obj)
+      }
     }
 
     outliner.hoveredObjects.length = 0
@@ -2439,7 +2448,9 @@ const EditorOutlinerSync = () => {
             hoveredNode.type === 'roof-segment'
               ? (getHoveredRoofSegmentOutlineProxy(hoveredId) ?? sceneRegistry.nodes.get(hoveredId))
               : sceneRegistry.nodes.get(hoveredId)
-          if (obj?.parent) outliner.hoveredObjects.push(obj)
+          const compiled = engine?.compiler.outline(hoveredSubId ?? hoveredId) ?? []
+          if (compiled.length) outliner.hoveredObjects.push(...compiled)
+          else if (obj?.parent) outliner.hoveredObjects.push(obj)
         }
       }
     }
@@ -2453,6 +2464,9 @@ const EditorOutlinerSync = () => {
     outliner,
     nodes,
     paintOutline,
+    engine,
+    selectedSubId,
+    hoveredSubId,
   ])
 
   return null
