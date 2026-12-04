@@ -1,3 +1,4 @@
+import '@pascal-app/core/worker-scope'
 import {
   type AnyNodeId,
   calculateLevelMiters,

@@ -130,7 +130,10 @@ export class RenderCompiler {
   private readonly pickingSuppressions = new Map<string, number>()
   private revision: Revision = { epoch: '', sequence: 0 }
   private nextPage = 0
-  workers?: { run(input: PageWorkerRequest): Promise<PageWorkerOutput> }
+  workers?: {
+    readonly available?: boolean
+    run(input: PageWorkerRequest): Promise<PageWorkerOutput>
+  }
 
   constructor(readonly root: Group) {
     root.raycast = (raycaster, hits) => {
@@ -397,7 +400,7 @@ export class RenderCompiler {
 
   async applyAsync(patch: CompilerPatch, yieldUpload?: () => Promise<void>): Promise<boolean> {
     const workers = this.workers
-    if (!workers) return this.apply(patch)
+    if (!workers || workers.available === false) return this.apply(patch)
     const changed = this.stagePatch(patch)
     if (!changed) return false
     const shapes = new Map<string, CompilerPrimitive>()

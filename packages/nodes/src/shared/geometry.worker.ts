@@ -1,3 +1,4 @@
+import '@pascal-app/core/worker-scope'
 import {
   createDocumentWorkerHandler,
   type DocumentWorkerMessage,

@@ -11,6 +11,7 @@ export interface DocumentWorkerPort {
   terminate(): void
 }
 export type DocumentWorkerMessage<I> =
+  | { kind: 'hello' }
   | { kind: 'begin'; snapshot: Omit<SceneSnapshot, 'nodes'> }
   | { kind: 'nodes'; nodes: AnyNode[] }
   | {
@@ -27,6 +28,8 @@ export type DocumentWorkerResult<O> = {
   output?: O
   error?: string
   reseed?: boolean
+  /** Answers `hello`: the worker script evaluated and its handler is listening. */
+  hello?: true
 }
 
 export class StaleWorkerResultError extends Error {
@@ -35,6 +38,12 @@ export class StaleWorkerResultError extends Error {
     this.name = 'StaleWorkerResultError'
   }
 }
+
+/**
+ * A worker whose script fails to evaluate may never report an `error` event (a bundler can run
+ * the entry inside a promise), so a pool that hears no `hello` in time uses the main thread.
+ */
+export const DOCUMENT_WORKER_HANDSHAKE_MS = 10_000
 
 export const documentWorkerCount = (cores = 4): number =>
   Math.max(2, Math.min(4, Math.floor(cores / 2)))
@@ -52,6 +61,9 @@ export function createDocumentWorkerHandler<I, O>(
   return (message) => {
     try {
       switch (message.kind) {
+        case 'hello':
+          send({ id: 0, revision: revision ?? { epoch: '', sequence: 0 }, hello: true }, [])
+          break
         case 'begin':
           snapshot = { ...message.snapshot, nodes: {} }
           revision = undefined
@@ -128,7 +140,7 @@ type Job<I, O> = {
 
 /** At most one job per worker is posted; queued jobs never clone a scene graph. */
 export class DocumentWorkerPool<I, O> {
-  private readonly slots: { port: DocumentWorkerPort; job?: Job<I, O> }[] = []
+  private readonly slots: { port: DocumentWorkerPort; job?: Job<I, O>; ready?: boolean }[] = []
   private readonly queue: Job<I, O>[] = []
   private nextId = 0
   private generation = 0
@@ -137,6 +149,7 @@ export class DocumentWorkerPool<I, O> {
   private stop: () => void = () => {}
   private restarts = 0
   private failure?: Error
+  private handshake?: ReturnType<typeof setTimeout>
   private readonly commits: DocumentCommit[] = []
   readonly stats = {
     postedPatches: 0,
@@ -153,6 +166,7 @@ export class DocumentWorkerPool<I, O> {
       typeof navigator === 'undefined' ? 4 : navigator.hardwareConcurrency,
     ),
     private readonly yieldTask = () => new Promise<void>((resolve) => setTimeout(resolve, 0)),
+    private readonly handshakeMs = DOCUMENT_WORKER_HANDSHAKE_MS,
   ) {
     this.stop = document.subscribe((commit) => {
       if (this.failure || this.disposed) return
@@ -181,6 +195,12 @@ export class DocumentWorkerPool<I, O> {
         slot.port.addEventListener('message', (event: MessageEvent<DocumentWorkerResult<O>>) => {
           if (!this.slots.includes(slot)) return
           const result = event.data
+          if (result.id === 0 && result.hello) {
+            slot.ready = true
+            if (this.slots.every((other) => other.ready)) clearTimeout(this.handshake)
+            this.pump()
+            return
+          }
           if (result.id === 0) {
             if (result.reseed) void this.seed()
             else this.fail(new Error(result.error ?? 'Worker hydration failed'))
@@ -206,7 +226,13 @@ export class DocumentWorkerPool<I, O> {
         }
         slot.port.addEventListener('error', fail)
         slot.port.addEventListener('messageerror', fail)
+        slot.port.postMessage({ kind: 'hello' } satisfies DocumentWorkerMessage<I>)
       }
+      // Silence is permanent (the same script fails again), so a missed handshake does not restart.
+      this.handshake = setTimeout(
+        () => this.fail(new Error('Document worker did not answer'), false),
+        this.handshakeMs,
+      )
       void this.seed()
     } catch (error) {
       this.fail(error instanceof Error ? error : new Error(String(error)))
@@ -298,7 +324,7 @@ export class DocumentWorkerPool<I, O> {
   private pump(): void {
     if (!this.seeded || this.disposed || this.failure) return
     for (const slot of this.slots) {
-      if (slot.job) continue
+      if (slot.job || !slot.ready) continue
       let job = this.queue.shift()
       while (job && !sameRevision(job.revision, this.document.revision())) {
         this.stats.rejectedResults++
@@ -316,7 +342,8 @@ export class DocumentWorkerPool<I, O> {
     }
   }
 
-  private fail(error: Error): void {
+  private fail(error: Error, restart = true): void {
+    clearTimeout(this.handshake)
     this.failure = error
     this.seeded = false
     this.generation++
@@ -328,7 +355,7 @@ export class DocumentWorkerPool<I, O> {
     }
     this.slots.length = 0
     for (const job of this.queue.splice(0)) job.reject(error)
-    if (!this.disposed && this.restarts++ === 0) {
+    if (restart && !this.disposed && this.restarts++ === 0) {
       this.failure = undefined
       this.start()
     } else this.stop()

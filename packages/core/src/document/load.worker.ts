@@ -1,3 +1,4 @@
+import './worker-scope'
 import type { AnyNode, AnyNodeId } from '../schema/types'
 import type { SceneSnapshot } from '../store/history-control'
 import { prepareSceneSnapshot } from '../store/use-scene'
@@ -27,7 +28,8 @@ function next() {
 self.onmessage = (event) => {
   try {
     const message = event.data
-    if (message.kind === 'begin') input = { ...message.header, nodes: {} }
+    if (message.kind === 'hello') self.postMessage({ kind: 'hello' })
+    else if (message.kind === 'begin') input = { ...message.header, nodes: {} }
     else if (message.kind === 'nodes')
       for (const node of message.nodes as AnyNode[]) input.nodes![node.id] = node
     else if (message.kind === 'next') next()

@@ -277,3 +277,52 @@ for (const mode of ['construction', 'post', 'crash']) {
     expect(document.get('element_active')).toBeDefined()
   })
 }
+
+/** A worker whose script never evaluated: it accepts messages but never answers or errors. */
+function silentWorker() {
+  const posted: unknown[] = []
+  let terminated = false
+  const port: DocumentWorkerPort = {
+    postMessage: (message) => void posted.push(message),
+    addEventListener() {},
+    terminate() {
+      terminated = true
+    },
+  }
+  return { port, posted, terminated: () => terminated }
+}
+
+test('a worker that starts but never answers hands its work to the main thread', async () => {
+  const document = new SceneDocument(scene())
+  const workers: ReturnType<typeof silentWorker>[] = []
+  const pool = new DocumentWorkerPool<{}, unknown>(
+    document,
+    () => {
+      const worker = silentWorker()
+      workers.push(worker)
+      return worker.port
+    },
+    1,
+    undefined,
+    20,
+  )
+  try {
+    await expect(pool.run({})).rejects.toThrow('did not answer')
+    expect(pool.available).toBe(false)
+    // Silence is not retried, and no job was ever posted to the unanswered worker.
+    expect(workers).toHaveLength(1)
+    expect(workers[0]!.terminated()).toBe(true)
+    expect(workers[0]!.posted.some((message) => (message as { kind: string }).kind === 'job')).toBe(
+      false,
+    )
+  } finally {
+    pool.dispose()
+  }
+
+  const loaded = new SceneDocument()
+  await loadSceneProgressively(loaded, scene(), {
+    createWorker: () => silentWorker().port,
+    handshakeMs: 20,
+  })
+  expect(loaded.nodeCount).toBe(5)
+})

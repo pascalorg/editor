@@ -1,3 +1,4 @@
+import './worker-scope'
 import type { SceneSnapshot } from '../store/history-control'
 import { createDocumentWorkerHandler, type DocumentWorkerMessage } from './worker'
 

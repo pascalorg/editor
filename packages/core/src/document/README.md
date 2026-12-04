@@ -241,6 +241,11 @@ Workers transfer owned geometry arrays; their caches never lose buffers to a tra
 Construction, transport and runtime failures reject the affected work so callers can use their
 main-thread implementation. A failed pool restarts once from the current snapshot; a second failure
 terminates its ports and subscription. Revision gaps request a fresh snapshot before further work.
+Each worker must answer `hello` before it receives jobs. A worker whose script never evaluates may
+raise no `error`, so silence past `DOCUMENT_WORKER_HANDSHAKE_MS` sends its work to the main thread
+without a restart; the progressive load worker uses the same handshake. Worker entries import
+`@pascal-app/core/worker-scope` first: Next compiles worker chunks as client code, where
+`typeof window` becomes `"object"`, and the alias keeps guarded `window` reads (three) valid.
 
 `SceneSerializer` maintains one save worker. `checkpoint()` returns the canonical snapshot JSON
 (including explicit plugin-install state) and the saved node count, with main-thread serialization

@@ -4,7 +4,7 @@ import type { SceneSnapshot } from '../store/history-control'
 import { prepareSceneSnapshot } from '../store/use-scene'
 import { sceneLoadStages } from './load-stages'
 import type { SceneDocument } from './scene-document'
-import type { DocumentWorkerPort } from './worker'
+import { DOCUMENT_WORKER_HANDSHAKE_MS, type DocumentWorkerPort } from './worker'
 
 export async function loadSceneProgressively(
   document: SceneDocument,
@@ -24,6 +24,7 @@ export async function loadSceneProgressively(
     onStage?: (final: boolean) => void | Promise<void>
     onTask?: (milliseconds: number) => void
     createWorker?: () => DocumentWorkerPort
+    handshakeMs?: number
     prepareNodes?: (nodes: Record<string, unknown>) => Record<string, unknown>
   } = {},
 ): Promise<void> {
@@ -69,6 +70,7 @@ export async function loadSceneProgressively(
   }
   let worker: DocumentWorkerPort | undefined
   let workerFailed = false
+  let handshake: ReturnType<typeof setTimeout> | undefined
   try {
     try {
       worker =
@@ -105,7 +107,8 @@ export async function loadSceneProgressively(
       port.addEventListener('message', (event) => {
         if (failure) return
         const message = event.data
-        if (message.kind === 'error') fail(new Error(message.error))
+        if (message.kind === 'hello') clearTimeout(handshake)
+        else if (message.kind === 'error') fail(new Error(message.error))
         else if (message.kind === 'begin') snapshot = { ...message.header, nodes: {} }
         else if (message.kind === 'nodes') {
           for (const node of message.nodes as AnyNode[]) snapshot.nodes[node.id] = node
@@ -125,6 +128,12 @@ export async function loadSceneProgressively(
           fail(error instanceof Error ? error : new Error(String(error)))
         }
       }
+      // A worker that never evaluates may not raise `error`; its silence means the main thread.
+      handshake = setTimeout(() => {
+        workerFailed = true
+        fail(new Error('Scene load worker did not answer'))
+      }, options.handshakeMs ?? DOCUMENT_WORKER_HANDSHAKE_MS)
+      send({ kind: 'hello' })
       const receive = (start: () => void | Promise<void>) =>
         new Promise<{ snapshot: SceneSnapshot; final: boolean } | null>((resolve, reject) => {
           if (failure) {
@@ -190,6 +199,7 @@ export async function loadSceneProgressively(
     if (document.revision() === expected && expected.epoch === epoch) document.load(previous)
     throw error
   } finally {
+    clearTimeout(handshake)
     worker?.terminate()
   }
 }
