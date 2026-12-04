@@ -227,21 +227,98 @@ export function planRoofLevel(nodes: Nodes, storeyId: string, roofHeight: number
   }
 }
 
+const isRecord = (value: unknown): value is Record<string, unknown> =>
+  !!value && typeof value === 'object' && !Array.isArray(value)
+
+function publishedFoundationEntries(
+  nodes: Nodes,
+): Array<{ buildingId: string; entry: Record<string, unknown> }> {
+  const out: Array<{ buildingId: string; entry: Record<string, unknown> }> = []
+  for (const node of Object.values(nodes)) {
+    if ((node as { type?: unknown }).type !== 'home-designer:project') continue
+    const settings = isRecord((node as Record<string, unknown>).settings)
+      ? ((node as Record<string, unknown>).settings as Record<string, unknown>)
+      : undefined
+    const foundation = isRecord(settings?.foundation) ? settings.foundation : undefined
+    const published = isRecord(foundation?.published) ? foundation.published : undefined
+    if (!published) continue
+    for (const [buildingId, entry] of Object.entries(published)) {
+      if (isRecord(entry)) out.push({ buildingId, entry })
+    }
+  }
+  return out
+}
+
+function homeDesignerFoundationType(
+  nodes: Nodes,
+  level: LevelNode,
+  buildingId: string | null | undefined,
+): string | undefined {
+  const entries = publishedFoundationEntries(nodes)
+  const byLevel = entries.find(({ entry }) => entry.foundationLevelId === level.id)
+  if (typeof byLevel?.entry.type === 'string') return byLevel.entry.type
+  if (buildingId) {
+    const byBuilding = entries.find((item) => item.buildingId === buildingId)
+    if (typeof byBuilding?.entry.type === 'string') return byBuilding.entry.type
+  }
+  const building = buildingId ? nodes[buildingId] : undefined
+  const metaFoundation = isRecord(building?.metadata?.foundation)
+    ? building.metadata.foundation
+    : undefined
+  if (typeof metaFoundation?.type === 'string') return metaFoundation.type
+  for (const node of Object.values(nodes)) {
+    if ((node as { type?: unknown }).type !== 'home-designer:project') continue
+    const settings = isRecord((node as Record<string, unknown>).settings)
+      ? ((node as Record<string, unknown>).settings as Record<string, unknown>)
+      : undefined
+    const foundation = isRecord(settings?.foundation) ? settings.foundation : undefined
+    if (typeof foundation?.type === 'string') return foundation.type
+  }
+  return undefined
+}
+
+/**
+ * Whether `level` is Home Designer's non-basement foundation level (carrying concrete/footings/crawl
+ * datum, not an occupied storey). Recognized via `metadata.homeDesigner === 'foundation'`, a
+ * `home-designer:project` published `foundationLevelId`, or a `home-designer:foundation-seat`
+ * referencing `level.id`. Over a basement (`published[buildingId].type === 'basement'`, falling
+ * back to project settings or legacy `building.metadata.foundation.type`), it is an occupied storey.
+ */
+export function isFoundationSupportLevel(nodes: Nodes, level: LevelNode): boolean {
+  const buildingId =
+    level.parentId && nodes[level.parentId]?.type === 'building'
+      ? level.parentId
+      : elevationsOf(nodes).get(level.id)?.buildingId
+  const tagged = level.metadata?.homeDesigner === 'foundation'
+  const publishedMatch = publishedFoundationEntries(nodes).some(
+    ({ entry }) => entry.foundationLevelId === level.id,
+  )
+  const seatMatch = Object.values(nodes).some(
+    (node) =>
+      (node as { type?: unknown }).type === 'home-designer:foundation-seat' &&
+      (node as Record<string, unknown>).foundationLevelId === level.id,
+  )
+  if (!(tagged || publishedMatch || seatMatch)) return false
+  return homeDesignerFoundationType(nodes, level, buildingId) !== 'basement'
+}
+
+function storeysBelow(nodes: Nodes, level: LevelNode): LevelNode[] {
+  return stackOf(nodes, level.id, 'below').filter(
+    (candidate) =>
+      !isSupportLevel(candidate) &&
+      !servesAsRoofLevel(nodes, candidate) &&
+      !isFoundationSupportLevel(nodes, candidate),
+  )
+}
+
 /**
  * The storey under a roof level: the highest below it that holds something (levels still to be
  * built and support levels between are passed over), else the level directly below; the level
  * itself with none below.
  */
 function storeyUnder(nodes: Nodes, level: LevelNode): string {
-  const below = stackOf(nodes, level.id, 'below')
-  return (
-    below.find(
-      (other) =>
-        !servesAsRoofLevel(nodes, other) && !isSupportLevel(other) && other.children.length > 0,
-    ) ??
-    below[0] ??
-    level
-  ).id
+  const below = storeysBelow(nodes, level)
+  return (below.find((other) => other.children.length > 0) ?? below[0] ?? level).id
 }
 
 /**
@@ -256,14 +333,17 @@ export function storeyOf(nodes: Nodes, levelId: string): string {
 }
 
 /**
- * How high a roof stands over the floor of the level holding it (m): where its container stands,
- * its segments rising from there; a roof of faces (`capabilities.roofs`), which carry their own
+ * How high a roof stands over the floor of the level holding it (m): the lowest segment base
+ * relative to the level; a roof of faces (`capabilities.roofs`), which carry their own
  * heights, stands at their lowest eave.
  */
 function roofStandingHeight(nodes: Nodes, roof: RoofNode): number {
   const eaves = roofFaceShapes(roof, nodes).map((face) => face.low)
-  const holdsSegment = (roof.children ?? []).some((id) => nodes[id]?.type === 'roof-segment')
-  return Math.min(...(holdsSegment || !eaves.length ? [roof.position[1]] : []), ...eaves)
+  for (const id of roof.children ?? []) {
+    const segment = nodes[id]
+    if (segment?.type === 'roof-segment') eaves.push(roof.position[1] + segment.position[1])
+  }
+  return eaves.length ? Math.min(...eaves) : roof.position[1]
 }
 
 /**
@@ -276,7 +356,7 @@ export function coveredStoreyId(nodes: Nodes, roof: RoofNode): string | null {
   const level = roof.parentId ? nodes[roof.parentId] : undefined
   if (level?.type !== 'level') return null
   if (servesAsRoofLevel(nodes, level)) return storeyUnder(nodes, level)
-  const below = stackOf(nodes, level.id, 'below')
+  const below = storeysBelow(nodes, level)
   if (!below.length) return level.id
   const height = elevationsOf(nodes).get(level.id)?.height ?? 0
   return roofStandingHeight(nodes, roof) < height / 2 ? below[0]!.id : level.id
