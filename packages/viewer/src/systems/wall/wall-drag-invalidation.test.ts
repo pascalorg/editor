@@ -100,15 +100,52 @@ test('a wall drag tick rebuilds only the carried wall and its junction neighbour
     }
     expect(getPendingWallRebuildCount()).toBe(1)
 
-    // Release: once the drag goes quiet the wall across the moved corners rebuilds, once.
+    // Release drains on the next frame, without waiting for the drag debounce.
     rebuilt.length = 0
-    now += 200
+    useLiveNodeOverrides.getState().clearAll()
+    now += 16
     runWallBuildFrame()
     runWallBuildFrame()
-    expect(rebuilt).toEqual(['d'])
+    expect(rebuilt.filter((id) => id === 'd')).toEqual(['d'])
+    expect(new Set(rebuilt).size).toBe(rebuilt.length)
     expect(getPendingWallRebuildCount()).toBe(0)
   } finally {
     stopRebuilds()
     dirty.add = add
+  }
+})
+
+test('commit and undo rebuild junction neighbours in the commit frame with identical restored geometry', async () => {
+  const { level, walls } = room()
+  const nodes: AnyNode[] = [level, ...Object.values(walls)]
+  for (const wall of Object.values(walls)) wall.children = []
+  const original = Object.fromEntries(nodes.map((node) => [node.id, node]))
+  useScene.getState().setScene(original, [level.id])
+  await new Promise<void>((resolve) => queueMicrotask(resolve))
+  for (const wall of Object.values(walls)) {
+    const mesh = new THREE.Mesh(new THREE.BoxGeometry())
+    sceneRegistry.nodes.set(wall.id, mesh)
+    sceneRegistry.byType.wall.add(wall.id)
+    meshes.push(mesh)
+  }
+  runWallBuildFrame()
+  const positions = () => meshes.map((mesh) => Array.from(mesh.geometry.attributes.position!.array))
+  const before = positions()
+  const rebuilt: string[] = []
+  const stop = subscribeWallRebuilds((id) => rebuilt.push(id))
+  try {
+    for (const node of [{ ...walls.b, thickness: 0.4 }, walls.b]) {
+      useScene.setState({ nodes: { ...original, [node.id]: node } })
+      useScene.getState().markDirty(node.id)
+      rebuilt.length = 0
+      now += 16
+      runWallBuildFrame()
+      expect(new Set(rebuilt)).toEqual(new Set([walls.a.id, walls.b.id, walls.c.id]))
+      expect(getPendingWallRebuildCount()).toBe(0)
+      if (node !== walls.b) expect(positions()).not.toEqual(before)
+    }
+    expect(positions()).toEqual(before)
+  } finally {
+    stop()
   }
 })

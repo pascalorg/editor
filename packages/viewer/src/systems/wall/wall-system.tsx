@@ -75,15 +75,10 @@ let useFrameNb = 0
 // every adjacent wall sharing a corner (3–4× in a t-junction or room).
 // Visible as drag lag, especially on walls with door/window cutouts.
 //
-// Strategy: rebuild the dragged wall every tick (so the drag follows the
-// cursor with full fidelity), but defer adjacent rebuilds to a trailing-
-// edge flush DRAG_FLUSH_MS after the dirty stream stops. Visually, neighbor
-// corners stay at their pre-drag miter until release, then snap into place
-// within ~80ms. Standard CAD-app behavior. Speeds up t-junction drags ~3×,
-// 4-corner-room drags ~4×.
+// Live previews defer neighbours until the dirty stream pauses. A committed edit
+// (including undo) has no preview owner and drains neighbours in the same frame.
 const DRAG_FLUSH_MS = 80
 const MAX_WALL_REBUILDS_PER_FRAME = 8
-const WALL_PROGRESSIVE_DIRTY_THRESHOLD = MAX_WALL_REBUILDS_PER_FRAME
 const WALL_PROGRESSIVE_TIME_BUDGET_MS = 8
 const HEAVY_WALL_OPENINGS = 6
 let lastWallDirtyAtMs = 0
@@ -333,8 +328,6 @@ function consumeWallBuildFrame(initialBuild: boolean, geometryAdapter?: WallGeom
     lastWallDirtyAtMs = now
   }
 
-  const useProgressiveWallRebuilds =
-    initialBuild || dirtyWallCount > WALL_PROGRESSIVE_DIRTY_THRESHOLD
   let rebuiltWallsThisFrame = 0
   const rebuildFrameStartedAt = now
   let deferWallRebuilds = false
@@ -342,11 +335,7 @@ function consumeWallBuildFrame(initialBuild: boolean, geometryAdapter?: WallGeom
 
   // Process each level that has dirty walls
   for (const [levelId, dirtyWallIds] of dirtyWallsByLevel) {
-    if (
-      !initialBuild &&
-      useProgressiveWallRebuilds &&
-      rebuiltWallsThisFrame >= MAX_WALL_REBUILDS_PER_FRAME
-    ) {
+    if (!initialBuild && rebuiltWallsThisFrame >= MAX_WALL_REBUILDS_PER_FRAME) {
       exitReason = 'cap'
       break
     }
@@ -354,19 +343,15 @@ function consumeWallBuildFrame(initialBuild: boolean, geometryAdapter?: WallGeom
     const miterData = timeSpan('wall-miter', () => getCachedLevelMiters(levelId, levelWalls))
     const rebuiltWallIds = new Set<string>()
 
-    // Update dirty walls — always, no throttling. The dragged wall must
-    // follow the cursor with full fidelity (cutouts and all). Large imports
-    // enter the progressive path so initial load can't lock the tab.
+    // Dirty walls take priority over deferred neighbours within the shared frame budget.
     for (const wallId of dirtyWallIds) {
-      exitReason = useProgressiveWallRebuilds
-        ? wallRebuildExitReason(
-            wallId,
-            nodes,
-            rebuiltWallsThisFrame,
-            performance.now() - rebuildFrameStartedAt,
-            initialBuild,
-          )
-        : null
+      exitReason = wallRebuildExitReason(
+        wallId,
+        nodes,
+        rebuiltWallsThisFrame,
+        performance.now() - rebuildFrameStartedAt,
+        initialBuild,
+      )
       if (exitReason) {
         deferWallRebuilds = true
         break
@@ -382,6 +367,7 @@ function consumeWallBuildFrame(initialBuild: boolean, geometryAdapter?: WallGeom
           },
         )
         clearDirty(wallId as AnyNodeId)
+        if (pendingAdjacentByLevel.get(levelId)?.delete(wallId)) drainStats.pendingNeighbours--
         notifyWallRebuilt(wallId, roomShape ?? false)
         const firstBuild = !initiallyBuiltWalls.has(wallId)
         if (firstBuild) {
@@ -428,16 +414,14 @@ function consumeWallBuildFrame(initialBuild: boolean, geometryAdapter?: WallGeom
     if (deferWallRebuilds) break
   }
 
-  // Trailing-edge flush: if no new dirty marks for DRAG_FLUSH_MS, the
-  // drag has ended — rebuild the queued neighbors so corners snap into
-  // their correct miter joins.
-  const quiet = !hasDirtyWalls && now - lastWallDirtyAtMs >= DRAG_FLUSH_MS
+  // The preview stores distinguish a committed edit from a pause in a drag.
+  const previewing =
+    useLiveNodeOverrides.getState().overrides.size > 0 ||
+    useLiveTransforms.getState().transforms.size > 0
+  const quiet =
+    (!initialBuild && !previewing) || (!hasDirtyWalls && now - lastWallDirtyAtMs >= DRAG_FLUSH_MS)
   if (quiet && pendingAdjacentByLevel.size > 0) {
-    const pendingCount = getPendingWallRebuildCount()
-    const useProgressiveAdjacentRebuilds =
-      initialBuild || pendingCount > WALL_PROGRESSIVE_DIRTY_THRESHOLD
-    let rebuiltAdjacentThisFrame = 0
-    const adjacentFrameStartedAt = performance.now()
+    let rebuiltAdjacentThisFrame = rebuiltWallsThisFrame
     let deferAdjacentRebuilds = false
 
     for (const [levelId, pendingIds] of pendingAdjacentByLevel) {
@@ -445,15 +429,13 @@ function consumeWallBuildFrame(initialBuild: boolean, geometryAdapter?: WallGeom
       const levelWalls = getLevelWalls(levelId)
       const miterData = timeSpan('wall-miter', () => getCachedLevelMiters(levelId, levelWalls))
       for (const wallId of Array.from(pendingIds)) {
-        exitReason = useProgressiveAdjacentRebuilds
-          ? wallRebuildExitReason(
-              wallId,
-              nodes,
-              rebuiltAdjacentThisFrame,
-              performance.now() - adjacentFrameStartedAt,
-              initialBuild,
-            )
-          : null
+        exitReason = wallRebuildExitReason(
+          wallId,
+          nodes,
+          rebuiltAdjacentThisFrame,
+          performance.now() - rebuildFrameStartedAt,
+          initialBuild,
+        )
         if (exitReason) {
           deferAdjacentRebuilds = true
           break
@@ -492,9 +474,7 @@ function consumeWallBuildFrame(initialBuild: boolean, geometryAdapter?: WallGeom
 
       if (
         deferAdjacentRebuilds ||
-        (!initialBuild &&
-          useProgressiveAdjacentRebuilds &&
-          rebuiltAdjacentThisFrame >= MAX_WALL_REBUILDS_PER_FRAME)
+        (!initialBuild && rebuiltAdjacentThisFrame >= MAX_WALL_REBUILDS_PER_FRAME)
       ) {
         break
       }

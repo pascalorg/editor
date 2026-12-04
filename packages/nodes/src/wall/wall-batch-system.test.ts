@@ -1,5 +1,5 @@
 import { afterAll, afterEach, describe, expect, spyOn, test } from 'bun:test'
-import { sceneRegistry, useScene } from '@pascal-app/core'
+import { sceneRegistry, useLiveNodeOverrides, useScene } from '@pascal-app/core'
 import * as viewerExports from '@pascal-app/viewer'
 import { SCENE_LAYER, useViewer } from '@pascal-app/viewer'
 import { act, create } from '@react-three/test-renderer'
@@ -313,6 +313,30 @@ test('wall batches keep waiting for pending neighbours even after the dirty cens
     expect(walls.every((wall) => !wall.layers.isEnabled(SCENE_LAYER))).toBe(true)
   } finally {
     queue.mockRestore()
+  }
+})
+
+test('wall batches retain the drag quiet window and rejoin the next frame after release', () => {
+  const { root, walls } = setupBatchedLevel()
+  useLiveNodeOverrides.getState().set('wall_0', { height: 4 } as never)
+  try {
+    useViewer.setState({ wallMode: 'down' })
+    runFrame()
+    useViewer.setState({ wallMode: 'up' })
+    runFrame()
+    nowMs += 16
+    runFrame()
+    expect(walls.every((wall) => wall.layers.isEnabled(SCENE_LAYER))).toBe(true)
+    useLiveNodeOverrides.getState().clearAll()
+    useScene.getState().dirtyNodes.clear()
+    nowMs += 16
+    runFrame()
+    nowMs += 16
+    runFrame()
+    expect(root.children.some((child) => child.name === 'wall-batch')).toBe(true)
+    expect(walls.every((wall) => !wall.layers.isEnabled(SCENE_LAYER))).toBe(true)
+  } finally {
+    useLiveNodeOverrides.getState().clearAll()
   }
 })
 

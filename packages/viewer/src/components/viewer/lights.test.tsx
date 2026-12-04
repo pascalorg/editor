@@ -1,11 +1,15 @@
 import { afterEach, beforeEach, expect, spyOn, test } from 'bun:test'
+import { mkdtempSync, rmSync, writeFileSync } from 'node:fs'
+import { tmpdir } from 'node:os'
+import { join, resolve } from 'node:path'
 import { type SitePresentation, sceneRegistry, useScene } from '@pascal-app/core'
 import { useFrame } from '@react-three/fiber'
 import { act, create } from '@react-three/test-renderer'
 import type { ReactNode } from 'react'
-import { BoxGeometry, Color, type DirectionalLight, Mesh, Vector3 } from 'three'
+import { BoxGeometry, Color, type DirectionalLight, Group, Mesh, Vector3 } from 'three'
 import { vec3 } from 'three/tsl'
 import { setKeyLightDirectionOverride } from '../../lib/key-light-override'
+import { perfPendingWork } from '../../lib/perf-pending-work'
 import { advanceShadowFrame, markCachedShadows } from '../../lib/shadow-cache'
 import useViewer from '../../store/use-viewer'
 import * as roofSystem from '../../systems/roof/roof-system'
@@ -240,6 +244,66 @@ async function castingLights(...children: ReactNode[]) {
   const light = renderer.scene.findAllByType('DirectionalLight')[0]!.instance as DirectionalLight
   return { renderer, light }
 }
+
+test('batch swaps do not delay shadow fitting or change source bounds', async () => {
+  const root = new Group()
+  root.add(context)
+  sceneRegistry.nodes.set('level_shadow-test', root)
+  const batch = new Mesh(new BoxGeometry(1000, 1, 1000))
+  batch.userData.shadowBoundsSource = false
+  root.add(batch)
+  const { renderer, light } = await castingLights()
+  const releaseWall = perfPendingWork.begin('wall-batches')
+  const releaseNode = perfPendingWork.begin('node-batches')
+  try {
+    const before = light.shadow.camera.right
+    batch.position.x = -1000
+    context.position.x = 40
+    useScene.setState({ nodes: { item_shadow: { type: 'item', position: [40, 0, 0] } } as never })
+    await renderer.advanceFrames(2, 0.016)
+    expect(light.target.position.x).toBeCloseTo(40)
+    expect(light.shadow.camera.right).toBe(before)
+    expect(perfPendingWork.sources()).toContain('wall-batches')
+    expect(perfPendingWork.sources()).toContain('node-batches')
+  } finally {
+    releaseWall()
+    releaseNode()
+    sceneRegistry.nodes.delete('level_shadow-test')
+    root.remove(context)
+    batch.geometry.dispose()
+    await renderer.unmount()
+  }
+})
+
+test('perf mode also fits while batch work is pending', () => {
+  const directory = mkdtempSync(join(tmpdir(), 'shadow-settle-'))
+  try {
+    const preload = join(directory, 'preload.ts')
+    writeFileSync(
+      preload,
+      `import { mock } from 'bun:test';
+      mock.module(${JSON.stringify(resolve(import.meta.dir, '../../lib/gpu-perf.ts'))}, () => ({ PERF_OVERLAY_ENABLED: true }));`,
+    )
+    const result = Bun.spawnSync(
+      [
+        process.execPath,
+        'test',
+        '--preload',
+        preload,
+        import.meta.path,
+        '--test-name-pattern',
+        '^batch swaps',
+      ],
+      { cwd: import.meta.dir, stdout: 'pipe', stderr: 'pipe' },
+    )
+    expect({
+      code: result.exitCode,
+      errors: result.exitCode ? result.stderr.toString() : '',
+    }).toEqual({ code: 0, errors: '' })
+  } finally {
+    rmSync(directory, { recursive: true, force: true })
+  }
+})
 
 test.each(['initial', 'edit'] as const)(
   'a permanently dirty item cannot freeze the %s shadow fit',

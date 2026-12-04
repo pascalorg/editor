@@ -568,12 +568,13 @@ export class NodeBatchStore implements NodeBatchStoreApi {
     now = performance.now(),
     retainedLevels: ReadonlySet<string> = new Set(),
     earliestDisposalAt = 0,
+    settleMs = NODE_BATCH_SETTLE_MS,
   ): boolean {
     let pending = false
     for (const [key, record] of this.batches) {
       if (
         record.emptySince !== null &&
-        now - record.emptySince >= NODE_BATCH_SETTLE_MS &&
+        now - record.emptySince >= settleMs &&
         now >= earliestDisposalAt &&
         !retainedLevels.has(record.levelId)
       )
@@ -652,6 +653,7 @@ export class NodeBatchStore implements NodeBatchStoreApi {
     // meshes are back on the scene layer for the export clone — this marker
     // is the backstop for any capture path that skips the emit.
     batched.userData.pascalExport = 'strip'
+    batched.userData.shadowBoundsSource = false
     batched.castShadow = shadows.castShadow
     batched.receiveShadow = shadows.receiveShadow
     batched.perObjectFrustumCulled = true

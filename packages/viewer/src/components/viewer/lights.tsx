@@ -20,11 +20,7 @@ import { isDaylightAtmosphere } from '../../lib/daylight/look'
 import { PERF_OVERLAY_ENABLED } from '../../lib/gpu-perf'
 import { getKeyLightDirectionOverride } from '../../lib/key-light-override'
 import { SHADOW_ONLY_LAYER } from '../../lib/layers'
-import {
-  pendingPerfWork,
-  perfPendingWork,
-  refreshPerfPendingWork,
-} from '../../lib/perf-pending-work'
+import { pendingPerfWork } from '../../lib/perf-pending-work'
 import { clearShadowPendingWork, requestShadowUpdate } from '../../lib/shadow-cache'
 import { registerSkyLights } from '../../lib/underground-ambiance'
 import { viewerShadowSignature } from '../../lib/xray'
@@ -224,14 +220,10 @@ export function Lights() {
   useFrame(
     () => {
       if (!PERF_OVERLAY_ENABLED) return
-      refreshPerfPendingWork()
       boundsReady.current =
         useScene.getState().dirtyNodes.size === 0 &&
         getPendingWallRebuildCount() === 0 &&
-        !hasPendingRoofMerges() &&
-        !perfPendingWork
-          .sources()
-          .some((source) => source === 'node-batches' || source === 'wall-batches')
+        !hasPendingRoofMerges()
     },
     PERF_OVERLAY_ENABLED ? 6 : -1,
   )
@@ -250,15 +242,10 @@ export function Lights() {
       (Boolean(atmosphere) || Boolean(theme.lights[0]?.castShadow))
     if (!canRefit) pendingRefit.set(false)
     if (shadows) {
-      if (PERF_OVERLAY_ENABLED) refreshPerfPendingWork()
       const dirty =
         useScene.getState().dirtyNodes.size > 0 ||
         getPendingWallRebuildCount() > 0 ||
-        hasPendingRoofMerges() ||
-        (PERF_OVERLAY_ENABLED &&
-          perfPendingWork
-            .sources()
-            .some((source) => source === 'node-batches' || source === 'wall-batches'))
+        hasPendingRoofMerges()
       if (canRefit && dirty && refitAfterEdit.current) pendingRefit.set(true)
       geometryWait.current = dirty ? advanceGeometryWait(geometryWait.current, dt) : 0
       const timeout = geometryWait.current >= GEOMETRY_WAIT_TIMEOUT
@@ -654,6 +641,8 @@ const _objectBox = new THREE.Box3()
  */
 function expandByWorldBounds(box: THREE.Box3, root: THREE.Object3D) {
   root.traverse((object) => {
+    // Batch buffers may retain released slots; the source meshes own the current bounds.
+    if (object.userData.shadowBoundsSource === false) return
     const geometry = (object as THREE.Mesh).geometry as THREE.BufferGeometry | undefined
     if (geometry === undefined) return
     const owned = object as THREE.Object3D & {

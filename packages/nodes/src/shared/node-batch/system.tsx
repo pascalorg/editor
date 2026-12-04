@@ -119,7 +119,7 @@ function nodeBatchState(node: AnyNode | undefined): string {
 }
 /** Scene containers: their children are organised under them, not carried by them. */
 const CONTAINER_TYPES = new Set(['level', 'building', 'site'])
-const surfaceLevelReadyAt = new Map<string, number>()
+const pendingSurfaceLevels = new Set<string>()
 const staleNodes = new Set<string>()
 /**
  * Members whose wave joined only part of their meshes (the rest fell under
@@ -193,7 +193,7 @@ export function resetNodeBatchState() {
   dirtyCheckNodes.clear()
   forcedChangedNodes.clear()
   nodeStateByNode.clear()
-  surfaceLevelReadyAt.clear()
+  pendingSurfaceLevels.clear()
   staleNodes.clear()
   partialNodes.clear()
   leftoverNodes.clear()
@@ -351,10 +351,18 @@ export function runBatchFrame(
         succeeded &&
           !batchingSuspended &&
           (perfEmptyPending ||
-            surfaceLevelReadyAt.size > 0 ||
+            pendingSurfaceLevels.size > 0 ||
             [...staleNodes].some((id) => !perfTinted.has(id) && !isSlotPaintPreviewActive(id))),
       )
   }
+}
+
+function batchSettleMs(): number {
+  return useViewer.getState().inputDragging ||
+    useLiveNodeOverrides.getState().overrides.size > 0 ||
+    useLiveTransforms.getState().transforms.size > 0
+    ? NODE_BATCH_SETTLE_MS
+    : 0
 }
 
 function runBatchFrameImpl(
@@ -366,17 +374,28 @@ function runBatchFrameImpl(
   } finally {
     updateBatchVisibility()
     store.flushReleases()
+    const settleMs = batchSettleMs()
     const emptyPending = store.pruneEmpty(
       performance.now(),
-      new Set(surfaceLevelReadyAt.keys()),
-      staleNodes.size > 0 ? lastNodeChangeAtMs + NODE_BATCH_SETTLE_MS : 0,
+      pendingSurfaceLevels,
+      staleNodes.size > 0 ? lastNodeChangeAtMs + Math.max(20, settleMs) : 0,
+      settleMs,
     )
     if (PERF_OVERLAY_ENABLED) perfEmptyPending = emptyPending
+    if (
+      !emptyPending &&
+      staleNodes.size === 0 &&
+      pendingSurfaceLevels.size === 0 &&
+      wakeRef.current
+    ) {
+      clearTimeout(wakeRef.current)
+      wakeRef.current = null
+    }
     if (emptyPending && !wakeRef.current) {
       wakeRef.current = setTimeout(() => {
         wakeRef.current = null
         invalidate()
-      }, NODE_BATCH_SETTLE_MS + 20)
+      }, settleMs + 20)
     }
     publishBatchStats()
   }
@@ -387,19 +406,16 @@ function processBatchFrame(
   wakeRef: { current: ReturnType<typeof setTimeout> | null },
 ) {
   const nodeIds = getBatchableNodeIds()
-  const frameNow = performance.now()
   const sceneNodes = useScene.getState().nodes
   const draggingLevels = new Set<string>()
   for (const id of useLiveNodeOverrides.getState().overrides.keys()) {
     const node = sceneNodes[id as AnyNodeId]
     if (node?.type === 'wall' && node.parentId) draggingLevels.add(node.parentId)
   }
-  for (const level of draggingLevels) surfaceLevelReadyAt.set(level, Infinity)
+  for (const level of draggingLevels) pendingSurfaceLevels.add(level)
   const wallsPending = getPendingWallRebuildCount() > 0
-  for (const [level, readyAt] of surfaceLevelReadyAt) {
-    if (draggingLevels.has(level) || wallsPending) surfaceLevelReadyAt.set(level, Infinity)
-    else if (readyAt === Infinity) surfaceLevelReadyAt.set(level, frameNow + NODE_BATCH_SETTLE_MS)
-    else if (frameNow >= readyAt) surfaceLevelReadyAt.delete(level)
+  for (const level of pendingSurfaceLevels) {
+    if (!draggingLevels.has(level) && !wallsPending) pendingSurfaceLevels.delete(level)
   }
 
   let changed = forcedChangedNodes.size > 0
@@ -582,13 +598,14 @@ function processBatchFrame(
   if (changed) lastNodeChangeAtMs = now
   if (staleNodes.size === 0) return
 
-  const settled = !changed && now - lastNodeChangeAtMs >= NODE_BATCH_SETTLE_MS
+  const settleMs = batchSettleMs()
+  const settled = !changed && now - lastNodeChangeAtMs >= settleMs
   if (!settled) {
     if (wakeRef.current) clearTimeout(wakeRef.current)
     wakeRef.current = setTimeout(() => {
       wakeRef.current = null
       invalidate()
-    }, NODE_BATCH_SETTLE_MS + 20)
+    }, settleMs + 20)
     return
   }
 
@@ -609,7 +626,7 @@ function processBatchFrame(
     if (
       (node &&
         batchableConfig(node)?.waitsForWalls &&
-        (wallsPending || surfaceLevelReadyAt.has(node.parentId ?? ''))) ||
+        (wallsPending || pendingSurfaceLevels.has(node.parentId ?? ''))) ||
       tinted.has(nodeId) ||
       dirty.has(nodeId as AnyNodeId) ||
       // Still growing in from a construction reveal: its transform moves every frame.

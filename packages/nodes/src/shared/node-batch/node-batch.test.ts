@@ -642,7 +642,22 @@ test('empty container survives until quiet, is reused by a rejoin, and expires i
   expect(batches(root)).toHaveLength(0)
 })
 
-test('level surfaces wait through wall override, wall queue drain and quiet, then join in one wave', () => {
+test('committed releases dispose unused containers without a drag quiet window', () => {
+  const { root } = setup('slab', 1)
+  const store = new NodeBatchStore(() => root)
+  stores.push(store)
+  store.join([candidate('slab_0')], 1)
+  const original = batches(root)[0]
+  store.release('slab_0')
+  store.flushReleases()
+  expect(store.pruneEmpty(now, new Set(), now + 20, 0)).toBe(true)
+  expect(batches(root)[0]).toBe(original)
+  now += 32
+  expect(store.pruneEmpty(now, new Set(), 20, 0)).toBe(false)
+  expect(batches(root)).toHaveLength(0)
+})
+
+test('level surfaces join as soon as the committed wall queue drains', () => {
   const { root, meshes } = setup('slab', 6)
   const level2 = new Group()
   sceneRegistry.nodes.set('level_second', level2)
@@ -683,12 +698,8 @@ test('level surfaces wait through wall override, wall queue drain and quiet, the
   settle()
   expect(meshes[0]!.layers.isEnabled(SCENE_LAYER)).toBe(true)
   pending = 0
-  frame()
-  now += 179
-  frame()
-  expect(meshes[0]!.layers.isEnabled(SCENE_LAYER)).toBe(true)
   join.mockClear()
-  now += 2
+  now += 16
   frame()
   expect(meshes.slice(0, 3).every((mesh) => !mesh.layers.isEnabled(SCENE_LAYER))).toBe(true)
   expect(join).toHaveBeenCalledTimes(1)
@@ -747,7 +758,7 @@ test('superseded, cancelled and failed paint interactions end holds once without
   expect(isSlotPaintPreviewActive('ceiling_0')).toBe(false)
 })
 
-test('deleting the last members schedules empty-container expiry without a rejoin candidate', () => {
+test('deleting the last members disposes empty containers in the same frame', () => {
   const { root } = setup('slab', 3)
   settle()
   const batch = batches(root)[0]!
@@ -759,11 +770,8 @@ test('deleting the last members schedules empty-container expiry without a rejoi
   }
   frame()
   expect(batch.instanceCount).toBe(0)
-  expect(batches(root)).toHaveLength(1)
-  expect(wakeRef.current).not.toBeNull()
-  now += 181
-  frame()
   expect(batches(root)).toHaveLength(0)
+  expect(wakeRef.current).toBeNull()
 })
 
 test('level remount releases orphaned draws and restores sources before collecting replacement batches', () => {
@@ -855,7 +863,7 @@ test('a throwing preview listener rolls back its hold before preview creation', 
 })
 
 test.each([true, false])(
-  'dirty hosts retain the global quiet clock with initial build = %s (drain batching deferred)',
+  'dirty hosts postpone joins only until their next stable frame (initial build = %s)',
   (initial) => {
     const { root } = setup('item')
     useScene.setState({
@@ -881,10 +889,7 @@ test.each([true, false])(
       frame()
       expect(batches(root)).toHaveLength(0)
     }
-    now = 479
-    frame()
-    expect(batches(root)).toHaveLength(0)
-    now = 481
+    now = 316
     frame()
     expect(batches(root)).toHaveLength(1)
   },

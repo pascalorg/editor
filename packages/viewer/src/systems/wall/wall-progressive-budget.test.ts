@@ -413,6 +413,21 @@ test('an unregistered dirty wall loses privilege after the renderer grace period
   expect(useScene.getState().dirtyNodes.has(walls[0]!.id)).toBe(false)
 })
 
+test('a committed small edit shares its frame budget with junction neighbours', () => {
+  const walls = hydrate(4)
+  runWallBuildFrame()
+  useScene.getState().updateNode(walls[0]!.id, { height: 4 })
+  ;(sceneRegistry.nodes.get(walls[0]!.id) as Mesh).geometry.addEventListener('dispose', () => { now += 9 })
+  useScene.getState().markDirty(walls[0]!.id)
+  runWallBuildFrame()
+  expect(stats().wallsConsumedThisFrame).toBe(1)
+  expect(getPendingWallRebuildCount()).toBe(1)
+  now += 16
+  runWallBuildFrame()
+  expect(stats().wallsConsumedThisFrame).toBe(1)
+  expect(getPendingWallRebuildCount()).toBe(0)
+})
+
 test('a missing renderer does not strand pending neighbours', () => {
   const walls = hydrate(4, -1, 3)
   runWallBuildFrame()
@@ -644,14 +659,6 @@ test.each([false, true])('a drained scene keeps its first endpoint edit local (t
     expect(dirtyWalls.sort()).toEqual(editedIds)
     const before = stats().reinvalidationBuilds
     runWallBuildFrame()
-    expect(rebuiltIds()).toEqual(editedIds)
-    expect(getPendingWallRebuildCount()).toBe(2)
-    now += 79
-    runWallBuildFrame()
-    expect(rebuiltIds()).toEqual(editedIds)
-    expect(getPendingWallRebuildCount()).toBe(2)
-    now += 1
-    runWallBuildFrame()
     expect(rebuiltIds()).toEqual(walls.slice(0, 4).map(wall => wall.id).sort())
     expect(stats().reinvalidationBuilds - before).toBe(4)
     expect(getPendingWallRebuildCount()).toBe(0)
@@ -663,10 +670,12 @@ test.each([false, true])('a drained scene keeps its first endpoint edit local (t
 test('a new hydration resets counters and pending neighbours; node stats preserve wall counters', () => {
   const walls = hydrate(3)
   canvas.dispatchEvent(new Event('pointerdown'))
+  useLiveNodeOverrides.getState().set(walls[0]!.id, { height: 4 })
   useScene.getState().dirtyNodes.clear()
   useScene.getState().markDirty(walls[0]!.id)
   runWallBuildFrame()
   expect(getPendingWallRebuildCount()).toBe(1)
+  useLiveNodeOverrides.getState().clearAll()
   hydrate(12)
   expect(getPendingWallRebuildCount()).toBe(0)
   expect(stats().firstBuilds).toBe(0)

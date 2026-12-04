@@ -114,15 +114,19 @@ export function useDaylightRooms() {
     movingIds: new Set<string>(),
   })
   const invalidate = useCallback(
-    (ids?: Iterable<string>, rearm = false) => {
+    (ids?: Iterable<string>, rearm = false, producerCompleted = false) => {
       const s = state.current
       for (const id of ids ?? registeredRoomObjects().keys()) s.roomIds.add(id)
       if (!rearm) s.invalidSince = performance.now()
       s.capped = false
       s.awaitingGeometry = false
       s.invalid = true
-      s.version++
-      s.producerFrame = false
+      // Producer completion rearms the snapshot without requiring another render.
+      // Document/preview edits still require a full producer frame after their dirty flush.
+      if (!producerCompleted) {
+        s.version++
+        s.producerFrame = false
+      }
       s.job?.cancel()
       s.job = null
       s.readyToCommit = false
@@ -164,6 +168,9 @@ export function useDaylightRooms() {
     }
     wake.current = () => {
       if (running) return
+      // A producer completed: do not leave its work behind a busy retry timer.
+      cancel?.()
+      cancel = null
       schedule()
     }
     return () => {
@@ -216,7 +223,7 @@ export function useDaylightRooms() {
     const geometryRebuilt = (id: string, roomShape = true) => {
       const s = state.current
       if (roomShape && s.roomIds.has(id) && (s.invalid || s.job || s.awaitingGeometry))
-        invalidate([], true)
+        invalidate([], true, true)
       geometrySettled()
       // Some producers clear their pending queue after broadcasting the rebuild.
       // Observe that event once on the next task, without restarting idle polling.

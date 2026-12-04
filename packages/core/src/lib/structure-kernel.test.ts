@@ -1082,6 +1082,29 @@ test('wall previews reuse untouched rooms and ceilings while replanning both sid
   expect(preview(walls)).toEqual([])
 })
 
+test('repeated wall positions reuse plate intersections and preserve full reconciliation', () => {
+  const nodes = run(fixture()).nodes
+  const walls = wallsIn(nodes)
+  const moved = walls.map((wall) => shiftX(wall, 0.37, true))
+  const preview = createLevelStructurePreview(levelId, nodes)
+  const clip = spyOn(clipping, 'intersection')
+  try {
+    const first = preview(moved)
+    const coldCalls = clip.mock.calls.length
+    expectPreviewMatchesFull(nodes, first, moved)
+    preview(walls)
+    clip.mockClear()
+    const repeated = preview(moved)
+    expect(repeated).toEqual(first)
+    expect(clip.mock.calls.length).toBeLessThan(coldCalls / 2)
+    const changed = walls.map((wall) => shiftX(wall, 0.73, true))
+    expectPreviewMatchesFull(nodes, preview(changed), changed)
+    expect(preview(walls)).toEqual([])
+  } finally {
+    clip.mockRestore()
+  }
+})
+
 test('preview manual floor projections only rerun near changed walls and match full reconciliation', () => {
   const initial = fixture()
   for (const [id, x] of [
