@@ -15,6 +15,7 @@ import {
   isGridSnapActive,
   isMagneticSnapActive,
   resolveCurrentBuildingId,
+  resolveElevatorSupportLevelId,
   resolveElevatorSupportY,
   triggerSFX,
   useAlignmentGuides,
@@ -25,6 +26,7 @@ import {
 import { useViewer } from '@pascal-app/viewer'
 import { useEffect, useMemo, useRef } from 'react'
 import * as THREE from 'three'
+import { levelPreviewOffsetY } from '../shared/level-preview-offset'
 
 const defaults = ElevatorNode.parse({})
 const DEFAULT_ELEVATOR_WIDTH = defaults.width
@@ -232,12 +234,22 @@ export default function ElevatorTool() {
         !isAlignmentGuideActive(),
         isMagneticSnapActive(),
       )
-      const supportY = resolveElevatorSupportY({
+      const levelSupportY = resolveElevatorSupportY({
         buildingId: currentBuildingId,
         preferredLevelId: levelId as LevelNode['id'] | null,
         x: gridX,
         z: gridZ,
       })
+      // The support Y is level-local; tools draw in the building frame, so lift the ghost onto
+      // the level the elevator will stand on.
+      const supportY =
+        levelSupportY +
+        levelPreviewOffsetY(
+          resolveElevatorSupportLevelId({
+            buildingId: currentBuildingId,
+            preferredLevelId: levelId as LevelNode['id'] | null,
+          }),
+        )
 
       cursorRef.current?.position.set(gridX, supportY + GRID_OFFSET, gridZ)
       previewRef.current?.position.set(gridX, supportY + DEFAULT_ELEVATOR_CAB_HEIGHT / 2, gridZ)
