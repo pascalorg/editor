@@ -400,8 +400,15 @@ function nearestWallDistance(raycaster: Raycaster, levelIds: ReadonlySet<string>
 }
 
 const UP = new Vector3(0, 1, 0)
-/** How far (m) a floor plane may sit from the isolated object's surface and still be it. */
+/** How far (m) a floor or ceiling plane may sit above or below the isolated object's surface and still be it. */
 const ISOLATED_SURFACE_TOLERANCE = 0.05
+/**
+ * The shallowest ray slope the tolerance is measured at. The planes are level,
+ * so a gap along the ray is a height gap of `gap × |dir.y|`; a ceiling plane
+ * 1 cm off its mesh then holds at any angle, while a near-grazing ray is still
+ * capped at half a metre along it instead of reaching far across the floor.
+ */
+const ISOLATED_SURFACE_MIN_SLOPE = 0.1
 
 /**
  * The 3D pointer on a room floor. With a draft open (or the mezzanine tool
@@ -463,6 +470,7 @@ export function resolveFloorRegion3D(
   const isolatedHits = isolated
     ? raycaster.intersectObject(isolated, true).filter((hit) => visibleSurface(hit.object))
     : null
+  const slope = Math.max(Math.abs(raycaster.ray.direction.y), ISOLATED_SURFACE_MIN_SLOPE)
   for (const levelId of levelIds) {
     const level = sceneRegistry.nodes.get(levelId)
     if (!level) continue
@@ -472,7 +480,7 @@ export function resolveFloorRegion3D(
       if (
         isolatedHits &&
         !isolatedHits.some(
-          (onObject) => Math.abs(onObject.distance - distance) < ISOLATED_SURFACE_TOLERANCE,
+          (onObject) => Math.abs(onObject.distance - distance) * slope < ISOLATED_SURFACE_TOLERANCE,
         )
       )
         return

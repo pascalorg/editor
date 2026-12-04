@@ -1546,6 +1546,10 @@ export const CustomCameraControls = ({
     target: Vector3
     zoom: number
   } | null>(null)
+  // The pose the camera is animating back to after isolation ends. Another
+  // object picked before it arrives keeps that pose as its bookmark, not the
+  // in-between one (the live zoom has no end value to read).
+  const paintIsolationReturning = useRef<typeof paintIsolationRestore.current>(null)
   // Read at framing time, not a dependency: a resize must not undo the user's
   // orbit around the isolated object, only a view request re-frames it.
   const paintIsolationViewport = useRef(viewportSize)
@@ -1570,16 +1574,24 @@ export const CustomCameraControls = ({
         restore.target.z,
         true,
       )
+      paintIsolationReturning.current = restore
       return
     }
     if (isFirstPersonMode || !control) return
     if (!paintIsolationRestore.current) {
-      const position = new Vector3()
-      const target = new Vector3()
-      control.getPosition(position, false)
-      control.getTarget(target, false)
-      paintIsolationRestore.current = { position, target, zoom: control.camera.zoom }
+      const returning = paintIsolationReturning.current
+      if (returning && control.active) {
+        paintIsolationRestore.current = returning
+      } else {
+        // Where the camera is headed, should it still be settling.
+        const position = new Vector3()
+        const target = new Vector3()
+        control.getPosition(position, true)
+        control.getTarget(target, true)
+        paintIsolationRestore.current = { position, target, zoom: control.camera.zoom }
+      }
     }
+    paintIsolationReturning.current = null
     const object = sceneRegistry.nodes.get(paintIsolationTarget)
     if (!object) return
     const yaw = paintIsolationYaw(object)

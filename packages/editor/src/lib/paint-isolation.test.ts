@@ -9,11 +9,12 @@ import {
   type ItemNode,
   initSpaceDetectionSync,
   LevelNode,
+  roomFloorElevation,
   sceneRegistry,
   useScene,
 } from '@pascal-app/core'
 import { useViewer } from '@pascal-app/viewer'
-import { BoxGeometry, Group, Mesh, PerspectiveCamera } from 'three'
+import { BoxGeometry, Group, Mesh, PerspectiveCamera, PlaneGeometry } from 'three'
 import { resolveFloorRegion3D } from '../components/editor/floor-region-controls'
 import useEditor from '../store/use-editor'
 import { installImmediateAnimationFrames } from '../test-utils/immediate-animation-frames'
@@ -167,6 +168,34 @@ describe('isolated painting stays inside its object', () => {
 
     usePaintIsolation.setState({ enabled: true, targetId: 'item_chair_a' as AnyNodeId })
     expect(resolveFloorRegion3D(press, element, camera)).toBeNull()
+  })
+
+  test('an isolated surface 1 cm off its plane still takes a shallow view', () => {
+    const root = new Group()
+    const level = new Group()
+    root.add(level)
+    // The isolated surface, like a ceiling's mesh against its paint plane: 1 cm off.
+    const elevation = roomFloorElevation(useScene.getState().nodes, zoneId)
+    const surface = new Mesh(new PlaneGeometry(8, 4))
+    surface.rotation.x = -Math.PI / 2
+    surface.position.set(4, elevation + 0.01, 2)
+    level.add(surface)
+    root.updateMatrixWorld(true)
+    sceneRegistry.nodes.set(LEVEL, level)
+    sceneRegistry.byType.level?.add(LEVEL)
+    sceneRegistry.nodes.set(zoneId, surface)
+    usePaintIsolation.setState({ enabled: true, targetId: zoneId as AnyNodeId })
+
+    // About 6.5° down onto (6, 2): 1 cm of height is ~9 cm along the ray.
+    const camera = new PerspectiveCamera(40, 1, 0.1, 100)
+    camera.position.set(-2.8, elevation + 1, 2)
+    camera.lookAt(6, elevation, 2)
+    camera.updateMatrixWorld(true)
+    const element = {
+      getBoundingClientRect: () => ({ left: 0, top: 0, width: 100, height: 100 }),
+    } as HTMLElement
+    const press = { clientX: 50, clientY: 50 } as PointerEvent
+    expect(resolveFloorRegion3D(press, element, camera)?.room.zoneId).toBe(zoneId)
   })
 
   test('the plan refuses a floor region outside the isolated object', () => {
