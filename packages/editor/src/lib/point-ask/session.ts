@@ -8,6 +8,7 @@ import {
   type NodeEvent,
   type PointAskStatus,
   type PointCamera,
+  type PointContext,
   resolveLevelId,
   type SceneCommit,
   type SceneSnapshot,
@@ -69,6 +70,7 @@ import {
   canvasRect,
   preferredPointViewport,
   projectBoxIn,
+  projectWorldIn,
   unionRect,
   viewportRect,
 } from './projector'
@@ -840,11 +842,14 @@ function updateRegionDrag(press: Down, event: PointerEvent) {
 }
 
 /** The elements of the level in view that show inside the rectangle, the biggest first. */
-function elementsInRegion(rect: Rect, surface: PointViewport) {
+function elementsInRegion(rect: Rect, surface: PointViewport, targetLevelId?: string | null) {
   const nodes = useScene.getState().nodes as Record<string, AnyNode>
-  const levelId = useEditor.getState().isFirstPersonMode
-    ? null
-    : useViewer.getState().selection.levelId
+  const levelId =
+    targetLevelId !== undefined
+      ? targetLevelId
+      : useEditor.getState().isFirstPersonMode
+        ? null
+        : useViewer.getState().selection.levelId
   const candidates: { id: string; rect: Rect | null }[] = []
   for (const node of Object.values(nodes)) {
     if (!REGION_KINDS.has(node.type) || node.visible === false) continue
@@ -912,6 +917,104 @@ function captureRegionCrop(
       throw error
     },
   )
+}
+
+/** Capture the pinned area as it projects in the live pane, including today's pixel evidence. */
+export async function captureCommentTarget(
+  context: PointContext,
+  anchor: [number, number, number] | null,
+  footprint: WorldFootprint | undefined,
+  signal: AbortSignal,
+): Promise<PointContext> {
+  const surface = context.viewport ?? '3d'
+  const frame = viewportRect(surface)
+  const camera = currentCamera(surface)
+  if (!frame || !camera) throw new Error('The comment view is unavailable')
+  const activeLevelId = () =>
+    useEditor.getState().isFirstPersonMode ? null : useViewer.getState().selection.levelId
+  const currentLevelId = activeLevelId()
+  if (context.level.id && currentLevelId && currentLevelId !== context.level.id)
+    throw new Error('The comment is on another level')
+  const [left, top, right, bottom] = context.region ?? [0.35, 0.35, 0.65, 0.65]
+  const center = anchor ? projectWorldIn(anchor, surface) : null
+  const corners = footprint?.corners.map((point) => projectWorldIn(point, surface))
+  const halfWidth = (frame.width * (right - left)) / 2
+  const halfHeight = (frame.height * (bottom - top)) / 2
+  const x = center?.x ?? frame.left + (frame.width * (left + right)) / 2
+  const y = center?.y ?? frame.top + (frame.height * (top + bottom)) / 2
+  const visibleCorners = corners?.filter((point) => point.ok) ?? []
+  const cornerRect =
+    visibleCorners.length > 0
+      ? {
+          x0: Math.max(frame.left, Math.min(...visibleCorners.map((point) => point.x))),
+          y0: Math.max(frame.top, Math.min(...visibleCorners.map((point) => point.y))),
+          x1: Math.min(frame.right, Math.max(...visibleCorners.map((point) => point.x))),
+          y1: Math.min(frame.bottom, Math.max(...visibleCorners.map((point) => point.y))),
+        }
+      : null
+  const hasCornerArea = Boolean(
+    cornerRect && cornerRect.x1 > cornerRect.x0 && cornerRect.y1 > cornerRect.y0,
+  )
+  const centerInPane = Boolean(
+    center?.ok &&
+      center.x >= frame.left &&
+      center.x <= frame.right &&
+      center.y >= frame.top &&
+      center.y <= frame.bottom,
+  )
+  const useCorners = hasCornerArea
+  const rect =
+    useCorners && cornerRect
+      ? cornerRect
+      : {
+          x0: Math.max(frame.left, x - halfWidth),
+          y0: Math.max(frame.top, y - halfHeight),
+          x1: Math.min(frame.right, x + halfWidth),
+          y1: Math.min(frame.bottom, y + halfHeight),
+        }
+  const fallbackAnchorInvalid = center !== null ? !centerInPane : Boolean(corners?.length)
+  if ((!useCorners && fallbackAnchorInvalid) || rect.x1 <= rect.x0 || rect.y1 <= rect.y0)
+    throw new Error('The comment is outside the visible pane')
+  const capturedAt = new Date()
+  const { dataUrl, width, height, enriched } = await captureRegionCrop(rect, surface, signal)
+  const levelAfterCapture = activeLevelId()
+  if (context.level.id && levelAfterCapture && levelAfterCapture !== context.level.id)
+    throw new Error('The comment is on another level')
+  const resolvedLevelId = context.level.id || levelAfterCapture || ''
+  const inRegionLevelId = useEditor.getState().isFirstPersonMode ? null : resolvedLevelId || null
+  return buildPointContext({
+    askId: context.askId,
+    gesture: context.gesture,
+    capturedAt,
+    viewport: surface,
+    camera: enriched?.camera ?? camera,
+    targets: context.targets,
+    nodes: useScene.getState().nodes,
+    levelId: resolvedLevelId,
+    region: regionFractions(rect, frame),
+    inRegion: enriched
+      ? {
+          ids: visibleNodeIds(enriched),
+          more: 0,
+          visible: enriched.visible,
+          rooms: enriched.rooms,
+          world: enriched.world,
+        }
+      : elementsInRegion(rect, surface, inRegionLevelId),
+    image: {
+      dataUrl,
+      width,
+      height,
+      marked: false,
+      ...(enriched
+        ? {
+            segmented: enriched.segmented,
+            legend: enriched.legend,
+            legendText: enriched.legendText,
+          }
+        : {}),
+    },
+  })
 }
 
 /** The press became a drag and was let go: the shutter fires and a bubble opens on the rectangle. */

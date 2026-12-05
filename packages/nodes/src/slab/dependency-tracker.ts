@@ -52,6 +52,10 @@ export function createSlabDependencyTracker(initialNodes: Record<string, AnyNode
             node.supportSlabId,
             node.supportOffset,
             node.height,
+            node.visible,
+            node.wallType,
+            node.underpinning?.rim,
+            node.underpinning?.stem,
           ]
         : node.type === 'slab'
           ? [

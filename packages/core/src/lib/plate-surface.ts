@@ -77,6 +77,8 @@ export type PlateSideInterval = {
   role: PlateSideRole
   /** Lower neighbouring plate top, in level-local metres. */
   dropTo?: number
+  /** Vertical span drawn by a coplanar wall stem, including its rim. */
+  underpinning?: { bottom: number; top: number }
   zoneId?: string
   /**
    * The doorway a room-owned riser steps through (`lib/floor-step-finish`):
@@ -217,6 +219,10 @@ function wallSignature(walls: readonly WallNode[]): string {
       wall.supportSlabId,
       wall.supportOffset,
       wall.height,
+      wall.visible,
+      wall.wallType,
+      wall.underpinning?.rim,
+      wall.underpinning?.stem,
     ]),
   )
 }
@@ -613,6 +619,41 @@ function prepareLevel(context: PlateLevelContext) {
   }
 }
 
+const FACE_MATCH_TOL = 5e-4
+
+function sharesFaceSegment(
+  polygon: MultiPolygon,
+  start: readonly [number, number],
+  end: readonly [number, number],
+  ux: number,
+  uz: number,
+  length: number,
+  midpoint: readonly [number, number],
+): boolean {
+  for (const { outer, holes } of polygon) {
+    for (const ring of [outer, ...holes]) {
+      for (let index = 0; index < ring.length; index += 1) {
+        const a = ring[index]!
+        const b = ring[(index + 1) % ring.length]!
+        const ex = b[0] - a[0]
+        const ez = b[1] - a[1]
+        const segLen = Math.hypot(ex, ez)
+        if (segLen < 1e-7) continue
+        const vx = ex / segLen
+        const vz = ez / segLen
+        if (Math.abs(ux * vx + uz * vz) < 0.999) continue
+        const lateral = Math.abs((midpoint[0] - a[0]) * vz - (midpoint[1] - a[1]) * vx)
+        if (lateral > FACE_MATCH_TOL) continue
+        const p0 = (start[0] - a[0]) * vx + (start[1] - a[1]) * vz
+        const p1 = (end[0] - a[0]) * vx + (end[1] - a[1]) * vz
+        const overlap = Math.min(Math.max(p0, p1), segLen) - Math.max(Math.min(p0, p1), 0)
+        if (overlap >= length * 0.5 && overlap > 1e-7) return true
+      }
+    }
+  }
+  return false
+}
+
 export function plateOpeningLandings(context: PlateLevelContext) {
   return levelInputs(context).landings
 }
@@ -652,7 +693,16 @@ function classifySides(
   const outlines = top.flatMap(({ outer, holes }) =>
     [outer, ...holes].map((outer) => ({ outer, holes: [] })),
   )
+  const stems = walls.filter(
+    ({ wall }) =>
+      wall.visible !== false &&
+      wall.underpinning &&
+      wall.underpinning.rim + wall.underpinning.stem > 1e-6 &&
+      wall.wallType !== 'railing' &&
+      wall.wallType !== 'curtain',
+  )
   const cuts = [
+    ...stems.flatMap((entry) => entry.polygon),
     ...nearbyZones.flatMap((z) => z.polygon),
     ...solids.flatMap((s) => s.polygon),
     ...openings.flatMap((o) => o.aperture),
@@ -683,6 +733,19 @@ function classifySides(
       midpoint[0] - (dz / length) * 0.002,
       midpoint[1] + (dx / length) * 0.002,
     ]
+    // The wall owns its rim and stem on the face plane when this plate carries that wall.
+    // Adjacent plates abutting the exterior side of the wall stay unclipped.
+    const stem = stems.find(
+      (entry) =>
+        containsPoint(entry.polygon, inside) &&
+        sharesFaceSegment(entry.polygon, start, end, dx / length, dz / length, length, midpoint),
+    )
+    const underpinning = stem?.wall.underpinning
+      ? {
+          top: stem.support.elevation,
+          bottom: stem.support.elevation - stem.wall.underpinning.rim - stem.wall.underpinning.stem,
+        }
+      : undefined
     if (
       plate.plateRole === 'base' &&
       solids.some(
@@ -692,7 +755,7 @@ function classifySides(
           containsPoint(solid.polygon, outside),
       )
     ) {
-      result.push({ start, end, role: 'hidden' })
+      result.push({ start, end, role: 'hidden', ...(underpinning && { underpinning }) })
       continue
     }
     const adjacent =
@@ -786,6 +849,7 @@ function classifySides(
         }
       }
     }
+    if (underpinning) blockers.push([underpinning.bottom, underpinning.top])
     let ranges: Array<[number, number]> = [[low, elevation]]
     for (const [lo, hi] of blockers)
       ranges = ranges.flatMap(([a, b]) =>
@@ -819,7 +883,8 @@ function classifySides(
           neighbour?.slab.zoneIds?.[0] ??
           neighbour?.slab.id)
         : undefined
-    if (!ranges.length) result.push({ start, end, role: 'hidden' })
+    if (!ranges.length)
+      result.push({ start, end, role: 'hidden', ...(underpinning && { underpinning }) })
     for (const [from, to] of ranges)
       if (to - from >= 0.001 - 1e-9)
         result.push({
@@ -828,6 +893,7 @@ function classifySides(
           role,
           zoneId: owner,
           ...(stepKey ? { stepKey } : {}),
+          ...(underpinning && { underpinning }),
           bottom: from,
           top: to,
           ...(from < bottom - 0.001 ? { dropTo: from } : {}),
@@ -989,6 +1055,11 @@ function plateSideAt(
   return closest
 }
 
+type PlateSideRun = Pick<PlateSideInterval, 'role' | 'dropTo' | 'zoneId' | 'underpinning'> & {
+  t0: number
+  t1: number
+}
+
 /**
  * Where the classification changes along one plate outline segment, as
  * parameters in `[0, 1]` of that segment. A side quad is cut at these stations
@@ -999,7 +1070,7 @@ export function plateSideRuns(
   partition: PlateSurfacePartition,
   start: readonly [number, number],
   end: readonly [number, number],
-): Array<{ t0: number; t1: number; role: PlateSideRole; dropTo?: number; zoneId?: string }> {
+): PlateSideRun[] {
   const dx = end[0] - start[0]
   const dz = end[1] - start[1]
   const lengthSq = dx * dx + dz * dz
@@ -1013,13 +1084,7 @@ export function plateSideRuns(
     }
   }
   const ordered = [...stations].sort((a, b) => a - b)
-  const runs: Array<{
-    t0: number
-    t1: number
-    role: PlateSideRole
-    dropTo?: number
-    zoneId?: string
-  }> = []
+  const runs: PlateSideRun[] = []
   for (let index = 0; index < ordered.length - 1; index += 1) {
     const t0 = ordered[index]!
     const t1 = ordered[index + 1]!
@@ -1033,13 +1098,20 @@ export function plateSideRuns(
     const role = side?.role ?? 'edge'
     const dropTo = side?.dropTo
     const previous = runs.at(-1)
-    if (previous?.role === role && previous.dropTo === dropTo && previous.zoneId === side?.zoneId)
+    if (
+      previous?.role === role &&
+      previous.dropTo === dropTo &&
+      previous.underpinning?.bottom === side?.underpinning?.bottom &&
+      previous.underpinning?.top === side?.underpinning?.top &&
+      previous.zoneId === side?.zoneId
+    )
       previous.t1 = t1
     else
       runs.push({
         t0,
         t1,
         role,
+        ...(side?.underpinning && { underpinning: side.underpinning }),
         ...(dropTo === undefined ? {} : { dropTo }),
         ...(side?.zoneId ? { zoneId: side.zoneId } : {}),
       })

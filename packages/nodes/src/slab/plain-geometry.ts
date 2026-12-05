@@ -260,7 +260,8 @@ function buildSlabTerrainFillGeometry(
     return Math.min(top, ground - terrain.baseWorldY)
   })
   const geometry = buildTerrainPerimeterFillGeometry(localPoints, bottomY, top, 1e-4)
-  if (!geometry || !partition?.sides.some((side) => side.dropTo !== undefined)) return geometry
+  if (!geometry || !partition?.sides.some((side) => side.dropTo !== undefined || side.underpinning))
+    return geometry
   const clipped = clipPlateTerrainFill(geometry, partition)
   geometry.dispose()
   return clipped

@@ -7,22 +7,40 @@ import {
   isScenePreviewing,
   LevelNode,
   type PointAskSubmit,
+  type PointContext,
   registerPointAskHandler,
   useScene,
   WallNode,
 } from '@pascal-app/core'
 import { useViewer } from '@pascal-app/viewer'
+import { cameraPoseStore } from '@pascal-app/viewer/ui'
+import { createElement } from 'react'
 import { PerspectiveCamera, Raycaster } from 'three'
+import {
+  getEditorFloorplanContext,
+  setEditorFloorplanContext,
+} from '../../components/editor/floorplan-context-bridge'
 import {
   getEditorThreeContext,
   setEditorThreeContext,
 } from '../../components/editor/three-context-bridge'
+import { PointAskPins } from '../../components/point-ask/pins'
+import useEditor from '../../store/use-editor'
 import { asksWait, type BubbleTarget, usePointAsk } from '../../store/use-point-ask'
+import { sceneLayout } from '../../store/view-layout'
+import { renderCurrentMarkup } from '../../test-utils/render-current-markup'
 import * as enrichedCapture from '../enriched-capture/enrich'
 import * as enrichedRequests from '../enriched-capture/requests'
 import * as captureCrop from './capture-crop'
 import { setPointAskBehindQueue, setPointAskBusy } from './host-api'
-import { closeBubble, endCompare, sendBubble, startCompare, startPointAskSession } from './session'
+import {
+  captureCommentTarget,
+  closeBubble,
+  endCompare,
+  sendBubble,
+  startCompare,
+  startPointAskSession,
+} from './session'
 
 // The whole ask path with the real stores (hold to see before; an ask while Pascal is working): the session listening to the chat's
 // statuses, a turn writing the scene through the store's own actions (each a history step), the pin
@@ -1184,4 +1202,489 @@ describe('pending ordinary crops and session option updates', () => {
       usePointAsk.setState(previousPoint, true)
     }
   })
+})
+
+test('a hidden tab declines a crop without asking the renderer for a frame', async () => {
+  const previousHidden = Object.getOwnPropertyDescriptor(document, 'hidden')
+  Object.defineProperty(document, 'hidden', { value: true, configurable: true })
+  const requests: string[] = []
+  const onRequest = () => {
+    requests.push('capture')
+  }
+  emitter.on('camera-controls:generate-thumbnail', onRequest)
+  try {
+    await expect(captureCrop.captureViewCrop({ x0: 0, y0: 0, x1: 100, y1: 100 })).rejects.toThrow(
+      'background tab',
+    )
+    expect(requests).toEqual([])
+  } finally {
+    emitter.off('camera-controls:generate-thumbnail', onRequest)
+    if (previousHidden) {
+      Object.defineProperty(document, 'hidden', previousHidden)
+    } else {
+      Reflect.deleteProperty(document, 'hidden')
+    }
+  }
+})
+
+test('captureCommentTarget captures visible footprint corners even when the anchor projects offscreen, and rejects when both are unavailable', async () => {
+  const previousFloorplan = getEditorFloorplanContext()
+  const previousLayouts = useEditor.getState().viewLayouts
+  const previousSelection = useViewer.getState().selection
+  const camera = {
+    projection: 'orthographic' as const,
+    position: [0, 10, 0] as [number, number, number],
+    target: [0, 0, 0] as [number, number, number],
+    fov: 50,
+    aspect: 800 / 600,
+    viewWidth: 10,
+  }
+  const capturedRects: Array<{ x0: number; y0: number; x1: number; y1: number }> = []
+  try {
+    useEditor.setState({
+      viewLayouts: { ...previousLayouts, edit: sceneLayout('2d') },
+    })
+    useViewer.setState({
+      selection: { ...previousSelection, levelId: level.id },
+    })
+    setEditorFloorplanContext({
+      svgElement: {} as SVGSVGElement,
+      sceneElement: null,
+      getRect: () =>
+        ({ left: 0, top: 0, right: 800, bottom: 600, width: 800, height: 600 }) as DOMRect,
+      projectWorld: (point) =>
+        point[0] === 0 && point[2] === 0
+          ? { x: -40, y: 120, ok: false }
+          : { x: 200 + point[0] * 50, y: 200 + point[2] * 50, ok: true },
+      getCamera: () => camera,
+      screenToWorld: () => null,
+      cameraRay: () => null,
+      pickAtScreenPoint: () => null,
+      getLevelY: () => 0,
+      isSpacePanPressed: () => false,
+      applyPose: () => {},
+      captureCrop: async (rect) => {
+        capturedRects.push(rect)
+        return { dataUrl: 'data:image/jpeg;base64,AQID', width: 200, height: 150 }
+      },
+    })
+    const baseContext: PointContext = {
+      kind: 'scene-point',
+      version: 1,
+      askId: 'ask_offscreen_anchor',
+      capturedAt: '2026-12-03T12:00:00.000Z',
+      source: 'editor',
+      viewport: '2d',
+      gesture: 'region',
+      level: { id: level.id, name: 'Level 0' },
+      targets: [],
+      camera,
+      region: [0.25, 0.25, 0.5, 0.5],
+    }
+
+    const refreshed = await captureCommentTarget(
+      baseContext,
+      [0, 0, 0],
+      {
+        center: [2, 0, 1.5],
+        normal: [0, 1, 0],
+        corners: [
+          [1, 0, 1],
+          [3, 0, 2],
+        ],
+      },
+      new AbortController().signal,
+    )
+    expect(refreshed.image?.dataUrl).toBe('data:image/jpeg;base64,AQID')
+    expect(capturedRects).toHaveLength(1)
+    expect(capturedRects[0]).toEqual({ x0: 250, y0: 250, x1: 350, y1: 300 })
+
+    await expect(
+      captureCommentTarget(baseContext, [0, 0, 0], undefined, new AbortController().signal),
+    ).rejects.toThrow('outside the visible pane')
+  } finally {
+    useEditor.setState({ viewLayouts: previousLayouts })
+    useViewer.setState({ selection: previousSelection })
+    setEditorFloorplanContext(previousFloorplan)
+  }
+})
+
+test('captureCommentTarget uses visible footprint corners when another corner is offscreen, and rejects when viewer is on another level', async () => {
+  const previousFloorplan = getEditorFloorplanContext()
+  const previousLayouts = useEditor.getState().viewLayouts
+  const previousSelection = useViewer.getState().selection
+  const camera = {
+    projection: 'orthographic' as const,
+    position: [0, 10, 0] as [number, number, number],
+    target: [0, 0, 0] as [number, number, number],
+    fov: 50,
+    aspect: 800 / 600,
+    viewWidth: 10,
+  }
+  const capturedRects: Array<{ x0: number; y0: number; x1: number; y1: number }> = []
+  try {
+    useEditor.setState({
+      viewLayouts: { ...previousLayouts, edit: sceneLayout('2d') },
+    })
+    useViewer.setState({
+      selection: { ...previousSelection, levelId: level.id },
+    })
+    setEditorFloorplanContext({
+      svgElement: {} as SVGSVGElement,
+      sceneElement: null,
+      getRect: () =>
+        ({ left: 0, top: 0, right: 800, bottom: 600, width: 800, height: 600 }) as DOMRect,
+      projectWorld: (point) =>
+        (point[0] === 0 && point[2] === 0) || (point[0] === -2 && point[2] === -2)
+          ? { x: -40, y: 120, ok: false }
+          : { x: 200 + point[0] * 50, y: 200 + point[2] * 50, ok: true },
+      getCamera: () => camera,
+      screenToWorld: () => null,
+      cameraRay: () => null,
+      pickAtScreenPoint: () => null,
+      getLevelY: () => 0,
+      isSpacePanPressed: () => false,
+      applyPose: () => {},
+      captureCrop: async (rect) => {
+        capturedRects.push(rect)
+        return { dataUrl: 'data:image/jpeg;base64,AQID', width: 200, height: 150 }
+      },
+    })
+    const baseContext: PointContext = {
+      kind: 'scene-point',
+      version: 1,
+      askId: 'ask_partial_footprint',
+      capturedAt: '2026-12-03T12:00:00.000Z',
+      source: 'editor',
+      viewport: '2d',
+      gesture: 'region',
+      level: { id: level.id, name: 'Level 0' },
+      targets: [],
+      camera,
+      region: [0.25, 0.25, 0.5, 0.5],
+    }
+
+    const refreshed = await captureCommentTarget(
+      baseContext,
+      [0, 0, 0],
+      {
+        center: [2, 0, 1.5],
+        normal: [0, 1, 0],
+        corners: [
+          [-2, 0, -2],
+          [1, 0, 1],
+          [3, 0, 2],
+        ],
+      },
+      new AbortController().signal,
+    )
+    expect(refreshed.image?.dataUrl).toBe('data:image/jpeg;base64,AQID')
+    expect(capturedRects).toHaveLength(1)
+    expect(capturedRects[0]).toEqual({ x0: 250, y0: 250, x1: 350, y1: 300 })
+
+    useViewer.setState({
+      selection: { ...previousSelection, levelId: 'level_other' },
+    })
+    await expect(
+      captureCommentTarget(
+        baseContext,
+        [2, 0, 1.5],
+        {
+          center: [2, 0, 1.5],
+          normal: [0, 1, 0],
+          corners: [
+            [1, 0, 1],
+            [3, 0, 2],
+          ],
+        },
+        new AbortController().signal,
+      ),
+    ).rejects.toThrow('another level')
+    expect(capturedRects).toHaveLength(1)
+  } finally {
+    useEditor.setState({ viewLayouts: previousLayouts })
+    useViewer.setState({ selection: previousSelection })
+    setEditorFloorplanContext(previousFloorplan)
+  }
+})
+
+test('PointAskPins hover popover populates summary from distinct pin.label while leaving equal-label summary empty for host overrides', () => {
+  const previousPoint = usePointAsk.getState()
+  try {
+    usePointAsk.setState({
+      pins: {
+        ask_standalone: {
+          behavior: 'persistent',
+          anchor: [1, 1, 0],
+          local: null,
+          label: 'Kitchen · north wall',
+          levelId: level.id,
+          retireAt: null,
+          createdAt: 1,
+          model: {
+            askId: 'ask_standalone',
+            text: 'Move this wall 20cm',
+            targetIds: [],
+            state: 'queued',
+            ended: false,
+            kept: false,
+            undone: false,
+            landed: 0,
+            committed: false,
+            changedTargetIds: [],
+            alsoChangedIds: [],
+          },
+        },
+        ask_hosted: {
+          behavior: 'persistent',
+          anchor: [2, 1, 0],
+          local: null,
+          label: 'Check the window sill',
+          levelId: level.id,
+          retireAt: null,
+          createdAt: 2,
+          model: {
+            askId: 'ask_hosted',
+            text: 'Check the window sill',
+            targetIds: [],
+            state: 'queued',
+            ended: false,
+            kept: false,
+            undone: false,
+            landed: 0,
+            committed: false,
+            changedTargetIds: [],
+            alsoChangedIds: [],
+          },
+        },
+      },
+      pinOrder: ['ask_standalone', 'ask_hosted'],
+      cardFor: null,
+    })
+
+    const html = renderCurrentMarkup(createElement(PointAskPins))
+    expect(html).toContain(
+      '<span class="pa-pin-summary">Kitchen · north wall</span>Move this wall 20cm',
+    )
+    expect(html).toContain('<span class="pa-pin-summary"></span>Check the window sill')
+  } finally {
+    usePointAsk.setState(previousPoint, true)
+  }
+})
+
+test('captureCommentTarget falls back to anchor box in 3D when all corners satisfy depth ok but project offscreen while anchor is in-pane', async () => {
+  const previousLayouts = useEditor.getState().viewLayouts
+  const previousSelection = useViewer.getState().selection
+  const previousThree = getEditorThreeContext()
+  const previousPose = cameraPoseStore.getState().pose
+  const capturedRects: Array<{ x0: number; y0: number; x1: number; y1: number }> = []
+  const cropSpy = spyOn(captureCrop, 'captureViewCrop').mockImplementation(async (rect) => {
+    capturedRects.push(rect)
+    return { dataUrl: 'data:image/jpeg;base64,AQID', width: 200, height: 150 }
+  })
+  try {
+    useEditor.setState({ viewLayouts: { ...previousLayouts, edit: sceneLayout('3d') } })
+    useViewer.setState({ selection: { ...previousSelection, levelId: level.id } })
+    cameraPoseStore.setState({
+      pose: {
+        projection: 'perspective',
+        position: [0, 2, 10],
+        target: [0, 2, 0],
+        fov: 50,
+      },
+    })
+    const camera = new PerspectiveCamera(50, 800 / 600, 0.1, 100)
+    camera.position.set(0, 2, 10)
+    camera.lookAt(0, 2, 0)
+    camera.updateMatrixWorld(true)
+    const domElement = {
+      getBoundingClientRect: () =>
+        ({ left: 0, top: 0, right: 800, bottom: 600, width: 800, height: 600 }) as DOMRect,
+    } as HTMLCanvasElement
+    setEditorThreeContext({
+      camera,
+      raycaster: new Raycaster(),
+      domElement,
+    })
+
+    const baseContext: PointContext = {
+      kind: 'scene-point',
+      version: 1,
+      askId: 'ask_offscreen_corners_3d',
+      capturedAt: '2026-12-03T12:00:00.000Z',
+      source: 'editor',
+      viewport: '3d',
+      gesture: 'region',
+      level: { id: level.id, name: 'Level 0' },
+      targets: [],
+      camera: {
+        projection: 'perspective',
+        position: [0, 2, 10],
+        target: [0, 2, 0],
+        fov: 50,
+        aspect: 800 / 600,
+      },
+      region: [0.4, 0.4, 0.6, 0.6],
+    }
+
+    // All corners lie between near and far planes (`ok === true`) cleanly to the right of the viewport,
+    // while the anchor `(0, 2, 0)` is dead-center inside the pane.
+    const refreshed = await captureCommentTarget(
+      baseContext,
+      [0, 2, 0],
+      {
+        center: [0, 2, 0],
+        normal: [0, 0, 1],
+        corners: [
+          [20, 1, 0],
+          [25, 3, 0],
+        ],
+      },
+      new AbortController().signal,
+    )
+    expect(refreshed.image?.dataUrl).toBe('data:image/jpeg;base64,AQID')
+    expect(capturedRects).toHaveLength(1)
+    expect(capturedRects[0]).toEqual({ x0: 320, y0: 240, x1: 480, y1: 360 })
+
+    // When the anchor is ALSO off-screen along with the corners, reject instead of falling back.
+    await expect(
+      captureCommentTarget(
+        baseContext,
+        [22, 2, 0],
+        {
+          center: [22, 2, 0],
+          normal: [0, 0, 1],
+          corners: [
+            [20, 1, 0],
+            [25, 3, 0],
+          ],
+        },
+        new AbortController().signal,
+      ),
+    ).rejects.toThrow('outside the visible pane')
+    expect(capturedRects).toHaveLength(1)
+
+    // When some corners are behind the camera (`ok === false`), others are off-screen to the right
+    // (`x > frame.right`), and the anchor projects in front of the near plane (`ok === true`) yet
+    // outside the pane (`x ≈ 850 > 800`), reject instead of cropping the anchor edge.
+    await expect(
+      captureCommentTarget(
+        baseContext,
+        [7, 2, 0],
+        {
+          center: [7, 2, 0],
+          normal: [0, 0, 1],
+          corners: [
+            [0, 1, 15],
+            [0, 3, 15],
+            [20, 1, 0],
+            [25, 3, 0],
+          ],
+        },
+        new AbortController().signal,
+      ),
+    ).rejects.toThrow('outside the visible pane')
+    expect(capturedRects).toHaveLength(1)
+  } finally {
+    cropSpy.mockRestore()
+    useEditor.setState({ viewLayouts: previousLayouts })
+    useViewer.setState({ selection: previousSelection })
+    setEditorThreeContext(previousThree)
+    cameraPoseStore.setState({ pose: previousPose })
+  }
+})
+
+test('captureCommentTarget does not union visible anchor into partial footprint corners and falls back on single visible corner', async () => {
+  const previousFloorplan = getEditorFloorplanContext()
+  const previousLayouts = useEditor.getState().viewLayouts
+  const previousSelection = useViewer.getState().selection
+  const camera = {
+    projection: 'orthographic' as const,
+    position: [0, 10, 0] as [number, number, number],
+    target: [0, 0, 0] as [number, number, number],
+    fov: 50,
+    aspect: 800 / 600,
+    viewWidth: 10,
+  }
+  const capturedRects: Array<{ x0: number; y0: number; x1: number; y1: number }> = []
+  try {
+    useEditor.setState({
+      viewLayouts: { ...previousLayouts, edit: sceneLayout('2d') },
+    })
+    useViewer.setState({
+      selection: { ...previousSelection, levelId: level.id },
+    })
+    setEditorFloorplanContext({
+      svgElement: {} as SVGSVGElement,
+      sceneElement: null,
+      getRect: () =>
+        ({ left: 0, top: 0, right: 800, bottom: 600, width: 800, height: 600 }) as DOMRect,
+      projectWorld: (point) =>
+        point[0] === -2 && point[2] === -2
+          ? { x: -40, y: 120, ok: false }
+          : { x: 200 + point[0] * 50, y: 200 + point[2] * 50, ok: true },
+      getCamera: () => camera,
+      screenToWorld: () => null,
+      cameraRay: () => null,
+      pickAtScreenPoint: () => null,
+      getLevelY: () => 0,
+      isSpacePanPressed: () => false,
+      applyPose: () => {},
+      captureCrop: async (rect) => {
+        capturedRects.push(rect)
+        return { dataUrl: 'data:image/jpeg;base64,AQID', width: 200, height: 150 }
+      },
+    })
+    const baseContext: PointContext = {
+      kind: 'scene-point',
+      version: 1,
+      askId: 'ask_partial_no_anchor_union',
+      capturedAt: '2026-12-03T12:00:00.000Z',
+      source: 'editor',
+      viewport: '2d',
+      gesture: 'region',
+      level: { id: level.id, name: 'Level 0' },
+      targets: [],
+      camera,
+      region: [0.25, 0.25, 0.5, 0.5],
+    }
+
+    // Anchor `[0, 0, 0]` projects to `(200, 200)` (`ok: true`), outside the visible corners `(250, 250)..(350, 300)`.
+    // The partial crop must use ONLY the visible corners without unioning the anchor.
+    await captureCommentTarget(
+      baseContext,
+      [0, 0, 0],
+      {
+        center: [2, 0, 1.5],
+        normal: [0, 1, 0],
+        corners: [
+          [-2, 0, -2],
+          [1, 0, 1],
+          [3, 0, 2],
+        ],
+      },
+      new AbortController().signal,
+    )
+    expect(capturedRects[0]).toEqual({ x0: 250, y0: 250, x1: 350, y1: 300 })
+
+    // Only one visible corner (`(250, 250)`) gives zero corner area; fall back to the anchor-centered stored region.
+    await captureCommentTarget(
+      baseContext,
+      [0, 0, 0],
+      {
+        center: [0, 0, 0],
+        normal: [0, 1, 0],
+        corners: [
+          [-2, 0, -2],
+          [1, 0, 1],
+        ],
+      },
+      new AbortController().signal,
+    )
+    expect(capturedRects[1]).toEqual({ x0: 100, y0: 125, x1: 300, y1: 275 })
+  } finally {
+    useEditor.setState({ viewLayouts: previousLayouts })
+    useViewer.setState({ selection: previousSelection })
+    setEditorFloorplanContext(previousFloorplan)
+  }
 })
