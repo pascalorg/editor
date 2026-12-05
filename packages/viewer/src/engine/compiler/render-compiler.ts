@@ -891,6 +891,20 @@ export class RenderCompiler {
    * A node's compiled parts without materializing proxies: scene-wide scans (glass flags,
    * shadow bounds) read these, since materializing every stand-in costs a mesh per part.
    */
+  /**
+   * Every compiled part's material slot and current material, in one pass over the slots: a
+   * scene-wide material scan visits the compiler once instead of once per stand-in.
+   */
+  forEachSlotMaterial(callback: (slotId: unknown, material: Material) => void): void {
+    for (const [key, { primitive }] of this.identity.slots)
+      callback(
+        Object.hasOwn(primitive.part.metadata ?? {}, 'slotId')
+          ? primitive.part.metadata!.slotId
+          : primitive.part.materialSlot,
+        this.overrides.get(key) ?? primitive.material,
+      )
+  }
+
   forEachSource(
     nodeId: string,
     callback: (source: { slotId: unknown; material: Material; bounds: Box3 }) => void,

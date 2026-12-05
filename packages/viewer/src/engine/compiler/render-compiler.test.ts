@@ -645,6 +645,39 @@ test('daylight glass scans flag compiled materials without materializing stand-i
   }
 })
 
+test('a daylight glass scan over 50k compiled parts fits in a frame', async () => {
+  const { flagRoomGlass } = await import('../../lib/daylight/material-events')
+  const c = compiler(),
+    glass = material.clone()
+  try {
+    const upsert: CompilerPrimitive[] = []
+    for (let i = 0; i < 50_000; i++) {
+      const nodeId = `element_${i % 5000}`
+      upsert.push({
+        ...entry(i),
+        key: `${nodeId}#row_${i}/body`,
+        address: `${nodeId}#row_${i}/body`,
+        nodeId,
+        ...(i === 49_999 ? { material: glass, part: { ...part, materialSlot: 'glass' } } : {}),
+        matrix: new Matrix4().makeTranslation((i % 200) * 2, 0, Math.floor(i / 200) * 2),
+      })
+    }
+    c.apply({ revision, upsert })
+    // The scan reruns on every registry change while a scene loads.
+    const times: number[] = []
+    for (let i = 0; i < 7; i++) {
+      const started = performance.now()
+      flagRoomGlass(c.root)
+      times.push(performance.now() - started)
+    }
+    expect(glass.userData.isGlass).toBe(true)
+    expect(times.sort((a, b) => a - b)[3]).toBeLessThan(8)
+  } finally {
+    c.clear()
+    glass.dispose()
+  }
+})
+
 test('budgeted page uploads let other task work run before publication', async () => {
   const { postTask } = await import('../../lib/yield-task')
   const c = compiler()
