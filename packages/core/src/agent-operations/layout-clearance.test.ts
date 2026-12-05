@@ -29,7 +29,12 @@ import {
 } from './door-clearance'
 import { isFloorUnderlay } from './furniture-kind'
 import { AGENT_OPERATIONS, applySceneChanges, verifyScene } from './index'
-import { itemHosts, proceduralItemLevelPose } from './item-space'
+import {
+  itemHosts,
+  itemLevelPose,
+  itemPlanAabbInLevel,
+  proceduralItemLevelPose,
+} from './item-space'
 import {
   classifyPlacement,
   collectOccupiedFootprints,
@@ -4097,6 +4102,36 @@ describe('layout-clearance', () => {
       expect(
         itemHeightsInLevel(floorChair, plainRecord, new Map(Object.entries(plainRecord)), true),
       ).toEqual({ levelId: level.id, min: 0, max: 0.8 })
+
+      // A self-tilted item (including vertical local X from rz = pi/2) keeps its authored yaw
+      // accumulated with planar host yaw, while still rejecting a tilted parent host.
+      const rotatedTable = ItemNode.parse(
+        item('item_yaw_host', [1, 0, 2], [1.2, 0.75, 0.8], 'Table', Math.PI / 6, level.id),
+      )
+      const rolledChild = ItemNode.parse(
+        item('item_rolled_child', [0.2, 0.75, 0], [0.6, 0.3, 0.2], 'Prop', 0, rotatedTable.id),
+      )
+      rolledChild.rotation = [0.3, Math.PI / 3, Math.PI / 2]
+      rotatedTable.children = [rolledChild.id]
+      const byIdPlanarHost = new Map<string, AnyNode>([
+        [level.id, level],
+        [rotatedTable.id, rotatedTable],
+        [rolledChild.id, rolledChild],
+      ])
+      const rolledPose = itemLevelPose(rolledChild, byIdPlanarHost)
+      expect(rolledPose?.yawDeg).toBeCloseTo(Math.PI / 2, 6)
+      expect(itemPlanAabbInLevel(rolledChild, byIdPlanarHost)).not.toBeNull()
+
+      const tiltedHost = {
+        ...rotatedTable,
+        rotation: [0.25, Math.PI / 6, 0] as [number, number, number],
+      }
+      const byIdTiltedHost = new Map<string, AnyNode>([
+        [level.id, level],
+        [tiltedHost.id, tiltedHost],
+        [rolledChild.id, rolledChild],
+      ])
+      expect(itemLevelPose(rolledChild, byIdTiltedHost)).toBeNull()
     })
   })
 })

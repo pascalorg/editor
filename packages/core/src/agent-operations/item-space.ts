@@ -80,22 +80,26 @@ function resolvePlanLevelPose(
   if (!Array.isArray(node.position) || !Array.isArray(node.rotation) || node.rotation.length !== 3)
     return null
   if (
-    node.type === 'procedural-item' &&
     !(
       Number.isFinite(node.rotation[0]) &&
       Number.isFinite(node.rotation[1]) &&
-      Number.isFinite(node.rotation[2]) &&
-      Math.abs(node.rotation[0]) <= PLANAR_ROTATION_EPSILON &&
-      Math.abs(node.rotation[2]) <= PLANAR_ROTATION_EPSILON
+      Number.isFinite(node.rotation[2])
     )
   ) {
+    return null
+  }
+  const selfTilted =
+    Math.abs(node.rotation[0]) > PLANAR_ROTATION_EPSILON ||
+    Math.abs(node.rotation[2]) > PLANAR_ROTATION_EPSILON
+  if (node.type === 'procedural-item' && selfTilted) {
     return null
   }
   if (hasDisallowedHost(node, byId)) return null
   const baseNodes = options?.nodes ?? recordFromMap(byId)
   const missingRoot = missingRootParentId(node, byId)
   const nonFiniteItemY = node.type === 'item' && !Number.isFinite(node.position[1])
-  const needsOverride = Boolean(missingRoot) || nonFiniteItemY
+  const flattenItemTilt = node.type === 'item' && selfTilted
+  const needsOverride = Boolean(missingRoot) || nonFiniteItemY || flattenItemTilt
   let nodes = baseNodes
   if (needsOverride) {
     const copy: Record<string, AnyNode> = Object.assign(Object.create(null), baseNodes)
@@ -110,10 +114,11 @@ function resolvePlanLevelPose(
         children: [],
       } as unknown as AnyNode
     }
-    if (nonFiniteItemY) {
+    if (nonFiniteItemY || flattenItemTilt) {
       copy[node.id] = {
         ...node,
-        position: [node.position[0], 0, node.position[2]],
+        ...(nonFiniteItemY ? { position: [node.position[0], 0, node.position[2]] } : {}),
+        ...(flattenItemTilt ? { rotation: [0, node.rotation[1], 0] } : {}),
       } as AnyNode
     }
     nodes = copy
@@ -127,12 +132,7 @@ function resolvePlanLevelPose(
   } catch {
     return null
   }
-  if (
-    (node.type === 'procedural-item' ||
-      (Math.abs(node.rotation[0]) <= PLANAR_ROTATION_EPSILON &&
-        Math.abs(node.rotation[2]) <= PLANAR_ROTATION_EPSILON)) &&
-    !isPlanarUpAxis(resolved)
-  ) {
+  if (!isPlanarUpAxis(resolved)) {
     return null
   }
   const [px, rawPy, pz] = resolved.position
