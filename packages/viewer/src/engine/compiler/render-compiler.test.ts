@@ -15,6 +15,7 @@ import {
   Raycaster,
   Vector3,
 } from 'three'
+import { buildPageWorkerResult } from './page-worker'
 import { COMPILER_CELL_SIZE, RenderCompiler } from './render-compiler'
 import type { CompilerPrimitive } from './types'
 
@@ -662,4 +663,27 @@ test('budgeted page uploads let other task work run before publication', async (
     clock.mockRestore()
     c.clear()
   }
+})
+
+test('pages published while the worker pool starts still receive picking BVHs', async () => {
+  const c = compiler()
+  let ready = false
+  const jobs: string[] = []
+  c.workers = {
+    available: true,
+    get ready() {
+      return ready
+    },
+    run: async (input) => {
+      jobs.push(input.kind)
+      return buildPageWorkerResult(input)
+    },
+  }
+  await c.applyAsync({ revision, upsert: [entry(0), entry(1)] })
+  ready = true
+  await new Promise((resolve) => setTimeout(resolve, 0))
+  expect(jobs).toContain('bvh')
+  const shape = (c as unknown as { shapes: Map<string, { bvh: boolean }> }).shapes.get('box')
+  expect(shape?.bvh).toBe(true)
+  c.clear()
 })

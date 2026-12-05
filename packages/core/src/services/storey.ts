@@ -692,9 +692,28 @@ export function getCeilingClampBound(
   polygon: ReadonlyArray<[number, number]>,
   wallTop?: number,
 ): number {
-  const context = resolveCoveringSlabContext(levelId, nodes)
-  if (!context) return Number.POSITIVE_INFINITY
+  return ceilingClampBounds(levelId, nodes)(polygon, wallTop)
+}
 
+/**
+ * {@link getCeilingClampBound} for many ceilings of one level over an unchanged `nodes`. On a
+ * plain record (no version) each lookup validates its memo with a scan of every node, so a
+ * loop over ceilings settles the covering context once instead (a 50k scene spent ~20 s).
+ */
+export function ceilingClampBounds(
+  levelId: string,
+  nodes: Record<AnyNodeId, AnyNode>,
+): (polygon: ReadonlyArray<[number, number]>, wallTop?: number) => number {
+  const context = resolveCoveringSlabContext(levelId, nodes)
+  if (!context) return () => Number.POSITIVE_INFINITY
+  return (polygon, wallTop) => clampBound(context, polygon, wallTop)
+}
+
+function clampBound(
+  context: CoveringSlabContext,
+  polygon: ReadonlyArray<[number, number]>,
+  wallTop?: number,
+): number {
   const footprints = context.footprintPlanes.filter(
     ({ slab }) => area(intersection(slab.polygon, [...polygon])) > 1e-6,
   )

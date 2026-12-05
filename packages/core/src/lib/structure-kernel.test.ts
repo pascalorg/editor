@@ -1,6 +1,7 @@
 import { describe, expect, spyOn, test } from 'bun:test'
 import clipping from 'polygon-clipping'
 import { zoneColorForSeed } from '../index'
+import * as nodeQueries from '../runtime/node-queries'
 import type { AnyNode } from '../schema'
 import {
   BuildingNode,
@@ -1156,4 +1157,33 @@ test('moving a separator island invalidates its containing room even when the ou
     .map((node) => shiftX(node, 0.5))
   const patches = createLevelStructurePreview(levelId, nodes)(wallsIn(nodes), moved)
   expectPreviewMatchesFull(nodes, patches, moved)
+})
+
+test('ceiling clamps on a plain record settle the covering context once per level, not per ceiling', () => {
+  // Seven dividers make eight rooms, each with a ceiling holding an authored height.
+  let nodes: SceneNodes = fixture()
+  for (const x of [1, 2, 3, 4, 5, 6, 7]) {
+    const divider = WallNode.parse({
+      id: `wall_divider_${x}`,
+      parentId: levelId,
+      start: [x, 0],
+      end: [x, 4],
+    })
+    nodes = run({ ...nodes, [divider.id]: divider }).nodes
+  }
+  for (const ceiling of ceilings(nodes))
+    nodes = { ...nodes, [ceiling.id]: { ...ceiling, height: 2.1 } }
+  expect(ceilings(nodes).length).toBeGreaterThanOrEqual(8)
+  const scans = spyOn(nodeQueries, 'queryNodes')
+  try {
+    run(nodes)
+    const covering = scans.mock.calls.filter(([, where]) =>
+      ([] as readonly string[]).concat(where.type ?? []).includes('site'),
+    )
+    // Each scan reads every node. A few per pass are fine; one per ceiling cost a 50k scene
+    // ~20 s of loading.
+    expect(covering.length).toBeLessThanOrEqual(3)
+  } finally {
+    scans.mockRestore()
+  }
 })

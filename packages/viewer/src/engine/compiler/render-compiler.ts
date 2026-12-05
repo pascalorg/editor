@@ -463,9 +463,9 @@ export class RenderCompiler {
    * Picking BVHs build in workers after publication: waiting for them first held every load
    * behind a job per new shape. A pick before one lands builds it on demand, as before.
    */
-  private prefetchBvhs(shapes: Map<string, CompilerPrimitive>): void {
+  private prefetchBvhs(shapes: Map<string, CompilerPrimitive>, attempts = 3): void {
     const workers = this.workers
-    if (!workers) return
+    if (!workers || workers.available === false) return
     for (const [hash, entry] of shapes)
       workers.run({ kind: 'bvh', part: entry.part }).then(
         ({ bvh }) => {
@@ -476,7 +476,13 @@ export class RenderCompiler {
           })
           shape.bvh = true
         },
-        () => {},
+        (error) => {
+          // A document edit while queued makes the job stale, not the shape: ask again.
+          if (attempts > 1 && error instanceof Error && error.name === 'StaleWorkerResultError') {
+            const shape = this.shapes.get(hash)
+            if (shape && !shape.bvh) this.prefetchBvhs(new Map([[hash, entry]]), attempts - 1)
+          }
+        },
       )
   }
 
@@ -567,7 +573,9 @@ export class RenderCompiler {
         replacements.clear()
         this.publishPages(changed, published)
         this.stats.rebuiltPages = rebuiltPages
-        if (offload) this.prefetchBvhs(shapes)
+        // Queued even while the pool starts: a pick before a BVH lands builds it on demand, and
+        // every pick on a shape without one pays that build (a load on the main thread left all).
+        this.prefetchBvhs(shapes)
         return true
       } finally {
         for (const page of replacements.values()) {
