@@ -738,20 +738,22 @@ export class RenderCompiler {
     changed: Map<number, Map<string, CompilerPrimitive>>,
     replacements: Map<number, Page>,
   ): boolean {
-    const states = new Map<string, number>()
-    const count = (entry: CompilerPrimitive, delta: number) => {
-      const state = shadowState(entry)
-      const next = (states.get(state) ?? 0) + delta
-      if (next) states.set(state, next)
-      else states.delete(state)
-    }
+    // Per key, stopping at the first part added or removed: a loading scene's publications add
+    // parts, and building a shadow state for every part of every page cost 20 ms each.
+    const before = new Map<string, CompilerPrimitive>()
     for (const id of changed.keys()) {
       const old = this.pages.get(id)
-      if (old) for (const entry of old.entries.values()) count(entry, -1)
+      if (old) for (const [key, entry] of old.entries) before.set(key, entry)
     }
+    let after = 0
     for (const page of replacements.values())
-      for (const entry of page.entries.values()) count(entry, 1)
-    return states.size === 0
+      for (const [key, entry] of page.entries) {
+        const previous = before.get(key)
+        if (!previous) return false
+        if (previous !== entry && shadowState(previous) !== shadowState(entry)) return false
+        after++
+      }
+    return after === before.size
   }
 
   /** Transient poses change only matrix textures. Page membership stays fixed until commit. */
