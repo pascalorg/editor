@@ -716,4 +716,135 @@ test('2D floorplan slope arrow stays centered under collinear edge subdivisions 
   const grazePaths =
     fpGraze?.kind === 'group' ? fpGraze.children.filter((c) => c.kind === 'path') : []
   expect(grazePaths.length).toBe(2)
+
+  // Opposing V-notches: bottom reflex apex [1.0, 1.5] grazes z = 1.5 from below and
+  // top reflex apex [2.0, 1.5] grazes z = 1.5 from above, leaving z = 1.5 as the ONLY
+  // full-width [0, 3] solid chord. solidChordSpan must walk past the grazed s = +0.5 hit.
+  const grazingReflexOuter = SlabNode.parse({
+    id: 'slab_grazing_reflex_outer',
+    polygon: [
+      [0, 1.0],
+      [0.8, 1.0],
+      [1.0, 1.5],
+      [1.2, 1.0],
+      [3, 1.0],
+      [3, 2.0],
+      [2.2, 2.0],
+      [2.0, 1.5],
+      [1.8, 2.0],
+      [0, 2.0],
+    ],
+    elevation: 0.1,
+    thickness: 0.15,
+    slope: { direction: 0, pitch: 10 },
+  })
+  const fpReflex = buildSlabFloorplan(grazingReflexOuter, ctx)
+  const reflexPaths =
+    fpReflex?.kind === 'group' ? fpReflex.children.filter((c) => c.kind === 'path') : []
+  expect(reflexPaths.length).toBe(2)
+  const mr = /^M ([-\d.e+]+) ([-\d.e+]+) L ([-\d.e+]+) ([-\d.e+]+)/.exec(reflexPaths[1]!.d)
+  if (!mr) throw new Error(`Unexpected arrow path: ${reflexPaths[1]!.d}`)
+  const reflexSpanX = Math.abs(Number(mr[3]) - Number(mr[1]))
+  expect(reflexSpanX).toBeCloseTo(3 * 0.45, 4)
+  expect((Number(mr[1]) + Number(mr[3])) / 2).toBeCloseTo(1.5, 4)
+  expect((Number(mr[2]) + Number(mr[4])) / 2).toBeCloseTo(1.5, 4)
+})
+
+test('auto-mode straight fence and fence-gate with supportSurfaceNodeId follow sloped slab without supportSlabId', async () => {
+  const { createHeadlessFenceContext, resolveFenceGeometryDependencies } = await import(
+    '../../fence/plain-geometry'
+  )
+  const { resolveFenceFeatureGeometryDependenciesForNodes } = await import(
+    '../../fence-feature/plain-geometry'
+  )
+  const { FenceGateNode, FenceNode } = await import('@pascal-app/core')
+
+  const level = LevelNode.parse({ id: 'level_auto_surface_slope', name: 'G', level: 0 })
+  const pitchDeg = 10
+  const tanPitch = Math.tan((pitchDeg * Math.PI) / 180)
+  const slab = SlabNode.parse({
+    id: 'slab_auto_surface_slope',
+    parentId: level.id,
+    polygon: [
+      [0, 0],
+      [6, 0],
+      [6, 4],
+      [0, 4],
+    ],
+    elevation: 0.2,
+    thickness: 0.15,
+    slope: { direction: 0, pitch: pitchDeg },
+  })
+  const fence = FenceNode.parse({
+    id: 'fence_auto_surface_slope',
+    parentId: level.id,
+    start: [1, 2],
+    end: [5, 2],
+    surfaceMode: 'auto',
+    supportSurfaceNodeId: slab.id,
+  })
+  const gate = FenceGateNode.parse({
+    id: 'fence-gate_auto_surface_slope',
+    parentId: fence.id,
+    center: 2,
+    width: 1,
+  })
+  const nodes = {
+    [level.id]: { ...level, children: [slab.id, fence.id] },
+    [slab.id]: slab,
+    [fence.id]: { ...fence, children: [gate.id] },
+    [gate.id]: gate,
+  }
+
+  const fenceCtx = createHeadlessFenceContext(fence, nodes)
+  const fenceDeps = resolveFenceGeometryDependencies(fence, fenceCtx)
+  expect(fenceDeps.lift).toBeCloseTo(0.2 + 1 * tanPitch, 5)
+  expect(fenceDeps.terrainProfile).toBeDefined()
+  expect(fenceDeps.terrainProfile![fenceDeps.terrainProfile!.length - 1]).toBeCloseTo(
+    4 * tanPitch,
+    4,
+  )
+
+  const gateDeps = resolveFenceFeatureGeometryDependenciesForNodes(gate, nodes)
+  expect(gateDeps.pickSupport).toBeCloseTo(2.5 * tanPitch, 4)
+
+  // When surfaceMode is 'auto' and supportSlabId is explicitly set (e.g. moved onto flatDeck or 'ground'),
+  // a leftover supportSurfaceNodeId from an earlier 'selected' session must NOT hijack slope or lift.
+  const flatDeck = SlabNode.parse({
+    id: 'slab_flat_deck_b',
+    parentId: level.id,
+    polygon: [
+      [0, 0],
+      [6, 0],
+      [6, 4],
+      [0, 4],
+    ],
+    elevation: 0.45,
+    thickness: 0.15,
+  })
+  const movedFence = FenceNode.parse({
+    ...fence,
+    id: 'fence_moved_to_flat',
+    surfaceMode: 'auto',
+    supportSurfaceNodeId: slab.id,
+    supportSlabId: flatDeck.id,
+  })
+  const movedGate = FenceGateNode.parse({
+    ...gate,
+    id: 'fence-gate_moved_to_flat',
+    parentId: movedFence.id,
+  })
+  const movedNodes = {
+    [level.id]: { ...level, children: [slab.id, flatDeck.id, movedFence.id] },
+    [slab.id]: slab,
+    [flatDeck.id]: flatDeck,
+    [movedFence.id]: { ...movedFence, children: [movedGate.id] },
+    [movedGate.id]: movedGate,
+  }
+  const movedCtx = createHeadlessFenceContext(movedFence, movedNodes)
+  const movedDeps = resolveFenceGeometryDependencies(movedFence, movedCtx)
+  expect(movedDeps.lift).toBeCloseTo(0.45, 5)
+  expect(movedDeps.terrainProfile).toBeUndefined()
+  const movedGateDeps = resolveFenceFeatureGeometryDependenciesForNodes(movedGate, movedNodes)
+  expect(movedGateDeps.pickSupport).toBeCloseTo(0, 5)
 })

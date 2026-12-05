@@ -1,5 +1,5 @@
 import type { SlabNode } from '../schema'
-import { getSlabSlopePlane, sampleSlabSlopePlane } from '../systems/slab/slab-slope'
+import { getSlabSlopePlane, hasSlabSlope, sampleSlabSlopePlane } from '../systems/slab/slab-slope'
 import { pointInPolygon, SUPPORT_ELEVATION_EPSILON } from '../systems/slab/slab-support'
 import { itemOverlapsPolygon } from './item-polygon-overlap'
 import { planFootprintCorners } from './plan-footprint'
@@ -9,6 +9,16 @@ type Footprint = {
   position: [number, number, number]
   dimensions: [number, number, number]
   rotation: [number, number, number]
+}
+
+export function pointInSolidSlab(
+  px: number,
+  pz: number,
+  outer: [number, number][],
+  holes: SlabNode['holes'],
+): boolean {
+  if (outer.length < 3 || !pointInPolygon(px, pz, outer)) return false
+  return !(holes ?? []).some((hole) => hole.length >= 3 && pointInPolygon(px, pz, hole))
 }
 
 export function slabSupportsItemFootprint(
@@ -24,6 +34,47 @@ export function slabSupportsItemFootprint(
       (hole) => hole.length >= 3 && pointInPolygon(position[0], position[2], hole),
     )
   )
+}
+
+/**
+ * Walking-surface support elevation of `slab` for `footprint`.
+ * When the footprint origin `(px, pz)` lies inside the solid slab, samples the
+ * plane at `(px, pz)`. When `(px, pz)` lies outside the solid slab (overhanging
+ * a ramp toe, side, or notch), returns the highest walking-surface elevation
+ * across the actual solid contact region so uphill footprint edges never clip
+ * into a ramp toe and off-polygon origins never extrapolate phantom heights.
+ */
+export function getSlabSupportElevationForFootprint(
+  slab: SlabNode,
+  footprint: Footprint,
+  renderedPolygon?: [number, number][],
+): number {
+  const plane = getSlabSlopePlane(slab)
+  const [px, , pz] = footprint.position
+  const originElevation = sampleSlabSlopePlane(plane, px, pz)
+  if (!plane.sloped) return originElevation
+  const outer = renderedPolygon && renderedPolygon.length >= 3 ? renderedPolygon : slab.polygon
+  if (outer.length < 3 || pointInSolidSlab(px, pz, outer, slab.holes)) {
+    return originElevation
+  }
+  const corners = planFootprintCorners(
+    footprint.position,
+    footprint.dimensions,
+    footprint.rotation[1],
+  )
+  const solidSlab = {
+    outer,
+    holes: (slab.holes ?? []).filter((hole) => hole.length >= 3),
+  }
+  const contact = intersection(corners, solidSlab)
+  let maxElevation = Number.NEGATIVE_INFINITY
+  for (const poly of contact) {
+    for (const [vx, vz] of poly.outer) {
+      const elev = sampleSlabSlopePlane(plane, vx, vz)
+      if (elev > maxElevation) maxElevation = elev
+    }
+  }
+  return Number.isFinite(maxElevation) ? maxElevation : originElevation
 }
 
 /**
@@ -82,12 +133,14 @@ export function selectSlabSupportForItem(
   if (maxElevation == null && preferredSlabId === 'ground') return undefined
 
   const [px, , pz] = footprint.position
-  let highest: SlabNode | undefined
-  let highestElevation = Number.NEGATIVE_INFINITY
-  let preferred: SlabNode | undefined
-  let covering: SlabNode | undefined
-  let coveringElevation = Number.NEGATIVE_INFINITY
   let prefersBase = false
+  const candidates: Array<{
+    slab: SlabNode
+    renderedPolygon: [number, number][]
+    elevation: number
+    containsOrigin: boolean
+  }> = []
+  let originFloorElevation = Number.NEGATIVE_INFINITY
 
   for (const slab of slabs) {
     if (slab.id === preferredSlabId && slab.plateRole === 'base') prefersBase = true
@@ -100,12 +153,35 @@ export function selectSlabSupportForItem(
     ) {
       continue
     }
-    const elevation = sampleSlabSlopePlane(getSlabSlopePlane(slab), px, pz)
+    const containsOrigin = pointInSolidSlab(px, pz, renderedPolygon, slab.holes)
+    const elevation = getSlabSupportElevationForFootprint(slab, footprint, renderedPolygon)
+    if (containsOrigin && elevation > originFloorElevation) {
+      originFloorElevation = elevation
+    }
+    candidates.push({ slab, renderedPolygon, elevation, containsOrigin })
+  }
+
+  let highest: SlabNode | undefined
+  let highestElevation = Number.NEGATIVE_INFINITY
+  let preferred: SlabNode | undefined
+  let covering: SlabNode | undefined
+  let coveringElevation = Number.NEGATIVE_INFINITY
+
+  for (const { slab, renderedPolygon, elevation, containsOrigin } of candidates) {
+    if (slab.id === preferredSlabId) preferred = slab
+    if (
+      originFloorElevation !== Number.NEGATIVE_INFINITY &&
+      hasSlabSlope(slab) &&
+      !containsOrigin &&
+      getSlabMinElevationForFootprint(slab, footprint, renderedPolygon) >
+        originFloorElevation + SUPPORT_ELEVATION_EPSILON
+    ) {
+      continue
+    }
     if (!highest || elevation > highestElevation) {
       highest = slab
       highestElevation = elevation
     }
-    if (slab.id === preferredSlabId) preferred = slab
     if (slab.plateRole === 'platform' && (!covering || elevation > coveringElevation)) {
       covering = slab
       coveringElevation = elevation

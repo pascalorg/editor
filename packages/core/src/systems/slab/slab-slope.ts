@@ -63,7 +63,8 @@ export function hasSlabSlope(
  * `elevation + (dot(p, dir) - minProj) * tan(pitch)`.
  */
 export function getSlabSlopePlane(slab: SlabSlopeInput): SlabSlopePlane {
-  const minTop = slab.elevation ?? DEFAULT_SLAB_ELEVATION
+  const rawTop = slab.elevation ?? DEFAULT_SLAB_ELEVATION
+  const minTop = Number.isFinite(rawTop) ? rawTop : DEFAULT_SLAB_ELEVATION
   if (!hasSlabSlope(slab) || slab.polygon.length < 3) {
     return {
       sloped: false,
@@ -182,13 +183,41 @@ export function intersectRayWithSlabPlane(
   const gx = plane.dirX * plane.grade
   const gz = plane.dirZ * plane.grade
   const denom = dy - gx * dx - gz * dz
-  if (Math.abs(denom) < 1e-9) return null
-  const planeYAtOrigin =
-    plane.minTop + (ox * plane.dirX + oz * plane.dirZ - plane.minProj) * plane.grade
-  const t = (planeYAtOrigin - oy) / denom
-  if (t <= 0) return null
-  const x = ox + dx * t
-  const z = oz + dz * t
-  const y = plane.minTop + (x * plane.dirX + z * plane.dirZ - plane.minProj) * plane.grade
-  return { t, x, y, z }
+  let best: SlabPlaneRayHit | null = null
+
+  if (Math.abs(denom) >= 1e-9) {
+    const planeYAtOrigin =
+      plane.minTop + (ox * plane.dirX + oz * plane.dirZ - plane.minProj) * plane.grade
+    const t = (planeYAtOrigin - oy) / denom
+    if (t > 0) {
+      const x = ox + dx * t
+      const z = oz + dz * t
+      const proj = x * plane.dirX + z * plane.dirZ
+      if (proj >= plane.minProj - 1e-9 && proj <= plane.maxProj + 1e-9) {
+        const clampedProj = Math.min(Math.max(proj, plane.minProj), plane.maxProj)
+        best = { t, x, y: plane.minTop + (clampedProj - plane.minProj) * plane.grade, z }
+      }
+    }
+  }
+
+  if (Math.abs(dy) >= 1e-9) {
+    const tLow = (plane.minTop - oy) / dy
+    if (tLow > 0 && (!best || tLow < best.t)) {
+      const x = ox + dx * tLow
+      const z = oz + dz * tLow
+      if (x * plane.dirX + z * plane.dirZ <= plane.minProj + 1e-9) {
+        best = { t: tLow, x, y: plane.minTop, z }
+      }
+    }
+    const tHigh = (plane.maxTop - oy) / dy
+    if (tHigh > 0 && (!best || tHigh < best.t)) {
+      const x = ox + dx * tHigh
+      const z = oz + dz * tHigh
+      if (x * plane.dirX + z * plane.dirZ >= plane.maxProj - 1e-9) {
+        best = { t: tHigh, x, y: plane.maxTop, z }
+      }
+    }
+  }
+
+  return best
 }

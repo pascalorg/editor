@@ -64,11 +64,20 @@ export function resolveFenceFeatureGeometryDependencies(
   const endT = (node.center + node.width / 2) / length
   const a = getFenceCenterlineFrameAt(host, startT).point
   const b = getFenceCenterlineFrameAt(host, endT).point
-  const targetSlabId =
-    host.surfaceMode === 'selected' && host.supportSurfaceNodeId
-      ? host.supportSurfaceNodeId
-      : host.supportSlabId
-  const rawHostSlab = targetSlabId && ctx ? ctx.resolve(targetSlabId as AnyNodeId) : undefined
+  const selectedMode = host.surfaceMode === 'selected'
+  const primarySlabId = selectedMode
+    ? (host.supportSurfaceNodeId ?? host.supportSlabId)
+    : (host.supportSlabId ?? host.supportSurfaceNodeId)
+  let rawHostSlab = primarySlabId && ctx ? ctx.resolve(primarySlabId as AnyNodeId) : undefined
+  if (
+    selectedMode &&
+    (rawHostSlab?.type !== 'slab' || (rawHostSlab.parentId ?? null) !== (host.parentId ?? null)) &&
+    host.supportSlabId &&
+    host.supportSlabId !== primarySlabId &&
+    ctx
+  ) {
+    rawHostSlab = ctx.resolve(host.supportSlabId as AnyNodeId)
+  }
   const nodes =
     ctx?.sceneNodes ?? (ctx ? (plateLevelContext(ctx.parent, ctx.resolve).nodes ?? {}) : {})
   const slopedHostSlab =

@@ -1,10 +1,12 @@
 import { GROUND_SUPPORT_ID } from '../../hooks/spatial-grid/support-host-id'
 import { floorConstructionLift, liftedManualSlab } from '../../lib/floor-construction-lift'
-import { selectSlabSupportForItem } from '../../lib/item-slab-support'
+import {
+  getSlabSupportElevationForFootprint,
+  selectSlabSupportForItem,
+} from '../../lib/item-slab-support'
 import { getRenderableSlabPolygon } from '../../lib/slab-polygon'
 import { levelBaseElevationAt } from '../../lib/terrain-support-query'
 import type { AnyNode, SlabNode, WallNode } from '../../schema'
-import { getSlabElevationAtPoint } from '../../systems/slab/slab-slope'
 import type { Nodes } from './walls'
 
 type Footprint = {
@@ -60,7 +62,9 @@ export function floorUnder(
   const winner = selectSlabSupportForItem(slabs, footprint, (slab) => polygons.get(slab.id)!, {
     preferredSlabId: node.supportSlabId,
   })
-  return winner ? getSlabElevationAtPoint(winner, x, z) : ground()
+  return winner
+    ? getSlabSupportElevationForFootprint(winner, footprint, polygons.get(winner.id)!)
+    : ground()
 }
 
 export function floorUnderFootprints(
@@ -84,17 +88,18 @@ export function floorUnderFootprints(
   }))
   if (node.supportSlabId) {
     const preferred = nodes[node.supportSlabId]
-    const prefersBase = preferred?.type === 'slab' && preferred.plateRole === 'base'
+    const prefersBase =
+      preferred?.type === 'slab' && preferred.parentId === levelId && preferred.plateRole === 'base'
     let pinned = Number.NEGATIVE_INFINITY
     for (const { slab, footprint } of supports) {
       if (
         slab &&
         (slab.id === node.supportSlabId || (prefersBase && slab.plateRole === 'platform'))
       ) {
-        const elevation = getSlabElevationAtPoint(
+        const elevation = getSlabSupportElevationForFootprint(
           slab,
-          footprint.position[0],
-          footprint.position[2],
+          footprint,
+          polygons.get(slab.id)!,
         )
         if (elevation > pinned) pinned = elevation
       }
@@ -103,7 +108,9 @@ export function floorUnderFootprints(
   }
   return Math.max(
     ...supports.map(({ slab, footprint }) =>
-      slab ? getSlabElevationAtPoint(slab, footprint.position[0], footprint.position[2]) : ground(),
+      slab
+        ? getSlabSupportElevationForFootprint(slab, footprint, polygons.get(slab.id)!)
+        : ground(),
     ),
   )
 }

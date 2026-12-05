@@ -128,7 +128,7 @@ export function getFloorPlacedElevation({
     let pinned = Number.NEGATIVE_INFINITY
     for (const footprint of footprints) {
       const sampleAt = footprint.position ?? position
-      if (host?.type === 'slab' && host.plateRole === 'base') {
+      if (host?.type === 'slab' && host.parentId === resolvedLevelId && host.plateRole === 'base') {
         let covered = false
         for (const candidate of activeSpatialGrid().getSupportCandidatesForFootprint(
           resolvedLevelId,

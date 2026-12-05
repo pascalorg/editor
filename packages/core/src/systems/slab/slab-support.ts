@@ -55,25 +55,29 @@ export function clampSlabElevationForWalls(
 ): SlabElevationClamp {
   const rise = getSlabSlopePlane(slab).rise
   const flatBound = storeyHeight - MIN_WALL_HEIGHT
-  if (proposedElevation <= flatBound - rise) return { elevation: proposedElevation, clamped: false }
   if (slab.polygon.length < 3) return { elevation: proposedElevation, clamped: false }
+  const hasBasePlate = Boolean(
+    nodes && (slab.plateRole === 'base' || levelSlabs.some((s) => s.plateRole === 'base')),
+  )
+  const constructionLift =
+    hasBasePlate && nodes ? liftedManualSlab(nodes, { ...slab, elevation: 0 }).elevation : 0
+  if (proposedElevation + constructionLift <= flatBound - rise) {
+    return { elevation: proposedElevation, clamped: false }
+  }
 
   // Probed below the storey plane: a wall electing the slab there elects it at
   // any height above, whereas a slab past the storey plane reads as resting on
   // the wall — the state this clamp exists to prevent. Capping against
-  // `storeyHeight - MIN_WALL_HEIGHT / 2` (instead of subtracting `rise`) keeps
-  // steep sloped slabs from dropping below flat sibling slabs during the probe.
-  const probed = Math.min(proposedElevation, storeyHeight - MIN_WALL_HEIGHT / 2)
+  // `storeyHeight - MIN_WALL_HEIGHT / 2 - constructionLift` (instead of
+  // subtracting `rise`) keeps steep sloped slabs from dropping below flat
+  // sibling slabs during the probe.
+  const probed = Math.min(proposedElevation, storeyHeight - MIN_WALL_HEIGHT / 2 - constructionLift)
   const substituted = levelSlabs.some((candidate) => candidate.id === slab.id)
     ? levelSlabs.map((candidate) =>
         candidate.id === slab.id ? { ...slab, elevation: probed } : candidate,
       )
     : [...levelSlabs, { ...slab, elevation: probed }]
-  const hasBasePlate = Boolean(nodes && substituted.some((s) => s.plateRole === 'base'))
-  const effectiveProbed =
-    hasBasePlate && nodes
-      ? liftedManualSlab(nodes, { ...slab, elevation: probed }).elevation
-      : probed
+  const effectiveProbed = probed + constructionLift
 
   let tightestBound = Number.POSITIVE_INFINITY
   for (const wall of levelWalls) {
@@ -114,7 +118,7 @@ export function clampSlabElevationForWalls(
       const highestOnWall = carriedMax !== undefined ? carriedMax : support.elevation
       const wallLocalRise =
         rise > 0 ? Math.max(0, Math.min(rise, highestOnWall - effectiveProbed)) : 0
-      const wallBound = flatBound - wallLocalRise
+      const wallBound = flatBound - wallLocalRise - constructionLift
       if (wallBound < tightestBound) tightestBound = wallBound
     }
   }
@@ -1374,6 +1378,16 @@ function computeWallSlabSupportUncached(
             const e1 = sampleSlabSlopePlane(plane, p1.x, p1.y)
             if (e0 < sampledMin) sampledMin = e0
             if (e1 < sampledMin) sampledMin = e1
+            if (line.length > 2) {
+              let acc = 0
+              for (let vi = 1; vi < line.length - 1; vi++) {
+                acc += Math.hypot(line[vi]!.x - line[vi - 1]!.x, line[vi]!.y - line[vi - 1]!.y)
+                if (acc > startDist && acc < endDist) {
+                  const ei = sampleSlabSlopePlane(plane, line[vi]!.x, line[vi]!.y)
+                  if (ei < sampledMin) sampledMin = ei
+                }
+              }
+            }
           }
         }
         if (Number.isFinite(sampledMin)) minOverlapElevation = sampledMin

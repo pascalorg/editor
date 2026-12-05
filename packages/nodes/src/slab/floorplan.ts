@@ -255,19 +255,43 @@ function solidChordSpan(
   dz: number,
   outer: readonly FloorplanPoint[],
   holes: readonly (readonly FloorplanPoint[])[],
+  isInsideSolid: (x: number, z: number) => boolean,
 ): { sNeg: number; sPos: number; len: number } | null {
-  let sNeg = Number.NEGATIVE_INFINITY
-  let sPos = Number.POSITIVE_INFINITY
   const rings: Array<readonly FloorplanPoint[]> = [outer, ...holes.filter((h) => h.length >= 3)]
+  const rawHits: number[] = [0]
   for (const r of rings) {
     for (const s of rayRingHitOffsets(px, pz, dx, dz, r)) {
-      if (s <= 1e-9 && s > sNeg) sNeg = s
-      if (s >= -1e-9 && s < sPos) sPos = s
+      if (Number.isFinite(s)) rawHits.push(Math.abs(s) <= 1e-7 ? 0 : s)
     }
   }
-  if (!Number.isFinite(sNeg) || !Number.isFinite(sPos)) return null
+  rawHits.sort((a, b) => a - b)
+  const uniqueHits: number[] = []
+  for (const s of rawHits) {
+    if (uniqueHits.length === 0 || Math.abs(s - uniqueHits[uniqueHits.length - 1]!) > 1e-7) {
+      uniqueHits.push(s)
+    }
+  }
+  if (uniqueHits.length < 2) return null
+  const zeroIdx = uniqueHits.findIndex((s) => Math.abs(s) <= 1e-7)
+  if (zeroIdx < 0) return null
+
+  let loIdx = zeroIdx
+  while (loIdx > 0) {
+    const mid = (uniqueHits[loIdx - 1]! + uniqueHits[loIdx]!) * 0.5
+    if (!isInsideSolid(px + dx * mid, pz + dz * mid)) break
+    loIdx--
+  }
+  let hiIdx = zeroIdx
+  while (hiIdx < uniqueHits.length - 1) {
+    const mid = (uniqueHits[hiIdx]! + uniqueHits[hiIdx + 1]!) * 0.5
+    if (!isInsideSolid(px + dx * mid, pz + dz * mid)) break
+    hiIdx++
+  }
+
+  const sNeg = uniqueHits[loIdx]!
+  const sPos = uniqueHits[hiIdx]!
   const len = sPos - sNeg
-  return len > 1e-4 ? { sNeg, sPos, len } : null
+  return sNeg <= 1e-7 && sPos >= -1e-7 && len > 1e-4 ? { sNeg, sPos, len } : null
 }
 
 function findSlopeArrowAnchor(
@@ -299,13 +323,13 @@ function findSlopeArrowAnchor(
   const perpZ = dirX
   const evaluate = (px: number, pz: number) => {
     if (!isInsideSolid(px, pz)) return null
-    const along = solidChordSpan(px, pz, dirX, dirZ, outer, holes)
+    const along = solidChordSpan(px, pz, dirX, dirZ, outer, holes, isInsideSolid)
     if (!along || along.len < 0.15) return null
     const midS = (along.sNeg + along.sPos) / 2
     const mx = px + dirX * midS
     const mz = pz + dirZ * midS
     if (!isInsideSolid(mx, mz)) return null
-    const across = solidChordSpan(mx, mz, perpX, perpZ, outer, holes)
+    const across = solidChordSpan(mx, mz, perpX, perpZ, outer, holes, isInsideSolid)
     const perpClearance = across ? Math.min(-across.sNeg, across.sPos) : 0
     return { x: mx, z: mz, chordLen: along.len, perpClearance }
   }

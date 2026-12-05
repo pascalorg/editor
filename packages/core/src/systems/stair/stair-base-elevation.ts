@@ -1,13 +1,14 @@
 import { GROUND_SUPPORT_ID } from '../../hooks/spatial-grid/support-host-id'
 import { liftedManualSlab } from '../../lib/floor-construction-lift'
-import { itemOverlapsPolygon } from '../../lib/item-polygon-overlap'
+import {
+  getSlabSupportElevationForFootprint,
+  selectSlabSupportForItem,
+} from '../../lib/item-slab-support'
 import { resolveLevelId } from '../../lib/node-ancestry'
 import { getRenderableSlabPolygon } from '../../lib/slab-polygon'
 import { levelBaseElevationAt } from '../../lib/terrain-support-query'
 import { queryNodes } from '../../runtime/node-queries'
 import type { AnyNode, SlabNode, StairNode, WallNode } from '../../schema'
-import { getSlabElevationAtPoint } from '../slab/slab-slope'
-import { pointInPolygon } from '../slab/slab-support'
 import { getStairFloorPlacedFootprints } from './stair-floor-footprints'
 
 export function stairBaseElevation(
@@ -39,36 +40,47 @@ export function stairBaseElevation(
     ]),
   )
   const footprints = getStairFloorPlacedFootprints(stair, nodes)
-  const supports = (slab: SlabNode, footprint: (typeof footprints)[number]) => {
-    const position = footprint.position ?? stair.position
-    return (
-      itemOverlapsPolygon(
-        position,
-        footprint.dimensions,
-        footprint.rotation,
-        polygons.get(slab.id)!,
-        0.01,
-      ) && !(slab.holes ?? []).some((hole) => pointInPolygon(position[0], position[2], hole))
-    )
-  }
-  const elevationAt = (slab: SlabNode, position: readonly [number, number, number]) => {
-    const sampled = getSlabElevationAtPoint(slab, position[0], position[2])
+  const elevationAt = (
+    slab: SlabNode,
+    footprint: {
+      position: [number, number, number]
+      dimensions: [number, number, number]
+      rotation: [number, number, number]
+    },
+  ) => {
+    const sampled = getSlabSupportElevationForFootprint(slab, footprint, polygons.get(slab.id)!)
     return Number.isFinite(sampled) ? sampled : 0
   }
-  const host = slabs.find((slab) => slab.id === stair.supportSlabId)
-  if (host) {
-    const hostFootprints = footprints.filter((footprint) => supports(host, footprint))
-    if (hostFootprints.length > 0) {
-      return (
-        stair.position[1] +
-        Math.max(...hostFootprints.map((fp) => elevationAt(host, fp.position ?? stair.position)))
-      )
+  const resolvedSupports = footprints.map((footprint) => {
+    const resolvedFootprint = {
+      ...footprint,
+      position: (footprint.position ?? stair.position) as [number, number, number],
     }
-  }
-  const lifts = footprints.map((footprint) => {
-    const pos = footprint.position ?? stair.position
-    const supported = slabs.filter((slab) => supports(slab, footprint))
-    return supported.length ? Math.max(...supported.map((slab) => elevationAt(slab, pos))) : ground
+    return {
+      footprint: resolvedFootprint,
+      slab: selectSlabSupportForItem(slabs, resolvedFootprint, (slab) => polygons.get(slab.id)!, {
+        preferredSlabId: stair.supportSlabId,
+      }),
+    }
   })
+  if (stair.supportSlabId) {
+    const preferred = nodes[stair.supportSlabId]
+    const prefersBase =
+      preferred?.type === 'slab' && preferred.parentId === level && preferred.plateRole === 'base'
+    let pinned = Number.NEGATIVE_INFINITY
+    for (const { slab, footprint } of resolvedSupports) {
+      if (
+        slab &&
+        (slab.id === stair.supportSlabId || (prefersBase && slab.plateRole === 'platform'))
+      ) {
+        const elev = elevationAt(slab, footprint)
+        if (elev > pinned) pinned = elev
+      }
+    }
+    if (pinned !== Number.NEGATIVE_INFINITY) return stair.position[1] + pinned
+  }
+  const lifts = resolvedSupports.map(({ slab, footprint }) =>
+    slab ? elevationAt(slab, footprint) : ground,
+  )
   return stair.position[1] + (lifts.length ? Math.max(...lifts) : ground)
 }

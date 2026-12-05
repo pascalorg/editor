@@ -29,7 +29,11 @@ import {
 import { boxBodies } from '../../spatial/usage-field/boxes'
 import { levelFloors } from '../../spatial/usage-field/floors'
 import { floorUnder, type SupportCache } from '../../spatial/usage-field/support'
-import { getSlabSlopePlane, sampleSlabSlopePlane } from '../../systems/slab/slab-slope'
+import {
+  getSlabSlopePlane,
+  intersectRayWithSlabPlane,
+  sampleSlabSlopePlane,
+} from '../../systems/slab/slab-slope'
 import { clampSlabElevationForWalls, computeWallSlabSupport } from '../../systems/slab/slab-support'
 import { stairBaseElevation } from '../../systems/stair/stair-base-elevation'
 import { resolveStairTotalRise } from '../../systems/stair/stair-rise-query'
@@ -1370,6 +1374,363 @@ describe('sloped slab support, raycasting, dirtying, usage-field & authoring', (
       const frameLift = itemFrame(pinnedCab, { nodes: pinnedNodes, parent: level }).position[1]
       expect(committedLift).toBeCloseTo(0.4, 5)
       expect(frameLift).toBeCloseTo(0.4, 5)
+    } finally {
+      spatialGridManager.clearLevel(level.id)
+      restoreRegistry()
+    }
+  })
+
+  test('ramp crown nick does not beat origin landing slab, while ramp toe overlap lifts to uphill contact', () => {
+    const restoreRegistry = nodeRegistry._snapshot()
+    const level = LevelNode.parse({ id: 'level_ramp_edges', children: [] })
+    spatialGridManager.clearLevel(level.id)
+    try {
+      nodeRegistry._reset()
+      registerNode({
+        kind: 'item',
+        schemaVersion: 1,
+        schema: z.object({ type: z.literal('item') }) as never,
+        category: 'furniture',
+        defaults: () => ({}) as never,
+        capabilities: { floorPlaced: BUILT_IN_FLOOR_PLACED.item },
+      })
+
+      // Ramp from x = 0 (y = 0.1) to x = 4 (y = 4.1), z in [0, 2]
+      const ramp = makeRamp({ id: 'slab_edge_ramp', parentId: level.id, elevation: 0.1 })
+      // Adjacent flat patio past the high end: x in [4, 8], y = 0.1
+      const highEndPatio = SlabNode.parse({
+        id: 'slab_patio_after_crown',
+        parentId: level.id,
+        polygon: [
+          [4, 0],
+          [8, 0],
+          [8, 2],
+          [4, 2],
+        ],
+        elevation: 0.1,
+        thickness: 0.1,
+      })
+      // Bottom landing before the low toe: x in [-4, 0], y = 0.1
+      const bottomLanding = SlabNode.parse({
+        id: 'slab_landing_before_toe',
+        parentId: level.id,
+        polygon: [
+          [-4, 0],
+          [0, 0],
+          [0, 2],
+          [-4, 2],
+        ],
+        elevation: 0.1,
+        thickness: 0.1,
+      })
+
+      spatialGridManager.handleNodeCreated(ramp, level.id)
+      spatialGridManager.handleNodeCreated(highEndPatio, level.id)
+      spatialGridManager.handleNodeCreated(bottomLanding, level.id)
+
+      // 1. Crown nick: 1.0m-wide table centered on highEndPatio at x = 4.35 (spans [3.85, 4.85], nicking 15 cm of ramp crown).
+      //    Must stay on highEndPatio at y = 0.1 instead of floating 4.0m in mid-air at the ramp crown (4.1).
+      const crownItem = ItemNode.parse({
+        ...makeItem('item_crown_nick', 4.35, 1.0),
+        parentId: level.id,
+        asset: { ...makeItem('item_crown_nick', 4.35, 1.0).asset, dimensions: [1.0, 0.8, 1.0] },
+      })
+      // 2. Toe overlap: 1.0m-wide table centered on bottomLanding at x = -0.2 (spans [-0.7, +0.3], extending 30 cm uphill onto ramp toe).
+      //    Must lift to y(0.3) = 0.1 + 0.3 = 0.4 so its uphill edge never clips into the ramp!
+      const toeItem = ItemNode.parse({
+        ...makeItem('item_toe_overlap', -0.2, 1.0),
+        parentId: level.id,
+        asset: { ...makeItem('item_toe_overlap', -0.2, 1.0).asset, dimensions: [1.0, 0.8, 1.0] },
+      })
+
+      level.children = [ramp.id, highEndPatio.id, bottomLanding.id, crownItem.id, toeItem.id]
+      const nodes: Record<string, AnyNode> = {
+        [level.id]: level,
+        [ramp.id]: ramp,
+        [highEndPatio.id]: highEndPatio,
+        [bottomLanding.id]: bottomLanding,
+        [crownItem.id]: crownItem,
+        [toeItem.id]: toeItem,
+      }
+
+      const crownSupport = spatialGridManager.getSlabSupportForItem(
+        level.id,
+        crownItem.position,
+        crownItem.asset.dimensions,
+        crownItem.rotation,
+      )
+      expect(crownSupport.slabId).toBe(highEndPatio.id)
+      expect(crownSupport.elevation).toBeCloseTo(0.1, 6)
+      expect(
+        getFloorPlacedElevation({
+          node: crownItem,
+          nodes,
+          position: crownItem.position,
+          rotation: crownItem.rotation,
+        }),
+      ).toBeCloseTo(0.1, 6)
+      expect(itemFrame(crownItem, { nodes, parent: level }).position[1]).toBeCloseTo(0.1, 6)
+
+      const toeSupport = spatialGridManager.getSlabSupportForItem(
+        level.id,
+        toeItem.position,
+        toeItem.asset.dimensions,
+        toeItem.rotation,
+      )
+      expect(toeSupport.slabId).toBe(ramp.id)
+      expect(toeSupport.elevation).toBeCloseTo(0.4, 6)
+      expect(
+        getFloorPlacedElevation({
+          node: toeItem,
+          nodes,
+          position: toeItem.position,
+          rotation: toeItem.rotation,
+        }),
+      ).toBeCloseTo(0.4, 6)
+      expect(itemFrame(toeItem, { nodes, parent: level }).position[1]).toBeCloseTo(0.4, 6)
+    } finally {
+      spatialGridManager.clearLevel(level.id)
+      restoreRegistry()
+    }
+  })
+
+  test('getSlabSlopePlane sanitizes non-finite elevation and intersectRayWithSlabPlane clamps fringe caps', () => {
+    const nanRamp = {
+      ...makeRamp({ elevation: 0.2, slope: { direction: 0, pitch: 20 } }),
+      elevation: Number.NaN,
+    }
+    const nanPlane = getSlabSlopePlane(nanRamp)
+    expect(Number.isFinite(nanPlane.minTop)).toBe(true)
+    expect(Number.isFinite(nanPlane.maxTop)).toBe(true)
+
+    //Raised sloped slab (x in [0, 4], y = 0.6 + x, minTop = 0.6, maxTop = 4.6).
+    const raisedRamp = makeRamp({
+      id: 'slab_fringe_ramp',
+      elevation: 0.6,
+      thickness: 0.15,
+      slope: { direction: 0, pitch: 45 },
+    })
+    // Direct rays downhill of minProj (x = -0.08) and uphill of maxProj (x = 4.2) hit the
+    // clamped [minTop, maxTop] caps matching sampleSlabSlopePlane rather than extrapolating.
+    const lowHit = intersectRayWithSlabPlane(raisedRamp, [-0.08, 3, 1], [0, -1, 0])
+    expect(lowHit).not.toBeNull()
+    expect(lowHit!.y).toBeCloseTo(0.6, 6)
+    const highHit = intersectRayWithSlabPlane(raisedRamp, [4.2, 6, 1], [0, -1, 0])
+    expect(highHit).not.toBeNull()
+    expect(highHit!.y).toBeCloseTo(4.6, 6)
+
+    const mgr = new SpatialGridManager()
+    mgr.handleNodeCreated(raisedRamp, 'level_0')
+    const pointed = mgr.getPointedSupportSurface('level_0', [0, 3, 1], [0, -1, 0])
+    expect(pointed.slabId).toBe(raisedRamp.id)
+    expect(pointed.elevation).toBeCloseTo(0.6, 6)
+    const elected = mgr.getSlabSupportForItem(
+      'level_0',
+      [0.2, 0, 1],
+      [0.4, 0.8, 0.4],
+      [0, 0, 0],
+      pointed.elevation,
+    )
+    expect(elected.slabId).toBe(raisedRamp.id)
+  })
+
+  test('clampSlabElevationForWalls subtracts base-plate constructionLift and curved walls sample interior sloped dips', () => {
+    const level = LevelNode.parse({ id: 'level_lift_clamp', height: 2.5, children: [] })
+    const roomZone = ZoneNode.parse({
+      id: 'zone_lift_clamp',
+      name: 'Room',
+      parentId: level.id,
+      spaceRole: 'room',
+      polygon: [
+        [0, 0],
+        [6, 0],
+        [6, 6],
+        [0, 6],
+      ],
+    })
+    // Base plate adds +0.40 m constructionLift (floorHeight 0.45 - reference 0.05)
+    const basePlate = SlabNode.parse({
+      id: 'slab_base_lift_clamp',
+      parentId: level.id,
+      plateRole: 'base',
+      boundary: 'auto',
+      elevation: 0.45,
+      floorHeight: 0.45,
+      referenceFloorElevation: 0.05,
+      zoneIds: [roomZone.id],
+      polygon: [
+        [0, 0],
+        [6, 0],
+        [6, 6],
+        [0, 6],
+      ],
+    })
+    // 2m-long sloped slab at 45° (rise = 2m? Use ~14.04° -> grade = 0.25 -> rise = 0.50 m over x in [1, 3])
+    const pitch = (Math.atan(0.25) * 180) / Math.PI
+    const manualRamp = SlabNode.parse({
+      id: 'slab_manual_lift_clamp',
+      parentId: level.id,
+      polygon: [
+        [1, 1],
+        [3, 1],
+        [3, 3],
+        [1, 3],
+      ],
+      elevation: 0.2,
+      thickness: 0.1,
+      slope: { direction: 0, pitch },
+    })
+    const storeyWall = WallNode.parse({
+      id: 'wall_lift_clamp',
+      parentId: level.id,
+      start: [1, 2],
+      end: [3, 2],
+      thickness: 0.15,
+    })
+    level.children = [roomZone.id, basePlate.id, manualRamp.id, storeyWall.id]
+    const nodes: Record<string, AnyNode> = {
+      [level.id]: level,
+      [roomZone.id]: roomZone,
+      [basePlate.id]: basePlate,
+      [manualRamp.id]: manualRamp,
+      [storeyWall.id]: storeyWall,
+    }
+    // storeyHeight = 2.5, MIN_WALL_HEIGHT = 0.5 -> max lifted crown = 2.0.
+    // With lift = +0.40 and rise = +0.50, max unlifted proposedElevation = 2.0 - 0.50 - 0.40 = 1.10!
+    const clamped = clampSlabElevationForWalls(
+      1.35,
+      manualRamp,
+      [storeyWall],
+      [basePlate, manualRamp],
+      2.5,
+      nodes,
+    )
+    expect(clamped.clamped).toBe(true)
+    expect(clamped.elevation).toBeCloseTo(1.1, 4)
+
+    // Curved wall whose endpoints (x = 4, z = 0 and x = 4, z = 4) sit under the high crown (y = 2.9, underside 2.8 >= wallTop 2.5)
+    // while its mid-arc bulges toward x = 1 where the ramp dips to y = 2.15 (underside 2.05 < 2.5): must NOT be filtered out as a ceiling cap!
+    const ceilingLikeRamp = SlabNode.parse({
+      id: 'slab_curved_dip',
+      parentId: level.id,
+      polygon: [
+        [0, -0.5],
+        [4.5, -0.5],
+        [4.5, 4.5],
+        [0, 4.5],
+      ],
+      elevation: 1.9,
+      thickness: 0.1,
+      slope: { direction: 0, pitch: (Math.atan(0.25) * 180) / Math.PI }, // y(0)=1.9, y(4.5)=3.025 -> at x=4: y=2.9 (bot=2.8 >= 2.5); at x~1: y=2.15 (bot=2.05 < 2.5)
+    })
+    const curvedWall = WallNode.parse({
+      id: 'wall_curved_dip',
+      parentId: level.id,
+      start: [4, 0],
+      end: [4, 4],
+      curveOffset: 3.0, // bulges toward -X or +X; test whichever sign bulges into x < 2
+      height: 2.5,
+      thickness: 0.2,
+    })
+    const curvedWallAlt = { ...curvedWall, curveOffset: -3.0 }
+    const supPos = computeWallSlabSupport(curvedWall, [ceilingLikeRamp], [curvedWall])
+    const supNeg = computeWallSlabSupport(curvedWallAlt, [ceilingLikeRamp], [curvedWallAlt])
+    expect(
+      supPos.electedSlabId === ceilingLikeRamp.id || supNeg.electedSlabId === ceilingLikeRamp.id,
+    ).toBe(true)
+  })
+
+  test('getSupportCandidatesForFootprint and resolveSupportSlabPatch ignore adjacent sloped ramp crown nick', () => {
+    const level = LevelNode.parse({ id: 'level_base_nick', children: [] })
+    const basePlate = SlabNode.parse({
+      id: 'slab_base_landing',
+      parentId: level.id,
+      plateRole: 'base',
+      boundary: 'auto',
+      polygon: [
+        [4, 0],
+        [8, 0],
+        [8, 2],
+        [4, 2],
+      ],
+      elevation: 0,
+      thickness: 0.1,
+    })
+    const adjacentManualRamp = makeRamp({
+      id: 'slab_manual_ramp',
+      parentId: level.id,
+      elevation: 0.1,
+      slope: { direction: 0, pitch: 45 }, // crown at x = 4 is y = 4.1
+    })
+    const unpinnedChair = ItemNode.parse({
+      ...makeItem('item_base_nick', 4.35, 1.0),
+      parentId: level.id,
+      asset: {
+        id: 'wide-chair',
+        category: 'furniture',
+        name: 'Wide Chair',
+        thumbnail: '/thumb.png',
+        src: '/chair.glb',
+        dimensions: [1.0, 0.8, 0.8], // x in [3.85, 4.85] -> nicks [3.85, 4.0] of ramp crown while origin is at 4.35 on basePlate
+        attachTo: undefined,
+      },
+    })
+    const pinnedChair = { ...unpinnedChair, supportSlabId: basePlate.id }
+    level.children = [basePlate.id, adjacentManualRamp.id, unpinnedChair.id]
+    const nodes: Record<string, AnyNode> = {
+      [level.id]: level,
+      [basePlate.id]: basePlate,
+      [adjacentManualRamp.id]: adjacentManualRamp,
+      [unpinnedChair.id]: unpinnedChair,
+    }
+    const emptyMap = new Map()
+    const mgr = new SpatialGridManager(0.5, {
+      nodes: () => nodes as never,
+      overrides: () => emptyMap as never,
+      transforms: () => emptyMap as never,
+      effective: (node) => node,
+    })
+    mgr.handleNodeCreated(basePlate, level.id)
+    mgr.handleNodeCreated(adjacentManualRamp, level.id)
+
+    const cands = mgr.getSupportCandidatesForFootprint(
+      level.id,
+      unpinnedChair.position,
+      [1.0, 0.8, 0.8],
+      unpinnedChair.rotation,
+    )
+    expect(cands.map((c) => c.slabId)).toEqual([basePlate.id])
+
+    const restoreRegistry = nodeRegistry._snapshot()
+    spatialGridManager.clearLevel(level.id)
+    try {
+      nodeRegistry._reset()
+      registerNode({
+        kind: 'item',
+        schemaVersion: 1,
+        schema: z.object({ type: z.literal('item') }) as never,
+        category: 'furniture',
+        defaults: () => ({}) as never,
+        capabilities: { floorPlaced: BUILT_IN_FLOOR_PLACED.item },
+      })
+      spatialGridManager.handleNodeCreated(basePlate, level.id)
+      spatialGridManager.handleNodeCreated(adjacentManualRamp, level.id)
+      // Because the adjacent sloped ramp crown nick is filtered out of candidates,
+      // the 0 m ground-flush base plate has no competing candidate elevation and stays unpinned.
+      const patch = resolveSupportSlabPatch(unpinnedChair, nodes)
+      expect(patch).toEqual({ supportSlabId: undefined })
+      const elev = getFloorPlacedElevation({
+        node: pinnedChair,
+        nodes: { ...nodes, [unpinnedChair.id]: pinnedChair },
+        position: pinnedChair.position,
+        rotation: pinnedChair.rotation,
+      })
+      const frame = itemFrame(pinnedChair, {
+        nodes: { ...nodes, [unpinnedChair.id]: pinnedChair },
+        parent: level,
+      })
+      expect(elev).toBeCloseTo(0, 5)
+      expect(frame.position[1]).toBeCloseTo(0, 5)
     } finally {
       spatialGridManager.clearLevel(level.id)
       restoreRegistry()

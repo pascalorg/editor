@@ -1,5 +1,8 @@
 import { liftedManualSlab } from '../../lib/floor-construction-lift'
-import { getSlabMinElevationForFootprint } from '../../lib/item-slab-support'
+import {
+  getSlabMinElevationForFootprint,
+  getSlabSupportElevationForFootprint,
+} from '../../lib/item-slab-support'
 import { levelBaseElevationAt, terrainSupportLift } from '../../lib/terrain-support'
 import { nodeRegistry } from '../../registry'
 import type { AnyNode, AnyNodeId, FenceNode, SlabNode, WallNode } from '../../schema'
@@ -76,14 +79,19 @@ export function resolveSupportSlabPatch(
         const rawPreferred = nodes[options.preferredSlabId]
         const preferredNode =
           rawPreferred?.type === 'slab' ? liftedManualSlab(nodes, rawPreferred) : null
+        const renderedPolygon = activeSpatialGrid().getRenderedSlabPolygonById(
+          parent.id,
+          options.preferredSlabId,
+        )
+        const fp = {
+          position: pos,
+          dimensions: footprint.dimensions,
+          rotation: footprint.rotation,
+        }
         const slopeDrop =
           preferredNode && hasSlabSlope(preferredNode)
-            ? getSlabElevationAtPoint(preferredNode, pos[0], pos[2]) -
-              getSlabMinElevationForFootprint(preferredNode, {
-                position: pos,
-                dimensions: footprint.dimensions,
-                rotation: footprint.rotation,
-              })
+            ? getSlabSupportElevationForFootprint(preferredNode, fp, renderedPolygon) -
+              getSlabMinElevationForFootprint(preferredNode, fp, renderedPolygon)
             : 0
         if (
           maxElevation == null ||
@@ -396,10 +404,15 @@ export function resolveFenceSupportSlabPatch(
         const rawPreferred = nodes[options.preferredSlabId]
         const preferredNode =
           rawPreferred?.type === 'slab' ? liftedManualSlab(nodes, rawPreferred) : null
+        const renderedPolygon = activeSpatialGrid().getRenderedSlabPolygonById(
+          parent.id,
+          options.preferredSlabId,
+        )
+        const fp = { position, dimensions, rotation }
         const slopeDrop =
           preferredNode && hasSlabSlope(preferredNode)
-            ? getSlabElevationAtPoint(preferredNode, position[0], position[2]) -
-              getSlabMinElevationForFootprint(preferredNode, { position, dimensions, rotation })
+            ? getSlabSupportElevationForFootprint(preferredNode, fp, renderedPolygon) -
+              getSlabMinElevationForFootprint(preferredNode, fp, renderedPolygon)
             : 0
         if (
           maxElevation == null ||

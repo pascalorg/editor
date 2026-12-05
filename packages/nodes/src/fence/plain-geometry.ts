@@ -307,22 +307,31 @@ export function resolveFenceGeometryDependencies(
     ctx?.sceneNodes ?? (ctx ? (plateLevelContext(ctx.parent, ctx.resolve).nodes ?? {}) : {})
   const constructionLift = floorConstructionLift(nodes, withFeatures)
   const startGround = (ctx?.levelBaseAt?.(node.start[0], node.start[1]) ?? 0) + constructionLift
-  const surfaceId = node.supportSurfaceNodeId as AnyNodeId | undefined
+  const selectedMode = node.surfaceMode === 'selected'
+  const surfaceId =
+    !node.supportSlabId || selectedMode
+      ? (node.supportSurfaceNodeId as AnyNodeId | undefined)
+      : undefined
   const surfaceAt = surfaceId
     ? (x: number, z: number) => ctx?.surfaceHeightAt?.(surfaceId, x, z) ?? null
     : undefined
   const startSurface = surfaceAt?.(node.start[0], node.start[1]) ?? null
   const startBase = startSurface ?? startGround
   const followsTerrain = (node.path?.length ?? 0) >= 2 || Math.abs(node.curveOffset ?? 0) > 1e-4
-  const chosenHost =
-    node.surfaceMode === 'selected'
-      ? (node.supportSurfaceNodeId as AnyNodeId | undefined)
-      : undefined
-  const targetSlabId =
-    node.surfaceMode === 'selected' && node.supportSurfaceNodeId
-      ? node.supportSurfaceNodeId
-      : node.supportSlabId
-  const rawHostSlab = targetSlabId && ctx ? ctx.resolve(targetSlabId as AnyNodeId) : undefined
+  const chosenHost = selectedMode ? (node.supportSurfaceNodeId as AnyNodeId | undefined) : undefined
+  const primarySlabId = selectedMode
+    ? (node.supportSurfaceNodeId ?? node.supportSlabId)
+    : (node.supportSlabId ?? node.supportSurfaceNodeId)
+  let rawHostSlab = primarySlabId && ctx ? ctx.resolve(primarySlabId as AnyNodeId) : undefined
+  if (
+    selectedMode &&
+    (rawHostSlab?.type !== 'slab' || (rawHostSlab.parentId ?? null) !== (node.parentId ?? null)) &&
+    node.supportSlabId &&
+    node.supportSlabId !== primarySlabId &&
+    ctx
+  ) {
+    rawHostSlab = ctx.resolve(node.supportSlabId as AnyNodeId)
+  }
   const slopedHostSlab =
     rawHostSlab?.type === 'slab' &&
     (rawHostSlab.parentId ?? null) === (node.parentId ?? null) &&

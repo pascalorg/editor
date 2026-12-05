@@ -52,13 +52,14 @@ export const SlabBoundaryEditor: React.FC<{ slabId: SlabNode['id'] }> = ({ slabI
   const constructionLift = useScene((s) => {
     const current = s.nodes[slabId]
     if (current?.type !== 'slab') return 0
-    return (
-      liftedManualSlab(s.nodes, current as SlabNode).elevation - (current as SlabNode).elevation
-    )
+    const baseElev = (current as SlabNode).elevation ?? 0.05
+    return liftedManualSlab(s.nodes, current as SlabNode).elevation - baseElev
   })
   const liftedSlab = useMemo(
     () =>
-      slab && constructionLift ? { ...slab, elevation: slab.elevation + constructionLift } : slab,
+      slab && constructionLift
+        ? { ...slab, elevation: (slab.elevation ?? 0.05) + constructionLift }
+        : slab,
     [slab, constructionLift],
   )
   const slabLevelId = slab ? resolveLevelId(slab, useScene.getState().nodes) : null
@@ -184,12 +185,12 @@ export const SlabBoundaryEditor: React.FC<{ slabId: SlabNode['id'] }> = ({ slabI
       const liveOverride = useLiveNodeOverrides.getState().overrides.get(slabId) as
         | Partial<SlabNode>
         | undefined
-      if (liveOverride?.polygon && liveOverride.polygon.length >= 3) {
-        const previewSlab = liftedManualSlab(useScene.getState().nodes, {
-          ...(slab ?? liftedSlab),
-          polygon: liveOverride.polygon,
-        })
-        return sampleSlabSlopePlane(getSlabSlopePlane(previewSlab), x, z)
+      if (liveOverride) {
+        const merged = { ...(slab ?? liftedSlab), ...liveOverride }
+        if (merged.polygon && merged.polygon.length >= 3) {
+          const previewSlab = liftedManualSlab(useScene.getState().nodes, merged)
+          return sampleSlabSlopePlane(getSlabSlopePlane(previewSlab), x, z)
+        }
       }
       return sampleSlabSlopePlane(slopePlane, x, z)
     },

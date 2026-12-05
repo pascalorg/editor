@@ -34,7 +34,7 @@ import type { FenceNode } from './schema'
  */
 export function resolveFenceLiftElevation(
   node: Pick<FenceNode, 'supportSlabId' | 'supportSurfaceNodeId' | 'supportOffset' | 'parentId'> &
-    Partial<Pick<FenceNode, 'start'>>,
+    Partial<Pick<FenceNode, 'start' | 'surfaceMode'>>,
   resolve: (id: string) => AnyNode | undefined,
   levelBase = 0,
   nodes: Record<string, AnyNode> = {},
@@ -43,7 +43,8 @@ export function resolveFenceLiftElevation(
   point?: readonly [number, number],
 ): number {
   const offset = node.supportOffset ?? 0
-  if (node.supportSurfaceNodeId) {
+  const selectedMode = node.surfaceMode === 'selected'
+  if (node.supportSurfaceNodeId && (!node.supportSlabId || selectedMode)) {
     const surface = resolve(node.supportSurfaceNodeId)
     const top = surface && nodeRegistry.get(surface.type)?.capabilities?.surfaces?.top
     if (surface && surface.type !== 'slab' && top && surface.parentId === node.parentId) {
@@ -53,10 +54,13 @@ export function resolveFenceLiftElevation(
       return (position?.[1] ?? 0) + height + floorConstructionLift(nodes, surface) + offset
     }
   }
-  const targetSlabId = node.supportSurfaceNodeId ?? node.supportSlabId
+  const targetSlabId = selectedMode
+    ? (node.supportSurfaceNodeId ?? node.supportSlabId)
+    : (node.supportSlabId ?? node.supportSurfaceNodeId)
   if (!targetSlabId) return levelBase + offset
   let host = resolve(targetSlabId)
   if (
+    selectedMode &&
     (host?.type !== 'slab' || (host.parentId ?? null) !== (node.parentId ?? null)) &&
     node.supportSlabId &&
     node.supportSlabId !== targetSlabId
@@ -89,7 +93,8 @@ export function resolveFenceLiftElevationForNodes(
   node: Pick<
     FenceNode,
     'id' | 'start' | 'supportSlabId' | 'supportSurfaceNodeId' | 'supportOffset' | 'parentId'
-  >,
+  > &
+    Partial<Pick<FenceNode, 'surfaceMode'>>,
   nodes: Record<string, AnyNode>,
   point: readonly [number, number] = node.start,
 ): number {
