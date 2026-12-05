@@ -184,18 +184,28 @@ let sharedSetupPosition: ((this: NodeMaterial, builder: Builder) => unknown) | n
  * the inputs it orders before batching (morphs, skinning, displacement) and for material
  * classes with their own setupPosition.
  */
-function sharesBuild(object: unknown, geometry: BufferGeometry | undefined, material: unknown) {
+function sharesBuild(
+  object: unknown,
+  geometry: BufferGeometry | undefined,
+  material: unknown,
+  library?: MaterialLibrary,
+) {
   const mesh = object as Partial<BatchInternals> | null
   if (!mesh?.isBatchedMesh || (mesh as { isSkinnedMesh?: boolean }).isSkinnedMesh) return false
   const morphs = geometry?.morphAttributes
   if (morphs?.position || morphs?.normal || morphs?.color) return false
-  const m = material as { setupPosition?: unknown; displacementMap?: unknown } | null
-  return (
-    !!m &&
-    sharedSetupPosition !== null &&
-    m.setupPosition === sharedSetupPosition &&
-    !m.displacementMap
-  )
+  const m = material as {
+    isNodeMaterial?: boolean
+    type?: string
+    setupPosition?: unknown
+    displacementMap?: unknown
+  } | null
+  if (!m || sharedSetupPosition === null || m.displacementMap) return false
+  // A classic material builds as the node material class three converts it to.
+  const setupPosition = m.isNodeMaterial
+    ? m.setupPosition
+    : library?.getMaterialNodeClass(m.type ?? '')?.prototype.setupPosition
+  return setupPosition === sharedSetupPosition
 }
 
 /** Installs the shared BatchedMesh vertex setup on NodeMaterial (once, process-wide). */
@@ -215,7 +225,11 @@ export function installSharedBatchSetup(): void {
   prototype.setupPosition = sharedSetupPosition
 }
 
+type MaterialLibrary = {
+  getMaterialNodeClass(type: string): { prototype: { setupPosition?: unknown } } | null
+}
 type RenderObjectLike = {
+  renderer?: { library?: MaterialLibrary }
   object: BatchInternals
   geometry: BufferGeometry
   material: unknown
@@ -259,7 +273,12 @@ export function shareBatchBuilds(renderer: unknown): void {
   nodes.getForRenderCacheKey = (renderObject) => {
     let key = keys.get(renderObject)
     if (key !== undefined) return key
-    key = sharesBuild(renderObject.object, renderObject.geometry, renderObject.material)
+    key = sharesBuild(
+      renderObject.object,
+      renderObject.geometry,
+      renderObject.material,
+      renderObject.renderer?.library,
+    )
       ? sharedCacheKey(renderObject)
       : original(renderObject)
     keys.set(renderObject, key)

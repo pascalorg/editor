@@ -4,6 +4,7 @@ import {
   BoxGeometry,
   Color,
   Matrix4,
+  MeshStandardMaterial,
   PerspectiveCamera,
   Scene,
   type Texture,
@@ -32,7 +33,11 @@ function headlessRenderer() {
   ;(renderer as unknown as { _bindings?: unknown })._bindings = undefined
   return renderer
 }
-function page(material: MeshStandardNodeMaterial, offset: number, colored = false): Internals {
+function page(
+  material: MeshStandardNodeMaterial | MeshStandardMaterial,
+  offset: number,
+  colored = false,
+): Internals {
   const mesh = new BatchedMesh(4, 512, 1024, material) as Internals
   const shape = mesh.addGeometry(new BoxGeometry())
   for (let i = 0; i < 3; i++) {
@@ -135,4 +140,28 @@ test('pages of one material and pass share a build key; colours and other render
   const c = renderObject(page(custom, 0), custom)
   expect(nodes.getForRenderCacheKey(c)).toBe(c.initialCacheKey)
   void other
+})
+
+test('pages of a classic material share a build key too (three builds it as a node material)', () => {
+  installSharedBatchSetup()
+  const renderer = headlessRenderer()
+  const classic = new MeshStandardMaterial({ color: 0x808080 })
+  const renderObject = (mesh: Internals) => ({
+    renderer,
+    object: mesh,
+    geometry: mesh.geometry,
+    material: classic,
+    initialCacheKey: `${classic.uuid}:${mesh._matricesTexture.uuid}`,
+    getCacheKey: () => `${classic.type}:${mesh._matricesTexture.uuid}`,
+  })
+  const nodes = {
+    getForRenderCacheKey: (ro: { initialCacheKey: unknown }) => ro.initialCacheKey,
+  }
+  shareBatchBuilds({ _nodes: nodes })
+  const a = renderObject(page(classic, 0))
+  const b = renderObject(page(classic, 10))
+  expect(nodes.getForRenderCacheKey(a)).toBe(nodes.getForRenderCacheKey(b))
+  // And its build reads each page's own textures.
+  const built = build(renderer, b.object)
+  expect(boundTextures(built, a.object)).toContain(a.object._matricesTexture)
 })
