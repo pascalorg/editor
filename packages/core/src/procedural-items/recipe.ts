@@ -1295,7 +1295,10 @@ export function evaluateRecipe(recipe: Recipe, values: Record<string, number> = 
         reach.min[k] = Math.min(reach.min[k]!, bounds.min[k]!)
         reach.max[k] = Math.max(reach.max[k]!, bounds.max[k]!)
       }
-    if (!recipe.mounting && bounds.min[1] < base - 0.001)
+    // Flat motions join this sweep only to widen the conservative collision reach. Their
+    // swept box can dip below the floor at a corner a tilted part never occupies, so the
+    // hard floor rejection for them stays on the oriented-corner samples below.
+    if (!recipe.mounting && jointGroups.has(motion.id) && bounds.min[1] < base - 0.001)
       throw new Error(`Motion envelope for ${motion.partId} extends below the floor`)
     if (
       recipe.mounting?.attachTo === 'wall-side' &&

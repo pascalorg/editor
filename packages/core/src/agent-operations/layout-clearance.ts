@@ -474,7 +474,12 @@ function resolveValidHostChainRoot(
           return undefined
         }
       }
-    } else if (hasNonFloorItemAttachment(nextParent)) {
+    } else if (
+      hasNonFloorItemAttachment(nextParent) &&
+      // A level-parented attachTo root with no host reference keeps a known level-relative
+      // height; intermediate or host-referenced mounts stay unresolved.
+      !(ownNode(nodes, nextParent.parentId)?.type === 'level' && !hasItemHostRef(nextParent))
+    ) {
       return undefined
     }
     root = nextParent

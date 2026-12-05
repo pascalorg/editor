@@ -2,6 +2,7 @@ import { describe, expect, test } from 'bun:test'
 import { encodeTerrainField } from '../lib/terrain-codec'
 import { applyHeightPatch, createTerrainField, flattenPatch } from '../lib/terrain-field'
 import { planDesignPlacement } from '../procedural-items/design-placement'
+import { evaluateRecipe } from '../procedural-items/recipe'
 import {
   type AnyNode,
   BuildingNode,
@@ -3431,6 +3432,79 @@ describe('layout-clearance', () => {
           levelId: level.id,
         }),
       ).toHaveLength(1)
+
+      // A static pot hosted by a level-parented attachTo shelf keeps the shelf's level height:
+      // shelf at y = 1.50 m (0.04 m thick), pot at local y = 0.04 m, table top at 0.75 m below.
+      const shelf = ItemNode.parse(
+        item('item_level_shelf', [2.5, 1.5, 1.2], [1.0, 0.04, 0.3], 'Shelf', 0, level.id),
+      )
+      shelf.asset.attachTo = 'wall-side'
+      const shelfPot = ItemNode.parse(
+        item('item_shelf_pot', [0, 0.04, 0], [0.2, 0.3, 0.2], 'Pot', 0, shelf.id),
+      )
+      shelf.children = [shelfPot.id]
+      const shelfNodes: AnyNode[] = [level, floorTable, shelf, shelfPot]
+      const shelfRecord = Object.fromEntries(shelfNodes.map((n) => [n.id, n]))
+      const shelfById = new Map(shelfNodes.map((n) => [n.id, n]))
+      expect(itemHeightsInLevel(shelfPot, shelfRecord, shelfById)).toEqual({
+        levelId: level.id,
+        min: 1.54,
+        max: 1.84,
+      })
+      expect(findItemItemCollisions({ nodes: shelfNodes, levelId: level.id, gap: 0 })).toEqual([])
+    })
+
+    test('a tilted floor hinge whose swept box dips below the floor still loads and collides', () => {
+      const level = LevelNode.parse({ id: 'level_tilted_hinge', name: 'G', level: 0, height: 3 })
+      // A 1.00 x 0.02 x 0.10 m bar centred at y = 0.40, rotated +pi/4 about Z, hinging -pi/4
+      // to horizontal. Its lowest real corner stays 39 mm above the floor, while the swept
+      // axis-aligned box of the rotated bar reaches about 110 mm below it.
+      const foldingArm = (angle: number) => ({
+        ...overlapBlockRecipe,
+        version: 1 as const,
+        name: 'Folding Arm',
+        parts: [
+          {
+            id: 'arm',
+            label: 'Arm',
+            count: 1,
+            motion: { kind: 'hinge' as const, pivot: [0, 0.4, 0], axis: 'z' as const, angle },
+            shapes: [
+              {
+                id: 'bar',
+                primitive: 'box' as const,
+                slot: 'wood',
+                size: [1.0, 0.02, 0.1],
+                position: [0, 0.4, 0],
+                rotation: [0, 0, Math.PI / 4],
+              },
+            ],
+          },
+        ],
+      })
+
+      const recipe = foldingArm(-Math.PI / 4)
+      expect(() => evaluateRecipe(recipe as never, {})).not.toThrow()
+      const arm = makeProcedural(
+        'procedural-item_folding_arm',
+        level.id,
+        [0, 0, 0],
+        [0, 0, 0],
+        recipe,
+      )
+      const chair = ItemNode.parse(
+        item('item_chair_by_arm', [0.35, 0, 0], [0.3, 0.5, 0.3], 'Chair', 0, level.id),
+      )
+      expect(
+        findItemItemCollisions({ nodes: [level, arm, chair], levelId: level.id, gap: 0 }),
+      ).toContainEqual(
+        expect.objectContaining({ aId: arm.id, bId: chair.id, violation: 'overlap' }),
+      )
+
+      // Hinging +pi/4 instead swings the bar vertical, its low end 0.10 m into the floor.
+      expect(() => evaluateRecipe(foldingArm(Math.PI / 4) as never, {})).toThrow(
+        'Motion envelope for arm extends below the floor',
+      )
     })
 
     test('floor procedural items sweep moving parts into neighbors without inflating unmoving body regions', () => {
