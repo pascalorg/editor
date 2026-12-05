@@ -77,7 +77,20 @@ function resolvePlanLevelPose(
   byId: Map<string, AnyNode>,
   options?: { nodes?: NodesRecord; frameCache?: Map<string, Frame> },
 ): { position: [number, number, number]; yawDeg: number } | null {
-  if (!Array.isArray(node.position) || !Array.isArray(node.rotation)) return null
+  if (!Array.isArray(node.position) || !Array.isArray(node.rotation) || node.rotation.length !== 3)
+    return null
+  if (
+    node.type === 'procedural-item' &&
+    !(
+      Number.isFinite(node.rotation[0]) &&
+      Number.isFinite(node.rotation[1]) &&
+      Number.isFinite(node.rotation[2]) &&
+      Math.abs(node.rotation[0]) <= PLANAR_ROTATION_EPSILON &&
+      Math.abs(node.rotation[2]) <= PLANAR_ROTATION_EPSILON
+    )
+  ) {
+    return null
+  }
   if (hasDisallowedHost(node, byId)) return null
   const baseNodes = options?.nodes ?? recordFromMap(byId)
   const missingRoot = missingRootParentId(node, byId)

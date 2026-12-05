@@ -242,16 +242,21 @@ export function itemNodePlanCorners(node: Extract<AnyNode, { type: 'item' }>): V
 
 export const PLANAR_ROTATION_EPSILON = 1e-6
 
+export function hasNonFloorItemAttachment(node: Extract<AnyNode, { type: 'item' }>): boolean {
+  const attach = node.asset?.attachTo
+  return (
+    attach === 'wall' ||
+    attach === 'wall-side' ||
+    attach === 'ceiling' ||
+    Boolean(node.roofSegmentId || node.roofFace || node.blockFaceId)
+  )
+}
+
 export function inspectItemPlanFootprint(
   node: Extract<AnyNode, { type: 'item' }>,
   options?: { floorOnly?: boolean },
 ): ItemFootprintInspection {
-  if (
-    options?.floorOnly &&
-    (node.asset.attachTo === 'wall' ||
-      node.asset.attachTo === 'wall-side' ||
-      node.asset.attachTo === 'ceiling')
-  ) {
+  if (options?.floorOnly && hasNonFloorItemAttachment(node)) {
     return { ok: false, reason: 'unsupported_attachment' }
   }
 
@@ -444,6 +449,9 @@ export function inspectProceduralItemPlanFootprint(
   ]
   if (!effectiveDimensions.every(Number.isFinite)) {
     return { ok: false, reason: 'non_finite_dimensions' }
+  }
+  if (effectiveDimensions[0] <= 0 || effectiveDimensions[2] <= 0) {
+    return { ok: false, reason: 'non_positive_plan_dimensions' }
   }
   return {
     ok: true,
