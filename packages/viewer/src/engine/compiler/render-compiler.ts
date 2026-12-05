@@ -978,6 +978,8 @@ export class RenderCompiler {
     )
     const standIn = this.standIns.get(primitive.nodeId)
     if (standIn) {
+      // The stand-in's own frame, without its materializing override.
+      Object3D.prototype.updateWorldMatrix.call(standIn, true, false)
       if (proxy.parent !== standIn) standIn.add(proxy)
       proxy.matrix.copy(standIn.matrixWorld).invert().multiply(proxy.matrixWorld)
     } else proxy.matrix.copy(proxy.matrixWorld)
@@ -1025,7 +1027,10 @@ export class RenderCompiler {
 
   pick(raycaster: Raycaster): Intersection[] {
     const hits: Intersection[] = []
-    this.root.updateWorldMatrix(true, true)
+    // Only the storey frames: a descendant walk reaches every stand-in, whose matrix update
+    // materializes a proxy per part (a 10k-row scene spent ~120 ms of each click there).
+    this.root.updateWorldMatrix(true, false)
+    for (const storey of this.storeys.values()) storey.updateWorldMatrix(false, false)
     for (const cell of this.cells.values()) {
       if (
         !cell.group.visible ||

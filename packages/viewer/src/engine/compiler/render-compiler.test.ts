@@ -687,3 +687,19 @@ test('pages published while the worker pool starts still receive picking BVHs', 
   expect(shape?.bvh).toBe(true)
   c.clear()
 })
+
+test('a pick materializes only what the ray reaches, never every stand-in', () => {
+  const c = compiler()
+  const other = {
+    ...entry(1, 20),
+    key: 'element_far#row/body',
+    address: 'element_far#row/body',
+    nodeId: 'element_far',
+  }
+  c.apply({ revision, upsert: [entry(0), other] })
+  const hit = c.pick(new Raycaster(new Vector3(0, 0, 5), new Vector3(0, 0, -1)))[0]
+  expect(hit?.object.userData.subId).toBe(entry(0).address)
+  // The stand-in the ray never reached keeps no proxies.
+  expect(c.standIns.get('element_far')!.children).toHaveLength(0)
+  c.clear()
+})
