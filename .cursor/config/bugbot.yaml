@@ -1,0 +1,18 @@
+version: 1
+
+triggers:
+  drafts: false
+  frequency: everyPush
+
+review:
+  effort: smart
+  incremental: true
+  smartPrompt: |
+    Use high effort for changes to core scene and geometry logic (packages/core,
+    packages/nodes, packages/geometry-script), the MCP server (packages/mcp),
+    file import and export or parsing of user-supplied files (packages/ifc-converter,
+    apps/ifc-converter), CLI scripts that run commands (packages/cli, scripts),
+    dependency manifests (package.json, bun.lock), and CI workflows (.github/workflows).
+    Use low effort for changes limited to docs (docs, wiki, *.md), locale catalogs
+    (packages/editor/src/i18n/locales), tests only, or copy and styling-only UI changes.
+    Use default effort for everything else.
