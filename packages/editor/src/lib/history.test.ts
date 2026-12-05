@@ -1,6 +1,9 @@
-import { describe, expect, test } from 'bun:test'
+import { describe, expect, setDefaultTimeout, test } from 'bun:test'
 import { mkdirSync, mkdtempSync, rmSync, writeFileSync } from 'node:fs'
 import { join, resolve } from 'node:path'
+
+// Each test boots the stores in a fresh process, which takes several seconds on shared CI runners.
+setDefaultTimeout(60_000)
 
 function runSourceHistoryTest(body: string) {
   const cache = join(import.meta.dir, '.turbo')
@@ -153,8 +156,6 @@ describe('standalone history source invalidation', () => {
       }
     `)
     },
-    // The probe imports the wall system in a fresh process, which takes several seconds on CI runners.
-    30_000,
   )
 
   test('opening reparent dirties old and new walls on undo and redo', () => {

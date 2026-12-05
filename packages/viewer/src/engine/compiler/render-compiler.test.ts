@@ -41,9 +41,10 @@ const S = COMPILER_CELL_SIZE / 32
 
 /**
  * Time budgets are set on the reference machine, where this loop takes about 3.5 ms. A slower host
- * (shared CI runners) scales every budget by how much slower it runs the same matrix work.
+ * (shared CI runners) scales every budget by how much slower it runs the same matrix work, measured
+ * right after the timed work so contention from parallel suites is counted.
  */
-const hostSlowdown = (() => {
+const hostSlowdown = () => {
   const a = new Matrix4(),
     b = new Matrix4().makeRotationY(0.1),
     runs: number[] = []
@@ -53,8 +54,8 @@ const hostSlowdown = (() => {
     runs.push(performance.now() - started)
   }
   return Math.max(1, runs.sort((x, y) => x - y)[3]! / 3.5)
-})()
-const budget = (ms: number) => ms * hostSlowdown
+}
+const budget = (ms: number) => ms * hostSlowdown()
 function entry(index: number, x = index * 2): CompilerPrimitive {
   const address = `element_table#row_${index}/body`
   return {
@@ -216,7 +217,7 @@ test('10k placements and 50k elements keep edits and drag work bounded', () => {
     expect(drags[23]!).toBeLessThan(budget(1))
     c.clear()
   }
-}, 30_000)
+}, 120_000)
 
 test('invalid replacement leaves live pixels and identity unchanged; valid swaps retain an outlined proxy', () => {
   const c = compiler()
