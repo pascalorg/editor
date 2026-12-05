@@ -16,10 +16,12 @@ jobs:
   changes:
     name: Changed paths
     runs-on: ubuntu-latest
+    timeout-minutes: 5
     permissions:
       contents: read
       pull-requests: read
     outputs:
+      code: ${{ steps.filter.outputs.code }}
       runtime: ${{ steps.filter.outputs.runtime }}
       packaging: ${{ steps.filter.outputs.packaging }}
       viewer: ${{ steps.filter.outputs.viewer }}
@@ -31,6 +33,12 @@ jobs:
         with:
           predicate-quantifier: every
           filters: |
+            # Anything but markdown and the wiki. Markdown that tests read
+            # (README.md, skills/, .agents/) is covered by `skills` below.
+            code:
+              - '**'
+              - '!**/*.md'
+              - '!wiki/**'
             # After a merge, the packed CLI/runtime smoke (macOS, 5-8 min)
             # only has to run when something that ships in the runtime
             # changed; docs, agent skills, evals and tests do not.
@@ -124,6 +132,8 @@ jobs:
 
   test:
     name: Test
+    needs: changes
+    if: needs.changes.outputs.code == 'true' || needs.changes.outputs.skills == 'true' || github.event_name == 'push'
     runs-on: ubuntu-latest
     timeout-minutes: 15
     permissions:
@@ -150,6 +160,8 @@ jobs:
 
   build:
     name: Build and smoke
+    needs: changes
+    if: needs.changes.outputs.code == 'true' || needs.changes.outputs.skills == 'true' || github.event_name == 'push'
     runs-on: ubuntu-latest
     timeout-minutes: 15
     permissions:
@@ -185,9 +197,10 @@ jobs:
         run: bun run smoke
 
   # The required check (`quality` in the main ruleset, wiki/npm-release.md).
-  # It always runs and passes only when all three jobs above succeeded.
+  # It always runs and passes only when all three jobs above succeeded, or
+  # when a markdown/wiki-only pull request skipped tests and build.
   quality:
-    needs: [static, test, build]
+    needs: [changes, static, test, build]
     if: always()
     runs-on: ubuntu-latest
     timeout-minutes: 5
@@ -195,12 +208,17 @@ jobs:
     steps:
       - name: Static checks, tests and build succeeded
         env:
+          CHANGES_RESULT: ${{ needs.changes.result }}
           STATIC_RESULT: ${{ needs.static.result }}
           TEST_RESULT: ${{ needs.test.result }}
           BUILD_RESULT: ${{ needs.build.result }}
+          NEEDS_BUILD: ${{ needs.changes.outputs.code == 'true' || needs.changes.outputs.skills == 'true' || github.event_name == 'push' }}
         run: |
-          echo "static: $STATIC_RESULT, test: $TEST_RESULT, build: $BUILD_RESULT"
-          [ "$STATIC_RESULT" = success ] && [ "$TEST_RESULT" = success ] && [ "$BUILD_RESULT" = success ]
+          echo "changes: $CHANGES_RESULT, static: $STATIC_RESULT, test: $TEST_RESULT, build: $BUILD_RESULT, needs build: $NEEDS_BUILD"
+          [ "$CHANGES_RESULT" = success ] && [ "$STATIC_RESULT" = success ] || exit 1
+          for result in "$TEST_RESULT" "$BUILD_RESULT"; do
+            [ "$result" = success ] || { [ "$result" = skipped ] && [ "$NEEDS_BUILD" = false ]; } || exit 1
+          done
 
   # On a pull request only when the packaging itself changed. In 40 PR runs
   # this job never failed without `quality` failing too, and it was the
@@ -212,6 +230,7 @@ jobs:
       needs.changes.outputs.packaging == 'true' ||
       (github.event_name == 'push' && needs.changes.outputs.runtime == 'true')
     runs-on: macos-latest
+    timeout-minutes: 20
     permissions:
       contents: read
     steps:
