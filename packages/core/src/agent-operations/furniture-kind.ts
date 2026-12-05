@@ -36,10 +36,18 @@ const VEHICLE_WORD =
  * A car, a ute: filed as a vehicle, or named as one when nothing is filed. What stands in a garage
  * to be driven out of it, so the garage door's opening is its way and not a thing it obstructs.
  */
-export function isVehicle(item: ItemNode): boolean {
-  const category = foldRoomName(item.asset.category ?? '')
+export function isVehicle(node: ItemNode | ProceduralItemNode): boolean {
+  const rawCategory =
+    node.type === 'procedural-item'
+      ? (node.recipe?.classification?.category ?? '')
+      : (node.asset.category ?? '')
+  const category = foldRoomName(rawCategory).replace(/[-_]+/g, ' ')
   if (category) return VEHICLE_CATEGORY.test(category)
-  return VEHICLE_WORD.test(foldRoomName(read(item.asset)))
+  const named: Named =
+    node.type === 'procedural-item'
+      ? { id: node.recipe?.name ?? node.id, name: node.name ?? node.recipe?.name }
+      : node.asset
+  return VEHICLE_WORD.test(foldRoomName(read(named)))
 }
 
 /**
@@ -60,8 +68,12 @@ export function isFloorUnderlay(node: ItemNode | ProceduralItemNode): boolean {
       (!filedAsRug &&
         (WALL.test(text) || CHAIR.test(text) || /table|desk|ottoman|pouf/.test(text))) ||
       !Array.isArray(node.position) ||
+      node.position.length !== 3 ||
       !Array.isArray(node.rotation) ||
-      ![...node.position, ...node.rotation].every(Number.isFinite) ||
+      node.rotation.length !== 3 ||
+      ![...node.position, ...node.rotation].every(
+        (value) => typeof value === 'number' && Number.isFinite(value),
+      ) ||
       Math.abs(node.position[1]) > 1e-6 ||
       Math.abs(node.rotation[0]) > 1e-6 ||
       Math.abs(node.rotation[2]) > 1e-6
@@ -89,12 +101,20 @@ export function isFloorUnderlay(node: ItemNode | ProceduralItemNode): boolean {
     !(filedAsRug || RUG_WORD.test(text)) ||
     (!filedAsRug &&
       (WALL.test(text) || CHAIR.test(text) || /table|desk|ottoman|pouf/.test(text))) ||
-    node.asset.attachTo
+    node.asset.attachTo ||
+    !Array.isArray(node.position) ||
+    node.position.length !== 3 ||
+    !Array.isArray(node.rotation) ||
+    node.rotation.length !== 3 ||
+    !Array.isArray(node.scale) ||
+    node.scale.length !== 3
   )
     return false
   const dims = getScaledDimensions(node)
   if (
-    ![...node.position, ...node.rotation, ...node.scale, ...dims].every(Number.isFinite) ||
+    ![...node.position, ...node.rotation, ...node.scale, ...dims].every(
+      (value) => typeof value === 'number' && Number.isFinite(value),
+    ) ||
     !node.scale.every((value) => value > 0) ||
     dims[0] <= 0 ||
     dims[2] <= 0 ||

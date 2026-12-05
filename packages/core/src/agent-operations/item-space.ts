@@ -1,5 +1,5 @@
 import type { ProceduralItemNode } from '../procedural-items/node'
-import type { evaluateRecipe } from '../procedural-items/recipe'
+import { evaluateRecipe, sweptEvaluationBoundsAtYaw } from '../procedural-items/recipe'
 import type { Frame } from '../procedural-items/spatial'
 import { nodeLevelFrame } from '../procedural-items/world-pose'
 import { type AnyNode, getScaledDimensions, type ItemNode } from '../schema'
@@ -149,7 +149,7 @@ function resolvePlanLevelPose(
  * nightstand): its position is local to the host, so the plan checks read it through the host
  * chain via canonical `nodeLevelFrame`, each host's yaw turning the offset. An item hosted by a
  * wall keeps wall-local coordinates and is read by the wall observations instead, so this answers
- * nothing for it.
+ * nothing for it. Note: the legacy `yawDeg` field holds yaw in radians (matching `node.rotation[1]`).
  */
 export function itemLevelPose(
   node: ItemNode,
@@ -159,6 +159,9 @@ export function itemLevelPose(
   return resolvePlanLevelPose(node, byId, options)
 }
 
+/**
+ * Plan pose of a procedural item in its level's frame (`yawDeg` is in radians, matching `itemLevelPose`).
+ */
 export function proceduralItemLevelPose(
   node: ProceduralItemNode,
   byId: Map<string, AnyNode>,
@@ -189,6 +192,7 @@ export function proceduralPlanCornersInLevel(
     nodes?: NodesRecord
     frameCache?: Map<string, Frame>
     evaluated?: ReturnType<typeof evaluateRecipe>
+    includeMotionReach?: boolean
   },
 ): Vec2[] | null {
   const pose = proceduralItemLevelPose(node, byId, options)
@@ -200,6 +204,7 @@ export function proceduralPlanCornersInLevel(
       rotation: [node.rotation[0], pose.yawDeg, node.rotation[2]],
     },
     options?.evaluated,
+    { includeMotionReach: options?.includeMotionReach },
   )
 }
 
@@ -210,6 +215,7 @@ export function proceduralPlanAabbInLevel(
     nodes?: NodesRecord
     frameCache?: Map<string, Frame>
     evaluated?: ReturnType<typeof evaluateRecipe>
+    includeMotionReach?: boolean
   },
 ): PlanAabb | null {
   const pose = proceduralItemLevelPose(node, byId, options)
@@ -221,6 +227,7 @@ export function proceduralPlanAabbInLevel(
       rotation: [node.rotation[0], pose.yawDeg, node.rotation[2]],
     },
     options?.evaluated,
+    { includeMotionReach: options?.includeMotionReach },
   )
 }
 
@@ -246,6 +253,47 @@ export function itemLevelHeightRange(
   const height = getScaledDimensions(node)[1]
   if (!(height > 0) || !Number.isFinite(height) || !Number.isFinite(pose.position[1])) return null
   return { min: pose.position[1], max: pose.position[1] + height }
+}
+
+/**
+ * A floor-hosted procedural item's bottom and top above its level's floor from its pose and swept
+ * recipe bounds, or null when mounted (ceiling/wall) or malformed so callers fail closed.
+ */
+export function proceduralLevelHeightRange(
+  node: ProceduralItemNode,
+  byId: Map<string, AnyNode>,
+  options?: {
+    nodes?: NodesRecord
+    frameCache?: Map<string, Frame>
+    evaluated?: ReturnType<typeof evaluateRecipe>
+  },
+): { min: number; max: number } | null {
+  if (node.wallId || node.recipe?.mounting || !Array.isArray(node.recipe?.parts)) return null
+  if (
+    !Array.isArray(node.rotation) ||
+    node.rotation.length !== 3 ||
+    !(
+      Math.abs(node.rotation[0]) <= PLANAR_ROTATION_EPSILON &&
+      Math.abs(node.rotation[2]) <= PLANAR_ROTATION_EPSILON
+    )
+  )
+    return null
+  const pose = proceduralItemLevelPose(node, byId, options)
+  if (!pose || !Number.isFinite(pose.position[1])) return null
+  let evaluated = options?.evaluated
+  if (!evaluated) {
+    try {
+      evaluated = evaluateRecipe(node.recipe, node.parameters)
+    } catch {
+      return null
+    }
+  }
+  const swept = sweptEvaluationBoundsAtYaw(evaluated, 0)
+  if (!swept) return null
+  const min = pose.position[1] + swept.min[1]
+  const max = pose.position[1] + swept.max[1]
+  if (!Number.isFinite(min) || !Number.isFinite(max) || min > max) return null
+  return { min, max }
 }
 
 /** Every item above this one in its host chain: a thing and what it rests on are stacked by design, not colliding. */

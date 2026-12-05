@@ -2,6 +2,7 @@ import { describe, expect, test } from 'bun:test'
 import { encodeTerrainField } from '../lib/terrain-codec'
 import { applyHeightPatch, createTerrainField, flattenPatch } from '../lib/terrain-field'
 import { planDesignPlacement } from '../procedural-items/design-placement'
+import { jointReach, partMoves } from '../procedural-items/joints'
 import { evaluateRecipe } from '../procedural-items/recipe'
 import {
   type AnyNode,
@@ -4132,6 +4133,613 @@ describe('layout-clearance', () => {
         [rolledChild.id, rolledChild],
       ])
       expect(itemLevelPose(rolledChild, byIdTiltedHost)).toBeNull()
+    })
+
+    test('findBlockedDoors checks procedural items with ceiling height waivers, and sunken attachments or malformed tuples fail closed', () => {
+      const level = LevelNode.parse({ id: 'level_door_proc', name: 'G', level: 0, height: 3 })
+      const ceiling = CeilingNode.parse({
+        id: 'ceiling_door_proc',
+        parentId: level.id,
+        polygon: [
+          [0, 0],
+          [5, 0],
+          [5, 4],
+          [0, 4],
+        ],
+        height: 2.8,
+      })
+      const wall = WallNode.parse({
+        id: 'wall_door_proc',
+        parentId: level.id,
+        start: [0, 0],
+        end: [5, 0],
+        height: 2.8,
+        thickness: 0.15,
+      })
+      const door = DoorNode.parse({
+        id: 'door_proc_check',
+        parentId: wall.id,
+        wallId: wall.id,
+        position: [2.5, 1.05, 0],
+        width: 0.9,
+        height: 2.1,
+      })
+      wall.children = [door.id]
+
+      // 1. Floor procedural cabinet standing in the doorway keep-out emits door_blocked.
+      const doorCabinet = makeProcedural('procedural-item_door_cabinet', level.id, [2.5, 0, 0.5])
+      const blockedByFloor = findBlockedDoors({
+        nodes: [level, wall, door, doorCabinet],
+        levelId: level.id,
+      })
+      expect(blockedByFloor).toHaveLength(1)
+      expect(blockedByFloor[0]?.itemId).toBe(doorCabinet.id)
+
+      // 2. Ceiling-mounted procedural pendant above the door leaf (2.39..2.79 m > 2.05 m) is waived,
+      //    while a tall pendant dipping to 1.79 m blocks the door.
+      const pendantRecipe = (dropHeight: number) => ({
+        ...overlapBlockRecipe,
+        version: 1 as const,
+        name: 'Entryway Pendant',
+        mounting: { attachTo: 'ceiling' as const, reference: 'canopy_ref' },
+        surfaces: [
+          {
+            id: 'canopy_ref',
+            label: 'Canopy',
+            position: [0, dropHeight, 0],
+            size: [0.3, 0.3],
+          },
+        ],
+        parts: [
+          {
+            id: 'shade',
+            label: 'Shade',
+            count: 1,
+            shapes: [
+              {
+                id: 'shade_box',
+                primitive: 'box' as const,
+                slot: 'wood',
+                position: [0, dropHeight / 2, 0],
+                size: [0.5, dropHeight, 0.5],
+              },
+            ],
+          },
+        ],
+      })
+      const highPendant = makeProcedural(
+        'procedural-item_high_pendant',
+        ceiling.id,
+        [2.5, 0, 0.5],
+        [0, 0, 0],
+        pendantRecipe(0.4),
+      )
+      const lowPendant = makeProcedural(
+        'procedural-item_low_pendant',
+        ceiling.id,
+        [2.5, 0, 0.5],
+        [0, 0, 0],
+        pendantRecipe(1.0),
+      )
+      expect(
+        findBlockedDoors({
+          nodes: [level, ceiling, wall, door, highPendant],
+          levelId: level.id,
+        }),
+      ).toEqual([])
+      expect(
+        findBlockedDoors({
+          nodes: [level, ceiling, wall, door, lowPendant],
+          levelId: level.id,
+        }),
+      ).toHaveLength(1)
+
+      // 3. Attached child sinking > STACK_TOLERANCE below its named attachment surface cannot
+      //    exploit the fallback STACK_TOLERANCE stacking waiver against a lower carcass piece.
+      const bookcaseWithDoor = makeProcedural(
+        'procedural-item_sunken_host',
+        level.id,
+        [0, 0, 0],
+        [0, 0, 0],
+        {
+          ...overlapBlockRecipe,
+          version: 1 as const,
+          name: 'Split Carcass Hutch',
+          surfaces: [
+            {
+              id: 'upper_shelf',
+              label: 'Upper Shelf',
+              position: [0, 1.5, 0],
+              size: [1.0, 0.4],
+            },
+          ],
+          parts: [
+            {
+              id: 'lower_carcass',
+              label: 'Lower Carcass',
+              count: 1,
+              shapes: [
+                {
+                  id: 'base_box',
+                  primitive: 'box' as const,
+                  slot: 'wood',
+                  position: [0, 0.74, 0],
+                  size: [1.0, 1.48, 0.4],
+                },
+              ],
+            },
+            {
+              id: 'upper_board',
+              label: 'Upper Board',
+              count: 1,
+              shapes: [
+                {
+                  id: 'board_box',
+                  primitive: 'box' as const,
+                  slot: 'wood',
+                  position: [0, 1.49, 0],
+                  size: [1.0, 0.02, 0.4],
+                },
+              ],
+            },
+            {
+              id: 'drawer_front',
+              label: 'Drawer Front',
+              count: 1,
+              motion: { kind: 'slide' as const, axis: 'z' as const, distance: 0.25 },
+              shapes: [
+                {
+                  id: 'front_box',
+                  primitive: 'box' as const,
+                  slot: 'wood',
+                  position: [0, 0.3, 0.2],
+                  size: [0.9, 0.2, 0.02],
+                },
+              ],
+            },
+          ],
+        },
+      )
+      const sunkenChild = ItemNode.parse(
+        item(
+          'item_sunken_attached',
+          [0, -0.03, 0],
+          [0.2, 0.2, 0.2],
+          'Vase',
+          0,
+          bookcaseWithDoor.id,
+        ),
+      )
+      const hostWithAttachment = {
+        ...bookcaseWithDoor,
+        children: [sunkenChild.id],
+        attachments: { [sunkenChild.id]: 'upper_shelf' },
+      }
+      expect(
+        findItemItemCollisions({
+          nodes: [level, hostWithAttachment, sunkenChild],
+          levelId: level.id,
+          gap: 0,
+        }),
+      ).toHaveLength(1)
+
+      // 4. Direct proceduralNodePlanCorners rejects non-planar rotations, isFloorUnderlay rejects
+      //    truncated tuples, evaluateRecipe rejects NaN literals, and cyclic raw joints terminate.
+      const tiltedProc = makeProcedural(
+        'procedural-item_direct_tilt',
+        level.id,
+        [0, 0, 0],
+        [0.2, 0, 0],
+      )
+      expect(proceduralNodePlanCorners(tiltedProc)).toBeNull()
+
+      const malformedRug = {
+        ...makeProcedural('procedural-item_bad_rug', level.id, [0, 0, 0], [0, 0, 0], {
+          ...overlapBlockRecipe,
+          classification: { category: 'rug', functionTags: ['rug'], tags: ['rug'] },
+        }),
+        position: [] as unknown as [number, number, number],
+        rotation: [] as unknown as [number, number, number],
+      }
+      expect(isFloorUnderlay(malformedRug)).toBe(false)
+
+      expect(() =>
+        evaluateRecipe(
+          {
+            ...overlapBlockRecipe,
+            surfaces: [
+              {
+                id: 'nan_surf',
+                label: 'NaN',
+                position: [0, 0.9, 0],
+                rotation: [Number.NaN, 0, 0],
+                normal: [0, 1, 0],
+                size: [1, 1],
+              },
+            ],
+          } as never,
+          {},
+        ),
+      ).toThrow('Invalid expression result')
+
+      expect(
+        partMoves(
+          {
+            ...overlapBlockRecipe,
+            parts: [
+              { id: 'a', label: 'A', parent: 'b', shapes: [] },
+              { id: 'b', label: 'B', parent: 'a', shapes: [] },
+            ],
+          } as never,
+          'a',
+        ),
+      ).toBe(true)
+      expect(
+        jointReach(
+          [
+            {
+              id: 'm1',
+              partId: 'a',
+              parent: 'm2',
+              kind: 'slide',
+              axis: 'x',
+              pivot: [0, 0, 0],
+              amount: 1,
+              delay: 0,
+              duration: 0.5,
+              easing: 'linear',
+            },
+            {
+              id: 'm2',
+              partId: 'b',
+              parent: 'm1',
+              kind: 'slide',
+              axis: 'x',
+              pivot: [0, 0, 0],
+              amount: 1,
+              delay: 0,
+              duration: 0.5,
+              easing: 'linear',
+            },
+          ],
+          [],
+          () => ({ min: [0, 0, 0], max: [1, 1, 1] }),
+        ),
+      ).toEqual([])
+    })
+
+    test('non-right-angle yaw does not inflate swept fan or turntable footprints by sqrt(2)', () => {
+      const level = LevelNode.parse({ id: 'level_yaw_spin', name: 'G', level: 0 })
+      const ceiling = CeilingNode.parse({
+        id: 'ceiling_yaw_spin',
+        parentId: level.id,
+        polygon: [
+          [-5, -5],
+          [5, -5],
+          [5, 5],
+          [-5, 5],
+        ],
+      })
+      const yawedSpinStand = makeProcedural(
+        'procedural-item_yaw45_spin',
+        level.id,
+        [0, 0, 0],
+        [0, Math.PI / 4, 0],
+        {
+          ...overlapBlockRecipe,
+          version: 1 as const,
+          name: 'Yawed Spinning Stand',
+          parts: [
+            {
+              id: 'base',
+              label: 'Base',
+              count: 1,
+              shapes: [
+                {
+                  id: 'base_cyl',
+                  primitive: 'cylinder' as const,
+                  slot: 'wood',
+                  position: [0, 0.25, 0],
+                  size: [0.6, 0.5, 0.6],
+                },
+              ],
+            },
+            {
+              id: 'arm',
+              label: 'Arm',
+              count: 1,
+              motion: {
+                kind: 'spin' as const,
+                axis: 'y' as const,
+                pivot: [0, 0.5, 0],
+                radiansPerSecond: 2,
+              },
+              shapes: [
+                {
+                  id: 'arm_box',
+                  primitive: 'box' as const,
+                  slot: 'wood',
+                  position: [0.5, 0.5, 0],
+                  size: [1.0, 0.1, 0.04],
+                },
+              ],
+            },
+          ],
+        },
+      )
+      const expectedRadius = Math.hypot(1.0, 0.02)
+      const inspected = inspectProceduralItemPlanFootprint(yawedSpinStand)
+      expect(inspected.ok).toBe(true)
+      if (inspected.ok) {
+        expect(inspected.aabb.maxX).toBeCloseTo(expectedRadius, 5)
+        expect(inspected.aabb.minX).toBeCloseTo(-expectedRadius, 5)
+        expect(inspected.aabb.maxZ).toBeCloseTo(expectedRadius, 5)
+        expect(inspected.effectiveDimensions[0]).toBeCloseTo(2 * expectedRadius, 5)
+      }
+      const [occ] = collectOccupiedFootprints([level, yawedSpinStand], { levelId: level.id })
+      expect(occ?.aabb.maxX).toBeCloseTo(expectedRadius, 5)
+
+      // Neighbor at x = 1.25 (clear of real 1.0002m sweep, inside old 1.4145m sqrt(2) square)
+      const outsideNeighbor = ItemNode.parse(
+        item('item_outside_yaw_spin', [1.25, 0, 0], [0.2, 0.8, 0.2], 'Stool', 0, level.id),
+      )
+      expect(
+        findItemItemCollisions({
+          nodes: [level, yawedSpinStand, outsideNeighbor],
+          levelId: level.id,
+          gap: 0,
+        }),
+      ).toEqual([])
+
+      // Neighbor at diagonal [0.65, 0, 0.65] (hypot ≈ 0.919m < 1.0002m) still collides
+      const diagonalInsideNeighbor = ItemNode.parse(
+        item('item_inside_yaw_spin', [0.65, 0, 0.65], [0.2, 0.8, 0.2], 'Stool', 0, level.id),
+      )
+      expect(
+        findItemItemCollisions({
+          nodes: [level, yawedSpinStand, diagonalInsideNeighbor],
+          levelId: level.id,
+          gap: 0,
+        }),
+      ).toHaveLength(1)
+
+      // Round cylinder turntable rotated by 45° stays at its 0.5m radius (not 0.5 * sqrt(2))
+      const turntable = makeProcedural(
+        'procedural-item_yaw45_turntable',
+        level.id,
+        [0, 0, 0],
+        [0, Math.PI / 4, 0],
+        {
+          ...overlapBlockRecipe,
+          version: 1 as const,
+          name: 'Turntable',
+          parts: [
+            {
+              id: 'pedestal',
+              label: 'Pedestal',
+              count: 1,
+              shapes: [
+                {
+                  id: 'ped_cyl',
+                  primitive: 'cylinder' as const,
+                  slot: 'wood',
+                  position: [0, 0.1, 0],
+                  size: [1.0, 0.2, 1.0],
+                },
+              ],
+            },
+            {
+              id: 'platter',
+              label: 'Platter',
+              count: 1,
+              motion: {
+                kind: 'spin' as const,
+                axis: 'y' as const,
+                pivot: [0, 0.22, 0],
+                radiansPerSecond: 1,
+              },
+              shapes: [
+                {
+                  id: 'platter_cyl',
+                  primitive: 'cylinder' as const,
+                  slot: 'wood',
+                  position: [0, 0.22, 0],
+                  size: [1.0, 0.04, 1.0],
+                },
+              ],
+            },
+          ],
+        },
+      )
+      const turntableInspected = inspectProceduralItemPlanFootprint(turntable)
+      expect(turntableInspected.ok).toBe(true)
+      if (turntableInspected.ok) {
+        expect(turntableInspected.aabb.maxX).toBeCloseTo(0.5, 5)
+      }
+      const nearTurntable = ItemNode.parse(
+        item('item_near_turntable', [0.65, 0, 0], [0.2, 0.5, 0.2], 'Box', 0, level.id),
+      )
+      expect(
+        findItemItemCollisions({
+          nodes: [level, turntable, nearTurntable],
+          levelId: level.id,
+          gap: 0,
+        }),
+      ).toEqual([])
+
+      // 45°-rotated ceiling fan does not collide with a tall cabinet outside its 0.604m sweep
+      const yawedCeilingFan = makeProcedural(
+        'procedural-item_yaw45_ceiling_fan',
+        ceiling.id,
+        [0, 0, 0],
+        [0, Math.PI / 4, 0],
+        {
+          ...overlapBlockRecipe,
+          version: 2 as const,
+          name: 'Yawed Ceiling Fan',
+          mounting: { attachTo: 'ceiling' as const, reference: 'canopy' },
+          surfaces: [{ id: 'canopy', label: 'Canopy', position: [0, 0.4, 0], size: [0.2, 0.2] }],
+          parts: [
+            {
+              id: 'rod',
+              label: 'Downrod',
+              count: 1,
+              shapes: [
+                {
+                  id: 'shaft',
+                  primitive: 'cylinder' as const,
+                  slot: 'wood',
+                  size: [0.08, 0.4, 0.08],
+                  position: [0, 0.2, 0],
+                },
+              ],
+            },
+            {
+              id: 'blades',
+              label: 'Blades',
+              count: 1,
+              motion: {
+                kind: 'spin' as const,
+                pivot: [0, 0.05, 0],
+                axis: 'y' as const,
+                radiansPerSecond: 4,
+              },
+              shapes: [
+                {
+                  id: 'blade_x',
+                  primitive: 'box' as const,
+                  slot: 'wood',
+                  size: [1.2, 0.04, 0.14],
+                  position: [0, 0.05, 0],
+                },
+              ],
+            },
+          ],
+        },
+      )
+      const clearTallCabinet = ItemNode.parse(
+        item('item_clear_yaw_fan', [0.75, 0, 0], [0.2, 2.65, 0.2], 'Cabinet', 0, level.id),
+      )
+      expect(
+        findItemItemCollisions({
+          nodes: [level, ceiling, yawedCeilingFan, clearTallCabinet],
+          gap: 0,
+        }),
+      ).toEqual([])
+      const hitTallCabinet = ItemNode.parse(
+        item('item_hit_yaw_fan', [0.5, 0, 0], [0.2, 2.65, 0.2], 'Cabinet', 0, level.id),
+      )
+      expect(
+        findItemItemCollisions({
+          nodes: [level, ceiling, yawedCeilingFan, hitTallCabinet],
+          gap: 0,
+        }),
+      ).toHaveLength(1)
+
+      // A 45°-angled dresser with a linear sliding drawer keeps its tight 45°-oriented 4-corner
+      // plan polygon in proceduralNodePlanCorners (area = 0.80m * 0.60m = 0.48 m², rather than
+      // collapsing to the ~1.05 m² world AABB square).
+      const dresserRecipe = {
+        ...overlapBlockRecipe,
+        version: 1 as const,
+        name: 'Angled Dresser',
+        parts: [
+          {
+            id: 'carcass',
+            label: 'Carcass',
+            count: 1,
+            shapes: [
+              {
+                id: 'body_box',
+                primitive: 'box' as const,
+                slot: 'wood',
+                position: [0, 0.4, 0],
+                size: [0.8, 0.8, 0.5],
+              },
+            ],
+          },
+          {
+            id: 'drawer',
+            label: 'Drawer',
+            count: 1,
+            motion: {
+              kind: 'slide' as const,
+              axis: 'z' as const,
+              distance: 0.35,
+            },
+            shapes: [
+              {
+                id: 'drawer_box',
+                primitive: 'box' as const,
+                slot: 'wood',
+                position: [0, 0.5, 0.05],
+                size: [0.7, 0.2, 0.4],
+              },
+            ],
+          },
+        ],
+      }
+      const dresserA = makeProcedural(
+        'procedural-item_dresser_a',
+        level.id,
+        [0, 0, 0],
+        [0, Math.PI / 4, 0],
+        dresserRecipe,
+      )
+      const dresserCorners = proceduralNodePlanCorners(dresserA)
+      expect(dresserCorners).not.toBeNull()
+      expect(dresserCorners!.length).toBeGreaterThanOrEqual(4)
+      let twiceDresserArea = 0
+      for (let i = 0; i < dresserCorners!.length; i++) {
+        const [x1, z1] = dresserCorners![i]!
+        const [x2, z2] = dresserCorners![(i + 1) % dresserCorners!.length]!
+        twiceDresserArea += x1 * z2 - x2 * z1
+      }
+      // Clipped oriented hull (carcass 0.8×0.5 + narrower 0.7×0.35 open drawer ≈ 0.676 m²) stays
+      // far below the unclipped ~1.36 m² world AABB square.
+      const dresserArea = Math.abs(twiceDresserArea) / 2
+      expect(dresserArea).toBeGreaterThan(0.64)
+      expect(dresserArea).toBeLessThan(0.69)
+
+      // Spinning ellipsoid globe at 45° yaw keeps its 0.4m equatorial radius (not 0.4 * sqrt(2))
+      const spinningGlobe = makeProcedural(
+        'procedural-item_yaw45_globe',
+        level.id,
+        [0, 0, 0],
+        [0, Math.PI / 4, 0],
+        {
+          ...overlapBlockRecipe,
+          version: 1 as const,
+          name: 'Spinning Globe',
+          parts: [
+            {
+              id: 'globe',
+              label: 'Globe',
+              count: 1,
+              motion: {
+                kind: 'spin' as const,
+                axis: 'y' as const,
+                pivot: [0, 0.5, 0],
+                radiansPerSecond: 1,
+              },
+              shapes: [
+                {
+                  id: 'sphere',
+                  primitive: 'ellipsoid' as const,
+                  slot: 'wood',
+                  position: [0, 0.5, 0],
+                  size: [0.8, 0.8, 0.8],
+                },
+              ],
+            },
+          ],
+        },
+      )
+      const globeInspected = inspectProceduralItemPlanFootprint(spinningGlobe)
+      expect(globeInspected.ok).toBe(true)
+      if (globeInspected.ok) {
+        expect(globeInspected.aabb.maxX).toBeCloseTo(0.4, 4)
+      }
     })
   })
 })

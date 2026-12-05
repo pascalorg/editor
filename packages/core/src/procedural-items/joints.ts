@@ -10,7 +10,9 @@ import {
   type Pose,
   poseDirection,
   posePoint,
+  rotateVector,
   sweptHingeBounds,
+  sweptPointsBounds,
 } from './spatial'
 
 // v2 part trees and joints (AK-04). A part may hang from a parent part (moving with it) and be
@@ -84,7 +86,14 @@ export function validatePartTree(recipe: Recipe) {
 /** True when the part or an ancestor moves (so it cannot carry supports or surfaces). */
 export function partMoves(recipe: Recipe, partId: string): boolean {
   const parts = new Map(recipe.parts.map((part) => [part.id, part]))
-  for (let at = parts.get(partId); at; at = at.parent ? parts.get(at.parent) : undefined) {
+  const seen = new Set<string>()
+  for (
+    let at = parts.get(partId), depth = 0;
+    at;
+    depth++, at = at.parent ? parts.get(at.parent) : undefined
+  ) {
+    if (seen.has(at.id) || depth > 8) return true
+    seen.add(at.id)
     if (at.motion) return true
     const joint = recipe.joints?.find((j) => j.child === at!.id)
     if (joint && joint.kind !== 'fixed') return true
@@ -243,39 +252,76 @@ export function jointReach(
   motions: readonly EvaluatedMotion[],
   shapes: readonly EvaluatedShape[],
   shapeBounds: (shape: EvaluatedShape) => Bounds,
+  options?: {
+    yaw?: number
+    shapePoints?: (shape: EvaluatedShape) => readonly Vec3[]
+  },
 ): { motion: EvaluatedMotion; bounds: Bounds }[] {
-  const own = new Map<string, Vec3[]>()
+  const targetYaw = options?.yaw ?? 0
+  const ownDesign = new Map<string, Vec3[]>()
   for (const shape of shapes) {
     if (!shape.motionGroup) continue
-    const b = shapeBounds(shape)
-    own.set(shape.motionGroup, [...(own.get(shape.motionGroup) ?? []), b.min, b.max])
+    const pts = options?.shapePoints
+      ? [...options.shapePoints(shape)]
+      : (() => {
+          const b = shapeBounds(shape)
+          return targetYaw === 0 ? [b.min, b.max] : boxCorners(b.min, b.max)
+        })()
+    ownDesign.set(shape.motionGroup, [...(ownDesign.get(shape.motionGroup) ?? []), ...pts])
   }
-  const reach = (motion: EvaluatedMotion): Bounds | null => {
-    const points = [...(own.get(motion.id) ?? [])]
-    for (const child of motions)
-      if (child.parent === motion.id) {
-        const b = reach(child)
-        if (b) points.push(b.min, b.max)
+  const reach = (
+    motion: EvaluatedMotion,
+    frameYaw: number,
+    active = new Set<string>(),
+  ): Bounds | null => {
+    if (active.has(motion.id)) return null
+    active.add(motion.id)
+    try {
+      const yawVec = (v: Vec3): Vec3 => (frameYaw === 0 ? v : rotateVector(v, [0, frameYaw, 0]))
+      const childYaw = motion.kind === 'slide' ? frameYaw : 0
+      const points = (ownDesign.get(motion.id) ?? []).map(yawVec)
+      for (const child of motions)
+        if (child.parent === motion.id) {
+          const b = reach(child, childYaw, active)
+          if (b) {
+            const childPts =
+              options?.shapePoints || frameYaw !== 0 ? boxCorners(b.min, b.max) : [b.min, b.max]
+            points.push(...(childYaw === frameYaw ? childPts : childPts.map(yawVec)))
+          }
+        }
+      if (!points.length) return null
+      const pivot = yawVec(motion.pivot)
+      const axis = yawVec(motionAxis(motion))
+      const travel = [0, motion.amount, ...(motion.range ?? [])]
+      const [from, to] = [Math.min(...travel), Math.max(...travel)]
+      if (options?.shapePoints || frameYaw !== 0) {
+        if (motion.kind === 'slide') {
+          return boundsOf(
+            [from, to].flatMap((d) => points.map((c) => c.map((v, k) => v + axis[k]! * d) as Vec3)),
+          )
+        }
+        return motion.kind === 'spin'
+          ? sweptPointsBounds(points, pivot, axis, 0, 2 * Math.PI)
+          : sweptPointsBounds(points, pivot, axis, from, to)
       }
-    if (!points.length) return null
-    const box = boundsOf(points)
-    const axis = motionAxis(motion)
-    const travel = [0, motion.amount, ...(motion.range ?? [])]
-    const [from, to] = [Math.min(...travel), Math.max(...travel)]
-    if (motion.kind === 'slide') {
-      const corners = boxCorners(box.min, box.max)
-      return boundsOf(
-        [from, to].flatMap((d) => corners.map((c) => c.map((v, k) => v + axis[k]! * d) as Vec3)),
-      )
+      const box = boundsOf(points)
+      if (motion.kind === 'slide') {
+        const corners = boxCorners(box.min, box.max)
+        return boundsOf(
+          [from, to].flatMap((d) => corners.map((c) => c.map((v, k) => v + axis[k]! * d) as Vec3)),
+        )
+      }
+      return motion.kind === 'spin'
+        ? sweptHingeBounds(box, pivot, axis, 0, 2 * Math.PI)
+        : sweptHingeBounds(box, pivot, axis, from, to)
+    } finally {
+      active.delete(motion.id)
     }
-    return motion.kind === 'spin'
-      ? sweptHingeBounds(box, motion.pivot, axis, 0, 2 * Math.PI)
-      : sweptHingeBounds(box, motion.pivot, axis, from, to)
   }
   return motions
     .filter((motion) => !motion.parent)
     .flatMap((motion) => {
-      const bounds = reach(motion)
+      const bounds = reach(motion, targetYaw)
       return bounds ? [{ motion, bounds }] : []
     })
 }

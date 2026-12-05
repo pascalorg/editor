@@ -10,13 +10,18 @@ import { getDoorOpeningSize } from '../lib/door-opening'
 
 import { isVehicleDoorType } from '../lib/door-operation'
 import { area, intersection } from '../lib/polygon-boolean'
-import { evaluateRecipe, type Vec3 } from '../procedural-items/recipe'
+import { evaluateRecipe, sweptEvaluationBoundsAtYaw, type Vec3 } from '../procedural-items/recipe'
 import { boxCorners, rotateVector } from '../procedural-items/spatial'
 import { type AnyNode, getScaledDimensions } from '../schema'
 import { DEFAULT_WALL_THICKNESS } from '../systems/wall/wall-footprint'
 import { isFloorUnderlay, isVehicle } from './furniture-kind'
 import type { ItemSolid } from './item-solids'
-import { itemLevelHeightRange, itemPlanAabbInLevel } from './item-space'
+import {
+  itemLevelHeightRange,
+  itemPlanAabbInLevel,
+  proceduralLevelHeightRange,
+  proceduralPlanAabbInLevel,
+} from './item-space'
 import {
   axisOverlap,
   type ClearMove,
@@ -192,10 +197,20 @@ export function itemPlanAabb(
 export function itemNodePlanAabb(node: AnyNode): PlanAabb | null {
   if (node.type !== 'item') return null
   if (!Array.isArray(node.asset.dimensions)) return null
-  const [width, height, depth] = getScaledDimensions(node)
-  const rotationY = Array.isArray(node.rotation) ? (node.rotation[1] ?? 0) : 0
   if (
-    ![node.position[0], node.position[2], width, height, depth, rotationY].every(Number.isFinite)
+    !Array.isArray(node.position) ||
+    node.position.length !== 3 ||
+    !Array.isArray(node.rotation) ||
+    node.rotation.length !== 3
+  ) {
+    return null
+  }
+  const [width, height, depth] = getScaledDimensions(node)
+  const [rx, rotationY, rz] = node.rotation
+  if (
+    ![node.position[0], node.position[2], width, height, depth, rx, rotationY, rz].every(
+      Number.isFinite,
+    )
   ) {
     return null
   }
@@ -334,15 +349,77 @@ export function inspectItemPlanFootprint(
   }
 }
 
+export function clipPolygonToAabb(
+  poly: readonly Vec2[],
+  minX: number,
+  maxX: number,
+  minZ: number,
+  maxZ: number,
+): Vec2[] {
+  const clipEdge = (
+    pts: readonly Vec2[],
+    inside: (p: Vec2) => boolean,
+    intersect: (a: Vec2, b: Vec2) => Vec2,
+  ): Vec2[] => {
+    if (pts.length === 0) return []
+    const out: Vec2[] = []
+    for (let i = 0; i < pts.length; i++) {
+      const cur = pts[i]!
+      const prev = pts[(i + pts.length - 1) % pts.length]!
+      const curIn = inside(cur)
+      const prevIn = inside(prev)
+      if (curIn) {
+        if (!prevIn) out.push(intersect(prev, cur))
+        out.push(cur)
+      } else if (prevIn) {
+        out.push(intersect(prev, cur))
+      }
+    }
+    return out
+  }
+  let res = [...poly]
+  res = clipEdge(
+    res,
+    ([x]) => x >= minX - 1e-12,
+    ([ax, az], [bx, bz]) => [minX, az + ((bz - az) * (minX - ax)) / (bx - ax)],
+  )
+  res = clipEdge(
+    res,
+    ([x]) => x <= maxX + 1e-12,
+    ([ax, az], [bx, bz]) => [maxX, az + ((bz - az) * (maxX - ax)) / (bx - ax)],
+  )
+  res = clipEdge(
+    res,
+    ([, z]) => z >= minZ - 1e-12,
+    ([ax, az], [bx, bz]) => [ax + ((bx - ax) * (minZ - az)) / (bz - az), minZ],
+  )
+  res = clipEdge(
+    res,
+    ([, z]) => z <= maxZ + 1e-12,
+    ([ax, az], [bx, bz]) => [ax + ((bx - ax) * (maxZ - az)) / (bz - az), maxZ],
+  )
+  return res.map(([x, z]) => [Math.min(maxX, Math.max(minX, x)), Math.min(maxZ, Math.max(minZ, z))])
+}
+
 export function proceduralNodePlanCorners(
   node: Extract<AnyNode, { type: 'procedural-item' }>,
   preEvaluated?: ReturnType<typeof evaluateRecipe>,
+  options?: { includeMotionReach?: boolean },
 ): Vec2[] | null {
   if (!Array.isArray(node.recipe?.parts)) return null
-  if (!Array.isArray(node.position) || !Array.isArray(node.rotation)) return null
+  if (
+    !Array.isArray(node.position) ||
+    node.position.length !== 3 ||
+    !Array.isArray(node.rotation) ||
+    node.rotation.length !== 3
+  )
+    return null
   const [px, py, pz] = node.position
   const [rx, yaw, rz] = node.rotation
   if (![px, py, pz, rx, yaw, rz].every(Number.isFinite)) return null
+  if (Math.abs(rx) > PLANAR_ROTATION_EPSILON || Math.abs(rz) > PLANAR_ROTATION_EPSILON) {
+    return null
+  }
   let evaluated = preEvaluated
   if (!evaluated) {
     try {
@@ -351,13 +428,8 @@ export function proceduralNodePlanCorners(
       return null
     }
   }
-  const extent = evaluated.reach ?? evaluated
   const [width, height, depth] = evaluated.dimensions
-  if (
-    ![width, height, depth, ...extent.min, ...extent.max].every(Number.isFinite) ||
-    width <= 0 ||
-    depth <= 0
-  ) {
+  if (![width, height, depth].every(Number.isFinite) || width <= 0 || depth <= 0) {
     return null
   }
   const cos = Math.cos(yaw)
@@ -366,6 +438,36 @@ export function proceduralNodePlanCorners(
     px + lx * cos + lz * sin,
     pz - lx * sin + lz * cos,
   ]
+  const includeMotionReach = options?.includeMotionReach !== false
+  if (includeMotionReach && evaluated.shapes.some((shape) => Boolean(shape.motionGroup))) {
+    const swept = sweptEvaluationBoundsAtYaw(evaluated, yaw)
+    if (!swept) return null
+    const minX = px + swept.min[0]
+    const maxX = px + swept.max[0]
+    const minZ = pz + swept.min[2]
+    const maxZ = pz + swept.max[2]
+    const worldBox: Vec2[] = [
+      [minX, minZ],
+      [maxX, minZ],
+      [maxX, maxZ],
+      [minX, maxZ],
+    ]
+    if (yaw === 0) return worldBox
+    const localSwept = sweptEvaluationBoundsAtYaw(evaluated, 0)
+    if (!localSwept) return null
+    const oriented: Vec2[] = [
+      place(localSwept.min[0], localSwept.min[2]),
+      place(localSwept.max[0], localSwept.min[2]),
+      place(localSwept.max[0], localSwept.max[2]),
+      place(localSwept.min[0], localSwept.max[2]),
+    ]
+    const clipped = clipPolygonToAabb(oriented, minX, maxX, minZ, maxZ)
+    return clipped.length >= 3 ? clipped : worldBox
+  }
+  const extent = includeMotionReach ? (evaluated.reach ?? evaluated) : evaluated
+  if (![...extent.min, ...extent.max].every(Number.isFinite)) {
+    return null
+  }
   return [
     place(extent.min[0], extent.min[2]),
     place(extent.max[0], extent.min[2]),
@@ -377,9 +479,10 @@ export function proceduralNodePlanCorners(
 export function proceduralNodePlanAabb(
   node: AnyNode,
   preEvaluated?: ReturnType<typeof evaluateRecipe>,
+  options?: { includeMotionReach?: boolean },
 ): PlanAabb | null {
   if (node.type !== 'procedural-item') return null
-  const corners = proceduralNodePlanCorners(node, preEvaluated)
+  const corners = proceduralNodePlanCorners(node, preEvaluated, options)
   if (!corners?.every((corner) => corner.every(Number.isFinite))) return null
   return {
     minX: Math.min(...corners.map(([x]) => x)),
@@ -440,7 +543,10 @@ export function inspectProceduralItemPlanFootprint(
 
   const aabb = proceduralNodePlanAabb(node, evaluated)
   if (!aabb) return { ok: false, reason: 'non_finite_dimensions' }
-  const extent = evaluated.reach ?? evaluated
+  const extent = evaluated.shapes.some((shape) => Boolean(shape.motionGroup))
+    ? sweptEvaluationBoundsAtYaw(evaluated, 0)
+    : (evaluated.reach ?? evaluated)
+  if (!extent) return { ok: false, reason: 'non_finite_dimensions' }
   const effectiveDimensions: [number, number, number] = [
     extent.max[0] - extent.min[0],
     extent.max[1] - extent.min[1],
@@ -689,12 +795,15 @@ function doorBlockReading(
 /** A blocked door as the agent reads it: the item, how far it stands in the zone, the ways out, the zone. */
 function blockedDoorIssue(
   keepout: DoorKeepout,
-  node: Extract<AnyNode, { type: 'item' }>,
+  node: Extract<AnyNode, { type: 'item' | 'procedural-item' }>,
   footprint: PlanAabb,
   levelId: string | null,
   solidsAreaM2?: number,
 ): BlockedDoorIssue {
-  const name = node.name ?? node.asset?.name ?? node.id
+  const name =
+    node.type === 'item'
+      ? (node.name ?? node.asset?.name ?? node.id)
+      : (node.name ?? node.recipe?.name ?? node.id)
   const item = { name: typeof name === 'string' ? name : node.id, id: node.id }
   const facts = {
     side: sideOfWall(keepout, footprint),
@@ -723,9 +832,15 @@ export function findBlockedDoors(args: {
    * An item's real shape, where the host chooses to read it (wall panelling): an item that has one
    * blocks a door by what it is made of, not by the box round it. Items without it are read by their box.
    */
-  solidsOf?: (node: Extract<AnyNode, { type: 'item' }>) => readonly ItemSolid[] | null
+  solidsOf?: (
+    node: Extract<AnyNode, { type: 'item' | 'procedural-item' }>,
+  ) => readonly ItemSolid[] | null
   /** An item's bottom and top in its level, where the host can read them better than the pose alone does. */
-  heightsOf?: (node: Extract<AnyNode, { type: 'item' }>) => { min: number; max: number } | null
+  heightsOf?: (
+    node: Extract<AnyNode, { type: 'item' | 'procedural-item' }>,
+  ) => { min: number; max: number } | null
+  /** Optional host-resolved plan footprint override (for shared evaluation/swept caches). */
+  aabbOf?: (node: Extract<AnyNode, { type: 'item' | 'procedural-item' }>) => PlanAabb | null
 }): BlockedDoorIssue[] {
   const nodes = [...args.nodes]
   const byId = new Map(nodes.map((n) => [n.id, n] as const))
@@ -738,16 +853,31 @@ export function findBlockedDoors(args: {
 
   const issues: BlockedDoorIssue[] = []
   for (const node of nodes) {
-    if (node.type !== 'item') continue
+    if (node.type !== 'item' && node.type !== 'procedural-item') continue
     const itemLevel = resolveNodeLevelId(node.id, byId)
     if (args.levelId && itemLevel !== args.levelId) continue
     // A rug is walked over; a thing on a wall is read by the wall observations.
-    if (isFloorUnderlay(node)) continue
+    if (
+      node.type === 'procedural-item'
+        ? Boolean(itemLevel && node.parentId === itemLevel && isFloorUnderlay(node))
+        : isFloorUnderlay(node)
+    ) {
+      continue
+    }
+    if (node.type === 'procedural-item' && node.wallId) continue
     if (node.parentId && byId.get(node.parentId as never)?.type === 'wall') continue
 
-    const aabb = itemPlanAabbInLevel(node, byId)
+    const aabb = args.aabbOf
+      ? args.aabbOf(node)
+      : node.type === 'procedural-item'
+        ? proceduralPlanAabbInLevel(node, byId)
+        : itemPlanAabbInLevel(node, byId)
     if (!aabb) continue
-    const heights = args.heightsOf ? args.heightsOf(node) : itemLevelHeightRange(node, byId)
+    const heights = args.heightsOf
+      ? args.heightsOf(node)
+      : node.type === 'item'
+        ? itemLevelHeightRange(node, byId)
+        : proceduralLevelHeightRange(node, byId)
     const solids = args.solidsOf?.(node) ?? null
 
     const vehicle = isVehicle(node)

@@ -144,9 +144,17 @@ function sweptArc(point: Vec3, origin: Vec3, axis: Vec3, from: number, to: numbe
     (theta) => c.map((v, i) => v + u[i]! * Math.cos(theta) + w[i]! * Math.sin(theta)) as Vec3,
   )
 }
+/** Axis-aligned bounds of a point set swept by a hinge over [from, to] radians. */
+export function sweptPointsBounds(
+  points: readonly Vec3[],
+  origin: Vec3,
+  axis: Vec3,
+  from: number,
+  to: number,
+) {
+  return boundsOf(points.flatMap((point) => sweptArc(point, origin, axis, from, to)))
+}
 /** Axis-aligned bounds of a box swept by a hinge over [from, to] radians. */
 export function sweptHingeBounds(box: Bounds, origin: Vec3, axis: Vec3, from: number, to: number) {
-  return boundsOf(
-    boxCorners(box.min, box.max).flatMap((corner) => sweptArc(corner, origin, axis, from, to)),
-  )
+  return sweptPointsBounds(boxCorners(box.min, box.max), origin, axis, from, to)
 }
