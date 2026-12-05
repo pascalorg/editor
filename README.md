@@ -219,6 +219,10 @@ To have the container hosted and managed for you, deploy it on Elestio:
 
 <a href="https://dash.elest.io/deploy?soft=Pascal&id=595"><img src="https://elest.io/images/logos/deploy-to-elestio-btn.svg" alt="Deploy on Elestio" height="32"></a>
 
+You can also run the container on a Weeny Cloud VM with private HTTPS and persistent SQLite.
+
+[![Deploy Pascal Editor on Weeny Cloud](https://weeny.cloud/deploy-on-weeny-cloud.svg)](https://weeny.cloud/deploy/pascal-editor)
+
 ## Use the published packages
 
 Install the full built-in viewer set, then load the built-in plugin once before mounting
