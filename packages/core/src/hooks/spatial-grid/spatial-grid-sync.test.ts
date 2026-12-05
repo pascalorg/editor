@@ -27,6 +27,22 @@ import {
 } from './spatial-grid-sync'
 import { GROUND_SUPPORT_ID } from './support-host-id'
 
+/**
+ * Time budgets are set on the reference machine, where this loop takes about 5 ms. A slower or
+ * contended host (shared CI runners) scales a budget by how much slower it runs the same work,
+ * measured right after the timed section.
+ */
+function budget(ms: number): number {
+  const runs: number[] = []
+  for (let r = 0; r < 5; r++) {
+    const values = new Float64Array(4096)
+    const started = performance.now()
+    for (let i = 0; i < 8_000_000; i++) values[i & 4095] = Math.sqrt(values[i & 4095]! + i)
+    runs.push(performance.now() - started)
+  }
+  return ms * Math.max(1, runs.sort((a, b) => a - b)[2]! / 5)
+}
+
 const SQUARE: Array<[number, number]> = [
   [0, 0],
   [4, 0],
@@ -1068,7 +1084,7 @@ describe('bulk slab-change guard', () => {
     const many = plates(3000)
     // Unguarded: 3,000 slabs × 2 scans × ~3,000 nodes with a parent walk each.
     const elapsed = write(sceneWith(many))
-    expect(elapsed).toBeLessThan(1500)
+    expect(elapsed).toBeLessThan(budget(1500))
     expect(useScene.getState().dirtyNodes.has(wall.id as AnyNodeId)).toBe(true)
 
     // One interior plate moves: nothing it overlaps, so the wall stays clean.

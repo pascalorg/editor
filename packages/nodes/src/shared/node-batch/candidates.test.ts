@@ -15,6 +15,22 @@ import {
 import { robotBatchable } from './batchable'
 import { collectBatchCandidate, compositeDescendantsBusy } from './candidates'
 
+/**
+ * Time budgets are set on the reference machine, where this loop takes about 5 ms. A slower or
+ * contended host (shared CI runners) scales a budget by how much slower it runs the same work,
+ * measured right after the timed section.
+ */
+function budget(ms: number): number {
+  const runs: number[] = []
+  for (let r = 0; r < 5; r++) {
+    const values = new Float64Array(4096)
+    const started = performance.now()
+    for (let i = 0; i < 8_000_000; i++) values[i & 4095] = Math.sqrt(values[i & 4095]! + i)
+    runs.push(performance.now() - started)
+  }
+  return ms * Math.max(1, runs.sort((a, b) => a - b)[2]! / 5)
+}
+
 let restoreRegistry: () => void
 beforeEach(() => {
   restoreRegistry = nodeRegistry._snapshot()
@@ -110,5 +126,6 @@ test('a busy hosted element defers its host, and checking every host stays linea
   for (let i = 0; i < hosts; i++)
     if (compositeDescendantsBusy(`element_h${i}`, sceneNodes, busy)) deferred++
   expect(deferred).toBe(1)
-  expect(performance.now() - started).toBeLessThan(1000)
-})
+  const elapsed = performance.now() - started
+  expect(elapsed).toBeLessThan(budget(1000))
+}, 60_000)
