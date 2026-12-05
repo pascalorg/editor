@@ -428,6 +428,7 @@ export {
 // The Build panel's grouped layout, shared by the community and standalone tabs.
 export {
   BuildPanelAdvancedSection,
+  BuildPanelPlacementSection,
   BuildPanelRoomsSection,
   BuildPanelSection,
   BuildToolGrid,
@@ -928,6 +929,12 @@ export {
   showSidebarPanel,
   useOwnSidebarPanelHeader,
 } from './lib/sidebar-panel'
+export {
+  clearGroundGridCursor,
+  getGroundGridCursor,
+  publishGroundGridCursor,
+} from './lib/site-ground-grid'
+export { placesOnSiteGround } from './lib/site-ground-tools'
 export {
   clearSlabSnapFeedback,
   resolveSlabEdgeBandSnap,

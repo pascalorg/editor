@@ -1,4 +1,5 @@
 import type { SiteNode } from '@pascal-app/core'
+import { clearGroundGridCursor, publishGroundGridCursor } from '@pascal-app/editor'
 import { type Camera, Raycaster, Vector2 } from 'three'
 import { lawnPointerPoint } from '../lawn/tool-ground'
 
@@ -16,8 +17,7 @@ type Ground = { heightAt: (x: number, z: number) => number }
  * A garden tool must not take this from the editor's grid events. Those are measured on the
  * active floor's plane, which is the ground only when that floor sits on the Site datum: with an
  * upper level active, or a house seated above its garden, the plane hangs metres over the ground
- * and its point lies far behind the one the pointer shows. Null when the event carries no pointer
- * position (a forwarded event) or the ray meets no ground.
+ * and its point lies far behind the one the pointer shows. Null when the ray meets no ground.
  */
 export function sitePointerGround(
   pointer: PointerPosition,
@@ -57,23 +57,133 @@ export function sitePointerGround(
 }
 
 /**
- * The ground point a garden tool works at for a grid event: under the pointer's own ray when the
- * event carries a pointer position, else the grid's point (an event forwarded without one).
+ * Lay the editor's grid on the Site ground at the point a garden tool would land (snapping
+ * included), on the Site's axes. Visual only: it never moves the editor's pointer plane. The tool
+ * clears it (`clearGroundGridCursor`) when it unmounts.
  */
-export function gridEventSiteGround(
-  event: {
-    position: readonly [number, number, number]
-    nativeEvent?: PointerPosition
-  },
-  camera: Camera,
-  canvas: CanvasBounds,
-  site: SiteNode | null,
-  ground: Ground,
-): Point {
-  return (
-    sitePointerGround(event.nativeEvent, camera, canvas, site, ground) ?? [
-      event.position[0],
-      event.position[2],
-    ]
-  )
+export function publishSiteGroundGrid(point: Point, ground: Ground): void {
+  publishGroundGridCursor(point[0], ground.heightAt(point[0], point[1]), point[1])
+}
+
+export type SiteGroundPointerEvent = {
+  target: EventTarget | null
+  clientX: number
+  clientY: number
+  button?: number
+  /** The click count: 2 on the second click of a double-click. */
+  detail?: number
+  altKey?: boolean
+  shiftKey?: boolean
+  ctrlKey?: boolean
+  metaKey?: boolean
+  /** The pressed buttons (bit 1 right, bit 2 middle): those presses steer the camera. */
+  buttons?: number
+  isPrimary?: boolean
+  preventDefault?: () => void
+  stopImmediatePropagation?: () => void
+}
+type Listener = (event: SiteGroundPointerEvent) => void
+export type SiteGroundCanvas = CanvasBounds & {
+  addEventListener(type: string, listener: Listener, capture: boolean): void
+  removeEventListener(type: string, listener: Listener, capture: boolean): void
+}
+
+/** A press that travels further than this is a camera drag, not a click. */
+const CLICK_SLOP_PX = 5
+
+/**
+ * Garden tool input read straight off the canvas, as Lawn does: each move and click takes the
+ * ground under that event's own ray, so nothing depends on the editor's grid plane being hit.
+ * A click whose press it took is consumed, placed or not, so the editor's grid and node clicks
+ * never act on it.
+ * Returns the uninstaller.
+ */
+export function installSiteGroundInput({
+  canvas,
+  camera,
+  frame,
+  owns,
+  onMove,
+  onClick,
+  onDoubleClick,
+  onLeave,
+}: {
+  canvas: SiteGroundCanvas
+  camera: Camera
+  /** The Site and its ground, read at each event (the scene may have changed). */
+  frame: () => { site: SiteNode | null; ground: Ground }
+  owns: (event: SiteGroundPointerEvent) => boolean
+  onMove: (point: Point, event: SiteGroundPointerEvent) => void
+  onClick: (point: Point, event: SiteGroundPointerEvent) => void
+  /** A tool that finishes on double-click: the double-click's second click is not a placement. */
+  onDoubleClick?: (event: SiteGroundPointerEvent) => void
+  /**
+   * The pointer moved off the ground or stopped being the tool's (a camera drag): the tool drops
+   * its target (the ground grid is cleared).
+   */
+  onLeave?: () => void
+}): () => void {
+  let press: { x: number; y: number } | null = null
+  const groundAt = (event: SiteGroundPointerEvent) => {
+    const { site, ground } = frame()
+    return sitePointerGround(event, camera, canvas, site, ground)
+  }
+  const consume = (event: SiteGroundPointerEvent) => {
+    event.preventDefault?.()
+    event.stopImmediatePropagation?.()
+  }
+  const leave = () => {
+    clearGroundGridCursor()
+    onLeave?.()
+  }
+  const move: Listener = (event) => {
+    // The pointer is not the tool's (the camera is dragging) or meets no ground: nothing stands
+    // at the last point any more.
+    if (!owns(event)) return leave()
+    const point = groundAt(event)
+    if (point) onMove(point, event)
+    else leave()
+  }
+  const down: Listener = (event) => {
+    press =
+      owns(event) && (event.button ?? 0) === 0 && event.isPrimary !== false
+        ? { x: event.clientX, y: event.clientY }
+        : null
+  }
+  const click: Listener = (event) => {
+    const start = press
+    press = null
+    if (!start || (event.button ?? 0) !== 0) return
+    // The tool took this press, so its click is the tool's whether or not it places: an orbit
+    // released over the model, a click while the camera drags, or one on the sky never reaches
+    // the editor's grid or node clicks.
+    consume(event)
+    if (!owns(event)) return
+    if (Math.hypot(event.clientX - start.x, event.clientY - start.y) > CLICK_SLOP_PX) return
+    // A tool that finishes on double-click: the double-click's second click is not a placement.
+    if (onDoubleClick && (event.detail ?? 1) > 1) return
+    const point = groundAt(event)
+    if (point) onClick(point, event)
+  }
+  const doubleClick: Listener = (event) => {
+    if (!onDoubleClick || (event.button ?? 0) !== 0 || !owns(event)) return
+    consume(event)
+    onDoubleClick(event)
+  }
+  const cancel: Listener = () => {
+    press = null
+  }
+  const listeners: [string, Listener][] = [
+    ['pointermove', move],
+    ['pointerdown', down],
+    ['click', click],
+    ['dblclick', doubleClick],
+    ['pointercancel', cancel],
+    // Off the canvas (into a panel, out of the window): nothing stands under the pointer.
+    ['pointerleave', leave],
+  ]
+  for (const [type, listener] of listeners) canvas.addEventListener(type, listener, true)
+  return () => {
+    for (const [type, listener] of listeners) canvas.removeEventListener(type, listener, true)
+  }
 }

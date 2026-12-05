@@ -37,6 +37,7 @@ import {
   stopPlacementCommitPropagation,
   subscribeFloorPlacementClicks,
 } from '../shared/floor-placement'
+import { liftToLevelPreview } from '../shared/level-preview-offset'
 import {
   collectStructuralGridAxes,
   resolveStructuralGridSnap,
@@ -167,13 +168,15 @@ const PillarTool = () => {
       if (structuralSnap) useAlignmentGuides.getState().clear()
       else useAlignmentGuides.getState().set(guides)
 
-      const visualPosition = getFloorStackPreviewPosition({
+      const levelVisualPosition = getFloorStackPreviewPosition({
         node: { ...previewNode, ...patch },
         position,
         rotation: previewNode.rotation,
         levelId: activeLevelId,
         maxElevation: pointed?.sourceNodeId ? null : pointed?.elevation,
       })
+      // Tools draw in the building frame: lift the level-local ghost onto its floor.
+      const visualPosition = liftToLevelPreview(levelVisualPosition, activeLevelId)
       cursorRef.current?.position.set(...visualPosition)
       // Forward-facing floor triangle, drawn by the editor-side overlay. Columns
       // never rotate (`rotation: 0`), so the triangle just sits in front.

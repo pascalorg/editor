@@ -1,22 +1,24 @@
 'use client'
 
-import { emitter, type GridEvent, resolveSiteGround } from '@pascal-app/core'
-import { useEditor, useRegistryToolContext, visibleScene } from '@pascal-app/editor'
+import { resolveSiteGround } from '@pascal-app/core'
+import {
+  clearGroundGridCursor,
+  useEditor,
+  useRegistryToolContext,
+  visibleScene,
+} from '@pascal-app/editor'
 import { Html } from '@react-three/drei'
 import { createPortal, useThree } from '@react-three/fiber'
 import { useCallback, useEffect } from 'react'
-import {
-  stopPlacementCommitPropagation,
-  subscribeFloorPlacementClicks,
-  subscribeFloorPlacementDoubleClicks,
-} from '../shared/floor-placement'
 import { GardenDraftPreview } from '../shared/garden-draft-preview'
 import { siteFrame } from '../shared/site-frame'
-import { gridEventSiteGround } from '../shared/site-pointer-ground'
+import { useSiteGroundNavigationGuard } from '../shared/site-ground-navigation'
+import { installSiteGroundInput, publishSiteGroundGrid } from '../shared/site-pointer-ground'
 import { snapPlantingDraftPoint, usePlantingDraft, usePlantingDraftController } from './draft'
 
 export default function PlantingTool() {
   const context = useRegistryToolContext()
+  const navigationAllows = useSiteGroundNavigationGuard()
   const scene = useThree((state) => state.scene)
   const camera = useThree((state) => state.camera)
   const canvas = useThree((state) => state.gl.domElement)
@@ -29,48 +31,46 @@ export default function PlantingTool() {
     view: '3d',
   })
   useEffect(() => {
-    const owns = (native?: { target: EventTarget | null }) =>
-      visibleScene(useEditor.getState()) !== '2d' &&
-      typeof HTMLCanvasElement !== 'undefined' &&
-      native?.target instanceof HTMLCanvasElement &&
-      !context.isCameraDragging()
-    // Under the pointer's own ray, not on the active floor's plane (see `sitePointerGround`).
-    const groundUnder = (event: Parameters<typeof gridEventSiteGround>[0]) => {
+    const frame = () => {
       const site = siteFrame(context.sceneApi, context.activeLevelId)?.site ?? null
-      const ground = resolveSiteGround(site?.id, context.sceneApi.nodes())
-      return gridEventSiteGround(event, camera, canvas, site, ground)
+      return { site, ground: resolveSiteGround(site?.id, context.sceneApi.nodes()) }
     }
-    const move = (event: GridEvent) => {
-      if (!owns(event.nativeEvent)) return
-      const point = snapPlantingDraftPoint(groundUnder(event), event.nativeEvent?.altKey)
-      usePlantingDraft.setState({ hover: point })
-    }
-    emitter.on('grid:move', move)
-    const unsubscribe = subscribeFloorPlacementClicks((event) => {
-      if (!owns(event.nativeEvent)) return
-      stopPlacementCommitPropagation(event)
-      // A wall-face click commits the ground cursor, not the point halfway up the wall.
-      const point =
-        'node' in event
-          ? usePlantingDraft.getState().hover
-          : snapPlantingDraftPoint(groundUnder(event), event.nativeEvent?.altKey)
-      if (point) addPoint(point)
+    const uninstall = installSiteGroundInput({
+      canvas,
+      camera,
+      frame,
+      owns: (event) =>
+        visibleScene(useEditor.getState()) !== '2d' &&
+        typeof HTMLCanvasElement !== 'undefined' &&
+        event.target instanceof HTMLCanvasElement &&
+        !context.isCameraDragging() &&
+        navigationAllows(event),
+      onMove: (point, event) => {
+        const hover = snapPlantingDraftPoint(point, event.altKey)
+        publishSiteGroundGrid(hover, frame().ground)
+        usePlantingDraft.setState({ hover })
+      },
+      onLeave: () => usePlantingDraft.setState({ hover: null }),
+      onClick: (point, event) => addPoint(snapPlantingDraftPoint(point, event.altKey)),
+      // The double-click's second click adds no point; the outline closes.
+      onDoubleClick: () => finish(),
     })
-    // The second click of a double-click repeats the last point and is dropped; the outline closes.
-    const stopDoubleClicks = subscribeFloorPlacementDoubleClicks((event) => {
-      if (!owns(event.nativeEvent)) return
-      stopPlacementCommitPropagation(event)
-      finish()
+    // A view change (2D, split) leaves no ground point under the pointer, as Tree and Rock do.
+    const stopViewWatch = useEditor.subscribe((state, before) => {
+      if (visibleScene(state) === visibleScene(before)) return
+      clearGroundGridCursor()
+      usePlantingDraft.setState({ hover: null })
     })
     return () => {
-      emitter.off('grid:move', move)
-      unsubscribe()
-      stopDoubleClicks()
+      uninstall()
+      clearGroundGridCursor()
+      stopViewWatch()
     }
   }, [
     addPoint,
     finish,
     context.isCameraDragging,
+    navigationAllows,
     context.sceneApi,
     context.activeLevelId,
     camera,
