@@ -190,6 +190,62 @@ describe('spatial-grid sync dirty rules (vertical model)', () => {
   })
 })
 
+describe('spatial-grid sync dirty rules (room boundaries)', () => {
+  let stopSync = () => {}
+  const walls = ['wall_r1', 'wall_r2', 'wall_r3'].map((id) => makeChild(id, 'wall', 'level_r'))
+  const room = {
+    ...makeChild('zone_r', 'zone', 'level_r'),
+    boundaryWallIds: ['wall_r1', 'wall_r2'],
+  } as unknown as AnyNode
+  const level = makeLevel('level_r', 0, 2.5, ['wall_r1', 'wall_r2', 'wall_r3', 'zone_r'])
+
+  beforeEach(() => {
+    spatialGridManager.clear()
+    useScene.setState({
+      collections: {},
+      dirtyNodes: new Set<AnyNodeId>(),
+      nodes: nodesFor(level, ...walls, room),
+      readOnly: false,
+      rootNodeIds: ['level_r'] as AnyNodeId[],
+    } as never)
+    clearSceneHistory()
+    stopSync = initSpatialGridSync()
+    useScene.setState({ dirtyNodes: new Set<AnyNodeId>() })
+  })
+  afterEach(() => {
+    stopSync()
+    stopSync = () => {}
+  })
+  const update = (patch: Record<string, unknown>) =>
+    useScene.setState({
+      nodes: {
+        ...useScene.getState().nodes,
+        zone_r: { ...useScene.getState().nodes['zone_r' as AnyNodeId], ...patch } as AnyNode,
+      } as never,
+    })
+
+  test('a room that only re-lists its walls dirties the walls joining or leaving it', () => {
+    update({ boundaryWallIds: ['wall_r2', 'wall_r3'] })
+    expect(dirtyIds()).toEqual(['wall_r1', 'wall_r3'])
+    useScene.setState({ dirtyNodes: new Set<AnyNodeId>() })
+    // The same walls in a new list: nothing about any wall changed.
+    update({ boundaryWallIds: ['wall_r3', 'wall_r2'] })
+    expect(dirtyIds()).toEqual([])
+  })
+
+  test('a room whose shape changes still dirties its boundary and the walls it touches', () => {
+    update({
+      polygon: [
+        [0, 0],
+        [5, 0],
+        [5, 4],
+        [0, 4],
+      ],
+    })
+    expect(dirtyIds()).toEqual(['wall_r1', 'wall_r2', 'wall_r3'])
+  })
+})
+
 describe('spatial-grid sync dirty rules (deck-attached stairs)', () => {
   let stopSync = () => {}
 
