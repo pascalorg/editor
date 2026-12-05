@@ -2,7 +2,14 @@ import { afterEach, beforeEach, expect, test } from 'bun:test'
 import { resetSceneHistoryPauseDepth, sceneRegistry, useScene } from '@pascal-app/core'
 import type { PlainMeshPart } from '@pascal-app/core/geometry'
 import { create } from '@react-three/test-renderer'
-import { BoxGeometry, Group, Matrix4, MeshStandardMaterial } from 'three'
+import {
+  BoxGeometry,
+  Group,
+  Matrix4,
+  MeshStandardMaterial,
+  PerspectiveCamera,
+  Vector3,
+} from 'three'
 import { RenderCompiler } from '../../engine/compiler/render-compiler'
 import {
   type GpuWorkCounters,
@@ -112,18 +119,32 @@ test('probing a compiled element projects it without materializing it', async ()
   const standIn = compiler.standIns.get('element_probe')!
   standIn.position.set(2, 0, 0)
   standIn.updateMatrix()
-  const renderer = await create(<PerfMonitor />)
+  const camera = new PerspectiveCamera(60, 2, 0.1, 100)
+  camera.position.set(0, 0, 10)
+  camera.updateMatrixWorld(true)
+  const renderer = await create(<PerfMonitor />, { camera, width: 800, height: 400 })
   try {
     const probe = (
       globalThis as {
         __pascalPerf?: {
-          projectNode: (id: string) => unknown
+          projectNode: (id: string) => { x: number; y: number; behindCamera: boolean } | null
           nodeMatrixWorld: (id: string) => number[] | null
         }
       }
     ).__pascalPerf!
-    expect(probe.projectNode('element_probe')).not.toBeNull()
-    expect(probe.nodeMatrixWorld('element_probe')![12]).toBe(2)
+    compiler.root.position.set(1, 3, 0)
+    const projected = new Vector3(3, 3, 0).project(camera)
+    const actual = probe.projectNode('element_probe')!
+    expect(actual.x).toBeCloseTo(((projected.x + 1) / 2) * 800)
+    expect(actual.y).toBeCloseTo(((1 - projected.y) / 2) * 400)
+    expect(actual.behindCamera).toBe(false)
+    // Dirty the frame again so nodeMatrixWorld cannot reuse projectNode's update.
+    standIn.position.set(4, 2, 1)
+    standIn.updateMatrix()
+    compiler.root.position.set(2, 1, 0)
+    expect(probe.nodeMatrixWorld('element_probe')).toEqual(
+      new Matrix4().makeTranslation(6, 3, 1).toArray(),
+    )
     expect(standIn.children).toHaveLength(0)
   } finally {
     await renderer.unmount()

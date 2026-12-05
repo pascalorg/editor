@@ -21,6 +21,7 @@ import { renderWithSceneMatrices } from '../../lib/scene-matrices'
 import { requestShadowUpdate, SHADOW_SETTLE_FRAMES } from '../../lib/shadow-cache'
 import { buildPageWorkerResult, type PageWorkerOutput, type PageWorkerRequest } from './page-worker'
 import { COMPILER_CELL_SIZE, RenderCompiler } from './render-compiler'
+import { worldBounds } from './stand-in'
 import type { CompilerPrimitive } from './types'
 
 const revision = { epoch: 'test', sequence: 1 }
@@ -565,6 +566,35 @@ test('source scans include root, elevated storey and preview transforms without 
     expect(world.max.toArray()).toEqual([13.5, 36.5, 35.5])
     expect(c.standIns.get('element_table')!.children).toHaveLength(0)
     expect(c.identity.slots.get(entry(0).key)!.proxy).toBeUndefined()
+  } finally {
+    c.clear()
+  }
+})
+
+test('source and framing bounds follow a moved root above a frozen storey without making proxies', () => {
+  const c = compiler()
+  try {
+    c.apply({ revision, upsert: [entry(0, 2), entry(1, 6)] })
+    const storey = c.storeys.get('level_a')!
+    storey.matrixAutoUpdate = false
+    storey.matrix.makeTranslation(0, 12, 0)
+    storey.updateWorldMatrix(true, false, true)
+    c.root.position.set(10, 20, 30)
+    // The parent may have consumed its dirty flag before a framing query.
+    c.root.updateWorldMatrix(true, false)
+    const sources: Box3[] = []
+    c.forEachSource('element_table', (source) => sources.push(source.bounds.clone()))
+    expect(sources.map((source) => source.min.toArray())).toEqual([
+      [11.5, 31.5, 29.5],
+      [15.5, 31.5, 29.5],
+    ])
+    c.root.position.x = 20
+    const standIn = c.standIns.get('element_table')!
+    const framed = worldBounds(standIn)
+    expect(framed.min.toArray()).toEqual([21.5, 31.5, 29.5])
+    expect(framed.max.toArray()).toEqual([26.5, 32.5, 30.5])
+    expect(standIn.children).toHaveLength(0)
+    expect([...c.identity.slots.values()].every((slot) => !slot.proxy)).toBe(true)
   } finally {
     c.clear()
   }

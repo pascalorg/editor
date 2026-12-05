@@ -14,6 +14,7 @@ import {
   useRegistry,
   useScene,
 } from '@pascal-app/core'
+import { SelectionManager, useEditor } from '@pascal-app/editor'
 import { act, create } from '@react-three/test-renderer'
 import { useRef } from 'react'
 import {
@@ -595,8 +596,15 @@ test.each(['placement', 'part'] as const)(
       },
     })
     useScene.setState({ nodes: { [node.id]: node, [type.id]: type }, rootNodeIds: [node.id] })
+    useEditor
+      .getState()
+      .armMaterialPaint({ material: { properties: { color: '#ff0000' } } }, 'surface')
     const { engine } = await createTestEngine({ paused: true, externalLoop: true })
-    const renderer = await create(<ViewerIsland engine={engine} drivesFrames={false} paused />)
+    const renderer = await create(
+      <ViewerIsland engine={engine} drivesFrames={false} paused>
+        <SelectionManager />
+      </ViewerIsland>,
+    )
     const paint = definition.capabilities!.paint!
     const settle = () => engine.documentCompiler!.settle(() => Promise.resolve())
     const current = () => useScene.document.get(node.id) as typeof node
@@ -605,6 +613,40 @@ test.each(['placement', 'part'] as const)(
       engine.compiler.outline(address(row))[0]!.material as MeshStandardMaterial
     try {
       await act(settle)
+      const ray = new Raycaster(new Vector3(39, 0.25, 5), new Vector3(0, 0, -1))
+      const picked = engine.compiler.pick(ray)[0]!
+      const proxyCount = () =>
+        [...engine.compiler.identity.slots.values()].filter((slot) => slot.proxy).length
+      expect(proxyCount()).toBe(1)
+      const originalMaterial = (picked.object as InstancedMesh).material
+      const managed = engine.compiledRoot as typeof engine.compiledRoot & {
+        __r3f: { handlers: Record<string, (event: unknown) => void> }
+      }
+      for (const handler of ['onPointerEnter', 'onPointerMove', 'onPointerLeave']) {
+        await act(async () => {
+          managed.__r3f.handlers[handler]!({
+            ...picked,
+            ray: ray.ray,
+            intersections: [picked],
+            nativeEvent: {},
+            stopPropagation() {},
+          })
+        })
+        expect(proxyCount()).toBe(1)
+        if (handler === 'onPointerLeave') {
+          expect(useEditor.getState().paintHover).toBeNull()
+          expect((picked.object as InstancedMesh).material).toBe(originalMaterial)
+          expect(engine.compiler.overrides.size).toBe(0)
+        } else {
+          expect(useEditor.getState().paintHover).not.toBeNull()
+          expect(
+            (
+              (picked.object as InstancedMesh).material as MeshStandardMaterial
+            ).color.getHexString(),
+          ).toBe('ff0000')
+          expect(engine.compiler.overrides.size).toBe(1)
+        }
+      }
       const hit = engine.compiler.outline(address('first'))[0]!
       const role = paint.resolveRole({ node, materialIndex: 0, hitObject: hit })!
       expect(role).toBeTruthy()
@@ -634,8 +676,12 @@ test.each(['placement', 'part'] as const)(
       ).toBe(true)
       restore()
       expect(look('first')).toBe(initial)
-      const picked = paint.getEffectiveMaterial!({ node, role, nodes: useScene.getState().nodes })
-      expect(picked).not.toBeNull()
+      const pickedMaterial = paint.getEffectiveMaterial!({
+        node,
+        role,
+        nodes: useScene.getState().nodes,
+      })
+      expect(pickedMaterial).not.toBeNull()
       for (const readOnly of [false, true]) {
         useScene.setState({ readOnly })
         const click = { ...args, material: readOnly ? args.material : undefined }

@@ -985,13 +985,14 @@ export class RenderCompiler {
     nodeId: string,
     callback: (source: { slotId: unknown; material: Material; bounds: Box3 }) => void,
   ): void {
+    this.root.updateWorldMatrix(true, false, true)
     for (const key of this.identity.nodes.get(nodeId) ?? []) {
       const primitive = this.identity.slots.get(key)?.primitive
       if (!primitive) continue
       const matrix = (this.previews.get(key) ?? primitive.matrix).clone()
       const storey = this.storeys.get(primitive.storeyId)
       if (storey) {
-        storey.updateWorldMatrix(true, false)
+        storey.updateWorldMatrix(false, false, true)
         matrix.premultiply(storey.matrixWorld)
       }
       callback({

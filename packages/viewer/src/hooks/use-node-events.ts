@@ -7,6 +7,7 @@ import {
 } from '@pascal-app/core'
 import type { ThreeEvent } from '@react-three/fiber'
 import { Matrix4, Object3D, type Vector3 } from 'three'
+import { CompilerStandIn } from '../engine/compiler/stand-in'
 import { resolveHitSubId } from '../lib/pointer-events'
 import { selectionClickAllowed } from '../lib/pointer-gesture'
 import useViewer from '../store/use-viewer'
@@ -21,12 +22,15 @@ type NodeByKind<K extends AnyNodeType> = Extract<AnyNode, { type: K }>
 const inverseWorld = new Matrix4()
 
 /**
- * `object.worldToLocal(point)` without the object's own `updateWorldMatrix`: a compiled
- * stand-in overrides it to materialize a proxy mesh per part, so every element a pointer
- * crossed kept its proxies and each later frame walked and re-posed thousands of them.
+ * Refresh a picked proxy through the compiler: updating its ancestors through Three
+ * would invoke the stand-in's materializing override and create every other part.
  */
 function localPoint(object: Object3D, point: Vector3): Vector3 {
-  Object3D.prototype.updateWorldMatrix.call(object, true, false)
+  if (object.userData.compilerProxy && object.parent instanceof CompilerStandIn) {
+    const compiler = object.parent.compiler
+    const slot = compiler.identity.slots.get(object.userData.compilerKey)
+    if (slot) compiler.proxy(slot)
+  } else Object3D.prototype.updateWorldMatrix.call(object, true, false)
   return point.clone().applyMatrix4(inverseWorld.copy(object.matrixWorld).invert())
 }
 

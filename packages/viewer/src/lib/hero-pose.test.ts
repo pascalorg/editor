@@ -3,7 +3,7 @@ import { sceneRegistry } from '@pascal-app/core'
 import type { PlainMeshPart } from '@pascal-app/core/geometry'
 import { Box3, BoxGeometry, Group, Matrix4, MeshStandardMaterial } from 'three'
 import { RenderCompiler } from '../engine/compiler/render-compiler'
-import { unionRegisteredNodeBounds } from './hero-pose'
+import { computeHeroFraming, unionRegisteredNodeBounds } from './hero-pose'
 
 const box = new BoxGeometry(1, 1, 1)
 const part: PlainMeshPart = {
@@ -50,6 +50,53 @@ test('framing a scene measures compiled elements without materializing them, to 
     expect(framed!.max.toArray().map((v) => +v.toFixed(6))).toEqual(
       materialized.max.toArray().map((v) => +v.toFixed(6)),
     )
+  } finally {
+    compiler.clear()
+    material.dispose()
+  }
+})
+
+test('hero framing measures compiled structure and separates nearby and detached compiled items', () => {
+  const revision = { epoch: 'test', sequence: 1 }
+  const compiler = new RenderCompiler(new Group())
+  compiler.connectRegistry(sceneRegistry)
+  compiler.expectRevision(revision)
+  const material = new MeshStandardMaterial()
+  try {
+    compiler.apply({
+      revision,
+      upsert: [
+        { nodeId: 'element_frame', x: 0 },
+        { nodeId: 'item_near', x: 1 },
+        { nodeId: 'item_far', x: 20 },
+      ].flatMap(({ nodeId, x }) =>
+        [0, 1].map((row) => ({
+          key: `${nodeId}#${row}/body`,
+          address: `${nodeId}#${row}/body`,
+          nodeId,
+          storeyId: 'level_frame',
+          part,
+          geometryHash: 'box',
+          material,
+          matrix: new Matrix4().makeTranslation(x + row, 0, 0),
+        })),
+      ),
+    })
+    const framing = computeHeroFraming({ sitePlates: false })!
+    expect(framing.aim).toEqual([0.5, 0, 0])
+    expect(framing.detachedItemIds).toEqual(['item_far'])
+    expect(framing.boxes.map((bounds) => [bounds.min.toArray(), bounds.max.toArray()])).toEqual([
+      [
+        [-0.5, -0.5, -0.5],
+        [1.5, 0.5, 0.5],
+      ],
+      [
+        [0.5, -0.5, -0.5],
+        [2.5, 0.5, 0.5],
+      ],
+    ])
+    for (const standIn of compiler.standIns.values()) expect(standIn.children).toHaveLength(0)
+    expect([...compiler.identity.slots.values()].every((slot) => !slot.proxy)).toBe(true)
   } finally {
     compiler.clear()
     material.dispose()
