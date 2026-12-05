@@ -10,7 +10,11 @@ import {
   type Texture,
 } from 'three'
 import { MeshStandardNodeMaterial, NodeFrame, WebGPURenderer } from 'three/webgpu'
-import { installSharedBatchSetup, shareBatchBuilds } from './shared-batch-builds'
+import {
+  installSharedBatchSetup,
+  shareBatchBuilds,
+  updateDrawParameters,
+} from './shared-batch-builds'
 
 type Internals = BatchedMesh & {
   _matricesTexture: Texture
@@ -164,4 +168,80 @@ test('pages of a classic material share a build key too (three builds it as a no
   // And its build reads each page's own textures.
   const built = build(renderer, b.object)
   expect(boundTextures(built, a.object)).toContain(a.object._matricesTexture)
+})
+
+test('a batched mesh draws the list three computes for each camera, recomputing only what changed', () => {
+  const build = () => {
+    const mesh = new BatchedMesh(64, 4096, 8192, new MeshStandardNodeMaterial()) as Internals & {
+      _mergedDrawCount: number
+      _mergedDrawStarts: Int32Array
+      _mergedDrawCounts: Int32Array
+      _mergedDrawInstanceCounts: Int32Array
+      _updateDrawParameters: (...args: unknown[]) => void
+    }
+    const shapes = [mesh.addGeometry(new BoxGeometry()), mesh.addGeometry(new BoxGeometry(2, 1, 1))]
+    for (let i = 0; i < 48; i++) {
+      const id = mesh.addInstance(shapes[i % 2]!)
+      mesh.setMatrixAt(
+        id,
+        new Matrix4().makeTranslation((i % 8) * 3 - 12, 0, Math.floor(i / 8) * 3 - 9),
+      )
+    }
+    return mesh
+  }
+  const cached = build()
+  const reference = build()
+  const camera = (x: number, z: number, fov: number) => {
+    const c = new PerspectiveCamera(fov, 1, 0.1, 100)
+    c.position.set(x, 8, z)
+    c.lookAt(0, 0, 0)
+    c.updateMatrixWorld()
+    return c
+  }
+  const eye = camera(20, 20, 30)
+  const shadow = camera(-15, 5, 60)
+  const lists = (mesh: typeof cached) => ({
+    draws: mesh._mergedDrawCount,
+    starts: [...mesh._mergedDrawStarts.slice(0, mesh._mergedDrawCount)],
+    counts: [...mesh._mergedDrawCounts.slice(0, mesh._mergedDrawCount)],
+    instances: [...mesh._mergedDrawInstanceCounts.slice(0, mesh._mergedDrawCount)],
+    order: [...(mesh._indirectTexture.image.data as Uint32Array).slice(0, 48)],
+  })
+  const material = cached.material as MeshStandardNodeMaterial
+  const both = (cam: PerspectiveCamera) => {
+    updateDrawParameters(cached as never, cam as never, material as never, 'merged')
+    reference._updateDrawParameters(cam, reference.geometry, material, 'merged')
+    return [lists(cached), lists(reference)]
+  }
+  for (const cam of [eye, shadow, eye, shadow]) {
+    const [a, b] = both(cam)
+    expect(a).toEqual(b)
+  }
+  // Nothing changed: the cull and sort are not redone for either camera.
+  let reads = 0
+  const read = cached.getMatrixAt.bind(cached)
+  cached.getMatrixAt = ((...args: Parameters<typeof read>) => {
+    reads++
+    return read(...args)
+  }) as typeof read
+  for (const cam of [eye, shadow, eye, shadow]) expect(both(cam)[0]).toEqual(both(cam)[1])
+  expect(reads).toBe(0)
+  // Edits and camera moves recompute.
+  for (const edit of [
+    (m: typeof cached) => m.setVisibleAt(3, false),
+    (m: typeof cached) => m.setMatrixAt(5, new Matrix4().makeTranslation(40, 0, 40)),
+  ]) {
+    edit(cached)
+    edit(reference)
+    for (const cam of [eye, shadow]) {
+      const [a, b] = both(cam)
+      expect(a).toEqual(b)
+    }
+  }
+  eye.position.set(-20, 8, 20)
+  eye.lookAt(0, 0, 0)
+  eye.updateMatrixWorld()
+  const [a, b] = both(eye)
+  expect(a).toEqual(b)
+  expect(reads).toBeGreaterThan(0)
 })

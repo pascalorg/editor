@@ -168,14 +168,141 @@ const sharedBatch = (Fn as N)(([batchMesh]: [BatchInternals], builder: Builder) 
   if (builder.hasGeometryAttribute('tangent')) (tangentLocal as N).mulAssign(bm)
   const drawFormat = builder.renderer.backend.isWebGPUBackend === true ? 'merged' : 'multiDraw'
   OnObjectUpdate(({ object, camera, material }) => {
-    ;(object as BatchInternals)._updateDrawParameters(
-      camera,
-      (object as BatchInternals).geometry,
-      material,
+    updateDrawParameters(
+      object as BatchInternals,
+      camera as DrawCamera,
+      material as DrawMaterial,
       drawFormat,
     )
   })
 }, 'void')
+
+type DrawCamera = {
+  isArrayCamera?: boolean
+  projectionMatrix: { elements: ArrayLike<number> }
+  matrixWorld: { elements: ArrayLike<number> }
+  coordinateSystem?: number
+  reversedDepth?: boolean
+}
+type DrawMaterial = { transparent?: boolean; wireframe?: boolean }
+type DrawState = BatchInternals & {
+  perObjectFrustumCulled: boolean
+  sortObjects: boolean
+  customSort: unknown
+  _visibilityChanged: boolean
+  _multiDrawCount: number
+  _mergedDrawCount: number
+  _multiDrawBytesPerElement: number
+  _multiDrawCounts: Int32Array
+  _multiDrawStarts: Int32Array
+  _mergedDrawCounts: Int32Array
+  _mergedDrawStarts: Int32Array
+  _mergedDrawInstanceCounts: Int32Array
+}
+/** One camera's draw list for one batched mesh, and everything three computed it from. */
+type DrawEntry = {
+  key: Float64Array
+  multiDrawCount: number
+  mergedDrawCount: number
+  bytesPerElement: number
+  indirect: Uint32Array
+  first: Int32Array
+  second: Int32Array
+  third: Int32Array
+}
+const KEY = 16 * 3 + 8
+const drawEntries = new WeakMap<object, Map<object, DrawEntry>>()
+const drawVersions = new WeakMap<object, number>()
+const keyScratch = new Float64Array(KEY)
+
+/**
+ * three's `_updateDrawParameters` frustum-culls and depth-sorts every instance of every batched
+ * mesh for every pass of every frame, then rewrites the mesh's one indirect texture: tens of
+ * milliseconds a frame for the pages of a 50k-element scene, all to repeat the last result while
+ * neither the camera nor the page changed. Each camera keeps the list it last got here, keyed on
+ * every input three reads (camera, mesh and instance matrices, instance and geometry layout,
+ * material sort mode and draw format); an unchanged key restores that list instead.
+ */
+export function updateDrawParameters(
+  mesh: BatchInternals,
+  camera: DrawCamera,
+  material: DrawMaterial,
+  drawFormat: string,
+): void {
+  const m = mesh as DrawState
+  const geometry = mesh.geometry
+  if (
+    camera.isArrayCamera ||
+    m.customSort !== null ||
+    (!m.perObjectFrustumCulled && !m.sortObjects)
+  ) {
+    m._updateDrawParameters(camera, geometry, material, drawFormat)
+    return
+  }
+  // Instance and geometry layout changes raise `_visibilityChanged`, which three clears after
+  // one pass: a version kept here outlives it for every other camera.
+  let version = drawVersions.get(m) ?? 0
+  if (m._visibilityChanged) drawVersions.set(m, ++version)
+  const key = keyScratch
+  key.set(camera.projectionMatrix.elements, 0)
+  key.set(camera.matrixWorld.elements, 16)
+  key.set(m.matrixWorld.elements, 32)
+  key[48] = version
+  key[49] = m._matricesTexture.version
+  key[50] = geometry.index === null ? 1 : geometry.index.array.BYTES_PER_ELEMENT
+  key[51] =
+    (material.transparent ? 1 : 0) |
+    (material.wireframe ? 2 : 0) |
+    (m.sortObjects ? 4 : 0) |
+    (m.perObjectFrustumCulled ? 8 : 0) |
+    (drawFormat === 'merged' ? 16 : 0) |
+    (camera.reversedDepth ? 32 : 0)
+  key[52] = camera.coordinateSystem ?? 0
+  key[53] = geometry.attributes.position?.count ?? 0
+  key[54] = m._multiDrawCounts.length
+  const indirect = m._indirectTexture.image.data as Uint32Array
+  key[55] = indirect.length
+  let cameras = drawEntries.get(m)
+  if (!cameras) {
+    cameras = new Map()
+    drawEntries.set(m, cameras)
+  }
+  const entry = cameras.get(camera)
+  const merged = drawFormat === 'merged'
+  if (entry && sameKey(entry.key, key)) {
+    indirect.set(entry.indirect)
+    if (merged) {
+      m._mergedDrawStarts.set(entry.first)
+      m._mergedDrawCounts.set(entry.second)
+      m._mergedDrawInstanceCounts.set(entry.third)
+    } else {
+      m._multiDrawStarts.set(entry.first)
+      m._multiDrawCounts.set(entry.second)
+    }
+    m._multiDrawCount = entry.multiDrawCount
+    m._mergedDrawCount = entry.mergedDrawCount
+    m._multiDrawBytesPerElement = entry.bytesPerElement
+    m._indirectTexture.needsUpdate = true
+    m._visibilityChanged = false
+    return
+  }
+  m._updateDrawParameters(camera, geometry, material, drawFormat)
+  const draws = merged ? m._mergedDrawCount : m._multiDrawCount
+  cameras.set(camera, {
+    key: key.slice(),
+    multiDrawCount: m._multiDrawCount,
+    mergedDrawCount: m._mergedDrawCount,
+    bytesPerElement: m._multiDrawBytesPerElement,
+    indirect: indirect.slice(0, m._multiDrawCount),
+    first: (merged ? m._mergedDrawStarts : m._multiDrawStarts).slice(0, draws),
+    second: (merged ? m._mergedDrawCounts : m._multiDrawCounts).slice(0, draws),
+    third: merged ? m._mergedDrawInstanceCounts.slice(0, draws) : new Int32Array(0),
+  })
+}
+function sameKey(a: Float64Array, b: Float64Array): boolean {
+  for (let i = 0; i < KEY; i++) if (a[i] !== b[i]) return false
+  return true
+}
 
 let sharedSetupPosition: ((this: NodeMaterial, builder: Builder) => unknown) | null = null
 
