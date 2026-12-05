@@ -492,4 +492,4 @@ const externalUrl = resolveCdnUrl('https://example.com/model.glb')
 
 ## License
 
-MIT
+MIT for package source code (see [`LICENSE`](LICENSE)). Default remote assets, icons, and sound effects served from `editor.pascal.app` or [`apps/editor/public`](https://github.com/pascalorg/editor/tree/main/apps/editor/public) have separate licence terms; see [`ASSETS.md`](https://github.com/pascalorg/editor/blob/main/ASSETS.md).
