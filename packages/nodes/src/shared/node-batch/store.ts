@@ -579,7 +579,7 @@ export class NodeBatchStore implements NodeBatchStoreApi {
         !retainedLevels.has(record.levelId)
       )
         this.disposeBatch(key, record)
-      else if (record.emptySince !== null) pending = true
+      else if (record.emptySince !== null && !retainedLevels.has(record.levelId)) pending = true
     }
     return pending
   }

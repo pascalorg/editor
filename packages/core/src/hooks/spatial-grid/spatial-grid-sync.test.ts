@@ -233,6 +233,37 @@ describe('spatial-grid sync dirty rules (room boundaries)', () => {
     expect(dirtyIds()).toEqual([])
   })
 
+  test.each([
+    [
+      'holes',
+      {
+        holes: [
+          [
+            [1, 1],
+            [2, 1],
+            [2, 2],
+            [1, 2],
+          ],
+        ],
+      },
+    ],
+    ['spaceRole', { spaceRole: 'room' }],
+  ])('a room %s change still rebuilds its existing boundary walls', (_field, patch) => {
+    update(patch as Record<string, unknown>)
+    expect(dirtyIds()).toEqual(['wall_r1', 'wall_r2', 'wall_r3'])
+  })
+
+  test('moving a room between levels rebuilds walls on both levels', () => {
+    const otherWall = makeChild('wall_other', 'wall', 'level_other')
+    const otherLevel = makeLevel('level_other', 1, 2.5, ['wall_other'])
+    useScene.setState({
+      nodes: { ...useScene.getState().nodes, ...nodesFor(otherLevel, otherWall) },
+    })
+    useScene.setState({ dirtyNodes: new Set<AnyNodeId>() })
+    update({ parentId: 'level_other' })
+    expect(dirtyIds()).toEqual(['wall_other', 'wall_r1', 'wall_r2', 'wall_r3'])
+  })
+
   test('a room whose shape changes still dirties its boundary and the walls it touches', () => {
     update({
       polygon: [

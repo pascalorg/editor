@@ -325,7 +325,7 @@ function createHighlightedWallMaterial(material: Material, kind: WallHighlightKi
   tintEmissive(highlightedMaterial, profile.color, profile.emissive)
   highlightedMaterial.needsUpdate = true
 
-  return markHighlight(highlightedMaterial)
+  return markHighlight(highlightedMaterial, material)
 }
 
 // Light selection highlight for walls (walls are excluded from the generic
@@ -385,7 +385,7 @@ function getEmissiveHighlightMaterial(
   }
   tintEmissive(clone, SELECTION_HIGHLIGHT_COLOR, emissive)
   clone.needsUpdate = true
-  markHighlight(clone)
+  markHighlight(clone, base)
   cache.set(base, { clone, map: baseMap })
   return clone
 }

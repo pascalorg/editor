@@ -10,6 +10,7 @@ import {
   useScene,
 } from '@pascal-app/core'
 import {
+  getUnhighlightedMaterial,
   heldReasons,
   hideFromScene,
   modelLayerMask,
@@ -344,7 +345,10 @@ export function collectBatchCandidate(
   const entries: BatchEntry[] = []
   for (const [meshIndex, mesh] of meshes.entries()) {
     if (mesh.geometry?.userData?.placeholder) continue
-    const material = mesh.material as Material | Material[]
+    const source = mesh.material as Material | Material[]
+    const material = Array.isArray(source)
+      ? source.map(getUnhighlightedMaterial)
+      : getUnhighlightedMaterial(source)
     // Array materials draw per geometry group — a shape BatchedMesh cannot
     // hold; transparent ones depend on per-object blend ordering (door/window
     // glass keeps its own draw); `material.visible === false` is the

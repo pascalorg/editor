@@ -67,6 +67,8 @@ const store = new NodeBatchStore(
  * priority 5 so unchanged rebuilds and unmoved hosts never release instances.
  */
 const dirtyCheckNodes = new Set<string>()
+// A mark is new work only when it first appears, its node changes, or a system consumes it.
+const observedDirtyNodes = new Map<AnyNodeId, AnyNode>()
 /** Unconditional releases from interactions, rebuild notifications and composite-host cascades. */
 const forcedChangedNodes = new Set<string>()
 /** Transform, visibility and material-slot signature captured when each node joined its batch. */
@@ -193,6 +195,7 @@ export function resetNodeBatchState() {
   visibilityNodes = undefined
   releaseAll()
   dirtyCheckNodes.clear()
+  observedDirtyNodes.clear()
   forcedChangedNodes.clear()
   nodeStateByNode.clear()
   pendingSurfaceLevels.clear()
@@ -337,7 +340,8 @@ export function captureChangedNodes() {
   const nodes = useScene.getState().nodes
   for (const id of dirty) {
     const node = nodes[id]
-    if (!node) continue
+    if (!node || observedDirtyNodes.get(id) === node) continue
+    observedDirtyNodes.set(id, node)
     if (batchableConfig(node)) dirtyCheckNodes.add(id as string)
     // The host edit may move what it carries in level space; their own marks may never come. A
     // level, building or site carries nothing that way: its child list is bookkeeping (it changes
@@ -386,6 +390,9 @@ function runBatchFrameImpl(
   invalidate: () => void,
   wakeRef: { current: ReturnType<typeof setTimeout> | null },
 ) {
+  // A frame consumes the previous wake, even when only event-deferred nodes remain.
+  if (wakeRef.current) clearTimeout(wakeRef.current)
+  wakeRef.current = null
   try {
     processBatchFrame(invalidate, wakeRef)
   } finally {
@@ -401,15 +408,6 @@ function runBatchFrameImpl(
     if (PERF_OVERLAY_ENABLED) perfEmptyPending = emptyPending
     if (!emptyPending && staleNodes.size === 0 && pendingSurfaceLevels.size === 0)
       settleWindow.drained()
-    if (
-      !emptyPending &&
-      staleNodes.size === 0 &&
-      pendingSurfaceLevels.size === 0 &&
-      wakeRef.current
-    ) {
-      clearTimeout(wakeRef.current)
-      wakeRef.current = null
-    }
     if (emptyPending && !wakeRef.current) {
       wakeRef.current = setTimeout(() => {
         wakeRef.current = null
@@ -455,6 +453,9 @@ function processBatchFrame(
   forcedChangedNodes.clear()
 
   const currentDirty = useScene.getState().dirtyNodes
+  for (const id of observedDirtyNodes.keys()) {
+    if (!currentDirty.has(id)) observedDirtyNodes.delete(id)
+  }
   if (dirtyCheckNodes.size > 0) {
     const deferredChecks: string[] = []
     for (const nodeId of dirtyCheckNodes) {
@@ -620,11 +621,13 @@ function processBatchFrame(
   const settleMs = batchSettleMs()
   const settled = !changed && now - lastNodeChangeAtMs >= settleMs
   if (!settled) {
-    if (wakeRef.current) clearTimeout(wakeRef.current)
-    wakeRef.current = setTimeout(() => {
-      wakeRef.current = null
-      invalidate()
-    }, settleMs + 20)
+    wakeRef.current = setTimeout(
+      () => {
+        wakeRef.current = null
+        invalidate()
+      },
+      Math.max(0, lastNodeChangeAtMs + settleMs - now) + 20,
+    )
     return
   }
 
@@ -633,7 +636,6 @@ function processBatchFrame(
   // A lit or still-dirty node is deferred, not dropped — it must rejoin once
   // the tint lifts or the mark drains, and nothing later would re-stale it.
   const deferred = new Set<string>()
-  let polledDeferral = false
   waveDebug.runs++
   waveDebug.stale = staleNodes.size
   waveDebug.nullCandidates = 0
@@ -671,7 +673,6 @@ function processBatchFrame(
       isSlotPaintPreviewActive(nodeId)
     ) {
       deferred.add(nodeId)
-      polledDeferral = true
       continue
     }
     if (lit) {
@@ -722,8 +723,9 @@ function processBatchFrame(
   // A new leftover may be the bucket-mate its peers were missing — re-offer
   // the whole set together next wave.
   if (newLeftovers) for (const nodeId of leftoverNodes) staleNodes.add(nodeId)
-  if (polledDeferral) {
-    if (wakeRef.current) clearTimeout(wakeRef.current)
+  // Only a new bucket-mate needs another wave. Interaction changes and rebuilds wake
+  // deferred nodes themselves; polling them would keep stationary previews and stuck marks alive.
+  if (newLeftovers) {
     wakeRef.current = setTimeout(() => {
       wakeRef.current = null
       invalidate()

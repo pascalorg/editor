@@ -588,7 +588,7 @@ function createHighlightedMaterial(material: Material, kind: HighlightKind): Mat
   }
 
   highlightedMaterial.needsUpdate = true
-  return markHighlight(highlightedMaterial)
+  return markHighlight(highlightedMaterial, material)
 }
 
 function createHighlightedMaterials(
