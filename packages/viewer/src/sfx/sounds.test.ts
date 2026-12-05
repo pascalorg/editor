@@ -50,3 +50,39 @@ test('a fresh import starts no audio, storage access or browser listeners', () =
   expect(result.stderr.toString()).toBe('')
   expect(result.exitCode).toBe(0)
 })
+
+test('a preload before the first gesture waits for it; playback before it still loads', () => {
+  const result = Bun.spawnSync({
+    cmd: [
+      process.execPath,
+      '--eval',
+      `
+      const target = new EventTarget()
+      globalThis.addEventListener = target.addEventListener.bind(target)
+      globalThis.removeEventListener = target.removeEventListener.bind(target)
+      Object.defineProperty(globalThis, 'navigator', {
+        configurable: true,
+        value: { userActivation: { hasBeenActive: false }, userAgent: 'test' },
+      })
+      const { Howler } = await import('howler')
+      const sfx = await import('@pascal-app/viewer/sfx')
+      sfx.preloadSounds()
+      const beforeGesture = Howler._howls.length
+      target.dispatchEvent(new Event('pointerdown'))
+      const afterGesture = Howler._howls.length
+      sfx.disposeSounds()
+      sfx.playSound('doorOpen')
+      const afterPlay = Howler._howls.length
+      console.log(JSON.stringify({ beforeGesture, afterGesture, afterPlay }))
+    `,
+    ],
+    cwd: import.meta.dir,
+    stdout: 'pipe',
+    stderr: 'pipe',
+  })
+  expect(result.exitCode).toBe(0)
+  const counts = JSON.parse(result.stdout.toString().trim().split('\\n').at(-1)!)
+  expect(counts.beforeGesture).toBe(0)
+  expect(counts.afterGesture).toBeGreaterThan(0)
+  expect(counts.afterPlay).toBeGreaterThan(0)
+})

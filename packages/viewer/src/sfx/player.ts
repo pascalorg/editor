@@ -96,9 +96,50 @@ function cacheNeedsRebuild(): boolean {
   return false
 }
 
-/** Warm built-in cues and optional host cues without playing them. */
+let stopGestureWait: (() => void) | null = null
+
+/** Whether the page has had no user gesture yet (audio cannot start before one). */
+function beforeFirstGesture(): boolean {
+  const activation = (globalThis.navigator as { userActivation?: { hasBeenActive: boolean } })
+    ?.userActivation
+  return activation ? !activation.hasBeenActive : false
+}
+
+/**
+ * Warm built-in cues and optional host cues without playing them. Before the page's first
+ * gesture this only records them: the first Howl creates the page's AudioContext, which took
+ * over 100 ms of the editor's first commit, and no sound can start before a gesture anyway.
+ * The first pointer or key press warms them.
+ */
 export function preloadSounds(extraSounds: readonly SoundDefinition[] = []) {
   for (const definition of [...Object.values(SOUNDS), ...extraSounds]) definitions.add(definition)
+  if (beforeFirstGesture() && typeof globalThis.addEventListener === 'function') {
+    if (stopGestureWait) return
+    const warm = () => {
+      stopGestureWait?.()
+      loadSounds()
+    }
+    const options = { capture: true, passive: true } as const
+    globalThis.addEventListener('pointerdown', warm, options)
+    globalThis.addEventListener('keydown', warm, options)
+    stopGestureWait = () => {
+      globalThis.removeEventListener('pointerdown', warm, options)
+      globalThis.removeEventListener('keydown', warm, options)
+      stopGestureWait = null
+    }
+    return
+  }
+  loadSounds()
+}
+
+/** Playback needs its sounds now, gesture or not. */
+function warmNow() {
+  for (const definition of Object.values(SOUNDS)) definitions.add(definition)
+  stopGestureWait?.()
+  loadSounds()
+}
+
+function loadSounds() {
   if (performance.now() < sfxRetryAfter) return
   try {
     if (!unsubscribeAudio) unsubscribeAudio = useAudioSettings.subscribe(updateSoundVolumes)
@@ -130,6 +171,7 @@ export function preloadSounds(extraSounds: readonly SoundDefinition[] = []) {
 
 /** Unload the shared sound cache and detach its settings subscription. */
 export function disposeSounds() {
+  stopGestureWait?.()
   unsubscribeAudio?.()
   unsubscribeAudio = null
   unloadCachedSounds(true)
@@ -154,7 +196,7 @@ export function startSoundLoop(name: SoundDefinition) {
   if (now < sfxRetryAfter) return
 
   try {
-    preloadSounds()
+    warmNow()
     // A fresh Howler context rebuilds the cache and clears stale playback
     // state. Restore this current press after that cleanup so a first-use loop
     // can still begin when its asset finishes loading.
@@ -217,7 +259,7 @@ export function playSound(sound: SoundName | SoundDefinition, options: SoundPlay
   lastPlayedAt.set(name, times)
 
   try {
-    preloadSounds()
+    warmNow()
     const sounds = sfxCache.get(name)
     if (!sounds || sounds.length === 0) return
 
