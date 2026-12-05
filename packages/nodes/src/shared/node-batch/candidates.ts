@@ -235,9 +235,11 @@ export function compositeDescendantsBusy(
   const node = nodes[nodeId]
   if (!node || !COMPOSITE_HOSTS.has(node.type)) return false
   if (node.type === 'element') {
-    for (const child of Object.values(nodes))
+    // The document's host index, not a scan of `nodes`: every element is a composite host, so a
+    // scan per candidate made a batch wave quadratic in the scene (seconds at 50k elements).
+    for (const child of useScene.document.byHost(nodeId as AnyNodeId))
       if (
-        child?.type === 'element' &&
+        child.type === 'element' &&
         child.hostedBy?.hostId === nodeId &&
         (busy(child.id) || (child.typeId && busy(child.typeId)))
       )

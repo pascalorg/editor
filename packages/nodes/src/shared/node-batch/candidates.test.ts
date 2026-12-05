@@ -1,5 +1,5 @@
 import { afterEach, beforeEach, expect, test } from 'bun:test'
-import { nodeRegistry, sceneRegistry, useScene } from '@pascal-app/core'
+import { ElementNode, nodeRegistry, sceneRegistry, useScene } from '@pascal-app/core'
 import {
   Bone,
   BoxGeometry,
@@ -13,7 +13,7 @@ import {
   SkinnedMesh,
 } from 'three'
 import { robotBatchable } from './batchable'
-import { collectBatchCandidate } from './candidates'
+import { collectBatchCandidate, compositeDescendantsBusy } from './candidates'
 
 let restoreRegistry: () => void
 beforeEach(() => {
@@ -60,4 +60,55 @@ test('a robot batches rigid meshes and each instance while preserving skinning a
   const entries = collectBatchCandidate('robot_b')!.entries
   expect(entries.map((entry) => entry.mesh)).toEqual([plain, ...Array(4).fill(instanced)])
   expect(entries.slice(1).map((entry) => entry.matrixInLevel.elements[12])).toEqual([0, 1, 2, 3])
+})
+
+test('a busy hosted element defers its host, and checking every host stays linear in the scene', () => {
+  const shapeSource = { kind: 'recipe' as const, recipeId: 'pascal:extruded-slab', version: 1 }
+  const surface = {
+    surfaceId: 'top',
+    frame: { origin: [0, 0.2, 0], uAxis: [1, 0, 0], normal: [0, 1, 0] },
+    polygon: [
+      [-3, -3],
+      [3, -3],
+      [3, 3],
+      [-3, 3],
+    ],
+    thickness: 0.2,
+    cutMode: 'analytic-2d',
+  }
+  const nodes: Record<string, unknown> = {}
+  const hosts = 20_000
+  for (let i = 0; i < hosts; i++) {
+    const host = ElementNode.parse({
+      id: `element_h${i}`,
+      bimClass: 'slab',
+      containedIn: null,
+      parentId: null,
+      shapeSource,
+      contracts: { hostsOpening: [surface] },
+    })
+    const opening = ElementNode.parse({
+      id: `element_o${i}`,
+      bimClass: 'opening-element',
+      containedIn: null,
+      parentId: host.id,
+      shapeSource: { kind: 'none' },
+      hostedBy: { hostId: host.id, surfaceId: 'top', cutMode: 'through' },
+    })
+    nodes[host.id] = host
+    nodes[opening.id] = opening
+  }
+  useScene.setState({ nodes } as never)
+  const sceneNodes = useScene.getState().nodes as Record<string, never>
+  const busy = (id: string) => id === 'element_o7'
+  expect(compositeDescendantsBusy('element_h7', sceneNodes, busy)).toBe(true)
+  expect(compositeDescendantsBusy('element_h8', sceneNodes, busy)).toBe(false)
+
+  // A batch wave asks this of every element candidate; a scan of the scene per host was quadratic.
+  const started = performance.now()
+  let deferred = 0
+  for (let i = 0; i < hosts; i++)
+    if (compositeDescendantsBusy(`element_h${i}`, sceneNodes, busy)) deferred++
+  expect(deferred).toBe(1)
+  expect(performance.now() - started).toBeLessThan(1000)
 })
