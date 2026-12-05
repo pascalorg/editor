@@ -3,13 +3,24 @@ import {
   BatchedMesh,
   BoxGeometry,
   Color,
+  type Material,
   Matrix4,
   MeshStandardMaterial,
   PerspectiveCamera,
   Scene,
   type Texture,
 } from 'three'
-import { MeshStandardNodeMaterial, NodeFrame, WebGPURenderer } from 'three/webgpu'
+import NodeManager from 'three/src/renderers/common/nodes/NodeManager.js'
+import RenderObject from 'three/src/renderers/common/RenderObject.js'
+import {
+  LightsNode,
+  MeshBasicNodeMaterial,
+  MeshStandardNodeMaterial,
+  NodeFrame,
+  WebGPURenderer,
+} from 'three/webgpu'
+import { acquireEngineRenderer } from '../engine/renderer-lifecycle'
+import { OVERLAY_LAYER, SCENE_LAYER } from './layers'
 import {
   installSharedBatchSetup,
   shareBatchBuilds,
@@ -37,11 +48,7 @@ function headlessRenderer() {
   ;(renderer as unknown as { _bindings?: unknown })._bindings = undefined
   return renderer
 }
-function page(
-  material: MeshStandardNodeMaterial | MeshStandardMaterial,
-  offset: number,
-  colored = false,
-): Internals {
+function page(material: Material, offset: number, colored = false): Internals {
   const mesh = new BatchedMesh(4, 512, 1024, material) as Internals
   const shape = mesh.addGeometry(new BoxGeometry())
   for (let i = 0; i < 3; i++) {
@@ -102,72 +109,163 @@ test('one BatchedMesh build draws another page with that page’s own instances'
   for (const texture of own(a)) expect(forA).toContain(texture)
   // The shader is the one three generates for a batched mesh: same instance lookup.
   expect(built.vertexShader).toContain('textureLoad')
+  expect(build(renderer, b).vertexShader).toBe(built.vertexShader)
 })
 
-test('pages of one material and pass share a build key; colours and other renderers still differ', () => {
-  installSharedBatchSetup()
-  const material = new MeshStandardNodeMaterial()
-  const other = new MeshStandardNodeMaterial()
-  // three's key: the material, geometry layout and (for a batched mesh) the batch textures' uuids.
-  const renderObject = (mesh: Internals, m = material) => ({
-    object: mesh,
-    geometry: mesh.geometry,
-    material: m,
-    initialCacheKey: `${m.uuid}:${mesh._matricesTexture.uuid}`,
-    getCacheKey: () =>
-      `${m.type}:${mesh._matricesTexture.uuid}:${mesh._colorsTexture?.uuid ?? '-'}`,
-  })
-  const nodes = {
-    getForRenderCacheKey: (ro: { initialCacheKey: unknown }) => ro.initialCacheKey,
+function cacheFixture() {
+  const renderer = headlessRenderer()
+  const nodes = new NodeManager(renderer, renderer.backend)
+  const scene = new Scene()
+  const camera = new PerspectiveCamera()
+  const lights = new LightsNode()
+  const renderObject = (mesh: Internals) =>
+    new RenderObject(
+      nodes,
+      {} as never,
+      renderer,
+      mesh,
+      mesh.material as Material,
+      scene,
+      camera,
+      lights,
+      { stateKey: 0 } as never,
+      null,
+    )
+  Object.assign(renderer, { _nodes: nodes })
+  return { renderer, nodes, renderObject }
+}
+
+test('real three cache keys share same-material pages and preserve disposal and custom setup', () => {
+  const { renderer, nodes, renderObject } = cacheFixture()
+  shareBatchBuilds(renderer)
+  for (const material of [new MeshStandardNodeMaterial(), new MeshStandardMaterial()]) {
+    const a = renderObject(page(material, 0))
+    const b = renderObject(page(material, 10))
+    const colored = renderObject(page(material, 20, true))
+    const key = nodes.getForRenderCacheKey(a)
+    expect(nodes.getForRenderCacheKey(renderObject(page(material.clone(), 0)))).not.toBe(key)
+    expect(key).toBe(nodes.getForRenderCacheKey(b))
+    expect(key).not.toBe(nodes.getForRenderCacheKey(colored))
+    expect((a.object as Internals)._matricesTexture.uuid).not.toBe(
+      (b.object as Internals)._matricesTexture.uuid,
+    )
+    a.onDispose = () => {}
+    ;(a.object as Internals).dispose()
+    expect(nodes.getForRenderCacheKey(a)).toBe(key)
   }
-  shareBatchBuilds({ _nodes: nodes })
-  const a = renderObject(page(material, 0))
-  const b = renderObject(page(material, 10))
-  const colored = renderObject(page(material, 20, true))
-  expect(nodes.getForRenderCacheKey(a)).toBe(nodes.getForRenderCacheKey(b))
-  expect(nodes.getForRenderCacheKey(colored)).not.toBe(nodes.getForRenderCacheKey(a))
-  // The textures keep their identities: the key leaves them out without renaming them.
-  expect(a.object._matricesTexture.uuid).not.toBe(b.object._matricesTexture.uuid)
-
-  // A disposed page still finds its key (three releases the build by it after dispose()).
-  const key = nodes.getForRenderCacheKey(a)
-  a.object.dispose()
-  expect(nodes.getForRenderCacheKey(a)).toBe(key)
-
-  // A material with its own setupPosition keeps three's per-mesh build and key.
   class Custom extends MeshStandardNodeMaterial {
     override setupPosition(builder: never) {
       return super.setupPosition(builder)
     }
   }
-  const custom = new Custom()
-  const c = renderObject(page(custom, 0), custom)
-  expect(nodes.getForRenderCacheKey(c)).toBe(c.initialCacheKey)
-  void other
+  const custom = renderObject(page(new Custom(), 0))
+  expect(nodes.getForRenderCacheKey(custom)).toBe(custom.initialCacheKey)
 })
 
-test('pages of a classic material share a build key too (three builds it as a node material)', () => {
-  installSharedBatchSetup()
-  const renderer = headlessRenderer()
-  const classic = new MeshStandardMaterial({ color: 0x808080 })
-  const renderObject = (mesh: Internals) => ({
-    renderer,
-    object: mesh,
-    geometry: mesh.geometry,
-    material: classic,
-    initialCacheKey: `${classic.uuid}:${mesh._matricesTexture.uuid}`,
-    getCacheKey: () => `${classic.type}:${mesh._matricesTexture.uuid}`,
+test.each([
+  [
+    'roughness',
+    (m: MeshStandardNodeMaterial) => {
+      m.roughness = 0.3
+    },
+  ],
+  [
+    'metalness',
+    (m: MeshStandardNodeMaterial) => {
+      m.metalness = 0.4
+    },
+  ],
+  [
+    'emission',
+    (m: MeshStandardNodeMaterial) => {
+      m.emissive.setHex(0xff0000)
+    },
+  ],
+  [
+    'emission intensity',
+    (m: MeshStandardNodeMaterial) => {
+      m.emissiveIntensity = 0
+    },
+  ],
+  [
+    'glass',
+    (m: MeshStandardNodeMaterial) => {
+      m.userData.isGlass = true
+    },
+  ],
+  [
+    'transparency',
+    (m: MeshStandardNodeMaterial) => {
+      m.transparent = false
+    },
+  ],
+] as const)('real material %s changes cannot reuse a sibling build', (name, change) => {
+  const { renderer, nodes, renderObject } = cacheFixture()
+  shareBatchBuilds(renderer)
+  const material = new MeshStandardNodeMaterial({
+    roughness: 0.8,
+    metalness: 0.1,
+    transparent: name === 'glass' || name === 'transparency',
+    emissive: name === 'emission intensity' ? 0xff0000 : 0,
   })
-  const nodes = {
-    getForRenderCacheKey: (ro: { initialCacheKey: unknown }) => ro.initialCacheKey,
+  const key = nodes.getForRenderCacheKey(renderObject(page(material, 0)))
+  const other = material.clone()
+  change(other)
+  expect(nodes.getForRenderCacheKey(renderObject(page(other, 0)))).not.toBe(key)
+  // Rebuilding the original instance also must not find its older sibling's program.
+  change(material)
+  expect(nodes.getForRenderCacheKey(renderObject(page(material, 0)))).not.toBe(key)
+})
+
+test('sky, emitter layers and glass slots remain distinct even with the same material instance', () => {
+  const { renderer, nodes, renderObject } = cacheFixture()
+  shareBatchBuilds(renderer)
+  const material = new MeshBasicNodeMaterial()
+  const a = page(material, 0)
+  a.layers.set(SCENE_LAYER)
+  const key = nodes.getForRenderCacheKey(renderObject(a))
+  const overlay = page(material, 0)
+  overlay.layers.set(OVERLAY_LAYER)
+  expect(nodes.getForRenderCacheKey(renderObject(overlay))).not.toBe(key)
+  material.userData.daylightSky = true
+  expect(nodes.getForRenderCacheKey(renderObject(page(material, 0)))).not.toBe(key)
+  const glass = new MeshStandardNodeMaterial({ transparent: true })
+  const plain = nodes.getForRenderCacheKey(renderObject(page(glass, 0)))
+  const pane = page(glass, 0)
+  pane.userData.slotId = 'glass'
+  expect(nodes.getForRenderCacheKey(renderObject(pane))).not.toBe(plain)
+  const old = nodes.getForRenderCacheKey(renderObject(page(glass, 0)))
+  glass.needsUpdate = true
+  expect(nodes.getForRenderCacheKey(renderObject(page(glass, 0)))).not.toBe(old)
+})
+
+test('renderer acquisition installs sharing after initialization', async () => {
+  const { renderer, nodes, renderObject } = cacheFixture()
+  const material = new MeshStandardNodeMaterial()
+  // Only device initialization is replaced; real material/cache logic runs through lifecycle.
+  const candidate = {
+    init: async () => {
+      Object.assign(candidate, { _nodes: nodes })
+    },
+    dispose() {},
+    backend: { isWebGLBackend: true },
+    shadowMap: {},
+    setPixelRatio() {},
+    setSize() {},
   }
-  shareBatchBuilds({ _nodes: nodes })
-  const a = renderObject(page(classic, 0))
-  const b = renderObject(page(classic, 10))
-  expect(nodes.getForRenderCacheKey(a)).toBe(nodes.getForRenderCacheKey(b))
-  // And its build reads each page's own textures.
-  const built = build(renderer, b.object)
-  expect(boundTextures(built, a.object)).toContain(a.object._matricesTexture)
+  const managed = await acquireEngineRenderer({
+    canvas: renderer.domElement,
+    gpu: null,
+    probeCanvas: { getContext: () => ({}) },
+    createRenderer: () => candidate as unknown as WebGPURenderer,
+  })
+  try {
+    expect(nodes.getForRenderCacheKey(renderObject(page(material, 0)))).toBe(
+      nodes.getForRenderCacheKey(renderObject(page(material, 10))),
+    )
+  } finally {
+    await managed.dispose()
+  }
 })
 
 test('a batched mesh draws the list three computes for each camera, recomputing only what changed', () => {

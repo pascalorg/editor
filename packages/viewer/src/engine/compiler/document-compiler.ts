@@ -37,9 +37,11 @@ export class DocumentCompiler {
   private readonly dependencies = new Map<string, Set<string>>()
   private readonly dependents = new Map<string, Set<string>>()
   private readonly pending = new Map<AnyNodeId, Set<number> | null>()
+  private readonly fullRebuilds = new Set<AnyNodeId>()
   private readonly shapePreviews = new Set<AnyNodeId>()
   private readonly transientIds = new Set<string>()
   private readonly previewKeys = new Set<string>()
+  private loading = true
   private disposed = false
   private applying = false
   private uploadYield?: () => Promise<void>
@@ -95,6 +97,7 @@ export class DocumentCompiler {
   }
 
   private commit(commit: DocumentCommit): void {
+    this.loading = commit.kind === 'load'
     this.compiler.expectRevision(commit.revision)
     if (commit.kind === 'load' && commit.base.epoch !== commit.revision.epoch) {
       this.inFlight.clear()
@@ -108,6 +111,7 @@ export class DocumentCompiler {
       this.shapePreviews.clear()
       this.transientIds.clear()
       this.rowAddresses.clear()
+      this.fullRebuilds.clear()
       this.pending.clear()
       this.dependencies.clear()
       this.dependents.clear()
@@ -229,7 +233,7 @@ export class DocumentCompiler {
       let rows = requestedRows
       // A main-thread build is one task, so its slice stays small. A worker slice costs the main
       // thread only its upload, and small slices made a 40k-row node a thousand round trips.
-      const slice = capped ? 32 : WORKER_ROW_SLICE
+      const slice = this.compiler.workers ? WORKER_ROW_SLICE : 32
       const sliced =
         node?.type === 'element' &&
         !!node.placements &&
@@ -238,7 +242,8 @@ export class DocumentCompiler {
       if (sliced && rows === null && duringApply) continue
       this.pending.delete(id)
       if (sliced && node?.type === 'element' && node.placements) {
-        if (rows === null) {
+        if (rows === null && !this.loading) this.fullRebuilds.add(id)
+        if (rows === null && this.loading) {
           const keys = this.compiler.identity.nodes.get(id)
           if (keys?.size)
             this.compiler.apply({
@@ -349,21 +354,26 @@ export class DocumentCompiler {
   }
 
   /** Callers during an apply share it: a resolved flush means that publication finished. */
-  flush(budgetMs = 6): Promise<void> {
+  flush(budgetMs = 6, drain = false): Promise<void> {
     if (this.applying && this.activeFlush) {
       // An apply spans several tasks and frames: keep the workers fed meanwhile.
-      const more = this.dispatch(performance.now(), budgetMs, !this.compiler.workers, true)
+      const more = this.dispatch(
+        performance.now(),
+        budgetMs,
+        !this.compiler.workers && this.loading,
+        true,
+      )
       if (more === 'budget') this.schedule()
       return this.activeFlush
     }
-    const flush = this.flushOnce(budgetMs).finally(() => {
+    const flush = this.flushOnce(budgetMs, drain).finally(() => {
       if (this.activeFlush === flush) this.activeFlush = undefined
     })
     this.activeFlush = flush
     return flush
   }
 
-  private async flushOnce(budgetMs: number): Promise<void> {
+  private async flushOnce(budgetMs: number, drain: boolean): Promise<void> {
     if (this.applying) return
     if (!this.pending.size && !this.ready.size) return
     const allowSuspended = this.adapter.continueOnTasks?.() === false
@@ -378,9 +388,14 @@ export class DocumentCompiler {
     }
     const started = performance.now()
     // Without workers every build is synchronous: keep each apply small.
-    const capped = !this.compiler.workers
+    const capped = !this.compiler.workers && this.loading && !drain
     const more = this.dispatch(started, budgetMs, capped)
     if (!this.ready.size) {
+      if (more === 'budget') this.schedule()
+      return
+    }
+    // An edit (including undo) replaces all affected geometry in one publication.
+    if (!this.loading && (this.pending.size || this.inFlight.size)) {
       if (more === 'budget') this.schedule()
       return
     }
@@ -400,11 +415,12 @@ export class DocumentCompiler {
     const builds = new Map<AnyNodeId, CompilerBuild>()
     const errors = new Map<AnyNodeId, unknown>()
     let primitiveCount = 0
-    const limit = capped ? 128 : PUBLISH_PRIMITIVES
+    const limit = this.loading && !drain ? (capped ? 128 : PUBLISH_PRIMITIVES) : Infinity
     for (const [id, result] of this.ready) {
       if (pending.size && primitiveCount + (result.built?.primitives.length ?? 0) > limit) break
       this.ready.delete(id)
-      pending.set(id, result.rows)
+      // Edit slices are prepared incrementally, but replace the old node only at publication.
+      pending.set(id, this.fullRebuilds.delete(id) ? null : result.rows)
       if (result.built) builds.set(id, result.built)
       else errors.set(id, result.error)
       primitiveCount += result.built?.primitives.length ?? 0
@@ -521,6 +537,7 @@ export class DocumentCompiler {
     if ([...before].some(([id, owned]) => owned !== this.compiler.identity.nodes.has(id)))
       this.compiler.notifyOwnership()
     this.preview(false)
+    if (this.pendingCount === 0) this.loading = false
     this.adapter.changed([...pending.keys()])
     if (this.pending.size || this.ready.size) {
       this.schedule()

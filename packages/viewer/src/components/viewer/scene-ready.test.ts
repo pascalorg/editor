@@ -1,6 +1,7 @@
 import { expect, spyOn, test } from 'bun:test'
 import { ElementNode, LevelNode, sceneRegistry, useScene } from '@pascal-app/core'
 import { Group } from 'three'
+import { registerCompiledFrameSync } from '../../lib/compiled-frame-sync'
 import { pendingSceneBuildCount } from './index'
 
 test('scene readiness scans a shared large child list once and follows replaced membership', () => {
@@ -44,5 +45,31 @@ test('scene readiness scans a shared large child list once and follows replaced 
   } finally {
     read.mockRestore()
     sceneRegistry.nodes.delete(level.id)
+  }
+})
+
+test('scene build counts follow each compiler publication without waiting for dirty marks to clear', () => {
+  const original = useScene.getState()
+  const read = spyOn(useScene, 'getState').mockReturnValue({
+    ...original,
+    nodes: {},
+    rootNodeIds: [],
+    dirtyNodes: new Set(),
+  })
+  let remaining = 12
+  const stop = registerCompiledFrameSync({
+    pending: () => remaining,
+    sync() {},
+    settle: async () => {},
+  })
+  try {
+    expect(pendingSceneBuildCount()).toBe(12)
+    remaining = 6
+    expect(pendingSceneBuildCount()).toBe(6)
+    remaining = 0
+    expect(pendingSceneBuildCount()).toBe(0)
+  } finally {
+    stop()
+    read.mockRestore()
   }
 })

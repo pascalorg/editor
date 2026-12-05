@@ -33,6 +33,8 @@ import {
   LevelSystem,
   CompiledNodeChildren as NodeChildren,
   OutlinerSync,
+  pendingCompiledFrameCount,
+  settleCompiledFrames,
   snapLevelsToTruePositions,
   syncCompiledFrames,
   systemViewer as useViewer,
@@ -766,3 +768,72 @@ test('cheap main-thread and worker routing publish identical geometry and materi
     jest.useFakeTimers()
   }
 }, 15000)
+
+test('mounted compiler readiness follows load chunks and capture settlement drains them while paused', async () => {
+  jest.useRealTimers()
+  registerNode(elementRenderDefinition)
+  const children = Array.from({ length: 260 }, (_, i) => `element_capture${i}` as const)
+  const level = LevelNode.parse({ id: 'level_capture', children })
+  const nodes = Object.fromEntries(
+    children.map((id) => [
+      id,
+      ElementNode.parse({
+        id,
+        parentId: level.id,
+        containedIn: level.id,
+        bimClass: 'building-element-proxy',
+        shapeSource: { kind: 'recipe', recipeId: 'pascal:box', version: 1 },
+      }),
+    ]),
+  )
+  useScene.setState({ nodes: { ...nodes, [level.id]: level }, rootNodeIds: [level.id] })
+  const { engine } = await createTestEngine({ paused: true, externalLoop: true })
+  const renderer = await create(<ViewerIsland engine={engine} drivesFrames={false} paused />)
+  try {
+    engine.compiler.workers = undefined
+    expect(pendingCompiledFrameCount()).toBe(260)
+    await act(async () => {
+      await engine.documentCompiler!.flush(Infinity)
+    })
+    expect(pendingCompiledFrameCount()).toBe(132)
+    await act(async () => {
+      await settleCompiledFrames()
+    })
+    expect(pendingCompiledFrameCount()).toBe(0)
+    expect(engine.compiler.identity.nodes.size).toBe(260)
+  } finally {
+    await renderer.unmount()
+    await engine.dispose()
+    jest.useFakeTimers()
+  }
+})
+
+test('synchronous capture flush drains the complete synchronous load', async () => {
+  registerNode(elementRenderDefinition)
+  const children = Array.from({ length: 260 }, (_, i) => `element_sync${i}` as const)
+  const level = LevelNode.parse({ id: 'level_sync', children })
+  const nodes = Object.fromEntries(
+    children.map((id) => [
+      id,
+      ElementNode.parse({
+        id,
+        parentId: level.id,
+        containedIn: level.id,
+        bimClass: 'building-element-proxy',
+        shapeSource: { kind: 'recipe', recipeId: 'pascal:box', version: 1 },
+      }),
+    ]),
+  )
+  useScene.setState({ nodes: { ...nodes, [level.id]: level }, rootNodeIds: [level.id] })
+  const { engine } = await createTestEngine({ paused: true, externalLoop: true })
+  const renderer = await create(<ViewerIsland engine={engine} drivesFrames={false} paused />)
+  try {
+    engine.compiler.workers = undefined
+    syncCompiledFrames()
+    expect(engine.compiler.identity.nodes.size).toBe(260)
+    expect(pendingCompiledFrameCount()).toBe(0)
+  } finally {
+    await renderer.unmount()
+    await engine.dispose()
+  }
+})

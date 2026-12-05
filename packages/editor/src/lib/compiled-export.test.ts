@@ -1,8 +1,14 @@
-import { expect, test } from 'bun:test'
+import { expect, spyOn, test } from 'bun:test'
 import { ElementNode, sceneRegistry, useScene } from '@pascal-app/core'
+import * as viewer from '@pascal-app/viewer'
 import { RenderCompiler } from '@pascal-app/viewer/engine'
 import { Box3, BoxGeometry, Group, Matrix4, Mesh, MeshStandardMaterial, Scene } from 'three'
-import { prepareSceneForExport, prepareSceneForExportAsync } from './glb-export'
+import {
+  preparePortableSceneFromViewer,
+  prepareSceneForExport,
+  prepareSceneForExportAsync,
+  waitForExportGeometry,
+} from './glb-export'
 
 test.each(['sync', 'async'] as const)(
   '%s export/bake contains compiled placements exactly once with semantic identity',
@@ -80,3 +86,58 @@ test.each(['sync', 'async'] as const)(
     }
   },
 )
+
+test.each(['async', 'portable', 'geometry-wait'] as const)(
+  '%s export waits for all compiler publications',
+  async (mode) => {
+    let pending = 3
+    const source = new Group()
+    const stop = mockCompilation({
+      pending: () => pending,
+      sync: () => {
+        expect(pending).toBe(0)
+      },
+      settle: async () => {
+        while (pending) {
+          await Promise.resolve()
+          source.add(new Mesh(new BoxGeometry(), new MeshStandardMaterial()))
+          pending--
+        }
+      },
+    })
+    try {
+      if (mode === 'geometry-wait') await waitForExportGeometry({}, {}, 1)
+      else {
+        const exported = await (mode === 'async'
+          ? prepareSceneForExportAsync
+          : preparePortableSceneFromViewer)(source, {})
+        expect(exported.scene.children).toHaveLength(3)
+        exported.dispose()
+      }
+      expect(pending).toBe(0)
+    } finally {
+      stop()
+    }
+  },
+)
+
+test('a synchronous export refuses an unfinished compiler scene', () => {
+  const stop = mockCompilation({ pending: () => 1, sync() {}, settle: async () => {} })
+  try {
+    expect(() => prepareSceneForExport(new Group(), {})).toThrow('compilation must finish')
+  } finally {
+    stop()
+  }
+})
+
+function mockCompilation(frames: { pending(): number; sync(): void; settle(): Promise<void> }) {
+  const pending = spyOn(viewer, 'pendingCompiledFrameCount').mockImplementation(frames.pending)
+  const settle = spyOn(viewer, 'settleCompiledFrames').mockImplementation(async () => {
+    await frames.settle()
+    frames.sync()
+  })
+  return () => {
+    pending.mockRestore()
+    settle.mockRestore()
+  }
+}

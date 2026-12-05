@@ -1,4 +1,4 @@
-import type { BatchedMesh, BufferGeometry, DataTexture, Texture } from 'three'
+import type { BatchedMesh, BufferGeometry, DataTexture, Material, Texture } from 'three'
 import {
   batchColor,
   batchIndirectIndex,
@@ -22,6 +22,7 @@ import {
   vec3,
 } from 'three/tsl'
 import { DataTexture as DataTextureClass, NodeMaterial, TextureNode } from 'three/webgpu'
+import { SCENE_LAYER } from './layers'
 
 /**
  * Shader builds shared by every BatchedMesh of one material and pass.
@@ -359,7 +360,7 @@ type RenderObjectLike = {
   renderer?: { library?: MaterialLibrary }
   object: BatchInternals
   geometry: BufferGeometry
-  material: unknown
+  material: Material
   initialCacheKey: unknown
   getCacheKey(): unknown
 }
@@ -376,7 +377,30 @@ function sharedCacheKey(renderObject: RenderObjectLike): unknown {
   matrices.uuid = 'pascal:batch-matrices'
   if (colors) colors.uuid = 'pascal:batch-colors'
   try {
-    return renderObject.getCacheKey()
+    const material = renderObject.material as Material & {
+      roughness?: number
+      metalness?: number
+      emissive?: { getHex(): number }
+      emissiveIntensity?: number
+    }
+    // Material identity preserves custom node inputs. The remaining values distinguish
+    // rebuilds of that same instance and object-dependent daylight branches three omits.
+    return JSON.stringify([
+      renderObject.getCacheKey(),
+      material.uuid,
+      material.version,
+      material.roughness,
+      material.metalness,
+      material.emissive?.getHex(),
+      material.emissiveIntensity,
+      material.transparent,
+      material.name,
+      material.userData.isGlass,
+      material.userData.daylightSky,
+      material.userData.editorHighlight,
+      renderObject.object.userData.slotId === 'glass',
+      renderObject.object.layers.isEnabled(SCENE_LAYER),
+    ])
   } finally {
     matrices.uuid = matricesUuid
     if (colors) colors.uuid = colorsUuid!

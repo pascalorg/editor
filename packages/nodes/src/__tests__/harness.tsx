@@ -377,5 +377,9 @@ export { NodeRenderer as CompiledNodeRenderer } from '../../../viewer/src/compon
 export { createTestEngine } from '../../../viewer/src/components/viewer/__tests__/test-engine'
 export { OutlinerSync } from '../../../viewer/src/components/viewer/selection-manager'
 export { ViewerIsland } from '../../../viewer/src/components/viewer/viewer-island'
-export { syncCompiledFrames } from '../../../viewer/src/lib/compiled-frame-sync'
+export {
+  pendingCompiledFrameCount,
+  settleCompiledFrames,
+  syncCompiledFrames,
+} from '../../../viewer/src/lib/compiled-frame-sync'
 export { snapLevelsToTruePositions } from '../../../viewer/src/systems/level/level-utils'

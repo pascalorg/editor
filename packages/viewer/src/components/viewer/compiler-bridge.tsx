@@ -37,7 +37,7 @@ import {
   WORKER_MAX_PENDING,
 } from '../../lib/geometry-workers'
 import { registerMaterialCacheCleanup } from '../../lib/materials'
-import { pendingSceneWork } from '../../lib/perf-pending-work'
+import { pendingPerfWork } from '../../lib/perf-pending-work'
 import { materialForGeometrySlot } from '../../lib/plain-geometry'
 import { markPureRaycast } from '../../lib/pure-raycast'
 import { sceneMaskIgnoring } from '../../lib/scene-visibility'
@@ -583,14 +583,20 @@ export function CompilerBridge({ engine }: { engine: ViewerEngine }) {
       }
       engine.compiler.syncFrames(changedStoreys)
     }
-    const pending = pendingSceneWork('compiler')
+    const pending = pendingPerfWork('compiler')
     const sync = engine.onFrame('compile', () => {
       syncFrames()
       pending.set((engine.documentCompiler?.pendingCount ?? 0) > 0)
     })
-    const stopSync = registerCompiledFrameSync(() => {
-      engine.documentCompiler?.flush()
-      syncFrames()
+    const stopSync = registerCompiledFrameSync({
+      pending: () => engine.documentCompiler?.pendingCount ?? 0,
+      settle: async () => {
+        await engine.documentCompiler?.settle()
+      },
+      sync: () => {
+        void engine.documentCompiler?.flush(Infinity, true)
+        syncFrames()
+      },
     })
     let hasFloorLifts = document.byKind('slab').length > 0
     const eligibility = document.subscribe((commit) => {

@@ -318,7 +318,10 @@ function heldFixture(count = 2) {
       builds++
       const built: CompilerBuild = {
         dependencies: ['material:mat_hold', 'level_hold', 'element_host'],
-        primitives: (rows ?? [0]).map((i) => ({
+        primitives: (
+          rows ??
+          (node.type === 'element' && node.placements ? [...node.placements.rows.keys()] : [0])
+        ).map((i) => ({
           key: `${node.id}#${i}`,
           address: `${node.id}#${i}`,
           nodeId: node.id,
@@ -462,6 +465,7 @@ test('worker row slices merge into one publication without lost placements', asy
         },
       }),
     )
+    f.doc.load(f.doc.snapshot())
     await f.adapter.flush(Infinity)
     expect(f.releases).toHaveLength(3)
     for (const release of f.releases.splice(0)) release()
@@ -489,6 +493,7 @@ test('a large load publishes in parts, each a bounded synchronous step', async (
           placements: { generator: { kind: 'explicit' }, rows },
         })
     })
+    f.doc.load(f.doc.snapshot())
     const published: number[] = []
     const applyAsync = f.compiler.applyAsync.bind(f.compiler)
     f.compiler.applyAsync = (patch, ...rest) => {
@@ -558,6 +563,121 @@ test('load during publication never requeues the previous epoch and apply errors
     await f.adapter.settle()
     expect(f.compiler.identity.nodes.has('element_new')).toBe(true)
   } finally {
+    f.dispose()
+  }
+})
+
+for (const workers of [true, false]) {
+  test(`large edits and undo publish atomically (workers: ${workers})`, async () => {
+    const f = heldFixture(4)
+    try {
+      if (!workers) f.compiler.workers = undefined
+      f.immediate()
+      f.pause()
+      await f.adapter.settle()
+      const published: number[] = []
+      const apply = f.compiler.apply.bind(f.compiler)
+      const applyAsync = f.compiler.applyAsync.bind(f.compiler)
+      if (workers)
+        f.compiler.applyAsync = (patch, ...rest) => {
+          published.push(patch.upsert.length)
+          return applyAsync(patch, ...rest)
+        }
+      else
+        f.compiler.apply = (patch) => {
+          published.push(patch.upsert.length)
+          return apply(patch)
+        }
+      const rows = Array.from({ length: 2000 }, (_, i) => ({
+        placementId: `${i}`,
+        pose: [0, 0, 0, 0, 0, 0],
+      }))
+      f.doc.transact(meta, (tx) => {
+        for (let i = 0; i < 4; i++)
+          tx.updateNode(`element_hold${i}` as never, {
+            placements: { generator: { kind: 'explicit' }, rows },
+          })
+      })
+      await f.adapter.flush(Infinity)
+      expect(published).toEqual([8000])
+      expect(f.compiler.identity.slots.size).toBe(8000)
+      f.doc.transact(meta, (tx) => {
+        for (let i = 0; i < 4; i++)
+          tx.updateNode(`element_hold${i}` as never, {
+            placements: { generator: { kind: 'explicit' }, rows: rows.slice(0, 1000) },
+          })
+      })
+      await f.adapter.settle()
+      expect(f.compiler.identity.slots.size).toBe(4000)
+      published.length = 0
+      f.doc.history.undo()
+      await f.adapter.flush(Infinity)
+      expect(published).toEqual([8000])
+    } finally {
+      f.dispose()
+    }
+  })
+}
+
+test('an edit holds old geometry until every async build finishes', async () => {
+  const f = heldFixture()
+  const now = performance.now
+  let time = now.call(performance)
+  performance.now = () => time
+  try {
+    await f.adapter.flush(Infinity)
+    for (const release of f.releases.splice(0)) release()
+    await f.adapter.settle()
+    const original = [...f.compiler.identity.slots.values()].map((s) => s.primitive)
+    f.doc.transact(meta, (tx) => {
+      tx.updateNode('element_hold0', { position: [5, 0, 0] })
+      tx.updateNode('element_hold1', { position: [5, 0, 0] })
+    })
+    await f.adapter.flush(Infinity)
+    f.releases.shift()!()
+    await Promise.resolve()
+    time += 650
+    await f.adapter.flush(Infinity)
+    expect([...f.compiler.identity.slots.values()].map((s) => s.primitive)).toEqual(original)
+    f.releases.shift()!()
+    await f.adapter.settle()
+    expect([...f.compiler.identity.slots.values()].map((s) => s.primitive)).not.toEqual(original)
+  } finally {
+    performance.now = now
+    f.dispose()
+  }
+})
+
+test('remaining load chunks retain the elapsed batch deadline while another build is pending', async () => {
+  const f = heldFixture(4)
+  const now = performance.now
+  let time = now.call(performance)
+  performance.now = () => time
+  try {
+    const rows = Array.from({ length: 2000 }, (_, i) => ({
+      placementId: `${i}`,
+      pose: [0, 0, 0, 0, 0, 0],
+    }))
+    f.doc.transact(meta, (tx) => {
+      for (let i = 0; i < 4; i++)
+        tx.updateNode(`element_hold${i}` as never, {
+          placements: { generator: { kind: 'explicit' }, rows },
+        })
+    })
+    f.doc.load(f.doc.snapshot())
+    await f.adapter.flush(Infinity)
+    // Every node finishes three slices; the final slices still hold the batching window open.
+    for (const release of f.releases.splice(0, 12)) release()
+    await Promise.resolve()
+    await f.adapter.flush(Infinity)
+    expect(f.compiler.identity.slots.size).toBe(0)
+    time += 601
+    await f.adapter.flush(Infinity)
+    expect(f.compiler.identity.slots.size).toBe(3072)
+    await f.adapter.flush(Infinity)
+    expect(f.compiler.identity.slots.size).toBe(6144)
+  } finally {
+    performance.now = now
     f.dispose()
   }
 })

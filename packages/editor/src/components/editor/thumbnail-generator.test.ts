@@ -1,4 +1,4 @@
-import { afterEach, beforeEach, describe, expect, test } from 'bun:test'
+import { afterEach, beforeEach, describe, expect, spyOn, test } from 'bun:test'
 import {
   type AnyNode,
   type AnyNodeId,
@@ -18,6 +18,7 @@ import {
   SlabNode,
   WallNode,
 } from '@pascal-app/core/schema'
+import * as viewer from '@pascal-app/viewer'
 import {
   groundWindowBoxNow,
   hideFromScene,
@@ -26,6 +27,8 @@ import {
   setGroundWindow,
   useViewer,
 } from '@pascal-app/viewer'
+import { create } from '@react-three/test-renderer'
+import { createElement } from 'react'
 import {
   Group,
   Layers,
@@ -53,7 +56,9 @@ import {
   presentFinished,
   presentWhileCapturing,
   pumpFrames,
+  ThumbnailGenerator,
   tileGrid,
+  untilSceneBuilt,
 } from './thumbnail-generator'
 
 type FakeCanvas = { width: number; height: number; style: Record<string, string> }
@@ -684,4 +689,131 @@ describe('what a capture leaves out', () => {
       }),
     ).toContain('scan')
   })
+})
+
+test('capture waits across slow compiler chunks without mistaking them for a stalled scene', async () => {
+  const previous = useScene.getState()
+  useScene.setState({ nodes: {}, rootNodeIds: [], dirtyNodes: new Set() })
+  const now = performance.now
+  let time = now.call(performance)
+  performance.now = () => time
+  let pending = 3
+  const counts: number[] = []
+  const stop = mockCompilation({
+    pending: () => pending,
+    sync: () => {
+      expect(pending).toBe(0)
+    },
+    settle: async () => {
+      while (pending) {
+        time += 16_000
+        await Promise.resolve()
+        counts.push(--pending)
+      }
+    },
+  })
+  try {
+    expect(await untilSceneBuilt()).toBe(0)
+    expect(counts).toEqual([2, 1, 0])
+  } finally {
+    stop()
+    performance.now = now
+    useScene.setState(previous, true)
+  }
+})
+
+test('a failed compiler settlement prevents capture', async () => {
+  const stop = mockCompilation({
+    pending: () => 1,
+    sync: () => {},
+    settle: async () => {
+      throw new Error('worker failed')
+    },
+  })
+  try {
+    await expect(untilSceneBuilt()).rejects.toThrow('worker failed')
+  } finally {
+    stop()
+  }
+})
+
+function mockCompilation(frames: { pending(): number; sync(): void; settle(): Promise<void> }) {
+  const pending = spyOn(viewer, 'pendingCompiledFrameCount').mockImplementation(frames.pending)
+  const settle = spyOn(viewer, 'settleCompiledFrames').mockImplementation(async () => {
+    await frames.settle()
+    frames.sync()
+  })
+  return () => {
+    pending.mockRestore()
+    settle.mockRestore()
+  }
+}
+
+test.each([
+  { captureMode: 'standard' as const },
+  { captureMode: 'viewport' as const },
+  { captureMode: 'area' as const },
+  { snapLevels: true },
+  {
+    ortho: {
+      position: [3, 3, 3] as [number, number, number],
+      target: [0, 0, 0] as [number, number, number],
+      viewWidth: 10,
+    },
+  },
+  {
+    perspective: {
+      position: [3, 3, 3] as [number, number, number],
+      target: [0, 0, 0] as [number, number, number],
+      fov: 35,
+    },
+  },
+])('thumbnail request %j refuses capture before compiler settlement', async (options) => {
+  const previousWindow = globalThis.window
+  const previousDocument = globalThis.document
+  const previousRaf = globalThis.requestAnimationFrame
+  const previousCancel = globalThis.cancelAnimationFrame
+  Object.assign(globalThis, { requestAnimationFrame: () => 0, cancelAnimationFrame() {} })
+  Object.assign(globalThis, {
+    window: { requestAnimationFrame: () => 0, cancelAnimationFrame() {} },
+    document: undefined,
+  })
+  const pipeline = spyOn(viewer, 'createSnapshotPipeline').mockResolvedValue(null)
+  const settle = spyOn(viewer, 'settleCompiledFrames').mockRejectedValue(
+    new Error('pending compiler sentinel'),
+  )
+  const failures: unknown[] = []
+  const failed = (failure: unknown) => {
+    failures.push(failure)
+  }
+  emitter.on('snapshot:capture-failed', failed)
+  const renderer = await create(
+    createElement(ThumbnailGenerator, {
+      onThumbnailCapture: () => {
+        throw new Error('captured incomplete scene')
+      },
+    }),
+  )
+  try {
+    emitter.emit('camera-controls:generate-thumbnail', {
+      projectId: 'test',
+      requestId: 'compiler-wait',
+      ...options,
+    })
+    // The request queue and failure delivery are promise-based; no frame or real timer is needed.
+    for (let i = 0; i < 30 && !failures.length; i++) await Promise.resolve()
+    expect(settle).toHaveBeenCalledTimes(1)
+    expect(failures).toEqual([expect.objectContaining({ error: 'pending compiler sentinel' })])
+  } finally {
+    await renderer.unmount()
+    emitter.off('snapshot:capture-failed', failed)
+    pipeline.mockRestore()
+    settle.mockRestore()
+    Object.assign(globalThis, {
+      window: previousWindow,
+      document: previousDocument,
+      requestAnimationFrame: previousRaf,
+      cancelAnimationFrame: previousCancel,
+    })
+  }
 })

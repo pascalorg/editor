@@ -26,11 +26,13 @@ import {
   decorateProceduralEmission,
   getPascalTextureRef,
   isViewerPresentationTextureBorrowed,
+  pendingCompiledFrameCount,
   poseDoorMovingParts,
   poseWindowMovingParts,
   repairDeferredWallTJunctions,
   restoreWindowRollerShutter,
   SCENE_LAYER,
+  settleCompiledFrames,
   snapLevelsToTruePositions,
   type ViewerPresentationContribution,
   viewerPresentationRegistry,
@@ -250,6 +252,7 @@ export async function waitForExportGeometry(
   scope: ExportGeometryScope = {},
   timeoutMs = 10_000,
 ): Promise<void> {
+  await settleCompiledFrames()
   const deadline = Date.now() + timeoutMs
   await nextFramesOrTimeout(Math.min(500, timeoutMs))
   while (nodesAwaitingExportGeometry(nodes, scope).length > 0) {
@@ -365,6 +368,7 @@ export async function preparePortableSceneFromViewer(
   options: GlbExportOptions = {},
   format: 'glb' | 'usdz' = 'glb',
 ): Promise<GlbExport> {
+  await settleCompiledFrames()
   emitter.emit('thumbnail:before-capture', undefined)
   const restoreLevels = snapLevelsToTruePositions()
   let preparation: SceneExportPreparation
@@ -467,6 +471,7 @@ export async function prepareSceneForExportAsync(
   nodes: Record<string, AnyNode>,
   options: GlbExportOptions = {},
 ): Promise<GlbExport> {
+  await settleCompiledFrames()
   const preparation = startSceneExportPreparation(source, nodes, {
     ...options,
     purpose: options.purpose ?? 'portable',
@@ -479,6 +484,8 @@ function startSceneExportPreparation(
   inputNodes: Record<string, AnyNode>,
   options: GlbExportOptions,
 ): SceneExportPreparation {
+  if (pendingCompiledFrameCount() > 0)
+    throw new Error('Scene compilation must finish before exporting.')
   const nodes = structuredClone(inputNodes)
   const registryEntries = Array.from(sceneRegistry.nodes.entries())
   const excludedNodeTypes = new Set(options.excludedNodeTypes)
