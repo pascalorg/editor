@@ -153,6 +153,8 @@ describe('standalone history source invalidation', () => {
       }
     `)
     },
+    // The probe imports the wall system in a fresh process, which takes several seconds on CI runners.
+    30_000,
   )
 
   test('opening reparent dirties old and new walls on undo and redo', () => {

@@ -38,6 +38,23 @@ const part: PlainMeshPart = {
 }
 /** Layouts below were written for 32 m cells; positions scale with the cell size. */
 const S = COMPILER_CELL_SIZE / 32
+
+/**
+ * Time budgets are set on the reference machine, where this loop takes about 3.5 ms. A slower host
+ * (shared CI runners) scales every budget by how much slower it runs the same matrix work.
+ */
+const hostSlowdown = (() => {
+  const a = new Matrix4(),
+    b = new Matrix4().makeRotationY(0.1),
+    runs: number[] = []
+  for (let r = 0; r < 7; r++) {
+    const started = performance.now()
+    for (let i = 0; i < 400_000; i++) a.multiply(b)
+    runs.push(performance.now() - started)
+  }
+  return Math.max(1, runs.sort((x, y) => x - y)[3]! / 3.5)
+})()
+const budget = (ms: number) => ms * hostSlowdown
 function entry(index: number, x = index * 2): CompilerPrimitive {
   const address = `element_table#row_${index}/body`
   return {
@@ -195,8 +212,8 @@ test('10k placements and 50k elements keep edits and drag work bounded', () => {
         dragP95CpuMs: drags[23],
       }),
     )
-    expect(edits[23]!).toBeLessThan(4)
-    expect(drags[23]!).toBeLessThan(1)
+    expect(edits[23]!).toBeLessThan(budget(4))
+    expect(drags[23]!).toBeLessThan(budget(1))
     c.clear()
   }
 }, 30_000)
@@ -706,7 +723,7 @@ test('a daylight glass scan over 50k compiled parts fits in a frame', async () =
       times.push(performance.now() - started)
     }
     expect(glass.userData.isGlass).toBe(true)
-    expect(times.sort((a, b) => a - b)[3]).toBeLessThan(8)
+    expect(times.sort((a, b) => a - b)[3]).toBeLessThan(budget(8))
   } finally {
     c.clear()
     glass.dispose()
