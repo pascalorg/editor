@@ -288,6 +288,13 @@ export const PerfMonitor = () => {
           behindCamera: v.z > 1,
         }
       },
+      /** A node's registered world matrix (column-major), so probes need no scene-graph search. */
+      nodeMatrixWorld(nodeId: string): number[] | null {
+        const object = sceneRegistry.nodes.get(nodeId)
+        if (!object) return null
+        object.updateWorldMatrix(true, false)
+        return object.matrixWorld.toArray()
+      },
     }
     ;(window as any).__pascalPerf = probe
     return () => {
