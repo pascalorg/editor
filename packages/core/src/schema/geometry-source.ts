@@ -6,14 +6,18 @@ export const GEOMETRY_SCRIPT_MAX_BYTES = 48 * 1024
 /** The manifest rides inline in the node; the compiler keeps it under this. */
 export const GEOMETRY_MANIFEST_MAX_BYTES = 24 * 1024
 
-/** A three.js module (`export default function build`) or a Blender `bpy` module (`def build(params)`). */
-export const GeometryScriptLanguage = z.enum(['three', 'bpy'])
+/**
+ * A three.js module (`export default function build`), a Blender `bpy` module
+ * (`def build(params)`), or a Forma-Pipe (`forma`) module.
+ */
+export const GeometryScriptLanguage = z.enum(['three', 'bpy', 'forma'])
 export type GeometryScriptLanguage = z.infer<typeof GeometryScriptLanguage>
 
 /** The artifact type each language's module text is stored as. */
 export const GEOMETRY_SCRIPT_MIME_TYPES = {
   three: 'text/javascript',
   bpy: 'text/x-python',
+  forma: 'text/x-forma',
 } as const satisfies Record<GeometryScriptLanguage, string>
 
 export const isGeometryScriptMimeType = (mimeType: string) =>
