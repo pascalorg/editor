@@ -125,6 +125,7 @@ export function CompilerBridge({ engine }: { engine: ViewerEngine }) {
         ? undefined
         : connectGeometryWorkers(document, () => engine.requestFrame('geometry-worker'))
     engine.compiler.workers = geometryWorkers?.pool
+    engine.compiler.onShadowsChanged = () => engine.invalidateShadows()
     const disconnectRegistry = engine.compiler.connectRegistry(sceneRegistry)
     let disposed = false
     let appearanceVersion = 0
@@ -518,7 +519,9 @@ export function CompilerBridge({ engine }: { engine: ViewerEngine }) {
           )
             scene.clearDirty(id)
         }
-        engine.invalidateShadows()
+        // A publication that moved parts between pages without changing any shadow (a paint)
+        // keeps the cached maps.
+        if (engine.compiler.takeShadowChange()) engine.invalidateShadows()
         useViewer.getState().bumpGeometryRevision()
       },
     })
@@ -615,6 +618,7 @@ export function CompilerBridge({ engine }: { engine: ViewerEngine }) {
       plainRequests.clear()
       geometryWorkers?.dispose()
       engine.compiler.workers = undefined
+      engine.compiler.onShadowsChanged = undefined
       for (const pool of workers.values()) pool.dispose()
       clearAssets()
       builtFrames.clear()

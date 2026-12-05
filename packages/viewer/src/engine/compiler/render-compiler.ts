@@ -67,6 +67,38 @@ function bounds(part: PlainMeshPart, matrix: Matrix4): Box3 {
     new Vector3(...part.bounds.slice(3)),
   ).applyMatrix4(matrix)
 }
+const shadowIds = new WeakMap<object, number>()
+let nextShadowId = 1
+const shadowId = (value: unknown) => {
+  if (!value || typeof value !== 'object') return 0
+  let id = shadowIds.get(value)
+  if (!id) {
+    id = nextShadowId++
+    shadowIds.set(value, id)
+  }
+  return id
+}
+/** What one compiled part contributes to a shadow map. */
+function shadowState(entry: CompilerPrimitive): string {
+  const m = entry.material as Material & Record<string, unknown>
+  const casts = (entry.part.castShadow ?? false) && materialCastsShadow(entry.material)
+  if (!casts) return 'none'
+  return [
+    entry.storeyId,
+    entry.geometryHash,
+    entry.part.visible !== false,
+    entry.matrix.elements.join(','),
+    m.side,
+    m.shadowSide,
+    m.alphaTest,
+    shadowId(m.alphaMap),
+    m.alphaTest ? shadowId(m.map) : 0,
+    shadowId(m.positionNode),
+    shadowId(m.castShadowNode),
+    shadowId(m.maskShadowNode),
+    shadowId(m.castShadowPositionNode),
+  ].join('|')
+}
 /** Whether two materials draw the same shadow-map depth for one geometry. */
 function sameShadow(a: Material, b: Material): boolean {
   if (a === b) return true
@@ -154,6 +186,18 @@ export class RenderCompiler {
   readonly cells = new Map<string, Cell>()
   readonly pages = new Map<number, Page>()
   readonly stats = { rebuiltPages: 0, matrixWrites: 0, rejectedResults: 0 }
+  /**
+   * Called when compiled geometry changes what shadow maps hold outside a publication (visibility
+   * and layer changes). Pages are shadow-neutral to the frame walk, so the compiler reports them.
+   */
+  onShadowsChanged?: () => void
+  private shadowChange = true
+  /** Whether a publication since the last call changed what shadow maps hold; resets. */
+  takeShadowChange(): boolean {
+    const changed = this.shadowChange
+    this.shadowChange = false
+    return changed
+  }
   private readonly unusedShapes = new Set<string>()
   private readonly shapes = new Map<string, Shape>()
   private readonly buckets = new Map<string, Set<number>>()
@@ -307,6 +351,8 @@ export class RenderCompiler {
       compilerMerged: !!merged,
       compilerPage: true,
       pascalExport: 'strip',
+      // The compiler reports its pages' shadow changes itself (`onShadowsChanged`, publication).
+      shadowNeutral: true,
     }
     const pageBounds = new Box3()
     const geometries = new Map<string, number>()
@@ -615,6 +661,7 @@ export class RenderCompiler {
     changed: Map<number, Map<string, CompilerPrimitive>>,
     replacements: Map<number, Page>,
   ): boolean {
+    if (!this.publicationShadowNeutral(changed, replacements)) this.shadowChange = true
     const affectedNodes = new Set<string>()
     const proxies = new Map<string, Mesh>()
     for (const id of changed.keys()) {
@@ -682,6 +729,31 @@ export class RenderCompiler {
     return true
   }
 
+  /**
+   * Whether replacing these pages leaves every shadow as it was: the same parts at the same
+   * poses, casting through materials that draw the same shadow depth (a paint that moves a node
+   * to another material's page).
+   */
+  private publicationShadowNeutral(
+    changed: Map<number, Map<string, CompilerPrimitive>>,
+    replacements: Map<number, Page>,
+  ): boolean {
+    const states = new Map<string, number>()
+    const count = (entry: CompilerPrimitive, delta: number) => {
+      const state = shadowState(entry)
+      const next = (states.get(state) ?? 0) + delta
+      if (next) states.set(state, next)
+      else states.delete(state)
+    }
+    for (const id of changed.keys()) {
+      const old = this.pages.get(id)
+      if (old) for (const entry of old.entries.values()) count(entry, -1)
+    }
+    for (const page of replacements.values())
+      for (const entry of page.entries.values()) count(entry, 1)
+    return states.size === 0
+  }
+
   /** Transient poses change only matrix textures. Page membership stays fixed until commit. */
   preview(key: string, matrix: Matrix4 | null): void {
     const slot = this.identity.slots.get(key)
@@ -729,6 +801,7 @@ export class RenderCompiler {
     const next = { ...previous, ...state }
     if (next.visible === previous?.visible && next.mask === previous?.mask) return
     states.set(id, next)
+    this.onShadowsChanged?.()
     if (scope === 'storey') {
       const group = this.storeys.get(id)
       if (group) group.visible = next.visible !== false
@@ -830,6 +903,7 @@ export class RenderCompiler {
     } else if (!page.ranges) {
       page.mesh.matrix.copy(this.cellMatrix(page.cell, pose))
       page.mesh.matrixWorldNeedsUpdate = true
+      if (page.mesh.visible !== (!split && visible)) this.onShadowsChanged?.()
       page.mesh.visible = !split && visible
     }
     page.bounds.union(bounds(entry.part, pose))

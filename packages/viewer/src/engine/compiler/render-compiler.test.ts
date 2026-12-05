@@ -927,3 +927,46 @@ test('a tint on a compiled slot keeps cached shadow maps; an override that chang
     twoSided.dispose()
   }
 })
+
+test('a paint that moves a part to another page keeps cached shadow maps when its shadow is unchanged', () => {
+  const c = compiler()
+  const scene = new Scene()
+  const sun = new DirectionalLight(0xffffff, 1)
+  sun.castShadow = true
+  sun.shadow.autoUpdate = false
+  scene.add(sun, sun.target, c.root)
+  const frame = () =>
+    renderWithSceneMatrices(scene, () => {
+      const drew = sun.shadow.needsUpdate
+      sun.shadow.needsUpdate = false
+      return drew
+    })
+  const red = material.clone()
+  red.color.set(0xff0000)
+  const glass = material.clone()
+  glass.transparent = true
+  glass.opacity = 0.2
+  try {
+    c.apply({ revision, upsert: [entry(0), entry(1), entry(2)] })
+    expect(c.takeShadowChange()).toBe(true)
+    for (let i = 0; i <= SHADOW_SETTLE_FRAMES; i++) frame()
+    // Painted red: a new page for the part, the same shadow.
+    c.apply({ revision, upsert: [{ ...entry(1), material: red }] })
+    expect(c.takeShadowChange()).toBe(false)
+    expect(frame()).toBe(false)
+    // Painted glass, it stops casting; moved, it casts elsewhere.
+    c.apply({ revision, upsert: [{ ...entry(1), material: glass }] })
+    expect(c.takeShadowChange()).toBe(true)
+    c.apply({ revision, upsert: [{ ...entry(2), matrix: new Matrix4().makeTranslation(9, 0, 0) }] })
+    expect(c.takeShadowChange()).toBe(true)
+    // Hiding a node changes the maps too, reported through the hook.
+    let reported = 0
+    c.onShadowsChanged = () => reported++
+    c.setVisibility('node', 'element_table', { visible: false })
+    expect(reported).toBeGreaterThan(0)
+  } finally {
+    c.clear()
+    red.dispose()
+    glass.dispose()
+  }
+})

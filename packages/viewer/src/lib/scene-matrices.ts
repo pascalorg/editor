@@ -183,6 +183,7 @@ type Walk = {
 }
 
 function update(object: Object3D, force: boolean, walk: Walk): number {
+  const ancestorMoved = force
   const memo = memoOf(object)
   if (memo.custom) {
     // A skinned caster animates inside its own update: its shadow cannot be cached.
@@ -240,6 +241,9 @@ function update(object: Object3D, force: boolean, walk: Walk): number {
       walk.casters++
       if (changed || memo.geometry !== caster.geometry) walk.sceneChanged = true
       memo.geometry = caster.geometry
+    } else if (caster.isMesh && caster.castShadow && ancestorMoved) {
+      // A shadow-neutral mesh still moves with its ancestors.
+      walk.sceneChanged = true
     }
     const light = object as ShadowLight
     if (light.isLight && light.castShadow && light.shadow) {
