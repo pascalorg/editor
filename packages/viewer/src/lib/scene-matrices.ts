@@ -207,9 +207,12 @@ function update(object: Object3D, force: boolean, walk: Walk): number {
   } else if (matrixChanged(object.matrix, memo.local)) {
     changed = true
   }
+  // A shadow-neutral mesh stands in for geometry already in the shadow map at the same pose
+  // (a compiled slot's tint or paint preview): showing, hiding or adding it changes no shadow.
+  const neutral = object.userData.shadowNeutral === true
   if (memo.visible !== object.visible) {
     memo.visible = object.visible
-    walk.sceneChanged = true
+    if (!neutral) walk.sceneChanged = true
   }
   // A set-aside subtree that has not itself moved holds what it held; what is inside changes
   // drawability only through a mask or child event, which forces a full walk.
@@ -233,7 +236,7 @@ function update(object: Object3D, force: boolean, walk: Walk): number {
     if (mask & COLOR_LAYERS) all |= COLOR
     if (mask & SHADOW_LAYERS) all |= SHADOW
     const caster = object as Caster
-    if (caster.isMesh && caster.castShadow) {
+    if (caster.isMesh && caster.castShadow && !neutral) {
       walk.casters++
       if (changed || memo.geometry !== caster.geometry) walk.sceneChanged = true
       memo.geometry = caster.geometry

@@ -67,6 +67,23 @@ function bounds(part: PlainMeshPart, matrix: Matrix4): Box3 {
     new Vector3(...part.bounds.slice(3)),
   ).applyMatrix4(matrix)
 }
+/** Whether two materials draw the same shadow-map depth for one geometry. */
+function sameShadow(a: Material, b: Material): boolean {
+  if (a === b) return true
+  const x = a as Material & Record<string, unknown>,
+    y = b as Material & Record<string, unknown>
+  return (
+    a.side === b.side &&
+    a.shadowSide === b.shadowSide &&
+    a.alphaTest === b.alphaTest &&
+    x.alphaMap === y.alphaMap &&
+    (a.alphaTest === 0 || x.map === y.map) &&
+    x.positionNode === y.positionNode &&
+    x.castShadowNode === y.castShadowNode &&
+    x.maskShadowNode === y.maskShadowNode &&
+    x.castShadowPositionNode === y.castShadowPositionNode
+  )
+}
 function separate(entry: CompilerPrimitive): boolean {
   return !!(
     entry.animated ||
@@ -793,6 +810,15 @@ export class RenderCompiler {
       preview.mesh.visible = visible
       preview.mesh.layers.mask = mask
       preview.mesh.castShadow = (entry.part.castShadow ?? false) && materialCastsShadow(material)
+      // A tint or paint preview at the slot's own pose draws the shadow its page instance drew:
+      // cached shadow maps need no redraw for it (scene-matrices.ts).
+      preview.mesh.userData.shadowNeutral =
+        visible &&
+        !this.previews.has(key) &&
+        mask === page.mesh.layers.mask &&
+        preview.mesh.castShadow ===
+          ((entry.part.castShadow ?? false) && materialCastsShadow(entry.material)) &&
+        sameShadow(material, entry.material)
       preview.mesh.receiveShadow = page.mesh.receiveShadow
       preview.mesh.setMatrixAt(0, this.cellMatrix(page.cell, pose))
       preview.mesh.instanceMatrix.needsUpdate = true

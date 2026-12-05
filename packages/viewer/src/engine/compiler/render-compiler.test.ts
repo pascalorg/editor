@@ -6,6 +6,7 @@ import {
   Box3,
   BoxGeometry,
   DirectionalLight,
+  DoubleSide,
   Frustum,
   Group,
   Matrix4,
@@ -13,8 +14,11 @@ import {
   OrthographicCamera,
   PointLight,
   Raycaster,
+  Scene,
   Vector3,
 } from 'three'
+import { renderWithSceneMatrices } from '../../lib/scene-matrices'
+import { SHADOW_SETTLE_FRAMES } from '../../lib/shadow-cache'
 import { buildPageWorkerResult, type PageWorkerOutput, type PageWorkerRequest } from './page-worker'
 import { COMPILER_CELL_SIZE, RenderCompiler } from './render-compiler'
 import type { CompilerPrimitive } from './types'
@@ -890,3 +894,36 @@ for (const completion of ['success', 'stale', 'retried success'] as const) {
     }
   })
 }
+
+test('a tint on a compiled slot keeps cached shadow maps; an override that changes the shadow redraws them', () => {
+  const c = compiler()
+  const scene = new Scene()
+  const sun = new DirectionalLight(0xffffff, 1)
+  sun.castShadow = true
+  sun.shadow.autoUpdate = false
+  scene.add(sun, sun.target, c.root)
+  const frame = () =>
+    renderWithSceneMatrices(scene, () => {
+      const drew = sun.shadow.needsUpdate
+      sun.shadow.needsUpdate = false
+      return drew
+    })
+  const tint = material.clone()
+  tint.color.set(0xff0000)
+  const twoSided = material.clone()
+  twoSided.side = DoubleSide
+  try {
+    c.apply({ revision, upsert: [entry(0), entry(1)] })
+    for (let i = 0; i <= SHADOW_SETTLE_FRAMES; i++) frame()
+    c.setOverride(entry(0).address, tint)
+    expect(frame()).toBe(false)
+    c.setOverride(entry(0).address, null)
+    expect(frame()).toBe(false)
+    c.setOverride(entry(0).address, twoSided)
+    expect(frame()).toBe(true)
+  } finally {
+    c.clear()
+    tint.dispose()
+    twoSided.dispose()
+  }
+})
