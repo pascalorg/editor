@@ -22,8 +22,9 @@ review:
     packages/core/src/lib/asset-storage.ts), and tests protecting these. Use HIGH for
     .cursor/**, .claude/**, .agents/**, the */skills symlinks, AGENTS.md/CLAUDE.md/
     GEMINI.md (any depth), .github/copilot-instructions.md, **/SKILL.md, skills/**,
-    mcp.json, server.json, gemini-extension.json, */mcp.json, marketplace.json,
-    patches/**, .githooks/**, tooling/release/**, Dockerfile, docker-compose.yml,
+    mcp.json, server.json, plugin.json, gemini-extension.json, .cursor-plugin/**,
+    .codex-plugin/**, .claude-plugin/**, packaging/**, and any mcp.json, server.json,
+    plugin.json or marketplace.json at any depth, patches/**, .githooks/**, tooling/release/**, Dockerfile, docker-compose.yml,
     .devcontainer/**, apps/*/next.config.*.
     Use LOW only when every change is human-facing prose, translation text in
     messages.po/messages.ts with unchanged code, isolated non-security tests, or literal
