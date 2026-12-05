@@ -34,7 +34,9 @@ test('legacy readers queue 128 builds per wave before applying backpressure', as
   )
   const service = connectGeometryWorkers(document, () => {})
   try {
-    for (let i = 0; i < 20; i++) await Promise.resolve()
+    // The handshake spans task continuations, so wait on readiness rather than a tick count.
+    for (let i = 0; i < 200 && !service.pool.ready; i++)
+      await new Promise((resolve) => setTimeout(resolve, 5))
     expect(service.pool.ready).toBe(true)
     for (let i = 0; i < 129; i++)
       service.read(`element_wave${i}`, 'shape', { kind: 'miters', nodeId: `element_wave${i}` })
