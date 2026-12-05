@@ -3,7 +3,7 @@ import { getFloorPlacedFootprints } from '../../hooks/spatial-grid/floor-placed-
 import { resolveLevelId } from '../../lib/node-ancestry'
 import type { AnyNode } from '../../schema'
 import { getLevelElevations } from '../../services/storey'
-import { floorUnder, isHidden, type SupportCache } from './support'
+import { floorUnderFootprints, isHidden, type SupportCache } from './support'
 import type { Prism, PrismKind, Ring, Skipped } from './types'
 import type { Nodes } from './walls'
 
@@ -43,15 +43,15 @@ export function boxBodies(nodes: Nodes): { nodes: NodePrisms[]; skipped: Skipped
       if (footprints.length === 0) continue
       const levelId = resolveLevelId(node, nodes as Record<string, AnyNode>)
       const baseY = elevations.get(levelId)?.baseY ?? 0
-      const first = footprints[0]!
       const origin = (node as { position?: [number, number, number] }).position ?? [0, 0, 0]
-      const floor = floorUnder(
+      const floor = floorUnderFootprints(
         node as AnyNode & { supportSlabId?: string },
-        {
-          position: [first.position?.[0] ?? origin[0], 0, first.position?.[2] ?? origin[2]],
-          dimensions: first.dimensions,
-          rotation: first.rotation,
-        },
+        footprints.map((fp) => ({
+          position: [fp.position?.[0] ?? origin[0], 0, fp.position?.[2] ?? origin[2]],
+          dimensions: fp.dimensions,
+          rotation: fp.rotation,
+        })),
+        origin,
         nodes,
         levelId,
         support,

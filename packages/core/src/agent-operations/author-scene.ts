@@ -72,6 +72,7 @@ import { DEFAULT_LEVEL_HEIGHT, resolveCeilingHeight } from '../services/level-he
 import { planRoofLevel } from '../services/roof-level'
 import { CEILING_DRAW_OFFSET } from '../services/storey'
 import { resolveRoofElevation } from '../systems/roof/roof-elevation'
+import { getSlabSlopePlane, sampleSlabSlopePlane } from '../systems/slab/slab-slope'
 import { stairArrivalOpening } from '../systems/stair/stair-footprint'
 import {
   getMaxWallCurveOffset,
@@ -1317,25 +1318,84 @@ export function authorScene(
       const id = `slab/${index}/${i}`
       const label = s.name ? `"${s.name}"` : `slab ${i}`
       const polygon = s.polygon as Vec2[]
-      // A slab over a wall's footprint, higher than half the wall: a cap, which would lift the
-      // wall onto it. Pascal caps its walls itself.
-      const lifted = [...wallNodes.values()].find(
-        (w) =>
-          s.top > w.height / 2 &&
-          polygonsOverlap(
-            polygon,
-            wallFootprint({
-              ...w,
-              thickness: w.spec.thickness,
-              curveOffset: w.node.curveOffset,
-            }),
-          ),
-      )
+      const slabLike = {
+        polygon,
+        elevation: s.top,
+        thickness: s.thickness,
+        recessed: false,
+        autoFromWalls: false,
+        slope: s.slope && s.slope.pitch > 0 ? s.slope : undefined,
+      }
+      const slabPlane = getSlabSlopePlane(slabLike)
+      const slabIsSloped = slabPlane.sloped
+      const maxOverlapTop = (wf: Vec2[]): number => {
+        if (!slabIsSloped) return s.top
+        const overlap = intersection(polygon, wf)
+        let maxTop = Number.NEGATIVE_INFINITY
+        for (const poly of overlap) {
+          for (const [vx, vz] of poly.outer) {
+            const top = sampleSlabSlopePlane(slabPlane, vx, vz)
+            if (top > maxTop) maxTop = top
+          }
+        }
+        if (Number.isFinite(maxTop)) return maxTop
+        for (const [vx, vz] of wf) {
+          if (pointInPolygon([vx, vz], polygon, true)) {
+            const top = sampleSlabSlopePlane(slabPlane, vx, vz)
+            if (top > maxTop) maxTop = top
+          }
+        }
+        for (const [vx, vz] of polygon) {
+          if (pointInPolygon([vx, vz], wf, true)) {
+            const top = sampleSlabSlopePlane(slabPlane, vx, vz)
+            if (top > maxTop) maxTop = top
+          }
+        }
+        for (let i = 0; i < polygon.length; i++) {
+          const [ax, az] = polygon[i]!
+          const [bx, bz] = polygon[(i + 1) % polygon.length]!
+          const edx = bx - ax
+          const edz = bz - az
+          for (let j = 0; j < wf.length; j++) {
+            const [cx, cz] = wf[j]!
+            const [dx, dz] = wf[(j + 1) % wf.length]!
+            const fdx = dx - cx
+            const fdz = dz - cz
+            const denom = edx * fdz - edz * fdx
+            if (Math.abs(denom) < 1e-12) continue
+            const t = ((cx - ax) * fdz - (cz - az) * fdx) / denom
+            const u = ((cx - ax) * edz - (cz - az) * edx) / denom
+            if (t >= -1e-9 && t <= 1 + 1e-9 && u >= -1e-9 && u <= 1 + 1e-9) {
+              const top = sampleSlabSlopePlane(slabPlane, ax + edx * t, az + edz * t)
+              if (top > maxTop) maxTop = top
+            }
+          }
+        }
+        return Number.isFinite(maxTop) ? maxTop : slabPlane.maxTop
+      }
+      // A slab over a wall's footprint, higher than half the wall at the overlap: a cap, which
+      // would lift the wall onto it. Pascal caps its walls itself.
+      let lifted:
+        | { wall: typeof wallNodes extends Map<unknown, infer V> ? V : never; overlapTop: number }
+        | undefined
+      for (const w of wallNodes.values()) {
+        const wf = wallFootprint({
+          ...w,
+          thickness: w.spec.thickness,
+          curveOffset: w.node.curveOffset,
+        })
+        if (!polygonsOverlap(polygon, wf)) continue
+        const overlapTop = maxOverlapTop(wf)
+        if (overlapTop > w.height / 2) {
+          lifted = { wall: w, overlapTop }
+          break
+        }
+      }
       if (lifted) {
         defect(
           id,
           'slab_over_wall',
-          `${label} overlaps wall ${lifted.spec.id} with its top at ${metres(s.top)}, above half the wall's ${metres(lifted.height)}: it would lift the wall onto it. Pascal builds a wall's cap itself; fold it into the wall.`,
+          `${label} overlaps wall ${lifted.wall.spec.id} with its top at ${metres(lifted.overlapTop)}, above half the wall's ${metres(lifted.wall.height)}: it would lift the wall onto it. Pascal builds a wall's cap itself; fold it into the wall.`,
         )
         return
       }
@@ -1357,6 +1417,7 @@ export function authorScene(
         polygon: s.polygon,
         elevation: s.top,
         thickness: s.thickness,
+        ...(s.slope && s.slope.pitch > 0 ? { slope: s.slope } : {}),
         ...(finish ? { slots: { surface: finish } } : {}),
       })
       place(node)

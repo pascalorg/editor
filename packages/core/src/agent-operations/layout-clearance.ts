@@ -9,7 +9,10 @@
  */
 
 import { floorConstructionLift, liftedManualSlab } from '../lib/floor-construction-lift'
-import { selectSlabSupportForItem } from '../lib/item-slab-support'
+import {
+  getSlabSupportElevationForFootprint,
+  selectSlabSupportForItem,
+} from '../lib/item-slab-support'
 import { getRenderableSlabPolygon } from '../lib/slab-polygon'
 import { levelBaseElevationAt } from '../lib/terrain-support-query'
 import {
@@ -224,17 +227,29 @@ function itemFloorLift(node: ItemNode, nodes: Record<string, AnyNode>): number {
     }
     return parent?.type === 'level' && parent.id === levelId
   })
-  const support = selectSlabSupportForItem(
-    slabs,
-    { position: node.position, dimensions: getScaledDimensions(node), rotation: node.rotation },
-    (slab) =>
-      getRenderableSlabPolygon(slab, {
+  const footprint = {
+    position: node.position,
+    dimensions: getScaledDimensions(node),
+    rotation: node.rotation,
+  }
+  const renderedPolygons = new Map<string, [number, number][]>()
+  const renderedPolygonFor = (slab: Extract<AnyNode, { type: 'slab' }>): [number, number][] => {
+    let cached = renderedPolygons.get(slab.id)
+    if (!cached) {
+      cached = getRenderableSlabPolygon(slab, {
         walls,
         siblingSlabs: slabs.filter((other) => other.id !== slab.id),
-      }),
-    { preferredSlabId: node.supportSlabId },
-  )
-  return support ? support.elevation : ground()
+      })
+      renderedPolygons.set(slab.id, cached)
+    }
+    return cached
+  }
+  const support = selectSlabSupportForItem(slabs, footprint, renderedPolygonFor, {
+    preferredSlabId: node.supportSlabId,
+  })
+  return support
+    ? getSlabSupportElevationForFootprint(support, footprint, renderedPolygonFor(support))
+    : ground()
 }
 
 /**

@@ -3,6 +3,7 @@ import {
   type AnyNodeId,
   findLevelAncestorId,
   floorConstructionLift,
+  getSlabElevationAtPoint,
   levelBaseElevationAt,
   liftedManualSlab,
   nodeRegistry,
@@ -31,30 +32,83 @@ import type { FenceNode } from './schema'
  * exists wins outright, so a railing on a deck pad keeps the pad's elevation
  * instead of following the hillside around it.
  */
+export function isValidSelectedNonSlabSurface(
+  fence: Pick<FenceNode, 'parentId'> & Partial<Pick<FenceNode, 'surfaceMode'>>,
+  surface: AnyNode | undefined,
+  hasSampledHeight = false,
+): boolean {
+  if (fence.surfaceMode !== 'selected' || !surface || surface.type === 'slab') return false
+  if (surface.visible === false) return false
+  if ((surface.parentId ?? null) !== (fence.parentId ?? null)) return false
+  return hasSampledHeight || Boolean(nodeRegistry.get(surface.type)?.capabilities?.surfaces?.top)
+}
+
+export function resolveSelectedNonSlabFlatTop(
+  surface: AnyNode | undefined,
+  nodes: Record<string, AnyNode> = {},
+  surfaceNodes: Record<string, AnyNode> = nodes,
+): number | null {
+  if (!surface || surface.type === 'slab' || surface.visible === false) return null
+  const top = nodeRegistry.get(surface.type)?.capabilities?.surfaces?.top
+  if (!top || top.supportHeight) return null
+  const height =
+    typeof top.height === 'function' ? top.height(surface, { nodes: surfaceNodes }) : top.height
+  if (typeof height !== 'number' || !Number.isFinite(height)) return null
+  const position = (surface as unknown as { position?: number[] }).position
+  return (position?.[1] ?? 0) + height + floorConstructionLift(nodes, surface)
+}
+
 export function resolveFenceLiftElevation(
-  node: Pick<FenceNode, 'supportSlabId' | 'supportSurfaceNodeId' | 'supportOffset' | 'parentId'>,
+  node: Pick<FenceNode, 'supportSlabId' | 'supportSurfaceNodeId' | 'supportOffset' | 'parentId'> &
+    Partial<Pick<FenceNode, 'start' | 'surfaceMode'>>,
   resolve: (id: string) => AnyNode | undefined,
   levelBase = 0,
   nodes: Record<string, AnyNode> = {},
   // What the support surface's height reads: wider than `nodes` where it needs the storey above.
   surfaceNodes: Record<string, AnyNode> = nodes,
+  point?: readonly [number, number],
 ): number {
   const offset = node.supportOffset ?? 0
-  if (node.supportSurfaceNodeId) {
+  const selectedMode = node.surfaceMode === 'selected'
+  if (node.supportSurfaceNodeId && (!node.supportSlabId || selectedMode)) {
     const surface = resolve(node.supportSurfaceNodeId)
     const top = surface && nodeRegistry.get(surface.type)?.capabilities?.surfaces?.top
-    if (surface && top && surface.parentId === node.parentId) {
+    if (
+      surface &&
+      surface.type !== 'slab' &&
+      surface.visible !== false &&
+      top &&
+      (surface.parentId ?? null) === (node.parentId ?? null)
+    ) {
       const height =
         typeof top.height === 'function' ? top.height(surface, { nodes: surfaceNodes }) : top.height
-      const position = (surface as unknown as { position?: number[] }).position
-      return (position?.[1] ?? 0) + height + floorConstructionLift(nodes, surface) + offset
+      if (typeof height === 'number' && Number.isFinite(height)) {
+        const position = (surface as unknown as { position?: number[] }).position
+        return (position?.[1] ?? 0) + height + floorConstructionLift(nodes, surface) + offset
+      }
+      return levelBase + offset
     }
   }
-  if (!node.supportSlabId) return levelBase + offset
-  const host = resolve(node.supportSlabId)
-  if (host?.type !== 'slab') return levelBase + offset
-  if ((host.parentId ?? null) !== (node.parentId ?? null)) return levelBase + offset
-  const elevation = (host as SlabNode).elevation
+  const targetSlabId = selectedMode
+    ? (node.supportSurfaceNodeId ?? node.supportSlabId)
+    : (node.supportSlabId ?? node.supportSurfaceNodeId)
+  if (!targetSlabId) return levelBase + offset
+  let host = resolve(targetSlabId)
+  if (
+    selectedMode &&
+    (host?.type !== 'slab' || (host.parentId ?? null) !== (node.parentId ?? null)) &&
+    node.supportSlabId &&
+    node.supportSlabId !== targetSlabId
+  ) {
+    host = resolve(node.supportSlabId)
+  }
+  if (host?.type !== 'slab' || (host.parentId ?? null) !== (node.parentId ?? null)) {
+    return levelBase + offset
+  }
+  const samplePoint = point ?? node.start
+  const elevation = samplePoint
+    ? getSlabElevationAtPoint(host as SlabNode, samplePoint[0], samplePoint[1])
+    : (host as SlabNode).elevation
   return (Number.isFinite(elevation) ? elevation : 0) + offset
 }
 
@@ -74,11 +128,13 @@ export function resolveFenceLiftElevationForNodes(
   node: Pick<
     FenceNode,
     'id' | 'start' | 'supportSlabId' | 'supportSurfaceNodeId' | 'supportOffset' | 'parentId'
-  >,
+  > &
+    Partial<Pick<FenceNode, 'surfaceMode'>>,
   nodes: Record<string, AnyNode>,
+  point: readonly [number, number] = node.start,
 ): number {
   const levelId = findLevelAncestorId(node.id as AnyNodeId, nodes)
-  const levelBase = levelId ? levelBaseElevationAt(nodes, levelId, node.start[0], node.start[1]) : 0
+  const levelBase = levelId ? levelBaseElevationAt(nodes, levelId, point[0], point[1]) : 0
   return resolveFenceLiftElevation(
     node,
     (id) => {
@@ -87,5 +143,7 @@ export function resolveFenceLiftElevationForNodes(
     },
     levelBase + (nodes[node.id] ? floorConstructionLift(nodes, nodes[node.id]!) : 0),
     nodes,
+    nodes,
+    point,
   )
 }

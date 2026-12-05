@@ -106,6 +106,10 @@ const FenceSystems = () => {
         } else if (fence.supportSlabId || fence.supportSurfaceNodeId) {
           const previous = previousNodes[fence.id as AnyNodeId] as FenceNode | undefined
           if (
+            previous?.supportSlabId !== fence.supportSlabId ||
+            (fence.supportSlabId &&
+              previousNodes[fence.supportSlabId as AnyNodeId] !==
+                currentNodes[fence.supportSlabId as AnyNodeId]) ||
             previous?.supportSurfaceNodeId !== fence.supportSurfaceNodeId ||
             (fence.supportSurfaceNodeId &&
               previousNodes[fence.supportSurfaceNodeId as AnyNodeId] !==
