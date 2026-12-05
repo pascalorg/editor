@@ -98,15 +98,21 @@ export function resolveStairTotalRise(
       node.floor?.elevation !== undefined &&
       covers(node.polygon, node.holes ?? []),
   )
+  // Destination base plates carry the stair-opening cutout hole at `point`
+  // itself, so match the outer footprint without subtracting `node.holes`.
   const plate = queryNodes(nodes, { type: 'slab', parentId: destinationId }).find(
     (node) =>
       node.type === 'slab' &&
       node.parentId === destinationId &&
       node.plateRole === 'base' &&
-      covers(node.polygon, node.holes ?? []),
+      covers(node.polygon, []),
   )
   const top =
-    room?.type === 'zone' ? room.floor!.elevation! : plate?.type === 'slab' ? plate.elevation : 0
+    room?.type === 'zone'
+      ? (room.floor?.elevation ?? 0)
+      : plate?.type === 'slab'
+        ? (plate.elevation ?? 0.05)
+        : 0
   return (
     elevations.get(destinationId)!.baseY - elevations.get(level.id)!.baseY + top - baseElevation
   )

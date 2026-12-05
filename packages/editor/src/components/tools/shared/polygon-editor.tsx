@@ -389,6 +389,42 @@ export function resolvePolygonHandleHeight(
   return Math.max(MIN_HANDLE_HEIGHT, safeHeight + 0.02)
 }
 
+export type PolygonHandlePlacement = {
+  baseY: number
+  centerY: number
+  height: number
+  topY: number
+}
+
+/**
+ * Resolve base, center, top, and height for a PolygonEditor handle at (x, z).
+ * For non-negative surfaces (`safeHeight >= 0`, including low ramp toes below
+ * `MIN_HANDLE_HEIGHT`), the cylinder stands from `editY` up to
+ * `editY + Math.max(MIN_HANDLE_HEIGHT, safeHeight + 0.02)` so low ramp handles
+ * never sink below `editY` or into the slab. For recessed or descending
+ * negative surfaces (`safeHeight < 0`), the cylinder base drops to
+ * `editY + safeHeight` so handles stay anchored on the surface instead of
+ * floating at `editY`.
+ */
+export function resolvePolygonHandlePlacement(
+  x: number,
+  z: number,
+  editY: number,
+  surfaceHeight: number,
+  surfaceHeightAt?: (x: number, z: number) => number,
+): PolygonHandlePlacement {
+  const localHeight = surfaceHeightAt ? surfaceHeightAt(x, z) : surfaceHeight
+  const safeHeight = Number.isFinite(localHeight) ? localHeight : surfaceHeight
+  const baseY = editY + Math.min(0, safeHeight)
+  const height = Math.max(MIN_HANDLE_HEIGHT, safeHeight + 0.02)
+  return {
+    baseY,
+    centerY: baseY + height / 2,
+    height,
+    topY: baseY + height,
+  }
+}
+
 function HighlightedEdgeSegment({
   end,
   endY,
@@ -995,15 +1031,10 @@ export const PolygonEditor: React.FC<PolygonEditorProps> = ({
   if (displayPolygon.length < minVertices) return null
 
   const canDelete = displayPolygon.length > minVertices
-  const handleHeightAt = (x: number, z: number) =>
-    resolvePolygonHandleHeight(x, z, surfaceHeight, surfaceHeightAt)
-  const surfaceTopYAt = (x: number, z: number) => {
-    if (!surfaceHeightAt) return editY + handleHeightAt(x, z)
-    const localHeight = surfaceHeightAt(x, z)
-    const safeHeight = Number.isFinite(localHeight) ? localHeight : surfaceHeight
-    return editY + safeHeight + 0.02
-  }
-  const edgeHandleYAt = (x: number, z: number) => surfaceTopYAt(x, z) - EDGE_HANDLE_HEIGHT / 2
+  const handlePlacementAt = (x: number, z: number) =>
+    resolvePolygonHandlePlacement(x, z, editY, surfaceHeight, surfaceHeightAt)
+  const edgeHandleYAt = (x: number, z: number) =>
+    handlePlacementAt(x, z).topY - EDGE_HANDLE_HEIGHT / 2
 
   // Interactive handles are SCENE_LAYER node-material meshes so the ink-edge
   // pass outlines them. Edge arrows ignore scene depth so the active resize
@@ -1063,9 +1094,10 @@ export const PolygonEditor: React.FC<PolygonEditorProps> = ({
         const isLinkedHighlighted = isVertexLinkedHighlighted(index)
         const isHighlighted = isDragging || isHovered || isLinkedHighlighted
         const radius = 0.08
-        const height = handleHeightAt(x!, z!)
+        const placement = handlePlacementAt(x!, z!)
+        const height = placement.height
         const point: [number, number] = [x!, z!]
-        const position: [number, number, number] = [x!, surfaceTopYAt(x!, z!) - height / 2, z!]
+        const position: [number, number, number] = [x!, placement.centerY, z!]
         const handleProps: PolygonHandleHandlers = {
           onClick: (e) => {
             if (e.button !== 0) return
@@ -1166,7 +1198,7 @@ export const PolygonEditor: React.FC<PolygonEditorProps> = ({
           }}
           position={[
             polygonCenter[0],
-            surfaceTopYAt(polygonCenter[0], polygonCenter[1]) + 0.08,
+            handlePlacementAt(polygonCenter[0], polygonCenter[1]).topY + 0.08,
             polygonCenter[1],
           ]}
         />
@@ -1275,9 +1307,10 @@ export const PolygonEditor: React.FC<PolygonEditorProps> = ({
           const isLinkedHighlighted = highlightedEdgeIndices.has(index)
           const isHighlighted = isHovered || isLinkedHighlighted
           const radius = 0.05
-          const height = handleHeightAt(x!, z!)
+          const placement = handlePlacementAt(x!, z!)
+          const height = placement.height
           const point: [number, number] = [x!, z!]
-          const position: [number, number, number] = [x!, surfaceTopYAt(x!, z!) - height / 2, z!]
+          const position: [number, number, number] = [x!, placement.centerY, z!]
           const handleProps: PolygonHandleHandlers = {
             onClick: (e) => {
               if (e.button !== 0) return
