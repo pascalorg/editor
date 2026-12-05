@@ -1304,3 +1304,29 @@ test('a user commit rejoins after two quiet frames once; repeated commits keep c
   frame()
   expect(meshes[0]!.layers.isEnabled(SCENE_LAYER)).toBe(false)
 })
+
+test('a selected node waits for its selection to change instead of polling frames', () => {
+  const { meshes } = setup('item')
+  unsubscribe()
+  let wakes = 0
+  unsubscribe = subscribeBatchInteractions(() => wakes++)
+  useViewer.setState({
+    selection: { ...useViewer.getState().selection, selectedIds: ['item_0'] },
+  } as never)
+  wakes = 0
+  settle()
+  // Its peers batch; the selected item draws itself and no timer keeps frames coming.
+  expect(meshes[1]!.layers.isEnabled(SCENE_LAYER)).toBe(false)
+  expect(meshes[0]!.layers.isEnabled(SCENE_LAYER)).toBe(true)
+  if (wakeRef.current) clearTimeout(wakeRef.current)
+  wakeRef.current = null
+  frame()
+  expect(wakeRef.current).toBeNull()
+  // Deselecting is what wakes the batch frame, and that frame batches it.
+  useViewer.setState({
+    selection: { ...useViewer.getState().selection, selectedIds: [] },
+  } as never)
+  expect(wakes).toBe(1)
+  frame()
+  expect(meshes[0]!.layers.isEnabled(SCENE_LAYER)).toBe(false)
+})

@@ -290,6 +290,14 @@ export function subscribeBatchInteractions(invalidate: () => void): () => void {
     ) {
       updateBatchVisibility()
       invalidate()
+    } else if (
+      state.selection.selectedIds !== previous.selection.selectedIds ||
+      state.previewSelectedIds !== previous.previewSelectedIds ||
+      state.externalSelectedIds !== previous.externalSelectedIds ||
+      state.hoveredId !== previous.hoveredId
+    ) {
+      // What tints a node changed: a node deferred for its tint may batch again.
+      invalidate()
     }
   })
   const unsubscribeTransforms = useLiveTransforms.subscribe((state, previous) => {
@@ -299,6 +307,10 @@ export function subscribeBatchInteractions(invalidate: () => void): () => void {
     for (const nodeId of previous.transforms.keys()) {
       if (!state.transforms.has(nodeId)) changed(nodeId)
     }
+  })
+  // A live override on a host tints what it carries; its end may batch them again.
+  const unsubscribeOverrides = useLiveNodeOverrides.subscribe((state, previous) => {
+    if (state.overrides !== previous.overrides) invalidate()
   })
   const unsubscribePreviews = subscribeSlotPaintPreviews(changed)
   const unsubscribeReleases = subscribeBatchReleases(changed)
@@ -311,6 +323,7 @@ export function subscribeBatchInteractions(invalidate: () => void): () => void {
   return () => {
     unsubscribeFamily()
     unsubscribeTransforms()
+    unsubscribeOverrides()
     unsubscribePreviews()
     unsubscribeReleases()
     unsubscribeRebuilds()
@@ -620,6 +633,7 @@ function processBatchFrame(
   // A lit or still-dirty node is deferred, not dropped — it must rejoin once
   // the tint lifts or the mark drains, and nothing later would re-stale it.
   const deferred = new Set<string>()
+  let polledDeferral = false
   waveDebug.runs++
   waveDebug.stale = staleNodes.size
   waveDebug.nullCandidates = 0
@@ -629,11 +643,11 @@ function processBatchFrame(
     const node = sceneNodes[nodeId as AnyNodeId]
     // Overrides defer like tint/dirt — an in-flight gesture ends with a
     // commit whose mark re-offers the node; dropping it here would strand it.
+    const lit = tinted.has(nodeId)
     if (
       (node &&
         batchableConfig(node)?.waitsForWalls &&
         (wallsPending || pendingSurfaceLevels.has(node.parentId ?? ''))) ||
-      tinted.has(nodeId) ||
       dirty.has(nodeId as AnyNodeId) ||
       // Still growing in from a construction reveal: its transform moves every frame.
       isNodeRevealing(nodeId) ||
@@ -656,6 +670,14 @@ function processBatchFrame(
       useLiveTransforms.getState().get(nodeId) !== undefined ||
       isSlotPaintPreviewActive(nodeId)
     ) {
+      deferred.add(nodeId)
+      polledDeferral = true
+      continue
+    }
+    if (lit) {
+      // A tint lifts with a selection, hover or gesture change, which wakes the batch frame
+      // (`subscribeBatchInteractions`). Polling for it kept frames running for as long as a
+      // node stayed selected, and starved the work that settles an edit.
       deferred.add(nodeId)
       continue
     }
@@ -700,7 +722,7 @@ function processBatchFrame(
   // A new leftover may be the bucket-mate its peers were missing — re-offer
   // the whole set together next wave.
   if (newLeftovers) for (const nodeId of leftoverNodes) staleNodes.add(nodeId)
-  if (deferred.size > 0) {
+  if (polledDeferral) {
     if (wakeRef.current) clearTimeout(wakeRef.current)
     wakeRef.current = setTimeout(() => {
       wakeRef.current = null
