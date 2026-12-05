@@ -64,7 +64,8 @@ export function buildSlabFloorplan(node: SlabNode, ctx: GeometryContext): Floorp
   const segments: string[] = [ring(outer)]
 
   const holes = node.holes ?? []
-  for (const hole of [...holes, ...hostedCutterHoles(node, cutterContextNodes(node, ctx))]) {
+  const allHoles = [...holes, ...hostedCutterHoles(node, cutterContextNodes(node, ctx))]
+  for (const hole of allHoles) {
     if (hole.length < 3) continue
     const holePts: FloorplanPoint[] = hole.map(([x, z]) => [x, z] as FloorplanPoint)
     segments.push(ring(holePts))
@@ -113,7 +114,7 @@ export function buildSlabFloorplan(node: SlabNode, ctx: GeometryContext): Floorp
     const plane = getSlabSlopePlane(node)
     if (plane.span > 0.05) {
       const desiredLen = Math.min(Math.max(plane.span * 0.45, 0.25), 1.4)
-      const anchor = findSlopeArrowAnchor(outer, holes, plane.dirX, plane.dirZ, desiredLen)
+      const anchor = findSlopeArrowAnchor(outer, allHoles, plane.dirX, plane.dirZ, desiredLen)
       if (anchor) {
         const arrowLen = Math.min(desiredLen, anchor.chordLen * 0.72)
         const half = arrowLen / 2

@@ -275,11 +275,11 @@ export function resolveWallSupportSlabPatch(
       wall.justification,
     )
     if (preferred.electedSlabId === candidate.id) {
-      candidateElevations.add(candidate.elevation)
+      candidateElevations.add(preferred.elevation)
     }
   }
 
-  if (support.electedSlabId === options?.preferredSlabId) {
+  if (options?.preferredSlabId != null && support.electedSlabId === options.preferredSlabId) {
     return { supportSlabId: support.electedSlabId ?? undefined }
   }
   if (

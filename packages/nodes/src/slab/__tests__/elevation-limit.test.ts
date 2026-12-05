@@ -345,5 +345,20 @@ describe('anchor-relative slab presets', () => {
         90,
       ),
     ).toEqual({ direction: 180, pitch: 5 })
+
+    // If a slab already exceeds flat wall clearance (`!fitsPitch(0)`), dragging Pitch > 0 preserves
+    // the existing slope instead of silently deleting `slab.slope`.
+    const overCapSloped: SlabNode = {
+      ...flatAtCap,
+      elevation: 2.2,
+      slope: { direction: 180, pitch: 4 },
+    }
+    expect(
+      resolveSlabSlopePitchUpdate(
+        { ...nodes, [overCapSloped.id]: overCapSloped },
+        overCapSloped,
+        6,
+      ),
+    ).toEqual({ direction: 180, pitch: 4 })
   })
 })

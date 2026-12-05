@@ -43,6 +43,21 @@ export function isValidSelectedNonSlabSurface(
   return hasSampledHeight || Boolean(nodeRegistry.get(surface.type)?.capabilities?.surfaces?.top)
 }
 
+export function resolveSelectedNonSlabFlatTop(
+  surface: AnyNode | undefined,
+  nodes: Record<string, AnyNode> = {},
+  surfaceNodes: Record<string, AnyNode> = nodes,
+): number | null {
+  if (!surface || surface.type === 'slab' || surface.visible === false) return null
+  const top = nodeRegistry.get(surface.type)?.capabilities?.surfaces?.top
+  if (!top || top.supportHeight) return null
+  const height =
+    typeof top.height === 'function' ? top.height(surface, { nodes: surfaceNodes }) : top.height
+  if (typeof height !== 'number' || !Number.isFinite(height)) return null
+  const position = (surface as unknown as { position?: number[] }).position
+  return (position?.[1] ?? 0) + height + floorConstructionLift(nodes, surface)
+}
+
 export function resolveFenceLiftElevation(
   node: Pick<FenceNode, 'supportSlabId' | 'supportSurfaceNodeId' | 'supportOffset' | 'parentId'> &
     Partial<Pick<FenceNode, 'start' | 'surfaceMode'>>,

@@ -70,6 +70,7 @@ export function SlabPanel() {
   const setSelection = useViewer((s) => s.setSelection)
   const editingHole = useEditingHole()
   const setMovingNode = useEditor((s) => s.setMovingNode)
+  const room = useEditor((s) => s.room)
 
   const node = useScene((s) =>
     selectedId ? (s.nodes[selectedId as AnyNode['id']] as SlabNode | undefined) : undefined,
@@ -177,7 +178,14 @@ export function SlabPanel() {
   const handleSlopePitchChange = useCallback(
     (proposed: number) => {
       const current = nodeRef.current
-      if (!current || current.recessed) return
+      if (
+        !current ||
+        current.recessed ||
+        current.plateRole ||
+        current.autoFromWalls ||
+        current.boundary === 'auto'
+      )
+        return
       const nextSlope = resolveSlabSlopePitchUpdate(useScene.getState().nodes, current, proposed)
       handleUpdate({ slope: nextSlope })
     },
@@ -312,7 +320,6 @@ export function SlabPanel() {
 
   if (node.plateRole === 'base') return <FloorFoundationPanel node={node} onClose={handleClose} />
   const derived = isDerivedNode(node)
-  const room = useEditor.getState().room
   const openingZoneId =
     room && node.zoneIds?.includes(room.zoneId) ? room.zoneId : node.zoneIds?.[0]
 
@@ -419,7 +426,7 @@ export function SlabPanel() {
           precision={3}
           step={0.01}
           unit="m"
-          value={node.elevation}
+          value={node.elevation ?? 0.05}
         />
 
         <SliderControl

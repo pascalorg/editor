@@ -44,6 +44,10 @@ export const SlabHoleEditor: React.FC<{ slabId: SlabNode['id']; holeIndex: numbe
         : slab,
     [slab, constructionLift],
   )
+  const slabLevelId = useScene((s) => {
+    const current = s.nodes[slabId]
+    return current?.type === 'slab' ? resolveLevelId(current as SlabNode, s.nodes) : undefined
+  })
   const holes = slab?.holes || []
   const hole = holes[holeIndex]
   const metadata = slab?.holeMetadata?.[holeIndex]
@@ -90,12 +94,12 @@ export const SlabHoleEditor: React.FC<{ slabId: SlabNode['id']; holeIndex: numbe
   )
   const sampleSlabSurfaceHeight = useCallback(
     (x: number, z: number) => {
-      if (!liftedSlab || !slopePlane) return 0
+      if (!slab || !liftedSlab || !slopePlane) return 0
       const liveOverride = useLiveNodeOverrides.getState().overrides.get(slabId) as
         | Partial<SlabNode>
         | undefined
       if (liveOverride) {
-        const merged = { ...(slab ?? liftedSlab), ...liveOverride }
+        const merged = { ...slab, ...liveOverride }
         if (merged.polygon && merged.polygon.length >= 3) {
           const previewSlab = liftedManualSlab(useScene.getState().nodes, merged)
           return sampleSlabSlopePlane(getSlabSlopePlane(previewSlab), x, z)
@@ -113,7 +117,7 @@ export const SlabHoleEditor: React.FC<{ slabId: SlabNode['id']; holeIndex: numbe
       allowEdgeMove
       allowPolygonMove
       color="#ef4444"
-      levelId={resolveLevelId(slab, useScene.getState().nodes)}
+      levelId={slabLevelId}
       minVertices={3}
       onPolygonChange={handlePolygonChange}
       onPolygonPreview={handlePolygonPreview}

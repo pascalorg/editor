@@ -49,7 +49,7 @@ export function stairBaseElevation(
     },
   ) => {
     const sampled = getSlabSupportElevationForFootprint(slab, footprint, polygons.get(slab.id)!)
-    return Number.isFinite(sampled) ? sampled : 0
+    return Number.isFinite(sampled) ? sampled : ground
   }
   const resolvedSupports = footprints.map((footprint) => {
     const resolvedFootprint = {

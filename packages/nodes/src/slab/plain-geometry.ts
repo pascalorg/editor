@@ -261,7 +261,7 @@ function buildSlabTerrainFillGeometry(
         const thickness = node.thickness ?? 0.05
         return points.map(([x, z]) => sampleSlabSlopePlane(plane, x, z) - thickness)
       })()
-    : node.elevation - node.thickness
+    : (node.elevation ?? 0.05) - (node.thickness ?? 0.05)
   const localPoints = points.map(([x, z]) => ({ x, z }))
   const bottomY = points.map(([x, z], index) => {
     const [siteX, siteZ] = toSite(x, z)

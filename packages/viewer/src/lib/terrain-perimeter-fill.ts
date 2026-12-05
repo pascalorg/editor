@@ -33,10 +33,10 @@ export function buildTerrainPerimeterFillGeometry(
     const next = (index + 1) % points.length
     const a = points[index]!
     const b = points[next]!
-    const ay = bottomY[index]!
-    const by = bottomY[next]!
     const aTop = topAt(index)
     const bTop = topAt(next)
+    const ay = Math.min(bottomY[index]!, aTop)
+    const by = Math.min(bottomY[next]!, bTop)
     const length = Math.hypot(b.x - a.x, b.z - a.z)
     const ua = perimeter
     perimeter += length
@@ -76,14 +76,17 @@ export function buildTerrainPerimeterFillGeometry(
     const a = points[ia]!
     const b = points[ib]!
     const c = points[ic]!
+    const capYa = Math.min(bottomY[ia]!, topAt(ia))
+    const capYb = Math.min(bottomY[ib]!, topAt(ib))
+    const capYc = Math.min(bottomY[ic]!, topAt(ic))
     const cross = (b.x - a.x) * (c.z - a.z) - (b.z - a.z) * (c.x - a.x)
-    push(a, bottomY[ia]!)
+    push(a, capYa)
     if (cross >= 0) {
-      push(b, bottomY[ib]!)
-      push(c, bottomY[ic]!)
+      push(b, capYb)
+      push(c, capYc)
     } else {
-      push(c, bottomY[ic]!)
-      push(b, bottomY[ib]!)
+      push(c, capYc)
+      push(b, capYb)
     }
   }
 

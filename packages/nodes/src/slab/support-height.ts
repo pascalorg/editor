@@ -15,7 +15,7 @@ export function slabSupportHeightAt(
   if (
     slab.polygon.length < 3 ||
     !pointInPolygon2D([x, z], slab.polygon, { includeBoundary: true }) ||
-    slab.holes.some(
+    (slab.holes ?? []).some(
       (hole) => hole.length >= 3 && pointInPolygon2D([x, z], hole, { includeBoundary: false }),
     )
   ) {

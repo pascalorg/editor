@@ -56,7 +56,7 @@ export function applySlabAnchorElevationChange(
   if (!slab.recessed) return applySlabBaseElevationChange(slab, newAnchor)
   const rim = getSlabAnchorElevation(slab)
   return {
-    elevation: slab.elevation + (newAnchor - rim),
+    elevation: (slab.elevation ?? 0.05) + (newAnchor - rim),
     recessedRimElevation: newAnchor,
   }
 }
@@ -264,7 +264,8 @@ export function resolveSlabSlopePitchUpdate(
   const baseDir = normalizeSlabSlopeDirection(slab.slope?.direction ?? 0)
   const targetPitch = Math.min(proposedPitch, MAX_SLAB_SLOPE_DEGREES)
   const primary = clampSlabSlope(nodes, slab, { direction: baseDir, pitch: proposedPitch })
-  if (hasSlabSlope(slab) || (primary && primary.pitch >= targetPitch - 1e-3)) return primary
+  if (hasSlabSlope(slab)) return primary ?? slab.slope
+  if (primary && primary.pitch >= targetPitch - 1e-3) return primary
   let best = primary
   for (const offset of [90, 180, 270]) {
     const candidate = clampSlabSlope(nodes, slab, {

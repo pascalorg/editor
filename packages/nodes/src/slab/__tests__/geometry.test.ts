@@ -847,4 +847,49 @@ test('auto-mode straight fence and fence-gate with supportSurfaceNodeId follow s
   expect(movedDeps.terrainProfile).toBeUndefined()
   const movedGateDeps = resolveFenceFeatureGeometryDependenciesForNodes(movedGate, movedNodes)
   expect(movedGateDeps.pickSupport).toBeCloseTo(0, 5)
+
+  // Curved fence + gate hosted on a flat supportSlabId (over a higher sloped slab) keeps pickSupport = 0
+  // in lockstep with the flat rendered gate leaves instead of sampling unpinned scene surfaces.
+  const highRamp = SlabNode.parse({
+    id: 'slab_high_overhang',
+    parentId: level.id,
+    polygon: [
+      [1.5, 0],
+      [4.5, 0],
+      [4.5, 4],
+      [1.5, 4],
+    ],
+    elevation: 1.5,
+    thickness: 0.15,
+    slope: { direction: 0, pitch: 10 },
+  })
+  const curvedOnFlatDeck = FenceNode.parse({
+    ...movedFence,
+    id: 'fence_curved_on_flat_deck',
+    supportSurfaceNodeId: undefined,
+    supportSlabId: flatDeck.id,
+    curveOffset: 0.4,
+  })
+  const gateOnCurvedFlatDeck = FenceGateNode.parse({
+    ...movedGate,
+    id: 'fence-gate_curved_on_flat_deck',
+    parentId: curvedOnFlatDeck.id,
+  })
+  const curvedFlatNodes = {
+    ...movedNodes,
+    [level.id]: { ...level, children: [slab.id, flatDeck.id, highRamp.id, curvedOnFlatDeck.id] },
+    [highRamp.id]: highRamp,
+    [curvedOnFlatDeck.id]: { ...curvedOnFlatDeck, children: [gateOnCurvedFlatDeck.id] },
+    [gateOnCurvedFlatDeck.id]: gateOnCurvedFlatDeck,
+  }
+  const curvedFlatDeps = resolveFenceGeometryDependencies(
+    curvedOnFlatDeck,
+    createHeadlessFenceContext(curvedOnFlatDeck, curvedFlatNodes),
+  )
+  expect(curvedFlatDeps.terrainProfile).toBeUndefined()
+  const curvedFlatGateDeps = resolveFenceFeatureGeometryDependenciesForNodes(
+    gateOnCurvedFlatDeck,
+    curvedFlatNodes,
+  )
+  expect(curvedFlatGateDeps.pickSupport).toBeCloseTo(0, 5)
 })

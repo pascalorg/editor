@@ -103,7 +103,7 @@ export function resolveStairTotalRise(
       node.type === 'slab' &&
       node.parentId === destinationId &&
       node.plateRole === 'base' &&
-      covers(node.polygon, []),
+      covers(node.polygon, node.holes ?? []),
   )
   const top =
     room?.type === 'zone' ? room.floor!.elevation! : plate?.type === 'slab' ? plate.elevation : 0

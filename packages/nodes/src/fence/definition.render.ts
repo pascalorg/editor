@@ -21,6 +21,7 @@ import {
   isValidSelectedNonSlabSurface,
   resolveFenceLiftElevation,
   resolveFenceLiftElevationForNodes,
+  resolveSelectedNonSlabFlatTop,
 } from './lift'
 import { FenceNode } from './schema'
 
@@ -31,13 +32,29 @@ export function fenceBaseElevation(
 ): number {
   const nodes = sceneApi?.nodes()
   if (!nodes) return resolveFenceLiftElevation(n, () => undefined)
+  const levelId = findLevelAncestorId(n.id as AnyNodeId, nodes)
   const selectedSurface =
     n.surfaceMode === 'selected' && n.supportSurfaceNodeId
       ? nodes[n.supportSurfaceNodeId as AnyNodeId]
       : undefined
-  if (n.supportSlabId && !isValidSelectedNonSlabSurface(n, selectedSurface))
+  const renderedSurfaceSampler =
+    levelId && n.supportSurfaceNodeId
+      ? createNodeTopSurfaceHeightSampler(n.supportSurfaceNodeId as AnyNodeId, levelId as AnyNodeId)
+      : null
+  const startSample = renderedSurfaceSampler?.(n.start[0], n.start[1]) ?? null
+  const hasFiniteStartSample = typeof startSample === 'number' && Number.isFinite(startSample)
+  const hasSelectedNonSlab = isValidSelectedNonSlabSurface(n, selectedSurface, hasFiniteStartSample)
+  if (n.supportSlabId && !hasSelectedNonSlab)
     return resolveFenceLiftElevationForNodes(n, nodes, n.surfaceMode === 'level' ? n.start : point)
-  const levelId = findLevelAncestorId(n.id as AnyNodeId, nodes)
+  if (hasSelectedNonSlab && levelId) {
+    const samplePoint = n.surfaceMode === 'level' ? n.start : point
+    const direct = renderedSurfaceSampler?.(samplePoint[0], samplePoint[1]) ?? null
+    if (typeof direct === 'number' && Number.isFinite(direct)) {
+      return direct + (n.supportOffset ?? 0)
+    }
+    const flatTop = resolveSelectedNonSlabFlatTop(selectedSurface, nodes, nodes)
+    if (flatTop !== null) return flatTop + (n.supportOffset ?? 0)
+  }
   if (levelId && ((n.path?.length ?? 0) >= 2 || Math.abs(n.curveOffset ?? 0) > 1e-4)) {
     const selectedHost =
       n.surfaceMode === 'selected'

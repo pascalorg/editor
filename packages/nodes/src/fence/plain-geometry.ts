@@ -43,7 +43,11 @@ import {
   type FenceGateLeafGeometry,
   generateFenceSlotGeometries,
 } from './geometry-parts'
-import { isValidSelectedNonSlabSurface, resolveFenceLiftElevation } from './lift'
+import {
+  isValidSelectedNonSlabSurface,
+  resolveFenceLiftElevation,
+  resolveSelectedNonSlabFlatTop,
+} from './lift'
 
 export const FENCE_SLOT_ORDER: readonly FenceSlotId[] = ['posts', 'infill', 'base', 'rail']
 
@@ -227,7 +231,7 @@ function sampleTerrainProfile(
   return nonZero ? samples : undefined
 }
 
-function createTerrainHeightLookup(
+export function createTerrainHeightLookup(
   localFence: FenceNode,
   profile: readonly number[],
 ): (x: number, z: number) => number {
@@ -273,7 +277,7 @@ function createTerrainHeightLookup(
  * storey above, which the fence's storey alone does not hold. `from` is the fence's parent (its
  * level) or, for a gate or opening drawn on its own, the fence.
  */
-function buildingScene(
+export function buildingScene(
   from: AnyNode | null,
   resolve: GeometryContext['resolve'],
   storey: Record<string, AnyNode>,
@@ -338,6 +342,11 @@ export function resolveFenceGeometryDependencies(
   ) {
     rawHostSlab = ctx.resolve(node.supportSlabId as AnyNodeId)
   }
+  const surfaceNodes =
+    surfaceId && ctx ? (ctx.sceneNodes ?? buildingScene(ctx.parent, ctx.resolve, nodes)) : nodes
+  const selectedFlatTop = hasSelectedNonSlabSurface
+    ? resolveSelectedNonSlabFlatTop(rawHostSlab, nodes, surfaceNodes)
+    : null
   const slopedHostSlab =
     rawHostSlab?.type === 'slab' &&
     (rawHostSlab.parentId ?? null) === (node.parentId ?? null) &&
@@ -349,13 +358,26 @@ export function resolveFenceGeometryDependencies(
         const plane = getSlabSlopePlane(slopedHostSlab)
         return (x: number, z: number) => sampleSlabSlopePlane(plane, x, z)
       })()
-    : followsTerrain && (!node.supportSlabId || hasSelectedNonSlabSurface) && ctx?.supportHeightAt
-      ? (x: number, z: number) =>
-          Math.max(
-            ctx.supportHeightAt!(x, z, chosenHost),
-            (ctx.levelBaseAt?.(x, z) ?? 0) + constructionLift,
-          )
-      : undefined
+    : followsTerrain && hasSelectedNonSlabSurface
+      ? (x: number, z: number) => {
+          const direct = surfaceAt?.(x, z)
+          if (typeof direct === 'number' && Number.isFinite(direct)) return direct
+          if (selectedFlatTop !== null) return selectedFlatTop
+          const fallbackGround = ctx?.levelBaseAt
+            ? ctx.levelBaseAt(x, z) + constructionLift
+            : startGround
+          const viaScene = ctx?.supportHeightAt?.(x, z, chosenHost)
+          return typeof viaScene === 'number' && Number.isFinite(viaScene)
+            ? Math.max(viaScene, fallbackGround)
+            : fallbackGround
+        }
+      : followsTerrain && !node.supportSlabId && ctx?.supportHeightAt
+        ? (x: number, z: number) =>
+            Math.max(
+              ctx.supportHeightAt!(x, z, chosenHost),
+              (ctx.levelBaseAt?.(x, z) ?? 0) + constructionLift,
+            )
+        : undefined
   const levelHeight =
     node.surfaceMode === 'level' ? sampledSupport?.(node.start[0], node.start[1]) : undefined
   const supportAt = levelHeight !== undefined ? () => levelHeight : sampledSupport
@@ -369,7 +391,7 @@ export function resolveFenceGeometryDependencies(
         },
         startGround,
         nodes,
-        surfaceId ? (ctx.sceneNodes ?? buildingScene(ctx.parent, ctx.resolve, nodes)) : nodes,
+        surfaceNodes,
       )
     : 0
   const lift = supportAt

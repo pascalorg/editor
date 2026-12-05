@@ -1285,6 +1285,7 @@ export class SpatialGridManager {
       cached.nodes = nodes
       cached.overrides = overrides
       cached.transforms = transforms
+      cached.baseAt = (x: number, z: number) => levelBaseElevationAt(nodes, levelId, x, z)
       return cached
     }
 
@@ -1383,7 +1384,7 @@ export class SpatialGridManager {
     const nodes = this.source.nodes()
     const ignoreSet = new Set(ignoreIds ?? [])
     const [width, , depth] = dimensions
-    const yRot = rotation[1]
+    const yRot = rotation[1] ?? 0
     const cos = Math.abs(Math.cos(yRot))
     const sin = Math.abs(Math.sin(yRot))
     const rotatedW = width * cos + depth * sin

@@ -602,7 +602,15 @@ export const PolygonEditor: React.FC<PolygonEditorProps> = ({
     onDragStateChangeRef.current?.(dragState?.isDragging ?? false)
   }, [dragState?.isDragging])
 
-  useEffect(() => () => onDragStateChangeRef.current?.(false), [])
+  useEffect(
+    () => () => {
+      if (previewPolygonRef.current !== null) {
+        onPolygonPreviewRef.current?.(null)
+      }
+      onDragStateChangeRef.current?.(false)
+    },
+    [],
+  )
 
   // The ground point last reported under the pointer, unsnapped (plan metres).
   const lastPointerPointRef = useRef<[number, number] | null>(null)
@@ -989,8 +997,13 @@ export const PolygonEditor: React.FC<PolygonEditorProps> = ({
   const canDelete = displayPolygon.length > minVertices
   const handleHeightAt = (x: number, z: number) =>
     resolvePolygonHandleHeight(x, z, surfaceHeight, surfaceHeightAt)
-  const edgeHandleYAt = (x: number, z: number) =>
-    editY + handleHeightAt(x, z) - EDGE_HANDLE_HEIGHT / 2
+  const surfaceTopYAt = (x: number, z: number) => {
+    if (!surfaceHeightAt) return editY + handleHeightAt(x, z)
+    const localHeight = surfaceHeightAt(x, z)
+    const safeHeight = Number.isFinite(localHeight) ? localHeight : surfaceHeight
+    return editY + safeHeight + 0.02
+  }
+  const edgeHandleYAt = (x: number, z: number) => surfaceTopYAt(x, z) - EDGE_HANDLE_HEIGHT / 2
 
   // Interactive handles are SCENE_LAYER node-material meshes so the ink-edge
   // pass outlines them. Edge arrows ignore scene depth so the active resize
@@ -1052,7 +1065,7 @@ export const PolygonEditor: React.FC<PolygonEditorProps> = ({
         const radius = 0.08
         const height = handleHeightAt(x!, z!)
         const point: [number, number] = [x!, z!]
-        const position: [number, number, number] = [x!, editY + height / 2, z!]
+        const position: [number, number, number] = [x!, surfaceTopYAt(x!, z!) - height / 2, z!]
         const handleProps: PolygonHandleHandlers = {
           onClick: (e) => {
             if (e.button !== 0) return
@@ -1153,7 +1166,7 @@ export const PolygonEditor: React.FC<PolygonEditorProps> = ({
           }}
           position={[
             polygonCenter[0],
-            editY + handleHeightAt(polygonCenter[0], polygonCenter[1]) + 0.08,
+            surfaceTopYAt(polygonCenter[0], polygonCenter[1]) + 0.08,
             polygonCenter[1],
           ]}
         />
@@ -1264,7 +1277,7 @@ export const PolygonEditor: React.FC<PolygonEditorProps> = ({
           const radius = 0.05
           const height = handleHeightAt(x!, z!)
           const point: [number, number] = [x!, z!]
-          const position: [number, number, number] = [x!, editY + height / 2, z!]
+          const position: [number, number, number] = [x!, surfaceTopYAt(x!, z!) - height / 2, z!]
           const handleProps: PolygonHandleHandlers = {
             onClick: (e) => {
               if (e.button !== 0) return
@@ -1295,7 +1308,7 @@ export const PolygonEditor: React.FC<PolygonEditorProps> = ({
             onPointerLeave: (e) => {
               e.stopPropagation()
               setHoveredMidpoint(null)
-              clearBodyCursor()
+              if (!useViewer.getState().inputDragging) clearBodyCursor()
             },
           }
 

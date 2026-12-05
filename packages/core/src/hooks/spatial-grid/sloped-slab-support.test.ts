@@ -41,7 +41,11 @@ import { BUILT_IN_FLOOR_PLACED } from './built-in-floor-placed'
 import { getFloorPlacedElevation } from './floor-placed-elevation'
 import { SpatialGridManager, spatialGridManager } from './spatial-grid-manager'
 import { countBulkSlabChanges, markSlabChangeDependents } from './spatial-grid-sync'
-import { resolveFenceConstructionSupport, resolveSupportSlabPatch } from './support-host-patch'
+import {
+  resolveFenceConstructionSupport,
+  resolveSupportSlabPatch,
+  resolveWallSupportSlabPatch,
+} from './support-host-patch'
 
 const RAMP_POLYGON: Array<[number, number]> = [
   [0, 0],
@@ -1734,6 +1738,88 @@ describe('sloped slab support, raycasting, dirtying, usage-field & authoring', (
     } finally {
       spatialGridManager.clearLevel(level.id)
       restoreRegistry()
+    }
+  })
+
+  test('resolveWallSupportSlabPatch preserves capped-out ground election under preferredSlabId: null and detects overlapping sloped slab ambiguity', () => {
+    const levelId = 'level_wall_audit_fixes'
+    const level = LevelNode.parse({ id: levelId, level: 0, children: [] })
+    const deck = SlabNode.parse({
+      id: 'slab_raised_deck',
+      parentId: levelId,
+      polygon: [
+        [0, 0],
+        [4, 0],
+        [4, 4],
+        [0, 4],
+      ],
+      elevation: 1.5,
+      thickness: 0.2,
+    })
+    const wallUnderDeck = WallNode.parse({
+      id: 'wall_under_deck',
+      parentId: levelId,
+      start: [0.5, 2],
+      end: [3.5, 2],
+      height: 2.5,
+    })
+    const nodes: Record<string, AnyNode> = {
+      [level.id]: { ...level, children: [deck.id, wallUnderDeck.id] },
+      [deck.id]: deck,
+      [wallUnderDeck.id]: wallUnderDeck,
+    }
+    spatialGridManager.clearLevel(levelId)
+    try {
+      spatialGridManager.handleNodeCreated(deck, levelId)
+      // Pointer aimed at ground (maxElevation = 0) with preferredSlabId: null must persist 'ground',
+      // not short-circuit on `null === null` and let uncapped election lift the wall onto the 1.5m deck.
+      const cappedWallPatch = resolveWallSupportSlabPatch(wallUnderDeck, nodes, {
+        preferredSlabId: null,
+        maxElevation: 0,
+      })
+      expect(cappedWallPatch).toEqual({ supportSlabId: 'ground' })
+
+      // Two overlapping sloped slabs sharing nominal `elevation: 0` produce distinct sampled support
+      // elevations under a wall and therefore persist the winning supportSlabId.
+      spatialGridManager.clearLevel(levelId)
+      const rampA = SlabNode.parse({
+        id: 'slab_zero_ramp_a',
+        parentId: levelId,
+        polygon: [
+          [0, 0],
+          [4, 0],
+          [4, 4],
+          [0, 4],
+        ],
+        elevation: 0,
+        thickness: 0.15,
+        slope: { direction: 0, pitch: 5 },
+      })
+      const rampB = SlabNode.parse({
+        id: 'slab_zero_ramp_b',
+        parentId: levelId,
+        polygon: [
+          [0, 0],
+          [4, 0],
+          [4, 4],
+          [0, 4],
+        ],
+        elevation: 0,
+        thickness: 0.15,
+        slope: { direction: 0, pitch: 12 },
+      })
+      spatialGridManager.handleNodeCreated(rampA, levelId)
+      spatialGridManager.handleNodeCreated(rampB, levelId)
+      const twoRampNodes: Record<string, AnyNode> = {
+        [level.id]: { ...level, children: [rampA.id, rampB.id, wallUnderDeck.id] },
+        [rampA.id]: rampA,
+        [rampB.id]: rampB,
+        [wallUnderDeck.id]: wallUnderDeck,
+      }
+      const ambiguousWallPatch = resolveWallSupportSlabPatch(wallUnderDeck, twoRampNodes)
+      expect(ambiguousWallPatch).toEqual({ supportSlabId: rampB.id })
+    } finally {
+      spatialGridManager.clearLevel(levelId)
     }
   })
 })

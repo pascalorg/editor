@@ -645,6 +645,39 @@ test('a selected-surface railing targeting a sloped slab via supportSurfaceNodeI
     const crossBlockDeps = resolveFenceGeometryDependencies(crossBlockFence, crossBlockCtx)
     expect(crossBlockDeps.lift).toBeCloseTo(1.2, 4)
     expect(crossBlockDeps.terrainProfile).toBeDefined()
+
+    // Curved/pathed railing in selected mode targeting a flat-top BlockNode (over a sloped supportSlabId)
+    // stays at the block's top height across handles, mesh, and gates instead of dropping to terrain.
+    const curvedBlockFence = FenceNode.parse({
+      ...fenceOnBlockOverRamp,
+      id: 'fence_curved_selected_block',
+      curveOffset: 0.45,
+    })
+    const curvedBlockGate = FenceGateNode.parse({
+      ...gateOnBlockFence,
+      id: 'fence-gate_curved_selected_block',
+      parentId: curvedBlockFence.id,
+    })
+    const curvedBlockNodes: Record<string, AnyNode> = {
+      ...extNodes,
+      [curvedBlockFence.id]: { ...curvedBlockFence, children: [curvedBlockGate.id] },
+      [curvedBlockGate.id]: curvedBlockGate,
+    }
+    const curvedBlockSceneApi = createSceneApi({
+      getState: () => ({ nodes: curvedBlockNodes }),
+    } as never)
+    expect(
+      fenceBaseElevation(curvedBlockFence, curvedBlockSceneApi, curvedBlockFence.end),
+    ).toBeCloseTo(expectedBlockLift, 4)
+    const curvedBlockCtx = createHeadlessFenceContext(curvedBlockFence, curvedBlockNodes)
+    const curvedBlockDeps = resolveFenceGeometryDependencies(curvedBlockFence, curvedBlockCtx)
+    expect(curvedBlockDeps.lift).toBeCloseTo(expectedBlockLift, 4)
+    expect(curvedBlockDeps.terrainProfile).toBeUndefined()
+    const curvedBlockGateDeps = resolveFenceFeatureGeometryDependenciesForNodes(
+      curvedBlockGate,
+      curvedBlockNodes,
+    )
+    expect(curvedBlockGateDeps.pickSupport).toBeCloseTo(0, 4)
   } finally {
     restoreRegistry()
   }

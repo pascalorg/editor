@@ -1,6 +1,6 @@
 import { getFloorPlacedFootprints } from '../hooks/spatial-grid/floor-placed-footprints'
 import { createElementTransformResolver } from '../lib/element-transform'
-import { liftedManualSlab } from '../lib/floor-construction-lift'
+import { floorConstructionLift, liftedManualSlab } from '../lib/floor-construction-lift'
 import { floorFinishTopAt } from '../lib/floor-script'
 import {
   getSlabSupportElevationForFootprint,
@@ -125,12 +125,13 @@ function floorLift(node: AnyNode, nodes: FrameContext['nodes']): number {
   const supportSlabId = (node as { supportSlabId?: string }).supportSlabId
   const capability = nodeRegistry.get(node.type)?.capabilities.floorPlaced
   const { slabs, walls } = levelSurfaces(nodes, node.parentId)
-  const ground = levelBaseElevationAt(
-    nodes as Record<string, AnyNode>,
-    node.parentId,
-    position[0],
-    position[2],
-  )
+  const ground =
+    levelBaseElevationAt(
+      nodes as Record<string, AnyNode>,
+      node.parentId,
+      position[0],
+      position[2],
+    ) + floorConstructionLift(nodes as Record<string, AnyNode>, node)
   if (supportSlabId === 'ground') return ground
   const supportSlabs = slabs.map((slab) => liftedManualSlab(nodes as Record<string, AnyNode>, slab))
   const renderedPolygons = new Map<string, [number, number][]>()

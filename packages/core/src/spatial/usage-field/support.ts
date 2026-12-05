@@ -1,5 +1,6 @@
 import { GROUND_SUPPORT_ID } from '../../hooks/spatial-grid/support-host-id'
 import { floorConstructionLift, liftedManualSlab } from '../../lib/floor-construction-lift'
+import { floorFinishTopAt } from '../../lib/floor-script'
 import {
   getSlabSupportElevationForFootprint,
   selectSlabSupportForItem,
@@ -42,6 +43,20 @@ function slabsOf(nodes: Nodes, levelId: string, cache: SupportCache): LevelSlabs
   return made
 }
 
+function slabSurfaceElevation(
+  nodes: Nodes,
+  levelId: string,
+  slab: SlabNode,
+  footprint: Footprint,
+  renderedPolygon: [number, number][],
+): number {
+  const [x, , z] = footprint.position
+  const finished = floorFinishTopAt(nodes as Record<string, AnyNode>, levelId, slab.id, x, z)
+  return Number.isFinite(finished)
+    ? finished!
+    : getSlabSupportElevationForFootprint(slab, footprint, renderedPolygon)
+}
+
 /**
  * The level-local height of the floor under a floor-placed node, by the election the editor makes:
  * the slab its footprint overlaps (the one it is pinned to, else the highest), else the ground.
@@ -63,7 +78,7 @@ export function floorUnder(
     preferredSlabId: node.supportSlabId,
   })
   return winner
-    ? getSlabSupportElevationForFootprint(winner, footprint, polygons.get(winner.id)!)
+    ? slabSurfaceElevation(nodes, levelId, winner, footprint, polygons.get(winner.id)!)
     : ground()
 }
 
@@ -96,7 +111,9 @@ export function floorUnderFootprints(
         slab &&
         (slab.id === node.supportSlabId || (prefersBase && slab.plateRole === 'platform'))
       ) {
-        const elevation = getSlabSupportElevationForFootprint(
+        const elevation = slabSurfaceElevation(
+          nodes,
+          levelId,
           slab,
           footprint,
           polygons.get(slab.id)!,
@@ -109,7 +126,7 @@ export function floorUnderFootprints(
   return Math.max(
     ...supports.map(({ slab, footprint }) =>
       slab
-        ? getSlabSupportElevationForFootprint(slab, footprint, polygons.get(slab.id)!)
+        ? slabSurfaceElevation(nodes, levelId, slab, footprint, polygons.get(slab.id)!)
         : ground(),
     ),
   )
