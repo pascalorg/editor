@@ -474,6 +474,36 @@ test('worker row slices merge into one publication without lost placements', asy
   }
 })
 
+test('a large load publishes in parts, each a bounded synchronous step', async () => {
+  const f = heldFixture(4)
+  try {
+    f.immediate()
+    f.pause()
+    const rows = Array.from({ length: 2000 }, (_, i) => ({
+      placementId: `${i}`,
+      pose: [0, 0, 0, 0, 0, 0] as [number, number, number, number, number, number],
+    }))
+    f.doc.transact(meta, (tx) => {
+      for (let i = 0; i < 4; i++)
+        tx.updateNode(`element_hold${i}` as never, {
+          placements: { generator: { kind: 'explicit' }, rows },
+        })
+    })
+    const published: number[] = []
+    const applyAsync = f.compiler.applyAsync.bind(f.compiler)
+    f.compiler.applyAsync = (patch, ...rest) => {
+      published.push(patch.upsert.length)
+      return applyAsync(patch, ...rest)
+    }
+    await f.adapter.settle()
+    expect(f.compiler.identity.slots.size).toBe(8000)
+    expect(published.length).toBeGreaterThan(1)
+    expect(Math.max(...published)).toBeLessThanOrEqual(4096)
+  } finally {
+    f.dispose()
+  }
+})
+
 test('legacy synchronous dispatch is bounded to 128 nodes per flush', async () => {
   const f = heldFixture(300)
   try {

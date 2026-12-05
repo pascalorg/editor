@@ -8,6 +8,12 @@ import type { CompilerPrimitive } from './types'
 /** How long finished builds may wait for the rest of their batch (each publication rebuilds the
  * pages it touches, with new pipelines). Edits publish at once: nothing else is outstanding. */
 const BATCH_WAIT_MS = 600
+/**
+ * Primitives one publication takes. Staging and publishing are synchronous and cost a few
+ * microseconds per primitive, so a 50k-element load published at once held the main thread for
+ * hundreds of milliseconds; the rest publishes on the next task.
+ */
+const PUBLISH_PRIMITIVES = 4096
 const MAX_IN_FLIGHT = 256
 const WORKER_ROW_SLICE = 512
 
@@ -394,9 +400,9 @@ export class DocumentCompiler {
     const builds = new Map<AnyNodeId, CompilerBuild>()
     const errors = new Map<AnyNodeId, unknown>()
     let primitiveCount = 0
+    const limit = capped ? 128 : PUBLISH_PRIMITIVES
     for (const [id, result] of this.ready) {
-      if (capped && pending.size && primitiveCount + (result.built?.primitives.length ?? 0) > 128)
-        break
+      if (pending.size && primitiveCount + (result.built?.primitives.length ?? 0) > limit) break
       this.ready.delete(id)
       pending.set(id, result.rows)
       if (result.built) builds.set(id, result.built)
@@ -404,7 +410,8 @@ export class DocumentCompiler {
       primitiveCount += result.built?.primitives.length ?? 0
       if (capped && pending.size >= 128) break
     }
-    this.readySince = performance.now()
+    // Results left over have waited their batch window already: they publish next, not later.
+    if (!this.ready.size) this.readySince = performance.now()
     const before = new Map(
       [...pending.keys()].map((id) => [id, this.compiler.identity.nodes.has(id)]),
     )
