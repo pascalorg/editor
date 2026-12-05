@@ -13,6 +13,8 @@ import {
   type GeometryContext,
   getLevelElevations,
   getRenderableSlabPolygon,
+  getSlabSlopePlane,
+  hasSlabSlope,
   intersection,
   isDeckSlab,
   isFloorPlate,
@@ -34,6 +36,7 @@ import {
   SLAB_TOP_SLOT_DEFAULT,
   type SlabNode,
   type SlabSlotId,
+  sampleSlabSlopePlane,
   slabPolygonContextFromGeometry,
   surfaceHeightAt,
   terrainFieldOf,
@@ -252,14 +255,21 @@ function buildSlabTerrainFillGeometry(
     }
   }
 
-  const top = node.elevation - node.thickness
+  const topY = hasSlabSlope(node)
+    ? (() => {
+        const plane = getSlabSlopePlane(node)
+        const thickness = node.thickness ?? 0.05
+        return points.map(([x, z]) => sampleSlabSlopePlane(plane, x, z) - thickness)
+      })()
+    : node.elevation - node.thickness
   const localPoints = points.map(([x, z]) => ({ x, z }))
-  const bottomY = points.map(([x, z]) => {
+  const bottomY = points.map(([x, z], index) => {
     const [siteX, siteZ] = toSite(x, z)
     const ground = terrain.field ? surfaceHeightAt(terrain.field, siteX, siteZ) : FLAT_GROUND_Y
-    return Math.min(top, ground - terrain.baseWorldY)
+    const vertexTop = typeof topY === 'number' ? topY : topY[index]!
+    return Math.min(vertexTop, ground - terrain.baseWorldY)
   })
-  const geometry = buildTerrainPerimeterFillGeometry(localPoints, bottomY, top, 1e-4)
+  const geometry = buildTerrainPerimeterFillGeometry(localPoints, bottomY, topY, 1e-4)
   if (!geometry || !partition?.sides.some((side) => side.dropTo !== undefined)) return geometry
   const clipped = clipPlateTerrainFill(geometry, partition)
   geometry.dispose()
@@ -641,6 +651,12 @@ export function buildPlainSlabGeometry(input: PlainGeometryInput<SlabNode>): Pla
       }
     }
 
+    const railingGroundAt = hasSlabSlope(node)
+      ? (() => {
+          const plane = getSlabSlopePlane(node)
+          return (x: number, z: number) => sampleSlabSlopePlane(plane, x, z) - elevation
+        })()
+      : undefined
     for (const [index, segment] of (node.railing ?? []).entries()) {
       const geometries = generateFenceSlotGeometries(
         FenceNode.parse({
@@ -652,6 +668,7 @@ export function buildPlainSlabGeometry(input: PlainGeometryInput<SlabNode>): Pla
           baseHeight: 0,
           postCap: 'none',
         }),
+        railingGroundAt,
       )
       for (const geometry of Object.values(geometries)) {
         if (!geometry.getAttribute('position')) {

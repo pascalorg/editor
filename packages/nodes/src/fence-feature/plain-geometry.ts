@@ -8,6 +8,12 @@ import {
   getFenceCenterlineFrameAt,
   getFenceCenterlineLength,
   getFenceGateLeaves,
+  getSlabSlopePlane,
+  hasSlabSlope,
+  liftedManualSlab,
+  plateLevelContext,
+  type SlabNode,
+  sampleSlabSlopePlane,
 } from '@pascal-app/core'
 import {
   geometryBounds,
@@ -58,16 +64,38 @@ export function resolveFenceFeatureGeometryDependencies(
   const endT = (node.center + node.width / 2) / length
   const a = getFenceCenterlineFrameAt(host, startT).point
   const b = getFenceCenterlineFrameAt(host, endT).point
+  const targetSlabId =
+    host.surfaceMode === 'selected' && host.supportSurfaceNodeId
+      ? host.supportSurfaceNodeId
+      : host.supportSlabId
+  const rawHostSlab = targetSlabId && ctx ? ctx.resolve(targetSlabId as AnyNodeId) : undefined
+  const nodes =
+    ctx?.sceneNodes ?? (ctx ? (plateLevelContext(ctx.parent, ctx.resolve).nodes ?? {}) : {})
+  const slopedHostSlab =
+    rawHostSlab?.type === 'slab' &&
+    (rawHostSlab.parentId ?? null) === (host.parentId ?? null) &&
+    hasSlabSlope(rawHostSlab as SlabNode)
+      ? liftedManualSlab(nodes, rawHostSlab as SlabNode)
+      : null
+  const slopePlane = slopedHostSlab ? getSlabSlopePlane(slopedHostSlab) : null
   const followsSurface = (host.path?.length ?? 0) >= 2 || Math.abs(host.curveOffset ?? 0) > 1e-4
   const selectedHost =
     host.surfaceMode === 'selected'
       ? ((host.supportSurfaceNodeId ?? host.supportSlabId) as AnyNodeId | undefined)
       : undefined
-  const relativeHeight = (x: number, z: number) =>
-    followsSurface && host.surfaceMode !== 'level'
+  const relativeHeight = (x: number, z: number) => {
+    if (host.surfaceMode === 'level') return 0
+    if (slopePlane) {
+      return (
+        sampleSlabSlopePlane(slopePlane, x, z) -
+        sampleSlabSlopePlane(slopePlane, host.start[0], host.start[1])
+      )
+    }
+    return followsSurface
       ? (ctx?.supportHeightAt?.(x, z, selectedHost) ?? 0) -
-        (ctx?.supportHeightAt?.(...host.start, selectedHost) ?? 0)
+          (ctx?.supportHeightAt?.(...host.start, selectedHost) ?? 0)
       : 0
+  }
   const pickSupport = Math.max(relativeHeight(a.x, a.y), relativeHeight(b.x, b.y))
   return {
     host: host as unknown as JsonValue,

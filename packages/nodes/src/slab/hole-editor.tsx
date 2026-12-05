@@ -1,9 +1,18 @@
 'use client'
 
-import { resolveLevelId, type SlabNode, useLiveNodeOverrides, useScene } from '@pascal-app/core'
+import {
+  getSlabSlopePlane,
+  hasSlabSlope,
+  liftedManualSlab,
+  resolveLevelId,
+  type SlabNode,
+  sampleSlabSlopePlane,
+  useLiveNodeOverrides,
+  useScene,
+} from '@pascal-app/core'
 import { PolygonEditor } from '@pascal-app/editor'
 import { useViewer } from '@pascal-app/viewer'
-import { useCallback, useEffect } from 'react'
+import { useCallback, useEffect, useMemo } from 'react'
 
 /**
  * Phase 5 Stage D — slab hole editor (registry-driven).
@@ -22,6 +31,18 @@ export const SlabHoleEditor: React.FC<{ slabId: SlabNode['id']; holeIndex: numbe
   const setSelection = useViewer((s) => s.setSelection)
 
   const slab = slabNode?.type === 'slab' ? (slabNode as SlabNode) : null
+  const constructionLift = useScene((s) => {
+    const current = s.nodes[slabId]
+    if (current?.type !== 'slab') return 0
+    return (
+      liftedManualSlab(s.nodes, current as SlabNode).elevation - (current as SlabNode).elevation
+    )
+  })
+  const liftedSlab = useMemo(
+    () =>
+      slab && constructionLift ? { ...slab, elevation: slab.elevation + constructionLift } : slab,
+    [slab, constructionLift],
+  )
   const holes = slab?.holes || []
   const hole = holes[holeIndex]
   const metadata = slab?.holeMetadata?.[holeIndex]
@@ -61,6 +82,16 @@ export const SlabHoleEditor: React.FC<{ slabId: SlabNode['id']; holeIndex: numbe
     }
   }, [slabId])
 
+  const slabHasSlope = Boolean(liftedSlab && hasSlabSlope(liftedSlab))
+  const slopePlane = useMemo(
+    () => (slabHasSlope && liftedSlab ? getSlabSlopePlane(liftedSlab) : null),
+    [slabHasSlope, liftedSlab],
+  )
+  const sampleSlabSurfaceHeight = useCallback(
+    (x: number, z: number) => (slopePlane ? sampleSlabSlopePlane(slopePlane, x, z) : 0),
+    [slopePlane],
+  )
+
   if (!(slab && hole) || hole.length < 3 || metadata?.source !== 'manual') return null
 
   return (
@@ -73,7 +104,8 @@ export const SlabHoleEditor: React.FC<{ slabId: SlabNode['id']; holeIndex: numbe
       onPolygonChange={handlePolygonChange}
       onPolygonPreview={handlePolygonPreview}
       polygon={hole}
-      surfaceHeight={slab.elevation ?? 0.05}
+      surfaceHeight={liftedSlab?.elevation ?? 0.05}
+      surfaceHeightAt={slabHasSlope ? sampleSlabSurfaceHeight : undefined}
     />
   )
 }

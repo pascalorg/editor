@@ -3,11 +3,15 @@ import {
   type AnyNodeId,
   clampSlabElevationForWalls,
   getSlabElevationUpperBound,
+  getSlabSlopePlane,
   getStoredLevelHeight,
   type LevelNode,
+  MAX_SLAB_SLOPE_DEGREES,
   MIN_SLAB_THICKNESS,
+  normalizeSlabSlopeDirection,
   type SlabElevationClamp,
   type SlabNode,
+  type SlabSlope,
   type WallNode,
 } from '@pascal-app/core'
 
@@ -106,7 +110,7 @@ export function applySlabTopChange(slab: SlabNode, newTop: number): Partial<Slab
   }
 
   const grounded = Math.abs(slab.elevation - slab.thickness) < GROUNDED_SLAB_EPSILON
-  if (grounded && newTop <= 0) return { elevation: newTop, recessed: true }
+  if (grounded && newTop <= 0) return { elevation: newTop, recessed: true, slope: undefined }
 
   return { elevation: newTop, recessed: false }
 }
@@ -123,6 +127,7 @@ export function applySlabElevationPreset(slab: SlabNode, signedDepth: number): P
       recessed: true,
       recessedRimElevation: anchor,
       fillToTerrain: undefined,
+      slope: undefined,
     }
   }
   const thickness = Math.max(MIN_SLAB_THICKNESS, signedDepth)
@@ -180,4 +185,65 @@ export function slabElevationUpperBound(
   const context = resolveSlabLevelContext(nodes, slab)
   if (!context) return Number.POSITIVE_INFINITY
   return getSlabElevationUpperBound(slab, context.walls, context.slabs, context.storeyHeight, nodes)
+}
+
+/**
+ * Clamp a proposed slab slope so its high edge never squeezes a plane-bound
+ * wall below MIN_WALL_HEIGHT. Unconstrained slabs pass through normalized.
+ */
+export function clampSlabSlope(
+  nodes: Readonly<Record<AnyNodeId, AnyNode>>,
+  slab: SlabNode,
+  proposedSlope: SlabSlope | undefined,
+): SlabSlope | undefined {
+  if (
+    !proposedSlope ||
+    !Number.isFinite(proposedSlope.pitch) ||
+    !Number.isFinite(proposedSlope.direction)
+  ) {
+    return undefined
+  }
+  const pitch = Math.min(Math.max(proposedSlope.pitch, 0), MAX_SLAB_SLOPE_DEGREES)
+  if (pitch <= 1e-6) return undefined
+  const direction = normalizeSlabSlopeDirection(proposedSlope.direction)
+  const flatUpper = slabElevationUpperBound(nodes, { ...slab, slope: undefined })
+  if (!Number.isFinite(flatUpper)) return { direction, pitch }
+
+  const candidate: SlabNode = { ...slab, slope: { direction, pitch } }
+  const plane = getSlabSlopePlane(candidate)
+  if (plane.span <= 1e-6) return { direction, pitch }
+
+  const currentElevation = slab.elevation ?? 0.05
+  const fitsPitch = (testPitch: number): boolean => {
+    const upper = slabElevationUpperBound(nodes, {
+      ...slab,
+      slope: testPitch > 1e-6 ? { direction, pitch: testPitch } : undefined,
+    })
+    return !Number.isFinite(upper) || currentElevation <= upper + 1e-9
+  }
+
+  if (fitsPitch(pitch)) {
+    return { direction, pitch }
+  }
+  if (!fitsPitch(0)) {
+    return undefined
+  }
+
+  // Binary search exact max pitch across arbitrary multi-wall / multi-height layouts.
+  let lo = 0
+  let hi = pitch
+  for (let iter = 0; iter < 16; iter++) {
+    const mid = (lo + hi) / 2
+    if (fitsPitch(mid)) {
+      lo = mid
+    } else {
+      hi = mid
+    }
+  }
+  // Prefer nearest 0.01° when it still fits so clean integer limits are not truncated by 0.01°.
+  const roundedHi = Math.round(lo * 100) / 100
+  const clampedPitch =
+    roundedHi <= pitch && fitsPitch(roundedHi) ? roundedHi : Math.floor(lo * 100) / 100
+  if (clampedPitch <= 1e-4) return undefined
+  return { direction, pitch: clampedPitch }
 }

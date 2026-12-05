@@ -29,7 +29,21 @@ import type {
 import { getLevelBelow } from '../../services/storey'
 import useLiveTerrain from '../../store/use-live-terrain'
 import useScene from '../../store/use-scene'
+import { hasSlabSlope, normalizeSlabSlopeDirection } from '../../systems/slab/slab-slope'
 import { DEFAULT_WALL_THICKNESS } from '../../systems/wall/wall-footprint'
+
+function slabSlopeEffectiveChanged(a: SlabNode, b: SlabNode): boolean {
+  const aSloped = hasSlabSlope(a)
+  const bSloped = hasSlabSlope(b)
+  if (aSloped !== bSloped) return true
+  if (!aSloped || !bSloped) return false
+  return (
+    normalizeSlabSlopeDirection(a.slope!.direction) !==
+      normalizeSlabSlopeDirection(b.slope!.direction) ||
+    Math.abs(a.slope!.pitch - b.slope!.pitch) > 1e-9
+  )
+}
+
 import { getFloorPlacedFootprints } from './floor-placed-elevation'
 import {
   itemOverlapsPolygon,
@@ -127,7 +141,8 @@ export function initSpatialGridSync(): () => void {
           next?.type !== 'slab' ||
           previous.parentId !== next.parentId ||
           previous.polygon !== next.polygon ||
-          previous.elevation !== next.elevation)
+          previous.elevation !== next.elevation ||
+          slabSlopeEffectiveChanged(previous, next))
       const roomChanged =
         (previous?.type === 'zone' || next?.type === 'zone') &&
         (previous?.type !== 'zone' ||
@@ -337,6 +352,7 @@ export function initSpatialGridSync(): () => void {
         const supportChanged =
           node.polygon !== prev.polygon ||
           node.elevation !== prev.elevation ||
+          slabSlopeEffectiveChanged(node, prev) ||
           node.holes !== prev.holes
         if (supportChanged) {
           const levelId = resolveLevelId(node, state.nodes)
@@ -418,6 +434,7 @@ export function initSpatialGridSync(): () => void {
           slab.parentId !== previous.parentId ||
           slab.polygon !== previous.polygon ||
           slab.elevation !== previous.elevation ||
+          slabSlopeEffectiveChanged(slab, previous) ||
           slab.holes !== previous.holes
         )
           continue
@@ -492,6 +509,7 @@ export function countBulkSlabChanges(
       prev?.type !== 'slab' ||
       (prev as SlabNode).polygon !== (node as SlabNode).polygon ||
       (prev as SlabNode).elevation !== (node as SlabNode).elevation ||
+      slabSlopeEffectiveChanged(prev as SlabNode, node as SlabNode) ||
       (prev as SlabNode).holes !== (node as SlabNode).holes
     ) {
       count++
@@ -586,6 +604,7 @@ export function markSlabChangeDependents(
     next.parentId !== previous.parentId ||
     next.polygon !== previous.polygon ||
     next.elevation !== previous.elevation ||
+    slabSlopeEffectiveChanged(next, previous) ||
     next.holes !== previous.holes
 
   // A slab's surface script is the surface what stands on the slab rests on.
@@ -593,8 +612,33 @@ export function markSlabChangeDependents(
     markNodesOverlappingSlab(previous, nodes, markDirty, previousNodes)
     markNodesOverlappingSlab(next, nodes, markDirty)
   }
-  if (next.elevation !== previous.elevation) {
+  if (
+    next.elevation !== previous.elevation ||
+    slabSlopeEffectiveChanged(next, previous) ||
+    (next.polygon !== previous.polygon && (hasSlabSlope(next) || hasSlabSlope(previous)))
+  ) {
     markDeckAttachedStairs(next.id, nodes, markDirty)
+  }
+  if (
+    (next.plateRole === 'base' || previous.plateRole === 'base') &&
+    (next.plateRole !== previous.plateRole ||
+      next.floorHeight !== previous.floorHeight ||
+      next.referenceFloorElevation !== previous.referenceFloorElevation ||
+      next.polygon !== previous.polygon)
+  ) {
+    const baseLevelId = resolveLevelId(next, nodes)
+    if (baseLevelId) {
+      for (const candidate of Object.values(nodes)) {
+        if (
+          candidate?.type === 'slab' &&
+          !candidate.plateRole &&
+          !candidate.autoFromWalls &&
+          resolveLevelId(candidate, nodes) === baseLevelId
+        ) {
+          markDeckAttachedStairs(candidate.id, nodes, markDirty)
+        }
+      }
+    }
   }
   if (
     supportChanged ||

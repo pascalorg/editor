@@ -1,10 +1,12 @@
 import { GROUND_SUPPORT_ID } from '../../hooks/spatial-grid/support-host-id'
+import { liftedManualSlab } from '../../lib/floor-construction-lift'
 import { itemOverlapsPolygon } from '../../lib/item-polygon-overlap'
 import { resolveLevelId } from '../../lib/node-ancestry'
 import { getRenderableSlabPolygon } from '../../lib/slab-polygon'
 import { levelBaseElevationAt } from '../../lib/terrain-support-query'
 import { queryNodes } from '../../runtime/node-queries'
 import type { AnyNode, SlabNode, StairNode, WallNode } from '../../schema'
+import { getSlabElevationAtPoint } from '../slab/slab-slope'
 import { pointInPolygon } from '../slab/slab-support'
 import { getStairFloorPlacedFootprints } from './stair-floor-footprints'
 
@@ -24,7 +26,7 @@ export function stairBaseElevation(
   for (const node of queryNodes(nodes, { type: ['slab', 'wall'] })) {
     if ((node.type !== 'slab' && node.type !== 'wall') || resolveLevelId(node, nodes) !== level)
       continue
-    if (node.type === 'slab') slabs.push(node)
+    if (node.type === 'slab') slabs.push(liftedManualSlab(nodes, node))
     else walls.push(node)
   }
   const polygons = new Map(
@@ -49,14 +51,24 @@ export function stairBaseElevation(
       ) && !(slab.holes ?? []).some((hole) => pointInPolygon(position[0], position[2], hole))
     )
   }
-  const elevation = (slab: SlabNode) =>
-    Number.isFinite(slab.elevation ?? 0.05) ? (slab.elevation ?? 0.05) : 0
+  const elevationAt = (slab: SlabNode, position: readonly [number, number, number]) => {
+    const sampled = getSlabElevationAtPoint(slab, position[0], position[2])
+    return Number.isFinite(sampled) ? sampled : 0
+  }
   const host = slabs.find((slab) => slab.id === stair.supportSlabId)
-  if (host && footprints.some((footprint) => supports(host, footprint)))
-    return stair.position[1] + elevation(host)
+  if (host) {
+    const hostFootprints = footprints.filter((footprint) => supports(host, footprint))
+    if (hostFootprints.length > 0) {
+      return (
+        stair.position[1] +
+        Math.max(...hostFootprints.map((fp) => elevationAt(host, fp.position ?? stair.position)))
+      )
+    }
+  }
   const lifts = footprints.map((footprint) => {
+    const pos = footprint.position ?? stair.position
     const supported = slabs.filter((slab) => supports(slab, footprint))
-    return supported.length ? Math.max(...supported.map(elevation)) : ground
+    return supported.length ? Math.max(...supported.map((slab) => elevationAt(slab, pos))) : ground
   })
   return stair.position[1] + (lifts.length ? Math.max(...lifts) : ground)
 }

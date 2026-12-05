@@ -12,11 +12,15 @@ import {
   type GeometryContext,
   getFenceCenterlineFrameAt,
   getFenceCenterlineLength,
+  getSlabSlopePlane,
+  hasSlabSlope,
   levelBaseElevationAt,
   liftedManualSlab,
   type MaterialSchema,
   nodeRegistry,
   plateLevelContext,
+  type SlabNode,
+  sampleSlabSlopePlane,
 } from '@pascal-app/core'
 import {
   geometryBounds,
@@ -314,8 +318,23 @@ export function resolveFenceGeometryDependencies(
     node.surfaceMode === 'selected'
       ? (node.supportSurfaceNodeId as AnyNodeId | undefined)
       : undefined
-  const sampledSupport =
-    followsTerrain && !node.supportSlabId && ctx?.supportHeightAt
+  const targetSlabId =
+    node.surfaceMode === 'selected' && node.supportSurfaceNodeId
+      ? node.supportSurfaceNodeId
+      : node.supportSlabId
+  const rawHostSlab = targetSlabId && ctx ? ctx.resolve(targetSlabId as AnyNodeId) : undefined
+  const slopedHostSlab =
+    rawHostSlab?.type === 'slab' &&
+    (rawHostSlab.parentId ?? null) === (node.parentId ?? null) &&
+    hasSlabSlope(rawHostSlab as SlabNode)
+      ? liftedManualSlab(nodes, rawHostSlab as SlabNode)
+      : null
+  const sampledSupport = slopedHostSlab
+    ? (() => {
+        const plane = getSlabSlopePlane(slopedHostSlab)
+        return (x: number, z: number) => sampleSlabSlopePlane(plane, x, z)
+      })()
+    : followsTerrain && !node.supportSlabId && ctx?.supportHeightAt
       ? (x: number, z: number) =>
           Math.max(
             ctx.supportHeightAt!(x, z, chosenHost),

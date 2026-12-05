@@ -26192,6 +26192,14 @@ msgstr "Вырезать проём"
 msgid "node.slab.panel.depth"
 msgstr "Глубина"
 
+# Source-Hash: 76cd03300faa9b2b
+# Review: required
+# English: "Direction"
+#: packages/nodes/src/slab/panel.tsx
+#, fuzzy
+msgid "node.slab.panel.direction"
+msgstr "Направление"
+
 # Source-Hash: 16552c2580bbe8b8
 # Review: human
 # English: "Done"
@@ -26220,6 +26228,14 @@ msgstr "Продлевает периметр вниз до рельефа. Пл
 msgid "node.slab.panel.fixed"
 msgstr "Фиксированная"
 
+# Source-Hash: 3b9832a6f9ba9968
+# Review: required
+# English: "Flip 180°"
+#: packages/nodes/src/slab/panel.tsx
+#, fuzzy
+msgid "node.slab.panel.flipSlope"
+msgstr "Развернуть на 180°"
+
 # Source-Hash: d7148fa065bc709b
 # Review: human
 # English: "Floor"
@@ -26240,6 +26256,14 @@ msgstr "По рельефу"
 #: packages/nodes/src/slab/panel.tsx
 msgid "node.slab.panel.foundation"
 msgstr "Фундамент"
+
+# Source-Hash: 6412dea95597a3d4
+# Review: required
+# English: "Grade"
+#: packages/nodes/src/slab/panel.tsx
+#, fuzzy
+msgid "node.slab.panel.grade"
+msgstr "Уклон (%)"
 
 # Source-Hash: 34504c6ca6445e76
 # Review: human
@@ -26269,6 +26293,14 @@ msgstr "Переместить"
 msgid "node.slab.panel.noHoles"
 msgstr "Без отверстий"
 
+# Source-Hash: 75e3449fc1776d09
+# Review: required
+# English: "Pitch"
+#: packages/nodes/src/slab/panel.tsx
+#, fuzzy
+msgid "node.slab.panel.pitch"
+msgstr "Угол наклона"
+
 # Source-Hash: c6a29e75bf215488
 # Review: human
 # English: "Rim"
@@ -26276,12 +26308,60 @@ msgstr "Без отверстий"
 msgid "node.slab.panel.rim"
 msgstr "Кромка"
 
+# Source-Hash: 6bd6f5ee572899d9
+# Review: required
+# English: "Rotate 90°"
+#: packages/nodes/src/slab/panel.tsx
+#, fuzzy
+msgid "node.slab.panel.rotate90"
+msgstr "Повернуть на 90°"
+
 # Source-Hash: 8775bc8dc9593964
 # Review: human
 # English: "Slab"
 #: packages/nodes/src/slab/panel.tsx
 msgid "node.slab.panel.slab"
 msgstr "Плита"
+
+# Source-Hash: e6d82e606b8c9301
+# Review: required
+# English: "Slope"
+#: packages/nodes/src/slab/panel.tsx
+#, fuzzy
+msgid "node.slab.panel.slope"
+msgstr "Уклон"
+
+# Source-Hash: 7b465193955207a7
+# Review: required
+# English: "Ramp 1:12"
+#: packages/nodes/src/slab/panel.tsx
+#, fuzzy
+msgid "node.slab.panel.slopeAdaRamp"
+msgstr "Пандус 1:12"
+
+# Source-Hash: 603d99ba3d998535
+# Review: required
+# English: "Drainage (2%)"
+#: packages/nodes/src/slab/panel.tsx
+#, fuzzy
+msgid "node.slab.panel.slopeDrainage"
+msgstr "Дренаж (2%)"
+
+# Source-Hash: 3128bd470eeb24b4
+# Review: required
+# English: "Driveway (12%)"
+#: packages/nodes/src/slab/panel.tsx
+#, fuzzy
+msgid "node.slab.panel.slopeDriveway"
+msgstr "Въезд (12%)"
+
+# Source-Hash: 14cfbd4f2f4cc918
+# Review: required
+# English: "Flat (0°)"
+#: packages/nodes/src/slab/panel.tsx
+#, fuzzy
+msgid "node.slab.panel.slopeFlat"
+msgstr "Горизонтально (0°)"
 
 # Source-Hash: fb23c960abf5de23
 # Review: human
