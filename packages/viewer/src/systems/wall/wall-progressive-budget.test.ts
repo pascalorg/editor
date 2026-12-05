@@ -420,7 +420,7 @@ test('a committed small edit shares its frame budget with junction neighbours', 
   const walls = hydrate(4)
   runWallBuildFrame()
   useScene.getState().updateNode(walls[0]!.id, { height: 4 })
-  ;(sceneRegistry.nodes.get(walls[0]!.id) as Mesh).geometry.addEventListener('dispose', () => { now += 25 })
+  ;(sceneRegistry.nodes.get(walls[0]!.id) as Mesh).geometry.addEventListener('dispose', () => { now += 9 })
   useScene.getState().markDirty(walls[0]!.id)
   runWallBuildFrame()
   expect(stats().wallsConsumedThisFrame).toBe(1)

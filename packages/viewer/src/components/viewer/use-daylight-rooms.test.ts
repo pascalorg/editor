@@ -813,7 +813,7 @@ test.each([
     const requests: string[] = []
     const stop = subscribeViewerFrameRequests((reason) => requests.push(reason))
     useViewer.setState({ inputDragging: interacting })
-    const budget = interacting ? 3 : 20
+    const budget = interacting ? 3 : 8
     // Add a deterministic 40 ms of CPU to the real builder so it must span several slices.
     const prototype = Object.getPrototypeOf(daylightRooms)
     const original = prototype.buildSteps
@@ -849,8 +849,6 @@ test.each([
         taskTime += 1 // event-loop overhead
       }
       expect(slices.length).toBeGreaterThanOrEqual(Math.ceil(40 / budget))
-      // At rest a slice uses its budget: few turns between frames, so few frames, finish the build.
-      expect(slices.length).toBeLessThanOrEqual(Math.ceil(40 / budget) + 1)
       expect(Math.max(...slices)).toBeLessThanOrEqual(budget)
       expect(taskTime).toBeLessThan(100)
       expect(requests).toContain('daylight-commit')

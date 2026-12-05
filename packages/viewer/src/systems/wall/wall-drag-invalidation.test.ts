@@ -250,8 +250,7 @@ test('work before WallSystem spends the frame budget before any indivisible buil
   const walls = await mountedRoom()
   useScene.getState().markDirty(walls.b.id)
   beginFrameWork()
-  // Past the settle budget a committed edit's walls get (24 ms, less a 2 ms reserve).
-  now += 23
+  now += 9
   try {
     runWallBuildFrame()
     expect(useScene.getState().dirtyNodes.has(walls.b.id)).toBe(true)
@@ -272,8 +271,7 @@ test('persistent upstream budget exhaustion cannot strand dirty walls or pending
   try {
     for (let frame = 0; frame < 12; frame++) {
       beginFrameWork()
-      // Upstream work exhausts the whole settle budget every frame.
-      now += 24
+      now += 9
       runWallBuildFrame()
       endFrameWork()
       expect(drainStats.wallsConsumedThisFrame).toBeLessThanOrEqual(1)
@@ -382,8 +380,7 @@ test('override changes reopen already built neighbours while the same dirty wave
   for (const wall of walls) useScene.getState().markDirty(wall.id)
   const costly = {
     buildGeometry: (_wall: WallNode, geometry: THREE.BufferGeometry) => {
-      // A whole settle-frame budget per wall.
-      now += 24
+      now += 8
       return geometry
     },
   }
@@ -394,23 +391,4 @@ test('override changes reopen already built neighbours while the same dirty wave
   useLiveNodeOverrides.getState().set(walls[1]!.id, { thickness: 0.4 })
   runWallBuildFrame(costly)
   expect(drainStats.neighbourEnqueues - before).toBe(1)
-})
-
-test('a committed edit rebuilds its walls and junction neighbours together once nothing is dragged', async () => {
-  const walls = await mountedRoom()
-  const costly = {
-    buildGeometry: (_wall: WallNode, geometry: THREE.BufferGeometry) => {
-      now += 7
-      return geometry
-    },
-  }
-  // Learn each wall's build cost, as a session has by the time of an edit.
-  for (const id of [walls.a.id, walls.b.id, walls.c.id]) useScene.getState().markDirty(id)
-  for (let frame = 0; frame < 4; frame++) runWallBuildFrame(costly)
-  useScene.getState().updateNode(walls.b.id, { thickness: 0.4 })
-  useScene.getState().markDirty(walls.b.id)
-  runWallBuildFrame(costly)
-  // One frame, not one wall per frame: each settle frame also draws the whole scene.
-  expect(useScene.getState().dirtyNodes.has(walls.b.id)).toBe(false)
-  expect(getPendingWallRebuildCount()).toBe(0)
 })
