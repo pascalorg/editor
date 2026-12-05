@@ -1,7 +1,11 @@
 import { getFloorPlacedFootprints } from '../hooks/spatial-grid/floor-placed-footprints'
 import { createElementTransformResolver } from '../lib/element-transform'
 import { liftedManualSlab } from '../lib/floor-construction-lift'
-import { selectSlabSupportForItem } from '../lib/item-slab-support'
+import { floorFinishTopAt } from '../lib/floor-script'
+import {
+  getSlabSupportElevationForFootprint,
+  selectSlabSupportForItem,
+} from '../lib/item-slab-support'
 import { getOpeningWallPlacement, getOpeningWallPlanPlacement } from '../lib/opening-floor-datum'
 import { getRenderableSlabPolygon } from '../lib/slab-polygon'
 import { levelBaseElevationAt } from '../lib/terrain-support-query'
@@ -129,29 +133,63 @@ function floorLift(node: AnyNode, nodes: FrameContext['nodes']): number {
   )
   if (supportSlabId === 'ground') return ground
   const supportSlabs = slabs.map((slab) => liftedManualSlab(nodes as Record<string, AnyNode>, slab))
-  const supportFor = (footprint: { position: Vec3; dimensions: Vec3; rotation: Vec3 }) =>
-    selectSlabSupportForItem(
-      supportSlabs,
-      footprint,
-      (slab) => getRenderableSlabPolygon(slab, { walls, siblingSlabs: supportSlabs }),
-      { preferredSlabId: supportSlabId },
+  const renderedPolygons = new Map<string, [number, number][]>()
+  const renderedPolygonFor = (slab: SlabNode): [number, number][] => {
+    let cached = renderedPolygons.get(slab.id)
+    if (!cached) {
+      cached = getRenderableSlabPolygon(slab, {
+        walls,
+        siblingSlabs: supportSlabs.filter((other) => other.id !== slab.id),
+      })
+      renderedPolygons.set(slab.id, cached)
+    }
+    return cached
+  }
+  const slabSurfaceAt = (
+    slab: SlabNode,
+    footprint: { position: Vec3; dimensions: Vec3; rotation: Vec3 },
+  ): number => {
+    const at = footprint.position
+    const finished = floorFinishTopAt(
+      nodes as Record<string, AnyNode>,
+      node.parentId!,
+      slab.id,
+      at[0],
+      at[2],
     )
+    return Number.isFinite(finished)
+      ? finished!
+      : getSlabSupportElevationForFootprint(slab, footprint, renderedPolygonFor(slab))
+  }
+  const supportFor = (footprint: { position: Vec3; dimensions: Vec3; rotation: Vec3 }) =>
+    selectSlabSupportForItem(supportSlabs, footprint, renderedPolygonFor, {
+      preferredSlabId: supportSlabId,
+    })
   if (capability || node.type === 'cabinet' || node.type === 'cabinet-module') {
     const footprints = capability
       ? getFloorPlacedFootprints(capability, node, { nodes: nodes as Record<string, AnyNode> })
       : []
-    const supports = footprints.map((footprint) =>
-      supportFor({ ...footprint, position: footprint.position ?? position }),
-    )
+    const supports = footprints.map((footprint) => {
+      const resolvedFootprint = { ...footprint, position: footprint.position ?? position }
+      return { slab: supportFor(resolvedFootprint), footprint: resolvedFootprint }
+    })
     const preferred = supportSlabId ? nodes[supportSlabId] : undefined
-    const prefersBase = preferred?.type === 'slab' && preferred.plateRole === 'base'
-    const pinned = supports.find(
-      (slab) =>
-        slab && (slab.id === supportSlabId || (prefersBase && slab.plateRole === 'platform')),
-    )
-    if (pinned) return pinned.elevation ?? 0.05
+    const prefersBase =
+      preferred?.type === 'slab' &&
+      preferred.parentId === node.parentId &&
+      preferred.plateRole === 'base'
+    let pinned = Number.NEGATIVE_INFINITY
+    for (const { slab, footprint: fp } of supports) {
+      if (slab && (slab.id === supportSlabId || (prefersBase && slab.plateRole === 'platform'))) {
+        const elevation = slabSurfaceAt(slab, fp)
+        if (elevation > pinned) pinned = elevation
+      }
+    }
+    if (pinned !== Number.NEGATIVE_INFINITY) return pinned
     return supports.length
-      ? Math.max(...supports.map((slab) => (slab ? (slab.elevation ?? 0.05) : ground)))
+      ? Math.max(
+          ...supports.map(({ slab, footprint: fp }) => (slab ? slabSurfaceAt(slab, fp) : ground)),
+        )
       : ground
   }
   if (!(isProceduralItem(node) || node.type === 'item' || node.type === 'shelf')) return 0
@@ -166,7 +204,7 @@ function floorLift(node: AnyNode, nodes: FrameContext['nodes']): number {
         rotation: node.rotation,
       }
   const support = supportFor(footprint)
-  return support ? (support.elevation ?? 0.05) : ground
+  return support ? slabSurfaceAt(support, footprint) : ground
 }
 
 /** `local` set on the surface of a procedural-item parent that attaches the node, if one does. */

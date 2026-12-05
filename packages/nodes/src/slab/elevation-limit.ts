@@ -3,11 +3,16 @@ import {
   type AnyNodeId,
   clampSlabElevationForWalls,
   getSlabElevationUpperBound,
+  getSlabSlopePlane,
   getStoredLevelHeight,
+  hasSlabSlope,
   type LevelNode,
+  MAX_SLAB_SLOPE_DEGREES,
   MIN_SLAB_THICKNESS,
+  normalizeSlabSlopeDirection,
   type SlabElevationClamp,
   type SlabNode,
+  type SlabSlope,
   type WallNode,
 } from '@pascal-app/core'
 
@@ -106,7 +111,7 @@ export function applySlabTopChange(slab: SlabNode, newTop: number): Partial<Slab
   }
 
   const grounded = Math.abs(slab.elevation - slab.thickness) < GROUNDED_SLAB_EPSILON
-  if (grounded && newTop <= 0) return { elevation: newTop, recessed: true }
+  if (grounded && newTop <= 0) return { elevation: newTop, recessed: true, slope: undefined }
 
   return { elevation: newTop, recessed: false }
 }
@@ -123,6 +128,7 @@ export function applySlabElevationPreset(slab: SlabNode, signedDepth: number): P
       recessed: true,
       recessedRimElevation: anchor,
       fillToTerrain: undefined,
+      slope: undefined,
     }
   }
   const thickness = Math.max(MIN_SLAB_THICKNESS, signedDepth)
@@ -180,4 +186,124 @@ export function slabElevationUpperBound(
   const context = resolveSlabLevelContext(nodes, slab)
   if (!context) return Number.POSITIVE_INFINITY
   return getSlabElevationUpperBound(slab, context.walls, context.slabs, context.storeyHeight, nodes)
+}
+
+/**
+ * Clamp a proposed slab slope so its high edge never squeezes a plane-bound
+ * wall below MIN_WALL_HEIGHT. Unconstrained slabs pass through normalized.
+ */
+export function clampSlabSlope(
+  nodes: Readonly<Record<AnyNodeId, AnyNode>>,
+  slab: SlabNode,
+  proposedSlope: SlabSlope | undefined,
+): SlabSlope | undefined {
+  if (
+    !proposedSlope ||
+    !Number.isFinite(proposedSlope.pitch) ||
+    !Number.isFinite(proposedSlope.direction)
+  ) {
+    return undefined
+  }
+  const pitch = Math.min(Math.max(proposedSlope.pitch, 0), MAX_SLAB_SLOPE_DEGREES)
+  if (pitch <= 1e-6) return undefined
+  const direction = normalizeSlabSlopeDirection(proposedSlope.direction)
+  const flatUpper = slabElevationUpperBound(nodes, { ...slab, slope: undefined })
+  if (!Number.isFinite(flatUpper)) return { direction, pitch }
+
+  const candidate: SlabNode = { ...slab, slope: { direction, pitch } }
+  const plane = getSlabSlopePlane(candidate)
+  if (plane.span <= 1e-6) return { direction, pitch }
+
+  const currentElevation = slab.elevation ?? 0.05
+  const fitsPitch = (testPitch: number): boolean => {
+    const upper = slabElevationUpperBound(nodes, {
+      ...slab,
+      slope: testPitch > 1e-6 ? { direction, pitch: testPitch } : undefined,
+    })
+    return !Number.isFinite(upper) || currentElevation <= upper + 1e-9
+  }
+
+  if (fitsPitch(pitch)) {
+    return { direction, pitch }
+  }
+  if (!fitsPitch(0)) {
+    return undefined
+  }
+
+  // Binary search exact max pitch across arbitrary multi-wall / multi-height layouts.
+  let lo = 0
+  let hi = pitch
+  for (let iter = 0; iter < 16; iter++) {
+    const mid = (lo + hi) / 2
+    if (fitsPitch(mid)) {
+      lo = mid
+    } else {
+      hi = mid
+    }
+  }
+  // Prefer nearest 0.01° when it still fits so clean integer limits are not truncated by 0.01°.
+  const roundedHi = Math.round(lo * 100) / 100
+  const clampedPitch =
+    roundedHi <= pitch && fitsPitch(roundedHi) ? roundedHi : Math.floor(lo * 100) / 100
+  if (clampedPitch <= 1e-4) return undefined
+  return { direction, pitch: clampedPitch }
+}
+
+/**
+ * Resolve a Pitch slider or preset edit. When starting from flat (`!hasSlabSlope`)
+ * and default azimuth `0°` faces a wall already at `MIN_WALL_HEIGHT`, step across
+ * cardinal directions `[90, 180, 270]` so presets and pitch drags still activate
+ * whenever at least one direction has headroom.
+ */
+export function resolveSlabSlopePitchUpdate(
+  nodes: Readonly<Record<AnyNodeId, AnyNode>>,
+  slab: SlabNode,
+  proposedPitch: number,
+): SlabSlope | undefined {
+  if (!Number.isFinite(proposedPitch) || proposedPitch <= 1e-6) return undefined
+  const baseDir = normalizeSlabSlopeDirection(slab.slope?.direction ?? 0)
+  const targetPitch = Math.min(proposedPitch, MAX_SLAB_SLOPE_DEGREES)
+  const primary = clampSlabSlope(nodes, slab, { direction: baseDir, pitch: proposedPitch })
+  if (hasSlabSlope(slab) || (primary && primary.pitch >= targetPitch - 1e-3)) return primary
+  let best = primary
+  for (const offset of [90, 180, 270]) {
+    const candidate = clampSlabSlope(nodes, slab, {
+      direction: normalizeSlabSlopeDirection(baseDir + offset),
+      pitch: proposedPitch,
+    })
+    if (!candidate) continue
+    if (candidate.pitch >= targetPitch - 1e-3) return candidate
+    if (!best || candidate.pitch > best.pitch) best = candidate
+  }
+  return best
+}
+
+/**
+ * Resolve a Direction slider, Rotate 90°, or Flip 180° edit without wiping the
+ * active slope (`undefined`) if the target azimuth hits a wall at `MIN_WALL_HEIGHT`.
+ * When `stepDegrees` is provided (e.g. `90` for Rotate 90°), continues stepping
+ * around the compass to the next valid cardinal azimuth before falling back to
+ * the current slope.
+ */
+export function resolveSlabSlopeDirectionUpdate(
+  nodes: Readonly<Record<AnyNodeId, AnyNode>>,
+  slab: SlabNode,
+  proposedDirection: number,
+  stepDegrees?: number,
+): SlabSlope | undefined {
+  if (!hasSlabSlope(slab)) return slab.slope
+  const pitch = slab.slope!.pitch
+  const primary = clampSlabSlope(nodes, slab, { direction: proposedDirection, pitch })
+  if (primary) return primary
+  if (stepDegrees && Number.isFinite(stepDegrees) && Math.abs(stepDegrees) < 180) {
+    const baseDir = normalizeSlabSlopeDirection(slab.slope?.direction ?? 0)
+    for (let mult = 2; mult <= 3; mult++) {
+      const candidate = clampSlabSlope(nodes, slab, {
+        direction: baseDir + stepDegrees * mult,
+        pitch,
+      })
+      if (candidate) return candidate
+    }
+  }
+  return slab.slope
 }

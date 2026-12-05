@@ -1,7 +1,13 @@
+import { liftedManualSlab } from '../../lib/floor-construction-lift'
+import {
+  getSlabMinElevationForFootprint,
+  getSlabSupportElevationForFootprint,
+} from '../../lib/item-slab-support'
 import { levelBaseElevationAt, terrainSupportLift } from '../../lib/terrain-support'
 import { nodeRegistry } from '../../registry'
 import type { AnyNode, AnyNodeId, FenceNode, SlabNode, WallNode } from '../../schema'
 import { DEFAULT_LEVEL_HEIGHT } from '../../services/level-height'
+import { getSlabElevationAtPoint, hasSlabSlope } from '../../systems/slab/slab-slope'
 import { getWallCurveFrameAt, isCurvedWall } from '../../systems/wall/wall-curve'
 import {
   GROUND_SUPPORT_ID,
@@ -61,40 +67,78 @@ export function resolveSupportSlabPatch(
     for (const footprint of footprints) {
       const position = footprint.position ?? (node as { position?: unknown }).position
       if (!Array.isArray(position) || position.length !== 3) continue
+      const pos = position as [number, number, number]
       const elevation = activeSpatialGrid().getHostSlabElevationForFootprint(
         parent.id,
         options.preferredSlabId,
-        position as [number, number, number],
+        pos,
         footprint.dimensions,
         footprint.rotation,
       )
-      if (
-        elevation !== null &&
-        (maxElevation == null || elevation <= maxElevation + SUPPORT_ELEVATION_EPSILON)
-      ) {
-        return { supportSlabId: options.preferredSlabId }
+      if (elevation !== null) {
+        const rawPreferred = nodes[options.preferredSlabId]
+        const preferredNode =
+          rawPreferred?.type === 'slab' ? liftedManualSlab(nodes, rawPreferred) : null
+        const renderedPolygon = activeSpatialGrid().getRenderedSlabPolygonById(
+          parent.id,
+          options.preferredSlabId,
+        )
+        const fp = {
+          position: pos,
+          dimensions: footprint.dimensions,
+          rotation: footprint.rotation,
+        }
+        const slopeDrop =
+          preferredNode && hasSlabSlope(preferredNode)
+            ? getSlabSupportElevationForFootprint(preferredNode, fp, renderedPolygon) -
+              getSlabMinElevationForFootprint(preferredNode, fp, renderedPolygon)
+            : 0
+        if (
+          maxElevation == null ||
+          elevation - slopeDrop <= maxElevation + SUPPORT_ELEVATION_EPSILON
+        ) {
+          return { supportSlabId: options.preferredSlabId }
+        }
       }
     }
   }
 
+  const candidateSlabIds = new Set<string>()
   const candidateElevations = new Set<number>()
+  let hasSlopedCandidate = false
   let winner: { slabId: string; elevation: number } | null = null
   let cappedOut = false
+  const acceptedSlopedHosts =
+    maxElevation != null && footprints.length > 1 ? new Set<string>() : null
+  const validFootprints: Array<{
+    pos: [number, number, number]
+    dimensions: [number, number, number]
+    rotation: [number, number, number]
+  }> = []
 
   for (const footprint of footprints) {
     const position = footprint.position ?? (node as { position?: unknown }).position
     if (!Array.isArray(position) || position.length !== 3) continue
+    const pos = position as [number, number, number]
+    validFootprints.push({ pos, dimensions: footprint.dimensions, rotation: footprint.rotation })
     const candidates = activeSpatialGrid().getSupportCandidatesForFootprint(
       parent.id,
-      position as [number, number, number],
+      pos,
       footprint.dimensions,
       footprint.rotation,
     )
-    for (const candidate of candidates) candidateElevations.add(candidate.elevation)
+    for (const candidate of candidates) {
+      candidateSlabIds.add(candidate.slabId)
+      candidateElevations.add(candidate.elevation)
+      const candidateNode = nodes[candidate.slabId]
+      if (candidateNode?.type === 'slab' && hasSlabSlope(candidateNode)) {
+        hasSlopedCandidate = true
+      }
+    }
 
     const support = activeSpatialGrid().getSlabSupportForItem(
       parent.id,
-      position as [number, number, number],
+      pos,
       footprint.dimensions,
       footprint.rotation,
       maxElevation,
@@ -102,15 +146,40 @@ export function resolveSupportSlabPatch(
     if (support.slabId && (!winner || support.elevation > winner.elevation)) {
       winner = { slabId: support.slabId, elevation: support.elevation }
     }
+    if (acceptedSlopedHosts && support.slabId) {
+      const slabNode = nodes[support.slabId]
+      if (slabNode?.type === 'slab' && hasSlabSlope(slabNode)) {
+        acceptedSlopedHosts.add(support.slabId)
+      }
+    }
     if (maxElevation != null && support.slabId === null && candidates.length > 0) {
       cappedOut = true
     }
   }
 
+  if (acceptedSlopedHosts && acceptedSlopedHosts.size > 0) {
+    for (const slopedHostId of acceptedSlopedHosts) {
+      for (const fp of validFootprints) {
+        const hosted = activeSpatialGrid().getHostSlabElevationForFootprint(
+          parent.id,
+          slopedHostId,
+          fp.pos,
+          fp.dimensions,
+          fp.rotation,
+        )
+        if (hosted !== null && (!winner || hosted > winner.elevation)) {
+          winner = { slabId: slopedHostId, elevation: hosted }
+        }
+      }
+    }
+  }
+
   if (winner !== null) {
+    const ambiguous =
+      candidateSlabIds.size >= 2 &&
+      (candidateElevations.size >= 2 || hasSlopedCandidate || cappedOut)
     return {
-      supportSlabId:
-        options?.pinSupport || candidateElevations.size >= 2 ? winner.slabId : undefined,
+      supportSlabId: options?.pinSupport || ambiguous ? winner.slabId : undefined,
     }
   }
   // Capped election chose the ground while overlapping slabs sit above the
@@ -331,11 +400,26 @@ export function resolveFenceSupportSlabPatch(
         dimensions,
         rotation,
       )
-      if (
-        preferredElevation !== null &&
-        (maxElevation == null || preferredElevation <= maxElevation + SUPPORT_ELEVATION_EPSILON)
-      ) {
-        return { supportSlabId: options.preferredSlabId }
+      if (preferredElevation !== null) {
+        const rawPreferred = nodes[options.preferredSlabId]
+        const preferredNode =
+          rawPreferred?.type === 'slab' ? liftedManualSlab(nodes, rawPreferred) : null
+        const renderedPolygon = activeSpatialGrid().getRenderedSlabPolygonById(
+          parent.id,
+          options.preferredSlabId,
+        )
+        const fp = { position, dimensions, rotation }
+        const slopeDrop =
+          preferredNode && hasSlabSlope(preferredNode)
+            ? getSlabSupportElevationForFootprint(preferredNode, fp, renderedPolygon) -
+              getSlabMinElevationForFootprint(preferredNode, fp, renderedPolygon)
+            : 0
+        if (
+          maxElevation == null ||
+          preferredElevation - slopeDrop <= maxElevation + SUPPORT_ELEVATION_EPSILON
+        ) {
+          return { supportSlabId: options.preferredSlabId }
+        }
       }
     }
 
@@ -407,7 +491,7 @@ export function resolveFenceConstructionSupport(
   const host = supportPatch.supportSlabId ? nodes[supportPatch.supportSlabId] : null
   const baseElevation =
     host?.type === 'slab'
-      ? host.elevation
+      ? getSlabElevationAtPoint(liftedManualSlab(nodes, host), fence.start[0], fence.start[1])
       : levelBaseElevationAt(nodes, levelId, fence.start[0], fence.start[1])
   const supportOffset =
     options?.constructionElevation == null
