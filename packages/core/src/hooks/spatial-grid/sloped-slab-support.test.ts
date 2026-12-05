@@ -1282,4 +1282,97 @@ describe('sloped slab support, raycasting, dirtying, usage-field & authoring', (
     expect(slabScriptSurface(nodesWithScript, ramp.id)).toBeNull()
     expect(floorFinishTopAt(nodesWithScript, level.id, ramp.id, 3, 1)).toBeNull()
   })
+
+  test('pins supportSlabId when a multi-footprint cabinet caps out a flat deck at matching center height', () => {
+    const restoreRegistry = nodeRegistry._snapshot()
+    const level = LevelNode.parse({ id: 'level_cross_cap', children: [] })
+    spatialGridManager.clearLevel(level.id)
+    try {
+      nodeRegistry._reset()
+      registerNode({
+        kind: 'cabinet',
+        schemaVersion: 1,
+        schema: z.object({ type: z.literal('cabinet') }) as never,
+        category: 'furniture',
+        defaults: () => ({}) as never,
+        capabilities: { floorPlaced: BUILT_IN_FLOOR_PLACED.cabinet },
+      })
+      const ramp = SlabNode.parse({
+        id: 'slab_cross_ramp',
+        parentId: level.id,
+        polygon: [
+          [0.6, 0],
+          [1.4, 0],
+          [1.4, 2],
+          [0.6, 2],
+        ],
+        elevation: 0,
+        thickness: 0.1,
+        slope: { direction: 0, pitch: 45 }, // y(x) = x - 0.6 -> center at x=1.0 is 0.4, min over [0.8, 1.2] is 0.2
+      })
+      const deck = SlabNode.parse({
+        id: 'slab_cross_deck',
+        parentId: level.id,
+        polygon: [
+          [0, 0],
+          [0.5, 0],
+          [0.5, 2],
+          [0, 2],
+        ],
+        elevation: 0.4,
+        thickness: 0.1,
+      })
+      spatialGridManager.handleNodeCreated(ramp, level.id)
+      spatialGridManager.handleNodeCreated(deck, level.id)
+
+      const modRamp = CabinetModuleNode.parse({
+        id: 'cabinet-module_cross_ramp',
+        parentId: 'cabinet_cross',
+        position: [1.0, 0, 1.0],
+        width: 0.4,
+        depth: 0.4,
+      })
+      const modDeck = CabinetModuleNode.parse({
+        id: 'cabinet-module_cross_deck',
+        parentId: 'cabinet_cross',
+        position: [0.25, 0, 1.0],
+        width: 0.4,
+        depth: 0.4,
+      })
+      const cab = CabinetNode.parse({
+        id: 'cabinet_cross',
+        parentId: level.id,
+        position: [0, 0, 0],
+        children: [modRamp.id, modDeck.id],
+      })
+      level.children = [ramp.id, deck.id, cab.id]
+      const nodes: Record<string, AnyNode> = {
+        [level.id]: level,
+        [ramp.id]: ramp,
+        [deck.id]: deck,
+        [cab.id]: cab,
+        [modRamp.id]: modRamp,
+        [modDeck.id]: modDeck,
+      }
+
+      // Both candidate slab centers sample to 0.4, yet maxElevation=0.3 caps out the flat deck
+      // while accepting the ramp (min contact elevation 0.2 <= 0.3).
+      const patch = resolveSupportSlabPatch(cab, nodes, { maxElevation: 0.3 })
+      expect(patch.supportSlabId).toBe(ramp.id)
+
+      const pinnedCab = { ...cab, ...patch }
+      const pinnedNodes = { ...nodes, [cab.id]: pinnedCab }
+      const committedLift = getFloorPlacedElevation({
+        node: pinnedCab,
+        nodes: pinnedNodes,
+        position: pinnedCab.position,
+      })
+      const frameLift = itemFrame(pinnedCab, { nodes: pinnedNodes, parent: level }).position[1]
+      expect(committedLift).toBeCloseTo(0.4, 5)
+      expect(frameLift).toBeCloseTo(0.4, 5)
+    } finally {
+      spatialGridManager.clearLevel(level.id)
+      restoreRegistry()
+    }
+  })
 })

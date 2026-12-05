@@ -46,7 +46,7 @@ export function resolveFenceLiftElevation(
   if (node.supportSurfaceNodeId) {
     const surface = resolve(node.supportSurfaceNodeId)
     const top = surface && nodeRegistry.get(surface.type)?.capabilities?.surfaces?.top
-    if (surface && top && surface.parentId === node.parentId) {
+    if (surface && surface.type !== 'slab' && top && surface.parentId === node.parentId) {
       const height =
         typeof top.height === 'function' ? top.height(surface, { nodes: surfaceNodes }) : top.height
       const position = (surface as unknown as { position?: number[] }).position

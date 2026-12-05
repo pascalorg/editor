@@ -97,6 +97,7 @@ export function resolveSupportSlabPatch(
 
   const candidateSlabIds = new Set<string>()
   const candidateElevations = new Set<number>()
+  let hasSlopedCandidate = false
   let winner: { slabId: string; elevation: number } | null = null
   let cappedOut = false
   const acceptedSlopedHosts =
@@ -121,6 +122,10 @@ export function resolveSupportSlabPatch(
     for (const candidate of candidates) {
       candidateSlabIds.add(candidate.slabId)
       candidateElevations.add(candidate.elevation)
+      const candidateNode = nodes[candidate.slabId]
+      if (candidateNode?.type === 'slab' && hasSlabSlope(candidateNode)) {
+        hasSlopedCandidate = true
+      }
     }
 
     const support = activeSpatialGrid().getSlabSupportForItem(
@@ -162,7 +167,9 @@ export function resolveSupportSlabPatch(
   }
 
   if (winner !== null) {
-    const ambiguous = candidateSlabIds.size >= 2 && candidateElevations.size >= 2
+    const ambiguous =
+      candidateSlabIds.size >= 2 &&
+      (candidateElevations.size >= 2 || hasSlopedCandidate || cappedOut)
     return {
       supportSlabId: options?.pinSupport || ambiguous ? winner.slabId : undefined,
     }
