@@ -3634,6 +3634,116 @@ describe('layout-clearance', () => {
           gap: 0.08,
         }),
       ).toEqual([])
+
+      // Named-attachment pair with unproven procedural motion: at [2e16, 0, 2e16], the 20 m
+      // static base stays distinct in float64 (so collectOccupiedFootprints includes the child),
+      // while the 0.2 m sliding widget underflows below 1 ULP (collapsing convexHull2D to 1 point
+      // -> proceduralPieces === null -> hasUnprovenProceduralMotion === true). Disjoint pairs must
+      // NOT invent an overlap, while overlapping pairs still report measured boxReading.
+      const movingChildRecipe = {
+        ...overlapBlockRecipe,
+        version: 1 as const,
+        name: 'Sliding Widget',
+        parts: [
+          {
+            id: 'base',
+            label: 'Base',
+            count: 1,
+            shapes: [
+              {
+                id: 'base_box',
+                primitive: 'box' as const,
+                slot: 'wood',
+                size: [20, 0.2, 20],
+                position: [0, 0.1, 0],
+              },
+            ],
+          },
+          {
+            id: 'widget',
+            label: 'Widget',
+            count: 1,
+            motion: {
+              kind: 'slide' as const,
+              axis: 'x' as const,
+              distance: 0.1,
+              duration: 1,
+            },
+            shapes: [
+              {
+                id: 'body',
+                primitive: 'box' as const,
+                slot: 'wood',
+                size: [0.2, 0.2, 0.2],
+                position: [0, 0.3, 0],
+              },
+            ],
+          },
+        ],
+      }
+      const simpleHost = makeProcedural(
+        'procedural-item_simple_host',
+        level.id,
+        [0, 0, 0],
+        [0, 0, 0],
+        {
+          ...overlapBlockRecipe,
+          version: 1 as const,
+          name: 'Simple Table',
+          parts: [
+            {
+              id: 'top',
+              label: 'Top',
+              count: 1,
+              shapes: [
+                {
+                  id: 'top_box',
+                  primitive: 'box' as const,
+                  slot: 'wood',
+                  size: [20, 0.75, 20],
+                  position: [0, 0.375, 0],
+                },
+              ],
+            },
+          ],
+          surfaces: [{ id: 'top_surface', label: 'Top', position: [0, 0.75, 0], size: [20, 20] }],
+        },
+        {
+          children: ['procedural-item_unproven_far'],
+          attachments: { 'procedural-item_unproven_far': 'top_surface' },
+        },
+      )
+      const unprovenDisjointChild = makeProcedural(
+        'procedural-item_unproven_far',
+        simpleHost.id,
+        [2e16, 0, 2e16],
+        [0, 0, 0],
+        movingChildRecipe,
+      )
+      expect(
+        findItemItemCollisions({
+          nodes: [level, simpleHost, unprovenDisjointChild],
+          levelId: level.id,
+          gap: 0.08,
+        }),
+      ).toEqual([])
+
+      const colocatedHost: ProceduralItemNode = {
+        ...simpleHost,
+        position: [2e16, 0, 2e16],
+      }
+      const colocatedChild: ProceduralItemNode = {
+        ...unprovenDisjointChild,
+        position: [0, 0.75, 0],
+      }
+      const colocatedHits = findItemItemCollisions({
+        nodes: [level, colocatedHost, colocatedChild],
+        levelId: level.id,
+        gap: 0.08,
+      })
+      expect(colocatedHits).toHaveLength(1)
+      expect(colocatedHits[0]?.violation).toBe('overlap')
+      expect('overlapM' in (colocatedHits[0]?.reading ?? {})).toBe(true)
     })
   })
 })
