@@ -406,7 +406,7 @@ export type Evaluation = {
   dimensions: Vec3
   parameters: Record<string, number>
   triangles: number
-  /** Ceiling designs with motion: the rest bounds grown by every motion sample. */
+  /** Ceiling and floor designs with motion: the rest bounds grown by every motion sample. */
   reach?: { min: Vec3; max: Vec3 }
 }
 
@@ -1281,7 +1281,8 @@ export function evaluateRecipe(recipe: Recipe, values: Record<string, number> = 
   }
   const reference = recipe.mounting && surfaces.find((s) => s.id === recipe.mounting!.reference)
   const reach =
-    recipe.mounting?.attachTo === 'ceiling'
+    recipe.mounting?.attachTo === 'ceiling' ||
+    (!recipe.mounting && shapes.some((shape) => Boolean(shape.motionGroup)))
       ? { min: [...min] as Vec3, max: [...max] as Vec3 }
       : undefined
   for (const { motion, bounds } of jointReach(

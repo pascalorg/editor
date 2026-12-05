@@ -38,6 +38,7 @@ import {
   generatePlacementCandidates,
   itemHeightsInLevel,
   itemPlanAabb,
+  itemSolidsInLevel,
   layoutIssuesFromScene,
   scriptItemBoundsInLevel,
   scriptItemToLevel,
@@ -3330,6 +3331,307 @@ describe('layout-clearance', () => {
           nodes: [level, { ...dagTable, children: [dagTopVase.id] }, dagTopVase],
           levelId: level.id,
           gap: 0,
+        }),
+      ).toEqual([])
+    })
+
+    test('level-parented attachTo items preserve vertical separation and wall-panelling real strips', () => {
+      const level = LevelNode.parse({ id: 'level_mounted_heights', name: 'G', level: 0, height: 3 })
+      const wall = WallNode.parse({
+        id: 'wall_mounted_heights',
+        parentId: level.id,
+        start: [0, 0],
+        end: [5, 0],
+        height: 3,
+        thickness: 0.15,
+      })
+      const door = DoorNode.parse({
+        id: 'door_mounted_heights',
+        parentId: wall.id,
+        wallId: wall.id,
+        position: [2.5, 1.05, 0],
+        width: 0.9,
+        height: 2.1,
+      })
+      wall.children = [door.id]
+
+      const floorTable = ItemNode.parse(
+        item('item_table_under_mounted', [2.5, 0, 1.2], [1.2, 0.75, 0.8], 'Table', 0, level.id),
+      )
+
+      // Level-parented catalog chandelier with attachTo: 'ceiling' at y = 2.25 m overlaps both the door keep-out
+      // (z <= 0.65) and the 0.75 m table (z >= 0.80) in plan, yet clears both vertically.
+      const levelCatalogPendant = ItemNode.parse({
+        ...item('item_level_pendant', [2.5, 2.25, 0.7], [0.8, 0.4, 0.8], 'Chandelier', 0, level.id),
+        asset: {
+          id: 'chandelier_01',
+          category: 'lighting',
+          name: 'Chandelier',
+          src: '/items/chandelier.glb',
+          dimensions: [0.8, 0.4, 0.8],
+          thumbnail: '',
+          attachTo: 'ceiling',
+        },
+      })
+      // Lowered to y = 0.50 m, the same chandelier genuinely collides with the table and blocks the door.
+      const lowCatalogPendant = {
+        ...levelCatalogPendant,
+        id: 'item_level_pendant_low' as const,
+        position: [2.5, 0.5, 0.7] as [number, number, number],
+      }
+
+      // Level-parented room-wide wall panelling with attachTo: 'wall': thin strip along z = [-2.05, -1.99]
+      // while bounds span [-2.5..2.5, 0..2.4, -2.05..2.05], enclosing the table and doorway in plan.
+      const panelling = authoredItem('item_room_panelling', level.id, {
+        name: 'Boiserie',
+        category: 'panelling',
+        size: [5, 2.4, 4.1],
+      })
+      panelling.position = [2.5, 0, 1.5]
+      panelling.asset.attachTo = 'wall'
+      panelling.source!.manifest.bounds = {
+        min: [-2.5, 0, -2.05],
+        max: [2.5, 2.4, 2.05],
+      }
+      panelling.source!.manifest.surfaces = [
+        {
+          y: 2.4,
+          polygon: [
+            [-2.5, 1.99],
+            [2.5, 1.99],
+            [2.5, 2.05],
+            [-2.5, 2.05],
+          ],
+        },
+      ]
+      panelling.source!.manifest.undersides = []
+
+      const cleanNodes: AnyNode[] = [level, wall, door, floorTable, levelCatalogPendant, panelling]
+      const cleanRecord = Object.fromEntries(cleanNodes.map((n) => [n.id, n]))
+      const cleanById = new Map(cleanNodes.map((n) => [n.id, n]))
+
+      expect(itemHeightsInLevel(levelCatalogPendant, cleanRecord, cleanById)).toEqual({
+        levelId: level.id,
+        min: 2.25,
+        max: 2.65,
+      })
+      expect(itemSolidsInLevel(panelling, cleanRecord)).not.toBeNull()
+      expect(findItemItemCollisions({ nodes: cleanNodes, levelId: level.id })).toEqual([])
+      expect(findBlockedDoors({ nodes: cleanNodes, levelId: level.id })).toEqual([])
+
+      expect(
+        findItemItemCollisions({
+          nodes: [level, floorTable, lowCatalogPendant],
+          levelId: level.id,
+        }),
+      ).toHaveLength(1)
+      expect(
+        findBlockedDoors({
+          nodes: [level, wall, door, lowCatalogPendant],
+          levelId: level.id,
+        }),
+      ).toHaveLength(1)
+    })
+
+    test('floor procedural items sweep moving parts into neighbors without inflating unmoving body regions', () => {
+      const level = LevelNode.parse({ id: 'level_floor_motion', name: 'G', level: 0, height: 3 })
+
+      // Wide floor sideboard: static body spans x = [-1.0, +1.0], y = [0, 0.75], z = [-0.25, +0.25];
+      // left drawer (x = [-0.9, -0.4], y = [0.55, 0.72]) slides +0.45 m forward in +Z to z = +0.70;
+      // left flip-up lid (x = [-0.9, -0.4], y = [0.75, 0.78]) slides +0.42 m upward in +Y to y = 1.20.
+      const sideboardRecipe = {
+        ...overlapBlockRecipe,
+        version: 1 as const,
+        name: 'Animated Sideboard',
+        parts: [
+          {
+            id: 'carcass',
+            label: 'Carcass',
+            count: 1,
+            shapes: [
+              {
+                id: 'cabinet_body',
+                primitive: 'box' as const,
+                slot: 'wood',
+                size: [2.0, 0.75, 0.5],
+                position: [0, 0.375, 0],
+              },
+            ],
+          },
+          {
+            id: 'left_drawer',
+            label: 'Left Drawer',
+            count: 1,
+            motion: {
+              kind: 'slide' as const,
+              axis: 'z' as const,
+              distance: 0.45,
+              duration: 1,
+            },
+            shapes: [
+              {
+                id: 'drawer_box',
+                primitive: 'box' as const,
+                slot: 'wood',
+                size: [0.5, 0.17, 0.45],
+                position: [-0.65, 0.635, 0.025],
+              },
+            ],
+          },
+          {
+            id: 'left_lid',
+            label: 'Left Flip Lid',
+            count: 1,
+            motion: {
+              kind: 'slide' as const,
+              axis: 'y' as const,
+              distance: 0.42,
+              duration: 1,
+            },
+            shapes: [
+              {
+                id: 'lid_panel',
+                primitive: 'box' as const,
+                slot: 'wood',
+                size: [0.5, 0.03, 0.4],
+                position: [-0.65, 0.765, 0],
+              },
+            ],
+          },
+        ],
+      }
+      const sideboard = makeProcedural(
+        'procedural-item_sideboard_motion',
+        level.id,
+        [0, 0, 0],
+        [0, 0, 0],
+        sideboardRecipe,
+      )
+
+      // 1. Occupied footprint includes the forward +0.45 m drawer slide (maxZ = 0.25 + 0.45 = 0.70).
+      const [occ] = collectOccupiedFootprints([level, sideboard], { levelId: level.id })
+      expect(occ?.aabb.maxZ).toBeCloseTo(0.7, 5)
+
+      // 2. Tall chair directly in front of the left drawer (x = [-0.85, -0.45], z = [0.45, 0.85], y = [0, 0.85])
+      //    is outside the rest footprint (z <= 0.25) yet hit by the sliding drawer (z <= 0.70).
+      const chairInDrawerPath = ItemNode.parse(
+        item('item_chair_drawer_hit', [-0.65, 0, 0.65], [0.4, 0.85, 0.4], 'Chair', 0, level.id),
+      )
+      expect(
+        findItemItemCollisions({
+          nodes: [level, sideboard, chairInDrawerPath],
+          levelId: level.id,
+          gap: 0.08,
+        }),
+      ).toContainEqual(
+        expect.objectContaining({
+          aId: sideboard.id,
+          bId: chairInDrawerPath.id,
+          violation: 'overlap',
+        }),
+      )
+
+      // 3. Same chair in front of the UNMOVING right side (x = [+0.45, +0.85], z = [0.45, 0.85], 0.20 m clear of rest z = 0.25)
+      //    must NOT be falsely flagged.
+      const chairOnStaticRight = ItemNode.parse(
+        item('item_chair_static_right', [0.65, 0, 0.65], [0.4, 0.85, 0.4], 'Chair', 0, level.id),
+      )
+      expect(
+        findItemItemCollisions({
+          nodes: [level, sideboard, chairOnStaticRight],
+          levelId: level.id,
+          gap: 0.08,
+        }),
+      ).toEqual([])
+
+      // 4. Low footstool (y = [0, 0.40]) under the left drawer path (drawer bottom y = 0.55) clears vertically!
+      const lowStoolUnderDrawer = ItemNode.parse(
+        item('item_stool_under_drawer', [-0.65, 0, 0.65], [0.4, 0.4, 0.4], 'Stool', 0, level.id),
+      )
+      expect(
+        findItemItemCollisions({
+          nodes: [level, sideboard, lowStoolUnderDrawer],
+          levelId: level.id,
+          gap: 0.08,
+        }),
+      ).toEqual([])
+
+      // 5. Overhead pendant hanging at y = [0.95, 1.35] over the UNMOVING right side (x = +0.65, carcass top y = 0.75)
+      //    must NOT be flagged by the left lid's y = 1.20 swept height; whereas over the left lid (x = -0.65) it collides.
+      const ceiling = CeilingNode.parse({
+        id: 'ceiling_sideboard_motion',
+        parentId: level.id,
+        height: 3,
+        polygon: [
+          [-3, -3],
+          [3, -3],
+          [3, 3],
+          [-3, 3],
+        ],
+      })
+      const makeOverPendant = (id: string, x: number) => {
+        const p = authoredItem(id, ceiling.id, {
+          name: 'Pendant',
+          category: 'lighting',
+          size: [0.3, 2.04, 0.3],
+        })
+        p.position = [x, 0, 0]
+        p.asset.attachTo = 'ceiling'
+        // ceiling underside = 2.99 -> bottom = 2.99 - 2.04 = 0.95 m (above 0.75 m carcass, inside 1.20 m left lid)
+        p.source!.manifest.bounds = {
+          min: [-0.15, -2.04, -0.15],
+          max: [0.15, 0, 0.15],
+        }
+        return p
+      }
+      const pendantRight = makeOverPendant('item_pendant_right_clear', 0.65)
+      const pendantLeft = makeOverPendant('item_pendant_left_hit', -0.65)
+
+      expect(
+        findItemItemCollisions({
+          nodes: [level, ceiling, sideboard, pendantRight],
+          levelId: level.id,
+          gap: 0.08,
+        }),
+      ).toEqual([])
+      expect(
+        findItemItemCollisions({
+          nodes: [level, ceiling, sideboard, pendantLeft],
+          levelId: level.id,
+          gap: 0.08,
+        }),
+      ).toContainEqual(
+        expect.objectContaining({
+          aId: sideboard.id,
+          bId: pendantLeft.id,
+          violation: 'overlap',
+        }),
+      )
+
+      // When moving parts are omitted/gated out (no emitted shape carries motionGroup despite jointGroups),
+      // vertical separation stays intact and the left pendant at 0.95 m clears the 0.75 m carcass.
+      const staticOnlySideboard: ProceduralItemNode = {
+        ...sideboard,
+        id: 'procedural-item_sideboard_zero_drawers',
+        recipe: {
+          ...sideboard.recipe,
+          version: 2 as const,
+          jointGroups: [
+            {
+              id: 'unused_lid_joint',
+              kind: 'slide' as const,
+              axis: 'y' as const,
+              distance: 0.5,
+            },
+          ],
+          parts: sideboard.recipe.parts.filter((part) => !('motion' in part && part.motion)),
+        },
+      }
+      expect(
+        findItemItemCollisions({
+          nodes: [level, ceiling, staticOnlySideboard, pendantLeft],
+          levelId: level.id,
+          gap: 0.08,
         }),
       ).toEqual([])
     })

@@ -621,5 +621,76 @@ describe('check_collisions', () => {
       )
       expect(parsed.collisions).toEqual([])
     })
+
+    test('includes floor procedural-item motion reach in footprintBoundsMeters and collision checks', async () => {
+      const level = Object.values(bridge.getNodes()).find((n) => n.type === 'level')!
+      const slidingCabinet = makeProcedural('procedural-item_sliding_cab', [0, 0, 0], {
+        recipe: {
+          ...blockRecipe,
+          name: 'Sliding Drawer Cabinet',
+          description: 'Floor cabinet with forward-sliding drawer',
+          parts: [
+            {
+              id: 'body',
+              label: 'Body',
+              count: 1,
+              shapes: [
+                {
+                  id: 'carcass',
+                  primitive: 'box',
+                  slot: 'wood',
+                  size: [0.8, 0.8, 0.5],
+                  position: [0, 0.4, 0],
+                },
+              ],
+            },
+            {
+              id: 'drawer',
+              label: 'Drawer',
+              count: 1,
+              motion: {
+                kind: 'slide',
+                axis: 'z',
+                distance: 0.4,
+                duration: 1,
+              },
+              shapes: [
+                {
+                  id: 'drawer_box',
+                  primitive: 'box',
+                  slot: 'wood',
+                  size: [0.7, 0.2, 0.45],
+                  position: [0, 0.6, 0.025],
+                },
+              ],
+            },
+          ],
+        },
+      })
+      const neighborInDrawerPath = makeItem([0, 0, 0.55], [0.5, 0.8, 0.5])
+      bridge.createNode(slidingCabinet, level.id)
+      bridge.createNode(neighborInDrawerPath, level.id)
+
+      const result = await client.callTool({
+        name: 'check_collisions',
+        arguments: { levelId: level.id },
+      })
+      const parsed = result.structuredContent as {
+        checkedItems: Array<{
+          id: string
+          footprintBoundsMeters: { minX: number; maxX: number; minZ: number; maxZ: number }
+        }>
+        collisions: Array<{ aId: string; bId: string; violation: string }>
+      }
+      const cabEntry = parsed.checkedItems.find((entry) => entry.id === slidingCabinet.id)
+      expect(cabEntry?.footprintBoundsMeters.maxZ).toBeCloseTo(0.65, 5)
+      expect(parsed.collisions).toContainEqual(
+        expect.objectContaining({
+          aId: slidingCabinet.id,
+          bId: neighborInDrawerPath.id,
+          violation: 'overlap',
+        }),
+      )
+    })
   })
 })
