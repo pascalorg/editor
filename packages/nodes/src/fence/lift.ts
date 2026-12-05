@@ -53,10 +53,19 @@ export function resolveFenceLiftElevation(
       return (position?.[1] ?? 0) + height + floorConstructionLift(nodes, surface) + offset
     }
   }
-  if (!node.supportSlabId) return levelBase + offset
-  const host = resolve(node.supportSlabId)
-  if (host?.type !== 'slab') return levelBase + offset
-  if ((host.parentId ?? null) !== (node.parentId ?? null)) return levelBase + offset
+  const targetSlabId = node.supportSurfaceNodeId ?? node.supportSlabId
+  if (!targetSlabId) return levelBase + offset
+  let host = resolve(targetSlabId)
+  if (
+    (host?.type !== 'slab' || (host.parentId ?? null) !== (node.parentId ?? null)) &&
+    node.supportSlabId &&
+    node.supportSlabId !== targetSlabId
+  ) {
+    host = resolve(node.supportSlabId)
+  }
+  if (host?.type !== 'slab' || (host.parentId ?? null) !== (node.parentId ?? null)) {
+    return levelBase + offset
+  }
   const samplePoint = point ?? node.start
   const elevation = samplePoint
     ? getSlabElevationAtPoint(host as SlabNode, samplePoint[0], samplePoint[1])

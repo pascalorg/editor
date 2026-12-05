@@ -7,8 +7,8 @@ import type {
   FloorPlacedFootprintContext,
   FloorPlacedFootprintsResolver,
 } from '../../registry/types'
-import type { AnyNode, AnyNodeId, SlabNode } from '../../schema'
-import { getSlabElevationAtPoint } from '../../systems/slab/slab-slope'
+import type { AnyNode, AnyNodeId } from '../../schema'
+import { hasSlabSlope } from '../../systems/slab/slab-slope'
 import { getFloorPlacedFootprints } from './floor-placed-footprints'
 
 export { getFloorPlacedFootprints } from './floor-placed-footprints'
@@ -111,55 +111,53 @@ export function getFloorPlacedElevation({
   // A floor a room's script built (planks, tiles) is the walking surface on its plate: what stands
   // there stands on the build's top, not inside it.
   const onFloor = (slabId: string, elevation: number, at: [number, number, number]) =>
-    floorFinishTopAt(nodes, resolvedLevelId, slabId, at[0], at[2]) ?? finiteSlabElevation(elevation)
+    finiteSlabElevation(floorFinishTopAt(nodes, resolvedLevelId, slabId, at[0], at[2]) ?? elevation)
 
   // A persisted support host pins the elevation while it still exists and
-  // overlaps a footprint — deterministic across stacked slabs. A stale
-  // host (deleted or reshaped away) silently falls through to the
-  // election below; this per-frame read path never writes the field.
-  // Skipped entirely under a pointer cap: the cursor, not the stored
-  // host, decides the target surface during a drag.
+  // overlaps a footprint — deterministic across stacked slabs. Across
+  // multi-footprint nodes (cabinet runs, multi-flight stairs) on a sloped or
+  // platform-covered host, the node rests on the highest pinned footprint so
+  // uphill parts never clip into the ramp. A stale host (deleted or reshaped
+  // away) silently falls through to the election below; this per-frame read
+  // path never writes the field. Skipped entirely under a pointer cap: the
+  // cursor, not the stored host, decides the target surface during a drag.
   const supportSlabId = (effectiveNode as { supportSlabId?: string | null }).supportSlabId
   if (maxElevation == null && supportSlabId) {
     if (supportSlabId === GROUND_SUPPORT_ID) return groundLift()
     const host = nodes[supportSlabId]
+    let pinned = Number.NEGATIVE_INFINITY
     for (const footprint of footprints) {
+      const sampleAt = footprint.position ?? position
       if (host?.type === 'slab' && host.plateRole === 'base') {
-        const sampleAt = footprint.position ?? position
-        const coverings = activeSpatialGrid()
-          .getSupportCandidatesForFootprint(
-            resolvedLevelId,
-            sampleAt,
-            footprint.dimensions,
-            footprint.rotation,
-          )
-          .map((candidate) => nodes[candidate.slabId])
-          .filter(
-            (candidate): candidate is SlabNode =>
-              candidate?.type === 'slab' && candidate.plateRole === 'platform',
-          )
-          .sort(
-            (a, b) =>
-              getSlabElevationAtPoint(b, sampleAt[0], sampleAt[2]) -
-              getSlabElevationAtPoint(a, sampleAt[0], sampleAt[2]),
-          )
-        const covering = coverings[0]
-        if (covering)
-          return onFloor(
-            covering.id,
-            getSlabElevationAtPoint(covering, sampleAt[0], sampleAt[2]),
-            sampleAt,
-          )
+        let covered = false
+        for (const candidate of activeSpatialGrid().getSupportCandidatesForFootprint(
+          resolvedLevelId,
+          sampleAt,
+          footprint.dimensions,
+          footprint.rotation,
+        )) {
+          const candidateNode = nodes[candidate.slabId]
+          if (candidateNode?.type === 'slab' && candidateNode.plateRole === 'platform') {
+            covered = true
+            const elevation = onFloor(candidate.slabId, candidate.elevation, sampleAt)
+            if (elevation > pinned) pinned = elevation
+          }
+        }
+        if (covered) continue
       }
       const hosted = activeSpatialGrid().getHostSlabElevationForFootprint(
         resolvedLevelId,
         supportSlabId,
-        footprint.position ?? position,
+        sampleAt,
         footprint.dimensions,
         footprint.rotation,
       )
-      if (hosted !== null) return onFloor(supportSlabId, hosted, footprint.position ?? position)
+      if (hosted !== null) {
+        const elevation = onFloor(supportSlabId, hosted, sampleAt)
+        if (elevation > pinned) pinned = elevation
+      }
     }
+    if (pinned !== Number.NEGATIVE_INFINITY) return pinned
   }
 
   // Per footprint the support is its winning slab, or the level base when no slab
@@ -172,19 +170,45 @@ export function getFloorPlacedElevation({
   // keeps this identical on flat ground, where `groundLift()` is 0: a composite node
   // straddling a recessed slab and bare floor still rests on the floor rather than
   // sinking into the recess.
-  let elected = Number.NEGATIVE_INFINITY
-  for (const footprint of footprints) {
+  const acceptedSlopedHosts =
+    maxElevation != null && footprints.length > 1 ? new Set<string>() : null
+  const unpinnedSupports = footprints.map((footprint) => {
+    const sampleAt = footprint.position ?? position
     const support = activeSpatialGrid().getSlabSupportForItem(
       resolvedLevelId,
-      footprint.position ?? position,
+      sampleAt,
       footprint.dimensions,
       footprint.rotation,
       maxElevation,
     )
-    const elevation =
-      support.slabId === null
-        ? groundLift()
-        : onFloor(support.slabId, support.elevation, footprint.position ?? position)
+    if (acceptedSlopedHosts && support.slabId) {
+      const slabNode = nodes[support.slabId]
+      if (slabNode?.type === 'slab' && hasSlabSlope(slabNode)) {
+        acceptedSlopedHosts.add(support.slabId)
+      }
+    }
+    return { footprint, sampleAt, support }
+  })
+
+  let elected = Number.NEGATIVE_INFINITY
+  for (const { footprint, sampleAt, support } of unpinnedSupports) {
+    let elevation =
+      support.slabId === null ? groundLift() : onFloor(support.slabId, support.elevation, sampleAt)
+    if (acceptedSlopedHosts && acceptedSlopedHosts.size > 0) {
+      for (const slopedHostId of acceptedSlopedHosts) {
+        const hosted = activeSpatialGrid().getHostSlabElevationForFootprint(
+          resolvedLevelId,
+          slopedHostId,
+          sampleAt,
+          footprint.dimensions,
+          footprint.rotation,
+        )
+        if (hosted !== null) {
+          const hostedElevation = onFloor(slopedHostId, hosted, sampleAt)
+          if (hostedElevation > elevation) elevation = hostedElevation
+        }
+      }
+    }
     if (elevation > elected) {
       elected = elevation
     }

@@ -1,10 +1,21 @@
 import { describe, expect, test } from 'bun:test'
+import { z } from 'zod'
 import { authorScene } from '../../agent-operations/author-scene'
 import { authorScenePayload } from '../../agent-tools/author-scene'
+import {
+  floorFinishTopAt,
+  slabScriptSurface,
+  slabSurfaceScriptInputs,
+} from '../../lib/floor-script'
 import { selectSlabSupportForItem } from '../../lib/item-slab-support'
 import { getRenderableSlabPolygon } from '../../lib/slab-polygon'
+import { itemFrame } from '../../procedural-items/node-frames'
+import { nodeRegistry, registerNode } from '../../registry'
 import {
+  type AnyNode,
   BuildingNode,
+  CabinetModuleNode,
+  CabinetNode,
   FenceNode,
   ItemNode,
   LevelNode,
@@ -13,15 +24,20 @@ import {
   StairNode,
   StairSegmentNode,
   WallNode,
+  ZoneNode,
 } from '../../schema'
+import { boxBodies } from '../../spatial/usage-field/boxes'
 import { levelFloors } from '../../spatial/usage-field/floors'
 import { floorUnder, type SupportCache } from '../../spatial/usage-field/support'
+import { getSlabSlopePlane, sampleSlabSlopePlane } from '../../systems/slab/slab-slope'
 import { clampSlabElevationForWalls, computeWallSlabSupport } from '../../systems/slab/slab-support'
 import { stairBaseElevation } from '../../systems/stair/stair-base-elevation'
 import { resolveStairTotalRise } from '../../systems/stair/stair-rise-query'
+import { BUILT_IN_FLOOR_PLACED } from './built-in-floor-placed'
+import { getFloorPlacedElevation } from './floor-placed-elevation'
 import { SpatialGridManager, spatialGridManager } from './spatial-grid-manager'
 import { countBulkSlabChanges, markSlabChangeDependents } from './spatial-grid-sync'
-import { resolveFenceConstructionSupport } from './support-host-patch'
+import { resolveFenceConstructionSupport, resolveSupportSlabPatch } from './support-host-patch'
 
 const RAMP_POLYGON: Array<[number, number]> = [
   [0, 0],
@@ -745,5 +761,525 @@ describe('sloped slab support, raycasting, dirtying, usage-field & authoring', (
     const support = computeWallSlabSupport(wall, [overheadRamp], [wall])
     expect(support.electedSlabId).toBeNull()
     expect(support.elevation).toBe(0)
+  })
+
+  test('multi-footprint cabinet run pinned to a sloped slab uses highest footprint in both floorPlaced and itemFrame', () => {
+    const restoreRegistry = nodeRegistry._snapshot()
+    const level = LevelNode.parse({ id: 'level_0', level: 0, children: [] })
+    const ramp = makeRamp({
+      id: 'slab_ramp',
+      elevation: 0.1,
+      slope: { direction: 0, pitch: 45 }, // y(x, z) = 0.1 + x
+    })
+    const overheadDeck = SlabNode.parse({
+      id: 'slab_deck',
+      parentId: level.id,
+      polygon: RAMP_POLYGON,
+      elevation: 4.2,
+      thickness: 0.15,
+    })
+    // Downhill module is listed FIRST so any early-return on footprints[0] yields 0.9 instead of 3.3.
+    const downhillMod = CabinetModuleNode.parse({
+      id: 'cabinet-module_downhill',
+      parentId: 'cabinet_run',
+      position: [-1.2, 0, 0],
+      width: 0.6,
+      depth: 0.6,
+    })
+    const uphillMod = CabinetModuleNode.parse({
+      id: 'cabinet-module_uphill',
+      parentId: 'cabinet_run',
+      position: [1.2, 0, 0],
+      width: 0.6,
+      depth: 0.6,
+    })
+    const pinnedRun = CabinetNode.parse({
+      id: 'cabinet_run',
+      parentId: level.id,
+      position: [2.0, 0, 1.0],
+      supportSlabId: ramp.id,
+      children: [downhillMod.id, uphillMod.id],
+    })
+    const unpinnedRun = { ...pinnedRun, supportSlabId: undefined }
+
+    nodeRegistry._reset()
+    registerNode({
+      kind: 'cabinet',
+      schemaVersion: 1,
+      schema: z.object({ type: z.literal('cabinet') }) as never,
+      category: 'furniture',
+      defaults: () => ({}) as never,
+      capabilities: { floorPlaced: BUILT_IN_FLOOR_PLACED.cabinet },
+    })
+    spatialGridManager.clearLevel(level.id)
+    try {
+      // Single sloped slab: multi-footprint height samples do not count as stacked-slab ambiguity.
+      spatialGridManager.handleNodeCreated(ramp, level.id)
+      const rampOnlyNodes: Record<string, AnyNode> = {
+        [level.id]: level,
+        [ramp.id]: ramp,
+        [unpinnedRun.id]: unpinnedRun,
+        [downhillMod.id]: downhillMod,
+        [uphillMod.id]: uphillMod,
+      }
+      expect(resolveSupportSlabPatch(unpinnedRun, rampOnlyNodes)).toEqual({
+        supportSlabId: undefined,
+      })
+
+      // Add overhead deck: pinned run stays on ramp (ignoring 4.2m deck) and sits at uphill 3.3m (not 0.9m).
+      spatialGridManager.handleNodeCreated(overheadDeck, level.id)
+      const stackedNodes: Record<string, AnyNode> = {
+        [level.id]: level,
+        [ramp.id]: ramp,
+        [overheadDeck.id]: overheadDeck,
+        [pinnedRun.id]: pinnedRun,
+        [downhillMod.id]: downhillMod,
+        [uphillMod.id]: uphillMod,
+      }
+      expect(resolveSupportSlabPatch(unpinnedRun, stackedNodes, { maxElevation: 3.4 })).toEqual({
+        supportSlabId: ramp.id,
+      })
+
+      expect(
+        getFloorPlacedElevation({
+          node: pinnedRun,
+          nodes: stackedNodes,
+          position: pinnedRun.position,
+          rotation: pinnedRun.rotation,
+        }),
+      ).toBeCloseTo(3.3, 6)
+
+      const frame = itemFrame(pinnedRun, {
+        nodes: stackedNodes,
+        parent: level,
+      })
+      expect(frame.position[1]).toBeCloseTo(3.3, 6)
+    } finally {
+      spatialGridManager.clearLevel(level.id)
+      restoreRegistry()
+    }
+  })
+
+  test('multi-footprint run pinned to a base plate uses the highest covering platform across footprints', () => {
+    const restoreRegistry = nodeRegistry._snapshot()
+    const level = LevelNode.parse({ id: 'level_0', level: 0, children: [] })
+    const basePlate = SlabNode.parse({
+      id: 'slab_base',
+      parentId: level.id,
+      plateRole: 'base',
+      polygon: RAMP_POLYGON,
+      elevation: 0.05,
+      thickness: 0.15,
+    })
+    const lowPlatform = SlabNode.parse({
+      id: 'slab_platform_low',
+      parentId: level.id,
+      plateRole: 'platform',
+      polygon: [
+        [0, 0],
+        [2, 0],
+        [2, 2],
+        [0, 2],
+      ],
+      elevation: 0.25,
+      thickness: 0.1,
+    })
+    const highPlatform = SlabNode.parse({
+      id: 'slab_platform_high',
+      parentId: level.id,
+      plateRole: 'platform',
+      polygon: [
+        [2, 0],
+        [4, 0],
+        [4, 2],
+        [2, 2],
+      ],
+      elevation: 0.55,
+      thickness: 0.1,
+    })
+    const modA = CabinetModuleNode.parse({
+      id: 'cabinet-module_a',
+      parentId: 'cabinet_base_run',
+      position: [-1.0, 0, 0],
+      width: 0.6,
+      depth: 0.6,
+    })
+    const modB = CabinetModuleNode.parse({
+      id: 'cabinet-module_b',
+      parentId: 'cabinet_base_run',
+      position: [1.0, 0, 0],
+      width: 0.6,
+      depth: 0.6,
+    })
+    const run = CabinetNode.parse({
+      id: 'cabinet_base_run',
+      parentId: level.id,
+      position: [2.0, 0, 1.0],
+      supportSlabId: basePlate.id,
+      children: [modA.id, modB.id],
+    })
+
+    nodeRegistry._reset()
+    registerNode({
+      kind: 'cabinet',
+      schemaVersion: 1,
+      schema: z.object({ type: z.literal('cabinet') }) as never,
+      category: 'furniture',
+      defaults: () => ({}) as never,
+      capabilities: { floorPlaced: BUILT_IN_FLOOR_PLACED.cabinet },
+    })
+    spatialGridManager.clearLevel(level.id)
+    try {
+      spatialGridManager.handleNodeCreated(basePlate, level.id)
+      spatialGridManager.handleNodeCreated(lowPlatform, level.id)
+      spatialGridManager.handleNodeCreated(highPlatform, level.id)
+      const nodes: Record<string, AnyNode> = {
+        [level.id]: level,
+        [basePlate.id]: basePlate,
+        [lowPlatform.id]: lowPlatform,
+        [highPlatform.id]: highPlatform,
+        [run.id]: run,
+        [modA.id]: modA,
+        [modB.id]: modB,
+      }
+
+      expect(
+        getFloorPlacedElevation({
+          node: run,
+          nodes,
+          position: run.position,
+          rotation: run.rotation,
+        }),
+      ).toBeCloseTo(0.55, 6)
+      expect(itemFrame(run, { nodes, parent: level }).position[1]).toBeCloseTo(0.55, 6)
+    } finally {
+      spatialGridManager.clearLevel(level.id)
+      restoreRegistry()
+    }
+  })
+
+  test('sampleSlabSlopePlane falls back to minTop on non-finite sample coordinates', () => {
+    const plane = getSlabSlopePlane(
+      makeRamp({ elevation: 0.15, slope: { direction: 0, pitch: 20 } }),
+    )
+    expect(sampleSlabSlopePlane(plane, Number.NaN, 1)).toBeCloseTo(0.15, 6)
+    expect(sampleSlabSlopePlane(plane, 1, Number.POSITIVE_INFINITY)).toBeCloseTo(0.15, 6)
+  })
+
+  test('resolveFaceDatum piecewise-clamps sloped endElevation against raised room floor without dropping slope', () => {
+    const level = LevelNode.parse({
+      id: 'level_room_ramp',
+      level: 0,
+      children: ['zone_raised', 'slab_ramp_outside', 'wall_r0', 'wall_r1', 'wall_r2', 'wall_r3'],
+    })
+    const w0 = WallNode.parse({
+      id: 'wall_r0',
+      parentId: level.id,
+      start: [0, 0],
+      end: [4, 0],
+      thickness: 0.2,
+    })
+    const w1 = WallNode.parse({
+      id: 'wall_r1',
+      parentId: level.id,
+      start: [4, 0],
+      end: [4, 4],
+      thickness: 0.2,
+    })
+    const w2 = WallNode.parse({
+      id: 'wall_r2',
+      parentId: level.id,
+      start: [4, 4],
+      end: [0, 4],
+      thickness: 0.2,
+    })
+    const w3 = WallNode.parse({
+      id: 'wall_r3',
+      parentId: level.id,
+      start: [0, 4],
+      end: [0, 0],
+      thickness: 0.2,
+    })
+    const raisedRoom = ZoneNode.parse({
+      id: 'zone_raised',
+      parentId: level.id,
+      name: 'Raised Room',
+      spaceRole: 'room',
+      polygon: [
+        [0, 0],
+        [4, 0],
+        [4, 4],
+        [0, 4],
+      ],
+      floor: { elevation: 0.6 },
+    })
+    // Sloped ramp along w0 running downhill from 0.8m at x=0 down to 0.0m at x=4 (direction=180°, span=4m, grade=0.2)
+    const downhillRamp = SlabNode.parse({
+      id: 'slab_ramp_outside',
+      parentId: level.id,
+      polygon: [
+        [0, -1],
+        [4, -1],
+        [4, 1],
+        [0, 1],
+      ],
+      elevation: 0,
+      thickness: 0.15,
+      slope: { direction: 180, pitch: (Math.atan(0.2) * 180) / Math.PI },
+    })
+    const walls = [w0, w1, w2, w3]
+    const nodes: Record<string, AnyNode> = Object.fromEntries(
+      [level, raisedRoom, downhillRamp, ...walls].map((n) => [n.id, n]),
+    )
+
+    const support = computeWallSlabSupport(
+      w0,
+      [downhillRamp],
+      walls,
+      undefined,
+      undefined,
+      0,
+      nodes,
+    )
+    // Room face sits on the +Z side of w0 (start=[0,0]->end=[4,0], left/normal=[0,1] or [0,-1]):
+    // whichever face touches the room at 0.6m must clamp at 0.6m where ramp > 0.6m (x in [0,1])
+    // and slope down from 0.6m to 0.0m over x in [1,4] instead of staying flat at 0.6m!
+    const allSegments = [...support.faceDatum.a, ...support.faceDatum.b]
+    const minEndpoint = Math.min(
+      ...allSegments.flatMap((seg) =>
+        seg.endElevation !== undefined ? [seg.elevation, seg.endElevation] : [seg.elevation],
+      ),
+    )
+    expect(minEndpoint).toBeCloseTo(0, 4)
+    expect(allSegments.some((seg) => seg.endElevation !== undefined)).toBe(true)
+  })
+
+  test('reshaping a flat manual deck into or out of a lifted base plate dirties deck-attached stairs', () => {
+    const level = LevelNode.parse({ id: 'level_deck_poly', level: 0, children: [] })
+    const basePlate = SlabNode.parse({
+      id: 'slab_base_deck_poly',
+      parentId: level.id,
+      plateRole: 'base',
+      floorHeight: 0.3,
+      referenceFloorElevation: 0.05,
+      polygon: [
+        [0, 0],
+        [2, 0],
+        [2, 2],
+        [0, 2],
+      ],
+      elevation: 0.3,
+      thickness: 0.15,
+    })
+    const deckBefore = SlabNode.parse({
+      id: 'slab_flat_deck',
+      parentId: level.id,
+      polygon: [
+        [0, 0],
+        [2, 0],
+        [2, 2],
+        [0, 2],
+      ],
+      elevation: 1.2,
+      thickness: 0.15,
+    })
+    const deckAfter = {
+      ...deckBefore,
+      polygon: [
+        [0, 0],
+        [3, 0],
+        [3, 2],
+        [0, 2],
+      ] as [number, number][],
+    }
+    const seg = StairSegmentNode.parse({
+      id: 'sseg_flat_deck',
+      parentId: 'stair_flat_deck',
+      segmentType: 'stair',
+      width: 1,
+      length: 2.4,
+      height: 1.2,
+      stepCount: 6,
+    })
+    const stair = StairNode.parse({
+      id: 'stair_flat_deck',
+      parentId: level.id,
+      position: [6, 0, 1],
+      deckSlabId: deckBefore.id,
+      children: [seg.id],
+    })
+    level.children = [basePlate.id, deckAfter.id, stair.id]
+    const prevNodes: Record<string, AnyNode> = {
+      [level.id]: level,
+      [basePlate.id]: basePlate,
+      [deckBefore.id]: deckBefore,
+      [stair.id]: stair,
+      [seg.id]: seg,
+    }
+    const nextNodes: Record<string, AnyNode> = {
+      ...prevNodes,
+      [deckAfter.id]: deckAfter,
+    }
+    const dirty: string[] = []
+    markSlabChangeDependents(deckBefore, deckAfter, nextNodes, (id) => dirty.push(id), prevNodes)
+    expect(dirty).toContain(stair.id)
+  })
+
+  test('multi-footprint cabinet run grabbed downhill under a pointer cap rides at uphill ramp height without drop jump', () => {
+    const restoreRegistry = nodeRegistry._snapshot()
+    const level = LevelNode.parse({ id: 'level_0', level: 0, children: [] })
+    const ramp = makeRamp({
+      id: 'slab_ramp_drag',
+      elevation: 0.1,
+      slope: { direction: 0, pitch: 45 }, // y(x, z) = 0.1 + x
+    })
+    const overheadDeck = SlabNode.parse({
+      id: 'slab_deck_drag',
+      parentId: level.id,
+      polygon: RAMP_POLYGON,
+      elevation: 4.5,
+      thickness: 0.15,
+    })
+    const downhillMod = CabinetModuleNode.parse({
+      id: 'cabinet-module_drag_lo',
+      parentId: 'cabinet_drag_run',
+      position: [-1.2, 0, 0], // x = 0.8 -> ramp y = 0.9
+      width: 0.6,
+      depth: 0.6,
+    })
+    const uphillMod = CabinetModuleNode.parse({
+      id: 'cabinet-module_drag_hi',
+      parentId: 'cabinet_drag_run',
+      position: [1.2, 0, 0], // x = 3.2 -> ramp y = 3.3
+      width: 0.6,
+      depth: 0.6,
+    })
+    const run = CabinetNode.parse({
+      id: 'cabinet_drag_run',
+      parentId: level.id,
+      position: [2.0, 0, 1.0],
+      children: [downhillMod.id, uphillMod.id],
+    })
+
+    nodeRegistry._reset()
+    registerNode({
+      kind: 'cabinet',
+      schemaVersion: 1,
+      schema: z.object({ type: z.literal('cabinet') }) as never,
+      category: 'furniture',
+      defaults: () => ({}) as never,
+      capabilities: { floorPlaced: BUILT_IN_FLOOR_PLACED.cabinet },
+    })
+    spatialGridManager.clearLevel(level.id)
+    try {
+      spatialGridManager.handleNodeCreated(ramp, level.id)
+      spatialGridManager.handleNodeCreated(overheadDeck, level.id)
+      const nodes: Record<string, AnyNode> = {
+        [level.id]: level,
+        [ramp.id]: ramp,
+        [overheadDeck.id]: overheadDeck,
+        [run.id]: run,
+        [downhillMod.id]: downhillMod,
+        [uphillMod.id]: uphillMod,
+      }
+
+      // Cursor grabs downhill module at y = 0.95 (above downhill contact ~0.6, below uphill 3.3 and below 4.5m deck).
+      const dragPreviewY = getFloorPlacedElevation({
+        node: run,
+        nodes,
+        position: run.position,
+        rotation: run.rotation,
+        maxElevation: 0.95,
+      })
+      expect(dragPreviewY).toBeCloseTo(3.3, 6)
+
+      const patch = resolveSupportSlabPatch(run, nodes, { maxElevation: 0.95 })
+      expect(patch).toEqual({ supportSlabId: ramp.id })
+
+      const committedRun = { ...run, ...patch }
+      const committedY = getFloorPlacedElevation({
+        node: committedRun,
+        nodes: { ...nodes, [run.id]: committedRun },
+        position: committedRun.position,
+        rotation: committedRun.rotation,
+      })
+      expect(committedY).toBeCloseTo(dragPreviewY, 6)
+    } finally {
+      spatialGridManager.clearLevel(level.id)
+      restoreRegistry()
+    }
+  })
+
+  test('usage-field boxBodies lifts multi-footprint cabinets to uphill sloped height and sloped slabs suppress flat surfaceScript', () => {
+    const building = BuildingNode.parse({ id: 'building_uf', children: ['level_0'] })
+    const level = LevelNode.parse({
+      id: 'level_0',
+      parentId: building.id,
+      level: 0,
+      children: ['slab_base_uf', 'slab_ramp_uf', 'cabinet_uf'],
+    })
+    const basePlate = SlabNode.parse({
+      id: 'slab_base_uf',
+      parentId: level.id,
+      plateRole: 'base',
+      floorHeight: 0.3,
+      referenceFloorElevation: 0.05,
+      polygon: [
+        [-1, -1],
+        [5, -1],
+        [5, 3],
+        [-1, 3],
+      ],
+      elevation: 0.3,
+      thickness: 0.15,
+    })
+    const ramp = makeRamp({
+      id: 'slab_ramp_uf',
+      parentId: level.id,
+      elevation: 0.1,
+      slope: { direction: 0, pitch: 45 }, // unlifted y(x) = 0.1 + x; lifted (+0.25) = 0.35 + x
+    })
+    const modLo = CabinetModuleNode.parse({
+      id: 'cabinet-module_uf_lo',
+      parentId: 'cabinet_uf',
+      position: [-1.0, 0, 0], // x = 1.0 -> lifted y = 1.35
+      width: 0.6,
+      depth: 0.6,
+    })
+    const modHi = CabinetModuleNode.parse({
+      id: 'cabinet-module_uf_hi',
+      parentId: 'cabinet_uf',
+      position: [1.0, 0, 0], // x = 3.0 -> lifted y = 3.35
+      width: 0.6,
+      depth: 0.6,
+    })
+    const run = CabinetNode.parse({
+      id: 'cabinet_uf',
+      parentId: level.id,
+      position: [2.0, 0, 1.0],
+      supportSlabId: ramp.id,
+      children: [modLo.id, modHi.id],
+    })
+    const nodes = Object.fromEntries(
+      [building, level, basePlate, ramp, run, modLo, modHi].map((n) => [n.id, n]),
+    )
+    const prisms = boxBodies(nodes as never).nodes.find((n) => n.nodeId === run.id)?.prisms ?? []
+    expect(prisms).toHaveLength(2)
+    // footprintLift(basePlate) = 0.30 - 0.05 = 0.25 -> ramp y at x=3.0 is 0.1 + 0.25 + 3.0 = 3.35
+    expect(prisms[0]!.z0).toBeCloseTo(3.35, 5)
+    expect(prisms[1]!.z0).toBeCloseTo(3.35, 5)
+
+    // Sloped slabs do not expose flat 2D surfaceScript inputs or flat surfaceScript top,
+    // even when a surfaceScript payload was attached while the slab was flat.
+    const scriptedRamp = {
+      ...ramp,
+      surfaceScript: {
+        manifest: { bounds: { min: [0, 0, 0], max: [4, 0.03, 2] } },
+      },
+    } as unknown as SlabNode
+    const nodesWithScript = { ...nodes, [ramp.id]: scriptedRamp }
+    expect(slabSurfaceScriptInputs(nodesWithScript, ramp.id)).toBeNull()
+    expect(slabScriptSurface(nodesWithScript, ramp.id)).toBeNull()
+    expect(floorFinishTopAt(nodesWithScript, level.id, ramp.id, 3, 1)).toBeNull()
   })
 })

@@ -95,24 +95,37 @@ export function resolveSupportSlabPatch(
     }
   }
 
+  const candidateSlabIds = new Set<string>()
   const candidateElevations = new Set<number>()
   let winner: { slabId: string; elevation: number } | null = null
   let cappedOut = false
+  const acceptedSlopedHosts =
+    maxElevation != null && footprints.length > 1 ? new Set<string>() : null
+  const validFootprints: Array<{
+    pos: [number, number, number]
+    dimensions: [number, number, number]
+    rotation: [number, number, number]
+  }> = []
 
   for (const footprint of footprints) {
     const position = footprint.position ?? (node as { position?: unknown }).position
     if (!Array.isArray(position) || position.length !== 3) continue
+    const pos = position as [number, number, number]
+    validFootprints.push({ pos, dimensions: footprint.dimensions, rotation: footprint.rotation })
     const candidates = activeSpatialGrid().getSupportCandidatesForFootprint(
       parent.id,
-      position as [number, number, number],
+      pos,
       footprint.dimensions,
       footprint.rotation,
     )
-    for (const candidate of candidates) candidateElevations.add(candidate.elevation)
+    for (const candidate of candidates) {
+      candidateSlabIds.add(candidate.slabId)
+      candidateElevations.add(candidate.elevation)
+    }
 
     const support = activeSpatialGrid().getSlabSupportForItem(
       parent.id,
-      position as [number, number, number],
+      pos,
       footprint.dimensions,
       footprint.rotation,
       maxElevation,
@@ -120,15 +133,38 @@ export function resolveSupportSlabPatch(
     if (support.slabId && (!winner || support.elevation > winner.elevation)) {
       winner = { slabId: support.slabId, elevation: support.elevation }
     }
+    if (acceptedSlopedHosts && support.slabId) {
+      const slabNode = nodes[support.slabId]
+      if (slabNode?.type === 'slab' && hasSlabSlope(slabNode)) {
+        acceptedSlopedHosts.add(support.slabId)
+      }
+    }
     if (maxElevation != null && support.slabId === null && candidates.length > 0) {
       cappedOut = true
     }
   }
 
+  if (acceptedSlopedHosts && acceptedSlopedHosts.size > 0) {
+    for (const slopedHostId of acceptedSlopedHosts) {
+      for (const fp of validFootprints) {
+        const hosted = activeSpatialGrid().getHostSlabElevationForFootprint(
+          parent.id,
+          slopedHostId,
+          fp.pos,
+          fp.dimensions,
+          fp.rotation,
+        )
+        if (hosted !== null && (!winner || hosted > winner.elevation)) {
+          winner = { slabId: slopedHostId, elevation: hosted }
+        }
+      }
+    }
+  }
+
   if (winner !== null) {
+    const ambiguous = candidateSlabIds.size >= 2 && candidateElevations.size >= 2
     return {
-      supportSlabId:
-        options?.pinSupport || candidateElevations.size >= 2 ? winner.slabId : undefined,
+      supportSlabId: options?.pinSupport || ambiguous ? winner.slabId : undefined,
     }
   }
   // Capped election chose the ground while overlapping slabs sit above the

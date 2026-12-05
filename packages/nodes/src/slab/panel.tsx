@@ -45,10 +45,11 @@ import {
   applySlabThicknessChange,
   applySlabTopChange,
   clampSlabElevation,
-  clampSlabSlope,
   getSlabAnchorElevation,
   getSlabBaseElevation,
   getSlabRecessDepth,
+  resolveSlabSlopeDirectionUpdate,
+  resolveSlabSlopePitchUpdate,
 } from './elevation-limit'
 
 /**
@@ -177,12 +178,8 @@ export function SlabPanel() {
     (proposed: number) => {
       const current = nodeRef.current
       if (!current || current.recessed) return
-      const direction = normalizeSlabSlopeDirection(current.slope?.direction ?? 0)
-      const clamped = clampSlabSlope(useScene.getState().nodes, current, {
-        direction,
-        pitch: proposed,
-      })
-      handleUpdate({ slope: clamped })
+      const nextSlope = resolveSlabSlopePitchUpdate(useScene.getState().nodes, current, proposed)
+      handleUpdate({ slope: nextSlope })
     },
     [handleUpdate],
   )
@@ -191,11 +188,14 @@ export function SlabPanel() {
     (proposed: number) => {
       const current = nodeRef.current
       if (!current || current.recessed || !hasSlabSlope(current)) return
-      const clamped = clampSlabSlope(useScene.getState().nodes, current, {
-        direction: proposed,
-        pitch: current.slope!.pitch,
-      })
-      handleUpdate({ slope: clamped })
+      const nextSlope = resolveSlabSlopeDirectionUpdate(
+        useScene.getState().nodes,
+        current,
+        proposed,
+      )
+      if (nextSlope !== current.slope) {
+        handleUpdate({ slope: nextSlope })
+      }
     },
     [handleUpdate],
   )
@@ -204,11 +204,15 @@ export function SlabPanel() {
     (deltaDegrees: number) => {
       const current = nodeRef.current
       if (!current || current.recessed || !hasSlabSlope(current)) return
-      const clamped = clampSlabSlope(useScene.getState().nodes, current, {
-        direction: (current.slope?.direction ?? 0) + deltaDegrees,
-        pitch: current.slope!.pitch,
-      })
-      handleUpdate({ slope: clamped })
+      const nextSlope = resolveSlabSlopeDirectionUpdate(
+        useScene.getState().nodes,
+        current,
+        (current.slope?.direction ?? 0) + deltaDegrees,
+        deltaDegrees,
+      )
+      if (nextSlope !== current.slope) {
+        handleUpdate({ slope: nextSlope })
+      }
     },
     [handleUpdate],
   )

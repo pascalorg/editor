@@ -2044,14 +2044,35 @@ function computeWallSlabSupportUncached(
                 } else result.push({ start: from, end: to, elevation, endElevation })
               }
             }
-          } else if (!room && elected.endElevation !== undefined) {
+          } else if (elected.endElevation !== undefined && !(room && memo.hasBasePlate)) {
             const span = elected.end - elected.start
             const interp = (t: number) =>
               span > 1e-9
                 ? elected.elevation +
                   ((t - elected.start) / span) * (elected.endElevation! - elected.elevation)
                 : elected.elevation
-            appendSlopedBaseSegment(result, start, end, interp(start), interp(end))
+            const e0 = interp(start)
+            const e1 = interp(end)
+            if (!room || (e0 <= room.elevation + 1e-6 && e1 <= room.elevation + 1e-6)) {
+              appendSlopedBaseSegment(
+                result,
+                start,
+                end,
+                room ? Math.min(room.elevation, e0) : e0,
+                room ? Math.min(room.elevation, e1) : e1,
+              )
+            } else if (e0 >= room.elevation - 1e-6 && e1 >= room.elevation - 1e-6) {
+              appendBaseSegment(result, start, end, room.elevation)
+            } else {
+              const tCross = start + ((room.elevation - e0) / (e1 - e0)) * (end - start)
+              if (e0 < room.elevation) {
+                appendSlopedBaseSegment(result, start, tCross, e0, room.elevation)
+                appendBaseSegment(result, tCross, end, room.elevation)
+              } else {
+                appendBaseSegment(result, start, tCross, room.elevation)
+                appendSlopedBaseSegment(result, tCross, end, room.elevation, e1)
+              }
+            }
           } else
             appendBaseSegment(
               result,

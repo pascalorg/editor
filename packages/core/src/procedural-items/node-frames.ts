@@ -147,12 +147,14 @@ function floorLift(node: AnyNode, nodes: FrameContext['nodes']): number {
     })
     const preferred = supportSlabId ? nodes[supportSlabId] : undefined
     const prefersBase = preferred?.type === 'slab' && preferred.plateRole === 'base'
-    const pinned = supports.find(
-      ({ slab }) =>
-        slab && (slab.id === supportSlabId || (prefersBase && slab.plateRole === 'platform')),
-    )
-    if (pinned?.slab)
-      return getSlabElevationAtPoint(pinned.slab, pinned.sampleAt[0], pinned.sampleAt[2])
+    let pinned = Number.NEGATIVE_INFINITY
+    for (const { slab, sampleAt } of supports) {
+      if (slab && (slab.id === supportSlabId || (prefersBase && slab.plateRole === 'platform'))) {
+        const elevation = getSlabElevationAtPoint(slab, sampleAt[0], sampleAt[2])
+        if (elevation > pinned) pinned = elevation
+      }
+    }
+    if (pinned !== Number.NEGATIVE_INFINITY) return pinned
     return supports.length
       ? Math.max(
           ...supports.map(({ slab, sampleAt }) =>

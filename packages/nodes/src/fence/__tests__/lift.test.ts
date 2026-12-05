@@ -488,3 +488,60 @@ test('a level-mode railing on a sloped slab keeps fenceBaseElevation flat at sta
   expect(fenceBaseElevation(railing, sceneApi, railing.start)).toBeCloseTo(1.2, 4)
   expect(fenceBaseElevation(railing, sceneApi, railing.end)).toBeCloseTo(1.2, 4)
 })
+
+test('a selected-surface railing targeting a sloped slab via supportSurfaceNodeId resolves point lift and level-mode clamp', () => {
+  const level = LevelNode.parse({ id: 'level_selected_ramp', children: [] })
+  const ramp = SlabNode.parse({
+    id: 'slab_selected_ramp',
+    parentId: level.id,
+    polygon: [
+      [0, 0],
+      [4, 0],
+      [4, 2],
+      [0, 2],
+    ],
+    elevation: 0.2,
+    thickness: 0.1,
+    slope: { direction: 0, pitch: 45 }, // y(x) = 0.2 + x
+  })
+  const selectedRailing = FenceNode.parse({
+    id: 'fence_selected_ramp',
+    parentId: level.id,
+    supportSurfaceNodeId: ramp.id,
+    surfaceMode: 'selected',
+    start: [1, 1],
+    end: [3, 1],
+    height: 1.0,
+  })
+  const levelModeSelected = { ...selectedRailing, surfaceMode: 'level' as const }
+  level.children = [ramp.id, selectedRailing.id]
+  const nodes = Object.fromEntries([level, ramp, selectedRailing].map((n) => [n.id, n]))
+  const sceneApi = createSceneApi({ getState: () => ({ nodes }) } as never)
+
+  expect(
+    resolveFenceLiftElevationForNodes(selectedRailing, nodes, selectedRailing.start),
+  ).toBeCloseTo(1.2, 4)
+  expect(
+    resolveFenceLiftElevationForNodes(selectedRailing, nodes, selectedRailing.end),
+  ).toBeCloseTo(3.2, 4)
+  expect(fenceBaseElevation(selectedRailing, sceneApi, selectedRailing.end)).toBeCloseTo(3.2, 4)
+  expect(fenceBaseElevation(levelModeSelected, sceneApi, levelModeSelected.end)).toBeCloseTo(1.2, 4)
+
+  // Stale cross-level supportSurfaceNodeId falls back cleanly to same-level supportSlabId
+  const otherLevelSlab = SlabNode.parse({
+    id: 'slab_other_level',
+    parentId: 'level_other',
+    polygon: ramp.polygon,
+    elevation: 9.0,
+    thickness: 0.1,
+  })
+  const crossLevelFallback = {
+    ...selectedRailing,
+    supportSurfaceNodeId: otherLevelSlab.id,
+    supportSlabId: ramp.id,
+  }
+  const nodesWithOther = { ...nodes, [otherLevelSlab.id]: otherLevelSlab }
+  expect(
+    resolveFenceLiftElevationForNodes(crossLevelFallback, nodesWithOther, selectedRailing.end),
+  ).toBeCloseTo(3.2, 4)
+})

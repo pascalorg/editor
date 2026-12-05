@@ -19,6 +19,8 @@ import {
   getSlabAnchorElevation,
   getSlabBaseElevation,
   getSlabRecessDepth,
+  resolveSlabSlopeDirectionUpdate,
+  resolveSlabSlopePitchUpdate,
 } from '../elevation-limit'
 
 function slab(overrides: Partial<SlabNode> = {}): SlabNode {
@@ -277,5 +279,71 @@ describe('anchor-relative slab presets', () => {
     expect(
       clampSlabSlope(nodes, slab, { direction: Number.POSITIVE_INFINITY, pitch: 10 }),
     ).toBeUndefined()
+  })
+
+  test('resolveSlabSlopePitchUpdate escapes a constrained +X wall at 0° and resolveSlabSlopeDirectionUpdate never wipes active slope', () => {
+    // Place slab at elevation = 1.98 (0.02m below flat cap 2.0; eastWall inner face at x=3.9 rises +0.0087m <= 2.0 at 180°,
+    // whereas 0° rises +0.35m to 2.33m and clamps to ~0.28°; at elevation = 2.0 with exterior-justified wall at x=4.1, 0° is undefined).
+    const eastWall = WallNode.parse({
+      id: 'wall_east_tight',
+      parentId: 'level_dir',
+      start: [4.1, 0],
+      end: [4.1, 2],
+      thickness: 0.2,
+    })
+    const level = LevelNode.parse({
+      id: 'level_dir',
+      height: 2.5,
+      children: ['slab_dir', eastWall.id],
+    })
+    const flatAtCap = SlabNode.parse({
+      id: 'slab_dir',
+      parentId: level.id,
+      polygon: [
+        [0, 0],
+        [4, 0],
+        [4, 2],
+        [0, 2],
+      ],
+      elevation: 2.0,
+      thickness: 0.15,
+    })
+    const nodes: Record<AnyNodeId, AnyNode> = {
+      [level.id]: level,
+      [eastWall.id]: eastWall,
+      [flatAtCap.id]: flatAtCap,
+    }
+
+    // Default 0° (+X uphill) is blocked because eastWall at x=4 is already at MIN_WALL_HEIGHT,
+    // so pitching up from flat falls back to 180° (-X uphill, keeping x=4 at minProj=2.0!).
+    expect(clampSlabSlope(nodes, flatAtCap, { direction: 0, pitch: 5 })).toBeUndefined()
+    const pitchedFromFlat = resolveSlabSlopePitchUpdate(nodes, flatAtCap, 5)
+    expect(pitchedFromFlat).toEqual({ direction: 180, pitch: 5 })
+    expect(
+      resolveSlabSlopePitchUpdate(nodes, { ...flatAtCap, slope: pitchedFromFlat }, 0),
+    ).toBeUndefined()
+
+    // Scrubbing Direction across blocked 0° or clicking Flip 180° preserves active slope instead of wiping to undefined.
+    const slopedWest: SlabNode = { ...flatAtCap, slope: { direction: 180, pitch: 5 } }
+    const nodesSloped = { ...nodes, [slopedWest.id]: slopedWest }
+    expect(resolveSlabSlopeDirectionUpdate(nodesSloped, slopedWest, 0)).toEqual({
+      direction: 180,
+      pitch: 5,
+    })
+    expect(resolveSlabSlopeDirectionUpdate(nodesSloped, slopedWest, 360, 180)).toEqual({
+      direction: 180,
+      pitch: 5,
+    })
+
+    // Rotating +90° from 270° when 0° and 90° are blocked by eastWall steps to valid 180°.
+    const slopedFrom270: SlabNode = { ...flatAtCap, slope: { direction: 270, pitch: 5 } }
+    expect(
+      resolveSlabSlopeDirectionUpdate(
+        { ...nodes, [slopedFrom270.id]: slopedFrom270 },
+        slopedFrom270,
+        360,
+        90,
+      ),
+    ).toEqual({ direction: 180, pitch: 5 })
   })
 })

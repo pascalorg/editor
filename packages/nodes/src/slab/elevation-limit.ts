@@ -5,6 +5,7 @@ import {
   getSlabElevationUpperBound,
   getSlabSlopePlane,
   getStoredLevelHeight,
+  hasSlabSlope,
   type LevelNode,
   MAX_SLAB_SLOPE_DEGREES,
   MIN_SLAB_THICKNESS,
@@ -246,4 +247,63 @@ export function clampSlabSlope(
     roundedHi <= pitch && fitsPitch(roundedHi) ? roundedHi : Math.floor(lo * 100) / 100
   if (clampedPitch <= 1e-4) return undefined
   return { direction, pitch: clampedPitch }
+}
+
+/**
+ * Resolve a Pitch slider or preset edit. When starting from flat (`!hasSlabSlope`)
+ * and default azimuth `0°` faces a wall already at `MIN_WALL_HEIGHT`, step across
+ * cardinal directions `[90, 180, 270]` so presets and pitch drags still activate
+ * whenever at least one direction has headroom.
+ */
+export function resolveSlabSlopePitchUpdate(
+  nodes: Readonly<Record<AnyNodeId, AnyNode>>,
+  slab: SlabNode,
+  proposedPitch: number,
+): SlabSlope | undefined {
+  if (!Number.isFinite(proposedPitch) || proposedPitch <= 1e-6) return undefined
+  const baseDir = normalizeSlabSlopeDirection(slab.slope?.direction ?? 0)
+  const targetPitch = Math.min(proposedPitch, MAX_SLAB_SLOPE_DEGREES)
+  const primary = clampSlabSlope(nodes, slab, { direction: baseDir, pitch: proposedPitch })
+  if (hasSlabSlope(slab) || (primary && primary.pitch >= targetPitch - 1e-3)) return primary
+  let best = primary
+  for (const offset of [90, 180, 270]) {
+    const candidate = clampSlabSlope(nodes, slab, {
+      direction: normalizeSlabSlopeDirection(baseDir + offset),
+      pitch: proposedPitch,
+    })
+    if (!candidate) continue
+    if (candidate.pitch >= targetPitch - 1e-3) return candidate
+    if (!best || candidate.pitch > best.pitch) best = candidate
+  }
+  return best
+}
+
+/**
+ * Resolve a Direction slider, Rotate 90°, or Flip 180° edit without wiping the
+ * active slope (`undefined`) if the target azimuth hits a wall at `MIN_WALL_HEIGHT`.
+ * When `stepDegrees` is provided (e.g. `90` for Rotate 90°), continues stepping
+ * around the compass to the next valid cardinal azimuth before falling back to
+ * the current slope.
+ */
+export function resolveSlabSlopeDirectionUpdate(
+  nodes: Readonly<Record<AnyNodeId, AnyNode>>,
+  slab: SlabNode,
+  proposedDirection: number,
+  stepDegrees?: number,
+): SlabSlope | undefined {
+  if (!hasSlabSlope(slab)) return slab.slope
+  const pitch = slab.slope!.pitch
+  const primary = clampSlabSlope(nodes, slab, { direction: proposedDirection, pitch })
+  if (primary) return primary
+  if (stepDegrees && Number.isFinite(stepDegrees) && Math.abs(stepDegrees) < 180) {
+    const baseDir = normalizeSlabSlopeDirection(slab.slope?.direction ?? 0)
+    for (let mult = 2; mult <= 3; mult++) {
+      const candidate = clampSlabSlope(nodes, slab, {
+        direction: baseDir + stepDegrees * mult,
+        pitch,
+      })
+      if (candidate) return candidate
+    }
+  }
+  return slab.slope
 }

@@ -127,7 +127,7 @@ export function getSlabSlopePlane(slab: SlabSlopeInput): SlabSlopePlane {
 
 /** Constant-time walking-surface height sample against a precomputed `SlabSlopePlane`. */
 export function sampleSlabSlopePlane(plane: SlabSlopePlane, x: number, z: number): number {
-  if (!plane.sloped) return plane.minTop
+  if (!plane.sloped || !Number.isFinite(x) || !Number.isFinite(z)) return plane.minTop
   const proj = Math.min(Math.max(x * plane.dirX + z * plane.dirZ, plane.minProj), plane.maxProj)
   return plane.minTop + (proj - plane.minProj) * plane.grade
 }

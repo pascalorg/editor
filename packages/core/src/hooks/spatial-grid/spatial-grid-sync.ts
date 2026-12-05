@@ -1,4 +1,5 @@
 import { isDeckSlab } from '../../lib/deck-framing'
+import { liftedManualSlab } from '../../lib/floor-construction-lift'
 import { resolveLevelId } from '../../lib/node-ancestry'
 import { isFloorPlate } from '../../lib/plate-surface'
 import { subtractPolygonsFromPolygon } from '../../lib/polygon-union'
@@ -613,7 +614,8 @@ export function markSlabChangeDependents(
     markNodesOverlappingSlab(next, nodes, markDirty)
   }
   if (
-    next.elevation !== previous.elevation ||
+    liftedManualSlab(nodes, next).elevation !==
+      liftedManualSlab(previousNodes, previous).elevation ||
     slabSlopeEffectiveChanged(next, previous) ||
     (next.polygon !== previous.polygon && (hasSlabSlope(next) || hasSlabSlope(previous)))
   ) {

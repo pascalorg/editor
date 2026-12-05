@@ -49,13 +49,14 @@ export function fenceBaseElevation(
     )
   }
   if (n.supportSurfaceNodeId && levelId) {
+    const samplePoint = n.surfaceMode === 'level' ? n.start : point
     const height = createNodeTopSurfaceHeightSampler(
       n.supportSurfaceNodeId as AnyNodeId,
       levelId as AnyNodeId,
-    )?.(point[0], point[1])
+    )?.(samplePoint[0], samplePoint[1])
     if (height !== null && height !== undefined) return height + (n.supportOffset ?? 0)
   }
-  return resolveFenceLiftElevationForNodes(n, nodes)
+  return resolveFenceLiftElevationForNodes(n, nodes, n.surfaceMode === 'level' ? n.start : point)
 }
 
 export const fenceRenderDefinition: NodeRenderDefinition<typeof FenceNode> & { kind: 'fence' } = {
