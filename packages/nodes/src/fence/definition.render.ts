@@ -17,7 +17,11 @@ import type { NodeRenderDefinition } from '../definition-contributions'
 import { staticBatchable } from '../shared/node-batch/batchable'
 import { buildFenceFloorplan } from './floorplan'
 import { buildFenceGeometry } from './geometry'
-import { resolveFenceLiftElevation, resolveFenceLiftElevationForNodes } from './lift'
+import {
+  isValidSelectedNonSlabSurface,
+  resolveFenceLiftElevation,
+  resolveFenceLiftElevationForNodes,
+} from './lift'
 import { FenceNode } from './schema'
 
 export function fenceBaseElevation(
@@ -27,7 +31,11 @@ export function fenceBaseElevation(
 ): number {
   const nodes = sceneApi?.nodes()
   if (!nodes) return resolveFenceLiftElevation(n, () => undefined)
-  if (n.supportSlabId)
+  const selectedSurface =
+    n.surfaceMode === 'selected' && n.supportSurfaceNodeId
+      ? nodes[n.supportSurfaceNodeId as AnyNodeId]
+      : undefined
+  if (n.supportSlabId && !isValidSelectedNonSlabSurface(n, selectedSurface))
     return resolveFenceLiftElevationForNodes(n, nodes, n.surfaceMode === 'level' ? n.start : point)
   const levelId = findLevelAncestorId(n.id as AnyNodeId, nodes)
   if (levelId && ((n.path?.length ?? 0) >= 2 || Math.abs(n.curveOffset ?? 0) > 1e-4)) {

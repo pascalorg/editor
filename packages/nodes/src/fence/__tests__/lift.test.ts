@@ -491,7 +491,7 @@ test('a level-mode railing on a sloped slab keeps fenceBaseElevation flat at sta
   expect(fenceBaseElevation(railing, sceneApi, railing.end)).toBeCloseTo(1.2, 4)
 })
 
-test('a selected-surface railing targeting a sloped slab via supportSurfaceNodeId resolves point lift and level-mode clamp', () => {
+test('a selected-surface railing targeting a sloped slab via supportSurfaceNodeId resolves point lift and level-mode clamp', async () => {
   const restoreRegistry = nodeRegistry._snapshot()
   try {
     registerNode(slabRenderDefinition as never)
@@ -552,6 +552,99 @@ test('a selected-surface railing targeting a sloped slab via supportSurfaceNodeI
     expect(
       resolveFenceLiftElevationForNodes(crossLevelFallback, nodesWithOther, selectedRailing.end),
     ).toBeCloseTo(3.2, 4)
+
+    // Valid non-slab selected surface (BlockNode) wins over sloped supportSlabId across handles, mesh, and gates
+    registerNode(blockDefinition as never)
+    const { createHeadlessFenceContext, resolveFenceGeometryDependencies } = await import(
+      '../plain-geometry'
+    )
+    const { resolveFenceFeatureGeometryDependenciesForNodes } = await import(
+      '../../fence-feature/plain-geometry'
+    )
+    const block = BlockNode.parse({
+      id: 'block_selected_host',
+      parentId: level.id,
+      position: [2, 0, 1],
+    })
+    const blockTop = blockDefinition.capabilities?.surfaces?.top?.height
+    const expectedBlockLift =
+      typeof blockTop === 'function' ? blockTop(block, { nodes: {} }) : (blockTop ?? 1)
+    const fenceOnBlockOverRamp = FenceNode.parse({
+      id: 'fence_selected_block_over_ramp',
+      parentId: level.id,
+      surfaceMode: 'selected',
+      supportSurfaceNodeId: block.id,
+      supportSlabId: ramp.id,
+      start: [1, 1],
+      end: [3, 1],
+      height: 1.0,
+    })
+    const gateOnBlockFence = FenceGateNode.parse({
+      id: 'fence-gate_selected_block_over_ramp',
+      parentId: fenceOnBlockOverRamp.id,
+      center: 1,
+      width: 0.8,
+    })
+    const blockNodes: Record<string, AnyNode> = {
+      [level.id]: {
+        ...level,
+        children: [ramp.id, block.id, fenceOnBlockOverRamp.id],
+      },
+      [ramp.id]: ramp,
+      [block.id]: block,
+      [fenceOnBlockOverRamp.id]: { ...fenceOnBlockOverRamp, children: [gateOnBlockFence.id] },
+      [gateOnBlockFence.id]: gateOnBlockFence,
+    }
+    const blockSceneApi = createSceneApi({ getState: () => ({ nodes: blockNodes }) } as never)
+    expect(
+      fenceBaseElevation(fenceOnBlockOverRamp, blockSceneApi, fenceOnBlockOverRamp.end),
+    ).toBeCloseTo(expectedBlockLift, 4)
+    const blockFenceCtx = createHeadlessFenceContext(fenceOnBlockOverRamp, blockNodes)
+    const blockFenceDeps = resolveFenceGeometryDependencies(fenceOnBlockOverRamp, blockFenceCtx)
+    expect(blockFenceDeps.lift).toBeCloseTo(expectedBlockLift, 4)
+    expect(blockFenceDeps.terrainProfile).toBeUndefined()
+    const blockGateDeps = resolveFenceFeatureGeometryDependenciesForNodes(
+      gateOnBlockFence,
+      blockNodes,
+    )
+    expect(blockGateDeps.pickSupport).toBeCloseTo(0, 4)
+
+    // Cross-level non-slab BlockNode in selected mode still falls back to same-level sloped supportSlabId,
+    // and curved selected-mode railings targeting the sloped slab preserve point-sampled slope elevation.
+    const otherLevelBlock = BlockNode.parse({
+      id: 'block_other_level_selected',
+      parentId: 'level_other',
+      position: [2, 0, 1],
+    })
+    const curvedSelectedRampFence = FenceNode.parse({
+      ...selectedRailing,
+      id: 'fence_curved_selected_ramp',
+      supportSlabId: ramp.id,
+      curveOffset: 0.25,
+    })
+    const crossBlockFence = FenceNode.parse({
+      ...fenceOnBlockOverRamp,
+      id: 'fence_cross_block_over_ramp',
+      supportSurfaceNodeId: otherLevelBlock.id,
+    })
+    const extNodes: Record<string, AnyNode> = {
+      ...blockNodes,
+      [otherLevelBlock.id]: otherLevelBlock,
+      [curvedSelectedRampFence.id]: curvedSelectedRampFence,
+      [crossBlockFence.id]: crossBlockFence,
+    }
+    const extSceneApi = createSceneApi({ getState: () => ({ nodes: extNodes }) } as never)
+    expect(
+      fenceBaseElevation(curvedSelectedRampFence, extSceneApi, curvedSelectedRampFence.end),
+    ).toBeCloseTo(3.2, 4)
+    expect(fenceBaseElevation(crossBlockFence, extSceneApi, crossBlockFence.end)).toBeCloseTo(
+      3.2,
+      4,
+    )
+    const crossBlockCtx = createHeadlessFenceContext(crossBlockFence, extNodes)
+    const crossBlockDeps = resolveFenceGeometryDependencies(crossBlockFence, crossBlockCtx)
+    expect(crossBlockDeps.lift).toBeCloseTo(1.2, 4)
+    expect(crossBlockDeps.terrainProfile).toBeDefined()
   } finally {
     restoreRegistry()
   }

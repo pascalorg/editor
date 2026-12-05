@@ -32,6 +32,17 @@ import type { FenceNode } from './schema'
  * exists wins outright, so a railing on a deck pad keeps the pad's elevation
  * instead of following the hillside around it.
  */
+export function isValidSelectedNonSlabSurface(
+  fence: Pick<FenceNode, 'parentId'> & Partial<Pick<FenceNode, 'surfaceMode'>>,
+  surface: AnyNode | undefined,
+  hasSampledHeight = false,
+): boolean {
+  if (fence.surfaceMode !== 'selected' || !surface || surface.type === 'slab') return false
+  if (surface.visible === false) return false
+  if ((surface.parentId ?? null) !== (fence.parentId ?? null)) return false
+  return hasSampledHeight || Boolean(nodeRegistry.get(surface.type)?.capabilities?.surfaces?.top)
+}
+
 export function resolveFenceLiftElevation(
   node: Pick<FenceNode, 'supportSlabId' | 'supportSurfaceNodeId' | 'supportOffset' | 'parentId'> &
     Partial<Pick<FenceNode, 'start' | 'surfaceMode'>>,
@@ -47,11 +58,20 @@ export function resolveFenceLiftElevation(
   if (node.supportSurfaceNodeId && (!node.supportSlabId || selectedMode)) {
     const surface = resolve(node.supportSurfaceNodeId)
     const top = surface && nodeRegistry.get(surface.type)?.capabilities?.surfaces?.top
-    if (surface && surface.type !== 'slab' && top && surface.parentId === node.parentId) {
+    if (
+      surface &&
+      surface.type !== 'slab' &&
+      surface.visible !== false &&
+      top &&
+      (surface.parentId ?? null) === (node.parentId ?? null)
+    ) {
       const height =
         typeof top.height === 'function' ? top.height(surface, { nodes: surfaceNodes }) : top.height
-      const position = (surface as unknown as { position?: number[] }).position
-      return (position?.[1] ?? 0) + height + floorConstructionLift(nodes, surface) + offset
+      if (typeof height === 'number' && Number.isFinite(height)) {
+        const position = (surface as unknown as { position?: number[] }).position
+        return (position?.[1] ?? 0) + height + floorConstructionLift(nodes, surface) + offset
+      }
+      return levelBase + offset
     }
   }
   const targetSlabId = selectedMode

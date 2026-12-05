@@ -26,6 +26,7 @@ import {
 } from '@pascal-app/core/geometry'
 import { BoxGeometry, Matrix4, Quaternion, Vector3 } from 'three'
 import { getFenceFeatureDimensions } from '../fence/geometry-parts'
+import { isValidSelectedNonSlabSurface } from '../fence/lift'
 import {
   buildPlainFenceGeometry,
   createHeadlessFenceContext,
@@ -69,8 +70,22 @@ export function resolveFenceFeatureGeometryDependencies(
     ? (host.supportSurfaceNodeId ?? host.supportSlabId)
     : (host.supportSlabId ?? host.supportSurfaceNodeId)
   let rawHostSlab = primarySlabId && ctx ? ctx.resolve(primarySlabId as AnyNodeId) : undefined
+  const surfaceAtStart =
+    selectedMode && host.supportSurfaceNodeId
+      ? (ctx?.surfaceHeightAt?.(
+          host.supportSurfaceNodeId as AnyNodeId,
+          host.start[0],
+          host.start[1],
+        ) ?? null)
+      : null
+  const hasSelectedNonSlabSurface = isValidSelectedNonSlabSurface(
+    host,
+    rawHostSlab,
+    surfaceAtStart !== null,
+  )
   if (
     selectedMode &&
+    !hasSelectedNonSlabSurface &&
     (rawHostSlab?.type !== 'slab' || (rawHostSlab.parentId ?? null) !== (host.parentId ?? null)) &&
     host.supportSlabId &&
     host.supportSlabId !== primarySlabId &&
