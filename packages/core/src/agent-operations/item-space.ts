@@ -27,7 +27,7 @@ function hasDisallowedHost(
   if (node.type === 'procedural-item') {
     if (node.wallId) return true
     const attach = node.recipe?.mounting?.attachTo
-    if (attach != null && (attach as string) !== 'floor' && attach !== 'ceiling') return true
+    if (node.recipe?.mounting && attach !== 'ceiling') return true
     if (attach === 'ceiling') {
       const parent = node.parentId ? byId.get(node.parentId) : undefined
       if (parent?.type !== 'ceiling' || !Array.isArray(node.recipe?.parts)) return true
@@ -42,7 +42,7 @@ function hasDisallowedHost(
     if (parent.type === 'procedural-item') {
       if (parent.wallId) return true
       const attach = parent.recipe?.mounting?.attachTo
-      if (attach != null && (attach as string) !== 'floor' && attach !== 'ceiling') return true
+      if (parent.recipe?.mounting && attach !== 'ceiling') return true
       if (attach === 'ceiling') {
         const nextParent = parent.parentId ? byId.get(parent.parentId) : undefined
         if (nextParent?.type !== 'ceiling' || !Array.isArray(parent.recipe?.parts)) return true

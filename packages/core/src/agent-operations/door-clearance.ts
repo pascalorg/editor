@@ -393,8 +393,7 @@ export function inspectProceduralItemPlanFootprint(
   node: Extract<AnyNode, { type: 'procedural-item' }>,
   _options?: { floorOnly?: boolean },
 ): ItemFootprintInspection {
-  const attach = node.recipe?.mounting?.attachTo
-  if (node.wallId || (attach != null && (attach as string) !== 'floor')) {
+  if (node.wallId || node.recipe?.mounting) {
     return { ok: false, reason: 'unsupported_attachment' }
   }
 

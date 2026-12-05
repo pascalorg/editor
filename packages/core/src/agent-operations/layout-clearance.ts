@@ -174,8 +174,7 @@ function hasNonFloorHost(node: AnyNode, byId: Map<string, AnyNode>): boolean {
     )
       return true
     if (current.type === 'procedural-item') {
-      const attach = current.recipe?.mounting?.attachTo
-      if (current.wallId || (attach != null && (attach as string) !== 'floor')) return true
+      if (current.wallId || current.recipe?.mounting) return true
     } else if (current.type === 'item' && hasNonFloorItemAttachment(current)) {
       return true
     }
@@ -217,6 +216,7 @@ export function collectOccupiedFootprints(
     floorOnly?: boolean
     evalCache?: Map<string, Evaluation | null>
     frameCache?: Map<string, Frame>
+    sweptCache?: Map<string, SweptProceduralBounds | null>
     nodesRecord?: Record<string, AnyNode>
   },
 ): OccupiedFootprint[] {
@@ -225,6 +225,7 @@ export function collectOccupiedFootprints(
   const nodesRecord = options?.nodesRecord ?? recordFromNodes(list)
   const evalCache = options?.evalCache ?? new Map<string, Evaluation | null>()
   const frameCache = options?.frameCache ?? new Map<string, Frame>()
+  const sweptCache = options?.sweptCache ?? new Map<string, SweptProceduralBounds | null>()
   const out: OccupiedFootprint[] = []
   for (const node of list) {
     if (node.type !== 'item' && node.type !== 'procedural-item') continue
@@ -238,10 +239,11 @@ export function collectOccupiedFootprints(
       if (!planarRotation(node.rotation)) continue
       const evaluated = cachedEvaluateProcedural(node, evalCache)
       if (!evaluated) continue
+      const swept = cachedSweptProceduralBounds(node.id, evaluated, sweptCache)
       const aabb = proceduralPlanAabbInLevel(node, byId, {
         nodes: nodesRecord,
         frameCache,
-        evaluated,
+        evaluated: swept ? { ...evaluated, reach: swept } : evaluated,
       })
       if (!aabb) continue
       const name = node.name ?? node.recipe?.name
@@ -296,22 +298,35 @@ function ownNode(
   return typeof id === 'string' && Object.hasOwn(nodes, id) ? nodes[id] : undefined
 }
 
-function finiteNumbers(
-  value: unknown,
-  memo = new WeakMap<object, boolean | 'visiting'>(),
-): boolean {
-  if (typeof value === 'number') return Number.isFinite(value)
-  if (value && typeof value === 'object') {
-    const state = memo.get(value)
-    if (state !== undefined) return state === true
-    memo.set(value, 'visiting')
-    const ok = Array.isArray(value)
-      ? value.every((entry) => finiteNumbers(entry, memo))
-      : Object.values(value).every((entry) => finiteNumbers(entry, memo))
-    memo.set(value, ok)
-    return ok
+function finiteNumbers(value: unknown, memo = new WeakMap<object, boolean>()): boolean {
+  const visiting = new Set<object>()
+  const walk = (current: unknown): { ok: boolean; cyclic: boolean } => {
+    if (typeof current === 'number') return { ok: Number.isFinite(current), cyclic: false }
+    if (current && typeof current === 'object') {
+      const cached = memo.get(current)
+      if (cached !== undefined) return { ok: cached, cyclic: false }
+      if (visiting.has(current)) return { ok: false, cyclic: true }
+      visiting.add(current)
+      let ok = true
+      let cyclic = false
+      const entries = Array.isArray(current) ? current : Object.values(current)
+      for (const entry of entries) {
+        const res = walk(entry)
+        if (res.cyclic) cyclic = true
+        if (!res.ok) {
+          ok = false
+          break
+        }
+      }
+      visiting.delete(current)
+      if (!cyclic) {
+        memo.set(current, ok)
+      }
+      return { ok, cyclic }
+    }
+    return { ok: true, cyclic: false }
   }
-  return true
+  return walk(value).ok
 }
 
 function electFloorPlacedLift(
@@ -338,9 +353,9 @@ function electFloorPlacedLift(
     .map((slab) => liftedManualSlab(nodes, slab))
   const walls = list.filter((other): other is Extract<AnyNode, { type: 'wall' }> => {
     if (other.type !== 'wall') return false
-    let parent = other.parentId ? nodes[other.parentId] : undefined
+    let parent = ownNode(nodes, other.parentId)
     for (let depth = 0; parent && parent.type !== 'level' && depth < 16; depth++) {
-      parent = parent.parentId ? nodes[parent.parentId] : undefined
+      parent = ownNode(nodes, parent.parentId)
     }
     return parent?.type === 'level' && parent.id === levelId
   })
@@ -1115,6 +1130,7 @@ export function findItemItemCollisions(args: {
     levelId: args.levelId,
     evalCache,
     frameCache,
+    sweptCache,
     nodesRecord: nodes,
   })
   // Drawing fallbacks on invalid support heights cannot prove collision separation.
@@ -1878,17 +1894,27 @@ export function findItemsMidRoom(args: { nodes: Iterable<AnyNode>; levelId?: str
     ...(args.levelId === undefined ? {} : { levelId: args.levelId }),
   })) {
     const node = byId.get(footprint.id)
-    const word = node?.type === 'item' ? wallBoundWord(node.asset) : null
-    if (node?.type !== 'item' || !word) continue
-    const room = zones.find((zone) =>
-      pointInPolygon([node.position[0], node.position[2]], zone.polygon as Vec2[], true),
-    )
+    if (!node || (node.type !== 'item' && node.type !== 'procedural-item')) continue
+    const word =
+      node.type === 'item'
+        ? wallBoundWord(node.asset)
+        : wallBoundWord({
+            id: node.recipe?.name ?? node.id,
+            name: node.name ?? node.recipe?.name,
+          })
+    if (!word) continue
+    const centre: Vec2 = [
+      (footprint.aabb.minX + footprint.aabb.maxX) / 2,
+      (footprint.aabb.minZ + footprint.aabb.maxZ) / 2,
+    ]
+    const room = zones.find((zone) => pointInPolygon(centre, zone.polygon as Vec2[], true))
     if (!room) continue
     const gap = gapToWalls(footprint.aabb, walls)
     if (gap <= MID_ROOM_DISTANCE_M) continue
+    const fallbackLabel = node.type === 'item' ? node.asset.id : (node.recipe?.name ?? node.id)
     found.push({
       id: node.id,
-      message: `${footprint.name ?? node.asset.id} (${node.id}) stands in the middle of ${room.name || room.id}, ${gap.toFixed(1)} m from the nearest wall: a ${word} belongs against a wall (place_in_room puts it there).`,
+      message: `${footprint.name ?? fallbackLabel} (${node.id}) stands in the middle of ${room.name || room.id}, ${gap.toFixed(1)} m from the nearest wall: a ${word} belongs against a wall (place_in_room puts it there).`,
     })
   }
   return found

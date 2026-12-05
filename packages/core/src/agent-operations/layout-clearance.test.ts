@@ -3744,6 +3744,172 @@ describe('layout-clearance', () => {
       expect(colocatedHits).toHaveLength(1)
       expect(colocatedHits[0]?.violation).toBe('overlap')
       expect('overlapM' in (colocatedHits[0]?.reading ?? {})).toBe(true)
+
+      // Malformed runtime `mounting: { attachTo: 'floor' }` (invalid per RecipeSchema, which only
+      // allows 'wall-side' | 'ceiling') is rejected consistently by footprint inspection and plan
+      // collection rather than emitting a plan footprint without slab lift / vertical heights.
+      const malformedFloorMount: ProceduralItemNode = {
+        ...simpleHost,
+        id: 'procedural-item_malformed_floor_mount',
+        children: [],
+        attachments: undefined,
+        recipe: {
+          ...simpleHost.recipe,
+          surfaces: [
+            {
+              id: 'back_ref',
+              label: 'Back',
+              position: [0, 0.3, -0.25],
+              rotation: [-Math.PI / 2, 0, 0],
+              size: [0.5, 0.5],
+            },
+          ],
+          mounting: { attachTo: 'floor' as never, reference: 'back_ref' },
+        },
+      }
+      expect(inspectProceduralItemPlanFootprint(malformedFloorMount).ok).toBe(false)
+      expect(
+        collectOccupiedFootprints([level, malformedFloorMount], { levelId: level.id }),
+      ).toEqual([])
+
+      // v1 flat `part.motion` spin/hinge designs report exact analytic swept bounds across
+      // evaluateRecipe().reach, inspectProceduralItemPlanFootprint, collectOccupiedFootprints,
+      // and findItemItemCollisions (no 16-gon chord under-approximation).
+      const spinningStand = makeProcedural(
+        'procedural-item_spin_parity',
+        level.id,
+        [0, 0, 0],
+        [0, 0, 0],
+        {
+          ...overlapBlockRecipe,
+          version: 1 as const,
+          name: 'Spinning Stand',
+          parts: [
+            {
+              id: 'base',
+              label: 'Base',
+              count: 1,
+              shapes: [
+                {
+                  id: 'base_box',
+                  primitive: 'box' as const,
+                  slot: 'wood',
+                  position: [0, 0.25, 0],
+                  size: [0.3, 0.5, 0.3],
+                },
+              ],
+            },
+            {
+              id: 'arm',
+              label: 'Arm',
+              count: 1,
+              motion: {
+                kind: 'spin' as const,
+                axis: 'y' as const,
+                pivot: [0, 0.5, 0],
+                radiansPerSecond: 1,
+              },
+              shapes: [
+                {
+                  id: 'arm_box',
+                  primitive: 'box' as const,
+                  slot: 'wood',
+                  position: [0.5, 0.5, 0],
+                  size: [1.0, 0.1, 0.04],
+                },
+              ],
+            },
+          ],
+        },
+      )
+      // Tip reaches radius hypot(1.0, 0.02) = ~1.0002 m at off-octant angles; a 16-gon chord at
+      // pi/16 under-approximates cos(pi/16) * 1.0 ≈ 0.9808 m.
+      const expectedRadius = Math.hypot(1.0, 0.02)
+      const inspectedSpin = inspectProceduralItemPlanFootprint(spinningStand)
+      expect(inspectedSpin.ok).toBe(true)
+      if (inspectedSpin.ok) {
+        expect(inspectedSpin.aabb.maxX).toBeCloseTo(expectedRadius, 5)
+      }
+      const [occSpin] = collectOccupiedFootprints([level, spinningStand], { levelId: level.id })
+      expect(occSpin?.aabb.maxX).toBeCloseTo(expectedRadius, 5)
+
+      // Wall-bound procedural items (e.g. a procedural wardrobe) in the middle of a room are
+      // flagged by layoutIssuesFromScene (`item_mid_room`) just like catalog wall-bound items.
+      const roomCorners: [number, number][] = [
+        [0, 0],
+        [5, 0],
+        [5, 4],
+        [0, 4],
+      ]
+      const roomWalls = roomCorners.map((start, idx) =>
+        WallNode.parse({
+          id: `wall_proc_mid_${idx}`,
+          parentId: level.id,
+          start,
+          end: roomCorners[(idx + 1) % roomCorners.length]!,
+          thickness: 0.1,
+        }),
+      )
+      const roomZone = ZoneNode.parse({
+        id: 'zone_proc_mid',
+        parentId: level.id,
+        name: 'Bedroom',
+        polygon: roomCorners,
+        spaceRole: 'room',
+      })
+      const midWardrobe = makeProcedural(
+        'procedural-item_mid_wardrobe',
+        level.id,
+        [2.5, 0, 2.0],
+        [0, 0, 0],
+        {
+          ...overlapBlockRecipe,
+          version: 1 as const,
+          name: 'Oak Wardrobe',
+          parts: [
+            {
+              id: 'carcass',
+              label: 'Carcass',
+              count: 1,
+              shapes: [
+                {
+                  id: 'wardrobe_box',
+                  primitive: 'box' as const,
+                  slot: 'wood',
+                  position: [0, 1.0, 0],
+                  size: [1.0, 2.0, 0.6],
+                },
+              ],
+            },
+          ],
+        },
+      )
+      const midIssues = layoutIssuesFromScene([level, ...roomWalls, roomZone, midWardrobe]).filter(
+        (issue) => issue.type === 'item_mid_room',
+      )
+      expect(midIssues).toHaveLength(1)
+      expect(midIssues[0]?.nodeIds).toEqual([midWardrobe.id])
+      expect(midIssues[0]?.message).toContain('a wardrobe belongs against a wall')
+
+      // Prototype-key wall parentId ('toString') on a caller-supplied plain `{}` record never
+      // walks Object.prototype / Function.prototype inside itemHeightsInLevel -> electFloorPlacedLift.
+      const protoWall = WallNode.parse({
+        id: 'wall_proto_parent',
+        parentId: 'toString' as never,
+        start: [0, 0],
+        end: [2, 0],
+      })
+      const floorChair = ItemNode.parse(
+        item('item_proto_check', [1, 0, 1], [0.5, 0.8, 0.5], 'Chair', 0, level.id),
+      )
+      const plainRecord: Record<string, AnyNode> = {
+        [level.id]: level,
+        [protoWall.id]: protoWall,
+        [floorChair.id]: floorChair,
+      }
+      expect(
+        itemHeightsInLevel(floorChair, plainRecord, new Map(Object.entries(plainRecord)), true),
+      ).toEqual({ levelId: level.id, min: 0, max: 0.8 })
     })
   })
 })

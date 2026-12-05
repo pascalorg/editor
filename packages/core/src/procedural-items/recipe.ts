@@ -1286,7 +1286,7 @@ export function evaluateRecipe(recipe: Recipe, values: Record<string, number> = 
       ? { min: [...min] as Vec3, max: [...max] as Vec3 }
       : undefined
   for (const { motion, bounds } of jointReach(
-    motions.filter((m) => jointGroups.has(m.id)),
+    !recipe.mounting ? motions : motions.filter((m) => jointGroups.has(m.id)),
     shapes,
     shapeBounds,
   )) {
