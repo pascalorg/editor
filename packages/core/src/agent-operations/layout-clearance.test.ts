@@ -1,6 +1,7 @@
 import { describe, expect, test } from 'bun:test'
 import { encodeTerrainField } from '../lib/terrain-codec'
 import { applyHeightPatch, createTerrainField, flattenPatch } from '../lib/terrain-field'
+import { planDesignPlacement } from '../procedural-items/design-placement'
 import {
   type AnyNode,
   BuildingNode,
@@ -2511,6 +2512,380 @@ describe('layout-clearance', () => {
           violation: 'overlap',
         }),
       )
+
+      // 6d. Moving procedural descendant on a named-attachment surface (bookcase -> 4 cm procedural tray -> riser):
+      //     a riser sliding +0.31 m upward pierces the upper shelf board ([0.971, 0.991]) and must report the same
+      //     0.006 m² overlap as its frozen +0.31 m endpoint, while a riser sliding -0.31 m downward or staying
+      //     under the board must stay clear.
+      const proceduralTrayRecipe = {
+        ...overlapBlockRecipe,
+        version: 1 as const,
+        name: 'Procedural Shelf Tray',
+        parts: [
+          {
+            id: 'tray_body',
+            label: 'Tray Body',
+            count: 1,
+            shapes: [
+              {
+                id: 'deck',
+                primitive: 'box' as const,
+                slot: 'wood',
+                size: [0.22, 0.04, 0.2],
+                position: [0, 0.02, 0],
+              },
+            ],
+          },
+        ],
+        surfaces: [{ id: 'top', label: 'Tray Top', position: [0, 0.04, 0], size: [0.2, 0.18] }],
+      }
+      const makeSlidingRiserRecipe = (opts: {
+        axis: 'x' | 'y' | 'z'
+        distance?: number
+        carriageHeight?: number
+        carriageCenterY?: number
+      }) => {
+        const carriageHeight = opts.carriageHeight ?? 0.12
+        const carriageCenterY = opts.carriageCenterY ?? 0.08
+        return {
+          ...overlapBlockRecipe,
+          version: 1 as const,
+          name: 'Shelf Riser',
+          parts: [
+            {
+              id: 'foot',
+              label: 'Foot',
+              count: 1,
+              shapes: [
+                {
+                  id: 'base',
+                  primitive: 'box' as const,
+                  slot: 'wood',
+                  size: [0.1, 0.02, 0.06],
+                  position: [0, 0.01, 0],
+                },
+              ],
+            },
+            {
+              id: 'carriage',
+              label: 'Carriage',
+              count: 1,
+              ...(opts.distance !== undefined
+                ? {
+                    motion: {
+                      kind: 'slide' as const,
+                      axis: opts.axis,
+                      distance: opts.distance,
+                      duration: 1,
+                    },
+                  }
+                : {}),
+              shapes: [
+                {
+                  id: 'column',
+                  primitive: 'box' as const,
+                  slot: 'wood',
+                  size: [0.1, carriageHeight, 0.06],
+                  position: [0, carriageCenterY, 0],
+                },
+              ],
+            },
+          ],
+        }
+      }
+
+      const buildBookcaseTrayRiserScene = (
+        riserId: string,
+        riserDesign: Record<string, unknown>,
+      ): Record<string, AnyNode> => {
+        let scene: Record<string, AnyNode> = {
+          [level.id]: { ...level, children: [finishedSlab.id] },
+          [finishedSlab.id]: finishedSlab,
+        }
+        const placedBookcase = planDesignPlacement(scene, {
+          id: 'procedural-item_bookcase_riser',
+          design: bookcaseRecipe,
+          hostId: level.id,
+          position: [2, 0, 2],
+          rotation: Math.PI / 2,
+        })
+        scene = {
+          ...scene,
+          [level.id]: {
+            ...(scene[level.id] as LevelNode),
+            children: [finishedSlab.id, placedBookcase.node.id],
+          },
+          [placedBookcase.node.id]: placedBookcase.node,
+        }
+        const placedTray = planDesignPlacement(scene, {
+          id: 'procedural-item_shelf_tray',
+          design: proceduralTrayRecipe,
+          hostId: placedBookcase.node.id,
+          surfaceId: 'mid_shelf',
+          position: [0, 0, 0],
+        })
+        scene = {
+          ...scene,
+          [placedBookcase.node.id]: {
+            ...placedBookcase.node,
+            children: [placedTray.node.id],
+            attachments: placedTray.hostUpdate!.attachments,
+          },
+          [placedTray.node.id]: placedTray.node,
+        }
+        const placedRiser = planDesignPlacement(scene, {
+          id: riserId,
+          design: riserDesign,
+          hostId: placedTray.node.id,
+          surfaceId: 'top',
+          position: [0, 0, 0],
+        })
+        return {
+          ...scene,
+          [placedTray.node.id]: {
+            ...placedTray.node,
+            children: [placedRiser.node.id],
+            attachments: placedRiser.hostUpdate!.attachments,
+          },
+          [placedRiser.node.id]: placedRiser.node,
+        }
+      }
+
+      // Frozen +0.31 m endpoint control: carriage centered at y = 0.08 + 0.31 = 0.39 ([0.33, 0.45] -> level [0.941, 1.061]).
+      const frozenEndpointScene = buildBookcaseTrayRiserScene(
+        'procedural-item_riser_frozen',
+        makeSlidingRiserRecipe({ axis: 'y', carriageCenterY: 0.39 }),
+      )
+      const frozenHits = findItemItemCollisions({
+        nodes: Object.values(frozenEndpointScene),
+        levelId: level.id,
+        gap: 0,
+      })
+      expect(frozenHits).toEqual([
+        expect.objectContaining({
+          aId: 'procedural-item_bookcase_riser',
+          bId: 'procedural-item_riser_frozen',
+          violation: 'overlap',
+          reading: { overlapAreaM2: 0.006 },
+        }),
+      ])
+
+      // Moving +0.31 m upward riser: rest [0, 0.14] clears the upper board, swept [0, 0.45] pierces it.
+      const risingUpScene = buildBookcaseTrayRiserScene(
+        'procedural-item_riser_up',
+        makeSlidingRiserRecipe({ axis: 'y', distance: 0.31 }),
+      )
+      const risingUpHits = findItemItemCollisions({
+        nodes: Object.values(risingUpScene),
+        levelId: level.id,
+        gap: 0,
+      })
+      expect(risingUpHits).toEqual([
+        expect.objectContaining({
+          aId: 'procedural-item_bookcase_riser',
+          bId: 'procedural-item_riser_up',
+          violation: 'overlap',
+          reading: { overlapAreaM2: 0.006 },
+        }),
+      ])
+      const risingUpVerified = verifyScene(risingUpScene, {}, { activeLevelId: level.id }).result
+      expect(risingUpVerified.issues).toContainEqual(
+        expect.objectContaining({
+          type: 'item_overlap',
+          nodeIds: expect.arrayContaining([
+            'procedural-item_bookcase_riser',
+            'procedural-item_riser_up',
+          ]),
+        }),
+      )
+
+      // Control: riser sliding -0.31 m downward within the shelf opening ([0.31, 0.34] -> [0, 0.34], level [0.611, 0.951]) stays clear.
+      const slidingDownScene = buildBookcaseTrayRiserScene(
+        'procedural-item_riser_down',
+        makeSlidingRiserRecipe({
+          axis: 'y',
+          distance: -0.31,
+          carriageHeight: 0.03,
+          carriageCenterY: 0.325,
+        }),
+      )
+      expect(
+        findItemItemCollisions({
+          nodes: Object.values(slidingDownScene),
+          levelId: level.id,
+          gap: 0,
+        }),
+      ).toEqual([])
+      expect(
+        verifyScene(slidingDownScene, {}, { activeLevelId: level.id }).result.issues.filter(
+          (issue) => issue.type === 'item_overlap',
+        ),
+      ).toEqual([])
+
+      // Control: riser sliding +0.20 m upward but staying under the upper board ([0, 0.34], level [0.611, 0.951]) stays clear.
+      const stayingUnderScene = buildBookcaseTrayRiserScene(
+        'procedural-item_riser_under',
+        makeSlidingRiserRecipe({ axis: 'y', distance: 0.2 }),
+      )
+      expect(
+        findItemItemCollisions({
+          nodes: Object.values(stayingUnderScene),
+          levelId: level.id,
+          gap: 0,
+        }),
+      ).toEqual([])
+
+      // Swept X/Z: riser sliding -0.36 m horizontally into the left bookcase panel ([-0.40, -0.38]) must report overlap,
+      // while +0.10 m staying inside the bay stays clear.
+      const slidingSideHitScene = buildBookcaseTrayRiserScene(
+        'procedural-item_riser_side_hit',
+        makeSlidingRiserRecipe({ axis: 'x', distance: -0.36 }),
+      )
+      expect(
+        findItemItemCollisions({
+          nodes: Object.values(slidingSideHitScene),
+          levelId: level.id,
+          gap: 0,
+        }),
+      ).toContainEqual(
+        expect.objectContaining({
+          aId: 'procedural-item_bookcase_riser',
+          bId: 'procedural-item_riser_side_hit',
+          violation: 'overlap',
+        }),
+      )
+      const slidingSideClearScene = buildBookcaseTrayRiserScene(
+        'procedural-item_riser_side_clear',
+        makeSlidingRiserRecipe({ axis: 'x', distance: 0.1 }),
+      )
+      expect(
+        findItemItemCollisions({
+          nodes: Object.values(slidingSideClearScene),
+          levelId: level.id,
+          gap: 0,
+        }),
+      ).toEqual([])
+
+      // Overhanging descendant sunk below surfaceY - STACK_TOLERANCE whose rest AABB is outside the
+      // bookcase's rest AABB, sliding horizontally into mid_shelf: fallback uses sweptPlanAabb so it
+      // still reports overlap instead of skipping on disjoint rest AABBs.
+      const overhangingTray = ItemNode.parse({
+        ...tray,
+        id: 'item_overhanging_tray',
+        parentId: 'procedural-item_bookcase_overhang',
+        position: [0.46, 0, 0],
+        rotation: [0, 0, 0],
+      })
+      const sunkenOverhangingRiser = makeProcedural(
+        'procedural-item_riser_overhang_sunk',
+        overhangingTray.id,
+        [0.05, -0.05, 0],
+        [0, 0, 0],
+        makeSlidingRiserRecipe({ axis: 'x', distance: -0.25 }),
+      )
+      const bookcaseWithOverhang = makeProcedural(
+        'procedural-item_bookcase_overhang',
+        level.id,
+        [2, 0, 2],
+        [0, Math.PI / 2, 0],
+        bookcaseRecipe,
+        {
+          children: [overhangingTray.id],
+          attachments: { [overhangingTray.id]: 'mid_shelf' },
+        },
+      )
+      const overhangHits = findItemItemCollisions({
+        nodes: [
+          level,
+          finishedSlab,
+          bookcaseWithOverhang,
+          { ...overhangingTray, children: [sunkenOverhangingRiser.id] },
+          sunkenOverhangingRiser,
+        ],
+        levelId: level.id,
+        gap: 0,
+      })
+      expect(overhangHits).toContainEqual(
+        expect.objectContaining({
+          aId: bookcaseWithOverhang.id,
+          bId: sunkenOverhangingRiser.id,
+          violation: 'overlap',
+        }),
+      )
+
+      // v2 part-tree prismatic joint descendant on mid_shelf also sweeps upward into the upper board.
+      const v2PrismaticRiser = makeProcedural(
+        'procedural-item_riser_v2_joint',
+        'procedural-item_shelf_tray',
+        [0, 0, 0],
+        [0, 0, 0],
+        {
+          ...overlapBlockRecipe,
+          version: 2 as const,
+          name: 'Prismatic Shelf Riser',
+          parts: [
+            {
+              id: 'foot',
+              label: 'Foot',
+              count: 1,
+              shapes: [
+                {
+                  id: 'base',
+                  primitive: 'box' as const,
+                  slot: 'wood',
+                  size: [0.1, 0.02, 0.06],
+                  position: [0, 0.01, 0],
+                },
+              ],
+            },
+            {
+              id: 'carriage',
+              label: 'Carriage',
+              count: 1,
+              parent: 'foot',
+              shapes: [
+                {
+                  id: 'column',
+                  primitive: 'box' as const,
+                  slot: 'wood',
+                  size: [0.1, 0.12, 0.06],
+                  position: [0, 0.08, 0],
+                },
+              ],
+            },
+          ],
+          joints: [
+            {
+              child: 'carriage',
+              kind: 'prismatic' as const,
+              origin: [0, 0, 0],
+              axis: [0, 1, 0],
+              open: 0.31,
+            },
+          ],
+        },
+      )
+      const v2TrayBase = risingUpScene['procedural-item_shelf_tray'] as ProceduralItemNode
+      const v2SceneNodes: AnyNode[] = [
+        risingUpScene[level.id]!,
+        finishedSlab,
+        risingUpScene['procedural-item_bookcase_riser']!,
+        {
+          ...v2TrayBase,
+          children: [v2PrismaticRiser.id],
+          attachments: { [v2PrismaticRiser.id]: 'top' },
+        },
+        v2PrismaticRiser,
+      ]
+      expect(
+        findItemItemCollisions({ nodes: v2SceneNodes, levelId: level.id, gap: 0 }),
+      ).toContainEqual(
+        expect.objectContaining({
+          aId: 'procedural-item_bookcase_riser',
+          bId: v2PrismaticRiser.id,
+          violation: 'overlap',
+        }),
+      )
     })
 
     test('ground fallback samples sloping terrain at the node origin rather than off-center footprint center', () => {
@@ -2833,6 +3208,19 @@ describe('layout-clearance', () => {
       ])
       expect(proceduralItemLevelPose(tiltedProc, byId)).toBeNull()
 
+      const fiveMicroTilt = makeProcedural(
+        'procedural-item_five_micro_tilt',
+        level.id,
+        [1, 0, 1],
+        [5e-6, 0, 0],
+      )
+      const fiveMicroById = new Map<string, AnyNode>([
+        [level.id, level],
+        [fiveMicroTilt.id, fiveMicroTilt],
+      ])
+      expect(proceduralItemLevelPose(fiveMicroTilt, fiveMicroById)).toBeNull()
+      expect(collectOccupiedFootprints([level, fiveMicroTilt], { levelId: level.id })).toEqual([])
+
       // Roof-mounted and block-mounted items are excluded from floorOnly footprints.
       const roofMounted = ItemNode.parse({
         id: 'item_roof_mounted',
@@ -2852,6 +3240,97 @@ describe('layout-clearance', () => {
       })
       expect(
         collectOccupiedFootprints([level, roofMounted], { levelId: level.id, floorOnly: true }),
+      ).toEqual([])
+
+      // Malformed intermediate non-floor hosts (e.g. wall-attached or roof-mounted item parented to
+      // a floor table) and cyclic runtime metadata cannot fabricate vertical separation waivers.
+      const floorTable = ItemNode.parse(
+        item('item_floor_table_host', [2, 0, 2], [1, 0.8, 1], 'Table', 0, level.id),
+      )
+      const malformedWallMountIntermediate = ItemNode.parse({
+        ...item('item_wall_intermediate', [0, 0.8, 0], [0.4, 0.4, 0.4], 'Sconce', 0, floorTable.id),
+        asset: {
+          id: 'wall_sconce',
+          category: 'lighting',
+          name: 'Sconce',
+          src: '/items/s.glb',
+          dimensions: [0.4, 0.4, 0.4],
+          thumbnail: '',
+          attachTo: 'wall',
+        },
+      })
+      const hostedCatalogVase = ItemNode.parse(
+        item(
+          'item_vase_on_malformed_host',
+          [0, 0.4, 0],
+          [0.2, 0.3, 0.2],
+          'Vase',
+          0,
+          malformedWallMountIntermediate.id,
+        ),
+      )
+      const hostedProceduralBox = makeProcedural(
+        'procedural-item_on_malformed_host',
+        malformedWallMountIntermediate.id,
+        [0, 0.4, 0],
+        [0, 0, 0],
+      )
+      const malformedNodesList: AnyNode[] = [
+        level,
+        { ...floorTable, children: [malformedWallMountIntermediate.id] },
+        {
+          ...malformedWallMountIntermediate,
+          children: [hostedCatalogVase.id, hostedProceduralBox.id],
+        },
+        hostedCatalogVase,
+        hostedProceduralBox,
+      ]
+      const malformedRecord = Object.fromEntries(malformedNodesList.map((n) => [n.id, n]))
+      const malformedById = new Map(malformedNodesList.map((n) => [n.id, n]))
+      expect(itemHeightsInLevel(hostedCatalogVase, malformedRecord, malformedById)).toBeUndefined()
+      const malformedHits = findItemItemCollisions({
+        nodes: malformedNodesList,
+        levelId: level.id,
+        gap: 0,
+      })
+      expect(
+        malformedHits.some(
+          (hit) =>
+            (hit.aId === floorTable.id && hit.bId === hostedCatalogVase.id) ||
+            (hit.bId === floorTable.id && hit.aId === hostedCatalogVase.id),
+        ),
+      ).toBe(true)
+      expect(
+        malformedHits.some(
+          (hit) =>
+            (hit.aId === floorTable.id && hit.bId === hostedProceduralBox.id) ||
+            (hit.bId === floorTable.id && hit.aId === hostedProceduralBox.id),
+        ),
+      ).toBe(true)
+
+      const cyclicMeta: Record<string, unknown> = {}
+      cyclicMeta.self = cyclicMeta
+      const cyclicLevel = { ...level, metadata: cyclicMeta } as unknown as AnyNode
+      expect(() =>
+        findItemItemCollisions({ nodes: [cyclicLevel, floorTable], levelId: level.id, gap: 0 }),
+      ).not.toThrow()
+
+      // Shared non-cyclic DAG tuple references on host nodes remain valid finite context.
+      const sharedZero: [number, number, number] = [0, 0, 0]
+      const dagTable = {
+        ...floorTable,
+        position: sharedZero,
+        rotation: sharedZero,
+      }
+      const dagTopVase = ItemNode.parse(
+        item('item_vase_on_dag_table', [0, 0.8, 0], [0.2, 0.3, 0.2], 'Vase', 0, dagTable.id),
+      )
+      expect(
+        findItemItemCollisions({
+          nodes: [level, { ...dagTable, children: [dagTopVase.id] }, dagTopVase],
+          levelId: level.id,
+          gap: 0,
+        }),
       ).toEqual([])
     })
   })

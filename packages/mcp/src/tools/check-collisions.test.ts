@@ -589,5 +589,37 @@ describe('check_collisions', () => {
         ]),
       )
     })
+
+    test('skips level-parented roof-mounted items in floorOnly mode to match core footprint collection', async () => {
+      const level = Object.values(bridge.getNodes()).find((n) => n.type === 'level')!
+      const sofa = makeItem([0, 0, 0], [1, 1, 1])
+      const roofUnit = ItemNode.parse({
+        ...makeItem([0, 0, 0], [1, 1, 1]),
+        id: 'item_roof_unit',
+        name: 'Roof Unit',
+        roofSegmentId: 'roof-segment_1',
+      })
+      bridge.createNode(sofa, level.id)
+      bridge.createNode(roofUnit, level.id)
+
+      const result = await client.callTool({
+        name: 'check_collisions',
+        arguments: { levelId: level.id, floorOnly: true },
+      })
+      const parsed = result.structuredContent as {
+        status: string
+        checkedItems: Array<{ id: string }>
+        skippedItems: Array<{ id: string; reason: string }>
+        collisions: unknown[]
+      }
+      expect(parsed.checkedItems.map((entry) => entry.id)).toEqual([sofa.id])
+      expect(parsed.skippedItems).toContainEqual(
+        expect.objectContaining({
+          id: roofUnit.id,
+          reason: 'unsupported_attachment',
+        }),
+      )
+      expect(parsed.collisions).toEqual([])
+    })
   })
 })
