@@ -1,4 +1,4 @@
-import { Group, Matrix4, type Object3D } from 'three'
+import { Box3, Group, Matrix4, type Object3D } from 'three'
 import { BATCHED_LAYER } from '../../lib/layers'
 import { SCENE_VISIBILITY_CHANGED } from '../../lib/scene-visibility'
 import type { RenderCompiler } from './render-compiler'
@@ -16,6 +16,17 @@ export function traverseCompiled(
   else if (root.userData.compilerProxy) return
   else visit(root)
   for (const child of root.children) traverseCompiled(child, visit, visitStandIn)
+}
+
+/**
+ * `Box3.setFromObject` for scene-wide measurements: a stand-in is measured through its compiled
+ * parts (the same boxes its proxies would give) instead of materializing a proxy per part.
+ */
+export function worldBounds(object: Object3D, target = new Box3()): Box3 {
+  if (!(object instanceof CompilerStandIn)) return target.setFromObject(object)
+  target.makeEmpty()
+  object.compiler.forEachSource(object.nodeId, (source) => target.union(source.bounds))
+  return target
 }
 
 /** A semantic frame with source meshes materialized only when a consumer asks for them. */
