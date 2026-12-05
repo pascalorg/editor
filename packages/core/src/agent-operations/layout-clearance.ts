@@ -1512,17 +1512,9 @@ export function findItemItemCollisions(args: {
           }
         }
       }
-      const unprovenAttachedMotion = Boolean(attachedChildToHost) && unprovenMotion
       if (!outcome) {
-        if (!unprovenAttachedMotion && !aabbsOverlap(aBroadAabb, bBroadAabb, gap)) continue
-        if (unprovenAttachedMotion) {
-          outcome = {
-            violation: 'overlap',
-            reading: aabbsOverlap(aBroadAabb, bBroadAabb, 0)
-              ? boxReading(aBroadAabb, bBroadAabb, gap)
-              : { overlapAreaM2: roundMm(MIN_OVERLAP_AREA) },
-          }
-        } else if (isWallDressingNode(a.id) || isWallDressingNode(b.id)) {
+        if (!aabbsOverlap(aBroadAabb, bBroadAabb, gap)) continue
+        if (isWallDressingNode(a.id) || isWallDressingNode(b.id)) {
           // Wall panelling is thin strips along the walls, and its box is the room's: it is read by its
           // strips, a piece beside it by its footprint. Nothing else is: a script's horizontal faces leave
           // out its rails, backs and foliage, so the box stays the shape of the rest.
@@ -1534,7 +1526,7 @@ export function findItemItemCollisions(args: {
             (unprovenMotion ? boxSolid(b.id) : (sweptBoxSolid(b.id) ?? boxSolid(b.id)))
           if (!(left && right)) continue
           const relation = relateSolids(left, right, {
-            stack: STACK_TOLERANCE,
+            stack: unprovenAttachment || unprovenMotion ? 0 : STACK_TOLERANCE,
             minArea: MIN_OVERLAP_AREA,
           })
           if (relation.overlapArea > 0) {
