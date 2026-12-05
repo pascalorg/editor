@@ -62,6 +62,13 @@ import { subscribeWallRebuilds } from '../../systems/wall/wall-rebuild-notificat
 
 export { roomInputsChanged } from '../../lib/daylight/scene-changes'
 
+/**
+ * A rebuild's slice while nothing is interacting. After an edit the build runs between rendered
+ * frames; at 8 ms a slice it took twice its CPU time in wall time (about 220 ms for 110 ms of
+ * work on the full house), most of a wall move's settle. Input still gets a turn every slice.
+ */
+const IDLE_SLICE_MS = 20
+
 const navigationKeys = new Set([
   'KeyW',
   'KeyA',
@@ -483,7 +490,7 @@ export function useDaylightRooms() {
         const restore = restRoomLevels(s.live, s.bakedRoot)
         let ready = false
         try {
-          ready = s.job.advance(interacting ? 3 : 8)
+          ready = s.job.advance(interacting ? 3 : IDLE_SLICE_MS)
         } finally {
           restore()
         }
