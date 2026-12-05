@@ -1285,34 +1285,33 @@ export function evaluateRecipe(recipe: Recipe, values: Record<string, number> = 
     (!recipe.mounting && shapes.some((shape) => Boolean(shape.motionGroup)))
       ? { min: [...min] as Vec3, max: [...max] as Vec3 }
       : undefined
-  for (const { motion, bounds } of jointReach(
-    !recipe.mounting ? motions : motions.filter((m) => jointGroups.has(m.id)),
-    shapes,
-    shapeBounds,
-  )) {
+  for (const { motion, bounds } of jointReach(motions, shapes, shapeBounds)) {
     if (reach)
       for (let k = 0; k < 3; k++) {
         reach.min[k] = Math.min(reach.min[k]!, bounds.min[k]!)
         reach.max[k] = Math.max(reach.max[k]!, bounds.max[k]!)
       }
     // Flat motions join this sweep only to widen the conservative collision reach. Their
-    // swept box can dip below the floor at a corner a tilted part never occupies, so the
-    // hard floor rejection for them stays on the oriented-corner samples below.
-    if (!recipe.mounting && jointGroups.has(motion.id) && bounds.min[1] < base - 0.001)
-      throw new Error(`Motion envelope for ${motion.partId} extends below the floor`)
-    if (
-      recipe.mounting?.attachTo === 'wall-side' &&
-      reference &&
-      bounds.min[2] < reference.position[2] - 0.001
-    )
-      throw new Error(`Motion envelope for ${motion.partId} crosses behind the wall reference`)
-    if (
-      recipe.mounting?.attachTo === 'ceiling' &&
-      reference &&
-      bounds.max[1] > reference.position[1] + 0.001 &&
-      !boxCorners(bounds.min, bounds.max).every(([x, , z]) => insideCut?.(x, z))
-    )
-      throw new Error(`Motion envelope for ${motion.partId} rises above the ceiling reference`)
+    // swept box can dip below the floor, cross a wall reference, or poke square corners past
+    // a round ceiling cut at points the part never occupies, so hard rejection for flat
+    // motions stays on the oriented-corner and footprint samples below.
+    if (jointGroups.has(motion.id)) {
+      if (!recipe.mounting && bounds.min[1] < base - 0.001)
+        throw new Error(`Motion envelope for ${motion.partId} extends below the floor`)
+      if (
+        recipe.mounting?.attachTo === 'wall-side' &&
+        reference &&
+        bounds.min[2] < reference.position[2] - 0.001
+      )
+        throw new Error(`Motion envelope for ${motion.partId} crosses behind the wall reference`)
+      if (
+        recipe.mounting?.attachTo === 'ceiling' &&
+        reference &&
+        bounds.max[1] > reference.position[1] + 0.001 &&
+        !boxCorners(bounds.min, bounds.max).every(([x, , z]) => insideCut?.(x, z))
+      )
+        throw new Error(`Motion envelope for ${motion.partId} rises above the ceiling reference`)
+    }
   }
   for (const motion of motions) {
     if (jointGroups.has(motion.id)) continue

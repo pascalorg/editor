@@ -214,6 +214,7 @@ export function collectOccupiedFootprints(
     levelId?: string
     excludeIds?: Set<string>
     floorOnly?: boolean
+    includeMotionReach?: boolean
     evalCache?: Map<string, Evaluation | null>
     frameCache?: Map<string, Frame>
     sweptCache?: Map<string, SweptProceduralBounds | null>
@@ -226,6 +227,7 @@ export function collectOccupiedFootprints(
   const evalCache = options?.evalCache ?? new Map<string, Evaluation | null>()
   const frameCache = options?.frameCache ?? new Map<string, Frame>()
   const sweptCache = options?.sweptCache ?? new Map<string, SweptProceduralBounds | null>()
+  const includeMotionReach = options?.includeMotionReach !== false
   const out: OccupiedFootprint[] = []
   for (const node of list) {
     if (node.type !== 'item' && node.type !== 'procedural-item') continue
@@ -239,11 +241,17 @@ export function collectOccupiedFootprints(
       if (!planarRotation(node.rotation)) continue
       const evaluated = cachedEvaluateProcedural(node, evalCache)
       if (!evaluated) continue
-      const swept = cachedSweptProceduralBounds(node.id, evaluated, sweptCache)
+      const swept = includeMotionReach
+        ? cachedSweptProceduralBounds(node.id, evaluated, sweptCache)
+        : null
       const aabb = proceduralPlanAabbInLevel(node, byId, {
         nodes: nodesRecord,
         frameCache,
-        evaluated: swept ? { ...evaluated, reach: swept } : evaluated,
+        evaluated: !includeMotionReach
+          ? { ...evaluated, reach: undefined }
+          : swept
+            ? { ...evaluated, reach: swept }
+            : evaluated,
       })
       if (!aabb) continue
       const name = node.name ?? node.recipe?.name
@@ -1383,13 +1391,24 @@ export function findItemItemCollisions(args: {
     sweptBoxSolids.set(id, result)
     return result
   }
+  const unprovenMotionCache = new Map<string, boolean>()
   const hasUnprovenProceduralMotion = (id: string): boolean => {
+    const cached = unprovenMotionCache.get(id)
+    if (cached !== undefined) return cached
     const node = ownNode(nodes, id)
-    if (node?.type !== 'procedural-item') return false
+    if (node?.type !== 'procedural-item') {
+      unprovenMotionCache.set(id, false)
+      return false
+    }
     const evaluated = cachedEvaluateProcedural(node, evalCache)
-    if (!evaluated) return false
+    if (!evaluated) {
+      unprovenMotionCache.set(id, false)
+      return false
+    }
     const hasMotion = evaluated.shapes.some((shape) => Boolean(shape.motionGroup))
-    return hasMotion && proceduralPieces(id) === null
+    const result = hasMotion && proceduralPieces(id) === null
+    unprovenMotionCache.set(id, result)
+    return result
   }
   // Precompute named-attachment procedural ancestors once per footprint (O(n * depth)) rather than
   // walking parent chains inside the O(n^2) pair loop.
@@ -1439,7 +1458,6 @@ export function findItemItemCollisions(args: {
     const a = footprints[i]!
     const ancestorsOfA = hasAttachedAncestors ? attachedAncestors.get(a.id) : undefined
     const aBroadAabb = sweptPlanAabb(a.id) ?? a.aabb
-    const aUnprovenMotion = hasUnprovenProceduralMotion(a.id)
     for (let j = i + 1; j < footprints.length; j++) {
       const b = footprints[j]!
       if (a.levelId && b.levelId && a.levelId !== b.levelId) continue
@@ -1475,9 +1493,8 @@ export function findItemItemCollisions(args: {
         }
       }
       const bBroadAabb = sweptPlanAabb(b.id) ?? b.aabb
-      const bUnprovenMotion = hasUnprovenProceduralMotion(b.id)
-      const unprovenMotion = aUnprovenMotion || bUnprovenMotion
       if (!attachedChildToHost && !aabbsOverlap(aBroadAabb, bBroadAabb, gap)) continue
+      const unprovenMotion = hasUnprovenProceduralMotion(a.id) || hasUnprovenProceduralMotion(b.id)
       const aY = heights.get(a.id)
       const bY = heights.get(b.id)
       let outcome: { violation: ItemCollision['violation']; reading: ItemPairReading } | undefined
@@ -1896,6 +1913,7 @@ export function findItemsMidRoom(args: { nodes: Iterable<AnyNode>; levelId?: str
   const found: { id: string; message: string }[] = []
   for (const footprint of collectOccupiedFootprints(list, {
     floorOnly: true,
+    includeMotionReach: false,
     ...(args.levelId === undefined ? {} : { levelId: args.levelId }),
   })) {
     const node = byId.get(footprint.id)

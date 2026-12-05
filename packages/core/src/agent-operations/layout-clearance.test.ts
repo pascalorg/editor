@@ -3965,6 +3965,119 @@ describe('layout-clearance', () => {
       expect(midIssues[0]?.nodeIds).toEqual([midWardrobe.id])
       expect(midIssues[0]?.message).toContain('a wardrobe belongs against a wall')
 
+      // Adding a drawer that slides 0.70 m toward the wall keeps the resting item_mid_room
+      // placement advice while preserving the swept collision footprint.
+      const drawerWardrobe = makeProcedural(
+        'procedural-item_drawer_wardrobe',
+        level.id,
+        [2.5, 0, 1.15],
+        [0, 0, 0],
+        {
+          ...overlapBlockRecipe,
+          version: 1 as const,
+          name: 'Drawer Wardrobe',
+          parts: [
+            {
+              id: 'carcass',
+              label: 'Carcass',
+              count: 1,
+              shapes: [
+                {
+                  id: 'wardrobe_box',
+                  primitive: 'box' as const,
+                  slot: 'wood',
+                  position: [0, 1.0, 0],
+                  size: [1.0, 2.0, 0.6],
+                },
+              ],
+            },
+            {
+              id: 'drawer',
+              label: 'Drawer',
+              count: 1,
+              motion: { kind: 'slide' as const, axis: 'z' as const, distance: -0.7 },
+              shapes: [
+                {
+                  id: 'drawer_box',
+                  primitive: 'box' as const,
+                  slot: 'wood',
+                  position: [0, 0.5, 0],
+                  size: [0.9, 0.25, 0.5],
+                },
+              ],
+            },
+          ],
+        },
+      )
+      const [drawerOcc] = collectOccupiedFootprints([level, drawerWardrobe], { levelId: level.id })
+      expect(drawerOcc?.aabb.minZ).toBeCloseTo(0.2, 5)
+      const drawerMidIssues = layoutIssuesFromScene([
+        level,
+        ...roomWalls,
+        roomZone,
+        drawerWardrobe,
+      ]).filter((issue) => issue.type === 'item_mid_room')
+      expect(drawerMidIssues).toHaveLength(1)
+      expect(drawerMidIssues[0]?.nodeIds).toEqual([drawerWardrobe.id])
+
+      // Flat ceiling spin widens evaluateRecipe().reach with exact analytic sweptHingeBounds
+      // rather than the 16-step chordal inset.
+      const ceilingFanEvaluated = evaluateRecipe(
+        {
+          ...overlapBlockRecipe,
+          version: 1 as const,
+          name: 'Ceiling Fan',
+          mounting: { attachTo: 'ceiling' as const, reference: 'canopy_top' },
+          surfaces: [
+            {
+              id: 'canopy_top',
+              position: [0, 0.32, 0],
+              normal: [0, 1, 0],
+              size: [0.3, 0.3],
+            },
+          ],
+          parts: [
+            {
+              id: 'canopy',
+              label: 'Canopy',
+              count: 1,
+              shapes: [
+                {
+                  id: 'canopy_box',
+                  primitive: 'box' as const,
+                  slot: 'wood',
+                  position: [0, 0.3, 0],
+                  size: [0.3, 0.04, 0.3],
+                },
+              ],
+            },
+            {
+              id: 'rotor',
+              label: 'Rotor',
+              count: 1,
+              motion: {
+                kind: 'spin' as const,
+                pivot: [0, 0.02, 0],
+                axis: 'y' as const,
+                radiansPerSecond: 2,
+              },
+              shapes: [
+                {
+                  id: 'blade',
+                  primitive: 'box' as const,
+                  slot: 'wood',
+                  position: [0, 0.02, 0],
+                  size: [3.6, 0.02, 0.24],
+                  rotation: [0, Math.PI / 16, 0],
+                },
+              ],
+            },
+          ],
+        } as never,
+        {},
+      )
+      expect(ceilingFanEvaluated.reach?.max[0]).toBeGreaterThan(1.803)
+
       // Prototype-key wall parentId ('toString') on a caller-supplied plain `{}` record never
       // walks Object.prototype / Function.prototype inside itemHeightsInLevel -> electFloorPlacedLift.
       const protoWall = WallNode.parse({
