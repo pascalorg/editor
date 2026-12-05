@@ -15,7 +15,7 @@ import {
   Raycaster,
   Vector3,
 } from 'three'
-import { buildPageWorkerResult } from './page-worker'
+import { buildPageWorkerResult, type PageWorkerOutput, type PageWorkerRequest } from './page-worker'
 import { COMPILER_CELL_SIZE, RenderCompiler } from './render-compiler'
 import type { CompilerPrimitive } from './types'
 
@@ -736,3 +736,157 @@ test('a pick materializes only what the ray reaches, never every stand-in', () =
   expect(c.standIns.get('element_far')!.children).toHaveLength(0)
   c.clear()
 })
+
+for (const moved of ['root', 'ancestor', 'storey'] as const) {
+  test(`picking follows a moved ${moved} with frozen local frames and leaves unhit stand-ins lazy`, () => {
+    const c = compiler()
+    const ancestor = new Group()
+    ancestor.add(c.root)
+    const far = {
+      ...entry(1, 100),
+      key: 'element_far#body',
+      address: 'element_far#body',
+      nodeId: 'element_far',
+    }
+    try {
+      c.apply({ revision, upsert: [entry(0), far] })
+      const storey = c.storeys.get('level_a')!
+      storey.matrixAutoUpdate = false
+      storey.matrix.makeTranslation(0, 3, 0)
+      storey.matrixWorldNeedsUpdate = true
+      c.syncFrames(['level_a'])
+      c.root.matrixAutoUpdate = false
+      const ray = (x: number, y: number) =>
+        new Raycaster(new Vector3(x, y, 5), new Vector3(0, 0, -1))
+      expect(c.pick(ray(0, 3))[0]?.object.userData.subId).toBe(entry(0).address)
+      if (moved === 'ancestor') ancestor.position.x = 10
+      else {
+        const frame = moved === 'root' ? c.root : storey
+        frame.matrix.elements[12] = 10
+        frame.matrixWorldNeedsUpdate = true
+        if (moved === 'storey') c.syncFrames(['level_a'])
+      }
+      const hit = c.pick(ray(10, 3))[0]!
+      expect(hit?.object.userData.subId).toBe(entry(0).address)
+      expect(hit.distance).toBeCloseTo(4.5)
+      expect(c.pick(ray(0, 3))).toHaveLength(0)
+      const standIn = c.standIns.get('element_table')!
+      expect(new Vector3().setFromMatrixPosition(standIn.matrixWorld).toArray()).toEqual([10, 3, 0])
+      expect(hit.object.matrix.elements).toEqual(new Matrix4().elements)
+      // A later renderer update must preserve the picked proxy's world pose.
+      standIn.updateWorldMatrix(false, true, true)
+      expect(new Vector3().setFromMatrixPosition(hit.object.matrixWorld).toArray()).toEqual([
+        10, 3, 0,
+      ])
+      expect(c.standIns.get('element_far')!.children).toHaveLength(0)
+    } finally {
+      c.clear()
+    }
+  })
+}
+
+function deferredBvhs(c: RenderCompiler) {
+  const jobs: Array<{
+    input: PageWorkerRequest
+    resolve: (output: PageWorkerOutput) => void
+    reject: (error: Error) => void
+  }> = []
+  c.workers = {
+    ready: false,
+    run: (input) =>
+      new Promise<PageWorkerOutput>((resolve, reject) => jobs.push({ input, resolve, reject })),
+  }
+  return jobs
+}
+
+function staleBvh(): Error {
+  const error = new Error('document changed')
+  error.name = 'StaleWorkerResultError'
+  return error
+}
+
+for (const unavailable of ['initially', 'after merge'] as const) {
+  test(`unavailable workers ${unavailable} leave published geometry pickable without queuing BVHs`, async () => {
+    const c = compiler()
+    let available = unavailable !== 'initially'
+    const jobs: string[] = []
+    c.workers = {
+      get available() {
+        return available
+      },
+      run: async (input) => {
+        jobs.push(input.kind)
+        available = false
+        return buildPageWorkerResult(input)
+      },
+    }
+    try {
+      expect(await c.applyAsync({ revision, upsert: [entry(0)] })).toBe(true)
+      expect(jobs).toEqual(unavailable === 'initially' ? [] : ['merge'])
+      expect(c.outline(entry(0).address)[0]!.geometry.boundsTree).toBeUndefined()
+      expect(
+        c.pick(new Raycaster(new Vector3(0, 0, 5), new Vector3(0, 0, -1)))[0]?.distance,
+      ).toBeCloseTo(4.5)
+    } finally {
+      c.clear()
+    }
+  })
+}
+
+test('a stale deferred BVH retries against its live shape and lands before picking', async () => {
+  const c = compiler()
+  const jobs = deferredBvhs(c)
+  try {
+    await c.applyAsync({ revision, upsert: [entry(0)] })
+    c.expectRevision({ ...revision, sequence: 2 })
+    jobs[0]!.reject(staleBvh())
+    await Promise.resolve()
+    expect(jobs).toHaveLength(2)
+    jobs[1]!.resolve(buildPageWorkerResult(jobs[1]!.input))
+    await Promise.resolve()
+    expect(c.outline(entry(0).address)[0]!.geometry.boundsTree).toBeDefined()
+    expect(
+      c.pick(new Raycaster(new Vector3(0, 0, 5), new Vector3(0, 0, -1)))[0]?.distance,
+    ).toBeCloseTo(4.5)
+  } finally {
+    c.clear()
+  }
+})
+
+for (const completion of ['success', 'stale', 'retried success'] as const) {
+  test(`a collected shape's deferred BVH ${completion} cannot touch a replacement with the same hash`, async () => {
+    const c = compiler()
+    const jobs = deferredBvhs(c)
+    try {
+      await c.applyAsync({ revision, upsert: [entry(0)] })
+      const collectedGeometry = c.outline(entry(0).address)[0]!.geometry
+      if (completion === 'retried success') {
+        jobs[0]!.reject(staleBvh())
+        await Promise.resolve()
+        expect(jobs).toHaveLength(2)
+      }
+      c.apply({ revision, upsert: [], remove: [entry(0).key] })
+      const replacement: PlainMeshPart = {
+        ...part,
+        positions: part.positions.map((value) => value * 2),
+        indices: new Uint16Array([...part.indices!.slice(18), ...part.indices!.slice(0, 18)]),
+        bounds: [-1, -1, -1, 1, 1, 1],
+      }
+      c.apply({ revision, upsert: [{ ...entry(0), part: replacement }] })
+      const job = jobs.at(-1)!
+      if (completion === 'stale') job.reject(staleBvh())
+      else job.resolve(buildPageWorkerResult(job.input))
+      await Promise.resolve()
+      expect(jobs).toHaveLength(completion === 'retried success' ? 2 : 1)
+      expect(collectedGeometry.boundsTree).toBeUndefined()
+      const geometry = c.outline(entry(0).address)[0]!.geometry
+      expect(geometry.boundsTree).toBeUndefined()
+      expect([...geometry.index!.array]).toEqual([...replacement.indices!])
+      expect(
+        c.pick(new Raycaster(new Vector3(0, 0, 5), new Vector3(0, 0, -1)))[0]?.distance,
+      ).toBeCloseTo(4)
+    } finally {
+      c.clear()
+    }
+  })
+}

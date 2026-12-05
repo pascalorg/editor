@@ -71,10 +71,9 @@ function resolveLevelBuildingId(
  *
  * Pure — operates on the serialized nodes record only.
  */
-// Identity-keyed memo. `nodes` is an immutable store slice, so a hit means the
-// scene has not changed since the last call. Hot callers ask once per wall per
-// frame (WallCutout), which rebuilt an identical Map 1000+ times a frame. Weakly
-// keyed so a closed project's node graph is not pinned by the memo.
+// Versioned memo: plain load/reconciliation records may change in place.
+// Hot callers ask once per wall per frame (WallCutout), which rebuilt an identical
+// Map 1000+ times a frame. Weakly keyed so a closed project's graph is not pinned.
 const elevationMemo = new WeakMap<
   object,
   { version: number | undefined; elevations: Map<string, LevelElevation> }
@@ -87,7 +86,7 @@ const authoredElevationMemo = new WeakMap<
 export function getLevelElevations(nodes: Record<AnyNodeId, AnyNode>): Map<string, LevelElevation> {
   const version = nodeRecordVersion(nodes)
   const hit = elevationMemo.get(nodes)
-  if (hit && hit.version === version) return hit.elevations
+  if (hit && version !== undefined && hit.version === version) return hit.elevations
   const elevations = new Map(getAuthoredLevelElevations(nodes))
   if (
     queryNodes(nodes, { type: 'slab' }).some(

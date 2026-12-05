@@ -466,24 +466,26 @@ export class RenderCompiler {
   private prefetchBvhs(shapes: Map<string, CompilerPrimitive>, attempts = 3): void {
     const workers = this.workers
     if (!workers || workers.available === false) return
-    for (const [hash, entry] of shapes)
+    for (const [hash, entry] of shapes) {
+      const shape = this.shapes.get(hash)
+      if (!shape || shape.bvh) continue
       workers.run({ kind: 'bvh', part: entry.part }).then(
         ({ bvh }) => {
-          const shape = this.shapes.get(hash)
-          if (!bvh || !shape || shape.bvh) return
+          if (!bvh || this.shapes.get(hash) !== shape || shape.bvh) return
           shape.geometry.boundsTree = MeshBVH.deserialize(bvh, shape.geometry, {
             setIndex: bvh.index !== null,
           })
           shape.bvh = true
         },
         (error) => {
-          // A document edit while queued makes the job stale, not the shape: ask again.
+          // A document edit can stale a queued job; retry only while its shape is still live.
           if (attempts > 1 && error instanceof Error && error.name === 'StaleWorkerResultError') {
-            const shape = this.shapes.get(hash)
-            if (shape && !shape.bvh) this.prefetchBvhs(new Map([[hash, entry]]), attempts - 1)
+            if (this.shapes.get(hash) === shape && !shape.bvh)
+              this.prefetchBvhs(new Map([[hash, entry]]), attempts - 1)
           }
         },
       )
+    }
   }
 
   async applyAsync(
@@ -985,15 +987,16 @@ export class RenderCompiler {
     proxy.userData.partId = primitive.part.partId
     proxy.userData.pickRanges = primitive.part.pickRanges
     const group = this.pages.get(slot.pageId)!.cell.group
-    group.updateWorldMatrix(true, false)
+    this.root.updateWorldMatrix(true, false, true)
+    group.parent!.updateWorldMatrix(false, false, true)
     proxy.matrixWorld.multiplyMatrices(
       group.parent!.matrixWorld,
       this.previews.get(primitive.key) ?? primitive.matrix,
     )
     const standIn = this.standIns.get(primitive.nodeId)
     if (standIn) {
-      // The stand-in's own frame, without its materializing override.
-      Object3D.prototype.updateWorldMatrix.call(standIn, true, false)
+      // Force this frozen frame from the current root, without its materializing override.
+      Object3D.prototype.updateWorldMatrix.call(standIn, false, false, true)
       if (proxy.parent !== standIn) standIn.add(proxy)
       proxy.matrix.copy(standIn.matrixWorld).invert().multiply(proxy.matrixWorld)
     } else proxy.matrix.copy(proxy.matrixWorld)
@@ -1043,8 +1046,9 @@ export class RenderCompiler {
     const hits: Intersection[] = []
     // Only the storey frames: a descendant walk reaches every stand-in, whose matrix update
     // materializes a proxy per part (a 10k-row scene spent ~120 ms of each click there).
-    this.root.updateWorldMatrix(true, false)
-    for (const storey of this.storeys.values()) storey.updateWorldMatrix(false, false)
+    // Force frozen frames too: updating a parent alone consumes its dirty flag.
+    this.root.updateWorldMatrix(true, false, true)
+    for (const storey of this.storeys.values()) storey.updateWorldMatrix(false, false, true)
     for (const cell of this.cells.values()) {
       if (
         !cell.group.visible ||
