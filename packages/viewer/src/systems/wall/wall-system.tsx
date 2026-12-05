@@ -89,6 +89,13 @@ let useFrameNb = 0
 const DRAG_FLUSH_MS = 80
 const MAX_WALL_REBUILDS_PER_FRAME = 8
 const WALL_PROGRESSIVE_TIME_BUDGET_MS = 8
+/**
+ * The frame budget for rebuilding a committed edit's walls once nothing is being dragged or
+ * previewed. At the load budget a moved wall and its neighbours took about ten frames, each
+ * also drawing the whole scene and its shadows, so most of the settle went to rendering
+ * intermediate states. Still a bounded slice: a large edit keeps frames under 50 ms.
+ */
+const WALL_SETTLE_TIME_BUDGET_MS = 24
 const HEAVY_WALL_OPENINGS = 6
 let lastWallDirtyAtMs = 0
 let unmountedFrames = 0
@@ -106,12 +113,13 @@ function wallRebuildExitReason(
   elapsedMs: number,
   initialBuild = false,
   allowProgress = false,
+  budgetMs = WALL_PROGRESSIVE_TIME_BUDGET_MS,
 ): 'cap' | 'budget' | 'heavy' | null {
   if (!initialBuild && rebuiltThisFrame >= MAX_WALL_REBUILDS_PER_FRAME) return 'cap'
   // A producer earlier in the frame must not deny this queue every frame.
   // After a budget-only stall, admit one indivisible build before yielding again.
   if (allowProgress && rebuiltThisFrame === 0) return null
-  if (elapsedMs >= WALL_PROGRESSIVE_TIME_BUDGET_MS) return 'budget'
+  if (elapsedMs >= budgetMs) return 'budget'
   if (rebuiltThisFrame === 0) return null
   const wall = nodes[wallId as AnyNodeId]
   if (wall?.type !== 'wall') return null
@@ -134,7 +142,7 @@ function wallRebuildExitReason(
   }
   // Reserve time before starting an indivisible cutout build; measured costs follow each wall.
   const estimate = Math.max(1 + cutouts * 2, wallBuildCosts.get(wallId) ?? 0)
-  if (elapsedMs > 0 && elapsedMs + estimate > WALL_PROGRESSIVE_TIME_BUDGET_MS) return 'budget'
+  if (elapsedMs > 0 && elapsedMs + estimate > budgetMs) return 'budget'
   return null
 }
 
@@ -310,7 +318,14 @@ function consumeWallBuildFrame(
   geometryAdapter?: WallGeometryAdapter,
   allowProgress = false,
 ) {
-  if (!allowProgress && performance.now() - rebuildFrameStartedAt >= 6) {
+  const settling =
+    !initialBuild &&
+    useLiveNodeOverrides.getState().overrides.size === 0 &&
+    useLiveTransforms.getState().transforms.size === 0
+  const budgetMs = settling ? WALL_SETTLE_TIME_BUDGET_MS : WALL_PROGRESSIVE_TIME_BUDGET_MS
+  // Producers earlier in the frame share it: stop short of the budget before starting.
+  const frameLimitMs = budgetMs - 2
+  if (!allowProgress && performance.now() - rebuildFrameStartedAt >= frameLimitMs) {
     budgetStarved = true
     return
   }
@@ -420,6 +435,7 @@ function consumeWallBuildFrame(
             performance.now() - rebuildFrameStartedAt,
             initialBuild,
             allowProgress,
+            budgetMs,
           )
         : null
       if (exitReason) {
@@ -438,7 +454,7 @@ function consumeWallBuildFrame(
           },
         )
         if (roomShape === 'pending') {
-          if (performance.now() - rebuildFrameStartedAt >= 6) {
+          if (performance.now() - rebuildFrameStartedAt >= frameLimitMs) {
             exitReason = 'budget'
             deferWallRebuilds = true
             break
@@ -520,6 +536,7 @@ function consumeWallBuildFrame(
           performance.now() - rebuildFrameStartedAt,
           initialBuild,
           allowProgress,
+          budgetMs,
         )
         if (exitReason) {
           deferAdjacentRebuilds = true
@@ -537,7 +554,7 @@ function consumeWallBuildFrame(
             },
           )
           if (roomShape === 'pending') {
-            if (performance.now() - rebuildFrameStartedAt >= 6) {
+            if (performance.now() - rebuildFrameStartedAt >= frameLimitMs) {
               exitReason = 'budget'
               deferAdjacentRebuilds = true
               break
