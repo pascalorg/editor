@@ -534,7 +534,23 @@ export class DocumentCompiler {
         users.add(id)
       }
     }
-    if ([...before].some(([id, owned]) => owned !== this.compiler.identity.nodes.has(id)))
+    let emptyChanged = false
+    for (const id of pending.keys()) {
+      const empty =
+        builds.has(id) &&
+        !failed.has(id) &&
+        !!this.document.get(id) &&
+        !this.compiler.identity.nodes.has(id)
+      if (empty !== this.compiler.emptyNodes.has(id)) {
+        emptyChanged = true
+        if (empty) this.compiler.emptyNodes.add(id)
+        else this.compiler.emptyNodes.delete(id)
+      }
+    }
+    if (
+      emptyChanged ||
+      [...before].some(([id, owned]) => owned !== this.compiler.identity.nodes.has(id))
+    )
       this.compiler.notifyOwnership()
     this.preview(false)
     if (this.pendingCount === 0) this.loading = false

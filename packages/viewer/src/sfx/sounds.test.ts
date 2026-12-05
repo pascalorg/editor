@@ -38,7 +38,7 @@ test('a fresh import starts no audio, storage access or browser listeners', () =
         })
       }
       globalThis.addEventListener = () => { browserWork++ }
-      await import('@pascal-app/viewer/sfx')
+      await import('./index.ts')
       if (browserWork || Howler._howls.length || (emitter.all.get('interaction:sound')?.length ?? 0) !== before)
         throw new Error('SFX import performed browser or audio work')
     `,
@@ -65,7 +65,7 @@ test('a preload before the first gesture waits for it; playback before it still 
         value: { userActivation: { hasBeenActive: false }, userAgent: 'test' },
       })
       const { Howler } = await import('howler')
-      const sfx = await import('@pascal-app/viewer/sfx')
+      const sfx = await import('./index.ts')
       sfx.preloadSounds()
       const beforeGesture = Howler._howls.length
       target.dispatchEvent(new Event('pointerdown'))
@@ -85,4 +85,88 @@ test('a preload before the first gesture waits for it; playback before it still 
   expect(counts.beforeGesture).toBe(0)
   expect(counts.afterGesture).toBeGreaterThan(0)
   expect(counts.afterPlay).toBeGreaterThan(0)
+})
+
+test('deferred cues play once after loading, with gesture cleanup and stale-context cancellation', () => {
+  const result = Bun.spawnSync({
+    cmd: [
+      process.execPath,
+      '--eval',
+      `
+      import { mock } from 'bun:test'
+      import { strict as assert } from 'node:assert'
+      const instances = []
+      const howler = { ctx: {} }
+      class Howl {
+        loaded = false; plays = 0; events = new Map(); stopped = 0
+        constructor(options) { this.options = options; instances.push(this) }
+        state() { return this.loaded ? 'loaded' : 'loading' }
+        once(event, fn) { this.events.set(event, [...(this.events.get(event) ?? []), fn]) }
+        emit(event) { const callbacks = this.events.get(event) ?? []; this.events.delete(event); for (const fn of callbacks) fn() }
+        load() { this.loaded = true; this.emit('load') }
+        play() { this.plays++; return this.plays }
+        volume() {} stereo() {} rate() {} fade() {} playing() { return false }
+        stop() { this.stopped++ }
+        unload() { this.unloaded = true }
+      }
+      mock.module('howler', () => ({ Howl, Howler: howler }))
+      const listeners = new Map()
+      globalThis.addEventListener = (name, fn) => { if (['pointerdown', 'keydown'].includes(name)) listeners.set(name, fn) }
+      globalThis.removeEventListener = (name) => listeners.delete(name)
+      Object.defineProperty(globalThis, 'navigator', { configurable: true,
+        value: { userActivation: { hasBeenActive: false } } })
+      const sfx = await import('./player.ts')
+      const { useAudioSettings } = await import('./audio-settings.ts')
+      useAudioSettings.setState({ muted: false })
+      const cue = { src: 'first.mp3', minIntervalMs: 0 }
+      const loop = { src: 'loop.mp3', loop: true }
+      const find = (src) => instances.findLast(x => x.options.src[0].endsWith('/' + src))
+      sfx.preloadSounds([cue, loop])
+      assert.equal(instances.length, 0)
+      assert.equal(listeners.size, 2)
+      listeners.get('pointerdown')()
+      assert.equal(listeners.size, 0)
+      const first = find('first.mp3')
+      sfx.playSound(cue)
+      assert.equal(first.plays, 0)
+      first.load(); first.emit('load')
+      assert.equal(first.plays, 1)
+      sfx.disposeSounds()
+      // No gesture: an explicit remote cue still loads and plays when permitted.
+      sfx.preloadSounds([cue])
+      sfx.playSound(cue, { source: 'remote' })
+      assert.equal(listeners.size, 0)
+      const remote = find('first.mp3'); remote.load()
+      assert.equal(remote.plays, 1)
+      sfx.disposeSounds()
+      // A first-use loop also warms immediately and starts once loaded.
+      sfx.startSoundLoop(loop)
+      const looping = find('loop.mp3'); looping.load()
+      assert.equal(looping.plays, 1)
+      sfx.stopSoundLoop(); sfx.disposeSounds()
+      sfx.preloadSounds([cue]); assert.equal(listeners.size, 2)
+      sfx.disposeSounds(); assert.equal(listeners.size, 0)
+      sfx.playSound(cue)
+      const pending = find('first.mp3')
+      sfx.playSound({ src: 'second.mp3' })
+      pending.load(); find('second.mp3').load()
+      assert.equal(pending.plays, 1)
+      assert.equal(find('second.mp3').plays, 1)
+      sfx.disposeSounds()
+      sfx.playSound(cue)
+      const stale = find('first.mp3')
+      howler.ctx = {}
+      stale.load(); assert.equal(stale.plays, 0)
+      sfx.disposeSounds()
+      sfx.playSound(cue)
+      const disposed = find('first.mp3')
+      sfx.disposeSounds(); disposed.load(); assert.equal(disposed.plays, 0)
+    `,
+    ],
+    cwd: import.meta.dir,
+    stdout: 'pipe',
+    stderr: 'pipe',
+  })
+  expect(result.stderr.toString()).toBe('')
+  expect(result.exitCode).toBe(0)
 })

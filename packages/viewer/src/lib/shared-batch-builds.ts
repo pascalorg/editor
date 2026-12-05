@@ -212,8 +212,9 @@ type DrawEntry = {
   third: Int32Array
 }
 const KEY = 16 * 3 + 8
-const drawEntries = new WeakMap<object, Map<object, DrawEntry>>()
+const drawEntries = new WeakMap<object, WeakMap<object, DrawEntry>>()
 const drawVersions = new WeakMap<object, number>()
+const trackedDraws = new WeakSet<object>()
 const keyScratch = new Float64Array(KEY)
 
 /**
@@ -232,6 +233,16 @@ export function updateDrawParameters(
 ): void {
   const m = mesh as DrawState
   const geometry = mesh.geometry
+  // Non-shared shaders and bypass cameras call this same method directly. Observe them too,
+  // before three clears its one-pass visibility flag.
+  if (!trackedDraws.has(m)) {
+    trackedDraws.add(m)
+    const update = m._updateDrawParameters
+    m._updateDrawParameters = function (...args) {
+      if (m._visibilityChanged) drawVersions.set(m, (drawVersions.get(m) ?? 0) + 1)
+      update.apply(this, args)
+    }
+  }
   if (
     camera.isArrayCamera ||
     m.customSort !== null ||
@@ -242,8 +253,7 @@ export function updateDrawParameters(
   }
   // Instance and geometry layout changes raise `_visibilityChanged`, which three clears after
   // one pass: a version kept here outlives it for every other camera.
-  let version = drawVersions.get(m) ?? 0
-  if (m._visibilityChanged) drawVersions.set(m, ++version)
+  const version = (drawVersions.get(m) ?? 0) + (m._visibilityChanged ? 1 : 0)
   const key = keyScratch
   key.set(camera.projectionMatrix.elements, 0)
   key.set(camera.matrixWorld.elements, 16)
@@ -265,7 +275,7 @@ export function updateDrawParameters(
   key[55] = indirect.length
   let cameras = drawEntries.get(m)
   if (!cameras) {
-    cameras = new Map()
+    cameras = new WeakMap()
     drawEntries.set(m, cameras)
   }
   const entry = cameras.get(camera)

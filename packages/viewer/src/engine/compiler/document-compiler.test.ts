@@ -681,3 +681,28 @@ test('remaining load chunks retain the elapsed batch deadline while another buil
     f.dispose()
   }
 })
+
+test('zero-part publication retains a React owner and changes ownership again when parts return', async () => {
+  const f = fixture()
+  try {
+    const version = f.compiler.readOwnership()
+    f.doc.transact(meta, (tx) =>
+      tx.updateNode(f.node.id, {
+        placements: { generator: { kind: 'explicit' }, rows: [] },
+      }),
+    )
+    await f.adapter.settle()
+    expect(f.compiler.emptyNodes.has(f.node.id)).toBe(true)
+    expect(f.compiler.standIns.has(f.node.id)).toBe(false)
+    expect(f.compiler.readOwnership()).toBeGreaterThan(version)
+    f.doc.transact(meta, (tx) => tx.updateNode(f.node.id, { placements: f.node.placements }))
+    await f.adapter.settle()
+    expect(f.compiler.emptyNodes.has(f.node.id)).toBe(false)
+    expect(f.compiler.standIns.has(f.node.id)).toBe(true)
+    f.doc.load(f.doc.snapshot())
+    expect(f.compiler.emptyNodes.size).toBe(0)
+  } finally {
+    f.adapter.dispose()
+    f.doc.dispose()
+  }
+})

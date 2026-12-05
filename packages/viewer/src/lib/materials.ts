@@ -22,11 +22,12 @@ import * as THREE from 'three'
 import { float, mix, normalView, positionViewDirection } from 'three/tsl'
 import { MeshLambertNodeMaterial, MeshStandardNodeMaterial } from 'three/webgpu'
 import { resolveCdnUrl } from './asset-url'
-import { afterNextViewerFrame } from './frame-demand'
+import { afterNextViewerFrame, requestViewerFrame } from './frame-demand'
 import { SOLAR_PANEL_DEFAULT_REF } from './geometry-material-refs'
 import { isKtx2Url, ktx2Loader, whenKtx2Ready } from './ktx2-loader'
 import { pendingPerfWork } from './perf-pending-work'
 import { getSceneTheme } from './scene-themes'
+import { requestShadowUpdate } from './shadow-cache'
 import { stampPascalTextureRef } from './texture-reference'
 
 export type RenderShading = 'solid' | 'rendered'
@@ -149,9 +150,12 @@ function loadTexture(url: string, key: string): THREE.Texture {
   const finish = beginMaterialTextureLoad()
   pendingTextures.add(key)
   try {
-    return pickTextureLoader(url).load(
+    const texture = pickTextureLoader(url).load(
       url,
-      () => {
+      (loaded) => {
+        loaded.userData.pendingLoad = false
+        requestShadowUpdate()
+        requestViewerFrame('material-texture')
         finish()
         pendingTextures.delete(key)
         failedTextures.delete(key)
@@ -163,6 +167,8 @@ function loadTexture(url: string, key: string): THREE.Texture {
         failedTextures.add(key)
       },
     )
+    texture.userData.pendingLoad = pendingTextures.has(key)
+    return texture
   } catch (error) {
     finish()
     pendingTextures.delete(key)
@@ -498,11 +504,15 @@ function queueTextureAssignment(
     materialTextureVersion++
   }
 
+  material.userData.pendingTextures = (material.userData.pendingTextures ?? 0) + 1
   loadPresetTexture(path, props, slot).then((texture) => {
+    material.userData.pendingTextures--
     if (!texture) return
     textureMaterial[slot] = createAssignedTexture(texture, props, slot)
     material.needsUpdate = true
     materialTextureVersion++
+    requestShadowUpdate()
+    requestViewerFrame('material-texture')
   })
 }
 

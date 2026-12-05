@@ -18,7 +18,7 @@ import {
   Vector3,
 } from 'three'
 import { renderWithSceneMatrices } from '../../lib/scene-matrices'
-import { SHADOW_SETTLE_FRAMES } from '../../lib/shadow-cache'
+import { requestShadowUpdate, SHADOW_SETTLE_FRAMES } from '../../lib/shadow-cache'
 import { buildPageWorkerResult, type PageWorkerOutput, type PageWorkerRequest } from './page-worker'
 import { COMPILER_CELL_SIZE, RenderCompiler } from './render-compiler'
 import type { CompilerPrimitive } from './types'
@@ -52,6 +52,7 @@ function entry(index: number, x = index * 2): CompilerPrimitive {
 }
 function compiler() {
   const compiler = new RenderCompiler(new Group())
+  compiler.onShadowsChanged = requestShadowUpdate
   compiler.connectRegistry(sceneRegistry)
   compiler.expectRevision(revision)
   return compiler
@@ -895,38 +896,47 @@ for (const completion of ['success', 'stale', 'retried success'] as const) {
   })
 }
 
-test('a tint on a compiled slot keeps cached shadow maps; an override that changes the shadow redraws them', () => {
-  const c = compiler()
-  const scene = new Scene()
-  const sun = new DirectionalLight(0xffffff, 1)
-  sun.castShadow = true
-  sun.shadow.autoUpdate = false
-  scene.add(sun, sun.target, c.root)
-  const frame = () =>
-    renderWithSceneMatrices(scene, () => {
-      const drew = sun.shadow.needsUpdate
-      sun.shadow.needsUpdate = false
-      return drew
-    })
-  const tint = material.clone()
-  tint.color.set(0xff0000)
-  const twoSided = material.clone()
-  twoSided.side = DoubleSide
-  try {
-    c.apply({ revision, upsert: [entry(0), entry(1)] })
-    for (let i = 0; i <= SHADOW_SETTLE_FRAMES; i++) frame()
-    c.setOverride(entry(0).address, tint)
-    expect(frame()).toBe(false)
-    c.setOverride(entry(0).address, null)
-    expect(frame()).toBe(false)
-    c.setOverride(entry(0).address, twoSided)
-    expect(frame()).toBe(true)
-  } finally {
-    c.clear()
-    tint.dispose()
-    twoSided.dispose()
-  }
-})
+test.each(['batched', 'merged', 'separate'])(
+  'a tint on a compiled %s slot keeps cached shadow maps; a shadow-changing override redraws them',
+  (mode) => {
+    const c = compiler()
+    const scene = new Scene()
+    const sun = new DirectionalLight(0xffffff, 1)
+    sun.castShadow = true
+    sun.shadow.autoUpdate = false
+    scene.add(sun, sun.target, c.root)
+    const frame = () =>
+      renderWithSceneMatrices(scene, () => {
+        const drew = sun.shadow.needsUpdate
+        sun.shadow.needsUpdate = false
+        return drew
+      })
+    const tint = material.clone()
+    tint.color.set(0xff0000)
+    const twoSided = material.clone()
+    twoSided.side = DoubleSide
+    try {
+      c.apply({
+        revision,
+        upsert: [
+          { ...entry(0), animated: mode === 'separate' },
+          { ...entry(1), geometryHash: mode === 'merged' ? 'unique' : 'box' },
+        ],
+      })
+      for (let i = 0; i <= SHADOW_SETTLE_FRAMES; i++) frame()
+      c.setOverride(entry(0).address, tint)
+      expect(frame()).toBe(false)
+      c.setOverride(entry(0).address, null)
+      expect(frame()).toBe(false)
+      c.setOverride(entry(0).address, twoSided)
+      expect(frame()).toBe(true)
+    } finally {
+      c.clear()
+      tint.dispose()
+      twoSided.dispose()
+    }
+  },
+)
 
 test('a paint that moves a part to another page keeps cached shadow maps when its shadow is unchanged', () => {
   const c = compiler()
@@ -968,5 +978,156 @@ test('a paint that moves a part to another page keeps cached shadow maps when it
     c.clear()
     red.dispose()
     glass.dispose()
+  }
+})
+
+for (const mode of ['merged', 'batched', 'separate'] as const) {
+  test(`${mode} overrides, reverts and preview poses explicitly invalidate cached shadows`, () => {
+    const c = compiler()
+    const first = { ...entry(0), animated: mode === 'separate' }
+    const second = { ...entry(1), geometryHash: mode === 'merged' ? 'unique' : 'box' }
+    c.apply({ revision, upsert: [first, second] })
+    const changes = spyOn(c, 'onShadowsChanged')
+    const tint = material.clone()
+    const glass = material.clone()
+    glass.transparent = true
+    glass.opacity = 0.2
+    const sided = material.clone()
+    sided.side = DoubleSide
+    const cutout = material.clone()
+    cutout.alphaTest = 0.5
+    try {
+      for (const override of [tint, null]) {
+        changes.mockClear()
+        c.setOverride(first.address, override)
+        expect(changes).not.toHaveBeenCalled()
+      }
+      for (const override of [glass, sided, cutout, null]) {
+        changes.mockClear()
+        c.setOverride(first.address, override)
+        expect(changes).toHaveBeenCalled()
+      }
+      for (const pose of [new Matrix4().makeTranslation(4, 0, 0), null]) {
+        changes.mockClear()
+        c.preview(first.key, pose)
+        expect(changes).toHaveBeenCalledTimes(1)
+      }
+      changes.mockClear()
+      c.preview(first.key, null)
+      expect(changes).not.toHaveBeenCalled()
+    } finally {
+      changes.mockRestore()
+      c.clear()
+      for (const m of [tint, glass, sided, cutout]) m.dispose()
+    }
+  })
+}
+
+for (const [property, value] of [
+  ['transparent', true],
+  ['opacity', 0.8],
+  ['alphaTest', 0.3],
+  ['alphaHash', true],
+  ['alphaMap', {}],
+  ['displacementMap', {}],
+  ['displacementScale', 2],
+  ['displacementBias', 0.1],
+  ['clippingPlanes', [{}]],
+  ['visible', false],
+  ['opacityNode', {}],
+  ['alphaTestNode', {}],
+  ['colorNode', {}],
+  ['maskNode', {}],
+  ['depthNode', {}],
+  ['positionNode', {}],
+  ['castShadowNode', {}],
+  ['maskShadowNode', {}],
+  ['castShadowPositionNode', {}],
+  ['shadowSide', DoubleSide],
+  ['userData', { pendingTextures: 1 }],
+] as const) {
+  test(`publication and override cannot prove shadow neutrality with ${property}`, () => {
+    const c = compiler()
+    const unsafe = material.clone()
+    Object.assign(unsafe, { [property]: value })
+    const base = entry(0)
+    c.apply({ revision, upsert: [base] })
+    c.takeShadowChange()
+    const changes = spyOn(c, 'onShadowsChanged')
+    try {
+      c.setOverride(base.address, unsafe)
+      expect(changes).toHaveBeenCalled()
+      changes.mockClear()
+      c.setOverride(base.address, null)
+      expect(changes).toHaveBeenCalled()
+      c.apply({ revision, upsert: [{ ...base, material: unsafe }] })
+      expect(c.takeShadowChange()).toBe(true)
+      // Stable side/visibility alone are safe; complex depth inputs remain conservative.
+      c.apply({ revision, upsert: [{ ...base, material: unsafe }] })
+      expect(c.takeShadowChange()).toBe(property !== 'visible' && property !== 'shadowSide')
+      c.apply({ revision, upsert: [base] })
+      expect(c.takeShadowChange()).toBe(true)
+    } finally {
+      changes.mockRestore()
+      c.clear()
+      unsafe.dispose()
+    }
+  })
+}
+
+test('separate compiled pages invalidate shadows when their local matrix moves', () => {
+  const c = compiler()
+  const scene = new Scene()
+  const sun = new DirectionalLight()
+  sun.castShadow = true
+  sun.shadow.autoUpdate = false
+  scene.add(sun, sun.target, c.root)
+  const frame = () =>
+    renderWithSceneMatrices(scene, () => {
+      const drew = sun.shadow.needsUpdate
+      sun.shadow.needsUpdate = false
+      return drew
+    })
+  try {
+    c.apply({ revision, upsert: [{ ...entry(0), animated: true }] })
+    for (let i = 0; i <= SHADOW_SETTLE_FRAMES; i++) frame()
+    const page = [...c.pages.values()][0]!.mesh
+    page.matrix.makeTranslation(2, 0, 0)
+    expect(frame()).toBe(true)
+    expect(frame()).toBe(false)
+    page.parent!.position.x++
+    expect(frame()).toBe(true)
+    // A paint can replace every page in the same frame that its storey moves.
+    const painted = material.clone()
+    painted.color.set('red')
+    c.takeShadowChange()
+    c.apply({ revision, upsert: [{ ...entry(0), animated: true, material: painted }] })
+    expect(c.takeShadowChange()).toBe(false)
+    c.storeys.get('level_a')!.position.y++
+    expect(frame()).toBe(true)
+    painted.dispose()
+  } finally {
+    c.clear()
+  }
+})
+
+test('in-place side and visibility edits compare against the last drawn material state', () => {
+  const c = compiler()
+  const mutable = material.clone()
+  const e = { ...entry(0), material: mutable }
+  try {
+    c.apply({ revision, upsert: [e] })
+    c.takeShadowChange()
+    mutable.side = DoubleSide
+    c.apply({ revision, upsert: [e] })
+    expect(c.takeShadowChange()).toBe(true)
+    const changes = spyOn(c, 'onShadowsChanged')
+    mutable.visible = false
+    c.setOverride(e.address, mutable)
+    expect(changes).toHaveBeenCalled()
+    changes.mockRestore()
+  } finally {
+    c.clear()
+    mutable.dispose()
   }
 })

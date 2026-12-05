@@ -87,7 +87,6 @@ function unloadCachedSounds(resetPlaybackState: boolean) {
 }
 
 function cacheNeedsRebuild(): boolean {
-  if (sfxCache.size !== definitions.size || sfxCache.size === 0) return true
   if (cachedBaseUrl !== getViewerConfig().sfxBaseUrl) return true
   if (sfxAudioContext !== Howler.ctx) return true
   for (const sounds of sfxCache.values()) {
@@ -98,7 +97,7 @@ function cacheNeedsRebuild(): boolean {
 
 let stopGestureWait: (() => void) | null = null
 
-/** Whether the page has had no user gesture yet (audio cannot start before one). */
+/** Whether preload should wait for the page’s first gesture. Playback may still be allowed. */
 function beforeFirstGesture(): boolean {
   const activation = (globalThis.navigator as { userActivation?: { hasBeenActive: boolean } })
     ?.userActivation
@@ -108,7 +107,8 @@ function beforeFirstGesture(): boolean {
 /**
  * Warm built-in cues and optional host cues without playing them. Before the page's first
  * gesture this only records them: the first Howl creates the page's AudioContext, which took
- * over 100 ms of the editor's first commit, and no sound can start before a gesture anyway.
+ * over 100 ms of the editor's first commit, so speculative preloads wait. Explicit playback
+ * requests load immediately.
  * The first pointer or key press warms them.
  */
 export function preloadSounds(extraSounds: readonly SoundDefinition[] = []) {
@@ -143,11 +143,11 @@ function loadSounds() {
   if (performance.now() < sfxRetryAfter) return
   try {
     if (!unsubscribeAudio) unsubscribeAudio = useAudioSettings.subscribe(updateSoundVolumes)
-    if (!cacheNeedsRebuild()) return
-    unloadCachedSounds(false)
+    if (cacheNeedsRebuild()) unloadCachedSounds(false)
     const baseUrl = getViewerConfig().sfxBaseUrl.replace(/\/+$/, '')
     cachedBaseUrl = getViewerConfig().sfxBaseUrl
     for (const config of definitions) {
+      if (sfxCache.has(config)) continue
       const sources = Array.isArray(config.src) ? config.src : [config.src]
       sfxCache.set(
         config,
@@ -238,7 +238,7 @@ export function playSound(sound: SoundName | SoundDefinition, options: SoundPlay
   const name: SoundDefinition = typeof sound === 'string' ? SOUNDS[sound] : sound
   const config = name
   definitions.add(config)
-  const { masterVolume, sfxVolume, muted } = useAudioSettings.getState()
+  const { muted } = useAudioSettings.getState()
 
   if (muted) return
 
@@ -271,22 +271,30 @@ export function playSound(sound: SoundName | SoundDefinition, options: SoundPlay
     }
     lastVariation.set(name, index)
     const sound = sounds[index]!
-    // Howler queues per-play mutations while a sound is loading. If its global
-    // AudioContext is replaced before that queue drains, stereo setup can try
-    // to connect nodes from different contexts and throw asynchronously.
-    if (sound.state() !== 'loaded') return
-    const baseVolume = (masterVolume / 100) * (sfxVolume / 100)
-    const volumeJitter = config.volumeRange ? randomInRange(config.volumeRange) : 1
-    const volumeMultiplier = Number.isFinite(options.volumeMultiplier)
-      ? Math.max(0, Math.min(2, options.volumeMultiplier!))
-      : 1
-    const rate = config.rateRange ? randomInRange(config.rateRange) : 1
-    const id = sound.play()
-    sound.volume(baseVolume * volumeJitter * volumeMultiplier, id)
-    if (Number.isFinite(options.stereo)) {
-      sound.stereo(Math.max(-1, Math.min(1, options.stereo!)), id)
+    const play = () => {
+      try {
+        const { masterVolume, sfxVolume, muted } = useAudioSettings.getState()
+        if (muted || sfxAudioContext !== Howler.ctx || !sfxCache.get(name)?.includes(sound)) return
+        const baseVolume = (masterVolume / 100) * (sfxVolume / 100)
+        const volumeJitter = config.volumeRange ? randomInRange(config.volumeRange) : 1
+        const volumeMultiplier = Number.isFinite(options.volumeMultiplier)
+          ? Math.max(0, Math.min(2, options.volumeMultiplier!))
+          : 1
+        const rate = config.rateRange ? randomInRange(config.rateRange) : 1
+        const id = sound.play()
+        sound.volume(baseVolume * volumeJitter * volumeMultiplier, id)
+        if (Number.isFinite(options.stereo)) {
+          sound.stereo(Math.max(-1, Math.min(1, options.stereo!)), id)
+        }
+        if (rate !== 1) sound.rate(rate, id)
+      } catch {
+        unloadCachedSounds(false)
+        sfxRetryAfter = performance.now() + SFX_FAILURE_BACKOFF_MS
+      }
     }
-    if (rate !== 1) sound.rate(rate, id)
+    // Wait outside Howler's mutation queue so a replaced context cannot receive old stereo nodes.
+    if (sound.state() === 'loaded') play()
+    else sound.once('load', play)
   } catch {
     // Optional audio must never abort an input callback. Rebuild from
     // the current Howler context after a backoff instead of retrying every pointer cue.

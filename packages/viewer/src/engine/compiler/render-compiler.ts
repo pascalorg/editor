@@ -22,7 +22,7 @@ import {
 } from 'three'
 import { acceleratedRaycast, MeshBVH } from 'three-mesh-bvh'
 import { BATCHED_LAYER, SCENE_LAYER } from '../../lib/layers'
-import { materialCastsShadow } from '../../lib/material-shadow'
+import { materialCastsShadow, opaqueShadowState } from '../../lib/material-shadow'
 import { yieldTask } from '../../lib/yield-task'
 import { CompilerIdentityTable } from './identity'
 import { type MergedRange, mergePage } from './merged-page'
@@ -66,55 +66,6 @@ function bounds(part: PlainMeshPart, matrix: Matrix4): Box3 {
     new Vector3(...part.bounds.slice(0, 3)),
     new Vector3(...part.bounds.slice(3)),
   ).applyMatrix4(matrix)
-}
-const shadowIds = new WeakMap<object, number>()
-let nextShadowId = 1
-const shadowId = (value: unknown) => {
-  if (!value || typeof value !== 'object') return 0
-  let id = shadowIds.get(value)
-  if (!id) {
-    id = nextShadowId++
-    shadowIds.set(value, id)
-  }
-  return id
-}
-/** What one compiled part contributes to a shadow map. */
-function shadowState(entry: CompilerPrimitive): string {
-  const m = entry.material as Material & Record<string, unknown>
-  const casts = (entry.part.castShadow ?? false) && materialCastsShadow(entry.material)
-  if (!casts) return 'none'
-  return [
-    entry.storeyId,
-    entry.geometryHash,
-    entry.part.visible !== false,
-    entry.matrix.elements.join(','),
-    m.side,
-    m.shadowSide,
-    m.alphaTest,
-    shadowId(m.alphaMap),
-    m.alphaTest ? shadowId(m.map) : 0,
-    shadowId(m.positionNode),
-    shadowId(m.castShadowNode),
-    shadowId(m.maskShadowNode),
-    shadowId(m.castShadowPositionNode),
-  ].join('|')
-}
-/** Whether two materials draw the same shadow-map depth for one geometry. */
-function sameShadow(a: Material, b: Material): boolean {
-  if (a === b) return true
-  const x = a as Material & Record<string, unknown>,
-    y = b as Material & Record<string, unknown>
-  return (
-    a.side === b.side &&
-    a.shadowSide === b.shadowSide &&
-    a.alphaTest === b.alphaTest &&
-    x.alphaMap === y.alphaMap &&
-    (a.alphaTest === 0 || x.map === y.map) &&
-    x.positionNode === y.positionNode &&
-    x.castShadowNode === y.castShadowNode &&
-    x.maskShadowNode === y.maskShadowNode &&
-    x.castShadowPositionNode === y.castShadowPositionNode
-  )
 }
 function separate(entry: CompilerPrimitive): boolean {
   return !!(
@@ -161,8 +112,10 @@ export class RenderCompiler {
   readonly standIns = new Map<string, CompilerStandIn>()
   private readonly nodeVisibility = new Map<string, { visible?: boolean; mask?: number }>()
   private readonly storeyVisibility = new Map<string, { visible?: boolean; mask?: number }>()
+  private readonly shadowMaterials = new Map<string, string | null>()
   private readonly overrides = new Map<string, Material>()
   readonly islandNodes = new Set<string>()
+  readonly emptyNodes = new Set<string>()
   private ownershipVersion = 0
   private readonly ownershipListeners = new Set<() => void>()
   readonly subscribeOwnership = (listener: () => void) => {
@@ -187,8 +140,8 @@ export class RenderCompiler {
   readonly pages = new Map<number, Page>()
   readonly stats = { rebuiltPages: 0, matrixWrites: 0, rejectedResults: 0 }
   /**
-   * Called when compiled geometry changes what shadow maps hold outside a publication (visibility
-   * and layer changes). Pages are shadow-neutral to the frame walk, so the compiler reports them.
+   * Called when compiled geometry changes what shadow maps hold outside a publication (poses,
+   * materials, visibility and layers). Pages are shadow-neutral to the frame walk, so the compiler reports them.
    */
   onShadowsChanged?: () => void
   private shadowChange = true
@@ -661,7 +614,13 @@ export class RenderCompiler {
     changed: Map<number, Map<string, CompilerPrimitive>>,
     replacements: Map<number, Page>,
   ): boolean {
-    if (!this.publicationShadowNeutral(changed, replacements)) this.shadowChange = true
+    const shadows = new Map<Material, string | null>()
+    for (const page of replacements.values())
+      for (const [key, entry] of page.entries) {
+        const material = this.overrides.get(key) ?? entry.material
+        if (!shadows.has(material)) shadows.set(material, opaqueShadowState(material))
+      }
+    if (!this.publicationShadowNeutral(changed, replacements, shadows)) this.shadowChange = true
     const affectedNodes = new Set<string>()
     const proxies = new Map<string, Mesh>()
     for (const id of changed.keys()) {
@@ -680,6 +639,7 @@ export class RenderCompiler {
           proxies.set(key, proxy)
         }
         this.identity.delete(key)
+        this.shadowMaterials.delete(key)
         if (--this.shapes.get(entry.geometryHash)!.users === 0)
           this.unusedShapes.add(entry.geometryHash)
       }
@@ -705,6 +665,7 @@ export class RenderCompiler {
         this.unusedShapes.delete(primitive.geometryHash)
         const slot = { pageId: id, instanceId: instanceId++, primitive, proxy: proxies.get(key) }
         this.identity.set(key, slot)
+        this.shadowMaterials.set(key, shadows.get(this.overrides.get(key) ?? primitive.material)!)
         if (slot.proxy) {
           slot.proxy.visible = true
           this.proxy(slot)
@@ -737,6 +698,7 @@ export class RenderCompiler {
   private publicationShadowNeutral(
     changed: Map<number, Map<string, CompilerPrimitive>>,
     replacements: Map<number, Page>,
+    shadows: Map<Material, string | null>,
   ): boolean {
     // Per key, stopping at the first part added or removed: a loading scene's publications add
     // parts, and building a shadow state for every part of every page cost 20 ms each.
@@ -750,7 +712,17 @@ export class RenderCompiler {
       for (const [key, entry] of page.entries) {
         const previous = before.get(key)
         if (!previous) return false
-        if (previous !== entry && shadowState(previous) !== shadowState(entry)) return false
+        const shadow = shadows.get(this.overrides.get(key) ?? entry.material)!
+        if (
+          previous.storeyId !== entry.storeyId ||
+          previous.geometryHash !== entry.geometryHash ||
+          previous.part.visible !== entry.part.visible ||
+          previous.part.castShadow !== entry.part.castShadow ||
+          !previous.matrix.equals(entry.matrix) ||
+          shadow === null ||
+          shadow !== this.shadowMaterials.get(key)
+        )
+          return false
         after++
       }
     return after === before.size
@@ -760,6 +732,11 @@ export class RenderCompiler {
   preview(key: string, matrix: Matrix4 | null): void {
     const slot = this.identity.slots.get(key)
     if (!slot) return
+    const previous = this.previews.get(key) ?? slot.primitive.matrix
+    const next = matrix ?? slot.primitive.matrix
+    const material = this.overrides.get(key) ?? slot.primitive.material
+    if (!previous.equals(next) && slot.primitive.part.castShadow && materialCastsShadow(material))
+      this.onShadowsChanged?.()
     if (matrix) this.previews.set(key, matrix.clone())
     else this.previews.delete(key)
     this.syncStandIn(slot.primitive.nodeId, false)
@@ -787,6 +764,9 @@ export class RenderCompiler {
   private setSlotOverride(key: string, material: Material | null): void {
     const slot = this.identity.slots.get(key)
     if (!slot) return
+    const next = opaqueShadowState(material ?? slot.primitive.material)
+    if (next === null || next !== this.shadowMaterials.get(key)) this.onShadowsChanged?.()
+    this.shadowMaterials.set(key, next)
     if (!material || material === slot.primitive.material) this.overrides.delete(key)
     else this.overrides.set(key, material)
     this.refreshSlot(key)
@@ -885,15 +865,8 @@ export class RenderCompiler {
       preview.mesh.visible = visible
       preview.mesh.layers.mask = mask
       preview.mesh.castShadow = (entry.part.castShadow ?? false) && materialCastsShadow(material)
-      // A tint or paint preview at the slot's own pose draws the shadow its page instance drew:
-      // cached shadow maps need no redraw for it (scene-matrices.ts).
-      preview.mesh.userData.shadowNeutral =
-        visible &&
-        !this.previews.has(key) &&
-        mask === page.mesh.layers.mask &&
-        preview.mesh.castShadow ===
-          ((entry.part.castShadow ?? false) && materialCastsShadow(entry.material)) &&
-        sameShadow(material, entry.material)
+      // Slot edits report shadow changes explicitly, including changes between two overrides.
+      preview.mesh.userData.shadowNeutral = true
       preview.mesh.receiveShadow = page.mesh.receiveShadow
       preview.mesh.setMatrixAt(0, this.cellMatrix(page.cell, pose))
       preview.mesh.instanceMatrix.needsUpdate = true
@@ -905,7 +878,6 @@ export class RenderCompiler {
     } else if (!page.ranges) {
       page.mesh.matrix.copy(this.cellMatrix(page.cell, pose))
       page.mesh.matrixWorldNeedsUpdate = true
-      if (page.mesh.visible !== (!split && visible)) this.onShadowsChanged?.()
       page.mesh.visible = !split && visible
     }
     page.bounds.union(bounds(entry.part, pose))
@@ -1216,7 +1188,9 @@ export class RenderCompiler {
     this.nodeVisibility.clear()
     this.storeyVisibility.clear()
     this.overrides.clear()
+    this.shadowMaterials.clear()
     this.islandNodes.clear()
+    this.emptyNodes.clear()
     this.pickingSuppressions.clear()
     for (const key of this.previewMeshes.keys()) this.removePreviewMesh(key)
     for (const page of this.pages.values()) {

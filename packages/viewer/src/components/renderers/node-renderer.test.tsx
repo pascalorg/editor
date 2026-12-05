@@ -172,6 +172,7 @@ test('a compiled-geometry node mounts no React group before its publication, and
     const compiler = {
       identity: { nodes: new Map<string, Set<string>>() },
       islandNodes: new Set<string>(),
+      emptyNodes: new Set<string>(),
       subscribeOwnership: (listener: () => void) => {
         listeners.add(listener)
         return () => listeners.delete(listener)

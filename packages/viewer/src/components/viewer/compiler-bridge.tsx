@@ -78,7 +78,7 @@ export function ownsCompiledNode(node: AnyNode, engine?: ViewerEngine): boolean 
  * which notifies ownership and mounts the React path.
  */
 export function rendersCompiled(node: AnyNode, engine?: ViewerEngine): boolean {
-  if (!engine) return false
+  if (!engine || engine.compiler.emptyNodes.has(node.id)) return false
   if (ownsCompiledNode(node, engine)) return true
   if (engine.compiler.islandNodes.has(node.id)) return false
   return (
@@ -513,7 +513,7 @@ export function CompilerBridge({ engine }: { engine: ViewerEngine }) {
           const node = document.get(id)
           if (
             node &&
-            ownsCompiledNode(node, engine) &&
+            (ownsCompiledNode(node, engine) || engine.compiler.emptyNodes.has(id)) &&
             engine.documentCompiler?.pendingCount === 0 &&
             (!nodeRegistry.get(node.type)?.compiledAsset || assets.has(id))
           )

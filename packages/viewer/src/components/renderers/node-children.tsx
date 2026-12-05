@@ -1,9 +1,17 @@
 'use client'
 
-import { type AnyNodeId, getEffectiveNode, useRegistryVersion, useScene } from '@pascal-app/core'
+import {
+  type AnyNode,
+  type AnyNodeId,
+  getEffectiveNode,
+  useRegistry,
+  useRegistryVersion,
+  useScene,
+} from '@pascal-app/core'
 import { useFrame } from '@react-three/fiber'
-import { type ReactNode, useRef, useSyncExternalStore } from 'react'
+import { type ReactNode, useLayoutEffect, useRef, useSyncExternalStore } from 'react'
 import type { Group } from 'three'
+import { useNodeEvents } from '../../hooks/use-node-events'
 import { applyElementGroupTransform } from '../../lib/element-group-transform'
 import { rendersCompiled } from '../viewer/compiler-bridge'
 import { useViewerEngine } from '../viewer/viewer-island'
@@ -11,6 +19,20 @@ import { NodeRenderer } from './node-renderer'
 
 const subscribeNone = () => () => {}
 const zero = () => 0
+
+function useCompiledFrame(nodeId: AnyNodeId) {
+  const group = useRef<Group>(null!)
+  const update = () => {
+    if (group.current) {
+      applyElementGroupTransform(group.current, nodeId)
+      const node = useScene.document.get(nodeId)
+      group.current.visible = !node || getEffectiveNode(node).visible !== false
+    }
+  }
+  useLayoutEffect(update)
+  useFrame(update)
+  return group
+}
 
 /** Only mixed subtrees need a frame: their legacy children still inherit the compiled parent's pose. */
 export function CompiledChildFrame({
@@ -20,17 +42,18 @@ export function CompiledChildFrame({
   nodeId: AnyNodeId
   children: ReactNode
 }) {
-  const group = useRef<Group>(null)
-  useFrame(() => {
-    if (group.current) {
-      applyElementGroupTransform(group.current, nodeId)
-      const node = useScene.document.get(nodeId)
-      group.current.visible = !node || getEffectiveNode(node).visible !== false
-    }
-  })
+  const group = useCompiledFrame(nodeId)
+  return <group ref={group}>{children}</group>
+}
+
+/** No stand-in exists for an empty build; React retains its semantic frame without scheduling geometry. */
+export function EmptyCompiledNode({ node }: { node: AnyNode }) {
+  const group = useCompiledFrame(node.id)
+  useRegistry(node.id, node.type, group)
+  const handlers = useNodeEvents(node, node.type)
   return (
-    <group ref={group} visible={useScene.document.get(nodeId)?.visible !== false}>
-      {children}
+    <group ref={group} {...handlers}>
+      {'children' in node && node.children?.length ? <NodeChildren ids={node.children} /> : null}
     </group>
   )
 }
