@@ -149,3 +149,137 @@ describe('verify_scene asked for one finding type, with the usage checks on', ()
     )
   })
 })
+
+describe('foundation levels in the storey report', () => {
+  test.each([
+    ['slab', { homeDesigner: 'foundation' }, 'support'],
+    ['crawlspace', { homeDesigner: 'foundation' }, 'support'],
+    [undefined, { homeDesigner: 'foundation' }, 'support'],
+    ['basement', { homeDesigner: 'foundation' }, 'occupied'],
+    ['basement', { role: 'support' }, 'support'],
+    ['slab', {}, 'occupied'],
+  ] as const)('foundation type %s and metadata %j give role %s', (type, metadata, role) => {
+    const lower = LevelNode.parse({
+      id: 'level_lower',
+      parentId: 'building_1',
+      level: -1,
+      name: 'Foundation',
+      metadata,
+    })
+    const building = BuildingNode.parse({
+      id: 'building_1',
+      children: [lower.id, 'level_1'],
+      metadata: type ? { foundation: { type } } : {},
+    })
+    const groundWall = wall('wall_ground', [0, 0], [4, 0])
+    const ground = LevelNode.parse({
+      id: 'level_1',
+      parentId: building.id,
+      level: 0,
+      children: [groundWall.id],
+    })
+    const { result } = verifyScene(
+      {
+        [ground.id]: ground,
+        [groundWall.id]: groundWall,
+        [lower.id]: lower,
+        [building.id]: building,
+      },
+      {},
+      context,
+    )
+    const occupied = role === 'occupied'
+    expect(result.levels).toContainEqual(
+      expect.objectContaining({
+        levelId: lower.id,
+        role,
+        isEmpty: true,
+        isOccupiedStory: occupied,
+      }),
+    )
+    expect(result.levelCount).toBe(2)
+    expect(result.occupiedStoryCount).toBe(occupied ? 2 : 1)
+    expect(result.supportLevelCount).toBe(occupied ? 0 : 1)
+    expect(result.emptyLevelIds).toEqual(occupied ? [lower.id] : [])
+    const types = (result as Report).issues.map((issue) => issue.type)
+    expect(types.includes('empty_levels')).toBe(occupied)
+    expect(types.includes('missing_stair')).toBe(occupied)
+  })
+
+  test.each([
+    ['slab', 'slab', 'support'],
+    ['raised', 'raised', 'support'],
+    ['basement', 'raised', 'occupied'],
+  ] as const)(
+    'untagged Home Designer foundation level reads published type %s over building metadata %s -> %s',
+    (publishedType, buildingType, role) => {
+      const lower = LevelNode.parse({
+        id: 'level_lower',
+        parentId: 'building_1',
+        level: -1,
+        name: 'Foundation',
+        children: ['hdseat_lower'],
+      })
+      const building = BuildingNode.parse({
+        id: 'building_1',
+        children: [lower.id, 'level_1'],
+        metadata: { foundation: { type: buildingType } },
+      })
+      const groundWall = wall('wall_ground', [0, 0], [4, 0])
+      const ground = LevelNode.parse({
+        id: 'level_1',
+        parentId: building.id,
+        level: 0,
+        name: 'Ground Floor',
+        children: [groundWall.id, 'hdseat_ground'],
+      })
+      const scene = {
+        [ground.id]: ground,
+        [groundWall.id]: groundWall,
+        [lower.id]: lower,
+        [building.id]: building,
+        hdproject_1: {
+          id: 'hdproject_1',
+          type: 'home-designer:project',
+          settings: {
+            foundation: {
+              type: publishedType,
+              published: {
+                [building.id]: {
+                  type: publishedType,
+                  floor: buildingType,
+                  groundLevelId: ground.id,
+                  foundationLevelId: lower.id,
+                },
+              },
+            },
+          },
+        },
+        hdseat_lower: {
+          id: 'hdseat_lower',
+          type: 'home-designer:foundation-seat',
+          parentId: lower.id,
+          foundationLevelId: lower.id,
+        },
+        // Ground Floor also carries a seat pointing at the Foundation level; it must stay occupied.
+        hdseat_ground: {
+          id: 'hdseat_ground',
+          type: 'home-designer:foundation-seat',
+          parentId: ground.id,
+          foundationLevelId: lower.id,
+        },
+      } as unknown as Record<string, AnyNode>
+      const { result } = verifyScene(scene, {}, context)
+      const occupied = role === 'occupied'
+      expect(result.levels).toContainEqual(
+        expect.objectContaining({ levelId: lower.id, role, isOccupiedStory: occupied }),
+      )
+      expect(result.levels).toContainEqual(
+        expect.objectContaining({ levelId: ground.id, role: 'occupied', isOccupiedStory: true }),
+      )
+      const types = (result as Report).issues.map((issue) => issue.type)
+      expect(types.includes('empty_levels')).toBe(occupied)
+      expect(types.includes('missing_stair')).toBe(occupied)
+    },
+  )
+})

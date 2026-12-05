@@ -362,9 +362,10 @@ describe('the design brief over MCP', () => {
     expect(limited.payload.dressing).toEqual([])
   })
 
-  test('beyond is required: a brief without it is not accepted', async () => {
-    const { result } = await call('design_brief', { ...brief('open'), beyond: undefined })
+  test('open dressing requires beyond', async () => {
+    const { result, payload } = await call('design_brief', { ...brief('open'), beyond: undefined })
     expect(result.isError).toBe(true)
+    expect(payload.code).toBe('beyond_too_thin')
     expect(bridge.agentSession.read().designBrief).toBeUndefined()
   })
 
