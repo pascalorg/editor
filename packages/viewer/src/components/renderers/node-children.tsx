@@ -5,7 +5,7 @@ import { useFrame } from '@react-three/fiber'
 import { type ReactNode, useRef, useSyncExternalStore } from 'react'
 import type { Group } from 'three'
 import { applyElementGroupTransform } from '../../lib/element-group-transform'
-import { ownsCompiledNode } from '../viewer/compiler-bridge'
+import { rendersCompiled } from '../viewer/compiler-bridge'
 import { useViewerEngine } from '../viewer/viewer-island'
 import { NodeRenderer } from './node-renderer'
 
@@ -46,7 +46,7 @@ export function NodeChildren({ ids }: { ids: readonly string[] }) {
   )
   const visit = (id: string): ReactNode => {
     const node = useScene.document.get(id as AnyNodeId)
-    if (engine && node && ownsCompiledNode(node, engine)) {
+    if (engine && node && rendersCompiled(node, engine)) {
       const children = 'children' in node ? (node.children ?? []).map(visit).filter(Boolean) : []
       return children.length ? (
         <CompiledChildFrame key={id} nodeId={node.id}>

@@ -70,6 +70,23 @@ export function ownsCompiledNode(node: AnyNode, engine?: ViewerEngine): boolean 
   return !!engine?.compiler.identity.nodes.has(node.id)
 }
 
+/**
+ * Whether React leaves the node to the compiler: it owns it, or will (a compiled-geometry kind
+ * that never fell back to an island). GeometrySystem never fills such a node's React group, so
+ * mounting one before publication only cost a commit to mount it and another to unmount it,
+ * 85–166 ms each while a 50k-element scene loaded. A failed build turns the node into an island,
+ * which notifies ownership and mounts the React path.
+ */
+export function rendersCompiled(node: AnyNode, engine?: ViewerEngine): boolean {
+  if (!engine) return false
+  if (ownsCompiledNode(node, engine)) return true
+  if (engine.compiler.islandNodes.has(node.id)) return false
+  return (
+    !!nodeRegistry.get(node.type)?.compiledGeometry &&
+    isNodeKindEnabled(node.type, useScene.document.installedPlugins())
+  )
+}
+
 function nodeMatrix(node: AnyNode, live = false): Matrix4 {
   const document = useScene.document
   const reader = {

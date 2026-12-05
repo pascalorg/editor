@@ -14,6 +14,7 @@ import {
 } from '@pascal-app/core'
 import { act, create } from '@react-three/test-renderer'
 import { NodeRenderer } from '../../index'
+import { ViewerEngineContext } from '../viewer/viewer-island'
 
 test('editing and undoing one wall renders only that wall, including through its parent', async () => {
   const restoreRegistry = nodeRegistry._snapshot()
@@ -137,6 +138,65 @@ test('scoped reads follow missing ids, changed dependencies, kind membership and
     expect(seen).toEqual([undefined, undefined, 1, [second.id]])
   } finally {
     await renderer.unmount()
+    useScene.setState(scene)
+  }
+})
+
+test('a compiled-geometry node mounts no React group before its publication, and falls back when it becomes an island', async () => {
+  const restoreRegistry = nodeRegistry._snapshot()
+  const scene = useScene.getState()
+  let renderer: Awaited<ReturnType<typeof create>> | undefined
+  try {
+    await loadPlugin({
+      id: 'fixture:compiled-pending',
+      apiVersion: 1,
+      nodes: [
+        {
+          kind: 'wall',
+          schemaVersion: 1,
+          schema: WallNode,
+          defaults: () => ({}),
+          geometry: () => ({ parts: [] }),
+          compiledGeometry: { build: () => ({ parts: [] }), dependencies: () => null },
+        },
+      ] as unknown as AnyNodeDefinition[],
+    })
+    const wall = WallNode.parse({ id: 'wall_pending', start: [0, 0], end: [1, 0] })
+    useScene.setState({
+      nodes: { [wall.id]: wall },
+      rootNodeIds: [wall.id],
+      installedPlugins: ['fixture:compiled-pending'],
+    })
+    const listeners = new Set<() => void>()
+    let version = 0
+    const compiler = {
+      identity: { nodes: new Map<string, Set<string>>() },
+      islandNodes: new Set<string>(),
+      subscribeOwnership: (listener: () => void) => {
+        listeners.add(listener)
+        return () => listeners.delete(listener)
+      },
+      readOwnership: () => version,
+    }
+    const engine = { compiler } as never
+    renderer = await create(
+      <ViewerEngineContext.Provider value={engine}>
+        <NodeRenderer nodeId={wall.id} />
+      </ViewerEngineContext.Provider>,
+    )
+    await act(async () => {})
+    // Pending publication: the compiler will draw it, so React mounts nothing for it.
+    expect(renderer.scene.children).toHaveLength(0)
+    // A failed build makes it an island: the React renderer takes over.
+    await act(async () => {
+      compiler.islandNodes.add(wall.id)
+      version++
+      for (const listener of listeners) listener()
+    })
+    expect(renderer.scene.children).toHaveLength(1)
+  } finally {
+    await renderer?.unmount()
+    restoreRegistry()
     useScene.setState(scene)
   }
 })

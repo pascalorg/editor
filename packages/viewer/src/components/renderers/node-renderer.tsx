@@ -11,7 +11,7 @@ import {
 } from '@pascal-app/core'
 import { type ComponentType, lazy, memo, Suspense, useCallback, useSyncExternalStore } from 'react'
 import { useRevealPending } from '../../systems/construction-reveal/construction-reveal'
-import { ownsCompiledNode } from '../viewer/compiler-bridge'
+import { rendersCompiled } from '../viewer/compiler-bridge'
 import { useViewerEngine } from '../viewer/viewer-island'
 import { CompiledChildFrame, NodeChildren } from './node-children'
 import { ParametricNodeRenderer } from './parametric-node-renderer'
@@ -53,7 +53,7 @@ export const NodeRenderer = memo(function NodeRenderer({ nodeId }: { nodeId: Any
   if (!node || node.type === 'element-type' || revealPending) return null
   if (!isNodeKindEnabled(node.type, installedPlugins)) return null
   if (!def) return null
-  if (engine && ownsCompiledNode(node, engine))
+  if (engine && rendersCompiled(node, engine))
     return 'children' in node && node.children?.length ? (
       <CompiledChildFrame nodeId={node.id}>
         <NodeChildren ids={node.children} />
