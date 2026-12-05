@@ -1,4 +1,7 @@
 import { describe, expect, test } from 'bun:test'
+import { encodeTerrainField } from '../lib/terrain-codec'
+import { applyHeightPatch, createTerrainField, flattenPatch } from '../lib/terrain-field'
+import { planDesignPlacement } from '../procedural-items/design-placement'
 import {
   type AnyNode,
   BuildingNode,
@@ -6,6 +9,7 @@ import {
   DoorNode,
   ItemNode,
   LevelNode,
+  ProceduralItemNode,
   SlabNode,
   WallNode,
   WindowNode,
@@ -16,19 +20,28 @@ import savedWallScreen from './__fixtures__/wall-screen.json'
 import {
   aabbsOverlap,
   inspectItemPlanFootprint,
+  inspectProceduralItemPlanFootprint,
   itemNodePlanAabb,
+  itemNodePlanCorners,
+  proceduralNodePlanCorners,
   resolveNodeLevelId,
 } from './door-clearance'
+import { isFloorUnderlay } from './furniture-kind'
 import { AGENT_OPERATIONS, applySceneChanges, verifyScene } from './index'
+import { itemHosts, proceduralItemLevelPose } from './item-space'
 import {
   classifyPlacement,
   collectOccupiedFootprints,
+  findBlockedDoors,
   findItemItemCollisions,
   findValidPlacement,
   generatePlacementCandidates,
+  itemHeightsInLevel,
   itemPlanAabb,
+  itemSolidsInLevel,
   layoutIssuesFromScene,
   scriptItemBoundsInLevel,
+  scriptItemToLevel,
 } from './layout-clearance'
 
 function item(
@@ -1097,5 +1110,2640 @@ describe('layout-clearance', () => {
     })
     expect(found.candidate).toBeNull()
     expect(found.reason).toBe('blocks_door_clearance')
+  })
+
+  describe('procedural-item collision parity (#1255)', () => {
+    const overlapBlockRecipe = {
+      version: 1,
+      name: 'M0 D2.5 Overlap Block',
+      description: 'A solid 2 m by 2 m by 0.9 m floor-standing test block.',
+      classification: {
+        category: 'test_furniture',
+        functionTags: ['test'],
+        tags: ['collision'],
+      },
+      parameters: [
+        {
+          id: 'width',
+          label: 'Width',
+          default: 2,
+          min: 2,
+          max: 2,
+          step: 0.1,
+          unit: 'm',
+          axis: 'x',
+        },
+        {
+          id: 'depth',
+          label: 'Depth',
+          default: 2,
+          min: 2,
+          max: 2,
+          step: 0.1,
+          unit: 'm',
+          axis: 'z',
+        },
+        {
+          id: 'height',
+          label: 'Height',
+          default: 0.9,
+          min: 0.9,
+          max: 0.9,
+          step: 0.1,
+          unit: 'm',
+          axis: 'y',
+        },
+      ],
+      slots: [{ id: 'wood', label: 'Wood', color: '#8b5a2b', finish: 'wood' }],
+      parts: [
+        {
+          id: 'block',
+          label: 'Block',
+          count: 1,
+          shapes: [
+            {
+              id: 'body',
+              primitive: 'box',
+              slot: 'wood',
+              size: ['width', 'height', 'depth'],
+              position: [0, { op: 'div', args: ['height', 2] }, 0],
+              support: true,
+            },
+          ],
+        },
+      ],
+      constraints: [],
+    }
+
+    function makeProcedural(
+      id: string,
+      parentId: string,
+      position: [number, number, number] = [0, 0, 0],
+      rotation: [number, number, number] = [0, 0, 0],
+      recipeOverride: Record<string, unknown> = overlapBlockRecipe,
+      extra: Record<string, unknown> = {},
+    ) {
+      return ProceduralItemNode.parse({
+        object: 'node',
+        id,
+        type: 'procedural-item',
+        name: id,
+        parentId,
+        visible: true,
+        metadata: {},
+        recipe: recipeOverride,
+        parameters: {},
+        slots: {},
+        position,
+        rotation,
+        children: [],
+        attachments: {},
+        ...extra,
+      })
+    }
+
+    test('reports exact overlap between two floor procedural-item nodes in findItemItemCollisions and verifyScene', () => {
+      const level = LevelNode.parse({ id: 'level_proc', name: 'G', level: 0 })
+      const a = makeProcedural('procedural-item_a', level.id, [0, 0, 0])
+      const b = makeProcedural('procedural-item_b', level.id, [0, 0, 0])
+      const nodes = [level, a, b]
+
+      const hits = findItemItemCollisions({ nodes, levelId: level.id, gap: 0 })
+      expect(hits).toHaveLength(1)
+      expect(hits[0]).toMatchObject({
+        aId: 'procedural-item_a',
+        bId: 'procedural-item_b',
+        kind: 'item-aabb',
+        violation: 'overlap',
+      })
+
+      const verified = verifyScene(
+        Object.fromEntries(nodes.map((node) => [node.id, node])),
+        {},
+        { activeLevelId: level.id },
+      ).result
+      expect(verified.hasIssues).toBe(true)
+      expect(verified.issues).toContainEqual(
+        expect.objectContaining({
+          type: 'item_overlap',
+          nodeIds: ['procedural-item_a', 'procedural-item_b'],
+        }),
+      )
+    })
+
+    test('detects rotated off-center procedural-item footprint overlap against an item', () => {
+      const level = LevelNode.parse({ id: 'level_off', name: 'G', level: 0 })
+      // Local X in [-0.5, 0.5], local Z in [0, 1.0] (back-datum bench). Rotated +90 deg around Y:
+      // world X spans [0, 1.0], world Z spans [-0.5, 0.5].
+      const offCenterRecipe = {
+        ...overlapBlockRecipe,
+        name: 'Back-datum bench',
+        parts: [
+          {
+            id: 'bench',
+            label: 'Bench',
+            count: 1,
+            shapes: [
+              {
+                id: 'body',
+                primitive: 'box',
+                slot: 'wood',
+                size: [1, 0.5, 1],
+                position: [0, 0.25, 0.5],
+                support: true,
+              },
+            ],
+          },
+        ],
+      }
+      const bench = makeProcedural(
+        'procedural-item_bench',
+        level.id,
+        [0, 0, 0],
+        [0, Math.PI / 2, 0],
+        offCenterRecipe,
+      )
+      const overlapChair = ItemNode.parse(
+        item('item_chair', [0.8, 0, 0], [0.5, 0.8, 0.5], 'Chair', 0, level.id),
+      )
+      const clearBehind = ItemNode.parse(
+        item('item_clear', [-0.6, 0, 0], [0.5, 0.8, 0.5], 'Clear', 0, level.id),
+      )
+
+      expect(collectOccupiedFootprints([level, bench])[0]?.aabb).toEqual({
+        minX: expect.closeTo(0, 6),
+        maxX: expect.closeTo(1, 6),
+        minZ: expect.closeTo(-0.5, 6),
+        maxZ: expect.closeTo(0.5, 6),
+      })
+      const hits = findItemItemCollisions({
+        nodes: [level, bench, overlapChair, clearBehind],
+        levelId: level.id,
+        gap: 0,
+      })
+      expect(hits).toHaveLength(1)
+      expect([hits[0]!.aId, hits[0]!.bId].sort()).toEqual(['item_chair', 'procedural-item_bench'])
+    })
+
+    test('treats an item hosted on or resting atop a procedural-item surface as stacked, not colliding', () => {
+      const level = LevelNode.parse({ id: 'level_stack', name: 'G', level: 0 })
+      const tableRecipe = {
+        ...overlapBlockRecipe,
+        name: 'Procedural Table',
+        surfaces: [
+          {
+            id: 'top',
+            label: 'Tabletop',
+            position: [0, 0.9, 0],
+            size: [1.8, 1.8],
+          },
+        ],
+      }
+      const table = makeProcedural(
+        'procedural-item_table',
+        level.id,
+        [0, 0, 0],
+        [0, 0, 0],
+        tableRecipe,
+        {
+          children: ['item_hosted_lamp'],
+          attachments: { item_hosted_lamp: 'top' },
+        },
+      )
+      const hostedLamp = ItemNode.parse(
+        item('item_hosted_lamp', [0, 0, 0], [0.3, 0.4, 0.3], 'Hosted Lamp', 0, table.id),
+      )
+      const siblingVase = ItemNode.parse(
+        item('item_vase', [0.4, 0.9, 0], [0.2, 0.3, 0.2], 'Vase', 0, level.id),
+      )
+      expect(
+        findItemItemCollisions({
+          nodes: [level, table, hostedLamp, siblingVase],
+          levelId: level.id,
+        }),
+      ).toEqual([])
+    })
+
+    test('waives clearance (but not overlap) for designedTogether procedural dining pairs', () => {
+      const level = LevelNode.parse({ id: 'level_dining', name: 'G', level: 0 })
+      const diningTable = makeProcedural(
+        'procedural-item_dining_table',
+        level.id,
+        [0, 0, 0],
+        [0, 0, 0],
+        {
+          ...overlapBlockRecipe,
+          name: 'Dining table',
+          classification: { category: 'dining_table', functionTags: ['dining'], tags: [] },
+        },
+      )
+      // 0.03 m away from the 2x2 table ([1.28, 0, 0] with width 0.5 -> minX = 1.03, gap = 0.03 < 0.08)
+      const diningChair = makeProcedural(
+        'procedural-item_dining_chair',
+        level.id,
+        [1.28, 0, 0],
+        [0, 0, 0],
+        {
+          ...overlapBlockRecipe,
+          name: 'Dining chair',
+          classification: { category: 'dining_chair', functionTags: ['seating'], tags: [] },
+          parameters: [
+            {
+              id: 'width',
+              label: 'Width',
+              default: 0.5,
+              min: 0.5,
+              max: 0.5,
+              step: 0.1,
+              unit: 'm',
+              axis: 'x',
+            },
+            {
+              id: 'depth',
+              label: 'Depth',
+              default: 0.5,
+              min: 0.5,
+              max: 0.5,
+              step: 0.1,
+              unit: 'm',
+              axis: 'z',
+            },
+            {
+              id: 'height',
+              label: 'Height',
+              default: 0.85,
+              min: 0.85,
+              max: 0.85,
+              step: 0.1,
+              unit: 'm',
+              axis: 'y',
+            },
+          ],
+        },
+      )
+      const closeIssues = layoutIssuesFromScene([level, diningTable, diningChair])
+      expect(
+        closeIssues.filter((i) => i.type === 'item_too_close' || i.type === 'item_overlap'),
+      ).toEqual([])
+
+      const overlappingChair = {
+        ...diningChair,
+        id: 'procedural-item_overlap_chair' as const,
+        position: [0.9, 0, 0] as [number, number, number],
+      }
+      const overlapIssues = layoutIssuesFromScene([level, diningTable, overlappingChair])
+      expect(overlapIssues).toContainEqual(expect.objectContaining({ type: 'item_overlap' }))
+
+      // Non-generic category ("lighting") named "Table lamp" must not match as a worktop pair
+      const floorTableLamp = makeProcedural(
+        'procedural-item_table_lamp',
+        level.id,
+        [0, 0, 0],
+        [0, 0, 0],
+        {
+          ...overlapBlockRecipe,
+          name: 'Table lamp',
+          classification: { category: 'lighting', functionTags: ['lighting'], tags: [] },
+        },
+      )
+      const lampChairIssues = layoutIssuesFromScene([level, floorTableLamp, diningChair])
+      expect(lampChairIssues).toContainEqual(expect.objectContaining({ type: 'item_too_close' }))
+
+      // Snake-case floor_mat procedural underlay is excluded from occupied footprints
+      const floorMat = makeProcedural('procedural-item_floor_mat', level.id, [0, 0, 0], [0, 0, 0], {
+        ...overlapBlockRecipe,
+        name: 'Entry cover',
+        classification: { category: 'floor_mat', functionTags: ['decor'], tags: [] },
+        parameters: [
+          {
+            id: 'width',
+            label: 'Width',
+            default: 2,
+            min: 2,
+            max: 2,
+            step: 0.1,
+            unit: 'm',
+            axis: 'x',
+          },
+          {
+            id: 'depth',
+            label: 'Depth',
+            default: 2,
+            min: 2,
+            max: 2,
+            step: 0.1,
+            unit: 'm',
+            axis: 'z',
+          },
+          {
+            id: 'height',
+            label: 'Height',
+            default: 0.01,
+            min: 0.01,
+            max: 0.01,
+            step: 0.005,
+            unit: 'm',
+            axis: 'y',
+          },
+        ],
+      })
+      expect(collectOccupiedFootprints([level, floorMat])).toEqual([])
+    })
+
+    test('resolves mounting origin and ceiling elevation for items hosted on a hanging procedural shelf', () => {
+      const level = LevelNode.parse({ id: 'level_hang', name: 'G', level: 0, height: 2.8 })
+      const ceiling = CeilingNode.parse({
+        id: 'ceiling_hang',
+        parentId: level.id,
+        polygon: [
+          [-3, -3],
+          [3, -3],
+          [3, 3],
+          [-3, 3],
+        ],
+      })
+      const hangingShelfRecipe = {
+        ...overlapBlockRecipe,
+        name: 'Hanging Shelf',
+        mounting: { attachTo: 'ceiling', reference: 'mount' },
+        parts: [
+          {
+            id: 'shelf',
+            label: 'Shelf',
+            count: 1,
+            shapes: [
+              {
+                id: 'deck_board',
+                primitive: 'box',
+                slot: 'wood',
+                size: [1, 0.1, 0.4],
+                position: [0, 0.05, 0],
+              },
+              {
+                id: 'left_rod',
+                primitive: 'box',
+                slot: 'wood',
+                size: [0.04, 0.7, 0.04],
+                position: [-0.48, 0.45, 0],
+              },
+              {
+                id: 'right_rod',
+                primitive: 'box',
+                slot: 'wood',
+                size: [0.04, 0.7, 0.04],
+                position: [0.48, 0.45, 0],
+              },
+            ],
+          },
+        ],
+        surfaces: [
+          { id: 'mount', label: 'Mount', position: [0.5, 0.8, 0], size: [0.2, 0.2] },
+          { id: 'deck', label: 'Deck', position: [0, 0.1, 0], size: [0.8, 0.4] },
+        ],
+        parameters: [
+          {
+            id: 'width',
+            label: 'Width',
+            default: 1,
+            min: 1,
+            max: 1,
+            step: 0.1,
+            unit: 'm',
+            axis: 'x',
+          },
+          {
+            id: 'depth',
+            label: 'Depth',
+            default: 0.4,
+            min: 0.4,
+            max: 0.4,
+            step: 0.1,
+            unit: 'm',
+            axis: 'z',
+          },
+          {
+            id: 'height',
+            label: 'Height',
+            default: 0.8,
+            min: 0.8,
+            max: 0.8,
+            step: 0.1,
+            unit: 'm',
+            axis: 'y',
+          },
+        ],
+      }
+      const shelf = makeProcedural(
+        'procedural-item_hanging_shelf',
+        ceiling.id,
+        [0.5, 0, 0],
+        [0, 0, 0],
+        hangingShelfRecipe,
+        {
+          children: ['item_pot', 'procedural-item_hanging_bowl'],
+          attachments: {
+            item_pot: 'deck',
+            'procedural-item_hanging_bowl': 'deck',
+          },
+        },
+      )
+      const hostedPot = ItemNode.parse(
+        item('item_pot', [0, 0, 0], [0.2, 0.25, 0.2], 'Pot', 0, shelf.id),
+      )
+      const hostedBowl = makeProcedural(
+        'procedural-item_hanging_bowl',
+        shelf.id,
+        [0.3, 0, 0],
+        [0, 0, 0],
+        {
+          ...overlapBlockRecipe,
+          name: 'Hanging Bowl',
+          parameters: [
+            {
+              id: 'width',
+              label: 'Width',
+              default: 0.2,
+              min: 0.2,
+              max: 0.2,
+              step: 0.1,
+              unit: 'm',
+              axis: 'x',
+            },
+            {
+              id: 'depth',
+              label: 'Depth',
+              default: 0.2,
+              min: 0.2,
+              max: 0.2,
+              step: 0.1,
+              unit: 'm',
+              axis: 'z',
+            },
+            {
+              id: 'height',
+              label: 'Height',
+              default: 0.15,
+              min: 0.15,
+              max: 0.15,
+              step: 0.05,
+              unit: 'm',
+              axis: 'y',
+            },
+          ],
+        },
+      )
+      const floorTable = ItemNode.parse(
+        item('item_below', [0, 0, 0], [1, 0.9, 1], 'Floor Table', 0, level.id),
+      )
+      const allNodes = [level, ceiling, shelf, hostedPot, hostedBowl, floorTable]
+      const footprints = collectOccupiedFootprints(allNodes)
+      const potFp = footprints.find((entry) => entry.id === 'item_pot')
+      expect(potFp?.aabb).toEqual({
+        minX: expect.closeTo(-0.1, 6),
+        maxX: expect.closeTo(0.1, 6),
+        minZ: expect.closeTo(-0.1, 6),
+        maxZ: expect.closeTo(0.1, 6),
+      })
+      expect(
+        collectOccupiedFootprints(allNodes, { levelId: level.id, floorOnly: true }).map(
+          (entry) => entry.id,
+        ),
+      ).toEqual([floorTable.id])
+      expect(
+        findItemItemCollisions({
+          nodes: allNodes,
+          levelId: level.id,
+        }),
+      ).toEqual([])
+    })
+
+    test('resolves swept heights for non-recessed ceiling procedural items with motions', () => {
+      const level = LevelNode.parse({ id: 'level_fan', name: 'G', level: 0, height: 2.8 })
+      const ceiling = CeilingNode.parse({
+        id: 'ceiling_fan',
+        parentId: level.id,
+        polygon: [
+          [-3, -3],
+          [3, -3],
+          [3, 3],
+          [-3, 3],
+        ],
+      })
+      const ceilingFanRecipe = {
+        ...overlapBlockRecipe,
+        version: 2,
+        name: 'Ceiling Fan',
+        description: 'Surface-mounted ceiling fan with spinning blades',
+        mounting: { attachTo: 'ceiling', reference: 'canopy' },
+        surfaces: [{ id: 'canopy', label: 'Canopy', position: [0, 0.4, 0], size: [0.2, 0.2] }],
+        parts: [
+          {
+            id: 'rod',
+            label: 'Downrod',
+            count: 1,
+            shapes: [
+              {
+                id: 'shaft',
+                primitive: 'cylinder',
+                slot: 'wood',
+                size: [0.08, 0.4, 0.08],
+                position: [0, 0.2, 0],
+              },
+            ],
+          },
+          {
+            id: 'blades',
+            label: 'Blades',
+            count: 1,
+            motion: {
+              kind: 'spin',
+              pivot: [0, 0.05, 0],
+              axis: 'y',
+              radiansPerSecond: 4,
+            },
+            shapes: [
+              {
+                id: 'blade_x',
+                primitive: 'box',
+                slot: 'wood',
+                size: [1.2, 0.04, 0.14],
+                position: [0, 0.05, 0],
+              },
+            ],
+          },
+        ],
+      }
+      const fan = makeProcedural(
+        'procedural-item_ceiling_fan',
+        ceiling.id,
+        [0, 0, 0],
+        [0, 0, 0],
+        ceilingFanRecipe,
+      )
+      const floorTable = ItemNode.parse(
+        item('item_under_fan', [0, 0, 0], [1.2, 0.8, 1.2], 'Dining Table', 0, level.id),
+      )
+
+      // Fan hangs at ~2.4..2.8 m, well above the 0..0.8 m table: must not collide.
+      expect(
+        findItemItemCollisions({
+          nodes: [level, ceiling, fan, floorTable],
+          levelId: level.id,
+        }),
+      ).toEqual([])
+      expect(
+        layoutIssuesFromScene([level, ceiling, fan, floorTable]).filter(
+          (issue) => issue.type === 'item_overlap' || issue.type === 'item_too_close',
+        ),
+      ).toEqual([])
+
+      // A ceiling fixture whose vertical motion sweeps down into the table must still collide.
+      const dropFixtureRecipe = {
+        ...ceilingFanRecipe,
+        name: 'Drop Pendant',
+        parts: [
+          ceilingFanRecipe.parts[0]!,
+          {
+            id: 'drop',
+            label: 'Drop Body',
+            count: 1,
+            motion: {
+              kind: 'slide',
+              axis: 'y',
+              distance: -2.0,
+              duration: 1,
+            },
+            shapes: [
+              {
+                id: 'pendant',
+                primitive: 'box',
+                slot: 'wood',
+                size: [0.5, 0.2, 0.5],
+                position: [0, 0.1, 0],
+              },
+            ],
+          },
+        ],
+      }
+      const dropFixture = makeProcedural(
+        'procedural-item_drop_fixture',
+        ceiling.id,
+        [0, 0, 0],
+        [0, 0, 0],
+        dropFixtureRecipe,
+      )
+      expect(
+        findItemItemCollisions({
+          nodes: [level, ceiling, dropFixture, floorTable],
+          levelId: level.id,
+        }),
+      ).toContainEqual(
+        expect.objectContaining({
+          aId: dropFixture.id,
+          bId: floorTable.id,
+          violation: 'overlap',
+        }),
+      )
+    })
+    test('named attachment waives resting contact but still flags penetration into the host surface', () => {
+      const level = LevelNode.parse({ id: 'level_attach_y', name: 'G', level: 0 })
+      const tableRecipe = {
+        ...overlapBlockRecipe,
+        name: 'Procedural Table',
+        surfaces: [
+          {
+            id: 'top',
+            label: 'Tabletop',
+            position: [0, 0.9, 0],
+            size: [1.8, 1.8],
+          },
+        ],
+      }
+      const restingLamp = ItemNode.parse(
+        item(
+          'item_lamp_rest',
+          [0, 0, 0],
+          [0.25, 0.4, 0.25],
+          'Lamp',
+          0,
+          'procedural-item_attach_table',
+        ),
+      )
+      const sunkLamp = ItemNode.parse(
+        item(
+          'item_lamp_sunk',
+          [0, -0.2, 0],
+          [0.25, 0.4, 0.25],
+          'Lamp',
+          0,
+          'procedural-item_attach_table',
+        ),
+      )
+
+      const restingTable = makeProcedural(
+        'procedural-item_attach_table',
+        level.id,
+        [0, 0, 0],
+        [0, 0, 0],
+        tableRecipe,
+        { children: [restingLamp.id], attachments: { [restingLamp.id]: 'top' } },
+      )
+      expect(
+        findItemItemCollisions({ nodes: [level, restingTable, restingLamp], gap: 0.08 }),
+      ).toEqual([])
+
+      const sunkTable = makeProcedural(
+        'procedural-item_attach_table',
+        level.id,
+        [0, 0, 0],
+        [0, 0, 0],
+        tableRecipe,
+        { children: [sunkLamp.id], attachments: { [sunkLamp.id]: 'top' } },
+      )
+      const sunkHits = findItemItemCollisions({ nodes: [level, sunkTable, sunkLamp], gap: 0.08 })
+      expect(sunkHits).toHaveLength(1)
+      expect(sunkHits[0]?.violation).toBe('overlap')
+    })
+
+    test('projects swept reach X/Z bounds so a spinning ceiling fan collides with a tall cabinet in its sweep', () => {
+      const level = LevelNode.parse({ id: 'level_fan_sweep', name: 'G', level: 0, height: 2.8 })
+      const ceiling = CeilingNode.parse({
+        id: 'ceiling_sweep',
+        parentId: level.id,
+        polygon: [
+          [-2, -2],
+          [2, -2],
+          [2, 2],
+          [-2, 2],
+        ],
+        height: 2.8,
+      })
+      const fanRecipe = {
+        ...overlapBlockRecipe,
+        version: 2,
+        name: 'Sweep Fan',
+        description:
+          'Ceiling fan whose 1.2m blade extends 0.07m along Z at rest but sweeps to 0.60m',
+        mounting: { attachTo: 'ceiling', reference: 'canopy' },
+        surfaces: [{ id: 'canopy', label: 'Canopy', position: [0, 0.4, 0], size: [0.2, 0.2] }],
+        parts: [
+          {
+            id: 'rod',
+            label: 'Downrod',
+            count: 1,
+            shapes: [
+              {
+                id: 'shaft',
+                primitive: 'cylinder',
+                slot: 'wood',
+                size: [0.08, 0.4, 0.08],
+                position: [0, 0.2, 0],
+              },
+            ],
+          },
+          {
+            id: 'blades',
+            label: 'Blades',
+            count: 1,
+            motion: {
+              kind: 'spin',
+              pivot: [0, 0.05, 0],
+              axis: 'y',
+              radiansPerSecond: 4,
+            },
+            shapes: [
+              {
+                id: 'blade_x',
+                primitive: 'box',
+                slot: 'wood',
+                size: [1.2, 0.04, 0.14],
+                position: [0, 0.05, 0],
+              },
+            ],
+          },
+        ],
+      }
+      const fan = makeProcedural(
+        'procedural-item_sweep_fan',
+        ceiling.id,
+        [0, 0, 0],
+        [0, 0, 0],
+        fanRecipe,
+      )
+      // Tall cabinet at Z = 0.50m (outside static blade Z=0.07m, inside swept radius Z=0.60m) reaching fan height ~2.44m
+      const tallCabinet = ItemNode.parse(
+        item('item_tall_cab', [0, 0, 0.5], [0.4, 2.65, 0.2], 'Cabinet', 0, level.id),
+      )
+      const hits = findItemItemCollisions({ nodes: [level, ceiling, fan, tallCabinet], gap: 0 })
+      expect(
+        hits.some(
+          (h) => [h.aId, h.bId].sort().join(',') === 'item_tall_cab,procedural-item_sweep_fan',
+        ),
+      ).toBe(true)
+    })
+
+    test('collectOccupiedFootprints skips non-planar tilted procedural items', () => {
+      const level = LevelNode.parse({ id: 'level_tilt', name: 'G', level: 0 })
+      const tilted = makeProcedural('procedural-item_tilted', level.id, [0, 0, 0], [0.2, 0, 0])
+      expect(collectOccupiedFootprints([level, tilted], { levelId: level.id })).toEqual([])
+      // Near-zero Euler round-trip tilt (<= 1e-6) matches inspectProceduralItemPlanFootprint and stays checked
+      const nearZero = makeProcedural(
+        'procedural-item_near_zero_tilt',
+        level.id,
+        [0, 0, 0],
+        [1e-9, 0, -1e-9],
+      )
+      const neighbor = makeProcedural('procedural-item_near_zero_neighbor', level.id, [0, 0, 0])
+      expect(
+        collectOccupiedFootprints([level, nearZero], { levelId: level.id }).map((f) => f.id),
+      ).toEqual([nearZero.id])
+      expect(
+        findItemItemCollisions({ nodes: [level, nearZero, neighbor], levelId: level.id }),
+      ).toHaveLength(1)
+      expect(findItemItemCollisions({ nodes: [level, tilted], levelId: level.id })).toEqual([])
+    })
+
+    test('itemHosts, collisions, heights, and scriptItemBoundsInLevel terminate cleanly on parent cycles', () => {
+      const a = makeProcedural('procedural-item_cyc_a', 'procedural-item_cyc_b', [0, 0, 0])
+      const b = makeProcedural('procedural-item_cyc_b', 'procedural-item_cyc_a', [0, 0, 0])
+      const itemA = authoredItem('item_cyc_a', 'item_cyc_b', {
+        name: 'Cycle Lamp A',
+        category: 'lighting',
+        size: [0.2, 0.3, 0.2],
+      })
+      const itemB = authoredItem('item_cyc_b', 'item_cyc_a', {
+        name: 'Cycle Lamp B',
+        category: 'lighting',
+        size: [0.2, 0.3, 0.2],
+      })
+      const byId = new Map<string, AnyNode>([
+        [a.id, a],
+        [b.id, b],
+        [itemA.id, itemA],
+        [itemB.id, itemB],
+      ])
+      const nodesRecord = Object.fromEntries(byId)
+      expect([...itemHosts(a, byId)]).toEqual([b.id])
+      expect(findItemItemCollisions({ nodes: [a, b, itemA, itemB] })).toEqual([])
+      expect(itemHeightsInLevel(itemA, nodesRecord, byId)).toBeUndefined()
+      expect(scriptItemBoundsInLevel(itemA, nodesRecord)).toBeUndefined()
+    })
+
+    test('renaming a generic-category catalog chair preserves its dining-table clearance exemption', () => {
+      const level = LevelNode.parse({ id: 'level_rename_chair', name: 'G', level: 0 })
+      const table = ItemNode.parse({
+        id: 'item_opaque_table',
+        parentId: level.id,
+        position: [0, 0, 0],
+        rotation: [0, 0, 0],
+        name: 'T',
+        asset: {
+          id: 'opaque_tbl_01',
+          category: 'furniture',
+          name: 'Dining table',
+          src: '/items/t.glb',
+          dimensions: [1.4, 0.75, 0.9],
+          thumbnail: '',
+        },
+      })
+      const chair = ItemNode.parse({
+        id: 'item_opaque_chair',
+        parentId: level.id,
+        position: [0, 0, 0.72],
+        rotation: [0, 0, 0],
+        name: 'A',
+        asset: {
+          id: 'opaque_chr_01',
+          category: 'furniture',
+          name: 'Dining chair',
+          src: '/items/c.glb',
+          dimensions: [0.5, 0.85, 0.5],
+          thumbnail: '',
+        },
+      })
+      const issues = layoutIssuesFromScene([level, table, chair]).filter(
+        (issue) => issue.type === 'item_too_close',
+      )
+      expect(issues).toEqual([])
+    })
+
+    test('proceduralNodePlanCorners returns corners in non-self-intersecting perimeter winding order', () => {
+      const proc = makeProcedural(
+        'procedural-item_winding',
+        'level_1',
+        [1, 0, 2],
+        [0, Math.PI / 4, 0],
+      )
+      const corners = proceduralNodePlanCorners(proc)
+      expect(corners).not.toBeNull()
+      expect(corners!.length).toBe(4)
+      // Signed shoelace area must be strictly positive (non-bowtie rectangle), not 0!
+      let twiceArea = 0
+      for (let i = 0; i < 4; i++) {
+        const [x1, z1] = corners![i]!
+        const [x2, z2] = corners![(i + 1) % 4]!
+        twiceArea += x1 * z2 - x2 * z1
+      }
+      expect(Math.abs(twiceArea) / 2).toBeGreaterThan(0.5)
+      // Opposite edges must have equal lengths (a bowtie has diagonals on two edges)
+      const edges = corners!.map((a, i) => {
+        const b = corners![(i + 1) % 4]!
+        return Math.hypot(b[0] - a[0], b[1] - a[1])
+      })
+      expect(edges[0]!).toBeCloseTo(edges[2]!, 5)
+      expect(edges[1]!).toBeCloseTo(edges[3]!, 5)
+    })
+
+    test('inspectProceduralItemPlanFootprint rejects wallId procedural items consistently', () => {
+      const wallProc = makeProcedural(
+        'procedural-item_wall_mounted',
+        'wall_1',
+        [1, 1, 0],
+        [0, 0, 0],
+        overlapBlockRecipe,
+        { wallId: 'wall_1' },
+      )
+      expect(inspectProceduralItemPlanFootprint(wallProc)).toEqual({
+        ok: false,
+        reason: 'unsupported_attachment',
+      })
+    })
+
+    test('named mid-height bookcase shelf waives the supporting shelf only and flags a too-tall vase intersecting the shelf above', () => {
+      const level = LevelNode.parse({ id: 'level_bookcase', name: 'G', level: 0 })
+      // Bookcase: width 0.80 m, depth 0.30 m, height 1.24 m.
+      // Middle shelf top at y = 0.42 m (named surface), upper shelf at y = [0.82, 0.84] -> 0.40 m clear bay.
+      // Left/right side panels at x = [-0.40, -0.38] and [0.38, 0.40], back panel at z = [-0.15, -0.13].
+      const bookcaseRecipe = {
+        ...overlapBlockRecipe,
+        name: 'Bookcase',
+        parts: [
+          {
+            id: 'frame',
+            label: 'Frame',
+            count: 1,
+            shapes: [
+              {
+                id: 'bottom',
+                primitive: 'box',
+                slot: 'wood',
+                size: [0.8, 0.02, 0.3],
+                position: [0, 0.01, 0],
+              },
+              {
+                id: 'mid',
+                primitive: 'box',
+                slot: 'wood',
+                size: [0.76, 0.02, 0.3],
+                position: [0, 0.41, 0],
+              },
+              {
+                id: 'upper',
+                primitive: 'box',
+                slot: 'wood',
+                size: [0.76, 0.02, 0.3],
+                position: [0, 0.83, 0],
+              },
+              {
+                id: 'top',
+                primitive: 'box',
+                slot: 'wood',
+                size: [0.8, 0.02, 0.3],
+                position: [0, 1.23, 0],
+              },
+              {
+                id: 'left',
+                primitive: 'box',
+                slot: 'wood',
+                size: [0.02, 1.24, 0.3],
+                position: [-0.39, 0.62, 0],
+              },
+              {
+                id: 'right',
+                primitive: 'box',
+                slot: 'wood',
+                size: [0.02, 1.24, 0.3],
+                position: [0.39, 0.62, 0],
+              },
+              {
+                id: 'back',
+                primitive: 'box',
+                slot: 'wood',
+                size: [0.8, 1.24, 0.02],
+                position: [0, 0.62, -0.14],
+              },
+            ],
+          },
+        ],
+        surfaces: [
+          {
+            id: 'mid_shelf',
+            label: 'Middle shelf',
+            position: [0, 0.42, 0.02],
+            size: [0.76, 0.28],
+          },
+        ],
+      }
+
+      const makeVase = (id: string, height: number, xOffset = 0) =>
+        ItemNode.parse({
+          id,
+          parentId: 'procedural-item_bookcase',
+          position: [xOffset, 0, 0],
+          rotation: [0, 0, 0],
+          name: id,
+          asset: {
+            id: `vase_${height}`,
+            category: 'decor',
+            name: 'Vase',
+            src: '/items/vase.glb',
+            dimensions: [0.16, height, 0.16],
+            thumbnail: '',
+          },
+        })
+
+      // 1. Short 30 cm vase fits inside the 40 cm shelf opening (even within 5 cm of the back panel)
+      const shortVase = makeVase('item_short_vase', 0.3)
+      const bookcaseWithShort = makeProcedural(
+        'procedural-item_bookcase',
+        level.id,
+        [2, 0, 2],
+        [0, Math.PI / 2, 0],
+        bookcaseRecipe,
+        { children: [shortVase.id], attachments: { [shortVase.id]: 'mid_shelf' } },
+      )
+      expect(
+        findItemItemCollisions({ nodes: [level, bookcaseWithShort, shortVase], levelId: level.id }),
+      ).toEqual([])
+
+      // 2. Too-tall 60 cm vase intersects the 2 cm upper shelf board (40 cm above mid_shelf) -> overlap!
+      const tallVase = makeVase('item_tall_vase', 0.6)
+      const bookcaseWithTall = makeProcedural(
+        'procedural-item_bookcase',
+        level.id,
+        [2, 0, 2],
+        [0, Math.PI / 2, 0],
+        bookcaseRecipe,
+        { children: [tallVase.id], attachments: { [tallVase.id]: 'mid_shelf' } },
+      )
+      const tallHits = findItemItemCollisions({
+        nodes: [level, bookcaseWithTall, tallVase],
+        levelId: level.id,
+      })
+      expect(tallHits).toHaveLength(1)
+      expect(tallHits[0]).toMatchObject({
+        aId: bookcaseWithTall.id,
+        bId: tallVase.id,
+        violation: 'overlap',
+      })
+
+      // 3. Short vase shifted into the left side panel -> overlap!
+      const sidePenetratingVase = makeVase('item_side_vase', 0.3, -0.35)
+      const bookcaseWithSideHit = makeProcedural(
+        'procedural-item_bookcase',
+        level.id,
+        [2, 0, 2],
+        [0, Math.PI / 2, 0],
+        bookcaseRecipe,
+        {
+          children: [sidePenetratingVase.id],
+          attachments: { [sidePenetratingVase.id]: 'mid_shelf' },
+        },
+      )
+      const sideHits = findItemItemCollisions({
+        nodes: [level, bookcaseWithSideHit, sidePenetratingVase],
+        levelId: level.id,
+      })
+      expect(sideHits).toHaveLength(1)
+      expect(sideHits[0]).toMatchObject({
+        aId: bookcaseWithSideHit.id,
+        bId: sidePenetratingVase.id,
+        violation: 'overlap',
+      })
+
+      // 4. Child elevated to slice the bottom 15 mm of the 20 mm upper shelf board ([0.82, 0.84]) -> overlap!
+      const slicingVase = ItemNode.parse({
+        ...makeVase('item_slicing_vase', 0.25),
+        position: [0, 0.405, 0],
+      })
+      const bookcaseWithSlicing = makeProcedural(
+        'procedural-item_bookcase',
+        level.id,
+        [2, 0, 2],
+        [0, Math.PI / 4, 0],
+        bookcaseRecipe,
+        { children: [slicingVase.id], attachments: { [slicingVase.id]: 'mid_shelf' } },
+      )
+      const sliceHits = findItemItemCollisions({
+        nodes: [level, bookcaseWithSlicing, slicingVase],
+        levelId: level.id,
+      })
+      expect(sliceHits).toHaveLength(1)
+      expect(sliceHits[0]).toMatchObject({
+        aId: bookcaseWithSlicing.id,
+        bId: slicingVase.id,
+        violation: 'overlap',
+      })
+
+      // 5. Script-backed catalog item on a procedural host resolves manifest bounds through
+      //    corrective asset pose, attachment frame, and host floor lift before waiving support.
+      const slab = SlabNode.parse({
+        id: 'slab_bookcase_floor',
+        parentId: level.id,
+        polygon: [
+          [0, 0],
+          [6, 0],
+          [6, 6],
+          [0, 6],
+        ],
+        elevation: 0.05,
+        thickness: 0.05,
+      })
+      const makeScriptLamp = (id: string) => {
+        const lamp = authoredItem(id, 'procedural-item_bookcase', {
+          name: 'Shelf Lamp',
+          category: 'lighting',
+          size: [0.16, 0.3, 0.16],
+        })
+        lamp.position = [0, 0, 0]
+        lamp.rotation = [0, 0, 0]
+        lamp.scale = [1, 1, 1]
+        lamp.asset.offset = [0, 0, 0]
+        lamp.asset.rotation = [0, 0, 0]
+        lamp.asset.scale = [1, 1, 1]
+        lamp.source!.manifest.bounds = {
+          min: [-0.08, -0.2, -0.08],
+          max: [0.08, 0.1, 0.08],
+        }
+        return lamp
+      }
+
+      // 5a. Identity asset corrections with bounds [-0.20, +0.10] at local Y=0 on mid_shelf (0.42 + 0.05 slab lift):
+      //     occupies level Y [0.27, 0.57], piercing the 0.45..0.47 board -> must report overlap.
+      const piercingLamp = makeScriptLamp('item_script_lamp_piercing')
+      const bookcaseWithPiercingLamp = makeProcedural(
+        'procedural-item_bookcase',
+        level.id,
+        [2, 0, 2],
+        [0, Math.PI / 2, 0],
+        bookcaseRecipe,
+        { children: [piercingLamp.id], attachments: { [piercingLamp.id]: 'mid_shelf' } },
+      )
+      const piercingNodes = {
+        [level.id]: level,
+        [slab.id]: slab,
+        [bookcaseWithPiercingLamp.id]: bookcaseWithPiercingLamp,
+        [piercingLamp.id]: piercingLamp,
+      }
+      const measuredPiercing = scriptItemBoundsInLevel(piercingLamp, piercingNodes)
+      expect(measuredPiercing?.levelId).toBe(level.id)
+      expect(measuredPiercing?.bounds.min[1]).toBeCloseTo(0.27, 6)
+      expect(measuredPiercing?.bounds.max[1]).toBeCloseTo(0.57, 6)
+      const toLevel = scriptItemToLevel(piercingLamp, piercingNodes)
+      expect(toLevel?.([0, -0.2, 0])[1]).toBeCloseTo(0.27, 6)
+      const piercingHits = findItemItemCollisions({
+        nodes: [level, slab, bookcaseWithPiercingLamp, piercingLamp],
+        levelId: level.id,
+      })
+      expect(piercingHits).toHaveLength(1)
+      expect(piercingHits[0]).toMatchObject({
+        aId: bookcaseWithPiercingLamp.id,
+        bId: piercingLamp.id,
+        violation: 'overlap',
+      })
+
+      // 5b. Corrective asset.offset [0, 0.20, 0] seats the lamp cleanly on mid_shelf ([0.47, 0.77]) -> fits in 40 cm bay.
+      const seatedLamp = makeScriptLamp('item_script_lamp_seated')
+      seatedLamp.asset.offset = [0, 0.2, 0]
+      const bookcaseWithSeatedLamp = makeProcedural(
+        'procedural-item_bookcase',
+        level.id,
+        [2, 0, 2],
+        [0, Math.PI / 2, 0],
+        bookcaseRecipe,
+        { children: [seatedLamp.id], attachments: { [seatedLamp.id]: 'mid_shelf' } },
+      )
+      expect(
+        findItemItemCollisions({
+          nodes: [level, slab, bookcaseWithSeatedLamp, seatedLamp],
+          levelId: level.id,
+        }),
+      ).toEqual([])
+
+      // 5c. Corrective offset + 2x vertical node scale puts the top at 1.07 (hitting 0.87..0.89 upper board) -> overlap.
+      const tallScriptLamp = makeScriptLamp('item_script_lamp_tall')
+      tallScriptLamp.asset.offset = [0, 0.2, 0]
+      tallScriptLamp.scale = [1, 2, 1]
+      const bookcaseWithTallScriptLamp = makeProcedural(
+        'procedural-item_bookcase',
+        level.id,
+        [2, 0, 2],
+        [0, Math.PI / 2, 0],
+        bookcaseRecipe,
+        { children: [tallScriptLamp.id], attachments: { [tallScriptLamp.id]: 'mid_shelf' } },
+      )
+      const tallScriptHits = findItemItemCollisions({
+        nodes: [level, slab, bookcaseWithTallScriptLamp, tallScriptLamp],
+        levelId: level.id,
+      })
+      expect(tallScriptHits).toHaveLength(1)
+      expect(tallScriptHits[0]).toMatchObject({
+        aId: bookcaseWithTallScriptLamp.id,
+        bId: tallScriptLamp.id,
+        violation: 'overlap',
+      })
+
+      // 5d. Animated script lamp cannot fall back to catalog itemLevelHeightRange to waive the host board.
+      const animatedLamp = makeScriptLamp('item_script_lamp_animated')
+      animatedLamp.source!.manifest.bounds = {
+        min: [-0.08, 0, -0.08],
+        max: [0.08, 0.3, 0.08],
+      }
+      animatedLamp.source!.manifest.animations = [{ name: 'flicker', duration: 1 }]
+      const bookcaseWithAnimatedLamp = makeProcedural(
+        'procedural-item_bookcase',
+        level.id,
+        [2, 0, 2],
+        [0, Math.PI / 2, 0],
+        bookcaseRecipe,
+        { children: [animatedLamp.id], attachments: { [animatedLamp.id]: 'mid_shelf' } },
+      )
+      expect(
+        findItemItemCollisions({
+          nodes: [level, slab, bookcaseWithAnimatedLamp, animatedLamp],
+          levelId: level.id,
+        }),
+      ).toHaveLength(1)
+
+      // 5e. Plain catalog item with near-zero Euler tilt still resolves height via PLANAR_ROTATION_EPSILON.
+      const microTiltedVase = ItemNode.parse({
+        ...makeVase('item_micro_tilted_vase', 0.3),
+        rotation: [1e-9, 0, -1e-9],
+      })
+      const bookcaseWithMicroTilt = makeProcedural(
+        'procedural-item_bookcase',
+        level.id,
+        [2, 0, 2],
+        [0, Math.PI / 2, 0],
+        bookcaseRecipe,
+        { children: [microTiltedVase.id], attachments: { [microTiltedVase.id]: 'mid_shelf' } },
+      )
+      expect(
+        findItemItemCollisions({
+          nodes: [level, slab, bookcaseWithMicroTilt, microTiltedVase],
+          levelId: level.id,
+        }),
+      ).toEqual([])
+
+      // 6. Nested descendant (bookcase -> tray -> script lamp) on a rotated bookcase standing on
+      //    a slab with a 0.100 m floor finish (0.050 + 0.001 + 0.100 = 0.151 m) with nonzero X/Z offsets.
+      const finishedSlab = SlabNode.parse({
+        id: 'slab_bookcase_finished',
+        parentId: level.id,
+        polygon: [
+          [0, 0],
+          [6, 0],
+          [6, 6],
+          [0, 6],
+        ],
+        elevation: 0.05,
+        thickness: 0.05,
+        surfaceScript: {
+          kind: 'script',
+          script: '1'.repeat(64),
+          artifact: '0'.repeat(64),
+          params: {},
+          inputs: 'finished_slab_inputs',
+          manifest: {
+            version: 1,
+            bounds: { min: [0, 0, 0], max: [6, 0.1, 6] },
+            triangles: 12,
+            materials: [],
+          },
+        },
+      })
+      const tray = ItemNode.parse({
+        id: 'item_shelf_tray',
+        parentId: 'procedural-item_bookcase',
+        position: [0.15, 0, -0.02],
+        rotation: [0, Math.PI / 4, 0],
+        name: 'Shelf Tray',
+        asset: {
+          id: 'tray_4cm',
+          category: 'decor',
+          name: 'Tray',
+          src: '/items/tray.glb',
+          dimensions: [0.22, 0.04, 0.2],
+          thumbnail: '',
+        },
+      })
+      const makeNestedLamp = (id: string, height: number) => {
+        const lamp = authoredItem(id, tray.id, {
+          name: 'Nested Lamp',
+          category: 'lighting',
+          size: [0.12, height, 0.12],
+        })
+        lamp.position = [0.04, 0.04, 0.03]
+        lamp.rotation = [0, 0, 0]
+        lamp.scale = [1, 1, 1]
+        lamp.asset.offset = [0, 0, 0]
+        lamp.asset.rotation = [0, 0, 0]
+        lamp.asset.scale = [1, 1, 1]
+        lamp.source!.manifest.bounds = {
+          min: [-0.06, 0, -0.06],
+          max: [0.06, height, 0.06],
+        }
+        return lamp
+      }
+      const shortNestedLamp = makeNestedLamp('item_nested_lamp_short', 0.2)
+      const bookcaseWithNestedShort = makeProcedural(
+        'procedural-item_bookcase',
+        level.id,
+        [2, 0, 2],
+        [0, Math.PI / 2, 0],
+        bookcaseRecipe,
+        {
+          children: [tray.id],
+          attachments: { [tray.id]: 'mid_shelf' },
+        },
+      )
+      const trayWithShort = { ...tray, children: [shortNestedLamp.id] }
+      const nestedShortNodes: AnyNode[] = [
+        level,
+        finishedSlab,
+        bookcaseWithNestedShort,
+        trayWithShort,
+        shortNestedLamp,
+      ]
+      const nestedShortRecord = Object.fromEntries(nestedShortNodes.map((n) => [n.id, n]))
+      const nestedBounds = scriptItemBoundsInLevel(shortNestedLamp, nestedShortRecord)
+      // 0.151 (slab+finish) + 0.42 (mid_shelf) + 0.04 (tray) = 0.611 .. 0.811
+      expect(nestedBounds?.bounds.min[1]).toBeCloseTo(0.611, 5)
+      expect(nestedBounds?.bounds.max[1]).toBeCloseTo(0.811, 5)
+      // Two-hop rotated X/Z: bookcase yaw=+pi/2 maps local (x,z) -> (2+z, 2-x)
+      // tray origin in bookcase local: (0.15, 0.42, 0.00); lamp local (0.04, 0.04, 0.03) turned by +pi/4:
+      const c45 = Math.SQRT1_2
+      const localX = 0.15 + 0.04 * c45 + 0.03 * c45
+      const localZ = 0.0 + (-0.04 * c45 + 0.03 * c45)
+      const expectedWorldX = 2 + localZ
+      const expectedWorldZ = 2 - localX
+      expect((nestedBounds!.bounds.min[0] + nestedBounds!.bounds.max[0]) / 2).toBeCloseTo(
+        expectedWorldX,
+        5,
+      )
+      expect((nestedBounds!.bounds.min[2] + nestedBounds!.bounds.max[2]) / 2).toBeCloseTo(
+        expectedWorldZ,
+        5,
+      )
+      // Both fit cleanly below the upper shelf board ([0.971, 0.991]) in findItemItemCollisions & verifyScene.
+      expect(
+        findItemItemCollisions({ nodes: nestedShortNodes, levelId: level.id, gap: 0 }),
+      ).toEqual([])
+      const nestedLevelWithChildren = {
+        ...level,
+        children: [finishedSlab.id, bookcaseWithNestedShort.id],
+      }
+      const nestedVerify = verifyScene(
+        {
+          ...nestedShortRecord,
+          [level.id]: nestedLevelWithChildren,
+        },
+        {},
+        { activeLevelId: level.id },
+      ).result
+      expect(
+        nestedVerify.issues.filter(
+          (issue) =>
+            issue.type === 'item_overlap' &&
+            issue.nodeIds?.includes(bookcaseWithNestedShort.id) &&
+            issue.nodeIds?.includes(shortNestedLamp.id),
+        ),
+      ).toEqual([])
+
+      // 6b. Floor finish lift (0.151 vs bare 0.050) catches a ceiling obstruction hanging down to 0.750 m
+      //     (lamp spans [0.611, 0.811], overlapping by 61 mm).
+      const ceiling = CeilingNode.parse({
+        id: 'ceiling_finish_check',
+        parentId: level.id,
+        height: 3,
+        polygon: [
+          [0, 0],
+          [6, 0],
+          [6, 6],
+          [0, 6],
+        ],
+      })
+      const ceilingObstruction = authoredItem('item_ceiling_obstruction', ceiling.id, {
+        name: 'Low Pendant',
+        category: 'lighting',
+        size: [0.2, 2.24, 0.2],
+      })
+      ceilingObstruction.position = [expectedWorldX, 0, expectedWorldZ]
+      ceilingObstruction.asset.attachTo = 'ceiling'
+      ceilingObstruction.source!.manifest.bounds = {
+        min: [-0.1, -2.24, -0.1],
+        max: [0.1, 0, 0.1],
+      }
+      // ceiling underside = 3 - 0.01 = 2.99; obstruction bottom = 2.99 - 2.24 = 0.750 m
+      const obstructionHits = findItemItemCollisions({
+        nodes: [...nestedShortNodes, ceiling, ceilingObstruction],
+        levelId: level.id,
+        gap: 0,
+      })
+      expect(
+        obstructionHits.some(
+          (hit) =>
+            (hit.aId === shortNestedLamp.id && hit.bId === ceilingObstruction.id) ||
+            (hit.bId === shortNestedLamp.id && hit.aId === ceilingObstruction.id),
+        ),
+      ).toBe(true)
+
+      // 6c. Tall-lamp control: a 45 cm nested lamp on the tray ([0.611, 1.061]) hits the upper board ([0.971, 0.991]).
+      const tallNestedLamp = makeNestedLamp('item_nested_lamp_tall', 0.45)
+      const trayWithTall = { ...tray, children: [tallNestedLamp.id] }
+      const tallNestedHits = findItemItemCollisions({
+        nodes: [level, finishedSlab, bookcaseWithNestedShort, trayWithTall, tallNestedLamp],
+        levelId: level.id,
+        gap: 0,
+      })
+      expect(tallNestedHits).toContainEqual(
+        expect.objectContaining({
+          aId: bookcaseWithNestedShort.id,
+          bId: tallNestedLamp.id,
+          violation: 'overlap',
+        }),
+      )
+
+      // 6d. Moving procedural descendant on a named-attachment surface (bookcase -> 4 cm procedural tray -> riser):
+      //     a riser sliding +0.31 m upward pierces the upper shelf board ([0.971, 0.991]) and must report the same
+      //     0.006 m² overlap as its frozen +0.31 m endpoint, while a riser sliding -0.31 m downward or staying
+      //     under the board must stay clear.
+      const proceduralTrayRecipe = {
+        ...overlapBlockRecipe,
+        version: 1 as const,
+        name: 'Procedural Shelf Tray',
+        parts: [
+          {
+            id: 'tray_body',
+            label: 'Tray Body',
+            count: 1,
+            shapes: [
+              {
+                id: 'deck',
+                primitive: 'box' as const,
+                slot: 'wood',
+                size: [0.22, 0.04, 0.2],
+                position: [0, 0.02, 0],
+              },
+            ],
+          },
+        ],
+        surfaces: [{ id: 'top', label: 'Tray Top', position: [0, 0.04, 0], size: [0.2, 0.18] }],
+      }
+      const makeSlidingRiserRecipe = (opts: {
+        axis: 'x' | 'y' | 'z'
+        distance?: number
+        carriageHeight?: number
+        carriageCenterY?: number
+      }) => {
+        const carriageHeight = opts.carriageHeight ?? 0.12
+        const carriageCenterY = opts.carriageCenterY ?? 0.08
+        return {
+          ...overlapBlockRecipe,
+          version: 1 as const,
+          name: 'Shelf Riser',
+          parts: [
+            {
+              id: 'foot',
+              label: 'Foot',
+              count: 1,
+              shapes: [
+                {
+                  id: 'base',
+                  primitive: 'box' as const,
+                  slot: 'wood',
+                  size: [0.1, 0.02, 0.06],
+                  position: [0, 0.01, 0],
+                },
+              ],
+            },
+            {
+              id: 'carriage',
+              label: 'Carriage',
+              count: 1,
+              ...(opts.distance !== undefined
+                ? {
+                    motion: {
+                      kind: 'slide' as const,
+                      axis: opts.axis,
+                      distance: opts.distance,
+                      duration: 1,
+                    },
+                  }
+                : {}),
+              shapes: [
+                {
+                  id: 'column',
+                  primitive: 'box' as const,
+                  slot: 'wood',
+                  size: [0.1, carriageHeight, 0.06],
+                  position: [0, carriageCenterY, 0],
+                },
+              ],
+            },
+          ],
+        }
+      }
+
+      const buildBookcaseTrayRiserScene = (
+        riserId: string,
+        riserDesign: Record<string, unknown>,
+      ): Record<string, AnyNode> => {
+        let scene: Record<string, AnyNode> = {
+          [level.id]: { ...level, children: [finishedSlab.id] },
+          [finishedSlab.id]: finishedSlab,
+        }
+        const placedBookcase = planDesignPlacement(scene, {
+          id: 'procedural-item_bookcase_riser',
+          design: bookcaseRecipe,
+          hostId: level.id,
+          position: [2, 0, 2],
+          rotation: Math.PI / 2,
+        })
+        scene = {
+          ...scene,
+          [level.id]: {
+            ...(scene[level.id] as LevelNode),
+            children: [finishedSlab.id, placedBookcase.node.id],
+          },
+          [placedBookcase.node.id]: placedBookcase.node,
+        }
+        const placedTray = planDesignPlacement(scene, {
+          id: 'procedural-item_shelf_tray',
+          design: proceduralTrayRecipe,
+          hostId: placedBookcase.node.id,
+          surfaceId: 'mid_shelf',
+          position: [0, 0, 0],
+        })
+        scene = {
+          ...scene,
+          [placedBookcase.node.id]: {
+            ...placedBookcase.node,
+            children: [placedTray.node.id],
+            attachments: placedTray.hostUpdate!.attachments,
+          },
+          [placedTray.node.id]: placedTray.node,
+        }
+        const placedRiser = planDesignPlacement(scene, {
+          id: riserId,
+          design: riserDesign,
+          hostId: placedTray.node.id,
+          surfaceId: 'top',
+          position: [0, 0, 0],
+        })
+        return {
+          ...scene,
+          [placedTray.node.id]: {
+            ...placedTray.node,
+            children: [placedRiser.node.id],
+            attachments: placedRiser.hostUpdate!.attachments,
+          },
+          [placedRiser.node.id]: placedRiser.node,
+        }
+      }
+
+      // Frozen +0.31 m endpoint control: carriage centered at y = 0.08 + 0.31 = 0.39 ([0.33, 0.45] -> level [0.941, 1.061]).
+      const frozenEndpointScene = buildBookcaseTrayRiserScene(
+        'procedural-item_riser_frozen',
+        makeSlidingRiserRecipe({ axis: 'y', carriageCenterY: 0.39 }),
+      )
+      const frozenHits = findItemItemCollisions({
+        nodes: Object.values(frozenEndpointScene),
+        levelId: level.id,
+        gap: 0,
+      })
+      expect(frozenHits).toEqual([
+        expect.objectContaining({
+          aId: 'procedural-item_bookcase_riser',
+          bId: 'procedural-item_riser_frozen',
+          violation: 'overlap',
+          reading: { overlapAreaM2: 0.006 },
+        }),
+      ])
+
+      // Moving +0.31 m upward riser: rest [0, 0.14] clears the upper board, swept [0, 0.45] pierces it.
+      const risingUpScene = buildBookcaseTrayRiserScene(
+        'procedural-item_riser_up',
+        makeSlidingRiserRecipe({ axis: 'y', distance: 0.31 }),
+      )
+      const risingUpHits = findItemItemCollisions({
+        nodes: Object.values(risingUpScene),
+        levelId: level.id,
+        gap: 0,
+      })
+      expect(risingUpHits).toEqual([
+        expect.objectContaining({
+          aId: 'procedural-item_bookcase_riser',
+          bId: 'procedural-item_riser_up',
+          violation: 'overlap',
+          reading: { overlapAreaM2: 0.006 },
+        }),
+      ])
+      const risingUpVerified = verifyScene(risingUpScene, {}, { activeLevelId: level.id }).result
+      expect(risingUpVerified.issues).toContainEqual(
+        expect.objectContaining({
+          type: 'item_overlap',
+          nodeIds: expect.arrayContaining([
+            'procedural-item_bookcase_riser',
+            'procedural-item_riser_up',
+          ]),
+        }),
+      )
+
+      // Control: riser sliding -0.31 m downward within the shelf opening ([0.31, 0.34] -> [0, 0.34], level [0.611, 0.951]) stays clear.
+      const slidingDownScene = buildBookcaseTrayRiserScene(
+        'procedural-item_riser_down',
+        makeSlidingRiserRecipe({
+          axis: 'y',
+          distance: -0.31,
+          carriageHeight: 0.03,
+          carriageCenterY: 0.325,
+        }),
+      )
+      expect(
+        findItemItemCollisions({
+          nodes: Object.values(slidingDownScene),
+          levelId: level.id,
+          gap: 0,
+        }),
+      ).toEqual([])
+      expect(
+        verifyScene(slidingDownScene, {}, { activeLevelId: level.id }).result.issues.filter(
+          (issue) => issue.type === 'item_overlap',
+        ),
+      ).toEqual([])
+
+      // Control: riser sliding +0.20 m upward but staying under the upper board ([0, 0.34], level [0.611, 0.951]) stays clear.
+      const stayingUnderScene = buildBookcaseTrayRiserScene(
+        'procedural-item_riser_under',
+        makeSlidingRiserRecipe({ axis: 'y', distance: 0.2 }),
+      )
+      expect(
+        findItemItemCollisions({
+          nodes: Object.values(stayingUnderScene),
+          levelId: level.id,
+          gap: 0,
+        }),
+      ).toEqual([])
+
+      // Swept X/Z: riser sliding -0.36 m horizontally into the left bookcase panel ([-0.40, -0.38]) must report overlap,
+      // while +0.10 m staying inside the bay stays clear.
+      const slidingSideHitScene = buildBookcaseTrayRiserScene(
+        'procedural-item_riser_side_hit',
+        makeSlidingRiserRecipe({ axis: 'x', distance: -0.36 }),
+      )
+      expect(
+        findItemItemCollisions({
+          nodes: Object.values(slidingSideHitScene),
+          levelId: level.id,
+          gap: 0,
+        }),
+      ).toContainEqual(
+        expect.objectContaining({
+          aId: 'procedural-item_bookcase_riser',
+          bId: 'procedural-item_riser_side_hit',
+          violation: 'overlap',
+        }),
+      )
+      const slidingSideClearScene = buildBookcaseTrayRiserScene(
+        'procedural-item_riser_side_clear',
+        makeSlidingRiserRecipe({ axis: 'x', distance: 0.1 }),
+      )
+      expect(
+        findItemItemCollisions({
+          nodes: Object.values(slidingSideClearScene),
+          levelId: level.id,
+          gap: 0,
+        }),
+      ).toEqual([])
+
+      // Overhanging descendant sunk below surfaceY - STACK_TOLERANCE whose rest AABB is outside the
+      // bookcase's rest AABB, sliding horizontally into mid_shelf: fallback uses sweptPlanAabb so it
+      // still reports overlap instead of skipping on disjoint rest AABBs.
+      const overhangingTray = ItemNode.parse({
+        ...tray,
+        id: 'item_overhanging_tray',
+        parentId: 'procedural-item_bookcase_overhang',
+        position: [0.46, 0, 0],
+        rotation: [0, 0, 0],
+      })
+      const sunkenOverhangingRiser = makeProcedural(
+        'procedural-item_riser_overhang_sunk',
+        overhangingTray.id,
+        [0.05, -0.05, 0],
+        [0, 0, 0],
+        makeSlidingRiserRecipe({ axis: 'x', distance: -0.25 }),
+      )
+      const bookcaseWithOverhang = makeProcedural(
+        'procedural-item_bookcase_overhang',
+        level.id,
+        [2, 0, 2],
+        [0, Math.PI / 2, 0],
+        bookcaseRecipe,
+        {
+          children: [overhangingTray.id],
+          attachments: { [overhangingTray.id]: 'mid_shelf' },
+        },
+      )
+      const overhangHits = findItemItemCollisions({
+        nodes: [
+          level,
+          finishedSlab,
+          bookcaseWithOverhang,
+          { ...overhangingTray, children: [sunkenOverhangingRiser.id] },
+          sunkenOverhangingRiser,
+        ],
+        levelId: level.id,
+        gap: 0,
+      })
+      expect(overhangHits).toContainEqual(
+        expect.objectContaining({
+          aId: bookcaseWithOverhang.id,
+          bId: sunkenOverhangingRiser.id,
+          violation: 'overlap',
+        }),
+      )
+
+      // v2 part-tree prismatic joint descendant on mid_shelf also sweeps upward into the upper board.
+      const v2PrismaticRiser = makeProcedural(
+        'procedural-item_riser_v2_joint',
+        'procedural-item_shelf_tray',
+        [0, 0, 0],
+        [0, 0, 0],
+        {
+          ...overlapBlockRecipe,
+          version: 2 as const,
+          name: 'Prismatic Shelf Riser',
+          parts: [
+            {
+              id: 'foot',
+              label: 'Foot',
+              count: 1,
+              shapes: [
+                {
+                  id: 'base',
+                  primitive: 'box' as const,
+                  slot: 'wood',
+                  size: [0.1, 0.02, 0.06],
+                  position: [0, 0.01, 0],
+                },
+              ],
+            },
+            {
+              id: 'carriage',
+              label: 'Carriage',
+              count: 1,
+              parent: 'foot',
+              shapes: [
+                {
+                  id: 'column',
+                  primitive: 'box' as const,
+                  slot: 'wood',
+                  size: [0.1, 0.12, 0.06],
+                  position: [0, 0.08, 0],
+                },
+              ],
+            },
+          ],
+          joints: [
+            {
+              child: 'carriage',
+              kind: 'prismatic' as const,
+              origin: [0, 0, 0],
+              axis: [0, 1, 0],
+              open: 0.31,
+            },
+          ],
+        },
+      )
+      const v2TrayBase = risingUpScene['procedural-item_shelf_tray'] as ProceduralItemNode
+      const v2SceneNodes: AnyNode[] = [
+        risingUpScene[level.id]!,
+        finishedSlab,
+        risingUpScene['procedural-item_bookcase_riser']!,
+        {
+          ...v2TrayBase,
+          children: [v2PrismaticRiser.id],
+          attachments: { [v2PrismaticRiser.id]: 'top' },
+        },
+        v2PrismaticRiser,
+      ]
+      expect(
+        findItemItemCollisions({ nodes: v2SceneNodes, levelId: level.id, gap: 0 }),
+      ).toContainEqual(
+        expect.objectContaining({
+          aId: 'procedural-item_bookcase_riser',
+          bId: v2PrismaticRiser.id,
+          violation: 'overlap',
+        }),
+      )
+    })
+
+    test('ground fallback samples sloping terrain at the node origin rather than off-center footprint center', () => {
+      const baseTerrain = createTerrainField({ cols: 17, rows: 17, spacing: 1, origin: [-8, -8] })
+      const plateau = flattenPatch(baseTerrain, { minX: 2, minZ: 2, maxX: 5, maxZ: 5 }, 2.5)
+      const building = BuildingNode.parse({
+        id: 'building_terrain_origin',
+        parentId: 'site_terrain_origin',
+        children: ['level_terrain_origin'],
+      })
+      const level = LevelNode.parse({
+        id: 'level_terrain_origin',
+        parentId: building.id,
+        name: 'G',
+        level: 0,
+        children: ['procedural-item_offcenter_terrain', 'item_plateau_block', 'item_low_block'],
+      })
+      const site = {
+        id: 'site_terrain_origin',
+        type: 'site',
+        object: 'node',
+        parentId: null,
+        visible: true,
+        metadata: {},
+        children: [building.id],
+        terrain: encodeTerrainField(applyHeightPatch(baseTerrain, plateau as never)),
+      } as unknown as AnyNode
+
+      // Off-center procedural item: node origin at [0, 0, 3] (ground = 0 m), shape centered at local [3, 0.5, 0]
+      // -> world footprint center at [3, 0, 3] (over the 2.5 m plateau!).
+      const offCenterRecipe = {
+        ...overlapBlockRecipe,
+        name: 'Cantilever Bench',
+        parts: [
+          {
+            id: 'seat',
+            label: 'Seat',
+            count: 1,
+            shapes: [
+              {
+                id: 'bar',
+                primitive: 'box' as const,
+                slot: 'wood',
+                size: [0.6, 1.0, 0.6],
+                position: [3, 0.5, 0],
+              },
+            ],
+          },
+        ],
+      }
+      const offCenter = makeProcedural(
+        'procedural-item_offcenter_terrain',
+        level.id,
+        [0, 0, 3],
+        [0, 0, 0],
+        offCenterRecipe,
+      )
+      // Floor item at [3, 0, 3] sits on the 2.5 m plateau ([2.5, 3.5]) -> clears offCenter ([0, 1]).
+      const plateauBlock = ItemNode.parse({
+        id: 'item_plateau_block',
+        parentId: level.id,
+        position: [3, 0, 3],
+        rotation: [0, 0, 0],
+        name: 'Plateau Block',
+        asset: {
+          id: 'blk_plateau',
+          category: 'furniture',
+          name: 'Block',
+          src: '/items/b.glb',
+          dimensions: [0.5, 1.0, 0.5],
+          thumbnail: '',
+        },
+      })
+      // If offCenter had wrongly sampled ground at its footprint center (2.5 m), it would collide with plateauBlock!
+      expect(
+        findItemItemCollisions({
+          nodes: [site, building, level, offCenter, plateauBlock],
+          levelId: level.id,
+        }),
+      ).toEqual([])
+      // Conversely, a block placed down at world y=[0, 1] collides with offCenter.
+      const lowBlock = ItemNode.parse({
+        ...plateauBlock,
+        id: 'item_low_block',
+        position: [3, -2.5, 3],
+      })
+      expect(
+        findItemItemCollisions({
+          nodes: [site, building, level, offCenter, lowBlock],
+          levelId: level.id,
+        }),
+      ).toHaveLength(1)
+    })
+
+    test('named-attachment host check sweeps moving host parts instead of testing rest pose only', () => {
+      const level = LevelNode.parse({
+        id: 'level_moving_host',
+        name: 'G',
+        level: 0,
+        height: 3,
+        children: ['ceiling_moving_host'],
+      })
+      const ceiling = CeilingNode.parse({
+        id: 'ceiling_moving_host',
+        parentId: level.id,
+        height: 3,
+        polygon: [
+          [0, 0],
+          [6, 0],
+          [6, 6],
+          [0, 6],
+        ],
+        children: ['procedural-item_sliding_host'],
+      })
+      const makeSlidingCeilingHostRecipe = (slideDistance: number) => ({
+        ...overlapBlockRecipe,
+        version: 2 as const,
+        name: 'Sliding Ceiling Rack',
+        mounting: { attachTo: 'ceiling' as const, reference: 'mount' },
+        parts: [
+          {
+            id: 'frame',
+            label: 'Frame',
+            count: 1,
+            shapes: [
+              {
+                id: 'top_bar',
+                primitive: 'box' as const,
+                slot: 'wood',
+                size: [1.0, 0.04, 0.4],
+                position: [0, 0.58, 0],
+              },
+              {
+                id: 'deck',
+                primitive: 'box' as const,
+                slot: 'wood',
+                size: [1.0, 0.04, 0.4],
+                position: [0, 0.02, 0],
+              },
+            ],
+          },
+          {
+            id: 'sliding_panel',
+            label: 'Sliding Panel',
+            count: 1,
+            motion: {
+              kind: 'slide' as const,
+              axis: 'x' as const,
+              distance: slideDistance,
+              duration: 1,
+            },
+            shapes: [
+              {
+                id: 'panel',
+                primitive: 'box' as const,
+                slot: 'wood',
+                size: [0.1, 0.35, 0.3],
+                position: [-0.26, 0.25, 0],
+              },
+            ],
+          },
+        ],
+        surfaces: [
+          { id: 'mount', label: 'Mount', position: [0, 0.6, 0], size: [1.0, 0.4] },
+          { id: 'deck', label: 'Deck', position: [0, 0.04, 0], size: [0.9, 0.35] },
+        ],
+      })
+
+      const deckItem = ItemNode.parse({
+        id: 'item_on_sliding_deck',
+        parentId: 'procedural-item_sliding_host',
+        position: [0, 0, 0],
+        rotation: [0, 0, 0],
+        name: 'Deck Box',
+        asset: {
+          id: 'deck_box',
+          category: 'decor',
+          name: 'Box',
+          src: '/items/box.glb',
+          dimensions: [0.16, 0.25, 0.16],
+          thumbnail: '',
+        },
+      })
+
+      // Panel at rest is x=[-0.31, -0.21], clear of deckItem x=[-0.08, +0.08],
+      // but sliding +0.28 m sweeps it to x=[-0.03, +0.07] right through deckItem -> must report overlap.
+      const hostColliding = makeProcedural(
+        'procedural-item_sliding_host',
+        ceiling.id,
+        [2, 0, 2],
+        [0, 0, 0],
+        makeSlidingCeilingHostRecipe(0.28),
+        {
+          children: [deckItem.id],
+          attachments: { [deckItem.id]: 'deck' },
+        },
+      )
+      const collidingNodes: AnyNode[] = [level, ceiling, hostColliding, deckItem]
+      const hits = findItemItemCollisions({ nodes: collidingNodes, levelId: level.id, gap: 0 })
+      expect(hits).toHaveLength(1)
+      expect(hits[0]).toMatchObject({
+        aId: hostColliding.id,
+        bId: deckItem.id,
+        violation: 'overlap',
+      })
+      const verified = verifyScene(
+        Object.fromEntries(collidingNodes.map((n) => [n.id, n])),
+        {},
+        { activeLevelId: level.id },
+      ).result
+      expect(verified.issues).toContainEqual(
+        expect.objectContaining({
+          type: 'item_overlap',
+          nodeIds: expect.arrayContaining([hostColliding.id, deckItem.id]),
+        }),
+      )
+
+      // Control: panel slides -0.28 m away from deckItem -> stays clear with 0 collisions.
+      const hostClear = makeProcedural(
+        'procedural-item_sliding_host',
+        ceiling.id,
+        [2, 0, 2],
+        [0, 0, 0],
+        makeSlidingCeilingHostRecipe(-0.28),
+        {
+          children: [deckItem.id],
+          attachments: { [deckItem.id]: 'deck' },
+        },
+      )
+      expect(
+        findItemItemCollisions({
+          nodes: [level, ceiling, hostClear, deckItem],
+          levelId: level.id,
+          gap: 0,
+        }),
+      ).toEqual([])
+    })
+
+    test('findBlockedDoors does not fall back to itemLevelHeightRange when heightsOf returns null, and raw source without manifest never throws', () => {
+      const level = LevelNode.parse({ id: 'level_door_anim', name: 'G', level: 0, height: 3 })
+      const wall = WallNode.parse({
+        id: 'wall_door_anim',
+        parentId: level.id,
+        start: [0, 0],
+        end: [4, 0],
+        height: 3,
+      })
+      const door = DoorNode.parse({
+        id: 'door_anim',
+        parentId: wall.id,
+        position: [2, 0, 0],
+        width: 0.9,
+        height: 2.1,
+      })
+      // Animated script item positioned high in Y at the doorway: heightsOf returns null (unproven),
+      // so findBlockedDoors must NOT fall back to itemLevelHeightRange and waive the doorway block.
+      const animatedLamp = authoredItem('item_anim_door_lamp', level.id, {
+        name: 'Animated Door Lamp',
+        category: 'lighting',
+        size: [0.5, 0.3, 0.5],
+      })
+      animatedLamp.position = [2, 2.5, 0.4]
+      animatedLamp.source!.manifest.animations = [{ name: 'bob', duration: 1 }]
+      const blocked = findBlockedDoors({
+        nodes: [level, wall, door, animatedLamp],
+        levelId: level.id,
+      })
+      expect(blocked).toHaveLength(1)
+      expect(blocked[0]?.itemId).toBe(animatedLamp.id)
+
+      // Raw item with `source` present but `manifest` missing must not throw in plan corners or underlay check.
+      const rawSourceItem = {
+        ...ItemNode.parse({
+          id: 'item_raw_source',
+          parentId: level.id,
+          position: [1, 0, 1],
+          rotation: [0, 0, 0],
+          name: 'Rug',
+          asset: {
+            id: 'rug_raw',
+            category: 'rug',
+            name: 'Rug',
+            src: '/items/rug.glb',
+            dimensions: [1.5, 0.02, 1.0],
+            thumbnail: '',
+          },
+        }),
+        source: {},
+      } as unknown as ItemNode
+      expect(() => itemNodePlanCorners(rawSourceItem)).not.toThrow()
+      expect(() => isFloorUnderlay(rawSourceItem)).not.toThrow()
+      expect(isFloorUnderlay(rawSourceItem)).toBe(true)
+    })
+
+    test('inspectProceduralItemPlanFootprint enforces 3-tuple rotation and proceduralItemLevelPose rejects self-tilted procedural items', () => {
+      const level = LevelNode.parse({ id: 'level_proc_rot_guard', name: 'G', level: 0 })
+      const baseProc = makeProcedural('procedural-item_rot_guard', level.id, [1, 0, 1])
+
+      const nonArrayRot = { ...baseProc, rotation: null } as unknown as ProceduralItemNode
+      expect(inspectProceduralItemPlanFootprint(nonArrayRot)).toEqual({
+        ok: false,
+        reason: 'non_finite_rotation',
+      })
+
+      const shortTupleRot = { ...baseProc, rotation: [0, 1] } as unknown as ProceduralItemNode
+      expect(inspectProceduralItemPlanFootprint(shortTupleRot)).toEqual({
+        ok: false,
+        reason: 'non_finite_rotation',
+      })
+
+      const tiltedProc = makeProcedural(
+        'procedural-item_self_tilted',
+        level.id,
+        [1, 0, 1],
+        [Math.PI / 2, 0, 0],
+      )
+      const byId = new Map<string, AnyNode>([
+        [level.id, level],
+        [tiltedProc.id, tiltedProc],
+      ])
+      expect(proceduralItemLevelPose(tiltedProc, byId)).toBeNull()
+
+      const fiveMicroTilt = makeProcedural(
+        'procedural-item_five_micro_tilt',
+        level.id,
+        [1, 0, 1],
+        [5e-6, 0, 0],
+      )
+      const fiveMicroById = new Map<string, AnyNode>([
+        [level.id, level],
+        [fiveMicroTilt.id, fiveMicroTilt],
+      ])
+      expect(proceduralItemLevelPose(fiveMicroTilt, fiveMicroById)).toBeNull()
+      expect(collectOccupiedFootprints([level, fiveMicroTilt], { levelId: level.id })).toEqual([])
+
+      // Roof-mounted and block-mounted items are excluded from floorOnly footprints.
+      const roofMounted = ItemNode.parse({
+        id: 'item_roof_mounted',
+        parentId: level.id,
+        position: [2, 0, 2],
+        rotation: [0, 0, 0],
+        roofSegmentId: 'roof-segment_1',
+        name: 'Roof Mounted',
+        asset: {
+          id: 'roof_unit',
+          category: 'equipment',
+          name: 'Unit',
+          src: '/items/u.glb',
+          dimensions: [1, 1, 1],
+          thumbnail: '',
+        },
+      })
+      expect(
+        collectOccupiedFootprints([level, roofMounted], { levelId: level.id, floorOnly: true }),
+      ).toEqual([])
+
+      // Malformed intermediate non-floor hosts (e.g. wall-attached or roof-mounted item parented to
+      // a floor table) and cyclic runtime metadata cannot fabricate vertical separation waivers.
+      const floorTable = ItemNode.parse(
+        item('item_floor_table_host', [2, 0, 2], [1, 0.8, 1], 'Table', 0, level.id),
+      )
+      const malformedWallMountIntermediate = ItemNode.parse({
+        ...item('item_wall_intermediate', [0, 0.8, 0], [0.4, 0.4, 0.4], 'Sconce', 0, floorTable.id),
+        asset: {
+          id: 'wall_sconce',
+          category: 'lighting',
+          name: 'Sconce',
+          src: '/items/s.glb',
+          dimensions: [0.4, 0.4, 0.4],
+          thumbnail: '',
+          attachTo: 'wall',
+        },
+      })
+      const hostedCatalogVase = ItemNode.parse(
+        item(
+          'item_vase_on_malformed_host',
+          [0, 0.4, 0],
+          [0.2, 0.3, 0.2],
+          'Vase',
+          0,
+          malformedWallMountIntermediate.id,
+        ),
+      )
+      const hostedProceduralBox = makeProcedural(
+        'procedural-item_on_malformed_host',
+        malformedWallMountIntermediate.id,
+        [0, 0.4, 0],
+        [0, 0, 0],
+      )
+      const malformedNodesList: AnyNode[] = [
+        level,
+        { ...floorTable, children: [malformedWallMountIntermediate.id] },
+        {
+          ...malformedWallMountIntermediate,
+          children: [hostedCatalogVase.id, hostedProceduralBox.id],
+        },
+        hostedCatalogVase,
+        hostedProceduralBox,
+      ]
+      const malformedRecord = Object.fromEntries(malformedNodesList.map((n) => [n.id, n]))
+      const malformedById = new Map(malformedNodesList.map((n) => [n.id, n]))
+      expect(itemHeightsInLevel(hostedCatalogVase, malformedRecord, malformedById)).toBeUndefined()
+      const malformedHits = findItemItemCollisions({
+        nodes: malformedNodesList,
+        levelId: level.id,
+        gap: 0,
+      })
+      expect(
+        malformedHits.some(
+          (hit) =>
+            (hit.aId === floorTable.id && hit.bId === hostedCatalogVase.id) ||
+            (hit.bId === floorTable.id && hit.aId === hostedCatalogVase.id),
+        ),
+      ).toBe(true)
+      expect(
+        malformedHits.some(
+          (hit) =>
+            (hit.aId === floorTable.id && hit.bId === hostedProceduralBox.id) ||
+            (hit.bId === floorTable.id && hit.aId === hostedProceduralBox.id),
+        ),
+      ).toBe(true)
+
+      const cyclicMeta: Record<string, unknown> = {}
+      cyclicMeta.self = cyclicMeta
+      const cyclicLevel = { ...level, metadata: cyclicMeta } as unknown as AnyNode
+      expect(() =>
+        findItemItemCollisions({ nodes: [cyclicLevel, floorTable], levelId: level.id, gap: 0 }),
+      ).not.toThrow()
+
+      // Shared non-cyclic DAG tuple references on host nodes remain valid finite context.
+      const sharedZero: [number, number, number] = [0, 0, 0]
+      const dagTable = {
+        ...floorTable,
+        position: sharedZero,
+        rotation: sharedZero,
+      }
+      const dagTopVase = ItemNode.parse(
+        item('item_vase_on_dag_table', [0, 0.8, 0], [0.2, 0.3, 0.2], 'Vase', 0, dagTable.id),
+      )
+      expect(
+        findItemItemCollisions({
+          nodes: [level, { ...dagTable, children: [dagTopVase.id] }, dagTopVase],
+          levelId: level.id,
+          gap: 0,
+        }),
+      ).toEqual([])
+    })
+
+    test('level-parented attachTo items preserve vertical separation and wall-panelling real strips', () => {
+      const level = LevelNode.parse({ id: 'level_mounted_heights', name: 'G', level: 0, height: 3 })
+      const wall = WallNode.parse({
+        id: 'wall_mounted_heights',
+        parentId: level.id,
+        start: [0, 0],
+        end: [5, 0],
+        height: 3,
+        thickness: 0.15,
+      })
+      const door = DoorNode.parse({
+        id: 'door_mounted_heights',
+        parentId: wall.id,
+        wallId: wall.id,
+        position: [2.5, 1.05, 0],
+        width: 0.9,
+        height: 2.1,
+      })
+      wall.children = [door.id]
+
+      const floorTable = ItemNode.parse(
+        item('item_table_under_mounted', [2.5, 0, 1.2], [1.2, 0.75, 0.8], 'Table', 0, level.id),
+      )
+
+      // Level-parented catalog chandelier with attachTo: 'ceiling' at y = 2.25 m overlaps both the door keep-out
+      // (z <= 0.65) and the 0.75 m table (z >= 0.80) in plan, yet clears both vertically.
+      const levelCatalogPendant = ItemNode.parse({
+        ...item('item_level_pendant', [2.5, 2.25, 0.7], [0.8, 0.4, 0.8], 'Chandelier', 0, level.id),
+        asset: {
+          id: 'chandelier_01',
+          category: 'lighting',
+          name: 'Chandelier',
+          src: '/items/chandelier.glb',
+          dimensions: [0.8, 0.4, 0.8],
+          thumbnail: '',
+          attachTo: 'ceiling',
+        },
+      })
+      // Lowered to y = 0.50 m, the same chandelier genuinely collides with the table and blocks the door.
+      const lowCatalogPendant = {
+        ...levelCatalogPendant,
+        id: 'item_level_pendant_low' as const,
+        position: [2.5, 0.5, 0.7] as [number, number, number],
+      }
+
+      // Level-parented room-wide wall panelling with attachTo: 'wall': thin strip along z = [-2.05, -1.99]
+      // while bounds span [-2.5..2.5, 0..2.4, -2.05..2.05], enclosing the table and doorway in plan.
+      const panelling = authoredItem('item_room_panelling', level.id, {
+        name: 'Boiserie',
+        category: 'panelling',
+        size: [5, 2.4, 4.1],
+      })
+      panelling.position = [2.5, 0, 1.5]
+      panelling.asset.attachTo = 'wall'
+      panelling.source!.manifest.bounds = {
+        min: [-2.5, 0, -2.05],
+        max: [2.5, 2.4, 2.05],
+      }
+      panelling.source!.manifest.surfaces = [
+        {
+          y: 2.4,
+          polygon: [
+            [-2.5, 1.99],
+            [2.5, 1.99],
+            [2.5, 2.05],
+            [-2.5, 2.05],
+          ],
+        },
+      ]
+      panelling.source!.manifest.undersides = []
+
+      const cleanNodes: AnyNode[] = [level, wall, door, floorTable, levelCatalogPendant, panelling]
+      const cleanRecord = Object.fromEntries(cleanNodes.map((n) => [n.id, n]))
+      const cleanById = new Map(cleanNodes.map((n) => [n.id, n]))
+
+      expect(itemHeightsInLevel(levelCatalogPendant, cleanRecord, cleanById)).toEqual({
+        levelId: level.id,
+        min: 2.25,
+        max: 2.65,
+      })
+      expect(itemSolidsInLevel(panelling, cleanRecord)).not.toBeNull()
+      expect(findItemItemCollisions({ nodes: cleanNodes, levelId: level.id })).toEqual([])
+      expect(findBlockedDoors({ nodes: cleanNodes, levelId: level.id })).toEqual([])
+
+      expect(
+        findItemItemCollisions({
+          nodes: [level, floorTable, lowCatalogPendant],
+          levelId: level.id,
+        }),
+      ).toHaveLength(1)
+      expect(
+        findBlockedDoors({
+          nodes: [level, wall, door, lowCatalogPendant],
+          levelId: level.id,
+        }),
+      ).toHaveLength(1)
+    })
+
+    test('floor procedural items sweep moving parts into neighbors without inflating unmoving body regions', () => {
+      const level = LevelNode.parse({ id: 'level_floor_motion', name: 'G', level: 0, height: 3 })
+
+      // Wide floor sideboard: static body spans x = [-1.0, +1.0], y = [0, 0.75], z = [-0.25, +0.25];
+      // left drawer (x = [-0.9, -0.4], y = [0.55, 0.72]) slides +0.45 m forward in +Z to z = +0.70;
+      // left flip-up lid (x = [-0.9, -0.4], y = [0.75, 0.78]) slides +0.42 m upward in +Y to y = 1.20.
+      const sideboardRecipe = {
+        ...overlapBlockRecipe,
+        version: 1 as const,
+        name: 'Animated Sideboard',
+        parts: [
+          {
+            id: 'carcass',
+            label: 'Carcass',
+            count: 1,
+            shapes: [
+              {
+                id: 'cabinet_body',
+                primitive: 'box' as const,
+                slot: 'wood',
+                size: [2.0, 0.75, 0.5],
+                position: [0, 0.375, 0],
+              },
+            ],
+          },
+          {
+            id: 'left_drawer',
+            label: 'Left Drawer',
+            count: 1,
+            motion: {
+              kind: 'slide' as const,
+              axis: 'z' as const,
+              distance: 0.45,
+              duration: 1,
+            },
+            shapes: [
+              {
+                id: 'drawer_box',
+                primitive: 'box' as const,
+                slot: 'wood',
+                size: [0.5, 0.17, 0.45],
+                position: [-0.65, 0.635, 0.025],
+              },
+            ],
+          },
+          {
+            id: 'left_lid',
+            label: 'Left Flip Lid',
+            count: 1,
+            motion: {
+              kind: 'slide' as const,
+              axis: 'y' as const,
+              distance: 0.42,
+              duration: 1,
+            },
+            shapes: [
+              {
+                id: 'lid_panel',
+                primitive: 'box' as const,
+                slot: 'wood',
+                size: [0.5, 0.03, 0.4],
+                position: [-0.65, 0.765, 0],
+              },
+            ],
+          },
+        ],
+      }
+      const sideboard = makeProcedural(
+        'procedural-item_sideboard_motion',
+        level.id,
+        [0, 0, 0],
+        [0, 0, 0],
+        sideboardRecipe,
+      )
+
+      // 1. Occupied footprint includes the forward +0.45 m drawer slide (maxZ = 0.25 + 0.45 = 0.70).
+      const [occ] = collectOccupiedFootprints([level, sideboard], { levelId: level.id })
+      expect(occ?.aabb.maxZ).toBeCloseTo(0.7, 5)
+
+      // 2. Tall chair directly in front of the left drawer (x = [-0.85, -0.45], z = [0.45, 0.85], y = [0, 0.85])
+      //    is outside the rest footprint (z <= 0.25) yet hit by the sliding drawer (z <= 0.70).
+      const chairInDrawerPath = ItemNode.parse(
+        item('item_chair_drawer_hit', [-0.65, 0, 0.65], [0.4, 0.85, 0.4], 'Chair', 0, level.id),
+      )
+      expect(
+        findItemItemCollisions({
+          nodes: [level, sideboard, chairInDrawerPath],
+          levelId: level.id,
+          gap: 0.08,
+        }),
+      ).toContainEqual(
+        expect.objectContaining({
+          aId: sideboard.id,
+          bId: chairInDrawerPath.id,
+          violation: 'overlap',
+        }),
+      )
+
+      // 3. Same chair in front of the UNMOVING right side (x = [+0.45, +0.85], z = [0.45, 0.85], 0.20 m clear of rest z = 0.25)
+      //    must NOT be falsely flagged.
+      const chairOnStaticRight = ItemNode.parse(
+        item('item_chair_static_right', [0.65, 0, 0.65], [0.4, 0.85, 0.4], 'Chair', 0, level.id),
+      )
+      expect(
+        findItemItemCollisions({
+          nodes: [level, sideboard, chairOnStaticRight],
+          levelId: level.id,
+          gap: 0.08,
+        }),
+      ).toEqual([])
+
+      // 4. Low footstool (y = [0, 0.40]) under the left drawer path (drawer bottom y = 0.55) clears vertically!
+      const lowStoolUnderDrawer = ItemNode.parse(
+        item('item_stool_under_drawer', [-0.65, 0, 0.65], [0.4, 0.4, 0.4], 'Stool', 0, level.id),
+      )
+      expect(
+        findItemItemCollisions({
+          nodes: [level, sideboard, lowStoolUnderDrawer],
+          levelId: level.id,
+          gap: 0.08,
+        }),
+      ).toEqual([])
+
+      // 5. Overhead pendant hanging at y = [0.95, 1.35] over the UNMOVING right side (x = +0.65, carcass top y = 0.75)
+      //    must NOT be flagged by the left lid's y = 1.20 swept height; whereas over the left lid (x = -0.65) it collides.
+      const ceiling = CeilingNode.parse({
+        id: 'ceiling_sideboard_motion',
+        parentId: level.id,
+        height: 3,
+        polygon: [
+          [-3, -3],
+          [3, -3],
+          [3, 3],
+          [-3, 3],
+        ],
+      })
+      const makeOverPendant = (id: string, x: number) => {
+        const p = authoredItem(id, ceiling.id, {
+          name: 'Pendant',
+          category: 'lighting',
+          size: [0.3, 2.04, 0.3],
+        })
+        p.position = [x, 0, 0]
+        p.asset.attachTo = 'ceiling'
+        // ceiling underside = 2.99 -> bottom = 2.99 - 2.04 = 0.95 m (above 0.75 m carcass, inside 1.20 m left lid)
+        p.source!.manifest.bounds = {
+          min: [-0.15, -2.04, -0.15],
+          max: [0.15, 0, 0.15],
+        }
+        return p
+      }
+      const pendantRight = makeOverPendant('item_pendant_right_clear', 0.65)
+      const pendantLeft = makeOverPendant('item_pendant_left_hit', -0.65)
+
+      expect(
+        findItemItemCollisions({
+          nodes: [level, ceiling, sideboard, pendantRight],
+          levelId: level.id,
+          gap: 0.08,
+        }),
+      ).toEqual([])
+      expect(
+        findItemItemCollisions({
+          nodes: [level, ceiling, sideboard, pendantLeft],
+          levelId: level.id,
+          gap: 0.08,
+        }),
+      ).toContainEqual(
+        expect.objectContaining({
+          aId: sideboard.id,
+          bId: pendantLeft.id,
+          violation: 'overlap',
+        }),
+      )
+
+      // When moving parts are omitted/gated out (no emitted shape carries motionGroup despite jointGroups),
+      // vertical separation stays intact and the left pendant at 0.95 m clears the 0.75 m carcass.
+      const staticOnlySideboard: ProceduralItemNode = {
+        ...sideboard,
+        id: 'procedural-item_sideboard_zero_drawers',
+        recipe: {
+          ...sideboard.recipe,
+          version: 2 as const,
+          jointGroups: [
+            {
+              id: 'unused_lid_joint',
+              kind: 'slide' as const,
+              axis: 'y' as const,
+              distance: 0.5,
+            },
+          ],
+          parts: sideboard.recipe.parts.filter((part) => !('motion' in part && part.motion)),
+        },
+      }
+      expect(
+        findItemItemCollisions({
+          nodes: [level, ceiling, staticOnlySideboard, pendantLeft],
+          levelId: level.id,
+          gap: 0.08,
+        }),
+      ).toEqual([])
+
+      // Named-attachment pair with unproven procedural motion: at [2e16, 0, 2e16], the 20 m
+      // static base stays distinct in float64 (so collectOccupiedFootprints includes the child),
+      // while the 0.2 m sliding widget underflows below 1 ULP (collapsing convexHull2D to 1 point
+      // -> proceduralPieces === null -> hasUnprovenProceduralMotion === true). Disjoint pairs must
+      // NOT invent an overlap, while overlapping pairs still report measured boxReading.
+      const movingChildRecipe = {
+        ...overlapBlockRecipe,
+        version: 1 as const,
+        name: 'Sliding Widget',
+        parts: [
+          {
+            id: 'base',
+            label: 'Base',
+            count: 1,
+            shapes: [
+              {
+                id: 'base_box',
+                primitive: 'box' as const,
+                slot: 'wood',
+                size: [20, 0.2, 20],
+                position: [0, 0.1, 0],
+              },
+            ],
+          },
+          {
+            id: 'widget',
+            label: 'Widget',
+            count: 1,
+            motion: {
+              kind: 'slide' as const,
+              axis: 'x' as const,
+              distance: 0.1,
+              duration: 1,
+            },
+            shapes: [
+              {
+                id: 'body',
+                primitive: 'box' as const,
+                slot: 'wood',
+                size: [0.2, 0.2, 0.2],
+                position: [0, 0.3, 0],
+              },
+            ],
+          },
+        ],
+      }
+      const simpleHost = makeProcedural(
+        'procedural-item_simple_host',
+        level.id,
+        [0, 0, 0],
+        [0, 0, 0],
+        {
+          ...overlapBlockRecipe,
+          version: 1 as const,
+          name: 'Simple Table',
+          parts: [
+            {
+              id: 'top',
+              label: 'Top',
+              count: 1,
+              shapes: [
+                {
+                  id: 'top_box',
+                  primitive: 'box' as const,
+                  slot: 'wood',
+                  size: [20, 0.75, 20],
+                  position: [0, 0.375, 0],
+                },
+              ],
+            },
+          ],
+          surfaces: [{ id: 'top_surface', label: 'Top', position: [0, 0.75, 0], size: [20, 20] }],
+        },
+        {
+          children: ['procedural-item_unproven_far'],
+          attachments: { 'procedural-item_unproven_far': 'top_surface' },
+        },
+      )
+      const unprovenDisjointChild = makeProcedural(
+        'procedural-item_unproven_far',
+        simpleHost.id,
+        [2e16, 0, 2e16],
+        [0, 0, 0],
+        movingChildRecipe,
+      )
+      expect(
+        findItemItemCollisions({
+          nodes: [level, simpleHost, unprovenDisjointChild],
+          levelId: level.id,
+          gap: 0.08,
+        }),
+      ).toEqual([])
+
+      const colocatedHost: ProceduralItemNode = {
+        ...simpleHost,
+        position: [2e16, 0, 2e16],
+      }
+      const colocatedChild: ProceduralItemNode = {
+        ...unprovenDisjointChild,
+        position: [0, 0.75, 0],
+      }
+      const colocatedHits = findItemItemCollisions({
+        nodes: [level, colocatedHost, colocatedChild],
+        levelId: level.id,
+        gap: 0.08,
+      })
+      expect(colocatedHits).toHaveLength(1)
+      expect(colocatedHits[0]?.violation).toBe('overlap')
+      expect('overlapM' in (colocatedHits[0]?.reading ?? {})).toBe(true)
+    })
   })
 })

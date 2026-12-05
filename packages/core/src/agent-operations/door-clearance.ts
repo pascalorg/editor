@@ -10,7 +10,7 @@ import { getDoorOpeningSize } from '../lib/door-opening'
 
 import { isVehicleDoorType } from '../lib/door-operation'
 import { area, intersection } from '../lib/polygon-boolean'
-import type { Vec3 } from '../procedural-items/recipe'
+import { evaluateRecipe, type Vec3 } from '../procedural-items/recipe'
 import { boxCorners, rotateVector } from '../procedural-items/spatial'
 import { type AnyNode, getScaledDimensions } from '../schema'
 import { DEFAULT_WALL_THICKNESS } from '../systems/wall/wall-footprint'
@@ -220,7 +220,7 @@ export function itemNodePlanCorners(node: Extract<AnyNode, { type: 'item' }>): V
     node.position[0] + lx * Math.cos(yaw) + lz * Math.sin(yaw),
     node.position[2] - lx * Math.sin(yaw) + lz * Math.cos(yaw),
   ]
-  const bounds = node.source?.manifest.bounds
+  const bounds = node.source?.manifest?.bounds
   if (!bounds) {
     const [width, , depth] = node.asset.dimensions
     return [-width / 2, width / 2].flatMap((x) =>
@@ -240,16 +240,23 @@ export function itemNodePlanCorners(node: Extract<AnyNode, { type: 'item' }>): V
   })
 }
 
+export const PLANAR_ROTATION_EPSILON = 1e-6
+
+export function hasNonFloorItemAttachment(node: Extract<AnyNode, { type: 'item' }>): boolean {
+  const attach = node.asset?.attachTo
+  return (
+    attach === 'wall' ||
+    attach === 'wall-side' ||
+    attach === 'ceiling' ||
+    Boolean(node.roofSegmentId || node.roofFace || node.blockFaceId)
+  )
+}
+
 export function inspectItemPlanFootprint(
   node: Extract<AnyNode, { type: 'item' }>,
   options?: { floorOnly?: boolean },
 ): ItemFootprintInspection {
-  if (
-    options?.floorOnly &&
-    (node.asset.attachTo === 'wall' ||
-      node.asset.attachTo === 'wall-side' ||
-      node.asset.attachTo === 'ceiling')
-  ) {
+  if (options?.floorOnly && hasNonFloorItemAttachment(node)) {
     return { ok: false, reason: 'unsupported_attachment' }
   }
 
@@ -264,14 +271,17 @@ export function inspectItemPlanFootprint(
     return { ok: false, reason: 'non_finite_position' }
   }
 
-  const rotation = Array.isArray(node.rotation) ? node.rotation : [0, 0, 0]
-  const rotationX = rotation[0] ?? Number.NaN
-  const rotationY = rotation[1] ?? Number.NaN
-  const rotationZ = rotation[2] ?? Number.NaN
+  if (!Array.isArray(node.rotation) || node.rotation.length !== 3) {
+    return { ok: false, reason: 'non_finite_rotation' }
+  }
+  const [rotationX, rotationY, rotationZ] = node.rotation
   if (!(Number.isFinite(rotationX) && Number.isFinite(rotationY) && Number.isFinite(rotationZ))) {
     return { ok: false, reason: 'non_finite_rotation' }
   }
-  if (Math.abs(rotationX) > 1e-6 || Math.abs(rotationZ) > 1e-6) {
+  if (
+    Math.abs(rotationX) > PLANAR_ROTATION_EPSILON ||
+    Math.abs(rotationZ) > PLANAR_ROTATION_EPSILON
+  ) {
     return { ok: false, reason: 'non_planar_rotation' }
   }
 
@@ -315,6 +325,134 @@ export function inspectItemPlanFootprint(
 
   const aabb = itemNodePlanAabb(node)
   if (!aabb) return { ok: false, reason: 'non_finite_dimensions' }
+  return {
+    ok: true,
+    aabb,
+    sourceDimensions: [width, height, depth],
+    effectiveDimensions,
+    rotationY,
+  }
+}
+
+export function proceduralNodePlanCorners(
+  node: Extract<AnyNode, { type: 'procedural-item' }>,
+  preEvaluated?: ReturnType<typeof evaluateRecipe>,
+): Vec2[] | null {
+  if (!Array.isArray(node.recipe?.parts)) return null
+  if (!Array.isArray(node.position) || !Array.isArray(node.rotation)) return null
+  const [px, py, pz] = node.position
+  const [rx, yaw, rz] = node.rotation
+  if (![px, py, pz, rx, yaw, rz].every(Number.isFinite)) return null
+  let evaluated = preEvaluated
+  if (!evaluated) {
+    try {
+      evaluated = evaluateRecipe(node.recipe, node.parameters)
+    } catch {
+      return null
+    }
+  }
+  const extent = evaluated.reach ?? evaluated
+  const [width, height, depth] = evaluated.dimensions
+  if (
+    ![width, height, depth, ...extent.min, ...extent.max].every(Number.isFinite) ||
+    width <= 0 ||
+    depth <= 0
+  ) {
+    return null
+  }
+  const cos = Math.cos(yaw)
+  const sin = Math.sin(yaw)
+  const place = (lx: number, lz: number): Vec2 => [
+    px + lx * cos + lz * sin,
+    pz - lx * sin + lz * cos,
+  ]
+  return [
+    place(extent.min[0], extent.min[2]),
+    place(extent.max[0], extent.min[2]),
+    place(extent.max[0], extent.max[2]),
+    place(extent.min[0], extent.max[2]),
+  ]
+}
+
+export function proceduralNodePlanAabb(
+  node: AnyNode,
+  preEvaluated?: ReturnType<typeof evaluateRecipe>,
+): PlanAabb | null {
+  if (node.type !== 'procedural-item') return null
+  const corners = proceduralNodePlanCorners(node, preEvaluated)
+  if (!corners?.every((corner) => corner.every(Number.isFinite))) return null
+  return {
+    minX: Math.min(...corners.map(([x]) => x)),
+    maxX: Math.max(...corners.map(([x]) => x)),
+    minZ: Math.min(...corners.map(([, z]) => z)),
+    maxZ: Math.max(...corners.map(([, z]) => z)),
+  }
+}
+
+export function inspectProceduralItemPlanFootprint(
+  node: Extract<AnyNode, { type: 'procedural-item' }>,
+  _options?: { floorOnly?: boolean },
+): ItemFootprintInspection {
+  const attach = node.recipe?.mounting?.attachTo
+  if (node.wallId || (attach != null && (attach as string) !== 'floor')) {
+    return { ok: false, reason: 'unsupported_attachment' }
+  }
+
+  const position = node.position
+  if (!Array.isArray(position)) {
+    return { ok: false, reason: 'non_finite_position' }
+  }
+  const [x, y, z] = position
+  if (!(Number.isFinite(x) && Number.isFinite(y) && Number.isFinite(z))) {
+    return { ok: false, reason: 'non_finite_position' }
+  }
+
+  if (!Array.isArray(node.rotation) || node.rotation.length !== 3) {
+    return { ok: false, reason: 'non_finite_rotation' }
+  }
+  const [rotationX, rotationY, rotationZ] = node.rotation
+  if (!(Number.isFinite(rotationX) && Number.isFinite(rotationY) && Number.isFinite(rotationZ))) {
+    return { ok: false, reason: 'non_finite_rotation' }
+  }
+  if (
+    Math.abs(rotationX) > PLANAR_ROTATION_EPSILON ||
+    Math.abs(rotationZ) > PLANAR_ROTATION_EPSILON
+  ) {
+    return { ok: false, reason: 'non_planar_rotation' }
+  }
+
+  if (!Array.isArray(node.recipe?.parts)) {
+    return { ok: false, reason: 'missing_dimensions' }
+  }
+  let evaluated: ReturnType<typeof evaluateRecipe>
+  try {
+    evaluated = evaluateRecipe(node.recipe, node.parameters)
+  } catch {
+    return { ok: false, reason: 'missing_dimensions' }
+  }
+
+  const [width, height, depth] = evaluated.dimensions
+  if (![width, height, depth, ...evaluated.min, ...evaluated.max].every(Number.isFinite)) {
+    return { ok: false, reason: 'non_finite_dimensions' }
+  }
+  if (width <= 0 || depth <= 0) {
+    return { ok: false, reason: 'non_positive_plan_dimensions' }
+  }
+
+  const aabb = proceduralNodePlanAabb(node, evaluated)
+  if (!aabb) return { ok: false, reason: 'non_finite_dimensions' }
+  const extent = evaluated.reach ?? evaluated
+  const effectiveDimensions: [number, number, number] = [
+    extent.max[0] - extent.min[0],
+    extent.max[1] - extent.min[1],
+    extent.max[2] - extent.min[2],
+  ]
+  if (!effectiveDimensions.every(Number.isFinite)) {
+    return { ok: false, reason: 'non_finite_dimensions' }
+  }
+  if (effectiveDimensions[0] <= 0 || effectiveDimensions[2] <= 0) {
+    return { ok: false, reason: 'non_positive_plan_dimensions' }
+  }
   return {
     ok: true,
     aabb,
@@ -610,7 +748,7 @@ export function findBlockedDoors(args: {
 
     const aabb = itemPlanAabbInLevel(node, byId)
     if (!aabb) continue
-    const heights = args.heightsOf?.(node) ?? itemLevelHeightRange(node, byId)
+    const heights = args.heightsOf ? args.heightsOf(node) : itemLevelHeightRange(node, byId)
     const solids = args.solidsOf?.(node) ?? null
 
     const vehicle = isVehicle(node)
