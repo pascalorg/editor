@@ -1,7 +1,7 @@
 import { sceneRegistry, subscribeSceneCommits, useScene } from '@pascal-app/core'
 import { useFrame, useThree } from '@react-three/fiber'
 import { useEffect, useRef } from 'react'
-import { Vector3 } from 'three'
+import { Object3D, Vector3 } from 'three'
 import { readCompilerCensus } from '../../lib/compiler-census'
 import { readFrameDemand } from '../../lib/frame-demand'
 import {
@@ -279,8 +279,10 @@ export const PerfMonitor = () => {
         const object = sceneRegistry.nodes.get(nodeId)
         if (!object) return null
         const { camera, size } = getThree()
-        const v = new Vector3()
-        object.getWorldPosition(v)
+        // The probe must not change what it measures: a compiled stand-in's own
+        // updateWorldMatrix materializes a proxy per part, which later frames then pay for.
+        Object3D.prototype.updateWorldMatrix.call(object, true, false)
+        const v = new Vector3().setFromMatrixPosition(object.matrixWorld)
         v.project(camera)
         return {
           x: ((v.x + 1) / 2) * size.width,
@@ -292,7 +294,7 @@ export const PerfMonitor = () => {
       nodeMatrixWorld(nodeId: string): number[] | null {
         const object = sceneRegistry.nodes.get(nodeId)
         if (!object) return null
-        object.updateWorldMatrix(true, false)
+        Object3D.prototype.updateWorldMatrix.call(object, true, false)
         return object.matrixWorld.toArray()
       },
     }

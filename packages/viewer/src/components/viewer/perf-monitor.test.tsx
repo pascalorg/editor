@@ -1,6 +1,9 @@
 import { afterEach, beforeEach, expect, test } from 'bun:test'
-import { resetSceneHistoryPauseDepth, useScene } from '@pascal-app/core'
+import { resetSceneHistoryPauseDepth, sceneRegistry, useScene } from '@pascal-app/core'
+import type { PlainMeshPart } from '@pascal-app/core/geometry'
 import { create } from '@react-three/test-renderer'
+import { BoxGeometry, Group, Matrix4, MeshStandardMaterial } from 'three'
+import { RenderCompiler } from '../../engine/compiler/render-compiler'
 import {
   type GpuWorkCounters,
   installGpuWorkCounters,
@@ -70,6 +73,63 @@ test('the ?perf probe exposes history, selection, gpuWork and actionReceipts whi
   } finally {
     await renderer.unmount()
     expect((globalThis as { __pascalPerf?: Probe }).__pascalPerf).toBeUndefined()
+    if (!hadWindow) delete (globalThis as { window?: unknown }).window
+  }
+})
+
+test('probing a compiled element projects it without materializing it', async () => {
+  const hadWindow = 'window' in globalThis
+  if (!hadWindow) (globalThis as { window?: unknown }).window = globalThis
+  const revision = { epoch: 'test', sequence: 1 }
+  const compiler = new RenderCompiler(new Group())
+  compiler.connectRegistry(sceneRegistry)
+  compiler.expectRevision(revision)
+  const box = new BoxGeometry()
+  const material = new MeshStandardMaterial()
+  const part: PlainMeshPart = {
+    partId: 'box',
+    materialSlot: 'body',
+    positions: box.attributes.position!.array as Float32Array,
+    normals: box.attributes.normal!.array as Float32Array,
+    indices: box.index!.array as Uint16Array,
+    bounds: [-0.5, -0.5, -0.5, 0.5, 0.5, 0.5],
+  }
+  compiler.apply({
+    revision,
+    upsert: [
+      {
+        key: 'element_probe#0/body',
+        address: 'element_probe#0/body',
+        nodeId: 'element_probe',
+        storeyId: 'level_probe',
+        part,
+        geometryHash: 'box',
+        material,
+        matrix: new Matrix4().makeTranslation(1, 0, 0),
+      },
+    ],
+  })
+  const standIn = compiler.standIns.get('element_probe')!
+  standIn.position.set(2, 0, 0)
+  standIn.updateMatrix()
+  const renderer = await create(<PerfMonitor />)
+  try {
+    const probe = (
+      globalThis as {
+        __pascalPerf?: {
+          projectNode: (id: string) => unknown
+          nodeMatrixWorld: (id: string) => number[] | null
+        }
+      }
+    ).__pascalPerf!
+    expect(probe.projectNode('element_probe')).not.toBeNull()
+    expect(probe.nodeMatrixWorld('element_probe')![12]).toBe(2)
+    expect(standIn.children).toHaveLength(0)
+  } finally {
+    await renderer.unmount()
+    compiler.clear()
+    sceneRegistry.clear()
+    material.dispose()
     if (!hadWindow) delete (globalThis as { window?: unknown }).window
   }
 })
