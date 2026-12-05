@@ -108,3 +108,15 @@ test('pending perf work holds on-demand frames only until its owners finish', ()
   pending.set(false); await Promise.resolve();
   assert(!areViewerFramesHeld(), 'completed work kept frames alive');
 `))
+
+test('production scene work also holds performance receipts until it finishes', () =>
+  runPerf(`
+  const pending = work.pendingSceneWork('wall-treatment-levels');
+  pending.set(true);
+  pending.set(true);
+  assert(work.scenePendingWork.size === 1, 'scene work must be idempotent');
+  assert(work.perfPendingWork.sources().includes('wall-treatment-levels'), 'treatment missing from performance work');
+  pending.set(false);
+  assert(work.scenePendingWork.size === 0, 'scene work did not release');
+  assert(!work.perfPendingWork.sources().includes('wall-treatment-levels'), 'performance work did not release');
+`))

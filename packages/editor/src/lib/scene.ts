@@ -4,12 +4,14 @@ import {
   type AnyNodeId,
   clearSceneHistory,
   getSceneDocument,
+  hasSceneHistoryDrafts,
   materializeRegisteredNodeDefaults,
   nodeRegistry,
   resolveLevelId,
   sceneRegistry,
   useScene,
 } from '@pascal-app/core'
+import { loadSceneProgressively } from '@pascal-app/core/document'
 import { useViewer } from '@pascal-app/viewer'
 import useEditor, {
   editorUiStateOnOpen,
@@ -39,6 +41,11 @@ export function getSavedSceneDocument() {
   const placing =
     scope.kind === 'placing' && scope.driver === 'move-tool' ? [scope.nodeId as AnyNodeId] : []
   return getSceneDocument(placing)
+}
+
+export function hasSaveDrafts(): boolean {
+  const { scope } = useInteractionScope.getState()
+  return hasSceneHistoryDrafts() || (scope.kind === 'placing' && scope.driver === 'move-tool')
 }
 
 type PersistedSelectionPath = {
@@ -402,7 +409,10 @@ export function applySceneGraphToEditor(sceneGraph?: SceneGraph | null) {
       })
   } else {
     useScene.getState().clearScene()
-    useScene.getState().setInstalledPlugins(defaultInstalledPlugins, { explicit: false })
+    useScene.setState({
+      installedPlugins: defaultInstalledPlugins,
+      hasExplicitPluginInstallState: false,
+    })
   }
 
   // The loaded scene is the undo floor. Loading records history entries of
@@ -412,6 +422,51 @@ export function applySceneGraphToEditor(sceneGraph?: SceneGraph | null) {
   clearSceneHistory()
 
   syncEditorSelectionFromCurrentScene()
+}
+
+/** Publish a coherent active level before hydrating the remaining geometry. */
+export async function applySceneGraphToEditorChunked(
+  sceneGraph: SceneGraph | string | null,
+  signal?: AbortSignal,
+  onStage?: () => void,
+) {
+  signal?.throwIfAborted()
+  if (typeof sceneGraph !== 'string' && !hasUsableSceneGraph(sceneGraph)) {
+    applySceneGraphToEditor(sceneGraph)
+    return
+  }
+  const activeLevel = readPersistedSelection()?.levelId ?? undefined
+  await loadSceneProgressively(useScene.document, sceneGraph, {
+    signal,
+    activeLevel,
+    defaultInstalledPlugins: editorHostPanelRegistry.getDefaultInstalledPluginIds(),
+    prepareNodes: materializeRegisteredNodeDefaults,
+    onStage: async () => {
+      const state = useScene.getState()
+      const start = performance.now()
+      let taskStart = start
+      for (const node of useScene.document.query({})) {
+        state.markDirty(node.id)
+        if (performance.now() - taskStart < 4) continue
+        await new Promise<void>((resolve) => setTimeout(resolve, 0))
+        signal?.throwIfAborted()
+        taskStart = performance.now()
+      }
+      useScene.setState({ hydrationId: {}, hydrationToken: {} })
+      clearSceneHistory()
+      syncEditorSelectionFromCurrentScene()
+      onStage?.()
+    },
+  })
+  if (!hasUsableSceneGraph(useScene.document.snapshot())) applySceneGraphToEditor(null)
+}
+
+export function loadSceneTextFromLocalStorage(): string | null {
+  try {
+    return localStorage.getItem(LOCAL_STORAGE_KEY)
+  } catch {
+    return null
+  }
 }
 
 const LOCAL_STORAGE_KEY = 'pascal-editor-scene'

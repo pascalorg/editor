@@ -70,6 +70,24 @@ if (PERF_OVERLAY_ENABLED) {
   })
 }
 
+/** Readiness work is tracked in production as well as in performance captures. */
+export const scenePendingWork = new PendingWorkRegistry()
+
+export function pendingSceneWork(source: string) {
+  const perf = pendingPerfWork(source)
+  let finish: (() => void) | undefined
+  return {
+    set(pending: boolean) {
+      if (pending) finish ??= scenePendingWork.begin(source)
+      else {
+        finish?.()
+        finish = undefined
+      }
+      perf.set(pending)
+    },
+  }
+}
+
 /** An idempotent pending flag owned by one mounted producer. No work outside ?perf. */
 export function pendingPerfWork(source: string, { frames = true }: { frames?: boolean } = {}) {
   if (!PERF_OVERLAY_ENABLED) return idlePendingWork

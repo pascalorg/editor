@@ -73,6 +73,30 @@ export class DocumentIndexes {
         add(this.memberships, id, after.id)
       }
   }
+  /** Initial hydration has no prior memberships or descendants to invalidate. */
+  *hydrateLevels(): Generator<void> {
+    for (const id of this.nodes.keys()) {
+      let current = this.nodes.get(id)
+      const seen = new Set<AnyNodeId>()
+      let level: AnyNodeId | null = null
+      while (current && !seen.has(current.id)) {
+        if (current.type === 'level') {
+          level = current.id
+          break
+        }
+        if (this.levelOf.has(current.id)) {
+          level = this.levelOf.get(current.id)!
+          break
+        }
+        seen.add(current.id)
+        current = this.nodes.get(current.parentId as AnyNodeId)
+      }
+      this.levelOf.set(id, level)
+      add(this.level, level, id)
+      yield
+    }
+    this.dirtyLevels.clear()
+  }
   flushLevels(): void {
     const visited = new Set<AnyNodeId>()
     const visit = (id: AnyNodeId, inherited: AnyNodeId | null) => {

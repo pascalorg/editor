@@ -11,6 +11,7 @@ import {
   useScene,
 } from '@pascal-app/core'
 import {
+  createBatchSettleWindow,
   familyForNode,
   getPendingWallRebuildCount,
   isIsolationActive,
@@ -66,6 +67,8 @@ const store = new NodeBatchStore(
  * priority 5 so unchanged rebuilds and unmoved hosts never release instances.
  */
 const dirtyCheckNodes = new Set<string>()
+// A mark is new work only when it first appears, its node changes, or a system consumes it.
+const observedDirtyNodes = new Map<AnyNodeId, AnyNode>()
 /** Unconditional releases from interactions, rebuild notifications and composite-host cascades. */
 const forcedChangedNodes = new Set<string>()
 /** Transform, visibility and material-slot signature captured when each node joined its batch. */
@@ -119,7 +122,7 @@ function nodeBatchState(node: AnyNode | undefined): string {
 }
 /** Scene containers: their children are organised under them, not carried by them. */
 const CONTAINER_TYPES = new Set(['level', 'building', 'site'])
-const surfaceLevelReadyAt = new Map<string, number>()
+const pendingSurfaceLevels = new Set<string>()
 const staleNodes = new Set<string>()
 /**
  * Members whose wave joined only part of their meshes (the rest fell under
@@ -187,13 +190,15 @@ function appearanceChanged(): boolean {
 }
 
 export function resetNodeBatchState() {
+  settleWindow.drained()
   visibilityFamily = undefined
   visibilityNodes = undefined
   releaseAll()
   dirtyCheckNodes.clear()
+  observedDirtyNodes.clear()
   forcedChangedNodes.clear()
   nodeStateByNode.clear()
-  surfaceLevelReadyAt.clear()
+  pendingSurfaceLevels.clear()
   staleNodes.clear()
   partialNodes.clear()
   leftoverNodes.clear()
@@ -288,6 +293,14 @@ export function subscribeBatchInteractions(invalidate: () => void): () => void {
     ) {
       updateBatchVisibility()
       invalidate()
+    } else if (
+      state.selection.selectedIds !== previous.selection.selectedIds ||
+      state.previewSelectedIds !== previous.previewSelectedIds ||
+      state.externalSelectedIds !== previous.externalSelectedIds ||
+      state.hoveredId !== previous.hoveredId
+    ) {
+      // What tints a node changed: a node deferred for its tint may batch again.
+      invalidate()
     }
   })
   const unsubscribeTransforms = useLiveTransforms.subscribe((state, previous) => {
@@ -297,6 +310,10 @@ export function subscribeBatchInteractions(invalidate: () => void): () => void {
     for (const nodeId of previous.transforms.keys()) {
       if (!state.transforms.has(nodeId)) changed(nodeId)
     }
+  })
+  // A live override on a host tints what it carries; its end may batch them again.
+  const unsubscribeOverrides = useLiveNodeOverrides.subscribe((state, previous) => {
+    if (state.overrides !== previous.overrides) invalidate()
   })
   const unsubscribePreviews = subscribeSlotPaintPreviews(changed)
   const unsubscribeReleases = subscribeBatchReleases(changed)
@@ -309,6 +326,7 @@ export function subscribeBatchInteractions(invalidate: () => void): () => void {
   return () => {
     unsubscribeFamily()
     unsubscribeTransforms()
+    unsubscribeOverrides()
     unsubscribePreviews()
     unsubscribeReleases()
     unsubscribeRebuilds()
@@ -322,7 +340,8 @@ export function captureChangedNodes() {
   const nodes = useScene.getState().nodes
   for (const id of dirty) {
     const node = nodes[id]
-    if (!node) continue
+    if (!node || observedDirtyNodes.get(id) === node) continue
+    observedDirtyNodes.set(id, node)
     if (batchableConfig(node)) dirtyCheckNodes.add(id as string)
     // The host edit may move what it carries in level space; their own marks may never come. A
     // level, building or site carries nothing that way: its child list is bookkeeping (it changes
@@ -351,32 +370,49 @@ export function runBatchFrame(
         succeeded &&
           !batchingSuspended &&
           (perfEmptyPending ||
-            surfaceLevelReadyAt.size > 0 ||
+            pendingSurfaceLevels.size > 0 ||
             [...staleNodes].some((id) => !perfTinted.has(id) && !isSlotPaintPreviewActive(id))),
       )
   }
+}
+
+const settleWindow = createBatchSettleWindow(NODE_BATCH_SETTLE_MS)
+
+function batchSettleMs(): number {
+  return settleWindow.delay(
+    useViewer.getState().inputDragging ||
+      useLiveNodeOverrides.getState().overrides.size > 0 ||
+      useLiveTransforms.getState().transforms.size > 0,
+  )
 }
 
 function runBatchFrameImpl(
   invalidate: () => void,
   wakeRef: { current: ReturnType<typeof setTimeout> | null },
 ) {
+  // A frame consumes the previous wake, even when only event-deferred nodes remain.
+  if (wakeRef.current) clearTimeout(wakeRef.current)
+  wakeRef.current = null
   try {
     processBatchFrame(invalidate, wakeRef)
   } finally {
     updateBatchVisibility()
     store.flushReleases()
+    const settleMs = batchSettleMs()
     const emptyPending = store.pruneEmpty(
       performance.now(),
-      new Set(surfaceLevelReadyAt.keys()),
-      staleNodes.size > 0 ? lastNodeChangeAtMs + NODE_BATCH_SETTLE_MS : 0,
+      pendingSurfaceLevels,
+      staleNodes.size > 0 ? lastNodeChangeAtMs + Math.max(20, settleMs) : 0,
+      settleMs,
     )
     if (PERF_OVERLAY_ENABLED) perfEmptyPending = emptyPending
+    if (!emptyPending && staleNodes.size === 0 && pendingSurfaceLevels.size === 0)
+      settleWindow.drained()
     if (emptyPending && !wakeRef.current) {
       wakeRef.current = setTimeout(() => {
         wakeRef.current = null
         invalidate()
-      }, NODE_BATCH_SETTLE_MS + 20)
+      }, settleMs + 20)
     }
     publishBatchStats()
   }
@@ -387,19 +423,16 @@ function processBatchFrame(
   wakeRef: { current: ReturnType<typeof setTimeout> | null },
 ) {
   const nodeIds = getBatchableNodeIds()
-  const frameNow = performance.now()
   const sceneNodes = useScene.getState().nodes
   const draggingLevels = new Set<string>()
   for (const id of useLiveNodeOverrides.getState().overrides.keys()) {
     const node = sceneNodes[id as AnyNodeId]
     if (node?.type === 'wall' && node.parentId) draggingLevels.add(node.parentId)
   }
-  for (const level of draggingLevels) surfaceLevelReadyAt.set(level, Infinity)
+  for (const level of draggingLevels) pendingSurfaceLevels.add(level)
   const wallsPending = getPendingWallRebuildCount() > 0
-  for (const [level, readyAt] of surfaceLevelReadyAt) {
-    if (draggingLevels.has(level) || wallsPending) surfaceLevelReadyAt.set(level, Infinity)
-    else if (readyAt === Infinity) surfaceLevelReadyAt.set(level, frameNow + NODE_BATCH_SETTLE_MS)
-    else if (frameNow >= readyAt) surfaceLevelReadyAt.delete(level)
+  for (const level of pendingSurfaceLevels) {
+    if (!draggingLevels.has(level) && !wallsPending) pendingSurfaceLevels.delete(level)
   }
 
   let changed = forcedChangedNodes.size > 0
@@ -420,6 +453,9 @@ function processBatchFrame(
   forcedChangedNodes.clear()
 
   const currentDirty = useScene.getState().dirtyNodes
+  for (const id of observedDirtyNodes.keys()) {
+    if (!currentDirty.has(id)) observedDirtyNodes.delete(id)
+  }
   if (dirtyCheckNodes.size > 0) {
     const deferredChecks: string[] = []
     for (const nodeId of dirtyCheckNodes) {
@@ -582,13 +618,16 @@ function processBatchFrame(
   if (changed) lastNodeChangeAtMs = now
   if (staleNodes.size === 0) return
 
-  const settled = !changed && now - lastNodeChangeAtMs >= NODE_BATCH_SETTLE_MS
+  const settleMs = batchSettleMs()
+  const settled = !changed && now - lastNodeChangeAtMs >= settleMs
   if (!settled) {
-    if (wakeRef.current) clearTimeout(wakeRef.current)
-    wakeRef.current = setTimeout(() => {
-      wakeRef.current = null
-      invalidate()
-    }, NODE_BATCH_SETTLE_MS + 20)
+    wakeRef.current = setTimeout(
+      () => {
+        wakeRef.current = null
+        invalidate()
+      },
+      Math.max(0, lastNodeChangeAtMs + settleMs - now) + 20,
+    )
     return
   }
 
@@ -606,11 +645,11 @@ function processBatchFrame(
     const node = sceneNodes[nodeId as AnyNodeId]
     // Overrides defer like tint/dirt — an in-flight gesture ends with a
     // commit whose mark re-offers the node; dropping it here would strand it.
+    const lit = tinted.has(nodeId)
     if (
       (node &&
         batchableConfig(node)?.waitsForWalls &&
-        (wallsPending || surfaceLevelReadyAt.has(node.parentId ?? ''))) ||
-      tinted.has(nodeId) ||
+        (wallsPending || pendingSurfaceLevels.has(node.parentId ?? ''))) ||
       dirty.has(nodeId as AnyNodeId) ||
       // Still growing in from a construction reveal: its transform moves every frame.
       isNodeRevealing(nodeId) ||
@@ -633,6 +672,13 @@ function processBatchFrame(
       useLiveTransforms.getState().get(nodeId) !== undefined ||
       isSlotPaintPreviewActive(nodeId)
     ) {
+      deferred.add(nodeId)
+      continue
+    }
+    if (lit) {
+      // A tint lifts with a selection, hover or gesture change, which wakes the batch frame
+      // (`subscribeBatchInteractions`). Polling for it kept frames running for as long as a
+      // node stayed selected, and starved the work that settles an edit.
       deferred.add(nodeId)
       continue
     }
@@ -677,12 +723,13 @@ function processBatchFrame(
   // A new leftover may be the bucket-mate its peers were missing — re-offer
   // the whole set together next wave.
   if (newLeftovers) for (const nodeId of leftoverNodes) staleNodes.add(nodeId)
-  if (deferred.size > 0) {
-    if (wakeRef.current) clearTimeout(wakeRef.current)
+  // Only a new bucket-mate needs another wave. Interaction changes and rebuilds wake
+  // deferred nodes themselves; polling them would keep stationary previews and stuck marks alive.
+  if (newLeftovers) {
     wakeRef.current = setTimeout(() => {
       wakeRef.current = null
       invalidate()
-    }, NODE_BATCH_SETTLE_MS + 20)
+    }, settleMs + 20)
   }
 }
 
@@ -725,12 +772,19 @@ const NodeBatchSystemActive = () => {
       store.disposeAll()
       revealAllBatchedHolds()
       lastNodeChangeAtMs = performance.now()
+      // A capture runs outside the frame loop, often on a resting engine: wake it once the
+      // settle window passes, or the released nodes stay unbatched (and stale) indefinitely.
+      if (wakeRef.current) clearTimeout(wakeRef.current)
+      wakeRef.current = setTimeout(() => {
+        wakeRef.current = null
+        invalidate()
+      }, batchSettleMs() + 20)
     }
     emitter.on('thumbnail:before-capture', restoreForCapture)
     return () => {
       emitter.off('thumbnail:before-capture', restoreForCapture)
     }
-  }, [])
+  }, [invalidate])
 
   // Scripted-probe hook, ?perf sessions only (mirrors __pascalPerf).
   useEffect(() => {

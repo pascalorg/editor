@@ -9,6 +9,18 @@ import { ItemNode } from './schema'
 
 export const itemRenderDefinition: NodeRenderDefinition<typeof ItemNode> & { kind: 'item' } = {
   kind: 'item',
+  compiledAsset: {
+    eligible: (node) =>
+      !node.metadata?.isTransient &&
+      !node.source &&
+      !node.asset.interactive &&
+      !node.asset.attachTo &&
+      !node.wallId &&
+      !node.roofSegmentId &&
+      !node.blockFaceId &&
+      !node.children.length,
+    load: async (node, ctx) => (await import('./renderer')).loadCompiledItem(node, ctx),
+  },
   extensions: { 'pascal:viewer': { family: 'items' } },
   schemaVersion: 2,
   schema: ItemNode,

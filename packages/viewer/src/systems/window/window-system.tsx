@@ -12,6 +12,7 @@ import {
   subscribeLibraryMaterials,
   useInteractive,
   useLiveNodeOverrides,
+  useLiveTransforms,
   useScene,
   type WallNode,
   type WindowNode,
@@ -20,6 +21,8 @@ import { useFrame } from '@react-three/fiber'
 import { useEffect, useRef } from 'react'
 import * as THREE from 'three'
 import { disposeObject3DResources } from '../../lib/dispose-object3d'
+import { frameWorkStartedAt } from '../../lib/frame-work'
+import { isWorkerGeometryPending, readWorkerGeometry } from '../../lib/geometry-workers'
 import { registerMaterialCacheCleanup } from '../../lib/materials'
 import { timeSpan } from '../../lib/perf-tracks'
 import { type PlainGeometryAppearance, plainGeometryToObject3D } from '../../lib/plain-geometry'
@@ -57,7 +60,7 @@ hitboxMaterial.userData.__pascalCachedMaterial = true
 
 const MAX_WINDOW_REBUILDS_PER_FRAME = 16
 const WINDOW_PROGRESSIVE_DIRTY_THRESHOLD = MAX_WINDOW_REBUILDS_PER_FRAME
-const WINDOW_PROGRESSIVE_TIME_BUDGET_MS = 8
+const WINDOW_PROGRESSIVE_TIME_BUDGET_MS = 6
 
 // Transient rebuild requests from WindowAnimationSystem for windows whose type
 // has no direct pose path: drained every frame. Deliberately not dirtyNodes —
@@ -299,8 +302,9 @@ export const WindowSystem = () => {
     }
 
     const useProgressiveWindowRebuilds = dirtyWindowIds.length > WINDOW_PROGRESSIVE_DIRTY_THRESHOLD
-    const frameStartedAt = performance.now()
+    const frameStartedAt = frameWorkStartedAt()
     let rebuiltWindowsThisFrame = 0
+    let attemptedWindowsThisFrame = 0
 
     for (const id of dirtyWindowIds) {
       if (useProgressiveWindowRebuilds) {
@@ -308,7 +312,7 @@ export const WindowSystem = () => {
           break
         }
         if (
-          rebuiltWindowsThisFrame > 0 &&
+          attemptedWindowsThisFrame > 0 &&
           performance.now() - frameStartedAt >= WINDOW_PROGRESSIVE_TIME_BUDGET_MS
         ) {
           break
@@ -325,6 +329,7 @@ export const WindowSystem = () => {
       // rebuild reflects the in-flight drag without zustand churn.
       const geometryDirty = dirtyNodes.has(id)
       const effectiveNode = getEffectiveNode(node as WindowNode)
+      attemptedWindowsThisFrame++
       const built = timeSpan('window', () => updateWindowMesh(effectiveNode, mesh, appearance), {
         properties: [['node', id]],
       })
@@ -359,11 +364,34 @@ export function updateWindowMesh(
   mesh: THREE.Mesh,
   appearance: PlainGeometryAppearance = currentWindowAppearance(),
 ): boolean {
+  if (rawNode === useScene.document.get(rawNode.id) && isWorkerGeometryPending(rawNode.id))
+    return false
   const roomShape = nodeGeometryChanged(rawNode, roomNodes.get(mesh), 'structure')
-  roomNodes.set(mesh, rawNode)
   const nodes = useScene.document.view().nodes
   const parent = rawNode.parentId ? nodes[rawNode.parentId as AnyNodeId] : undefined
   const wall = parent?.type === 'wall' ? getEffectiveNode(parent as WallNode) : undefined
+  const operationState = getWindowRenderOpenAmount(rawNode)
+  const shutterOpen = getWindowRenderShutterAmount(rawNode, 'shutterOpen')
+  const rollerShutterOpen = getWindowRenderShutterAmount(rawNode, 'rollerShutterOpen')
+  const prepared =
+    !rawNode.source &&
+    !mesh.userData.__windowStaticKey &&
+    rawNode === useScene.document.get(rawNode.id) &&
+    !useLiveNodeOverrides.getState().overrides.size &&
+    !useLiveTransforms.getState().transforms.size
+      ? readWorkerGeometry(
+          rawNode.id,
+          `prepare:${operationState}:${shutterOpen}:${rollerShutterOpen}`,
+          {
+            kind: 'prepare-opening',
+            nodeId: rawNode.id,
+            operationState,
+            shutterOpen,
+            rollerShutterOpen,
+          },
+        )
+      : undefined
+  if (prepared === 'pending') return false
   const wallThickness = wall ? getWallThickness(wall) : DEFAULT_WALL_THICKNESS
   const frameDepth = resolveOpeningFrameDepth(rawNode, wallThickness)
 
@@ -378,7 +406,8 @@ export function updateWindowMesh(
 
   // Sync transform from node (React may lag behind the system by a frame during drag)
   const placement =
-    wall && !rawNode.roofSegmentId ? getOpeningWallPlacement(wall, rawNode, nodes) : rawNode
+    prepared?.opening?.placement ??
+    (wall && !rawNode.roofSegmentId ? getOpeningWallPlacement(wall, rawNode, nodes) : rawNode)
   mesh.position.set(...placement.position)
   mesh.rotation.set(...placement.rotation)
 
@@ -395,16 +424,14 @@ export function updateWindowMesh(
     return settleScriptedOpening(mesh)
   }
 
-  const operationState = getWindowRenderOpenAmount(rawNode)
-  const shutterOpen = getWindowRenderShutterAmount(rawNode, 'shutterOpen')
-  const rollerShutterOpen = getWindowRenderShutterAmount(rawNode, 'rollerShutterOpen')
-
-  const deps = resolveWindowGeometryDependencies(rawNode, nodes, {
-    effectiveNode: getEffectiveNode,
-    operationState,
-    shutterOpen,
-    rollerShutterOpen,
-  })
+  const deps =
+    prepared?.opening?.deps ??
+    resolveWindowGeometryDependencies(rawNode, nodes, {
+      effectiveNode: getEffectiveNode,
+      operationState,
+      shutterOpen,
+      rollerShutterOpen,
+    })
   mesh.userData[FUSED_CORNER_SIDE] = deps.fusedCornerSide ?? 0
   mesh.userData.windowExteriorSign = deps.exteriorSign ?? 1
 
@@ -439,13 +466,25 @@ export function updateWindowMesh(
     }
   }
 
-  const result = buildPlainWindowGeometry({
-    node: rawNode,
-    deps: deps as never,
-    // i18n-ignore: geometry detail level, not display copy
-    detail: 'high',
-    depsVersion: 'live',
-  })
+  const workerResult =
+    prepared ??
+    readWorkerGeometry(rawNode.id, `${staticKey}|${poseKey}`, {
+      kind: 'opening',
+      nodeId: rawNode.id,
+      override: rawNode,
+      deps,
+    })
+  if (workerResult === 'pending') return false
+  roomNodes.set(mesh, rawNode)
+  const result =
+    workerResult?.result ??
+    buildPlainWindowGeometry({
+      node: rawNode,
+      deps: deps as never,
+      // i18n-ignore: geometry detail level, not display copy
+      detail: 'high',
+      depsVersion: 'live',
+    })
 
   if (
     mesh.userData.__windowGeometryHash !== result.geometryHash ||

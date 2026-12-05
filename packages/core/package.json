@@ -146,6 +146,11 @@
       "import": "./dist/document/index.js",
       "default": "./dist/document/index.js"
     },
+    "./worker-scope": {
+      "types": "./dist/document/worker-scope.d.ts",
+      "import": "./dist/document/worker-scope.js",
+      "default": "./dist/document/worker-scope.js"
+    },
     "./runtime": {
       "types": "./dist/runtime/index.d.ts",
       "import": "./dist/runtime/index.js",

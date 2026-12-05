@@ -208,3 +208,63 @@ counts whole-node-record reads, while `useScene.diagnostics.fullDiffs` counts ar
 `setState` calls. Draft history projects touched IDs and keeps carry-owned fields through replay.
 `useScene.temporal.getState().createdNodeIdsSince(entry)` inspects entry patches without reading
 its lazy snapshot. Serialization remains part of an actual save, load, or explicit snapshot read.
+
+### Large documents and placement rows
+
+Placement table patches use indexed node fields (`placements.rows.12`) plus a final
+`placements.rows.length` when the table changes size. Generator and retained overrides
+use `placements.generator` and `placements.retainedOverrides`. A row edit carries only
+that row in each direction; unchanged rows retain their identity. These fields follow
+the same read/write interpreter as `source.images`. Canonical snapshots still contain
+ordinary placement arrays. Repetition changes can touch many rows; replay copies their
+array once per node update. Indices address a specific revision, not a collaboration
+merge across reordered tables.
+
+`loadChunked(snapshot, { budgetMs, yieldTask, onChunk, signal })` stages owned values,
+orders and query indexes before publishing one load commit. Its default task budget is
+8 ms. Edits or another load during hydration reject the staged result instead of
+replacing newer work. Invalid stored fields remain available for repair. Synchronous
+`load` uses the same hydration path. Loaded history starts from an immutable baseline;
+its persistent tree contains subsequent edits, and baseline query indexes are lazy.
+User migration callbacks, arbitrary subscriber work, and non-plain binary values can
+still be indivisible work; the final chunk includes publication and subscriber time.
+
+`serializeSceneSnapshot` is a pure JSON encoder. `SceneSaveReplica` accepts an initial
+snapshot and revision, then `saveReplicaPatch(commit)` envelopes, including undo/redo.
+It rejects revision gaps before mutation and returns revision-tagged checkpoints. A host
+can run the replica and encoding in a worker: per-edit transport clones only the patch.
+`DocumentWorkerPool` implements the transport: snapshots stream in bounded node/row chunks,
+then edits and undo/redo send only patches. Each queued and returned job is revision checked;
+termination rejects pending work. Geometry hosts use two workers on smaller machines, up to
+four with additional CPU cores, divided between legacy/page work and registered builders.
+Workers transfer owned geometry arrays; their caches never lose buffers to a transfer.
+Construction, transport and runtime failures reject the affected work so callers can use their
+main-thread implementation. A failed pool restarts once from the current snapshot; a second failure
+terminates its ports and subscription. Revision gaps request a fresh snapshot before further work.
+Each worker must answer `hello` before it receives jobs. A worker whose script never evaluates may
+raise no `error`, so silence past `DOCUMENT_WORKER_HANDSHAKE_MS` sends its work to the main thread
+without a restart; the progressive load worker uses the same handshake. Worker entries import
+`@pascal-app/core/worker-scope` first: Next compiles worker chunks as client code, where
+`typeof window` becomes `"object"`, and the alias keeps guarded `window` reads (three) valid.
+
+`SceneSerializer` maintains one save worker. `checkpoint()` returns the canonical snapshot JSON
+(including explicit plugin-install state) and the saved node count, with main-thread serialization
+as the fallback when the worker fails.
+The editor's `onSaveSerialized` callback receives that payload; the original `onSave` callback
+continues to accept a graph. Draft projections and synchronous exit flushes retain the existing
+save guards. Storage and network acknowledgement remain host responsibilities.
+
+`loadSceneProgressively` parses, migrates and validates in a worker using the synchronous loader's
+preparation function. It publishes the requested active level and its dependencies first, then the
+complete document through `loadChunked`, retaining one load epoch. The first stage includes all
+level records so upper-storey elevations are final. A superseding load aborts this load; a later
+stage failure restores the preceding snapshot only while this load still owns the document.
+Worker failures use the same preparation and staged publication on the main thread. Hosts must keep editing and
+saving locked until the final stage. A signal cancels transport and unfinished hydration.
+Registered plugin defaults are applied to bounded chunks by the host; custom executable schemas
+are not cloned into the worker.
+
+Run `PASCAL_BLENDER=/nonexistent bun run src/document/__bench__/scene-document.bench.ts --scale`
+from core for 10k/30k/50k load and 10k-row edit/undo, checkpoint serialization, worker
+message preparation, and measured hydration chunks. Timings are observations, not hard
+real-time guarantees under GC or competing work.

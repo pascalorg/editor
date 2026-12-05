@@ -87,7 +87,8 @@ import { usePaintRegionHovering } from '../../lib/paint-region-hover'
 import { resetPaintMode, usePaintRegionMode } from '../../lib/paint-region-mode'
 import {
   applySceneGraphToEditor,
-  loadSceneFromLocalStorage,
+  applySceneGraphToEditorChunked,
+  loadSceneTextFromLocalStorage,
   type SceneGraph,
   writePersistedSelection,
 } from '../../lib/scene'
@@ -299,7 +300,11 @@ export interface EditorProps {
 
   // Persistence — defaults to localStorage when omitted
   guardAgainstSceneWipe?: boolean
-  onLoad?: () => Promise<SceneGraph | null>
+  onLoad?: () => Promise<SceneGraph | string | null>
+  onSaveSerialized?: (
+    scene: import('@pascal-app/core/document').SerializedScene,
+    options?: { keepalive?: boolean },
+  ) => Promise<void>
   onSave?: (scene: SceneGraph, options?: { keepalive?: boolean }) => Promise<void>
   /**
    * Cmd/Ctrl+S. Return true when the host handled the save (the community
@@ -1626,6 +1631,7 @@ function EditorContent({
   projectId,
   onLoad,
   onSave,
+  onSaveSerialized,
   onSaveShortcut,
   onDirty,
   onSaveStatusChange,
@@ -1684,6 +1690,7 @@ function EditorContent({
   const { beginSceneLoad, completeSceneLoad, saveNow } = useAutoSave({
     guardAgainstSceneWipe,
     onSave,
+    onSaveSerialized,
     onDirty,
     onSaveStatusChange,
     isVersionPreviewMode,
@@ -1695,6 +1702,7 @@ function EditorContent({
   }, [onSaveShortcut, saveNow])
   useSaveShortcut(handleSaveShortcut)
 
+  const [hasPublishedScene, setHasPublishedScene] = useState(false)
   const [isSceneLoading, setIsSceneLoading] = useState(false)
   const [hasLoadedInitialScene, setHasLoadedInitialScene] = useState(false)
   // The `onLoad` the store's graph came from: a new one is pending from the
@@ -1775,9 +1783,10 @@ function EditorContent({
   // Load on mount, project switches, and explicit retry attempts.
   useEffect(() => {
     let cancelled = false
+    const loadController = new AbortController()
     // The shell stays usable while loading; scene commands must not edit the
-    // unloaded graph. Release synchronously before hydration so its normal
-    // migrations and derived geometry can write, and retain the lock on error.
+    // unloaded graph. Document hydration publishes stages while commands stay
+    // locked; retain the lock on error.
     let releaseLoadingLock = acquireSceneReadOnlyLease()
 
     async function load(attempt: number) {
@@ -1787,6 +1796,7 @@ function EditorContent({
       setHasLoadedInitialScene(false)
       setIsViewerSceneReady(false)
       setIsSceneLoading(true)
+      setHasPublishedScene(false)
       useScene.getState().unloadScene()
       useViewer.getState().resetSelection()
       // Session groups are not scene-graph state — clear on every load/switch.
@@ -1794,10 +1804,14 @@ function EditorContent({
 
       let failed = false
       try {
-        const sceneGraph = onLoad ? await onLoad() : loadSceneFromLocalStorage()
+        const sceneGraph = onLoad ? await onLoad() : loadSceneTextFromLocalStorage()
         if (!cancelled && attempt === sceneLoadAttempt) {
+          await applySceneGraphToEditorChunked(sceneGraph, loadController.signal, () =>
+            setHasPublishedScene(true),
+          )
           releaseLoadingLock()
-          applySceneGraphToEditor(sceneGraph)
+          if (cancelled) return
+          if (useScene.document.nodeCount === 0) applySceneGraphToEditor(null)
           // The store holds the loaded graph: autosave resumes now, not on a
           // frame — a tab loaded while hidden never gets one.
           completeSceneLoad()
@@ -1815,6 +1829,7 @@ function EditorContent({
           releaseLoadingLock()
           releaseLoadingLock = acquireSceneReadOnlyLease()
           console.error('[editor] scene load failed', error)
+          setHasPublishedScene(false)
           setSceneLoadError(error ?? new Error('Scene load failed'))
         }
       } finally {
@@ -1836,6 +1851,7 @@ function EditorContent({
 
     return () => {
       cancelled = true
+      loadController.abort()
       releaseLoadingLock()
     }
   }, [onLoad, beginSceneLoad, completeSceneLoad, sceneLoadAttempt])
@@ -1899,6 +1915,7 @@ function EditorContent({
 
   const visibleLoader =
     showLoader &&
+    !hasPublishedScene &&
     !(
       isPreviewMode &&
       previewStageMode === '2d' &&

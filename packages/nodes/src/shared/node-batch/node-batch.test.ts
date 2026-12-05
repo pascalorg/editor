@@ -18,7 +18,7 @@ import {
   ZoneNode,
 } from '@pascal-app/core'
 import * as viewerExports from '@pascal-app/viewer'
-import { SCENE_LAYER, useViewer } from '@pascal-app/viewer'
+import { notifyUserEditCommitted, SCENE_LAYER, useViewer } from '@pascal-app/viewer'
 import {
   BackSide,
   type BatchedMesh,
@@ -642,7 +642,22 @@ test('empty container survives until quiet, is reused by a rejoin, and expires i
   expect(batches(root)).toHaveLength(0)
 })
 
-test('level surfaces wait through wall override, wall queue drain and quiet, then join in one wave', () => {
+test('committed releases dispose unused containers without a drag quiet window', () => {
+  const { root } = setup('slab', 1)
+  const store = new NodeBatchStore(() => root)
+  stores.push(store)
+  store.join([candidate('slab_0')], 1)
+  const original = batches(root)[0]
+  store.release('slab_0')
+  store.flushReleases()
+  expect(store.pruneEmpty(now, new Set(), now + 20, 0)).toBe(true)
+  expect(batches(root)[0]).toBe(original)
+  now += 32
+  expect(store.pruneEmpty(now, new Set(), 20, 0)).toBe(false)
+  expect(batches(root)).toHaveLength(0)
+})
+
+test('level surfaces join as soon as the committed wall queue drains', () => {
   const { root, meshes } = setup('slab', 6)
   const level2 = new Group()
   sceneRegistry.nodes.set('level_second', level2)
@@ -679,16 +694,17 @@ test('level surfaces wait through wall override, wall queue drain and quiet, the
   expect(meshes[3]!.layers.isEnabled(SCENE_LAYER)).toBe(false)
   expect(batches(root)[0]!.instanceCount).toBe(1)
   pending = 2
+  now += 20_000
+  notifyUserEditCommitted()
+  now += 181
+  notifyUserEditCommitted()
   useLiveNodeOverrides.getState().clearAll()
   settle()
   expect(meshes[0]!.layers.isEnabled(SCENE_LAYER)).toBe(true)
+  expect(wakeRef.current).toBeNull()
   pending = 0
-  frame()
-  now += 179
-  frame()
-  expect(meshes[0]!.layers.isEnabled(SCENE_LAYER)).toBe(true)
   join.mockClear()
-  now += 2
+  now += 16
   frame()
   expect(meshes.slice(0, 3).every((mesh) => !mesh.layers.isEnabled(SCENE_LAYER))).toBe(true)
   expect(join).toHaveBeenCalledTimes(1)
@@ -747,23 +763,25 @@ test('superseded, cancelled and failed paint interactions end holds once without
   expect(isSlotPaintPreviewActive('ceiling_0')).toBe(false)
 })
 
-test('deleting the last members schedules empty-container expiry without a rejoin candidate', () => {
+test('deleting the last members coalesces empty containers and cancels the pending wake', () => {
   const { root } = setup('slab', 3)
   settle()
   const batch = batches(root)[0]!
-  if (wakeRef.current) clearTimeout(wakeRef.current)
-  wakeRef.current = null
+  const timer = setTimeout(() => {}, 10_000)
+  wakeRef.current = timer
+  const clear = spyOn(globalThis, 'clearTimeout')
   for (let i = 0; i < 3; i++) {
     sceneRegistry.nodes.delete(`slab_${i}`)
     sceneRegistry.byType.slab.delete(`slab_${i}`)
   }
   frame()
   expect(batch.instanceCount).toBe(0)
-  expect(batches(root)).toHaveLength(1)
-  expect(wakeRef.current).not.toBeNull()
   now += 181
   frame()
   expect(batches(root)).toHaveLength(0)
+  expect(wakeRef.current).toBeNull()
+  expect(clear).toHaveBeenCalledWith(timer)
+  clear.mockRestore()
 })
 
 test('level remount releases orphaned draws and restores sources before collecting replacement batches', () => {
@@ -855,7 +873,7 @@ test('a throwing preview listener rolls back its hold before preview creation', 
 })
 
 test.each([true, false])(
-  'dirty hosts retain the global quiet clock with initial build = %s (drain batching deferred)',
+  'dirty hosts keep streaming joins coalesced until quiet (initial build = %s)',
   (initial) => {
     const { root } = setup('item')
     useScene.setState({
@@ -881,7 +899,7 @@ test.each([true, false])(
       frame()
       expect(batches(root)).toHaveLength(0)
     }
-    now = 479
+    now = 316
     frame()
     expect(batches(root)).toHaveLength(0)
     now = 481
@@ -1038,6 +1056,9 @@ test('two families in one material batch retain only the selected family without
 })
 
 test('a shelf paint preview releases the batched target until it is restored', () => {
+  unsubscribe()
+  let wakes = 0
+  unsubscribe = subscribeBatchInteractions(() => wakes++)
   registerBatchable({ shelf: shelfDefinition.capabilities.batchable! })
   const { meshes } = setup('shelf', 4)
   for (const mesh of meshes) Object.assign(mesh.userData, { __fromGeometry: true, slotId: 'body' })
@@ -1053,7 +1074,13 @@ test('a shelf paint preview releases the batched target until it is restored', (
   expect(meshes[0]!.layers.isEnabled(SCENE_LAYER)).toBe(true)
   settle()
   expect(meshes[0]!.layers.isEnabled(SCENE_LAYER)).toBe(true)
+  expect(wakeRef.current).toBeNull()
+  now += 10_000
+  frame()
+  expect(wakeRef.current).toBeNull()
+  wakes = 0
   restore!()
+  expect(wakes).toBeGreaterThan(0)
   expect(isSlotPaintPreviewActive('shelf_0')).toBe(false)
   settle()
   expect(meshes[0]!.layers.isEnabled(SCENE_LAYER)).toBe(false)
@@ -1220,4 +1247,266 @@ test('a one-wall edit releases and merges only the openings it moved and the sla
   })
   stopSpatialSync?.()
   spatialGridManager.clear()
+})
+
+test('streaming arrivals coalesce until quiet, then load has no stale batch or wake', () => {
+  const { root, meshes } = setup('item', 8)
+  const join = spyOn(NodeBatchStore.prototype, 'join')
+  try {
+    frame()
+    for (let wave = 0; wave < 20; wave++) {
+      now += 40
+      meshes[0]!.geometry = new BoxGeometry(1 + wave / 10, 1, 1)
+      releaseFromBatch('item_0')
+      frame()
+      now += 16
+      frame()
+    }
+    expect(join).not.toHaveBeenCalled()
+    now += 181
+    frame()
+    expect(join).toHaveBeenCalledTimes(1)
+    expect(batches(root)).toHaveLength(1)
+    expect(batches(root)[0]!.userData.shadowBoundsSource).toBe(false)
+    expect(wakeRef.current).toBeNull()
+    for (let i = 0; i < 180; i++) {
+      now += 16
+      frame()
+    }
+    expect(join).toHaveBeenCalledTimes(1)
+    expect(wakeRef.current).toBeNull()
+  } finally {
+    join.mockRestore()
+  }
+})
+
+test('a user commit rejoins after two quiet frames once; repeated commits keep coalescing', () => {
+  const { meshes } = setup('item', 8)
+  settle()
+  now += 10_000
+  const change = () => {
+    releaseFromBatch('item_0')
+    meshes[0]!.position.x++
+    frame()
+  }
+  notifyUserEditCommitted()
+  now += 181
+  change()
+  notifyUserEditCommitted()
+  now += 16
+  frame()
+  expect(meshes[0]!.layers.isEnabled(SCENE_LAYER)).toBe(true)
+  now += 16
+  frame()
+  expect(meshes[0]!.layers.isEnabled(SCENE_LAYER)).toBe(false)
+  for (let i = 0; i < 5; i++) {
+    now += 40
+    change()
+    notifyUserEditCommitted()
+    now += 32
+    frame()
+    expect(meshes[0]!.layers.isEnabled(SCENE_LAYER)).toBe(true)
+  }
+  now += 181
+  frame()
+  expect(meshes[0]!.layers.isEnabled(SCENE_LAYER)).toBe(false)
+})
+
+test.each(['selectedIds', 'previewSelectedIds', 'externalSelectedIds', 'hoveredId'] as const)(
+  '%s waits for its event and consumes the leftover settle timer',
+  (field) => {
+    const { meshes } = setup('item')
+    unsubscribe()
+    let wakes = 0
+    unsubscribe = subscribeBatchInteractions(() => wakes++)
+    const setTint = (active: boolean) => {
+      if (field === 'selectedIds') {
+        useViewer.setState({
+          selection: { ...useViewer.getState().selection, selectedIds: active ? ['item_0'] : [] },
+        } as never)
+      } else if (field === 'hoveredId') {
+        useViewer.setState({ hoveredId: active ? 'item_0' : null } as never)
+      } else {
+        useViewer.setState({ [field]: active ? ['item_0'] : [] } as never)
+      }
+    }
+    setTint(true)
+    expect(wakes).toBe(1)
+    frame()
+    expect(wakeRef.current).not.toBeNull()
+    now += 181
+    frame()
+    expect(meshes[1]!.layers.isEnabled(SCENE_LAYER)).toBe(false)
+    expect(meshes[0]!.layers.isEnabled(SCENE_LAYER)).toBe(true)
+    // The frame consumed its pending timer itself, even though a tinted node remains stale.
+    expect(wakeRef.current).toBeNull()
+    now += 10_000
+    frame()
+    expect(wakeRef.current).toBeNull()
+    setTint(false)
+    expect(wakes).toBe(2)
+    frame()
+    expect(meshes[0]!.layers.isEnabled(SCENE_LAYER)).toBe(false)
+  },
+)
+
+test.each(['overrides', 'transforms'] as const)(
+  'a stationary live %s edit rests, rejoins on clear, and unsubscribes on unmount',
+  (kind) => {
+    const { meshes } = setup('item')
+    settle()
+    unsubscribe()
+    let wakes = 0
+    unsubscribe = subscribeBatchInteractions(() => wakes++)
+    const live = kind === 'overrides' ? useLiveNodeOverrides : useLiveTransforms
+    live.getState().set('item_0', { position: [1, 0, 0], rotation: 0 })
+    expect(wakes).toBeGreaterThan(0)
+    settle()
+    expect(meshes[0]!.layers.isEnabled(SCENE_LAYER)).toBe(true)
+    expect(wakeRef.current).toBeNull()
+    now += 10_000
+    frame()
+    expect(wakeRef.current).toBeNull()
+    wakes = 0
+    live.getState().clear('item_0')
+    expect(wakes).toBeGreaterThan(0)
+    // Clearing overrides marks the restored geometry dirty; its system consumes that mark.
+    captureChangedNodes()
+    useScene.getState().clearDirty('item_0' as AnyNodeId)
+    settle()
+    expect(meshes[0]!.layers.isEnabled(SCENE_LAYER)).toBe(false)
+    unsubscribe()
+    wakes = 0
+    live.getState().set('item_0', { position: [2, 0, 0], rotation: 0 })
+    live.getState().clear('item_0')
+    expect(wakes).toBe(0)
+  },
+)
+
+test('a stuck dirty mark cannot renew the settle window or poll forever', () => {
+  const { meshes } = setup('item')
+  useScene.getState().dirtyNodes.add('item_0' as AnyNodeId)
+  captureChangedNodes()
+  frame()
+  for (let i = 0; i < 30; i++) {
+    now += 200
+    captureChangedNodes()
+    frame()
+    expect(wakeRef.current).toBeNull()
+  }
+  expect(meshes[0]!.layers.isEnabled(SCENE_LAYER)).toBe(true)
+  expect(meshes[1]!.layers.isEnabled(SCENE_LAYER)).toBe(false)
+  useScene.getState().clearDirty('item_0' as AnyNodeId)
+  viewerExports.notifyNodeGeometryRebuilt('item_0')
+  settle()
+  expect(meshes[0]!.layers.isEnabled(SCENE_LAYER)).toBe(false)
+})
+
+test('deselecting an instanced node batches its original material before highlight disposal', () => {
+  const { root, meshes, material } = setup('item', 1)
+  const instances = new InstancedMesh(new BoxGeometry(), material, 3)
+  for (let i = 0; i < 3; i++) instances.setMatrixAt(i, new Matrix4().makeTranslation(i, 0, 0))
+  instances.userData.itemModelSettled = true
+  root.remove(meshes[0]!)
+  root.add(instances)
+  sceneRegistry.nodes.set('item_0', instances)
+  useViewer.setState({
+    selection: { ...useViewer.getState().selection, selectedIds: ['item_0'] },
+  } as never)
+  const highlighted = viewerExports.markHighlight(material.clone(), material)
+  highlighted.color.set('#4488ff')
+  instances.material = highlighted
+  settle()
+  expect(batches(root)).toHaveLength(0)
+  useViewer.setState({
+    selection: { ...useViewer.getState().selection, selectedIds: [] },
+  } as never)
+  // rAF runs before SelectionManager's passive material restoration effect.
+  frame()
+  expect(instances.material).toBe(highlighted)
+  expect(batches(root)).toHaveLength(1)
+  expect(batches(root)[0]!.material).toBe(material)
+  expect(batches(root)[0]!.instanceCount).toBe(3)
+  instances.material = material
+  highlighted.dispose()
+  frame()
+  expect(batches(root)[0]!.material).toBe(material)
+  expect(instances.layers.isEnabled(SCENE_LAYER)).toBe(false)
+  expect(wakeRef.current).toBeNull()
+})
+
+test('a stuck descendant dirty mark cannot repeatedly release its composite parent', () => {
+  registerBatchable({ stair: staticBatchable })
+  const { meshes } = setup('stair')
+  const nodes = useScene.getState().nodes
+  useScene.setState({
+    nodes: {
+      ...nodes,
+      stair_0: { ...nodes.stair_0, children: ['stair-segment_test'] },
+      'stair-segment_test': {
+        id: 'stair-segment_test',
+        type: 'stair-segment',
+        parentId: 'stair_0',
+      },
+    },
+  } as never)
+  settle()
+  useScene.getState().dirtyNodes.add('stair-segment_test' as AnyNodeId)
+  captureChangedNodes()
+  frame()
+  for (let i = 0; i < 30; i++) {
+    now += 200
+    captureChangedNodes()
+    frame()
+    expect(wakeRef.current).toBeNull()
+  }
+  expect(meshes[0]!.layers.isEnabled(SCENE_LAYER)).toBe(true)
+  expect(meshes[1]!.layers.isEnabled(SCENE_LAYER)).toBe(false)
+  useScene.getState().clearDirty('stair-segment_test' as AnyNodeId)
+  viewerExports.notifyNodeGeometryRebuilt('stair_0')
+  settle()
+  expect(meshes[0]!.layers.isEnabled(SCENE_LAYER)).toBe(false)
+})
+
+test('empty batches retained during a stationary wall override wait for its event', () => {
+  const { root, meshes } = setup('slab', 3)
+  useScene.setState({
+    nodes: {
+      ...useScene.getState().nodes,
+      wall_drag: { id: 'wall_drag', type: 'wall', parentId: 'level_test', children: [] },
+    },
+  } as never)
+  settle()
+  const batch = batches(root)[0]
+  useLiveNodeOverrides.getState().set('wall_drag', { thickness: 0.2 })
+  for (let i = 0; i < meshes.length; i++) releaseFromBatch(`slab_${i}`)
+  settle()
+  expect(batches(root)[0]).toBe(batch)
+  expect(batch!.instanceCount).toBe(0)
+  expect(wakeRef.current).toBeNull()
+  now += 10_000
+  frame()
+  expect(wakeRef.current).toBeNull()
+  expect(batches(root)[0]).toBe(batch)
+  useLiveNodeOverrides.getState().clear('wall_drag')
+  useScene.getState().dirtyNodes.clear()
+  settle()
+  expect(batches(root)[0]).toBe(batch)
+  expect(meshes.every((mesh) => !mesh.layers.isEnabled(SCENE_LAYER))).toBe(true)
+})
+
+test('a settled frame cancels the outstanding wake instead of just forgetting its handle', async () => {
+  setup('item')
+  useViewer.setState({
+    selection: { ...useViewer.getState().selection, selectedIds: ['item_0'] },
+  } as never)
+  let wakes = 0
+  const invalidate = () => wakes++
+  runBatchFrame(invalidate, wakeRef)
+  expect(wakeRef.current).not.toBeNull()
+  now += 181
+  runBatchFrame(invalidate, wakeRef)
+  expect(wakeRef.current).toBeNull()
+  await Bun.sleep(220)
+  expect(wakes).toBe(0)
 })

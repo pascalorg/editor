@@ -16,7 +16,7 @@ import {
 } from '@pascal-app/core/geometry'
 import { shelfRecipe } from '@pascal-app/core/procedural-items'
 import { registerPlainGeometryBuilders } from '../geometry'
-import arch from './__fixtures__/arch.json'
+import { ARCH_SHAPE as arch } from './fragments/__fixtures__/arch'
 import { buildPlainElementGeometry } from './plain-geometry'
 import { extrude, inside, type Point2, signedArea } from './planar'
 import { ELEMENT_RECIPE_IDS } from './recipes'
@@ -376,4 +376,40 @@ test('a cold process rebuilds pinned arch buffers from the scene without the scr
     bounds: expected.bounds,
   })
   expect(expected.bounds[4]).toBeCloseTo(5.2, 5)
+})
+
+test('repeated shapes share buffers across appearances and preserve standalone geometry', () => {
+  const repeated = element({
+    shapeSource: shape('box'),
+    placements: {
+      ...rows(0, 2, 4),
+      rows: rows(0, 2, 4).rows.map((row, i) => ({
+        ...row,
+        slotOverrides: { body: `material-${i}` },
+      })),
+    },
+  })
+  const result = build(repeated)
+  const single = build(element({ shapeSource: shape('box') }))
+  expect(result.parts).toHaveLength(3)
+  for (const part of result.parts) {
+    expect(Array.from(part.positions)).toEqual(Array.from(single.parts[0]!.positions))
+    expect(part.positions).toBe(result.parts[0]!.positions)
+  }
+  expect(result.parts.flatMap((part) => part.instanceKeys)).toEqual([
+    `${repeated.id}#a`,
+    `${repeated.id}#b`,
+    `${repeated.id}#c`,
+  ])
+  const varied = build({
+    ...repeated,
+    placements: {
+      ...repeated.placements!,
+      rows: repeated.placements!.rows.map((row, i) =>
+        i === 1 ? { ...row, paramOverrides: { width: 5 } } : row,
+      ),
+    },
+  })
+  expect(varied.parts[0]!.positions).not.toBe(varied.parts[1]!.positions)
+  expect(Array.from(varied.parts[0]!.positions)).not.toEqual(Array.from(varied.parts[1]!.positions))
 })

@@ -1,7 +1,8 @@
 import { sceneRegistry, subscribeSceneCommits, useScene } from '@pascal-app/core'
 import { useFrame, useThree } from '@react-three/fiber'
 import { useEffect, useRef } from 'react'
-import { Vector3 } from 'three'
+import { Object3D, Vector3 } from 'three'
+import { readCompilerCensus } from '../../lib/compiler-census'
 import { readFrameDemand } from '../../lib/frame-demand'
 import {
   flushGpuFrameSamples,
@@ -18,6 +19,7 @@ import {
   hasUncommittedPerfAction,
   readPerfActionReceipts,
 } from '../../lib/perf-actions'
+import { readPerfLongTasks } from '../../lib/perf-long-tasks'
 import { initPerfObservers } from '../../lib/perf-observers'
 import { publishPerfStats, readPerfBatchStats } from '../../lib/perf-panel-store'
 import { readPerfHistory, readPerfSelection } from '../../lib/perf-probe-state'
@@ -101,6 +103,9 @@ export const PerfMonitor = () => {
       sceneCommits++
     })
     const probe = {
+      longTasks: readPerfLongTasks,
+      // Document compiler queues, page count and worker-pool stats.
+      compiler: readCompilerCensus,
       batchStats: readPerfBatchStats,
       // React commits of the editor tree and their total render time. Stays at zero on a
       // build whose react-dom does not profile: `<Profiler>` reports nothing there.
@@ -274,14 +279,23 @@ export const PerfMonitor = () => {
         const object = sceneRegistry.nodes.get(nodeId)
         if (!object) return null
         const { camera, size } = getThree()
-        const v = new Vector3()
-        object.getWorldPosition(v)
+        // The probe must not change what it measures: a compiled stand-in's own
+        // updateWorldMatrix materializes a proxy per part, which later frames then pay for.
+        Object3D.prototype.updateWorldMatrix.call(object, true, false)
+        const v = new Vector3().setFromMatrixPosition(object.matrixWorld)
         v.project(camera)
         return {
           x: ((v.x + 1) / 2) * size.width,
           y: ((1 - v.y) / 2) * size.height,
           behindCamera: v.z > 1,
         }
+      },
+      /** A node's registered world matrix (column-major), so probes need no scene-graph search. */
+      nodeMatrixWorld(nodeId: string): number[] | null {
+        const object = sceneRegistry.nodes.get(nodeId)
+        if (!object) return null
+        Object3D.prototype.updateWorldMatrix.call(object, true, false)
+        return object.matrixWorld.toArray()
       },
     }
     ;(window as any).__pascalPerf = probe

@@ -7,7 +7,8 @@ import {
   type ContinuationContext,
 } from '../../../lib/continuation'
 import type { ContextualShortcutHint } from '../../../lib/contextual-help'
-import { hintText, nodeLabel, toolHintChipLabel, toolHintLabel } from '../../../i18n/node-messages'
+import { hintText, toolHintChipLabel, toolHintLabel } from '../../../i18n/node-messages'
+import { subjectInSentence } from '../../../lib/node-subject'
 import type { HudTitle } from '../../../lib/hud-title'
 import { hasActivePaintMaterial } from '../../../lib/material-paint'
 import { usePaintRegionMode } from '../../../lib/paint-region-mode'
@@ -454,9 +455,7 @@ function PaintScopeChip() {
 // The tool in hand: its icon, name and arming key, over a hairline.
 function HudHeader({ title }: { title: HudTitle }) {
   const i18n = usePascalI18n()
-  const kind = title.kind
-    ? nodeLabel(title.kind.kind, title.kind.english, i18n).toLocaleLowerCase(i18n.getLocale())
-    : undefined
+  const kind = title.subject ? subjectInSentence(title.subject, i18n) : undefined
   const descriptor: MessageDescriptor = { ...title.label, values: { ...title.label.values, kind } }
   const label = i18n._(descriptor)
   return (

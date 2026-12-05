@@ -10,6 +10,7 @@ import {
   useScene,
 } from '@pascal-app/core'
 import {
+  getUnhighlightedMaterial,
   heldReasons,
   hideFromScene,
   modelLayerMask,
@@ -235,9 +236,11 @@ export function compositeDescendantsBusy(
   const node = nodes[nodeId]
   if (!node || !COMPOSITE_HOSTS.has(node.type)) return false
   if (node.type === 'element') {
-    for (const child of Object.values(nodes))
+    // The document's host index, not a scan of `nodes`: every element is a composite host, so a
+    // scan per candidate made a batch wave quadratic in the scene (seconds at 50k elements).
+    for (const child of useScene.document.byHost(nodeId as AnyNodeId))
       if (
-        child?.type === 'element' &&
+        child.type === 'element' &&
         child.hostedBy?.hostId === nodeId &&
         (busy(child.id) || (child.typeId && busy(child.typeId)))
       )
@@ -342,7 +345,10 @@ export function collectBatchCandidate(
   const entries: BatchEntry[] = []
   for (const [meshIndex, mesh] of meshes.entries()) {
     if (mesh.geometry?.userData?.placeholder) continue
-    const material = mesh.material as Material | Material[]
+    const source = mesh.material as Material | Material[]
+    const material = Array.isArray(source)
+      ? source.map(getUnhighlightedMaterial)
+      : getUnhighlightedMaterial(source)
     // Array materials draw per geometry group — a shape BatchedMesh cannot
     // hold; transparent ones depend on per-object blend ordering (door/window
     // glass keeps its own draw); `material.visible === false` is the
@@ -511,7 +517,10 @@ export function getBatchableNodeIds(): ReadonlySet<string> {
   const out = new Set<string>()
   for (const kind of batchableKinds().keys()) {
     const ids = sceneRegistry.byType[kind]
-    if (ids) for (const id of ids) out.add(id)
+    if (!ids) continue
+    // A compiled node is drawn by compiler pages; its stand-in has nothing to batch, and
+    // offering it cost every wave a candidate scan per compiled node.
+    for (const id of ids) if (!sceneRegistry.nodes.get(id)?.userData.compilerStandIn) out.add(id)
   }
   return out
 }

@@ -68,6 +68,7 @@ test('a wall move commits atomically with texture parity against a full synchron
   while (!job.advance()) {}
   expect(textures(lighting)).toEqual(before)
   job.commit()
+  expect(lighting.rebuiltFootprints).toBe(1)
   const full = new RoomLighting()
   full.build(input)
   full.updateSky(...sky)

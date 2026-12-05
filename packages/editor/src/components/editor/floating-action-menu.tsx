@@ -41,6 +41,7 @@ import { getFloatingMenuScale } from '../../lib/floating-menu-scale'
 import { resolveFloatingActionMenuVisibility } from '../../lib/interaction/overlay-policy'
 import { curveReshapeScope, holeEditScope } from '../../lib/interaction/scope'
 import { registryMoveDisabled } from '../../lib/node-action-movement'
+import { subjectInSentence, useNodeSubject } from '../../lib/node-subject'
 import { playBlockedQuickActionFeedback } from '../../lib/quick-action-feedback'
 import { collectQuickActionNodeScope } from '../../lib/quick-action-nodes'
 import { deleteSelectedSeparator } from '../../lib/room-structure-commands'
@@ -350,6 +351,7 @@ export function FloatingActionMenu() {
   // Subscribe just to the selected node so unrelated scene updates do not
   // re-render this menu.
   const node = useScene((s) => (selectedId ? (s.nodes[selectedId as AnyNodeId] ?? null) : null))
+  const subject = useNodeSubject(selectedId as AnyNodeId | null)
   const quickActionNodes = useScene(useShallow((s) => collectQuickActionNodes(s.nodes, selectedId)))
   const quickActions = useMemo<NodeQuickAction[]>(
     () =>
@@ -691,6 +693,7 @@ export function FloatingActionMenu() {
                 }
                 onPointerDown={(e) => e.stopPropagation()}
                 onPointerUp={(e) => e.stopPropagation()}
+                subject={subject ? subjectInSentence(subject, i18n) : undefined}
               />
             ) : null}
             {menuVisibility.actions && quickActions.length > 0 ? (

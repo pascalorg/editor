@@ -12,6 +12,7 @@ import {
   WallNode,
   type ZoneNode,
 } from '../schema'
+import { getCeilingClampBound } from '../services/storey'
 import { type SceneCommit, subscribeSceneCommits } from '../store/history-control'
 import useLiveTerrain from '../store/use-live-terrain'
 import useScene, { clearSceneHistory } from '../store/use-scene'
@@ -49,6 +50,45 @@ function factory(start = 0): StructureIdFactory {
 function ofKind(nodes: SceneNodes, kind: AnyNode['type']) {
   return Object.values(nodes).filter((node) => node.type === kind)
 }
+
+test('plain load records clamp ceilings after lifted base slabs acquire their rooms', () => {
+  const nodes: Record<string, AnyNode> = {
+    ...room(true, 'level_lower').nodes,
+    ...room(true, 'level_upper').nodes,
+  }
+  nodes.level_lower = LevelNode.parse({ ...nodes.level_lower, level: 0, height: 3 })
+  nodes.level_upper = LevelNode.parse({ ...nodes.level_upper, level: 1, height: 3 })
+  const base = SlabNode.parse({
+    id: 'slab_base',
+    parentId: 'level_lower',
+    polygon,
+    plateRole: 'base',
+    boundary: 'auto',
+    autoFromWalls: true,
+    floorHeight: 0.65,
+    referenceFloorElevation: 0.05,
+  })
+  const covering = SlabNode.parse({
+    id: 'slab_covering',
+    parentId: 'level_upper',
+    polygon,
+    elevation: 0.05,
+    thickness: 0.25,
+  })
+  const ceiling = CeilingNode.parse({
+    id: 'ceiling_upper',
+    parentId: 'level_upper',
+    polygon,
+  })
+  for (const node of [base, covering, ceiling]) {
+    nodes[node.id] = node
+    const level = nodes[node.parentId!] as LevelNode
+    nodes[level.id] = { ...level, children: [...level.children, node.id] }
+  }
+  const result = reconcileSceneStructure({ nodes, mintId: factory() })
+  expect(getCeilingClampBound('level_lower', { ...result.nodes }, polygon)).toBeCloseTo(3.39)
+  expect(getCeilingClampBound('level_lower', result.nodes, polygon)).toBeCloseTo(3.39)
+})
 function assertIdempotent(nodes: SceneNodes) {
   const result = reconcileSceneStructure({
     nodes,

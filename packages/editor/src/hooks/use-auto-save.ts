@@ -7,8 +7,18 @@ import {
   subscribeScenePreview,
   useScene,
 } from '@pascal-app/core'
+import {
+  SceneSerializer,
+  type SerializedScene,
+  StaleWorkerResultError,
+} from '@pascal-app/core/document'
 import { useCallback, useEffect, useRef } from 'react'
-import { getSavedSceneDocument, type SceneGraph, saveSceneToLocalStorage } from '../lib/scene'
+import {
+  getSavedSceneDocument,
+  hasSaveDrafts,
+  type SceneGraph,
+  saveSceneToLocalStorage,
+} from '../lib/scene'
 
 const AUTOSAVE_DEBOUNCE_MS = 1000
 const STRUCTURAL_NODE_COUNT = 4
@@ -92,6 +102,7 @@ export type SaveStatus = 'idle' | 'pending' | 'saving' | 'saved' | 'paused' | 'e
 
 interface UseAutoSaveOptions {
   guardAgainstSceneWipe?: boolean
+  onSaveSerialized?: (scene: SerializedScene, options?: { keepalive?: boolean }) => Promise<void>
   onSave?: (scene: SceneGraph, options?: { keepalive?: boolean }) => Promise<void>
   onDirty?: () => void
   onSaveStatusChange?: (status: SaveStatus) => void
@@ -107,6 +118,7 @@ interface UseAutoSaveOptions {
 export function useAutoSave({
   guardAgainstSceneWipe = true,
   onSave,
+  onSaveSerialized,
   onDirty,
   onSaveStatusChange,
   isVersionPreviewMode = false,
@@ -131,6 +143,8 @@ export function useAutoSave({
 
   // Keep latest callback/value refs so the stable subscription always uses current values
   const onSaveRef = useRef(onSave)
+  const onSaveSerializedRef = useRef(onSaveSerialized)
+  onSaveSerializedRef.current = onSaveSerialized
   const onDirtyRef = useRef(onDirty)
   const onSaveStatusChangeRef = useRef(onSaveStatusChange)
   const isVersionPreviewModeRef = useRef(isVersionPreviewMode)
@@ -158,8 +172,13 @@ export function useAutoSave({
 
   // Stable subscription to scene changes
   useEffect(() => {
+    const serializer =
+      typeof Worker === 'undefined' || (onSaveRef.current && !onSaveSerializedRef.current)
+        ? undefined
+        : new SceneSerializer(useScene.document)
     const storedNodeCount = createStoredNodeCountTracker(useScene.document.nodeCount)
-    let dirtyVersion = 0
+    const observedCommits = new WeakSet<object>()
+    let dirtyCommit: object | undefined
     const stopTrackingLoads = useScene.document.subscribe(() => {
       if (isLoadingSceneRef.current && !isScenePreviewing())
         storedNodeCount.trackLoadedGraph(useScene.document.nodeCount)
@@ -177,50 +196,56 @@ export function useAutoSave({
         return
       }
 
-      const { nodes, rootNodeIds, collections, materials, installedPlugins } =
-        getSavedSceneDocument()
-      const sceneGraph = {
-        nodes,
-        rootNodeIds,
-        collections,
-        materials,
-        installedPlugins,
-      } as SceneGraph
-
-      // Draft-filtered payloads can omit nodes still present in the live document.
-      const currentNodeCount =
-        nodes === useScene.getState().nodes
-          ? useScene.document.nodeCount
-          : Object.keys(nodes).length
-      const previousNodeCount = storedNodeCount.count
-      if (
-        guardAgainstSceneWipeRef.current &&
-        isSuspiciousNodeDrop(previousNodeCount, currentNodeCount)
-      ) {
-        console.warn(
-          `[autosave] Blocked: scene dropped from ${previousNodeCount} to ${currentNodeCount} nodes. Likely accidental deletion.`,
-        )
-        setSaveStatus('error')
-        return
-      }
-
-      const savingVersion = dirtyVersion
+      const savingCommit = dirtyCommit
       const savingEpoch = loadEpochRef.current
       isSavingRef.current = true
       pendingSaveRef.current = false
       setSaveStatus('saving')
-
+      let serialized: SerializedScene | undefined
+      let sceneGraph: SceneGraph | undefined
       try {
-        if (onSaveRef.current) {
-          await onSaveRef.current(sceneGraph)
+        if (serializer && (onSaveSerializedRef.current || !onSaveRef.current)) {
+          serialized = await serializer.checkpoint(
+            hasSaveDrafts() ? getSavedSceneDocument() : undefined,
+          )
+          if (loadEpochRef.current !== savingEpoch || isLoadingSceneRef.current) return
         } else {
-          saveSceneToLocalStorage(sceneGraph)
+          sceneGraph = getSavedSceneDocument() as SceneGraph
+          if (onSaveSerializedRef.current)
+            serialized = {
+              json: JSON.stringify(sceneGraph),
+              nodeCount: Object.keys(sceneGraph.nodes).length,
+            }
         }
+
+        // Draft-filtered payloads can omit nodes still present in the live document.
+        const currentNodeCount = serialized?.nodeCount ?? Object.keys(sceneGraph!.nodes).length
+        const previousNodeCount = storedNodeCount.count
+        if (
+          guardAgainstSceneWipeRef.current &&
+          isSuspiciousNodeDrop(previousNodeCount, currentNodeCount)
+        ) {
+          console.warn(
+            `[autosave] Blocked: scene dropped from ${previousNodeCount} to ${currentNodeCount} nodes. Likely accidental deletion.`,
+          )
+          setSaveStatus('error')
+          return
+        }
+
+        if (serialized && onSaveSerializedRef.current) await onSaveSerializedRef.current(serialized)
+        else if (onSaveRef.current) await onSaveRef.current(sceneGraph!)
+        else if (serialized) localStorage.setItem('pascal-editor-scene', serialized.json)
+        else saveSceneToLocalStorage(sceneGraph!)
         if (loadEpochRef.current !== savingEpoch) return
         storedNodeCount.trackLoadedGraph(currentNodeCount)
-        if (dirtyVersion === savingVersion) hasDirtyChangesRef.current = false
+        if (dirtyCommit === savingCommit) hasDirtyChangesRef.current = false
         setSaveStatus(hasDirtyChangesRef.current ? 'pending' : 'saved')
-      } catch {
+      } catch (error) {
+        if (loadEpochRef.current !== savingEpoch) return
+        if (error instanceof StaleWorkerResultError) {
+          pendingSaveRef.current = true
+          return
+        }
         setSaveStatus('error')
       } finally {
         isSavingRef.current = false
@@ -239,6 +264,8 @@ export function useAutoSave({
     executeSaveRef.current = executeSave
 
     const unsubscribe = subscribeSceneCommits((commit) => {
+      if (observedCommits.has(commit.patch)) return
+      observedCommits.add(commit.patch)
       if (isLoadingSceneRef.current) {
         storedNodeCount.trackLoadedGraph(useScene.document.nodeCount)
         return
@@ -248,20 +275,22 @@ export function useAutoSave({
         setSaveStatus('paused')
         return
       }
+      // Late plugin registration changes defaults, not the user's authored install state.
       const patch = commit.patch
-      const changed =
-        patch.nodeCreates.length ||
-        patch.nodeDeletes.length ||
-        patch.nodeUpdates.length ||
-        patch.orderChanges?.length ||
-        patch.childOrders?.length ||
-        patch.rootNodeIds ||
-        patch.materialChanges.length ||
-        patch.collectionChanges?.length ||
-        patch.pluginChanges?.length ||
-        (patch.pluginInstallState?.explicit && patch.pluginInstallState)
-      if (!changed) return
-      dirtyVersion++
+      if (
+        patch.pluginInstallState?.explicit === false &&
+        !patch.nodeCreates.length &&
+        !patch.nodeDeletes.length &&
+        !patch.nodeUpdates.length &&
+        !patch.materialChanges.length &&
+        !patch.collectionChanges?.length &&
+        !patch.pluginChanges?.length &&
+        !patch.orderChanges?.length &&
+        !patch.childOrders?.length &&
+        !patch.rootNodeIds
+      )
+        return
+      dirtyCommit = commit.patch
       hasDirtyChangesRef.current = true
       onDirtyRef.current?.()
       setSaveStatus('pending')
@@ -326,9 +355,14 @@ export function useAutoSave({
         materials,
         installedPlugins,
       } as SceneGraph
-      if (onSaveRef.current) {
-        onSaveRef
-          .current(sceneGraph, { keepalive: true })
+      const exitSave = onSaveSerializedRef.current
+        ? onSaveSerializedRef.current(
+            { json: JSON.stringify(sceneGraph), nodeCount: currentNodeCount },
+            { keepalive: true },
+          )
+        : onSaveRef.current?.(sceneGraph, { keepalive: true })
+      if (exitSave) {
+        exitSave
           .then(() => {
             if (loadEpochRef.current === flushingEpoch)
               storedNodeCount.trackLoadedGraph(currentNodeCount)
@@ -361,6 +395,7 @@ export function useAutoSave({
       if (saveTimeoutRef.current) clearTimeout(saveTimeoutRef.current)
       flushOnExit()
       unsubscribe()
+      serializer?.dispose()
     }
   }, [setSaveStatus])
 

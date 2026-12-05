@@ -726,3 +726,19 @@ What stands in a `room` (walls along it, furniture in it) is revealed together a
 - [systems.md](systems.md) — per-kind systems, frame-priority ordering, and core/viewer split.
 - [scene-registry.md](scene-registry.md) — how `sceneRegistry` indexes nodes by ID and type.
 - [Registry type definitions](../../packages/core/src/registry/types.ts) — schemas, capabilities, parametrics and MCP contracts for node kinds.
+
+### Engine-compiled geometry
+
+A definition may provide `compiledGeometry: { build, dependencies }`. `build` takes the plain
+geometry input contract and returns owned typed buffers; it must remain worker-safe. `dependencies`
+is the host-side resolver and returns serializable data. A `geometry` adapter remains useful for
+export and hosts outside ViewerEngine. When the engine claims a definition, the island omits its
+node fibers and source meshes; the compiler owns rendering, address identity and bounds.
+
+A static asset adapter may provide `compiledAsset: { eligible, load }`. The loader resolves the
+existing authored material/asset policy and returns `{ root, release }` for buffer extraction, or
+null when animation or another unsupported feature requires the island renderer. The extracted
+object is never added to the live scene. `release` relinquishes that load’s shared source ownership;
+the bridge calls it on replacement, fallback, stale completion, scene load and disposal. Pending
+assets retain their island renderer until compiled primitives are ready. See `packages/viewer/src/engine/README.md` for page and picking
+ownership.

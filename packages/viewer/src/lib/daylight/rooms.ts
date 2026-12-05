@@ -258,6 +258,9 @@ export class RoomLighting {
     data: texture(emptyTexture()) as N,
   }
 
+  private footprints = new Map<number, number[]>()
+  rebuiltFootprints = 0
+
   /** A replacement owns all mutable data until commit, including map textures. */
   prepare(input: RoomSceneInput, options: RoomSnapshotOptions = {}) {
     let snapshot = options.sliced ? undefined : snapshotRoomInput(input)
@@ -309,6 +312,8 @@ export class RoomLighting {
 
   private adopt(next: RoomLighting) {
     this.builtInput = next.builtInput
+    this.footprints = next.footprints
+    this.rebuiltFootprints = next.rebuiltFootprints
     this.roomCache = next.roomCache
     this.openingTiles = next.openingTiles
     this.reusedRooms = next.reusedRooms
@@ -335,6 +340,7 @@ export class RoomLighting {
   dispose() {
     this.builtInput = undefined
     this.roomCache.clear()
+    this.footprints.clear()
     this.openingTiles.clear()
     this.map.dispose()
     ;(this.u.data.value as DataTexture).dispose()
@@ -448,7 +454,13 @@ export class RoomLighting {
 
     // ---- room map + openings between rooms (walked on each level's grid) ---------------------
     const openings = yield* this.openingSearch(input, raycaster, previous)
-    const footprints = yield* wallFootprints(input.walls)
+    this.footprints = new Map()
+    const { footprints, rebuilt } = yield* wallFootprints(
+      input.walls,
+      this.footprints,
+      previous?.footprints,
+    )
+    this.rebuiltFootprints = rebuilt
     yield* this.map.buildSteps(
       this.levels,
       this.rooms.map((room) => ({
@@ -1614,8 +1626,13 @@ export class RoomLighting {
  * The walls' footprints per level: every triangle that has an area seen from above (tops,
  * bottoms, lintels, sills), in world XZ. Read from the vertices as they are now, like `MeshGrid`.
  */
-function* wallFootprints(walls: RoomSceneInput['walls']): Generator<void, MapWalls[]> {
-  const byLevel = new Map<number, number[]>()
+function* wallFootprints(
+  walls: RoomSceneInput['walls'],
+  cache: Map<number, number[]>,
+  previous?: ReadonlyMap<number, number[]>,
+): Generator<void, { footprints: MapWalls[]; rebuilt: number }> {
+  const footprints: MapWalls[] = []
+  let rebuilt = 0
   const a = new Vector3()
   const b = new Vector3()
   const c = new Vector3()
@@ -1631,11 +1648,17 @@ function* wallFootprints(walls: RoomSceneInput['walls']): Generator<void, MapWal
     const mesh = object as Mesh
     const position = mesh.isMesh ? mesh.geometry?.getAttribute('position') : undefined
     if (!position || position.count === 0) continue
-    let triangles = byLevel.get(levelIndex)
-    if (!triangles) {
-      triangles = []
-      byLevel.set(levelIndex, triangles)
+    const revision = mesh.userData.roomRevision as number
+    const cached = previous?.get(revision)
+    if (cached) {
+      cache.set(revision, cached)
+      footprints.push({ level: levelIndex, triangles: cached })
+      continue
     }
+    const triangles: number[] = []
+    rebuilt++
+    cache.set(revision, triangles)
+    footprints.push({ level: levelIndex, triangles })
     const index = mesh.geometry.getIndex()
     const start = mesh.geometry.drawRange.start
     const count = Math.min(
@@ -1656,7 +1679,7 @@ function* wallFootprints(walls: RoomSceneInput['walls']): Generator<void, MapWal
       triangles.push(a.x, a.z, b.x, b.z, c.x, c.z)
     }
   }
-  return [...byLevel].map(([level, triangles]) => ({ level, triangles }))
+  return { footprints, rebuilt }
 }
 
 /**

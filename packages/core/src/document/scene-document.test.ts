@@ -1,4 +1,5 @@
-import { describe, expect, test } from 'bun:test'
+import { describe, expect, spyOn, test } from 'bun:test'
+import { changedNodeKeys } from '../runtime/record-edits'
 import type { SceneMaterial } from '../schema/scene-material'
 import type { AnyNode, AnyNodeId } from '../schema/types'
 import type { SceneSnapshot } from '../store/history-control'
@@ -311,6 +312,21 @@ describe('validation, ownership and subscriptions', () => {
     expect([doc.history.canUndo(), doc.history.canRedo()]).toEqual([false, false])
     expect(doc.byKind('item')).toEqual([])
   })
+  test('replay settlers derive state from a load without adding history', () => {
+    const doc = new SceneDocument()
+    doc.registerSettler(
+      (_commit, tx) => {
+        const { installedPlugins } = doc.view()
+        if (!installedPlugins.includes('derived'))
+          tx.setInstalledPlugins([...installedPlugins, 'derived'], { explicit: false })
+      },
+      { replay: true },
+    )
+    doc.load(fixture().snapshot())
+    expect(doc.view().installedPlugins).toContain('derived')
+    expect(doc.view().hasExplicitPluginInstallState).toBe(false)
+    expect(doc.history.canUndo()).toBe(false)
+  })
   test('subscribers receive only matching changes, including deleted nodes and old/new kinds', () => {
     const doc = fixture()
     const counts = { all: 0, a: 0, b: 0, item: 0, wall: 0 }
@@ -416,4 +432,27 @@ describe('indexes', () => {
     expect(doc.byLevel(null).map((n) => n.id)).toContain(id('item_grandchild'))
     checkIndexes(doc)
   })
+})
+
+test('value edits reuse history index priorities and preserve retained queries across undo', () => {
+  const doc = fixture()
+  const before = doc.retainedView().nodes
+  const random = spyOn(Math, 'random')
+  try {
+    doc.transact(local, rename('item_a', 'Changed'))
+    const after = doc.retainedView().nodes
+    expect([...changedNodeKeys(before, after)]).toEqual(['item_a'])
+    expect(before[id('item_a')]!.name).toBe('A')
+    expect(after[id('item_a')]!.name).toBe('Changed')
+    doc.history.undo()
+    expect(doc.get(id('item_a'))!.name).toBe('A')
+    expect(random).not.toHaveBeenCalled()
+    doc.transact(local, (tx) => tx.reparentNode(id('item_a'), id('level_b')))
+    expect(doc.children(id('level_a'))).toEqual([id('item_b')])
+    expect(doc.children(id('level_b'))).toEqual([id('wall_a'), id('item_a')])
+    expect(before[id('item_a')]!.parentId).toBe('level_a')
+    expect(random).toHaveBeenCalled()
+  } finally {
+    random.mockRestore()
+  }
 })

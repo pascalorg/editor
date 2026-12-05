@@ -12,8 +12,9 @@ import { createContext, type ReactNode, useContext, useLayoutEffect } from 'reac
 import type { EngineWakeSource, ViewerEngine } from '../../engine'
 import { flushAfterViewerFrame } from '../../lib/frame-demand'
 import useViewer from '../../store/use-viewer'
+import { CompilerBridge } from './compiler-bridge'
 
-const ViewerEngineContext = createContext<ViewerEngine | null>(null)
+export const ViewerEngineContext = createContext<ViewerEngine | null>(null)
 
 /** The engine hosting this island, null outside a viewer canvas. */
 export function useViewerEngine(): ViewerEngine | null {
@@ -113,7 +114,8 @@ export function ViewerIsland({
   return (
     <ViewerEngineContext.Provider value={engine}>
       {drivesFrames && <SuppressIslandRender />}
-      {children}
+      <CompilerBridge engine={engine} />
+      <primitive object={engine.islandRoot}>{children}</primitive>
     </ViewerEngineContext.Provider>
   )
 }

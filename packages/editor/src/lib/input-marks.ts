@@ -1,7 +1,7 @@
 // Edits noted in two places at once: the `?perf` action ledger (one receipt
 // per edit, lab sessions only) and the viewer's field telemetry (the delay
 // from an input to the frame that shows its change, and which frames show a
-// preview moving). Both do nothing unless switched on.
+// preview moving). Completed edits also release the viewer's batch quiet window.
 //
 // Telemetry is told of each input explicitly: begun at the handler's entry,
 // committed once its change is applied, discarded when it turns out to be none.
@@ -19,6 +19,7 @@ import {
   isViewportTelemetryActive,
   markPerfAction,
   noteViewportInput,
+  notifyUserEditCommitted,
   notifyViewportActivity,
   PERF_OVERLAY_ENABLED,
   useViewer,
@@ -65,11 +66,11 @@ const lastUndoStep = () => {
 
 export type PaintMark = { input: number; undoStep: unknown }
 
-/** Before a paint is written to the scene. Null when no viewer is collecting. */
-export function beginPaintMark(detail: string, eventTimeStamp?: number): PaintMark | null {
+/** Before a paint is written: retain its history baseline even without telemetry. */
+export function beginPaintMark(detail: string, eventTimeStamp?: number): PaintMark {
   markPerfAction('paint', detail)
   const input = beginInput('paint', eventTimeStamp)
-  return input === 0 ? null : { input, undoStep: lastUndoStep() }
+  return { input, undoStep: lastUndoStep() }
 }
 
 /**
@@ -77,7 +78,10 @@ export function beginPaintMark(detail: string, eventTimeStamp?: number): PaintMa
  * same finish painted again recorded none and is left as a no-op.
  */
 export function endPaintMark(mark: PaintMark | null): void {
-  if (mark !== null && lastUndoStep() !== mark.undoStep) commitViewportInput(mark.input)
+  if (mark !== null && lastUndoStep() !== mark.undoStep) {
+    notifyUserEditCommitted()
+    commitViewportInput(mark.input)
+  }
 }
 
 // ── Selection ───────────────────────────────────────────────────────────────
@@ -141,8 +145,11 @@ let gestureOpen = false
 let gestureCancelled = false
 let gestureBaseline: ViewportBuildBaseline | null = null
 
+let gestureNodes: ReturnType<typeof useScene.getState>['nodes'] | null = null
+
 /** A scope began. `moves` is false for a long-lived mode (drafting, mesh editing), which is no gesture. */
 export function markGestureBegin(moves: boolean): void {
+  gestureNodes = useScene.getState().nodes
   gestureOpen = moves
   gestureCancelled = false
   // What the scene already owed before the gesture: its end waits only for what it added.
@@ -162,6 +169,8 @@ export function markGestureCancelled(): void {
 /** The scope ended. `kind` is null for a scope whose end is not where its edit lands. */
 export function markGestureEnd(kind: EditorInputKind | null): void {
   if (kind !== null && !gestureCancelled) {
+    if (gestureNodes !== null && gestureNodes !== useScene.getState().nodes)
+      notifyUserEditCommitted()
     noteViewportInput(
       kind,
       undefined,
@@ -171,4 +180,5 @@ export function markGestureEnd(kind: EditorInputKind | null): void {
   gestureOpen = false
   gestureCancelled = false
   gestureBaseline = null
+  gestureNodes = null
 }

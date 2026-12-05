@@ -12,6 +12,7 @@ import {
   getLevelBelow,
   getLevelElevations,
   getStoredLevelHeight,
+  getWallCoveringSlabs,
   getWallPlaneTop,
   isLevelBelowGrade,
   levelPlateUndersideWorldY,
@@ -724,4 +725,44 @@ describe('levelPlateUndersideWorldY', () => {
     expect(levelPlateUndersideWorldY(house([{ id: 'slab_a' }]), 'slab_a')).toBeNull()
     expect(levelPlateUndersideWorldY(house([]), 'level_missing')).toBeNull()
   })
+})
+
+test('covering queries inspect local slab polygons independently of storey size', () => {
+  for (const count of [100, 6000]) {
+    let polygonReads = 0
+    const slabs = Array.from({ length: count }, (_, i) => {
+      const slab = slabNode(`slab_scale${i}`, {
+        polygon: [
+          [i * 10, 0],
+          [i * 10 + 4, 0],
+          [i * 10 + 4, 4],
+          [i * 10, 4],
+        ],
+        elevation: 0,
+        thickness: 0.3 + i * 0.0001,
+      })
+      const polygon = slab.polygon
+      Object.defineProperty(slab, 'polygon', {
+        get: () => {
+          polygonReads++
+          return polygon
+        },
+      })
+      return slab
+    })
+    const nodes = stackedNodes(slabs, 3)
+    const wall = { start: [0, 0], end: [4, 0], thickness: 0.2 } as WallNode
+    expect(getWallPlaneTop(wall, 'level_0', nodes)).toBeCloseTo(2.7)
+    polygonReads = 0
+    expect(getWallPlaneTop(wall, 'level_0', nodes)).toBeCloseTo(2.7)
+    expect(polygonReads).toBeLessThan(10)
+    polygonReads = 0
+    expect(getWallCoveringSlabs(wall, 'level_0', nodes).map(({ slab }) => slab.id)).toEqual([
+      slabs[0]!.id,
+    ])
+    expect(polygonReads).toBeLessThan(10)
+    const changed = { ...nodes[slabs[0]!.id], thickness: 0.7 } as SlabNode
+    nodes[changed.id] = changed
+    expect(getWallPlaneTop(wall, 'level_0', nodes)).toBeCloseTo(2.3)
+  }
 })

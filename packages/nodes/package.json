@@ -26,6 +26,11 @@
       "import": "./dist/agent-operations/index.js",
       "default": "./dist/agent-operations/index.js"
     },
+    "./element-fragments": {
+      "types": "./dist/element/fragments/index.d.ts",
+      "import": "./dist/element/fragments/index.js",
+      "default": "./dist/element/fragments/index.js"
+    },
     "./geometry": {
       "types": "./dist/geometry.d.ts",
       "import": "./dist/geometry.js",

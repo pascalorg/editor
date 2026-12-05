@@ -36,6 +36,7 @@ import {
   notifyNodeGeometryRebuilt,
 } from '../../systems/geometry/geometry-rebuild-notifications'
 import { bakedLevelBaseY } from '../../systems/level/level-utils'
+import { notifyWallRebuilt } from '../../systems/wall/wall-rebuild-notifications'
 import { WallSystem } from '../../systems/wall/wall-system'
 import { advanceWindowAnimations } from '../../systems/window/window-animation-system'
 import { WindowSystem } from '../../systems/window/window-system'
@@ -954,6 +955,36 @@ test.each(['flush before renderer', 'renderer before flush'])(
   },
 )
 
+test('completed producers interrupt the busy retry and stage daylight without another frame', async () => {
+  const scene = await mountedRooms('live', 'stacked')
+  try {
+    await scene.renderer.advanceFrames(30, 0.016)
+    expect(scene.outputs).toHaveLength(1)
+    const id = 'wall_rooms_0'
+    invalidateRoomGeometry(id)
+    useScene.getState().markDirty(id)
+    await scene.renderFrames(2, 0.016)
+    drainTasks()
+    expect(scene.inputs).toHaveLength(1)
+    expect(queuedTasks().some((task) => task.due > taskTime + 50)).toBe(true)
+    const started = taskTime
+    scene.objects.get(id)!.scale.y *= 1.5
+    useScene.getState().clearDirty(id)
+    notifyWallRebuilt(id)
+    drainTasks()
+    expect(scene.inputs).toHaveLength(2)
+    expect(taskTime - started).toBeLessThan(50)
+    expect(scene.outputs).toHaveLength(1)
+    await scene.renderFrames(1, 0.016)
+    expect(scene.outputs).toHaveLength(2)
+    expect(copiedWallTop(scene, scene.objects.get(id)!.children[0] as Mesh)).toBeCloseTo(
+      new Box3().setFromObject(scene.objects.get(id)!).max.y,
+    )
+  } finally {
+    await scene.close()
+  }
+})
+
 test('rebuild notices alone do not invalidate rooms; an explicit cut invalidation does', async () => {
   const scene = await mountedRooms('live', 'stacked')
   try {
@@ -1027,6 +1058,34 @@ test('publication frame requests observe restored exploded levels', async () => 
     expect(scene.outputs).toHaveLength(1)
   } finally {
     stop()
+    await scene.close()
+  }
+})
+
+test('busy frames and rebuild events preserve one backoff until geometry actually drains', async () => {
+  const scene = await mountedRooms('live', 'stacked')
+  try {
+    await scene.renderer.advanceFrames(30, 0.016)
+    const id = 'wall_rooms_0'
+    invalidateRoomGeometry(id)
+    useScene.getState().markDirty(id)
+    await scene.renderFrames(2, 0.016)
+    drainTasks()
+    const retry = queuedTasks()[0]!
+    expect(retry.due).toBeGreaterThan(taskTime + 50)
+    for (let i = 0; i < 5; i++) {
+      taskTime += 10
+      notifyWallRebuilt(id)
+      await scene.renderFrames(1, 0.016)
+      expect(queuedTasks()).toEqual([retry])
+      expect(runTask()).toBe(false)
+    }
+    useScene.getState().clearDirty(id)
+    notifyWallRebuilt(id)
+    expect(retry.signal.aborted).toBe(true)
+    drainTasks()
+    expect(scene.inputs).toHaveLength(2)
+  } finally {
     await scene.close()
   }
 })

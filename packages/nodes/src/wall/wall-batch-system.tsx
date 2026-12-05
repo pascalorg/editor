@@ -12,6 +12,7 @@ import {
   type WallNode,
 } from '@pascal-app/core'
 import {
+  createBatchSettleWindow,
   drainRebuiltWalls,
   geometryShapeHash,
   getPendingWallRebuildCount,
@@ -43,6 +44,7 @@ import {
 const MIN_BATCH_WALLS = 8
 // Quiet window after the last wall change before the merge runs.
 const BATCH_SETTLE_MS = 180
+const settleWindow = createBatchSettleWindow(BATCH_SETTLE_MS)
 
 type WallBatchSnapshot = {
   shapeHash: string
@@ -458,6 +460,7 @@ function mergeLevel(levelId: string, excludedNodeIds: ReadonlySet<string> = EMPT
     const mesh = new Mesh(batch.geometry, canonical)
     mesh.name = 'wall-batch'
     mesh.userData.pascalExport = 'strip'
+    mesh.userData.shadowBoundsSource = false
     mesh.castShadow = true
     mesh.receiveShadow = true
     mesh.matrixAutoUpdate = false
@@ -590,7 +593,13 @@ export function runBatchFrame(
     runBatchFrameImpl(invalidate, wakeRef)
     succeeded = true
   } finally {
-    pendingBatch.set(succeeded && !batchingSuspended && staleLevels.size > 0)
+    const pending = succeeded && !batchingSuspended && staleLevels.size > 0
+    pendingBatch.set(pending)
+    if (!pending) settleWindow.drained()
+    if (!pending && wakeRef.current) {
+      clearTimeout(wakeRef.current)
+      wakeRef.current = null
+    }
   }
 }
 
@@ -745,8 +754,13 @@ function runBatchFrameImpl(
   // are deferred to the wall system's trailing-edge flush, and those rebuilds
   // land after the drag's last dirty mark. Waiting on its queue — not just on
   // a clock — is what keeps a re-sewn floor in step with the walls it copies.
+  const previewing =
+    viewer.inputDragging ||
+    useLiveNodeOverrides.getState().overrides.size > 0 ||
+    useLiveTransforms.getState().transforms.size > 0
+  const settleMs = settleWindow.delay(previewing)
   const settled =
-    !changed && getPendingWallRebuildCount() === 0 && now - lastWallChangeAtMs >= BATCH_SETTLE_MS
+    !changed && getPendingWallRebuildCount() === 0 && now - lastWallChangeAtMs >= settleMs
 
   if (!settled) {
     // The canvas renders on demand, so nothing would bring us back once the
@@ -755,7 +769,7 @@ function runBatchFrameImpl(
     wakeRef.current = setTimeout(() => {
       wakeRef.current = null
       invalidate()
-    }, BATCH_SETTLE_MS + 20)
+    }, settleMs + 20)
     return
   }
 
@@ -776,5 +790,5 @@ function runBatchFrameImpl(
   wakeRef.current = setTimeout(() => {
     wakeRef.current = null
     invalidate()
-  }, BATCH_SETTLE_MS + 20)
+  }, settleMs + 20)
 }

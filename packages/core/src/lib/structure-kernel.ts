@@ -5,11 +5,7 @@ import { CeilingNode } from '../schema/nodes/ceiling'
 import { SlabNode } from '../schema/nodes/slab'
 import type { SurfacePaintRegion } from '../schema/nodes/surface-paint-region'
 import type { ZoneNode } from '../schema/nodes/zone'
-import {
-  CEILING_CLAMP_MARGIN,
-  getCeilingClampBound,
-  getStoredLevelHeight,
-} from '../services/storey'
+import { CEILING_CLAMP_MARGIN, ceilingClampBounds, getStoredLevelHeight } from '../services/storey'
 import { calculateLevelMiters, getWallPlanFootprint } from '../systems/wall/wall-footprint'
 import { omitUndefined } from '../utils/omit-undefined'
 import { absorbWallSeparators } from './absorb-wall-separators'
@@ -1204,6 +1200,8 @@ function planLevelStructure({
       put({ ...current, ...sides } as WallNode)
     }
   }
+  // `nodes` is fixed through the loop: settle the covering context once, not per ceiling.
+  const clampBound = allCeilings.length ? ceilingClampBounds(levelId, nodes) : undefined
   for (const ceiling of allCeilings) {
     if (deleted.has(ceiling.id)) continue
     const updated = (next.get(ceiling.id) ?? ceiling) as CeilingNode
@@ -1212,9 +1210,7 @@ function planLevelStructure({
     // physical covering floor can subsequently clamp that authored height.
     const height = Math.min(
       updated.height,
-      getCeilingClampBound(
-        levelId,
-        nodes,
+      clampBound!(
         updated.polygon,
         updated.metadata.floorReassignmentHeight === true
           ? updated.height + CEILING_CLAMP_MARGIN

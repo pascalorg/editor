@@ -16,6 +16,7 @@ import {
 } from '../systems/slab/slab-support'
 import { getWallChordFractionAt } from '../systems/wall/wall-curve'
 import { resolveWallTop } from '../systems/wall/wall-top'
+import { CoveringSlabIndex } from './covering-slab-index'
 import { DEFAULT_LEVEL_HEIGHT } from './level-height'
 
 /**
@@ -70,10 +71,9 @@ function resolveLevelBuildingId(
  *
  * Pure — operates on the serialized nodes record only.
  */
-// Identity-keyed memo. `nodes` is an immutable store slice, so a hit means the
-// scene has not changed since the last call. Hot callers ask once per wall per
-// frame (WallCutout), which rebuilt an identical Map 1000+ times a frame. Weakly
-// keyed so a closed project's node graph is not pinned by the memo.
+// Versioned memo: plain load/reconciliation records may change in place.
+// Hot callers ask once per wall per frame (WallCutout), which rebuilt an identical
+// Map 1000+ times a frame. Weakly keyed so a closed project's graph is not pinned.
 const elevationMemo = new WeakMap<
   object,
   { version: number | undefined; elevations: Map<string, LevelElevation> }
@@ -86,7 +86,7 @@ const authoredElevationMemo = new WeakMap<
 export function getLevelElevations(nodes: Record<AnyNodeId, AnyNode>): Map<string, LevelElevation> {
   const version = nodeRecordVersion(nodes)
   const hit = elevationMemo.get(nodes)
-  if (hit && hit.version === version) return hit.elevations
+  if (hit && version !== undefined && hit.version === version) return hit.elevations
   const elevations = new Map(getAuthoredLevelElevations(nodes))
   if (
     queryNodes(nodes, { type: 'slab' }).some(
@@ -359,6 +359,7 @@ type CoveringSlabContext = {
   floorToFloorHeight: number
   /** Non-recessed slab children of the level above. */
   slabs: SlabNode[]
+  slabIndex: CoveringSlabIndex
   slabBounds: Array<readonly [number, number, number, number]>
   planeHeight: number
   footprintPlanes: Array<{ slab: SlabNode; top: number }>
@@ -457,6 +458,7 @@ function resolveCoveringSlabContext(
     floorToFloorHeight,
     planeHeight: authoredHeight,
     slabs,
+    slabIndex: new CoveringSlabIndex(slabs),
     slabBounds,
     footprintPlanes: footprints.map(({ slab, lift }) => ({
       slab,
@@ -629,7 +631,8 @@ export function getWallCoveringSlabs(
 ): Array<{ slab: SlabNode; underside: number; top: number }> {
   const context = resolveCoveringSlabContext(levelId, nodes)
   if (!context) return []
-  return context.slabs
+  return context.slabIndex
+    .query(wall)
     .filter((slab) => wallOverlapsSlabFootprint(wall, slab.polygon, slab.holes))
     .map((slab) => ({
       slab,
@@ -659,7 +662,7 @@ function wallPlaneTop(
   let plane = footprints.length
     ? Math.max(...footprints.map(({ top }) => top))
     : context.planeHeight
-  for (const slab of context.slabs) {
+  for (const slab of context.slabIndex.query(wall)) {
     const underside = coveringUndersideY(context.floorToFloorHeight, slab)
     if (underside >= plane) continue
     if (!wallOverlapsSlabFootprint(wall, slab.polygon, slab.holes)) continue
@@ -688,9 +691,28 @@ export function getCeilingClampBound(
   polygon: ReadonlyArray<[number, number]>,
   wallTop?: number,
 ): number {
-  const context = resolveCoveringSlabContext(levelId, nodes)
-  if (!context) return Number.POSITIVE_INFINITY
+  return ceilingClampBounds(levelId, nodes)(polygon, wallTop)
+}
 
+/**
+ * {@link getCeilingClampBound} for many ceilings of one level over an unchanged `nodes`. On a
+ * plain record (no version) each lookup validates its memo with a scan of every node, so a
+ * loop over ceilings settles the covering context once instead (a 50k scene spent ~20 s).
+ */
+export function ceilingClampBounds(
+  levelId: string,
+  nodes: Record<AnyNodeId, AnyNode>,
+): (polygon: ReadonlyArray<[number, number]>, wallTop?: number) => number {
+  const context = resolveCoveringSlabContext(levelId, nodes)
+  if (!context) return () => Number.POSITIVE_INFINITY
+  return (polygon, wallTop) => clampBound(context, polygon, wallTop)
+}
+
+function clampBound(
+  context: CoveringSlabContext,
+  polygon: ReadonlyArray<[number, number]>,
+  wallTop?: number,
+): number {
   const footprints = context.footprintPlanes.filter(
     ({ slab }) => area(intersection(slab.polygon, [...polygon])) > 1e-6,
   )
