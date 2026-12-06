@@ -7,6 +7,7 @@ import type { CommitMeta, DocumentCommit, DocumentTx } from '../document/types'
 import { equal } from '../document/values'
 import { recordEdits } from '../runtime/record-edits'
 import type { CollectionId } from '../schema/collections'
+import { isElementNode } from '../schema/element-classes'
 import type { SceneMaterialId } from '../schema/scene-material'
 import type { AnyNode, AnyNodeId } from '../schema/types'
 import {
@@ -656,23 +657,21 @@ export function createDocumentFacade(
           state.markDirty(id)
         for (const id of commit.changedIds) if (!state.nodes[id]) state.clearDirty(id)
       }
-      if (document.hasKind('element')) {
+      if (document.hasElements()) {
         const seen = new Set<AnyNodeId>()
         const invalidate = (id: AnyNodeId) => {
           if (seen.has(id)) return
           seen.add(id)
           const previous = beforeTransaction?.nodes[id]
-          if (previous?.type === 'element' && previous.hostedBy)
-            invalidate(previous.hostedBy.hostId)
+          if (isElementNode(previous) && previous.hostedBy) invalidate(previous.hostedBy.hostId)
           const node = document.get(id)
           if (node?.type === 'element-type') {
             for (const user of document.byType(id)) invalidate(user.id)
-          } else if (node?.type === 'element') {
+          } else if (isElementNode(node)) {
             state.markDirty(id)
             if (node.hostedBy) invalidate(node.hostedBy.hostId)
             // Hosted frames may depend on a changed surface or placement of their parent.
-            for (const child of document.byHost(id))
-              if (child.type === 'element') invalidate(child.id)
+            for (const child of document.byHost(id)) if (isElementNode(child)) invalidate(child.id)
           }
         }
         for (const id of commit.changedIds) invalidate(id)

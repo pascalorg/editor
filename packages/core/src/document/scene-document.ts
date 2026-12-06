@@ -1,9 +1,14 @@
-import { BASELINE_FAMILY_VERSIONS, familyVersionsCurrent } from '../ingress/normalize-scene'
+import {
+  BASELINE_FAMILY_VERSIONS,
+  familyVersionFields,
+  familyVersionsCurrent,
+} from '../ingress/normalize-scene'
 import { preparePlacementTable } from '../lib/placement-table'
 import { randomId } from '../lib/random-id'
 import { validateAffectedElementRelations } from '../registry/validate-relations'
 import type { NodePredicate } from '../runtime/dependencies'
 import type { Collection, CollectionId } from '../schema/collections'
+import { isElementNode } from '../schema/element-classes'
 import type { SceneMaterial, SceneMaterialId } from '../schema/scene-material'
 import type { AnyNode, AnyNodeId } from '../schema/types'
 import type { SceneSnapshot } from '../store/history-control'
@@ -104,7 +109,17 @@ export class SceneDocument implements DocumentReader {
   private viewedState?: Transaction
   private viewedWrites = -1
   private viewedRevision?: Revision
-  private historyView = new HistoryView(undefined, () => this.diagnostics.nodeEnumerations++)
+  private historyView = HistoryView.fromSnapshot(
+    {
+      ...familyVersionFields(),
+      nodes: {},
+      rootNodeIds: [],
+      collections: {},
+      materials: {},
+      installedPlugins: [],
+    },
+    () => this.diagnostics.nodeEnumerations++,
+  )
   private active?: Transaction
   private disposed = false
   private notifying = false
@@ -207,6 +222,9 @@ export class SceneDocument implements DocumentReader {
     return this.nodes.size
   }
 
+  hasElements(): boolean {
+    return this.indexes.elementCount > 0
+  }
   hasKind(type: string): boolean {
     return (this.indexes.kind.get(type)?.size ?? 0) > 0
   }
@@ -234,6 +252,7 @@ export class SceneDocument implements DocumentReader {
   }
   query(predicate: NodePredicate): readonly AnyNode[] {
     const { type, parentId } = predicate
+    const kinds = typeof type === 'string' || !type ? undefined : new Set(type)
     const candidates =
       parentId !== undefined
         ? this.byParent(parentId as AnyNodeId | null)
@@ -248,7 +267,7 @@ export class SceneDocument implements DocumentReader {
       Array.from(candidates).filter(
         (node) =>
           type === undefined ||
-          (typeof type === 'string' ? node.type === type : type.includes(node.type)),
+          (typeof type === 'string' ? node.type === type : kinds!.has(node.type)),
       ),
     )
   }
@@ -324,16 +343,16 @@ export class SceneDocument implements DocumentReader {
     if (!this.active && this.cachedSnapshot) return this.cachedSnapshot
     this.diagnostics.snapshots++
     const snapshot = freeze({
-      ...(this.retainedView().familyVersions
-        ? { familyVersions: this.retainedView().familyVersions }
-        : {}),
-      ...(this.retainedView().quarantine ? { quarantine: this.retainedView().quarantine } : {}),
       nodes: this.view().nodes,
       rootNodeIds: [...this.roots()],
       collections: Object.fromEntries(this.collections) as SceneSnapshot['collections'],
       materials: Object.fromEntries(this.materials) as SceneSnapshot['materials'],
       installedPlugins: [...this.plugins.installedPlugins],
       hasExplicitPluginInstallState: this.plugins.explicit,
+      ...(this.retainedView().familyVersions
+        ? { familyVersions: this.retainedView().familyVersions }
+        : {}),
+      ...(this.retainedView().quarantine ? { quarantine: this.retainedView().quarantine } : {}),
     })
     if (!this.active) this.cachedSnapshot = snapshot
     return snapshot
@@ -654,7 +673,7 @@ export class SceneDocument implements DocumentReader {
       const copied = yield* copyLoadValue(migrated.nodes[id as AnyNodeId]!)
       const previous = this.get(copied.id)
       const node = previous && equal(previous, copied) ? previous : copied
-      if (node.type === 'element' && node.placements) {
+      if (isElementNode(node) && node.placements) {
         try {
           yield* preparePlacementTable(node.placements)
         } catch {
@@ -1140,7 +1159,7 @@ export class SceneDocument implements DocumentReader {
         tolerant &&
         [...Object.keys(data), ...removeFields].some((field) => field.startsWith('placements.'))
       ) {
-        const table = node.type === 'element' ? node.placements : undefined
+        const table = isElementNode(node) ? node.placements : undefined
         const previous = expected?.nodeUpdates.find((update) => update.id === id)?.data as
           | Record<string, unknown>
           | undefined
@@ -1205,10 +1224,10 @@ export class SceneDocument implements DocumentReader {
     return node
   }
   private validateElements(state: Transaction): void {
-    if (!(this.indexes.kind.get('element')?.size || this.indexes.kind.get('element-type')?.size)) {
+    if (!(this.indexes.elementCount || this.indexes.kind.get('element-type')?.size)) {
       let hadElements = false
       for (const { before } of state.nodes.values()) {
-        if (before?.type === 'element' || before?.type === 'element-type') {
+        if (isElementNode(before) || before?.type === 'element-type') {
           hadElements = true
           break
         }
@@ -1230,14 +1249,14 @@ export class SceneDocument implements DocumentReader {
       const id = descendants[i]!
       if (visited.has(id)) continue
       visited.add(id)
-      if (this.nodes.get(id)?.type === 'element') affected.add(id)
+      if (isElementNode(this.nodes.get(id))) affected.add(id)
       descendants.push(...(this.indexes.parent.get(id) ?? []))
     }
     validateAffectedElementRelations(
       affected,
       (id) => {
         const node = this.nodes.get(id)
-        return node?.type === 'element' || node?.type === 'element-type' ? this.get(id) : node
+        return isElementNode(node) || node?.type === 'element-type' ? this.get(id) : node
       },
       (id) => {
         const node = this.nodes.get(id)

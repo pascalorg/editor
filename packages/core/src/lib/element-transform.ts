@@ -1,8 +1,9 @@
 import type { DocumentReader } from '../document/types'
+import { isElementNode } from '../schema/element-classes'
 import type {
   ElementAddress,
   ElementContracts,
-  ElementNode,
+  ElementLike,
   Pose6,
   Vec3,
 } from '../schema/nodes/element'
@@ -84,7 +85,7 @@ function surfaceMatrix(frame: SurfaceFrame): Float64Array {
 
 export function elementContracts(
   reader: Pick<DocumentReader, 'get'>,
-  node: ElementNode,
+  node: ElementLike,
 ): ElementContracts | undefined {
   const type = node.typeId ? reader.get(node.typeId) : undefined
   return node.contracts ?? (type?.type === 'element-type' ? type.contracts : undefined)
@@ -98,10 +99,10 @@ export function elementContracts(
  */
 export function createElementTransformResolver(reader: Reader) {
   const rows = new Map<
-    ElementNode,
-    Map<string, NonNullable<ElementNode['placements']>['rows'][number]>
+    ElementLike,
+    Map<string, NonNullable<ElementLike['placements']>['rows'][number]>
   >()
-  const placement = (node: ElementNode, id: string) => {
+  const placement = (node: ElementLike, id: string) => {
     let index = rows.get(node)
     if (!index) {
       index = new Map(node.placements?.rows.map((row) => [row.placementId, row]))
@@ -111,7 +112,7 @@ export function createElementTransformResolver(reader: Reader) {
     if (!row || row.suppressed) throw new Error(`Missing element placement: ${id}`)
     return row
   }
-  const placementFrame = (node: ElementNode, id: string) => fromPose(placement(node, id).pose)
+  const placementFrame = (node: ElementLike, id: string) => fromPose(placement(node, id).pose)
   const frames = new Map<AnyNodeId, Float64Array>()
   const visiting = new Set<AnyNodeId>()
   const nodeFrame = (id: AnyNodeId): Float64Array => {
@@ -128,10 +129,10 @@ export function createElementTransformResolver(reader: Reader) {
     if (node.type === 'element-type') throw new Error('Element types have no physical transform')
     visiting.add(id)
     try {
-      if (node.type === 'element' && node.hostedBy) {
+      if (isElementNode(node) && node.hostedBy) {
         const ref = node.hostedBy
         const host = reader.get(ref.hostId)
-        if (host?.type !== 'element') throw new Error(`Missing element host: ${ref.hostId}`)
+        if (!isElementNode(host)) throw new Error(`Missing element host: ${ref.hostId}`)
         let frame = nodeFrame(host.id)
         if (ref.hostPlacementId !== undefined)
           frame = compose(frame, placementFrame(host, ref.hostPlacementId))
@@ -171,7 +172,7 @@ export function createElementTransformResolver(reader: Reader) {
   }
   const resolve = (address: ElementAddress): Float64Array => {
     const node = reader.get(address.nodeId)
-    if (node?.type !== 'element') throw new Error(`Missing element: ${address.nodeId}`)
+    if (!isElementNode(node)) throw new Error(`Missing element: ${address.nodeId}`)
     let frame = nodeFrame(node.id)
     const row = address.placementId !== undefined ? placement(node, address.placementId) : undefined
     if (row) frame = compose(frame, fromPose(row.pose))
@@ -191,7 +192,7 @@ export function createElementTransformResolver(reader: Reader) {
   }
   const relativeToParent = (id: AnyNodeId): Float64Array => {
     const node = reader.get(id)
-    if (node?.type !== 'element') throw new Error(`Missing element: ${id}`)
+    if (!isElementNode(node)) throw new Error(`Missing element: ${id}`)
     const world = nodeFrame(id)
     if (!node.parentId) return world
     // Pascal parents own their full frame, including level elevation. Presentation offsets

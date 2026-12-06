@@ -1,9 +1,9 @@
 import { nodeRegistry } from '@pascal-app/core'
 import { normalizeIncomingNode } from '@pascal-app/core/scene-migrations'
-import { AnyNode, nodeKindOf, type parseNode } from '@pascal-app/core/schema'
+import { ANY_NODE_KINDS, type parseNode } from '@pascal-app/core/schema'
 import { ZodError } from 'zod'
 
-export const coreNodeKinds: ReadonlySet<string> = new Set(AnyNode.options.map(nodeKindOf))
+export const coreNodeKinds: ReadonlySet<string> = ANY_NODE_KINDS
 
 export function parseRegisteredNode(node: unknown): ReturnType<typeof parseNode> {
   const type = (node as { type?: unknown } | null)?.type

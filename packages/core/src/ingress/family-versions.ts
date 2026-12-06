@@ -1,6 +1,7 @@
+import type { FreeElementClass } from '../schema/element-classes'
 import type { AnyNode } from '../schema/types'
 
-export type BuiltInKind = AnyNode['type']
+export type BuiltInKind = Exclude<AnyNode['type'], FreeElementClass>
 
 /** Frozen at the versioned-ingress baseline. Upgraders start above this table. */
 export const BASELINE_FAMILY_VERSIONS: Readonly<Record<BuiltInKind, number>> = Object.freeze({
@@ -72,6 +73,7 @@ export const BASELINE_FAMILY_VERSIONS: Readonly<Record<BuiltInKind, number>> = O
 
 export const FAMILY_VERSIONS: Readonly<Record<BuiltInKind, number>> = Object.freeze({
   ...BASELINE_FAMILY_VERSIONS,
+  element: 3,
 })
 
 /** Missing entries are the frozen baseline, on disk and on the wire. */

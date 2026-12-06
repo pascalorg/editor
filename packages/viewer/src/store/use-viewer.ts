@@ -1088,10 +1088,10 @@ useViewer.setState = ((partial: Parameters<typeof setViewerState>[0], replace?: 
 }) as typeof setViewerState
 
 // One subscription covers bare viewers as well as editors, including history restores.
-let hadElements = useScene.document.hasKind('element')
+let hadElements = useScene.document.hasElements()
 useScene.subscribe((scene, previous) => {
   const state = useViewer.getState()
-  const hasElements = useScene.document.hasKind('element')
+  const hasElements = useScene.document.hasElements()
   const needsValidation = hadElements || hasElements || state.selectedSubId || state.hoveredSubId
   hadElements = hasElements
   if (!needsValidation || scene.nodes === previous.nodes) return

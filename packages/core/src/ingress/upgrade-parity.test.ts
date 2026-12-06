@@ -1,14 +1,22 @@
-import { expect, test } from 'bun:test'
+import { expect, spyOn, test } from 'bun:test'
 import { createHash } from 'node:crypto'
 import { readFileSync } from 'node:fs'
 import { SceneDocument } from '../document/scene-document'
 import { SceneSaveReplica } from '../document/serialization'
 import { loadCanonicalSnapshot } from '../runtime/scene-runtime'
-import { ElementNode, ElementTypeNode, LevelNode } from '../schema'
+import {
+  DoorNode,
+  DormerNode,
+  ElementNode,
+  ElementTypeNode,
+  LevelNode,
+  WallNode,
+  ZoneNode,
+} from '../schema'
 import { sceneSnapshotBoundary } from '../store/history-control'
 import { createSceneEnvironment } from '../store/scene-environment'
 import { createSceneStore, prepareSceneSnapshot, sceneDocumentOf } from '../store/use-scene'
-import { loadMigration, withLoadMigrationPolicy } from '../utils/load-migration'
+import { loadMigration } from '../utils/load-migration'
 import baseline from './corpus-baseline.json'
 import {
   BASELINE_FAMILY_VERSIONS,
@@ -17,7 +25,6 @@ import {
   NewerSceneVersionError,
   normalizeIncomingNode,
   normalizeScene,
-  SceneUpgradeError,
   sparseFamilyVersions,
   upgradeFamilies,
 } from './normalize-scene'
@@ -34,8 +41,9 @@ for (const [file, hash] of Object.entries(baseline)) {
         .filter((node: any) => node.parentId == null)
         .map((node: any) => node.id)
     const canonical = prepareSceneSnapshot(source.nodes, roots, source)
-    expect(canonical).not.toHaveProperty('familyVersions')
-    expect(createHash('sha256').update(JSON.stringify(canonical)).digest('hex')).toBe(hash)
+    expect(canonical.familyVersions).toEqual({ element: 3 })
+    const { familyVersions: _versions, ...payload } = canonical
+    expect(createHash('sha256').update(JSON.stringify(payload)).digest('hex')).toBe(hash)
     const again = normalizeScene(canonical).scene
     expect(JSON.stringify(again)).toBe(JSON.stringify(canonical))
     expect(again.nodes).toBe(canonical.nodes)
@@ -96,7 +104,7 @@ test('baseline is frozen; the version chain executes exactly once and keeps root
   expect(JSON.stringify(again)).toBe(JSON.stringify(upgraded))
 })
 
-test('strict legacy failures and schema-invalid upgrader output throw with family and node', () => {
+test('legacy failures report while invalid family upgrader output throws with family and node', () => {
   const broken = loadMigration(
     'broken-family',
     () => {
@@ -104,7 +112,14 @@ test('strict legacy failures and schema-invalid upgrader output throw with famil
     },
     (nodes) => ({ nodes }),
   )
-  expect(() => withLoadMigrationPolicy(true, () => broken({}))).toThrow(SceneUpgradeError)
+  const warning = spyOn(console, 'warn').mockImplementation(() => {})
+  try {
+    const nodes = {}
+    expect(broken(nodes).nodes).toBe(nodes)
+    expect(warning).toHaveBeenCalled()
+  } finally {
+    warning.mockRestore()
+  }
   const source = versionedFixture()
   expect(() =>
     normalizeScene(source, {
@@ -121,7 +136,18 @@ test('strict legacy failures and schema-invalid upgrader output throw with famil
 
 test('failed type and referenced subtree stay verbatim outside the live graph, then retry', () => {
   const source = versionedFixture()
-  const held = normalizeScene(source, { versions: nextVersions, strict: false }).scene
+  const held = normalizeScene(source, {
+    versions: nextVersions,
+    upgraders: [
+      {
+        ...upgrader,
+        upgrade: () => {
+          throw new Error('bad type')
+        },
+      },
+    ],
+    strict: false,
+  }).scene
   expect(Object.keys(held.nodes)).toEqual(['level_ingress'])
   expect((held.nodes.level_ingress as { children: string[] }).children).toEqual([])
   expect(held.rootNodeIds).toEqual(['level_ingress'])
@@ -169,7 +195,7 @@ test('version headers and opaque held data survive document, history, serializer
   const store = createSceneStore(environment)
   loadCanonicalSnapshot(store, snapshot)
   expect(JSON.parse(JSON.stringify(sceneDocumentOf(store))).quarantine).toEqual(quarantine)
-  expect(sceneDocumentOf(store).familyVersions).toEqual(FAMILY_VERSIONS)
+  expect(sceneDocumentOf(store).familyVersions).toEqual(sparseFamilyVersions())
   store.getState().clearScene()
   expect(sceneDocumentOf(store).quarantine).toBeUndefined()
   environment.dispose()
@@ -198,4 +224,147 @@ test('newer data is refused before plugins, legacy repair or quarantine even in 
   ).toThrow(NewerSceneVersionError)
   expect(ran).toBe(false)
   expect(JSON.stringify(source)).toBe(before)
+})
+
+test.each([true, false])(
+  'legacy failures preserve malformed walls, zones and hosted doors in strict=%s',
+  (strict) => {
+    const level = LevelNode.parse({ id: 'level_malformed' })
+    const wall = WallNode.parse({ id: 'wall_bad', parentId: level.id, start: [0, 0], end: [4, 0] })
+    const door = DoorNode.parse({ id: 'door_kept', parentId: wall.id })
+    const zone = ZoneNode.parse({ id: 'zone_bad', parentId: level.id, name: 'Room', polygon: [] })
+    wall.children = [door.id]
+    level.children = [wall.id, zone.id]
+    const source = prepareSceneSnapshot(
+      { [level.id]: level, [wall.id]: wall, [door.id]: door, [zone.id]: zone },
+      [level.id],
+    )
+    source.nodes[wall.id] = { ...source.nodes[wall.id], start: null } as never
+    source.nodes[zone.id] = { ...source.nodes[zone.id], polygon: null } as never
+    delete source.familyVersions
+    const savedBytes = JSON.stringify(source)
+    const warning = spyOn(console, 'warn').mockImplementation(() => {})
+    try {
+      const result = normalizeScene(source, { strict })
+      expect(Object.keys(result.scene.nodes)).toEqual(Object.keys(source.nodes))
+      expect(result.scene.quarantine).toBeUndefined()
+      expect(result.report.failures).toEqual([])
+      const { familyVersions: _versions, ...saved } = prepareSceneSnapshot(
+        result.scene.nodes,
+        result.scene.rootNodeIds as never,
+        result.scene,
+      )
+      // Legacy load preserves these saved bytes, including malformed geometry.
+      expect(JSON.stringify(saved)).toBe(savedBytes)
+      expect(JSON.stringify(source)).toBe(savedBytes)
+      expect(warning).toHaveBeenCalled()
+      const olderWall = normalizeScene({ ...source, familyVersions: { wall: 1 } }, { strict })
+      expect(olderWall.scene.nodes).toEqual(result.scene.nodes)
+      expect(olderWall.scene.quarantine).toBeUndefined()
+    } finally {
+      warning.mockRestore()
+    }
+  },
+)
+
+test.each([true, false])(
+  'a failed inline dormer migration keeps its node and continues later migrations in strict=%s',
+  (strict) => {
+    const dormer = { ...DormerNode.parse({ id: 'dormer_bad' }), children: undefined, width: null }
+    const item = { id: 'item_later', type: 'item', parentId: null }
+    const warning = spyOn(console, 'warn').mockImplementation(() => {})
+    try {
+      const result = normalizeScene(
+        { nodes: { [dormer.id]: dormer, [item.id]: item }, rootNodeIds: [dormer.id, item.id] },
+        { strict },
+      )
+      expect(result.scene.nodes[dormer.id]).toMatchObject({ width: null })
+      expect(result.scene.nodes[item.id]).toMatchObject({ scale: [1, 1, 1] })
+      expect(result.scene.quarantine).toBeUndefined()
+      expect(result.report.failures).toEqual([])
+      expect(warning).toHaveBeenCalled()
+    } finally {
+      warning.mockRestore()
+    }
+  },
+)
+
+test('a failed family parent holds its hosted subtree and keeps unrelated nodes live', () => {
+  const level = LevelNode.parse({ id: 'level_family', children: ['element_bad_parent'] })
+  const parent = ElementNode.parse({
+    id: 'element_bad_parent',
+    bimClass: 'column',
+    parentId: level.id,
+    containedIn: level.id,
+    children: ['element_child', 'item_child'],
+  })
+  const child = ElementNode.parse({
+    id: 'element_child',
+    bimClass: 'column',
+    parentId: parent.id,
+    containedIn: null,
+    hostedBy: { hostId: parent.id, surfaceId: 'top', cutMode: 'none' },
+  })
+  const item = { id: 'item_child', type: 'item', parentId: parent.id }
+  const source = {
+    nodes: { [level.id]: level, [parent.id]: parent, [child.id]: child, [item.id]: item },
+    rootNodeIds: [level.id],
+    familyVersions: { element: 3 },
+  }
+  const options = {
+    strict: false,
+    versions: { ...FAMILY_VERSIONS, element: 4 },
+    upgraders: [
+      {
+        kind: 'element' as const,
+        from: 3,
+        to: 4,
+        upgrade(node: Record<string, unknown>) {
+          if (node.id === parent.id) throw new Error('bad parent')
+          return node
+        },
+      },
+    ],
+  }
+  const result = normalizeScene(source, options)
+  expect(Object.keys(result.scene.quarantine!.nodes)).toEqual([parent.id, child.id, item.id])
+  expect(Object.keys(result.scene.nodes)).toEqual([level.id])
+  expect(Object.keys(normalizeScene(result.scene, options).scene.nodes)).toEqual([level.id])
+  const orphaned = normalizeScene(
+    { ...result.scene, nodes: {}, rootNodeIds: [] },
+    { ...options, upgraders: [{ ...options.upgraders[0]!, upgrade: (node) => node }] },
+  )
+  expect(orphaned.report.orphaned).toContain(parent.id)
+  expect(orphaned.scene.quarantine).toEqual(result.scene.quarantine)
+  expect(orphaned.scene.nodes).toEqual({})
+  const restored = normalizeScene(result.scene, {
+    ...options,
+    upgraders: [{ ...options.upgraders[0]!, upgrade: (node) => node }],
+  }).scene
+  expect(restored.quarantine).toBeUndefined()
+  expect(Object.keys(restored.nodes).sort()).toEqual(Object.keys(source.nodes).sort())
+  expect(restored.nodes[parent.id]).toEqual(parent)
+  // Baseline families must also report an orphan without a registered upgrader.
+  const orphanItem = normalizeScene({
+    ...result.scene,
+    familyVersions: { element: 3 },
+    quarantine: {
+      nodes: { [item.id]: item },
+      versions: { [item.id]: FAMILY_VERSIONS.item },
+      links: { [item.id]: { parentId: parent.id, index: 1 } },
+      rootNodeIds: [],
+    },
+  })
+  expect(orphanItem.report.orphaned).toEqual([item.id])
+  expect(orphanItem.scene.quarantine?.nodes[item.id]).toEqual(item)
+  expect(() => normalizeScene(source, { ...options, strict: true })).toThrow(parent.id)
+})
+
+test('a bumped family without a registered upgrader fails strict load and API ingress', () => {
+  const source = versionedFixture()
+  for (const upgraders of [undefined, []]) {
+    const options = { versions: nextVersions, upgraders, strict: true }
+    expect(() => normalizeScene(source, options)).toThrow('Missing upgrader')
+    expect(() => upgradeFamilies(source, options)).toThrow('Missing upgrader')
+  }
 })

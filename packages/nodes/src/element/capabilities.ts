@@ -1,8 +1,9 @@
-import type { AnyNode, AnyNodeId, BimClass, ElementNode } from '@pascal-app/core'
+import type { AnyNode, AnyNodeId, BimClass, ElementLike } from '@pascal-app/core'
+import { bimClassOf, isElementNode } from '@pascal-app/core'
 
 /** Passive geometry still has BIM identity; it simply promises no host behaviour. */
 export function elementCapabilityReport(
-  node: ElementNode,
+  node: ElementLike,
   nodes: Readonly<Record<string, AnyNode>> = {},
 ) {
   const type = node.typeId ? nodes[node.typeId] : undefined
@@ -16,13 +17,13 @@ export function elementCapabilityReport(
 }
 export function reportElementCapabilities(nodes: Readonly<Record<string, AnyNode>>) {
   return Object.values(nodes)
-    .filter((node): node is ElementNode => node.type === 'element')
+    .filter((node): node is ElementLike => isElementNode(node))
     .map((node) => elementCapabilityReport(node, nodes))
 }
 
 /** The class of a node, or of the composite part `subId` (`nodeId#placementId/partId`) names. */
 export function elementClassAt(
-  node: ElementNode,
+  node: ElementLike,
   subId: string | null,
   get: (id: AnyNodeId) => AnyNode | undefined,
 ): BimClass {
@@ -30,5 +31,5 @@ export function elementClassAt(
   const type = partId && node.typeId ? get(node.typeId) : undefined
   const part =
     type?.type === 'element-type' ? type.parts?.find((p) => p.partId === partId) : undefined
-  return part?.bimClass ?? node.bimClass
+  return part?.bimClass ?? bimClassOf(node)
 }

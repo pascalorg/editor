@@ -1,6 +1,6 @@
+import type { ElementLike } from '@pascal-app/core'
 import {
   type AnyNode,
-  type ElementNode,
   overridePlacement,
   type PaintCapability,
   slotDefaultPaintMaterial,
@@ -32,7 +32,7 @@ function target(node: AnyNode, role: string) {
   }
 }
 
-function withFinish(node: ElementNode, role: string, ref?: string): ElementNode {
+function withFinish(node: ElementLike, role: string, ref?: string): ElementLike {
   const { slot, placementId, partId } = target(node, role)
   const slots = (previous?: Record<string, string>) => {
     const next = { ...previous }
@@ -64,7 +64,7 @@ function withFinish(node: ElementNode, role: string, ref?: string): ElementNode 
   }
 }
 
-function geometryForTarget(node: ElementNode, role: string, nodes: Record<string, AnyNode>) {
+function geometryForTarget(node: ElementLike, role: string, nodes: Record<string, AnyNode>) {
   const { placementId } = target(node, role)
   const selected =
     placementId && node.placements
@@ -111,7 +111,7 @@ function descriptorLook(
 }
 
 function effective(
-  node: ElementNode,
+  node: ElementLike,
   role: string,
   nodes: Record<string, AnyNode>,
   materials: Parameters<typeof slotPaintMaterial>[1],
@@ -137,12 +137,12 @@ export const elementPaint: PaintCapability = {
       hitObject?.userData.subId ??
       (instanceId === undefined ? undefined : hitObject?.userData.instanceKeys?.[instanceId])
     // Without placement rows the persisted finish belongs to the whole element.
-    const address = (node as ElementNode).placements ? (hitAddress ?? node.id) : node.id
+    const address = (node as ElementLike).placements ? (hitAddress ?? node.id) : node.id
     return typeof slot === 'string' ? JSON.stringify([address, slot]) : null
   },
   roleLabel: (node, role) => target(node, role).slot,
   buildPatch: ({ node, role, materialPreset }) => {
-    const next = withFinish(node as ElementNode, role, materialPreset)
+    const next = withFinish(node as ElementLike, role, materialPreset)
     return { slots: next.slots, placements: next.placements }
   },
   commit: ({ node, role, material, materialPreset }) => {
@@ -161,14 +161,14 @@ export const elementPaint: PaintCapability = {
         overridePlacement(
           useScene.document,
           {
-            nodeId: node.id as ElementNode['id'],
+            nodeId: node.id as ElementLike['id'],
             placementId,
             partId,
           },
           { slotOverrides: { [slot]: resolution.ref ?? null } },
         )
       else {
-        const current = useScene.document.get(node.id) as ElementNode
+        const current = useScene.document.get(node.id) as ElementLike
         useScene
           .getState()
           .updateNode(node.id, { slots: withFinish(current, role, resolution.ref).slots })
@@ -184,7 +184,7 @@ export const elementPaint: PaintCapability = {
       ? { ...palette, [resolution.newSceneMaterial.id]: resolution.newSceneMaterial }
       : palette
     const result = geometryForTarget(
-      withFinish(node as ElementNode, role, resolution.ref),
+      withFinish(node as ElementLike, role, resolution.ref),
       role,
       nodes ?? useScene.getState().nodes,
     )
@@ -277,5 +277,5 @@ export const elementPaint: PaintCapability = {
     return Object.assign(restore, { commit: restore })
   },
   getEffectiveMaterial: ({ node, role, nodes, materials = {} }) =>
-    effective(node as ElementNode, role, nodes, materials),
+    effective(node as ElementLike, role, nodes, materials),
 }

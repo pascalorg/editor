@@ -254,6 +254,7 @@ export class HistoryView {
   }
   private query(where: NodePredicate): AnyNode[] {
     const { type, parentId } = where
+    const kinds = Array.isArray(type) ? new Set<string>(type) : undefined
     const prefixes = type
       ? [...new Set(typeof type === 'string' ? [type] : type)].map((kind) =>
           parentId !== undefined
@@ -268,7 +269,7 @@ export class HistoryView {
       .flatMap((prefix) => this.entries(prefix))
       .sort((a, b) => a.order - b.order)
       .map((entry) => entry.value as AnyNode)
-      .filter((node) => matchesNodePredicate(node, where))
+      .filter((node) => matchesNodePredicate(node, where, kinds))
   }
   set(key: string, value: unknown): HistoryView {
     let current = this.root

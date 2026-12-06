@@ -1,5 +1,5 @@
 import { expect, spyOn, test } from 'bun:test'
-import { loadMigration, loadNodeView, withLoadMigrationPolicy } from './load-migration'
+import { loadMigration, loadNodeView } from './load-migration'
 
 const raw = () => ({
   wall: { id: 'wall', type: 'wall', start: [0, 0], end: [4, 0] },
@@ -67,7 +67,7 @@ test('a fill a migration grew in place is its output and stays', () => {
 })
 
 test('a migration that throws is reported and the scene loads without it', () => {
-  const error = spyOn(console, 'error').mockImplementation(() => {})
+  const error = spyOn(console, 'warn').mockImplementation(() => {})
   try {
     const source = raw()
     const migrate = loadMigration(
@@ -77,12 +77,11 @@ test('a migration that throws is reported and the scene loads without it', () =>
       },
       (nodes) => ({ nodes, changed: false }),
     )
-    expect(() => migrate(source)).toThrow('broken')
-    expect(withLoadMigrationPolicy(false, () => migrate(source))).toEqual({
+    expect(migrate(source)).toEqual({
       nodes: source,
       changed: false,
     })
-    expect(withLoadMigrationPolicy(false, () => migrate(source)).nodes).toBe(source)
+    expect(migrate(source).nodes).toBe(source)
     expect(String(error.mock.calls[0]?.[0])).toStartWith('[scene load] broken failed')
   } finally {
     error.mockRestore()

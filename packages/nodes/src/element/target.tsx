@@ -1,12 +1,13 @@
+import type { ElementLike } from '@pascal-app/core'
 import {
   type AnyNode,
   type AnyNodeId,
   type AssemblyPartSpec,
+  bimClassOf,
   canDetachPart,
   createElementTransformResolver,
   detachPart,
   ELEMENT_CLASSES,
-  type ElementNode,
   type ElementTypeNode,
   type HandleDescriptor,
   type LinearResizeHandle,
@@ -30,7 +31,7 @@ type Get = (id: AnyNodeId) => AnyNode | undefined
 
 /** What the inspector and handles edit: the node, one placement row, or one part of a row. */
 export type ElementTarget = {
-  node: ElementNode
+  node: ElementLike
   row?: PlacementRow
   part?: AssemblyPartSpec
   /** The type whose schema and identity apply: the part's type for a part, else the element's. */
@@ -50,7 +51,7 @@ const typeNode = (get: Get, id?: AnyNodeId) => {
  * does `nodeId/partId`, whose part has no row to carry an override.
  */
 export function resolveElementTarget(
-  node: ElementNode,
+  node: ElementLike,
   subId: string | null | undefined,
   get: Get,
 ): ElementTarget {
@@ -99,7 +100,7 @@ export function addressOf(target: ElementTarget) {
 function previewPatch(
   target: ElementTarget,
   values: Record<string, ParamValue>,
-): Partial<ElementNode> {
+): Partial<ElementLike> {
   const { node, row, part } = target
   if (!(row && node.placements)) return { params: { ...node.params, ...values } }
   const rows = node.placements.rows.map((r) => {
@@ -118,7 +119,7 @@ function previewPatch(
 }
 
 const IDENTITY_KEYS = ['name', 'class', 'elementType'] as const
-const repetitionKeys = (node: ElementNode): string[] => {
+const repetitionKeys = (node: ElementLike): string[] => {
   const generator = node.placements?.generator
   if (!generator || generator.kind === 'explicit') return []
   return generator.kind === 'grid' ? ['countX', 'countZ'] : ['count']
@@ -182,7 +183,7 @@ function identityValue(target: ElementTarget, key: string): string | undefined {
     if (part) return `${row?.name ?? row?.placementId} / ${part.partId}`
     return (row ? row.name : node.name) ?? ''
   }
-  if (key === 'class') return ELEMENT_CLASSES[part?.bimClass ?? node.bimClass].label
+  if (key === 'class') return ELEMENT_CLASSES[part?.bimClass ?? bimClassOf(node)].label
   if (key === 'elementType') return type ? (type.name ?? type.id) : undefined
   return undefined
 }
@@ -233,7 +234,7 @@ export function detachElementTarget(target: ElementTarget): AnyNodeId {
   return useScene.transaction(() => detachPart(useScene.document, addressOf(target))).node.id
 }
 
-export const elementParametrics: ParametricDescriptor<ElementNode> = {
+export const elementParametrics: ParametricDescriptor<ElementLike> = {
   groups: [],
   target: {
     groups: (node, { sceneApi, subId }) =>
@@ -249,7 +250,7 @@ export const elementParametrics: ParametricDescriptor<ElementNode> = {
     },
     commit: (node, patch, { sceneApi, subId }) =>
       commitElementTarget(resolveElementTarget(node, subId, getter(sceneApi)), patch),
-    actions: (node, { sceneApi, subId, select }): ParamAction<ElementNode>[] => {
+    actions: (node, { sceneApi, subId, select }): ParamAction<ElementLike>[] => {
       const target = resolveElementTarget(node, subId, getter(sceneApi))
       // Offered only when core would detach it, never as a click that throws.
       if (!(target.row && canDetachPart(useScene.document, addressOf(target)).ok)) return []
@@ -279,7 +280,7 @@ export function extent(spec: ParamSpec, value: number): [number, number] {
 
 /** The row or part frame in the element's own frame, column-major. */
 function targetFrame(target: ElementTarget, get: Get): Float64Array {
-  const local: ElementNode = {
+  const local: ElementLike = {
     ...target.node,
     parentId: null,
     hostedBy: undefined,
@@ -317,9 +318,9 @@ function dimensionHandle(
   spec: ParamSpec & { axis: 'x' | 'y' | 'z' },
   subId: string | null,
   sceneApi: SceneApi,
-): LinearResizeHandle<ElementNode> {
+): LinearResizeHandle<ElementLike> {
   const get = getter(sceneApi)
-  const resolve = (node: ElementNode) => resolveElementTarget(node, subId, get)
+  const resolve = (node: ElementLike) => resolveElementTarget(node, subId, get)
   const numeric = (target: ElementTarget, id: string) => {
     const value = target.params[id] ?? target.schema.find((s) => s.id === id)?.default
     return typeof value === 'number' ? value : 0
@@ -336,7 +337,7 @@ function dimensionHandle(
     currentValue: (node) => numeric(resolve(node), spec.id),
     apply: (node, value) => previewPatch(resolve(node), { [spec.id]: value }),
     commit: (node, patch) => {
-      const live = { ...node, ...patch } as ElementNode
+      const live = { ...node, ...patch } as ElementLike
       commitElementTarget(resolve(node), { [spec.id]: numeric(resolve(live), spec.id) })
     },
     dragAxis: (node) => {
@@ -365,10 +366,10 @@ function dimensionHandle(
 
 /** One standard resize arrow per number parameter that declares an axis, on the selected target. */
 export function elementHandles(
-  node: ElementNode,
+  node: ElementLike,
   sceneApi?: SceneApi,
   target?: { subId: string | null },
-): HandleDescriptor<ElementNode>[] {
+): HandleDescriptor<ElementLike>[] {
   if (!sceneApi) return []
   const subId = target?.subId ?? null
   return resolveElementTarget(node, subId, getter(sceneApi))

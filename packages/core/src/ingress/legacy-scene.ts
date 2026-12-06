@@ -719,10 +719,18 @@ export function* migrateLegacyNodes(nodes: Record<string, any>): Generator<
         (patchedNodes[id] as { children?: unknown }).children,
       )
       if (!hasLegacyInlineWindow) continue
-      const dormer = DormerNodeSchema.parse({
+      const parsed = DormerNodeSchema.safeParse({
         ...patchedNodes[id],
         children: getStringArray((patchedNodes[id] as { children?: unknown }).children),
       })
+      if (!parsed.success) {
+        console.warn(
+          '[scene load] dormer window migration failed; keeping stored node',
+          parsed.error,
+        )
+        continue
+      }
+      const dormer = parsed.data
       const children = getStringArray(dormer.children)
       const hasHostedWindow = children.some((childId) => patchedNodes[childId]?.type === 'window')
       if (!hasHostedWindow) {

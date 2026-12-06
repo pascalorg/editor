@@ -968,7 +968,7 @@ function cachedSlabPolygon(
 
 function supportConsumerKinds() {
   const kinds = new Set(['wall'])
-  for (const [kind, def] of nodeRegistry.entries())
+  for (const [kind, def] of nodeRegistry.kindEntries())
     if (def.capabilities?.floorPlaced) kinds.add(kind)
   return [...kinds]
 }
@@ -983,7 +983,7 @@ function levelSupportConsumers(nodes: Record<string, AnyNode>, levelId: string) 
 
 function supportCandidates(nodes: Record<string, AnyNode>) {
   const kinds = new Set(['wall', 'slab', 'ceiling', 'stair'])
-  for (const [kind, def] of nodeRegistry.entries())
+  for (const [kind, def] of nodeRegistry.kindEntries())
     if (def.capabilities?.floorPlaced || isLevelBaseConsumer(kind)) kinds.add(kind)
   return queryNodes(nodes, { type: [...kinds] })
 }

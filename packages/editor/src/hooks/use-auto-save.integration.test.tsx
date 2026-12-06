@@ -622,6 +622,6 @@ for (const serialized of [false, true]) {
     expect(writes).toHaveLength(1)
     expect(writes[0]!.keepalive).toBe(true)
     expect(writes[0]!.scene.quarantine).toEqual(quarantine)
-    expect(JSON.parse(JSON.stringify(writes[0]!.scene))).not.toHaveProperty('familyVersions')
+    expect(writes[0]!.scene.familyVersions).toEqual({ element: 3 })
   })
 }

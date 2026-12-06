@@ -1,5 +1,10 @@
-import { AnyNode, type AnyNodeId, nodeKindOf } from '../schema/types'
-import { withLoadMigrationPolicy } from '../utils/load-migration'
+import {
+  BimClass,
+  elementTypeFor,
+  HELD_ELEMENT_CLASSES,
+  isElementNode,
+} from '../schema/element-classes'
+import { AnyNode, type AnyNodeId, nodeKindsOf } from '../schema/types'
 import { normalizeSceneRoots } from '../utils/normalize-scene-roots'
 import { areSemanticValuesEqual } from '../utils/semantic-equal'
 import {
@@ -39,6 +44,7 @@ export type StoredScene = SceneVersionFields & {
 }
 export type CanonicalScene = StoredScene
 export type UpgradeReport = {
+  heldElements: number
   failures: SceneUpgradeError[]
   quarantined: string[]
   orphaned: string[]
@@ -56,9 +62,23 @@ export type NormalizeSceneOptions = {
   upgraders?: readonly FamilyUpgrader[]
   versions?: Readonly<Record<string, number>>
 }
-const FAMILY_UPGRADERS: readonly FamilyUpgrader[] = []
+const heldClasses: ReadonlySet<unknown> = new Set(HELD_ELEMENT_CLASSES)
+const FAMILY_UPGRADERS: readonly FamilyUpgrader[] = [
+  {
+    kind: 'element',
+    from: 2,
+    to: 3,
+    upgrade(node) {
+      const bimClass = BimClass.parse(node.bimClass ?? node.type)
+      const type = elementTypeFor(bimClass)
+      if (type === node.type) return node
+      const { bimClass: _bimClass, ...rest } = node
+      return { ...rest, type }
+    },
+  },
+]
 const schemas: ReadonlyMap<string, (typeof AnyNode.options)[number]> = new Map(
-  AnyNode.options.map((schema) => [nodeKindOf(schema), schema]),
+  AnyNode.options.flatMap((schema) => nodeKindsOf(schema).map((kind) => [kind, schema] as const)),
 )
 
 export function normalizeIncomingNode(node: unknown): AnyNode {
@@ -138,13 +158,19 @@ function* upgradeFamilySteps<T extends StoredScene>(
   const current: Readonly<Record<string, number>> = options.versions ?? FAMILY_VERSIONS
   const stored: Readonly<Record<string, number>> = scene.familyVersions ?? {}
   if (newerFamily(stored, current)) throw new NewerSceneVersionError()
-  const report: UpgradeReport = { failures: [], quarantined: [], orphaned: [] }
+  const report: UpgradeReport = {
+    heldElements: 0,
+    failures: [],
+    quarantined: [],
+    orphaned: [],
+  }
   if (familyVersionsCurrent(stored, current) && !scene.quarantine) {
     return {
       scene: withSparseVersions(scene, current),
       report,
     }
   }
+  const upgraders = options.upgraders ?? FAMILY_UPGRADERS
   const original = { ...scene.nodes, ...scene.quarantine?.nodes }
   const nodes = { ...original }
   const failed = new Set<string>()
@@ -152,7 +178,11 @@ function* upgradeFamilySteps<T extends StoredScene>(
   for (const [id, value] of Object.entries(original)) {
     yield
     const node = record(value)
-    const family = typeof node.type === 'string' ? node.type : 'unknown'
+    const family = isElementNode(node)
+      ? 'element'
+      : typeof node.type === 'string'
+        ? node.type
+        : 'unknown'
     let version =
       scene.quarantine?.versions[id] ??
       stored[family] ??
@@ -166,22 +196,24 @@ function* upgradeFamilySteps<T extends StoredScene>(
         continue
       }
     }
-    if (current[family] === undefined) continue
+    if (current[family] === undefined) {
+      if (scene.quarantine?.nodes[id] !== undefined) failed.add(id)
+      continue
+    }
+    if (current[family] <= BASELINE_FAMILY_VERSIONS[family as BuiltInKind]) continue
     try {
       if (version === undefined || version > current[family])
         throw new Error(`Unsupported family version ${version}`)
       let next = node
       while (version < current[family]) {
-        const upgrader = (options.upgraders ?? FAMILY_UPGRADERS).find(
-          (step) => step.kind === family && step.from === version,
-        )
+        const upgrader = upgraders.find((step) => step.kind === family && step.from === version)
         if (!upgrader || upgrader.to <= version || upgrader.to > current[family])
           throw new Error(`Missing upgrader from ${version}`)
         next = upgrader.upgrade(next, { nodes })
         version = upgrader.to
       }
       if (version !== oldVersions[id] || scene.quarantine?.nodes[id] !== undefined)
-        schemas.get(family)?.parse(next)
+        schemas.get(String(next.type))?.parse(next)
       nodes[id] = next
     } catch (cause) {
       const error = new SceneUpgradeError(id, family, cause)
@@ -190,31 +222,33 @@ function* upgradeFamilySteps<T extends StoredScene>(
       failed.add(id)
     }
   }
-  // Close over descendants and references, including instances of a held type.
-  const dependents = new Map<string, Set<string>>()
-  const depend = (target: string, id: string) => {
-    let ids = dependents.get(target)
-    if (!ids) {
-      ids = new Set()
-      dependents.set(target, ids)
+  if (failed.size) {
+    // Close over descendants and references, including instances of a held type.
+    const dependents = new Map<string, Set<string>>()
+    const depend = (target: string, id: string) => {
+      let ids = dependents.get(target)
+      if (!ids) {
+        ids = new Set()
+        dependents.set(target, ids)
+      }
+      ids.add(id)
     }
-    ids.add(id)
-  }
-  for (const [id, node] of Object.entries(original)) {
-    yield
-    const parent = parentId(node)
-    if (parent) depend(parent, id)
-    for (const child of childIds(node)) depend(id, child)
-    for (const target of references(node)) depend(target, id)
-  }
-  const pending = [...failed]
-  while (pending.length) {
-    yield
-    const id = pending.pop()!
-    for (const dependent of dependents.get(id) ?? []) {
-      if (failed.has(dependent)) continue
-      failed.add(dependent)
-      pending.push(dependent)
+    for (const [id, node] of Object.entries(original)) {
+      yield
+      const parent = parentId(node)
+      if (parent) depend(parent, id)
+      for (const child of childIds(node)) depend(id, child)
+      for (const target of references(node)) depend(target, id)
+    }
+    const pending = [...failed]
+    while (pending.length) {
+      yield
+      const id = pending.pop()!
+      for (const dependent of dependents.get(id) ?? []) {
+        if (failed.has(dependent)) continue
+        failed.add(dependent)
+        pending.push(dependent)
+      }
     }
   }
   const quarantine: SceneQuarantine = { nodes: {}, versions: {}, links: {}, rootNodeIds: [] }
@@ -280,7 +314,6 @@ export function* normalizeSceneSteps<T extends StoredScene>(
   source: T,
   options: NormalizeSceneOptions = {},
 ): Generator<void, { scene: T & CanonicalScene; report: UpgradeReport }> {
-  const strict = options.strict ?? strictSceneUpgrades()
   if (newerFamily(source.familyVersions, options.versions)) throw new NewerSceneVersionError()
   let scene = source
   for (const normalize of options.pluginNormalizers ?? []) {
@@ -290,26 +323,14 @@ export function* normalizeSceneSteps<T extends StoredScene>(
       if (nodes !== scene.nodes) scene = { ...scene, nodes }
     } catch (cause) {
       const error = new SceneUpgradeError('scene', 'plugin', cause)
-      if (strict) throw error
       console.error('[scene load] Plugin normalization failed; keeping stored nodes', error)
     }
   }
   const work = migrateLegacyNodes(scene.nodes)
-  const advance = () => {
-    try {
-      return withLoadMigrationPolicy(strict, () => work.next())
-    } catch (cause) {
-      const error =
-        cause instanceof SceneUpgradeError ? cause : new SceneUpgradeError('scene', 'legacy', cause)
-      if (strict) throw error
-      console.error('[scene load] Legacy normalization failed; keeping stored nodes', error)
-      return { done: true as const, value: { nodes: scene.nodes, mintedMaterials: {} } }
-    }
-  }
-  let step = advance()
+  let step = work.next()
   while (!step.done) {
     yield
-    step = advance()
+    step = work.next()
   }
   scene = {
     ...scene,
@@ -349,6 +370,8 @@ export function* normalizeSceneSteps<T extends StoredScene>(
     if (node !== source.nodes[id] && sameSerializedValue(node, source.nodes[id]))
       nodes[id] = source.nodes[id]
     if (nodes[id] !== source.nodes[id]) unchangedNodes = false
+    if (isElementNode(record(node)) && heldClasses.has(record(node).bimClass))
+      result.report.heldElements++
   }
   if (unchangedNodes) nodes = source.nodes
   const sameRoots =

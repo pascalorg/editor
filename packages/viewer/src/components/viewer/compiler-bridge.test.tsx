@@ -1,8 +1,10 @@
 import { expect, spyOn, test } from 'bun:test'
 import {
   type AnyNodeDefinition,
+  ClassElementNode,
   ElementNode,
   emitter,
+  FREE_ELEMENT_CLASSES,
   loadPlugin,
   nodeRegistry,
   sceneRegistry,
@@ -58,8 +60,8 @@ test('zero-part roots keep registration, events, outlines, child parent lookup a
   const { engine, invalidations } = engineFixture()
   const subscriptions = spyOn(engine.compiler, 'subscribeOwnership')
   const geometry = new BoxGeometry()
-  const root = ElementNode.parse({
-    bimClass: 'assembly',
+  const root = ClassElementNode.parse({
+    type: 'assembly',
     containedIn: null,
     id: 'element_empty',
     shapeSource: { kind: 'none' },
@@ -90,6 +92,7 @@ test('zero-part roots keep registration, events, outlines, child parent lookup a
           kind: 'element',
           schemaVersion: 1,
           schema: ElementNode,
+          classKinds: { kinds: FREE_ELEMENT_CLASSES, schema: ClassElementNode },
           defaults: () => ({}),
           geometry: () => ({ parts: [] }),
           compiledGeometry: {
@@ -140,7 +143,7 @@ test('zero-part roots keep registration, events, outlines, child parent lookup a
     expect(engine.compiler.standIns.has(root.id)).toBe(false)
     const group = sceneRegistry.nodes.get(root.id)!
     expect(group).toBeInstanceOf(Group)
-    expect(sceneRegistry.byType.element!.has(root.id)).toBe(true)
+    expect(sceneRegistry.byType.assembly!.has(root.id)).toBe(true)
     // Root registry ownership is the readiness gate, even without root geometry.
     await act(async () => {
       await renderer!.advanceFrames(5, 1 / 60)

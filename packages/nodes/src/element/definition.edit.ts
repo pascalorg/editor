@@ -1,9 +1,11 @@
-import type { AnyNodeId, ElementNode, ElementTypeNode } from '@pascal-app/core'
+import type { AnyNodeId, ClassElementNode, ElementNode, ElementTypeNode } from '@pascal-app/core'
 import type { NodeEditContribution } from '../definition-contributions'
 import { elementPaint } from './paint'
 import { elementHandles, elementParametrics } from './target'
 
-export const elementEditContribution: NodeEditContribution<typeof ElementNode> = {
+export const elementEditContribution: NodeEditContribution<
+  typeof ElementNode | typeof ClassElementNode
+> = {
   capabilities: { paint: elementPaint },
   parametrics: elementParametrics,
   handles: elementHandles,

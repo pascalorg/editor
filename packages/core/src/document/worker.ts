@@ -1,3 +1,4 @@
+import { isElementNode } from '../schema/element-classes'
 import type { AnyNode, AnyNodeId } from '../schema/types'
 import type { SceneSnapshot } from '../store/history-control'
 import { SceneDocument } from './scene-document'
@@ -90,7 +91,7 @@ export function createDocumentWorkerHandler<I, O>(
           break
         case 'rows': {
           const node = snapshot?.nodes[message.id]
-          if (node?.type !== 'element' || !node.placements)
+          if (!isElementNode(node) || !node.placements)
             throw new Error('Missing placement table during worker hydration')
           node.placements.rows.push(...message.rows)
           break
@@ -356,7 +357,7 @@ export class DocumentWorkerPool<I, O> {
       let chunk: AnyNode[] = []
       for (const id in nodes) {
         const node = nodes[id as AnyNodeId]!
-        if (node.type === 'element' && node.placements && node.placements.rows.length > 256) {
+        if (isElementNode(node) && node.placements && node.placements.rows.length > 256) {
           if (chunk.length) {
             this.broadcast({ kind: 'nodes', nodes: chunk })
             chunk = []

@@ -1,4 +1,12 @@
-import { ELEMENT_CLASSES, ElementNode, ElementTypeNode } from '@pascal-app/core'
+import type { ElementLike } from '@pascal-app/core'
+import {
+  ClassElementNode,
+  ELEMENT_CLASSES,
+  ElementNode,
+  ElementTypeNode,
+  FREE_ELEMENT_CLASSES,
+  isElementNode,
+} from '@pascal-app/core'
 import { elementFrame } from '@pascal-app/core/procedural-items'
 import { FAMILY_VERSIONS } from '@pascal-app/core/scene-migrations'
 import type { NodeRenderDefinition } from '../definition-contributions'
@@ -12,20 +20,23 @@ import type { ElementGeometryDeps } from './plain-geometry'
 import { buildPlainElementGeometry } from './plain-geometry'
 
 /** The element's level when it is contained directly in one, else undefined. */
-const levelParentOf = (node: ElementNode) =>
+const levelParentOf = (node: ElementLike) =>
   node.containedIn?.startsWith('level_') ? node.containedIn : undefined
 
 const CLASS_LABELS = Object.fromEntries(
   Object.entries(ELEMENT_CLASSES).map(([bimClass, { label }]) => [bimClass, label]),
 )
 
-export const elementRenderDefinition: NodeRenderDefinition<typeof ElementNode> & {
+export const elementRenderDefinition: NodeRenderDefinition<
+  typeof ElementNode | typeof ClassElementNode
+> & {
   kind: 'element'
 } = {
   kind: 'element',
   frame: elementFrame,
   extensions: { 'pascal:viewer': { family: 'other' } },
   schema: ElementNode,
+  classKinds: { kinds: FREE_ELEMENT_CLASSES, schema: ClassElementNode },
   schemaVersion: FAMILY_VERSIONS['element'],
   category: 'structure',
   defaults: () => ({
@@ -52,7 +63,7 @@ export const elementRenderDefinition: NodeRenderDefinition<typeof ElementNode> &
       // The generic mover writes level-plan coordinates. Only an element whose parent is its
       // level stores them; hosted ([u, v, offset]) and assembly-relative poses stay put.
       override: ({ node }) =>
-        node.type === 'element' && node.parentId !== levelParentOf(node) ? { axes: [] } : null,
+        isElementNode(node) && node.parentId !== levelParentOf(node) ? { axes: [] } : null,
     },
   },
   floorplan: buildElementFloorplan,
@@ -63,14 +74,14 @@ export const elementRenderDefinition: NodeRenderDefinition<typeof ElementNode> &
     dependencies: resolveRecipeDependencies,
   },
   geometry: renderPlainGeometry((input) =>
-    buildPlainElementGeometry({ ...input, node: input.node as ElementNode }),
+    buildPlainElementGeometry({ ...input, node: input.node as ElementLike }),
   ),
   presentation: {
     label: 'Element',
     icon: { kind: 'iconify', name: 'lucide:box' },
     classes: {
       labels: CLASS_LABELS,
-      of: (node, subId, get) => elementClassAt(node as ElementNode, subId, get),
+      of: (node, subId, get) => elementClassAt(node as ElementLike, subId, get),
     },
   },
 }

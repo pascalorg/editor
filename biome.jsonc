@@ -136,6 +136,15 @@
   },
   "overrides": [
     {
+      "includes": [
+        "packages/**/src/**",
+        "apps/editor/**",
+        "scripts/perf/**",
+        "!packages/core/src/schema/element-class-names.ts"
+      ],
+      "plugins": ["./scripts/biome/element-predicate.grit"]
+    },
+    {
       "includes": ["packages/editor/components/debug/react-scan.tsx"],
       "assist": {
         "actions": {
@@ -354,6 +363,7 @@
         "packages/editor/src/**",
         "packages/nodes/src/**",
         "apps/editor/**",
+        "scripts/perf/**",
         "!**/*.test.ts",
         "!**/*.test.tsx",
         "!packages/core/src/lib/sha256.ts"

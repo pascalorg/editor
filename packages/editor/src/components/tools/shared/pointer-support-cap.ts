@@ -189,7 +189,7 @@ export function resolvePointerSupportSurface(
   // runtime. A minimal definition without `capabilities` must read as "no top
   // surface", not crash the resolver (night-8 CI, run 32580694134).
   const nodeTopSurfaceKinds = options?.includeNodeTopSurfaces
-    ? Array.from(nodeRegistry.entries())
+    ? Array.from(nodeRegistry.kindEntries())
         .filter(([, definition]) => definition.capabilities?.surfaces?.top !== undefined)
         .map(([kind]) => kind)
     : []

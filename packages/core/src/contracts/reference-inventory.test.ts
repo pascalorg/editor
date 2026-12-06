@@ -16,7 +16,12 @@ import { existsSync, mkdirSync, mkdtempSync, readdirSync, rmSync, writeFileSync 
 import { tmpdir } from 'node:os'
 import path from 'node:path'
 import { cloneNodesInto, withoutSourceIdentity } from '../registry/subtree'
-import { type AnyNode, type AnyNodeId, AnyNode as AnyNodeSchema, nodeKindOf } from '../schema/types'
+import {
+  type AnyNode,
+  type AnyNodeId,
+  AnyNode as AnyNodeSchema,
+  nodeKindsOf,
+} from '../schema/types'
 import { cloneLevelSubtree, cloneSceneGraph } from '../utils/clone-scene-graph'
 import { discoverMetadataKeys, type ScanFs, scanMetadataSources } from './metadata-scan'
 import { discoverReferenceCandidates } from './reference-discovery'
@@ -31,9 +36,11 @@ import {
 } from './reference-inventory'
 
 const OPTIONS = AnyNodeSchema.options
-const KINDS: string[] = OPTIONS.map(nodeKindOf)
+const KINDS: string[] = OPTIONS.flatMap(nodeKindsOf)
 const CANDIDATES = new Map<string, string[]>(
-  OPTIONS.map((o) => [nodeKindOf(o), discoverReferenceCandidates(o)]),
+  OPTIONS.flatMap((o) =>
+    nodeKindsOf(o).map((kind) => [kind, discoverReferenceCandidates(o)] as const),
+  ),
 )
 
 const appliesTo = (row: { kind: string }, kind: string) => row.kind === kind || row.kind === '*'

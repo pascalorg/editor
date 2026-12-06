@@ -6,7 +6,7 @@ import {
   DoorNode,
   LevelNode,
   loadPlugin,
-  nodeKindOf,
+  nodeKindsOf,
   nodeRegistry,
   useInteractive,
   useScene,
@@ -71,8 +71,8 @@ describe('builtinPlugin', () => {
     const kinds = plugin.nodes!.map((definition) => definition.kind)
     expect(kinds).toHaveLength(64)
     expect(new Set(kinds).size).toBe(64)
-    expect([...nodeRegistry.entries()].map(([kind]) => kind).sort()).toEqual(
-      AnyNode.options.map(nodeKindOf).sort(),
+    expect([...nodeRegistry.kindEntries()].map(([kind]) => kind).sort()).toEqual(
+      AnyNode.options.flatMap(nodeKindsOf).sort(),
     )
   })
 

@@ -1,4 +1,4 @@
-import type { AnyNode, AnyNodeId, ElementNode } from '@pascal-app/core'
+import type { AnyNode, AnyNodeId, ElementLike } from '@pascal-app/core'
 import { createElementTransformResolver } from '@pascal-app/core/element-transform'
 import {
   geometryBounds,
@@ -19,7 +19,7 @@ import { buildElementTemplate } from './template'
 export type ElementGeometryDeps = { nodes?: Record<string, JsonValue> }
 
 /** Groups by shape and appearance; changing one row never expands its unchanged siblings. */
-export const buildPlainElementGeometry: PlainGeometryBuilder<ElementNode, ElementGeometryDeps> = ({
+export const buildPlainElementGeometry: PlainGeometryBuilder<ElementLike, ElementGeometryDeps> = ({
   node,
   deps,
   detail,
@@ -38,7 +38,7 @@ export const buildPlainElementGeometry: PlainGeometryBuilder<ElementNode, Elemen
   if (cuts.length && type?.parts?.length) throw new Error('Composite host cuts are not supported')
   // The outer node frame is mounted by GeometrySystem. Resolve the identical row/part chain
   // in that frame, without baking ancestors (or their world-space roundoff) into instances.
-  const localNode: ElementNode = {
+  const localNode: ElementLike = {
     ...node,
     parentId: null,
     hostedBy: undefined,

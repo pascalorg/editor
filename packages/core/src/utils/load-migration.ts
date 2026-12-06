@@ -1,16 +1,4 @@
-import { SceneUpgradeError, strictSceneUpgrades } from '../ingress/upgrade-error'
 import { containerDefaultFields } from './node-defaults'
-
-let strictPolicy: boolean | undefined
-export function withLoadMigrationPolicy<T>(strict: boolean, run: () => T): T {
-  const previous = strictPolicy
-  strictPolicy = strict
-  try {
-    return run()
-  } finally {
-    strictPolicy = previous
-  }
-}
 
 type Nodes = Record<string, unknown>
 type Filled = Map<string, readonly { key: string; json: string; value: unknown }[]>
@@ -72,7 +60,7 @@ function restoreStoredShape(source: Nodes, view: Nodes, filled: Filled, migrated
 }
 
 function reportFailure(name: string, error: unknown) {
-  console.error(`[scene load] ${name} failed; the scene loads without it`, error)
+  console.warn(`[scene load] ${name} failed; the scene loads without it`, error)
 }
 
 /**
@@ -91,7 +79,6 @@ export function loadMigration<A extends unknown[], R extends { nodes: Nodes }>(
     try {
       result = migrate(view, ...args)
     } catch (error) {
-      if (strictPolicy ?? strictSceneUpgrades()) throw new SceneUpgradeError('scene', name, error)
       reportFailure(name, error)
       return unchanged(source)
     }

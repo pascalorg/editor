@@ -2,7 +2,7 @@ import { describe, expect, test } from 'bun:test'
 import { z } from 'zod'
 import { authoredNodeSchemas, NODE_KINDS, NODE_REQUIRED_FIELDS } from './__fixtures__/node-fixtures'
 import { nodeType } from './base'
-import { AnyNode, type AnyNodeOption, nodeKindOf, nodeUnion } from './types'
+import { AnyNode, type AnyNodeOption, nodeKindsOf, nodeUnion } from './types'
 
 /**
  * `nodeType()` wraps every node's discriminator in `.default()`. Zod 4.5 made a
@@ -42,7 +42,9 @@ describe('nodeUnion', () => {
 
   test('projects the discriminator to a bare literal', () => {
     for (const option of AnyNode.options) {
-      expect(option.shape.type).toBeInstanceOf(z.ZodLiteral)
+      expect(
+        option.shape.type instanceof z.ZodLiteral || option.shape.type instanceof z.ZodEnum,
+      ).toBe(true)
     }
   })
 
@@ -51,7 +53,7 @@ describe('nodeUnion', () => {
     expect(described.length).toBeGreaterThan(40)
 
     for (const option of AnyNode.options) {
-      const authored = authoredByKind.get(nodeKindOf(option))
+      const authored = authoredByKind.get(nodeKindsOf(option)[0]!)
       expect(authored?.description).toBe(option.description)
     }
   })
@@ -111,9 +113,9 @@ describe('AnyNode', () => {
     expect(viaUnion.data).toEqual(perKind.data)
   })
 
-  test('nodeKindOf reads the kind off any option', () => {
+  test('nodeKindsOf reads the kind off any option', () => {
     const options: AnyNodeOption[] = [...AnyNode.options]
-    expect(new Set(options.map(nodeKindOf)).size).toBe(options.length)
+    expect(new Set(options.flatMap(nodeKindsOf)).size).toBe(NODE_KINDS.length)
     expect(NODE_KINDS).toContain('wall')
     expect(NODE_KINDS).toContain('separator')
   })

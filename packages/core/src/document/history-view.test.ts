@@ -1,4 +1,5 @@
 import { expect, test } from 'bun:test'
+import { familyVersionFields } from '../ingress/family-versions'
 import { nodeQueryOrder, queryNodes } from '../runtime/node-queries'
 import { changedNodeKeys } from '../runtime/record-edits'
 import { WallNode } from '../schema'
@@ -10,6 +11,7 @@ import { HistoryView } from './history-view'
 const node = (id: string, parentId: string | null = null) =>
   ({ id, parentId, type: 'item', object: 'node' }) as AnyNode
 const snapshot = (nodes: Record<string, AnyNode>): SceneSnapshot => ({
+  ...familyVersionFields(),
   nodes,
   rootNodeIds: [],
   collections: {},

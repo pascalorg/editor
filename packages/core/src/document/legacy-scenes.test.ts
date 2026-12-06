@@ -1,4 +1,5 @@
 import { expect, test } from 'bun:test'
+import { familyVersionFields } from '../ingress/family-versions'
 import type { AnyNode, AnyNodeId } from '../schema/types'
 import type { SceneSnapshot } from '../store/history-control'
 import { SceneDocument } from './scene-document'
@@ -9,7 +10,11 @@ const id = (value: string) => value as AnyNodeId
 const node = (value: string, parentId: string | null, extra = {}): AnyNode =>
   ({ id: id(value), type: 'item', object: 'node', parentId, ...extra }) as AnyNode
 const sorted = (nodes: readonly AnyNode[]) => nodes.map((n) => n.id).sort()
-const plugins = { installedPlugins: [], hasExplicitPluginInstallState: false }
+const plugins = {
+  ...familyVersionFields(),
+  installedPlugins: [],
+  hasExplicitPluginInstallState: false,
+}
 /** A stored scene with a parent cycle, a dangling child, null children and an orphan. */
 const legacy = (): SceneSnapshot => ({
   nodes: {

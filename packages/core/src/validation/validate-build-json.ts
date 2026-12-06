@@ -7,7 +7,7 @@ import { HIDDEN_SITE_NOTE } from '../lib/node-visibility'
 import { nodeRegistry } from '../registry'
 import type { Collection } from '../schema/collections'
 import { SceneMaterial } from '../schema/scene-material'
-import { AnyNode, type AnyNodeType, nodeKindOf } from '../schema/types'
+import { ANY_NODE_KINDS, AnyNode, type AnyNodeType } from '../schema/types'
 import { DEFAULT_LEVEL_HEIGHT } from '../services/level-height'
 import { getStoredLevelHeight } from '../services/storey'
 import { getWallChordFractionAt } from '../systems/wall/wall-curve'
@@ -61,7 +61,7 @@ export type ValidateBuildJsonResult = {
   schemaIssueCount: number
 }
 
-const KNOWN_TYPES = new Set<string>(AnyNode.options.map(nodeKindOf))
+const KNOWN_TYPES = ANY_NODE_KINDS
 
 function isPlainObject(value: unknown): value is Record<string, unknown> {
   return typeof value === 'object' && value !== null && !Array.isArray(value)

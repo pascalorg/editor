@@ -1,5 +1,11 @@
 import { afterEach, beforeEach, expect, test } from 'bun:test'
-import { ElementNode, nodeRegistry, sceneRegistry, useScene } from '@pascal-app/core'
+import {
+  ClassElementNode,
+  ElementNode,
+  nodeRegistry,
+  sceneRegistry,
+  useScene,
+} from '@pascal-app/core'
 import {
   Bone,
   BoxGeometry,
@@ -103,9 +109,9 @@ test('a busy hosted element defers its host, and checking every host stays linea
       shapeSource,
       contracts: { hostsOpening: [surface] },
     })
-    const opening = ElementNode.parse({
+    const opening = ClassElementNode.parse({
       id: `element_o${i}`,
-      bimClass: 'opening-element',
+      type: 'opening-element',
       containedIn: null,
       parentId: host.id,
       shapeSource: { kind: 'none' },

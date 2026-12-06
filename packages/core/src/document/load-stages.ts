@@ -1,3 +1,4 @@
+import { isElementNode } from '../schema/element-classes'
 import type { AnyNode, AnyNodeId } from '../schema/types'
 import type { SceneSnapshot } from '../store/history-control'
 
@@ -26,8 +27,9 @@ export function sceneLoadStages(snapshot: SceneSnapshot, activeLevel?: string): 
         break
       }
       visited.add(current.id)
-      const parent: string | null | undefined =
-        current.type === 'element' ? (current.containedIn ?? current.parentId) : current.parentId
+      const parent: string | null | undefined = isElementNode(current)
+        ? (current.containedIn ?? current.parentId)
+        : current.parentId
       current = parent ? nodes[parent as AnyNodeId] : undefined
     }
     for (const id of visited) levelOf.set(id, level)
@@ -46,7 +48,7 @@ export function sceneLoadStages(snapshot: SceneSnapshot, activeLevel?: string): 
   }
   const addDependencies = (node: AnyNode) => {
     include(node.parentId as AnyNodeId | null)
-    if (node.type === 'element') {
+    if (isElementNode(node)) {
       include(node.typeId)
       include(node.hostedBy?.hostId)
     }

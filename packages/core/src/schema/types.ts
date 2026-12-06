@@ -16,7 +16,7 @@ import { DownspoutNode } from './nodes/downspout'
 import { DuctFittingNode } from './nodes/duct-fitting'
 import { DuctSegmentNode } from './nodes/duct-segment'
 import { DuctTerminalNode } from './nodes/duct-terminal'
-import { ElementNode, ElementTypeNode } from './nodes/element'
+import { ClassElementNode, ElementNode, ElementTypeNode } from './nodes/element'
 import { ElevatorNode } from './nodes/elevator'
 import { EyebrowVentNode } from './nodes/eyebrow-vent'
 import { FenceNode } from './nodes/fence'
@@ -61,16 +61,20 @@ import { WallNode } from './nodes/wall'
 import { WindowNode } from './nodes/window'
 import { ZoneNode } from './nodes/zone'
 
-/** A node schema as authored: `type` is a literal wrapped by `nodeType()`'s `.default()`. */
-type NodeMember = z.ZodObject<{ type: z.ZodDefault<z.ZodLiteral<string>> } & z.core.$ZodLooseShape>
+/** Authored nodes default a literal; class elements name one value of a shared enum. */
+type NodeMember = z.ZodObject<
+  { type: z.ZodDefault<z.ZodLiteral<string>> | z.ZodEnum } & z.core.$ZodLooseShape
+>
 
 /** The same schema with the discriminator narrowed back to its bare literal. */
 type BareDiscriminator<T extends NodeMember> = z.ZodObject<
-  Omit<T['shape'], 'type'> & { type: ReturnType<T['shape']['type']['unwrap']> }
+  Omit<T['shape'], 'type'> & {
+    type: T['shape']['type'] extends z.ZodDefault<infer D> ? D : T['shape']['type']
+  }
 >
 
 /**
- * Assembles the node union on discriminators that claim exactly one value.
+ * Assembles the node union on non-overlapping, defined discriminators.
  *
  * `nodeType()` defaults the literal so a per-kind schema can fill `type` in
  * (`WallNode.parse({ start, end })`), but a `.default()`-wrapped discriminator
@@ -79,8 +83,8 @@ type BareDiscriminator<T extends NodeMember> = z.ZodObject<
  * `undefined` and throws `Duplicate discriminator value` — as a plain Error,
  * so it escapes `safeParse` and surfaces as a crash at the first parse.
  *
- * Each member is therefore projected to a clone whose `type` is the bare
- * literal. Per-kind schemas keep their default; only the union's view of the
+ * Defaulted members are projected to a clone whose `type` is the bare
+ * literal. Enum discriminators already require a type and pass through. Per-kind schemas keep their default; only the union's view of the
  * discriminator narrows. `safeExtend` retains member refinements, including
  * procedural recipe/parameter validation. Metadata lives in zod's global registry keyed by
  * instance, so `.describe()` text has to be carried over to the clone by hand.
@@ -89,6 +93,7 @@ export const nodeUnion = <const T extends readonly [NodeMember, ...NodeMember[]]
   z.discriminatedUnion(
     'type',
     members.map((member) => {
+      if (!(member.shape.type instanceof z.ZodDefault)) return member
       const projected = member.safeExtend({ type: member.shape.type.unwrap() })
       const meta = z.globalRegistry.get(member)
       return meta ? projected.meta(meta) : projected
@@ -159,6 +164,7 @@ export const AnyNode = nodeUnion([
   PipeTrapNode,
   RobotNode,
   ElementNode,
+  ClassElementNode,
   ElementTypeNode,
 ])
 
@@ -169,8 +175,11 @@ export type AnyNodeId = AnyNode['id']
 /** One member schema of `AnyNode`, discriminator already projected to a bare literal. */
 export type AnyNodeOption = (typeof AnyNode)['options'][number]
 
-/** The node kind a union member accepts, read off its bare-literal discriminator. */
-export const nodeKindOf = (option: AnyNodeOption): AnyNodeType => option.shape.type.value
+/** All kinds accepted by one member; class elements share an enum discriminator. */
+export const nodeKindsOf = (option: AnyNodeOption): readonly AnyNodeType[] =>
+  option.shape.type instanceof z.ZodEnum ? option.shape.type.options : [option.shape.type.value]
+
+export const ANY_NODE_KINDS: ReadonlySet<string> = new Set(AnyNode.options.flatMap(nodeKindsOf))
 
 // ─── Fidelity F0 contract names (frozen, type-only) ─────────────────────
 //

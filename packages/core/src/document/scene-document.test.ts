@@ -1,4 +1,5 @@
 import { describe, expect, spyOn, test } from 'bun:test'
+import { familyVersionFields } from '../ingress/family-versions'
 import { changedNodeKeys } from '../runtime/record-edits'
 import type { SceneMaterial } from '../schema/scene-material'
 import type { AnyNode, AnyNodeId } from '../schema/types'
@@ -11,7 +12,13 @@ const id = (value: string) => value as AnyNodeId
 const node = (value: string, type = 'item', parentId: string | null = null, extra = {}): AnyNode =>
   ({ id: id(value), type, object: 'node', parentId, ...extra }) as AnyNode
 const plugins = { installedPlugins: [], hasExplicitPluginInstallState: false }
-const emptyParts = () => ({ nodes: {}, rootNodeIds: [], collections: {}, materials: {} })
+const emptyParts = () => ({
+  ...familyVersionFields(),
+  nodes: {},
+  rootNodeIds: [],
+  collections: {},
+  materials: {},
+})
 const empty = (): SceneSnapshot => ({ ...emptyParts(), ...plugins })
 const changes = { nodeCreates: [], nodeDeletes: [], nodeUpdates: [], materialChanges: [] }
 const patch = (extra: Partial<DocumentPatch>) => ({ ...changes, ...extra }) as DocumentPatch
