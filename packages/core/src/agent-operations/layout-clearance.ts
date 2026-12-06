@@ -45,6 +45,7 @@ import {
   type DoorClearZone,
   type DoorSide,
   findBlockedDoors as findBlockedDoorsByBox,
+  findParentByChildren,
   hasNonFloorItemAttachment,
   itemNodePlanAabb,
   itemNodePlanCorners,
@@ -186,7 +187,10 @@ function hasNonFloorHost(node: AnyNode, byId: Map<string, AnyNode>): boolean {
     } else if (current.type === 'item' && hasNonFloorItemAttachment(current)) {
       return true
     }
-    current = current.parentId ? byId.get(current.parentId) : undefined
+    current =
+      current.parentId && byId.has(current.parentId)
+        ? byId.get(current.parentId)
+        : findParentByChildren(current.id, byId)
   }
   return false
 }
@@ -258,11 +262,15 @@ export function collectOccupiedFootprints(
       stored && stored.type === rawNode.type ? (stored as ItemNode | ProceduralItemNode) : rawNode
     if (options?.excludeIds?.has(node.id)) continue
     if (options?.floorOnly && hasNonFloorHost(node, byId)) continue
+    const effectiveParent =
+      node.parentId && byId.has(node.parentId)
+        ? byId.get(node.parentId)
+        : findParentByChildren(node.id, byId)
     if (node.type === 'procedural-item') {
       const levelId = resolveNodeLevelId(node.id, byId)
       if (options?.levelId && levelId !== options.levelId) continue
-      if (levelId && node.parentId === levelId && isFloorUnderlay(node)) continue
-      if (node.wallId || (node.parentId && byId.get(node.parentId)?.type === 'wall')) continue
+      if (effectiveParent?.type === 'level' && isFloorUnderlay(node)) continue
+      if (node.wallId || effectiveParent?.type === 'wall') continue
       if (!planarRotation(node.rotation)) continue
       const evaluated = cachedEvaluateProcedural(node, evalCache)
       if (!evaluated) continue
@@ -284,9 +292,9 @@ export function collectOccupiedFootprints(
     }
     const levelId = resolveNodeLevelId(node.id, byId)
     if (options?.levelId && levelId !== options.levelId) continue
-    if (levelId && node.parentId === levelId && isFloorUnderlay(node)) continue
+    if (effectiveParent?.type === 'level' && isFloorUnderlay(node)) continue
     // A wall's children keep wall-local coordinates and are read by the wall observations.
-    if (node.parentId && byId.get(node.parentId)?.type === 'wall') continue
+    if (effectiveParent?.type === 'wall') continue
     const aabb = itemPlanAabbInLevel(node, byId, { nodes: nodesRecord, frameCache })
     if (!aabb) continue
     const name = node.name ?? node.asset?.name
@@ -1058,69 +1066,219 @@ function namedAttachmentSupportContext(
 type CachedHostShapeEntry = {
   localMinY: number
   localMaxY: number
-  localPlanPoints: Vec2[]
+  outer: [number, number][]
+}
+
+function clipHostPlanHalfPlane(poly: readonly Vec2[], nx: number, nz: number, c: number): Vec2[] {
+  if (poly.length === 0) return []
+  const out: Vec2[] = []
+  for (let i = 0; i < poly.length; i++) {
+    const a = poly[i]!
+    const b = poly[(i + 1) % poly.length]!
+    const da = nx * a[0] + nz * a[1] - c
+    const db = nx * b[0] + nz * b[1] - c
+    if (da >= 0 && db >= 0) {
+      out.push(b)
+    } else if (da >= 0 && db < 0) {
+      const denom = da - db
+      const t = denom > 0 ? Math.min(1, Math.max(0, da / denom)) : 0
+      out.push([a[0] + t * (b[0] - a[0]), a[1] + t * (b[1] - a[1])])
+    } else if (da < 0 && db >= 0) {
+      const denom = db - da
+      const t = denom > 0 ? Math.min(1, Math.max(0, -da / denom)) : 0
+      out.push([a[0] + t * (b[0] - a[0]), a[1] + t * (b[1] - a[1])])
+      out.push(b)
+    }
+  }
+  return out
 }
 
 function resolveCachedHostShapeEntries(
   hostId: string,
+  pose: { position: [number, number, number]; yawDeg: number },
   evaluated: Evaluation,
   cache: Map<string, readonly CachedHostShapeEntry[] | null>,
 ): readonly CachedHostShapeEntry[] | null {
-  if (cache.has(hostId)) return cache.get(hostId) ?? null
+  const [px, , pz] = pose.position
+  const yaw = pose.yawDeg
+  const cacheKey = `${hostId}:${px}:${pz}:${yaw}`
+  if (cache.has(cacheKey)) return cache.get(cacheKey) ?? null
+  const cos = Math.cos(yaw)
+  const sin = Math.sin(yaw)
+  const place = (lx: number, lz: number): Vec2 => [
+    px + lx * cos + lz * sin,
+    pz - lx * sin + lz * cos,
+  ]
+  const intermediateStripAngles = Array.from({ length: 7 }, (_, idx) => ((idx + 1) * Math.PI) / 16)
+  const clipLocalPolyWithBoundsAtPsi = (poly: Vec2[], psi: number, bPsi: Bounds): Vec2[] => {
+    const scale = Math.max(
+      1,
+      Math.abs(bPsi.min[0]),
+      Math.abs(bPsi.max[0]),
+      Math.abs(bPsi.min[2]),
+      Math.abs(bPsi.max[2]),
+    )
+    const eps = 1e-12 * scale
+    const c = Math.cos(psi)
+    const s = Math.sin(psi)
+    let next = clipHostPlanHalfPlane(poly, c, s, bPsi.min[0] - eps)
+    next = clipHostPlanHalfPlane(next, -c, -s, -(bPsi.max[0] + eps))
+    next = clipHostPlanHalfPlane(next, -s, c, bPsi.min[2] - eps)
+    return clipHostPlanHalfPlane(next, s, -c, -(bPsi.max[2] + eps))
+  }
+
   const entries: CachedHostShapeEntry[] = []
   for (const shape of evaluated.shapes) {
-    let bounds = shapeBounds(shape)
-    let sweptMotion = false
     if (shape.motionGroup) {
       if (!evaluated.motions.some((m) => m.id === shape.motionGroup)) {
-        cache.set(hostId, null)
+        cache.set(cacheKey, null)
         return null
       }
-      let swept: ReturnType<typeof jointReach>
-      try {
-        swept = jointReach(evaluated.motions, [shape], shapeBounds, {
-          shapePoints: shapeReachPoints,
+      const sweptBoundsAtPsi = (psi: number): Bounds | null => {
+        const restB = shapeBoundsAtYaw(shape, psi)
+        if (
+          !finiteVec3(restB.min) ||
+          !finiteVec3(restB.max) ||
+          restB.min.some((lo, axis) => lo > restB.max[axis]!)
+        ) {
+          return null
+        }
+        let swept: ReturnType<typeof jointReach>
+        try {
+          swept = jointReach(evaluated.motions, [shape], shapeBounds, {
+            yaw: psi,
+            shapePoints: shapeReachPoints,
+          })
+        } catch {
+          return null
+        }
+        if (swept.length === 0) return null
+        const pts: [number, number, number][] = [restB.min, restB.max]
+        for (const entry of swept) {
+          if (
+            !finiteVec3(entry.bounds.min) ||
+            !finiteVec3(entry.bounds.max) ||
+            entry.bounds.min.some((lo, axis) => lo > entry.bounds.max[axis]!)
+          ) {
+            return null
+          }
+          pts.push(entry.bounds.min, entry.bounds.max)
+        }
+        return boundsOf(pts)
+      }
+      const bYaw = sweptBoundsAtPsi(yaw)
+      const b0 = yaw === 0 ? bYaw : sweptBoundsAtPsi(0)
+      if (!bYaw || !b0) {
+        cache.set(cacheKey, null)
+        return null
+      }
+      const minX = px + bYaw.min[0]
+      const maxX = px + bYaw.max[0]
+      const minZ = pz + bYaw.min[2]
+      const maxZ = pz + bYaw.max[2]
+      const worldBox: Vec2[] = [
+        [minX, minZ],
+        [maxX, minZ],
+        [maxX, maxZ],
+        [minX, maxZ],
+      ]
+      let localPoly: Vec2[] = [
+        [b0.min[0], b0.min[2]],
+        [b0.max[0], b0.min[2]],
+        [b0.max[0], b0.max[2]],
+        [b0.min[0], b0.max[2]],
+      ]
+      if (yaw !== 0) {
+        localPoly = clipLocalPolyWithBoundsAtPsi(localPoly, yaw, bYaw)
+      }
+      for (const psi of intermediateStripAngles) {
+        const bPsi = sweptBoundsAtPsi(psi)
+        if (!bPsi) {
+          cache.set(cacheKey, null)
+          return null
+        }
+        localPoly = clipLocalPolyWithBoundsAtPsi(localPoly, psi, bPsi)
+      }
+      const placed = localPoly.map(([lx, lz]) => place(lx, lz))
+      const clipped = clipPolygonToAabb(placed, minX, maxX, minZ, maxZ)
+      const outer = convexHull2D(clipped.length >= 3 ? clipped : worldBox)
+      if (outer.length >= 3) {
+        entries.push({
+          localMinY: bYaw.min[1],
+          localMaxY: bYaw.max[1],
+          outer,
         })
-      } catch {
-        cache.set(hostId, null)
-        return null
       }
-      if (swept.length === 0) {
-        cache.set(hostId, null)
-        return null
-      }
-      bounds = boundsOf(swept.flatMap((entry) => [entry.bounds.min, entry.bounds.max]))
-      sweptMotion = true
+      continue
     }
-    if (![...bounds.min, ...bounds.max].every(Number.isFinite)) {
-      cache.set(hostId, null)
+
+    const bYaw = shapeBoundsAtYaw(shape, yaw)
+    if (
+      !finiteVec3(bYaw.min) ||
+      !finiteVec3(bYaw.max) ||
+      bYaw.min.some((lo, axis) => lo > bYaw.max[axis]!)
+    ) {
+      cache.set(cacheKey, null)
       return null
     }
-    let localPlanPoints: Vec2[]
-    if (!sweptMotion && shape.primitive !== 'ellipsoid') {
-      const half = shape.size.map((v) => v / 2) as [number, number, number]
-      const shapeFrame = frame(shape.position, shape.rotation)
-      localPlanPoints = boxCorners([-half[0], -half[1], -half[2]], [half[0], half[1], half[2]]).map(
-        (pt) => {
-          const worldPt = transformPoint(shapeFrame, pt)
-          return [worldPt[0], worldPt[2]] as Vec2
-        },
-      )
-    } else {
-      localPlanPoints = [
-        [bounds.min[0], bounds.min[2]],
-        [bounds.max[0], bounds.min[2]],
-        [bounds.max[0], bounds.max[2]],
-        [bounds.min[0], bounds.max[2]],
-      ]
+    const pts = shapeReachPoints(shape)
+    if (!pts.every(finiteVec3)) {
+      cache.set(cacheKey, null)
+      return null
     }
-    entries.push({
-      localMinY: bounds.min[1],
-      localMaxY: bounds.max[1],
-      localPlanPoints,
-    })
+    let outer: [number, number][]
+    if (shape.primitive === 'ellipsoid') {
+      const minX = px + bYaw.min[0]
+      const maxX = px + bYaw.max[0]
+      const minZ = pz + bYaw.min[2]
+      const maxZ = pz + bYaw.max[2]
+      const worldBox: Vec2[] = [
+        [minX, minZ],
+        [maxX, minZ],
+        [maxX, maxZ],
+        [minX, maxZ],
+      ]
+      const b0 = yaw === 0 ? bYaw : shapeBoundsAtYaw(shape, 0)
+      if (!finiteVec3(b0.min) || !finiteVec3(b0.max)) {
+        cache.set(cacheKey, null)
+        return null
+      }
+      let localPoly: Vec2[] = convexHull2D(pts.map((pt) => [pt[0], pt[2]] as Vec2))
+      if (localPoly.length < 3) {
+        localPoly = [
+          [b0.min[0], b0.min[2]],
+          [b0.max[0], b0.min[2]],
+          [b0.max[0], b0.max[2]],
+          [b0.min[0], b0.max[2]],
+        ]
+      }
+      localPoly = clipLocalPolyWithBoundsAtPsi(localPoly, 0, b0)
+      if (yaw !== 0) {
+        localPoly = clipLocalPolyWithBoundsAtPsi(localPoly, yaw, bYaw)
+      }
+      for (const psi of intermediateStripAngles) {
+        const bPsi = shapeBoundsAtYaw(shape, psi)
+        if (!finiteVec3(bPsi.min) || !finiteVec3(bPsi.max)) {
+          cache.set(cacheKey, null)
+          return null
+        }
+        localPoly = clipLocalPolyWithBoundsAtPsi(localPoly, psi, bPsi)
+      }
+      const placed = localPoly.map(([lx, lz]) => place(lx, lz))
+      const clipped = clipPolygonToAabb(placed, minX, maxX, minZ, maxZ)
+      outer = convexHull2D(clipped.length >= 3 ? clipped : worldBox)
+    } else {
+      outer = convexHull2D(pts.map((pt) => place(pt[0], pt[2])))
+    }
+    if (outer.length >= 3) {
+      entries.push({
+        localMinY: bYaw.min[1],
+        localMaxY: bYaw.max[1],
+        outer,
+      })
+    }
   }
-  cache.set(hostId, entries)
+  cache.set(cacheKey, entries)
   return entries
 }
 
@@ -1142,14 +1300,8 @@ function hostPartsAboveSurfaceSolids(
 ): ItemSolid[] | null {
   const pose = proceduralItemLevelPose(host, byId, { nodes, frameCache })
   if (!pose) return null
-  const entries = resolveCachedHostShapeEntries(host.id, evaluated, hostShapeCache)
+  const entries = resolveCachedHostShapeEntries(host.id, pose, evaluated, hostShapeCache)
   if (!entries) return null
-  const cos = Math.cos(pose.yawDeg)
-  const sin = Math.sin(pose.yawDeg)
-  const place = (lx: number, lz: number): [number, number] => [
-    pose.position[0] + lx * cos + lz * sin,
-    pose.position[2] - lx * sin + lz * cos,
-  ]
   const above: ItemSolid[] = []
   for (const entry of entries) {
     const y0 = hostOriginY + entry.localMinY
@@ -1158,10 +1310,8 @@ function hostPartsAboveSurfaceSolids(
     if (y1 <= supportY + 1e-3) continue
     // Skip shapes strictly above or strictly below the attached child (1 mm touch tolerance).
     if (childY.max <= y0 + 1e-3 || childY.min >= y1 - 1e-3) continue
-    const outer = convexHull2D(entry.localPlanPoints.map(([lx, lz]) => place(lx, lz)))
-    if (outer.length < 3) continue
     above.push({
-      polygons: [{ outer, holes: [] }],
+      polygons: [{ outer: entry.outer, holes: [] }],
       y0,
       y1,
     })

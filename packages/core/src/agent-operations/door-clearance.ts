@@ -154,7 +154,10 @@ export function resolveNodeLevelId(nodeId: string, byId: Map<string, AnyNode>): 
 
 const childrenParentCache = new WeakMap<Map<string, AnyNode>, Map<string, AnyNode>>()
 
-function findParentByChildren(nodeId: string, byId: Map<string, AnyNode>): AnyNode | undefined {
+export function findParentByChildren(
+  nodeId: string,
+  byId: Map<string, AnyNode>,
+): AnyNode | undefined {
   let parentByChild = childrenParentCache.get(byId)
   if (!parentByChild) {
     parentByChild = new Map()
@@ -893,8 +896,8 @@ export function findBlockedDoors(args: {
       node.parentId && byId.has(node.parentId as never)
         ? byId.get(node.parentId as never)
         : findParentByChildren(node.id, byId)
-    // A rug is walked over; a thing on a wall is read by the wall observations.
-    if ((!effectiveParent || effectiveParent.type === 'level') && isFloorUnderlay(node)) {
+    // A floor rug parented to a level is walked over; a thing on a wall is read by the wall observations.
+    if (effectiveParent?.type === 'level' && isFloorUnderlay(node)) {
       continue
     }
     if (node.type === 'procedural-item' && node.wallId) continue

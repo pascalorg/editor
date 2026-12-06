@@ -5361,8 +5361,9 @@ describe('layout-clearance', () => {
       ).toEqual([])
 
       // 5. Rejected motion sweeps fall back strictly to resting body bounds (ignoring uncertified
-      // evaluated.reach), and procedural floor rugs waive door checks even when standalone or linked
-      // through level.children with a stale parentId.
+      // evaluated.reach). Parentless rugs (not linked to any level) remain occupied in both
+      // collectOccupiedFootprints and door checks, while floor rugs linked to a level via parentId
+      // or level.children are waived identically in both.
       const axisAlignedCabinet = {
         ...baseCabinet,
         position: [0, 0, 0] as [number, number, number],
@@ -5389,9 +5390,17 @@ describe('layout-clearance', () => {
 
       const standaloneProcRug: ProceduralItemNode = { ...staticRug, parentId: null }
       const standaloneWall = { ...wall, parentId: null }
-      expect(findBlockedDoorsDirect({ nodes: [standaloneWall, door, standaloneProcRug] })).toEqual(
-        [],
-      )
+      expect(collectOccupiedFootprints([standaloneProcRug]).map((f) => f.id)).toEqual([
+        standaloneProcRug.id,
+      ])
+      expect(
+        findBlockedDoorsDirect({ nodes: [standaloneWall, door, standaloneProcRug] }).map(
+          (b) => b.itemId,
+        ),
+      ).toEqual([standaloneProcRug.id])
+      expect(
+        findBlockedDoors({ nodes: [standaloneWall, door, standaloneProcRug] }).map((b) => b.itemId),
+      ).toEqual([standaloneProcRug.id])
 
       const staleParentRug: ProceduralItemNode = {
         ...staticRug,
@@ -5403,6 +5412,20 @@ describe('layout-clearance', () => {
         children: [staleParentRug.id],
       }
       expect(
+        collectOccupiedFootprints([levelWithStaleRugChild, staleParentRug], {
+          levelId: level.id,
+        }),
+      ).toEqual([])
+      expect(
+        collectOccupiedFootprints([levelWithStaleRugChild, staleParentRug], {
+          levelId: level.id,
+          nodesRecord: {
+            [levelWithStaleRugChild.id]: levelWithStaleRugChild,
+            [staleParentRug.id]: staleParentRug,
+          },
+        }),
+      ).toEqual([])
+      expect(
         findBlockedDoors({
           nodes: [levelWithStaleRugChild, wall, door, staleParentRug],
         }),
@@ -5412,6 +5435,170 @@ describe('layout-clearance', () => {
           nodes: [levelWithStaleRugChild, wall, door, staleParentRug],
         }),
       ).toEqual([])
+
+      // 6. Yawed procedural hosts with named attachment surfaces clip moving host parts and
+      // ellipsoid parts across yaw strips + world swept bounds instead of rotating a yaw=0 box
+      // into a sqrt(2) diamond.
+      const clearCornerCup = ItemNode.parse(
+        item('item_yawed_host_corner_cup', [0.26, 0, 0.26], [0.04, 0.12, 0.04], 'Cup'),
+      )
+      const clearOctagonCup = ItemNode.parse(
+        item('item_yawed_host_octagon_cup', [0.305, 0, 0.126], [0.01, 0.12, 0.01], 'Tiny Cup'),
+      )
+      const overlappingInnerCup = ItemNode.parse(
+        item('item_yawed_host_inner_cup', [0.15, 0, 0.15], [0.06, 0.12, 0.06], 'Inner Cup'),
+      )
+      const yawedSpinningHost = {
+        ...makeProcedural(
+          'procedural-item_yawed_spin_host',
+          level.id,
+          [1.5, 0, 1.5],
+          [0, Math.PI / 4, 0],
+          {
+            ...overlapBlockRecipe,
+            version: 2 as const,
+            name: 'Lazy Susan Table',
+            surfaces: [
+              {
+                id: 'top_surface',
+                label: 'Tabletop',
+                position: [0, 0.8, 0],
+                size: [1.0, 1.0],
+              },
+            ],
+            parts: [
+              {
+                id: 'top',
+                label: 'Top',
+                count: 1,
+                shapes: [
+                  {
+                    id: 'top_slab',
+                    primitive: 'box' as const,
+                    slot: 'wood',
+                    position: [0, 0.78, 0],
+                    size: [1.0, 0.04, 1.0],
+                  },
+                ],
+              },
+              {
+                id: 'spinner',
+                label: 'Spinner',
+                count: 1,
+                shapes: [
+                  {
+                    id: 'spinner_blade',
+                    primitive: 'box' as const,
+                    slot: 'wood',
+                    position: [0, 0.86, 0],
+                    size: [0.6, 0.08, 0.08],
+                  },
+                ],
+              },
+            ],
+            joints: [
+              {
+                child: 'spinner',
+                kind: 'continuous' as const,
+                origin: [0, 0.86, 0],
+                axis: [0, 1, 0],
+                speed: 1.5,
+              },
+            ],
+          },
+        ),
+        attachments: {
+          [clearCornerCup.id]: 'top_surface',
+          [clearOctagonCup.id]: 'top_surface',
+          [overlappingInnerCup.id]: 'top_surface',
+        },
+      }
+      expect(
+        findItemItemCollisions({
+          nodes: [
+            level,
+            yawedSpinningHost,
+            { ...clearCornerCup, parentId: yawedSpinningHost.id },
+            { ...clearOctagonCup, parentId: yawedSpinningHost.id },
+          ],
+          levelId: level.id,
+          gap: 0,
+        }),
+      ).toEqual([])
+      expect(
+        findItemItemCollisions({
+          nodes: [
+            level,
+            yawedSpinningHost,
+            { ...overlappingInnerCup, parentId: yawedSpinningHost.id },
+          ],
+          levelId: level.id,
+          gap: 0,
+        }),
+      ).toMatchObject([{ violation: 'overlap' }])
+
+      const yawedDomeHost = {
+        ...makeProcedural(
+          'procedural-item_yawed_dome_host',
+          level.id,
+          [-1.5, 0, 1.5],
+          [0, Math.PI / 4, 0],
+          {
+            ...overlapBlockRecipe,
+            version: 1 as const,
+            name: 'Cloche Stand',
+            surfaces: [
+              {
+                id: 'top_surface',
+                label: 'Plinth Top',
+                position: [0, 0.8, 0],
+                size: [1.0, 1.0],
+              },
+            ],
+            parts: [
+              {
+                id: 'plinth',
+                label: 'Plinth',
+                count: 1,
+                shapes: [
+                  {
+                    id: 'plinth_box',
+                    primitive: 'box' as const,
+                    slot: 'wood',
+                    position: [0, 0.4, 0],
+                    size: [1.0, 0.8, 1.0],
+                  },
+                  {
+                    id: 'center_dome',
+                    primitive: 'ellipsoid' as const,
+                    slot: 'wood',
+                    position: [0, 0.85, 0],
+                    size: [0.6, 0.2, 0.6],
+                  },
+                ],
+              },
+            ],
+          },
+        ),
+        attachments: {
+          [clearCornerCup.id]: 'top_surface',
+          [overlappingInnerCup.id]: 'top_surface',
+        },
+      }
+      expect(
+        findItemItemCollisions({
+          nodes: [level, yawedDomeHost, { ...clearCornerCup, parentId: yawedDomeHost.id }],
+          levelId: level.id,
+          gap: 0,
+        }),
+      ).toEqual([])
+      expect(
+        findItemItemCollisions({
+          nodes: [level, yawedDomeHost, { ...overlappingInnerCup, parentId: yawedDomeHost.id }],
+          levelId: level.id,
+          gap: 0,
+        }),
+      ).toMatchObject([{ violation: 'overlap' }])
     })
   })
 })
