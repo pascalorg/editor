@@ -78,6 +78,9 @@ function ownFromRecord(nodes: NodesRecord, id: string | null | undefined): AnyNo
   return id && Object.hasOwn(nodes, id) ? nodes[id] : undefined
 }
 
+const NON_PLAN_HOST_PREFIX_RE =
+  /^(?:wall|item|procedural-item|shelf|cabinet|cabinet-module|roof|roof-segment|block|stair|stair-segment)_/
+
 function hasDisallowedHost(node: ItemNode | ProceduralItemNode, nodes: NodesRecord): boolean {
   const directParent = ownFromRecord(nodes, node.parentId)
   if (node.type === 'procedural-item') {
@@ -90,7 +93,7 @@ function hasDisallowedHost(node: ItemNode | ProceduralItemNode, nodes: NodesReco
       return true
     }
   } else {
-    if (hasDirectItemHostRef(node)) return true
+    if (node.wallId) return true
     if (directParent?.type === 'ceiling' && node.asset?.attachTo !== 'ceiling') {
       return true
     }
@@ -112,7 +115,7 @@ function hasDisallowedHost(node: ItemNode | ProceduralItemNode, nodes: NodesReco
         return true
       }
     } else if (parent.type === 'item') {
-      if (hasDirectItemHostRef(parent)) return true
+      if (parent.wallId) return true
       const nextParent = ownFromRecord(nodes, parent.parentId)
       if (nextParent?.type === 'ceiling' && parent.asset?.attachTo !== 'ceiling') return true
     }
@@ -133,9 +136,20 @@ function missingRootParentId(node: AnyNode, nodes: NodesRecord): string | null {
     if (seen.has(current.parentId)) return null
     const parent = ownFromRecord(nodes, current.parentId)
     if (!parent) {
-      // Only synthesize an omitted LevelNode (`level_...`); missing wall, ceiling, item, or
-      // procedural hosts keep host-local coordinates and must fail closed instead of posing as a level.
-      return current.parentId.startsWith('level_') ? current.parentId : null
+      if (current.parentId.startsWith('level_')) return current.parentId
+      // Ceiling-attached ItemNodes store level-aligned XZ coordinates (`ceilingFrame` is
+      // `IDENTITY_FRAME` in plan mode), so an unresolved ceiling parent keeps its plan footprint
+      // without waiving height separation unless the ID names a non-plan host kind.
+      if (
+        current === node &&
+        current.type === 'item' &&
+        current.asset?.attachTo === 'ceiling' &&
+        !current.wallId &&
+        !NON_PLAN_HOST_PREFIX_RE.test(current.parentId)
+      ) {
+        return current.parentId
+      }
+      return null
     }
     if (parent.type === 'level') return null
     seen.add(parent.id)

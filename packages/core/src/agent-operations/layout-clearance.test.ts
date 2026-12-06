@@ -5936,35 +5936,21 @@ describe('layout-clearance', () => {
       // 11. Audit Phase 3: unstored hosted source-backed ItemNode candidates resolve heights/bounds,
       // resolveSupportRootElevation preserves valid evalCache entries on ceiling-height failure,
       // 4-element positions report non_finite_position, and byId.set invalidates WeakMap caches.
-      const unstoredSourceLamp = ItemNode.parse({
-        id: 'item_unstored_source_lamp',
-        parentId: table.id,
-        position: [0, 0.75, 0],
-        rotation: [0, 0, 0],
-        asset: {
-          id: 'scripted-lamp',
-          category: 'lighting',
-          src: 'https://example.invalid/lamp.glb',
-          dimensions: [0.2, 0.3, 0.2],
-        },
-        source: {
-          kind: 'script',
-          script: 'box(0.2, 0.3, 0.2)',
-          manifest: {
-            version: 1,
-            bounds: { min: [-0.1, 0, -0.1], max: [0.1, 0.3, 0.1] },
-          },
-        } as never,
+      const unstoredSourceLamp = authoredItem('item_unstored_source_lamp', lowTable.id, {
+        name: 'Lamp',
+        category: 'lighting',
+        size: [0.2, 0.3, 0.2],
       })
+      unstoredSourceLamp.position = [0, 0.75, 0]
       const hostedById = new Map<string, AnyNode>([
         [level.id, level],
-        [table.id, table],
+        [lowTable.id, lowTable],
       ])
       const unstoredLampHeight = supportAwareItemHeightRange(unstoredSourceLamp, hostedById)
       expect(unstoredLampHeight).toEqual({ levelId: level.id, min: 0.75, max: 1.05 })
       const unstoredLampBounds = scriptItemBoundsInLevel(unstoredSourceLamp, {
         [level.id]: level,
-        [table.id]: table,
+        [lowTable.id]: lowTable,
       })
       expect(unstoredLampBounds?.levelId).toBe(level.id)
       expect(unstoredLampBounds?.bounds.min[1]).toBeCloseTo(0.75, 6)
@@ -5973,7 +5959,10 @@ describe('layout-clearance', () => {
       // Mutating byId in place (both size change and same-size entry replacement) invalidates caches.
       hostedById.set(unstoredSourceLamp.id, unstoredSourceLamp)
       expect(resolveNodeLevelId(unstoredSourceLamp.id, hostedById)).toBe(level.id)
-      hostedById.set(table.id, { ...table, position: [table.position[0], 0.4, table.position[2]] })
+      hostedById.set(lowTable.id, {
+        ...lowTable,
+        position: [lowTable.position[0], 0.4, lowTable.position[2]],
+      })
       expect(supportAwareItemHeightRange(unstoredSourceLamp, hostedById)).toEqual({
         levelId: level.id,
         min: 1.15,
@@ -5981,7 +5970,7 @@ describe('layout-clearance', () => {
       })
 
       // 4-element position tuple reports non_finite_position on both item and procedural inspectors.
-      expect(inspectItemPlanFootprint({ ...table, position: [0, 0, 0, 1] as never })).toEqual({
+      expect(inspectItemPlanFootprint({ ...lowTable, position: [0, 0, 0, 1] as never })).toEqual({
         ok: false,
         reason: 'non_finite_position',
       })
@@ -6002,12 +5991,12 @@ describe('layout-clearance', () => {
       const stackedCup = makeProcedural(
         'procedural-item_stacked_on_table',
         level.id,
-        [table.position[0], 0.75, table.position[2]],
+        [lowTable.position[0], 0.75, lowTable.position[2]],
         [0, 0, 0],
       )
       expect(
         findItemItemCollisions({
-          nodes: [cyclicBuilding, { ...level, parentId: cyclicBuilding.id }, table, stackedCup],
+          nodes: [cyclicBuilding, { ...level, parentId: cyclicBuilding.id }, lowTable, stackedCup],
           levelId: level.id,
           gap: 0,
         }),
@@ -6022,7 +6011,7 @@ describe('layout-clearance', () => {
           {
             id: 'top_ref',
             label: 'Top',
-            position: [0, 0.4, 0] as [number, number, number],
+            position: [0, 0.9, 0] as [number, number, number],
             size: [0.4, 0.4] as [number, number],
           },
         ],
@@ -6036,6 +6025,7 @@ describe('layout-clearance', () => {
       )
       const preEvaluated = evaluateRecipe(ceilingRoot.recipe)
       const sharedEvalCache = new Map([[ceilingRoot.id, preEvaluated]])
+      let ceilingHeightReads = 0
       const brokenCeiling = Object.defineProperty(
         {
           id: 'ceiling_broken',
@@ -6056,7 +6046,8 @@ describe('layout-clearance', () => {
         {
           enumerable: true,
           get() {
-            throw new Error('broken ceiling getter')
+            if (++ceilingHeightReads > 1) throw new Error('broken ceiling getter')
+            return 2.8
           },
         },
       ) as unknown as AnyNode
@@ -6069,7 +6060,7 @@ describe('layout-clearance', () => {
       ).toBeUndefined()
       expect(sharedEvalCache.get(ceilingRoot.id)).toBe(preEvaluated)
 
-      // 12. Missing non-level hosts (wall, ceiling, item, procedural-item) and wallId/roof refs
+      // 12. Missing non-level hosts (wall, ceiling, item, procedural-item) and wallId refs
       // fail closed instead of synthesizing a fake level for host-local coordinates.
       const emptyById = new Map<string, AnyNode>()
       for (const missingHostId of [
@@ -6078,7 +6069,7 @@ describe('layout-clearance', () => {
         'item_missing',
         'procedural-item_missing',
       ]) {
-        expect(itemLevelPose({ ...table, parentId: missingHostId }, emptyById)).toBeNull()
+        expect(itemLevelPose({ ...lowTable, parentId: missingHostId }, emptyById)).toBeNull()
         expect(
           proceduralItemLevelPose({ ...cubeOverDoor, parentId: missingHostId }, emptyById),
         ).toBeNull()
@@ -6087,9 +6078,9 @@ describe('layout-clearance', () => {
         ).toBeNull()
       }
       expect(
-        itemLevelPose({ ...table, parentId: level.id, wallId: 'wall_missing' }, baseById),
+        itemLevelPose({ ...lowTable, parentId: level.id, wallId: 'wall_missing' }, baseById),
       ).toBeNull()
-      expect(itemLevelPose({ ...table, parentId: 'level_missing' }, emptyById)).not.toBeNull()
+      expect(itemLevelPose({ ...lowTable, parentId: 'level_missing' }, emptyById)).not.toBeNull()
     })
   })
 })

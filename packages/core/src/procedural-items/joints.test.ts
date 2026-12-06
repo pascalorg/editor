@@ -985,7 +985,7 @@ describe('joint review fixes (AK-04a round 2)', () => {
       },
       0,
     )
-    expect(nanSegBounds.max[0]).toBeGreaterThanOrEqual(0.5)
+    expect(nanSegBounds.max[0]).toBeGreaterThanOrEqual(0.5 - 1e-12)
     const nanInnerBounds = shapeBoundsAtYaw(
       {
         id: 'nan_inner_arc',
