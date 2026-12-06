@@ -123,6 +123,7 @@ const openingMargin = (wall: WallNode) =>
  * top. The transom shrinks to what the wall leaves above the door; an automatic door's operator
  * box does not (in the cutout's head, or on the wall face over the leaves). `fits` is false when
  * no position along the wall clears the door, or when the wall is too low for its leaves and box.
+ * With `keepTransom` the transom is part of what must clear, as a door moved whole needs.
  */
 export function clampDoorToWall(
   wall: WallNode,
@@ -131,12 +132,14 @@ export function clampDoorToWall(
   height: number,
   door?: Partial<DoorNode>,
   nodes: Readonly<Record<AnyNodeId, AnyNode>> = {},
+  keepTransom = false,
 ): { clampedX: number; clampedY: number; fits: boolean; transomHeight?: number } {
   const margin = openingMargin(wall)
   const length = getWallCurveLength(wall)
   const size = getDoorOpeningSize({ ...door, width, height })
   // What the transom cannot give up: the leaves, and the operator box over them.
-  const fixed = getDoorHeadroom({ ...door, width, height, transomHeight: 0 })
+  const leavesAndBox = getDoorHeadroom({ ...door, width, height, transomHeight: 0 })
+  const fixed = keepTransom ? getDoorHeadroom({ ...door, width, height }) : leavesAndBox
   const offset = size.leafOffsetX * openingHostFacing(door ?? {})
   const min = margin + size.width / 2
   const max = length - margin - size.width / 2
@@ -153,7 +156,7 @@ export function clampDoorToWall(
     clampedX: centre + offset,
     clampedY: height / 2,
     // A door with no operator box keeps today's rule: only a sloped top refuses it here.
-    fits: fit !== null && (fixed === height || fixed <= room + TOUCHING),
+    fits: fit !== null && (leavesAndBox === height || fixed <= room + TOUCHING),
     ...(transomHeight === undefined ? {} : { transomHeight }),
   }
 }
