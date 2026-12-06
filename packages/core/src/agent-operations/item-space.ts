@@ -34,11 +34,27 @@ import type { Vec2 } from './plan-geometry'
 
 type NodesRecord = Readonly<Record<string, AnyNode>>
 
-const recordFromMapCache = new WeakMap<Map<string, AnyNode>, NodesRecord>()
+function sameMapSnapshot(
+  byId: Map<string, AnyNode>,
+  snapshot: readonly (readonly [string, AnyNode])[],
+): boolean {
+  if (byId.size !== snapshot.length) return false
+  let i = 0
+  for (const [k, v] of byId) {
+    const pair = snapshot[i++]!
+    if (pair[0] !== k || !Object.is(pair[1], v)) return false
+  }
+  return true
+}
+
+const recordFromMapCache = new WeakMap<
+  Map<string, AnyNode>,
+  { snapshot: readonly (readonly [string, AnyNode])[]; record: NodesRecord }
+>()
 
 function recordFromMap(byId: Map<string, AnyNode>): NodesRecord {
   const cached = recordFromMapCache.get(byId)
-  if (cached) return cached
+  if (cached && sameMapSnapshot(byId, cached.snapshot)) return cached.record
   const parentOf = new Map<string, string>()
   for (const node of byId.values()) {
     if (!('children' in node) || !Array.isArray(node.children)) continue
@@ -54,7 +70,7 @@ function recordFromMap(byId: Map<string, AnyNode>): NodesRecord {
     out[id] =
       !hasValidParent && inferredParent ? ({ ...node, parentId: inferredParent } as AnyNode) : node
   }
-  recordFromMapCache.set(byId, out)
+  recordFromMapCache.set(byId, { snapshot: Array.from(byId.entries()), record: out })
   return out
 }
 
@@ -73,8 +89,11 @@ function hasDisallowedHost(node: ItemNode | ProceduralItemNode, nodes: NodesReco
     } else if (directParent?.type === 'ceiling') {
       return true
     }
-  } else if (directParent?.type === 'ceiling' && node.asset?.attachTo !== 'ceiling') {
-    return true
+  } else {
+    if (hasDirectItemHostRef(node)) return true
+    if (directParent?.type === 'ceiling' && node.asset?.attachTo !== 'ceiling') {
+      return true
+    }
   }
   const seen = new Set<string>([node.id])
   let parent = directParent
@@ -93,6 +112,7 @@ function hasDisallowedHost(node: ItemNode | ProceduralItemNode, nodes: NodesReco
         return true
       }
     } else if (parent.type === 'item') {
+      if (hasDirectItemHostRef(parent)) return true
       const nextParent = ownFromRecord(nodes, parent.parentId)
       if (nextParent?.type === 'ceiling' && parent.asset?.attachTo !== 'ceiling') return true
     }
@@ -112,7 +132,11 @@ function missingRootParentId(node: AnyNode, nodes: NodesRecord): string | null {
   while (current.parentId) {
     if (seen.has(current.parentId)) return null
     const parent = ownFromRecord(nodes, current.parentId)
-    if (!parent) return current.parentId
+    if (!parent) {
+      // Only synthesize an omitted LevelNode (`level_...`); missing wall, ceiling, item, or
+      // procedural hosts keep host-local coordinates and must fail closed instead of posing as a level.
+      return current.parentId.startsWith('level_') ? current.parentId : null
+    }
     if (parent.type === 'level') return null
     seen.add(parent.id)
     current = parent
@@ -394,7 +418,7 @@ function finiteNumberTree(value: unknown, memo = new WeakMap<object, boolean>())
     if (current && typeof current === 'object') {
       const cached = memo.get(current)
       if (cached !== undefined) return { ok: cached, cyclic: false }
-      if (visiting.has(current)) return { ok: false, cyclic: true }
+      if (visiting.has(current)) return { ok: true, cyclic: true }
       visiting.add(current)
       let ok = true
       let cyclic = false
@@ -416,11 +440,14 @@ function finiteNumberTree(value: unknown, memo = new WeakMap<object, boolean>())
   return walk(value).ok
 }
 
-const finiteSceneContextCache = new WeakMap<Map<string, AnyNode>, boolean>()
+const finiteSceneContextCache = new WeakMap<
+  Map<string, AnyNode>,
+  { snapshot: readonly (readonly [string, AnyNode])[]; ok: boolean }
+>()
 
 function isFiniteSceneContext(byId: Map<string, AnyNode>): boolean {
   const cached = finiteSceneContextCache.get(byId)
-  if (cached !== undefined) return cached
+  if (cached && sameMapSnapshot(byId, cached.snapshot)) return cached.ok
   const memo = new WeakMap<object, boolean>()
   let ok = true
   for (const node of byId.values()) {
@@ -429,7 +456,7 @@ function isFiniteSceneContext(byId: Map<string, AnyNode>): boolean {
       break
     }
   }
-  finiteSceneContextCache.set(byId, ok)
+  finiteSceneContextCache.set(byId, { snapshot: Array.from(byId.entries()), ok })
   return ok
 }
 
@@ -626,21 +653,25 @@ export function resolveSupportRootElevation(
     if (level?.type !== 'level' || !finiteNumberTree(level) || !finiteNumberTree(rootParent)) {
       return undefined
     }
-    try {
-      let evaluated: Evaluation | null
-      if (evalCache?.has(root.id)) {
-        evaluated = evalCache.get(root.id) ?? null
-      } else {
+    let evaluated: Evaluation | null
+    if (evalCache?.has(root.id)) {
+      evaluated = evalCache.get(root.id) ?? null
+    } else {
+      try {
         evaluated = evaluateRecipe(root.recipe, root.parameters)
         evalCache?.set(root.id, evaluated)
-      }
-      if (!evaluated?.surfaces.some((s) => s.id === root.recipe?.mounting?.reference)) {
+      } catch {
+        evalCache?.set(root.id, null)
         return undefined
       }
+    }
+    if (!evaluated?.surfaces.some((s) => s.id === root.recipe?.mounting?.reference)) {
+      return undefined
+    }
+    try {
       const baseY = resolveCeilingHeight(rootParent, nodes) - CEILING_DRAW_OFFSET
       return Number.isFinite(baseY) ? { levelId: level.id, baseY } : undefined
     } catch {
-      evalCache?.set(root.id, null)
       return undefined
     }
   }
@@ -770,9 +801,15 @@ export function supportAwareItemHeightRange(
       const resolvedRoot = resolveSupportRootElevation(root, nodes, options?.evalCache)
       if (!resolvedRoot) return null
       try {
-        const planFrame = nodeLevelFrame(linkedNode.id, nodes, new Set(), {
+        const needsNodeOverride = storedSelf !== linkedNode
+        const frameNodes = needsNodeOverride
+          ? (Object.assign(Object.create(null), nodes, {
+              [linkedNode.id]: linkedNode,
+            }) as NodesRecord)
+          : nodes
+        const planFrame = nodeLevelFrame(linkedNode.id, frameNodes, new Set(), {
           planOnly: true,
-          cache: options?.frameCache,
+          cache: needsNodeOverride ? undefined : options?.frameCache,
         })
         if (!isPlanarUpAxis(planFrame)) return null
         levelId = resolvedRoot.levelId
@@ -813,11 +850,12 @@ export function supportAwareItemHeightRange(
   }
 
   const range = itemLevelHeightRange(linkedNode, byId, { nodes, frameCache: options?.frameCache })
-  const levelId = byId.has(linkedNode.id)
-    ? resolveNodeLevelId(linkedNode.id, byId)
-    : linkedNode.parentId
-      ? resolveNodeLevelId(linkedNode.parentId, byId)
-      : null
+  const levelId =
+    storedSelf === linkedNode && byId.has(linkedNode.id)
+      ? resolveNodeLevelId(linkedNode.id, byId)
+      : linkedNode.parentId
+        ? resolveNodeLevelId(linkedNode.parentId, byId)
+        : null
   if (!(range && levelId)) return null
   const root = resolveSupportChainRoot(linkedNode, nodes)
   if (!root) return null
@@ -910,11 +948,12 @@ export function supportAwareProceduralHeightRange(
     }
   }
 
-  const levelId = byId.has(linkedNode.id)
-    ? resolveNodeLevelId(linkedNode.id, byId)
-    : linkedNode.parentId
-      ? resolveNodeLevelId(linkedNode.parentId, byId)
-      : null
+  const levelId =
+    storedSelf === linkedNode && byId.has(linkedNode.id)
+      ? resolveNodeLevelId(linkedNode.id, byId)
+      : linkedNode.parentId
+        ? resolveNodeLevelId(linkedNode.parentId, byId)
+        : null
   if (!levelId) return null
   const root = resolveSupportChainRoot(linkedNode, nodes)
   if (!root) return null

@@ -41,6 +41,8 @@ import {
   proceduralItemLevelPose,
   proceduralPlanAabbInLevel,
   resolveProceduralLevelFrame3D,
+  resolveSupportRootElevation,
+  supportAwareItemHeightRange,
   supportAwareProceduralHeightRange,
 } from './item-space'
 import {
@@ -5930,6 +5932,164 @@ describe('layout-clearance', () => {
           { [level.id]: level },
         ),
       ).toBe(0)
+
+      // 11. Audit Phase 3: unstored hosted source-backed ItemNode candidates resolve heights/bounds,
+      // resolveSupportRootElevation preserves valid evalCache entries on ceiling-height failure,
+      // 4-element positions report non_finite_position, and byId.set invalidates WeakMap caches.
+      const unstoredSourceLamp = ItemNode.parse({
+        id: 'item_unstored_source_lamp',
+        parentId: table.id,
+        position: [0, 0.75, 0],
+        rotation: [0, 0, 0],
+        asset: {
+          id: 'scripted-lamp',
+          category: 'lighting',
+          src: 'https://example.invalid/lamp.glb',
+          dimensions: [0.2, 0.3, 0.2],
+        },
+        source: {
+          kind: 'script',
+          script: 'box(0.2, 0.3, 0.2)',
+          manifest: {
+            version: 1,
+            bounds: { min: [-0.1, 0, -0.1], max: [0.1, 0.3, 0.1] },
+          },
+        } as never,
+      })
+      const hostedById = new Map<string, AnyNode>([
+        [level.id, level],
+        [table.id, table],
+      ])
+      const unstoredLampHeight = supportAwareItemHeightRange(unstoredSourceLamp, hostedById)
+      expect(unstoredLampHeight).toEqual({ levelId: level.id, min: 0.75, max: 1.05 })
+      const unstoredLampBounds = scriptItemBoundsInLevel(unstoredSourceLamp, {
+        [level.id]: level,
+        [table.id]: table,
+      })
+      expect(unstoredLampBounds?.levelId).toBe(level.id)
+      expect(unstoredLampBounds?.bounds.min[1]).toBeCloseTo(0.75, 6)
+      expect(unstoredLampBounds?.bounds.max[1]).toBeCloseTo(1.05, 6)
+
+      // Mutating byId in place (both size change and same-size entry replacement) invalidates caches.
+      hostedById.set(unstoredSourceLamp.id, unstoredSourceLamp)
+      expect(resolveNodeLevelId(unstoredSourceLamp.id, hostedById)).toBe(level.id)
+      hostedById.set(table.id, { ...table, position: [table.position[0], 0.4, table.position[2]] })
+      expect(supportAwareItemHeightRange(unstoredSourceLamp, hostedById)).toEqual({
+        levelId: level.id,
+        min: 1.15,
+        max: 1.45,
+      })
+
+      // 4-element position tuple reports non_finite_position on both item and procedural inspectors.
+      expect(inspectItemPlanFootprint({ ...table, position: [0, 0, 0, 1] as never })).toEqual({
+        ok: false,
+        reason: 'non_finite_position',
+      })
+      expect(
+        inspectProceduralItemPlanFootprint({
+          ...cubeOverDoor,
+          position: [0, 0, 0, 1] as never,
+        }),
+      ).toEqual({ ok: false, reason: 'non_finite_position' })
+
+      // Cyclic metadata on a non-item building node does not break finiteContext stacking waivers.
+      const cyclicMeta: Record<string, unknown> = {}
+      cyclicMeta.self = cyclicMeta
+      const cyclicBuilding = {
+        ...BuildingNode.parse({ id: 'building_cyclic', children: [level.id] }),
+        metadata: cyclicMeta,
+      } as AnyNode
+      const stackedCup = makeProcedural(
+        'procedural-item_stacked_on_table',
+        level.id,
+        [table.position[0], 0.75, table.position[2]],
+        [0, 0, 0],
+      )
+      expect(
+        findItemItemCollisions({
+          nodes: [cyclicBuilding, { ...level, parentId: cyclicBuilding.id }, table, stackedCup],
+          levelId: level.id,
+          gap: 0,
+        }),
+      ).toEqual([])
+
+      // resolveSupportRootElevation does not overwrite valid evalCache entries with null if ceiling throws.
+      const ceilingRecipe = {
+        ...overlapBlockRecipe,
+        version: 2 as const,
+        mounting: { attachTo: 'ceiling' as const, reference: 'top_ref' },
+        surfaces: [
+          {
+            id: 'top_ref',
+            label: 'Top',
+            position: [0, 0.4, 0] as [number, number, number],
+            size: [0.4, 0.4] as [number, number],
+          },
+        ],
+      }
+      const ceilingRoot = makeProcedural(
+        'procedural-item_ceiling_root_cache',
+        'ceiling_broken',
+        [0, 0, 0],
+        [0, 0, 0],
+        ceilingRecipe,
+      )
+      const preEvaluated = evaluateRecipe(ceilingRoot.recipe)
+      const sharedEvalCache = new Map([[ceilingRoot.id, preEvaluated]])
+      const brokenCeiling = Object.defineProperty(
+        {
+          id: 'ceiling_broken',
+          object: 'node',
+          type: 'ceiling',
+          parentId: level.id,
+          visible: true,
+          polygon: [
+            [-1, -1],
+            [1, -1],
+            [1, 1],
+            [-1, 1],
+          ],
+          holes: [],
+          children: [ceilingRoot.id],
+        },
+        'height',
+        {
+          enumerable: true,
+          get() {
+            throw new Error('broken ceiling getter')
+          },
+        },
+      ) as unknown as AnyNode
+      expect(
+        resolveSupportRootElevation(
+          ceilingRoot,
+          { [level.id]: level, ceiling_broken: brokenCeiling, [ceilingRoot.id]: ceilingRoot },
+          sharedEvalCache,
+        ),
+      ).toBeUndefined()
+      expect(sharedEvalCache.get(ceilingRoot.id)).toBe(preEvaluated)
+
+      // 12. Missing non-level hosts (wall, ceiling, item, procedural-item) and wallId/roof refs
+      // fail closed instead of synthesizing a fake level for host-local coordinates.
+      const emptyById = new Map<string, AnyNode>()
+      for (const missingHostId of [
+        'wall_missing',
+        'ceiling_missing',
+        'item_missing',
+        'procedural-item_missing',
+      ]) {
+        expect(itemLevelPose({ ...table, parentId: missingHostId }, emptyById)).toBeNull()
+        expect(
+          proceduralItemLevelPose({ ...cubeOverDoor, parentId: missingHostId }, emptyById),
+        ).toBeNull()
+        expect(
+          resolveProceduralLevelFrame3D({ ...highTiltedCube, parentId: missingHostId }, emptyById),
+        ).toBeNull()
+      }
+      expect(
+        itemLevelPose({ ...table, parentId: level.id, wallId: 'wall_missing' }, baseById),
+      ).toBeNull()
+      expect(itemLevelPose({ ...table, parentId: 'level_missing' }, emptyById)).not.toBeNull()
     })
   })
 })

@@ -128,8 +128,17 @@ export function hingePose(origin: Vec3, axis: Vec3, angle: number): Pose {
  * endpoints or where tan θ = w/u.
  */
 function sweptArc(point: Vec3, origin: Vec3, rawAxis: Vec3, from: number, to: number) {
+  if (
+    !point.every(Number.isFinite) ||
+    !origin.every(Number.isFinite) ||
+    !rawAxis.every(Number.isFinite) ||
+    !Number.isFinite(from) ||
+    !Number.isFinite(to)
+  ) {
+    return [[Number.NaN, Number.NaN, Number.NaN] as Vec3]
+  }
   const axisLen = Math.hypot(rawAxis[0], rawAxis[1], rawAxis[2])
-  if (!(axisLen > 1e-12)) return [point]
+  if (axisLen <= 1e-12) return [point]
   const axis: Vec3 = [rawAxis[0] / axisLen, rawAxis[1] / axisLen, rawAxis[2] / axisLen]
   const d = point.map((v, i) => v - origin[i]!) as Vec3
   const along = d[0] * axis[0] + d[1] * axis[1] + d[2] * axis[2]

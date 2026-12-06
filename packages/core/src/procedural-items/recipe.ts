@@ -638,8 +638,9 @@ function shapeFootprint(shape: EvaluatedShape): Vec3[] {
 }
 
 function circumscribedArcDirections(arc: number, segments = 24): [number, number][] {
-  if (!(arc > 0)) return [[0, 1]]
-  const m = Math.max(24, segments)
+  if (!Number.isFinite(arc)) return [[Number.NaN, Number.NaN]]
+  if (arc <= 0) return [[0, 1]]
+  const m = Number.isFinite(segments) ? Math.max(24, Math.trunc(segments)) : 24
   if (arc >= 2 * Math.PI - 1e-9) {
     const sec = 1 / Math.cos(Math.PI / m)
     return Array.from({ length: m }, (_, k) => {
@@ -685,16 +686,21 @@ export function shapeReachPoints(shape: EvaluatedShape): Vec3[] {
       transformPoint(f, [r * sx * shape.size[0], y * shape.size[1], r * cz * shape.size[2]]),
     )
     if (partial && shape.inner !== undefined) {
-      const steps = Math.max(1, n)
-      for (let k = 0; k <= steps; k++) {
-        const theta = arc > 0 ? (arc * k) / steps : 0
-        points.push(
-          transformPoint(f, [
-            shape.inner * r * Math.sin(theta) * shape.size[0],
-            y * shape.size[1],
-            shape.inner * r * Math.cos(theta) * shape.size[2],
-          ]),
-        )
+      if (!Number.isFinite(shape.inner)) {
+        points.push([Number.NaN, Number.NaN, Number.NaN])
+      } else if (shape.inner !== 0) {
+        const innerR = shape.inner * r
+        for (const [sx, cz] of outerDirs) {
+          points.push(
+            transformPoint(f, [
+              innerR * sx * shape.size[0],
+              y * shape.size[1],
+              innerR * cz * shape.size[2],
+            ]),
+          )
+        }
+      } else {
+        points.push(transformPoint(f, [0, y * shape.size[1], 0]))
       }
     } else if (partial && !shape.open) {
       points.push(transformPoint(f, [0, y * shape.size[1], 0]))

@@ -152,13 +152,30 @@ export function resolveNodeLevelId(nodeId: string, byId: Map<string, AnyNode>): 
   return null
 }
 
-const childrenParentCache = new WeakMap<Map<string, AnyNode>, Map<string, AnyNode>>()
+function sameMapSnapshot(
+  byId: Map<string, AnyNode>,
+  snapshot: readonly (readonly [string, AnyNode])[],
+): boolean {
+  if (byId.size !== snapshot.length) return false
+  let i = 0
+  for (const [k, v] of byId) {
+    const pair = snapshot[i++]!
+    if (pair[0] !== k || !Object.is(pair[1], v)) return false
+  }
+  return true
+}
+
+const childrenParentCache = new WeakMap<
+  Map<string, AnyNode>,
+  { snapshot: readonly (readonly [string, AnyNode])[]; map: Map<string, AnyNode> }
+>()
 
 export function findParentByChildren(
   nodeId: string,
   byId: Map<string, AnyNode>,
 ): AnyNode | undefined {
-  let parentByChild = childrenParentCache.get(byId)
+  const cached = childrenParentCache.get(byId)
+  let parentByChild = cached && sameMapSnapshot(byId, cached.snapshot) ? cached.map : undefined
   if (!parentByChild) {
     parentByChild = new Map()
     for (const candidate of byId.values()) {
@@ -175,7 +192,7 @@ export function findParentByChildren(
         }
       }
     }
-    childrenParentCache.set(byId, parentByChild)
+    childrenParentCache.set(byId, { snapshot: Array.from(byId.entries()), map: parentByChild })
   }
   return parentByChild.get(nodeId)
 }
@@ -294,7 +311,7 @@ export function inspectItemPlanFootprint(
   }
 
   const position = node.position
-  if (!Array.isArray(position)) {
+  if (!Array.isArray(position) || position.length !== 3) {
     return { ok: false, reason: 'non_finite_position' }
   }
   const x = position[0]
@@ -548,7 +565,7 @@ export function inspectProceduralItemPlanFootprint(
   }
 
   const position = node.position
-  if (!Array.isArray(position)) {
+  if (!Array.isArray(position) || position.length !== 3) {
     return { ok: false, reason: 'non_finite_position' }
   }
   const [x, y, z] = position

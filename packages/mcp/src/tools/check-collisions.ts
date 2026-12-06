@@ -233,6 +233,7 @@ export function registerCheckCollisions(server: McpServer, bridge: SceneOperatio
         effectiveDimensionsMeters: [number, number, number]
         footprintBoundsMeters: { minX: number; maxX: number; minZ: number; maxZ: number }
       }> = []
+      const checkedNodeIds = new Set<string>()
       const skippedItems: Array<{ id: string; name: string; reason: string }> = []
 
       for (const node of scoped) {
@@ -278,6 +279,7 @@ export function registerCheckCollisions(server: McpServer, bridge: SceneOperatio
           skippedItems.push({ id: publicId, name, reason: inspected.reason })
           continue
         }
+        checkedNodeIds.add(node.id)
         checkedItems.push({
           id: publicId,
           name,
@@ -308,12 +310,9 @@ export function registerCheckCollisions(server: McpServer, bridge: SceneOperatio
         })
       }
 
-      const checkedItemIds = new Set(
-        checkedItems.map((item) => (item.id === candidate?.id ? candidateNode!.id : item.id)),
-      )
       const found = findItemItemCollisions({
         nodes: scoped.filter((node) =>
-          isCollisionTarget(node) ? checkedItemIds.has(node.id) : true,
+          isCollisionTarget(node) ? checkedNodeIds.has(node.id) : true,
         ),
         gap: minimumClearance,
       })
@@ -327,7 +326,7 @@ export function registerCheckCollisions(server: McpServer, bridge: SceneOperatio
 
       const payload = {
         status:
-          (candidateNode !== null && !checkedItemIds.has(candidateNode.id)) ||
+          (candidateNode !== null && !checkedNodeIds.has(candidateNode.id)) ||
           (checkedItems.length === 0 && skippedItems.length > 0)
             ? ('insufficient_evidence' as const)
             : skippedItems.length > 0

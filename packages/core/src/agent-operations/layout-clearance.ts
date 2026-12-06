@@ -249,7 +249,6 @@ export function collectOccupiedFootprints(
   const byId = new Map<string, AnyNode>(list.map((n) => [n.id, ownNode(nodesRecord, n.id) ?? n]))
   const evalCache = options?.evalCache ?? new Map<string, Evaluation | null>()
   const frameCache = options?.frameCache ?? new Map<string, Frame>()
-  const sweptCache = options?.sweptCache ?? new Map<string, SweptProceduralBounds | null>()
   const includeMotionReach = options?.includeMotionReach !== false
   const out: OccupiedFootprint[] = []
   for (const rawNode of list) {
@@ -336,7 +335,7 @@ function finiteNumbers(value: unknown, memo = new WeakMap<object, boolean>()): b
     if (current && typeof current === 'object') {
       const cached = memo.get(current)
       if (cached !== undefined) return { ok: cached, cyclic: false }
-      if (visiting.has(current)) return { ok: false, cyclic: true }
+      if (visiting.has(current)) return { ok: true, cyclic: true }
       visiting.add(current)
       let ok = true
       let cyclic = false
@@ -457,9 +456,13 @@ function scriptItemLevelFrame(
   const resolvedRoot = resolveHostChainBaseElevation(root, nodes)
   if (!resolvedRoot) return
   try {
-    const localFrame = nodeLevelFrame(node.id, nodes, new Set(), {
+    const needsNodeOverride = ownNode(nodes, node.id) !== node
+    const frameNodes = needsNodeOverride
+      ? (Object.assign(Object.create(null), nodes, { [node.id]: node }) as Record<string, AnyNode>)
+      : nodes
+    const localFrame = nodeLevelFrame(node.id, frameNodes, new Set(), {
       planOnly: true,
-      cache: frameCache,
+      cache: needsNodeOverride ? undefined : frameCache,
     })
     if (!finiteVec3(localFrame.position) || !localFrame.axes.every(finiteVec3)) return
     const pose: Frame = {
@@ -654,7 +657,12 @@ function resolveItemHeightsInLevel(
     return finiteContext ? itemVerticalInterval(node, nodes, frameCache) : undefined
   }
   const range = itemLevelHeightRange(node, byId, { nodes, frameCache })
-  const levelId = resolveNodeLevelId(node.id, byId)
+  const levelId =
+    ownNode(nodes, node.id) === node && byId.has(node.id)
+      ? resolveNodeLevelId(node.id, byId)
+      : node.parentId
+        ? resolveNodeLevelId(node.parentId, byId)
+        : null
   if (!(range && levelId && finiteContext)) return undefined
   const root = resolveValidHostChainRoot(node, nodes)
   if (!root) return undefined
@@ -1349,6 +1357,7 @@ export function findItemItemCollisions(args: {
               staticCorners.push(...worldBox)
             } else {
               const localB = shapeBoundsAtYaw(shape, 0)
+              if (!finiteVec3(localB.min) || !finiteVec3(localB.max)) return null
               const oriented: Vec2[] = [
                 placeLocal(localB.min[0], localB.min[2]),
                 placeLocal(localB.max[0], localB.min[2]),
@@ -1451,6 +1460,7 @@ export function findItemItemCollisions(args: {
           } catch {
             return null
           }
+          if (sweptLocal.length === 0) return null
           for (const entry of sweptLocal) {
             if (!finiteVec3(entry.bounds.min) || !finiteVec3(entry.bounds.max)) return null
             for (let k = 0; k < 3; k++) {
@@ -1483,6 +1493,12 @@ export function findItemItemCollisions(args: {
     if (requireFiniteHeight && !heights.get(id)) return null
     const pieces = proceduralPieces(id)
     if (pieces) {
+      if (
+        requireFiniteHeight &&
+        pieces.solids.some((s) => !Number.isFinite(s.y0) || !Number.isFinite(s.y1))
+      ) {
+        return null
+      }
       return pieces.solids
     }
     if (sweptBoxSolids.has(id)) return sweptBoxSolids.get(id) ?? null
@@ -2040,7 +2056,9 @@ export function findItemsMidRoom(args: { nodes: Iterable<AnyNode>; levelId?: str
   id: string
   message: string
 }[] {
-  const list = [...args.nodes]
+  const rawList = [...args.nodes]
+  const nodesRecord = recordFromNodes(rawList)
+  const list = rawList.map((node) => ownNode(nodesRecord, node.id) ?? node)
   const byId = new Map<string, AnyNode>(list.map((node) => [node.id, node]))
   const targetLevels: (string | null)[] =
     args.levelId !== undefined
@@ -2051,6 +2069,7 @@ export function findItemsMidRoom(args: { nodes: Iterable<AnyNode>; levelId?: str
   const allFootprints = collectOccupiedFootprints(list, {
     floorOnly: true,
     includeMotionReach: false,
+    nodesRecord,
     ...(args.levelId === undefined ? {} : { levelId: args.levelId }),
   })
   const footprintsByLevel = new Map<string | null, OccupiedFootprint[]>()

@@ -936,5 +936,74 @@ describe('joint review fixes (AK-04a round 2)', () => {
     })
     const evalDense = evaluateRecipe(denseRevolve)
     expect(sweptEvaluationBoundsAtYaw(evalDense, Math.PI / 5)).not.toBeNull()
+
+    // Audit Phase 3: sweptPointsBounds propagates NaN on non-finite axis or infinite travel,
+    // and shapeBoundsAtYaw / shapeReachPoints stay conservative on NaN segments and hollow arcs.
+    const nanAxisSweep = sweptPointsBounds([[1, 0, 0]], [0, 0, 0], [Number.NaN, 1, 0], 0, 1)
+    expect(nanAxisSweep.min.every(Number.isNaN)).toBe(true)
+    const infTravelSweep = sweptPointsBounds(
+      [[1, 0, 0]],
+      [0, 0, 0],
+      [0, 1, 0],
+      Number.NEGATIVE_INFINITY,
+      0,
+    )
+    expect(infTravelSweep.min.every(Number.isNaN)).toBe(true)
+
+    const hollowLowSeg = shapeBoundsAtYaw(
+      {
+        id: 'hollow_arc',
+        partId: 'p',
+        primitive: 'cylinder',
+        slot: 'front',
+        position: [0, 0.5, 0],
+        rotation: [0, 0, Math.PI / 2],
+        size: [2, 0.2, 2],
+        radius: 0,
+        topScale: 1,
+        segments: 4,
+        arc: 1.9 * Math.PI,
+        inner: 0.5,
+      },
+      Math.PI / 7,
+    )
+    expect(hollowLowSeg.min[1]).toBeLessThanOrEqual(-0.5)
+    expect(hollowLowSeg.max[1]).toBeGreaterThanOrEqual(1.5)
+    const nanSegBounds = shapeBoundsAtYaw(
+      {
+        id: 'nan_seg_arc',
+        partId: 'p',
+        primitive: 'cylinder',
+        slot: 'front',
+        position: [0, 0.5, 0],
+        rotation: [0, 0, 0],
+        size: [1, 1, 1],
+        radius: 0,
+        topScale: 1,
+        segments: Number.NaN,
+        arc: Math.PI,
+      },
+      0,
+    )
+    expect(nanSegBounds.max[0]).toBeGreaterThanOrEqual(0.5)
+    const nanInnerBounds = shapeBoundsAtYaw(
+      {
+        id: 'nan_inner_arc',
+        partId: 'p',
+        primitive: 'cylinder',
+        slot: 'front',
+        position: [0, 0.5, 0],
+        rotation: [0, 0, 0],
+        size: [1, 1, 1],
+        radius: 0,
+        topScale: 1,
+        segments: 12,
+        arc: Math.PI,
+        open: true,
+        inner: Number.NaN,
+      },
+      Math.PI / 6,
+    )
+    expect(nanInnerBounds.min.every(Number.isNaN)).toBe(true)
   })
 })
