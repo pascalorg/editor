@@ -375,6 +375,15 @@ const DoorTool: React.FC = () => {
           fittedSize.width,
           fittedSize.height,
           ignoreId,
+          draft
+            ? {
+                ...draft,
+                width,
+                height,
+                rotation: [0, rotationY, 0],
+                position: [cut.clampedX, cut.clampedY, 0],
+              }
+            : undefined,
         )
       return { clampedX, clampedY, valid, transomHeight: cut.transomHeight }
     }

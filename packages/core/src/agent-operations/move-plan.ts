@@ -230,9 +230,19 @@ function overlapRefusal(
   height: number,
   target: MoveTarget,
   checkOverlap: boolean,
+  door?: DoorNode,
 ) {
   if (!checkOverlap || target.force) return
-  const blocking = findWallChildOverlap(wall.id, nodes, centreX, centreY, width, height, node.id)
+  const blocking = findWallChildOverlap(
+    wall.id,
+    nodes,
+    centreX,
+    centreY,
+    width,
+    height,
+    node.id,
+    door,
+  )
   if (blocking)
     refuse(
       'opening_overlap',
@@ -324,6 +334,10 @@ function planOpeningMove(
     cutout.height,
     target,
     checkOverlap,
+    // Where it lands, with its operator box if it stands on the wall face.
+    node.type === 'door'
+      ? { ...node, position: [clampedX, clampedY, node.position[2]] }
+      : undefined,
   )
   const position: [number, number, number] = [clampedX, clampedY, node.position[2]]
   return {

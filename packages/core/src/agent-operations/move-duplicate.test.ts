@@ -559,3 +559,41 @@ test('moving an automatic door counts its transom once in its headroom', () => {
     expect((after.door_a as DoorNode).transomHeight).toBe(transomHeight)
   }
 })
+
+test('moving next to a face-mounted door keeps clear of its operator box', () => {
+  // 2.1 m leaves: the box on the face runs 2.15–2.3 m high, over the leaf and the wall it parks on.
+  const nodes = scene()
+  Object.assign(nodes.door_a as DoorNode, {
+    doorType: 'sliding',
+    slidingStyle: 'single',
+    leafCount: 1,
+    slideDirection: 'right',
+    operator: 'exposed',
+    mounting: 'face',
+  })
+  const wall = nodes.wall_a as WallNode
+  delete nodes.window_a
+  wall.children = wall.children.filter((id) => id !== 'window_a')
+  nodes.window_band = WindowNode.parse({
+    id: 'window_band',
+    parentId: wall.id,
+    wallId: wall.id,
+    position: [4, 2.23, 0],
+    width: 0.4,
+    height: 0.1,
+  })
+  wall.children.push('window_band')
+  const window = (by: number) => () =>
+    moveNode(nodes, { id: 'window_band', by: [by, 0] } as never, context)
+  // Over the cutout, and beside it over the parked leaf.
+  expect(refusalCode(window(-3))).toBe('opening_overlap')
+  expect(refusalCode(window(-1.6))).toBe('opening_overlap')
+  expect(window(-0.5)).not.toThrow()
+  // The door brought under the window refuses the same way.
+  expect(refusalCode(() => moveNode(nodes, { id: 'door_a', by: [2.6, 0] } as never, context))).toBe(
+    'opening_overlap',
+  )
+  // In the reveal the box stays in the cutout's head, under 2.25 m: beside it is clear.
+  ;(nodes.door_a as DoorNode).mounting = 'reveal'
+  expect(window(-1.6)).not.toThrow()
+})

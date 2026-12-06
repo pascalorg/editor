@@ -407,3 +407,104 @@ test('door clamp resolves a plane-bound wall ceiling and leaves an overheight le
   expect(fitted.transomHeight).toBe(0)
   expect(fitted.clampedY).toBe(1.5)
 })
+
+describe('a face-mounted operator box', () => {
+  // A 1 m single leaf, 2.1 m high, at 2 m on the 4 m × 2.5 m main wall. On the face, its box laps
+  // the head by 0.05 m and is 0.15 m high: 2.15–2.3 m, along the rail the leaf runs (its open
+  // position included); in the reveal, the box fills the cutout's head, 2.1–2.25 m.
+  const withDoor = (mounting: 'face' | 'reveal') => {
+    const { nodes } = openingScene()
+    const door = planWallOpening(nodes, {
+      kind: 'door',
+      wallId: 'wall_main',
+      t: 0.5,
+      width: 1,
+      doorType: 'sliding',
+      slidingStyle: 'single',
+      slideDirection: 'right',
+      operator: 'exposed',
+      mounting,
+    }).node
+    const wall = nodes.wall_main as WallNodeType
+    return {
+      ...nodes,
+      [door.id]: door,
+      [wall.id]: { ...wall, children: [...wall.children, door.id] },
+    }
+  }
+  const windowCode = (
+    nodes: ReturnType<typeof withDoor>,
+    x: number,
+    sill: number,
+    height: number,
+  ) => {
+    try {
+      planWallOpening(nodes, {
+        kind: 'window',
+        wallId: 'wall_main',
+        t: x / 4,
+        width: 0.3,
+        height,
+        sillHeight: sill,
+      })
+    } catch (error) {
+      return isAgentRefusal(error) ? error.code : String(error)
+    }
+    return undefined
+  }
+
+  test('keeps a window out of its band, over the cutout and along its rail', () => {
+    const nodes = withDoor('face')
+    expect(windowCode(nodes, 2, 2.18, 0.1)).toBe('opening_overlap')
+    // Beside the cutout, over where the open leaf parks.
+    expect(windowCode(nodes, 2.9, 2.18, 0.1)).toBe('opening_overlap')
+    // Just above the box.
+    expect(windowCode(nodes, 2, 2.3, 0.15)).toBeUndefined()
+    // Past the end of the rail, 3.62 m along the wall.
+    expect(windowCode(nodes, 3.8, 2.18, 0.1)).toBeUndefined()
+  })
+
+  test('a door is refused where its box would run through a window already on the wall', () => {
+    const { nodes } = openingScene()
+    const window = planWallOpening(nodes, {
+      kind: 'window',
+      wallId: 'wall_main',
+      t: 2.9 / 4,
+      width: 0.4,
+      height: 0.1,
+      sillHeight: 2.18,
+    }).node
+    const wall = nodes.wall_main as WallNodeType
+    const scene = {
+      ...nodes,
+      [window.id]: window,
+      [wall.id]: { ...wall, children: [...wall.children, window.id] },
+    }
+    const door = (mounting: 'face' | 'reveal') => () =>
+      planWallOpening(scene, {
+        kind: 'door',
+        wallId: 'wall_main',
+        t: 0.5,
+        width: 1,
+        doorType: 'sliding',
+        slidingStyle: 'single',
+        slideDirection: 'right',
+        operator: 'exposed',
+        mounting,
+      })
+    let code: string | undefined
+    try {
+      door('face')()
+    } catch (error) {
+      code = isAgentRefusal(error) ? error.code : String(error)
+    }
+    expect(code).toBe('opening_overlap')
+    expect(door('reveal')).not.toThrow()
+  })
+
+  test('in the reveal, the box stays in the cutout: a window beside it is placed as before', () => {
+    const nodes = withDoor('reveal')
+    expect(windowCode(nodes, 2, 2.18, 0.05)).toBe('opening_overlap')
+    expect(windowCode(nodes, 2.9, 2.18, 0.1)).toBeUndefined()
+  })
+})
