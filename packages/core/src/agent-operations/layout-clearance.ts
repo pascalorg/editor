@@ -8,14 +8,8 @@
  * See packages/mcp/docs/layout-clearance-error-log.md for regression checklist.
  */
 
-import { floorConstructionLift, liftedManualSlab } from '../lib/floor-construction-lift'
-import { floorFinishTopAt } from '../lib/floor-script'
-import { selectSlabSupportForItem } from '../lib/item-slab-support'
-import { getRenderableSlabPolygon } from '../lib/slab-polygon'
-import { levelBaseElevationAt } from '../lib/terrain-support-query'
 import { jointReach, partMoves } from '../procedural-items/joints'
 import type { ProceduralItemNode } from '../procedural-items/node'
-import { proceduralFootprint } from '../procedural-items/node-frames'
 import {
   type Evaluation,
   evaluateRecipe,
@@ -58,12 +52,17 @@ import {
 import { designedTogether, isFloorUnderlay, isWallDressing, wallBoundWord } from './furniture-kind'
 import { type ItemSolid, manifestSolids, relateSolids } from './item-solids'
 import {
+  electSupportFloorLift,
+  hasDirectItemHostRef as hasItemHostRef,
   itemLevelHeightRange,
   itemLevelPose,
   itemPlanAabbInLevel,
   proceduralItemLevelPose,
   proceduralPlanAabbInLevel,
   proceduralPlanCornersInLevel,
+  resolveSupportRootElevation as resolveHostChainBaseElevation,
+  resolveSupportChainRoot as resolveValidHostChainRoot,
+  supportAwareProceduralHeightRange,
 } from './item-space'
 import {
   axisOverlap,
@@ -86,8 +85,6 @@ export {
   proceduralNodePlanAabb,
   resolveNodeLevelId,
 } from './door-clearance'
-
-import { queryNodes } from './scene-queries'
 
 /** Minimum free space (m) required between item footprints. */
 export const DEFAULT_ITEM_GAP = 0.08
@@ -363,211 +360,15 @@ function finiteNumbers(value: unknown, memo = new WeakMap<object, boolean>()): b
   return walk(value).ok
 }
 
-type LevelSlabSupportCacheEntry = {
-  slabs: Extract<AnyNode, { type: 'slab' }>[]
-  polygonsBySlabId: Map<string, ReturnType<typeof getRenderableSlabPolygon>>
-}
-
-type LevelSlabSupportSceneCache = {
-  byLevel: Map<string, LevelSlabSupportCacheEntry>
-  slabsByLevel: Map<string, Extract<AnyNode, { type: 'slab' }>[]>
-  wallsByLevel: Map<string, Extract<AnyNode, { type: 'wall' }>[]>
-}
-
-const levelSlabSupportCache = new WeakMap<Record<string, AnyNode>, LevelSlabSupportSceneCache>()
-
-function getLevelSlabSupportCacheEntry(
-  nodes: Record<string, AnyNode>,
-  levelId: string,
-): LevelSlabSupportCacheEntry {
-  let sceneCache = levelSlabSupportCache.get(nodes)
-  if (!sceneCache) {
-    const slabsByLevel = new Map<string, Extract<AnyNode, { type: 'slab' }>[]>()
-    const wallsByLevel = new Map<string, Extract<AnyNode, { type: 'wall' }>[]>()
-    for (const item of queryNodes(nodes, { type: ['slab', 'wall'] })) {
-      if (item.type === 'slab' && item.parentId) {
-        const group = slabsByLevel.get(item.parentId) ?? []
-        group.push(liftedManualSlab(nodes, item))
-        slabsByLevel.set(item.parentId, group)
-      } else if (item.type === 'wall') {
-        let parent = ownNode(nodes, item.parentId)
-        for (let depth = 0; parent && parent.type !== 'level' && depth < 16; depth++) {
-          parent = ownNode(nodes, parent.parentId)
-        }
-        if (parent?.type === 'level') {
-          const group = wallsByLevel.get(parent.id) ?? []
-          group.push(item)
-          wallsByLevel.set(parent.id, group)
-        }
-      }
-    }
-    sceneCache = { byLevel: new Map(), slabsByLevel, wallsByLevel }
-    levelSlabSupportCache.set(nodes, sceneCache)
-  }
-  const existing = sceneCache.byLevel.get(levelId)
-  if (existing) return existing
-  const slabs = sceneCache.slabsByLevel.get(levelId) ?? []
-  const walls = sceneCache.wallsByLevel.get(levelId) ?? []
-  const polygonsBySlabId = new Map<string, ReturnType<typeof getRenderableSlabPolygon>>()
-  for (const slab of slabs) {
-    polygonsBySlabId.set(
-      slab.id,
-      getRenderableSlabPolygon(slab, {
-        walls,
-        siblingSlabs: slabs.filter((other) => other.id !== slab.id),
-      }),
-    )
-  }
-  const entry: LevelSlabSupportCacheEntry = { slabs, polygonsBySlabId }
-  sceneCache.byLevel.set(levelId, entry)
-  return entry
-}
-
-function electFloorPlacedLift(
-  node: (ItemNode | ProceduralItemNode) & { supportSlabId?: string },
-  footprint: {
-    position: [number, number, number]
-    dimensions: [number, number, number]
-    rotation: [number, number, number]
-  },
-  nodes: Record<string, AnyNode>,
-): number {
-  const levelId = node.parentId!
-  // Sample ground at the node's own XZ origin to match floor-placed-elevation.ts.
-  const ground = () =>
-    levelBaseElevationAt(nodes, levelId, node.position[0], node.position[2]) +
-    floorConstructionLift(nodes, node)
-  if (node.supportSlabId === 'ground') return ground()
-  const { slabs, polygonsBySlabId } = getLevelSlabSupportCacheEntry(nodes, levelId)
-  const support = selectSlabSupportForItem(
-    slabs,
-    footprint,
-    (slab) => polygonsBySlabId.get(slab.id) ?? [],
-    { preferredSlabId: node.supportSlabId },
-  )
-  if (!support) return ground()
-  return (
-    floorFinishTopAt(nodes, levelId, support.id, footprint.position[0], footprint.position[2]) ??
-    support.elevation
-  )
-}
-
 /** Snapshot counterpart of the item floorPlaced support election; never reads the live grid. */
 function itemFloorLift(node: ItemNode, nodes: Record<string, AnyNode>): number {
   // The renderer's item floorPlaced.applies skips corrective surface attachments.
   if (node.asset.attachTo) return 0
-  return electFloorPlacedLift(
+  return electSupportFloorLift(
     node,
     { position: node.position, dimensions: getScaledDimensions(node), rotation: node.rotation },
     nodes,
   )
-}
-
-function proceduralFloorLift(node: ProceduralItemNode, nodes: Record<string, AnyNode>): number {
-  if (node.recipe?.mounting || node.wallId) return 0
-  const fp = proceduralFootprint(node)
-  return electFloorPlacedLift(node, fp, nodes)
-}
-
-function hasItemHostRef(node: ItemNode): boolean {
-  return Boolean(node.wallId || node.roofSegmentId || node.roofFace || node.blockFaceId)
-}
-
-function resolveHostChainBaseElevation(
-  root: ItemNode | ProceduralItemNode,
-  nodes: Record<string, AnyNode>,
-  evalCache?: Map<string, Evaluation | null>,
-): { levelId: string; baseY: number } | undefined {
-  const rootParent = ownNode(nodes, root.parentId)
-  if (rootParent?.type === 'level' && finiteNumbers(rootParent)) {
-    if (root.type === 'procedural-item' && (root.wallId || root.recipe?.mounting)) {
-      return undefined
-    }
-    if (root.type === 'item' && hasItemHostRef(root)) {
-      return undefined
-    }
-    try {
-      const baseY =
-        root.type === 'procedural-item'
-          ? proceduralFloorLift(root, nodes)
-          : itemFloorLift(root, nodes)
-      return Number.isFinite(baseY) ? { levelId: rootParent.id, baseY } : undefined
-    } catch {
-      return undefined
-    }
-  }
-  if (
-    root.type === 'procedural-item' &&
-    !root.wallId &&
-    planarRotation(root.rotation) &&
-    root.recipe?.mounting?.attachTo === 'ceiling' &&
-    rootParent?.type === 'ceiling' &&
-    rootParent.parentId
-  ) {
-    const level = ownNode(nodes, rootParent.parentId)
-    if (level?.type !== 'level' || !finiteNumbers(level) || !finiteNumbers(rootParent)) {
-      return undefined
-    }
-    try {
-      const evaluated = evalCache
-        ? cachedEvaluateProcedural(root, evalCache)
-        : evaluateRecipe(root.recipe, root.parameters)
-      if (!evaluated?.surfaces.some((s) => s.id === root.recipe?.mounting?.reference)) {
-        return undefined
-      }
-      const baseY = resolveCeilingHeight(rootParent, nodes) - CEILING_DRAW_OFFSET
-      return Number.isFinite(baseY) ? { levelId: level.id, baseY } : undefined
-    } catch {
-      return undefined
-    }
-  }
-  return undefined
-}
-
-function resolveValidHostChainRoot(
-  node: ItemNode | ProceduralItemNode,
-  nodes: Record<string, AnyNode>,
-): ItemNode | ProceduralItemNode | undefined {
-  if (node.type === 'item' && hasItemHostRef(node)) return undefined
-  const directParent = ownNode(nodes, node.parentId)
-  if (
-    node.type === 'item' &&
-    node.asset?.attachTo &&
-    (directParent?.type === 'item' || directParent?.type === 'procedural-item')
-  ) {
-    return undefined
-  }
-  let root: ItemNode | ProceduralItemNode = node
-  const seen = new Set<string>([node.id])
-  while (root.parentId) {
-    const parentKey: string = root.parentId
-    if (seen.has(parentKey)) return undefined
-    seen.add(parentKey)
-    const nextParent = ownNode(nodes, parentKey)
-    if (nextParent?.type !== 'item' && nextParent?.type !== 'procedural-item') break
-    if (!finiteNumbers(nextParent)) return undefined
-    if (nextParent.type === 'procedural-item') {
-      if (nextParent.wallId) return undefined
-      const attach = nextParent.recipe?.mounting?.attachTo
-      if (attach === 'wall-side') return undefined
-      if (nextParent.recipe?.mounting && attach !== 'ceiling') return undefined
-      if (attach === 'ceiling') {
-        const grandParent = ownNode(nodes, nextParent.parentId)
-        if (grandParent?.type !== 'ceiling' || !Array.isArray(nextParent.recipe?.parts)) {
-          return undefined
-        }
-      }
-    } else if (
-      hasNonFloorItemAttachment(nextParent) &&
-      // A level-parented attachTo root with no host reference keeps a known level-relative
-      // height; intermediate or host-referenced mounts stay unresolved.
-      !(ownNode(nodes, nextParent.parentId)?.type === 'level' && !hasItemHostRef(nextParent))
-    ) {
-      return undefined
-    }
-    root = nextParent
-  }
-  return root
 }
 
 function isPlanarFrame(pose: Frame): boolean {
@@ -951,7 +752,7 @@ function proceduralHeightsInLevel(
     node.wallId ||
     !Array.isArray(node.recipe?.parts) ||
     !finiteVec3(node.position) ||
-    !planarRotation(node.rotation)
+    !finiteVec3(node.rotation)
   ) {
     return undefined
   }
@@ -967,20 +768,33 @@ function proceduralHeightsInLevel(
   if (!evaluated) return undefined
   const extent = cachedSweptProceduralBounds(node.id, evaluated, sweptCache)
   if (!extent) return undefined
-  const resolvedOrigin = proceduralOriginYInLevel(
-    node,
-    evaluated,
-    nodes,
-    byId,
-    finiteContext,
-    frameCache,
+  if (planarRotation(node.rotation)) {
+    const resolvedOrigin = proceduralOriginYInLevel(
+      node,
+      evaluated,
+      nodes,
+      byId,
+      finiteContext,
+      frameCache,
+    )
+    if (resolvedOrigin) {
+      const min = resolvedOrigin.originY + extent.min[1]
+      const max = resolvedOrigin.originY + extent.max[1]
+      return Number.isFinite(min) && Number.isFinite(max)
+        ? { levelId: resolvedOrigin.levelId, min, max }
+        : undefined
+    }
+  }
+  return (
+    supportAwareProceduralHeightRange(node, byId, {
+      nodes,
+      finiteContext,
+      frameCache,
+      evalCache,
+      evaluated,
+      swept: extent,
+    }) ?? undefined
   )
-  if (!resolvedOrigin) return undefined
-  const min = resolvedOrigin.originY + extent.min[1]
-  const max = resolvedOrigin.originY + extent.max[1]
-  return Number.isFinite(min) && Number.isFinite(max)
-    ? { levelId: resolvedOrigin.levelId, min, max }
-    : undefined
 }
 
 /** How far an item may sink into what it stands on and still be resting on it, in metres. */
@@ -1715,7 +1529,12 @@ export function findItemItemCollisions(args: {
       return false
     }
     const hasMotion = evaluated.shapes.some((shape) => Boolean(shape.motionGroup))
-    const result = hasMotion && proceduralPieces(id) === null
+    const planarPose = hasMotion ? proceduralItemLevelPose(node, byId, { nodes, frameCache }) : null
+    const result = hasMotion
+      ? planarPose
+        ? proceduralPieces(id) === null
+        : cachedSweptProceduralBounds(node.id, evaluated, sweptCache) === null
+      : false
     unprovenMotionCache.set(id, result)
     return result
   }

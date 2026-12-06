@@ -285,26 +285,46 @@ export function jointReach(
   options?: {
     yaw?: number
     shapePoints?: (shape: EvaluatedShape) => readonly Vec3[]
+    smoothRoundCaps?: boolean
   },
 ): { motion: EvaluatedMotion; bounds: Bounds }[] {
   const targetYaw = options?.yaw ?? 0
   const useExactSweep = Boolean(options?.shapePoints) || targetYaw !== 0
+  const smoothRoundCaps = options?.smoothRoundCaps !== false
   type EllipsoidalTarget = { position: Vec3; rotation: Vec3; size: Vec3 }
   const ownDesign = new Map<string, Vec3[]>()
   const ownEllipsoids = new Map<string, EllipsoidalTarget[]>()
+  const appendEllipsoids = (groupId: string, items: readonly EllipsoidalTarget[]) => {
+    let list = ownEllipsoids.get(groupId)
+    if (!list) {
+      list = []
+      ownEllipsoids.set(groupId, list)
+    }
+    for (const item of items) list.push(item)
+  }
+  const appendPoints = (groupId: string, pts: readonly Vec3[]) => {
+    let list = ownDesign.get(groupId)
+    if (!list) {
+      list = []
+      ownDesign.set(groupId, list)
+    }
+    for (const pt of pts) list.push(pt)
+  }
   for (const shape of shapes) {
     if (!shape.motionGroup) continue
     if (shape.primitive === 'ellipsoid') {
-      ownEllipsoids.set(shape.motionGroup, [
-        ...(ownEllipsoids.get(shape.motionGroup) ?? []),
+      appendEllipsoids(shape.motionGroup, [
         { position: shape.position, rotation: shape.rotation, size: shape.size },
       ])
       continue
     }
-    if (shape.primitive === 'cylinder' && (shape.arc ?? 2 * Math.PI) >= 2 * Math.PI - 1e-9) {
+    if (
+      smoothRoundCaps &&
+      shape.primitive === 'cylinder' &&
+      (shape.arc ?? 2 * Math.PI) >= 2 * Math.PI - 1e-9
+    ) {
       const p = eulerPose(shape.position, shape.rotation)
-      ownEllipsoids.set(shape.motionGroup, [
-        ...(ownEllipsoids.get(shape.motionGroup) ?? []),
+      appendEllipsoids(shape.motionGroup, [
         {
           position: posePoint(p, [0, -0.5 * shape.size[1], 0]),
           rotation: shape.rotation,
@@ -319,14 +339,15 @@ export function jointReach(
       continue
     }
     if (
+      smoothRoundCaps &&
       shape.primitive === 'revolve' &&
       shape.profile?.length &&
       (shape.arc ?? 2 * Math.PI) >= 2 * Math.PI - 1e-9
     ) {
       const p = eulerPose(shape.position, shape.rotation)
-      ownEllipsoids.set(shape.motionGroup, [
-        ...(ownEllipsoids.get(shape.motionGroup) ?? []),
-        ...shape.profile!.map(([rawR, y]) => {
+      appendEllipsoids(
+        shape.motionGroup,
+        shape.profile.map(([rawR, y]) => {
           const d = 2 * Math.abs(rawR)
           return {
             position: posePoint(p, [0, y, 0]),
@@ -334,16 +355,16 @@ export function jointReach(
             size: [d, 0, d] as Vec3,
           }
         }),
-      ])
+      )
       continue
     }
     const pts = options?.shapePoints
-      ? [...options.shapePoints(shape)]
+      ? options.shapePoints(shape)
       : (() => {
           const b = shapeBounds(shape)
           return boxCorners(b.min, b.max)
         })()
-    ownDesign.set(shape.motionGroup, [...(ownDesign.get(shape.motionGroup) ?? []), ...pts])
+    appendPoints(shape.motionGroup, pts)
   }
 
   const sweepGroupAtYaw = (
@@ -412,7 +433,9 @@ export function jointReach(
       for (const grandChild of motions) {
         if (grandChild.parent === motion.id) {
           const subPts = childDesignPoints(grandChild, active)
-          if (subPts) designPoints.push(...subPts)
+          if (subPts) {
+            for (const pt of subPts) designPoints.push(pt)
+          }
         }
       }
       if (!designPoints.length && !ellipsoids.length) {
@@ -480,7 +503,9 @@ export function jointReach(
     for (const child of motions) {
       if (child.parent === motion.id) {
         const childPts = childDesignPoints(child, active)
-        if (childPts) designPoints.push(...childPts)
+        if (childPts) {
+          for (const pt of childPts) designPoints.push(pt)
+        }
       }
     }
     if (!designPoints.length && !ellipsoids.length) return null

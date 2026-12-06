@@ -38,6 +38,8 @@ import {
   itemLevelPose,
   itemPlanAabbInLevel,
   proceduralItemLevelPose,
+  proceduralPlanAabbInLevel,
+  resolveProceduralLevelFrame3D,
 } from './item-space'
 import {
   classifyPlacement,
@@ -5745,6 +5747,163 @@ describe('layout-clearance', () => {
       expect(finishTop).toBeCloseTo(0.4 + FLOOR_SCRIPT_LIFT + 0.025, 6)
       const placedFrame = nodeLevelFrame(consoleOnScriptedFloor.id, floorNodes)
       expect(placedFrame.position[1]).toBeCloseTo(finishTop, 6)
+
+      // 8. Elevated tilted procedural cube (0.40 m rotated 90° about X at Y = 2.50..2.90 m) keeps
+      // its 3D Y interval so it neither overlaps a 0.75 m table nor blocks a 2.10 m door, and
+      // direct vs wrapper findBlockedDoors agree on sunken (-0.50 m) and raised (+2.50 m) slabs.
+      const highTiltedCube = makeProcedural(
+        'procedural-item_high_tilted_cube',
+        level.id,
+        [0, 2.7, 0.2],
+        [Math.PI / 2, 0, 0],
+        {
+          ...overlapBlockRecipe,
+          version: 1 as const,
+          name: 'High Tilted Cube',
+          parts: [
+            {
+              id: 'cube',
+              label: 'Cube',
+              count: 1,
+              shapes: [
+                {
+                  id: 'cube_box',
+                  primitive: 'box' as const,
+                  slot: 'wood',
+                  position: [0, 0.2, 0],
+                  size: [0.4, 0.4, 0.4],
+                },
+              ],
+            },
+          ],
+        },
+      )
+      const lowTable = ItemNode.parse(
+        item('item_low_table_under_tilted', [0, 0, 0.2], [0.8, 0.75, 0.8], 'Table', 0, level.id),
+      )
+      expect(
+        findItemItemCollisions({
+          nodes: [level, lowTable, highTiltedCube],
+          levelId: level.id,
+        }),
+      ).toEqual([])
+      expect(findBlockedDoors({ nodes: [level, wall, door, highTiltedCube] })).toEqual([])
+      expect(findBlockedDoorsDirect({ nodes: [level, wall, door, highTiltedCube] })).toEqual([])
+
+      const sunkenSlab = SlabNode.parse({
+        id: 'slab_sunken_door',
+        parentId: level.id,
+        elevation: -0.5,
+        thickness: 0.15,
+        polygon: [
+          [-3, -3],
+          [3, -3],
+          [3, 3],
+          [-3, 3],
+        ],
+      })
+      const raisedSlab = SlabNode.parse({
+        id: 'slab_raised_door',
+        parentId: level.id,
+        elevation: 2.5,
+        thickness: 0.15,
+        polygon: [
+          [-3, -3],
+          [3, -3],
+          [3, 3],
+          [-3, 3],
+        ],
+      })
+      // Cube at local Y = 2.20..2.40 m drops to 1.70..1.90 m on the -0.50 m slab (blocks 2.10 m door)
+      const cubeOverDoor = makeProcedural(
+        'procedural-item_slab_door_cube',
+        level.id,
+        [0, 2.2, 0.2],
+        [0, 0, 0],
+        {
+          ...overlapBlockRecipe,
+          version: 1 as const,
+          name: 'Doorway Cube',
+          parts: [
+            {
+              id: 'c',
+              label: 'C',
+              count: 1,
+              shapes: [
+                {
+                  id: 'c_box',
+                  primitive: 'box' as const,
+                  slot: 'wood',
+                  position: [0, 0.1, 0],
+                  size: [0.2, 0.2, 0.2],
+                },
+              ],
+            },
+          ],
+        },
+      )
+      const cubeLowLocal = { ...cubeOverDoor, position: [0, 0, 0.2] as [number, number, number] }
+      expect(
+        findBlockedDoorsDirect({ nodes: [level, sunkenSlab, wall, door, cubeOverDoor] }).map(
+          (b) => b.itemId,
+        ),
+      ).toEqual([cubeOverDoor.id])
+      expect(
+        findBlockedDoors({ nodes: [level, sunkenSlab, wall, door, cubeOverDoor] }).map(
+          (b) => b.itemId,
+        ),
+      ).toEqual([cubeOverDoor.id])
+      expect(
+        findBlockedDoorsDirect({ nodes: [level, raisedSlab, wall, door, cubeLowLocal] }),
+      ).toEqual([])
+      expect(findBlockedDoors({ nodes: [level, raisedSlab, wall, door, cubeLowLocal] })).toEqual([])
+
+      // 9. resolveProceduralLevelFrame3D and proceduralItemLevelPose honor unregistered and
+      // pose-overridden candidate nodes without reading or polluting a shared frameCache.
+      const baseById = new Map<string, AnyNode>([
+        [level.id, level],
+        [highTiltedCube.id, highTiltedCube],
+        [cubeOverDoor.id, cubeOverDoor],
+      ])
+      const sharedFrameCache = new Map()
+      const origTiltedFrame = resolveProceduralLevelFrame3D(highTiltedCube, baseById, {
+        frameCache: sharedFrameCache,
+      })
+      expect(origTiltedFrame?.position[0]).toBeCloseTo(0, 6)
+      const movedTiltedCandidate: ProceduralItemNode = {
+        ...highTiltedCube,
+        position: [4.25, 2.7, -1.5],
+      }
+      const movedTiltedFrame = resolveProceduralLevelFrame3D(movedTiltedCandidate, baseById, {
+        frameCache: sharedFrameCache,
+      })
+      expect(movedTiltedFrame?.position[0]).toBeCloseTo(4.25, 6)
+      expect(movedTiltedFrame?.position[2]).toBeCloseTo(-1.5, 6)
+      // Shared frameCache still holds the original stored node's frame.
+      expect(
+        resolveProceduralLevelFrame3D(highTiltedCube, baseById, { frameCache: sharedFrameCache })
+          ?.position[0],
+      ).toBeCloseTo(0, 6)
+      const unregisteredTilted: ProceduralItemNode = {
+        ...highTiltedCube,
+        id: 'procedural-item_unregistered_tilted_candidate',
+        position: [3.5, 2.7, 1.25],
+      }
+      const unregisteredAabb = proceduralPlanAabbInLevel(unregisteredTilted, baseById, {
+        frameCache: sharedFrameCache,
+      })
+      expect(unregisteredAabb).not.toBeNull()
+      expect(unregisteredAabb!.minX).toBeCloseTo(3.3, 6)
+      expect(unregisteredAabb!.maxX).toBeCloseTo(3.7, 6)
+      const movedPlanarCandidate: ProceduralItemNode = {
+        ...cubeOverDoor,
+        position: [2.75, 0, -0.5],
+      }
+      const movedPlanarPose = proceduralItemLevelPose(movedPlanarCandidate, baseById, {
+        frameCache: sharedFrameCache,
+      })
+      expect(movedPlanarPose?.position[0]).toBeCloseTo(2.75, 6)
+      expect(movedPlanarPose?.position[2]).toBeCloseTo(-0.5, 6)
     })
   })
 })

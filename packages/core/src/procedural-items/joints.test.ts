@@ -3,6 +3,8 @@ import cabinetJson from './__fixtures__/cabinet_two_doors_drawer.json'
 import downlightJson from './__fixtures__/recessed_downlight.json'
 import { jointReach } from './joints'
 import { ProceduralMotionController } from './motion-controller'
+import { ProceduralItemNode } from './node'
+import { validateProceduralRelations } from './query'
 import {
   evaluateRecipe,
   parseRecipe,
@@ -10,6 +12,7 @@ import {
   shapeBounds,
   shapeBoundsAtYaw,
   shapeReachPoints,
+  sweptEvaluationBoundsAtYaw,
 } from './recipe'
 import { axisAngleMatrix, sweptEllipsoidBounds, sweptPointsBounds } from './spatial'
 
@@ -648,5 +651,290 @@ describe('joint review fixes (AK-04a round 2)', () => {
     expect(sweptCyl[0]!.bounds.max[0]).toBeCloseTo(0.5, 12)
     expect(sweptRev[0]!.bounds.max[0]).toBeCloseTo(0.5, 12)
     expect(sweptPartial[0]!.bounds.max[0]).toBeGreaterThanOrEqual(0.5)
+  })
+
+  test('evaluateRecipe hard rejects and ceiling reach use rendered vertices while sweptEvaluationBoundsAtYaw keeps outer hull, and large revolve assemblies stay stack-safe', () => {
+    const baseParams = [
+      { id: 'w', label: 'W', default: 1, min: 0.5, max: 2, step: 0.1, unit: 'm' as const },
+    ]
+    const baseSlots = [{ id: 'front', label: 'Front', color: '#888888' }]
+
+    // Blocker 2 repros:
+    // (a) 24-segment partial cylinder ([4, 0.1, 4], arc 64*pi/33, Y = 2, Z rot pi/2) on a v2
+    // prismatic slide clears floor by +12.3 mm on rendered vertices (while outer hull dips <= 0).
+    const partialSlideFloor = parseRecipe({
+      version: 2,
+      name: 'Partial Rim Slider',
+      description: '24-segment partial cylinder on a v2 prismatic slide.',
+      parameters: baseParams,
+      slots: baseSlots,
+      parts: [
+        {
+          id: 'stand',
+          label: 'Stand',
+          count: 1,
+          shapes: [box('foot', [0.2, 0.02, 0.2], [0, 0.01, 0])],
+        },
+        {
+          id: 'rim',
+          label: 'Rim',
+          count: 1,
+          shapes: [
+            {
+              id: 'rim_cyl',
+              primitive: 'cylinder',
+              slot: 'front',
+              position: [0, 2, 0],
+              rotation: [0, 0, Math.PI / 2],
+              size: [4, 0.1, 4],
+              segments: 24,
+              arc: (64 * Math.PI) / 33,
+            },
+          ],
+        },
+      ],
+      joints: [
+        {
+          child: 'rim',
+          kind: 'prismatic',
+          origin: [0, 2, 0],
+          axis: [0, 0, 1],
+          open: 0.2,
+        },
+      ],
+      constraints: [],
+    })
+    const evalFloor = evaluateRecipe(partialSlideFloor)
+    expect(evalFloor.min[1]).toBeGreaterThanOrEqual(0)
+    expect(sweptEvaluationBoundsAtYaw(evalFloor, 0)!.min[1]).toBeLessThanOrEqual(0)
+
+    // (b) 2.4 m, 330-deg (11*pi/6) sliding rim at Y = 1.2 rotated pi/2 about Z clears floor.
+    const partial330Floor = parseRecipe({
+      version: 2,
+      name: '330 Rim Slider',
+      description: '2.4 m 330-degree partial cylinder on a prismatic slide.',
+      parameters: baseParams,
+      slots: baseSlots,
+      parts: [
+        {
+          id: 'stand',
+          label: 'Stand',
+          count: 1,
+          shapes: [box('foot', [0.2, 0.02, 0.2], [0, 0.01, 0])],
+        },
+        {
+          id: 'rim',
+          label: 'Rim',
+          count: 1,
+          shapes: [
+            {
+              id: 'rim_cyl',
+              primitive: 'cylinder',
+              slot: 'front',
+              position: [0, 1.2, 0],
+              rotation: [0, 0, Math.PI / 2],
+              size: [2.4, 0.1, 2.4],
+              segments: 24,
+              arc: (11 * Math.PI) / 6,
+            },
+          ],
+        },
+      ],
+      joints: [
+        {
+          child: 'rim',
+          kind: 'prismatic',
+          origin: [0, 1.2, 0],
+          axis: [0, 0, 1],
+          open: 0.2,
+        },
+      ],
+      constraints: [],
+    })
+    expect(() => evaluateRecipe(partial330Floor)).not.toThrow()
+
+    // (c) Wall-side variant: partial cylinder at [0, 2, 2] rotated pi/2 about X clears z = 0 on rendered vertices.
+    const partialSlideWall = parseRecipe({
+      version: 2,
+      name: 'Wall Partial Rim',
+      description: 'Wall-mounted partial cylinder on a prismatic slide.',
+      mounting: { attachTo: 'wall-side', reference: 'back_mount' },
+      surfaces: [
+        {
+          id: 'back_mount',
+          label: 'Back',
+          position: [0, 2, 0],
+          rotation: [-Math.PI / 2, 0, 0],
+          size: [0.4, 0.4],
+        },
+      ],
+      parameters: baseParams,
+      slots: baseSlots,
+      parts: [
+        {
+          id: 'plate',
+          label: 'Plate',
+          count: 1,
+          shapes: [box('backplate', [0.2, 0.2, 0.02], [0, 2, 0.01])],
+        },
+        {
+          id: 'rim',
+          label: 'Rim',
+          count: 1,
+          shapes: [
+            {
+              id: 'rim_cyl',
+              primitive: 'cylinder',
+              slot: 'front',
+              position: [0, 2, 2],
+              rotation: [Math.PI / 2, 0, 0],
+              size: [4, 0.1, 4],
+              segments: 24,
+              arc: (64 * Math.PI) / 33,
+            },
+          ],
+        },
+      ],
+      joints: [
+        {
+          child: 'rim',
+          kind: 'prismatic',
+          origin: [0, 2, 2],
+          axis: [1, 0, 0],
+          open: 0.2,
+        },
+      ],
+      constraints: [],
+    })
+    expect(() => evaluateRecipe(partialSlideWall)).not.toThrow()
+
+    // Blocker 3 repros: flush 0.40 m sideways partial-cylinder ceiling designs (64*pi/33 and 270 deg)
+    // with a flat slide stay <= 0.400000000 and pass validateProceduralRelations on a ceiling host.
+    for (const arc of [(64 * Math.PI) / 33, 1.5 * Math.PI]) {
+      const ceilingFlush = parseRecipe({
+        version: 2,
+        name: 'Flush Partial Shade',
+        description: 'Ceiling partial-cylinder shade flush with top reference.',
+        mounting: { attachTo: 'ceiling', reference: 'top_mount' },
+        surfaces: [{ id: 'top_mount', label: 'Mount', position: [0, 0.4, 0], size: [0.4, 0.4] }],
+        parameters: baseParams,
+        slots: baseSlots,
+        parts: [
+          {
+            id: 'canopy',
+            label: 'Canopy',
+            count: 1,
+            shapes: [box('plate', [0.2, 0.02, 0.2], [0, 0.39, 0])],
+          },
+          {
+            id: 'shade',
+            label: 'Shade',
+            count: 1,
+            motion: { kind: 'slide', axis: 'x', distance: 0.1 },
+            shapes: [
+              {
+                id: 'shade_cyl',
+                primitive: 'cylinder',
+                slot: 'front',
+                position: [0, 0.2, 0],
+                rotation: [0, 0, -Math.PI / 2],
+                size: [0.4, 0.1, 0.4],
+                segments: 24,
+                arc,
+              },
+            ],
+          },
+        ],
+        constraints: [],
+      })
+      const evalCeiling = evaluateRecipe(ceilingFlush)
+      expect(evalCeiling.reach!.max[1]).toBeLessThanOrEqual(0.4 + 1e-9)
+      const ceilingNode = ProceduralItemNode.parse({
+        id: 'procedural-item_flush_ceiling',
+        parentId: 'ceiling_1',
+        position: [0, 0, 0],
+        rotation: [0, 0, 0],
+        recipe: ceilingFlush,
+      })
+      expect(() =>
+        validateProceduralRelations(ceilingNode, {
+          level_1: {
+            id: 'level_1',
+            object: 'node',
+            type: 'level',
+            parentId: null,
+            visible: true,
+            level: 0,
+            height: 2.8,
+            children: ['ceiling_1'],
+          } as never,
+          ceiling_1: {
+            id: 'ceiling_1',
+            object: 'node',
+            type: 'ceiling',
+            parentId: 'level_1',
+            visible: true,
+            polygon: [
+              [-3, -3],
+              [3, -3],
+              [3, 3],
+              [-3, 3],
+            ],
+            holes: [],
+            children: [ceilingNode.id],
+          } as never,
+          [ceilingNode.id]: ceilingNode,
+        }),
+      ).not.toThrow()
+    }
+
+    // Blocker 4 repro: 8 partial-revolve slats * 48 profile points * 8 segments in a rotating assembly
+    const denseProfile: [number, number][] = Array.from({ length: 48 }, (_, idx) => [
+      0.1 + 0.002 * (idx % 7),
+      (0.8 * idx) / 47,
+    ])
+    const denseRevolve = parseRecipe({
+      version: 2,
+      name: 'Dense Rotating Louver Drum',
+      description: '8 partial-revolve slats with 48 profile points.',
+      parameters: baseParams,
+      slots: baseSlots,
+      parts: [
+        {
+          id: 'stand',
+          label: 'Stand',
+          count: 1,
+          shapes: [box('foot', [0.2, 0.02, 0.2], [0, 0.01, 0])],
+        },
+        {
+          id: 'drum',
+          label: 'Drum',
+          count: 8,
+          shapes: [
+            {
+              id: 'slat',
+              primitive: 'revolve',
+              slot: 'front',
+              position: [0.2, 0.2, 0],
+              segments: 8,
+              arc: Math.PI,
+              profile: denseProfile,
+            },
+          ],
+        },
+      ],
+      joints: [
+        {
+          child: 'drum',
+          kind: 'continuous',
+          origin: [0, 0.6, 0],
+          axis: [0, 1, 0],
+          speed: 1,
+        },
+      ],
+      constraints: [],
+    })
+    const evalDense = evaluateRecipe(denseRevolve)
+    expect(sweptEvaluationBoundsAtYaw(evalDense, Math.PI / 5)).not.toBeNull()
   })
 })

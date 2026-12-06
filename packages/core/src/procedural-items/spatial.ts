@@ -38,9 +38,15 @@ export function composeFrames(a: Frame, b: Frame): Frame {
   }
 }
 export function boundsOf(points: Vec3[]): Bounds {
-  const min = [0, 1, 2].map((i) => Math.min(...points.map((p) => p[i]!))) as Vec3
-  const max = [0, 1, 2].map((i) => Math.max(...points.map((p) => p[i]!))) as Vec3
-  return { min, max, dimensions: max.map((v, i) => v - min[i]!) as Vec3 }
+  const min: Vec3 = [Number.POSITIVE_INFINITY, Number.POSITIVE_INFINITY, Number.POSITIVE_INFINITY]
+  const max: Vec3 = [Number.NEGATIVE_INFINITY, Number.NEGATIVE_INFINITY, Number.NEGATIVE_INFINITY]
+  for (const p of points) {
+    for (let i = 0; i < 3; i++) {
+      min[i] = Math.min(min[i]!, p[i]!)
+      max[i] = Math.max(max[i]!, p[i]!)
+    }
+  }
+  return { min, max, dimensions: [max[0] - min[0], max[1] - min[1], max[2] - min[2]] }
 }
 export function boxCorners(min: Vec3, max: Vec3): Vec3[] {
   return [min[0], max[0]].flatMap((x) =>
@@ -341,8 +347,71 @@ export function sweptEllipsoidBounds(
       if (pt.lower < bestLower) bestLower = pt.lower
     }
 
-    const upQueue: { a: number; b: number; ub: number }[] = []
-    const loQueue: { a: number; b: number; lb: number }[] = []
+    type UpperNode = { a: number; b: number; ub: number }
+    type LowerNode = { a: number; b: number; lb: number }
+    const upHeap: UpperNode[] = []
+    const loHeap: LowerNode[] = []
+    const pushUp = (node: UpperNode) => {
+      let i = upHeap.push(node) - 1
+      while (i > 0) {
+        const p = (i - 1) >> 1
+        if (upHeap[p]!.ub >= node.ub) break
+        upHeap[i] = upHeap[p]!
+        i = p
+      }
+      upHeap[i] = node
+    }
+    const popUp = (): UpperNode => {
+      const top = upHeap[0]!
+      const last = upHeap.pop()!
+      if (upHeap.length > 0) {
+        let i = 0
+        for (;;) {
+          const l = (i << 1) + 1
+          const r = l + 1
+          let best = i
+          if (l < upHeap.length && upHeap[l]!.ub > last.ub) best = l
+          if (r < upHeap.length && upHeap[r]!.ub > (best === i ? last.ub : upHeap[best]!.ub))
+            best = r
+          if (best === i) break
+          upHeap[i] = upHeap[best]!
+          i = best
+        }
+        upHeap[i] = last
+      }
+      return top
+    }
+    const pushLo = (node: LowerNode) => {
+      let i = loHeap.push(node) - 1
+      while (i > 0) {
+        const p = (i - 1) >> 1
+        if (loHeap[p]!.lb <= node.lb) break
+        loHeap[i] = loHeap[p]!
+        i = p
+      }
+      loHeap[i] = node
+    }
+    const popLo = (): LowerNode => {
+      const top = loHeap[0]!
+      const last = loHeap.pop()!
+      if (loHeap.length > 0) {
+        let i = 0
+        for (;;) {
+          const l = (i << 1) + 1
+          const r = l + 1
+          let best = i
+          if (l < loHeap.length && loHeap[l]!.lb < last.lb) best = l
+          if (r < loHeap.length && loHeap[r]!.lb < (best === i ? last.lb : loHeap[best]!.lb))
+            best = r
+          if (best === i) break
+          loHeap[i] = loHeap[best]!
+          i = best
+        }
+        loHeap[i] = last
+      }
+      return top
+    }
+
     let maxPrunedUb = bestUpper
     let minPrunedLb = bestLower
     for (let i = 0; i < INIT; i++) {
@@ -351,20 +420,14 @@ export function sweptEllipsoidBounds(
       const info = boundInterval(a, b)
       if (info.sampleUpper > bestUpper) bestUpper = info.sampleUpper
       if (info.sampleLower < bestLower) bestLower = info.sampleLower
-      if (info.ub > bestUpper + tol) upQueue.push({ a, b, ub: info.ub })
+      if (info.ub > bestUpper + tol) pushUp({ a, b, ub: info.ub })
       else if (info.ub > maxPrunedUb) maxPrunedUb = info.ub
-      if (info.lb < bestLower - tol) loQueue.push({ a, b, lb: info.lb })
+      if (info.lb < bestLower - tol) pushLo({ a, b, lb: info.lb })
       else if (info.lb < minPrunedLb) minPrunedLb = info.lb
     }
 
-    for (let iter = 0; upQueue.length > 0 && iter < 512; iter++) {
-      let bestIdx = 0
-      for (let i = 1; i < upQueue.length; i++) {
-        if (upQueue[i]!.ub > upQueue[bestIdx]!.ub) bestIdx = i
-      }
-      const cur = upQueue[bestIdx]!
-      upQueue[bestIdx] = upQueue[upQueue.length - 1]!
-      upQueue.pop()
+    for (let iter = 0; upHeap.length > 0 && iter < 512; iter++) {
+      const cur = popUp()
       if (cur.ub <= bestUpper + tol) {
         if (cur.ub > maxPrunedUb) maxPrunedUb = cur.ub
         continue
@@ -380,21 +443,15 @@ export function sweptEllipsoidBounds(
       ] as const) {
         const info = boundInterval(sa, sb)
         if (info.sampleUpper > bestUpper) bestUpper = info.sampleUpper
-        if (info.ub > bestUpper + tol) upQueue.push({ a: sa, b: sb, ub: info.ub })
+        if (info.ub > bestUpper + tol) pushUp({ a: sa, b: sb, ub: info.ub })
         else if (info.ub > maxPrunedUb) maxPrunedUb = info.ub
       }
     }
     let certUpper = Math.max(bestUpper, maxPrunedUb)
-    for (const item of upQueue) if (item.ub > certUpper) certUpper = item.ub
+    for (const item of upHeap) if (item.ub > certUpper) certUpper = item.ub
 
-    for (let iter = 0; loQueue.length > 0 && iter < 512; iter++) {
-      let bestIdx = 0
-      for (let i = 1; i < loQueue.length; i++) {
-        if (loQueue[i]!.lb < loQueue[bestIdx]!.lb) bestIdx = i
-      }
-      const cur = loQueue[bestIdx]!
-      loQueue[bestIdx] = loQueue[loQueue.length - 1]!
-      loQueue.pop()
+    for (let iter = 0; loHeap.length > 0 && iter < 512; iter++) {
+      const cur = popLo()
       if (cur.lb >= bestLower - tol) {
         if (cur.lb < minPrunedLb) minPrunedLb = cur.lb
         continue
@@ -410,12 +467,12 @@ export function sweptEllipsoidBounds(
       ] as const) {
         const info = boundInterval(sa, sb)
         if (info.sampleLower < bestLower) bestLower = info.sampleLower
-        if (info.lb < bestLower - tol) loQueue.push({ a: sa, b: sb, lb: info.lb })
+        if (info.lb < bestLower - tol) pushLo({ a: sa, b: sb, lb: info.lb })
         else if (info.lb < minPrunedLb) minPrunedLb = info.lb
       }
     }
     let certLower = Math.min(bestLower, minPrunedLb)
-    for (const item of loQueue) if (item.lb < certLower) certLower = item.lb
+    for (const item of loHeap) if (item.lb < certLower) certLower = item.lb
 
     min[k] = certLower - pad
     max[k] = certUpper + pad

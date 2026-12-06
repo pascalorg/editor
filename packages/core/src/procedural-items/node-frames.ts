@@ -118,18 +118,11 @@ function levelSurfaces(nodes: FrameContext['nodes'], levelId: string) {
 /** The height of the slab or ground under a node that stands directly on a level. */
 function floorLift(node: AnyNode, nodes: FrameContext['nodes']): number {
   if (!node.parentId || nodes[node.parentId]?.type !== 'level' || !('position' in node)) return 0
-  if (
-    (node.type === 'item' && node.asset.attachTo) ||
-    (isProceduralItem(node) && (node.recipe.mounting || node.wallId))
-  ) {
-    return 0
-  }
   const levelId = node.parentId
   const nodesRecord = nodes as Record<string, AnyNode>
   const position = node.position as Vec3
   const supportSlabId = (node as { supportSlabId?: string }).supportSlabId
   const capability = nodeRegistry.get(node.type)?.capabilities.floorPlaced
-  if (capability?.applies && !capability.applies(node)) return 0
   const { slabs, walls } = levelSurfaces(nodes, levelId)
   const ground =
     levelBaseElevationAt(nodesRecord, levelId, position[0], position[2]) +

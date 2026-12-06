@@ -639,7 +639,7 @@ function shapeFootprint(shape: EvaluatedShape): Vec3[] {
 
 function circumscribedArcDirections(arc: number, segments = 24): [number, number][] {
   if (!(arc > 0)) return [[0, 1]]
-  const m = Math.max(64, segments)
+  const m = Math.max(24, segments)
   if (arc >= 2 * Math.PI - 1e-9) {
     const sec = 1 / Math.cos(Math.PI / m)
     return Array.from({ length: m }, (_, k) => {
@@ -773,6 +773,8 @@ export function shapeBoundsAtYaw(shape: EvaluatedShape, yaw = 0): Bounds {
   return boundsOf(shapeReachPoints(shape).map(yawVec))
 }
 
+const sweptBoundsByYawCache = new WeakMap<object, Map<number, { min: Vec3; max: Vec3 } | null>>()
+
 /**
  * Axis-aligned bounds of an evaluated procedural item (including full motion travel) after
  * rotating the item around Y by `yaw` radians, avoiding √2 box-of-box inflation on spins/arcs.
@@ -781,22 +783,39 @@ export function sweptEvaluationBoundsAtYaw(
   evaluated: Pick<Evaluation, 'min' | 'max' | 'dimensions' | 'reach' | 'shapes' | 'motions'>,
   yaw = 0,
 ): { min: Vec3; max: Vec3 } | null {
+  if (!Number.isFinite(yaw)) return null
+  const normalizedYaw = yaw === 0 ? 0 : yaw
+  let perEvalCache = sweptBoundsByYawCache.get(evaluated)
+  if (perEvalCache?.has(normalizedYaw)) {
+    const cached = perEvalCache.get(normalizedYaw) ?? null
+    return cached ? { min: [...cached.min] as Vec3, max: [...cached.max] as Vec3 } : null
+  }
+  const store = (result: { min: Vec3; max: Vec3 } | null) => {
+    if (!perEvalCache) {
+      perEvalCache = new Map()
+      sweptBoundsByYawCache.set(evaluated, perEvalCache)
+    }
+    perEvalCache.set(
+      normalizedYaw,
+      result ? { min: [...result.min] as Vec3, max: [...result.max] as Vec3 } : null,
+    )
+    return result
+  }
   const isFiniteVec3 = (v: unknown): v is Vec3 =>
     Array.isArray(v) && v.length === 3 && v.every(Number.isFinite)
   if (
-    !Number.isFinite(yaw) ||
     !isFiniteVec3(evaluated.min) ||
     !isFiniteVec3(evaluated.max) ||
     !isFiniteVec3(evaluated.dimensions) ||
     evaluated.dimensions.some((size) => !(size > 0))
   ) {
-    return null
+    return store(null)
   }
   if (
     evaluated.reach &&
     (!isFiniteVec3(evaluated.reach.min) || !isFiniteVec3(evaluated.reach.max))
   ) {
-    return null
+    return store(null)
   }
   const min: Vec3 = [Number.POSITIVE_INFINITY, Number.POSITIVE_INFINITY, Number.POSITIVE_INFINITY]
   const max: Vec3 = [Number.NEGATIVE_INFINITY, Number.NEGATIVE_INFINITY, Number.NEGATIVE_INFINITY]
@@ -813,17 +832,17 @@ export function sweptEvaluationBoundsAtYaw(
     const fallback = evaluated.reach ?? evaluated
     const rotated = boundsOf(
       boxCorners(fallback.min, fallback.max).map((p) =>
-        yaw === 0 ? p : rotateVector(p, [0, yaw, 0]),
+        normalizedYaw === 0 ? p : rotateVector(p, [0, normalizedYaw, 0]),
       ),
     )
-    return absorb(rotated) && min.every((lo, axis) => lo <= max[axis]!) ? { min, max } : null
+    return store(absorb(rotated) && min.every((lo, axis) => lo <= max[axis]!) ? { min, max } : null)
   }
 
   for (const shape of evaluated.shapes) {
     try {
-      if (!absorb(shapeBoundsAtYaw(shape, yaw))) return null
+      if (!absorb(shapeBoundsAtYaw(shape, normalizedYaw))) return store(null)
     } catch {
-      return null
+      return store(null)
     }
   }
 
@@ -832,11 +851,11 @@ export function sweptEvaluationBoundsAtYaw(
     let swept: ReturnType<typeof jointReach>
     try {
       swept = jointReach(evaluated.motions, evaluated.shapes, shapeBounds, {
-        yaw,
+        yaw: normalizedYaw,
         shapePoints: shapeReachPoints,
       })
     } catch {
-      return null
+      return store(null)
     }
     const motionById = new Map(evaluated.motions.map((motion) => [motion.id, motion]))
     const reachedRoots = new Set(swept.map((entry) => entry.motion.id))
@@ -861,26 +880,26 @@ export function sweptEvaluationBoundsAtYaw(
         (shape) => Boolean(shape.motionGroup) && !coveredGroups.has(shape.motionGroup!),
       )
     ) {
-      return null
+      return store(null)
     }
     for (const { bounds } of swept) {
-      if (!absorb(bounds)) return null
+      if (!absorb(bounds)) return store(null)
     }
   } else if (evaluated.reach) {
     const rotatedReach = boundsOf(
       boxCorners(evaluated.reach.min, evaluated.reach.max).map((p) =>
-        yaw === 0 ? p : rotateVector(p, [0, yaw, 0]),
+        normalizedYaw === 0 ? p : rotateVector(p, [0, normalizedYaw, 0]),
       ),
     )
-    if (!absorb(rotatedReach)) return null
+    if (!absorb(rotatedReach)) return store(null)
   }
 
   if (
     min.some((lo, axis) => !Number.isFinite(lo) || !Number.isFinite(max[axis]!) || lo > max[axis]!)
   ) {
-    return null
+    return store(null)
   }
-  return { min, max }
+  return store({ min, max })
 }
 
 /** Where a flat motion has carried its group at `fraction` of its travel. */
@@ -1542,8 +1561,13 @@ export function evaluateRecipe(recipe: Recipe, values: Record<string, number> = 
     (!recipe.mounting && shapes.some((shape) => Boolean(shape.motionGroup)))
       ? { min: [...min] as Vec3, max: [...max] as Vec3 }
       : undefined
+  const renderedShapePoints = (shape: EvaluatedShape): Vec3[] =>
+    shape.primitive === 'revolve' && !shape.profile?.length
+      ? shapeCorners(shape.size, shape.position, shape.rotation)
+      : shapeFootprint(shape)
   for (const { motion, bounds } of jointReach(motions, shapes, shapeBounds, {
-    shapePoints: shapeReachPoints,
+    shapePoints: renderedShapePoints,
+    smoothRoundCaps: false,
   })) {
     if (reach)
       for (let k = 0; k < 3; k++) {

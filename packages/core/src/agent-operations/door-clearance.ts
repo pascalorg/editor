@@ -17,10 +17,10 @@ import { DEFAULT_WALL_THICKNESS } from '../systems/wall/wall-footprint'
 import { isFloorUnderlay, isVehicle } from './furniture-kind'
 import type { ItemSolid } from './item-solids'
 import {
-  itemLevelHeightRange,
   itemPlanAabbInLevel,
   proceduralLevelHeightRange,
   proceduralPlanAabbInLevel,
+  supportAwareItemHeightRange,
 } from './item-space'
 import {
   axisOverlap,
@@ -227,12 +227,17 @@ export function itemNodePlanAabb(node: AnyNode): PlanAabb | null {
   }
   const corners = itemNodePlanCorners(node)
   if (!corners.every((corner) => corner.every(Number.isFinite))) return null
-  return {
-    minX: Math.min(...corners.map(([x]) => x)),
-    maxX: Math.max(...corners.map(([x]) => x)),
-    minZ: Math.min(...corners.map(([, z]) => z)),
-    maxZ: Math.max(...corners.map(([, z]) => z)),
+  let minX = Number.POSITIVE_INFINITY
+  let maxX = Number.NEGATIVE_INFINITY
+  let minZ = Number.POSITIVE_INFINITY
+  let maxZ = Number.NEGATIVE_INFINITY
+  for (const [x, z] of corners) {
+    if (x < minX) minX = x
+    if (x > maxX) maxX = x
+    if (z < minZ) minZ = z
+    if (z > maxZ) maxZ = z
   }
+  return { minX, maxX, minZ, maxZ }
 }
 
 /**
@@ -521,12 +526,17 @@ export function proceduralNodePlanAabb(
   if (node.type !== 'procedural-item') return null
   const corners = proceduralNodePlanCorners(node, preEvaluated, options)
   if (!corners?.every((corner) => corner.every(Number.isFinite))) return null
-  return {
-    minX: Math.min(...corners.map(([x]) => x)),
-    maxX: Math.max(...corners.map(([x]) => x)),
-    minZ: Math.min(...corners.map(([, z]) => z)),
-    maxZ: Math.max(...corners.map(([, z]) => z)),
+  let minX = Number.POSITIVE_INFINITY
+  let maxX = Number.NEGATIVE_INFINITY
+  let minZ = Number.POSITIVE_INFINITY
+  let maxZ = Number.NEGATIVE_INFINITY
+  for (const [x, z] of corners) {
+    if (x < minX) minX = x
+    if (x > maxX) maxX = x
+    if (z < minZ) minZ = z
+    if (z > maxZ) maxZ = z
   }
+  return { minX, maxX, minZ, maxZ }
 }
 
 export function inspectProceduralItemPlanFootprint(
@@ -928,7 +938,10 @@ export function findBlockedDoors(args: {
     const heights = args.heightsOf
       ? args.heightsOf(node)
       : node.type === 'item'
-        ? itemLevelHeightRange(node, byId)
+        ? (() => {
+            const h = supportAwareItemHeightRange(node, byId)
+            return h ? { min: h.min, max: h.max } : null
+          })()
         : proceduralLevelHeightRange(node, byId)
     const solids = args.solidsOf?.(node) ?? null
 
