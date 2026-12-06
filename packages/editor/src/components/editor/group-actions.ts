@@ -14,10 +14,17 @@ import {
   useLiveTransforms,
   useScene,
 } from '@pascal-app/core'
-import { isTypingTarget, markPerfAction, useViewer } from '@pascal-app/viewer'
+import {
+  commitViewportInput,
+  isTypingTarget,
+  markPerfAction,
+  timeSpan,
+  useViewer,
+} from '@pascal-app/viewer'
 import { Plane, Vector2, Vector3 } from 'three'
 import { GROUP_MOVE_DRAG_LABEL } from '../../lib/contextual-help'
 import { clientToPlan } from '../../lib/floorplan/plan-coords'
+import { beginInput } from '../../lib/input-marks'
 import { deleteSelectedSeparator, requestRoomDeletion } from '../../lib/room-structure-commands'
 import { captureElementActionOrigin, completeElementAction } from '../../lib/room-zone-routing'
 import {
@@ -606,7 +613,7 @@ export function cutSelectionToEditorClipboard(): boolean {
  * Delete every selected node — same semantics as the keyboard Delete arm,
  * including the accidental-bulk-delete confirm.
  */
-export function deleteSelection(): boolean {
+export function deleteSelection(eventTimeStamp?: number): boolean {
   const selectedIds = useViewer.getState().selection.selectedIds as AnyNodeId[]
   if (selectedIds.length === 0) {
     const room = useEditor.getState().room
@@ -619,18 +626,22 @@ export function deleteSelection(): boolean {
   if (selectedIds.length === 1 && useScene.getState().nodes[selectedIds[0]!]?.type === 'separator')
     return deleteSelectedSeparator(selectedIds[0]!, origin)
 
-  const commitDelete = () => {
+  // `stamp` is the event that asked for the delete, when it is the one committing it: a
+  // confirmed bulk delete is timed from the confirming click, not from the key before it.
+  const commitDelete = (stamp?: number) => {
     const detail =
       selectedIds.length === 1
         ? (useScene.getState().nodes[selectedIds[0]!]?.type ?? selectedIds[0]!)
         : String(selectedIds.length)
     markPerfAction('delete', detail)
+    const input = beginInput('delete', stamp)
     if (selectedIds.length === 1) {
       emitDeleteSFX(useScene.getState().nodes[selectedIds[0]!]?.type)
     } else {
       sfxEmitter.emit('sfx:structure-delete')
     }
-    useScene.getState().deleteNodes(selectedIds)
+    timeSpan('store-commit', () => useScene.getState().deleteNodes(selectedIds))
+    commitViewportInput(input)
     useViewer.getState().setSelection({ selectedIds: [] })
     completeElementAction(origin)
   }
@@ -638,11 +649,11 @@ export function deleteSelection(): boolean {
   if (selectedIds.length >= BULK_DELETE_THRESHOLD) {
     useDeleteConfirmation.getState().requestConfirmation({
       count: selectedIds.length,
-      onConfirm: commitDelete,
+      onConfirm: () => commitDelete(),
     })
     return true
   }
 
-  commitDelete()
+  commitDelete(eventTimeStamp)
   return true
 }

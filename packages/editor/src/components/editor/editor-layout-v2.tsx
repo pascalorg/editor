@@ -1,17 +1,21 @@
 'use client'
 
 import { usePascalI18n } from '@pascal-app/core'
-import { useViewer } from '@pascal-app/viewer'
+import { isTypingTarget, useViewer } from '@pascal-app/viewer'
 import { useIsMobile } from '@pascal-app/viewer/ui'
 import { X } from 'lucide-react'
 import { type ReactNode, useCallback, useEffect, useLayoutEffect, useRef } from 'react'
+import { cancelActiveTool } from '../../hooks/use-keyboard'
+import { fieldKind, sidePanelEscape } from '../../lib/side-panel-escape'
 import {
   openSidebarPanel,
   SIDEBAR_MIN_WIDTH,
+  SidebarPanelSlot,
   setColumnPanelId,
   setSidebarTabIds,
   showSidebarPanel,
   useShownSidebarPanel,
+  useSidebarPanelOwnsHeader,
 } from '../../lib/sidebar-panel'
 import { cn } from '../../lib/utils'
 import useEditor from '../../store/use-editor'
@@ -278,9 +282,8 @@ function ToolColumn({
   const setIsDragging = useSidebarStore((s) => s.setIsDragging)
   const toolRef = useRef<HTMLDivElement>(null)
 
-  // Esc closes the panel once there is nothing else for it to do: a tool in
-  // hand or a selection goes first (the editor's own Escape), dialogs and
-  // menus keep theirs, and typing keeps it unless the field is in the panel.
+  // Esc closes the panel once there is nothing else for it to do (`sidePanelEscape`); dialogs and
+  // menus keep theirs.
   useEffect(() => {
     const onKeyDown = (event: KeyboardEvent) => {
       if (event.key !== 'Escape' || event.metaKey || event.ctrlKey || event.altKey) return
@@ -288,21 +291,22 @@ function ToolColumn({
       if (target?.closest('[role="dialog"],[role="menu"],[data-radix-popper-content-wrapper]')) {
         return
       }
-      const inTool = target !== null && toolRef.current?.contains(target) === true
-      if (!inTool) {
-        if (
-          target instanceof HTMLInputElement ||
-          target instanceof HTMLTextAreaElement ||
-          target?.isContentEditable
-        ) {
-          return
-        }
-        // Paint's brush is the panel's own mode: it closes with it.
-        const mode = useEditor.getState().mode
-        if (mode !== 'select' && mode !== 'material-paint') return
-        if (useViewer.getState().selection.selectedIds.length > 0) return
+      // Paint's brush is the panel's own mode: it closes with it.
+      const mode = useEditor.getState().mode
+      const outcome = sidePanelEscape({
+        busy:
+          (mode !== 'select' && mode !== 'material-paint') ||
+          useViewer.getState().selection.selectedIds.length > 0,
+        field: target && isTypingTarget(target) ? fieldKind(target) : null,
+        inPanel: target !== null && toolRef.current?.contains(target) === true,
+      })
+      if (outcome === 'close') setIsCollapsed(true)
+      // After the field has had its own Escape: blurring first would keep what was typed.
+      else if (outcome === 'release') setTimeout(() => target?.blur())
+      else if (outcome === 'cancel') {
+        target?.blur()
+        cancelActiveTool()
       }
-      setIsCollapsed(true)
     }
     // Capture: decide on the state before the editor's Escape changes it.
     window.addEventListener('keydown', onKeyDown, true)
@@ -323,6 +327,7 @@ function ToolColumn({
     [setWidth, setIsDragging],
   )
 
+  const panelOwnsHeader = useSidebarPanelOwnsHeader(tab.id)
   const closeLabel = i18n._({ id: 'editor.sidebar.toolDock.close', message: 'Close panel' })
   return (
     <div
@@ -335,20 +340,24 @@ function ToolColumn({
         transition: isDragging ? 'none' : 'width 150ms ease',
       }}
     >
-      <div className="flex h-11 shrink-0 items-center gap-2 border-border/50 border-b pr-1.5 pl-4">
-        <p className="min-w-0 flex-1 truncate font-medium text-sm">{tab.label}</p>
-        <button
-          aria-label={closeLabel}
-          className="flex size-8 items-center justify-center rounded-full text-muted-foreground transition-colors hover:bg-sidebar-accent hover:text-foreground"
-          onClick={() => setIsCollapsed(true)}
-          title={closeLabel}
-          type="button"
-        >
-          <X className="size-4" />
-        </button>
-      </div>
+      {panelOwnsHeader ? null : (
+        <div className="flex h-11 shrink-0 items-center gap-2 border-border border-b pr-1.5 pl-4">
+          <p className="min-w-0 flex-1 truncate font-semibold text-[13.5px]">{tab.label}</p>
+          <button
+            aria-label={closeLabel}
+            className="flex size-7 items-center justify-center rounded-full text-muted-foreground transition-colors hover:bg-sidebar-accent hover:text-foreground"
+            onClick={() => setIsCollapsed(true)}
+            title={closeLabel}
+            type="button"
+          >
+            <X className="size-4" />
+          </button>
+        </div>
+      )}
       <div className="relative flex min-h-0 flex-1 flex-col overflow-hidden">
-        {renderTabContent(tab.id)}
+        <SidebarPanelSlot.Provider value={tab.id}>
+          {renderTabContent(tab.id)}
+        </SidebarPanelSlot.Provider>
         {overlay && <div className="absolute inset-0 z-50">{overlay}</div>}
       </div>
       <div

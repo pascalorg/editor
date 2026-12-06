@@ -8,7 +8,6 @@ import {
   DuctSegmentNode,
   emitter,
   type GridEvent,
-  sceneRegistry,
   useScene,
 } from '@pascal-app/core'
 import {
@@ -35,6 +34,7 @@ import {
   resolveGhostAlignment,
 } from '../shared/ghost-alignment'
 import { DuctSegmentGhost, FittingGhost } from '../shared/mep-ghost'
+import { hideNodeForPreview } from '../shared/node-batch/release'
 import { DUCT_PORT_SYSTEMS } from '../shared/port-systems'
 import { type RunMoveConnectivity, startRunMoveConnectivity } from '../shared/run-move-connectivity'
 import {
@@ -144,16 +144,14 @@ export const MoveDuctSegmentTool: React.FC<{ node: AnyNode }> = ({ node }) => {
       useViewer.getState().selection.levelId ?? node.parentId,
     )
 
-    // Moving an existing run: hide its 3D MESH imperatively (NOT the store
-    // `visible` flag — the 2D floor plan skips `visible:false` nodes, so a
-    // store hide makes the run vanish in 2D / split view). The ghost stands
-    // in until commit; the real mesh is restored on cancel / unmount.
+    // Moving an existing run: release from the node batch and hide its 3D mesh
+    // imperatively (NOT the store `visible` flag — 2D floor plan skips
+    // `visible:false` nodes). Restoring reveals and re-queues it on cancel.
     const existedAtStart = !isNew && !!useScene.getState().nodes[nodeId]
+    const restoreHidden = existedAtStart ? hideNodeForPreview(nodeId) : null
     const setMeshHidden = (hidden: boolean) => {
-      const obj = sceneRegistry.nodes.get(nodeId)
-      if (obj) obj.visible = !hidden
+      if (!hidden) restoreHidden?.()
     }
-    if (existedAtStart) setMeshHidden(true)
 
     // Carry connected fittings (+ their other runs) as the whole run slides.
     // Snapshot once at drag start; only existing runs are mated to anything.

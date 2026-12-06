@@ -1,4 +1,4 @@
-import { FloorOpeningNode } from '@pascal-app/core'
+import { FloorOpeningNode, storedPlacementFrame } from '@pascal-app/core'
 
 import type { NodeRenderDefinition } from '../definition-contributions'
 import { buildFloorOpeningFloorplan } from './floorplan'
@@ -11,6 +11,7 @@ export const floorOpeningRenderDefinition: NodeRenderDefinition<typeof FloorOpen
   bake: 'strip',
   schemaVersion: 1,
   schema: FloorOpeningNode,
+  frame: storedPlacementFrame,
   category: 'structure',
   defaults: () => {
     const {

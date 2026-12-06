@@ -1,4 +1,5 @@
 import type { DuctFittingNode, PipeFittingNode } from '@pascal-app/core'
+import { disposeObject3DResources } from '@pascal-app/viewer'
 import { Mesh, Vector3 } from 'three'
 import { buildDuctFittingGeometry } from '../duct-fitting/geometry'
 import { buildPipeFittingGeometry } from '../pipe-fitting/geometry'
@@ -21,19 +22,22 @@ export function createFittingSurfaceSupport() {
         node.type === 'duct-fitting'
           ? buildDuctFittingGeometry({ ...node, rotation })
           : buildPipeFittingGeometry({ ...node, rotation })
-      group.rotation.set(...rotation)
-      group.updateMatrixWorld(true)
-      vertices = []
-      group.traverse((object) => {
-        if (!(object instanceof Mesh)) return
-        const points = object.geometry.getAttribute('position')
-        for (let i = 0; i < points.count; i++) {
-          vertices.push(
-            new Vector3().fromBufferAttribute(points, i).applyMatrix4(object.matrixWorld),
-          )
-        }
-        object.geometry.dispose()
-      })
+      try {
+        group.rotation.set(...rotation)
+        group.updateMatrixWorld(true)
+        vertices = []
+        group.traverse((object) => {
+          if (!(object instanceof Mesh)) return
+          const points = object.geometry.getAttribute('position')
+          for (let i = 0; i < points.count; i++) {
+            vertices.push(
+              new Vector3().fromBufferAttribute(points, i).applyMatrix4(object.matrixWorld),
+            )
+          }
+        })
+      } finally {
+        disposeObject3DResources(group)
+      }
       key = nextKey
     }
     const normal = new Vector3(...surfaceNormal).normalize()

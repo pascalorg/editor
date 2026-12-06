@@ -1,4 +1,5 @@
-import { afterEach, beforeEach, describe, expect, test } from 'bun:test'
+import { afterEach, beforeEach, describe, expect, spyOn, test } from 'bun:test'
+import * as core from '@pascal-app/core'
 import {
   type AnyNodeId,
   BuildingNode,
@@ -16,6 +17,7 @@ import {
   WallNode,
 } from '@pascal-app/core'
 import { useViewer } from '@pascal-app/viewer'
+import { act } from '@react-three/fiber'
 import { createElement } from 'react'
 import { renderToStaticMarkup } from 'react-dom/server'
 import { deleteConfirmationContent } from '../components/editor/delete-confirmation-dialog'
@@ -26,11 +28,12 @@ import {
   divideEndOutside,
   divideFloorPoint,
   isDivideTypingTarget,
+  RoomActionMenu,
   resolveRoomDividePlanPoint,
-  roomDeleteBlockedReason,
   useDivideLifetime,
 } from '../components/editor/room-controls'
 import { runHistoryShortcut } from '../hooks/use-keyboard'
+import { getRoomSelectionIndex } from '../hooks/use-selected-room'
 import useDeleteConfirmation from '../store/use-delete-confirmation'
 import useEditor from '../store/use-editor'
 import useInteractionScope from '../store/use-interaction-scope'
@@ -865,7 +868,31 @@ describe('room structure controls', () => {
     expect(useEditor.getState().room).toEqual({ levelId: 'level_room_controls', zoneId })
     expect(useScene.temporal.getState().pastStates).toHaveLength(2)
   })
-  test('a room inside shared walls opens no dialog; the pill trash is off and says why', () => {
+  test('the selected room pill plans no deletion when the scene changes', async () => {
+    const room = getRoomSelectionIndex('level_room_controls')
+      .update(useScene.getState().nodes)
+      .find((record) => record.zoneId === zoneId)!
+    // Runs the pill's own render (its hooks and body) in a live root; its markup is not mounted.
+    const Pill = () => {
+      RoomActionMenu({ room })
+      return null
+    }
+    const plans = spyOn(core, 'deleteZone')
+    try {
+      await withSelectionHarness(async ({ render }) => {
+        await render(createElement(Pill))
+        await act(async () => {
+          const level = useScene.getState().nodes['level_room_controls' as AnyNodeId]!
+          useScene.getState().updateNode(level.id, { name: 'Ground' })
+        })
+        expect(plans).not.toHaveBeenCalled()
+      })
+    } finally {
+      plans.mockRestore()
+    }
+  })
+
+  test('a room inside shared walls opens no dialog; pressing its trash says why under the pill', () => {
     const points: [number, number][] = [
       [-2, -2],
       [10, -2],
@@ -893,8 +920,13 @@ describe('room structure controls', () => {
       message: SHARED_WALLS_DELETE_MESSAGE,
     })
     expect(useScene.getState().nodes).toBe(before)
-    expect(roomDeleteBlockedReason(useScene.getState().nodes, zoneId)).toBe(
-      SHARED_WALLS_DELETE_MESSAGE,
+    // The trash stays on: the reason comes from pressing it, not from planning on every render.
+    const room = getRoomSelectionIndex('level_room_controls')
+      .update(before)
+      .find((record) => record.zoneId === zoneId)!
+    const menu = renderToStaticMarkup(createElement(RoomActionMenu, { room }))
+    expect(menu.match(/<button[^>]*aria-label="Delete room"[^>]*>/)?.[0]).not.toContain(
+      'aria-disabled',
     )
     const pill = (reason?: string) =>
       renderToStaticMarkup(

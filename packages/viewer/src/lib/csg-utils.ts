@@ -1,5 +1,5 @@
 import * as THREE from 'three'
-import { type Brush, Evaluator, SUBTRACTION } from 'three-bvh-csg'
+import { Brush, Evaluator, SUBTRACTION } from 'three-bvh-csg'
 import { computeBoundsTree } from 'three-mesh-bvh'
 
 /**
@@ -120,3 +120,9 @@ export function subtractCsgBrush(left: Brush, right: Brush, evaluator: Evaluator
 // Re-export Brush + SUBTRACTION + ADDITION + INTERSECTION so kinds don't need a
 // direct `three-bvh-csg` dependency.
 export { ADDITION, Brush, Evaluator, INTERSECTION, SUBTRACTION } from 'three-bvh-csg'
+
+/** CSG needs a material identity to track groups, but never renders it. */
+const geometryBrushMaterial = new THREE.MeshBasicMaterial()
+export function createGeometryBrush(geometry: THREE.BufferGeometry): Brush {
+  return new Brush(geometry, geometryBrushMaterial)
+}

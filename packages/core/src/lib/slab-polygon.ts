@@ -172,6 +172,10 @@ export function slabPolygonContextForLevel(
   return { walls, siblingSlabs }
 }
 
+export function slabUsesRenderedPolygon(slab: SlabNode): boolean {
+  return slab.boundary !== 'auto' && slab.polygon.length >= 3 && !isFloatingSlab(slab)
+}
+
 export function getRenderableSlabPolygon(
   slabNode: SlabNode,
   context: SlabPolygonContext | PreparedSlabPolygonContext,
@@ -461,24 +465,25 @@ export function slabPolygonContextChanges(
   after: PreparedSlabPolygonContext,
 ): (slab: SlabNode) => boolean {
   if (before.siblingBreakTolerance !== after.siblingBreakTolerance) return () => true
+  const beforeWalls = new Set(before.walls)
+  const afterWalls = new Set(after.walls)
   const changedWalls = new Set<WallNode>()
+  for (const wall of before.walls) if (!afterWalls.has(wall)) changedWalls.add(wall)
+  for (const wall of after.walls) if (!beforeWalls.has(wall)) changedWalls.add(wall)
+
+  const beforeSlabs = new Set(before.siblingSlabs)
+  const afterSlabs = new Set(after.siblingSlabs)
   const changedSlabs = new Set<SlabNode>()
-  for (let i = 0; i < Math.max(before.walls.length, after.walls.length); i++) {
-    if (before.walls[i] === after.walls[i]) continue
-    if (before.walls[i]) changedWalls.add(before.walls[i]!)
-    if (after.walls[i]) changedWalls.add(after.walls[i]!)
-  }
-  for (let i = 0; i < Math.max(before.siblingSlabs.length, after.siblingSlabs.length); i++) {
-    if (before.siblingSlabs[i] === after.siblingSlabs[i]) continue
-    if (before.siblingSlabs[i]) changedSlabs.add(before.siblingSlabs[i]!)
-    if (after.siblingSlabs[i]) changedSlabs.add(after.siblingSlabs[i]!)
-  }
+  for (const slab of before.siblingSlabs) if (!afterSlabs.has(slab)) changedSlabs.add(slab)
+  for (const slab of after.siblingSlabs) if (!beforeSlabs.has(slab)) changedSlabs.add(slab)
+
   const walls = [...before.wallCandidates, ...after.wallCandidates].filter((candidate) =>
     changedWalls.has(candidate.wall),
   )
   const neighbors = [...before.neighborSegments, ...after.neighborSegments].filter((neighbor) =>
     changedSlabs.has(neighbor.slab),
   )
+  if (walls.length === 0 && neighbors.length === 0) return () => false
   return (slab) => {
     const bounds = polygonBounds(slab.polygon)
     return (
@@ -496,7 +501,7 @@ export function slabPolygonContextChanges(
 
 type PreparedWallCandidate = WallCandidate & { bounds: Bounds }
 
-type PreparedSlabPolygonContext = SlabPolygonContext & {
+export type PreparedSlabPolygonContext = SlabPolygonContext & {
   wallCache: WeakMap<WallNode, PreparedWallCandidate>
   neighborCache: WeakMap<SlabNode, NeighborSegment[]>
   wallCandidates: PreparedWallCandidate[]
@@ -623,9 +628,30 @@ function computeEdgeSubSpans(
     }
     const dirX = dx / edgeLength
     const dirZ = dz / edgeLength
+    const edgeBounds: Bounds = [
+      Math.min(a[0], b[0]),
+      Math.min(a[1], b[1]),
+      Math.max(a[0], b[0]),
+      Math.max(a[1], b[1]),
+    ]
+    const inwardX = -s * dirZ
+    const inwardZ = s * dirX
+
+    const edgeWallCandidates = wallCandidates.filter((candidate) =>
+      boundsOverlap(
+        edgeBounds,
+        candidate.bounds,
+        candidate.halfThickness + WALL_ADOPTION_TOLERANCE,
+      ),
+    )
+    const edgeNeighborSegments = neighborSegments.filter(
+      (neighbor) =>
+        inwardX * neighbor.inwardX + inwardZ * neighbor.inwardZ < -0.5 &&
+        boundsOverlap(edgeBounds, neighbor.bounds, siblingBreakTolerance),
+    )
 
     const rawBreakpoints: number[] = []
-    for (const candidate of wallCandidates) {
+    for (const candidate of edgeWallCandidates) {
       const tolerance = candidate.halfThickness + WALL_ADOPTION_TOLERANCE
       for (const [px, pz, qx, qz] of candidate.segments) {
         const match = clipCollinearSegment(
@@ -643,17 +669,9 @@ function computeEdgeSubSpans(
         if (match) rawBreakpoints.push(match.start, match.end)
       }
     }
-    const inwardX = -s * dirZ
-    const inwardZ = s * dirX
     for (const {
       segment: [px, pz, qx, qz],
-      inwardX: siblingInwardX,
-      inwardZ: siblingInwardZ,
-    } of neighborSegments) {
-      // Coincident/stacked slabs have their interiors on the same side of
-      // the edge. Only an edge whose sibling interior is across this edge
-      // can form a room-to-room seam.
-      if (inwardX * siblingInwardX + inwardZ * siblingInwardZ >= -0.5) continue
+    } of edgeNeighborSegments) {
       const match = clipCollinearSegment(
         a[0],
         a[1],
@@ -692,8 +710,8 @@ function computeEdgeSubSpans(
           bounds[k + 1]!,
           s,
           selfElevation,
-          wallCandidates,
-          neighborSegments,
+          edgeWallCandidates,
+          edgeNeighborSegments,
         ),
       )
     }
@@ -715,8 +733,8 @@ function computeEdgeSubSpans(
           spans[k + 1]!.end,
           s,
           selfElevation,
-          wallCandidates,
-          neighborSegments,
+          edgeWallCandidates,
+          edgeNeighborSegments,
         )
         spans.splice(k, 2, merged)
         fused = true

@@ -5,6 +5,7 @@ import {
   type StairNode as StairNodeType,
   stairFootprintAABB,
   stairSlots,
+  storedPlacementFrame,
 } from '@pascal-app/core'
 import type { NodeRenderDefinition } from '../definition-contributions'
 import { buildStairFloorplan } from './floorplan'
@@ -15,6 +16,7 @@ export const stairRenderDefinition: NodeRenderDefinition<typeof StairNode> & { k
   extensions: { 'pascal:viewer': { family: 'circulation' } },
   schemaVersion: 2,
   schema: StairNode,
+  frame: storedPlacementFrame,
   category: 'structure',
   surfaceRole: 'joinery',
   defaults: () => {
@@ -23,6 +25,7 @@ export const stairRenderDefinition: NodeRenderDefinition<typeof StairNode> & { k
     return rest
   },
   capabilities: {
+    batchable: { scope: 'level' },
     reveal: { phase: 'circulation', style: 'drop', height: 2.5 },
     revealOnEdit: [
       'stairType',

@@ -252,3 +252,47 @@ for (const [id, opacity, roughness] of [
     }
   })
 }
+
+test.each(['alphaMap', 'displacementMap'])(
+  'late %s assignment invalidates settled shadows',
+  async (slot) => {
+    const { DirectionalLight, Scene } = await import('three')
+    const { renderWithSceneMatrices } = await import('./scene-matrices')
+    const { SHADOW_SETTLE_FRAMES } = await import('./shadow-cache')
+    const { opaqueShadowState } = await import('./material-shadow')
+    const original = TextureLoader.prototype.loadAsync
+    let resolve!: (texture: Texture) => void
+    TextureLoader.prototype.loadAsync = () =>
+      new Promise((done) => {
+        resolve = done
+      })
+    const scene = new Scene()
+    const sun = new DirectionalLight()
+    sun.castShadow = true
+    sun.shadow.autoUpdate = false
+    scene.add(sun, sun.target)
+    const frame = () =>
+      renderWithSceneMatrices(scene, () => {
+        const drew = sun.shadow.needsUpdate
+        sun.shadow.needsUpdate = false
+        return drew
+      })
+    try {
+      const m = createMaterialFromPreset({
+        maps: { [slot]: `/material/test/late-${slot}.png` },
+        mapProperties: { color: '#ffffff' },
+      } as never) as MeshStandardNodeMaterial
+      expect(m.userData.pendingTextures).toBe(1)
+      expect(opaqueShadowState(m)).toBeNull()
+      for (let i = 0; i <= SHADOW_SETTLE_FRAMES; i++) frame()
+      expect(frame()).toBe(false)
+      resolve(new Texture())
+      await Bun.sleep(0)
+      expect(m.userData.pendingTextures).toBe(0)
+      expect((m as unknown as Record<string, unknown>)[slot]).toBeInstanceOf(Texture)
+      expect(frame()).toBe(true)
+    } finally {
+      TextureLoader.prototype.loadAsync = original
+    }
+  },
+)

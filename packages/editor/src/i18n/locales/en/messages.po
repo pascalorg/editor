@@ -459,6 +459,18 @@ msgstr "Shed"
 msgid "app.lib.buildTabState.wall"
 msgstr "Wall"
 
+#: apps/editor/app/samples/[id]/sample-client.tsx
+msgid "app.samples.buildFailed"
+msgstr "The sample scene could not be built."
+
+#: apps/editor/app/samples/[id]/sample-client.tsx
+msgid "app.samples.createFailed"
+msgstr "Creating the sample project failed ({status})."
+
+#: apps/editor/app/samples/[id]/sample-client.tsx
+msgid "app.samples.creating"
+msgstr "Creating the sample project…"
+
 #: apps/editor/components/scene-loader.tsx
 msgid "app.sceneLoader.anotherSessionSavedFirstRefresh"
 msgstr "Another session saved first — refresh?"
@@ -1540,6 +1552,18 @@ msgstr "Rotate"
 msgid "editor.cameraHint.zoom"
 msgstr "Zoom"
 
+#: packages/editor/src/components/ui/command-palette/index.tsx
+msgid "editor.commandPalette.goToLevel"
+msgstr "Go to level"
+
+#: packages/editor/src/components/ui/command-palette/index.tsx
+msgid "editor.commandPalette.renameLevel"
+msgstr "Rename level"
+
+#: packages/editor/src/components/ui/command-palette/index.tsx
+msgid "editor.commandPalette.wallMode"
+msgstr "Wall mode"
+
 #: packages/editor/src/components/ui/command-palette/editor-commands.tsx
 msgid "editor.commands.qualityAuto"
 msgstr "Quality: Auto"
@@ -2076,6 +2100,10 @@ msgstr "Rotate"
 #: packages/editor/src/components/ui/helpers/registered-tool-helper.tsx
 msgid "editor.helpers.registeredToolHelper.guidedConstraintsBypassed"
 msgstr "Guided constraints bypassed"
+
+#: packages/editor/src/i18n/node-messages.ts
+msgid "editor.inspector.action.detachPart"
+msgstr "Detach part"
 
 #: packages/nodes/src/i18n/definition-messages.ts
 msgid "editor.inspector.action.randomise.xcy1a1"
@@ -3301,6 +3329,10 @@ msgstr "Hardware"
 msgid "editor.inspector.group.hungWall.1ftr1gz"
 msgstr "Hung wall"
 
+#: packages/editor/src/i18n/node-messages.ts
+msgid "editor.inspector.group.identity"
+msgstr "Identity"
+
 #: packages/nodes/src/i18n/definition-messages.ts
 msgid "editor.inspector.group.insulation.1kyo5e7"
 msgstr "Insulation"
@@ -3341,6 +3373,10 @@ msgstr "Opening"
 msgid "editor.inspector.group.panelDimensions.b59qe6"
 msgstr "Panel dimensions"
 
+#: packages/editor/src/i18n/node-messages.ts
+msgid "editor.inspector.group.parameters"
+msgstr "Parameters"
+
 #: packages/nodes/src/i18n/definition-messages.ts
 msgid "editor.inspector.group.patternDistribution.fmam51"
 msgstr "Pattern distribution"
@@ -3360,6 +3396,10 @@ msgstr "Profile"
 #: packages/nodes/src/i18n/definition-messages.ts
 msgid "editor.inspector.group.railing.19a5bnr"
 msgstr "Railing"
+
+#: packages/editor/src/i18n/node-messages.ts
+msgid "editor.inspector.group.repetition"
+msgstr "Repetition"
 
 #: packages/nodes/src/i18n/definition-messages.ts
 msgid "editor.inspector.group.return.1klrjrz"
@@ -4551,8 +4591,16 @@ msgid "editor.nodeActionMenu.delete"
 msgstr "Delete"
 
 #: packages/editor/src/components/editor/node-action-menu.tsx
+msgid "editor.nodeActionMenu.deleteKind"
+msgstr "Delete {kind}"
+
+#: packages/editor/src/components/editor/node-action-menu.tsx
 msgid "editor.nodeActionMenu.duplicate"
 msgstr "Duplicate"
+
+#: packages/editor/src/components/editor/node-action-menu.tsx
+msgid "editor.nodeActionMenu.duplicateKind"
+msgstr "Duplicate {kind}"
 
 #: packages/editor/src/components/editor/node-action-menu.tsx
 msgid "editor.nodeActionMenu.editMesh"
@@ -4569,6 +4617,10 @@ msgstr "Group selection"
 #: packages/editor/src/components/editor/node-action-menu.tsx
 msgid "editor.nodeActionMenu.move"
 msgstr "Move"
+
+#: packages/editor/src/components/editor/node-action-menu.tsx
+msgid "editor.nodeActionMenu.moveKind"
+msgstr "Move {kind}"
 
 #: packages/editor/src/components/editor/node-action-menu.tsx
 msgid "editor.nodeActionMenu.rotateLeft"
@@ -5120,16 +5172,24 @@ msgid "editor.panels.parametricInspector.actions"
 msgstr "Actions"
 
 #: packages/editor/src/components/ui/panels/parametric-inspector.tsx
-msgid "editor.panels.parametricInspector.delete"
-msgstr "Delete"
+msgid "editor.panels.parametricInspector.deleteKind"
+msgstr "Delete {kind}"
+
+#: packages/editor/src/components/ui/panels/parametric-inspector.tsx
+msgid "editor.panels.parametricInspector.deleteWholeKind"
+msgstr "Delete whole {kind}"
 
 #: packages/editor/src/components/ui/panels/parametric-inspector.tsx
 msgid "editor.panels.parametricInspector.deleteWithContents"
 msgstr "Delete with contents"
 
 #: packages/editor/src/components/ui/panels/parametric-inspector.tsx
-msgid "editor.panels.parametricInspector.move"
-msgstr "Move"
+msgid "editor.panels.parametricInspector.moveKind"
+msgstr "Move {kind}"
+
+#: packages/editor/src/components/ui/panels/parametric-inspector.tsx
+msgid "editor.panels.parametricInspector.moveWholeKind"
+msgstr "Move whole {kind}"
 
 #: packages/editor/src/components/ui/panels/reference-panel.tsx
 msgid "editor.panels.referencePanel.cancel"
@@ -6201,6 +6261,58 @@ msgstr "Workshop"
 msgid "editor.sceneData.pending"
 msgstr "Still loading the project. Editing is paused until it finishes."
 
+#: packages/editor/src/components/ui/sidebar/panels/settings-panel/index.tsx
+msgid "editor.settings.floors.description"
+msgstr "Add storeys and pick the active one."
+
+#: packages/editor/src/components/ui/sidebar/panels/settings-panel/index.tsx
+msgid "editor.settings.floors.groundFloorNote"
+msgstr "The ground floor is always kept as the building datum."
+
+#: packages/editor/src/components/ui/sidebar/panels/settings-panel/index.tsx
+msgid "editor.settings.general.title"
+msgstr "General"
+
+#: packages/editor/src/components/ui/sidebar/panels/settings-panel/index.tsx
+msgid "editor.settings.keepMotion.description"
+msgstr "Keep wind and fans moving while you are not editing. Uses more power."
+
+#: packages/editor/src/components/ui/sidebar/panels/settings-panel/index.tsx
+msgid "editor.settings.keepMotion.label"
+msgstr "Keep motion on"
+
+#: packages/editor/src/components/ui/sidebar/panels/settings-panel/index.tsx
+msgid "editor.settings.soundAndShortcuts.title"
+msgstr "Sound and shortcuts"
+
+#: packages/editor/src/components/ui/sidebar/panels/settings-panel/index.tsx
+msgid "editor.settings.tab.export"
+msgstr "Export"
+
+#: packages/editor/src/components/ui/sidebar/panels/settings-panel/index.tsx
+msgid "editor.settings.tab.preferences"
+msgstr "Preferences"
+
+#: packages/editor/src/components/ui/sidebar/panels/settings-panel/index.tsx
+msgid "editor.settings.tab.project"
+msgstr "Project"
+
+#: packages/editor/src/components/ui/sidebar/panels/settings-panel/index.tsx
+msgid "editor.settings.tab.scene"
+msgstr "Scene"
+
+#: packages/editor/src/components/ui/sidebar/panels/settings-panel/index.tsx
+msgid "editor.settings.tabs"
+msgstr "Settings sections"
+
+#: packages/editor/src/components/ui/sidebar/panels/settings-panel/index.tsx
+msgid "editor.settings.thumbnail.description"
+msgstr "The preview shown in your project list."
+
+#: packages/editor/src/components/ui/sidebar/panels/settings-panel/index.tsx
+msgid "editor.settings.viewer.description"
+msgstr "How the scene draws and builds."
+
 #: packages/editor/src/components/ui/sidebar/icon-rail.tsx
 msgid "editor.sidebar.iconRail.settings"
 msgstr "Settings"
@@ -6577,6 +6689,10 @@ msgstr "Update snapshot"
 msgid "editor.sidebar.panels.zonePanel.viewSnapshot"
 msgstr "View snapshot"
 
+#: packages/editor/src/components/editor/index.tsx
+msgid "editor.sidebar.plugins.browse"
+msgstr "Browse plugins"
+
 #: packages/editor/src/components/ui/sidebar/plugins-menu-panel.tsx
 msgid "editor.sidebar.pluginsMenu.browse"
 msgstr "Browse plugins"
@@ -6597,6 +6713,10 @@ msgstr "Plugins"
 #: packages/editor/src/components/ui/sidebar/tab-bar.tsx
 msgid "editor.sidebar.sideMenu.showLabel"
 msgstr "Show menu"
+
+#: packages/editor/src/components/ui/sidebar/tab-bar.tsx
+msgid "editor.sidebar.sideMenu.toggleNested"
+msgstr "Show or hide {label}"
 
 #: packages/editor/src/components/editor/editor-layout-v2.tsx
 msgid "editor.sidebar.toolDock.close"
@@ -7055,6 +7175,10 @@ msgid "editor.toolHint.placeRidgeVentOnRoof.2tpd8r"
 msgstr "Place ridge vent on roof"
 
 #: packages/nodes/src/i18n/definition-messages.ts
+msgid "editor.toolHint.placeRobot.1up3z1o"
+msgstr "Place robot"
+
+#: packages/nodes/src/i18n/definition-messages.ts
 msgid "editor.toolHint.placeShelf.y4l3iw"
 msgstr "Place shelf"
 
@@ -7153,6 +7277,10 @@ msgstr "Rotate ghost ±15°"
 #: packages/nodes/src/i18n/definition-messages.ts
 msgid "editor.toolHint.rotateOrFlipTheRunSide.t5ior7"
 msgstr "Rotate or flip the run side"
+
+#: packages/nodes/src/i18n/definition-messages.ts
+msgid "editor.toolHint.rotateRobot.1gomp76"
+msgstr "Rotate robot"
 
 #: packages/nodes/src/i18n/definition-messages.ts
 msgid "editor.toolHint.rotateSpawnPoint.1opcuu7"
@@ -10721,6 +10849,518 @@ msgid "node.ductTerminal.tool.snappedToDuct"
 msgstr "Snapped to duct"
 
 #: packages/nodes/src/i18n/definition-messages.ts
+msgid "node.element.class.actuator"
+msgstr "Actuator"
+
+#: packages/nodes/src/i18n/definition-messages.ts
+msgid "node.element.class.airTerminal"
+msgstr "Air terminal"
+
+#: packages/nodes/src/i18n/definition-messages.ts
+msgid "node.element.class.airTerminalBox"
+msgstr "Air terminal box"
+
+#: packages/nodes/src/i18n/definition-messages.ts
+msgid "node.element.class.airToAirHeatRecovery"
+msgstr "Air to air heat recovery"
+
+#: packages/nodes/src/i18n/definition-messages.ts
+msgid "node.element.class.alarm"
+msgstr "Alarm"
+
+#: packages/nodes/src/i18n/definition-messages.ts
+msgid "node.element.class.assembly"
+msgstr "Assembly"
+
+#: packages/nodes/src/i18n/definition-messages.ts
+msgid "node.element.class.audioVisualAppliance"
+msgstr "Audio visual appliance"
+
+#: packages/nodes/src/i18n/definition-messages.ts
+msgid "node.element.class.beam"
+msgstr "Beam"
+
+#: packages/nodes/src/i18n/definition-messages.ts
+msgid "node.element.class.bearing"
+msgstr "Bearing"
+
+#: packages/nodes/src/i18n/definition-messages.ts
+msgid "node.element.class.boiler"
+msgstr "Boiler"
+
+#: packages/nodes/src/i18n/definition-messages.ts
+msgid "node.element.class.buildingElementPart"
+msgstr "Building element part"
+
+#: packages/nodes/src/i18n/definition-messages.ts
+msgid "node.element.class.buildingElementProxy"
+msgstr "Building element proxy"
+
+#: packages/nodes/src/i18n/definition-messages.ts
+msgid "node.element.class.burner"
+msgstr "Burner"
+
+#: packages/nodes/src/i18n/definition-messages.ts
+msgid "node.element.class.cableCarrierFitting"
+msgstr "Cable carrier fitting"
+
+#: packages/nodes/src/i18n/definition-messages.ts
+msgid "node.element.class.cableCarrierSegment"
+msgstr "Cable carrier segment"
+
+#: packages/nodes/src/i18n/definition-messages.ts
+msgid "node.element.class.cableFitting"
+msgstr "Cable fitting"
+
+#: packages/nodes/src/i18n/definition-messages.ts
+msgid "node.element.class.cableSegment"
+msgstr "Cable segment"
+
+#: packages/nodes/src/i18n/definition-messages.ts
+msgid "node.element.class.chiller"
+msgstr "Chiller"
+
+#: packages/nodes/src/i18n/definition-messages.ts
+msgid "node.element.class.chimney"
+msgstr "Chimney"
+
+#: packages/nodes/src/i18n/definition-messages.ts
+msgid "node.element.class.civilElement"
+msgstr "Civil element"
+
+#: packages/nodes/src/i18n/definition-messages.ts
+msgid "node.element.class.coil"
+msgstr "Coil"
+
+#: packages/nodes/src/i18n/definition-messages.ts
+msgid "node.element.class.column"
+msgstr "Column"
+
+#: packages/nodes/src/i18n/definition-messages.ts
+msgid "node.element.class.communicationsAppliance"
+msgstr "Communications appliance"
+
+#: packages/nodes/src/i18n/definition-messages.ts
+msgid "node.element.class.compressor"
+msgstr "Compressor"
+
+#: packages/nodes/src/i18n/definition-messages.ts
+msgid "node.element.class.condenser"
+msgstr "Condenser"
+
+#: packages/nodes/src/i18n/definition-messages.ts
+msgid "node.element.class.controller"
+msgstr "Controller"
+
+#: packages/nodes/src/i18n/definition-messages.ts
+msgid "node.element.class.cooledBeam"
+msgstr "Cooled beam"
+
+#: packages/nodes/src/i18n/definition-messages.ts
+msgid "node.element.class.coolingTower"
+msgstr "Cooling tower"
+
+#: packages/nodes/src/i18n/definition-messages.ts
+msgid "node.element.class.course"
+msgstr "Course"
+
+#: packages/nodes/src/i18n/definition-messages.ts
+msgid "node.element.class.covering"
+msgstr "Covering"
+
+#: packages/nodes/src/i18n/definition-messages.ts
+msgid "node.element.class.curtainWall"
+msgstr "Curtain wall"
+
+#: packages/nodes/src/i18n/definition-messages.ts
+msgid "node.element.class.damper"
+msgstr "Damper"
+
+#: packages/nodes/src/i18n/definition-messages.ts
+msgid "node.element.class.deepFoundation"
+msgstr "Deep foundation"
+
+#: packages/nodes/src/i18n/definition-messages.ts
+msgid "node.element.class.discreteAccessory"
+msgstr "Discrete accessory"
+
+#: packages/nodes/src/i18n/definition-messages.ts
+msgid "node.element.class.distributionChamberElement"
+msgstr "Distribution chamber element"
+
+#: packages/nodes/src/i18n/definition-messages.ts
+msgid "node.element.class.distributionControlElement"
+msgstr "Distribution control element"
+
+#: packages/nodes/src/i18n/definition-messages.ts
+msgid "node.element.class.distributionFlowElement"
+msgstr "Distribution flow element"
+
+#: packages/nodes/src/i18n/definition-messages.ts
+msgid "node.element.class.door"
+msgstr "Door"
+
+#: packages/nodes/src/i18n/definition-messages.ts
+msgid "node.element.class.ductFitting"
+msgstr "Duct fitting"
+
+#: packages/nodes/src/i18n/definition-messages.ts
+msgid "node.element.class.ductSegment"
+msgstr "Duct segment"
+
+#: packages/nodes/src/i18n/definition-messages.ts
+msgid "node.element.class.ductSilencer"
+msgstr "Duct silencer"
+
+#: packages/nodes/src/i18n/definition-messages.ts
+msgid "node.element.class.earthworksCut"
+msgstr "Earthworks cut"
+
+#: packages/nodes/src/i18n/definition-messages.ts
+msgid "node.element.class.earthworksFill"
+msgstr "Earthworks fill"
+
+#: packages/nodes/src/i18n/definition-messages.ts
+msgid "node.element.class.electricAppliance"
+msgstr "Electric appliance"
+
+#: packages/nodes/src/i18n/definition-messages.ts
+msgid "node.element.class.electricDistributionBoard"
+msgstr "Electric distribution board"
+
+#: packages/nodes/src/i18n/definition-messages.ts
+msgid "node.element.class.electricFlowStorageDevice"
+msgstr "Electric flow storage device"
+
+#: packages/nodes/src/i18n/definition-messages.ts
+msgid "node.element.class.electricGenerator"
+msgstr "Electric generator"
+
+#: packages/nodes/src/i18n/definition-messages.ts
+msgid "node.element.class.electricMotor"
+msgstr "Electric motor"
+
+#: packages/nodes/src/i18n/definition-messages.ts
+msgid "node.element.class.electricTimeControl"
+msgstr "Electric time control"
+
+#: packages/nodes/src/i18n/definition-messages.ts
+msgid "node.element.class.energyConversionDevice"
+msgstr "Energy conversion device"
+
+#: packages/nodes/src/i18n/definition-messages.ts
+msgid "node.element.class.engine"
+msgstr "Engine"
+
+#: packages/nodes/src/i18n/definition-messages.ts
+msgid "node.element.class.evaporativeCooler"
+msgstr "Evaporative cooler"
+
+#: packages/nodes/src/i18n/definition-messages.ts
+msgid "node.element.class.evaporator"
+msgstr "Evaporator"
+
+#: packages/nodes/src/i18n/definition-messages.ts
+msgid "node.element.class.fan"
+msgstr "Fan"
+
+#: packages/nodes/src/i18n/definition-messages.ts
+msgid "node.element.class.fastener"
+msgstr "Fastener"
+
+#: packages/nodes/src/i18n/definition-messages.ts
+msgid "node.element.class.filter"
+msgstr "Filter"
+
+#: packages/nodes/src/i18n/definition-messages.ts
+msgid "node.element.class.fireSuppressionTerminal"
+msgstr "Fire suppression terminal"
+
+#: packages/nodes/src/i18n/definition-messages.ts
+msgid "node.element.class.flowController"
+msgstr "Flow controller"
+
+#: packages/nodes/src/i18n/definition-messages.ts
+msgid "node.element.class.flowFitting"
+msgstr "Flow fitting"
+
+#: packages/nodes/src/i18n/definition-messages.ts
+msgid "node.element.class.flowInstrument"
+msgstr "Flow instrument"
+
+#: packages/nodes/src/i18n/definition-messages.ts
+msgid "node.element.class.flowMeter"
+msgstr "Flow meter"
+
+#: packages/nodes/src/i18n/definition-messages.ts
+msgid "node.element.class.flowMovingDevice"
+msgstr "Flow moving device"
+
+#: packages/nodes/src/i18n/definition-messages.ts
+msgid "node.element.class.flowSegment"
+msgstr "Flow segment"
+
+#: packages/nodes/src/i18n/definition-messages.ts
+msgid "node.element.class.flowStorageDevice"
+msgstr "Flow storage device"
+
+#: packages/nodes/src/i18n/definition-messages.ts
+msgid "node.element.class.flowTerminal"
+msgstr "Flow terminal"
+
+#: packages/nodes/src/i18n/definition-messages.ts
+msgid "node.element.class.flowTreatmentDevice"
+msgstr "Flow treatment device"
+
+#: packages/nodes/src/i18n/definition-messages.ts
+msgid "node.element.class.footing"
+msgstr "Footing"
+
+#: packages/nodes/src/i18n/definition-messages.ts
+msgid "node.element.class.furnishingElement"
+msgstr "Furnishing element"
+
+#: packages/nodes/src/i18n/definition-messages.ts
+msgid "node.element.class.furniture"
+msgstr "Furniture"
+
+#: packages/nodes/src/i18n/definition-messages.ts
+msgid "node.element.class.geographicElement"
+msgstr "Geographic element"
+
+#: packages/nodes/src/i18n/definition-messages.ts
+msgid "node.element.class.heatExchanger"
+msgstr "Heat exchanger"
+
+#: packages/nodes/src/i18n/definition-messages.ts
+msgid "node.element.class.humidifier"
+msgstr "Humidifier"
+
+#: packages/nodes/src/i18n/definition-messages.ts
+msgid "node.element.class.interceptor"
+msgstr "Interceptor"
+
+#: packages/nodes/src/i18n/definition-messages.ts
+msgid "node.element.class.junctionBox"
+msgstr "Junction box"
+
+#: packages/nodes/src/i18n/definition-messages.ts
+msgid "node.element.class.kerb"
+msgstr "Kerb"
+
+#: packages/nodes/src/i18n/definition-messages.ts
+msgid "node.element.class.lamp"
+msgstr "Lamp"
+
+#: packages/nodes/src/i18n/definition-messages.ts
+msgid "node.element.class.lightFixture"
+msgstr "Light fixture"
+
+#: packages/nodes/src/i18n/definition-messages.ts
+msgid "node.element.class.liquidTerminal"
+msgstr "Liquid terminal"
+
+#: packages/nodes/src/i18n/definition-messages.ts
+msgid "node.element.class.mechanicalFastener"
+msgstr "Mechanical fastener"
+
+#: packages/nodes/src/i18n/definition-messages.ts
+msgid "node.element.class.medicalDevice"
+msgstr "Medical device"
+
+#: packages/nodes/src/i18n/definition-messages.ts
+msgid "node.element.class.member"
+msgstr "Member"
+
+#: packages/nodes/src/i18n/definition-messages.ts
+msgid "node.element.class.mobileTelecommunicationsAppliance"
+msgstr "Mobile telecommunications appliance"
+
+#: packages/nodes/src/i18n/definition-messages.ts
+msgid "node.element.class.motorConnection"
+msgstr "Motor connection"
+
+#: packages/nodes/src/i18n/definition-messages.ts
+msgid "node.element.class.openingElement"
+msgstr "Opening element"
+
+#: packages/nodes/src/i18n/definition-messages.ts
+msgid "node.element.class.outlet"
+msgstr "Outlet"
+
+#: packages/nodes/src/i18n/definition-messages.ts
+msgid "node.element.class.pavement"
+msgstr "Pavement"
+
+#: packages/nodes/src/i18n/definition-messages.ts
+msgid "node.element.class.pile"
+msgstr "Pile"
+
+#: packages/nodes/src/i18n/definition-messages.ts
+msgid "node.element.class.pipeFitting"
+msgstr "Pipe fitting"
+
+#: packages/nodes/src/i18n/definition-messages.ts
+msgid "node.element.class.pipeSegment"
+msgstr "Pipe segment"
+
+#: packages/nodes/src/i18n/definition-messages.ts
+msgid "node.element.class.plate"
+msgstr "Plate"
+
+#: packages/nodes/src/i18n/definition-messages.ts
+msgid "node.element.class.protectiveDevice"
+msgstr "Protective device"
+
+#: packages/nodes/src/i18n/definition-messages.ts
+msgid "node.element.class.protectiveDeviceTrippingUnit"
+msgstr "Protective device tripping unit"
+
+#: packages/nodes/src/i18n/definition-messages.ts
+msgid "node.element.class.pump"
+msgstr "Pump"
+
+#: packages/nodes/src/i18n/definition-messages.ts
+msgid "node.element.class.railing"
+msgstr "Railing"
+
+#: packages/nodes/src/i18n/definition-messages.ts
+msgid "node.element.class.ramp"
+msgstr "Ramp"
+
+#: packages/nodes/src/i18n/definition-messages.ts
+msgid "node.element.class.rampFlight"
+msgstr "Ramp flight"
+
+#: packages/nodes/src/i18n/definition-messages.ts
+msgid "node.element.class.reinforcingBar"
+msgstr "Reinforcing bar"
+
+#: packages/nodes/src/i18n/definition-messages.ts
+msgid "node.element.class.reinforcingMesh"
+msgstr "Reinforcing mesh"
+
+#: packages/nodes/src/i18n/definition-messages.ts
+msgid "node.element.class.roof"
+msgstr "Roof"
+
+#: packages/nodes/src/i18n/definition-messages.ts
+msgid "node.element.class.sanitaryTerminal"
+msgstr "Sanitary terminal"
+
+#: packages/nodes/src/i18n/definition-messages.ts
+msgid "node.element.class.sensor"
+msgstr "Sensor"
+
+#: packages/nodes/src/i18n/definition-messages.ts
+msgid "node.element.class.shadingDevice"
+msgstr "Shading device"
+
+#: packages/nodes/src/i18n/definition-messages.ts
+msgid "node.element.class.sign"
+msgstr "Sign"
+
+#: packages/nodes/src/i18n/definition-messages.ts
+msgid "node.element.class.signal"
+msgstr "Signal"
+
+#: packages/nodes/src/i18n/definition-messages.ts
+msgid "node.element.class.slab"
+msgstr "Slab"
+
+#: packages/nodes/src/i18n/definition-messages.ts
+msgid "node.element.class.solarDevice"
+msgstr "Solar device"
+
+#: packages/nodes/src/i18n/definition-messages.ts
+msgid "node.element.class.spaceHeater"
+msgstr "Space heater"
+
+#: packages/nodes/src/i18n/definition-messages.ts
+msgid "node.element.class.stackTerminal"
+msgstr "Stack terminal"
+
+#: packages/nodes/src/i18n/definition-messages.ts
+msgid "node.element.class.stair"
+msgstr "Stair"
+
+#: packages/nodes/src/i18n/definition-messages.ts
+msgid "node.element.class.stairFlight"
+msgstr "Stair flight"
+
+#: packages/nodes/src/i18n/definition-messages.ts
+msgid "node.element.class.switchingDevice"
+msgstr "Switching device"
+
+#: packages/nodes/src/i18n/definition-messages.ts
+msgid "node.element.class.systemFurnitureElement"
+msgstr "System furniture element"
+
+#: packages/nodes/src/i18n/definition-messages.ts
+msgid "node.element.class.tank"
+msgstr "Tank"
+
+#: packages/nodes/src/i18n/definition-messages.ts
+msgid "node.element.class.tendon"
+msgstr "Tendon"
+
+#: packages/nodes/src/i18n/definition-messages.ts
+msgid "node.element.class.tendonAnchor"
+msgstr "Tendon anchor"
+
+#: packages/nodes/src/i18n/definition-messages.ts
+msgid "node.element.class.transformer"
+msgstr "Transformer"
+
+#: packages/nodes/src/i18n/definition-messages.ts
+msgid "node.element.class.transportElement"
+msgstr "Transport element"
+
+#: packages/nodes/src/i18n/definition-messages.ts
+msgid "node.element.class.tubeBundle"
+msgstr "Tube bundle"
+
+#: packages/nodes/src/i18n/definition-messages.ts
+msgid "node.element.class.unitaryControlElement"
+msgstr "Unitary control element"
+
+#: packages/nodes/src/i18n/definition-messages.ts
+msgid "node.element.class.unitaryEquipment"
+msgstr "Unitary equipment"
+
+#: packages/nodes/src/i18n/definition-messages.ts
+msgid "node.element.class.valve"
+msgstr "Valve"
+
+#: packages/nodes/src/i18n/definition-messages.ts
+msgid "node.element.class.vehicle"
+msgstr "Vehicle"
+
+#: packages/nodes/src/i18n/definition-messages.ts
+msgid "node.element.class.vibrationIsolator"
+msgstr "Vibration isolator"
+
+#: packages/nodes/src/i18n/definition-messages.ts
+msgid "node.element.class.wall"
+msgstr "Wall"
+
+#: packages/nodes/src/i18n/definition-messages.ts
+msgid "node.element.class.wasteTerminal"
+msgstr "Waste terminal"
+
+#: packages/nodes/src/i18n/definition-messages.ts
+msgid "node.element.class.window"
+msgstr "Window"
+
+#: packages/nodes/src/i18n/definition-messages.ts
+msgid "node.element.label"
+msgstr "Element"
+
+#: packages/nodes/src/i18n/definition-messages.ts
+msgid "node.elementType.label"
+msgstr "Element type"
+
+#: packages/nodes/src/i18n/definition-messages.ts
 msgid "node.elevator.description"
 msgstr "A multi-level elevator shaft with configurable openings per level."
 
@@ -11457,6 +12097,10 @@ msgid "node.item.panel.delete"
 msgstr "Delete"
 
 #: packages/nodes/src/item/panel.tsx
+msgid "node.item.panel.depth"
+msgstr "Depth"
+
+#: packages/nodes/src/item/panel.tsx
 msgid "node.item.panel.dimensions"
 msgstr "Dimensions"
 
@@ -11465,8 +12109,12 @@ msgid "node.item.panel.duplicate"
 msgstr "Duplicate"
 
 #: packages/nodes/src/item/panel.tsx
-msgid "node.item.panel.info"
-msgstr "Info"
+msgid "node.item.panel.height"
+msgstr "Height"
+
+#: packages/nodes/src/item/panel.tsx
+msgid "node.item.panel.lockAspectRatio"
+msgstr "Lock Aspect Ratio"
 
 #: packages/nodes/src/item/panel.tsx
 msgid "node.item.panel.move"
@@ -11499,6 +12147,10 @@ msgstr "scale"
 #: packages/nodes/src/item/panel.tsx
 msgid "node.item.panel.uniformScale"
 msgstr "Uniform Scale"
+
+#: packages/nodes/src/item/panel.tsx
+msgid "node.item.panel.width"
+msgstr "Width"
 
 #: packages/nodes/src/item/panel.tsx
 msgid "node.item.panel.xyz"
@@ -12207,6 +12859,74 @@ msgstr "Style"
 #: packages/nodes/src/ridge-vent/panel.tsx
 msgid "node.ridgeVent.panel.width"
 msgstr "Width"
+
+#: packages/nodes/src/i18n/definition-messages.ts
+msgid "node.robot.description"
+msgstr "A robot standing in the building: what it is, where it stands and its rest pose."
+
+#: packages/nodes/src/i18n/definition-messages.ts
+msgid "node.robot.label"
+msgstr "Robot"
+
+#: packages/nodes/src/robot/panel.tsx
+msgid "node.robot.panel.actions"
+msgstr "Actions"
+
+#: packages/nodes/src/robot/panel.tsx
+msgid "node.robot.panel.catalog"
+msgstr "Catalog"
+
+#: packages/nodes/src/robot/panel.tsx
+msgid "node.robot.panel.delete"
+msgstr "Delete"
+
+#: packages/nodes/src/robot/panel.tsx
+msgid "node.robot.panel.duplicate"
+msgstr "Duplicate"
+
+#: packages/nodes/src/robot/panel.tsx
+msgid "node.robot.panel.embodiment"
+msgstr "Embodiment"
+
+#: packages/nodes/src/robot/panel.tsx
+msgid "node.robot.panel.entry"
+msgstr "Entry"
+
+#: packages/nodes/src/robot/panel.tsx
+msgid "node.robot.panel.facing"
+msgstr "Facing"
+
+#: packages/nodes/src/robot/panel.tsx
+msgid "node.robot.panel.move"
+msgstr "Move"
+
+#: packages/nodes/src/robot/panel.tsx
+msgid "node.robot.panel.noJoints"
+msgstr "No joint to pose."
+
+#: packages/nodes/src/robot/panel.tsx
+msgid "node.robot.panel.position"
+msgstr "Position"
+
+#: packages/nodes/src/robot/panel.tsx
+msgid "node.robot.panel.resetPose"
+msgstr "Reset pose"
+
+#: packages/nodes/src/robot/panel.tsx
+msgid "node.robot.panel.restPose"
+msgstr "Rest pose"
+
+#: packages/nodes/src/robot/panel.tsx
+msgid "node.robot.panel.robot"
+msgstr "Robot"
+
+#: packages/nodes/src/robot/panel.tsx
+msgid "node.robot.panel.robotSection"
+msgstr "What it is"
+
+#: packages/nodes/src/robot/panel.tsx
+msgid "node.robot.panel.yaw"
+msgstr "Yaw"
 
 #: packages/nodes/src/i18n/definition-messages.ts
 msgid "node.rock.description"

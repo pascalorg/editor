@@ -1,6 +1,7 @@
 {
   "$schema": "https://v2-8-1.turborepo.dev/schema.json",
   "ui": "tui",
+  "globalEnv": ["PASCAL_BLENDER"],
   "tasks": {
     "build": {
       "dependsOn": ["^build"],
@@ -44,6 +45,24 @@
     },
     "@pascal-app/nodes#test": {
       "dependsOn": ["build"],
+      "outputs": []
+    },
+    "@pascal-app/ifc-converter#test": {
+      "dependsOn": ["^build", "@pascal-app/nodes#build"],
+      "outputs": []
+    },
+    "//#test:i18n-scripts": {
+      "dependsOn": ["@pascal-app/core#build"],
+      "inputs": [
+        "scripts/i18n*.ts",
+        "lingui.config.ts",
+        "i18n/**",
+        "packages/core/src/i18n/**",
+        "packages/editor/package.json",
+        "packages/editor/src/index.tsx",
+        "packages/editor/src/i18n/**",
+        "packages/nodes/src/index.ts"
+      ],
       "outputs": []
     },
     "dev": {

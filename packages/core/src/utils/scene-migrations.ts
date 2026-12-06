@@ -10,6 +10,7 @@ export {
   type SceneStructureResult,
   type StructureIdFactory,
 } from '../lib/structure-reconcile'
+export { migrateElementShape } from './element-shape-migration'
 export { ensureSceneOpenings } from './ensure-scene-openings'
 export { migrateFloorOpeningNodes } from './floor-opening-migration'
 export {

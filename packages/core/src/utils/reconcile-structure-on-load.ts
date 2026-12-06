@@ -293,7 +293,7 @@ function reconcileStructureOnView(
     const { legacyRoomMigrationPending: _pending, ...metadata } = level.metadata
     nodes = { ...nodes, [level.id]: { ...level, metadata } }
   }
-  const followed = migrateFootprintFollowing(nodes)
+  const followed = migrateFootprintFollowing(nodes, legacyNodes as Record<string, AnyNode>)
   // Walls that now follow the storey plane reach the ceilings, which stop at their faces.
   if (followed !== nodes)
     nodes = reconcileStructureWithStableIds({ nodes: followed }).nodes as Record<string, AnyNode>

@@ -55,7 +55,7 @@ describe('roof-segment floor-plan resize affordance', () => {
 
     session.apply({ planPoint: [14, 20], modifiers })
 
-    expect(useScene.getState().nodes[segment.id]).toBe(segment)
+    expect(useScene.getState().nodes[segment.id]).toEqual(segment)
     expect(useLiveNodeOverrides.getState().get(segment.id as AnyNodeId)).toMatchObject({
       width: 8,
       depth: 8,
@@ -88,7 +88,7 @@ for (const depth of [6, 1])
       barrelRise: Math.min(1, depth / 2),
       position: [10, 0, 20 + (depth - 4) / 2],
     })
-    expect(useScene.getState().nodes[node.id]).toBe(node)
+    expect(useScene.getState().nodes[node.id]).toEqual(node)
     session.commit?.()
     expect(useScene.getState().nodes[node.id]).toMatchObject({
       depth,

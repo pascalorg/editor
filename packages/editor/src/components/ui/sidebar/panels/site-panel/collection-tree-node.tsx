@@ -6,7 +6,7 @@ import {
   findLevelAncestorId,
   type LevelNode,
   resolveBuildingForLevel,
-  useScene, usePascalI18n,
+  useScene, useSceneNodeSelector, usePascalI18n,
 } from '@pascal-app/core'
 import { useViewer } from '@pascal-app/viewer'
 import { Layers, Trash2 } from 'lucide-react'
@@ -35,9 +35,10 @@ function levelSwitchFor(nodeIds: readonly AnyNodeId[], nodes: Record<AnyNodeId, 
 
 /** Members still in the scene; a collection can outlive some of its elements. */
 function useLiveMembers(collectionId: CollectionId) {
-  return useScene(
-    useShallow((s) =>
-      (s.collections[collectionId]?.nodeIds ?? []).filter((id) => s.nodes[id] !== undefined),
+  const memberIds = useScene(useShallow((s) => s.collections[collectionId]?.nodeIds ?? []))
+  return useSceneNodeSelector(
+    useShallow((nodes) =>
+      memberIds.filter((id) => nodes[id] !== undefined),
     ),
   )
 }

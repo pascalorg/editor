@@ -4,6 +4,8 @@ import {
   CeilingNode,
   clearSceneHistory,
   LevelNode,
+  SceneMaterial,
+  toSceneMaterialRef,
   useScene,
   ZoneNode,
 } from '@pascal-app/core'
@@ -97,7 +99,7 @@ test('an automatic ceiling repaints and erases its room region, one undo step ea
       materials: useScene.getState().materials,
       node: auto,
       role: 'region:patch',
-      nodes: {},
+      nodes: useScene.getState().nodes,
     }),
   ).toEqual({
     material: undefined,
@@ -111,6 +113,31 @@ test('an automatic ceiling repaints and erases its room region, one undo step ea
   expect((current(zone.id) as ZoneNode).ceiling?.regions).toHaveLength(1)
 })
 
+test("a room region's finish reads from the scene and palette it is handed, not the editor's", () => {
+  const handed = SceneMaterial.parse({
+    id: 'mat_ceiling_handed',
+    name: 'Handed',
+    material: { properties: { color: '#ff0000' } },
+  })
+  useScene.setState({
+    materials: { [handed.id]: { ...handed, material: { properties: { color: '#0000ff' } } } },
+  })
+  const branch = ZoneNode.parse({
+    ...zone,
+    ceiling: {
+      regions: [{ id: 'patch', polygon: square(0, 0, 2), finish: toSceneMaterialRef(handed.id) }],
+    },
+  })
+  expect(
+    ceilingPaint.getEffectiveMaterial!({
+      materials: { [handed.id]: handed },
+      node: auto,
+      role: 'region:patch',
+      nodes: { [level.id]: level, [branch.id]: branch, [auto.id]: auto },
+    })?.material?.properties?.color,
+  ).toBe('#ff0000')
+})
+
 test('erasing the surface resets a whole-painted ceiling; its regions stay', () => {
   paint(auto, 'surface')
   expect((current(auto.id) as CeilingNode).slots?.surface).toBeUndefined()
@@ -122,7 +149,7 @@ test('a manual ceiling keeps its regions on itself', () => {
   expect((current(manual.id) as CeilingNode).regions?.[0]?.finish).toBe('library:red')
   paint(current(manual.id), 'region:own')
   expect((current(manual.id) as CeilingNode).regions).toBeUndefined()
-  expect(current(zone.id)).toBe(zone)
+  expect(current(zone.id)).toEqual(zone)
 })
 
 test('the hover preview swaps exactly the region mesh; erase shows the ceiling under it', () => {

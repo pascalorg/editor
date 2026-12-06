@@ -14,6 +14,7 @@ import {
   type TranslationProvider,
   validateTranslation,
 } from './i18n'
+import { TARGET_LOCALES } from './i18n-locales'
 import { hasNodeDefinitions } from './i18n-node-messages'
 
 test('AI review notes cannot inject physical PO lines', () => {
@@ -47,7 +48,7 @@ test('PO output is stable when an unrelated source line is added', async () => {
   expect(await serialize(10)).toBe(await serialize(11))
 })
 
-const TARGETS = ['zh-CN', 'fr', 'es', 'ja'] as const
+const TARGETS = TARGET_LOCALES
 const SAMPLE = `export const messages = [
   /* i18n */ { id: 'viewer.camera.topView', message: 'Top view' },
   /* i18n */ { id: 'editor.buildPanel.advanced', message: 'Advanced' },
@@ -68,6 +69,8 @@ function catalogProject(): string {
       "include: ['packages/editor/src', 'packages/viewer/src']",
     ),
   )
+  mkdirSync(join(root, 'scripts'))
+  cpSync('scripts/i18n-locales.ts', join(root, 'scripts/i18n-locales.ts'))
   mkdirSync(join(root, 'i18n'))
   cpSync('i18n/glossary.json', join(root, 'i18n/glossary.json'))
   mkdirSync(join(root, 'packages/editor/src'), { recursive: true })
@@ -201,6 +204,121 @@ test('rich-text validation preserves attributed and self-closing tags', () => {
   expect(validateTranslation('Save <icon name="disk" />', 'Enregistrer', 'fr')).toContain(
     'rich-text tags differ from English',
   )
+})
+
+test('rich-text validation catches renumbered numbered tags, broken nesting, and stricter HTML/comment tags', () => {
+  // Valid numbered tags and valid sibling reorder pass.
+  expect(validateTranslation('<0>Open</0> <1>docs</1>', '<1>docs</1> <0>Ouvrir</0>', 'fr')).toEqual(
+    [],
+  )
+  // Math comparison with space is not mistaken for a tag.
+  expect(validateTranslation('Width < 5 m', 'Largeur < 5 m', 'fr')).toEqual([])
+
+  // Renumbered tags fail.
+  expect(validateTranslation('<0>Open</0>', '<1>Ouvrir</1>', 'fr')).toContain(
+    'rich-text tags differ from English',
+  )
+
+  // Broken nesting fails even when the sorted tag set matches English.
+  expect(validateTranslation('<0><1>Open</1></0>', '<0><1>Ouvrir</0></1>', 'fr')).toContain(
+    'broken rich-text tag nesting',
+  )
+  expect(validateTranslation('<0>Open</0>', '</0>Ouvrir<0>', 'fr')).toContain(
+    'broken rich-text tag nesting',
+  )
+  expect(
+    validateTranslation(
+      '<a href="/docs"><b>Open</b></a>',
+      '<a href="/docs"><b>Ouvrir</a></b>',
+      'fr',
+    ),
+  ).toContain('broken rich-text tag nesting')
+
+  // Stricter tag check catches slash-separated HTML tags, comments, and unclosed tags.
+  for (const injected of [
+    'Ouvrir <img/src=x onerror=alert(1)>',
+    'Ouvrir <svg/onload=alert(1)>',
+    'Ouvrir <!-- injected -->',
+    'Ouvrir <img/src=x',
+  ]) {
+    expect(validateTranslation('Open', injected, 'fr')).toContain(
+      'rich-text tags differ from English',
+    )
+  }
+})
+
+test('ICU select validation catches removed branches and missing other branches', () => {
+  const english = '{gender, select, male {He} female {She} other {They}}'
+
+  expect(
+    validateTranslation(english, '{gender, select, male {Il} female {Elle} other {Ils}}', 'fr'),
+  ).toEqual([])
+  expect(validateTranslation(english, '{gender, select, male {Il} other {Ils}}', 'fr')).toContain(
+    'select selector "gender" is missing branch "female"',
+  )
+  expect(validateTranslation(english, '{gender, select, male {Il} female {Elle}}', 'fr')).toContain(
+    'select selector "gender" is missing branch "other"',
+  )
+  expect(
+    validateTranslation(
+      '{gender, select, male {He} female {She}}',
+      '{gender, select, male {Il} female {Elle}}',
+      'fr',
+    ),
+  ).toContain('select selector "gender" is missing "other"')
+  expect(
+    validateTranslation(
+      '{count, plural, one {# item} other {# items}}',
+      '{count, plural, one {# élément}}',
+      'fr',
+    ),
+  ).toContain('plural selector "count" is missing "other"')
+})
+
+test('ICU select validation compares every occurrence when a selector variable repeats', () => {
+  const english =
+    '{role, select, admin {Admin} editor {Editor} other {Member}} ({role, select, guest {Guest} other {User}})'
+
+  // Dropping a branch from the first occurrence must still fail even when the second occurrence is intact.
+  expect(
+    validateTranslation(
+      english,
+      '{role, select, editor {Éditeur} other {Membre}} ({role, select, guest {Invité} other {Utilisateur}})',
+      'fr',
+    ),
+  ).toContain('select selector "role" is missing branch "admin"')
+
+  // Dropping "other" from an earlier occurrence must also fail.
+  expect(
+    validateTranslation(
+      english,
+      '{role, select, admin {Admin} editor {Éditeur}} ({role, select, guest {Invité} other {Utilisateur}})',
+      'fr',
+    ),
+  ).toContain('select selector "role" is missing "other"')
+
+  // Reordering the two select clauses in a translation remains valid when every occurrence keeps its branches.
+  expect(
+    validateTranslation(
+      english,
+      '({role, select, guest {Invité} other {Utilisateur}}) {role, select, admin {Admin} editor {Éditeur} other {Membre}}',
+      'fr',
+    ),
+  ).toEqual([])
+
+  // Removing one of the duplicate select expressions altogether must fail.
+  expect(
+    validateTranslation(
+      english,
+      '{role, select, admin {Admin} editor {Éditeur} other {Membre}}',
+      'fr',
+    ),
+  ).toContain('select selector "role" is missing or changed')
+
+  // Duplicate occurrences on an extra selector not in English still require "other" on every occurrence.
+  expect(
+    validateTranslation('Hello', '{extra, select, a {A}} {extra, select, b {B} other {O}}', 'fr'),
+  ).toContain('select selector "extra" is missing "other"')
 })
 
 test('source drift fails checking, then extraction updates English and flags translations', () => {

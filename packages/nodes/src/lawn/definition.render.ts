@@ -1,4 +1,4 @@
-import { LawnNode } from '@pascal-app/core'
+import { LawnNode, storedPlacementFrame } from '@pascal-app/core'
 import type { NodeRenderDefinition } from '../definition-contributions'
 import { buildLawnBakeGeometry } from './bake-geometry'
 import { buildLawnFloorplan } from './floorplan'
@@ -10,6 +10,7 @@ export const lawnRenderDefinition: NodeRenderDefinition<typeof LawnNode> & { kin
   extensions: { 'pascal:viewer': { family: 'site' } },
   schemaVersion: 1,
   schema: LawnNode,
+  frame: storedPlacementFrame,
   category: 'site',
   defaults: () => {
     const {

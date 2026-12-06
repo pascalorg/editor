@@ -1,6 +1,6 @@
 'use client'
 
-import { type SpawnNode, useScene, usePascalI18n } from '@pascal-app/core'
+import { type SpawnNode, useSceneNodeSelector, usePascalI18n } from '@pascal-app/core'
 import { useViewer } from '@pascal-app/viewer'
 import Image from 'next/image'
 import { memo, useCallback, useState } from 'react'
@@ -22,7 +22,7 @@ export const SpawnTreeNode = memo(function SpawnTreeNode({
 }: SpawnTreeNodeProps) {
   const i18n = usePascalI18n()
   const [isEditing, setIsEditing] = useState(false)
-  const isVisible = useScene((s) => s.nodes[nodeId]?.visible !== false)
+  const isVisible = useSceneNodeSelector((nodes) => nodes[nodeId]?.visible !== false)
   const isSelected = useViewer((state) => state.selection.selectedIds.includes(nodeId))
   const isHovered = useViewer((state) => state.hoveredId === nodeId)
   const setSelection = useViewer((state) => state.setSelection)

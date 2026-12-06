@@ -45,7 +45,7 @@ test('frame paint resolves through the wall proxy, previews only the frame, and 
   expect(mesh.material[0]).not.toBe(original[0])
   expect(mesh.material[1]).toBe(original[1])
   expect(mesh.material[2]).toBe(original[2])
-  expect(useScene.getState().nodes[wall.id]).toBe(wall)
+  expect(useScene.getState().nodes[wall.id]).toEqual(wall)
   restore?.()
   expect(mesh.material).toBe(original)
   wallPaint.commit?.({ node: wall, role: role!, material: undefined, materialPreset })

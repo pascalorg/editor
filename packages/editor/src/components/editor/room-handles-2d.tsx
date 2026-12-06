@@ -9,6 +9,7 @@ import {
   type Point,
   roomDrawnFloor,
   useScene,
+  useSceneNodeSelector,
 } from '@pascal-app/core'
 import { MEASUREMENT_FLOORPLAN_COLOR, useViewer } from '@pascal-app/viewer'
 import { FloorplanGeometryRenderer } from '@pascal-app/viewer/ui'
@@ -397,12 +398,12 @@ export function useSelectionDimensionNodes(): readonly AnyNode[] {
   const dragging = useRoomHandleDrag((s) => s.drag !== null)
   const shown = useFloorplanAnnotationVisibility((s) => s.showDimensions)
   const active = enabled && idle && !dragging && shown
-  return useScene(
-    useShallow((s) => {
+  return useSceneNodeSelector(
+    useShallow((nodes) => {
       if (!active) return NO_NODES
       const found: AnyNode[] = []
       for (const id of selectedIds) {
-        const node = s.nodes[id as AnyNodeId]
+        const node = nodes[id as AnyNodeId]
         if (!node || !selectionDimensionsOf(node)) continue
         if (found.length && node.parentId !== found[0]!.parentId) continue
         found.push(node)

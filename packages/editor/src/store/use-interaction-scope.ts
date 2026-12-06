@@ -18,6 +18,7 @@ import { useRef } from 'react'
 import { create } from 'zustand'
 import { useShallow } from 'zustand/react/shallow'
 import { discardFreshPlacementSubtree } from '../lib/fresh-planar-placement'
+import { type EditorInputKind, markGestureBegin, markGestureEnd } from '../lib/input-marks'
 import {
   type ActiveInteractionScope,
   controlPointReshapeInfo,
@@ -121,6 +122,25 @@ function commitScopePerfAction(): void {
   scopePerfActionId = null
 }
 
+// Field telemetry (see `input-marks`). A gesture is a scope whose preview
+// follows the pointer; drafting and mesh editing are long-lived modes.
+function isGestureScope(scope: InteractionScope): boolean {
+  return (
+    scope.kind === 'moving' ||
+    scope.kind === 'placing' ||
+    scope.kind === 'reshaping' ||
+    scope.kind === 'handle-drag'
+  )
+}
+
+// What a gesture's end is called, where the end is where its edit lands. A
+// placing scope can outlive its placements, which are noted where they commit.
+function gestureEndKind(scope: InteractionScope): EditorInputKind | null {
+  if (scope.kind === 'moving') return 'move'
+  if (scope.kind === 'reshaping' || scope.kind === 'handle-drag') return 'other'
+  return null
+}
+
 const useInteractionScope = create<InteractionScopeState>((set, get) => ({
   scope: IDLE_SCOPE,
   gesture: null,
@@ -172,6 +192,7 @@ const useInteractionScope = create<InteractionScopeState>((set, get) => ({
       return
     }
     beginScopePerfAction(scope)
+    markGestureBegin(isGestureScope(scope))
     set({
       scope,
       gesture: {},
@@ -187,8 +208,10 @@ const useInteractionScope = create<InteractionScopeState>((set, get) => ({
       return { scope: { ...state.scope, ...patch } as InteractionScope }
     }),
   end: () => {
-    if (get().scope.kind === 'idle') return
+    const scope = get().scope
+    if (scope.kind === 'idle') return
     commitScopePerfAction()
+    markGestureEnd(gestureEndKind(scope))
     set({ scope: IDLE_SCOPE, gesture: null, ownedSubtree: null, pendingSubtree: null })
   },
   endIf: (match) => {
@@ -196,6 +219,7 @@ const useInteractionScope = create<InteractionScopeState>((set, get) => ({
     if (scope.kind === 'idle') return
     if (match(scope)) {
       commitScopePerfAction()
+      markGestureEnd(gestureEndKind(scope))
       set({ scope: IDLE_SCOPE, gesture: null, ownedSubtree: null, pendingSubtree: null })
     }
   },

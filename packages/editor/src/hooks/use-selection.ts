@@ -1,7 +1,7 @@
 'use client'
 
 import type { AnyNode, AnyNodeId } from '@pascal-app/core'
-import { useScene } from '@pascal-app/core'
+import { useNodes } from '@pascal-app/core'
 import { useViewer } from '@pascal-app/viewer'
 
 /**
@@ -45,12 +45,9 @@ export type Selection = {
  */
 export function useSelection(): Selection {
   const selection = useViewer((s) => s.selection)
-  const nodes = useScene((s) => s.nodes)
 
   const selectedIds = selection.selectedIds as AnyNodeId[]
-  const selectedNodes = selectedIds
-    .map((id) => nodes[id])
-    .filter((n): n is AnyNode => n !== undefined)
+  const selectedNodes = useNodes(selectedIds).filter((n): n is AnyNode => n !== undefined)
   const selectedNode = selectedNodes.length === 1 ? (selectedNodes[0] ?? null) : null
 
   return {

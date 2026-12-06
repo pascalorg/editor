@@ -11,7 +11,9 @@ import {
   usePascalI18n,
   useScene,
 } from '@pascal-app/core'
+import { timeSpan } from '@pascal-app/viewer'
 import { useState } from 'react'
+import { beginPaintMark, endPaintMark } from '../../../lib/input-marks'
 import { materialSwatchStyle } from '../../../lib/material-swatch-style'
 import { Popover, PopoverContent, PopoverTrigger } from '@pascal-app/viewer/ui'
 import { MaterialPicker } from './material-picker'
@@ -60,8 +62,12 @@ export function paintSurface(node: AnyNode, role: string, materialPreset: string
   const paint = nodeRegistry.get(node.type)?.capabilities?.paint
   if (!paint) return
   const args = { node, role, material: undefined, materialPreset }
-  if (paint.commit) paint.commit(args)
-  else useScene.getState().updateNode(node.id, paint.buildPatch(args) as Partial<AnyNode>)
+  const mark = beginPaintMark(node.type)
+  timeSpan('store-commit', () => {
+    if (paint.commit) paint.commit(args)
+    else useScene.getState().updateNode(node.id, paint.buildPatch(args) as Partial<AnyNode>)
+  })
+  endPaintMark(mark)
 }
 
 /**

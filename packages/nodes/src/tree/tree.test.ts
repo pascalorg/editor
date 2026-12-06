@@ -331,7 +331,7 @@ describe('tree editing', () => {
     const session = createTreeMoveSession({ node, nodes: useScene.getState().nodes })
     session.apply({ planPoint: [0, 0], modifiers })
     session.apply({ planPoint: [2, 3], modifiers })
-    expect(useScene.getState().nodes[node.id]).toBe(node)
+    expect(useScene.getState().nodes[node.id]).toEqual(node)
     expect(useLiveNodeOverrides.getState().get(node.id)).toMatchObject({ position: [10, 0, 10] })
     clearTreeMovePreview(node.id)
     expect(useLiveNodeOverrides.getState().get(node.id)).toBeUndefined()
@@ -404,7 +404,7 @@ describe('tree editing', () => {
     const before = useScene.getState().nodes
     session.commit?.()
     expect(useScene.getState().nodes).toBe(before)
-    expect(useScene.getState().nodes[node.id]).toBe(node)
+    expect(useScene.getState().nodes[node.id]).toEqual(node)
   })
 
   test('plan movement converts a translated, rotated building cursor to Site metres', () => {

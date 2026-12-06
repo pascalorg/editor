@@ -1,5 +1,6 @@
 import type { AnyNode, AnyNodeId, Collection } from '../schema'
 import type { SceneSnapshot } from '../store/history-control'
+import { readSceneNodeField } from '../store/scene-annotations'
 import {
   nextSceneOperationState,
   type SceneCollectionPatch,
@@ -46,7 +47,7 @@ type Doc = SceneSnapshot
 
 const nodeOf = (doc: Doc, id: string) => doc.nodes[id as AnyNodeId] as AnyNode | undefined
 const fieldOf = (node: AnyNode | undefined, field: string) =>
-  node ? (node as Record<string, unknown>)[field] : undefined
+  node ? readSceneNodeField(node as Record<string, unknown>, field) : undefined
 
 /** Ids of nodes that differ between two documents (created, deleted or changed). */
 function changedNodeIds(base: Doc, current: Doc): string[] {

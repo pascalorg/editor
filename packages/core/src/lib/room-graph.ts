@@ -696,6 +696,7 @@ function nearMissJunctions(
   boundaries: readonly BoundaryNode[],
   bodyJoints: boolean,
   diagnostics?: OpenWallEnd[],
+  preSampled?: readonly SampledBoundary[],
 ) {
   const reachOf = (a: BoundaryNode, b: BoundaryNode) =>
     bodyJoints ? junctionReach(a, b) : WALL_JUNCTION_TOLERANCE
@@ -707,7 +708,7 @@ function nearMissJunctions(
     boundaryIds: Set<string>
     state: 'joined' | 'loose'
   }
-  const sampled = boundaries.map(sampleBoundary)
+  const sampled = preSampled ?? boundaries.map(sampleBoundary)
   const byId = new Map<string, SampledBoundary>(sampled.map((item) => [item.boundary.id, item]))
   const near = spatialIndex(sampled, (item) => item.box)
   const groups = new Map<string, Group>()
@@ -979,6 +980,68 @@ export function detectOpenWallEnds(
   ].sort((a, b) => a.wallId.localeCompare(b.wallId) || a.end.localeCompare(b.end))
 }
 
+const COMPONENT_ROOMS_CACHE_LIMIT = 512
+const componentRoomsCache = new Map<string, readonly ExtractedRoom[]>()
+
+function boxesOverlap(a: Box, b: Box, margin = 0) {
+  return (
+    a.minX <= b.maxX + margin &&
+    b.minX <= a.maxX + margin &&
+    a.minY <= b.maxY + margin &&
+    b.minY <= a.maxY + margin
+  )
+}
+
+function sampledBoundariesTouch(left: SampledBoundary, right: SampledBoundary): boolean {
+  const reach = Math.max(WALL_JUNCTION_TOLERANCE, junctionReach(left.boundary, right.boundary))
+  if (!boxesOverlap(left.box, right.box, reach)) return false
+  const touchesPolyline = (points: Point2D[], other: Point2D[]) => {
+    const endpoints =
+      points.length > 1
+        ? [points[0]!, points[points.length - 1]!]
+        : points.length
+          ? [points[0]!]
+          : []
+    for (const endpoint of endpoints) {
+      for (let i = 0; i < other.length - 1; i += 1) {
+        if (segmentProjection(endpoint, other[i]!, other[i + 1]!).distance <= reach) return true
+      }
+    }
+    return false
+  }
+  return (
+    touchesPolyline(left.points, right.points) ||
+    touchesPolyline(right.points, left.points) ||
+    sampledCross(left, right)
+  )
+}
+
+function componentGeometrySignature(
+  items: readonly SampledBoundary[],
+  includeHoles: boolean,
+): string {
+  let signature = includeHoles ? 'H:' : 'N:'
+  for (const { boundary } of items) {
+    if (boundary.type === 'wall') {
+      signature += `${boundary.id},w,${boundary.start[0]},${boundary.start[1]},${boundary.end[0]},${boundary.end[1]},${boundary.curveOffset ?? 0},${boundary.thickness ?? ''},${boundary.justification ?? ''};`
+    } else {
+      signature += `${boundary.id},s,${boundary.start[0]},${boundary.start[1]},${boundary.end[0]},${boundary.end[1]};`
+    }
+  }
+  return signature
+}
+
+function extractRoomsFromSortedSampled(
+  walls: BoundaryNode[],
+  sampled: SampledBoundary[],
+  options: { includeHoles?: boolean },
+): ExtractedRoom[] {
+  const joined = extractRoomGraph(walls, options, true, false, sampled)
+  if (!joined.bodyJoints) return joined.rooms
+  const plain = extractRoomGraph(walls, options, false, false, sampled, joined.plainJunctions).rooms
+  return keepPlainRoomsWhereLost(plain, joined.rooms)
+}
+
 /**
  * Rooms enclosed by walls and separators. Joints where drawn wall bodies touch (thick
  * walls, ends inside another wall's body) only ever add or split rooms: wherever they
@@ -987,28 +1050,206 @@ export function detectOpenWallEnds(
  */
 export function extractRooms(
   boundaries: BoundaryNode[],
-  options: { includeHoles?: boolean } = {},
+  options: { includeHoles?: boolean; bypassCache?: boolean } = {},
 ): ExtractedRoom[] {
-  boundaries = boundaries.filter((boundary) => boundary.metadata?.roomBoundary !== false)
-  const joined = extractRoomGraph(boundaries, options, true)
-  if (!joined.bodyJoints) return joined.rooms
-  const plain = extractRoomGraph(boundaries, options, false).rooms
-  return keepPlainRoomsWhereLost(plain, joined.rooms)
+  const filtered = boundaries.filter((boundary) => boundary.metadata?.roomBoundary !== false)
+  if (filtered.length < 3) return []
+  const ordered = [...filtered].sort((a, b) => a.id.localeCompare(b.id))
+  const sampled = ordered.map(sampleBoundary)
+  if (options.bypassCache) {
+    return extractRoomsFromSortedSampled(ordered, sampled, options)
+  }
+
+  const includeHoles = options.includeHoles !== false
+  const n = sampled.length
+  const parent = new Int32Array(n)
+  for (let i = 0; i < n; i += 1) parent[i] = i
+  const find = (i: number): number => {
+    let root = i
+    while (parent[root] !== root) root = parent[root]!
+    let cur = i
+    while (cur !== root) {
+      const next = parent[cur]!
+      parent[cur] = root
+      cur = next
+    }
+    return root
+  }
+  const unite = (a: number, b: number) => {
+    const ra = find(a)
+    const rb = find(b)
+    if (ra !== rb) parent[ra] = rb
+  }
+
+  const indexOf = new Map<SampledBoundary, number>()
+  for (let i = 0; i < n; i += 1) indexOf.set(sampled[i]!, i)
+  const near = spatialIndex(sampled, (item) => item.box)
+  const queryMargin = Math.max(WALL_JUNCTION_TOLERANCE, TEE_REACH) + 0.02
+  for (let i = 0; i < n; i += 1) {
+    const left = sampled[i]!
+    for (const right of near(left.box, queryMargin)) {
+      const j = indexOf.get(right)!
+      if (j <= i || find(i) === find(j)) continue
+      if (sampledBoundariesTouch(left, right)) unite(i, j)
+    }
+  }
+
+  const byRoot = new Map<number, { items: SampledBoundary[]; box: Box }>()
+  for (let i = 0; i < n; i += 1) {
+    const r = find(i)
+    const item = sampled[i]!
+    const entry = byRoot.get(r)
+    if (entry) {
+      entry.items.push(item)
+      entry.box.minX = Math.min(entry.box.minX, item.box.minX)
+      entry.box.minY = Math.min(entry.box.minY, item.box.minY)
+      entry.box.maxX = Math.max(entry.box.maxX, item.box.maxX)
+      entry.box.maxY = Math.max(entry.box.maxY, item.box.maxY)
+    } else {
+      byRoot.set(r, { items: [item], box: { ...item.box } })
+    }
+  }
+
+  let components = [...byRoot.values()]
+  if (includeHoles && components.length > 1) {
+    const m = components.length
+    const compParent = new Int32Array(m)
+    const compBoxes: Box[] = components.map((c) => ({ ...c.box }))
+    for (let i = 0; i < m; i += 1) compParent[i] = i
+    const findComp = (i: number): number => {
+      while (compParent[i] !== i) {
+        compParent[i] = compParent[compParent[i]!]!
+        i = compParent[i]!
+      }
+      return i
+    }
+    let merged = true
+    while (merged) {
+      merged = false
+      const activeRoots: number[] = []
+      for (let i = 0; i < m; i += 1) if (findComp(i) === i) activeRoots.push(i)
+      for (let a = 0; a < activeRoots.length; a += 1) {
+        const ra = findComp(activeRoots[a]!)
+        const boxA = compBoxes[ra]!
+        for (let b = a + 1; b < activeRoots.length; b += 1) {
+          const rb = findComp(activeRoots[b]!)
+          if (ra === rb) continue
+          const boxB = compBoxes[rb]!
+          if (!boxesOverlap(boxA, boxB, 0)) continue
+          compParent[rb] = ra
+          boxA.minX = Math.min(boxA.minX, boxB.minX)
+          boxA.minY = Math.min(boxA.minY, boxB.minY)
+          boxA.maxX = Math.max(boxA.maxX, boxB.maxX)
+          boxA.maxY = Math.max(boxA.maxY, boxB.maxY)
+          merged = true
+        }
+      }
+    }
+    const grouped = new Map<number, SampledBoundary[]>()
+    for (let i = 0; i < m; i += 1) {
+      const r = findComp(i)
+      const list = grouped.get(r) ?? []
+      list.push(...components[i]!.items)
+      grouped.set(r, list)
+    }
+    components = [...grouped.values()].map((items) => {
+      items.sort((a, b) => a.boundary.id.localeCompare(b.boundary.id))
+      return { items, box: items[0]!.box }
+    })
+  }
+
+  const rooms: ExtractedRoom[] = []
+  let populatedComponents = 0
+  for (const { items } of components) {
+    if (items.length < 3) continue
+    const signature = componentGeometrySignature(items, includeHoles)
+    let componentRooms = componentRoomsCache.get(signature)
+    if (componentRooms) {
+      componentRoomsCache.delete(signature)
+      componentRoomsCache.set(signature, componentRooms)
+    } else {
+      componentRooms = extractRoomsFromSortedSampled(
+        items.map((item) => item.boundary),
+        items,
+        options,
+      )
+      componentRoomsCache.set(signature, componentRooms)
+      if (componentRoomsCache.size > COMPONENT_ROOMS_CACHE_LIMIT) {
+        componentRoomsCache.delete(componentRoomsCache.keys().next().value!)
+      }
+    }
+    if (componentRooms.length > 0) {
+      populatedComponents += 1
+      for (const room of componentRooms) rooms.push(room)
+    }
+  }
+  if (populatedComponents > 1) {
+    rooms.sort((a, b) => Math.abs(polygonArea(b.polygon)) - Math.abs(polygonArea(a.polygon)))
+  }
+  return rooms
 }
 
 function roomArea(rooms: readonly ExtractedRoom[]) {
   return rooms.map((room) => ({ outer: room.referencePolygon, holes: room.holes }))
 }
 
+function roomIdentitySignature(room: ExtractedRoom): string {
+  if (!room.holes.length) return room.id
+  return `${room.id}|${room.holes.map((hole) => polygonSignature(hole.map(pointFromTuple))).join('|')}`
+}
+
+function ringBox(ring: readonly [number, number][]): Box {
+  let minX = Number.POSITIVE_INFINITY
+  let minY = Number.POSITIVE_INFINITY
+  let maxX = Number.NEGATIVE_INFINITY
+  let maxY = Number.NEGATIVE_INFINITY
+  for (const [x, y] of ring) {
+    if (x < minX) minX = x
+    if (y < minY) minY = y
+    if (x > maxX) maxX = x
+    if (y > maxY) maxY = y
+  }
+  return { minX, minY, maxX, maxY }
+}
+
 /** Joints may split rooms or close new ones, never shrink or merge the plain ones. */
 function losesRooms(group: { plain: ExtractedRoom[]; joined: ExtractedRoom[] }) {
   try {
-    const plain = roomArea(group.plain)
-    const joined = roomArea(group.joined)
-    if (area(difference(union(plain), union(joined))) > 0.01) return true
-    return joined.some(
-      (room) => plain.filter((other) => area(intersection(room, other)) > 0.2).length > 1,
-    )
+    const joinedBySig = new Set(group.joined.map(roomIdentitySignature))
+    const plainBoxes = group.plain.map((room) => ringBox(room.referencePolygon))
+    const joinedBoxes = group.joined.map((room) => ringBox(room.referencePolygon))
+    const plainPolys = roomArea(group.plain)
+    const joinedPolys = roomArea(group.joined)
+
+    const plainOnlyIndices: number[] = []
+    for (let i = 0; i < group.plain.length; i += 1) {
+      if (!joinedBySig.has(roomIdentitySignature(group.plain[i]!))) plainOnlyIndices.push(i)
+    }
+    if (plainOnlyIndices.length > 0) {
+      const plainOnlyPolys = plainOnlyIndices.map((i) => plainPolys[i]!)
+      const joinedNearPolys: typeof joinedPolys = []
+      for (let j = 0; j < group.joined.length; j += 1) {
+        const jBox = joinedBoxes[j]!
+        if (plainOnlyIndices.some((i) => boxesOverlap(plainBoxes[i]!, jBox, 1e-6))) {
+          joinedNearPolys.push(joinedPolys[j]!)
+        }
+      }
+      if (area(difference(union(plainOnlyPolys), union(joinedNearPolys))) > 0.01) return true
+    }
+
+    for (let j = 0; j < group.joined.length; j += 1) {
+      const jPoly = joinedPolys[j]!
+      const jBox = joinedBoxes[j]!
+      let hits = 0
+      for (let i = 0; i < group.plain.length; i += 1) {
+        if (!boxesOverlap(jBox, plainBoxes[i]!, 0)) continue
+        if (area(intersection(jPoly, plainPolys[i]!)) > 0.2) {
+          hits += 1
+          if (hits > 1) return true
+        }
+      }
+    }
+    return false
   } catch {
     return true
   }
@@ -1052,11 +1293,22 @@ function extractRoomGraph(
   { includeHoles = true }: { includeHoles?: boolean },
   bodyJoints: boolean,
   diagnostics = false,
-): { rooms: ExtractedRoom[]; bodyJoints: boolean; openEnds: OpenWallEnd[] } {
+  preSampled?: SampledBoundary[],
+  precomputedJunctions?: ReturnType<typeof nearMissJunctions>,
+): {
+  rooms: ExtractedRoom[]
+  bodyJoints: boolean
+  openEnds: OpenWallEnd[]
+  plainJunctions?: ReturnType<typeof nearMissJunctions>
+} {
   if (boundaries.length < 3 && !diagnostics) return { rooms: [], bodyJoints: false, openEnds: [] }
   // Snapped junctions must elect the same representative in migrations,
   // full index rebuilds and incremental edits, independent of map insertion order.
-  const walls = [...boundaries].sort((a, b) => a.id.localeCompare(b.id))
+  const walls = preSampled ? boundaries : [...boundaries].sort((a, b) => a.id.localeCompare(b.id))
+  const sampled = preSampled ?? walls.map(sampleBoundary)
+  const sampledById = new Map<string, SampledBoundary>(
+    sampled.map((item) => [item.boundary.id, item]),
+  )
 
   type HalfEdge = {
     id: string
@@ -1088,16 +1340,16 @@ function extractRoomGraph(
   // enclosed area (e.g. a room added against the middle of an existing wall)
   // never forms a cycle.
   const openEnds: OpenWallEnd[] = []
-  const { junctions, freeEnd } = nearMissJunctions(
-    walls,
-    bodyJoints,
-    diagnostics ? openEnds : undefined,
-  )
+  const { junctions, freeEnd } =
+    precomputedJunctions ??
+    nearMissJunctions(walls, bodyJoints, diagnostics ? openEnds : undefined, sampled)
   // Whether the body joints change the graph at all: new junctions, or doubled spans
   // dropped where joints connect walls.
   let changed = false
+  let plainJunctions: ReturnType<typeof nearMissJunctions> | undefined
   if (bodyJoints) {
-    const plain = nearMissJunctions(walls, false).junctions
+    plainJunctions = nearMissJunctions(walls, false, undefined, sampled)
+    const plain = plainJunctions.junctions
     changed =
       plain.size !== junctions.size ||
       [...junctions].some(([key, point]) => {
@@ -1121,7 +1373,6 @@ function extractRoomGraph(
   }
   const vertices = [...vertexByKey.values()]
   if (bodyJoints) {
-    const sampled = walls.map(sampleBoundary)
     const near = spatialIndex(sampled, (item) => item.box)
     for (const wall of sampled)
       for (const other of near(wall.box, 0)) {
@@ -1141,8 +1392,9 @@ function extractRoomGraph(
     const start = pointFromTuple(wall.start)
     const end = pointFromTuple(wall.end)
     if (samePointWithinTolerance(start, end)) continue
-    const points = sampleWallPointsForRoomDetection(wall)
-    const localVertices = [...nearVertices(bboxOf(points), WALL_JUNCTION_TOLERANCE)]
+    const sampledWall = sampledById.get(wall.id)!
+    const points = sampledWall.points
+    const localVertices = [...nearVertices(sampledWall.box, WALL_JUNCTION_TOLERANCE)]
 
     const subPolylines: Point2D[][] = isCurvedWall(wall)
       ? splitCurvedWallAtVertices(points, localVertices, wall)
@@ -1308,6 +1560,8 @@ function extractRoomGraph(
   const visitedDirected = new Set<string>()
   const rooms: ExtractedRoom[] = []
   const innerCycles: ExtractedRoom[] = []
+  const seenRoomSignatures = new Set<string>()
+  const seenInnerSignatures = new Set<string>()
   // A face walk cannot revisit a half-edge, so the half-edge count bounds its
   // length. It can revisit a vertex when dangling walls or other graph bridges
   // are traced out and back; those excursions are removed below.
@@ -1375,8 +1629,10 @@ function extractRoomGraph(
       if (Math.abs(signedArea) < minArea - 1e-9 || Math.abs(signedArea) > 10_000) continue
 
       const cycles = signedArea > 0 ? rooms : innerCycles
+      const seen = signedArea > 0 ? seenRoomSignatures : seenInnerSignatures
       const signature = polygonSignature(polygon)
-      if (cycles.some((room) => polygonSignature(room.polygon) === signature)) continue
+      if (seen.has(signature)) continue
+      seen.add(signature)
 
       let first = 0
       for (let i = 1; i < referencePoints.length; i++) {
@@ -1477,6 +1733,7 @@ function extractRoomGraph(
   return {
     rooms,
     bodyJoints: changed,
+    plainJunctions,
     openEnds: openEnds.filter((end) => {
       const point = junctions.get(pointKey(pointFromTuple(end.point))) ?? pointFromTuple(end.point)
       const node = graph.get(pointKey(point))

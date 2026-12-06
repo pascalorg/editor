@@ -1,4 +1,4 @@
-import { ScanNode as ScanNodeSchema } from '@pascal-app/core'
+import { ScanNode as ScanNodeSchema, storedPlacementFrame } from '@pascal-app/core'
 import type { NodeRenderDefinition } from '../definition-contributions'
 import { ScanNode } from './schema'
 
@@ -10,6 +10,7 @@ export const scanRenderDefinition: NodeRenderDefinition<typeof ScanNode> & { kin
   bake: 'strip',
   schemaVersion: 4,
   schema: ScanNode,
+  frame: storedPlacementFrame,
   category: 'site',
   defaults: () => {
     const stub = ScanNodeSchema.parse({ id: 'scan_default' as never, type: 'scan' })

@@ -6,6 +6,7 @@ import { roofsKeptOverStorey } from '../../services/roof-move'
 import { isSettlingDocument } from '../../store/document-settling'
 import {
   getSceneHistoryPauseDepth,
+  isRestoringSceneHistory,
   notifySceneCommit,
   pauseSceneHistory,
   resumeSceneHistory,
@@ -15,7 +16,8 @@ import useScene from '../../store/use-scene'
 import { isRoofElevationInput, planRoofElevationUpdates } from './roof-elevation'
 
 function sceneSnapshot(): SceneSnapshot {
-  const { nodes, rootNodeIds, collections, materials, installedPlugins } = useScene.getState()
+  const { nodes, rootNodeIds, collections, materials, installedPlugins } =
+    useScene.document.retainedView()
   return { nodes, rootNodeIds, collections, materials, installedPlugins }
 }
 
@@ -34,7 +36,8 @@ export function initializeRoofElevationSync(): () => void {
     queueMicrotask(() => {
       queued = false
       if (disposed) return
-      const { nodes, updateNodes, readOnly } = useScene.getState()
+      const { updateNodes, readOnly } = useScene.getState()
+      const { nodes } = useScene.document.retainedView()
       if (readOnly) return
       const updates = [
         ...(changedFrom ? roofsKeptOverStorey(changedFrom, nodes) : []),
@@ -47,14 +50,16 @@ export function initializeRoofElevationSync(): () => void {
       syncing = true
       pauseSceneHistory(useScene)
       try {
-        updateNodes(updates)
+        if (publishCommit && changedFrom && useScene.temporal.getState().pastStates.length)
+          useScene.amendHistory(() => updateNodes(updates))
+        else updateNodes(updates)
       } finally {
         resumeSceneHistory(useScene)
         syncing = false
       }
       // Deferred writes miss the originating commit; publish the settled roof without
       // another undo step. An outer pause belongs to a gesture that owns its commit.
-      if (publishCommit) {
+      if (publishCommit && !(changedFrom && useScene.temporal.getState().pastStates.length)) {
         notifySceneCommit({
           origin: 'local',
           before,
@@ -65,10 +70,15 @@ export function initializeRoofElevationSync(): () => void {
     })
   }
 
-  const unsubscribe = useScene.subscribe((state, previous) => {
-    if (syncing || state.nodes === previous.nodes || isSettlingDocument(useScene)) return
-    const ids = new Set([...Object.keys(state.nodes), ...Object.keys(previous.nodes)])
-    for (const id of ids) {
+  const unsubscribe = useScene.subscribeChanges((state, previous, changedIds) => {
+    if (
+      isRestoringSceneHistory() ||
+      syncing ||
+      state.nodes === previous.nodes ||
+      isSettlingDocument(useScene)
+    )
+      return
+    for (const id of changedIds) {
       const next = state.nodes[id as AnyNodeId]
       const prev = previous.nodes[id as AnyNodeId]
       if (next !== prev && (isRoofElevationInput(next) || isRoofElevationInput(prev))) {

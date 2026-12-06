@@ -38,7 +38,7 @@ import {
   useLiveTransforms,
   useScene,
 } from '@pascal-app/core'
-import { isTypingTarget, useViewer } from '@pascal-app/viewer'
+import { isTypingTarget, useViewer, useViewerEngine } from '@pascal-app/viewer'
 import { useFrame, useThree } from '@react-three/fiber'
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react'
 import { type Group, Vector3 } from 'three'
@@ -225,6 +225,7 @@ const ALIGNMENT_THRESHOLD_M = 0.08
 type ClickTriggerEvent = GridEvent | NodeEvent<AnyNode>
 
 export function MoveRegistryNodeTool({ node: source }: { node: AnyNode }) {
+  const engine = useViewerEngine()
   const node = useMemo(
     () =>
       isFreshPlacementMetadata(source.metadata)
@@ -723,6 +724,7 @@ export function MoveRegistryNodeTool({ node: source }: { node: AnyNode }) {
     // so `grid:move` keeps firing and the cursor tracks correctly.
     // We restore the original raycast on cleanup.
     const restoreRaycasts: Array<() => void> = []
+    if (engine) restoreRaycasts.push(engine.compiler.suppressPicking(node.id))
     const suppressed = new WeakSet<object>()
     const suppressRaycasts = () => {
       sceneRegistry.nodes.get(node.id)?.traverse((child) => {
@@ -1460,6 +1462,7 @@ export function MoveRegistryNodeTool({ node: source }: { node: AnyNode }) {
     }
   }, [
     boxDimensions,
+    engine,
     resolvedFootprint,
     itemSurfaceMove,
     dragBounds,

@@ -140,6 +140,7 @@ test('quarter turns use exact mezzanine centroid, carry orientations, and roundt
 test('duplicate searches fitting offsets and rehosts copied items, stairs, segments and ceiling fixtures in one undo', () => {
   const f = furnished()
   mount(f.nodes)
+  const canonicalBefore = useScene.getState().nodes
   const plan = duplicateZone(f.nodes, { zoneId: f.zone.id, translate: [100, 0], mintId: f.mintId })
   expect(plan.conflicts).toBeUndefined()
   applyZoneTransformPlan(plan)
@@ -159,7 +160,7 @@ test('duplicate searches fitting offsets and rehosts copied items, stairs, segme
   expect(nodes[f.zone.id]).toEqual(f.zone)
   expect(useScene.temporal.getState().pastStates).toHaveLength(1)
   useScene.temporal.getState().undo()
-  expect(useScene.getState().nodes).toEqual(f.nodes)
+  expect(useScene.getState().nodes).toEqual(canonicalBefore)
 })
 
 test('edge push grows and shrinks the plate in one undo without wall writes', () => {

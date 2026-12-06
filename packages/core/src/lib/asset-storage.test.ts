@@ -1,5 +1,6 @@
 import 'fake-indexeddb/auto'
 import { afterEach, describe, expect, test } from 'bun:test'
+import { resolveObjectURL } from 'node:buffer'
 import { get, set } from 'idb-keyval'
 import {
   deleteAsset,
@@ -9,8 +10,7 @@ import {
   saveAsset,
   sweepLocalAssetsExcept,
 } from '../index'
-
-const ASSET_PREFIX = 'asset_data:'
+import { ASSET_PREFIX } from './asset-storage'
 
 function file(contents: string, name = 'test.txt'): File {
   return new File([contents], name, { type: 'text/plain' })
@@ -54,6 +54,38 @@ describe('loadAssetUrl', () => {
     const url = await saveAsset(file('round-trip'))
     const objectUrl = await loadAssetUrl(url)
     expect(objectUrl?.startsWith('blob:')).toBe(true)
+    const response = await fetch(objectUrl!)
+    expect(await response.text()).toBe('round-trip')
+    expect(resolveObjectURL(objectUrl!)?.type.split(';')[0]).toBe('text/plain')
+  })
+
+  // Regression test: saveAsset used to put the File object itself into
+  // IndexedDB. Not every engine accepts File/Blob records (WebKit rejects
+  // them), so the record is now plain bytes plus the content type.
+  test('stores raw bytes and the content type, not a File object', async () => {
+    const url = await saveAsset(new File(['png-bytes'], 'a.png', { type: 'image/png' }))
+    const stored = await get<{ assetVersion: number; bytes: ArrayBuffer; type: string }>(
+      `${ASSET_PREFIX}${url.replace('asset://', '')}`,
+    )
+    expect(stored).not.toBeInstanceOf(Blob)
+    expect(stored?.assetVersion).toBe(1)
+    expect(stored?.bytes).toBeInstanceOf(ArrayBuffer)
+    expect(new TextDecoder().decode(stored?.bytes)).toBe('png-bytes')
+    expect(stored?.type).toBe('image/png')
+  })
+
+  test('still reads File/Blob records written before the byte format', async () => {
+    await set(`${ASSET_PREFIX}legacy`, new Blob(['old'], { type: 'text/plain' }))
+    const objectUrl = await loadAssetUrl('asset://legacy')
+    expect(objectUrl?.startsWith('blob:')).toBe(true)
+    const response = await fetch(objectUrl!)
+    expect(await response.text()).toBe('old')
+    expect(resolveObjectURL(objectUrl!)?.type.split(';')[0]).toBe('text/plain')
+  })
+
+  test('returns null instead of throwing for an unreadable record', async () => {
+    await set(`${ASSET_PREFIX}broken`, { unexpected: true })
+    expect(await loadAssetUrl('asset://broken')).toBeNull()
   })
 
   test('passes through blob: and http(s) URLs unchanged', async () => {
@@ -131,6 +163,11 @@ describe('local asset record formats', () => {
     expect(await sweepLocalAssetsExcept(keep)).toBe(1)
     expect(await get(`${ASSET_PREFIX}${keepId}`)).toEqual(record)
     expect(await get(`${ASSET_PREFIX}${orphanId}`)).toBeUndefined()
+    const objectUrl = await loadAssetUrl(`asset://${keepId}`)
+    expect(objectUrl).not.toBeNull()
+    const response = await fetch(objectUrl!)
+    expect(new Uint8Array(await response.arrayBuffer())).toEqual(new Uint8Array([1, 2, 3]))
+    expect(resolveObjectURL(objectUrl!)?.type).toBe('image/png')
     await deleteAsset(`asset://${keepId}`)
   })
 })

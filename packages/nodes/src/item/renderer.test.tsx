@@ -9,6 +9,7 @@ import {
   useScene,
   WindowNode,
 } from '@pascal-app/core'
+import * as viewer from '@pascal-app/viewer'
 import { resolveCdnUrl, useViewer } from '@pascal-app/viewer'
 import { useLoader } from '@react-three/fiber'
 import { BoxGeometry, DataTexture, Group, Mesh, MeshStandardMaterial } from 'three'
@@ -135,6 +136,7 @@ test('a matched item panel stops casting, repainting opaque restores casting, an
     source,
   })
   useScene.setState({ nodes: { [node.id]: node } })
+  const materialsChanged = spyOn(viewer, 'notifyRoomMaterialsChanged')
   const loader = stubGlassPanel()
   const url = resolveCdnUrl(node.asset.src)!
   try {
@@ -146,7 +148,10 @@ test('a matched item panel stops casting, repainting opaque restores casting, an
     expect(panel.castShadow).toBe(false)
     expect(panel.receiveShadow).toBe(true)
 
+    materialsChanged.mockClear()
     await renderer.update(<ItemRenderer node={{ ...node, slots: { panel: '#cccccc' } }} />)
+    expect(materialsChanged).toHaveBeenCalledTimes(1)
+    expect(materialsChanged.mock.calls[0]![0].getObjectByName('panel')).toBe(panel)
     expect(panel.castShadow).toBe(true)
     expect(panel.receiveShadow).toBe(true)
     await renderer.update(
@@ -158,6 +163,7 @@ test('a matched item panel stops casting, repainting opaque restores casting, an
   } finally {
     useLoader.clear(ItemGLTFLoader, url)
     loader.mockRestore()
+    materialsChanged.mockRestore()
   }
 })
 

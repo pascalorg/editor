@@ -214,6 +214,12 @@ export type LinearResizeHandle<N> = {
    */
   connectionSnap?: (node: N, newValue: number, sceneApi: SceneApi) => number
   placement: HandlePlacement<N> & {
+    /**
+     * Full XYZ Euler (radians) of the frame the arrow's `axis` lives in, for
+     * handles on a tilted sub-frame. Replaces `rotationY`; use it with
+     * `dragAxis` so the arrow points where the drag resizes.
+     */
+    rotation?: (node: N, sceneApi: SceneApi) => readonly [number, number, number]
     /** Opt-in minimum center distance from an edge along `direction` (default +1), in scaled arrow units. */
     clearance?: {
       edge: (node: N, sceneApi: SceneApi) => number
@@ -539,4 +545,7 @@ export type HandleDescriptor<N = any> =
  */
 export type HandleList<N> =
   | HandleDescriptor<N>[]
-  | ((node: N, sceneApi?: SceneApi) => HandleDescriptor<N>[])
+  | ((node: N, sceneApi?: SceneApi, target?: HandleTarget) => HandleDescriptor<N>[])
+
+/** The selected sub-target (the viewer's `selectedSubId` address), when a kind has them. */
+export type HandleTarget = { subId: string | null }

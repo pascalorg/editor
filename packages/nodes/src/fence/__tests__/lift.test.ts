@@ -2,17 +2,26 @@ import { describe, expect, test } from 'bun:test'
 import {
   type AnyNode,
   applyHeightPatch,
+  BlockNode,
   BuildingNode,
+  CeilingNode,
   createSceneApi,
   createTerrainField,
   encodeTerrainField,
+  FenceGateNode,
   FenceNode,
   flattenPatch,
   type GeometryContext,
   LevelNode,
+  nodeRegistry,
+  resolveCeilingHeight,
   SlabNode,
 } from '@pascal-app/core'
+import { disposeObject3DResources } from '@pascal-app/viewer'
 import { Box3, Mesh } from 'three'
+import { blockDefinition } from '../../block/definition'
+import { ceilingDefinition } from '../../ceiling/definition'
+import { fenceGateDefinition } from '../../fence-feature/definition'
 import { fenceDefinition } from '../definition'
 import { resolveFenceLiftElevation, resolveFenceLiftElevationForNodes } from '../lift'
 
@@ -243,7 +252,157 @@ test('curved hosted fence geometry and handles retain the lifted slab datum', ()
   expect(typeof position === 'function' ? position(railing, sceneApi)[1] : position[1]).toBeCloseTo(
     2.5,
   )
-  geometry.traverse((object) => {
-    if (object instanceof Mesh) object.geometry.dispose()
-  })
+  disposeObject3DResources(geometry)
+})
+
+test('a fence and its gate on a height-less ceiling stand under the thick floor above', () => {
+  const restore = nodeRegistry._snapshot()
+  nodeRegistry._register(ceilingDefinition)
+  try {
+    const square: [number, number][] = [
+      [0, 0],
+      [6, 0],
+      [6, 6],
+      [0, 6],
+    ]
+    const building = BuildingNode.parse({ id: 'building_ceiling', children: [] })
+    const ground = LevelNode.parse({ id: 'level_ground', level: 0, parentId: building.id })
+    const upper = LevelNode.parse({ id: 'level_upper', level: 1, parentId: building.id })
+    const ceiling = CeilingNode.parse({ parentId: ground.id, polygon: square })
+    const floor = SlabNode.parse({ parentId: upper.id, polygon: square, thickness: 0.6 })
+    const fence = FenceNode.parse({
+      parentId: ground.id,
+      start: [1, 1],
+      end: [4, 1],
+      supportSurfaceNodeId: ceiling.id,
+    })
+    building.children = [ground.id, upper.id]
+    ground.children = [ceiling.id, fence.id]
+    upper.children = [floor.id]
+    const nodes = Object.fromEntries(
+      [building, ground, upper, ceiling, floor, fence].map((node) => [node.id, node]),
+    ) as Record<string, AnyNode>
+    const ctx: GeometryContext = {
+      resolve: (id) => nodes[id] as never,
+      parent: ground,
+      children: [],
+      siblings: [],
+      levelBaseAt: () => 0,
+    }
+    const geometry = fenceDefinition.geometry!(fence, ctx, 'rendered', false)
+    const ceilingHeight = resolveCeilingHeight(ceiling, nodes as never)
+    expect(new Box3().setFromObject(geometry).min.y).toBeCloseTo(ceilingHeight)
+    // A gate draws on its own, with its fence as parent, at the fence's elevation.
+    const gate = FenceGateNode.parse({ parentId: fence.id, center: 1.5 })
+    const gateGeometry = fenceGateDefinition.geometry!(
+      gate,
+      { ...ctx, parent: fence },
+      'rendered',
+      false,
+    )
+    expect(gateGeometry.children[0]!.position.y).toBeCloseTo(ceilingHeight)
+    for (const built of [geometry, gateGeometry])
+      built.traverse((object) => {
+        if (object instanceof Mesh) object.geometry.dispose()
+      })
+  } finally {
+    restore()
+  }
+})
+
+/** The lift of a fence body (on its level) and of its gate (on the fence), as the viewer builds them. */
+function bodyAndGateLift(nodes: Record<string, AnyNode>, level: LevelNode, fence: FenceNode) {
+  const ctx: GeometryContext = {
+    resolve: (id) => nodes[id] as never,
+    parent: level,
+    children: [],
+    siblings: [],
+    levelBaseAt: () => 0,
+  }
+  const gate = FenceGateNode.parse({ parentId: fence.id, center: 1.5 })
+  const built = [
+    fenceDefinition.geometry!(fence, ctx, 'rendered', false),
+    fenceGateDefinition.geometry!(gate, { ...ctx, parent: fence }, 'rendered', false),
+  ]
+  const lifts = built.map((group) => group.children[0]!.position.y)
+  for (const group of built)
+    group.traverse((object) => {
+      if (object instanceof Mesh) object.geometry.dispose()
+    })
+  return lifts
+}
+
+test('a level parented to itself ends the walk up from a fence instead of hanging', () => {
+  const restore = nodeRegistry._snapshot()
+  nodeRegistry._register(ceilingDefinition)
+  try {
+    const level = LevelNode.parse({ id: 'level_self', level: 0 })
+    const ceiling = CeilingNode.parse({
+      parentId: level.id,
+      polygon: [
+        [0, 0],
+        [6, 0],
+        [6, 6],
+        [0, 6],
+      ],
+    })
+    const fence = FenceNode.parse({
+      parentId: level.id,
+      start: [1, 1],
+      end: [4, 1],
+      supportSurfaceNodeId: ceiling.id,
+    })
+    level.children = [ceiling.id, fence.id]
+    const unlinked = Object.fromEntries([level, ceiling, fence].map((node) => [node.id, node]))
+    const cyclic = { ...unlinked, [level.id]: { ...level, parentId: level.id } as AnyNode }
+    expect(bodyAndGateLift(cyclic, cyclic[level.id] as LevelNode, fence)).toEqual(
+      bodyAndGateLift(unlinked, level, fence),
+    )
+  } finally {
+    restore()
+  }
+})
+
+test('a gate on a block inside a raised base plate stands where its own storey puts it', () => {
+  const restore = nodeRegistry._snapshot()
+  nodeRegistry._register(blockDefinition)
+  try {
+    const square: [number, number][] = [
+      [0, 0],
+      [6, 0],
+      [6, 6],
+      [0, 6],
+    ]
+    const building = BuildingNode.parse({ id: 'building_plate', children: ['level_plate'] })
+    const level = LevelNode.parse({ id: 'level_plate', level: 0, parentId: building.id })
+    const plate = SlabNode.parse({
+      parentId: level.id,
+      polygon: square,
+      plateRole: 'base',
+      floorHeight: 1.05,
+      referenceFloorElevation: 0.05,
+    })
+    const block = BlockNode.parse({ parentId: level.id, position: [2, 0, 2] })
+    const fence = FenceNode.parse({
+      parentId: level.id,
+      start: [1, 1],
+      end: [4, 1],
+      supportSurfaceNodeId: block.id,
+    })
+    level.children = [plate.id, block.id, fence.id]
+    const withPlate = Object.fromEntries(
+      [building, level, plate, block, fence].map((node) => [node.id, node]),
+    ) as Record<string, AnyNode>
+    const withoutPlate = {
+      ...withPlate,
+      [level.id]: { ...level, children: [block.id, fence.id] } as AnyNode,
+    }
+    delete withoutPlate[plate.id]
+    // The gate's own context never held the fence's storey plate.
+    expect(bodyAndGateLift(withPlate, level, fence)[1]).toBeCloseTo(
+      bodyAndGateLift(withoutPlate, level, fence)[1]!,
+    )
+  } finally {
+    restore()
+  }
 })

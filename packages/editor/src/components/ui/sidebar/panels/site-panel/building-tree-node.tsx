@@ -1,4 +1,4 @@
-import { type BuildingNode, useScene, usePascalI18n } from '@pascal-app/core'
+import { type BuildingNode, useSceneNodeSelector, usePascalI18n } from '@pascal-app/core'
 import { useViewer } from '@pascal-app/viewer'
 import { Building2, Plus } from 'lucide-react'
 import { memo, useState } from 'react'
@@ -25,15 +25,15 @@ export const BuildingTreeNode = memo(function BuildingTreeNode({
 }: BuildingTreeNodeProps) {
   const i18n = usePascalI18n()
   const [expanded, setExpanded] = useState(true)
-  const isVisible = useScene((s) => s.nodes[nodeId]?.visible !== false)
-  const name = useScene((s) => s.nodes[nodeId]?.name)
+  const isVisible = useSceneNodeSelector((nodes) => nodes[nodeId]?.visible !== false)
+  const name = useSceneNodeSelector((nodes) => nodes[nodeId]?.name)
   // Levels and elevators first, units after, so the units read as one group.
-  const children = useScene(
-    useShallow((s) => {
-      const ids = (s.nodes[nodeId] as BuildingNode | undefined)?.children ?? []
+  const children = useSceneNodeSelector(
+    useShallow((nodes) => {
+      const ids = (nodes[nodeId] as BuildingNode | undefined)?.children ?? []
       return [
-        ...ids.filter((id) => s.nodes[id]?.type !== 'unit'),
-        ...ids.filter((id) => s.nodes[id]?.type === 'unit'),
+        ...ids.filter((id) => nodes[id]?.type !== 'unit'),
+        ...ids.filter((id) => nodes[id]?.type === 'unit'),
       ]
     }),
   )

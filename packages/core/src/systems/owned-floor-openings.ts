@@ -1,6 +1,7 @@
 import { canonicalOpeningRing } from '../lib/canonical-opening-ring'
 import type { NodePatch } from '../lib/structure-kernel'
 import { queryNodes } from '../runtime/node-queries'
+import { editRecord } from '../runtime/record-edits'
 import type { AnyNode, AnyNodeId, FloorOpeningNode, SurfaceHoleMetadata } from '../schema'
 import { FloorOpeningNode as FloorOpeningSchema } from '../schema/nodes/floor-opening'
 import { resolveCeilingHeight } from '../services/level-height'
@@ -74,8 +75,8 @@ function ownerFor(metadata: SurfaceHoleMetadata) {
 }
 
 function withoutOwnedCuts(nodes: Record<string, AnyNode>) {
-  const stripped = { ...nodes }
-  for (const node of Object.values(nodes)) {
+  const stripped = editRecord(nodes)
+  for (const node of queryNodes(nodes, { type: ['slab', 'ceiling'] })) {
     if (node.type !== 'slab' && node.type !== 'ceiling') continue
     const kept = (node.holes ?? []).flatMap((hole, index) => {
       const metadata = node.holeMetadata?.[index]
@@ -106,7 +107,7 @@ function desiredCuts(nodes: Record<string, AnyNode>) {
   for (const derive of [syncAutoElevatorOpenings, syncAutoStairOpenings]) {
     const updates = derive(draft)
     if (!updates.length) continue
-    draft = { ...draft }
+    draft = editRecord(draft)
     for (const { id, data } of updates) draft[id] = { ...draft[id], ...data } as AnyNode
   }
   return cutsFromSurfaces(draft, nodes)
@@ -114,7 +115,7 @@ function desiredCuts(nodes: Record<string, AnyNode>) {
 
 function cutsFromSurfaces(surfaces: Record<string, AnyNode>, owners: Record<string, AnyNode>) {
   const cuts: DesiredCut[] = []
-  for (const surface of Object.values(surfaces)) {
+  for (const surface of queryNodes(surfaces, { type: ['slab', 'ceiling'] })) {
     if (surface.type !== 'slab' && surface.type !== 'ceiling') continue
     for (const [index, polygon] of (surface.holes ?? []).entries()) {
       const metadata = surface.holeMetadata?.[index]
@@ -167,7 +168,7 @@ export function authorStairOpeningPatches(
     ...(isBox(footprint) ? { footprint } : {}),
   }
   const ring = canonicalOpeningRing(polygon)
-  return Object.values(nodes).flatMap((node) =>
+  return queryNodes(nodes, { type: 'floor-opening' }).flatMap((node) =>
     node.type === 'floor-opening' &&
     node.source === 'stair' &&
     node.ownerId === owner.id &&
@@ -210,7 +211,9 @@ export function planOwnedFloorOpenings(
     )
   )
     return []
-  const values = Object.values(nodes)
+  const values = queryNodes(nodes, {
+    type: ['floor-opening', 'slab', 'ceiling', 'stair', 'elevator'],
+  })
   const existing = values.filter(
     (node): node is FloorOpeningNode =>
       node.type === 'floor-opening' &&

@@ -389,6 +389,14 @@ selection state, selected-node move/rotate capabilities, and held modifiers.
 
 `placementNotice?(node, { nodes, live })` is a kind's warning about where the node stands, such as an item in a door's way, shown in the same HUD row and in the node's panel through the editor's generic `usePlacementNotice`. It is pure; `live` is the in-flight drag pose, merged in the kind's own frame. See `tools.md` § "Placement notices".
 
+## `frame`
+
+`frame?(node, { nodes, parent })` is the node's frame in its parent's frame, or null
+when the node has no pose; `worldPose` composes it into a pose in the site frame. Optional: a kind
+without one gets core's frame for its kind, or `storedPlacementFrame` for a kind core does not
+know. Built-in kinds set it in `definition.render.ts` to core's function for the kind, which a
+headless host resolves without the definition. See [frames](frames.md).
+
 ## Pitfalls
 
 ### `<GeometrySystem>` must not mutate `group.position` / `group.rotation`
@@ -718,3 +726,19 @@ What stands in a `room` (walls along it, furniture in it) is revealed together a
 - [systems.md](systems.md) — per-kind systems, frame-priority ordering, and core/viewer split.
 - [scene-registry.md](scene-registry.md) — how `sceneRegistry` indexes nodes by ID and type.
 - [Registry type definitions](../../packages/core/src/registry/types.ts) — schemas, capabilities, parametrics and MCP contracts for node kinds.
+
+### Engine-compiled geometry
+
+A definition may provide `compiledGeometry: { build, dependencies }`. `build` takes the plain
+geometry input contract and returns owned typed buffers; it must remain worker-safe. `dependencies`
+is the host-side resolver and returns serializable data. A `geometry` adapter remains useful for
+export and hosts outside ViewerEngine. When the engine claims a definition, the island omits its
+node fibers and source meshes; the compiler owns rendering, address identity and bounds.
+
+A static asset adapter may provide `compiledAsset: { eligible, load }`. The loader resolves the
+existing authored material/asset policy and returns `{ root, release }` for buffer extraction, or
+null when animation or another unsupported feature requires the island renderer. The extracted
+object is never added to the live scene. `release` relinquishes that load’s shared source ownership;
+the bridge calls it on replacement, fallback, stale completion, scene load and disposal. Pending
+assets retain their island renderer until compiled primitives are ready. See `packages/viewer/src/engine/README.md` for page and picking
+ownership.

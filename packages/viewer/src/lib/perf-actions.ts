@@ -5,15 +5,29 @@
 // `beginPerfAction` / `commitPerfAction`; every perf-tracks sample recorded in
 // between (wall-csg, geometry, react-render, gpu-render, …) is attributed to
 // it. The action is "settled" only when the scene has finished digesting the
-// edit: dirty queue empty, deferred wall neighbour rebuilds flushed, and one
-// more GPU sample resolved after that — i.e. the user actually sees the final
-// result. The settle system in the viewer feeds that state per frame via
+// edit: geometry quiet, registered delayed work complete, then a GPU-complete
+// submitted frame and a browser presentation opportunity (not scanout proof).
+// The viewer settle system feeds geometry state per frame via
 // `notifyPerfActionFrame`.
 //
 // Everything is a no-op without `?perf`.
 
 import { useSyncExternalStore } from 'react'
+import {
+  diffGpuWorkCounters,
+  GPU_PASS_TRACKS,
+  GPU_PASSES,
+  type GpuFrameSample,
+  type GpuPassTimes,
+  type GpuWorkCounters,
+  readGpuFrameSamples,
+  readGpuWorkCounters,
+} from './gpu-pass-timing'
 import { PERF_OVERLAY_ENABLED } from './gpu-perf'
+import { beginGpuUploadWindow, type GpuUploadBreakdown } from './gpu-upload-sources'
+import { longestPerfLongTask } from './perf-long-tasks'
+import { perfPendingWork, subscribePerfPresentedFrames } from './perf-pending-work'
+import { resetTemporalTail, temporalTailRemaining } from './perf-temporal-tail'
 import { subscribePerfSamples } from './perf-tracks'
 
 export type PerfActionReceipt = {
@@ -22,16 +36,59 @@ export type PerfActionReceipt = {
   detail: string
   /** begin → commit (the human gesture; 0 for instant actions like undo). */
   dragMs: number
-  /** commit → fully settled (rebuilds + one GPU sample after quiet). */
+  /** Legacy geometry settle: rebuilds + one GPU sample after quiet. */
   settleMs: number
+  /** Legacy settle signal (geometry quiet + next GPU sample), relative to commit. */
+  geometryReadyMs: number | null
+  /** GPU-complete frame + next rAF, relative to commit; not monitor scanout. */
+  visualSettleMs: number | null
+  temporalTailFrames: number
+  presentation: 'gpu-complete-next-raf' | 'two-raf-fallback'
+  pendingSources: Array<{ source: string; endMs: number | null }>
+  lastPendingSource: string | null
+  /** Long Tasks API (>=50 ms), null when unsupported; 0 means none observed. */
+  longestPostGeometryTaskMs: number | null
+  startedAt: number
+  committedAt: number
   /** begin → settled. */
   totalMs: number
   /** Frames observed between commit and settled. */
   settleFrames: number
   /** Per-track attribution over begin → settled, sorted by totalMs desc. */
   tracks: Array<{ name: string; totalMs: number; count: number }>
+  /**
+   * GPU milliseconds per render pass summed over begin → settled, and the frames they cover.
+   * Absent when the device reported no per-pass timestamps.
+   */
+  gpuPasses?: { frames: number; totalMs: GpuPassTimes }
+  gpuFrames?: GpuFrameSample[]
+  /** GPU pipeline, buffer/texture upload and node-batch counters over begin → settled. */
+  gpuWork?: GpuWorkCounters
+  /** Top ten upload sources for this gesture; the tail is retained in otherBytes/otherCalls. */
+  gpuUploads?: GpuUploadBreakdown
   outcome: 'settled' | 'interrupted' | 'timeout'
   endedAt: number
+}
+
+/** Structured suffix printed on `[perf]` console receipts so scripted runners can parse it. */
+export function formatGpuWorkReceipt(work: GpuWorkCounters): string {
+  return (
+    `gpu: pipelines=${work.renderPipelines} compute=${work.computePipelines} ` +
+    `buffers=${work.buffersCreated} upload=${work.bytesUploaded}B ` +
+    `batchRel=${work.batchReleases} batchMerge=${work.batchMerges} batchRebuild=${work.batchRebuilds}`
+  )
+}
+
+/** Per-pass GPU totals from track buckets; undefined when no pass was timed. */
+export function gpuPassTotals(
+  bucketOf: (track: string) => { totalMs: number; count: number } | undefined,
+): { frames: number; totalMs: GpuPassTimes } | undefined {
+  const scene = bucketOf(GPU_PASS_TRACKS.scene)
+  if (!scene?.count) return undefined
+  const totalMs = Object.fromEntries(
+    GPU_PASSES.map((pass) => [pass, bucketOf(GPU_PASS_TRACKS[pass])?.totalMs ?? 0]),
+  ) as GpuPassTimes
+  return { frames: scene.count, totalMs }
 }
 
 type ActiveAction = {
@@ -41,9 +98,15 @@ type ActiveAction = {
   startedAt: number
   committedAt: number | null
   settleFrames: number
-  /** Set once dirty+pending hit zero after commit; we then wait for one GPU sample. */
+  /** Geometry state at the latest island frame, before the engine draws. */
   awaitingGpu: boolean
+  geometryReadyAt: number | null
+  quietAt: number | null
+  pendingSources: Map<string, number | null>
   buckets: Map<string, { totalMs: number; count: number }>
+  gpuWorkStart: GpuWorkCounters
+  gpuUploads: ReturnType<typeof beginGpuUploadWindow>
+  timeout?: ReturnType<typeof setTimeout>
   unsubscribe: () => void
 }
 
@@ -68,26 +131,52 @@ function emitReceipts(): void {
   for (const listener of listeners) listener()
 }
 
-function finalize(outcome: PerfActionReceipt['outcome']): void {
+function finalize(
+  outcome: PerfActionReceipt['outcome'],
+  presentation: PerfActionReceipt['presentation'] = 'gpu-complete-next-raf',
+): void {
   const action = active
   if (!action) return
   active = null
   action.unsubscribe()
+  clearTimeout(action.timeout)
   const now = performance.now()
   const committedAt = action.committedAt ?? now
+  const gpuWork = diffGpuWorkCounters(action.gpuWorkStart, readGpuWorkCounters())
   const receipt: PerfActionReceipt = {
     name: action.name,
     detail: action.detail,
     dragMs: committedAt - action.startedAt,
-    settleMs: now - committedAt,
+    settleMs:
+      action.geometryReadyAt === null ? now - committedAt : action.geometryReadyAt - committedAt,
+    geometryReadyMs: action.geometryReadyAt === null ? null : action.geometryReadyAt - committedAt,
+    visualSettleMs: outcome === 'settled' ? now - committedAt : null,
+    temporalTailFrames: temporalTailRemaining(),
+    presentation,
+    pendingSources: [...action.pendingSources].map(([source, end]) => ({
+      source,
+      endMs: end === null ? null : Math.max(0, end - committedAt),
+    })),
+    lastPendingSource:
+      [...action.pendingSources].sort((a, b) => (b[1] ?? Infinity) - (a[1] ?? Infinity))[0]?.[0] ??
+      null,
+    longestPostGeometryTaskMs:
+      action.geometryReadyAt === null ? null : longestPerfLongTask(action.geometryReadyAt, now),
+    startedAt: action.startedAt,
+    committedAt,
     totalMs: now - action.startedAt,
     settleFrames: action.settleFrames,
     tracks: [...action.buckets.entries()]
       .map(([name, b]) => ({ name, totalMs: b.totalMs, count: b.count }))
       .sort((a, b) => b.totalMs - a.totalMs),
+    gpuWork,
+    gpuFrames: readGpuFrameSamples(action.startedAt, now),
+    gpuUploads: action.gpuUploads.finish(),
     outcome,
     endedAt: now,
   }
+  const gpuPasses = gpuPassTotals((track) => action.buckets.get(track))
+  if (gpuPasses) receipt.gpuPasses = gpuPasses
   receipts = [receipt, ...receipts].slice(0, MAX_RECEIPTS)
   emitReceipts()
   // One timeline entry per action so recordings show the full span with its
@@ -106,6 +195,15 @@ function finalize(outcome: PerfActionReceipt['outcome']): void {
             ['outcome', outcome],
             ['drag ms', receipt.dragMs.toFixed(1)],
             ['settle ms', receipt.settleMs.toFixed(1)],
+            [
+              'gpu pipelines',
+              `${gpuWork.renderPipelines} render / ${gpuWork.computePipelines} compute`,
+            ],
+            ['gpu upload', `${gpuWork.bytesUploaded}B (${gpuWork.buffersCreated} buf)`],
+            [
+              'node batch',
+              `${gpuWork.batchReleases} rel / ${gpuWork.batchMerges} merge / ${gpuWork.batchRebuilds} rebuild`,
+            ],
             ...receipt.tracks
               .slice(0, 6)
               .map((t): [string, string] => [t.name, `${t.totalMs.toFixed(1)}ms (${t.count}×)`]),
@@ -114,15 +212,29 @@ function finalize(outcome: PerfActionReceipt['outcome']): void {
       },
     })
   } catch {}
+  const tracksText = receipt.tracks
+    .slice(0, 6)
+    .map((t) => `${t.name} ${t.totalMs.toFixed(1)}ms`)
+    .join(', ')
   // eslint-disable-next-line no-console
   console.log(
     `[perf] ${action.name}${action.detail ? ` (${action.detail})` : ''}: ` +
       `${receipt.totalMs.toFixed(0)}ms total — drag ${receipt.dragMs.toFixed(0)}, ` +
-      `settle ${receipt.settleMs.toFixed(0)} over ${receipt.settleFrames} frames [${outcome}] — ` +
-      receipt.tracks
-        .slice(0, 6)
-        .map((t) => `${t.name} ${t.totalMs.toFixed(1)}ms`)
-        .join(', '),
+      `settle ${receipt.settleMs.toFixed(0)} over ${receipt.settleFrames} frames [${outcome}]` +
+      `${tracksText ? ` — ${tracksText}` : ''} — ${formatGpuWorkReceipt(gpuWork)}` +
+      ` — uploads: ${JSON.stringify(receipt.gpuUploads)}` +
+      ` — visual: ${JSON.stringify({
+        geometryReadyMs: receipt.geometryReadyMs,
+        visualSettleMs: receipt.visualSettleMs,
+        pendingSources: receipt.pendingSources,
+        lastPendingSource: receipt.lastPendingSource,
+        longestPostGeometryTaskMs: receipt.longestPostGeometryTaskMs,
+        presentation: receipt.presentation,
+        temporalTailFrames: receipt.temporalTailFrames,
+        startedAt: receipt.startedAt,
+        committedAt: receipt.committedAt,
+        endedAt: receipt.endedAt,
+      })}`,
   )
 }
 
@@ -144,7 +256,12 @@ export function beginPerfAction(name: string, detail = ''): number | null {
     committedAt: null,
     settleFrames: 0,
     awaitingGpu: false,
+    geometryReadyAt: null,
+    quietAt: null,
+    pendingSources: new Map(perfPendingWork.sources().map((source) => [source, null])),
     buckets,
+    gpuWorkStart: readGpuWorkCounters(),
+    gpuUploads: beginGpuUploadWindow(),
     unsubscribe: subscribePerfSamples((track, ms) => {
       const bucket = buckets.get(track)
       if (bucket) {
@@ -154,16 +271,39 @@ export function beginPerfAction(name: string, detail = ''): number | null {
         buckets.set(track, { totalMs: ms, count: 1 })
       }
       if (track === 'gpu-render') gpuTimestampsSeen = true
-      // A GPU sample landing after the quiet point is the settle signal. On
+      // Keep the legacy geometry-ready signal for comparison. On
       // devices without timestamp-query no 'gpu-render' sample ever arrives —
-      // the queue fence is the closest "the user saw it" stand-in there.
+      // the queue fence supplies that legacy signal instead.
       if (
         active?.awaitingGpu &&
         (track === 'gpu-render' || (!gpuTimestampsSeen && track === 'gpu-queue'))
       ) {
-        finalize('settled')
+        active.geometryReadyAt ??= performance.now()
       }
     }),
+  }
+  const stopSamples = active.unsubscribe
+  const stopWork = perfPendingWork.subscribe(({ source, pending, at }) => {
+    if (active?.id !== id) return
+    active.pendingSources.set(source, pending ? null : at)
+    if (pending) active.quietAt = null
+    else if (active.awaitingGpu && !perfPendingWork.sources().length) active.quietAt ??= at
+  })
+  const stopFrames = subscribePerfPresentedFrames((frame) => {
+    if (active?.id !== id || active.quietAt === null) return
+    if (
+      frame.submittedAt < active.quietAt ||
+      frame.revision !== perfPendingWork.revision ||
+      perfPendingWork.sources().length
+    )
+      return
+    active.geometryReadyAt ??= frame.at
+    finalize('settled', frame.presentation)
+  })
+  active.unsubscribe = () => {
+    stopSamples()
+    stopWork()
+    stopFrames()
   }
   return id
 }
@@ -171,13 +311,32 @@ export function beginPerfAction(name: string, detail = ''): number | null {
 /** The gesture ended (pointer up / operation dispatched); settling begins. */
 export function commitPerfAction(): void {
   if (!active || active.committedAt !== null) return
+  resetTemporalTail()
   active.committedAt = performance.now()
+  active.pendingSources = new Map(perfPendingWork.sources().map((source) => [source, null]))
+  const id = active.id
+  active.timeout = setTimeout(() => {
+    if (active?.id === id) finalize('timeout')
+  }, SETTLE_TIMEOUT_MS)
 }
 
 /** The gesture was aborted (Escape mid-drag); discard without a settle wait. */
 export function cancelPerfAction(): void {
   if (!active) return
   finalize('interrupted')
+}
+
+/**
+ * Forget an action that turned out to be nothing (a click on what was already
+ * selected): unlike `cancelPerfAction` it leaves no receipt. Only drops the
+ * action `id` names, so a caller cannot discard one it did not begin.
+ */
+export function discardPerfAction(id: number | null): void {
+  if (!active || active.id !== id) return
+  active.unsubscribe()
+  clearTimeout(active.timeout)
+  active.gpuUploads.cancel()
+  active = null
 }
 
 /** Convenience for instant actions (undo, level switch): begin + commit. */
@@ -212,7 +371,7 @@ export function getActivePerfActionId(): number | null {
 /**
  * Called once per frame by the viewer settle system with the current dirty
  * count and the wall system's deferred-neighbour backlog. Also the ledger's
- * only heartbeat, so it is where a stuck action gets released.
+ * heartbeat for uncommitted actions; committed actions also have a wall-clock timeout.
  */
 export function notifyPerfActionFrame(dirtyCount: number, pendingRebuilds: number): void {
   const action = active
@@ -227,9 +386,10 @@ export function notifyPerfActionFrame(dirtyCount: number, pendingRebuilds: numbe
     finalize('timeout')
     return
   }
-  if (!action.awaitingGpu && dirtyCount === 0 && pendingRebuilds === 0) {
-    action.awaitingGpu = true
-  }
+  const geometryQuiet = dirtyCount === 0 && pendingRebuilds === 0
+  action.awaitingGpu = geometryQuiet
+  if (!geometryQuiet || perfPendingWork.sources().length) action.quietAt = null
+  else action.quietAt ??= now
 }
 
 // Module-level so the panel's twice-a-second re-render doesn't tear the
@@ -244,6 +404,14 @@ function subscribeReceipts(listener: () => void): () => void {
 
 function getReceipts(): PerfActionReceipt[] {
   return receipts
+}
+
+/** Snapshot of the most recent `?perf` gesture receipts (newest first). */
+export function readPerfActionReceipts(): PerfActionReceipt[] {
+  return receipts.map((receipt) => ({
+    ...receipt,
+    gpuFrames: readGpuFrameSamples(receipt.startedAt, receipt.endedAt),
+  }))
 }
 
 export function usePerfActionReceipts(): PerfActionReceipt[] {

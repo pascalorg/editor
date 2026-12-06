@@ -3,6 +3,7 @@ import { itemOverlapsPolygon } from '../../lib/item-polygon-overlap'
 import { resolveLevelId } from '../../lib/node-ancestry'
 import { getRenderableSlabPolygon } from '../../lib/slab-polygon'
 import { levelBaseElevationAt } from '../../lib/terrain-support-query'
+import { queryNodes } from '../../runtime/node-queries'
 import type { AnyNode, SlabNode, StairNode, WallNode } from '../../schema'
 import { pointInPolygon } from '../slab/slab-support'
 import { getStairFloorPlacedFootprints } from './stair-floor-footprints'
@@ -20,7 +21,7 @@ export function stairBaseElevation(
   if (stair.supportSlabId === GROUND_SUPPORT_ID) return stair.position[1] + ground
   const slabs: SlabNode[] = []
   const walls: WallNode[] = []
-  for (const node of Object.values(nodes)) {
+  for (const node of queryNodes(nodes, { type: ['slab', 'wall'] })) {
     if ((node.type !== 'slab' && node.type !== 'wall') || resolveLevelId(node, nodes) !== level)
       continue
     if (node.type === 'slab') slabs.push(node)

@@ -1,6 +1,24 @@
-import { afterEach, describe, expect, test } from 'bun:test'
-import { type AnyNodeId, useLiveNodeOverrides, useScene, type WallNode } from '@pascal-app/core'
-import { resetWallTreatmentLevels, updateWallTreatmentLevels } from './system'
+import { afterEach, describe, expect, spyOn, test } from 'bun:test'
+import {
+  type AnyNodeId,
+  SlabNode,
+  sceneRegistry,
+  spatialGridManager,
+  useLiveNodeOverrides,
+  useLiveTransforms,
+  useScene,
+  type WallNode,
+} from '@pascal-app/core'
+import { pendingSceneBuildCount } from '@pascal-app/viewer'
+import { create } from '@react-three/test-renderer'
+import { createElement } from 'react'
+import { Group } from 'three'
+import {
+  advanceWallTreatmentLevels,
+  resetWallTreatmentLevels,
+  updateWallTreatmentLevels,
+  WallTreatmentMiterSystem,
+} from './system'
 import { useWallTreatmentLevelData } from './treatment-level-data'
 
 const originalScene = useScene.getState()
@@ -8,6 +26,8 @@ const originalScene = useScene.getState()
 afterEach(() => {
   resetWallTreatmentLevels()
   useLiveNodeOverrides.getState().clearAll()
+  useLiveTransforms.getState().clearAll()
+  spatialGridManager.clear()
   useScene.setState(originalScene)
 })
 
@@ -191,4 +211,198 @@ describe('wall treatment frame updates', () => {
     expect(after).toEqual(before)
     expect(after?.miterDataByProud.get(0)).not.toBe(before?.miterDataByProud.get(0))
   })
+})
+
+test('treatment support settles across bounded slices and discards superseded input', () => {
+  const walls = Array.from(
+    { length: 100 },
+    (_, index) =>
+      ({
+        ...wall(`wall_slice${index}`),
+        start: [index * 4, 0],
+        end: [index * 4 + 3, 0],
+      }) as WallNode,
+  )
+  setWalls(walls)
+  const { writes, unsubscribe } = countWrites()
+  try {
+    expect(advanceWallTreatmentLevels(0)).toBe(true)
+    expect(writes).toEqual([])
+    expect(advanceWallTreatmentLevels(0)).toBe(true)
+    const changed = { ...walls[0]!, thickness: 0.4 }
+    // Geometry can drain the dirty marks while treatment work is still queued.
+    setWalls([changed, ...walls.slice(1)], [])
+    let frames = 0
+    while (advanceWallTreatmentLevels(0) && frames++ < 120) {
+      expect(writes).toEqual([])
+    }
+    expect(frames).toBeGreaterThan(90)
+    expect(frames).toBeLessThan(120)
+    expect(writes).toEqual(['level_a'])
+    expect(useWallTreatmentLevelData.getState().byLevelId.get('level_a')?.walls[0]?.thickness).toBe(
+      0.4,
+    )
+    expect(advanceWallTreatmentLevels(0)).toBe(false)
+    expect(writes).toEqual(['level_a'])
+  } finally {
+    unsubscribe()
+  }
+})
+
+function supportScene() {
+  const walls = [
+    wall('wall_old'),
+    { ...wall('wall_new'), start: [10, 0], end: [13, 0] } as WallNode,
+    { ...wall('wall_far'), start: [20, 0], end: [23, 0] } as WallNode,
+  ]
+  setWalls(walls)
+  const slab = SlabNode.parse({
+    id: 'slab_drag',
+    parentId: 'level_a',
+    elevation: 0.5,
+    autoFromWalls: false,
+    polygon: [
+      [-1, -1],
+      [4, -1],
+      [4, 1],
+      [-1, 1],
+    ],
+  })
+  const nodes = useScene.getState().nodes
+  useScene.setState({
+    nodes: {
+      ...nodes,
+      [slab.id]: slab,
+      level_a: { ...nodes.level_a, children: [...walls.map((w) => w.id), slab.id] },
+    },
+  } as never)
+  spatialGridManager.handleNodeCreated(slab, 'level_a')
+  return { walls, slab }
+}
+
+function supportElevations() {
+  const supports = useWallTreatmentLevelData.getState().byLevelId.get('level_a')!.supports!
+  return ['wall_old', 'wall_new'].map((id) => supports.get(id)!.elevation)
+}
+
+test('slab transforms between slices never publish mixed support and clearing restores support', () => {
+  const { slab } = supportScene()
+  expect(advanceWallTreatmentLevels(0)).toBe(true)
+  expect(advanceWallTreatmentLevels(0)).toBe(true)
+  expect(useWallTreatmentLevelData.getState().byLevelId.size).toBe(0)
+  useLiveTransforms.getState().set(slab.id, { position: [10, 0, 0], rotation: 0 })
+  updateWallTreatmentLevels()
+  expect(supportElevations()).toEqual([0, 0.5])
+  useLiveTransforms.getState().clear(slab.id)
+  updateWallTreatmentLevels()
+  expect(supportElevations()).toEqual([0.5, 0])
+})
+
+test('an unchanged level finishes while another level receives a preview every frame', () => {
+  const walls = Array.from(
+    { length: 12 },
+    (_, i) =>
+      ({
+        ...wall(`wall_stable${i}`, 'level_stable'),
+        start: [i * 4, 0],
+        end: [i * 4 + 3, 0],
+      }) as WallNode,
+  )
+  setWalls([wall('wall_drag'), ...walls])
+  for (let frame = 0; frame < 40; frame++) {
+    useLiveNodeOverrides.getState().set('wall_drag', { end: [4 + frame, 0] })
+    advanceWallTreatmentLevels(0)
+  }
+  expect(useWallTreatmentLevelData.getState().byLevelId.get('level_stable')?.walls).toEqual(walls)
+  expect(
+    useWallTreatmentLevelData.getState().byLevelId.get('level_a')?.walls[0]?.end[0],
+  ).toBeGreaterThan(30)
+})
+
+test('continuous local edits preserve unfinished support and publish within the slice budget', () => {
+  const walls = Array.from(
+    { length: 20 },
+    (_, i) =>
+      ({
+        ...wall(`wall_drag${i}`),
+        start: [i * 4, 0],
+        end: [i * 4 + 3, 0],
+      }) as WallNode,
+  )
+  setWalls(walls)
+  let now = 0
+  const clock = spyOn(performance, 'now').mockImplementation(() => now)
+  const query = spatialGridManager.getSlabSupportForWall.bind(spatialGridManager)
+  const support = spyOn(spatialGridManager, 'getSlabSupportForWall').mockImplementation(
+    (...args) => {
+      now += 2
+      return query(...args)
+    },
+  )
+  const { writes, unsubscribe } = countWrites()
+  try {
+    for (let frame = 0; frame < 30; frame++) {
+      useLiveNodeOverrides.getState().set(walls[0]!.id, { end: [3, frame / 100] })
+      const start = now
+      advanceWallTreatmentLevels(4)
+      expect(now - start).toBeLessThanOrEqual(4)
+    }
+    expect(writes.length).toBeGreaterThan(10)
+    expect(useWallTreatmentLevelData.getState().byLevelId.get('level_a')?.walls[0]?.end).toEqual([
+      3, 0.29,
+    ])
+  } finally {
+    unsubscribe()
+    support.mockRestore()
+    clock.mockRestore()
+  }
+})
+
+test('mounted treatment system slices, holds production readiness and releases on finish or unmount', async () => {
+  globalThis.cancelAnimationFrame ??= () => {}
+  const globals = globalThis as Record<string, unknown>
+  const previousAct = globals.IS_REACT_ACT_ENVIRONMENT
+  globals.IS_REACT_ACT_ENVIRONMENT = true
+  setWalls(
+    Array.from(
+      { length: 12 },
+      (_, i) =>
+        ({
+          ...wall(`wall_mounted${i}`),
+          start: [i * 4, 0],
+          end: [i * 4 + 3, 0],
+        }) as WallNode,
+    ),
+  )
+  useScene.setState({ rootNodeIds: ['level_a'], dirtyNodes: new Set() } as never)
+  sceneRegistry.nodes.set('level_a', new Group())
+  let now = 0
+  const clock = spyOn(performance, 'now').mockImplementation(() => now)
+  const query = spatialGridManager.getSlabSupportForWall.bind(spatialGridManager)
+  const support = spyOn(spatialGridManager, 'getSlabSupportForWall').mockImplementation(
+    (...args) => {
+      now += 2
+      return query(...args)
+    },
+  )
+  const renderer = await create(createElement(WallTreatmentMiterSystem))
+  try {
+    await renderer.advanceFrames(1, 0.016)
+    expect(support).toHaveBeenCalledTimes(2)
+    expect(useWallTreatmentLevelData.getState().byLevelId.size).toBe(0)
+    expect(pendingSceneBuildCount()).toBe(1)
+    await renderer.advanceFrames(5, 0.016)
+    expect(useWallTreatmentLevelData.getState().byLevelId.has('level_a')).toBe(true)
+    expect(pendingSceneBuildCount()).toBe(0)
+    resetWallTreatmentLevels()
+    await renderer.advanceFrames(1, 0.016)
+    expect(pendingSceneBuildCount()).toBe(1)
+  } finally {
+    await renderer.unmount()
+    expect(pendingSceneBuildCount()).toBe(0)
+    support.mockRestore()
+    clock.mockRestore()
+    sceneRegistry.nodes.delete('level_a')
+    globals.IS_REACT_ACT_ENVIRONMENT = previousAct
+  }
 })

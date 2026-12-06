@@ -75,7 +75,7 @@ export function computeSceneBoundsXZ(
   const frameOf = createFrameResolver(byId)
 
   for (const node of list) {
-    if (!node || typeof node !== 'object') continue
+    if (!node || typeof node !== 'object' || node.type === 'element-type') continue
     const anyNode = node as unknown as Record<string, unknown>
     // A node's own fields live in its parent's frame (a building's walls are
     // building-local), so every point goes through the ancestors' transforms.
@@ -120,9 +120,23 @@ export function computeSceneBoundsXZ(
     // Position on the XZ plane (3D position = [x, y, z]). A node hosted on a
     // wall (door, window, wall item) has a wall-local position, and the
     // wall's endpoints already bound it.
+    // A surface-hosted element's position is [u, v, offset] on its host, which bounds it.
     const position = anyNode.position as unknown
-    if (Array.isArray(position) && position.length >= 3 && !isWallHosted(node, byId)) {
+    if (
+      Array.isArray(position) &&
+      position.length >= 3 &&
+      !isWallHosted(node, byId) &&
+      !(node.type === 'element' && node.hostedBy)
+    ) {
       extendPoint(acc, frame, position[0], position[2])
+    }
+
+    // The placement rows of a repeated element, each posed in the element's own frame.
+    if (node.type === 'element' && node.placements) {
+      const own = frameOf(node.id)
+      for (const row of node.placements.rows) {
+        if (!row.suppressed) extendPoint(acc, own, row.pose[0], row.pose[2])
+      }
     }
   }
 

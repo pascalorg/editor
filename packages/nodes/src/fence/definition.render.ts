@@ -6,6 +6,7 @@ import {
   floorConstructionLift,
   levelBaseElevationAt,
   type SceneApi,
+  storedPlacementFrame,
 } from '@pascal-app/core'
 
 import {
@@ -13,6 +14,7 @@ import {
   createSceneSupportHeightSampler,
 } from '@pascal-app/viewer'
 import type { NodeRenderDefinition } from '../definition-contributions'
+import { staticBatchable } from '../shared/node-batch/batchable'
 import { buildFenceFloorplan } from './floorplan'
 import { buildFenceGeometry } from './geometry'
 import { resolveFenceLiftElevation, resolveFenceLiftElevationForNodes } from './lift'
@@ -60,6 +62,7 @@ export const fenceRenderDefinition: NodeRenderDefinition<typeof FenceNode> & { k
   extensions: { 'pascal:viewer': { family: 'site' } },
   schemaVersion: 3,
   schema: FenceNode,
+  frame: storedPlacementFrame,
   category: 'structure',
   surfaceRole: 'wall',
   defaults: () => ({
@@ -127,6 +130,7 @@ export const fenceRenderDefinition: NodeRenderDefinition<typeof FenceNode> & { k
     // seeds its build parameters via `toolDefaults.fence` (see `tool.tsx`
     // and `createFenceOnCurrentLevel`).
     drawTool: true,
+    batchable: staticBatchable,
   },
   relations: {
     linkedBy: 'endpoint-match',

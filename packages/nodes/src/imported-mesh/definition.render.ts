@@ -1,8 +1,21 @@
+import { storedPlacementFrame } from '@pascal-app/core'
 import type { NodeRenderDefinition } from '../definition-contributions'
-import { perNodeGeometryBatchable } from '../shared/node-batch/batchable'
+import { staticBatchable } from '../shared/node-batch/batchable'
 import { buildImportedMeshFloorplan } from './floorplan'
 import { buildImportedMeshGeometry } from './geometry'
 import { ImportedMeshNode } from './schema'
+
+const primitiveKeyIds = new WeakMap<ImportedMeshNode['primitives'], number>()
+let nextPrimitiveKeyId = 0
+
+function importedMeshGeometryKey(node: ImportedMeshNode): string {
+  let id = primitiveKeyIds.get(node.primitives)
+  if (id === undefined) {
+    id = ++nextPrimitiveKeyId
+    primitiveKeyIds.set(node.primitives, id)
+  }
+  return String(id)
+}
 
 export const importedMeshRenderDefinition: NodeRenderDefinition<typeof ImportedMeshNode> & {
   kind: 'imported-mesh'
@@ -11,6 +24,7 @@ export const importedMeshRenderDefinition: NodeRenderDefinition<typeof ImportedM
   extensions: { 'pascal:viewer': { family: 'other' } },
   schemaVersion: 1,
   schema: ImportedMeshNode,
+  frame: storedPlacementFrame,
   category: 'structure',
   defaults: () => ({
     object: 'node',
@@ -22,14 +36,14 @@ export const importedMeshRenderDefinition: NodeRenderDefinition<typeof ImportedM
     primitives: [],
   }),
   capabilities: {
-    batchable: perNodeGeometryBatchable,
+    batchable: staticBatchable,
     selectable: { hitVolume: 'bbox' },
     duplicable: true,
     deletable: true,
     presettable: false,
   },
-  geometryKey: (node) => `${node.id}:${node.primitives.length}`,
   geometry: buildImportedMeshGeometry,
+  geometryKey: importedMeshGeometryKey,
   floorplan: buildImportedMeshFloorplan,
   presentation: {
     label: 'Imported Mesh',

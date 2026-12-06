@@ -6,7 +6,7 @@ import {
   getEffectiveNode,
   useLiveTransforms,
 } from '@pascal-app/core'
-import { nodeLevelFrame } from '@pascal-app/core/procedural-items'
+import { type LevelFrameOptions, nodeLevelFrame } from '@pascal-app/core/procedural-items'
 
 // Live transforms do not replace the committed snapshot; topology edits do.
 const affectedIdsBySnapshot = new WeakMap<object, Map<AnyNodeId, readonly AnyNodeId[]>>()
@@ -31,6 +31,7 @@ export const restingFloorplanAffectedIds: NonNullable<
 export function restingNodePlanFrame(
   node: AnyNode,
   resolve: (id: AnyNodeId) => AnyNode | undefined,
+  options?: Pick<LevelFrameOptions, 'planOnly'>,
 ) {
   const nodes: Record<string, AnyNode> = { [node.id]: node }
   let id = node.parentId
@@ -63,5 +64,5 @@ export function restingNodePlanFrame(
     if (parent.type === 'level') break
     id = parent.parentId
   }
-  return nodeLevelFrame(node.id, nodes)
+  return nodeLevelFrame(node.id, nodes, undefined, options)
 }

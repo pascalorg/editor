@@ -528,11 +528,13 @@ describe('2D item move history', () => {
 
       const updateNodes = useScene.getState().updateNodes
       const fault = new Error('Commit write rejected before publication')
-      const writes = spyOn(useScene.getState(), 'updateNodes').mockImplementation((updates) => {
-        if (useScene.temporal.getState().isTracking && updates.some(({ id }) => id === node.id)) {
-          throw fault
-        }
-        return updateNodes(updates)
+      useScene.setState({
+        updateNodes: (updates) => {
+          if (useScene.temporal.getState().isTracking && updates.some(({ id }) => id === node.id)) {
+            throw fault
+          }
+          return updateNodes(updates)
+        },
       })
       let caught: unknown
       try {
@@ -545,7 +547,6 @@ describe('2D item move history', () => {
           }
         })
       } finally {
-        writes.mockRestore()
         useScene.setState({ updateNodes })
       }
       expect(caught).toBe(fault)

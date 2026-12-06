@@ -1,4 +1,5 @@
 import { UnitNode as UnitNodeSchema } from '@pascal-app/core'
+import { unitFrame } from '@pascal-app/core/procedural-items'
 import type { NodeRenderDefinition } from '../definition-contributions'
 import { UnitNode } from './schema'
 
@@ -7,6 +8,7 @@ export const unitRenderDefinition: NodeRenderDefinition<typeof UnitNode> & { kin
   extensions: { 'pascal:viewer': { family: null } },
   schemaVersion: 1,
   schema: UnitNode,
+  frame: unitFrame,
   category: 'site',
   defaults: () => {
     const stub = UnitNodeSchema.parse({ id: 'unit_default' as never, type: 'unit' })

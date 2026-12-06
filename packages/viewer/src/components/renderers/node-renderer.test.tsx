@@ -1,0 +1,203 @@
+import { expect, test } from 'bun:test'
+import {
+  type AnyNode,
+  type AnyNodeDefinition,
+  LevelNode,
+  loadPlugin,
+  nodeRegistry,
+  useChildIds,
+  useNode,
+  useNodesOfKind,
+  useScene,
+  useSceneNodeSelector,
+  WallNode,
+} from '@pascal-app/core'
+import { act, create } from '@react-three/test-renderer'
+import { NodeRenderer } from '../../index'
+import { ViewerEngineContext } from '../viewer/viewer-island'
+
+test('editing and undoing one wall renders only that wall, including through its parent', async () => {
+  const restoreRegistry = nodeRegistry._snapshot()
+  const scene = useScene.getState()
+  const renders = new Map<string, number>()
+  const count = (id: string) => renders.set(id, (renders.get(id) ?? 0) + 1)
+  function Wall({ node }: { node: AnyNode }) {
+    count(node.id)
+    return <group name={node.name} />
+  }
+  function Level({ node }: { node: AnyNode }) {
+    count(node.id)
+    return (
+      <group>
+        {useChildIds(node.id).map((id) => (
+          <NodeRenderer key={id} nodeId={id} />
+        ))}
+      </group>
+    )
+  }
+  let renderer: Awaited<ReturnType<typeof create>> | undefined
+  try {
+    await loadPlugin({
+      id: 'fixture:scoped-render',
+      apiVersion: 1,
+      nodes: [
+        {
+          kind: 'wall',
+          schemaVersion: 1,
+          schema: WallNode,
+          defaults: () => ({}),
+          renderer: { kind: 'parametric', module: async () => ({ default: Wall }) },
+        },
+        {
+          kind: 'level',
+          schemaVersion: 1,
+          schema: LevelNode,
+          defaults: () => ({}),
+          renderer: { kind: 'parametric', module: async () => ({ default: Level }) },
+        },
+      ] as AnyNodeDefinition[],
+    })
+    const walls = Array.from({ length: 20 }, (_, i) =>
+      WallNode.parse({
+        id: `wall_scoped_${i}`,
+        parentId: 'level_scoped',
+        start: [i, 0],
+        end: [i, 1],
+      }),
+    )
+    const level = LevelNode.parse({ id: 'level_scoped', children: walls.map((wall) => wall.id) })
+    useScene.setState({
+      nodes: Object.fromEntries([level, ...walls].map((node) => [node.id, node])),
+      rootNodeIds: [level.id],
+      installedPlugins: ['fixture:scoped-render'],
+    })
+    useScene.temporal.getState().clear()
+    renderer = await create(<NodeRenderer nodeId={level.id} />)
+    await act(async () => {})
+    expect(renders.size).toBe(21)
+    const edits: [() => void, string][] = [
+      [() => useScene.getState().updateNode(walls[0]!.id, { end: [4, 1] }), walls[0]!.id],
+      [() => useScene.temporal.getState().undo(), walls[0]!.id],
+      [() => useScene.getState().updateNode(level.id, { name: 'Renamed level' }), level.id],
+    ]
+    for (const [edit, rendered] of edits) {
+      renders.clear()
+      await act(async () => edit())
+      expect([...renders.keys()]).toEqual([rendered])
+    }
+  } finally {
+    await renderer?.unmount()
+    restoreRegistry()
+    useScene.setState(scene)
+  }
+})
+
+test('scoped reads follow missing ids, changed dependencies, kind membership and child order', async () => {
+  const scene = useScene.getState()
+  const wall = (id: string, parentId: string) =>
+    WallNode.parse({ id, parentId, start: [0, 0], end: [3, 0] })
+  const first = wall('wall_scoped_first', 'level_scoped_first')
+  const second = wall('wall_scoped_second', 'level_scoped_second')
+  const a = LevelNode.parse({ id: 'level_scoped_first', name: 'First', children: [first.id] })
+  const b = LevelNode.parse({ id: 'level_scoped_second', name: 'Second', children: [second.id] })
+  let seen: unknown[] = []
+  let renders = 0
+  function Probe() {
+    renders++
+    const node = useNode(first.id)
+    const name = useSceneNodeSelector((nodes) => {
+      const wall = nodes[first.id]
+      return wall?.parentId ? nodes[wall.parentId]?.name : undefined
+    })
+    const walls = useNodesOfKind('wall')
+    const children = useChildIds(b.id)
+    seen = [node?.name, name, walls.length, [...children]]
+    return null
+  }
+  const transact = (run: Parameters<typeof useScene.document.transact>[1]) =>
+    act(async () => {
+      useScene.document.transact({ origin: 'local', history: 'record' }, run)
+    })
+  useScene.setState({
+    nodes: { [a.id]: a, [b.id]: b, [second.id]: second },
+    rootNodeIds: [a.id, b.id],
+  })
+  const renderer = await create(<Probe />)
+  try {
+    expect(seen).toEqual([undefined, undefined, 1, [second.id]])
+    await transact((tx) => tx.createNode(first))
+    expect(seen.slice(1, 3)).toEqual(['First', 2])
+    await transact((tx) => tx.updateNode(first.id, { parentId: b.id }))
+    expect(seen[1]).toBe('Second')
+    renders = 0
+    await transact((tx) => tx.updateNode(a.id, { name: 'No longer read' }))
+    expect(renders).toBe(0)
+    await transact((tx) => tx.reorderChildren(b.id, [first.id, second.id]))
+    expect(seen[3]).toEqual([first.id, second.id])
+    await transact((tx) => tx.deleteNode(first.id))
+    expect(seen).toEqual([undefined, undefined, 1, [second.id]])
+  } finally {
+    await renderer.unmount()
+    useScene.setState(scene)
+  }
+})
+
+test('a compiled-geometry node mounts no React group before its publication, and falls back when it becomes an island', async () => {
+  const restoreRegistry = nodeRegistry._snapshot()
+  const scene = useScene.getState()
+  let renderer: Awaited<ReturnType<typeof create>> | undefined
+  try {
+    await loadPlugin({
+      id: 'fixture:compiled-pending',
+      apiVersion: 1,
+      nodes: [
+        {
+          kind: 'wall',
+          schemaVersion: 1,
+          schema: WallNode,
+          defaults: () => ({}),
+          geometry: () => ({ parts: [] }),
+          compiledGeometry: { build: () => ({ parts: [] }), dependencies: () => null },
+        },
+      ] as unknown as AnyNodeDefinition[],
+    })
+    const wall = WallNode.parse({ id: 'wall_pending', start: [0, 0], end: [1, 0] })
+    useScene.setState({
+      nodes: { [wall.id]: wall },
+      rootNodeIds: [wall.id],
+      installedPlugins: ['fixture:compiled-pending'],
+    })
+    const listeners = new Set<() => void>()
+    let version = 0
+    const compiler = {
+      identity: { nodes: new Map<string, Set<string>>() },
+      islandNodes: new Set<string>(),
+      emptyNodes: new Set<string>(),
+      subscribeOwnership: (listener: () => void) => {
+        listeners.add(listener)
+        return () => listeners.delete(listener)
+      },
+      readOwnership: () => version,
+    }
+    const engine = { compiler } as never
+    renderer = await create(
+      <ViewerEngineContext.Provider value={engine}>
+        <NodeRenderer nodeId={wall.id} />
+      </ViewerEngineContext.Provider>,
+    )
+    await act(async () => {})
+    // Pending publication: the compiler will draw it, so React mounts nothing for it.
+    expect(renderer.scene.children).toHaveLength(0)
+    // A failed build makes it an island: the React renderer takes over.
+    await act(async () => {
+      compiler.islandNodes.add(wall.id)
+      version++
+      for (const listener of listeners) listener()
+    })
+    expect(renderer.scene.children).toHaveLength(1)
+  } finally {
+    await renderer?.unmount()
+    restoreRegistry()
+    useScene.setState(scene)
+  }
+})

@@ -3,12 +3,12 @@ import { shelfRecipe } from '../procedural-items/fixtures'
 import { ProceduralItemNode } from '../procedural-items/node'
 import {
   attachmentBounds,
-  nodeLevelFrame,
   queryProceduralItem,
   validateProceduralRelations,
 } from '../procedural-items/query'
 import { evaluateRecipe } from '../procedural-items/recipe'
 import { composeFrames, frame, transformPoint } from '../procedural-items/spatial'
+import { nodeLevelFrame } from '../procedural-items/world-pose'
 import { nodeRegistry } from '../registry/registry'
 import type { Capabilities, SceneApi, SurfacesConfig } from '../registry/types'
 import { getScaledDimensions, ItemNode } from '../schema/nodes/item'

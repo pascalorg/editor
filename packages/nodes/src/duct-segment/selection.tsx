@@ -61,6 +61,7 @@ import {
 } from '../shared/fitting-endpoint-reaim'
 import { useHandleDragScope } from '../shared/handle-drag-scope'
 import { DuctSegmentGhost, FittingGhost } from '../shared/mep-ghost'
+import { hideNodeForPreview } from '../shared/node-batch/release'
 import { DUCT_PORT_SYSTEMS } from '../shared/port-systems'
 import { planRunTranslationOffsets } from '../shared/run-translation-offset'
 import { ContinuePlusHandle, HandleCube, MoveChevron, RotateArc } from '../shared/selection-handles'
@@ -852,7 +853,7 @@ const DuctPointHandles = ({ duct, target }: { duct: DuctSegmentNode; target: Obj
     ) ?? initialPath) as Point[]
     const baseDy = tag?.dy ?? 0
     const mintedIds = (tag?.minted ?? []) as AnyNodeId[]
-    const previewHiddenIds = new Set<AnyNodeId>()
+    const previewHidden = new Map<AnyNodeId, () => void>()
 
     pauseSceneHistory(useScene)
 
@@ -893,16 +894,14 @@ const DuctPointHandles = ({ duct, target }: { duct: DuctSegmentNode; target: Obj
     }
     const setPreviewHidden = (ids: readonly AnyNodeId[]) => {
       const next = new Set(ids)
-      for (const id of previewHiddenIds) {
+      for (const [id, restore] of previewHidden) {
         if (next.has(id)) continue
-        const object = sceneRegistry.nodes.get(id)
-        if (object) object.visible = true
-        previewHiddenIds.delete(id)
+        restore()
+        previewHidden.delete(id)
       }
       for (const id of next) {
-        const object = sceneRegistry.nodes.get(id)
-        if (object) object.visible = false
-        previewHiddenIds.add(id)
+        if (previewHidden.has(id)) continue
+        previewHidden.set(id, hideNodeForPreview(id))
       }
     }
 

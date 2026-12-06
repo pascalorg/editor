@@ -5,6 +5,7 @@ import {
   groundVeiled,
   groundWindowBoxNow,
   groundWindowContains,
+  markPureRaycast,
   setGroundWindow,
   siteGround,
   useViewer,
@@ -104,7 +105,7 @@ function keepPicksHonest(wrapped: Map<Mesh, Mesh['raycast']>, open: boolean): vo
     if (!mesh.isMesh || wrapped.has(mesh)) continue
     const original = mesh.raycast
     wrapped.set(mesh, original)
-    mesh.raycast = (raycaster: Raycaster, intersects: Intersection[]) => {
+    mesh.raycast = markPureRaycast((raycaster: Raycaster, intersects: Intersection[]) => {
       const before = intersects.length
       original.call(mesh, raycaster, intersects)
       for (let index = intersects.length - 1; index >= before; index -= 1) {
@@ -116,6 +117,6 @@ function keepPicksHonest(wrapped: Map<Mesh, Mesh['raycast']>, open: boolean): vo
         )
           intersects.splice(index, 1)
       }
-    }
+    })
   }
 }

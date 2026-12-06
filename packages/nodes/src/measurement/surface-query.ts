@@ -832,7 +832,13 @@ export function associateSurfaceHit(
   const nodes = useScene.getState().nodes
   const node = nodes[hit.targetNodeId as AnyNodeId]
   if (!node) return hit
-  const match = matchMeasurementFeatureForNode(node, (id) => nodes[id], hit.point, maxDistance)
+  const match = matchMeasurementFeatureForNode(
+    node,
+    (id) => nodes[id],
+    hit.point,
+    maxDistance,
+    nodes,
+  )
   if (!match) return hit
   return {
     ...hit,

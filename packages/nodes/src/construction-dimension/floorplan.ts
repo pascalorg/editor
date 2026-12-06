@@ -127,7 +127,7 @@ function resolveDimensionAnchor(
   anchor: MeasurementAnchor,
   ctx: GeometryContext,
 ): ReturnType<typeof resolveMeasurementAnchor> {
-  const resolved = resolveMeasurementAnchor(anchor, (id) => ctx.resolve(id))
+  const resolved = resolveMeasurementAnchor(anchor, (id) => ctx.resolve(id), ctx.sceneNodes)
   if (Array.isArray(anchor) || resolved.dangling) return resolved
   if (!supportsWallDatum(anchor.reference.featureId)) return resolved
 

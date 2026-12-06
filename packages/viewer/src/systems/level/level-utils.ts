@@ -10,6 +10,7 @@ import {
   sceneViewPresentationLevel,
 } from '@pascal-app/core/agent-operations'
 import type { Object3D } from 'three'
+import { syncCompiledFrames } from '../../lib/compiled-frame-sync'
 import {
   temporarilyHideFromScene,
   temporarilyShowPresentation,
@@ -152,6 +153,7 @@ export function snapLevelsToTruePositions({
   const restoreMasks = readOnly ? shadowOnly.map(({ obj }) => temporarilyShowShadowOnly(obj)) : []
   if (!readOnly) for (const { obj } of shadowOnly) clearShadowOnly(obj)
 
+  syncCompiledFrames()
   return () => {
     for (const { levelId, obj } of entries) {
       const saved = snapshot.get(levelId)
@@ -162,6 +164,7 @@ export function snapLevelsToTruePositions({
     }
     if (readOnly) for (const restore of restoreMasks.reverse()) restore()
     else for (const { obj } of shadowOnly) applyShadowOnly(obj)
+    syncCompiledFrames()
   }
 }
 
@@ -196,7 +199,9 @@ export function presentLevelsForCapture(presentation: SceneViewPresentation): ()
     )
     if (shadowOnly) restores.push(temporarilyHideFromScene(obj, 'shadow-only'))
   }
+  syncCompiledFrames()
   return () => {
     for (const restore of restores.reverse()) restore()
+    syncCompiledFrames()
   }
 }

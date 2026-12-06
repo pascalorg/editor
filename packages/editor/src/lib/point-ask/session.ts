@@ -61,13 +61,7 @@ import { type CapturedCrop, captureViewCrop } from './capture-crop'
 import { CLICK_SLOP_PX, MAX_TARGETS, TAP_LATCH_MS } from './choreography'
 import { createCompare } from './compare'
 import { describeTarget } from './describe-target'
-import {
-  createdSince,
-  type HistoryMark,
-  markHistory,
-  stateAfterMark,
-  stepsSince,
-} from './history-marks'
+import { type HistoryMark, markHistory, stateAfterMark, stepsSince } from './history-marks'
 import { outlineBox } from './outline-box'
 import { resolvePointPick } from './pick'
 import { createPin } from './pin-machine'
@@ -1933,10 +1927,7 @@ function onCommit(commit: SceneCommit) {
 function createdByTurn(start: HistoryMark): string[] {
   const before = stateAfterMark(useScene.temporal.getState().pastStates, start)
   if (!before) return []
-  return createdSince(
-    before.nodes as Record<string, unknown>,
-    useScene.getState().nodes as Record<string, unknown>,
-  )
+  return useScene.temporal.getState().createdNodeIdsSince(before)
 }
 
 /**

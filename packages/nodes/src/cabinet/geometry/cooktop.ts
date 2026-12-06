@@ -6,13 +6,12 @@ import {
   DoubleSide,
   type Float32BufferAttribute,
   Group,
-  Mesh,
-  MeshBasicMaterial,
   RingGeometry,
   SphereGeometry,
   TorusGeometry,
 } from 'three'
 import { mergeGeometries } from 'three/examples/jsm/utils/BufferGeometryUtils.js'
+import { basicMaterial, GeometryMesh as Mesh } from '../../shared/geometry-draft'
 import { cooktopFootprint } from '../appliance-layout'
 import {
   COOKTOP_FLAME_COUNT,
@@ -312,7 +311,7 @@ function addContinuousCooktopGrate(
 }
 
 function createCooktopFlameMaterial(color: string, opacity: number) {
-  return new MeshBasicMaterial({
+  return basicMaterial({
     color,
     transparent: true,
     opacity,
@@ -324,7 +323,7 @@ function createCooktopFlameMaterial(color: string, opacity: number) {
 }
 
 function createCooktopFlameBodyMaterial() {
-  return new MeshBasicMaterial({
+  return basicMaterial({
     vertexColors: true,
     transparent: true,
     opacity: 0.92,

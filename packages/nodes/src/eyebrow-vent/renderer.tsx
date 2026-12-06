@@ -8,32 +8,22 @@ import {
   useRegistry,
   useScene,
 } from '@pascal-app/core'
+import type { JsonValue } from '@pascal-app/core/geometry'
+import { type ColorPreset, useNodeEvents, useViewer } from '@pascal-app/viewer'
+import { useMemo, useRef } from 'react'
+import type * as THREE from 'three'
+import { slopeSeatedSegmentLocalPose } from '../shared/roof-accessory-plain'
+import { segmentHasTrim, segmentTrimKey } from '../shared/segment-trim-clip'
 import {
-  type ColorPreset,
-  createMaterial,
-  createMaterialFromPresetRef,
-  createSurfaceRoleMaterial,
-  resolveMaterialRef,
-  useNodeEvents,
-  useViewer,
-} from '@pascal-app/viewer'
-import { useEffect, useMemo, useRef } from 'react'
-import * as THREE from 'three'
-import { getAnalyticalNormal, surfaceQuatFromNormal } from '../shared/roof-surface'
-import { useSegmentTrimClippedGeometry } from '../shared/use-segment-trim-clip'
-import { buildEyebrowVentGeometry } from './geometry'
-
-const defaultMaterial = new THREE.MeshStandardMaterial({
-  color: 0xff_ff_ff,
-  roughness: 0.7,
-  metalness: 0.2,
-})
+  useNotifyBatchOnChange,
+  usePlainGroupedBuffer,
+  usePlainSlotMaterials,
+} from '../shared/use-plain-geometry-render'
+import { buildPlainEyebrowVentGeometry, eyebrowVentMaterialSlots } from './plain-geometry'
 
 /**
- * Eyebrow-vent renderer. Same transform stack as the box vent / cupola — the
- * vent is parented to a roof-segment, so this reads the segment directly and
- * reproduces the segment-local transform (segment position → rotation → vent
- * position → slope tilt → vent yaw → mesh). No animation.
+ * Eyebrow-vent renderer. Builds geometry through the plain-buffer contract and
+ * resolves paint slots through the viewer's cached material library.
  */
 const EyebrowVentRenderer = ({ node: storeNode }: { node: EyebrowVentNode }) => {
   const ref = useRef<THREE.Group>(null!)
@@ -57,84 +47,95 @@ const EyebrowVentRenderer = ({ node: storeNode }: { node: EyebrowVentNode }) => 
       ? (state.nodes[node.roofSegmentId as AnyNodeId] as RoofSegmentNode | undefined)
       : undefined,
   )
-
-  // biome-ignore lint/correctness/useExhaustiveDependencies: deps deliberately list the build inputs; depending on the whole object would rebuild on unrelated field changes.
-  const geometry = useMemo(
-    () => buildEyebrowVentGeometry(node),
-    [node.width, node.depth, node.height, node.style, node.louverCount, node.backRatio],
+  const segmentOverrides = useLiveNodeOverrides((s) =>
+    node.roofSegmentId
+      ? (s.get(node.roofSegmentId as AnyNodeId) as Partial<RoofSegmentNode> | undefined)
+      : undefined,
   )
-  useEffect(() => () => geometry.dispose(), [geometry])
+  const effectiveSegment: RoofSegmentNode | undefined = segment
+    ? segmentOverrides
+      ? ({ ...segment, ...segmentOverrides } as RoofSegmentNode)
+      : segment
+    : undefined
 
-  const surfaceQuat = useMemo(() => {
-    if (!segment) return new THREE.Quaternion()
-    const normal = getAnalyticalNormal(node.position[0] ?? 0, node.position[2] ?? 0, segment)
-    return surfaceQuatFromNormal(normal, new THREE.Quaternion())
-  }, [segment, node.position[0], node.position[2]])
+  const hasTrim = Boolean(effectiveSegment && segmentHasTrim(effectiveSegment))
+  const trimKey = hasTrim ? segmentTrimKey(effectiveSegment) : 'none'
 
-  const material = useMemo(() => {
-    const roleDefault = createSurfaceRoleMaterial('roof', colorPreset, THREE.FrontSide, sceneTheme)
-    const resolve = (role: 'hood' | 'front') => {
-      if (!textures) return roleDefault
-      const slotMaterial = resolveMaterialRef(node.slots?.[role], sceneMaterials, shading)
-      if (slotMaterial) return slotMaterial
-      if (node.material) return createMaterial(node.material, shading)
-      if (node.materialPreset) {
-        return createMaterialFromPresetRef(node.materialPreset, shading) ?? defaultMaterial
-      }
-      return roleDefault
-    }
-    return [resolve('hood'), resolve('front')]
-  }, [
+  // biome-ignore lint/correctness/useExhaustiveDependencies: deps list shape inputs (and trim inputs only when host segment has trim) so paint edits never rebuild vertices.
+  const plainResult = useMemo(
+    () =>
+      buildPlainEyebrowVentGeometry({
+        node,
+        // i18n-ignore: geometry detail level, not display copy
+        detail: 'high',
+        deps: hasTrim ? { segment: effectiveSegment as unknown as JsonValue } : {},
+        depsVersion: trimKey,
+      }),
+    [
+      node.width,
+      node.depth,
+      node.height,
+      node.style,
+      node.louverCount,
+      node.backRatio,
+      hasTrim,
+      trimKey,
+      hasTrim ? node.position[0] : 0,
+      hasTrim ? node.position[1] : 0,
+      hasTrim ? node.position[2] : 0,
+      hasTrim ? node.rotation : 0,
+      hasTrim ? effectiveSegment : undefined,
+    ],
+  )
+  const geometry = usePlainGroupedBuffer(plainResult)
+
+  const materialSlots = useMemo(
+    () => eyebrowVentMaterialSlots(node),
+    [node.slots, node.material, node.materialPreset],
+  )
+  const materials = usePlainSlotMaterials(materialSlots, {
+    materials: sceneMaterials,
+    shading,
     textures,
     colorPreset,
     sceneTheme,
-    shading,
-    node.slots,
-    node.material,
-    node.materialPreset,
-    sceneMaterials,
+  })
+
+  const pose = useMemo(
+    () =>
+      effectiveSegment
+        ? slopeSeatedSegmentLocalPose(node.position, node.rotation, effectiveSegment)
+        : null,
+    [effectiveSegment, node.position[0], node.position[1], node.position[2], node.rotation],
+  )
+
+  const segPos = effectiveSegment?.position ?? [0, 0, 0]
+  const segRotY = effectiveSegment?.rotation ?? 0
+  const poseKey = pose
+    ? `${segPos.join(',')}|${segRotY}|${pose.position.join(',')}|${pose.quaternion.toArray().join(',')}|${node.visible !== false}`
+    : 'none'
+  useNotifyBatchOnChange(storeNode.id, Boolean(effectiveSegment && geometry && pose), [
+    geometry,
+    materials[0],
+    materials[1],
+    poseKey,
   ])
 
-  const yAxis = useMemo(() => new THREE.Vector3(0, 1, 0), [])
-  const composedQuat = useMemo(() => {
-    const yawQuat = new THREE.Quaternion().setFromAxisAngle(yAxis, node.rotation ?? 0)
-    return new THREE.Quaternion().copy(surfaceQuat).multiply(yawQuat)
-  }, [surfaceQuat, node.rotation, yAxis])
-
-  // Map vent-local geometry into the host segment's local frame (where the trim
-  // cut prisms live) — same pose the inner mesh group is mounted with.
-  const localToSegment = useMemo(
-    () =>
-      new THREE.Matrix4().compose(
-        new THREE.Vector3(node.position[0] ?? 0, node.position[1] ?? 0, node.position[2] ?? 0),
-        composedQuat,
-        new THREE.Vector3(1, 1, 1),
-      ),
-    [node.position[0], node.position[1], node.position[2], composedQuat],
-  )
-  const clippedGeometry = useSegmentTrimClippedGeometry(geometry, segment, localToSegment)
-
-  if (!segment) return null
-
-  const segPos = segment.position ?? [0, 0, 0]
-  const segRotY = segment.rotation ?? 0
+  if (!effectiveSegment || !pose) return null
 
   return (
     <group position={segPos} rotation-y={segRotY}>
-      <group
-        position={[node.position[0] ?? 0, node.position[1] ?? 0, node.position[2] ?? 0]}
-        quaternion={composedQuat}
-        ref={ref}
-        visible={node.visible}
-      >
-        <mesh
-          castShadow
-          geometry={clippedGeometry ?? geometry}
-          material={material}
-          name="eyebrow-vent-surface"
-          receiveShadow
-          {...handlers}
-        />
+      <group position={pose.position} quaternion={pose.quaternion} ref={ref} visible={node.visible}>
+        {geometry && (
+          <mesh
+            castShadow
+            geometry={geometry}
+            material={materials}
+            name="eyebrow-vent-surface"
+            receiveShadow
+            {...handlers}
+          />
+        )}
       </group>
     </group>
   )

@@ -1,5 +1,6 @@
-import { GutterNode as GutterNodeSchema, gutterSlots } from '@pascal-app/core'
+import { GutterNode as GutterNodeSchema, gutterSlots, storedPlacementFrame } from '@pascal-app/core'
 import type { NodeRenderDefinition } from '../definition-contributions'
+import { staticBatchable } from '../shared/node-batch/batchable'
 import { buildGutterFloorplan } from './floorplan'
 import { GutterNode } from './schema'
 
@@ -9,6 +10,7 @@ export const gutterRenderDefinition: NodeRenderDefinition<typeof GutterNode> & {
     extensions: { 'pascal:viewer': { family: 'roof-services' } },
     schemaVersion: 4,
     schema: GutterNode,
+    frame: storedPlacementFrame,
     category: 'structure',
     surfaceRole: 'roof',
     defaults: () => {
@@ -30,6 +32,7 @@ export const gutterRenderDefinition: NodeRenderDefinition<typeof GutterNode> & {
       // parent roof's merged shell rebuilds when the gutter moves /
       // resizes.
       roofAccessory: {},
+      batchable: staticBatchable,
     },
     rendersChildren: false,
     renderer: {
