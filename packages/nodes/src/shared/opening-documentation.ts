@@ -8,6 +8,7 @@ import type {
 } from '@pascal-app/core'
 import {
   doorHandleStyle,
+  doorOperator,
   type FloorplanSchedule,
   getDoorOpeningSize,
   getOpeningFloorDatum,
@@ -617,6 +618,11 @@ function doorOperation(door: DoorNode): string {
   if (door.openingKind === 'opening') return 'None'
   if (door.doorType === 'hinged')
     return `${titleCase(door.hingesSide)} / ${titleCase(door.swingDirection)}`
+  if (door.doorType === 'sliding' && door.slidingStyle === 'bi-parting') return 'Bi-parting'
+  if (door.doorType === 'sliding' && door.slidingStyle === 'telescopic-bi-parting')
+    return 'Telescopic Bi-parting'
+  if (door.doorType === 'sliding' && door.slidingStyle === 'telescopic')
+    return `Telescopic ${titleCase(door.slideDirection)}`
   if (door.doorType === 'sliding' || door.doorType === 'pocket' || door.doorType === 'barn') {
     return `Slide ${titleCase(door.slideDirection)}`
   }
@@ -639,6 +645,8 @@ function doorHardware(door: DoorNode): string {
   }
   if (door.doorCloser) hardware.push(hardware.length ? 'closer' : 'Closer')
   if (door.panicBar) hardware.push(hardware.length ? 'panic bar' : 'Panic bar')
+  if (doorOperator(door))
+    hardware.push(hardware.length ? 'automatic operator' : 'Automatic operator')
   return hardware.length > 0 ? hardware.join(', ') : 'Standard'
 }
 

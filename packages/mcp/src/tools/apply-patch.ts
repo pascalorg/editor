@@ -1,6 +1,7 @@
 import type { McpServer } from '@modelcontextprotocol/server'
-import { isAgentRefusal } from '@pascal-app/core/agent-tools'
-import type { AnyNode, AnyNodeId } from '@pascal-app/core/schema'
+import { doorClearWidth } from '@pascal-app/core/agent-operations'
+import { doorClearWidthOutput, isAgentRefusal } from '@pascal-app/core/agent-tools'
+import type { AnyNode, AnyNodeId, DoorNode } from '@pascal-app/core/schema'
 import { z } from 'zod'
 import type { Patch as BridgePatch } from '../bridge/scene-bridge'
 import type { SceneOperations } from '../operations'
@@ -24,7 +25,24 @@ export const applyPatchOutput = {
   /** What the server changed in the patch before writing it, one line each. */
   notes: z.array(z.string()).optional(),
   lawnFacts: z.array(z.looseObject({ lawnId: z.string() })).optional(),
+  /** Each automatic sliding door the patch created or updated, with its clear width fully open. */
+  doorFacts: z.array(z.object({ doorId: z.string(), ...doorClearWidthOutput })).optional(),
   ...liveSyncOutput,
+}
+
+/** The clear width of every automatic sliding door the patch wrote, as add_door reports it. */
+function writtenDoorFacts(patches: BridgePatch[], nodes: Record<string, AnyNode>) {
+  const ids = new Set(
+    patches.flatMap((p) =>
+      p.op === 'create' ? [p.node.id as string] : p.op === 'update' ? [p.id as string] : [],
+    ),
+  )
+  return [...ids].flatMap((id) => {
+    const node = nodes[id]
+    if (node?.type !== 'door') return []
+    const facts = doorClearWidth(node as DoorNode)
+    return 'clearWidth' in facts ? [{ doorId: id, ...facts }] : []
+  })
 }
 
 export function registerApplyPatch(server: McpServer, bridge: SceneOperations): void {
@@ -72,6 +90,10 @@ export function registerApplyPatch(server: McpServer, bridge: SceneOperations): 
           typeof planDeletion === 'function' ? planDeletion.bind(bridge) : undefined,
         )
         const result = bridge.applyPatch(bridgePatches)
+        const doorFacts = writtenDoorFacts(
+          bridgePatches,
+          bridge.getNodes() as Record<string, AnyNode>,
+        )
         const persistence = await publishLiveSceneSnapshot(bridge, 'apply_patch')
         const payload = {
           appliedOps: result.appliedOps,
@@ -79,6 +101,7 @@ export function registerApplyPatch(server: McpServer, bridge: SceneOperations): 
           createdIds: result.createdIds as unknown as string[],
           ...(notes.length ? { notes } : {}),
           ...(lawnFacts.length ? { lawnFacts } : {}),
+          ...(doorFacts.length ? { doorFacts } : {}),
           ...persistencePayload(persistence),
         }
         return {

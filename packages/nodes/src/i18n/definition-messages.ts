@@ -672,6 +672,7 @@ export const definitionMessages = [
   /* i18n */ { id: "editor.toolHint.startSegment.rolym6", message: "Start segment" },
   /* i18n */ { id: "editor.toolHint.stepBackOrCancel.zbfdkn", message: "Step back or cancel" },
   /* i18n */ { id: "editor.toolHint.style.nf3vcm", message: "Style" },
+  /* i18n */ { id: "editor.toolHint.styleAllGlass.xv6597", message: "Style: All glass" },
   /* i18n */ { id: "editor.toolHint.styleBarn.k9n1x", message: "Style: Barn" },
   /* i18n */ { id: "editor.toolHint.styleCasement.ziklec", message: "Style: Casement" },
   /* i18n */ { id: "editor.toolHint.styleCraftsman.52e6a9", message: "Style: Craftsman" },

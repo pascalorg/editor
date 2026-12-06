@@ -1,3 +1,5 @@
+import { getDoorClearSpan } from '../../lib/door-sliding'
+import { openingHostFacing } from '../../lib/opening-casing'
 import { getOpeningFloorDatum } from '../../lib/opening-floor-datum'
 import { resolveOpeningFrameDepth } from '../../lib/opening-frame-depth'
 import type { AnyNode, DoorNode, WallNode, WindowNode } from '../../schema'
@@ -231,15 +233,21 @@ function window(wall: WallNode, win: WindowNode, yc: number, out: Prism[]) {
 }
 
 /**
- * The plan rectangle of the hole a door is walked through, across the wall's thickness: the width
- * between its frame members, or the whole width for a frameless opening. Null for a scripted door,
- * whose frame is not known.
+ * The plan rectangle of the hole a door is walked through, across the wall's thickness: its clear
+ * span fully open (`getDoorClearSpan`), the width between its frame members for most doors. Null
+ * for a scripted door, whose frame is not known.
  */
 export function doorwayRing(wall: WallNode, door: DoorNode): Ring | null {
   if (door.source) return null
-  const clear = door.openingKind === 'opening' ? door.width : door.width - 2 * door.frameThickness
+  const span = getDoorClearSpan(door)
+  // Door-local x runs along the wall, or against it for a door facing the other way.
+  const facing = openingHostFacing(door)
+  const [u0, u1] = [span.left * facing, span.right * facing].sort((a, b) => a - b) as [
+    number,
+    number,
+  ]
   const half = getWallThickness(wall) / 2 + 0.01
-  return rect(poseOf(wall, door), -clear / 2, clear / 2, -half, half)
+  return rect(poseOf(wall, door), u0, u1, -half, half)
 }
 
 /** Doors' frames and windows' frames and sills of one level, in level-local heights. */

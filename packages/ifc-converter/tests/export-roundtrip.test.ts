@@ -14,6 +14,7 @@ import {
   type WindowNode,
   type ZoneNode,
 } from '@pascal-app/core'
+import { DOOR_STYLES, doorStyleLook } from '@pascal-app/core/building'
 import * as WebIFC from 'web-ifc'
 import { convertIfcToPascal, type PascalSceneGraph } from '../src'
 import { buildIfcExport, exportSceneToIfc, type IfcMeshPart } from '../src/export'
@@ -467,5 +468,148 @@ describe('IFC export — sample house round trip', () => {
     })
     const reused = secondGuids.filter((guid) => original.has(guid))
     expect(reused.length).toBeGreaterThan(secondGuids.length * 0.9)
+  })
+})
+
+describe('IFC export — automatic sliding doors', () => {
+  for (const [fields, userDefined] of [
+    [
+      { slidingStyle: 'single', leafCount: 1, slideDirection: 'right', sidelightRight: 1.1 },
+      'AUTOMATIC_SLIDING_TO_RIGHT',
+    ],
+    [
+      {
+        slidingStyle: 'bi-parting',
+        leafCount: 2,
+        sidelightLeft: 0.6,
+        sidelightRight: 0.6,
+        width: 1.1,
+      },
+      'AUTOMATIC_BI_PARTING_SLIDING',
+    ],
+    [
+      { slidingStyle: 'telescopic', leafCount: 2, sidelightLeft: 0.7, width: 1.2 },
+      'AUTOMATIC_TELESCOPIC_2_LEAF_SLIDING_TO_LEFT',
+    ],
+    [
+      {
+        slidingStyle: 'telescopic',
+        leafCount: 3,
+        slideDirection: 'right',
+        sidelightRight: 0.6,
+        width: 1.5,
+      },
+      'AUTOMATIC_TELESCOPIC_3_LEAF_SLIDING_TO_RIGHT',
+    ],
+    [
+      {
+        slidingStyle: 'telescopic-bi-parting',
+        leafCount: 4,
+        sidelightLeft: 0.6,
+        sidelightRight: 0.6,
+        width: 2,
+      },
+      'AUTOMATIC_TELESCOPIC_4_LEAF_BI_PARTING_SLIDING',
+    ],
+    [
+      {
+        slidingStyle: 'telescopic-bi-parting',
+        leafCount: 6,
+        sidelightLeft: 0.5,
+        sidelightRight: 0.5,
+        width: 2.4,
+      },
+      'AUTOMATIC_TELESCOPIC_6_LEAF_BI_PARTING_SLIDING',
+    ],
+  ] as const) {
+    test(`a ${fields.leafCount}-leaf ${fields.slidingStyle} door exports as USERDEFINED ${userDefined} and re-imports`, async () => {
+      const nodes = roomWithOpenings()
+      nodes.door_front = { ...(nodes.door_front as DoorNode), doorType: 'sliding', ...fields }
+      const { ifc } = buildIfcExport({ nodes, projectName: 'Automatic', timestamp: EPOCH })
+      const modelID = openModel(ifc)
+      try {
+        const door = api.GetLine(modelID, idsOf(modelID, WebIFC.IFCDOOR)[0]!)
+        expect(door.OperationType.value).toBe('USERDEFINED')
+        expect(door.UserDefinedOperationType.value).toBe(userDefined)
+      } finally {
+        api.CloseModel(modelID)
+      }
+      const [door] = nodesOf<DoorNode>(await reimport(ifc), 'door')
+      expect(door).toMatchObject({
+        doorType: 'sliding',
+        slidingStyle: fields.slidingStyle,
+        leafCount: fields.leafCount,
+        slideDirection: 'slideDirection' in fields ? fields.slideDirection : 'left',
+      })
+    })
+  }
+
+  test('a door with an operator declares Pset_DoorCommon.HasDrive and comes back automatic', async () => {
+    const automatic = {
+      doorType: 'sliding',
+      slidingStyle: 'bi-parting',
+      leafCount: 2,
+      sidelightLeft: 0.6,
+      sidelightRight: 0.6,
+      width: 1.1,
+    } as const
+    for (const operator of ['exposed', 'flush', 'hidden'] as const) {
+      const nodes = roomWithOpenings()
+      nodes.door_front = { ...(nodes.door_front as DoorNode), ...automatic, operator }
+      const { ifc } = buildIfcExport({ nodes, projectName: 'Operator', timestamp: EPOCH })
+      expect(ifc).toMatch(/IFCPROPERTYSINGLEVALUE\('HasDrive',\$,IFCBOOLEAN\(\.T\.\)/)
+      // IFC tells a powered door, not its housing: it re-imports with the panel's exposed one.
+      const [door] = nodesOf<DoorNode>(await reimport(ifc), 'door')
+      expect(door).toMatchObject({ slidingStyle: 'bi-parting', operator: 'exposed' })
+      // The leaf keeps its size: the operator head is the cutout's, not the leaf's.
+      expect(door!.height).toBeCloseTo(2.1, MM)
+      expect(door!.width).toBeCloseTo(1.1, MM)
+    }
+    const nodes = roomWithOpenings()
+    nodes.door_front = { ...(nodes.door_front as DoorNode), ...automatic }
+    const { ifc } = buildIfcExport({ nodes, projectName: 'Manual', timestamp: EPOCH })
+    expect(ifc).not.toContain("'HasDrive'")
+    const [door] = nodesOf<DoorNode>(await reimport(ifc), 'door')
+    expect(door!.operator).toBeUndefined()
+  })
+
+  test("an automatic door's leaf look comes back glazed or not, as IFC records it", async () => {
+    // IFC carries the glazed share of the leaf (Pset_DoorCommon.GlazingAreaFraction), not its
+    // segments or paint: a glazed look re-imports as a glazed leaf, an opaque one without glass.
+    for (const style of DOOR_STYLES) {
+      const nodes = roomWithOpenings()
+      nodes.door_front = {
+        ...(nodes.door_front as DoorNode),
+        doorType: 'sliding',
+        slidingStyle: 'telescopic-bi-parting',
+        leafCount: 4,
+        sidelightLeft: 0.6,
+        sidelightRight: 0.6,
+        width: 2,
+        operator: 'exposed',
+        ...doorStyleLook(style),
+      }
+      const glazed = doorStyleLook(style).segments.some((segment) => segment.type === 'glass')
+      const { ifc } = buildIfcExport({ nodes, projectName: 'Leaf look', timestamp: EPOCH })
+      const [door] = nodesOf<DoorNode>(await reimport(ifc), 'door')
+      expect(door).toMatchObject({ slidingStyle: 'telescopic-bi-parting', leafCount: 4 })
+      expect([style, door!.segments.some((segment) => segment.type === 'glass')]).toEqual([
+        style,
+        glazed,
+      ])
+    }
+  })
+
+  test('patio and bypass doors keep their standard sliding operations', () => {
+    const nodes = roomWithOpenings()
+    nodes.door_front = {
+      ...(nodes.door_front as DoorNode),
+      doorType: 'sliding',
+      slidingStyle: 'bypass',
+      leafCount: 2,
+    }
+    const { ifc } = buildIfcExport({ nodes, projectName: 'Bypass', timestamp: EPOCH })
+    expect(ifc).toContain('.DOUBLE_DOOR_SLIDING.')
+    expect(ifc).not.toContain('AUTOMATIC_')
   })
 })

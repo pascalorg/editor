@@ -29,7 +29,7 @@ import * as WebIFC from 'web-ifc'
 import { extractBeamGeometry } from './beam-geometry'
 import { type IfcConversionSimplificationOptions, simplifyConvertedSceneGraph } from './cleanup'
 import { importCollections } from './collections'
-import { doorGlazingStyle, doorStyleFromIfcOperation } from './door-semantics'
+import { doorDriveStyle, doorGlazingStyle, doorStyleFromIfcOperation } from './door-semantics'
 import {
   importElementProperties,
   type ProjectUnits,
@@ -1878,7 +1878,10 @@ export async function convertIfcToPascalWithReport(
             position: doorPosition,
             wallId: wallNodeId,
             floorThresholdVersion: 1,
-            ...doorStyleFromIfcOperation(element.OperationType?.value),
+            ...doorStyleFromIfcOperation(
+              element.OperationType?.value,
+              element.UserDefinedOperationType?.value,
+            ),
             metadata: buildMetadata({
               ifcType: 'IFCDOOR',
               expressID: fillId,
@@ -2069,7 +2072,10 @@ export async function convertIfcToPascalWithReport(
           position: [hosted.along, h / 2, 0],
           wallId: hosted.info.nodeId,
           floorThresholdVersion: 1,
-          ...doorStyleFromIfcOperation(element.OperationType?.value),
+          ...doorStyleFromIfcOperation(
+            element.OperationType?.value,
+            element.UserDefinedOperationType?.value,
+          ),
           metadata: buildMetadata({
             ifcType: 'IFCDOOR',
             expressID: fillId,
@@ -2784,8 +2790,9 @@ export async function convertIfcToPascalWithReport(
   // carried by Pset_DoorCommon.GlazingAreaFraction.
   for (const node of Object.values(nodes)) {
     if (node.type !== 'door') continue
-    const glazingAreaFraction = meta(node).properties?.Pset_DoorCommon?.GlazingAreaFraction
-    Object.assign(node, doorGlazingStyle(node, glazingAreaFraction))
+    const common = meta(node).properties?.Pset_DoorCommon
+    Object.assign(node, doorGlazingStyle(node, common?.GlazingAreaFraction))
+    Object.assign(node, doorDriveStyle(node, common?.HasDrive))
   }
 
   // Materials via IFCRELASSOCIATESMATERIAL

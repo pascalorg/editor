@@ -16,7 +16,8 @@ import {
   windowTypeFields,
 } from '../building/window-types'
 import { cutFloorOpening } from '../commands/structure/floor-opening'
-import { doorPositionForFacing, getDoorOpeningSize } from '../lib/door-opening'
+import { doorPositionForFacing, getDoorHeadroom, getDoorOpeningSize } from '../lib/door-opening'
+import { slidingStyleLeafCounts } from '../lib/door-sliding'
 import { floorRoomFaces } from '../lib/floor-room-faces'
 import {
   matchScriptSlotsToLibrary,
@@ -66,6 +67,7 @@ import {
   WindowNode,
   ZoneNode,
 } from '../schema'
+import { isOutboardSlidingStyle } from '../schema/nodes/door'
 import { DoorType, WindowType } from '../schema/nodes/opening-types'
 import { MIN_SLAB_THICKNESS } from '../schema/nodes/slab'
 import { DEFAULT_LEVEL_HEIGHT, resolveCeilingHeight } from '../services/level-height'
@@ -1122,15 +1124,18 @@ export function authorScene(
           if (o.style) say(`${o.kind} ${id}: style ignored, its module builds it`)
         }
         const [width, height] = compiled ? scriptedSize(compiled.manifest) : [o.width, o.height]
+        const door = {
+          ...o,
+          width,
+          height,
+          doorType: o.type && isDoorType(o.type) ? o.type : 'hinged',
+        }
         const size =
           o.kind === 'door' && !compiled
-            ? getDoorOpeningSize({
-                ...o,
-                width,
-                height,
-                doorType: o.type && isDoorType(o.type) ? o.type : 'hinged',
-              })
+            ? getDoorOpeningSize(door)
             : { width, height, leafOffsetX: 0 }
+        // A face-mounted operator box stands over the cutout: the door needs the wall up to its top.
+        const headroom = o.kind === 'door' && !compiled ? getDoorHeadroom(door) : size.height
         if (size.width > length + 0.01) {
           defect(
             id,
@@ -1147,11 +1152,11 @@ export function authorScene(
               o.along - size.width / 2,
               o.along + size.width / 2,
             ) - (node.wallType === 'curtain' ? getCurtainWallConfig(node).perimeterWidth : 0)
-          if (o.sill + size.height > wallHeight + 1e-6) {
+          if (o.sill + headroom > wallHeight + 1e-6) {
             defect(
               id,
               'wall_too_low',
-              `Wall ${w.spec.id} is ${metres(wallHeight)} high, too low for a ${metres(size.height)} door at sill ${metres(o.sill)}.`,
+              `Wall ${w.spec.id} is ${metres(wallHeight)} high, too low for a ${metres(headroom)} door at sill ${metres(o.sill)}.`,
             )
             return
           }
@@ -1218,6 +1223,20 @@ export function authorScene(
               'style_mismatch',
               `${style} is a window style; the door keeps its panel leaf.`,
             )
+          const slidingLeaves =
+            type === 'sliding' && isOutboardSlidingStyle(o.slidingStyle)
+              ? slidingStyleLeafCounts(o.slidingStyle!)
+              : undefined
+          if (slidingLeaves && o.leaves && !slidingLeaves.includes(o.leaves))
+            defect(
+              id,
+              'leaf_count_mismatch',
+              `A ${o.slidingStyle} sliding door has ${[...slidingLeaves].sort((a, b) => a - b).join(' or ')} leaves; the door is written with ${slidingLeaves[0]}.`,
+            )
+          const leaves =
+            slidingLeaves && !(o.leaves && slidingLeaves.includes(o.leaves))
+              ? slidingLeaves[0]
+              : o.leaves
           const hingesSide = o.hinge === 'end' ? 'right' : 'left'
           const handleSide = hingesSide === 'right' ? 'left' : 'right'
           if (o.hinge) say(`door ${id}: handle set opposite the hinge (${handleSide})`)
@@ -1228,12 +1247,18 @@ export function authorScene(
             position: [x, o.sill + height / 2, 0],
             ...(type && isDoorType(type) ? doorTypeFields(type) : {}),
             ...(style && isDoorStyle(style) ? doorStyleLook(style) : {}),
-            ...(o.leaves ? { leafCount: o.leaves } : {}),
+            ...(leaves ? { leafCount: leaves } : {}),
             sidelightLeft: o.sidelightLeft,
             sidelightRight: o.sidelightRight,
             transomHeight: o.transomHeight,
             slidingStyle: o.slidingStyle,
             ...(o.slideDirection ? { slideDirection: o.slideDirection } : {}),
+            operator: o.operator,
+            operatorHeight: o.operatorHeight,
+            mounting: o.mounting,
+            mountingOverlap: o.mountingOverlap,
+            mountingOffset: o.mountingOffset,
+            floorGuide: o.floorGuide,
             hingesSide,
             handleSide,
             handleStyle: o.handleStyle,

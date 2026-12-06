@@ -1,4 +1,6 @@
 import { planWallOpening, type WallOpeningInput } from '../building/wall-openings'
+import { getDoorClearSpan } from '../lib/door-sliding'
+import { type DoorNode, isOutboardSlidingStyle } from '../schema/nodes/door'
 import { type Achieved, achievedChanges } from './achieved'
 import type { SceneChanges, SceneNodes } from './types'
 
@@ -23,9 +25,29 @@ export function addWallOpening(nodes: SceneNodes, input: WallOpeningInput) {
       clamped: plan.clamped,
       coordinateSystem: 'wall-local-meters' as const,
       ...(plan.sillHeight === undefined ? {} : { sillHeight: plan.sillHeight }),
+      ...(input.kind === 'door' ? doorClearWidth(plan.node as DoorNode) : {}),
       message: `Added ${input.kind} "${plan.node.name}" on wall ${plan.wallId}${plan.clamped ? ', slid to fit' : ''}`,
       achieved: achievedChanges(nodes, changes),
     },
+  }
+}
+
+const mm = (value: number) => Math.round(value * 1000) / 1000
+
+/**
+ * The passage an automatic sliding door leaves fully open, as its panel shows it: `clearWidth` and
+ * the door-local `clearSpan` it spans (off-centre for a single leaf or uneven side panels), from
+ * `getDoorClearSpan`. Empty for any other door, whose clear width is not reported yet.
+ */
+export function doorClearWidth(
+  door: DoorNode,
+): { clearWidth: number; clearSpan: { left: number; right: number } } | Record<string, never> {
+  if (door.doorType !== 'sliding' || door.openingKind === 'opening' || door.source) return {}
+  if (!isOutboardSlidingStyle(door.slidingStyle)) return {}
+  const span = getDoorClearSpan(door)
+  return {
+    clearWidth: mm(span.right - span.left),
+    clearSpan: { left: mm(span.left), right: mm(span.right) },
   }
 }
 

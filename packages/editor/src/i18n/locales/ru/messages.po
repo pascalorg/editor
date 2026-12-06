@@ -13203,6 +13203,14 @@ msgstr "Шаг назад или отмена"
 msgid "editor.toolHint.style.nf3vcm"
 msgstr "Стиль"
 
+# Source-Hash: 06935464c2fc67f3
+# Review: required
+# English: "Style: All glass"
+#: packages/nodes/src/i18n/definition-messages.ts
+#, fuzzy
+msgid "editor.toolHint.styleAllGlass.xv6597"
+msgstr "Стиль: цельностеклянная"
+
 # Source-Hash: 81f595b1c47c0080
 # Review: human
 # English: "Style: Barn"
@@ -18041,6 +18049,14 @@ msgstr "Авто: по стене"
 msgid "node.door.panel.barHeight"
 msgstr "Высота перекладины"
 
+# English: "Clear width"
+# Source-Hash: 19043b52dbe171a3
+# Review: required
+#: packages/nodes/src/door/panel.tsx
+#, fuzzy
+msgid "node.door.panel.clearWidth"
+msgstr "Ширина прохода"
+
 # Source-Hash: 30edd1c180aac9b4
 # Review: human
 # English: "Columns"
@@ -18166,6 +18182,38 @@ msgstr "Отделка"
 #: packages/nodes/src/door/panel.tsx
 msgid "node.door.panel.flipSide"
 msgstr "Сменить сторону"
+
+# Source-Hash: d84418f2f6f50305
+# Review: required
+# English: "Floor guide"
+#: packages/nodes/src/door/panel.tsx
+#, fuzzy
+msgid "node.door.panel.floorGuide"
+msgstr "Напольная направляющая"
+
+# Source-Hash: f2953d2931e36d0c
+# Review: required
+# English: "None"
+#: packages/nodes/src/door/panel.tsx
+#, fuzzy
+msgid "node.door.panel.floorGuideNone"
+msgstr "Нет"
+
+# Source-Hash: 4ad44fd55fdd67c4
+# Review: required
+# English: "Pins"
+#: packages/nodes/src/door/panel.tsx
+#, fuzzy
+msgid "node.door.panel.floorGuidePins"
+msgstr "Штифты"
+
+# Source-Hash: 43ca97343510d96e
+# Review: required
+# English: "Track"
+#: packages/nodes/src/door/panel.tsx
+#, fuzzy
+msgid "node.door.panel.floorGuideTrack"
+msgstr "Рельс"
 
 # Source-Hash: 7e8fdd28f9d54d1f
 # Review: human
@@ -18314,6 +18362,46 @@ msgstr "Слева"
 msgid "node.door.panel.leftSidelight"
 msgstr "Левая боковая вставка"
 
+# Source-Hash: 81d365ccef73068c
+# Review: required
+# English: "Mounting"
+#: packages/nodes/src/door/panel.tsx
+#, fuzzy
+msgid "node.door.panel.mounting"
+msgstr "Монтаж"
+
+# Source-Hash: b699c75cbe102257
+# Review: required
+# English: "On the face"
+#: packages/nodes/src/door/panel.tsx
+#, fuzzy
+msgid "node.door.panel.mountingFace"
+msgstr "На стену"
+
+# Source-Hash: f7a7d56a6ce05fd2
+# Review: required
+# English: "Offset from wall"
+#: packages/nodes/src/door/panel.tsx
+#, fuzzy
+msgid "node.door.panel.mountingOffset"
+msgstr "Отступ от стены"
+
+# Source-Hash: e1d62060312170d4
+# Review: required
+# English: "Overlap"
+#: packages/nodes/src/door/panel.tsx
+#, fuzzy
+msgid "node.door.panel.mountingOverlap"
+msgstr "Нахлёст"
+
+# Source-Hash: 3bdf2d6c86d3c67a
+# Review: required
+# English: "In the reveal"
+#: packages/nodes/src/door/panel.tsx
+#, fuzzy
+msgid "node.door.panel.mountingReveal"
+msgstr "В проёме"
+
 # Source-Hash: bd02c614454fbd2b
 # Review: human
 # English: "Move"
@@ -18341,6 +18429,54 @@ msgstr "Проём"
 #: packages/nodes/src/door/panel.tsx
 msgid "node.door.panel.openingShape"
 msgstr "Форма проёма"
+
+# Source-Hash: 28bffd10bd1cd083
+# Review: required
+# English: "Operator"
+#: packages/nodes/src/door/panel.tsx
+#, fuzzy
+msgid "node.door.panel.operator"
+msgstr "Привод"
+
+# Source-Hash: f40d470b49e54c06
+# Review: required
+# English: "Exposed"
+#: packages/nodes/src/door/panel.tsx
+#, fuzzy
+msgid "node.door.panel.operatorExposed"
+msgstr "Открытый"
+
+# Source-Hash: eaaa20f3b603140f
+# Review: required
+# English: "Flush"
+#: packages/nodes/src/door/panel.tsx
+#, fuzzy
+msgid "node.door.panel.operatorFlush"
+msgstr "Встроенный"
+
+# Source-Hash: 2694d0ead2b89288
+# Review: required
+# English: "Operator height"
+#: packages/nodes/src/door/panel.tsx
+#, fuzzy
+msgid "node.door.panel.operatorHeight"
+msgstr "Высота привода"
+
+# Source-Hash: 229199467e9cf2db
+# Review: required
+# English: "Hidden"
+#: packages/nodes/src/door/panel.tsx
+#, fuzzy
+msgid "node.door.panel.operatorHidden"
+msgstr "Скрытый"
+
+# Source-Hash: f2953d2931e36d0c
+# Review: required
+# English: "None"
+#: packages/nodes/src/door/panel.tsx
+#, fuzzy
+msgid "node.door.panel.operatorNone"
+msgstr "Нет"
 
 # Source-Hash: ccd8f06b8f8d27c9
 # Review: human
@@ -18461,6 +18597,14 @@ msgstr "Размер ограничен стеной с учётом зазор�
 msgid "node.door.panel.slide"
 msgstr "Сдвиг"
 
+# Source-Hash: d0872b5d730a9cd3
+# Review: required
+# English: "Bi-parting"
+#: packages/nodes/src/door/panel.tsx
+#, fuzzy
+msgid "node.door.panel.slidingBiParting"
+msgstr "Двустворчатая раздвижная"
+
 # Source-Hash: 5aebb26f969d5fa4
 # Review: human
 # English: "Bypass"
@@ -18481,6 +18625,14 @@ msgstr "Компоновка"
 #: packages/nodes/src/door/panel.tsx
 msgid "node.door.panel.slidingPatio"
 msgstr "Террасное"
+
+# Source-Hash: 62ab2eb3c775da95
+# Review: required
+# English: "Single"
+#: packages/nodes/src/door/panel.tsx
+#, fuzzy
+msgid "node.door.panel.slidingSingle"
+msgstr "Одностворчатая"
 
 # Source-Hash: 1a79a485d91f3f28
 # Review: human
@@ -18558,6 +18710,14 @@ msgstr "стена"
 #: packages/nodes/src/door/panel.tsx
 msgid "node.door.panel.width"
 msgstr "Ширина"
+
+# Source-Hash: 5cd02c53bd195cd0
+# Review: required
+# English: "All glass"
+#: packages/nodes/src/shared/opening-labels.ts
+#, fuzzy
+msgid "node.door.style.allGlass"
+msgstr "Цельностеклянная"
 
 # Source-Hash: 8421deea35cb5afc
 # Review: human

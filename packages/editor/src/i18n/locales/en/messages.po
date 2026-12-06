@@ -7351,6 +7351,10 @@ msgid "editor.toolHint.style.nf3vcm"
 msgstr "Style"
 
 #: packages/nodes/src/i18n/definition-messages.ts
+msgid "editor.toolHint.styleAllGlass.xv6597"
+msgstr "Style: All glass"
+
+#: packages/nodes/src/i18n/definition-messages.ts
 msgid "editor.toolHint.styleBarn.k9n1x"
 msgstr "Style: Barn"
 
@@ -10104,6 +10108,10 @@ msgid "node.door.panel.barHeight"
 msgstr "Bar height"
 
 #: packages/nodes/src/door/panel.tsx
+msgid "node.door.panel.clearWidth"
+msgstr "Clear width"
+
+#: packages/nodes/src/door/panel.tsx
 msgid "node.door.panel.columns"
 msgstr "Columns"
 
@@ -10174,6 +10182,22 @@ msgstr "Finish"
 #: packages/nodes/src/door/panel.tsx
 msgid "node.door.panel.flipSide"
 msgstr "Flip side"
+
+#: packages/nodes/src/door/panel.tsx
+msgid "node.door.panel.floorGuide"
+msgstr "Floor guide"
+
+#: packages/nodes/src/door/panel.tsx
+msgid "node.door.panel.floorGuideNone"
+msgstr "None"
+
+#: packages/nodes/src/door/panel.tsx
+msgid "node.door.panel.floorGuidePins"
+msgstr "Pins"
+
+#: packages/nodes/src/door/panel.tsx
+msgid "node.door.panel.floorGuideTrack"
+msgstr "Track"
 
 #: packages/nodes/src/door/panel.tsx
 msgid "node.door.panel.fold"
@@ -10260,6 +10284,26 @@ msgid "node.door.panel.leftSidelight"
 msgstr "Left sidelight"
 
 #: packages/nodes/src/door/panel.tsx
+msgid "node.door.panel.mounting"
+msgstr "Mounting"
+
+#: packages/nodes/src/door/panel.tsx
+msgid "node.door.panel.mountingFace"
+msgstr "On the face"
+
+#: packages/nodes/src/door/panel.tsx
+msgid "node.door.panel.mountingOffset"
+msgstr "Offset from wall"
+
+#: packages/nodes/src/door/panel.tsx
+msgid "node.door.panel.mountingOverlap"
+msgstr "Overlap"
+
+#: packages/nodes/src/door/panel.tsx
+msgid "node.door.panel.mountingReveal"
+msgstr "In the reveal"
+
+#: packages/nodes/src/door/panel.tsx
 msgid "node.door.panel.move"
 msgstr "Move"
 
@@ -10274,6 +10318,30 @@ msgstr "Opening"
 #: packages/nodes/src/door/panel.tsx
 msgid "node.door.panel.openingShape"
 msgstr "Opening shape"
+
+#: packages/nodes/src/door/panel.tsx
+msgid "node.door.panel.operator"
+msgstr "Operator"
+
+#: packages/nodes/src/door/panel.tsx
+msgid "node.door.panel.operatorExposed"
+msgstr "Exposed"
+
+#: packages/nodes/src/door/panel.tsx
+msgid "node.door.panel.operatorFlush"
+msgstr "Flush"
+
+#: packages/nodes/src/door/panel.tsx
+msgid "node.door.panel.operatorHeight"
+msgstr "Operator height"
+
+#: packages/nodes/src/door/panel.tsx
+msgid "node.door.panel.operatorHidden"
+msgstr "Hidden"
+
+#: packages/nodes/src/door/panel.tsx
+msgid "node.door.panel.operatorNone"
+msgstr "None"
 
 #: packages/nodes/src/door/panel.tsx
 msgid "node.door.panel.outward"
@@ -10344,6 +10412,10 @@ msgid "node.door.panel.slide"
 msgstr "Slide"
 
 #: packages/nodes/src/door/panel.tsx
+msgid "node.door.panel.slidingBiParting"
+msgstr "Bi-parting"
+
+#: packages/nodes/src/door/panel.tsx
 msgid "node.door.panel.slidingBypass"
 msgstr "Bypass"
 
@@ -10354,6 +10426,10 @@ msgstr "Layout"
 #: packages/nodes/src/door/panel.tsx
 msgid "node.door.panel.slidingPatio"
 msgstr "Patio"
+
+#: packages/nodes/src/door/panel.tsx
+msgid "node.door.panel.slidingSingle"
+msgstr "Single"
 
 #: packages/nodes/src/door/panel.tsx
 msgid "node.door.panel.style"
@@ -10398,6 +10474,10 @@ msgstr "wall"
 #: packages/nodes/src/door/panel.tsx
 msgid "node.door.panel.width"
 msgstr "Width"
+
+#: packages/nodes/src/shared/opening-labels.ts
+msgid "node.door.style.allGlass"
+msgstr "All glass"
 
 #: packages/nodes/src/shared/opening-labels.ts
 msgid "node.door.style.barn"

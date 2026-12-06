@@ -736,10 +736,15 @@ function fitOpeningsToPastedWalls(pasted: AnyNode[], sceneNodes: Record<AnyNodeI
       : [node.width, node.height]
     nodes ??= { ...sceneNodes, ...byId }
     const [x, y, z] = node.position
-    const { clampedY } =
-      node.type === 'door'
-        ? clampDoorToWall(wall, x, width, height)
-        : clampWindowToWall(wall, x, y, width, height, nodes)
+    if (node.type === 'door') {
+      // Given the door, the clamp sees its side panels, transom and operator box, as the tool does.
+      const fit = clampDoorToWall(wall, x, width, height, node.source ? undefined : node, nodes)
+      const transomHeight = fit.transomHeight ?? node.transomHeight
+      if (fit.clampedX !== x || fit.clampedY !== y || transomHeight !== node.transomHeight)
+        pasted[index] = { ...node, position: [fit.clampedX, fit.clampedY, z], transomHeight }
+      return
+    }
+    const { clampedY } = clampWindowToWall(wall, x, y, width, height, nodes)
     if (clampedY !== y) pasted[index] = { ...node, position: [x, clampedY, z] }
   })
 }

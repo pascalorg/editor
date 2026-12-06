@@ -266,3 +266,211 @@ for (const mode of ['off', 'grid', 'lines'] as const) {
     }
   })
 }
+
+describe('automatic sliding door plan symbol', () => {
+  const polygons = (geometry: FloorplanGeometry[], dashed: boolean) =>
+    geometry
+      .filter((item) => item.kind === 'polygon' && Boolean(item.strokeDasharray) === dashed)
+      .map((item) => {
+        if (item.kind !== 'polygon') throw new Error('not a polygon')
+        const xs = item.points.map((point) => point[0])
+        const zs = item.points.map((point) => point[1])
+        return {
+          minX: Math.min(...xs),
+          maxX: Math.max(...xs),
+          minZ: Math.min(...zs),
+          maxZ: Math.max(...zs),
+        }
+      })
+  // Leaves are 4 cm deep: the footprint and cutout are as deep as the 0.2 m wall.
+  const leaves = (geometry: FloorplanGeometry[], dashed: boolean) =>
+    polygons(geometry, dashed).filter((rect) => rect.maxZ - rect.minZ < 0.05)
+  const arrows = (geometry: FloorplanGeometry[]) =>
+    geometry.filter(
+      (item) => item.kind === 'path' && !item.strokeDasharray && item.d.split('M').length === 3,
+    )
+
+  test('a single leaf is drawn closed in the opening and parked dashed behind its side panel', () => {
+    for (const [slideDirection, sign] of [
+      ['left', -1],
+      ['right', 1],
+    ] as const) {
+      const geometry = buildDoor({
+        doorType: 'sliding',
+        slidingStyle: 'single',
+        leafCount: 1,
+        frameThickness: 0.02,
+        slideDirection,
+        ...(sign < 0 ? { sidelightLeft: 1.1 } : { sidelightRight: 1.1 }),
+      })
+      const [closed] = leaves(geometry, false)
+      const [parked] = leaves(geometry, true)
+      expect(leaves(geometry, false)).toHaveLength(1)
+      // Closed it fills the 0.96 m leaf opening and laps the parking jamb by 3 cm.
+      expect((closed!.minX + closed!.maxX) / 2).toBeCloseTo(2 + sign * 0.015, 6)
+      expect(closed!.maxX - closed!.minX).toBeCloseTo(0.99, 6)
+      expect((parked!.minX + parked!.maxX) / 2).toBeCloseTo(2 + sign * (0.015 + 0.96), 6)
+      // On the first track, in front of the frame plane.
+      expect(closed!.minZ).toBeCloseTo(0.03, 6)
+      expect(closed!.maxZ).toBeCloseTo(0.07, 6)
+      expect(arrows(geometry)).toHaveLength(1)
+    }
+  })
+
+  test('bi-parting leaves part toward both side panels, one arrow each', () => {
+    const geometry = buildDoor({
+      doorType: 'sliding',
+      slidingStyle: 'bi-parting',
+      leafCount: 2,
+      frameThickness: 0.02,
+      width: 1.1,
+      sidelightLeft: 0.6,
+      sidelightRight: 0.6,
+    })
+    const parked = leaves(geometry, true).sort((a, b) => a.minX - b.minX)
+    expect(parked).toHaveLength(2)
+    expect(parked[0]!.maxX).toBeLessThanOrEqual(2 - 0.53 + 1e-6)
+    expect(parked[1]!.minX).toBeGreaterThanOrEqual(2 + 0.53 - 1e-6)
+    expect(arrows(geometry)).toHaveLength(2)
+    // The side panels widen the footprint as the 3D cutout.
+    const [footprint] = polygonSpans(geometry)
+    expect(footprint).toBeDefined()
+  })
+
+  test('telescopic leaves each ride their own track and park stacked behind the side panel', () => {
+    for (const [leafCount, width, sidelight] of [
+      [2, 1.2, 0.7],
+      [3, 1.5, 0.6],
+    ] as const)
+      for (const [slideDirection, sign] of [
+        ['left', -1],
+        ['right', 1],
+      ] as const) {
+        const geometry = buildDoor({
+          doorType: 'sliding',
+          slidingStyle: 'telescopic',
+          leafCount,
+          frameThickness: 0.02,
+          width,
+          slideDirection,
+          ...(sign < 0 ? { sidelightLeft: sidelight } : { sidelightRight: sidelight }),
+        })
+        const closed = leaves(geometry, false).sort((a, b) => a.minZ - b.minZ)
+        const parked = leaves(geometry, true)
+        expect(closed).toHaveLength(leafCount)
+        expect(parked).toHaveLength(leafCount)
+        // One track per leaf, 5 cm apart, the first 3 cm in front of the frame plane.
+        closed.forEach((leaf, i) => {
+          expect(leaf.minZ).toBeCloseTo(0.03 + i * 0.05, 6)
+        })
+        // Closed the leaves cover the leaf opening, the far leaf meeting the far jamb.
+        const half = (width - 0.04) / 2
+        const span = (rects: typeof closed) => [
+          Math.min(...rects.map((r) => r.minX)),
+          Math.max(...rects.map((r) => r.maxX)),
+        ]
+        const [closedMin, closedMax] = span(closed)
+        if (sign < 0) expect(closedMax).toBeCloseTo(2 + half, 6)
+        else expect(closedMin).toBeCloseTo(2 - half, 6)
+        // Open they all stack in one place, past the jamb.
+        for (const leaf of parked) {
+          expect(leaf.minX).toBeCloseTo(parked[0]!.minX, 6)
+          if (sign < 0) expect(leaf.maxX).toBeLessThanOrEqual(2 - half + 1e-6)
+          else expect(leaf.minX).toBeGreaterThanOrEqual(2 + half - 1e-6)
+        }
+        expect(arrows(geometry)).toHaveLength(1)
+      }
+  })
+
+  test('a centre-opening telescopic door stacks each side behind its own panel', () => {
+    for (const [leafCount, width, sidelight] of [
+      [4, 2, 0.6],
+      [6, 2.4, 0.5],
+    ] as const) {
+      const geometry = buildDoor({
+        doorType: 'sliding',
+        slidingStyle: 'telescopic-bi-parting',
+        leafCount,
+        frameThickness: 0.02,
+        width,
+        sidelightLeft: sidelight,
+        sidelightRight: sidelight,
+      })
+      const half = (width - 0.04) / 2
+      const parked = leaves(geometry, true)
+      expect(leaves(geometry, false)).toHaveLength(leafCount)
+      expect(parked.filter((r) => r.maxX <= 2 - half + 1e-6)).toHaveLength(leafCount / 2)
+      expect(parked.filter((r) => r.minX >= 2 + half - 1e-6)).toHaveLength(leafCount / 2)
+      expect(arrows(geometry)).toHaveLength(2)
+    }
+  })
+
+  test('a door turned to face the other way draws its leaves on the other face', () => {
+    const geometry = buildDoor({
+      doorType: 'sliding',
+      slidingStyle: 'single',
+      leafCount: 1,
+      frameThickness: 0.02,
+      sidelightLeft: 1.1,
+      rotation: [0, Math.PI, 0],
+    })
+    const [closed] = leaves(geometry, false)
+    const [parked] = leaves(geometry, true)
+    expect(closed!.maxZ).toBeCloseTo(-0.03, 6)
+    // Its left is the plan's right.
+    expect(parked!.minX).toBeGreaterThan(closed!.maxX - 0.05)
+  })
+
+  test('patio and bypass keep their in-opening panels', () => {
+    for (const slidingStyle of ['patio', 'bypass'] as const) {
+      const geometry = buildDoor({ doorType: 'sliding', slidingStyle, leafCount: 2 })
+      expect(leaves(geometry, true)).toHaveLength(0)
+    }
+  })
+
+  const operatorOutline = (geometry: FloorplanGeometry[]) =>
+    geometry.filter((item) => item.kind === 'polygon' && item.strokeDasharray === '2 3')
+  const operatorLine = (geometry: FloorplanGeometry[]) =>
+    geometry.filter((item) => item.kind === 'line' && item.strokeDasharray === '2 3')
+  const biParting = {
+    doorType: 'sliding',
+    slidingStyle: 'bi-parting',
+    leafCount: 2,
+    frameThickness: 0.02,
+    width: 1.1,
+    sidelightLeft: 0.6,
+    sidelightRight: 0.6,
+  } as const
+
+  test('an exposed operator is outlined overhead, across the cutout and over the track', () => {
+    const geometry = buildDoor({ ...biParting, operator: 'exposed' })
+    const outline = operatorOutline(geometry)
+    expect(outline).toHaveLength(1)
+    const [box] = polygons(outline, true)
+    // Across the cutout (1.1 m leaf opening and two 0.6 m panels), from the back face of the 0.2 m
+    // wall to 4 cm in front of the leaf on track 1.
+    expect(box!.minX).toBeCloseTo(2 - 1.15, 6)
+    expect(box!.maxX).toBeCloseTo(2 + 1.15, 6)
+    expect(box!.minZ).toBeCloseTo(-0.1, 6)
+    expect(box!.maxZ).toBeCloseTo(0.11, 6)
+    expect(operatorLine(geometry)).toHaveLength(0)
+  })
+
+  test('a face-mounted door draws its leaves and box in front of the wall face', () => {
+    const geometry = buildDoor({ ...biParting, operator: 'exposed', mounting: 'face' })
+    const [box] = polygons(operatorOutline(geometry), true)
+    expect(box!.minZ).toBeCloseTo(0.1, 6)
+    for (const leaf of leaves(geometry, false)) expect(leaf.minZ).toBeGreaterThan(0.1)
+  })
+
+  test('a flush operator shows as a dashed cover line; hidden and manual doors as nothing', () => {
+    const flush = buildDoor({ ...biParting, operator: 'flush' })
+    expect(operatorLine(flush)).toHaveLength(1)
+    expect(operatorOutline(flush)).toHaveLength(0)
+    for (const operator of ['hidden', undefined] as const) {
+      const geometry = buildDoor({ ...biParting, operator })
+      expect(operatorLine(geometry)).toHaveLength(0)
+      expect(operatorOutline(geometry)).toHaveLength(0)
+    }
+  })
+})
