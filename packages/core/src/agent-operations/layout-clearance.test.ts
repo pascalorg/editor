@@ -1,9 +1,11 @@
 import { describe, expect, test } from 'bun:test'
+import { FLOOR_SCRIPT_LIFT, floorFinishTopAt } from '../lib/floor-script'
 import { encodeTerrainField } from '../lib/terrain-codec'
 import { applyHeightPatch, createTerrainField, flattenPatch } from '../lib/terrain-field'
 import { planDesignPlacement } from '../procedural-items/design-placement'
 import { jointReach, partMoves } from '../procedural-items/joints'
 import { evaluateRecipe, sweptEvaluationBoundsAtYaw } from '../procedural-items/recipe'
+import { nodeLevelFrame } from '../procedural-items/world-pose'
 import {
   type AnyNode,
   BuildingNode,
@@ -1893,10 +1895,12 @@ describe('layout-clearance', () => {
       ).toBe(true)
     })
 
-    test('collectOccupiedFootprints skips non-planar tilted procedural items', () => {
+    test('collectOccupiedFootprints and collision checks project non-planar tilted procedural items conservatively', () => {
       const level = LevelNode.parse({ id: 'level_tilt', name: 'G', level: 0 })
       const tilted = makeProcedural('procedural-item_tilted', level.id, [0, 0, 0], [0.2, 0, 0])
-      expect(collectOccupiedFootprints([level, tilted], { levelId: level.id })).toEqual([])
+      expect(
+        collectOccupiedFootprints([level, tilted], { levelId: level.id }).map((f) => f.id),
+      ).toEqual([tilted.id])
       // Near-zero Euler round-trip tilt (<= 1e-6) matches inspectProceduralItemPlanFootprint and stays checked
       const nearZero = makeProcedural(
         'procedural-item_near_zero_tilt',
@@ -1910,6 +1914,9 @@ describe('layout-clearance', () => {
       ).toEqual([nearZero.id])
       expect(
         findItemItemCollisions({ nodes: [level, nearZero, neighbor], levelId: level.id }),
+      ).toHaveLength(1)
+      expect(
+        findItemItemCollisions({ nodes: [level, tilted, neighbor], levelId: level.id }),
       ).toHaveLength(1)
       expect(findItemItemCollisions({ nodes: [level, tilted], levelId: level.id })).toEqual([])
     })
@@ -3231,7 +3238,9 @@ describe('layout-clearance', () => {
         [fiveMicroTilt.id, fiveMicroTilt],
       ])
       expect(proceduralItemLevelPose(fiveMicroTilt, fiveMicroById)).toBeNull()
-      expect(collectOccupiedFootprints([level, fiveMicroTilt], { levelId: level.id })).toEqual([])
+      expect(
+        collectOccupiedFootprints([level, fiveMicroTilt], { levelId: level.id }).map((f) => f.id),
+      ).toEqual([fiveMicroTilt.id])
 
       // Roof-mounted and block-mounted items are excluded from floorOnly footprints.
       const roofMounted = ItemNode.parse({
@@ -4327,15 +4336,15 @@ describe('layout-clearance', () => {
         }),
       ).toHaveLength(1)
 
-      // 4. Direct proceduralNodePlanCorners rejects non-planar rotations, isFloorUnderlay rejects
-      //    truncated tuples, evaluateRecipe rejects NaN literals, and cyclic raw joints terminate.
+      // 4. Direct proceduralNodePlanCorners projects non-planar rotations conservatively in 3D,
+      //    isFloorUnderlay rejects truncated tuples, evaluateRecipe rejects NaN literals, and cyclic raw joints terminate.
       const tiltedProc = makeProcedural(
         'procedural-item_direct_tilt',
         level.id,
         [0, 0, 0],
         [0.2, 0, 0],
       )
-      expect(proceduralNodePlanCorners(tiltedProc)).toBeNull()
+      expect(proceduralNodePlanCorners(tiltedProc)).toHaveLength(8)
 
       const malformedRug = {
         ...makeProcedural('procedural-item_bad_rug', level.id, [0, 0, 0], [0, 0, 0], {
@@ -5599,6 +5608,143 @@ describe('layout-clearance', () => {
           gap: 0,
         }),
       ).toMatchObject([{ violation: 'overlap' }])
+
+      // 7. Tilted procedural items flag door blocks and item overlaps in verifyScene / layoutIssuesFromScene,
+      // and nodeLevelFrame floorLift agrees with floorFinishTopAt on room floor scripts over lifted slabs.
+      const tippedWardrobe = makeProcedural(
+        'procedural-item_tipped_door_blocker',
+        level.id,
+        [0, 0, 1.1],
+        [-Math.PI / 2, 0, 0],
+        {
+          ...overlapBlockRecipe,
+          version: 1 as const,
+          name: 'Tipped Wardrobe',
+          parts: [
+            {
+              id: 'tower',
+              label: 'Tower',
+              count: 1,
+              shapes: [
+                {
+                  id: 'tower_box',
+                  primitive: 'box' as const,
+                  slot: 'wood',
+                  position: [0, 1.0, 0],
+                  size: [0.6, 2.0, 0.4],
+                },
+              ],
+            },
+          ],
+        },
+      )
+      // Tipping 90° forward (-X) swings the 2.0 m height into z ∈ [-0.9, 1.1], crossing the door at z = 0!
+      expect(
+        findBlockedDoors({ nodes: [level, wall, door, tippedWardrobe] }).map((b) => b.itemId),
+      ).toEqual([tippedWardrobe.id])
+      expect(
+        verifyScene(
+          {
+            [level.id]: level,
+            [wall.id]: wall,
+            [door.id]: door,
+            [tippedWardrobe.id]: tippedWardrobe,
+          },
+          {},
+          { activeLevelId: level.id },
+        ).result.hasIssues,
+      ).toBe(true)
+
+      const scriptedRoomZone = ZoneNode.parse({
+        id: 'zone_scripted_floor',
+        parentId: level.id,
+        name: 'Living',
+        polygon: [
+          [-2, -2],
+          [2, -2],
+          [2, 2],
+          [-2, 2],
+        ],
+        floor: {
+          script: {
+            kind: 'script',
+            script: '2'.repeat(64),
+            artifact: '3'.repeat(64),
+            params: {},
+            inputs: 'room_floor_inputs',
+            manifest: {
+              version: 1,
+              bounds: { min: [-2, 0, -2], max: [2, 0.025, 2] },
+              triangles: 12,
+              materials: [],
+            },
+          },
+        },
+      })
+      const baseFootprintSlab = SlabNode.parse({
+        id: 'slab_base_footprint',
+        parentId: level.id,
+        plateRole: 'base',
+        floorHeight: 0.35,
+        elevation: 0.35,
+        thickness: 0.15,
+        polygon: [
+          [-4, -4],
+          [4, -4],
+          [4, 4],
+          [-4, 4],
+        ],
+      })
+      const roomManualSlab = SlabNode.parse({
+        id: 'slab_room_manual',
+        parentId: level.id,
+        zoneIds: [scriptedRoomZone.id],
+        elevation: 0.1,
+        thickness: 0.1,
+        polygon: [
+          [-2, -2],
+          [2, -2],
+          [2, 2],
+          [-2, 2],
+        ],
+      })
+      const consoleOnScriptedFloor = makeProcedural(
+        'procedural-item_on_scripted_floor',
+        level.id,
+        [0, 0, 0],
+        [0, 0, 0],
+      )
+      const levelForScriptFloor = LevelNode.parse({
+        ...level,
+        id: 'level_script_floor_lift',
+        children: [
+          scriptedRoomZone.id,
+          baseFootprintSlab.id,
+          roomManualSlab.id,
+          consoleOnScriptedFloor.id,
+        ],
+      })
+      const floorNodes: Record<string, AnyNode> = {
+        [levelForScriptFloor.id]: levelForScriptFloor,
+        [scriptedRoomZone.id]: { ...scriptedRoomZone, parentId: levelForScriptFloor.id },
+        [baseFootprintSlab.id]: { ...baseFootprintSlab, parentId: levelForScriptFloor.id },
+        [roomManualSlab.id]: { ...roomManualSlab, parentId: levelForScriptFloor.id },
+        [consoleOnScriptedFloor.id]: {
+          ...consoleOnScriptedFloor,
+          parentId: levelForScriptFloor.id,
+        },
+      }
+      const finishTop = floorFinishTopAt(
+        floorNodes,
+        levelForScriptFloor.id,
+        roomManualSlab.id,
+        0,
+        0,
+      )!
+      // Lifted manual slab top (0.1 + 0.3 footprintLift = 0.4) + FLOOR_SCRIPT_LIFT + 0.025 board height
+      expect(finishTop).toBeCloseTo(0.4 + FLOOR_SCRIPT_LIFT + 0.025, 6)
+      const placedFrame = nodeLevelFrame(consoleOnScriptedFloor.id, floorNodes)
+      expect(placedFrame.position[1]).toBeCloseTo(finishTop, 6)
     })
   })
 })

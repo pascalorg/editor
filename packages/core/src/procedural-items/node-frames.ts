@@ -1,6 +1,7 @@
 import { getFloorPlacedFootprints } from '../hooks/spatial-grid/floor-placed-footprints'
 import { createElementTransformResolver } from '../lib/element-transform'
-import { liftedManualSlab } from '../lib/floor-construction-lift'
+import { floorConstructionLift, liftedManualSlab } from '../lib/floor-construction-lift'
+import { floorFinishTopAt } from '../lib/floor-script'
 import { selectSlabSupportForItem } from '../lib/item-slab-support'
 import { getOpeningWallPlacement, getOpeningWallPlanPlacement } from '../lib/opening-floor-datum'
 import { getRenderableSlabPolygon } from '../lib/slab-polygon'
@@ -117,18 +118,24 @@ function levelSurfaces(nodes: FrameContext['nodes'], levelId: string) {
 /** The height of the slab or ground under a node that stands directly on a level. */
 function floorLift(node: AnyNode, nodes: FrameContext['nodes']): number {
   if (!node.parentId || nodes[node.parentId]?.type !== 'level' || !('position' in node)) return 0
+  if (
+    (node.type === 'item' && node.asset.attachTo) ||
+    (isProceduralItem(node) && (node.recipe.mounting || node.wallId))
+  ) {
+    return 0
+  }
+  const levelId = node.parentId
+  const nodesRecord = nodes as Record<string, AnyNode>
   const position = node.position as Vec3
   const supportSlabId = (node as { supportSlabId?: string }).supportSlabId
   const capability = nodeRegistry.get(node.type)?.capabilities.floorPlaced
-  const { slabs, walls } = levelSurfaces(nodes, node.parentId)
-  const ground = levelBaseElevationAt(
-    nodes as Record<string, AnyNode>,
-    node.parentId,
-    position[0],
-    position[2],
-  )
+  if (capability?.applies && !capability.applies(node)) return 0
+  const { slabs, walls } = levelSurfaces(nodes, levelId)
+  const ground =
+    levelBaseElevationAt(nodesRecord, levelId, position[0], position[2]) +
+    floorConstructionLift(nodesRecord, node)
   if (supportSlabId === 'ground') return ground
-  const supportSlabs = slabs.map((slab) => liftedManualSlab(nodes as Record<string, AnyNode>, slab))
+  const supportSlabs = slabs.map((slab) => liftedManualSlab(nodesRecord, slab))
   const supportFor = (footprint: { position: Vec3; dimensions: Vec3; rotation: Vec3 }) =>
     selectSlabSupportForItem(
       supportSlabs,
@@ -136,22 +143,25 @@ function floorLift(node: AnyNode, nodes: FrameContext['nodes']): number {
       (slab) => getRenderableSlabPolygon(slab, { walls, siblingSlabs: supportSlabs }),
       { preferredSlabId: supportSlabId },
     )
+  const onSlab = (slab: SlabNode, at: Vec3) =>
+    floorFinishTopAt(nodesRecord, levelId, slab.id, at[0], at[2]) ?? slab.elevation ?? 0.05
   if (capability || node.type === 'cabinet' || node.type === 'cabinet-module') {
     const footprints = capability
-      ? getFloorPlacedFootprints(capability, node, { nodes: nodes as Record<string, AnyNode> })
+      ? getFloorPlacedFootprints(capability, node, { nodes: nodesRecord })
       : []
-    const supports = footprints.map((footprint) =>
-      supportFor({ ...footprint, position: footprint.position ?? position }),
-    )
+    const supports = footprints.map((footprint) => {
+      const at = footprint.position ?? position
+      return { slab: supportFor({ ...footprint, position: at }), at }
+    })
     const preferred = supportSlabId ? nodes[supportSlabId] : undefined
     const prefersBase = preferred?.type === 'slab' && preferred.plateRole === 'base'
     const pinned = supports.find(
-      (slab) =>
+      ({ slab }) =>
         slab && (slab.id === supportSlabId || (prefersBase && slab.plateRole === 'platform')),
     )
-    if (pinned) return pinned.elevation ?? 0.05
+    if (pinned?.slab) return onSlab(pinned.slab, pinned.at)
     return supports.length
-      ? Math.max(...supports.map((slab) => (slab ? (slab.elevation ?? 0.05) : ground)))
+      ? Math.max(...supports.map(({ slab, at }) => (slab ? onSlab(slab, at) : ground)))
       : ground
   }
   if (!(isProceduralItem(node) || node.type === 'item' || node.type === 'shelf')) return 0
@@ -166,7 +176,7 @@ function floorLift(node: AnyNode, nodes: FrameContext['nodes']): number {
         rotation: node.rotation,
       }
   const support = supportFor(footprint)
-  return support ? (support.elevation ?? 0.05) : ground
+  return support ? onSlab(support, footprint.position) : ground
 }
 
 /** `local` set on the surface of a procedural-item parent that attaches the node, if one does. */

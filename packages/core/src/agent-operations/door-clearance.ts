@@ -11,7 +11,7 @@ import { getDoorOpeningSize } from '../lib/door-opening'
 import { isVehicleDoorType } from '../lib/door-operation'
 import { area, intersection } from '../lib/polygon-boolean'
 import { evaluateRecipe, sweptEvaluationBoundsAtYaw, type Vec3 } from '../procedural-items/recipe'
-import { boxCorners, rotateVector } from '../procedural-items/spatial'
+import { boxCorners, frame, rotateVector, transformPoint } from '../procedural-items/spatial'
 import { type AnyNode, getScaledDimensions } from '../schema'
 import { DEFAULT_WALL_THICKNESS } from '../systems/wall/wall-footprint'
 import { isFloorUnderlay, isVehicle } from './furniture-kind'
@@ -430,9 +430,6 @@ export function proceduralNodePlanCorners(
   const [px, py, pz] = node.position
   const [rx, yaw, rz] = node.rotation
   if (![px, py, pz, rx, yaw, rz].every(Number.isFinite)) return null
-  if (Math.abs(rx) > PLANAR_ROTATION_EPSILON || Math.abs(rz) > PLANAR_ROTATION_EPSILON) {
-    return null
-  }
   let evaluated = preEvaluated
   if (!evaluated) {
     try {
@@ -445,14 +442,33 @@ export function proceduralNodePlanCorners(
   if (![width, height, depth].every(Number.isFinite) || width <= 0 || depth <= 0) {
     return null
   }
+  const includeMotionReach = options?.includeMotionReach !== false
+  const hasMovingShape = evaluated.shapes.some((shape) => Boolean(shape.motionGroup))
+  if (Math.abs(rx) > PLANAR_ROTATION_EPSILON || Math.abs(rz) > PLANAR_ROTATION_EPSILON) {
+    const tiltedExtent =
+      includeMotionReach && hasMovingShape
+        ? (sweptEvaluationBoundsAtYaw(evaluated, 0) ?? evaluated)
+        : includeMotionReach &&
+            !hasMovingShape &&
+            evaluated.reach &&
+            [...evaluated.reach.min, ...evaluated.reach.max].every(Number.isFinite)
+          ? evaluated.reach
+          : evaluated
+    if (![...tiltedExtent.min, ...tiltedExtent.max].every(Number.isFinite)) {
+      return null
+    }
+    const poseFrame = frame([px, 0, pz], [rx, yaw, rz])
+    return boxCorners(tiltedExtent.min, tiltedExtent.max).map((pt) => {
+      const worldPt = transformPoint(poseFrame, pt)
+      return [worldPt[0], worldPt[2]] as Vec2
+    })
+  }
   const cos = Math.cos(yaw)
   const sin = Math.sin(yaw)
   const place = (lx: number, lz: number): Vec2 => [
     px + lx * cos + lz * sin,
     pz - lx * sin + lz * cos,
   ]
-  const includeMotionReach = options?.includeMotionReach !== false
-  const hasMovingShape = evaluated.shapes.some((shape) => Boolean(shape.motionGroup))
   if (includeMotionReach && hasMovingShape) {
     const swept = sweptEvaluationBoundsAtYaw(evaluated, yaw)
     if (swept) {

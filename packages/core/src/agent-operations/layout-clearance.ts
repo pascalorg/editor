@@ -271,7 +271,6 @@ export function collectOccupiedFootprints(
       if (options?.levelId && levelId !== options.levelId) continue
       if (effectiveParent?.type === 'level' && isFloorUnderlay(node)) continue
       if (node.wallId || effectiveParent?.type === 'wall') continue
-      if (!planarRotation(node.rotation)) continue
       const evaluated = cachedEvaluateProcedural(node, evalCache)
       if (!evaluated) continue
       const aabb = proceduralPlanAabbInLevel(node, byId, {
@@ -809,7 +808,6 @@ export function findBlockedDoors(
       args.aabbOf ??
       ((node) => {
         if (node.type === 'procedural-item') {
-          if (!planarRotation(node.rotation)) return null
           const evaluated = cachedEvaluateProcedural(node, evalCache)
           if (!evaluated) return null
           return proceduralPlanAabbInLevel(node, byId, {

@@ -289,12 +289,52 @@ export function jointReach(
 ): { motion: EvaluatedMotion; bounds: Bounds }[] {
   const targetYaw = options?.yaw ?? 0
   const useExactSweep = Boolean(options?.shapePoints) || targetYaw !== 0
+  type EllipsoidalTarget = { position: Vec3; rotation: Vec3; size: Vec3 }
   const ownDesign = new Map<string, Vec3[]>()
-  const ownEllipsoids = new Map<string, EvaluatedShape[]>()
+  const ownEllipsoids = new Map<string, EllipsoidalTarget[]>()
   for (const shape of shapes) {
     if (!shape.motionGroup) continue
     if (shape.primitive === 'ellipsoid') {
-      ownEllipsoids.set(shape.motionGroup, [...(ownEllipsoids.get(shape.motionGroup) ?? []), shape])
+      ownEllipsoids.set(shape.motionGroup, [
+        ...(ownEllipsoids.get(shape.motionGroup) ?? []),
+        { position: shape.position, rotation: shape.rotation, size: shape.size },
+      ])
+      continue
+    }
+    if (shape.primitive === 'cylinder' && (shape.arc ?? 2 * Math.PI) >= 2 * Math.PI - 1e-9) {
+      const p = eulerPose(shape.position, shape.rotation)
+      ownEllipsoids.set(shape.motionGroup, [
+        ...(ownEllipsoids.get(shape.motionGroup) ?? []),
+        {
+          position: posePoint(p, [0, -0.5 * shape.size[1], 0]),
+          rotation: shape.rotation,
+          size: [shape.size[0], 0, shape.size[2]],
+        },
+        {
+          position: posePoint(p, [0, 0.5 * shape.size[1], 0]),
+          rotation: shape.rotation,
+          size: [shape.topScale * shape.size[0], 0, shape.topScale * shape.size[2]],
+        },
+      ])
+      continue
+    }
+    if (
+      shape.primitive === 'revolve' &&
+      shape.profile?.length &&
+      (shape.arc ?? 2 * Math.PI) >= 2 * Math.PI - 1e-9
+    ) {
+      const p = eulerPose(shape.position, shape.rotation)
+      ownEllipsoids.set(shape.motionGroup, [
+        ...(ownEllipsoids.get(shape.motionGroup) ?? []),
+        ...shape.profile!.map(([rawR, y]) => {
+          const d = 2 * Math.abs(rawR)
+          return {
+            position: posePoint(p, [0, y, 0]),
+            rotation: shape.rotation,
+            size: [d, 0, d] as Vec3,
+          }
+        }),
+      ])
       continue
     }
     const pts = options?.shapePoints
@@ -308,7 +348,7 @@ export function jointReach(
 
   const sweepGroupAtYaw = (
     designPoints: readonly Vec3[],
-    ellipsoids: readonly EvaluatedShape[],
+    ellipsoids: readonly EllipsoidalTarget[],
     motion: EvaluatedMotion,
     yaw: number,
   ): Bounds => {

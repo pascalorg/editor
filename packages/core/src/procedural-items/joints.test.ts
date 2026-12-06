@@ -3,7 +3,14 @@ import cabinetJson from './__fixtures__/cabinet_two_doors_drawer.json'
 import downlightJson from './__fixtures__/recessed_downlight.json'
 import { jointReach } from './joints'
 import { ProceduralMotionController } from './motion-controller'
-import { evaluateRecipe, parseRecipe, type Recipe, shapeBounds, shapeReachPoints } from './recipe'
+import {
+  evaluateRecipe,
+  parseRecipe,
+  type Recipe,
+  shapeBounds,
+  shapeBoundsAtYaw,
+  shapeReachPoints,
+} from './recipe'
 import { axisAngleMatrix, sweptEllipsoidBounds, sweptPointsBounds } from './spatial'
 
 type Part = Recipe['parts'][number]
@@ -577,5 +584,69 @@ describe('joint review fixes (AK-04a round 2)', () => {
       { yaw: Math.PI / 4, shapePoints: shapeReachPoints },
     )
     expect(nested[0]!.bounds.max[0]).toBeCloseTo(0.4 * Math.SQRT1_2 + 0.25, 4)
+  })
+
+  test('cylinders, revolves, and partial arcs never under-approximate smooth circular bounds at off-vertex yaws', () => {
+    const cyl = {
+      id: 'cyl',
+      partId: 'arm',
+      motionGroup: 'arm',
+      primitive: 'cylinder' as const,
+      slot: 'front',
+      position: [0, 0.5, 0] as [number, number, number],
+      rotation: [0, 0, 0] as [number, number, number],
+      size: [1, 0.2, 1] as [number, number, number],
+      topScale: 1,
+      segments: 6,
+    }
+    const rev = {
+      id: 'rev',
+      partId: 'arm',
+      motionGroup: 'arm',
+      primitive: 'revolve' as const,
+      slot: 'front',
+      position: [0, 0.5, 0] as [number, number, number],
+      rotation: [0, 0, 0] as [number, number, number],
+      size: [1, 0.4, 1] as [number, number, number],
+      topScale: 1,
+      segments: 6,
+      profile: [
+        [0.5, -0.2],
+        [0.5, 0.2],
+      ] as [number, number][],
+    }
+    const partialCyl = { ...cyl, id: 'partial', arc: Math.PI }
+    // At yaw = pi / 6 (midpoint of a 6-gon chord, where inscribed cos(pi/6) = 0.866 < 1),
+    // exact/circumscribed bounds must stay >= true radius 0.5.
+    expect(shapeBoundsAtYaw(cyl, Math.PI / 6).max[0]).toBeCloseTo(0.5, 12)
+    expect(shapeBoundsAtYaw(rev, Math.PI / 6).max[0]).toBeCloseTo(0.5, 12)
+    expect(shapeBoundsAtYaw(partialCyl, Math.PI / 6).max[0]).toBeGreaterThanOrEqual(0.5)
+
+    const slideMotion = {
+      id: 'arm',
+      partId: 'arm',
+      kind: 'slide' as const,
+      axis: 'z' as const,
+      pivot: [0, 0, 0] as [number, number, number],
+      amount: 0,
+      delay: 0,
+      duration: 0.5,
+      easing: 'linear' as const,
+    }
+    const sweptCyl = jointReach([slideMotion], [cyl], shapeBounds, {
+      yaw: Math.PI / 6,
+      shapePoints: shapeReachPoints,
+    })
+    const sweptRev = jointReach([slideMotion], [rev], shapeBounds, {
+      yaw: Math.PI / 6,
+      shapePoints: shapeReachPoints,
+    })
+    const sweptPartial = jointReach([slideMotion], [partialCyl], shapeBounds, {
+      yaw: Math.PI / 6,
+      shapePoints: shapeReachPoints,
+    })
+    expect(sweptCyl[0]!.bounds.max[0]).toBeCloseTo(0.5, 12)
+    expect(sweptRev[0]!.bounds.max[0]).toBeCloseTo(0.5, 12)
+    expect(sweptPartial[0]!.bounds.max[0]).toBeGreaterThanOrEqual(0.5)
   })
 })

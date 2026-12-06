@@ -1,6 +1,6 @@
 import type { ProceduralItemNode } from '../procedural-items/node'
 import { evaluateRecipe, sweptEvaluationBoundsAtYaw } from '../procedural-items/recipe'
-import { type Frame, rotateVector } from '../procedural-items/spatial'
+import { boxCorners, type Frame, rotateVector, transformPoint } from '../procedural-items/spatial'
 import { nodeLevelFrame } from '../procedural-items/world-pose'
 import { type AnyNode, getScaledDimensions, type ItemNode } from '../schema'
 import { resolveCeilingHeight } from '../services/level-height'
@@ -9,7 +9,6 @@ import {
   itemNodePlanAabb,
   PLANAR_ROTATION_EPSILON,
   type PlanAabb,
-  proceduralNodePlanAabb,
   proceduralNodePlanCorners,
 } from './door-clearance'
 import type { Vec2 } from './plan-geometry'
@@ -223,6 +222,61 @@ export function itemPlanAabbInLevel(
   })
 }
 
+function resolveProceduralLevelFrame3D(
+  node: ProceduralItemNode,
+  byId: Map<string, AnyNode>,
+  options?: { nodes?: NodesRecord; frameCache?: Map<string, Frame> },
+): Frame | null {
+  if (
+    !Array.isArray(node.position) ||
+    node.position.length !== 3 ||
+    !Array.isArray(node.rotation) ||
+    node.rotation.length !== 3 ||
+    !node.position.every(Number.isFinite) ||
+    !node.rotation.every(Number.isFinite)
+  ) {
+    return null
+  }
+  const baseNodes = options?.nodes ?? recordFromMap(byId)
+  const storedSelf = ownFromRecord(baseNodes, node.id)
+  const hasValidStoredParent = Boolean(node.parentId && ownFromRecord(baseNodes, node.parentId))
+  const linkedNode: ProceduralItemNode =
+    storedSelf &&
+    storedSelf.type === 'procedural-item' &&
+    !hasValidStoredParent &&
+    storedSelf.parentId
+      ? ({ ...node, parentId: storedSelf.parentId } as ProceduralItemNode)
+      : node
+  if (hasDisallowedHost(linkedNode, baseNodes)) return null
+  const missingRoot = missingRootParentId(linkedNode, baseNodes)
+  let nodes = baseNodes
+  if (missingRoot) {
+    const copy: Record<string, AnyNode> = Object.assign(Object.create(null), baseNodes)
+    copy[missingRoot] = {
+      id: missingRoot,
+      type: 'level',
+      object: 'node',
+      visible: true,
+      parentId: null,
+      level: 0,
+      children: [],
+    } as unknown as AnyNode
+    nodes = copy
+  }
+  try {
+    const resolved = nodeLevelFrame(node.id, nodes, new Set(), {
+      planOnly: true,
+      cache: missingRoot ? undefined : options?.frameCache,
+    })
+    if (![...resolved.position, ...resolved.axes.flat()].every(Number.isFinite)) {
+      return null
+    }
+    return resolved
+  } catch {
+    return null
+  }
+}
+
 export function proceduralPlanCornersInLevel(
   node: ProceduralItemNode,
   byId: Map<string, AnyNode>,
@@ -234,16 +288,51 @@ export function proceduralPlanCornersInLevel(
   },
 ): Vec2[] | null {
   const pose = proceduralItemLevelPose(node, byId, options)
-  if (!pose) return null
-  return proceduralNodePlanCorners(
-    {
-      ...node,
-      position: pose.position,
-      rotation: [node.rotation[0], pose.yawDeg, node.rotation[2]],
-    },
-    options?.evaluated,
-    { includeMotionReach: options?.includeMotionReach },
-  )
+  if (pose) {
+    return proceduralNodePlanCorners(
+      {
+        ...node,
+        position: pose.position,
+        rotation: [node.rotation[0], pose.yawDeg, node.rotation[2]],
+      },
+      options?.evaluated,
+      { includeMotionReach: options?.includeMotionReach },
+    )
+  }
+  if (!Array.isArray(node.recipe?.parts)) return null
+  const resolved3D = resolveProceduralLevelFrame3D(node, byId, options)
+  if (!resolved3D) return null
+  let evaluated = options?.evaluated
+  if (!evaluated) {
+    try {
+      evaluated = evaluateRecipe(node.recipe, node.parameters)
+    } catch {
+      return null
+    }
+  }
+  const [width, height, depth] = evaluated.dimensions
+  if (![width, height, depth].every(Number.isFinite) || width <= 0 || depth <= 0) {
+    return null
+  }
+  const includeMotionReach = options?.includeMotionReach !== false
+  const hasMovingShape = evaluated.shapes.some((shape) => Boolean(shape.motionGroup))
+  const localExtent =
+    includeMotionReach && hasMovingShape
+      ? (sweptEvaluationBoundsAtYaw(evaluated, 0) ?? evaluated)
+      : includeMotionReach &&
+          !hasMovingShape &&
+          evaluated.reach &&
+          [...evaluated.reach.min, ...evaluated.reach.max].every(Number.isFinite)
+        ? evaluated.reach
+        : evaluated
+  if (![...localExtent.min, ...localExtent.max].every(Number.isFinite)) {
+    return null
+  }
+  const corners = boxCorners(localExtent.min, localExtent.max).map((pt) => {
+    const worldPt = transformPoint(resolved3D, pt)
+    return [worldPt[0], worldPt[2]] as Vec2
+  })
+  return corners.every((corner) => corner.every(Number.isFinite)) ? corners : null
 }
 
 export function proceduralPlanAabbInLevel(
@@ -256,17 +345,14 @@ export function proceduralPlanAabbInLevel(
     includeMotionReach?: boolean
   },
 ): PlanAabb | null {
-  const pose = proceduralItemLevelPose(node, byId, options)
-  if (!pose) return null
-  return proceduralNodePlanAabb(
-    {
-      ...node,
-      position: pose.position,
-      rotation: [node.rotation[0], pose.yawDeg, node.rotation[2]],
-    },
-    options?.evaluated,
-    { includeMotionReach: options?.includeMotionReach },
-  )
+  const corners = proceduralPlanCornersInLevel(node, byId, options)
+  if (!corners?.every((corner) => corner.every(Number.isFinite))) return null
+  return {
+    minX: Math.min(...corners.map(([x]) => x)),
+    maxX: Math.max(...corners.map(([x]) => x)),
+    minZ: Math.min(...corners.map(([, z]) => z)),
+    maxZ: Math.max(...corners.map(([, z]) => z)),
+  }
 }
 
 /** The item's bottom and top above its level's floor, from its pose and scaled height. */

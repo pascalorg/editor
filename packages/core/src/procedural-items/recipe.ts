@@ -637,12 +637,70 @@ function shapeFootprint(shape: EvaluatedShape): Vec3[] {
   })
 }
 
-/** Conservative outer hull points of one evaluated shape in the design frame (rim vertices for cylinder/revolve, oriented bounding-box corners otherwise). */
+function circumscribedArcDirections(arc: number, segments = 24): [number, number][] {
+  if (!(arc > 0)) return [[0, 1]]
+  const m = Math.max(64, segments)
+  if (arc >= 2 * Math.PI - 1e-9) {
+    const sec = 1 / Math.cos(Math.PI / m)
+    return Array.from({ length: m }, (_, k) => {
+      const theta = (2 * Math.PI * k) / m
+      return [sec * Math.sin(theta), sec * Math.cos(theta)]
+    })
+  }
+  const sec = 1 / Math.cos(arc / (2 * m))
+  const dirs: [number, number][] = [[0, 1]]
+  for (let k = 0; k < m; k++) {
+    const thetaMid = (arc * (k + 0.5)) / m
+    dirs.push([sec * Math.sin(thetaMid), sec * Math.cos(thetaMid)])
+  }
+  dirs.push([Math.sin(arc), Math.cos(arc)])
+  return dirs
+}
+
+/** Conservative outer hull points of one evaluated shape in the design frame (circumscribed tangent vertices for cylinder/revolve, oriented bounding-box corners otherwise). */
 export function shapeReachPoints(shape: EvaluatedShape): Vec3[] {
-  if (shape.primitive === 'revolve' && !shape.profile?.length) {
+  if (shape.primitive === 'revolve') {
+    if (!shape.profile?.length) {
+      return shapeCorners(shape.size, shape.position, shape.rotation)
+    }
+    const f = frame(shape.position, shape.rotation)
+    const arc = shape.arc ?? 2 * Math.PI
+    const dirs = circumscribedArcDirections(arc, shape.segments ?? 24)
+    return shape.profile.flatMap(([rawR, y]) => {
+      const r = Math.abs(rawR)
+      return dirs.map(([sx, cz]) => transformPoint(f, [r * sx, y, r * cz]))
+    })
+  }
+  if (shape.primitive !== 'cylinder') {
     return shapeCorners(shape.size, shape.position, shape.rotation)
   }
-  return shapeFootprint(shape)
+  const f = frame(shape.position, shape.rotation)
+  const n = shape.segments ?? 24
+  const arc = shape.arc ?? 2 * Math.PI
+  const partial = arc < 2 * Math.PI - 1e-9
+  const outerDirs = circumscribedArcDirections(arc, n)
+  return [-0.5, 0.5].flatMap((y) => {
+    const r = y > 0 ? 0.5 * shape.topScale : 0.5
+    const points = outerDirs.map(([sx, cz]) =>
+      transformPoint(f, [r * sx * shape.size[0], y * shape.size[1], r * cz * shape.size[2]]),
+    )
+    if (partial && shape.inner !== undefined) {
+      const steps = Math.max(1, n)
+      for (let k = 0; k <= steps; k++) {
+        const theta = arc > 0 ? (arc * k) / steps : 0
+        points.push(
+          transformPoint(f, [
+            shape.inner * r * Math.sin(theta) * shape.size[0],
+            y * shape.size[1],
+            shape.inner * r * Math.cos(theta) * shape.size[2],
+          ]),
+        )
+      }
+    } else if (partial && !shape.open) {
+      points.push(transformPoint(f, [0, y * shape.size[1], 0]))
+    }
+    return points
+  })
 }
 
 /** Axis-aligned bounds of one evaluated shape after rotating the design around Y by `yaw` radians. */
@@ -663,6 +721,54 @@ export function shapeBoundsAtYaw(shape: EvaluatedShape, yaw = 0): Bounds {
       center.map((v, k) => v - extent[k]!) as Vec3,
       center.map((v, k) => v + extent[k]!) as Vec3,
     ])
+  }
+  if (shape.primitive === 'cylinder' && (shape.arc ?? 2 * Math.PI) >= 2 * Math.PI - 1e-9) {
+    const f = frame(shape.position, shape.rotation)
+    const uX = yawVec(f.axes[0])
+    const uZ = yawVec(f.axes[2])
+    const diskPoints: Vec3[] = []
+    for (const [ySign, scale] of [
+      [-0.5, 0.5],
+      [0.5, 0.5 * shape.topScale],
+    ] as const) {
+      const c = yawVec(transformPoint(f, [0, ySign * shape.size[1], 0]))
+      const rx = Math.abs(scale * shape.size[0])
+      const rz = Math.abs(scale * shape.size[2])
+      const ext: Vec3 = [
+        Math.hypot(rx * uX[0], rz * uZ[0]),
+        Math.hypot(rx * uX[1], rz * uZ[1]),
+        Math.hypot(rx * uX[2], rz * uZ[2]),
+      ]
+      diskPoints.push(
+        [c[0] - ext[0], c[1] - ext[1], c[2] - ext[2]],
+        [c[0] + ext[0], c[1] + ext[1], c[2] + ext[2]],
+      )
+    }
+    return boundsOf(diskPoints)
+  }
+  if (
+    shape.primitive === 'revolve' &&
+    shape.profile?.length &&
+    (shape.arc ?? 2 * Math.PI) >= 2 * Math.PI - 1e-9
+  ) {
+    const f = frame(shape.position, shape.rotation)
+    const uX = yawVec(f.axes[0])
+    const uZ = yawVec(f.axes[2])
+    const unitExt: Vec3 = [
+      Math.hypot(uX[0], uZ[0]),
+      Math.hypot(uX[1], uZ[1]),
+      Math.hypot(uX[2], uZ[2]),
+    ]
+    const ringPoints: Vec3[] = []
+    for (const [rawR, y] of shape.profile!) {
+      const c = yawVec(transformPoint(f, [0, y, 0]))
+      const r = Math.abs(rawR)
+      ringPoints.push(
+        [c[0] - r * unitExt[0], c[1] - r * unitExt[1], c[2] - r * unitExt[2]],
+        [c[0] + r * unitExt[0], c[1] + r * unitExt[1], c[2] + r * unitExt[2]],
+      )
+    }
+    return boundsOf(ringPoints)
   }
   return boundsOf(shapeReachPoints(shape).map(yawVec))
 }

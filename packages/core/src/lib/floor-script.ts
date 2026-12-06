@@ -56,7 +56,7 @@ const plateTop = (plate: SlabNode) => round(plate.elevation ?? DEFAULT_SLAB_ELEV
  */
 export function floorScriptSurface(nodes: SceneNodes, zoneId: string): number | null {
   const plate = roomPlate(nodes, zoneId)?.plate
-  return plate ? plateTop(plate) : null
+  return plate ? plateTop(liftedManualSlab(nodes, plate)) : null
 }
 
 /**
@@ -93,7 +93,7 @@ export function floorFinishTopAt(
     const plate = roomFloorPlate(slabs, zone.id)
     if (plate?.id !== slabId) continue
     const height = Math.max(0, zone.floor.script.manifest.bounds.max[1])
-    return plateTop(plate) + FLOOR_SCRIPT_LIFT + height
+    return plateTop(liftedManualSlab(nodes, plate)) + FLOOR_SCRIPT_LIFT + height
   }
   return null
 }
