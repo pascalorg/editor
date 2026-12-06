@@ -780,7 +780,7 @@ function proceduralHeightsInLevel(
     if (resolvedOrigin) {
       const min = resolvedOrigin.originY + extent.min[1]
       const max = resolvedOrigin.originY + extent.max[1]
-      return Number.isFinite(min) && Number.isFinite(max)
+      return Number.isFinite(min) && Number.isFinite(max) && min <= max
         ? { levelId: resolvedOrigin.levelId, min, max }
         : undefined
     }

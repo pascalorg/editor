@@ -373,7 +373,7 @@ export function proceduralPlanAabbInLevel(
   },
 ): PlanAabb | null {
   const corners = proceduralPlanCornersInLevel(node, byId, options)
-  if (!corners?.every((corner) => corner.every(Number.isFinite))) return null
+  if (!corners?.length || !corners.every((corner) => corner.every(Number.isFinite))) return null
   let minX = Number.POSITIVE_INFINITY
   let maxX = Number.NEGATIVE_INFINITY
   let minZ = Number.POSITIVE_INFINITY
@@ -502,7 +502,8 @@ export function electSupportFloorLift(
   },
   nodes: NodesRecord,
 ): number {
-  const levelId = node.parentId!
+  const levelId = node.parentId
+  if (!levelId) return 0
   const ground = () =>
     levelBaseElevationAt(
       nodes as Record<string, AnyNode>,
@@ -626,15 +627,20 @@ export function resolveSupportRootElevation(
       return undefined
     }
     try {
-      const evaluated = evalCache?.has(root.id)
-        ? (evalCache.get(root.id) ?? null)
-        : evaluateRecipe(root.recipe, root.parameters)
+      let evaluated: Evaluation | null
+      if (evalCache?.has(root.id)) {
+        evaluated = evalCache.get(root.id) ?? null
+      } else {
+        evaluated = evaluateRecipe(root.recipe, root.parameters)
+        evalCache?.set(root.id, evaluated)
+      }
       if (!evaluated?.surfaces.some((s) => s.id === root.recipe?.mounting?.reference)) {
         return undefined
       }
       const baseY = resolveCeilingHeight(rootParent, nodes) - CEILING_DRAW_OFFSET
       return Number.isFinite(baseY) ? { levelId: level.id, baseY } : undefined
     } catch {
+      evalCache?.set(root.id, null)
       return undefined
     }
   }
@@ -672,7 +678,12 @@ export function itemLevelHeightRange(
 export function supportAwareItemHeightRange(
   node: ItemNode,
   byId: Map<string, AnyNode>,
-  options?: { nodes?: NodesRecord; finiteContext?: boolean; frameCache?: Map<string, Frame> },
+  options?: {
+    nodes?: NodesRecord
+    finiteContext?: boolean
+    frameCache?: Map<string, Frame>
+    evalCache?: Map<string, Evaluation | null>
+  },
 ): { levelId: string; min: number; max: number } | null {
   const nodes = options?.nodes ?? recordFromMap(byId)
   const finiteContext = options?.finiteContext ?? isFiniteSceneContext(byId)
@@ -756,7 +767,7 @@ export function supportAwareItemHeightRange(
     } else if (parent?.type === 'item' || parent?.type === 'procedural-item') {
       const root = resolveSupportChainRoot(linkedNode, nodes)
       if (!root) return null
-      const resolvedRoot = resolveSupportRootElevation(root, nodes)
+      const resolvedRoot = resolveSupportRootElevation(root, nodes, options?.evalCache)
       if (!resolvedRoot) return null
       try {
         const planFrame = nodeLevelFrame(linkedNode.id, nodes, new Set(), {
@@ -802,11 +813,15 @@ export function supportAwareItemHeightRange(
   }
 
   const range = itemLevelHeightRange(linkedNode, byId, { nodes, frameCache: options?.frameCache })
-  const levelId = resolveNodeLevelId(linkedNode.id, byId)
+  const levelId = byId.has(linkedNode.id)
+    ? resolveNodeLevelId(linkedNode.id, byId)
+    : linkedNode.parentId
+      ? resolveNodeLevelId(linkedNode.parentId, byId)
+      : null
   if (!(range && levelId)) return null
   const root = resolveSupportChainRoot(linkedNode, nodes)
   if (!root) return null
-  const resolvedRoot = resolveSupportRootElevation(root, nodes)
+  const resolvedRoot = resolveSupportRootElevation(root, nodes, options?.evalCache)
   if (!resolvedRoot || resolvedRoot.levelId !== levelId) return null
   const min = range.min + resolvedRoot.baseY
   const max = range.max + resolvedRoot.baseY
@@ -829,24 +844,24 @@ export function supportAwareProceduralHeightRange(
     swept?: { min: [number, number, number]; max: [number, number, number] } | null
   },
 ): { levelId: string; min: number; max: number } | null {
-  if (
-    node.wallId ||
-    !Array.isArray(node.recipe?.parts) ||
-    !Array.isArray(node.position) ||
-    node.position.length !== 3 ||
-    !node.position.every(Number.isFinite) ||
-    !Array.isArray(node.rotation) ||
-    node.rotation.length !== 3 ||
-    !node.rotation.every(Number.isFinite)
-  ) {
-    return null
-  }
   const nodes = options?.nodes ?? recordFromMap(byId)
   const finiteContext = options?.finiteContext ?? isFiniteSceneContext(byId)
   if (!finiteContext) return null
   const storedSelf = ownFromRecord(nodes, node.id)
   const linkedNode =
     storedSelf && storedSelf.type === 'procedural-item' ? (storedSelf as ProceduralItemNode) : node
+  if (
+    linkedNode.wallId ||
+    !Array.isArray(linkedNode.recipe?.parts) ||
+    !Array.isArray(linkedNode.position) ||
+    linkedNode.position.length !== 3 ||
+    !linkedNode.position.every(Number.isFinite) ||
+    !Array.isArray(linkedNode.rotation) ||
+    linkedNode.rotation.length !== 3 ||
+    !linkedNode.rotation.every(Number.isFinite)
+  ) {
+    return null
+  }
 
   let evaluated = options?.evaluated
   if (!evaluated) {
@@ -895,7 +910,11 @@ export function supportAwareProceduralHeightRange(
     }
   }
 
-  const levelId = resolveNodeLevelId(linkedNode.id, byId)
+  const levelId = byId.has(linkedNode.id)
+    ? resolveNodeLevelId(linkedNode.id, byId)
+    : linkedNode.parentId
+      ? resolveNodeLevelId(linkedNode.parentId, byId)
+      : null
   if (!levelId) return null
   const root = resolveSupportChainRoot(linkedNode, nodes)
   if (!root) return null

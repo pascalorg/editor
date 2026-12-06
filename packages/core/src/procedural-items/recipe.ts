@@ -774,6 +774,7 @@ export function shapeBoundsAtYaw(shape: EvaluatedShape, yaw = 0): Bounds {
 }
 
 const sweptBoundsByYawCache = new WeakMap<object, Map<number, { min: Vec3; max: Vec3 } | null>>()
+const MAX_SWEPT_BOUNDS_YAW_CACHE_ENTRIES = 64
 
 /**
  * Axis-aligned bounds of an evaluated procedural item (including full motion travel) after
@@ -794,6 +795,10 @@ export function sweptEvaluationBoundsAtYaw(
     if (!perEvalCache) {
       perEvalCache = new Map()
       sweptBoundsByYawCache.set(evaluated, perEvalCache)
+    }
+    if (perEvalCache.size >= MAX_SWEPT_BOUNDS_YAW_CACHE_ENTRIES) {
+      const oldestKey = perEvalCache.keys().next().value
+      if (oldestKey !== undefined) perEvalCache.delete(oldestKey)
     }
     perEvalCache.set(
       normalizedYaw,

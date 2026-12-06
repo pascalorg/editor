@@ -226,7 +226,7 @@ export function itemNodePlanAabb(node: AnyNode): PlanAabb | null {
     return null
   }
   const corners = itemNodePlanCorners(node)
-  if (!corners.every((corner) => corner.every(Number.isFinite))) return null
+  if (!corners.length || !corners.every((corner) => corner.every(Number.isFinite))) return null
   let minX = Number.POSITIVE_INFINITY
   let maxX = Number.NEGATIVE_INFINITY
   let minZ = Number.POSITIVE_INFINITY
@@ -525,7 +525,7 @@ export function proceduralNodePlanAabb(
 ): PlanAabb | null {
   if (node.type !== 'procedural-item') return null
   const corners = proceduralNodePlanCorners(node, preEvaluated, options)
-  if (!corners?.every((corner) => corner.every(Number.isFinite))) return null
+  if (!corners?.length || !corners.every((corner) => corner.every(Number.isFinite))) return null
   let minX = Number.POSITIVE_INFINITY
   let maxX = Number.NEGATIVE_INFINITY
   let minZ = Number.POSITIVE_INFINITY

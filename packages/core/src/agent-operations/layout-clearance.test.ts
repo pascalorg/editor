@@ -34,12 +34,14 @@ import {
 import { isFloorUnderlay } from './furniture-kind'
 import { AGENT_OPERATIONS, applySceneChanges, verifyScene } from './index'
 import {
+  electSupportFloorLift,
   itemHosts,
   itemLevelPose,
   itemPlanAabbInLevel,
   proceduralItemLevelPose,
   proceduralPlanAabbInLevel,
   resolveProceduralLevelFrame3D,
+  supportAwareProceduralHeightRange,
 } from './item-space'
 import {
   classifyPlacement,
@@ -5904,6 +5906,30 @@ describe('layout-clearance', () => {
       })
       expect(movedPlanarPose?.position[0]).toBeCloseTo(2.75, 6)
       expect(movedPlanarPose?.position[2]).toBeCloseTo(-0.5, 6)
+
+      // 10. supportAwareProceduralHeightRange validates linkedNode from nodes[id], resolves
+      // unregistered candidates via parentId, and electSupportFloorLift handles parentless nodes.
+      const wallMountedStored: ProceduralItemNode = {
+        ...cubeOverDoor,
+        wallId: wall.id,
+      }
+      expect(
+        supportAwareProceduralHeightRange(cubeOverDoor, baseById, {
+          nodes: { [level.id]: level, [cubeOverDoor.id]: wallMountedStored },
+        }),
+      ).toBeNull()
+      const unregisteredHeight = supportAwareProceduralHeightRange(unregisteredTilted, baseById)
+      expect(unregisteredHeight).not.toBeNull()
+      expect(unregisteredHeight!.levelId).toBe(level.id)
+      expect(unregisteredHeight!.min).toBeCloseTo(2.5, 6)
+      expect(unregisteredHeight!.max).toBeCloseTo(2.9, 6)
+      expect(
+        electSupportFloorLift(
+          { ...cubeOverDoor, parentId: null },
+          { position: [0, 0, 0], dimensions: [0.2, 0.2, 0.2], rotation: [0, 0, 0] },
+          { [level.id]: level },
+        ),
+      ).toBe(0)
     })
   })
 })
