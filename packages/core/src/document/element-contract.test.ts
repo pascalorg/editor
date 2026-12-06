@@ -1,4 +1,5 @@
 import { describe, expect, test } from 'bun:test'
+import { normalizeScene } from '../ingress/normalize-scene'
 import { resolveElementTransform } from '../lib/element-transform'
 import { createSceneApi } from '../registry/scene-api'
 import { cloneNodesInto } from '../registry/subtree'
@@ -136,8 +137,8 @@ describe('element schemas', () => {
       delete node.shapeSource
     }
     const legacyJson = JSON.stringify(saved)
-    const loaded = new SceneDocument(saved)
-    expect(loaded.snapshot()).toEqual(current)
+    const loaded = new SceneDocument(normalizeScene(saved).scene)
+    expect(loaded.snapshot().nodes).toEqual(current.nodes)
     expect(JSON.stringify(saved)).toBe(legacyJson)
     for (const id of [host.id, type.id]) {
       const node = loaded.get(id)!

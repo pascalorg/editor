@@ -1,5 +1,6 @@
 import { ELEMENT_CLASSES, ElementNode, ElementTypeNode } from '@pascal-app/core'
 import { elementFrame } from '@pascal-app/core/procedural-items'
+import { FAMILY_VERSIONS } from '@pascal-app/core/scene-migrations'
 import type { NodeRenderDefinition } from '../definition-contributions'
 import { createGeometryWorker } from '../shared/geometry-worker'
 import { staticBatchable } from '../shared/node-batch/batchable'
@@ -25,7 +26,7 @@ export const elementRenderDefinition: NodeRenderDefinition<typeof ElementNode> &
   frame: elementFrame,
   extensions: { 'pascal:viewer': { family: 'other' } },
   schema: ElementNode,
-  schemaVersion: 2,
+  schemaVersion: FAMILY_VERSIONS['element'],
   category: 'structure',
   defaults: () => ({
     object: 'node',
@@ -81,7 +82,7 @@ export const elementTypeRenderDefinition: NodeRenderDefinition<typeof ElementTyp
   extensions: { 'pascal:viewer': { family: null } },
   rendersChildren: false,
   schema: ElementTypeNode,
-  schemaVersion: 2,
+  schemaVersion: FAMILY_VERSIONS['element-type'],
   category: 'structure',
   dirtyTracking: false,
   defaults: () => ({

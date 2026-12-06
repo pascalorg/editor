@@ -4,6 +4,7 @@ import {
   createBoxBlockTopology,
   storedPlacementFrame,
 } from '@pascal-app/core'
+import { FAMILY_VERSIONS } from '@pascal-app/core/scene-migrations'
 import type { NodeRenderDefinition } from '../definition-contributions'
 import { staticBatchable } from '../shared/node-batch/batchable'
 import { blockFaceHost } from './face-host'
@@ -64,7 +65,7 @@ function footprintPosition(node: BlockNodeType, center: [number, number, number]
 export const blockRenderDefinition: NodeRenderDefinition<typeof BlockNode> & { kind: 'block' } = {
   kind: 'block',
   extensions: { 'pascal:viewer': { family: 'structure' } },
-  schemaVersion: 5,
+  schemaVersion: FAMILY_VERSIONS['block'],
   schema: BlockNode,
   frame: storedPlacementFrame,
   category: 'structure',

@@ -1,4 +1,5 @@
 import { storedPlacementFrame } from '@pascal-app/core'
+import { FAMILY_VERSIONS } from '@pascal-app/core/scene-migrations'
 import type { NodeRenderDefinition } from '../definition-contributions'
 import { buildMeasurementFloorplan } from './floorplan'
 import { MeasurementNode } from './schema'
@@ -9,7 +10,7 @@ export const measurementRenderDefinition: NodeRenderDefinition<typeof Measuremen
   kind: 'measurement',
   extensions: { 'pascal:viewer': { family: null } },
   bake: 'strip',
-  schemaVersion: 2,
+  schemaVersion: FAMILY_VERSIONS['measurement'],
   schema: MeasurementNode,
   frame: storedPlacementFrame,
   category: 'analysis',

@@ -1,5 +1,7 @@
 import { nodeRegistry } from '@pascal-app/core'
-import { AnyNode, nodeKindOf, parseNode } from '@pascal-app/core/schema'
+import { normalizeIncomingNode } from '@pascal-app/core/scene-migrations'
+import { AnyNode, nodeKindOf, type parseNode } from '@pascal-app/core/schema'
+import { ZodError } from 'zod'
 
 export const coreNodeKinds: ReadonlySet<string> = new Set(AnyNode.options.map(nodeKindOf))
 
@@ -9,5 +11,10 @@ export function parseRegisteredNode(node: unknown): ReturnType<typeof parseNode>
     const schema = nodeRegistry.get(type)?.schema
     if (schema) return schema.safeParse(node) as ReturnType<typeof parseNode>
   }
-  return parseNode(node)
+  try {
+    return { success: true, data: normalizeIncomingNode(node) }
+  } catch (error) {
+    if (error instanceof ZodError) return { success: false, error } as ReturnType<typeof parseNode>
+    throw error
+  }
 }

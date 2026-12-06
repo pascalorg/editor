@@ -13,6 +13,7 @@ import {
   WallNode,
   ZoneNode,
 } from '@pascal-app/core'
+import { type BuiltInKind, FAMILY_VERSIONS } from '@pascal-app/core/scene-migrations'
 import { builtinPlugin } from '@pascal-app/nodes'
 import { renderPlugin } from '@pascal-app/nodes/render'
 import { FloorplanPreview } from '@pascal-app/viewer/ui'
@@ -83,6 +84,7 @@ describe('builtinPlugin', () => {
       const full = builtinPlugin.nodes!.find((definition) => definition.kind === render.kind)!
       expect(render.schema).toBe(full.schema)
       expect(render.schemaVersion).toBe(full.schemaVersion)
+      expect(render.schemaVersion).toBe(FAMILY_VERSIONS[render.kind as BuiltInKind])
       expect(render.geometry).toBe(full.geometry)
       expect(render.system).toBe(full.system)
       expect(render.bake).toBe(full.bake)

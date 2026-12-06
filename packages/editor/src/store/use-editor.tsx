@@ -1008,7 +1008,7 @@ export function selectDefaultBuildingAndLevel(options: SelectDefaultBuildingAndL
     const siteNode = selectSceneRoot(useScene.document.byKind('site'), scene.rootNodeIds)
     if (siteNode?.type === 'site') {
       buildingNode =
-        siteNode.children
+        (siteNode.children ?? [])
           .map((childId) => scene.nodes[childId as AnyNodeId])
           .find((node): node is BuildingNode => node?.type === 'building') ?? null
     }

@@ -584,3 +584,44 @@ test('plugin changes stay dirty even when carried alongside default install stat
   window.dispatchEvent(new Event('pagehide'))
   expect(mounted!.writes).toEqual([12])
 })
+
+for (const serialized of [false, true]) {
+  test(`pagehide autosave retains quarantined data (serialized=${serialized})`, async () => {
+    globalThis.window = new EventTarget() as unknown as Window & typeof globalThis
+    let controls!: ReturnType<typeof useAutoSave>
+    const writes: Array<{ scene: any; keepalive?: boolean }> = []
+    function Host() {
+      controls = useAutoSave(
+        serialized
+          ? {
+              onSaveSerialized: async (scene, options) => {
+                writes.push({ scene: JSON.parse(scene.json), ...options })
+              },
+            }
+          : {
+              onSave: async (scene, options) => {
+                writes.push({ scene, ...options })
+              },
+            },
+      )
+      return null
+    }
+    renderer = await create(<Host />)
+    const source = graph(6)
+    const quarantine = {
+      nodes: { old: { type: 'old', opaque: [1, 2] } },
+      versions: { old: 4 },
+      links: { old: { parentId: 'missing', index: 0 } },
+      rootNodeIds: [],
+    }
+    useScene.getState().setScene(source.nodes as never, source.rootNodeIds as never, { quarantine })
+    controls.completeSceneLoad()
+    agentAddsColumn()
+    window.dispatchEvent(new Event('pagehide'))
+    await new Promise((resolve) => setTimeout(resolve, 0))
+    expect(writes).toHaveLength(1)
+    expect(writes[0]!.keepalive).toBe(true)
+    expect(writes[0]!.scene.quarantine).toEqual(quarantine)
+    expect(JSON.parse(JSON.stringify(writes[0]!.scene))).not.toHaveProperty('familyVersions')
+  })
+}

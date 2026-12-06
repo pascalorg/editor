@@ -1,4 +1,5 @@
 import { storedPlacementFrame } from '@pascal-app/core'
+import { FAMILY_VERSIONS } from '@pascal-app/core/scene-migrations'
 import type { NodeRenderDefinition } from '../definition-contributions'
 import { buildStructuralGridFloorplan } from './floorplan'
 import { StructuralGridNode } from './schema'
@@ -9,7 +10,7 @@ export const structuralGridRenderDefinition: NodeRenderDefinition<typeof Structu
   kind: 'structural-grid',
   extensions: { 'pascal:viewer': { family: null } },
   bake: 'strip',
-  schemaVersion: 1,
+  schemaVersion: FAMILY_VERSIONS['structural-grid'],
   schema: StructuralGridNode,
   frame: storedPlacementFrame,
   category: 'structure',

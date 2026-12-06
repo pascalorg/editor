@@ -1,3 +1,4 @@
+export * from '../ingress/normalize-scene'
 // Server-safe scene migrations shared by the client loader and the hosted
 // scene authority. Everything exported here must stay pure data logic with no
 // store, React, or Three.js imports so it can run in Server Components and

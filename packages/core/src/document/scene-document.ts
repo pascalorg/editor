@@ -1,3 +1,4 @@
+import { BASELINE_FAMILY_VERSIONS, familyVersionsCurrent } from '../ingress/normalize-scene'
 import { preparePlacementTable } from '../lib/placement-table'
 import { randomId } from '../lib/random-id'
 import { validateAffectedElementRelations } from '../registry/validate-relations'
@@ -12,7 +13,6 @@ import {
   withSceneNodeBuildImages,
 } from '../store/scene-annotations'
 import type { SceneNodePatch } from '../store/use-scene'
-import { migrateElementShape } from '../utils/element-shape-migration'
 import { DocumentHistory } from './history'
 import { HistoryView, materializeNodes } from './history-view'
 import { add, DocumentIndexes, remove } from './indexes'
@@ -26,7 +26,6 @@ import type {
   DocumentReader,
   DocumentTx,
   Revision,
-  SceneDocumentOptions,
 } from './types'
 import {
   childrenOf,
@@ -127,10 +126,7 @@ export class SceneDocument implements DocumentReader {
     elementValidationPasses: 0,
   }
 
-  constructor(
-    snapshot?: SceneSnapshot,
-    private readonly options: SceneDocumentOptions = {},
-  ) {
+  constructor(snapshot?: SceneSnapshot) {
     this.history = new DocumentHistory(
       (patches, kind, returning) => {
         const captured: DocumentPatch[] = []
@@ -328,6 +324,10 @@ export class SceneDocument implements DocumentReader {
     if (!this.active && this.cachedSnapshot) return this.cachedSnapshot
     this.diagnostics.snapshots++
     const snapshot = freeze({
+      ...(this.retainedView().familyVersions
+        ? { familyVersions: this.retainedView().familyVersions }
+        : {}),
+      ...(this.retainedView().quarantine ? { quarantine: this.retainedView().quarantine } : {}),
       nodes: this.view().nodes,
       rootNodeIds: [...this.roots()],
       collections: Object.fromEntries(this.collections) as SceneSnapshot['collections'],
@@ -564,7 +564,7 @@ export class SceneDocument implements DocumentReader {
       throw new RevisionConflictError(base, this.currentRevision)
     return this.run(meta, () => this.writePatch(patch), false).commit
   }
-  /** Canonical snapshots need no migration; legacy loaders supply explicit migration functions. */
+  /** Load canonical data; all migrations belong at ingress. */
   load(snapshot: SceneSnapshot): DocumentCommit {
     const work = this.stageLoad(snapshot)
     let step = work.next()
@@ -614,12 +614,9 @@ export class SceneDocument implements DocumentReader {
     epoch?: string,
   ): Generator<void, () => DocumentCommit> {
     this.assertIdle()
-    // Migration callbacks may mutate their input; canonical hydration owns each value only once.
-    let migrated = snapshot
-    if (this.options.migrations?.length) {
-      migrated = structuredClone(snapshot)
-      for (const migrate of this.options.migrations) migrated = migrate(migrated)
-    }
+    const migrated = snapshot
+    if (!familyVersionsCurrent(migrated.familyVersions ?? BASELINE_FAMILY_VERSIONS))
+      throw new Error('SceneDocument requires current family versions; normalize at ingress')
     for (const section of ['nodes', 'collections', 'materials'] as const)
       if (
         !migrated[section] ||
@@ -635,6 +632,8 @@ export class SceneDocument implements DocumentReader {
     const orders = new Map<AnyNodeId | null, NodeOrder>()
     const indexes = new DocumentIndexes(nodes)
     const canonical: SceneSnapshot = {
+      ...(migrated.familyVersions ? { familyVersions: { ...migrated.familyVersions } } : {}),
+      ...(migrated.quarantine ? { quarantine: yield* copyLoadValue(migrated.quarantine) } : {}),
       nodes: {},
       collections: {},
       materials: {},
@@ -652,7 +651,7 @@ export class SceneDocument implements DocumentReader {
       if (order.size) orders.set(id, order)
     }
     for (const id in migrated.nodes) {
-      const copied = yield* copyLoadValue(migrateElementShape(migrated.nodes[id as AnyNodeId]!))
+      const copied = yield* copyLoadValue(migrated.nodes[id as AnyNodeId]!)
       const previous = this.get(copied.id)
       const node = previous && equal(previous, copied) ? previous : copied
       if (node.type === 'element' && node.placements) {

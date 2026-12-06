@@ -1,4 +1,5 @@
 import { storedPlacementFrame } from '@pascal-app/core'
+import { FAMILY_VERSIONS } from '@pascal-app/core/scene-migrations'
 import type { NodeRenderDefinition } from '../definition-contributions'
 import { staticBatchable } from '../shared/node-batch/batchable'
 import { buildDuctTerminalFloorplan } from './floorplan'
@@ -11,7 +12,7 @@ export const ductTerminalRenderDefinition: NodeRenderDefinition<typeof DuctTermi
 } = {
   kind: 'duct-terminal',
   extensions: { 'pascal:viewer': { family: 'hvac' } },
-  schemaVersion: 1,
+  schemaVersion: FAMILY_VERSIONS['duct-terminal'],
   schema: DuctTerminalNode,
   frame: storedPlacementFrame,
   category: 'utility',

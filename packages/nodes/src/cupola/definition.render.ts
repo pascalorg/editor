@@ -4,6 +4,7 @@ import {
   cupolaSlots,
   storedPlacementFrame,
 } from '@pascal-app/core'
+import { FAMILY_VERSIONS } from '@pascal-app/core/scene-migrations'
 import type { NodeRenderDefinition } from '../definition-contributions'
 import { staticBatchable } from '../shared/node-batch/batchable'
 import { buildCupolaFloorplan } from './floorplan'
@@ -13,7 +14,7 @@ export const cupolaRenderDefinition: NodeRenderDefinition<typeof CupolaNode> & {
   {
     kind: 'cupola',
     extensions: { 'pascal:viewer': { family: 'roofs' } },
-    schemaVersion: 4,
+    schemaVersion: FAMILY_VERSIONS['cupola'],
     schema: CupolaNode,
     frame: storedPlacementFrame,
     category: 'structure',

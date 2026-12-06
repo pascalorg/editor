@@ -1,5 +1,6 @@
 import { ChimneyNode as ChimneyNodeSchema } from '@pascal-app/core'
 import { chimneyFrame } from '@pascal-app/core/procedural-items'
+import { FAMILY_VERSIONS } from '@pascal-app/core/scene-migrations'
 import type { NodeRenderDefinition } from '../definition-contributions'
 import { staticBatchable } from '../shared/node-batch/batchable'
 import { buildChimneyFloorplan } from './floorplan'
@@ -24,7 +25,7 @@ export const chimneyRenderDefinition: NodeRenderDefinition<typeof ChimneyNode> &
 } = {
   kind: 'chimney',
   extensions: { 'pascal:viewer': { family: 'roofs' } },
-  schemaVersion: 1,
+  schemaVersion: FAMILY_VERSIONS['chimney'],
   schema: ChimneyNode,
   frame: chimneyFrame,
   category: 'structure',

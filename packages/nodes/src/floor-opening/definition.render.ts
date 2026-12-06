@@ -1,4 +1,5 @@
 import { FloorOpeningNode, storedPlacementFrame } from '@pascal-app/core'
+import { FAMILY_VERSIONS } from '@pascal-app/core/scene-migrations'
 
 import type { NodeRenderDefinition } from '../definition-contributions'
 import { buildFloorOpeningFloorplan } from './floorplan'
@@ -9,7 +10,7 @@ export const floorOpeningRenderDefinition: NodeRenderDefinition<typeof FloorOpen
   kind: 'floor-opening',
   extensions: { 'pascal:viewer': { family: null } },
   bake: 'strip',
-  schemaVersion: 1,
+  schemaVersion: FAMILY_VERSIONS['floor-opening'],
   schema: FloorOpeningNode,
   frame: storedPlacementFrame,
   category: 'structure',

@@ -1,7 +1,8 @@
-import { beforeEach, describe, expect, test } from 'bun:test'
+import { beforeEach, describe, expect, spyOn, test } from 'bun:test'
 import { acquireSceneReadOnlyLease, useScene } from '@pascal-app/core'
 import { useViewer } from '@pascal-app/viewer'
 import useEditor from '../store/use-editor'
+import { editorHostPanelRegistry } from './plugin-panels'
 import { applySceneGraphToEditorChunked, syncEditorSelectionFromCurrentScene } from './scene'
 
 const building = {
@@ -103,3 +104,68 @@ for (const serialized of [false, true]) {
     }
   })
 }
+
+test('synchronous and chunked editor loads retain quarantine through the real store', async () => {
+  const { applySceneGraphToEditor, getSavedSceneDocument } = await import('./scene')
+  const quarantine = {
+    nodes: { old: { type: 'unknown-old', opaque: [1, 2] } },
+    versions: { old: 8 },
+    links: { old: { parentId: 'missing', index: 0 } },
+    rootNodeIds: [],
+  }
+  const source = {
+    nodes: { [building.id]: building, [level.id]: level, [wall.id]: wall },
+    rootNodeIds: [building.id],
+    quarantine,
+  }
+  applySceneGraphToEditor(source)
+  expect(getSavedSceneDocument().quarantine).toEqual(quarantine)
+  await applySceneGraphToEditorChunked(JSON.stringify(source))
+  expect(getSavedSceneDocument().quarantine).toEqual(quarantine)
+  expect(JSON.parse(JSON.stringify(getSavedSceneDocument()))).not.toHaveProperty('familyVersions')
+})
+
+test('plugin defaults on synchronous load never emit a local commit', async () => {
+  const { nodeRegistry, subscribeSceneCommits, clearSceneHistory } = await import(
+    '@pascal-app/core'
+  )
+  const { z } = await import('zod')
+  const { applySceneGraphToEditor } = await import('./scene')
+  const restoreRegistry = nodeRegistry._snapshot()
+  const defaultPlugins = spyOn(
+    editorHostPanelRegistry,
+    'getDefaultInstalledPluginIds',
+  ).mockReturnValue(['test-plugin'])
+  const previous = useScene.getState()
+  const origins: string[] = []
+  const unsubscribe = subscribeSceneCommits((commit) => origins.push(commit.origin))
+  try {
+    nodeRegistry._register({
+      kind: 'test-load-plugin',
+      schemaVersion: 1,
+      schema: z.object({
+        id: z.string(),
+        type: z.literal('test-load-plugin'),
+        parentId: z.string().nullable(),
+        label: z.string().default('Filled on load'),
+      }),
+      capabilities: {},
+    } as never)
+    applySceneGraphToEditor({
+      nodes: { plugin: { id: 'plugin', type: 'test-load-plugin', parentId: null } },
+      rootNodeIds: ['plugin'],
+    })
+    expect(((useScene.getState().nodes as Record<string, unknown>).plugin as any).label).toBe(
+      'Filled on load',
+    )
+    expect(useScene.getState().installedPlugins).toEqual(['test-plugin'])
+    expect(origins).not.toContain('local')
+    expect(useScene.temporal.getState().pastStates).toHaveLength(0)
+  } finally {
+    unsubscribe()
+    restoreRegistry()
+    defaultPlugins.mockRestore()
+    useScene.setState(previous, true)
+    clearSceneHistory()
+  }
+})

@@ -440,6 +440,12 @@ export class HistoryView {
       get rootNodeIds() {
         return read('rootNodeIds', []) as SceneSnapshot['rootNodeIds']
       },
+      ...(read('familyVersions', undefined)
+        ? { familyVersions: read('familyVersions', undefined) as SceneSnapshot['familyVersions'] }
+        : {}),
+      ...(read('quarantine', undefined)
+        ? { quarantine: read('quarantine', undefined) as SceneSnapshot['quarantine'] }
+        : {}),
       installedPlugins: read('installedPlugins', []) as string[],
       hasExplicitPluginInstallState: read('hasExplicitPluginInstallState', false) as boolean,
     }

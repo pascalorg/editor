@@ -12,6 +12,11 @@ import {
   useScene,
 } from '@pascal-app/core'
 import { loadSceneProgressively } from '@pascal-app/core/document'
+import {
+  NewerSceneVersionError,
+  newerFamily,
+  type SceneVersionFields,
+} from '@pascal-app/core/scene-migrations'
 import { useViewer } from '@pascal-app/viewer'
 import useEditor, {
   editorUiStateOnOpen,
@@ -21,7 +26,7 @@ import useEditor, {
 import useInteractionScope from '../store/use-interaction-scope'
 import { editorHostPanelRegistry } from './plugin-panels'
 
-export type SceneGraph = {
+export type SceneGraph = SceneVersionFields & {
   nodes: Record<string, unknown>
   rootNodeIds: string[]
   // Document-level scene state that travels with the graph. Optional so older
@@ -396,23 +401,45 @@ function hasUsableSceneGraph(sceneGraph?: SceneGraph | null): sceneGraph is Scen
 }
 
 export function applySceneGraphToEditor(sceneGraph?: SceneGraph | null) {
+  if (newerFamily(sceneGraph?.familyVersions)) throw new NewerSceneVersionError()
   const defaultInstalledPlugins = editorHostPanelRegistry.getDefaultInstalledPluginIds()
   if (hasUsableSceneGraph(sceneGraph)) {
-    const { nodes, rootNodeIds, collections, materials, installedPlugins } = sceneGraph
-    useScene
-      .getState()
-      .setScene(materializeRegisteredNodeDefaults(nodes) as any, rootNodeIds as any, {
-        collections: collections as any,
-        materials: materials as any,
-        installedPlugins: installedPlugins ?? defaultInstalledPlugins,
-        hasExplicitPluginInstallState: installedPlugins !== undefined,
-      })
+    const {
+      nodes,
+      rootNodeIds,
+      collections,
+      materials,
+      installedPlugins,
+      familyVersions,
+      quarantine,
+    } = sceneGraph
+    useScene.getState().setScene(nodes as any, rootNodeIds as any, {
+      collections: collections as any,
+      materials: materials as any,
+      familyVersions,
+      quarantine,
+      installedPlugins: installedPlugins ?? defaultInstalledPlugins,
+      hasExplicitPluginInstallState: installedPlugins !== undefined,
+    })
+    useScene.transaction(
+      () => {
+        useScene.setState({
+          nodes: materializeRegisteredNodeDefaults(useScene.getState().nodes) as any,
+        })
+      },
+      { origin: 'host', history: 'ignore' },
+    )
   } else {
     useScene.getState().clearScene()
-    useScene.setState({
-      installedPlugins: defaultInstalledPlugins,
-      hasExplicitPluginInstallState: false,
-    })
+    useScene.transaction(
+      () => {
+        useScene.setState({
+          installedPlugins: defaultInstalledPlugins,
+          hasExplicitPluginInstallState: false,
+        })
+      },
+      { origin: 'host', history: 'ignore' },
+    )
   }
 
   // The loaded scene is the undo floor. Loading records history entries of

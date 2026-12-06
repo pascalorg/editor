@@ -64,6 +64,8 @@ const documentKeys = [
   'materials',
   'installedPlugins',
   'hasExplicitPluginInstallState',
+  'familyVersions',
+  'quarantine',
 ] as const
 const children = (node?: AnyNode): AnyNodeId[] =>
   node && 'children' in node && Array.isArray(node.children) ? (node.children as AnyNodeId[]) : []

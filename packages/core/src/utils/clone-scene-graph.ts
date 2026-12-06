@@ -1,4 +1,5 @@
 import { GROUND_SUPPORT_ID } from '../hooks/spatial-grid/floor-placed-elevation'
+import type { SceneVersionFields } from '../ingress/normalize-scene'
 import { floorFootprintCreatorId, mintFloorFootprintKey } from '../lib/floor-footprint-key'
 import { keyedFloorPlateId } from '../lib/floor-plate-id'
 import {
@@ -11,7 +12,7 @@ import { generateId } from '../schema/base'
 import type { Collection, CollectionId } from '../schema/collections'
 import type { SceneMaterial, SceneMaterialId } from '../schema/scene-material'
 
-export type SceneGraph = {
+export type SceneGraph = SceneVersionFields & {
   nodes: Record<AnyNodeId, AnyNode>
   rootNodeIds: AnyNodeId[]
   collections?: Record<CollectionId, Collection>
@@ -173,7 +174,15 @@ function copiedFloorKeys(nodes: Record<AnyNodeId, AnyNode>, ids: Map<string, str
  * - Multi-scene in-memory scenarios
  */
 export function cloneSceneGraph(sceneGraph: SceneGraph): SceneGraph {
-  const { nodes, rootNodeIds, collections, materials, installedPlugins } = sceneGraph
+  const {
+    nodes,
+    rootNodeIds,
+    collections,
+    materials,
+    installedPlugins,
+    familyVersions,
+    quarantine,
+  } = sceneGraph
 
   // Build ID mapping: old ID -> new ID
   const idMap = new Map<string, string>()
@@ -332,6 +341,8 @@ export function cloneSceneGraph(sceneGraph: SceneGraph): SceneGraph {
     // ids. Minting fresh material ids here would orphan every one of those
     // refs and the clone would render with default materials.
     ...(materials && { materials: structuredClone(materials) }),
+    ...(familyVersions && { familyVersions }),
+    ...(quarantine && { quarantine }),
     ...(installedPlugins && { installedPlugins: [...installedPlugins] }),
   }
 }
@@ -506,7 +517,15 @@ export function forkSceneGraph(
     return cloneSceneGraph(sceneGraph)
   }
 
-  const { nodes, rootNodeIds, collections, materials, installedPlugins } = sceneGraph
+  const {
+    nodes,
+    rootNodeIds,
+    collections,
+    materials,
+    installedPlugins,
+    familyVersions,
+    quarantine,
+  } = sceneGraph
 
   // First, identify scan and guide node IDs to exclude (user-uploaded imagery)
   const excludedNodeIds = new Set<string>()
@@ -573,6 +592,8 @@ export function forkSceneGraph(
     // happened to be its only user would silently delete a material the fork's
     // owner can still pick from the palette.
     ...(materials && { materials }),
+    ...(familyVersions && { familyVersions }),
+    ...(quarantine && { quarantine }),
     ...(installedPlugins && { installedPlugins }),
   })
 }

@@ -35,7 +35,10 @@ function topAt(surface: FloorSurface, x = 0, z = 0, levelY = 0) {
   return surface.topAt(x, z, levelY)
 }
 
-afterEach(() => sceneRegistry.clear())
+afterEach(() => {
+  sceneRegistry.clear()
+  useScene.getState().unloadScene()
+})
 
 test('the highest floor of the active level under the camera counts, nothing else', () => {
   scene([

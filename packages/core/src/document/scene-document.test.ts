@@ -288,24 +288,19 @@ describe('validation, ownership and subscriptions', () => {
     expect(before.nodes[id('item_a')]?.name).toBe('A')
     expect(doc.snapshot()).toBe(doc.snapshot())
   })
-  test('load migrates once, skips settlers, resets epoch and history; a failed load keeps state', () => {
-    const migrations: SceneSnapshot[] = []
+  test('canonical load skips settlers, resets epoch and history; a failed load keeps state', () => {
     let settlements = 0
-    const migrate = (snapshot: SceneSnapshot) => {
-      migrations.push(snapshot)
-      return snapshot
-    }
-    const doc = new SceneDocument(undefined, { migrations: [migrate] })
+    const doc = new SceneDocument()
     doc.registerSettler(() => void settlements++)
     const oldEpoch = doc.revision().epoch
     expect(doc.load(fixture().snapshot()).origin).toBe('load')
     expect(doc.revision().epoch).not.toBe(oldEpoch)
-    expect([migrations.length, settlements]).toEqual([1, 0])
+    expect(settlements).toBe(0)
     const edit = doc.transact(local, rename('item_a', 'changed')).commit!
     doc.history.undo()
     doc.history.redo()
     doc.apply(edit.inverse, doc.revision(), local)
-    expect([migrations.length, settlements]).toEqual([1, 1])
+    expect(settlements).toBe(1)
     const broken = { ...empty(), collections: null } as unknown as SceneSnapshot
     expectRollback(doc, () => doc.load(broken))
     doc.load(empty())

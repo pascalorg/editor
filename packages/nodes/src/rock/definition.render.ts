@@ -1,4 +1,5 @@
 import { RockNode, storedPlacementFrame } from '@pascal-app/core'
+import { FAMILY_VERSIONS } from '@pascal-app/core/scene-migrations'
 import type { NodeRenderDefinition } from '../definition-contributions'
 import { buildRockFloorplan } from './floorplan'
 import { buildRockBakeGeometry, buildRockGeometry } from './geometry'
@@ -17,7 +18,7 @@ const DEFAULT_OUTLINE: [number, number][] = [
 export const rockRenderDefinition: NodeRenderDefinition<typeof RockNode> & { kind: 'rock' } = {
   kind: 'rock',
   extensions: { 'pascal:viewer': { family: 'site' } },
-  schemaVersion: 1,
+  schemaVersion: FAMILY_VERSIONS['rock'],
   schema: RockNode,
   frame: storedPlacementFrame,
   category: 'site',

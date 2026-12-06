@@ -4,7 +4,7 @@ import { AnyNode, nodeKindOf } from '../schema/types'
 let builtinKinds: Set<string> | undefined
 
 /**
- * Fills registered schema defaults on stored nodes before `setScene`, for kinds
+ * Fills registered schema defaults on normalized nodes, for kinds
  * the scene loader does not own. Built-in kinds are left exactly as stored: the
  * loader's migrations read what a stored node leaves out (a legacy slab without
  * `thickness` occupies `[0, elevation]`, a level without `height` marks a legacy
