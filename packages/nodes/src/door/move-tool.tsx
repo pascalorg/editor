@@ -405,6 +405,11 @@ const MoveDoorTool: React.FC<{ node: DoorNode }> = ({ node: movingDoorNode }) =>
           fittedSize.width,
           fittedSize.height,
           movingDoorNode.id,
+          {
+            ...movingDoorNode,
+            rotation: [0, itemRotation, 0],
+            position: [clampedX, clampedY, 0],
+          },
         )
 
       return {

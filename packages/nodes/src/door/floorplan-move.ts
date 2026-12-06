@@ -312,6 +312,7 @@ export const doorFloorplanMoveTarget: FloorplanMoveTarget<DoorNode> = ({ node })
           getDoorOpeningSize({ ...live, ...lastValid }).width,
           getDoorOpeningSize({ ...live, ...lastValid }).height,
           live.id,
+          { ...live, ...lastValid },
         )
       return resolveOpeningPlacement({ collides, forcePlace }).placeable
     },
