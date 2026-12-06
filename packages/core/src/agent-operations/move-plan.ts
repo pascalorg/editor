@@ -2,7 +2,8 @@ import { refuse } from '../agent-tools/refusal'
 import {
   clampDoorToWall,
   clampWindowToWall,
-  findWallChildOverlap,
+  describeWallChildOverlap,
+  findWallChildCollision,
   refuseOpeningAboveSlope,
   wallOpeningCeilingOver,
 } from '../building/wall-openings'
@@ -233,7 +234,7 @@ function overlapRefusal(
   door?: DoorNode,
 ) {
   if (!checkOverlap || target.force) return
-  const blocking = findWallChildOverlap(
+  const overlap = findWallChildCollision(
     wall.id,
     nodes,
     centreX,
@@ -243,11 +244,11 @@ function overlapRefusal(
     node.id,
     door,
   )
-  if (blocking)
+  if (overlap)
     refuse(
       'opening_overlap',
-      `Moving ${node.type} ${node.id} there on wall ${wall.id} would overlap ${blocking.type} ${blocking.id}. Move it along the wall, or, if the person asked for the overlap, pass force, like holding Alt in the editor.`,
-      { id: node.id, wallId: wall.id, blockingId: blocking.id },
+      `Moving ${node.type} ${node.id} there on wall ${wall.id} would overlap ${describeWallChildOverlap(overlap)}. Move it along the wall, or, if the person asked for the overlap, pass force, like holding Alt in the editor.`,
+      { id: node.id, wallId: wall.id, blockingId: overlap.node.id },
     )
 }
 

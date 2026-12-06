@@ -502,6 +502,68 @@ describe('a face-mounted operator box', () => {
     expect(door('reveal')).not.toThrow()
   })
 
+  test('the refusal quotes the span that collides: the box when it is the box', () => {
+    const nodes = withDoor('face')
+    const door = { id: (nodes.wall_main as WallNodeType).children.at(-1) }
+    const windowMessage = (x: number, sill: number, height: number) => {
+      try {
+        planWallOpening(nodes, {
+          kind: 'window',
+          wallId: 'wall_main',
+          t: x / 4,
+          width: 0.3,
+          height,
+          sillHeight: sill,
+        })
+      } catch (error) {
+        return (error as Error).message
+      }
+      return ''
+    }
+    // Over the parked leaf, only the box is hit: its span along the rail, not the leaf's.
+    const rail = windowMessage(2.9, 2.18, 0.1)
+    expect(rail).toContain(`operator box of door ${door.id} (1.47 m–3.62 m)`)
+    // Through the cutout under the box, the leaf's span as before.
+    expect(windowMessage(2, 1, 0.5)).toContain(`overlap door ${door.id} (1.50 m–2.50 m).`)
+    // The door brought under a window on its rail quotes its own box.
+    const { nodes: bare } = openingScene()
+    const window = planWallOpening(bare, {
+      kind: 'window',
+      wallId: 'wall_main',
+      t: 2.9 / 4,
+      width: 0.4,
+      height: 0.1,
+      sillHeight: 2.18,
+    }).node
+    const wall = bare.wall_main as WallNodeType
+    let placed = ''
+    try {
+      planWallOpening(
+        {
+          ...bare,
+          [window.id]: window,
+          [wall.id]: { ...wall, children: [...wall.children, window.id] },
+        },
+        {
+          kind: 'door',
+          wallId: 'wall_main',
+          t: 0.5,
+          width: 1,
+          doorType: 'sliding',
+          slidingStyle: 'single',
+          slideDirection: 'right',
+          operator: 'exposed',
+          mounting: 'face',
+        },
+      )
+    } catch (error) {
+      placed = (error as Error).message
+    }
+    expect(placed).toContain(
+      `window ${window.id} (2.70 m–3.10 m) with its operator box (1.47 m–3.62 m)`,
+    )
+  })
+
   test('in the reveal, the box stays in the cutout: a window beside it is placed as before', () => {
     const nodes = withDoor('reveal')
     expect(windowCode(nodes, 2, 2.18, 0.05)).toBe('opening_overlap')

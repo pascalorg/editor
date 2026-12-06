@@ -227,6 +227,16 @@ const rectsOverlap = (a: WallRect, b: WallRect) =>
   a.top > b.bottom + TOUCHING
 
 /**
+ * What a placement hits on its wall: the child, and, when a face-mounted operator box is what
+ * collides, whose box (the child's, or that of the door being placed) and its span along the wall.
+ * When a child's box and its cutout both collide, the box is the one quoted: it is the wider.
+ */
+export type WallChildOverlap = {
+  node: AnyNode
+  operatorBox?: { of: 'blocking' | 'placed'; left: number; right: number }
+}
+
+/**
  * The first child of the wall (door, window, or wall-mounted item) that a rectangle centred on
  * (`clampedX`, `clampedY`) would overlap. Items store their bottom Y; doors and windows their
  * centre Y. A face-mounted door's operator box counts with its cutout: a child's, and that of
@@ -242,18 +252,33 @@ export function findWallChildOverlap(
   ignoreId?: string | readonly string[],
   door?: DoorNode,
 ): AnyNode | null {
+  return (
+    findWallChildCollision(wallId, nodes, clampedX, clampedY, width, height, ignoreId, door)
+      ?.node ?? null
+  )
+}
+
+/** `findWallChildOverlap`, saying whether an operator box is what collides, for a refusal. */
+export function findWallChildCollision(
+  wallId: string,
+  nodes: Nodes,
+  clampedX: number,
+  clampedY: number,
+  width: number,
+  height: number,
+  ignoreId?: string | readonly string[],
+  door?: DoorNode,
+): WallChildOverlap | null {
   const wallNode = nodes[wallId] as WallNode | undefined
   if (!wallNode) return null
-  const placed: WallRect[] = [
-    {
-      left: clampedX - width / 2,
-      right: clampedX + width / 2,
-      bottom: clampedY - height / 2,
-      top: clampedY + height / 2,
-    },
-  ]
-  const band = door && doorOperatorBand(door)
-  if (band) placed.push(band)
+  const cutout: WallRect = {
+    left: clampedX - width / 2,
+    right: clampedX + width / 2,
+    bottom: clampedY - height / 2,
+    top: clampedY + height / 2,
+  }
+  const band = door ? doorOperatorBand(door) : null
+  const placed = band ? [cutout, band] : [cutout]
 
   for (const childId of Array.isArray(wallNode.children) ? wallNode.children : []) {
     if (typeof ignoreId === 'string' ? childId === ignoreId : ignoreId?.includes(childId)) continue
@@ -286,13 +311,37 @@ export function findWallChildOverlap(
       continue
     }
 
-    const taken: WallRect[] = [
-      { left: childLeft, right: childRight, bottom: childBottom, top: childTop },
-    ]
-    if (childBand) taken.push(childBand)
-    if (placed.some((rect) => taken.some((other) => rectsOverlap(rect, other)))) return child
+    const taken: WallRect = {
+      left: childLeft,
+      right: childRight,
+      bottom: childBottom,
+      top: childTop,
+    }
+    if (childBand && placed.some((rect) => rectsOverlap(rect, childBand)))
+      return { node: child, operatorBox: { of: 'blocking', ...alongWall(childBand) } }
+    if (rectsOverlap(cutout, taken)) return { node: child }
+    if (band && rectsOverlap(band, taken))
+      return { node: child, operatorBox: { of: 'placed', ...alongWall(band) } }
   }
   return null
+}
+
+const alongWall = (rect: WallRect) => ({ left: rect.left, right: rect.right })
+
+/**
+ * What an `opening_overlap` refusal says the placement hits: the child, with `childSpan` (its
+ * span along the wall) when given, or the operator box that collides with the span it runs.
+ */
+export function describeWallChildOverlap(
+  { node, operatorBox: box }: WallChildOverlap,
+  childSpan = '',
+) {
+  const child = `${node.type} ${node.id}${childSpan && ` ${childSpan}`}`
+  if (!box) return child
+  const boxSpan = `(${metres(box.left)}–${metres(box.right)}), on the wall face along the rail its leaves run`
+  return box.of === 'blocking'
+    ? `the operator box of ${node.type} ${node.id} ${boxSpan}`
+    : `${child} with its operator box ${boxSpan}`
 }
 
 /** Whether a placement collides; a missing wall counts as blocked, as in the editor's tools. */
@@ -763,7 +812,7 @@ export function planWallOpening(nodes: Nodes, input: WallOpeningInput) {
 
   // Checked once the node is built: a face-mounted door's operator box counts too.
   if (!input.force) {
-    const blocking = findWallChildOverlap(
+    const overlap = findWallChildCollision(
       wallId,
       nodes,
       clampedX,
@@ -773,15 +822,20 @@ export function planWallOpening(nodes: Nodes, input: WallOpeningInput) {
       undefined,
       node.type === 'door' ? node : undefined,
     )
-    if (blocking) {
+    if (overlap) {
+      const blocking = overlap.node
       const span =
         blocking.type === 'item'
           ? getScaledDimensions(blocking as ItemNode)[0]
           : (blocking as { width: number }).width
       const center = (blocking as { position: [number, number, number] }).position[0]
+      const target = describeWallChildOverlap(
+        overlap,
+        `(${metres(center - span / 2)}–${metres(center + span / 2)})`,
+      )
       refuse(
         'opening_overlap',
-        `A ${metres(width)} ${kind} at ${metres(clampedX)} on wall ${wallId} would overlap ${blocking.type} ${blocking.id} (${metres(center - span / 2)}–${metres(center + span / 2)}). Move it along the wall, or, if the person asked for the overlap, pass force, like holding Alt in the editor.`,
+        `A ${metres(width)} ${kind} at ${metres(clampedX)} on wall ${wallId} would overlap ${target}. Move it along the wall, or, if the person asked for the overlap, pass force, like holding Alt in the editor.`,
         { wallId, blockingId: blocking.id },
       )
     }
