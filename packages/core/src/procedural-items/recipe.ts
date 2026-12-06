@@ -576,10 +576,57 @@ function shapeCorners(size: Vec3, position: Vec3, rotation: Vec3): Vec3[] {
   return boxCorners(localMin, localMax).map((point) => transformPoint(shapeFrame, point))
 }
 
+const ROUNDED_BOX_GRID = [-0.5, -0.3, -0.1, 0.1, 0.3, 0.5] as const
+
+/** Exact unique boundary vertices built by `RoundedBoxGeometry(w, h, d, 2, r)`, transformed to design space. */
+function roundedBoxFootprint(
+  shape: Pick<EvaluatedShape, 'size' | 'position' | 'rotation'> & { radius?: number },
+): Vec3[] {
+  const rawRadius = shape.radius ?? 0
+  const r = Math.min(
+    shape.size[0] / 2,
+    shape.size[1] / 2,
+    shape.size[2] / 2,
+    Math.max(0, rawRadius),
+  )
+  if (!(r > 0)) return shapeCorners(shape.size, shape.position, shape.rotation)
+  const bx = shape.size[0] / 2 - r
+  const by = shape.size[1] / 2 - r
+  const bz = shape.size[2] / 2 - r
+  const shapeFrame = frame(shape.position, shape.rotation)
+  const points: Vec3[] = []
+  for (const gx of ROUNDED_BOX_GRID) {
+    for (const gy of ROUNDED_BOX_GRID) {
+      for (const gz of ROUNDED_BOX_GRID) {
+        if (Math.abs(gx) < 0.5 && Math.abs(gy) < 0.5 && Math.abs(gz) < 0.5) continue
+        const nx0 = gx - Math.sign(gx) * 0.1
+        const ny0 = gy - Math.sign(gy) * 0.1
+        const nz0 = gz - Math.sign(gz) * 0.1
+        const len = Math.hypot(nx0, ny0, nz0)
+        points.push(
+          transformPoint(shapeFrame, [
+            bx * Math.sign(gx) + (nx0 / len) * r,
+            by * Math.sign(gy) + (ny0 / len) * r,
+            bz * Math.sign(gz) + (nz0 / len) * r,
+          ]),
+        )
+      }
+    }
+  }
+  return points
+}
+
 /** Axis-aligned bounds of one evaluated shape in the design frame. */
 export function shapeBounds(
-  shape: Pick<EvaluatedShape, 'primitive' | 'size' | 'position' | 'rotation'>,
+  shape: Pick<EvaluatedShape, 'primitive' | 'size' | 'position' | 'rotation'> & { radius?: number },
 ) {
+  if (
+    shape.primitive === 'roundedBox' &&
+    (shape.radius ?? 0) > 0 &&
+    shape.rotation.some((v) => v !== 0)
+  ) {
+    return boundsOf(roundedBoxFootprint(shape))
+  }
   if (shape.primitive !== 'ellipsoid')
     return boundsOf(shapeCorners(shape.size, shape.position, shape.rotation))
   const axes = [0, 1, 2].map((axis) =>
@@ -594,9 +641,12 @@ export function shapeBounds(
   ])
 }
 
-// Points whose hull contains the shape: a cylinder's rim vertices (as rendered), otherwise the
-// corners of its oriented box (exact for boxes, conservative for the rest).
+// Points whose hull contains the shape: a cylinder's rim vertices or roundedBox's bevel vertices
+// (as rendered), otherwise the corners of its oriented box (exact for boxes, conservative for the rest).
 function shapeFootprint(shape: EvaluatedShape): Vec3[] {
+  if (shape.primitive === 'roundedBox' && shape.radius > 0) {
+    return roundedBoxFootprint(shape)
+  }
   if (shape.primitive === 'revolve') {
     // Each profile point's ring as rendered, along the arc.
     const f = frame(shape.position, shape.rotation)
@@ -660,6 +710,9 @@ function circumscribedArcDirections(arc: number, segments = 24): [number, number
 
 /** Conservative outer hull points of one evaluated shape in the design frame (circumscribed tangent vertices for cylinder/revolve, oriented bounding-box corners otherwise). */
 export function shapeReachPoints(shape: EvaluatedShape): Vec3[] {
+  if (shape.primitive === 'roundedBox' && shape.radius > 0) {
+    return roundedBoxFootprint(shape)
+  }
   if (shape.primitive === 'revolve') {
     if (!shape.profile?.length) {
       return shapeCorners(shape.size, shape.position, shape.rotation)
@@ -1410,7 +1463,7 @@ export function evaluateRecipe(recipe: Recipe, values: Record<string, number> = 
         triangles += built
         charged += triangleCharge(recipe, shapes.at(-1)!, built)
         if (charged > RECIPE_LIMITS.triangles) throw new Error('Triangle budget exceeded')
-        const bounds = shapeBounds({ primitive: s.primitive, size, position, rotation })
+        const bounds = shapeBounds({ primitive: s.primitive, size, position, rotation, radius })
         for (let k = 0; k < 3; k++) {
           min[k] = Math.min(min[k]!, bounds.min[k]!)
           max[k] = Math.max(max[k]!, bounds.max[k]!)
@@ -1613,10 +1666,11 @@ export function evaluateRecipe(recipe: Recipe, values: Record<string, number> = 
     const poses = Array.from({ length: steps + 1 }, (_, step) => motionPose(motion, step / steps))
     for (const shape of shapes) {
       if (shape.motionGroup !== motion.id) continue
-      // Inside a cut, sample the rendered footprint so round parts may turn in round cuts.
-      const points = insideCut
-        ? shapeFootprint(shape)
-        : shapeCorners(shape.size, shape.position, shape.rotation)
+      // Inside a cut or on a roundedBox, sample the rendered footprint so round parts keep their real bevel/rim.
+      const points =
+        insideCut || (shape.primitive === 'roundedBox' && shape.radius > 0)
+          ? shapeFootprint(shape)
+          : shapeCorners(shape.size, shape.position, shape.rotation)
       for (const corner of points)
         for (const { r, t } of poses) {
           const [x, y, z] = corner
@@ -1625,11 +1679,6 @@ export function evaluateRecipe(recipe: Recipe, values: Record<string, number> = 
             r[3]! * x + r[4]! * y + r[5]! * z + t[1],
             r[6]! * x + r[7]! * y + r[8]! * z + t[2],
           ]
-          if (reach)
-            for (let k = 0; k < 3; k++) {
-              reach.min[k] = Math.min(reach.min[k]!, point[k]!)
-              reach.max[k] = Math.max(reach.max[k]!, point[k]!)
-            }
           if (!recipe.mounting && point[1] < base - 0.001)
             throw new Error(`Motion envelope for ${shape.partId} extends below the floor`)
           if (

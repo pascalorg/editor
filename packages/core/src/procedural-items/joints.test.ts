@@ -1006,4 +1006,203 @@ describe('joint review fixes (AK-04a round 2)', () => {
     )
     expect(nanInnerBounds.min.every(Number.isNaN)).toBe(true)
   })
+
+  test('roundedBox ceiling shade uses bevelled rendered vertices (0.4497 m) rather than sharp box corners (0.4828 m)', () => {
+    const level = LevelNode_like()
+    const ceiling = {
+      object: 'node' as const,
+      id: 'ceiling_shade_test',
+      type: 'ceiling' as const,
+      parentId: level.id,
+      visible: true,
+      metadata: {},
+      children: [] as string[],
+      holes: [] as [number, number][][],
+      polygon: [
+        [-2, -2],
+        [2, -2],
+        [2, 2],
+        [-2, 2],
+      ] as [number, number][],
+    }
+    const base = {
+      name: 'Rounded ceiling shade',
+      description: '0.40 m rounded cube hinging 1.7 rad under a 0.482 m canopy.',
+      mounting: { attachTo: 'ceiling' as const, reference: 'mount' },
+      parameters: [
+        { id: 'u', label: 'U', default: 1, min: 1, max: 1, step: 1, unit: 'count' as const },
+      ],
+      constraints: [],
+      slots: [{ id: 'body', label: 'Body', finish: 'metal' as const, color: '#ffffff' }],
+      surfaces: [
+        {
+          id: 'mount',
+          label: 'Mount',
+          position: [0, 0.482, 0] as [number, number, number],
+          size: [0.2, 0.2] as [number, number],
+        },
+      ],
+    }
+    const v1Rounded = parseRecipe({
+      ...base,
+      version: 1,
+      parts: [
+        {
+          id: 'canopy',
+          label: 'Canopy',
+          count: 1,
+          shapes: [
+            {
+              id: 'cap',
+              primitive: 'cylinder',
+              slot: 'body',
+              size: [0.2, 0.02, 0.2],
+              position: [0, 0.472, 0],
+            },
+          ],
+        },
+        {
+          id: 'shade',
+          label: 'Shade',
+          count: 1,
+          motion: { kind: 'hinge', axis: 'x', pivot: [0, 0.2, 0], angle: 1.7 },
+          shapes: [
+            {
+              id: 'cube',
+              primitive: 'roundedBox',
+              slot: 'body',
+              size: [0.4, 0.4, 0.4],
+              radius: 0.08,
+              position: [0, 0.2, 0],
+            },
+          ],
+        },
+      ],
+    })
+    const v2Rounded = parseRecipe({
+      ...base,
+      version: 2,
+      parts: [
+        {
+          id: 'canopy',
+          label: 'Canopy',
+          count: 1,
+          shapes: [
+            {
+              id: 'cap',
+              primitive: 'cylinder',
+              slot: 'body',
+              size: [0.2, 0.02, 0.2],
+              position: [0, 0.472, 0],
+            },
+          ],
+        },
+        {
+          id: 'shade',
+          label: 'Shade',
+          count: 1,
+          shapes: [
+            {
+              id: 'cube',
+              primitive: 'roundedBox',
+              slot: 'body',
+              size: [0.4, 0.4, 0.4],
+              radius: 0.08,
+              position: [0, 0.2, 0],
+            },
+          ],
+        },
+      ],
+      joints: [
+        { child: 'shade', kind: 'revolute', origin: [0, 0.2, 0], axis: [1, 0, 0], open: 1.7 },
+      ],
+    })
+
+    for (const [idx, recipe] of [v1Rounded, v2Rounded].entries()) {
+      const evaluated = evaluateRecipe(recipe)
+      // 0.20 - (0.12 * sqrt(2) + 0.08) = -0.0497056; top of shade reaches +0.4497056 < 0.482 canopy.
+      expect(evaluated.reach?.min[1]).toBeCloseTo(0.2 - (0.12 * Math.SQRT2 + 0.08), 5)
+      expect(evaluated.reach?.max[1]).toBeCloseTo(0.482, 6)
+      const swept = sweptEvaluationBoundsAtYaw(evaluated, 0)
+      expect(swept?.max[2]).toBeCloseTo(0.12 * Math.SQRT2 + 0.08, 5)
+      const node = ProceduralItemNode.parse({
+        id: `procedural-item_rounded_shade_${idx}`,
+        parentId: ceiling.id,
+        position: [0, 0, 0],
+        recipe,
+      })
+      expect(() =>
+        validateProceduralRelations(node, {
+          [level.id]: level as never,
+          [ceiling.id]: ceiling as never,
+          [node.id]: node,
+        }),
+      ).not.toThrow()
+    }
+
+    // Control: a sharp 0.40 m box reaches 0.48284 m > 0.482 m canopy and is still rejected.
+    const v1Sharp = parseRecipe({
+      ...base,
+      version: 1,
+      parts: [
+        {
+          id: 'canopy',
+          label: 'Canopy',
+          count: 1,
+          shapes: [
+            {
+              id: 'cap',
+              primitive: 'cylinder',
+              slot: 'body',
+              size: [0.2, 0.02, 0.2],
+              position: [0, 0.472, 0],
+            },
+          ],
+        },
+        {
+          id: 'shade',
+          label: 'Shade',
+          count: 1,
+          motion: { kind: 'hinge', axis: 'x', pivot: [0, 0.2, 0], angle: 1.7 },
+          shapes: [
+            {
+              id: 'cube',
+              primitive: 'box',
+              slot: 'body',
+              size: [0.4, 0.4, 0.4],
+              position: [0, 0.2, 0],
+            },
+          ],
+        },
+      ],
+    })
+    const sharpNode = ProceduralItemNode.parse({
+      id: 'procedural-item_sharp_shade',
+      parentId: ceiling.id,
+      position: [0, 0, 0],
+      recipe: v1Sharp,
+    })
+    expect(() =>
+      validateProceduralRelations(sharpNode, {
+        [level.id]: level as never,
+        [ceiling.id]: ceiling as never,
+        [sharpNode.id]: sharpNode,
+      }),
+    ).toThrow('The hanging design must fit below the ceiling within the level height')
+  })
 })
+
+function LevelNode_like() {
+  return {
+    object: 'node' as const,
+    id: 'level_shade_test',
+    type: 'level' as const,
+    parentId: null,
+    visible: true,
+    metadata: {},
+    name: 'G',
+    level: 0,
+    height: 3,
+    children: ['ceiling_shade_test'],
+  }
+}

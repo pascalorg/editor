@@ -42,7 +42,6 @@ import {
   findParentByChildren,
   hasNonFloorItemAttachment,
   itemNodePlanAabb,
-  itemNodePlanCorners,
   itemPlanAabb,
   PLANAR_ROTATION_EPSILON,
   type PlanAabb,
@@ -53,10 +52,10 @@ import { designedTogether, isFloorUnderlay, isWallDressing, wallBoundWord } from
 import { type ItemSolid, manifestSolids, relateSolids } from './item-solids'
 import {
   electSupportFloorLift,
-  hasDirectItemHostRef as hasItemHostRef,
+  hasInvalidItemFaceRef,
   itemLevelHeightRange,
-  itemLevelPose,
   itemPlanAabbInLevel,
+  itemPlanCornersInLevel,
   proceduralItemLevelPose,
   proceduralPlanAabbInLevel,
   proceduralPlanCornersInLevel,
@@ -372,7 +371,12 @@ function itemFloorLift(node: ItemNode, nodes: Record<string, AnyNode>): number {
 
 function isPlanarFrame(pose: Frame): boolean {
   const up = pose.axes[1]
-  return Math.abs(up[0]) <= 1e-5 && Math.abs(up[1] - 1) <= 1e-5 && Math.abs(up[2]) <= 1e-5
+  return (
+    Math.abs(up[0]) <= PLANAR_ROTATION_EPSILON &&
+    Math.abs(up[1] - 1) <= PLANAR_ROTATION_EPSILON &&
+    Math.abs(up[2]) <= PLANAR_ROTATION_EPSILON &&
+    Math.hypot(up[0], up[2]) <= PLANAR_ROTATION_EPSILON
+  )
 }
 
 function transformScriptManifestPoint(
@@ -409,7 +413,9 @@ function scriptItemLevelFrame(
       assetScale: [number, number, number]
     }
   | undefined {
-  if (node?.type !== 'item' || hasItemHostRef(node)) return
+  if (node?.type !== 'item') return
+  const parent = ownNode(nodes, node.parentId)
+  if (hasInvalidItemFaceRef(node, parent)) return
   const bounds = node.source?.manifest?.bounds
   const assetScale = node.asset.scale ?? [1, 1, 1]
   if (
@@ -430,7 +436,6 @@ function scriptItemLevelFrame(
     node.asset.dimensions.some((size) => size <= 0)
   )
     return
-  const parent = ownNode(nodes, node.parentId)
   if (parent?.type === 'level' || (parent?.type === 'ceiling' && parent.parentId)) {
     const level = parent.type === 'level' ? parent : ownNode(nodes, parent.parentId)
     if (level?.type !== 'level' || !finiteNumbers(level) || !finiteNumbers(parent)) return
@@ -450,7 +455,13 @@ function scriptItemLevelFrame(
       return
     }
   }
-  if (parent?.type !== 'item' && parent?.type !== 'procedural-item') return
+  if (
+    parent?.type !== 'item' &&
+    parent?.type !== 'procedural-item' &&
+    parent?.type !== 'block' &&
+    parent?.type !== 'roof-segment'
+  )
+    return
   const root = resolveValidHostChainRoot(node, nodes)
   if (!root) return
   const resolvedRoot = resolveHostChainBaseElevation(root, nodes)
@@ -523,12 +534,8 @@ function itemVerticalInterval(
   nodes: Record<string, AnyNode>,
   frameCache?: Map<string, Frame>,
 ): ItemVerticalInterval | undefined {
-  // Keep the existing plan-layout evidence limited to yaw-only model poses.
-  if (
-    node?.type !== 'item' ||
-    !planarRotation(node.rotation) ||
-    !planarRotation(node.asset.rotation)
-  )
+  // Keep the existing plan-layout evidence limited to yaw-only model poses in level space.
+  if (node?.type !== 'item' || !finiteVec3(node.rotation) || !planarRotation(node.asset.rotation))
     return
   const resolved = scriptItemLevelFrame(node, nodes, frameCache)
   if (!resolved || !isPlanarFrame(resolved.pose)) return
@@ -553,7 +560,7 @@ function resolveItemSolidsInLevel(
   if (
     !manifest ||
     manifest.animations?.length ||
-    !planarRotation(node.rotation) ||
+    !finiteVec3(node.rotation) ||
     !planarRotation(node.asset.rotation)
   )
     return null
@@ -1212,13 +1219,7 @@ export function findItemItemCollisions(args: {
         const evaluated = cachedEvaluateProcedural(node, evalCache) ?? undefined
         corners = proceduralPlanCornersInLevel(node, byId, { nodes, frameCache, evaluated })
       } else if (node?.type === 'item') {
-        const pose = itemLevelPose(node, byId, { nodes, frameCache })
-        if (!pose) return null
-        corners = itemNodePlanCorners({
-          ...node,
-          position: pose.position,
-          rotation: [node.rotation[0], pose.yawDeg, node.rotation[2]],
-        })
+        corners = itemPlanCornersInLevel(node, byId, { nodes, frameCache })
       }
       if (!corners?.every((corner) => corner.every(Number.isFinite))) return null
       const hull = convexHull2D(corners)

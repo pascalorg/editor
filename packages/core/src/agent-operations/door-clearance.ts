@@ -964,8 +964,8 @@ export function findBlockedDoors(args: {
 
     const vehicle = isVehicle(node)
     for (const full of keepouts) {
-      // Same-level only (multi-story safety).
-      if (full.levelId && itemLevel && full.levelId !== itemLevel) continue
+      // Same-level only (multi-story safety); an unresolved level on either side is not matched across storeys.
+      if ((full.levelId || itemLevel) && full.levelId !== itemLevel) continue
       if (args.levelId && full.levelId && full.levelId !== args.levelId) continue
       const keepout = (vehicle && full.vehicleAperture) || full
       if (!itemBlocksDoorKeepout(aabb, keepout)) continue

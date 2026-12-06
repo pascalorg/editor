@@ -1,3 +1,4 @@
+import { blockBounds } from '../hooks/spatial-grid/built-in-floor-placed'
 import { floorConstructionLift, liftedManualSlab } from '../lib/floor-construction-lift'
 import { floorFinishTopAt } from '../lib/floor-script'
 import { selectSlabSupportForItem } from '../lib/item-slab-support'
@@ -19,12 +20,19 @@ import {
 } from '../procedural-items/spatial'
 import { nodeLevelFrame } from '../procedural-items/world-pose'
 import { queryNodes } from '../runtime/node-queries'
-import { type AnyNode, getScaledDimensions, type ItemNode } from '../schema'
+import {
+  type AnyNode,
+  type BlockNode,
+  getBlockFaceFrame,
+  getScaledDimensions,
+  type ItemNode,
+} from '../schema'
 import { resolveCeilingHeight } from '../services/level-height'
 import { CEILING_DRAW_OFFSET } from '../services/storey'
 import {
   hasNonFloorItemAttachment,
   itemNodePlanAabb,
+  itemNodePlanCorners,
   PLANAR_ROTATION_EPSILON,
   type PlanAabb,
   proceduralNodePlanCorners,
@@ -78,8 +86,28 @@ function ownFromRecord(nodes: NodesRecord, id: string | null | undefined): AnyNo
   return id && Object.hasOwn(nodes, id) ? nodes[id] : undefined
 }
 
-const NON_PLAN_HOST_PREFIX_RE =
-  /^(?:wall|item|procedural-item|shelf|cabinet|cabinet-module|roof|roof-segment|block|stair|stair-segment)_/
+const NON_CEILING_NODE_PREFIX_RE =
+  /^(?:site|building|elevator|unit|leanto|lean-to-extension|column|beam|construction-dimension|block|structural-grid|wall|separator|floor-opening|fence|fence-gate|fence-opening|cabinet|cabinet-module|item|procedural-item|imesh|imported-mesh|zone|slab|hedge|lawn|planting|tree|rock|roof|rseg|roof-segment|shelf|stair|sseg|stair-segment|scan|guide|measurement|spawn|window|door|bvent|box-vent|rvent|ridge-vent|tvent|turbine-vent|cupola|eyebrow-vent|gutter|chimney|solarpanel|solar-panel|skylight|dormer|downspout|duct-segment|duct-fitting|duct-terminal|hvac-equipment|lineset|liquid-line|pipe-segment|pipe-fitting|pipe-trap|robot|element|element-type)_/
+
+const VALID_ROOF_WALL_FACES = new Set(['front', 'back', 'right', 'left'])
+
+export function hasInvalidItemFaceRef(node: ItemNode, parent: AnyNode | undefined): boolean {
+  if (node.wallId) return true
+  if (node.roofSegmentId || node.roofFace) {
+    return !(
+      parent?.type === 'roof-segment' &&
+      typeof node.roofFace === 'string' &&
+      VALID_ROOF_WALL_FACES.has(node.roofFace) &&
+      (!node.roofSegmentId || node.roofSegmentId === parent.id)
+    )
+  }
+  if (node.blockFaceId) {
+    return !(
+      parent?.type === 'block' && Boolean(getBlockFaceFrame(parent.topology, node.blockFaceId))
+    )
+  }
+  return false
+}
 
 function hasDisallowedHost(node: ItemNode | ProceduralItemNode, nodes: NodesRecord): boolean {
   const directParent = ownFromRecord(nodes, node.parentId)
@@ -89,12 +117,22 @@ function hasDisallowedHost(node: ItemNode | ProceduralItemNode, nodes: NodesReco
     if (node.recipe?.mounting && attach !== 'ceiling') return true
     if (attach === 'ceiling') {
       if (directParent?.type !== 'ceiling' || !Array.isArray(node.recipe?.parts)) return true
-    } else if (directParent?.type === 'ceiling') {
+    } else if (directParent?.type === 'ceiling' || directParent?.type === 'roof-segment') {
       return true
     }
   } else {
     if (node.wallId) return true
     if (directParent?.type === 'ceiling' && node.asset?.attachTo !== 'ceiling') {
+      return true
+    }
+    if (directParent?.type === 'roof-segment' && hasInvalidItemFaceRef(node, directParent)) {
+      return true
+    }
+    if (
+      directParent?.type === 'block' &&
+      node.blockFaceId &&
+      !getBlockFaceFrame(directParent.topology, node.blockFaceId)
+    ) {
       return true
     }
   }
@@ -111,22 +149,37 @@ function hasDisallowedHost(node: ItemNode | ProceduralItemNode, nodes: NodesReco
       const nextParent = ownFromRecord(nodes, parent.parentId)
       if (attach === 'ceiling') {
         if (nextParent?.type !== 'ceiling' || !Array.isArray(parent.recipe?.parts)) return true
-      } else if (nextParent?.type === 'ceiling') {
+      } else if (nextParent?.type === 'ceiling' || nextParent?.type === 'roof-segment') {
         return true
       }
     } else if (parent.type === 'item') {
       if (parent.wallId) return true
       const nextParent = ownFromRecord(nodes, parent.parentId)
       if (nextParent?.type === 'ceiling' && parent.asset?.attachTo !== 'ceiling') return true
+      if (nextParent?.type === 'roof-segment' && hasInvalidItemFaceRef(parent, nextParent)) {
+        return true
+      }
+      if (
+        nextParent?.type === 'block' &&
+        parent.blockFaceId &&
+        !getBlockFaceFrame(nextParent.topology, parent.blockFaceId)
+      ) {
+        return true
+      }
     }
     parent = ownFromRecord(nodes, parent.parentId)
   }
   return false
 }
 
-function isPlanarUpAxis(frame: Frame): boolean {
-  const up = frame.axes[1]
-  return Math.abs(up[0]) <= 1e-5 && Math.abs(up[1] - 1) <= 1e-5 && Math.abs(up[2]) <= 1e-5
+function isPlanarUpAxis(resolved: Frame): boolean {
+  const up = resolved.axes[1]
+  return (
+    Math.abs(up[0]) <= PLANAR_ROTATION_EPSILON &&
+    Math.abs(up[1] - 1) <= PLANAR_ROTATION_EPSILON &&
+    Math.abs(up[2]) <= PLANAR_ROTATION_EPSILON &&
+    Math.hypot(up[0], up[2]) <= PLANAR_ROTATION_EPSILON
+  )
 }
 
 function missingRootParentId(node: AnyNode, nodes: NodesRecord): string | null {
@@ -139,13 +192,14 @@ function missingRootParentId(node: AnyNode, nodes: NodesRecord): string | null {
       if (current.parentId.startsWith('level_')) return current.parentId
       // Ceiling-attached ItemNodes store level-aligned XZ coordinates (`ceilingFrame` is
       // `IDENTITY_FRAME` in plan mode), so an unresolved ceiling parent keeps its plan footprint
-      // without waiving height separation unless the ID names a non-plan host kind.
+      // without waiving height separation unless the ID names a non-ceiling node kind.
       if (
         current === node &&
         current.type === 'item' &&
         current.asset?.attachTo === 'ceiling' &&
-        !current.wallId &&
-        !NON_PLAN_HOST_PREFIX_RE.test(current.parentId)
+        !hasDirectItemHostRef(current) &&
+        (current.parentId.startsWith('ceiling_') ||
+          !NON_CEILING_NODE_PREFIX_RE.test(current.parentId))
       ) {
         return current.parentId
       }
@@ -161,9 +215,14 @@ function missingRootParentId(node: AnyNode, nodes: NodesRecord): string | null {
 function resolvePlanLevelPose(
   node: ItemNode | ProceduralItemNode,
   byId: Map<string, AnyNode>,
-  options?: { nodes?: NodesRecord; frameCache?: Map<string, Frame> },
+  options?: { nodes?: NodesRecord; frameCache?: Map<string, Frame>; strictPlanar?: boolean },
 ): { position: [number, number, number]; yawDeg: number } | null {
-  if (!Array.isArray(node.position) || !Array.isArray(node.rotation) || node.rotation.length !== 3)
+  if (
+    !Array.isArray(node.position) ||
+    node.position.length !== 3 ||
+    !Array.isArray(node.rotation) ||
+    node.rotation.length !== 3
+  )
     return null
   if (
     !(
@@ -188,12 +247,16 @@ function resolvePlanLevelPose(
       ? ({ ...node, parentId: storedSelf.parentId } as ItemNode | ProceduralItemNode)
       : node
   if (hasDisallowedHost(linkedNode, baseNodes)) return null
+  const nonFiniteItemY = linkedNode.type === 'item' && !Number.isFinite(linkedNode.position[1])
+  if (
+    nonFiniteItemY &&
+    !(Number.isFinite(linkedNode.position[0]) && Number.isFinite(linkedNode.position[2]))
+  ) {
+    return null
+  }
   const missingRoot = missingRootParentId(linkedNode, baseNodes)
   const needsNodeOverride = storedSelf !== linkedNode
-  const nonFiniteItemY = linkedNode.type === 'item' && !Number.isFinite(linkedNode.position[1])
-  const flattenItemTilt = linkedNode.type === 'item' && selfTilted
-  const needsOverride =
-    Boolean(missingRoot) || needsNodeOverride || nonFiniteItemY || flattenItemTilt
+  const needsOverride = Boolean(missingRoot) || needsNodeOverride || nonFiniteItemY
   let nodes = baseNodes
   if (needsOverride) {
     const copy: Record<string, AnyNode> = Object.assign(Object.create(null), baseNodes)
@@ -208,13 +271,12 @@ function resolvePlanLevelPose(
         children: [],
       } as unknown as AnyNode
     }
-    if (needsNodeOverride || nonFiniteItemY || flattenItemTilt) {
+    if (needsNodeOverride || nonFiniteItemY) {
       copy[linkedNode.id] = {
         ...linkedNode,
         ...(nonFiniteItemY
           ? { position: [linkedNode.position[0], 0, linkedNode.position[2]] }
           : {}),
-        ...(flattenItemTilt ? { rotation: [0, linkedNode.rotation[1], 0] } : {}),
       } as AnyNode
     }
     nodes = copy
@@ -225,11 +287,50 @@ function resolvePlanLevelPose(
       planOnly: true,
       cache: needsOverride ? undefined : options?.frameCache,
     })
+    if (nonFiniteItemY) {
+      const probeCopy: Record<string, AnyNode> = Object.assign(Object.create(null), nodes, {
+        [linkedNode.id]: {
+          ...linkedNode,
+          position: [linkedNode.position[0], 1, linkedNode.position[2]],
+        } as AnyNode,
+      })
+      const probe = nodeLevelFrame(linkedNode.id, probeCopy, new Set(), { planOnly: true })
+      if (
+        Math.abs(probe.position[0] - resolved.position[0]) > 1e-9 ||
+        Math.abs(probe.position[2] - resolved.position[2]) > 1e-9
+      ) {
+        return null
+      }
+    }
   } catch {
     return null
   }
   if (!isPlanarUpAxis(resolved)) {
-    return null
+    if (
+      !options?.strictPlanar &&
+      linkedNode.type === 'item' &&
+      !linkedNode.blockFaceId &&
+      selfTilted
+    ) {
+      try {
+        const flatCopy: Record<string, AnyNode> = Object.assign(Object.create(null), nodes, {
+          [linkedNode.id]: {
+            ...linkedNode,
+            ...(nonFiniteItemY
+              ? { position: [linkedNode.position[0], 0, linkedNode.position[2]] }
+              : {}),
+            rotation: [0, linkedNode.rotation[1], 0],
+          } as AnyNode,
+        })
+        const flatResolved = nodeLevelFrame(linkedNode.id, flatCopy, new Set(), { planOnly: true })
+        if (!isPlanarUpAxis(flatResolved)) return null
+        resolved = flatResolved
+      } catch {
+        return null
+      }
+    } else {
+      return null
+    }
   }
   const [px, rawPy, pz] = resolved.position
   const py = nonFiniteItemY ? node.position[1] : rawPy
@@ -266,23 +367,8 @@ export function proceduralItemLevelPose(
   return resolvePlanLevelPose(node, byId, options)
 }
 
-/** The item's plan footprint in its level's frame, or null when it is wall-hosted or malformed. */
-export function itemPlanAabbInLevel(
-  node: ItemNode,
-  byId: Map<string, AnyNode>,
-  options?: { nodes?: NodesRecord; frameCache?: Map<string, Frame> },
-): PlanAabb | null {
-  const pose = itemLevelPose(node, byId, options)
-  if (!pose) return null
-  return itemNodePlanAabb({
-    ...node,
-    position: pose.position,
-    rotation: [node.rotation[0], pose.yawDeg, node.rotation[2]],
-  })
-}
-
-export function resolveProceduralLevelFrame3D(
-  node: ProceduralItemNode,
+function resolveNodeLevelFrame3D(
+  node: ItemNode | ProceduralItemNode,
   byId: Map<string, AnyNode>,
   options?: { nodes?: NodesRecord; frameCache?: Map<string, Frame> },
 ): Frame | null {
@@ -299,12 +385,9 @@ export function resolveProceduralLevelFrame3D(
   const baseNodes = options?.nodes ?? recordFromMap(byId)
   const storedSelf = ownFromRecord(baseNodes, node.id)
   const hasValidStoredParent = Boolean(node.parentId && ownFromRecord(baseNodes, node.parentId))
-  const linkedNode: ProceduralItemNode =
-    storedSelf &&
-    storedSelf.type === 'procedural-item' &&
-    !hasValidStoredParent &&
-    storedSelf.parentId
-      ? ({ ...node, parentId: storedSelf.parentId } as ProceduralItemNode)
+  const linkedNode: ItemNode | ProceduralItemNode =
+    storedSelf && storedSelf.type === node.type && !hasValidStoredParent && storedSelf.parentId
+      ? ({ ...node, parentId: storedSelf.parentId } as ItemNode | ProceduralItemNode)
       : node
   if (hasDisallowedHost(linkedNode, baseNodes)) return null
   const missingRoot = missingRootParentId(linkedNode, baseNodes)
@@ -340,6 +423,120 @@ export function resolveProceduralLevelFrame3D(
   } catch {
     return null
   }
+}
+
+export function resolveItemLevelFrame3D(
+  node: ItemNode,
+  byId: Map<string, AnyNode>,
+  options?: { nodes?: NodesRecord; frameCache?: Map<string, Frame> },
+): Frame | null {
+  return resolveNodeLevelFrame3D(node, byId, options)
+}
+
+export function itemPlanCornersInLevel(
+  node: ItemNode,
+  byId: Map<string, AnyNode>,
+  options?: { nodes?: NodesRecord; frameCache?: Map<string, Frame> },
+): Vec2[] | null {
+  if (!Array.isArray(node.asset?.dimensions) || node.asset.dimensions.length !== 3) return null
+  const [width, height, depth] = getScaledDimensions(node)
+  if (![width, height, depth].every(Number.isFinite)) return null
+  const pose = resolvePlanLevelPose(node, byId, { ...options, strictPlanar: true })
+  if (pose) {
+    const corners = itemNodePlanCorners({
+      ...node,
+      position: pose.position,
+      rotation: [0, pose.yawDeg, 0],
+    })
+    return corners.length && corners.every((corner) => corner.every(Number.isFinite))
+      ? corners
+      : null
+  }
+  if (Math.abs(width) <= 0 || Math.abs(depth) <= 0) return null
+  const resolved3D = resolveItemLevelFrame3D(node, byId, options)
+  if (!resolved3D) return null
+  const nodeScale = Array.isArray(node.scale) && node.scale.length === 3 ? node.scale : [1, 1, 1]
+  if (!nodeScale.every(Number.isFinite) || nodeScale[0] === 0 || nodeScale[2] === 0) return null
+  const bounds = node.source?.manifest?.bounds
+  const assetScale = node.asset.scale ?? [1, 1, 1]
+  const assetRotation = node.asset.rotation ?? [0, 0, 0]
+  const assetOffset = node.asset.offset ?? [0, 0, 0]
+  const hasValidManifestBounds =
+    Boolean(bounds) &&
+    Array.isArray(bounds?.min) &&
+    bounds.min.length === 3 &&
+    bounds.min.every(Number.isFinite) &&
+    Array.isArray(bounds?.max) &&
+    bounds.max.length === 3 &&
+    bounds.max.every(Number.isFinite) &&
+    bounds.min.every((lo, axis) => lo <= bounds.max[axis]!) &&
+    Array.isArray(assetScale) &&
+    assetScale.length === 3 &&
+    assetScale.every((s) => Number.isFinite(s) && s > 0) &&
+    Array.isArray(assetRotation) &&
+    assetRotation.length === 3 &&
+    assetRotation.every(Number.isFinite) &&
+    Array.isArray(assetOffset) &&
+    assetOffset.length === 3 &&
+    assetOffset.every(Number.isFinite)
+  const localPoints: [number, number, number][] = hasValidManifestBounds
+    ? boxCorners(bounds!.min, bounds!.max).map((point) => {
+        const rotated = rotateVector(
+          point.map((value, axis) => value * assetScale[axis]!) as [number, number, number],
+          assetRotation,
+        )
+        return rotated.map((value, axis) => (value + assetOffset[axis]!) * nodeScale[axis]!) as [
+          number,
+          number,
+          number,
+        ]
+      })
+    : boxCorners(
+        [-Math.abs(width) / 2, Math.min(0, height), -Math.abs(depth) / 2],
+        [Math.abs(width) / 2, Math.max(0, height), Math.abs(depth) / 2],
+      )
+  const corners = localPoints.map((pt) => {
+    const worldPt = transformPoint(resolved3D, pt)
+    return [worldPt[0], worldPt[2]] as Vec2
+  })
+  return corners.length && corners.every((corner) => corner.every(Number.isFinite)) ? corners : null
+}
+
+/** The item's plan footprint in its level's frame, or null when it is wall-hosted or malformed. */
+export function itemPlanAabbInLevel(
+  node: ItemNode,
+  byId: Map<string, AnyNode>,
+  options?: { nodes?: NodesRecord; frameCache?: Map<string, Frame> },
+): PlanAabb | null {
+  const pose = resolvePlanLevelPose(node, byId, { ...options, strictPlanar: true })
+  if (pose) {
+    return itemNodePlanAabb({
+      ...node,
+      position: pose.position,
+      rotation: [0, pose.yawDeg, 0],
+    })
+  }
+  const corners = itemPlanCornersInLevel(node, byId, options)
+  if (!corners?.length) return null
+  let minX = Number.POSITIVE_INFINITY
+  let maxX = Number.NEGATIVE_INFINITY
+  let minZ = Number.POSITIVE_INFINITY
+  let maxZ = Number.NEGATIVE_INFINITY
+  for (const [x, z] of corners) {
+    if (x < minX) minX = x
+    if (x > maxX) maxX = x
+    if (z < minZ) minZ = z
+    if (z > maxZ) maxZ = z
+  }
+  return { minX, maxX, minZ, maxZ }
+}
+
+export function resolveProceduralLevelFrame3D(
+  node: ProceduralItemNode,
+  byId: Map<string, AnyNode>,
+  options?: { nodes?: NodesRecord; frameCache?: Map<string, Frame> },
+): Frame | null {
+  return resolveNodeLevelFrame3D(node, byId, options)
 }
 
 export function proceduralPlanCornersInLevel(
@@ -571,17 +768,58 @@ export function hasDirectItemHostRef(node: ItemNode): boolean {
   return Boolean(node.wallId || node.roofSegmentId || node.roofFace || node.blockFaceId)
 }
 
+function electBlockFloorLift(block: BlockNode, levelId: string, nodes: NodesRecord): number {
+  const ground = () =>
+    levelBaseElevationAt(
+      nodes as Record<string, AnyNode>,
+      levelId,
+      block.position[0],
+      block.position[2],
+    ) + floorConstructionLift(nodes, block)
+  if (block.supportSlabId === 'ground' || block.topology.vertices.length === 0) return ground()
+  const { size, center } = blockBounds(block)
+  const cos = Math.cos(block.rotation)
+  const sin = Math.sin(block.rotation)
+  const footprintPos: [number, number, number] = [
+    block.position[0] + center[0] * cos + center[2] * sin,
+    block.position[1],
+    block.position[2] - center[0] * sin + center[2] * cos,
+  ]
+  const { slabs, polygonsBySlabId } = getLevelSlabSupportCacheEntry(nodes, levelId)
+  const support = selectSlabSupportForItem(
+    slabs,
+    {
+      position: footprintPos,
+      dimensions: size,
+      rotation: [0, block.rotation, 0],
+    },
+    (slab) => polygonsBySlabId.get(slab.id) ?? [],
+    { preferredSlabId: block.supportSlabId },
+  )
+  if (!support) return ground()
+  return (
+    floorFinishTopAt(nodes, levelId, support.id, footprintPos[0], footprintPos[2]) ??
+    support.elevation
+  )
+}
+
 export function resolveSupportChainRoot(
   node: ItemNode | ProceduralItemNode,
   nodes: NodesRecord,
 ): ItemNode | ProceduralItemNode | undefined {
-  if (node.type === 'item' && hasDirectItemHostRef(node)) return undefined
   const directParent = ownFromRecord(nodes, node.parentId)
-  if (
-    node.type === 'item' &&
-    node.asset?.attachTo &&
-    (directParent?.type === 'item' || directParent?.type === 'procedural-item')
-  ) {
+  if (node.type === 'item') {
+    if (hasInvalidItemFaceRef(node, directParent)) return undefined
+    if (
+      node.asset?.attachTo &&
+      (directParent?.type === 'item' || directParent?.type === 'procedural-item')
+    ) {
+      return undefined
+    }
+    if (!node.source && node.asset?.attachTo === 'ceiling' && directParent?.type !== 'level') {
+      return undefined
+    }
+  } else if (node.wallId) {
     return undefined
   }
   let root: ItemNode | ProceduralItemNode = node
@@ -593,25 +831,26 @@ export function resolveSupportChainRoot(
     const nextParent = ownFromRecord(nodes, parentKey)
     if (nextParent?.type !== 'item' && nextParent?.type !== 'procedural-item') break
     if (!finiteNumberTree(nextParent)) return undefined
+    const grandParent = ownFromRecord(nodes, nextParent.parentId)
     if (nextParent.type === 'procedural-item') {
       if (nextParent.wallId) return undefined
       const attach = nextParent.recipe?.mounting?.attachTo
       if (attach === 'wall-side') return undefined
       if (nextParent.recipe?.mounting && attach !== 'ceiling') return undefined
       if (attach === 'ceiling') {
-        const grandParent = ownFromRecord(nodes, nextParent.parentId)
         if (grandParent?.type !== 'ceiling' || !Array.isArray(nextParent.recipe?.parts)) {
           return undefined
         }
       }
-    } else if (
-      hasNonFloorItemAttachment(nextParent) &&
-      !(
-        ownFromRecord(nodes, nextParent.parentId)?.type === 'level' &&
-        !hasDirectItemHostRef(nextParent)
-      )
-    ) {
-      return undefined
+    } else {
+      if (hasInvalidItemFaceRef(nextParent, grandParent)) return undefined
+      if (
+        hasNonFloorItemAttachment(nextParent) &&
+        !(grandParent?.type === 'level' && !hasDirectItemHostRef(nextParent)) &&
+        !(grandParent?.type === 'block' && !nextParent.asset?.attachTo)
+      ) {
+        return undefined
+      }
     }
     root = nextParent
   }
@@ -650,6 +889,38 @@ export function resolveSupportRootElevation(
     } catch {
       return undefined
     }
+  }
+  if (rootParent?.type === 'block' && finiteNumberTree(rootParent)) {
+    if (root.type === 'procedural-item' && (root.wallId || root.recipe?.mounting)) {
+      return undefined
+    }
+    if (root.type === 'item') {
+      if (hasInvalidItemFaceRef(root, rootParent)) return undefined
+      if (!root.source && root.asset?.attachTo === 'ceiling') return undefined
+    }
+    const level = ownFromRecord(nodes, rootParent.parentId)
+    if (level?.type !== 'level' || !finiteNumberTree(level)) return undefined
+    try {
+      const baseY = electBlockFloorLift(rootParent, level.id, nodes)
+      return Number.isFinite(baseY) ? { levelId: level.id, baseY } : undefined
+    } catch {
+      return undefined
+    }
+  }
+  if (rootParent?.type === 'roof-segment' && root.type === 'item') {
+    if (hasInvalidItemFaceRef(root, rootParent) || !root.roofFace) return undefined
+    if (!root.source && root.asset?.attachTo === 'ceiling') return undefined
+    const seenAnc = new Set<string>([root.id])
+    let anc: AnyNode | undefined = rootParent
+    while (anc && anc.type !== 'level') {
+      if (seenAnc.has(anc.id)) return undefined
+      seenAnc.add(anc.id)
+      if (anc.type !== 'roof-segment' && anc.type !== 'roof') return undefined
+      if (!finiteNumberTree(anc)) return undefined
+      anc = ownFromRecord(nodes, anc.parentId)
+    }
+    if (anc?.type !== 'level' || !finiteNumberTree(anc)) return undefined
+    return { levelId: anc.id, baseY: 0 }
   }
   if (
     root.type === 'procedural-item' &&
@@ -698,18 +969,10 @@ export function itemLevelHeightRange(
   byId: Map<string, AnyNode>,
   options?: { nodes?: NodesRecord; frameCache?: Map<string, Frame> },
 ): { min: number; max: number } | null {
-  if (
-    !Array.isArray(node.rotation) ||
-    node.rotation.length !== 3 ||
-    !(
-      Math.abs(node.rotation[0]) <= PLANAR_ROTATION_EPSILON &&
-      Math.abs(node.rotation[2]) <= PLANAR_ROTATION_EPSILON
-    )
-  )
-    return null
+  if (!Array.isArray(node.rotation) || node.rotation.length !== 3) return null
   if (node.scale.some((v) => !(v > 0)) || (node.asset.scale ?? [1, 1, 1]).some((v) => !(v > 0)))
     return null
-  const pose = itemLevelPose(node, byId, options)
+  const pose = resolvePlanLevelPose(node, byId, { ...options, strictPlanar: true })
   if (!pose) return null
   const height = getScaledDimensions(node)[1]
   if (!(height > 0) || !Number.isFinite(height) || !Number.isFinite(pose.position[1])) return null
@@ -736,6 +999,7 @@ export function supportAwareItemHeightRange(
   const storedSelf = ownFromRecord(nodes, node.id)
   const linkedNode = storedSelf && storedSelf.type === 'item' ? (storedSelf as ItemNode) : node
   if (linkedNode.source) {
+    const parent = ownFromRecord(nodes, linkedNode.parentId)
     const bounds = linkedNode.source.manifest?.bounds
     const assetScale = linkedNode.asset.scale ?? [1, 1, 1]
     if (
@@ -754,8 +1018,6 @@ export function supportAwareItemHeightRange(
       !Array.isArray(linkedNode.rotation) ||
       linkedNode.rotation.length !== 3 ||
       !linkedNode.rotation.every(Number.isFinite) ||
-      Math.abs(linkedNode.rotation[0]) > PLANAR_ROTATION_EPSILON ||
-      Math.abs(linkedNode.rotation[2]) > PLANAR_ROTATION_EPSILON ||
       !Array.isArray(linkedNode.scale) ||
       linkedNode.scale.length !== 3 ||
       !linkedNode.scale.every((s) => Number.isFinite(s) && s > 0) ||
@@ -773,11 +1035,10 @@ export function supportAwareItemHeightRange(
       !Array.isArray(linkedNode.asset.dimensions) ||
       linkedNode.asset.dimensions.length !== 3 ||
       !linkedNode.asset.dimensions.every((d) => Number.isFinite(d) && d > 0) ||
-      hasDirectItemHostRef(linkedNode)
+      hasInvalidItemFaceRef(linkedNode, parent)
     ) {
       return null
     }
-    const parent = ownFromRecord(nodes, linkedNode.parentId)
     let levelId: string | undefined
     let pose: Frame | undefined
     if (parent?.type === 'level' || (parent?.type === 'ceiling' && parent.parentId)) {
@@ -806,10 +1067,16 @@ export function supportAwareItemHeightRange(
           [linkedNode.position[0], hostY + linkedNode.position[1], linkedNode.position[2]],
           linkedNode.rotation,
         )
+        if (!isPlanarUpAxis(pose)) return null
       } catch {
         return null
       }
-    } else if (parent?.type === 'item' || parent?.type === 'procedural-item') {
+    } else if (
+      parent?.type === 'item' ||
+      parent?.type === 'procedural-item' ||
+      parent?.type === 'block' ||
+      parent?.type === 'roof-segment'
+    ) {
       const root = resolveSupportChainRoot(linkedNode, nodes)
       if (!root) return null
       const resolvedRoot = resolveSupportRootElevation(root, nodes, options?.evalCache)

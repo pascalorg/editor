@@ -8,7 +8,12 @@ export type FurnitureKind = 'chair' | 'free' | 'wall'
 
 type Named = { id: string; name?: string | undefined }
 
-const read = (asset: Named) => `${asset.id} ${asset.name ?? ''}`.toLowerCase().replace(/[_]+/g, ' ')
+const asText = (value: unknown): string => (typeof value === 'string' ? value : '')
+
+const foldText = (value: unknown): string => foldRoomName(asText(value))
+
+const read = (asset: { id?: unknown; name?: unknown } | null | undefined) =>
+  `${asText(asset?.id)} ${asText(asset?.name)}`.toLowerCase().replace(/[_]+/g, ' ')
 
 /** An armchair is a free-standing seat of the living group, not a chair of a table. */
 const ARMCHAIR = /arm ?chair|living ?room|lounge|rocking|recliner/
@@ -38,16 +43,14 @@ const VEHICLE_WORD =
  */
 export function isVehicle(node: ItemNode | ProceduralItemNode): boolean {
   const rawCategory =
-    node.type === 'procedural-item'
-      ? (node.recipe?.classification?.category ?? '')
-      : (node.asset.category ?? '')
-  const category = foldRoomName(rawCategory).replace(/[-_]+/g, ' ')
+    node.type === 'procedural-item' ? node.recipe?.classification?.category : node.asset?.category
+  const category = foldText(rawCategory).replace(/[-_]+/g, ' ')
   if (category) return VEHICLE_CATEGORY.test(category)
-  const named: Named =
+  const named =
     node.type === 'procedural-item'
       ? { id: node.recipe?.name ?? node.id, name: node.name ?? node.recipe?.name }
       : node.asset
-  return VEHICLE_WORD.test(foldRoomName(read(named)))
+  return VEHICLE_WORD.test(foldText(read(named)))
 }
 
 /**
@@ -58,9 +61,9 @@ export function isVehicle(node: ItemNode | ProceduralItemNode): boolean {
 export function isFloorUnderlay(node: ItemNode | ProceduralItemNode): boolean {
   if (node.type === 'procedural-item') {
     if (node.recipe?.mounting || node.wallId || !Array.isArray(node.recipe?.parts)) return false
-    const category = foldRoomName(node.recipe.classification?.category ?? '').replace(/[-_]+/g, ' ')
+    const category = foldText(node.recipe.classification?.category).replace(/[-_]+/g, ' ')
     const filedAsRug = RUG_CATEGORY.test(category)
-    const text = foldRoomName(
+    const text = foldText(
       read({ id: node.recipe.name ?? node.id, name: node.name ?? node.recipe.name }),
     )
     if (
@@ -99,9 +102,10 @@ export function isFloorUnderlay(node: ItemNode | ProceduralItemNode): boolean {
       return false
     }
   }
-  const category = foldRoomName(node.asset.category ?? '').replace(/[-_]+/g, ' ')
+  if (!node.asset || typeof node.asset !== 'object') return false
+  const category = foldText(node.asset.category).replace(/[-_]+/g, ' ')
   const filedAsRug = RUG_CATEGORY.test(category)
-  const text = foldRoomName(read(node.asset))
+  const text = foldText(read(node.asset))
   if (
     !(filedAsRug || RUG_WORD.test(text)) ||
     (!filedAsRug &&
@@ -151,7 +155,7 @@ const WALL_DRESSING_CATEGORY =
  * it keeps from anything else.
  */
 export function isWallDressing(item: ItemNode): boolean {
-  return WALL_DRESSING_CATEGORY.test(foldRoomName(item.asset.category ?? ''))
+  return WALL_DRESSING_CATEGORY.test(foldText(item.asset?.category))
 }
 
 /** The pieces that are designed to stand together, a few centimetres apart (see `designedTogether`). */
@@ -190,18 +194,16 @@ const PAIR_ROLES: PairRole[] = ['bedside', 'bed', 'seat', 'sidetable', 'sofa', '
 
 function pairRole(node: ItemNode | ProceduralItemNode): PairRole | null {
   const rawCategory =
-    node.type === 'procedural-item'
-      ? (node.recipe?.classification?.category ?? '')
-      : (node.asset.category ?? '')
-  const named: Named =
+    node.type === 'procedural-item' ? node.recipe?.classification?.category : node.asset?.category
+  const named =
     node.type === 'procedural-item'
       ? { id: node.recipe?.name ?? node.id, name: node.name ?? node.recipe?.name }
       : node.asset
-  const category = foldRoomName(rawCategory).replace(/[-_]+/g, ' ')
+  const category = foldText(rawCategory).replace(/[-_]+/g, ' ')
   const filed = PAIR_ROLES.find((role) => ROLE_CATEGORY[role].test(category))
   if (filed) return filed
   if (!GENERIC_CATEGORY.test(category)) return null
-  const text = foldRoomName(read(named))
+  const text = foldText(read(named))
   if (ARMCHAIR.test(text)) return null
   return (
     PAIR_ROLES.find((role) => ROLE_WORDS[role].test(text) && !ROLE_NOT[role]?.test(text)) ?? null

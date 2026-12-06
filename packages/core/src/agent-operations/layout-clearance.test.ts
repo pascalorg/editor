@@ -8,12 +8,16 @@ import { evaluateRecipe, sweptEvaluationBoundsAtYaw } from '../procedural-items/
 import { nodeLevelFrame } from '../procedural-items/world-pose'
 import {
   type AnyNode,
+  BlockNode,
   BuildingNode,
   CeilingNode,
+  createBoxBlockTopology,
   DoorNode,
   ItemNode,
   LevelNode,
   ProceduralItemNode,
+  RoofNode,
+  RoofSegmentNode,
   SlabNode,
   WallNode,
   WindowNode,
@@ -4123,8 +4127,9 @@ describe('layout-clearance', () => {
         itemHeightsInLevel(floorChair, plainRecord, new Map(Object.entries(plainRecord)), true),
       ).toEqual({ levelId: level.id, min: 0, max: 0.8 })
 
-      // A self-tilted item (including vertical local X from rz = pi/2) keeps its authored yaw
-      // accumulated with planar host yaw, while still rejecting a tilted parent host.
+      // A self-tilted item on a planar host keeps its authored yaw in itemLevelPose (used by
+      // usage-field's tiltedPrism), while itemPlanAabbInLevel projects 3D bounds on both planar
+      // and tilted hosts.
       const rotatedTable = ItemNode.parse(
         item('item_yaw_host', [1, 0, 2], [1.2, 0.75, 0.8], 'Table', Math.PI / 6, level.id),
       )
@@ -4152,6 +4157,7 @@ describe('layout-clearance', () => {
         [rolledChild.id, rolledChild],
       ])
       expect(itemLevelPose(rolledChild, byIdTiltedHost)).toBeNull()
+      expect(itemPlanAabbInLevel(rolledChild, byIdTiltedHost)).not.toBeNull()
     })
 
     test('findBlockedDoors checks procedural items with ceiling height waivers, and sunken attachments or malformed tuples fail closed', () => {
@@ -6081,6 +6087,372 @@ describe('layout-clearance', () => {
         itemLevelPose({ ...lowTable, parentId: level.id, wallId: 'wall_missing' }, baseById),
       ).toBeNull()
       expect(itemLevelPose({ ...lowTable, parentId: 'level_missing' }, emptyById)).not.toBeNull()
+    })
+
+    test('face-hosted roof/block heights, upright f-top chairs, tilted-host catalog items, missing ceilings, and numeric raw categories behave consistently', () => {
+      // 1. Elevated roof-segment face (6.00 m) and block face (7.20 m) items clear furniture and
+      // 2.10 m doors below, while low-mounted face obstructions at 0.50 m remain detected.
+      const level = LevelNode.parse({ id: 'level_face_rev', name: 'G', level: 0, height: 3 })
+      const wallRoof = WallNode.parse({
+        id: 'wall_face_roof',
+        parentId: level.id,
+        start: [-2, 0],
+        end: [2, 0],
+        height: 2.5,
+        thickness: 0.2,
+      })
+      const doorRoof = DoorNode.parse({
+        id: 'door_face_roof',
+        parentId: wallRoof.id,
+        wallId: wallRoof.id,
+        position: [1.0, 1.05, 0],
+        width: 0.9,
+        height: 2.1,
+      })
+      const tableRoof = ItemNode.parse(
+        item('item_face_roof_tbl', [1.2, 0, 0.2], [0.8, 0.75, 0.8], 'Table', 0, level.id),
+      )
+      const roofHigh = RoofNode.parse({
+        id: 'roof_high',
+        parentId: level.id,
+        position: [0, 6.0, -2],
+        rotation: 0,
+      })
+      const segHigh = RoofSegmentNode.parse({
+        id: 'rseg_high',
+        parentId: roofHigh.id,
+        position: [0, 0, 0],
+        width: 6,
+        depth: 4,
+        wallHeight: 2.5,
+        wallThickness: 0.2,
+      })
+      const roofSconceDoor = ItemNode.parse({
+        id: 'item_roof_sconce_door',
+        parentId: segHigh.id,
+        roofSegmentId: segHigh.id,
+        roofFace: 'front',
+        side: 'front',
+        position: [2.0, 0, 0],
+        rotation: [0, 0, 0],
+        asset: {
+          id: 'sconce',
+          name: 'Sconce',
+          category: 'lighting',
+          thumbnail: '',
+          src: 'asset://sconce',
+          dimensions: [0.8, 0.4, 0.4],
+          attachTo: 'wall-side',
+        },
+      })
+      const roofSconceTable = ItemNode.parse({
+        ...roofSconceDoor,
+        id: 'item_roof_sconce_tbl',
+        position: [4.2, 0, 0],
+      })
+      const highRoofNodes: AnyNode[] = [
+        level,
+        wallRoof,
+        doorRoof,
+        tableRoof,
+        roofHigh,
+        segHigh,
+        roofSconceDoor,
+        roofSconceTable,
+      ]
+      expect(findItemItemCollisions({ nodes: highRoofNodes })).toHaveLength(0)
+      expect(findBlockedDoors({ nodes: highRoofNodes })).toHaveLength(0)
+      expect(findBlockedDoorsDirect({ nodes: highRoofNodes })).toHaveLength(0)
+      expect(
+        verifyScene(
+          Object.fromEntries(highRoofNodes.map((n) => [n.id, n])),
+          {},
+          { activeLevelId: level.id },
+        ).result.issues.filter((i) => i.type === 'item_overlap' || i.type === 'door_blocked'),
+      ).toHaveLength(0)
+
+      const lowRoofNodes: AnyNode[] = [
+        level,
+        wallRoof,
+        doorRoof,
+        tableRoof,
+        { ...roofHigh, position: [0, 0, -2] },
+        segHigh,
+        { ...roofSconceDoor, position: [2.0, 0.5, 0] },
+        { ...roofSconceTable, position: [4.2, 0.5, 0] },
+      ]
+      expect(findItemItemCollisions({ nodes: lowRoofNodes })).toHaveLength(1)
+      expect(findBlockedDoors({ nodes: lowRoofNodes })).toHaveLength(1)
+
+      const wallBlock = WallNode.parse({
+        id: 'wall_face_block',
+        parentId: level.id,
+        start: [-2, 1],
+        end: [2, 1],
+        height: 2.5,
+        thickness: 0.2,
+      })
+      const doorBlock = DoorNode.parse({
+        id: 'door_face_block',
+        parentId: wallBlock.id,
+        wallId: wallBlock.id,
+        position: [1.0, 1.05, 0],
+        width: 0.9,
+        height: 2.1,
+      })
+      const tableBlock = ItemNode.parse(
+        item('item_face_block_tbl', [1.2, 0, 1.0], [0.8, 0.75, 0.8], 'Table', 0, level.id),
+      )
+      const blockHigh = BlockNode.parse({
+        id: 'block_high',
+        parentId: level.id,
+        position: [0, 6.0, 0],
+        topology: createBoxBlockTopology(4, 2.4, 2),
+      })
+      const blockSconceDoor = ItemNode.parse({
+        id: 'item_block_sconce_door',
+        parentId: blockHigh.id,
+        blockFaceId: 'f-back',
+        position: [-1.0, 0, 0],
+        rotation: [0, 0, 0],
+        asset: {
+          id: 'sconce',
+          name: 'Sconce',
+          category: 'lighting',
+          thumbnail: '',
+          src: 'asset://sconce',
+          dimensions: [0.8, 0.4, 0.4],
+          attachTo: 'wall-side',
+        },
+      })
+      const blockSconceTable = ItemNode.parse({
+        ...blockSconceDoor,
+        id: 'item_block_sconce_tbl',
+        position: [1.2, 0, 0],
+      })
+      const highBlockNodes: AnyNode[] = [
+        level,
+        wallBlock,
+        doorBlock,
+        tableBlock,
+        blockHigh,
+        blockSconceDoor,
+        blockSconceTable,
+      ]
+      expect(findItemItemCollisions({ nodes: highBlockNodes })).toHaveLength(0)
+      expect(findBlockedDoors({ nodes: highBlockNodes })).toHaveLength(0)
+      expect(findBlockedDoorsDirect({ nodes: highBlockNodes })).toHaveLength(0)
+      expect(
+        verifyScene(
+          Object.fromEntries(highBlockNodes.map((n) => [n.id, n])),
+          {},
+          { activeLevelId: level.id },
+        ).result.issues.filter((i) => i.type === 'item_overlap' || i.type === 'door_blocked'),
+      ).toHaveLength(0)
+
+      const lowBlockNodes: AnyNode[] = [
+        level,
+        wallBlock,
+        doorBlock,
+        tableBlock,
+        { ...blockHigh, position: [0, -0.7, 0] },
+        blockSconceDoor,
+        blockSconceTable,
+      ]
+      expect(findItemItemCollisions({ nodes: lowBlockNodes })).toHaveLength(1)
+      expect(findBlockedDoors({ nodes: lowBlockNodes })).toHaveLength(1)
+
+      // 2. Upright furniture on horizontal block face f-top (0.20 m platform) retains both
+      // footprints and overlap in verifyScene while resolving its elevated height cleanly.
+      const platform = BlockNode.parse({
+        id: 'block_platform',
+        parentId: level.id,
+        position: [0, 0, 0],
+        topology: createBoxBlockTopology(2, 0.2, 2),
+      })
+      const chairA = ItemNode.parse({
+        id: 'item_plat_chair_a',
+        parentId: platform.id,
+        blockFaceId: 'f-top',
+        position: [-0.1, 0, 0],
+        rotation: [Math.PI / 2, 0, 0],
+        asset: {
+          id: 'chair',
+          name: 'Chair',
+          category: 'chairs',
+          thumbnail: '',
+          src: 'asset://chair',
+          dimensions: [0.5, 0.8, 0.5],
+        },
+      })
+      const chairB = ItemNode.parse({
+        ...chairA,
+        id: 'item_plat_chair_b',
+        position: [0.1, 0, 0],
+      })
+      const ceilingAbove = CeilingNode.parse({
+        id: 'ceiling_plat',
+        parentId: level.id,
+        polygon: [
+          [-2, -2],
+          [2, -2],
+          [2, 2],
+          [-2, 2],
+        ],
+      })
+      const pendantAbove = authoredItem('item_plat_pendant', ceilingAbove.id, {
+        name: 'Pendant',
+        category: 'lighting',
+        size: [0.4, 0.3, 0.4],
+      })
+      pendantAbove.asset.attachTo = 'ceiling'
+      pendantAbove.source!.manifest.bounds.min[1] = -0.3
+      pendantAbove.source!.manifest.bounds.max[1] = 0
+      const platformNodes: AnyNode[] = [level, platform, chairA, chairB, ceilingAbove, pendantAbove]
+      expect(collectOccupiedFootprints([level, platform, chairA, chairB])).toHaveLength(2)
+      const platformHits = findItemItemCollisions({ nodes: platformNodes })
+      expect(platformHits).toHaveLength(1)
+      expect([platformHits[0]!.aId, platformHits[0]!.bId].sort()).toEqual([chairA.id, chairB.id])
+      expect(
+        verifyScene(
+          Object.fromEntries(platformNodes.map((n) => [n.id, n])),
+          {},
+          { activeLevelId: level.id },
+        ).result.issues.filter((i) => i.type === 'item_overlap'),
+      ).toHaveLength(1)
+
+      // 3. Catalog item on a tilted host projects its 3D bounds and catches a 0.04 m penetration.
+      const tiltedTray = ItemNode.parse(
+        item('item_tilted_tray', [0, 0.5, 0], [1.0, 0.04, 1.0], 'Tray', 0, level.id),
+      )
+      tiltedTray.rotation = [0.1, 0, 0]
+      const cupOnTray = ItemNode.parse(
+        item('item_tilted_cup', [0, 0.04, 0.45], [0.1, 0.45, 0.1], 'Cup', 0, tiltedTray.id),
+      )
+      const nearObstacle = ItemNode.parse(
+        item('item_near_obs', [0, 0, 1.0], [0.6, 1.2, 0.99], 'Cabinet', 0, level.id),
+      )
+      const tiltedHits = findItemItemCollisions({
+        nodes: [level, tiltedTray, cupOnTray, nearObstacle],
+      })
+      expect(
+        tiltedHits.some(
+          (h) =>
+            (h.aId === cupOnTray.id && h.bId === nearObstacle.id) ||
+            (h.aId === nearObstacle.id && h.bId === cupOnTray.id),
+        ),
+      ).toBe(true)
+
+      // 4. Ceiling-attached item whose ceiling is missing does not falsely block doors across
+      // storeys, keeps unscoped item pairs (2), returns 0 on scoped calls, and rejects slab_/zone_.
+      const levelUpper = LevelNode.parse({ id: 'level_face_rev_1', name: '1', level: 1, height: 3 })
+      const wallUpper = WallNode.parse({
+        id: 'wall_upper',
+        parentId: levelUpper.id,
+        start: [-2, 0],
+        end: [2, 0],
+        height: 2.5,
+      })
+      const doorUpper = DoorNode.parse({
+        id: 'door_upper',
+        parentId: wallUpper.id,
+        wallId: wallUpper.id,
+        position: [1.0, 1.05, 0],
+        width: 0.9,
+        height: 2.1,
+      })
+      const tableUpper = ItemNode.parse(
+        item('item_upper_tbl', [1.2, 0, 0.2], [0.8, 0.75, 0.8], 'Table', 0, levelUpper.id),
+      )
+      const missingCeilingPendant = ItemNode.parse({
+        id: 'item_missing_ceil_pendant',
+        parentId: 'ceiling_missing',
+        position: [0.1, 0, 0.2],
+        rotation: [0, 0, 0],
+        asset: {
+          id: 'pendant',
+          name: 'Pendant',
+          category: 'lighting',
+          thumbnail: '',
+          src: 'asset://pendant',
+          dimensions: [2.4, 0.4, 0.8],
+          attachTo: 'ceiling',
+        },
+      })
+      const twoStoreyNodes: AnyNode[] = [
+        level,
+        levelUpper,
+        wallRoof,
+        doorRoof,
+        tableRoof,
+        wallUpper,
+        doorUpper,
+        tableUpper,
+        missingCeilingPendant,
+      ]
+      expect(findBlockedDoors({ nodes: twoStoreyNodes })).toHaveLength(0)
+      expect(findBlockedDoorsDirect({ nodes: twoStoreyNodes })).toHaveLength(0)
+      expect(
+        findItemItemCollisions({ nodes: twoStoreyNodes }).filter(
+          (c) => c.aId === missingCeilingPendant.id || c.bId === missingCeilingPendant.id,
+        ),
+      ).toHaveLength(2)
+      expect(findItemItemCollisions({ nodes: twoStoreyNodes, levelId: level.id })).toHaveLength(0)
+      expect(findBlockedDoors({ nodes: twoStoreyNodes, levelId: level.id })).toHaveLength(0)
+      for (const nonCeilingMissing of ['slab_missing', 'zone_missing']) {
+        expect(
+          itemLevelPose(
+            { ...missingCeilingPendant, parentId: nonCeilingMissing },
+            new Map<string, AnyNode>(),
+          ),
+        ).toBeNull()
+      }
+
+      // 5. Raw procedural-item record with numeric classification.category = 42 does not throw.
+      const rawNumericCategory = {
+        object: 'node',
+        id: 'procedural-item_raw_cat_42',
+        type: 'procedural-item',
+        parentId: level.id,
+        visible: true,
+        metadata: {},
+        children: [],
+        attachments: {},
+        position: [5, 0, 5],
+        rotation: [0, 0, 0],
+        parameters: {},
+        slots: {},
+        recipe: {
+          version: 1,
+          name: 'Raw cube',
+          description: 'Raw numeric category test.',
+          classification: { category: 42 },
+          parameters: [{ id: 'u', label: 'U', default: 1, min: 1, max: 1, step: 1, unit: 'count' }],
+          constraints: [],
+          slots: [{ id: 'body', label: 'Body', finish: 'metal', color: '#ffffff' }],
+          parts: [
+            {
+              id: 'p',
+              label: 'P',
+              count: 1,
+              shapes: [
+                {
+                  id: 's',
+                  primitive: 'box',
+                  slot: 'body',
+                  size: [0.5, 0.5, 0.5],
+                  position: [0, 0.25, 0],
+                },
+              ],
+            },
+          ],
+        },
+      } as unknown as AnyNode
+      expect(() => collectOccupiedFootprints([level, rawNumericCategory])).not.toThrow()
+      expect(findItemItemCollisions({ nodes: [level, rawNumericCategory] })).toEqual([])
+      expect(findBlockedDoors({ nodes: [level, wallRoof, doorRoof, rawNumericCategory] })).toEqual(
+        [],
+      )
     })
   })
 })
