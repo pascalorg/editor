@@ -3,7 +3,7 @@ import cabinetJson from './__fixtures__/cabinet_two_doors_drawer.json'
 import downlightJson from './__fixtures__/recessed_downlight.json'
 import { jointReach } from './joints'
 import { ProceduralMotionController } from './motion-controller'
-import { evaluateRecipe, parseRecipe, type Recipe, shapeBounds } from './recipe'
+import { evaluateRecipe, parseRecipe, type Recipe, shapeBounds, shapeReachPoints } from './recipe'
 import { axisAngleMatrix, sweptEllipsoidBounds, sweptPointsBounds } from './spatial'
 
 type Part = Recipe['parts'][number]
@@ -528,5 +528,54 @@ describe('joint review fixes (AK-04a round 2)', () => {
       Number.NaN,
     )
     expect(Number.isNaN(nanSweep.max[0])).toBe(true)
+  })
+
+  test('nested child sweeps under rotational parents avoid sqrt(2) yaw corner inflation', () => {
+    // Pitching arm parent (hinge around Z) carrying a horizontal spinning disk of radius 0.25 at x = 0.4
+    // placed at 45° item yaw: exact maxX is 0.4 * cos(45°) + 0.25 ≈ 0.53284m (not +0.25 * sqrt(2) ≈ 0.6364m).
+    const nested = jointReach(
+      [
+        {
+          id: 'arm',
+          partId: 'arm',
+          kind: 'hinge',
+          axis: 'z',
+          pivot: [0, 0.5, 0],
+          amount: 0,
+          delay: 0,
+          duration: 0.5,
+          easing: 'linear',
+        },
+        {
+          id: 'platter',
+          partId: 'platter',
+          parent: 'arm',
+          kind: 'spin',
+          axis: 'y',
+          pivot: [0.4, 0.5, 0],
+          amount: 2,
+          delay: 0,
+          duration: 0,
+          easing: 'linear',
+        },
+      ],
+      [
+        {
+          id: 'disk',
+          partId: 'platter',
+          motionGroup: 'platter',
+          primitive: 'cylinder',
+          slot: 'front',
+          position: [0.4, 0.5, 0],
+          rotation: [0, 0, 0],
+          size: [0.5, 0.04, 0.5],
+          topScale: 1,
+          segments: 48,
+        },
+      ],
+      shapeBounds,
+      { yaw: Math.PI / 4, shapePoints: shapeReachPoints },
+    )
+    expect(nested[0]!.bounds.max[0]).toBeCloseTo(0.4 * Math.SQRT1_2 + 0.25, 4)
   })
 })

@@ -3,7 +3,7 @@ import { encodeTerrainField } from '../lib/terrain-codec'
 import { applyHeightPatch, createTerrainField, flattenPatch } from '../lib/terrain-field'
 import { planDesignPlacement } from '../procedural-items/design-placement'
 import { jointReach, partMoves } from '../procedural-items/joints'
-import { evaluateRecipe } from '../procedural-items/recipe'
+import { evaluateRecipe, sweptEvaluationBoundsAtYaw } from '../procedural-items/recipe'
 import {
   type AnyNode,
   BuildingNode,
@@ -4967,6 +4967,206 @@ describe('layout-clearance', () => {
       expect(
         findItemsMidRoom({ nodes: [level, ...roomWalls, roomZone, midBed] }).map((m) => m.id),
       ).toEqual([midBed.id])
+    })
+
+    test('nested rotational joints at 45° yaw avoid sqrt(2) child inflation, and failed motion sweeps keep resting collision footprints', () => {
+      const level = LevelNode.parse({
+        id: 'level_nested_and_fallback',
+        name: 'G',
+        level: 0,
+        height: 2.8,
+      })
+      const wall = WallNode.parse({
+        id: 'wall_fallback_door',
+        parentId: level.id,
+        start: [-2, 0],
+        end: [2, 0],
+        thickness: 0.1,
+      })
+      const door = DoorNode.parse({
+        id: 'door_fallback',
+        parentId: wall.id,
+        wallId: wall.id,
+        position: [2, 0, 0],
+        width: 0.9,
+        height: 2.1,
+      })
+
+      // 1. v2 nested joint tree (hinged arm + spinning platter of radius 0.3m at x = 0.5m) rotated by 45° yaw:
+      // real maxX = 0.5 * cos(45°) + 0.3 ≈ 0.6536m; old child boxCorners inflated to 0.5 * cos(45°) + 0.3 * sqrt(2) ≈ 0.7778m.
+      const nestedSpinArm = makeProcedural(
+        'procedural-item_nested_yaw45',
+        level.id,
+        [0, 0, 0],
+        [0, Math.PI / 4, 0],
+        {
+          ...overlapBlockRecipe,
+          version: 2 as const,
+          name: 'Nested Turntable Arm',
+          parts: [
+            {
+              id: 'base',
+              label: 'Base',
+              count: 1,
+              shapes: [
+                {
+                  id: 'base_cyl',
+                  primitive: 'cylinder' as const,
+                  slot: 'wood',
+                  position: [0, 0.25, 0],
+                  size: [0.2, 0.5, 0.2],
+                },
+              ],
+            },
+            {
+              id: 'arm',
+              label: 'Arm',
+              count: 1,
+              shapes: [
+                {
+                  id: 'arm_bar',
+                  primitive: 'box' as const,
+                  slot: 'wood',
+                  position: [0.25, 0.52, 0],
+                  size: [0.5, 0.04, 0.04],
+                },
+              ],
+            },
+            {
+              id: 'platter',
+              label: 'Platter',
+              parent: 'arm',
+              count: 1,
+              shapes: [
+                {
+                  id: 'platter_disk',
+                  primitive: 'cylinder' as const,
+                  slot: 'wood',
+                  position: [0.5, 0.55, 0],
+                  size: [0.6, 0.04, 0.6],
+                },
+              ],
+            },
+          ],
+          joints: [
+            {
+              child: 'arm',
+              kind: 'revolute' as const,
+              origin: [0, 0.52, 0],
+              axis: [0, 0, 1],
+              open: 0.25,
+            },
+            {
+              child: 'platter',
+              kind: 'continuous' as const,
+              origin: [0.5, 0.55, 0],
+              axis: [0, 1, 0],
+              speed: 2,
+            },
+          ],
+        },
+      )
+      // Stool spanning x ∈ [0.70, 0.90] is outside real 0.6536m sweep (inside old 0.7778m sqrt(2) square)
+      const clearNeighbor = ItemNode.parse(
+        item('item_clear_nested_yaw', [0.8, 0, -0.35], [0.2, 0.8, 0.2], 'Stool', 0, level.id),
+      )
+      expect(
+        findItemItemCollisions({
+          nodes: [level, nestedSpinArm, clearNeighbor],
+          levelId: level.id,
+          gap: 0,
+        }),
+      ).toEqual([])
+
+      // 2. When sweptEvaluationBoundsAtYaw cannot certify a moving procedural item (e.g. a shape carries
+      // a dangling or cyclic motionGroup so sweptEvaluationBoundsAtYaw returns null),
+      // proceduralNodePlanCorners and collectOccupiedFootprints still keep its resting body footprint
+      // instead of dropping the item.
+      const baseCabinet = makeProcedural(
+        'procedural-item_broken_sweep',
+        level.id,
+        [0, 0, 0.3],
+        [0, Math.PI / 6, 0],
+        {
+          ...overlapBlockRecipe,
+          version: 1 as const,
+          name: 'Broken Motion Cabinet',
+          parts: [
+            {
+              id: 'carcass',
+              label: 'Carcass',
+              count: 1,
+              shapes: [
+                {
+                  id: 'carcass_box',
+                  primitive: 'box' as const,
+                  slot: 'wood',
+                  position: [0, 0.4, 0],
+                  size: [0.8, 0.8, 0.6],
+                },
+              ],
+            },
+            {
+              id: 'drawer',
+              label: 'Drawer',
+              count: 1,
+              motion: {
+                kind: 'slide' as const,
+                axis: 'z' as const,
+                distance: 0.3,
+              },
+              shapes: [
+                {
+                  id: 'drawer_box',
+                  primitive: 'box' as const,
+                  slot: 'wood',
+                  position: [0, 0.5, 0.05],
+                  size: [0.7, 0.2, 0.4],
+                },
+              ],
+            },
+          ],
+        },
+      )
+      const validEval = evaluateRecipe(baseCabinet.recipe)
+      const brokenEval = {
+        ...validEval,
+        motions: [],
+        reach: undefined,
+      }
+      const cyclicEval = {
+        ...validEval,
+        reach: undefined,
+        motions: validEval.motions.map((m) => ({ ...m, parent: m.id })),
+      }
+      expect(sweptEvaluationBoundsAtYaw(brokenEval, 0)).toBeNull()
+      expect(sweptEvaluationBoundsAtYaw(cyclicEval, Math.PI / 6)).toBeNull()
+      expect(proceduralNodePlanCorners(baseCabinet, brokenEval)).not.toBeNull()
+      expect(proceduralNodePlanCorners(baseCabinet, cyclicEval)).not.toBeNull()
+
+      const brokenEvalCache = new Map([[baseCabinet.id, brokenEval]])
+      const footprintsWithBrokenSweep = collectOccupiedFootprints([level, baseCabinet], {
+        levelId: level.id,
+        evalCache: brokenEvalCache,
+      })
+      expect(footprintsWithBrokenSweep.map((f) => f.id)).toEqual([baseCabinet.id])
+
+      const overlappingChair = ItemNode.parse(
+        item('item_overlapping_broken_sweep', [0, 0, 0.3], [0.5, 0.8, 0.5], 'Chair', 0, level.id),
+      )
+      expect(
+        findItemItemCollisions({
+          nodes: [level, baseCabinet, overlappingChair],
+          levelId: level.id,
+          gap: 0,
+        }),
+      ).toHaveLength(1)
+      expect(
+        findBlockedDoors({ nodes: [level, wall, door, baseCabinet] }).map((b) => b.itemId),
+      ).toEqual([baseCabinet.id])
+      expect(
+        findBlockedDoorsDirect({ nodes: [level, wall, door, baseCabinet] }).map((b) => b.itemId),
+      ).toEqual([baseCabinet.id])
     })
   })
 })

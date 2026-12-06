@@ -451,30 +451,36 @@ export function proceduralNodePlanCorners(
   const includeMotionReach = options?.includeMotionReach !== false
   if (includeMotionReach && evaluated.shapes.some((shape) => Boolean(shape.motionGroup))) {
     const swept = sweptEvaluationBoundsAtYaw(evaluated, yaw)
-    if (!swept) return null
-    const minX = px + swept.min[0]
-    const maxX = px + swept.max[0]
-    const minZ = pz + swept.min[2]
-    const maxZ = pz + swept.max[2]
-    const worldBox: Vec2[] = [
-      [minX, minZ],
-      [maxX, minZ],
-      [maxX, maxZ],
-      [minX, maxZ],
-    ]
-    if (yaw === 0) return worldBox
-    const localSwept = sweptEvaluationBoundsAtYaw(evaluated, 0)
-    if (!localSwept) return null
-    const oriented: Vec2[] = [
-      place(localSwept.min[0], localSwept.min[2]),
-      place(localSwept.max[0], localSwept.min[2]),
-      place(localSwept.max[0], localSwept.max[2]),
-      place(localSwept.min[0], localSwept.max[2]),
-    ]
-    const clipped = clipPolygonToAabb(oriented, minX, maxX, minZ, maxZ)
-    return clipped.length >= 3 ? clipped : worldBox
+    if (swept) {
+      const minX = px + swept.min[0]
+      const maxX = px + swept.max[0]
+      const minZ = pz + swept.min[2]
+      const maxZ = pz + swept.max[2]
+      const worldBox: Vec2[] = [
+        [minX, minZ],
+        [maxX, minZ],
+        [maxX, maxZ],
+        [minX, maxZ],
+      ]
+      if (yaw === 0) return worldBox
+      const localSwept = sweptEvaluationBoundsAtYaw(evaluated, 0)
+      if (!localSwept) return worldBox
+      const oriented: Vec2[] = [
+        place(localSwept.min[0], localSwept.min[2]),
+        place(localSwept.max[0], localSwept.min[2]),
+        place(localSwept.max[0], localSwept.max[2]),
+        place(localSwept.min[0], localSwept.max[2]),
+      ]
+      const clipped = clipPolygonToAabb(oriented, minX, maxX, minZ, maxZ)
+      return clipped.length >= 3 ? clipped : worldBox
+    }
   }
-  const extent = includeMotionReach ? (evaluated.reach ?? evaluated) : evaluated
+  const extent =
+    includeMotionReach &&
+    evaluated.reach &&
+    [...evaluated.reach.min, ...evaluated.reach.max].every(Number.isFinite)
+      ? evaluated.reach
+      : evaluated
   if (![...extent.min, ...extent.max].every(Number.isFinite)) {
     return null
   }

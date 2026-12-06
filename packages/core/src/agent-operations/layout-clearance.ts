@@ -261,9 +261,6 @@ export function collectOccupiedFootprints(
       if (!planarRotation(node.rotation)) continue
       const evaluated = cachedEvaluateProcedural(node, evalCache)
       if (!evaluated) continue
-      if (includeMotionReach && !cachedSweptProceduralBounds(node.id, evaluated, sweptCache)) {
-        continue
-      }
       const aabb = proceduralPlanAabbInLevel(node, byId, {
         nodes: nodesRecord,
         frameCache,
@@ -801,7 +798,6 @@ export function findBlockedDoors(
           if (!planarRotation(node.rotation)) return null
           const evaluated = cachedEvaluateProcedural(node, evalCache)
           if (!evaluated) return null
-          if (!cachedSweptProceduralBounds(node.id, evaluated, sweptCache)) return null
           return proceduralPlanAabbInLevel(node, byId, {
             nodes,
             frameCache,
