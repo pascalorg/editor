@@ -249,8 +249,11 @@ export function collectOccupiedFootprints(
   const sweptCache = options?.sweptCache ?? new Map<string, SweptProceduralBounds | null>()
   const includeMotionReach = options?.includeMotionReach !== false
   const out: OccupiedFootprint[] = []
-  for (const node of list) {
-    if (node.type !== 'item' && node.type !== 'procedural-item') continue
+  for (const rawNode of list) {
+    if (rawNode.type !== 'item' && rawNode.type !== 'procedural-item') continue
+    const stored = ownNode(nodesRecord, rawNode.id)
+    const node =
+      stored && stored.type === rawNode.type ? (stored as ItemNode | ProceduralItemNode) : rawNode
     if (options?.excludeIds?.has(node.id)) continue
     if (options?.floorOnly && hasNonFloorHost(node, byId)) continue
     if (node.type === 'procedural-item') {
@@ -781,7 +784,8 @@ export function findBlockedDoors(
 ): BlockedDoorIssue[] {
   const list = [...args.nodes]
   const nodes = recordFromNodes(list)
-  const byId = new Map(list.map((node) => [node.id, node]))
+  const linkedList = list.map((node) => ownNode(nodes, node.id) ?? node)
+  const byId = new Map(linkedList.map((node) => [node.id, node]))
   const evalCache = new Map<string, Evaluation | null>()
   const frameCache = new Map<string, Frame>()
   const sweptCache = new Map<string, SweptProceduralBounds | null>()
@@ -790,7 +794,7 @@ export function findBlockedDoors(
   )
   return findBlockedDoorsByBox({
     ...args,
-    nodes: list,
+    nodes: linkedList,
     aabbOf:
       args.aabbOf ??
       ((node) => {
@@ -1191,7 +1195,7 @@ export function findItemItemCollisions(args: {
   const finiteContext = list.every(
     (node) => node.type === 'item' || node.type === 'procedural-item' || finiteNumbers(node),
   )
-  const byId = new Map(list.map((node) => [node.id, node]))
+  const byId = new Map(list.map((node) => [node.id, ownNode(nodes, node.id) ?? node]))
   const heights = new Map<string, ItemVerticalInterval | undefined>()
   for (const { id } of footprints) {
     const target = ownNode(nodes, id)

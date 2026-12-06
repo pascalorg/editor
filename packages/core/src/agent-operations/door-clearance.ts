@@ -886,16 +886,19 @@ export function findBlockedDoors(args: {
     if (node.type !== 'item' && node.type !== 'procedural-item') continue
     const itemLevel = resolveNodeLevelId(node.id, byId)
     if (args.levelId && itemLevel !== args.levelId) continue
+    const effectiveParent = node.parentId
+      ? byId.get(node.parentId as never)
+      : findParentByChildren(node.id, byId)
     // A rug is walked over; a thing on a wall is read by the wall observations.
     if (
       node.type === 'procedural-item'
-        ? Boolean(itemLevel && node.parentId === itemLevel && isFloorUnderlay(node))
-        : isFloorUnderlay(node)
+        ? Boolean(itemLevel && effectiveParent?.id === itemLevel && isFloorUnderlay(node))
+        : Boolean((!effectiveParent || effectiveParent.type === 'level') && isFloorUnderlay(node))
     ) {
       continue
     }
     if (node.type === 'procedural-item' && node.wallId) continue
-    if (node.parentId && byId.get(node.parentId as never)?.type === 'wall') continue
+    if (effectiveParent?.type === 'wall') continue
 
     const aabb = args.aabbOf
       ? args.aabbOf(node)

@@ -39,21 +39,26 @@ function recordFromMap(byId: Map<string, AnyNode>): NodesRecord {
   return out
 }
 
-function hasDisallowedHost(
-  node: ItemNode | ProceduralItemNode,
-  byId: Map<string, AnyNode>,
-): boolean {
+function ownFromRecord(nodes: NodesRecord, id: string | null | undefined): AnyNode | undefined {
+  return id && Object.hasOwn(nodes, id) ? nodes[id] : undefined
+}
+
+function hasDisallowedHost(node: ItemNode | ProceduralItemNode, nodes: NodesRecord): boolean {
+  const directParent = ownFromRecord(nodes, node.parentId)
   if (node.type === 'procedural-item') {
     if (node.wallId) return true
     const attach = node.recipe?.mounting?.attachTo
     if (node.recipe?.mounting && attach !== 'ceiling') return true
     if (attach === 'ceiling') {
-      const parent = node.parentId ? byId.get(node.parentId) : undefined
-      if (parent?.type !== 'ceiling' || !Array.isArray(node.recipe?.parts)) return true
+      if (directParent?.type !== 'ceiling' || !Array.isArray(node.recipe?.parts)) return true
+    } else if (directParent?.type === 'ceiling') {
+      return true
     }
+  } else if (directParent?.type === 'ceiling' && node.asset?.attachTo !== 'ceiling') {
+    return true
   }
   const seen = new Set<string>([node.id])
-  let parent = node.parentId ? byId.get(node.parentId) : undefined
+  let parent = directParent
   while (parent && parent.type !== 'level') {
     if (seen.has(parent.id)) return true
     seen.add(parent.id)
@@ -62,12 +67,17 @@ function hasDisallowedHost(
       if (parent.wallId) return true
       const attach = parent.recipe?.mounting?.attachTo
       if (parent.recipe?.mounting && attach !== 'ceiling') return true
+      const nextParent = ownFromRecord(nodes, parent.parentId)
       if (attach === 'ceiling') {
-        const nextParent = parent.parentId ? byId.get(parent.parentId) : undefined
         if (nextParent?.type !== 'ceiling' || !Array.isArray(parent.recipe?.parts)) return true
+      } else if (nextParent?.type === 'ceiling') {
+        return true
       }
+    } else if (parent.type === 'item') {
+      const nextParent = ownFromRecord(nodes, parent.parentId)
+      if (nextParent?.type === 'ceiling' && parent.asset?.attachTo !== 'ceiling') return true
     }
-    parent = parent.parentId ? byId.get(parent.parentId) : undefined
+    parent = ownFromRecord(nodes, parent.parentId)
   }
   return false
 }
@@ -77,12 +87,12 @@ function isPlanarUpAxis(frame: Frame): boolean {
   return Math.abs(up[0]) <= 1e-5 && Math.abs(up[1] - 1) <= 1e-5 && Math.abs(up[2]) <= 1e-5
 }
 
-function missingRootParentId(node: AnyNode, byId: Map<string, AnyNode>): string | null {
+function missingRootParentId(node: AnyNode, nodes: NodesRecord): string | null {
   const seen = new Set<string>([node.id])
   let current: AnyNode = node
   while (current.parentId) {
     if (seen.has(current.parentId)) return null
-    const parent = byId.get(current.parentId)
+    const parent = ownFromRecord(nodes, current.parentId)
     if (!parent) return current.parentId
     if (parent.type === 'level') return null
     seen.add(parent.id)
@@ -113,11 +123,16 @@ function resolvePlanLevelPose(
   if (node.type === 'procedural-item' && selfTilted) {
     return null
   }
-  if (hasDisallowedHost(node, byId)) return null
   const baseNodes = options?.nodes ?? recordFromMap(byId)
-  const missingRoot = missingRootParentId(node, byId)
-  const nonFiniteItemY = node.type === 'item' && !Number.isFinite(node.position[1])
-  const flattenItemTilt = node.type === 'item' && selfTilted
+  const storedSelf = ownFromRecord(baseNodes, node.id)
+  const linkedNode: ItemNode | ProceduralItemNode =
+    storedSelf && storedSelf.type === node.type && !node.parentId && storedSelf.parentId
+      ? ({ ...node, parentId: storedSelf.parentId } as ItemNode | ProceduralItemNode)
+      : node
+  if (hasDisallowedHost(linkedNode, baseNodes)) return null
+  const missingRoot = missingRootParentId(linkedNode, baseNodes)
+  const nonFiniteItemY = linkedNode.type === 'item' && !Number.isFinite(linkedNode.position[1])
+  const flattenItemTilt = linkedNode.type === 'item' && selfTilted
   const needsOverride = Boolean(missingRoot) || nonFiniteItemY || flattenItemTilt
   let nodes = baseNodes
   if (needsOverride) {
@@ -134,10 +149,12 @@ function resolvePlanLevelPose(
       } as unknown as AnyNode
     }
     if (nonFiniteItemY || flattenItemTilt) {
-      copy[node.id] = {
-        ...node,
-        ...(nonFiniteItemY ? { position: [node.position[0], 0, node.position[2]] } : {}),
-        ...(flattenItemTilt ? { rotation: [0, node.rotation[1], 0] } : {}),
+      copy[linkedNode.id] = {
+        ...linkedNode,
+        ...(nonFiniteItemY
+          ? { position: [linkedNode.position[0], 0, linkedNode.position[2]] }
+          : {}),
+        ...(flattenItemTilt ? { rotation: [0, linkedNode.rotation[1], 0] } : {}),
       } as AnyNode
     }
     nodes = copy

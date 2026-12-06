@@ -5254,6 +5254,111 @@ describe('layout-clearance', () => {
       expect(
         findBlockedDoors({ nodes: [level, wall, door, liftingRug] }).map((b) => b.itemId),
       ).toEqual([liftingRug.id])
+
+      // 4. Items or floor procedural-items linked only through a wall or ceiling `children` array
+      // (with stored parentId: null) are rejected as disallowed wall/ceiling hosts rather than
+      // having wall-local or unmounted ceiling coordinates placed in plan.
+      const hostWall = WallNode.parse({
+        id: 'wall_children_only',
+        parentId: level.id,
+        start: [-2, 0],
+        end: [2, 0],
+        thickness: 0.1,
+        children: ['item_wall_child_only', 'procedural-item_wall_child_only'],
+      })
+      const hostCeiling = CeilingNode.parse({
+        id: 'ceiling_children_only',
+        parentId: level.id,
+        polygon: [
+          [-3, -3],
+          [3, -3],
+          [3, 3],
+          [-3, 3],
+        ],
+        children: ['item_ceiling_floor_child_only', 'procedural-item_ceiling_floor_child_only'],
+      })
+      const wallChildItem = {
+        ...ItemNode.parse(
+          item('item_wall_child_only', [0, 0, 0.3], [0.8, 0.8, 0.8], 'Sconce', 0, level.id),
+        ),
+        parentId: null,
+      }
+      const wallChildProc: ProceduralItemNode = {
+        ...makeProcedural('procedural-item_wall_child_only', level.id, [0, 0, 0.3], [0, 0, 0]),
+        parentId: null,
+      }
+      const ceilingFloorChildItem = {
+        ...ItemNode.parse(
+          item(
+            'item_ceiling_floor_child_only',
+            [0, 0, 0.3],
+            [0.8, 0.8, 0.8],
+            'Floor Chair',
+            0,
+            level.id,
+          ),
+        ),
+        parentId: null,
+      }
+      const ceilingFloorChildProc: ProceduralItemNode = {
+        ...makeProcedural(
+          'procedural-item_ceiling_floor_child_only',
+          level.id,
+          [0, 0, 0.3],
+          [0, 0, 0],
+        ),
+        parentId: null,
+      }
+      const inferredHostNodes: AnyNode[] = [
+        level,
+        hostWall,
+        door,
+        hostCeiling,
+        overlappingChair,
+        wallChildItem,
+        wallChildProc,
+        ceilingFloorChildItem,
+        ceilingFloorChildProc,
+      ]
+      expect(
+        collectOccupiedFootprints(inferredHostNodes, { levelId: level.id }).map((f) => f.id),
+      ).toEqual([overlappingChair.id])
+      expect(
+        collectOccupiedFootprints(inferredHostNodes, { levelId: level.id, floorOnly: true }).map(
+          (f) => f.id,
+        ),
+      ).toEqual([overlappingChair.id])
+      expect(findItemItemCollisions({ nodes: inferredHostNodes, gap: 0 })).toEqual([])
+      expect(
+        findBlockedDoors({
+          nodes: [
+            level,
+            hostWall,
+            wall,
+            door,
+            hostCeiling,
+            wallChildItem,
+            wallChildProc,
+            ceilingFloorChildItem,
+            ceilingFloorChildProc,
+          ],
+        }),
+      ).toEqual([])
+      expect(
+        findBlockedDoorsDirect({
+          nodes: [
+            level,
+            hostWall,
+            wall,
+            door,
+            hostCeiling,
+            wallChildItem,
+            wallChildProc,
+            ceilingFloorChildItem,
+            ceilingFloorChildProc,
+          ],
+        }),
+      ).toEqual([])
     })
   })
 })
