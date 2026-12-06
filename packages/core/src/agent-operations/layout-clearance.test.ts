@@ -4874,6 +4874,61 @@ describe('layout-clearance', () => {
         ).toHaveLength(1)
       }
 
+      // Ground-truth first-interval ellipsoid peak (theta = 0.04 rad on a [0, 3.0] hinge, where
+      // support(0) ≈ 0.9992m > support(3/32) ≈ 0.9986m so discrete local-max sampling would skip
+      // the first interval) still detects contact at x ∈ [0.9996, 1.0000].
+      const firstIntervalEllipsoid = makeProcedural(
+        'procedural-item_first_interval_ellipsoid',
+        level.id,
+        [0, 0, 0],
+        [0, 0, 0],
+        {
+          ...overlapBlockRecipe,
+          version: 1 as const,
+          name: 'Boom Ellipsoid',
+          parts: [
+            {
+              id: 'boom',
+              label: 'Boom',
+              count: 1,
+              motion: {
+                kind: 'hinge' as const,
+                axis: 'y' as const,
+                pivot: [0, 0.5, 0],
+                angle: 3.0,
+              },
+              shapes: [
+                {
+                  id: 'wand',
+                  primitive: 'ellipsoid' as const,
+                  slot: 'wood',
+                  position: [0, 0.5, 0],
+                  rotation: [0, -0.04, 0],
+                  size: [2.0, 0.2, 0.02],
+                },
+              ],
+            },
+          ],
+        },
+      )
+      const firstIntervalProbe = ItemNode.parse(
+        item(
+          'item_first_interval_probe',
+          [1.0496, 0.45, 0],
+          [0.1, 0.2, 0.2],
+          'First Interval Probe',
+          0,
+          level.id,
+        ),
+      )
+      expect(
+        findItemItemCollisions({
+          nodes: [level, firstIntervalEllipsoid, firstIntervalProbe],
+          levelId: level.id,
+          gap: 0,
+        }),
+      ).toHaveLength(1)
+
       // Short wall nib strictly inside item box reports 0m wall gap, lateralSteps handles invalid
       // bounds safely, and findItemsMidRoom works when levelId is omitted.
       expect(

@@ -1,8 +1,10 @@
 import { describe, expect, test } from 'bun:test'
 import cabinetJson from './__fixtures__/cabinet_two_doors_drawer.json'
 import downlightJson from './__fixtures__/recessed_downlight.json'
+import { jointReach } from './joints'
 import { ProceduralMotionController } from './motion-controller'
-import { evaluateRecipe, parseRecipe, type Recipe } from './recipe'
+import { evaluateRecipe, parseRecipe, type Recipe, shapeBounds } from './recipe'
+import { axisAngleMatrix, sweptEllipsoidBounds, sweptPointsBounds } from './spatial'
 
 type Part = Recipe['parts'][number]
 const box = (id: string, size: number[], position: number[], slot = 'front') => ({
@@ -428,5 +430,103 @@ describe('joint review fixes (AK-04a round 2)', () => {
     expect(() =>
       parseRecipe({ ...structuredClone(cabinetJson), version: 2, joints: [] }),
     ).not.toThrow()
+  })
+
+  test('sweptEllipsoidBounds and jointReach certify first-interval and narrow inter-sample extrema without under-approximation', () => {
+    // Peak at theta = 0.012 rad inside the first 1/32 of [0, 1] where support(0) > support(1/32)
+    const alpha = 0.012
+    const firstIntervalAxes = [
+      [2 * Math.cos(alpha), 0, 2 * Math.sin(alpha)],
+      [0, 0.05, 0],
+      [-0.01 * Math.sin(alpha), 0, 0.01 * Math.cos(alpha)],
+    ] as const
+    const firstInterval = sweptEllipsoidBounds(
+      [0, 0, 0],
+      firstIntervalAxes,
+      'hinge',
+      [0, 0, 0],
+      [0, 1, 0],
+      0,
+      1,
+    )
+    expect(firstInterval.max[0]).toBeGreaterThanOrEqual(2)
+    expect(firstInterval.max[0]).toBeCloseTo(2, 9)
+
+    // Narrow needle peak hidden on a background center-orbit slope between coarse grid samples
+    const center = [0, 0, 0.4] as const
+    const origin = [0, 0, 0] as const
+    const beta = 0.295
+    const needleAxes = [
+      [1.2 * Math.cos(beta), 0, 1.2 * Math.sin(beta)],
+      [0, 0.02, 0],
+      [0, 0, 0],
+    ] as const
+    const needleBounds = sweptEllipsoidBounds(center, needleAxes, 'hinge', origin, [0, 1, 0], 0, 2)
+    for (let i = 0; i <= 4000; i++) {
+      const theta = (2 * i) / 4000
+      const r = axisAngleMatrix([0, 1, 0], theta)
+      const cx = r[0]! * center[0] + r[1]! * center[1] + r[2]! * center[2]
+      const radX = Math.hypot(
+        r[0]! * needleAxes[0][0] + r[1]! * needleAxes[0][1] + r[2]! * needleAxes[0][2],
+        r[0]! * needleAxes[1][0] + r[1]! * needleAxes[1][1] + r[2]! * needleAxes[1][2],
+        r[0]! * needleAxes[2][0] + r[1]! * needleAxes[2][1] + r[2]! * needleAxes[2][2],
+      )
+      expect(needleBounds.max[0]).toBeGreaterThanOrEqual(cx + radX)
+      expect(needleBounds.min[0]).toBeLessThanOrEqual(cx - radX)
+    }
+
+    // Direct jointReach without options also uses certified ellipsoid sweep
+    const reached = jointReach(
+      [
+        {
+          id: 'arm',
+          partId: 'arm',
+          kind: 'hinge',
+          axis: 'y',
+          pivot: [0, 0, 0],
+          amount: 1,
+          delay: 0,
+          duration: 0.5,
+          easing: 'linear',
+        },
+      ],
+      [
+        {
+          id: 'tip',
+          partId: 'arm',
+          motionGroup: 'arm',
+          primitive: 'ellipsoid',
+          slot: 'front',
+          position: [0, 0, 0],
+          rotation: [0, -alpha, 0],
+          size: [4, 0.1, 0.02],
+          topScale: 1,
+          segments: 24,
+        },
+      ],
+      shapeBounds,
+    )
+    expect(reached[0]!.bounds.max[0]).toBeGreaterThanOrEqual(2)
+    expect(reached[0]!.bounds.max[0]).toBeCloseTo(2, 9)
+
+    // Shifted radian ranges beyond 4π and NaN fail-closed propagation
+    const shiftedPts = sweptPointsBounds(
+      [[1, 0, 0]],
+      [0, 0, 0],
+      [0, 1, 0],
+      6 * Math.PI,
+      7 * Math.PI,
+    )
+    expect(shiftedPts.min[2]).toBeCloseTo(-1, 9)
+    const nanSweep = sweptEllipsoidBounds(
+      [0, 0, 0],
+      firstIntervalAxes,
+      'hinge',
+      [0, 0, 0],
+      [0, 1, 0],
+      0,
+      Number.NaN,
+    )
+    expect(Number.isNaN(nanSweep.max[0])).toBe(true)
   })
 })

@@ -264,7 +264,7 @@ export function jointReach(
   const ownEllipsoids = new Map<string, EvaluatedShape[]>()
   for (const shape of shapes) {
     if (!shape.motionGroup) continue
-    if (useExactSweep && shape.primitive === 'ellipsoid') {
+    if (shape.primitive === 'ellipsoid') {
       ownEllipsoids.set(shape.motionGroup, [...(ownEllipsoids.get(shape.motionGroup) ?? []), shape])
       continue
     }
@@ -272,7 +272,7 @@ export function jointReach(
       ? [...options.shapePoints(shape)]
       : (() => {
           const b = shapeBounds(shape)
-          return targetYaw === 0 ? [b.min, b.max] : boxCorners(b.min, b.max)
+          return boxCorners(b.min, b.max)
         })()
     ownDesign.set(shape.motionGroup, [...(ownDesign.get(shape.motionGroup) ?? []), ...pts])
   }
@@ -292,8 +292,7 @@ export function jointReach(
         if (child.parent === motion.id) {
           const b = reach(child, childYaw, active)
           if (b) {
-            const childPts =
-              useExactSweep || frameYaw !== 0 ? boxCorners(b.min, b.max) : [b.min, b.max]
+            const childPts = boxCorners(b.min, b.max)
             points.push(...(childYaw === frameYaw ? childPts : childPts.map(yawVec)))
           }
         }
@@ -302,7 +301,7 @@ export function jointReach(
       const axis = yawVec(motionAxis(motion))
       const travel = [0, motion.amount, ...(motion.range ?? [])]
       const [from, to] = [Math.min(...travel), Math.max(...travel)]
-      if (useExactSweep || frameYaw !== 0) {
+      if (useExactSweep || frameYaw !== 0 || ellipsoids.length > 0) {
         const boundPoints: Vec3[] = []
         if (points.length) {
           const ptBounds =
