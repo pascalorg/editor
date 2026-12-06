@@ -5,8 +5,10 @@ import {
   formatLinearMeasurement,
   sceneRegistry,
   useLiveNodeOverrides,
+  useNodesOfKind,
   useScene,
 } from '@pascal-app/core'
+import { selectSceneRoot } from '@pascal-app/core/site-placement'
 import { getSceneTheme, useViewer } from '@pascal-app/viewer'
 import { LocalizedHtml as Html } from '@pascal-app/viewer/ui'
 import { createPortal, useFrame, useThree } from '@react-three/fiber'
@@ -46,12 +48,9 @@ export function SiteEdgeLabels() {
   // Narrow subscription to just the site node — subscribing to the full
   // s.nodes dict re-rendered this on every wall/level mutation even though
   // the site itself rarely changes.
-  const siteNode = useScene((state) => {
-    const firstRoot = state.rootNodeIds[0]
-    if (!firstRoot) return null
-    const node = state.nodes[firstRoot]
-    return node?.type === 'site' ? (node as SiteNode) : null
-  })
+  const sites = useNodesOfKind('site')
+  const rootNodeIds = useScene((state) => (sites.length > 1 ? state.rootNodeIds : null))
+  const siteNode = selectSceneRoot(sites, rootNodeIds)
   const activeHandleDrag = useActiveHandleDrag()
   const unit = useViewer((state) => state.unit)
   const metricNotation = useViewer((state) => state.metricNotation)

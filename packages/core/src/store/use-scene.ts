@@ -47,6 +47,7 @@ import {
 } from '../utils/legacy-material-slots'
 import { materializeNodeDefaults } from '../utils/node-defaults'
 import { normalizeLegacyStructure } from '../utils/normalize-legacy-structure'
+import { normalizeSceneRoots } from '../utils/normalize-scene-roots'
 import { materializeLegacyAutoOpenings } from '../utils/owned-floor-opening-migration'
 import { reconcileStructureOnLoad } from '../utils/reconcile-structure-on-load'
 import { removeRetiredDrawingSheetNodes } from '../utils/retired-scene-nodes'
@@ -1087,21 +1088,7 @@ function normalizeRootNodeIds(
   nodes: Record<AnyNodeId, AnyNode>,
   rootNodeIds: AnyNodeId[],
 ): AnyNodeId[] {
-  const existingRootIds = rootNodeIds.filter((id) => Boolean(nodes[id]))
-  const siteRootIds = existingRootIds.filter((id) => nodes[id]?.type === 'site')
-
-  if (siteRootIds.length > 0) {
-    return [
-      ...siteRootIds,
-      ...existingRootIds.filter(
-        (id) =>
-          nodes[id]?.parentId === null &&
-          (nodes[id]?.type === 'element' || nodes[id]?.type === 'element-type'),
-      ),
-    ]
-  }
-
-  return existingRootIds.filter((id) => nodes[id]?.parentId === null)
+  return normalizeSceneRoots(nodes, rootNodeIds)
 }
 
 function collectReachableNodeIds(

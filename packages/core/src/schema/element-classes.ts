@@ -1,5 +1,8 @@
 import { z } from 'zod'
 
+/** Element kinds allowed alongside site roots, independent of plugin registration. */
+export const ELEMENT_ROOT_KINDS: ReadonlySet<string> = new Set(['element', 'element-type'])
+
 /** Closed IFC4 element vocabulary, including commonly used IFC4.3 additions. */
 export const ELEMENT_CLASSES = {
   beam: { ifcClass: 'IfcBeam', label: 'Beam' },

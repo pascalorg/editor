@@ -28,6 +28,7 @@ export {
 export { migrateStructuralMaterialSlots } from './legacy-material-slots'
 export { materializeNodeDefaults, STRUCTURE_NODE_KINDS } from './node-defaults'
 export { normalizeLegacyStructure } from './normalize-legacy-structure'
+export { normalizeSceneRoots } from './normalize-scene-roots'
 export {
   materializeLegacyAutoOpenings,
   migrateOwnedFloorOpenings,
@@ -43,6 +44,7 @@ export {
   migrateRoomZones,
   type RoomZoneMigration,
 } from './room-zone-migration'
+export { SCENE_REFERENCE_FIELDS } from './scene-reference-fields'
 export { createStructureIdFactory, reconcileStructureWithStableIds } from './structure-id'
 export {
   migrateVerticalSceneNodes,
