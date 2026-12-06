@@ -3,6 +3,7 @@ import type { ResolvedSectionProfile } from '../schema/types'
 import { jointReach, partMoves, placeParts, usesPartTree, validatePartTree } from './joints'
 import { extrusionTriangles, sectionRings, sectionThickness } from './section'
 import {
+  type Bounds,
   boundsOf,
   boxCorners,
   composePoses,
@@ -406,7 +407,7 @@ export type Evaluation = {
   dimensions: Vec3
   parameters: Record<string, number>
   triangles: number
-  /** Recessed ceiling designs with motion: the rest bounds grown by every motion sample. */
+  /** Ceiling and floor designs with motion: the rest bounds grown by every motion sample. */
   reach?: { min: Vec3; max: Vec3 }
 }
 
@@ -636,6 +637,282 @@ function shapeFootprint(shape: EvaluatedShape): Vec3[] {
   })
 }
 
+function circumscribedArcDirections(arc: number, segments = 24): [number, number][] {
+  if (!Number.isFinite(arc)) return [[Number.NaN, Number.NaN]]
+  if (arc <= 0) return [[0, 1]]
+  const m = Number.isFinite(segments) ? Math.max(24, Math.trunc(segments)) : 24
+  if (arc >= 2 * Math.PI - 1e-9) {
+    const sec = 1 / Math.cos(Math.PI / m)
+    return Array.from({ length: m }, (_, k) => {
+      const theta = (2 * Math.PI * k) / m
+      return [sec * Math.sin(theta), sec * Math.cos(theta)]
+    })
+  }
+  const sec = 1 / Math.cos(arc / (2 * m))
+  const dirs: [number, number][] = [[0, 1]]
+  for (let k = 0; k < m; k++) {
+    const thetaMid = (arc * (k + 0.5)) / m
+    dirs.push([sec * Math.sin(thetaMid), sec * Math.cos(thetaMid)])
+  }
+  dirs.push([Math.sin(arc), Math.cos(arc)])
+  return dirs
+}
+
+/** Conservative outer hull points of one evaluated shape in the design frame (circumscribed tangent vertices for cylinder/revolve, oriented bounding-box corners otherwise). */
+export function shapeReachPoints(shape: EvaluatedShape): Vec3[] {
+  if (shape.primitive === 'revolve') {
+    if (!shape.profile?.length) {
+      return shapeCorners(shape.size, shape.position, shape.rotation)
+    }
+    const f = frame(shape.position, shape.rotation)
+    const arc = shape.arc ?? 2 * Math.PI
+    const dirs = circumscribedArcDirections(arc, shape.segments ?? 24)
+    return shape.profile.flatMap(([rawR, y]) => {
+      const r = Math.abs(rawR)
+      return dirs.map(([sx, cz]) => transformPoint(f, [r * sx, y, r * cz]))
+    })
+  }
+  if (shape.primitive !== 'cylinder') {
+    return shapeCorners(shape.size, shape.position, shape.rotation)
+  }
+  const f = frame(shape.position, shape.rotation)
+  const n = shape.segments ?? 24
+  const arc = shape.arc ?? 2 * Math.PI
+  const partial = arc < 2 * Math.PI - 1e-9
+  const outerDirs = circumscribedArcDirections(arc, n)
+  return [-0.5, 0.5].flatMap((y) => {
+    const r = y > 0 ? 0.5 * shape.topScale : 0.5
+    const points = outerDirs.map(([sx, cz]) =>
+      transformPoint(f, [r * sx * shape.size[0], y * shape.size[1], r * cz * shape.size[2]]),
+    )
+    if (partial && shape.inner !== undefined) {
+      if (!Number.isFinite(shape.inner)) {
+        points.push([Number.NaN, Number.NaN, Number.NaN])
+      } else if (shape.inner !== 0) {
+        const innerR = shape.inner * r
+        for (const [sx, cz] of outerDirs) {
+          points.push(
+            transformPoint(f, [
+              innerR * sx * shape.size[0],
+              y * shape.size[1],
+              innerR * cz * shape.size[2],
+            ]),
+          )
+        }
+      } else {
+        points.push(transformPoint(f, [0, y * shape.size[1], 0]))
+      }
+    } else if (partial && !shape.open) {
+      points.push(transformPoint(f, [0, y * shape.size[1], 0]))
+    }
+    return points
+  })
+}
+
+/** Axis-aligned bounds of one evaluated shape after rotating the design around Y by `yaw` radians. */
+export function shapeBoundsAtYaw(shape: EvaluatedShape, yaw = 0): Bounds {
+  if (yaw === 0 && shape.primitive !== 'cylinder' && shape.primitive !== 'revolve') {
+    return shapeBounds(shape)
+  }
+  const yawVec = (v: Vec3): Vec3 => (yaw === 0 ? v : rotateVector(v, [0, yaw, 0]))
+  if (shape.primitive === 'ellipsoid') {
+    const center = yawVec(shape.position)
+    const axes = [0, 1, 2].map((axis) =>
+      yawVec(rotateVector([0, 1, 2].map((j) => (j === axis ? 1 : 0)) as Vec3, shape.rotation)),
+    )
+    const extent = [0, 1, 2].map((k) =>
+      Math.hypot(...axes.map((axis, j) => (axis[k]! * shape.size[j]!) / 2)),
+    ) as Vec3
+    return boundsOf([
+      center.map((v, k) => v - extent[k]!) as Vec3,
+      center.map((v, k) => v + extent[k]!) as Vec3,
+    ])
+  }
+  if (shape.primitive === 'cylinder' && (shape.arc ?? 2 * Math.PI) >= 2 * Math.PI - 1e-9) {
+    const f = frame(shape.position, shape.rotation)
+    const uX = yawVec(f.axes[0])
+    const uZ = yawVec(f.axes[2])
+    const diskPoints: Vec3[] = []
+    for (const [ySign, scale] of [
+      [-0.5, 0.5],
+      [0.5, 0.5 * shape.topScale],
+    ] as const) {
+      const c = yawVec(transformPoint(f, [0, ySign * shape.size[1], 0]))
+      const rx = Math.abs(scale * shape.size[0])
+      const rz = Math.abs(scale * shape.size[2])
+      const ext: Vec3 = [
+        Math.hypot(rx * uX[0], rz * uZ[0]),
+        Math.hypot(rx * uX[1], rz * uZ[1]),
+        Math.hypot(rx * uX[2], rz * uZ[2]),
+      ]
+      diskPoints.push(
+        [c[0] - ext[0], c[1] - ext[1], c[2] - ext[2]],
+        [c[0] + ext[0], c[1] + ext[1], c[2] + ext[2]],
+      )
+    }
+    return boundsOf(diskPoints)
+  }
+  if (
+    shape.primitive === 'revolve' &&
+    shape.profile?.length &&
+    (shape.arc ?? 2 * Math.PI) >= 2 * Math.PI - 1e-9
+  ) {
+    const f = frame(shape.position, shape.rotation)
+    const uX = yawVec(f.axes[0])
+    const uZ = yawVec(f.axes[2])
+    const unitExt: Vec3 = [
+      Math.hypot(uX[0], uZ[0]),
+      Math.hypot(uX[1], uZ[1]),
+      Math.hypot(uX[2], uZ[2]),
+    ]
+    const ringPoints: Vec3[] = []
+    for (const [rawR, y] of shape.profile!) {
+      const c = yawVec(transformPoint(f, [0, y, 0]))
+      const r = Math.abs(rawR)
+      ringPoints.push(
+        [c[0] - r * unitExt[0], c[1] - r * unitExt[1], c[2] - r * unitExt[2]],
+        [c[0] + r * unitExt[0], c[1] + r * unitExt[1], c[2] + r * unitExt[2]],
+      )
+    }
+    return boundsOf(ringPoints)
+  }
+  return boundsOf(shapeReachPoints(shape).map(yawVec))
+}
+
+const sweptBoundsByYawCache = new WeakMap<object, Map<number, { min: Vec3; max: Vec3 } | null>>()
+const MAX_SWEPT_BOUNDS_YAW_CACHE_ENTRIES = 64
+
+/**
+ * Axis-aligned bounds of an evaluated procedural item (including full motion travel) after
+ * rotating the item around Y by `yaw` radians, avoiding √2 box-of-box inflation on spins/arcs.
+ */
+export function sweptEvaluationBoundsAtYaw(
+  evaluated: Pick<Evaluation, 'min' | 'max' | 'dimensions' | 'reach' | 'shapes' | 'motions'>,
+  yaw = 0,
+): { min: Vec3; max: Vec3 } | null {
+  if (!Number.isFinite(yaw)) return null
+  const normalizedYaw = yaw === 0 ? 0 : yaw
+  let perEvalCache = sweptBoundsByYawCache.get(evaluated)
+  if (perEvalCache?.has(normalizedYaw)) {
+    const cached = perEvalCache.get(normalizedYaw) ?? null
+    return cached ? { min: [...cached.min] as Vec3, max: [...cached.max] as Vec3 } : null
+  }
+  const store = (result: { min: Vec3; max: Vec3 } | null) => {
+    if (!perEvalCache) {
+      perEvalCache = new Map()
+      sweptBoundsByYawCache.set(evaluated, perEvalCache)
+    }
+    if (perEvalCache.size >= MAX_SWEPT_BOUNDS_YAW_CACHE_ENTRIES) {
+      const oldestKey = perEvalCache.keys().next().value
+      if (oldestKey !== undefined) perEvalCache.delete(oldestKey)
+    }
+    perEvalCache.set(
+      normalizedYaw,
+      result ? { min: [...result.min] as Vec3, max: [...result.max] as Vec3 } : null,
+    )
+    return result
+  }
+  const isFiniteVec3 = (v: unknown): v is Vec3 =>
+    Array.isArray(v) && v.length === 3 && v.every(Number.isFinite)
+  if (
+    !isFiniteVec3(evaluated.min) ||
+    !isFiniteVec3(evaluated.max) ||
+    !isFiniteVec3(evaluated.dimensions) ||
+    evaluated.dimensions.some((size) => !(size > 0))
+  ) {
+    return store(null)
+  }
+  if (
+    evaluated.reach &&
+    (!isFiniteVec3(evaluated.reach.min) || !isFiniteVec3(evaluated.reach.max))
+  ) {
+    return store(null)
+  }
+  const min: Vec3 = [Number.POSITIVE_INFINITY, Number.POSITIVE_INFINITY, Number.POSITIVE_INFINITY]
+  const max: Vec3 = [Number.NEGATIVE_INFINITY, Number.NEGATIVE_INFINITY, Number.NEGATIVE_INFINITY]
+  const absorb = (b: { min: Vec3; max: Vec3 }): boolean => {
+    if (!isFiniteVec3(b.min) || !isFiniteVec3(b.max)) return false
+    for (let k = 0; k < 3; k++) {
+      min[k] = Math.min(min[k]!, b.min[k]!)
+      max[k] = Math.max(max[k]!, b.max[k]!)
+    }
+    return true
+  }
+
+  if (evaluated.shapes.length === 0) {
+    const fallback = evaluated.reach ?? evaluated
+    const rotated = boundsOf(
+      boxCorners(fallback.min, fallback.max).map((p) =>
+        normalizedYaw === 0 ? p : rotateVector(p, [0, normalizedYaw, 0]),
+      ),
+    )
+    return store(absorb(rotated) && min.every((lo, axis) => lo <= max[axis]!) ? { min, max } : null)
+  }
+
+  for (const shape of evaluated.shapes) {
+    try {
+      if (!absorb(shapeBoundsAtYaw(shape, normalizedYaw))) return store(null)
+    } catch {
+      return store(null)
+    }
+  }
+
+  const hasMovingShape = evaluated.shapes.some((shape) => Boolean(shape.motionGroup))
+  if (hasMovingShape) {
+    let swept: ReturnType<typeof jointReach>
+    try {
+      swept = jointReach(evaluated.motions, evaluated.shapes, shapeBounds, {
+        yaw: normalizedYaw,
+        shapePoints: shapeReachPoints,
+      })
+    } catch {
+      return store(null)
+    }
+    const motionById = new Map(evaluated.motions.map((motion) => [motion.id, motion]))
+    const reachedRoots = new Set(swept.map((entry) => entry.motion.id))
+    const coveredGroups = new Set<string>()
+    for (const motion of evaluated.motions) {
+      let current: (typeof evaluated.motions)[number] | undefined = motion
+      const seen = new Set<string>()
+      while (current?.parent) {
+        if (seen.has(current.id)) {
+          current = undefined
+          break
+        }
+        seen.add(current.id)
+        current = motionById.get(current.parent)
+      }
+      if (current && reachedRoots.has(current.id)) {
+        coveredGroups.add(motion.id)
+      }
+    }
+    if (
+      evaluated.shapes.some(
+        (shape) => Boolean(shape.motionGroup) && !coveredGroups.has(shape.motionGroup!),
+      )
+    ) {
+      return store(null)
+    }
+    for (const { bounds } of swept) {
+      if (!absorb(bounds)) return store(null)
+    }
+  } else if (evaluated.reach) {
+    const rotatedReach = boundsOf(
+      boxCorners(evaluated.reach.min, evaluated.reach.max).map((p) =>
+        normalizedYaw === 0 ? p : rotateVector(p, [0, normalizedYaw, 0]),
+      ),
+    )
+    if (!absorb(rotatedReach)) return store(null)
+  }
+
+  if (
+    min.some((lo, axis) => !Number.isFinite(lo) || !Number.isFinite(max[axis]!) || lo > max[axis]!)
+  ) {
+    return store(null)
+  }
+  return store({ min, max })
+}
+
 /** Where a flat motion has carried its group at `fraction` of its travel. */
 function motionPose(motion: EvaluatedMotion, fraction: number): Pose {
   const axis = [0, 1, 2].map((k) => (['x', 'y', 'z'][k] === motion.axis ? 1 : 0)) as Vec3
@@ -817,11 +1094,21 @@ export function evaluateRecipe(recipe: Recipe, values: Record<string, number> = 
   const expr = (e: Expr, index = 0, depth = 0): number => {
     if (++work > RECIPE_LIMITS.expressions || depth > 16)
       throw new Error('Expression budget exceeded')
-    if (typeof e === 'number') return e
+    if (typeof e === 'number') {
+      if (!Number.isFinite(e) || Math.abs(e) > 10000) throw new Error('Invalid expression result')
+      return e
+    }
     if (typeof e === 'string') {
-      if (e === 'index') return index
+      if (e === 'index') {
+        if (!Number.isFinite(index) || Math.abs(index) > 10000)
+          throw new Error('Invalid expression result')
+        return index
+      }
       if (!Object.hasOwn(parameters, e)) throw new Error(`Unknown expression reference ${e}`)
-      return parameters[e]!
+      const paramValue = parameters[e]!
+      if (!Number.isFinite(paramValue) || Math.abs(paramValue) > 10000)
+        throw new Error('Invalid expression result')
+      return paramValue
     }
     if (e.op === 'select') {
       const i = expr(e.args[0]!, index, depth + 1)
@@ -1280,32 +1567,45 @@ export function evaluateRecipe(recipe: Recipe, values: Record<string, number> = 
       throw new Error('Wall-side mounting reference must face local -Z')
   }
   const reference = recipe.mounting && surfaces.find((s) => s.id === recipe.mounting!.reference)
-  const reach = insideCut ? { min: [...min] as Vec3, max: [...max] as Vec3 } : undefined
-  for (const { motion, bounds } of jointReach(
-    motions.filter((m) => jointGroups.has(m.id)),
-    shapes,
-    shapeBounds,
-  )) {
+  const reach =
+    recipe.mounting?.attachTo === 'ceiling' ||
+    (!recipe.mounting && shapes.some((shape) => Boolean(shape.motionGroup)))
+      ? { min: [...min] as Vec3, max: [...max] as Vec3 }
+      : undefined
+  const renderedShapePoints = (shape: EvaluatedShape): Vec3[] =>
+    shape.primitive === 'revolve' && !shape.profile?.length
+      ? shapeCorners(shape.size, shape.position, shape.rotation)
+      : shapeFootprint(shape)
+  for (const { motion, bounds } of jointReach(motions, shapes, shapeBounds, {
+    shapePoints: renderedShapePoints,
+    smoothRoundCaps: false,
+  })) {
     if (reach)
       for (let k = 0; k < 3; k++) {
         reach.min[k] = Math.min(reach.min[k]!, bounds.min[k]!)
         reach.max[k] = Math.max(reach.max[k]!, bounds.max[k]!)
       }
-    if (!recipe.mounting && bounds.min[1] < base - 0.001)
-      throw new Error(`Motion envelope for ${motion.partId} extends below the floor`)
-    if (
-      recipe.mounting?.attachTo === 'wall-side' &&
-      reference &&
-      bounds.min[2] < reference.position[2] - 0.001
-    )
-      throw new Error(`Motion envelope for ${motion.partId} crosses behind the wall reference`)
-    if (
-      recipe.mounting?.attachTo === 'ceiling' &&
-      reference &&
-      bounds.max[1] > reference.position[1] + 0.001 &&
-      !boxCorners(bounds.min, bounds.max).every(([x, , z]) => insideCut?.(x, z))
-    )
-      throw new Error(`Motion envelope for ${motion.partId} rises above the ceiling reference`)
+    // Flat motions join this sweep only to widen the conservative collision reach. Their
+    // swept box can dip below the floor, cross a wall reference, or poke square corners past
+    // a round ceiling cut at points the part never occupies, so hard rejection for flat
+    // motions stays on the oriented-corner and footprint samples below.
+    if (jointGroups.has(motion.id)) {
+      if (!recipe.mounting && bounds.min[1] < base - 0.001)
+        throw new Error(`Motion envelope for ${motion.partId} extends below the floor`)
+      if (
+        recipe.mounting?.attachTo === 'wall-side' &&
+        reference &&
+        bounds.min[2] < reference.position[2] - 0.001
+      )
+        throw new Error(`Motion envelope for ${motion.partId} crosses behind the wall reference`)
+      if (
+        recipe.mounting?.attachTo === 'ceiling' &&
+        reference &&
+        bounds.max[1] > reference.position[1] + 0.001 &&
+        !boxCorners(bounds.min, bounds.max).every(([x, , z]) => insideCut?.(x, z))
+      )
+        throw new Error(`Motion envelope for ${motion.partId} rises above the ceiling reference`)
+    }
   }
   for (const motion of motions) {
     if (jointGroups.has(motion.id)) continue
@@ -1367,6 +1667,10 @@ export function evaluateRecipe(recipe: Recipe, values: Record<string, number> = 
     for (const motion of motions) if (motion.kind !== 'slide') motion.pivot = lower(motion.pivot)
     min[1] -= base
     max[1] -= base
+    if (reach) {
+      reach.min[1] -= base
+      reach.max[1] -= base
+    }
   }
   const dimensions = max.map((x, i) => x - min[i]!) as Vec3
   if (dimensions.some((x) => x > 30) || [...min, ...max].some((x) => Math.abs(x) > 30))

@@ -1,4 +1,6 @@
 import { foldRoomName } from '../building/room-use'
+import type { ProceduralItemNode } from '../procedural-items/node'
+import { evaluateRecipe, sweptEvaluationBoundsAtYaw } from '../procedural-items/recipe'
 import { getScaledDimensions, type ItemNode, LOW_PROFILE_ITEM_SURFACE_MAX_HEIGHT } from '../schema'
 
 /** How a piece of furniture stands in a room, read from what the catalog calls it. */
@@ -34,10 +36,18 @@ const VEHICLE_WORD =
  * A car, a ute: filed as a vehicle, or named as one when nothing is filed. What stands in a garage
  * to be driven out of it, so the garage door's opening is its way and not a thing it obstructs.
  */
-export function isVehicle(item: ItemNode): boolean {
-  const category = foldRoomName(item.asset.category ?? '')
+export function isVehicle(node: ItemNode | ProceduralItemNode): boolean {
+  const rawCategory =
+    node.type === 'procedural-item'
+      ? (node.recipe?.classification?.category ?? '')
+      : (node.asset.category ?? '')
+  const category = foldRoomName(rawCategory).replace(/[-_]+/g, ' ')
   if (category) return VEHICLE_CATEGORY.test(category)
-  return VEHICLE_WORD.test(foldRoomName(read(item.asset)))
+  const named: Named =
+    node.type === 'procedural-item'
+      ? { id: node.recipe?.name ?? node.id, name: node.name ?? node.recipe?.name }
+      : node.asset
+  return VEHICLE_WORD.test(foldRoomName(read(named)))
 }
 
 /**
@@ -45,31 +55,83 @@ export function isVehicle(item: ItemNode): boolean {
  * a rug by what it is filed under (its category: "rug", "rugs", "tapis"), else by what it is called
  * in English or French, and in both cases it must lie flat on the floor.
  */
-export function isFloorUnderlay(item: ItemNode): boolean {
-  const category = foldRoomName(item.asset.category ?? '')
+export function isFloorUnderlay(node: ItemNode | ProceduralItemNode): boolean {
+  if (node.type === 'procedural-item') {
+    if (node.recipe?.mounting || node.wallId || !Array.isArray(node.recipe?.parts)) return false
+    const category = foldRoomName(node.recipe.classification?.category ?? '').replace(/[-_]+/g, ' ')
+    const filedAsRug = RUG_CATEGORY.test(category)
+    const text = foldRoomName(
+      read({ id: node.recipe.name ?? node.id, name: node.name ?? node.recipe.name }),
+    )
+    if (
+      !(filedAsRug || RUG_WORD.test(text)) ||
+      (!filedAsRug &&
+        (WALL.test(text) || CHAIR.test(text) || /table|desk|ottoman|pouf/.test(text))) ||
+      !Array.isArray(node.position) ||
+      node.position.length !== 3 ||
+      !Array.isArray(node.rotation) ||
+      node.rotation.length !== 3 ||
+      ![...node.position, ...node.rotation].every(
+        (value) => typeof value === 'number' && Number.isFinite(value),
+      ) ||
+      Math.abs(node.position[1]) > 1e-6 ||
+      Math.abs(node.rotation[0]) > 1e-6 ||
+      Math.abs(node.rotation[2]) > 1e-6
+    )
+      return false
+    try {
+      const evaluated = evaluateRecipe(node.recipe, node.parameters)
+      const hasMotion = evaluated.shapes.some((shape) => Boolean(shape.motionGroup))
+      const vertical = hasMotion
+        ? sweptEvaluationBoundsAtYaw(evaluated, 0)
+        : (evaluated.reach ?? evaluated)
+      if (!vertical) return false
+      return (
+        evaluated.dimensions[0] > 0 &&
+        evaluated.dimensions[2] > 0 &&
+        Number.isFinite(vertical.min[1]) &&
+        Number.isFinite(vertical.max[1]) &&
+        vertical.min[1] >= -1e-6 &&
+        vertical.max[1] >= vertical.min[1] &&
+        vertical.max[1] <= LOW_PROFILE_ITEM_SURFACE_MAX_HEIGHT
+      )
+    } catch {
+      return false
+    }
+  }
+  const category = foldRoomName(node.asset.category ?? '').replace(/[-_]+/g, ' ')
   const filedAsRug = RUG_CATEGORY.test(category)
-  const text = foldRoomName(read(item.asset))
+  const text = foldRoomName(read(node.asset))
   if (
     !(filedAsRug || RUG_WORD.test(text)) ||
     (!filedAsRug &&
       (WALL.test(text) || CHAIR.test(text) || /table|desk|ottoman|pouf/.test(text))) ||
-    item.asset.attachTo
+    node.asset.attachTo ||
+    !Array.isArray(node.position) ||
+    node.position.length !== 3 ||
+    !Array.isArray(node.rotation) ||
+    node.rotation.length !== 3 ||
+    !Array.isArray(node.scale) ||
+    node.scale.length !== 3
   )
     return false
-  const dims = getScaledDimensions(item)
+  const dims = getScaledDimensions(node)
   if (
-    ![...item.position, ...item.rotation, ...item.scale, ...dims].every(Number.isFinite) ||
-    !item.scale.every((value) => value > 0) ||
+    ![...node.position, ...node.rotation, ...node.scale, ...dims].every(
+      (value) => typeof value === 'number' && Number.isFinite(value),
+    ) ||
+    !node.scale.every((value) => value > 0) ||
     dims[0] <= 0 ||
     dims[2] <= 0 ||
-    Math.abs(item.position[1]) > 1e-6 ||
-    Math.abs(item.rotation[0]) > 1e-6 ||
-    Math.abs(item.rotation[2]) > 1e-6
+    Math.abs(node.position[1]) > 1e-6 ||
+    Math.abs(node.rotation[0]) > 1e-6 ||
+    Math.abs(node.rotation[2]) > 1e-6
   )
     return false
-  const bounds = item.source?.manifest.bounds
-  const bottom = bounds ? bounds.min[1] * item.scale[1] : 0
-  const top = bounds ? bounds.max[1] * item.scale[1] : dims[1]
+  if (node.source?.manifest?.animations?.length) return false
+  const bounds = node.source?.manifest?.bounds
+  const bottom = bounds ? bounds.min[1] * node.scale[1] : 0
+  const top = bounds ? bounds.max[1] * node.scale[1] : dims[1]
   return (
     Number.isFinite(bottom) &&
     Number.isFinite(top) &&
@@ -126,12 +188,20 @@ const ROLE_NOT: Partial<Record<PairRole, RegExp>> = {
 }
 const PAIR_ROLES: PairRole[] = ['bedside', 'bed', 'seat', 'sidetable', 'sofa', 'worktop']
 
-function pairRole(item: ItemNode): PairRole | null {
-  const category = foldRoomName(item.asset.category ?? '').replace(/[-_]+/g, ' ')
+function pairRole(node: ItemNode | ProceduralItemNode): PairRole | null {
+  const rawCategory =
+    node.type === 'procedural-item'
+      ? (node.recipe?.classification?.category ?? '')
+      : (node.asset.category ?? '')
+  const named: Named =
+    node.type === 'procedural-item'
+      ? { id: node.recipe?.name ?? node.id, name: node.name ?? node.recipe?.name }
+      : node.asset
+  const category = foldRoomName(rawCategory).replace(/[-_]+/g, ' ')
   const filed = PAIR_ROLES.find((role) => ROLE_CATEGORY[role].test(category))
   if (filed) return filed
   if (!GENERIC_CATEGORY.test(category)) return null
-  const text = foldRoomName(read(item.asset))
+  const text = foldRoomName(read(named))
   if (ARMCHAIR.test(text)) return null
   return (
     PAIR_ROLES.find((role) => ROLE_WORDS[role].test(text) && !ROLE_NOT[role]?.test(text)) ?? null
@@ -150,7 +220,10 @@ const DESIGNED_PAIRS: readonly [PairRole, PairRole][] = [
  * the design, not a finding; two of them overlapping is still one. Read from what each is filed
  * under (its category), by its words only where the category says nothing.
  */
-export function designedTogether(a: ItemNode, b: ItemNode): boolean {
+export function designedTogether(
+  a: ItemNode | ProceduralItemNode,
+  b: ItemNode | ProceduralItemNode,
+): boolean {
   const roles = [pairRole(a), pairRole(b)]
   return DESIGNED_PAIRS.some(
     ([first, second]) =>

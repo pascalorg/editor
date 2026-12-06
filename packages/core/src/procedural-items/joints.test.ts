@@ -1,8 +1,20 @@
 import { describe, expect, test } from 'bun:test'
 import cabinetJson from './__fixtures__/cabinet_two_doors_drawer.json'
 import downlightJson from './__fixtures__/recessed_downlight.json'
+import { jointReach } from './joints'
 import { ProceduralMotionController } from './motion-controller'
-import { evaluateRecipe, parseRecipe, type Recipe } from './recipe'
+import { ProceduralItemNode } from './node'
+import { validateProceduralRelations } from './query'
+import {
+  evaluateRecipe,
+  parseRecipe,
+  type Recipe,
+  shapeBounds,
+  shapeBoundsAtYaw,
+  shapeReachPoints,
+  sweptEvaluationBoundsAtYaw,
+} from './recipe'
+import { axisAngleMatrix, sweptEllipsoidBounds, sweptPointsBounds } from './spatial'
 
 type Part = Recipe['parts'][number]
 const box = (id: string, size: number[], position: number[], slot = 'front') => ({
@@ -428,5 +440,570 @@ describe('joint review fixes (AK-04a round 2)', () => {
     expect(() =>
       parseRecipe({ ...structuredClone(cabinetJson), version: 2, joints: [] }),
     ).not.toThrow()
+  })
+
+  test('sweptEllipsoidBounds and jointReach certify first-interval and narrow inter-sample extrema without under-approximation', () => {
+    // Peak at theta = 0.012 rad inside the first 1/32 of [0, 1] where support(0) > support(1/32)
+    const alpha = 0.012
+    const firstIntervalAxes = [
+      [2 * Math.cos(alpha), 0, 2 * Math.sin(alpha)],
+      [0, 0.05, 0],
+      [-0.01 * Math.sin(alpha), 0, 0.01 * Math.cos(alpha)],
+    ] as const
+    const firstInterval = sweptEllipsoidBounds(
+      [0, 0, 0],
+      firstIntervalAxes,
+      'hinge',
+      [0, 0, 0],
+      [0, 1, 0],
+      0,
+      1,
+    )
+    expect(firstInterval.max[0]).toBeGreaterThanOrEqual(2)
+    expect(firstInterval.max[0]).toBeCloseTo(2, 9)
+
+    // Narrow needle peak hidden on a background center-orbit slope between coarse grid samples
+    const center = [0, 0, 0.4] as const
+    const origin = [0, 0, 0] as const
+    const beta = 0.295
+    const needleAxes = [
+      [1.2 * Math.cos(beta), 0, 1.2 * Math.sin(beta)],
+      [0, 0.02, 0],
+      [0, 0, 0],
+    ] as const
+    const needleBounds = sweptEllipsoidBounds(center, needleAxes, 'hinge', origin, [0, 1, 0], 0, 2)
+    for (let i = 0; i <= 4000; i++) {
+      const theta = (2 * i) / 4000
+      const r = axisAngleMatrix([0, 1, 0], theta)
+      const cx = r[0]! * center[0] + r[1]! * center[1] + r[2]! * center[2]
+      const radX = Math.hypot(
+        r[0]! * needleAxes[0][0] + r[1]! * needleAxes[0][1] + r[2]! * needleAxes[0][2],
+        r[0]! * needleAxes[1][0] + r[1]! * needleAxes[1][1] + r[2]! * needleAxes[1][2],
+        r[0]! * needleAxes[2][0] + r[1]! * needleAxes[2][1] + r[2]! * needleAxes[2][2],
+      )
+      expect(needleBounds.max[0]).toBeGreaterThanOrEqual(cx + radX)
+      expect(needleBounds.min[0]).toBeLessThanOrEqual(cx - radX)
+    }
+
+    // Direct jointReach without options also uses certified ellipsoid sweep
+    const reached = jointReach(
+      [
+        {
+          id: 'arm',
+          partId: 'arm',
+          kind: 'hinge',
+          axis: 'y',
+          pivot: [0, 0, 0],
+          amount: 1,
+          delay: 0,
+          duration: 0.5,
+          easing: 'linear',
+        },
+      ],
+      [
+        {
+          id: 'tip',
+          partId: 'arm',
+          motionGroup: 'arm',
+          primitive: 'ellipsoid',
+          slot: 'front',
+          position: [0, 0, 0],
+          rotation: [0, -alpha, 0],
+          size: [4, 0.1, 0.02],
+          topScale: 1,
+          segments: 24,
+        },
+      ],
+      shapeBounds,
+    )
+    expect(reached[0]!.bounds.max[0]).toBeGreaterThanOrEqual(2)
+    expect(reached[0]!.bounds.max[0]).toBeCloseTo(2, 9)
+
+    // Shifted radian ranges beyond 4π and NaN fail-closed propagation
+    const shiftedPts = sweptPointsBounds(
+      [[1, 0, 0]],
+      [0, 0, 0],
+      [0, 1, 0],
+      6 * Math.PI,
+      7 * Math.PI,
+    )
+    expect(shiftedPts.min[2]).toBeCloseTo(-1, 9)
+    const nanSweep = sweptEllipsoidBounds(
+      [0, 0, 0],
+      firstIntervalAxes,
+      'hinge',
+      [0, 0, 0],
+      [0, 1, 0],
+      0,
+      Number.NaN,
+    )
+    expect(Number.isNaN(nanSweep.max[0])).toBe(true)
+  })
+
+  test('nested child sweeps under rotational parents avoid sqrt(2) yaw corner inflation', () => {
+    // Pitching arm parent (hinge around Z) carrying a horizontal spinning disk of radius 0.25 at x = 0.4
+    // placed at 45° item yaw: exact maxX is 0.4 * cos(45°) + 0.25 ≈ 0.53284m (not +0.25 * sqrt(2) ≈ 0.6364m).
+    const nested = jointReach(
+      [
+        {
+          id: 'arm',
+          partId: 'arm',
+          kind: 'hinge',
+          axis: 'z',
+          pivot: [0, 0.5, 0],
+          amount: 0,
+          delay: 0,
+          duration: 0.5,
+          easing: 'linear',
+        },
+        {
+          id: 'platter',
+          partId: 'platter',
+          parent: 'arm',
+          kind: 'spin',
+          axis: 'y',
+          pivot: [0.4, 0.5, 0],
+          amount: 2,
+          delay: 0,
+          duration: 0,
+          easing: 'linear',
+        },
+      ],
+      [
+        {
+          id: 'disk',
+          partId: 'platter',
+          motionGroup: 'platter',
+          primitive: 'cylinder',
+          slot: 'front',
+          position: [0.4, 0.5, 0],
+          rotation: [0, 0, 0],
+          size: [0.5, 0.04, 0.5],
+          topScale: 1,
+          segments: 48,
+        },
+      ],
+      shapeBounds,
+      { yaw: Math.PI / 4, shapePoints: shapeReachPoints },
+    )
+    expect(nested[0]!.bounds.max[0]).toBeCloseTo(0.4 * Math.SQRT1_2 + 0.25, 4)
+  })
+
+  test('cylinders, revolves, and partial arcs never under-approximate smooth circular bounds at off-vertex yaws', () => {
+    const cyl = {
+      id: 'cyl',
+      partId: 'arm',
+      motionGroup: 'arm',
+      primitive: 'cylinder' as const,
+      slot: 'front',
+      position: [0, 0.5, 0] as [number, number, number],
+      rotation: [0, 0, 0] as [number, number, number],
+      size: [1, 0.2, 1] as [number, number, number],
+      topScale: 1,
+      segments: 6,
+    }
+    const rev = {
+      id: 'rev',
+      partId: 'arm',
+      motionGroup: 'arm',
+      primitive: 'revolve' as const,
+      slot: 'front',
+      position: [0, 0.5, 0] as [number, number, number],
+      rotation: [0, 0, 0] as [number, number, number],
+      size: [1, 0.4, 1] as [number, number, number],
+      topScale: 1,
+      segments: 6,
+      profile: [
+        [0.5, -0.2],
+        [0.5, 0.2],
+      ] as [number, number][],
+    }
+    const partialCyl = { ...cyl, id: 'partial', arc: Math.PI }
+    // At yaw = pi / 6 (midpoint of a 6-gon chord, where inscribed cos(pi/6) = 0.866 < 1),
+    // exact/circumscribed bounds must stay >= true radius 0.5.
+    expect(shapeBoundsAtYaw(cyl, Math.PI / 6).max[0]).toBeCloseTo(0.5, 12)
+    expect(shapeBoundsAtYaw(rev, Math.PI / 6).max[0]).toBeCloseTo(0.5, 12)
+    expect(shapeBoundsAtYaw(partialCyl, Math.PI / 6).max[0]).toBeGreaterThanOrEqual(0.5)
+
+    const slideMotion = {
+      id: 'arm',
+      partId: 'arm',
+      kind: 'slide' as const,
+      axis: 'z' as const,
+      pivot: [0, 0, 0] as [number, number, number],
+      amount: 0,
+      delay: 0,
+      duration: 0.5,
+      easing: 'linear' as const,
+    }
+    const sweptCyl = jointReach([slideMotion], [cyl], shapeBounds, {
+      yaw: Math.PI / 6,
+      shapePoints: shapeReachPoints,
+    })
+    const sweptRev = jointReach([slideMotion], [rev], shapeBounds, {
+      yaw: Math.PI / 6,
+      shapePoints: shapeReachPoints,
+    })
+    const sweptPartial = jointReach([slideMotion], [partialCyl], shapeBounds, {
+      yaw: Math.PI / 6,
+      shapePoints: shapeReachPoints,
+    })
+    expect(sweptCyl[0]!.bounds.max[0]).toBeCloseTo(0.5, 12)
+    expect(sweptRev[0]!.bounds.max[0]).toBeCloseTo(0.5, 12)
+    expect(sweptPartial[0]!.bounds.max[0]).toBeGreaterThanOrEqual(0.5)
+  })
+
+  test('evaluateRecipe hard rejects and ceiling reach use rendered vertices while sweptEvaluationBoundsAtYaw keeps outer hull, and large revolve assemblies stay stack-safe', () => {
+    const baseParams = [
+      { id: 'w', label: 'W', default: 1, min: 0.5, max: 2, step: 0.1, unit: 'm' as const },
+    ]
+    const baseSlots = [{ id: 'front', label: 'Front', color: '#888888' }]
+
+    // Blocker 2 repros:
+    // (a) 24-segment partial cylinder ([4, 0.1, 4], arc 64*pi/33, Y = 2, Z rot pi/2) on a v2
+    // prismatic slide clears floor by +12.3 mm on rendered vertices (while outer hull dips <= 0).
+    const partialSlideFloor = parseRecipe({
+      version: 2,
+      name: 'Partial Rim Slider',
+      description: '24-segment partial cylinder on a v2 prismatic slide.',
+      parameters: baseParams,
+      slots: baseSlots,
+      parts: [
+        {
+          id: 'stand',
+          label: 'Stand',
+          count: 1,
+          shapes: [box('foot', [0.2, 0.02, 0.2], [0, 0.01, 0])],
+        },
+        {
+          id: 'rim',
+          label: 'Rim',
+          count: 1,
+          shapes: [
+            {
+              id: 'rim_cyl',
+              primitive: 'cylinder',
+              slot: 'front',
+              position: [0, 2, 0],
+              rotation: [0, 0, Math.PI / 2],
+              size: [4, 0.1, 4],
+              segments: 24,
+              arc: (64 * Math.PI) / 33,
+            },
+          ],
+        },
+      ],
+      joints: [
+        {
+          child: 'rim',
+          kind: 'prismatic',
+          origin: [0, 2, 0],
+          axis: [0, 0, 1],
+          open: 0.2,
+        },
+      ],
+      constraints: [],
+    })
+    const evalFloor = evaluateRecipe(partialSlideFloor)
+    expect(evalFloor.min[1]).toBeGreaterThanOrEqual(0)
+    expect(sweptEvaluationBoundsAtYaw(evalFloor, 0)!.min[1]).toBeLessThanOrEqual(0)
+
+    // (b) 2.4 m, 330-deg (11*pi/6) sliding rim at Y = 1.2 rotated pi/2 about Z clears floor.
+    const partial330Floor = parseRecipe({
+      version: 2,
+      name: '330 Rim Slider',
+      description: '2.4 m 330-degree partial cylinder on a prismatic slide.',
+      parameters: baseParams,
+      slots: baseSlots,
+      parts: [
+        {
+          id: 'stand',
+          label: 'Stand',
+          count: 1,
+          shapes: [box('foot', [0.2, 0.02, 0.2], [0, 0.01, 0])],
+        },
+        {
+          id: 'rim',
+          label: 'Rim',
+          count: 1,
+          shapes: [
+            {
+              id: 'rim_cyl',
+              primitive: 'cylinder',
+              slot: 'front',
+              position: [0, 1.2, 0],
+              rotation: [0, 0, Math.PI / 2],
+              size: [2.4, 0.1, 2.4],
+              segments: 24,
+              arc: (11 * Math.PI) / 6,
+            },
+          ],
+        },
+      ],
+      joints: [
+        {
+          child: 'rim',
+          kind: 'prismatic',
+          origin: [0, 1.2, 0],
+          axis: [0, 0, 1],
+          open: 0.2,
+        },
+      ],
+      constraints: [],
+    })
+    expect(() => evaluateRecipe(partial330Floor)).not.toThrow()
+
+    // (c) Wall-side variant: partial cylinder at [0, 2, 2] rotated pi/2 about X clears z = 0 on rendered vertices.
+    const partialSlideWall = parseRecipe({
+      version: 2,
+      name: 'Wall Partial Rim',
+      description: 'Wall-mounted partial cylinder on a prismatic slide.',
+      mounting: { attachTo: 'wall-side', reference: 'back_mount' },
+      surfaces: [
+        {
+          id: 'back_mount',
+          label: 'Back',
+          position: [0, 2, 0],
+          rotation: [-Math.PI / 2, 0, 0],
+          size: [0.4, 0.4],
+        },
+      ],
+      parameters: baseParams,
+      slots: baseSlots,
+      parts: [
+        {
+          id: 'plate',
+          label: 'Plate',
+          count: 1,
+          shapes: [box('backplate', [0.2, 0.2, 0.02], [0, 2, 0.01])],
+        },
+        {
+          id: 'rim',
+          label: 'Rim',
+          count: 1,
+          shapes: [
+            {
+              id: 'rim_cyl',
+              primitive: 'cylinder',
+              slot: 'front',
+              position: [0, 2, 2],
+              rotation: [Math.PI / 2, 0, 0],
+              size: [4, 0.1, 4],
+              segments: 24,
+              arc: (64 * Math.PI) / 33,
+            },
+          ],
+        },
+      ],
+      joints: [
+        {
+          child: 'rim',
+          kind: 'prismatic',
+          origin: [0, 2, 2],
+          axis: [1, 0, 0],
+          open: 0.2,
+        },
+      ],
+      constraints: [],
+    })
+    expect(() => evaluateRecipe(partialSlideWall)).not.toThrow()
+
+    // Blocker 3 repros: flush 0.40 m sideways partial-cylinder ceiling designs (64*pi/33 and 270 deg)
+    // with a flat slide stay <= 0.400000000 and pass validateProceduralRelations on a ceiling host.
+    for (const arc of [(64 * Math.PI) / 33, 1.5 * Math.PI]) {
+      const ceilingFlush = parseRecipe({
+        version: 2,
+        name: 'Flush Partial Shade',
+        description: 'Ceiling partial-cylinder shade flush with top reference.',
+        mounting: { attachTo: 'ceiling', reference: 'top_mount' },
+        surfaces: [{ id: 'top_mount', label: 'Mount', position: [0, 0.4, 0], size: [0.4, 0.4] }],
+        parameters: baseParams,
+        slots: baseSlots,
+        parts: [
+          {
+            id: 'canopy',
+            label: 'Canopy',
+            count: 1,
+            shapes: [box('plate', [0.2, 0.02, 0.2], [0, 0.39, 0])],
+          },
+          {
+            id: 'shade',
+            label: 'Shade',
+            count: 1,
+            motion: { kind: 'slide', axis: 'x', distance: 0.1 },
+            shapes: [
+              {
+                id: 'shade_cyl',
+                primitive: 'cylinder',
+                slot: 'front',
+                position: [0, 0.2, 0],
+                rotation: [0, 0, -Math.PI / 2],
+                size: [0.4, 0.1, 0.4],
+                segments: 24,
+                arc,
+              },
+            ],
+          },
+        ],
+        constraints: [],
+      })
+      const evalCeiling = evaluateRecipe(ceilingFlush)
+      expect(evalCeiling.reach!.max[1]).toBeLessThanOrEqual(0.4 + 1e-9)
+      const ceilingNode = ProceduralItemNode.parse({
+        id: 'procedural-item_flush_ceiling',
+        parentId: 'ceiling_1',
+        position: [0, 0, 0],
+        rotation: [0, 0, 0],
+        recipe: ceilingFlush,
+      })
+      expect(() =>
+        validateProceduralRelations(ceilingNode, {
+          level_1: {
+            id: 'level_1',
+            object: 'node',
+            type: 'level',
+            parentId: null,
+            visible: true,
+            level: 0,
+            height: 2.8,
+            children: ['ceiling_1'],
+          } as never,
+          ceiling_1: {
+            id: 'ceiling_1',
+            object: 'node',
+            type: 'ceiling',
+            parentId: 'level_1',
+            visible: true,
+            polygon: [
+              [-3, -3],
+              [3, -3],
+              [3, 3],
+              [-3, 3],
+            ],
+            holes: [],
+            children: [ceilingNode.id],
+          } as never,
+          [ceilingNode.id]: ceilingNode,
+        }),
+      ).not.toThrow()
+    }
+
+    // Blocker 4 repro: 8 partial-revolve slats * 48 profile points * 8 segments in a rotating assembly
+    const denseProfile: [number, number][] = Array.from({ length: 48 }, (_, idx) => [
+      0.1 + 0.002 * (idx % 7),
+      (0.8 * idx) / 47,
+    ])
+    const denseRevolve = parseRecipe({
+      version: 2,
+      name: 'Dense Rotating Louver Drum',
+      description: '8 partial-revolve slats with 48 profile points.',
+      parameters: baseParams,
+      slots: baseSlots,
+      parts: [
+        {
+          id: 'stand',
+          label: 'Stand',
+          count: 1,
+          shapes: [box('foot', [0.2, 0.02, 0.2], [0, 0.01, 0])],
+        },
+        {
+          id: 'drum',
+          label: 'Drum',
+          count: 8,
+          shapes: [
+            {
+              id: 'slat',
+              primitive: 'revolve',
+              slot: 'front',
+              position: [0.2, 0.2, 0],
+              segments: 8,
+              arc: Math.PI,
+              profile: denseProfile,
+            },
+          ],
+        },
+      ],
+      joints: [
+        {
+          child: 'drum',
+          kind: 'continuous',
+          origin: [0, 0.6, 0],
+          axis: [0, 1, 0],
+          speed: 1,
+        },
+      ],
+      constraints: [],
+    })
+    const evalDense = evaluateRecipe(denseRevolve)
+    expect(sweptEvaluationBoundsAtYaw(evalDense, Math.PI / 5)).not.toBeNull()
+
+    // Audit Phase 3: sweptPointsBounds propagates NaN on non-finite axis or infinite travel,
+    // and shapeBoundsAtYaw / shapeReachPoints stay conservative on NaN segments and hollow arcs.
+    const nanAxisSweep = sweptPointsBounds([[1, 0, 0]], [0, 0, 0], [Number.NaN, 1, 0], 0, 1)
+    expect(nanAxisSweep.min.every(Number.isNaN)).toBe(true)
+    const infTravelSweep = sweptPointsBounds(
+      [[1, 0, 0]],
+      [0, 0, 0],
+      [0, 1, 0],
+      Number.NEGATIVE_INFINITY,
+      0,
+    )
+    expect(infTravelSweep.min.every(Number.isNaN)).toBe(true)
+
+    const hollowLowSeg = shapeBoundsAtYaw(
+      {
+        id: 'hollow_arc',
+        partId: 'p',
+        primitive: 'cylinder',
+        slot: 'front',
+        position: [0, 0.5, 0],
+        rotation: [0, 0, Math.PI / 2],
+        size: [2, 0.2, 2],
+        radius: 0,
+        topScale: 1,
+        segments: 4,
+        arc: 1.9 * Math.PI,
+        inner: 0.5,
+      },
+      Math.PI / 7,
+    )
+    expect(hollowLowSeg.min[1]).toBeLessThanOrEqual(-0.5)
+    expect(hollowLowSeg.max[1]).toBeGreaterThanOrEqual(1.5)
+    const nanSegBounds = shapeBoundsAtYaw(
+      {
+        id: 'nan_seg_arc',
+        partId: 'p',
+        primitive: 'cylinder',
+        slot: 'front',
+        position: [0, 0.5, 0],
+        rotation: [0, 0, 0],
+        size: [1, 1, 1],
+        radius: 0,
+        topScale: 1,
+        segments: Number.NaN,
+        arc: Math.PI,
+      },
+      0,
+    )
+    expect(nanSegBounds.max[0]).toBeGreaterThanOrEqual(0.5 - 1e-12)
+    const nanInnerBounds = shapeBoundsAtYaw(
+      {
+        id: 'nan_inner_arc',
+        partId: 'p',
+        primitive: 'cylinder',
+        slot: 'front',
+        position: [0, 0.5, 0],
+        rotation: [0, 0, 0],
+        size: [1, 1, 1],
+        radius: 0,
+        topScale: 1,
+        segments: 12,
+        arc: Math.PI,
+        open: true,
+        inner: Number.NaN,
+      },
+      Math.PI / 6,
+    )
+    expect(nanInnerBounds.min.every(Number.isNaN)).toBe(true)
   })
 })
