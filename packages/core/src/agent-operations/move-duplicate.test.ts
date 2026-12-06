@@ -536,3 +536,26 @@ test('moving an automatic door refuses an operator box the wall is too low for',
     ).not.toThrow()
   }
 })
+
+test('moving an automatic door counts its transom once in its headroom', () => {
+  // 2.1 m leaves under a 2.5 m wall: a 0.3 m transom makes a 2.4 m cutout, and the box on the face
+  // tops out at 2.1 + 0.05 lap + 0.15 = 2.3 m, so the door needs 2.4 m, not 2.6 m.
+  for (const [mounting, transomHeight] of [
+    ['face', 0.3],
+    ['face', undefined],
+    ['reveal', 0.2],
+  ] as const) {
+    const nodes = scene()
+    Object.assign(nodes.door_a as DoorNode, {
+      doorType: 'sliding',
+      slidingStyle: 'single',
+      leafCount: 1,
+      operator: 'exposed',
+      mounting,
+      transomHeight,
+    })
+    const { after } = moved(nodes, { id: 'door_a', by: [0.5, 0] } as never)
+    expect((after.door_a as DoorNode).position[0]).toBeCloseTo(1.5, 9)
+    expect((after.door_a as DoorNode).transomHeight).toBe(transomHeight)
+  }
+})

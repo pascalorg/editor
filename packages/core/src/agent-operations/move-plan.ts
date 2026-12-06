@@ -271,17 +271,17 @@ function planOpeningMove(
       : target.y === undefined
         ? node.position[1]
         : target.y + node.height / 2
-  // Fold transomHeight into the leaf height on purpose so clampDoorToWall slides the full opening
-  // instead of shrinking the transom; the operator box keeps its own head height.
+  // Keep the transom so clampDoorToWall slides the full opening instead of shrinking it.
   const doorClamp =
     node.type === 'door'
       ? clampDoorToWall(
           wall,
           rawX,
           node.width,
-          cutout.height - cutout.headHeight,
-          { ...node, transomHeight: undefined },
+          node.height,
+          node,
           nodes as Record<AnyNodeId, AnyNode>,
+          true,
         )
       : null
   const { clampedX, clampedY, fits } = doorClamp
