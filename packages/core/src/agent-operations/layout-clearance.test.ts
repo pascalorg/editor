@@ -5143,6 +5143,12 @@ describe('layout-clearance', () => {
       expect(sweptEvaluationBoundsAtYaw(cyclicEval, Math.PI / 6)).toBeNull()
       expect(proceduralNodePlanCorners(baseCabinet, brokenEval)).not.toBeNull()
       expect(proceduralNodePlanCorners(baseCabinet, cyclicEval)).not.toBeNull()
+      expect(inspectProceduralItemPlanFootprint(baseCabinet, { evaluated: brokenEval }).ok).toBe(
+        true,
+      )
+      expect(inspectProceduralItemPlanFootprint(baseCabinet, { evaluated: cyclicEval }).ok).toBe(
+        true,
+      )
 
       const brokenEvalCache = new Map([[baseCabinet.id, brokenEval]])
       const footprintsWithBrokenSweep = collectOccupiedFootprints([level, baseCabinet], {
@@ -5167,6 +5173,87 @@ describe('layout-clearance', () => {
       expect(
         findBlockedDoorsDirect({ nodes: [level, wall, door, baseCabinet] }).map((b) => b.itemId),
       ).toEqual([baseCabinet.id])
+
+      // 3. A procedural rug whose motion rises above LOW_PROFILE_ITEM_SURFACE_MAX_HEIGHT is NOT
+      // classified as a nonblocking floor underlay, so its swept footprint stays in occupied
+      // footprints, item-item collisions, and blocked-door checks.
+      const staticRug = makeProcedural(
+        'procedural-item_static_rug',
+        level.id,
+        [0, 0, 0.3],
+        [0, 0, 0],
+        {
+          ...overlapBlockRecipe,
+          version: 1 as const,
+          name: 'Flat Rug',
+          classification: { category: 'rug', functionTags: [], tags: [] },
+          parts: [
+            {
+              id: 'mat',
+              label: 'Mat',
+              count: 1,
+              shapes: [
+                {
+                  id: 'mat_box',
+                  primitive: 'box' as const,
+                  slot: 'wood',
+                  position: [0, 0.01, 0],
+                  size: [1.2, 0.02, 0.8],
+                },
+              ],
+            },
+          ],
+        },
+      )
+      expect(isFloorUnderlay(staticRug)).toBe(true)
+
+      const liftingRug = makeProcedural(
+        'procedural-item_lifting_rug',
+        level.id,
+        [0, 0, 0.3],
+        [0, 0, 0],
+        {
+          ...overlapBlockRecipe,
+          version: 1 as const,
+          name: 'Trapdoor Floor Mat',
+          classification: { category: 'rug', functionTags: [], tags: [] },
+          parts: [
+            {
+              id: 'flap',
+              label: 'Flap',
+              count: 1,
+              motion: {
+                kind: 'slide' as const,
+                axis: 'y' as const,
+                distance: 0.45,
+              },
+              shapes: [
+                {
+                  id: 'flap_box',
+                  primitive: 'box' as const,
+                  slot: 'wood',
+                  position: [0, 0.01, 0],
+                  size: [1.2, 0.02, 0.8],
+                },
+              ],
+            },
+          ],
+        },
+      )
+      expect(isFloorUnderlay(liftingRug)).toBe(false)
+      expect(
+        collectOccupiedFootprints([level, liftingRug], { levelId: level.id }).map((f) => f.id),
+      ).toEqual([liftingRug.id])
+      expect(
+        findItemItemCollisions({
+          nodes: [level, liftingRug, overlappingChair],
+          levelId: level.id,
+          gap: 0,
+        }),
+      ).toHaveLength(1)
+      expect(
+        findBlockedDoors({ nodes: [level, wall, door, liftingRug] }).map((b) => b.itemId),
+      ).toEqual([liftingRug.id])
     })
   })
 })

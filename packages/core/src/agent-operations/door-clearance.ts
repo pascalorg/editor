@@ -510,7 +510,7 @@ export function proceduralNodePlanAabb(
 
 export function inspectProceduralItemPlanFootprint(
   node: Extract<AnyNode, { type: 'procedural-item' }>,
-  _options?: { floorOnly?: boolean },
+  options?: { floorOnly?: boolean; evaluated?: ReturnType<typeof evaluateRecipe> },
 ): ItemFootprintInspection {
   if (node.wallId || node.recipe?.mounting) {
     return { ok: false, reason: 'unsupported_attachment' }
@@ -542,11 +542,13 @@ export function inspectProceduralItemPlanFootprint(
   if (!Array.isArray(node.recipe?.parts)) {
     return { ok: false, reason: 'missing_dimensions' }
   }
-  let evaluated: ReturnType<typeof evaluateRecipe>
-  try {
-    evaluated = evaluateRecipe(node.recipe, node.parameters)
-  } catch {
-    return { ok: false, reason: 'missing_dimensions' }
+  let evaluated = options?.evaluated
+  if (!evaluated) {
+    try {
+      evaluated = evaluateRecipe(node.recipe, node.parameters)
+    } catch {
+      return { ok: false, reason: 'missing_dimensions' }
+    }
   }
 
   const [width, height, depth] = evaluated.dimensions
@@ -559,10 +561,13 @@ export function inspectProceduralItemPlanFootprint(
 
   const aabb = proceduralNodePlanAabb(node, evaluated)
   if (!aabb) return { ok: false, reason: 'non_finite_dimensions' }
+  const fallbackExtent =
+    evaluated.reach && [...evaluated.reach.min, ...evaluated.reach.max].every(Number.isFinite)
+      ? evaluated.reach
+      : evaluated
   const extent = evaluated.shapes.some((shape) => Boolean(shape.motionGroup))
-    ? sweptEvaluationBoundsAtYaw(evaluated, 0)
-    : (evaluated.reach ?? evaluated)
-  if (!extent) return { ok: false, reason: 'non_finite_dimensions' }
+    ? (sweptEvaluationBoundsAtYaw(evaluated, 0) ?? fallbackExtent)
+    : fallbackExtent
   const effectiveDimensions: [number, number, number] = [
     extent.max[0] - extent.min[0],
     extent.max[1] - extent.min[1],

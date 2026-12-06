@@ -1,6 +1,6 @@
 import { foldRoomName } from '../building/room-use'
 import type { ProceduralItemNode } from '../procedural-items/node'
-import { evaluateRecipe } from '../procedural-items/recipe'
+import { evaluateRecipe, sweptEvaluationBoundsAtYaw } from '../procedural-items/recipe'
 import { getScaledDimensions, type ItemNode, LOW_PROFILE_ITEM_SURFACE_MAX_HEIGHT } from '../schema'
 
 /** How a piece of furniture stands in a room, read from what the catalog calls it. */
@@ -81,14 +81,19 @@ export function isFloorUnderlay(node: ItemNode | ProceduralItemNode): boolean {
       return false
     try {
       const evaluated = evaluateRecipe(node.recipe, node.parameters)
+      const hasMotion = evaluated.shapes.some((shape) => Boolean(shape.motionGroup))
+      const vertical = hasMotion
+        ? sweptEvaluationBoundsAtYaw(evaluated, 0)
+        : (evaluated.reach ?? evaluated)
+      if (!vertical) return false
       return (
         evaluated.dimensions[0] > 0 &&
         evaluated.dimensions[2] > 0 &&
-        Number.isFinite(evaluated.min[1]) &&
-        Number.isFinite(evaluated.max[1]) &&
-        evaluated.min[1] >= -1e-6 &&
-        evaluated.max[1] >= evaluated.min[1] &&
-        evaluated.max[1] <= LOW_PROFILE_ITEM_SURFACE_MAX_HEIGHT
+        Number.isFinite(vertical.min[1]) &&
+        Number.isFinite(vertical.max[1]) &&
+        vertical.min[1] >= -1e-6 &&
+        vertical.max[1] >= vertical.min[1] &&
+        vertical.max[1] <= LOW_PROFILE_ITEM_SURFACE_MAX_HEIGHT
       )
     } catch {
       return false
@@ -123,6 +128,7 @@ export function isFloorUnderlay(node: ItemNode | ProceduralItemNode): boolean {
     Math.abs(node.rotation[2]) > 1e-6
   )
     return false
+  if (node.source?.manifest?.animations?.length) return false
   const bounds = node.source?.manifest?.bounds
   const bottom = bounds ? bounds.min[1] * node.scale[1] : 0
   const top = bounds ? bounds.max[1] * node.scale[1] : dims[1]
