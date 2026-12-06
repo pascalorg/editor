@@ -1,8 +1,10 @@
 import type { ProceduralItemNode } from '../procedural-items/node'
 import { evaluateRecipe, sweptEvaluationBoundsAtYaw } from '../procedural-items/recipe'
-import type { Frame } from '../procedural-items/spatial'
+import { type Frame, rotateVector } from '../procedural-items/spatial'
 import { nodeLevelFrame } from '../procedural-items/world-pose'
 import { type AnyNode, getScaledDimensions, type ItemNode } from '../schema'
+import { resolveCeilingHeight } from '../services/level-height'
+import { CEILING_DRAW_OFFSET } from '../services/storey'
 import {
   itemNodePlanAabb,
   PLANAR_ROTATION_EPSILON,
@@ -14,9 +16,26 @@ import type { Vec2 } from './plan-geometry'
 
 type NodesRecord = Readonly<Record<string, AnyNode>>
 
+const recordFromMapCache = new WeakMap<Map<string, AnyNode>, NodesRecord>()
+
 function recordFromMap(byId: Map<string, AnyNode>): NodesRecord {
+  const cached = recordFromMapCache.get(byId)
+  if (cached) return cached
+  const parentOf = new Map<string, string>()
+  for (const node of byId.values()) {
+    if (!('children' in node) || !Array.isArray(node.children)) continue
+    for (const child of node.children as unknown[]) {
+      const childId = typeof child === 'string' ? child : (child as { id?: unknown } | null)?.id
+      if (typeof childId === 'string' && !parentOf.has(childId)) parentOf.set(childId, node.id)
+    }
+  }
   const out: Record<string, AnyNode> = Object.create(null)
-  for (const [id, node] of byId) out[id] = node
+  for (const [id, node] of byId) {
+    const inferredParent = parentOf.get(id)
+    out[id] =
+      !node.parentId && inferredParent ? ({ ...node, parentId: inferredParent } as AnyNode) : node
+  }
+  recordFromMapCache.set(byId, out)
   return out
 }
 
@@ -256,8 +275,8 @@ export function itemLevelHeightRange(
 }
 
 /**
- * A floor-hosted procedural item's bottom and top above its level's floor from its pose and swept
- * recipe bounds, or null when mounted (ceiling/wall) or malformed so callers fail closed.
+ * A floor- or ceiling-hosted procedural item's bottom and top above its level's floor from its
+ * pose and swept recipe bounds, or null when wall-mounted or malformed so callers fail closed.
  */
 export function proceduralLevelHeightRange(
   node: ProceduralItemNode,
@@ -268,7 +287,7 @@ export function proceduralLevelHeightRange(
     evaluated?: ReturnType<typeof evaluateRecipe>
   },
 ): { min: number; max: number } | null {
-  if (node.wallId || node.recipe?.mounting || !Array.isArray(node.recipe?.parts)) return null
+  if (node.wallId || !Array.isArray(node.recipe?.parts)) return null
   if (
     !Array.isArray(node.rotation) ||
     node.rotation.length !== 3 ||
@@ -278,8 +297,6 @@ export function proceduralLevelHeightRange(
     )
   )
     return null
-  const pose = proceduralItemLevelPose(node, byId, options)
-  if (!pose || !Number.isFinite(pose.position[1])) return null
   let evaluated = options?.evaluated
   if (!evaluated) {
     try {
@@ -290,6 +307,38 @@ export function proceduralLevelHeightRange(
   }
   const swept = sweptEvaluationBoundsAtYaw(evaluated, 0)
   if (!swept) return null
+  if (node.recipe.mounting) {
+    if (node.recipe.mounting.attachTo !== 'ceiling') return null
+    if (
+      !Array.isArray(node.position) ||
+      node.position.length !== 3 ||
+      !node.position.every(Number.isFinite)
+    ) {
+      return null
+    }
+    const nodes = options?.nodes ?? recordFromMap(byId)
+    const selfNode = Object.hasOwn(nodes, node.id) ? nodes[node.id] : node
+    const parentId = selfNode?.parentId ?? node.parentId
+    const parent = parentId && Object.hasOwn(nodes, parentId) ? nodes[parentId] : undefined
+    if (parent?.type !== 'ceiling' || !parent.parentId) return null
+    const level = Object.hasOwn(nodes, parent.parentId) ? nodes[parent.parentId] : undefined
+    if (level?.type !== 'level') return null
+    const reference = evaluated.surfaces.find((s) => s.id === node.recipe.mounting?.reference)
+    if (!reference) return null
+    try {
+      const hostY = resolveCeilingHeight(parent, nodes) - CEILING_DRAW_OFFSET
+      const offset = rotateVector(reference.position, node.rotation)
+      const originY = hostY + node.position[1] - offset[1]
+      const min = originY + swept.min[1]
+      const max = originY + swept.max[1]
+      if (!Number.isFinite(min) || !Number.isFinite(max) || min > max) return null
+      return { min, max }
+    } catch {
+      return null
+    }
+  }
+  const pose = proceduralItemLevelPose(node, byId, options)
+  if (!pose || !Number.isFinite(pose.position[1])) return null
   const min = pose.position[1] + swept.min[1]
   const max = pose.position[1] + swept.max[1]
   if (!Number.isFinite(min) || !Number.isFinite(max) || min > max) return null

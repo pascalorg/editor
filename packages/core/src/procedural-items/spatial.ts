@@ -154,6 +154,143 @@ export function sweptPointsBounds(
 ) {
   return boundsOf(points.flatMap((point) => sweptArc(point, origin, axis, from, to)))
 }
+/**
+ * Exact axis-aligned bounds of an ellipsoid (centered at `center` with semi-axis vectors `axes`)
+ * swept by a slide along `axis` or a hinge/spin about `(origin, axis)` over `[from, to]`.
+ */
+export function sweptEllipsoidBounds(
+  center: Vec3,
+  axes: readonly [Vec3, Vec3, Vec3],
+  kind: 'slide' | 'hinge' | 'spin',
+  origin: Vec3,
+  axis: Vec3,
+  from: number,
+  to: number,
+): Bounds {
+  if (kind === 'slide') {
+    const [loD, hiD] = from <= to ? [from, to] : [to, from]
+    const min = [0, 1, 2].map((k) => {
+      const r = Math.hypot(axes[0][k]!, axes[1][k]!, axes[2][k]!)
+      return center[k]! + Math.min(loD * axis[k]!, hiD * axis[k]!) - r
+    }) as Vec3
+    const max = [0, 1, 2].map((k) => {
+      const r = Math.hypot(axes[0][k]!, axes[1][k]!, axes[2][k]!)
+      return center[k]! + Math.max(loD * axis[k]!, hiD * axis[k]!) + r
+    }) as Vec3
+    return boundsOf([min, max])
+  }
+  const axisLen = Math.hypot(axis[0], axis[1], axis[2])
+  if (!(axisLen > 1e-12)) {
+    const min = [0, 1, 2].map(
+      (k) => center[k]! - Math.hypot(axes[0][k]!, axes[1][k]!, axes[2][k]!),
+    ) as Vec3
+    const max = [0, 1, 2].map(
+      (k) => center[k]! + Math.hypot(axes[0][k]!, axes[1][k]!, axes[2][k]!),
+    ) as Vec3
+    return boundsOf([min, max])
+  }
+  const unitAxis: Vec3 = [axis[0] / axisLen, axis[1] / axisLen, axis[2] / axisLen]
+  let [lo, hi] = kind === 'spin' ? [0, 2 * Math.PI] : from <= to ? [from, to] : [to, from]
+  if (hi - lo >= 2 * Math.PI) {
+    lo = 0
+    hi = 2 * Math.PI
+  }
+  const evalAt = (theta: number, k: number): { lower: number; upper: number } => {
+    const rMat = axisAngleMatrix(unitAxis, theta)
+    const rel: Vec3 = [center[0] - origin[0], center[1] - origin[1], center[2] - origin[2]]
+    const ck =
+      origin[k]! + rMat[3 * k]! * rel[0] + rMat[3 * k + 1]! * rel[1] + rMat[3 * k + 2]! * rel[2]
+    const g0 =
+      rMat[3 * k]! * axes[0][0] + rMat[3 * k + 1]! * axes[0][1] + rMat[3 * k + 2]! * axes[0][2]
+    const g1 =
+      rMat[3 * k]! * axes[1][0] + rMat[3 * k + 1]! * axes[1][1] + rMat[3 * k + 2]! * axes[1][2]
+    const g2 =
+      rMat[3 * k]! * axes[2][0] + rMat[3 * k + 1]! * axes[2][1] + rMat[3 * k + 2]! * axes[2][2]
+    const rad = Math.hypot(g0, g1, g2)
+    return { lower: ck - rad, upper: ck + rad }
+  }
+  const GOLDEN = (Math.sqrt(5) - 1) / 2
+  const STEPS = 32
+  const samples = Array.from({ length: STEPS + 1 }, (_, i) => lo + ((hi - lo) * i) / STEPS)
+  const min: Vec3 = [0, 0, 0]
+  const max: Vec3 = [0, 0, 0]
+  for (let k = 0; k < 3; k++) {
+    const vals = samples.map((theta) => evalAt(theta, k))
+    let minK = Math.min(...vals.map((v) => v.lower))
+    let maxK = Math.max(...vals.map((v) => v.upper))
+    let refinedUpper = false
+    let refinedLower = false
+    for (let i = 1; i < STEPS; i++) {
+      const prevU = vals[i - 1]!.upper
+      const curU = vals[i]!.upper
+      const nextU = vals[i + 1]!.upper
+      if (
+        curU >= prevU - 1e-12 &&
+        curU >= nextU - 1e-12 &&
+        (Math.abs(curU - prevU) > 1e-15 || Math.abs(curU - nextU) > 1e-15)
+      ) {
+        let a = samples[i - 1]!,
+          b = samples[i + 1]!
+        let c = b - GOLDEN * (b - a),
+          d = a + GOLDEN * (b - a)
+        let fc = evalAt(c, k).upper,
+          fd = evalAt(d, k).upper
+        for (let iter = 0; iter < 28; iter++) {
+          if (fc < fd) {
+            a = c
+            c = d
+            fc = fd
+            d = a + GOLDEN * (b - a)
+            fd = evalAt(d, k).upper
+          } else {
+            b = d
+            d = c
+            fd = fc
+            c = b - GOLDEN * (b - a)
+            fc = evalAt(c, k).upper
+          }
+        }
+        maxK = Math.max(maxK, fc, fd)
+        refinedUpper = true
+      }
+      const prevL = vals[i - 1]!.lower
+      const curL = vals[i]!.lower
+      const nextL = vals[i + 1]!.lower
+      if (
+        curL <= prevL + 1e-12 &&
+        curL <= nextL + 1e-12 &&
+        (Math.abs(curL - prevL) > 1e-15 || Math.abs(curL - nextL) > 1e-15)
+      ) {
+        let a = samples[i - 1]!,
+          b = samples[i + 1]!
+        let c = b - GOLDEN * (b - a),
+          d = a + GOLDEN * (b - a)
+        let fc = evalAt(c, k).lower,
+          fd = evalAt(d, k).lower
+        for (let iter = 0; iter < 28; iter++) {
+          if (fc > fd) {
+            a = c
+            c = d
+            fc = fd
+            d = a + GOLDEN * (b - a)
+            fd = evalAt(d, k).lower
+          } else {
+            b = d
+            d = c
+            fd = fc
+            c = b - GOLDEN * (b - a)
+            fc = evalAt(c, k).lower
+          }
+        }
+        minK = Math.min(minK, fc, fd)
+        refinedLower = true
+      }
+    }
+    min[k] = refinedLower ? minK - 1e-12 : minK
+    max[k] = refinedUpper ? maxK + 1e-12 : maxK
+  }
+  return boundsOf([min, max])
+}
 /** Axis-aligned bounds of a box swept by a hinge over [from, to] radians. */
 export function sweptHingeBounds(box: Bounds, origin: Vec3, axis: Vec3, from: number, to: number) {
   return sweptPointsBounds(boxCorners(box.min, box.max), origin, axis, from, to)

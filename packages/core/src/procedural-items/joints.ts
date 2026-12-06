@@ -11,6 +11,7 @@ import {
   poseDirection,
   posePoint,
   rotateVector,
+  sweptEllipsoidBounds,
   sweptHingeBounds,
   sweptPointsBounds,
 } from './spatial'
@@ -258,9 +259,15 @@ export function jointReach(
   },
 ): { motion: EvaluatedMotion; bounds: Bounds }[] {
   const targetYaw = options?.yaw ?? 0
+  const useExactSweep = Boolean(options?.shapePoints) || targetYaw !== 0
   const ownDesign = new Map<string, Vec3[]>()
+  const ownEllipsoids = new Map<string, EvaluatedShape[]>()
   for (const shape of shapes) {
     if (!shape.motionGroup) continue
+    if (useExactSweep && shape.primitive === 'ellipsoid') {
+      ownEllipsoids.set(shape.motionGroup, [...(ownEllipsoids.get(shape.motionGroup) ?? []), shape])
+      continue
+    }
     const pts = options?.shapePoints
       ? [...options.shapePoints(shape)]
       : (() => {
@@ -280,29 +287,55 @@ export function jointReach(
       const yawVec = (v: Vec3): Vec3 => (frameYaw === 0 ? v : rotateVector(v, [0, frameYaw, 0]))
       const childYaw = motion.kind === 'slide' ? frameYaw : 0
       const points = (ownDesign.get(motion.id) ?? []).map(yawVec)
+      const ellipsoids = ownEllipsoids.get(motion.id) ?? []
       for (const child of motions)
         if (child.parent === motion.id) {
           const b = reach(child, childYaw, active)
           if (b) {
             const childPts =
-              options?.shapePoints || frameYaw !== 0 ? boxCorners(b.min, b.max) : [b.min, b.max]
+              useExactSweep || frameYaw !== 0 ? boxCorners(b.min, b.max) : [b.min, b.max]
             points.push(...(childYaw === frameYaw ? childPts : childPts.map(yawVec)))
           }
         }
-      if (!points.length) return null
+      if (!points.length && !ellipsoids.length) return null
       const pivot = yawVec(motion.pivot)
       const axis = yawVec(motionAxis(motion))
       const travel = [0, motion.amount, ...(motion.range ?? [])]
       const [from, to] = [Math.min(...travel), Math.max(...travel)]
-      if (options?.shapePoints || frameYaw !== 0) {
-        if (motion.kind === 'slide') {
-          return boundsOf(
-            [from, to].flatMap((d) => points.map((c) => c.map((v, k) => v + axis[k]! * d) as Vec3)),
-          )
+      if (useExactSweep || frameYaw !== 0) {
+        const boundPoints: Vec3[] = []
+        if (points.length) {
+          const ptBounds =
+            motion.kind === 'slide'
+              ? boundsOf(
+                  [from, to].flatMap((d) =>
+                    points.map((c) => c.map((v, k) => v + axis[k]! * d) as Vec3),
+                  ),
+                )
+              : motion.kind === 'spin'
+                ? sweptPointsBounds(points, pivot, axis, 0, 2 * Math.PI)
+                : sweptPointsBounds(points, pivot, axis, from, to)
+          boundPoints.push(ptBounds.min, ptBounds.max)
         }
-        return motion.kind === 'spin'
-          ? sweptPointsBounds(points, pivot, axis, 0, 2 * Math.PI)
-          : sweptPointsBounds(points, pivot, axis, from, to)
+        for (const el of ellipsoids) {
+          const center = yawVec(el.position)
+          const semiAxes: [Vec3, Vec3, Vec3] = [
+            yawVec(rotateVector([el.size[0] / 2, 0, 0], el.rotation)),
+            yawVec(rotateVector([0, el.size[1] / 2, 0], el.rotation)),
+            yawVec(rotateVector([0, 0, el.size[2] / 2], el.rotation)),
+          ]
+          const elBounds = sweptEllipsoidBounds(
+            center,
+            semiAxes,
+            motion.kind,
+            pivot,
+            axis,
+            from,
+            to,
+          )
+          boundPoints.push(elBounds.min, elBounds.max)
+        }
+        return boundsOf(boundPoints)
       }
       const box = boundsOf(points)
       if (motion.kind === 'slide') {

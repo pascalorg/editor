@@ -637,33 +637,10 @@ function shapeFootprint(shape: EvaluatedShape): Vec3[] {
   })
 }
 
-/** Oriented hull points of one evaluated shape in the design frame (surface vertices for round primitives, box corners otherwise). */
+/** Conservative outer hull points of one evaluated shape in the design frame (rim vertices for cylinder/revolve, oriented bounding-box corners otherwise). */
 export function shapeReachPoints(shape: EvaluatedShape): Vec3[] {
   if (shape.primitive === 'revolve' && !shape.profile?.length) {
     return shapeCorners(shape.size, shape.position, shape.rotation)
-  }
-  if (shape.primitive === 'ellipsoid') {
-    const f = frame(shape.position, shape.rotation)
-    const [rx, ry, rz] = shape.size.map((v) => v / 2) as Vec3
-    const pts: Vec3[] = [transformPoint(f, [0, -ry, 0]), transformPoint(f, [0, ry, 0])]
-    const latBands = 5
-    const lonSteps = 24
-    for (let latIdx = -latBands; latIdx <= latBands; latIdx++) {
-      const phi = (latIdx * Math.PI) / (2 * (latBands + 1))
-      const cosPhi = Math.cos(phi)
-      const sinPhi = Math.sin(phi)
-      for (let lonIdx = 0; lonIdx < lonSteps; lonIdx++) {
-        const theta = (2 * Math.PI * lonIdx) / lonSteps
-        pts.push(
-          transformPoint(f, [
-            rx * cosPhi * Math.cos(theta),
-            ry * sinPhi,
-            rz * cosPhi * Math.sin(theta),
-          ]),
-        )
-      }
-    }
-    return pts
   }
   return shapeFootprint(shape)
 }

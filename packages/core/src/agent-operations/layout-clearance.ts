@@ -13,7 +13,7 @@ import { floorFinishTopAt } from '../lib/floor-script'
 import { selectSlabSupportForItem } from '../lib/item-slab-support'
 import { getRenderableSlabPolygon } from '../lib/slab-polygon'
 import { levelBaseElevationAt } from '../lib/terrain-support-query'
-import { jointReach } from '../procedural-items/joints'
+import { jointReach, partMoves } from '../procedural-items/joints'
 import type { ProceduralItemNode } from '../procedural-items/node'
 import { proceduralFootprint } from '../procedural-items/node-frames'
 import {
@@ -211,8 +211,20 @@ function cachedEvaluateProcedural(
 }
 
 function recordFromNodes(nodes: readonly AnyNode[]): Record<string, AnyNode> {
+  const parentOf = new Map<string, string>()
+  for (const node of nodes) {
+    if (!('children' in node) || !Array.isArray(node.children)) continue
+    for (const child of node.children as unknown[]) {
+      const childId = typeof child === 'string' ? child : (child as { id?: unknown } | null)?.id
+      if (typeof childId === 'string' && !parentOf.has(childId)) parentOf.set(childId, node.id)
+    }
+  }
   const out: Record<string, AnyNode> = Object.create(null)
-  for (const node of nodes) out[node.id] = node
+  for (const node of nodes) {
+    const inferredParent = parentOf.get(node.id)
+    out[node.id] =
+      !node.parentId && inferredParent ? ({ ...node, parentId: inferredParent } as AnyNode) : node
+  }
   return out
 }
 
@@ -230,8 +242,8 @@ export function collectOccupiedFootprints(
   },
 ): OccupiedFootprint[] {
   const list = [...nodes]
-  const byId = new Map<string, AnyNode>(list.map((n) => [n.id, n]))
   const nodesRecord = options?.nodesRecord ?? recordFromNodes(list)
+  const byId = new Map<string, AnyNode>(list.map((n) => [n.id, ownNode(nodesRecord, n.id) ?? n]))
   const evalCache = options?.evalCache ?? new Map<string, Evaluation | null>()
   const frameCache = options?.frameCache ?? new Map<string, Frame>()
   const sweptCache = options?.sweptCache ?? new Map<string, SweptProceduralBounds | null>()
@@ -347,37 +359,46 @@ type LevelSlabSupportCacheEntry = {
   polygonsBySlabId: Map<string, ReturnType<typeof getRenderableSlabPolygon>>
 }
 
-const levelSlabSupportCache = new WeakMap<
-  Record<string, AnyNode>,
-  Map<string, LevelSlabSupportCacheEntry>
->()
+type LevelSlabSupportSceneCache = {
+  byLevel: Map<string, LevelSlabSupportCacheEntry>
+  slabsByLevel: Map<string, Extract<AnyNode, { type: 'slab' }>[]>
+  wallsByLevel: Map<string, Extract<AnyNode, { type: 'wall' }>[]>
+}
+
+const levelSlabSupportCache = new WeakMap<Record<string, AnyNode>, LevelSlabSupportSceneCache>()
 
 function getLevelSlabSupportCacheEntry(
   nodes: Record<string, AnyNode>,
   levelId: string,
 ): LevelSlabSupportCacheEntry {
-  let byLevel = levelSlabSupportCache.get(nodes)
-  if (!byLevel) {
-    byLevel = new Map()
-    levelSlabSupportCache.set(nodes, byLevel)
-  }
-  const existing = byLevel.get(levelId)
-  if (existing) return existing
-  const list = queryNodes(nodes, { type: ['slab', 'wall'] })
-  const slabs = list
-    .filter(
-      (other): other is Extract<AnyNode, { type: 'slab' }> =>
-        other.type === 'slab' && other.parentId === levelId,
-    )
-    .map((slab) => liftedManualSlab(nodes, slab))
-  const walls = list.filter((other): other is Extract<AnyNode, { type: 'wall' }> => {
-    if (other.type !== 'wall') return false
-    let parent = ownNode(nodes, other.parentId)
-    for (let depth = 0; parent && parent.type !== 'level' && depth < 16; depth++) {
-      parent = ownNode(nodes, parent.parentId)
+  let sceneCache = levelSlabSupportCache.get(nodes)
+  if (!sceneCache) {
+    const slabsByLevel = new Map<string, Extract<AnyNode, { type: 'slab' }>[]>()
+    const wallsByLevel = new Map<string, Extract<AnyNode, { type: 'wall' }>[]>()
+    for (const item of queryNodes(nodes, { type: ['slab', 'wall'] })) {
+      if (item.type === 'slab' && item.parentId) {
+        const group = slabsByLevel.get(item.parentId) ?? []
+        group.push(liftedManualSlab(nodes, item))
+        slabsByLevel.set(item.parentId, group)
+      } else if (item.type === 'wall') {
+        let parent = ownNode(nodes, item.parentId)
+        for (let depth = 0; parent && parent.type !== 'level' && depth < 16; depth++) {
+          parent = ownNode(nodes, parent.parentId)
+        }
+        if (parent?.type === 'level') {
+          const group = wallsByLevel.get(parent.id) ?? []
+          group.push(item)
+          wallsByLevel.set(parent.id, group)
+        }
+      }
     }
-    return parent?.type === 'level' && parent.id === levelId
-  })
+    sceneCache = { byLevel: new Map(), slabsByLevel, wallsByLevel }
+    levelSlabSupportCache.set(nodes, sceneCache)
+  }
+  const existing = sceneCache.byLevel.get(levelId)
+  if (existing) return existing
+  const slabs = sceneCache.slabsByLevel.get(levelId) ?? []
+  const walls = sceneCache.wallsByLevel.get(levelId) ?? []
   const polygonsBySlabId = new Map<string, ReturnType<typeof getRenderableSlabPolygon>>()
   for (const slab of slabs) {
     polygonsBySlabId.set(
@@ -389,7 +410,7 @@ function getLevelSlabSupportCacheEntry(
     )
   }
   const entry: LevelSlabSupportCacheEntry = { slabs, polygonsBySlabId }
-  byLevel.set(levelId, entry)
+  sceneCache.byLevel.set(levelId, entry)
   return entry
 }
 
@@ -446,6 +467,7 @@ function hasItemHostRef(node: ItemNode): boolean {
 function resolveHostChainBaseElevation(
   root: ItemNode | ProceduralItemNode,
   nodes: Record<string, AnyNode>,
+  evalCache?: Map<string, Evaluation | null>,
 ): { levelId: string; baseY: number } | undefined {
   const rootParent = ownNode(nodes, root.parentId)
   if (rootParent?.type === 'level' && finiteNumbers(rootParent)) {
@@ -468,6 +490,7 @@ function resolveHostChainBaseElevation(
   if (
     root.type === 'procedural-item' &&
     !root.wallId &&
+    planarRotation(root.rotation) &&
     root.recipe?.mounting?.attachTo === 'ceiling' &&
     rootParent?.type === 'ceiling' &&
     rootParent.parentId
@@ -477,7 +500,12 @@ function resolveHostChainBaseElevation(
       return undefined
     }
     try {
-      evaluateRecipe(root.recipe, root.parameters)
+      const evaluated = evalCache
+        ? cachedEvaluateProcedural(root, evalCache)
+        : evaluateRecipe(root.recipe, root.parameters)
+      if (!evaluated?.surfaces.some((s) => s.id === root.recipe?.mounting?.reference)) {
+        return undefined
+      }
       const baseY = resolveCeilingHeight(rootParent, nodes) - CEILING_DRAW_OFFSET
       return Number.isFinite(baseY) ? { levelId: level.id, baseY } : undefined
     } catch {
@@ -998,6 +1026,8 @@ function namedAttachmentSupportContext(
   if (!finiteContext) return undefined
   const evaluated = cachedEvaluateProcedural(host, evalCache)
   if (!evaluated) return undefined
+  const rawSurface = host.recipe?.surfaces?.find((entry) => entry.id === surfaceId)
+  if (rawSurface?.part && partMoves(host.recipe, rawSurface.part)) return undefined
   const surface = evaluated.surfaces.find((entry) => entry.id === surfaceId)
   if (!surface || !finiteVec3(surface.position)) return undefined
   if (
@@ -1040,9 +1070,15 @@ function resolveCachedHostShapeEntries(
     let bounds = shapeBounds(shape)
     let sweptMotion = false
     if (shape.motionGroup) {
+      if (!evaluated.motions.some((m) => m.id === shape.motionGroup)) {
+        cache.set(hostId, null)
+        return null
+      }
       let swept: ReturnType<typeof jointReach>
       try {
-        swept = jointReach(evaluated.motions, [shape], shapeBounds)
+        swept = jointReach(evaluated.motions, [shape], shapeBounds, {
+          shapePoints: shapeReachPoints,
+        })
       } catch {
         cache.set(hostId, null)
         return null
@@ -1292,12 +1328,17 @@ export function findItemItemCollisions(args: {
         if (!corners.every((corner) => corner.every(Number.isFinite))) return false
         const hull = convexHull2D(corners)
         if (hull.length < 3) return false
-        const aabb: PlanAabb = {
-          minX: Math.min(...hull.map(([x]) => x)),
-          maxX: Math.max(...hull.map(([x]) => x)),
-          minZ: Math.min(...hull.map(([, z]) => z)),
-          maxZ: Math.max(...hull.map(([, z]) => z)),
+        let minX = Number.POSITIVE_INFINITY
+        let maxX = Number.NEGATIVE_INFINITY
+        let minZ = Number.POSITIVE_INFINITY
+        let maxZ = Number.NEGATIVE_INFINITY
+        for (const [hx, hz] of hull) {
+          if (hx < minX) minX = hx
+          if (hx > maxX) maxX = hx
+          if (hz < minZ) minZ = hz
+          if (hz > maxZ) maxZ = hz
         }
+        const aabb: PlanAabb = { minX, maxX, minZ, maxZ }
         const yMin = origin ? origin.originY + localMinY : Number.NaN
         const yMax = origin ? origin.originY + localMaxY : Number.NaN
         const y: ItemVerticalInterval | undefined =
@@ -1313,6 +1354,12 @@ export function findItemItemCollisions(args: {
         return true
       }
 
+      const cos = Math.cos(yaw)
+      const sin = Math.sin(yaw)
+      const placeLocal = (lx: number, lz: number): Vec2 => [
+        px + lx * cos + lz * sin,
+        pz - lx * sin + lz * cos,
+      ]
       const staticShapes = evaluated.shapes.filter((shape) => !shape.motionGroup)
       if (staticShapes.length > 0) {
         let sMinY = Number.POSITIVE_INFINITY
@@ -1323,9 +1370,35 @@ export function findItemItemCollisions(args: {
           if (!finiteVec3(b.min) || !finiteVec3(b.max)) return null
           sMinY = Math.min(sMinY, b.min[1])
           sMaxY = Math.max(sMaxY, b.max[1])
-          for (const pt of shapeReachPoints(shape)) {
-            const rotated = yawVec(pt)
-            staticCorners.push([px + rotated[0], pz + rotated[2]])
+          if (shape.primitive === 'ellipsoid') {
+            const minX = px + b.min[0]
+            const maxX = px + b.max[0]
+            const minZ = pz + b.min[2]
+            const maxZ = pz + b.max[2]
+            const worldBox: Vec2[] = [
+              [minX, minZ],
+              [maxX, minZ],
+              [maxX, maxZ],
+              [minX, maxZ],
+            ]
+            if (yaw === 0) {
+              staticCorners.push(...worldBox)
+            } else {
+              const localB = shapeBoundsAtYaw(shape, 0)
+              const oriented: Vec2[] = [
+                placeLocal(localB.min[0], localB.min[2]),
+                placeLocal(localB.max[0], localB.min[2]),
+                placeLocal(localB.max[0], localB.max[2]),
+                placeLocal(localB.min[0], localB.max[2]),
+              ]
+              const clipped = clipPolygonToAabb(oriented, minX, maxX, minZ, maxZ)
+              staticCorners.push(...(clipped.length >= 3 ? clipped : worldBox))
+            }
+          } else {
+            for (const pt of shapeReachPoints(shape)) {
+              const rotated = yawVec(pt)
+              staticCorners.push([px + rotated[0], pz + rotated[2]])
+            }
           }
         }
         if (sMinY > sMaxY || !pushPiece(staticCorners, sMinY, sMaxY)) return null
@@ -1338,12 +1411,6 @@ export function findItemItemCollisions(args: {
         group.push(shape)
         shapesByGroup.set(shape.motionGroup, group)
       }
-      const cos = Math.cos(yaw)
-      const sin = Math.sin(yaw)
-      const placeLocal = (lx: number, lz: number): Vec2 => [
-        px + lx * cos + lz * sin,
-        pz - lx * sin + lz * cos,
-      ]
       for (const groupShapes of shapesByGroup.values()) {
         const mMin: [number, number, number] = [
           Number.POSITIVE_INFINITY,
@@ -1449,12 +1516,11 @@ export function findItemItemCollisions(args: {
   }
   const sweptBoxSolids = new Map<string, readonly ItemSolid[] | null>()
   const sweptBoxSolid = (id: string, requireFiniteHeight = false): readonly ItemSolid[] | null => {
+    if (requireFiniteHeight && !heights.get(id)) return null
     const pieces = proceduralPieces(id)
     if (pieces) {
-      if (requireFiniteHeight && !heights.get(id)) return null
       return pieces.solids
     }
-    if (requireFiniteHeight && !heights.get(id)) return null
     if (sweptBoxSolids.has(id)) return sweptBoxSolids.get(id) ?? null
     const compute = (): readonly ItemSolid[] | null => {
       const node = ownNode(nodes, id)
@@ -1788,6 +1854,7 @@ export const PLACEMENT_INSETS_M = [0, 0.25, 0.5, 0.75]
  * every 0.4 m (0, -0.4, 0.4, … when the range holds 0).
  */
 export function lateralSteps(min: number, max: number): number[] {
+  if (!Number.isFinite(min) || !Number.isFinite(max) || min > max) return []
   const nearest = Math.min(Math.max(0, min), max)
   const steps = [nearest]
   for (let k = Math.ceil(min / 0.4 - 1e-9); k * 0.4 <= max + 1e-9; k++)
@@ -1931,6 +1998,12 @@ const cross = (o: Vec2, p: Vec2, q: Vec2) =>
 
 /** The shortest distance from a footprint box to a wall's centre line (0 when the line passes through it). */
 function boxToSegment(box: PlanAabb, a: Vec2, b: Vec2) {
+  if (
+    (a[0] >= box.minX && a[0] <= box.maxX && a[1] >= box.minZ && a[1] <= box.maxZ) ||
+    (b[0] >= box.minX && b[0] <= box.maxX && b[1] >= box.minZ && b[1] <= box.maxZ)
+  ) {
+    return 0
+  }
   const corners: Vec2[] = [
     [box.minX, box.minZ],
     [box.maxX, box.minZ],
@@ -1966,7 +2039,7 @@ export function wallFacesOn(
 ): WallFace[] {
   const walls: WallFace[] = []
   for (const node of nodes) {
-    if (resolveNodeLevelId(node.id, byId) !== levelId) continue
+    if (levelId !== undefined && resolveNodeLevelId(node.id, byId) !== levelId) continue
     if (node.type === 'wall')
       walls.push({
         a: [node.start[0], node.start[1]],
@@ -1979,10 +2052,12 @@ export function wallFacesOn(
 
 /** How far a footprint stands from the nearest wall's face (m); Infinity with no wall. */
 export function gapToWalls(box: PlanAabb, walls: readonly WallFace[]): number {
-  return Math.min(
-    Number.POSITIVE_INFINITY,
-    ...walls.map((wall) => Math.max(0, boxToSegment(box, wall.a, wall.b) - wall.halfThickness)),
-  )
+  let minGap = Number.POSITIVE_INFINITY
+  for (const wall of walls) {
+    const gap = Math.max(0, boxToSegment(box, wall.a, wall.b) - wall.halfThickness)
+    if (gap < minGap) minGap = gap
+  }
+  return minGap
 }
 
 /**
@@ -1998,43 +2073,70 @@ export function findItemsMidRoom(args: { nodes: Iterable<AnyNode>; levelId?: str
 }[] {
   const list = [...args.nodes]
   const byId = new Map<string, AnyNode>(list.map((node) => [node.id, node]))
-  const walls = wallFacesOn(list, args.levelId, byId)
-  const zones = list.filter(
-    (node): node is Extract<AnyNode, { type: 'zone' }> =>
-      node.type === 'zone' && resolveNodeLevelId(node.id, byId) === args.levelId,
-  )
-  if (walls.length === 0 || zones.length === 0) return []
+  const targetLevels: (string | null)[] =
+    args.levelId !== undefined
+      ? [args.levelId]
+      : [...new Set(list.map((node) => resolveNodeLevelId(node.id, byId)))]
 
-  const found: { id: string; message: string }[] = []
   // Mid-room placement advice measures the resting carcass footprint rather than animated drawer/door sweeps.
-  for (const footprint of collectOccupiedFootprints(list, {
+  const allFootprints = collectOccupiedFootprints(list, {
     floorOnly: true,
     includeMotionReach: false,
     ...(args.levelId === undefined ? {} : { levelId: args.levelId }),
-  })) {
-    const node = byId.get(footprint.id)
-    if (!node || (node.type !== 'item' && node.type !== 'procedural-item')) continue
-    const word =
-      node.type === 'item'
-        ? wallBoundWord(node.asset)
-        : wallBoundWord({
-            id: node.recipe?.name ?? node.id,
-            name: node.name ?? node.recipe?.name,
-          })
-    if (!word) continue
-    const centre: Vec2 = [
-      (footprint.aabb.minX + footprint.aabb.maxX) / 2,
-      (footprint.aabb.minZ + footprint.aabb.maxZ) / 2,
-    ]
-    const room = zones.find((zone) => pointInPolygon(centre, zone.polygon as Vec2[], true))
-    if (!room) continue
-    const gap = gapToWalls(footprint.aabb, walls)
-    if (gap <= MID_ROOM_DISTANCE_M) continue
-    const fallbackLabel = node.type === 'item' ? node.asset.id : (node.recipe?.name ?? node.id)
-    found.push({
-      id: node.id,
-      message: `${footprint.name ?? fallbackLabel} (${node.id}) stands in the middle of ${room.name || room.id}, ${gap.toFixed(1)} m from the nearest wall: a ${word} belongs against a wall (place_in_room puts it there).`,
-    })
+  })
+  const footprintsByLevel = new Map<string | null, OccupiedFootprint[]>()
+  for (const fp of allFootprints) {
+    const key = fp.levelId ?? null
+    const group = footprintsByLevel.get(key) ?? []
+    group.push(fp)
+    footprintsByLevel.set(key, group)
+  }
+
+  const found: { id: string; message: string }[] = []
+  for (const targetLevel of targetLevels) {
+    const levelFootprints = footprintsByLevel.get(targetLevel)
+    if (!levelFootprints?.length) continue
+    const walls: WallFace[] = []
+    const zones: Extract<AnyNode, { type: 'zone' }>[] = []
+    for (const node of list) {
+      if (resolveNodeLevelId(node.id, byId) !== targetLevel) continue
+      if (node.type === 'wall') {
+        walls.push({
+          a: [node.start[0], node.start[1]],
+          b: [node.end[0], node.end[1]],
+          halfThickness: (node.thickness ?? DEFAULT_WALL_THICKNESS_M) / 2,
+        })
+      } else if (node.type === 'zone') {
+        zones.push(node)
+      }
+    }
+    if (walls.length === 0 || zones.length === 0) continue
+
+    for (const footprint of levelFootprints) {
+      const node = byId.get(footprint.id)
+      if (!node || (node.type !== 'item' && node.type !== 'procedural-item')) continue
+      const word =
+        node.type === 'item'
+          ? wallBoundWord(node.asset)
+          : wallBoundWord({
+              id: node.recipe?.name ?? node.id,
+              name: node.name ?? node.recipe?.name,
+            })
+      if (!word) continue
+      const centre: Vec2 = [
+        (footprint.aabb.minX + footprint.aabb.maxX) / 2,
+        (footprint.aabb.minZ + footprint.aabb.maxZ) / 2,
+      ]
+      const room = zones.find((zone) => pointInPolygon(centre, zone.polygon as Vec2[], true))
+      if (!room) continue
+      const gap = gapToWalls(footprint.aabb, walls)
+      if (gap <= MID_ROOM_DISTANCE_M) continue
+      const fallbackLabel = node.type === 'item' ? node.asset.id : (node.recipe?.name ?? node.id)
+      found.push({
+        id: node.id,
+        message: `${footprint.name ?? fallbackLabel} (${node.id}) stands in the middle of ${room.name || room.id}, ${gap.toFixed(1)} m from the nearest wall: a ${word} belongs against a wall (place_in_room puts it there).`,
+      })
+    }
   }
   return found
 }

@@ -152,21 +152,29 @@ export function resolveNodeLevelId(nodeId: string, byId: Map<string, AnyNode>): 
   return null
 }
 
+const childrenParentCache = new WeakMap<Map<string, AnyNode>, Map<string, AnyNode>>()
+
 function findParentByChildren(nodeId: string, byId: Map<string, AnyNode>): AnyNode | undefined {
-  for (const candidate of byId.values()) {
-    if (!('children' in candidate) || !Array.isArray(candidate.children)) continue
-    const containsNode = (candidate.children as unknown[]).some((child) => {
-      if (typeof child === 'string') return child === nodeId
-      return (
-        child !== null &&
-        typeof child === 'object' &&
-        'id' in child &&
-        (child as { id?: unknown }).id === nodeId
-      )
-    })
-    if (containsNode) return candidate
+  let parentByChild = childrenParentCache.get(byId)
+  if (!parentByChild) {
+    parentByChild = new Map()
+    for (const candidate of byId.values()) {
+      if (!('children' in candidate) || !Array.isArray(candidate.children)) continue
+      for (const child of candidate.children as unknown[]) {
+        const childId =
+          typeof child === 'string'
+            ? child
+            : child !== null && typeof child === 'object' && 'id' in child
+              ? (child as { id?: unknown }).id
+              : undefined
+        if (typeof childId === 'string' && !parentByChild.has(childId)) {
+          parentByChild.set(childId, candidate)
+        }
+      }
+    }
+    childrenParentCache.set(byId, parentByChild)
   }
-  return undefined
+  return parentByChild.get(nodeId)
 }
 
 /**
@@ -235,23 +243,25 @@ export function itemNodePlanCorners(node: Extract<AnyNode, { type: 'item' }>): V
     node.position[0] + lx * Math.cos(yaw) + lz * Math.sin(yaw),
     node.position[2] - lx * Math.sin(yaw) + lz * Math.cos(yaw),
   ]
+  const nodeScale = Array.isArray(node.scale) ? node.scale : [1, 1, 1]
+  const sx = nodeScale[0] ?? 1
+  const sz = nodeScale[2] ?? 1
   const bounds = node.source?.manifest?.bounds
   if (!bounds) {
     const [width, , depth] = node.asset.dimensions
     return [-width / 2, width / 2].flatMap((x) =>
-      [-depth / 2, depth / 2].map((z) => place(x * node.scale[0], z * node.scale[2])),
+      [-depth / 2, depth / 2].map((z) => place(x * sx, z * sz)),
     )
   }
   const assetScale = node.asset.scale ?? [1, 1, 1]
+  const assetRotation = node.asset.rotation ?? [0, 0, 0]
+  const assetOffset = node.asset.offset ?? [0, 0, 0]
   return boxCorners(bounds.min, bounds.max).map((point) => {
     const [x, , z] = rotateVector(
-      point.map((value, axis) => value * assetScale[axis]!) as Vec3,
-      node.asset.rotation,
+      point.map((value, axis) => value * (assetScale[axis] ?? 1)) as Vec3,
+      assetRotation,
     )
-    return place(
-      (x + node.asset.offset[0]) * node.scale[0],
-      (z + node.asset.offset[2]) * node.scale[2],
-    )
+    return place((x + (assetOffset[0] ?? 0)) * sx, (z + (assetOffset[2] ?? 0)) * sz)
   })
 }
 
@@ -578,18 +588,27 @@ export function doorKeepoutFromWall(
 ): DoorKeepout | null {
   const clearDepth = options?.clearDepth ?? DEFAULT_DOOR_CLEAR_DEPTH
   const sidePad = options?.sidePad ?? DEFAULT_DOOR_SIDE_PAD
+  if (!Number.isFinite(clearDepth) || !Number.isFinite(sidePad)) return null
   const length = wallLength(wall)
-  if (length <= 1e-6) return null
+  if (!Number.isFinite(length) || length <= 1e-6) return null
 
   const size = getDoorOpeningSize({
     ...door,
-    width: typeof door.width === 'number' && door.width > 0 ? door.width : 0.9,
-    height: typeof door.height === 'number' && door.height > 0 ? door.height : DEFAULT_DOOR_HEIGHT,
+    width:
+      typeof door.width === 'number' && Number.isFinite(door.width) && door.width > 0
+        ? door.width
+        : 0.9,
+    height:
+      typeof door.height === 'number' && Number.isFinite(door.height) && door.height > 0
+        ? door.height
+        : DEFAULT_DOOR_HEIGHT,
   })
   const width = size.width
-  const localX =
-    (Array.isArray(door.position) ? (door.position[0] ?? length / 2) : length / 2) -
-    size.leafOffsetX * (Math.cos(door.rotation?.[1] ?? 0) >= 0 ? 1 : -1)
+  const rawPosX = Array.isArray(door.position) ? door.position[0] : undefined
+  const posX = typeof rawPosX === 'number' && Number.isFinite(rawPosX) ? rawPosX : length / 2
+  const rawRotY = door.rotation?.[1]
+  const rotY = typeof rawRotY === 'number' && Number.isFinite(rawRotY) ? rawRotY : 0
+  const localX = posX - size.leafOffsetX * (Math.cos(rotY) >= 0 ? 1 : -1)
 
   const [sx, sz] = wall.start
   const [ex, ez] = wall.end
@@ -920,10 +939,11 @@ export function keepoutForPolygonEdge(
     end,
   }
   const length = wallLength(wall)
-  if (length <= 1e-6) return null
+  if (!Number.isFinite(length) || length <= 1e-6) return null
   const width = options?.width ?? 0.9
   const t = options?.t ?? 0.5
-  const localX = Math.min(Math.max(t * length, width / 2), length - width / 2)
+  const localX =
+    length <= width ? length / 2 : Math.min(Math.max(t * length, width / 2), length - width / 2)
   const keepout = doorKeepoutFromWall(
     wall,
     {

@@ -202,7 +202,7 @@ export function registerCheckCollisions(server: McpServer, bridge: SceneOperatio
               category: 'furniture',
               thumbnail: '',
               source: 'library',
-              src: 'asset://supplied-dimensions',
+              src: candidate.source?.uri ?? 'supplied://dimensions',
               dimensions: candidate.dimensions,
               offset: [0, 0, 0],
               rotation: [0, 0, 0],
@@ -237,15 +237,16 @@ export function registerCheckCollisions(server: McpServer, bridge: SceneOperatio
 
       for (const node of scoped) {
         if (!isCollisionTarget(node)) continue
+        const publicId = node === candidateNode ? candidate!.id : node.id
         const name =
           node.type === 'procedural-item'
-            ? (node.name ?? node.recipe?.name ?? node.id)
-            : (node.name ?? node.asset.name ?? node.id)
+            ? node.name || node.recipe?.name || publicId
+            : node.name || node.asset.name || publicId
         const resolvedLevelId =
           node === candidateNode ? candidate!.levelId : bridge.resolveLevelId(node.id)
         if (!resolvedLevelId) {
           skippedItems.push({
-            id: node.id,
+            id: publicId,
             name,
             reason: 'unresolved_level',
           })
@@ -253,7 +254,7 @@ export function registerCheckCollisions(server: McpServer, bridge: SceneOperatio
         }
         if (node.type === 'procedural-item' && node.wallId) {
           skippedItems.push({
-            id: node.id,
+            id: publicId,
             name,
             reason: 'unsupported_attachment',
           })
@@ -263,7 +264,7 @@ export function registerCheckCollisions(server: McpServer, bridge: SceneOperatio
           node === candidateNode ? byId.get(candidate!.levelId) : bridge.getAncestry(node.id)[1]
         if (immediateParent && immediateParent.type !== 'level') {
           skippedItems.push({
-            id: node.id,
+            id: publicId,
             name,
             reason: floorOnly ? 'unsupported_attachment' : 'parent_local_coordinates',
           })
@@ -274,11 +275,11 @@ export function registerCheckCollisions(server: McpServer, bridge: SceneOperatio
             ? inspectProceduralItemPlanFootprint(node, { floorOnly })
             : inspectItemPlanFootprint(node, { floorOnly })
         if (!inspected.ok) {
-          skippedItems.push({ id: node.id, name, reason: inspected.reason })
+          skippedItems.push({ id: publicId, name, reason: inspected.reason })
           continue
         }
         checkedItems.push({
-          id: node === candidateNode ? candidate!.id : node.id,
+          id: publicId,
           name,
           levelId: resolvedLevelId,
           positionMeters: node.position,
@@ -326,7 +327,8 @@ export function registerCheckCollisions(server: McpServer, bridge: SceneOperatio
 
       const payload = {
         status:
-          checkedItems.length === 0 && skippedItems.length > 0
+          (candidateNode !== null && !checkedItemIds.has(candidateNode.id)) ||
+          (checkedItems.length === 0 && skippedItems.length > 0)
             ? ('insufficient_evidence' as const)
             : skippedItems.length > 0
               ? ('partial' as const)

@@ -21,6 +21,7 @@ import { authoredItem } from './__fixtures__/add-object-cases'
 import savedWallScreen from './__fixtures__/wall-screen.json'
 import {
   aabbsOverlap,
+  findBlockedDoors as findBlockedDoorsDirect,
   inspectItemPlanFootprint,
   inspectProceduralItemPlanFootprint,
   itemNodePlanAabb,
@@ -41,11 +42,14 @@ import {
   collectOccupiedFootprints,
   findBlockedDoors,
   findItemItemCollisions,
+  findItemsMidRoom,
   findValidPlacement,
+  gapToWalls,
   generatePlacementCandidates,
   itemHeightsInLevel,
   itemPlanAabb,
   itemSolidsInLevel,
+  lateralSteps,
   layoutIssuesFromScene,
   scriptItemBoundsInLevel,
   scriptItemToLevel,
@@ -4738,8 +4742,176 @@ describe('layout-clearance', () => {
       const globeInspected = inspectProceduralItemPlanFootprint(spinningGlobe)
       expect(globeInspected.ok).toBe(true)
       if (globeInspected.ok) {
-        expect(globeInspected.aabb.maxX).toBeCloseTo(0.4, 4)
+        expect(globeInspected.aabb.maxX).toBeCloseTo(0.4, 6)
       }
+    })
+
+    test('direct door-clearance findBlockedDoors waives high ceiling pendants, hinged ellipsoids use exact support, and mid-room/wall-stub edge cases hold', () => {
+      const level = LevelNode.parse({
+        id: 'level_direct_pendant',
+        name: 'G',
+        level: 0,
+        height: 2.8,
+      })
+      const ceiling = CeilingNode.parse({
+        id: 'ceiling_direct_pendant',
+        parentId: level.id,
+        polygon: [
+          [-4, -4],
+          [4, -4],
+          [4, 4],
+          [-4, 4],
+        ],
+      })
+      const wall = WallNode.parse({
+        id: 'wall_direct_pendant',
+        parentId: level.id,
+        start: [-2, 0],
+        end: [2, 0],
+        thickness: 0.1,
+      })
+      const door = DoorNode.parse({
+        id: 'door_direct_pendant',
+        parentId: wall.id,
+        wallId: wall.id,
+        position: [2, 0, 0],
+        width: 0.9,
+        height: 2.1,
+      })
+      const makePendant = (id: string, dropHeight: number) =>
+        makeProcedural(id, ceiling.id, [0, 0, 0.3], [0, 0, 0], {
+          ...overlapBlockRecipe,
+          version: 2 as const,
+          name: 'Pendant',
+          mounting: { attachTo: 'ceiling' as const, reference: 'canopy' },
+          surfaces: [
+            { id: 'canopy', label: 'Canopy', position: [0, dropHeight, 0], size: [0.2, 0.2] },
+          ],
+          parts: [
+            {
+              id: 'shade',
+              label: 'Shade',
+              count: 1,
+              shapes: [
+                {
+                  id: 'shade_cyl',
+                  primitive: 'cylinder' as const,
+                  slot: 'wood',
+                  size: [0.4, dropHeight, 0.4],
+                  position: [0, dropHeight / 2, 0],
+                },
+              ],
+            },
+          ],
+        })
+      const highPendant = makePendant('procedural-item_direct_high', 0.3) // bottom ≈ 2.495m > 2.05m
+      const lowPendant = makePendant('procedural-item_direct_low', 1.2) // bottom ≈ 1.595m < 2.05m
+      expect(findBlockedDoorsDirect({ nodes: [level, ceiling, wall, door, highPendant] })).toEqual(
+        [],
+      )
+      expect(
+        findBlockedDoorsDirect({ nodes: [level, ceiling, wall, door, lowPendant] }).map(
+          (b) => b.itemId,
+        ),
+      ).toEqual([lowPendant.id])
+
+      // Tilted, hinged non-spherical ellipsoid matches exact analytical support (not under-approximated
+      // by coarse lat/lon polyhedron facets between sample rings).
+      const hingedEllipsoid = makeProcedural(
+        'procedural-item_hinged_ellipsoid',
+        level.id,
+        [0, 0, 0],
+        [0, 0.37, 0],
+        {
+          ...overlapBlockRecipe,
+          version: 1 as const,
+          name: 'Articulated Ellipsoid Lamp',
+          parts: [
+            {
+              id: 'head',
+              label: 'Head',
+              count: 1,
+              motion: {
+                kind: 'hinge' as const,
+                axis: 'y' as const,
+                pivot: [0, 0.6, 0],
+                angle: Math.PI / 2,
+              },
+              shapes: [
+                {
+                  id: 'bulb',
+                  primitive: 'ellipsoid' as const,
+                  slot: 'wood',
+                  position: [0.35, 0.6, 0],
+                  rotation: [0.45, 0.35, -0.25],
+                  size: [0.5, 0.3, 0.2],
+                },
+              ],
+            },
+          ],
+        },
+      )
+      const elInspected = inspectProceduralItemPlanFootprint(hingedEllipsoid)
+      expect(elInspected.ok).toBe(true)
+      if (elInspected.ok) {
+        // Place a tiny probe 0.5 mm inside maxX to prove grazing contact is detected (never missed)
+        const grazingProbe = ItemNode.parse(
+          item(
+            'item_grazing_ellipsoid',
+            [elInspected.aabb.maxX + 0.0495, 0.55, 0],
+            [0.1, 0.2, 0.5],
+            'Probe',
+            0,
+            level.id,
+          ),
+        )
+        expect(
+          findItemItemCollisions({
+            nodes: [level, hingedEllipsoid, grazingProbe],
+            levelId: level.id,
+            gap: 0,
+          }),
+        ).toHaveLength(1)
+      }
+
+      // Short wall nib strictly inside item box reports 0m wall gap, lateralSteps handles invalid
+      // bounds safely, and findItemsMidRoom works when levelId is omitted.
+      expect(
+        gapToWalls({ minX: -1, maxX: 1, minZ: -1, maxZ: 1 }, [
+          { a: [-0.1, 0], b: [0.1, 0], halfThickness: 0.05 },
+        ]),
+      ).toBe(0)
+      expect(lateralSteps(0.5, -0.5)).toEqual([])
+      expect(lateralSteps(Number.NEGATIVE_INFINITY, 1)).toEqual([])
+
+      const roomCorners: [number, number][] = [
+        [0, 0],
+        [5, 0],
+        [5, 4],
+        [0, 4],
+      ]
+      const roomWalls = roomCorners.map((start, idx) =>
+        WallNode.parse({
+          id: `wall_unscoped_${idx}`,
+          parentId: level.id,
+          start,
+          end: roomCorners[(idx + 1) % roomCorners.length]!,
+          thickness: 0.1,
+        }),
+      )
+      const roomZone = ZoneNode.parse({
+        id: 'zone_unscoped',
+        parentId: level.id,
+        name: 'Bedroom',
+        polygon: roomCorners,
+        spaceRole: 'room',
+      })
+      const midBed = ItemNode.parse(
+        item('item_unscoped_bed', [2.5, 0, 2], [1.2, 0.6, 1.2], 'Queen Bed', 0, level.id),
+      )
+      expect(
+        findItemsMidRoom({ nodes: [level, ...roomWalls, roomZone, midBed] }).map((m) => m.id),
+      ).toEqual([midBed.id])
     })
   })
 })
