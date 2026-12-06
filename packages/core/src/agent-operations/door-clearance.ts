@@ -449,7 +449,8 @@ export function proceduralNodePlanCorners(
     pz - lx * sin + lz * cos,
   ]
   const includeMotionReach = options?.includeMotionReach !== false
-  if (includeMotionReach && evaluated.shapes.some((shape) => Boolean(shape.motionGroup))) {
+  const hasMovingShape = evaluated.shapes.some((shape) => Boolean(shape.motionGroup))
+  if (includeMotionReach && hasMovingShape) {
     const swept = sweptEvaluationBoundsAtYaw(evaluated, yaw)
     if (swept) {
       const minX = px + swept.min[0]
@@ -477,6 +478,7 @@ export function proceduralNodePlanCorners(
   }
   const extent =
     includeMotionReach &&
+    !hasMovingShape &&
     evaluated.reach &&
     [...evaluated.reach.min, ...evaluated.reach.max].every(Number.isFinite)
       ? evaluated.reach
@@ -561,13 +563,14 @@ export function inspectProceduralItemPlanFootprint(
 
   const aabb = proceduralNodePlanAabb(node, evaluated)
   if (!aabb) return { ok: false, reason: 'non_finite_dimensions' }
-  const fallbackExtent =
+  const hasMovingShape = evaluated.shapes.some((shape) => Boolean(shape.motionGroup))
+  const staticExtent =
     evaluated.reach && [...evaluated.reach.min, ...evaluated.reach.max].every(Number.isFinite)
       ? evaluated.reach
       : evaluated
-  const extent = evaluated.shapes.some((shape) => Boolean(shape.motionGroup))
-    ? (sweptEvaluationBoundsAtYaw(evaluated, 0) ?? fallbackExtent)
-    : fallbackExtent
+  const extent = hasMovingShape
+    ? (sweptEvaluationBoundsAtYaw(evaluated, 0) ?? evaluated)
+    : staticExtent
   const effectiveDimensions: [number, number, number] = [
     extent.max[0] - extent.min[0],
     extent.max[1] - extent.min[1],
@@ -886,15 +889,12 @@ export function findBlockedDoors(args: {
     if (node.type !== 'item' && node.type !== 'procedural-item') continue
     const itemLevel = resolveNodeLevelId(node.id, byId)
     if (args.levelId && itemLevel !== args.levelId) continue
-    const effectiveParent = node.parentId
-      ? byId.get(node.parentId as never)
-      : findParentByChildren(node.id, byId)
+    const effectiveParent =
+      node.parentId && byId.has(node.parentId as never)
+        ? byId.get(node.parentId as never)
+        : findParentByChildren(node.id, byId)
     // A rug is walked over; a thing on a wall is read by the wall observations.
-    if (
-      node.type === 'procedural-item'
-        ? Boolean(itemLevel && effectiveParent?.id === itemLevel && isFloorUnderlay(node))
-        : Boolean((!effectiveParent || effectiveParent.type === 'level') && isFloorUnderlay(node))
-    ) {
+    if ((!effectiveParent || effectiveParent.type === 'level') && isFloorUnderlay(node)) {
       continue
     }
     if (node.type === 'procedural-item' && node.wallId) continue

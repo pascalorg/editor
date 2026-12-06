@@ -211,6 +211,7 @@ function cachedEvaluateProcedural(
 }
 
 function recordFromNodes(nodes: readonly AnyNode[]): Record<string, AnyNode> {
+  const presentIds = new Set<string>(nodes.map((n) => n.id))
   const parentOf = new Map<string, string>()
   for (const node of nodes) {
     if (!('children' in node) || !Array.isArray(node.children)) continue
@@ -221,9 +222,10 @@ function recordFromNodes(nodes: readonly AnyNode[]): Record<string, AnyNode> {
   }
   const out: Record<string, AnyNode> = Object.create(null)
   for (const node of nodes) {
+    const hasValidParent = Boolean(node.parentId && presentIds.has(node.parentId))
     const inferredParent = parentOf.get(node.id)
     out[node.id] =
-      !node.parentId && inferredParent ? ({ ...node, parentId: inferredParent } as AnyNode) : node
+      !hasValidParent && inferredParent ? ({ ...node, parentId: inferredParent } as AnyNode) : node
   }
   return out
 }

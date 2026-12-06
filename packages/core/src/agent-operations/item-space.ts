@@ -31,9 +31,10 @@ function recordFromMap(byId: Map<string, AnyNode>): NodesRecord {
   }
   const out: Record<string, AnyNode> = Object.create(null)
   for (const [id, node] of byId) {
+    const hasValidParent = Boolean(node.parentId && byId.has(node.parentId))
     const inferredParent = parentOf.get(id)
     out[id] =
-      !node.parentId && inferredParent ? ({ ...node, parentId: inferredParent } as AnyNode) : node
+      !hasValidParent && inferredParent ? ({ ...node, parentId: inferredParent } as AnyNode) : node
   }
   recordFromMapCache.set(byId, out)
   return out
@@ -125,8 +126,9 @@ function resolvePlanLevelPose(
   }
   const baseNodes = options?.nodes ?? recordFromMap(byId)
   const storedSelf = ownFromRecord(baseNodes, node.id)
+  const hasValidStoredParent = Boolean(node.parentId && ownFromRecord(baseNodes, node.parentId))
   const linkedNode: ItemNode | ProceduralItemNode =
-    storedSelf && storedSelf.type === node.type && !node.parentId && storedSelf.parentId
+    storedSelf && storedSelf.type === node.type && !hasValidStoredParent && storedSelf.parentId
       ? ({ ...node, parentId: storedSelf.parentId } as ItemNode | ProceduralItemNode)
       : node
   if (hasDisallowedHost(linkedNode, baseNodes)) return null

@@ -5359,6 +5359,59 @@ describe('layout-clearance', () => {
           ],
         }),
       ).toEqual([])
+
+      // 5. Rejected motion sweeps fall back strictly to resting body bounds (ignoring uncertified
+      // evaluated.reach), and procedural floor rugs waive door checks even when standalone or linked
+      // through level.children with a stale parentId.
+      const axisAlignedCabinet = {
+        ...baseCabinet,
+        position: [0, 0, 0] as [number, number, number],
+        rotation: [0, 0, 0] as [number, number, number],
+      }
+      const brokenWithStaleReach = {
+        ...validEval,
+        motions: [],
+        reach: {
+          min: [-5, 0, -5] as [number, number, number],
+          max: [5, 2, 5] as [number, number, number],
+        },
+      }
+      expect(sweptEvaluationBoundsAtYaw(brokenWithStaleReach, 0)).toBeNull()
+      const restCorners = proceduralNodePlanCorners(axisAlignedCabinet, brokenWithStaleReach)!
+      expect(Math.max(...restCorners.map(([x]) => x))).toBeCloseTo(validEval.max[0], 6)
+      const restInspected = inspectProceduralItemPlanFootprint(axisAlignedCabinet, {
+        evaluated: brokenWithStaleReach,
+      })
+      expect(restInspected.ok).toBe(true)
+      if (restInspected.ok) {
+        expect(restInspected.effectiveDimensions[0]).toBeCloseTo(validEval.dimensions[0], 6)
+      }
+
+      const standaloneProcRug: ProceduralItemNode = { ...staticRug, parentId: null }
+      const standaloneWall = { ...wall, parentId: null }
+      expect(findBlockedDoorsDirect({ nodes: [standaloneWall, door, standaloneProcRug] })).toEqual(
+        [],
+      )
+
+      const staleParentRug: ProceduralItemNode = {
+        ...staticRug,
+        id: 'procedural-item_stale_parent_rug',
+        parentId: 'level_deleted_stale',
+      }
+      const levelWithStaleRugChild = {
+        ...level,
+        children: [staleParentRug.id],
+      }
+      expect(
+        findBlockedDoors({
+          nodes: [levelWithStaleRugChild, wall, door, staleParentRug],
+        }),
+      ).toEqual([])
+      expect(
+        findBlockedDoorsDirect({
+          nodes: [levelWithStaleRugChild, wall, door, staleParentRug],
+        }),
+      ).toEqual([])
     })
   })
 })
