@@ -285,11 +285,14 @@ describe('isolated painting stays inside its object', () => {
     expect(paintIsolationAllowsFloorRegion(room, [2, 2])).toBe(true)
   })
 
-  test('in plan, a hole in an isolated slab is not slab', () => {
+  test('in plan, a hole in an isolated floor plate is not plate', () => {
     const slab = {
       id: 'slab_isolated',
       type: 'slab',
       parentId: LEVEL,
+      boundary: 'auto',
+      zoneIds: ['zone_elsewhere'],
+      elevation: 0,
       polygon: [
         [0, 0],
         [4, 0],

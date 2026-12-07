@@ -2,7 +2,9 @@
 
 import {
   getSceneMaterialIdFromRef,
+  type MessageDescriptor,
   type SceneMaterialId,
+  usePascalI18n,
   useScene,
 } from '@pascal-app/core'
 import {
@@ -59,14 +61,29 @@ export type MaterialPaintPanelProps = {
 
 type PaintTool = 'paint' | 'erase' | 'pick'
 
-const TOOLS: { value: PaintTool; label: string; icon: typeof PaintBucket; hint: string }[] = [
-  { value: 'paint', label: 'Paint', icon: PaintBucket, hint: 'Apply the chosen material' },
-  { value: 'erase', label: 'Erase', icon: Eraser, hint: 'Remove paint from a surface' },
+const TOOLS: {
+  value: PaintTool
+  label: MessageDescriptor
+  icon: typeof PaintBucket
+  hint: MessageDescriptor
+}[] = [
+  {
+    value: 'paint',
+    label: /* i18n */ { id: 'editor.paint.tool.paint', message: 'Paint' },
+    icon: PaintBucket,
+    hint: /* i18n */ { id: 'editor.paint.tool.paintHint', message: 'Apply the chosen material' },
+  },
+  {
+    value: 'erase',
+    label: /* i18n */ { id: 'editor.paint.tool.erase', message: 'Erase' },
+    icon: Eraser,
+    hint: /* i18n */ { id: 'editor.paint.tool.eraseHint', message: 'Remove paint from a surface' },
+  },
   {
     value: 'pick',
-    label: 'Pick',
+    label: /* i18n */ { id: 'editor.paint.tool.pick', message: 'Pick' },
     icon: Pipette,
-    hint: 'Take a material from a surface (or hold Alt / Option)',
+    hint: /* i18n */ { id: 'editor.paint.tool.pickHint', message: 'Take a material from a surface (or hold Alt / Option)' },
   },
 ]
 
@@ -112,24 +129,27 @@ function AreaGlyph({ area }: { area: PaintRegionMode }) {
   )
 }
 
-const AREAS: { value: PaintRegionMode; label: string; hint: string }[] = [
-  { value: 'surface', label: 'Whole', hint: 'Click a wall, floor or ceiling to paint all of it.' },
+const AREAS: { value: PaintRegionMode; label: MessageDescriptor; hint: MessageDescriptor }[] = [
+  {
+    value: 'surface',
+    label: /* i18n */ { id: 'editor.paint.area.whole', message: 'Whole' },
+    hint: /* i18n */ { id: 'editor.paint.area.wholeHint', message: 'Click a wall, floor or ceiling to paint all of it.' },
+  },
   {
     value: 'rectangle',
-    label: 'Rectangle',
-    hint: 'Press on a wall, floor or ceiling and drag to the opposite corner.',
+    label: /* i18n */ { id: 'editor.paint.area.rectangle', message: 'Rectangle' },
+    hint: /* i18n */ { id: 'editor.paint.area.rectangleHint', message: 'Press on a wall, floor or ceiling and drag to the opposite corner.' },
   },
   {
     value: 'polygon',
-    label: 'Shape',
-    hint: 'Click the corners of a shape on a floor or ceiling.',
+    label: /* i18n */ { id: 'editor.paint.area.shape', message: 'Shape' },
+    hint: /* i18n */ { id: 'editor.paint.area.shapeHint', message: 'Click the corners of a shape on a floor or ceiling.' },
   },
 ]
 
-const TOOL_NOTES: Record<'erase' | 'pick', string> = {
-  erase:
-    'Click a painted part of a wall, floor or ceiling to remove it, or a painted surface to reset it to its default.',
-  pick: 'Click any surface to paint with its material. Hold Alt / Option while painting to pick without switching.',
+const TOOL_NOTES: Record<'erase' | 'pick', MessageDescriptor> = {
+  erase: /* i18n */ { id: 'editor.paint.note.erase', message: 'Click a painted part of a wall, floor or ceiling to remove it, or a painted surface to reset it to its default.' },
+  pick: /* i18n */ { id: 'editor.paint.note.pick', message: 'Click any surface to paint with its material. Hold Alt / Option while painting to pick without switching.' },
 }
 
 /** A row of choices in one tray, like the segmented control: the chosen one lifts. */
@@ -196,6 +216,7 @@ function Hint({ children, ...rest }: { children: ReactNode } & Record<`data-${st
  * on; any pick turns it on, so nothing here needs a colour first.
  */
 function PaintModeControl() {
+  const i18n = usePascalI18n()
   const painting = useEditor((s) => s.mode === 'material-paint')
   const mode = usePaintRegionMode((s) => s.mode)
   const drawMode = usePaintRegionMode((s) => s.drawMode)
@@ -225,15 +246,17 @@ function PaintModeControl() {
       onPointerUp={(event) => (event.target as HTMLElement).closest('button')?.blur()}
     >
       <div className="space-y-1.5">
-        <SectionLabel>Tool</SectionLabel>
+        <SectionLabel>
+          {i18n._({ id: 'editor.paint.toolLabel', message: 'Tool' })}
+        </SectionLabel>
         <ChoiceGroup>
           {TOOLS.map(({ value, label, icon: Icon, hint: tooltip }) => (
             <ChoiceButton
               key={value}
-              label={label}
+              label={i18n._(label)}
               onClick={() => select(value === 'paint' ? drawMode : value)}
               selected={tool === value}
-              tooltip={tooltip}
+              tooltip={i18n._(tooltip)}
             >
               <Icon className="size-[18px]" strokeWidth={1.75} />
             </ChoiceButton>
@@ -243,35 +266,53 @@ function PaintModeControl() {
 
       {showAreas ? (
         <div className="space-y-1.5">
-          <SectionLabel>Paint area</SectionLabel>
+          <SectionLabel>
+            {i18n._({ id: 'editor.paint.areaLabel', message: 'Paint area' })}
+          </SectionLabel>
           <ChoiceGroup>
             {AREAS.map(({ value, label, hint: tooltip }) => (
               <ChoiceButton
                 key={value}
-                label={label}
+                label={i18n._(label)}
                 onClick={() => select(value)}
                 selected={area === value}
-                tooltip={tooltip}
+                tooltip={i18n._(tooltip)}
               >
                 <AreaGlyph area={value} />
               </ChoiceButton>
             ))}
           </ChoiceGroup>
-          {hint ? <Hint>{hint}</Hint> : null}
+          {hint ? <Hint>{i18n._(hint)}</Hint> : null}
         </div>
       ) : tool === 'erase' || tool === 'pick' ? (
-        <Hint data-paint-erase-note={tool === 'erase' || undefined}>{TOOL_NOTES[tool]}</Hint>
+        <Hint data-paint-erase-note={tool === 'erase' || undefined}>{i18n._(TOOL_NOTES[tool])}</Hint>
       ) : null}
     </div>
   )
 }
 
-const VIEW_LABELS: Record<PaintIsolationView, string> = {
-  front: 'Front',
-  back: 'Back',
-  left: 'Left',
-  right: 'Right',
-  top: 'Top',
+const VIEW_LABELS: Record<PaintIsolationView, MessageDescriptor> = {
+  front: /* i18n */ { id: 'editor.paint.view.front', message: 'Front' },
+  back: /* i18n */ { id: 'editor.paint.view.back', message: 'Back' },
+  left: /* i18n */ { id: 'editor.paint.view.left', message: 'Left' },
+  right: /* i18n */ { id: 'editor.paint.view.right', message: 'Right' },
+  top: /* i18n */ { id: 'editor.paint.view.top', message: 'Top' },
+}
+
+const VIEW_TOOLTIPS: Record<PaintIsolationView, MessageDescriptor> = {
+  front: /* i18n */ { id: 'editor.paint.view.frontTooltip', message: 'Look at its front' },
+  back: /* i18n */ { id: 'editor.paint.view.backTooltip', message: 'Look at its back' },
+  left: /* i18n */ { id: 'editor.paint.view.leftTooltip', message: 'Look at its left' },
+  right: /* i18n */ { id: 'editor.paint.view.rightTooltip', message: 'Look at its right' },
+  top: /* i18n */ { id: 'editor.paint.view.topTooltip', message: 'Look at its top' },
+}
+
+const VIEW_AGAIN_TOOLTIPS: Record<PaintIsolationView, MessageDescriptor> = {
+  front: /* i18n */ { id: 'editor.paint.view.frontAgainTooltip', message: 'Look at its front again' },
+  back: /* i18n */ { id: 'editor.paint.view.backAgainTooltip', message: 'Look at its back again' },
+  left: /* i18n */ { id: 'editor.paint.view.leftAgainTooltip', message: 'Look at its left again' },
+  right: /* i18n */ { id: 'editor.paint.view.rightAgainTooltip', message: 'Look at its right again' },
+  top: /* i18n */ { id: 'editor.paint.view.topAgainTooltip', message: 'Look at its top again' },
 }
 
 /** Where the camera stands, seen from above: the object, and an arrow from the side it looks at. */
@@ -319,6 +360,7 @@ function ViewGlyph({ view }: { view: PaintIsolationView }) {
  * object go (the camera returns to where it was).
  */
 function IsolationControl() {
+  const i18n = usePascalI18n()
   const painting = useEditor((s) => s.mode === 'material-paint')
   const enabled = usePaintIsolation((s) => s.enabled)
   const targetId = usePaintIsolation((s) => s.targetId)
@@ -352,7 +394,7 @@ function IsolationControl() {
                   label: (
                     <span className="inline-flex items-center gap-1.5" {...hover(['regular'])}>
                       <Layers className="size-3.5" />
-                      Regular painting
+                      {i18n._({ id: 'editor.paint.regularPainting', message: 'Regular painting' })}
                     </span>
                   ),
                 },
@@ -361,7 +403,7 @@ function IsolationControl() {
                   label: (
                     <span className="inline-flex items-center gap-1.5" {...hover(['isolated'])}>
                       <Focus className="size-3.5" />
-                      Isolated painting
+                      {i18n._({ id: 'editor.paint.isolatedPainting', message: 'Isolated painting' })}
                     </span>
                   ),
                 },
@@ -369,7 +411,10 @@ function IsolationControl() {
               value={enabled ? 'isolated' : 'regular'}
             />
             <button
-              aria-label="How the two ways to paint differ"
+              aria-label={i18n._({
+                id: 'editor.paint.isolationHelp',
+                message: 'How the two ways to paint differ',
+              })}
               className="flex size-7 shrink-0 items-center justify-center rounded-full text-muted-foreground transition-colors hover:bg-raised hover:text-foreground"
               type="button"
               {...hover(['regular', 'isolated'])}
@@ -386,9 +431,14 @@ function IsolationControl() {
             <MousePointerClick className="size-4 text-muted-foreground" />
           </div>
           <div className="min-w-0">
-            <div className="font-medium text-[12px]">Click an object</div>
+            <div className="font-medium text-[12px]">
+              {i18n._({ id: 'editor.paint.clickAnObject', message: 'Click an object' })}
+            </div>
             <div className="text-[11px] text-muted-foreground leading-snug">
-              It's shown on its own, square to the camera.
+              {i18n._({
+                id: 'editor.paint.clickAnObjectHint',
+                message: "It's shown on its own, square to the camera.",
+              })}
             </div>
           </div>
         </div>
@@ -401,8 +451,11 @@ function IsolationControl() {
               <Focus className="size-3.5 text-primary" />
             </div>
             <div className="min-w-0 flex-1">
-              <div className="truncate font-medium text-[12.5px]">{targetLabel ?? 'Object'}</div>
-              <div className="text-[10.5px] text-muted-foreground">Isolated · Esc to leave</div>
+              <div className="truncate font-medium text-[12.5px]">{targetLabel ?? i18n._({ id: 'editor.paint.object', message: 'Object' })}
+              </div>
+              <div className="text-[10.5px] text-muted-foreground">
+                {i18n._({ id: 'editor.paint.isolatedEscToLeave', message: 'Isolated · Esc to leave' })}
+              </div>
             </div>
             <Tooltip>
               <TooltipTrigger asChild>
@@ -413,20 +466,24 @@ function IsolationControl() {
                   type="button"
                   variant="outline"
                 >
-                  Change
+                  {i18n._({ id: 'editor.paint.changeObject', message: 'Change' })}
                 </Button>
               </TooltipTrigger>
-              <TooltipContent>Pick another object</TooltipContent>
+              <TooltipContent>
+                {i18n._({ id: 'editor.paint.pickAnotherObject', message: 'Pick another object' })}
+              </TooltipContent>
             </Tooltip>
           </div>
           <div className="flex gap-0.5 rounded-[11px] bg-background/40 p-0.5">
             {PAINT_ISOLATION_VIEWS.map((value) => (
               <ChoiceButton
                 key={value}
-                label={VIEW_LABELS[value]}
+                label={i18n._(VIEW_LABELS[value])}
                 onClick={() => usePaintIsolation.getState().setView(value)}
                 selected={view === value}
-                tooltip={`Look at its ${VIEW_LABELS[value].toLowerCase()}${value === view ? ' again' : ''}`}
+                tooltip={i18n._(
+                  value === view ? VIEW_AGAIN_TOOLTIPS[value] : VIEW_TOOLTIPS[value],
+                )}
               >
                 <ViewGlyph view={value} />
               </ChoiceButton>
@@ -440,6 +497,7 @@ function IsolationControl() {
 
 /** The material a paint click applies: a swatch, its name and where it comes from. */
 function ActiveMaterialCard({ material }: { material: ActivePaintMaterial | null }) {
+  const i18n = usePascalI18n()
   const sceneId = getSceneMaterialIdFromRef(material?.materialPreset)
   const sceneMaterial = useScene((s) =>
     sceneId ? s.materials[sceneId as SceneMaterialId] : undefined,
@@ -462,7 +520,9 @@ function ActiveMaterialCard({ material }: { material: ActivePaintMaterial | null
         ) : null}
       </div>
       <div className="min-w-0 flex-1">
-        <div className="text-[10.5px] text-muted-foreground">Painting with</div>
+        <div className="text-[10.5px] text-muted-foreground">
+          {i18n._({ id: 'editor.paint.paintingWith', message: 'Painting with' })}
+        </div>
         <div className="truncate font-medium text-[12.5px]">{name}</div>
       </div>
       <span className="shrink-0 rounded-full bg-background/60 px-2 py-0.5 text-[10.5px] text-muted-foreground">
@@ -473,6 +533,7 @@ function ActiveMaterialCard({ material }: { material: ActivePaintMaterial | null
 }
 
 export function MaterialPaintPanel({ onCreateMaterialRequest }: MaterialPaintPanelProps) {
+  const i18n = usePascalI18n()
   const painting = useEditor((s) => s.mode === 'material-paint')
   const mode = usePaintRegionMode((s) => s.mode)
   const erasing = painting && mode === 'erase'
@@ -509,12 +570,12 @@ export function MaterialPaintPanel({ onCreateMaterialRequest }: MaterialPaintPan
           <div className="mt-2 shrink-0 space-y-1.5 border-border border-t pt-2">
             <div className="flex items-center justify-between">
               <span className="font-medium text-[11.5px] text-dim-foreground">
-                Scene materials
+                {i18n._({ id: 'editor.paint.sceneMaterials', message: 'Scene materials' })}
               </span>
               <Tooltip>
                 <TooltipTrigger asChild>
                   <Button
-                    aria-label="Add material"
+                    aria-label={i18n._({ id: 'editor.paint.addMaterial', message: 'Add material' })}
                     onClick={createCustomMaterial}
                     size="icon-sm"
                     type="button"
@@ -523,7 +584,9 @@ export function MaterialPaintPanel({ onCreateMaterialRequest }: MaterialPaintPan
                     <Plus />
                   </Button>
                 </TooltipTrigger>
-                <TooltipContent>Add material</TooltipContent>
+                <TooltipContent>
+                  {i18n._({ id: 'editor.paint.addMaterial', message: 'Add material' })}
+                </TooltipContent>
               </Tooltip>
             </div>
             <div className="subtle-scrollbar max-h-56 overflow-y-auto">
@@ -531,7 +594,10 @@ export function MaterialPaintPanel({ onCreateMaterialRequest }: MaterialPaintPan
                 <SceneMaterialList autoEditId={autoEditMaterialId} />
               ) : (
                 <p className="px-0.5 py-1 text-muted-foreground text-xs">
-                  No custom materials yet — add one with +.
+                  {i18n._({
+                    id: 'editor.paint.noCustomMaterials',
+                    message: 'No custom materials yet — add one with +.',
+                  })}
                 </p>
               )}
             </div>

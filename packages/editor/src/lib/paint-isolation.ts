@@ -2,8 +2,11 @@ import {
   type AnyNode,
   type AnyNodeId,
   intersection,
+  isFloorPlate,
   type MultiPolygon,
   pointInPolygon2D,
+  roomFloorElevation,
+  type SlabNode,
   sceneRegistry,
   useScene,
 } from '@pascal-app/core'
@@ -141,10 +144,39 @@ export function isolatedPaintScopes<Scope extends string>(
   })
 }
 
+/** Within this, a plate's top and a room's floor are the same height. */
+const FLOOR_ELEVATION_TOLERANCE = 1e-3
+
+/**
+ * The isolated slab, when it is the surface that draws `room`'s floor regions:
+ * a floor plate of the room's level that carries the room, at the room's floor
+ * height. A hand-drawn slab draws no room finish, and a plate above or below
+ * the room's floor is another surface, so a region painted "on" either would
+ * land on the hidden room and leave the visible slab unchanged.
+ */
+function isolatedRoomPlate(
+  room: { zoneId: string; levelId: string; ceilingId?: string },
+  targetId: AnyNodeId,
+  nodes: Record<string, AnyNode>,
+): SlabNode | null {
+  if (room.ceilingId !== undefined) return null
+  const target = nodes[targetId]
+  if (
+    target?.type !== 'slab' ||
+    target.parentId !== room.levelId ||
+    !isFloorPlate(target) ||
+    target.recessed ||
+    !target.zoneIds?.includes(room.zoneId)
+  )
+    return null
+  const floor = roomFloorElevation(nodes, room.zoneId)
+  return Math.abs(target.elevation - floor) <= FLOOR_ELEVATION_TOLERANCE ? target : null
+}
+
 /**
  * Whether a floor or ceiling region at plan `point` stays inside isolation:
  * its ceiling or room is the isolated object (or under it), or the isolated
- * object is a floor slab of that level covering the point (not one of its
+ * object is the floor plate that draws the room's floor there (not one of its
  * holes). The 3D pointer
  * checks against the rendered surface instead; this is for the plan, where
  * there is no isolated mesh to aim at.
@@ -157,11 +189,9 @@ export function paintIsolationAllowsFloorRegion(
   const { targetId } = usePaintIsolation.getState()
   if (!targetId) return true
   if (paintIsolationContains(room.ceilingId ?? room.zoneId, nodes)) return true
-  const target = nodes[targetId]
+  const target = isolatedRoomPlate(room, targetId, nodes)
   return (
-    room.ceilingId === undefined &&
-    target?.type === 'slab' &&
-    target.parentId === room.levelId &&
+    target !== null &&
     pointInPolygon2D([point[0], point[1]], target.polygon) &&
     // An opening in the slab (a stairwell) is not slab: the draft bounds
     // clip it too, so a gesture may not start there.
@@ -172,7 +202,8 @@ export function paintIsolationAllowsFloorRegion(
 /**
  * Where a floor or ceiling paint draft may reach under isolation: the room's
  * whole clear area when the room or ceiling is what is isolated (or nothing
- * is), only the part an isolated slab covers, and nothing otherwise. The draft
+ * is), only the part an isolated floor plate of the room covers, and nothing
+ * otherwise. The draft
  * keeps this as its bounds, so its preview, snapping and commit all stop at
  * the isolated surface however far the pointer drags.
  */
@@ -182,10 +213,10 @@ export function paintIsolationFloorClear(
 ): MultiPolygon {
   const { targetId } = usePaintIsolation.getState()
   if (!targetId || paintIsolationContains(room.ceilingId ?? room.zoneId, nodes)) return room.clear
-  const target = nodes[targetId]
-  if (room.ceilingId === undefined && target?.type === 'slab' && target.parentId === room.levelId)
-    return intersection(room.clear, { outer: target.polygon, holes: target.holes ?? [] })
-  return []
+  const target = isolatedRoomPlate(room, targetId, nodes)
+  return target
+    ? intersection(room.clear, { outer: target.polygon, holes: target.holes ?? [] })
+    : []
 }
 
 /** Leaving paint mode lets the object go (the camera returns); the choice of mode stays. */

@@ -9,6 +9,7 @@ import {
   initSpaceDetectionSync,
   LevelNode,
   type MultiPolygon,
+  roomFloorElevation,
   useScene,
   ZoneNode,
 } from '@pascal-app/core'
@@ -24,6 +25,7 @@ import {
   floorRegionAxisAngle,
   floorRegionRectangle,
   floorRegionSelfIntersects,
+  SPLIT_SURFACE_MESSAGE,
 } from './floor-region-geometry'
 import {
   cancelFloorRegion,
@@ -313,28 +315,94 @@ describe('floor region draft', () => {
     expect(Math.max(...region!.polygon.map(([x]) => x))).toBeCloseTo(4)
   })
 
-  test('rectangle: under an isolated slab, a drag past it paints only the slab', () => {
-    // The slab covers the room's left half; isolation hides the rest.
-    const slab = {
-      id: 'slab_isolated',
-      type: 'slab',
-      parentId: 'level_floor_region',
-      polygon: [
+  /** A floor plate of the room at its floor height: the surface its regions draw on. */
+  const floorPlate = (
+    id: string,
+    polygon: [number, number][],
+    holes: [number, number][][] = [],
+  ) => ({
+    id,
+    type: 'slab',
+    parentId: 'level_floor_region',
+    polygon,
+    holes,
+    boundary: 'auto',
+    recessed: false,
+    zoneIds: [zone.id],
+    elevation: roomFloorElevation(useScene.getState().nodes, zone.id),
+  })
+  const isolate = (slab: { id: string }) => {
+    useScene.setState((state) => ({ nodes: { ...state.nodes, [slab.id]: slab as never } }))
+    usePaintIsolation.setState({ enabled: true, targetId: slab.id as AnyNodeId })
+  }
+  const drag = (from: [number, number], to: [number, number]) => {
+    pressFloorRegion('rectangle', room, from, OFF, CLOSE)
+    moveFloorRegion(to, OFF, CLOSE)
+    releaseFloorRegion(CLOSE)
+  }
+
+  test('rectangle: under an isolated plate, a drag past it paints only the plate', () => {
+    // The plate covers the room's left half; isolation hides the rest.
+    isolate(
+      floorPlate('slab_isolated', [
         [0, 0],
         [2, 0],
         [2, 3],
         [0, 3],
-      ],
-      holes: [],
-    }
-    useScene.setState((state) => ({ nodes: { ...state.nodes, [slab.id]: slab as never } }))
-    usePaintIsolation.setState({ enabled: true, targetId: slab.id as AnyNodeId })
-    pressFloorRegion('rectangle', room, [1, 1], OFF, CLOSE)
-    moveFloorRegion([3.5, 2.5], OFF, CLOSE)
-    releaseFloorRegion(CLOSE)
+      ]),
+    )
+    drag([1, 1], [3.5, 2.5])
     const [region] = regions()
     expect(Math.max(...region!.polygon.map(([x]) => x))).toBeCloseTo(2)
     expect(area([{ outer: region!.polygon, holes: [] }])).toBeCloseTo(1.5)
+  })
+
+  test('rectangle: a drag around a hole in an isolated plate is refused, not saved whole', () => {
+    // The preview shows the box less the hole; its outer ring alone would paint the hole too.
+    isolate(
+      floorPlate(
+        'slab_holed',
+        [
+          [0, 0],
+          [4, 0],
+          [4, 3],
+          [0, 3],
+        ],
+        [
+          [
+            [1.5, 1],
+            [2.5, 1],
+            [2.5, 2],
+            [1.5, 2],
+          ],
+        ],
+      ),
+    )
+    drag([0.5, 0.5], [3.5, 2.5])
+    expect(regions()).toEqual([])
+    expect(history()).toBe(0)
+    expect(usePaintRegionMode.getState().notice).toBe(SPLIT_SURFACE_MESSAGE)
+    // Beside the hole, the same plate still paints.
+    drag([2.5, 0.5], [3.5, 2.5])
+    expect(regions()).toHaveLength(1)
+  })
+
+  test('rectangle: an isolated hand-drawn slab or a plate at another height paints nothing', () => {
+    const outline: [number, number][] = [
+      [0, 0],
+      [4, 0],
+      [4, 3],
+      [0, 3],
+    ]
+    // A manual slab draws no room finish: the region would land on the hidden room.
+    isolate({ ...floorPlate('slab_manual', outline), boundary: undefined })
+    drag([1, 1], [3, 2])
+    expect(regions()).toEqual([])
+    const plate = floorPlate('slab_raised', outline)
+    isolate({ ...plate, elevation: plate.elevation + 0.5 })
+    drag([1, 1], [3, 2])
+    expect(regions()).toEqual([])
+    expect(history()).toBe(0)
   })
 
   test('rectangle: with an object isolated that is not this floor, nothing is painted', () => {

@@ -4,6 +4,8 @@ import {
   getMaterialSwatch,
   type MaterialCatalogItem,
   type MaterialCategory,
+  type MessageDescriptor,
+  usePascalI18n,
 } from '@pascal-app/core'
 import {
   applyMaterialPresetToMaterials,
@@ -49,20 +51,20 @@ const HDRI_PATHS: Record<PreviewLighting, string> = {
   sunset: '/hdri/venice_sunset_1k.hdr',
 }
 
-const LIGHTING_OPTIONS: { value: PreviewLighting; label: string; icon: typeof Sun }[] = [
-  { value: 'interior', label: 'Interior', icon: Lamp },
-  { value: 'morning', label: 'Morning', icon: Sun },
-  { value: 'sunset', label: 'Sunset', icon: Sunset },
+const LIGHTING_OPTIONS: { value: PreviewLighting; label: MessageDescriptor; icon: typeof Sun }[] = [
+  { value: 'interior', label: /* i18n */ { id: 'editor.materialPreview.lighting.interior', message: 'Interior' }, icon: Lamp },
+  { value: 'morning', label: /* i18n */ { id: 'editor.materialPreview.lighting.morning', message: 'Morning' }, icon: Sun },
+  { value: 'sunset', label: /* i18n */ { id: 'editor.materialPreview.lighting.sunset', message: 'Sunset' }, icon: Sunset },
 ]
 
 /** The slider runs on powers of two, so ×1 sits in the middle and ×0.25 / ×4 at its ends. */
 const SCALE_EXPONENT_RANGE = 2
 
-const SHAPE_OPTIONS: Record<PreviewShape, { label: string; icon: typeof Circle }> = {
-  cloth: { label: 'Cloth', icon: Shirt },
-  sphere: { label: 'Sphere', icon: Circle },
-  cube: { label: 'Cube', icon: Box },
-  cylinder: { label: 'Cylinder', icon: Cylinder },
+const SHAPE_OPTIONS: Record<PreviewShape, { label: MessageDescriptor; icon: typeof Circle }> = {
+  cloth: { label: /* i18n */ { id: 'editor.materialPreview.shape.cloth', message: 'Cloth' }, icon: Shirt },
+  sphere: { label: /* i18n */ { id: 'editor.materialPreview.shape.sphere', message: 'Sphere' }, icon: Circle },
+  cube: { label: /* i18n */ { id: 'editor.materialPreview.shape.cube', message: 'Cube' }, icon: Box },
+  cylinder: { label: /* i18n */ { id: 'editor.materialPreview.shape.cylinder', message: 'Cylinder' }, icon: Cylinder },
 }
 
 const PRIMITIVE_SHAPES: PreviewShape[] = ['sphere', 'cube', 'cylinder']
@@ -473,6 +475,7 @@ function MaterialStrip({
   items: MaterialCatalogItem[]
   onSelect: (item: MaterialCatalogItem) => void
 }) {
+  const i18n = usePascalI18n()
   const list = useRef<HTMLDivElement>(null)
   const selected = useRef<HTMLButtonElement>(null)
   const [canScroll, setCanScroll] = useState({ up: false, down: false })
@@ -517,7 +520,7 @@ function MaterialStrip({
     <div className="absolute top-14 right-3 bottom-14 w-[5.5rem] overflow-hidden rounded-2xl bg-black/35 backdrop-blur">
       <button
         aria-hidden={!canScroll.up}
-        aria-label="Scroll up"
+        aria-label={i18n._({ id: 'editor.materialPreview.scrollUp', message: 'Scroll up' })}
         className={`${arrowClass} top-0 rounded-t-2xl bg-gradient-to-b from-black/60 to-transparent ${
           canScroll.up ? 'opacity-100' : 'pointer-events-none opacity-0'
         }`}
@@ -528,7 +531,7 @@ function MaterialStrip({
         <ChevronUp className="size-4" />
       </button>
       <div
-        aria-label="Other materials"
+        aria-label={i18n._({ id: 'editor.materialPreview.otherMaterials', message: 'Other materials' })}
         className="flex h-full flex-col gap-1.5 no-scrollbar overflow-y-auto p-1.5"
         onScroll={updateArrows}
         ref={list}
@@ -573,7 +576,7 @@ function MaterialStrip({
       </div>
       <button
         aria-hidden={!canScroll.down}
-        aria-label="Scroll down"
+        aria-label={i18n._({ id: 'editor.materialPreview.scrollDown', message: 'Scroll down' })}
         className={`${arrowClass} bottom-0 rounded-b-2xl bg-gradient-to-t from-black/60 to-transparent ${
           canScroll.down ? 'opacity-100' : 'pointer-events-none opacity-0'
         }`}
@@ -598,6 +601,7 @@ export function MaterialPreviewDialog({
   onItemChange,
   onUse,
 }: MaterialPreviewDialogProps) {
+  const i18n = usePascalI18n()
   const typeShapes = useMemo(() => previewShapesFor(item?.category), [item?.category])
   // A shape whose model failed to load leaves the chips until the dialog reopens.
   const [unavailable, setUnavailable] = useState<PreviewShape[]>([])
@@ -666,7 +670,9 @@ export function MaterialPreviewDialog({
                 className="size-40 rounded-full shadow-2xl"
                 swatch={getMaterialSwatch(item)}
               />
-              <span className="text-white/70 text-xs">3D preview is not available on this device</span>
+              <span className="text-white/70 text-xs">
+                {i18n._({ id: 'editor.materialPreview.unavailable', message: '3D preview is not available on this device' })}
+              </span>
             </div>
           ) : item ? (
             <Canvas
@@ -712,7 +718,9 @@ export function MaterialPreviewDialog({
             <div className="flex size-12 items-center justify-center rounded-full bg-black/35 backdrop-blur">
               <div className="size-6 animate-spin rounded-full border-2 border-white/25 border-t-white/90" />
             </div>
-            <span className="sr-only">Loading material</span>
+            <span className="sr-only">
+              {i18n._({ id: 'editor.materialPreview.loading', message: 'Loading material' })}
+            </span>
           </div>
           <div className="pointer-events-none absolute inset-x-0 top-0 flex items-start justify-between bg-gradient-to-b from-black/45 to-transparent p-4">
             <div className="min-w-0">
@@ -720,11 +728,14 @@ export function MaterialPreviewDialog({
                 {item?.label}
               </DialogTitle>
               <DialogDescription className="text-white/70 text-xs">
-                Drag to spin. Scroll to zoom. Click to tap it.
+                {i18n._({
+                  id: 'editor.materialPreview.instructions',
+                  message: 'Drag to spin. Scroll to zoom. Click to tap it.',
+                })}
               </DialogDescription>
             </div>
             <button
-              aria-label="Close preview"
+              aria-label={i18n._({ id: 'editor.materialPreview.close', message: 'Close preview' })}
               className="pointer-events-auto flex size-8 shrink-0 items-center justify-center rounded-full bg-black/35 text-white backdrop-blur transition-colors hover:bg-black/55"
               onClick={onClose}
               type="button"
@@ -737,7 +748,7 @@ export function MaterialPreviewDialog({
           ) : null}
           {/* Lighting: the same material in a room, outdoors in the morning, at sunset. */}
           <div
-            aria-label="Lighting"
+            aria-label={i18n._({ id: 'editor.materialPreview.lighting', message: 'Lighting' })}
             className="absolute bottom-3 left-1/2 flex -translate-x-1/2 gap-0.5 rounded-full bg-black/35 p-0.5 backdrop-blur"
             role="radiogroup"
           >
@@ -755,7 +766,7 @@ export function MaterialPreviewDialog({
                 type="button"
               >
                 <Icon className="size-3.5" />
-                {label}
+                {i18n._(label)}
               </button>
             ))}
           </div>
@@ -772,7 +783,7 @@ export function MaterialPreviewDialog({
                 label: (
                   <span className="flex items-center gap-1.5 whitespace-nowrap px-1">
                     <Icon className="size-3.5" />
-                    {label}
+                    {i18n._(label)}
                   </span>
                 ),
               }
@@ -781,10 +792,10 @@ export function MaterialPreviewDialog({
           />
           <div className="flex min-w-52 flex-1 items-center gap-3">
             <span className="shrink-0 font-medium text-muted-foreground text-xs">
-              Material scale
+              {i18n._({ id: 'editor.materialPreview.scale', message: 'Material scale' })}
             </span>
             <Slider
-              aria-label="Material scale"
+              aria-label={i18n._({ id: 'editor.materialPreview.scale', message: 'Material scale' })}
               max={SCALE_EXPONENT_RANGE}
               min={-SCALE_EXPONENT_RANGE}
               onValueChange={([value]) => setExponent(value ?? 0)}
@@ -794,7 +805,7 @@ export function MaterialPreviewDialog({
             <button
               className="w-12 shrink-0 rounded-full py-0.5 text-right font-medium text-foreground text-xs tabular-nums transition-colors hover:text-muted-foreground"
               onClick={() => setExponent(0)}
-              title="Reset to ×1"
+              title={i18n._({ id: 'editor.materialPreview.resetScale', message: 'Reset to ×1' })}
               type="button"
             >
               ×{scale.toFixed(2)}
@@ -808,7 +819,7 @@ export function MaterialPreviewDialog({
             }}
             size="sm"
           >
-            Use material
+            {i18n._({ id: 'editor.materialPreview.use', message: 'Use material' })}
           </Button>
         </div>
       </DialogContent>

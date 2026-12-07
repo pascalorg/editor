@@ -6,6 +6,7 @@ import { useIsMobile } from '@pascal-app/viewer/ui'
 import { X } from 'lucide-react'
 import { type ReactNode, useCallback, useEffect, useLayoutEffect, useRef } from 'react'
 import { cancelActiveTool } from '../../hooks/use-keyboard'
+import { usePaintIsolation } from '../../lib/paint-isolation'
 import { fieldKind, sidePanelEscape } from '../../lib/side-panel-escape'
 import {
   openSidebarPanel,
@@ -18,7 +19,6 @@ import {
   useSidebarPanelOwnsHeader,
 } from '../../lib/sidebar-panel'
 import { cn } from '../../lib/utils'
-import { usePaintIsolation } from '../../lib/paint-isolation'
 import useEditor from '../../store/use-editor'
 
 import { useSidebarStore } from '../ui/primitives/sidebar'

@@ -5,6 +5,7 @@ import {
   type MaterialCatalogItem,
   type MaterialTarget,
   toLibraryMaterialRef,
+  usePascalI18n,
 } from '@pascal-app/core'
 import {
   DropdownMenu,
@@ -50,6 +51,7 @@ export function MaterialPicker({
   onCreateMaterialRequest,
   selectOnCategoryChange = true,
 }: MaterialPickerProps) {
+  const i18n = usePascalI18n()
   const {
     selectedCategory,
     setSelectedCategory,
@@ -78,11 +80,14 @@ export function MaterialPicker({
         <DropdownMenu>
           <DropdownMenuTrigger asChild>
             <button
-              aria-label="Material category"
+              aria-label={i18n._({
+                id: 'editor.materialPicker.categoryMenu',
+                message: 'Material category',
+              })}
               className="mb-1 flex items-center gap-1 rounded-full border border-border px-3 py-1 font-medium text-xs transition-colors hover:border-foreground/25"
               type="button"
             >
-              {selectedCategory ? getCategoryLabel(selectedCategory) : 'Category'}
+              {selectedCategory ? getCategoryLabel(selectedCategory) : i18n._({ id: 'editor.materialPicker.category', message: 'Category' })}
               <ChevronDown className="size-3.5 text-muted-foreground" />
             </button>
           </DropdownMenuTrigger>
@@ -181,7 +186,7 @@ export function MaterialPicker({
                   onClick={use}
                   type="button"
                 >
-                  Use
+                  {i18n._({ id: 'editor.materialPicker.use', message: 'Use' })}
                 </button>
                 <button
                   className="pointer-events-none w-[min(100%,4.5rem)] translate-y-1 rounded-full group-focus-within/tile:pointer-events-auto group-hover/tile:pointer-events-auto bg-black/55 px-2 py-0.5 font-medium text-[10.5px] text-white shadow-sm backdrop-blur transition-[transform,background-color] delay-[25ms] duration-200 ease-out hover:bg-black/75 group-hover/tile:translate-y-0 group-focus-within/tile:translate-y-0"
@@ -191,7 +196,7 @@ export function MaterialPicker({
                   }}
                   type="button"
                 >
-                  Preview
+                  {i18n._({ id: 'editor.materialPicker.preview', message: 'Preview' })}
                 </button>
               </div>
             </div>

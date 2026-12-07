@@ -1,5 +1,6 @@
 'use client'
 
+import { type MessageDescriptor, usePascalI18n } from '@pascal-app/core'
 import { Popover, PopoverAnchor, PopoverContent } from '@pascal-app/viewer/ui'
 import { type ReactNode, useEffect, useRef, useState } from 'react'
 
@@ -95,6 +96,7 @@ export function RegularPaintingPreview() {
 }
 
 export function IsolatedPaintingPreview() {
+  const i18n = usePascalI18n()
   const hide = { keyTimes: '0;0.1;0.2;0.9;1', values: '1;1;0;0;1' }
   const turn = {
     keyTimes: '0;0.22;0.4;0.9;1',
@@ -133,7 +135,7 @@ export function IsolatedPaintingPreview() {
           x="80"
           y="16.6"
         >
-          Front
+          {i18n._({ id: 'editor.paint.view.front', message: 'Front' })}
         </text>
       </g>
       <ClickPulse at={0.58} cx={80} cy={54} />
@@ -144,21 +146,28 @@ export function IsolatedPaintingPreview() {
 
 export const PAINTING_KINDS: Record<
   PaintingKind,
-  { title: string; caption: string; Preview: () => ReactNode }
+  { title: MessageDescriptor; caption: MessageDescriptor; Preview: () => ReactNode }
 > = {
   regular: {
-    title: 'Regular painting',
-    caption: 'Paint surfaces where they stand, from the view you have.',
+    title: /* i18n */ { id: 'editor.paint.regularPainting', message: 'Regular painting' },
+    caption: /* i18n */ {
+      id: 'editor.paint.regularPaintingCaption',
+      message: 'Paint surfaces where they stand, from the view you have.',
+    },
     Preview: RegularPaintingPreview,
   },
   isolated: {
-    title: 'Isolated painting',
-    caption: 'Click an object: it shows on its own, square to the camera.',
+    title: /* i18n */ { id: 'editor.paint.isolatedPainting', message: 'Isolated painting' },
+    caption: /* i18n */ {
+      id: 'editor.paint.isolatedPaintingCaption',
+      message: 'Click an object: it shows on its own, square to the camera.',
+    },
     Preview: IsolatedPaintingPreview,
   },
 }
 
 function PreviewTile({ kind }: { kind: PaintingKind }) {
+  const i18n = usePascalI18n()
   const { title, caption, Preview } = PAINTING_KINDS[kind]
   return (
     <div className="min-w-0 flex-1 space-y-2">
@@ -166,8 +175,8 @@ function PreviewTile({ kind }: { kind: PaintingKind }) {
         <Preview />
       </div>
       <div className="space-y-0.5 px-0.5">
-        <div className="font-medium text-[12px] text-foreground">{title}</div>
-        <div className="text-[11px] text-muted-foreground leading-snug">{caption}</div>
+        <div className="font-medium text-[12px] text-foreground">{i18n._(title)}</div>
+        <div className="text-[11px] text-muted-foreground leading-snug">{i18n._(caption)}</div>
       </div>
     </div>
   )

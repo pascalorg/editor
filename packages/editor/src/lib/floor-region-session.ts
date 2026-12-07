@@ -17,10 +17,12 @@ import {
   CROSSING_MESSAGE,
   clipFloorRegion,
   floorRegionAxisAngle,
+  floorRegionClipFaithful,
   floorRegionEdgeCrosses,
   floorRegionRectangle,
   MIN_FLOOR_REGION_AREA,
   OUTSIDE_MESSAGE,
+  SPLIT_SURFACE_MESSAGE,
 } from './floor-region-geometry'
 import {
   type FloorRegionPoint,
@@ -73,6 +75,11 @@ export type FloorRegionRoom = {
   levelId: string
   /** Where the outline may go, level XZ: the room's clear floor for paint. */
   clear: MultiPolygon
+  /**
+   * The room's whole clear floor, which the renderer clips a stored region by,
+   * when isolation narrows `clear` to part of it.
+   */
+  drawsOn?: MultiPolygon
   /** Elevation the 3D pointer plane and the preview use. */
   elevation: number
   /** Rectangle frame: the room's longest edge direction. */
@@ -285,6 +292,10 @@ export function commitFloorRegion(room: FloorRegionRoom, polygon: readonly Floor
     setNotice(OUTSIDE_MESSAGE)
     return false
   }
+  if (room.drawsOn && !floorRegionClipFaithful(clip, room.drawsOn)) {
+    setNotice(SPLIT_SURFACE_MESSAGE)
+    return false
+  }
   const result = addFloorRegion(room.zoneId, clip.polygon, paint)
   setNotice(result.ok ? null : result.message)
   return result.ok
@@ -325,6 +336,10 @@ export function commitCeilingRegion(room: FloorRegionRoom, polygon: readonly Flo
     setNotice(OUTSIDE_MESSAGE)
     return false
   }
+  if (room.drawsOn && !floorRegionClipFaithful(clip, room.drawsOn)) {
+    setNotice(SPLIT_SURFACE_MESSAGE)
+    return false
+  }
   const result = addCeilingRegion(room.ceilingId, clip.polygon, paint)
   setNotice(result.ok ? null : result.message)
   return result.ok
@@ -358,7 +373,7 @@ function paintDraftRoom(room: FloorRegionRoom): FloorRegionRoom {
   const purpose = purposeOf(room)
   if (purpose !== PAINT_FLOOR_REGION && purpose !== PAINT_CEILING_REGION) return room
   const clear = paintIsolationFloorClear(room)
-  return clear === room.clear ? room : { ...room, clear }
+  return clear === room.clear ? room : { ...room, clear, drawsOn: room.clear }
 }
 
 function purposeOf(room: FloorRegionRoom) {
