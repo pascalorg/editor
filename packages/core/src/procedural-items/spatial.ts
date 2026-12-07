@@ -137,9 +137,14 @@ function sweptArc(point: Vec3, origin: Vec3, rawAxis: Vec3, from: number, to: nu
   ) {
     return [[Number.NaN, Number.NaN, Number.NaN] as Vec3]
   }
-  const axisLen = Math.hypot(rawAxis[0], rawAxis[1], rawAxis[2])
-  if (axisLen <= 1e-12) return [point]
-  const axis: Vec3 = [rawAxis[0] / axisLen, rawAxis[1] / axisLen, rawAxis[2] / axisLen]
+  const axisMax = Math.max(Math.abs(rawAxis[0]), Math.abs(rawAxis[1]), Math.abs(rawAxis[2]))
+  if (!(axisMax > 0)) return [point]
+  const sx = rawAxis[0] / axisMax
+  const sy = rawAxis[1] / axisMax
+  const sz = rawAxis[2] / axisMax
+  const axisNorm = Math.hypot(sx, sy, sz)
+  if (!(axisMax > 1e-12 || axisMax * axisNorm > 1e-12)) return [point]
+  const axis: Vec3 = [sx / axisNorm, sy / axisNorm, sz / axisNorm]
   const d = point.map((v, i) => v - origin[i]!) as Vec3
   const along = d[0] * axis[0] + d[1] * axis[1] + d[2] * axis[2]
   const c = axis.map((v, i) => origin[i]! + v * along) as Vec3
@@ -223,8 +228,12 @@ export function sweptEllipsoidBounds(
     }) as Vec3
     return boundsOf([min, max])
   }
-  const axisLen = Math.hypot(axis[0], axis[1], axis[2])
-  if (!(axisLen > 1e-12)) {
+  const axisMax = Math.max(Math.abs(axis[0]), Math.abs(axis[1]), Math.abs(axis[2]))
+  const ax = axisMax > 0 ? axis[0] / axisMax : 0
+  const ay = axisMax > 0 ? axis[1] / axisMax : 0
+  const az = axisMax > 0 ? axis[2] / axisMax : 0
+  const axisNorm = axisMax > 0 ? Math.hypot(ax, ay, az) : 0
+  if (!(axisMax > 1e-12 || axisMax * axisNorm > 1e-12)) {
     const min = [0, 1, 2].map(
       (k) => center[k]! - Math.hypot(axes[0][k]!, axes[1][k]!, axes[2][k]!),
     ) as Vec3
@@ -233,9 +242,9 @@ export function sweptEllipsoidBounds(
     ) as Vec3
     return boundsOf([min, max])
   }
-  const u: Vec3 = [axis[0] / axisLen, axis[1] / axisLen, axis[2] / axisLen]
+  const u: Vec3 = [ax / axisNorm, ay / axisNorm, az / axisNorm]
   let [lo, hi] = kind === 'spin' ? [0, 2 * Math.PI] : from <= to ? [from, to] : [to, from]
-  if (hi - lo >= 2 * Math.PI) {
+  if (hi - lo >= 2 * Math.PI || Math.abs(lo) > 1e8 || Math.abs(hi) > 1e8) {
     lo = 0
     hi = 2 * Math.PI
   } else if (Math.abs(lo) > 4 * Math.PI || Math.abs(hi) > 4 * Math.PI) {

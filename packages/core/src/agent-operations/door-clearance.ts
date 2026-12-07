@@ -263,22 +263,33 @@ export function itemNodePlanAabb(node: AnyNode): PlanAabb | null {
  * catalog bounds are normalized.
  */
 export function itemNodePlanCorners(node: Extract<AnyNode, { type: 'item' }>): Vec2[] {
+  const numSlot = (arr: readonly unknown[], idx: number, fallback: number): number =>
+    idx >= arr.length || arr[idx] === undefined
+      ? fallback
+      : typeof arr[idx] === 'number'
+        ? arr[idx]
+        : Number.NaN
   if (
     !Array.isArray(node.position) ||
     node.position.length !== 3 ||
+    typeof node.position[0] !== 'number' ||
+    typeof node.position[2] !== 'number' ||
     !Array.isArray(node.asset?.dimensions) ||
-    node.asset.dimensions.length !== 3
+    node.asset.dimensions.length !== 3 ||
+    typeof node.asset.dimensions[0] !== 'number' ||
+    typeof node.asset.dimensions[2] !== 'number'
   ) {
     return []
   }
-  const yaw = Array.isArray(node.rotation) ? (node.rotation[1] ?? 0) : 0
+  const yaw =
+    Array.isArray(node.rotation) && node.rotation.length === 3 ? numSlot(node.rotation, 1, 0) : 0
   const place = (lx: number, lz: number): Vec2 => [
     node.position[0] + lx * Math.cos(yaw) + lz * Math.sin(yaw),
     node.position[2] - lx * Math.sin(yaw) + lz * Math.cos(yaw),
   ]
   const nodeScale = Array.isArray(node.scale) && node.scale.length === 3 ? node.scale : [1, 1, 1]
-  const sx = nodeScale[0] ?? 1
-  const sz = nodeScale[2] ?? 1
+  const sx = numSlot(nodeScale, 0, 1)
+  const sz = numSlot(nodeScale, 2, 1)
   const bounds = node.source?.manifest?.bounds
   if (!bounds) {
     const [width, , depth] = node.asset.dimensions
@@ -289,27 +300,41 @@ export function itemNodePlanCorners(node: Extract<AnyNode, { type: 'item' }>): V
   if (
     !Array.isArray(bounds.min) ||
     bounds.min.length !== 3 ||
+    !bounds.min.every((v) => typeof v === 'number') ||
     !Array.isArray(bounds.max) ||
-    bounds.max.length !== 3
+    bounds.max.length !== 3 ||
+    !bounds.max.every((v) => typeof v === 'number')
   ) {
     return []
   }
-  const assetScale: Vec3 =
+  const rawAssetScale =
     Array.isArray(node.asset.scale) && node.asset.scale.length === 3 ? node.asset.scale : [1, 1, 1]
-  const assetRotation: Vec3 =
+  const assetScale: Vec3 = [
+    numSlot(rawAssetScale, 0, 1),
+    numSlot(rawAssetScale, 1, 1),
+    numSlot(rawAssetScale, 2, 1),
+  ]
+  const rawAssetRot =
     Array.isArray(node.asset.rotation) && node.asset.rotation.length === 3
       ? node.asset.rotation
       : [0, 0, 0]
-  const assetOffset: Vec3 =
+  const assetRotation: Vec3 = [
+    numSlot(rawAssetRot, 0, 0),
+    numSlot(rawAssetRot, 1, 0),
+    numSlot(rawAssetRot, 2, 0),
+  ]
+  const rawAssetOffset =
     Array.isArray(node.asset.offset) && node.asset.offset.length === 3
       ? node.asset.offset
       : [0, 0, 0]
+  const assetOffsetX = numSlot(rawAssetOffset, 0, 0)
+  const assetOffsetZ = numSlot(rawAssetOffset, 2, 0)
   return boxCorners(bounds.min, bounds.max).map((point) => {
     const [x, , z] = rotateVector(
-      point.map((value, axis) => value * (assetScale[axis] ?? 1)) as Vec3,
+      point.map((value, axis) => value * assetScale[axis]!) as Vec3,
       assetRotation,
     )
-    return place((x + (assetOffset[0] ?? 0)) * sx, (z + (assetOffset[2] ?? 0)) * sz)
+    return place((x + assetOffsetX) * sx, (z + assetOffsetZ) * sz)
   })
 }
 
@@ -372,7 +397,10 @@ export function inspectItemPlanFootprint(
     return { ok: false, reason: 'non_positive_plan_dimensions' }
   }
 
-  const scale = Array.isArray(node.scale) ? node.scale : [1, 1, 1]
+  if (node.scale !== undefined && (!Array.isArray(node.scale) || node.scale.length !== 3)) {
+    return { ok: false, reason: 'non_finite_scale' }
+  }
+  const scale = node.scale ?? [1, 1, 1]
   const scaleX = scale[0] ?? Number.NaN
   const scaleY = scale[1] ?? Number.NaN
   const scaleZ = scale[2] ?? Number.NaN

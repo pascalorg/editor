@@ -663,6 +663,7 @@ function finiteNumberTree(value: unknown, memo = new WeakMap<object, boolean>())
       const cached = memo.get(current)
       if (cached !== undefined) return { ok: cached, cyclic: false }
       if (visiting.has(current)) return { ok: true, cyclic: true }
+      if (visiting.size > 128) return { ok: false, cyclic: true }
       visiting.add(current)
       let ok = true
       let cyclic = false
@@ -1128,7 +1129,8 @@ export function supportAwareItemHeightRange(
       !Array.isArray(linkedNode.asset.dimensions) ||
       linkedNode.asset.dimensions.length !== 3 ||
       !linkedNode.asset.dimensions.every((d) => Number.isFinite(d) && d > 0) ||
-      hasInvalidItemFaceRef(linkedNode, parent)
+      hasInvalidItemFaceRef(linkedNode, parent) ||
+      hasDisallowedHost(linkedNode, effectiveNodes)
     ) {
       return null
     }
@@ -1225,13 +1227,7 @@ export function supportAwareItemHeightRange(
     nodes: effectiveNodes,
     frameCache: needsNodeOverride ? undefined : options?.frameCache,
   })
-  const levelId =
-    storedSelf === linkedNode && byId.has(linkedNode.id)
-      ? resolveNodeLevelId(linkedNode.id, byId)
-      : linkedNode.parentId
-        ? resolveNodeLevelId(linkedNode.parentId, byId)
-        : null
-  if (!(range && levelId)) return null
+  if (!range) return null
   const root = resolveSupportChainRoot(linkedNode, effectiveNodes)
   if (!root) return null
   const resolvedRoot = resolveSupportRootElevation(
@@ -1239,7 +1235,15 @@ export function supportAwareItemHeightRange(
     effectiveNodes,
     needsNodeOverride ? undefined : options?.evalCache,
   )
-  if (!resolvedRoot || resolvedRoot.levelId !== levelId) return null
+  if (!resolvedRoot) return null
+  const byIdLevelId =
+    storedSelf === linkedNode && byId.has(linkedNode.id)
+      ? resolveNodeLevelId(linkedNode.id, byId)
+      : linkedNode.parentId
+        ? resolveNodeLevelId(linkedNode.parentId, byId)
+        : null
+  if (byIdLevelId && resolvedRoot.levelId !== byIdLevelId) return null
+  const levelId = resolvedRoot.levelId
   const min = range.min + resolvedRoot.baseY
   const max = range.max + resolvedRoot.baseY
   return Number.isFinite(min) && Number.isFinite(max) && min <= max ? { levelId, min, max } : null
@@ -1346,13 +1350,6 @@ export function supportAwareProceduralHeightRange(
       }) as NodesRecord)
     : nodes
 
-  const levelId =
-    storedSelf === linkedNode && byId.has(linkedNode.id)
-      ? resolveNodeLevelId(linkedNode.id, byId)
-      : linkedNode.parentId
-        ? resolveNodeLevelId(linkedNode.parentId, byId)
-        : null
-  if (!levelId) return null
   const root = resolveSupportChainRoot(linkedNode, effectiveNodes)
   if (!root) return null
   const resolvedRoot = resolveSupportRootElevation(
@@ -1360,7 +1357,15 @@ export function supportAwareProceduralHeightRange(
     effectiveNodes,
     needsNodeOverride ? undefined : options?.evalCache,
   )
-  if (!resolvedRoot || resolvedRoot.levelId !== levelId) return null
+  if (!resolvedRoot) return null
+  const byIdLevelId =
+    storedSelf === linkedNode && byId.has(linkedNode.id)
+      ? resolveNodeLevelId(linkedNode.id, byId)
+      : linkedNode.parentId
+        ? resolveNodeLevelId(linkedNode.parentId, byId)
+        : null
+  if (byIdLevelId && resolvedRoot.levelId !== byIdLevelId) return null
+  const levelId = resolvedRoot.levelId
 
   const pose = proceduralItemLevelPose(linkedNode, byId, {
     nodes: effectiveNodes,

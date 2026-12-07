@@ -1617,7 +1617,7 @@ describe('joint review fixes (AK-04a round 2)', () => {
         },
       ],
     })
-    expect(() => parseRecipe(makeEllipsoidDomeRecipe(1.8))).toThrow(
+    expect(() => parseRecipe(makeEllipsoidDomeRecipe(2.2))).toThrow(
       /rises above the ceiling reference/,
     )
     expect(() => parseRecipe(makeEllipsoidDomeRecipe(0.16))).not.toThrow()
@@ -1922,6 +1922,71 @@ describe('joint review fixes (AK-04a round 2)', () => {
     expect(JSON.stringify(oversizedUtf8V2).length).toBeLessThanOrEqual(24_576)
     expect(new TextEncoder().encode(JSON.stringify(oversizedUtf8V2)).length).toBeGreaterThan(24_576)
     expect(() => parseRecipe(oversizedUtf8V2)).toThrow(/under 24 KiB/)
+
+    // Huge finite axis vectors normalize without Math.hypot Infinity overflow in sweptPointsBounds & sweptEllipsoidBounds
+    const unitDiag: [number, number, number] = [Math.SQRT1_2, Math.SQRT1_2, 0]
+    const hugeDiag: [number, number, number] = [1.5e308, 1.5e308, 0]
+    const expectedPts = sweptPointsBounds([[0, 0, 1]], [0, 0, 0], unitDiag, 0, Math.PI / 2)
+    const hugePts = sweptPointsBounds([[0, 0, 1]], [0, 0, 0], hugeDiag, 0, Math.PI / 2)
+    expect(hugePts.min[0]).toBeCloseTo(expectedPts.min[0], 9)
+    expect(hugePts.max[1]).toBeCloseTo(expectedPts.max[1], 9)
+    const semiAxes: [[number, number, number], [number, number, number], [number, number, number]] =
+      [
+        [0.2, 0, 0],
+        [0, 0.3, 0],
+        [0, 0, 0.4],
+      ]
+    const expectedEl = sweptEllipsoidBounds(
+      [1, 0, 0],
+      semiAxes,
+      'hinge',
+      [0, 0, 0],
+      unitDiag,
+      0,
+      Math.PI / 2,
+    )
+    const hugeEl = sweptEllipsoidBounds(
+      [1, 0, 0],
+      semiAxes,
+      'hinge',
+      [0, 0, 0],
+      hugeDiag,
+      0,
+      Math.PI / 2,
+    )
+    expect(hugeEl.min[2]).toBeCloseTo(expectedEl.min[2], 9)
+    expect(hugeEl.max[2]).toBeCloseTo(expectedEl.max[2], 9)
+
+    // Inherited prototype properties on `values` do not shadow parameter `p.default`
+    const protoParamRecipe = parseRecipe({
+      version: 1,
+      name: 'Proto Param',
+      description: 'Inherited parameter key.',
+      classification: { category: 'furniture', functionTags: ['box'], tags: ['test'] },
+      parameters: [
+        { id: 'width', label: 'Width', default: 0.5, min: 0.2, max: 1.0, step: 0.1, unit: 'm' },
+      ],
+      constraints: [],
+      slots: [{ id: 'wood', label: 'Wood', finish: 'wood', color: '#886644' }],
+      parts: [
+        {
+          id: 'body',
+          label: 'Body',
+          count: 1,
+          shapes: [
+            {
+              id: 'b',
+              primitive: 'box',
+              slot: 'wood',
+              size: ['width', 0.4, 0.4],
+              position: [0, 0.2, 0],
+            },
+          ],
+        },
+      ],
+    })
+    const inheritedValues = Object.create({ width: 'poisoned' }) as Record<string, number>
+    expect(evaluateRecipe(protoParamRecipe, inheritedValues).dimensions[0]).toBeCloseTo(0.5, 9)
   })
 })
 

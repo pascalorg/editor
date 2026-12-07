@@ -345,6 +345,8 @@ export function itemFrame(
         frame(pose.position, pose.rotation),
       )
     }
+    // A deleted blockFaceId on valid topology falls back to raw block-local pose (not a resolved
+    // face pose; clearance checks drop unresolved blockFaceId items via hasInvalidItemFaceRef).
   }
   if (parent.type === 'level' && !planOnlyWalk) pose.position[1] += floorLift(node, nodes)
   return onAttachmentSurface(node, ctx, frame(pose.position, pose.rotation))

@@ -435,7 +435,10 @@ function scriptItemLevelFrame(
     node.asset.dimensions.some((size) => size <= 0)
   )
     return
-  if (parent?.type === 'level' || (parent?.type === 'ceiling' && parent.parentId)) {
+  if (
+    parent?.type === 'level' ||
+    (parent?.type === 'ceiling' && parent.parentId && node.asset.attachTo === 'ceiling')
+  ) {
     const level = parent.type === 'level' ? parent : ownNode(nodes, parent.parentId)
     if (level?.type !== 'level' || !finiteNumbers(level) || !finiteNumbers(parent)) return
     try {
@@ -1702,12 +1705,14 @@ export function findItemItemCollisions(args: {
           unprovenAttachment = true
         }
       }
+      let effectiveGap = gap
       if (!outcome) {
         const pairGap =
           attachedChildToHost && (!unprovenAttachment || attachedChildToHost.isDirectChild)
             ? 0
             : gap
         if (!aabbsOverlap(aBroadAabb, bBroadAabb, pairGap)) continue
+        effectiveGap = pairGap
         if (isWallDressingNode(a.id) || isWallDressingNode(b.id)) {
           // Wall panelling is thin strips along the walls, and its box is the room's: it is read by its
           // strips, a piece beside it by its footprint. Nothing else is: a script's horizontal faces leave
@@ -1775,7 +1780,7 @@ export function findItemItemCollisions(args: {
           reportAabbA = bestPair[0].aabb
           reportAabbB = bestPair[1].aabb
           const violation = aabbsOverlap(reportAabbA, reportAabbB, 0) ? 'overlap' : 'clearance'
-          outcome = { violation, reading: boxReading(reportAabbA, reportAabbB, gap) }
+          outcome = { violation, reading: boxReading(reportAabbA, reportAabbB, pairGap) }
         }
       }
       collisions.push({
@@ -1786,10 +1791,10 @@ export function findItemItemCollisions(args: {
         levelId: a.levelId ?? b.levelId,
         kind: 'item-aabb',
         violation: outcome.violation,
-        minimumClearanceMeters: gap,
+        minimumClearanceMeters: effectiveGap,
         footprints: [roundBox(reportAabbA), roundBox(reportAabbB)],
         reading: outcome.reading,
-        message: collisionMessage(outcome.violation, gap, [a, b], outcome.reading),
+        message: collisionMessage(outcome.violation, effectiveGap, [a, b], outcome.reading),
       })
     }
   }
@@ -2062,11 +2067,18 @@ function toWallFace(node: Extract<AnyNode, { type: 'wall' }>): WallFace | null {
 export function wallFacesOn(
   nodes: Iterable<AnyNode>,
   levelId: string | undefined,
-  byId: Map<string, AnyNode> = new Map([...nodes].map((node) => [node.id, node])),
+  byId?: Map<string, AnyNode>,
 ): WallFace[] {
+  const list = [...nodes]
+  const resolvedById =
+    byId ??
+    (() => {
+      const rec = recordFromNodes(list)
+      return new Map(list.map((node) => [node.id, ownNode(rec, node.id) ?? node]))
+    })()
   const walls: WallFace[] = []
-  for (const node of nodes) {
-    if (levelId !== undefined && resolveNodeLevelId(node.id, byId) !== levelId) continue
+  for (const node of list) {
+    if (levelId !== undefined && resolveNodeLevelId(node.id, resolvedById) !== levelId) continue
     if (node.type === 'wall') {
       const face = toWallFace(node)
       if (face) walls.push(face)

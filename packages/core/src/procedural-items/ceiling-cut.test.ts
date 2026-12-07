@@ -516,4 +516,111 @@ describe('ceiling cut review fixes (AK-D2 round 2)', () => {
     )
     expect(() => parseRecipe(makeRoundedCornerRidge(0.6))).not.toThrow()
   })
+
+  test('sliding and static spheres clip their rendered 24x16 SphereGeometry vertices against tight ceiling cuts', () => {
+    const makeSlidingGlobe = (
+      cutShape: 'rect' | 'circle',
+      cutWidth: number,
+      slideY: number | null = 0.25,
+      ballY = 0.25,
+    ) => ({
+      version: 2,
+      name: 'Sliding Globe',
+      description: '0.40 m globe rising through a tight ceiling cut.',
+      classification: { category: 'lighting', functionTags: ['pendant'], tags: ['globe'] },
+      parameters: [{ id: 'u', label: 'U', default: 1, min: 1, max: 1, step: 1, unit: 'count' }],
+      constraints: [],
+      slots: [{ id: 'glass', label: 'Glass', finish: 'glass', color: '#ffffff' }],
+      mounting: { attachTo: 'ceiling', reference: 'ceil' },
+      surfaces: [{ id: 'ceil', label: 'Ceiling', position: [0, 0.5, 0], size: [0.8, 0.8] }],
+      cuts: [
+        cutShape === 'rect'
+          ? { shape: 'rect' as const, center: [0, 0], size: [cutWidth, cutWidth] }
+          : { shape: 'circle' as const, center: [0, 0], diameter: cutWidth },
+      ],
+      parts: [
+        {
+          id: 'canopy',
+          label: 'Canopy',
+          count: 1,
+          shapes: [
+            {
+              id: 'plate',
+              primitive: 'box',
+              slot: 'glass',
+              size: [0.8, 0.02, 0.8],
+              position: [0, 0.49, 0],
+            },
+          ],
+        },
+        {
+          id: 'ball',
+          label: 'Ball',
+          count: 1,
+          ...(slideY !== null ? { motion: { kind: 'slide', axis: 'y', distance: slideY } } : {}),
+          shapes: [
+            {
+              id: 'globe',
+              primitive: 'ellipsoid',
+              slot: 'glass',
+              size: [0.4, 0.4, 0.4],
+              position: [0, ballY, 0],
+            },
+          ],
+        },
+      ],
+    })
+
+    // Exact E-003 repro: 0.40 m ellipsoid at [0, 0.25, 0] sliding +0.25 m through 0.402 x 0.402 m rect cut
+    expect(() => parseRecipe(makeSlidingGlobe('rect', 0.402, 0.25, 0.25))).not.toThrow()
+    // Exact diameter (0.400 m) and tight circle cuts accept both sliding and static globes
+    expect(() => parseRecipe(makeSlidingGlobe('rect', 0.4, 0.3, 0.25))).not.toThrow()
+    expect(() => parseRecipe(makeSlidingGlobe('circle', 0.402, 0.25, 0.25))).not.toThrow()
+    expect(() => parseRecipe(makeSlidingGlobe('circle', 0.402, null, 0.5))).not.toThrow()
+    // Undersized cuts still fail closed for both sliding and static globes
+    expect(() => parseRecipe(makeSlidingGlobe('rect', 0.398, 0.25, 0.25))).toThrow(
+      'Motion envelope for ball rises above the ceiling reference',
+    )
+    expect(() => parseRecipe(makeSlidingGlobe('circle', 0.398, 0.25, 0.25))).toThrow(
+      'Motion envelope for ball rises above the ceiling reference',
+    )
+    expect(() => parseRecipe(makeSlidingGlobe('circle', 0.398, null, 0.5))).toThrow(
+      'ball rises above the ceiling reference outside its cut',
+    )
+
+    // No-cut and disjoint-cut ceiling checks agree in the 0.48% chord window (analytic 0.502 > 0.501, mesh 0.4996 <= 0.501)
+    const makeRotatedNoCutOrDisjoint = (withDisjointCut: boolean, slideDist = 0.002) => ({
+      ...makeSlidingGlobe('rect', 0.05, slideDist, 0),
+      cuts: withDisjointCut
+        ? [{ shape: 'rect' as const, center: [0.35, 0.35] as [number, number], size: [0.05, 0.05] }]
+        : undefined,
+      parts: [
+        makeSlidingGlobe('rect', 0.05).parts[0]!,
+        {
+          id: 'ball',
+          label: 'Ball',
+          count: 1,
+          motion: { kind: 'slide' as const, axis: 'y' as const, distance: slideDist },
+          shapes: [
+            {
+              id: 'globe',
+              primitive: 'ellipsoid' as const,
+              slot: 'glass',
+              size: [1.0, 1.0, 1.0] as [number, number, number],
+              position: [0, 0, 0] as [number, number, number],
+              rotation: [Math.PI / 32, 0, 0] as [number, number, number],
+            },
+          ],
+        },
+      ],
+    })
+    expect(() => parseRecipe(makeRotatedNoCutOrDisjoint(false, 0.002))).not.toThrow()
+    expect(() => parseRecipe(makeRotatedNoCutOrDisjoint(true, 0.002))).not.toThrow()
+    expect(() => parseRecipe(makeRotatedNoCutOrDisjoint(false, 0.004))).toThrow(
+      'Motion envelope for ball rises above the ceiling reference',
+    )
+    expect(() => parseRecipe(makeRotatedNoCutOrDisjoint(true, 0.004))).toThrow(
+      'Motion envelope for ball rises above the ceiling reference',
+    )
+  })
 })

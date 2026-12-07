@@ -36,7 +36,13 @@ import {
   proceduralNodePlanCorners,
   resolveNodeLevelId,
 } from './door-clearance'
-import { anchorOf, furnitureKind, isFloorUnderlay, wallBoundWord } from './furniture-kind'
+import {
+  anchorOf,
+  furnitureKind,
+  isFloorUnderlay,
+  isWallDressing,
+  wallBoundWord,
+} from './furniture-kind'
 import { AGENT_OPERATIONS, applySceneChanges, verifyScene } from './index'
 import {
   electSupportFloorLift,
@@ -7033,6 +7039,112 @@ describe('layout-clearance', () => {
         true,
       )
       expect(faces[1]?.halfThickness).toBe(0)
+
+      // Children-only wall link hydration in wallFacesOn
+      const childOnlyWall = {
+        ...WallNode.parse({
+          id: 'wall_children_only',
+          parentId: null,
+          start: [0, 2],
+          end: [4, 2],
+        }),
+        parentId: null,
+      } as unknown as AnyNode
+      const levelWithChildWall = LevelNode.parse({
+        ...level,
+        children: ['wall_children_only'],
+      })
+      expect(wallFacesOn([levelWithChildWall, childOnlyWall], level.id)).toHaveLength(1)
+
+      // Source-backed floor item without ceiling attachTo parented to a ceiling fails closed (null height)
+      const ceilingHost = CeilingNode.parse({
+        id: 'ceiling_disallowed_floor_item',
+        parentId: level.id,
+        polygon: [
+          [0, 0],
+          [6, 0],
+          [6, 6],
+          [0, 6],
+        ],
+      })
+      const unmountedOnCeiling = ItemNode.parse(
+        authoredItem('item_floor_on_ceiling', ceilingHost.id, {
+          name: 'Floor Box',
+          category: 'furniture',
+          size: [0.5, 0.5, 0.5],
+        }),
+      )
+      const disallowedMap = new Map<string, AnyNode>([
+        [level.id, level],
+        [ceilingHost.id, ceilingHost],
+        [unmountedOnCeiling.id, unmountedOnCeiling],
+      ])
+      expect(supportAwareItemHeightRange(unmountedOnCeiling, disallowedMap)).toBeNull()
+      expect(itemHeightsInLevel(unmountedOnCeiling, disallowedMap)).toBeUndefined()
+
+      // Multi-hop children[]-linked host subtree resolves supportAwareItemHeightRange
+      const childLinkedTable = {
+        ...ItemNode.parse(item('item_child_linked_table', [1, 0, 1], [1, 0.75, 1], 'Table')),
+        parentId: null,
+      }
+      const lampOnChildLinkedTable = ItemNode.parse(
+        item(
+          'item_lamp_on_child_table',
+          [0, 0.75, 0],
+          [0.3, 0.4, 0.3],
+          'Lamp',
+          0,
+          childLinkedTable.id,
+        ),
+      )
+      const levelWithTable = LevelNode.parse({
+        ...level,
+        children: [childLinkedTable.id],
+      })
+      const childHostMap = new Map<string, AnyNode>([
+        [levelWithTable.id, levelWithTable],
+        [childLinkedTable.id, childLinkedTable],
+        [lampOnChildLinkedTable.id, lampOnChildLinkedTable],
+      ])
+      const lampHeight = supportAwareItemHeightRange(lampOnChildLinkedTable, childHostMap)
+      expect(lampHeight?.levelId).toBe(levelWithTable.id)
+      expect(lampHeight?.min).toBeCloseTo(0.75, 5)
+      expect(lampHeight?.max).toBeCloseTo(1.15, 5)
+
+      // Non-number tuple string concatenation / wrong-length scale rejected in itemNodePlanCorners & inspectItemPlanFootprint
+      const stringOffsetItem = {
+        ...unmountedOnCeiling,
+        parentId: level.id,
+        asset: {
+          ...unmountedOnCeiling.asset,
+          offset: ['5', 0, '5'] as unknown as [number, number, number],
+        },
+      }
+      expect(itemNodePlanCorners(stringOffsetItem).every((c) => c.every(Number.isFinite))).toBe(
+        false,
+      )
+      expect(itemNodePlanAabb(stringOffsetItem)).toBeNull()
+      expect(
+        inspectItemPlanFootprint({
+          ...unmountedOnCeiling,
+          parentId: level.id,
+          scale: [1, 1] as unknown as [number, number, number],
+        }).ok,
+      ).toBe(false)
+
+      // Hyphenated/underscored wall-panels categories match isWallDressing
+      expect(
+        isWallDressing(
+          ItemNode.parse({
+            ...item('item_wall_panels_hyphen', [0, 0, 0], [1, 2, 0.05], 'Panels'),
+            asset: {
+              ...ItemNode.parse(item('item_wall_panels_hyphen', [0, 0, 0], [1, 2, 0.05], 'Panels'))
+                .asset,
+              category: 'wall-panels',
+            },
+          }),
+        ),
+      ).toBe(true)
     })
   })
 })

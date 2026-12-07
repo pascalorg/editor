@@ -195,7 +195,7 @@ const WALL_DRESSING_CATEGORY =
  * it keeps from anything else.
  */
 export function isWallDressing(item: ItemNode): boolean {
-  return WALL_DRESSING_CATEGORY.test(foldText(item.asset?.category))
+  return WALL_DRESSING_CATEGORY.test(foldText(item.asset?.category).replace(/[-_]+/g, ' '))
 }
 
 /** The pieces that are designed to stand together, a few centimetres apart (see `designedTogether`). */

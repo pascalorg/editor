@@ -622,6 +622,45 @@ function roundedBoxFootprint(
   return points
 }
 
+/** Exact unique vertices and triangle edges built by `SphereGeometry(0.5, 24, 16)` scaled by `shape.size`. */
+function ellipsoidMesh(shape: Pick<EvaluatedShape, 'size' | 'position' | 'rotation'>): {
+  points: Vec3[]
+  edges: [number, number][]
+} {
+  const f = frame(shape.position, shape.rotation)
+  const [rx, ry, rz] = [shape.size[0] / 2, shape.size[1] / 2, shape.size[2] / 2]
+  const stacks = 16
+  const slices = 24
+  const points: Vec3[] = [transformPoint(f, [0, ry, 0]), transformPoint(f, [0, -ry, 0])]
+  const edges: [number, number][] = []
+  for (let iy = 1; iy < stacks; iy++) {
+    const phi = (Math.PI * iy) / stacks
+    const sinPhi = Math.sin(phi)
+    const y = ry * Math.cos(phi)
+    const ringStart = points.length
+    for (let ix = 0; ix < slices; ix++) {
+      const theta = (2 * Math.PI * ix) / slices
+      points.push(
+        transformPoint(f, [-rx * Math.cos(theta) * sinPhi, y, rz * Math.sin(theta) * sinPhi]),
+      )
+      const nextIx = (ix + 1) % slices
+      edges.push([ringStart + ix, ringStart + nextIx])
+      if (iy === 1) {
+        edges.push([0, ringStart + ix])
+      } else {
+        const prevRingStart = ringStart - slices
+        edges.push([prevRingStart + ix, ringStart + ix])
+        edges.push([prevRingStart + ix, ringStart + nextIx])
+        edges.push([prevRingStart + nextIx, ringStart + ix])
+      }
+      if (iy === stacks - 1) {
+        edges.push([ringStart + ix, 1])
+      }
+    }
+  }
+  return { points, edges }
+}
+
 /** Axis-aligned bounds of one evaluated shape in the design frame. */
 export function shapeBounds(
   shape: Pick<EvaluatedShape, 'primitive' | 'size' | 'position' | 'rotation'> & { radius?: number },
@@ -767,35 +806,7 @@ function shapeCutSliceHull(shape: EvaluatedShape): { points: Vec3[]; edges: [num
     return { points, edges }
   }
   if (shape.primitive === 'ellipsoid') {
-    const f = frame(shape.position, shape.rotation)
-    const [rx, ry, rz] = [shape.size[0] / 2, shape.size[1] / 2, shape.size[2] / 2]
-    const stacks = 16
-    const slices = 24
-    const sliceSec = 1 / Math.cos(Math.PI / slices)
-    const stackSec = 1 / Math.cos(Math.PI / (2 * stacks))
-    const points: Vec3[] = [transformPoint(f, [0, ry, 0]), transformPoint(f, [0, -ry, 0])]
-    const edges: [number, number][] = []
-    for (let j = 0; j < stacks; j++) {
-      const phiMid = (Math.PI * (j + 0.5)) / stacks
-      const sinPhi = stackSec * Math.sin(phiMid)
-      const y = ry * stackSec * Math.cos(phiMid)
-      const ringStart = points.length
-      for (let i = 0; i < slices; i++) {
-        const theta = (2 * Math.PI * i) / slices
-        points.push(
-          transformPoint(f, [
-            rx * sliceSec * sinPhi * Math.cos(theta),
-            y,
-            rz * sliceSec * sinPhi * Math.sin(theta),
-          ]),
-        )
-        edges.push([ringStart + i, ringStart + ((i + 1) % slices)])
-        if (j === 0) edges.push([0, ringStart + i])
-        else edges.push([ringStart - slices + i, ringStart + i])
-        if (j === stacks - 1) edges.push([ringStart + i, 1])
-      }
-    }
-    return { points, edges }
+    return ellipsoidMesh(shape)
   }
   // Revolve and cylinder slice meshes match the exact rendered LatheGeometry / CylinderGeometry
   // n-gon vertices (the same invariant used by shapeFootprint and smoothRoundCaps: false) so
@@ -909,6 +920,9 @@ function clipMeshHullAboveY(
 function shapeFootprint(shape: EvaluatedShape): Vec3[] {
   if (shape.primitive === 'roundedBox' && shape.radius > 0) {
     return roundedBoxFootprint(shape)
+  }
+  if (shape.primitive === 'ellipsoid') {
+    return ellipsoidMesh(shape).points
   }
   if (shape.primitive === 'revolve') {
     // Each profile point's ring as rendered, along the arc.
@@ -1403,7 +1417,7 @@ export function evaluateRecipe(recipe: Recipe, values: Record<string, number> = 
   for (const key of Object.keys(values))
     if (!recipe.parameters.some((p) => p.id === key)) throw new Error(`Unknown parameter ${key}`)
   for (const p of recipe.parameters) {
-    const v = values[p.id] ?? p.default
+    const v = (Object.hasOwn(values, p.id) ? values[p.id] : undefined) ?? p.default
     if (
       !Number.isFinite(v) ||
       v < p.min ||
@@ -1856,10 +1870,13 @@ export function evaluateRecipe(recipe: Recipe, values: Record<string, number> = 
           const [cu, cv] = (c.center ?? [0, 0]).map((e) => expr(e)) as [number, number]
           const cx = reference.position[0] + u[0] * cu + v[0] * cv,
             cz = reference.position[2] + u[2] * cu + v[2] * cv
-          const half =
+          const half: [number, number] =
             c.shape === 'rect'
               ? (c.size.map((e) => expr(e) / 2) as [number, number])
-              : ([expr(c.diameter) / 2, expr(c.diameter) / 2] as [number, number])
+              : (() => {
+                  const r = expr(c.diameter) / 2
+                  return [r, r]
+                })()
           if (half.some((h) => !(h >= 0.005 && h <= 15))) throw new Error('Invalid cut size')
           const local: [number, number][] =
             c.shape === 'rect'
@@ -1963,6 +1980,11 @@ export function evaluateRecipe(recipe: Recipe, values: Record<string, number> = 
           : shapeCorners(shape.size, shape.position, shape.rotation)
       const sliceHull = insideCuts ? shapeCutSliceHull(shape) : null
       const checkPoints = sliceHull ? sliceHull.points : points
+      let ellipsoidPoints: Vec3[] | null = sliceHull && ellipsoidSemiAxes ? sliceHull.points : null
+      const getEllipsoidPoints = (): Vec3[] => {
+        if (!ellipsoidPoints) ellipsoidPoints = ellipsoidMesh(shape).points
+        return ellipsoidPoints
+      }
       let sweptAboveCeiling = false
       let sweptFitsSingleCut = false
       if (motion.kind !== 'slide' || insideCuts) {
@@ -1998,19 +2020,33 @@ export function evaluateRecipe(recipe: Recipe, values: Record<string, number> = 
           reference &&
           swept.max[1] > reference.position[1] + 0.001
         ) {
-          if (!insideCuts) {
-            throw new Error(`Motion envelope for ${shape.partId} rises above the ceiling reference`)
+          const ceilingSwept = ellipsoidSemiAxes
+            ? motion.kind === 'slide'
+              ? boundsOf(
+                  [0, motion.amount].flatMap((d) =>
+                    getEllipsoidPoints().map(
+                      (p) => [p[0] + axis[0] * d, p[1] + axis[1] * d, p[2] + axis[2] * d] as Vec3,
+                    ),
+                  ),
+                )
+              : sweptPointsBounds(getEllipsoidPoints(), motion.pivot, axis, loAngle, hiAngle)
+            : swept
+          if (ceilingSwept.max[1] > reference.position[1] + 0.001) {
+            if (!insideCuts) {
+              throw new Error(
+                `Motion envelope for ${shape.partId} rises above the ceiling reference`,
+              )
+            }
+            sweptAboveCeiling = true
+            sweptFitsSingleCut = insideCuts.some((test) =>
+              boxCorners(ceilingSwept.min, ceilingSwept.max).every(([x, , z]) => test(x, z)),
+            )
           }
-          sweptAboveCeiling = true
-          sweptFitsSingleCut = insideCuts.some((test) =>
-            boxCorners(swept.min, swept.max).every(([x, , z]) => test(x, z)),
-          )
         }
       }
       const evalPoseAboveCuts = ({ r, t }: Pose): number[] | null => {
         const posedCheck: Vec3[] = []
         let poseRisesAbove = false
-        let fallbackTopPoint: Vec3 | null = null
         if (ellipsoidSemiAxes) {
           const [px, py, pz] = shape.position
           const cx = r[0]! * px + r[1]! * py + r[2]! * pz + t[0]
@@ -2047,22 +2083,22 @@ export function evaluateRecipe(recipe: Recipe, values: Record<string, number> = 
             reference &&
             cy + extY > reference.position[1] + 0.001
           ) {
-            poseRisesAbove = true
-            fallbackTopPoint =
-              extY > 1e-12
-                ? [
-                    cx + (w0[1] * w0[0] + w1[1] * w1[0] + w2[1] * w2[0]) / extY,
-                    cy + extY,
-                    cz + (w0[1] * w0[2] + w1[1] * w1[2] + w2[1] * w2[2]) / extY,
-                  ]
-                : [cx, cy, cz]
             if (sliceHull) {
               for (const [x, y, z] of checkPoints) {
-                posedCheck.push([
+                const pt: Vec3 = [
                   r[0]! * x + r[1]! * y + r[2]! * z + t[0],
                   r[3]! * x + r[4]! * y + r[5]! * z + t[1],
                   r[6]! * x + r[7]! * y + r[8]! * z + t[2],
-                ])
+                ]
+                if (pt[1] > reference.position[1] + 0.001) poseRisesAbove = true
+                posedCheck.push(pt)
+              }
+            } else {
+              for (const [x, y, z] of getEllipsoidPoints()) {
+                if (r[3]! * x + r[4]! * y + r[5]! * z + t[1] > reference.position[1] + 0.001) {
+                  poseRisesAbove = true
+                  break
+                }
               }
             }
           }
@@ -2097,13 +2133,11 @@ export function evaluateRecipe(recipe: Recipe, values: Record<string, number> = 
         if (!insideCuts || !sliceHull || !reference) {
           throw new Error(`Motion envelope for ${shape.partId} rises above the ceiling reference`)
         }
-        const clippedHull = clipMeshHullAboveY(
+        const aboveHull = clipMeshHullAboveY(
           posedCheck,
           sliceHull.edges,
           reference.position[1] + 0.001,
         )
-        const aboveHull =
-          clippedHull.length > 0 ? clippedHull : fallbackTopPoint ? [fallbackTopPoint] : []
         if (aboveHull.length === 0) return null
         const validCuts: number[] = []
         for (let idx = 0; idx < insideCuts.length; idx++) {
