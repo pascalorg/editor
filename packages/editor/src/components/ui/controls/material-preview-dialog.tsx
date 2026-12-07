@@ -24,6 +24,7 @@ import {
   Circle,
   Cylinder,
   Lamp,
+  RotateCcw,
   Shirt,
   Sun,
   Sunset,
@@ -37,8 +38,8 @@ import { MaterialSwatchFill } from './material-swatch-fill'
 import { playMaterialTap } from '../../../lib/material-tap-sound'
 import { triggerSFX } from '../../../lib/sfx-bus'
 import { Dialog, DialogContent, DialogDescription, DialogTitle } from '../primitives/dialog'
-import { Slider } from '../primitives/slider'
 import { SegmentedControl } from './segmented-control'
+import { SliderControl } from './slider-control'
 
 export type PrimitiveShape = 'sphere' | 'cube' | 'cylinder'
 export type PreviewShape = PrimitiveShape | 'cloth'
@@ -57,8 +58,8 @@ const LIGHTING_OPTIONS: { value: PreviewLighting; label: MessageDescriptor; icon
   { value: 'sunset', label: /* i18n */ { id: 'editor.materialPreview.lighting.sunset', message: 'Sunset' }, icon: Sunset },
 ]
 
-/** The slider runs on powers of two, so ×1 sits in the middle and ×0.25 / ×4 at its ends. */
-const SCALE_EXPONENT_RANGE = 2
+const MIN_PREVIEW_SCALE = 0.25
+const MAX_PREVIEW_SCALE = 4
 
 const SHAPE_OPTIONS: Record<PreviewShape, { label: MessageDescriptor; icon: typeof Circle }> = {
   cloth: { label: /* i18n */ { id: 'editor.materialPreview.shape.cloth', message: 'Cloth' }, icon: Shirt },
@@ -620,13 +621,12 @@ export function MaterialPreviewDialog({
   const showStrip = Boolean(item && onItemChange && siblings.length > 1)
   const [shape, setShape] = useState<PreviewShape>('sphere')
   const [lighting, setLighting] = useState<PreviewLighting>('interior')
-  const [exponent, setExponent] = useState(0)
+  const [scale, setScale] = useState(1)
   const [ready, setReady] = useState(false)
   const [autoRotate, setAutoRotate] = useState(true)
   const [materialLoading, setMaterialLoading] = useState(true)
   const [rendererFailed, setRendererFailed] = useState(false)
   const createRenderer = useMemo(() => previewRendererFactory(() => setRendererFailed(true)), [])
-  const scale = 2 ** exponent
   const onReady = useMemo(() => () => setReady(true), [])
 
   // Opening the dialog starts fresh: on the type's first shape, spinning, at ×1.
@@ -644,7 +644,7 @@ export function MaterialPreviewDialog({
     setRendererFailed(false)
     setUnavailable([])
     setShape(defaultShape)
-    setExponent(0)
+    setScale(1)
     setAutoRotate(true)
   }, [open, defaultShape])
 
@@ -790,25 +790,26 @@ export function MaterialPreviewDialog({
             })}
             value={shape}
           />
-          <div className="flex min-w-52 flex-1 items-center gap-3">
-            <span className="shrink-0 font-medium text-muted-foreground text-xs">
-              {i18n._({ id: 'editor.materialPreview.scale', message: 'Material scale' })}
-            </span>
-            <Slider
-              aria-label={i18n._({ id: 'editor.materialPreview.scale', message: 'Material scale' })}
-              max={SCALE_EXPONENT_RANGE}
-              min={-SCALE_EXPONENT_RANGE}
-              onValueChange={([value]) => setExponent(value ?? 0)}
+          <div className="flex min-w-52 flex-1 items-center gap-1">
+            <SliderControl
+              className="flex-1"
+              label={i18n._({ id: 'editor.materialPreview.scale', message: 'Material scale' })}
+              max={MAX_PREVIEW_SCALE}
+              min={MIN_PREVIEW_SCALE}
+              onChange={setScale}
+              precision={2}
               step={0.05}
-              value={[exponent]}
+              value={scale}
             />
             <button
-              className="w-12 shrink-0 rounded-full py-0.5 text-right font-medium text-foreground text-xs tabular-nums transition-colors hover:text-muted-foreground"
-              onClick={() => setExponent(0)}
+              aria-label={i18n._({ id: 'editor.materialPreview.resetScale', message: 'Reset to ×1' })}
+              className="shrink-0 rounded-full p-1 text-muted-foreground transition-colors hover:text-foreground disabled:opacity-40"
+              disabled={scale === 1}
+              onClick={() => setScale(1)}
               title={i18n._({ id: 'editor.materialPreview.resetScale', message: 'Reset to ×1' })}
               type="button"
             >
-              ×{scale.toFixed(2)}
+              <RotateCcw className="size-3.5" />
             </button>
           </div>
           <Button
