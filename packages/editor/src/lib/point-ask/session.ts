@@ -309,10 +309,17 @@ export function enterPointMode(latched: boolean): boolean {
   return true
 }
 
-export function leavePointMode() {
+export function leavePointMode(options?: { restoreTool?: boolean }) {
   const state = usePointAsk.getState()
   if (!state.active) return
   endCompare()
+  if (state.bubble) {
+    cancelCrop(state.bubble.capturedAt)
+    downCrops.delete(state.bubble.capturedAt)
+    regionFootprintBuilders.delete(state.bubble.capturedAt)
+  }
+  down?.cropController?.abort()
+  down = null
   // Off first: ending the scope below must not find the mode still on and leave it again.
   state.setActive(false)
   cDown = null
@@ -328,9 +335,9 @@ export function leavePointMode() {
   state.setRegion(null)
   targetCache.clear()
   setCursor(false)
-  if (suspendedTool) {
-    const tool = suspendedTool
-    suspendedTool = null
+  const tool = suspendedTool
+  suspendedTool = null
+  if (options?.restoreTool !== false && tool) {
     useEditor
       .getState()
       .armToolMode(tool as Parameters<ReturnType<typeof useEditor.getState>['armToolMode']>[0])
@@ -2154,7 +2161,8 @@ export function startPointAskSession(
   // Another interaction taking the pointer ends the mode; a level or view change drops stale hover.
   offs.push(
     useInteractionScope.subscribe((state) => {
-      if (usePointAsk.getState().active && state.scope.kind !== 'pointing') leavePointMode()
+      if (usePointAsk.getState().active && state.scope.kind !== 'pointing')
+        leavePointMode({ restoreTool: false })
     }),
   )
   offs.push(
@@ -2167,11 +2175,11 @@ export function startPointAskSession(
         state.isCaptureMode ||
         state.workspaceMode !== 'edit'
       ) {
-        leavePointMode()
+        leavePointMode({ restoreTool: false })
         return
       }
       if (state.isFirstPersonMode && !prev.isFirstPersonMode) {
-        leavePointMode()
+        leavePointMode({ restoreTool: false })
         return
       }
       const point = usePointAsk.getState()
@@ -2196,7 +2204,7 @@ export function startPointAskSession(
     down = null
     for (const controller of cropControllers.values()) controller.abort()
     cropControllers.clear()
-    leavePointMode()
+    leavePointMode({ restoreTool: false })
     downCrops.clear()
     regionFootprintBuilders.clear()
     runningAskId = null
