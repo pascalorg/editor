@@ -283,4 +283,30 @@ describe('wall underpinning openings', () => {
       geometry.dispose()
     }
   })
+
+  test('curtain walls with textures off reserve finishSlots before underpinning slots', () => {
+    const curtainWall = WallNode.parse({
+      ...stemWall(),
+      wallType: 'curtain',
+    })
+    const finishRefs = ['library:preset-brick']
+    const underpinning = { sources: [0], opaqueIndices: [3] }
+    const mats = getMaterialsForWall(
+      curtainWall,
+      'rendered',
+      false,
+      'clay',
+      'studio',
+      {},
+      finishRefs,
+      underpinning,
+    )
+    expect(mats.visible).toHaveLength(5)
+    expect(mats.invisible).toHaveLength(5)
+    expect(mats.translucent).toHaveLength(5)
+    expect(mats.visible[4]).toBeDefined()
+    expect(mats.invisible[3]).toBe(mats.visible[3])
+    expect(mats.invisible[4]).toBe(mats.visible[4])
+    expect(mats.translucent[4]).toBe(mats.visible[4])
+  })
 })

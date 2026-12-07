@@ -632,4 +632,39 @@ test('fillToTerrain underpinning clips both flat and sloped lower terrain skirts
   expect(hitWedge(1.1, -0.05)).toContain('edge')
   // At x=1.9, stem dropped below -0.2 -> plate edge is fully hidden at y=-0.05.
   expect(hitWedge(1.9, -0.05)).toEqual([])
+  wedgeGroup.traverse((obj) => {
+    if (obj instanceof Mesh) obj.geometry.dispose()
+  })
+
+  // Case 4: thickness 0.35m (bottom = -0.15) crosses the slope mid-station at x=1.625 inside [1.5, 1.75];
+  // the covered [1.625, 1.75] solid skirt strip must still be clipped cleanly while the exposed [1.5, 1.625] wedge remains.
+  clearPlateSurfaceCaches()
+  const crossPlate = SlabNode.parse({
+    ...thickPlate,
+    id: 'slab_mid_cross_slope',
+    thickness: 0.35, // bottom = -0.15
+  })
+  const crossNodes: Record<string, AnyNode> = {
+    [wedgeSite.id]: wedgeSite,
+    building_1: baseCtx.resolve('building_1' as AnyNodeId)!,
+    level_1: baseCtx.parent!,
+    [slopedStemWall.id]: slopedStemWall,
+    [crossPlate.id]: crossPlate,
+  }
+  const crossGroup = buildSlabGeometry(
+    crossPlate,
+    { ...baseCtx, resolve: (id) => crossNodes[id] },
+    'rendered',
+    false,
+  )
+  crossGroup.updateMatrixWorld(true)
+  const hitCross = (x: number, y: number) =>
+    new Raycaster(new Vector3(x, y, -1), new Vector3(0, 0, 1), 0, 1)
+      .intersectObject(crossGroup, true)
+      .map((hit) => hit.object.userData.slotId)
+  expect(hitCross(1.55, -0.135)).toContain('edge')
+  expect(hitCross(1.68, -0.16)).toEqual([])
+  crossGroup.traverse((obj) => {
+    if (obj instanceof Mesh) obj.geometry.dispose()
+  })
 })

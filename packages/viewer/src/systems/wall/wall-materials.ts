@@ -589,6 +589,10 @@ export function getMaterialsForWall(
     ? resolvedOverride.visible.length < 3 + finishRefs.length
       ? [
           ...resolvedOverride.visible,
+          ...Array.from(
+            { length: Math.max(0, 3 - resolvedOverride.visible.length) },
+            () => wallRoleMaterial,
+          ),
           ...finishRefs
             .slice(Math.max(0, resolvedOverride.visible.length - 3))
             .map((ref) => resolveWallFinishMaterial(ref, shading, sceneMaterials)),
@@ -606,6 +610,7 @@ export function getMaterialsForWall(
             wallRoleMaterial,
             createSurfaceRoleMaterial('glazing', colorPreset, undefined, sceneTheme),
             wallRoleMaterial,
+            ...Array.from({ length: finishRefs.length }, () => wallRoleMaterial),
           ]
         : Array.from({ length: 3 + finishRefs.length }, () => wallRoleMaterial)
 

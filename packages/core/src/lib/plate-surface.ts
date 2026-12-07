@@ -1145,61 +1145,66 @@ function classifySides(
       const b0 = u.bottomStart
       const b1 = u.bottomEnd
       const slope = b1 - b0
-      let emitted = false
-      for (const [a, b] of baseRanges) {
-        if (u.top < b && b - Math.max(a, u.top) >= 0.001 - 1e-9) {
-          const from = Math.max(a, u.top)
-          emitted = true
-          result.push({
-            start: piece.start,
-            end: piece.end,
-            role,
-            zoneId: owner,
-            ...(stepKey ? { stepKey } : {}),
-            underpinning: u,
-            bottom: from,
-            top: b,
-            ...(from < bottom - 0.001 ? { dropTo: from } : {}),
-          })
-        }
-        const stops = new Set([0, 1])
-        if (Math.abs(slope) > 1e-9) {
+      const stops = new Set([0, 1])
+      if (Math.abs(slope) > 1e-9) {
+        for (const [a, b] of baseRanges) {
           for (const target of [a, b]) {
             const s = (target - b0) / slope
             if (s > 1e-6 && s < 1 - 1e-6) stops.add(s)
           }
         }
-        const orderedStops = [...stops].sort((p, q) => p - q)
-        for (let i = 0; i < orderedStops.length - 1; i += 1) {
-          const s0 = orderedStops[i]!
-          const s1 = orderedStops[i + 1]!
-          if (s1 - s0 < 1e-7) continue
+      }
+      const orderedStops = [...stops].sort((p, q) => p - q)
+      for (let i = 0; i < orderedStops.length - 1; i += 1) {
+        const s0 = orderedStops[i]!
+        const s1 = orderedStops[i + 1]!
+        if (s1 - s0 < 1e-7) continue
+        const subStart = lerpPoint(piece.start, piece.end, s0)
+        const subEnd = lerpPoint(piece.start, piece.end, s1)
+        const subU = slicePieceUnderpinning(u, s0, s1)
+        let subEmitted = false
+        for (const [a, b] of baseRanges) {
+          if (u.top < b && b - Math.max(a, u.top) >= 0.001 - 1e-9) {
+            const from = Math.max(a, u.top)
+            subEmitted = true
+            result.push({
+              start: subStart,
+              end: subEnd,
+              role,
+              zoneId: owner,
+              ...(stepKey ? { stepKey } : {}),
+              underpinning: subU,
+              bottom: from,
+              top: b,
+              ...(from < bottom - 0.001 ? { dropTo: from } : {}),
+            })
+          }
           const y0 = Math.max(a, Math.min(b, b0 + slope * s0))
           const y1 = Math.max(a, Math.min(b, b0 + slope * s1))
           if (Math.max(y0 - a, y1 - a) < 0.001 - 1e-9) continue
           const flatTop = Math.abs(y0 - y1) <= 1e-6
-          emitted = true
+          subEmitted = true
           result.push({
-            start: lerpPoint(piece.start, piece.end, s0),
-            end: lerpPoint(piece.start, piece.end, s1),
+            start: subStart,
+            end: subEnd,
             role,
             zoneId: owner,
             ...(stepKey ? { stepKey } : {}),
-            underpinning: slicePieceUnderpinning(u, s0, s1),
+            underpinning: subU,
             bottom: a,
             top: Math.max(y0, y1),
             ...(!flatTop ? { topStart: y0, topEnd: y1 } : {}),
             ...(a < bottom - 0.001 ? { dropTo: a } : {}),
           })
         }
-      }
-      if (!emitted) {
-        result.push({
-          start: piece.start,
-          end: piece.end,
-          role: 'hidden',
-          underpinning: u,
-        })
+        if (!subEmitted) {
+          result.push({
+            start: subStart,
+            end: subEnd,
+            role: 'hidden',
+            underpinning: subU,
+          })
+        }
       }
     }
   }

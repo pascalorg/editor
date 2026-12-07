@@ -124,6 +124,8 @@ type PointAskState = {
   bubble: PointBubble | null
   /** Drafts kept per first target until the mode leaves ("no, that one" keeps the words). */
   drafts: Record<string, string>
+  /** Monotonic per-key mutation counter so an async refusal never overwrites a newer edit. */
+  draftVersions: Record<string, number>
   pins: Record<string, PinRecord>
   pinOrder: string[]
   /** The host's "Playful touches" setting: false turns the flash, ripples and sounds off. */
@@ -160,7 +162,7 @@ type PointAskState = {
   openBubble: (bubble: PointBubble) => void
   patchBubble: (patch: Partial<PointBubble>) => void
   closeBubble: (kind?: 'send' | 'dismiss') => void
-  rememberDraft: (key: string | null, text: string) => void
+  rememberDraft: (key: string | null, text: string, options?: { touch?: boolean }) => void
   addPin: (pin: PinRecord) => void
   patchPin: (askId: string, patch: Partial<Omit<PinRecord, 'model'>>) => void
   dispatchPin: (askId: string, event: PinEvent) => void
@@ -189,6 +191,7 @@ export const usePointAsk = create<PointAskState>((set) => ({
   bubble: null,
   interactionEpoch: 0,
   drafts: {},
+  draftVersions: {},
   pins: {},
   pinOrder: [],
   playful: true,
@@ -208,14 +211,22 @@ export const usePointAsk = create<PointAskState>((set) => ({
         active !== state.active ? state.interactionEpoch + 1 : state.interactionEpoch
       if (active) return { active, latched, interactionEpoch: nextEpoch }
       let drafts = state.drafts
+      let draftVersions = state.draftVersions
       if (state.bubble) {
         const key = pointAskDraftKey(state.bubble.targets, state.bubble.area)
         if (key) {
           const text = state.bubble.draft
-          if ((drafts[key] ?? '') !== text) {
+          const changed = (drafts[key] ?? '') !== text
+          if (changed) {
             drafts = { ...drafts }
             if (text) drafts[key] = text
             else delete drafts[key]
+          }
+          if (changed || text.length > 0) {
+            draftVersions = {
+              ...draftVersions,
+              [key]: (draftVersions[key] ?? 0) + 1,
+            }
           }
         }
       }
@@ -226,6 +237,7 @@ export const usePointAsk = create<PointAskState>((set) => ({
         bubble: null,
         region: null,
         drafts,
+        draftVersions,
         interactionEpoch: nextEpoch,
       }
     }),
@@ -248,18 +260,54 @@ export const usePointAsk = create<PointAskState>((set) => ({
       return { hover }
     }),
   openBubble: (bubble) =>
-    set((state) => ({ bubble, interactionEpoch: state.interactionEpoch + 1 })),
+    set((state) => {
+      let draftVersions = state.draftVersions
+      if (bubble.draft.length > 0) {
+        const key = pointAskDraftKey(bubble.targets, bubble.area)
+        if (key) {
+          draftVersions = {
+            ...draftVersions,
+            [key]: (draftVersions[key] ?? 0) + 1,
+          }
+        }
+      }
+      return { bubble, draftVersions, interactionEpoch: state.interactionEpoch + 1 }
+    }),
   patchBubble: (patch) =>
-    set((state) => (state.bubble ? { bubble: { ...state.bubble, ...patch } } : state)),
+    set((state) => {
+      if (!state.bubble) return state
+      const nextBubble = { ...state.bubble, ...patch }
+      let draftVersions = state.draftVersions
+      if (patch.draft !== undefined && patch.draft !== state.bubble.draft) {
+        const key = pointAskDraftKey(nextBubble.targets, nextBubble.area)
+        if (key) {
+          draftVersions = {
+            ...draftVersions,
+            [key]: (draftVersions[key] ?? 0) + 1,
+          }
+        }
+      }
+      return { bubble: nextBubble, draftVersions }
+    }),
   closeBubble: (kind = 'dismiss') =>
     set((state) => (state.bubble ? { bubble: null, closeKind: kind } : state)),
-  rememberDraft: (key, text) =>
+  rememberDraft: (key, text, options) =>
     set((state) => {
-      if (!key || (state.drafts[key] ?? '') === text) return state
-      const drafts = { ...state.drafts }
-      if (text) drafts[key] = text
-      else delete drafts[key]
-      return { drafts }
+      if (!key) return state
+      const changed = (state.drafts[key] ?? '') !== text
+      if (!changed && !text && !options?.touch) return state
+      const drafts = changed ? { ...state.drafts } : state.drafts
+      if (changed) {
+        if (text) drafts[key] = text
+        else delete drafts[key]
+      }
+      return {
+        drafts,
+        draftVersions: {
+          ...state.draftVersions,
+          [key]: (state.draftVersions[key] ?? 0) + 1,
+        },
+      }
     }),
   addPin: (pin) =>
     set((state) => ({

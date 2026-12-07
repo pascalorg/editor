@@ -1997,6 +1997,102 @@ test('late refusal saves draft without reopening Comment mode or clobbering anot
 
     expect(usePointAsk.getState().bubble).toBeNull()
     expect(usePointAsk.getState().drafts[wall.id]).toBe('Opened and dismissed another')
+
+    // Part F: Same-target newer draft dismissed before refusal preserves the newer draft B.
+    usePointAsk.setState({ active: true, latched: true, drafts: {}, draftVersions: {} })
+    usePointAsk.getState().openBubble({
+      targets: [target],
+      anchor: [2, 1, 0],
+      hit: { point: [2, 1, 0], normal: [0, 0, 1] },
+      gesture: 'click',
+      capturedAt: '2026-12-07T12:07:00.000Z',
+      camera: baseCamera,
+      crop: { state: 'none' },
+      draft: 'Original ask A',
+      error: null,
+    })
+    const pendingSixth = sendBubble('Original ask A', { x: 0, y: 0, width: 100, height: 40 })
+    usePointAsk.getState().openBubble({
+      targets: [target],
+      anchor: [2, 1, 0],
+      hit: { point: [2, 1, 0], normal: [0, 0, 1] },
+      gesture: 'click',
+      capturedAt: '2026-12-07T12:08:00.000Z',
+      camera: baseCamera,
+      crop: { state: 'none' },
+      draft: '',
+      error: null,
+    })
+    usePointAsk.getState().patchBubble({ draft: 'Newer draft B' })
+    closeBubble('dismiss')
+    rejectAsk({ ok: false, code: 'error', message: 'Stale' })
+    await pendingSixth
+    expect(usePointAsk.getState().bubble).toBeNull()
+    expect(usePointAsk.getState().drafts[wall.id]).toBe('Newer draft B')
+
+    // Part G: Same-target draft typed, cleared to empty, and dismissed is not overwritten by A.
+    usePointAsk.setState({ active: true, latched: true, drafts: {}, draftVersions: {} })
+    usePointAsk.getState().openBubble({
+      targets: [target],
+      anchor: [2, 1, 0],
+      hit: { point: [2, 1, 0], normal: [0, 0, 1] },
+      gesture: 'click',
+      capturedAt: '2026-12-07T12:09:00.000Z',
+      camera: baseCamera,
+      crop: { state: 'none' },
+      draft: 'Ask A before clear',
+      error: null,
+    })
+    const pendingSeventh = sendBubble('Ask A before clear', { x: 0, y: 0, width: 100, height: 40 })
+    usePointAsk.getState().openBubble({
+      targets: [target],
+      anchor: [2, 1, 0],
+      hit: { point: [2, 1, 0], normal: [0, 0, 1] },
+      gesture: 'click',
+      capturedAt: '2026-12-07T12:10:00.000Z',
+      camera: baseCamera,
+      crop: { state: 'none' },
+      draft: '',
+      error: null,
+    })
+    usePointAsk.getState().patchBubble({ draft: 'Temporary B' })
+    usePointAsk.getState().patchBubble({ draft: '' })
+    closeBubble('dismiss')
+    rejectAsk({ ok: false, code: 'error', message: 'Stale' })
+    await pendingSeventh
+    expect(usePointAsk.getState().bubble).toBeNull()
+    expect(usePointAsk.getState().drafts[wall.id]).toBeUndefined()
+
+    // Part H: Open bubble on same target with live typed text keeps live text and is not clobbered.
+    usePointAsk.setState({ active: true, latched: true, drafts: {}, draftVersions: {} })
+    usePointAsk.getState().openBubble({
+      targets: [target],
+      anchor: [2, 1, 0],
+      hit: { point: [2, 1, 0], normal: [0, 0, 1] },
+      gesture: 'click',
+      capturedAt: '2026-12-07T12:11:00.000Z',
+      camera: baseCamera,
+      crop: { state: 'none' },
+      draft: 'Ask A while B open',
+      error: null,
+    })
+    const pendingEighth = sendBubble('Ask A while B open', { x: 0, y: 0, width: 100, height: 40 })
+    usePointAsk.getState().openBubble({
+      targets: [target],
+      anchor: [2, 1, 0],
+      hit: { point: [2, 1, 0], normal: [0, 0, 1] },
+      gesture: 'click',
+      capturedAt: '2026-12-07T12:12:00.000Z',
+      camera: baseCamera,
+      crop: { state: 'none' },
+      draft: '',
+      error: null,
+    })
+    usePointAsk.getState().patchBubble({ draft: 'Live text B' })
+    rejectAsk({ ok: false, code: 'error', message: 'Stale' })
+    await pendingEighth
+    expect(usePointAsk.getState().bubble?.draft).toBe('Live text B')
+    expect(usePointAsk.getState().drafts[wall.id]).toBeUndefined()
   } finally {
     offHandler()
     useEditor.setState(previousEditor, true)

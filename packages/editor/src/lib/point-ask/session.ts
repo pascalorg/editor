@@ -1807,13 +1807,16 @@ export async function sendBubble(
   })
   askMarks.set(askId, { start: null, end: null, undoneSteps: 0, undone: false })
   const restore = bubble
-  state.rememberDraft(pointAskDraftKey(restore.targets, restore.area), '')
+  const sendDraftKey = pointAskDraftKey(restore.targets, restore.area)
+  state.rememberDraft(sendDraftKey, '', { touch: true })
   // "Change more": the earlier pin gives way to this ask's, which now stands where it stood.
   const changes = bubble.changesAsk?.askId
   if (changes) state.patchPin(changes, { supersededBy: askId })
   closeBubble('send')
-  const stillActiveAfterSend = usePointAsk.getState().active
-  const sendEpoch = usePointAsk.getState().interactionEpoch
+  const postSendState = usePointAsk.getState()
+  const stillActiveAfterSend = postSendState.active
+  const sendEpoch = postSendState.interactionEpoch
+  const sendDraftVersion = sendDraftKey ? (postSendState.draftVersions[sendDraftKey] ?? 0) : 0
   const sendToolEpoch = toolSwitchEpoch
   state.dispatchPin(askId, { type: 'sent' })
 
@@ -1973,8 +1976,18 @@ export async function sendBubble(
     current.openBubble({ ...restore, draft: words, error: result.message })
     if (restore.area)
       current.setRegion({ rect: restore.area.rect, sizeLabel: null, settled: true, flashKey: 0 })
-  } else {
-    current.rememberDraft(pointAskDraftKey(restore.targets, restore.area), words)
+  } else if (sendDraftKey) {
+    const openBubbleKey = current.bubble
+      ? pointAskDraftKey(current.bubble.targets, current.bubble.area)
+      : null
+    const sameTargetEdited = openBubbleKey === sendDraftKey && current.bubble!.draft.length > 0
+    const untouchedSinceSend =
+      (current.draftVersions[sendDraftKey] ?? 0) === sendDraftVersion &&
+      !sameTargetEdited &&
+      !current.drafts[sendDraftKey]
+    if (untouchedSinceSend) {
+      current.rememberDraft(sendDraftKey, words)
+    }
   }
 }
 
@@ -2493,7 +2506,12 @@ export function startPointAskSession(
     for (const controller of cropControllers.values()) controller.abort()
     cropControllers.clear()
     leavePointMode({ restoreTool: false })
-    usePointAsk.setState({ drafts: {} })
+    usePointAsk.setState((state) => ({
+      drafts: {},
+      draftVersions: Object.fromEntries(
+        Object.entries(state.draftVersions).map(([k, v]) => [k, v + 1]),
+      ),
+    }))
     downCrops.clear()
     regionFootprintBuilders.clear()
     runningAskId = null

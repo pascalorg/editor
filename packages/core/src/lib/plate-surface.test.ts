@@ -23,6 +23,7 @@ import {
   plateDoorwayCuts,
   plateFinishKey,
   plateLevelContext,
+  plateSideRuns,
   roomFinishRole,
 } from './plate-surface'
 import { area, containsPoint, intersection, union } from './polygon-boolean'
@@ -814,4 +815,37 @@ test('sloped terrain-extended underpinning retains exposed plate side wedge belo
   expect(wedgeSides.length).toBeGreaterThan(0)
   // At x=1.0..1.25, stem bottom slopes from 0.04 down toward -0.06, strictly above slab bottom (-0.2), leaving topStart != topEnd!
   expect(wedgeSides.some((s) => Math.abs((s.topStart ?? 0) - (s.topEnd ?? 0)) > 1e-3)).toBe(true)
+
+  // Thickness 0.35m (bottom = -0.15) crosses the sloping stem strictly between terrain stations x=1.5 (-0.10) and x=1.75 (-0.20) at x=1.625.
+  // Both halves of [1.5, 1.75] must retain underpinning metadata so clipPlateTerrainFill clips the covered [1.625, 1.75] skirt strip.
+  const crossPlate = SlabNode.parse({
+    ...plate,
+    id: 'slab_cross_mid',
+    thickness: 0.35,
+  })
+  level.children = [facade.id, crossPlate.id]
+  const crossNodes: Record<string, AnyNode> = {
+    [site.id]: site,
+    [building.id]: building,
+    [level.id]: level,
+    [facade.id]: facade,
+    [crossPlate.id]: crossPlate,
+  }
+  const crossPartition = computePlateSurfacePartition(
+    crossPlate,
+    plateLevelContext(level, (id) => crossNodes[id]),
+  )!
+  const runs = plateSideRuns(crossPartition, [1, -0.1 + 1e-4], [2, -0.1 + 1e-4])
+  const exposedRun = runs.find(
+    (run) => Math.abs(run.t0 - 0.5) < 1e-4 && Math.abs(run.t1 - 0.625) < 1e-4,
+  )
+  const coveredRun = runs.find(
+    (run) => Math.abs(run.t0 - 0.625) < 1e-4 && Math.abs(run.t1 - 0.75) < 1e-4,
+  )
+  expect(exposedRun?.role).toBe('edge')
+  expect(exposedRun?.underpinning).toBeDefined()
+  expect(coveredRun?.role).toBe('hidden')
+  expect(coveredRun?.underpinning).toBeDefined()
+  expect(coveredRun?.underpinning?.bottomStart).toBeCloseTo(-0.15, 3)
+  expect(coveredRun?.underpinning?.bottomEnd).toBeCloseTo(-0.2, 3)
 })
