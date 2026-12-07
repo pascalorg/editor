@@ -1006,8 +1006,20 @@ export function supportAwareItemHeightRange(
   const nodes = options?.nodes ?? recordFromMap(byId)
   const finiteContext = options?.finiteContext ?? isFiniteSceneContext(byId)
   if (!finiteContext) return null
+  const mapSelf = byId.get(node.id)
   const storedSelf = ownFromRecord(nodes, node.id)
-  const linkedNode = storedSelf && storedSelf.type === 'item' ? (storedSelf as ItemNode) : node
+  const unchangedParent = !mapSelf || node.parentId === mapSelf.parentId
+  const hasValidStoredParent = Boolean(node.parentId && ownFromRecord(nodes, node.parentId))
+  const linkedNode: ItemNode =
+    mapSelf === node && storedSelf && storedSelf.type === 'item'
+      ? (storedSelf as ItemNode)
+      : storedSelf &&
+          storedSelf.type === 'item' &&
+          unchangedParent &&
+          !hasValidStoredParent &&
+          storedSelf.parentId
+        ? ({ ...node, parentId: storedSelf.parentId } as ItemNode)
+        : node
   const needsNodeOverride = storedSelf !== linkedNode
   const effectiveNodes = needsNodeOverride
     ? (Object.assign(Object.create(null), nodes, {
@@ -1187,9 +1199,20 @@ export function supportAwareProceduralHeightRange(
   const nodes = options?.nodes ?? recordFromMap(byId)
   const finiteContext = options?.finiteContext ?? isFiniteSceneContext(byId)
   if (!finiteContext) return null
+  const mapSelf = byId.get(node.id)
   const storedSelf = ownFromRecord(nodes, node.id)
-  const linkedNode =
-    storedSelf && storedSelf.type === 'procedural-item' ? (storedSelf as ProceduralItemNode) : node
+  const unchangedParent = !mapSelf || node.parentId === mapSelf.parentId
+  const hasValidStoredParent = Boolean(node.parentId && ownFromRecord(nodes, node.parentId))
+  const linkedNode: ProceduralItemNode =
+    mapSelf === node && storedSelf && storedSelf.type === 'procedural-item'
+      ? (storedSelf as ProceduralItemNode)
+      : storedSelf &&
+          storedSelf.type === 'procedural-item' &&
+          unchangedParent &&
+          !hasValidStoredParent &&
+          storedSelf.parentId
+        ? ({ ...node, parentId: storedSelf.parentId } as ProceduralItemNode)
+        : node
   if (
     linkedNode.wallId ||
     !Array.isArray(linkedNode.recipe?.parts) ||
@@ -1310,11 +1333,7 @@ export function supportAwareProceduralHeightRange(
 export function proceduralLevelHeightRange(
   node: ProceduralItemNode,
   byId: Map<string, AnyNode>,
-  options?: {
-    nodes?: NodesRecord
-    frameCache?: Map<string, Frame>
-    evaluated?: ReturnType<typeof evaluateRecipe>
-  },
+  options?: Parameters<typeof supportAwareProceduralHeightRange>[2],
 ): { min: number; max: number } | null {
   const res = supportAwareProceduralHeightRange(node, byId, options)
   return res ? { min: res.min, max: res.max } : null
@@ -1322,14 +1341,24 @@ export function proceduralLevelHeightRange(
 
 /** Every item above this one in its host chain: a thing and what it rests on are stacked by design, not colliding. */
 export function itemHosts(node: AnyNode, byId: Map<string, AnyNode>): Set<string> {
+  const nodes = recordFromMap(byId)
   const hosts = new Set<string>()
   const seen = new Set<string>([node.id])
-  let parent = node.parentId ? byId.get(node.parentId) : undefined
+  const mapSelf = byId.get(node.id)
+  const self = ownFromRecord(nodes, node.id)
+  const unchangedParent = !mapSelf || node.parentId === mapSelf.parentId
+  const parentId =
+    node.parentId && ownFromRecord(nodes, node.parentId)
+      ? node.parentId
+      : unchangedParent
+        ? self?.parentId
+        : undefined
+  let parent = ownFromRecord(nodes, parentId)
   while (parent?.type === 'item' || parent?.type === 'procedural-item') {
     if (seen.has(parent.id)) break
     seen.add(parent.id)
     hosts.add(parent.id)
-    parent = parent.parentId ? byId.get(parent.parentId) : undefined
+    parent = ownFromRecord(nodes, parent.parentId)
   }
   return hosts
 }

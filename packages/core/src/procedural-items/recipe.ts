@@ -646,6 +646,234 @@ export function shapeBounds(
   ])
 }
 
+function shapeCutSliceHull(shape: EvaluatedShape): { points: Vec3[]; edges: [number, number][] } {
+  const boxEdges: [number, number][] = [
+    [0, 1],
+    [1, 3],
+    [3, 2],
+    [2, 0],
+    [4, 5],
+    [5, 7],
+    [7, 6],
+    [6, 4],
+    [0, 4],
+    [1, 5],
+    [2, 6],
+    [3, 7],
+  ]
+  if (shape.primitive === 'roundedBox' && shape.radius > 0) {
+    const rawRadius = shape.radius ?? 0
+    if (!Number.isFinite(rawRadius) || !shape.size.every(Number.isFinite)) {
+      return { points: [[Number.NaN, Number.NaN, Number.NaN]], edges: [] }
+    }
+    const r = Math.min(
+      shape.size[0] / 2,
+      shape.size[1] / 2,
+      shape.size[2] / 2,
+      Math.max(0, rawRadius),
+    )
+    if (!(r > 0)) {
+      return { points: shapeCorners(shape.size, shape.position, shape.rotation), edges: boxEdges }
+    }
+    const bx = shape.size[0] / 2 - r
+    const by = shape.size[1] / 2 - r
+    const bz = shape.size[2] / 2 - r
+    const shapeFrame = frame(shape.position, shape.rotation)
+    const points: Vec3[] = []
+    const idxMap = new Map<number, number>()
+    for (let ix = 0; ix < 6; ix++) {
+      for (let iy = 0; iy < 6; iy++) {
+        for (let iz = 0; iz < 6; iz++) {
+          const gx = ROUNDED_BOX_GRID[ix]!
+          const gy = ROUNDED_BOX_GRID[iy]!
+          const gz = ROUNDED_BOX_GRID[iz]!
+          if (Math.abs(gx) < 0.5 && Math.abs(gy) < 0.5 && Math.abs(gz) < 0.5) continue
+          const nx0 = gx - Math.sign(gx) * 0.1
+          const ny0 = gy - Math.sign(gy) * 0.1
+          const nz0 = gz - Math.sign(gz) * 0.1
+          const len = Math.hypot(nx0, ny0, nz0)
+          const idx = points.length
+          idxMap.set(ix * 36 + iy * 6 + iz, idx)
+          points.push(
+            transformPoint(shapeFrame, [
+              bx * Math.sign(gx) + (nx0 / len) * r,
+              by * Math.sign(gy) + (ny0 / len) * r,
+              bz * Math.sign(gz) + (nz0 / len) * r,
+            ]),
+          )
+        }
+      }
+    }
+    const edges: [number, number][] = []
+    for (let ix = 0; ix < 6; ix++) {
+      for (let iy = 0; iy < 6; iy++) {
+        for (let iz = 0; iz < 6; iz++) {
+          const u = idxMap.get(ix * 36 + iy * 6 + iz)
+          if (u === undefined) continue
+          for (const [nx, ny, nz] of [
+            [ix + 1, iy, iz],
+            [ix, iy + 1, iz],
+            [ix, iy, iz + 1],
+          ] as const) {
+            if (nx >= 6 || ny >= 6 || nz >= 6) continue
+            const v = idxMap.get(nx * 36 + ny * 6 + nz)
+            if (v !== undefined) edges.push([u, v])
+          }
+        }
+      }
+    }
+    return { points, edges }
+  }
+  if (shape.primitive === 'extrude' && shape.section) {
+    const f = frame(shape.position, shape.rotation)
+    const outer = sectionRings(shape.section).outer
+    const m = outer.length
+    const halfZ = shape.size[2] / 2
+    const points = [-halfZ, halfZ].flatMap((z) =>
+      outer.map(([x, y]) => transformPoint(f, [x, y, z])),
+    )
+    const edges: [number, number][] = []
+    for (let i = 0; i < m; i++) {
+      const next = (i + 1) % m
+      edges.push([i, next], [m + i, m + next], [i, m + i])
+    }
+    return { points, edges }
+  }
+  if (shape.primitive === 'ellipsoid') {
+    const f = frame(shape.position, shape.rotation)
+    const [rx, ry, rz] = [shape.size[0] / 2, shape.size[1] / 2, shape.size[2] / 2]
+    const stacks = 16
+    const slices = 24
+    const sliceSec = 1 / Math.cos(Math.PI / slices)
+    const stackSec = 1 / Math.cos(Math.PI / (2 * stacks))
+    const points: Vec3[] = [transformPoint(f, [0, ry, 0]), transformPoint(f, [0, -ry, 0])]
+    const edges: [number, number][] = []
+    for (let j = 0; j < stacks; j++) {
+      const phiMid = (Math.PI * (j + 0.5)) / stacks
+      const sinPhi = stackSec * Math.sin(phiMid)
+      const y = ry * stackSec * Math.cos(phiMid)
+      const ringStart = points.length
+      for (let i = 0; i < slices; i++) {
+        const theta = (2 * Math.PI * i) / slices
+        points.push(
+          transformPoint(f, [
+            rx * sliceSec * sinPhi * Math.cos(theta),
+            y,
+            rz * sliceSec * sinPhi * Math.sin(theta),
+          ]),
+        )
+        edges.push([ringStart + i, ringStart + ((i + 1) % slices)])
+        if (j === 0) edges.push([0, ringStart + i])
+        else edges.push([ringStart - slices + i, ringStart + i])
+        if (j === stacks - 1) edges.push([ringStart + i, 1])
+      }
+    }
+    return { points, edges }
+  }
+  if (shape.primitive === 'revolve' && shape.profile?.length) {
+    const f = frame(shape.position, shape.rotation)
+    const n = shape.segments ?? 24
+    const arc = shape.arc ?? 2 * Math.PI
+    const partial = Math.abs(arc) < 2 * Math.PI - 1e-9
+    const steps = partial ? n + 1 : n
+    const rows = shape.profile.length
+    const points: Vec3[] = []
+    const edges: [number, number][] = []
+    for (let row = 0; row < rows; row++) {
+      const [r, y] = shape.profile[row]!
+      const rowStart = points.length
+      for (let k = 0; k < steps; k++) {
+        const theta = (arc * k) / n
+        points.push(transformPoint(f, [r * Math.sin(theta), y, r * Math.cos(theta)]))
+        if (!partial || k + 1 < steps) {
+          edges.push([rowStart + k, rowStart + ((k + 1) % steps)])
+        }
+        if (row > 0) {
+          edges.push([rowStart - steps + k, rowStart + k])
+        }
+      }
+    }
+    return { points, edges }
+  }
+  if (shape.primitive === 'cylinder') {
+    const f = frame(shape.position, shape.rotation)
+    const n = shape.segments ?? 24
+    const arc = shape.arc ?? 2 * Math.PI
+    const topScale = shape.topScale ?? 1
+    const partial = Math.abs(arc) < 2 * Math.PI - 1e-9
+    const steps = partial ? n + 1 : n
+    const rims = shape.inner === undefined ? [1] : [1, shape.inner]
+    const includeAxis = partial && shape.inner === undefined && !shape.open
+    const points: Vec3[] = []
+    const edges: [number, number][] = []
+    const layerOffsets: number[] = []
+    for (const y of [-0.5, 0.5]) {
+      const r = y > 0 ? 0.5 * topScale : 0.5
+      const layerStart = points.length
+      layerOffsets.push(layerStart)
+      for (let rimIdx = 0; rimIdx < rims.length; rimIdx++) {
+        const scale = rims[rimIdx]!
+        const rimStart = points.length
+        for (let k = 0; k < steps; k++) {
+          const theta = (arc * k) / n
+          points.push(
+            transformPoint(f, [
+              scale * r * Math.sin(theta) * shape.size[0],
+              y * shape.size[1],
+              scale * r * Math.cos(theta) * shape.size[2],
+            ]),
+          )
+          if (!partial || k + 1 < steps) {
+            edges.push([rimStart + k, rimStart + ((k + 1) % steps)])
+          }
+          if (rimIdx > 0) {
+            edges.push([rimStart - steps + k, rimStart + k])
+          }
+        }
+      }
+      if (includeAxis) {
+        const axisIdx = points.length
+        points.push(transformPoint(f, [0, y * shape.size[1], 0]))
+        edges.push([layerStart, axisIdx], [layerStart + steps - 1, axisIdx])
+      }
+    }
+    const perLayer = layerOffsets[1]! - layerOffsets[0]!
+    for (let k = 0; k < perLayer; k++) {
+      edges.push([k, perLayer + k])
+    }
+    return { points, edges }
+  }
+  return { points: shapeCorners(shape.size, shape.position, shape.rotation), edges: boxEdges }
+}
+
+function clipMeshHullAboveY(
+  points: readonly Vec3[],
+  edges: readonly [number, number][],
+  yPlane: number,
+): Vec3[] {
+  const out: Vec3[] = []
+  let hasBelow = false
+  for (const p of points) {
+    if (p[1] > yPlane) out.push(p)
+    else hasBelow = true
+  }
+  if (out.length === 0 || !hasBelow) return out
+  for (const [i, j] of edges) {
+    const a = points[i]!
+    const b = points[j]!
+    const aAbove = a[1] > yPlane
+    const bAbove = b[1] > yPlane
+    if (aAbove === bAbove) continue
+    const hi = aAbove ? a : b
+    const lo = aAbove ? b : a
+    const dy = hi[1] - lo[1]
+    if (dy <= 0) continue
+    const t = Math.min(1, Math.max(0, (hi[1] - yPlane) / dy))
+    out.push([hi[0] + t * (lo[0] - hi[0]), yPlane, hi[2] + t * (lo[2] - hi[2])])
+  }
+  return out
+}
+
 // Points whose hull contains the shape: a cylinder's rim vertices or roundedBox's bevel vertices
 // (as rendered), otherwise the corners of its oriented box (exact for boxes, conservative for the rest).
 function shapeFootprint(shape: EvaluatedShape): Vec3[] {
@@ -717,8 +945,9 @@ function circumscribedArcDirections(arc: number, segments = 24): [number, number
 /** Conservative outer hull points of one evaluated shape in the design frame (circumscribed tangent vertices for cylinder/revolve, oriented bounding-box corners otherwise). */
 export function shapeReachPoints(shape: EvaluatedShape): Vec3[] {
   if (shape.primitive === 'roundedBox') {
-    if (!Number.isFinite(shape.radius)) return [[Number.NaN, Number.NaN, Number.NaN]]
-    if (shape.radius > 0) return roundedBoxFootprint(shape)
+    const rawRadius = shape.radius ?? 0
+    if (!Number.isFinite(rawRadius)) return [[Number.NaN, Number.NaN, Number.NaN]]
+    if (rawRadius > 0) return roundedBoxFootprint(shape)
   }
   if (shape.primitive === 'revolve') {
     if (!shape.profile?.length) {
@@ -1687,9 +1916,12 @@ export function evaluateRecipe(recipe: Recipe, values: Record<string, number> = 
         insideCuts || (shape.primitive === 'roundedBox' && shape.radius > 0)
           ? shapeFootprint(shape)
           : shapeCorners(shape.size, shape.position, shape.rotation)
+      const sliceHull = insideCuts ? shapeCutSliceHull(shape) : null
+      const checkPoints = sliceHull ? sliceHull.points : points
       let sweptAboveCeiling = false
+      let sweptFitsSingleCut = false
       if (motion.kind !== 'slide') {
-        const swept = sweptPointsBounds(points, motion.pivot, axis, loAngle, hiAngle)
+        const swept = sweptPointsBounds(checkPoints, motion.pivot, axis, loAngle, hiAngle)
         if (!recipe.mounting && swept.min[1] < base - 0.001)
           throw new Error(`Motion envelope for ${shape.partId} extends below the floor`)
         if (
@@ -1707,14 +1939,17 @@ export function evaluateRecipe(recipe: Recipe, values: Record<string, number> = 
             throw new Error(`Motion envelope for ${shape.partId} rises above the ceiling reference`)
           }
           sweptAboveCeiling = true
+          sweptFitsSingleCut = insideCuts.some((test) =>
+            boxCorners(swept.min, swept.max).every(([x, , z]) => test(x, z)),
+          )
         }
       }
       const checkPoses = (samplePoses: readonly Pose[]): boolean => {
         let sawAbove = false
         for (const { r, t } of samplePoses) {
-          const posedPoints: Vec3[] = []
+          const posedCheck: Vec3[] = []
           let poseRisesAbove = false
-          for (const [x, y, z] of points) {
+          for (const [x, y, z] of checkPoints) {
             const point: Vec3 = [
               r[0]! * x + r[1]! * y + r[2]! * z + t[0],
               r[3]! * x + r[4]! * y + r[5]! * z + t[1],
@@ -1737,11 +1972,24 @@ export function evaluateRecipe(recipe: Recipe, values: Record<string, number> = 
             ) {
               poseRisesAbove = true
             }
-            posedPoints.push(point)
+            if (sliceHull) posedCheck.push(point)
           }
           if (poseRisesAbove) {
             sawAbove = true
-            if (!insideCuts?.some((test) => posedPoints.every(([x, , z]) => test(x, z)))) {
+            if (!insideCuts || !sliceHull || !reference) {
+              throw new Error(
+                `Motion envelope for ${shape.partId} rises above the ceiling reference`,
+              )
+            }
+            const aboveHull = clipMeshHullAboveY(
+              posedCheck,
+              sliceHull.edges,
+              reference.position[1] + 0.001,
+            )
+            if (
+              aboveHull.length > 0 &&
+              !insideCuts.some((test) => aboveHull.every(([x, , z]) => test(x, z)))
+            ) {
               throw new Error(
                 `Motion envelope for ${shape.partId} rises above the ceiling reference`,
               )
@@ -1751,12 +1999,36 @@ export function evaluateRecipe(recipe: Recipe, values: Record<string, number> = 
         return sawAbove
       }
       const sawAbove = checkPoses(poses)
-      if (sweptAboveCeiling && !sawAbove) {
+      if (sweptAboveCeiling && (!sawAbove || !sweptFitsSingleCut)) {
         const denseSteps = 256
-        const densePoses = Array.from({ length: denseSteps + 1 }, (_, step) =>
+        const extraPoses: Pose[] = Array.from({ length: denseSteps + 1 }, (_, step) =>
           motionPose(motion, step / denseSteps),
         )
-        if (!checkPoses(densePoses)) {
+        const span = endAngle
+        if (Math.abs(span) > 1e-12) {
+          for (const pt of checkPoints) {
+            const d: Vec3 = [
+              pt[0] - motion.pivot[0],
+              pt[1] - motion.pivot[1],
+              pt[2] - motion.pivot[2],
+            ]
+            const along = d[0] * axis[0] + d[1] * axis[1] + d[2] * axis[2]
+            const uY = d[1] - axis[1] * along
+            const wY = axis[2] * (d[0] - axis[0] * along) - axis[0] * (d[2] - axis[2] * along)
+            if (Math.hypot(uY, wY) <= 1e-12) continue
+            const baseAngle = Math.atan2(wY, uY)
+            const startTurn = Math.ceil((loAngle - baseAngle) / (2 * Math.PI))
+            const endTurn = Math.floor((hiAngle - baseAngle) / (2 * Math.PI))
+            for (let turn = startTurn; turn <= endTurn; turn++) {
+              const theta = baseAngle + turn * 2 * Math.PI
+              if (theta >= loAngle && theta <= hiAngle) {
+                extraPoses.push(hingePose(motion.pivot, axis, theta))
+              }
+            }
+          }
+        }
+        const sawDenseAbove = checkPoses(extraPoses)
+        if (!sawAbove && !sawDenseAbove) {
           throw new Error(`Motion envelope for ${shape.partId} rises above the ceiling reference`)
         }
       }

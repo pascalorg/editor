@@ -224,7 +224,7 @@ export function itemPlanAabb(
 /** Scaled plan footprint used by legacy placement and door-clearance callers. */
 export function itemNodePlanAabb(node: AnyNode): PlanAabb | null {
   if (node.type !== 'item') return null
-  if (!Array.isArray(node.asset.dimensions)) return null
+  if (!Array.isArray(node.asset?.dimensions) || node.asset.dimensions.length !== 3) return null
   if (
     !Array.isArray(node.position) ||
     node.position.length !== 3 ||
@@ -263,12 +263,20 @@ export function itemNodePlanAabb(node: AnyNode): PlanAabb | null {
  * catalog bounds are normalized.
  */
 export function itemNodePlanCorners(node: Extract<AnyNode, { type: 'item' }>): Vec2[] {
-  const yaw = node.rotation?.[1] ?? 0
+  if (
+    !Array.isArray(node.position) ||
+    node.position.length !== 3 ||
+    !Array.isArray(node.asset?.dimensions) ||
+    node.asset.dimensions.length !== 3
+  ) {
+    return []
+  }
+  const yaw = Array.isArray(node.rotation) ? (node.rotation[1] ?? 0) : 0
   const place = (lx: number, lz: number): Vec2 => [
     node.position[0] + lx * Math.cos(yaw) + lz * Math.sin(yaw),
     node.position[2] - lx * Math.sin(yaw) + lz * Math.cos(yaw),
   ]
-  const nodeScale = Array.isArray(node.scale) ? node.scale : [1, 1, 1]
+  const nodeScale = Array.isArray(node.scale) && node.scale.length === 3 ? node.scale : [1, 1, 1]
   const sx = nodeScale[0] ?? 1
   const sz = nodeScale[2] ?? 1
   const bounds = node.source?.manifest?.bounds
@@ -278,9 +286,24 @@ export function itemNodePlanCorners(node: Extract<AnyNode, { type: 'item' }>): V
       [-depth / 2, depth / 2].map((z) => place(x * sx, z * sz)),
     )
   }
-  const assetScale = node.asset.scale ?? [1, 1, 1]
-  const assetRotation = node.asset.rotation ?? [0, 0, 0]
-  const assetOffset = node.asset.offset ?? [0, 0, 0]
+  if (
+    !Array.isArray(bounds.min) ||
+    bounds.min.length !== 3 ||
+    !Array.isArray(bounds.max) ||
+    bounds.max.length !== 3
+  ) {
+    return []
+  }
+  const assetScale: Vec3 =
+    Array.isArray(node.asset.scale) && node.asset.scale.length === 3 ? node.asset.scale : [1, 1, 1]
+  const assetRotation: Vec3 =
+    Array.isArray(node.asset.rotation) && node.asset.rotation.length === 3
+      ? node.asset.rotation
+      : [0, 0, 0]
+  const assetOffset: Vec3 =
+    Array.isArray(node.asset.offset) && node.asset.offset.length === 3
+      ? node.asset.offset
+      : [0, 0, 0]
   return boxCorners(bounds.min, bounds.max).map((point) => {
     const [x, , z] = rotateVector(
       point.map((value, axis) => value * (assetScale[axis] ?? 1)) as Vec3,
@@ -510,7 +533,7 @@ export function proceduralNodePlanCorners(
         [maxX, maxZ],
         [minX, maxZ],
       ]
-      if (yaw === 0) return worldBox
+      if (yaw === 0 || (Math.abs(sin) <= 1e-9 && cos > 0)) return worldBox
       const localSwept = sweptEvaluationBoundsAtYaw(evaluated, 0)
       if (!localSwept) return worldBox
       const oriented: Vec2[] = [

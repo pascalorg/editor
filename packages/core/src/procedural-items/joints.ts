@@ -372,6 +372,7 @@ export function jointReach(
     ellipsoids: readonly EllipsoidalTarget[],
     motion: EvaluatedMotion,
     yaw: number,
+    exactPoints = false,
   ): Bounds => {
     const yawVec = (v: Vec3): Vec3 => (yaw === 0 ? v : rotateVector(v, [0, yaw, 0]))
     const points = designPoints.map(yawVec)
@@ -379,7 +380,7 @@ export function jointReach(
     const axis = yawVec(motionAxis(motion))
     const travel = [0, motion.amount, ...(motion.range ?? [])]
     const [from, to] = [Math.min(...travel), Math.max(...travel)]
-    if (useExactSweep || yaw !== 0 || ellipsoids.length > 0) {
+    if (useExactSweep || exactPoints || yaw !== 0 || ellipsoids.length > 0) {
       const boundPoints: Vec3[] = []
       if (points.length) {
         const ptBounds =
@@ -422,19 +423,24 @@ export function jointReach(
   // and 8 uniform 11.25° orientations -> a <=36-gon prism in design space) so nested round/swept
   // parts keep exact item-yaw bounds and avoid √2 square-corner inflation without exponential
   // sample multiplication across deep joint chains.
-  const childDesignEnvelopeCache = new Map<string, Vec3[] | null>()
-  const childDesignPoints = (motion: EvaluatedMotion, active: Set<string>): Vec3[] | null => {
+  const childDesignEnvelopeCache = new Map<string, { pts: Vec3[]; exact: boolean } | null>()
+  const childDesignPoints = (
+    motion: EvaluatedMotion,
+    active: Set<string>,
+  ): { pts: Vec3[]; exact: boolean } | null => {
     if (active.has(motion.id)) return null
     if (childDesignEnvelopeCache.has(motion.id)) return childDesignEnvelopeCache.get(motion.id)!
     active.add(motion.id)
     try {
       const designPoints = [...(ownDesign.get(motion.id) ?? [])]
       const ellipsoids = ownEllipsoids.get(motion.id) ?? []
+      let hasExactSubtree = useExactSweep || ellipsoids.length > 0
       for (const grandChild of motions) {
         if (grandChild.parent === motion.id) {
-          const subPts = childDesignPoints(grandChild, active)
-          if (subPts) {
-            for (const pt of subPts) designPoints.push(pt)
+          const sub = childDesignPoints(grandChild, active)
+          if (sub) {
+            if (sub.exact) hasExactSubtree = true
+            for (const pt of sub.pts) designPoints.push(pt)
           }
         }
       }
@@ -442,16 +448,16 @@ export function jointReach(
         childDesignEnvelopeCache.set(motion.id, null)
         return null
       }
-      const b0 = sweepGroupAtYaw(designPoints, ellipsoids, motion, 0)
+      const b0 = sweepGroupAtYaw(designPoints, ellipsoids, motion, 0, hasExactSubtree)
       if (![...b0.min, ...b0.max].every(Number.isFinite)) {
-        const nanPts = boxCorners(b0.min, b0.max)
-        childDesignEnvelopeCache.set(motion.id, nanPts)
-        return nanPts
+        const nanEntry = { pts: boxCorners(b0.min, b0.max), exact: hasExactSubtree }
+        childDesignEnvelopeCache.set(motion.id, nanEntry)
+        return nanEntry
       }
-      if (!useExactSweep && targetYaw === 0 && ellipsoids.length === 0) {
-        const pts = boxCorners(b0.min, b0.max)
-        childDesignEnvelopeCache.set(motion.id, pts)
-        return pts
+      if (!hasExactSubtree && targetYaw === 0) {
+        const entry = { pts: boxCorners(b0.min, b0.max), exact: false }
+        childDesignEnvelopeCache.set(motion.id, entry)
+        return entry
       }
       const scale = Math.max(
         1,
@@ -475,11 +481,11 @@ export function jointReach(
         ...Array.from({ length: 7 }, (_, idx) => ((idx + 1) * Math.PI) / 16),
       ]
       for (const psi of stripAngles) {
-        const bPsi = sweepGroupAtYaw(designPoints, ellipsoids, motion, psi)
+        const bPsi = sweepGroupAtYaw(designPoints, ellipsoids, motion, psi, true)
         if (![...bPsi.min, ...bPsi.max].every(Number.isFinite)) {
-          const nanPts = boxCorners(bPsi.min, bPsi.max)
-          childDesignEnvelopeCache.set(motion.id, nanPts)
-          return nanPts
+          const nanEntry = { pts: boxCorners(bPsi.min, bPsi.max), exact: true }
+          childDesignEnvelopeCache.set(motion.id, nanEntry)
+          return nanEntry
         }
         const c = Math.cos(psi)
         const s = Math.sin(psi)
@@ -492,8 +498,9 @@ export function jointReach(
         poly.length > 0
           ? poly.flatMap(([x, z]) => [[x, b0.min[1], z] as Vec3, [x, b0.max[1], z] as Vec3])
           : boxCorners(b0.min, b0.max)
-      childDesignEnvelopeCache.set(motion.id, pts)
-      return pts
+      const entry = { pts, exact: true }
+      childDesignEnvelopeCache.set(motion.id, entry)
+      return entry
     } finally {
       active.delete(motion.id)
     }
@@ -503,16 +510,18 @@ export function jointReach(
     const active = new Set<string>([motion.id])
     const designPoints = [...(ownDesign.get(motion.id) ?? [])]
     const ellipsoids = ownEllipsoids.get(motion.id) ?? []
+    let hasExactSubtree = useExactSweep || ellipsoids.length > 0
     for (const child of motions) {
       if (child.parent === motion.id) {
-        const childPts = childDesignPoints(child, active)
-        if (childPts) {
-          for (const pt of childPts) designPoints.push(pt)
+        const childEntry = childDesignPoints(child, active)
+        if (childEntry) {
+          if (childEntry.exact) hasExactSubtree = true
+          for (const pt of childEntry.pts) designPoints.push(pt)
         }
       }
     }
     if (!designPoints.length && !ellipsoids.length) return null
-    return sweepGroupAtYaw(designPoints, ellipsoids, motion, targetYaw)
+    return sweepGroupAtYaw(designPoints, ellipsoids, motion, targetYaw, hasExactSubtree)
   }
 
   return motions

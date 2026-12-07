@@ -4,7 +4,7 @@ import { encodeTerrainField } from '../lib/terrain-codec'
 import { applyHeightPatch, createTerrainField, flattenPatch } from '../lib/terrain-field'
 import { planDesignPlacement } from '../procedural-items/design-placement'
 import { jointReach, partMoves } from '../procedural-items/joints'
-import { evaluateRecipe, sweptEvaluationBoundsAtYaw } from '../procedural-items/recipe'
+import { evaluateRecipe, parseRecipe, sweptEvaluationBoundsAtYaw } from '../procedural-items/recipe'
 import { nodeLevelFrame } from '../procedural-items/world-pose'
 import {
   type AnyNode,
@@ -6693,6 +6693,174 @@ describe('layout-clearance', () => {
           nodes: [level, hostWithMissingSurface, flushChildWithMissingSurface],
         }),
       ).toEqual([])
+
+      // Candidate overrides passed to supportAwareItemHeightRange / supportAwareProceduralHeightRange are preserved
+      // instead of being overwritten by the stale stored node in byId.
+      const storedItem = ItemNode.parse({
+        ...nearA,
+        id: 'item_override_candidate',
+        parentId: level.id,
+        position: [0, 0, 0],
+      })
+      const storedProc = makeProcedural('procedural-item_override_candidate', level.id, [0, 0, 0])
+      const candidateById = new Map<string, AnyNode>([
+        [level.id, level],
+        [storedItem.id, storedItem],
+        [storedProc.id, storedProc],
+      ])
+      const liftedItemCandidate: ItemNode = { ...storedItem, position: [0, 1.5, 0] }
+      const liftedProcCandidate: ProceduralItemNode = { ...storedProc, position: [0, 1.8, 0] }
+      expect(supportAwareItemHeightRange(liftedItemCandidate, candidateById)?.min).toBeCloseTo(
+        supportAwareItemHeightRange(storedItem, candidateById)!.min + 1.5,
+        6,
+      )
+      expect(
+        supportAwareProceduralHeightRange(liftedProcCandidate, candidateById)?.min,
+      ).toBeCloseTo(supportAwareProceduralHeightRange(storedProc, candidateById)!.min + 1.8, 6)
+
+      // itemHosts resolves children-only parent relationships when child.parentId is omitted.
+      const legacyLamp = { ...nearA, id: 'item_legacy_lamp', parentId: null } as unknown as ItemNode
+      const legacyDesk = ItemNode.parse({
+        ...nearA,
+        id: 'item_legacy_desk',
+        parentId: level.id,
+        children: [legacyLamp.id],
+      })
+      const legacyById = new Map<string, AnyNode>([
+        [level.id, level],
+        [legacyDesk.id, legacyDesk],
+        [legacyLamp.id, legacyLamp],
+      ])
+      expect([...itemHosts(legacyLamp, legacyById)]).toEqual([legacyDesk.id])
+      const detachedLampCandidate: ItemNode = { ...storedItem, parentId: null }
+      const deskHost = ItemNode.parse({
+        ...nearA,
+        id: 'item_desk_host',
+        parentId: level.id,
+        children: [storedItem.id],
+      })
+      const hostedStoredItem: ItemNode = { ...storedItem, parentId: deskHost.id }
+      const detachById = new Map<string, AnyNode>([
+        [level.id, level],
+        [deskHost.id, deskHost],
+        [hostedStoredItem.id, hostedStoredItem],
+      ])
+      expect([...itemHosts(detachedLampCandidate, detachById)]).toEqual([])
+      expect(supportAwareItemHeightRange(detachedLampCandidate, detachById)).toBeNull()
+
+      // Indirect grandchild on a tray attached to a procedural host does not inherit the tray's named surface waiver.
+      const bookcaseRecipe = parseRecipe({
+        version: 1,
+        name: 'Bookcase With Mid Bay',
+        description: 'Shelf bay at y=0.50 with side panel at x=0.45..0.50 rising to y=1.50.',
+        classification: { category: 'storage', functionTags: ['shelf'], tags: ['bookcase'] },
+        surfaces: [
+          {
+            id: 'bay_1',
+            label: 'Bay 1',
+            position: [0, 0.5, 0],
+            size: [0.8, 0.4],
+          },
+        ],
+        parameters: [{ id: 'u', label: 'U', default: 1, min: 1, max: 1, step: 1, unit: 'count' }],
+        constraints: [],
+        slots: [{ id: 'wood', label: 'Wood', finish: 'wood', color: '#8b5a2b' }],
+        parts: [
+          {
+            id: 'carcass',
+            label: 'Carcass',
+            count: 1,
+            shapes: [
+              {
+                id: 'base_skirt',
+                primitive: 'box',
+                slot: 'wood',
+                size: [1, 0.04, 0.4],
+                position: [0, 0.02, 0],
+              },
+              {
+                id: 'board',
+                primitive: 'box',
+                slot: 'wood',
+                size: [1, 0.04, 0.4],
+                position: [0, 0.48, 0],
+              },
+              {
+                id: 'top_cap',
+                primitive: 'box',
+                slot: 'wood',
+                size: [1, 0.04, 0.4],
+                position: [0, 1.48, 0],
+              },
+            ],
+          },
+        ],
+      })
+      const bookcaseHost = ProceduralItemNode.parse({
+        id: 'procedural-item_bookcase_grandchild',
+        parentId: level.id,
+        position: [0, 0, 0],
+        rotation: [0, 0, 0],
+        recipe: bookcaseRecipe,
+        parameters: {},
+        children: ['item_tray_mid'],
+        attachments: { item_tray_mid: 'bay_1' },
+      })
+      const trayMid = ItemNode.parse({
+        ...nearA,
+        id: 'item_tray_mid',
+        parentId: bookcaseHost.id,
+        position: [0, 0, 0],
+        children: ['item_mug_grandchild'],
+        asset: { ...nearA.asset, dimensions: [0.3, 0.05, 0.3] },
+      })
+      const overhangingLowGrandchild = ItemNode.parse({
+        ...nearA,
+        id: 'item_mug_grandchild',
+        parentId: trayMid.id,
+        position: [0.63, -0.25, 0], // hangs below bay_1 and sits 0.03 m (< 0.08 m gap) beside bookcase [-0.5, 0.5]
+        asset: { ...nearA.asset, dimensions: [0.2, 0.2, 0.2] },
+      })
+      const grandCollisions = findItemItemCollisions({
+        nodes: [level, bookcaseHost, trayMid, overhangingLowGrandchild],
+      })
+      expect(
+        grandCollisions.some(
+          (c) =>
+            (c.aId === bookcaseHost.id && c.bId === overhangingLowGrandchild.id) ||
+            (c.aId === overhangingLowGrandchild.id && c.bId === bookcaseHost.id),
+        ),
+      ).toBe(true)
+
+      // Malformed null asset or malformed manifest.bounds in itemNodePlanAabb / itemNodePlanCorners fail closed without throwing.
+      expect(
+        itemNodePlanAabb({
+          ...nearA,
+          asset: null,
+        } as unknown as AnyNode),
+      ).toBeNull()
+      expect(
+        itemNodePlanCorners({
+          ...nearA,
+          source: { code: '', inputs: 'x', manifest: { bounds: { min: null, max: null } } },
+        } as unknown as ItemNode),
+      ).toEqual([])
+      const shortOffsetCorners = itemNodePlanCorners({
+        ...nearA,
+        scale: [1] as unknown as [number, number, number],
+        asset: {
+          ...nearA.asset,
+          scale: [2] as unknown as [number, number, number],
+          offset: [0.1] as unknown as [number, number, number],
+        },
+        source: {
+          code: '',
+          inputs: 'x',
+          manifest: { bounds: { min: [-0.2, 0, -0.2], max: [0.2, 0.5, 0.2] } },
+        },
+      } as unknown as ItemNode)
+      expect(shortOffsetCorners.length).toBe(8)
+      expect(shortOffsetCorners.every((c) => c.every(Number.isFinite))).toBe(true)
     })
   })
 })

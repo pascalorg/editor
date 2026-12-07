@@ -1494,6 +1494,224 @@ describe('joint review fixes (AK-04a round 2)', () => {
       }),
     ).toThrow(/rises above the ceiling reference/)
 
+    // A moving part wider than its cut below the ceiling is allowed when only its narrow upper tip rises into the cut.
+    expect(() =>
+      parseRecipe({
+        ...baseCeilingCut,
+        cuts: [{ shape: 'rect', center: [0, 0], size: [0.2, 0.2] }],
+        parts: [
+          baseCeilingCut.parts[0]!,
+          {
+            id: 'baffle',
+            label: 'Tapered Baffle',
+            count: 1,
+            motion: { kind: 'slide', axis: 'y', distance: 0.05 },
+            shapes: [
+              {
+                id: 'cone',
+                primitive: 'cylinder',
+                slot: 'metal',
+                size: [0.36, 0.12, 0.36],
+                topScale: 0.3,
+                position: [0, 0.12, 0],
+              },
+            ],
+          },
+        ],
+      }),
+    ).not.toThrow()
+
+    // A hinged arm wider than the cut whose lower tail stays below y_ref while only the narrow rising tip enters the cut is also accepted.
+    expect(() =>
+      parseRecipe({
+        ...baseCeilingCut,
+        cuts: [{ shape: 'rect', center: [0, 0], size: [0.2, 0.2] }],
+        parts: [
+          baseCeilingCut.parts[0]!,
+          {
+            id: 'hinged_tip',
+            label: 'Hinged Tip',
+            count: 1,
+            motion: { kind: 'hinge', axis: 'x', pivot: [0, 0.19, 0], angle: -0.3 },
+            shapes: [
+              {
+                id: 'arm_beam',
+                primitive: 'box',
+                slot: 'metal',
+                size: [0.04, 0.02, 0.26],
+                position: [0, 0.175, -0.05],
+              },
+            ],
+          },
+        ],
+      }),
+    ).not.toThrow()
+
+    // A non-convex revolve hourglass wider than the cut below the ceiling whose concave neck slices at y_ref=0.20
+    // (where a convex chord from r=0.25 at y=0.04 to r=0.08 at y=0.26 would interpolate r=0.126 > 0.10) is accepted,
+    // while widening the upper collar past the cut radius (r=0.11 > 0.10) is rejected.
+    const makeHourglassRecipe = (collarRadius: number) => ({
+      ...baseCeilingCut,
+      cuts: [{ shape: 'circle' as const, center: [0, 0] as [number, number], diameter: 0.2 }],
+      parts: [
+        baseCeilingCut.parts[0]!,
+        {
+          id: 'hourglass',
+          label: 'Hourglass Baffle',
+          count: 1,
+          motion: { kind: 'slide' as const, axis: 'y' as const, distance: 0.08 },
+          shapes: [
+            {
+              id: 'shade',
+              primitive: 'revolve' as const,
+              slot: 'metal',
+              position: [0, -0.04, 0] as [number, number, number],
+              profile: [
+                [0.25, 0] as [number, number],
+                [0.05, 0.16] as [number, number],
+                [collarRadius, 0.22] as [number, number],
+              ],
+            },
+          ],
+        },
+      ],
+    })
+    expect(() => parseRecipe(makeHourglassRecipe(0.08))).not.toThrow()
+    expect(() => parseRecipe(makeHourglassRecipe(0.11))).toThrow(
+      /rises above the ceiling reference/,
+    )
+
+    // A moving ellipsoid dome whose cap above y_ref=0.20 exceeds the circular cut is rejected, while a narrow cap fits.
+    const makeEllipsoidDomeRecipe = (width: number) => ({
+      ...baseCeilingCut,
+      cuts: [{ shape: 'circle' as const, center: [0, 0] as [number, number], diameter: 0.2 }],
+      parts: [
+        baseCeilingCut.parts[0]!,
+        {
+          id: 'dome',
+          label: 'Ellipsoid Dome',
+          count: 1,
+          motion: { kind: 'slide' as const, axis: 'y' as const, distance: 0.022 },
+          shapes: [
+            {
+              id: 'lens_dome',
+              primitive: 'ellipsoid' as const,
+              slot: 'metal',
+              size: [width, 0.2, width] as [number, number, number],
+              position: [0, 0.08, 0] as [number, number, number],
+            },
+          ],
+        },
+      ],
+    })
+    expect(() => parseRecipe(makeEllipsoidDomeRecipe(1.8))).toThrow(
+      /rises above the ceiling reference/,
+    )
+    expect(() => parseRecipe(makeEllipsoidDomeRecipe(0.16))).not.toThrow()
+
+    // Inter-step ceiling excursion: a spinning part that rises inside the cut at t=0 (sawAbove=true)
+    // and peaks above y_ref outside the cut strictly between 32-step samples is still rejected.
+    const midStepAngle = Math.PI / 32
+    expect(() =>
+      parseRecipe({
+        ...baseCeilingCut,
+        cuts: [{ shape: 'rect', center: [0, 0], size: [0.1, 0.1] }],
+        parts: [
+          baseCeilingCut.parts[0]!,
+          {
+            id: 'needle_and_wing',
+            label: 'Needle And Wing',
+            count: 1,
+            motion: { kind: 'spin', axis: 'z', pivot: [0.25, 0.1, 0], radiansPerSecond: 1 },
+            shapes: [
+              {
+                id: 'center_pin',
+                primitive: 'box',
+                slot: 'metal',
+                size: [0.02, 0.02, 0.02],
+                position: [0, 0.195, 0],
+              },
+              {
+                id: 'wing_tip',
+                primitive: 'box',
+                slot: 'metal',
+                size: [0.01, 0.004, 0.01],
+                position: [
+                  0.25 + 0.1003 * Math.sin(midStepAngle),
+                  0.1 + 0.1003 * Math.cos(midStepAngle),
+                  0,
+                ],
+              },
+            ],
+          },
+        ],
+      }),
+    ).toThrow(/rises above the ceiling reference/)
+
+    // Undefined radius on roundedBox in shapeReachPoints defaults to 0 instead of returning NaN,
+    // and nested round child envelopes under a spinning parent keep exact 0.5 m radius at yaw=0 and yaw=pi.
+    const undefRadiusPts = shapeReachPoints({
+      id: 'rb_undef_r',
+      partId: 'p',
+      primitive: 'roundedBox',
+      slot: 'wood',
+      size: [1, 1, 1],
+      position: [0, 0.5, 0],
+      rotation: [0, 0.3, 0],
+      radius: undefined as unknown as number,
+      topScale: 1,
+    })
+    expect(undefRadiusPts.every((pt) => pt.every(Number.isFinite))).toBe(true)
+
+    const nestedRoundMotions = [
+      {
+        id: 'turntable',
+        partId: 'turntable',
+        kind: 'spin' as const,
+        axis: 'y' as const,
+        pivot: [0, 0, 0] as [number, number, number],
+        amount: 1,
+        delay: 0,
+        duration: 0,
+        easing: 'linear' as const,
+      },
+      {
+        id: 'roller',
+        partId: 'roller',
+        parent: 'turntable',
+        kind: 'spin' as const,
+        axis: 'y' as const,
+        pivot: [0, 0, 0] as [number, number, number],
+        amount: 1,
+        delay: 0,
+        duration: 0,
+        easing: 'linear' as const,
+      },
+    ]
+    const nestedRoundShapes = [
+      {
+        id: 'roller_cyl',
+        partId: 'roller',
+        motionGroup: 'roller',
+        primitive: 'cylinder' as const,
+        slot: 'metal',
+        size: [1, 0.1, 1] as [number, number, number],
+        position: [0, 0.05, 0] as [number, number, number],
+        rotation: [0, 0, 0] as [number, number, number],
+        radius: 0,
+        topScale: 1,
+      },
+    ]
+    const reachDefault = jointReach(nestedRoundMotions, nestedRoundShapes, shapeBounds)[0]!.bounds
+    const reachYaw0 = jointReach(nestedRoundMotions, nestedRoundShapes, shapeBounds, { yaw: 0 })[0]!
+      .bounds
+    const reachYawPi = jointReach(nestedRoundMotions, nestedRoundShapes, shapeBounds, {
+      yaw: Math.PI,
+    })[0]!.bounds
+    expect(reachDefault.max[0]).toBeCloseTo(0.5, 2)
+    expect(reachYaw0.max[0]).toBeCloseTo(reachDefault.max[0], 6)
+    expect(reachYaw0.max[0]).toBeCloseTo(reachYawPi.max[0], 6)
+
     // O5: Flat hinge plunging below y=0 mid-arc between 8-step discrete samples (at theta = 9*pi/16) is rejected.
     const alpha = Math.PI / 16
     expect(() =>

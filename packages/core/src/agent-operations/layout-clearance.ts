@@ -239,7 +239,6 @@ export function collectOccupiedFootprints(
     includeMotionReach?: boolean
     evalCache?: Map<string, Evaluation | null>
     frameCache?: Map<string, Frame>
-    sweptCache?: Map<string, SweptProceduralBounds | null>
     nodesRecord?: Record<string, AnyNode>
   },
 ): OccupiedFootprint[] {
@@ -1167,7 +1166,6 @@ export function findItemItemCollisions(args: {
     levelId: args.levelId,
     evalCache,
     frameCache,
-    sweptCache,
     nodesRecord: nodes,
   })
   // Drawing fallbacks on invalid support heights cannot prove collision separation.
@@ -1611,6 +1609,7 @@ export function findItemItemCollisions(args: {
         host: ProceduralItemNode
         surfaceId: string
         childId: string
+        isDirectChild: boolean
         childY: ItemVerticalInterval | undefined
       } | null = null
       if (ancestorsOfA !== undefined || ancestorsOfB !== undefined) {
@@ -1626,6 +1625,7 @@ export function findItemItemCollisions(args: {
             host: nodeA as ProceduralItemNode,
             surfaceId: surfaceOnA,
             childId: b.id,
+            isDirectChild: nodeB?.parentId === a.id,
             childY: heights.get(b.id),
           }
         } else if (surfaceOnB !== undefined) {
@@ -1633,6 +1633,7 @@ export function findItemItemCollisions(args: {
             host: nodeB as ProceduralItemNode,
             surfaceId: surfaceOnB,
             childId: a.id,
+            isDirectChild: nodeA?.parentId === b.id,
             childY: heights.get(a.id),
           }
         }
@@ -1698,7 +1699,10 @@ export function findItemItemCollisions(args: {
         }
       }
       if (!outcome) {
-        const pairGap = attachedChildToHost ? 0 : gap
+        const pairGap =
+          attachedChildToHost && (!unprovenAttachment || attachedChildToHost.isDirectChild)
+            ? 0
+            : gap
         if (!aabbsOverlap(aBroadAabb, bBroadAabb, pairGap)) continue
         if (isWallDressingNode(a.id) || isWallDressingNode(b.id)) {
           // Wall panelling is thin strips along the walls, and its box is the room's: it is read by its
