@@ -22,12 +22,12 @@
 // All are also prevented at the source now; this is the load-time safety net
 // for already-saved scenes.
 
-import { AnyNode, nodeKindOf } from '../schema/types'
+import { AnyNode, nodeKindsOf } from '../schema/types'
 import { healScenePlanCoordinates } from './heal-plan-coordinates'
 
 const ZERO_LENGTH_EPS = 1e-6
 const hostKinds = new Set<string>(
-  AnyNode.options.filter((schema) => 'children' in schema.shape).map(nodeKindOf),
+  AnyNode.options.filter((schema) => 'children' in schema.shape).flatMap(nodeKindsOf),
 )
 
 export interface HealSceneResult {

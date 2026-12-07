@@ -1,4 +1,5 @@
 import { RidgeVentNode as RidgeVentNodeSchema, storedPlacementFrame } from '@pascal-app/core'
+import { FAMILY_VERSIONS } from '@pascal-app/core/scene-migrations'
 import type { NodeRenderDefinition } from '../definition-contributions'
 import { staticBatchable } from '../shared/node-batch/batchable'
 import { buildRidgeVentFloorplan } from './floorplan'
@@ -9,7 +10,7 @@ export const ridgeVentRenderDefinition: NodeRenderDefinition<typeof RidgeVentNod
 } = {
   kind: 'ridge-vent',
   extensions: { 'pascal:viewer': { family: 'roof-services' } },
-  schemaVersion: 1,
+  schemaVersion: FAMILY_VERSIONS['ridge-vent'],
   schema: RidgeVentNode,
   frame: storedPlacementFrame,
   category: 'structure',

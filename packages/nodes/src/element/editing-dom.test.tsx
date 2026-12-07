@@ -1,9 +1,9 @@
 import { afterEach, beforeEach, expect, jest, test } from 'bun:test'
+import type { ElementLike } from '@pascal-app/core'
 import {
   type AnyNodeId,
   clearSceneHistory,
   defineElementType,
-  type ElementNode,
   type FloorplanPalette,
   LevelNode,
   nodeRegistry,
@@ -126,7 +126,7 @@ function seed() {
   clearSceneHistory()
 }
 
-const element = (id: string = SET) => useScene.getState().nodes[id as AnyNodeId] as ElementNode
+const element = (id: string = SET) => useScene.getState().nodes[id as AnyNodeId] as ElementLike
 
 async function pointer(target: Element, type: string, clientX: number) {
   const init = { bubbles: true, cancelable: true, button: 0, pointerId: 1, clientX }
@@ -145,7 +145,7 @@ async function startHeightDrag() {
   return label
 }
 const preview = (id: string = SET) =>
-  useLiveNodeOverrides.getState().overrides.get(id)?.placements as ElementNode['placements']
+  useLiveNodeOverrides.getState().overrides.get(id)?.placements as ElementLike['placements']
 
 test.each([
   // Selecting another row cancels the drag on its own row.

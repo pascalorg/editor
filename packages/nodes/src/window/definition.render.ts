@@ -4,10 +4,10 @@ import type {
   SceneApi,
   WindowNode as WindowNodeType,
 } from '@pascal-app/core'
-
 import { windowSlots } from '@pascal-app/core'
 import { NEW_WINDOW_FRAME_THICKNESS } from '@pascal-app/core/building'
 import { openingFrame } from '@pascal-app/core/procedural-items'
+import { FAMILY_VERSIONS } from '@pascal-app/core/scene-migrations'
 import type { NodeRenderDefinition } from '../definition-contributions'
 import { windowBatchable } from '../shared/node-batch/batchable'
 import { computeWindowFloorplanLevelData } from '../shared/opening-documentation'
@@ -37,7 +37,7 @@ export const windowRenderDefinition: NodeRenderDefinition<typeof WindowNode> & {
   {
     kind: 'window',
     extensions: { 'pascal:viewer': { family: 'openings' } },
-    schemaVersion: 4,
+    schemaVersion: FAMILY_VERSIONS['window'],
     schema: WindowNode,
     frame: openingFrame,
     category: 'structure',

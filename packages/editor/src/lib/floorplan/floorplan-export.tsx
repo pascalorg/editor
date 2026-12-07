@@ -329,7 +329,7 @@ export function collectFloorplanSchedules(
   visit(levelId)
 
   const schedules: FloorplanSchedule[] = []
-  for (const [kind, definition] of nodeRegistry.entries()) {
+  for (const [kind, definition] of nodeRegistry.kindEntries()) {
     const scheduleContribution = getFloorplanNodeExtension(definition)?.schedule
     if (!scheduleContribution) continue
     // Same scope gate as geometry: a structure-only PDF must not list rooms

@@ -1,5 +1,5 @@
 import { expect, test } from 'bun:test'
-import { ElementNode } from '@pascal-app/core'
+import { ElementNode, isElementNode } from '@pascal-app/core'
 import { SceneDocument } from '@pascal-app/core/document'
 import { BoxGeometry, Group, Matrix4, MeshStandardMaterial } from 'three'
 import { type CompilerBuild, DocumentCompiler } from './document-compiler'
@@ -29,7 +29,7 @@ function fixture() {
     fail = false,
     resets = 0
   const adapter = new DocumentCompiler(compiler, doc, {
-    owns: (node) => node.type === 'element' && !compiler.islandNodes.has(node.id),
+    owns: (node) => isElementNode(node) && !compiler.islandNodes.has(node.id),
     preview: () => null,
     reset: () => {
       resets++
@@ -38,7 +38,7 @@ function fixture() {
     build: (node, rows) => {
       builds++
       if (fail) throw new Error('bad builder')
-      if (node.type !== 'element') throw new Error('unexpected node')
+      if (!isElementNode(node)) throw new Error('unexpected node')
       const selected = rows ?? [...node.placements!.rows.keys()]
       return {
         dependencies: selected.map((i) => `material:mat_${i}`),
@@ -229,7 +229,7 @@ test('worker builds publish as one batch, and builds keep starting while an appl
   const pending = new Map<string, (built: CompilerBuild) => void>()
   let immediate = false
   const adapter = new DocumentCompiler(compiler, doc, {
-    owns: (node) => node.type === 'element',
+    owns: (node) => isElementNode(node),
     preview: () => null,
     changed: () => {},
     build: (node) =>
@@ -310,7 +310,7 @@ function heldFixture(count = 2) {
     running = true,
     builds = 0
   const adapter = new DocumentCompiler(compiler, doc, {
-    owns: (node) => node.type === 'element',
+    owns: (node) => isElementNode(node),
     preview: () => null,
     changed: () => {},
     continueOnTasks: () => running,
@@ -319,8 +319,7 @@ function heldFixture(count = 2) {
       const built: CompilerBuild = {
         dependencies: ['material:mat_hold', 'level_hold', 'element_host'],
         primitives: (
-          rows ??
-          (node.type === 'element' && node.placements ? [...node.placements.rows.keys()] : [0])
+          rows ?? (isElementNode(node) && node.placements ? [...node.placements.rows.keys()] : [0])
         ).map((i) => ({
           key: `${node.id}#${i}`,
           address: `${node.id}#${i}`,

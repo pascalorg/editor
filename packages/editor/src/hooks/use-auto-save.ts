@@ -344,7 +344,15 @@ export function useAutoSave({
         setSaveStatus('error')
         return
       }
-      const { nodes, rootNodeIds, collections, materials, installedPlugins } = document!
+      const {
+        nodes,
+        rootNodeIds,
+        collections,
+        materials,
+        installedPlugins,
+        familyVersions,
+        quarantine,
+      } = document!
       const flushingEpoch = loadEpochRef.current
 
       hasDirtyChangesRef.current = false
@@ -354,6 +362,8 @@ export function useAutoSave({
         collections,
         materials,
         installedPlugins,
+        familyVersions,
+        quarantine,
       } as SceneGraph
       const exitSave = onSaveSerializedRef.current
         ? onSaveSerializedRef.current(

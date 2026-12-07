@@ -109,7 +109,7 @@ export const roofPanelModel: NodePanelModel<RoofNode> = {
         onSelect: () => select(child.id),
       })
     }
-    for (const [kind, definition] of nodeRegistry.entries()) {
+    for (const [kind, definition] of nodeRegistry.kindEntries()) {
       if (
         definition.presentation?.hidden ||
         definition.capabilities.wallOpeningPlacement ||

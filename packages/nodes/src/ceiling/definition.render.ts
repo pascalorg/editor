@@ -4,6 +4,7 @@ import {
   resolveCeilingHeight,
 } from '@pascal-app/core'
 import { ceilingFrame } from '@pascal-app/core/procedural-items'
+import { FAMILY_VERSIONS } from '@pascal-app/core/scene-migrations'
 import type { NodeRenderDefinition } from '../definition-contributions'
 import { surfaceBatchable } from '../shared/node-batch/batchable'
 import { polygonMeasurementFeatures } from '../shared/polygon-measurement'
@@ -15,7 +16,7 @@ export const ceilingRenderDefinition: NodeRenderDefinition<typeof CeilingNode> &
 } = {
   kind: 'ceiling',
   extensions: { 'pascal:viewer': { family: 'roofs' } },
-  schemaVersion: 1,
+  schemaVersion: FAMILY_VERSIONS['ceiling'],
   schema: CeilingNode,
   frame: ceilingFrame,
   category: 'structure',

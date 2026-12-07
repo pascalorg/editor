@@ -12,7 +12,7 @@ import type { CabinetModuleNode, CabinetNode } from '../schema/nodes/cabinet'
 import type { CeilingNode } from '../schema/nodes/ceiling'
 import type { ChimneyNode } from '../schema/nodes/chimney'
 import type { DoorNode } from '../schema/nodes/door'
-import type { ElementNode } from '../schema/nodes/element'
+import type { ElementLike } from '../schema/nodes/element'
 import type { ItemNode } from '../schema/nodes/item'
 import type { LevelNode } from '../schema/nodes/level'
 import { getRoofSegmentSurfaceY } from '../schema/nodes/roof-segment'
@@ -180,7 +180,7 @@ function onAttachmentSurface(node: AnyNode, { parent }: FrameContext, local: Fra
 }
 
 /** Hosted elements store their pose in a surface chart, relative to one host placement. */
-export function elementFrame(node: ElementNode, ctx: FrameContext): Frame {
+export function elementFrame(node: ElementLike, ctx: FrameContext): Frame {
   if (!node.hostedBy) return frame(node.position, node.rotation)
   const matrix = createElementTransformResolver({
     get: (id) => ctx.nodes[id],

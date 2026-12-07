@@ -1,5 +1,5 @@
 import z from 'zod'
-import { AnyNode, type AnyNodeOption, nodeKindOf } from './types'
+import { AnyNode, type AnyNodeOption, nodeKindsOf } from './types'
 
 /**
  * AOT-compiled per-kind node parsers.
@@ -85,7 +85,9 @@ let optionsByKind: Map<string, AnyNodeOption> | undefined
 export function nodeSchemaForKind(kind: unknown): AnyNodeOption | null {
   if (typeof kind !== 'string') return null
 
-  optionsByKind ??= new Map(AnyNode.options.map((option) => [nodeKindOf(option), option]))
+  optionsByKind ??= new Map(
+    AnyNode.options.flatMap((option) => nodeKindsOf(option).map((kind) => [kind, option] as const)),
+  )
   const option = optionsByKind.get(kind)
 
   return option ? compiledNodeSchema(option) : null

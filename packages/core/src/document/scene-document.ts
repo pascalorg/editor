@@ -1,8 +1,14 @@
+import {
+  BASELINE_FAMILY_VERSIONS,
+  familyVersionFields,
+  familyVersionsCurrent,
+} from '../ingress/normalize-scene'
 import { preparePlacementTable } from '../lib/placement-table'
 import { randomId } from '../lib/random-id'
 import { validateAffectedElementRelations } from '../registry/validate-relations'
 import type { NodePredicate } from '../runtime/dependencies'
 import type { Collection, CollectionId } from '../schema/collections'
+import { isElementNode } from '../schema/element-classes'
 import type { SceneMaterial, SceneMaterialId } from '../schema/scene-material'
 import type { AnyNode, AnyNodeId } from '../schema/types'
 import type { SceneSnapshot } from '../store/history-control'
@@ -12,7 +18,6 @@ import {
   withSceneNodeBuildImages,
 } from '../store/scene-annotations'
 import type { SceneNodePatch } from '../store/use-scene'
-import { migrateElementShape } from '../utils/element-shape-migration'
 import { DocumentHistory } from './history'
 import { HistoryView, materializeNodes } from './history-view'
 import { add, DocumentIndexes, remove } from './indexes'
@@ -26,7 +31,6 @@ import type {
   DocumentReader,
   DocumentTx,
   Revision,
-  SceneDocumentOptions,
 } from './types'
 import {
   childrenOf,
@@ -105,7 +109,17 @@ export class SceneDocument implements DocumentReader {
   private viewedState?: Transaction
   private viewedWrites = -1
   private viewedRevision?: Revision
-  private historyView = new HistoryView(undefined, () => this.diagnostics.nodeEnumerations++)
+  private historyView = HistoryView.fromSnapshot(
+    {
+      ...familyVersionFields(),
+      nodes: {},
+      rootNodeIds: [],
+      collections: {},
+      materials: {},
+      installedPlugins: [],
+    },
+    () => this.diagnostics.nodeEnumerations++,
+  )
   private active?: Transaction
   private disposed = false
   private notifying = false
@@ -127,10 +141,7 @@ export class SceneDocument implements DocumentReader {
     elementValidationPasses: 0,
   }
 
-  constructor(
-    snapshot?: SceneSnapshot,
-    private readonly options: SceneDocumentOptions = {},
-  ) {
+  constructor(snapshot?: SceneSnapshot) {
     this.history = new DocumentHistory(
       (patches, kind, returning) => {
         const captured: DocumentPatch[] = []
@@ -211,6 +222,9 @@ export class SceneDocument implements DocumentReader {
     return this.nodes.size
   }
 
+  hasElements(): boolean {
+    return this.indexes.elementCount > 0
+  }
   hasKind(type: string): boolean {
     return (this.indexes.kind.get(type)?.size ?? 0) > 0
   }
@@ -238,6 +252,7 @@ export class SceneDocument implements DocumentReader {
   }
   query(predicate: NodePredicate): readonly AnyNode[] {
     const { type, parentId } = predicate
+    const kinds = typeof type === 'string' || !type ? undefined : new Set(type)
     const candidates =
       parentId !== undefined
         ? this.byParent(parentId as AnyNodeId | null)
@@ -252,7 +267,7 @@ export class SceneDocument implements DocumentReader {
       Array.from(candidates).filter(
         (node) =>
           type === undefined ||
-          (typeof type === 'string' ? node.type === type : type.includes(node.type)),
+          (typeof type === 'string' ? node.type === type : kinds!.has(node.type)),
       ),
     )
   }
@@ -334,6 +349,10 @@ export class SceneDocument implements DocumentReader {
       materials: Object.fromEntries(this.materials) as SceneSnapshot['materials'],
       installedPlugins: [...this.plugins.installedPlugins],
       hasExplicitPluginInstallState: this.plugins.explicit,
+      ...(this.retainedView().familyVersions
+        ? { familyVersions: this.retainedView().familyVersions }
+        : {}),
+      ...(this.retainedView().quarantine ? { quarantine: this.retainedView().quarantine } : {}),
     })
     if (!this.active) this.cachedSnapshot = snapshot
     return snapshot
@@ -564,7 +583,7 @@ export class SceneDocument implements DocumentReader {
       throw new RevisionConflictError(base, this.currentRevision)
     return this.run(meta, () => this.writePatch(patch), false).commit
   }
-  /** Canonical snapshots need no migration; legacy loaders supply explicit migration functions. */
+  /** Load canonical data; all migrations belong at ingress. */
   load(snapshot: SceneSnapshot): DocumentCommit {
     const work = this.stageLoad(snapshot)
     let step = work.next()
@@ -614,12 +633,9 @@ export class SceneDocument implements DocumentReader {
     epoch?: string,
   ): Generator<void, () => DocumentCommit> {
     this.assertIdle()
-    // Migration callbacks may mutate their input; canonical hydration owns each value only once.
-    let migrated = snapshot
-    if (this.options.migrations?.length) {
-      migrated = structuredClone(snapshot)
-      for (const migrate of this.options.migrations) migrated = migrate(migrated)
-    }
+    const migrated = snapshot
+    if (!familyVersionsCurrent(migrated.familyVersions ?? BASELINE_FAMILY_VERSIONS))
+      throw new Error('SceneDocument requires current family versions; normalize at ingress')
     for (const section of ['nodes', 'collections', 'materials'] as const)
       if (
         !migrated[section] ||
@@ -635,6 +651,8 @@ export class SceneDocument implements DocumentReader {
     const orders = new Map<AnyNodeId | null, NodeOrder>()
     const indexes = new DocumentIndexes(nodes)
     const canonical: SceneSnapshot = {
+      ...(migrated.familyVersions ? { familyVersions: { ...migrated.familyVersions } } : {}),
+      ...(migrated.quarantine ? { quarantine: yield* copyLoadValue(migrated.quarantine) } : {}),
       nodes: {},
       collections: {},
       materials: {},
@@ -652,10 +670,10 @@ export class SceneDocument implements DocumentReader {
       if (order.size) orders.set(id, order)
     }
     for (const id in migrated.nodes) {
-      const copied = yield* copyLoadValue(migrateElementShape(migrated.nodes[id as AnyNodeId]!))
+      const copied = yield* copyLoadValue(migrated.nodes[id as AnyNodeId]!)
       const previous = this.get(copied.id)
       const node = previous && equal(previous, copied) ? previous : copied
-      if (node.type === 'element' && node.placements) {
+      if (isElementNode(node) && node.placements) {
         try {
           yield* preparePlacementTable(node.placements)
         } catch {
@@ -1141,7 +1159,7 @@ export class SceneDocument implements DocumentReader {
         tolerant &&
         [...Object.keys(data), ...removeFields].some((field) => field.startsWith('placements.'))
       ) {
-        const table = node.type === 'element' ? node.placements : undefined
+        const table = isElementNode(node) ? node.placements : undefined
         const previous = expected?.nodeUpdates.find((update) => update.id === id)?.data as
           | Record<string, unknown>
           | undefined
@@ -1206,10 +1224,10 @@ export class SceneDocument implements DocumentReader {
     return node
   }
   private validateElements(state: Transaction): void {
-    if (!(this.indexes.kind.get('element')?.size || this.indexes.kind.get('element-type')?.size)) {
+    if (!(this.indexes.elementCount || this.indexes.kind.get('element-type')?.size)) {
       let hadElements = false
       for (const { before } of state.nodes.values()) {
-        if (before?.type === 'element' || before?.type === 'element-type') {
+        if (isElementNode(before) || before?.type === 'element-type') {
           hadElements = true
           break
         }
@@ -1231,14 +1249,14 @@ export class SceneDocument implements DocumentReader {
       const id = descendants[i]!
       if (visited.has(id)) continue
       visited.add(id)
-      if (this.nodes.get(id)?.type === 'element') affected.add(id)
+      if (isElementNode(this.nodes.get(id))) affected.add(id)
       descendants.push(...(this.indexes.parent.get(id) ?? []))
     }
     validateAffectedElementRelations(
       affected,
       (id) => {
         const node = this.nodes.get(id)
-        return node?.type === 'element' || node?.type === 'element-type' ? this.get(id) : node
+        return isElementNode(node) || node?.type === 'element-type' ? this.get(id) : node
       },
       (id) => {
         const node = this.nodes.get(id)

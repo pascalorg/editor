@@ -1,7 +1,9 @@
+import type { SceneVersionFields } from '../ingress/normalize-scene'
+import { NewerSceneVersionError } from '../ingress/upgrade-error'
 import { randomId } from '../lib/random-id'
 import type { AnyNode } from '../schema/types'
 import type { SceneSnapshot } from '../store/history-control'
-import { prepareSceneSnapshot } from '../store/use-scene'
+import { prepareSceneSnapshotChunked } from '../store/use-scene'
 import { sceneLoadStages } from './load-stages'
 import type { SceneDocument } from './scene-document'
 import { DOCUMENT_WORKER_HANDSHAKE_MS, type DocumentWorkerPort } from './worker'
@@ -18,13 +20,13 @@ export async function loadSceneProgressively(
   document: SceneDocument,
   input:
     | string
-    | {
+    | (SceneVersionFields & {
         nodes: Record<string, unknown>
         rootNodeIds: string[]
         collections?: Record<string, unknown>
         materials?: Record<string, unknown>
         installedPlugins?: string[]
-      },
+      }),
   options: {
     defaultInstalledPlugins?: string[]
     activeLevel?: string
@@ -126,7 +128,12 @@ export async function loadSceneProgressively(
         if (failure) return
         const message = event.data
         if (message.kind === 'hello') clearTimeout(handshake)
-        else if (message.kind === 'error') fail(new Error(message.error))
+        else if (message.kind === 'error')
+          fail(
+            message.code === 'newer_scene_version'
+              ? new NewerSceneVersionError()
+              : new Error(message.error),
+          )
         else if (message.kind === 'begin') snapshot = { ...message.header, nodes: {} }
         else if (message.kind === 'nodes') {
           for (const node of message.nodes as AnyNode[]) snapshot.nodes[node.id] = node
@@ -201,7 +208,7 @@ export async function loadSceneProgressively(
     check()
     const raw = typeof input === 'string' ? JSON.parse(input) : input
     if (!raw.nodes || !Array.isArray(raw.rootNodeIds)) throw new Error('Invalid scene graph')
-    const snapshot = prepareSceneSnapshot(
+    const snapshot = await prepareSceneSnapshotChunked(
       raw.rootNodeIds.length ? raw.nodes : {},
       raw.rootNodeIds,
       {
@@ -209,6 +216,7 @@ export async function loadSceneProgressively(
         installedPlugins: raw.installedPlugins ?? options.defaultInstalledPlugins ?? [],
         hasExplicitPluginInstallState: raw.installedPlugins !== undefined,
       },
+      { onTask: options.onTask, signal: options.signal },
     )
     const stages = small ? [snapshot] : sceneLoadStages(snapshot, options.activeLevel)
     for (const [index, stage] of stages.entries()) await publish(stage, index === stages.length - 1)

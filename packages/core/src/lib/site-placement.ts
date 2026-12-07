@@ -10,6 +10,7 @@
  * −z, +x, +z and −x; true north is given separately.
  */
 import type { AnyNode, BuildingNode, LevelNode, SiteNode, SiteSetbacks } from '../schema'
+import { ELEMENT_ROOT_KINDS } from '../schema/element-classes'
 import { migrateSiteMetadata } from '../schema/nodes/site-facts'
 import {
   footprintOutline,
@@ -37,6 +38,40 @@ import { persistedTerrainFieldOf } from './terrain-source-persisted'
 
 type Nodes = Readonly<Record<string, AnyNode>>
 type P = [number, number]
+
+/** Select from the site index; root order matters only when there are several sites.
+ * Camera callers can supply nodes to retain a siteless scene's non-element top node. */
+export function selectSceneRoot(
+  sites: readonly AnyNode[],
+  rootNodeIds: readonly string[] | null,
+): SiteNode | null
+export function selectSceneRoot(
+  sites: readonly AnyNode[],
+  rootNodeIds: readonly string[],
+  nodes: Nodes,
+): AnyNode | null
+export function selectSceneRoot(
+  sites: readonly AnyNode[],
+  rootNodeIds: readonly string[] | null,
+  nodes?: Nodes,
+): AnyNode | null {
+  if (sites.length === 1) return sites[0] as SiteNode
+  if (sites.length > 1) {
+    const byId = new Map(sites.map((site) => [site.id as string, site]))
+    for (const id of rootNodeIds ?? []) {
+      const site = byId.get(id)
+      if (site) return site
+    }
+    return null
+  }
+  if (nodes) {
+    for (const id of rootNodeIds ?? []) {
+      const node = nodes[id]
+      if (node && !ELEMENT_ROOT_KINDS.has(node.type)) return node
+    }
+  }
+  return null
+}
 
 export type PlanSide = 'north' | 'east' | 'south' | 'west'
 export type YardKey = 'front' | 'rear' | 'left' | 'right'

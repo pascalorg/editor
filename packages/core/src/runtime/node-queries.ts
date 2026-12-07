@@ -75,8 +75,9 @@ export function queryNodes(
   if (indexed) return indexed.query(where) as AnyNode[]
   const reader = readerOf(nodes)
   if (reader) return reader.query({ entity: 'node', where }) as AnyNode[]
+  const kinds = Array.isArray(where.type) ? new Set<string>(where.type) : undefined
   return Object.values(nodes).filter(
-    (node) => node !== undefined && matchesNodePredicate(node, where),
+    (node) => node !== undefined && matchesNodePredicate(node, where, kinds),
   ) as AnyNode[]
 }
 

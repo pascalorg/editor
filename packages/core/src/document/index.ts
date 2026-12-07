@@ -51,7 +51,6 @@ export type {
   DocumentTx,
   Preview,
   Revision,
-  SceneDocumentOptions,
 } from './types'
 export {
   createDocumentWorkerHandler,

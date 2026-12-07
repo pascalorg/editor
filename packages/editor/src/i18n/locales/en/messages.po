@@ -6261,6 +6261,10 @@ msgstr "Workshop"
 msgid "editor.sceneData.pending"
 msgstr "Still loading the project. Editing is paused until it finishes."
 
+#: packages/editor/src/components/editor/scene-upgrade-notice.tsx
+msgid "editor.sceneUpgradeNotice.objectsKept"
+msgstr "Some objects could not be upgraded. They are hidden and kept in the file."
+
 #: packages/editor/src/components/ui/sidebar/panels/settings-panel/index.tsx
 msgid "editor.settings.floors.description"
 msgstr "Add storeys and pick the active one."

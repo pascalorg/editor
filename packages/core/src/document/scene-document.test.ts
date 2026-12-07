@@ -1,4 +1,5 @@
 import { describe, expect, spyOn, test } from 'bun:test'
+import { familyVersionFields } from '../ingress/family-versions'
 import { changedNodeKeys } from '../runtime/record-edits'
 import type { SceneMaterial } from '../schema/scene-material'
 import type { AnyNode, AnyNodeId } from '../schema/types'
@@ -11,7 +12,13 @@ const id = (value: string) => value as AnyNodeId
 const node = (value: string, type = 'item', parentId: string | null = null, extra = {}): AnyNode =>
   ({ id: id(value), type, object: 'node', parentId, ...extra }) as AnyNode
 const plugins = { installedPlugins: [], hasExplicitPluginInstallState: false }
-const emptyParts = () => ({ nodes: {}, rootNodeIds: [], collections: {}, materials: {} })
+const emptyParts = () => ({
+  ...familyVersionFields(),
+  nodes: {},
+  rootNodeIds: [],
+  collections: {},
+  materials: {},
+})
 const empty = (): SceneSnapshot => ({ ...emptyParts(), ...plugins })
 const changes = { nodeCreates: [], nodeDeletes: [], nodeUpdates: [], materialChanges: [] }
 const patch = (extra: Partial<DocumentPatch>) => ({ ...changes, ...extra }) as DocumentPatch
@@ -288,24 +295,19 @@ describe('validation, ownership and subscriptions', () => {
     expect(before.nodes[id('item_a')]?.name).toBe('A')
     expect(doc.snapshot()).toBe(doc.snapshot())
   })
-  test('load migrates once, skips settlers, resets epoch and history; a failed load keeps state', () => {
-    const migrations: SceneSnapshot[] = []
+  test('canonical load skips settlers, resets epoch and history; a failed load keeps state', () => {
     let settlements = 0
-    const migrate = (snapshot: SceneSnapshot) => {
-      migrations.push(snapshot)
-      return snapshot
-    }
-    const doc = new SceneDocument(undefined, { migrations: [migrate] })
+    const doc = new SceneDocument()
     doc.registerSettler(() => void settlements++)
     const oldEpoch = doc.revision().epoch
     expect(doc.load(fixture().snapshot()).origin).toBe('load')
     expect(doc.revision().epoch).not.toBe(oldEpoch)
-    expect([migrations.length, settlements]).toEqual([1, 0])
+    expect(settlements).toBe(0)
     const edit = doc.transact(local, rename('item_a', 'changed')).commit!
     doc.history.undo()
     doc.history.redo()
     doc.apply(edit.inverse, doc.revision(), local)
-    expect([migrations.length, settlements]).toEqual([1, 1])
+    expect(settlements).toBe(1)
     const broken = { ...empty(), collections: null } as unknown as SceneSnapshot
     expectRollback(doc, () => doc.load(broken))
     doc.load(empty())

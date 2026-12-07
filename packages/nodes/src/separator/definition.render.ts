@@ -1,4 +1,5 @@
 import { SeparatorNode, storedPlacementFrame } from '@pascal-app/core'
+import { FAMILY_VERSIONS } from '@pascal-app/core/scene-migrations'
 
 import type { NodeRenderDefinition } from '../definition-contributions'
 import { buildSeparatorFloorplan } from './floorplan'
@@ -9,7 +10,7 @@ export const separatorRenderDefinition: NodeRenderDefinition<typeof SeparatorNod
   kind: 'separator',
   extensions: { 'pascal:viewer': { family: null } },
   bake: 'strip',
-  schemaVersion: 1,
+  schemaVersion: FAMILY_VERSIONS['separator'],
   schema: SeparatorNode,
   frame: storedPlacementFrame,
   category: 'structure',

@@ -1376,7 +1376,7 @@ export function MoveRegistryNodeTool({ node: source }: { node: AnyNode }) {
     window.addEventListener('keydown', onKeyDown)
     window.addEventListener('keyup', onKeyUp)
 
-    const surfaceKinds = Array.from(nodeRegistry.entries(), ([kind]) => kind).filter(
+    const surfaceKinds = Array.from(nodeRegistry.kindEntries(), ([kind]) => kind).filter(
       (kind) => !NON_PHYSICAL_HOST_KINDS.includes(kind),
     )
     for (const kind of surfaceKinds) {

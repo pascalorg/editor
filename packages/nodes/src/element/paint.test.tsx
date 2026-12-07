@@ -1,5 +1,6 @@
 import { expect, test } from 'bun:test'
-import { ElementNode, ElementTypeNode, useScene } from '@pascal-app/core'
+import type { ElementLike } from '@pascal-app/core'
+import { ClassElementNode, ElementNode, ElementTypeNode, useScene } from '@pascal-app/core'
 import { plainGeometryToObject3D } from '@pascal-app/viewer'
 import { InstancedMesh, Matrix4, type MeshStandardMaterial } from 'three'
 import { installMountedScene } from '../__tests__/harness'
@@ -11,7 +12,7 @@ import { buildPlainElementGeometry } from './plain-geometry'
 installMountedScene()
 
 const shape = { kind: 'recipe', recipeId: 'pascal:box', version: 1 } as const
-const build = (node: ElementNode, nodes = {}) =>
+const build = (node: ElementLike, nodes = {}) =>
   buildPlainElementGeometry({
     node,
     deps: { nodes },
@@ -48,7 +49,7 @@ test('saved assemblies retain glass and metal defaults beneath explicit element,
   })
   const saved = JSON.stringify({
     id: 'element_saved',
-    bimClass: 'assembly',
+    type: 'assembly',
     containedIn: null,
     typeId: assembly.id,
     placements: {
@@ -56,9 +57,9 @@ test('saved assemblies retain glass and metal defaults beneath explicit element,
       rows: [{ placementId: 'one', pose: [0, 0, 0, 0, 0, 0] }],
     },
   })
-  const node = ElementNode.parse(JSON.parse(saved))
+  const node = ClassElementNode.parse(JSON.parse(saved))
   const nodes = Object.fromEntries([glass, metal, assembly].map((n) => [n.id, n]))
-  const finishes = (n: ElementNode) => {
+  const finishes = (n: ElementLike) => {
     const result = build(n, nodes)
     return Object.fromEntries(
       result.parts.flatMap((p) =>
@@ -123,7 +124,7 @@ test('island hits address one instance for eyedropper, preview, commit and erase
   mesh.getMatrixAt(1, zero)
   expect(zero).toEqual(original)
   elementPaint.commit!(args)
-  const current = useScene.document.get(node.id) as ElementNode
+  const current = useScene.document.get(node.id) as ElementLike
   expect(current.placements!.rows[0]!.slotOverrides).toBeUndefined()
   expect(current.placements!.rows[1]!.slotOverrides!.body).toMatch(/^scene:/)
   const erase = { ...args, node: current, material: undefined }
@@ -132,7 +133,7 @@ test('island hits address one instance for eyedropper, preview, commit and erase
   reset()
   elementPaint.commit!(erase)
   expect(
-    (useScene.document.get(node.id) as ElementNode).placements!.rows[1]!.slotOverrides?.body,
+    (useScene.document.get(node.id) as ElementLike).placements!.rows[1]!.slotOverrides?.body,
   ).toBeUndefined()
 })
 
@@ -150,9 +151,9 @@ test('placementless assemblies preview and commit the same whole-element slot', 
       localRotation: [0, 0, 0],
     })),
   })
-  const node = ElementNode.parse({
+  const node = ClassElementNode.parse({
     id: 'element_pair',
-    bimClass: 'assembly',
+    type: 'assembly',
     containedIn: null,
     typeId: type.id,
   })
@@ -173,7 +174,7 @@ test('placementless assemblies preview and commit the same whole-element slot', 
   expect((mesh.material as MeshStandardMaterial).color.getHexString()).toBe('ff0000')
   elementPaint.commit!(args)
   ;(restore as typeof restore & { commit(): void }).commit()
-  const current = useScene.document.get(node.id) as ElementNode
+  const current = useScene.document.get(node.id) as ElementLike
   const result = build(current, nodes)
   expect(result.parts.flatMap((p) => p.instanceKeys)).toHaveLength(2)
   expect(result.materialSlots.every((s) => s.materialRef === current.slots.body)).toBe(true)
@@ -228,7 +229,7 @@ test('object scope previews and commits every raw slot on a multi-slot element',
     expect((mesh.material as MeshStandardMaterial).color.getHexString()).toBe('ff0000')
   }
   for (const restore of restores) restore()
-  const current = useScene.document.get(node.id) as ElementNode
+  const current = useScene.document.get(node.id) as ElementLike
   expect(Object.keys(current.slots).sort()).toEqual(['frame', 'glass'])
   for (const role of ['frame', 'glass']) {
     expect(

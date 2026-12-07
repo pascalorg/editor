@@ -1,4 +1,5 @@
 import { LawnNode, storedPlacementFrame } from '@pascal-app/core'
+import { FAMILY_VERSIONS } from '@pascal-app/core/scene-migrations'
 import type { NodeRenderDefinition } from '../definition-contributions'
 import { buildLawnBakeGeometry } from './bake-geometry'
 import { buildLawnFloorplan } from './floorplan'
@@ -8,7 +9,7 @@ import { lawnGeometryKey } from './stroke-rebuild'
 export const lawnRenderDefinition: NodeRenderDefinition<typeof LawnNode> & { kind: 'lawn' } = {
   kind: 'lawn',
   extensions: { 'pascal:viewer': { family: 'site' } },
-  schemaVersion: 1,
+  schemaVersion: FAMILY_VERSIONS['lawn'],
   schema: LawnNode,
   frame: storedPlacementFrame,
   category: 'site',

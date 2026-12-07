@@ -1,4 +1,5 @@
 import { GutterNode as GutterNodeSchema, gutterSlots, storedPlacementFrame } from '@pascal-app/core'
+import { FAMILY_VERSIONS } from '@pascal-app/core/scene-migrations'
 import type { NodeRenderDefinition } from '../definition-contributions'
 import { staticBatchable } from '../shared/node-batch/batchable'
 import { buildGutterFloorplan } from './floorplan'
@@ -8,7 +9,7 @@ export const gutterRenderDefinition: NodeRenderDefinition<typeof GutterNode> & {
   {
     kind: 'gutter',
     extensions: { 'pascal:viewer': { family: 'roof-services' } },
-    schemaVersion: 4,
+    schemaVersion: FAMILY_VERSIONS['gutter'],
     schema: GutterNode,
     frame: storedPlacementFrame,
     category: 'structure',

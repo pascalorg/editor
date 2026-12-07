@@ -7,6 +7,7 @@ import {
   NEW_COLUMN_SLOTS,
   storedPlacementFrame,
 } from '@pascal-app/core'
+import { FAMILY_VERSIONS } from '@pascal-app/core/scene-migrations'
 import type { NodeRenderDefinition } from '../definition-contributions'
 import { columnBatchable } from '../shared/node-batch/batchable'
 import {
@@ -35,7 +36,7 @@ export const columnRenderDefinition: NodeRenderDefinition<typeof ColumnNode> & {
   {
     kind: 'column',
     extensions: { 'pascal:viewer': { family: 'structure' } },
-    schemaVersion: 1,
+    schemaVersion: FAMILY_VERSIONS['column'],
     schema: ColumnNode,
     frame: storedPlacementFrame,
     category: 'structure',

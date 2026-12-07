@@ -5,6 +5,7 @@ import {
   ElementTypeNode,
   emitter,
   ItemNode,
+  isElementNode,
   LevelNode,
   overridePlacement,
   registerNode,
@@ -275,7 +276,9 @@ test.each(['rack-hall', 'colosseum-arc'] as const)(
     try {
       await engine.documentCompiler!.settle(() => Promise.resolve())
       const transforms = createElementTransformResolver(useScene.document)
-      for (const node of useScene.document.byKind('element')) {
+      const elements = Object.values(useScene.document.view().nodes).filter(isElementNode)
+      expect(elements.some((node) => node.type !== elementRenderDefinition.kind)).toBe(true)
+      for (const node of elements) {
         const source = elementRenderDefinition.geometry!(node as never, {
           resolve: (id) => useScene.document.get(id) as never,
           children: [...useScene.document.byParent(node.id)],

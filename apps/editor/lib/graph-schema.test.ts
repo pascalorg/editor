@@ -313,3 +313,35 @@ test('does not rewrite materials it accepts', () => {
   expect(res.success).toBe(true)
   expect(res.data?.materials?.[MATERIAL_ID]).toEqual(sparse)
 })
+
+test('class-named elements and opaque version metadata survive the standalone save boundary', () => {
+  const held = {
+    nodes: { old: { opaque: true } },
+    versions: { old: 1 },
+    links: {},
+    rootNodeIds: [],
+  }
+  const graph = {
+    nodes: {
+      element_pump: {
+        id: 'element_pump',
+        type: 'element',
+        bimClass: 'pump',
+        parentId: null,
+        containedIn: null,
+      },
+    },
+    rootNodeIds: ['element_pump'],
+    quarantine: held,
+  }
+  const current = apiGraphSchema.parse(graph)
+  expect(current.nodes.element_pump).toEqual({
+    id: 'element_pump',
+    type: 'pump',
+    parentId: null,
+    containedIn: null,
+  })
+  expect(current.familyVersions).toEqual({ element: 3 })
+  expect(current.quarantine).toEqual(held)
+  expect(apiGraphSchema.parse(current)).toEqual(current)
+})

@@ -10,7 +10,7 @@ import {
   nodeSchemaForKind,
 } from './compiled-node-parsers'
 import { PROVENANCE_MAX_REFS } from './provenance'
-import { AnyNode, type AnyNodeOption, type AnyNodeType, nodeKindOf } from './types'
+import { AnyNode, type AnyNodeOption, type AnyNodeType, nodeKindsOf } from './types'
 
 /**
  * The compiled lane is only safe if it is *invisible*: for every node kind a
@@ -23,7 +23,7 @@ import { AnyNode, type AnyNodeOption, type AnyNodeType, nodeKindOf } from './typ
 const fixtures = nodeFixtures()
 const authoredByKind = authoredNodeSchemas()
 const optionByKind = new Map<AnyNodeType, AnyNodeOption>(
-  AnyNode.options.map((option) => [nodeKindOf(option), option]),
+  AnyNode.options.flatMap((option) => nodeKindsOf(option).map((kind) => [kind, option] as const)),
 )
 
 /** Mutations of a valid fixture that every kind rejects, via its `BaseNode` fields. */
@@ -262,7 +262,7 @@ describe('compiled node parsers — flag on', () => {
     const compiled = compiledNodeSchema(authored as never) as typeof authored
 
     const typeless = { ...(fixtures.get(kind) as Record<string, unknown>) }
-    delete typeless.type
+    if (authored.shape.type instanceof z.ZodDefault) delete typeless.type
 
     const viaInterpreted = authored.safeParse(typeless)
     const viaCompiled = compiled.safeParse(typeless)
@@ -286,11 +286,11 @@ describe('compiled node parsers — jitless (CSP) profile', () => {
 
       const parsers = await import(${JSON.stringify(`${dir}/compiled-node-parsers.ts`)})
       const fx = await import(${JSON.stringify(`${dir}/__fixtures__/node-fixtures.ts`)})
-      const { AnyNode, nodeKindOf } = await import(${JSON.stringify(`${dir}/types.ts`)})
+      const { AnyNode, nodeKindsOf } = await import(${JSON.stringify(`${dir}/types.ts`)})
 
       parsers.enableCompiledNodeParsers()
 
-      const optionByKind = new Map(AnyNode.options.map((o) => [nodeKindOf(o), o]))
+      const optionByKind = new Map(AnyNode.options.flatMap((o) => nodeKindsOf(o).map((kind) => [kind, o] as const)))
       const fixtures = fx.nodeFixtures()
       const compiledAnyway = []
       const parseFailures = []

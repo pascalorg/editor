@@ -1,7 +1,8 @@
 import './worker-scope'
+import { NewerSceneVersionError } from '../ingress/upgrade-error'
 import type { AnyNode, AnyNodeId } from '../schema/types'
 import type { SceneSnapshot } from '../store/history-control'
-import { prepareSceneSnapshot } from '../store/use-scene'
+import { prepareSceneSnapshotChunked } from '../store/use-scene'
 import { sceneLoadStages } from './load-stages'
 
 let input: Partial<SceneSnapshot> = {}
@@ -25,7 +26,7 @@ function next() {
   if (chunk.length) self.postMessage({ kind: 'nodes', nodes: chunk })
   self.postMessage({ kind: 'publish', final: stages.length === 0 })
 }
-self.onmessage = (event) => {
+self.onmessage = async (event) => {
   try {
     const message = event.data
     if (message.kind === 'hello') self.postMessage({ kind: 'hello' })
@@ -38,7 +39,7 @@ self.onmessage = (event) => {
       if (!input.nodes || !Array.isArray(input.rootNodeIds)) throw new Error('Invalid scene graph')
       input.hasExplicitPluginInstallState = input.installedPlugins !== undefined
       input.installedPlugins ??= message.defaultInstalledPlugins ?? []
-      const prepared = prepareSceneSnapshot(
+      const prepared = await prepareSceneSnapshotChunked(
         input.rootNodeIds.length ? input.nodes : {},
         input.rootNodeIds as AnyNodeId[],
         input,
@@ -50,6 +51,7 @@ self.onmessage = (event) => {
   } catch (error) {
     self.postMessage({
       kind: 'error',
+      code: error instanceof NewerSceneVersionError ? error.code : undefined,
       error: error instanceof Error ? error.message : String(error),
     })
   }

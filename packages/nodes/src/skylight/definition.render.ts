@@ -5,6 +5,7 @@ import {
   type SkylightNode as SkylightNodeType,
 } from '@pascal-app/core'
 import { roofSurfaceFrame } from '@pascal-app/core/procedural-items'
+import { FAMILY_VERSIONS } from '@pascal-app/core/scene-migrations'
 import type { NodeRenderDefinition } from '../definition-contributions'
 import { buildSkylightFloorplan } from './floorplan'
 import { buildSkylightRoofCut } from './roof-cut'
@@ -15,7 +16,7 @@ export const skylightRenderDefinition: NodeRenderDefinition<typeof SkylightNode>
 } = {
   kind: 'skylight',
   extensions: { 'pascal:viewer': { family: 'openings' } },
-  schemaVersion: 1,
+  schemaVersion: FAMILY_VERSIONS['skylight'],
   schema: SkylightNode,
   frame: roofSurfaceFrame,
   category: 'structure',
