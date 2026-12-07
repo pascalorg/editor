@@ -2093,6 +2093,32 @@ test('late refusal saves draft without reopening Comment mode or clobbering anot
     await pendingEighth
     expect(usePointAsk.getState().bubble?.draft).toBe('Live text B')
     expect(usePointAsk.getState().drafts[wall.id]).toBeUndefined()
+
+    // Part I: Hold-C send that already deactivated Comment mode does not reopen or resurrect a draft after session teardown & restart.
+    usePointAsk.setState({ active: false, latched: false, drafts: {}, draftVersions: {} })
+    usePointAsk.getState().openBubble({
+      targets: [target],
+      anchor: [2, 1, 0],
+      hit: { point: [2, 1, 0], normal: [0, 0, 1] },
+      gesture: 'click',
+      capturedAt: '2026-12-07T12:13:00.000Z',
+      camera: baseCamera,
+      crop: { state: 'none' },
+      draft: 'Pending across restart',
+      error: null,
+    })
+    const pendingNinth = sendBubble('Pending across restart', {
+      x: 0,
+      y: 0,
+      width: 100,
+      height: 40,
+    })
+    stopSession?.()
+    stopSession = startPointAskSession()
+    rejectAsk({ ok: false, code: 'error', message: 'Stale' })
+    await pendingNinth
+    expect(usePointAsk.getState().bubble).toBeNull()
+    expect(usePointAsk.getState().drafts[wall.id]).toBeUndefined()
   } finally {
     offHandler()
     useEditor.setState(previousEditor, true)

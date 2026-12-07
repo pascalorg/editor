@@ -2508,6 +2508,7 @@ export function startPointAskSession(
     leavePointMode({ restoreTool: false })
     usePointAsk.setState((state) => ({
       drafts: {},
+      interactionEpoch: state.interactionEpoch + 1,
       draftVersions: Object.fromEntries(
         Object.entries(state.draftVersions).map(([k, v]) => [k, v + 1]),
       ),
