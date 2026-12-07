@@ -10,13 +10,18 @@ import { getDoorOpeningSize } from '../lib/door-opening'
 
 import { isVehicleDoorType } from '../lib/door-operation'
 import { area, intersection } from '../lib/polygon-boolean'
-import type { Vec3 } from '../procedural-items/recipe'
-import { boxCorners, rotateVector } from '../procedural-items/spatial'
+import { evaluateRecipe, sweptEvaluationBoundsAtYaw, type Vec3 } from '../procedural-items/recipe'
+import { boxCorners, frame, rotateVector, transformPoint } from '../procedural-items/spatial'
 import { type AnyNode, getScaledDimensions } from '../schema'
 import { DEFAULT_WALL_THICKNESS } from '../systems/wall/wall-footprint'
 import { isFloorUnderlay, isVehicle } from './furniture-kind'
 import type { ItemSolid } from './item-solids'
-import { itemLevelHeightRange, itemPlanAabbInLevel } from './item-space'
+import {
+  itemPlanAabbInLevel,
+  proceduralLevelHeightRange,
+  proceduralPlanAabbInLevel,
+  supportAwareItemHeightRange,
+} from './item-space'
 import {
   axisOverlap,
   type ClearMove,
@@ -147,21 +152,49 @@ export function resolveNodeLevelId(nodeId: string, byId: Map<string, AnyNode>): 
   return null
 }
 
-function findParentByChildren(nodeId: string, byId: Map<string, AnyNode>): AnyNode | undefined {
-  for (const candidate of byId.values()) {
-    if (!('children' in candidate) || !Array.isArray(candidate.children)) continue
-    const containsNode = (candidate.children as unknown[]).some((child) => {
-      if (typeof child === 'string') return child === nodeId
-      return (
-        child !== null &&
-        typeof child === 'object' &&
-        'id' in child &&
-        (child as { id?: unknown }).id === nodeId
-      )
-    })
-    if (containsNode) return candidate
+function sameMapSnapshot(
+  byId: Map<string, AnyNode>,
+  snapshot: readonly (readonly [string, AnyNode])[],
+): boolean {
+  if (byId.size !== snapshot.length) return false
+  let i = 0
+  for (const [k, v] of byId) {
+    const pair = snapshot[i++]!
+    if (pair[0] !== k || !Object.is(pair[1], v)) return false
   }
-  return undefined
+  return true
+}
+
+const childrenParentCache = new WeakMap<
+  Map<string, AnyNode>,
+  { snapshot: readonly (readonly [string, AnyNode])[]; map: Map<string, AnyNode> }
+>()
+
+export function findParentByChildren(
+  nodeId: string,
+  byId: Map<string, AnyNode>,
+): AnyNode | undefined {
+  const cached = childrenParentCache.get(byId)
+  let parentByChild = cached && sameMapSnapshot(byId, cached.snapshot) ? cached.map : undefined
+  if (!parentByChild) {
+    parentByChild = new Map()
+    for (const candidate of byId.values()) {
+      if (!('children' in candidate) || !Array.isArray(candidate.children)) continue
+      for (const child of candidate.children as unknown[]) {
+        const childId =
+          typeof child === 'string'
+            ? child
+            : child !== null && typeof child === 'object' && 'id' in child
+              ? (child as { id?: unknown }).id
+              : undefined
+        if (typeof childId === 'string' && !parentByChild.has(childId)) {
+          parentByChild.set(childId, candidate)
+        }
+      }
+    }
+    childrenParentCache.set(byId, { snapshot: Array.from(byId.entries()), map: parentByChild })
+  }
+  return parentByChild.get(nodeId)
 }
 
 /**
@@ -191,22 +224,37 @@ export function itemPlanAabb(
 /** Scaled plan footprint used by legacy placement and door-clearance callers. */
 export function itemNodePlanAabb(node: AnyNode): PlanAabb | null {
   if (node.type !== 'item') return null
-  if (!Array.isArray(node.asset.dimensions)) return null
-  const [width, height, depth] = getScaledDimensions(node)
-  const rotationY = Array.isArray(node.rotation) ? (node.rotation[1] ?? 0) : 0
+  if (!Array.isArray(node.asset?.dimensions) || node.asset.dimensions.length !== 3) return null
   if (
-    ![node.position[0], node.position[2], width, height, depth, rotationY].every(Number.isFinite)
+    !Array.isArray(node.position) ||
+    node.position.length !== 3 ||
+    !Array.isArray(node.rotation) ||
+    node.rotation.length !== 3
+  ) {
+    return null
+  }
+  const [width, height, depth] = getScaledDimensions(node)
+  const [rx, rotationY, rz] = node.rotation
+  if (
+    ![node.position[0], node.position[2], width, height, depth, rx, rotationY, rz].every(
+      Number.isFinite,
+    )
   ) {
     return null
   }
   const corners = itemNodePlanCorners(node)
-  if (!corners.every((corner) => corner.every(Number.isFinite))) return null
-  return {
-    minX: Math.min(...corners.map(([x]) => x)),
-    maxX: Math.max(...corners.map(([x]) => x)),
-    minZ: Math.min(...corners.map(([, z]) => z)),
-    maxZ: Math.max(...corners.map(([, z]) => z)),
+  if (!corners.length || !corners.every((corner) => corner.every(Number.isFinite))) return null
+  let minX = Number.POSITIVE_INFINITY
+  let maxX = Number.NEGATIVE_INFINITY
+  let minZ = Number.POSITIVE_INFINITY
+  let maxZ = Number.NEGATIVE_INFINITY
+  for (const [x, z] of corners) {
+    if (x < minX) minX = x
+    if (x > maxX) maxX = x
+    if (z < minZ) minZ = z
+    if (z > maxZ) maxZ = z
   }
+  return { minX, maxX, minZ, maxZ }
 }
 
 /**
@@ -215,46 +263,103 @@ export function itemNodePlanAabb(node: AnyNode): PlanAabb | null {
  * catalog bounds are normalized.
  */
 export function itemNodePlanCorners(node: Extract<AnyNode, { type: 'item' }>): Vec2[] {
-  const yaw = node.rotation?.[1] ?? 0
+  const numSlot = (arr: readonly unknown[], idx: number, fallback: number): number =>
+    idx >= arr.length || arr[idx] === undefined
+      ? fallback
+      : typeof arr[idx] === 'number'
+        ? arr[idx]
+        : Number.NaN
+  if (
+    !Array.isArray(node.position) ||
+    node.position.length !== 3 ||
+    typeof node.position[0] !== 'number' ||
+    typeof node.position[2] !== 'number' ||
+    !Array.isArray(node.asset?.dimensions) ||
+    node.asset.dimensions.length !== 3 ||
+    typeof node.asset.dimensions[0] !== 'number' ||
+    typeof node.asset.dimensions[2] !== 'number'
+  ) {
+    return []
+  }
+  const yaw =
+    Array.isArray(node.rotation) && node.rotation.length === 3 ? numSlot(node.rotation, 1, 0) : 0
   const place = (lx: number, lz: number): Vec2 => [
     node.position[0] + lx * Math.cos(yaw) + lz * Math.sin(yaw),
     node.position[2] - lx * Math.sin(yaw) + lz * Math.cos(yaw),
   ]
-  const bounds = node.source?.manifest.bounds
+  const nodeScale = Array.isArray(node.scale) && node.scale.length === 3 ? node.scale : [1, 1, 1]
+  const sx = numSlot(nodeScale, 0, 1)
+  const sz = numSlot(nodeScale, 2, 1)
+  const bounds = node.source?.manifest?.bounds
   if (!bounds) {
     const [width, , depth] = node.asset.dimensions
     return [-width / 2, width / 2].flatMap((x) =>
-      [-depth / 2, depth / 2].map((z) => place(x * node.scale[0], z * node.scale[2])),
+      [-depth / 2, depth / 2].map((z) => place(x * sx, z * sz)),
     )
   }
-  const assetScale = node.asset.scale ?? [1, 1, 1]
+  if (
+    !Array.isArray(bounds.min) ||
+    bounds.min.length !== 3 ||
+    !bounds.min.every((v) => typeof v === 'number') ||
+    !Array.isArray(bounds.max) ||
+    bounds.max.length !== 3 ||
+    !bounds.max.every((v) => typeof v === 'number')
+  ) {
+    return []
+  }
+  const rawAssetScale =
+    Array.isArray(node.asset.scale) && node.asset.scale.length === 3 ? node.asset.scale : [1, 1, 1]
+  const assetScale: Vec3 = [
+    numSlot(rawAssetScale, 0, 1),
+    numSlot(rawAssetScale, 1, 1),
+    numSlot(rawAssetScale, 2, 1),
+  ]
+  const rawAssetRot =
+    Array.isArray(node.asset.rotation) && node.asset.rotation.length === 3
+      ? node.asset.rotation
+      : [0, 0, 0]
+  const assetRotation: Vec3 = [
+    numSlot(rawAssetRot, 0, 0),
+    numSlot(rawAssetRot, 1, 0),
+    numSlot(rawAssetRot, 2, 0),
+  ]
+  const rawAssetOffset =
+    Array.isArray(node.asset.offset) && node.asset.offset.length === 3
+      ? node.asset.offset
+      : [0, 0, 0]
+  const assetOffsetX = numSlot(rawAssetOffset, 0, 0)
+  const assetOffsetZ = numSlot(rawAssetOffset, 2, 0)
   return boxCorners(bounds.min, bounds.max).map((point) => {
     const [x, , z] = rotateVector(
       point.map((value, axis) => value * assetScale[axis]!) as Vec3,
-      node.asset.rotation,
+      assetRotation,
     )
-    return place(
-      (x + node.asset.offset[0]) * node.scale[0],
-      (z + node.asset.offset[2]) * node.scale[2],
-    )
+    return place((x + assetOffsetX) * sx, (z + assetOffsetZ) * sz)
   })
+}
+
+export const PLANAR_ROTATION_EPSILON = 1e-6
+
+export function hasNonFloorItemAttachment(node: Extract<AnyNode, { type: 'item' }>): boolean {
+  const attach = node.asset?.attachTo
+  return (
+    attach === 'wall' ||
+    attach === 'wall-side' ||
+    attach === 'ceiling' ||
+    Boolean(node.roofSegmentId || node.roofFace || node.blockFaceId)
+  )
 }
 
 export function inspectItemPlanFootprint(
   node: Extract<AnyNode, { type: 'item' }>,
   options?: { floorOnly?: boolean },
 ): ItemFootprintInspection {
-  if (
-    options?.floorOnly &&
-    (node.asset.attachTo === 'wall' ||
-      node.asset.attachTo === 'wall-side' ||
-      node.asset.attachTo === 'ceiling')
-  ) {
+  if (options?.floorOnly && hasNonFloorItemAttachment(node)) {
     return { ok: false, reason: 'unsupported_attachment' }
   }
 
   const position = node.position
-  if (!Array.isArray(position)) {
+  if (!Array.isArray(position) || position.length !== 3) {
     return { ok: false, reason: 'non_finite_position' }
   }
   const x = position[0]
@@ -264,14 +369,17 @@ export function inspectItemPlanFootprint(
     return { ok: false, reason: 'non_finite_position' }
   }
 
-  const rotation = Array.isArray(node.rotation) ? node.rotation : [0, 0, 0]
-  const rotationX = rotation[0] ?? Number.NaN
-  const rotationY = rotation[1] ?? Number.NaN
-  const rotationZ = rotation[2] ?? Number.NaN
+  if (!Array.isArray(node.rotation) || node.rotation.length !== 3) {
+    return { ok: false, reason: 'non_finite_rotation' }
+  }
+  const [rotationX, rotationY, rotationZ] = node.rotation
   if (!(Number.isFinite(rotationX) && Number.isFinite(rotationY) && Number.isFinite(rotationZ))) {
     return { ok: false, reason: 'non_finite_rotation' }
   }
-  if (Math.abs(rotationX) > 1e-6 || Math.abs(rotationZ) > 1e-6) {
+  if (
+    Math.abs(rotationX) > PLANAR_ROTATION_EPSILON ||
+    Math.abs(rotationZ) > PLANAR_ROTATION_EPSILON
+  ) {
     return { ok: false, reason: 'non_planar_rotation' }
   }
 
@@ -289,7 +397,10 @@ export function inspectItemPlanFootprint(
     return { ok: false, reason: 'non_positive_plan_dimensions' }
   }
 
-  const scale = Array.isArray(node.scale) ? node.scale : [1, 1, 1]
+  if (node.scale !== undefined && (!Array.isArray(node.scale) || node.scale.length !== 3)) {
+    return { ok: false, reason: 'non_finite_scale' }
+  }
+  const scale = node.scale ?? [1, 1, 1]
   const scaleX = scale[0] ?? Number.NaN
   const scaleY = scale[1] ?? Number.NaN
   const scaleZ = scale[2] ?? Number.NaN
@@ -324,6 +435,265 @@ export function inspectItemPlanFootprint(
   }
 }
 
+export function clipPolygonToAabb(
+  poly: readonly Vec2[],
+  minX: number,
+  maxX: number,
+  minZ: number,
+  maxZ: number,
+): Vec2[] {
+  const clipEdge = (
+    pts: readonly Vec2[],
+    inside: (p: Vec2) => boolean,
+    intersect: (a: Vec2, b: Vec2) => Vec2,
+  ): Vec2[] => {
+    if (pts.length === 0) return []
+    const out: Vec2[] = []
+    for (let i = 0; i < pts.length; i++) {
+      const cur = pts[i]!
+      const prev = pts[(i + pts.length - 1) % pts.length]!
+      const curIn = inside(cur)
+      const prevIn = inside(prev)
+      if (curIn) {
+        if (!prevIn) out.push(intersect(prev, cur))
+        out.push(cur)
+      } else if (prevIn) {
+        out.push(intersect(prev, cur))
+      }
+    }
+    return out
+  }
+  const lerp = (a: number, b: number, bound: number) => {
+    const d = b - a
+    if (d === 0) return 0
+    const t = (bound - a) / d
+    return Number.isFinite(t) ? Math.min(1, Math.max(0, t)) : 0
+  }
+  let res = [...poly]
+  res = clipEdge(
+    res,
+    ([x]) => x >= minX - 1e-12,
+    ([ax, az], [bx, bz]) => [minX, az + (bz - az) * lerp(ax, bx, minX)],
+  )
+  res = clipEdge(
+    res,
+    ([x]) => x <= maxX + 1e-12,
+    ([ax, az], [bx, bz]) => [maxX, az + (bz - az) * lerp(ax, bx, maxX)],
+  )
+  res = clipEdge(
+    res,
+    ([, z]) => z >= minZ - 1e-12,
+    ([ax, az], [bx, bz]) => [ax + (bx - ax) * lerp(az, bz, minZ), minZ],
+  )
+  res = clipEdge(
+    res,
+    ([, z]) => z <= maxZ + 1e-12,
+    ([ax, az], [bx, bz]) => [ax + (bx - ax) * lerp(az, bz, maxZ), maxZ],
+  )
+  return res.map(([x, z]) => [Math.min(maxX, Math.max(minX, x)), Math.min(maxZ, Math.max(minZ, z))])
+}
+
+export function proceduralNodePlanCorners(
+  node: Extract<AnyNode, { type: 'procedural-item' }>,
+  preEvaluated?: ReturnType<typeof evaluateRecipe>,
+  options?: { includeMotionReach?: boolean },
+): Vec2[] | null {
+  if (!Array.isArray(node.recipe?.parts)) return null
+  if (
+    !Array.isArray(node.position) ||
+    node.position.length !== 3 ||
+    !Array.isArray(node.rotation) ||
+    node.rotation.length !== 3
+  )
+    return null
+  const [px, py, pz] = node.position
+  const [rx, yaw, rz] = node.rotation
+  if (![px, py, pz, rx, yaw, rz].every(Number.isFinite)) return null
+  let evaluated = preEvaluated
+  if (!evaluated) {
+    try {
+      evaluated = evaluateRecipe(node.recipe, node.parameters)
+    } catch {
+      return null
+    }
+  }
+  const [width, height, depth] = evaluated.dimensions
+  if (![width, height, depth].every(Number.isFinite) || width <= 0 || depth <= 0) {
+    return null
+  }
+  const includeMotionReach = options?.includeMotionReach !== false
+  const hasMovingShape = evaluated.shapes.some((shape) => Boolean(shape.motionGroup))
+  if (Math.abs(rx) > PLANAR_ROTATION_EPSILON || Math.abs(rz) > PLANAR_ROTATION_EPSILON) {
+    const tiltedExtent =
+      includeMotionReach && hasMovingShape
+        ? (sweptEvaluationBoundsAtYaw(evaluated, 0) ?? evaluated)
+        : includeMotionReach &&
+            !hasMovingShape &&
+            evaluated.reach &&
+            [...evaluated.reach.min, ...evaluated.reach.max].every(Number.isFinite)
+          ? evaluated.reach
+          : evaluated
+    if (![...tiltedExtent.min, ...tiltedExtent.max].every(Number.isFinite)) {
+      return null
+    }
+    const poseFrame = frame([px, 0, pz], [rx, yaw, rz])
+    return boxCorners(tiltedExtent.min, tiltedExtent.max).map((pt) => {
+      const worldPt = transformPoint(poseFrame, pt)
+      return [worldPt[0], worldPt[2]] as Vec2
+    })
+  }
+  const cos = Math.cos(yaw)
+  const sin = Math.sin(yaw)
+  const place = (lx: number, lz: number): Vec2 => [
+    px + lx * cos + lz * sin,
+    pz - lx * sin + lz * cos,
+  ]
+  if (includeMotionReach && hasMovingShape) {
+    const swept = sweptEvaluationBoundsAtYaw(evaluated, yaw)
+    if (swept) {
+      const minX = px + swept.min[0]
+      const maxX = px + swept.max[0]
+      const minZ = pz + swept.min[2]
+      const maxZ = pz + swept.max[2]
+      const worldBox: Vec2[] = [
+        [minX, minZ],
+        [maxX, minZ],
+        [maxX, maxZ],
+        [minX, maxZ],
+      ]
+      if (yaw === 0 || (Math.abs(sin) <= 1e-9 && cos > 0)) return worldBox
+      const localSwept = sweptEvaluationBoundsAtYaw(evaluated, 0)
+      if (!localSwept) return worldBox
+      const oriented: Vec2[] = [
+        place(localSwept.min[0], localSwept.min[2]),
+        place(localSwept.max[0], localSwept.min[2]),
+        place(localSwept.max[0], localSwept.max[2]),
+        place(localSwept.min[0], localSwept.max[2]),
+      ]
+      const clipped = clipPolygonToAabb(oriented, minX, maxX, minZ, maxZ)
+      return clipped.length >= 3 ? clipped : worldBox
+    }
+  }
+  const extent =
+    includeMotionReach &&
+    !hasMovingShape &&
+    evaluated.reach &&
+    [...evaluated.reach.min, ...evaluated.reach.max].every(Number.isFinite)
+      ? evaluated.reach
+      : evaluated
+  if (![...extent.min, ...extent.max].every(Number.isFinite)) {
+    return null
+  }
+  return [
+    place(extent.min[0], extent.min[2]),
+    place(extent.max[0], extent.min[2]),
+    place(extent.max[0], extent.max[2]),
+    place(extent.min[0], extent.max[2]),
+  ]
+}
+
+export function proceduralNodePlanAabb(
+  node: AnyNode,
+  preEvaluated?: ReturnType<typeof evaluateRecipe>,
+  options?: { includeMotionReach?: boolean },
+): PlanAabb | null {
+  if (node.type !== 'procedural-item') return null
+  const corners = proceduralNodePlanCorners(node, preEvaluated, options)
+  if (!corners?.length || !corners.every((corner) => corner.every(Number.isFinite))) return null
+  let minX = Number.POSITIVE_INFINITY
+  let maxX = Number.NEGATIVE_INFINITY
+  let minZ = Number.POSITIVE_INFINITY
+  let maxZ = Number.NEGATIVE_INFINITY
+  for (const [x, z] of corners) {
+    if (x < minX) minX = x
+    if (x > maxX) maxX = x
+    if (z < minZ) minZ = z
+    if (z > maxZ) maxZ = z
+  }
+  return { minX, maxX, minZ, maxZ }
+}
+
+export function inspectProceduralItemPlanFootprint(
+  node: Extract<AnyNode, { type: 'procedural-item' }>,
+  options?: { floorOnly?: boolean; evaluated?: ReturnType<typeof evaluateRecipe> },
+): ItemFootprintInspection {
+  if (node.wallId || node.recipe?.mounting) {
+    return { ok: false, reason: 'unsupported_attachment' }
+  }
+
+  const position = node.position
+  if (!Array.isArray(position) || position.length !== 3) {
+    return { ok: false, reason: 'non_finite_position' }
+  }
+  const [x, y, z] = position
+  if (!(Number.isFinite(x) && Number.isFinite(y) && Number.isFinite(z))) {
+    return { ok: false, reason: 'non_finite_position' }
+  }
+
+  if (!Array.isArray(node.rotation) || node.rotation.length !== 3) {
+    return { ok: false, reason: 'non_finite_rotation' }
+  }
+  const [rotationX, rotationY, rotationZ] = node.rotation
+  if (!(Number.isFinite(rotationX) && Number.isFinite(rotationY) && Number.isFinite(rotationZ))) {
+    return { ok: false, reason: 'non_finite_rotation' }
+  }
+  if (
+    Math.abs(rotationX) > PLANAR_ROTATION_EPSILON ||
+    Math.abs(rotationZ) > PLANAR_ROTATION_EPSILON
+  ) {
+    return { ok: false, reason: 'non_planar_rotation' }
+  }
+
+  if (!Array.isArray(node.recipe?.parts)) {
+    return { ok: false, reason: 'missing_dimensions' }
+  }
+  let evaluated = options?.evaluated
+  if (!evaluated) {
+    try {
+      evaluated = evaluateRecipe(node.recipe, node.parameters)
+    } catch {
+      return { ok: false, reason: 'missing_dimensions' }
+    }
+  }
+
+  const [width, height, depth] = evaluated.dimensions
+  if (![width, height, depth, ...evaluated.min, ...evaluated.max].every(Number.isFinite)) {
+    return { ok: false, reason: 'non_finite_dimensions' }
+  }
+  if (width <= 0 || depth <= 0) {
+    return { ok: false, reason: 'non_positive_plan_dimensions' }
+  }
+
+  const aabb = proceduralNodePlanAabb(node, evaluated)
+  if (!aabb) return { ok: false, reason: 'non_finite_dimensions' }
+  const hasMovingShape = evaluated.shapes.some((shape) => Boolean(shape.motionGroup))
+  const staticExtent =
+    evaluated.reach && [...evaluated.reach.min, ...evaluated.reach.max].every(Number.isFinite)
+      ? evaluated.reach
+      : evaluated
+  const extent = hasMovingShape
+    ? (sweptEvaluationBoundsAtYaw(evaluated, 0) ?? evaluated)
+    : staticExtent
+  const effectiveDimensions: [number, number, number] = [
+    extent.max[0] - extent.min[0],
+    extent.max[1] - extent.min[1],
+    extent.max[2] - extent.min[2],
+  ]
+  if (!effectiveDimensions.every(Number.isFinite)) {
+    return { ok: false, reason: 'non_finite_dimensions' }
+  }
+  if (effectiveDimensions[0] <= 0 || effectiveDimensions[2] <= 0) {
+    return { ok: false, reason: 'non_positive_plan_dimensions' }
+  }
+  return {
+    ok: true,
+    aabb,
+    sourceDimensions: [width, height, depth],
+    effectiveDimensions,
+    rotationY,
+  }
+}
+
 /**
  * Build a rectangular keep-out around a wall door, extruded perpendicular to the wall
  * on both faces so either swing side is protected.
@@ -335,18 +705,27 @@ export function doorKeepoutFromWall(
 ): DoorKeepout | null {
   const clearDepth = options?.clearDepth ?? DEFAULT_DOOR_CLEAR_DEPTH
   const sidePad = options?.sidePad ?? DEFAULT_DOOR_SIDE_PAD
+  if (!Number.isFinite(clearDepth) || !Number.isFinite(sidePad)) return null
   const length = wallLength(wall)
-  if (length <= 1e-6) return null
+  if (!Number.isFinite(length) || length <= 1e-6) return null
 
   const size = getDoorOpeningSize({
     ...door,
-    width: typeof door.width === 'number' && door.width > 0 ? door.width : 0.9,
-    height: typeof door.height === 'number' && door.height > 0 ? door.height : DEFAULT_DOOR_HEIGHT,
+    width:
+      typeof door.width === 'number' && Number.isFinite(door.width) && door.width > 0
+        ? door.width
+        : 0.9,
+    height:
+      typeof door.height === 'number' && Number.isFinite(door.height) && door.height > 0
+        ? door.height
+        : DEFAULT_DOOR_HEIGHT,
   })
   const width = size.width
-  const localX =
-    (Array.isArray(door.position) ? (door.position[0] ?? length / 2) : length / 2) -
-    size.leafOffsetX * (Math.cos(door.rotation?.[1] ?? 0) >= 0 ? 1 : -1)
+  const rawPosX = Array.isArray(door.position) ? door.position[0] : undefined
+  const posX = typeof rawPosX === 'number' && Number.isFinite(rawPosX) ? rawPosX : length / 2
+  const rawRotY = door.rotation?.[1]
+  const rotY = typeof rawRotY === 'number' && Number.isFinite(rawRotY) ? rawRotY : 0
+  const localX = posX - size.leafOffsetX * (Math.cos(rotY) >= 0 ? 1 : -1)
 
   const [sx, sz] = wall.start
   const [ex, ez] = wall.end
@@ -552,12 +931,15 @@ function doorBlockReading(
 /** A blocked door as the agent reads it: the item, how far it stands in the zone, the ways out, the zone. */
 function blockedDoorIssue(
   keepout: DoorKeepout,
-  node: Extract<AnyNode, { type: 'item' }>,
+  node: Extract<AnyNode, { type: 'item' | 'procedural-item' }>,
   footprint: PlanAabb,
   levelId: string | null,
   solidsAreaM2?: number,
 ): BlockedDoorIssue {
-  const name = node.name ?? node.asset?.name ?? node.id
+  const name =
+    node.type === 'item'
+      ? (node.name ?? node.asset?.name ?? node.id)
+      : (node.name ?? node.recipe?.name ?? node.id)
   const item = { name: typeof name === 'string' ? name : node.id, id: node.id }
   const facts = {
     side: sideOfWall(keepout, footprint),
@@ -586,9 +968,15 @@ export function findBlockedDoors(args: {
    * An item's real shape, where the host chooses to read it (wall panelling): an item that has one
    * blocks a door by what it is made of, not by the box round it. Items without it are read by their box.
    */
-  solidsOf?: (node: Extract<AnyNode, { type: 'item' }>) => readonly ItemSolid[] | null
+  solidsOf?: (
+    node: Extract<AnyNode, { type: 'item' | 'procedural-item' }>,
+  ) => readonly ItemSolid[] | null
   /** An item's bottom and top in its level, where the host can read them better than the pose alone does. */
-  heightsOf?: (node: Extract<AnyNode, { type: 'item' }>) => { min: number; max: number } | null
+  heightsOf?: (
+    node: Extract<AnyNode, { type: 'item' | 'procedural-item' }>,
+  ) => { min: number; max: number } | null
+  /** Optional host-resolved plan footprint override (for shared evaluation/swept caches). */
+  aabbOf?: (node: Extract<AnyNode, { type: 'item' | 'procedural-item' }>) => PlanAabb | null
 }): BlockedDoorIssue[] {
   const nodes = [...args.nodes]
   const byId = new Map(nodes.map((n) => [n.id, n] as const))
@@ -601,22 +989,40 @@ export function findBlockedDoors(args: {
 
   const issues: BlockedDoorIssue[] = []
   for (const node of nodes) {
-    if (node.type !== 'item') continue
+    if (node.type !== 'item' && node.type !== 'procedural-item') continue
     const itemLevel = resolveNodeLevelId(node.id, byId)
     if (args.levelId && itemLevel !== args.levelId) continue
-    // A rug is walked over; a thing on a wall is read by the wall observations.
-    if (isFloorUnderlay(node)) continue
-    if (node.parentId && byId.get(node.parentId as never)?.type === 'wall') continue
+    const effectiveParent =
+      node.parentId && byId.has(node.parentId as never)
+        ? byId.get(node.parentId as never)
+        : findParentByChildren(node.id, byId)
+    // A floor rug parented to a level is walked over; a thing on a wall is read by the wall observations.
+    if (effectiveParent?.type === 'level' && isFloorUnderlay(node)) {
+      continue
+    }
+    if (node.type === 'procedural-item' && node.wallId) continue
+    if (effectiveParent?.type === 'wall') continue
 
-    const aabb = itemPlanAabbInLevel(node, byId)
+    const aabb = args.aabbOf
+      ? args.aabbOf(node)
+      : node.type === 'procedural-item'
+        ? proceduralPlanAabbInLevel(node, byId)
+        : itemPlanAabbInLevel(node, byId)
     if (!aabb) continue
-    const heights = args.heightsOf?.(node) ?? itemLevelHeightRange(node, byId)
+    const heights = args.heightsOf
+      ? args.heightsOf(node)
+      : node.type === 'item'
+        ? (() => {
+            const h = supportAwareItemHeightRange(node, byId)
+            return h ? { min: h.min, max: h.max } : null
+          })()
+        : proceduralLevelHeightRange(node, byId)
     const solids = args.solidsOf?.(node) ?? null
 
     const vehicle = isVehicle(node)
     for (const full of keepouts) {
-      // Same-level only (multi-story safety).
-      if (full.levelId && itemLevel && full.levelId !== itemLevel) continue
+      // Same-level only (multi-story safety); an unresolved level on either side is not matched across storeys.
+      if ((full.levelId || itemLevel) && full.levelId !== itemLevel) continue
       if (args.levelId && full.levelId && full.levelId !== args.levelId) continue
       const keepout = (vehicle && full.vehicleAperture) || full
       if (!itemBlocksDoorKeepout(aabb, keepout)) continue
@@ -653,10 +1059,11 @@ export function keepoutForPolygonEdge(
     end,
   }
   const length = wallLength(wall)
-  if (length <= 1e-6) return null
+  if (!Number.isFinite(length) || length <= 1e-6) return null
   const width = options?.width ?? 0.9
   const t = options?.t ?? 0.5
-  const localX = Math.min(Math.max(t * length, width / 2), length - width / 2)
+  const localX =
+    length <= width ? length / 2 : Math.min(Math.max(t * length, width / 2), length - width / 2)
   const keepout = doorKeepoutFromWall(
     wall,
     {

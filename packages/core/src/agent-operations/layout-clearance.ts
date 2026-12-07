@@ -8,10 +8,17 @@
  * See packages/mcp/docs/layout-clearance-error-log.md for regression checklist.
  */
 
-import { floorConstructionLift, liftedManualSlab } from '../lib/floor-construction-lift'
-import { selectSlabSupportForItem } from '../lib/item-slab-support'
-import { getRenderableSlabPolygon } from '../lib/slab-polygon'
-import { levelBaseElevationAt } from '../lib/terrain-support-query'
+import { jointReach, partMoves } from '../procedural-items/joints'
+import type { ProceduralItemNode } from '../procedural-items/node'
+import {
+  type Evaluation,
+  evaluateRecipe,
+  shapeBounds,
+  shapeBoundsAtYaw,
+  shapeReachPoints,
+  sweptEvaluationBoundsAtYaw,
+} from '../procedural-items/recipe'
+import type { Frame } from '../procedural-items/spatial'
 import {
   type Bounds,
   boundsOf,
@@ -20,25 +27,42 @@ import {
   rotateVector,
   transformPoint,
 } from '../procedural-items/spatial'
+import { nodeLevelFrame } from '../procedural-items/world-pose'
 import { type AnyNode, getScaledDimensions, type ItemNode } from '../schema'
 import { resolveCeilingHeight } from '../services/level-height'
 import { CEILING_DRAW_OFFSET } from '../services/storey'
 import {
   aabbsOverlap,
   type BlockedDoorIssue,
+  clipPolygonToAabb,
   type DoorBlockReading,
   type DoorClearZone,
   type DoorSide,
   findBlockedDoors as findBlockedDoorsByBox,
+  findParentByChildren,
+  hasNonFloorItemAttachment,
   itemNodePlanAabb,
-  itemNodePlanCorners,
   itemPlanAabb,
+  PLANAR_ROTATION_EPSILON,
   type PlanAabb,
+  proceduralNodePlanAabb,
   resolveNodeLevelId,
 } from './door-clearance'
 import { designedTogether, isFloorUnderlay, isWallDressing, wallBoundWord } from './furniture-kind'
-import { type ItemSolid, manifestSolids, relateSolids, type ToLevel } from './item-solids'
-import { itemLevelHeightRange, itemLevelPose, itemPlanAabbInLevel } from './item-space'
+import { type ItemSolid, manifestSolids, relateSolids } from './item-solids'
+import {
+  electSupportFloorLift,
+  hasInvalidItemFaceRef,
+  itemLevelHeightRange,
+  itemPlanAabbInLevel,
+  itemPlanCornersInLevel,
+  proceduralItemLevelPose,
+  proceduralPlanAabbInLevel,
+  proceduralPlanCornersInLevel,
+  resolveSupportRootElevation as resolveHostChainBaseElevation,
+  resolveSupportChainRoot as resolveValidHostChainRoot,
+  supportAwareProceduralHeightRange,
+} from './item-space'
 import {
   axisOverlap,
   type ClearMove,
@@ -53,13 +77,13 @@ import { distanceToSegment, pointInPolygon, type Vec2 } from './plan-geometry'
 export {
   aabbsOverlap,
   collectDoorKeepouts,
+  inspectProceduralItemPlanFootprint,
   itemNodePlanAabb,
   itemPlanAabb,
   type PlanAabb,
+  proceduralNodePlanAabb,
   resolveNodeLevelId,
 } from './door-clearance'
-
-import { queryNodes } from './scene-queries'
 
 /** Minimum free space (m) required between item footprints. */
 export const DEFAULT_ITEM_GAP = 0.08
@@ -137,36 +161,134 @@ function collisionMessage(
 }
 
 export function nodeItemAabb(node: AnyNode): PlanAabb | null {
-  return itemNodePlanAabb(node)
+  return node.type === 'procedural-item' ? proceduralNodePlanAabb(node) : itemNodePlanAabb(node)
+}
+
+function hasNonFloorHost(node: AnyNode, byId: Map<string, AnyNode>): boolean {
+  let current: AnyNode | undefined = node
+  const seen = new Set<string>()
+  while (current && current.type !== 'level') {
+    if (seen.has(current.id)) return true
+    seen.add(current.id)
+    if (
+      current.type === 'ceiling' ||
+      current.type === 'wall' ||
+      current.type === 'roof' ||
+      current.type === 'roof-segment' ||
+      current.type === 'block'
+    )
+      return true
+    if (current.type === 'procedural-item') {
+      if (current.wallId || current.recipe?.mounting) return true
+    } else if (current.type === 'item' && hasNonFloorItemAttachment(current)) {
+      return true
+    }
+    current =
+      current.parentId && byId.has(current.parentId)
+        ? byId.get(current.parentId)
+        : findParentByChildren(current.id, byId)
+  }
+  return false
+}
+
+function cachedEvaluateProcedural(
+  node: ProceduralItemNode,
+  cache: Map<string, Evaluation | null>,
+): Evaluation | null {
+  if (cache.has(node.id)) return cache.get(node.id) ?? null
+  if (!Array.isArray(node.recipe?.parts)) {
+    cache.set(node.id, null)
+    return null
+  }
+  try {
+    const evaluated = evaluateRecipe(node.recipe, node.parameters)
+    cache.set(node.id, evaluated)
+    return evaluated
+  } catch {
+    cache.set(node.id, null)
+    return null
+  }
+}
+
+function recordFromNodes(nodes: readonly AnyNode[]): Record<string, AnyNode> {
+  const presentIds = new Set<string>(nodes.map((n) => n.id))
+  const parentOf = new Map<string, string>()
+  for (const node of nodes) {
+    if (!('children' in node) || !Array.isArray(node.children)) continue
+    for (const child of node.children as unknown[]) {
+      const childId = typeof child === 'string' ? child : (child as { id?: unknown } | null)?.id
+      if (typeof childId === 'string' && !parentOf.has(childId)) parentOf.set(childId, node.id)
+    }
+  }
+  const out: Record<string, AnyNode> = Object.create(null)
+  for (const node of nodes) {
+    const hasValidParent = Boolean(node.parentId && presentIds.has(node.parentId))
+    const inferredParent = parentOf.get(node.id)
+    out[node.id] =
+      !hasValidParent && inferredParent ? ({ ...node, parentId: inferredParent } as AnyNode) : node
+  }
+  return out
 }
 
 export function collectOccupiedFootprints(
   nodes: Iterable<AnyNode>,
-  options?: { levelId?: string; excludeIds?: Set<string>; floorOnly?: boolean },
+  options?: {
+    levelId?: string
+    excludeIds?: Set<string>
+    floorOnly?: boolean
+    includeMotionReach?: boolean
+    evalCache?: Map<string, Evaluation | null>
+    frameCache?: Map<string, Frame>
+    nodesRecord?: Record<string, AnyNode>
+  },
 ): OccupiedFootprint[] {
   const list = [...nodes]
-  const byId = new Map<string, AnyNode>(list.map((n) => [n.id, n]))
+  const nodesRecord = options?.nodesRecord ?? recordFromNodes(list)
+  const byId = new Map<string, AnyNode>(list.map((n) => [n.id, ownNode(nodesRecord, n.id) ?? n]))
+  const evalCache = options?.evalCache ?? new Map<string, Evaluation | null>()
+  const frameCache = options?.frameCache ?? new Map<string, Frame>()
+  const includeMotionReach = options?.includeMotionReach !== false
   const out: OccupiedFootprint[] = []
-  for (const node of list) {
-    if (node.type !== 'item') continue
+  for (const rawNode of list) {
+    if (rawNode.type !== 'item' && rawNode.type !== 'procedural-item') continue
+    const stored = ownNode(nodesRecord, rawNode.id)
+    const node =
+      stored && stored.type === rawNode.type ? (stored as ItemNode | ProceduralItemNode) : rawNode
     if (options?.excludeIds?.has(node.id)) continue
-    const attach = node.asset?.attachTo
-    if (
-      options?.floorOnly &&
-      (attach === 'wall' || attach === 'wall-side' || attach === 'ceiling')
-    ) {
+    if (options?.floorOnly && hasNonFloorHost(node, byId)) continue
+    const effectiveParent =
+      node.parentId && byId.has(node.parentId)
+        ? byId.get(node.parentId)
+        : findParentByChildren(node.id, byId)
+    if (node.type === 'procedural-item') {
+      const levelId = resolveNodeLevelId(node.id, byId)
+      if (options?.levelId && levelId !== options.levelId) continue
+      if (effectiveParent?.type === 'level' && isFloorUnderlay(node)) continue
+      if (node.wallId || effectiveParent?.type === 'wall') continue
+      const evaluated = cachedEvaluateProcedural(node, evalCache)
+      if (!evaluated) continue
+      const aabb = proceduralPlanAabbInLevel(node, byId, {
+        nodes: nodesRecord,
+        frameCache,
+        evaluated,
+        includeMotionReach,
+      })
+      if (!aabb) continue
+      const name = node.name ?? node.recipe?.name
+      out.push({
+        id: node.id,
+        name: typeof name === 'string' ? name : undefined,
+        levelId,
+        aabb,
+      })
       continue
     }
     const levelId = resolveNodeLevelId(node.id, byId)
     if (options?.levelId && levelId !== options.levelId) continue
-    if (levelId && node.parentId === levelId && isFloorUnderlay(node)) continue
+    if (effectiveParent?.type === 'level' && isFloorUnderlay(node)) continue
     // A wall's children keep wall-local coordinates and are read by the wall observations.
-    if (node.parentId && byId.get(node.parentId)?.type === 'wall') continue
-    // Floor packing: prefer level-parented items (not ceiling-hosted children).
-    if (options?.floorOnly && node.parentId && levelId && node.parentId !== levelId) {
-      if (attach === 'wall' || attach === 'wall-side' || attach === 'ceiling') continue
-    }
-    const aabb = itemPlanAabbInLevel(node, byId)
+    if (effectiveParent?.type === 'wall') continue
+    const aabb = itemPlanAabbInLevel(node, byId, { nodes: nodesRecord, frameCache })
     if (!aabb) continue
     const name = node.name ?? node.asset?.name
     out.push({
@@ -190,62 +312,109 @@ function finiteVec3(value: unknown): value is [number, number, number] {
 }
 
 function planarRotation(value: unknown): value is [number, number, number] {
-  return finiteVec3(value) && value[0] === 0 && value[2] === 0
+  return (
+    finiteVec3(value) &&
+    Math.abs(value[0]) <= PLANAR_ROTATION_EPSILON &&
+    Math.abs(value[2]) <= PLANAR_ROTATION_EPSILON
+  )
 }
 
-function finiteNumbers(value: unknown): boolean {
-  if (typeof value === 'number') return Number.isFinite(value)
-  if (Array.isArray(value)) return value.every(finiteNumbers)
-  if (value && typeof value === 'object') return Object.values(value).every(finiteNumbers)
-  return true
+function ownNode(
+  nodes: Readonly<Record<string, AnyNode>>,
+  id: string | null | undefined,
+): AnyNode | undefined {
+  return typeof id === 'string' && Object.hasOwn(nodes, id) ? nodes[id] : undefined
+}
+
+function finiteNumbers(value: unknown, memo = new WeakMap<object, boolean>()): boolean {
+  const visiting = new Set<object>()
+  const walk = (current: unknown): { ok: boolean; cyclic: boolean } => {
+    if (typeof current === 'number') return { ok: Number.isFinite(current), cyclic: false }
+    if (current && typeof current === 'object') {
+      const cached = memo.get(current)
+      if (cached !== undefined) return { ok: cached, cyclic: false }
+      if (visiting.has(current)) return { ok: true, cyclic: true }
+      visiting.add(current)
+      let ok = true
+      let cyclic = false
+      const entries = Array.isArray(current) ? current : Object.values(current)
+      for (const entry of entries) {
+        const res = walk(entry)
+        if (res.cyclic) cyclic = true
+        if (!res.ok) {
+          ok = false
+          break
+        }
+      }
+      visiting.delete(current)
+      if (!cyclic) {
+        memo.set(current, ok)
+      }
+      return { ok, cyclic }
+    }
+    return { ok: true, cyclic: false }
+  }
+  return walk(value).ok
 }
 
 /** Snapshot counterpart of the item floorPlaced support election; never reads the live grid. */
 function itemFloorLift(node: ItemNode, nodes: Record<string, AnyNode>): number {
   // The renderer's item floorPlaced.applies skips corrective surface attachments.
   if (node.asset.attachTo) return 0
-  const levelId = node.parentId!
-  const ground = () =>
-    levelBaseElevationAt(nodes, levelId, node.position[0], node.position[2]) +
-    floorConstructionLift(nodes, node)
-  if (node.supportSlabId === 'ground') return ground()
-  const list = queryNodes(nodes, { type: ['slab', 'wall'] })
-  const slabs = list
-    .filter(
-      (other): other is Extract<AnyNode, { type: 'slab' }> =>
-        other.type === 'slab' && other.parentId === levelId,
-    )
-    .map((slab) => liftedManualSlab(nodes, slab))
-  const walls = list.filter((other): other is Extract<AnyNode, { type: 'wall' }> => {
-    if (other.type !== 'wall') return false
-    let parent = other.parentId ? nodes[other.parentId] : undefined
-    for (let depth = 0; parent && parent.type !== 'level' && depth < 16; depth++) {
-      parent = parent.parentId ? nodes[parent.parentId] : undefined
-    }
-    return parent?.type === 'level' && parent.id === levelId
-  })
-  const support = selectSlabSupportForItem(
-    slabs,
+  return electSupportFloorLift(
+    node,
     { position: node.position, dimensions: getScaledDimensions(node), rotation: node.rotation },
-    (slab) =>
-      getRenderableSlabPolygon(slab, {
-        walls,
-        siblingSlabs: slabs.filter((other) => other.id !== slab.id),
-      }),
-    { preferredSlabId: node.supportSlabId },
+    nodes,
   )
-  return support ? support.elevation : ground()
 }
 
-/**
- * Only script manifests supply raw bounds for the renderer's corrective asset pose.
- * Catalog dimensions describe a plan box, not proof of the raw model's Y origin.
- */
-export function scriptItemBoundsInLevel(
+function isPlanarFrame(pose: Frame): boolean {
+  const up = pose.axes[1]
+  return (
+    Math.abs(up[0]) <= PLANAR_ROTATION_EPSILON &&
+    Math.abs(up[1] - 1) <= PLANAR_ROTATION_EPSILON &&
+    Math.abs(up[2]) <= PLANAR_ROTATION_EPSILON &&
+    Math.hypot(up[0], up[2]) <= PLANAR_ROTATION_EPSILON
+  )
+}
+
+function transformScriptManifestPoint(
+  node: ItemNode,
+  assetScale: [number, number, number],
+  pose: Frame,
+  point: [number, number, number],
+): [number, number, number] {
+  // Match the model groups: corrective asset pose is inside the node-scale group.
+  const rotated = rotateVector(
+    point.map((value, axis) => value * assetScale[axis]!) as [number, number, number],
+    node.asset.rotation,
+  )
+  return transformPoint(
+    pose,
+    rotated.map((value, axis) => (value + node.asset.offset[axis]!) * node.scale[axis]!) as [
+      number,
+      number,
+      number,
+    ],
+  )
+}
+
+function scriptItemLevelFrame(
   node: AnyNode | undefined,
   nodes: Record<string, AnyNode>,
-): { levelId: string; bounds: Bounds; corners: [number, number, number][] } | undefined {
-  if (node?.type !== 'item' || node.roofSegmentId || node.blockFaceId) return
+  frameCache?: Map<string, Frame>,
+):
+  | {
+      node: ItemNode
+      levelId: string
+      pose: Frame
+      bounds: { min: [number, number, number]; max: [number, number, number] }
+      assetScale: [number, number, number]
+    }
+  | undefined {
+  if (node?.type !== 'item') return
+  const parent = ownNode(nodes, node.parentId)
+  if (hasInvalidItemFaceRef(node, parent)) return
   const bounds = node.source?.manifest?.bounds
   const assetScale = node.asset.scale ?? [1, 1, 1]
   if (
@@ -266,41 +435,80 @@ export function scriptItemBoundsInLevel(
     node.asset.dimensions.some((size) => size <= 0)
   )
     return
-  const parent = node.parentId ? nodes[node.parentId] : undefined
-  const level =
-    parent?.type === 'level'
-      ? parent
-      : parent?.type === 'ceiling' && parent.parentId
-        ? nodes[parent.parentId]
-        : undefined
-  if (level?.type !== 'level' || !finiteNumbers(level) || !finiteNumbers(parent)) return
+  if (
+    parent?.type === 'level' ||
+    (parent?.type === 'ceiling' && parent.parentId && node.asset.attachTo === 'ceiling')
+  ) {
+    const level = parent.type === 'level' ? parent : ownNode(nodes, parent.parentId)
+    if (level?.type !== 'level' || !finiteNumbers(level) || !finiteNumbers(parent)) return
+    try {
+      const hostY =
+        parent.type === 'ceiling'
+          ? resolveCeilingHeight(parent, nodes) - CEILING_DRAW_OFFSET
+          : itemFloorLift(node, nodes)
+      if (!Number.isFinite(hostY)) return
+      const pose = frame(
+        [node.position[0], hostY + node.position[1], node.position[2]],
+        node.rotation,
+      )
+      return { node, levelId: level.id, pose, bounds, assetScale }
+    } catch {
+      // Malformed or unsupported support geometry is not evidence of separation.
+      return
+    }
+  }
+  if (
+    parent?.type !== 'item' &&
+    parent?.type !== 'procedural-item' &&
+    parent?.type !== 'block' &&
+    parent?.type !== 'roof-segment'
+  )
+    return
+  const root = resolveValidHostChainRoot(node, nodes)
+  if (!root) return
+  const resolvedRoot = resolveHostChainBaseElevation(root, nodes)
+  if (!resolvedRoot) return
   try {
-    const hostY =
-      parent?.type === 'ceiling'
-        ? resolveCeilingHeight(parent, nodes) - CEILING_DRAW_OFFSET
-        : itemFloorLift(node, nodes)
-    const pose = frame(
-      [node.position[0], hostY + node.position[1], node.position[2]],
-      node.rotation,
-    )
-    // Match the model groups: corrective asset pose is inside the node-scale group.
-    const corners = boxCorners(bounds.min, bounds.max).map((point) => {
-      const rotated = rotateVector(
-        point.map((value, axis) => value * assetScale[axis]!) as [number, number, number],
-        node.asset.rotation,
-      )
-      return transformPoint(
-        pose,
-        rotated.map((value, axis) => (value + node.asset.offset[axis]!) * node.scale[axis]!) as [
-          number,
-          number,
-          number,
-        ],
-      )
+    const needsNodeOverride = ownNode(nodes, node.id) !== node
+    const frameNodes = needsNodeOverride
+      ? (Object.assign(Object.create(null), nodes, { [node.id]: node }) as Record<string, AnyNode>)
+      : nodes
+    const localFrame = nodeLevelFrame(node.id, frameNodes, new Set(), {
+      planOnly: true,
+      cache: needsNodeOverride ? undefined : frameCache,
     })
-    if (corners.every(finiteVec3)) return { levelId: level.id, bounds: boundsOf(corners), corners }
+    if (!finiteVec3(localFrame.position) || !localFrame.axes.every(finiteVec3)) return
+    const pose: Frame = {
+      position: [
+        localFrame.position[0],
+        localFrame.position[1] + resolvedRoot.baseY,
+        localFrame.position[2],
+      ],
+      axes: localFrame.axes,
+    }
+    if (!finiteVec3(pose.position)) return
+    return { node, levelId: resolvedRoot.levelId, pose, bounds, assetScale }
   } catch {
-    // Malformed or unsupported support geometry is not evidence of separation.
+    // Malformed or unsupported host-chain geometry is not evidence of separation.
+    return
+  }
+}
+
+/**
+ * Only script manifests supply raw bounds for the renderer's corrective asset pose.
+ * Catalog dimensions describe a plan box, not proof of the raw model's Y origin.
+ */
+export function scriptItemBoundsInLevel(
+  node: AnyNode | undefined,
+  nodes: Record<string, AnyNode>,
+): { levelId: string; bounds: Bounds; corners: [number, number, number][] } | undefined {
+  const resolved = scriptItemLevelFrame(node, nodes)
+  if (!resolved) return
+  const corners = boxCorners(resolved.bounds.min, resolved.bounds.max).map((point) =>
+    transformScriptManifestPoint(resolved.node, resolved.assetScale, resolved.pose, point),
+  )
+  if (corners.every(finiteVec3)) {
+    return { levelId: resolved.levelId, bounds: boundsOf(corners), corners }
   }
 }
 
@@ -313,73 +521,59 @@ export function scriptItemToLevel(
   node: ItemNode,
   nodes: Record<string, AnyNode>,
 ): ((point: [number, number, number]) => [number, number, number]) | undefined {
-  const resolved = scriptItemBoundsInLevel(node, nodes)
-  const origin = node.source?.manifest.bounds.min
-  const corner = resolved?.corners[0]
-  if (!(origin && corner)) return
-  const corrected = (point: [number, number, number]) => {
-    const asset = rotateVector(
-      point.map((value, axis) => value * (node.asset.scale?.[axis] ?? 1)) as [
-        number,
-        number,
-        number,
-      ],
-      node.asset.rotation,
-    )
-    return rotateVector(
-      asset.map(
-        (value, axis) => (value + (node.asset.offset[axis] ?? 0)) * (node.scale[axis] ?? 1),
-      ) as [number, number, number],
-      node.rotation,
-    )
-  }
-  // The elected attachment translation comes from the shared bounds resolver, not a guessed floor Y.
-  const first = corrected(origin)
-  const shift = corner.map((value, axis) => value - (first[axis] ?? 0))
+  const resolved = scriptItemLevelFrame(node, nodes)
+  if (!resolved) return
+  const corners = boxCorners(resolved.bounds.min, resolved.bounds.max).map((point) =>
+    transformScriptManifestPoint(resolved.node, resolved.assetScale, resolved.pose, point),
+  )
+  if (!corners.every(finiteVec3)) return
   return (point) =>
-    corrected(point).map((value, axis) => value + shift[axis]!) as [number, number, number]
+    transformScriptManifestPoint(resolved.node, resolved.assetScale, resolved.pose, point)
 }
 
 function itemVerticalInterval(
   node: AnyNode | undefined,
   nodes: Record<string, AnyNode>,
+  frameCache?: Map<string, Frame>,
 ): ItemVerticalInterval | undefined {
-  // Keep the existing plan-layout evidence limited to yaw-only model poses.
-  if (
-    node?.type !== 'item' ||
-    !planarRotation(node.rotation) ||
-    !planarRotation(node.asset.rotation)
-  )
+  // Keep the existing plan-layout evidence limited to yaw-only model poses in level space.
+  if (node?.type !== 'item' || !finiteVec3(node.rotation) || !planarRotation(node.asset.rotation))
     return
-  const resolved = scriptItemBoundsInLevel(node, nodes)
-  if (resolved)
-    return {
-      levelId: resolved.levelId,
-      min: resolved.bounds.min[1],
-      max: resolved.bounds.max[1],
-    }
+  const resolved = scriptItemLevelFrame(node, nodes, frameCache)
+  if (!resolved || !isPlanarFrame(resolved.pose)) return
+  const corners = boxCorners(resolved.bounds.min, resolved.bounds.max).map((point) =>
+    transformScriptManifestPoint(resolved.node, resolved.assetScale, resolved.pose, point),
+  )
+  if (!corners.every(finiteVec3)) return
+  const bounds = boundsOf(corners)
+  return {
+    levelId: resolved.levelId,
+    min: bounds.min[1],
+    max: bounds.max[1],
+  }
 }
 
-/**
- * An item's real shape in its level's frame (see `item-solids`), or null where there is none to read:
- * a script with no faces, a catalogue model, a tilted or animated one. A thing hosted by another item
- * stands at its host chain's pose, on the floor construction under the item at the chain's root.
- */
-export function itemSolidsInLevel(
+function resolveItemSolidsInLevel(
   node: ItemNode,
   nodes: Record<string, AnyNode>,
+  frameCache?: Map<string, Frame>,
 ): ItemSolid[] | null {
   const manifest = node.source?.manifest
   if (
     !manifest ||
     manifest.animations?.length ||
-    !planarRotation(node.rotation) ||
+    !finiteVec3(node.rotation) ||
     !planarRotation(node.asset.rotation)
   )
     return null
-  const direct = scriptItemToLevel(node, nodes)
-  const toLevel = direct ?? hostedToLevel(node, nodes)
-  if (!toLevel) return null
+  const resolved = scriptItemLevelFrame(node, nodes, frameCache)
+  if (!resolved || !isPlanarFrame(resolved.pose)) return null
+  const corners = boxCorners(resolved.bounds.min, resolved.bounds.max).map((point) =>
+    transformScriptManifestPoint(resolved.node, resolved.assetScale, resolved.pose, point),
+  )
+  if (!corners.every(finiteVec3)) return null
+  const toLevel = (point: [number, number, number]) =>
+    transformScriptManifestPoint(resolved.node, resolved.assetScale, resolved.pose, point)
   try {
     const solids = manifestSolids(manifest, toLevel)
     return solids?.every((solid) => Number.isFinite(solid.y0) && Number.isFinite(solid.y1))
@@ -391,48 +585,16 @@ export function itemSolidsInLevel(
   }
 }
 
-/** The map of a manifest point to the level for an item hosted by other items, or undefined. */
-function hostedToLevel(node: ItemNode, nodes: Record<string, AnyNode>): ToLevel | undefined {
-  // biome-ignore lint/plugin: an item hosted by other items resolves each parent through the whole scene
-  const byId = new Map(Object.entries(nodes))
-  const pose = itemLevelPose(node, byId)
-  if (
-    !pose ||
-    !node.scale.every((value) => value > 0) ||
-    !(node.asset.scale ?? [1, 1, 1]).every((value) => value > 0)
-  )
-    return
-  let root: ItemNode = node
-  for (let depth = 0; depth < 16; depth++) {
-    const parent = root.parentId ? nodes[root.parentId] : undefined
-    if (parent?.type !== 'item') break
-    root = parent
-  }
-  const rootParent = root.parentId ? nodes[root.parentId] : undefined
-  if (rootParent?.type !== 'level') return
-  const lift = itemFloorLift(root, nodes)
-  if (!Number.isFinite(lift)) return
-  const assetScale = node.asset.scale ?? [1, 1, 1]
-  const turn: [number, number, number] = [node.rotation[0], pose.yawDeg, node.rotation[2]]
-  return (point) => {
-    const asset = rotateVector(
-      point.map((value, axis) => value * assetScale[axis]!) as [number, number, number],
-      node.asset.rotation,
-    )
-    const placed = rotateVector(
-      asset.map((value, axis) => (value + node.asset.offset[axis]!) * node.scale[axis]!) as [
-        number,
-        number,
-        number,
-      ],
-      turn,
-    )
-    return [
-      placed[0] + pose.position[0],
-      placed[1] + pose.position[1] + lift,
-      placed[2] + pose.position[2],
-    ]
-  }
+/**
+ * An item's real shape in its level's frame (see `item-solids`), or null where there is none to read:
+ * a script with no faces, a catalogue model, a tilted or animated one. A thing hosted by another item
+ * stands at its host chain's pose, on the floor construction under the item at the chain's root.
+ */
+export function itemSolidsInLevel(
+  node: ItemNode,
+  nodes: Record<string, AnyNode>,
+): ItemSolid[] | null {
+  return resolveItemSolidsInLevel(node, nodes)
 }
 
 /**
@@ -443,14 +605,44 @@ export function findBlockedDoors(
   args: Parameters<typeof findBlockedDoorsByBox>[0],
 ): BlockedDoorIssue[] {
   const list = [...args.nodes]
-  const nodes = Object.fromEntries(list.map((node) => [node.id, node]))
-  const byId = new Map(list.map((node) => [node.id, node]))
-  const finite = list.every((node) => node.type === 'item' || finiteNumbers(node))
+  const nodes = recordFromNodes(list)
+  const linkedList = list.map((node) => ownNode(nodes, node.id) ?? node)
+  const byId = new Map(linkedList.map((node) => [node.id, node]))
+  const evalCache = new Map<string, Evaluation | null>()
+  const frameCache = new Map<string, Frame>()
+  const sweptCache = new Map<string, SweptProceduralBounds | null>()
+  const finite = list.every(
+    (node) => node.type === 'item' || node.type === 'procedural-item' || finiteNumbers(node),
+  )
   return findBlockedDoorsByBox({
     ...args,
-    nodes: list,
-    solidsOf: (node) => (finite && isWallDressing(node) ? itemSolidsInLevel(node, nodes) : null),
-    heightsOf: (node) => itemHeightsInLevel(node, nodes, byId, finite) ?? null,
+    nodes: linkedList,
+    aabbOf:
+      args.aabbOf ??
+      ((node) => {
+        if (node.type === 'procedural-item') {
+          const evaluated = cachedEvaluateProcedural(node, evalCache)
+          if (!evaluated) return null
+          return proceduralPlanAabbInLevel(node, byId, {
+            nodes,
+            frameCache,
+            evaluated,
+          })
+        }
+        return itemPlanAabbInLevel(node, byId, { nodes, frameCache })
+      }),
+    solidsOf:
+      args.solidsOf ??
+      ((node) =>
+        finite && node.type === 'item' && isWallDressing(node)
+          ? itemSolidsInLevel(node, nodes)
+          : null),
+    heightsOf:
+      args.heightsOf ??
+      ((node) =>
+        (node.type === 'procedural-item'
+          ? proceduralHeightsInLevel(node, nodes, byId, finite, evalCache, frameCache, sweptCache)
+          : itemHeightsInLevel(node, nodes, byId, finite)) ?? null),
   })
 }
 
@@ -463,116 +655,1133 @@ export const MIN_OVERLAP_AREA = 0.001
  * above its host, lifted by the floor construction under the item at the root of its host chain. A
  * thing hosted by a ceiling or a wall, or one whose heights are unknown, has none.
  */
+function resolveItemHeightsInLevel(
+  node: ItemNode,
+  nodes: Record<string, AnyNode>,
+  byId: Map<string, AnyNode>,
+  finiteContext = true,
+  frameCache?: Map<string, Frame>,
+): ItemVerticalInterval | undefined {
+  if (node.source) {
+    return finiteContext ? itemVerticalInterval(node, nodes, frameCache) : undefined
+  }
+  const range = itemLevelHeightRange(node, byId, { nodes, frameCache })
+  const levelId =
+    ownNode(nodes, node.id) === node && byId.has(node.id)
+      ? resolveNodeLevelId(node.id, byId)
+      : node.parentId
+        ? resolveNodeLevelId(node.parentId, byId)
+        : null
+  if (!(range && levelId && finiteContext)) return undefined
+  const root = resolveValidHostChainRoot(node, nodes)
+  if (!root) return undefined
+  const resolvedRoot = resolveHostChainBaseElevation(root, nodes)
+  if (!resolvedRoot || resolvedRoot.levelId !== levelId) return undefined
+  return { levelId, min: range.min + resolvedRoot.baseY, max: range.max + resolvedRoot.baseY }
+}
+
 export function itemHeightsInLevel(
   node: ItemNode,
   nodes: Record<string, AnyNode>,
   byId: Map<string, AnyNode>,
   finiteContext = true,
 ): ItemVerticalInterval | undefined {
-  const measured = finiteContext ? itemVerticalInterval(node, nodes) : undefined
-  if (measured) return measured
-  const range = itemLevelHeightRange(node, byId)
-  let root: ItemNode = node
-  for (let depth = 0; depth < 16; depth++) {
-    const parent = root.parentId ? nodes[root.parentId] : undefined
-    if (parent?.type !== 'item') break
-    root = parent
+  return resolveItemHeightsInLevel(node, nodes, byId, finiteContext)
+}
+
+type SweptProceduralBounds = {
+  min: [number, number, number]
+  max: [number, number, number]
+}
+
+function sweptProceduralBounds(evaluated: Evaluation): SweptProceduralBounds | null {
+  return sweptEvaluationBoundsAtYaw(evaluated, 0)
+}
+
+function cachedSweptProceduralBounds(
+  id: string,
+  evaluated: Evaluation,
+  sweptCache?: Map<string, SweptProceduralBounds | null>,
+): SweptProceduralBounds | null {
+  if (sweptCache?.has(id)) return sweptCache.get(id) ?? null
+  const computed = sweptProceduralBounds(evaluated)
+  sweptCache?.set(id, computed)
+  return computed
+}
+
+function proceduralOriginYInLevel(
+  node: ProceduralItemNode,
+  evaluated: Evaluation,
+  nodes: Record<string, AnyNode>,
+  byId: Map<string, AnyNode>,
+  finiteContext: boolean,
+  frameCache?: Map<string, Frame>,
+): { levelId: string; originY: number } | undefined {
+  if (
+    !finiteContext ||
+    node.wallId ||
+    !Array.isArray(node.recipe?.parts) ||
+    !finiteVec3(node.position) ||
+    !planarRotation(node.rotation)
+  ) {
+    return undefined
   }
-  const rootParent = root.parentId ? nodes[root.parentId] : undefined
+  const parent = ownNode(nodes, node.parentId)
+  if (node.recipe.mounting?.attachTo === 'ceiling') {
+    if (parent?.type !== 'ceiling' || !parent.parentId) return undefined
+    const level = ownNode(nodes, parent.parentId)
+    if (level?.type !== 'level' || !finiteNumbers(level) || !finiteNumbers(parent)) return undefined
+    const reference = evaluated.surfaces.find((s) => s.id === node.recipe.mounting?.reference)
+    if (!reference) return undefined
+    try {
+      const hostY = resolveCeilingHeight(parent, nodes) - CEILING_DRAW_OFFSET
+      const offset = rotateVector(reference.position, node.rotation)
+      const originY = hostY + node.position[1] - offset[1]
+      return Number.isFinite(originY) ? { levelId: level.id, originY } : undefined
+    } catch {
+      return undefined
+    }
+  }
+  if (node.recipe.mounting) return undefined
+  const pose = proceduralItemLevelPose(node, byId, { nodes, frameCache })
+  if (!pose) return undefined
+  const root = resolveValidHostChainRoot(node, nodes)
+  if (!root) return undefined
   const levelId = resolveNodeLevelId(node.id, byId)
-  if (!(range && levelId && finiteContext && rootParent?.type === 'level')) return undefined
-  const lift = itemFloorLift(root, nodes)
-  return Number.isFinite(lift)
-    ? { levelId, min: range.min + lift, max: range.max + lift }
-    : undefined
+  if (!levelId) return undefined
+  const resolvedRoot = resolveHostChainBaseElevation(root, nodes)
+  if (!resolvedRoot || resolvedRoot.levelId !== levelId) return undefined
+  const originY = resolvedRoot.baseY + pose.position[1]
+  return Number.isFinite(originY) ? { levelId, originY } : undefined
+}
+
+function proceduralHeightsInLevel(
+  node: ProceduralItemNode,
+  nodes: Record<string, AnyNode>,
+  byId: Map<string, AnyNode>,
+  finiteContext = true,
+  evalCache?: Map<string, Evaluation | null>,
+  frameCache?: Map<string, Frame>,
+  sweptCache?: Map<string, SweptProceduralBounds | null>,
+): ItemVerticalInterval | undefined {
+  if (
+    !finiteContext ||
+    node.wallId ||
+    !Array.isArray(node.recipe?.parts) ||
+    !finiteVec3(node.position) ||
+    !finiteVec3(node.rotation)
+  ) {
+    return undefined
+  }
+  const evaluated = evalCache
+    ? cachedEvaluateProcedural(node, evalCache)
+    : (() => {
+        try {
+          return evaluateRecipe(node.recipe, node.parameters)
+        } catch {
+          return null
+        }
+      })()
+  if (!evaluated) return undefined
+  const extent = cachedSweptProceduralBounds(node.id, evaluated, sweptCache)
+  if (!extent) return undefined
+  if (planarRotation(node.rotation)) {
+    const resolvedOrigin = proceduralOriginYInLevel(
+      node,
+      evaluated,
+      nodes,
+      byId,
+      finiteContext,
+      frameCache,
+    )
+    if (resolvedOrigin) {
+      const min = resolvedOrigin.originY + extent.min[1]
+      const max = resolvedOrigin.originY + extent.max[1]
+      return Number.isFinite(min) && Number.isFinite(max) && min <= max
+        ? { levelId: resolvedOrigin.levelId, min, max }
+        : undefined
+    }
+  }
+  return (
+    supportAwareProceduralHeightRange(node, byId, {
+      nodes,
+      finiteContext,
+      frameCache,
+      evalCache,
+      evaluated,
+      swept: extent,
+    }) ?? undefined
+  )
 }
 
 /** How far an item may sink into what it stands on and still be resting on it, in metres. */
 export const STACK_TOLERANCE = 0.02
+
+function convexHull2D(points: readonly Vec2[]): [number, number][] {
+  if (points.length <= 1) return points.map(([x, z]) => [x, z])
+  const sorted = [...points].sort((a, b) => (a[0] !== b[0] ? a[0] - b[0] : a[1] - b[1]))
+  const unique = sorted.filter(
+    (pt, idx) => idx === 0 || pt[0] !== sorted[idx - 1]![0] || pt[1] !== sorted[idx - 1]![1],
+  )
+  if (unique.length <= 2) return unique.map(([x, z]) => [x, z])
+  const cross = (o: Vec2, a: Vec2, b: Vec2) =>
+    (a[0] - o[0]) * (b[1] - o[1]) - (a[1] - o[1]) * (b[0] - o[0])
+  const lower: Vec2[] = []
+  for (const pt of unique) {
+    while (
+      lower.length >= 2 &&
+      cross(lower[lower.length - 2]!, lower[lower.length - 1]!, pt) <= 0
+    ) {
+      lower.pop()
+    }
+    lower.push(pt)
+  }
+  const upper: Vec2[] = []
+  for (let i = unique.length - 1; i >= 0; i--) {
+    const pt = unique[i]!
+    while (
+      upper.length >= 2 &&
+      cross(upper[upper.length - 2]!, upper[upper.length - 1]!, pt) <= 0
+    ) {
+      upper.pop()
+    }
+    upper.push(pt)
+  }
+  lower.pop()
+  upper.pop()
+  return [...lower, ...upper].map(([x, z]) => [x, z])
+}
+
+function namedAttachmentSupportContext(
+  host: ProceduralItemNode,
+  surfaceId: string,
+  nodes: Record<string, AnyNode>,
+  byId: Map<string, AnyNode>,
+  finiteContext: boolean,
+  evalCache: Map<string, Evaluation | null>,
+  frameCache: Map<string, Frame>,
+  sweptCache: Map<string, SweptProceduralBounds | null>,
+): { levelId: string; surfaceY: number; hostOriginY: number; evaluated: Evaluation } | undefined {
+  if (!finiteContext) return undefined
+  const evaluated = cachedEvaluateProcedural(host, evalCache)
+  if (!evaluated) return undefined
+  const rawSurface = host.recipe?.surfaces?.find((entry) => entry.id === surfaceId)
+  if (rawSurface?.part && partMoves(host.recipe, rawSurface.part)) return undefined
+  const surface = evaluated.surfaces.find((entry) => entry.id === surfaceId)
+  if (!surface || !finiteVec3(surface.position)) return undefined
+  if (
+    Math.abs(surface.rotation[0]) > PLANAR_ROTATION_EPSILON ||
+    Math.abs(surface.rotation[2]) > PLANAR_ROTATION_EPSILON
+  ) {
+    return undefined
+  }
+  const extent = cachedSweptProceduralBounds(host.id, evaluated, sweptCache)
+  if (!extent) return undefined
+  const resolvedOrigin = proceduralOriginYInLevel(
+    host,
+    evaluated,
+    nodes,
+    byId,
+    finiteContext,
+    frameCache,
+  )
+  if (!resolvedOrigin) return undefined
+  const hostOriginY = resolvedOrigin.originY
+  const surfaceY = hostOriginY + surface.position[1]
+  if (!(Number.isFinite(hostOriginY) && Number.isFinite(surfaceY))) return undefined
+  return { levelId: resolvedOrigin.levelId, surfaceY, hostOriginY, evaluated }
+}
+
+type CachedHostShapeEntry = {
+  localMinY: number
+  localMaxY: number
+  outer: [number, number][]
+}
+
+function clipHostPlanHalfPlane(poly: readonly Vec2[], nx: number, nz: number, c: number): Vec2[] {
+  if (poly.length === 0) return []
+  const out: Vec2[] = []
+  for (let i = 0; i < poly.length; i++) {
+    const a = poly[i]!
+    const b = poly[(i + 1) % poly.length]!
+    const da = nx * a[0] + nz * a[1] - c
+    const db = nx * b[0] + nz * b[1] - c
+    if (da >= 0 && db >= 0) {
+      out.push(b)
+    } else if (da >= 0 && db < 0) {
+      const denom = da - db
+      const t = denom > 0 ? Math.min(1, Math.max(0, da / denom)) : 0
+      out.push([a[0] + t * (b[0] - a[0]), a[1] + t * (b[1] - a[1])])
+    } else if (da < 0 && db >= 0) {
+      const denom = db - da
+      const t = denom > 0 ? Math.min(1, Math.max(0, -da / denom)) : 0
+      out.push([a[0] + t * (b[0] - a[0]), a[1] + t * (b[1] - a[1])])
+      out.push(b)
+    }
+  }
+  return out
+}
+
+function resolveCachedHostShapeEntries(
+  hostId: string,
+  pose: { position: [number, number, number]; yawDeg: number },
+  evaluated: Evaluation,
+  cache: Map<string, readonly CachedHostShapeEntry[] | null>,
+): readonly CachedHostShapeEntry[] | null {
+  const [px, , pz] = pose.position
+  const yaw = pose.yawDeg
+  const cacheKey = `${hostId}:${px}:${pz}:${yaw}`
+  if (cache.has(cacheKey)) return cache.get(cacheKey) ?? null
+  const cos = Math.cos(yaw)
+  const sin = Math.sin(yaw)
+  const place = (lx: number, lz: number): Vec2 => [
+    px + lx * cos + lz * sin,
+    pz - lx * sin + lz * cos,
+  ]
+  const intermediateStripAngles = Array.from({ length: 7 }, (_, idx) => ((idx + 1) * Math.PI) / 16)
+  const clipLocalPolyWithBoundsAtPsi = (poly: Vec2[], psi: number, bPsi: Bounds): Vec2[] => {
+    const scale = Math.max(
+      1,
+      Math.abs(bPsi.min[0]),
+      Math.abs(bPsi.max[0]),
+      Math.abs(bPsi.min[2]),
+      Math.abs(bPsi.max[2]),
+    )
+    const eps = 1e-12 * scale
+    const c = Math.cos(psi)
+    const s = Math.sin(psi)
+    let next = clipHostPlanHalfPlane(poly, c, s, bPsi.min[0] - eps)
+    next = clipHostPlanHalfPlane(next, -c, -s, -(bPsi.max[0] + eps))
+    next = clipHostPlanHalfPlane(next, -s, c, bPsi.min[2] - eps)
+    return clipHostPlanHalfPlane(next, s, -c, -(bPsi.max[2] + eps))
+  }
+
+  const entries: CachedHostShapeEntry[] = []
+  for (const shape of evaluated.shapes) {
+    if (shape.motionGroup) {
+      if (!evaluated.motions.some((m) => m.id === shape.motionGroup)) {
+        cache.set(cacheKey, null)
+        return null
+      }
+      const sweptBoundsAtPsi = (psi: number): Bounds | null => {
+        const restB = shapeBoundsAtYaw(shape, psi)
+        if (
+          !finiteVec3(restB.min) ||
+          !finiteVec3(restB.max) ||
+          restB.min.some((lo, axis) => lo > restB.max[axis]!)
+        ) {
+          return null
+        }
+        let swept: ReturnType<typeof jointReach>
+        try {
+          swept = jointReach(evaluated.motions, [shape], shapeBounds, {
+            yaw: psi,
+            shapePoints: shapeReachPoints,
+          })
+        } catch {
+          return null
+        }
+        if (swept.length === 0) return null
+        const pts: [number, number, number][] = [restB.min, restB.max]
+        for (const entry of swept) {
+          if (
+            !finiteVec3(entry.bounds.min) ||
+            !finiteVec3(entry.bounds.max) ||
+            entry.bounds.min.some((lo, axis) => lo > entry.bounds.max[axis]!)
+          ) {
+            return null
+          }
+          pts.push(entry.bounds.min, entry.bounds.max)
+        }
+        return boundsOf(pts)
+      }
+      const bYaw = sweptBoundsAtPsi(yaw)
+      const b0 = yaw === 0 ? bYaw : sweptBoundsAtPsi(0)
+      if (!bYaw || !b0) {
+        cache.set(cacheKey, null)
+        return null
+      }
+      const minX = px + bYaw.min[0]
+      const maxX = px + bYaw.max[0]
+      const minZ = pz + bYaw.min[2]
+      const maxZ = pz + bYaw.max[2]
+      const worldBox: Vec2[] = [
+        [minX, minZ],
+        [maxX, minZ],
+        [maxX, maxZ],
+        [minX, maxZ],
+      ]
+      let localPoly: Vec2[] = [
+        [b0.min[0], b0.min[2]],
+        [b0.max[0], b0.min[2]],
+        [b0.max[0], b0.max[2]],
+        [b0.min[0], b0.max[2]],
+      ]
+      if (yaw !== 0) {
+        localPoly = clipLocalPolyWithBoundsAtPsi(localPoly, yaw, bYaw)
+      }
+      for (const psi of intermediateStripAngles) {
+        const bPsi = sweptBoundsAtPsi(psi)
+        if (!bPsi) {
+          cache.set(cacheKey, null)
+          return null
+        }
+        localPoly = clipLocalPolyWithBoundsAtPsi(localPoly, psi, bPsi)
+      }
+      const placed = localPoly.map(([lx, lz]) => place(lx, lz))
+      const clipped = clipPolygonToAabb(placed, minX, maxX, minZ, maxZ)
+      const outer = convexHull2D(clipped.length >= 3 ? clipped : worldBox)
+      if (outer.length >= 3) {
+        entries.push({
+          localMinY: bYaw.min[1],
+          localMaxY: bYaw.max[1],
+          outer,
+        })
+      }
+      continue
+    }
+
+    const bYaw = shapeBoundsAtYaw(shape, yaw)
+    if (
+      !finiteVec3(bYaw.min) ||
+      !finiteVec3(bYaw.max) ||
+      bYaw.min.some((lo, axis) => lo > bYaw.max[axis]!)
+    ) {
+      cache.set(cacheKey, null)
+      return null
+    }
+    const pts = shapeReachPoints(shape)
+    if (!pts.every(finiteVec3)) {
+      cache.set(cacheKey, null)
+      return null
+    }
+    let outer: [number, number][]
+    if (shape.primitive === 'ellipsoid') {
+      const minX = px + bYaw.min[0]
+      const maxX = px + bYaw.max[0]
+      const minZ = pz + bYaw.min[2]
+      const maxZ = pz + bYaw.max[2]
+      const worldBox: Vec2[] = [
+        [minX, minZ],
+        [maxX, minZ],
+        [maxX, maxZ],
+        [minX, maxZ],
+      ]
+      const b0 = yaw === 0 ? bYaw : shapeBoundsAtYaw(shape, 0)
+      if (!finiteVec3(b0.min) || !finiteVec3(b0.max)) {
+        cache.set(cacheKey, null)
+        return null
+      }
+      let localPoly: Vec2[] = convexHull2D(pts.map((pt) => [pt[0], pt[2]] as Vec2))
+      if (localPoly.length < 3) {
+        localPoly = [
+          [b0.min[0], b0.min[2]],
+          [b0.max[0], b0.min[2]],
+          [b0.max[0], b0.max[2]],
+          [b0.min[0], b0.max[2]],
+        ]
+      }
+      localPoly = clipLocalPolyWithBoundsAtPsi(localPoly, 0, b0)
+      if (yaw !== 0) {
+        localPoly = clipLocalPolyWithBoundsAtPsi(localPoly, yaw, bYaw)
+      }
+      for (const psi of intermediateStripAngles) {
+        const bPsi = shapeBoundsAtYaw(shape, psi)
+        if (!finiteVec3(bPsi.min) || !finiteVec3(bPsi.max)) {
+          cache.set(cacheKey, null)
+          return null
+        }
+        localPoly = clipLocalPolyWithBoundsAtPsi(localPoly, psi, bPsi)
+      }
+      const placed = localPoly.map(([lx, lz]) => place(lx, lz))
+      const clipped = clipPolygonToAabb(placed, minX, maxX, minZ, maxZ)
+      outer = convexHull2D(clipped.length >= 3 ? clipped : worldBox)
+    } else {
+      outer = convexHull2D(pts.map((pt) => place(pt[0], pt[2])))
+    }
+    if (outer.length >= 3) {
+      entries.push({
+        localMinY: bYaw.min[1],
+        localMaxY: bYaw.max[1],
+        outer,
+      })
+    }
+  }
+  cache.set(cacheKey, entries)
+  return entries
+}
+
+/**
+ * Host shapes extending above a named attachment surface that vertically overlap the attached
+ * child (for example, the shelf board above a bookcase bay, or side/back panels).
+ * Returns `null` when the host pose or shape geometry cannot be resolved conservatively.
+ */
+function hostPartsAboveSurfaceSolids(
+  host: ProceduralItemNode,
+  supportY: number,
+  hostOriginY: number,
+  childY: ItemVerticalInterval,
+  evaluated: Evaluation,
+  byId: Map<string, AnyNode>,
+  nodes: Record<string, AnyNode>,
+  frameCache: Map<string, Frame>,
+  hostShapeCache: Map<string, readonly CachedHostShapeEntry[] | null>,
+): ItemSolid[] | null {
+  const pose = proceduralItemLevelPose(host, byId, { nodes, frameCache })
+  if (!pose) return null
+  const entries = resolveCachedHostShapeEntries(host.id, pose, evaluated, hostShapeCache)
+  if (!entries) return null
+  const above: ItemSolid[] = []
+  for (const entry of entries) {
+    const y0 = hostOriginY + entry.localMinY
+    const y1 = hostOriginY + entry.localMaxY
+    // Waive the supporting surface and anything at or below it (1 mm surface tolerance).
+    if (y1 <= supportY + 1e-3) continue
+    // Skip shapes strictly above or strictly below the attached child (1 mm touch tolerance).
+    if (childY.max <= y0 + 1e-3 || childY.min >= y1 - 1e-3) continue
+    above.push({
+      polygons: [{ outer: entry.outer, holes: [] }],
+      y0,
+      y1,
+    })
+  }
+  return above
+}
+
+type VolumeBox = {
+  aabb: PlanAabb
+  y: ItemVerticalInterval | undefined
+}
 
 export function findItemItemCollisions(args: {
   nodes: Iterable<AnyNode>
   levelId?: string
   gap?: number
 }): ItemCollision[] {
-  const gap = args.gap ?? DEFAULT_ITEM_GAP
+  const gap = args.gap !== undefined && Number.isFinite(args.gap) ? args.gap : DEFAULT_ITEM_GAP
   const list = [...args.nodes]
-  const nodes = Object.fromEntries(list.map((node) => [node.id, node]))
-  const footprints = collectOccupiedFootprints(list, { levelId: args.levelId })
+  const nodes = recordFromNodes(list)
+  const evalCache = new Map<string, Evaluation | null>()
+  const frameCache = new Map<string, Frame>()
+  const sweptCache = new Map<string, SweptProceduralBounds | null>()
+  const hostShapeCache = new Map<string, readonly CachedHostShapeEntry[] | null>()
+  const footprints = collectOccupiedFootprints(list, {
+    levelId: args.levelId,
+    evalCache,
+    frameCache,
+    nodesRecord: nodes,
+  })
   // Drawing fallbacks on invalid support heights cannot prove collision separation.
-  const finiteContext = list.every((node) => node.type === 'item' || finiteNumbers(node))
-  const byId = new Map(list.map((node) => [node.id, node]))
+  const finiteContext = list.every(
+    (node) => node.type === 'item' || node.type === 'procedural-item' || finiteNumbers(node),
+  )
+  const byId = new Map(list.map((node) => [node.id, ownNode(nodes, node.id) ?? node]))
   const heights = new Map<string, ItemVerticalInterval | undefined>()
-  for (const { id } of footprints)
-    heights.set(id, itemHeightsInLevel(nodes[id] as ItemNode, nodes, byId, finiteContext))
+  for (const { id } of footprints) {
+    const target = ownNode(nodes, id)
+    heights.set(
+      id,
+      target?.type === 'procedural-item'
+        ? proceduralHeightsInLevel(
+            target,
+            nodes,
+            byId,
+            finiteContext,
+            evalCache,
+            frameCache,
+            sweptCache,
+          )
+        : target?.type === 'item'
+          ? resolveItemHeightsInLevel(target, nodes, byId, finiteContext, frameCache)
+          : undefined,
+    )
+  }
   // A box is as tall as its heights say; a real shape is read for wall panelling only.
   const solids = new Map<string, readonly ItemSolid[] | null>()
   const solidsOf = (id: string): readonly ItemSolid[] | null => {
-    if (!solids.has(id))
-      solids.set(id, finiteContext ? itemSolidsInLevel(nodes[id] as ItemNode, nodes) : null)
+    if (!solids.has(id)) {
+      const target = ownNode(nodes, id)
+      solids.set(
+        id,
+        finiteContext && target?.type === 'item'
+          ? resolveItemSolidsInLevel(target, nodes, frameCache)
+          : null,
+      )
+    }
     return solids.get(id) ?? null
   }
+  const boxSolids = new Map<string, readonly ItemSolid[] | null>()
   const boxSolid = (id: string): readonly ItemSolid[] | null => {
-    const node = nodes[id] as ItemNode
-    const pose = itemLevelPose(node, byId)
-    if (!pose) return null
-    const corners = itemNodePlanCorners({
-      ...node,
-      position: pose.position,
-      rotation: [node.rotation[0], pose.yawDeg, node.rotation[2]],
-    })
-    if (!corners.every((corner) => corner.every(Number.isFinite))) return null
-    const interval = heights.get(id)
-    return [
-      {
-        polygons: [{ outer: corners.map(([x, z]) => [x, z] as [number, number]), holes: [] }],
-        y0: interval?.min ?? Number.NEGATIVE_INFINITY,
-        y1: interval?.max ?? Number.POSITIVE_INFINITY,
-      },
-    ]
+    if (boxSolids.has(id)) return boxSolids.get(id) ?? null
+    const compute = (): readonly ItemSolid[] | null => {
+      const node = ownNode(nodes, id)
+      let corners: Vec2[] | null = null
+      if (node?.type === 'procedural-item') {
+        const evaluated = cachedEvaluateProcedural(node, evalCache) ?? undefined
+        corners = proceduralPlanCornersInLevel(node, byId, { nodes, frameCache, evaluated })
+      } else if (node?.type === 'item') {
+        corners = itemPlanCornersInLevel(node, byId, { nodes, frameCache })
+      }
+      if (!corners?.every((corner) => corner.every(Number.isFinite))) return null
+      const hull = convexHull2D(corners)
+      if (hull.length < 3) return null
+      const interval = heights.get(id)
+      return [
+        {
+          polygons: [{ outer: hull, holes: [] }],
+          y0: interval?.min ?? Number.NEGATIVE_INFINITY,
+          y1: interval?.max ?? Number.POSITIVE_INFINITY,
+        },
+      ]
+    }
+    const result = compute()
+    boxSolids.set(id, result)
+    return result
   }
+  const sweptPlanAabbs = new Map<string, PlanAabb | null>()
+  const sweptPlanAabb = (id: string): PlanAabb | null => {
+    if (sweptPlanAabbs.has(id)) return sweptPlanAabbs.get(id) ?? null
+    const compute = (): PlanAabb | null => {
+      const node = ownNode(nodes, id)
+      if (node?.type !== 'procedural-item') return null
+      const evaluated = cachedEvaluateProcedural(node, evalCache)
+      if (!evaluated) return null
+      if (!cachedSweptProceduralBounds(node.id, evaluated, sweptCache)) return null
+      return proceduralPlanAabbInLevel(node, byId, {
+        nodes,
+        frameCache,
+        evaluated,
+      })
+    }
+    const result = compute()
+    sweptPlanAabbs.set(id, result)
+    return result
+  }
+  const proceduralOriginCache = new Map<string, { levelId: string; originY: number } | null>()
+  const resolvedProceduralOrigin = (
+    node: ProceduralItemNode,
+    evaluated: Evaluation,
+  ): { levelId: string; originY: number } | null => {
+    if (proceduralOriginCache.has(node.id)) return proceduralOriginCache.get(node.id) ?? null
+    const resolved =
+      proceduralOriginYInLevel(node, evaluated, nodes, byId, finiteContext, frameCache) ?? null
+    proceduralOriginCache.set(node.id, resolved)
+    return resolved
+  }
+  const proceduralPiecesCache = new Map<
+    string,
+    { boxes: readonly VolumeBox[]; solids: readonly ItemSolid[] } | null
+  >()
+  const proceduralPieces = (
+    id: string,
+  ): { boxes: readonly VolumeBox[]; solids: readonly ItemSolid[] } | null => {
+    if (proceduralPiecesCache.has(id)) return proceduralPiecesCache.get(id) ?? null
+    const compute = (): { boxes: readonly VolumeBox[]; solids: readonly ItemSolid[] } | null => {
+      const node = ownNode(nodes, id)
+      if (node?.type !== 'procedural-item') return null
+      const evaluated = cachedEvaluateProcedural(node, evalCache)
+      if (!evaluated) return null
+      const hasMotion = evaluated.shapes.some((shape) => Boolean(shape.motionGroup))
+      if (!hasMotion) return null
+      if (!cachedSweptProceduralBounds(node.id, evaluated, sweptCache)) return null
+      const pose = proceduralItemLevelPose(node, byId, { nodes, frameCache })
+      if (!pose) return null
+      const [px, , pz] = pose.position
+      const yaw = pose.yawDeg
+      const yawVec = (pt: [number, number, number]): [number, number, number] =>
+        yaw === 0 ? pt : rotateVector(pt, [0, yaw, 0])
+
+      const origin = resolvedProceduralOrigin(node, evaluated)
+      const boxes: VolumeBox[] = []
+      const pieceSolids: ItemSolid[] = []
+      const pushPiece = (
+        corners: readonly Vec2[],
+        localMinY: number,
+        localMaxY: number,
+      ): boolean => {
+        if (!corners.every((corner) => corner.every(Number.isFinite))) return false
+        const hull = convexHull2D(corners)
+        if (hull.length < 3) return false
+        let minX = Number.POSITIVE_INFINITY
+        let maxX = Number.NEGATIVE_INFINITY
+        let minZ = Number.POSITIVE_INFINITY
+        let maxZ = Number.NEGATIVE_INFINITY
+        for (const [hx, hz] of hull) {
+          if (hx < minX) minX = hx
+          if (hx > maxX) maxX = hx
+          if (hz < minZ) minZ = hz
+          if (hz > maxZ) maxZ = hz
+        }
+        const aabb: PlanAabb = { minX, maxX, minZ, maxZ }
+        const yMin = origin ? origin.originY + localMinY : Number.NaN
+        const yMax = origin ? origin.originY + localMaxY : Number.NaN
+        const y: ItemVerticalInterval | undefined =
+          origin && Number.isFinite(yMin) && Number.isFinite(yMax)
+            ? { levelId: origin.levelId, min: yMin, max: yMax }
+            : undefined
+        boxes.push({ aabb, y })
+        pieceSolids.push({
+          polygons: [{ outer: hull, holes: [] }],
+          y0: y?.min ?? Number.NEGATIVE_INFINITY,
+          y1: y?.max ?? Number.POSITIVE_INFINITY,
+        })
+        return true
+      }
+
+      const cos = Math.cos(yaw)
+      const sin = Math.sin(yaw)
+      const placeLocal = (lx: number, lz: number): Vec2 => [
+        px + lx * cos + lz * sin,
+        pz - lx * sin + lz * cos,
+      ]
+      const staticShapes = evaluated.shapes.filter((shape) => !shape.motionGroup)
+      if (staticShapes.length > 0) {
+        let sMinY = Number.POSITIVE_INFINITY
+        let sMaxY = Number.NEGATIVE_INFINITY
+        const staticCorners: Vec2[] = []
+        for (const shape of staticShapes) {
+          const b = shapeBoundsAtYaw(shape, yaw)
+          if (!finiteVec3(b.min) || !finiteVec3(b.max)) return null
+          sMinY = Math.min(sMinY, b.min[1])
+          sMaxY = Math.max(sMaxY, b.max[1])
+          if (shape.primitive === 'ellipsoid') {
+            const minX = px + b.min[0]
+            const maxX = px + b.max[0]
+            const minZ = pz + b.min[2]
+            const maxZ = pz + b.max[2]
+            const worldBox: Vec2[] = [
+              [minX, minZ],
+              [maxX, minZ],
+              [maxX, maxZ],
+              [minX, maxZ],
+            ]
+            if (yaw === 0) {
+              staticCorners.push(...worldBox)
+            } else {
+              const localB = shapeBoundsAtYaw(shape, 0)
+              if (!finiteVec3(localB.min) || !finiteVec3(localB.max)) return null
+              const oriented: Vec2[] = [
+                placeLocal(localB.min[0], localB.min[2]),
+                placeLocal(localB.max[0], localB.min[2]),
+                placeLocal(localB.max[0], localB.max[2]),
+                placeLocal(localB.min[0], localB.max[2]),
+              ]
+              const clipped = clipPolygonToAabb(oriented, minX, maxX, minZ, maxZ)
+              staticCorners.push(...(clipped.length >= 3 ? clipped : worldBox))
+            }
+          } else {
+            for (const pt of shapeReachPoints(shape)) {
+              const rotated = yawVec(pt)
+              staticCorners.push([px + rotated[0], pz + rotated[2]])
+            }
+          }
+        }
+        if (sMinY > sMaxY || !pushPiece(staticCorners, sMinY, sMaxY)) return null
+      }
+
+      const shapesByGroup = new Map<string, typeof evaluated.shapes>()
+      for (const shape of evaluated.shapes) {
+        if (!shape.motionGroup) continue
+        const group = shapesByGroup.get(shape.motionGroup) ?? []
+        group.push(shape)
+        shapesByGroup.set(shape.motionGroup, group)
+      }
+      for (const groupShapes of shapesByGroup.values()) {
+        const mMin: [number, number, number] = [
+          Number.POSITIVE_INFINITY,
+          Number.POSITIVE_INFINITY,
+          Number.POSITIVE_INFINITY,
+        ]
+        const mMax: [number, number, number] = [
+          Number.NEGATIVE_INFINITY,
+          Number.NEGATIVE_INFINITY,
+          Number.NEGATIVE_INFINITY,
+        ]
+        for (const shape of groupShapes) {
+          const restB = shapeBoundsAtYaw(shape, yaw)
+          if (!finiteVec3(restB.min) || !finiteVec3(restB.max)) return null
+          for (let k = 0; k < 3; k++) {
+            mMin[k] = Math.min(mMin[k]!, restB.min[k]!)
+            mMax[k] = Math.max(mMax[k]!, restB.max[k]!)
+          }
+        }
+        let sweptYaw: ReturnType<typeof jointReach>
+        try {
+          sweptYaw = jointReach(evaluated.motions, groupShapes, shapeBounds, {
+            yaw,
+            shapePoints: shapeReachPoints,
+          })
+        } catch {
+          return null
+        }
+        if (sweptYaw.length === 0) return null
+        for (const entry of sweptYaw) {
+          if (!finiteVec3(entry.bounds.min) || !finiteVec3(entry.bounds.max)) return null
+          for (let k = 0; k < 3; k++) {
+            mMin[k] = Math.min(mMin[k]!, entry.bounds.min[k]!)
+            mMax[k] = Math.max(mMax[k]!, entry.bounds.max[k]!)
+          }
+        }
+        if (mMin.some((lo, axis) => lo > mMax[axis]!)) return null
+        const minX = px + mMin[0]
+        const maxX = px + mMax[0]
+        const minZ = pz + mMin[2]
+        const maxZ = pz + mMax[2]
+        const worldBox: Vec2[] = [
+          [minX, minZ],
+          [maxX, minZ],
+          [maxX, maxZ],
+          [minX, maxZ],
+        ]
+        let movingCorners = worldBox
+        if (yaw !== 0) {
+          const lMin: [number, number, number] = [
+            Number.POSITIVE_INFINITY,
+            Number.POSITIVE_INFINITY,
+            Number.POSITIVE_INFINITY,
+          ]
+          const lMax: [number, number, number] = [
+            Number.NEGATIVE_INFINITY,
+            Number.NEGATIVE_INFINITY,
+            Number.NEGATIVE_INFINITY,
+          ]
+          for (const shape of groupShapes) {
+            const restLocal = shapeBoundsAtYaw(shape, 0)
+            if (!finiteVec3(restLocal.min) || !finiteVec3(restLocal.max)) return null
+            for (let k = 0; k < 3; k++) {
+              lMin[k] = Math.min(lMin[k]!, restLocal.min[k]!)
+              lMax[k] = Math.max(lMax[k]!, restLocal.max[k]!)
+            }
+          }
+          let sweptLocal: ReturnType<typeof jointReach>
+          try {
+            sweptLocal = jointReach(evaluated.motions, groupShapes, shapeBounds, {
+              yaw: 0,
+              shapePoints: shapeReachPoints,
+            })
+          } catch {
+            return null
+          }
+          if (sweptLocal.length === 0) return null
+          for (const entry of sweptLocal) {
+            if (!finiteVec3(entry.bounds.min) || !finiteVec3(entry.bounds.max)) return null
+            for (let k = 0; k < 3; k++) {
+              lMin[k] = Math.min(lMin[k]!, entry.bounds.min[k]!)
+              lMax[k] = Math.max(lMax[k]!, entry.bounds.max[k]!)
+            }
+          }
+          if (lMin.every((lo, axis) => lo <= lMax[axis]!)) {
+            const oriented: Vec2[] = [
+              placeLocal(lMin[0], lMin[2]),
+              placeLocal(lMax[0], lMin[2]),
+              placeLocal(lMax[0], lMax[2]),
+              placeLocal(lMin[0], lMax[2]),
+            ]
+            const clipped = clipPolygonToAabb(oriented, minX, maxX, minZ, maxZ)
+            if (clipped.length >= 3) movingCorners = clipped
+          }
+        }
+        if (!pushPiece(movingCorners, mMin[1], mMax[1])) return null
+      }
+      if (boxes.length === 0) return null
+      return { boxes, solids: pieceSolids }
+    }
+    const result = compute()
+    proceduralPiecesCache.set(id, result)
+    return result
+  }
+  const sweptBoxSolids = new Map<string, readonly ItemSolid[] | null>()
+  const sweptBoxSolid = (id: string, requireFiniteHeight = false): readonly ItemSolid[] | null => {
+    if (requireFiniteHeight && !heights.get(id)) return null
+    const pieces = proceduralPieces(id)
+    if (pieces) {
+      if (
+        requireFiniteHeight &&
+        pieces.solids.some((s) => !Number.isFinite(s.y0) || !Number.isFinite(s.y1))
+      ) {
+        return null
+      }
+      return pieces.solids
+    }
+    if (sweptBoxSolids.has(id)) return sweptBoxSolids.get(id) ?? null
+    const compute = (): readonly ItemSolid[] | null => {
+      const node = ownNode(nodes, id)
+      if (node?.type === 'item') return boxSolid(id)
+      if (node?.type !== 'procedural-item') return null
+      const interval = heights.get(id)
+      const evaluated = cachedEvaluateProcedural(node, evalCache)
+      if (!evaluated) return null
+      if (!cachedSweptProceduralBounds(node.id, evaluated, sweptCache)) return null
+      const corners = proceduralPlanCornersInLevel(node, byId, {
+        nodes,
+        frameCache,
+        evaluated,
+      })
+      if (!corners?.every((corner) => corner.every(Number.isFinite))) return null
+      const hull = convexHull2D(corners)
+      if (hull.length < 3) return null
+      return [
+        {
+          polygons: [{ outer: hull, holes: [] }],
+          y0: interval?.min ?? Number.NEGATIVE_INFINITY,
+          y1: interval?.max ?? Number.POSITIVE_INFINITY,
+        },
+      ]
+    }
+    const result = compute()
+    sweptBoxSolids.set(id, result)
+    return result
+  }
+  const unprovenMotionCache = new Map<string, boolean>()
+  const hasUnprovenProceduralMotion = (id: string): boolean => {
+    const cached = unprovenMotionCache.get(id)
+    if (cached !== undefined) return cached
+    const node = ownNode(nodes, id)
+    if (node?.type !== 'procedural-item') {
+      unprovenMotionCache.set(id, false)
+      return false
+    }
+    const evaluated = cachedEvaluateProcedural(node, evalCache)
+    if (!evaluated) {
+      unprovenMotionCache.set(id, false)
+      return false
+    }
+    const hasMotion = evaluated.shapes.some((shape) => Boolean(shape.motionGroup))
+    const planarPose = hasMotion ? proceduralItemLevelPose(node, byId, { nodes, frameCache }) : null
+    const result = hasMotion
+      ? planarPose
+        ? proceduralPieces(id) === null
+        : cachedSweptProceduralBounds(node.id, evaluated, sweptCache) === null
+      : false
+    unprovenMotionCache.set(id, result)
+    return result
+  }
+  // Precompute named-attachment procedural ancestors once per footprint (O(n * depth)) rather than
+  // walking parent chains inside the O(n^2) pair loop.
+  const attachedAncestors = new Map<string, Map<string, string>>()
+  for (const { id } of footprints) {
+    const seen = new Set<string>()
+    let hostSurfaces: Map<string, string> | undefined
+    let current = ownNode(nodes, id)
+    while (current?.parentId) {
+      if (seen.has(current.id)) {
+        hostSurfaces = undefined
+        break
+      }
+      seen.add(current.id)
+      const parent = ownNode(nodes, current.parentId)
+      if (!parent || (parent.type !== 'item' && parent.type !== 'procedural-item')) {
+        break
+      }
+      if (seen.has(parent.id)) {
+        hostSurfaces = undefined
+        break
+      }
+      if (
+        parent.type === 'procedural-item' &&
+        parent.attachments &&
+        Object.hasOwn(parent.attachments, current.id)
+      ) {
+        const surfaceId = parent.attachments[current.id]
+        if (typeof surfaceId === 'string') {
+          hostSurfaces ??= new Map<string, string>()
+          hostSurfaces.set(parent.id, surfaceId)
+        }
+      }
+      current = parent
+    }
+    if (hostSurfaces && hostSurfaces.size > 0) {
+      attachedAncestors.set(id, hostSurfaces)
+    }
+  }
+  const isWallDressingNode = (id: string): boolean => {
+    const target = ownNode(nodes, id)
+    return target?.type === 'item' && isWallDressing(target)
+  }
+  const hasAttachedAncestors = attachedAncestors.size > 0
   const collisions: ItemCollision[] = []
   for (let i = 0; i < footprints.length; i++) {
+    const a = footprints[i]!
+    const ancestorsOfA = hasAttachedAncestors ? attachedAncestors.get(a.id) : undefined
+    const aBroadAabb = sweptPlanAabb(a.id) ?? a.aabb
     for (let j = i + 1; j < footprints.length; j++) {
-      const a = footprints[i]!
       const b = footprints[j]!
       if (a.levelId && b.levelId && a.levelId !== b.levelId) continue
-      if (!aabbsOverlap(a.aabb, b.aabb, gap)) continue
+      const ancestorsOfB = hasAttachedAncestors ? attachedAncestors.get(b.id) : undefined
+      let attachedChildToHost: {
+        host: ProceduralItemNode
+        surfaceId: string
+        childId: string
+        isDirectChild: boolean
+        childY: ItemVerticalInterval | undefined
+      } | null = null
+      if (ancestorsOfA !== undefined || ancestorsOfB !== undefined) {
+        const nodeA = ownNode(nodes, a.id)
+        const nodeB = ownNode(nodes, b.id)
+        const surfaceOnA = nodeA?.type === 'procedural-item' ? ancestorsOfB?.get(a.id) : undefined
+        const surfaceOnB =
+          surfaceOnA === undefined && nodeB?.type === 'procedural-item'
+            ? ancestorsOfA?.get(b.id)
+            : undefined
+        if (surfaceOnA !== undefined) {
+          attachedChildToHost = {
+            host: nodeA as ProceduralItemNode,
+            surfaceId: surfaceOnA,
+            childId: b.id,
+            isDirectChild: nodeB?.parentId === a.id,
+            childY: heights.get(b.id),
+          }
+        } else if (surfaceOnB !== undefined) {
+          attachedChildToHost = {
+            host: nodeB as ProceduralItemNode,
+            surfaceId: surfaceOnB,
+            childId: a.id,
+            isDirectChild: nodeA?.parentId === b.id,
+            childY: heights.get(a.id),
+          }
+        }
+      }
+      const bBroadAabb = sweptPlanAabb(b.id) ?? b.aabb
+      if (!attachedChildToHost && !aabbsOverlap(aBroadAabb, bBroadAabb, gap)) continue
+      const unprovenMotion = hasUnprovenProceduralMotion(a.id) || hasUnprovenProceduralMotion(b.id)
       const aY = heights.get(a.id)
       const bY = heights.get(b.id)
-      let violation: ItemCollision['violation']
-      let reading: ItemPairReading
-      if (isWallDressing(nodes[a.id] as ItemNode) || isWallDressing(nodes[b.id] as ItemNode)) {
-        // Wall panelling is thin strips along the walls, and its box is the room's: it is read by its
-        // strips, a piece beside it by its footprint. Nothing else is: a script's horizontal faces leave
-        // out its rails, backs and foliage, so the box stays the shape of the rest.
-        const left = solidsOf(a.id) ?? boxSolid(a.id)
-        const right = solidsOf(b.id) ?? boxSolid(b.id)
-        if (!(left && right)) continue
-        const relation = relateSolids(left, right, {
-          stack: STACK_TOLERANCE,
-          minArea: MIN_OVERLAP_AREA,
-        })
-        if (relation.overlapArea > 0) {
-          violation = 'overlap'
-          reading = { overlapAreaM2: roundMm(relation.overlapArea) }
-        } else if (relation.gap < gap) {
-          violation = 'clearance'
-          reading = { gapM: roundMm(relation.gap) }
-        } else continue
-      } else {
-        // Two boxes. One standing on the other (a lamp on a table, a vase on a console) is stacked,
-        // whether it is the other's child or a sibling in the scene: its bottom is at or above the
-        // other's top, to within what a model sinks into it. Unknown heights waive nothing.
-        if (
-          aY &&
-          bY &&
-          aY.levelId === bY.levelId &&
-          (aY.min >= bY.max - STACK_TOLERANCE - 1e-9 || bY.min >= aY.max - STACK_TOLERANCE - 1e-9)
+      let outcome: { violation: ItemCollision['violation']; reading: ItemPairReading } | undefined
+      let reportAabbA = aBroadAabb
+      let reportAabbB = bBroadAabb
+      let unprovenAttachment = false
+      if (attachedChildToHost) {
+        const support = namedAttachmentSupportContext(
+          attachedChildToHost.host,
+          attachedChildToHost.surfaceId,
+          nodes,
+          byId,
+          finiteContext,
+          evalCache,
+          frameCache,
+          sweptCache,
         )
-          continue
-        violation = aabbsOverlap(a.aabb, b.aabb, 0) ? 'overlap' : 'clearance'
-        reading = boxReading(a.aabb, b.aabb, gap)
+        if (
+          support === undefined ||
+          attachedChildToHost.childY === undefined ||
+          attachedChildToHost.childY.levelId !== support.levelId
+        ) {
+          unprovenAttachment = true
+        } else if (attachedChildToHost.childY.min >= support.surfaceY - STACK_TOLERANCE - 1e-9) {
+          const aboveSolids = hostPartsAboveSurfaceSolids(
+            attachedChildToHost.host,
+            support.surfaceY,
+            support.hostOriginY,
+            attachedChildToHost.childY,
+            support.evaluated,
+            byId,
+            nodes,
+            frameCache,
+            hostShapeCache,
+          )
+          if (aboveSolids === null) {
+            unprovenAttachment = true
+          } else {
+            if (aboveSolids.length === 0 && !unprovenMotion) continue
+            const childSolid = isWallDressingNode(attachedChildToHost.childId)
+              ? (solidsOf(attachedChildToHost.childId) ??
+                sweptBoxSolid(attachedChildToHost.childId, true))
+              : sweptBoxSolid(attachedChildToHost.childId, true)
+            if (!childSolid || unprovenMotion) {
+              unprovenAttachment = true
+            } else {
+              const relation = relateSolids(aboveSolids, childSolid, {
+                stack: 0,
+                minArea: MIN_OVERLAP_AREA,
+              })
+              if (relation.overlapArea <= 0) continue
+              outcome = {
+                violation: 'overlap',
+                reading: { overlapAreaM2: roundMm(relation.overlapArea) },
+              }
+            }
+          }
+        } else {
+          unprovenAttachment = true
+        }
+      }
+      let effectiveGap = gap
+      if (!outcome) {
+        const pairGap =
+          attachedChildToHost && (!unprovenAttachment || attachedChildToHost.isDirectChild)
+            ? 0
+            : gap
+        if (!aabbsOverlap(aBroadAabb, bBroadAabb, pairGap)) continue
+        effectiveGap = pairGap
+        if (isWallDressingNode(a.id) || isWallDressingNode(b.id)) {
+          // Wall panelling is thin strips along the walls, and its box is the room's: it is read by its
+          // strips, a piece beside it by its footprint. Nothing else is: a script's horizontal faces leave
+          // out its rails, backs and foliage, so the box stays the shape of the rest.
+          const left =
+            solidsOf(a.id) ??
+            (unprovenMotion ? boxSolid(a.id) : (sweptBoxSolid(a.id) ?? boxSolid(a.id)))
+          const right =
+            solidsOf(b.id) ??
+            (unprovenMotion ? boxSolid(b.id) : (sweptBoxSolid(b.id) ?? boxSolid(b.id)))
+          if (!(left && right)) continue
+          const relation = relateSolids(left, right, {
+            stack: unprovenAttachment || unprovenMotion ? 0 : STACK_TOLERANCE,
+            minArea: MIN_OVERLAP_AREA,
+          })
+          if (relation.overlapArea > 0) {
+            outcome = {
+              violation: 'overlap',
+              reading: { overlapAreaM2: roundMm(relation.overlapArea) },
+            }
+          } else if (relation.gap < pairGap) {
+            outcome = {
+              violation: 'clearance',
+              reading: { gapM: roundMm(relation.gap) },
+            }
+          } else continue
+        } else {
+          // Two boxes (or piecewise rest + moving-part boxes for animated procedural designs).
+          // One standing on the other (a lamp on a table, a vase on a console) is stacked,
+          // whether it is the other's child or a sibling in the scene: its bottom is at or above the
+          // other's top, to within what a model sinks into it. Unknown heights waive nothing.
+          const aPieces = !unprovenMotion ? proceduralPieces(a.id) : null
+          const bPieces = !unprovenMotion ? proceduralPieces(b.id) : null
+          const aBoxes: readonly VolumeBox[] = aPieces
+            ? aPieces.boxes
+            : [{ aabb: aBroadAabb, y: unprovenMotion ? undefined : aY }]
+          const bBoxes: readonly VolumeBox[] = bPieces
+            ? bPieces.boxes
+            : [{ aabb: bBroadAabb, y: unprovenMotion ? undefined : bY }]
+          let bestDepth = Number.NEGATIVE_INFINITY
+          let bestPair: [VolumeBox, VolumeBox] | null = null
+          for (const va of aBoxes) {
+            for (const vb of bBoxes) {
+              if (!aabbsOverlap(va.aabb, vb.aabb, pairGap)) continue
+              if (
+                !unprovenAttachment &&
+                !unprovenMotion &&
+                va.y &&
+                vb.y &&
+                va.y.levelId === vb.y.levelId &&
+                (va.y.min >= vb.y.max - STACK_TOLERANCE - 1e-9 ||
+                  vb.y.min >= va.y.max - STACK_TOLERANCE - 1e-9)
+              ) {
+                continue
+              }
+              const shared = axisOverlap(va.aabb, vb.aabb)
+              const depth = Math.min(shared.x, shared.z)
+              if (depth > bestDepth) {
+                bestDepth = depth
+                bestPair = [va, vb]
+              }
+            }
+          }
+          if (!bestPair) continue
+          reportAabbA = bestPair[0].aabb
+          reportAabbB = bestPair[1].aabb
+          const violation = aabbsOverlap(reportAabbA, reportAabbB, 0) ? 'overlap' : 'clearance'
+          outcome = { violation, reading: boxReading(reportAabbA, reportAabbB, pairGap) }
+        }
       }
       collisions.push({
         aId: a.id,
@@ -581,11 +1790,11 @@ export function findItemItemCollisions(args: {
         bName: b.name,
         levelId: a.levelId ?? b.levelId,
         kind: 'item-aabb',
-        violation,
-        minimumClearanceMeters: gap,
-        footprints: [roundBox(a.aabb), roundBox(b.aabb)],
-        reading,
-        message: collisionMessage(violation, gap, [a, b], reading),
+        violation: outcome.violation,
+        minimumClearanceMeters: effectiveGap,
+        footprints: [roundBox(reportAabbA), roundBox(reportAabbB)],
+        reading: outcome.reading,
+        message: collisionMessage(outcome.violation, effectiveGap, [a, b], outcome.reading),
       })
     }
   }
@@ -614,9 +1823,10 @@ export function classifyPlacement(args: {
   itemGap?: number
   doorGap?: number
 }): PlacementRejectReason {
-  const padding = args.padding ?? 0.05
-  const itemGap = args.itemGap ?? DEFAULT_ITEM_GAP
-  const doorGap = args.doorGap ?? 0.02
+  const padding = args.padding !== undefined && Number.isFinite(args.padding) ? args.padding : 0.05
+  const itemGap =
+    args.itemGap !== undefined && Number.isFinite(args.itemGap) ? args.itemGap : DEFAULT_ITEM_GAP
+  const doorGap = args.doorGap !== undefined && Number.isFinite(args.doorGap) ? args.doorGap : 0.02
   if (args.roomBounds) {
     const b = args.roomBounds
     if (
@@ -640,15 +1850,23 @@ export function classifyPlacement(args: {
 /** How far a placement may step a piece off its spot, into the room, to clear doors and other pieces. */
 export const PLACEMENT_INSETS_M = [0, 0.25, 0.5, 0.75]
 
+const MAX_LATERAL_SPAN_M = 1_000
+
 /**
  * Slides along a wall between `min` and `max`, nearest first: the nearest to none at all, then
  * every 0.4 m (0, -0.4, 0.4, … when the range holds 0).
  */
 export function lateralSteps(min: number, max: number): number[] {
+  if (!Number.isFinite(min) || !Number.isFinite(max) || min > max) return []
   const nearest = Math.min(Math.max(0, min), max)
+  const lo = Math.max(min, nearest - MAX_LATERAL_SPAN_M)
+  const hi = Math.min(max, nearest + MAX_LATERAL_SPAN_M)
   const steps = [nearest]
-  for (let k = Math.ceil(min / 0.4 - 1e-9); k * 0.4 <= max + 1e-9; k++)
-    if (Math.abs(k * 0.4 - nearest) > 1e-9) steps.push(k * 0.4)
+  if (Math.abs(lo) <= 1e12 && Math.abs(hi) <= 1e12) {
+    const kStart = Math.ceil(lo / 0.4 - 1e-9)
+    const kEnd = Math.floor(hi / 0.4 + 1e-9)
+    for (let k = kStart; k <= kEnd; k++) if (Math.abs(k * 0.4 - nearest) > 1e-9) steps.push(k * 0.4)
+  }
   return steps.sort((a, b) => Math.abs(a) - Math.abs(b) || a - b)
 }
 
@@ -685,7 +1903,9 @@ function insideOutline(
   outline: readonly Vec2[],
 ): boolean {
   if (!pointInPolygon([x, z], outline as Vec2[], false)) return false
-  const [width = 1, , depth = 1] = dimensions ?? [1, 1, 1]
+  const [rawWidth = 1, , rawDepth = 1] = dimensions ?? [1, 1, 1]
+  const width = Number.isFinite(rawWidth) ? Math.abs(rawWidth) : 1
+  const depth = Number.isFinite(rawDepth) ? Math.abs(rawDepth) : 1
   const yaw = (rotationDeg * Math.PI) / 180
   const [cos, sin] = [Math.cos(yaw), Math.sin(yaw)]
   // In the piece's own frame (the inverse of itemNodePlanCorners' turn): u across, v deep.
@@ -694,7 +1914,7 @@ function insideOutline(
     (px - x) * sin + (pz - z) * cos,
   ]
   // A piece a few millimetres thin keeps half its own thickness, so its box is never empty.
-  const inset = (half: number) => Math.max(half - OUTLINE_CONTACT_M, half / 2)
+  const inset = (half: number) => Math.max(half - OUTLINE_CONTACT_M, half / 2, 1e-6)
   const [halfU, halfV] = [inset(width / 2), inset(depth / 2)]
   return !outline.some((point, i) =>
     segmentEntersBox(local(point), local(outline[(i + 1) % outline.length]!), halfU, halfV),
@@ -788,6 +2008,12 @@ const cross = (o: Vec2, p: Vec2, q: Vec2) =>
 
 /** The shortest distance from a footprint box to a wall's centre line (0 when the line passes through it). */
 function boxToSegment(box: PlanAabb, a: Vec2, b: Vec2) {
+  if (
+    (a[0] >= box.minX && a[0] <= box.maxX && a[1] >= box.minZ && a[1] <= box.maxZ) ||
+    (b[0] >= box.minX && b[0] <= box.maxX && b[1] >= box.minZ && b[1] <= box.maxZ)
+  ) {
+    return 0
+  }
   const corners: Vec2[] = [
     [box.minX, box.minZ],
     [box.maxX, box.minZ],
@@ -816,30 +2042,59 @@ export type WallFace = { a: Vec2; b: Vec2; halfThickness: number }
 /**
  * The walls of a level (resolved through `byId`), as the mid-room check reads them: its wall nodes.
  */
+function toWallFace(node: Extract<AnyNode, { type: 'wall' }>): WallFace | null {
+  if (
+    !Array.isArray(node.start) ||
+    node.start.length !== 2 ||
+    !node.start.every(Number.isFinite) ||
+    !Array.isArray(node.end) ||
+    node.end.length !== 2 ||
+    !node.end.every(Number.isFinite)
+  ) {
+    return null
+  }
+  const rawThickness = node.thickness ?? DEFAULT_WALL_THICKNESS_M
+  const halfThickness = Number.isFinite(rawThickness)
+    ? Math.max(0, rawThickness) / 2
+    : DEFAULT_WALL_THICKNESS_M / 2
+  return {
+    a: [node.start[0], node.start[1]],
+    b: [node.end[0], node.end[1]],
+    halfThickness,
+  }
+}
+
 export function wallFacesOn(
   nodes: Iterable<AnyNode>,
   levelId: string | undefined,
-  byId: Map<string, AnyNode> = new Map([...nodes].map((node) => [node.id, node])),
+  byId?: Map<string, AnyNode>,
 ): WallFace[] {
+  const list = [...nodes]
+  const resolvedById =
+    byId ??
+    (() => {
+      const rec = recordFromNodes(list)
+      return new Map(list.map((node) => [node.id, ownNode(rec, node.id) ?? node]))
+    })()
   const walls: WallFace[] = []
-  for (const node of nodes) {
-    if (resolveNodeLevelId(node.id, byId) !== levelId) continue
-    if (node.type === 'wall')
-      walls.push({
-        a: [node.start[0], node.start[1]],
-        b: [node.end[0], node.end[1]],
-        halfThickness: (node.thickness ?? DEFAULT_WALL_THICKNESS_M) / 2,
-      })
+  for (const node of list) {
+    if (levelId !== undefined && resolveNodeLevelId(node.id, resolvedById) !== levelId) continue
+    if (node.type === 'wall') {
+      const face = toWallFace(node)
+      if (face) walls.push(face)
+    }
   }
   return walls
 }
 
 /** How far a footprint stands from the nearest wall's face (m); Infinity with no wall. */
 export function gapToWalls(box: PlanAabb, walls: readonly WallFace[]): number {
-  return Math.min(
-    Number.POSITIVE_INFINITY,
-    ...walls.map((wall) => Math.max(0, boxToSegment(box, wall.a, wall.b) - wall.halfThickness)),
-  )
+  let minGap = Number.POSITIVE_INFINITY
+  for (const wall of walls) {
+    const gap = Math.max(0, boxToSegment(box, wall.a, wall.b) - wall.halfThickness)
+    if (gap < minGap) minGap = gap
+  }
+  return minGap
 }
 
 /**
@@ -853,33 +2108,72 @@ export function findItemsMidRoom(args: { nodes: Iterable<AnyNode>; levelId?: str
   id: string
   message: string
 }[] {
-  const list = [...args.nodes]
+  const rawList = [...args.nodes]
+  const nodesRecord = recordFromNodes(rawList)
+  const list = rawList.map((node) => ownNode(nodesRecord, node.id) ?? node)
   const byId = new Map<string, AnyNode>(list.map((node) => [node.id, node]))
-  const walls = wallFacesOn(list, args.levelId, byId)
-  const zones = list.filter(
-    (node): node is Extract<AnyNode, { type: 'zone' }> =>
-      node.type === 'zone' && resolveNodeLevelId(node.id, byId) === args.levelId,
-  )
-  if (walls.length === 0 || zones.length === 0) return []
+  const targetLevels: (string | null)[] =
+    args.levelId !== undefined
+      ? [args.levelId]
+      : [...new Set(list.map((node) => resolveNodeLevelId(node.id, byId)))]
+
+  // Mid-room placement advice measures the resting carcass footprint rather than animated drawer/door sweeps.
+  const allFootprints = collectOccupiedFootprints(list, {
+    floorOnly: true,
+    includeMotionReach: false,
+    nodesRecord,
+    ...(args.levelId === undefined ? {} : { levelId: args.levelId }),
+  })
+  const footprintsByLevel = new Map<string | null, OccupiedFootprint[]>()
+  for (const fp of allFootprints) {
+    const key = fp.levelId ?? null
+    const group = footprintsByLevel.get(key) ?? []
+    group.push(fp)
+    footprintsByLevel.set(key, group)
+  }
 
   const found: { id: string; message: string }[] = []
-  for (const footprint of collectOccupiedFootprints(list, {
-    floorOnly: true,
-    ...(args.levelId === undefined ? {} : { levelId: args.levelId }),
-  })) {
-    const node = byId.get(footprint.id)
-    const word = node?.type === 'item' ? wallBoundWord(node.asset) : null
-    if (node?.type !== 'item' || !word) continue
-    const room = zones.find((zone) =>
-      pointInPolygon([node.position[0], node.position[2]], zone.polygon as Vec2[], true),
-    )
-    if (!room) continue
-    const gap = gapToWalls(footprint.aabb, walls)
-    if (gap <= MID_ROOM_DISTANCE_M) continue
-    found.push({
-      id: node.id,
-      message: `${footprint.name ?? node.asset.id} (${node.id}) stands in the middle of ${room.name || room.id}, ${gap.toFixed(1)} m from the nearest wall: a ${word} belongs against a wall (place_in_room puts it there).`,
-    })
+  for (const targetLevel of targetLevels) {
+    const levelFootprints = footprintsByLevel.get(targetLevel)
+    if (!levelFootprints?.length) continue
+    const walls: WallFace[] = []
+    const zones: Extract<AnyNode, { type: 'zone' }>[] = []
+    for (const node of list) {
+      if (resolveNodeLevelId(node.id, byId) !== targetLevel) continue
+      if (node.type === 'wall') {
+        const face = toWallFace(node)
+        if (face) walls.push(face)
+      } else if (node.type === 'zone') {
+        zones.push(node)
+      }
+    }
+    if (walls.length === 0 || zones.length === 0) continue
+
+    for (const footprint of levelFootprints) {
+      const node = byId.get(footprint.id)
+      if (!node || (node.type !== 'item' && node.type !== 'procedural-item')) continue
+      const word =
+        node.type === 'item'
+          ? wallBoundWord(node.asset)
+          : wallBoundWord({
+              id: node.recipe?.name ?? node.id,
+              name: node.name ?? node.recipe?.name,
+            })
+      if (!word) continue
+      const centre: Vec2 = [
+        (footprint.aabb.minX + footprint.aabb.maxX) / 2,
+        (footprint.aabb.minZ + footprint.aabb.maxZ) / 2,
+      ]
+      const room = zones.find((zone) => pointInPolygon(centre, zone.polygon as Vec2[], true))
+      if (!room) continue
+      const gap = gapToWalls(footprint.aabb, walls)
+      if (gap <= MID_ROOM_DISTANCE_M) continue
+      const fallbackLabel = node.type === 'item' ? node.asset.id : (node.recipe?.name ?? node.id)
+      found.push({
+        id: node.id,
+        message: `${footprint.name ?? fallbackLabel} (${node.id}) stands in the middle of ${room.name || room.id}, ${gap.toFixed(1)} m from the nearest wall: a ${word} belongs against a wall (place_in_room puts it there).`,
+      })
+    }
   }
   return found
 }
@@ -906,8 +2200,10 @@ export type LayoutIssue =
  * a pair of items carry the numbers of the finding: what stands where, how deep, and the way clear.
  */
 export function layoutIssuesFromScene(nodes: Iterable<AnyNode>): LayoutIssue[] {
-  const list = [...nodes]
-  const byId = new Map(list.map((n) => [n.id, n] as const))
+  const rawList = [...nodes]
+  const nodesRecord = recordFromNodes(rawList)
+  const list = rawList.map((n) => ownNode(nodesRecord, n.id) ?? n)
+  const byId = new Map<string, AnyNode>(list.map((n) => [n.id, n]))
   const levelIds = new Set<string>()
   for (const n of list) {
     if (n.type === 'level') levelIds.add(n.id)
@@ -920,11 +2216,11 @@ export function layoutIssuesFromScene(nodes: Iterable<AnyNode>): LayoutIssue[] {
 
   const issues = new Map<string, LayoutIssue>()
   const levels = levelIds.size > 0 ? [...levelIds] : [undefined]
-  const itemById = new Map<string, AnyNode>(list.map((n) => [n.id, n]))
+  const itemById = byId
 
   for (const levelId of levels) {
     for (const b of findBlockedDoors({ nodes: list, levelId })) {
-      issues.set(b.message, {
+      issues.set(`door_blocked:${b.doorId},${b.itemId},${b.wallId}:${b.message}`, {
         type: 'door_blocked',
         message: b.message,
         nodeIds: [b.doorId, b.itemId, b.wallId],
@@ -938,13 +2234,14 @@ export function layoutIssuesFromScene(nodes: Iterable<AnyNode>): LayoutIssue[] {
       const [a, b] = [itemById.get(c.aId), itemById.get(c.bId)]
       if (
         c.violation === 'clearance' &&
-        a?.type === 'item' &&
-        b?.type === 'item' &&
+        (a?.type === 'item' || a?.type === 'procedural-item') &&
+        (b?.type === 'item' || b?.type === 'procedural-item') &&
         designedTogether(a, b)
       )
         continue
-      issues.set(c.message, {
-        type: c.violation === 'overlap' ? 'item_overlap' : 'item_too_close',
+      const issueType = c.violation === 'overlap' ? 'item_overlap' : 'item_too_close'
+      issues.set(`${issueType}:${c.aId},${c.bId}:${c.message}`, {
+        type: issueType,
         message: c.message,
         nodeIds: [c.aId, c.bId],
         footprints: c.footprints,
@@ -953,7 +2250,11 @@ export function layoutIssuesFromScene(nodes: Iterable<AnyNode>): LayoutIssue[] {
       })
     }
     for (const m of findItemsMidRoom({ nodes: list, levelId })) {
-      issues.set(m.message, { type: 'item_mid_room', message: m.message, nodeIds: [m.id] })
+      issues.set(`item_mid_room:${m.id}:${m.message}`, {
+        type: 'item_mid_room',
+        message: m.message,
+        nodeIds: [m.id],
+      })
     }
   }
 
