@@ -1700,7 +1700,9 @@ export const CustomCameraControls = ({
     )
       paintIsolationFramePending.current = null
   })
-  // biome-ignore lint/correctness/useExhaustiveDependencies: each view request re-frames, even for the same view
+  // A projection switch mounts a new camera, at its default pose, and a new
+  // controls instance: an isolated object is framed again on it.
+  // biome-ignore lint/correctness/useExhaustiveDependencies: each view request re-frames, even for the same view; a new camera re-frames too
   useEffect(() => {
     const control = controls.current
     paintIsolationFramePending.current = null
@@ -1726,7 +1728,12 @@ export const CustomCameraControls = ({
       paintIsolationReturning.current = restore
       return
     }
-    if (isFirstPersonMode || !control) return
+    if (isFirstPersonMode) return
+    if (!control) {
+      // Controls still mounting: the frame loop frames once they are in.
+      paintIsolationFramePending.current = paintIsolationTarget
+      return
+    }
     if (!paintIsolationRestore.current) {
       const returning = paintIsolationReturning.current
       if (returning) {
@@ -1751,7 +1758,7 @@ export const CustomCameraControls = ({
     paintIsolationFramePending.current = framePaintIsolation(control, paintIsolationTarget)
       ? null
       : paintIsolationTarget
-  }, [paintIsolationTarget, paintIsolationViewRequest, isFirstPersonMode])
+  }, [paintIsolationTarget, paintIsolationViewRequest, isFirstPersonMode, camera])
 
   useEffect(() => {
     const handleNodeCapture = ({ nodeId }: CameraControlEvent) => {
