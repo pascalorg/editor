@@ -858,7 +858,7 @@ function namedAttachmentSupportContext(
   evalCache: Map<string, Evaluation | null>,
   frameCache: Map<string, Frame>,
   sweptCache: Map<string, SweptProceduralBounds | null>,
-): { surfaceY: number; hostOriginY: number; evaluated: Evaluation } | undefined {
+): { levelId: string; surfaceY: number; hostOriginY: number; evaluated: Evaluation } | undefined {
   if (!finiteContext) return undefined
   const evaluated = cachedEvaluateProcedural(host, evalCache)
   if (!evaluated) return undefined
@@ -886,7 +886,7 @@ function namedAttachmentSupportContext(
   const hostOriginY = resolvedOrigin.originY
   const surfaceY = hostOriginY + surface.position[1]
   if (!(Number.isFinite(hostOriginY) && Number.isFinite(surfaceY))) return undefined
-  return { surfaceY, hostOriginY, evaluated }
+  return { levelId: resolvedOrigin.levelId, surfaceY, hostOriginY, evaluated }
 }
 
 type CachedHostShapeEntry = {
@@ -1658,7 +1658,11 @@ export function findItemItemCollisions(args: {
           frameCache,
           sweptCache,
         )
-        if (support === undefined || attachedChildToHost.childY === undefined) {
+        if (
+          support === undefined ||
+          attachedChildToHost.childY === undefined ||
+          attachedChildToHost.childY.levelId !== support.levelId
+        ) {
           unprovenAttachment = true
         } else if (attachedChildToHost.childY.min >= support.surfaceY - STACK_TOLERANCE - 1e-9) {
           const aboveSolids = hostPartsAboveSurfaceSolids(
@@ -2033,6 +2037,28 @@ export type WallFace = { a: Vec2; b: Vec2; halfThickness: number }
 /**
  * The walls of a level (resolved through `byId`), as the mid-room check reads them: its wall nodes.
  */
+function toWallFace(node: Extract<AnyNode, { type: 'wall' }>): WallFace | null {
+  if (
+    !Array.isArray(node.start) ||
+    node.start.length !== 2 ||
+    !node.start.every(Number.isFinite) ||
+    !Array.isArray(node.end) ||
+    node.end.length !== 2 ||
+    !node.end.every(Number.isFinite)
+  ) {
+    return null
+  }
+  const rawThickness = node.thickness ?? DEFAULT_WALL_THICKNESS_M
+  const halfThickness = Number.isFinite(rawThickness)
+    ? Math.max(0, rawThickness) / 2
+    : DEFAULT_WALL_THICKNESS_M / 2
+  return {
+    a: [node.start[0], node.start[1]],
+    b: [node.end[0], node.end[1]],
+    halfThickness,
+  }
+}
+
 export function wallFacesOn(
   nodes: Iterable<AnyNode>,
   levelId: string | undefined,
@@ -2041,12 +2067,10 @@ export function wallFacesOn(
   const walls: WallFace[] = []
   for (const node of nodes) {
     if (levelId !== undefined && resolveNodeLevelId(node.id, byId) !== levelId) continue
-    if (node.type === 'wall')
-      walls.push({
-        a: [node.start[0], node.start[1]],
-        b: [node.end[0], node.end[1]],
-        halfThickness: (node.thickness ?? DEFAULT_WALL_THICKNESS_M) / 2,
-      })
+    if (node.type === 'wall') {
+      const face = toWallFace(node)
+      if (face) walls.push(face)
+    }
   }
   return walls
 }
@@ -2105,11 +2129,8 @@ export function findItemsMidRoom(args: { nodes: Iterable<AnyNode>; levelId?: str
     for (const node of list) {
       if (resolveNodeLevelId(node.id, byId) !== targetLevel) continue
       if (node.type === 'wall') {
-        walls.push({
-          a: [node.start[0], node.start[1]],
-          b: [node.end[0], node.end[1]],
-          halfThickness: (node.thickness ?? DEFAULT_WALL_THICKNESS_M) / 2,
-        })
+        const face = toWallFace(node)
+        if (face) walls.push(face)
       } else if (node.type === 'zone') {
         zones.push(node)
       }

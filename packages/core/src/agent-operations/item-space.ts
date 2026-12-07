@@ -86,6 +86,16 @@ function ownFromRecord(nodes: NodesRecord, id: string | null | undefined): AnyNo
   return id && Object.hasOwn(nodes, id) ? nodes[id] : undefined
 }
 
+function hasUnchangedStoredParent(
+  node: AnyNode,
+  mapSelf: AnyNode | undefined,
+  storedSelf: AnyNode | undefined,
+): boolean {
+  return mapSelf
+    ? node.parentId === mapSelf.parentId
+    : node.parentId === undefined || node.parentId === storedSelf?.parentId
+}
+
 const NON_CEILING_NODE_PREFIX_RE =
   /^(?:site|building|elevator|unit|leanto|lean-to-extension|column|beam|construction-dimension|block|structural-grid|wall|separator|floor-opening|fence|fence-gate|fence-opening|cabinet|cabinet-module|item|procedural-item|imesh|imported-mesh|zone|slab|hedge|lawn|planting|tree|rock|roof|rseg|roof-segment|shelf|stair|sseg|stair-segment|scan|guide|measurement|spawn|window|door|bvent|box-vent|rvent|ridge-vent|tvent|turbine-vent|cupola|eyebrow-vent|gutter|chimney|solarpanel|solar-panel|skylight|dormer|downspout|duct-segment|duct-fitting|duct-terminal|hvac-equipment|lineset|liquid-line|pipe-segment|pipe-fitting|pipe-trap|robot|element|element-type)_/
 
@@ -246,10 +256,16 @@ function resolvePlanLevelPose(
     return null
   }
   const baseNodes = options?.nodes ?? recordFromMap(byId)
+  const mapSelf = byId.get(node.id)
   const storedSelf = ownFromRecord(baseNodes, node.id)
+  const unchangedParent = hasUnchangedStoredParent(node, mapSelf, storedSelf)
   const hasValidStoredParent = Boolean(node.parentId && ownFromRecord(baseNodes, node.parentId))
   const linkedNode: ItemNode | ProceduralItemNode =
-    storedSelf && storedSelf.type === node.type && !hasValidStoredParent && storedSelf.parentId
+    storedSelf &&
+    storedSelf.type === node.type &&
+    unchangedParent &&
+    !hasValidStoredParent &&
+    storedSelf.parentId
       ? ({ ...node, parentId: storedSelf.parentId } as ItemNode | ProceduralItemNode)
       : node
   if (hasDisallowedHost(linkedNode, baseNodes)) return null
@@ -389,10 +405,16 @@ function resolveNodeLevelFrame3D(
     return null
   }
   const baseNodes = options?.nodes ?? recordFromMap(byId)
+  const mapSelf = byId.get(node.id)
   const storedSelf = ownFromRecord(baseNodes, node.id)
+  const unchangedParent = hasUnchangedStoredParent(node, mapSelf, storedSelf)
   const hasValidStoredParent = Boolean(node.parentId && ownFromRecord(baseNodes, node.parentId))
   const linkedNode: ItemNode | ProceduralItemNode =
-    storedSelf && storedSelf.type === node.type && !hasValidStoredParent && storedSelf.parentId
+    storedSelf &&
+    storedSelf.type === node.type &&
+    unchangedParent &&
+    !hasValidStoredParent &&
+    storedSelf.parentId
       ? ({ ...node, parentId: storedSelf.parentId } as ItemNode | ProceduralItemNode)
       : node
   if (hasDisallowedHost(linkedNode, baseNodes)) return null
@@ -1051,7 +1073,7 @@ export function supportAwareItemHeightRange(
   if (!finiteContext) return null
   const mapSelf = byId.get(node.id)
   const storedSelf = ownFromRecord(nodes, node.id)
-  const unchangedParent = !mapSelf || node.parentId === mapSelf.parentId
+  const unchangedParent = hasUnchangedStoredParent(node, mapSelf, storedSelf)
   const hasValidStoredParent = Boolean(node.parentId && ownFromRecord(nodes, node.parentId))
   const linkedNode: ItemNode =
     mapSelf === node && storedSelf && storedSelf.type === 'item'
@@ -1244,7 +1266,7 @@ export function supportAwareProceduralHeightRange(
   if (!finiteContext) return null
   const mapSelf = byId.get(node.id)
   const storedSelf = ownFromRecord(nodes, node.id)
-  const unchangedParent = !mapSelf || node.parentId === mapSelf.parentId
+  const unchangedParent = hasUnchangedStoredParent(node, mapSelf, storedSelf)
   const hasValidStoredParent = Boolean(node.parentId && ownFromRecord(nodes, node.parentId))
   const linkedNode: ProceduralItemNode =
     mapSelf === node && storedSelf && storedSelf.type === 'procedural-item'
@@ -1389,7 +1411,7 @@ export function itemHosts(node: AnyNode, byId: Map<string, AnyNode>): Set<string
   const seen = new Set<string>([node.id])
   const mapSelf = byId.get(node.id)
   const self = ownFromRecord(nodes, node.id)
-  const unchangedParent = !mapSelf || node.parentId === mapSelf.parentId
+  const unchangedParent = hasUnchangedStoredParent(node, mapSelf, self)
   const parentId =
     node.parentId && ownFromRecord(nodes, node.parentId)
       ? node.parentId

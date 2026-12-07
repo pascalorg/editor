@@ -66,6 +66,7 @@ import {
   layoutIssuesFromScene,
   scriptItemBoundsInLevel,
   scriptItemToLevel,
+  wallFacesOn,
 } from './layout-clearance'
 
 function item(
@@ -6954,6 +6955,84 @@ describe('layout-clearance', () => {
       } as unknown as ItemNode)
       expect(shortOffsetCorners.length).toBe(8)
       expect(shortOffsetCorners.every((c) => c.every(Number.isFinite))).toBe(true)
+
+      // Detached candidate copy (`parentId: null`) passed to itemLevelPose / itemPlanAabbInLevel
+      // does not revert to stale `storedSelf.parentId`, and wallFacesOn clamps non-finite/negative thickness.
+      const detachedTrayCandidate: ItemNode = {
+        ...overhangingLowGrandchild,
+        parentId: null,
+        position: [4.2, 0, 3.1],
+        rotation: [0, 0, 0],
+      }
+      const hostById = new Map<string, AnyNode>([
+        [level.id, level],
+        [bookcaseHost.id, bookcaseHost],
+        [trayMid.id, trayMid],
+        [overhangingLowGrandchild.id, overhangingLowGrandchild],
+      ])
+      const detachedPose = itemLevelPose(detachedTrayCandidate, hostById)
+      expect(detachedPose?.position[0]).toBeCloseTo(4.2, 6)
+      expect(detachedPose?.position[2]).toBeCloseTo(3.1, 6)
+      const partialById = new Map<string, AnyNode>([[level.id, level]])
+      const fullNodesRecord: Record<string, AnyNode> = {
+        [level.id]: level,
+        [bookcaseHost.id]: bookcaseHost,
+        [trayMid.id]: trayMid,
+        [overhangingLowGrandchild.id]: overhangingLowGrandchild,
+      }
+      const detachedPartialMapPose = itemLevelPose(detachedTrayCandidate, partialById, {
+        nodes: fullNodesRecord,
+      })
+      expect(detachedPartialMapPose?.position[0]).toBeCloseTo(4.2, 6)
+      expect(detachedPartialMapPose?.position[2]).toBeCloseTo(3.1, 6)
+      const detachedTiltedAabb = itemPlanAabbInLevel(
+        { ...detachedTrayCandidate, rotation: [0.15, 0, 0] },
+        hostById,
+      )
+      expect(detachedTiltedAabb?.minX).toBeGreaterThan(4.0)
+      const detachedTiltedPartialMapAabb = itemPlanAabbInLevel(
+        { ...detachedTrayCandidate, rotation: [0.15, 0, 0] },
+        partialById,
+        { nodes: fullNodesRecord },
+      )
+      expect(detachedTiltedPartialMapAabb?.minX).toBeGreaterThan(4.0)
+
+      const nanThicknessWall = {
+        ...WallNode.parse({
+          id: 'wall_nan_thick',
+          parentId: level.id,
+          start: [0, 0],
+          end: [4, 0],
+        }),
+        thickness: Number.NaN,
+      } as unknown as AnyNode
+      const negThicknessWall = {
+        ...WallNode.parse({
+          id: 'wall_neg_thick',
+          parentId: level.id,
+          start: [0, 4],
+          end: [4, 4],
+        }),
+        thickness: -0.5,
+      } as unknown as AnyNode
+      const nanEndpointWall = {
+        ...WallNode.parse({
+          id: 'wall_nan_end',
+          parentId: level.id,
+          start: [0, 0],
+          end: [4, 0],
+        }),
+        end: [Number.NaN, 0],
+      } as unknown as AnyNode
+      const faces = wallFacesOn(
+        [level, nanThicknessWall, negThicknessWall, nanEndpointWall],
+        level.id,
+      )
+      expect(faces).toHaveLength(2)
+      expect(faces.every((f) => Number.isFinite(f.halfThickness) && f.halfThickness >= 0)).toBe(
+        true,
+      )
+      expect(faces[1]?.halfThickness).toBe(0)
     })
   })
 })

@@ -414,5 +414,106 @@ describe('ceiling cut review fixes (AK-D2 round 2)', () => {
         { shape: 'rect', center: [0.12, 0], size: [0.36, 0.1] },
       ]),
     ).not.toThrow()
+
+    // Bugbot #4820838624: Hinge tip starting inside a cut at u = 0 that exits the cut while still
+    // above the ceiling plane before ducking below yPlane prior to u = 1/256 is caught by
+    // bisectPlaneBoundary.
+    expect(() =>
+      parseRecipe({
+        version: 2,
+        name: 'Boundary Exit Tip',
+        description: 'Tip leaves cut just before dipping below the ceiling plane.',
+        classification: { category: 'lighting', functionTags: ['spot'], tags: ['hinge'] },
+        parameters: [{ id: 'u', label: 'U', default: 1, min: 1, max: 1, step: 1, unit: 'count' }],
+        constraints: [],
+        slots: [{ id: 'metal', label: 'Metal', finish: 'metal', color: '#cccccc' }],
+        mounting: { attachTo: 'ceiling', reference: 'ceil' },
+        surfaces: [{ id: 'ceil', label: 'Ceiling', position: [0, 0.2, 0], size: [0.6, 0.2] }],
+        cuts: [{ shape: 'rect', center: [-0.06445, 0], size: [0.0711, 0.2] }],
+        parts: [
+          {
+            id: 'trim',
+            label: 'Trim',
+            count: 1,
+            shapes: [
+              {
+                id: 'plate',
+                primitive: 'box',
+                slot: 'metal',
+                size: [0.6, 0.02, 0.2],
+                position: [0, 0.19, 0],
+              },
+            ],
+          },
+          {
+            id: 'arm',
+            label: 'Arm',
+            count: 1,
+            motion: { kind: 'hinge', axis: 'z', pivot: [0, 0, 0], angle: -Math.PI },
+            shapes: [
+              {
+                id: 'tip',
+                primitive: 'box',
+                slot: 'metal',
+                size: [0.002, 0.02, 0.02],
+                position: [-0.03, 0.1912, 0],
+              },
+            ],
+          },
+        ],
+      }),
+    ).toThrow('rises above the ceiling reference')
+
+    // Full-PR Carbon audit: warped spherical corner quads on roundedBox include their outward
+    // diagonal ridge when clipping above yPlane.
+    const makeRoundedCornerRidge = (cutDepthZ: number) => ({
+      version: 2,
+      name: 'Rounded Corner Ridge',
+      description: 'Spherical corner quad diagonal ridge rising into ceiling cut.',
+      classification: { category: 'lighting', functionTags: ['dome'], tags: ['rounded'] },
+      parameters: [{ id: 'u', label: 'U', default: 1, min: 1, max: 1, step: 1, unit: 'count' }],
+      constraints: [],
+      slots: [{ id: 'metal', label: 'Metal', finish: 'metal', color: '#cccccc' }],
+      mounting: { attachTo: 'ceiling', reference: 'ceil' },
+      surfaces: [{ id: 'ceil', label: 'Ceiling', position: [0, 0.5, 0], size: [1.2, 1.2] }],
+      cuts: [{ shape: 'rect', center: [0, 0], size: [0.6, cutDepthZ] }],
+      parts: [
+        {
+          id: 'trim',
+          label: 'Trim',
+          count: 1,
+          shapes: [
+            {
+              id: 'plate',
+              primitive: 'box',
+              slot: 'metal',
+              size: [1.2, 0.02, 1.2],
+              position: [0, 0.49, 0],
+            },
+          ],
+        },
+        {
+          id: 'dome',
+          label: 'Dome',
+          count: 1,
+          motion: { kind: 'slide', axis: 'y', distance: 0.03 },
+          shapes: [
+            {
+              id: 'orb_box',
+              primitive: 'roundedBox',
+              slot: 'metal',
+              size: [1.0, 1.0, 1.0],
+              radius: 0.5,
+              position: [0, 0, 0],
+              rotation: [-Math.PI / 2 + 0.225, 0, -0.255],
+            },
+          ],
+        },
+      ],
+    })
+    expect(() => parseRecipe(makeRoundedCornerRidge(0.08))).toThrow(
+      'rises above the ceiling reference',
+    )
+    expect(() => parseRecipe(makeRoundedCornerRidge(0.6))).not.toThrow()
   })
 })

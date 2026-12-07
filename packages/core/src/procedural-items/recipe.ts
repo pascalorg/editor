@@ -707,6 +707,9 @@ function shapeCutSliceHull(shape: EvaluatedShape): { points: Vec3[]; edges: [num
       }
     }
     const edges: [number, number][] = []
+    const pushEdge = (a: number | undefined, b: number | undefined) => {
+      if (a !== undefined && b !== undefined) edges.push([a, b])
+    }
     for (let ix = 0; ix < 6; ix++) {
       for (let iy = 0; iy < 6; iy++) {
         for (let iz = 0; iz < 6; iz++) {
@@ -718,8 +721,30 @@ function shapeCutSliceHull(shape: EvaluatedShape): { points: Vec3[]; edges: [num
             [ix, iy, iz + 1],
           ] as const) {
             if (nx >= 6 || ny >= 6 || nz >= 6) continue
-            const v = idxMap.get(nx * 36 + ny * 6 + nz)
-            if (v !== undefined) edges.push([u, v])
+            pushEdge(u, idxMap.get(nx * 36 + ny * 6 + nz))
+          }
+          // Include both diagonals of each boundary quad so warped spherical corner patches
+          // preserve their outward triangulation ridge when clipped against yPlane.
+          if ((iz === 0 || iz === 5) && ix < 5 && iy < 5) {
+            pushEdge(u, idxMap.get((ix + 1) * 36 + (iy + 1) * 6 + iz))
+            pushEdge(
+              idxMap.get((ix + 1) * 36 + iy * 6 + iz),
+              idxMap.get(ix * 36 + (iy + 1) * 6 + iz),
+            )
+          }
+          if ((iy === 0 || iy === 5) && ix < 5 && iz < 5) {
+            pushEdge(u, idxMap.get((ix + 1) * 36 + iy * 6 + (iz + 1)))
+            pushEdge(
+              idxMap.get((ix + 1) * 36 + iy * 6 + iz),
+              idxMap.get(ix * 36 + iy * 6 + (iz + 1)),
+            )
+          }
+          if ((ix === 0 || ix === 5) && iy < 5 && iz < 5) {
+            pushEdge(u, idxMap.get(ix * 36 + (iy + 1) * 6 + (iz + 1)))
+            pushEdge(
+              idxMap.get(ix * 36 + (iy + 1) * 6 + iz),
+              idxMap.get(ix * 36 + iy * 6 + (iz + 1)),
+            )
           }
         }
       }
@@ -2098,6 +2123,35 @@ export function evaluateRecipe(recipe: Recipe, values: Record<string, number> = 
         let prevU: number | null = null
         let prevCuts: number[] | null = null
         let handoffChecks = 0
+        const bisectPlaneBoundary = (
+          uAboveInit: number,
+          cutsAboveInit: readonly number[],
+          uBelowInit: number,
+          depth: number,
+        ) => {
+          if (depth >= 30) return
+          let uAbove = uAboveInit
+          let cutsAbove = cutsAboveInit
+          let uBelow = uBelowInit
+          for (let step = 0; step < 12; step++) {
+            if (++handoffChecks > 512) {
+              throw new Error(
+                `Motion envelope for ${shape.partId} rises above the ceiling reference`,
+              )
+            }
+            const uMid = 0.5 * (uAbove + uBelow)
+            const cutsMid = evalPoseAboveCuts(motionPose(motion, uMid))
+            if (cutsMid === null) {
+              uBelow = uMid
+            } else {
+              if (!sharesCut(cutsAbove, cutsMid)) {
+                verifyCutHandoff(uAbove, cutsAbove, uMid, cutsMid, depth + 1)
+              }
+              uAbove = uMid
+              cutsAbove = cutsMid
+            }
+          }
+        }
         const verifyCutHandoff = (
           uA: number,
           cutsA: readonly number[],
@@ -2105,12 +2159,16 @@ export function evaluateRecipe(recipe: Recipe, values: Record<string, number> = 
           cutsB: readonly number[],
           depth: number,
         ) => {
-          if (++handoffChecks > 256) {
+          if (++handoffChecks > 512) {
             throw new Error(`Motion envelope for ${shape.partId} rises above the ceiling reference`)
           }
           const uMid = 0.5 * (uA + uB)
           const cutsMid = evalPoseAboveCuts(motionPose(motion, uMid))
-          if (cutsMid === null) return
+          if (cutsMid === null) {
+            bisectPlaneBoundary(uA, cutsA, uMid, depth + 1)
+            bisectPlaneBoundary(uB, cutsB, uMid, depth + 1)
+            return
+          }
           if (!sharesCut(cutsA, cutsMid)) {
             if (depth >= 30) {
               throw new Error(
@@ -2132,9 +2190,19 @@ export function evaluateRecipe(recipe: Recipe, values: Record<string, number> = 
           const validCuts = evalPoseAboveCuts(motionPose(motion, u))
           if (validCuts !== null) {
             sawAbove = true
-            if (prevU !== null && prevCuts !== null && !sharesCut(prevCuts, validCuts)) {
-              verifyCutHandoff(prevU, prevCuts, u, validCuts, 0)
+            if (prevU !== null) {
+              handoffChecks = 0
+              if (prevCuts !== null) {
+                if (!sharesCut(prevCuts, validCuts)) {
+                  verifyCutHandoff(prevU, prevCuts, u, validCuts, 0)
+                }
+              } else {
+                bisectPlaneBoundary(u, validCuts, prevU, 0)
+              }
             }
+          } else if (prevU !== null && prevCuts !== null) {
+            handoffChecks = 0
+            bisectPlaneBoundary(prevU, prevCuts, u, 0)
           }
           prevU = u
           prevCuts = validCuts
