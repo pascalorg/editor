@@ -15581,6 +15581,16 @@ msgstr "工作间"
 msgid "editor.sceneData.pending"
 msgstr "项目仍在加载中。加载完成前暂停编辑。"
 
+# Source-Hash: a1a6358debea1b58
+# Review: required
+# AI-Provider: claude-code
+# AI-Model: claude-opus-5-5
+# English: "Some objects could not be upgraded. They are hidden and kept in the file."
+#: packages/editor/src/components/editor/scene-upgrade-notice.tsx
+#, fuzzy
+msgid "editor.sceneUpgradeNotice.objectsKept"
+msgstr "部分对象无法升级。它们已被隐藏并保留在文件中。"
+
 # Source-Hash: de08a723510c9449
 # Review: required
 # AI-Provider: claude-code

@@ -11227,6 +11227,16 @@ msgstr "Мастерская"
 msgid "editor.sceneData.pending"
 msgstr "Проект ещё загружается. Редактирование приостановлено до окончания загрузки."
 
+# Source-Hash: a1a6358debea1b58
+# Review: required
+# AI-Provider: claude-code
+# AI-Model: claude-opus-5-5
+# English: "Some objects could not be upgraded. They are hidden and kept in the file."
+#: packages/editor/src/components/editor/scene-upgrade-notice.tsx
+#, fuzzy
+msgid "editor.sceneUpgradeNotice.objectsKept"
+msgstr "Некоторые объекты не удалось обновить. Они скрыты и сохранены в файле."
+
 # Source-Hash: de08a723510c9449
 # Review: required
 # AI-Provider: cursor-agent

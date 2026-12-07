@@ -15581,6 +15581,16 @@ msgstr "Taller"
 msgid "editor.sceneData.pending"
 msgstr "Todavía se está cargando el proyecto. La edición está en pausa hasta que termine."
 
+# Source-Hash: a1a6358debea1b58
+# Review: required
+# AI-Provider: claude-code
+# AI-Model: claude-opus-5-5
+# English: "Some objects could not be upgraded. They are hidden and kept in the file."
+#: packages/editor/src/components/editor/scene-upgrade-notice.tsx
+#, fuzzy
+msgid "editor.sceneUpgradeNotice.objectsKept"
+msgstr "Algunos objetos no se pudieron actualizar. Están ocultos y se conservan en el archivo."
+
 # Source-Hash: de08a723510c9449
 # Review: required
 # AI-Provider: claude-code

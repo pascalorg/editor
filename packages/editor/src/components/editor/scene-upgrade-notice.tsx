@@ -1,10 +1,11 @@
 'use client'
 
-import { useScene } from '@pascal-app/core'
+import { usePascalI18n, useScene } from '@pascal-app/core'
 import { NewerSceneVersionError } from '@pascal-app/core/scene-migrations'
 import { SceneLoadFailed } from '@pascal-app/viewer/ui'
 
 export function SceneUpgradeNotice() {
+  const i18n = usePascalI18n()
   const held = useScene((state) => state.quarantine)
   if (!held || Object.keys(held.nodes).length === 0) return null
   return (
@@ -12,7 +13,10 @@ export function SceneUpgradeNotice() {
       className="pointer-events-auto absolute left-1/2 top-16 z-40 max-w-md -translate-x-1/2 rounded-xl bg-amber-50 px-4 py-3 text-sm text-amber-950 shadow"
       role="status"
     >
-      Some objects could not be upgraded. They are hidden and kept in the file.
+      {i18n._({
+        id: 'editor.sceneUpgradeNotice.objectsKept',
+        message: 'Some objects could not be upgraded. They are hidden and kept in the file.',
+      })}
     </div>
   )
 }
