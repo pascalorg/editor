@@ -1686,6 +1686,30 @@ export const CustomCameraControls = ({
     )
     return true
   }
+  // The pose to return to once isolation ends, taken before the first framing
+  // moves the camera: from the effect, or from the frame loop when the
+  // controls were still mounting then.
+  const keepPaintIsolationRestore = (control: CameraControlsImpl) => {
+    if (!paintIsolationRestore.current) {
+      const returning = paintIsolationReturning.current
+      if (returning) {
+        paintIsolationRestore.current = returning
+      } else {
+        // One moment for all three: the live pose and the live zoom.
+        const position = new Vector3()
+        const target = new Vector3()
+        control.getPosition(position, false)
+        control.getTarget(target, false)
+        paintIsolationRestore.current = {
+          position,
+          target,
+          zoom: control.camera.zoom,
+          orthographic: isOrthographicCamera(control.camera),
+        }
+      }
+    }
+    paintIsolationReturning.current = null
+  }
   // The isolated object the framing still waits for, retried each frame.
   const paintIsolationFramePending = useRef<AnyNodeId | null>(null)
   useFrame(() => {
@@ -1693,12 +1717,12 @@ export const CustomCameraControls = ({
     if (!targetId) return
     const control = controls.current
     if (!control) return
-    if (
-      isFirstPersonMode ||
-      usePaintIsolation.getState().targetId !== targetId ||
-      framePaintIsolation(control, targetId)
-    )
+    if (isFirstPersonMode || usePaintIsolation.getState().targetId !== targetId) {
       paintIsolationFramePending.current = null
+      return
+    }
+    keepPaintIsolationRestore(control)
+    if (framePaintIsolation(control, targetId)) paintIsolationFramePending.current = null
   })
   // A projection switch mounts a new camera, at its default pose, and a new
   // controls instance: an isolated object is framed again on it.
@@ -1734,25 +1758,7 @@ export const CustomCameraControls = ({
       paintIsolationFramePending.current = paintIsolationTarget
       return
     }
-    if (!paintIsolationRestore.current) {
-      const returning = paintIsolationReturning.current
-      if (returning) {
-        paintIsolationRestore.current = returning
-      } else {
-        // One moment for all three: the live pose and the live zoom.
-        const position = new Vector3()
-        const target = new Vector3()
-        control.getPosition(position, false)
-        control.getTarget(target, false)
-        paintIsolationRestore.current = {
-          position,
-          target,
-          zoom: control.camera.zoom,
-          orthographic: isOrthographicCamera(control.camera),
-        }
-      }
-    }
-    paintIsolationReturning.current = null
+    keepPaintIsolationRestore(control)
     // Not there yet (still mounting, or a model still loading its meshes):
     // framed from the frame loop once it is.
     paintIsolationFramePending.current = framePaintIsolation(control, paintIsolationTarget)

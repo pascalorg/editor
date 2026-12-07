@@ -289,7 +289,7 @@ export function paintIsolationBounds(
   const sin = Math.sin(-yaw)
   const local = new Box3()
   object.updateWorldMatrix(true, true)
-  object.traverse((child) => {
+  const addMesh = (child: Object3D) => {
     const mesh = child as Mesh
     if (!mesh.isMesh || !mesh.geometry) return
     if (!mesh.geometry.boundingBox) mesh.geometry.computeBoundingBox()
@@ -308,7 +308,17 @@ export function paintIsolationBounds(
         new Vector3(corner.x * cos + corner.z * sin, corner.y, -corner.x * sin + corner.z * cos),
       )
     }
-  })
+  }
+  // Only what draws: a hidden helper, collider or alternate part (a joint
+  // tree's idle split) must not pull the camera back. The object's own flag is
+  // left out: it may be hidden by its level while being isolated.
+  const addVisible = (node: Object3D) => {
+    addMesh(node)
+    for (const child of node.children) if (child.visible) addVisible(child)
+  }
+  addVisible(object)
+  // Nothing drawn yet: frame on every mesh rather than not at all.
+  if (local.isEmpty()) object.traverse(addMesh)
   if (local.isEmpty()) return null
   const c = local.getCenter(new Vector3())
   const size = local.getSize(new Vector3())

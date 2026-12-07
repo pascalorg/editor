@@ -30,6 +30,7 @@ import {
   isolatedPaintScopes,
   paintIsolationAllowsFloorRegion,
   paintIsolationBoundaryChanged,
+  paintIsolationBounds,
   paintIsolationRestoreZoom,
   usePaintIsolation,
   withinPaintIsolation,
@@ -454,5 +455,28 @@ describe('the zoom put back when isolation ends', () => {
     const orthographic = new OrthographicCamera()
     orthographic.zoom = 12
     expect(paintIsolationRestoreZoom({ zoom: 1, orthographic: false }, orthographic)).toBeNull()
+  })
+})
+
+describe('isolation framing bounds', () => {
+  test('a hidden helper under the object does not widen the frame', () => {
+    const object = new Group()
+    object.add(new Mesh(new BoxGeometry(1, 1, 1)))
+    const helper = new Group()
+    helper.visible = false
+    helper.add(new Mesh(new BoxGeometry(10, 10, 10)))
+    object.add(helper)
+    const bounds = paintIsolationBounds(object, 0)
+    expect(bounds?.size.x).toBeCloseTo(1)
+    expect(bounds?.size.y).toBeCloseTo(1)
+  })
+
+  test('an object hidden itself, or with nothing drawn, still frames', () => {
+    const object = new Group()
+    object.visible = false
+    const hidden = new Mesh(new BoxGeometry(2, 2, 2))
+    hidden.visible = false
+    object.add(hidden)
+    expect(paintIsolationBounds(object, 0)?.size.x).toBeCloseTo(2)
   })
 })
