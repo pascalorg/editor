@@ -1,6 +1,6 @@
 import { expect, test } from 'bun:test'
 import { reconcileSceneStructure } from '../lib/structure-reconcile'
-import { type AnyNode, generateId, SlabNode, WallNode } from '../schema'
+import { type AnyNode, generateId, ItemNode, SlabNode, WallNode, ZoneNode } from '../schema'
 import { building, level, ROOM, scene } from './__fixtures__/verify-scene-cases'
 import { applySceneChanges } from './apply-changes'
 import { createRoom } from './create-room'
@@ -136,4 +136,131 @@ test('create_room returns its native floor id and flags an existing coplanar hou
     zoneIds: [result.zoneId],
   })
   expect(result.warnings).toContainEqual(expect.objectContaining({ type: 'slab_floor_overlap' }))
+})
+
+test('a coplanar slab wholly inside another slab hosted cutter opening reports no slab_floor_overlap', () => {
+  const host = SlabNode.parse({
+    id: 'slab_host_opening',
+    parentId: 'level_0',
+    elevation: 0.2,
+    polygon: [
+      [0, 0],
+      [6, 0],
+      [6, 6],
+      [0, 6],
+    ],
+  })
+  const cutter = ItemNode.parse({
+    id: 'item_hosted_opening',
+    parentId: host.id,
+    position: [3, 0, 3],
+    asset: {
+      id: 'opening-cutter',
+      category: 'test',
+      name: 'Hosted Opening',
+      thumbnail: '',
+      src: 'https://example.invalid/opening.glb',
+      dimensions: [2, 1, 2],
+    },
+    source: {
+      kind: 'script',
+      script: 'a'.repeat(64),
+      artifact: 'b'.repeat(64),
+      manifest: {
+        bounds: { min: [-1, -0.5, -1], max: [1, 0.5, 1] },
+        triangles: 12,
+        cutters: [
+          {
+            host: 'mounted',
+            polygon: [
+              [-1, -1],
+              [1, -1],
+              [1, 1],
+              [-1, 1],
+            ],
+            minY: -0.5,
+            maxY: 0.5,
+          },
+        ],
+      },
+    },
+  })
+  const inner = SlabNode.parse({
+    id: 'slab_inside_opening',
+    parentId: 'level_0',
+    elevation: 0.2,
+    polygon: [
+      [2.5, 2.5],
+      [3.5, 2.5],
+      [3.5, 3.5],
+      [2.5, 3.5],
+    ],
+  })
+  const graph = scene(building(), level('level_0', 0), host, cutter, inner)
+  expect(issues(graph.nodes as never).filter((i) => i.type === 'slab_floor_overlap')).toEqual([])
+})
+
+test('a floor-disabled room inside another slab hosted cutter opening reports no room_floor_replaced', () => {
+  const host = SlabNode.parse({
+    id: 'slab_host_room_opening',
+    parentId: 'level_0',
+    elevation: 0.15,
+    polygon: [
+      [0, 0],
+      [6, 0],
+      [6, 6],
+      [0, 6],
+    ],
+  })
+  const cutter = ItemNode.parse({
+    id: 'item_hosted_room_opening',
+    parentId: host.id,
+    position: [3, 0, 3],
+    asset: {
+      id: 'opening-cutter-room',
+      category: 'test',
+      name: 'Hosted Opening',
+      thumbnail: '',
+      src: 'https://example.invalid/opening-room.glb',
+      dimensions: [2, 1, 2],
+    },
+    source: {
+      kind: 'script',
+      script: 'a'.repeat(64),
+      artifact: 'b'.repeat(64),
+      manifest: {
+        bounds: { min: [-1, -0.5, -1], max: [1, 0.5, 1] },
+        triangles: 12,
+        cutters: [
+          {
+            host: 'mounted',
+            polygon: [
+              [-1, -1],
+              [1, -1],
+              [1, 1],
+              [-1, 1],
+            ],
+            minY: -0.5,
+            maxY: 0.5,
+          },
+        ],
+      },
+    },
+  })
+  const room = ZoneNode.parse({
+    id: 'zone_open_courtyard',
+    parentId: 'level_0',
+    name: 'Courtyard',
+    spaceRole: 'room',
+    hasFloor: false,
+    enclosureStatus: 'open',
+    polygon: [
+      [2.5, 2.5],
+      [3.5, 2.5],
+      [3.5, 3.5],
+      [2.5, 3.5],
+    ],
+  })
+  const graph = scene(building(), level('level_0', 0), host, cutter, room)
+  expect(issues(graph.nodes as never).filter((i) => i.type === 'room_floor_replaced')).toEqual([])
 })

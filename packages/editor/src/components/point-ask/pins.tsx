@@ -2,7 +2,7 @@
 
 import { emitter, sceneRegistry } from '@pascal-app/core'
 import { useViewer } from '@pascal-app/viewer'
-import { type PointerEvent, useEffect, useRef, useState } from 'react'
+import { type PointerEvent, useEffect, useId, useRef, useState } from 'react'
 import { Vector3 } from 'three'
 import {
   CARD_AUTO_MS,
@@ -485,6 +485,7 @@ function PinView({
   }, [model?.state, askId, model?.targetIds, persistent, viewport])
 
   const hovering = useRef(false)
+  const descriptionId = useId()
 
   // A settled pin retires 8 s after it was last in the person's way, with a short fade.
   useEffect(() => {
@@ -557,6 +558,9 @@ function PinView({
         {overHere}
       </button>
       <div
+        aria-describedby={
+          persistent && model.text && model.text !== pin.label ? descriptionId : undefined
+        }
         aria-expanded={cardOpen}
         aria-label={pin.label}
         className={`pa-pin ${model.state === 'sent' ? 'queued' : model.state}`}
@@ -643,6 +647,11 @@ function PinView({
         }
       >
         {PIN_SVG}
+        {persistent && model.text && model.text !== pin.label ? (
+          <span className="pa-sr" id={descriptionId}>
+            {model.text}
+          </span>
+        ) : null}
         {persistent && !cardOpen ? (
           <span aria-hidden className="pa-pin-preview">
             <span className="pa-pin-summary">

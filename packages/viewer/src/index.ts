@@ -630,8 +630,10 @@ export {
 export {
   getWallFaceBaseAt,
   getWallFinishData,
+  getWallFinishPaletteKey,
   getWallFinishRefs,
   type WallFinishGeometryData,
+  type WallUnderpinningPalette,
 } from './systems/wall/wall-finish-data'
 export {
   getMaterialsForWall,

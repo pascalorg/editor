@@ -68,6 +68,7 @@ export const POINT_ASK_CSS = `
 .pa-pin[data-preview-below] .pa-pin-preview{top:32px;bottom:auto}
 .pa-pin[data-preview-left] .pa-pin-preview{left:auto;right:36px}
 .pa-pin-summary:not(:empty){display:block;font-size:10px;font-weight:600;line-height:1.6;color:var(--pa-accent);overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+.pa-sr{position:absolute;width:1px;height:1px;padding:0;margin:-1px;overflow:hidden;clip:rect(0,0,0,0);white-space:nowrap;border:0}
 .pa-pin-link{position:absolute;left:0;top:0;width:1px;height:1px;overflow:visible;pointer-events:none}
 .pa-pin-link line{stroke:var(--pa-accent);stroke-width:1;opacity:.5}
 .pa-pin-link circle{fill:var(--pa-accent);stroke:var(--pa-ink);stroke-width:1}

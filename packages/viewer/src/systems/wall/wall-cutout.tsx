@@ -10,7 +10,7 @@ import {
   type WallCutoutViewerStore,
   wallHiddenFromFacing,
 } from './wall-cutout-cache'
-import { getWallFinishRefs } from './wall-finish-data'
+import { getWallFinishData, getWallFinishRefs } from './wall-finish-data'
 import {
   getMaterialsForWall,
   getSelectionHighlightMaterials,
@@ -66,6 +66,7 @@ export function wallsForCapture(
     if (!wallMesh) return
     const wallNode = useScene.getState().nodes[wallId as AnyNodeId] as WallNode | undefined
     if (wallNode?.type !== 'wall') return
+    const finishData = getWallFinishData(wallMesh.geometry)
     const mats = materialResolver(
       wallNode,
       viewer.shading,
@@ -73,7 +74,8 @@ export function wallsForCapture(
       viewer.colorPreset,
       viewer.sceneTheme,
       useScene.getState().materials,
-      getWallFinishRefs(wallMesh.geometry),
+      finishData?.refs ?? getWallFinishRefs(wallMesh.geometry),
+      finishData?.underpinning,
     )
     const current = wallMesh.material as Material | Material[]
     snapshot.set(wallMesh, current)

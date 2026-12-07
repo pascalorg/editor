@@ -42,6 +42,7 @@ import {
   resolveSlotDefaultRef,
   resolveSurfaceColor,
 } from '../../lib/materials'
+import type { WallUnderpinningPalette } from './wall-finish-data'
 
 type SceneMaterials = Record<SceneMaterialId, SceneMaterial> | undefined
 
@@ -83,6 +84,7 @@ export type WallMaterialsResolver = (
   sceneTheme?: string,
   sceneMaterials?: SceneMaterials,
   finishRefs?: readonly string[],
+  underpinning?: WallUnderpinningPalette,
 ) => WallMaterials
 
 const wallMaterialCache = new Map<string, WallMaterials>()
@@ -90,14 +92,7 @@ const structureMaterials = new Map<ExposedStructure, Material>()
 
 registerMaterialCacheCleanup(() => {
   for (const entry of wallMaterialCache.values()) {
-    disposeOwnedMaterials([
-      ...(entry.ownedVisible ? [entry.ownedVisible] : []),
-      entry.invisible,
-      entry.translucent,
-      entry.deleteVisible,
-      entry.deleteInvisible,
-      entry.deleteTranslucent,
-    ])
+    disposeWallMaterials(entry)
   }
   wallMaterialCache.clear()
   for (const material of structureMaterials.values()) {
@@ -454,16 +449,31 @@ function mapWallMaterialArray(
   return materials.map(iteratee) as WallMaterialArray
 }
 
-function disposeOwnedMaterials(materials: WallMaterialArray[]) {
+function disposeWallMaterials(entry: WallMaterials) {
   const owned = new Set<Material>()
-  materials.forEach((entry) => {
-    entry.forEach((material) => {
+  for (const group of [
+    entry.invisible,
+    entry.translucent,
+    entry.deleteVisible,
+    entry.deleteInvisible,
+    entry.deleteTranslucent,
+  ]) {
+    for (const material of group) {
       owned.add(material)
-    })
-  })
-  owned.forEach((material) => {
+    }
+  }
+  // Below-base underpinning reuses shared `visible` materials in `invisible`
+  // and `translucent`; never dispose a shared visible material on eviction.
+  const sharedVisible = new Set(entry.visible)
+  for (const material of owned) {
+    if (sharedVisible.has(material)) owned.delete(material)
+  }
+  for (const material of entry.ownedVisible ?? []) {
+    owned.add(material)
+  }
+  for (const material of owned) {
     material.dispose()
-  })
+  }
 }
 
 export function getWallMaterialHash(
@@ -472,6 +482,7 @@ export function getWallMaterialHash(
   sceneMaterials?: SceneMaterials,
   finishRefs: readonly string[] = [],
   overrideHash?: string,
+  underpinning?: WallUnderpinningPalette,
 ): string {
   return JSON.stringify({
     shading,
@@ -479,13 +490,15 @@ export function getWallMaterialHash(
     a: wallFaceMaterialSignature(wallNode, 'a', sceneMaterials),
     b: wallFaceMaterialSignature(wallNode, 'b', sceneMaterials),
     finishes: finishRefs.map((ref) => refMaterialSignature(ref, sceneMaterials)),
+    ...(underpinning ? { underpinning } : {}),
   })
 }
 
 /**
  * A wall's material palette: 0 caps/edges (themed role), 1 face a, 2 face b,
  * then one entry per `finishRefs` — the region and room finishes the built
- * geometry's groups point at (`getWallFinishRefs(mesh.geometry)`).
+ * geometry's groups point at (`getWallFinishRefs(mesh.geometry)`), followed by
+ * opaque underpinning reuse slots when the wall carries an underpinning skirt.
  */
 export function getMaterialsForWall(
   wallNode: WallNode,
@@ -495,17 +508,26 @@ export function getMaterialsForWall(
   sceneTheme?: string,
   sceneMaterials?: SceneMaterials,
   finishRefs: readonly string[] = [],
+  underpinning?: WallUnderpinningPalette,
   override?: WallMaterialOverride,
 ): WallMaterials {
   const cacheKey = `${wallNode.id}-${shading}-${textures}-${colorPreset}-${sceneTheme ?? 'base'}`
   const materialHash = textures
-    ? getWallMaterialHash(wallNode, shading, sceneMaterials, finishRefs, override?.hash)
+    ? getWallMaterialHash(
+        wallNode,
+        shading,
+        sceneMaterials,
+        finishRefs,
+        override?.hash,
+        underpinning,
+      )
     : JSON.stringify({
         textures,
         colorPreset,
         sceneTheme,
         wallType: wallNode.wallType ?? 'standard',
         finishes: finishRefs.length,
+        ...(underpinning ? { underpinning } : {}),
       })
 
   const existing = wallMaterialCache.get(cacheKey)
@@ -514,14 +536,7 @@ export function getMaterialsForWall(
   }
 
   if (existing) {
-    disposeOwnedMaterials([
-      ...(existing.ownedVisible ? [existing.ownedVisible] : []),
-      existing.invisible,
-      existing.translucent,
-      existing.deleteVisible,
-      existing.deleteInvisible,
-      existing.deleteTranslucent,
-    ])
+    disposeWallMaterials(existing)
   }
 
   const wallRoleMaterial = createSurfaceRoleMaterial('wall', colorPreset, undefined, sceneTheme)
@@ -531,7 +546,7 @@ export function getMaterialsForWall(
   // fields → declared slot default, parity with the retired DEFAULT_WALL_MATERIAL).
   // Textures-off collapses every face to the themed wall role (the guaranteed
   // escape hatch). The edge/cap slot (index 0) stays role-based.
-  const visible: WallMaterialArray = resolvedOverride
+  const baseVisible: WallMaterialArray = resolvedOverride
     ? resolvedOverride.visible
     : textures
       ? [
@@ -561,12 +576,23 @@ export function getMaterialsForWall(
       textures ? resolveRefColor(ref, sceneMaterials, wallRoleColor) : wallRoleColor,
     ),
   ]
-  const invisible: WallMaterialArray = paletteColors.map((color) =>
-    createInvisibleWallMaterial(color, variantShading),
+  const opaqueSet = new Set(underpinning?.opaqueIndices ?? [])
+  const baseInvisible: WallMaterialArray = paletteColors.map((color, index) =>
+    opaqueSet.has(index)
+      ? (baseVisible[index] ?? baseVisible[0]!)
+      : createInvisibleWallMaterial(color, variantShading),
   )
-  const translucent: WallMaterialArray = paletteColors.map((color) =>
-    createTranslucentWallMaterial(color, variantShading),
+  const baseTranslucent: WallMaterialArray = paletteColors.map((color, index) =>
+    opaqueSet.has(index)
+      ? (baseVisible[index] ?? baseVisible[0]!)
+      : createTranslucentWallMaterial(color, variantShading),
   )
+  const underpinningMaterials = underpinning
+    ? underpinning.sources.map((src) => baseVisible[src] ?? baseVisible[0]!)
+    : []
+  const visible: WallMaterialArray = [...baseVisible, ...underpinningMaterials]
+  const invisible: WallMaterialArray = [...baseInvisible, ...underpinningMaterials]
+  const translucent: WallMaterialArray = [...baseTranslucent, ...underpinningMaterials]
 
   const deleteVisible = mapWallMaterialArray(visible, (material) =>
     createHighlightedWallMaterial(material, 'delete'),
@@ -601,6 +627,7 @@ export function getVisibleWallMaterials(
   sceneTheme?: string,
   sceneMaterials?: SceneMaterials,
   finishRefs: readonly string[] = [],
+  underpinning?: WallUnderpinningPalette,
 ): WallMaterialArray {
   return getMaterialsForWall(
     wallNode,
@@ -610,5 +637,6 @@ export function getVisibleWallMaterials(
     sceneTheme,
     sceneMaterials,
     finishRefs,
+    underpinning,
   ).visible
 }

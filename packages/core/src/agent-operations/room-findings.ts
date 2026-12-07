@@ -1,4 +1,4 @@
-import { liftedManualSlab } from '../lib/floor-construction-lift'
+import { resolveGroundSlab } from '../lib/ground-read'
 import { area, intersection, type Polygon, type Ring, union } from '../lib/polygon-boolean'
 import { polygonInteriorPoint } from '../lib/polygon-label'
 import { roomDrawnFloor } from '../lib/room-drawn-floor'
@@ -121,7 +121,8 @@ export function slabFloorOverlaps(
   if (slabs.length < 2) return []
   const surfaces = slabs
     .filter((slab) => slab.visible !== false && !slab.recessed && slab.polygon.length >= 3)
-    .map((slab) => liftedManualSlab(nodes, slab))
+    .map((slab) => resolveGroundSlab(slab, nodes))
+    .filter((slab) => slab.polygon.length >= 3)
     .map((slab) => ({
       slab,
       shape: shapeOf(slab.polygon, slab.holes),
@@ -275,17 +276,23 @@ export function roomFindings(
       !roomDrawnFloor(nodes, zone.id)
     ) {
       const expectedTop = zone.floor?.elevation ?? DEFAULT_SLAB_ELEVATION
-      const drawn = slabs.filter(
-        (slab) =>
-          Math.abs(liftedManualSlab(nodes, slab).elevation - expectedTop) <= 0.01 &&
-          slab.support !== 'open' &&
-          !slab.plateRole &&
-          !slab.autoFromWalls &&
-          !slab.boundary &&
-          slab.visible !== false &&
-          !slab.recessed &&
-          covered(zoneShapes[index]!, [shapeOf(slab.polygon, slab.holes)]) >= HALF,
-      )
+      const drawn = slabs.filter((rawSlab) => {
+        if (
+          rawSlab.support === 'open' ||
+          rawSlab.plateRole ||
+          rawSlab.autoFromWalls ||
+          rawSlab.boundary ||
+          rawSlab.visible === false ||
+          rawSlab.recessed
+        )
+          return false
+        const slab = resolveGroundSlab(rawSlab, nodes)
+        return (
+          slab.polygon.length >= 3 &&
+          Math.abs(slab.elevation - expectedTop) <= 0.01 &&
+          covered(zoneShapes[index]!, [shapeOf(slab.polygon, slab.holes)]) >= HALF
+        )
+      })
       if (drawn.length)
         issues.push({
           type: 'room_floor_replaced',

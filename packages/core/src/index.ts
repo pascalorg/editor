@@ -659,6 +659,7 @@ export {
   type PlateLevelContext,
   type PlateSideInterval,
   type PlateSideRole,
+  type PlateSideUnderpinning,
   type PlateSurfacePartition,
   type PlateTopCell,
   parseRoomFinishRole,
@@ -671,10 +672,14 @@ export {
 } from './lib/plate-surface'
 export {
   hasPointAskHandler,
+  hasPointAskSaveHandler,
   type PointAskHandler,
   registerPointAskHandler,
+  registerPointAskSaveHandler,
   submitPointAsk,
+  submitPointAskSave,
   useHasPointAskHandler,
+  useHasPointAskSaveHandler,
 } from './lib/point-ask'
 export {
   area,

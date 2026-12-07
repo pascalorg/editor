@@ -883,4 +883,63 @@ describe('point-ask tool-mode exclusivity', () => {
     expect(useEditor.getState().mode).toBe('build')
     expect(useEditor.getState().tool).toBe('wall')
   })
+
+  test('preserves typed bubble draft across tool switches and clears it once sent', async () => {
+    const { context, childNode } = makeFloorplanFixture({
+      left: 0,
+      top: 0,
+      width: 800,
+      height: 600,
+    })
+    useEditor.setState({ viewLayouts: { ...initialEditor.viewLayouts, edit: sceneLayout('2d') } })
+    setEditorThreeContext(null)
+    setEditorFloorplanContext(context)
+
+    stopSession = startPointAskSession({ freeClick: true, enrichedRegions: false })
+    expect(enterPointMode(true)).toBe(true)
+
+    dispatchPointer('pointerdown', childNode, 400, 300)
+    dispatchPointer('pointerup', childNode, 400, 300)
+    expect(usePointAsk.getState().bubble?.targets.map((t) => t.id)).toEqual([zone.id])
+    usePointAsk.getState().patchBubble({ draft: 'Raise this wall to 3.2m' })
+
+    // Switching out to Select, then Delete, then Measurement must not discard the draft.
+    useEditor.getState().armToolMode({ mode: 'select' })
+    expect(usePointAsk.getState().active).toBe(false)
+    expect(usePointAsk.getState().drafts[zone.id]).toBe('Raise this wall to 3.2m')
+
+    useEditor.getState().armToolMode({ mode: 'delete' })
+    useEditor.getState().armToolMode({ mode: 'build', tool: 'measurement' })
+    expect(usePointAsk.getState().drafts[zone.id]).toBe('Raise this wall to 3.2m')
+
+    // Re-entering Comment mode and clicking the same target restores the saved draft.
+    expect(enterPointMode(true)).toBe(true)
+    dispatchPointer('pointerdown', childNode, 400, 300)
+    dispatchPointer('pointerup', childNode, 400, 300)
+    expect(usePointAsk.getState().bubble?.draft).toBe('Raise this wall to 3.2m')
+
+    // Sending clears the draft so reopening the same target later starts clean.
+    await sendBubble('Raise this wall to 3.2m', { x: 0, y: 0, width: 100, height: 40 })
+    expect(usePointAsk.getState().drafts[zone.id]).toBeUndefined()
+  })
+
+  test('Capture mode leaves Comment mode and restores the suspended build tool', () => {
+    const camera = new PerspectiveCamera(60, 800 / 600, 0.1, 100)
+    camera.position.set(0, 1.5, 6)
+    camera.lookAt(0, 1.5, 0)
+    camera.updateMatrixWorld(true)
+    const canvas = makeCanvas({ left: 0, top: 0, width: 800, height: 600 })
+    setEditorThreeContext({ camera, raycaster: new Raycaster(), domElement: canvas })
+    setEditorFloorplanContext(null)
+
+    stopSession = startPointAskSession({ freeClick: true, enrichedRegions: false })
+    useEditor.getState().armToolMode({ mode: 'build', tool: 'wall' })
+    expect(enterPointMode(true)).toBe(true)
+    expect(useEditor.getState().mode).toBe('select')
+
+    useEditor.setState({ isCaptureMode: true })
+    expect(usePointAsk.getState().active).toBe(false)
+    expect(useEditor.getState().mode).toBe('build')
+    expect(useEditor.getState().tool).toBe('wall')
+  })
 })

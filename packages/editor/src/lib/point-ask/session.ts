@@ -14,6 +14,7 @@ import {
   type SceneSnapshot,
   sceneRegistry,
   submitPointAsk,
+  submitPointAskSave,
   subscribeSceneCommits,
   subscribeScenePreview,
   useScene,
@@ -24,11 +25,13 @@ import { cameraPoseStore, useFollowPascal } from '@pascal-app/viewer/ui'
 import {
   type Camera,
   Matrix3,
+  Matrix4,
   type Object3D,
   type PerspectiveCamera,
   Raycaster,
   Vector2,
   Vector3,
+  Vector4,
 } from 'three'
 import { getEditorFloorplanContext } from '../../components/editor/floorplan-context-bridge'
 import {
@@ -45,6 +48,7 @@ import {
   type PointBubble,
   type PointHit,
   type PointHover,
+  pointAskDraftKey,
   usePointAsk,
   type WorldBox,
 } from '../../store/use-point-ask'
@@ -314,6 +318,10 @@ export function leavePointMode(options?: { restoreTool?: boolean }) {
   if (!state.active) return
   endCompare()
   if (state.bubble) {
+    state.rememberDraft(
+      pointAskDraftKey(state.bubble.targets, state.bubble.area),
+      state.bubble.draft,
+    )
     cancelCrop(state.bubble.capturedAt)
     downCrops.delete(state.bubble.capturedAt)
     regionFootprintBuilders.delete(state.bubble.capturedAt)
@@ -375,7 +383,7 @@ function openBubble(
   // Asking for more starts from an empty field; the words just sent are not a draft to come back to.
   const draft = changesAsk
     ? ''
-    : (state.bubble?.draft ?? state.drafts[targets[0]?.id ?? area?.ids.join() ?? ''] ?? '')
+    : (state.bubble?.draft ?? state.drafts[pointAskDraftKey(targets, area)] ?? '')
   const surface = extra?.viewport ?? preferredPointViewport() ?? '3d'
   const frame = viewportRect(surface) ?? canvasRect(surface)
   const crop = down?.crop
@@ -527,7 +535,7 @@ export function closeBubble(kind: 'send' | 'dismiss' = 'dismiss') {
   // Words that were not sent are kept for the next time the same element is pointed at.
   if (kind === 'dismiss') {
     cancelCrop(bubble.capturedAt)
-    state.rememberDraft(bubble.targets[0]?.id ?? '', bubble.draft)
+    state.rememberDraft(pointAskDraftKey(bubble.targets, bubble.area), bubble.draft)
   } else {
     cropControllers.delete(bubble.capturedAt)
   }
@@ -903,18 +911,243 @@ function regionCenterHit(rect: Rect, surface: PointViewport): PointHit {
   return { point, normal: [0, 1, 0] }
 }
 
+const CLIP_PLANES: readonly [number, number, number, number][] = [
+  [1, 0, 0, 1],
+  [-1, 0, 0, 1],
+  [0, 1, 0, 1],
+  [0, -1, 0, 1],
+  [0, 0, 1, 1],
+  [0, 0, -1, 1],
+]
+
+function clipDistance(v: Vector4, [nx, ny, nz, nw]: readonly [number, number, number, number]) {
+  return nx * v.x + ny * v.y + nz * v.z + nw * v.w
+}
+
+function clipSegmentHomogeneous(a: Vector4, b: Vector4): [Vector4, Vector4] | null {
+  let t0 = 0
+  let t1 = 1
+  for (const plane of CLIP_PLANES) {
+    const da = clipDistance(a, plane)
+    const db = clipDistance(b, plane)
+    if (da < 0 && db < 0) return null
+    if (da < 0) t0 = Math.max(t0, da / (da - db))
+    else if (db < 0) t1 = Math.min(t1, da / (da - db))
+    if (t0 > t1) return null
+  }
+  return [a.clone().lerp(b, t0), a.clone().lerp(b, t1)]
+}
+
+function clipPolygonHomogeneous(vertices: Vector4[]): Vector4[] {
+  let poly = vertices
+  for (const plane of CLIP_PLANES) {
+    if (poly.length === 0) return []
+    const next: Vector4[] = []
+    for (let i = 0; i < poly.length; i++) {
+      const prev = poly[(i + poly.length - 1) % poly.length]!
+      const curr = poly[i]!
+      const dPrev = clipDistance(prev, plane)
+      const dCurr = clipDistance(curr, plane)
+      if (dCurr >= 0) {
+        if (dPrev < 0) {
+          const t = dPrev / (dPrev - dCurr)
+          next.push(prev.clone().lerp(curr, t))
+        }
+        next.push(curr)
+      } else if (dPrev >= 0) {
+        const t = dPrev / (dPrev - dCurr)
+        next.push(prev.clone().lerp(curr, t))
+      }
+    }
+    poly = next
+  }
+  return poly
+}
+
+function bboxFromClipVertices(vertices: readonly Vector4[], frame: DOMRect): Rect | null {
+  let x0 = Number.POSITIVE_INFINITY
+  let y0 = Number.POSITIVE_INFINITY
+  let x1 = Number.NEGATIVE_INFINITY
+  let y1 = Number.NEGATIVE_INFINITY
+  let count = 0
+  for (const v of vertices) {
+    if (v.w <= 1e-6) continue
+    const ndcX = v.x / v.w
+    const ndcY = v.y / v.w
+    if (!(Number.isFinite(ndcX) && Number.isFinite(ndcY))) continue
+    const sx = Math.min(
+      frame.right,
+      Math.max(frame.left, frame.left + (ndcX * 0.5 + 0.5) * frame.width),
+    )
+    const sy = Math.min(
+      frame.bottom,
+      Math.max(frame.top, frame.top + (-ndcY * 0.5 + 0.5) * frame.height),
+    )
+    x0 = Math.min(x0, sx)
+    y0 = Math.min(y0, sy)
+    x1 = Math.max(x1, sx)
+    y1 = Math.max(y1, sy)
+    count++
+  }
+  return count > 0 ? { x0, y0, x1, y1 } : null
+}
+
+function clip3DFootprintRect(
+  corners: readonly [number, number, number][],
+  frame: DOMRect,
+): Rect | null {
+  const three = getEditorThreeContext()
+  if (!three || corners.length < 2) return null
+  three.camera.updateMatrixWorld()
+  const viewProj = new Matrix4().multiplyMatrices(
+    three.camera.projectionMatrix,
+    three.camera.matrixWorldInverse,
+  )
+  const clipVerts = corners.map((c) => new Vector4(c[0], c[1], c[2], 1).applyMatrix4(viewProj))
+  if (clipVerts.length === 2) {
+    const clipped = clipSegmentHomogeneous(clipVerts[0]!, clipVerts[1]!)
+    return clipped ? bboxFromClipVertices(clipped, frame) : null
+  }
+  const clipped = clipPolygonHomogeneous(clipVerts)
+  return clipped.length > 0 ? bboxFromClipVertices(clipped, frame) : null
+}
+
+type ScreenXY = { x: number; y: number }
+
+function clipSegment2D(a: ScreenXY, b: ScreenXY, frame: DOMRect): [ScreenXY, ScreenXY] | null {
+  const dx = b.x - a.x
+  const dy = b.y - a.y
+  let t0 = 0
+  let t1 = 1
+  const edges: readonly [number, number][] = [
+    [-dx, a.x - frame.left],
+    [dx, frame.right - a.x],
+    [-dy, a.y - frame.top],
+    [dy, frame.bottom - a.y],
+  ]
+  for (const [p, q] of edges) {
+    if (Math.abs(p) <= 1e-12) {
+      if (q < 0) return null
+    } else {
+      const r = q / p
+      if (p < 0) {
+        if (r > t1) return null
+        if (r > t0) t0 = r
+      } else {
+        if (r < t0) return null
+        if (r < t1) t1 = r
+      }
+    }
+  }
+  return [
+    { x: a.x + t0 * dx, y: a.y + t0 * dy },
+    { x: a.x + t1 * dx, y: a.y + t1 * dy },
+  ]
+}
+
+function clipPolygon2D(vertices: ScreenXY[], frame: DOMRect): ScreenXY[] {
+  const edges: readonly {
+    inside: (p: ScreenXY) => boolean
+    intersect: (a: ScreenXY, b: ScreenXY) => ScreenXY
+  }[] = [
+    {
+      inside: (p) => p.x >= frame.left,
+      intersect: (a, b) => ({
+        x: frame.left,
+        y: a.y + ((frame.left - a.x) * (b.y - a.y)) / (b.x - a.x),
+      }),
+    },
+    {
+      inside: (p) => p.x <= frame.right,
+      intersect: (a, b) => ({
+        x: frame.right,
+        y: a.y + ((frame.right - a.x) * (b.y - a.y)) / (b.x - a.x),
+      }),
+    },
+    {
+      inside: (p) => p.y >= frame.top,
+      intersect: (a, b) => ({
+        x: a.x + ((frame.top - a.y) * (b.x - a.x)) / (b.y - a.y),
+        y: frame.top,
+      }),
+    },
+    {
+      inside: (p) => p.y <= frame.bottom,
+      intersect: (a, b) => ({
+        x: a.x + ((frame.bottom - a.y) * (b.x - a.x)) / (b.y - a.y),
+        y: frame.bottom,
+      }),
+    },
+  ]
+  let poly = vertices
+  for (const edge of edges) {
+    if (poly.length === 0) return []
+    const next: ScreenXY[] = []
+    for (let i = 0; i < poly.length; i++) {
+      const prev = poly[(i + poly.length - 1) % poly.length]!
+      const curr = poly[i]!
+      const currIn = edge.inside(curr)
+      const prevIn = edge.inside(prev)
+      if (currIn) {
+        if (!prevIn) next.push(edge.intersect(prev, curr))
+        next.push(curr)
+      } else if (prevIn) {
+        next.push(edge.intersect(prev, curr))
+      }
+    }
+    poly = next
+  }
+  return poly
+}
+
+function bboxFrom2DPoints(points: readonly ScreenXY[]): Rect | null {
+  if (points.length === 0) return null
+  return {
+    x0: Math.min(...points.map((p) => p.x)),
+    y0: Math.min(...points.map((p) => p.y)),
+    x1: Math.max(...points.map((p) => p.x)),
+    y1: Math.max(...points.map((p) => p.y)),
+  }
+}
+
+function clip2DFootprintRect(
+  corners: readonly [number, number, number][],
+  frame: DOMRect,
+): Rect | null {
+  const valid = corners
+    .map((point) => projectWorldIn(point, '2d'))
+    .filter((point) => point.ok && Number.isFinite(point.x) && Number.isFinite(point.y))
+  if (valid.length >= 3) return bboxFrom2DPoints(clipPolygon2D(valid, frame))
+  if (valid.length === 2) {
+    const clipped = clipSegment2D(valid[0]!, valid[1]!, frame)
+    return clipped ? bboxFrom2DPoints(clipped) : null
+  }
+  return null
+}
+
 function captureRegionCrop(
   rect: Rect,
   surface: PointViewport,
   signal?: AbortSignal,
+  resolveRect?: () => Rect,
 ): Promise<SessionCrop> {
   if (surface === '2d') {
     const floorplan = getEditorFloorplanContext()
     if (!floorplan) return Promise.reject(new Error('The 2D plan view is not ready'))
     return floorplan.captureCrop(rect, { pad: 0, signal })
   }
-  if (!enrichedRegions) return captureViewCrop(rect, { pad: 0, signal })
-  return captureEnrichedRegion(rect, { pad: 0, signal }).then(
+  if (!enrichedRegions) {
+    return captureViewCrop(rect, {
+      pad: 0,
+      signal,
+      ...(resolveRect ? { resolveRect } : {}),
+    })
+  }
+  return captureEnrichedRegion(rect, {
+    pad: 0,
+    signal,
+    ...(resolveRect ? { resolveRect } : {}),
+  }).then(
     (enriched) => ({ ...enriched.crop, enriched }),
     (error) => {
       if (error instanceof EnrichmentFallbackError) {
@@ -934,59 +1167,69 @@ export async function captureCommentTarget(
   signal: AbortSignal,
 ): Promise<PointContext> {
   const surface = context.viewport ?? '3d'
-  const frame = viewportRect(surface)
-  const camera = currentCamera(surface)
-  if (!frame || !camera) throw new Error('The comment view is unavailable')
   const activeLevelId = () =>
     useEditor.getState().isFirstPersonMode ? null : useViewer.getState().selection.levelId
-  const currentLevelId = activeLevelId()
-  if (context.level.id && currentLevelId && currentLevelId !== context.level.id)
-    throw new Error('The comment is on another level')
   const [left, top, right, bottom] = context.region ?? [0.35, 0.35, 0.65, 0.65]
-  const center = anchor ? projectWorldIn(anchor, surface) : null
-  const corners = footprint?.corners.map((point) => projectWorldIn(point, surface))
-  const halfWidth = (frame.width * (right - left)) / 2
-  const halfHeight = (frame.height * (bottom - top)) / 2
-  const x = center?.x ?? frame.left + (frame.width * (left + right)) / 2
-  const y = center?.y ?? frame.top + (frame.height * (top + bottom)) / 2
-  const visibleCorners = corners?.filter((point) => point.ok) ?? []
-  const cornerRect =
-    visibleCorners.length > 0
-      ? {
-          x0: Math.max(frame.left, Math.min(...visibleCorners.map((point) => point.x))),
-          y0: Math.max(frame.top, Math.min(...visibleCorners.map((point) => point.y))),
-          x1: Math.min(frame.right, Math.max(...visibleCorners.map((point) => point.x))),
-          y1: Math.min(frame.bottom, Math.max(...visibleCorners.map((point) => point.y))),
-        }
+  const corners = footprint?.corners
+
+  const resolveAttempt = () => {
+    const frame = viewportRect(surface)
+    const camera = currentCamera(surface, anchor ?? undefined)
+    if (!frame || !camera) throw new Error('The comment view is unavailable')
+    const currentLevelId = activeLevelId()
+    if (context.level.id && currentLevelId && currentLevelId !== context.level.id)
+      throw new Error('The comment is on another level')
+    const cornerRect = corners?.length
+      ? surface === '3d'
+        ? clip3DFootprintRect(corners, frame)
+        : clip2DFootprintRect(corners, frame)
       : null
-  const hasCornerArea = Boolean(
-    cornerRect && cornerRect.x1 > cornerRect.x0 && cornerRect.y1 > cornerRect.y0,
-  )
-  const centerInPane = Boolean(
-    center?.ok &&
-      center.x >= frame.left &&
-      center.x <= frame.right &&
-      center.y >= frame.top &&
-      center.y <= frame.bottom,
-  )
-  const useCorners = hasCornerArea
-  const rect =
-    useCorners && cornerRect
-      ? cornerRect
-      : {
-          x0: Math.max(frame.left, x - halfWidth),
-          y0: Math.max(frame.top, y - halfHeight),
-          x1: Math.min(frame.right, x + halfWidth),
-          y1: Math.min(frame.bottom, y + halfHeight),
-        }
-  const fallbackAnchorInvalid = center !== null ? !centerInPane : Boolean(corners?.length)
-  if ((!useCorners && fallbackAnchorInvalid) || rect.x1 <= rect.x0 || rect.y1 <= rect.y0)
-    throw new Error('The comment is outside the visible pane')
+    const hasCornerArea = Boolean(
+      cornerRect && cornerRect.x1 > cornerRect.x0 && cornerRect.y1 > cornerRect.y0,
+    )
+    const center = anchor ? projectWorldIn(anchor, surface) : null
+    const centerInPane = Boolean(
+      center?.ok &&
+        center.x >= frame.left &&
+        center.x <= frame.right &&
+        center.y >= frame.top &&
+        center.y <= frame.bottom,
+    )
+    const halfWidth = (frame.width * (right - left)) / 2
+    const halfHeight = (frame.height * (bottom - top)) / 2
+    const x = center?.x ?? frame.left + (frame.width * (left + right)) / 2
+    const y = center?.y ?? frame.top + (frame.height * (top + bottom)) / 2
+    const rect =
+      hasCornerArea && cornerRect
+        ? cornerRect
+        : {
+            x0: Math.max(frame.left, x - halfWidth),
+            y0: Math.max(frame.top, y - halfHeight),
+            x1: Math.min(frame.right, x + halfWidth),
+            y1: Math.min(frame.bottom, y + halfHeight),
+          }
+    const fallbackAnchorInvalid = center !== null ? !centerInPane : Boolean(corners?.length)
+    if ((!hasCornerArea && fallbackAnchorInvalid) || rect.x1 <= rect.x0 || rect.y1 <= rect.y0)
+      throw new Error('The comment is outside the visible pane')
+    return { frame, camera, rect, levelId: currentLevelId }
+  }
+
+  let attempt = resolveAttempt()
   const capturedAt = new Date()
-  const { dataUrl, width, height, enriched } = await captureRegionCrop(rect, surface, signal)
+  const { dataUrl, width, height, enriched } = await captureRegionCrop(
+    attempt.rect,
+    surface,
+    signal,
+    () => {
+      attempt = resolveAttempt()
+      return attempt.rect
+    },
+  )
   const levelAfterCapture = activeLevelId()
   if (context.level.id && levelAfterCapture && levelAfterCapture !== context.level.id)
     throw new Error('The comment is on another level')
+  if (!(viewportRect(surface) && currentCamera(surface, anchor ?? undefined)))
+    throw new Error('The comment view is unavailable')
   const resolvedLevelId = context.level.id || levelAfterCapture || ''
   const inRegionLevelId = useEditor.getState().isFirstPersonMode ? null : resolvedLevelId || null
   return buildPointContext({
@@ -994,11 +1237,11 @@ export async function captureCommentTarget(
     gesture: context.gesture,
     capturedAt,
     viewport: surface,
-    camera: enriched?.camera ?? camera,
+    camera: enriched?.camera ?? attempt.camera,
     targets: context.targets,
     nodes: useScene.getState().nodes,
     levelId: resolvedLevelId,
-    region: regionFractions(rect, frame),
+    region: regionFractions(attempt.rect, attempt.frame),
     inRegion: enriched
       ? {
           ids: visibleNodeIds(enriched),
@@ -1007,7 +1250,7 @@ export async function captureCommentTarget(
           rooms: enriched.rooms,
           world: enriched.world,
         }
-      : elementsInRegion(rect, surface, inRegionLevelId),
+      : elementsInRegion(attempt.rect, surface, inRegionLevelId),
     image: {
       dataUrl,
       width,
@@ -1498,6 +1741,7 @@ function resolveLevelForIds(ids: readonly string[], nodes: Record<string, AnyNod
 export async function sendBubble(
   text: string,
   from: { x: number; y: number; width: number; height: number },
+  mode: 'ask' | 'save' = 'ask',
 ) {
   const state = usePointAsk.getState()
   const bubble = state.bubble
@@ -1550,10 +1794,12 @@ export async function sendBubble(
   })
   askMarks.set(askId, { start: null, end: null, undoneSteps: 0, undone: false })
   const restore = bubble
+  state.rememberDraft(pointAskDraftKey(restore.targets, restore.area), '')
   // "Change more": the earlier pin gives way to this ask's, which now stands where it stood.
   const changes = bubble.changesAsk?.askId
   if (changes) state.patchPin(changes, { supersededBy: askId })
   closeBubble('send')
+  const stillActiveAfterSend = usePointAsk.getState().active
   state.dispatchPin(askId, { type: 'sent' })
 
   // Ordinary crops wait briefly; enriched regions allow their full correlated capture budget.
@@ -1681,7 +1927,7 @@ export async function sendBubble(
   })
   const submit = { askId, text: words, context, from }
   usePointAsk.getState().patchPin(askId, { submit })
-  const result = await submitPointAsk(submit)
+  const result = await (mode === 'save' ? submitPointAskSave(submit) : submitPointAsk(submit))
   if (result.ok) {
     markAccepted(askId)
     if (changes) {
@@ -1691,15 +1937,28 @@ export async function sendBubble(
     }
     return
   }
-  // The chat did not take it: the pin goes, and the bubble returns with the reason and the words.
+  // The chat did not take it: the pin goes. Only restore the bubble when the user has not moved on
+  // (did not exit active Comment mode, switch tools/workspace/capture/preview, or open another
+  // bubble); otherwise preserve the refused text as a draft without hijacking the workspace.
   usePointAsk.getState().removePin(askId)
   if (changes) usePointAsk.getState().patchPin(changes, { supersededBy: undefined })
   askMarks.delete(askId)
-  usePointAsk.getState().openBubble({ ...restore, draft: words, error: result.message })
-  if (restore.area)
-    usePointAsk
-      .getState()
-      .setRegion({ rect: restore.area.rect, sizeLabel: null, settled: true, flashKey: 0 })
+  const current = usePointAsk.getState()
+  const editor = useEditor.getState()
+  const canRestoreBubble =
+    !current.bubble &&
+    (!stillActiveAfterSend || current.active) &&
+    editor.workspaceMode === 'edit' &&
+    editor.mode === 'select' &&
+    !editor.isCaptureMode &&
+    (!editor.isPreviewMode || editor.isFirstPersonMode)
+  if (canRestoreBubble) {
+    current.openBubble({ ...restore, draft: words, error: result.message })
+    if (restore.area)
+      current.setRegion({ rect: restore.area.rect, sizeLabel: null, settled: true, flashKey: 0 })
+  } else {
+    current.rememberDraft(pointAskDraftKey(restore.targets, restore.area), words)
+  }
 }
 
 /** The camera flies to what an ask is about (the edge marker's click): the targets' union box, as view_scene frames it. */
@@ -2169,10 +2428,13 @@ export function startPointAskSession(
     useEditor.subscribe((state, prev) => {
       if (!usePointAsk.getState().active) return
       const hasScene = isViewVisible(state, VIEW_3D) || isViewVisible(state, VIEW_2D)
+      if (state.isCaptureMode) {
+        leavePointMode()
+        return
+      }
       if (
         !hasScene ||
         (state.isPreviewMode && !state.isFirstPersonMode) ||
-        state.isCaptureMode ||
         state.workspaceMode !== 'edit'
       ) {
         leavePointMode({ restoreTool: false })
@@ -2205,6 +2467,7 @@ export function startPointAskSession(
     for (const controller of cropControllers.values()) controller.abort()
     cropControllers.clear()
     leavePointMode({ restoreTool: false })
+    usePointAsk.setState({ drafts: {} })
     downCrops.clear()
     regionFootprintBuilders.clear()
     runningAskId = null

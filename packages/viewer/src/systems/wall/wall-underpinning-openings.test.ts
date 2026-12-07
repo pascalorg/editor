@@ -1,9 +1,19 @@
 // @ts-expect-error — bun:test is provided by the Bun runtime; viewer does not
 // depend on @types/bun so the import type is unresolved at compile time.
 import { describe, expect, test } from 'bun:test'
-import { calculateLevelMiters, WALL_SURFACE_SLOT_DEFAULTS, WallNode } from '@pascal-app/core'
+import {
+  calculateLevelMiters,
+  sceneRegistry,
+  useScene,
+  WALL_SURFACE_SLOT_DEFAULTS,
+  WallNode,
+  WindowNode,
+} from '@pascal-app/core'
 import * as THREE from 'three'
-import { getWallFinishRefs } from './wall-finish-data'
+import { createStore } from 'zustand/vanilla'
+import { WallCutoutCache, type WallCutoutViewerState } from './wall-cutout-cache'
+import { getWallFinishData, getWallFinishRefs } from './wall-finish-data'
+import { getMaterialsForWall } from './wall-materials'
 import { generateExtrudedWall } from './wall-system'
 
 const IN = 0.0254
@@ -21,6 +31,8 @@ const stemWall = (openings?: { u: number; width: number; top: number; bottom: nu
     end: [6, 0],
     height: 2.5,
     thickness: 0.2,
+    frontSide: 'exterior',
+    backSide: 'interior',
     underpinning: { rim: 0.3, stem: 0.6, ...(openings ? { openings } : {}) },
   })
 
@@ -54,9 +66,12 @@ describe('wall underpinning openings', () => {
   test('the stem draws with the foundation finish, the rim with the face above it', () => {
     const wall = stemWall()
     const geometry = generateExtrudedWall(wall, [], calculateLevelMiters([wall]))
+    const finishData = getWallFinishData(geometry)
     const refs = getWallFinishRefs(geometry)
     const foundation = 3 + refs.indexOf(WALL_SURFACE_SLOT_DEFAULTS.foundation)
     expect(foundation).toBeGreaterThanOrEqual(3)
+    const sources = finishData?.underpinning?.sources ?? []
+    const isCap = (index: number) => index === 0 || sources[index - (3 + refs.length)] === 0
     const position = geometry.getAttribute('position')
     const vertex = (at: number) => geometry.index?.getX(at) ?? at
     const seen = { stem: new Set<number>(), rim: new Set<number>() }
@@ -67,7 +82,7 @@ describe('wall underpinning openings', () => {
             position.getY(vertex(at + 1)) +
             position.getY(vertex(at + 2))) /
           3
-        if (group.materialIndex === 0) continue
+        if (isCap(group.materialIndex ?? 0)) continue
         if (y < -0.35) seen.stem.add(group.materialIndex!)
         else if (y < -0.05) seen.rim.add(group.materialIndex!)
       }
@@ -76,5 +91,140 @@ describe('wall underpinning openings', () => {
     expect(seen.rim.has(foundation)).toBe(false)
     expect(seen.rim.size).toBeGreaterThan(0)
     geometry.dispose()
+  })
+
+  test('below-base rim and stem stay opaque in cutaway, down, and translucent modes while the wall body hides', () => {
+    const previousNodes = useScene.getState().nodes
+    sceneRegistry.clear()
+    try {
+      for (const textures of [true, false]) {
+        for (const withOpening of [false, true]) {
+          const wall = stemWall()
+          const window = WindowNode.parse({
+            parentId: wall.id,
+            wallId: wall.id,
+            position: [3, 1.2, 0],
+            width: 1,
+            height: 1,
+          })
+          const wallWithChild = withOpening ? { ...wall, children: [window.id] } : wall
+          const geometry = generateExtrudedWall(
+            wallWithChild,
+            withOpening ? [window] : [],
+            calculateLevelMiters([wallWithChild]),
+          )
+          const mesh = new THREE.Mesh(geometry)
+          mesh.updateMatrixWorld(true)
+          sceneRegistry.nodes.set(wall.id, mesh)
+          sceneRegistry.byType.wall!.add(wall.id)
+          useScene.setState({
+            nodes: {
+              ...previousNodes,
+              [wall.id]: wallWithChild,
+              ...(withOpening ? { [window.id]: window } : {}),
+            },
+          })
+          const viewerStore = createStore<WallCutoutViewerState>(() => ({
+            wallMode: 'up',
+            shading: 'rendered',
+            textures,
+            colorPreset: 'clay',
+            sceneTheme: 'studio',
+            selection: { buildingId: null, levelId: null, zoneId: null, selectedIds: [] },
+            previewSelectedIds: [],
+            hoveredId: null,
+            hoverHighlightMode: 'default',
+          }))
+          const cache = new WallCutoutCache(viewerStore)
+          const camera = new THREE.PerspectiveCamera()
+          camera.position.set(3, 2, 5)
+          camera.lookAt(3, 1, 0)
+          camera.updateMatrixWorld(true)
+
+          const position = geometry.getAttribute('position')
+          const vertex = (at: number) => geometry.index?.getX(at) ?? at
+
+          for (const mode of ['up', 'cutaway', 'down', 'translucent'] as const) {
+            viewerStore.setState({ wallMode: mode })
+            cache.update(
+              camera,
+              mode === 'up' ? 1 : mode === 'cutaway' ? 2 : mode === 'down' ? 3 : 4,
+            )
+            const materials = mesh.material as THREE.Material[]
+            expect(Array.isArray(materials)).toBe(true)
+
+            let belowBaseCount = 0
+            let aboveBaseSideCount = 0
+            for (const group of geometry.groups) {
+              const material = materials[group.materialIndex ?? 0]
+              expect(material).toBeDefined()
+              for (let at = group.start; at < group.start + group.count; at += 3) {
+                const y =
+                  (position.getY(vertex(at)) +
+                    position.getY(vertex(at + 1)) +
+                    position.getY(vertex(at + 2))) /
+                  3
+                if (y < -0.02) {
+                  belowBaseCount += 1
+                  expect(material!.transparent).toBe(false)
+                  expect(material!.depthWrite).toBe(true)
+                } else if (y > 0.1 && group.materialIndex !== 0) {
+                  aboveBaseSideCount += 1
+                  expect(material!.transparent).toBe(mode !== 'up')
+                }
+              }
+            }
+            expect(belowBaseCount).toBeGreaterThan(0)
+            expect(aboveBaseSideCount).toBeGreaterThan(0)
+          }
+
+          geometry.dispose()
+          sceneRegistry.clear()
+        }
+      }
+    } finally {
+      sceneRegistry.clear()
+      useScene.setState({ nodes: previousNodes })
+    }
+  })
+
+  test('material cache eviction never disposes shared visible materials reused by underpinning', () => {
+    const wall = stemWall()
+    const geometry = generateExtrudedWall(wall, [], calculateLevelMiters([wall]))
+    const finish = getWallFinishData(geometry)
+    const first = getMaterialsForWall(
+      wall,
+      'rendered',
+      false,
+      'clay',
+      'studio',
+      {},
+      finish?.refs ?? [],
+      finish?.underpinning,
+    )
+    const sharedVisible = first.visible[0]!
+    let disposedShared = false
+    const originalDispose = sharedVisible.dispose.bind(sharedVisible)
+    sharedVisible.dispose = () => {
+      disposedShared = true
+      originalDispose()
+    }
+    try {
+      const updated = WallNode.parse({ ...wall, wallType: 'standard', frontSide: 'interior' })
+      getMaterialsForWall(
+        updated,
+        'rendered',
+        false,
+        'clay',
+        'studio',
+        {},
+        ['library:preset-brick'],
+        finish?.underpinning,
+      )
+      expect(disposedShared).toBe(false)
+    } finally {
+      sharedVisible.dispose = originalDispose
+      geometry.dispose()
+    }
   })
 })

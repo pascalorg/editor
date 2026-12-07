@@ -170,6 +170,13 @@ type PointAskState = {
   openCard: (askId: string | null, viewport?: PointViewport | null) => void
 }
 
+export function pointAskDraftKey(
+  targets: readonly Pick<BubbleTarget, 'id'>[],
+  area?: Pick<NonNullable<PointBubble['area']>, 'ids'>,
+): string {
+  return targets[0]?.id ?? area?.ids.join() ?? ''
+}
+
 export const usePointAsk = create<PointAskState>((set) => ({
   active: false,
   latched: false,
@@ -191,13 +198,21 @@ export const usePointAsk = create<PointAskState>((set) => ({
   compareRefusal: null,
 
   setActive: (active, latched = false) =>
-    set((state) =>
-      active === state.active && latched === state.latched
-        ? state
-        : active
-          ? { active, latched }
-          : { active: false, latched: false, hover: null, bubble: null, region: null, drafts: {} },
-    ),
+    set((state) => {
+      if (active === state.active && latched === state.latched) return state
+      if (active) return { active, latched }
+      let drafts = state.drafts
+      if (state.bubble) {
+        const key = pointAskDraftKey(state.bubble.targets, state.bubble.area)
+        const text = state.bubble.draft
+        if ((drafts[key] ?? '') !== text) {
+          drafts = { ...drafts }
+          if (text) drafts[key] = text
+          else delete drafts[key]
+        }
+      }
+      return { active: false, latched: false, hover: null, bubble: null, region: null, drafts }
+    }),
   setLatched: (latched) => set((state) => (state.latched === latched ? state : { latched })),
   setRegion: (region) => set((state) => (state.region === region ? state : { region })),
   setComparing: (comparing) =>

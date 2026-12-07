@@ -27,6 +27,8 @@ import {
 } from './plate-surface'
 import { area, containsPoint, intersection, union } from './polygon-boolean'
 import { reconcileSceneStructure } from './structure-reconcile'
+import { encodeTerrainField } from './terrain-codec'
+import { createTerrainField, quantize } from './terrain-field'
 
 const WOOD = 'library:wood-woodplank48'
 const TILE = 'library:flooring-tiles3'
@@ -532,4 +534,82 @@ test('a plate edge a hair off the wall face leaves no sliver across the doorway'
   ])
   const top = computePlateSurfacePartition(band, context)!.cells.flatMap((cell) => cell.polygons)
   expect(area(intersection(top, doorway))).toBe(0)
+})
+
+test('fillToTerrain underpinning extends its clip to terrain even when the plate edge is 0.1 mm inside face tolerance', () => {
+  clearPlateSurfaceCaches()
+  const terrain = createTerrainField({ cols: 9, rows: 9, spacing: 1, origin: [-2, -2] })
+  terrain.heights.fill(quantize(terrain, -0.1))
+  const building = BuildingNode.parse({
+    id: 'building_stem_terrain',
+    parentId: 'site_stem_terrain',
+    children: ['level_stem_terrain'],
+  })
+  const level = LevelNode.parse({
+    id: 'level_stem_terrain',
+    parentId: building.id,
+    level: 0,
+    children: ['slab_stem_terrain', 'wall_stem_terrain'],
+  })
+  const site = SiteNode.parse({
+    id: 'site_stem_terrain',
+    children: [building.id],
+    terrain: encodeTerrainField(terrain),
+  })
+  const wallEdgeZ = -0.1
+  // Plate edge sits 0.1 mm inside the wall outer face (-0.1), within FACE_MATCH_TOL.
+  const plate = SlabNode.parse({
+    id: 'slab_stem_terrain',
+    parentId: level.id,
+    boundary: 'auto',
+    plateRole: 'base',
+    elevation: 0.2,
+    thickness: 0.1,
+    foundation: { type: 'solid' },
+    polygon: [
+      [0, wallEdgeZ + 1e-4],
+      [4, wallEdgeZ + 1e-4],
+      [4, 3],
+      [0, 3],
+    ],
+  })
+  const facade = {
+    ...wall('wall_stem_terrain', [1, 0], [3, 0]),
+    parentId: level.id,
+    underpinning: { rim: 0.02, stem: 0.14 },
+    fillToTerrain: true,
+  }
+  const nodes: Record<string, AnyNode> = {
+    [site.id]: site,
+    [building.id]: building,
+    [level.id]: level,
+    [plate.id]: plate,
+    [facade.id]: facade,
+  }
+  const partition = computePlateSurfacePartition(
+    plate,
+    plateLevelContext(level, (id) => nodes[id]),
+  )!
+  const underpinned = partition.sides.filter((side) => side.underpinning)
+  expect(underpinned.length).toBeGreaterThanOrEqual(1)
+  for (const side of underpinned) {
+    expect(side.underpinning?.top).toBeCloseTo(0.2, 6)
+    expect(side.underpinning?.bottom).toBeCloseTo(-0.1, 6)
+  }
+
+  // Sculpting terrain lower invalidates the memoised partition signature.
+  const lower = createTerrainField({ cols: 9, rows: 9, spacing: 1, origin: [-2, -2] })
+  lower.heights.fill(quantize(lower, -0.35))
+  const loweredNodes: Record<string, AnyNode> = {
+    ...nodes,
+    [site.id]: SiteNode.parse({ ...site, terrain: encodeTerrainField(lower) }),
+  }
+  const updated = computePlateSurfacePartition(
+    plate,
+    plateLevelContext(level, (id) => loweredNodes[id]),
+  )!
+  const updatedUnderpinned = updated.sides.filter((side) => side.underpinning)
+  expect(
+    updatedUnderpinned.some((side) => Math.abs((side.underpinning?.bottom ?? 0) + 0.35) < 1e-4),
+  ).toBe(true)
 })

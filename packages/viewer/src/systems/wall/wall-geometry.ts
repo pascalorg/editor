@@ -53,6 +53,7 @@ import {
   getWallFaceBaseAt,
   type WallFaceBaseRun,
   type WallFinishGeometryData,
+  type WallUnderpinningPalette,
 } from './wall-finish-data'
 import { repairWallTJunctions } from './wall-t-junctions'
 
@@ -350,7 +351,9 @@ export type WallFinishContext = {
   /** The palette's finish refs (material indices 3..): the layout's, then the foundation's. */
   refs: readonly string[]
   /** The underpinning's stemwall: triangles below local y `top` take material `index`. */
-  foundation: { index: number; top: number } | null
+  foundation: { index: number; top: number; exclusive: boolean } | null
+  /** Below-base underpinning palette layout so rim and stem stay opaque when the wall hides. */
+  underpinning?: WallUnderpinningPalette
 }
 
 function getWallFaceMaterialIndex(
@@ -372,6 +375,7 @@ function assignWallMaterialGroups(
   wall: WallNode,
   boundaryEdges: TaggedWallBoundaryEdge[],
   finish: WallFinishContext,
+  underpinningStartTri?: number,
 ) {
   const position = geometry.getAttribute('position')
   if (!position) return
@@ -384,6 +388,27 @@ function assignWallMaterialGroups(
   }
 
   const triangleMaterials = new Array<number>(triangleCount).fill(0)
+  const baseCount = 3 + finish.refs.length
+  const opaqueSet = new Set<number>()
+  const sources: number[] = []
+  const sourceToSlot = new Map<number, number>()
+  const classifyUnderpinning = (triangleIndex: number, srcIndex: number): number => {
+    if (underpinningStartTri === undefined || triangleIndex < underpinningStartTri) {
+      return srcIndex
+    }
+    if (finish.foundation?.exclusive && srcIndex === finish.foundation.index) {
+      opaqueSet.add(srcIndex)
+      return srcIndex
+    }
+    let slot = sourceToSlot.get(srcIndex)
+    if (slot === undefined) {
+      slot = baseCount + sources.length
+      sources.push(srcIndex)
+      sourceToSlot.set(srcIndex, slot)
+    }
+    return slot
+  }
+
   const a = new THREE.Vector3()
   const b = new THREE.Vector3()
   const c = new THREE.Vector3()
@@ -412,14 +437,14 @@ function assignWallMaterialGroups(
     normal.crossVectors(ab, ac)
 
     if (normal.lengthSq() < 1e-12) {
-      triangleMaterials[triangleIndex] = 0
+      triangleMaterials[triangleIndex] = classifyUnderpinning(triangleIndex, 0)
       continue
     }
 
     normal.normalize()
 
     if (Math.abs(normal.y) >= WALL_FACE_NORMAL_Y_EPSILON) {
-      triangleMaterials[triangleIndex] = 0
+      triangleMaterials[triangleIndex] = classifyUnderpinning(triangleIndex, 0)
       continue
     }
 
@@ -442,21 +467,26 @@ function assignWallMaterialGroups(
     }
 
     if (!nearestTag || nearestDistance > maxBoundaryDistance) {
-      triangleMaterials[triangleIndex] = 0
+      triangleMaterials[triangleIndex] = classifyUnderpinning(triangleIndex, 0)
       continue
     }
 
     if (nearestTag === 'base') {
-      triangleMaterials[triangleIndex] = 0
+      triangleMaterials[triangleIndex] = classifyUnderpinning(triangleIndex, 0)
       continue
     }
 
-    triangleMaterials[triangleIndex] = getWallFaceMaterialIndex(
-      finish,
-      nearestTag === 'front' ? 'a' : 'b',
-      centroid.x,
-      centroid.y,
+    triangleMaterials[triangleIndex] = classifyUnderpinning(
+      triangleIndex,
+      getWallFaceMaterialIndex(finish, nearestTag === 'front' ? 'a' : 'b', centroid.x, centroid.y),
     )
+  }
+
+  if (underpinningStartTri !== undefined) {
+    finish.underpinning =
+      opaqueSet.size > 0 || sources.length > 0
+        ? { opaqueIndices: [...opaqueSet].sort((x, y) => x - y), sources }
+        : undefined
   }
 
   setGroupsSortedByMaterial(geometry, triangleMaterials)
@@ -845,14 +875,15 @@ function cutUnderpinningOpenings(
 
 function mergeWallTerrainFill(
   body: THREE.BufferGeometry,
-  fills: (THREE.BufferGeometry | null)[],
+  terrainFill: THREE.BufferGeometry | null,
+  underpinningFills: THREE.BufferGeometry[],
   wall: WallNode,
   boundaryEdges: TaggedWallBoundaryEdge[],
   finish: WallFinishContext,
   tJunctions: WallTJunctionMode = 'repaired',
 ): THREE.BufferGeometry {
-  const present = fills.filter((fill): fill is THREE.BufferGeometry => fill !== null)
-  if (present.length === 0) return body
+  const presentTerrain = terrainFill ? [terrainFill] : []
+  if (presentTerrain.length === 0 && underpinningFills.length === 0) return body
 
   const bodyGeometry = body.index ? body.toNonIndexed() : body
   if (bodyGeometry !== body) {
@@ -861,9 +892,18 @@ function mergeWallTerrainFill(
   }
   // The fill is part of each face below the base: it splits at the same finish bounds.
   const planes = getWallFinishSplitPlanes(finish)
-  const splitFills = present.map((fill) => splitGeometryAtPlanes(fill, planes.y, planes.x))
+  const splitTerrain = presentTerrain.map((fill) => splitGeometryAtPlanes(fill, planes.y, planes.x))
+  const splitUnderpinning = underpinningFills.map((fill) =>
+    splitGeometryAtPlanes(fill, planes.y, planes.x),
+  )
+  const splitFills = [...splitTerrain, ...splitUnderpinning]
   ensureRenderableGeometryAttributes(bodyGeometry)
   for (const fill of splitFills) ensureRenderableGeometryAttributes(fill)
+  const preUnderpinningTris = [bodyGeometry, ...splitTerrain].reduce(
+    (sum, part) => sum + Math.floor((part.getAttribute('position')?.count ?? 0) / 3),
+    0,
+  )
+  const underpinningStartTri = splitUnderpinning.length > 0 ? preUnderpinningTris : undefined
   const merged = mergeGeometries([bodyGeometry, ...splitFills], false)
   if (!merged) {
     for (const fill of splitFills) fill.dispose()
@@ -872,7 +912,7 @@ function mergeWallTerrainFill(
 
   bodyGeometry.dispose()
   for (const fill of splitFills) fill.dispose()
-  return finishWallFaces(merged, wall, boundaryEdges, finish, tJunctions)
+  return finishWallFaces(merged, wall, boundaryEdges, finish, tJunctions, underpinningStartTri)
 }
 
 /**
@@ -927,9 +967,10 @@ function finishWallFaces(
   boundaryEdges: TaggedWallBoundaryEdge[],
   finish: WallFinishContext,
   tJunctions: WallTJunctionMode = 'repaired',
+  underpinningStartTri?: number,
 ): THREE.BufferGeometry {
   geometry.computeVertexNormals()
-  assignWallMaterialGroups(geometry, wall, boundaryEdges, finish)
+  assignWallMaterialGroups(geometry, wall, boundaryEdges, finish, underpinningStartTri)
   if (tJunctions === 'deferred') {
     geometry.userData.wallTJunctions = 'deferred'
     ensureRenderableGeometryAttributes(geometry)
@@ -962,8 +1003,9 @@ function buildWallFinishContext(
   let foundation: WallFinishContext['foundation'] = null
   if (wall.underpinning) {
     const ref = wall.slots?.foundation ?? WALL_SURFACE_SLOT_DEFAULTS.foundation
-    if (!refs.includes(ref)) refs.push(ref)
-    foundation = { index: 3 + refs.indexOf(ref), top: -wall.underpinning.rim }
+    const exclusive = !refs.includes(ref)
+    if (exclusive) refs.push(ref)
+    foundation = { index: 3 + refs.indexOf(ref), top: -wall.underpinning.rim, exclusive }
   }
   if (!faceBase || layout.plain) return { layout, faceBase: null, refs, foundation }
   const runs = (segments: readonly WallSlabSupportSegment[]) =>
@@ -1126,7 +1168,6 @@ export function generateExtrudedWall(
     terrainBottomAt && !wallNode.underpinning
       ? buildWallTerrainFillGeometry(polyPoints, worldToLocal, slabElevation, terrainBottomAt)
       : null
-  const belowBaseFills = [terrainFill, ...underpinningFills]
 
   // Build THREE.js shape
   // Shape uses (x, y) where we map: shape.x = local.x, shape.y = -local.z
@@ -1304,7 +1345,8 @@ export function generateExtrudedWall(
     return withWallFinishData(
       mergeWallTerrainFill(
         splitGeometry,
-        belowBaseFills,
+        terrainFill,
+        underpinningFills,
         wallNode,
         boundaryEdges,
         finish,
@@ -1367,7 +1409,8 @@ export function generateExtrudedWall(
   return withWallFinishData(
     mergeWallTerrainFill(
       splitResultGeometry,
-      belowBaseFills,
+      terrainFill,
+      underpinningFills,
       wallNode,
       boundaryEdges,
       finish,
@@ -1381,10 +1424,11 @@ function withWallFinishData(
   geometry: THREE.BufferGeometry,
   finish: WallFinishContext,
 ): THREE.BufferGeometry {
-  if (!finish.layout.plain || finish.foundation) {
+  if (!finish.layout.plain || finish.foundation || finish.underpinning) {
     geometry.userData.wallFinish = {
       refs: finish.refs,
       faceBase: finish.faceBase,
+      ...(finish.underpinning ? { underpinning: finish.underpinning } : {}),
     } satisfies WallFinishGeometryData
   }
   return geometry

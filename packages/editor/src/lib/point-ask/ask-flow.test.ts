@@ -9,12 +9,15 @@ import {
   type PointAskSubmit,
   type PointContext,
   registerPointAskHandler,
+  registerPointAskSaveHandler,
   useScene,
   WallNode,
 } from '@pascal-app/core'
 import { useViewer } from '@pascal-app/viewer'
 import { cameraPoseStore } from '@pascal-app/viewer/ui'
-import { createElement } from 'react'
+import { Window } from 'happy-dom'
+import { act, createElement } from 'react'
+import { createRoot } from 'react-dom/client'
 import { PerspectiveCamera, Raycaster } from 'three'
 import {
   getEditorFloorplanContext,
@@ -24,6 +27,7 @@ import {
   getEditorThreeContext,
   setEditorThreeContext,
 } from '../../components/editor/three-context-bridge'
+import { PointAskBubble } from '../../components/point-ask/bubble'
 import { PointAskPins } from '../../components/point-ask/pins'
 import useEditor from '../../store/use-editor'
 import { asksWait, type BubbleTarget, usePointAsk } from '../../store/use-point-ask'
@@ -1688,3 +1692,601 @@ test('captureCommentTarget does not union visible anchor into partial footprint 
     setEditorFloorplanContext(previousFloorplan)
   }
 })
+
+test('PointAskBubble routes Cmd/Ctrl+Enter to save handler without invoking ask handler, and Enter to ask handler', async () => {
+  const dom = new Window({ url: 'http://localhost/' })
+  const globalsToRestore = [
+    'window',
+    'document',
+    'navigator',
+    'HTMLElement',
+    'getComputedStyle',
+    'requestAnimationFrame',
+    'cancelAnimationFrame',
+    'IS_REACT_ACT_ENVIRONMENT',
+  ] as const
+  const prevDescriptors = new Map(
+    globalsToRestore.map((key) => [key, Object.getOwnPropertyDescriptor(globalThis, key)]),
+  )
+  const prevGetAnimations = dom.HTMLElement.prototype.getAnimations
+  const prevAnimate = dom.HTMLElement.prototype.animate
+  Object.assign(globalThis, {
+    window: dom,
+    document: dom.document,
+    navigator: dom.navigator,
+    HTMLElement: dom.HTMLElement,
+    getComputedStyle: dom.getComputedStyle.bind(dom),
+    requestAnimationFrame: () => 0,
+    cancelAnimationFrame: () => {},
+    IS_REACT_ACT_ENVIRONMENT: true,
+  })
+  dom.HTMLElement.prototype.getAnimations = () => []
+  dom.HTMLElement.prototype.animate = (() => ({
+    cancel() {},
+    finish() {},
+  })) as never
+
+  const askCalls: PointAskSubmit[] = []
+  const saveCalls: PointAskSubmit[] = []
+  const offAsk = registerPointAskHandler(async (submit) => {
+    askCalls.push(submit)
+    return { ok: true }
+  })
+  const offSave = registerPointAskSaveHandler(async (submit) => {
+    saveCalls.push(submit)
+    return { ok: true }
+  })
+  const container = dom.document.createElement('div')
+  dom.document.body.appendChild(container)
+  const root = createRoot(container as unknown as HTMLElement)
+  const previousPoint = usePointAsk.getState()
+  const baseCamera = {
+    projection: 'perspective' as const,
+    position: [0, 2, 10] as [number, number, number],
+    target: [0, 2, 0] as [number, number, number],
+    fov: 50,
+    aspect: 800 / 600,
+  }
+  const bubbleTarget = { ...target, kind: 'wall' } as unknown as BubbleTarget
+  try {
+    await act(async () => {
+      root.render(createElement(PointAskBubble))
+    })
+
+    await act(async () => {
+      usePointAsk.setState({
+        active: true,
+        latched: true,
+        bubble: {
+          targets: [bubbleTarget],
+          anchor: [2, 1, 0],
+          hit: { point: [2, 1, 0], normal: [0, 0, 1] },
+          gesture: 'click',
+          capturedAt: '2026-12-07T12:00:00.000Z',
+          camera: baseCamera,
+          crop: { state: 'none' },
+          draft: 'Save this note only',
+          error: null,
+        },
+      })
+    })
+
+    const textarea = container.querySelector('textarea')
+    if (!textarea) throw new Error('PointAskBubble textarea did not mount')
+    await act(async () => {
+      textarea.dispatchEvent(
+        new dom.KeyboardEvent('keydown', { key: 'Enter', metaKey: true, bubbles: true }) as never,
+      )
+      await Promise.resolve()
+    })
+
+    expect(saveCalls.map((call) => call.text)).toEqual(['Save this note only'])
+    expect(askCalls).toHaveLength(0)
+
+    await act(async () => {
+      usePointAsk.setState({
+        active: true,
+        latched: true,
+        bubble: {
+          targets: [bubbleTarget],
+          anchor: [2, 1, 0],
+          hit: { point: [2, 1, 0], normal: [0, 0, 1] },
+          gesture: 'click',
+          capturedAt: '2026-12-07T12:01:00.000Z',
+          camera: baseCamera,
+          crop: { state: 'none' },
+          draft: 'Ask Architect now',
+          error: null,
+        },
+      })
+    })
+    const textarea2 = container.querySelector('textarea')
+    if (!textarea2) throw new Error('PointAskBubble textarea missing on second bubble')
+    await act(async () => {
+      textarea2.dispatchEvent(
+        new dom.KeyboardEvent('keydown', { key: 'Enter', bubbles: true }) as never,
+      )
+      await Promise.resolve()
+    })
+
+    expect(askCalls.map((call) => call.text)).toEqual(['Ask Architect now'])
+    expect(saveCalls).toHaveLength(1)
+  } finally {
+    await act(async () => {
+      root.unmount()
+    })
+    offSave()
+    offAsk()
+    dom.HTMLElement.prototype.getAnimations = prevGetAnimations
+    dom.HTMLElement.prototype.animate = prevAnimate
+    usePointAsk.setState(previousPoint, true)
+    for (const [key, desc] of prevDescriptors) {
+      if (desc) Object.defineProperty(globalThis, key, desc)
+      else Reflect.deleteProperty(globalThis, key)
+    }
+  }
+})
+
+test('late refusal saves draft without reopening Comment mode or clobbering another active tool or open bubble', async () => {
+  const previousEditor = useEditor.getState()
+  const baseCamera = {
+    projection: 'perspective' as const,
+    position: [0, 2, 10] as [number, number, number],
+    target: [0, 2, 0] as [number, number, number],
+    fov: 50,
+    aspect: 800 / 600,
+  }
+  let rejectAsk!: (result: { ok: false; code: 'error'; message: string }) => void
+  const offHandler = registerPointAskHandler(
+    () =>
+      new Promise((resolve) => {
+        rejectAsk = resolve
+      }),
+  )
+  try {
+    usePointAsk.setState({ active: true, latched: true })
+    usePointAsk.getState().openBubble({
+      targets: [target],
+      anchor: [2, 1, 0],
+      hit: { point: [2, 1, 0], normal: [0, 0, 1] },
+      gesture: 'click',
+      capturedAt: '2026-12-07T12:00:00.000Z',
+      camera: baseCamera,
+      crop: { state: 'none' },
+      draft: 'Refused while switching',
+      error: null,
+    })
+
+    const pending = sendBubble('Refused while switching', { x: 0, y: 0, width: 100, height: 40 })
+    // User leaves Comment mode for Measurement before handler refuses.
+    usePointAsk.getState().setActive(false)
+    useEditor.getState().armToolMode({ mode: 'build', tool: 'measurement' })
+
+    rejectAsk({ ok: false, code: 'error', message: 'Offline' })
+    await pending
+
+    expect(usePointAsk.getState().active).toBe(false)
+    expect(usePointAsk.getState().bubble).toBeNull()
+    expect(useEditor.getState().mode).toBe('build')
+    expect(useEditor.getState().tool).toBe('measurement')
+    expect(usePointAsk.getState().drafts[wall.id]).toBe('Refused while switching')
+
+    // Part B: User stays in Comment mode and opens another bubble while ask is still failing.
+    usePointAsk.setState({ active: true, latched: true, drafts: {} })
+    usePointAsk.getState().openBubble({
+      targets: [target],
+      anchor: [2, 1, 0],
+      hit: { point: [2, 1, 0], normal: [0, 0, 1] },
+      gesture: 'click',
+      capturedAt: '2026-12-07T12:01:00.000Z',
+      camera: baseCamera,
+      crop: { state: 'none' },
+      draft: 'First refused text',
+      error: null,
+    })
+    const pendingSecond = sendBubble('First refused text', { x: 0, y: 0, width: 100, height: 40 })
+    const secondTarget = { ...target, id: 'other_wall_id', name: 'Other Wall' }
+    usePointAsk.getState().openBubble({
+      targets: [secondTarget],
+      anchor: [1, 1, 0],
+      hit: { point: [1, 1, 0], normal: [0, 0, 1] },
+      gesture: 'click',
+      capturedAt: '2026-12-07T12:02:00.000Z',
+      camera: baseCamera,
+      crop: { state: 'none' },
+      draft: 'Composing second',
+      error: null,
+    })
+
+    rejectAsk({ ok: false, code: 'error', message: 'Server error' })
+    await pendingSecond
+
+    expect(usePointAsk.getState().bubble?.targets[0]?.id).toBe('other_wall_id')
+    expect(usePointAsk.getState().bubble?.draft).toBe('Composing second')
+    expect(usePointAsk.getState().drafts[wall.id]).toBe('First refused text')
+
+    // Part C: Leaving active Comment mode via Select (V) while latched also blocks late reopen.
+    useEditor.getState().armToolMode({ mode: 'select' })
+    usePointAsk.setState({ active: true, latched: true, drafts: {} })
+    usePointAsk.getState().openBubble({
+      targets: [target],
+      anchor: [2, 1, 0],
+      hit: { point: [2, 1, 0], normal: [0, 0, 1] },
+      gesture: 'click',
+      capturedAt: '2026-12-07T12:03:00.000Z',
+      camera: baseCamera,
+      crop: { state: 'none' },
+      draft: 'Left to Select mid-flight',
+      error: null,
+    })
+    const pendingThird = sendBubble('Left to Select mid-flight', {
+      x: 0,
+      y: 0,
+      width: 100,
+      height: 40,
+    })
+    usePointAsk.getState().setActive(false)
+    rejectAsk({ ok: false, code: 'error', message: 'Timeout' })
+    await pendingThird
+
+    expect(usePointAsk.getState().active).toBe(false)
+    expect(usePointAsk.getState().bubble).toBeNull()
+    expect(usePointAsk.getState().drafts[wall.id]).toBe('Left to Select mid-flight')
+  } finally {
+    offHandler()
+    useEditor.setState(previousEditor, true)
+  }
+})
+
+test('PointAskPins exposes distinct aria-describedby descriptions for persistent pins sharing a label', () => {
+  const previousPoint = usePointAsk.getState()
+  try {
+    usePointAsk.setState({
+      pins: {
+        ask_dup_1: {
+          behavior: 'persistent',
+          anchor: [1, 1, 0],
+          local: null,
+          label: 'North wall',
+          levelId: level.id,
+          retireAt: null,
+          createdAt: 1,
+          model: {
+            askId: 'ask_dup_1',
+            text: 'Move 20cm east',
+            targetIds: [],
+            state: 'queued',
+            ended: false,
+            kept: false,
+            undone: false,
+            landed: 0,
+            committed: false,
+            changedTargetIds: [],
+            alsoChangedIds: [],
+          },
+        },
+        ask_dup_2: {
+          behavior: 'persistent',
+          anchor: [2, 1, 0],
+          local: null,
+          label: 'North wall',
+          levelId: level.id,
+          retireAt: null,
+          createdAt: 2,
+          model: {
+            askId: 'ask_dup_2',
+            text: 'Widen window opening',
+            targetIds: [],
+            state: 'queued',
+            ended: false,
+            kept: false,
+            undone: false,
+            landed: 0,
+            committed: false,
+            changedTargetIds: [],
+            alsoChangedIds: [],
+          },
+        },
+      },
+      pinOrder: ['ask_dup_1', 'ask_dup_2'],
+      cardFor: null,
+    })
+
+    const html = renderCurrentMarkup(createElement(PointAskPins))
+    const ids = [...html.matchAll(/aria-describedby="([^"]+)"/g)].map((match) => match[1])
+    expect(ids).toHaveLength(2)
+    expect(new Set(ids).size).toBe(2)
+    expect(html).toContain(`<span class="pa-sr" id="${ids[0]}">Move 20cm east</span>`)
+    expect(html).toContain(`<span class="pa-sr" id="${ids[1]}">Widen window opening</span>`)
+  } finally {
+    usePointAsk.setState(previousPoint, true)
+  }
+})
+
+test('captureCommentTarget clips 2D diagonal polygons accurately and clips 3D frustum-straddling polygons', async () => {
+  const previousFloorplan = getEditorFloorplanContext()
+  const previousLayouts = useEditor.getState().viewLayouts
+  const previousSelection = useViewer.getState().selection
+  const previousThree = getEditorThreeContext()
+  const previousPose = cameraPoseStore.getState().pose
+  const capturedRects: Array<{ x0: number; y0: number; x1: number; y1: number }> = []
+  const orthoCam = {
+    projection: 'orthographic' as const,
+    position: [0, 10, 0] as [number, number, number],
+    target: [0, 0, 0] as [number, number, number],
+    fov: 50,
+    aspect: 800 / 600,
+    viewWidth: 10,
+  }
+  try {
+    // 2D direct pixel mapping (`point[0] -> x, point[2] -> y`)
+    useEditor.setState({ viewLayouts: { ...previousLayouts, edit: sceneLayout('2d') } })
+    useViewer.setState({ selection: { ...previousSelection, levelId: level.id } })
+    setEditorFloorplanContext({
+      svgElement: {} as SVGSVGElement,
+      sceneElement: null,
+      getRect: () =>
+        ({ left: 0, top: 0, right: 800, bottom: 600, width: 800, height: 600 }) as DOMRect,
+      projectWorld: (point) => ({ x: point[0], y: point[2], ok: true }),
+      getCamera: () => orthoCam,
+      screenToWorld: () => null,
+      cameraRay: () => null,
+      pickAtScreenPoint: () => null,
+      getLevelY: () => 0,
+      isSpacePanPressed: () => false,
+      applyPose: () => {},
+      captureCrop: async (rect) => {
+        capturedRects.push(rect)
+        return { dataUrl: 'data:image/jpeg;base64,AQID', width: 200, height: 150 }
+      },
+    })
+    const context2D: PointContext = {
+      kind: 'scene-point',
+      version: 1,
+      askId: 'ask_2d_diamond',
+      capturedAt: '2026-12-03T12:00:00.000Z',
+      source: 'editor',
+      viewport: '2d',
+      gesture: 'region',
+      level: { id: level.id, name: 'Level 0' },
+      targets: [],
+      camera: orthoCam,
+      region: [0.25, 0.25, 0.5, 0.5],
+    }
+
+    // Diagonal-miss diamond centered at (-10, -10) radius 15: vertices lie outside pane, bbox would intersect [0..800, 0..600], polygon misses!
+    await expect(
+      captureCommentTarget(
+        context2D,
+        [-10, 0, -10],
+        {
+          center: [-10, 0, -10],
+          normal: [0, 1, 0],
+          corners: [
+            [5, 0, -10],
+            [-10, 0, 5],
+            [-25, 0, -10],
+            [-10, 0, -25],
+          ],
+        },
+        new AbortController().signal,
+      ),
+    ).rejects.toThrow('outside the visible pane')
+    expect(capturedRects).toHaveLength(0)
+
+    // Overlapping diamond centered at (-5, -5) radius 15 clips cleanly to { x0: 0, y0: 0, x1: 5, y1: 5 }.
+    await captureCommentTarget(
+      context2D,
+      [-5, 0, -5],
+      {
+        center: [-5, 0, -5],
+        normal: [0, 1, 0],
+        corners: [
+          [10, 0, -5],
+          [-5, 0, 10],
+          [-20, 0, -5],
+          [-5, 0, -20],
+        ],
+      },
+      new AbortController().signal,
+    )
+    expect(capturedRects[0]).toEqual({ x0: 0, y0: 0, x1: 5, y1: 5 })
+
+    // 3D quad straddling the frustum where all 4 corners lie offscreen / behind near plane.
+    useEditor.setState({ viewLayouts: { ...previousLayouts, edit: sceneLayout('3d') } })
+    cameraPoseStore.setState({
+      pose: {
+        projection: 'perspective',
+        position: [0, 2, 10],
+        target: [0, 2, 0],
+        fov: 50,
+      },
+    })
+    const cam3d = new PerspectiveCamera(50, 800 / 600, 0.1, 100)
+    cam3d.position.set(0, 2, 10)
+    cam3d.lookAt(0, 2, 0)
+    cam3d.updateMatrixWorld(true)
+    setEditorThreeContext({
+      camera: cam3d,
+      raycaster: new Raycaster(),
+      domElement: {
+        getBoundingClientRect: () =>
+          ({ left: 0, top: 0, right: 800, bottom: 600, width: 800, height: 600 }) as DOMRect,
+      } as HTMLCanvasElement,
+    })
+    const cropSpy = spyOn(captureCrop, 'captureViewCrop').mockImplementation(async (rect) => {
+      capturedRects.push(rect)
+      return { dataUrl: 'data:image/jpeg;base64,AQID', width: 200, height: 150 }
+    })
+    try {
+      await captureCommentTarget(
+        { ...context2D, viewport: '3d', askId: 'ask_3d_straddle' },
+        [20, 2, 0],
+        {
+          center: [0, 2, 5],
+          normal: [0, 1, 0],
+          corners: [
+            [-15, 1, -2],
+            [15, 1, -2],
+            [15, 1, 12],
+            [-15, 1, 12],
+          ],
+        },
+        new AbortController().signal,
+      )
+      expect(capturedRects).toHaveLength(2)
+      const straddleRect = capturedRects[1]!
+      expect(straddleRect.x1).toBeGreaterThan(straddleRect.x0)
+      expect(straddleRect.y1).toBeGreaterThan(straddleRect.y0)
+      expect(straddleRect.x0).toBeCloseTo(0, 4)
+      expect(straddleRect.x1).toBeCloseTo(800, 4)
+    } finally {
+      cropSpy.mockRestore()
+    }
+  } finally {
+    useEditor.setState({ viewLayouts: previousLayouts })
+    useViewer.setState({ selection: previousSelection })
+    setEditorFloorplanContext(previousFloorplan)
+    setEditorThreeContext(previousThree)
+    cameraPoseStore.setState({ pose: previousPose })
+  }
+})
+
+test('captureCommentTarget refreshes rect and camera when a busy retry follows a same-level pan, and rejects if panned offscreen', async () => {
+  const previousLayouts = useEditor.getState().viewLayouts
+  const previousSelection = useViewer.getState().selection
+  const previousThree = getEditorThreeContext()
+  const previousPose = cameraPoseStore.getState().pose
+  const previousProjectId = useViewer.getState().projectId
+  const prevCreateBitmap = globalThis.createImageBitmap
+  const doc = globalThis.document as unknown as Record<string, unknown>
+  const prevCreateElement = doc.createElement
+
+  const cam3d = new PerspectiveCamera(50, 800 / 600, 0.1, 100)
+  cam3d.position.set(0, 2, 10)
+  cam3d.lookAt(0, 2, 0)
+  cam3d.updateMatrixWorld(true)
+
+  const panCameraToX = (x: number) => {
+    cam3d.position.set(x, 2, 10)
+    cam3d.lookAt(x, 2, 0)
+    cam3d.updateMatrixWorld(true)
+    cameraPoseStore.setState({
+      pose: {
+        projection: 'perspective',
+        position: [x, 2, 10],
+        target: [x, 2, 0],
+        fov: 50,
+      },
+    })
+  }
+
+  const attempts: Array<{ x0: number }> = []
+  let failFirst = true
+  let panOffscreen = false
+  const onGenerate = (event: {
+    requestId?: string
+    cropRegion?: { x: number; y: number; width: number; height: number }
+  }) => {
+    if (!event.requestId) return
+    const requestId = event.requestId
+    if (event.cropRegion) attempts.push({ x0: Math.round(event.cropRegion.x * 800) })
+    if (failFirst) {
+      failFirst = false
+      panCameraToX(panOffscreen ? 30 : 2)
+      emitter.emit('snapshot:capture-failed', {
+        requestId,
+        error: 'Another snapshot is being captured',
+      } as never)
+      return
+    }
+    emitter.emit('snapshot:captured', {
+      requestId,
+      blob: new Blob(['fake'], { type: 'image/png' }),
+    } as never)
+  }
+
+  globalThis.createImageBitmap = (async () => ({
+    width: 200,
+    height: 150,
+    close() {},
+  })) as never
+  doc.createElement = ((tag: string) => {
+    if (tag === 'canvas') {
+      return {
+        width: 0,
+        height: 0,
+        getContext: () => ({ drawImage() {} }),
+        toDataURL: () => 'data:image/jpeg;base64,RETRY',
+      }
+    }
+    return {}
+  }) as never
+
+  emitter.on('camera-controls:generate-thumbnail', onGenerate as never)
+  try {
+    useEditor.setState({ viewLayouts: { ...previousLayouts, edit: sceneLayout('3d') } })
+    useViewer.setState({
+      projectId: 'proj_retry',
+      selection: { ...previousSelection, levelId: level.id },
+    })
+    panCameraToX(0)
+    setEditorThreeContext({
+      camera: cam3d,
+      raycaster: new Raycaster(),
+      domElement: {
+        getBoundingClientRect: () =>
+          ({ left: 0, top: 0, right: 800, bottom: 600, width: 800, height: 600 }) as DOMRect,
+      } as HTMLCanvasElement,
+    })
+
+    const baseContext: PointContext = {
+      kind: 'scene-point',
+      version: 1,
+      askId: 'ask_busy_retry_pan',
+      capturedAt: '2026-12-03T12:00:00.000Z',
+      source: 'editor',
+      viewport: '3d',
+      gesture: 'click',
+      level: { id: level.id, name: 'Level 0' },
+      targets: [],
+      camera: {
+        projection: 'perspective',
+        position: [0, 2, 10],
+        target: [0, 2, 0],
+        fov: 50,
+        aspect: 800 / 600,
+      },
+      region: [0.4, 0.4, 0.6, 0.6],
+    }
+
+    const refreshed = await captureCommentTarget(
+      baseContext,
+      [0, 2, 0],
+      undefined,
+      new AbortController().signal,
+    )
+    expect(attempts).toHaveLength(2)
+    expect(attempts[0]?.x0).toBe(320)
+    expect(attempts[1]?.x0).toBeLessThan(320)
+    expect(refreshed.camera.position[0]).toBe(2)
+    expect(refreshed.region?.[0]).toBeLessThan(0.4)
+
+    // When the pan moves the anchor completely offscreen during the busy wait, retry aborts cleanly.
+    failFirst = true
+    panOffscreen = true
+    panCameraToX(0)
+    await expect(
+      captureCommentTarget(baseContext, [0, 2, 0], undefined, new AbortController().signal),
+    ).rejects.toThrow('outside the visible pane')
+    expect(attempts).toHaveLength(3)
+  } finally {
+    emitter.off('camera-controls:generate-thumbnail', onGenerate as never)
+    globalThis.createImageBitmap = prevCreateBitmap
+    doc.createElement = prevCreateElement
+    useEditor.setState({ viewLayouts: previousLayouts })
+    useViewer.setState({ projectId: previousProjectId, selection: previousSelection })
+    setEditorThreeContext(previousThree)
+    cameraPoseStore.setState({ pose: previousPose })
+  }
+}, 6000)

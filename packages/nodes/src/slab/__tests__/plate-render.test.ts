@@ -5,6 +5,8 @@ import {
   BuildingNode,
   clearPlateSurfaceCaches,
   computePlateSurfacePartition,
+  createTerrainField,
+  encodeTerrainField,
   type GeometryContext,
   LevelNode,
   SiteNode,
@@ -502,4 +504,74 @@ test('an adjacent exterior slab abutting an underpinned wall is not clipped by t
     resolve: () => undefined,
   })
   expect(partition.sides.some((side) => side.underpinning)).toBe(false)
+})
+
+test('fillToTerrain underpinning clips both flat and sloped lower terrain skirts even 0.1 mm inside face tolerance', () => {
+  const buildWithField = (heights: (x: number, z: number) => number) => {
+    clearPlateSurfaceCaches()
+    const field = createTerrainField({ cols: 11, rows: 11, spacing: 1, origin: [-3, -3] })
+    for (let row = 0; row < field.rows; row += 1) {
+      for (let col = 0; col < field.cols; col += 1) {
+        const x = field.origin[0] + col * field.spacing
+        const z = field.origin[1] + row * field.spacing
+        field.heights[row * field.cols + col] = Math.round(heights(x, z) / field.step)
+      }
+    }
+    const facade = {
+      ...wall('wall_front', [1, 0], [3, 0]),
+      underpinning: { rim: 0.02, stem: 0.14 },
+      fillToTerrain: true,
+    }
+    const plate = SlabNode.parse({
+      id: 'slab_house',
+      parentId: 'level_1',
+      boundary: 'auto',
+      plateRole: 'base',
+      elevation: 0.2,
+      thickness: 0.1,
+      foundation: { type: 'solid' },
+      polygon: [
+        [0, -0.1 + 1e-4],
+        [4, -0.1 + 1e-4],
+        [4, 3],
+        [0, 3],
+      ],
+    })
+    const baseCtx = context([facade, plate])
+    const site = SiteNode.parse({
+      id: 'site_1',
+      children: ['building_1'],
+      terrain: encodeTerrainField(field),
+    })
+    const updatedNodes: Record<string, AnyNode> = {
+      [site.id]: site,
+      building_1: baseCtx.resolve('building_1' as AnyNodeId)!,
+      level_1: baseCtx.parent!,
+      [facade.id]: facade,
+      [plate.id]: plate,
+    }
+    const ctx: GeometryContext = {
+      ...baseCtx,
+      resolve: (id) => updatedNodes[id],
+    }
+    const group = buildSlabGeometry(plate, ctx, 'rendered', false)
+    group.updateMatrixWorld(true)
+    return (x: number, y: number) =>
+      new Raycaster(new Vector3(x, y, -1), new Vector3(0, 0, 1), 0, 1)
+        .intersectObject(group, true)
+        .map((hit) => hit.object.userData.slotId)
+  }
+
+  // Case 1: flat terrain at y = -0.1 drops stem past fixed bottom (0.04) down to terrain (-0.1).
+  const flatCast = buildWithField(() => -0.1)
+  expect(flatCast(2.12, 0.15)).toEqual([])
+  expect(flatCast(2.12, 0.015)).toEqual([])
+  expect(flatCast(0.52, 0.015)).toContain('foundation')
+  expect(flatCast(3.52, 0.015)).toContain('foundation')
+
+  // Case 2: sloped terrain descending eastward (x=1 at y=0, x=3 at y=-0.2) clips diagonally.
+  const slopedCast = buildWithField((x) => (x <= 1 ? 0 : x >= 3 ? -0.2 : -0.1 * (x - 1)))
+  expect(slopedCast(2.5, -0.05)).toEqual([])
+  expect(slopedCast(0.5, -0.05)).toEqual([])
+  expect(slopedCast(3.5, -0.05)).toContain('foundation')
 })

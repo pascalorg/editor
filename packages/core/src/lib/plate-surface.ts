@@ -20,6 +20,7 @@ import { openingLandings } from './floor-opening-footprints'
 import type { PlateRoom } from './floor-plates'
 import { floorRoomFaces } from './floor-room-faces'
 import { exposedIntervals } from './level-footprints'
+import { resolveLevelId } from './node-ancestry'
 import { getOpeningWallCut, wallSupportForNodes } from './opening-floor-datum'
 import {
   area,
@@ -31,6 +32,7 @@ import {
   union,
 } from './polygon-boolean'
 import { roomFloorPlate } from './room-floor-plate'
+import { terrainSupportLift } from './terrain-support-query'
 
 /**
  * Who draws the walking surface of a floor plate, and what the plate's vertical
@@ -71,6 +73,13 @@ export type PlateTopCell = {
 
 export type PlateSideRole = 'edge' | 'riser' | 'hidden'
 
+export type PlateSideUnderpinning = {
+  bottom: number
+  top: number
+  bottomStart?: number
+  bottomEnd?: number
+}
+
 export type PlateSideInterval = {
   start: [number, number]
   end: [number, number]
@@ -78,7 +87,7 @@ export type PlateSideInterval = {
   /** Lower neighbouring plate top, in level-local metres. */
   dropTo?: number
   /** Vertical span drawn by a coplanar wall stem, including its rim. */
-  underpinning?: { bottom: number; top: number }
+  underpinning?: PlateSideUnderpinning
   zoneId?: string
   /**
    * The doorway a room-owned riser steps through (`lib/floor-step-finish`):
@@ -113,12 +122,31 @@ const contextNodesCache = new WeakMap<
   { signature: string; nodes: Readonly<Record<string, AnyNode>> }
 >()
 
+function terrainContextSignature(
+  walls: readonly WallNode[],
+  nodes: Readonly<Record<string, AnyNode>> | undefined,
+): string {
+  if (!walls.some((wall) => wall.fillToTerrain) || !nodes) return ''
+  return JSON.stringify(
+    Object.values(nodes)
+      .filter((node) => node.type === 'site' || node.type === 'building' || node.type === 'level')
+      .map((node) =>
+        node.type === 'site'
+          ? [node.id, node.terrain]
+          : node.type === 'building'
+            ? [node.id, node.position, node.rotation]
+            : [node.id, node.level, node.height, node.baseElevation],
+      ),
+  )
+}
+
 function surfaceNodes(context: PlateLevelContext): Readonly<Record<string, AnyNode>> {
   const signature = JSON.stringify([
     wallSignature(context.walls),
     zoneSignature(context.zones),
     slabSignature(context.slabs),
     context.openings,
+    terrainContextSignature(context.walls, context.nodes),
   ])
   const cached = contextNodesCache.get(context)
   if (cached?.signature === signature) return cached.nodes
@@ -223,6 +251,7 @@ function wallSignature(walls: readonly WallNode[]): string {
       wall.wallType,
       wall.underpinning?.rim,
       wall.underpinning?.stem,
+      wall.fillToTerrain ?? false,
     ]),
   )
 }
@@ -291,6 +320,7 @@ export function platePartitionSignature(plate: SlabNode, context: PlateLevelCont
       opening.height,
       opening.verticalAnchor,
     ]),
+    terrainContextSignature(context.walls, context.nodes),
   ])
 }
 
@@ -620,8 +650,16 @@ function prepareLevel(context: PlateLevelContext) {
 }
 
 const FACE_MATCH_TOL = 5e-4
+const WALL_TERRAIN_SAMPLE_STEP = 0.25
 
-function sharesFaceSegment(
+type MatchedFaceSegment = {
+  ax: number
+  az: number
+  vx: number
+  vz: number
+}
+
+function matchFaceSegment(
   polygon: MultiPolygon,
   start: readonly [number, number],
   end: readonly [number, number],
@@ -629,7 +667,7 @@ function sharesFaceSegment(
   uz: number,
   length: number,
   midpoint: readonly [number, number],
-): boolean {
+): MatchedFaceSegment | null {
   for (const { outer, holes } of polygon) {
     for (const ring of [outer, ...holes]) {
       for (let index = 0; index < ring.length; index += 1) {
@@ -647,11 +685,96 @@ function sharesFaceSegment(
         const p0 = (start[0] - a[0]) * vx + (start[1] - a[1]) * vz
         const p1 = (end[0] - a[0]) * vx + (end[1] - a[1]) * vz
         const overlap = Math.min(Math.max(p0, p1), segLen) - Math.max(Math.min(p0, p1), 0)
-        if (overlap >= length * 0.5 && overlap > 1e-7) return true
+        if (overlap >= length * 0.5 && overlap > 1e-7) {
+          return { ax: a[0], az: a[1], vx, vz }
+        }
       }
     }
   }
-  return false
+  return null
+}
+
+function resolveUnderpinningSegments(
+  start: [number, number],
+  end: [number, number],
+  length: number,
+  stem: ReturnType<typeof prepareLevel>['walls'][number] | undefined,
+  faceSegment: MatchedFaceSegment | null,
+  slabs: readonly SlabNode[],
+  openings: ReturnType<typeof prepareLevel>['openings'],
+  nodes: Readonly<Record<string, AnyNode>>,
+): Array<{ start: [number, number]; end: [number, number]; underpinning?: PlateSideUnderpinning }> {
+  if (!stem?.wall.underpinning) return [{ start, end }]
+  const top = stem.support.elevation
+  const fixedBottom = top - stem.wall.underpinning.rim - stem.wall.underpinning.stem
+  const fixed: PlateSideUnderpinning = { top, bottom: fixedBottom }
+  if (!stem.wall.fillToTerrain) return [{ start, end, underpinning: fixed }]
+
+  const levelId = resolveLevelId(stem.wall, nodes as Record<AnyNodeId, AnyNode>)
+  const fillMasks = [
+    ...slabs.flatMap((slab) =>
+      slab.support !== 'open' ? [{ outer: slab.polygon, holes: slab.holes }] : [],
+    ),
+    ...openings
+      .filter((entry) => entry.wall.id === stem.wall.id)
+      .flatMap((entry) => entry.aperture),
+  ]
+  const sampleBottomAt = (point: readonly [number, number]): number => {
+    let wx = point[0]
+    let wz = point[1]
+    if (faceSegment) {
+      const along = (wx - faceSegment.ax) * faceSegment.vx + (wz - faceSegment.az) * faceSegment.vz
+      wx = faceSegment.ax + faceSegment.vx * along
+      wz = faceSegment.az + faceSegment.vz * along
+    }
+    const terrainElevation = containsPoint(fillMasks, [wx, wz])
+      ? stem.support.elevation
+      : terrainSupportLift(nodes as Record<string, AnyNode>, levelId, wx, wz)
+    return terrainElevation != null ? Math.min(fixedBottom, terrainElevation) : fixedBottom
+  }
+
+  const segments = Math.max(1, Math.ceil(length / WALL_TERRAIN_SAMPLE_STEP))
+  const samples = Array.from({ length: segments + 1 }, (_, k) => {
+    const t = k / segments
+    const point: [number, number] = [
+      start[0] + (end[0] - start[0]) * t,
+      start[1] + (end[1] - start[1]) * t,
+    ]
+    return { point, bottom: sampleBottomAt(point) }
+  })
+  if (samples.every((sample) => sample.bottom >= fixedBottom - 1e-6)) {
+    return [{ start, end, underpinning: fixed }]
+  }
+
+  const pieces: Array<{
+    start: [number, number]
+    end: [number, number]
+    underpinning: PlateSideUnderpinning
+  }> = []
+  for (let index = 0; index < segments; index += 1) {
+    const a = samples[index]!
+    const b = samples[index + 1]!
+    const flat = Math.abs(a.bottom - b.bottom) <= 1e-6
+    const previous = pieces.at(-1)
+    if (
+      flat &&
+      previous &&
+      previous.underpinning.bottomStart === undefined &&
+      Math.abs(previous.underpinning.bottom - a.bottom) <= 1e-6
+    ) {
+      previous.end = b.point
+      continue
+    }
+    const minBottom = Math.min(a.bottom, b.bottom)
+    pieces.push({
+      start: a.point,
+      end: b.point,
+      underpinning: flat
+        ? { top, bottom: minBottom }
+        : { top, bottom: minBottom, bottomStart: a.bottom, bottomEnd: b.bottom },
+    })
+  }
+  return pieces
 }
 
 export function plateOpeningLandings(context: PlateLevelContext) {
@@ -735,17 +858,32 @@ function classifySides(
     ]
     // The wall owns its rim and stem on the face plane when this plate carries that wall.
     // Adjacent plates abutting the exterior side of the wall stay unclipped.
-    const stem = stems.find(
-      (entry) =>
-        containsPoint(entry.polygon, inside) &&
-        sharesFaceSegment(entry.polygon, start, end, dx / length, dz / length, length, midpoint),
+    let faceSegment: MatchedFaceSegment | null = null
+    const stem = stems.find((entry) => {
+      if (!containsPoint(entry.polygon, inside)) return false
+      const matched = matchFaceSegment(
+        entry.polygon,
+        start,
+        end,
+        dx / length,
+        dz / length,
+        length,
+        midpoint,
+      )
+      if (!matched) return false
+      faceSegment = matched
+      return true
+    })
+    const underpinningSegments = resolveUnderpinningSegments(
+      start,
+      end,
+      length,
+      stem,
+      faceSegment,
+      context.slabs,
+      openings,
+      nodes,
     )
-    const underpinning = stem?.wall.underpinning
-      ? {
-          top: stem.support.elevation,
-          bottom: stem.support.elevation - stem.wall.underpinning.rim - stem.wall.underpinning.stem,
-        }
-      : undefined
     if (
       plate.plateRole === 'base' &&
       solids.some(
@@ -755,7 +893,14 @@ function classifySides(
           containsPoint(solid.polygon, outside),
       )
     ) {
-      result.push({ start, end, role: 'hidden', ...(underpinning && { underpinning }) })
+      for (const piece of underpinningSegments) {
+        result.push({
+          start: piece.start,
+          end: piece.end,
+          role: 'hidden',
+          ...(piece.underpinning && { underpinning: piece.underpinning }),
+        })
+      }
       continue
     }
     const adjacent =
@@ -849,17 +994,23 @@ function classifySides(
         }
       }
     }
-    if (underpinning) blockers.push([underpinning.bottom, underpinning.top])
-    let ranges: Array<[number, number]> = [[low, elevation]]
-    for (const [lo, hi] of blockers)
-      ranges = ranges.flatMap(([a, b]) =>
-        hi <= a || lo >= b
-          ? [[a, b]]
-          : [
-              ...(lo > a ? [[a, lo] as [number, number]] : []),
-              ...(hi < b ? [[hi, b] as [number, number]] : []),
-            ],
-      )
+    const baseBlockers = blockers
+    const subtractBlockers = (pieceUnderpinning?: PlateSideUnderpinning) => {
+      const allBlockers = pieceUnderpinning
+        ? [...baseBlockers, [pieceUnderpinning.bottom, pieceUnderpinning.top] as [number, number]]
+        : baseBlockers
+      let ranges: Array<[number, number]> = [[low, elevation]]
+      for (const [lo, hi] of allBlockers)
+        ranges = ranges.flatMap(([a, b]) =>
+          hi <= a || lo >= b
+            ? [[a, b]]
+            : [
+                ...(lo > a ? [[a, lo] as [number, number]] : []),
+                ...(hi < b ? [[hi, b] as [number, number]] : []),
+              ],
+        )
+      return ranges
+    }
     const role = adjacent || neighbour ? ('riser' as const) : ('edge' as const)
     // A base plate's side facing into one of its own holes (a void, a stairwell) belongs to the
     // room around the hole, so it can wear that room's floor edge rather than the facade's.
@@ -883,21 +1034,29 @@ function classifySides(
           neighbour?.slab.zoneIds?.[0] ??
           neighbour?.slab.id)
         : undefined
-    if (!ranges.length)
-      result.push({ start, end, role: 'hidden', ...(underpinning && { underpinning }) })
-    for (const [from, to] of ranges)
-      if (to - from >= 0.001 - 1e-9)
+    for (const piece of underpinningSegments) {
+      const ranges = subtractBlockers(piece.underpinning)
+      if (!ranges.length)
         result.push({
-          start,
-          end,
-          role,
-          zoneId: owner,
-          ...(stepKey ? { stepKey } : {}),
-          ...(underpinning && { underpinning }),
-          bottom: from,
-          top: to,
-          ...(from < bottom - 0.001 ? { dropTo: from } : {}),
+          start: piece.start,
+          end: piece.end,
+          role: 'hidden',
+          ...(piece.underpinning && { underpinning: piece.underpinning }),
         })
+      for (const [from, to] of ranges)
+        if (to - from >= 0.001 - 1e-9)
+          result.push({
+            start: piece.start,
+            end: piece.end,
+            role,
+            zoneId: owner,
+            ...(stepKey ? { stepKey } : {}),
+            ...(piece.underpinning && { underpinning: piece.underpinning }),
+            bottom: from,
+            top: to,
+            ...(from < bottom - 0.001 ? { dropTo: from } : {}),
+          })
+    }
   }
   return result
 }
@@ -1060,6 +1219,32 @@ type PlateSideRun = Pick<PlateSideInterval, 'role' | 'dropTo' | 'zoneId' | 'unde
   t1: number
 }
 
+function sliceSideUnderpinning(
+  side: PlateSideInterval | undefined,
+  p0: readonly [number, number],
+  p1: readonly [number, number],
+): PlateSideUnderpinning | undefined {
+  const u = side?.underpinning
+  if (!u) return undefined
+  if (u.bottomStart === undefined || u.bottomEnd === undefined) return u
+  const sdx = side!.end[0] - side!.start[0]
+  const sdz = side!.end[1] - side!.start[1]
+  const sLenSq = sdx * sdx + sdz * sdz
+  if (sLenSq < 1e-18) return u
+  const sampleAt = (p: readonly [number, number]) => {
+    const s = Math.max(
+      0,
+      Math.min(1, ((p[0] - side!.start[0]) * sdx + (p[1] - side!.start[1]) * sdz) / sLenSq),
+    )
+    return u.bottomStart! + (u.bottomEnd! - u.bottomStart!) * s
+  }
+  const bottomStart = sampleAt(p0)
+  const bottomEnd = sampleAt(p1)
+  return Math.abs(bottomStart - bottomEnd) <= 1e-6
+    ? { top: u.top, bottom: bottomStart }
+    : { top: u.top, bottom: Math.min(bottomStart, bottomEnd), bottomStart, bottomEnd }
+}
+
 /**
  * Where the classification changes along one plate outline segment, as
  * parameters in `[0, 1]` of that segment. A side quad is cut at these stations
@@ -1095,14 +1280,21 @@ export function plateSideRuns(
       [start[0] + dx * mid, start[1] + dz * mid],
       Math.max(1e-6, Math.hypot(dx, dz) * 1e-4),
     )
+    const underpinning = sliceSideUnderpinning(
+      side,
+      [start[0] + dx * t0, start[1] + dz * t0],
+      [start[0] + dx * t1, start[1] + dz * t1],
+    )
     const role = side?.role ?? 'edge'
     const dropTo = side?.dropTo
     const previous = runs.at(-1)
     if (
       previous?.role === role &&
       previous.dropTo === dropTo &&
-      previous.underpinning?.bottom === side?.underpinning?.bottom &&
-      previous.underpinning?.top === side?.underpinning?.top &&
+      previous.underpinning?.bottom === underpinning?.bottom &&
+      previous.underpinning?.top === underpinning?.top &&
+      previous.underpinning?.bottomStart === undefined &&
+      underpinning?.bottomStart === undefined &&
       previous.zoneId === side?.zoneId
     )
       previous.t1 = t1
@@ -1111,7 +1303,7 @@ export function plateSideRuns(
         t0,
         t1,
         role,
-        ...(side?.underpinning && { underpinning: side.underpinning }),
+        ...(underpinning && { underpinning }),
         ...(dropTo === undefined ? {} : { dropTo }),
         ...(side?.zoneId ? { zoneId: side.zoneId } : {}),
       })

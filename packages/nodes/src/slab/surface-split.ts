@@ -454,20 +454,34 @@ export function clipPlateTerrainFill(
       if (run.dropTo !== undefined) continue
       const dx = (span.end[0] - span.start[0]) / span.length
       const dz = (span.end[1] - span.start[1]) / span.length
-      const strip = clipTriangleToRange(
-        triangle,
-        (p) => (p.x - span.start[0]) * dx + (p.z - span.start[1]) * dz,
-        run.t0 * span.length,
-        run.t1 * span.length,
-      )
+      const along = (p: Vertex) => (p.x - span.start[0]) * dx + (p.z - span.start[1]) * dz
+      const u0 = run.t0 * span.length
+      const u1 = run.t1 * span.length
+      const strip = clipTriangleToRange(triangle, along, u0, u1)
       if (!run.underpinning) triangles.push(...strip)
-      else
+      else {
+        const { top, bottom, bottomStart, bottomEnd } = run.underpinning
+        const slopeSpan = Math.max(1e-9, u1 - u0)
         for (const piece of strip) {
-          triangles.push(
-            ...clipTriangleToRange(piece, (p) => p.y, -Infinity, run.underpinning.bottom),
-            ...clipTriangleToRange(piece, (p) => p.y, run.underpinning.top, Infinity),
-          )
+          if (bottomStart !== undefined && bottomEnd !== undefined) {
+            triangles.push(
+              ...clipTriangleToRange(
+                piece,
+                (p) =>
+                  p.y - (bottomStart + ((bottomEnd - bottomStart) * (along(p) - u0)) / slopeSpan),
+                -Infinity,
+                0,
+              ),
+              ...clipTriangleToRange(piece, (p) => p.y, top, Infinity),
+            )
+          } else {
+            triangles.push(
+              ...clipTriangleToRange(piece, (p) => p.y, -Infinity, bottom),
+              ...clipTriangleToRange(piece, (p) => p.y, top, Infinity),
+            )
+          }
         }
+      }
     }
   }
   return buildGeometry(triangles, geometry.getAttribute('uv') !== undefined)

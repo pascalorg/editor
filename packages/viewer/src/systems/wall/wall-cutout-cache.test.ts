@@ -894,7 +894,7 @@ describe('walls for a capture', () => {
   // cutout with: a capture that drew it with the plain wall palette turned its glass opaque.
   const glass = new MeshBasicMaterial({ transparent: true, opacity: 0.3 })
   const curtainAware: WallMaterialsResolver = (wall, ...rest) =>
-    getMaterialsForWall(wall, rest[0], rest[1], rest[2], rest[3], rest[4], rest[5], {
+    getMaterialsForWall(wall, rest[0], rest[1], rest[2], rest[3], rest[4], rest[5], rest[6], {
       hash: 'curtain',
       create: () => ({ visible: [glass, glass, glass] }),
     })
