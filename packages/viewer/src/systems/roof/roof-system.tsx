@@ -4,6 +4,7 @@ import {
   getEffectiveNode,
   getRoofPlanBounds,
   isIndependentRoofSegment,
+  nodeGeometryChanged,
   nodeRegistry,
   type RoofNode,
   type RoofPlanBounds,
@@ -14,7 +15,7 @@ import {
   useScene,
 } from '@pascal-app/core'
 import { useFrame } from '@react-three/fiber'
-import { useEffect } from 'react'
+import { useEffect, useRef } from 'react'
 import type * as THREE from 'three'
 import { computeBoundsTree } from 'three-mesh-bvh'
 import { sameGeometryShape } from '../../lib/geometry-shape-hash'
@@ -80,9 +81,10 @@ function mergedFromStillHolds(roofId: AnyNodeId, nodes: Record<string, AnyNode>)
 }
 
 /** Whether a mounted shell is queued, without collecting queues or creating callbacks. */
-export function hasPendingRoofMerges(): boolean {
-  for (const id of pendingRoofUpdates) if (sceneRegistry.nodes.has(id)) return true
-  for (const id of pendingIndependentSegments) if (sceneRegistry.nodes.has(id)) return true
+export function hasPendingRoofMerges(relevant: (id: string) => boolean = () => true): boolean {
+  for (const id of pendingRoofUpdates) if (sceneRegistry.nodes.has(id) && relevant(id)) return true
+  for (const id of pendingIndependentSegments)
+    if (sceneRegistry.nodes.has(id) && relevant(id)) return true
   return false
 }
 
@@ -192,6 +194,7 @@ export type RoofGeometryAdapter = {
 }
 
 export const RoofSystem = ({ geometryAdapter }: { geometryAdapter?: RoofGeometryAdapter } = {}) => {
+  const roomNodes = useRef(new WeakMap<THREE.Object3D, AnyNode>())
   useEffect(
     () => registerPerfPendingReader('roof-merges', () => getPendingRoofMergeCount() > 0),
     [],
@@ -271,6 +274,7 @@ export const RoofSystem = ({ geometryAdapter }: { geometryAdapter?: RoofGeometry
 
       if (node.type === 'roof-segment') {
         const mesh = sceneRegistry.nodes.get(id) as THREE.Mesh
+        const previousGeometry = mesh?.geometry
         // Merge any live override (width / depth / wallHeight / pitch /
         // rotation) so the mesh rebuild reflects the in-flight handle drag
         // without zustand churn. When no override is set this returns the
@@ -324,6 +328,12 @@ export const RoofSystem = ({ geometryAdapter }: { geometryAdapter?: RoofGeometry
         ) {
           queueSiblingRoofUpdates(parentId, nodes, id)
         }
+        const roomShape =
+          !mesh ||
+          nodeGeometryChanged(effectiveSegment, roomNodes.current.get(mesh)) ||
+          mesh.geometry !== previousGeometry
+        if (mesh) roomNodes.current.set(mesh, effectiveSegment)
+        notifyNodeGeometryRebuilt(id, roomShape)
       } else if (node.type === 'roof') {
         queueSiblingRoofUpdates(id as AnyNodeId, nodes)
         clearDirty(id as AnyNodeId)
@@ -350,6 +360,7 @@ export const RoofSystem = ({ geometryAdapter }: { geometryAdapter?: RoofGeometry
 
       // Built even while hidden: a roof assembling from its segments (construction
       // reveal) hides its shell, and must show it whole the moment it is captured.
+      const previousGeometry = mergedMesh.geometry
       rememberMergedInputs(node as RoofNode, nodes)
       try {
         updateMergedRoofGeometry(node as RoofNode, group, nodes, framing)
@@ -360,6 +371,11 @@ export const RoofSystem = ({ geometryAdapter }: { geometryAdapter?: RoofGeometry
       roofsProcessed++
 
       pendingRoofUpdates.delete(id)
+      const roomShape =
+        nodeGeometryChanged(node, roomNodes.current.get(group)) ||
+        mergedMesh.geometry !== previousGeometry
+      roomNodes.current.set(group, node)
+      notifyNodeGeometryRebuilt(id, roomShape)
     }
   }, 5) // Priority 5: run after all other systems have settled
 
@@ -402,7 +418,6 @@ function updateRoofSegmentGeometry(
     return
   }
 
-  notifyNodeGeometryRebuilt(node.id)
   if (geometryChanged) {
     mesh.geometry.dispose()
     mesh.geometry = newGeo
@@ -503,7 +518,6 @@ function updateMergedRoofGeometry(
     setGeometryFailure(node.id, null)
     return
   }
-  notifyNodeGeometryRebuilt(node.id)
   mesh.geometry.dispose()
   mesh.geometry = geometry
   setGeometryFailure(node.id, null)

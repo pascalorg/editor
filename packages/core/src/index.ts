@@ -576,6 +576,7 @@ export {
   openingInteriorFace,
   resolveOpeningCasingHost,
 } from './lib/opening-casing'
+export { getOpeningCutoutBottomPadding, hasFlatOpeningCutoutBottom } from './lib/opening-cutout'
 export { openingExteriorFace } from './lib/opening-exterior-face'
 export {
   getOpeningFloorDatum,
@@ -798,6 +799,12 @@ export {
   RoomTopologyIndex,
   type TopologyRoom,
 } from './lib/room-topology-index'
+export {
+  type RoomWallInput,
+  roomWallInputs,
+  roomWallStation,
+  usesDocumentRoomGeometry,
+} from './lib/room-wall-inputs'
 export { fractalNoise3, hash3, hashSeed, randomStream, valueNoise3 } from './lib/seeded-noise'
 export { resolveSelectionProxyId, selectionProxyIdFromMetadata } from './lib/selection-proxy'
 export {
@@ -1002,6 +1009,7 @@ export {
   wallFaceScriptRecord,
   wallFaceScriptSkirtingGap,
 } from './lib/wall-face-script'
+export { wallGeometryHeights } from './lib/wall-geometry-heights'
 export * from './lib/window-interaction'
 export { ZONE_COLOR_PALETTE, zoneColorForSeed } from './lib/zone-colors'
 export {
@@ -1404,6 +1412,11 @@ export {
   type StairWinderLayout,
   type StairWinderPoint,
 } from './systems/stair/stair-winder'
+export {
+  clearLevelMiterCache,
+  getCachedLevelMiters,
+  sameMiterInputs,
+} from './systems/wall/level-miter-cache'
 export {
   assemblyLayerSlotKey,
   assemblyThickness,

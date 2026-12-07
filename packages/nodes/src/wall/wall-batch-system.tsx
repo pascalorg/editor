@@ -595,7 +595,8 @@ export function runBatchFrame(
   } finally {
     const pending = succeeded && !batchingSuspended && staleLevels.size > 0
     pendingBatch.set(pending)
-    if (!pending) settleWindow.drained()
+    if (!pending && getPendingWallRebuildCount() === 0 && useScene.getState().dirtyNodes.size === 0)
+      settleWindow.drained()
     if (!pending && wakeRef.current) {
       clearTimeout(wakeRef.current)
       wakeRef.current = null

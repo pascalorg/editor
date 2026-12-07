@@ -1280,7 +1280,31 @@ test('streaming arrivals coalesce until quiet, then load has no stale batch or w
   }
 })
 
-test('a user commit rejoins after two quiet frames once; repeated commits keep coalescing', () => {
+test('a committed move retains its fast window while a wall producer has not delivered geometry', () => {
+  const { meshes } = setup('item', 8)
+  settle()
+  now += 10_000
+  notifyUserEditCommitted()
+  now += 181
+  let pending = 1
+  const queue = spyOn(viewerExports, 'getPendingWallRebuildCount').mockImplementation(() => pending)
+  try {
+    notifyUserEditCommitted()
+    frame()
+    now += 16
+    releaseFromBatch('item_0')
+    meshes[0]!.position.x++
+    pending = 0
+    frame()
+    now += 32
+    frame()
+    expect(meshes[0]!.layers.isEnabled(SCENE_LAYER)).toBe(false)
+  } finally {
+    queue.mockRestore()
+  }
+})
+
+test('a discrete commit rejoins after two quiet frames; repeated commits keep coalescing', () => {
   const { meshes } = setup('item', 8)
   settle()
   now += 10_000

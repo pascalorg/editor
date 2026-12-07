@@ -406,7 +406,15 @@ function runBatchFrameImpl(
       settleMs,
     )
     if (PERF_OVERLAY_ENABLED) perfEmptyPending = emptyPending
-    if (!emptyPending && staleNodes.size === 0 && pendingSurfaceLevels.size === 0)
+    // A commit can precede its worker results. Keep its fast window until those
+    // producers drain too, even if no stale batch member has arrived yet.
+    if (
+      !emptyPending &&
+      staleNodes.size === 0 &&
+      pendingSurfaceLevels.size === 0 &&
+      getPendingWallRebuildCount() === 0 &&
+      useScene.getState().dirtyNodes.size === 0
+    )
       settleWindow.drained()
     if (emptyPending && !wakeRef.current) {
       wakeRef.current = setTimeout(() => {

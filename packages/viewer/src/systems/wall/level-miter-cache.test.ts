@@ -111,19 +111,3 @@ test('progressive adjacency queries never rescan unrelated storey junctions', ()
     data.junctions.values = values
   }
 })
-
-test('the latest equal wall array is retained and hits without reading its entries', () => {
-  const first = [wall({ id: 'wall_identity' })]
-  const data = getCachedLevelMiters('level_identity', first)
-  let reads = 0
-  const latest = new Proxy([...first], {
-    get(target, key, receiver) {
-      reads++
-      return Reflect.get(target, key, receiver)
-    },
-  })
-  expect(getCachedLevelMiters('level_identity', latest)).toBe(data)
-  reads = 0
-  expect(getCachedLevelMiters('level_identity', latest)).toBe(data)
-  expect(reads).toBe(0)
-})

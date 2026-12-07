@@ -46,6 +46,12 @@ import {
   snapshotRoomInput,
   snapshotRoomInputSteps,
 } from './build-input'
+import {
+  type DocumentRoomWall,
+  DocumentWallGrid,
+  documentWallBlocks,
+  documentWallFootprints,
+} from './document-walls'
 import { CELL, type MapLevel, type MapWalls, RoomMap, TILE, type TileCells } from './room-map'
 
 /**
@@ -132,6 +138,8 @@ export type RoomSceneInput = {
    * rays test them, and their footprints keep rooms from reaching past a wall's far face.
    */
   walls: { object: Object3D; levelIndex: number }[]
+  /** Graph-backed walls; baked artifacts retain the mesh inputs above. */
+  documentWalls?: DocumentRoomWall[]
   openings: RoomOpeningRoot[]
   lamps: RoomLamp[]
   /** Whether rooms without lamps of their own get their virtual ceiling lamp lit. */
@@ -469,7 +477,7 @@ export class RoomLighting {
         holes: room.zone.holes,
       })),
       openings.walk,
-      footprints,
+      [...footprints, ...documentWallFootprints(input.documentWalls ?? [])],
       previous?.map,
     )
     this.openings = yield* openings.finish()
@@ -1077,6 +1085,7 @@ export class RoomLighting {
     }
     const doorHoles = doors.map((door) => door.box.clone().expandByScalar(0.05))
     ray.far = 0.9
+    const documentWallGrid = new DocumentWallGrid(input.documentWalls ?? [])
     const wallGrid = new MeshGrid()
     yield* wallGrid.build(input.walls.map((wall) => wall.object))
     const samples = new Map<string, OpeningSamples>()
@@ -1116,6 +1125,7 @@ export class RoomLighting {
       )
       box.min.y = floorY + 0.35
       box.max.y = floorY + 1.6
+      const documentWalls = documentWallGrid.near(box)
       const localDoors = doorHoles.filter((hole) => hole.intersectsBox(box))
       const roomIds = new Set<number>()
       if (tile.uniform) {
@@ -1134,6 +1144,7 @@ export class RoomLighting {
         sin,
         enclosureKey,
         nearby.map((mesh) => mesh.userData.roomRevision ?? mesh.uuid),
+        documentWalls.map((wall) => wall.revision),
         localDoors.map((hole) => [hole.min.toArray(), hole.max.toArray()]),
       ])
       const address = `${l}|${Math.round(x0 / CELL) + i0}|${Math.round(z0 / CELL) + j0}`
@@ -1175,7 +1186,9 @@ export class RoomLighting {
             v.y,
             v.y,
           )
-          const blocked = blocksOpening(ray, near, localDoors)
+          const blocked =
+            documentWallBlocks(ray, documentWalls, localDoors) ||
+            blocksOpening(ray, near, localDoors)
           if (blocked) return
         }
         // Normalise so key/direction are from the lower room id (outside = last).
