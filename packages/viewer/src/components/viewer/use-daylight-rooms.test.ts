@@ -24,12 +24,15 @@ import {
   MeshStandardMaterial,
   type Vector3,
 } from 'three'
+import * as buildBudget from '../../lib/daylight/build-budget'
 import { notifyRoomMaterialsChanged } from '../../lib/daylight/material-events'
+import * as roomScene from '../../lib/daylight/room-scene'
 import { lampFeeds } from '../../lib/daylight/room-scene'
 import { daylightRooms } from '../../lib/daylight/rooms'
 import { affectedRoomBounds, roomGeometryBusy } from '../../lib/daylight/scene-changes'
 import { areViewerFramesHeld, subscribeViewerFrameRequests } from '../../lib/frame-demand'
 import * as workers from '../../lib/geometry-workers'
+import { scenePendingWork } from '../../lib/perf-pending-work'
 import useViewer from '../../store/use-viewer'
 import { CeilingSystem } from '../../systems/ceiling/ceiling-system'
 import { DoorAnimationSystem } from '../../systems/door/door-animation-system'
@@ -46,6 +49,7 @@ import { pendingAdjacentByLevel } from '../../systems/wall/wall-build-lifecycle'
 import { WallSystem } from '../../systems/wall/wall-system'
 import { advanceWindowAnimations } from '../../systems/window/window-animation-system'
 import { WindowSystem } from '../../systems/window/window-system'
+import { pendingFrameWork, pendingSceneBuildCount } from './index'
 import { roomInputsChanged, useDaylightRooms } from './use-daylight-rooms'
 
 const globals = [
@@ -150,7 +154,7 @@ describe('daylight room rebuild trigger', () => {
 })
 
 /** Two furnished storeys under a translated, rotated building, with a window on each. */
-function roomFixture(path: 'live' | 'baked') {
+function roomFixture(path: 'live' | 'baked', levelCount = 2) {
   const root = new Group()
   const building = new Group()
   building.position.set(6, 1.5, -4)
@@ -175,7 +179,7 @@ function roomFixture(path: 'live' | 'baked') {
     mesh.position.set(x, y, z)
     return mesh
   }
-  for (let i = 0; i < 2; i++) {
+  for (let i = 0; i < levelCount; i++) {
     const id = `level_rooms_${i}`
     const level = new Group()
     level.position.y = i * 3.3
@@ -591,11 +595,25 @@ test('live to baked opens doors fully only when the replacement commits', async 
     }
     sceneRegistry.clear()
     useScene.setState({ nodes: {}, dirtyNodes: new Set() })
-    await scene.renderer.advanceFrames(2, 0.016)
+    // Force collection to spend the first task so the replacement remains in flight.
+    const collect = roomScene.bakedRoomScene
+    const work = spyOn(roomScene, 'bakedRoomScene').mockImplementation((...args) => {
+      taskTime += 50
+      return collect(...args)
+    })
+    try {
+      await scene.renderFrames(2, 0.016)
+      runTask()
+    } finally {
+      work.mockRestore()
+    }
     const advance = spyOn(scene.jobs.at(-1)!, 'advance').mockReturnValue(false)
-    await scene.renderer.advanceFrames(3, 0.016)
-    expect(doorGains()).toEqual(live)
-    advance.mockRestore()
+    try {
+      await scene.renderer.advanceFrames(3, 0.016)
+      expect(doorGains()).toEqual(live)
+    } finally {
+      advance.mockRestore()
+    }
     await scene.renderer.advanceFrames(20, 0.016)
     expect(doorGains()).toEqual(live.map(() => 1))
   } finally {
@@ -833,18 +851,20 @@ test.each([
 )
 
 test.each([
-  { fps: 0, interacting: false },
-  { fps: 2, interacting: false },
-  { fps: 0, interacting: true },
+  { fps: 0, interacting: false, levels: 2 },
+  { fps: 2, interacting: false, levels: 2 },
+  { fps: 0, interacting: true, levels: 2 },
+  { fps: 0, interacting: false, levels: 65 },
 ])(
-  'task-driven build at $fps fps (interacting: $interacting) stages atomically, requests a frame and sleeps',
-  async ({ fps, interacting }) => {
-    const scene = await mountedRooms('live', 'stacked')
+  'task-driven $levels-room build at $fps fps (interacting: $interacting) stages atomically, requests a frame and sleeps',
+  async ({ fps, interacting, levels }) => {
+    const scene = await mountedRooms('live', 'stacked', () => roomFixture('live', levels))
     const requests: string[] = []
     const stop = subscribeViewerFrameRequests((reason) => requests.push(reason))
     useViewer.setState({ inputDragging: interacting })
-    const budget = interacting ? 3 : 8
-    // Add a deterministic 40 ms of CPU to the real builder so it must span several slices.
+    const budget = interacting ? 3 : levels > 64 ? 8 : 48
+    const sizing = spyOn(buildBudget, 'firstRoomBuildBudget')
+    // Forty milliseconds fits one committed task; active input still yields every 3 ms.
     const prototype = Object.getPrototypeOf(daylightRooms)
     const original = prototype.buildSteps
     const work = spyOn(prototype, 'buildSteps').mockImplementation(function* (
@@ -861,13 +881,20 @@ test.each([
       drainTasks()
       expect(scene.inputs).toHaveLength(0)
       await scene.renderFrames(2, 0.016)
+      const start = taskTime
+      const previousRooms = daylightRooms.rooms
+      const readiness = pendingSceneBuildCount()
+      const frames = pendingFrameWork()
       runTask()
+      const slices = [taskTime - start - 1]
       expect(scene.inputs).toHaveLength(1)
+      expect(sizing).toHaveBeenCalledTimes(interacting ? 0 : 1)
+      expect(scenePendingWork.size).toBe(0)
+      expect(pendingSceneBuildCount()).toBe(readiness)
+      expect(pendingFrameWork()).toBe(frames)
       const job = scene.jobs[0]!
       const advance = spyOn(job, 'advance')
       const commit = spyOn(job, 'commit')
-      const previousRooms = daylightRooms.rooms
-      const slices: number[] = []
       while (queuedTasks().length) {
         taskTime = Math.max(taskTime, queuedTasks()[0]!.due)
         const start = taskTime
@@ -878,7 +905,11 @@ test.each([
         expect(daylightRooms.rooms).toBe(previousRooms)
         taskTime += 1 // event-loop overhead
       }
-      expect(slices.length).toBeGreaterThanOrEqual(Math.ceil(40 / budget))
+      if (budget === 48) expect(slices).toHaveLength(1)
+      else {
+        expect(slices.length).toBeGreaterThanOrEqual(Math.ceil(40 / budget))
+        expect(slices.length).toBeLessThanOrEqual(Math.ceil(40 / budget) + 1)
+      }
       expect(Math.max(...slices)).toBeLessThanOrEqual(budget)
       expect(taskTime).toBeLessThan(100)
       expect(requests).toContain('daylight-commit')
@@ -894,7 +925,60 @@ test.each([
       expect(advance.mock.calls).toHaveLength(calls)
     } finally {
       work.mockRestore()
+      sizing.mockRestore()
       stop()
+      await scene.close()
+    }
+  },
+)
+
+test.each(['live', 'baked'] as const)(
+  '%s scene collection and level poses consume the first task budget',
+  async (path) => {
+    const scene = await mountedRooms(path, 'exploded')
+    const displayed = scene.levels.map((level) => level.position.y)
+    const method = path === 'live' ? 'liveRoomScene' : 'bakedRoomScene'
+    const collect = path === 'live' ? roomScene.liveRoomScene : roomScene.bakedRoomScene
+    const collection = spyOn(roomScene, method).mockImplementation((...args: any[]) => {
+      taskTime += 20
+      return (collect as (...args: any[]) => any)(...args)
+    })
+    const rest = roomScene.restRoomLevels
+    const poses = spyOn(roomScene, 'restRoomLevels').mockImplementation((...args) => {
+      taskTime += 5
+      const restore = rest(...args)
+      return () => {
+        taskTime += 5
+        restore()
+      }
+    })
+    const prototype = Object.getPrototypeOf(daylightRooms)
+    const original = prototype.buildSteps
+    const work = spyOn(prototype, 'buildSteps').mockImplementation(function* (
+      this: unknown,
+      ...args: unknown[]
+    ) {
+      for (let i = 0; i < 40; i++) {
+        taskTime++
+        yield
+      }
+      yield* original.apply(this, args)
+    })
+    try {
+      await scene.renderFrames(2, 0.016)
+      const previous = daylightRooms.rooms
+      const start = taskTime
+      runTask()
+      expect(taskTime - start - 1).toBeLessThanOrEqual(48)
+      expect(poses).toHaveBeenCalledTimes(1)
+      expect(collection).toHaveBeenCalledTimes(1)
+      expect(queuedTasks()).toHaveLength(1)
+      expect(daylightRooms.rooms).toBe(previous)
+      expect(scene.levels.map((level) => level.position.y)).toEqual(displayed)
+    } finally {
+      collection.mockRestore()
+      poses.mockRestore()
+      work.mockRestore()
       await scene.close()
     }
   },
@@ -903,6 +987,20 @@ test.each([
 test('edits cancel a running or staged build, and unmount cancels the queued continuation', async () => {
   const scene = await mountedRooms('live', 'stacked')
   let closed = false
+  const prototype = Object.getPrototypeOf(daylightRooms)
+  const original = prototype.buildSteps
+  let slow = true
+  const work = spyOn(prototype, 'buildSteps').mockImplementation(function* (
+    this: unknown,
+    ...args: unknown[]
+  ) {
+    if (slow)
+      for (let i = 0; i < 60; i++) {
+        taskTime += 1
+        yield
+      }
+    yield* original.apply(this, args)
+  })
   try {
     await scene.renderFrames(2, 0.016)
     runTask()
@@ -910,6 +1008,7 @@ test('edits cancel a running or staged build, and unmount cancels the queued con
     const advance = spyOn(running, 'advance').mockReturnValue(false)
     const cancel = spyOn(running, 'cancel')
     runTask()
+    slow = false
     patchNode('window_rooms_0', { width: 4 })
     expect(cancel).toHaveBeenCalledTimes(1)
     drainTasks()
@@ -927,19 +1026,23 @@ test('edits cancel a running or staged build, and unmount cancels the queued con
     drainTasks()
     await scene.renderFrames(1, 0.5)
     expect(scene.outputs).toHaveLength(1)
+    slow = true
     patchNode('window_rooms_0', { width: 6 })
     await scene.renderFrames(2, 0.016)
     runTask()
+    expect(queuedTasks()).toHaveLength(1)
     const next = scene.jobs.at(-1)!
     const nextCancel = spyOn(next, 'cancel')
     const nextAdvance = spyOn(next, 'advance')
     await scene.close()
     closed = true
     expect(nextCancel).toHaveBeenCalledTimes(1)
+    expect(queuedTasks()).toHaveLength(0)
     drainTasks()
     expect(nextAdvance).not.toHaveBeenCalled()
     expect(areViewerFramesHeld()).toBe(false)
   } finally {
+    work.mockRestore()
     if (!closed) await scene.close()
   }
 })

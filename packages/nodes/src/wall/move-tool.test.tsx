@@ -19,7 +19,7 @@ import {
   WallNode,
 } from '@pascal-app/core'
 import { useEditor } from '@pascal-app/editor'
-import { useViewer } from '@pascal-app/viewer'
+import { createBatchSettleWindow, useViewer } from '@pascal-app/viewer'
 import { act, create } from '@react-three/test-renderer'
 import { FloorplanRegistryMoveOverlay } from '../../../editor/src/components/editor-2d/floorplan-registry-move-overlay'
 import { wallDefinition } from './definition'
@@ -359,11 +359,15 @@ describe('3D wall move', () => {
     expect(useScene.getState().nodes).toEqual(before)
     expect(useScene.temporal.getState().pastStates).toHaveLength(0)
 
+    const batch = createBatchSettleWindow(180)
     const commitDetect = spyOn(core, 'detectSpacesForLevel')
     reconcilePasses = 0
+    // This is a discrete drag commit, separated from earlier commits in the suite.
+    await new Promise((resolve) => setTimeout(resolve, 180))
     await act(async () => {
       window.dispatchEvent(new Event('pointerup'))
     })
+    expect(batch.delay(false)).toBe(32)
     await act(async () => renderer.unmount())
     // Rooms are detected once at commit: the live sync's indexed pass, nothing else.
     expect(commitDetect.mock.calls.length).toBe(0)

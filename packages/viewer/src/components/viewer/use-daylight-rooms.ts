@@ -21,6 +21,7 @@ import {
   Vector3,
 } from 'three'
 import { traverseCompiled } from '../../engine/compiler/stand-in'
+import { firstRoomBuildBudget } from '../../lib/daylight/build-budget'
 import { scheduleDaylightTask } from '../../lib/daylight/build-task'
 import { usesDocumentRoomGeometry } from '../../lib/daylight/document-walls'
 import {
@@ -402,6 +403,7 @@ export function useDaylightRooms() {
 
   tick.current = (frame) => {
     const s = state.current
+    const taskStartedAt = performance.now()
     try {
       const lampDefault = useInteractive.getState().lampDefault
       if (s.registry !== sceneRegistry.revision) {
@@ -467,51 +469,56 @@ export function useDaylightRooms() {
       if (!frame && s.rebuild && !s.job) {
         if (!s.producerFrame) return null
         if (s.moving) return 100
+      }
+      if (!frame && s.rebuild && !s.job?.finished) {
+        // Assembly, input collection and copying share one task deadline. Rest the levels
+        // once and reserve the pose cost again for restoring presentation before yielding.
+        if (!s.job) s.lampKey = lampGeometryKey()
+        const poseStartedAt = performance.now()
         const restore = restRoomLevels(s.live, s.bakedRoot)
-        try {
-          const input = s.live
-            ? liveRoomScene(lampDefault)
-            : s.bakedRoot
-              ? bakedRoomScene(s.bakedRoot, lampDefault)
-              : null
-          s.documentWallIds = new Set(input?.documentWalls?.map((wall) => wall.id))
-          s.building = { live: s.live, levelObjects: [...s.levelObjects] }
-          daylightRooms.map.textureLimit = textureLimit(gl)
-          s.job = Object.assign(
-            daylightRooms.prepare(
-              input ?? {
-                bounds: emptyBounds,
-                levels: [],
-                zones: [],
-                covers: [],
-                walls: [],
-                openings: [],
-                lamps: feedLamps(),
-                virtualLampsOn: lampDefault,
-              },
-              { sliced: true, restOpening: s.live ? restRoomOpening : undefined },
-            ),
-            { finished: false },
-          )
-          nextTask = 0
-        } finally {
-          restore()
-          s.lampKey = lampGeometryKey()
-        }
-      } else if (!frame && s.job && !s.job.finished) {
-        // Snapshot chunks read assembled coordinates, but always restore presentation before
-        // yielding to input or a render. Opening leaves are restored per copied opening.
-        const restore = restRoomLevels(s.live, s.bakedRoot)
+        const restoreBudget = performance.now() - poseStartedAt
         let ready = false
         try {
-          ready = s.job.advance(interacting ? 3 : 8)
+          let budget = 8
+          const preparing = !s.job
+          if (!s.job) {
+            const input = s.live
+              ? liveRoomScene(lampDefault)
+              : s.bakedRoot
+                ? bakedRoomScene(s.bakedRoot, lampDefault)
+                : null
+            s.documentWallIds = new Set(input?.documentWalls?.map((wall) => wall.id))
+            budget = input && !interacting ? firstRoomBuildBudget(input) : 8
+            s.building = { live: s.live, levelObjects: [...s.levelObjects] }
+            daylightRooms.map.textureLimit = textureLimit(gl)
+            s.job = Object.assign(
+              daylightRooms.prepare(
+                input ?? {
+                  bounds: emptyBounds,
+                  levels: [],
+                  zones: [],
+                  covers: [],
+                  walls: [],
+                  openings: [],
+                  lamps: feedLamps(),
+                  virtualLampsOn: lampDefault,
+                },
+                { sliced: true, restOpening: s.live ? restRoomOpening : undefined },
+              ),
+              { finished: false },
+            )
+          }
+          const remaining =
+            (interacting ? 3 : budget) - (performance.now() - taskStartedAt) - restoreBudget
+          // advance always executes at least one atomic step, even with a zero budget.
+          if (remaining > 0 || !preparing) ready = s.job.advance(Math.max(0, remaining))
         } finally {
           restore()
         }
         // A resting engine may render synchronously when requested. Never publish while
         // the live scene is still in the temporary assembled pose used by the snapshot.
         if (ready) {
-          s.job.finished = true
+          s.job!.finished = true
           requestViewerFrame('daylight-commit')
         } else nextTask = 0
       }
