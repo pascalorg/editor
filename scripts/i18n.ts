@@ -15,6 +15,7 @@ import {
   resolveRevision,
 } from './i18n-git'
 import { checkRepositoryLiterals } from './i18n-literals'
+import { ALL_LOCALES, RELEASE_LOCALES, TARGET_LOCALES } from './i18n-locales'
 import { checkDefinitionMessages, writeDefinitionMessages } from './i18n-node-messages'
 
 export type SourceMessage = {
@@ -65,8 +66,6 @@ const CATALOG_ROOT = process.env.I18N_CATALOG_ROOT
   : join(ROOT, 'packages/editor/src/i18n/locales')
 const GLOSSARY_PATH = join(ROOT, 'i18n/glossary.json')
 const LINGUI_BIN = join(ROOT, 'node_modules/.bin/lingui')
-const TARGET_LOCALES = ['zh-CN', 'fr', 'es', 'ja'] as const
-const ALL_LOCALES = ['en', ...TARGET_LOCALES] as const
 /** Generated from English for layout and coverage testing; never shipped as a language. */
 export const PSEUDO_LOCALE = 'en-XA'
 const SOURCE_HASH_PREFIX = 'Source-Hash: '
@@ -193,9 +192,17 @@ function variableNames(tokens: CompiledToken[]): string[] {
   return [...names].sort()
 }
 
-function tags(message: string): string[] {
+function extractTags(message: string): string[] {
   const found: string[] = []
   for (let start = message.indexOf('<'); start >= 0; start = message.indexOf('<', start + 1)) {
+    const next = message[start + 1]
+    if (!next) continue
+    // Treat any `<` followed by a letter, `!`, or `/` as a tag (catches `<img/src=...>`,
+    // `<svg/onload=...>`, `<!-- -->`, and closing tags), plus Lingui numbered tags (`<0>`, `<0/>`).
+    const isStrictTagStart = /[A-Za-z!/]/.test(next)
+    const isNumericTagStart = /\d/.test(next)
+    if (!(isStrictTagStart || isNumericTagStart)) continue
+
     let quote: '"' | "'" | undefined
     let end = start + 1
     for (; end < message.length; end += 1) {
@@ -208,11 +215,44 @@ function tags(message: string): string[] {
         break
       }
     }
-    if (end >= message.length) continue
+    if (end >= message.length) {
+      if (isStrictTagStart) found.push(message.slice(start))
+      continue
+    }
     const token = message.slice(start, end + 1)
-    if (/^<\s*\/?\s*[A-Za-z][\w-]*(?:\s|\/?>)/.test(token)) found.push(token)
+    if (isStrictTagStart || /^<\d+\s*\/?>$/.test(token)) {
+      found.push(token)
+    }
   }
-  return found.sort()
+  return found
+}
+
+function tags(message: string): string[] {
+  return extractTags(message).sort()
+}
+
+function tagNestingErrors(orderedTags: readonly string[]): string[] {
+  const stack: string[] = []
+  for (const token of orderedTags) {
+    if (!token.endsWith('>')) return ['malformed rich-text tag']
+    if (token.startsWith('<!')) continue
+    if (token.endsWith('/>')) continue
+    const closeMatch = /^<\/\s*([A-Za-z0-9][\w-]*)\s*>$/.exec(token)
+    if (closeMatch) {
+      const name = closeMatch[1]!
+      if (stack.length === 0 || stack[stack.length - 1] !== name) {
+        return ['broken rich-text tag nesting']
+      }
+      stack.pop()
+      continue
+    }
+    const openMatch = /^<\s*([A-Za-z0-9][\w-]*)(?:[\s/>]|$)/.exec(token)
+    if (openMatch) {
+      stack.push(openMatch[1]!)
+    }
+  }
+  if (stack.length > 0) return ['broken rich-text tag nesting']
+  return []
 }
 
 function plurals(tokens: CompiledToken[]): Map<string, { type: string; categories: Set<string> }> {
@@ -240,6 +280,65 @@ function plurals(tokens: CompiledToken[]): Map<string, { type: string; categorie
   }
   visit(tokens)
   return found
+}
+
+function selects(tokens: CompiledToken[]): Map<string, Set<string>[]> {
+  const found = new Map<string, Set<string>[]>()
+  const visit = (entries: CompiledToken[]) => {
+    for (const token of entries) {
+      if (typeof token === 'string') continue
+      const type = token[1]
+      const choices = token[2]
+      if (type === 'select' && choices && typeof choices === 'object') {
+        const list = found.get(token[0]) ?? []
+        list.push(new Set(Object.keys(choices)))
+        found.set(token[0], list)
+      }
+      if (!(choices && typeof choices === 'object')) continue
+      for (const branch of Object.values(choices)) {
+        if (Array.isArray(branch)) visit(branch as CompiledToken[])
+      }
+    }
+  }
+  visit(tokens)
+  return found
+}
+
+function isBranchSuperset(candidate: Set<string>, required: Set<string>): boolean {
+  for (const branch of required) {
+    if (!candidate.has(branch)) return false
+  }
+  return true
+}
+
+function findMaxSelectMatches(
+  sourceOccurrences: Set<string>[],
+  translatedOccurrences: Set<string>[],
+): Map<number, number> {
+  // Bipartite matching (source occurrence -> distinct translated occurrence that covers all its branches).
+  const matchedToSource = new Map<number, number>()
+  const augment = (srcIdx: number, visited: Set<number>): boolean => {
+    const req = sourceOccurrences[srcIdx]!
+    for (let tIdx = 0; tIdx < translatedOccurrences.length; tIdx++) {
+      if (visited.has(tIdx)) continue
+      if (!isBranchSuperset(translatedOccurrences[tIdx]!, req)) continue
+      visited.add(tIdx)
+      const prev = matchedToSource.get(tIdx)
+      if (prev === undefined || augment(prev, visited)) {
+        matchedToSource.set(tIdx, srcIdx)
+        return true
+      }
+    }
+    return false
+  }
+  for (let sIdx = 0; sIdx < sourceOccurrences.length; sIdx++) {
+    augment(sIdx, new Set())
+  }
+  const sourceToTranslated = new Map<number, number>()
+  for (const [tIdx, sIdx] of matchedToSource) {
+    sourceToTranslated.set(sIdx, tIdx)
+  }
+  return sourceToTranslated
 }
 
 function requiredPluralCategories(locale: string, type: string): Intl.LDMLPluralRule[] {
@@ -300,9 +399,11 @@ export function validateTranslation(
   ) {
     errors.push('placeholder names differ from English')
   }
-  if (JSON.stringify(tags(source)) !== JSON.stringify(tags(translation))) {
+  const translatedOrderedTags = extractTags(translation)
+  if (JSON.stringify(tags(source)) !== JSON.stringify([...translatedOrderedTags].sort())) {
     errors.push('rich-text tags differ from English')
   }
+  errors.push(...tagNestingErrors(translatedOrderedTags))
 
   const sourcePlurals = plurals(sourceTokens)
   const translatedPlurals = plurals(translatedTokens)
@@ -312,10 +413,71 @@ export function validateTranslation(
       errors.push(`plural selector "${name}" is missing or changed`)
       continue
     }
-    for (const category of requiredPluralCategories(locale, sourcePlural.type)) {
+    const required = new Set<string>([
+      ...requiredPluralCategories(locale, sourcePlural.type),
+      'other',
+    ])
+    for (const category of required) {
       if (!translatedPlural.categories.has(category)) {
         errors.push(`plural selector "${name}" is missing "${category}"`)
       }
+    }
+  }
+  for (const [name, translatedPlural] of translatedPlurals) {
+    if (!sourcePlurals.has(name) && !translatedPlural.categories.has('other')) {
+      errors.push(`plural selector "${name}" is missing "other"`)
+    }
+  }
+
+  const sourceSelects = selects(sourceTokens)
+  const translatedSelects = selects(translatedTokens)
+  for (const [name, sourceOccurrences] of sourceSelects) {
+    const translatedOccurrences = translatedSelects.get(name)
+    if (!translatedOccurrences || translatedOccurrences.length === 0) {
+      errors.push(`select selector "${name}" is missing or changed`)
+      continue
+    }
+    const matched = findMaxSelectMatches(sourceOccurrences, translatedOccurrences)
+    const usedTranslated = new Set(matched.values())
+    for (let sIdx = 0; sIdx < sourceOccurrences.length; sIdx++) {
+      if (matched.has(sIdx)) continue
+      const sourceBranches = sourceOccurrences[sIdx]!
+      let bestIdx = -1
+      let bestOverlap = -1
+      for (let tIdx = 0; tIdx < translatedOccurrences.length; tIdx++) {
+        if (usedTranslated.has(tIdx)) continue
+        let overlap = 0
+        for (const branch of sourceBranches) {
+          if (translatedOccurrences[tIdx]!.has(branch)) overlap++
+        }
+        if (overlap > bestOverlap) {
+          bestOverlap = overlap
+          bestIdx = tIdx
+        }
+      }
+      if (bestIdx === -1) {
+        errors.push(`select selector "${name}" is missing or changed`)
+        continue
+      }
+      usedTranslated.add(bestIdx)
+      const translatedBranches = translatedOccurrences[bestIdx]!
+      for (const branch of sourceBranches) {
+        if (!translatedBranches.has(branch)) {
+          errors.push(`select selector "${name}" is missing branch "${branch}"`)
+        }
+      }
+    }
+    for (const translatedBranches of translatedOccurrences) {
+      if (!translatedBranches.has('other')) {
+        errors.push(`select selector "${name}" is missing "other"`)
+        break
+      }
+    }
+  }
+  for (const [name, translatedOccurrences] of translatedSelects) {
+    if (sourceSelects.has(name)) continue
+    if (translatedOccurrences.some((branches) => !branches.has('other'))) {
+      errors.push(`select selector "${name}" is missing "other"`)
     }
   }
   errors.push(...validateGlossary(source, translation, locale, glossary))
@@ -804,9 +966,10 @@ function applyTranslations(
 
 export type CatalogCheckOptions = {
   /**
-   * Release sign-off: every bundled entry must be human-reviewed. Ordinary CI
-   * accepts AI drafts that are `fuzzy` + `Review: required`; they are kept out
-   * of the compiled packs, so the UI shows English until a person approves.
+   * Release sign-off: every bundled entry of a release locale must be
+   * human-reviewed. Ordinary CI, and preview locales under sign-off, accept AI
+   * drafts that are `fuzzy` + `Review: required`; they are kept out of the
+   * compiled packs, so the UI shows English until a person approves.
    */
   requireReviewed?: boolean
 }
@@ -849,6 +1012,7 @@ export function checkTranslationEntries(
   }
 
   for (const locale of TARGET_LOCALES) {
+    const requireReviewed = options.requireReviewed && RELEASE_LOCALES.includes(locale)
     const entries = entriesByLocale[locale] ?? {}
     for (const source of sources) {
       const entry = entries[source.id]
@@ -858,10 +1022,10 @@ export function checkTranslationEntries(
       }
       const awaitingReview = entry.fuzzy || entry.review !== 'human'
       const stale = entry.sourceHash !== hashSource(source.message)
-      if (stale && !(awaitingReview && !options.requireReviewed)) {
+      if (stale && !(awaitingReview && !requireReviewed)) {
         errors.push(`${locale}: stale "${source.id}"`)
       }
-      if (awaitingReview && options.requireReviewed) {
+      if (awaitingReview && requireReviewed) {
         errors.push(`${locale}: "${source.id}" still requires human review`)
       } else if (awaitingReview && !(entry.fuzzy && entry.review === 'required')) {
         errors.push(

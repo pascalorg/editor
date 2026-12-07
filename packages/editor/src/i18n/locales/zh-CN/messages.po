@@ -1144,6 +1144,36 @@ msgstr "单坡"
 msgid "app.lib.buildTabState.wall"
 msgstr "墙体"
 
+# Source-Hash: 69ea9157ee69c463
+# Review: required
+# AI-Provider: claude-code
+# AI-Model: claude-opus-5-5
+# English: "The sample scene could not be built."
+#: apps/editor/app/samples/[id]/sample-client.tsx
+#, fuzzy
+msgid "app.samples.buildFailed"
+msgstr "无法构建示例场景。"
+
+# Source-Hash: 45f2c0179f2b50ba
+# Review: required
+# AI-Provider: claude-code
+# AI-Model: claude-opus-5-5
+# English: "Creating the sample project failed ({status})."
+#: apps/editor/app/samples/[id]/sample-client.tsx
+#, fuzzy
+msgid "app.samples.createFailed"
+msgstr "创建示例项目失败（{status}）。"
+
+# Source-Hash: 764f6dab4cfb8448
+# Review: required
+# AI-Provider: claude-code
+# AI-Model: claude-opus-5-5
+# English: "Creating the sample project…"
+#: apps/editor/app/samples/[id]/sample-client.tsx
+#, fuzzy
+msgid "app.samples.creating"
+msgstr "正在创建示例项目…"
+
 # Source-Hash: 8d17e7556ce142da
 # Review: required
 # AI-Provider: claude-code
@@ -2467,9 +2497,9 @@ msgstr "评论 (C)"
 
 # AI-Provider: claude-code
 # AI-Model: claude-opus-5-5
-# English: "Comment works in 2D and 3D views"
 # Source-Hash: 89c8b644c569d305
 # Review: required
+# English: "Comment works in 2D and 3D views"
 #: packages/editor/src/components/ui/action-menu/point-ask-button.tsx
 #, fuzzy
 msgid "editor.actionMenu.pointAskButton.pointAndAskWorksInThe"
@@ -5155,6 +5185,14 @@ msgstr "旋转"
 #, fuzzy
 msgid "editor.helpers.registeredToolHelper.guidedConstraintsBypassed"
 msgstr "已绕过引导约束"
+
+# Source-Hash: ee1aea20da912bab
+# Review: required
+# English: "Detach part"
+#: packages/editor/src/i18n/node-messages.ts
+#, fuzzy
+msgid "editor.inspector.action.detachPart"
+msgstr "分离部件"
 
 # Source-Hash: 487ffdc11bd86645
 # Review: required
@@ -8230,6 +8268,14 @@ msgstr "五金件"
 msgid "editor.inspector.group.hungWall.1ftr1gz"
 msgstr "悬挂墙"
 
+# Source-Hash: 82d403bffe6e2638
+# Review: required
+# English: "Identity"
+#: packages/editor/src/i18n/node-messages.ts
+#, fuzzy
+msgid "editor.inspector.group.identity"
+msgstr "标识信息"
+
 # Source-Hash: 7d6ed24c02ab0c5c
 # Review: required
 # AI-Provider: claude-code
@@ -8331,6 +8377,14 @@ msgstr "开口"
 msgid "editor.inspector.group.panelDimensions.b59qe6"
 msgstr "面板尺寸"
 
+# Source-Hash: 373b929318436fe3
+# Review: required
+# English: "Parameters"
+#: packages/editor/src/i18n/node-messages.ts
+#, fuzzy
+msgid "editor.inspector.group.parameters"
+msgstr "参数"
+
 # Source-Hash: 4712c449e9a42d3b
 # Review: required
 # AI-Provider: claude-code
@@ -8380,6 +8434,14 @@ msgstr "轮廓"
 #, fuzzy
 msgid "editor.inspector.group.railing.19a5bnr"
 msgstr "栏杆"
+
+# Source-Hash: 4674afa462db657e
+# Review: required
+# English: "Repetition"
+#: packages/editor/src/i18n/node-messages.ts
+#, fuzzy
+msgid "editor.inspector.group.repetition"
+msgstr "重复"
 
 # Source-Hash: 2e0aa7113b021c67
 # Review: required
@@ -11351,6 +11413,16 @@ msgstr "挖空"
 msgid "editor.nodeActionMenu.delete"
 msgstr "删除"
 
+# Source-Hash: c5e2442adb5d9501
+# Review: required
+# AI-Provider: claude-code
+# AI-Model: claude-opus-5-5
+# English: "Delete {kind}"
+#: packages/editor/src/components/editor/node-action-menu.tsx
+#, fuzzy
+msgid "editor.nodeActionMenu.deleteKind"
+msgstr "删除{kind}"
+
 # Source-Hash: 34dc96fe77a31e51
 # Review: required
 # AI-Provider: claude-code
@@ -11360,6 +11432,16 @@ msgstr "删除"
 #, fuzzy
 msgid "editor.nodeActionMenu.duplicate"
 msgstr "复制"
+
+# Source-Hash: f2a194af91dade1a
+# Review: required
+# AI-Provider: claude-code
+# AI-Model: claude-opus-5-5
+# English: "Duplicate {kind}"
+#: packages/editor/src/components/editor/node-action-menu.tsx
+#, fuzzy
+msgid "editor.nodeActionMenu.duplicateKind"
+msgstr "复制{kind}"
 
 # Source-Hash: 94b212bd79c05141
 # Review: required
@@ -11400,6 +11482,16 @@ msgstr "将所选编组"
 #, fuzzy
 msgid "editor.nodeActionMenu.move"
 msgstr "移动"
+
+# Source-Hash: c48c4129c9ed249a
+# Review: required
+# AI-Provider: claude-code
+# AI-Model: claude-opus-5-5
+# English: "Move {kind}"
+#: packages/editor/src/components/editor/node-action-menu.tsx
+#, fuzzy
+msgid "editor.nodeActionMenu.moveKind"
+msgstr "移动{kind}"
 
 # Source-Hash: 473a9d4463761107
 # Review: required
@@ -12772,15 +12864,25 @@ msgstr "混合"
 msgid "editor.panels.parametricInspector.actions"
 msgstr "操作"
 
-# Source-Hash: b26de372b4b0eaac
+# Source-Hash: c5e2442adb5d9501
 # Review: required
 # AI-Provider: claude-code
 # AI-Model: claude-opus-5-5
-# English: "Delete"
+# English: "Delete {kind}"
 #: packages/editor/src/components/ui/panels/parametric-inspector.tsx
 #, fuzzy
-msgid "editor.panels.parametricInspector.delete"
-msgstr "删除"
+msgid "editor.panels.parametricInspector.deleteKind"
+msgstr "删除{kind}"
+
+# Source-Hash: 7c77ac38427c11d0
+# Review: required
+# AI-Provider: claude-code
+# AI-Model: claude-opus-5-5
+# English: "Delete whole {kind}"
+#: packages/editor/src/components/ui/panels/parametric-inspector.tsx
+#, fuzzy
+msgid "editor.panels.parametricInspector.deleteWholeKind"
+msgstr "删除整个{kind}"
 
 # Source-Hash: e2411929697b7ed4
 # Review: required
@@ -12792,15 +12894,25 @@ msgstr "删除"
 msgid "editor.panels.parametricInspector.deleteWithContents"
 msgstr "连同内容一起删除"
 
-# Source-Hash: bd02c614454fbd2b
+# Source-Hash: c48c4129c9ed249a
 # Review: required
 # AI-Provider: claude-code
 # AI-Model: claude-opus-5-5
-# English: "Move"
+# English: "Move {kind}"
 #: packages/editor/src/components/ui/panels/parametric-inspector.tsx
 #, fuzzy
-msgid "editor.panels.parametricInspector.move"
-msgstr "移动"
+msgid "editor.panels.parametricInspector.moveKind"
+msgstr "移动{kind}"
+
+# Source-Hash: 43075d6cbd259d90
+# Review: required
+# AI-Provider: claude-code
+# AI-Model: claude-opus-5-5
+# English: "Move whole {kind}"
+#: packages/editor/src/components/ui/panels/parametric-inspector.tsx
+#, fuzzy
+msgid "editor.panels.parametricInspector.moveWholeKind"
+msgstr "移动整个{kind}"
 
 # Source-Hash: c0774c185060fc13
 # Review: required
@@ -15469,6 +15581,132 @@ msgstr "工作间"
 msgid "editor.sceneData.pending"
 msgstr "项目仍在加载中。加载完成前暂停编辑。"
 
+# Source-Hash: de08a723510c9449
+# Review: required
+# AI-Provider: claude-code
+# AI-Model: claude-opus-5-5
+# English: "Add storeys and pick the active one."
+#: packages/editor/src/components/ui/sidebar/panels/settings-panel/index.tsx
+#, fuzzy
+msgid "editor.settings.floors.description"
+msgstr "添加楼层并选择当前楼层。"
+
+# Source-Hash: 4e36124085d9e747
+# Review: required
+# AI-Provider: claude-code
+# AI-Model: claude-opus-5-5
+# English: "The ground floor is always kept as the building datum."
+#: packages/editor/src/components/ui/sidebar/panels/settings-panel/index.tsx
+#, fuzzy
+msgid "editor.settings.floors.groundFloorNote"
+msgstr "首层始终保留为建筑基准。"
+
+# Source-Hash: 468d61a94d9f9d93
+# Review: required
+# AI-Provider: claude-code
+# AI-Model: claude-opus-5-5
+# English: "General"
+#: packages/editor/src/components/ui/sidebar/panels/settings-panel/index.tsx
+#, fuzzy
+msgid "editor.settings.general.title"
+msgstr "常规"
+
+# Source-Hash: d77ae91438c9fcb3
+# Review: required
+# English: "Keep wind and fans moving while you are not editing. Uses more power."
+#: packages/editor/src/components/ui/sidebar/panels/settings-panel/index.tsx
+#, fuzzy
+msgid "editor.settings.keepMotion.description"
+msgstr "在未进行编辑时继续模拟风并保持风扇转动。这会增加耗电量。"
+
+# Source-Hash: 8d1993d09c1f0226
+# Review: required
+# English: "Keep motion on"
+#: packages/editor/src/components/ui/sidebar/panels/settings-panel/index.tsx
+#, fuzzy
+msgid "editor.settings.keepMotion.label"
+msgstr "保持运动"
+
+# Source-Hash: a8a8cc1d7f71e794
+# Review: required
+# AI-Provider: claude-code
+# AI-Model: claude-opus-5-5
+# English: "Sound and shortcuts"
+#: packages/editor/src/components/ui/sidebar/panels/settings-panel/index.tsx
+#, fuzzy
+msgid "editor.settings.soundAndShortcuts.title"
+msgstr "声音和快捷键"
+
+# Source-Hash: 99926cd22134f3db
+# Review: required
+# AI-Provider: claude-code
+# AI-Model: claude-opus-5-5
+# English: "Export"
+#: packages/editor/src/components/ui/sidebar/panels/settings-panel/index.tsx
+#, fuzzy
+msgid "editor.settings.tab.export"
+msgstr "导出"
+
+# Source-Hash: 83adb5c50b2303db
+# Review: required
+# AI-Provider: claude-code
+# AI-Model: claude-opus-5-5
+# English: "Preferences"
+#: packages/editor/src/components/ui/sidebar/panels/settings-panel/index.tsx
+#, fuzzy
+msgid "editor.settings.tab.preferences"
+msgstr "偏好设置"
+
+# Source-Hash: 6c6b7df3070f112f
+# Review: required
+# AI-Provider: claude-code
+# AI-Model: claude-opus-5-5
+# English: "Project"
+#: packages/editor/src/components/ui/sidebar/panels/settings-panel/index.tsx
+#, fuzzy
+msgid "editor.settings.tab.project"
+msgstr "项目"
+
+# Source-Hash: 8dc78e215a97d9fc
+# Review: required
+# AI-Provider: claude-code
+# AI-Model: claude-opus-5-5
+# English: "Scene"
+#: packages/editor/src/components/ui/sidebar/panels/settings-panel/index.tsx
+#, fuzzy
+msgid "editor.settings.tab.scene"
+msgstr "场景"
+
+# Source-Hash: 97baca7b3b915a0e
+# Review: required
+# AI-Provider: claude-code
+# AI-Model: claude-opus-5-5
+# English: "Settings sections"
+#: packages/editor/src/components/ui/sidebar/panels/settings-panel/index.tsx
+#, fuzzy
+msgid "editor.settings.tabs"
+msgstr "设置分区"
+
+# Source-Hash: 86a4b1940db3236b
+# Review: required
+# AI-Provider: claude-code
+# AI-Model: claude-opus-5-5
+# English: "The preview shown in your project list."
+#: packages/editor/src/components/ui/sidebar/panels/settings-panel/index.tsx
+#, fuzzy
+msgid "editor.settings.thumbnail.description"
+msgstr "项目列表中显示的预览图。"
+
+# Source-Hash: fc60cc64c1cda298
+# Review: required
+# AI-Provider: claude-code
+# AI-Model: claude-opus-5-5
+# English: "How the scene draws and builds."
+#: packages/editor/src/components/ui/sidebar/panels/settings-panel/index.tsx
+#, fuzzy
+msgid "editor.settings.viewer.description"
+msgstr "场景的绘制和构建方式。"
+
 # Source-Hash: 83909f82446ee9c3
 # Review: required
 # AI-Provider: claude-code
@@ -16412,6 +16650,14 @@ msgstr "查看快照"
 # Source-Hash: 7890c110650ad1e5
 # Review: required
 # English: "Browse plugins"
+#: packages/editor/src/components/editor/index.tsx
+#, fuzzy
+msgid "editor.sidebar.plugins.browse"
+msgstr "浏览插件"
+
+# Source-Hash: 7890c110650ad1e5
+# Review: required
+# English: "Browse plugins"
 #: packages/editor/src/components/ui/sidebar/plugins-menu-panel.tsx
 #, fuzzy
 msgid "editor.sidebar.pluginsMenu.browse"
@@ -16451,6 +16697,14 @@ msgstr "插件"
 #, fuzzy
 msgid "editor.sidebar.sideMenu.showLabel"
 msgstr "显示菜单"
+
+# Source-Hash: 754e37dcaaf01fbe
+# Review: required
+# English: "Show or hide {label}"
+#: packages/editor/src/components/ui/sidebar/tab-bar.tsx
+#, fuzzy
+msgid "editor.sidebar.sideMenu.toggleNested"
+msgstr "显示或隐藏{label}"
 
 # Source-Hash: 316a5e154c1e0257
 # Review: required
@@ -17595,6 +17849,16 @@ msgstr "放置风口"
 msgid "editor.toolHint.placeRidgeVentOnRoof.2tpd8r"
 msgstr "在屋顶上放置屋脊通风口"
 
+# Source-Hash: a13111d60c5d4383
+# Review: required
+# AI-Provider: claude-code
+# AI-Model: claude-opus-5-5
+# English: "Place robot"
+#: packages/nodes/src/i18n/definition-messages.ts
+#, fuzzy
+msgid "editor.toolHint.placeRobot.1up3z1o"
+msgstr "放置机器人"
+
 # Source-Hash: 9b3c66a867c23326
 # Review: required
 # AI-Provider: claude-code
@@ -17844,6 +18108,16 @@ msgstr "旋转预览 ±15°"
 #, fuzzy
 msgid "editor.toolHint.rotateOrFlipTheRunSide.t5ior7"
 msgstr "旋转或翻转排布方向"
+
+# Source-Hash: 1c16aeb2a7ddd19a
+# Review: required
+# AI-Provider: claude-code
+# AI-Model: claude-opus-5-5
+# English: "Rotate robot"
+#: packages/nodes/src/i18n/definition-messages.ts
+#, fuzzy
+msgid "editor.toolHint.rotateRobot.1gomp76"
+msgstr "旋转机器人"
 
 # Source-Hash: fa24651e9e5f595a
 # Review: required
@@ -26750,6 +27024,1282 @@ msgstr "R/T 旋转"
 msgid "node.ductTerminal.tool.snappedToDuct"
 msgstr "已吸附到风管"
 
+# Source-Hash: 5269f49d37399810
+# Review: required
+# AI-Provider: claude-code
+# AI-Model: claude-opus-5-5
+# English: "Actuator"
+#: packages/nodes/src/i18n/definition-messages.ts
+#, fuzzy
+msgid "node.element.class.actuator"
+msgstr "执行器"
+
+# Source-Hash: 166994e59775e23b
+# Review: required
+# AI-Provider: claude-code
+# AI-Model: claude-opus-5-5
+# English: "Air terminal"
+#: packages/nodes/src/i18n/definition-messages.ts
+#, fuzzy
+msgid "node.element.class.airTerminal"
+msgstr "风口"
+
+# Source-Hash: 88027771d92f35d0
+# Review: required
+# AI-Provider: claude-code
+# AI-Model: claude-opus-5-5
+# English: "Air terminal box"
+#: packages/nodes/src/i18n/definition-messages.ts
+#, fuzzy
+msgid "node.element.class.airTerminalBox"
+msgstr "末端风箱"
+
+# Source-Hash: 3bfa5bdddde32b6d
+# Review: required
+# AI-Provider: claude-code
+# AI-Model: claude-opus-5-5
+# English: "Air to air heat recovery"
+#: packages/nodes/src/i18n/definition-messages.ts
+#, fuzzy
+msgid "node.element.class.airToAirHeatRecovery"
+msgstr "空气热回收器"
+
+# Source-Hash: be39ebc810866f40
+# Review: required
+# AI-Provider: claude-code
+# AI-Model: claude-opus-5-5
+# English: "Alarm"
+#: packages/nodes/src/i18n/definition-messages.ts
+#, fuzzy
+msgid "node.element.class.alarm"
+msgstr "报警器"
+
+# Source-Hash: 67d2ec01cdce2bdc
+# Review: required
+# AI-Provider: claude-code
+# AI-Model: claude-opus-5-5
+# English: "Assembly"
+#: packages/nodes/src/i18n/definition-messages.ts
+#, fuzzy
+msgid "node.element.class.assembly"
+msgstr "组件"
+
+# Source-Hash: 79f071a37e79e68a
+# Review: required
+# AI-Provider: claude-code
+# AI-Model: claude-opus-5-5
+# English: "Audio visual appliance"
+#: packages/nodes/src/i18n/definition-messages.ts
+#, fuzzy
+msgid "node.element.class.audioVisualAppliance"
+msgstr "视听设备"
+
+# Source-Hash: e14858b33b6e2623
+# Review: required
+# AI-Provider: claude-code
+# AI-Model: claude-opus-5-5
+# English: "Beam"
+#: packages/nodes/src/i18n/definition-messages.ts
+#, fuzzy
+msgid "node.element.class.beam"
+msgstr "梁"
+
+# Source-Hash: e0434a6a94fd43a3
+# Review: required
+# AI-Provider: claude-code
+# AI-Model: claude-opus-5-5
+# English: "Bearing"
+#: packages/nodes/src/i18n/definition-messages.ts
+#, fuzzy
+msgid "node.element.class.bearing"
+msgstr "支座"
+
+# Source-Hash: 8c190b3c3c3fd190
+# Review: required
+# AI-Provider: claude-code
+# AI-Model: claude-opus-5-5
+# English: "Boiler"
+#: packages/nodes/src/i18n/definition-messages.ts
+#, fuzzy
+msgid "node.element.class.boiler"
+msgstr "锅炉"
+
+# Source-Hash: f021ee3c443f9dc1
+# Review: required
+# AI-Provider: claude-code
+# AI-Model: claude-opus-5-5
+# English: "Building element part"
+#: packages/nodes/src/i18n/definition-messages.ts
+#, fuzzy
+msgid "node.element.class.buildingElementPart"
+msgstr "建筑构件部件"
+
+# Source-Hash: f182ba292d47313e
+# Review: required
+# AI-Provider: claude-code
+# AI-Model: claude-opus-5-5
+# English: "Building element proxy"
+#: packages/nodes/src/i18n/definition-messages.ts
+#, fuzzy
+msgid "node.element.class.buildingElementProxy"
+msgstr "通用建筑构件"
+
+# Source-Hash: 57334ceb5159452b
+# Review: required
+# AI-Provider: claude-code
+# AI-Model: claude-opus-5-5
+# English: "Burner"
+#: packages/nodes/src/i18n/definition-messages.ts
+#, fuzzy
+msgid "node.element.class.burner"
+msgstr "燃烧器"
+
+# Source-Hash: 47140c826dd101ac
+# Review: required
+# AI-Provider: claude-code
+# AI-Model: claude-opus-5-5
+# English: "Cable carrier fitting"
+#: packages/nodes/src/i18n/definition-messages.ts
+#, fuzzy
+msgid "node.element.class.cableCarrierFitting"
+msgstr "桥架配件"
+
+# Source-Hash: fc4d9574f96cae1e
+# Review: required
+# AI-Provider: claude-code
+# AI-Model: claude-opus-5-5
+# English: "Cable carrier segment"
+#: packages/nodes/src/i18n/definition-messages.ts
+#, fuzzy
+msgid "node.element.class.cableCarrierSegment"
+msgstr "桥架段"
+
+# Source-Hash: fafead1f7ae453bb
+# Review: required
+# AI-Provider: claude-code
+# AI-Model: claude-opus-5-5
+# English: "Cable fitting"
+#: packages/nodes/src/i18n/definition-messages.ts
+#, fuzzy
+msgid "node.element.class.cableFitting"
+msgstr "电缆配件"
+
+# Source-Hash: 41210551d8a99e5b
+# Review: required
+# AI-Provider: claude-code
+# AI-Model: claude-opus-5-5
+# English: "Cable segment"
+#: packages/nodes/src/i18n/definition-messages.ts
+#, fuzzy
+msgid "node.element.class.cableSegment"
+msgstr "电缆段"
+
+# Source-Hash: 731ab4e1f681c73a
+# Review: required
+# AI-Provider: claude-code
+# AI-Model: claude-opus-5-5
+# English: "Chiller"
+#: packages/nodes/src/i18n/definition-messages.ts
+#, fuzzy
+msgid "node.element.class.chiller"
+msgstr "冷水机组"
+
+# Source-Hash: 95169058fec6db14
+# Review: required
+# AI-Provider: claude-code
+# AI-Model: claude-opus-5-5
+# English: "Chimney"
+#: packages/nodes/src/i18n/definition-messages.ts
+#, fuzzy
+msgid "node.element.class.chimney"
+msgstr "烟囱"
+
+# Source-Hash: 057da64c0b4e6336
+# Review: required
+# AI-Provider: claude-code
+# AI-Model: claude-opus-5-5
+# English: "Civil element"
+#: packages/nodes/src/i18n/definition-messages.ts
+#, fuzzy
+msgid "node.element.class.civilElement"
+msgstr "土木构件"
+
+# Source-Hash: e4103679ee4225b3
+# Review: required
+# AI-Provider: claude-code
+# AI-Model: claude-opus-5-5
+# English: "Coil"
+#: packages/nodes/src/i18n/definition-messages.ts
+#, fuzzy
+msgid "node.element.class.coil"
+msgstr "盘管"
+
+# Source-Hash: 3530ac1f4046cd22
+# Review: required
+# AI-Provider: claude-code
+# AI-Model: claude-opus-5-5
+# English: "Column"
+#: packages/nodes/src/i18n/definition-messages.ts
+#, fuzzy
+msgid "node.element.class.column"
+msgstr "柱"
+
+# Source-Hash: 0017e1f73b6f6fcb
+# Review: required
+# AI-Provider: claude-code
+# AI-Model: claude-opus-5-5
+# English: "Communications appliance"
+#: packages/nodes/src/i18n/definition-messages.ts
+#, fuzzy
+msgid "node.element.class.communicationsAppliance"
+msgstr "通信设备"
+
+# Source-Hash: dc4da0617916895f
+# Review: required
+# AI-Provider: claude-code
+# AI-Model: claude-opus-5-5
+# English: "Compressor"
+#: packages/nodes/src/i18n/definition-messages.ts
+#, fuzzy
+msgid "node.element.class.compressor"
+msgstr "压缩机"
+
+# Source-Hash: a3804c4f5e6aefbc
+# Review: required
+# AI-Provider: claude-code
+# AI-Model: claude-opus-5-5
+# English: "Condenser"
+#: packages/nodes/src/i18n/definition-messages.ts
+#, fuzzy
+msgid "node.element.class.condenser"
+msgstr "冷凝器"
+
+# Source-Hash: aef824d6fd372909
+# Review: required
+# AI-Provider: claude-code
+# AI-Model: claude-opus-5-5
+# English: "Controller"
+#: packages/nodes/src/i18n/definition-messages.ts
+#, fuzzy
+msgid "node.element.class.controller"
+msgstr "控制器"
+
+# Source-Hash: e429f7b00050497a
+# Review: required
+# AI-Provider: claude-code
+# AI-Model: claude-opus-5-5
+# English: "Cooled beam"
+#: packages/nodes/src/i18n/definition-messages.ts
+#, fuzzy
+msgid "node.element.class.cooledBeam"
+msgstr "冷梁"
+
+# Source-Hash: e3ce000c13d5fad5
+# Review: required
+# AI-Provider: claude-code
+# AI-Model: claude-opus-5-5
+# English: "Cooling tower"
+#: packages/nodes/src/i18n/definition-messages.ts
+#, fuzzy
+msgid "node.element.class.coolingTower"
+msgstr "冷却塔"
+
+# Source-Hash: e230c7d79e4e534d
+# Review: required
+# AI-Provider: claude-code
+# AI-Model: claude-opus-5-5
+# English: "Course"
+#: packages/nodes/src/i18n/definition-messages.ts
+#, fuzzy
+msgid "node.element.class.course"
+msgstr "层"
+
+# Source-Hash: 75168c15633cbad3
+# Review: required
+# AI-Provider: claude-code
+# AI-Model: claude-opus-5-5
+# English: "Covering"
+#: packages/nodes/src/i18n/definition-messages.ts
+#, fuzzy
+msgid "node.element.class.covering"
+msgstr "饰面"
+
+# Source-Hash: 9736e0a78294e68d
+# Review: required
+# AI-Provider: claude-code
+# AI-Model: claude-opus-5-5
+# English: "Curtain wall"
+#: packages/nodes/src/i18n/definition-messages.ts
+#, fuzzy
+msgid "node.element.class.curtainWall"
+msgstr "幕墙"
+
+# Source-Hash: 53f224e2828d5ab7
+# Review: required
+# AI-Provider: claude-code
+# AI-Model: claude-opus-5-5
+# English: "Damper"
+#: packages/nodes/src/i18n/definition-messages.ts
+#, fuzzy
+msgid "node.element.class.damper"
+msgstr "风阀"
+
+# Source-Hash: 983817442eccaf27
+# Review: required
+# AI-Provider: claude-code
+# AI-Model: claude-opus-5-5
+# English: "Deep foundation"
+#: packages/nodes/src/i18n/definition-messages.ts
+#, fuzzy
+msgid "node.element.class.deepFoundation"
+msgstr "深基础"
+
+# Source-Hash: 0bfbde450dfa6176
+# Review: required
+# AI-Provider: claude-code
+# AI-Model: claude-opus-5-5
+# English: "Discrete accessory"
+#: packages/nodes/src/i18n/definition-messages.ts
+#, fuzzy
+msgid "node.element.class.discreteAccessory"
+msgstr "零星配件"
+
+# Source-Hash: 818322c90afe5db1
+# Review: required
+# AI-Provider: claude-code
+# AI-Model: claude-opus-5-5
+# English: "Distribution chamber element"
+#: packages/nodes/src/i18n/definition-messages.ts
+#, fuzzy
+msgid "node.element.class.distributionChamberElement"
+msgstr "配电室构件"
+
+# Source-Hash: fe176f4f068c0ff8
+# Review: required
+# AI-Provider: claude-code
+# AI-Model: claude-opus-5-5
+# English: "Distribution control element"
+#: packages/nodes/src/i18n/definition-messages.ts
+#, fuzzy
+msgid "node.element.class.distributionControlElement"
+msgstr "配电控制构件"
+
+# Source-Hash: 57187e2a9cc3ef7e
+# Review: required
+# AI-Provider: claude-code
+# AI-Model: claude-opus-5-5
+# English: "Distribution flow element"
+#: packages/nodes/src/i18n/definition-messages.ts
+#, fuzzy
+msgid "node.element.class.distributionFlowElement"
+msgstr "配电流体构件"
+
+# Source-Hash: 787e10f5db16904e
+# Review: required
+# AI-Provider: claude-code
+# AI-Model: claude-opus-5-5
+# English: "Door"
+#: packages/nodes/src/i18n/definition-messages.ts
+#, fuzzy
+msgid "node.element.class.door"
+msgstr "门"
+
+# Source-Hash: 343bba15181f52e1
+# Review: required
+# AI-Provider: claude-code
+# AI-Model: claude-opus-5-5
+# English: "Duct fitting"
+#: packages/nodes/src/i18n/definition-messages.ts
+#, fuzzy
+msgid "node.element.class.ductFitting"
+msgstr "风管配件"
+
+# Source-Hash: 4ba2e1ff3a6fdb33
+# Review: required
+# AI-Provider: claude-code
+# AI-Model: claude-opus-5-5
+# English: "Duct segment"
+#: packages/nodes/src/i18n/definition-messages.ts
+#, fuzzy
+msgid "node.element.class.ductSegment"
+msgstr "风管段"
+
+# Source-Hash: 770d056ce17c7967
+# Review: required
+# AI-Provider: claude-code
+# AI-Model: claude-opus-5-5
+# English: "Duct silencer"
+#: packages/nodes/src/i18n/definition-messages.ts
+#, fuzzy
+msgid "node.element.class.ductSilencer"
+msgstr "风管消声器"
+
+# Source-Hash: fa6fa56c7b6bd26c
+# Review: required
+# AI-Provider: claude-code
+# AI-Model: claude-opus-5-5
+# English: "Earthworks cut"
+#: packages/nodes/src/i18n/definition-messages.ts
+#, fuzzy
+msgid "node.element.class.earthworksCut"
+msgstr "挖方"
+
+# Source-Hash: 9259a911477428bc
+# Review: required
+# AI-Provider: claude-code
+# AI-Model: claude-opus-5-5
+# English: "Earthworks fill"
+#: packages/nodes/src/i18n/definition-messages.ts
+#, fuzzy
+msgid "node.element.class.earthworksFill"
+msgstr "填方"
+
+# Source-Hash: b7cf576a5fd3d172
+# Review: required
+# AI-Provider: claude-code
+# AI-Model: claude-opus-5-5
+# English: "Electric appliance"
+#: packages/nodes/src/i18n/definition-messages.ts
+#, fuzzy
+msgid "node.element.class.electricAppliance"
+msgstr "电器"
+
+# Source-Hash: 9e8334ce586eca91
+# Review: required
+# AI-Provider: claude-code
+# AI-Model: claude-opus-5-5
+# English: "Electric distribution board"
+#: packages/nodes/src/i18n/definition-messages.ts
+#, fuzzy
+msgid "node.element.class.electricDistributionBoard"
+msgstr "配电箱"
+
+# Source-Hash: aad63fdca9ef4436
+# Review: required
+# AI-Provider: claude-code
+# AI-Model: claude-opus-5-5
+# English: "Electric flow storage device"
+#: packages/nodes/src/i18n/definition-messages.ts
+#, fuzzy
+msgid "node.element.class.electricFlowStorageDevice"
+msgstr "储电装置"
+
+# Source-Hash: c617aa01107e5d08
+# Review: required
+# AI-Provider: claude-code
+# AI-Model: claude-opus-5-5
+# English: "Electric generator"
+#: packages/nodes/src/i18n/definition-messages.ts
+#, fuzzy
+msgid "node.element.class.electricGenerator"
+msgstr "发电机"
+
+# Source-Hash: 10b46849f9a83d64
+# Review: required
+# AI-Provider: claude-code
+# AI-Model: claude-opus-5-5
+# English: "Electric motor"
+#: packages/nodes/src/i18n/definition-messages.ts
+#, fuzzy
+msgid "node.element.class.electricMotor"
+msgstr "电动机"
+
+# Source-Hash: 07c8fa3117c55198
+# Review: required
+# AI-Provider: claude-code
+# AI-Model: claude-opus-5-5
+# English: "Electric time control"
+#: packages/nodes/src/i18n/definition-messages.ts
+#, fuzzy
+msgid "node.element.class.electricTimeControl"
+msgstr "定时器"
+
+# Source-Hash: 1b98747347e549fc
+# Review: required
+# AI-Provider: claude-code
+# AI-Model: claude-opus-5-5
+# English: "Energy conversion device"
+#: packages/nodes/src/i18n/definition-messages.ts
+#, fuzzy
+msgid "node.element.class.energyConversionDevice"
+msgstr "能量转换装置"
+
+# Source-Hash: 009991d2aeeb22f2
+# Review: required
+# AI-Provider: claude-code
+# AI-Model: claude-opus-5-5
+# English: "Engine"
+#: packages/nodes/src/i18n/definition-messages.ts
+#, fuzzy
+msgid "node.element.class.engine"
+msgstr "发动机"
+
+# Source-Hash: 8e01080246b963ec
+# Review: required
+# AI-Provider: claude-code
+# AI-Model: claude-opus-5-5
+# English: "Evaporative cooler"
+#: packages/nodes/src/i18n/definition-messages.ts
+#, fuzzy
+msgid "node.element.class.evaporativeCooler"
+msgstr "蒸发冷却器"
+
+# Source-Hash: 213903e11f7ea491
+# Review: required
+# AI-Provider: claude-code
+# AI-Model: claude-opus-5-5
+# English: "Evaporator"
+#: packages/nodes/src/i18n/definition-messages.ts
+#, fuzzy
+msgid "node.element.class.evaporator"
+msgstr "蒸发器"
+
+# Source-Hash: 0ef19959ee933a66
+# Review: required
+# AI-Provider: claude-code
+# AI-Model: claude-opus-5-5
+# English: "Fan"
+#: packages/nodes/src/i18n/definition-messages.ts
+#, fuzzy
+msgid "node.element.class.fan"
+msgstr "风机"
+
+# Source-Hash: bb2b5ea78bf6a570
+# Review: required
+# AI-Provider: claude-code
+# AI-Model: claude-opus-5-5
+# English: "Fastener"
+#: packages/nodes/src/i18n/definition-messages.ts
+#, fuzzy
+msgid "node.element.class.fastener"
+msgstr "紧固件"
+
+# Source-Hash: 806fd7d0fadddfcd
+# Review: required
+# AI-Provider: claude-code
+# AI-Model: claude-opus-5-5
+# English: "Filter"
+#: packages/nodes/src/i18n/definition-messages.ts
+#, fuzzy
+msgid "node.element.class.filter"
+msgstr "过滤器"
+
+# Source-Hash: 5c45c3657d8a4b67
+# Review: required
+# AI-Provider: claude-code
+# AI-Model: claude-opus-5-5
+# English: "Fire suppression terminal"
+#: packages/nodes/src/i18n/definition-messages.ts
+#, fuzzy
+msgid "node.element.class.fireSuppressionTerminal"
+msgstr "消防末端"
+
+# Source-Hash: 7a747b3d284a7c30
+# Review: required
+# AI-Provider: claude-code
+# AI-Model: claude-opus-5-5
+# English: "Flow controller"
+#: packages/nodes/src/i18n/definition-messages.ts
+#, fuzzy
+msgid "node.element.class.flowController"
+msgstr "流量控制器"
+
+# Source-Hash: 4f3bd006a37c8823
+# Review: required
+# AI-Provider: claude-code
+# AI-Model: claude-opus-5-5
+# English: "Flow fitting"
+#: packages/nodes/src/i18n/definition-messages.ts
+#, fuzzy
+msgid "node.element.class.flowFitting"
+msgstr "流体配件"
+
+# Source-Hash: 388104a6c13f6fa6
+# Review: required
+# AI-Provider: claude-code
+# AI-Model: claude-opus-5-5
+# English: "Flow instrument"
+#: packages/nodes/src/i18n/definition-messages.ts
+#, fuzzy
+msgid "node.element.class.flowInstrument"
+msgstr "流量仪表"
+
+# Source-Hash: 74ddf27b9195aa49
+# Review: required
+# AI-Provider: claude-code
+# AI-Model: claude-opus-5-5
+# English: "Flow meter"
+#: packages/nodes/src/i18n/definition-messages.ts
+#, fuzzy
+msgid "node.element.class.flowMeter"
+msgstr "流量计"
+
+# Source-Hash: d158f5f01282ff81
+# Review: required
+# AI-Provider: claude-code
+# AI-Model: claude-opus-5-5
+# English: "Flow moving device"
+#: packages/nodes/src/i18n/definition-messages.ts
+#, fuzzy
+msgid "node.element.class.flowMovingDevice"
+msgstr "流体驱动装置"
+
+# Source-Hash: 2818825423d83ac8
+# Review: required
+# AI-Provider: claude-code
+# AI-Model: claude-opus-5-5
+# English: "Flow segment"
+#: packages/nodes/src/i18n/definition-messages.ts
+#, fuzzy
+msgid "node.element.class.flowSegment"
+msgstr "流体段"
+
+# Source-Hash: 6f948dabff0fd4f5
+# Review: required
+# AI-Provider: claude-code
+# AI-Model: claude-opus-5-5
+# English: "Flow storage device"
+#: packages/nodes/src/i18n/definition-messages.ts
+#, fuzzy
+msgid "node.element.class.flowStorageDevice"
+msgstr "储流装置"
+
+# Source-Hash: 9b26289cebdb3dd0
+# Review: required
+# AI-Provider: claude-code
+# AI-Model: claude-opus-5-5
+# English: "Flow terminal"
+#: packages/nodes/src/i18n/definition-messages.ts
+#, fuzzy
+msgid "node.element.class.flowTerminal"
+msgstr "流体末端"
+
+# Source-Hash: 67061201abbf6f53
+# Review: required
+# AI-Provider: claude-code
+# AI-Model: claude-opus-5-5
+# English: "Flow treatment device"
+#: packages/nodes/src/i18n/definition-messages.ts
+#, fuzzy
+msgid "node.element.class.flowTreatmentDevice"
+msgstr "流体处理装置"
+
+# Source-Hash: 874e0f0ae5a23e93
+# Review: required
+# AI-Provider: claude-code
+# AI-Model: claude-opus-5-5
+# English: "Footing"
+#: packages/nodes/src/i18n/definition-messages.ts
+#, fuzzy
+msgid "node.element.class.footing"
+msgstr "基础"
+
+# Source-Hash: 69545f96ab708468
+# Review: required
+# AI-Provider: claude-code
+# AI-Model: claude-opus-5-5
+# English: "Furnishing element"
+#: packages/nodes/src/i18n/definition-messages.ts
+#, fuzzy
+msgid "node.element.class.furnishingElement"
+msgstr "陈设构件"
+
+# Source-Hash: ed68e72f5353712b
+# Review: required
+# AI-Provider: claude-code
+# AI-Model: claude-opus-5-5
+# English: "Furniture"
+#: packages/nodes/src/i18n/definition-messages.ts
+#, fuzzy
+msgid "node.element.class.furniture"
+msgstr "家具"
+
+# Source-Hash: 64c4687beabf36ba
+# Review: required
+# AI-Provider: claude-code
+# AI-Model: claude-opus-5-5
+# English: "Geographic element"
+#: packages/nodes/src/i18n/definition-messages.ts
+#, fuzzy
+msgid "node.element.class.geographicElement"
+msgstr "地理构件"
+
+# Source-Hash: 47586df683fc89e7
+# Review: required
+# AI-Provider: claude-code
+# AI-Model: claude-opus-5-5
+# English: "Heat exchanger"
+#: packages/nodes/src/i18n/definition-messages.ts
+#, fuzzy
+msgid "node.element.class.heatExchanger"
+msgstr "热交换器"
+
+# Source-Hash: 4e7e9074bca4292a
+# Review: required
+# AI-Provider: claude-code
+# AI-Model: claude-opus-5-5
+# English: "Humidifier"
+#: packages/nodes/src/i18n/definition-messages.ts
+#, fuzzy
+msgid "node.element.class.humidifier"
+msgstr "加湿器"
+
+# Source-Hash: 147a9bc22f77215b
+# Review: required
+# AI-Provider: claude-code
+# AI-Model: claude-opus-5-5
+# English: "Interceptor"
+#: packages/nodes/src/i18n/definition-messages.ts
+#, fuzzy
+msgid "node.element.class.interceptor"
+msgstr "隔油池"
+
+# Source-Hash: a90c82617189ee4d
+# Review: required
+# AI-Provider: claude-code
+# AI-Model: claude-opus-5-5
+# English: "Junction box"
+#: packages/nodes/src/i18n/definition-messages.ts
+#, fuzzy
+msgid "node.element.class.junctionBox"
+msgstr "接线盒"
+
+# Source-Hash: ce83b98f93761ed3
+# Review: required
+# AI-Provider: claude-code
+# AI-Model: claude-opus-5-5
+# English: "Kerb"
+#: packages/nodes/src/i18n/definition-messages.ts
+#, fuzzy
+msgid "node.element.class.kerb"
+msgstr "路缘石"
+
+# Source-Hash: 7c9b12b09d3bccdd
+# Review: required
+# AI-Provider: claude-code
+# AI-Model: claude-opus-5-5
+# English: "Lamp"
+#: packages/nodes/src/i18n/definition-messages.ts
+#, fuzzy
+msgid "node.element.class.lamp"
+msgstr "灯"
+
+# Source-Hash: 6655b299b9b3d698
+# Review: required
+# AI-Provider: claude-code
+# AI-Model: claude-opus-5-5
+# English: "Light fixture"
+#: packages/nodes/src/i18n/definition-messages.ts
+#, fuzzy
+msgid "node.element.class.lightFixture"
+msgstr "灯具"
+
+# Source-Hash: a44f296f4bf02905
+# Review: required
+# AI-Provider: claude-code
+# AI-Model: claude-opus-5-5
+# English: "Liquid terminal"
+#: packages/nodes/src/i18n/definition-messages.ts
+#, fuzzy
+msgid "node.element.class.liquidTerminal"
+msgstr "液体末端"
+
+# Source-Hash: 87c8a327f3ae0bcc
+# Review: required
+# AI-Provider: claude-code
+# AI-Model: claude-opus-5-5
+# English: "Mechanical fastener"
+#: packages/nodes/src/i18n/definition-messages.ts
+#, fuzzy
+msgid "node.element.class.mechanicalFastener"
+msgstr "机械紧固件"
+
+# Source-Hash: 3fd576547f5e29f9
+# Review: required
+# AI-Provider: claude-code
+# AI-Model: claude-opus-5-5
+# English: "Medical device"
+#: packages/nodes/src/i18n/definition-messages.ts
+#, fuzzy
+msgid "node.element.class.medicalDevice"
+msgstr "医疗设备"
+
+# Source-Hash: d6d9c22c28ce8657
+# Review: required
+# AI-Provider: claude-code
+# AI-Model: claude-opus-5-5
+# English: "Member"
+#: packages/nodes/src/i18n/definition-messages.ts
+#, fuzzy
+msgid "node.element.class.member"
+msgstr "杆件"
+
+# Source-Hash: b9fc97e1440e94b1
+# Review: required
+# AI-Provider: claude-code
+# AI-Model: claude-opus-5-5
+# English: "Mobile telecommunications appliance"
+#: packages/nodes/src/i18n/definition-messages.ts
+#, fuzzy
+msgid "node.element.class.mobileTelecommunicationsAppliance"
+msgstr "移动通信设备"
+
+# Source-Hash: 13fd43fba12ba4d9
+# Review: required
+# AI-Provider: claude-code
+# AI-Model: claude-opus-5-5
+# English: "Motor connection"
+#: packages/nodes/src/i18n/definition-messages.ts
+#, fuzzy
+msgid "node.element.class.motorConnection"
+msgstr "电机接线"
+
+# Source-Hash: 33bea575c7da6180
+# Review: required
+# AI-Provider: claude-code
+# AI-Model: claude-opus-5-5
+# English: "Opening element"
+#: packages/nodes/src/i18n/definition-messages.ts
+#, fuzzy
+msgid "node.element.class.openingElement"
+msgstr "开洞构件"
+
+# Source-Hash: fb3f44576d5ff82e
+# Review: required
+# AI-Provider: claude-code
+# AI-Model: claude-opus-5-5
+# English: "Outlet"
+#: packages/nodes/src/i18n/definition-messages.ts
+#, fuzzy
+msgid "node.element.class.outlet"
+msgstr "插座"
+
+# Source-Hash: 14f4383afb65f81d
+# Review: required
+# AI-Provider: claude-code
+# AI-Model: claude-opus-5-5
+# English: "Pavement"
+#: packages/nodes/src/i18n/definition-messages.ts
+#, fuzzy
+msgid "node.element.class.pavement"
+msgstr "路面"
+
+# Source-Hash: 3ea36cb02404e85b
+# Review: required
+# AI-Provider: claude-code
+# AI-Model: claude-opus-5-5
+# English: "Pile"
+#: packages/nodes/src/i18n/definition-messages.ts
+#, fuzzy
+msgid "node.element.class.pile"
+msgstr "桩"
+
+# Source-Hash: 9686313389202ecd
+# Review: required
+# AI-Provider: claude-code
+# AI-Model: claude-opus-5-5
+# English: "Pipe fitting"
+#: packages/nodes/src/i18n/definition-messages.ts
+#, fuzzy
+msgid "node.element.class.pipeFitting"
+msgstr "管件"
+
+# Source-Hash: a975197a5c5bdf1d
+# Review: required
+# AI-Provider: claude-code
+# AI-Model: claude-opus-5-5
+# English: "Pipe segment"
+#: packages/nodes/src/i18n/definition-messages.ts
+#, fuzzy
+msgid "node.element.class.pipeSegment"
+msgstr "管段"
+
+# Source-Hash: 244d8513c40c8de8
+# Review: required
+# AI-Provider: claude-code
+# AI-Model: claude-opus-5-5
+# English: "Plate"
+#: packages/nodes/src/i18n/definition-messages.ts
+#, fuzzy
+msgid "node.element.class.plate"
+msgstr "板"
+
+# Source-Hash: 447546b7d674f51e
+# Review: required
+# AI-Provider: claude-code
+# AI-Model: claude-opus-5-5
+# English: "Protective device"
+#: packages/nodes/src/i18n/definition-messages.ts
+#, fuzzy
+msgid "node.element.class.protectiveDevice"
+msgstr "保护装置"
+
+# Source-Hash: 673a4b39b1c1e18b
+# Review: required
+# AI-Provider: claude-code
+# AI-Model: claude-opus-5-5
+# English: "Protective device tripping unit"
+#: packages/nodes/src/i18n/definition-messages.ts
+#, fuzzy
+msgid "node.element.class.protectiveDeviceTrippingUnit"
+msgstr "保护脱扣单元"
+
+# Source-Hash: 9c062373b09f4fc5
+# Review: required
+# AI-Provider: claude-code
+# AI-Model: claude-opus-5-5
+# English: "Pump"
+#: packages/nodes/src/i18n/definition-messages.ts
+#, fuzzy
+msgid "node.element.class.pump"
+msgstr "泵"
+
+# Source-Hash: 240ed9c77627b9a1
+# Review: required
+# AI-Provider: claude-code
+# AI-Model: claude-opus-5-5
+# English: "Railing"
+#: packages/nodes/src/i18n/definition-messages.ts
+#, fuzzy
+msgid "node.element.class.railing"
+msgstr "栏杆"
+
+# Source-Hash: 7da6d25dcae5fbc1
+# Review: required
+# AI-Provider: claude-code
+# AI-Model: claude-opus-5-5
+# English: "Ramp"
+#: packages/nodes/src/i18n/definition-messages.ts
+#, fuzzy
+msgid "node.element.class.ramp"
+msgstr "坡道"
+
+# Source-Hash: 7dffb2906149b43f
+# Review: required
+# AI-Provider: claude-code
+# AI-Model: claude-opus-5-5
+# English: "Ramp flight"
+#: packages/nodes/src/i18n/definition-messages.ts
+#, fuzzy
+msgid "node.element.class.rampFlight"
+msgstr "坡道段"
+
+# Source-Hash: 4d2a36d918fb318b
+# Review: required
+# AI-Provider: claude-code
+# AI-Model: claude-opus-5-5
+# English: "Reinforcing bar"
+#: packages/nodes/src/i18n/definition-messages.ts
+#, fuzzy
+msgid "node.element.class.reinforcingBar"
+msgstr "钢筋"
+
+# Source-Hash: 186301be2ffccce5
+# Review: required
+# AI-Provider: claude-code
+# AI-Model: claude-opus-5-5
+# English: "Reinforcing mesh"
+#: packages/nodes/src/i18n/definition-messages.ts
+#, fuzzy
+msgid "node.element.class.reinforcingMesh"
+msgstr "钢筋网"
+
+# Source-Hash: f5f730969df63d1d
+# Review: required
+# AI-Provider: claude-code
+# AI-Model: claude-opus-5-5
+# English: "Roof"
+#: packages/nodes/src/i18n/definition-messages.ts
+#, fuzzy
+msgid "node.element.class.roof"
+msgstr "屋顶"
+
+# Source-Hash: 94f40df7ddba35e3
+# Review: required
+# AI-Provider: claude-code
+# AI-Model: claude-opus-5-5
+# English: "Sanitary terminal"
+#: packages/nodes/src/i18n/definition-messages.ts
+#, fuzzy
+msgid "node.element.class.sanitaryTerminal"
+msgstr "卫生器具"
+
+# Source-Hash: f766ed032aecc4c8
+# Review: required
+# AI-Provider: claude-code
+# AI-Model: claude-opus-5-5
+# English: "Sensor"
+#: packages/nodes/src/i18n/definition-messages.ts
+#, fuzzy
+msgid "node.element.class.sensor"
+msgstr "传感器"
+
+# Source-Hash: de7365111fb2fae7
+# Review: required
+# AI-Provider: claude-code
+# AI-Model: claude-opus-5-5
+# English: "Shading device"
+#: packages/nodes/src/i18n/definition-messages.ts
+#, fuzzy
+msgid "node.element.class.shadingDevice"
+msgstr "遮阳装置"
+
+# Source-Hash: bb0e814fba3dbe5b
+# Review: required
+# AI-Provider: claude-code
+# AI-Model: claude-opus-5-5
+# English: "Sign"
+#: packages/nodes/src/i18n/definition-messages.ts
+#, fuzzy
+msgid "node.element.class.sign"
+msgstr "标志"
+
+# Source-Hash: 77b06095c13308a0
+# Review: required
+# AI-Provider: claude-code
+# AI-Model: claude-opus-5-5
+# English: "Signal"
+#: packages/nodes/src/i18n/definition-messages.ts
+#, fuzzy
+msgid "node.element.class.signal"
+msgstr "信号灯"
+
+# Source-Hash: 8775bc8dc9593964
+# Review: required
+# AI-Provider: claude-code
+# AI-Model: claude-opus-5-5
+# English: "Slab"
+#: packages/nodes/src/i18n/definition-messages.ts
+#, fuzzy
+msgid "node.element.class.slab"
+msgstr "楼板"
+
+# Source-Hash: 4ebf87e3cd89879b
+# Review: required
+# AI-Provider: claude-code
+# AI-Model: claude-opus-5-5
+# English: "Solar device"
+#: packages/nodes/src/i18n/definition-messages.ts
+#, fuzzy
+msgid "node.element.class.solarDevice"
+msgstr "太阳能装置"
+
+# Source-Hash: 1d1d823aaa0c829b
+# Review: required
+# AI-Provider: claude-code
+# AI-Model: claude-opus-5-5
+# English: "Space heater"
+#: packages/nodes/src/i18n/definition-messages.ts
+#, fuzzy
+msgid "node.element.class.spaceHeater"
+msgstr "取暖器"
+
+# Source-Hash: f4ea70a3cf75785b
+# Review: required
+# AI-Provider: claude-code
+# AI-Model: claude-opus-5-5
+# English: "Stack terminal"
+#: packages/nodes/src/i18n/definition-messages.ts
+#, fuzzy
+msgid "node.element.class.stackTerminal"
+msgstr "通气管末端"
+
+# Source-Hash: 53d7084bc41c1ad6
+# Review: required
+# AI-Provider: claude-code
+# AI-Model: claude-opus-5-5
+# English: "Stair"
+#: packages/nodes/src/i18n/definition-messages.ts
+#, fuzzy
+msgid "node.element.class.stair"
+msgstr "楼梯"
+
+# Source-Hash: 50525d2f9100e0ce
+# Review: required
+# AI-Provider: claude-code
+# AI-Model: claude-opus-5-5
+# English: "Stair flight"
+#: packages/nodes/src/i18n/definition-messages.ts
+#, fuzzy
+msgid "node.element.class.stairFlight"
+msgstr "梯段"
+
+# Source-Hash: 584c08ffb4035f6e
+# Review: required
+# AI-Provider: claude-code
+# AI-Model: claude-opus-5-5
+# English: "Switching device"
+#: packages/nodes/src/i18n/definition-messages.ts
+#, fuzzy
+msgid "node.element.class.switchingDevice"
+msgstr "开关装置"
+
+# Source-Hash: 2fc25d427daa7cb3
+# Review: required
+# AI-Provider: claude-code
+# AI-Model: claude-opus-5-5
+# English: "System furniture element"
+#: packages/nodes/src/i18n/definition-messages.ts
+#, fuzzy
+msgid "node.element.class.systemFurnitureElement"
+msgstr "系统家具构件"
+
+# Source-Hash: cea12325bcd7df8a
+# Review: required
+# AI-Provider: claude-code
+# AI-Model: claude-opus-5-5
+# English: "Tank"
+#: packages/nodes/src/i18n/definition-messages.ts
+#, fuzzy
+msgid "node.element.class.tank"
+msgstr "水箱"
+
+# Source-Hash: 7b29b811e0cce236
+# Review: required
+# AI-Provider: claude-code
+# AI-Model: claude-opus-5-5
+# English: "Tendon"
+#: packages/nodes/src/i18n/definition-messages.ts
+#, fuzzy
+msgid "node.element.class.tendon"
+msgstr "预应力筋"
+
+# Source-Hash: 7f51faece2532968
+# Review: required
+# AI-Provider: claude-code
+# AI-Model: claude-opus-5-5
+# English: "Tendon anchor"
+#: packages/nodes/src/i18n/definition-messages.ts
+#, fuzzy
+msgid "node.element.class.tendonAnchor"
+msgstr "预应力锚具"
+
+# Source-Hash: e06459bfac7192ff
+# Review: required
+# AI-Provider: claude-code
+# AI-Model: claude-opus-5-5
+# English: "Transformer"
+#: packages/nodes/src/i18n/definition-messages.ts
+#, fuzzy
+msgid "node.element.class.transformer"
+msgstr "变压器"
+
+# Source-Hash: 508a96f5e2ef7f63
+# Review: required
+# AI-Provider: claude-code
+# AI-Model: claude-opus-5-5
+# English: "Transport element"
+#: packages/nodes/src/i18n/definition-messages.ts
+#, fuzzy
+msgid "node.element.class.transportElement"
+msgstr "运输构件"
+
+# Source-Hash: 1de010bbd3025cec
+# Review: required
+# AI-Provider: claude-code
+# AI-Model: claude-opus-5-5
+# English: "Tube bundle"
+#: packages/nodes/src/i18n/definition-messages.ts
+#, fuzzy
+msgid "node.element.class.tubeBundle"
+msgstr "管束"
+
+# Source-Hash: 69bbd01a4e54f21f
+# Review: required
+# AI-Provider: claude-code
+# AI-Model: claude-opus-5-5
+# English: "Unitary control element"
+#: packages/nodes/src/i18n/definition-messages.ts
+#, fuzzy
+msgid "node.element.class.unitaryControlElement"
+msgstr "单元控制构件"
+
+# Source-Hash: ece6b78ed0d815cb
+# Review: required
+# AI-Provider: claude-code
+# AI-Model: claude-opus-5-5
+# English: "Unitary equipment"
+#: packages/nodes/src/i18n/definition-messages.ts
+#, fuzzy
+msgid "node.element.class.unitaryEquipment"
+msgstr "单元设备"
+
+# Source-Hash: 9ef8a57ac88a1b35
+# Review: required
+# AI-Provider: claude-code
+# AI-Model: claude-opus-5-5
+# English: "Valve"
+#: packages/nodes/src/i18n/definition-messages.ts
+#, fuzzy
+msgid "node.element.class.valve"
+msgstr "阀门"
+
+# Source-Hash: 15d698f734a3ae48
+# Review: required
+# AI-Provider: claude-code
+# AI-Model: claude-opus-5-5
+# English: "Vehicle"
+#: packages/nodes/src/i18n/definition-messages.ts
+#, fuzzy
+msgid "node.element.class.vehicle"
+msgstr "车辆"
+
+# Source-Hash: 09618ca47efe348e
+# Review: required
+# AI-Provider: claude-code
+# AI-Model: claude-opus-5-5
+# English: "Vibration isolator"
+#: packages/nodes/src/i18n/definition-messages.ts
+#, fuzzy
+msgid "node.element.class.vibrationIsolator"
+msgstr "隔振器"
+
+# Source-Hash: 2210e5ee50b74dc9
+# Review: required
+# AI-Provider: claude-code
+# AI-Model: claude-opus-5-5
+# English: "Wall"
+#: packages/nodes/src/i18n/definition-messages.ts
+#, fuzzy
+msgid "node.element.class.wall"
+msgstr "墙体"
+
+# Source-Hash: 2d692e664bc11e6b
+# Review: required
+# AI-Provider: claude-code
+# AI-Model: claude-opus-5-5
+# English: "Waste terminal"
+#: packages/nodes/src/i18n/definition-messages.ts
+#, fuzzy
+msgid "node.element.class.wasteTerminal"
+msgstr "排水末端"
+
+# Source-Hash: aa3c35ed33e181e5
+# Review: required
+# AI-Provider: claude-code
+# AI-Model: claude-opus-5-5
+# English: "Window"
+#: packages/nodes/src/i18n/definition-messages.ts
+#, fuzzy
+msgid "node.element.class.window"
+msgstr "窗"
+
+# Source-Hash: 1ed985052874ab93
+# Review: required
+# English: "Element"
+#: packages/nodes/src/i18n/definition-messages.ts
+#, fuzzy
+msgid "node.element.label"
+msgstr "元素"
+
+# Source-Hash: 125be9849a3cc635
+# Review: required
+# English: "Element type"
+#: packages/nodes/src/i18n/definition-messages.ts
+#, fuzzy
+msgid "node.elementType.label"
+msgstr "元素类型"
+
 # Source-Hash: d0afa386e65cd3a4
 # Review: required
 # AI-Provider: claude-code
@@ -28586,6 +30136,14 @@ msgstr "操作"
 msgid "node.item.panel.delete"
 msgstr "删除"
 
+# Source-Hash: 99ac4d03c3061f3a
+# Review: required
+# English: "Depth"
+#: packages/nodes/src/item/panel.tsx
+#, fuzzy
+msgid "node.item.panel.depth"
+msgstr "深度"
+
 # Source-Hash: 12df69f42beb0643
 # Review: required
 # AI-Provider: claude-code
@@ -28606,15 +30164,21 @@ msgstr "尺寸"
 msgid "node.item.panel.duplicate"
 msgstr "复制"
 
-# Source-Hash: 6e68b62d2aa611a4
+# Source-Hash: 646ef0fbcbc58edf
 # Review: required
-# AI-Provider: claude-code
-# AI-Model: claude-opus-5-5
-# English: "Info"
+# English: "Height"
 #: packages/nodes/src/item/panel.tsx
 #, fuzzy
-msgid "node.item.panel.info"
-msgstr "信息"
+msgid "node.item.panel.height"
+msgstr "高度"
+
+# Source-Hash: dc3956e0e71aa5dc
+# Review: required
+# English: "Lock Aspect Ratio"
+#: packages/nodes/src/item/panel.tsx
+#, fuzzy
+msgid "node.item.panel.lockAspectRatio"
+msgstr "锁定纵横比"
 
 # Source-Hash: bd02c614454fbd2b
 # Review: required
@@ -28695,6 +30259,14 @@ msgstr "比例"
 #, fuzzy
 msgid "node.item.panel.uniformScale"
 msgstr "等比缩放"
+
+# Source-Hash: 3a0ccd6c46877a87
+# Review: required
+# English: "Width"
+#: packages/nodes/src/item/panel.tsx
+#, fuzzy
+msgid "node.item.panel.width"
+msgstr "宽度"
 
 # Source-Hash: 4b8d7e52013d1691
 # Review: required
@@ -30473,6 +32045,176 @@ msgstr "样式"
 #, fuzzy
 msgid "node.ridgeVent.panel.width"
 msgstr "宽度"
+
+# Source-Hash: 89aaf604a6ef4d34
+# Review: required
+# AI-Provider: claude-code
+# AI-Model: claude-opus-5-5
+# English: "A robot standing in the building: what it is, where it stands and its rest pose."
+#: packages/nodes/src/i18n/definition-messages.ts
+#, fuzzy
+msgid "node.robot.description"
+msgstr "建筑中的机器人：它是什么、所在位置及其静止姿态。"
+
+# Source-Hash: c582ade268ade208
+# Review: required
+# AI-Provider: claude-code
+# AI-Model: claude-opus-5-5
+# English: "Robot"
+#: packages/nodes/src/i18n/definition-messages.ts
+#, fuzzy
+msgid "node.robot.label"
+msgstr "机器人"
+
+# Source-Hash: aa6d82bdb3cc1d9a
+# Review: required
+# AI-Provider: claude-code
+# AI-Model: claude-opus-5-5
+# English: "Actions"
+#: packages/nodes/src/robot/panel.tsx
+#, fuzzy
+msgid "node.robot.panel.actions"
+msgstr "操作"
+
+# Source-Hash: 4a8dfce3f278257b
+# Review: required
+# AI-Provider: claude-code
+# AI-Model: claude-opus-5-5
+# English: "Catalog"
+#: packages/nodes/src/robot/panel.tsx
+#, fuzzy
+msgid "node.robot.panel.catalog"
+msgstr "目录"
+
+# Source-Hash: b26de372b4b0eaac
+# Review: required
+# AI-Provider: claude-code
+# AI-Model: claude-opus-5-5
+# English: "Delete"
+#: packages/nodes/src/robot/panel.tsx
+#, fuzzy
+msgid "node.robot.panel.delete"
+msgstr "删除"
+
+# Source-Hash: 34dc96fe77a31e51
+# Review: required
+# AI-Provider: claude-code
+# AI-Model: claude-opus-5-5
+# English: "Duplicate"
+#: packages/nodes/src/robot/panel.tsx
+#, fuzzy
+msgid "node.robot.panel.duplicate"
+msgstr "复制"
+
+# Source-Hash: 7193d0d8d6909ab3
+# Review: required
+# AI-Provider: claude-code
+# AI-Model: claude-opus-5-5
+# English: "Embodiment"
+#: packages/nodes/src/robot/panel.tsx
+#, fuzzy
+msgid "node.robot.panel.embodiment"
+msgstr "机器人型号"
+
+# Source-Hash: 55882b2fc9f7b268
+# Review: required
+# AI-Provider: claude-code
+# AI-Model: claude-opus-5-5
+# English: "Entry"
+#: packages/nodes/src/robot/panel.tsx
+#, fuzzy
+msgid "node.robot.panel.entry"
+msgstr "条目"
+
+# Source-Hash: ea86cff529811e72
+# Review: required
+# AI-Provider: claude-code
+# AI-Model: claude-opus-5-5
+# English: "Facing"
+#: packages/nodes/src/robot/panel.tsx
+#, fuzzy
+msgid "node.robot.panel.facing"
+msgstr "朝向"
+
+# Source-Hash: bd02c614454fbd2b
+# Review: required
+# AI-Provider: claude-code
+# AI-Model: claude-opus-5-5
+# English: "Move"
+#: packages/nodes/src/robot/panel.tsx
+#, fuzzy
+msgid "node.robot.panel.move"
+msgstr "移动"
+
+# Source-Hash: fd761257c9afd10b
+# Review: required
+# AI-Provider: claude-code
+# AI-Model: claude-opus-5-5
+# English: "No joint to pose."
+#: packages/nodes/src/robot/panel.tsx
+#, fuzzy
+msgid "node.robot.panel.noJoints"
+msgstr "没有可摆姿的关节。"
+
+# Source-Hash: 9da0cbfad144d737
+# Review: required
+# AI-Provider: claude-code
+# AI-Model: claude-opus-5-5
+# English: "Position"
+#: packages/nodes/src/robot/panel.tsx
+#, fuzzy
+msgid "node.robot.panel.position"
+msgstr "位置"
+
+# Source-Hash: e89f87a9f3f51c89
+# Review: required
+# AI-Provider: claude-code
+# AI-Model: claude-opus-5-5
+# English: "Reset pose"
+#: packages/nodes/src/robot/panel.tsx
+#, fuzzy
+msgid "node.robot.panel.resetPose"
+msgstr "重置姿态"
+
+# Source-Hash: 71d7a3adfa4b1e3b
+# Review: required
+# AI-Provider: claude-code
+# AI-Model: claude-opus-5-5
+# English: "Rest pose"
+#: packages/nodes/src/robot/panel.tsx
+#, fuzzy
+msgid "node.robot.panel.restPose"
+msgstr "静止姿态"
+
+# Source-Hash: c582ade268ade208
+# Review: required
+# AI-Provider: claude-code
+# AI-Model: claude-opus-5-5
+# English: "Robot"
+#: packages/nodes/src/robot/panel.tsx
+#, fuzzy
+msgid "node.robot.panel.robot"
+msgstr "机器人"
+
+# Source-Hash: c0f3351d71f2d704
+# Review: required
+# AI-Provider: claude-code
+# AI-Model: claude-opus-5-5
+# English: "What it is"
+#: packages/nodes/src/robot/panel.tsx
+#, fuzzy
+msgid "node.robot.panel.robotSection"
+msgstr "它是什么"
+
+# Source-Hash: fefc9b1cfb26b5a8
+# Review: required
+# AI-Provider: claude-code
+# AI-Model: claude-opus-5-5
+# English: "Yaw"
+#: packages/nodes/src/robot/panel.tsx
+#, fuzzy
+msgid "node.robot.panel.yaw"
+msgstr "偏航"
 
 # Source-Hash: 0df24275817d421b
 # Review: required

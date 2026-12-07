@@ -32,7 +32,7 @@ import {
   collectScenePorts,
   findNearestPort3D,
 } from '@pascal-app/editor/distribution'
-import { useViewer } from '@pascal-app/viewer'
+import { prepareTranslucentPreview, usePreviewObject3D, useViewer } from '@pascal-app/viewer'
 import { Html } from '@react-three/drei'
 import { useThree } from '@react-three/fiber'
 import { useEffect, useMemo, useRef, useState } from 'react'
@@ -192,15 +192,9 @@ const DuctTerminalTool = () => {
     () => DuctTerminalNode.parse({ ...configuredNode, mount: effectiveMount }),
     [configuredNode, effectiveMount],
   )
-  const ghost = useMemo(() => {
+  const ghost = usePreviewObject3D(() => {
     const group = buildDuctTerminalGeometry(previewNode)
-    group.traverse((child) => {
-      const mesh = child as { material?: { transparent: boolean; opacity: number } }
-      if (mesh.material) {
-        mesh.material.transparent = true
-        mesh.material.opacity = PREVIEW_OPACITY
-      }
-    })
+    prepareTranslucentPreview(group, { opacity: PREVIEW_OPACITY })
     return group
   }, [previewNode])
 
@@ -489,7 +483,7 @@ const DuctTerminalTool = () => {
     }
   }, [activeLevelId, camera, gl, toolDefaults])
 
-  if (!activeLevelId || !placement) return null
+  if (!activeLevelId || !placement || !ghost) return null
 
   const mountLabel = effectiveMount.charAt(0).toUpperCase() + effectiveMount.slice(1)
 

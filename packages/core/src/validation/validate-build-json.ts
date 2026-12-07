@@ -332,7 +332,7 @@ export function validateBuildJson(input: unknown): ValidateBuildJsonResult {
       continue
     }
 
-    stats.total += 1
+    if (value.type !== 'element-type') stats.total += 1
 
     const id = typeof value.id === 'string' ? value.id : null
     const type = typeof value.type === 'string' ? value.type : null
@@ -354,7 +354,7 @@ export function validateBuildJson(input: unknown): ValidateBuildJsonResult {
 
     if (KNOWN_TYPES.has(type)) {
       const t = type as AnyNodeType
-      stats.byType[t] = (stats.byType[t] ?? 0) + 1
+      if (t !== 'element-type') stats.byType[t] = (stats.byType[t] ?? 0) + 1
 
       const parseResult = AnyNode.safeParse(withoutNonSchemaChildren(value))
       if (parseResult.success) {

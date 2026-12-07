@@ -1,11 +1,34 @@
-import { sceneRegistry, useScene } from '@pascal-app/core'
+import { sceneRegistry, subscribeSceneCommits, useScene } from '@pascal-app/core'
 import { useFrame, useThree } from '@react-three/fiber'
 import { useEffect, useRef } from 'react'
-import { Vector3 } from 'three'
+import { Object3D, Vector3 } from 'three'
+import { readCompilerCensus } from '../../lib/compiler-census'
+import { readFrameDemand } from '../../lib/frame-demand'
+import {
+  flushGpuFrameSamples,
+  gpuFrameDiagnostics,
+  installGpuWorkCounters,
+  readGpuFrameSamples,
+  readGpuWorkCounters,
+} from '../../lib/gpu-pass-timing'
+import { PERF_OVERLAY_ENABLED } from '../../lib/gpu-perf'
+import { readGpuUploads } from '../../lib/gpu-upload-sources'
+import {
+  gpuPassTotals,
+  hasActivePerfAction,
+  hasUncommittedPerfAction,
+  readPerfActionReceipts,
+} from '../../lib/perf-actions'
+import { readPerfLongTasks } from '../../lib/perf-long-tasks'
 import { initPerfObservers } from '../../lib/perf-observers'
 import { publishPerfStats, readPerfBatchStats } from '../../lib/perf-panel-store'
 import { readPerfHistory, readPerfSelection } from '../../lib/perf-probe-state'
-import { clearPerfMeasures, drainPerfCounters, type PerfCounterBucket } from '../../lib/perf-tracks'
+import {
+  clearPerfMeasures,
+  drainPerfCounters,
+  type PerfCounterBucket,
+  readPerfTrackTotal,
+} from '../../lib/perf-tracks'
 import useViewer from '../../store/use-viewer'
 
 const SAMPLE_INTERVAL = 0.5 // seconds between display updates
@@ -14,7 +37,7 @@ const SAMPLE_INTERVAL = 0.5 // seconds between display updates
 const CENSUS_EVERY_TICKS = 4
 const MAX_TRACK_LINES = 8
 
-// Tracks printed on their own lines above (render path + the frame-limiter's
+// Tracks printed on their own lines above (render path + the engine's
 // whole-frame span); everything else drained from perf-tracks lands in TRACKS.
 const RENDER_TRACKS = new Set(['gpu-render', 'gpu-queue', 'render-encode', 'frame-cpu'])
 
@@ -75,12 +98,40 @@ export const PerfMonitor = () => {
   // `projectNode` returns CSS pixels relative to the canvas, ready for a
   // synthetic click on the node.
   useEffect(() => {
+    let sceneCommits = 0
+    const stopSceneCommits = subscribeSceneCommits(() => {
+      sceneCommits++
+    })
     const probe = {
+      longTasks: readPerfLongTasks,
+      // Document compiler queues, page count and worker-pool stats.
+      compiler: readCompilerCensus,
       batchStats: readPerfBatchStats,
+      // React commits of the editor tree and their total render time. Stays at zero on a
+      // build whose react-dom does not profile: `<Profiler>` reports nothing there.
+      reactCommits: () => readPerfTrackTotal('react-render'),
+      // `notified` counts every scene commit; `count` and `totalMs` cover the writes the
+      // editor times (`store-commit` track). A commit has no observable start from outside
+      // the store, so the ones nobody wraps have a count and no duration.
+      storeCommits: () => ({ ...readPerfTrackTotal('store-commit'), notified: sceneCommits }),
+      // GPU time per render pass (scene, shadow, outline, post) since load, summed over the
+      // frames timed; undefined on a device without timestamp queries.
+      gpuPasses: () => gpuPassTotals(readPerfTrackTotal),
+      flushGpuFrames: flushGpuFrameSamples,
+      gpuFrameDiagnostics,
+      gpuFrames: readGpuFrameSamples,
+      // Cumulative WebGPU pipeline builds, buffer/texture uploads and node-batch churn since load.
+      gpuWork: readGpuWorkCounters,
+      gpuUploads: () => readGpuUploads(),
+      // Recent gesture receipts, newest first, including per-gesture gpuPasses and gpuWork.
+      actionReceipts: readPerfActionReceipts,
+      pendingAction: () => hasActivePerfAction() && !hasUncommittedPerfAction(),
       // Undo/redo entry counts and history pause state, and the selection path: what a
       // gesture receipt needs on a production build, where the stores have no handle.
       history: () => readPerfHistory(useScene),
       selection: () => readPerfSelection(useViewer),
+      // On-demand loop state: whether it rests, how often it did, and what woke it.
+      frameDemand: readFrameDemand,
       listNodes(type: string): string[] {
         return Object.values(useScene.getState().nodes)
           .filter((n) => n.type === type)
@@ -228,8 +279,10 @@ export const PerfMonitor = () => {
         const object = sceneRegistry.nodes.get(nodeId)
         if (!object) return null
         const { camera, size } = getThree()
-        const v = new Vector3()
-        object.getWorldPosition(v)
+        // The probe must not change what it measures: a compiled stand-in's own
+        // updateWorldMatrix materializes a proxy per part, which later frames then pay for.
+        Object3D.prototype.updateWorldMatrix.call(object, true, false)
+        const v = new Vector3().setFromMatrixPosition(object.matrixWorld)
         v.project(camera)
         return {
           x: ((v.x + 1) / 2) * size.width,
@@ -237,14 +290,29 @@ export const PerfMonitor = () => {
           behindCamera: v.z > 1,
         }
       },
+      /** A node's registered world matrix (column-major), so probes need no scene-graph search. */
+      nodeMatrixWorld(nodeId: string): number[] | null {
+        const object = sceneRegistry.nodes.get(nodeId)
+        if (!object) return null
+        Object3D.prototype.updateWorldMatrix.call(object, true, false)
+        return object.matrixWorld.toArray()
+      },
     }
     ;(window as any).__pascalPerf = probe
     return () => {
+      stopSceneCommits()
       if ((window as any).__pascalPerf === probe) delete (window as any).__pascalPerf
     }
   }, [getThree])
   useEffect(() => {
-    if (!gl?.info) return
+    if (!gl) return
+    if (PERF_OVERLAY_ENABLED) {
+      installGpuWorkCounters(
+        gl as unknown as Parameters<typeof installGpuWorkCounters>[0],
+        sceneRegistry,
+      )
+    }
+    if (!gl.info) return
     const previousAutoReset = gl.info.autoReset
     gl.info.autoReset = false
     gl.info.reset()
@@ -297,7 +365,7 @@ export const PerfMonitor = () => {
     const batch = readPerfBatchStats()
 
     const counters = drainPerfCounters()
-    // Whole-frame main-thread work measured around FrameLimiter's advance()
+    // Whole-frame main-thread work measured around the engine's frame
     // call — this is CPU time per frame, unlike FPS which is just cadence.
     const frameAvg = averageOf(counters.get('frame-cpu'))
     if (frameAvg !== null) {

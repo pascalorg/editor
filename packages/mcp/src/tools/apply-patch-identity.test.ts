@@ -17,6 +17,7 @@ import {
   WindowNode,
   ZoneNode,
 } from '@pascal-app/core/schema'
+import { z } from 'zod'
 import { SceneBridge } from '../bridge/scene-bridge'
 import { createSceneOperations } from '../operations'
 import { registerApplyPatch } from './apply-patch'
@@ -393,6 +394,45 @@ describe('apply_patch identity and validation guards', () => {
     expect(host?.type === 'wall' && host.children).toEqual([window.id])
   })
 
+  test('a later patch can move a node into a plugin host with default children', async () => {
+    const restore = nodeRegistry._snapshot()
+    const host = { type: 'test:group', id: 'group_host', heading: 90 }
+    const child = { type: 'test:group', id: 'group_child' }
+    try {
+      registerNode({
+        kind: host.type,
+        schemaVersion: 1,
+        schema: BaseNode.extend({
+          type: nodeType('test:group'),
+          id: objectId('group'),
+          children: z.array(z.string()).default([]),
+          heading: z
+            .number()
+            .default(0)
+            .transform((degrees) => (degrees * Math.PI) / 180),
+        }),
+        category: 'utility',
+        defaults: () => ({ children: [] }),
+        capabilities: {},
+      })
+      expect(await apply([{ op: 'create', node: child, parentId: level.id }])).toMatchObject({
+        isError: false,
+      })
+      const result = await apply([
+        { op: 'create', node: host, parentId: level.id },
+        { op: 'update', id: child.id, data: { parentId: host.id } },
+      ])
+      expect(result.isError, result.text).toBe(false)
+      expect(bridge.getNode(host.id as AnyNodeId)).toMatchObject({
+        children: [child.id],
+        heading: Math.PI / 2,
+      })
+      expect(bridge.getNode(child.id as AnyNodeId)?.parentId).toBe(host.id)
+    } finally {
+      restore()
+    }
+  })
+
   test('a roof plane moves into its roof; a kind that does not roof is refused', async () => {
     // A host registers the roof, and a plugin's plane kind that roofs (`capabilities.roofs`).
     const restore = nodeRegistry._snapshot()
@@ -423,7 +463,7 @@ describe('apply_patch identity and validation guards', () => {
         },
       })
       kind('test:lamp', Lamp)
-      // This bridge creates core kinds only: the plugin's nodes come with the scene, on the level.
+      // Start both plugin nodes on the level so each move exercises the roof's relation rules.
       const roof = RoofNode.parse({ id: 'roof_main', parentId: level.id })
       const plane = Plane.parse({ id: 'roofplane_south', parentId: level.id })
       const lamp = Lamp.parse({ id: 'lamp_one', parentId: level.id })

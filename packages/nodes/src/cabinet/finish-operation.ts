@@ -43,7 +43,7 @@ export const finishKitchenRun: AgentOperation<{ runId: string; action: 'align' |
       deleteNode,
       createNode(node, parentId) {
         const parent = parentId ? nodes[parentId] : undefined
-        nodes[node.id] = parentId ? { ...node, parentId } : node
+        nodes[node.id] = parentId && node.type !== 'element-type' ? { ...node, parentId } : node
         if (parent && 'children' in parent && !parent.children.some((id) => id === node.id))
           updateNode(parent.id, { children: [...parent.children, node.id] } as Partial<AnyNode>)
       },

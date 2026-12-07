@@ -78,11 +78,14 @@ describe('door styles', () => {
       const mesh = buildDoorPreviewMesh(node)
       mesh.updateMatrixWorld(true)
       const leafDepth = 0.04
-      let fields = 0
+      const recessedYCenters = new Set<string>()
+      let hasFrontRecessed = false
+      let hasBackRecessed = false
       mesh.traverse((part) => {
         if (!(part instanceof THREE.Mesh) || part.userData.slotId !== 'panel') return
         const leaf = part.parent!
         const positions = part.geometry.getAttribute('position')
+        const normals = part.geometry.getAttribute('normal')
         for (let i = 0; i < positions.count; i++) {
           const point = leaf.worldToLocal(
             part.localToWorld(new THREE.Vector3().fromBufferAttribute(positions, i)),
@@ -90,17 +93,14 @@ describe('door styles', () => {
           // Swing leaves pivot at one face; measure z from the leaf's mid-plane.
           point.z += leaf.position.z
           expect(Math.abs(point.z)).toBeLessThanOrEqual(leafDepth / 2 + 1e-6)
-        }
-        if (part.geometry.type !== 'BufferGeometry') return
-        fields++
-        const normals = part.geometry.getAttribute('normal')
-        for (const face of [-1, 1]) {
-          const fieldVertices = Array.from({ length: positions.count }, (_, i) => i).filter(
-            (i) => face * normals.getZ(i) > 0.999,
-          )
-          expect(fieldVertices.length).toBeGreaterThan(0)
-          for (const i of fieldVertices)
-            expect(face * positions.getZ(i)).toBeLessThan(leafDepth / 2 - 1e-6)
+          if (Math.abs(point.z) < leafDepth / 2 - 1e-4) {
+            if (normals.getZ(i) > 0.999) {
+              hasFrontRecessed = true
+              recessedYCenters.add(`${Math.round(point.x * 5)}:${Math.round(point.y * 5)}`)
+            } else if (normals.getZ(i) < -0.999) {
+              hasBackRecessed = true
+            }
+          }
         }
       })
       const expectedFields = node.segments.reduce(
@@ -109,7 +109,9 @@ describe('door styles', () => {
           (segment.type === 'panel' && segment.panelDepth !== 0 ? segment.columnRatios.length : 0),
         0,
       )
-      expect(fields).toBe(expectedFields)
+      expect(hasFrontRecessed).toBe(expectedFields > 0)
+      expect(hasBackRecessed).toBe(expectedFields > 0)
+      if (expectedFields > 0) expect(recessedYCenters.size).toBeGreaterThanOrEqual(expectedFields)
     })
 })
 
@@ -119,19 +121,20 @@ describe('door styles', () => {
  */
 function panelFaces(style: (typeof DOOR_STYLES)[number]) {
   const mesh = buildDoorPreviewMesh(DoorNode.parse(doorStyleLook(style)))
+  mesh.updateMatrixWorld(true)
   let front = false
   let back = false
   mesh.traverse((part) => {
-    if (
-      !(part instanceof THREE.Mesh) ||
-      part.userData.slotId !== 'panel' ||
-      part.geometry.type !== 'BufferGeometry'
-    )
-      return
+    if (!(part instanceof THREE.Mesh) || part.userData.slotId !== 'panel') return
+    const leaf = part.parent!
     const positions = part.geometry.getAttribute('position')
     const normals = part.geometry.getAttribute('normal')
     for (let i = 0; i < positions.count; i++) {
-      if (Math.abs(Math.abs(positions.getZ(i)) - 0.02) < 1e-6) continue
+      const point = leaf.worldToLocal(
+        part.localToWorld(new THREE.Vector3().fromBufferAttribute(positions, i)),
+      )
+      point.z += leaf.position.z
+      if (Math.abs(Math.abs(point.z) - 0.02) < 1e-5) continue
       if (normals.getZ(i) > 0.999) front = true
       if (normals.getZ(i) < -0.999) back = true
     }
@@ -149,22 +152,30 @@ describe('panelled door styles', () => {
 test('barn braces cross diagonally in the leaf plane', () => {
   const mesh = buildDoorPreviewMesh(DoorNode.parse({ doorType: 'barn' }))
   const leaf = mesh.getObjectByName('door-barn-leaf')!
-  const braces = leaf.children.filter(
-    (part): part is THREE.Mesh =>
-      part instanceof THREE.Mesh && part.geometry.type === 'BoxGeometry' && !part.userData.slotId,
+  const braceMeshes = leaf.children.filter(
+    (part): part is THREE.Mesh => part instanceof THREE.Mesh && !part.userData.slotId,
   )
-  expect(braces).toHaveLength(2)
-  const directions = braces.map((brace) => {
-    const direction = new THREE.Vector3(0, 1, 0).applyQuaternion(brace.quaternion)
-    expect(Math.abs(direction.x)).toBeGreaterThan(0.4)
-    expect(direction.y).toBeGreaterThan(0.8)
-    expect(direction.z).toBeCloseTo(0)
-    const bounds = new THREE.Box3().setFromObject(brace)
-    expect(bounds.getSize(new THREE.Vector3()).z).toBeCloseTo(0.012)
-    return direction
-  })
-  expect(directions[0]!.x * directions[1]!.x).toBeLessThan(0)
-  expect(braces[0]!.position.equals(braces[1]!.position)).toBe(true)
+  expect(braceMeshes).toHaveLength(1)
+  const brace = braceMeshes[0]!
+  const bounds = new THREE.Box3().setFromObject(brace)
+  expect(bounds.getSize(new THREE.Vector3()).z).toBeCloseTo(0.012)
+  // Two crossing diagonal boxes merged into one mesh (2 × 12 triangles = 24 triangles)
+  const triCount =
+    (brace.geometry.index?.count ?? brace.geometry.getAttribute('position').count) / 3
+  expect(triCount).toBe(24)
+  const normals = brace.geometry.getAttribute('normal')
+  let hasPosDiag = false
+  let hasNegDiag = false
+  for (let i = 0; i < normals.count; i++) {
+    const nx = normals.getX(i)
+    const ny = normals.getY(i)
+    if (Math.abs(nx) > 0.3 && Math.abs(ny) > 0.3) {
+      if (nx * ny > 0) hasPosDiag = true
+      if (nx * ny < 0) hasNegDiag = true
+    }
+  }
+  expect(hasPosDiag).toBe(true)
+  expect(hasNegDiag).toBe(true)
 })
 
 function panelBounds(node: DoorNode) {
@@ -229,10 +240,24 @@ for (const [panelDepth, fieldDepth, centreDepth] of [
       )
         fields.push(part)
     })
-    expect(fields).toHaveLength(1)
-    const geometry = fields[0]!.geometry
-    geometry.computeBoundingBox()
-    const left = geometry.boundingBox!.min.x
+    expect(panels).toHaveLength(1)
+    const panel = panels[0]!
+    const leaf = panel.parent!
+    const geometry = panel.geometry
+    const normals = geometry.getAttribute('normal')
+    const position = geometry.getAttribute('position')
+    const uv = geometry.getAttribute('uv')
+    // Locate the carved panel field's outer left edge directly from the recessed vertices.
+    // `panelProfile` starts its first recessed ring at `stickingWidth / 2 = 0.01` m inside the outer contour.
+    let minFieldX = Number.POSITIVE_INFINITY
+    for (let i = 0; i < position.count; i++) {
+      const worldZ = position.getZ(i) + leaf.position.z
+      if (Math.abs(worldZ) < 0.02 - 1e-5) {
+        const worldX = position.getX(i) + leaf.position.x
+        if (worldX < minFieldX) minFieldX = worldX
+      }
+    }
+    const left = minFieldX - 0.01
     for (const face of [-1, 1]) {
       for (const [x, depth] of [
         [left + 0.005, fieldDepth * 0.175],
@@ -244,25 +269,27 @@ for (const [panelDepth, fieldDepth, centreDepth] of [
           new THREE.Vector3(x, -0.025, face),
           new THREE.Vector3(0, 0, -face),
         )
-        // Include the stile/rail meshes so a backing slab cannot hide a correctly shaped field.
+        // Include the merged stile/rail + field mesh so a backing slab cannot hide a correctly shaped field.
         const hit = ray.intersectObjects(panels)[0]!
         expect(hit.point.z).toBeCloseTo(face * (0.02 - depth!), 6)
       }
     }
-    const normals = geometry.getAttribute('normal')
-    const position = geometry.getAttribute('position')
-    const uv = geometry.getAttribute('uv')
-    for (let i = 0; i < position.count; i += 3) {
+    const index = geometry.getIndex()
+    const triCount = (index ? index.count : position.count) / 3
+    for (let t = 0; t < triCount; t++) {
+      const a = index ? index.getX(t * 3) : t * 3
+      const b = index ? index.getX(t * 3 + 1) : t * 3 + 1
       const edge = new THREE.Vector3()
-        .fromBufferAttribute(position, i)
-        .distanceTo(new THREE.Vector3().fromBufferAttribute(position, i + 1))
-      const uvEdge = Math.hypot(uv.getX(i) - uv.getX(i + 1), uv.getY(i) - uv.getY(i + 1))
+        .fromBufferAttribute(position, a)
+        .distanceTo(new THREE.Vector3().fromBufferAttribute(position, b))
+      const uvEdge = Math.hypot(uv.getX(a) - uv.getX(b), uv.getY(a) - uv.getY(b))
       expect(uvEdge).toBeCloseTo(edge, 6)
     }
     for (let i = 0; i < position.count; i++) {
-      expect(Math.abs(position.getZ(i))).toBeLessThanOrEqual(0.02 + 1e-6)
+      const worldZ = position.getZ(i) + leaf.position.z
+      expect(Math.abs(worldZ)).toBeLessThanOrEqual(0.02 + 1e-6)
       if (Math.abs(normals.getZ(i)) > 0)
-        expect(2 * Math.abs(position.getZ(i))).toBeGreaterThanOrEqual(0.002 - 1e-6)
+        expect(2 * Math.abs(worldZ)).toBeGreaterThanOrEqual(0.002 - 1e-6)
     }
     for (const attribute of Object.values(geometry.attributes))
       expect([...attribute.array].every(Number.isFinite)).toBe(true)
@@ -271,17 +298,41 @@ for (const [panelDepth, fieldDepth, centreDepth] of [
 
 for (const swingDirection of ['inward', 'outward'] as const) {
   test(`${swingDirection}: rectangular swing doors have only head and leg stops on the closing side`, () => {
-    const mesh = buildDoorPreviewMesh(DoorNode.parse({ swingDirection, swingAngle: 0.7 }))
-    const stops = mesh.children.filter(
-      (part) => part.name === 'door-jamb-stop',
-    ) as THREE.Mesh<THREE.BoxGeometry>[]
-    expect(stops).toHaveLength(3)
-    for (const stop of stops) {
-      expect(stop.userData.slotId).toBe('frame')
-      expect(stop.geometry.parameters.depth).toBe(0.032)
-      expect(stop.position.z).toBeCloseTo(swingDirection === 'inward' ? -0.036 : 0.036)
-      expect(Math.min(stop.geometry.parameters.width, stop.geometry.parameters.height)).toBe(0.012)
+    const node = DoorNode.parse({ swingDirection, swingAngle: 0.7 })
+    const mesh = buildDoorPreviewMesh(node)
+    mesh.updateMatrixWorld(true)
+    const frameMeshes = mesh.children.filter(
+      (part): part is THREE.Mesh => part instanceof THREE.Mesh && part.userData.slotId === 'frame',
+    )
+    expect(frameMeshes).toHaveLength(1)
+    const stopSign = swingDirection === 'inward' ? -1 : 1
+    const insideHalfW = node.width / 2 - node.frameThickness
+    // Raycast on the closing side vs opening side at the left leg, right leg, and head stop positions
+    for (const [x, y] of [
+      [-insideHalfW + 0.006, 0],
+      [insideHalfW - 0.006, 0],
+      [0, node.height / 2 - node.frameThickness - 0.006],
+    ] as const) {
+      const closingHit = new THREE.Raycaster(
+        new THREE.Vector3(x, y, stopSign * 0.5),
+        new THREE.Vector3(0, 0, -stopSign),
+      ).intersectObjects(frameMeshes)[0]
+      expect(closingHit).toBeDefined()
+      expect(closingHit!.point.z).toBeCloseTo(stopSign * 0.052, 5)
+      // Opening side has no stop strip inside the rebate
+      const openingHit = new THREE.Raycaster(
+        new THREE.Vector3(x, y, -stopSign * 0.5),
+        new THREE.Vector3(0, 0, stopSign),
+      ).intersectObjects(frameMeshes)[0]
+      expect(openingHit).toBeDefined()
+      expect(openingHit!.point.z).toBeCloseTo(stopSign * 0.02, 5)
     }
+    // Bottom sill (above threshold) has no stop strip
+    const bottomHit = new THREE.Raycaster(
+      new THREE.Vector3(0, -node.height / 2 + node.thresholdHeight + 0.006, stopSign * 0.5),
+      new THREE.Vector3(0, 0, -stopSign),
+    ).intersectObjects(frameMeshes)
+    expect(bottomHit).toHaveLength(0)
   })
 }
 for (const patch of [
@@ -298,11 +349,19 @@ for (const patch of [
   ].map((doorType) => ({ doorType })),
 ]) {
   test(`no jamb stop on ${JSON.stringify(patch)}`, () => {
-    expect(
-      buildDoorPreviewMesh(DoorNode.parse(patch)).children.some(
-        (part) => part.name === 'door-jamb-stop',
-      ),
-    ).toBe(false)
+    const node = DoorNode.parse(patch)
+    const mesh = buildDoorPreviewMesh(node)
+    mesh.updateMatrixWorld(true)
+    const frameMeshes = mesh.children.filter(
+      (part): part is THREE.Mesh => part instanceof THREE.Mesh && part.userData.slotId === 'frame',
+    )
+    const insideHalfW = node.width / 2 - node.frameThickness
+    // No stop strip protruding inside the frame jambs at mid-height
+    const leftStopHit = new THREE.Raycaster(
+      new THREE.Vector3(-insideHalfW + 0.006, 0, -0.5),
+      new THREE.Vector3(0, 0, 1),
+    ).intersectObjects(frameMeshes)
+    expect(leftStopHit).toHaveLength(0)
   })
 }
 
@@ -334,10 +393,13 @@ test('paneled-glass sidelight has a 0.3 m bottom panel and glass above its mid r
   const mesh = buildDoorPreviewMesh(node)
   const fixed = mesh.getObjectByName('door-fixed-lights')!
   const panels: THREE.Box3[] = []
-  let glass = 0
+  let glassTriangles = 0
   fixed.traverse((part) => {
     if (!(part instanceof THREE.Mesh)) return
-    if (part.userData.slotId === 'glass') glass++
+    if (part.userData.slotId === 'glass') {
+      glassTriangles +=
+        (part.geometry.index?.count ?? part.geometry.getAttribute('position').count) / 3
+    }
     if (part.userData.slotId === 'panel') {
       part.geometry.computeBoundingBox()
       panels.push(part.geometry.boundingBox!.clone().translate(part.position))
@@ -346,5 +408,6 @@ test('paneled-glass sidelight has a 0.3 m bottom panel and glass above its mid r
   expect(panels).toHaveLength(1)
   expect(panels[0]!.max.y - panels[0]!.min.y).toBeCloseTo(0.3)
   expect(panels[0]!.min.y).toBeCloseTo(-1.05)
-  expect(glass).toBe(2)
+  // Two rectangular glass panes (above and below the mid rail) merged into 1 glass mesh
+  expect(glassTriangles).toBe(24)
 })

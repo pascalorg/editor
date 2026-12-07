@@ -10,6 +10,7 @@ interface SliderControlProps {
   label: React.ReactNode
   value: number
   onChange: (value: number) => void
+  onDragStart?: () => void
   onCommit?: (value: number) => void
   onCancel?: () => void
   previewWhileTyping?: boolean
@@ -21,6 +22,11 @@ interface SliderControlProps {
   unit?: string
   restoreOnCommit?: boolean
   mixed?: boolean
+  /**
+   * The readout of a value, in its display unit, when it differs from the value edited (an angle
+   * read within ±180° whose stored turn is kept): typing, dragging and stepping use the value.
+   */
+  readout?: (displayValue: number) => number
 }
 
 export function parseSliderBareValue(text: string, locale: string): number | null {
@@ -59,6 +65,7 @@ export function SliderControl({
   label,
   value,
   onChange,
+  onDragStart,
   onCommit,
   onCancel,
   previewWhileTyping = false,
@@ -70,6 +77,7 @@ export function SliderControl({
   unit = '',
   restoreOnCommit = true,
   mixed = false,
+  readout,
 }: SliderControlProps) {
   const i18n = usePascalI18n()
   const locale = useLocale()
@@ -109,6 +117,7 @@ export function SliderControl({
   const cancelRef = useRef(onCancel)
   cancelRef.current = onCancel
   const editingRef = useRef(false)
+  const inputDirtyRef = useRef(false)
   const labelRef = useRef<HTMLDivElement>(null)
   const shown = dragDisplay ?? value
   const valueRef = useRef(shown)
@@ -140,7 +149,7 @@ export function SliderControl({
     const el = labelRef.current
     if (!el) return
     const handleWheel = (e: WheelEvent) => {
-      if (isEditing) return
+      if (isEditing || dragRef.current || !useScene.temporal.getState().isTracking) return
       e.preventDefault()
       const direction = e.deltaY < 0 ? 1 : -1
       const s = getAdjustedStep(step, e)
@@ -154,8 +163,9 @@ export function SliderControl({
 
   // Arrow key support while hovered
   useEffect(() => {
-    if (!isHovered || isEditing) return
+    if (!isHovered || isEditing || isDragging) return
     const handleKeyDown = (e: KeyboardEvent) => {
+      if (dragRef.current || !useScene.temporal.getState().isTracking) return
       let direction = 0
       if (e.key === 'ArrowUp' || e.key === 'ArrowRight') direction = 1
       else if (e.key === 'ArrowDown' || e.key === 'ArrowLeft') direction = -1
@@ -169,11 +179,11 @@ export function SliderControl({
     }
     window.addEventListener('keydown', handleKeyDown)
     return () => window.removeEventListener('keydown', handleKeyDown)
-  }, [isHovered, isEditing, step, applyDisplayDelta, onChange, onCommit])
+  }, [isHovered, isEditing, isDragging, step, applyDisplayDelta, onChange, onCommit])
 
   const handleLabelPointerDown = useCallback(
     (e: React.PointerEvent<HTMLDivElement>) => {
-      if (isEditing) return
+      if (isEditing || dragRef.current || !useScene.temporal.getState().isTracking) return
       e.preventDefault()
       e.currentTarget.setPointerCapture(e.pointerId)
       dragRef.current = {
@@ -184,8 +194,9 @@ export function SliderControl({
       }
       setIsDragging(true)
       useScene.temporal.getState().pause()
+      onDragStart?.()
     },
-    [isEditing],
+    [isEditing, onDragStart],
   )
 
   const handleLabelPointerMove = useCallback(
@@ -243,6 +254,7 @@ export function SliderControl({
     const drag = dragRef.current
     dragRef.current = null
     editingRef.current = false
+    inputDirtyRef.current = false
     if (drag) {
       if (!onCancel) onChange(drag.originValue)
       useScene.temporal.getState().resume()
@@ -278,6 +290,7 @@ export function SliderControl({
 
   const handleValueClick = useCallback(() => {
     editingRef.current = true
+    inputDirtyRef.current = false
     setIsEditing(true)
     setInputValue(formatDisplay(toDisplay(value)))
   }, [value, toDisplay, formatDisplay])
@@ -293,17 +306,24 @@ export function SliderControl({
           })
         : null
       const bare = parseSliderBareValue(text, locale)
-      const stored = parsed ?? (bare === null ? null : toStored(bare))
-      return stored === null
-        ? null
-        : clamp(toStored(Number.parseFloat(toDisplay(stored).toFixed(precision))))
+      // A bare number is in the display unit, so it rounds there. A measurement typed with its
+      // own unit is kept exactly: rounding it in the display unit would move it (`1 m` read as
+      // `3.28 ft` stores 0.999744 m).
+      if (bare !== null) return clamp(toStored(Number.parseFloat(bare.toFixed(precision))))
+      return parsed === null ? null : clamp(parsed)
     },
-    [unit, parseUnit, locale, isImperial, toStored, clamp, toDisplay, precision],
+    [unit, parseUnit, locale, isImperial, toStored, clamp, precision],
   )
 
   const submitValue = useCallback(() => {
     if (!editingRef.current) return
     editingRef.current = false
+    const dirty = inputDirtyRef.current
+    inputDirtyRef.current = false
+    if (!dirty) {
+      setIsEditing(false)
+      return
+    }
     const nextValue = parseInputValue(inputValue)
     if (nextValue === null) {
       onCancel?.()
@@ -335,15 +355,30 @@ export function SliderControl({
       } else if (e.key === 'Escape') {
         cancelEdit()
       } else if (e.key === 'ArrowUp' || e.key === 'ArrowDown') {
+        // Nudge the draft only: Enter or blur commits it once and Escape discards it.
         e.preventDefault()
+        inputDirtyRef.current = true
         const direction = e.key === 'ArrowUp' ? 1 : -1
         const adjustedStep = getAdjustedStep(step, e)
-        const newV = applyDisplayDelta(value, direction * adjustedStep, adjustedStep)
-        onChange(newV)
+        const draft = parseInputValue(inputValue) ?? value
+        const newV = applyDisplayDelta(draft, direction * adjustedStep, adjustedStep)
+        if (previewWhileTyping) onChange(newV)
         setInputValue(formatDisplay(toDisplay(newV)))
       }
     },
-    [submitValue, cancelEdit, value, step, applyDisplayDelta, onChange, toDisplay, formatDisplay],
+    [
+      submitValue,
+      cancelEdit,
+      inputValue,
+      parseInputValue,
+      value,
+      step,
+      applyDisplayDelta,
+      previewWhileTyping,
+      onChange,
+      toDisplay,
+      formatDisplay,
+    ],
   )
 
   const displayValue = toDisplay(shown)
@@ -404,6 +439,7 @@ export function SliderControl({
               className="w-14 bg-transparent p-0 text-right font-mono text-foreground outline-none selection:bg-primary/30"
               onBlur={submitValue}
               onChange={(e) => {
+                inputDirtyRef.current = true
                 setInputValue(e.target.value)
                 if (previewWhileTyping) {
                   const next = parseInputValue(e.target.value)
@@ -442,7 +478,7 @@ export function SliderControl({
             onClick={handleValueClick}
           >
             <span className="font-mono tabular-nums tracking-tight" suppressHydrationWarning>
-              {formatDisplay(displayValue)}
+              {formatDisplay(readout ? readout(displayValue) : displayValue)}
             </span>
             {displayUnit && <span className="ml-[1px] text-muted-foreground">{displayUnit}</span>}
           </button>

@@ -16,6 +16,7 @@ import { downspoutRenderDefinition } from './downspout/definition.render'
 import { ductFittingRenderDefinition } from './duct-fitting/definition.render'
 import { ductSegmentRenderDefinition } from './duct-segment/definition.render'
 import { ductTerminalRenderDefinition } from './duct-terminal/definition.render'
+import { elementRenderDefinition, elementTypeRenderDefinition } from './element/definition.render'
 import { elevatorRenderDefinition } from './elevator/definition.render'
 import { eyebrowVentRenderDefinition } from './eyebrow-vent/definition.render'
 import { fenceRenderDefinition } from './fence/definition.render'
@@ -42,6 +43,7 @@ import { pipeTrapRenderDefinition } from './pipe-trap/definition.render'
 import { plantingRenderDefinition } from './planting/definition.render'
 import { proceduralItemRenderDefinition } from './procedural-item/definition.render'
 import { ridgeVentRenderDefinition } from './ridge-vent/definition.render'
+import { robotRenderDefinition } from './robot/definition.render'
 import { rockRenderDefinition } from './rock/definition.render'
 import { roofRenderDefinition } from './roof/definition.render'
 import { roofSegmentRenderDefinition } from './roof-segment/definition.render'
@@ -64,6 +66,8 @@ import { windowRenderDefinition } from './window/definition.render'
 import { zoneRenderDefinition } from './zone/definition.render'
 
 export const builtinRenderDefinitions = [
+  elementRenderDefinition,
+  elementTypeRenderDefinition,
   shelfRenderDefinition,
   blockRenderDefinition,
   spawnRenderDefinition,
@@ -125,6 +129,7 @@ export const builtinRenderDefinitions = [
   pipeSegmentRenderDefinition,
   pipeFittingRenderDefinition,
   pipeTrapRenderDefinition,
+  robotRenderDefinition,
 ] as const
 
 export type BuiltinKind = (typeof builtinRenderDefinitions)[number]['kind']

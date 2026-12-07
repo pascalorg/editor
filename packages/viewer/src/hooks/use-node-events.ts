@@ -6,6 +6,9 @@ import {
   type NodeEvent,
 } from '@pascal-app/core'
 import type { ThreeEvent } from '@react-three/fiber'
+import { Matrix4, Object3D, type Vector3 } from 'three'
+import { CompilerStandIn } from '../engine/compiler/stand-in'
+import { resolveHitSubId } from '../lib/pointer-events'
 import { selectionClickAllowed } from '../lib/pointer-gesture'
 import useViewer from '../store/use-viewer'
 
@@ -16,14 +19,32 @@ import useViewer from '../store/use-viewer'
 // shape, `NodeEvent<T>` adapts the bus payload to that shape.
 type NodeByKind<K extends AnyNodeType> = Extract<AnyNode, { type: K }>
 
-export function useNodeEvents<K extends AnyNodeType>(node: NodeByKind<K>, type: K) {
+const inverseWorld = new Matrix4()
+
+/**
+ * Refresh a picked proxy through the compiler: updating its ancestors through Three
+ * would invoke the stand-in's materializing override and create every other part.
+ */
+function localPoint(object: Object3D, point: Vector3): Vector3 {
+  if (object.userData.compilerProxy && object.parent instanceof CompilerStandIn) {
+    const compiler = object.parent.compiler
+    const slot = compiler.identity.slots.get(object.userData.compilerKey)
+    if (slot) compiler.proxy(slot)
+  } else Object3D.prototype.updateWorldMatrix.call(object, true, false)
+  return point.clone().applyMatrix4(inverseWorld.copy(object.matrixWorld).invert())
+}
+
+export function createNodeEventHandlers<K extends AnyNodeType>(node: NodeByKind<K>, type: K) {
   const emit = (suffix: EventSuffix, e: ThreeEvent<PointerEvent>) => {
     const eventKey = `${type}:${suffix}` as `${K}:${EventSuffix}`
-    const localPoint = e.object.worldToLocal(e.point.clone())
+    const local = localPoint(e.object, e.point)
+    const hitSubId = resolveHitSubId(e)
+    const subId = hitSubId?.split(/[/#]/)[0] === node.id ? hitSubId : undefined
     const payload: NodeEvent<NodeByKind<K>> = {
       node,
+      subId,
       position: [e.point.x, e.point.y, e.point.z],
-      localPosition: [localPoint.x, localPoint.y, localPoint.z],
+      localPosition: [local.x, local.y, local.z],
       normal: e.face ? [e.face.normal.x, e.face.normal.y, e.face.normal.z] : undefined,
       faceIndex: e.faceIndex ?? undefined,
       object: e.object,
@@ -34,8 +55,24 @@ export function useNodeEvents<K extends AnyNodeType>(node: NodeByKind<K>, type: 
     // `emitter.emit` is typed over a fixed union of `${kind}:${suffix}`
     // keys; the `as never` cast lets us emit a kind-specific payload
     // through that generic surface without enumerating every kind.
+    const previous = payload.subId ? useViewer.getState() : undefined
     emitter.emit(eventKey, payload as never)
     emitter.emit(`node:${suffix}`, payload)
+    // Selection managers retain policy and node ownership. Add the physical target only
+    // after they accept the event, including hosts that still consume node IDs alone.
+    if (payload.subId) {
+      const state = useViewer.getState()
+      if (
+        suffix === 'click' &&
+        state.selection !== previous?.selection &&
+        state.selection.selectedIds.includes(node.id)
+      )
+        state.setSelectedSubId(payload.subId)
+      if (suffix === 'leave' && state.hoveredSubId === payload.subId && state.hoveredId !== node.id)
+        state.setHoveredId(state.hoveredId)
+      if ((suffix === 'enter' || suffix === 'move') && state.hoveredId === node.id)
+        state.setHoveredId(node.id, payload.subId)
+    }
   }
 
   // Camera drags (orbit / pan / dolly) suppress ALL node pointer events.
@@ -97,3 +134,5 @@ export function useNodeEvents<K extends AnyNodeType>(node: NodeByKind<K>, type: 
     },
   }
 }
+
+export const useNodeEvents = createNodeEventHandlers

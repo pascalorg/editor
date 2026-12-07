@@ -66,7 +66,7 @@ test('the wall system builds a railing as its guard, open at its door, and follo
     runWallBuildFrame(adapter)
     expect(hit(1, 0.13)).toHaveLength(0)
     expect(hit(3, 0.13)[0]?.face?.materialIndex).toBe(RAILING_FRAME_MATERIAL_INDEX)
-    expect(useScene.getState().nodes[door.id]).toBe(door)
+    expect(useScene.getState().nodes[door.id]).toEqual(door)
   } finally {
     mesh.geometry.dispose()
     material.dispose()

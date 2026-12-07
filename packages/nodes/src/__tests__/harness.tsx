@@ -30,7 +30,12 @@ import {
 } from '@pascal-app/core'
 import type { Recipe } from '@pascal-app/core/procedural-items'
 import { MoveRegistryNodeTool, useEditor, useInteractionScope } from '@pascal-app/editor'
-import { NodeRenderer, resolveCdnUrl, useViewer } from '@pascal-app/viewer'
+import {
+  getSolarPanelDefaultMaterial,
+  NodeRenderer,
+  resolveCdnUrl,
+  useViewer,
+} from '@pascal-app/viewer'
 import { Html } from '@react-three/drei'
 import { useLoader } from '@react-three/fiber'
 import { act, create } from '@react-three/test-renderer'
@@ -45,8 +50,9 @@ import { ItemSystem } from '../../../viewer/src/systems/item/item-system'
 import { builtinPlugin } from '../index'
 import { ItemGLTFLoader } from '../item/model-loader'
 import { MoveItemTool } from '../item/move-tool'
-import { getDefaultPanelMaterial } from '../solar-panel/geometry'
 
+export { default as systemViewer } from '../../../viewer/src/store/use-viewer'
+export { LevelSystem } from '../../../viewer/src/systems/level/level-system'
 export { FloorElevationSystem, GeometrySystem, ItemSystem }
 
 /** One frame of virtual time. */
@@ -148,7 +154,7 @@ function stubGlobals() {
       return { width: 0, height: 0, getContext: () => context }
     },
   } as unknown as Document
-  getDefaultPanelMaterial()
+  getSolarPanelDefaultMaterial()
   Reflect.deleteProperty(globalThis.document, 'createElement')
   globalThis.requestAnimationFrame = (callback) => animationFrames.push(callback)
   globalThis.cancelAnimationFrame = () => {}
@@ -365,3 +371,15 @@ export function CatalogMover({ source }: { source: ItemNode }) {
 export function Mover({ node, catalog }: { node: AnyNode; catalog: boolean }) {
   return catalog ? <CatalogMover source={node as ItemNode} /> : <MoveRegistryNodeTool node={node} />
 }
+
+export { NodeChildren as CompiledNodeChildren } from '../../../viewer/src/components/renderers/node-children'
+export { NodeRenderer as CompiledNodeRenderer } from '../../../viewer/src/components/renderers/node-renderer'
+export { createTestEngine } from '../../../viewer/src/components/viewer/__tests__/test-engine'
+export { OutlinerSync } from '../../../viewer/src/components/viewer/selection-manager'
+export { ViewerIsland } from '../../../viewer/src/components/viewer/viewer-island'
+export {
+  pendingCompiledFrameCount,
+  settleCompiledFrames,
+  syncCompiledFrames,
+} from '../../../viewer/src/lib/compiled-frame-sync'
+export { snapLevelsToTruePositions } from '../../../viewer/src/systems/level/level-utils'

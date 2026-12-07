@@ -21,7 +21,11 @@ export function localGeometryScripts(projectPath: string): GeometryScriptHost {
         if (!blender)
           throw new Error('bpy scripts need PASCAL_BLENDER, the path to a Blender binary')
         const run = await runBlenderLocally({ blender, code: input.code, params: input.params })
-        const { glb, ...compiled } = await compileBlenderBuild({
+        const {
+          glb,
+          geometry: _geometry,
+          ...compiled
+        } = await compileBlenderBuild({
           ...input,
           run,
           ...(sdfChecksOn() ? { usageShape: true } : {}),

@@ -1,5 +1,10 @@
-import { DownspoutNode as DownspoutNodeSchema, downspoutSlots } from '@pascal-app/core'
+import {
+  DownspoutNode as DownspoutNodeSchema,
+  downspoutSlots,
+  storedPlacementFrame,
+} from '@pascal-app/core'
 import type { NodeRenderDefinition } from '../definition-contributions'
+import { staticBatchable } from '../shared/node-batch/batchable'
 import { DownspoutNode } from './schema'
 
 export const downspoutRenderDefinition: NodeRenderDefinition<typeof DownspoutNode> & {
@@ -9,6 +14,7 @@ export const downspoutRenderDefinition: NodeRenderDefinition<typeof DownspoutNod
   extensions: { 'pascal:viewer': { family: 'roof-services' } },
   schemaVersion: 3,
   schema: DownspoutNode,
+  frame: storedPlacementFrame,
   category: 'structure',
   surfaceRole: 'roof',
   defaults: () => {
@@ -28,6 +34,7 @@ export const downspoutRenderDefinition: NodeRenderDefinition<typeof DownspoutNod
     // Logically a roof accessory — registers under the segment, has
     // no buildCut, just the standard dirty cascade.
     roofAccessory: {},
+    batchable: staticBatchable,
   },
   rendersChildren: false,
   renderer: {

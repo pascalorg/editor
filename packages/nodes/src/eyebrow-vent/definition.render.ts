@@ -1,5 +1,10 @@
-import { EyebrowVentNode as EyebrowVentNodeSchema, eyebrowVentSlots } from '@pascal-app/core'
+import {
+  EyebrowVentNode as EyebrowVentNodeSchema,
+  eyebrowVentSlots,
+  storedPlacementFrame,
+} from '@pascal-app/core'
 import type { NodeRenderDefinition } from '../definition-contributions'
+import { staticBatchable } from '../shared/node-batch/batchable'
 import { buildEyebrowVentFloorplan } from './floorplan'
 import { EyebrowVentNode } from './schema'
 
@@ -10,6 +15,7 @@ export const eyebrowVentRenderDefinition: NodeRenderDefinition<typeof EyebrowVen
   extensions: { 'pascal:viewer': { family: 'roof-services' } },
   schemaVersion: 3,
   schema: EyebrowVentNode,
+  frame: storedPlacementFrame,
   category: 'structure',
   surfaceRole: 'roof',
   defaults: () => {
@@ -30,6 +36,7 @@ export const eyebrowVentRenderDefinition: NodeRenderDefinition<typeof EyebrowVen
     // no `buildCut`, just the dirty cascade so the parent roof's merged shell
     // rebuilds when the vent moves / resizes.
     roofAccessory: {},
+    batchable: staticBatchable,
   },
   rendersChildren: false,
   renderer: {

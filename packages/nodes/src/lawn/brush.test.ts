@@ -21,7 +21,7 @@ const outline: [number, number][] = [
   [0, 4],
 ]
 const site = SiteNode.parse({ id: 'site_brush', children: ['lawn_brush'] })
-const lawn = LawnNode.parse({ id: 'lawn_brush', parentId: site.id, outline })
+let lawn = LawnNode.parse({ id: 'lawn_brush', parentId: site.id, outline })
 const settings = { radiusM: 0.5, effect: 'bare', strength: 0.75 } as const
 let savedScene: ReturnType<typeof useScene.getState>
 let savedOverrides: ReturnType<typeof useLiveNodeOverrides.getState>
@@ -34,6 +34,7 @@ beforeEach(() => {
   savedScene = useScene.getState()
   savedOverrides = useLiveNodeOverrides.getState()
   useScene.setState({ nodes: { [site.id]: site, [lawn.id]: lawn }, rootNodeIds: [site.id] })
+  lawn = useScene.getState().nodes[lawn.id] as LawnNode
   useLiveNodeOverrides.getState().clearAll()
   clearSceneHistory()
 })
@@ -45,7 +46,7 @@ afterEach(() => {
 
 test('one hand stroke previews without scene writes, commits one undo, and replays like agent-authored strokes', () => {
   const before = useScene.getState().nodes
-  const hand = createLawnBrushStroke(lawn, settings, [1, 1])
+  const hand = createLawnBrushStroke(current(), settings, [1, 1])
   expect(hand).not.toBeNull()
   if (!hand) return
   hand.move([2, 1])
@@ -92,7 +93,7 @@ test('one hand stroke previews without scene writes, commits one undo, and repla
 
 test('cancelling a stroke drops overrides without a write or undo entry, including a late release', () => {
   const before = useScene.getState().nodes
-  const stroke = createLawnBrushStroke(lawn, settings, [1, 1])
+  const stroke = createLawnBrushStroke(current(), settings, [1, 1])
   if (!stroke) throw new Error('Valid stroke must start')
   stroke.move([3, 3])
   stroke.cancel()
@@ -113,12 +114,12 @@ test('stroke bounds reject before writing; long in-flight paths keep both endpoi
   useScene.setState({ nodes: { [site.id]: site, [full.id]: full } })
   clearSceneHistory()
   const before = useScene.getState().nodes
-  expect(createLawnBrushStroke(full, settings, [1, 1])).toBeNull()
-  expect(createLawnBrushStroke(full, { ...settings, radiusM: Infinity }, [1, 1])).toBeNull()
+  expect(createLawnBrushStroke(current(), settings, [1, 1])).toBeNull()
+  expect(createLawnBrushStroke(current(), { ...settings, radiusM: Infinity }, [1, 1])).toBeNull()
   expect(useScene.getState().nodes).toBe(before)
   useScene.setState({ nodes: { [site.id]: site, [lawn.id]: lawn } })
   clearSceneHistory()
-  const stroke = createLawnBrushStroke(lawn, settings, [0, 0])
+  const stroke = createLawnBrushStroke(current(), settings, [0, 0])
   if (!stroke) throw new Error('Valid stroke must start')
   for (let i = 1; i <= 500; i++) stroke.move([i / 100, 1])
   expect(stroke.move([NaN, 0])).toBe(false)
@@ -136,7 +137,7 @@ test('more than 64 hand dabs share a point budget without rewriting earlier stro
   const painted = LawnNode.parse({ ...lawn, strokes: saved })
   useScene.setState({ nodes: { [site.id]: site, [lawn.id]: painted } })
   clearSceneHistory()
-  const stroke = createLawnBrushStroke(painted, settings, [2, 2])
+  const stroke = createLawnBrushStroke(current(), settings, [2, 2])
   if (!stroke) throw new Error('A 66th dab must fit the shared point budget')
   expect(stroke.commit()).toBe(true)
   expect(current().strokes).toHaveLength(66)
@@ -147,7 +148,7 @@ test('more than 64 hand dabs share a point budget without rewriting earlier stro
 })
 
 test('long straight strokes stay at two saved points while corners and reversals remain', () => {
-  const stroke = createLawnBrushStroke(lawn, settings, [0, 1])
+  const stroke = createLawnBrushStroke(current(), settings, [0, 1])
   if (!stroke) throw new Error('A valid stroke must start')
   for (let index = 1; index <= 500; index++) expect(stroke.move([index / 100, 1])).toBe(true)
   expect(useLiveNodeOverrides.getState().overrides.get(lawn.id)?.strokes).toEqual([
@@ -174,7 +175,7 @@ test('long straight strokes stay at two saved points while corners and reversals
 })
 
 test('small pointer jitter simplifies within brush-scale error rather than consuming a point per event', () => {
-  const stroke = createLawnBrushStroke(lawn, settings, [0, 1])
+  const stroke = createLawnBrushStroke(current(), settings, [0, 1])
   if (!stroke) throw new Error('A valid stroke must start')
   for (let index = 1; index <= 500; index++)
     expect(stroke.move([index / 100, 1 + (index % 2 ? 0.002 : 0)])).toBe(true)
@@ -188,7 +189,7 @@ test('small pointer jitter simplifies within brush-scale error rather than consu
 test('sustained near-stationary jitter finalizes bounded sample windows and keeps painting', () => {
   const before = useScene.getState().nodes
   const refused: string[] = []
-  const stroke = createLawnBrushStroke(lawn, settings, [0, 1], (code) => refused.push(code))
+  const stroke = createLawnBrushStroke(current(), settings, [0, 1], (code) => refused.push(code))
   if (!stroke) throw new Error('A valid stroke must start')
   for (let index = 0; index < 1024; index++)
     expect(stroke.move([1, index % 2 ? 1.002 : 1])).toBe(true)
@@ -219,7 +220,7 @@ test('detailed strokes may exceed 128 points without resampling away their corne
   useScene.setState({ nodes: { [site.id]: site, [lawn.id]: small } })
   clearSceneHistory()
   const first: [number, number] = [0.1, 0.4]
-  const stroke = createLawnBrushStroke(small, { ...settings, effect: 'taller' }, first)
+  const stroke = createLawnBrushStroke(current(), { ...settings, effect: 'taller' }, first)
   if (!stroke) throw new Error('A valid stroke must start')
   const points: [number, number][] = [first]
   for (let index = 1; index <= 160; index++) {
@@ -254,7 +255,7 @@ test('point-budget refusal during painting is explicit and drops the whole gestu
   const refused: string[] = []
   const counts: number[] = []
   const stroke = createLawnBrushStroke(
-    almostFull,
+    current(),
     settings,
     [0.5, 0.5],
     (code) => refused.push(code),
@@ -272,7 +273,7 @@ test('point-budget refusal during painting is explicit and drops the whole gestu
 })
 
 test('an intervening agent edit to the stroke list is not overwritten by an in-flight hand stroke', () => {
-  const stroke = createLawnBrushStroke(lawn, settings, [1, 1])
+  const stroke = createLawnBrushStroke(current(), settings, [1, 1])
   if (!stroke) throw new Error('Valid stroke must start')
   const agentStroke: LawnStroke = { ...settings, effect: 'grass', points: [[2, 2]] }
   useScene.getState().updateNode(lawn.id, { strokes: [agentStroke] })
@@ -282,10 +283,12 @@ test('an intervening agent edit to the stroke list is not overwritten by an in-f
 })
 
 test('more flowers on a default lawn requires an explicit species and commits that choice with the stroke', () => {
-  expect(createLawnBrushStroke(lawn, { ...settings, effect: 'more-flowers' }, [1, 1])).toBeNull()
+  expect(
+    createLawnBrushStroke(current(), { ...settings, effect: 'more-flowers' }, [1, 1]),
+  ).toBeNull()
   expect(useScene.temporal.getState().pastStates).toHaveLength(0)
   const stroke = createLawnBrushStroke(
-    lawn,
+    current(),
     {
       ...settings,
       effect: 'more-flowers',
@@ -316,12 +319,12 @@ test('nonfinite coordinates and invalid settings publish neither a preview nor a
     [Infinity, 0],
     [100001, 0],
   ] satisfies [number, number][]) {
-    expect(createLawnBrushStroke(lawn, settings, point)).toBeNull()
+    expect(createLawnBrushStroke(current(), settings, point)).toBeNull()
   }
   for (const radiusM of [NaN, Infinity, 0.01, 1001]) {
-    expect(createLawnBrushStroke(lawn, { ...settings, radiusM }, [1, 1])).toBeNull()
+    expect(createLawnBrushStroke(current(), { ...settings, radiusM }, [1, 1])).toBeNull()
   }
-  expect(createLawnBrushStroke(lawn, { ...settings, strength: 2 }, [1, 1])).toBeNull()
+  expect(createLawnBrushStroke(current(), { ...settings, strength: 2 }, [1, 1])).toBeNull()
   expect(useScene.getState().nodes).toBe(before)
   expect(useLiveNodeOverrides.getState().overrides.size).toBe(0)
   expect(useScene.temporal.getState().pastStates).toHaveLength(0)
@@ -360,7 +363,7 @@ test('moving a lawn carries its Site-space strokes and outline together in one u
   useScene.setState({ nodes: { [site.id]: site, [lawn.id]: painted } })
   clearSceneHistory()
   const before = useScene.getState().nodes
-  const session = createLawnMoveSession({ node: painted, nodes: before })
+  const session = createLawnMoveSession({ node: current(), nodes: before })
   session.apply({
     planPoint: [2, 2],
     modifiers: { altKey: true, shiftKey: false, ctrlKey: false, metaKey: false },
@@ -398,7 +401,7 @@ test('hand and agent refuse combined stroke work before preview or history write
   clearSceneHistory()
   const before = useScene.getState().nodes
   const refused: string[] = []
-  const stroke = createLawnBrushStroke(large, settings, [2, 2], (code) => refused.push(code))
+  const stroke = createLawnBrushStroke(current(), settings, [2, 2], (code) => refused.push(code))
   if (!stroke) throw new Error('One dab must fit the remaining stroke budget')
   for (let index = 1; index <= 100; index++) stroke.move([2 + index / 100, index % 2 ? 2.2 : 2])
   expect(refused).toContain('lawn_work_budget')
@@ -415,7 +418,7 @@ test('hand and agent refuse combined stroke work before preview or history write
   const invalidBefore = useScene.getState().nodes
   refused.length = 0
   expect(
-    createLawnBrushStroke(invalidExisting, settings, [2, 2], (code) => refused.push(code)),
+    createLawnBrushStroke(current(), settings, [2, 2], (code) => refused.push(code)),
   ).toBeNull()
   expect(refused).toEqual(['lawn_work_budget'])
   expect(useScene.getState().nodes).toBe(invalidBefore)
@@ -425,7 +428,7 @@ test('hand and agent refuse combined stroke work before preview or history write
 
 test('stroke release rechecks current ground work before the final write', () => {
   const refused: string[] = []
-  const stroke = createLawnBrushStroke(lawn, settings, [1, 1], (code) => refused.push(code))
+  const stroke = createLawnBrushStroke(current(), settings, [1, 1], (code) => refused.push(code))
   if (!stroke) throw new Error('A valid dab must start')
   const movedSite = SiteNode.parse({
     ...site,

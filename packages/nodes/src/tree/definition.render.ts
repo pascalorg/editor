@@ -1,4 +1,4 @@
-import { TreeNode } from '@pascal-app/core'
+import { storedPlacementFrame, TreeNode } from '@pascal-app/core'
 import type { NodeRenderDefinition } from '../definition-contributions'
 import { buildTreeFloorplan } from './floorplan'
 import { buildTreeGeometry } from './geometry'
@@ -9,6 +9,7 @@ export const treeRenderDefinition: NodeRenderDefinition<typeof TreeNode> & { kin
   extensions: { 'pascal:viewer': { family: 'site' } },
   schemaVersion: 1,
   schema: TreeNode,
+  frame: storedPlacementFrame,
   category: 'site',
   defaults: () => {
     const { id: _id, type: _type, ...defaults } = TreeNode.parse({ id: 'tree_default' })

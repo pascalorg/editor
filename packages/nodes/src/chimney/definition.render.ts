@@ -1,5 +1,7 @@
 import { ChimneyNode as ChimneyNodeSchema } from '@pascal-app/core'
+import { chimneyFrame } from '@pascal-app/core/procedural-items'
 import type { NodeRenderDefinition } from '../definition-contributions'
+import { staticBatchable } from '../shared/node-batch/batchable'
 import { buildChimneyFloorplan } from './floorplan'
 import { ChimneyNode } from './schema'
 
@@ -24,6 +26,7 @@ export const chimneyRenderDefinition: NodeRenderDefinition<typeof ChimneyNode> &
   extensions: { 'pascal:viewer': { family: 'roofs' } },
   schemaVersion: 1,
   schema: ChimneyNode,
+  frame: chimneyFrame,
   category: 'structure',
   surfaceRole: 'wall',
   defaults: () => {
@@ -47,6 +50,7 @@ export const chimneyRenderDefinition: NodeRenderDefinition<typeof ChimneyNode> &
     // via `trimChimneyBodyAgainstRoof`; the host roof shell stays solid
     // underneath.
     roofAccessory: {},
+    batchable: staticBatchable,
   },
   rendersChildren: false,
   renderer: {

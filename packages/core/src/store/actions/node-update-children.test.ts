@@ -61,7 +61,7 @@ function children(node: AnyNode) {
 
 for (const [writer, write] of Object.entries(writers)) {
   describe.each([false, true])(`${writer}, compiled parser = %s`, (enabled) => {
-    test.each([...nodeFixtures()])(
+    test.each([...nodeFixtures()].filter(([kind]) => kind !== 'element-type'))(
       '%s keeps existing children when the patch omits them',
       (_kind, fixture) => {
         enableCompiledNodeParsers(enabled)

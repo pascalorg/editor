@@ -1,14 +1,21 @@
 import { beforeEach, describe, expect, test } from 'bun:test'
+import { loadPlugin, nodeRegistry, registerNode } from '@pascal-app/core'
 import { AGENT_OPERATIONS } from '@pascal-app/core/agent-operations'
 import {
+  BaseNode,
   BuildingNode,
   DoorNode,
+  ElementNode,
+  ElementTypeNode,
   ItemNode,
   LevelNode,
+  nodeType,
+  objectId,
   SiteNode,
   WallNode,
   ZoneNode,
 } from '@pascal-app/core/schema'
+import { z } from 'zod'
 import { SceneBridge } from './scene-bridge'
 
 function tick() {
@@ -55,6 +62,41 @@ describe('SceneBridge', () => {
     test('getNode returns null for unknown id', () => {
       expect(bridge.getNode('wall_does_not_exist')).toBeNull()
     })
+  })
+
+  const elementType = () =>
+    ElementTypeNode.parse({ bimClass: 'column', shapeSource: { kind: 'none' } })
+
+  test('creates root element types and contained elements, and refuses invalid parents unwritten', () => {
+    const level = bridge.findNodes({ type: 'level' })[0]!
+    const type = elementType()
+    bridge.createNode(type)
+    const element = ElementNode.parse({
+      bimClass: 'column',
+      containedIn: level.id,
+      parentId: level.id,
+      typeId: type.id,
+    })
+    bridge.applyPatch([{ op: 'create', node: element, parentId: level.id }])
+    expect([bridge.getNode(type.id)?.parentId, bridge.getNode(element.id)?.parentId]).toEqual([
+      null,
+      level.id,
+    ])
+    // A type under a level, or an uncontained element under one, violates the schema.
+    for (const node of [
+      elementType(),
+      ElementNode.parse({ bimClass: 'column', containedIn: null }),
+    ]) {
+      expect(() => bridge.createNode(node, level.id)).toThrow()
+      const wall = WallNode.parse({ start: [0, 0], end: [5, 0] })
+      const patch = [wall, node].map((n) => ({
+        op: 'create' as const,
+        node: n,
+        parentId: level.id,
+      }))
+      expect(() => bridge.applyPatch(patch)).toThrow()
+      expect([bridge.getNode(node.id), bridge.getNode(wall.id)]).toEqual([null, null])
+    }
   })
 
   describe('createNode', () => {
@@ -202,6 +244,137 @@ describe('SceneBridge', () => {
   })
 
   describe('applyPatch', () => {
+    test('a registered schema cannot relax the built-in wall schema', () => {
+      const restore = nodeRegistry._snapshot()
+      try {
+        registerNode({
+          kind: 'wall',
+          schemaVersion: 1,
+          schema: WallNode.omit({ start: true }),
+          category: 'structure',
+          defaults: () => ({}),
+          capabilities: {},
+        })
+        const wall = WallNode.parse({ start: [0, 0], end: [2, 0] })
+        const { start: _start, ...missingStart } = wall
+        expect(() => bridge.applyPatch([{ op: 'create', node: missingStart as WallNode }])).toThrow(
+          /start/,
+        )
+      } finally {
+        restore()
+      }
+    })
+
+    test('accepts registered plugin nodes in create patches and validation', async () => {
+      const restoreRegistry = nodeRegistry._snapshot()
+      const PluginProbe = BaseNode.extend({
+        id: objectId('pluginprobe'),
+        type: nodeType('fixture:mcp-probe'),
+        value: z.number().default(1),
+      })
+
+      try {
+        await loadPlugin({
+          id: 'fixture:mcp-probe-pack',
+          apiVersion: 1,
+          nodes: [
+            {
+              kind: 'fixture:mcp-probe',
+              schemaVersion: 1,
+              schema: PluginProbe,
+              category: 'utility',
+              defaults: () => ({
+                object: 'node',
+                parentId: null,
+                visible: true,
+                metadata: {},
+                value: 1,
+              }),
+              capabilities: {},
+            } as any,
+          ],
+        })
+
+        const level = bridge.findNodes({ type: 'level' })[0]!
+        const probe = PluginProbe.parse({ value: 7 })
+
+        const result = bridge.applyPatch([{ op: 'create', node: probe as any, parentId: level.id }])
+
+        expect(result.createdIds).toContain(probe.id)
+        expect(bridge.getNode(probe.id as any)).toMatchObject({
+          type: 'fixture:mcp-probe',
+          value: 7,
+          parentId: level.id,
+        })
+        expect(bridge.validateScene()).toEqual({ valid: true, errors: [], warnings: [] })
+
+        const invalidProbe = {
+          ...probe,
+          id: 'pluginprobe_invalid',
+          value: 'not-a-number',
+        }
+        expect(() =>
+          bridge.applyPatch([{ op: 'create', node: invalidProbe as any, parentId: level.id }]),
+        ).toThrow(/value/)
+
+        const nodes = bridge.getNodes()
+        bridge.setScene(
+          {
+            ...nodes,
+            [probe.id]: { ...nodes[probe.id]!, value: 'not-a-number' } as any,
+          },
+          bridge.getRootNodeIds(),
+        )
+        const invalidScene = bridge.validateScene()
+        expect(invalidScene.valid).toBe(false)
+        expect(invalidScene.errors).toContainEqual(
+          expect.objectContaining({ nodeId: probe.id, path: 'value' }),
+        )
+      } finally {
+        restoreRegistry()
+      }
+    })
+
+    test('a plugin node updated in its creating patch is parsed once from its raw input', () => {
+      const restore = nodeRegistry._snapshot()
+      try {
+        registerNode({
+          kind: 'fixture:dial',
+          schemaVersion: 1,
+          schema: BaseNode.extend({
+            id: objectId('dial'),
+            type: nodeType('fixture:dial'),
+            heading: z
+              .number()
+              .default(0)
+              .transform((degrees) => (degrees * Math.PI) / 180),
+          }),
+          category: 'utility',
+          defaults: () => ({}),
+          capabilities: {},
+        })
+        const level = bridge.findNodes({ type: 'level' })[0]!
+        const dial = { type: 'fixture:dial', id: 'dial_main', heading: 90 } as any
+
+        bridge.applyPatch([
+          { op: 'create', node: dial, parentId: level.id },
+          { op: 'update', id: dial.id, data: { heading: 180 } as any },
+        ])
+        expect((bridge.getNode(dial.id) as any)?.heading).toBe(Math.PI)
+
+        const before = bridge.getNodes()
+        expect(() =>
+          bridge.applyPatch([
+            { op: 'create', node: { ...dial, id: 'dial_other' }, parentId: level.id },
+            { op: 'update', id: 'dial_other' as any, data: { heading: 'north' } as any },
+          ]),
+        ).toThrow(/heading/)
+        expect(bridge.getNodes()).toEqual(before)
+      } finally {
+        restore()
+      }
+    })
+
     test('applies mixed create/update/delete atomically', async () => {
       const level = bridge.findNodes({ type: 'level' })[0]!
       const wallA = WallNode.parse({ start: [0, 0], end: [2, 0] })

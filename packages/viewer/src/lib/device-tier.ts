@@ -48,6 +48,12 @@ export function isSoftwareRenderer(signals: DeviceSignals): boolean {
   return signals.fallbackAdapter || SOFTWARE.test(signals.gpu)
 }
 
+/**
+ * A software renderer can't reach the usual cadence, and chasing it starves the app of the CPU it
+ * rasterizes on: frames are capped lower there.
+ */
+export const SOFTWARE_MAX_FPS = 20
+
 type AdapterInfo = { vendor?: string; architecture?: string; description?: string; device?: string }
 
 /** The device's signals, read once the renderer is up (its backend and WebGPU device). */

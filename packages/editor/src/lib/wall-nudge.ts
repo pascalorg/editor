@@ -15,7 +15,7 @@ import {
   type WallNode,
   type WallPlanPoint,
 } from '@pascal-app/core'
-import { useViewer } from '@pascal-app/viewer'
+import { notifyUserEditCommitted, useViewer } from '@pascal-app/viewer'
 import { commitRoomPush } from './room-handle-drag'
 import { levelSeparatorLines, separatorWallLine } from './separator-lines'
 import { nudgeWallPosition, wallParallelTargets } from './wall-parallel-snap'
@@ -127,5 +127,6 @@ export function nudgeSelectedWall(key: string): boolean {
     nudge.axis,
     nudge.distance,
   )
+  notifyUserEditCommitted()
   return true
 }

@@ -5,9 +5,10 @@ import {
   columnBatchable,
   doorBatchable,
   itemBatchable,
-  perNodeGeometryBatchable,
+  robotBatchable,
   staticBatchable,
   surfaceBatchable,
+  turbineVentBatchable,
   windowBatchable,
 } from './batchable'
 
@@ -19,31 +20,38 @@ test('built-in kinds declare the batch behaviour that replaced BATCH_KINDS', () 
         : [],
     ),
   )
-  expect(Object.keys(batchable).sort()).toEqual([
-    'block',
-    'cabinet',
-    'cabinet-module',
-    'ceiling',
-    'column',
-    'door',
-    'imported-mesh',
-    'item',
-    'procedural-item',
-    'shelf',
-    'slab',
-    'window',
-  ])
+  const kinds = [
+    'beam block box-vent cabinet cabinet-module ceiling chimney column cupola door ',
+    'dormer downspout duct-fitting duct-segment duct-terminal element eyebrow-vent fence ',
+    'fence-gate fence-opening gutter hvac-equipment imported-mesh item lineset ',
+    'liquid-line pipe-fitting pipe-segment pipe-trap procedural-item ridge-vent robot ',
+    'roof roof-segment shelf slab solar-panel stair stair-segment turbine-vent window ',
+  ]
+    .join('')
+    .trim()
+    .split(' ')
+  expect(Object.keys(batchable).sort()).toEqual(kinds)
   expect(batchable.item).toBe(itemBatchable)
   expect(batchable.column).toBe(columnBatchable)
   expect(batchable.ceiling).toBe(surfaceBatchable)
   expect(batchable.slab).toBe(surfaceBatchable)
   expect(batchable.door).toBe(doorBatchable)
   expect(batchable.window).toBe(windowBatchable)
-  expect(batchable.block).toBe(perNodeGeometryBatchable)
-  expect(batchable['imported-mesh']).toBe(perNodeGeometryBatchable)
+  expect(batchable.block).toBe(staticBatchable)
+  expect(batchable['imported-mesh']).toBe(staticBatchable)
   expect(batchable['procedural-item']?.scope).toBe('level')
   expect(batchable.shelf).toBe(staticBatchable)
+  expect(batchable.robot).toBe(robotBatchable)
   expect(batchable.cabinet).toBe(batchable['cabinet-module'])
+  expect(batchable['turbine-vent']).toBe(turbineVentBatchable)
+  for (const kind of ['solar-panel', 'beam', 'fence', 'fence-gate', 'fence-opening'])
+    expect(batchable[kind]).toBe(staticBatchable)
+})
+
+test('spinning turbine vents draw themselves while paused ones join the batch', () => {
+  const vent = (spinSpeed: number) => ({ id: 'tv', type: 'turbine-vent', spinSpeed }) as AnyNode
+  expect(turbineVentBatchable.excluded?.(vent(0))).toBe(false)
+  expect(turbineVentBatchable.excluded?.(vent(1.5))).toBe(true)
 })
 
 // A door or window built from a script animates its own subtree (its leaves slide), which a static

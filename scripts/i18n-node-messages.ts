@@ -16,6 +16,7 @@ import {
   inspectorFieldDescriptor,
   inspectorGroupDescriptor,
   inspectorOptionDescriptor,
+  nodeClassDescriptor,
   nodeDescriptionDescriptor,
   nodeLabelDescriptor,
   toolHintChipDescriptor,
@@ -26,7 +27,7 @@ import {
 /**
  * Generates `packages/nodes/src/i18n/definition-messages.ts`: one Lingui
  * descriptor per display string the built-in node definitions carry
- * (presentation label/description, tool and affordance hint labels, gesture
+ * (presentation label/description and class names, tool and affordance hint labels, gesture
  * keys, chip labels and tooltips, plus the shared key names). The definitions
  * stay English; the editor looks these IDs up at display time, so this file
  * exists for extraction.
@@ -47,7 +48,11 @@ type Hint = {
 type Definition = {
   kind?: string
   type?: string
-  presentation?: { label?: string; description?: string }
+  presentation?: {
+    label?: string
+    description?: string
+    classes?: { labels?: Record<string, string> }
+  }
   toolHints?: Hint[]
   affordanceHints?: Record<string, Hint[]>
   parametrics?: {
@@ -115,6 +120,9 @@ function descriptorsOf(definitions: Definition[]): MessageDescriptor[] {
     const { label, description } = definition.presentation ?? {}
     if (label) add(nodeLabelDescriptor(kind, label))
     if (description) add(nodeDescriptionDescriptor(kind, description))
+    for (const [key, english] of Object.entries(definition.presentation?.classes?.labels ?? {})) {
+      add(nodeClassDescriptor(kind, key, english))
+    }
     for (const hint of definition.toolHints ?? []) addHint(hint)
     for (const hints of Object.values(definition.affordanceHints ?? {})) {
       for (const hint of hints) addHint(hint)

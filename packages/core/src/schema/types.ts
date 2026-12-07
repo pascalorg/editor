@@ -16,6 +16,7 @@ import { DownspoutNode } from './nodes/downspout'
 import { DuctFittingNode } from './nodes/duct-fitting'
 import { DuctSegmentNode } from './nodes/duct-segment'
 import { DuctTerminalNode } from './nodes/duct-terminal'
+import { ElementNode, ElementTypeNode } from './nodes/element'
 import { ElevatorNode } from './nodes/elevator'
 import { EyebrowVentNode } from './nodes/eyebrow-vent'
 import { FenceNode } from './nodes/fence'
@@ -38,6 +39,7 @@ import { PipeSegmentNode } from './nodes/pipe-segment'
 import { PipeTrapNode } from './nodes/pipe-trap'
 import { PlantingNode } from './nodes/planting'
 import { RidgeVentNode } from './nodes/ridge-vent'
+import { RobotNode } from './nodes/robot'
 import { RockNode } from './nodes/rock'
 import { RoofNode } from './nodes/roof'
 import { RoofSegmentNode } from './nodes/roof-segment'
@@ -155,6 +157,9 @@ export const AnyNode = nodeUnion([
   PipeSegmentNode,
   PipeFittingNode,
   PipeTrapNode,
+  RobotNode,
+  ElementNode,
+  ElementTypeNode,
 ])
 
 export type AnyNode = z.infer<typeof AnyNode>

@@ -1,5 +1,5 @@
 import { afterEach, describe, expect, test } from 'bun:test'
-import { type AnyNode, sceneRegistry, useScene } from '@pascal-app/core'
+import { type AnyNode, sceneRegistry, useLiveNodeOverrides, useScene } from '@pascal-app/core'
 import { verifyScene } from '@pascal-app/core/agent-operations'
 import { ItemNode, LevelNode, WallNode, WindowNode } from '@pascal-app/core/schema'
 import {
@@ -14,6 +14,11 @@ import {
 import { registerWallObjectSceneCheck, wallObjectRenderedObservations } from '../index'
 
 const previous = useScene.getState()
+/** What the viewer has drawn, as the mounted item system answers it from the editor's store. */
+const drawn = (node: AnyNode) => {
+  const { nodes, dirtyNodes } = useScene.getState()
+  return nodes[node.id] === node && !dirtyNodes.has(node.id)
+}
 const registered: string[] = []
 const geometries: BufferGeometry[] = []
 const material = new MeshStandardMaterial()
@@ -130,6 +135,8 @@ function peer(scene: ReturnType<typeof mountedScene>, depth: number, x = 4.5) {
 describe('rendered wall object observations', () => {
   test('owner screen has a 16.5 square metre competing face on the cinema wall', () => {
     const scene = mountedScene()
+    registerWallObjectSceneCheck(drawn)
+    // A later registration with no viewer to ask leaves this one in force.
     registerWallObjectSceneCheck()
     const nodes = currentGraph(scene.nodes)
     const before = JSON.stringify(nodes)
@@ -158,7 +165,7 @@ describe('rendered wall object observations', () => {
 
   test('outward screen and hidden back-to-wall contact are silent', () => {
     const scene = mountedScene(Math.PI)
-    expect(wallObjectRenderedObservations(currentGraph(scene.nodes))).toEqual([])
+    expect(wallObjectRenderedObservations(currentGraph(scene.nodes), drawn)).toEqual([])
   })
 
   test('a tilted triangle crossing the host plane is not a wholly coplanar face', () => {
@@ -171,7 +178,7 @@ describe('rendered wall object observations', () => {
     )
     geometries.push(geometry)
     scene.root.add(new Mesh(geometry, material))
-    const observations = wallObjectRenderedObservations(currentGraph(scene.nodes))
+    const observations = wallObjectRenderedObservations(currentGraph(scene.nodes), drawn)
     expect(observations.filter((issue) => issue.type === 'item_wall_coplanar_face')).toEqual([])
   })
 
@@ -188,7 +195,7 @@ describe('rendered wall object observations', () => {
       correction.position.set(...scene.item.asset.offset)
       box(correction, 0.8, 0.6, 0.04, -0.013, 0.3, -0.02)
       scene.root.add(correction)
-      expect(wallObjectRenderedObservations(currentGraph(scene.nodes))).toEqual([])
+      expect(wallObjectRenderedObservations(currentGraph(scene.nodes), drawn)).toEqual([])
     },
   )
 
@@ -204,7 +211,7 @@ describe('rendered wall object observations', () => {
     })
     scene.nodes[window.id] = window
     scene.wall.children.push(window.id)
-    expect(wallObjectRenderedObservations(currentGraph(scene.nodes))).toEqual([])
+    expect(wallObjectRenderedObservations(currentGraph(scene.nodes), drawn)).toEqual([])
   })
 
   test('overlapping same-facing peer surfaces within one millimetre are measured', () => {
@@ -212,7 +219,7 @@ describe('rendered wall object observations', () => {
     scene.root.clear()
     box(scene.root, 1, 1, 0.04, 0, 0.5, 0.022)
     const other = peer(scene, 0.0225)
-    expect(wallObjectRenderedObservations(currentGraph(scene.nodes))).toContainEqual(
+    expect(wallObjectRenderedObservations(currentGraph(scene.nodes), drawn)).toContainEqual(
       expect.objectContaining({
         type: 'item_wall_object_coplanar_face',
         itemId: scene.item.id,
@@ -222,10 +229,10 @@ describe('rendered wall object observations', () => {
       }),
     )
     other.position.x = 6
-    expect(wallObjectRenderedObservations(currentGraph(scene.nodes))).toEqual([])
+    expect(wallObjectRenderedObservations(currentGraph(scene.nodes), drawn)).toEqual([])
     other.position.x = 4.5
     other.position.z -= 0.005
-    expect(wallObjectRenderedObservations(currentGraph(scene.nodes))).toEqual([])
+    expect(wallObjectRenderedObservations(currentGraph(scene.nodes), drawn)).toEqual([])
   })
 
   test('opposed touching peer faces are not competing surfaces', () => {
@@ -233,21 +240,74 @@ describe('rendered wall object observations', () => {
     scene.root.clear()
     box(scene.root, 1, 1, 0.04, 0, 0.5, 0.022)
     peer(scene, 0.062)
-    expect(wallObjectRenderedObservations(currentGraph(scene.nodes))).toEqual([])
+    expect(wallObjectRenderedObservations(currentGraph(scene.nodes), drawn)).toEqual([])
   })
 
   test('unfinished, dirty, hidden and stale meshes do not supply face evidence', () => {
     const scene = mountedScene()
     scene.root.userData.itemModelSettled = false
-    expect(wallObjectRenderedObservations(currentGraph(scene.nodes))).toEqual([])
+    expect(wallObjectRenderedObservations(currentGraph(scene.nodes), drawn)).toEqual([])
     scene.root.userData.itemModelSettled = true
     scene.root.visible = false
-    expect(wallObjectRenderedObservations(currentGraph(scene.nodes))).toEqual([])
+    expect(wallObjectRenderedObservations(currentGraph(scene.nodes), drawn)).toEqual([])
     scene.root.visible = true
     const nodes = currentGraph(scene.nodes)
     useScene.getState().dirtyNodes.add(scene.item.id)
-    expect(wallObjectRenderedObservations(nodes)).toEqual([])
+    expect(wallObjectRenderedObservations(nodes, drawn)).toEqual([])
     useScene.getState().dirtyNodes.clear()
-    expect(wallObjectRenderedObservations(structuredClone(nodes))).toEqual([])
+    expect(wallObjectRenderedObservations(structuredClone(nodes), drawn)).toEqual([])
+  })
+
+  test('without a mounted viewer there is no rendered evidence, and it is asked only about drawn roots', () => {
+    const scene = mountedScene()
+    const nodes = currentGraph(scene.nodes)
+    expect(wallObjectRenderedObservations(nodes)).toEqual([])
+    const asked: string[] = []
+    sceneRegistry.nodes.delete(scene.item.id)
+    wallObjectRenderedObservations(nodes, (node) => {
+      asked.push(node.id)
+      return drawn(node)
+    })
+    expect(asked).toEqual([])
+  })
+
+  test('a renamed wall keeps the face finding once its rebuild is done', () => {
+    const scene = mountedScene()
+    const renamed = WallNode.parse({ ...scene.wall, name: 'Cinema wall' })
+    const nodes = currentGraph({ ...scene.nodes, [renamed.id]: renamed })
+    useScene.getState().dirtyNodes.add(renamed.id)
+    expect(wallObjectRenderedObservations(nodes, drawn)).toEqual([])
+    useScene.getState().dirtyNodes.clear()
+    expect(wallObjectRenderedObservations(nodes, drawn)).toContainEqual(
+      expect.objectContaining({
+        type: 'item_wall_coplanar_face',
+        itemId: scene.item.id,
+        overlapAreaSquareMeters: expect.closeTo(16.5, 4),
+      }),
+    )
+  })
+
+  test('a cancelled thickness preview gives no evidence until wall and item are redone', () => {
+    const scene = mountedScene()
+    const nodes = currentGraph(scene.nodes)
+    const overrides = useLiveNodeOverrides.getState()
+    try {
+      overrides.set(scene.wall.id, { thickness: 0.4 })
+      expect(wallObjectRenderedObservations(nodes, drawn)).toEqual([])
+      // Cancelled: the override is gone and the wall waits for its rebuild...
+      overrides.clear(scene.wall.id)
+      useScene.getState().dirtyNodes.add(scene.wall.id)
+      expect(wallObjectRenderedObservations(nodes, drawn)).toEqual([])
+      // ...which moves its faces back and queues the item.
+      useScene.getState().dirtyNodes.clear()
+      useScene.getState().dirtyNodes.add(scene.item.id)
+      expect(wallObjectRenderedObservations(nodes, drawn)).toEqual([])
+      useScene.getState().dirtyNodes.clear()
+      expect(wallObjectRenderedObservations(nodes, drawn)).toContainEqual(
+        expect.objectContaining({ type: 'item_wall_coplanar_face', itemId: scene.item.id }),
+      )
+    } finally {
+      overrides.clear(scene.wall.id)
+    }
   })
 })

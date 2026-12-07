@@ -1,4 +1,6 @@
+import { storedPlacementFrame } from '@pascal-app/core'
 import type { NodeRenderDefinition } from '../definition-contributions'
+import { staticBatchable } from '../shared/node-batch/batchable'
 import { buildLiquidLineFloorplan } from './floorplan'
 import { buildLiquidLineGeometry } from './geometry'
 import { LiquidLineNode } from './schema'
@@ -10,6 +12,7 @@ export const liquidLineRenderDefinition: NodeRenderDefinition<typeof LiquidLineN
   extensions: { 'pascal:viewer': { family: 'hvac' } },
   schemaVersion: 1,
   schema: LiquidLineNode,
+  frame: storedPlacementFrame,
   category: 'utility',
   distributionRole: 'run',
   defaults: () => ({
@@ -24,6 +27,7 @@ export const liquidLineRenderDefinition: NodeRenderDefinition<typeof LiquidLineN
     diameter: 0.375,
   }),
   capabilities: {
+    batchable: staticBatchable,
     selectable: { hitVolume: 'bbox' },
     duplicable: true,
     deletable: true,

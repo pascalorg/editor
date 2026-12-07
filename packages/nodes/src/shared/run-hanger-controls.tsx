@@ -2,14 +2,13 @@
 
 import { type AnyNode, type AnyNodeId, useScene } from '@pascal-app/core'
 import { EDITOR_LAYER } from '@pascal-app/editor'
-import { disposeObject3DResources } from '@pascal-app/viewer'
-import { useEffect, useMemo } from 'react'
+import { usePreviewObject3D } from '@pascal-app/viewer'
 import { Mesh, MeshBasicMaterial } from 'three'
 import { buildRunHangers, type SupportedRun } from './run-hangers'
 
 export function RunHangerPreview({ run, levelId }: { run: SupportedRun; levelId: AnyNodeId }) {
   const nodes = useScene.getState().nodes
-  const geometry = useMemo(() => {
+  const geometry = usePreviewObject3D(() => {
     const group = buildRunHangers(
       { ...run, parentId: levelId },
       {
@@ -31,7 +30,7 @@ export function RunHangerPreview({ run, levelId }: { run: SupportedRun; levelId:
       if (!(child instanceof Mesh)) return
       for (const previous of Array.isArray(child.material) ? child.material : [child.material]) {
         if (!disposed.has(previous)) {
-          previous.dispose()
+          if (!previous.userData.__pascalCachedMaterial) previous.dispose()
           disposed.add(previous)
         }
       }
@@ -41,6 +40,5 @@ export function RunHangerPreview({ run, levelId }: { run: SupportedRun; levelId:
     if (!group.children.length) material.dispose()
     return group
   }, [run, levelId, nodes])
-  useEffect(() => () => disposeObject3DResources(geometry), [geometry])
-  return <primitive object={geometry} />
+  return geometry ? <primitive object={geometry} /> : null
 }

@@ -1,30 +1,23 @@
 import {
-  computeSegmentTransforms,
   type GeometryContext,
   getFenceCenterlineFrameAt,
-  getLevelElevations,
   getWallCurveFrameAt,
   type MeasurementFeature,
   measurementCentroid,
   nodeRegistry,
+  type WorldPoses,
+  worldPoses,
 } from '@pascal-app/core'
 import type { Vec3 } from '@pascal-app/core/agent-operations'
-import {
-  composeFrames,
-  type Frame,
-  frame,
-  IDENTITY_FRAME,
-  nodeLevelFrame,
-  transformPoint,
-} from '@pascal-app/core/procedural-items'
-import {
-  AnyNode,
-  type AnyNodeId,
-  getRoofSegmentSurfaceY,
-  nodeKindOf,
-} from '@pascal-app/core/schema'
+import { frame, transformPoint } from '@pascal-app/core/procedural-items'
+import { AnyNode, type AnyNodeId, nodeKindOf, type WallNode } from '@pascal-app/core/schema'
 
 type Nodes = Readonly<Record<string, AnyNode>>
+/**
+ * What a measurement reads: the poses resolved once over its scene, and that scene with every
+ * `children`-only link written into `parentId` (`poses.nodes`), as the hooks it calls read it.
+ */
+type Scene = { nodes: Nodes; poses: WorldPoses }
 
 function isVec3(value: unknown): value is Vec3 {
   return (
@@ -68,7 +61,7 @@ type FeatureReference = {
   parameters?: Record<string, string | number | boolean>
 }
 
-function geometryContext(node: AnyNode, nodes: Nodes): GeometryContext {
+function geometryContext(node: AnyNode, { nodes }: Scene): GeometryContext {
   const lookup = (id: string) => nodes[id]
   const childIds = (n: AnyNode) =>
     'children' in n && Array.isArray(n.children) ? (n.children as string[]) : []
@@ -85,6 +78,7 @@ function geometryContext(node: AnyNode, nodes: Nodes): GeometryContext {
           .map(lookup)
           .filter((s): s is AnyNode => s !== undefined && s.type === node.type)
       : [],
+    sceneNodes: nodes,
   }
 }
 
@@ -125,15 +119,15 @@ function featurePoint(feature: MeasurementFeature, reference: FeatureReference):
  * registered measurement contribution, and falls back to its stored point when
  * the node or the contribution is missing (`fallback: true`).
  */
-function resolveAnchor(anchor: unknown, nodes: Nodes): { point: Vec3; fallback: boolean } | null {
+function resolveAnchor(anchor: unknown, scene: Scene): { point: Vec3; fallback: boolean } | null {
   if (isVec3(anchor)) return { point: anchor, fallback: false }
   const feature = anchor as { reference?: FeatureReference; fallback?: unknown } | null
   if (!(feature?.reference && isVec3(feature.fallback))) return null
   const reference = feature.reference
-  const referenced = nodes[reference.nodeId]
+  const referenced = scene.nodes[reference.nodeId]
   const contribution = referenced ? nodeRegistry.get(referenced.type)?.measurement : undefined
   if (referenced && contribution) {
-    const context = geometryContext(referenced, nodes)
+    const context = geometryContext(referenced, scene)
     const resolved =
       contribution.resolve?.(referenced as never, context, reference as never) ??
       contribution.features(referenced as never, context).find((c) => c.id === reference.featureId)
@@ -164,9 +158,9 @@ function anchorSet(node: AnyNode): AnchorSet | null {
 }
 
 /** Centre of a measurement or dimension: its points' centre, a base's area centroid, a prism's centre. */
-function anchorCentre(set: AnchorSet, nodes: Nodes): Vec3 | null {
+function anchorCentre(set: AnchorSet, scene: Scene): Vec3 | null {
   const points = set.anchors
-    .map((anchor) => resolveAnchor(anchor, nodes)?.point)
+    .map((anchor) => resolveAnchor(anchor, scene)?.point)
     .filter((p): p is Vec3 => p !== undefined)
   if (set.shape === 'points') return boundsCentre(points)
   const base = (measurementCentroid(points) as Vec3 | null) ?? boundsCentre(points)
@@ -182,7 +176,7 @@ function anchorCentre(set: AnchorSet, nodes: Nodes): Vec3 | null {
  * Centre of the geometry a node stores in its own frame, before its transform:
  * mesh vertices, a segment, a path, a polygon or measurement anchors.
  */
-function ownGeometryCentre(node: AnyNode, nodes: Nodes): Vec3 | null {
+function ownGeometryCentre(node: AnyNode, scene: Scene): Vec3 | null {
   const n = node as Record<string, unknown>
   if (node.type === 'block') {
     return boundsCentre(node.topology.vertices.map((v) => v.position as Vec3))
@@ -210,26 +204,7 @@ function ownGeometryCentre(node: AnyNode, nodes: Nodes): Vec3 | null {
   }
   if (Array.isArray(n.path)) return boundsCentre((n.path as unknown[]).filter(isVec3))
   const anchors = anchorSet(node)
-  return anchors ? anchorCentre(anchors, nodes) : null
-}
-
-/**
- * Stair segments render at the attachment chain, not at their stored
- * `position`, so resolve them from the stair frame like the stair system does.
- */
-function stairSegmentFrame(node: AnyNode & { type: 'stair-segment' }, nodes: Nodes): Frame | null {
-  const stair = node.parentId ? nodes[node.parentId] : undefined
-  if (stair?.type !== 'stair') return null
-  const segments = (stair.children ?? [])
-    .map((id) => nodes[id])
-    .filter((n): n is AnyNode & { type: 'stair-segment' } => n?.type === 'stair-segment')
-  const index = segments.findIndex((segment) => segment.id === node.id)
-  const transform = computeSegmentTransforms(segments)[index]
-  if (!transform) return null
-  return composeFrames(
-    nodeLevelFrame(stair.id, nodes),
-    frame(transform.position, [0, transform.rotation, 0]),
-  )
+  return anchors ? anchorCentre(anchors, scene) : null
 }
 
 /**
@@ -247,6 +222,7 @@ export const HEADLESS_UNRESOLVED_FLOOR_LIFT_KINDS = [
   'column',
   'duct-terminal',
   'hvac-equipment',
+  'robot',
   'spawn',
   'stair',
 ] as const
@@ -262,7 +238,7 @@ const FLOOR_LIFT_UNRESOLVED =
  * sits on), when that lift is resolved by a definition this runtime lacks: a
  * built-in floor-placed kind or a plugin kind, unregistered.
  */
-function unresolvedFloorLiftHost(node: AnyNode, nodes: Nodes): AnyNode | undefined {
+function unresolvedFloorLiftHost(node: AnyNode, { nodes }: Scene): AnyNode | undefined {
   const seen = new Set<string>()
   let current: AnyNode | undefined = node
   while (current && !seen.has(current.id)) {
@@ -286,13 +262,13 @@ function unresolvedFloorLiftHost(node: AnyNode, nodes: Nodes): AnyNode | undefin
  * owned by definitions not registered here. The point is then the stored
  * placement in its host's frame.
  */
-function approximationReason(node: AnyNode, nodes: Nodes): string | undefined {
-  if (unresolvedFloorLiftHost(node, nodes)) return FLOOR_LIFT_UNRESOLVED
+function approximationReason(node: AnyNode, scene: Scene): string | undefined {
+  if (unresolvedFloorLiftHost(node, scene)) return FLOOR_LIFT_UNRESOLVED
   const anchors = anchorSet(node)
-  if (anchors?.anchors.some((anchor) => resolveAnchor(anchor, nodes)?.fallback)) {
+  if (anchors?.anchors.some((anchor) => resolveAnchor(anchor, scene)?.fallback)) {
     return 'anchor-fallback: an anchor follows a referenced node whose measurement features are not registered here (or the node is gone); its stored fallback point is used'
   }
-  const parent = node.parentId ? nodes[node.parentId] : undefined
+  const parent = node.parentId ? scene.nodes[node.parentId] : undefined
   switch (node.type) {
     case 'downspout':
       return 'rendered at its gutter outlet below the eave; the point is its gutter or host placement'
@@ -317,93 +293,38 @@ function approximationReason(node: AnyNode, nodes: Nodes): string | undefined {
       return parent?.type === 'wall'
         ? 'placed along its host wall centreline; the point uses a straight wall frame'
         : undefined
-    case 'item':
-      return node.asset.attachTo === 'wall-side'
-        ? 'rendered on the wall face (± half the wall thickness); the point is on the wall centreline'
-        : undefined
     default:
       return undefined
   }
 }
 
 /**
- * The node's reference point in its level's frame (or in world space when it
- * has no level ancestor), or null for a container with no geometry of its own.
+ * A wall's centreline midpoint (mid-arc on a curved wall) at its base, in the wall's own frame:
+ * origin at `start`, +X along the chord.
  */
-function levelLocalPoint(node: AnyNode, nodes: Nodes): Vec3 | null {
-  if (node.type === 'wall') {
-    const { point } = getWallCurveFrameAt(node, 0.5)
-    return [point.x, nodeLevelFrame(node.id, nodes).position[1], point.y]
-  }
+function wallMidpoint(wall: WallNode): Vec3 {
+  const { point } = getWallCurveFrameAt(wall, 0.5)
+  const dx = point.x - wall.start[0]
+  const dz = point.y - wall.start[1]
+  const along = Math.atan2(wall.end[1] - wall.start[1], wall.end[0] - wall.start[0])
+  const c = Math.cos(along)
+  const s = Math.sin(along)
+  return [dx * c + dz * s, 0, dz * c - dx * s]
+}
+
+/**
+ * The centre of the geometry a node stores in its own frame (`worldPose`), or null when it
+ * stores none: a wall's or fence's centreline midpoint at its base, otherwise
+ * `ownGeometryCentre`.
+ */
+function ownReferencePoint(node: AnyNode, scene: Scene): Vec3 | null {
+  if (node.type === 'wall') return wallMidpoint(node)
   if (node.type === 'fence') {
     // Arc or spline midpoint on the level plane; its lift is flagged.
     const { point } = getFenceCenterlineFrameAt(node, 0.5)
     return [point.x, 0, point.y]
   }
-  if (node.type === 'stair-segment') {
-    const segmentFrame = stairSegmentFrame(node, nodes)
-    if (segmentFrame) return segmentFrame.position
-  }
-  const parent = node.parentId ? nodes[node.parentId] : undefined
-  if (node.type === 'downspout' && node.gutterId && nodes[node.gutterId]?.type === 'gutter') {
-    return levelLocalPoint(nodes[node.gutterId]!, nodes)
-  }
-  if (node.type === 'chimney' && parent?.type === 'roof-segment') {
-    // The renderer ignores the stored Y and stands the chimney on the segment base.
-    const [x, , z] = node.position
-    return transformPoint(nodeLevelFrame(parent.id, nodes), [x, 0, z])
-  }
-  if (
-    (node.type === 'solar-panel' || node.type === 'skylight') &&
-    parent?.type === 'roof-segment'
-  ) {
-    // Both renderers ignore the stored Y and sit on the roof surface; the
-    // finished surface (deck and shingles) is the viewer's, so this is flagged.
-    const [x, , z] = node.position
-    return transformPoint(nodeLevelFrame(parent.id, nodes), [
-      x,
-      getRoofSegmentSurfaceY(parent, x, z),
-      z,
-    ])
-  }
-  const own = nodeLevelFrame(node.id, nodes)
-  const geometry = ownGeometryCentre(node, nodes)
-  if (geometry) return transformPoint(own, geometry)
-  if (isVec3((node as { position?: unknown }).position)) return own.position
-  return null
-}
-
-function nearestLevelId(node: AnyNode, nodes: Nodes): string | null {
-  const seen = new Set<string>()
-  let current: AnyNode | undefined = node
-  while (current && !seen.has(current.id)) {
-    if (current.type === 'level') return current.id
-    seen.add(current.id)
-    current = current.parentId ? nodes[current.parentId] : undefined
-  }
-  return null
-}
-
-function hostOf(id: string, nodes: Nodes): AnyNode | undefined {
-  const node = nodes[id]
-  if (node?.parentId) return nodes[node.parentId]
-  // The default scene links site → building → level through `children` only.
-  return Object.values(nodes).find(
-    (candidate) =>
-      'children' in candidate &&
-      Array.isArray(candidate.children) &&
-      (candidate.children as unknown[]).some(
-        (child) => child === id || (child as { id?: unknown } | null)?.id === id,
-      ),
-  )
-}
-
-/** A level's frame in world space: its building's transform, then its stacked base Y. */
-function levelWorldFrame(levelId: string, nodes: Nodes): Frame {
-  const baseY = getLevelElevations(nodes as Record<AnyNodeId, AnyNode>).get(levelId)?.baseY ?? 0
-  const host = hostOf(levelId, nodes)
-  const hostFrame = host ? nodeLevelFrame(host.id, nodes) : IDENTITY_FRAME
-  return composeFrames(hostFrame, frame([0, baseY, 0]))
+  return ownGeometryCentre(node, scene)
 }
 
 function childIdsOf(id: string, nodes: Nodes): string[] {
@@ -423,9 +344,8 @@ function childIdsOf(id: string, nodes: Nodes): string[] {
 }
 
 /**
- * World-space reference point of any node, following the frames the viewer
- * renders it in (core's `nodeLevelFrame`, the level's stacked base Y and its
- * building transform):
+ * World-space reference point of any node, in the frame the viewer renders
+ * it in (core's `worldPose`):
  * - a positioned node: its origin (an item's or column's base, a door's or
  *   window's centre), inside its host's frame;
  * - a wall or fence: the midpoint of its centreline (arc or spline) at its base;
@@ -434,8 +354,8 @@ function childIdsOf(id: string, nodes: Nodes): string[] {
  * - a block or imported mesh: the centre of its vertex bounds;
  * - a path or measurement: the centre of its points;
  * - a level: the plan centre of its content on its base plane;
- * - another container (a unit, …): the centre of its descendants' points,
- *   or its origin when it has none.
+ * - another container (a unit, …): the centre of its descendants' points;
+ *   with none, its origin, or its nearest posed ancestor's when it has no pose.
  * Kinds whose renderer derives the pose elsewhere (a downspout at its gutter
  * outlet, a gutter at the eave, …) are returned with an `approximate` reason.
  */
@@ -445,57 +365,57 @@ export type NodeWorldPoint = {
   approximate?: string
 }
 
-export function resolveNodeWorldPoint(id: string, nodes: Nodes): NodeWorldPoint | null {
-  const linked = withParentIds(nodes)
-  const point = worldPoint(id, linked, 0)
+/**
+ * `poses` resolves every pose a measurement reads over one unchanged `nodes`: pass one to share
+ * it between the endpoints of a measurement.
+ */
+export function resolveNodeWorldPoint(
+  id: string,
+  nodes: Nodes,
+  poses: WorldPoses = worldPoses(nodes),
+): NodeWorldPoint | null {
+  const scene = { nodes: poses.nodes, poses }
+  const point = worldPoint(id, scene, 0)
   if (!point) return null
-  const approximate = approximationReason(linked[id]!, linked)
+  const approximate = approximationReason(scene.nodes[id]!, scene)
   return approximate ? { point, approximate } : { point }
 }
 
-/**
- * `nodes` with every missing `parentId` filled from the parent's `children`
- * array. The frame walk follows `parentId`, but scenes may link a subtree only
- * through `children` (the default site → building → level assembly does), as
- * SceneBridge's ancestry allows. Returns `nodes` itself when nothing is missing.
- */
-function withParentIds(nodes: Nodes): Nodes {
-  const parentOf = new Map<string, string>()
-  for (const node of Object.values(nodes)) {
-    if (!('children' in node) || !Array.isArray(node.children)) continue
-    for (const child of node.children as unknown[]) {
-      const childId = typeof child === 'string' ? child : (child as { id?: unknown } | null)?.id
-      if (typeof childId === 'string' && !parentOf.has(childId)) parentOf.set(childId, node.id)
-    }
-  }
-  let linked: Record<string, AnyNode> | null = null
-  for (const node of Object.values(nodes)) {
-    const parentId = parentOf.get(node.id)
-    if (node.parentId || !parentId) continue
-    linked ??= { ...nodes }
-    linked[node.id] = { ...node, parentId } as AnyNode
-  }
-  return linked ?? nodes
-}
-
-function worldPoint(id: string, nodes: Nodes, depth: number): Vec3 | null {
+function worldPoint(id: string, scene: Scene, depth: number): Vec3 | null {
+  const { nodes, poses } = scene
   const node = nodes[id]
   if (!node || depth > 32) return null
-  if (node.type === 'level') {
-    return transformPoint(levelWorldFrame(node.id, nodes), levelPlanCentre(node.id, nodes))
+  if (node.type === 'downspout' && node.gutterId && nodes[node.gutterId]?.type === 'gutter') {
+    return worldPoint(node.gutterId, scene, depth + 1)
   }
-  const levelId = nearestLevelId(node, nodes)
-  const toWorld = (point: Vec3) =>
-    levelId ? transformPoint(levelWorldFrame(levelId, nodes), point) : point
-
-  const local = levelLocalPoint(node, nodes)
-  if (local) return toWorld(local)
-
+  const pose = poses.pose(id)
+  if (pose) {
+    if (node.type === 'level') return transformPoint(pose, levelPlanCentre(id, scene))
+    const local = ownReferencePoint(node, scene)
+    if (local) return transformPoint(pose, local)
+    if (isVec3((node as { position?: unknown }).position)) return pose.position
+  }
   const points = childIdsOf(id, nodes)
-    .map((childId) => worldPoint(childId, nodes, depth + 1))
+    .map((childId) => worldPoint(childId, scene, depth + 1))
     .filter((p): p is Vec3 => p !== null)
   if (points.length > 0) return boundsCentre(points)
-  return toWorld(nodeLevelFrame(node.id, nodes).position)
+  return pose ? pose.position : ancestorOrigin(id, scene)
+}
+
+/**
+ * Where a node with no pose of its own (a unit) stands: its nearest posed ancestor's origin, or
+ * the site's.
+ */
+function ancestorOrigin(id: string, { nodes, poses }: Scene): Vec3 {
+  const seen = new Set<string>([id])
+  let parentId = nodes[id]?.parentId
+  while (parentId && !seen.has(parentId)) {
+    seen.add(parentId)
+    const pose = poses.pose(parentId)
+    if (pose) return pose.position
+    parentId = nodes[parentId]?.parentId
+  }
+  return [0, 0, 0]
 }
 
 /**
@@ -503,10 +423,10 @@ function worldPoint(id: string, nodes: Nodes, depth: number): Vec3 | null {
  * level-local points. Read from their stored geometry and own transform only,
  * because resolving every wall's slab support makes a large level take seconds.
  */
-function levelPlanCentre(levelId: string, nodes: Nodes): Vec3 {
+function levelPlanCentre(levelId: string, scene: Scene): Vec3 {
   const points: Vec3[] = []
-  for (const childId of childIdsOf(levelId, nodes)) {
-    const child = nodes[childId]!
+  for (const childId of childIdsOf(levelId, scene.nodes)) {
+    const child = scene.nodes[childId]!
     const transform = child as { position?: unknown; rotation?: unknown }
     const position = isVec3(transform.position) ? transform.position : ([0, 0, 0] as Vec3)
     const rotation: Vec3 =
@@ -515,7 +435,7 @@ function levelPlanCentre(levelId: string, nodes: Nodes): Vec3 {
         : isVec3(transform.rotation)
           ? transform.rotation
           : [0, 0, 0]
-    const geometry = ownGeometryCentre(child, nodes)
+    const geometry = ownGeometryCentre(child, scene)
     if (geometry) points.push(transformPoint(frame(position, rotation), geometry))
     else if (isVec3(transform.position)) points.push(position)
   }

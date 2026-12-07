@@ -1,6 +1,6 @@
 import { describe, expect, test } from 'bun:test'
 import { getRenderableSlabPolygon } from '../../lib/slab-polygon'
-import { SlabNode, WallNode } from '../../schema'
+import { ItemNode, RoofSegmentNode, SlabNode, WallNode } from '../../schema'
 import { computeWallSlabSupport } from '../slab/slab-support'
 import golden from './__fixtures__/wall-frame-golden.json'
 import { getWallCurveFrameAt } from './wall-curve'
@@ -11,6 +11,7 @@ import {
   getWallFaceLine,
   getWallFaceOffsets,
   getWallLocalFaceZ,
+  getWallMountedItemZ,
   reverseWallDirection,
 } from './wall-frame'
 import { calculateLevelMiters } from './wall-mitering'
@@ -128,6 +129,34 @@ describe('wall reference frame', () => {
         }
       }
     }
+  })
+
+  test('a wall-mounted item is seated on the body centre or its face; others keep their depth', () => {
+    const wall = WallNode.parse({ start: [0, 0], end: [4, 0], thickness: 0.3, justification: 'a' })
+    const segment = RoofSegmentNode.parse({ wallThickness: 0.24 })
+    const item = (attachTo?: 'wall' | 'wall-side' | 'ceiling', side?: 'front' | 'back') =>
+      ItemNode.parse({
+        asset: {
+          id: 'box',
+          name: 'Box',
+          category: 'decor',
+          thumbnail: '',
+          src: '/box.glb',
+          dimensions: [0.4, 0.4, 0.2],
+          attachTo,
+        },
+        side,
+        position: [1, 1, 0.02],
+      })
+    expect(getWallMountedItemZ(item('wall'), wall)).toBeCloseTo(0.17, 14)
+    expect(getWallMountedItemZ(item('wall-side', 'front'), wall)).toBeCloseTo(0.3, 14)
+    expect(getWallMountedItemZ(item('wall-side', 'back'), wall)).toBeCloseTo(0, 14)
+    expect(getWallMountedItemZ(item('wall-side', 'front'), segment)).toBeCloseTo(0.12, 14)
+    expect(getWallMountedItemZ(item('wall-side', 'back'), segment)).toBeCloseTo(-0.12, 14)
+    expect(getWallMountedItemZ(item('wall'), segment)).toBeNull()
+    expect(getWallMountedItemZ(item('wall-side', 'front'), undefined)).toBeNull()
+    expect(getWallMountedItemZ(item('ceiling'), wall)).toBeNull()
+    expect(getWallMountedItemZ(item(), wall)).toBeNull()
   })
 
   test('absence remains absent and degenerate lines stay finite', () => {

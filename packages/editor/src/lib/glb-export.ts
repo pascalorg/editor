@@ -26,14 +26,18 @@ import {
   decorateProceduralEmission,
   getPascalTextureRef,
   isViewerPresentationTextureBorrowed,
+  pendingCompiledFrameCount,
   poseDoorMovingParts,
   poseWindowMovingParts,
+  repairDeferredWallTJunctions,
   restoreWindowRollerShutter,
   SCENE_LAYER,
+  settleCompiledFrames,
   snapLevelsToTruePositions,
   type ViewerPresentationContribution,
   viewerPresentationRegistry,
 } from '@pascal-app/viewer'
+import { compiledSceneGeometry } from '@pascal-app/viewer/engine'
 import { nodeDisplayLabel } from '@pascal-app/viewer/ui'
 import type { Object3D } from 'three'
 import * as THREE from 'three'
@@ -248,6 +252,7 @@ export async function waitForExportGeometry(
   scope: ExportGeometryScope = {},
   timeoutMs = 10_000,
 ): Promise<void> {
+  await settleCompiledFrames()
   const deadline = Date.now() + timeoutMs
   await nextFramesOrTimeout(Math.min(500, timeoutMs))
   while (nodesAwaitingExportGeometry(nodes, scope).length > 0) {
@@ -363,6 +368,7 @@ export async function preparePortableSceneFromViewer(
   options: GlbExportOptions = {},
   format: 'glb' | 'usdz' = 'glb',
 ): Promise<GlbExport> {
+  await settleCompiledFrames()
   emitter.emit('thumbnail:before-capture', undefined)
   const restoreLevels = snapLevelsToTruePositions()
   let preparation: SceneExportPreparation
@@ -465,6 +471,7 @@ export async function prepareSceneForExportAsync(
   nodes: Record<string, AnyNode>,
   options: GlbExportOptions = {},
 ): Promise<GlbExport> {
+  await settleCompiledFrames()
   const preparation = startSceneExportPreparation(source, nodes, {
     ...options,
     purpose: options.purpose ?? 'portable',
@@ -477,6 +484,8 @@ function startSceneExportPreparation(
   inputNodes: Record<string, AnyNode>,
   options: GlbExportOptions,
 ): SceneExportPreparation {
+  if (pendingCompiledFrameCount() > 0)
+    throw new Error('Scene compilation must finish before exporting.')
   const nodes = structuredClone(inputNodes)
   const registryEntries = Array.from(sceneRegistry.nodes.entries())
   const excludedNodeTypes = new Set(options.excludedNodeTypes)
@@ -530,6 +539,16 @@ function startSceneExportPreparation(
 
   const cloneByOriginal = new Map<THREE.Object3D, THREE.Object3D>()
   const scene = cloneSceneForExport(source, excludedObjects, cloneByOriginal)
+  source.updateWorldMatrix(true, false)
+  for (const original of compiledSceneGeometry(source)) {
+    if (cloneByOriginal.has(original) || excludedObjects.has(original)) continue
+    const id = original.userData.nodeId
+    if (!nodes[id]) continue
+    const clone = cloneSceneForExport(original, excludedObjects, cloneByOriginal)
+    clone.matrix.copy(source.matrixWorld).invert().multiply(original.matrixWorld)
+    clone.matrix.decompose(clone.position, clone.quaternion, clone.scale)
+    scene.add(clone)
+  }
   cloneSkinnedSkeletons(cloneByOriginal)
   if (options.onlyVisible ?? true) {
     pruneHiddenSceneNodes(cloneByOriginal, nodes, registryEntries)
@@ -596,6 +615,27 @@ async function completeSceneExportPreparation(
   }
 }
 
+function repairDeferredWallMeshesInScene(scene: THREE.Object3D): void {
+  const deferredWallMeshes: THREE.Mesh[] = []
+  const geometryRefCounts = new Map<THREE.BufferGeometry, number>()
+  scene.traverse((object) => {
+    const mesh = object as THREE.Mesh
+    if (mesh.isMesh !== true || !mesh.geometry) return
+    geometryRefCounts.set(mesh.geometry, (geometryRefCounts.get(mesh.geometry) ?? 0) + 1)
+    if (mesh.geometry.userData.wallTJunctions === 'deferred') {
+      deferredWallMeshes.push(mesh)
+    }
+  })
+  for (const mesh of deferredWallMeshes) {
+    const sharedCount = geometryRefCounts.get(mesh.geometry) ?? 1
+    if (sharedCount > 1) {
+      geometryRefCounts.set(mesh.geometry, sharedCount - 1)
+      mesh.geometry = mesh.geometry.clone()
+    }
+    repairDeferredWallTJunctions(mesh)
+  }
+}
+
 function finishSceneExportPreparation(preparation: SceneExportPreparation): GlbExport {
   const { scene, cloneByOriginal, nodes, options, registryEntries } = preparation
   const identityNodes = new Set<THREE.Object3D>()
@@ -605,6 +645,7 @@ function finishSceneExportPreparation(preparation: SceneExportPreparation): GlbE
   }
 
   const warnings = pruneNonRenderableMeshes(scene, identityNodes)
+  repairDeferredWallMeshesInScene(scene)
   sanitizeMaterialGroups(scene, identityNodes)
   convertMaterials(scene, options.textures ?? 'embed', options.purpose ?? 'viewer')
 
@@ -913,8 +954,11 @@ function cloneSceneForExport(
   // LOD.copy clones every level even when called through clone(false). Export
   // walks the children itself, and plugin LOD constructors may require inputs.
   const clone =
-    source instanceof THREE.LOD ? new THREE.Group().copy(source, false) : source.clone(false)
+    source instanceof THREE.LOD || source.userData.compilerStandIn
+      ? new THREE.Group().copy(source, false)
+      : source.clone(false)
   clone.userData = cloneExportUserData(source.userData)
+  if (source.userData.compilerProxy) clone.layers.set(SCENE_LAYER)
   const renderable = source as THREE.Mesh
   const renderableClone = clone as THREE.Mesh
   if (renderable.geometry) {
@@ -1859,7 +1903,9 @@ function stampIdentity(
           activeWindow?: [number, number]
         }
       | undefined
+    const surfaceNodeId = object.userData.surfaceNodeId
     const surfaceNodeIds = object.userData.surfaceNodeIds
+    const plainIfcRole = object.userData.ifcRole
     const ifcRole = object.userData.pascalIfcRole
     const ifcParts = object.userData.pascalIfcParts
     const slotId = object.userData.slotId
@@ -1870,6 +1916,9 @@ function stampIdentity(
       surfaceNodeIds.every((id) => typeof id === 'string' && nodes[id])
     )
       object.userData.surfaceNodeIds = surfaceNodeIds
+    if (typeof surfaceNodeId === 'string' && nodes[surfaceNodeId])
+      object.userData.surfaceNodeId = surfaceNodeId
+    if (typeof plainIfcRole === 'string') object.userData.ifcRole = plainIfcRole
     if (typeof ifcRole === 'string') object.userData.pascalIfcRole = ifcRole
     if (Array.isArray(ifcParts) && ifcParts.every(isIfcRolePart))
       object.userData.pascalIfcParts = ifcParts

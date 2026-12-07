@@ -3,18 +3,25 @@
 import {
   type AnyNode,
   type AnyNodeId,
+  createSceneApi,
   type IconRef,
   nodeRegistry,
   type ParamAction,
+  type ParametricTarget,
+  type ParametricTargetContext,
   type ParamField,
+  type ParamGroup,
+  type ParamValues,
+  useLiveNodeOverrides,
   useScene,
   type ZoneNode, usePascalI18n,
 } from '@pascal-app/core'
 import { useViewer } from '@pascal-app/viewer'
 import { Icon } from '@iconify/react'
 import { Move, Trash2 } from 'lucide-react'
-import { type ComponentType, lazy, Suspense, useCallback } from 'react'
+import { type ComponentType, lazy, Suspense, useCallback, useEffect, useMemo, useRef } from 'react'
 import { resolveMoveActionNode } from '../../../lib/direct-manipulation'
+import { registryMoveDisabled } from '../../../lib/node-action-movement'
 import { commitParametricNodeFields } from '../../../lib/parametric-node-update'
 import { sfxEmitter } from '../../../lib/sfx-bus'
 import { collectZoneContentIds } from '@pascal-app/viewer/ui'
@@ -23,8 +30,10 @@ import { IconRefImage } from '../icon-ref'
 import { ActionButton, ActionGroup } from '../controls/action-button'
 import { PanelSection } from '../controls/panel-section'
 import { ParametricFieldControl } from './parametric-field-control'
+import { previewMultiNodeFields } from './multi-field-value'
 import { InspectorFooterContext, PanelWrapper } from './panel-wrapper'
-import { inspectorActionDescriptor, inspectorGroupDescriptor, nodeLabel } from '../../../i18n/node-messages'
+import { inspectorActionDescriptor, inspectorGroupDescriptor } from '../../../i18n/node-messages'
+import { subjectInSentence, useNodeSubject } from '../../../lib/node-subject'
 
 /**
  * Auto-derived right-panel inspector for any registry-backed node.
@@ -53,14 +62,57 @@ export function ParametricInspector({
     | undefined
   const selectedId = nodeId ?? selectedIdFromSelection
   const setSelection = useViewer((s) => s.setSelection)
+  // A sub-target (placement row or part) belongs to the selected owner only.
+  const selectedSubId = useViewer((s) => s.selectedSubId)
+  const subId = selectedId === selectedIdFromSelection ? selectedSubId : null
+  // Field controls belong to one owner and sub-target: a new target remounts them, which
+  // cancels a gesture in flight on its own target instead of handing it to the new one.
+  const fieldScope = `${selectedId ?? ''}|${subId ?? ''}`
+  const moveDisabled = useScene((s) => {
+    const node = selectedId ? s.nodes[selectedId] : undefined
+    return node ? registryMoveDisabled(node) : false
+  })
   // Subscribe only to the *type* — a string primitive that doesn't change
   // when slider values change. Without this, every updateNode tick during
   // a drag re-renders the entire panel + every field + every SliderControl.
   // Per-field subscriptions live on FieldRenderer below.
   const nodeType = useScene((s) => (selectedId ? (s.nodes[selectedId]?.type ?? null) : null))
 
+  // What the panel shows (the selected row or part) and what Move and Delete act on (the
+  // node), each by its class when the kind names classes.
+  const targetSubject = useNodeSubject(selectedId, subId)
+  const nodeSubject = useNodeSubject(selectedId)
+
   const def = nodeType ? nodeRegistry.get(nodeType) : undefined
   const parametrics = def?.parametrics
+  const target = parametrics?.target as ParametricTarget<AnyNode> | undefined
+  const targetContext = useMemo<ParametricTargetContext>(
+    () => ({
+      sceneApi: createSceneApi(useScene),
+      subId,
+      select: (id) => setSelection({ selectedIds: [id] }),
+    }),
+    [subId, setSelection],
+  )
+  // The target's structure, compared by value so slider previews and unrelated edits
+  // re-render nothing; the groups are rebuilt only when the field set changes.
+  const targetSignature = useScene((s) => {
+    const node = target && selectedId ? s.nodes[selectedId] : undefined
+    if (!(node && target)) return ''
+    return JSON.stringify([
+      target.groups(node, targetContext),
+      target.actions?.(node, targetContext).map((action) => action.label),
+    ])
+  })
+  const targetView = useMemo(() => {
+    void targetSignature
+    const node = target && selectedId ? useScene.getState().nodes[selectedId] : undefined
+    if (!(node && target)) return null
+    return {
+      groups: target.groups(node, targetContext),
+      actions: target.actions?.(node, targetContext) ?? [],
+    }
+  }, [target, selectedId, targetContext, targetSignature])
 
   const handleUpdate = useCallback(
     (patch: Partial<AnyNode>) => {
@@ -129,11 +181,17 @@ export function ParametricInspector({
   }
 
   const presentation = def.presentation
-  const title = presentation?.label && nodeType ? nodeLabel(nodeType, presentation.label, i18n) : (nodeType ?? '')
+  const title = targetSubject ? i18n._(targetSubject) : (nodeType ?? '')
+  const kind = nodeSubject ? subjectInSentence(nodeSubject, i18n) : (nodeType ?? '')
   const iconNode = renderIcon(presentation?.icon)
-  const canMove = !!def.capabilities.movable
+  const canMove = !!def.capabilities.movable && !moveDisabled
+  // With a row or part shown, the node-wide actions say they act on the whole element.
+  const wholeElementScope = !!(target && subId)
   const canDelete = def.capabilities.deletable !== false
   const isZone = nodeType === 'zone'
+
+  const groups = (targetView?.groups ?? parametrics.groups) as ParamGroup<AnyNode>[]
+  const actions = [...(parametrics.actions ?? []), ...(targetView?.actions ?? [])] as ParamAction<AnyNode>[]
 
   const TrailingSection = parametrics.trailingSection
     ? resolveCustomPanel(parametrics.trailingSection)
@@ -147,20 +205,30 @@ export function ParametricInspector({
       title={title}
       width={320}
     >
-      {parametrics.groups.map((group, gi) => (
+      {groups.map((group, gi) => (
         <PanelSection
           defaultExpanded={group.defaultExpanded}
-          key={`${nodeType}-${group.label}-${gi}`}
+          key={`${fieldScope}-${group.label}-${gi}`}
           title={i18n._(inspectorGroupDescriptor(group.label))}
         >
-          {group.fields.map((field, fi) => (
-            <FieldRenderer
-              key={`field-${gi}-${fi}-${String(field.key)}`}
-              field={field as ParamField<AnyNode>}
-              nodeId={selectedId}
-              onUpdate={handleUpdate}
-            />
-          ))}
+          {group.fields.map((field, fi) =>
+            target ? (
+              <TargetFieldRenderer
+                context={targetContext}
+                field={field as ParamField<AnyNode>}
+                key={`field-${fieldScope}-${gi}-${fi}-${String(field.key)}`}
+                nodeId={selectedId}
+                target={target}
+              />
+            ) : (
+              <FieldRenderer
+                key={`field-${fieldScope}-${gi}-${fi}-${String(field.key)}`}
+                field={field as ParamField<AnyNode>}
+                nodeId={selectedId}
+                onUpdate={handleUpdate}
+              />
+            ),
+          )}
         </PanelSection>
       ))}
       {TrailingSection && (
@@ -168,13 +236,21 @@ export function ParametricInspector({
           <CustomPanelSlot Component={TrailingSection} nodeId={selectedId} />
         </Suspense>
       )}
-      {(canMove || canDelete || (parametrics.actions && parametrics.actions.length > 0)) && (
+      {(canMove || canDelete || actions.length > 0) && (
         <PanelSection title={i18n._({ id: 'editor.panels.parametricInspector.actions', message: 'Actions' })}>
-          <ActionGroup className={isZone ? 'flex-col' : parametrics.actions?.length ? 'grid grid-cols-2 gap-2' : undefined}>
+          <ActionGroup className={isZone ? 'flex-col' : actions.length ? 'grid grid-cols-2 gap-2' : undefined}>
             {canMove && (
-              <ActionButton icon={<Move className="h-4 w-4" />} label={i18n._({ id: 'editor.panels.parametricInspector.move', message: 'Move' })} onClick={handleMove} />
+              <ActionButton
+                icon={<Move className="h-4 w-4" />}
+                label={
+                  wholeElementScope
+                    ? i18n._({ id: 'editor.panels.parametricInspector.moveWholeKind', message: 'Move whole {kind}', values: { kind } })
+                    : i18n._({ id: 'editor.panels.parametricInspector.moveKind', message: 'Move {kind}', values: { kind } })
+                }
+                onClick={handleMove}
+              />
             )}
-            {parametrics.actions?.map((action, i) => (
+            {actions.map((action, i) => (
               <ParamActionButton action={action} key={`paramaction-${i}`} nodeId={selectedId} />
             ))}
             {canDelete &&
@@ -183,7 +259,7 @@ export function ParametricInspector({
                   <ActionButton
                     className="w-full flex-none"
                     icon={<Trash2 className="h-4 w-4 text-red-600 dark:text-red-400" />}
-                    label={i18n._({ id: 'editor.panels.parametricInspector.delete', message: 'Delete' })}
+                    label={i18n._({ id: 'editor.panels.parametricInspector.deleteKind', message: 'Delete {kind}', values: { kind } })}
                     onClick={() => handleDelete(false)}
                   />
                   <ActionButton
@@ -197,7 +273,11 @@ export function ParametricInspector({
                 <ActionButton
                   className="border-red-500/40 text-red-700 dark:text-red-200 hover:bg-red-500/15"
                   icon={<Trash2 className="h-4 w-4" />}
-                  label={i18n._({ id: 'editor.panels.parametricInspector.delete', message: 'Delete' })}
+                  label={
+                    wholeElementScope
+                      ? i18n._({ id: 'editor.panels.parametricInspector.deleteWholeKind', message: 'Delete whole {kind}', values: { kind } })
+                      : i18n._({ id: 'editor.panels.parametricInspector.deleteKind', message: 'Delete {kind}', values: { kind } })
+                  }
                   onClick={() => handleDelete()}
                 />
               ))}
@@ -346,4 +426,60 @@ function CustomFieldRenderer({
   const node = useScene((s) => s.nodes[nodeId])
   if (!node) return null
   return <Comp node={node} onUpdate={onUpdate} />
+}
+
+// A target field reads its value through the descriptor, previews slider drags as live
+// overrides (E-007) and hands each finished edit to the descriptor as one commit.
+function TargetFieldRenderer({
+  context,
+  field,
+  nodeId,
+  target,
+}: {
+  context: ParametricTargetContext
+  field: ParamField<AnyNode>
+  nodeId: AnyNodeId
+  target: ParametricTarget<AnyNode>
+}) {
+  const key = String(field.key)
+  const value = useScene((s) => {
+    const node = s.nodes[nodeId]
+    return node ? target.value(node, key, context) : undefined
+  })
+  const previewKeys = useRef<string[]>([])
+  const clearPreview = useCallback(() => {
+    if (previewKeys.current.length === 0) return
+    useLiveNodeOverrides.getState().clearFields(nodeId, previewKeys.current)
+    previewKeys.current = []
+    useScene.getState().markDirty(nodeId)
+  }, [nodeId])
+  // A preview never outlives its field (selection change or inspector unmount).
+  useEffect(() => clearPreview, [clearPreview])
+  const preview = useCallback(
+    (patch: Partial<AnyNode>) => {
+      const node = useScene.getState().nodes[nodeId]
+      const fields = node ? target.preview(node, patch as ParamValues, context) : null
+      if (!fields) return
+      previewKeys.current = Object.keys(fields)
+      previewMultiNodeFields([[nodeId, fields]])
+    },
+    [nodeId, target, context],
+  )
+  const commit = useCallback(
+    (patch: Partial<AnyNode>) => {
+      clearPreview()
+      const node = useScene.getState().nodes[nodeId]
+      if (node) target.commit(node, patch as ParamValues, context)
+    },
+    [clearPreview, nodeId, target, context],
+  )
+  return (
+    <ParametricFieldControl
+      field={field}
+      onCancel={clearPreview}
+      onChange={preview}
+      onCommit={commit}
+      value={value}
+    />
+  )
 }

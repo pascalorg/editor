@@ -6,7 +6,6 @@ import {
   sceneRegistry,
   useLiveNodeOverrides,
   useLiveTransforms,
-  useScene,
 } from '@pascal-app/core'
 import {
   registerSceneCheck,
@@ -232,11 +231,21 @@ function geometryInWall(
   return unsupported || result.corners.length === 0 ? null : result
 }
 
-/** Actual settled mesh evidence, in each direct straight host wall's local frame. */
+/**
+ * Whether the viewer has drawn `node` as it stands: the scene it renders holds this very object
+ * under its id, and no rebuild of it is pending. A host with a mounted viewer supplies it.
+ */
+export type DrawnNode = (node: AnyNode) => boolean
+
+/**
+ * Actual settled mesh evidence, in each direct straight host wall's local frame. `drawn` is asked
+ * only about items with a rendered root and their walls; without it there is no rendered evidence.
+ */
 export function wallObjectRenderedObservations(
   nodes: Readonly<Record<string, AnyNode>>,
+  drawn?: DrawnNode,
 ): WallObjectObservation[] {
-  const current = useScene.getState()
+  if (!drawn) return []
   const overrides = useLiveNodeOverrides.getState()
   const transforms = useLiveTransforms.getState()
   const failures = useViewer.getState().itemLoadFailures
@@ -251,27 +260,18 @@ export function wallObjectRenderedObservations(
       item.visible === false ||
       (item as AnyNode & { roomClearPreview?: boolean }).roomClearPreview === true ||
       (item.asset.attachTo !== 'wall' && item.asset.attachTo !== 'wall-side') ||
-      current.nodes[item.id] !== item ||
       failures[item.id] ||
       itemClipRegistry.has(item.id) ||
       item.asset.interactive?.effects.some((effect) => effect.kind === 'animation')
     )
       continue
     const host = item.parentId ? nodes[item.parentId] : undefined
-    if (
-      host?.type !== 'wall' ||
-      host.visible === false ||
-      host.curveOffset ||
-      current.nodes[host.id] !== host
-    )
-      continue
+    if (host?.type !== 'wall' || host.visible === false || host.curveOffset) continue
     if (
       overrides.get(item.id as AnyNodeId) ||
       overrides.get(host.id as AnyNodeId) ||
       transforms.get(item.id) ||
-      transforms.get(host.id) ||
-      current.dirtyNodes.has(item.id) ||
-      current.dirtyNodes.has(host.id)
+      transforms.get(host.id)
     )
       continue
     const root = sceneRegistry.nodes.get(item.id)
@@ -279,6 +279,8 @@ export function wallObjectRenderedObservations(
     if (
       !root ||
       !hostRoot ||
+      !drawn(item) ||
+      !drawn(host) ||
       root.userData.itemModelSettled !== true ||
       root.userData.itemHasAnimations === true ||
       !visibleBranch(root) ||
@@ -313,10 +315,15 @@ export function wallObjectRenderedObservations(
   })
 }
 
-export function registerWallObjectSceneCheck(): void {
+/**
+ * Registers the check for every verify_scene. Without `drawn` (no mounted viewer) there is no
+ * rendered evidence to check, so nothing registers and a viewer's check stays in force.
+ */
+export function registerWallObjectSceneCheck(drawn?: DrawnNode): void {
+  if (!drawn) return
   registerSceneCheck({
     name: 'wall-object-rendered-faces',
     order: 50,
-    run: (nodes) => wallObjectRenderedObservations(nodes),
+    run: (nodes) => wallObjectRenderedObservations(nodes, drawn),
   })
 }

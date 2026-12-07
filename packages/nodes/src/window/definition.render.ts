@@ -6,8 +6,8 @@ import type {
 } from '@pascal-app/core'
 
 import { windowSlots } from '@pascal-app/core'
-
 import { NEW_WINDOW_FRAME_THICKNESS } from '@pascal-app/core/building'
+import { openingFrame } from '@pascal-app/core/procedural-items'
 import type { NodeRenderDefinition } from '../definition-contributions'
 import { windowBatchable } from '../shared/node-batch/batchable'
 import { computeWindowFloorplanLevelData } from '../shared/opening-documentation'
@@ -39,6 +39,7 @@ export const windowRenderDefinition: NodeRenderDefinition<typeof WindowNode> & {
     extensions: { 'pascal:viewer': { family: 'openings' } },
     schemaVersion: 4,
     schema: WindowNode,
+    frame: openingFrame,
     category: 'structure',
     // Same schema-driven defaults trick as door: parse a stub, strip
     // id/type. Window also has many fields with zod `.default()` set.

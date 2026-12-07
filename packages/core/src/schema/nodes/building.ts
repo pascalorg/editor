@@ -9,7 +9,9 @@ export const BuildingNode = BaseNode.extend({
   id: objectId('building'),
   type: nodeType('building'),
   children: z
-    .array(z.union([LevelNode.shape.id, ElevatorNode.shape.id, UnitNode.shape.id]))
+    .array(
+      z.union([LevelNode.shape.id, ElevatorNode.shape.id, UnitNode.shape.id, objectId('element')]),
+    )
     .default([]),
   position: z.tuple([z.number(), z.number(), z.number()]).default([0, 0, 0]),
   rotation: z.tuple([z.number(), z.number(), z.number()]).default([0, 0, 0]),

@@ -68,8 +68,8 @@ describe('builtinPlugin', () => {
     expect(plugin.apiVersion).toBe(1)
     await loadPlugin(plugin)
     const kinds = plugin.nodes!.map((definition) => definition.kind)
-    expect(kinds).toHaveLength(61)
-    expect(new Set(kinds).size).toBe(61)
+    expect(kinds).toHaveLength(64)
+    expect(new Set(kinds).size).toBe(64)
     expect([...nodeRegistry.entries()].map(([kind]) => kind).sort()).toEqual(
       AnyNode.options.map(nodeKindOf).sort(),
     )
@@ -276,10 +276,11 @@ test.each([
         'liquid-line',
       ],
       plumbing: ['pipe-segment', 'pipe-fitting', 'pipe-trap'],
-      items: ['item', 'procedural-item', 'cabinet', 'cabinet-module', 'shelf'],
-      other: ['imported-mesh'],
+      items: ['item', 'procedural-item', 'cabinet', 'cabinet-module', 'shelf', 'robot'],
+      other: ['imported-mesh', 'element'],
     }
     const excluded = new Set([
+      'element-type',
       'building',
       'level',
       'unit',

@@ -9,9 +9,25 @@ import {
   useLiveTransforms,
   useScene,
 } from '@pascal-app/core'
-import { hideFromScene, SCENE_LAYER, showInScene, useViewer } from '@pascal-app/viewer'
-import { type Material, Matrix4, type Mesh, type Object3D } from 'three'
+import {
+  getUnhighlightedMaterial,
+  heldReasons,
+  hideFromScene,
+  modelLayerMask,
+  SCENE_LAYER,
+  showInScene,
+  useViewer,
+} from '@pascal-app/viewer'
+import {
+  type InstancedMesh,
+  type Material,
+  Matrix4,
+  type Mesh,
+  type Object3D,
+  type SkinnedMesh,
+} from 'three'
 import { isSlotPaintPreviewActive } from '../slot-paint'
+import { splitGroupedGeometry } from './grouped'
 import type { BatchCandidate, BatchEntry } from './types'
 
 /**
@@ -46,6 +62,7 @@ export function batchableConfig(node: AnyNode | undefined): BatchableConfig | un
 }
 
 const rootInverse = new Matrix4()
+const instanceMatrix = new Matrix4()
 
 /** Source meshes currently draw-hidden per node, so reveal needs no candidate. */
 const hiddenMeshesByNode = new Map<string, Mesh[]>()
@@ -60,7 +77,24 @@ const hiddenMeshesByNode = new Map<string, Mesh[]>()
  * itself: it shows and hides with a viewer flag that rebuilds nothing, so a
  * batched copy would stay drawn after it hides.
  */
-function collectMeshes(object: Object3D, out: Mesh[], hostedRoots: ReadonlySet<Object3D>): void {
+function isMeshOnSceneLayer(mesh: Mesh, ignoreBatchedHold: boolean): boolean {
+  if (mesh.layers.isEnabled(SCENE_LAYER)) return true
+  if (!ignoreBatchedHold) return false
+  const reasons = heldReasons(mesh)
+  return (
+    reasons !== undefined &&
+    reasons.size === 1 &&
+    reasons.has('batched') &&
+    (modelLayerMask(mesh) & (1 << SCENE_LAYER)) !== 0
+  )
+}
+
+function collectMeshes(
+  object: Object3D,
+  out: Mesh[],
+  hostedRoots: ReadonlySet<Object3D>,
+  ignoreBatchedHold = false,
+): void {
   if (object.visible === false || hostedRoots.has(object)) return
   const mesh = object as Mesh
   if (
@@ -68,11 +102,11 @@ function collectMeshes(object: Object3D, out: Mesh[], hostedRoots: ReadonlySet<O
     mesh.name !== 'cutout' &&
     mesh.name !== 'ceiling-grid' &&
     mesh.name !== 'ceiling-cap' &&
-    mesh.layers.isEnabled(SCENE_LAYER)
+    isMeshOnSceneLayer(mesh, ignoreBatchedHold)
   ) {
     out.push(mesh)
   }
-  for (const child of object.children) collectMeshes(child, out, hostedRoots)
+  for (const child of object.children) collectMeshes(child, out, hostedRoots, ignoreBatchedHold)
 }
 
 /**
@@ -128,12 +162,122 @@ export function hostsBusy(
   nodes: Record<string, AnyNode | undefined>,
   busy: (hostId: string) => boolean,
 ): boolean {
-  for (let id = nodes[nodeId]?.parentId; id; id = nodes[id]?.parentId) {
+  const self = nodes[nodeId] as (AnyNode & { gutterId?: string }) | undefined
+  if (self?.gutterId && busy(self.gutterId)) return true
+  for (let id = self?.parentId; id; id = nodes[id]?.parentId) {
     const host = nodes[id]
     if (!host || host.type === 'level') return false
     if (busy(id)) return true
   }
   return false
+}
+
+/**
+ * Composite-shell hosts whose own merged/cut geometry is built from their
+ * descendants (`roof` ← `roof-segment` ← cutting accessories; `stair` ←
+ * `stair-segment`). An edit, gesture or selection on a descendant must release
+ * the host from its batch so the stale packed shell never draws over the edit.
+ */
+const COMPOSITE_HOSTS = new Set(['roof', 'roof-segment', 'stair', 'dormer', 'fence', 'element'])
+const ROOT_CONTAINERS = new Set(['level', 'building', 'site'])
+
+function hostIdOf(node: AnyNode | undefined): string | null {
+  if (!node) return null
+  if (node.type === 'element' && node.hostedBy) return node.hostedBy.hostId
+  return node.parentId ?? (node as { roofSegmentId?: string }).roofSegmentId ?? null
+}
+
+/** Adds composite-shell ancestors of `nodeId` whose geometry depends on it. */
+export function addCompositeAncestors(
+  nodeId: string,
+  nodes: Record<string, AnyNode | undefined>,
+  out: Set<string>,
+): void {
+  if (nodes[nodeId]?.type === 'element-type') {
+    for (const node of Object.values(nodes))
+      if (node?.type === 'element' && node.typeId === nodeId) {
+        out.add(node.id)
+        addCompositeAncestors(node.id, nodes, out)
+      }
+    return
+  }
+  let id = hostIdOf(nodes[nodeId])
+  if (!id || id === nodeId) return
+  let host = nodes[id]
+  if (!host || ROOT_CONTAINERS.has(host.type)) return
+  // A wall sits directly under a level, never inside a roof or stair.
+  if (host.type === 'wall') {
+    const wallParent = host.parentId ? nodes[host.parentId] : undefined
+    if (!wallParent || ROOT_CONTAINERS.has(wallParent.type)) return
+  }
+  let hops = 0
+  let seen: Set<string> | null = null
+  while (id) {
+    host = nodes[id]
+    if (!host || ROOT_CONTAINERS.has(host.type)) return
+    if (COMPOSITE_HOSTS.has(host.type) && batchableConfig(host)) out.add(id)
+    const next = hostIdOf(host)
+    if (!next || next === id || next === nodeId) return
+    if (++hops > 4) {
+      seen ??= new Set<string>([nodeId, id])
+      if (seen.has(next)) return
+      seen.add(next)
+    }
+    id = next
+  }
+}
+
+/** Whether a composite-shell host has any descendant satisfying `busy`. */
+export function compositeDescendantsBusy(
+  nodeId: string,
+  nodes: Record<string, AnyNode | undefined>,
+  busy: (descendantId: string) => boolean,
+): boolean {
+  const node = nodes[nodeId]
+  if (!node || !COMPOSITE_HOSTS.has(node.type)) return false
+  if (node.type === 'element') {
+    // The document's host index, not a scan of `nodes`: every element is a composite host, so a
+    // scan per candidate made a batch wave quadratic in the scene (seconds at 50k elements).
+    for (const child of useScene.document.byHost(nodeId as AnyNodeId))
+      if (
+        child.type === 'element' &&
+        child.hostedBy?.hostId === nodeId &&
+        (busy(child.id) || (child.typeId && busy(child.typeId)))
+      )
+        return true
+  }
+  const seen = new Set<string>([nodeId])
+  const walk = (id: string): boolean => {
+    const children = (nodes[id] as { children?: unknown } | undefined)?.children
+    if (!Array.isArray(children)) return false
+    for (const childId of children) {
+      const next = String(childId)
+      if (seen.has(next)) continue
+      seen.add(next)
+      if (busy(next) || walk(next)) return true
+    }
+    return false
+  }
+  return walk(nodeId)
+}
+
+/** Adds every descendant node's registered Object3D (including grandchildren mounted inside a host's group). */
+function addHostedRoots(
+  nodeId: string,
+  nodes: Record<string, AnyNode | undefined>,
+  out: Set<Object3D>,
+  seen = new Set<string>(),
+): void {
+  if (seen.has(nodeId)) return
+  seen.add(nodeId)
+  const children = (nodes[nodeId] as { children?: unknown } | undefined)?.children
+  if (!Array.isArray(children)) return
+  for (const childId of children) {
+    const id = String(childId)
+    const childGroup = sceneRegistry.nodes.get(id)
+    if (childGroup) out.add(childGroup)
+    addHostedRoots(id, nodes, out, seen)
+  }
 }
 
 /** Adds every batchable node carried by `nodeId` (its descendants, at any depth) to `out`. */
@@ -151,7 +295,10 @@ export function addBatchableDescendants(
   }
 }
 
-export function collectBatchCandidate(nodeId: string): BatchCandidate | null {
+export function collectBatchCandidate(
+  nodeId: string,
+  options?: { ignoreBatchedHold?: boolean },
+): BatchCandidate | null {
   const nodes = useScene.getState().nodes
   const node = nodes[nodeId as AnyNodeId]
   const batchable = batchableConfig(node)
@@ -169,34 +316,27 @@ export function collectBatchCandidate(nodeId: string): BatchCandidate | null {
   // means an in-flight gesture: transforms are moving under our feet and the
   // commit's dirty mark has not landed yet.
   const overrides = useLiveNodeOverrides.getState()
-  if (overrides.get(nodeId as AnyNodeId) || useLiveTransforms.getState().get(nodeId)) return null
   const liveTransforms = useLiveTransforms.getState()
-  if (
-    hostsBusy(
-      nodeId,
-      nodes,
-      (hostId) =>
-        overrides.get(hostId as AnyNodeId) !== undefined ||
-        liveTransforms.get(hostId) !== undefined,
-    )
-  ) {
-    return null
-  }
+  const hasLiveEdit = (id: string) =>
+    overrides.get(id as AnyNodeId) !== undefined || liveTransforms.get(id) !== undefined
+  if (hasLiveEdit(nodeId)) return null
+  if (hostsBusy(nodeId, nodes, hasLiveEdit)) return null
+  if (compositeDescendantsBusy(nodeId, nodes, hasLiveEdit)) return null
 
   const levelRoot = sceneRegistry.nodes.get(levelId)
   if (!levelRoot) return null
 
-  const hostedRoots = new Set<Object3D>()
-  const children = (node as { children?: unknown }).children
-  if (Array.isArray(children)) {
-    for (const childId of children) {
-      const childGroup = sceneRegistry.nodes.get(String(childId))
-      if (childGroup) hostedRoots.add(childGroup)
-    }
+  // A node hidden through an intermediate wrapper (e.g. `segments-wrapper` on a
+  // deselected stair or roof) must never batch into level space over the merged shell.
+  for (let obj: Object3D | null = group; obj && obj !== levelRoot; obj = obj.parent) {
+    if (obj.visible === false) return null
   }
 
+  const hostedRoots = new Set<Object3D>()
+  addHostedRoots(nodeId, nodes, hostedRoots)
+
   const meshes: Mesh[] = []
-  collectMeshes(group, meshes, hostedRoots)
+  collectMeshes(group, meshes, hostedRoots, options?.ignoreBatchedHold ?? false)
   if (meshes.length === 0) return null
 
   levelRoot.updateWorldMatrix(true, false)
@@ -204,18 +344,55 @@ export function collectBatchCandidate(nodeId: string): BatchCandidate | null {
 
   const entries: BatchEntry[] = []
   for (const [meshIndex, mesh] of meshes.entries()) {
-    const material = mesh.material as Material | Material[]
+    if (mesh.geometry?.userData?.placeholder) continue
+    const source = mesh.material as Material | Material[]
+    const material = Array.isArray(source)
+      ? source.map(getUnhighlightedMaterial)
+      : getUnhighlightedMaterial(source)
     // Array materials draw per geometry group — a shape BatchedMesh cannot
     // hold; transparent ones depend on per-object blend ordering (door/window
     // glass keeps its own draw); `material.visible === false` is the
     // selection-hitbox idiom — hitboxes must stay pickable sources, never
     // batch geometry.
-    if (Array.isArray(material)) continue
+    if (Array.isArray(material)) {
+      if (!mesh.geometry.userData.plainGroups) continue
+      if ((mesh as InstancedMesh).isInstancedMesh) continue
+      // A source is hidden as a whole; translucent and invisible slots keep their own draw.
+      if (material.some((value) => !value || value.transparent || !value.visible)) continue
+      mesh.updateWorldMatrix(true, false)
+      const matrixInLevel = new Matrix4().multiplyMatrices(rootInverse, mesh.matrixWorld)
+      for (const [index, geometry] of splitGroupedGeometry(mesh.geometry)) {
+        if (!material[index]) continue
+        entries.push({
+          nodeId,
+          subId: mesh.userData.subId,
+          levelId,
+          mesh,
+          geometry,
+          material: material[index]!,
+          castShadow: mesh.castShadow,
+          receiveShadow: mesh.receiveShadow,
+          matrixInLevel,
+        })
+      }
+      continue
+    }
     if (!material || material.transparent === true || material.visible === false) continue
     if (!mesh.geometry?.getAttribute('position')) continue
+    // A rigid batch matrix cannot preserve skinning or morph targets.
+    if (
+      (mesh as SkinnedMesh).isSkinnedMesh ||
+      Object.keys(mesh.geometry.morphAttributes).length > 0
+    )
+      continue
 
     mesh.updateWorldMatrix(true, false)
-    entries.push({
+    const inLevel = new Matrix4().multiplyMatrices(rootInverse, mesh.matrixWorld)
+    const entry = (
+      matrixInLevel: Matrix4,
+      subId = mesh.userData.subId as string | undefined,
+    ): BatchEntry => ({
+      subId,
       nodeId,
       levelId,
       allocationKey: batchable.batchKey?.(node, meshIndex),
@@ -224,8 +401,25 @@ export function collectBatchCandidate(nodeId: string): BatchCandidate | null {
       material,
       castShadow: mesh.castShadow,
       receiveShadow: mesh.receiveShadow,
-      matrixInLevel: new Matrix4().multiplyMatrices(rootInverse, mesh.matrixWorld),
+      matrixInLevel,
     })
+    const instanced = mesh as InstancedMesh
+    if (instanced.isInstancedMesh) {
+      // Per-copy colours have no place in a batch: such a mesh draws itself.
+      if (instanced.instanceColor) continue
+      // Each copy joins as its own instance of the one packed geometry.
+      for (let i = 0; i < instanced.count; i++) {
+        instanced.getMatrixAt(i, instanceMatrix)
+        entries.push(
+          entry(
+            new Matrix4().multiplyMatrices(inLevel, instanceMatrix),
+            instanced.userData.instanceKeys?.[i],
+          ),
+        )
+      }
+      continue
+    }
+    entries.push(entry(inLevel))
   }
   if (entries.length === 0) return null
 
@@ -233,9 +427,24 @@ export function collectBatchCandidate(nodeId: string): BatchCandidate | null {
 }
 
 export function hideBatchedNode(candidate: BatchCandidate): void {
-  const meshes = candidate.entries.map((entry) => entry.mesh)
+  // An instanced mesh contributes one entry per copy.
+  const meshes = [...new Set(candidate.entries.map((entry) => entry.mesh))]
   for (const mesh of meshes) hideFromScene(mesh, 'batched')
   hiddenMeshesByNode.set(candidate.nodeId, meshes)
+}
+
+/** Updates `'batched'` holds when an unchanged rebuild swapped source mesh objects. */
+export function syncBatchedMeshHolds(candidate: BatchCandidate): void {
+  const nextMeshes = [...new Set(candidate.entries.map((entry) => entry.mesh))]
+  const nextSet = new Set(nextMeshes)
+  const previous = hiddenMeshesByNode.get(candidate.nodeId)
+  if (previous) {
+    for (const mesh of previous) {
+      if (!nextSet.has(mesh)) showInScene(mesh, 'batched')
+    }
+  }
+  for (const mesh of nextMeshes) hideFromScene(mesh, 'batched')
+  hiddenMeshesByNode.set(candidate.nodeId, nextMeshes)
 }
 
 /**
@@ -277,12 +486,23 @@ export function collectTintedNodes(nodeIds: ReadonlySet<string>): Set<string> {
   for (const id of viewer.previewSelectedIds) lit.add(id)
   for (const id of viewer.externalSelectedIds) lit.add(id)
   if (viewer.hoveredId) lit.add(viewer.hoveredId)
-  const tinted = new Set<string>()
-  for (const id of lit) if (nodeIds.has(id)) tinted.add(id)
-
-  const nodes = useScene.getState().nodes
   const overrides = useLiveNodeOverrides.getState()
   const liveTransforms = useLiveTransforms.getState()
+  const tinted = new Set<string>()
+  if (lit.size === 0 && overrides.overrides.size === 0 && liveTransforms.transforms.size === 0) {
+    return tinted
+  }
+  const nodes = useScene.getState().nodes
+  // Selecting, hovering or dragging a segment or hosted roof accessory keeps
+  // its composite parent (`roof`, `roof-segment`, `stair`) out of the batch.
+  if (lit.size > 0) {
+    for (const id of [...lit]) addCompositeAncestors(id, nodes, lit)
+  }
+  for (const id of overrides.overrides.keys()) addCompositeAncestors(id, nodes, lit)
+  for (const id of liveTransforms.transforms.keys()) addCompositeAncestors(id, nodes, lit)
+
+  for (const id of lit) if (nodeIds.has(id)) tinted.add(id)
+
   const busy = (hostId: string) =>
     lit.has(hostId) ||
     overrides.get(hostId as AnyNodeId) !== undefined ||
@@ -297,7 +517,10 @@ export function getBatchableNodeIds(): ReadonlySet<string> {
   const out = new Set<string>()
   for (const kind of batchableKinds().keys()) {
     const ids = sceneRegistry.byType[kind]
-    if (ids) for (const id of ids) out.add(id)
+    if (!ids) continue
+    // A compiled node is drawn by compiler pages; its stand-in has nothing to batch, and
+    // offering it cost every wave a candidate scan per compiled node.
+    for (const id of ids) if (!sceneRegistry.nodes.get(id)?.userData.compilerStandIn) out.add(id)
   }
   return out
 }

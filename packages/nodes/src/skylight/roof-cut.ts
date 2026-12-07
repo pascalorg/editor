@@ -1,5 +1,5 @@
 import type { RoofSegmentNode, SkylightNode } from '@pascal-app/core'
-import { getRoofOuterSurfaceFrameAtPoint } from '@pascal-app/viewer'
+import { getRoofOuterSurfaceFrameAtPoint } from '@pascal-app/viewer/geometry'
 import * as THREE from 'three'
 
 /**

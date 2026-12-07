@@ -6,6 +6,7 @@ import {
 import { remapSurfaceSupportReferences } from '../lib/surface-support-references'
 import { generateId } from '../schema/base'
 import type { AnyNode, AnyNodeId } from '../schema/types'
+import { remapElementReferences } from '../utils/clone-scene-graph'
 
 // Generic, opinion-free primitives the host app composes to implement
 // catalog / paste / duplicate / preset flows.
@@ -122,13 +123,15 @@ export type CloneNodesIntoResult = {
  *   4. Stamp `position` onto the root if provided.
  *   5. Set the root's `parentId` to `opts.parentId` when supplied.
  *
- * Intentionally generic — no awareness of host refs (`wallId`/`wallT`
- * etc.). The caller is responsible for stripping or re-deriving those
+ * Element relationships are remapped here; an element destination requires
+ * `getDestination` when moving to a new parent so containment comes from that graph. Legacy
+ * host refs (`wallId`/`wallT` etc.) must be stripped or re-derived by the caller
  * before / after calling this function. See `getHostRefFields(def)`.
  */
 export function cloneNodesInto(
   nodes: ReadonlyArray<AnyNode>,
   opts: CloneNodesIntoOptions,
+  getDestination?: (id: AnyNodeId) => AnyNode | undefined,
 ): CloneNodesIntoResult {
   // Phase 1 — mint fresh ids for every node, preserving the prefix.
   const idMap = new Map<AnyNodeId, AnyNodeId>()
@@ -171,6 +174,40 @@ export function cloneNodesInto(
         .filter((cid): cid is AnyNodeId => cid !== undefined)
     }
 
+    remapElementReferences(cloned, idMap)
+    // A type remains a root definition, even when a caller supplies a destination parent.
+    if (cloned.type === 'element-type') cloned.parentId = null
+    if (cloned.type === 'element' && original.id === opts.rootId && opts.parentId) {
+      const destination = getDestination?.(opts.parentId)
+      if (/^(level|building|site)_/.test(opts.parentId)) {
+        cloned.containedIn = opts.parentId as typeof cloned.containedIn
+        delete cloned.partOf
+        delete cloned.hostedBy
+      } else if (destination?.type === 'element') {
+        cloned.containedIn = destination.containedIn
+        if (cloned.hostedBy) {
+          cloned.hostedBy.hostId = destination.id
+          const placementId = cloned.hostedBy.hostPlacementId
+          if (
+            !destination.placements?.rows.some(
+              (row) => row.placementId === placementId && !row.suppressed,
+            )
+          )
+            delete cloned.hostedBy.hostPlacementId
+          delete cloned.partOf
+        } else if (cloned.partOf) cloned.partOf.assemblyId = destination.id
+        else throw new Error('Pasting onto an element requires a hostedBy or partOf relationship')
+      } else if (
+        !(
+          destination === undefined &&
+          opts.parentId === original.parentId &&
+          (cloned.hostedBy?.hostId === opts.parentId || cloned.partOf?.assemblyId === opts.parentId)
+        )
+      )
+        throw new Error(
+          'Element paste requires a spatial container or a resolved element destination',
+        )
+    }
     remapSurfaceSupportReferences(cloned, idMap)
     if (cloned.type === 'procedural-item') {
       cloned.attachments = Object.fromEntries(
@@ -187,7 +224,7 @@ export function cloneNodesInto(
       cloned = remapConstructionDimensionReferences(cloned, idMap)
     }
     if (original.id === opts.rootId) {
-      if (opts.position) {
+      if (opts.position && cloned.type !== 'element-type') {
         ;(cloned as { position: [number, number, number] }).position = [
           opts.position[0],
           opts.position[1],
@@ -200,6 +237,24 @@ export function cloneNodesInto(
     }
   }
 
+  if (root?.type === 'element' && opts.parentId) {
+    const internalIds = new Set(idMap.values())
+    for (const node of out)
+      if (node.type === 'element') {
+        node.containedIn = root.containedIn
+        if (node.partOf && !internalIds.has(node.partOf.assemblyId)) {
+          const assembly = getDestination?.(node.partOf.assemblyId)
+          if (assembly?.type !== 'element' || assembly.containedIn !== node.containedIn)
+            delete node.partOf
+        }
+        if (node.hostedBy && !internalIds.has(node.hostedBy.hostId)) {
+          const host = getDestination?.(node.hostedBy.hostId)
+          if (host?.type !== 'element' || host.containedIn !== node.containedIn)
+            delete node.hostedBy
+        }
+        node.parentId = node.hostedBy?.hostId ?? node.partOf?.assemblyId ?? node.containedIn
+      }
+  }
   if (!root) {
     throw new Error('cloneNodesInto: root node missing after clone')
   }

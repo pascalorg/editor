@@ -12,7 +12,6 @@ import {
   type OpeningSpan,
   openingHostFacing,
   readFloorplanContext,
-  useScene,
   type WallNode,
   type WindowNode,
 } from '@pascal-app/core'
@@ -109,7 +108,7 @@ export function buildOpeningPlacementDimensions(
       length: wallLength,
       height: resolveWallOpeningCeiling(
         wall,
-        useScene.getState().nodes,
+        ctx.sceneNodes ?? {},
         wallLength > 1e-4 ? Math.max(0, Math.min(1, opening.position[0] / wallLength)) : 0.5,
       ),
     },

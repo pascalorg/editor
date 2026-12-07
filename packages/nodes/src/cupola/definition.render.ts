@@ -2,8 +2,10 @@ import {
   CUPOLA_LOUVERS_DEFAULT,
   CupolaNode as CupolaNodeSchema,
   cupolaSlots,
+  storedPlacementFrame,
 } from '@pascal-app/core'
 import type { NodeRenderDefinition } from '../definition-contributions'
+import { staticBatchable } from '../shared/node-batch/batchable'
 import { buildCupolaFloorplan } from './floorplan'
 import { CupolaNode } from './schema'
 
@@ -13,6 +15,7 @@ export const cupolaRenderDefinition: NodeRenderDefinition<typeof CupolaNode> & {
     extensions: { 'pascal:viewer': { family: 'roofs' } },
     schemaVersion: 4,
     schema: CupolaNode,
+    frame: storedPlacementFrame,
     category: 'structure',
     surfaceRole: 'roof',
     defaults: () => {
@@ -33,6 +36,7 @@ export const cupolaRenderDefinition: NodeRenderDefinition<typeof CupolaNode> & {
       // slope — no `buildCut`, just the dirty cascade so the parent roof's
       // merged shell rebuilds when the cupola moves / resizes.
       roofAccessory: {},
+      batchable: staticBatchable,
     },
     rendersChildren: false,
     renderer: {

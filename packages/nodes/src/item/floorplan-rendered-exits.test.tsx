@@ -419,8 +419,7 @@ for (const childKind of ['item', 'procedural-item'] as const) {
   test(`pitched named retention renders and commits ${childKind}`, async () => {
     const { child, host, level } = fixture('named', childKind, true)
     const nodes = useScene.getState().nodes
-    const generated = nodes[host.id] as ProceduralItemNode
-    generated.recipe = structuredClone(generated.recipe)
+    const generated = structuredClone(nodes[host.id]) as ProceduralItemNode
     generated.recipe.surfaces[0]!.rotation = [0.2, 0.4, 0]
     if (child.type === 'procedural-item') {
       child.recipe = structuredClone(child.recipe)
@@ -432,7 +431,7 @@ for (const childKind of ['item', 'procedural-item'] as const) {
         slot: 'body',
       })
     }
-    useScene.setState({ nodes: { ...nodes, [child.id]: child } })
+    useScene.setState({ nodes: { ...nodes, [generated.id]: generated, [child.id]: child } })
     const attachments = structuredClone(generated.attachments)
     const renderer = await create(<RenderedScene levelId={level.id} />)
     try {
@@ -741,24 +740,8 @@ for (const mounting of ['wall', 'roof', 'ceiling'] as const)
       const actual = sceneRegistry.nodes
         .get(level.id)!
         .worldToLocal(new Vector3().setFromMatrixPosition(worldMatrix(child.id)))
-      if (mounting === 'roof') {
-        // Production plan rendering uses stored roof-face Z, not the wall-side thickness offset.
-        const { getRoofWallFaceFrame, roofFacePointToSegment } = await import('@pascal-app/core')
-        const face = getRoofWallFaceFrame(segment, mounted.roofFace!)
-        const local = roofFacePointToSegment(segment, mounted.roofFace!, mounted.position)
-        const expected = transformPoint(
-          frame(roof.position, [0, roof.rotation, 0]),
-          transformPoint(
-            frame(segment.position, [0, segment.rotation, 0]),
-            transformPoint(frame(local, [0, face.yaw + mounted.rotation[1], 0]), child.position),
-          ),
-        )
-        expect(center[0]).toBeCloseTo(expected[0])
-        expect(center[1]).toBeCloseTo(expected[2])
-      } else {
-        expect(center[0]).toBeCloseTo(actual.x)
-        expect(center[1]).toBeCloseTo(actual.z)
-      }
+      expect(center[0]).toBeCloseTo(actual.x)
+      expect(center[1]).toBeCloseTo(actual.z)
       const beforeDrag = worldMatrix(child.id)
       await moving(child)
       await pointer('pointermove', center)

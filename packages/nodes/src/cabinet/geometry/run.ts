@@ -1,6 +1,6 @@
 import type { CabinetModuleNode, CabinetNode, GeometryContext } from '@pascal-app/core'
-import type { ColorPreset, RenderShading } from '@pascal-app/viewer'
-import { Group, Mesh } from 'three'
+import { Group } from 'three'
+import { GeometryMesh as Mesh } from '../../shared/geometry-draft'
 import { getCabinetCountertopLayout } from '../countertop-layout'
 import { getRunSpans } from '../run-layout'
 import { buildFrontGeometry } from './fronts'
@@ -16,16 +16,12 @@ export function getRunModules(ctx?: GeometryContext): CabinetModuleNode[] {
 export function buildCabinetRunGeometry(
   node: CabinetNode,
   ctx: GeometryContext | undefined,
-  shading: RenderShading,
-  textures: boolean,
-  colorPreset: ColorPreset,
-  sceneTheme: string | undefined,
 ): Group | null {
   const modules = getRunModules(ctx)
   if (modules.length === 0) return null
 
   const group = new Group()
-  const materials = getCabinetSlotMaterials(node, ctx, shading, textures, colorPreset, sceneTheme)
+  const materials = getCabinetSlotMaterials(node)
   const plinth = node.showPlinth ? node.plinthHeight : 0
   // Toe-kicks follow the floor footprint, regardless of countertop or tall-unit height.
   const floorSpans = getRunSpans(

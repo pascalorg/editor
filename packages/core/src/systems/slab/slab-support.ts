@@ -7,6 +7,7 @@ import {
   scopeSlabPolygonContext,
 } from '../../lib/slab-polygon'
 import { levelBaseElevationAt } from '../../lib/terrain-support-query'
+import { queryNodes } from '../../runtime/node-queries'
 import type { AnyNode, SeparatorNode, SlabNode, WallNode, ZoneNode } from '../../schema'
 import { getWallCurveFrameAt, isCurvedWall } from '../wall/wall-curve'
 import { DEFAULT_WALL_HEIGHT, DEFAULT_WALL_THICKNESS } from '../wall/wall-footprint'
@@ -114,35 +115,24 @@ export function getSlabElevationUpperBound(
  * Point-in-polygon test using ray casting algorithm.
  */
 export function pointInPolygon(px: number, pz: number, polygon: Array<[number, number]>): boolean {
-  let inside = false
   const n = polygon.length
-  for (let i = 0, j = n - 1; i < n; j = i++) {
-    const xi = polygon[i]![0],
-      zi = polygon[i]![1]
-    const xj = polygon[j]![0],
-      zj = polygon[j]![1]
+  if (n < 3) return false
+  let inside = false
+  let prev = polygon[n - 1]!
+  let xj = prev[0]
+  let zj = prev[1]
+  for (let i = 0; i < n; i++) {
+    const curr = polygon[i]!
+    const xi = curr[0]
+    const zi = curr[1]
 
     if (zi > pz !== zj > pz && px < ((xj - xi) * (pz - zi)) / (zj - zi) + xi) {
       inside = !inside
     }
+    xj = xi
+    zj = zi
   }
   return inside
-}
-
-function pointSegmentDistance(
-  px: number,
-  pz: number,
-  ax: number,
-  az: number,
-  bx: number,
-  bz: number,
-): number {
-  const dx = bx - ax
-  const dz = bz - az
-  const lengthSquared = dx * dx + dz * dz
-  if (lengthSquared < 1e-18) return Math.hypot(px - ax, pz - az)
-  const t = Math.max(0, Math.min(1, ((px - ax) * dx + (pz - az) * dz) / lengthSquared))
-  return Math.hypot(px - (ax + dx * t), pz - (az + dz * t))
 }
 
 // Ray-cast pointInPolygon is unreliable for points exactly on the polygon
@@ -152,6 +142,7 @@ function pointSegmentDistance(
 // edge (the common case — auto-slab polygons derive from wall centerlines)
 // classify identically on every side of the slab.
 const ON_BOUNDARY_EPSILON = 1e-4
+const ON_BOUNDARY_EPSILON_SQ = ON_BOUNDARY_EPSILON * ON_BOUNDARY_EPSILON
 
 export function pointOnPolygonBoundary(
   px: number,
@@ -159,10 +150,41 @@ export function pointOnPolygonBoundary(
   polygon: Array<[number, number]>,
 ): boolean {
   const n = polygon.length
+  if (n === 0) return false
+  let prev = polygon[n - 1]!
+  let ax = prev[0]
+  let az = prev[1]
   for (let i = 0; i < n; i++) {
-    const [ax, az] = polygon[i]!
-    const [bx, bz] = polygon[(i + 1) % n]!
-    if (pointSegmentDistance(px, pz, ax, az, bx, bz) <= ON_BOUNDARY_EPSILON) return true
+    const curr = polygon[i]!
+    const bx = curr[0]
+    const bz = curr[1]
+    const minX = ax < bx ? ax : bx
+    const maxX = ax > bx ? ax : bx
+    if (px >= minX - ON_BOUNDARY_EPSILON && px <= maxX + ON_BOUNDARY_EPSILON) {
+      const minZ = az < bz ? az : bz
+      const maxZ = az > bz ? az : bz
+      if (pz >= minZ - ON_BOUNDARY_EPSILON && pz <= maxZ + ON_BOUNDARY_EPSILON) {
+        const dx = bx - ax
+        const dz = bz - az
+        const lenSq = dx * dx + dz * dz
+        let distSq: number
+        if (lenSq < 1e-18) {
+          const ex = px - ax
+          const ez = pz - az
+          distSq = ex * ex + ez * ez
+        } else {
+          let t = ((px - ax) * dx + (pz - az) * dz) / lenSq
+          if (t < 0) t = 0
+          else if (t > 1) t = 1
+          const ex = px - (ax + dx * t)
+          const ez = pz - (az + dz * t)
+          distSq = ex * ex + ez * ez
+        }
+        if (distSq <= ON_BOUNDARY_EPSILON_SQ) return true
+      }
+    }
+    ax = bx
+    az = bz
   }
   return false
 }
@@ -219,6 +241,23 @@ function subtractIntervals(base: LengthInterval[], cut: LengthInterval[]): Lengt
  * each sub-interval is classified by its midpoint, so no test point ever
  * sits on a crossing.
  */
+function ringBounds(polygon: Array<[number, number]>): SupportBounds {
+  let minX = Number.POSITIVE_INFINITY
+  let minZ = Number.POSITIVE_INFINITY
+  let maxX = Number.NEGATIVE_INFINITY
+  let maxZ = Number.NEGATIVE_INFINITY
+  for (let i = 0; i < polygon.length; i++) {
+    const p = polygon[i]!
+    const x = p[0]
+    const z = p[1]
+    if (x < minX) minX = x
+    if (x > maxX) maxX = x
+    if (z < minZ) minZ = z
+    if (z > maxZ) maxZ = z
+  }
+  return { minX, minZ, maxX, maxZ }
+}
+
 function segmentInsideIntervals(
   ax: number,
   az: number,
@@ -226,26 +265,59 @@ function segmentInsideIntervals(
   bz: number,
   polygon: Array<[number, number]>,
   includeBoundary: boolean,
+  bounds?: SupportBounds,
 ): LengthInterval[] {
   const dx = bx - ax
   const dz = bz - az
-  const length = Math.hypot(dx, dz)
-  if (length < 1e-9) return []
+  if (dx * dx + dz * dz < 1e-18) return []
+
+  const segMinX = (ax < bx ? ax : bx) - ON_BOUNDARY_EPSILON
+  const segMaxX = (ax > bx ? ax : bx) + ON_BOUNDARY_EPSILON
+  const segMinZ = (az < bz ? az : bz) - ON_BOUNDARY_EPSILON
+  const segMaxZ = (az > bz ? az : bz) + ON_BOUNDARY_EPSILON
+  if (
+    bounds &&
+    (segMaxX < bounds.minX ||
+      segMinX > bounds.maxX ||
+      segMaxZ < bounds.minZ ||
+      segMinZ > bounds.maxZ)
+  ) {
+    return []
+  }
 
   const ts = [0, 1]
   const n = polygon.length
+  if (n < 3) return []
+  let prev = polygon[n - 1]!
+  let px = prev[0]
+  let pz = prev[1]
   for (let i = 0; i < n; i++) {
-    const [px, pz] = polygon[i]!
-    const [qx, qz] = polygon[(i + 1) % n]!
-    const ex = qx - px
-    const ez = qz - pz
-    const denom = dx * ez - dz * ex
-    if (Math.abs(denom) < 1e-12) continue // parallel/collinear — nothing to split at
-    const t = ((px - ax) * ez - (pz - az) * ex) / denom
-    const s = ((px - ax) * dz - (pz - az) * dx) / denom
-    if (t > 0 && t < 1 && s >= -1e-9 && s <= 1 + 1e-9) ts.push(t)
+    const curr = polygon[i]!
+    const qx = curr[0]
+    const qz = curr[1]
+    if (
+      !(
+        (px < segMinX && qx < segMinX) ||
+        (px > segMaxX && qx > segMaxX) ||
+        (pz < segMinZ && qz < segMinZ) ||
+        (pz > segMaxZ && qz > segMaxZ)
+      )
+    ) {
+      const ex = qx - px
+      const ez = qz - pz
+      const denom = dx * ez - dz * ex
+      if (Math.abs(denom) >= 1e-12) {
+        const t = ((px - ax) * ez - (pz - az) * ex) / denom
+        if (t > 0 && t < 1) {
+          const s = ((px - ax) * dz - (pz - az) * dx) / denom
+          if (s >= -1e-9 && s <= 1 + 1e-9) ts.push(t)
+        }
+      }
+    }
+    px = qx
+    pz = qz
   }
-  ts.sort((a, b) => a - b)
+  if (ts.length > 2) ts.sort((a, b) => a - b)
 
   const inside: LengthInterval[] = []
   for (let i = 1; i < ts.length; i++) {
@@ -283,7 +355,9 @@ function polylineInsideIntervals(
   points: Array<{ x: number; y: number }>,
   polygon: Array<[number, number]>,
   includeBoundary = true,
+  cachedBounds?: SupportBounds,
 ): LengthInterval[] {
+  const bounds = cachedBounds ?? (polygon.length >= 3 ? ringBounds(polygon) : undefined)
   const intervals: LengthInterval[] = []
   let offset = 0
   for (let i = 1; i < points.length; i++) {
@@ -291,7 +365,15 @@ function polylineInsideIntervals(
     const b = points[i]!
     const segmentLength = Math.hypot(b.x - a.x, b.y - a.y)
     if (segmentLength < 1e-9) continue
-    for (const [t0, t1] of segmentInsideIntervals(a.x, a.y, b.x, b.y, polygon, includeBoundary)) {
+    for (const [t0, t1] of segmentInsideIntervals(
+      a.x,
+      a.y,
+      b.x,
+      b.y,
+      polygon,
+      includeBoundary,
+      bounds,
+    )) {
       intervals.push([offset + t0 * segmentLength, offset + t1 * segmentLength])
     }
     offset += segmentLength
@@ -586,12 +668,39 @@ let polygonMemo = new Map<string, MultiPolygon>()
 let supportSlabs: SlabNode[] = []
 let preparedPolygons: ReturnType<typeof prepareSlabPolygonContext>
 
+const basePlatePolygonCache = new WeakMap<SlabNode, MultiPolygon>()
+
+function isDeeplyFrozenSlabGeometry(slab: SlabNode): boolean {
+  if (!Object.isFrozen(slab) || !Object.isFrozen(slab.polygon)) return false
+  for (let i = 0; i < slab.polygon.length; i++) {
+    if (!Object.isFrozen(slab.polygon[i])) return false
+  }
+  if (slab.holes) {
+    if (!Object.isFrozen(slab.holes)) return false
+    for (let h = 0; h < slab.holes.length; h++) {
+      const hole = slab.holes[h]!
+      if (!Object.isFrozen(hole)) return false
+      for (let i = 0; i < hole.length; i++) {
+        if (!Object.isFrozen(hole[i])) return false
+      }
+    }
+  }
+  return true
+}
+
 function renderedSlabPolygon(
   slab: SlabNode,
   slabs: readonly SlabNode[],
   levelWalls: WallNode[],
   nodes?: Readonly<Record<string, AnyNode>>,
 ): MultiPolygon {
+  if (slab.plateRole === 'base') {
+    const cachedBase = basePlatePolygonCache.get(slab)
+    if (cachedBase) return cachedBase
+    const result: MultiPolygon = [{ outer: slab.polygon, holes: slab.holes ?? [] }]
+    if (isDeeplyFrozenSlabGeometry(slab)) basePlatePolygonCache.set(slab, result)
+    return result
+  }
   if (polygonMemoSlabs !== slabs || polygonMemoWalls !== levelWalls || polygonMemoNodes !== nodes) {
     polygonMemoSlabs = slabs
     polygonMemoWalls = levelWalls
@@ -663,11 +772,6 @@ function renderedSlabPolygon(
   }
   const cached = polygonMemo.get(slab.id)
   if (cached) return cached
-  if (slab.plateRole === 'base') {
-    const polygon = [{ outer: slab.polygon, holes: slab.holes ?? [] }]
-    polygonMemo.set(slab.id, polygon)
-    return polygon
-  }
   // Keep the pre-plate face/seam election. Full wall coverage belongs to rendering.
   const polygons = supportSlabs
     .filter((source) => source.id === slab.id)
@@ -700,12 +804,49 @@ type RoomFaceBases = Record<'a' | 'b', Array<WallSlabSupportSegment & { thicknes
 type SupportMemo = {
   slabs: readonly SlabNode[]
   nodes: Readonly<Record<string, AnyNode>> | undefined
+  hasBasePlate: boolean
   results: Map<string, WallSlabSupport>
   terrainResults?: { revision: object; results: Map<string, WallSlabSupport> }
   baseAt?: (x: number, z: number) => number
   roomBases?: Map<string, RoomFaceBases>
+  wallByEndpoints?: Map<string, WallNode[]>
 }
 const supportMemo = new WeakMap<WallNode[], SupportMemo>()
+
+function wallEndpointKey(start: [number, number], end: [number, number]): string {
+  return `${start[0]},${start[1]},${end[0]},${end[1]}`
+}
+
+function findWallByEndpoints(
+  memo: SupportMemo,
+  levelWalls: readonly WallNode[],
+  start: [number, number],
+  end: [number, number],
+  matchCurveAndJustification?: {
+    curveOffset: number
+    justification: WallJustification | undefined
+  },
+): WallNode | undefined {
+  let index = memo.wallByEndpoints
+  if (!index) {
+    index = new Map()
+    for (const wall of levelWalls) {
+      const k = wallEndpointKey(wall.start, wall.end)
+      const list = index.get(k)
+      if (list) list.push(wall)
+      else index.set(k, [wall])
+    }
+    memo.wallByEndpoints = index
+  }
+  const matches = index.get(wallEndpointKey(start, end))
+  if (!matches) return undefined
+  if (!matchCurveAndJustification) return matches[0]
+  return matches.find(
+    (candidate) =>
+      (candidate.curveOffset ?? 0) === matchCurveAndJustification.curveOffset &&
+      candidate.justification === matchCurveAndJustification.justification,
+  )
+}
 
 function roomFaceBases(
   slabs: readonly SlabNode[],
@@ -718,7 +859,7 @@ function roomFaceBases(
   memo.roomBases = result
   if (!nodes || !walls.length) return result
   const levels = new Set(walls.map((wall) => wall.parentId))
-  const zones = Object.values(nodes).filter(
+  const zones = queryNodes<ZoneNode>(nodes, { type: 'zone' }).filter(
     (node): node is ZoneNode =>
       node.type === 'zone' &&
       node.spaceRole === 'room' &&
@@ -726,9 +867,11 @@ function roomFaceBases(
       levels.has(node.parentId),
   )
   if (!zones.length) return result
-  const separators = Object.values(nodes).filter(
+  const separators = queryNodes<SeparatorNode>(nodes, { type: 'separator' }).filter(
     (node): node is SeparatorNode => node.type === 'separator' && levels.has(node.parentId),
   )
+  const wallById = new Map<string, WallNode>()
+  for (const wall of walls) wallById.set(wall.id, wall)
   const exactZones = new Map(
     [...zones]
       .sort((a, b) => b.id.localeCompare(a.id))
@@ -771,7 +914,7 @@ function roomFaceBases(
       : undefined
     if (elevation === undefined || zone.hasFloor === false) continue
     for (const span of room.spans) {
-      const wall = walls.find((wall) => wall.id === span.boundaryId)
+      const wall = wallById.get(span.boundaryId)
       if (!wall) continue
       // Topology stations are chord parameters; support profiles use arc parameters.
       const station = (t: number) => {
@@ -819,7 +962,13 @@ export function computeWallSlabSupport(
 ): WallSlabSupport {
   let memo = supportMemo.get(levelWalls)
   if (!memo || memo.slabs !== slabs || memo.nodes !== nodes || memo.baseAt !== baseAt) {
-    memo = { slabs, nodes, baseAt, results: new Map() }
+    memo = {
+      slabs,
+      nodes,
+      hasBasePlate: slabs.some((slab) => slab.plateRole === 'base'),
+      baseAt,
+      results: new Map(),
+    }
     supportMemo.set(levelWalls, memo)
   }
   const key = JSON.stringify([
@@ -850,14 +999,8 @@ export function computeWallSlabSupport(
     nodes,
   )
   const groundWall =
-    preferredSlabId === 'ground' && nodes && slabs.some((slab) => slab.plateRole === 'base')
-      ? levelWalls.find(
-          (wall) =>
-            wall.start[0] === wallLike.start[0] &&
-            wall.start[1] === wallLike.start[1] &&
-            wall.end[0] === wallLike.end[0] &&
-            wall.end[1] === wallLike.end[1],
-        )
+    preferredSlabId === 'ground' && nodes && memo.hasBasePlate
+      ? findWallByEndpoints(memo, levelWalls, wallLike.start, wallLike.end)
       : undefined
   const offset =
     (wallLike.supportOffset ?? 0) + (groundWall ? floorConstructionLift(nodes!, groundWall) : 0)
@@ -872,15 +1015,9 @@ export function computeWallSlabSupport(
         ...(run.endElevation === undefined ? {} : { endElevation: run.endElevation + offset }),
       }))
     const baseSegments = ground ? [{ start: 0, end: 1, elevation }] : shift(raw.baseSegments)
-    const wall = levelWalls.find(
-      (wall) =>
-        wall.start[0] === wallLike.start[0] &&
-        wall.start[1] === wallLike.start[1] &&
-        wall.end[0] === wallLike.end[0] &&
-        wall.end[1] === wallLike.end[1],
-    )
+    const wall = findWallByEndpoints(memo, levelWalls, wallLike.start, wallLike.end)
     const rooms =
-      wall && slabs.some((slab) => slab.plateRole === 'base')
+      wall && memo.hasBasePlate
         ? roomFaceBases(slabs, levelWalls, nodes, memo).get(wall.id)
         : undefined
     const datum = (face: 'a' | 'b') =>
@@ -914,7 +1051,9 @@ export function computeWallSlabSupport(
 }
 
 type SupportBounds = { minX: number; minZ: number; maxX: number; maxZ: number }
+type PartBounds = { outer: SupportBounds; holes: SupportBounds[] }
 const supportBounds = new WeakMap<MultiPolygon, SupportBounds>()
+const multiPolygonPartBounds = new WeakMap<MultiPolygon, PartBounds[]>()
 function polygonBounds(polygon: MultiPolygon): SupportBounds {
   const cached = supportBounds.get(polygon)
   if (cached) return cached
@@ -928,6 +1067,16 @@ function polygonBounds(polygon: MultiPolygon): SupportBounds {
     }
   supportBounds.set(polygon, bounds)
   return bounds
+}
+function polygonPartBounds(polygon: MultiPolygon): PartBounds[] {
+  const cached = multiPolygonPartBounds.get(polygon)
+  if (cached) return cached
+  const parts = polygon.map(({ outer, holes }) => ({
+    outer: ringBounds(outer),
+    holes: holes.map((hole) => ringBounds(hole)),
+  }))
+  multiPolygonPartBounds.set(polygon, parts)
+  return parts
 }
 
 /** A cap may run this far past the wall's faces and ends and still be its cap. */
@@ -971,20 +1120,14 @@ function footprintOnWallBody(
  * legacy default (a level deriving its first height has no plane yet).
  */
 function resolveWallTopAbove(
+  memo: SupportMemo,
   base: number,
   wallLike: WallOverlapInput,
   levelWalls: readonly WallNode[],
   nodes?: Readonly<Record<string, AnyNode>>,
 ): number {
   const height =
-    wallLike.height ??
-    levelWalls.find(
-      (wall) =>
-        wall.start[0] === wallLike.start[0] &&
-        wall.start[1] === wallLike.start[1] &&
-        wall.end[0] === wallLike.end[0] &&
-        wall.end[1] === wallLike.end[1],
-    )?.height
+    wallLike.height ?? findWallByEndpoints(memo, levelWalls, wallLike.start, wallLike.end)?.height
   if (height !== undefined) return base + height
   const level = nodes?.[levelWalls[0]?.parentId ?? '']
   return level?.type === 'level' && level.height !== undefined
@@ -1061,24 +1204,44 @@ function computeWallSlabSupportUncached(
       continue
 
     let supported = 0
+    const partBounds = polygonPartBounds(renderedPolygon)
     const perPolyline = polylines.map((line) => {
-      const intervals = mergeIntervals(
-        renderedPolygon.flatMap(({ outer, holes }) => {
-          let covered = polylineInsideIntervals(line, outer)
-          for (const hole of holes) {
-            if (hole.length >= 3)
-              covered = subtractIntervals(covered, polylineInsideIntervals(line, hole, false))
-          }
-          return covered
-        }),
-      )
+      const allCovered: LengthInterval[] = []
+      for (let p = 0; p < renderedPolygon.length; p++) {
+        const { outer, holes } = renderedPolygon[p]!
+        const pb = partBounds[p]!
+        if (
+          pb.outer.minX > band.maxX ||
+          pb.outer.maxX < band.minX ||
+          pb.outer.minZ > band.maxZ ||
+          pb.outer.maxZ < band.minZ
+        )
+          continue
+        let covered = polylineInsideIntervals(line, outer, true, pb.outer)
+        for (let h = 0; h < holes.length; h++) {
+          if (covered.length === 0) break
+          const hole = holes[h]!
+          if (hole.length < 3) continue
+          const hb = pb.holes[h]!
+          if (
+            hb.minX > band.maxX ||
+            hb.maxX < band.minX ||
+            hb.minZ > band.maxZ ||
+            hb.maxZ < band.minZ
+          )
+            continue
+          covered = subtractIntervals(covered, polylineInsideIntervals(line, hole, false, hb))
+        }
+        for (let c = 0; c < covered.length; c++) allCovered.push(covered[c]!)
+      }
+      const intervals = mergeIntervals(allCovered)
       supported = Math.max(supported, intervalsLength(intervals))
       return intervals
     })
     if (supported < minSupport) continue
 
     const elevation =
-      nodes && slabs.some((slab) => slab.plateRole === 'base')
+      nodes && memo.hasBasePlate
         ? liftedManualSlab(nodes, slab).elevation
         : (slab.elevation ?? 0.05)
     candidates.push({ slab, elevation, perPolyline, polygon: renderedPolygon })
@@ -1090,7 +1253,7 @@ function computeWallSlabSupportUncached(
   // elected cannot decide it. A floor or terrace reaching past the wall keeps
   // carrying it however short the wall, and an explicit host is the user's choice.
   const floor = Math.min(levelBase, ...candidates.map((candidate) => candidate.elevation))
-  const wallTop = resolveWallTopAbove(floor, wallLike, levelWalls, nodes)
+  const wallTop = resolveWallTopAbove(memo, floor, wallLike, levelWalls, nodes)
   const offsets = getWallFaceOffsets({
     ...wallLike,
     thickness: Math.max(wallLike.thickness ?? DEFAULT_WALL_THICKNESS, 0),
@@ -1291,15 +1454,10 @@ function computeWallSlabSupportUncached(
   const baseElevation = Math.min(...baseSegments.map((segment) => segment.elevation))
   let resolvedFaceDatum: WallSlabSupport['faceDatum'] | undefined
   const resolveFaceDatum = () => {
-    const wall = levelWalls.find(
-      (candidate) =>
-        candidate.start[0] === start[0] &&
-        candidate.start[1] === start[1] &&
-        candidate.end[0] === end[0] &&
-        candidate.end[1] === end[1] &&
-        (candidate.curveOffset ?? 0) === curveOffset &&
-        candidate.justification === wallLike.justification,
-    )
+    const wall = findWallByEndpoints(memo, levelWalls, start, end, {
+      curveOffset,
+      justification: wallLike.justification,
+    })
     const roomBases = wall ? roomFaceBases(slabs, levelWalls, nodes, memo).get(wall.id) : undefined
     if (roomBases)
       for (const face of ['a', 'b'] as const) {
@@ -1341,7 +1499,7 @@ function computeWallSlabSupportUncached(
           // A flush floor follows depressed terrain only when explicitly opted in.
           const count = Math.max(1, Math.ceil(((end - start) * wallLength) / 0.25))
           const ground =
-            !slabs.some((slab) => slab.plateRole === 'base') &&
+            !memo.hasBasePlate &&
             !room &&
             opposite &&
             (opposite.elevation - opposite.thickness > 1e-4 || opposite.elevation < -1e-4)
@@ -1377,7 +1535,7 @@ function computeWallSlabSupportUncached(
               result,
               start,
               end,
-              slabs.some((slab) => slab.plateRole === 'base')
+              memo.hasBasePlate
                 ? (room?.elevation ?? elected.elevation)
                 : Math.min(room?.elevation ?? elected.elevation, elected.elevation),
             )

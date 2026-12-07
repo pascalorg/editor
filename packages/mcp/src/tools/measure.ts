@@ -1,4 +1,5 @@
 import type { McpServer } from '@modelcontextprotocol/server'
+import { worldPoses } from '@pascal-app/core'
 import type { AnyNode, AnyNodeId } from '@pascal-app/core/schema'
 import { z } from 'zod'
 import type { SceneOperations } from '../operations'
@@ -85,9 +86,10 @@ export function registerMeasure(server: McpServer, bridge: SceneOperations): voi
       }
 
       const nodes = bridge.getNodes()
+      const poses = worldPoses(nodes)
       const pointOf = (node: AnyNode) => {
         try {
-          const point = resolveNodeWorldPoint(node.id, nodes)
+          const point = resolveNodeWorldPoint(node.id, nodes, poses)
           if (point) return point
         } catch (err) {
           const reason = err instanceof Error ? err.message : String(err)

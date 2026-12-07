@@ -6,6 +6,7 @@ import {
   type WallNode as WallNodeType,
   wallSlots,
 } from '@pascal-app/core'
+import { wallFrame } from '@pascal-app/core/procedural-items'
 import type { NodeRenderDefinition } from '../definition-contributions'
 import { wallSeenFromOutside } from './exterior'
 import { buildWallFloorplan, computeWallFloorplanLevelData } from './floorplan'
@@ -22,6 +23,7 @@ export const wallRenderDefinition: NodeRenderDefinition<typeof WallNode> & { kin
   extensions: { 'pascal:viewer': { family: 'walls' } },
   schemaVersion: 10,
   schema: WallNode,
+  frame: wallFrame,
   category: 'structure',
   surfaceRole: 'wall',
   defaults: () => ({
@@ -102,11 +104,12 @@ export const wallRenderDefinition: NodeRenderDefinition<typeof WallNode> & { kin
     priority: 4,
   },
   measurement: {
-    features: (node) => wallMeasurementFeatures(node),
-    quickMeasure: (node) => wallQuickMeasurement(node),
-    match: (node, _ctx, point, maxDistance) =>
-      matchWallMeasurementFeature(node, point, maxDistance),
-    resolve: (node, _ctx, reference) => resolveWallMeasurementFeature(node, reference),
+    features: (node, ctx) => wallMeasurementFeatures(node, ctx.sceneNodes ?? {}),
+    quickMeasure: (node, ctx) => wallQuickMeasurement(node, ctx.sceneNodes ?? {}),
+    match: (node, ctx, point, maxDistance) =>
+      matchWallMeasurementFeature(node, point, maxDistance, ctx.sceneNodes ?? {}),
+    resolve: (node, ctx, reference) =>
+      resolveWallMeasurementFeature(node, reference, ctx.sceneNodes ?? {}),
   },
   // Stage C: floor-plan rendering. Precomputes the level miter graph once
   // per render pass, then the builder reads its own junctions by wall id.

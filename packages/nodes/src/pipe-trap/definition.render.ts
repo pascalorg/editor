@@ -1,4 +1,6 @@
+import { storedPlacementFrame } from '@pascal-app/core'
 import type { NodeRenderDefinition } from '../definition-contributions'
+import { staticBatchable } from '../shared/node-batch/batchable'
 import { buildPipeTrapFloorplan } from './floorplan'
 import { buildPipeTrapGeometry } from './geometry'
 import { getPipeTrapPorts } from './ports'
@@ -11,6 +13,7 @@ export const pipeTrapRenderDefinition: NodeRenderDefinition<typeof PipeTrapNode>
   extensions: { 'pascal:viewer': { family: 'plumbing' } },
   schemaVersion: 1,
   schema: PipeTrapNode,
+  frame: storedPlacementFrame,
   category: 'utility',
   distributionRole: 'fitting',
   portConnectivityFollow: false,
@@ -28,6 +31,7 @@ export const pipeTrapRenderDefinition: NodeRenderDefinition<typeof PipeTrapNode>
     armLengthM: 0,
   }),
   capabilities: {
+    batchable: staticBatchable,
     selectable: { hitVolume: 'bbox' },
     movable: { axes: ['x', 'y', 'z'], gridSnap: true, portSnap: { systems: ['waste'] } },
     rotatable: { axes: ['y'], snapAngles: [Math.PI / 4] },

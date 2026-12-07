@@ -1,12 +1,10 @@
 import {
   type AnyNodeId,
   getEffectiveNode,
-  getWallBodyCenterOffset,
-  getWallLocalFaceZ,
+  getWallMountedItemZ,
   type ItemNode,
   sceneRegistry,
   useScene,
-  type WallNode,
 } from '@pascal-app/core'
 import { useFrame } from '@react-three/fiber'
 import { useEffect } from 'react'
@@ -18,7 +16,8 @@ import { initializeObjectCutInvalidation } from './object-cut-invalidation'
 // ============================================================================
 
 /**
- * Per-frame wall-side offset for items mounted to wall faces. The slab-
+ * Per-frame wall depth for items mounted on a wall or a wall face
+ * (`getWallMountedItemZ`, which core's item frame shares). The slab-
  * elevation lift for floor items lives in the generic
  * `<FloorElevationSystem>` and runs at priority 1 — it has already
  * landed `mesh.position.y` by the time this system clears the dirty
@@ -26,12 +25,12 @@ import { initializeObjectCutInvalidation } from './object-cut-invalidation'
  */
 export const ItemSystem = () => {
   useEffect(initializeObjectCutInvalidation, [])
-  const dirtyNodes = useScene((state) => state.dirtyNodes)
   const clearDirty = useScene((state) => state.clearDirty)
 
   useFrame(() => {
+    const dirtyNodes = useScene.getState().dirtyNodes
     if (dirtyNodes.size === 0) return
-    const nodes = useScene.getState().nodes
+    const nodes = useScene.document.view().nodes
 
     dirtyNodes.forEach((id) => {
       const node = nodes[id]
@@ -42,29 +41,8 @@ export const ItemSystem = () => {
       if (!mesh) return
 
       const host = item.parentId ? nodes[item.parentId as AnyNodeId] : undefined
-      if (item.asset.attachTo === 'wall' && host?.type === 'wall') {
-        mesh.position.z = item.position[2] + getWallBodyCenterOffset(getEffectiveNode(host))
-      }
-
-      if (item.asset.attachTo === 'wall-side') {
-        // Wall-attached item: offset Z by half the host wall's thickness.
-        // Roof-segment wall faces share the convention — the face frame's
-        // z = 0 is the wall mid-plane, so the same push lands the item on
-        // the outer surface.
-        const parent = item.parentId ? nodes[item.parentId as AnyNodeId] : undefined
-        const thickness =
-          parent?.type === 'wall'
-            ? ((parent as WallNode).thickness ?? 0.1)
-            : parent?.type === 'roof-segment'
-              ? (parent.wallThickness ?? 0.1)
-              : undefined
-        if (thickness !== undefined) {
-          mesh.position.z = getWallLocalFaceZ(
-            parent?.type === 'wall' ? getEffectiveNode(parent) : { thickness },
-            item.side === 'front' ? 'a' : 'b',
-          )
-        }
-      }
+      const z = getWallMountedItemZ(item, host?.type === 'wall' ? getEffectiveNode(host) : host)
+      if (z !== null) mesh.position.z = z
 
       // Hold the mark until the model settles (loaded, terminally failed, or
       // never expected — see ItemRenderer.markSettled). Registration alone

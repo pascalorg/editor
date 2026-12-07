@@ -202,7 +202,7 @@ test('ceiling parameter changes keep the top flush, yaw intact and floor lift di
     const during = new Box3().setFromObject(sceneRegistry.nodes.get(node.id)!)
     expect(during.max.y).toBeCloseTo(before.max.y)
     expect(during.min.y).toBeCloseTo(before.min.y - 0.237)
-    expect(useScene.getState().nodes[node.id as AnyNodeId]).toBe(node)
+    expect(useScene.getState().nodes[node.id as AnyNodeId]).toEqual(node)
     const committed = snapParameters(node.recipe, patch.parameters!)
     useScene.temporal.getState().clear()
     height.commit!(node, patch, api)
@@ -217,6 +217,10 @@ test('ceiling parameter changes keep the top flush, yaw intact and floor lift di
     )
     useScene.temporal.getState().undo()
     expect(useScene.getState().nodes[node.id as AnyNodeId]).toEqual(node)
+    await renderer.update(
+      scene(useScene.getState().nodes[node.id as AnyNodeId] as unknown as ProceduralItemNode),
+    )
+    await renderer.advanceFrames(1, 1 / 60)
     expect(sceneRegistry.nodes.get(node.id)!.rotation.y).toBeCloseTo(0.7)
     expect(useScene.getState().dirtyNodes.has(node.id as AnyNodeId)).toBe(false)
   } finally {

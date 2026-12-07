@@ -42,6 +42,13 @@ let reconcilePasses = 0
 let savedWindow: PropertyDescriptor | undefined
 let savedRaf: typeof requestAnimationFrame
 let savedCancelRaf: typeof cancelAnimationFrame
+let frameId = 0
+const frames = new Map<number, FrameRequestCallback>()
+function advanceFrame() {
+  const callbacks = [...frames.values()]
+  frames.clear()
+  for (const callback of callbacks) callback(0)
+}
 
 function nodesOfType(type: AnyNode['type']) {
   return Object.values(useScene.getState().nodes).filter((node) => node.type === type)
@@ -56,8 +63,9 @@ beforeEach(() => {
   savedRaf = globalThis.requestAnimationFrame
   savedCancelRaf = globalThis.cancelAnimationFrame
   globalThis.window = new EventTarget() as Window & typeof globalThis
-  globalThis.requestAnimationFrame = () => 0
-  globalThis.cancelAnimationFrame = () => {}
+  frames.clear()
+  globalThis.requestAnimationFrame = (callback) => frames.set(++frameId, callback) && frameId
+  globalThis.cancelAnimationFrame = (id) => frames.delete(id)
 
   useScene.setState({
     nodes: { [LEVEL_ID]: LevelNode.parse({ id: LEVEL_ID, level: 0, height: 3, children: [] }) },
@@ -122,13 +130,14 @@ async function armWall(id: AnyNodeId) {
   return renderer!
 }
 
-async function moveCursor(x: number) {
+async function moveCursor(x: number, advance = true) {
   await act(async () => {
     emitter.emit('grid:move', {
       position: [x, 0, 2],
       localPosition: [x, 0, 2],
       nativeEvent: {},
     } as never)
+    if (advance) advanceFrame()
   })
 }
 
@@ -749,4 +758,42 @@ describe('3D wall move', () => {
     }
     expect(getSceneHistoryPauseDepth()).toBe(0)
   })
+})
+
+test('wall pointer bursts publish one surface plan on the frame, with the last proposal', async () => {
+  const renderer = await armWall(DIVIDER_ID)
+  const zoneId = nodesOfType('zone')[0]!.id
+  const polygons: number[][][] = []
+  const stop = useLiveNodeOverrides.subscribe(({ overrides }, previous) => {
+    const polygon = overrides.get(zoneId)?.polygon as number[][] | undefined
+    if (polygon && polygon !== previous.overrides.get(zoneId)?.polygon) polygons.push(polygon)
+  })
+  try {
+    await moveCursor(2)
+    for (const x of [2.5, 3, 3.5]) await moveCursor(x, false)
+    expect(polygons).toHaveLength(0)
+    await act(async () => advanceFrame())
+    expect(polygons.map((polygon) => polygon.some(([x]) => x === 3.5))).toEqual([true])
+  } finally {
+    stop()
+    await act(async () => emitter.emit('tool:cancel'))
+    await renderer.unmount()
+  }
+})
+
+test('release before the preview frame commits the latest wall and leaves no deferred overrides', async () => {
+  const before = sceneNodes()
+  const renderer = await armWall(DIVIDER_ID)
+  try {
+    await moveCursor(2)
+    await moveCursor(2.5, false)
+    await act(async () => window.dispatchEvent(new Event('pointerup')))
+    await act(async () => advanceFrame())
+    expect((useScene.getState().nodes[DIVIDER_ID] as WallNode).start[0]).toBe(2.5)
+    expect(useLiveNodeOverrides.getState().overrides.size).toBe(0)
+    useScene.temporal.getState().undo()
+    expect(sceneNodes()).toEqual(before)
+  } finally {
+    await renderer.unmount()
+  }
 })

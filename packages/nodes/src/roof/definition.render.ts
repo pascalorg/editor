@@ -4,6 +4,7 @@ import {
   type RoofNode as RoofNodeType,
   type RoofSegmentNode,
   roofFaceShapes,
+  storedPlacementFrame,
 } from '@pascal-app/core'
 import type { NodeRenderDefinition } from '../definition-contributions'
 import { buildRoofFloorplan } from './floorplan'
@@ -16,6 +17,7 @@ export const roofRenderDefinition: NodeRenderDefinition<typeof RoofNode> & { kin
   extensions: { 'pascal:viewer': { family: 'roofs' } },
   schemaVersion: 4,
   schema: RoofNode,
+  frame: storedPlacementFrame,
   category: 'structure',
   surfaceRole: 'roof',
   defaults: () => {
@@ -24,6 +26,7 @@ export const roofRenderDefinition: NodeRenderDefinition<typeof RoofNode> & { kin
     return rest
   },
   capabilities: {
+    batchable: { scope: 'level' },
     exterior: true,
     reveal: {
       phase: 'roof',

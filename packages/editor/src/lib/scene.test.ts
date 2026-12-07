@@ -1,8 +1,8 @@
 import { beforeEach, describe, expect, test } from 'bun:test'
-import { useScene } from '@pascal-app/core'
+import { acquireSceneReadOnlyLease, useScene } from '@pascal-app/core'
 import { useViewer } from '@pascal-app/viewer'
 import useEditor from '../store/use-editor'
-import { syncEditorSelectionFromCurrentScene } from './scene'
+import { applySceneGraphToEditorChunked, syncEditorSelectionFromCurrentScene } from './scene'
 
 const building = {
   children: ['level_scene-root'],
@@ -85,3 +85,21 @@ describe('scene selection synchronization', () => {
     expect(useEditor.getState().phase).toBe('building')
   })
 })
+
+for (const serialized of [false, true]) {
+  test(`an unusable graph creates the default scene while editing stays locked (serialized=${serialized})`, async () => {
+    const previous = useScene.getState()
+    const release = acquireSceneReadOnlyLease()
+    try {
+      const graph = { nodes: { [building.id]: building }, rootNodeIds: [] }
+      await applySceneGraphToEditorChunked(serialized ? JSON.stringify(graph) : graph)
+      expect(useScene.getState().readOnly).toBe(true)
+      expect(useScene.document.query({ type: 'site' })).toHaveLength(1)
+      expect(useScene.document.get(building.id as never)).toBeUndefined()
+      expect(useScene.document.history.canUndo()).toBe(false)
+    } finally {
+      release()
+      useScene.setState(previous)
+    }
+  })
+}

@@ -1,0 +1,122 @@
+import { expect, test } from 'bun:test'
+import { emitter, sceneRegistry } from '@pascal-app/core'
+import type { PlainMeshPart } from '@pascal-app/core/geometry'
+import { BoxGeometry, Group, Matrix4, MeshStandardMaterial, Raycaster, Vector3 } from 'three'
+import { RenderCompiler } from '../engine/compiler/render-compiler'
+import { createNodeEventHandlers } from './use-node-events'
+
+const box = new BoxGeometry(1, 1, 1)
+const part: PlainMeshPart = {
+  partId: 'box',
+  materialSlot: 'body',
+  positions: box.attributes.position!.array as Float32Array,
+  normals: box.attributes.normal!.array as Float32Array,
+  indices: box.index!.array as Uint16Array,
+  bounds: [-0.5, -0.5, -0.5, 0.5, 0.5, 0.5],
+}
+
+test('a pointer over a compiled element reports its local point without materializing it', () => {
+  const revision = { epoch: 'test', sequence: 1 }
+  const compiler = new RenderCompiler(new Group())
+  compiler.connectRegistry(sceneRegistry)
+  compiler.expectRevision(revision)
+  compiler.root.position.set(5, 0, 0)
+  const material = new MeshStandardMaterial()
+  const received: { localPosition: number[] }[] = []
+  const listen = (payload: { localPosition: number[] }) => received.push(payload)
+  emitter.on('element:enter' as never, listen as never)
+  try {
+    compiler.apply({
+      revision,
+      upsert: [0, 1].map((row) => ({
+        key: `element_hover#${row}/body`,
+        address: `element_hover#${row}/body`,
+        nodeId: 'element_hover',
+        storeyId: 'level_hover',
+        part,
+        geometryHash: 'box',
+        material,
+        matrix: new Matrix4().makeTranslation(row * 2, 0, 0),
+      })),
+    })
+    const standIn = compiler.standIns.get('element_hover')!
+    standIn.position.set(1, 2, 3)
+    standIn.updateMatrix()
+    const handlers = createNodeEventHandlers(
+      { id: 'element_hover', type: 'element' } as never,
+      'element' as never,
+    )
+    const point = new Vector3(4, 4, 4)
+    handlers.onPointerEnter({ object: standIn, point, stopPropagation() {} } as never)
+    expect(standIn.children).toHaveLength(0)
+    standIn.updateMatrixWorld(true)
+    const expected = point.clone().applyMatrix4(standIn.matrixWorld.clone().invert())
+    expect(received[0]!.localPosition).toEqual(expected.toArray())
+  } finally {
+    emitter.off('element:enter' as never, listen as never)
+    compiler.clear()
+    material.dispose()
+  }
+})
+
+test('enter, move and leave on a picked placement refresh its frame without creating sibling proxies', () => {
+  const revision = { epoch: 'test', sequence: 1 }
+  const compiler = new RenderCompiler(new Group())
+  compiler.connectRegistry(sceneRegistry)
+  compiler.expectRevision(revision)
+  const material = new MeshStandardMaterial()
+  const received: { localPosition: number[]; subId?: string; object?: unknown }[] = []
+  const listen = (payload: (typeof received)[number]) => received.push(payload)
+  for (const suffix of ['enter', 'move', 'leave'])
+    emitter.on(`element:${suffix}` as never, listen as never)
+  try {
+    compiler.apply({
+      revision,
+      upsert: [0, 1, 2, 3, 4].map((row) => ({
+        key: `element_hover#${row}/body`,
+        address: `element_hover#${row}/body`,
+        nodeId: 'element_hover',
+        storeyId: 'level_hover',
+        part,
+        geometryHash: 'box',
+        material,
+        matrix: new Matrix4().makeTranslation(row * 2, 0, 0),
+      })),
+    })
+    const storey = compiler.storeys.get('level_hover')!
+    storey.matrixAutoUpdate = false
+    storey.matrix.makeTranslation(0, 3, 0)
+    const standIn = compiler.standIns.get('element_hover')!
+    const hit = compiler.pick(new Raycaster(new Vector3(4, 3, 5), new Vector3(0, 0, -1)))[0]!
+    expect(hit.object.parent).toBe(standIn)
+    expect(standIn.children).toHaveLength(1)
+    const handlers = createNodeEventHandlers(
+      { id: 'element_hover', type: 'element' } as never,
+      'element' as never,
+    )
+    for (const [index, handler] of [
+      handlers.onPointerEnter,
+      handlers.onPointerMove,
+      handlers.onPointerLeave,
+    ].entries()) {
+      compiler.root.position.x = 5 + index
+      storey.matrix.makeTranslation(0, 10 + index, 0)
+      compiler.syncStandIn('element_hover', false)
+      const point = new Vector3(9 + index, 10 + index, 0.5)
+      handler({ ...hit, point, stopPropagation() {} } as never)
+      expect(received.at(-1)).toMatchObject({
+        localPosition: [0, 0, 0.5],
+        subId: 'element_hover#2/body',
+        object: hit.object,
+      })
+      expect(standIn.children).toHaveLength(1)
+      expect([...compiler.identity.slots.values()].filter((slot) => slot.proxy)).toHaveLength(1)
+    }
+    expect(received).toHaveLength(3)
+  } finally {
+    for (const suffix of ['enter', 'move', 'leave'])
+      emitter.off(`element:${suffix}` as never, listen as never)
+    compiler.clear()
+    material.dispose()
+  }
+})

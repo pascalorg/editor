@@ -7,16 +7,19 @@ import { zoneQuickMeasurement } from '../zone/quick-measurement'
 
 describe('quick measurement reports', () => {
   test('reports the requested wall dimensions and gross face surface', () => {
-    const report = wallQuickMeasurement({
-      id: 'wall_a',
-      type: 'wall',
-      parentId: 'level_a',
-      start: [0, 0],
-      end: [4, 0],
-      height: 3,
-      thickness: 0.2,
-      children: [],
-    } as WallNode)
+    const report = wallQuickMeasurement(
+      {
+        id: 'wall_a',
+        type: 'wall',
+        parentId: 'level_a',
+        start: [0, 0],
+        end: [4, 0],
+        height: 3,
+        thickness: 0.2,
+        children: [],
+      } as WallNode,
+      {},
+    )
 
     expect(report.metrics.map((metric) => metric.key)).toEqual([
       'length',

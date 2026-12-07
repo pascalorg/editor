@@ -16,7 +16,7 @@ import {
   useEditor,
 } from '@pascal-app/editor'
 import { alignDrawPoint, clearDrawAlignment } from '@pascal-app/editor/distribution'
-import { useViewer } from '@pascal-app/viewer'
+import { prepareTranslucentPreview, usePreviewObject3D, useViewer } from '@pascal-app/viewer'
 import { Html } from '@react-three/drei'
 import { useEffect, useMemo, useRef, useState } from 'react'
 import { subscribeAccessorySnapping } from '../shared/accessory-snapping'
@@ -58,15 +58,9 @@ const HvacEquipmentTool = () => {
       }),
     [toolDefaults],
   )
-  const ghost = useMemo(() => {
+  const ghost = usePreviewObject3D(() => {
     const group = buildHvacEquipmentGeometry(previewNode)
-    group.traverse((child) => {
-      const mesh = child as { material?: { transparent: boolean; opacity: number } }
-      if (mesh.material) {
-        mesh.material.transparent = true
-        mesh.material.opacity = PREVIEW_OPACITY
-      }
-    })
+    prepareTranslucentPreview(group, { opacity: PREVIEW_OPACITY })
     return group
   }, [previewNode])
 
@@ -142,7 +136,7 @@ const HvacEquipmentTool = () => {
     }
   }, [activeLevelId, toolDefaults])
 
-  if (!activeLevelId || !cursor) return null
+  if (!activeLevelId || !cursor || !ghost) return null
 
   return (
     <LevelOffsetGroup>

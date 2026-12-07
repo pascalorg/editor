@@ -561,7 +561,7 @@ function prepareLevel(context: PlateLevelContext) {
   const openings = (context.openings ?? []).flatMap((opening) => {
     const wall = context.walls.find((wall) => wall.id === opening.parentId)
     if (!wall) return []
-    const cut = getOpeningWallCut(wall, opening, nodes)
+    const cut = getOpeningWallCut(wall, opening, nodes, undefined, miters)
     return [{ opening, wall, aperture: cut.aperture, cut }]
   })
   const boundaries = [

@@ -1,5 +1,7 @@
 import { SolarPanelNode as SolarPanelNodeSchema } from '@pascal-app/core'
+import { roofSurfaceFrame } from '@pascal-app/core/procedural-items'
 import type { NodeRenderDefinition } from '../definition-contributions'
+import { staticBatchable } from '../shared/node-batch/batchable'
 import { buildSolarPanelFloorplan } from './floorplan'
 import { SolarPanelNode } from './schema'
 
@@ -10,6 +12,7 @@ export const solarPanelRenderDefinition: NodeRenderDefinition<typeof SolarPanelN
   extensions: { 'pascal:viewer': { family: 'roof-services' } },
   schemaVersion: 1,
   schema: SolarPanelNode,
+  frame: roofSurfaceFrame,
   category: 'structure',
   surfaceRole: 'roof',
   defaults: () => {
@@ -29,6 +32,7 @@ export const solarPanelRenderDefinition: NodeRenderDefinition<typeof SolarPanelN
     // shell — no `buildCut`, just the dirty cascade so the parent
     // roof's merged shell rebuilds when the array moves / resizes.
     roofAccessory: {},
+    batchable: staticBatchable,
   },
   rendersChildren: false,
   renderer: {

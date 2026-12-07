@@ -14,8 +14,14 @@ import {
   type SpatialQuery,
   useScene,
 } from '@pascal-app/core'
-import { beginPerfAction, cancelPerfAction, commitPerfAction } from '@pascal-app/viewer'
+import {
+  beginPerfAction,
+  cancelPerfAction,
+  commitPerfAction,
+  notifyViewportActivity,
+} from '@pascal-app/viewer'
 import { useEffect, useRef } from 'react'
+import { markGestureCancelled } from '../lib/input-marks'
 
 const sceneApi = createSceneApi(useScene)
 
@@ -89,6 +95,7 @@ export function useDragAction<Ctx, Draft>(args: UseDragActionArgs<Ctx, Draft>) {
       },
       onCancel: () => {
         cancelPerfAction()
+        markGestureCancelled()
         argsRef.current.onCancel?.()
       },
     })
@@ -102,6 +109,7 @@ export function useDragAction<Ctx, Draft>(args: UseDragActionArgs<Ctx, Draft>) {
     const onMove = (event: GridEvent) => {
       const point: readonly [number, number] = [event.localPosition[0], event.localPosition[2]]
       session.move(point, modifiersFromGridEvent(event))
+      notifyViewportActivity()
     }
 
     const onClick = (event: GridEvent) => {
@@ -132,7 +140,10 @@ export function useDragAction<Ctx, Draft>(args: UseDragActionArgs<Ctx, Draft>) {
       }
       // If the parent flipped `active` to false (or unmounted) while we were
       // still mid-drag, treat it as a cancel — no dangling history pause.
-      if (session.isActive()) cancelPerfAction()
+      if (session.isActive()) {
+        cancelPerfAction()
+        markGestureCancelled()
+      }
       session.dispose()
     }
   }, [args.active])

@@ -129,7 +129,7 @@ test("the Preset lists the project's own wall types by name and applies one like
   }
   expect((control(applied, 'wall-assembly-preset') as Choice).value).toBe('custom-deep')
   // A type this project does not have reads as a custom stack.
-  useScene.setState({ rootNodeIds: [] })
+  useScene.getState().updateNode(site.id, { wallTypes: [] })
   expect((control(applied, 'wall-assembly-preset') as Choice).value).toBe('custom')
 })
 

@@ -30,12 +30,38 @@ export type HiddenReason =
  * recomputed from the one snapshot taken when the first reason arrived, and
  * handed back only when the last one leaves.
  */
+export const SCENE_VISIBILITY_CHANGED = Symbol('pascal:scene-visibility:changed')
+function changed(obj: Object3D) {
+  ;(obj as Object3D & { [SCENE_VISIBILITY_CHANGED]?: () => void })[SCENE_VISIBILITY_CHANGED]?.()
+}
+
 const HOLD = Symbol('pascal:scene-visibility:hold')
 
 /** `applied`: the mask this hold last wrote, so a re-hide that changes nothing can return early. */
 type Hold = { original: number; reasons: Set<HiddenReason>; applied?: number }
 
 type Holder = Object3D & { [HOLD]?: Hold }
+const effectiveHolds = new WeakMap<Object3D, Hold>()
+
+/** A level's isolation mask must not hide separately isolated compiled descendants. */
+export function sceneMaskIgnoring(obj: Object3D, ignored: readonly HiddenReason[]): number {
+  const hold = effectiveHolds.get(obj)
+  if (!hold) return obj.layers.mask
+  const reasons = new Set(hold.reasons)
+  for (const reason of ignored) reasons.delete(reason)
+  return heldMask(hold.original, reasons)
+}
+
+function captureMask(obj: Object3D): () => void {
+  const mask = obj.layers.mask
+  const hold = effectiveHolds.get(obj)
+  return () => {
+    obj.layers.mask = mask
+    if (hold) effectiveHolds.set(obj, hold)
+    else effectiveHolds.delete(obj)
+    changed(obj)
+  }
+}
 
 /** Holds `obj` off the scene layer for `reason`. Idempotent per reason. */
 export function hideFromScene(obj: Object3D, reason: HiddenReason): void {
@@ -63,6 +89,8 @@ export function showInScene(obj: Object3D, reason: HiddenReason): void {
 
   obj.layers.mask = hold.original
   delete holder[HOLD]
+  effectiveHolds.delete(obj)
+  changed(obj)
 }
 
 /** Layer eligibility before isolation, solo, batching or X-ray presentation holds. */
@@ -112,9 +140,9 @@ export function temporarilySetGroundAside(
 
 /** Add a capture-only mask without changing the live visibility reasons or batching. */
 export function temporarilyHideFromScene(root: Object3D, reason: HiddenReason): () => void {
-  const masks = new Map<Object3D, number>()
+  const masks = new Map<Object3D, () => void>()
   root.traverse((obj) => {
-    masks.set(obj, obj.layers.mask)
+    masks.set(obj, captureMask(obj))
     const hold = (obj as Holder)[HOLD]
     const reasons = new Set(hold?.reasons)
     // Changing level presentation must not reveal isolated geometry or duplicate batch shadows.
@@ -123,46 +151,46 @@ export function temporarilyHideFromScene(root: Object3D, reason: HiddenReason): 
     applyHold(obj, { original: hold?.original ?? obj.layers.mask, reasons })
   })
   return () => {
-    for (const [obj, mask] of masks) obj.layers.mask = mask
+    for (const restore of masks.values()) restore()
   }
 }
 
 function temporarilyShowHeld(root: Object3D, lifted: readonly HiddenReason[]): () => void {
-  const masks = new Map<Object3D, number>()
+  const masks = new Map<Object3D, () => void>()
   root.traverse((obj) => {
     const hold = (obj as Holder)[HOLD]
     if (!hold || !lifted.some((reason) => hold.reasons.has(reason))) return
-    masks.set(obj, obj.layers.mask)
+    masks.set(obj, captureMask(obj))
     const reasons = new Set(hold.reasons)
     for (const reason of lifted) reasons.delete(reason)
     // A capture needs the original scene geometry, while editor overlays and
     // the reasons not lifted (batching) must retain their own masks.
-    if (reasons.size === 0) obj.layers.mask = hold.original
-    else applyHold(obj, { original: hold.original, reasons })
+    if (reasons.size === 0) {
+      obj.layers.mask = hold.original
+      effectiveHolds.delete(obj)
+      changed(obj)
+    } else applyHold(obj, { original: hold.original, reasons })
   })
   return () => {
-    for (const [obj, mask] of masks) obj.layers.mask = mask
+    for (const restore of masks.values()) restore()
   }
 }
 
+function heldMask(original: number, reasons: ReadonlySet<HiddenReason>): number {
+  if (!reasons.size) return original
+  let mask = original & ~(1 << SCENE_LAYER)
+  if (reasons.has('isolated') || reasons.has('xray') || reasons.has('unmerged'))
+    mask &= ~(1 << SHADOW_ONLY_LAYER)
+  if (reasons.has('batched') || reasons.has('wall-batched')) mask |= 1 << BATCHED_LAYER
+  else if (!reasons.has('isolated') && reasons.has('shadow-only')) mask |= 1 << SHADOW_ONLY_LAYER
+  if (reasons.has('xray') || reasons.has('unmerged'))
+    mask &= ~((1 << SHADOW_ONLY_LAYER) | (1 << BATCHED_LAYER))
+  return mask
+}
+
 function applyHold(obj: Object3D, hold: Hold): void {
-  obj.layers.mask = hold.original
-  obj.layers.disable(SCENE_LAYER)
-
-  // A batched wall is both drawn and shadowed by the merged mesh, so it stays
-  // out of the shadow pass too — enabling the shadow-only bit would submit its
-  // triangles a second time, on top of the copy the batch already casts.
-  if (hold.reasons.has('isolated') || hold.reasons.has('xray') || hold.reasons.has('unmerged'))
-    obj.layers.disable(SHADOW_ONLY_LAYER)
-
-  if (hold.reasons.has('batched') || hold.reasons.has('wall-batched')) {
-    obj.layers.enable(BATCHED_LAYER)
-  } else if (!hold.reasons.has('isolated') && hold.reasons.has('shadow-only')) {
-    obj.layers.enable(SHADOW_ONLY_LAYER)
-  }
-  if (hold.reasons.has('xray') || hold.reasons.has('unmerged')) {
-    obj.layers.disable(SHADOW_ONLY_LAYER)
-    obj.layers.disable(BATCHED_LAYER)
-  }
+  obj.layers.mask = heldMask(hold.original, hold.reasons)
   hold.applied = obj.layers.mask
+  effectiveHolds.set(obj, { original: hold.original, reasons: new Set(hold.reasons) })
+  changed(obj)
 }

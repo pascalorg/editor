@@ -1,6 +1,7 @@
 import { describe, expect, spyOn, test } from 'bun:test'
 import clipping from 'polygon-clipping'
 import { zoneColorForSeed } from '../index'
+import * as nodeQueries from '../runtime/node-queries'
 import type { AnyNode } from '../schema'
 import {
   BuildingNode,
@@ -15,6 +16,7 @@ import {
 } from '../schema'
 import { clearLevelFootprintCaches } from './level-footprints'
 import { area, containsPoint } from './polygon-boolean'
+import * as slabPolygon from './slab-polygon'
 import {
   createLevelStructurePreview,
   type NodePatch,
@@ -1028,4 +1030,160 @@ test('a wall move that bridges a junction keeps the room and adds the bridge to 
   expect(zones(result)[0]!.polygon).toContainEqual([9, 0])
   expect(zones(result)[0]!.boundaryWallIds).toContain(bridge.id)
   assertIdempotent(result)
+})
+
+// Structure previews replan only near the edit and must equal a full reconcile of the result.
+function expectPreviewMatchesFull(nodes: SceneNodes, patches: NodePatch[], edited: AnyNode[]) {
+  const full = run({ ...nodes, ...Object.fromEntries(edited.map((node) => [node.id, node])) })
+  const structural = (p: NodePatch) =>
+    p.op === 'update' && ['zone', 'slab', 'ceiling'].includes(nodes[p.id]!.type)
+  expect(patches).toEqual(full.patches.filter(structural))
+}
+const wallsIn = (nodes: SceneNodes) =>
+  Object.values(nodes).filter((node): node is WallNode => node.type === 'wall')
+function shiftX<T extends WallNode | SeparatorNode>(node: T, dx: number, at8 = false): T {
+  const at = ([x, z]: [number, number]): [number, number] => [!at8 || x === 8 ? x + dx : x, z]
+  return { ...node, start: at(node.start), end: at(node.end) }
+}
+
+test('wall previews reuse untouched rooms and ceilings while replanning both sides of a shared wall', () => {
+  const initial = fixture()
+  const divider = WallNode.parse({
+    id: 'wall_divider',
+    parentId: levelId,
+    start: [4, 0],
+    end: [4, 4],
+  })
+  initial[divider.id] = divider
+  ring.forEach((start, i) => {
+    const end = ring[(i + 1) % 4]!
+    const wall = WallNode.parse({ id: `wall_remote_${i}`, parentId: levelId, start, end })
+    initial[wall.id] = shiftX(wall, 20)
+  })
+  const nodes = run(initial).nodes
+  const room = zones(nodes).find((zone) => zone.polygon.every(([x]) => x >= 20))!
+  const ceiling = ceilings(nodes).find((ceiling) => ceiling.zoneId === room.id)!
+  let polygonReads = 0
+  nodes[ceiling.id] = {
+    ...ceiling,
+    get polygon() {
+      polygonReads++
+      return ceiling.polygon
+    },
+  }
+  const preview = createLevelStructurePreview(levelId, nodes)
+  polygonReads = 0
+  const walls = wallsIn(nodes)
+  const moved = walls.map((wall) => (wall.id === divider.id ? shiftX(wall, 1) : wall))
+  const patches = preview(moved)
+  expect(polygonReads).toBe(0)
+  expect(patches.filter((patch) => nodes[patch.id]?.type === 'zone')).toHaveLength(2)
+  expect(patches.some((patch) => patch.id === room.id || patch.id === ceiling.id)).toBe(false)
+  expectPreviewMatchesFull(nodes, patches, moved)
+  expect(preview(walls)).toEqual([])
+})
+
+test('repeated wall positions reuse plate intersections and preserve full reconciliation', () => {
+  const nodes = run(fixture()).nodes
+  const walls = wallsIn(nodes)
+  const moved = walls.map((wall) => shiftX(wall, 0.37, true))
+  const preview = createLevelStructurePreview(levelId, nodes)
+  const clip = spyOn(clipping, 'intersection')
+  try {
+    const first = preview(moved)
+    const coldCalls = clip.mock.calls.length
+    expectPreviewMatchesFull(nodes, first, moved)
+    preview(walls)
+    clip.mockClear()
+    const repeated = preview(moved)
+    expect(repeated).toEqual(first)
+    expect(clip.mock.calls.length).toBeLessThan(coldCalls / 2)
+    const changed = walls.map((wall) => shiftX(wall, 0.73, true))
+    expectPreviewMatchesFull(nodes, preview(changed), changed)
+    expect(preview(walls)).toEqual([])
+  } finally {
+    clip.mockRestore()
+  }
+})
+
+test('preview manual floor projections only rerun near changed walls and match full reconciliation', () => {
+  const initial = fixture()
+  for (const [id, x] of [
+    ['slab_near', 0],
+    ['slab_far', 20],
+  ] as const) {
+    const polygon = ring.map(([px, z]) => [px + x, z] as [number, number])
+    initial[id] = SlabNode.parse({ id, parentId: levelId, associatedZoneIds: [], polygon })
+  }
+  const nodes = run(initial).nodes
+  const preview = createLevelStructurePreview(levelId, nodes)
+  const walls = wallsIn(nodes)
+  const moved = (dx: number) => walls.map((wall) => shiftX(wall, dx, true))
+  const project = spyOn(slabPolygon, 'getRenderableSlabPolygon')
+  try {
+    preview(moved(0.5))
+    expect(project.mock.calls.map(([slab]) => slab.id).sort()).toEqual(['slab_far', 'slab_near'])
+    project.mockClear()
+    const patches = preview(moved(1))
+    expect(project.mock.calls.map(([slab]) => slab.id)).toEqual(['slab_near'])
+    expectPreviewMatchesFull(nodes, patches, moved(1))
+    expect(preview(walls)).toEqual([])
+  } finally {
+    project.mockRestore()
+  }
+})
+
+test('moving a separator island invalidates its containing room even when the outside walls stay put', () => {
+  const initial = fixture()
+  const island: [number, number][] = [
+    [2, 1],
+    [3, 1],
+    [3, 2],
+    [2, 2],
+  ]
+  island.forEach((start, i) => {
+    const end = island[(i + 1) % 4]!
+    const separator = SeparatorNode.parse({
+      id: `separator_island_${i}`,
+      parentId: levelId,
+      start,
+      end,
+    })
+    initial[separator.id] = separator
+  })
+  const nodes = run(initial).nodes
+  const moved = Object.values(nodes)
+    .filter((node): node is SeparatorNode => node.type === 'separator')
+    .map((node) => shiftX(node, 0.5))
+  const patches = createLevelStructurePreview(levelId, nodes)(wallsIn(nodes), moved)
+  expectPreviewMatchesFull(nodes, patches, moved)
+})
+
+test('ceiling clamps on a plain record settle the covering context once per level, not per ceiling', () => {
+  // Seven dividers make eight rooms, each with a ceiling holding an authored height.
+  let nodes: SceneNodes = fixture()
+  for (const x of [1, 2, 3, 4, 5, 6, 7]) {
+    const divider = WallNode.parse({
+      id: `wall_divider_${x}`,
+      parentId: levelId,
+      start: [x, 0],
+      end: [x, 4],
+    })
+    nodes = run({ ...nodes, [divider.id]: divider }).nodes
+  }
+  for (const ceiling of ceilings(nodes))
+    nodes = { ...nodes, [ceiling.id]: { ...ceiling, height: 2.1 } }
+  expect(ceilings(nodes).length).toBeGreaterThanOrEqual(8)
+  const scans = spyOn(nodeQueries, 'queryNodes')
+  try {
+    run(nodes)
+    const covering = scans.mock.calls.filter(([, where]) =>
+      ([] as readonly string[]).concat(where.type ?? []).includes('site'),
+    )
+    // Each scan reads every node. A few per pass are fine; one per ceiling cost a 50k scene
+    // ~20 s of loading.
+    expect(covering.length).toBeLessThanOrEqual(3)
+  } finally {
+    scans.mockRestore()
+  }
 })

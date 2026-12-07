@@ -26,14 +26,13 @@ import {
 import type { AnyNode, Collection, CollectionId, SceneMaterialId } from '@pascal-app/core/schema'
 import {
   type AnyNodeId,
-  AnyNode as AnyNodeSchema,
   type AnyNodeType,
   generateId,
-  parseNode,
   SceneMaterial,
 } from '@pascal-app/core/schema'
 import type { SceneMeta } from '../storage/types'
 import { InMemoryAgentSession } from './agent-session'
+import { coreNodeKinds, parseRegisteredNode } from './parse-registered-node'
 
 export type ValidationError = { nodeId: string; path: string; message: string }
 export type ValidationResult = {
@@ -372,11 +371,14 @@ export class SceneBridge {
    */
   createNode(input: AnyNode, parentId?: AnyNodeId): AnyNodeId {
     // The store takes its own copy: a detached scene freezes what it holds.
-    const node = structuredClone(materialize(input))
+    const copy = structuredClone(materialize(input))
+    const parsed = parseRegisteredNode(parentId ? { ...copy, parentId } : copy)
+    if (!parsed.success) throw new Error(`invalid create node: ${parsed.error.message}`)
+    const node = parsed.data
     this.write(() => {
       const before = this.store.getState().nodes
       assertDerivedNodeWrites(this.getNodes(), {
-        create: [{ node: parentId ? { ...node, parentId } : node }],
+        create: [{ node }],
       })
       runAsSettledSceneStep(this.store, () => {
         this.store.getState().createNode(node, parentId)
@@ -488,7 +490,7 @@ export class SceneBridge {
           )
         materialUpserts.set(parsed.data.id, parsed.data)
       } else if (p.op === 'create') {
-        const res = parseNode(p.node)
+        const res = parseRegisteredNode(p.parentId ? { ...p.node, parentId: p.parentId } : p.node)
         if (!res.success) {
           throw new Error(
             `invalid patch: patches[${i}] create node failed schema: ${res.error.message}`,
@@ -497,7 +499,7 @@ export class SceneBridge {
         if (p.parentId !== undefined && !simAvailable(p.parentId)) {
           throw new Error(`invalid patch: patches[${i}] create parentId "${p.parentId}" not found`)
         }
-        parsedCreateNodes.set(i, p.parentId ? { ...res.data, parentId: p.parentId } : res.data)
+        parsedCreateNodes.set(i, res.data)
         simCreated.add(res.data.id)
       } else if (p.op === 'update') {
         if (!simAvailable(p.id) || simDeleted.has(p.id)) {
@@ -542,15 +544,31 @@ export class SceneBridge {
     const createOps = new Map<AnyNodeId, { node: AnyNode; parentId?: AnyNodeId }>()
     const updateOps = new Map<AnyNodeId, Partial<AnyNode>>()
     const deleteIds = new Set<AnyNodeId>()
+    // A plugin schema may transform its input, so a plugin node created and then
+    // updated in one patch is re-parsed from its raw input, never from parsed output.
+    const pluginCreateInputs = new Map<AnyNodeId, Record<string, unknown>>()
     for (const [index, patch] of patches.entries()) {
       if (patch.op === 'create') {
-        const parsed = parsedCreateNodes.get(index)!
-        const node = { ...parsed, parentId: patch.parentId ?? parsed.parentId } as AnyNode
+        const node = parsedCreateNodes.get(index)!
         createOps.set(node.id, { node, parentId: patch.parentId })
+        if (!coreNodeKinds.has(node.type))
+          pluginCreateInputs.set(node.id, { ...patch.node, id: node.id, parentId: node.parentId })
         deleteIds.delete(node.id)
       } else if (patch.op === 'update') {
         const created = createOps.get(patch.id)
-        if (created) {
+        const pluginInput = pluginCreateInputs.get(patch.id)
+        if (created && pluginInput) {
+          const input = { ...pluginInput, ...patch.data }
+          const res = parseRegisteredNode(input)
+          if (!res.success) {
+            throw new Error(
+              `invalid patch: patches[${index}] update node failed schema: ${res.error.message}`,
+            )
+          }
+          pluginCreateInputs.set(patch.id, input)
+          created.node = res.data
+          if (patch.data.parentId !== undefined) created.parentId = patch.data.parentId as AnyNodeId
+        } else if (created) {
           created.node = { ...created.node, ...patch.data } as AnyNode
           if (patch.data.parentId !== undefined) created.parentId = patch.data.parentId as AnyNodeId
         } else
@@ -558,6 +576,7 @@ export class SceneBridge {
       } else if (patch.op === 'delete') {
         deleteIds.add(patch.id)
         createOps.delete(patch.id)
+        pluginCreateInputs.delete(patch.id)
         updateOps.delete(patch.id)
       }
     }
@@ -691,7 +710,7 @@ export class SceneBridge {
       if (node.type === 'site' && node.visible === false) {
         warnings.push({ nodeId: id, path: 'visible', message: HIDDEN_SITE_NOTE })
       }
-      const res = AnyNodeSchema.safeParse(node)
+      const res = parseRegisteredNode(node)
       if (res.success) continue
       for (const issue of res.error.issues) {
         errors.push({

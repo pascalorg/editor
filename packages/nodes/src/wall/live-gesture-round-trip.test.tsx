@@ -38,6 +38,15 @@ import { MoveWallTool } from './move-tool'
 
 const LEVEL = 'level_wall_round_trip'
 const savedWindow = Object.getOwnPropertyDescriptor(globalThis, 'window')
+const savedRaf = globalThis.requestAnimationFrame
+const savedCancelRaf = globalThis.cancelAnimationFrame
+let frameId = 0
+const frames = new Map<number, FrameRequestCallback>()
+function advanceFrame() {
+  const callbacks = [...frames.values()]
+  frames.clear()
+  for (const callback of callbacks) callback(0)
+}
 let stop = () => {}
 let html: { mockRestore: () => void } | null = null
 
@@ -71,14 +80,17 @@ beforeAll(() => {
 afterAll(() => {
   jest.runOnlyPendingTimers()
   jest.useRealTimers()
+  globalThis.requestAnimationFrame = savedRaf
+  globalThis.cancelAnimationFrame = savedCancelRaf
   html?.mockRestore()
   if (savedWindow) Object.defineProperty(globalThis, 'window', savedWindow)
   else Reflect.deleteProperty(globalThis, 'window')
 })
 
 beforeEach(() => {
-  globalThis.requestAnimationFrame = () => 0
-  globalThis.cancelAnimationFrame = () => {}
+  frames.clear()
+  globalThis.requestAnimationFrame = (callback) => frames.set(++frameId, callback) && frameId
+  globalThis.cancelAnimationFrame = (id) => frames.delete(id)
   useInteractionScope.getState().end()
   useScene.temporal.getState().resume()
   ;({ stop } = seedRoundTripScene('building_wall_round_trip', LEVEL))
@@ -107,7 +119,10 @@ function mountedTool(element: () => ReturnType<typeof createElement>, drive: () 
   return {
     start: async () => {
       renderer = await create(element())
-      await act(async () => drive())
+      await act(async () => {
+        drive()
+        advanceFrame()
+      })
     },
     previewed: hasOverrides,
     cancel: async () => {

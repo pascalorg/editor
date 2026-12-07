@@ -1,4 +1,6 @@
+import { storedPlacementFrame } from '@pascal-app/core'
 import type { NodeRenderDefinition } from '../definition-contributions'
+import { staticBatchable } from '../shared/node-batch/batchable'
 import { buildLinesetFloorplan } from './floorplan'
 import { buildLinesetGeometry } from './geometry'
 import { LinesetNode } from './schema'
@@ -10,6 +12,7 @@ export const linesetRenderDefinition: NodeRenderDefinition<typeof LinesetNode> &
   extensions: { 'pascal:viewer': { family: 'hvac' } },
   schemaVersion: 1,
   schema: LinesetNode,
+  frame: storedPlacementFrame,
   category: 'utility',
   distributionRole: 'run',
   defaults: () => ({
@@ -26,6 +29,7 @@ export const linesetRenderDefinition: NodeRenderDefinition<typeof LinesetNode> &
     insulated: true,
   }),
   capabilities: {
+    batchable: staticBatchable,
     selectable: { hitVolume: 'bbox' },
     duplicable: true,
     deletable: true,

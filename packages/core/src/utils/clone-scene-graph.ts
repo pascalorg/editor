@@ -73,7 +73,32 @@ function remapNodeIdStrings(value: unknown, ids: Map<string, string>): unknown {
 // or the first load re-sorts them and the clone saves a change.
 const SORTED_ID_LISTS = ['boundaryWallIds', 'boundarySeparatorIds', 'zoneIds', 'openingIds']
 
+/** Remap declared element links only; external shared types and owner-local keys survive. */
+export function remapElementReferences(node: AnyNode, ids: ReadonlyMap<string, string>): void {
+  const remap = <T extends string>(id: T): T => (ids.get(id) ?? id) as T
+  if (node.type === 'element') {
+    if (node.typeId) node.typeId = remap(node.typeId)
+    if (node.containedIn) node.containedIn = remap(node.containedIn)
+    if (node.partOf) node.partOf.assemblyId = remap(node.partOf.assemblyId)
+    if (node.hostedBy) node.hostedBy.hostId = remap(node.hostedBy.hostId)
+    if (node.supportedBy && node.supportedBy.nodeId !== 'ground')
+      node.supportedBy.nodeId = remap(node.supportedBy.nodeId)
+  } else if (node.type === 'element-type') {
+    for (const part of node.parts ?? []) if (part.typeId) part.typeId = remap(part.typeId)
+  }
+}
+
 export function remapNodeReferences(node: AnyNode, ids: Map<string, string>): AnyNode {
+  if (node.type === 'element' || node.type === 'element-type') {
+    const copy = structuredClone(node)
+    copy.id = (ids.get(node.id) ?? node.id) as typeof copy.id
+    if (copy.type === 'element') {
+      copy.parentId = copy.parentId ? (ids.get(copy.parentId) ?? copy.parentId) : null
+      if (Array.isArray(copy.children)) copy.children = copy.children.map((id) => ids.get(id) ?? id)
+    }
+    remapElementReferences(copy, ids)
+    return copy
+  }
   // Provenance source ids are history, not links: clones carry them verbatim (D5).
   const { provenance, ...links } = node as AnyNode & { provenance?: unknown }
   const remapped = remapNodeIdStrings(links, ids) as Record<string, unknown>
@@ -457,6 +482,7 @@ export function cloneLevelSubtree(
     if (cloned.type === 'construction-dimension') {
       cloned = remapConstructionDimensionReferences(cloned, idMap)
     }
+    remapElementReferences(cloned, idMap)
     copyFloor(node, cloned)
     clonedNodes.push(cloned)
   }

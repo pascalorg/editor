@@ -1,5 +1,5 @@
-import { create } from 'zustand'
 import { livePreviewsVisible } from './live-previews'
+import { createTransientFacade } from './transient-facade'
 
 export type LiveNodeOverrides = Record<string, unknown>
 
@@ -13,54 +13,58 @@ type LiveNodeOverrideState = {
   clearAll(): void
 }
 
-const useLiveNodeOverrides = create<LiveNodeOverrideState>((set, get) => ({
-  overrides: new Map(),
-  set: (nodeId, values) =>
-    set((state) => {
-      const next = new Map(state.overrides)
-      next.set(nodeId, { ...(next.get(nodeId) ?? {}), ...values })
-      return { overrides: next }
-    }),
-  // Batch update — one Map clone + one zustand notification regardless
-  // of entry count, so a drag publishing to N linked walls re-renders
-  // subscribers (WallSystem, FloorplanRegistryLayer) once per tick
-  // instead of N+1 times.
-  setMany: (entries) =>
-    set((state) => {
-      if (entries.length === 0) return state
-      const next = new Map(state.overrides)
-      for (const [nodeId, values] of entries) {
+const useLiveNodeOverrides = createTransientFacade<LiveNodeOverrideState>(
+  'use-live-node-overrides',
+  { overrides: 'overrides' },
+  (set, get) => ({
+    overrides: new Map(),
+    set: (nodeId, values) =>
+      set((state) => {
+        const next = new Map(state.overrides)
         next.set(nodeId, { ...(next.get(nodeId) ?? {}), ...values })
-      }
-      return { overrides: next }
-    }),
-  get: (nodeId) => get().overrides.get(nodeId),
-  clear: (nodeId) =>
-    set((state) => {
-      const next = new Map(state.overrides)
-      next.delete(nodeId)
-      return { overrides: next }
-    }),
-  clearFields: (nodeId, keys) =>
-    set((state) => {
-      const current = state.overrides.get(nodeId)
-      if (!current) return state
-
-      const nextValues = { ...current }
-      for (const key of keys) {
-        delete nextValues[key]
-      }
-
-      const next = new Map(state.overrides)
-      if (Object.keys(nextValues).length === 0) {
+        return { overrides: next }
+      }),
+    // Batch update — one Map clone + one zustand notification regardless
+    // of entry count, so a drag publishing to N linked walls re-renders
+    // subscribers (WallSystem, FloorplanRegistryLayer) once per tick
+    // instead of N+1 times.
+    setMany: (entries) =>
+      set((state) => {
+        if (entries.length === 0) return state
+        const next = new Map(state.overrides)
+        for (const [nodeId, values] of entries) {
+          next.set(nodeId, { ...(next.get(nodeId) ?? {}), ...values })
+        }
+        return { overrides: next }
+      }),
+    get: (nodeId) => get().overrides.get(nodeId),
+    clear: (nodeId) =>
+      set((state) => {
+        const next = new Map(state.overrides)
         next.delete(nodeId)
-      } else {
-        next.set(nodeId, nextValues)
-      }
-      return { overrides: next }
-    }),
-  clearAll: () => set({ overrides: new Map() }),
-}))
+        return { overrides: next }
+      }),
+    clearFields: (nodeId, keys) =>
+      set((state) => {
+        const current = state.overrides.get(nodeId)
+        if (!current) return state
+
+        const nextValues = { ...current }
+        for (const key of keys) {
+          delete nextValues[key]
+        }
+
+        const next = new Map(state.overrides)
+        if (Object.keys(nextValues).length === 0) {
+          next.delete(nodeId)
+        } else {
+          next.set(nodeId, nextValues)
+        }
+        return { overrides: next }
+      }),
+    clearAll: () => set({ overrides: new Map() }),
+  }),
+)
 
 /**
  * Merge any live override for `node` into a fresh copy. Spread semantics —

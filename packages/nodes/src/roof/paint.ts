@@ -20,6 +20,7 @@ import {
 } from '@pascal-app/viewer'
 import { type Mesh, Vector3 } from 'three'
 import { wallBandPatch } from '../roof-segment/paint'
+import { withSlotPaintPreview } from '../shared/slot-paint'
 import { swapPreviewMaterial } from '../shared/swap-preview-material'
 
 type RoofGableBand = 'gable-left' | 'gable-right'
@@ -171,7 +172,9 @@ export const roofPaint: PaintCapability = {
       args.materials ?? useScene.getState().materials,
       levelWallFaceRef(nodes, roof),
     )
-    return material ? swapPreviewMaterial(mesh, material) : null
+    return material
+      ? withSlotPaintPreview(args.node.id, () => swapPreviewMaterial(mesh, material))
+      : null
   },
   // The top / edge / wall finishes return null here and resolve through the
   // editor's roof surface fallback (`resolveActivePaintMaterialFromSelection`).

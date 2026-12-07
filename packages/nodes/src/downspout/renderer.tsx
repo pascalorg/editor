@@ -9,44 +9,28 @@ import {
   useRegistry,
   useScene,
 } from '@pascal-app/core'
-import {
-  type ColorPreset,
-  createMaterial,
-  createMaterialFromPresetRef,
-  createSurfaceRoleMaterial,
-  resolveMaterialRef,
-  useNodeEvents,
-  useViewer,
-} from '@pascal-app/viewer'
-import { useEffect, useMemo, useRef } from 'react'
-import * as THREE from 'three'
-import { computeEaveY } from '../gutter/eave-snap'
+import type { JsonValue } from '@pascal-app/core/geometry'
+import { type ColorPreset, useNodeEvents, useViewer } from '@pascal-app/viewer'
+import { useMemo, useRef } from 'react'
+import type * as THREE from 'three'
 import { resolveGutterOutletById } from '../gutter/outlet-lookup'
-import { useSegmentTrimClippedGeometry } from '../shared/use-segment-trim-clip'
-import { buildDownspoutGeometry } from './geometry'
+import { segmentHasTrim, segmentTrimKey } from '../shared/segment-trim-clip'
+import {
+  useNotifyBatchOnChange,
+  usePlainPartBuffer,
+  usePlainSlotMaterials,
+} from '../shared/use-plain-geometry-render'
+import {
+  buildPlainDownspoutGeometry,
+  downspoutMaterialSlots,
+  downspoutSegmentLocalPose,
+} from './plain-geometry'
 import { computeDownspoutRouting } from './routing'
 
-const defaultMaterial = new THREE.MeshStandardMaterial({
-  color: 0xff_ff_ff,
-  roughness: 0.7,
-  metalness: 0.25,
-})
-
 /**
- * Downspout renderer. Mount chain mirrors the gutter's, then nests
- * one level deeper into the outlet position in gutter-mesh-local:
- *
- *   segment.position → segment.rotation (Y)
- *     → [gutter.position[0], computeEaveY(segment), gutter.position[2]]
- *     → gutter.rotation (Y)
- *     → [outlet.x, outlet.y, outlet.z]
- *     → mesh (pipe descends from Y = 0)
- *
- * Pulling the gutter's eave Y from `computeEaveY(effectiveSegment)`
- * means the downspout follows wallHeight / overhang / pitch changes
- * live, on the same frame as the gutter. The gutter and segment also
- * subscribe to `useLiveNodeOverrides` so drag-in-flight changes flow
- * through too.
+ * Downspout renderer. Mount chain mirrors the gutter's, then places the
+ * registered ref at the outlet's segment-local pose so `NodeArrowHandles`
+ * reads downspout-local coords directly.
  */
 const DownspoutRenderer = ({ node: storeNode }: { node: DownspoutNode }) => {
   const ref = useRef<THREE.Group>(null!)
@@ -65,8 +49,6 @@ const DownspoutRenderer = ({ node: storeNode }: { node: DownspoutNode }) => {
     ? ({ ...storeNode, ...overrides } as DownspoutNode)
     : storeNode
 
-  // Host gutter — both scene + live overrides so drag-in-flight gutter
-  // moves (length / position) reposition the downspout immediately.
   const gutter = useScene((s) =>
     node.gutterId ? (s.nodes[node.gutterId as AnyNodeId] as GutterNode | undefined) : undefined,
   )
@@ -81,9 +63,6 @@ const DownspoutRenderer = ({ node: storeNode }: { node: DownspoutNode }) => {
       : gutter
     : undefined
 
-  // Segment of the host gutter (the downspout's own scene-graph parent
-  // is the same segment — same as roof accessories — so the chain
-  // segment → gutter-mesh-local is what we need to reach the outlet).
   const segment = useScene((s) =>
     effectiveGutter?.roofSegmentId
       ? (s.nodes[effectiveGutter.roofSegmentId as AnyNodeId] as RoofSegmentNode | undefined)
@@ -99,10 +78,8 @@ const DownspoutRenderer = ({ node: storeNode }: { node: DownspoutNode }) => {
       ? ({ ...segment, ...segmentOverrides } as RoofSegmentNode)
       : segment
     : undefined
-  // Routing back to the wall — memoised on the gutter/segment values
-  // that actually move the jog or the collar bore, so the pipe geometry
-  // only rebuilds when one of those changes (not on every override-merge
-  // render). Resolves to null when the gutter has no outlet.
+
+  const outletsKey = effectiveGutter ? JSON.stringify(effectiveGutter.outlets) : undefined
   // biome-ignore lint/correctness/useExhaustiveDependencies: deps deliberately list the build inputs; depending on the whole object would rebuild on unrelated field changes.
   const routing = useMemo(
     () =>
@@ -112,17 +89,46 @@ const DownspoutRenderer = ({ node: storeNode }: { node: DownspoutNode }) => {
     [
       effectiveGutter?.profile,
       effectiveGutter?.size,
-      // The outlets array — its referenced entry's diameter / offset
-      // drives the collar bore + nesting.
-      effectiveGutter ? JSON.stringify(effectiveGutter.outlets) : undefined,
+      outletsKey,
       effectiveSegment?.overhang,
       node.outletId,
     ],
   )
 
+  const outlet = useMemo(
+    () => (effectiveGutter ? resolveGutterOutletById(effectiveGutter, node.outletId) : null),
+    [effectiveGutter, node.outletId],
+  )
+  const pose = useMemo(
+    () =>
+      effectiveGutter && effectiveSegment && outlet
+        ? downspoutSegmentLocalPose(effectiveGutter, effectiveSegment, outlet)
+        : null,
+    [effectiveGutter, effectiveSegment, outlet],
+  )
+
+  const trimKey = segmentTrimKey(effectiveSegment)
+  const hasTrim = segmentHasTrim(effectiveSegment)
+
   // biome-ignore lint/correctness/useExhaustiveDependencies: deps deliberately list the build inputs; depending on the whole object would rebuild on unrelated field changes.
-  const geometry = useMemo(
-    () => buildDownspoutGeometry(node, routing),
+  const plainResult = useMemo(
+    () =>
+      buildPlainDownspoutGeometry({
+        node,
+        // i18n-ignore: geometry detail level, not display copy
+        detail: 'high',
+        depsVersion: trimKey,
+        deps: {
+          routing: (routing ?? null) as unknown as JsonValue | null,
+          ...(hasTrim && effectiveSegment && effectiveGutter && outlet
+            ? {
+                segment: effectiveSegment as unknown as JsonValue,
+                gutter: effectiveGutter as unknown as JsonValue,
+                outlet: { x: outlet.x, y: outlet.y, z: outlet.z },
+              }
+            : {}),
+        },
+      }),
     [
       node.length,
       node.diameter,
@@ -132,98 +138,63 @@ const DownspoutRenderer = ({ node: storeNode }: { node: DownspoutNode }) => {
       node.strapSpacing,
       node.terminal,
       routing,
+      hasTrim ? pose?.position[0] : 0,
+      hasTrim ? pose?.position[1] : 0,
+      hasTrim ? pose?.position[2] : 0,
+      hasTrim ? pose?.rotationY : 0,
+      trimKey,
     ],
   )
-  useEffect(() => () => geometry.dispose(), [geometry])
 
-  const material = useMemo(() => {
-    if (!textures) {
-      return createSurfaceRoleMaterial('roof', colorPreset, THREE.FrontSide, sceneTheme)
-    }
-    const slotMaterial = resolveMaterialRef(node.slots?.surface, sceneMaterials, shading)
-    if (slotMaterial) return slotMaterial
-    if (!node.material && !node.materialPreset) {
-      return createSurfaceRoleMaterial('roof', colorPreset, THREE.FrontSide, sceneTheme)
-    }
-    return node.material
-      ? createMaterial(node.material, shading)
-      : (createMaterialFromPresetRef(node.materialPreset, shading) ?? defaultMaterial)
-  }, [
+  const geometry = usePlainPartBuffer(plainResult.parts[0])
+  const materialSlots = useMemo(
+    () => downspoutMaterialSlots(node),
+    [node.slots?.surface, node.material, node.materialPreset],
+  )
+  const [material] = usePlainSlotMaterials(materialSlots, {
+    materials: sceneMaterials,
+    shading,
     textures,
     colorPreset,
     sceneTheme,
-    shading,
-    node.slots?.surface,
-    node.material,
-    node.materialPreset,
-    sceneMaterials,
-  ])
+  })
 
-  // Map downspout-local geometry into the host segment's local frame (where the
-  // trim cut prisms live). Recompose the same outlet pose the inner mesh group
-  // is mounted with (gutter offset + rotation → outlet → eave Y). Computed
-  // before the early returns so the hook order stays stable.
-  const localToSegment = useMemo(() => {
-    if (!effectiveGutter || !effectiveSegment) return new THREE.Matrix4()
-    const outlet = resolveGutterOutletById(effectiveGutter, node.outletId)
-    if (!outlet) return new THREE.Matrix4()
-    const liveEaveY = computeEaveY(effectiveSegment)
-    const gutterRotY = effectiveGutter.rotation ?? 0
-    const gutterX = effectiveGutter.position[0] ?? 0
-    const gutterZ = effectiveGutter.position[2] ?? 0
-    const cos = Math.cos(gutterRotY)
-    const sin = Math.sin(gutterRotY)
-    const outletSegX = gutterX + (outlet.x * cos + outlet.z * sin)
-    const outletSegZ = gutterZ + (-outlet.x * sin + outlet.z * cos)
-    const outletSegY = liveEaveY + outlet.y
-    return new THREE.Matrix4().compose(
-      new THREE.Vector3(outletSegX, outletSegY, outletSegZ),
-      new THREE.Quaternion().setFromAxisAngle(new THREE.Vector3(0, 1, 0), gutterRotY),
-      new THREE.Vector3(1, 1, 1),
-    )
-  }, [effectiveGutter, effectiveSegment, node.outletId])
-  const clippedGeometry = useSegmentTrimClippedGeometry(geometry, effectiveSegment, localToSegment)
+  useNotifyBatchOnChange(
+    storeNode.id,
+    Boolean(effectiveGutter && effectiveSegment && pose && geometry),
+    [
+      geometry,
+      material,
+      node.visible,
+      pose?.position[0],
+      pose?.position[1],
+      pose?.position[2],
+      pose?.rotationY,
+      effectiveSegment?.position?.[0],
+      effectiveSegment?.position?.[1],
+      effectiveSegment?.position?.[2],
+      effectiveSegment?.rotation,
+    ],
+  )
 
-  if (!effectiveGutter || !effectiveSegment) return null
-  const outlet = resolveGutterOutletById(effectiveGutter, node.outletId)
-  if (!outlet) return null
+  if (!effectiveGutter || !effectiveSegment || !pose) return null
 
   const segPos = effectiveSegment.position ?? [0, 0, 0]
   const segRotY = effectiveSegment.rotation ?? 0
-  const liveEaveY = computeEaveY(effectiveSegment)
-  const gutterRotY = effectiveGutter.rotation ?? 0
-
-  // Bake the gutter's position + Y-rotation into the registered ref so it
-  // sits as a DIRECT child of the segment-transform group — its local
-  // pose is the outlet's full segment-local placement. `NodeArrowHandles`
-  // copies the registered object's LOCAL transform into the segment's
-  // object (it assumes a flat node → scene-parent chain); with the old
-  // nested segment → gutter → outlet groups it only saw the innermost
-  // `[outlet.x …]` offset and the handles landed at the roof centre.
-  const gutterX = effectiveGutter.position[0] ?? 0
-  const gutterZ = effectiveGutter.position[2] ?? 0
-  const cos = Math.cos(gutterRotY)
-  const sin = Math.sin(gutterRotY)
-  const outletSegX = gutterX + (outlet.x * cos + outlet.z * sin)
-  const outletSegZ = gutterZ + (-outlet.x * sin + outlet.z * cos)
-  const outletSegY = liveEaveY + outlet.y
 
   return (
     <group position={segPos} rotation-y={segRotY}>
-      <group
-        position={[outletSegX, outletSegY, outletSegZ]}
-        ref={ref}
-        rotation-y={gutterRotY}
-        visible={node.visible}
-      >
-        <mesh
-          castShadow
-          geometry={clippedGeometry ?? geometry}
-          material={material}
-          name="downspout-surface"
-          receiveShadow
-          {...handlers}
-        />
+      <group position={pose.position} ref={ref} rotation-y={pose.rotationY} visible={node.visible}>
+        {geometry && material && (
+          <mesh
+            castShadow
+            geometry={geometry}
+            material={material}
+            name="downspout-surface"
+            receiveShadow
+            {...handlers}
+          />
+        )}
       </group>
     </group>
   )

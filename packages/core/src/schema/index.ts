@@ -55,6 +55,7 @@ export {
 } from './compiled-node-parsers'
 // Cut intents (F5b)
 export { CutIntent, CutShape } from './cut'
+export { BimClass, ELEMENT_CLASSES } from './element-classes'
 export {
   GeometryArtifactMetadata,
   GeometryReuseFields,
@@ -217,6 +218,24 @@ export { DuctFittingNode } from './nodes/duct-fitting'
 export { DuctSegmentNode } from './nodes/duct-segment'
 export { DuctTerminalNode } from './nodes/duct-terminal'
 export {
+  AssemblyPartSpec,
+  ElementAddress,
+  ElementContracts,
+  ElementNode,
+  type ElementNodeId,
+  ElementShapeSource,
+  type ElementTypeId,
+  ElementTypeNode,
+  HostedByRef,
+  ParamSpec,
+  ParamValue,
+  PlacementGenerator,
+  PlacementRow,
+  PlacementTable,
+  Pose6,
+  SerializedPlainGeometry,
+} from './nodes/element'
+export {
   ElevatorDoorPanelStyle,
   ElevatorDoorStyle,
   ElevatorNode,
@@ -338,6 +357,7 @@ export {
   type RidgeVentLine,
   RidgeVentNode,
 } from './nodes/ridge-vent'
+export { RobotDescriptionRef, RobotNode } from './nodes/robot'
 export { ROCK_LIMITS, RockNode } from './nodes/rock'
 export type { RoofSupport, RoofSurfaceMaterialRole, RoofSurfaceMaterialSpec } from './nodes/roof'
 export { getEffectiveRoofSurfaceMaterial, RoofNode } from './nodes/roof'
