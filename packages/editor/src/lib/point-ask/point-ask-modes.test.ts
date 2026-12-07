@@ -942,4 +942,47 @@ describe('point-ask tool-mode exclusivity', () => {
     expect(useEditor.getState().mode).toBe('build')
     expect(useEditor.getState().tool).toBe('wall')
   })
+
+  test('free-click and empty-region drafts do not leak across unrelated locations', () => {
+    setEditorThreeContext(null)
+    useEditor.setState({
+      viewLayouts: { ...initialEditor.viewLayouts, edit: sceneLayout('2d') },
+    })
+    const { context, svgElement } = makeFloorplanFixture({
+      left: 0,
+      top: 0,
+      width: 800,
+      height: 600,
+    })
+    setEditorFloorplanContext(context)
+
+    stopSession = startPointAskSession({ freeClick: true, enrichedRegions: false })
+    expect(enterPointMode(true)).toBe(true)
+
+    // Free-click outside all elements at (700, 550), type a draft, leave Comment mode.
+    dispatchPointer('pointerdown', svgElement, 700, 550)
+    dispatchPointer('pointerup', svgElement, 700, 550)
+    expect(usePointAsk.getState().bubble?.targets).toEqual([])
+    usePointAsk.getState().patchBubble({ draft: 'Free click A draft' })
+    useEditor.getState().armToolMode({ mode: 'select' })
+    expect(usePointAsk.getState().active).toBe(false)
+
+    // Re-enter and free-click an unrelated location (650, 500) -> must start empty.
+    expect(enterPointMode(true)).toBe(true)
+    dispatchPointer('pointerdown', svgElement, 650, 500)
+    dispatchPointer('pointerup', svgElement, 650, 500)
+    expect(usePointAsk.getState().bubble?.targets).toEqual([])
+    expect(usePointAsk.getState().bubble?.draft).toBe('')
+
+    // Drag an empty region outside elements -> must not collide with free-clicks either.
+    usePointAsk.getState().patchBubble({ draft: 'Free click B draft' })
+    useEditor.getState().armToolMode({ mode: 'select' })
+    expect(enterPointMode(true)).toBe(true)
+    dispatchPointer('pointerdown', svgElement, 640, 480)
+    dispatchPointer('pointermove', svgElement, 740, 560)
+    dispatchPointer('pointerup', svgElement, 740, 560)
+    expect(usePointAsk.getState().bubble?.gesture).toBe('region')
+    expect(usePointAsk.getState().bubble?.area?.ids).toEqual([])
+    expect(usePointAsk.getState().bubble?.draft).toBe('')
+  })
 })

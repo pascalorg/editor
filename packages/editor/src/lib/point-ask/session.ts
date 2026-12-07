@@ -32,6 +32,7 @@ import {
   Vector2,
   Vector3,
   Vector4,
+  WebGPUCoordinateSystem,
 } from 'three'
 import { getEditorFloorplanContext } from '../../components/editor/floorplan-context-bridge'
 import {
@@ -119,6 +120,7 @@ type Down = {
 }
 
 let stopSession: (() => void) | null = null
+let toolSwitchEpoch = 0
 
 // ─── what is pointed at ─────────────────────────────────────────────────────
 
@@ -381,9 +383,10 @@ function openBubble(
     regionFootprintBuilders.delete(state.bubble.capturedAt)
   }
   // Asking for more starts from an empty field; the words just sent are not a draft to come back to.
+  const draftKey = pointAskDraftKey(targets, area)
   const draft = changesAsk
     ? ''
-    : (state.bubble?.draft ?? state.drafts[pointAskDraftKey(targets, area)] ?? '')
+    : (state.bubble?.draft ?? (draftKey ? state.drafts[draftKey] : undefined) ?? '')
   const surface = extra?.viewport ?? preferredPointViewport() ?? '3d'
   const frame = viewportRect(surface) ?? canvasRect(surface)
   const crop = down?.crop
@@ -911,23 +914,32 @@ function regionCenterHit(rect: Rect, surface: PointViewport): PointHit {
   return { point, normal: [0, 1, 0] }
 }
 
-const CLIP_PLANES: readonly [number, number, number, number][] = [
-  [1, 0, 0, 1],
-  [-1, 0, 0, 1],
-  [0, 1, 0, 1],
-  [0, -1, 0, 1],
-  [0, 0, 1, 1],
-  [0, 0, -1, 1],
-]
+type ClipPlane = readonly [number, number, number, number]
 
-function clipDistance(v: Vector4, [nx, ny, nz, nw]: readonly [number, number, number, number]) {
+function clipPlanesForCamera(camera: Camera): readonly ClipPlane[] {
+  const zeroToOneDepth = camera.coordinateSystem === WebGPUCoordinateSystem || camera.reversedDepth
+  return [
+    [1, 0, 0, 1],
+    [-1, 0, 0, 1],
+    [0, 1, 0, 1],
+    [0, -1, 0, 1],
+    [0, 0, 1, zeroToOneDepth ? 0 : 1],
+    [0, 0, -1, 1],
+  ]
+}
+
+function clipDistance(v: Vector4, [nx, ny, nz, nw]: ClipPlane) {
   return nx * v.x + ny * v.y + nz * v.z + nw * v.w
 }
 
-function clipSegmentHomogeneous(a: Vector4, b: Vector4): [Vector4, Vector4] | null {
+function clipSegmentHomogeneous(
+  a: Vector4,
+  b: Vector4,
+  planes: readonly ClipPlane[],
+): [Vector4, Vector4] | null {
   let t0 = 0
   let t1 = 1
-  for (const plane of CLIP_PLANES) {
+  for (const plane of planes) {
     const da = clipDistance(a, plane)
     const db = clipDistance(b, plane)
     if (da < 0 && db < 0) return null
@@ -938,9 +950,9 @@ function clipSegmentHomogeneous(a: Vector4, b: Vector4): [Vector4, Vector4] | nu
   return [a.clone().lerp(b, t0), a.clone().lerp(b, t1)]
 }
 
-function clipPolygonHomogeneous(vertices: Vector4[]): Vector4[] {
+function clipPolygonHomogeneous(vertices: Vector4[], planes: readonly ClipPlane[]): Vector4[] {
   let poly = vertices
-  for (const plane of CLIP_PLANES) {
+  for (const plane of planes) {
     if (poly.length === 0) return []
     const next: Vector4[] = []
     for (let i = 0; i < poly.length; i++) {
@@ -999,16 +1011,17 @@ function clip3DFootprintRect(
   const three = getEditorThreeContext()
   if (!three || corners.length < 2) return null
   three.camera.updateMatrixWorld()
+  const planes = clipPlanesForCamera(three.camera)
   const viewProj = new Matrix4().multiplyMatrices(
     three.camera.projectionMatrix,
     three.camera.matrixWorldInverse,
   )
   const clipVerts = corners.map((c) => new Vector4(c[0], c[1], c[2], 1).applyMatrix4(viewProj))
   if (clipVerts.length === 2) {
-    const clipped = clipSegmentHomogeneous(clipVerts[0]!, clipVerts[1]!)
+    const clipped = clipSegmentHomogeneous(clipVerts[0]!, clipVerts[1]!, planes)
     return clipped ? bboxFromClipVertices(clipped, frame) : null
   }
-  const clipped = clipPolygonHomogeneous(clipVerts)
+  const clipped = clipPolygonHomogeneous(clipVerts, planes)
   return clipped.length > 0 ? bboxFromClipVertices(clipped, frame) : null
 }
 
@@ -1800,6 +1813,8 @@ export async function sendBubble(
   if (changes) state.patchPin(changes, { supersededBy: askId })
   closeBubble('send')
   const stillActiveAfterSend = usePointAsk.getState().active
+  const sendEpoch = usePointAsk.getState().interactionEpoch
+  const sendToolEpoch = toolSwitchEpoch
   state.dispatchPin(askId, { type: 'sent' })
 
   // Ordinary crops wait briefly; enriched regions allow their full correlated capture budget.
@@ -1947,6 +1962,8 @@ export async function sendBubble(
   const editor = useEditor.getState()
   const canRestoreBubble =
     !current.bubble &&
+    current.interactionEpoch === sendEpoch &&
+    toolSwitchEpoch === sendToolEpoch &&
     (!stillActiveAfterSend || current.active) &&
     editor.workspaceMode === 'edit' &&
     editor.mode === 'select' &&
@@ -2426,6 +2443,15 @@ export function startPointAskSession(
   )
   offs.push(
     useEditor.subscribe((state, prev) => {
+      if (
+        state.mode !== prev.mode ||
+        state.tool !== prev.tool ||
+        state.workspaceMode !== prev.workspaceMode ||
+        state.isCaptureMode !== prev.isCaptureMode ||
+        state.isPreviewMode !== prev.isPreviewMode
+      ) {
+        toolSwitchEpoch += 1
+      }
       if (!usePointAsk.getState().active) return
       const hasScene = isViewVisible(state, VIEW_3D) || isViewVisible(state, VIEW_2D)
       if (state.isCaptureMode) {

@@ -148,6 +148,7 @@ type PointAskState = {
   compareRefusal: { askId: string; reason: CompareRefusal } | null
   /** How the last bubble left, so the exit can fold into a pin (send) or just shrink (dismiss). */
   closeKind: 'send' | 'dismiss'
+  interactionEpoch: number
 
   setActive: (active: boolean, latched?: boolean) => void
   setLatched: (latched: boolean) => void
@@ -159,7 +160,7 @@ type PointAskState = {
   openBubble: (bubble: PointBubble) => void
   patchBubble: (patch: Partial<PointBubble>) => void
   closeBubble: (kind?: 'send' | 'dismiss') => void
-  rememberDraft: (key: string, text: string) => void
+  rememberDraft: (key: string | null, text: string) => void
   addPin: (pin: PinRecord) => void
   patchPin: (askId: string, patch: Partial<Omit<PinRecord, 'model'>>) => void
   dispatchPin: (askId: string, event: PinEvent) => void
@@ -173,8 +174,10 @@ type PointAskState = {
 export function pointAskDraftKey(
   targets: readonly Pick<BubbleTarget, 'id'>[],
   area?: Pick<NonNullable<PointBubble['area']>, 'ids'>,
-): string {
-  return targets[0]?.id ?? area?.ids.join() ?? ''
+): string | null {
+  if (targets.length > 0) return targets[0]!.id
+  if (area && area.ids.length > 0) return `region:${area.ids.join()}`
+  return null
 }
 
 export const usePointAsk = create<PointAskState>((set) => ({
@@ -184,6 +187,7 @@ export const usePointAsk = create<PointAskState>((set) => ({
   alt: false,
   shift: false,
   bubble: null,
+  interactionEpoch: 0,
   drafts: {},
   pins: {},
   pinOrder: [],
@@ -200,18 +204,30 @@ export const usePointAsk = create<PointAskState>((set) => ({
   setActive: (active, latched = false) =>
     set((state) => {
       if (active === state.active && latched === state.latched) return state
-      if (active) return { active, latched }
+      const nextEpoch =
+        active !== state.active ? state.interactionEpoch + 1 : state.interactionEpoch
+      if (active) return { active, latched, interactionEpoch: nextEpoch }
       let drafts = state.drafts
       if (state.bubble) {
         const key = pointAskDraftKey(state.bubble.targets, state.bubble.area)
-        const text = state.bubble.draft
-        if ((drafts[key] ?? '') !== text) {
-          drafts = { ...drafts }
-          if (text) drafts[key] = text
-          else delete drafts[key]
+        if (key) {
+          const text = state.bubble.draft
+          if ((drafts[key] ?? '') !== text) {
+            drafts = { ...drafts }
+            if (text) drafts[key] = text
+            else delete drafts[key]
+          }
         }
       }
-      return { active: false, latched: false, hover: null, bubble: null, region: null, drafts }
+      return {
+        active: false,
+        latched: false,
+        hover: null,
+        bubble: null,
+        region: null,
+        drafts,
+        interactionEpoch: nextEpoch,
+      }
     }),
   setLatched: (latched) => set((state) => (state.latched === latched ? state : { latched })),
   setRegion: (region) => set((state) => (state.region === region ? state : { region })),
@@ -231,14 +247,15 @@ export const usePointAsk = create<PointAskState>((set) => ({
       }
       return { hover }
     }),
-  openBubble: (bubble) => set({ bubble }),
+  openBubble: (bubble) =>
+    set((state) => ({ bubble, interactionEpoch: state.interactionEpoch + 1 })),
   patchBubble: (patch) =>
     set((state) => (state.bubble ? { bubble: { ...state.bubble, ...patch } } : state)),
   closeBubble: (kind = 'dismiss') =>
     set((state) => (state.bubble ? { bubble: null, closeKind: kind } : state)),
   rememberDraft: (key, text) =>
     set((state) => {
-      if ((state.drafts[key] ?? '') === text) return state
+      if (!key || (state.drafts[key] ?? '') === text) return state
       const drafts = { ...state.drafts }
       if (text) drafts[key] = text
       else delete drafts[key]

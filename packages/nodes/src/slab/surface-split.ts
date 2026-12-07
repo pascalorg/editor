@@ -332,19 +332,24 @@ export function splitPlateFaces(
   const rings = [slab.polygon, ...slab.holes]
   for (const side of partition.sides) {
     if (side.role === 'hidden') continue
-    const bottom = side.bottom ?? side.dropTo ?? slab.elevation - slab.thickness
-    const top = side.top ?? slab.elevation
+    const baseBottom = side.bottom ?? side.dropTo ?? slab.elevation - slab.thickness
+    const baseTop = side.top ?? slab.elevation
+    const bottom0 = side.bottomStart ?? baseBottom
+    const bottom1 = side.bottomEnd ?? baseBottom
+    const top0 = side.topStart ?? baseTop
+    const top1 = side.topEnd ?? baseTop
+    if (Math.max(top0 - bottom0, top1 - bottom1) <= 1e-6) continue
     const [ax, az] = side.start,
       [bx, bz] = side.end
     const [u0, u1] = sideEdgeUvs(rings, side.start, side.end)
-    const a = { x: ax, y: bottom, z: az, u: u0, v: bottom }
-    const b = { x: bx, y: bottom, z: bz, u: u1, v: bottom }
-    const c = { ...b, y: top, v: top },
-      d = { ...a, y: top, v: top }
-    push(buckets, sideRole(side), [
-      [a, c, b],
-      [a, d, c],
-    ])
+    const a = { x: ax, y: bottom0, z: az, u: u0, v: bottom0 }
+    const b = { x: bx, y: bottom1, z: bz, u: u1, v: bottom1 }
+    const c = { ...b, y: top1, v: top1 },
+      d = { ...a, y: top0, v: top0 }
+    const triangles: Triangle[] = []
+    if (top1 - bottom1 > 1e-6) triangles.push([a, c, b])
+    if (top0 - bottom0 > 1e-6) triangles.push([a, d, c])
+    push(buckets, sideRole(side), triangles)
   }
   const levels = [...new Set([...downturns.map((d) => d.bottom), soffit])].sort((a, b) => a - b)
   let previous: MultiPolygon = []

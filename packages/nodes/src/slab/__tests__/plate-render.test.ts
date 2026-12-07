@@ -574,4 +574,62 @@ test('fillToTerrain underpinning clips both flat and sloped lower terrain skirts
   expect(slopedCast(2.5, -0.05)).toEqual([])
   expect(slopedCast(0.5, -0.05)).toEqual([])
   expect(slopedCast(3.5, -0.05)).toContain('foundation')
+
+  // Case 3: thick plate extending below a sloping terrain-extended stem retains the exposed wedge below the higher stem endpoint.
+  const thickPlate = SlabNode.parse({
+    id: 'slab_thick_slope',
+    parentId: 'level_1',
+    boundary: 'auto',
+    plateRole: 'base',
+    elevation: 0.2,
+    thickness: 0.4, // bottom = -0.2
+    foundation: { type: 'solid' },
+    polygon: [
+      [0, -0.1 + 1e-4],
+      [4, -0.1 + 1e-4],
+      [4, 3],
+      [0, 3],
+    ],
+  })
+  const slopedStemWall = {
+    ...wall('wall_slope_wedge', [1, 0], [2, 0]),
+    underpinning: { rim: 0.02, stem: 0.14 }, // fixed bottom = 0.04 at x=1, sloping down to -0.3 at x=2
+    fillToTerrain: true,
+  }
+  const wedgeField = createTerrainField({ cols: 9, rows: 9, spacing: 1, origin: [-2, -2] })
+  for (let r = 0; r < wedgeField.rows; r += 1) {
+    for (let c = 0; c < wedgeField.cols; c += 1) {
+      const wx = wedgeField.origin[0] + c * wedgeField.spacing
+      const h = wx <= 1 ? 0.1 : wx >= 2 ? -0.3 : 0.1 - 0.4 * (wx - 1)
+      wedgeField.heights[r * wedgeField.cols + c] = Math.round(h / wedgeField.step)
+    }
+  }
+  const baseCtx = context([slopedStemWall, thickPlate])
+  const wedgeSite = SiteNode.parse({
+    id: 'site_1',
+    children: ['building_1'],
+    terrain: encodeTerrainField(wedgeField),
+  })
+  const wedgeNodes: Record<string, AnyNode> = {
+    [wedgeSite.id]: wedgeSite,
+    building_1: baseCtx.resolve('building_1' as AnyNodeId)!,
+    level_1: baseCtx.parent!,
+    [slopedStemWall.id]: slopedStemWall,
+    [thickPlate.id]: thickPlate,
+  }
+  const wedgeGroup = buildSlabGeometry(
+    thickPlate,
+    { ...baseCtx, resolve: (id) => wedgeNodes[id] },
+    'rendered',
+    false,
+  )
+  wedgeGroup.updateMatrixWorld(true)
+  const hitWedge = (x: number, y: number) =>
+    new Raycaster(new Vector3(x, y, -1), new Vector3(0, 0, 1), 0, 1)
+      .intersectObject(wedgeGroup, true)
+      .map((hit) => hit.object.userData.slotId)
+  // At x=1.1, stem bottom is above 0.0 while slab bottom is -0.2 -> plate edge MUST still appear at y=-0.05!
+  expect(hitWedge(1.1, -0.05)).toContain('edge')
+  // At x=1.9, stem dropped below -0.2 -> plate edge is fully hidden at y=-0.05.
+  expect(hitWedge(1.9, -0.05)).toEqual([])
 })

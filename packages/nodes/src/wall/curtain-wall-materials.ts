@@ -94,7 +94,7 @@ export function getCurtainAwareWallMaterials(
     sceneTheme,
     materials,
     finishRefs,
-    underpinning,
     override,
+    underpinning,
   )
 }

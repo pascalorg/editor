@@ -227,4 +227,60 @@ describe('wall underpinning openings', () => {
       geometry.dispose()
     }
   })
+
+  test('getMaterialsForWall preserves arg 8 WallMaterialOverride compatibility and supports combined override + underpinning', () => {
+    const wall = stemWall()
+    const geometry = generateExtrudedWall(wall, [], calculateLevelMiters([wall]))
+    const finish = getWallFinishData(geometry)
+    const customMat = new THREE.MeshBasicMaterial({ color: 0x336699 })
+    const customSecondary = new THREE.MeshBasicMaterial({ color: 0x996633 })
+    const override = {
+      hash: 'compat-override',
+      create: () => ({ visible: [customMat, customSecondary, customSecondary] }),
+    }
+    try {
+      // Legacy 8-argument signature with WallMaterialOverride in slot 8.
+      const legacyCall = getMaterialsForWall(
+        wall,
+        'rendered',
+        true,
+        'clay',
+        'studio',
+        {},
+        [],
+        override,
+      )
+      expect(legacyCall.visible[0]).toBe(customMat)
+      expect(legacyCall.visible[1]).toBe(customSecondary)
+
+      // 9-argument canonical call with override + underpinning palette.
+      const combinedCall = getMaterialsForWall(
+        wall,
+        'rendered',
+        true,
+        'clay',
+        'studio',
+        {},
+        finish?.refs ?? [],
+        override,
+        finish?.underpinning,
+      )
+      expect(combinedCall.visible[0]).toBe(customMat)
+      expect(combinedCall.visible[1]).toBe(customSecondary)
+      expect(combinedCall.invisible.length).toBe(
+        3 + (finish?.refs.length ?? 0) + (finish?.underpinning?.sources.length ?? 0),
+      )
+      for (const idx of finish?.underpinning?.opaqueIndices ?? []) {
+        expect(combinedCall.invisible[idx]).toBe(combinedCall.visible[idx])
+      }
+      const baseLen = 3 + (finish?.refs.length ?? 0)
+      for (let i = baseLen; i < combinedCall.visible.length; i += 1) {
+        expect(combinedCall.invisible[i]).toBe(combinedCall.visible[i])
+      }
+    } finally {
+      customMat.dispose()
+      customSecondary.dispose()
+      geometry.dispose()
+    }
+  })
 })

@@ -96,6 +96,10 @@ export type PlateSideInterval = {
   stepKey?: string
   bottom?: number
   top?: number
+  bottomStart?: number
+  bottomEnd?: number
+  topStart?: number
+  topEnd?: number
 }
 
 export type PlateSurfacePartition = {
@@ -226,6 +230,16 @@ export function plateLevelContext(
   let ancestor = parent
   while (ancestor && !nodes[ancestor.id]) {
     nodes[ancestor.id] = ancestor
+    if (
+      ancestor.type === 'building' &&
+      Array.isArray((ancestor as { children?: AnyNodeId[] }).children)
+    ) {
+      for (const siblingId of (ancestor as { children: AnyNodeId[] }).children) {
+        if (nodes[siblingId]) continue
+        const sibling = resolve(siblingId)
+        if (sibling?.type === 'level') nodes[sibling.id] = sibling
+      }
+    }
     ancestor = ancestor.parentId ? (resolve(ancestor.parentId as AnyNodeId) ?? null) : null
   }
   return { walls, zones, slabs, openings, nodes }
@@ -587,13 +601,17 @@ function prepareLevel(context: PlateLevelContext) {
       getWallPlanFootprint(wall, miters).map(({ x, y }): [number, number] => [x, y]),
     ]),
   )
-  const walls = context.walls.map((wall) => ({
-    wall,
-    polygon: union([footprints.get(wall.id)!]),
-    get support() {
-      return wallSupportForNodes(wall, nodes)
-    },
-  }))
+  const walls = context.walls.map((wall) => {
+    const footprint = footprints.get(wall.id)!
+    return {
+      wall,
+      footprint,
+      polygon: union([footprint]),
+      get support() {
+        return wallSupportForNodes(wall, nodes)
+      },
+    }
+  })
   const openings = (context.openings ?? []).flatMap((opening) => {
     const wall = context.walls.find((wall) => wall.id === opening.parentId)
     if (!wall) return []
@@ -657,6 +675,7 @@ type MatchedFaceSegment = {
   az: number
   vx: number
   vz: number
+  segLen: number
 }
 
 function matchFaceSegment(
@@ -686,7 +705,7 @@ function matchFaceSegment(
         const p1 = (end[0] - a[0]) * vx + (end[1] - a[1]) * vz
         const overlap = Math.min(Math.max(p0, p1), segLen) - Math.max(Math.min(p0, p1), 0)
         if (overlap >= length * 0.5 && overlap > 1e-7) {
-          return { ax: a[0], az: a[1], vx, vz }
+          return { ax: a[0], az: a[1], vx, vz, segLen }
         }
       }
     }
@@ -719,29 +738,73 @@ function resolveUnderpinningSegments(
       .filter((entry) => entry.wall.id === stem.wall.id)
       .flatMap((entry) => entry.aperture),
   ]
-  const sampleBottomAt = (point: readonly [number, number]): number => {
-    let wx = point[0]
-    let wz = point[1]
-    if (faceSegment) {
-      const along = (wx - faceSegment.ax) * faceSegment.vx + (wz - faceSegment.az) * faceSegment.vz
-      wx = faceSegment.ax + faceSegment.vx * along
-      wz = faceSegment.az + faceSegment.vz * along
-    }
+  const sampleBottomAt = (wx: number, wz: number): number => {
     const terrainElevation = containsPoint(fillMasks, [wx, wz])
       ? stem.support.elevation
       : terrainSupportLift(nodes as Record<string, AnyNode>, levelId, wx, wz)
     return terrainElevation != null ? Math.min(fixedBottom, terrainElevation) : fixedBottom
   }
 
-  const segments = Math.max(1, Math.ceil(length / WALL_TERRAIN_SAMPLE_STEP))
-  const samples = Array.from({ length: segments + 1 }, (_, k) => {
-    const t = k / segments
-    const point: [number, number] = [
-      start[0] + (end[0] - start[0]) * t,
-      start[1] + (end[1] - start[1]) * t,
-    ]
-    return { point, bottom: sampleBottomAt(point) }
-  })
+  let samples: Array<{ point: [number, number]; bottom: number }>
+  if (faceSegment && faceSegment.segLen > 1e-7) {
+    // Match `densifyClosedWallPerimeter` station layout so splits interpolate the wall's exact samples.
+    const wallSegments = Math.max(1, Math.ceil(faceSegment.segLen / WALL_TERRAIN_SAMPLE_STEP))
+    const stepDist = faceSegment.segLen / wallSegments
+    const wallCache = new Map<number, number>()
+    const wallSampleAt = (k: number) => {
+      const clamped = Math.max(0, Math.min(wallSegments, k))
+      const cached = wallCache.get(clamped)
+      if (cached !== undefined) return cached
+      const dist = (clamped / wallSegments) * faceSegment.segLen
+      const val = sampleBottomAt(
+        faceSegment.ax + faceSegment.vx * dist,
+        faceSegment.az + faceSegment.vz * dist,
+      )
+      wallCache.set(clamped, val)
+      return val
+    }
+    const wallBottomAt = (s: number) => {
+      const clamped = Math.max(0, Math.min(faceSegment.segLen, s))
+      const u = (clamped / faceSegment.segLen) * wallSegments
+      const k0 = Math.min(wallSegments - 1, Math.floor(u))
+      const frac = u - k0
+      const b0 = wallSampleAt(k0)
+      const b1 = wallSampleAt(k0 + 1)
+      return b0 + (b1 - b0) * frac
+    }
+    const s0 =
+      (start[0] - faceSegment.ax) * faceSegment.vx + (start[1] - faceSegment.az) * faceSegment.vz
+    const s1 =
+      (end[0] - faceSegment.ax) * faceSegment.vx + (end[1] - faceSegment.az) * faceSegment.vz
+    const ds = s1 - s0
+    const ts = new Set<number>([0, 1])
+    if (Math.abs(ds) > 1e-7) {
+      const lo = Math.max(0, Math.min(s0, s1))
+      const hi = Math.min(faceSegment.segLen, Math.max(s0, s1))
+      const kStart = Math.floor(lo / stepDist)
+      const kEnd = Math.ceil(hi / stepDist)
+      for (let k = kStart; k <= kEnd; k += 1) {
+        const sk = (k / wallSegments) * faceSegment.segLen
+        const t = (sk - s0) / ds
+        if (t > 1e-6 && t < 1 - 1e-6) ts.add(t)
+      }
+    }
+    const orderedT = [...ts].sort((a, b) => a - b)
+    samples = orderedT.map((t) => ({
+      point: [start[0] + (end[0] - start[0]) * t, start[1] + (end[1] - start[1]) * t],
+      bottom: wallBottomAt(s0 + ds * t),
+    }))
+  } else {
+    const segments = Math.max(1, Math.ceil(length / WALL_TERRAIN_SAMPLE_STEP))
+    samples = Array.from({ length: segments + 1 }, (_, k) => {
+      const t = k / segments
+      const point: [number, number] = [
+        start[0] + (end[0] - start[0]) * t,
+        start[1] + (end[1] - start[1]) * t,
+      ]
+      return { point, bottom: sampleBottomAt(point[0], point[1]) }
+    })
+  }
   if (samples.every((sample) => sample.bottom >= fixedBottom - 1e-6)) {
     return [{ start, end, underpinning: fixed }]
   }
@@ -751,7 +814,7 @@ function resolveUnderpinningSegments(
     end: [number, number]
     underpinning: PlateSideUnderpinning
   }> = []
-  for (let index = 0; index < segments; index += 1) {
+  for (let index = 0; index < samples.length - 1; index += 1) {
     const a = samples[index]!
     const b = samples[index + 1]!
     const flat = Math.abs(a.bottom - b.bottom) <= 1e-6
@@ -862,7 +925,7 @@ function classifySides(
     const stem = stems.find((entry) => {
       if (!containsPoint(entry.polygon, inside)) return false
       const matched = matchFaceSegment(
-        entry.polygon,
+        [{ outer: entry.footprint, holes: [] }],
         start,
         end,
         dx / length,
@@ -995,10 +1058,8 @@ function classifySides(
       }
     }
     const baseBlockers = blockers
-    const subtractBlockers = (pieceUnderpinning?: PlateSideUnderpinning) => {
-      const allBlockers = pieceUnderpinning
-        ? [...baseBlockers, [pieceUnderpinning.bottom, pieceUnderpinning.top] as [number, number]]
-        : baseBlockers
+    const subtractFlatBlockers = (extra?: readonly [number, number][]) => {
+      const allBlockers = extra ? [...baseBlockers, ...extra] : baseBlockers
       let ranges: Array<[number, number]> = [[low, elevation]]
       for (const [lo, hi] of allBlockers)
         ranges = ranges.flatMap(([a, b]) =>
@@ -1010,6 +1071,24 @@ function classifySides(
               ],
         )
       return ranges
+    }
+    const baseRanges = subtractFlatBlockers()
+    const lerpPoint = (
+      p0: readonly [number, number],
+      p1: readonly [number, number],
+      s: number,
+    ): [number, number] => [p0[0] + (p1[0] - p0[0]) * s, p0[1] + (p1[1] - p0[1]) * s]
+    const slicePieceUnderpinning = (
+      u: PlateSideUnderpinning,
+      s0: number,
+      s1: number,
+    ): PlateSideUnderpinning => {
+      if (u.bottomStart === undefined || u.bottomEnd === undefined) return u
+      const bs0 = u.bottomStart + (u.bottomEnd - u.bottomStart) * s0
+      const bs1 = u.bottomStart + (u.bottomEnd - u.bottomStart) * s1
+      return Math.abs(bs0 - bs1) <= 1e-6
+        ? { top: u.top, bottom: bs0 }
+        : { top: u.top, bottom: Math.min(bs0, bs1), bottomStart: bs0, bottomEnd: bs1 }
     }
     const role = adjacent || neighbour ? ('riser' as const) : ('edge' as const)
     // A base plate's side facing into one of its own holes (a void, a stairwell) belongs to the
@@ -1035,27 +1114,93 @@ function classifySides(
           neighbour?.slab.id)
         : undefined
     for (const piece of underpinningSegments) {
-      const ranges = subtractBlockers(piece.underpinning)
-      if (!ranges.length)
-        result.push({
-          start: piece.start,
-          end: piece.end,
-          role: 'hidden',
-          ...(piece.underpinning && { underpinning: piece.underpinning }),
-        })
-      for (const [from, to] of ranges)
-        if (to - from >= 0.001 - 1e-9)
+      const u = piece.underpinning
+      if (!u || u.bottomStart === undefined || u.bottomEnd === undefined) {
+        const ranges = subtractFlatBlockers(u ? [[u.bottom, u.top]] : undefined)
+        let emitted = false
+        for (const [from, to] of ranges)
+          if (to - from >= 0.001 - 1e-9) {
+            emitted = true
+            result.push({
+              start: piece.start,
+              end: piece.end,
+              role,
+              zoneId: owner,
+              ...(stepKey ? { stepKey } : {}),
+              ...(u && { underpinning: u }),
+              bottom: from,
+              top: to,
+              ...(from < bottom - 0.001 ? { dropTo: from } : {}),
+            })
+          }
+        if (!emitted)
+          result.push({
+            start: piece.start,
+            end: piece.end,
+            role: 'hidden',
+            ...(u && { underpinning: u }),
+          })
+        continue
+      }
+      const b0 = u.bottomStart
+      const b1 = u.bottomEnd
+      const slope = b1 - b0
+      let emitted = false
+      for (const [a, b] of baseRanges) {
+        if (u.top < b && b - Math.max(a, u.top) >= 0.001 - 1e-9) {
+          const from = Math.max(a, u.top)
+          emitted = true
           result.push({
             start: piece.start,
             end: piece.end,
             role,
             zoneId: owner,
             ...(stepKey ? { stepKey } : {}),
-            ...(piece.underpinning && { underpinning: piece.underpinning }),
+            underpinning: u,
             bottom: from,
-            top: to,
+            top: b,
             ...(from < bottom - 0.001 ? { dropTo: from } : {}),
           })
+        }
+        const stops = new Set([0, 1])
+        if (Math.abs(slope) > 1e-9) {
+          for (const target of [a, b]) {
+            const s = (target - b0) / slope
+            if (s > 1e-6 && s < 1 - 1e-6) stops.add(s)
+          }
+        }
+        const orderedStops = [...stops].sort((p, q) => p - q)
+        for (let i = 0; i < orderedStops.length - 1; i += 1) {
+          const s0 = orderedStops[i]!
+          const s1 = orderedStops[i + 1]!
+          if (s1 - s0 < 1e-7) continue
+          const y0 = Math.max(a, Math.min(b, b0 + slope * s0))
+          const y1 = Math.max(a, Math.min(b, b0 + slope * s1))
+          if (Math.max(y0 - a, y1 - a) < 0.001 - 1e-9) continue
+          const flatTop = Math.abs(y0 - y1) <= 1e-6
+          emitted = true
+          result.push({
+            start: lerpPoint(piece.start, piece.end, s0),
+            end: lerpPoint(piece.start, piece.end, s1),
+            role,
+            zoneId: owner,
+            ...(stepKey ? { stepKey } : {}),
+            underpinning: slicePieceUnderpinning(u, s0, s1),
+            bottom: a,
+            top: Math.max(y0, y1),
+            ...(!flatTop ? { topStart: y0, topEnd: y1 } : {}),
+            ...(a < bottom - 0.001 ? { dropTo: a } : {}),
+          })
+        }
+      }
+      if (!emitted) {
+        result.push({
+          start: piece.start,
+          end: piece.end,
+          role: 'hidden',
+          underpinning: u,
+        })
+      }
     }
   }
   return result

@@ -18,7 +18,7 @@ import { cameraPoseStore } from '@pascal-app/viewer/ui'
 import { Window } from 'happy-dom'
 import { act, createElement } from 'react'
 import { createRoot } from 'react-dom/client'
-import { PerspectiveCamera, Raycaster } from 'three'
+import { PerspectiveCamera, Raycaster, WebGPUCoordinateSystem } from 'three'
 import {
   getEditorFloorplanContext,
   setEditorFloorplanContext,
@@ -1932,6 +1932,71 @@ test('late refusal saves draft without reopening Comment mode or clobbering anot
     expect(usePointAsk.getState().active).toBe(false)
     expect(usePointAsk.getState().bubble).toBeNull()
     expect(usePointAsk.getState().drafts[wall.id]).toBe('Left to Select mid-flight')
+
+    // Part D: Exiting and re-entering Comment mode before refusal does not reopen obsolete bubble in new session.
+    usePointAsk.setState({ active: true, latched: true, drafts: {} })
+    usePointAsk.getState().openBubble({
+      targets: [target],
+      anchor: [2, 1, 0],
+      hit: { point: [2, 1, 0], normal: [0, 0, 1] },
+      gesture: 'click',
+      capturedAt: '2026-12-07T12:04:00.000Z',
+      camera: baseCamera,
+      crop: { state: 'none' },
+      draft: 'Exited and re-entered',
+      error: null,
+    })
+    const pendingFourth = sendBubble('Exited and re-entered', {
+      x: 0,
+      y: 0,
+      width: 100,
+      height: 40,
+    })
+    usePointAsk.getState().setActive(false)
+    usePointAsk.getState().setActive(true, true)
+    rejectAsk({ ok: false, code: 'error', message: 'Stale' })
+    await pendingFourth
+
+    expect(usePointAsk.getState().active).toBe(true)
+    expect(usePointAsk.getState().bubble).toBeNull()
+    expect(usePointAsk.getState().drafts[wall.id]).toBe('Exited and re-entered')
+
+    // Part E: Opening and dismissing another bubble before refusal does not reopen obsolete bubble.
+    usePointAsk.setState({ active: true, latched: true, drafts: {} })
+    usePointAsk.getState().openBubble({
+      targets: [target],
+      anchor: [2, 1, 0],
+      hit: { point: [2, 1, 0], normal: [0, 0, 1] },
+      gesture: 'click',
+      capturedAt: '2026-12-07T12:05:00.000Z',
+      camera: baseCamera,
+      crop: { state: 'none' },
+      draft: 'Opened and dismissed another',
+      error: null,
+    })
+    const pendingFifth = sendBubble('Opened and dismissed another', {
+      x: 0,
+      y: 0,
+      width: 100,
+      height: 40,
+    })
+    usePointAsk.getState().openBubble({
+      targets: [secondTarget],
+      anchor: [1, 1, 0],
+      hit: { point: [1, 1, 0], normal: [0, 0, 1] },
+      gesture: 'click',
+      capturedAt: '2026-12-07T12:06:00.000Z',
+      camera: baseCamera,
+      crop: { state: 'none' },
+      draft: '',
+      error: null,
+    })
+    closeBubble('dismiss')
+    rejectAsk({ ok: false, code: 'error', message: 'Stale' })
+    await pendingFifth
+
+    expect(usePointAsk.getState().bubble).toBeNull()
+    expect(usePointAsk.getState().drafts[wall.id]).toBe('Opened and dismissed another')
   } finally {
     offHandler()
     useEditor.setState(previousEditor, true)
@@ -2290,3 +2355,105 @@ test('captureCommentTarget refreshes rect and camera when a busy retry follows a
     cameraPoseStore.setState({ pose: previousPose })
   }
 }, 6000)
+
+test('captureCommentTarget respects WebGPU [0, 1] near-plane depth range when clipping 3D footprints and anchors', async () => {
+  const previousLayouts = useEditor.getState().viewLayouts
+  const previousSelection = useViewer.getState().selection
+  const previousThree = getEditorThreeContext()
+  const previousPose = cameraPoseStore.getState().pose
+  const capturedRects: Array<{ x0: number; y0: number; x1: number; y1: number }> = []
+  const cropSpy = spyOn(captureCrop, 'captureViewCrop').mockImplementation(async (rect) => {
+    capturedRects.push(rect)
+    return { dataUrl: 'data:image/jpeg;base64,WEBGPU', width: 200, height: 150 }
+  })
+  try {
+    useEditor.setState({ viewLayouts: { ...previousLayouts, edit: sceneLayout('3d') } })
+    useViewer.setState({ selection: { ...previousSelection, levelId: level.id } })
+    cameraPoseStore.setState({
+      pose: {
+        projection: 'perspective',
+        position: [0, 2, 10],
+        target: [0, 2, 0],
+        fov: 50,
+      },
+    })
+    const cam3d = new PerspectiveCamera(50, 800 / 600, 1, 100)
+    cam3d.coordinateSystem = WebGPUCoordinateSystem
+    cam3d.position.set(0, 2, 10)
+    cam3d.lookAt(0, 2, 0)
+    cam3d.updateProjectionMatrix()
+    cam3d.updateMatrixWorld(true)
+    setEditorThreeContext({
+      camera: cam3d,
+      raycaster: new Raycaster(),
+      domElement: {
+        getBoundingClientRect: () =>
+          ({ left: 0, top: 0, right: 800, bottom: 600, width: 800, height: 600 }) as DOMRect,
+      } as HTMLCanvasElement,
+    })
+
+    const baseContext: PointContext = {
+      kind: 'scene-point',
+      version: 1,
+      askId: 'ask_webgpu_depth',
+      capturedAt: '2026-12-03T12:00:00.000Z',
+      source: 'editor',
+      viewport: '3d',
+      gesture: 'region',
+      level: { id: level.id, name: 'Level 0' },
+      targets: [],
+      camera: {
+        projection: 'perspective',
+        position: [0, 2, 10],
+        target: [0, 2, 0],
+        fov: 50,
+        aspect: 800 / 600,
+      },
+      region: [0.4, 0.4, 0.6, 0.6],
+    }
+
+    // At 0.75m in front of camera (z = 9.25 < near 1.0 -> z_ndc ≈ -0.3367), WebGPU z >= 0 rejects!
+    await expect(
+      captureCommentTarget(
+        baseContext,
+        [0, 2, 9.25],
+        {
+          center: [0, 2, 9.25],
+          normal: [0, 1, 0],
+          corners: [
+            [-0.2, 1.8, 9.25],
+            [0.2, 1.8, 9.25],
+            [0.2, 2.2, 9.25],
+            [-0.2, 2.2, 9.25],
+          ],
+        },
+        new AbortController().signal,
+      ),
+    ).rejects.toThrow('outside the visible pane')
+    expect(capturedRects).toHaveLength(0)
+
+    // Footprint straddling near plane z=9.0 (from z=9.25 to z=8.0) clips cleanly at near plane and captures!
+    await captureCommentTarget(
+      baseContext,
+      [0, 2, 9.25],
+      {
+        center: [0, 2, 8.5],
+        normal: [0, 1, 0],
+        corners: [
+          [-0.2, 1.8, 9.25],
+          [0.2, 1.8, 9.25],
+          [0.2, 2.2, 8.0],
+          [-0.2, 2.2, 8.0],
+        ],
+      },
+      new AbortController().signal,
+    )
+    expect(capturedRects).toHaveLength(1)
+  } finally {
+    cropSpy.mockRestore()
+    useEditor.setState({ viewLayouts: previousLayouts })
+    useViewer.setState({ selection: previousSelection })
+    setEditorThreeContext(previousThree)
+    cameraPoseStore.setState({ pose: previousPose })
+  }
+})

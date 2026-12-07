@@ -494,6 +494,12 @@ export function getWallMaterialHash(
   })
 }
 
+function isWallMaterialOverride(
+  value: WallMaterialOverride | WallUnderpinningPalette | undefined,
+): value is WallMaterialOverride {
+  return Boolean(value && 'create' in value && typeof value.create === 'function')
+}
+
 /**
  * A wall's material palette: 0 caps/edges (themed role), 1 face a, 2 face b,
  * then one entry per `finishRefs` — the region and room finishes the built
@@ -502,15 +508,48 @@ export function getWallMaterialHash(
  */
 export function getMaterialsForWall(
   wallNode: WallNode,
+  shading?: RenderShading,
+  textures?: boolean,
+  colorPreset?: ColorPreset,
+  sceneTheme?: string,
+  sceneMaterials?: SceneMaterials,
+  finishRefs?: readonly string[],
+  override?: WallMaterialOverride,
+  underpinning?: WallUnderpinningPalette,
+): WallMaterials
+export function getMaterialsForWall(
+  wallNode: WallNode,
+  shading?: RenderShading,
+  textures?: boolean,
+  colorPreset?: ColorPreset,
+  sceneTheme?: string,
+  sceneMaterials?: SceneMaterials,
+  finishRefs?: readonly string[],
+  underpinning?: WallUnderpinningPalette,
+  override?: WallMaterialOverride,
+): WallMaterials
+export function getMaterialsForWall(
+  wallNode: WallNode,
   shading: RenderShading = 'rendered',
   textures = true,
   colorPreset: ColorPreset = 'clay',
   sceneTheme?: string,
   sceneMaterials?: SceneMaterials,
   finishRefs: readonly string[] = [],
-  underpinning?: WallUnderpinningPalette,
-  override?: WallMaterialOverride,
+  overrideOrUnderpinning?: WallMaterialOverride | WallUnderpinningPalette,
+  underpinningOrOverride?: WallUnderpinningPalette | WallMaterialOverride,
 ): WallMaterials {
+  const override = isWallMaterialOverride(overrideOrUnderpinning)
+    ? overrideOrUnderpinning
+    : isWallMaterialOverride(underpinningOrOverride)
+      ? underpinningOrOverride
+      : undefined
+  const underpinning = isWallMaterialOverride(overrideOrUnderpinning)
+    ? isWallMaterialOverride(underpinningOrOverride)
+      ? undefined
+      : underpinningOrOverride
+    : (overrideOrUnderpinning ??
+      (isWallMaterialOverride(underpinningOrOverride) ? undefined : underpinningOrOverride))
   const cacheKey = `${wallNode.id}-${shading}-${textures}-${colorPreset}-${sceneTheme ?? 'base'}`
   const materialHash = textures
     ? getWallMaterialHash(
@@ -547,7 +586,14 @@ export function getMaterialsForWall(
   // Textures-off collapses every face to the themed wall role (the guaranteed
   // escape hatch). The edge/cap slot (index 0) stays role-based.
   const baseVisible: WallMaterialArray = resolvedOverride
-    ? resolvedOverride.visible
+    ? resolvedOverride.visible.length < 3 + finishRefs.length
+      ? [
+          ...resolvedOverride.visible,
+          ...finishRefs
+            .slice(Math.max(0, resolvedOverride.visible.length - 3))
+            .map((ref) => resolveWallFinishMaterial(ref, shading, sceneMaterials)),
+        ]
+      : resolvedOverride.visible
     : textures
       ? [
           wallRoleMaterial,
