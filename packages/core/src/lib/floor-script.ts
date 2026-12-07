@@ -75,9 +75,15 @@ export function floorFinishTopAt(
   const slab = nodes[slabId]
   if (slab?.type === 'slab' && slab.surfaceScript) {
     const top = slabScriptSurface(nodes, slab.id)
-    if (top === null || !containsPoint([{ outer: slab.polygon, holes: slab.holes ?? [] }], [x, z]))
+    const rawHeight = slab.surfaceScript.manifest?.bounds?.max?.[1]
+    if (
+      top === null ||
+      typeof rawHeight !== 'number' ||
+      !Number.isFinite(rawHeight) ||
+      !containsPoint([{ outer: slab.polygon, holes: slab.holes ?? [] }], [x, z])
+    )
       return null
-    return top + FLOOR_SCRIPT_LIFT + Math.max(0, slab.surfaceScript.manifest.bounds.max[1])
+    return top + FLOOR_SCRIPT_LIFT + Math.max(0, rawHeight)
   }
   const level = nodes[levelId]
   if (level?.type !== 'level') return null
@@ -85,6 +91,8 @@ export function floorFinishTopAt(
   for (const id of level.children) {
     const zone = nodes[id]
     if (zone?.type !== 'zone' || !zone.floor?.script) continue
+    const rawHeight = zone.floor.script.manifest?.bounds?.max?.[1]
+    if (typeof rawHeight !== 'number' || !Number.isFinite(rawHeight)) continue
     if (!containsPoint([{ outer: zone.polygon, holes: zone.holes ?? [] }], [x, z])) continue
     slabs ??= level.children.flatMap((child) => {
       const node = nodes[child]
@@ -92,7 +100,7 @@ export function floorFinishTopAt(
     })
     const plate = roomFloorPlate(slabs, zone.id)
     if (plate?.id !== slabId) continue
-    const height = Math.max(0, zone.floor.script.manifest.bounds.max[1])
+    const height = Math.max(0, rawHeight)
     return plateTop(liftedManualSlab(nodes, plate)) + FLOOR_SCRIPT_LIFT + height
   }
   return null

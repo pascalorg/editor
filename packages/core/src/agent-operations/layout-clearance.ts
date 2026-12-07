@@ -1156,7 +1156,7 @@ export function findItemItemCollisions(args: {
   levelId?: string
   gap?: number
 }): ItemCollision[] {
-  const gap = args.gap ?? DEFAULT_ITEM_GAP
+  const gap = args.gap !== undefined && Number.isFinite(args.gap) ? args.gap : DEFAULT_ITEM_GAP
   const list = [...args.nodes]
   const nodes = recordFromNodes(list)
   const evalCache = new Map<string, Evaluation | null>()
@@ -1698,7 +1698,8 @@ export function findItemItemCollisions(args: {
         }
       }
       if (!outcome) {
-        if (!aabbsOverlap(aBroadAabb, bBroadAabb, gap)) continue
+        const pairGap = attachedChildToHost ? 0 : gap
+        if (!aabbsOverlap(aBroadAabb, bBroadAabb, pairGap)) continue
         if (isWallDressingNode(a.id) || isWallDressingNode(b.id)) {
           // Wall panelling is thin strips along the walls, and its box is the room's: it is read by its
           // strips, a piece beside it by its footprint. Nothing else is: a script's horizontal faces leave
@@ -1719,7 +1720,7 @@ export function findItemItemCollisions(args: {
               violation: 'overlap',
               reading: { overlapAreaM2: roundMm(relation.overlapArea) },
             }
-          } else if (relation.gap < gap) {
+          } else if (relation.gap < pairGap) {
             outcome = {
               violation: 'clearance',
               reading: { gapM: roundMm(relation.gap) },
@@ -1742,7 +1743,7 @@ export function findItemItemCollisions(args: {
           let bestPair: [VolumeBox, VolumeBox] | null = null
           for (const va of aBoxes) {
             for (const vb of bBoxes) {
-              if (!aabbsOverlap(va.aabb, vb.aabb, gap)) continue
+              if (!aabbsOverlap(va.aabb, vb.aabb, pairGap)) continue
               if (
                 !unprovenAttachment &&
                 !unprovenMotion &&
@@ -1809,9 +1810,10 @@ export function classifyPlacement(args: {
   itemGap?: number
   doorGap?: number
 }): PlacementRejectReason {
-  const padding = args.padding ?? 0.05
-  const itemGap = args.itemGap ?? DEFAULT_ITEM_GAP
-  const doorGap = args.doorGap ?? 0.02
+  const padding = args.padding !== undefined && Number.isFinite(args.padding) ? args.padding : 0.05
+  const itemGap =
+    args.itemGap !== undefined && Number.isFinite(args.itemGap) ? args.itemGap : DEFAULT_ITEM_GAP
+  const doorGap = args.doorGap !== undefined && Number.isFinite(args.doorGap) ? args.doorGap : 0.02
   if (args.roomBounds) {
     const b = args.roomBounds
     if (
@@ -1835,6 +1837,8 @@ export function classifyPlacement(args: {
 /** How far a placement may step a piece off its spot, into the room, to clear doors and other pieces. */
 export const PLACEMENT_INSETS_M = [0, 0.25, 0.5, 0.75]
 
+const MAX_LATERAL_SPAN_M = 1_000
+
 /**
  * Slides along a wall between `min` and `max`, nearest first: the nearest to none at all, then
  * every 0.4 m (0, -0.4, 0.4, … when the range holds 0).
@@ -1842,9 +1846,14 @@ export const PLACEMENT_INSETS_M = [0, 0.25, 0.5, 0.75]
 export function lateralSteps(min: number, max: number): number[] {
   if (!Number.isFinite(min) || !Number.isFinite(max) || min > max) return []
   const nearest = Math.min(Math.max(0, min), max)
+  const lo = Math.max(min, nearest - MAX_LATERAL_SPAN_M)
+  const hi = Math.min(max, nearest + MAX_LATERAL_SPAN_M)
   const steps = [nearest]
-  for (let k = Math.ceil(min / 0.4 - 1e-9); k * 0.4 <= max + 1e-9; k++)
-    if (Math.abs(k * 0.4 - nearest) > 1e-9) steps.push(k * 0.4)
+  if (Math.abs(lo) <= 1e12 && Math.abs(hi) <= 1e12) {
+    const kStart = Math.ceil(lo / 0.4 - 1e-9)
+    const kEnd = Math.floor(hi / 0.4 + 1e-9)
+    for (let k = kStart; k <= kEnd; k++) if (Math.abs(k * 0.4 - nearest) > 1e-9) steps.push(k * 0.4)
+  }
   return steps.sort((a, b) => Math.abs(a) - Math.abs(b) || a - b)
 }
 
@@ -1881,7 +1890,9 @@ function insideOutline(
   outline: readonly Vec2[],
 ): boolean {
   if (!pointInPolygon([x, z], outline as Vec2[], false)) return false
-  const [width = 1, , depth = 1] = dimensions ?? [1, 1, 1]
+  const [rawWidth = 1, , rawDepth = 1] = dimensions ?? [1, 1, 1]
+  const width = Number.isFinite(rawWidth) ? Math.abs(rawWidth) : 1
+  const depth = Number.isFinite(rawDepth) ? Math.abs(rawDepth) : 1
   const yaw = (rotationDeg * Math.PI) / 180
   const [cos, sin] = [Math.cos(yaw), Math.sin(yaw)]
   // In the piece's own frame (the inverse of itemNodePlanCorners' turn): u across, v deep.
@@ -1890,7 +1901,7 @@ function insideOutline(
     (px - x) * sin + (pz - z) * cos,
   ]
   // A piece a few millimetres thin keeps half its own thickness, so its box is never empty.
-  const inset = (half: number) => Math.max(half - OUTLINE_CONTACT_M, half / 2)
+  const inset = (half: number) => Math.max(half - OUTLINE_CONTACT_M, half / 2, 1e-6)
   const [halfU, halfV] = [inset(width / 2), inset(depth / 2)]
   return !outline.some((point, i) =>
     segmentEntersBox(local(point), local(outline[(i + 1) % outline.length]!), halfU, halfV),
@@ -2152,8 +2163,10 @@ export type LayoutIssue =
  * a pair of items carry the numbers of the finding: what stands where, how deep, and the way clear.
  */
 export function layoutIssuesFromScene(nodes: Iterable<AnyNode>): LayoutIssue[] {
-  const list = [...nodes]
-  const byId = new Map(list.map((n) => [n.id, n] as const))
+  const rawList = [...nodes]
+  const nodesRecord = recordFromNodes(rawList)
+  const list = rawList.map((n) => ownNode(nodesRecord, n.id) ?? n)
+  const byId = new Map<string, AnyNode>(list.map((n) => [n.id, n]))
   const levelIds = new Set<string>()
   for (const n of list) {
     if (n.type === 'level') levelIds.add(n.id)
@@ -2166,7 +2179,7 @@ export function layoutIssuesFromScene(nodes: Iterable<AnyNode>): LayoutIssue[] {
 
   const issues = new Map<string, LayoutIssue>()
   const levels = levelIds.size > 0 ? [...levelIds] : [undefined]
-  const itemById = new Map<string, AnyNode>(list.map((n) => [n.id, n]))
+  const itemById = byId
 
   for (const levelId of levels) {
     for (const b of findBlockedDoors({ nodes: list, levelId })) {

@@ -103,7 +103,10 @@ export function hasInvalidItemFaceRef(node: ItemNode, parent: AnyNode | undefine
   }
   if (node.blockFaceId) {
     return !(
-      parent?.type === 'block' && Boolean(getBlockFaceFrame(parent.topology, node.blockFaceId))
+      parent?.type === 'block' &&
+      Array.isArray(parent.topology?.vertices) &&
+      Array.isArray(parent.topology?.faces) &&
+      Boolean(getBlockFaceFrame(parent.topology, node.blockFaceId))
     )
   }
   return false
@@ -125,13 +128,9 @@ function hasDisallowedHost(node: ItemNode | ProceduralItemNode, nodes: NodesReco
     if (directParent?.type === 'ceiling' && node.asset?.attachTo !== 'ceiling') {
       return true
     }
-    if (directParent?.type === 'roof-segment' && hasInvalidItemFaceRef(node, directParent)) {
-      return true
-    }
     if (
-      directParent?.type === 'block' &&
-      node.blockFaceId &&
-      !getBlockFaceFrame(directParent.topology, node.blockFaceId)
+      (directParent?.type === 'roof-segment' || directParent?.type === 'block') &&
+      hasInvalidItemFaceRef(node, directParent)
     ) {
       return true
     }
@@ -156,13 +155,9 @@ function hasDisallowedHost(node: ItemNode | ProceduralItemNode, nodes: NodesReco
       if (parent.wallId) return true
       const nextParent = ownFromRecord(nodes, parent.parentId)
       if (nextParent?.type === 'ceiling' && parent.asset?.attachTo !== 'ceiling') return true
-      if (nextParent?.type === 'roof-segment' && hasInvalidItemFaceRef(parent, nextParent)) {
-        return true
-      }
       if (
-        nextParent?.type === 'block' &&
-        parent.blockFaceId &&
-        !getBlockFaceFrame(nextParent.topology, parent.blockFaceId)
+        (nextParent?.type === 'roof-segment' || nextParent?.type === 'block') &&
+        hasInvalidItemFaceRef(parent, nextParent)
       ) {
         return true
       }
@@ -436,27 +431,31 @@ export function resolveItemLevelFrame3D(
 export function itemPlanCornersInLevel(
   node: ItemNode,
   byId: Map<string, AnyNode>,
-  options?: { nodes?: NodesRecord; frameCache?: Map<string, Frame> },
+  options?: { nodes?: NodesRecord; frameCache?: Map<string, Frame>; skipPlanarCheck?: boolean },
 ): Vec2[] | null {
   if (!Array.isArray(node.asset?.dimensions) || node.asset.dimensions.length !== 3) return null
   const [width, height, depth] = getScaledDimensions(node)
   if (![width, height, depth].every(Number.isFinite)) return null
-  const pose = resolvePlanLevelPose(node, byId, { ...options, strictPlanar: true })
-  if (pose) {
-    const corners = itemNodePlanCorners({
-      ...node,
-      position: pose.position,
-      rotation: [0, pose.yawDeg, 0],
-    })
-    return corners.length && corners.every((corner) => corner.every(Number.isFinite))
-      ? corners
-      : null
+  if (!options?.skipPlanarCheck) {
+    const pose = resolvePlanLevelPose(node, byId, { ...options, strictPlanar: true })
+    if (pose) {
+      const corners = itemNodePlanCorners({
+        ...node,
+        position: pose.position,
+        rotation: [0, pose.yawDeg, 0],
+      })
+      return corners.length && corners.every((corner) => corner.every(Number.isFinite))
+        ? corners
+        : null
+    }
   }
   if (Math.abs(width) <= 0 || Math.abs(depth) <= 0) return null
   const resolved3D = resolveItemLevelFrame3D(node, byId, options)
   if (!resolved3D) return null
   const nodeScale = Array.isArray(node.scale) && node.scale.length === 3 ? node.scale : [1, 1, 1]
-  if (!nodeScale.every(Number.isFinite) || nodeScale[0] === 0 || nodeScale[2] === 0) return null
+  if (!nodeScale.every(Number.isFinite) || nodeScale[0] === 0 || nodeScale[2] === 0) {
+    return null
+  }
   const bounds = node.source?.manifest?.bounds
   const assetScale = node.asset.scale ?? [1, 1, 1]
   const assetRotation = node.asset.rotation ?? [0, 0, 0]
@@ -470,6 +469,7 @@ export function itemPlanCornersInLevel(
     bounds.max.length === 3 &&
     bounds.max.every(Number.isFinite) &&
     bounds.min.every((lo, axis) => lo <= bounds.max[axis]!) &&
+    nodeScale[1] !== 0 &&
     Array.isArray(assetScale) &&
     assetScale.length === 3 &&
     assetScale.every((s) => Number.isFinite(s) && s > 0) &&
@@ -516,7 +516,7 @@ export function itemPlanAabbInLevel(
       rotation: [0, pose.yawDeg, 0],
     })
   }
-  const corners = itemPlanCornersInLevel(node, byId, options)
+  const corners = itemPlanCornersInLevel(node, byId, { ...options, skipPlanarCheck: true })
   if (!corners?.length) return null
   let minX = Number.POSITIVE_INFINITY
   let maxX = Number.NEGATIVE_INFINITY
@@ -769,6 +769,16 @@ export function hasDirectItemHostRef(node: ItemNode): boolean {
 }
 
 function electBlockFloorLift(block: BlockNode, levelId: string, nodes: NodesRecord): number {
+  if (
+    !Array.isArray(block.position) ||
+    block.position.length !== 3 ||
+    !block.position.every(Number.isFinite) ||
+    typeof block.rotation !== 'number' ||
+    !Number.isFinite(block.rotation) ||
+    !Array.isArray(block.topology?.vertices)
+  ) {
+    return Number.NaN
+  }
   const ground = () =>
     levelBaseElevationAt(
       nodes as Record<string, AnyNode>,
@@ -998,8 +1008,14 @@ export function supportAwareItemHeightRange(
   if (!finiteContext) return null
   const storedSelf = ownFromRecord(nodes, node.id)
   const linkedNode = storedSelf && storedSelf.type === 'item' ? (storedSelf as ItemNode) : node
+  const needsNodeOverride = storedSelf !== linkedNode
+  const effectiveNodes = needsNodeOverride
+    ? (Object.assign(Object.create(null), nodes, {
+        [linkedNode.id]: linkedNode,
+      }) as NodesRecord)
+    : nodes
   if (linkedNode.source) {
-    const parent = ownFromRecord(nodes, linkedNode.parentId)
+    const parent = ownFromRecord(effectiveNodes, linkedNode.parentId)
     const bounds = linkedNode.source.manifest?.bounds
     const assetScale = linkedNode.asset.scale ?? [1, 1, 1]
     if (
@@ -1077,18 +1093,16 @@ export function supportAwareItemHeightRange(
       parent?.type === 'block' ||
       parent?.type === 'roof-segment'
     ) {
-      const root = resolveSupportChainRoot(linkedNode, nodes)
+      const root = resolveSupportChainRoot(linkedNode, effectiveNodes)
       if (!root) return null
-      const resolvedRoot = resolveSupportRootElevation(root, nodes, options?.evalCache)
+      const resolvedRoot = resolveSupportRootElevation(
+        root,
+        effectiveNodes,
+        needsNodeOverride ? undefined : options?.evalCache,
+      )
       if (!resolvedRoot) return null
       try {
-        const needsNodeOverride = storedSelf !== linkedNode
-        const frameNodes = needsNodeOverride
-          ? (Object.assign(Object.create(null), nodes, {
-              [linkedNode.id]: linkedNode,
-            }) as NodesRecord)
-          : nodes
-        const planFrame = nodeLevelFrame(linkedNode.id, frameNodes, new Set(), {
+        const planFrame = nodeLevelFrame(linkedNode.id, effectiveNodes, new Set(), {
           planOnly: true,
           cache: needsNodeOverride ? undefined : options?.frameCache,
         })
@@ -1130,7 +1144,10 @@ export function supportAwareItemHeightRange(
       : null
   }
 
-  const range = itemLevelHeightRange(linkedNode, byId, { nodes, frameCache: options?.frameCache })
+  const range = itemLevelHeightRange(linkedNode, byId, {
+    nodes: effectiveNodes,
+    frameCache: needsNodeOverride ? undefined : options?.frameCache,
+  })
   const levelId =
     storedSelf === linkedNode && byId.has(linkedNode.id)
       ? resolveNodeLevelId(linkedNode.id, byId)
@@ -1138,9 +1155,13 @@ export function supportAwareItemHeightRange(
         ? resolveNodeLevelId(linkedNode.parentId, byId)
         : null
   if (!(range && levelId)) return null
-  const root = resolveSupportChainRoot(linkedNode, nodes)
+  const root = resolveSupportChainRoot(linkedNode, effectiveNodes)
   if (!root) return null
-  const resolvedRoot = resolveSupportRootElevation(root, nodes, options?.evalCache)
+  const resolvedRoot = resolveSupportRootElevation(
+    root,
+    effectiveNodes,
+    needsNodeOverride ? undefined : options?.evalCache,
+  )
   if (!resolvedRoot || resolvedRoot.levelId !== levelId) return null
   const min = range.min + resolvedRoot.baseY
   const max = range.max + resolvedRoot.baseY
@@ -1182,17 +1203,18 @@ export function supportAwareProceduralHeightRange(
     return null
   }
 
+  const canUseEvalCache = storedSelf === linkedNode
   let evaluated = options?.evaluated
   if (!evaluated) {
-    if (options?.evalCache?.has(linkedNode.id)) {
+    if (canUseEvalCache && options?.evalCache?.has(linkedNode.id)) {
       evaluated = options.evalCache.get(linkedNode.id) ?? undefined
       if (!evaluated) return null
     } else {
       try {
         evaluated = evaluateRecipe(linkedNode.recipe, linkedNode.parameters)
-        options?.evalCache?.set(linkedNode.id, evaluated)
+        if (canUseEvalCache) options?.evalCache?.set(linkedNode.id, evaluated)
       } catch {
-        options?.evalCache?.set(linkedNode.id, null)
+        if (canUseEvalCache) options?.evalCache?.set(linkedNode.id, null)
         return null
       }
     }
@@ -1229,6 +1251,13 @@ export function supportAwareProceduralHeightRange(
     }
   }
 
+  const needsNodeOverride = storedSelf !== linkedNode
+  const effectiveNodes = needsNodeOverride
+    ? (Object.assign(Object.create(null), nodes, {
+        [linkedNode.id]: linkedNode,
+      }) as NodesRecord)
+    : nodes
+
   const levelId =
     storedSelf === linkedNode && byId.has(linkedNode.id)
       ? resolveNodeLevelId(linkedNode.id, byId)
@@ -1236,12 +1265,19 @@ export function supportAwareProceduralHeightRange(
         ? resolveNodeLevelId(linkedNode.parentId, byId)
         : null
   if (!levelId) return null
-  const root = resolveSupportChainRoot(linkedNode, nodes)
+  const root = resolveSupportChainRoot(linkedNode, effectiveNodes)
   if (!root) return null
-  const resolvedRoot = resolveSupportRootElevation(root, nodes, options?.evalCache)
+  const resolvedRoot = resolveSupportRootElevation(
+    root,
+    effectiveNodes,
+    needsNodeOverride ? undefined : options?.evalCache,
+  )
   if (!resolvedRoot || resolvedRoot.levelId !== levelId) return null
 
-  const pose = proceduralItemLevelPose(linkedNode, byId, { nodes, frameCache: options?.frameCache })
+  const pose = proceduralItemLevelPose(linkedNode, byId, {
+    nodes: effectiveNodes,
+    frameCache: needsNodeOverride ? undefined : options?.frameCache,
+  })
   if (pose) {
     const originY = resolvedRoot.baseY + pose.position[1]
     const min = originY + swept.min[1]
@@ -1250,8 +1286,8 @@ export function supportAwareProceduralHeightRange(
   }
 
   const resolved3D = resolveProceduralLevelFrame3D(linkedNode, byId, {
-    nodes,
-    frameCache: options?.frameCache,
+    nodes: effectiveNodes,
+    frameCache: needsNodeOverride ? undefined : options?.frameCache,
   })
   if (!resolved3D) return null
   let minRelY = Number.POSITIVE_INFINITY

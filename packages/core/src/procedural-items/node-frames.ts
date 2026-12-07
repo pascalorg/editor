@@ -66,13 +66,20 @@ export function isProceduralItem(node: unknown): node is ProceduralItemNode {
     node && typeof node === 'object' && 'type' in node && node.type === 'procedural-item',
   )
 }
+function ownNode(
+  nodes: Readonly<Record<string, AnyNode | undefined>>,
+  id: string | null | undefined,
+): AnyNode | undefined {
+  return typeof id === 'string' && Object.hasOwn(nodes, id) ? nodes[id] : undefined
+}
+
 export function proceduralLocalPose(node: ProceduralItemNode, nodes: QueryNodes) {
   const position = [...node.position] as Vec3,
     rotation = [...node.rotation] as Vec3
   if (
     node.recipe.mounting?.attachTo === 'ceiling' &&
     node.parentId &&
-    nodes[node.parentId]?.type === 'ceiling'
+    ownNode(nodes, node.parentId)?.type === 'ceiling'
   ) {
     const reference = evaluateRecipe(node.recipe, node.parameters).surfaces.find(
       (s) => s.id === node.recipe.mounting?.reference,
@@ -83,7 +90,7 @@ export function proceduralLocalPose(node: ProceduralItemNode, nodes: QueryNodes)
     return { position, rotation }
   }
   if (!node.wallId) return { position, rotation }
-  const wall = nodes[node.wallId]
+  const wall = ownNode(nodes, node.wallId)
   if (wall?.type !== 'wall') throw new Error('Missing wall host')
   const reference = evaluateRecipe(node.recipe, node.parameters).surfaces.find(
     (s) => s.id === node.recipe.mounting?.reference,
@@ -117,7 +124,8 @@ function levelSurfaces(nodes: FrameContext['nodes'], levelId: string) {
 
 /** The height of the slab or ground under a node that stands directly on a level. */
 function floorLift(node: AnyNode, nodes: FrameContext['nodes']): number {
-  if (!node.parentId || nodes[node.parentId]?.type !== 'level' || !('position' in node)) return 0
+  if (!node.parentId || ownNode(nodes, node.parentId)?.type !== 'level' || !('position' in node))
+    return 0
   const levelId = node.parentId
   const nodesRecord = nodes as Record<string, AnyNode>
   const position = node.position as Vec3
@@ -146,7 +154,7 @@ function floorLift(node: AnyNode, nodes: FrameContext['nodes']): number {
       const at = footprint.position ?? position
       return { slab: supportFor({ ...footprint, position: at }), at }
     })
-    const preferred = supportSlabId ? nodes[supportSlabId] : undefined
+    const preferred = ownNode(nodes, supportSlabId)
     const prefersBase = preferred?.type === 'slab' && preferred.plateRole === 'base'
     const pinned = supports.find(
       ({ slab }) =>
@@ -174,7 +182,15 @@ function floorLift(node: AnyNode, nodes: FrameContext['nodes']): number {
 
 /** `local` set on the surface of a procedural-item parent that attaches the node, if one does. */
 function onAttachmentSurface(node: AnyNode, { parent }: FrameContext, local: Frame): Frame {
-  if (!(isProceduralItem(parent) && parent.attachments[node.id] !== undefined)) return local
+  if (
+    !(
+      isProceduralItem(parent) &&
+      parent.attachments &&
+      Object.hasOwn(parent.attachments, node.id) &&
+      parent.attachments[node.id] !== undefined
+    )
+  )
+    return local
   const surface = evaluateRecipe(parent.recipe, parent.parameters).surfaces.find(
     (s) => s.id === parent.attachments[node.id],
   )
@@ -370,7 +386,8 @@ export function roofSurfaceFrame(node: SolarPanelNode | SkylightNode, ctx: Frame
   const { parent } = ctx
   if (parent?.type !== 'roof-segment') return storedPlacementFrame(node, ctx)
   const [x, , z] = node.position
-  return frame([x, getRoofSegmentSurfaceY(parent, x, z), z], [0, node.rotation ?? 0, 0])
+  const y = planOnlyWalk ? 0 : getRoofSegmentSurfaceY(parent, x, z)
+  return frame([x, y, z], [0, node.rotation ?? 0, 0])
 }
 
 /** A unit groups member zones, often on several levels, and stores no placement: it has no pose. */

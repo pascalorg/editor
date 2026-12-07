@@ -27,6 +27,7 @@ import { authoredItem } from './__fixtures__/add-object-cases'
 import savedWallScreen from './__fixtures__/wall-screen.json'
 import {
   aabbsOverlap,
+  clipPolygonToAabb,
   findBlockedDoors as findBlockedDoorsDirect,
   inspectItemPlanFootprint,
   inspectProceduralItemPlanFootprint,
@@ -35,7 +36,7 @@ import {
   proceduralNodePlanCorners,
   resolveNodeLevelId,
 } from './door-clearance'
-import { isFloorUnderlay } from './furniture-kind'
+import { anchorOf, furnitureKind, isFloorUnderlay, wallBoundWord } from './furniture-kind'
 import { AGENT_OPERATIONS, applySceneChanges, verifyScene } from './index'
 import {
   electSupportFloorLift,
@@ -6453,6 +6454,245 @@ describe('layout-clearance', () => {
       expect(findBlockedDoors({ nodes: [level, wallRoof, doorRoof, rawNumericCategory] })).toEqual(
         [],
       )
+    })
+
+    test('hardens malformed block hosts, source-backed rug underlays, NaN gaps, huge lateral spans, subnormal AABB clipping, and unstored evalCache overrides', () => {
+      const level = LevelNode.parse({ id: 'level_audit_fix', name: 'G', level: 0, elevation: 0 })
+      const slab = SlabNode.parse({
+        id: 'slab_audit_fix',
+        parentId: level.id,
+        elevation: 0.4,
+        polygon: [
+          [-5, -5],
+          [5, -5],
+          [5, 5],
+          [-5, 5],
+        ],
+      })
+
+      // B1: Malformed BlockNode topology / position / rotation never throws or returns finite lift on NaN footprints.
+      const brokenTopoBlock = {
+        ...BlockNode.parse({
+          id: 'block_broken_topo',
+          parentId: level.id,
+          position: [0, 0, 0],
+          topology: createBoxBlockTopology(1, 1, 1),
+        }),
+        topology: undefined,
+      } as unknown as BlockNode
+      const itemOnBrokenBlock = ItemNode.parse({
+        id: 'item_on_broken_block',
+        parentId: brokenTopoBlock.id,
+        blockFaceId: 'f-top',
+        position: [0, 0, 0],
+        asset: {
+          id: 'vase',
+          name: 'Vase',
+          category: 'decor',
+          thumbnail: '',
+          src: 'asset://vase',
+          dimensions: [0.3, 0.4, 0.3],
+        },
+      })
+      const brokenById = new Map<string, AnyNode>([
+        [level.id, level],
+        [slab.id, slab],
+        [brokenTopoBlock.id, brokenTopoBlock],
+        [itemOnBrokenBlock.id, itemOnBrokenBlock],
+      ])
+      expect(() => itemLevelPose(itemOnBrokenBlock, brokenById)).not.toThrow()
+      expect(itemLevelPose(itemOnBrokenBlock, brokenById)).toBeNull()
+      expect(itemPlanAabbInLevel(itemOnBrokenBlock, brokenById)).toBeNull()
+
+      const badRotBlock = {
+        ...BlockNode.parse({
+          id: 'block_bad_rot',
+          parentId: level.id,
+          supportSlabId: slab.id,
+          position: [0, 0, 0],
+          topology: createBoxBlockTopology(1, 1, 1),
+        }),
+        rotation: undefined,
+      } as unknown as BlockNode
+      const itemOnBadRotBlock = ItemNode.parse({
+        ...itemOnBrokenBlock,
+        id: 'item_on_bad_rot_block',
+        parentId: badRotBlock.id,
+      })
+      expect(
+        resolveSupportRootElevation(itemOnBadRotBlock, {
+          [level.id]: level,
+          [slab.id]: slab,
+          [badRotBlock.id]: badRotBlock,
+          [itemOnBadRotBlock.id]: itemOnBadRotBlock,
+        }),
+      ).toBeUndefined()
+
+      // B2 & C1: isFloorUnderlay checks face refs + source manifest asset transforms, and furniture-kind folds hyphens.
+      const baseRug = ItemNode.parse({
+        id: 'item_rug_guard',
+        parentId: level.id,
+        position: [0, 0, 0],
+        asset: {
+          id: 'rug_1',
+          name: 'Wool Rug',
+          category: 'rug',
+          thumbnail: '',
+          src: 'asset://rug',
+          dimensions: [2, 0.015, 2],
+        },
+      })
+      expect(isFloorUnderlay({ ...baseRug, blockFaceId: 'f-top' })).toBe(false)
+      expect(isFloorUnderlay({ ...baseRug, roofSegmentId: 'rseg_1' })).toBe(false)
+      const tallScaledSourceRug = {
+        ...baseRug,
+        asset: { ...baseRug.asset, scale: [1, 100, 1] as [number, number, number] },
+        source: {
+          code: '',
+          manifest: { bounds: { min: [-1, 0, -1], max: [1, 0.015, 1] } },
+        },
+      } as unknown as ItemNode
+      expect(isFloorUnderlay(tallScaledSourceRug)).toBe(false)
+      const malformedBoundsRug = {
+        ...baseRug,
+        source: { code: '', manifest: { bounds: {} } },
+      } as unknown as ItemNode
+      expect(() => isFloorUnderlay(malformedBoundsRug)).not.toThrow()
+      expect(isFloorUnderlay(malformedBoundsRug)).toBe(false)
+
+      expect(furnitureKind({ id: 'arm-chair-01', name: 'Arm-Chair' })).toBe('free')
+      expect(furnitureKind({ id: 'night-stand-01', name: 'Night-Stand' })).toBe('wall')
+      expect(wallBoundWord({ id: 'night-stand-01', name: 'Night-Stand' })).toBe('night stand')
+      expect(anchorOf({ id: 'arm-chair-01', name: 'Arm-Chair' })).toBe('sofa|couch')
+
+      // B4 & C2: lateralSteps terminates on extreme IEEE-754 finite ranges; NaN gaps sanitize to defaults.
+      const extremeSteps = lateralSteps(-1e17, 1e17)
+      expect(extremeSteps[0]).toBe(0)
+      expect(extremeSteps.length).toBeLessThanOrEqual(5_005)
+      const nearA = ItemNode.parse({
+        ...itemOnBrokenBlock,
+        id: 'item_near_a',
+        parentId: level.id,
+        blockFaceId: undefined,
+        position: [0, 0, 0],
+      })
+      const nearB = ItemNode.parse({
+        ...nearA,
+        id: 'item_near_b',
+        position: [0.34, 0, 0], // 0.04 m gap (< DEFAULT_ITEM_GAP 0.08 m)
+      })
+      expect(
+        findItemItemCollisions({ nodes: [level, nearA, nearB], gap: Number.NaN }),
+      ).toHaveLength(1)
+      expect(
+        classifyPlacement({
+          aabb: { minX: 0.19, maxX: 0.49, minZ: -0.15, maxZ: 0.15 },
+          doorKeepouts: [],
+          occupied: [{ minX: -0.15, maxX: 0.15, minZ: -0.15, maxZ: 0.15 }],
+          itemGap: Number.NaN,
+          doorGap: Number.NaN,
+          padding: Number.NaN,
+        }),
+      ).toBe('overlaps_item')
+
+      // O3: clipPolygonToAabb clamps subnormal grazing intersections without NaN.
+      const subnormalClipped = clipPolygonToAabb(
+        [
+          [-5e-324, 0],
+          [0, 1],
+          [0.5, 2],
+          [0.5, 0],
+        ],
+        1e-12,
+        1,
+        0,
+        1,
+      )
+      expect(subnormalClipped.length).toBeGreaterThanOrEqual(3)
+      expect(subnormalClipped.every((pt) => pt.every(Number.isFinite))).toBe(true)
+
+      // O4: floorFinishTopAt returns null rather than NaN when manifest.bounds.max[1] is NaN.
+      const nanFloorSlab = {
+        ...slab,
+        id: 'slab_nan_script',
+        plateRole: undefined,
+        surfaceScript: {
+          code: '',
+          inputs: 'k',
+          manifest: { bounds: { min: [0, 0, 0], max: [1, Number.NaN, 1] } },
+        },
+      } as unknown as SlabNode
+      expect(
+        floorFinishTopAt(
+          { [level.id]: level, [nanFloorSlab.id]: nanFloorSlab },
+          level.id,
+          nanFloorSlab.id,
+          0,
+          0,
+        ),
+      ).toBeNull()
+      const emptyBoundsFloorSlab = {
+        ...nanFloorSlab,
+        id: 'slab_empty_bounds_script',
+        surfaceScript: { code: '', inputs: 'k', manifest: { bounds: {} } },
+      } as unknown as SlabNode
+      expect(() =>
+        floorFinishTopAt(
+          { [level.id]: level, [emptyBoundsFloorSlab.id]: emptyBoundsFloorSlab },
+          level.id,
+          emptyBoundsFloorSlab.id,
+          0,
+          0,
+        ),
+      ).not.toThrow()
+      expect(
+        floorFinishTopAt(
+          { [level.id]: level, [emptyBoundsFloorSlab.id]: emptyBoundsFloorSlab },
+          level.id,
+          emptyBoundsFloorSlab.id,
+          0,
+          0,
+        ),
+      ).toBeNull()
+
+      // O1 & O6: unstored candidate in supportAwareProceduralHeightRange does not pollute evalCache,
+      // and attached child with unproven attachment does not flag clearance gap against its own host.
+      const shelfHost = makeProcedural('procedural-item_host_gap', level.id, [0, 0, 0])
+      const evalCache = new Map<string, ReturnType<typeof evaluateRecipe> | null>()
+      const unstoredDraft = makeProcedural('procedural-item_unstored_draft', level.id, [1, 0, 1])
+      expect(
+        supportAwareProceduralHeightRange(unstoredDraft, new Map([[level.id, level]]), {
+          nodes: { [level.id]: level },
+          evalCache,
+        }),
+      ).not.toBeNull()
+      expect(evalCache.has(unstoredDraft.id)).toBe(false)
+
+      const childWithMissingSurface = ItemNode.parse({
+        ...nearA,
+        id: 'item_attached_unproven',
+        parentId: shelfHost.id,
+        position: [0.68, 0, 0], // 0.03 m outside [ -0.5, 0.5 ] host box (< 0.08 m gap, non-overlapping)
+      })
+      const hostWithMissingSurface: ProceduralItemNode = {
+        ...shelfHost,
+        children: [childWithMissingSurface.id],
+        attachments: { [childWithMissingSurface.id]: 'nonexistent_surface' },
+      }
+      expect(
+        findItemItemCollisions({
+          nodes: [level, hostWithMissingSurface, childWithMissingSurface],
+        }),
+      ).toEqual([])
+      const flushChildWithMissingSurface = ItemNode.parse({
+        ...childWithMissingSurface,
+        position: [0.65, 0, 0], // 0.00 m flush contact with [-0.5, 0.5] host box
+      })
+      expect(
+        findItemItemCollisions({
+          nodes: [level, hostWithMissingSurface, flushChildWithMissingSurface],
+        }),
+      ).toEqual([])
     })
   })
 })

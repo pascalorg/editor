@@ -61,12 +61,9 @@ export function validatePartTree(recipe: Recipe) {
       (joint.open === undefined || joint.speed !== undefined)
     )
       throw new Error(`Joint ${joint.child} needs an open value and no speed`)
-    if (
-      joint.kind === 'continuous' &&
-      (joint.speed === undefined || joint.open !== undefined || joint.range || timed)
-    )
+    if (joint.kind === 'continuous' && (joint.speed === undefined || valued || timed))
       throw new Error(
-        `Continuous joint ${joint.child} needs a speed and no open value, range or timing`,
+        `Continuous joint ${joint.child} needs a speed and no rest, open value, range or timing`,
       )
   }
   for (const part of recipe.parts) {
@@ -154,6 +151,8 @@ export function placeParts(
       const origin = vec(joint.origin, i)
       const axis = unit(vec(joint.axis, i), part.id)
       const rest = joint.rest === undefined ? 0 : value(joint.rest, i)
+      if (!origin.every(Number.isFinite) || !Number.isFinite(rest))
+        throw new Error(`Joint ${part.id} origin and rest value must be finite`)
       const move = (amount: number): Pose =>
         joint.kind === 'prismatic'
           ? { r: IDENTITY_POSE.r, t: axis.map((v) => v * amount) as Vec3 }
@@ -321,9 +320,10 @@ export function jointReach(
     if (
       smoothRoundCaps &&
       shape.primitive === 'cylinder' &&
-      (shape.arc ?? 2 * Math.PI) >= 2 * Math.PI - 1e-9
+      Math.abs(shape.arc ?? 2 * Math.PI) >= 2 * Math.PI - 1e-9
     ) {
       const p = eulerPose(shape.position, shape.rotation)
+      const topScale = shape.topScale ?? 1
       appendEllipsoids(shape.motionGroup, [
         {
           position: posePoint(p, [0, -0.5 * shape.size[1], 0]),
@@ -333,7 +333,7 @@ export function jointReach(
         {
           position: posePoint(p, [0, 0.5 * shape.size[1], 0]),
           rotation: shape.rotation,
-          size: [shape.topScale * shape.size[0], 0, shape.topScale * shape.size[2]],
+          size: [topScale * shape.size[0], 0, topScale * shape.size[2]],
         },
       ])
       continue
@@ -342,7 +342,7 @@ export function jointReach(
       smoothRoundCaps &&
       shape.primitive === 'revolve' &&
       shape.profile?.length &&
-      (shape.arc ?? 2 * Math.PI) >= 2 * Math.PI - 1e-9
+      Math.abs(shape.arc ?? 2 * Math.PI) >= 2 * Math.PI - 1e-9
     ) {
       const p = eulerPose(shape.position, shape.rotation)
       appendEllipsoids(
@@ -455,8 +455,11 @@ export function jointReach(
       }
       const scale = Math.max(
         1,
+        Math.hypot(...motion.pivot),
         Math.abs(b0.min[0]),
         Math.abs(b0.max[0]),
+        Math.abs(b0.min[1]),
+        Math.abs(b0.max[1]),
         Math.abs(b0.min[2]),
         Math.abs(b0.max[2]),
       )

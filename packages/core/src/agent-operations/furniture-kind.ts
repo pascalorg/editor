@@ -111,6 +111,9 @@ export function isFloorUnderlay(node: ItemNode | ProceduralItemNode): boolean {
     (!filedAsRug &&
       (WALL.test(text) || CHAIR.test(text) || /table|desk|ottoman|pouf/.test(text))) ||
     node.asset.attachTo ||
+    node.roofSegmentId ||
+    node.roofFace ||
+    node.blockFaceId ||
     !Array.isArray(node.position) ||
     node.position.length !== 3 ||
     !Array.isArray(node.rotation) ||
@@ -134,8 +137,45 @@ export function isFloorUnderlay(node: ItemNode | ProceduralItemNode): boolean {
     return false
   if (node.source?.manifest?.animations?.length) return false
   const bounds = node.source?.manifest?.bounds
-  const bottom = bounds ? bounds.min[1] * node.scale[1] : 0
-  const top = bounds ? bounds.max[1] * node.scale[1] : dims[1]
+  if (bounds !== undefined) {
+    const assetScale = node.asset.scale ?? [1, 1, 1]
+    const assetOffset = node.asset.offset ?? [0, 0, 0]
+    const assetRotation = node.asset.rotation ?? [0, 0, 0]
+    if (
+      !bounds ||
+      !Array.isArray(bounds.min) ||
+      bounds.min.length !== 3 ||
+      !bounds.min.every((v) => typeof v === 'number' && Number.isFinite(v)) ||
+      !Array.isArray(bounds.max) ||
+      bounds.max.length !== 3 ||
+      !bounds.max.every((v) => typeof v === 'number' && Number.isFinite(v)) ||
+      bounds.min.some((lo, axis) => lo > bounds.max[axis]!) ||
+      !Array.isArray(assetScale) ||
+      assetScale.length !== 3 ||
+      !assetScale.every((v) => typeof v === 'number' && Number.isFinite(v) && v > 0) ||
+      !Array.isArray(assetOffset) ||
+      assetOffset.length !== 3 ||
+      !assetOffset.every((v) => typeof v === 'number' && Number.isFinite(v)) ||
+      !Array.isArray(assetRotation) ||
+      assetRotation.length !== 3 ||
+      !assetRotation.every((v) => typeof v === 'number' && Number.isFinite(v)) ||
+      Math.abs(assetRotation[0]) > 1e-6 ||
+      Math.abs(assetRotation[2]) > 1e-6
+    ) {
+      return false
+    }
+    const bottom = (bounds.min[1]! * assetScale[1]! + assetOffset[1]!) * node.scale[1]!
+    const top = (bounds.max[1]! * assetScale[1]! + assetOffset[1]!) * node.scale[1]!
+    return (
+      Number.isFinite(bottom) &&
+      Number.isFinite(top) &&
+      bottom >= -1e-6 &&
+      top >= bottom &&
+      top <= LOW_PROFILE_ITEM_SURFACE_MAX_HEIGHT
+    )
+  }
+  const bottom = 0
+  const top = dims[1]
   return (
     Number.isFinite(bottom) &&
     Number.isFinite(top) &&
@@ -238,8 +278,10 @@ export function designedTogether(
  * middle of a room; free-standing ones (a dining table, a rug, a plant) may take the middle; a chair
  * is placed around its table. A name the table does not know is free-standing.
  */
+const foldAssetText = (asset: Named) => foldText(read(asset)).replace(/[-]+/g, ' ')
+
 export function furnitureKind(asset: Named): FurnitureKind {
-  const text = read(asset)
+  const text = foldAssetText(asset)
   if (ARMCHAIR.test(text)) return 'free'
   if (CHAIR.test(text)) return 'chair'
   if (BEDSIDE.test(text)) return 'wall'
@@ -256,7 +298,7 @@ const FLOATS_IN_OPEN_PLAN = /sofa|couch|loveseat|stool/
  * against a wall; null for every other piece, a sofa or stools that float by design included.
  */
 export function wallBoundWord(asset: Named): string | null {
-  const text = read(asset)
+  const text = foldAssetText(asset)
   if (furnitureKind(asset) !== 'wall' || FLOATS_IN_OPEN_PLAN.test(text)) return null
   return WALL.exec(text)?.[0].trim() ?? BEDSIDE.exec(text)?.[0] ?? 'piece'
 }
@@ -266,7 +308,7 @@ export function wallBoundWord(asset: Named): string | null {
  * it belongs with: the coffee table and the TV face the sofa, a chair faces its table.
  */
 export function anchorOf(asset: Named): string | null {
-  const text = read(asset)
+  const text = foldAssetText(asset)
   if (ARMCHAIR.test(text) || /coffee[ -]?table|tv[ -]?(?:stand|unit)/.test(text))
     return 'sofa|couch'
   if (CHAIR.test(text)) return 'table|desk'

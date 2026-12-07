@@ -12,9 +12,11 @@ import {
   shapeBounds,
   shapeBoundsAtYaw,
   shapeReachPoints,
+  sweepRecipe,
   sweptEvaluationBoundsAtYaw,
 } from './recipe'
 import { axisAngleMatrix, sweptEllipsoidBounds, sweptPointsBounds } from './spatial'
+import { nodeLevelFrame } from './world-pose'
 
 type Part = Recipe['parts'][number]
 const box = (id: string, size: number[], position: number[], slot = 'front') => ({
@@ -1189,6 +1191,408 @@ describe('joint review fixes (AK-04a round 2)', () => {
         [sharpNode.id]: sharpNode,
       }),
     ).toThrow('The hanging design must fit below the ceiling within the level height')
+  })
+
+  test('continuous joint rest validation, wall-side reach, disjoint ceiling cuts, mid-arc hinge plunge, prototype-safe attachments, and UTF-8 recipe size caps hold', () => {
+    // B5: Continuous joints reject declared `rest` values, and jointReach defaults omitted cylinder topScale to 1.
+    expect(() =>
+      parseRecipe({
+        version: 2,
+        name: 'Continuous with rest',
+        description: 'Invalid rest on continuous joint.',
+        classification: { category: 'lighting', functionTags: ['light'], tags: ['fan'] },
+        parameters: [{ id: 'u', label: 'U', default: 1, min: 1, max: 1, step: 1, unit: 'count' }],
+        constraints: [],
+        slots: [{ id: 'body', label: 'Body', finish: 'metal', color: '#888888' }],
+        parts: [
+          {
+            id: 'hub',
+            label: 'Hub',
+            count: 1,
+            shapes: [box('h', [0.2, 0.2, 0.2], [0, 0.2, 0], 'body')],
+          },
+          {
+            id: 'blade',
+            label: 'Blade',
+            parent: 'hub',
+            count: 1,
+            shapes: [box('b', [0.8, 0.02, 0.1], [0.4, 0.2, 0], 'body')],
+          },
+        ],
+        joints: [
+          {
+            child: 'blade',
+            kind: 'continuous',
+            origin: [0, 0.2, 0],
+            axis: [0, 1, 0],
+            speed: 4,
+            rest: 0.5,
+          },
+        ],
+      }),
+    ).toThrow(/Continuous joint blade/)
+
+    const capReach = jointReach(
+      [
+        {
+          id: 'spin_1',
+          partId: 'rotor',
+          kind: 'spin',
+          axis: 'y',
+          pivot: [0, 0, 0],
+          amount: 2 * Math.PI,
+          delay: 0,
+          duration: 0,
+          easing: 'linear',
+        },
+      ],
+      [
+        {
+          id: 'cyl_1',
+          partId: 'rotor',
+          primitive: 'cylinder',
+          slot: 'body',
+          size: [0.4, 0.2, 0.4],
+          position: [0.3, 0.1, 0],
+          rotation: [0, 0, 0],
+          radius: 0,
+          topScale: undefined as unknown as number,
+          motionGroup: 'spin_1',
+        },
+      ],
+      shapeBounds,
+    )
+    expect(capReach[0]?.bounds.max[0]).toBeCloseTo(0.5, 6)
+    expect(
+      shapeBoundsAtYaw(
+        {
+          id: 'cyl_omit_topscale',
+          partId: 'rotor',
+          primitive: 'cylinder',
+          slot: 'body',
+          size: [0.4, 0.2, 0.4],
+          position: [0.3, 0.1, 0],
+          rotation: [0, 0, 0],
+          radius: 0,
+          topScale: undefined as unknown as number,
+        },
+        0.3,
+      ).max[0],
+    ).toBeGreaterThan(0.45)
+
+    // B6 & C3: Prototype keys (`constructor`) in nodeLevelFrame do not collide with `attachments: {}`,
+    // and planOnly roofSurfaceFrame skips vertical roof surface evaluation.
+    const hostProc = ProceduralItemNode.parse({
+      id: 'procedural-item_proto_host',
+      parentId: 'level_shade_test',
+      position: [1, 0, 2],
+      recipe: parseRecipe(cabinetJson),
+      attachments: {},
+    })
+    const protoChild = {
+      object: 'node' as const,
+      id: 'constructor',
+      type: 'item' as const,
+      parentId: hostProc.id,
+      visible: true,
+      metadata: {},
+      position: [0.1, 0.5, 0.2] as [number, number, number],
+      rotation: [0, 0, 0] as [number, number, number],
+      scale: [1, 1, 1] as [number, number, number],
+      asset: {
+        id: 'mug',
+        name: 'Mug',
+        category: 'decor',
+        thumbnail: '',
+        src: 'asset://mug',
+        dimensions: [0.1, 0.1, 0.1] as [number, number, number],
+      },
+    }
+    const protoNodes = {
+      level_shade_test: LevelNode_like(),
+      [hostProc.id]: hostProc,
+      constructor: protoChild,
+    }
+    expect(() => nodeLevelFrame('constructor', protoNodes as never)).not.toThrow()
+    expect(nodeLevelFrame('constructor', protoNodes as never).position[0]).toBeCloseTo(1.1, 6)
+
+    const roofSeg = {
+      object: 'node' as const,
+      id: 'rseg_plan',
+      type: 'roof-segment' as const,
+      parentId: 'level_shade_test',
+      visible: true,
+      metadata: {},
+      position: [0, 2.5, 0] as [number, number, number],
+      rotation: 0,
+      roofType: 'shed' as const,
+      width: 4,
+      depth: 4,
+      wallHeight: 0.5,
+      roofHeight: 1.5,
+      wallThickness: 0.1,
+      deckThickness: 0.1,
+      overhang: 0.2,
+      shingleThickness: 0.05,
+    }
+    const solarPanel = {
+      object: 'node' as const,
+      id: 'solarpanel_plan',
+      type: 'solar-panel' as const,
+      parentId: roofSeg.id,
+      visible: true,
+      metadata: {},
+      position: [0.5, 9.9, -0.5] as [number, number, number],
+      rotation: 0,
+      width: 1,
+      depth: 1.6,
+      thickness: 0.04,
+    }
+    const roofNodes = {
+      level_shade_test: LevelNode_like(),
+      [roofSeg.id]: roofSeg,
+      [solarPanel.id]: solarPanel,
+    }
+    const planRoofFrame = nodeLevelFrame(solarPanel.id, roofNodes as never, new Set(), {
+      planOnly: true,
+    })
+    const fullRoofFrame = nodeLevelFrame(solarPanel.id, roofNodes as never, new Set(), {
+      planOnly: false,
+    })
+    expect(planRoofFrame.position).toEqual([0.5, 2.5, -0.5])
+    expect(fullRoofFrame.position[1]).toBeGreaterThan(2.5)
+
+    // B7: Wall-side moving cabinet populates `evaluation.reach` across forward door swing.
+    const wallCabinet = parseRecipe({
+      version: 2,
+      name: 'Wall Medicine Cabinet',
+      description: 'Wall-mounted cabinet with hinged door.',
+      classification: { category: 'storage', functionTags: ['cabinet'], tags: ['wall'] },
+      mounting: { attachTo: 'wall-side', reference: 'back' },
+      surfaces: [
+        {
+          id: 'back',
+          label: 'Back',
+          position: [0, 0.3, -0.1],
+          rotation: [-Math.PI / 2, 0, 0],
+          size: [0.4, 0.6],
+        },
+      ],
+      parameters: [{ id: 'u', label: 'U', default: 1, min: 1, max: 1, step: 1, unit: 'count' }],
+      constraints: [],
+      slots: [{ id: 'wood', label: 'Wood', finish: 'wood', color: '#8b5a2b' }],
+      parts: [
+        {
+          id: 'box',
+          label: 'Box',
+          count: 1,
+          shapes: [box('carcass', [0.4, 0.6, 0.2], [0, 0.3, 0], 'wood')],
+        },
+        {
+          id: 'door',
+          label: 'Door',
+          parent: 'box',
+          count: 1,
+          shapes: [box('leaf', [0.4, 0.6, 0.02], [0, 0.3, 0.11], 'wood')],
+        },
+      ],
+      joints: [
+        {
+          child: 'door',
+          kind: 'revolute',
+          origin: [-0.2, 0.3, 0.1],
+          axis: [0, 1, 0],
+          open: -Math.PI / 2,
+        },
+      ],
+    })
+    const evalWallCab = evaluateRecipe(wallCabinet)
+    expect(evalWallCab.reach).toBeDefined()
+    expect(evalWallCab.reach!.max[2]).toBeGreaterThan(0.45)
+
+    // B7: Direct evaluateRecipe call with two disjoint ceiling cuts rejects a moving bar spanning both cuts.
+    const baseCeilingCut = parseRecipe({
+      version: 2,
+      name: 'Disjoint Cut Spanning Bar',
+      description: 'Moving bar spanning two separate ceiling cuts.',
+      classification: { category: 'lighting', functionTags: ['light'], tags: ['ceiling'] },
+      mounting: { attachTo: 'ceiling', reference: 'mount' },
+      cuts: [{ shape: 'rect', center: [-0.2, 0], size: [0.1, 0.1] }],
+      surfaces: [{ id: 'mount', label: 'Mount', position: [0, 0.2, 0], size: [0.6, 0.2] }],
+      parameters: [{ id: 'u', label: 'U', default: 1, min: 1, max: 1, step: 1, unit: 'count' }],
+      constraints: [],
+      slots: [{ id: 'metal', label: 'Metal', finish: 'metal', color: '#cccccc' }],
+      parts: [
+        {
+          id: 'trim',
+          label: 'Trim',
+          count: 1,
+          shapes: [box('t', [0.6, 0.02, 0.2], [0, 0.19, 0], 'metal')],
+        },
+        {
+          id: 'bar',
+          label: 'Bar',
+          count: 1,
+          motion: { kind: 'slide', axis: 'y', distance: 0.05 },
+          shapes: [
+            {
+              id: 'left_post',
+              primitive: 'box',
+              slot: 'metal',
+              size: [0.05, 0.04, 0.04],
+              position: [-0.2, 0.17, 0],
+            },
+          ],
+        },
+      ],
+    })
+    const twoHoleBar: Recipe = {
+      ...baseCeilingCut,
+      cuts: [
+        { shape: 'rect', center: [-0.2, 0], size: [0.1, 0.1] },
+        { shape: 'rect', center: [0.2, 0], size: [0.1, 0.1] },
+      ],
+      parts: [
+        baseCeilingCut.parts[0]!,
+        {
+          ...baseCeilingCut.parts[1]!,
+          shapes: [
+            {
+              ...baseCeilingCut.parts[1]!.shapes[0]!,
+              size: [0.42, 0.04, 0.04],
+              position: [0, 0.17, 0],
+            },
+          ],
+        },
+      ],
+    }
+    expect(() => evaluateRecipe(twoHoleBar)).toThrow(/rises above the ceiling reference/)
+
+    // A hinged bar whose rising tip enters the cut while its lower tail crosses the ceiling outside the cut is rejected.
+    expect(() =>
+      parseRecipe({
+        ...baseCeilingCut,
+        cuts: [{ shape: 'rect', center: [0, 0], size: [0.2, 0.2] }],
+        parts: [
+          baseCeilingCut.parts[0]!,
+          {
+            id: 'arm',
+            label: 'Arm',
+            count: 1,
+            motion: { kind: 'hinge', axis: 'x', pivot: [0, 0.19, 0], angle: 0.4 },
+            shapes: [
+              {
+                id: 'bar_slice',
+                primitive: 'box',
+                slot: 'metal',
+                size: [0.02, 0.02, 0.3],
+                position: [0, 0.18, -0.08],
+              },
+            ],
+          },
+        ],
+      }),
+    ).toThrow(/rises above the ceiling reference/)
+
+    // O5: Flat hinge plunging below y=0 mid-arc between 8-step discrete samples (at theta = 9*pi/16) is rejected.
+    const alpha = Math.PI / 16
+    expect(() =>
+      parseRecipe({
+        version: 1,
+        name: 'Mid-Arc Floor Plunge',
+        description: 'Corner dips 5 mm below y=0 strictly between step 4/8 and 5/8.',
+        classification: { category: 'furniture', functionTags: ['table'], tags: ['fold'] },
+        parameters: [{ id: 'u', label: 'U', default: 1, min: 1, max: 1, step: 1, unit: 'count' }],
+        constraints: [],
+        slots: [{ id: 'wood', label: 'Wood', finish: 'wood', color: '#8b5a2b' }],
+        parts: [
+          {
+            id: 'leaf',
+            label: 'Leaf',
+            count: 1,
+            motion: { kind: 'hinge', axis: 'x', pivot: [0, 0.495, 0], angle: Math.PI },
+            shapes: [
+              {
+                id: 'panel',
+                primitive: 'box',
+                slot: 'wood',
+                size: [0.1, 0.01, 0.01],
+                position: [0, 0.495 + 0.495 * Math.sin(alpha), 0.495 * Math.cos(alpha)],
+              },
+            ],
+          },
+        ],
+      }),
+    ).toThrow(/extends below the floor/)
+
+    // O5 & C3: NaN radius on roundedBox propagates NaN (sweptEvaluationBoundsAtYaw -> null),
+    // negative cylinder arc bounds both sides, sweepRecipe tolerates step=0, and parseRecipe caps UTF-8 bytes.
+    const nanRoundedShape = {
+      id: 'rb_nan',
+      partId: 'p',
+      primitive: 'roundedBox' as const,
+      slot: 'wood',
+      size: [1, 1, 1] as [number, number, number],
+      position: [0, 0.5, 0] as [number, number, number],
+      rotation: [0, 0.3, 0] as [number, number, number],
+      radius: Number.NaN,
+      topScale: 1,
+    }
+    expect(Number.isNaN(shapeBounds(nanRoundedShape).min[0])).toBe(true)
+    expect(Number.isNaN(shapeReachPoints(nanRoundedShape)[0]![0])).toBe(true)
+    expect(
+      sweptEvaluationBoundsAtYaw({
+        min: [-0.5, 0, -0.5],
+        max: [0.5, 1, 0.5],
+        dimensions: [1, 1, 1],
+        shapes: [nanRoundedShape],
+        motions: [],
+      }),
+    ).toBeNull()
+
+    const negArcBounds = shapeBoundsAtYaw(
+      {
+        id: 'cyl_neg_arc',
+        partId: 'p',
+        primitive: 'cylinder',
+        slot: 'wood',
+        size: [2, 1, 2],
+        position: [0, 0.5, 0],
+        rotation: [0, 0, 0],
+        radius: 0,
+        topScale: 1,
+        arc: -Math.PI / 2,
+      },
+      0,
+    )
+    expect(negArcBounds.min[0]).toBeLessThanOrEqual(-1)
+
+    const zeroStepSweep = sweepRecipe({
+      ...wallCabinet,
+      parameters: [{ id: 'u', label: 'U', default: 1, min: 1, max: 1, step: 0, unit: 'm' }],
+    })
+    expect(zeroStepSweep.every((entry) => entry.valid)).toBe(true)
+
+    // 50,000 three-byte UTF-8 characters = 150,000 UTF-8 bytes (> 131,072 byte cap) while < 60,000 UTF-16 code units.
+    expect(() =>
+      parseRecipe({
+        version: 1,
+        name: 'Oversized UTF-8',
+        description: 'あ'.repeat(50_000),
+        classification: { category: 'decor', functionTags: ['art'], tags: ['utf8'] },
+        parameters: [{ id: 'u', label: 'U', default: 1, min: 1, max: 1, step: 1, unit: 'count' }],
+        constraints: [],
+        slots: [{ id: 'wood', label: 'Wood', finish: 'wood', color: '#8b5a2b' }],
+        parts: [
+          {
+            id: 'p',
+            label: 'P',
+            count: 1,
+            shapes: [box('b', [0.2, 0.2, 0.2], [0, 0.1, 0], 'wood')],
+          },
+        ],
+      }),
+    ).toThrow('Recipe is too large')
   })
 })
 

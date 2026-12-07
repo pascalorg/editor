@@ -412,26 +412,32 @@ export function clipPolygonToAabb(
     }
     return out
   }
+  const lerp = (a: number, b: number, bound: number) => {
+    const d = b - a
+    if (d === 0) return 0
+    const t = (bound - a) / d
+    return Number.isFinite(t) ? Math.min(1, Math.max(0, t)) : 0
+  }
   let res = [...poly]
   res = clipEdge(
     res,
     ([x]) => x >= minX - 1e-12,
-    ([ax, az], [bx, bz]) => [minX, az + ((bz - az) * (minX - ax)) / (bx - ax)],
+    ([ax, az], [bx, bz]) => [minX, az + (bz - az) * lerp(ax, bx, minX)],
   )
   res = clipEdge(
     res,
     ([x]) => x <= maxX + 1e-12,
-    ([ax, az], [bx, bz]) => [maxX, az + ((bz - az) * (maxX - ax)) / (bx - ax)],
+    ([ax, az], [bx, bz]) => [maxX, az + (bz - az) * lerp(ax, bx, maxX)],
   )
   res = clipEdge(
     res,
     ([, z]) => z >= minZ - 1e-12,
-    ([ax, az], [bx, bz]) => [ax + ((bx - ax) * (minZ - az)) / (bz - az), minZ],
+    ([ax, az], [bx, bz]) => [ax + (bx - ax) * lerp(az, bz, minZ), minZ],
   )
   res = clipEdge(
     res,
     ([, z]) => z <= maxZ + 1e-12,
-    ([ax, az], [bx, bz]) => [ax + ((bx - ax) * (maxZ - az)) / (bz - az), maxZ],
+    ([ax, az], [bx, bz]) => [ax + (bx - ax) * lerp(az, bz, maxZ), maxZ],
   )
   return res.map(([x, z]) => [Math.min(maxX, Math.max(minX, x)), Math.min(maxZ, Math.max(minZ, z))])
 }

@@ -15,6 +15,7 @@ import {
   type Pose,
   posePoint,
   rotateVector,
+  sweptPointsBounds,
   transformPoint,
 } from './spatial'
 
@@ -493,7 +494,7 @@ export function recipeBytes(recipe: unknown): number {
 }
 export function parseRecipe(input: unknown): Recipe {
   guardTree(input)
-  if (JSON.stringify(input).length > RECIPE_LIMITS.bytes) throw new Error('Recipe is too large')
+  if (recipeBytes(input) > RECIPE_LIMITS.bytes) throw new Error('Recipe is too large')
   const recipe = RecipeSchema.parse(input)
   if (usesPartTree(recipe)) validatePartTree(recipe)
   for (const list of [recipe.parameters, recipe.slots, recipe.parts]) {
@@ -583,6 +584,9 @@ function roundedBoxFootprint(
   shape: Pick<EvaluatedShape, 'size' | 'position' | 'rotation'> & { radius?: number },
 ): Vec3[] {
   const rawRadius = shape.radius ?? 0
+  if (!Number.isFinite(rawRadius) || !shape.size.every(Number.isFinite)) {
+    return [[Number.NaN, Number.NaN, Number.NaN]]
+  }
   const r = Math.min(
     shape.size[0] / 2,
     shape.size[1] / 2,
@@ -620,12 +624,13 @@ function roundedBoxFootprint(
 export function shapeBounds(
   shape: Pick<EvaluatedShape, 'primitive' | 'size' | 'position' | 'rotation'> & { radius?: number },
 ) {
-  if (
-    shape.primitive === 'roundedBox' &&
-    (shape.radius ?? 0) > 0 &&
-    shape.rotation.some((v) => v !== 0)
-  ) {
-    return boundsOf(roundedBoxFootprint(shape))
+  if (shape.primitive === 'roundedBox') {
+    if (shape.radius !== undefined && !Number.isFinite(shape.radius)) {
+      return boundsOf([[Number.NaN, Number.NaN, Number.NaN]])
+    }
+    if ((shape.radius ?? 0) > 0 && shape.rotation.some((v) => v !== 0)) {
+      return boundsOf(roundedBoxFootprint(shape))
+    }
   }
   if (shape.primitive !== 'ellipsoid')
     return boundsOf(shapeCorners(shape.size, shape.position, shape.rotation))
@@ -652,7 +657,7 @@ function shapeFootprint(shape: EvaluatedShape): Vec3[] {
     const f = frame(shape.position, shape.rotation)
     const n = shape.segments ?? 24,
       arc = shape.arc ?? 2 * Math.PI
-    const steps = arc < 2 * Math.PI - 1e-9 ? n + 1 : n
+    const steps = Math.abs(arc) < 2 * Math.PI - 1e-9 ? n + 1 : n
     return shape.profile!.flatMap(([r, y]) =>
       Array.from({ length: steps }, (_, k) => {
         const theta = (arc * k) / n
@@ -664,13 +669,14 @@ function shapeFootprint(shape: EvaluatedShape): Vec3[] {
     return shapeCorners(shape.size, shape.position, shape.rotation)
   const f = frame(shape.position, shape.rotation)
   const n = shape.segments ?? 24,
-    arc = shape.arc ?? 2 * Math.PI
-  const partial = arc < 2 * Math.PI - 1e-9
+    arc = shape.arc ?? 2 * Math.PI,
+    topScale = shape.topScale ?? 1
+  const partial = Math.abs(arc) < 2 * Math.PI - 1e-9
   // Rim vertices as rendered, along the arc; a hollow arc adds its inner rim; a closed
   // partial solid (wedge sides through the axis) adds the axis.
   const rims = shape.inner === undefined ? [1] : [1, shape.inner]
   return [-0.5, 0.5].flatMap((y) => {
-    const r = y > 0 ? 0.5 * shape.topScale : 0.5
+    const r = y > 0 ? 0.5 * topScale : 0.5
     const points = rims.flatMap((scale) =>
       Array.from({ length: partial ? n + 1 : n }, (_, k) => {
         const theta = (arc * k) / n
@@ -689,16 +695,16 @@ function shapeFootprint(shape: EvaluatedShape): Vec3[] {
 
 function circumscribedArcDirections(arc: number, segments = 24): [number, number][] {
   if (!Number.isFinite(arc)) return [[Number.NaN, Number.NaN]]
-  if (arc <= 0) return [[0, 1]]
+  if (arc === 0) return [[0, 1]]
   const m = Number.isFinite(segments) ? Math.max(24, Math.trunc(segments)) : 24
-  if (arc >= 2 * Math.PI - 1e-9) {
+  if (Math.abs(arc) >= 2 * Math.PI - 1e-9) {
     const sec = 1 / Math.cos(Math.PI / m)
     return Array.from({ length: m }, (_, k) => {
       const theta = (2 * Math.PI * k) / m
       return [sec * Math.sin(theta), sec * Math.cos(theta)]
     })
   }
-  const sec = 1 / Math.cos(arc / (2 * m))
+  const sec = 1 / Math.cos(Math.abs(arc) / (2 * m))
   const dirs: [number, number][] = [[0, 1]]
   for (let k = 0; k < m; k++) {
     const thetaMid = (arc * (k + 0.5)) / m
@@ -710,8 +716,9 @@ function circumscribedArcDirections(arc: number, segments = 24): [number, number
 
 /** Conservative outer hull points of one evaluated shape in the design frame (circumscribed tangent vertices for cylinder/revolve, oriented bounding-box corners otherwise). */
 export function shapeReachPoints(shape: EvaluatedShape): Vec3[] {
-  if (shape.primitive === 'roundedBox' && shape.radius > 0) {
-    return roundedBoxFootprint(shape)
+  if (shape.primitive === 'roundedBox') {
+    if (!Number.isFinite(shape.radius)) return [[Number.NaN, Number.NaN, Number.NaN]]
+    if (shape.radius > 0) return roundedBoxFootprint(shape)
   }
   if (shape.primitive === 'revolve') {
     if (!shape.profile?.length) {
@@ -731,10 +738,12 @@ export function shapeReachPoints(shape: EvaluatedShape): Vec3[] {
   const f = frame(shape.position, shape.rotation)
   const n = shape.segments ?? 24
   const arc = shape.arc ?? 2 * Math.PI
-  const partial = arc < 2 * Math.PI - 1e-9
+  const topScale = shape.topScale ?? 1
+  if (!Number.isFinite(topScale)) return [[Number.NaN, Number.NaN, Number.NaN]]
+  const partial = Math.abs(arc) < 2 * Math.PI - 1e-9
   const outerDirs = circumscribedArcDirections(arc, n)
   return [-0.5, 0.5].flatMap((y) => {
-    const r = y > 0 ? 0.5 * shape.topScale : 0.5
+    const r = y > 0 ? 0.5 * topScale : 0.5
     const points = outerDirs.map(([sx, cz]) =>
       transformPoint(f, [r * sx * shape.size[0], y * shape.size[1], r * cz * shape.size[2]]),
     )
@@ -781,14 +790,16 @@ export function shapeBoundsAtYaw(shape: EvaluatedShape, yaw = 0): Bounds {
       center.map((v, k) => v + extent[k]!) as Vec3,
     ])
   }
-  if (shape.primitive === 'cylinder' && (shape.arc ?? 2 * Math.PI) >= 2 * Math.PI - 1e-9) {
+  if (shape.primitive === 'cylinder' && Math.abs(shape.arc ?? 2 * Math.PI) >= 2 * Math.PI - 1e-9) {
+    const topScale = shape.topScale ?? 1
+    if (!Number.isFinite(topScale)) return boundsOf([[Number.NaN, Number.NaN, Number.NaN]])
     const f = frame(shape.position, shape.rotation)
     const uX = yawVec(f.axes[0])
     const uZ = yawVec(f.axes[2])
     const diskPoints: Vec3[] = []
     for (const [ySign, scale] of [
       [-0.5, 0.5],
-      [0.5, 0.5 * shape.topScale],
+      [0.5, 0.5 * topScale],
     ] as const) {
       const c = yawVec(transformPoint(f, [0, ySign * shape.size[1], 0]))
       const rx = Math.abs(scale * shape.size[0])
@@ -808,7 +819,7 @@ export function shapeBoundsAtYaw(shape: EvaluatedShape, yaw = 0): Bounds {
   if (
     shape.primitive === 'revolve' &&
     shape.profile?.length &&
-    (shape.arc ?? 2 * Math.PI) >= 2 * Math.PI - 1e-9
+    Math.abs(shape.arc ?? 2 * Math.PI) >= 2 * Math.PI - 1e-9
   ) {
     const f = frame(shape.position, shape.rotation)
     const uX = yawVec(f.axes[0])
@@ -1556,8 +1567,8 @@ export function evaluateRecipe(recipe: Recipe, values: Record<string, number> = 
     }
   }
   const cuts: EvaluatedCut[] = []
-  // Recessed designs: whether a design-space [x, z] lies inside one of their cuts.
-  let insideCut: ((x: number, z: number) => boolean) | null = null
+  // Recessed designs: per-cut predicates testing whether design-space [x, z] lies inside each cut.
+  let insideCuts: ((x: number, z: number) => boolean)[] | null = null
   if (recipe.mounting) {
     const reference = surfaces.find((s) => s.id === recipe.mounting!.reference)
     if (!reference || reference.id.includes(':')) throw new Error('Missing mounting reference')
@@ -1614,15 +1625,14 @@ export function evaluateRecipe(recipe: Recipe, values: Record<string, number> = 
           if (!inside.some((test) => footprint.every(([x, , z]) => test(x, z))))
             throw new Error(`${shape.partId} rises above the ceiling reference outside its cut`)
         }
-        insideCut = (x, z) => inside.some((test) => test(x, z))
+        insideCuts = inside
       }
     } else if (Math.abs(reference.normal[2] + 1) > 1e-6)
       throw new Error('Wall-side mounting reference must face local -Z')
   }
   const reference = recipe.mounting && surfaces.find((s) => s.id === recipe.mounting!.reference)
   const reach =
-    recipe.mounting?.attachTo === 'ceiling' ||
-    (!recipe.mounting && shapes.some((shape) => Boolean(shape.motionGroup)))
+    recipe.mounting?.attachTo === 'ceiling' || shapes.some((shape) => Boolean(shape.motionGroup))
       ? { min: [...min] as Vec3, max: [...max] as Vec3 }
       : undefined
   const renderedShapePoints = (shape: EvaluatedShape): Vec3[] =>
@@ -1655,46 +1665,101 @@ export function evaluateRecipe(recipe: Recipe, values: Record<string, number> = 
         recipe.mounting?.attachTo === 'ceiling' &&
         reference &&
         bounds.max[1] > reference.position[1] + 0.001 &&
-        !boxCorners(bounds.min, bounds.max).every(([x, , z]) => insideCut?.(x, z))
+        !insideCuts?.some((test) =>
+          boxCorners(bounds.min, bounds.max).every(([x, , z]) => test(x, z)),
+        )
       )
         throw new Error(`Motion envelope for ${motion.partId} rises above the ceiling reference`)
     }
   }
   for (const motion of motions) {
     if (jointGroups.has(motion.id)) continue
-    const steps = motion.kind === 'slide' ? 1 : motion.kind === 'hinge' ? 8 : 16
+    const axis: Vec3 = [0, 1, 2].map((k) => (['x', 'y', 'z'][k] === motion.axis ? 1 : 0)) as Vec3
+    const endAngle = motion.kind === 'spin' ? 2 * Math.PI : motion.amount
+    const loAngle = Math.min(0, endAngle)
+    const hiAngle = Math.max(0, endAngle)
+    const steps = motion.kind === 'slide' ? 1 : 32
     const poses = Array.from({ length: steps + 1 }, (_, step) => motionPose(motion, step / steps))
     for (const shape of shapes) {
       if (shape.motionGroup !== motion.id) continue
       // Inside a cut or on a roundedBox, sample the rendered footprint so round parts keep their real bevel/rim.
       const points =
-        insideCut || (shape.primitive === 'roundedBox' && shape.radius > 0)
+        insideCuts || (shape.primitive === 'roundedBox' && shape.radius > 0)
           ? shapeFootprint(shape)
           : shapeCorners(shape.size, shape.position, shape.rotation)
-      for (const corner of points)
-        for (const { r, t } of poses) {
-          const [x, y, z] = corner
-          const point: Vec3 = [
-            r[0]! * x + r[1]! * y + r[2]! * z + t[0],
-            r[3]! * x + r[4]! * y + r[5]! * z + t[1],
-            r[6]! * x + r[7]! * y + r[8]! * z + t[2],
-          ]
-          if (!recipe.mounting && point[1] < base - 0.001)
-            throw new Error(`Motion envelope for ${shape.partId} extends below the floor`)
-          if (
-            recipe.mounting?.attachTo === 'wall-side' &&
-            reference &&
-            point[2] < reference.position[2] - 0.001
-          )
-            throw new Error(`Motion envelope for ${shape.partId} crosses behind the wall reference`)
-          if (
-            recipe.mounting?.attachTo === 'ceiling' &&
-            reference &&
-            point[1] > reference.position[1] + 0.001 &&
-            !insideCut?.(point[0], point[2])
-          )
+      let sweptAboveCeiling = false
+      if (motion.kind !== 'slide') {
+        const swept = sweptPointsBounds(points, motion.pivot, axis, loAngle, hiAngle)
+        if (!recipe.mounting && swept.min[1] < base - 0.001)
+          throw new Error(`Motion envelope for ${shape.partId} extends below the floor`)
+        if (
+          recipe.mounting?.attachTo === 'wall-side' &&
+          reference &&
+          swept.min[2] < reference.position[2] - 0.001
+        )
+          throw new Error(`Motion envelope for ${shape.partId} crosses behind the wall reference`)
+        if (
+          recipe.mounting?.attachTo === 'ceiling' &&
+          reference &&
+          swept.max[1] > reference.position[1] + 0.001
+        ) {
+          if (!insideCuts) {
             throw new Error(`Motion envelope for ${shape.partId} rises above the ceiling reference`)
+          }
+          sweptAboveCeiling = true
         }
+      }
+      const checkPoses = (samplePoses: readonly Pose[]): boolean => {
+        let sawAbove = false
+        for (const { r, t } of samplePoses) {
+          const posedPoints: Vec3[] = []
+          let poseRisesAbove = false
+          for (const [x, y, z] of points) {
+            const point: Vec3 = [
+              r[0]! * x + r[1]! * y + r[2]! * z + t[0],
+              r[3]! * x + r[4]! * y + r[5]! * z + t[1],
+              r[6]! * x + r[7]! * y + r[8]! * z + t[2],
+            ]
+            if (!recipe.mounting && point[1] < base - 0.001)
+              throw new Error(`Motion envelope for ${shape.partId} extends below the floor`)
+            if (
+              recipe.mounting?.attachTo === 'wall-side' &&
+              reference &&
+              point[2] < reference.position[2] - 0.001
+            )
+              throw new Error(
+                `Motion envelope for ${shape.partId} crosses behind the wall reference`,
+              )
+            if (
+              recipe.mounting?.attachTo === 'ceiling' &&
+              reference &&
+              point[1] > reference.position[1] + 0.001
+            ) {
+              poseRisesAbove = true
+            }
+            posedPoints.push(point)
+          }
+          if (poseRisesAbove) {
+            sawAbove = true
+            if (!insideCuts?.some((test) => posedPoints.every(([x, , z]) => test(x, z)))) {
+              throw new Error(
+                `Motion envelope for ${shape.partId} rises above the ceiling reference`,
+              )
+            }
+          }
+        }
+        return sawAbove
+      }
+      const sawAbove = checkPoses(poses)
+      if (sweptAboveCeiling && !sawAbove) {
+        const denseSteps = 256
+        const densePoses = Array.from({ length: denseSteps + 1 }, (_, step) =>
+          motionPose(motion, step / denseSteps),
+        )
+        if (!checkPoses(densePoses)) {
+          throw new Error(`Motion envelope for ${shape.partId} rises above the ceiling reference`)
+        }
+      }
     }
   }
   if (!shapes.length) throw new Error('The item must contain geometry')
@@ -1784,7 +1849,7 @@ export function sweepRecipe(recipe: Recipe) {
     const values: Record<string, number> = {}
     for (const p of recipe.parameters) {
       seed = (Math.imul(seed, 1664525) + 1013904223) >>> 0
-      const n = Math.floor((p.max - p.min) / p.step)
+      const n = p.step > 0 ? Math.floor((p.max - p.min) / p.step) : 0
       values[p.id] = Math.min(p.max, p.min + Math.floor((seed / 4294967296) * (n + 1)) * p.step)
     }
     cases.push(values)
