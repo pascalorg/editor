@@ -371,3 +371,15 @@ export function CatalogMover({ source }: { source: ItemNode }) {
 export function Mover({ node, catalog }: { node: AnyNode; catalog: boolean }) {
   return catalog ? <CatalogMover source={node as ItemNode} /> : <MoveRegistryNodeTool node={node} />
 }
+
+export { NodeChildren as CompiledNodeChildren } from '../../../viewer/src/components/renderers/node-children'
+export { NodeRenderer as CompiledNodeRenderer } from '../../../viewer/src/components/renderers/node-renderer'
+export { createTestEngine } from '../../../viewer/src/components/viewer/__tests__/test-engine'
+export { OutlinerSync } from '../../../viewer/src/components/viewer/selection-manager'
+export { ViewerIsland } from '../../../viewer/src/components/viewer/viewer-island'
+export {
+  pendingCompiledFrameCount,
+  settleCompiledFrames,
+  syncCompiledFrames,
+} from '../../../viewer/src/lib/compiled-frame-sync'
+export { snapLevelsToTruePositions } from '../../../viewer/src/systems/level/level-utils'

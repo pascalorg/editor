@@ -1,4 +1,4 @@
-import type { AnyNode, AnyNodeId, ElementNode } from '@pascal-app/core'
+import type { AnyNode, AnyNodeId, ElementLike } from '@pascal-app/core'
 import { createElementTransformResolver } from '@pascal-app/core/element-transform'
 import {
   geometryBounds,
@@ -7,6 +7,7 @@ import {
   type JsonValue,
   type MaterialSlotDescriptor,
   type PlainGeometryBuilder,
+  type PlainGeometryResult,
   type PlainMeshPart,
 } from '@pascal-app/core/geometry'
 import { cutHoles, resolveElementCuts } from './cuts'
@@ -18,7 +19,7 @@ import { buildElementTemplate } from './template'
 export type ElementGeometryDeps = { nodes?: Record<string, JsonValue> }
 
 /** Groups by shape and appearance; changing one row never expands its unchanged siblings. */
-export const buildPlainElementGeometry: PlainGeometryBuilder<ElementNode, ElementGeometryDeps> = ({
+export const buildPlainElementGeometry: PlainGeometryBuilder<ElementLike, ElementGeometryDeps> = ({
   node,
   deps,
   detail,
@@ -37,7 +38,7 @@ export const buildPlainElementGeometry: PlainGeometryBuilder<ElementNode, Elemen
   if (cuts.length && type?.parts?.length) throw new Error('Composite host cuts are not supported')
   // The outer node frame is mounted by GeometrySystem. Resolve the identical row/part chain
   // in that frame, without baking ancestors (or their world-space roundoff) into instances.
-  const localNode: ElementNode = {
+  const localNode: ElementLike = {
     ...node,
     parentId: null,
     hostedBy: undefined,
@@ -49,6 +50,24 @@ export const buildPlainElementGeometry: PlainGeometryBuilder<ElementNode, Elemen
     query: () => [],
   }
   const transforms = createElementTransformResolver(reader)
+  // Per-build ownership: cached typed arrays never outlive the result that owns them.
+  const shapes = new Map<string, PlainGeometryResult>()
+  const shapeKeys = new WeakMap<object, string>()
+  const bufferKeys = new WeakMap<PlainMeshPart, string>()
+  const json = (value: unknown): string =>
+    JSON.stringify(value, (_key, child) =>
+      child && !Array.isArray(child) && typeof child === 'object'
+        ? Object.fromEntries(Object.entries(child).sort(([a], [b]) => a.localeCompare(b)))
+        : child,
+    )
+  const shapeKey = (value: object): string => {
+    let key = shapeKeys.get(value)
+    if (key === undefined) {
+      key = json(value)
+      shapeKeys.set(value, key)
+    }
+    return key
+  }
   const buckets = new Map<string, { part: PlainMeshPart; matrices: number[]; keys: string[] }>()
   const slots = new Map<string, MaterialSlotDescriptor>()
   for (const row of node.placements?.rows ?? [undefined]) {
@@ -61,7 +80,12 @@ export const buildPlainElementGeometry: PlainGeometryBuilder<ElementNode, Elemen
       const override = part ? row?.partOverrides?.[part.partId] : undefined
       const params = part ? partParams(baseParams, part, partType, row) : baseParams
       const appearance = part
-        ? { ...(partType ? partType.slots : baseSlots), ...override?.slotOverrides }
+        ? {
+            ...(partType ? partType.slots : type?.slots),
+            ...node.slots,
+            ...row?.slotOverrides,
+            ...override?.slotOverrides,
+          }
         : baseSlots
       const shape = part
         ? (part.shape ?? partType?.shapeSource)
@@ -79,25 +103,32 @@ export const buildPlainElementGeometry: PlainGeometryBuilder<ElementNode, Elemen
       )
         throw new Error('Shape source does not accept analytic cuts')
       const shapeContracts = part ? partType?.contracts : contracts
-      const built =
-        shape.kind === 'recipe'
-          ? buildElementRecipe(
-              shape.recipeId,
-              shape.version,
-              params,
-              detail,
-              shapeContracts,
-              ownCuts.length
-                ? cutHoles(
-                    recipeSurface(shape.recipeId, params, shapeContracts),
-                    ownCuts,
-                    row?.placementId,
-                  )
-                : [],
+      const holes =
+        ownCuts.length && shape.kind === 'recipe'
+          ? cutHoles(
+              recipeSurface(shape.recipeId, params, shapeContracts),
+              ownCuts,
+              row?.placementId,
             )
-          : shape.kind === 'template'
-            ? buildElementTemplate(shape, params, detail)
-            : decodeElementGeometry(shape.plainGeometry, detail)
+          : []
+      const recipeKey = `${shapeKey(shape)}:${json(params)}:${detail}:${shapeContracts ? shapeKey(shapeContracts) : ''}:${json(holes)}`
+      let built = shapes.get(recipeKey)
+      if (!built) {
+        built =
+          shape.kind === 'recipe'
+            ? buildElementRecipe(
+                shape.recipeId,
+                shape.version,
+                params,
+                detail,
+                shapeContracts,
+                holes,
+              )
+            : shape.kind === 'template'
+              ? buildElementTemplate(shape, params, detail)
+              : decodeElementGeometry(shape.plainGeometry, detail)
+        shapes.set(recipeKey, built)
+      }
       const hash = built.geometryHash
       const address = { nodeId: node.id, placementId: row?.placementId, partId: part?.partId }
       const transform = transforms.resolve(address)
@@ -116,7 +147,12 @@ export const buildPlainElementGeometry: PlainGeometryBuilder<ElementNode, Elemen
         const sourceLocalMatrix = Array.from(
           sourcePart.localMatrix ?? [1, 0, 0, 0, 0, 1, 0, 0, 0, 0, 1, 0, 0, 0, 0, 1],
         )
-        const key = `${hash}:${geometryBufferHash(sourcePart)}:${JSON.stringify(sourceLocalMatrix)}:${sourcePart.partId}:${slotId}`
+        let bufferKey = bufferKeys.get(sourcePart)
+        if (bufferKey === undefined) {
+          bufferKey = geometryBufferHash(sourcePart)
+          bufferKeys.set(sourcePart, bufferKey)
+        }
+        const key = `${hash}:${bufferKey}:${JSON.stringify(sourceLocalMatrix)}:${sourcePart.partId}:${slotId}`
         let bucket = buckets.get(key)
         if (!bucket) {
           bucket = {
@@ -125,10 +161,12 @@ export const buildPlainElementGeometry: PlainGeometryBuilder<ElementNode, Elemen
               localMatrix: undefined,
               partId: `shape-${buckets.size}`,
               materialSlot: slotId,
+              metadata: { ...sourcePart.metadata, slotId: sourceSlot.slotId },
               geometryMetadata: {
                 ...sourcePart.geometryMetadata,
                 geometryHash: hash,
-                // Export extracts buffers before instancing; Float32 instance poses lose this precision.
+                sourcePartId: sourcePart.partId,
+                // Export needs the source-local transform before expanding instances.
                 sourceLocalMatrix,
               },
               castShadow: true,
@@ -157,7 +195,7 @@ export const buildPlainElementGeometry: PlainGeometryBuilder<ElementNode, Elemen
   }
   const parts = [...buckets.values()].map(({ part, matrices, keys }) => ({
     ...part,
-    instanceMatrices: new Float32Array(matrices),
+    instanceMatrices: new Float64Array(matrices),
     instanceKeys: keys,
   }))
   return {

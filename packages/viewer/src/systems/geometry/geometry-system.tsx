@@ -6,20 +6,24 @@ import {
   findLevelAncestorId,
   type GeometryContext,
   getEffectiveNode,
+  isElementNode,
   levelBaseElevationAt,
   nodeRegistry,
   noteLevelBaseConsumer,
   type SurfaceRole,
   sceneRegistry,
   useLiveNodeOverrides,
+  useLiveTerrain,
   useLiveTransforms,
   useScene,
 } from '@pascal-app/core'
 import { useFrame } from '@react-three/fiber'
 import { useEffect, useRef } from 'react'
 import { FrontSide, type Group, type Material, type Mesh, type Object3D } from 'three'
+import { useViewerEngine } from '../../components/viewer/viewer-island'
 import { disposeObject3DResources } from '../../lib/dispose-object3d'
 import { applyElementGroupTransform } from '../../lib/element-group-transform'
+import { readPlainWorkerGeometry } from '../../lib/geometry-workers'
 import {
   type ColorPreset,
   createSurfaceRoleMaterial,
@@ -29,6 +33,7 @@ import {
 } from '../../lib/materials'
 import { createNodeTopSurfaceHeightSampler } from '../../lib/node-top-surface-height'
 import { timeSpan } from '../../lib/perf-tracks'
+import { plainGeometryToObject3D } from '../../lib/plain-geometry'
 import { createSceneSupportHeightSampler } from '../../lib/scene-support-height'
 import useViewer from '../../store/use-viewer'
 
@@ -64,6 +69,7 @@ import useViewer from '../../store/use-viewer'
  * declare `def.geometry`.
  */
 export const GeometrySystem = () => {
+  const engine = useViewerEngine()
   const clearDirty = useScene((s) => s.clearDirty)
   const shading = useViewer((s) => s.shading)
   const textures = useViewer((s) => s.textures)
@@ -89,17 +95,17 @@ export const GeometrySystem = () => {
       if (node && nodeRegistry.get(node.type)?.geometry) liveBuildIds.current.add(id)
       if (node?.type === 'element-type')
         for (const user of useScene.document.byType(id)) invalidate(user.id, seen)
-      if (node?.type === 'element') {
+      if (isElementNode(node)) {
         if (node.hostedBy) invalidate(node.hostedBy.hostId, seen)
         for (const child of useScene.document.byHost(id)) invalidate(child.id, seen)
       }
     }
     const unsubscribeTransforms = useLiveTransforms.subscribe((state, previous) => {
-      if (!useScene.document.hasKind('element')) return
+      if (!useScene.document.hasElements()) return
       for (const id of new Set([...state.transforms.keys(), ...previous.transforms.keys()])) {
         if (
           state.transforms.get(id) !== previous.transforms.get(id) &&
-          useScene.document.get(id as AnyNodeId)?.type === 'element'
+          isElementNode(useScene.document.get(id as AnyNodeId))
         )
           invalidate(id as AnyNodeId)
       }
@@ -121,7 +127,7 @@ export const GeometrySystem = () => {
     () =>
       registerMaterialCacheCleanup(() => {
         builtGeometryKeyRef.current.clear()
-        for (const [kind, definition] of nodeRegistry.entries()) {
+        for (const [kind, definition] of nodeRegistry.kindEntries()) {
           if (!definition.geometry) continue
           for (const node of useScene.document.byKind(kind)) useScene.getState().markDirty(node.id)
         }
@@ -138,7 +144,7 @@ export const GeometrySystem = () => {
   // them, but dropping them silently breaks appearance-mode switching.
   // biome-ignore lint/correctness/useExhaustiveDependencies: shading/textures/colorPreset/sceneTheme are intentional re-run triggers; removing them stops geometry from rebuilding on appearance change.
   useEffect(() => {
-    for (const [kind, definition] of nodeRegistry.entries()) {
+    for (const [kind, definition] of nodeRegistry.kindEntries()) {
       if (!definition.geometry) continue
       for (const node of useScene.document.byKind(kind)) useScene.getState().markDirty(node.id)
     }
@@ -152,7 +158,7 @@ export const GeometrySystem = () => {
   // unrelated material edit doesn't churn the whole scene.
   useEffect(() => {
     void sceneMaterials
-    for (const [kind, definition] of nodeRegistry.entries()) {
+    for (const [kind, definition] of nodeRegistry.kindEntries()) {
       if (!definition.geometry) continue
       for (const node of useScene.document.byKind(kind)) {
         if (!nodeReferencesSceneMaterial(node)) continue
@@ -187,6 +193,10 @@ export const GeometrySystem = () => {
         continue
       }
       const def = nodeRegistry.get(node.type)
+      if (engine && def?.compiledGeometry && !engine.compiler.islandNodes.has(id)) {
+        liveBuildIds.current.delete(id as AnyNodeId)
+        continue
+      }
       if (!def?.geometry) {
         liveBuildIds.current.delete(id as AnyNodeId)
         continue
@@ -232,7 +242,9 @@ export const GeometrySystem = () => {
 
     // Phase 3 — per-node rebuild. Each node receives its batch's
     // precomputed `levelData` in ctx.
+    const buildStarted = performance.now()
     for (const id of dirtyIds) {
+      if (performance.now() - buildStarted >= 6) break
       const node = nodes[id]
       if (!node) continue
 
@@ -250,7 +262,7 @@ export const GeometrySystem = () => {
       // that drives its mesh through `def.geometry` (fence, shelf, item)
       // now smooths drags through this single line.
       const effectiveNode = getEffectiveNode(node)
-      if (effectiveNode.type === 'element') applyElementGroupTransform(group, effectiveNode.id)
+      if (isElementNode(effectiveNode)) applyElementGroupTransform(group, effectiveNode.id)
 
       // Skip the rebuild when the geometry inputs are unchanged (kinds that
       // opt in via `def.geometryKey`). Fold in the global rendering inputs so
@@ -275,21 +287,43 @@ export const GeometrySystem = () => {
       // The builder is typed against the kind's specific node — at the
       // generic system level we lose that refinement, so the cast lands
       // here. Builders are responsible for trusting their schema.
-      const built = timeSpan(
-        'geometry',
-        () =>
-          (
-            builder as (
-              n: AnyNode,
-              c: GeometryContext,
-              shading: RenderShading,
-              textures: boolean,
-              colorPreset: ColorPreset,
-              sceneTheme: string,
-            ) => { children: unknown[] }
-          )(effectiveNode, ctx, shading, textures, colorPreset, sceneTheme) as unknown as Group,
-        { name: `geometry:${node.type}`, properties: [['node', id]] },
-      )
+      const workerResult =
+        def.geometryWorker &&
+        effectiveNode === node &&
+        !useLiveNodeOverrides.getState().overrides.size &&
+        !useLiveTransforms.getState().transforms.size &&
+        !useLiveTerrain.getState().strokes.size &&
+        !useLiveTerrain.getState().remoteStrokes.size
+          ? readPlainWorkerGeometry(node.id, def.geometryWorker)
+          : undefined
+      if (workerResult === 'pending') {
+        builtGeometryKeyRef.current.delete(id)
+        continue
+      }
+      if (workerResult) noteLevelBaseConsumer(node.type)
+      const built = workerResult
+        ? (plainGeometryToObject3D(workerResult, node.id, {
+            materials: sceneMaterials,
+            shading,
+            textures,
+            colorPreset,
+            sceneTheme,
+          }) as Group)
+        : timeSpan(
+            'geometry',
+            () =>
+              (
+                builder as (
+                  n: AnyNode,
+                  c: GeometryContext,
+                  shading: RenderShading,
+                  textures: boolean,
+                  colorPreset: ColorPreset,
+                  sceneTheme: string,
+                ) => { children: unknown[] }
+              )(effectiveNode, ctx, shading, textures, colorPreset, sceneTheme) as unknown as Group,
+            { name: `geometry:${node.type}`, properties: [['node', id]] },
+          )
 
       if (!textures && def.surfaceRole) {
         applyDefaultSurfaceRole(built, def.surfaceRole, colorPreset, sceneTheme)
@@ -339,7 +373,7 @@ function nodeReferencesSceneMaterial(node: AnyNode): boolean {
   const hasSceneRef = (slots?: Record<string, string>) =>
     slots ? Object.values(slots).some((ref) => ref.startsWith('scene:')) : false
   if (hasSceneRef((node as { slots?: Record<string, string> }).slots)) return true
-  if (node.type !== 'element') return false
+  if (!isElementNode(node)) return false
   const type = node.typeId ? useScene.document.get(node.typeId) : undefined
   if (type?.type === 'element-type') {
     if (hasSceneRef(type.slots)) return true

@@ -3,7 +3,6 @@ import {
   type AnyNodeId,
   buildWallFinishLayout,
   containsPoint,
-  getAdjacentWallIds,
   getEffectiveNode,
   getOpeningWallCut,
   getWallFaceOffsets,
@@ -27,12 +26,22 @@ import {
 import { useFrame } from '@react-three/fiber'
 import { useEffect } from 'react'
 import * as THREE from 'three'
+import { frameWorkStartedAt } from '../../lib/frame-work'
 import { sameGeometryShape } from '../../lib/geometry-shape-hash'
+import {
+  isWorkerGeometryPending,
+  readWorkerGeometry,
+  workerBufferGeometry,
+} from '../../lib/geometry-workers'
 import { registerPerfPendingReader } from '../../lib/perf-pending-work'
 import { timeSpan } from '../../lib/perf-tracks'
 import { isRevealWaiting } from '../../lib/reveal-pending'
 import { cornerFrameStale } from '../window/corner-frame'
-import { clearLevelMiterCache, getCachedLevelMiters } from './level-miter-cache'
+import {
+  clearLevelMiterCache,
+  getCachedLevelMiters,
+  getMiterAdjacentWallIds,
+} from './level-miter-cache'
 import {
   drainStats,
   endInitialBuild,
@@ -75,20 +84,20 @@ let useFrameNb = 0
 // every adjacent wall sharing a corner (3–4× in a t-junction or room).
 // Visible as drag lag, especially on walls with door/window cutouts.
 //
-// Strategy: rebuild the dragged wall every tick (so the drag follows the
-// cursor with full fidelity), but defer adjacent rebuilds to a trailing-
-// edge flush DRAG_FLUSH_MS after the dirty stream stops. Visually, neighbor
-// corners stay at their pre-drag miter until release, then snap into place
-// within ~80ms. Standard CAD-app behavior. Speeds up t-junction drags ~3×,
-// 4-corner-room drags ~4×.
+// Live previews defer neighbours until the dirty stream pauses. A committed edit
+// (including undo) has no preview owner and drains neighbours in the same frame.
 const DRAG_FLUSH_MS = 80
 const MAX_WALL_REBUILDS_PER_FRAME = 8
-const WALL_PROGRESSIVE_DIRTY_THRESHOLD = MAX_WALL_REBUILDS_PER_FRAME
 const WALL_PROGRESSIVE_TIME_BUDGET_MS = 8
 const HEAVY_WALL_OPENINGS = 6
 let lastWallDirtyAtMs = 0
 let unmountedFrames = 0
 let stalledHydrationToken: object | null = null
+let budgetStarved = false
+const rebuiltInWave = new Set<string>()
+let deferredDirtyWalls = new Set<string>()
+let waveNodes: object | undefined
+let waveOverrides: object | undefined
 
 function wallRebuildExitReason(
   wallId: string,
@@ -96,10 +105,14 @@ function wallRebuildExitReason(
   rebuiltThisFrame: number,
   elapsedMs: number,
   initialBuild = false,
+  allowProgress = false,
 ): 'cap' | 'budget' | 'heavy' | null {
   if (!initialBuild && rebuiltThisFrame >= MAX_WALL_REBUILDS_PER_FRAME) return 'cap'
-  if (rebuiltThisFrame === 0) return null
+  // A producer earlier in the frame must not deny this queue every frame.
+  // After a budget-only stall, admit one indivisible build before yielding again.
+  if (allowProgress && rebuiltThisFrame === 0) return null
   if (elapsedMs >= WALL_PROGRESSIVE_TIME_BUDGET_MS) return 'budget'
+  if (rebuiltThisFrame === 0) return null
   const wall = nodes[wallId as AnyNodeId]
   if (wall?.type !== 'wall') return null
   let cutouts = 0
@@ -116,11 +129,16 @@ function wallRebuildExitReason(
     }
     if (child?.type === 'door' || child?.type === 'window' || hasCutter) {
       cutouts++
-      if (cutouts >= HEAVY_WALL_OPENINGS) return 'heavy'
+      if (rebuiltThisFrame > 0 && cutouts >= HEAVY_WALL_OPENINGS) return 'heavy'
     }
   }
+  // Reserve time before starting an indivisible cutout build; measured costs follow each wall.
+  const estimate = Math.max(1 + cutouts * 2, wallBuildCosts.get(wallId) ?? 0)
+  if (elapsedMs > 0 && elapsedMs + estimate > WALL_PROGRESSIVE_TIME_BUDGET_MS) return 'budget'
   return null
 }
+
+const wallBuildCosts = new Map<string, number>()
 
 export function shouldDeferWallRebuild(
   wallId: string,
@@ -165,6 +183,14 @@ export const WallSystem = ({ geometryAdapter }: { geometryAdapter?: WallGeometry
   useEffect(
     () => () => {
       clearLevelMiterCache()
+      levelWallInputs.clear()
+      levelWallNodes = undefined
+      levelWallOverrides = undefined
+      rebuiltInWave.clear()
+      deferredDirtyWalls.clear()
+      waveNodes = undefined
+      waveOverrides = undefined
+      budgetStarved = false
       zoneFinishRecords.clear()
       zoneFinishNodes = null
       levelZones.clear()
@@ -182,10 +208,16 @@ export function runWallBuildFrame(geometryAdapter?: WallGeometryAdapter) {
   if (token !== stalledHydrationToken) {
     unmountedFrames = 0
     stalledHydrationToken = token
+    wallBuildCosts.clear()
+    budgetStarved = false
+    rebuiltInWave.clear()
+    deferredDirtyWalls.clear()
   }
   drainStats.wallsConsumedThisFrame = 0
   try {
-    consumeWallBuildFrame(initialBuild, geometryAdapter)
+    const allowProgress = budgetStarved
+    budgetStarved = false
+    consumeWallBuildFrame(initialBuild, frameWorkStartedAt(), geometryAdapter, allowProgress)
   } finally {
     publishWallDrainStats()
   }
@@ -246,9 +278,8 @@ export function markWallsForZoneFinishChanges(): void {
     for (const id of zone.boundaryWallIds ?? []) walls.add(id)
     for (const entry of zone.wallOverrides ?? []) walls.add(entry.wallId)
   }
-  for (const id in nodes) {
-    const node = nodes[id as AnyNodeId]
-    if (node?.type !== 'zone') continue
+  for (const node of queryNodes<ZoneNode>(nodes, { type: 'zone' })) {
+    const id = node.id
     seen.add(id)
     const previous = zoneFinishRecords.get(id)
     if (previous?.zone === node) continue
@@ -273,7 +304,16 @@ export function markWallsForZoneFinishChanges(): void {
   }
 }
 
-function consumeWallBuildFrame(initialBuild: boolean, geometryAdapter?: WallGeometryAdapter) {
+function consumeWallBuildFrame(
+  initialBuild: boolean,
+  rebuildFrameStartedAt: number,
+  geometryAdapter?: WallGeometryAdapter,
+  allowProgress = false,
+) {
+  if (!allowProgress && performance.now() - rebuildFrameStartedAt >= 6) {
+    budgetStarved = true
+    return
+  }
   markWallsForZoneFinishChanges()
   const clearDirty = useScene.getState().clearDirty
   // Self-heal: any registered wall still on its mount-time placeholder
@@ -328,43 +368,58 @@ function consumeWallBuildFrame(initialBuild: boolean, geometryAdapter?: WallGeom
     })
   }
 
+  // Keep a completed wall out of later waves of this same input snapshot.
+  // New dirty arrivals or changed preview/document inputs start a fresh wave.
+  const overrides = useLiveNodeOverrides.getState().overrides
+  const currentDirtyWalls = new Set<string>()
+  for (const ids of dirtyWallsByLevel.values()) for (const id of ids) currentDirtyWalls.add(id)
+  if (
+    nodes !== waveNodes ||
+    overrides !== waveOverrides ||
+    [...currentDirtyWalls].some((id) => !deferredDirtyWalls.has(id))
+  )
+    rebuiltInWave.clear()
+  waveNodes = nodes
+  waveOverrides = overrides
+  deferredDirtyWalls = currentDirtyWalls
+
   const hasDirtyWalls = dirtyWallCount > unmountedWallCount
   if (hasDirtyWalls) {
     lastWallDirtyAtMs = now
   }
 
-  const useProgressiveWallRebuilds =
-    initialBuild || dirtyWallCount > WALL_PROGRESSIVE_DIRTY_THRESHOLD
+  const previewing =
+    useLiveNodeOverrides.getState().overrides.size > 0 ||
+    useLiveTransforms.getState().transforms.size > 0
+  const progressive = initialBuild || !previewing || dirtyWallCount > MAX_WALL_REBUILDS_PER_FRAME
   let rebuiltWallsThisFrame = 0
-  const rebuildFrameStartedAt = now
   let deferWallRebuilds = false
   let exitReason: 'cap' | 'budget' | 'heavy' | null = null
 
   // Process each level that has dirty walls
   for (const [levelId, dirtyWallIds] of dirtyWallsByLevel) {
-    if (
-      !initialBuild &&
-      useProgressiveWallRebuilds &&
-      rebuiltWallsThisFrame >= MAX_WALL_REBUILDS_PER_FRAME
-    ) {
+    if (!initialBuild && rebuiltWallsThisFrame >= MAX_WALL_REBUILDS_PER_FRAME) {
       exitReason = 'cap'
       break
     }
     const levelWalls = getLevelWalls(levelId)
-    const miterData = timeSpan('wall-miter', () => getCachedLevelMiters(levelId, levelWalls))
+    const miterData = timeSpan('wall-miter', () => readLevelMiters(levelId, levelWalls))
+    if (miterData === 'pending') {
+      deferWallRebuilds = true
+      continue
+    }
     const rebuiltWallIds = new Set<string>()
 
-    // Update dirty walls — always, no throttling. The dragged wall must
-    // follow the cursor with full fidelity (cutouts and all). Large imports
-    // enter the progressive path so initial load can't lock the tab.
+    // Dirty walls take priority over deferred neighbours within the shared frame budget.
     for (const wallId of dirtyWallIds) {
-      exitReason = useProgressiveWallRebuilds
+      exitReason = progressive
         ? wallRebuildExitReason(
             wallId,
             nodes,
             rebuiltWallsThisFrame,
             performance.now() - rebuildFrameStartedAt,
             initialBuild,
+            allowProgress,
           )
         : null
       if (exitReason) {
@@ -374,6 +429,7 @@ function consumeWallBuildFrame(initialBuild: boolean, geometryAdapter?: WallGeom
 
       const mesh = sceneRegistry.nodes.get(wallId) as THREE.Mesh
       if (mesh) {
+        const buildStartedAt = performance.now()
         const roomShape = timeSpan(
           'wall-rebuild',
           () => updateWallGeometry(wallId, miterData, geometryAdapter),
@@ -381,7 +437,19 @@ function consumeWallBuildFrame(initialBuild: boolean, geometryAdapter?: WallGeom
             properties: [['node', wallId]],
           },
         )
+        if (roomShape === 'pending') {
+          if (performance.now() - rebuildFrameStartedAt >= 6) {
+            exitReason = 'budget'
+            deferWallRebuilds = true
+            break
+          }
+          continue
+        }
+        wallBuildCosts.set(wallId, performance.now() - buildStartedAt)
+        rebuiltInWave.add(wallId)
+        deferredDirtyWalls.delete(wallId)
         clearDirty(wallId as AnyNodeId)
+        if (pendingAdjacentByLevel.get(levelId)?.delete(wallId)) drainStats.pendingNeighbours--
         notifyWallRebuilt(wallId, roomShape ?? false)
         const firstBuild = !initiallyBuiltWalls.has(wallId)
         if (firstBuild) {
@@ -411,13 +479,14 @@ function consumeWallBuildFrame(initialBuild: boolean, geometryAdapter?: WallGeom
     // Only subsequent invalidations need the adjacency scan and trailing flush.
     // Adjacent walls sharing junctions — *defer* during active drag
     // (dirty arrived this frame), flush on the trailing edge.
-    const adjacentWallIds = getAdjacentWallIds(levelWalls, rebuiltWallIds)
+    const adjacentWallIds = getMiterAdjacentWallIds(miterData, rebuiltWallIds)
     let pending = pendingAdjacentByLevel.get(levelId)
     if (!pending) {
       pending = new Set()
       pendingAdjacentByLevel.set(levelId, pending)
     }
     for (const wallId of adjacentWallIds) {
+      if (rebuiltInWave.has(wallId)) continue
       if (!(dirtyWallIds.has(wallId) || pending.has(wallId))) {
         pending.add(wallId)
         drainStats.pendingNeighbours++
@@ -428,32 +497,30 @@ function consumeWallBuildFrame(initialBuild: boolean, geometryAdapter?: WallGeom
     if (deferWallRebuilds) break
   }
 
-  // Trailing-edge flush: if no new dirty marks for DRAG_FLUSH_MS, the
-  // drag has ended — rebuild the queued neighbors so corners snap into
-  // their correct miter joins.
-  const quiet = !hasDirtyWalls && now - lastWallDirtyAtMs >= DRAG_FLUSH_MS
-  if (quiet && pendingAdjacentByLevel.size > 0) {
-    const pendingCount = getPendingWallRebuildCount()
-    const useProgressiveAdjacentRebuilds =
-      initialBuild || pendingCount > WALL_PROGRESSIVE_DIRTY_THRESHOLD
-    let rebuiltAdjacentThisFrame = 0
-    const adjacentFrameStartedAt = performance.now()
+  // Never flush neighbours ahead of dirty walls deferred by the shared budget.
+  const quiet =
+    (!initialBuild && !previewing) || (!hasDirtyWalls && now - lastWallDirtyAtMs >= DRAG_FLUSH_MS)
+  if (!deferWallRebuilds && quiet && pendingAdjacentByLevel.size > 0) {
+    let rebuiltAdjacentThisFrame = rebuiltWallsThisFrame
     let deferAdjacentRebuilds = false
 
     for (const [levelId, pendingIds] of pendingAdjacentByLevel) {
       if (pendingIds.size === 0) continue
       const levelWalls = getLevelWalls(levelId)
-      const miterData = timeSpan('wall-miter', () => getCachedLevelMiters(levelId, levelWalls))
+      const miterData = timeSpan('wall-miter', () => readLevelMiters(levelId, levelWalls))
+      if (miterData === 'pending') {
+        deferAdjacentRebuilds = true
+        continue
+      }
       for (const wallId of Array.from(pendingIds)) {
-        exitReason = useProgressiveAdjacentRebuilds
-          ? wallRebuildExitReason(
-              wallId,
-              nodes,
-              rebuiltAdjacentThisFrame,
-              performance.now() - adjacentFrameStartedAt,
-              initialBuild,
-            )
-          : null
+        exitReason = wallRebuildExitReason(
+          wallId,
+          nodes,
+          rebuiltAdjacentThisFrame,
+          performance.now() - rebuildFrameStartedAt,
+          initialBuild,
+          allowProgress,
+        )
         if (exitReason) {
           deferAdjacentRebuilds = true
           break
@@ -461,6 +528,7 @@ function consumeWallBuildFrame(initialBuild: boolean, geometryAdapter?: WallGeom
 
         const mesh = sceneRegistry.nodes.get(wallId) as THREE.Mesh
         if (mesh) {
+          const buildStartedAt = performance.now()
           const roomShape = timeSpan(
             'wall-rebuild',
             () => updateWallGeometry(wallId, miterData, geometryAdapter),
@@ -468,6 +536,17 @@ function consumeWallBuildFrame(initialBuild: boolean, geometryAdapter?: WallGeom
               properties: [['node', wallId]],
             },
           )
+          if (roomShape === 'pending') {
+            if (performance.now() - rebuildFrameStartedAt >= 6) {
+              exitReason = 'budget'
+              deferAdjacentRebuilds = true
+              break
+            }
+            continue
+          }
+          wallBuildCosts.set(wallId, performance.now() - buildStartedAt)
+          rebuiltInWave.add(wallId)
+          deferredDirtyWalls.delete(wallId)
           notifyWallRebuilt(wallId, roomShape ?? false)
           drainStats.wallsConsumedThisFrame++
           if (initiallyBuiltWalls.has(wallId)) drainStats.reinvalidationBuilds++
@@ -492,9 +571,7 @@ function consumeWallBuildFrame(initialBuild: boolean, geometryAdapter?: WallGeom
 
       if (
         deferAdjacentRebuilds ||
-        (!initialBuild &&
-          useProgressiveAdjacentRebuilds &&
-          rebuiltAdjacentThisFrame >= MAX_WALL_REBUILDS_PER_FRAME)
+        (!initialBuild && rebuiltAdjacentThisFrame >= MAX_WALL_REBUILDS_PER_FRAME)
       ) {
         break
       }
@@ -506,6 +583,7 @@ function consumeWallBuildFrame(initialBuild: boolean, geometryAdapter?: WallGeom
       useScene.getState().invalidateHydration()
     }
   } else unmountedFrames = 0
+  budgetStarved = exitReason === 'budget' && drainStats.wallsConsumedThisFrame === 0
   if (exitReason === 'budget') drainStats.budgetExits++
   else if (exitReason === 'heavy') drainStats.heavyExits++
   else if (exitReason === 'cap') drainStats.capExits++
@@ -534,8 +612,46 @@ function getEffectiveWall(wall: WallNode): WallNode {
  * merged in so miters compute against the cursor-driven positions
  * (not the pre-drag scene state).
  */
+const levelWallInputs = new Map<string, WallNode[]>()
+const workerLevelMiters = new WeakMap<object, Map<string, WallMiterData>>()
+let levelWallNodes: object | undefined
+let levelWallOverrides: object | undefined
+
+function readLevelMiters(levelId: string, walls: WallNode[]): WallMiterData | 'pending' {
+  if (
+    useLiveNodeOverrides.getState().overrides.size ||
+    useLiveTransforms.getState().transforms.size
+  )
+    return getCachedLevelMiters(levelId, walls)
+  const nodes = useScene.document.view().nodes
+  let levels = workerLevelMiters.get(nodes)
+  const cached = levels?.get(levelId)
+  if (cached) return cached
+  const output = readWorkerGeometry(levelId, 'miters', {
+    kind: 'miters',
+    nodeId: levelId as AnyNodeId,
+  })
+  if (output === 'pending') return 'pending'
+  if (!output?.miters) return getCachedLevelMiters(levelId, walls)
+  const data = output.miters
+  if (!levels) {
+    levels = new Map()
+    workerLevelMiters.set(nodes, levels)
+  }
+  levels.set(levelId, data)
+  return data
+}
+
 function getLevelWalls(levelId: string): WallNode[] {
   const { nodes } = useScene.getState()
+  const overrides = useLiveNodeOverrides.getState().overrides
+  if (nodes !== levelWallNodes || overrides !== levelWallOverrides) {
+    levelWallInputs.clear()
+    levelWallNodes = nodes
+    levelWallOverrides = overrides
+  }
+  const cached = levelWallInputs.get(levelId)
+  if (cached) return cached
   const level = nodes[levelId as AnyNodeId]
 
   if (level?.type !== 'level') return []
@@ -548,6 +664,7 @@ function getLevelWalls(levelId: string): WallNode[] {
     }
   }
 
+  levelWallInputs.set(levelId, walls)
   return walls
 }
 
@@ -564,6 +681,12 @@ function updateWallGeometry(
   const nodes = useScene.document.view().nodes
   const sceneNode = nodes[wallId as WallNode['id']]
   if (sceneNode?.type !== 'wall') return
+  if (
+    !useLiveNodeOverrides.getState().overrides.size &&
+    !useLiveTransforms.getState().transforms.size &&
+    isWorkerGeometryPending(wallId)
+  )
+    return 'pending'
   const node = getEffectiveWall(sceneNode as WallNode)
 
   const mesh = sceneRegistry.nodes.get(wallId) as THREE.Mesh
@@ -613,20 +736,50 @@ function updateWallGeometry(
         containsPoint(fillMasks, [x, z]) ? slabElevation : terrainSupportLift(nodes, levelId, x, z)
     : undefined
 
-  const builtGeo = generateExtrudedWall(
-    node,
-    prepared.envelopeChildren,
-    miterData,
-    slabElevation,
-    slabSupport.baseElevation,
-    slabSupport.baseSegments,
-    planeTop,
-    terrainBottomAt,
-    slabSupport.faceDatum,
-    buildWallFinishLayout(node, getCachedLevelZones(node, nodes)),
-    nodes,
-    'deferred',
-  )
+  const finishLayout = buildWallFinishLayout(node, getCachedLevelZones(node, nodes))
+  const workerResult =
+    !node.fillToTerrain &&
+    node === sceneNode &&
+    prepared.envelopeChildren.every(
+      (child) => (child.type === 'door' || child.type === 'window') && !child.source,
+    ) &&
+    !useLiveNodeOverrides.getState().overrides.size &&
+    !useLiveTransforms.getState().transforms.size
+      ? readWorkerGeometry(
+          node.id,
+          JSON.stringify({
+            children: prepared.envelopeChildren,
+            support: slabSupport,
+            planeTop,
+            finish: finishLayout,
+          }),
+          {
+            kind: 'wall',
+            nodeId: node.id,
+            support: slabSupport,
+            planeTop,
+            children: prepared.envelopeChildren,
+            finish: finishLayout,
+          },
+        )
+      : undefined
+  if (workerResult === 'pending') return 'pending'
+  const builtGeo = workerResult?.wall
+    ? workerBufferGeometry(workerResult.wall)
+    : generateExtrudedWall(
+        node,
+        prepared.envelopeChildren,
+        miterData,
+        slabElevation,
+        slabSupport.baseElevation,
+        slabSupport.baseSegments,
+        planeTop,
+        terrainBottomAt,
+        slabSupport.faceDatum,
+        buildWallFinishLayout(node, getCachedLevelZones(node, nodes)),
+        nodes,
+        'deferred',
+      )
   const wallAngle = Math.atan2(node.end[1] - node.start[1], node.end[0] - node.start[0])
   // World transform the render mesh will apply (position + Y-rotation below).
   // Reproduce it here so the UVs can be projected in WORLD space — see
@@ -655,20 +808,22 @@ function updateWallGeometry(
   // Update collision mesh
   const collisionMesh = mesh.getObjectByName('collision-mesh') as THREE.Mesh
   if (collisionMesh) {
-    const collisionGeo = generateExtrudedWall(
-      node,
-      [],
-      miterData,
-      slabElevation,
-      slabSupport.baseElevation,
-      slabSupport.baseSegments,
-      planeTop,
-      terrainBottomAt,
-      slabSupport.faceDatum,
-      undefined,
-      nodes,
-      'deferred',
-    )
+    const collisionGeo = workerResult?.collision
+      ? workerBufferGeometry(workerResult.collision)
+      : generateExtrudedWall(
+          node,
+          [],
+          miterData,
+          slabElevation,
+          slabSupport.baseElevation,
+          slabSupport.baseSegments,
+          planeTop,
+          terrainBottomAt,
+          slabSupport.faceDatum,
+          undefined,
+          nodes,
+          'deferred',
+        )
     collisionMesh.geometry.dispose()
     collisionMesh.geometry = collisionGeo
   }

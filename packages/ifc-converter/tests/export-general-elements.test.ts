@@ -3,15 +3,18 @@ import { mkdtemp, rm } from 'node:fs/promises'
 import { tmpdir } from 'node:os'
 import { dirname, join, resolve } from 'node:path'
 import { fileURLToPath } from 'node:url'
+import type { ElementLike } from '@pascal-app/core'
 import {
+  bimClassOf,
   cutOpening,
   detachPart,
   ELEMENT_CLASSES,
-  type ElementNode,
+  isElementNode,
   placeElement,
-  type SceneDocument,
+  SceneDocument,
 } from '@pascal-app/core'
 import { createElementTransformResolver } from '@pascal-app/core/element-transform'
+import { normalizeScene } from '@pascal-app/core/scene-migrations'
 import { createBuiltinGeometryBuilder } from '@pascal-app/nodes/geometry'
 import * as WebIFC from 'web-ifc'
 import { buildIfcExport, type IfcExportResult } from '../src/export'
@@ -178,7 +181,7 @@ function expectedBounds(doc: SceneDocument): Map<string, Bounds> {
   const transforms = createElementTransformResolver(doc)
   const output = new Map<string, Bounds>()
   for (const node of Object.values(nodes)) {
-    if (node.type !== 'element') continue
+    if (!isElementNode(node)) continue
     const world = transforms.resolve({ nodeId: node.id })
     for (const part of build(node)?.parts ?? [])
       part.instanceKeys!.forEach((key, i) => {
@@ -438,7 +441,7 @@ test.each(['air-terminal', 'duct-segment', 'plate', 'window', 'door'] as const)(
 test('all 126 classes produce schema-correct IFC4 products with reported IFC4.3 proxy substitutions', () => {
   const f = plateFixture()
   expect(Object.keys(ELEMENT_CLASSES)).toHaveLength(126)
-  for (const bimClass of Object.keys(ELEMENT_CLASSES) as ElementNode['bimClass'][]) {
+  for (const bimClass of Object.keys(ELEMENT_CLASSES) as ElementLike['bimClass'][]) {
     const id = `element_${bimClass}`
     if (bimClass === 'opening-element')
       cutOpening(f.doc, { id, ...onFront(f.host.id), shape: { kind: 'none' } })
@@ -465,3 +468,35 @@ test('all 126 classes produce schema-correct IFC4 products with reported IFC4.3 
   expect(result.summary.elements.IFCBUILDINGELEMENTPROXY).toBe(13)
   expect((result.summary as any).substitutions).toHaveLength(12)
 })
+
+test.each([
+  ['rack hall', rackHall],
+  ['Colosseum bay', colosseumBay],
+] as const)(
+  'version-2 %s retains geometry hashes and IFC bytes after the class upgrade',
+  (_name, build) => {
+    const current = build().doc
+    const saved = current.snapshot()
+    const legacy = {
+      ...saved,
+      familyVersions: { element: 2 },
+      nodes: Object.fromEntries(
+        Object.entries(saved.nodes).map(([id, node]) => [
+          id,
+          isElementNode(node) ? { ...node, type: 'element', bimClass: bimClassOf(node) } : node,
+        ]),
+      ),
+    }
+    const upgraded = normalizeScene(legacy, { strict: true })
+    expect(upgraded.report.heldElements).toBeGreaterThan(0)
+    const loaded = new SceneDocument(upgraded.scene as ReturnType<SceneDocument['snapshot']>)
+    const before = createBuiltinGeometryBuilder(saved.nodes)
+    const after = createBuiltinGeometryBuilder(loaded.view().nodes)
+    for (const node of Object.values(saved.nodes)) {
+      if (!isElementNode(node)) continue
+      expect(after(loaded.get(node.id)!)?.geometryHash).toBe(before(node)?.geometryHash)
+    }
+    expect(warm(loaded).ifc).toBe(warm(current).ifc)
+    expect(loaded.roots()).toEqual(current.roots())
+  },
+)

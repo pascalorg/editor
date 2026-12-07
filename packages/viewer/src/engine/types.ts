@@ -128,6 +128,7 @@ export type SnapshotCaptureOptions = {
 }
 
 export type PickHit = {
+  subId?: string
   nodeId: AnyNodeId | null
   partId?: string
   slotId?: string

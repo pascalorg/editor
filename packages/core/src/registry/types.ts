@@ -1,6 +1,7 @@
 import type { ComponentType } from 'react'
 import type { AnimationClip, BufferGeometry, Object3D, Ray } from 'three'
 import type { ZodObject, z } from 'zod'
+import type { JsonValue, PlainGeometryInput, PlainGeometryResult } from '../geometry/types'
 import type { MessageDescriptor } from '../i18n'
 import type { Frame } from '../procedural-items/spatial'
 import type { CutIntent } from '../schema/cut'
@@ -1096,6 +1097,8 @@ export type NodeDefinition<S extends ZodObject<any>> = {
   kind: string
   schemaVersion: number
   schema: S
+  /** One shared schema for class-named views of this definition. */
+  classKinds?: { kinds: readonly string[]; schema: ZodObject<any> }
   category: NodeCategory
   /** Opaque host/plugin contributions. Core stores but never interprets them. */
   extensions?: Readonly<Record<string, unknown>>
@@ -1226,6 +1229,22 @@ export type NodeDefinition<S extends ZodObject<any>> = {
    * work (animations, named-mesh material poking).
    */
   geometry?: (node: z.infer<S>, ctx: GeometryContext) => Object3D
+  /** Optional plain-buffer worker implementing the document geometry request protocol. */
+  geometryWorker?: () => import('../document/worker').DocumentWorkerPort
+  /** Static asset adapter. Null leaves animated or unsupported assets on the renderer island. */
+  compiledAsset?: {
+    eligible: (node: z.infer<S>) => boolean
+    load: (
+      node: z.infer<S>,
+      ctx: GeometryContext,
+    ) => Promise<{ root: Object3D; release: () => void } | null>
+  }
+  /** Engine-owned rendering: pure buffer builder and a host-side dependency resolver. */
+  compiledGeometry?: {
+    createWorker?: () => import('../document/worker').DocumentWorkerPort
+    build: (input: PlainGeometryInput<z.infer<S>>) => PlainGeometryResult
+    dependencies: (node: z.infer<S>, ctx: GeometryContext) => JsonValue
+  }
   /**
    * Optional GLB export animation hook for kind-owned moving parts. The
    * exporter calls this against the cloned export subtree after material/mesh
@@ -1651,6 +1670,16 @@ export type Presentation = {
   label: string
   /** Optional longer tooltip / help text. */
   description?: string
+  /**
+   * Per-node names for a kind that spans several building classes (the general element).
+   * `of` returns the class of a node, or of the part `subId` addresses; `labels` names every
+   * class in sentence-case English, so the editor extracts and translates them like `label`
+   * and titles, actions and hints say "Move column" rather than "Move element".
+   */
+  classes?: {
+    labels: Readonly<Record<string, string>>
+    of: (node: AnyNode, subId: string | null, get: (id: AnyNodeId) => AnyNode | undefined) => string
+  }
   /** Icon for palette buttons and tree views. */
   icon: IconRef
   /** Show this kind's registry icon in the canvas/plan placement cursor bubble. */
@@ -2199,6 +2228,8 @@ export type PaintResolveArgs = {
   hitObjectName?: string
   /** Optional: the three.js object that received the pointer hit. Items read userData.slotId off it. */
   hitObject?: Object3D
+  /** Instance hit within an uncompiled InstancedMesh. */
+  instanceId?: number
   /**
    * Optional: the pointer's world ray, so a kind can re-raycast its OWN subtree
    * to pick the precise sub-mesh under the cursor — independent of what the
@@ -3291,6 +3322,7 @@ export interface NodeRegistry {
   has: (kind: string) => boolean
   get: (kind: string) => AnyNodeDefinition | undefined
   entries: () => IterableIterator<[string, AnyNodeDefinition]>
+  kindEntries: () => IterableIterator<[string, AnyNodeDefinition]>
   schemas: () => ZodObject<any>[]
   readonly size: number
 }

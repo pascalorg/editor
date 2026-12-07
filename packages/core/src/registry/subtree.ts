@@ -5,6 +5,7 @@ import {
 } from '../lib/measurement-geometry'
 import { remapSurfaceSupportReferences } from '../lib/surface-support-references'
 import { generateId } from '../schema/base'
+import { isElementNode } from '../schema/element-classes'
 import type { AnyNode, AnyNodeId } from '../schema/types'
 import { remapElementReferences } from '../utils/clone-scene-graph'
 
@@ -177,13 +178,13 @@ export function cloneNodesInto(
     remapElementReferences(cloned, idMap)
     // A type remains a root definition, even when a caller supplies a destination parent.
     if (cloned.type === 'element-type') cloned.parentId = null
-    if (cloned.type === 'element' && original.id === opts.rootId && opts.parentId) {
+    if (isElementNode(cloned) && original.id === opts.rootId && opts.parentId) {
       const destination = getDestination?.(opts.parentId)
       if (/^(level|building|site)_/.test(opts.parentId)) {
         cloned.containedIn = opts.parentId as typeof cloned.containedIn
         delete cloned.partOf
         delete cloned.hostedBy
-      } else if (destination?.type === 'element') {
+      } else if (isElementNode(destination)) {
         cloned.containedIn = destination.containedIn
         if (cloned.hostedBy) {
           cloned.hostedBy.hostId = destination.id
@@ -237,20 +238,19 @@ export function cloneNodesInto(
     }
   }
 
-  if (root?.type === 'element' && opts.parentId) {
+  if (isElementNode(root) && opts.parentId) {
     const internalIds = new Set(idMap.values())
     for (const node of out)
-      if (node.type === 'element') {
+      if (isElementNode(node)) {
         node.containedIn = root.containedIn
         if (node.partOf && !internalIds.has(node.partOf.assemblyId)) {
           const assembly = getDestination?.(node.partOf.assemblyId)
-          if (assembly?.type !== 'element' || assembly.containedIn !== node.containedIn)
+          if (!isElementNode(assembly) || assembly.containedIn !== node.containedIn)
             delete node.partOf
         }
         if (node.hostedBy && !internalIds.has(node.hostedBy.hostId)) {
           const host = getDestination?.(node.hostedBy.hostId)
-          if (host?.type !== 'element' || host.containedIn !== node.containedIn)
-            delete node.hostedBy
+          if (!isElementNode(host) || host.containedIn !== node.containedIn) delete node.hostedBy
         }
         node.parentId = node.hostedBy?.hostId ?? node.partOf?.assemblyId ?? node.containedIn
       }

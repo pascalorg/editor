@@ -1,4 +1,5 @@
 import { GROUND_SUPPORT_ID } from '../hooks/spatial-grid/floor-placed-elevation'
+import type { SceneVersionFields } from '../ingress/normalize-scene'
 import { floorFootprintCreatorId, mintFloorFootprintKey } from '../lib/floor-footprint-key'
 import { keyedFloorPlateId } from '../lib/floor-plate-id'
 import {
@@ -9,9 +10,10 @@ import { remapSurfaceSupportReferences } from '../lib/surface-support-references
 import type { AnyNode, AnyNodeId } from '../schema'
 import { generateId } from '../schema/base'
 import type { Collection, CollectionId } from '../schema/collections'
+import { isElementNode } from '../schema/element-classes'
 import type { SceneMaterial, SceneMaterialId } from '../schema/scene-material'
 
-export type SceneGraph = {
+export type SceneGraph = SceneVersionFields & {
   nodes: Record<AnyNodeId, AnyNode>
   rootNodeIds: AnyNodeId[]
   collections?: Record<CollectionId, Collection>
@@ -76,7 +78,7 @@ const SORTED_ID_LISTS = ['boundaryWallIds', 'boundarySeparatorIds', 'zoneIds', '
 /** Remap declared element links only; external shared types and owner-local keys survive. */
 export function remapElementReferences(node: AnyNode, ids: ReadonlyMap<string, string>): void {
   const remap = <T extends string>(id: T): T => (ids.get(id) ?? id) as T
-  if (node.type === 'element') {
+  if (isElementNode(node)) {
     if (node.typeId) node.typeId = remap(node.typeId)
     if (node.containedIn) node.containedIn = remap(node.containedIn)
     if (node.partOf) node.partOf.assemblyId = remap(node.partOf.assemblyId)
@@ -89,10 +91,10 @@ export function remapElementReferences(node: AnyNode, ids: ReadonlyMap<string, s
 }
 
 export function remapNodeReferences(node: AnyNode, ids: Map<string, string>): AnyNode {
-  if (node.type === 'element' || node.type === 'element-type') {
+  if (isElementNode(node) || node.type === 'element-type') {
     const copy = structuredClone(node)
     copy.id = (ids.get(node.id) ?? node.id) as typeof copy.id
-    if (copy.type === 'element') {
+    if (isElementNode(copy)) {
       copy.parentId = copy.parentId ? (ids.get(copy.parentId) ?? copy.parentId) : null
       if (Array.isArray(copy.children)) copy.children = copy.children.map((id) => ids.get(id) ?? id)
     }
@@ -173,7 +175,15 @@ function copiedFloorKeys(nodes: Record<AnyNodeId, AnyNode>, ids: Map<string, str
  * - Multi-scene in-memory scenarios
  */
 export function cloneSceneGraph(sceneGraph: SceneGraph): SceneGraph {
-  const { nodes, rootNodeIds, collections, materials, installedPlugins } = sceneGraph
+  const {
+    nodes,
+    rootNodeIds,
+    collections,
+    materials,
+    installedPlugins,
+    familyVersions,
+    quarantine,
+  } = sceneGraph
 
   // Build ID mapping: old ID -> new ID
   const idMap = new Map<string, string>()
@@ -332,6 +342,8 @@ export function cloneSceneGraph(sceneGraph: SceneGraph): SceneGraph {
     // ids. Minting fresh material ids here would orphan every one of those
     // refs and the clone would render with default materials.
     ...(materials && { materials: structuredClone(materials) }),
+    ...(familyVersions && { familyVersions }),
+    ...(quarantine && { quarantine }),
     ...(installedPlugins && { installedPlugins: [...installedPlugins] }),
   }
 }
@@ -506,7 +518,15 @@ export function forkSceneGraph(
     return cloneSceneGraph(sceneGraph)
   }
 
-  const { nodes, rootNodeIds, collections, materials, installedPlugins } = sceneGraph
+  const {
+    nodes,
+    rootNodeIds,
+    collections,
+    materials,
+    installedPlugins,
+    familyVersions,
+    quarantine,
+  } = sceneGraph
 
   // First, identify scan and guide node IDs to exclude (user-uploaded imagery)
   const excludedNodeIds = new Set<string>()
@@ -573,6 +593,8 @@ export function forkSceneGraph(
     // happened to be its only user would silently delete a material the fork's
     // owner can still pick from the palette.
     ...(materials && { materials }),
+    ...(familyVersions && { familyVersions }),
+    ...(quarantine && { quarantine }),
     ...(installedPlugins && { installedPlugins }),
   })
 }

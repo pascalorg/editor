@@ -11,6 +11,7 @@ on:
       - 'apps/editor/package.json'
       - 'bun.lock'
       - '.github/workflows/mcp-ci.yml'
+      - '!**/*.md'
   pull_request:
     paths:
       - 'packages/mcp/**'
@@ -20,10 +21,16 @@ on:
       - 'apps/editor/package.json'
       - 'bun.lock'
       - '.github/workflows/mcp-ci.yml'
+      - '!**/*.md'
+
+concurrency:
+  group: ${{ github.workflow }}-${{ github.ref }}
+  cancel-in-progress: ${{ github.event_name == 'pull_request' }}
 
 jobs:
   ci:
     runs-on: ubuntu-latest
+    timeout-minutes: 10
     permissions:
       contents: read
     steps:

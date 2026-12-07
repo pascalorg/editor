@@ -16,10 +16,13 @@ jobs:
   changes:
     name: Changed paths
     runs-on: ubuntu-latest
+    timeout-minutes: 5
     permissions:
       contents: read
       pull-requests: read
     outputs:
+      tests: ${{ steps.decide.outputs.tests }}
+      everything: ${{ steps.decide.outputs.everything }}
       runtime: ${{ steps.filter.outputs.runtime }}
       packaging: ${{ steps.filter.outputs.packaging }}
       viewer: ${{ steps.filter.outputs.viewer }}
@@ -31,6 +34,17 @@ jobs:
         with:
           predicate-quantifier: every
           filters: |
+            # Anything but markdown and the wiki. Markdown that tests or the
+            # build read is in `md_inputs`, or in `skills` (README.md,
+            # skills/, .agents/).
+            code:
+              - '**'
+              - '!**/*.md'
+              - '!wiki/**'
+            # Tailwind scans apps/** and the @source package trees, fixture
+            # directories are read wholesale, and the public/ layout is asserted.
+            md_inputs:
+              - '{apps/**,fixtures/**,**/__fixtures__/**,**/public/**,packages/editor/src/**,packages/nodes/src/**,packages/viewer/src/ui/**}'
             # After a merge, the packed CLI/runtime smoke (macOS, 5-8 min)
             # only has to run when something that ships in the runtime
             # changed; docs, agent skills, evals and tests do not.
@@ -60,6 +74,24 @@ jobs:
             # patterns are one brace glob.
             skills:
               - '{skills/**,.agents/**,plugin-evals/**,.claude-plugin/**,.codex-plugin/**,.cursor-plugin/**,plugin.json,mcp.json,gemini-extension.json,assets/pascal-mark*.svg,README.md,package.json,scripts/validate-skills.ts,scripts/path-containment*.ts,scripts/*-policy*.ts,.github/workflows/ci.yml}'
+      # Tests and build are skipped only when every filter explicitly reports
+      # no input of theirs changed. The files API lists at most 3,000 files,
+      # so a pull request at that size runs every job.
+      - id: decide
+        env:
+          EVENT: ${{ github.event_name }}
+          CHANGED_FILES: ${{ github.event.pull_request.changed_files }}
+          CODE: ${{ steps.filter.outputs.code }}
+          MD_INPUTS: ${{ steps.filter.outputs.md_inputs }}
+          SKILLS: ${{ steps.filter.outputs.skills }}
+        run: |
+          everything=false
+          if [ "$EVENT" = pull_request ] && [ "${CHANGED_FILES:-3000}" -ge 3000 ]; then everything=true; fi
+          tests=true
+          if [ "$EVENT" = pull_request ] && [ "$everything" = false ] && [ "$CODE" = false ] && [ "$MD_INPUTS" = false ] && [ "$SKILLS" = false ]; then tests=false; fi
+          echo "changed files: ${CHANGED_FILES:-n/a}, everything: $everything, tests: $tests"
+          echo "everything=$everything" >> "$GITHUB_OUTPUT"
+          echo "tests=$tests" >> "$GITHUB_OUTPUT"
 
   # Lint, localization, skills and types. The three jobs below ran back to
   # back in one job (7 to 8 min); side by side the gate takes the slowest one.
@@ -116,7 +148,7 @@ jobs:
         run: bun run i18n:check
 
       - name: Validate agent skills and plugin packages
-        if: needs.changes.outputs.skills == 'true' || github.event_name == 'push'
+        if: needs.changes.outputs.skills == 'true' || needs.changes.outputs.everything == 'true' || github.event_name == 'push'
         run: bun run skills:validate
 
       - name: Type check
@@ -124,6 +156,8 @@ jobs:
 
   test:
     name: Test
+    needs: changes
+    if: needs.changes.outputs.tests != 'false'
     runs-on: ubuntu-latest
     timeout-minutes: 15
     permissions:
@@ -150,6 +184,8 @@ jobs:
 
   build:
     name: Build and smoke
+    needs: changes
+    if: needs.changes.outputs.tests != 'false'
     runs-on: ubuntu-latest
     timeout-minutes: 15
     permissions:
@@ -185,9 +221,10 @@ jobs:
         run: bun run smoke
 
   # The required check (`quality` in the main ruleset, wiki/npm-release.md).
-  # It always runs and passes only when all three jobs above succeeded.
+  # It always runs and passes only when all three jobs above succeeded, or
+  # when `changes` explicitly reported that tests and build had no input changed.
   quality:
-    needs: [static, test, build]
+    needs: [changes, static, test, build]
     if: always()
     runs-on: ubuntu-latest
     timeout-minutes: 5
@@ -195,12 +232,17 @@ jobs:
     steps:
       - name: Static checks, tests and build succeeded
         env:
+          CHANGES_RESULT: ${{ needs.changes.result }}
           STATIC_RESULT: ${{ needs.static.result }}
           TEST_RESULT: ${{ needs.test.result }}
           BUILD_RESULT: ${{ needs.build.result }}
+          NEEDS_BUILD: ${{ needs.changes.outputs.tests }}
         run: |
-          echo "static: $STATIC_RESULT, test: $TEST_RESULT, build: $BUILD_RESULT"
-          [ "$STATIC_RESULT" = success ] && [ "$TEST_RESULT" = success ] && [ "$BUILD_RESULT" = success ]
+          echo "changes: $CHANGES_RESULT, static: $STATIC_RESULT, test: $TEST_RESULT, build: $BUILD_RESULT, needs build: $NEEDS_BUILD"
+          [ "$CHANGES_RESULT" = success ] && [ "$STATIC_RESULT" = success ] || exit 1
+          for result in "$TEST_RESULT" "$BUILD_RESULT"; do
+            [ "$result" = success ] || { [ "$result" = skipped ] && [ "$NEEDS_BUILD" = false ]; } || exit 1
+          done
 
   # On a pull request only when the packaging itself changed. In 40 PR runs
   # this job never failed without `quality` failing too, and it was the
@@ -210,8 +252,10 @@ jobs:
     needs: changes
     if: >-
       needs.changes.outputs.packaging == 'true' ||
+      needs.changes.outputs.everything == 'true' ||
       (github.event_name == 'push' && needs.changes.outputs.runtime == 'true')
     runs-on: macos-latest
+    timeout-minutes: 20
     permissions:
       contents: read
     steps:
@@ -248,7 +292,7 @@ jobs:
   viewer-live:
     name: Packed live viewer
     needs: changes
-    if: needs.changes.outputs.viewer == 'true' || github.event_name == 'push'
+    if: needs.changes.outputs.viewer == 'true' || needs.changes.outputs.everything == 'true' || github.event_name == 'push'
     runs-on: ubuntu-latest
     timeout-minutes: 15
     permissions:

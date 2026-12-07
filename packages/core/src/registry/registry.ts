@@ -1,5 +1,6 @@
-import type { ZodObject } from 'zod'
+import { type ZodObject, z } from 'zod'
 import type { AnyNode } from '../schema'
+import { FREE_ELEMENT_CLASSES } from '../schema/element-classes'
 import type {
   AnyNodeDefinition,
   BakePolicy,
@@ -75,7 +76,12 @@ function isDevMode(): boolean {
   return false
 }
 
+const freeClasses: ReadonlySet<string> = new Set(FREE_ELEMENT_CLASSES)
+
 function assertValidDefinition(def: AnyNodeDefinition): void {
+  if (freeClasses.has(def.kind)) {
+    throw new Error(`[registry] reserved element class: "${def.kind}"`)
+  }
   if (typeof def.kind !== 'string' || def.kind.length === 0) {
     throw new Error('[registry] NodeDefinition.kind must be a non-empty string')
   }
@@ -93,20 +99,49 @@ function duplicateKindError(kind: string): Error {
 class NodeRegistryImpl implements NodeRegistry {
   private readonly defs = new Map<string, AnyNodeDefinition>()
 
+  private readonly classViews = new Map<string, AnyNodeDefinition>()
+
+  private classKinds: ReadonlySet<string> = new Set()
+
   has(kind: string): boolean {
-    return this.defs.has(kind)
+    return this.get(kind) !== undefined
   }
 
   get(kind: string): AnyNodeDefinition | undefined {
-    return this.defs.get(kind)
+    const registered = this.defs.get(kind)
+    if (registered) return registered
+    const cached = this.classViews.get(kind)
+    if (cached) return cached
+    const element = this.defs.get('element')
+    if (!this.classKinds.has(kind) || !element?.classKinds) return undefined
+    const view = {
+      ...element,
+      kind,
+      schema: element.classKinds.schema.safeExtend({ type: z.literal(kind) }),
+      defaults: () => {
+        const { bimClass: _bimClass, ...defaults } = element.defaults()
+        return defaults
+      },
+    }
+    this.classViews.set(kind, view)
+    return view
   }
 
   entries(): IterableIterator<[string, AnyNodeDefinition]> {
     return this.defs.entries()
   }
 
+  *kindEntries(): IterableIterator<[string, AnyNodeDefinition]> {
+    yield* this.entries()
+    for (const def of this.defs.values()) {
+      for (const kind of def.classKinds?.kinds ?? []) yield [kind, this.get(kind)!]
+    }
+  }
+
   schemas(): ZodObject<any>[] {
-    return Array.from(this.defs.values(), (d) => d.schema)
+    return Array.from(this.defs.values()).flatMap((d) =>
+      d.classKinds ? [d.schema, d.classKinds.schema] : [d.schema],
+    )
   }
 
   get size(): number {
@@ -131,6 +166,7 @@ class NodeRegistryImpl implements NodeRegistry {
         throw duplicateKindError(def.kind)
       }
     }
+    this.invalidateClassViews(def)
     this.defs.set(def.kind, def)
     notifyRegistryChanged()
   }
@@ -142,12 +178,21 @@ class NodeRegistryImpl implements NodeRegistry {
       if (this.defs.has(def.kind)) {
         console.warn(`[registry] re-registering node kind "${def.kind}" (HMR)`)
       }
+      this.invalidateClassViews(def)
       this.defs.set(def.kind, def)
     }
   }
 
+  private invalidateClassViews(def: AnyNodeDefinition): void {
+    if (def.kind !== 'element') return
+    this.classViews.clear()
+    this.classKinds = new Set(def.classKinds?.kinds)
+  }
+
   // Test-only — clears the registry. Not exported from the package barrel.
   _reset(): void {
+    this.classViews.clear()
+    this.classKinds = new Set()
     this.defs.clear()
     pluginIdsByKind.clear()
     inspectorExtensionsByKind.clear()
@@ -169,8 +214,10 @@ class NodeRegistryImpl implements NodeRegistry {
       Array.from(inspectorExtensionsByKind, ([kind, list]) => [kind, [...list]] as const),
     )
     return () => {
+      this.classViews.clear()
       this.defs.clear()
       for (const [kind, def] of defs) this.defs.set(kind, def)
+      this.classKinds = new Set(this.defs.get('element')?.classKinds?.kinds)
       pluginIdsByKind.clear()
       for (const [kind, id] of pluginIds) pluginIdsByKind.set(kind, id)
       inspectorExtensionsByKind.clear()
@@ -194,7 +241,7 @@ export function registerNode(def: AnyNodeDefinition): void {
 
 /** The plugin that registered a node kind, when it came through {@link loadPlugin}. */
 export function getNodePluginId(kind: string): string | undefined {
-  return pluginIdsByKind.get(kind)
+  return pluginIdsByKind.get(freeClasses.has(kind) ? 'element' : kind)
 }
 
 /**
@@ -205,7 +252,13 @@ export function getNodePluginId(kind: string): string | undefined {
  * registry-version bump: plugins register asynchronously after mount.
  */
 export function getInspectorExtensions(kind: string): InspectorExtension[] {
-  return inspectorExtensionsByKind.get(kind) ?? []
+  const own = inspectorExtensionsByKind.get(kind) ?? []
+  if (!freeClasses.has(kind)) return own
+  const inherited = inspectorExtensionsByKind.get('element') ?? []
+  return [
+    ...inherited.filter((extension) => !own.some((entry) => entry.id === extension.id)),
+    ...own,
+  ]
 }
 
 /**
@@ -232,7 +285,7 @@ export function isNodeKindEnabled(kind: string, installedPlugins?: readonly stri
  */
 export function getSelectableKinds(): string[] {
   const result: string[] = []
-  for (const [kind, def] of nodeRegistry.entries()) {
+  for (const [kind, def] of nodeRegistry.kindEntries()) {
     if (def.capabilities.selectable) {
       result.push(kind)
     }
@@ -275,7 +328,7 @@ export function isSelectionHighlightEnabled(kind: string): boolean {
  */
 export function kindsWithFloorplanScope(scope: FloorplanScope): string[] {
   const result: string[] = []
-  for (const [kind, def] of nodeRegistry.entries()) {
+  for (const [kind, def] of nodeRegistry.kindEntries()) {
     const declared = def.floorplanScope ?? 'level'
     if (declared === scope) result.push(kind)
   }
@@ -296,7 +349,7 @@ export function bakePolicyOf(kind: string): BakePolicy {
  *  default, so `kindsWithBakePolicy('static')` includes kinds that didn't set it. */
 export function kindsWithBakePolicy(policy: BakePolicy): string[] {
   const result: string[] = []
-  for (const [kind, def] of nodeRegistry.entries()) {
+  for (const [kind, def] of nodeRegistry.kindEntries()) {
     if ((def.bake ?? 'static') === policy) result.push(kind)
   }
   return result

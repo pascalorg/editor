@@ -8,6 +8,7 @@ import {
   enableCompiledNodeParsers,
   parseNode,
 } from './compiled-node-parsers'
+import { isElementNode } from './element-classes'
 import { ColumnNode } from './nodes/column'
 import { AnyNode } from './types'
 
@@ -38,7 +39,7 @@ test('frozen pre-slice corpus covers every kind predating separators', () => {
   expect(baseline.map((n) => n.type).sort()).toEqual(
     NODE_KINDS.filter(
       (kind) =>
-        kind !== 'element' &&
+        !isElementNode({ type: kind }) &&
         kind !== 'element-type' &&
         kind !== 'separator' &&
         kind !== 'floor-opening' &&

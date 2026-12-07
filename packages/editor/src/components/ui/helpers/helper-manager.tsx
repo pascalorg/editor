@@ -33,6 +33,7 @@ import {
   TERRACE_HUD_TITLE,
   MOVE_ROOM_HUD_TITLE,
   MOVE_SELECTION_HUD_TITLE,
+  nodeHudTitle,
   nodeKindHudTitle,
   ERASE_HUD_TITLE,
   PAINT_HUD_TITLE,
@@ -754,7 +755,7 @@ export function HelperManager({
       ? nodeRegistry.get(reshapingNode.type)?.affordanceHints?.[scope.reshape]
       : undefined
     const title = reshapingNode
-      ? nodeKindHudTitle(reshapingNode.type, scope.reshape === 'split' ? 'split' : 'edit')
+      ? nodeHudTitle(reshapingNode, useScene.getState().nodes, scope.reshape === 'split' ? 'split' : 'edit')
       : null
     if (hints) {
       return (
@@ -783,7 +784,7 @@ export function HelperManager({
     // once/repeat continuation, exactly like the GLB item tool — but an existing
     // node being *moved* is not a placement, so it gets no continuation chip.
     const isFreshPlacement = isFreshPlacementMetadata(movingNode.metadata)
-    const movingTitle = nodeKindHudTitle(movingNode.type, isFreshPlacement ? undefined : 'move')
+    const movingTitle = nodeHudTitle(movingNode, useScene.getState().nodes, isFreshPlacement ? undefined : 'move')
     if (movingNode.type === 'building') return <BuildingHelper showRotate title={movingTitle} />
     const movingContinuationContext = isFreshPlacement
       ? keyCyclableContinuationContext(continuationContextOf(movingNode.type))
@@ -846,7 +847,7 @@ export function HelperManager({
       <ContextualHelperPanel
         hints={contextualEditHints}
         snapContext={snapContext}
-        title={contextualHelpNode ? nodeKindHudTitle(contextualHelpNode.type, 'edit') : null}
+        title={contextualHelpNode ? nodeHudTitle(contextualHelpNode, useScene.getState().nodes, 'edit') : null}
       />
     )
   }

@@ -1,0 +1,75 @@
+import { expect, spyOn, test } from 'bun:test'
+import { ElementNode, LevelNode, sceneRegistry, useScene } from '@pascal-app/core'
+import { Group } from 'three'
+import { registerCompiledFrameSync } from '../../lib/compiled-frame-sync'
+import { pendingSceneBuildCount } from './index'
+
+test('scene readiness scans a shared large child list once and follows replaced membership', () => {
+  const original = useScene.getState()
+  const children = Array.from({ length: 2000 }, (_, i) => `element_ready${i}` as const)
+  const level = LevelNode.parse({ id: 'level_ready', children })
+  const nodes = Object.fromEntries(
+    children.map((id) => [
+      id,
+      ElementNode.parse({
+        id,
+        parentId: level.id,
+        containedIn: level.id,
+        bimClass: 'building-element-proxy',
+      }),
+    ]),
+  )
+  // Count reads rather than wall time: rescanning the array for every dirty node is quadratic.
+  let reads = 0
+  const list = new Proxy([...level.children], {
+    get(target, key, receiver) {
+      if (typeof key === 'string' && /^\d+$/.test(key)) reads++
+      return Reflect.get(target, key, receiver)
+    },
+  })
+  const state = {
+    ...original,
+    nodes: { ...nodes, [level.id]: { ...level, children: list } },
+    rootNodeIds: [level.id],
+    dirtyNodes: new Set(children),
+  }
+  const read = spyOn(useScene, 'getState').mockImplementation(() => state)
+  sceneRegistry.nodes.set(level.id, new Group())
+  try {
+    pendingSceneBuildCount()
+    pendingSceneBuildCount()
+    expect(reads).toBeGreaterThan(0)
+    expect(reads).toBeLessThanOrEqual(4000)
+    state.nodes[level.id] = { ...level, children: [] }
+    expect(pendingSceneBuildCount()).toBe(0)
+  } finally {
+    read.mockRestore()
+    sceneRegistry.nodes.delete(level.id)
+  }
+})
+
+test('scene build counts follow each compiler publication without waiting for dirty marks to clear', () => {
+  const original = useScene.getState()
+  const read = spyOn(useScene, 'getState').mockReturnValue({
+    ...original,
+    nodes: {},
+    rootNodeIds: [],
+    dirtyNodes: new Set(),
+  })
+  let remaining = 12
+  const stop = registerCompiledFrameSync({
+    pending: () => remaining,
+    sync() {},
+    settle: async () => {},
+  })
+  try {
+    expect(pendingSceneBuildCount()).toBe(12)
+    remaining = 6
+    expect(pendingSceneBuildCount()).toBe(6)
+    remaining = 0
+    expect(pendingSceneBuildCount()).toBe(0)
+  } finally {
+    stop()
+    read.mockRestore()
+  }
+})

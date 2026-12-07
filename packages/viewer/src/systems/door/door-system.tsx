@@ -15,6 +15,7 @@ import {
   subscribeLibraryMaterials,
   useInteractive,
   useLiveNodeOverrides,
+  useLiveTransforms,
   useScene,
   type WallNode,
 } from '@pascal-app/core'
@@ -22,6 +23,8 @@ import { useFrame } from '@react-three/fiber'
 import { useEffect, useRef } from 'react'
 import * as THREE from 'three'
 import { disposeObject3DResources } from '../../lib/dispose-object3d'
+import { frameWorkStartedAt } from '../../lib/frame-work'
+import { isWorkerGeometryPending, readWorkerGeometry } from '../../lib/geometry-workers'
 import { registerMaterialCacheCleanup } from '../../lib/materials'
 import { timeSpan } from '../../lib/perf-tracks'
 import { type PlainGeometryAppearance, plainGeometryToObject3D } from '../../lib/plain-geometry'
@@ -49,7 +52,7 @@ hitboxMaterial.userData.__pascalCachedMaterial = true
 
 const MAX_DOOR_REBUILDS_PER_FRAME = 16
 const DOOR_PROGRESSIVE_DIRTY_THRESHOLD = MAX_DOOR_REBUILDS_PER_FRAME
-const DOOR_PROGRESSIVE_TIME_BUDGET_MS = 8
+const DOOR_PROGRESSIVE_TIME_BUDGET_MS = 6
 
 let materialCacheRevision = 0
 registerMaterialCacheCleanup(() => {
@@ -270,8 +273,9 @@ export const DoorSystem = () => {
     }
 
     const useProgressiveDoorRebuilds = dirtyDoorIds.length > DOOR_PROGRESSIVE_DIRTY_THRESHOLD
-    const frameStartedAt = performance.now()
+    const frameStartedAt = frameWorkStartedAt()
     let rebuiltDoorsThisFrame = 0
+    let attemptedDoorsThisFrame = 0
 
     for (const id of dirtyDoorIds) {
       if (useProgressiveDoorRebuilds) {
@@ -279,7 +283,7 @@ export const DoorSystem = () => {
           break
         }
         if (
-          rebuiltDoorsThisFrame > 0 &&
+          attemptedDoorsThisFrame > 0 &&
           performance.now() - frameStartedAt >= DOOR_PROGRESSIVE_TIME_BUDGET_MS
         ) {
           break
@@ -296,6 +300,7 @@ export const DoorSystem = () => {
       // no override is set this returns the scene node unchanged.
       const geometryDirty = dirtyNodes.has(id)
       const effectiveNode = getEffectiveNode(node as DoorNode)
+      attemptedDoorsThisFrame++
       const built = timeSpan('door', () => updateDoorMesh(effectiveNode, mesh, appearance), {
         properties: [['node', id]],
       })
@@ -326,10 +331,32 @@ export function updateDoorMesh(
   mesh: THREE.Mesh,
   appearance: PlainGeometryAppearance = currentDoorAppearance(),
 ): boolean {
+  if (rawNode === useScene.document.get(rawNode.id) && isWorkerGeometryPending(rawNode.id))
+    return false
   const normalized = normalizeDoorNodeForRender(rawNode)
   const nodes = useScene.document.view().nodes
   const parent = normalized.parentId ? nodes[normalized.parentId as AnyNodeId] : undefined
   const wall = parent?.type === 'wall' ? getEffectiveNode(parent as WallNode) : undefined
+  const runtimeDoorState = useInteractive.getState().doors[normalized.id]
+  const swingAngle = runtimeDoorState?.swingAngle ?? normalized.swingAngle ?? 0
+  const operationState = runtimeDoorState?.operationState ?? normalized.operationState ?? 0
+  const prepared =
+    !normalized.source &&
+    !mesh.userData.__doorStaticKey &&
+    rawNode === useScene.document.get(rawNode.id) &&
+    !useLiveNodeOverrides.getState().overrides.size &&
+    !useLiveTransforms.getState().transforms.size
+      ? readWorkerGeometry(rawNode.id, `prepare:${swingAngle}:${operationState}`, {
+          kind: 'prepare-opening',
+          nodeId: rawNode.id,
+          swingAngle,
+          operationState,
+          renderContent: parent
+            ? nodeRegistry.get(parent.type)?.capabilities.surfaces?.renderOpeningContent?.(parent)
+            : undefined,
+        })
+      : undefined
+  if (prepared === 'pending') return false
   const wallThickness = wall ? getWallThickness(wall) : DEFAULT_WALL_THICKNESS
   const frameDepth = resolveOpeningFrameDepth(normalized, wallThickness)
 
@@ -350,9 +377,10 @@ export function updateDoorMesh(
 
   // Sync transform from node (React may lag behind the system by a frame during drag)
   const placement =
-    wall && !normalized.roofSegmentId
+    prepared?.opening?.placement ??
+    (wall && !normalized.roofSegmentId
       ? getOpeningWallPlacement(wall, normalized, nodes)
-      : normalized
+      : normalized)
   mesh.position.set(...placement.position)
   mesh.rotation.set(...placement.rotation)
 
@@ -367,21 +395,19 @@ export function updateDoorMesh(
     return settleScriptedOpening(mesh)
   }
 
-  const runtimeDoorState = useInteractive.getState().doors[normalized.id]
-  const swingAngle = runtimeDoorState?.swingAngle ?? normalized.swingAngle ?? 0
-  const operationState = runtimeDoorState?.operationState ?? normalized.operationState ?? 0
   const clampedSwingAngle = Math.max(0, Math.min(Math.PI / 2, swingAngle))
 
-  const deps = resolveDoorGeometryDependencies(normalized, nodes, {
-    effectiveNode: getEffectiveNode,
-    renderOpeningContent: (p) =>
-      nodeRegistry.get(p.type)?.capabilities.surfaces?.renderOpeningContent?.(p),
-    swingAngle,
-    operationState,
-  })
+  const deps =
+    prepared?.opening?.deps ??
+    resolveDoorGeometryDependencies(normalized, nodes, {
+      effectiveNode: getEffectiveNode,
+      renderOpeningContent: (p) =>
+        nodeRegistry.get(p.type)?.capabilities.surfaces?.renderOpeningContent?.(p),
+      swingAngle,
+      operationState,
+    })
 
   const roomShape = nodeGeometryChanged(normalized, roomNodes.get(mesh), 'structure')
-  roomNodes.set(mesh, normalized)
   const appKey = appearanceSignature(normalized, appearance)
   const staticKey = doorStaticSignature(
     normalized,
@@ -415,13 +441,25 @@ export function updateDoorMesh(
     return true
   }
 
-  const result = buildPlainDoorGeometry({
-    node: normalized,
-    deps: deps as never,
-    // i18n-ignore: geometry detail level, not display copy
-    detail: 'high',
-    depsVersion: 'live',
-  })
+  const workerResult =
+    prepared ??
+    readWorkerGeometry(normalized.id, `${staticKey}|${poseKey}`, {
+      kind: 'opening',
+      nodeId: normalized.id,
+      override: normalized,
+      deps,
+    })
+  if (workerResult === 'pending') return false
+  roomNodes.set(mesh, normalized)
+  const result =
+    workerResult?.result ??
+    buildPlainDoorGeometry({
+      node: normalized,
+      deps: deps as never,
+      // i18n-ignore: geometry detail level, not display copy
+      detail: 'high',
+      depsVersion: 'live',
+    })
 
   if (
     mesh.userData.__doorGeometryHash !== result.geometryHash ||

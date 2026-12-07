@@ -1,4 +1,5 @@
 import { storedPlacementFrame } from '@pascal-app/core'
+import { FAMILY_VERSIONS } from '@pascal-app/core/scene-migrations'
 import type { NodeRenderDefinition } from '../definition-contributions'
 import { staticBatchable } from '../shared/node-batch/batchable'
 import { buildPipeFittingFloorplan } from './floorplan'
@@ -11,7 +12,7 @@ export const pipeFittingRenderDefinition: NodeRenderDefinition<typeof PipeFittin
 } = {
   kind: 'pipe-fitting',
   extensions: { 'pascal:viewer': { family: 'plumbing' } },
-  schemaVersion: 2,
+  schemaVersion: FAMILY_VERSIONS['pipe-fitting'],
   schema: PipeFittingNode,
   frame: storedPlacementFrame,
   category: 'utility',

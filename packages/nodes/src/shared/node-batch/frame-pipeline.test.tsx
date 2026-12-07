@@ -9,6 +9,7 @@ import {
   type AnyNode,
   BuildingNode,
   CeilingNode,
+  emitter,
   getMaterialPresetByRef,
   itemClipRegistry,
   LevelNode,
@@ -33,6 +34,7 @@ import {
   SCENE_LAYER,
   useViewer,
 } from '@pascal-app/viewer'
+import { useThree } from '@react-three/fiber'
 import { act, create } from '@react-three/test-renderer'
 import type { ReactElement } from 'react'
 import { BoxGeometry, BufferGeometry, Group, type Material, Mesh, MeshBasicMaterial } from 'three'
@@ -578,5 +580,67 @@ test('a scripted door with a clip keeps drawing its own leaves while plain doors
     expect(batched(doors[0]!)).toBe(false)
   } finally {
     itemClipRegistry.delete('door_clip')
+  }
+})
+
+test('thumbnail release wakes a resting batch and rejoins after the settle window', async () => {
+  registerNode({
+    kind: 'column',
+    schemaVersion: 1,
+    capabilities: { batchable: columnBatchable },
+  } as never)
+  const { node: levelNode, root } = level()
+  const material = new MeshBasicMaterial(),
+    geometry = new BoxGeometry()
+  const nodes: Record<string, AnyNode> = { [levelNode.id]: levelNode }
+  const meshes = Array.from({ length: 3 }, (_, i) => {
+    const id = `column_capture${i}`
+    nodes[id] = {
+      id,
+      type: 'column',
+      parentId: levelNode.id,
+      visible: true,
+      children: [],
+      position: [i, 0, 0],
+      rotation: [0, 0, 0],
+    } as never
+    const mesh = new Mesh(geometry, material)
+    mesh.position.x = i
+    root.add(mesh)
+    sceneRegistry.nodes.set(id, mesh)
+    sceneRegistry.byType.column!.add(id)
+    return mesh
+  })
+  useScene.setState({ nodes, dirtyNodes: new Set() })
+  let wakes = 0
+  const wake = () => {
+    wakes++
+  }
+  function Batch() {
+    useThree().invalidate = wake
+    return <NodeBatchSystem />
+  }
+  const { frame, settle } = await mount(<Batch />)
+  await settle()
+  expect(meshes.every(batched)).toBe(true)
+  const timers: (() => void)[] = []
+  const timer = spyOn(globalThis, 'setTimeout').mockImplementation(((callback: () => void) => {
+    timers.push(callback)
+    return 1
+  }) as typeof setTimeout)
+  try {
+    wakes = 0
+    emitter.emit('thumbnail:before-capture', undefined)
+    expect(meshes.some(batched)).toBe(false)
+    expect(timers).toHaveLength(1)
+    now += 201
+    timers.shift()!()
+    expect(wakes).toBe(1)
+    await frame()
+    expect(meshes.every(batched)).toBe(true)
+  } finally {
+    timer.mockRestore()
+    material.dispose()
+    geometry.dispose()
   }
 })

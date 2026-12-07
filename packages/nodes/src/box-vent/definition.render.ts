@@ -3,6 +3,7 @@ import {
   boxVentSlots,
   storedPlacementFrame,
 } from '@pascal-app/core'
+import { FAMILY_VERSIONS } from '@pascal-app/core/scene-migrations'
 import type { NodeRenderDefinition } from '../definition-contributions'
 import { staticBatchable } from '../shared/node-batch/batchable'
 import { buildBoxVentFloorplan } from './floorplan'
@@ -13,7 +14,7 @@ export const boxVentRenderDefinition: NodeRenderDefinition<typeof BoxVentNode> &
 } = {
   kind: 'box-vent',
   extensions: { 'pascal:viewer': { family: 'roof-services' } },
-  schemaVersion: 3,
+  schemaVersion: FAMILY_VERSIONS['box-vent'],
   schema: BoxVentNode,
   frame: storedPlacementFrame,
   category: 'structure',

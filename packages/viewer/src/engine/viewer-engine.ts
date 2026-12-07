@@ -1,3 +1,4 @@
+import type { SceneDocument } from '@pascal-app/core/document'
 import type { AnyNodeId } from '@pascal-app/core/schema'
 import {
   type Camera,
@@ -13,6 +14,7 @@ import {
 } from 'three'
 import { TimestampQuery, type WebGPURenderer } from 'three/webgpu'
 import { flushAfterViewerFrame } from '../lib/frame-demand'
+import { beginFrameWork, endFrameWork } from '../lib/frame-work'
 import {
   beginGpuTimingFrame,
   collectGpuFrameSamples,
@@ -40,6 +42,8 @@ import {
   type ViewportCameraPose,
   type ViewportTelemetryCollector,
 } from '../lib/viewport-telemetry'
+import { DocumentCompiler, type DocumentCompilerAdapter } from './compiler/document-compiler'
+import { RenderCompiler } from './compiler/render-compiler'
 import { DEFAULT_MAX_FPS, FrameScheduler, isDrawDisabledByQuery } from './frame-scheduler'
 import { EnginePerfCollector } from './perf-counters'
 import { acquireEngineRenderer, type ManagedRenderer } from './renderer-lifecycle'
@@ -141,6 +145,9 @@ function resolveHitNodeId(object: Object3D): AnyNodeId | null {
 export class ViewerEngine implements ViewerEngineContract {
   readonly canvas: HTMLCanvasElement
   readonly scene: Scene
+  private compilerStop: (() => void) | null = null
+  documentCompiler: DocumentCompiler | null = null
+  readonly compiler: RenderCompiler
   readonly compiledRoot: Group
   readonly islandRoot: Group
   readonly ready: Promise<void>
@@ -215,6 +222,7 @@ export class ViewerEngine implements ViewerEngineContract {
     this.scene = options.scene ?? new Scene()
     this.compiledRoot = new Group()
     this.compiledRoot.name = 'compiled-root'
+    this.compiler = new RenderCompiler(this.compiledRoot)
     this.islandRoot = new Group()
     this.islandRoot.name = 'island-root'
     this.scene.add(this.compiledRoot, this.islandRoot)
@@ -283,6 +291,39 @@ export class ViewerEngine implements ViewerEngineContract {
 
     this.telemetry?.setFrameCap(this.scheduler.effectiveMaxFps)
     this.ready = this.initialize(options)
+  }
+
+  compileDocument(document: SceneDocument, adapter: DocumentCompilerAdapter): () => void {
+    this.compilerStop?.()
+    // Between frames, compilation continues on tasks only while the engine runs: a paused engine
+    // (hidden, or driven by its host) compiles on the frames and flushes it is given.
+    const compiler = new DocumentCompiler(this.compiler, document, {
+      ...adapter,
+      continueOnTasks: () =>
+        !this.paused &&
+        !this.disposed &&
+        !this.externalLoop &&
+        !this.deviceLost &&
+        globalThis.document?.visibilityState !== 'hidden',
+    })
+    this.documentCompiler = compiler
+    const stops = [
+      this.onFrame('compile', () => compiler.flush()),
+      document.subscribe(() => this.requestFrame('compiler')),
+      document.transient.subscribe(() => this.requestFrame('compiler-preview')),
+    ]
+    let detached = false
+    const detach = () => {
+      if (detached) return
+      detached = true
+      for (const stop of stops) stop()
+      compiler.dispose()
+      if (this.documentCompiler === compiler) this.documentCompiler = null
+      if (this.compilerStop === detach) this.compilerStop = null
+    }
+    this.compilerStop = detach
+    this.requestFrame('compiler')
+    return detach
   }
 
   get renderer(): WebGPURenderer {
@@ -447,10 +488,10 @@ export class ViewerEngine implements ViewerEngineContract {
     this.activeCamera.updateMatrixWorld()
     this.pointerNdc.set(ndcX, ndcY)
     this.raycaster.setFromCamera(this.pointerNdc, this.activeCamera)
-    const intersections = this.raycaster.intersectObjects(
-      [this.compiledRoot, this.islandRoot],
-      true,
-    )
+    const intersections = [
+      ...this.compiler.pick(this.raycaster),
+      ...this.raycaster.intersectObject(this.islandRoot, true),
+    ].sort((a, b) => a.distance - b.distance)
     const hits: PickHit[] = []
     for (let i = 0; i < intersections.length; i++) {
       const hit = intersections[i]!
@@ -470,6 +511,7 @@ export class ViewerEngine implements ViewerEngineContract {
           : undefined
       hits.push({
         nodeId: resolveHitNodeId(hit.object),
+        subId: hit.object.userData.subId,
         ...(partId !== undefined ? { partId } : {}),
         ...(slotId !== undefined ? { slotId } : {}),
         point: [hit.point.x, hit.point.y, hit.point.z],
@@ -577,6 +619,10 @@ export class ViewerEngine implements ViewerEngineContract {
     clearShadowPendingWork()
     if (this.managedRenderer) disposeGpuFrameTiming(this.managedRenderer.renderer)
     this.scheduler.dispose()
+    this.compilerStop?.()
+    this.compilerStop = null
+    this.documentCompiler = null
+    this.compiler.clear()
     this.stopTelemetryDelivery()
     this.perf.dispose()
     for (const phase of ENGINE_FRAME_PHASES) {
@@ -687,6 +733,7 @@ export class ViewerEngine implements ViewerEngineContract {
     this.executingFrame = true
     const catchErrors = fromScheduler && !this.stepModeImperative
     const run = () => {
+      beginFrameWork()
       const frameStartMs = this.now()
       const activeRenderer = this.managedRenderer?.renderer ?? null
       if (
@@ -737,6 +784,7 @@ export class ViewerEngine implements ViewerEngineContract {
         else console.error('[viewer-engine] a frame callback threw', error)
       }
     } finally {
+      endFrameWork()
       this.executingFrame = false
     }
   }
@@ -771,11 +819,14 @@ export class ViewerEngine implements ViewerEngineContract {
       timeSpan('render-encode', () =>
         renderWithSceneMatrices(
           this.scene,
-          () => {
+          (lights) => {
+            // A custom pipeline may render several cameras; each renderer pass owns its frustum.
             if (this.renderPass) {
               this.renderPass(renderer, this.scene, this.activeCamera, dt)
             } else {
-              renderer.render(this.scene, this.activeCamera)
+              this.compiler.renderCulled(this.activeCamera, lights, () =>
+                renderer.render(this.scene, this.activeCamera),
+              )
             }
           },
           renderer.shadowMap.enabled,

@@ -1,11 +1,14 @@
 import { expect, test } from 'bun:test'
 import { createHash } from 'node:crypto'
 import { resolve } from 'node:path'
+import type { ElementLike } from '@pascal-app/core'
 import {
   type AnyNode,
+  AnyNode as AnyNodeSchema,
+  type BimClass,
   type CutShape,
-  ElementNode,
   ElementTypeNode,
+  elementTypeFor,
   SceneDocument,
 } from '@pascal-app/core'
 import {
@@ -16,7 +19,7 @@ import {
 } from '@pascal-app/core/geometry'
 import { shelfRecipe } from '@pascal-app/core/procedural-items'
 import { registerPlainGeometryBuilders } from '../geometry'
-import arch from './__fixtures__/arch.json'
+import { ARCH_SHAPE as arch } from './fragments/__fixtures__/arch'
 import { buildPlainElementGeometry } from './plain-geometry'
 import { extrude, inside, type Point2, signedArea } from './planar'
 import { ELEMENT_RECIPE_IDS } from './recipes'
@@ -49,16 +52,18 @@ const rows = (...xs: number[]) => ({
 })
 
 function element(input: Record<string, unknown> = {}) {
-  return ElementNode.parse({
+  const { bimClass = 'slab', ...fields } = input
+  const type = elementTypeFor(bimClass as BimClass)
+  return AnyNodeSchema.parse({
     id: 'element_host',
-    bimClass: 'slab',
+    ...(type === bimClass ? { type } : { type, bimClass }),
     containedIn: null,
     parentId: null,
     shapeSource: shape('extruded-slab'),
-    ...input,
-  })
+    ...fields,
+  }) as ElementLike
 }
-function build(node: ElementNode, nodes: Record<string, AnyNode> = {}) {
+function build(node: ElementLike, nodes: Record<string, AnyNode> = {}) {
   const result = buildPlainElementGeometry({
     node,
     deps: { nodes: { ...nodes, [node.id]: node } as unknown as Record<string, JsonValue> },
@@ -87,7 +92,7 @@ function host(plate = false) {
   })
 }
 function opening(
-  host: ElementNode,
+  host: ElementLike,
   aperture: CutShape = { kind: 'polygon', ring: square },
   extra: Record<string, unknown> = {},
 ) {
@@ -259,7 +264,7 @@ test('invalid cuts fail instead of returning unchanged solid geometry', () => {
     { ...valid, rotation: [0.4, 0, 0] },
     { ...valid, typeId: 'element-type_missing' },
   ]
-  for (const bad of cases) expect(() => build(h, { [valid.id]: bad as ElementNode })).toThrow()
+  for (const bad of cases) expect(() => build(h, { [valid.id]: bad as ElementLike })).toThrow()
   const badFrame = structuredClone(h)
   badFrame.contracts!.hostsOpening![0]!.frame.uAxis = [2, 0, 0]
   expect(() => build(badFrame, { [valid.id]: valid })).toThrow('orthonormal')
@@ -267,7 +272,7 @@ test('invalid cuts fail instead of returning unchanged solid geometry', () => {
   passive.contracts!.hostsOpening![0]!.cutMode = 'none'
   expect(() => build(passive, { [valid.id]: valid })).toThrow('does not accept')
   const second = { ...valid, id: 'element_second' as const, position: [0.25, 0, 0] }
-  expect(() => build(h, { [valid.id]: valid, [second.id]: second as ElementNode })).toThrow(
+  expect(() => build(h, { [valid.id]: valid, [second.id]: second as ElementLike })).toThrow(
     'Overlapping',
   )
   const none = { ...valid, hostedBy: { ...valid.hostedBy!, cutMode: 'none' as const } }
@@ -376,4 +381,40 @@ test('a cold process rebuilds pinned arch buffers from the scene without the scr
     bounds: expected.bounds,
   })
   expect(expected.bounds[4]).toBeCloseTo(5.2, 5)
+})
+
+test('repeated shapes share buffers across appearances and preserve standalone geometry', () => {
+  const repeated = element({
+    shapeSource: shape('box'),
+    placements: {
+      ...rows(0, 2, 4),
+      rows: rows(0, 2, 4).rows.map((row, i) => ({
+        ...row,
+        slotOverrides: { body: `material-${i}` },
+      })),
+    },
+  })
+  const result = build(repeated)
+  const single = build(element({ shapeSource: shape('box') }))
+  expect(result.parts).toHaveLength(3)
+  for (const part of result.parts) {
+    expect(Array.from(part.positions)).toEqual(Array.from(single.parts[0]!.positions))
+    expect(part.positions).toBe(result.parts[0]!.positions)
+  }
+  expect(result.parts.flatMap((part) => part.instanceKeys)).toEqual([
+    `${repeated.id}#a`,
+    `${repeated.id}#b`,
+    `${repeated.id}#c`,
+  ])
+  const varied = build({
+    ...repeated,
+    placements: {
+      ...repeated.placements!,
+      rows: repeated.placements!.rows.map((row, i) =>
+        i === 1 ? { ...row, paramOverrides: { width: 5 } } : row,
+      ),
+    },
+  })
+  expect(varied.parts[0]!.positions).not.toBe(varied.parts[1]!.positions)
+  expect(Array.from(varied.parts[0]!.positions)).not.toEqual(Array.from(varied.parts[1]!.positions))
 })

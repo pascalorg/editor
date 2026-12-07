@@ -1,6 +1,6 @@
 import type {
   AssemblyPartSpec,
-  ElementNode,
+  ElementLike,
   ElementShapeSource,
   ElementTypeNode,
   ParamSpec,
@@ -10,44 +10,42 @@ import type {
 
 type Params = Record<string, ParamValue>
 
-/** The minimal box recipe's dimensions: centred in X/Z, resting at Y=0. */
-const BOX_PARAMS: readonly ParamSpec[] = [
-  {
-    id: 'width',
+/** Width, depth and height of a box-like recipe: centred in X/Z, resting at Y=0. */
+const boxDimensions = (width: number, depth: number, height: number): readonly ParamSpec[] =>
+  (
+    [
+      ['width', width, 'x', 'center'],
+      ['depth', depth, 'z', 'center'],
+      ['height', height, 'y', 'min'],
+    ] as const
+  ).map(([id, value, axis, anchor]) => ({
+    id,
     kind: 'number',
-    default: 1,
+    default: value,
     min: 0.01,
     step: 0.01,
     unit: 'm',
-    axis: 'x',
-    anchor: 'center',
-  },
-  {
-    id: 'depth',
-    kind: 'number',
-    default: 1,
-    min: 0.01,
-    step: 0.01,
-    unit: 'm',
-    axis: 'z',
-    anchor: 'center',
-  },
-  {
-    id: 'height',
-    kind: 'number',
-    default: 1,
-    min: 0.01,
-    step: 0.01,
-    unit: 'm',
-    axis: 'y',
-    anchor: 'min',
-  },
-]
+    axis,
+    anchor,
+  }))
 
-export const isBoxShape = (
-  shape?: ElementShapeSource,
-): shape is Extract<ElementShapeSource, { kind: 'recipe' }> =>
-  shape?.kind === 'recipe' && shape.recipeId === 'pascal:box' && shape.version === 1
+/** The dimensions each recipe reads, with the builder's own fallbacks (`recipes.ts`). */
+const RECIPE_DIMENSIONS: Readonly<Record<string, readonly ParamSpec[]>> = {
+  'pascal:box': boxDimensions(1, 1, 1),
+  'pascal:equipment-rack': boxDimensions(0.6, 1.2, 2.2),
+  'pascal:cable-tray': boxDimensions(0.3, 3, 0.1),
+  'pascal:extruded-profile': boxDimensions(1, 1, 1),
+}
+
+/** The recipe's dimensions, when its box reads them: a round or contract profile does not. */
+function recipeDimensions(type: ElementTypeNode | undefined, shape?: ElementShapeSource) {
+  if (shape?.kind !== 'recipe' || shape.version !== 1) return []
+  if (shape.recipeId === 'pascal:extruded-profile') {
+    const profile = type?.params.profile ?? 'rectangle'
+    if (profile !== 'rectangle' || type?.contracts?.hostsOpening?.length) return []
+  }
+  return RECIPE_DIMENSIONS[shape.recipeId] ?? []
+}
 
 /** A type's declared parameters, plus the dimensions its recipe reads that it does not declare. */
 export function elementParamSchema(
@@ -55,8 +53,10 @@ export function elementParamSchema(
   shape: ElementShapeSource | undefined,
 ): ParamSpec[] {
   const own = type?.paramSchema ?? []
-  if (!isBoxShape(shape)) return [...own]
-  return [...own, ...BOX_PARAMS.filter((spec) => !own.some((p) => p.id === spec.id))]
+  return [
+    ...own,
+    ...recipeDimensions(type, shape).filter((spec) => !own.some((p) => p.id === spec.id)),
+  ]
 }
 
 const defaults = (type?: ElementTypeNode): Params =>
@@ -65,7 +65,7 @@ const defaults = (type?: ElementTypeNode): Params =>
 /** Type defaults, type, node and row overrides, in that order. */
 export function rowParams(
   type: ElementTypeNode | undefined,
-  node: ElementNode,
+  node: ElementLike,
   row: PlacementRow | undefined,
 ): Params {
   return { ...defaults(type), ...type?.params, ...node.params, ...row?.paramOverrides }

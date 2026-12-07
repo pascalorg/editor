@@ -6,13 +6,14 @@ import {
   DoorNode,
   LevelNode,
   loadPlugin,
-  nodeKindOf,
+  nodeKindsOf,
   nodeRegistry,
   useInteractive,
   useScene,
   WallNode,
   ZoneNode,
 } from '@pascal-app/core'
+import { type BuiltInKind, FAMILY_VERSIONS } from '@pascal-app/core/scene-migrations'
 import { builtinPlugin } from '@pascal-app/nodes'
 import { renderPlugin } from '@pascal-app/nodes/render'
 import { FloorplanPreview } from '@pascal-app/viewer/ui'
@@ -70,8 +71,8 @@ describe('builtinPlugin', () => {
     const kinds = plugin.nodes!.map((definition) => definition.kind)
     expect(kinds).toHaveLength(64)
     expect(new Set(kinds).size).toBe(64)
-    expect([...nodeRegistry.entries()].map(([kind]) => kind).sort()).toEqual(
-      AnyNode.options.map(nodeKindOf).sort(),
+    expect([...nodeRegistry.kindEntries()].map(([kind]) => kind).sort()).toEqual(
+      AnyNode.options.flatMap(nodeKindsOf).sort(),
     )
   })
 
@@ -83,6 +84,7 @@ describe('builtinPlugin', () => {
       const full = builtinPlugin.nodes!.find((definition) => definition.kind === render.kind)!
       expect(render.schema).toBe(full.schema)
       expect(render.schemaVersion).toBe(full.schemaVersion)
+      expect(render.schemaVersion).toBe(FAMILY_VERSIONS[render.kind as BuiltInKind])
       expect(render.geometry).toBe(full.geometry)
       expect(render.system).toBe(full.system)
       expect(render.bake).toBe(full.bake)

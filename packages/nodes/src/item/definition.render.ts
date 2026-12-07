@@ -1,5 +1,6 @@
 import { type AnyNode, getScaledDimensions, type ItemNode as ItemNodeType } from '@pascal-app/core'
 import { itemFrame } from '@pascal-app/core/procedural-items'
+import { FAMILY_VERSIONS } from '@pascal-app/core/scene-migrations'
 import type { NodeRenderDefinition } from '../definition-contributions'
 import { itemMechanism } from '../shared/item-interactions'
 import { itemBatchable } from '../shared/node-batch/batchable'
@@ -9,8 +10,20 @@ import { ItemNode } from './schema'
 
 export const itemRenderDefinition: NodeRenderDefinition<typeof ItemNode> & { kind: 'item' } = {
   kind: 'item',
+  compiledAsset: {
+    eligible: (node) =>
+      !node.metadata?.isTransient &&
+      !node.source &&
+      !node.asset.interactive &&
+      !node.asset.attachTo &&
+      !node.wallId &&
+      !node.roofSegmentId &&
+      !node.blockFaceId &&
+      !node.children.length,
+    load: async (node, ctx) => (await import('./renderer')).loadCompiledItem(node, ctx),
+  },
   extensions: { 'pascal:viewer': { family: 'items' } },
-  schemaVersion: 2,
+  schemaVersion: FAMILY_VERSIONS['item'],
   schema: ItemNode,
   frame: itemFrame,
   category: 'furnish',

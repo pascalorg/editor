@@ -6,6 +6,7 @@ import {
   roofFaceShapes,
   storedPlacementFrame,
 } from '@pascal-app/core'
+import { FAMILY_VERSIONS } from '@pascal-app/core/scene-migrations'
 import type { NodeRenderDefinition } from '../definition-contributions'
 import { buildRoofFloorplan } from './floorplan'
 import { RoofNode } from './schema'
@@ -15,7 +16,7 @@ export const MIN_ROOF_FOOTPRINT = 1
 export const roofRenderDefinition: NodeRenderDefinition<typeof RoofNode> & { kind: 'roof' } = {
   kind: 'roof',
   extensions: { 'pascal:viewer': { family: 'roofs' } },
-  schemaVersion: 4,
+  schemaVersion: FAMILY_VERSIONS['roof'],
   schema: RoofNode,
   frame: storedPlacementFrame,
   category: 'structure',

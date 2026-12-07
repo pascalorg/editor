@@ -1,6 +1,9 @@
-import { describe, expect, test } from 'bun:test'
+import { describe, expect, setDefaultTimeout, test } from 'bun:test'
 import { mkdirSync, mkdtempSync, rmSync, writeFileSync } from 'node:fs'
 import { join, resolve } from 'node:path'
+
+// Each test boots the stores in a fresh process, which takes several seconds on shared CI runners.
+setDefaultTimeout(60_000)
 
 function runSourceHistoryTest(body: string) {
   const cache = join(import.meta.dir, '.turbo')
@@ -12,7 +15,7 @@ function runSourceHistoryTest(body: string) {
       probe,
       `
       import assert from 'node:assert/strict'
-      import { mock } from 'bun:test'
+      import { mock, spyOn } from 'bun:test'
       import { fileURLToPath, pathToFileURL } from 'node:url'
       const editorConsumer = ${JSON.stringify(resolve(import.meta.dir, 'history.ts'))}
       const coreConsumer = ${JSON.stringify(resolve(import.meta.dir, '../../../core/src/index.ts'))}
@@ -571,4 +574,58 @@ describe('editor history controller', () => {
       assert.equal(scene.getState().nodes[level.id].level, 1)
     `)
   })
+})
+
+test('only applied user history commands release the batch quiet window without telemetry', () => {
+  runSourceHistoryTest(`
+    const { createBatchSettleWindow } = await importShared('@pascal-app/viewer')
+    const batch = createBatchSettleWindow(180)
+    assert.equal(batch.delay(false), 180)
+    runUndo()
+    assert.equal(batch.delay(false), 180)
+    edit(wall.id, { height: 4 })
+    assert.equal(batch.delay(false), 180)
+    runUndo()
+    assert.equal(batch.delay(false), 32)
+    batch.drained()
+    assert.equal(batch.delay(false), 180)
+    runRedo()
+    assert.equal(batch.delay(false), 180)
+  `)
+})
+
+test('completed gestures and paint signal once without telemetry; no-ops and cancels do not', () => {
+  runSourceHistoryTest(`
+    const { createBatchSettleWindow } = await importShared('@pascal-app/viewer')
+    const marks = await import(${JSON.stringify(resolve(import.meta.dir, 'input-marks.ts'))})
+    let now = 1000
+    const clock = spyOn(performance, 'now').mockImplementation(() => now)
+    const batch = createBatchSettleWindow(180)
+    try {
+      marks.markGestureBegin(true)
+      marks.markGestureEnd('move')
+      assert.equal(batch.delay(false), 180)
+      marks.markGestureBegin(true)
+      edit(wall.id, { height: 4 })
+      marks.markGestureEnd('move')
+      assert.equal(batch.delay(false), 32)
+      batch.drained()
+      now += 1000
+      marks.markGestureBegin(true)
+      edit(wall.id, { height: 5 })
+      marks.markGestureCancelled()
+      marks.markGestureEnd('move')
+      assert.equal(batch.delay(false), 180)
+      now += 1000
+      await flush()
+      const mark = marks.beginPaintMark('test')
+      edit(wall.id, { slots: { front: { color: '#f00' } } })
+      marks.endPaintMark(mark)
+      assert.equal(batch.delay(false), 32)
+      batch.drained()
+      const unchanged = marks.beginPaintMark('same')
+      marks.endPaintMark(unchanged)
+      assert.equal(batch.delay(false), 180)
+    } finally { clock.mockRestore() }
+  `)
 })

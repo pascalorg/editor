@@ -1,4 +1,5 @@
 import { PlantingNode, storedPlacementFrame } from '@pascal-app/core'
+import { FAMILY_VERSIONS } from '@pascal-app/core/scene-migrations'
 import type { NodeRenderDefinition } from '../definition-contributions'
 import { buildPlantingFloorplan } from './floorplan'
 import { buildPlantingGeometry } from './geometry'
@@ -8,7 +9,7 @@ export const plantingRenderDefinition: NodeRenderDefinition<typeof PlantingNode>
 } = {
   kind: 'planting',
   extensions: { 'pascal:viewer': { family: 'site' } },
-  schemaVersion: 1,
+  schemaVersion: FAMILY_VERSIONS['planting'],
   schema: PlantingNode,
   frame: storedPlacementFrame,
   category: 'site',

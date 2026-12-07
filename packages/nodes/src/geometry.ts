@@ -1,3 +1,5 @@
+import type { ElementLike } from '@pascal-app/core'
+import { isElementNode } from '@pascal-app/core'
 import { buildPlainElementGeometry } from './element/plain-geometry'
 import { buildElementRecipe, ELEMENT_RECIPE_IDS } from './element/recipes'
 
@@ -18,7 +20,6 @@ import {
   type DormerNode,
   type DownspoutNode,
   type ElementContracts,
-  type ElementNode,
   type ElevatorNode,
   type FenceFeatureNode,
   type FenceNode,
@@ -403,7 +404,7 @@ export function registerPlainGeometryBuilders(registry: PlainGeometryRegistry): 
       removers.push(
         registry.register<{
           type: string
-          params: ElementNode['params']
+          params: ElementLike['params']
           contracts?: ElementContracts
         }>(id, (input) => ({
           ...buildElementRecipe(id, 1, input.node.params, input.detail, input.node.contracts),
@@ -480,7 +481,7 @@ export function createBuiltinGeometryBuilder(
   let hasLeanTo = false
   for (const node of Object.values(nodes)) {
     if (node.type === 'lean-to-extension') hasLeanTo = true
-    if (node.type === 'element' && node.hostedBy) {
+    if (isElementNode(node) && node.hostedBy) {
       const children = openingsByHost.get(node.hostedBy.hostId) ?? []
       children.push(node)
       openingsByHost.set(node.hostedBy.hostId, children)
@@ -556,10 +557,10 @@ export function createBuiltinGeometryBuilder(
     )
       return undefined
 
-    const builder = registry.get(node.type)
+    const builder = registry.get(isElementNode(node) ? 'element' : node.type)
     if (!builder) return undefined
 
-    if (node.type === 'element')
+    if (isElementNode(node))
       return builder({
         node,
         deps: resolveRecipeDependencies(node, {

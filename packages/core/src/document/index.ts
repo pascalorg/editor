@@ -24,8 +24,24 @@ export {
   type UpdateElementTypePatch,
   updateElementType,
 } from './element-ops'
+export {
+  type GeometryWorkerOutput,
+  type GeometryWorkerRequest,
+  geometryTransfers,
+  ownedGeometryOutput,
+} from './geometry-worker'
 export type { HistoryToken } from './history'
+export { sceneLoadStages } from './load-stages'
+export { loadSceneProgressively } from './progressive-load'
 export { RevisionConflictError, SceneDocument } from './scene-document'
+export {
+  type SaveReplicaMessage,
+  SceneSaveReplica,
+  sameRevision,
+  saveReplicaPatch,
+  serializeSceneSnapshot,
+} from './serialization'
+export { SceneSerializer, type SerializedScene } from './serializer'
 export type {
   CommitKind,
   CommitMeta,
@@ -35,5 +51,13 @@ export type {
   DocumentTx,
   Preview,
   Revision,
-  SceneDocumentOptions,
 } from './types'
+export {
+  createDocumentWorkerHandler,
+  type DocumentWorkerMessage,
+  DocumentWorkerPool,
+  type DocumentWorkerPort,
+  type DocumentWorkerResult,
+  documentWorkerCount,
+  StaleWorkerResultError,
+} from './worker'

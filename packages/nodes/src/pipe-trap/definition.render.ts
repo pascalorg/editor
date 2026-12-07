@@ -1,4 +1,5 @@
 import { storedPlacementFrame } from '@pascal-app/core'
+import { FAMILY_VERSIONS } from '@pascal-app/core/scene-migrations'
 import type { NodeRenderDefinition } from '../definition-contributions'
 import { staticBatchable } from '../shared/node-batch/batchable'
 import { buildPipeTrapFloorplan } from './floorplan'
@@ -11,7 +12,7 @@ export const pipeTrapRenderDefinition: NodeRenderDefinition<typeof PipeTrapNode>
 } = {
   kind: 'pipe-trap',
   extensions: { 'pascal:viewer': { family: 'plumbing' } },
-  schemaVersion: 1,
+  schemaVersion: FAMILY_VERSIONS['pipe-trap'],
   schema: PipeTrapNode,
   frame: storedPlacementFrame,
   category: 'utility',

@@ -15,6 +15,8 @@ import { AssetUrl } from '../schema/asset-url'
  *
  * Paths use the `ReferencePath` grammar: tuple and array elements are `[]`,
  * record values `*`, record keys `@key`; union branches merge.
+ * Named relations (`attachTo`, `hostedBy`, `supportedBy`, `containedIn`, `target`)
+ * are candidates too; object-valued relations are walked to their ID leaves.
  */
 export function discoverReferenceCandidates(schema: z.ZodType): string[] {
   const found = new Set<string>()
@@ -58,6 +60,7 @@ const HOST_REFERENCE = /[a-z]Id$/
  */
 const DEPENDENT =
   /^(?:side|wallT|offset)$|[a-z]Face$|UV$|[a-z]Edge$|EdgeRange$|^host(?!.*Ids?$)[A-Z]/
+const REFERENCE_NAMES = new Set(['attachTo', 'hostedBy', 'supportedBy', 'containedIn', 'target'])
 const NAMED =
   /(^|[a-z])Ids?$|^children$|^members$|^url$|Url$|^src$|^slot$|^thumbnail$|^materialPreset$|MaterialPreset$/
 
@@ -119,6 +122,7 @@ function walk(
     def.type === 'custom' ||
     field === '*' ||
     NAMED.test(field) ||
+    REFERENCE_NAMES.has(field) ||
     (field === 'id' && nested)
   ) {
     found.add(path)

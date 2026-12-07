@@ -1,4 +1,6 @@
-import { describe, expect, test } from 'bun:test'
+import { describe, expect, spyOn, test } from 'bun:test'
+import { familyVersionFields } from '../ingress/family-versions'
+import { changedNodeKeys } from '../runtime/record-edits'
 import type { SceneMaterial } from '../schema/scene-material'
 import type { AnyNode, AnyNodeId } from '../schema/types'
 import type { SceneSnapshot } from '../store/history-control'
@@ -10,7 +12,13 @@ const id = (value: string) => value as AnyNodeId
 const node = (value: string, type = 'item', parentId: string | null = null, extra = {}): AnyNode =>
   ({ id: id(value), type, object: 'node', parentId, ...extra }) as AnyNode
 const plugins = { installedPlugins: [], hasExplicitPluginInstallState: false }
-const emptyParts = () => ({ nodes: {}, rootNodeIds: [], collections: {}, materials: {} })
+const emptyParts = () => ({
+  ...familyVersionFields(),
+  nodes: {},
+  rootNodeIds: [],
+  collections: {},
+  materials: {},
+})
 const empty = (): SceneSnapshot => ({ ...emptyParts(), ...plugins })
 const changes = { nodeCreates: [], nodeDeletes: [], nodeUpdates: [], materialChanges: [] }
 const patch = (extra: Partial<DocumentPatch>) => ({ ...changes, ...extra }) as DocumentPatch
@@ -287,29 +295,39 @@ describe('validation, ownership and subscriptions', () => {
     expect(before.nodes[id('item_a')]?.name).toBe('A')
     expect(doc.snapshot()).toBe(doc.snapshot())
   })
-  test('load migrates once, skips settlers, resets epoch and history; a failed load keeps state', () => {
-    const migrations: SceneSnapshot[] = []
+  test('canonical load skips settlers, resets epoch and history; a failed load keeps state', () => {
     let settlements = 0
-    const migrate = (snapshot: SceneSnapshot) => {
-      migrations.push(snapshot)
-      return snapshot
-    }
-    const doc = new SceneDocument(undefined, { migrations: [migrate] })
+    const doc = new SceneDocument()
     doc.registerSettler(() => void settlements++)
     const oldEpoch = doc.revision().epoch
     expect(doc.load(fixture().snapshot()).origin).toBe('load')
     expect(doc.revision().epoch).not.toBe(oldEpoch)
-    expect([migrations.length, settlements]).toEqual([1, 0])
+    expect(settlements).toBe(0)
     const edit = doc.transact(local, rename('item_a', 'changed')).commit!
     doc.history.undo()
     doc.history.redo()
     doc.apply(edit.inverse, doc.revision(), local)
-    expect([migrations.length, settlements]).toEqual([1, 1])
+    expect(settlements).toBe(1)
     const broken = { ...empty(), collections: null } as unknown as SceneSnapshot
     expectRollback(doc, () => doc.load(broken))
     doc.load(empty())
     expect([doc.history.canUndo(), doc.history.canRedo()]).toEqual([false, false])
     expect(doc.byKind('item')).toEqual([])
+  })
+  test('replay settlers derive state from a load without adding history', () => {
+    const doc = new SceneDocument()
+    doc.registerSettler(
+      (_commit, tx) => {
+        const { installedPlugins } = doc.view()
+        if (!installedPlugins.includes('derived'))
+          tx.setInstalledPlugins([...installedPlugins, 'derived'], { explicit: false })
+      },
+      { replay: true },
+    )
+    doc.load(fixture().snapshot())
+    expect(doc.view().installedPlugins).toContain('derived')
+    expect(doc.view().hasExplicitPluginInstallState).toBe(false)
+    expect(doc.history.canUndo()).toBe(false)
   })
   test('subscribers receive only matching changes, including deleted nodes and old/new kinds', () => {
     const doc = fixture()
@@ -416,4 +434,27 @@ describe('indexes', () => {
     expect(doc.byLevel(null).map((n) => n.id)).toContain(id('item_grandchild'))
     checkIndexes(doc)
   })
+})
+
+test('value edits reuse history index priorities and preserve retained queries across undo', () => {
+  const doc = fixture()
+  const before = doc.retainedView().nodes
+  const random = spyOn(Math, 'random')
+  try {
+    doc.transact(local, rename('item_a', 'Changed'))
+    const after = doc.retainedView().nodes
+    expect([...changedNodeKeys(before, after)]).toEqual(['item_a'])
+    expect(before[id('item_a')]!.name).toBe('A')
+    expect(after[id('item_a')]!.name).toBe('Changed')
+    doc.history.undo()
+    expect(doc.get(id('item_a'))!.name).toBe('A')
+    expect(random).not.toHaveBeenCalled()
+    doc.transact(local, (tx) => tx.reparentNode(id('item_a'), id('level_b')))
+    expect(doc.children(id('level_a'))).toEqual([id('item_b')])
+    expect(doc.children(id('level_b'))).toEqual([id('wall_a'), id('item_a')])
+    expect(before[id('item_a')]!.parentId).toBe('level_a')
+    expect(random).toHaveBeenCalled()
+  } finally {
+    random.mockRestore()
+  }
 })

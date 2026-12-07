@@ -11,7 +11,7 @@ import {
   placeElementSet,
   SceneDocument,
 } from '@pascal-app/core'
-import arch from '../../nodes/src/element/__fixtures__/arch.json'
+import { ARCH_SHAPE as arch } from '../../nodes/src/element/fragments/__fixtures__/arch'
 
 export const recipe = (name: string): ElementShapeSource => ({
   kind: 'recipe',

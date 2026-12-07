@@ -150,6 +150,26 @@ export function initSpatialGridSync(): () => void {
       if (separatorChanged) {
         if (previous) changedRoomSupportLevels.add(resolveLevelId(previous, prevState.nodes))
         if (next) changedRoomSupportLevels.add(resolveLevelId(next, state.nodes))
+      } else if (
+        roomChanged &&
+        previous?.type === 'zone' &&
+        next?.type === 'zone' &&
+        previous.parentId === next.parentId &&
+        previous.polygon === next.polygon &&
+        previous.holes === next.holes &&
+        previous.boundarySeparatorIds === next.boundarySeparatorIds &&
+        previous.spaceRole === next.spaceRole &&
+        previous.floor?.elevation === next.floor?.elevation &&
+        previous.hasFloor === next.hasFloor
+      ) {
+        // Only the boundary list changed (room detection re-lists a room's walls when one of
+        // them moves): a wall that stays on it bounds the same room as before, so only walls
+        // joining or leaving it are dirty. Re-dirtying the whole list and every wall the
+        // unchanged polygon touches rebuilt most of a house's walls after a one-wall move.
+        const before = new Set(previous.boundaryWallIds ?? [])
+        const after = new Set(next.boundaryWallIds ?? [])
+        for (const id of before) if (!after.has(id)) changedRoomBoundaryWallIds.add(id as AnyNodeId)
+        for (const id of after) if (!before.has(id)) changedRoomBoundaryWallIds.add(id as AnyNodeId)
       } else if (roomChanged) {
         if (previous?.type === 'zone') recordRoomZone(previous, prevState.nodes)
         if (
@@ -948,7 +968,7 @@ function cachedSlabPolygon(
 
 function supportConsumerKinds() {
   const kinds = new Set(['wall'])
-  for (const [kind, def] of nodeRegistry.entries())
+  for (const [kind, def] of nodeRegistry.kindEntries())
     if (def.capabilities?.floorPlaced) kinds.add(kind)
   return [...kinds]
 }
@@ -963,7 +983,7 @@ function levelSupportConsumers(nodes: Record<string, AnyNode>, levelId: string) 
 
 function supportCandidates(nodes: Record<string, AnyNode>) {
   const kinds = new Set(['wall', 'slab', 'ceiling', 'stair'])
-  for (const [kind, def] of nodeRegistry.entries())
+  for (const [kind, def] of nodeRegistry.kindEntries())
     if (def.capabilities?.floorPlaced || isLevelBaseConsumer(kind)) kinds.add(kind)
   return queryNodes(nodes, { type: [...kinds] })
 }

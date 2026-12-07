@@ -3,6 +3,7 @@ import {
   downspoutSlots,
   storedPlacementFrame,
 } from '@pascal-app/core'
+import { FAMILY_VERSIONS } from '@pascal-app/core/scene-migrations'
 import type { NodeRenderDefinition } from '../definition-contributions'
 import { staticBatchable } from '../shared/node-batch/batchable'
 import { DownspoutNode } from './schema'
@@ -12,7 +13,7 @@ export const downspoutRenderDefinition: NodeRenderDefinition<typeof DownspoutNod
 } = {
   kind: 'downspout',
   extensions: { 'pascal:viewer': { family: 'roof-services' } },
-  schemaVersion: 3,
+  schemaVersion: FAMILY_VERSIONS['downspout'],
   schema: DownspoutNode,
   frame: storedPlacementFrame,
   category: 'structure',

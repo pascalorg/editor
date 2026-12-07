@@ -1,5 +1,9 @@
-import { migrateLegacyWallAssemblies } from '@pascal-app/core/scene-migrations'
-import { AnyNode, AssetUrl, BaseNode, nodeKindOf, SceneMaterial } from '@pascal-app/core/schema'
+import {
+  migrateLegacyWallAssemblies,
+  type SceneQuarantine,
+  upgradeFamilies,
+} from '@pascal-app/core/scene-migrations'
+import { ANY_NODE_KINDS, AnyNode, AssetUrl, BaseNode, SceneMaterial } from '@pascal-app/core/schema'
 import { z } from 'zod'
 
 /**
@@ -25,7 +29,7 @@ import { z } from 'zod'
  * hostile scheme where `AssetUrl` already enumerates the safe ones.
  */
 
-const KNOWN_TYPES = new Set<string>(AnyNode.options.map(nodeKindOf))
+const KNOWN_TYPES = ANY_NODE_KINDS
 
 /** The envelope every persisted node satisfies, builtin or foreign. */
 const ForeignNodeEnvelope = BaseNode.extend({
@@ -117,10 +121,24 @@ export const apiGraphSchema = z
     // where that allowlist is enforced.
     materials: z.record(z.string(), z.unknown()).optional(),
     installedPlugins: z.array(z.string().min(1)).optional(),
+    familyVersions: z.record(z.string(), z.number().int().positive()).optional(),
+    quarantine: z
+      .custom<SceneQuarantine>(
+        (value) => !!value && typeof value === 'object' && !Array.isArray(value),
+      )
+      .optional(),
   })
-  .transform((graph) => {
-    const migration = migrateLegacyWallAssemblies(graph.nodes)
-    return migration.changed ? { ...graph, nodes: migration.nodes } : graph
+  .transform((graph, ctx) => {
+    try {
+      const migration = migrateLegacyWallAssemblies(graph.nodes)
+      return upgradeFamilies(migration.changed ? { ...graph, nodes: migration.nodes } : graph)
+    } catch (error) {
+      ctx.addIssue({
+        code: 'custom',
+        message: error instanceof Error ? error.message : String(error),
+      })
+      return z.NEVER
+    }
   })
   .superRefine((value, ctx) => {
     const addIssues = (nodeId: string, error: z.ZodError) => {

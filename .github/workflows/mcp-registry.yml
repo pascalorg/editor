@@ -86,6 +86,7 @@ env:
 jobs:
   validate:
     runs-on: ubuntu-latest
+    timeout-minutes: 10
     permissions:
       contents: read
     outputs:
@@ -180,6 +181,7 @@ jobs:
     if: inputs.publish
     needs: validate
     runs-on: ubuntu-latest
+    timeout-minutes: 30
     # The environment's deployment rule allows only main; it holds MCP_REGISTRY_PRIVATE_KEY.
     environment: mcp-registry
     # GitHub keeps one running and one waiting run per group: a third queued run replaces
@@ -305,6 +307,7 @@ jobs:
   hosted-matches-manifest:
     if: inputs.check-hosted
     runs-on: ubuntu-latest
+    timeout-minutes: 10
     permissions:
       contents: read
     steps:

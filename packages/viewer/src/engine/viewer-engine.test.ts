@@ -8,6 +8,7 @@ import { TimestampQuery, WebGPURenderer } from 'three/webgpu'
 import { useDaylightRooms } from '../components/viewer/use-daylight-rooms'
 import { daylightRooms } from '../lib/daylight/rooms'
 import { FRAME_SETTLE_MS, holdViewerFrames, requestViewerFrame } from '../lib/frame-demand'
+import { frameWorkStartedAt } from '../lib/frame-work'
 import {
   createViewerEngine,
   ENGINE_FRAME_PHASES,
@@ -597,3 +598,186 @@ describe('ViewerEngine perf counters', () => {
     await engine.dispose()
   })
 })
+
+test('producer budgets include earlier frame phases and reset outside the frame', async () => {
+  let now = 100
+  const clock = spyOn(performance, 'now').mockImplementation(() => now)
+  const { engine } = await webglEngine({ externalLoop: true })
+  try {
+    engine.onFrame('pre', () => {
+      now += 9
+    })
+    engine.onFrame('build', () => expect(now - frameWorkStartedAt()).toBe(9))
+    engine.step(1000)
+    now += 20
+    expect(frameWorkStartedAt()).toBe(now)
+  } finally {
+    await engine.dispose()
+    clock.mockRestore()
+  }
+})
+
+test('engine picking includes compiled addresses, transformed drag hits and picking suppression', async () => {
+  const { BoxGeometry, Matrix4, MeshStandardMaterial, PerspectiveCamera } = await import('three')
+  const { engine } = await webglEngine({ paused: true })
+  const geometry = new BoxGeometry()
+  const material = new MeshStandardMaterial()
+  const camera = new PerspectiveCamera(60, 1, 0.1, 100)
+  camera.position.set(0, 0, 5)
+  camera.lookAt(0, 0, 0)
+  engine.setCamera(camera)
+  const revision = { epoch: 'pick', sequence: 1 }
+  engine.compiler.expectRevision(revision)
+  try {
+    engine.compiler.apply({
+      revision,
+      upsert: [
+        {
+          key: 'element_pick#one',
+          address: 'element_pick#one',
+          nodeId: 'element_pick',
+          storeyId: '',
+          geometryHash: 'box',
+          material,
+          matrix: new Matrix4(),
+          part: {
+            partId: 'body',
+            materialSlot: 'body',
+            bounds: [-0.5, -0.5, -0.5, 0.5, 0.5, 0.5],
+            positions: geometry.attributes.position!.array as Float32Array,
+            normals: geometry.attributes.normal!.array as Float32Array,
+            indices: geometry.index!.array as Uint16Array,
+          },
+        },
+      ],
+    })
+    expect(engine.pick(0, 0)[0]).toMatchObject({
+      nodeId: 'element_pick',
+      subId: 'element_pick#one',
+      slotId: 'body',
+    })
+    const restore = engine.compiler.suppressPicking('element_pick')
+    expect(engine.pick(0, 0)).toHaveLength(0)
+    restore()
+    engine.compiler.preview('element_pick#one', new Matrix4().makeTranslation(3, 0, 0))
+    expect(engine.pick(0, 0)).toHaveLength(0)
+    camera.position.x = 3
+    camera.lookAt(3, 0, 0)
+    expect(engine.pick(0, 0)[0]!.point[0]).toBeCloseTo(3)
+  } finally {
+    await engine.dispose()
+    geometry.dispose()
+    material.dispose()
+  }
+})
+
+test('custom render pipelines retain cells for capture cameras even when a pass throws', async () => {
+  const { BoxGeometry, Matrix4, MeshStandardMaterial, PerspectiveCamera } = await import('three')
+  const { engine } = await webglEngine({ externalLoop: true })
+  const geometry = new BoxGeometry()
+  const material = new MeshStandardMaterial()
+  const camera = new PerspectiveCamera(60, 1, 0.1, 100)
+  camera.position.set(0, 0, 5)
+  camera.updateMatrixWorld(true)
+  engine.setCamera(camera)
+  const revision = { epoch: 'cull', sequence: 1 }
+  engine.compiler.expectRevision(revision)
+  try {
+    engine.compiler.apply({
+      revision,
+      upsert: [0, 1000].map((x) => ({
+        key: `element_${x}`,
+        address: `element_${x}`,
+        nodeId: `element_${x}`,
+        storeyId: '',
+        geometryHash: 'box',
+        material,
+        matrix: new Matrix4().makeTranslation(x, 0, 0),
+        part: {
+          partId: 'body',
+          materialSlot: 'body',
+          bounds: [-0.5, -0.5, -0.5, 0.5, 0.5, 0.5],
+          positions: geometry.attributes.position!.array as Float32Array,
+          normals: geometry.attributes.normal!.array as Float32Array,
+          indices: geometry.index!.array as Uint16Array,
+        },
+      })),
+    })
+    const visible = () =>
+      [...engine.compiler.cells.values()].filter((cell) => cell.group.visible).length
+    engine.setRenderPass(() => {
+      expect(visible()).toBe(2)
+      const capture = new PerspectiveCamera(60, 1, 0.1, 100)
+      capture.position.set(1000, 0, 5)
+      engine.compiler.renderCulled(capture, [], () => {
+        expect(visible()).toBe(1)
+        const visibleCell = [...engine.compiler.cells.values()].find((cell) => cell.group.visible)!
+        expect(visibleCell.bounds.min.x).toBeGreaterThan(900)
+      })
+      expect(visible()).toBe(2)
+      throw new Error('pass failed')
+    })
+    expect(() => engine.step()).toThrow('pass failed')
+    expect(visible()).toBe(2)
+  } finally {
+    await engine.dispose()
+    geometry.dispose()
+    material.dispose()
+  }
+})
+
+for (const suspended of ['paused', 'hidden', 'external', 'lost'] as const) {
+  test(`compiler task continuations stop when the engine becomes ${suspended}`, async () => {
+    const { ElementNode } = await import('@pascal-app/core')
+    const document = new SceneDocument()
+    document.transact({ origin: 'local', history: 'record' }, (tx) =>
+      tx.createNodes([
+        {
+          node: ElementNode.parse({
+            id: 'element_task',
+            containedIn: null,
+            bimClass: 'building-element-proxy',
+          }),
+        },
+      ]),
+    )
+    const active = losableDevice()
+    const canvas = createCanvas()
+    const renderer = createMockRenderer(canvas, {
+      backend: { isWebGPUBackend: true, device: active.device },
+    })
+    const engine = await createViewerEngine({
+      ...baseOptions(canvas, () => renderer),
+      backend: 'webgpu',
+      gpu: gpuFor(active.device),
+    })
+    let builds = 0
+    const detach = engine.compileDocument(document, {
+      owns: () => true,
+      preview: () => null,
+      changed: () => {},
+      build: () => {
+        builds++
+        return { primitives: [], dependencies: [] }
+      },
+    })
+    try {
+      engine.documentCompiler!.invalidateAll()
+      if (suspended === 'paused') engine.setPaused(true)
+      if (suspended === 'external') engine.setExternalLoop(true)
+      if (suspended === 'hidden') Object.assign(fakeDocument, { visibilityState: 'hidden' })
+      if (suspended === 'lost') {
+        active.lose('test loss')
+        await Promise.resolve()
+      }
+      await new Promise((resolve) => setTimeout(resolve, 20))
+      expect(builds).toBe(0)
+      await engine.documentCompiler!.flush(Infinity)
+      expect(builds).toBe(1)
+    } finally {
+      detach()
+      await engine.dispose()
+      document.dispose()
+    }
+  })
+}

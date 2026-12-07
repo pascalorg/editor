@@ -21,6 +21,7 @@ import {
   useState,
 } from 'react'
 import * as THREE from 'three/webgpu'
+import { pendingCompiledFrameCount } from '../../lib/compiled-frame-sync'
 import {
   classifyDevice,
   isSoftwareRenderer,
@@ -35,7 +36,7 @@ import {
   clearMaterialTexturePendingWork,
   type RenderShading,
 } from '../../lib/materials'
-import { perfPendingWork } from '../../lib/perf-pending-work'
+import { perfPendingWork, scenePendingWork } from '../../lib/perf-pending-work'
 import { choosePointerEvents, type ViewerBreadcrumbHandler } from '../../lib/pointer-events'
 import { getSceneTheme } from '../../lib/scene-themes'
 import { installTextureNodeNullGuard } from '../../lib/texture-node-guard'
@@ -208,6 +209,20 @@ function ImmersiveXRBackground() {
   return <color args={[background]} attach="background" />
 }
 
+// Scene arrays are replaced, never mutated: one lookup set per array keeps the per-frame dirty
+// scan linear. `includes` per dirty node was quadratic (5k dirty elements under one level).
+const memberSets = new WeakMap<readonly string[], Set<string>>()
+function hasMember(list: readonly string[] | undefined, id: string): boolean {
+  if (!list) return false
+  if (list.length < 16) return list.includes(id)
+  let members = memberSets.get(list)
+  if (!members) {
+    members = new Set(list)
+    memberSets.set(list, members)
+  }
+  return members.has(id)
+}
+
 function isPendingSceneBuild(
   id: AnyNodeId,
   { nodes, rootNodeIds }: Pick<ReturnType<typeof useScene.getState>, 'nodes' | 'rootNodeIds'>,
@@ -222,8 +237,8 @@ function isPendingSceneBuild(
   // bake of that scene waiting out the full readiness cap).
   const parent = node.parentId ? nodes[node.parentId as AnyNodeId] : undefined
   const reachable = parent
-    ? (parent as { children?: string[] }).children?.includes(id) === true
-    : rootNodeIds.includes(id)
+    ? hasMember((parent as { children?: string[] }).children, id)
+    : hasMember(rootNodeIds, id)
   if (!reachable) return false
   const def = nodeRegistry.get(node.type)
   return Boolean(
@@ -239,7 +254,11 @@ function hasPendingSceneBuildWork() {
   return false
 }
 
-const hasQueuedSceneBuilds = () => getPendingWallRebuildCount() > 0 || hasPendingRoofMerges()
+const hasQueuedSceneBuilds = () =>
+  getPendingWallRebuildCount() > 0 ||
+  hasPendingRoofMerges() ||
+  scenePendingWork.size > 0 ||
+  pendingCompiledFrameCount() > 0
 
 /** Inputs wait for changed node references, excluding unchanged, already-pending builds. */
 const sceneBuildProbe: ViewportBuildProbe = createViewportBuildProbe(
@@ -255,10 +274,11 @@ const sceneBuildProbe: ViewportBuildProbe = createViewportBuildProbe(
  * as a node no system will ever settle.
  */
 export function pendingSceneBuildCount(): number {
-  if (!hasCommittedSceneRoot()) return 1
+  const compiled = pendingCompiledFrameCount()
+  if (!hasCommittedSceneRoot()) return 1 + compiled
   const state = useScene.getState()
   // A roof's dirty mark clears when its merged shell is queued, frames before it is built.
-  let count = getPendingRoofMergeCount()
+  let count = getPendingRoofMergeCount() + scenePendingWork.size + compiled
   for (const id of state.dirtyNodes) {
     if (isPendingSceneBuild(id, state)) count++
   }
@@ -339,8 +359,11 @@ export function SceneReadyTracker({
       (!capReached || telemetryRef.current !== undefined) &&
       (!hasCommittedSceneRoot() ||
         hasPendingSceneBuildWork() ||
+        scenePendingWork.size > 0 ||
         (telemetryRef.current !== undefined && hasPendingRoofMerges()))
-    if (!capReached && pending) {
+    // Queued treatment is finite work, unlike a dirty mark with no mounted consumer.
+    // Large levels can legitimately outlast the dirty-node readiness timeout.
+    if (scenePendingWork.size > 0 || (!capReached && pending)) {
       settledFramesRef.current = 0
       invalidate()
       return

@@ -24,6 +24,7 @@ import {
   SNAPSHOT_MIME,
   SNAPSHOT_QUALITY,
   type SnapshotPipeline,
+  settleCompiledFrames,
   snapLevelsToTruePositions,
   THUMBNAIL_HEIGHT,
   THUMBNAIL_WIDTH,
@@ -395,17 +396,18 @@ const SCENE_BUILD_MAX_MS = 120_000
  * every item's model (a loading placeholder draws through the roof) — the
  * viewer's own scene-ready test. Progress-based: a slow GPU loading a big
  * house keeps it waiting while the pending count moves; a count that stops
- * moving (a node no system settles) lets the capture go. Returns the count
- * left.
+ * moving fails the capture instead of exporting incomplete geometry.
  */
-async function untilSceneBuilt(): Promise<number> {
+export async function untilSceneBuilt(): Promise<number> {
+  await within(settleCompiledFrames(), SCENE_BUILD_MAX_MS, 'Scene compilation did not finish.')
   const started = performance.now()
   let pending = pendingSceneBuildCount()
   let changedAt = started
   while (pending > 0) {
     if (isTabHidden()) throw new Error(HIDDEN_TAB)
     const now = performance.now()
-    if (now - changedAt > SCENE_BUILD_STALL_MS || now - started > SCENE_BUILD_MAX_MS) break
+    if (now - changedAt > SCENE_BUILD_STALL_MS || now - started > SCENE_BUILD_MAX_MS)
+      throw new Error('Scene construction did not finish.')
     await new Promise((resolve) => setTimeout(resolve, 100))
     const next = pendingSceneBuildCount()
     if (next !== pending) {
@@ -942,18 +944,9 @@ export const ThumbnailGenerator = ({ onThumbnailCapture }: ThumbnailGeneratorPro
               ...(isOrtho && { zoom: (mainCamera as THREE.OrthographicCamera).zoom }),
             }
 
-            if (pose) {
-              // a sheet's capture: the house as built — never a half-built scene
-              // or an item's loading placeholder (the cover once showed striped
-              // boxes through a white roof, 2026-09-23) — then the viewer's own
-              // systems (the wall materials, a plugin's batches) take two real
-              // frames — run by hand, never awaited from the animation loop: a
-              // hidden tab gets no animation frames at all, and a capture that
-              // waited on one hung the sheet's whole capture chain (2026-09-10)
-              const pending = await untilSceneBuilt()
-              trace('scene-built', { pending })
-              await pumpFrames(advance, clock, 2)
-            }
+            const pending = await untilSceneBuilt()
+            trace('scene-built', { pending })
+            await pumpFrames(advance, clock, 2)
 
             // the scene as the picture wants it, for one render; `restore` puts
             // every change back right after it

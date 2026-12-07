@@ -66,6 +66,7 @@ type PreparedFootprint = {
 
 const footprintCache = new Map<string, Map<string, PreparedFootprint>>()
 const footprintObjects = new WeakMap<object, WeakMap<object, PreparedFootprint>>()
+const intersectionAreas = new WeakMap<PreparedFootprint, WeakMap<PreparedFootprint, number>>()
 const overlapCache = new WeakMap<PreparedFootprint, WeakMap<PreparedFootprint, number>>()
 
 function prepareFootprint(polygon: Polygon, levelId = ''): PreparedFootprint {
@@ -117,6 +118,25 @@ function normalizedFootprint(footprint: PreparedFootprint) {
     footprint.area = area(footprint.normalized)
   }
   return footprint.normalized
+}
+
+function preparedIntersectionArea(a: PreparedFootprint, b: PreparedFootprint): number {
+  if (!boundsOverlap(a, b)) return 0
+  const cached = intersectionAreas.get(a)?.get(b)
+  if (cached !== undefined) return cached
+  const overlap = area(intersection(a.polygon, b.polygon))
+  for (const [left, right] of [
+    [a, b],
+    [b, a],
+  ] as const) {
+    let neighbors = intersectionAreas.get(left)
+    if (!neighbors) {
+      neighbors = new WeakMap()
+      intersectionAreas.set(left, neighbors)
+    }
+    neighbors.set(right, overlap)
+  }
+  return overlap
 }
 
 function preparedIoU(a: PreparedFootprint, b: PreparedFootprint) {
@@ -362,8 +382,8 @@ export function buildFloorPlates({
             (!ownRooms.length ||
               sourceIds(slab).some((id) => sharedRooms.some((room) => room.zone.id === id))) &&
             slab.support !== 'open' &&
-            boundsOverlap(footprintOf(slab), prepareFootprint(footprint, levelId)) &&
-            area(intersection(slabFootprint(slab), footprint)) > 1e-6,
+            preparedIntersectionArea(footprintOf(slab), prepareFootprint(footprint, levelId)) >
+              1e-6,
         )
         if (new Set(owners.map((slab) => String(slab.referenceFloorElevation))).size <= 1)
           return [{ footprint, group, own }]
@@ -384,19 +404,14 @@ export function buildFloorPlates({
       const compFoot = prepareFootprint(footprint, levelId)
       return group.some((room) => {
         const roomFoot = prepareFootprint(slabFootprint(room), levelId)
-        return (
-          boundsOverlap(roomFoot, compFoot) &&
-          area(intersection(roomFoot.polygon, footprint)) > 1e-6
-        )
+        return preparedIntersectionArea(roomFoot, compFoot) > 1e-6
       })
     })
     .map(({ footprint, group, own }) => {
       const compFoot = prepareFootprint(footprint, levelId)
       const members = group.filter((room) => {
         const roomFoot = prepareFootprint(slabFootprint(room), levelId)
-        return (
-          boundsOverlap(roomFoot, compFoot) && area(intersection(roomFoot.polygon, footprint)) > 0
-        )
+        return preparedIntersectionArea(roomFoot, compFoot) > 0
       })
       let source =
         (own ? ownSource(own) : undefined) ??
@@ -414,9 +429,7 @@ export function buildFloorPlates({
           )
           .map((slab) => ({
             slab,
-            overlap: boundsOverlap(footprintOf(slab), prepareFootprint(footprint, levelId))
-              ? area(intersection(slabFootprint(slab), footprint))
-              : 0,
+            overlap: preparedIntersectionArea(footprintOf(slab), compFoot),
           }))
           .filter((entry) => entry.overlap > 0)
           .sort((a, b) => b.overlap - a.overlap || a.slab.id.localeCompare(b.slab.id))[0]?.slab

@@ -50,7 +50,6 @@ export type {
   DocumentTx,
   Preview,
   Revision,
-  SceneDocumentOptions,
 } from './document/types'
 export type {
   BlockEvent,
@@ -1057,7 +1056,7 @@ export * from './registry'
 // and must stay free of React imports.
 export { useRegistryVersion } from './registry/use-registry-version'
 export { queryNodes } from './runtime/node-queries'
-export { editRecord } from './runtime/record-edits'
+export { changedNodeKeys, editRecord } from './runtime/record-edits'
 export * from './schema'
 export * from './schema/nodes/stair-defaults'
 export * from './services'
@@ -1113,7 +1112,7 @@ export {
   type SceneSnapshot,
   subscribeSceneCommits,
 } from './store/history-control'
-export { withSceneHistoryDraftSuspended } from './store/history-drafts'
+export { hasSceneHistoryDrafts, withSceneHistoryDraftSuspended } from './store/history-drafts'
 export { getHistoryDirtyNodeIds } from './store/history-invalidation'
 export {
   type ItemInteraction,

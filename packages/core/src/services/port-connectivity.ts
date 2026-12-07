@@ -200,7 +200,7 @@ export function analyzePortConnectivity(
   for (const p of movedPorts) startMovedPorts[p.id] = p.position
 
   // Candidate partners: every run + every following fitting in the scene.
-  const followingKinds = [...nodeRegistry.entries()].flatMap(([kind, def]) =>
+  const followingKinds = [...nodeRegistry.kindEntries()].flatMap(([kind, def]) =>
     def.ports &&
     (def.distributionRole === 'run' ||
       (def.distributionRole === 'fitting' && def.portConnectivityFollow !== false))

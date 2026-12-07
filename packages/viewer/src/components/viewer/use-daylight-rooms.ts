@@ -1,6 +1,7 @@
 'use client'
 
 import {
+  changedNodeKeys,
   ROOM_TYPES,
   sceneRegistry,
   subscribeLibraryMaterials,
@@ -19,6 +20,7 @@ import {
   Quaternion,
   Vector3,
 } from 'three'
+import { traverseCompiled } from '../../engine/compiler/stand-in'
 import { scheduleDaylightTask } from '../../lib/daylight/build-task'
 import {
   flagRoomGlass,
@@ -114,15 +116,19 @@ export function useDaylightRooms() {
     movingIds: new Set<string>(),
   })
   const invalidate = useCallback(
-    (ids?: Iterable<string>, rearm = false) => {
+    (ids?: Iterable<string>, rearm = false, producerCompleted = false) => {
       const s = state.current
       for (const id of ids ?? registeredRoomObjects().keys()) s.roomIds.add(id)
       if (!rearm) s.invalidSince = performance.now()
       s.capped = false
       s.awaitingGeometry = false
       s.invalid = true
-      s.version++
-      s.producerFrame = false
+      // Producer completion rearms the snapshot without requiring another render.
+      // Document/preview edits still require a full producer frame after their dirty flush.
+      if (!producerCompleted) {
+        s.version++
+        s.producerFrame = false
+      }
       s.job?.cancel()
       s.job = null
       s.readyToCommit = false
@@ -164,6 +170,10 @@ export function useDaylightRooms() {
     }
     wake.current = () => {
       if (running) return
+      // Preserve the retry while producers are busy. Only readiness can preempt it.
+      if (cancel && (state.current.moving || roomGeometryBusy())) return
+      cancel?.()
+      cancel = null
       schedule()
     }
     return () => {
@@ -216,7 +226,7 @@ export function useDaylightRooms() {
     const geometryRebuilt = (id: string, roomShape = true) => {
       const s = state.current
       if (roomShape && s.roomIds.has(id) && (s.invalid || s.job || s.awaitingGeometry))
-        invalidate([], true)
+        invalidate([], true, true)
       geometrySettled()
       // Some producers clear their pending queue after broadcasting the rebuild.
       // Observe that event once on the next task, without restarting idle polling.
@@ -232,7 +242,7 @@ export function useDaylightRooms() {
         if (next.nodes !== previous.nodes) {
           const lamps = lampNodeIds()
           const changed = new Set<string>()
-          for (const id of new Set([...Object.keys(next.nodes), ...Object.keys(previous.nodes)])) {
+          for (const id of changedNodeKeys(previous.nodes, next.nodes)) {
             const node = next.nodes[id as keyof typeof next.nodes]
             const before = previous.nodes[id as keyof typeof previous.nodes]
             if (!nodeRoomChanged(node, before, lamps.has(id))) continue
@@ -274,7 +284,10 @@ export function useDaylightRooms() {
       // Helpers and gizmos carry no room inputs. Live structure is owned by the registry;
       // imported item subtrees can carry export tags without being building containers.
       let relevant = false
-      child.traverse((object) => {
+      // Walk children directly: this runs inside a `childadded` dispatch, and `traverse` on a
+      // compiler stand-in materializes proxies. That nested `add` clears three's shared event
+      // `child` for the listeners after this one. Compiled pages are observed on their own.
+      const visit = (object: Object3D) => {
         if (
           (object as Object3D & { isMesh?: boolean }).isMesh &&
           (object.userData.slotId === 'glass' || hasEmission(object))
@@ -284,7 +297,9 @@ export function useDaylightRooms() {
           relevant = true
           invalidate()
         }
-      })
+        for (const next of object.children) visit(next)
+      }
+      visit(child)
       if (relevant) materialsChanged()
     })
     const down = (event: PointerEvent) => state.current.pointers.add(event.pointerId)
@@ -560,11 +575,17 @@ function litFeedKeys(): Set<string> {
 /** The baked artifact's root (the first object carrying export identities), if any. */
 function findBakedRoot(scene: Object3D): Object3D | null {
   let found: Object3D | null = null
-  scene.traverse((object) => {
-    if (found) return
-    const kind = (object.userData as { kind?: string }).kind
-    if (kind === 'site' || kind === 'building' || kind === 'level') found = object.parent ?? object
-  })
+  // Compiled stand-ins are live nodes, never baked identities: skip them unmaterialized.
+  traverseCompiled(
+    scene,
+    (object) => {
+      if (found) return
+      const kind = (object.userData as { kind?: string }).kind
+      if (kind === 'site' || kind === 'building' || kind === 'level')
+        found = object.parent ?? object
+    },
+    () => {},
+  )
   return found
 }
 

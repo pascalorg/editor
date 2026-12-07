@@ -1,9 +1,9 @@
 import { beforeEach, expect, spyOn, test } from 'bun:test'
+import type { ElementLike } from '@pascal-app/core'
 import {
   clearSceneHistory,
   cutOpening,
   defineElementType,
-  type ElementNode,
   LevelNode,
   placeElementSet,
   useLiveNodeOverrides,
@@ -78,12 +78,12 @@ const front = (z: number, cutMode: 'none' | 'analytic-2d') => ({
   thickness: 0.2,
   cutMode,
 })
-const element = () => useScene.getState().nodes[SET] as ElementNode
+const element = () => useScene.getState().nodes[SET] as ElementLike
 const rowOf = (placementId: string) =>
   element().placements!.rows.find((row) => row.placementId === placementId)!
 const previewOf = (placementId: string) =>
   (useLiveNodeOverrides.getState().overrides.get(SET)
-    ?.placements as ElementNode['placements'])!.rows.find((row) => row.placementId === placementId)!
+    ?.placements as ElementLike['placements'])!.rows.find((row) => row.placementId === placementId)!
     .paramOverrides
 const history = () => useScene.temporal.getState().pastStates.length
 
@@ -132,11 +132,18 @@ test('selecting a placement row shows generated identity, parameter and repetiti
   expect(values).toEqual([0.6, 1, 2, 12])
   // Next to row-scoped fields, the node-wide actions say they act on the whole element.
   const labels = actions.map((a) => a.props.label)
-  expect(labels).toEqual(['Move element', 'Detach part', 'Delete element'])
+  expect(labels).toEqual([
+    'Move whole communications appliance',
+    'Detach part',
+    'Delete whole communications appliance',
+  ])
 
   // Without a row the inspector edits the node and offers no detach.
   useViewer.getState().setSelectedSubId(null)
-  expect(renderInspector().actions.map((a) => a.props.label)).toEqual(['Move', 'Delete'])
+  expect(renderInspector().actions.map((a) => a.props.label)).toEqual([
+    'Move communications appliance',
+    'Delete communications appliance',
+  ])
 })
 
 test('a row height edit previews live, then overrides only that row as one undo step', () => {
@@ -183,9 +190,9 @@ test('Detach part selects the new standalone element in one undo step and leaves
 
   const selected = useViewer.getState().selection.selectedIds
   expect(selected).toHaveLength(1)
-  const standalone = useScene.getState().nodes[selected[0] as ElementNode['id']] as ElementNode
+  const standalone = useScene.getState().nodes[selected[0] as ElementLike['id']] as ElementLike
   expect([standalone.type, standalone.partOf, standalone.placements]).toEqual([
-    'element',
+    'communications-appliance',
     undefined,
     undefined,
   ])
@@ -243,6 +250,44 @@ test('Detach part is not offered for a part whose hosted opening the standalone 
   expect(labels('pl_i_0/p')).not.toContain('Detach part')
   // The sibling row's part has no opening to keep, and the whole row keeps the surface.
   expect([labels('pl_i_1/p'), labels('pl_i_0')].every((l) => l.includes('Detach part'))).toBe(true)
+})
+
+test('a selected part is named by its class, and the actions by the whole element’s class', () => {
+  const level = seed()
+  const set = useScene.transaction(() => {
+    const doc = useScene.document
+    defineElementType(doc, {
+      id: 'element-type_bay',
+      bimClass: 'assembly',
+      shape: { kind: 'none' },
+      parts: [
+        {
+          partId: 'pier',
+          bimClass: 'column',
+          typeId: 'element-type_rack',
+          namePattern: 'PI-{parent}',
+          localPosition: [0, 0, 0],
+          localRotation: [0, 0, 0],
+        },
+      ],
+    })
+    return placeElementSet(doc, {
+      id: 'element_bays',
+      typeId: 'element-type_bay',
+      containedIn: level.id,
+      generator: linear(2, 'Bay {n}'),
+    }).node
+  })
+  useViewer
+    .getState()
+    .setSelection({ selectedIds: [set.id], selectedSubId: `${set.id}#pl_i_1/pier` })
+  const { html, actions } = renderInspector()
+  expect(html).toContain('>Column<')
+  expect(actions.map((a) => a.props.label)).toEqual([
+    'Move whole assembly',
+    'Detach part',
+    'Delete whole assembly',
+  ])
 })
 
 let camera: Camera

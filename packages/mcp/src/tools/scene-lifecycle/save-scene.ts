@@ -6,8 +6,8 @@ import {
 } from '@pascal-app/core/agent-operations'
 import { isAgentRefusal } from '@pascal-app/core/agent-tools'
 import type { SceneGraph } from '@pascal-app/core/clone-scene-graph'
-import { migrateLegacyWallAssemblies } from '@pascal-app/core/scene-migrations'
-import { AnyNode } from '@pascal-app/core/schema'
+import { normalizeIncomingNode, normalizeScene } from '@pascal-app/core/scene-migrations'
+import type { AnyNode } from '@pascal-app/core/schema'
 import { z } from 'zod'
 import type { SceneOperations } from '../../operations'
 import { SceneVersionConflictError } from '../../storage/types'
@@ -212,12 +212,15 @@ export function registerSaveScene(server: McpServer, bridge: SceneOperations): v
         if (!rawNodes || typeof rawNodes !== 'object') {
           throwMcpError(ProtocolErrorCode.InvalidParams, 'graph.nodes must be an object')
         }
-        const migration = migrateLegacyWallAssemblies(rawNodes as Record<string, unknown>)
+        const migration = normalizeScene(graph as SceneGraph, { strict: true }).scene
         const errors: { nodeId: string; path: string; message: string }[] = []
+        // Validate the node set that will be persisted after legacy renames and removals.
         for (const [nodeId, node] of Object.entries(migration.nodes)) {
-          const res = AnyNode.safeParse(node)
-          if (!res.success) {
-            for (const issue of res.error.issues) {
+          try {
+            normalizeIncomingNode(node)
+          } catch (error) {
+            if (!(error instanceof z.ZodError)) throw error
+            for (const issue of error.issues) {
               errors.push({
                 nodeId,
                 path: issue.path.map(String).join('.'),
@@ -246,7 +249,7 @@ export function registerSaveScene(server: McpServer, bridge: SceneOperations): v
           }
           nodes = applySceneWrites(nodes, writes.slice(written))
         }
-        sceneGraph = { ...graph, nodes } as unknown as SceneGraph
+        sceneGraph = { ...migration, nodes } as unknown as SceneGraph
       }
 
       try {

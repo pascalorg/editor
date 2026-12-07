@@ -1,4 +1,10 @@
-import { nodeGeometryChanged, ROOM_TYPES, sceneRegistry, useScene } from '@pascal-app/core'
+import {
+  changedNodeKeys,
+  nodeGeometryChanged,
+  ROOM_TYPES,
+  sceneRegistry,
+  useScene,
+} from '@pascal-app/core'
 import type { Object3D } from 'three'
 import { hasPendingRoofMerges } from '../../systems/roof/roof-system'
 import { getPendingWallRebuildCount } from '../../systems/wall/wall-system'
@@ -17,7 +23,7 @@ export function roomInputsChanged(
   previous: Nodes,
   lamps: ReadonlySet<string> = new Set(),
 ): boolean {
-  for (const id of new Set([...Object.keys(next), ...Object.keys(previous)]))
+  for (const id of changedNodeKeys(previous, next))
     if (nodeRoomChanged(next[id] as Node, previous[id] as Node, lamps.has(id))) return true
   return false
 }

@@ -1,6 +1,12 @@
 import { isTypingTarget } from '@pascal-app/viewer'
 import { create } from 'zustand'
 import type { ActivePaintMaterial } from './material-paint'
+import {
+  paintIsolationAwaitingTarget,
+  releasePaintIsolationTarget,
+  resetPaintIsolation,
+  usePaintIsolation,
+} from './paint-isolation'
 
 /**
  * What a paint click does: paint the whole surface under it, draw part of a
@@ -14,6 +20,8 @@ import type { ActivePaintMaterial } from './material-paint'
  */
 export type PaintRegionMode = 'surface' | 'rectangle' | 'polygon'
 export type PaintMode = PaintRegionMode | 'erase' | 'pick'
+
+const isRegionMode = (mode: PaintMode) => mode === 'rectangle' || mode === 'polygon'
 
 export const usePaintRegionMode = create<{
   mode: PaintMode
@@ -40,7 +48,13 @@ export const usePaintRegionMode = create<{
       ...(mode === 'pick'
         ? state.mode === 'pick'
           ? {}
-          : { pickReturn: state.mode }
+          : {
+              // Whole resting for isolation returns to the held area, not Whole.
+              pickReturn:
+                state.mode === 'surface' && isRegionMode(state.drawMode)
+                  ? state.drawMode
+                  : state.mode,
+            }
         : mode === 'erase'
           ? {}
           : { drawMode: mode }),
@@ -48,6 +62,26 @@ export const usePaintRegionMode = create<{
   notice: null,
   setNotice: (notice) => set({ notice }),
 }))
+
+/**
+ * While isolated painting waits for its object, a click picks the object
+ * rather than starting a rectangle or shape: the area rests on Whole. Only
+ * `mode` rests: `drawMode` keeps the chosen area, which comes back once the
+ * object is picked (or the wait ends). Living in the store, it survives the
+ * panel remounting and a tool switch in between.
+ */
+export function syncPaintAreaWithIsolation(): void {
+  const { mode, drawMode } = usePaintRegionMode.getState()
+  if (paintIsolationAwaitingTarget()) {
+    if (isRegionMode(mode)) usePaintRegionMode.setState({ mode: 'surface', notice: null })
+  } else if (mode === 'surface' && isRegionMode(drawMode)) {
+    // Whole with a region area held is only ever this rest: resume the area.
+    usePaintRegionMode.setState({ mode: drawMode })
+  }
+}
+
+usePaintIsolation.subscribe(syncPaintAreaWithIsolation)
+usePaintRegionMode.subscribe(syncPaintAreaWithIsolation)
 
 export function isPaintErasing(): boolean {
   return usePaintRegionMode.getState().mode === 'erase'
@@ -75,13 +109,18 @@ export function endPaintPick(): void {
 
 /** Erasing and the eyedropper end with the paint session: the next one starts on the last painting sub-mode. */
 export function endPaintSession(): void {
+  releasePaintIsolationTarget()
   const { mode, drawMode, notice, picked } = usePaintRegionMode.getState()
   if (mode !== drawMode || notice !== null || picked !== null)
     usePaintRegionMode.setState({ mode: drawMode, notice: null, picked: null })
 }
 
-/** A new project starts on whole-surface paint. */
+/**
+ * A new project starts on regular, whole-surface paint: no isolation carried
+ * over, whose object (and hidden scene) belonged to the last project.
+ */
 export function resetPaintMode(): void {
+  resetPaintIsolation()
   usePaintRegionMode.setState({
     mode: 'surface',
     drawMode: 'surface',

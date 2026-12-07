@@ -60,7 +60,7 @@ function restoreStoredShape(source: Nodes, view: Nodes, filled: Filled, migrated
 }
 
 function reportFailure(name: string, error: unknown) {
-  console.error(`[scene load] ${name} failed; the scene loads without it`, error)
+  console.warn(`[scene load] ${name} failed; the scene loads without it`, error)
 }
 
 /**

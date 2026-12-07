@@ -1,5 +1,6 @@
 import { SolarPanelNode as SolarPanelNodeSchema } from '@pascal-app/core'
 import { roofSurfaceFrame } from '@pascal-app/core/procedural-items'
+import { FAMILY_VERSIONS } from '@pascal-app/core/scene-migrations'
 import type { NodeRenderDefinition } from '../definition-contributions'
 import { staticBatchable } from '../shared/node-batch/batchable'
 import { buildSolarPanelFloorplan } from './floorplan'
@@ -10,7 +11,7 @@ export const solarPanelRenderDefinition: NodeRenderDefinition<typeof SolarPanelN
 } = {
   kind: 'solar-panel',
   extensions: { 'pascal:viewer': { family: 'roof-services' } },
-  schemaVersion: 1,
+  schemaVersion: FAMILY_VERSIONS['solar-panel'],
   schema: SolarPanelNode,
   frame: roofSurfaceFrame,
   category: 'structure',

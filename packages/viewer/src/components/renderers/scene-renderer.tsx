@@ -3,7 +3,7 @@
 import { useScene } from '@pascal-app/core'
 import { LiveFamilyVisibility } from '../viewer/family-visibility'
 import { SectionGroup } from '../viewer/section-group'
-import { NodeRenderer } from './node-renderer'
+import { NodeChildren } from './node-children'
 
 export const SceneRenderer = () => {
   const rootNodes = useScene((state) => state.rootNodeIds)
@@ -11,9 +11,7 @@ export const SceneRenderer = () => {
   return (
     <SectionGroup name="scene-renderer">
       <LiveFamilyVisibility />
-      {rootNodes.map((nodeId) => (
-        <NodeRenderer key={nodeId} nodeId={nodeId} />
-      ))}
+      <NodeChildren ids={rootNodes} />
     </SectionGroup>
   )
 }

@@ -56,6 +56,16 @@
       "import": "./dist/lib/polygon-boolean.js",
       "default": "./dist/lib/polygon-boolean.js"
     },
+    "./element-class-names": {
+      "types": "./dist/schema/element-class-names.d.ts",
+      "import": "./dist/schema/element-class-names.js",
+      "default": "./dist/schema/element-class-names.js"
+    },
+    "./element-classes": {
+      "types": "./dist/schema/element-classes.d.ts",
+      "import": "./dist/schema/element-classes.js",
+      "default": "./dist/schema/element-classes.js"
+    },
     "./schema": {
       "types": "./dist/schema/index.d.ts",
       "import": "./dist/schema/index.js",
@@ -145,6 +155,11 @@
       "types": "./dist/document/index.d.ts",
       "import": "./dist/document/index.js",
       "default": "./dist/document/index.js"
+    },
+    "./worker-scope": {
+      "types": "./dist/document/worker-scope.d.ts",
+      "import": "./dist/document/worker-scope.js",
+      "default": "./dist/document/worker-scope.js"
     },
     "./runtime": {
       "types": "./dist/runtime/index.d.ts",

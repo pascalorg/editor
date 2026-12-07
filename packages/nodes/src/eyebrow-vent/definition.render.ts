@@ -3,6 +3,7 @@ import {
   eyebrowVentSlots,
   storedPlacementFrame,
 } from '@pascal-app/core'
+import { FAMILY_VERSIONS } from '@pascal-app/core/scene-migrations'
 import type { NodeRenderDefinition } from '../definition-contributions'
 import { staticBatchable } from '../shared/node-batch/batchable'
 import { buildEyebrowVentFloorplan } from './floorplan'
@@ -13,7 +14,7 @@ export const eyebrowVentRenderDefinition: NodeRenderDefinition<typeof EyebrowVen
 } = {
   kind: 'eyebrow-vent',
   extensions: { 'pascal:viewer': { family: 'roof-services' } },
-  schemaVersion: 3,
+  schemaVersion: FAMILY_VERSIONS['eyebrow-vent'],
   schema: EyebrowVentNode,
   frame: storedPlacementFrame,
   category: 'structure',

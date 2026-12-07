@@ -28,6 +28,8 @@ test('engine runtime import graph pulls in no React, R3F, or editor code', async
         setup(build) {
           build.onResolve({ filter: /.*/ }, (args) => {
             if (!args.path.startsWith('.') && !args.path.startsWith('/')) {
+              // Follow workspace core modules so their transitive dependencies are checked.
+              if (args.path.startsWith('@pascal-app/core/')) return undefined
               externalPackages.add(args.path)
               for (const pattern of FORBIDDEN_PACKAGES) {
                 if (pattern.test(args.path)) {
@@ -51,8 +53,9 @@ test('engine runtime import graph pulls in no React, R3F, or editor code', async
   expect(result.logs).toEqual([])
   expect(loadedFiles.size).toBeGreaterThan(1)
 
-  // Only three is external; forbidden packages already throw during resolution.
-  for (const pkg of externalPackages) expect(pkg === 'three' || pkg.startsWith('three/')).toBe(true)
+  // Only rendering dependencies are external; forbidden packages already throw during resolution.
+  for (const pkg of externalPackages)
+    expect(pkg === 'three' || pkg.startsWith('three/') || pkg === 'three-mesh-bvh', pkg).toBe(true)
 
   for (const file of loadedFiles) {
     expect(file.endsWith('.tsx')).toBe(false)
