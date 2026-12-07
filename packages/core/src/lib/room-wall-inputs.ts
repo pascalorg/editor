@@ -54,7 +54,8 @@ export function usesDocumentRoomGeometry(
 ): boolean {
   const parent = nodes[node.parentId ?? '']
   const wall = node.type === 'wall' ? node : parent
-  if (wall?.type !== 'wall') return node.type !== 'wall' && documentOpening(node, nodes)
+  // An opening without a host wall keeps the mesh path and its readiness wait.
+  if (wall?.type !== 'wall') return false
   const level = nodes[wall.parentId ?? '']
   if (level?.type !== 'level') return false
   const buildingId = getLevelElevations(nodes as Record<AnyNodeId, AnyNode>).get(

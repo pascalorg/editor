@@ -345,3 +345,10 @@ test('a raised doorway reaching the top projects no lintel or sill', () => {
     ),
   ).toBe(true)
 })
+
+test('an opening without a host wall keeps the mesh path', () => {
+  const door = DoorNode.parse({ position: [1, 0, 0], width: 0.9, height: 2.1 })
+  const window = WindowNode.parse({ position: [1, 1, 0], width: 1, height: 1 })
+  expect(usesDocumentRoomGeometry(door, { [door.id]: door })).toBe(false)
+  expect(usesDocumentRoomGeometry(window, { [window.id]: window })).toBe(false)
+})
