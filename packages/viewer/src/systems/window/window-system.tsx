@@ -327,14 +327,22 @@ export const WindowSystem = () => {
 
       // Merge any live override (width / height / position) so the mesh
       // rebuild reflects the in-flight drag without zustand churn.
-      const geometryDirty = dirtyNodes.has(id)
       const effectiveNode = getEffectiveNode(node as WindowNode)
+      const previousKey = mesh.userData.__windowStaticKey
+      const previousPosition = mesh.position.clone()
+      const previousRotation = mesh.quaternion.clone()
       attemptedWindowsThisFrame++
       const built = timeSpan('window', () => updateWindowMesh(effectiveNode, mesh, appearance), {
         properties: [['node', id]],
       })
       // A scripted opening stays dirty until its artifact has loaded.
       if (!built) continue
+      const roomShape =
+        nodeGeometryChanged(effectiveNode, roomNodes.get(mesh), 'structure') ||
+        previousKey !== mesh.userData.__windowStaticKey ||
+        !previousPosition.equals(mesh.position) ||
+        !previousRotation.equals(mesh.quaternion)
+      roomNodes.set(mesh, effectiveNode)
       clearDirty(id as AnyNodeId)
       rebuiltWindowsThisFrame += 1
       // This window's change can make or break its pair: the partner's frame follows.
@@ -348,9 +356,10 @@ export const WindowSystem = () => {
       const metadata = effectiveNode.metadata as Record<string, unknown> | null
       const deferParentRebuild = !!metadata?.isTransient || !!metadata?.deferParentRebuild
       // Animation-only poses do not change the wall cutout or its adjoining miters.
-      if (geometryDirty && !deferParentRebuild && effectiveNode.parentId) {
+      if (roomShape && !deferParentRebuild && effectiveNode.parentId) {
         useScene.getState().dirtyNodes.add(effectiveNode.parentId as AnyNodeId)
       }
+      notifyNodeGeometryRebuilt(id, roomShape)
     }
   }, 3)
 
@@ -366,7 +375,6 @@ export function updateWindowMesh(
 ): boolean {
   if (rawNode === useScene.document.get(rawNode.id) && isWorkerGeometryPending(rawNode.id))
     return false
-  const roomShape = nodeGeometryChanged(rawNode, roomNodes.get(mesh), 'structure')
   const nodes = useScene.document.view().nodes
   const parent = rawNode.parentId ? nodes[rawNode.parentId as AnyNodeId] : undefined
   const wall = parent?.type === 'wall' ? getEffectiveNode(parent as WallNode) : undefined
@@ -458,9 +466,6 @@ export function updateWindowMesh(
       if (rawNode.openingKind !== 'opening') syncSwungSashRaycast(mesh)
       mesh.userData.__windowPoseKey = poseKey
       mesh.userData.__windowOperationState = operationState
-      if (!(rawNode.id in useInteractive.getState().windowAnimations)) {
-        notifyNodeGeometryRebuilt(rawNode.id, false)
-      }
       syncWindowCutout(rawNode, mesh, wallThickness)
       return true
     }
@@ -475,7 +480,6 @@ export function updateWindowMesh(
       deps,
     })
   if (workerResult === 'pending') return false
-  roomNodes.set(mesh, rawNode)
   const result =
     workerResult?.result ??
     buildPlainWindowGeometry({
@@ -507,7 +511,6 @@ export function updateWindowMesh(
     mesh.userData.__windowPoseKey = poseKey
     mesh.userData.__windowOperationState = operationState
     mesh.userData.__windowAppearanceKey = appKey
-    notifyNodeGeometryRebuilt(rawNode.id, roomShape)
   }
 
   syncWindowCutout(rawNode, mesh, wallThickness)

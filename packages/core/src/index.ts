@@ -798,6 +798,12 @@ export {
   RoomTopologyIndex,
   type TopologyRoom,
 } from './lib/room-topology-index'
+export {
+  type RoomWallInput,
+  roomWallInputs,
+  roomWallStation,
+  usesDocumentRoomGeometry,
+} from './lib/room-wall-inputs'
 export { fractalNoise3, hash3, hashSeed, randomStream, valueNoise3 } from './lib/seeded-noise'
 export { resolveSelectionProxyId, selectionProxyIdFromMetadata } from './lib/selection-proxy'
 export {
@@ -1404,6 +1410,11 @@ export {
   type StairWinderLayout,
   type StairWinderPoint,
 } from './systems/stair/stair-winder'
+export {
+  clearLevelMiterCache,
+  getCachedLevelMiters,
+  sameMiterInputs,
+} from './systems/wall/level-miter-cache'
 export {
   assemblyLayerSlotKey,
   assemblyThickness,

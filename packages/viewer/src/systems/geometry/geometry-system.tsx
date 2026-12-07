@@ -8,6 +8,7 @@ import {
   getEffectiveNode,
   isElementNode,
   levelBaseElevationAt,
+  nodeGeometryChanged,
   nodeRegistry,
   noteLevelBaseConsumer,
   type SurfaceRole,
@@ -23,6 +24,7 @@ import { FrontSide, type Group, type Material, type Mesh, type Object3D } from '
 import { useViewerEngine } from '../../components/viewer/viewer-island'
 import { disposeObject3DResources } from '../../lib/dispose-object3d'
 import { applyElementGroupTransform } from '../../lib/element-group-transform'
+import { sameGeometryShape } from '../../lib/geometry-shape-hash'
 import { readPlainWorkerGeometry } from '../../lib/geometry-workers'
 import {
   type ColorPreset,
@@ -36,6 +38,7 @@ import { timeSpan } from '../../lib/perf-tracks'
 import { plainGeometryToObject3D } from '../../lib/plain-geometry'
 import { createSceneSupportHeightSampler } from '../../lib/scene-support-height'
 import useViewer from '../../store/use-viewer'
+import { notifyNodeGeometryRebuilt } from './geometry-rebuild-notifications'
 
 /**
  * Generic geometry system.
@@ -85,6 +88,7 @@ export const GeometrySystem = () => {
   // but its geometry inputs are unchanged — e.g. an item reparenting onto a
   // shelf dirties the shelf without altering its boards.
   const builtGeometryKeyRef = useRef<Map<string, GeometryBuildCacheEntry>>(new Map())
+  const roomNodes = useRef(new WeakMap<Object3D, AnyNode>())
   const liveBuildIds = useRef<Set<AnyNodeId>>(new Set())
 
   useEffect(() => {
@@ -275,6 +279,8 @@ export const GeometrySystem = () => {
         if (shouldReuseGeometryBuild(builtGeometryKeyRef.current, id, group, builtKey)) {
           liveBuildIds.current.delete(id as AnyNodeId)
           if (dirtyNodes.has(id)) clearDirty(id as AnyNodeId)
+          if (['slab', 'ceiling', 'roof', 'roof-segment'].includes(node.type))
+            notifyNodeGeometryRebuilt(id, false)
           continue
         }
       }
@@ -329,6 +335,11 @@ export const GeometrySystem = () => {
         applyDefaultSurfaceRole(built, def.surfaceRole, colorPreset, sceneTheme)
       }
 
+      const cover = ['slab', 'ceiling', 'roof', 'roof-segment'].includes(node.type)
+      const roomShape =
+        cover &&
+        (nodeGeometryChanged(effectiveNode, roomNodes.current.get(group)) ||
+          !sameChildShapes(group, built))
       disposeChildren(group)
       for (const child of [...built.children]) {
         markGeometryBuildOutput(child)
@@ -346,6 +357,10 @@ export const GeometrySystem = () => {
 
       liveBuildIds.current.delete(id as AnyNodeId)
       if (dirtyNodes.has(id)) clearDirty(id as AnyNodeId)
+      if (cover) {
+        roomNodes.current.set(group, effectiveNode)
+        notifyNodeGeometryRebuilt(id, roomShape)
+      }
     }
     if (rebuiltGeometry) bumpGeometryRevision()
   }, 2)
@@ -590,4 +605,22 @@ export function shouldReuseGeometryBuild(
   delete group.userData.__geometryDisposed
   cache.set(id, { group, key })
   return false
+}
+
+/** Compare before disposal so dependency-driven reshapes count, but material rebuilds do not. */
+function sameChildShapes(a: Object3D, b: Object3D): boolean {
+  const children = a.children.filter((child) => child.userData.__fromGeometry)
+  return (
+    children.length === b.children.length &&
+    children.every((child, index) => {
+      const other = b.children[index]!
+      return (
+        child.position.equals(other.position) &&
+        child.quaternion.equals(other.quaternion) &&
+        child.scale.equals(other.scale) &&
+        sameGeometryShape((child as Mesh).geometry, (other as Mesh).geometry) &&
+        sameChildShapes(child, other)
+      )
+    })
+  )
 }

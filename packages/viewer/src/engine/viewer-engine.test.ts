@@ -9,6 +9,7 @@ import { useDaylightRooms } from '../components/viewer/use-daylight-rooms'
 import { daylightRooms } from '../lib/daylight/rooms'
 import { FRAME_SETTLE_MS, holdViewerFrames, requestViewerFrame } from '../lib/frame-demand'
 import { frameWorkStartedAt } from '../lib/frame-work'
+import { notifyNodeGeometryRebuilt } from '../systems/geometry/geometry-rebuild-notifications'
 import {
   createViewerEngine,
   ENGINE_FRAME_PHASES,
@@ -234,11 +235,11 @@ describe('ViewerEngine frame loop', () => {
       }
     }
     const previousScene = useScene.getState()
-    sceneRegistry.nodes.set('wall_waiting', new Group())
+    sceneRegistry.nodes.set('slab_waiting', new Group())
     stubGlobal('IS_REACT_ACT_ENVIRONMENT', true)
     useScene.setState({
-      nodes: { wall_waiting: { id: 'wall_waiting', type: 'wall' } },
-      dirtyNodes: new Set(['wall_waiting']),
+      nodes: { slab_waiting: { id: 'slab_waiting', type: 'slab' } },
+      dirtyNodes: new Set(['slab_waiting']),
     } as never)
     const demand = { bridgeGlobalDemand: true, renderMode: 'on-demand', maxFps: 50 }
     const { engine, renderer } = await webglEngine(demand)
@@ -272,6 +273,9 @@ describe('ViewerEngine frame loop', () => {
       expect(prepare).not.toHaveBeenCalled()
       expect(engine.getFrameDemandState().resting).toBe(true)
       useScene.setState({ dirtyNodes: new Set() })
+      notifyNodeGeometryRebuilt('slab_waiting')
+      advance(3500)
+      expect(engine.getFrameDemandState().resting).toBe(true)
       const draws = renderer.render.mock.calls.length
       advance(4000)
       expect(prepare).toHaveBeenCalledTimes(1)
@@ -288,7 +292,7 @@ describe('ViewerEngine frame loop', () => {
       await mounted.unmount()
       await engine.dispose()
       useScene.setState(previousScene, true)
-      sceneRegistry.nodes.delete('wall_waiting')
+      sceneRegistry.nodes.delete('slab_waiting')
     }
   })
 

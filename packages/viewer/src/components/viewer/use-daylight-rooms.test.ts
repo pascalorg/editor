@@ -27,16 +27,22 @@ import {
 import { notifyRoomMaterialsChanged } from '../../lib/daylight/material-events'
 import { lampFeeds } from '../../lib/daylight/room-scene'
 import { daylightRooms } from '../../lib/daylight/rooms'
+import { affectedRoomBounds, roomGeometryBusy } from '../../lib/daylight/scene-changes'
 import { areViewerFramesHeld, subscribeViewerFrameRequests } from '../../lib/frame-demand'
+import * as workers from '../../lib/geometry-workers'
 import useViewer from '../../store/use-viewer'
+import { CeilingSystem } from '../../systems/ceiling/ceiling-system'
 import { DoorAnimationSystem } from '../../systems/door/door-animation-system'
 import { DoorSystem } from '../../systems/door/door-system'
 import {
   invalidateRoomGeometry,
   notifyNodeGeometryRebuilt,
+  subscribeNodeGeometryRebuilds,
 } from '../../systems/geometry/geometry-rebuild-notifications'
+import { GeometrySystem } from '../../systems/geometry/geometry-system'
 import { bakedLevelBaseY } from '../../systems/level/level-utils'
-import { notifyWallRebuilt } from '../../systems/wall/wall-rebuild-notifications'
+import { hasPendingRoofMerges, RoofSystem } from '../../systems/roof/roof-system'
+import { pendingAdjacentByLevel } from '../../systems/wall/wall-build-lifecycle'
 import { WallSystem } from '../../systems/wall/wall-system'
 import { advanceWindowAnimations } from '../../systems/window/window-animation-system'
 import { WindowSystem } from '../../systems/window/window-system'
@@ -262,7 +268,8 @@ async function mountedRooms(
     Object.entries(sceneRegistry.byType).map(([kind, ids]) => [kind, new Set(ids)]),
   )
   sceneRegistry.clear()
-  useViewer.setState({ levelMode: mode, geometryRevision: 0 })
+  // Geometry fixtures need no asynchronous texture fetches after their teardown.
+  useViewer.setState({ levelMode: mode, geometryRevision: 0, textures: false })
   useInteractive.setState({ lampDefault: true })
   const fixture = makeFixture()
   const positions = fixture.levels.map((level) => level.position.y)
@@ -716,6 +723,29 @@ async function mountedHouse(systems: unknown[]) {
   }
 }
 
+function addTestSlab(scene: Awaited<ReturnType<typeof mountedHouse>>) {
+  const slab = coreSchemas.SlabNode.parse({
+    id: 'slab_order',
+    parentId: 'level_edit_0',
+    elevation: 3.4,
+    polygon: [
+      [0, 0],
+      [8.5, 0],
+      [8.5, 16],
+      [0, 16],
+    ],
+  })
+  const object = new Group()
+  scene.objects.get('level_edit_0')!.add(object)
+  scene.objects.set(slab.id, object)
+  sceneRegistry.nodes.set(slab.id, object)
+  sceneRegistry.byType.slab!.add(slab.id)
+  const nodes = useScene.getState().nodes
+  useScene.setState({ nodes: { ...nodes, [slab.id]: slab } } as never)
+  useScene.getState().markDirty(slab.id)
+  return slab.id
+}
+
 const shutter = { field: 'rollerShutterOpen', from: 0, to: 1, startedAt: null, durationMs: 3000 }
 test.each([
   { edit: 'window', animation: 'idle' },
@@ -922,7 +952,7 @@ function copiedWallTop(scene: { snapshots: any[] }, source: Group | Mesh) {
 }
 
 test.each(['flush before renderer', 'renderer before flush'])(
-  'deferred updateNode snapshots rebuilt walls with rAF ordering: %s',
+  'deferred updateNode snapshots document walls with rAF ordering: %s',
   async (order) => {
     const scene = await mountedHouse([WindowSystem, DoorSystem, WallSystem])
     try {
@@ -948,19 +978,22 @@ test.each(['flush before renderer', 'renderer before flush'])(
       for (let i = 0; i < 40 && scene.outputs.length < 2; i++)
         await scene.renderer.advanceFrames(1, 0.016)
       expect(scene.outputs).toHaveLength(2)
-      expect(copiedWallTop(scene, scene.objects.get('wall_edit_0_0')!)).toBeCloseTo(4.5)
+      expect(
+        scene.snapshots.at(-1).documentWalls.find((wall: any) => wall.id === 'wall_edit_0_0')
+          .top[0],
+      ).toBeCloseTo(4.5)
     } finally {
       await scene.close()
     }
   },
 )
 
-test('completed producers interrupt the busy retry and stage daylight without another frame', async () => {
+test('cover notifications interrupt the cap timer and stage daylight without another frame', async () => {
   const scene = await mountedRooms('live', 'stacked')
   try {
     await scene.renderer.advanceFrames(30, 0.016)
     expect(scene.outputs).toHaveLength(1)
-    const id = 'wall_rooms_0'
+    const id = 'ceiling_rooms_0'
     invalidateRoomGeometry(id)
     useScene.getState().markDirty(id)
     await scene.renderFrames(2, 0.016)
@@ -970,14 +1003,14 @@ test('completed producers interrupt the busy retry and stage daylight without an
     const started = taskTime
     scene.objects.get(id)!.scale.y *= 1.5
     useScene.getState().clearDirty(id)
-    notifyWallRebuilt(id)
+    notifyNodeGeometryRebuilt(id)
     drainTasks()
     expect(scene.inputs).toHaveLength(2)
-    expect(taskTime - started).toBeLessThan(50)
+    expect(taskTime - started).toBeLessThan(10)
     expect(scene.outputs).toHaveLength(1)
     await scene.renderFrames(1, 0.016)
     expect(scene.outputs).toHaveLength(2)
-    expect(copiedWallTop(scene, scene.objects.get(id)!.children[0] as Mesh)).toBeCloseTo(
+    expect(new Box3().setFromObject(scene.snapshots.at(-1).covers[0].object).max.y).toBeCloseTo(
       new Box3().setFromObject(scene.objects.get(id)!).max.y,
     )
   } finally {
@@ -985,17 +1018,17 @@ test('completed producers interrupt the busy retry and stage daylight without an
   }
 })
 
-test('rebuild notices alone do not invalidate rooms; an explicit cut invalidation does', async () => {
+test('appearance rebuild notices do not invalidate rooms; an explicit cut invalidation does', async () => {
   const scene = await mountedRooms('live', 'stacked')
   try {
     await scene.renderer.advanceFrames(12, 0.016)
     const wall = scene.objects.get('wall_rooms_0')!
-    notifyNodeGeometryRebuilt('wall_rooms_0')
+    notifyNodeGeometryRebuilt('wall_rooms_0', false)
     await scene.renderer.advanceFrames(12, 0.016)
     expect(scene.inputs).toHaveLength(1)
     invalidateRoomGeometry('wall_rooms_0')
     wall.scale.y *= 1.5
-    notifyNodeGeometryRebuilt('wall_rooms_0')
+    notifyNodeGeometryRebuilt('wall_rooms_0', false)
     drainTasks()
     expect(scene.inputs).toHaveLength(1)
     await scene.renderer.advanceFrames(12, 0.016)
@@ -1066,7 +1099,7 @@ test('busy frames and rebuild events preserve one backoff until geometry actuall
   const scene = await mountedRooms('live', 'stacked')
   try {
     await scene.renderer.advanceFrames(30, 0.016)
-    const id = 'wall_rooms_0'
+    const id = 'ceiling_rooms_0'
     invalidateRoomGeometry(id)
     useScene.getState().markDirty(id)
     await scene.renderFrames(2, 0.016)
@@ -1075,17 +1108,1046 @@ test('busy frames and rebuild events preserve one backoff until geometry actuall
     expect(retry.due).toBeGreaterThan(taskTime + 50)
     for (let i = 0; i < 5; i++) {
       taskTime += 10
-      notifyWallRebuilt(id)
+      notifyNodeGeometryRebuilt(id)
       await scene.renderFrames(1, 0.016)
       expect(queuedTasks()).toEqual([retry])
       expect(runTask()).toBe(false)
     }
     useScene.getState().clearDirty(id)
-    notifyWallRebuilt(id)
+    notifyNodeGeometryRebuilt(id)
     expect(retry.signal.aborted).toBe(true)
     drainTasks()
     expect(scene.inputs).toHaveLength(2)
   } finally {
     await scene.close()
+  }
+})
+
+test('a document wall move ignores wall dirtiness and unrelated cover dirtiness', async () => {
+  const scene = await mountedHouse([])
+  try {
+    await scene.renderer.advanceFrames(12, 0.016)
+    expect(scene.outputs).toHaveLength(1)
+    const id = 'wall_edit_0_0'
+    useScene.getState().markDirty('ceiling_edit_1')
+    patchNode(id, { start: [0, -0.3], end: [8.5, -0.3] })
+    useScene.getState().markDirty(id)
+    await scene.renderFrames(2, 0.016)
+    drainTasks()
+    expect(scene.inputs).toHaveLength(2)
+    expect(useScene.getState().dirtyNodes.has(id)).toBe(true)
+    await scene.renderFrames(1, 0.016)
+    const wall = scene.snapshots.at(-1).documentWalls.find((wall: any) => wall.id === id)
+    expect(Math.max(...wall.footprint.map((point: number[]) => point[1]!))).toBeLessThan(0)
+  } finally {
+    await scene.close()
+  }
+})
+
+test('a slab rebuilt by GeometrySystem notifies and wakes daylight without advancing the timer', async () => {
+  const scene = await mountedHouse([])
+  useViewer.setState({ textures: false })
+  const rebuilt: string[] = []
+  const stop = subscribeNodeGeometryRebuilds((id) => rebuilt.push(id))
+  try {
+    await scene.renderer.advanceFrames(12, 0.016)
+    const slab = coreSchemas.SlabNode.parse({
+      id: 'slab_daylight',
+      parentId: 'level_edit_0',
+      elevation: 3.4,
+      polygon: [
+        [0, 0],
+        [8.5, 0],
+        [8.5, 16],
+        [0, 16],
+      ],
+    })
+    const object = new Group()
+    scene.objects.get('level_edit_0')!.add(object)
+    sceneRegistry.nodes.set(slab.id, object)
+    sceneRegistry.byType.slab!.add(slab.id)
+    const nodes = useScene.getState().nodes
+    useScene.setState({ nodes: { ...nodes, [slab.id]: slab } } as never)
+    useScene.getState().markDirty(slab.id)
+    await scene.renderFrames(2, 0.016)
+    drainTasks()
+    expect(scene.inputs).toHaveLength(1)
+    const timer = queuedTasks()[0]!
+    expect(timer.due).toBeGreaterThan(taskTime + 50)
+    await scene.renderer.update(
+      createElement(
+        'primitive',
+        { object: scene.root },
+        createElement(Rooms),
+        createElement(GeometrySystem),
+      ),
+    )
+    const started = taskTime
+    await scene.renderFrames(1, 0.016)
+    expect(rebuilt).toContain(slab.id)
+    expect(object.children.length).toBeGreaterThan(0)
+    expect(useScene.getState().dirtyNodes.has(slab.id)).toBe(false)
+    expect(timer.signal.aborted).toBe(true)
+    drainTasks()
+    expect(scene.inputs).toHaveLength(2)
+    expect(taskTime - started).toBeLessThan(10)
+  } finally {
+    stop()
+    await scene.close()
+  }
+})
+
+test('a tick reads current cover state even when its completion notification was missed', async () => {
+  const scene = await mountedHouse([])
+  try {
+    await scene.renderer.advanceFrames(12, 0.016)
+    patchNode('wall_edit_0_0', { height: 3.5 })
+    useScene.getState().markDirty('ceiling_edit_0')
+    await scene.renderFrames(2, 0.016)
+    drainTasks()
+    expect(scene.inputs).toHaveLength(1)
+    useScene.getState().clearDirty('ceiling_edit_0')
+    taskTime += 100
+    drainTasks()
+    expect(scene.inputs).toHaveLength(2)
+  } finally {
+    await scene.close()
+  }
+})
+
+test('unknown roof bounds wait until exactly the two-second cap and repair on notification', async () => {
+  const scene = await mountedHouse([])
+  try {
+    await scene.renderer.advanceFrames(12, 0.016)
+    const roof = coreSchemas.RoofNode.parse({
+      id: 'roof_wait',
+      parentId: 'level_edit_0',
+      position: [4, 3, 8],
+    })
+    const segment = coreSchemas.RoofSegmentNode.parse({
+      id: 'rseg_wait',
+      parentId: roof.id,
+      width: 9,
+      depth: 17,
+    })
+    roof.children.push(segment.id)
+    const nodes = useScene.getState().nodes
+    const placeholder = new Mesh(new BoxGeometry(0, 0, 0), new MeshBasicMaterial())
+    sceneRegistry.nodes.set(segment.id, placeholder)
+    sceneRegistry.byType['roof-segment']!.add(segment.id)
+    scene.objects.get('level_edit_0')!.add(placeholder)
+    useScene.setState({ nodes: { ...nodes, [roof.id]: roof, [segment.id]: segment } } as never)
+    useScene.getState().markDirty(segment.id)
+    expect(affectedRoomBounds(new Set([segment.id]))).toBeUndefined()
+    expect(roomGeometryBusy([])).toBe(true)
+    await scene.renderFrames(2, 0.016)
+    drainTasks()
+    expect(scene.inputs).toHaveLength(1)
+    const started = taskTime
+    for (let retry = 0; retry < 19; retry++) {
+      taskTime = started + (retry + 1) * 100
+      drainTasks()
+      expect(scene.inputs).toHaveLength(1)
+    }
+    taskTime = started + 2000
+    drainTasks()
+    expect(scene.inputs).toHaveLength(2)
+    await scene.renderFrames(1, 0.016)
+    expect(scene.outputs).toHaveLength(2)
+    useScene.getState().clearDirty(segment.id)
+    notifyNodeGeometryRebuilt(segment.id)
+    drainTasks()
+    expect(scene.inputs).toHaveLength(3)
+  } finally {
+    await scene.close()
+  }
+})
+
+test('a railing wall waits for its own mesh while an ordinary wall remains independent', async () => {
+  const scene = await mountedHouse([])
+  try {
+    await scene.renderer.advanceFrames(12, 0.016)
+    useScene.setState({ dirtyNodes: new Set() })
+    const id = 'wall_edit_0_0'
+    patchNode(id, { wallType: 'railing', height: 1 })
+    useScene.getState().markDirty(id)
+    await scene.renderFrames(2, 0.016)
+    drainTasks()
+    expect(scene.inputs).toHaveLength(1)
+    useScene.getState().clearDirty(id)
+    notifyNodeGeometryRebuilt(id)
+    drainTasks()
+    expect(scene.inputs).toHaveLength(2)
+    await scene.renderFrames(1, 0.016)
+    expect(scene.snapshots.at(-1).documentWalls.some((wall: any) => wall.id === id)).toBe(false)
+    expect(
+      scene.snapshots.at(-1).documentWalls.some((wall: any) => wall.id === 'wall_edit_0_2'),
+    ).toBe(true)
+  } finally {
+    await scene.close()
+  }
+})
+
+test('ceiling height-only edits notify after clearing dirty and wake without timer advance', async () => {
+  const scene = await mountedHouse([CeilingSystem])
+  const id = 'ceiling_edit_0'
+  const dirtyAtNotice: boolean[] = []
+  const stop = subscribeNodeGeometryRebuilds((rebuilt) => {
+    if (rebuilt === id) dirtyAtNotice.push(useScene.getState().dirtyNodes.has(id))
+  })
+  try {
+    useScene.getState().markDirty(id)
+    await scene.renderer.advanceFrames(12, 0.016)
+    const before = scene.inputs.length
+    const mesh = scene.objects.get(id)! as Mesh
+    const geometry = mesh.geometry
+    dirtyAtNotice.length = 0
+    patchNode(id, { height: 3.6 })
+    useScene.getState().markDirty(id)
+    const started = taskTime
+    await scene.renderFrames(1, 0.016)
+    expect(dirtyAtNotice).toEqual([false])
+    expect(mesh.geometry).toBe(geometry)
+    drainTasks()
+    expect(scene.inputs).toHaveLength(before + 1)
+    expect(taskTime - started).toBeLessThan(10)
+    expect(mesh.position.y).toBeCloseTo(3.6 - coreSchemas.CEILING_DRAW_OFFSET)
+  } finally {
+    stop()
+    await scene.close()
+  }
+})
+
+test.each(['door', 'window'] as const)(
+  'a scripted %s artifact settles and notifies daylight',
+  async (kind) => {
+    const scene = await mountedHouse([WindowSystem, DoorSystem, WallSystem])
+    const id = `${kind}_edit_0`
+    const rebuilt: string[] = []
+    const stop = subscribeNodeGeometryRebuilds((id) => rebuilt.push(id))
+    try {
+      await scene.renderer.advanceFrames(30, 0.016)
+      const artifact = new Group()
+      artifact.userData.scriptedModel = true
+      artifact.userData.itemModelSettled = false
+      artifact.add(new Mesh(new BoxGeometry(1, 2, 0.1), new MeshBasicMaterial()))
+      scene.objects.get(id)!.add(artifact)
+      patchNode(id, {
+        source: {
+          kind: 'script',
+          script: 'b'.repeat(64),
+          artifact: 'a'.repeat(64),
+          manifest: coreSchemas.GeometryArtifactManifest.parse({
+            bounds: { min: [-0.5, -1, -0.1], max: [0.5, 1, 0.1] },
+            triangles: 12,
+          }),
+        },
+      })
+      useScene.getState().markDirty(id as never)
+      await scene.renderFrames(2, 0.016)
+      drainTasks()
+      expect(roomGeometryBusy([])).toBe(true)
+      taskTime += 2000
+      drainTasks()
+      await scene.renderFrames(1, 0.016)
+      const before = scene.inputs.length
+      expect(scene.outputs).toHaveLength(before)
+      const portals = daylightRooms.portals.filter((portal) => portal.kind === 0).length
+      const glass = new Mesh(new BoxGeometry(0.8, 1.6, 0.05), new MeshBasicMaterial())
+      glass.userData.slotId = 'glass'
+      artifact.add(glass)
+      rebuilt.length = 0
+      const started = taskTime
+      artifact.userData.itemModelSettled = true
+      await scene.renderFrames(1, 0.016)
+      drainTasks()
+      expect(rebuilt).toContain(id)
+      expect(scene.inputs).toHaveLength(before + 1)
+      await scene.renderFrames(1, 0.016)
+      expect(scene.outputs).toHaveLength(before + 1)
+      expect(daylightRooms.portals.filter((portal) => portal.kind === 0)).toHaveLength(portals + 1)
+      expect(taskTime - started).toBeLessThan(10)
+    } finally {
+      stop()
+      await scene.close()
+    }
+  },
+)
+
+// Both the edited wall and its neighbour can be pending before WallSystem queues adjacency.
+test.each(['wall', 'miters', 'drag commit', 'second edit'] as const)(
+  'mixed scenes wait for fallback miters while the %s worker is pending',
+  async (pendingKind) => {
+    const scene = await mountedHouse([WindowSystem, DoorSystem, WallSystem])
+    const edited = 'wall_edit_0_0'
+    const neighbour = 'wall_edit_0_1'
+    let pending: ReturnType<typeof spyOn> | undefined
+    try {
+      patchNode(neighbour, { wallType: 'railing', height: 1 })
+      useScene.getState().markDirty(neighbour)
+      await scene.renderer.advanceFrames(30, 0.016)
+      const before = scene.inputs.length
+      const read = workers.readWorkerGeometry
+      let held = new Set(
+        pendingKind === 'miters' ? ['level_edit_0', neighbour] : [edited, neighbour],
+      )
+      pending = spyOn(workers, 'readWorkerGeometry').mockImplementation((id, key, input) =>
+        held.has(id) ? 'pending' : read(id, key, input),
+      )
+      if (pendingKind === 'drag commit') {
+        await act(async () => useLiveNodeOverrides.getState().set(edited, { thickness: 0.3 }))
+        await scene.renderFrames(1, 0.016)
+      }
+      patchNode(edited, { thickness: 0.45 })
+      useScene.getState().markDirty(edited)
+      if (pendingKind === 'drag commit')
+        await act(async () => useLiveNodeOverrides.getState().clear(edited))
+      await scene.renderFrames(2, 0.016)
+      drainTasks()
+      expect(pending.mock.calls.some((call) => held.has(call[0]))).toBe(true)
+      if (pendingKind !== 'drag commit') expect(pendingAdjacentByLevel.size).toBe(0)
+      expect(useScene.getState().dirtyNodes.has(neighbour)).toBe(false)
+      expect(scene.inputs).toHaveLength(before)
+      held = new Set([neighbour])
+      await scene.renderFrames(2, 0.016)
+      drainTasks()
+      expect(pendingAdjacentByLevel.get('level_edit_0')?.has(neighbour)).toBe(true)
+      expect(scene.inputs).toHaveLength(before)
+      if (pendingKind === 'second edit') {
+        patchNode('wall_edit_1_0', { height: 3.5 })
+        await scene.renderFrames(2, 0.016)
+        drainTasks()
+        expect(scene.inputs).toHaveLength(before)
+      }
+      const started = taskTime
+      held.clear()
+      await scene.renderFrames(1, 0.016)
+      drainTasks()
+      expect(scene.inputs).toHaveLength(before + 1)
+      expect(taskTime - started).toBeLessThan(10)
+      await scene.renderFrames(1, 0.016)
+      const wall = scene.snapshots
+        .at(-1)
+        .walls.find((entry: any) => new Box3().setFromObject(entry.object).max.x > 8)
+      expect(wall).toBeDefined()
+    } finally {
+      pending?.mockRestore()
+      await scene.close()
+    }
+  },
+)
+
+test('late fallback neighbour completion repairs a capped mixed-scene snapshot', async () => {
+  const scene = await mountedHouse([WindowSystem, DoorSystem, WallSystem])
+  let pending: ReturnType<typeof spyOn> | undefined
+  try {
+    const neighbour = 'wall_edit_0_1'
+    patchNode(neighbour, { wallType: 'railing', height: 1 })
+    useScene.getState().markDirty(neighbour)
+    await scene.renderer.advanceFrames(30, 0.016)
+    const before = scene.outputs.length
+    pending = spyOn(workers, 'readWorkerGeometry').mockReturnValue('pending')
+    patchNode('wall_edit_0_0', { thickness: 0.4 })
+    useScene.getState().markDirty('wall_edit_0_0')
+    await scene.renderFrames(2, 0.016)
+    drainTasks()
+    taskTime += 2000
+    drainTasks()
+    await scene.renderFrames(1, 0.016)
+    expect(scene.outputs).toHaveLength(before + 1)
+    pending.mockRestore()
+    await scene.renderFrames(2, 0.016)
+    drainTasks()
+    await scene.renderFrames(1, 0.016)
+    expect(scene.outputs).toHaveLength(before + 2)
+  } finally {
+    pending?.mockRestore()
+    await scene.close()
+  }
+})
+
+test.each(['unmounted', 'failed door', 'failed window'])(
+  '%s dirty geometry cannot stall past the cap',
+  async (kind) => {
+    const scene = await mountedHouse([])
+    try {
+      await scene.renderer.advanceFrames(12, 0.016)
+      const id = kind === 'unmounted' ? 'ceiling_edit_0' : `${kind.split(' ')[1]}_edit_0`
+      if (kind === 'unmounted') sceneRegistry.nodes.delete(id)
+      else {
+        const artifact = new Group()
+        artifact.userData.scriptedModel = true
+        artifact.userData.itemModelSettled = false
+        artifact.userData.itemModelError = true
+        scene.objects.get(id)!.add(artifact)
+        patchNode(id, { source: { kind: 'script' } })
+        // Isolate the external opening from the separately rebuilt host cutout.
+        useScene.getState().clearDirty('wall_edit_0_0')
+        useScene.getState().clearDirty('wall_edit_0_2')
+      }
+      useScene.getState().markDirty(id as never)
+      patchNode('ceiling_edit_1', { height: 3.5 })
+      await scene.renderFrames(2, 0.016)
+      expect(roomGeometryBusy()).toBe(true)
+      drainTasks()
+      taskTime += 2000
+      drainTasks()
+      await scene.renderFrames(1, 0.016)
+      expect(scene.outputs).toHaveLength(2)
+      expect(useScene.getState().dirtyNodes.has(id as never)).toBe(true)
+      taskTime += 2000
+      drainTasks()
+      expect(queuedTasks()).toHaveLength(0)
+    } finally {
+      await scene.close()
+    }
+  },
+)
+
+test.each(['doorCloser', 'garage-rollup', 'dormer window'])(
+  '%s position-only mesh edits notify after settling without timer advance',
+  async (variant) => {
+    const scene = await mountedHouse([WindowSystem, DoorSystem, WallSystem])
+    const id = variant === 'dormer window' ? 'window_edit_0' : 'door_edit_0'
+    const notices: boolean[] = []
+    const stop = subscribeNodeGeometryRebuilds((rebuilt) => {
+      if (rebuilt === id) notices.push(useScene.getState().dirtyNodes.has(id))
+    })
+    try {
+      patchNode(
+        id,
+        variant === 'doorCloser'
+          ? { doorCloser: true }
+          : variant === 'garage-rollup'
+            ? { doorType: variant }
+            : { dormerId: 'dormer_fixture' },
+      )
+      useScene.getState().markDirty(id)
+      await scene.renderer.advanceFrames(30, 0.016)
+      const before = scene.inputs.length
+      // Pause producers to make daylight enter its wait before a position-only rebuild.
+      await scene.renderer.update(
+        createElement('primitive', { object: scene.root }, createElement(Rooms)),
+      )
+      patchNode(id, { position: [4, 1.5, 0] })
+      useScene.getState().markDirty(id)
+      await scene.renderFrames(2, 0.016)
+      drainTasks()
+      expect(scene.inputs).toHaveLength(before)
+      notices.length = 0
+      const started = taskTime
+      await scene.renderer.update(
+        createElement(
+          'primitive',
+          { object: scene.root },
+          createElement(Rooms),
+          createElement(WindowSystem),
+          createElement(DoorSystem),
+          createElement(WallSystem),
+        ),
+      )
+      await scene.renderFrames(1, 0.016)
+      drainTasks()
+      expect(notices).toContain(false)
+      expect(scene.inputs).toHaveLength(before + 1)
+      expect(taskTime - started).toBeLessThan(10)
+    } finally {
+      stop()
+      await scene.close()
+    }
+  },
+)
+
+test('roof segment notification observes queued sibling and merged updates', async () => {
+  const scene = await mountedHouse([])
+  const roof = coreSchemas.RoofNode.parse({ id: 'roof_order', parentId: 'level_edit_0' })
+  const segment = coreSchemas.RoofSegmentNode.parse({ id: 'rseg_order', parentId: roof.id })
+  roof.children.push(segment.id)
+  const pending: boolean[] = []
+  const stop = subscribeNodeGeometryRebuilds((id) => {
+    if (id === segment.id) pending.push(hasPendingRoofMerges())
+  })
+  try {
+    const nodes = useScene.getState().nodes
+    useScene.setState({ nodes: { ...nodes, [roof.id]: roof, [segment.id]: segment } } as never)
+    sceneRegistry.nodes.set(roof.id, new Group())
+    useScene.getState().markDirty(segment.id)
+    await scene.renderer.update(
+      createElement(
+        'primitive',
+        { object: scene.root },
+        createElement(Rooms),
+        createElement(RoofSystem),
+      ),
+    )
+    await scene.renderFrames(2, 0.016)
+    expect(pending).toEqual([true])
+  } finally {
+    stop()
+    await scene.close()
+  }
+})
+
+test('curveOffset expands pending wall bounds into the rooms under its new arc', async () => {
+  const scene = await mountedHouse([])
+  try {
+    await scene.renderer.advanceFrames(12, 0.016)
+    const wallId = 'wall_edit_0_0'
+    const zoneId = 'zone_edit_0'
+    const wall = useScene.getState().nodes[wallId] as coreSchemas.WallNode
+    const curved = { ...wall, curveOffset: 3 }
+    const arc = coreSchemas.getWallCurveFrameAt(curved, 0.5).point
+    patchNode(zoneId, {
+      polygon: [
+        [arc.x - 1, arc.y - 0.4],
+        [arc.x + 1, arc.y - 0.4],
+        [arc.x + 1, arc.y + 0.4],
+        [arc.x - 1, arc.y + 0.4],
+      ],
+    })
+    patchNode(wallId, { curveOffset: 3 })
+    // Leave the old mesh elsewhere: the new document curve must supply the affected bounds.
+    const mesh = scene.objects.get(wallId)! as Mesh
+    mesh.geometry = new BoxGeometry(8.5, 3, 0.15)
+    mesh.position.set(4.25, 1.5, 0)
+    const bounds = affectedRoomBounds(new Set([wallId, 'wall_edit_1_0']))!
+    expect(bounds).toHaveLength(2)
+    expect(bounds.some((box) => box.min.z <= arc.y && box.max.z >= arc.y)).toBe(true)
+  } finally {
+    await scene.close()
+  }
+})
+
+test.each(['delete', 'detach', 'opening'] as const)(
+  '%s beside a railing leaves no fallback wait for the next wall edit',
+  async (edit) => {
+    const scene = await mountedHouse([WindowSystem, DoorSystem, WallSystem])
+    try {
+      const wall = 'wall_edit_0_0'
+      const neighbour = 'wall_edit_0_1'
+      patchNode(neighbour, { wallType: 'railing', height: 1 })
+      useScene.getState().markDirty(neighbour)
+      await scene.renderer.advanceFrames(30, 0.016)
+      const before = scene.outputs.length
+      const started = taskTime
+      if (edit === 'delete') {
+        useScene.getState().deleteNodes([wall])
+        for (const id of [wall, 'window_edit_0']) {
+          scene.objects.get(id)!.removeFromParent()
+          sceneRegistry.nodes.delete(id)
+          sceneRegistry.byType[id === wall ? 'wall' : 'window']!.delete(id)
+        }
+      } else if (edit === 'detach') {
+        patchNode(wall, { start: [0, -2], end: [8.5, -2] })
+        useScene.getState().markDirty(wall)
+      } else {
+        patchNode('window_edit_0', { width: 1.8 })
+        useScene.getState().markDirty('window_edit_0')
+      }
+      await scene.renderFrames(2, 0.016)
+      drainTasks()
+      await scene.renderFrames(1, 0.016)
+      expect(scene.outputs).toHaveLength(before + 1)
+      patchNode('wall_edit_1_0', { height: 3.5 })
+      useScene.getState().markDirty('wall_edit_1_0')
+      await scene.renderFrames(2, 0.016)
+      drainTasks()
+      await scene.renderFrames(1, 0.016)
+      expect(scene.outputs).toHaveLength(before + 2)
+      expect(queuedTasks()).toHaveLength(0)
+      expect(taskTime - started).toBeLessThan(50)
+    } finally {
+      await scene.close()
+    }
+  },
+)
+
+test('fallback readiness only checks current geometry affecting the rebuilt rooms', async () => {
+  const scene = await mountedHouse([])
+  try {
+    const neighbour = 'wall_edit_0_1'
+    patchNode(neighbour, { wallType: 'railing', height: 1 })
+    useScene.getState().markDirty(neighbour)
+    expect(roomGeometryBusy(affectedRoomBounds(new Set(['wall_edit_0_0'])))).toBe(true)
+    expect(roomGeometryBusy(affectedRoomBounds(new Set(['wall_edit_1_0'])))).toBe(false)
+    useScene.setState({ dirtyNodes: new Set() })
+    expect(roomGeometryBusy(affectedRoomBounds(new Set(['wall_edit_0_0'])))).toBe(false)
+  } finally {
+    await scene.close()
+  }
+})
+
+test.each(['ceiling', 'slab'] as const)(
+  'frame-one %s completion preserves fallback miter waits before WallSystem runs',
+  async (cover) => {
+    const scene = await mountedHouse([
+      CeilingSystem,
+      GeometrySystem,
+      WindowSystem,
+      DoorSystem,
+      WallSystem,
+    ])
+    const edited = 'wall_edit_0_0'
+    const neighbour = 'wall_edit_0_1'
+    let pending: ReturnType<typeof spyOn> | undefined
+    const notices: { id: string; adjacent: number; neighbourDirty: boolean }[] = []
+    const stop = subscribeNodeGeometryRebuilds((id) =>
+      notices.push({
+        id,
+        adjacent: pendingAdjacentByLevel.size,
+        neighbourDirty: useScene.getState().dirtyNodes.has(neighbour),
+      }),
+    )
+    try {
+      await act(async () => useViewer.setState({ textures: false }))
+      const coverId = cover === 'slab' ? addTestSlab(scene) : 'ceiling_edit_0'
+      patchNode(neighbour, { wallType: 'railing', height: 1 })
+      useScene.getState().markDirty(neighbour)
+      useScene.getState().markDirty(coverId as never)
+      await scene.renderer.advanceFrames(30, 0.016)
+      const before = scene.inputs.length
+      const read = workers.readWorkerGeometry
+      const held = new Set([edited, neighbour])
+      pending = spyOn(workers, 'readWorkerGeometry').mockImplementation((id, key, input) =>
+        held.has(id) ? 'pending' : read(id, key, input),
+      )
+      const nodes = useScene.getState().nodes
+      useScene.setState({
+        nodes: {
+          ...nodes,
+          [edited]: { ...nodes[edited], thickness: 0.45 },
+          [coverId]: {
+            ...nodes[coverId as never],
+            polygon: [
+              [0, 0],
+              [8.7, 0],
+              [8.7, 16],
+              [0, 16],
+            ],
+          },
+        },
+      } as never)
+      // One document edit flushes all producers before frame 1; no daylight task runs yet.
+      useScene.getState().markDirty(edited)
+      useScene.getState().markDirty(coverId as never)
+      notices.length = 0
+      await scene.renderFrames(1, 0.016)
+      expect(notices).toContainEqual({ id: coverId, adjacent: 0, neighbourDirty: false })
+      expect(pending.mock.calls.some((call) => call[0] === edited)).toBe(true)
+      drainTasks()
+      expect(scene.inputs).toHaveLength(before)
+      held.delete(edited)
+      await scene.renderFrames(1, 0.016)
+      drainTasks()
+      expect(pendingAdjacentByLevel.get('level_edit_0')?.has(neighbour)).toBe(true)
+      expect(scene.inputs).toHaveLength(before)
+      held.clear()
+      await scene.renderFrames(1, 0.016)
+      drainTasks()
+      expect(scene.inputs).toHaveLength(before + 1)
+      await scene.renderFrames(1, 0.016)
+      expect(scene.outputs).toHaveLength(before + 1)
+    } finally {
+      stop()
+      pending?.mockRestore()
+      await scene.close()
+    }
+  },
+)
+
+test.each(['door', 'window'] as const)(
+  'late scripted %s settlement after 2 s starts its own host-cut wait',
+  async (kind) => {
+    const scene = await mountedHouse([WindowSystem, DoorSystem, WallSystem])
+    let pending: ReturnType<typeof spyOn> | undefined
+    try {
+      await scene.renderer.advanceFrames(30, 0.016)
+      const id = `${kind}_edit_0`
+      const hostId = useScene.getState().nodes[id]!.parentId!
+      const levelId = useScene.getState().nodes[hostId]!.parentId!
+      const artifact = new Group()
+      artifact.userData.scriptedModel = true
+      artifact.userData.itemModelSettled = false
+      artifact.add(new Mesh(new BoxGeometry(1, 2, 0.1), new MeshBasicMaterial()))
+      scene.objects.get(id)!.add(artifact)
+      patchNode(id, {
+        source: {
+          kind: 'script',
+          script: 'b'.repeat(64),
+          artifact: 'a'.repeat(64),
+          manifest: coreSchemas.GeometryArtifactManifest.parse({
+            bounds: { min: [-0.5, -1, -0.1], max: [0.5, 1, 0.1] },
+            triangles: 12,
+          }),
+        },
+      })
+      useScene.getState().markDirty(id as never)
+      await scene.renderer.advanceFrames(10, 0.016)
+      taskTime += 2500
+      drainTasks()
+      await scene.renderFrames(1, 0.016)
+      const before = scene.inputs.length
+      expect(scene.outputs).toHaveLength(before)
+      const read = workers.readWorkerGeometry
+      pending = spyOn(workers, 'readWorkerGeometry').mockImplementation((id, key, input) =>
+        id === levelId ? 'pending' : read(id, key, input),
+      )
+      const glass = new Mesh(new BoxGeometry(0.8, 1.6, 0.05), new MeshBasicMaterial())
+      glass.userData.slotId = 'glass'
+      artifact.add(glass)
+      const portals = daylightRooms.portals.filter((portal) => portal.kind === 0).length
+      artifact.userData.itemModelSettled = true
+      await scene.renderFrames(1, 0.016)
+      expect(pending.mock.calls.some((call) => call[0] === levelId)).toBe(true)
+      expect(useScene.getState().dirtyNodes.has(hostId)).toBe(true)
+      drainTasks()
+      expect(scene.inputs).toHaveLength(before)
+      taskTime += 1900
+      drainTasks()
+      expect(scene.inputs).toHaveLength(before)
+      pending.mockRestore()
+      await scene.renderFrames(1, 0.016)
+      drainTasks()
+      expect(scene.inputs).toHaveLength(before + 1)
+      await scene.renderFrames(1, 0.016)
+      expect(scene.outputs).toHaveLength(before + 1)
+      expect(daylightRooms.portals.filter((portal) => portal.kind === 0)).toHaveLength(portals + 1)
+    } finally {
+      pending?.mockRestore()
+      await scene.close()
+    }
+  },
+)
+
+test('paint edits rebuild real producers without rebuilding daylight', async () => {
+  const scene = await mountedHouse([
+    CeilingSystem,
+    GeometrySystem,
+    WindowSystem,
+    DoorSystem,
+    WallSystem,
+  ])
+  const notices: { id: string; roomShape: boolean }[] = []
+  const stop = subscribeNodeGeometryRebuilds((id, roomShape) => notices.push({ id, roomShape }))
+  try {
+    await act(async () => useViewer.setState({ textures: false }))
+    const slab = addTestSlab(scene)
+    const hosted = new Group()
+    hosted.add(new Mesh(new BoxGeometry(), new MeshBasicMaterial()))
+    scene.objects.get(slab)!.add(hosted)
+    // Exercise mesh-backed openings as well as document-backed openings in the other room.
+    patchNode('door_edit_0', { doorCloser: true })
+    patchNode('window_edit_0', { dormerId: 'dormer_fixture' })
+    const ids = [
+      slab,
+      'ceiling_edit_0',
+      'door_edit_0',
+      'window_edit_0',
+      'door_edit_1',
+      'window_edit_1',
+    ]
+    for (const id of ids) useScene.getState().markDirty(id as never)
+    await scene.renderer.advanceFrames(30, 0.016)
+    const before = scene.inputs.length
+    notices.length = 0
+    for (const id of ids) {
+      patchNode(id, { material: { color: '#ff2200' }, slots: { surface: '#ff2200' } })
+      useScene.getState().markDirty(id as never)
+    }
+    await scene.renderer.advanceFrames(12, 0.016)
+    expect(new Set(notices.map(({ id }) => id))).toEqual(new Set(ids))
+    expect(scene.inputs).toHaveLength(before)
+    expect(scene.outputs).toHaveLength(before)
+    expect(notices.every(({ roomShape }) => !roomShape)).toBe(true)
+    expect(scene.objects.get(slab)!.children).toContain(hosted)
+    expect(queuedTasks()).toHaveLength(0)
+    // Appearance settings and geometry-key reuse must preserve the same contract.
+    notices.length = 0
+    await act(async () =>
+      useViewer.setState({ colorPreset: 'white', sceneTheme: 'night' } as never),
+    )
+    for (const id of ids) useScene.getState().markDirty(id as never)
+    await scene.renderer.advanceFrames(12, 0.016)
+    expect(notices.every(({ roomShape }) => !roomShape)).toBe(true)
+    expect(scene.inputs).toHaveLength(before)
+  } finally {
+    stop()
+    await scene.close()
+  }
+})
+
+test('unrelated notices recheck readiness without satisfying a dirty cover', async () => {
+  const scene = await mountedHouse([])
+  try {
+    await scene.renderer.advanceFrames(12, 0.016)
+    patchNode('ceiling_edit_0', { height: 3.5 })
+    useScene.getState().markDirty('ceiling_edit_0')
+    await scene.renderFrames(2, 0.016)
+    drainTasks()
+    taskTime += 1900
+    notifyNodeGeometryRebuilt('ceiling_edit_1', false)
+    drainTasks()
+    expect(scene.inputs).toHaveLength(1)
+    useScene.getState().clearDirty('ceiling_edit_0')
+    notifyNodeGeometryRebuilt('ceiling_edit_1', false)
+    drainTasks()
+    expect(scene.inputs).toHaveLength(2)
+  } finally {
+    await scene.close()
+  }
+})
+
+test.each(['notification', 'cap'] as const)(
+  'a finished snapshot is cancelled before a cover resumes via %s',
+  async (resume) => {
+    const scene = await mountedHouse([])
+    try {
+      await scene.renderer.advanceFrames(12, 0.016)
+      patchNode('wall_edit_0_0', { height: 3.5 })
+      await scene.renderFrames(2, 0.016)
+      drainTasks()
+      const staged = scene.jobs.at(-1)!
+      const commit = spyOn(staged, 'commit')
+      const cancel = spyOn(staged, 'cancel')
+      useScene.getState().markDirty('ceiling_edit_0')
+      await scene.renderFrames(1, 0.016)
+      expect(cancel).toHaveBeenCalledTimes(1)
+      expect(commit).not.toHaveBeenCalled()
+      scene.objects.get('ceiling_edit_0')!.position.y += 1
+      useScene.getState().clearDirty('ceiling_edit_0')
+      if (resume === 'notification') notifyNodeGeometryRebuilt('ceiling_edit_0', false)
+      else taskTime += 2000
+      drainTasks()
+      await scene.renderFrames(1, 0.016)
+      expect(commit).not.toHaveBeenCalled()
+      expect(scene.outputs).toHaveLength(2)
+      expect(scene.inputs.at(-1)!.covers[0].max.y).toBeGreaterThan(4)
+    } finally {
+      await scene.close()
+    }
+  },
+)
+
+test.each(['idle', 'building', 'finished'] as const)(
+  'dependency-driven slab reshaping restarts a %s daylight snapshot',
+  async (stage) => {
+    const scene = await mountedHouse([GeometrySystem])
+    const notices: boolean[] = []
+    let hold: ReturnType<typeof spyOn> | undefined
+    let stop = () => {}
+    try {
+      const id = addTestSlab(scene)
+      patchNode(id, { elevation: 0.05, thickness: 0.05, autoFromWalls: true })
+      useScene.getState().markDirty(id)
+      await scene.renderer.advanceFrames(30, 0.016)
+      const slab = useScene.getState().nodes[id]!
+      const object = scene.objects.get(id)!
+      const beforeBounds = new Box3().setFromObject(object)
+      // The wall changes first; the unchanged slab's dependent rebuild arrives later.
+      patchNode('wall_edit_0_0', { thickness: 0.6 })
+      await scene.renderFrames(2, 0.016)
+      if (stage === 'building') {
+        runTask()
+        hold = spyOn(scene.jobs.at(-1)!, 'advance').mockReturnValue(false)
+      } else {
+        drainTasks()
+        if (stage === 'idle') await scene.renderFrames(1, 0.016)
+      }
+      const stale = stage === 'idle' ? undefined : scene.jobs.at(-1)!
+      const staleCommit = stale ? spyOn(stale, 'commit') : undefined
+      const before = scene.inputs.length
+      stop = subscribeNodeGeometryRebuilds((nodeId, shape) => {
+        if (nodeId === id) notices.push(shape)
+      })
+      useScene.getState().markDirty(id)
+      await scene.renderFrames(1, 0.016)
+      expect(useScene.getState().nodes[id]).toBe(slab)
+      expect(new Box3().setFromObject(object).min.z).toBeLessThan(beforeBounds.min.z - 0.1)
+      expect(notices).toEqual([true])
+      hold?.mockRestore()
+      drainTasks()
+      expect(scene.inputs).toHaveLength(before + 1)
+      await scene.renderFrames(1, 0.016)
+      expect(staleCommit?.mock.calls.length ?? 0).toBe(0)
+      expect(scene.inputs.at(-1)!.covers.some((box: Box3) => box.min.z < -0.25)).toBe(true)
+    } finally {
+      hold?.mockRestore()
+      stop()
+      await scene.close()
+    }
+  },
+)
+
+test.each(['door', 'window'] as const)(
+  'an unchanged fallback %s reports one shape notice after its host frame changes',
+  async (kind) => {
+    const scene = await mountedHouse([WindowSystem, DoorSystem, WallSystem])
+    const id = `${kind}_edit_0`
+    const notices: { shape: boolean; openingDirty: boolean; hostDirty: boolean }[] = []
+    let stop = () => {}
+    try {
+      patchNode(id, kind === 'door' ? { doorCloser: true } : { dormerId: 'dormer_fixture' })
+      await scene.renderer.advanceFrames(30, 0.016)
+      const opening = useScene.getState().nodes[id]!
+      const host = opening.parentId!
+      stop = subscribeNodeGeometryRebuilds((nodeId, shape) => {
+        if (nodeId === id)
+          notices.push({
+            shape,
+            openingDirty: useScene.getState().dirtyNodes.has(id as never),
+            hostDirty: useScene.getState().dirtyNodes.has(host),
+          })
+      })
+      patchNode(host, { thickness: 0.6 })
+      useScene.getState().markDirty(host)
+      await scene.renderFrames(1, 0.016)
+      await scene.renderFrames(1, 0.016)
+      expect(useScene.getState().nodes[id]).toBe(opening)
+      expect(notices).toEqual([{ shape: true, openingDirty: false, hostDirty: true }])
+      drainTasks()
+      await scene.renderFrames(1, 0.016)
+    } finally {
+      stop()
+      await scene.close()
+    }
+  },
+)
+
+test.each(['doorCloser', 'garage-rollup'] as const)(
+  'a wall move carries its %s opening after the wall worker settles',
+  async (variant) => {
+    const scene = await mountedHouse([WindowSystem, DoorSystem, WallSystem])
+    let pending: ReturnType<typeof spyOn> | undefined
+    try {
+      const id = 'door_edit_0'
+      const host = 'wall_edit_0_2'
+      patchNode(id, variant === 'doorCloser' ? { doorCloser: true } : { doorType: variant })
+      useScene.getState().markDirty(id)
+      await scene.renderer.advanceFrames(30, 0.016)
+      const before = scene.inputs.length
+      const oldBox = scene.inputs.at(-1)!.openings[1].clone() as Box3
+      const read = workers.readWorkerGeometry
+      pending = spyOn(workers, 'readWorkerGeometry').mockImplementation((id, key, input) =>
+        id === host ? 'pending' : read(id, key, input),
+      )
+      const wall = useScene.getState().nodes[host] as coreSchemas.WallNode
+      patchNode(host, {
+        start: [wall.start[0] + 1, wall.start[1]],
+        end: [wall.end[0] + 1, wall.end[1]],
+      })
+      useScene.getState().markDirty(host)
+      await scene.renderFrames(2, 0.016)
+      drainTasks()
+      expect(pending.mock.calls.some((call) => call[0] === host)).toBe(true)
+      expect(scene.inputs).toHaveLength(before)
+      // Even a capped snapshot must be repaired by the wall notice alone: moving the
+      // host leaves the opening's own local frame and static geometry unchanged.
+      taskTime += 2000
+      drainTasks()
+      await scene.renderFrames(1, 0.016)
+      expect(scene.outputs).toHaveLength(before + 1)
+      pending.mockRestore()
+      await scene.renderFrames(1, 0.016)
+      drainTasks()
+      await scene.renderFrames(1, 0.016)
+      expect(scene.outputs).toHaveLength(before + 2)
+      const moved = scene.inputs.at(-1)!.openings[1] as Box3
+      expect(moved.min.x - oldBox.min.x).toBeCloseTo(1, 3)
+      expect(moved.max.x - oldBox.max.x).toBeCloseTo(1, 3)
+      expect(scene.snapshots.at(-1).documentWalls.some((wall: any) => wall.id === host)).toBe(false)
+    } finally {
+      pending?.mockRestore()
+      await scene.close()
+    }
+  },
+)
+
+for (const wallKind of ['skirting', 'curved'] as const) {
+  test.each(['door', 'window'] as const)(
+    `an ordinary %s edit on a ${wallKind} wall waits for the opening and cutout workers`,
+    async (kind) => {
+      const scene = await mountedHouse([WindowSystem, DoorSystem, WallSystem])
+      let pending: ReturnType<typeof spyOn> | undefined
+      try {
+        const id = `${kind}_edit_0`
+        const host = kind === 'door' ? 'wall_edit_0_2' : 'wall_edit_0_0'
+        patchNode(
+          host,
+          wallKind === 'curved'
+            ? { curveOffset: 0.7 }
+            : { skirting: { enabled: true, height: 0.12, thickness: 0.02 } },
+        )
+        useScene.getState().markDirty(host)
+        useScene.getState().markDirty(id as never)
+        await scene.renderer.advanceFrames(30, 0.016)
+        const before = scene.inputs.length
+        const read = workers.readWorkerGeometry
+        const held = new Set([id, host])
+        pending = spyOn(workers, 'readWorkerGeometry').mockImplementation((id, key, input) =>
+          held.has(id) ? 'pending' : read(id, key, input),
+        )
+        patchNode(id, { width: 2.1 })
+        useScene.getState().markDirty(id as never)
+        await scene.renderFrames(2, 0.016)
+        drainTasks()
+        expect(pending.mock.calls.some((call) => call[0] === id)).toBe(true)
+        expect(useScene.getState().dirtyNodes.has(host)).toBe(false)
+        expect(scene.inputs).toHaveLength(before)
+        held.delete(id)
+        await scene.renderFrames(2, 0.016)
+        drainTasks()
+        expect(useScene.getState().dirtyNodes.has(host)).toBe(true)
+        expect(scene.inputs).toHaveLength(before)
+        held.clear()
+        await scene.renderFrames(1, 0.016)
+        drainTasks()
+        await scene.renderFrames(1, 0.016)
+        expect(scene.outputs).toHaveLength(before + 1)
+        const actual = scene.inputs.at(-1)!.openings[kind === 'door' ? 1 : 0] as Box3
+        const expected = new Box3().setFromObject(scene.objects.get(id)!)
+        expect(actual.min.distanceTo(expected.min)).toBeLessThanOrEqual(0.001)
+        expect(actual.max.distanceTo(expected.max)).toBeLessThanOrEqual(0.001)
+      } finally {
+        pending?.mockRestore()
+        await scene.close()
+      }
+    },
+  )
+}
+
+test('idle readiness reads no walls at either 50 or 5000 clean walls', () => {
+  const state = useScene.getState()
+  for (const count of [50, 5000]) {
+    const level = coreSchemas.LevelNode.parse({ id: 'level_idle' })
+    const walls = Array.from({ length: count }, (_, index) =>
+      coreSchemas.WallNode.parse({
+        id: `wall_idle_${index}`,
+        parentId: level.id,
+        start: [index, 0],
+        end: [index, 5],
+        skirting: { enabled: true },
+      }),
+    )
+    let reads = 0
+    const nodes = new Proxy(Object.fromEntries([level, ...walls].map((node) => [node.id, node])), {
+      get(target, key, receiver) {
+        reads++
+        return Reflect.get(target, key, receiver)
+      },
+    })
+    const getState = spyOn(useScene, 'getState').mockReturnValue({
+      ...state,
+      nodes,
+      dirtyNodes: new Set(),
+    })
+    const bounds = spyOn(Box3.prototype, 'setFromObject')
+    try {
+      for (let tick = 0; tick < 10; tick++) expect(roomGeometryBusy()).toBe(false)
+      expect(reads).toBe(0)
+      expect(bounds).not.toHaveBeenCalled()
+    } finally {
+      getState.mockRestore()
+      bounds.mockRestore()
+    }
   }
 })
