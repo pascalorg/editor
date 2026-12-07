@@ -52,16 +52,15 @@ export const usePaintIsolation = create<PaintIsolationState>((set) => ({
  * and wait for the next pick. Kept, the viewer would isolate a node that no
  * longer exists, which hides everything.
  */
-export function releaseMissingPaintIsolationTarget(
-  nodes: Record<string, AnyNode> = useScene.getState().nodes,
-): void {
+export function releaseMissingPaintIsolationTarget(): void {
   const { targetId } = usePaintIsolation.getState()
-  if (targetId !== null && !nodes[targetId]) usePaintIsolation.getState().setTarget(null)
+  // One indexed lookup: reading `nodes` here would enumerate the scene on every write.
+  if (targetId !== null && !useScene.document.get(targetId)) {
+    usePaintIsolation.getState().setTarget(null)
+  }
 }
 
-useScene.subscribe((state, previous) => {
-  if (state.nodes !== previous.nodes) releaseMissingPaintIsolationTarget(state.nodes)
-})
+useScene.subscribe(() => releaseMissingPaintIsolationTarget())
 
 /** Back to regular painting with nothing isolated, as a new project starts. */
 export function resetPaintIsolation(): void {
