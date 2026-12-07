@@ -331,8 +331,9 @@ describe('floor region draft', () => {
     zoneIds: [zone.id],
     elevation: roomFloorElevation(useScene.getState().nodes, zone.id),
   })
-  const isolate = (slab: { id: string }) => {
+  const isolate = (slab: { id: string; [field: string]: unknown }) => {
     useScene.setState((state) => ({ nodes: { ...state.nodes, [slab.id]: slab as never } }))
+    clearSceneHistory()
     usePaintIsolation.setState({ enabled: true, targetId: slab.id as AnyNodeId })
   }
   const drag = (from: [number, number], to: [number, number]) => {
