@@ -1,4 +1,7 @@
-import { type CompiledTranslationMessages, registerCompiledMessages } from '@pascal-app/core'
+// The i18n entry, not the `@pascal-app/core` barrel: hosts import this module from server code
+// (a root layout loading a catalog), and the barrel re-exports core's 'use client' modules, which
+// a Next server import turns into client references shipped with every page.
+import { type CompiledTranslationMessages, registerCompiledMessages } from '@pascal-app/core/i18n'
 
 export const BUNDLED_LOCALES = ['en', 'zh-CN', 'fr', 'es', 'ja', 'it', 'ru'] as const
 export type BundledLocale = (typeof BUNDLED_LOCALES)[number]
