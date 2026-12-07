@@ -9,7 +9,6 @@ import {
   useLiveNodeOverrides,
   useLiveTransforms,
   useScene,
-  usesDocumentRoomGeometry,
 } from '@pascal-app/core'
 import { useFrame, useThree } from '@react-three/fiber'
 import { useCallback, useEffect, useRef } from 'react'
@@ -23,6 +22,7 @@ import {
 } from 'three'
 import { traverseCompiled } from '../../engine/compiler/stand-in'
 import { scheduleDaylightTask } from '../../lib/daylight/build-task'
+import { usesDocumentRoomGeometry } from '../../lib/daylight/document-walls'
 import {
   flagRoomGlass,
   observeRoomContainers,
@@ -115,6 +115,7 @@ export function useDaylightRooms() {
     refresh: true,
     emittersDirty: true,
     lampKey: lampGeometryKey(),
+    documentWallIds: new Set<string>(),
     moving: false,
     movingIds: new Set<string>(),
   })
@@ -240,7 +241,16 @@ export function useDaylightRooms() {
       const documentGeometry =
         (node?.type === 'wall' || node?.type === 'door' || node?.type === 'window') &&
         usesDocumentRoomGeometry(node, nodes)
-      if (!documentGeometry && roomShape && node && ROOM_TYPES.has(node.type)) {
+      // A removed cutter can switch a previously sampled mesh wall back to document inputs.
+      const wasDocumentGeometry = s.documentWallIds.has(
+        node?.type === 'wall' ? id : (node?.parentId ?? ''),
+      )
+      if (
+        !(documentGeometry && wasDocumentGeometry) &&
+        roomShape &&
+        node &&
+        ROOM_TYPES.has(node.type)
+      ) {
         const ids = [id]
         if ((node.type === 'door' || node.type === 'window') && node.parentId)
           ids.push(node.parentId)
@@ -464,6 +474,7 @@ export function useDaylightRooms() {
             : s.bakedRoot
               ? bakedRoomScene(s.bakedRoot, lampDefault)
               : null
+          s.documentWallIds = new Set(input?.documentWalls?.map((wall) => wall.id))
           s.building = { live: s.live, levelObjects: [...s.levelObjects] }
           daylightRooms.map.textureLimit = textureLimit(gl)
           s.job = Object.assign(

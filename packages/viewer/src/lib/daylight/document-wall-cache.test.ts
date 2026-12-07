@@ -1,19 +1,24 @@
 // @ts-expect-error — Bun is the test runner, not a production dependency.
-import { expect, test } from 'bun:test'
+import { expect, spyOn, test } from 'bun:test'
 import {
   BuildingNode,
   CeilingNode,
   DoorNode,
   getWallTop,
+  ItemNode,
   LevelNode,
   roomWallInputs,
   SceneDocument,
+  SeparatorNode,
   SlabNode,
+  sceneRegistry,
+  useScene,
   WallNode,
   wallSupportForNodes,
   ZoneNode,
 } from '@pascal-app/core'
-import { Box3, Vector3 } from 'three'
+import { Box3, Group, Mesh, Vector3 } from 'three'
+import { notifyWallRebuilt } from '../../systems/wall/wall-rebuild-notifications'
 import { DocumentWallCache } from './document-wall-cache'
 import { DocumentWallGrid, documentWallFootprints } from './document-walls'
 
@@ -258,3 +263,180 @@ test.each(['wall', 'zone', 'ceiling'] as const)(
     }
   },
 )
+
+test('an opening edit does not recompute slab support on an unaffected level', () => {
+  const levels = [0, 1].map((level) => LevelNode.parse({ id: `level_support_${level}`, level }))
+  let supportReads = 0
+  const walls = levels.map((level, index) =>
+    WallNode.parse({ id: `wall_support_${index}`, parentId: level.id, start: [0, 0], end: [4, 0] }),
+  )
+  Object.defineProperty(walls[1], 'supportOffset', {
+    enumerable: false,
+    get: () => {
+      supportReads++
+      return 0
+    },
+  })
+  const door = DoorNode.parse({
+    id: 'door_support',
+    parentId: walls[0]!.id,
+    position: [2, 1, 0],
+    height: 2,
+    width: 1,
+  })
+  walls[0]!.children = [door.id]
+  const nodes = Object.fromEntries([...levels, ...walls, door].map((node) => [node.id, node]))
+  const cache = new DocumentWallCache()
+  const ids = levels.map((level) => level.id)
+  const before = cache.read(nodes, ids)
+  supportReads = 0
+  const after = cache.read({ ...nodes, [door.id]: { ...door, width: 1.5 } }, ids)
+  expect(after[0]!.openings[0]!.t0).toBe(0.3125)
+  expect(after[1]).toBe(before[1])
+  expect(supportReads).toBe(0)
+})
+
+test('separator moves update face bases in both caches without rewriting room zones', () => {
+  const document = new SceneDocument()
+  const meta = { origin: 'local', history: 'record' } as const
+  const level = LevelNode.parse({ id: 'level_separator' })
+  const ring = [
+    [0, 0],
+    [8, 0],
+    [8, 6],
+    [0, 6],
+  ] as [number, number][]
+  const walls = ring.map((start, index) =>
+    WallNode.parse({
+      id: `wall_separator_${index}`,
+      parentId: level.id,
+      start,
+      end: ring[(index + 1) % ring.length],
+      height: 3,
+    }),
+  )
+  const separator = SeparatorNode.parse({
+    id: 'separator_bases',
+    parentId: level.id,
+    start: [4, 0],
+    end: [4, 6],
+  })
+  const zones = [0, 4].map((x, index) =>
+    ZoneNode.parse({
+      id: `zone_separator_${index}`,
+      parentId: level.id,
+      name: 'Room',
+      spaceRole: 'room',
+      floor: { elevation: index === 0 ? 0.35 : 0.7 },
+      polygon: [
+        [x, 0],
+        [x + 4, 0],
+        [x + 4, 6],
+        [x, 6],
+      ],
+    }),
+  )
+  const slab = SlabNode.parse({
+    id: 'slab_separator',
+    parentId: level.id,
+    plateRole: 'base',
+    boundary: 'auto',
+    zoneIds: zones.map((zone) => zone.id),
+    elevation: 0.7,
+    thickness: 0.1,
+    polygon: [
+      [-0.1, -0.1],
+      [8.1, -0.1],
+      [8.1, 6.1],
+      [-0.1, 6.1],
+    ],
+  })
+  document.transact(meta, (tx) =>
+    tx.createNodes([level, ...walls, separator, ...zones, slab].map((node) => ({ node }))),
+  )
+  const cache = new DocumentWallCache()
+  const before = cache
+    .read(document.view().nodes, [level.id])
+    .find((wall) => wall.id === walls[0]!.id)!
+  const coreBefore = roomWallInputs(document.view().nodes, level.id)
+  const zoneBefore = document.view().nodes[zones[0]!.id]
+  document.transact(meta, (tx) => tx.updateNode(separator.id, { start: [3, 0], end: [3, 6] }))
+  const nodes = document.view().nodes
+  expect(nodes[zones[0]!.id]).toBe(zoneBefore)
+  const support = wallSupportForNodes(nodes[walls[0]!.id] as WallNode, nodes)
+  expect(support.faceBottom.a.some((span) => span.end === 3 / 8)).toBe(true)
+  const coreAfter = roomWallInputs(nodes, level.id)
+  expect(coreAfter).not.toBe(coreBefore)
+  expect(coreAfter.find((wall) => wall.id === walls[0]!.id)!.baseSpans).not.toEqual(
+    before.baseSpans,
+  )
+  const after = cache.read(nodes, [level.id]).find((wall) => wall.id === walls[0]!.id)!
+  expect(after).not.toBe(before)
+  expect(after.baseSpans).toEqual(coreAfter.find((wall) => wall.id === after.id)!.baseSpans)
+  expect(after.bodySections).not.toEqual(before.bodySections)
+})
+
+test('cached levels inspect each item root once and refresh changed cutter artifacts', () => {
+  const level = LevelNode.parse({ id: 'level_item_cache' })
+  const wall = WallNode.parse({
+    id: 'wall_item_cache',
+    parentId: level.id,
+    start: [0, 0],
+    end: [4, 0],
+    children: ['item_cached'],
+  })
+  const item = ItemNode.parse({
+    id: 'item_cached',
+    parentId: wall.id,
+    asset: {
+      id: 'art',
+      name: 'Art',
+      category: 'art',
+      thumbnail: '',
+      src: '/art.glb',
+    },
+  })
+  const nodes = Object.fromEntries([level, wall, item].map((node) => [node.id, node]))
+  const root = new Group()
+  const model = new Group()
+  const mesh = new Mesh()
+  model.add(mesh)
+  root.add(model)
+  sceneRegistry.nodes.set(item.id, root)
+  const traverse = spyOn(root, 'traverse')
+  const previous = useScene.getState()
+  useScene.setState({ nodes })
+  try {
+    const cache = new DocumentWallCache()
+    expect(cache.read(nodes, [level.id])).toHaveLength(1)
+    for (const ignored of [1, 2, 3]) {
+      expect(
+        cache.read({ ...nodes, ignored: LevelNode.parse({ id: `level_ignored_${ignored}` }) }, [
+          level.id,
+        ]),
+      ).toHaveLength(1)
+    }
+    expect(traverse).toHaveBeenCalledTimes(1)
+    // A producer can replace nested content without replacing the registered item root.
+    mesh.userData.name = 'cut:wall'
+    notifyWallRebuilt(wall.id)
+    expect(cache.read(nodes, [level.id])).toHaveLength(0)
+    expect(traverse).toHaveBeenCalledTimes(2)
+    expect(cache.read(nodes, [level.id])).toHaveLength(0)
+    expect(traverse).toHaveBeenCalledTimes(2)
+    model.remove(mesh)
+    notifyWallRebuilt(wall.id)
+    expect(cache.read(nodes, [level.id])).toHaveLength(1)
+    expect(traverse).toHaveBeenCalledTimes(3)
+    const replacement = new Group().add(Object.assign(new Mesh(), { name: 'cutout' }))
+    sceneRegistry.nodes.set(item.id, replacement)
+    expect(cache.read(nodes, [level.id])).toHaveLength(0)
+    sceneRegistry.nodes.delete(item.id)
+    expect(cache.read(nodes, [level.id])).toHaveLength(1)
+  } finally {
+    traverse.mockRestore()
+    sceneRegistry.nodes.delete(item.id)
+    useScene.setState(previous)
+    mesh.geometry.dispose()
+  }
+})

@@ -342,7 +342,7 @@ export function daylightParity(document: RoomSceneInput, mesh: RoomSceneInput) {
     }
     assert(doorError <= 0.001, `Door box error ${doorError}`)
     assert(portalError <= 0.001, `Portal error ${portalError}`)
-    assert(result.agreement >= 0.999, `Cell agreement ${JSON.stringify(result)}`)
+    assert.equal(result.agreement, 1, `Cell agreement ${JSON.stringify(result)}`)
     assert.equal(nonEdge, 0, 'Non-edge disagreements')
     return result
   } finally {

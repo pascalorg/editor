@@ -2151,3 +2151,98 @@ test('idle readiness reads no walls at either 50 or 5000 clean walls', () => {
     }
   }
 })
+
+test.each([
+  'catalog delete',
+  'catalog swap',
+  'catalog uncut',
+  'script delete',
+  'script swap',
+  'script uncut',
+])('%s rebuilds daylight when the wall returns to document geometry', async (edit) => {
+  const scene = await mountedHouse([WindowSystem, DoorSystem, WallSystem])
+  try {
+    await scene.renderer.advanceFrames(30, 0.016)
+    const wallId = 'wall_edit_0_3'
+    const item = coreSchemas.ItemNode.parse({
+      id: 'item_wall_cutter',
+      parentId: wallId,
+      position: [8, 1, 0],
+      asset: {
+        id: 'cutter',
+        name: 'Cutter',
+        category: 'fixture',
+        thumbnail: '',
+        src: '/cutter.glb',
+        attachTo: 'wall',
+      },
+      source: edit.startsWith('script')
+        ? {
+            kind: 'script',
+            script: 'b'.repeat(64),
+            artifact: 'a'.repeat(64),
+            manifest: coreSchemas.GeometryArtifactManifest.parse({
+              bounds: { min: [-0.5, -1, -0.2], max: [0.5, 1, 0.2] },
+              triangles: 12,
+              cutout: true,
+              cutters: [],
+            }),
+          }
+        : undefined,
+    })
+    const root = new Group()
+    root.position.fromArray(item.position)
+    const cutter = new Mesh(new BoxGeometry(1, 2, 0.4), new MeshBasicMaterial())
+    cutter.name = 'cutout'
+    cutter.visible = false
+    root.add(cutter)
+    scene.objects.get(wallId)!.add(root)
+    scene.objects.set(item.id, root)
+    sceneRegistry.nodes.set(item.id, root)
+    sceneRegistry.byType.item!.add(item.id)
+    const nodes = useScene.getState().nodes
+    const wall = nodes[wallId] as coreSchemas.WallNode
+    useScene.setState({
+      nodes: {
+        ...nodes,
+        [item.id]: item,
+        [wallId]: { ...wall, children: [...wall.children, item.id] },
+      },
+    } as never)
+    useScene.getState().markDirty(wallId)
+    await scene.renderer.advanceFrames(30, 0.016)
+    const before = scene.outputs.length
+    const cut = scene.outputs.at(-1)
+    if (edit.endsWith('delete')) {
+      useScene.getState().deleteNodes([item.id])
+      root.removeFromParent()
+      sceneRegistry.nodes.delete(item.id)
+      sceneRegistry.byType.item!.delete(item.id)
+    } else {
+      if (edit.endsWith('swap')) root.remove(cutter)
+      else cutter.name = 'decoration'
+      patchNode(
+        item.id,
+        item.source
+          ? {
+              source: {
+                ...item.source,
+                artifact: 'c'.repeat(64),
+                manifest: { ...item.source.manifest, cutout: false },
+              },
+            }
+          : { asset: { ...item.asset, src: '/decoration.glb' } },
+      )
+    }
+    useScene.getState().markDirty(wallId)
+    const started = taskTime
+    await scene.renderFrames(3, 0.016)
+    drainTasks()
+    await scene.renderFrames(1, 0.016)
+    expect(scene.outputs).toHaveLength(before + 1)
+    expect(scene.outputs.at(-1)).not.toEqual(cut)
+    expect(taskTime - started).toBeLessThan(50)
+  } finally {
+    await scene.close()
+  }
+})

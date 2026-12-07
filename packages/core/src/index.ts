@@ -576,6 +576,7 @@ export {
   openingInteriorFace,
   resolveOpeningCasingHost,
 } from './lib/opening-casing'
+export { getOpeningCutoutBottomPadding, hasFlatOpeningCutoutBottom } from './lib/opening-cutout'
 export { openingExteriorFace } from './lib/opening-exterior-face'
 export {
   getOpeningFloorDatum,
@@ -1008,6 +1009,7 @@ export {
   wallFaceScriptRecord,
   wallFaceScriptSkirtingGap,
 } from './lib/wall-face-script'
+export { wallGeometryHeights } from './lib/wall-geometry-heights'
 export * from './lib/window-interaction'
 export { ZONE_COLOR_PALETTE, zoneColorForSeed } from './lib/zone-colors'
 export {

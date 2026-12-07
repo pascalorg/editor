@@ -6,7 +6,7 @@ import {
   getLevelElevations,
   roomWallInputs,
 } from '@pascal-app/core'
-import type { DocumentRoomWall } from './document-walls'
+import { type DocumentRoomWall, hasWallItemCutters } from './document-walls'
 
 /** Retain unaffected levels across document revisions, including edits outside room geometry. */
 export class DocumentWallCache {
@@ -23,7 +23,11 @@ export class DocumentWallCache {
             this.levels.clear()
             break
           }
-          if (['building', 'level', 'slab', 'wall', 'zone', 'ceiling'].includes(node.type)) {
+          if (
+            ['building', 'level', 'slab', 'wall', 'zone', 'ceiling', 'separator'].includes(
+              node.type,
+            )
+          ) {
             const elevations = getLevelElevations(source as Record<AnyNodeId, AnyNode>)
             if (node.type === 'building') {
               for (const id of this.levels.keys())
@@ -68,7 +72,8 @@ export class DocumentWallCache {
         }
         this.levels.set(id, cached)
       }
-      return cached.walls
+      // Artifact arrival/removal need not edit the document or invalidate the level cache.
+      return cached.walls.filter((input) => !hasWallItemCutters(input.wall, nodes))
     })
   }
 }

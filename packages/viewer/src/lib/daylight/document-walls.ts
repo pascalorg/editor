@@ -1,9 +1,97 @@
-import { type RoomWallInput, roomWallStation } from '@pascal-app/core'
-import { type Box3, type Raycaster, ShapeUtils, Vector2, Vector3 } from 'three'
+import {
+  type AnyNode,
+  type DoorNode,
+  usesDocumentRoomGeometry as documentRoomGeometrySupported,
+  type ItemNode,
+  type RoomWallInput,
+  resolveCutterHost,
+  roomWallStation,
+  sceneRegistry,
+  useScene,
+  type WallNode,
+  type WindowNode,
+} from '@pascal-app/core'
+import { type Box3, type Object3D, type Raycaster, ShapeUtils, Vector2, Vector3 } from 'three'
+import { subscribeRoomGeometryInvalidations } from '../../systems/geometry/geometry-rebuild-notifications'
+import { subscribeWallRebuilds } from '../../systems/wall/wall-rebuild-notifications'
 import type { MapWalls } from './room-map'
 
 export type DocumentRoomWall = RoomWallInput & { levelIndex: number }
 const footprints = new Map<string, { revision: string; value: MapWalls[] }>()
+
+const itemCutters = new WeakMap<
+  Object3D,
+  {
+    item: ItemNode
+    children: Object3D[]
+    settled: unknown
+    names: string[]
+  }
+>()
+
+// Asset swaps can retain the registered root. Producer notices invalidate only
+// the affected host's items, including in-place edits to nested cutter names.
+function invalidateWallItems(id: string) {
+  const node = useScene.document.view().nodes[id]
+  for (const child of node?.type === 'wall' ? (node.children ?? []) : [id]) {
+    const root = sceneRegistry.nodes.get(child)
+    if (root) itemCutters.delete(root)
+  }
+}
+subscribeWallRebuilds(invalidateWallItems)
+subscribeRoomGeometryInvalidations(invalidateWallItems)
+
+/** Catalog GLBs can carry cutters without a document manifest. Inspect names, never geometry. */
+export function usesDocumentRoomGeometry(
+  node: WallNode | DoorNode | WindowNode,
+  nodes: Readonly<Record<string, AnyNode>>,
+): boolean {
+  return documentRoomGeometrySupported(node, nodes, (item, wall) => itemCutsWall(item, wall, nodes))
+}
+
+function itemCutsWall(
+  item: ItemNode,
+  wall: WallNode,
+  nodes: Readonly<Record<string, AnyNode>>,
+): boolean {
+  const root = sceneRegistry.nodes.get(item.id)
+  if (!root) return false
+  let cached = itemCutters.get(root)
+  if (
+    !cached ||
+    cached.item !== item ||
+    cached.settled !== root.userData.itemModelSettled ||
+    cached.children.length !== root.children.length ||
+    cached.children.some((child, index) => child !== root.children[index])
+  ) {
+    const names = new Set<string>()
+    root.traverse((object) => {
+      if ((object as Object3D & { isMesh?: boolean }).isMesh) {
+        const name = typeof object.userData.name === 'string' ? object.userData.name : object.name
+        if (name === 'cutout' || name === 'cut:wall') names.add(name)
+      }
+    })
+    cached = {
+      item,
+      children: [...root.children],
+      settled: root.userData.itemModelSettled,
+      names: [...names],
+    }
+    itemCutters.set(root, cached)
+  }
+  return cached.names.some((name) => resolveCutterHost(item, name, nodes)?.id === wall.id)
+}
+
+/** Cached document walls have already passed the support and manifest checks. */
+export function hasWallItemCutters(
+  wall: WallNode,
+  nodes: Readonly<Record<string, AnyNode>>,
+): boolean {
+  return (wall.children ?? []).some((id) => {
+    const child = nodes[id]
+    return child?.type === 'item' && itemCutsWall(child, wall, nodes)
+  })
+}
 
 export function documentWallFootprints(walls: DocumentRoomWall[]): MapWalls[] {
   return walls.flatMap((wall) => {
@@ -35,8 +123,9 @@ export function documentWallBlocks(
   const point = new Vector3()
   for (const wall of walls) {
     if (origin.y < wall.bottom || origin.y > Math.max(...wall.top)) continue
+    const body = wall.bodySections.find((section) => section.bottom <= origin.y)?.footprints ?? []
     const sections = [
-      ...wall.mapFootprints.map((footprint) => ({ footprint, opening: undefined })),
+      ...body.map((footprint) => ({ footprint, opening: undefined })),
       ...wall.openings
         .filter((opening) => opening.sill <= origin.y && origin.y <= opening.head)
         .map((opening) => ({ footprint: opening.band, opening })),
@@ -59,17 +148,8 @@ export function documentWallBlocks(
         const along = (ax * direction.z - az * direction.x) / cross
         if (distance < ray.near || distance > ray.far || along < 0 || along > 1) continue
         point.copy(origin).addScaledVector(direction, distance)
-        if (cut && !insideFootprint(point.x, point.z, wall.footprint)) continue
+        if (cut && !body.some((footprint) => insideFootprint(point.x, point.z, footprint))) continue
         const station = roomWallStation(wall, point.x, point.z)
-        const base = wall.baseSpans.find((span) => station >= span.start && station <= span.end)
-        if (
-          base &&
-          point.y <
-            base.elevation +
-              ((station - base.start) / (base.end - base.start)) *
-                ((base.endElevation ?? base.elevation) - base.elevation)
-        )
-          continue
         if (point.y > wall.top[0] + (wall.top[1] - wall.top[0]) * station) continue
         if (
           wall.openings.some(

@@ -8,7 +8,6 @@ import {
   sampleWallCenterline,
   sceneRegistry,
   useScene,
-  usesDocumentRoomGeometry,
   type WallMiterData,
   type WallNode,
 } from '@pascal-app/core'
@@ -17,6 +16,7 @@ import { hasPendingRoofMerges } from '../../systems/roof/roof-system'
 import { getCachedLevelMiters, getMiterAdjacentWallIds } from '../../systems/wall/level-miter-cache'
 import { pendingAdjacentByLevel } from '../../systems/wall/wall-build-lifecycle'
 import { documentRoomMatrix } from './document-openings'
+import { usesDocumentRoomGeometry } from './document-walls'
 
 export { roomFields } from '@pascal-app/core'
 

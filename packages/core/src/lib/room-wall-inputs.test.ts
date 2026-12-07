@@ -1,8 +1,69 @@
 import { expect, spyOn, test } from 'bun:test'
-import { BuildingNode, DoorNode, LevelNode, WallNode, WindowNode } from '../schema'
+import {
+  BuildingNode,
+  DoorNode,
+  GeometryArtifactManifest,
+  ItemNode,
+  LevelNode,
+  SlabNode,
+  WallNode,
+  WindowNode,
+  ZoneNode,
+} from '../schema'
 import { getCachedLevelMiters } from '../systems/wall/level-miter-cache'
 import * as footprint from '../systems/wall/wall-footprint'
 import { roomWallInputs, roomWallStation, usesDocumentRoomGeometry } from './room-wall-inputs'
+
+test.each(['catalog', 'script', 'cutout', 'mounted', 'wall', 'slab', 'ceiling'] as const)(
+  'hosted %s item selects the document path only when it does not cut its wall',
+  (variant) => {
+    const level = LevelNode.parse({ id: 'level_items' })
+    const wall = WallNode.parse({
+      id: 'wall_items',
+      parentId: level.id,
+      start: [0, 0],
+      end: [4, 0],
+      children: ['item_hosted'],
+    })
+    const item = ItemNode.parse({
+      id: 'item_hosted',
+      parentId: wall.id,
+      asset: { id: 'art', category: 'art', name: 'Art', thumbnail: '', src: '/art.glb' },
+      source:
+        variant === 'catalog'
+          ? undefined
+          : {
+              kind: 'script',
+              script: 'b'.repeat(64),
+              artifact: 'a'.repeat(64),
+              manifest: GeometryArtifactManifest.parse({
+                bounds: { min: [-0.5, -0.5, -0.1], max: [0.5, 0.5, 0.1] },
+                triangles: 12,
+                cutout: variant === 'cutout',
+                cutters: ['mounted', 'wall', 'slab', 'ceiling'].includes(variant)
+                  ? [
+                      {
+                        host: variant,
+                        polygon: [
+                          [-0.5, -0.1],
+                          [0.5, -0.1],
+                          [0.5, 0.1],
+                          [-0.5, 0.1],
+                        ],
+                        minY: -0.5,
+                        maxY: 0.5,
+                      },
+                    ]
+                  : undefined,
+              }),
+            },
+    })
+    const nodes = Object.fromEntries([level, wall, item].map((node) => [node.id, node]))
+    const document = !['cutout', 'mounted', 'wall'].includes(variant)
+    expect(usesDocumentRoomGeometry(wall, nodes)).toBe(document)
+    expect(roomWallInputs(nodes, level.id)).toHaveLength(document ? 1 : 0)
+  },
+)
 
 test('room walls use mitered document footprints, assembled levels and opening cuts', () => {
   const building = BuildingNode.parse({
@@ -35,7 +96,9 @@ test('room walls use mitered document footprints, assembled levels and opening c
   const input = roomWallInputs(nodes, level.id)[0]!
   expect(input.footprint).toHaveLength(4)
   expect(input.top).toEqual([5, 5])
-  expect(input.openings).toMatchObject([{ t0: 0.375, t1: 0.625, sill: 2, head: 4 }])
+  expect(input.openings).toMatchObject([
+    { t0: 0.375, t1: 0.625, sill: 2 + Math.fround(-0.02), head: 4 },
+  ])
   expect(roomWallStation(input, 10, 18)).toBeCloseTo(0.5)
   expect(roomWallStation(input, 10, 15.8)).toBeCloseTo(1.05)
   const changed = roomWallInputs({ ...nodes, [door.id]: { ...door, width: 2 } }, level.id)[0]!
@@ -197,3 +260,88 @@ test.each(['ordinary', 'doorCloser', 'garage-rollup', 'skirting', 'curved'] as c
     expect(roomWallInputs(nodes, level.id)).toHaveLength(variant === 'ordinary' ? 1 : 0)
   },
 )
+
+test.each([0.35, 1.6])('empty body sections stop at a %s m wall top', (height) => {
+  const level = LevelNode.parse({ id: 'level_empty_body', height })
+  const wall = WallNode.parse({
+    id: 'wall_empty_body',
+    parentId: level.id,
+    start: [0, 0],
+    end: [4, 0],
+    height,
+    supportOffset: height,
+  })
+  const slab = SlabNode.parse({
+    id: 'slab_empty_body',
+    parentId: level.id,
+    elevation: 0,
+    thickness: 0.1,
+    polygon: [
+      [-1, -1],
+      [5, -1],
+      [5, 1],
+      [-1, 1],
+    ],
+  })
+  const nodes = Object.fromEntries([level, wall, slab].map((node) => [node.id, node]))
+  const input = roomWallInputs(nodes, level.id)[0]!
+  expect(input.bodySections.every((section) => section.bottom < Math.max(...input.top))).toBe(true)
+  expect(input.bodySections.every((section) => section.footprints.length === 0)).toBe(true)
+  expect(input.mapFootprints).toEqual([])
+})
+
+test('a raised doorway reaching the top projects no lintel or sill', () => {
+  const level = LevelNode.parse({ id: 'level_no_lintel' })
+  const wall = WallNode.parse({
+    id: 'wall_no_lintel',
+    parentId: level.id,
+    start: [0, 0],
+    end: [4, 0],
+    height: 2.4,
+    children: ['door_no_lintel'],
+  })
+  const zone = ZoneNode.parse({
+    id: 'zone_no_lintel',
+    parentId: level.id,
+    name: 'Room',
+    spaceRole: 'room',
+    floor: { elevation: 0.36 },
+    polygon: [
+      [0, 0],
+      [4, 0],
+      [4, 4],
+      [0, 4],
+    ],
+  })
+  const slab = SlabNode.parse({
+    id: 'slab_no_lintel',
+    parentId: level.id,
+    boundary: 'auto',
+    plateRole: 'base',
+    zoneIds: [zone.id],
+    elevation: 0.36,
+    thickness: 0.1,
+    polygon: [
+      [-0.1, -0.1],
+      [4.1, -0.1],
+      [4.1, 4.1],
+      [-0.1, 4.1],
+    ],
+  })
+  const door = DoorNode.parse({
+    id: 'door_no_lintel',
+    parentId: wall.id,
+    position: [2, 1.2, 0],
+    height: 2.4,
+    width: 1,
+  })
+  const nodes = Object.fromEntries([level, wall, zone, slab, door].map((node) => [node.id, node]))
+  const input = roomWallInputs(nodes, level.id)[0]!
+  expect(input.openings[0]!.head).toBe(input.top[0])
+  expect(input.mapFootprints).toHaveLength(2)
+  expect(
+    input.mapFootprints.every(
+      (ring) => ring.every(([x]) => x <= 1.5) || ring.every(([x]) => x >= 2.5),
+    ),
+  ).toBe(true)
+})

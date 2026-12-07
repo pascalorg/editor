@@ -8,7 +8,6 @@ import {
   sceneRegistry,
   useInteractive,
   useScene,
-  usesDocumentRoomGeometry,
   type ZoneNode,
 } from '@pascal-app/core'
 import { Box3, Color, type Material, MathUtils, type Mesh, type Object3D, Vector3 } from 'three'
@@ -21,6 +20,7 @@ import { isHighlight } from '../editor-highlight'
 import { setSurfaceRaycastLayers } from '../layers'
 import { documentRoomOpening } from './document-openings'
 import { DocumentWallCache } from './document-wall-cache'
+import { usesDocumentRoomGeometry } from './document-walls'
 import type { MapLevel } from './room-map'
 import type { RoomLamp, RoomOpeningRoot, RoomSceneInput, RoomZone } from './rooms'
 import { daylightUniforms } from './runtime'
@@ -239,7 +239,12 @@ export function liveRoomScene(virtualLampsOn: boolean): RoomSceneInput | null {
   const openings: RoomOpeningRoot[] = []
   for (const node of queryNodes(nodes, { type: ['door', 'window'] })) {
     if (node.type !== 'door' && node.type !== 'window') continue
-    if (usesDocumentRoomGeometry(node, nodes)) {
+    const parent = nodes[node.parentId as AnyNodeId]
+    if (
+      parent?.type === 'wall'
+        ? documentWallIds.has(parent.id)
+        : usesDocumentRoomGeometry(node, nodes)
+    ) {
       let object: Object3D | undefined
       // The sliced snapshot evaluates one builder per opening, never the whole scene in prepare.
       openings.push({
