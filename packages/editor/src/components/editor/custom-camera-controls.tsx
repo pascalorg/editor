@@ -1741,11 +1741,18 @@ export const CustomCameraControls = ({
   // The isolated object the framing still waits for, retried each frame.
   const paintIsolationFramePending = useRef<AnyNodeId | null>(null)
   useFrame(() => {
+    // Only with nothing isolated: another object picked meanwhile takes the
+    // pending pose as its own bookmark (`keepPaintIsolationRestore`), so it is
+    // left for that, not dropped.
     const pendingReturn = paintIsolationReturnPending.current
-    if (pendingReturn && controls.current && !isFirstPersonMode) {
+    if (
+      pendingReturn &&
+      controls.current &&
+      !isFirstPersonMode &&
+      usePaintIsolation.getState().targetId === null
+    ) {
       paintIsolationReturnPending.current = null
-      if (usePaintIsolation.getState().targetId === null)
-        returnFromPaintIsolation(controls.current, pendingReturn)
+      returnFromPaintIsolation(controls.current, pendingReturn)
     }
     const targetId = paintIsolationFramePending.current
     if (!targetId) return
