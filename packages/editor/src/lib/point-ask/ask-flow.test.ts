@@ -2119,6 +2119,81 @@ test('late refusal saves draft without reopening Comment mode or clobbering anot
     await pendingNinth
     expect(usePointAsk.getState().bubble).toBeNull()
     expect(usePointAsk.getState().drafts[wall.id]).toBeUndefined()
+
+    // Part J: Reopening an empty composer on the same target restores refused text and error into that open composer instead of dropping it behind drafts.
+    usePointAsk.setState({ active: true, latched: true, drafts: {}, draftVersions: {} })
+    usePointAsk.getState().openBubble({
+      targets: [target],
+      anchor: [2, 1, 0],
+      hit: { point: [2, 1, 0], normal: [0, 0, 1] },
+      gesture: 'click',
+      capturedAt: '2026-12-07T12:14:00.000Z',
+      camera: baseCamera,
+      crop: { state: 'none' },
+      draft: 'Refused into empty same-target composer',
+      error: null,
+    })
+    const pendingTenth = sendBubble('Refused into empty same-target composer', {
+      x: 0,
+      y: 0,
+      width: 100,
+      height: 40,
+    })
+    usePointAsk.getState().openBubble({
+      targets: [target],
+      anchor: [2, 1, 0],
+      hit: { point: [2, 1, 0], normal: [0, 0, 1] },
+      gesture: 'click',
+      capturedAt: '2026-12-07T12:15:00.000Z',
+      camera: baseCamera,
+      crop: { state: 'none' },
+      draft: '',
+      error: null,
+    })
+    rejectAsk({ ok: false, code: 'error', message: 'Offline' })
+    await pendingTenth
+    expect(usePointAsk.getState().bubble?.draft).toBe('Refused into empty same-target composer')
+    expect(usePointAsk.getState().bubble?.error).toBe('Offline')
+    closeBubble('dismiss')
+    expect(usePointAsk.getState().drafts[wall.id]).toBe('Refused into empty same-target composer')
+
+    // Part K: Reopening on the same target, typing then manually clearing back to '' while open keeps the bubble cleared on late refusal.
+    usePointAsk.setState({ active: true, latched: true, drafts: {}, draftVersions: {} })
+    usePointAsk.getState().openBubble({
+      targets: [target],
+      anchor: [2, 1, 0],
+      hit: { point: [2, 1, 0], normal: [0, 0, 1] },
+      gesture: 'click',
+      capturedAt: '2026-12-07T12:16:00.000Z',
+      camera: baseCamera,
+      crop: { state: 'none' },
+      draft: 'Ask A after manual clear',
+      error: null,
+    })
+    const pendingEleventh = sendBubble('Ask A after manual clear', {
+      x: 0,
+      y: 0,
+      width: 100,
+      height: 40,
+    })
+    usePointAsk.getState().openBubble({
+      targets: [target],
+      anchor: [2, 1, 0],
+      hit: { point: [2, 1, 0], normal: [0, 0, 1] },
+      gesture: 'click',
+      capturedAt: '2026-12-07T12:17:00.000Z',
+      camera: baseCamera,
+      crop: { state: 'none' },
+      draft: '',
+      error: null,
+    })
+    usePointAsk.getState().patchBubble({ draft: 'Temp' })
+    usePointAsk.getState().patchBubble({ draft: '' })
+    rejectAsk({ ok: false, code: 'error', message: 'Offline' })
+    await pendingEleventh
+    expect(usePointAsk.getState().bubble?.draft).toBe('')
+    expect(usePointAsk.getState().bubble?.error).toBeNull()
+    expect(usePointAsk.getState().drafts[wall.id]).toBeUndefined()
   } finally {
     offHandler()
     useEditor.setState(previousEditor, true)

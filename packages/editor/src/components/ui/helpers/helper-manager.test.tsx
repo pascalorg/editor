@@ -1,4 +1,5 @@
 import { describe, expect, test } from 'bun:test'
+import { addIcon } from '@iconify/react'
 import { registerPointAskSaveHandler } from '@pascal-app/core'
 import { TooltipProvider } from '@pascal-app/viewer/ui'
 import { Window } from 'happy-dom'
@@ -353,6 +354,9 @@ describe('Comment tool HUD', () => {
   })
 
   test('HelperManager gates noteComposer hints behind a registered point-ask save handler', async () => {
+    // Pre-populate composing-mode ShortcutToken icons so @iconify/react hits synchronously without scheduling an un-cancellable loadIcons fetch after Happy-DOM teardown.
+    addIcon('ph:mouse-left-click-fill', { body: '<path d="" />' })
+    addIcon('ph:arrow-fat-up', { body: '<path d="" />' })
     const dom = new Window({ url: 'http://localhost/' })
     dom.matchMedia = (() => ({
       matches: false,
@@ -423,6 +427,10 @@ describe('Comment tool HUD', () => {
           offSave()
         })
       }
+
+      expect(container.textContent).toContain('Send')
+      expect(container.textContent).not.toContain('Save comment')
+      expect(container.textContent).not.toContain('Ask Architect')
     } finally {
       await act(async () => {
         root.unmount()

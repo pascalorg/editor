@@ -1980,13 +1980,17 @@ export async function sendBubble(
     const openBubbleKey = current.bubble
       ? pointAskDraftKey(current.bubble.targets, current.bubble.area)
       : null
-    const sameTargetEdited = openBubbleKey === sendDraftKey && current.bubble!.draft.length > 0
     const untouchedSinceSend =
       (current.draftVersions[sendDraftKey] ?? 0) === sendDraftVersion &&
-      !sameTargetEdited &&
       !current.drafts[sendDraftKey]
     if (untouchedSinceSend) {
-      current.rememberDraft(sendDraftKey, words)
+      if (openBubbleKey === sendDraftKey) {
+        if (current.bubble!.draft.length === 0) {
+          current.patchBubble({ draft: words, error: result.message })
+        }
+      } else {
+        current.rememberDraft(sendDraftKey, words)
+      }
     }
   }
 }
