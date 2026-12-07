@@ -1459,6 +1459,10 @@ export const CustomCameraControls = ({
   // projection switch builds a new one). First person drops it too: it takes
   // the camera off the orbit controls, whose events then never come.
   const paintIsolationReturning = useRef<typeof paintIsolationRestore.current>(null)
+  // The pose to return to once isolation has ended while the controls were not
+  // mounted (a projection switch rebuilding them): applied from the frame loop
+  // once they are, instead of being dropped.
+  const paintIsolationReturnPending = useRef<typeof paintIsolationRestore.current>(null)
   // `controlstart` fires only for user pointer interactions. Pointerdowns
   // mapped to ACTION.NONE must not flag the camera as dragging because no
   // rest/sleep event follows to clear the flag.
@@ -1637,7 +1641,9 @@ export const CustomCameraControls = ({
   // First person takes the camera off the orbit controls: no rest will come
   // to end a return from isolation, so the bookmark of it goes now.
   useEffect(() => {
-    if (isFirstPersonMode) paintIsolationReturning.current = null
+    if (!isFirstPersonMode) return
+    paintIsolationReturning.current = null
+    paintIsolationReturnPending.current = null
   }, [isFirstPersonMode])
   // Isolated painting: when an object is picked, remember where the camera was
   // and return there when it is let go; in between, each view request looks
@@ -1691,7 +1697,7 @@ export const CustomCameraControls = ({
   // controls were still mounting then.
   const keepPaintIsolationRestore = (control: CameraControlsImpl) => {
     if (!paintIsolationRestore.current) {
-      const returning = paintIsolationReturning.current
+      const returning = paintIsolationReturning.current ?? paintIsolationReturnPending.current
       if (returning) {
         paintIsolationRestore.current = returning
       } else {
@@ -1709,10 +1715,38 @@ export const CustomCameraControls = ({
       }
     }
     paintIsolationReturning.current = null
+    paintIsolationReturnPending.current = null
+  }
+  // Animates back to the pose kept before isolation, and remembers it as the
+  // pose being returned to until the camera arrives.
+  const returnFromPaintIsolation = (
+    control: CameraControlsImpl,
+    restore: NonNullable<typeof paintIsolationRestore.current>,
+  ) => {
+    // The isolation fit zooms an orthographic camera: put the zoom back too,
+    // unless the projection changed meanwhile and the zoom is not its own.
+    const zoom = paintIsolationRestoreZoom(restore, control.camera)
+    if (zoom !== null) control.zoomTo(zoom, true)
+    control.setLookAt(
+      restore.position.x,
+      restore.position.y,
+      restore.position.z,
+      restore.target.x,
+      restore.target.y,
+      restore.target.z,
+      true,
+    )
+    paintIsolationReturning.current = restore
   }
   // The isolated object the framing still waits for, retried each frame.
   const paintIsolationFramePending = useRef<AnyNodeId | null>(null)
   useFrame(() => {
+    const pendingReturn = paintIsolationReturnPending.current
+    if (pendingReturn && controls.current && !isFirstPersonMode) {
+      paintIsolationReturnPending.current = null
+      if (usePaintIsolation.getState().targetId === null)
+        returnFromPaintIsolation(controls.current, pendingReturn)
+    }
     const targetId = paintIsolationFramePending.current
     if (!targetId) return
     const control = controls.current
@@ -1731,25 +1765,24 @@ export const CustomCameraControls = ({
     const control = controls.current
     paintIsolationFramePending.current = null
     if (paintIsolationTarget === null) {
-      // Let go of the saved pose even while walking: kept, it would land on
-      // the camera later, when first person ends.
-      const restore = paintIsolationRestore.current
+      // The pose kept at isolation, one still waiting for controls, or one the
+      // camera was still animating back to when a projection switch rebuilt
+      // the camera at its default pose.
+      const restore =
+        paintIsolationRestore.current ??
+        paintIsolationReturnPending.current ??
+        paintIsolationReturning.current
       paintIsolationRestore.current = null
-      if (!restore || isFirstPersonMode || !control) return
-      // The isolation fit zooms an orthographic camera: put the zoom back too,
-      // unless the projection changed meanwhile and the zoom is not its own.
-      const zoom = paintIsolationRestoreZoom(restore, control.camera)
-      if (zoom !== null) control.zoomTo(zoom, true)
-      control.setLookAt(
-        restore.position.x,
-        restore.position.y,
-        restore.position.z,
-        restore.target.x,
-        restore.target.y,
-        restore.target.z,
-        true,
-      )
-      paintIsolationReturning.current = restore
+      paintIsolationReturnPending.current = null
+      // Let go of the saved pose while walking: kept, it would land on the
+      // camera later, when first person ends.
+      if (!restore || isFirstPersonMode) return
+      // Controls still mounting: the frame loop returns once they are in.
+      if (!control) {
+        paintIsolationReturnPending.current = restore
+        return
+      }
+      returnFromPaintIsolation(control, restore)
       return
     }
     if (isFirstPersonMode) return

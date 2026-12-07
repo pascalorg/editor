@@ -482,10 +482,28 @@ function MaterialStrip({
   const [canScroll, setCanScroll] = useState({ up: false, down: false })
 
   // Keep the open material in view, also when the dialog opens deep in the list.
+  // Scrolls the strip only: `scrollIntoView` would scroll every ancestor too,
+  // moving the dialog or the page behind it.
+  const revealSelected = useCallback((behavior: ScrollBehavior) => {
+    const element = list.current
+    const item = selected.current
+    if (!(element && item)) return
+    // Layout offsets, not client rects: the dialog opens with a zoom transform
+    // that would scale a measured distance. The strip is the items' offset parent.
+    const top = item.offsetTop
+    const bottom = top + item.offsetHeight
+    const target =
+      top < element.scrollTop
+        ? top
+        : bottom > element.scrollTop + element.clientHeight
+          ? bottom - element.clientHeight
+          : null
+    if (target !== null) element.scrollTo({ top: target, behavior })
+  }, [])
   // biome-ignore lint/correctness/useExhaustiveDependencies: re-run when the material changes
   useEffect(() => {
-    selected.current?.scrollIntoView({ block: 'nearest', behavior: 'smooth' })
-  }, [current.id])
+    revealSelected('smooth')
+  }, [current.id, revealSelected])
 
   // No scrollbar: an arrow shows at each end that has more materials past it.
   const updateArrows = useCallback(() => {
@@ -497,14 +515,19 @@ function MaterialStrip({
       previous.up === up && previous.down === down ? previous : { up, down },
     )
   }, [])
+  // The strip settles its size while the dialog opens: each new size brings
+  // the open material back into view, and the arrows follow.
   useEffect(() => {
     const element = list.current
     if (!element) return
     updateArrows()
-    const observer = new ResizeObserver(updateArrows)
+    const observer = new ResizeObserver(() => {
+      revealSelected('instant')
+      updateArrows()
+    })
     observer.observe(element)
     return () => observer.disconnect()
-  }, [updateArrows, items])
+  }, [updateArrows, revealSelected, items])
 
   const scrollBy = (direction: 1 | -1) => {
     const element = list.current
@@ -533,7 +556,7 @@ function MaterialStrip({
       </button>
       <div
         aria-label={i18n._({ id: 'editor.materialPreview.otherMaterials', message: 'Other materials' })}
-        className="flex h-full flex-col gap-1.5 no-scrollbar overflow-y-auto p-1.5"
+        className="relative flex h-full flex-col gap-1.5 no-scrollbar overflow-y-auto p-1.5"
         onScroll={updateArrows}
         ref={list}
         role="listbox"

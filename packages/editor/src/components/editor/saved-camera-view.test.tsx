@@ -5,6 +5,7 @@ import {
   emitter,
   LevelNode,
   SiteNode,
+  sceneRegistry,
   useScene,
   ZoneNode,
 } from '@pascal-app/core'
@@ -14,6 +15,7 @@ import { CameraControlsImpl } from '@react-three/drei'
 import { _roots, act, advance, createRoot, extend, useThree } from '@react-three/fiber'
 import { type ReactNode, useLayoutEffect, useMemo } from 'react'
 import * as THREE from 'three'
+import { usePaintIsolation } from '../../lib/paint-isolation'
 import useEditor, { takePreviewCameraRestore } from '../../store/use-editor'
 import useInteractionScope from '../../store/use-interaction-scope'
 import useSessionGroups from '../../store/use-session-groups'
@@ -888,5 +890,64 @@ test('the standalone viewer opens on the site view in its saved projection and z
     expect(target.x).toBeCloseTo(3, 3)
     expect(target.y).toBeCloseTo(1.5, 3)
     expect(target.z).toBeCloseTo(-2, 3)
+  })
+})
+
+describe('CustomCameraControls paint isolation return', () => {
+  test('a projection switch while returning from isolation still lands on the view from before', async () => {
+    await withCameraStage(async ({ render, getCamera, getControls, stepFrames }) => {
+      useScene.setState({ nodes: makeProjectNodes(), readOnly: false })
+      useViewer.setState({ cameraMode: 'perspective' })
+      useEditor.setState({
+        isFirstPersonMode: false,
+        isPreviewMode: false,
+        openingCameraSettled: true,
+      })
+      const isolated = new THREE.Mesh(new THREE.BoxGeometry(2, 2, 2))
+      isolated.position.set(30, 1, 30)
+      isolated.updateMatrixWorld(true)
+      sceneRegistry.nodes.set('zone_studio', isolated)
+      const stage = () => (
+        <>
+          <StageCamera />
+          <CustomCameraControls sceneReady />
+        </>
+      )
+      try {
+        await render(stage())
+        getControls().setLookAt(16, 12, 20, 3, 1.5, -2, false)
+        getControls().update(0)
+
+        // Isolate: the camera leaves for the object.
+        await act(async () => {
+          usePaintIsolation.setState({ enabled: true })
+          usePaintIsolation.getState().setTarget('zone_studio' as never)
+        })
+        stepFrames(2)
+        settleControls(getControls())
+        expect(getControls().getTarget(new THREE.Vector3(), false).x).toBeCloseTo(30, 3)
+
+        // Let it go, and switch projection before the return arrives: the new
+        // camera starts at its default pose and must still head back.
+        await act(async () => {
+          usePaintIsolation.getState().setTarget(null)
+        })
+        await act(async () => {
+          useViewer.getState().setCameraMode('orthographic')
+        })
+        await render(stage())
+        stepFrames(2)
+        settleControls(getControls())
+
+        expect((getCamera() as THREE.OrthographicCamera).isOrthographicCamera).toBe(true)
+        const position = getControls().getPosition(new THREE.Vector3(), false)
+        const target = getControls().getTarget(new THREE.Vector3(), false)
+        expectCloseTuple(position.toArray(), [16, 12, 20], 3)
+        expectCloseTuple(target.toArray(), [3, 1.5, -2], 3)
+      } finally {
+        sceneRegistry.nodes.delete('zone_studio')
+        usePaintIsolation.setState({ enabled: false, targetId: null, view: 'front' })
+      }
+    })
   })
 })
