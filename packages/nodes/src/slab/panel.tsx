@@ -4,9 +4,14 @@ import {
   type AnyNode,
   formatAreaLabel,
   formatFixed,
+  formatLength,
   getAreaUnitLabel,
+  getSlabSlopePlane,
+  hasSlabSlope,
   isDerivedNode,
+  MAX_SLAB_SLOPE_DEGREES,
   MIN_SLAB_THICKNESS,
+  normalizeSlabSlopeDirection,
   type SlabNode,
   squareMetersToAreaUnit,
   usePascalI18n,
@@ -43,6 +48,8 @@ import {
   getSlabAnchorElevation,
   getSlabBaseElevation,
   getSlabRecessDepth,
+  resolveSlabSlopeDirectionUpdate,
+  resolveSlabSlopePitchUpdate,
 } from './elevation-limit'
 
 /**
@@ -63,6 +70,7 @@ export function SlabPanel() {
   const setSelection = useViewer((s) => s.setSelection)
   const editingHole = useEditingHole()
   const setMovingNode = useEditor((s) => s.setMovingNode)
+  const room = useEditor((s) => s.room)
 
   const node = useScene((s) =>
     selectedId ? (s.nodes[selectedId as AnyNode['id']] as SlabNode | undefined) : undefined,
@@ -167,6 +175,56 @@ export function SlabPanel() {
     [handleUpdate],
   )
 
+  const handleSlopePitchChange = useCallback(
+    (proposed: number) => {
+      const current = nodeRef.current
+      if (
+        !current ||
+        current.recessed ||
+        current.plateRole ||
+        current.autoFromWalls ||
+        current.boundary === 'auto'
+      )
+        return
+      const nextSlope = resolveSlabSlopePitchUpdate(useScene.getState().nodes, current, proposed)
+      handleUpdate({ slope: nextSlope })
+    },
+    [handleUpdate],
+  )
+
+  const handleSlopeDirectionChange = useCallback(
+    (proposed: number) => {
+      const current = nodeRef.current
+      if (!current || current.recessed || !hasSlabSlope(current)) return
+      const nextSlope = resolveSlabSlopeDirectionUpdate(
+        useScene.getState().nodes,
+        current,
+        proposed,
+      )
+      if (nextSlope !== current.slope) {
+        handleUpdate({ slope: nextSlope })
+      }
+    },
+    [handleUpdate],
+  )
+
+  const handleRotateSlopeDirection = useCallback(
+    (deltaDegrees: number) => {
+      const current = nodeRef.current
+      if (!current || current.recessed || !hasSlabSlope(current)) return
+      const nextSlope = resolveSlabSlopeDirectionUpdate(
+        useScene.getState().nodes,
+        current,
+        (current.slope?.direction ?? 0) + deltaDegrees,
+        deltaDegrees,
+      )
+      if (nextSlope !== current.slope) {
+        handleUpdate({ slope: nextSlope })
+      }
+    },
+    [handleUpdate],
+  )
+
   const handleClose = useCallback(() => {
     setSelection({ selectedIds: [] })
     useInteractionScope
@@ -262,7 +320,6 @@ export function SlabPanel() {
 
   if (node.plateRole === 'base') return <FloorFoundationPanel node={node} onClose={handleClose} />
   const derived = isDerivedNode(node)
-  const room = useEditor.getState().room
   const openingZoneId =
     room && node.zoneIds?.includes(room.zoneId) ? room.zoneId : node.zoneIds?.[0]
 
@@ -282,6 +339,29 @@ export function SlabPanel() {
   }
 
   const area = calculateArea(node.polygon)
+  const canSlope = !node.plateRole && !node.recessed && !derived
+  const slopePlane = getSlabSlopePlane(node)
+  const slopePitch = slopePlane.sloped ? (node.slope?.pitch ?? 0) : 0
+  const slopeDirection = normalizeSlabSlopeDirection(node.slope?.direction ?? 0)
+  const gradeToDegrees = (grade: number) => (Math.atan(grade) * 180) / Math.PI
+  const slopePresets = [
+    {
+      label: i18n._({ id: 'node.slab.panel.slopeFlat', message: 'Flat (0°)' }),
+      pitch: 0,
+    },
+    {
+      label: i18n._({ id: 'node.slab.panel.slopeDrainage', message: 'Drainage (2%)' }),
+      pitch: gradeToDegrees(0.02),
+    },
+    {
+      label: i18n._({ id: 'node.slab.panel.slopeAdaRamp', message: 'Ramp 1:12' }),
+      pitch: gradeToDegrees(1 / 12),
+    },
+    {
+      label: i18n._({ id: 'node.slab.panel.slopeDriveway', message: 'Driveway (12%)' }),
+      pitch: gradeToDegrees(0.12),
+    },
+  ]
 
   // Clean preset values per display system; imperial stores exact meters
   // for whole-inch offsets.
@@ -346,7 +426,7 @@ export function SlabPanel() {
           precision={3}
           step={0.01}
           unit="m"
-          value={node.elevation}
+          value={node.elevation ?? 0.05}
         />
 
         <SliderControl
@@ -432,6 +512,65 @@ export function SlabPanel() {
           ))}
         </div>
       </PanelSection>
+
+      {canSlope && (
+        <PanelSection title={i18n._({ id: 'node.slab.panel.slope', message: 'Slope' })}>
+          <SliderControl
+            label={i18n._({ id: 'node.slab.panel.pitch', message: 'Pitch' })}
+            max={MAX_SLAB_SLOPE_DEGREES}
+            min={0}
+            onChange={handleSlopePitchChange}
+            precision={1}
+            step={0.5}
+            unit="°"
+            value={slopePitch}
+          />
+
+          {slopePitch > 0 && (
+            <>
+              <SliderControl
+                label={i18n._({ id: 'node.slab.panel.direction', message: 'Direction' })}
+                max={360}
+                min={0}
+                onChange={handleSlopeDirectionChange}
+                precision={0}
+                step={1}
+                unit="°"
+                value={slopeDirection}
+              />
+
+              <div className="mt-1 grid grid-cols-2 gap-1.5 px-1">
+                <ActionButton
+                  label={i18n._({ id: 'node.slab.panel.rotate90', message: 'Rotate 90°' })}
+                  onClick={() => handleRotateSlopeDirection(90)}
+                />
+                <ActionButton
+                  label={i18n._({ id: 'node.slab.panel.flipSlope', message: 'Flip 180°' })}
+                  onClick={() => handleRotateSlopeDirection(180)}
+                />
+              </div>
+
+              <div className="mt-1.5 flex items-center justify-between px-2 py-0.5 text-muted-foreground text-xs">
+                <span>{i18n._({ id: 'node.slab.panel.grade', message: 'Grade' })}</span>
+                <span className="font-mono text-foreground dark:text-white">
+                  {formatFixed(slopePlane.grade * 100, 1)}% · +
+                  {formatLength(slopePlane.rise, unit === 'imperial' ? 'ft' : 'm', { max: 2 })}
+                </span>
+              </div>
+            </>
+          )}
+
+          <div className="mt-2 grid grid-cols-2 gap-1.5 px-1 pb-1">
+            {slopePresets.map((preset) => (
+              <ActionButton
+                key={preset.label}
+                label={preset.label}
+                onClick={() => handleSlopePitchChange(preset.pitch)}
+              />
+            ))}
+          </div>
+        </PanelSection>
+      )}
 
       <PanelSection title={i18n._({ id: 'node.slab.panel.info', message: 'Info' })}>
         <div className="flex items-center justify-between px-2 py-1 text-muted-foreground text-sm">
