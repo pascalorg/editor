@@ -15,6 +15,7 @@ import * as fs from 'node:fs'
 import { existsSync, mkdirSync, mkdtempSync, readdirSync, rmSync, writeFileSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import path from 'node:path'
+import { z } from 'zod'
 import { cloneNodesInto, withoutSourceIdentity } from '../registry/subtree'
 import {
   type AnyNode,
@@ -50,6 +51,22 @@ const isDependent = (kind: string, path: string) =>
   EXISTING_REFERENCES.some((row) => appliesTo(row, kind) && row.dependents?.includes(path))
 
 describe('existing-reference inventory (R3)', () => {
+  test.each(['attachTo', 'hostedBy', 'supportedBy', 'containedIn', 'target'])(
+    'discovers %s references without caller-specific policy',
+    (field) => {
+      expect(
+        discoverReferenceCandidates(
+          z.object({
+            [field]: z.string().optional(),
+            bindings: z.array(z.object({ [field]: z.string() })),
+            relation: z.object({ [field]: z.object({ nodeId: z.string() }) }),
+            label: z.string(),
+          }),
+        ),
+      ).toEqual([`bindings[].${field}`, field, `relation.${field}.nodeId`].sort())
+    },
+  )
+
   test('every reference candidate in the schema AST is classified', () => {
     const unclassified: string[] = []
     for (const [kind, paths] of CANDIDATES) {
