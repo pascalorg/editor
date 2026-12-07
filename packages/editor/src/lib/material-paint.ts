@@ -14,7 +14,9 @@ import {
   getEffectiveSegmentSurfaceMaterial,
   getEffectiveStairSurfaceMaterial,
   getLibraryMaterialIdFromRef,
+  getMaterialSwatch,
   type MaterialSchema,
+  type MaterialSwatch,
   type MaterialTarget,
   nodeRegistry,
   type RoofNode,
@@ -75,6 +77,44 @@ function getCatalogEntryForActivePaintMaterial(material: ActivePaintMaterial | n
     getLibraryMaterialIdFromRef(material?.materialPreset) ?? material?.material?.id ?? undefined
 
   return getCatalogMaterialById(catalogId)
+}
+
+const BROWSER_IMAGE = /\.(?:webp|png|jpe?g|avif|gif)(?:[?#]|$)/i
+
+/** A material's own swatch: its colour, under its texture where a browser can show it. */
+function inlineMaterialSwatch(material: MaterialSchema): MaterialSwatch {
+  const color = material.properties?.color ?? '#ffffff'
+  const url = material.texture?.url
+  if (!url || !BROWSER_IMAGE.test(url)) return { color, imageUrl: null, tinted: false }
+  // The colour tints the texture, as in 3D (colour × map); white leaves it as is.
+  return { color, imageUrl: url, tinted: !/^#(?:fff|ffffff)$/i.test(color) }
+}
+
+/**
+ * What the active-material card shows for the brush: a catalog material, a
+ * scene material, or a material held inline — the eyedropper takes one off a
+ * custom surface or a model as it is drawn. Only an empty brush has none.
+ */
+export function describeActivePaintMaterial(
+  material: ActivePaintMaterial | null | undefined,
+  sceneMaterial: SceneMaterial | undefined,
+): { swatch: MaterialSwatch | null; name: string; source: string } {
+  const catalogItem = getCatalogEntryForActivePaintMaterial(material)
+  if (catalogItem)
+    return {
+      swatch: getMaterialSwatch(catalogItem),
+      name: catalogItem.label,
+      source: catalogItem.category.charAt(0).toUpperCase() + catalogItem.category.slice(1),
+    }
+  if (sceneMaterial)
+    return {
+      swatch: inlineMaterialSwatch(sceneMaterial.material),
+      name: sceneMaterial.name,
+      source: 'Scene material',
+    }
+  if (material?.material)
+    return { swatch: inlineMaterialSwatch(material.material), name: 'Custom', source: 'Picked' }
+  return { swatch: null, name: 'No material chosen', source: 'Pick one below' }
 }
 
 export function getActivePaintMaterialLabel(material: ActivePaintMaterial | null | undefined) {

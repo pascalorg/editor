@@ -4570,6 +4570,94 @@ msgstr "Rectangle room"
 msgid "editor.lib.wallDrawVariant.walls"
 msgstr "Walls"
 
+#: packages/editor/src/components/ui/controls/material-picker.tsx
+msgid "editor.materialPicker.category"
+msgstr "Category"
+
+#: packages/editor/src/components/ui/controls/material-picker.tsx
+msgid "editor.materialPicker.categoryMenu"
+msgstr "Material category"
+
+#: packages/editor/src/components/ui/controls/material-picker.tsx
+msgid "editor.materialPicker.preview"
+msgstr "Preview"
+
+#: packages/editor/src/components/ui/controls/material-picker.tsx
+msgid "editor.materialPicker.use"
+msgstr "Use"
+
+#: packages/editor/src/components/ui/controls/material-preview-dialog.tsx
+msgid "editor.materialPreview.close"
+msgstr "Close preview"
+
+#: packages/editor/src/components/ui/controls/material-preview-dialog.tsx
+msgid "editor.materialPreview.instructions"
+msgstr "Drag to spin. Scroll to zoom. Click to tap it."
+
+#: packages/editor/src/components/ui/controls/material-preview-dialog.tsx
+msgid "editor.materialPreview.lighting"
+msgstr "Lighting"
+
+#: packages/editor/src/components/ui/controls/material-preview-dialog.tsx
+msgid "editor.materialPreview.lighting.interior"
+msgstr "Interior"
+
+#: packages/editor/src/components/ui/controls/material-preview-dialog.tsx
+msgid "editor.materialPreview.lighting.morning"
+msgstr "Morning"
+
+#: packages/editor/src/components/ui/controls/material-preview-dialog.tsx
+msgid "editor.materialPreview.lighting.sunset"
+msgstr "Sunset"
+
+#: packages/editor/src/components/ui/controls/material-preview-dialog.tsx
+msgid "editor.materialPreview.loading"
+msgstr "Loading material"
+
+#: packages/editor/src/components/ui/controls/material-preview-dialog.tsx
+msgid "editor.materialPreview.otherMaterials"
+msgstr "Other materials"
+
+#: packages/editor/src/components/ui/controls/material-preview-dialog.tsx
+msgid "editor.materialPreview.resetScale"
+msgstr "Reset to ×1"
+
+#: packages/editor/src/components/ui/controls/material-preview-dialog.tsx
+msgid "editor.materialPreview.scale"
+msgstr "Material scale"
+
+#: packages/editor/src/components/ui/controls/material-preview-dialog.tsx
+msgid "editor.materialPreview.scrollDown"
+msgstr "Scroll down"
+
+#: packages/editor/src/components/ui/controls/material-preview-dialog.tsx
+msgid "editor.materialPreview.scrollUp"
+msgstr "Scroll up"
+
+#: packages/editor/src/components/ui/controls/material-preview-dialog.tsx
+msgid "editor.materialPreview.shape.cloth"
+msgstr "Cloth"
+
+#: packages/editor/src/components/ui/controls/material-preview-dialog.tsx
+msgid "editor.materialPreview.shape.cube"
+msgstr "Cube"
+
+#: packages/editor/src/components/ui/controls/material-preview-dialog.tsx
+msgid "editor.materialPreview.shape.cylinder"
+msgstr "Cylinder"
+
+#: packages/editor/src/components/ui/controls/material-preview-dialog.tsx
+msgid "editor.materialPreview.shape.sphere"
+msgstr "Sphere"
+
+#: packages/editor/src/components/ui/controls/material-preview-dialog.tsx
+msgid "editor.materialPreview.unavailable"
+msgstr "3D preview is not available on this device"
+
+#: packages/editor/src/components/ui/controls/material-preview-dialog.tsx
+msgid "editor.materialPreview.use"
+msgstr "Use material"
+
 #: packages/editor/src/components/editor/registry-action-contributions.tsx
 msgid "editor.mechanismAction"
 msgstr "{action, select, close {Close} open {Open} stop {Stop} other {Play}}"
@@ -4705,6 +4793,193 @@ msgstr "Window"
 #: packages/editor/src/components/ui/panels/node-display.ts
 msgid "editor.nodeDisplay.zone"
 msgstr "Zone"
+
+#: packages/editor/src/components/ui/controls/material-paint-panel.tsx
+msgid "editor.paint.addMaterial"
+msgstr "Add material"
+
+#: packages/editor/src/components/ui/controls/material-paint-panel.tsx
+msgid "editor.paint.area.rectangle"
+msgstr "Rectangle"
+
+#: packages/editor/src/components/ui/controls/material-paint-panel.tsx
+msgid "editor.paint.area.rectangleHint"
+msgstr "Press on a wall, floor or ceiling and drag to the opposite corner."
+
+#: packages/editor/src/components/ui/controls/material-paint-panel.tsx
+msgid "editor.paint.area.shape"
+msgstr "Shape"
+
+#: packages/editor/src/components/ui/controls/material-paint-panel.tsx
+msgid "editor.paint.area.shapeHint"
+msgstr "Click the corners of a shape on a floor or ceiling."
+
+#: packages/editor/src/components/ui/controls/material-paint-panel.tsx
+msgid "editor.paint.area.whole"
+msgstr "Whole"
+
+#: packages/editor/src/components/ui/controls/material-paint-panel.tsx
+msgid "editor.paint.area.wholeHint"
+msgstr "Click a wall, floor or ceiling to paint all of it."
+
+#: packages/editor/src/components/ui/controls/material-paint-panel.tsx
+msgid "editor.paint.areaLabel"
+msgstr "Paint area"
+
+#: packages/editor/src/components/ui/controls/material-paint-panel.tsx
+msgid "editor.paint.changeObject"
+msgstr "Change"
+
+#: packages/editor/src/components/ui/controls/material-paint-panel.tsx
+msgid "editor.paint.clickAnObject"
+msgstr "Click an object"
+
+#: packages/editor/src/components/ui/controls/material-paint-panel.tsx
+msgid "editor.paint.clickAnObjectHint"
+msgstr "It's shown on its own, square to the camera."
+
+#: packages/editor/src/components/ui/controls/material-paint-panel.tsx
+msgid "editor.paint.isolatedEscToLeave"
+msgstr "Isolated · Esc to leave"
+
+#: packages/editor/src/components/ui/controls/material-paint-panel.tsx
+#: packages/editor/src/components/ui/controls/paint-mode-preview.tsx
+msgid "editor.paint.isolatedPainting"
+msgstr "Isolated painting"
+
+#: packages/editor/src/components/ui/controls/paint-mode-preview.tsx
+msgid "editor.paint.isolatedPaintingCaption"
+msgstr "Click an object: it shows on its own, square to the camera."
+
+#: packages/editor/src/components/ui/controls/material-paint-panel.tsx
+msgid "editor.paint.isolationHelp"
+msgstr "How the two ways to paint differ"
+
+#: packages/editor/src/components/ui/controls/material-paint-panel.tsx
+msgid "editor.paint.noCustomMaterials"
+msgstr "No custom materials yet — add one with +."
+
+#: packages/editor/src/components/ui/controls/material-paint-panel.tsx
+msgid "editor.paint.note.erase"
+msgstr "Click a painted part of a wall, floor or ceiling to remove it, or a painted surface to reset it to its default."
+
+#: packages/editor/src/components/ui/controls/material-paint-panel.tsx
+msgid "editor.paint.note.pick"
+msgstr "Click any surface to paint with its material. Hold Alt / Option while painting to pick without switching."
+
+#: packages/editor/src/components/ui/controls/material-paint-panel.tsx
+msgid "editor.paint.object"
+msgstr "Object"
+
+#: packages/editor/src/components/ui/controls/material-paint-panel.tsx
+msgid "editor.paint.paintingWith"
+msgstr "Painting with"
+
+#: packages/editor/src/components/ui/controls/material-paint-panel.tsx
+msgid "editor.paint.pickAnotherObject"
+msgstr "Pick another object"
+
+#: packages/editor/src/components/ui/controls/material-paint-panel.tsx
+#: packages/editor/src/components/ui/controls/paint-mode-preview.tsx
+msgid "editor.paint.regularPainting"
+msgstr "Regular painting"
+
+#: packages/editor/src/components/ui/controls/paint-mode-preview.tsx
+msgid "editor.paint.regularPaintingCaption"
+msgstr "Paint surfaces where they stand, from the view you have."
+
+#: packages/editor/src/components/ui/controls/material-paint-panel.tsx
+msgid "editor.paint.sceneMaterials"
+msgstr "Scene materials"
+
+#: packages/editor/src/components/ui/controls/material-paint-panel.tsx
+msgid "editor.paint.tool.erase"
+msgstr "Erase"
+
+#: packages/editor/src/components/ui/controls/material-paint-panel.tsx
+msgid "editor.paint.tool.eraseHint"
+msgstr "Remove paint from a surface"
+
+#: packages/editor/src/components/ui/controls/material-paint-panel.tsx
+msgid "editor.paint.tool.paint"
+msgstr "Paint"
+
+#: packages/editor/src/components/ui/controls/material-paint-panel.tsx
+msgid "editor.paint.tool.paintHint"
+msgstr "Apply the chosen material"
+
+#: packages/editor/src/components/ui/controls/material-paint-panel.tsx
+msgid "editor.paint.tool.pick"
+msgstr "Pick"
+
+#: packages/editor/src/components/ui/controls/material-paint-panel.tsx
+msgid "editor.paint.tool.pickHint"
+msgstr "Take a material from a surface (or hold Alt / Option)"
+
+#: packages/editor/src/components/ui/controls/material-paint-panel.tsx
+msgid "editor.paint.toolLabel"
+msgstr "Tool"
+
+#: packages/editor/src/components/ui/controls/material-paint-panel.tsx
+msgid "editor.paint.view.back"
+msgstr "Back"
+
+#: packages/editor/src/components/ui/controls/material-paint-panel.tsx
+msgid "editor.paint.view.backAgainTooltip"
+msgstr "Look at its back again"
+
+#: packages/editor/src/components/ui/controls/material-paint-panel.tsx
+msgid "editor.paint.view.backTooltip"
+msgstr "Look at its back"
+
+#: packages/editor/src/components/ui/controls/material-paint-panel.tsx
+#: packages/editor/src/components/ui/controls/paint-mode-preview.tsx
+msgid "editor.paint.view.front"
+msgstr "Front"
+
+#: packages/editor/src/components/ui/controls/material-paint-panel.tsx
+msgid "editor.paint.view.frontAgainTooltip"
+msgstr "Look at its front again"
+
+#: packages/editor/src/components/ui/controls/material-paint-panel.tsx
+msgid "editor.paint.view.frontTooltip"
+msgstr "Look at its front"
+
+#: packages/editor/src/components/ui/controls/material-paint-panel.tsx
+msgid "editor.paint.view.left"
+msgstr "Left"
+
+#: packages/editor/src/components/ui/controls/material-paint-panel.tsx
+msgid "editor.paint.view.leftAgainTooltip"
+msgstr "Look at its left again"
+
+#: packages/editor/src/components/ui/controls/material-paint-panel.tsx
+msgid "editor.paint.view.leftTooltip"
+msgstr "Look at its left"
+
+#: packages/editor/src/components/ui/controls/material-paint-panel.tsx
+msgid "editor.paint.view.right"
+msgstr "Right"
+
+#: packages/editor/src/components/ui/controls/material-paint-panel.tsx
+msgid "editor.paint.view.rightAgainTooltip"
+msgstr "Look at its right again"
+
+#: packages/editor/src/components/ui/controls/material-paint-panel.tsx
+msgid "editor.paint.view.rightTooltip"
+msgstr "Look at its right"
+
+#: packages/editor/src/components/ui/controls/material-paint-panel.tsx
+msgid "editor.paint.view.top"
+msgstr "Top"
+
+#: packages/editor/src/components/ui/controls/material-paint-panel.tsx
+msgid "editor.paint.view.topAgainTooltip"
+msgstr "Look at its top again"
+
+#: packages/editor/src/components/ui/controls/material-paint-panel.tsx
+msgid "editor.paint.view.topTooltip"
+msgstr "Look at its top"
 
 #: packages/editor/src/components/ui/panels/collections/collections-popover.tsx
 msgid "editor.panels.collections.collectionsPopover.cancel"

@@ -11363,6 +11363,182 @@ msgstr "矩形の部屋"
 msgid "editor.lib.wallDrawVariant.walls"
 msgstr "壁"
 
+# Source-Hash: fdfac0ae1ad92fe6
+# Review: required
+# English: "Category"
+#: packages/editor/src/components/ui/controls/material-picker.tsx
+#, fuzzy
+msgid "editor.materialPicker.category"
+msgstr "カテゴリ"
+
+# Source-Hash: af2d1ea0d4506eae
+# Review: required
+# English: "Material category"
+#: packages/editor/src/components/ui/controls/material-picker.tsx
+#, fuzzy
+msgid "editor.materialPicker.categoryMenu"
+msgstr "マテリアルのカテゴリ"
+
+# Source-Hash: 20226b68d5467072
+# Review: required
+# English: "Preview"
+#: packages/editor/src/components/ui/controls/material-picker.tsx
+#, fuzzy
+msgid "editor.materialPicker.preview"
+msgstr "プレビュー"
+
+# Source-Hash: 91436d6b374e8263
+# Review: required
+# English: "Use"
+#: packages/editor/src/components/ui/controls/material-picker.tsx
+#, fuzzy
+msgid "editor.materialPicker.use"
+msgstr "使用"
+
+# Source-Hash: 0d10794fb1f5dd88
+# Review: required
+# English: "Close preview"
+#: packages/editor/src/components/ui/controls/material-preview-dialog.tsx
+#, fuzzy
+msgid "editor.materialPreview.close"
+msgstr "プレビューを閉じる"
+
+# Source-Hash: d271a7f19232b2b3
+# Review: required
+# English: "Drag to spin. Scroll to zoom. Click to tap it."
+#: packages/editor/src/components/ui/controls/material-preview-dialog.tsx
+#, fuzzy
+msgid "editor.materialPreview.instructions"
+msgstr "ドラッグで回転、スクロールでズーム、クリックで触れます。"
+
+# Source-Hash: 40bacf62d4f715b8
+# Review: required
+# English: "Lighting"
+#: packages/editor/src/components/ui/controls/material-preview-dialog.tsx
+#, fuzzy
+msgid "editor.materialPreview.lighting"
+msgstr "ライティング"
+
+# Source-Hash: ff005196861cef68
+# Review: required
+# English: "Interior"
+#: packages/editor/src/components/ui/controls/material-preview-dialog.tsx
+#, fuzzy
+msgid "editor.materialPreview.lighting.interior"
+msgstr "室内"
+
+# Source-Hash: 5bcbec8f2f132d3a
+# Review: required
+# English: "Morning"
+#: packages/editor/src/components/ui/controls/material-preview-dialog.tsx
+#, fuzzy
+msgid "editor.materialPreview.lighting.morning"
+msgstr "朝"
+
+# Source-Hash: efe94d3ec8d8c44e
+# Review: required
+# English: "Sunset"
+#: packages/editor/src/components/ui/controls/material-preview-dialog.tsx
+#, fuzzy
+msgid "editor.materialPreview.lighting.sunset"
+msgstr "夕暮れ"
+
+# Source-Hash: 5d6caa891eaf4d8c
+# Review: required
+# English: "Loading material"
+#: packages/editor/src/components/ui/controls/material-preview-dialog.tsx
+#, fuzzy
+msgid "editor.materialPreview.loading"
+msgstr "マテリアルを読み込み中"
+
+# Source-Hash: fb02984c37d2a333
+# Review: required
+# English: "Other materials"
+#: packages/editor/src/components/ui/controls/material-preview-dialog.tsx
+#, fuzzy
+msgid "editor.materialPreview.otherMaterials"
+msgstr "その他のマテリアル"
+
+# Source-Hash: cf17828ce6d9395d
+# Review: required
+# English: "Reset to ×1"
+#: packages/editor/src/components/ui/controls/material-preview-dialog.tsx
+#, fuzzy
+msgid "editor.materialPreview.resetScale"
+msgstr "×1 にリセット"
+
+# Source-Hash: c541953a4597054f
+# Review: required
+# English: "Material scale"
+#: packages/editor/src/components/ui/controls/material-preview-dialog.tsx
+#, fuzzy
+msgid "editor.materialPreview.scale"
+msgstr "マテリアルのスケール"
+
+# Source-Hash: b9994325f4556817
+# Review: required
+# English: "Scroll down"
+#: packages/editor/src/components/ui/controls/material-preview-dialog.tsx
+#, fuzzy
+msgid "editor.materialPreview.scrollDown"
+msgstr "下にスクロール"
+
+# Source-Hash: 5d50f1e451c66966
+# Review: required
+# English: "Scroll up"
+#: packages/editor/src/components/ui/controls/material-preview-dialog.tsx
+#, fuzzy
+msgid "editor.materialPreview.scrollUp"
+msgstr "上にスクロール"
+
+# Source-Hash: e3b3e3d7699013a4
+# Review: required
+# English: "Cloth"
+#: packages/editor/src/components/ui/controls/material-preview-dialog.tsx
+#, fuzzy
+msgid "editor.materialPreview.shape.cloth"
+msgstr "布"
+
+# Source-Hash: b72a5cde2587a852
+# Review: required
+# English: "Cube"
+#: packages/editor/src/components/ui/controls/material-preview-dialog.tsx
+#, fuzzy
+msgid "editor.materialPreview.shape.cube"
+msgstr "立方体"
+
+# Source-Hash: c65f02bcdc3231d6
+# Review: required
+# English: "Cylinder"
+#: packages/editor/src/components/ui/controls/material-preview-dialog.tsx
+#, fuzzy
+msgid "editor.materialPreview.shape.cylinder"
+msgstr "円柱"
+
+# Source-Hash: b664998b1432ec6b
+# Review: required
+# English: "Sphere"
+#: packages/editor/src/components/ui/controls/material-preview-dialog.tsx
+#, fuzzy
+msgid "editor.materialPreview.shape.sphere"
+msgstr "球"
+
+# Source-Hash: 0c58f106c167e714
+# Review: required
+# English: "3D preview is not available on this device"
+#: packages/editor/src/components/ui/controls/material-preview-dialog.tsx
+#, fuzzy
+msgid "editor.materialPreview.unavailable"
+msgstr "このデバイスでは 3D プレビューを利用できません"
+
+# Source-Hash: 41ac12ce41a68fe7
+# Review: required
+# English: "Use material"
+#: packages/editor/src/components/ui/controls/material-preview-dialog.tsx
+#, fuzzy
+msgid "editor.materialPreview.use"
+msgstr "マテリアルを使用"
+
 # Source-Hash: c2626e1fbf89b3c9
 # Review: required
 # AI-Provider: claude-code
@@ -11702,6 +11878,377 @@ msgstr "窓"
 #, fuzzy
 msgid "editor.nodeDisplay.zone"
 msgstr "ゾーン"
+
+# Source-Hash: 4a91d681a23e60b8
+# Review: required
+# English: "Add material"
+#: packages/editor/src/components/ui/controls/material-paint-panel.tsx
+#, fuzzy
+msgid "editor.paint.addMaterial"
+msgstr "マテリアルを追加"
+
+# Source-Hash: 2c2c20272b0370cc
+# Review: required
+# English: "Rectangle"
+#: packages/editor/src/components/ui/controls/material-paint-panel.tsx
+#, fuzzy
+msgid "editor.paint.area.rectangle"
+msgstr "矩形"
+
+# Source-Hash: 1328c225e8a563b6
+# Review: required
+# English: "Press on a wall, floor or ceiling and drag to the opposite corner."
+#: packages/editor/src/components/ui/controls/material-paint-panel.tsx
+#, fuzzy
+msgid "editor.paint.area.rectangleHint"
+msgstr "壁、床、天井を押したまま、対角の角までドラッグします。"
+
+# Source-Hash: 85ea1d3c8b749680
+# Review: required
+# English: "Shape"
+#: packages/editor/src/components/ui/controls/material-paint-panel.tsx
+#, fuzzy
+msgid "editor.paint.area.shape"
+msgstr "形状"
+
+# Source-Hash: ae1c327b8a66d3d7
+# Review: required
+# English: "Click the corners of a shape on a floor or ceiling."
+#: packages/editor/src/components/ui/controls/material-paint-panel.tsx
+#, fuzzy
+msgid "editor.paint.area.shapeHint"
+msgstr "床または天井の上で、形状の角をクリックします。"
+
+# Source-Hash: 52f3c4f0eca9df16
+# Review: required
+# English: "Whole"
+#: packages/editor/src/components/ui/controls/material-paint-panel.tsx
+#, fuzzy
+msgid "editor.paint.area.whole"
+msgstr "全体"
+
+# Source-Hash: 3fcd4068cdefe8ee
+# Review: required
+# English: "Click a wall, floor or ceiling to paint all of it."
+#: packages/editor/src/components/ui/controls/material-paint-panel.tsx
+#, fuzzy
+msgid "editor.paint.area.wholeHint"
+msgstr "壁、床、天井をクリックすると全体を塗ります。"
+
+# Source-Hash: bdc383225e16222a
+# Review: required
+# English: "Paint area"
+#: packages/editor/src/components/ui/controls/material-paint-panel.tsx
+#, fuzzy
+msgid "editor.paint.areaLabel"
+msgstr "塗る範囲"
+
+# Source-Hash: a6b1ba0f36034cb8
+# Review: required
+# English: "Change"
+#: packages/editor/src/components/ui/controls/material-paint-panel.tsx
+#, fuzzy
+msgid "editor.paint.changeObject"
+msgstr "変更"
+
+# Source-Hash: e0ac8701975dcd7b
+# Review: required
+# English: "Click an object"
+#: packages/editor/src/components/ui/controls/material-paint-panel.tsx
+#, fuzzy
+msgid "editor.paint.clickAnObject"
+msgstr "オブジェクトをクリック"
+
+# Source-Hash: feeaea8e71866848
+# Review: required
+# English: "It's shown on its own, square to the camera."
+#: packages/editor/src/components/ui/controls/material-paint-panel.tsx
+#, fuzzy
+msgid "editor.paint.clickAnObjectHint"
+msgstr "単独で、カメラに正対して表示されます。"
+
+# Source-Hash: 6b30da8bfe3740df
+# Review: required
+# English: "Isolated · Esc to leave"
+#: packages/editor/src/components/ui/controls/material-paint-panel.tsx
+#, fuzzy
+msgid "editor.paint.isolatedEscToLeave"
+msgstr "分離表示 · Esc で終了"
+
+# Source-Hash: d8f221fb662933fd
+# Review: required
+# English: "Isolated painting"
+#: packages/editor/src/components/ui/controls/material-paint-panel.tsx
+#: packages/editor/src/components/ui/controls/paint-mode-preview.tsx
+#, fuzzy
+msgid "editor.paint.isolatedPainting"
+msgstr "分離ペイント"
+
+# Source-Hash: bd4928ffed361f7e
+# Review: required
+# English: "Click an object: it shows on its own, square to the camera."
+#: packages/editor/src/components/ui/controls/paint-mode-preview.tsx
+#, fuzzy
+msgid "editor.paint.isolatedPaintingCaption"
+msgstr "オブジェクトをクリック：単独で、カメラに正対して表示されます。"
+
+# Source-Hash: 4bc1ab5f8e40d1fa
+# Review: required
+# English: "How the two ways to paint differ"
+#: packages/editor/src/components/ui/controls/material-paint-panel.tsx
+#, fuzzy
+msgid "editor.paint.isolationHelp"
+msgstr "2 つの塗り方の違い"
+
+# Source-Hash: 52f18fccde726a24
+# Review: required
+# English: "No custom materials yet — add one with +."
+#: packages/editor/src/components/ui/controls/material-paint-panel.tsx
+#, fuzzy
+msgid "editor.paint.noCustomMaterials"
+msgstr "カスタムマテリアルはまだありません。+ で追加できます。"
+
+# Source-Hash: 89e2bbc0d6d5c232
+# Review: required
+# English: "Click a painted part of a wall, floor or ceiling to remove it, or a painted surface to reset it to its default."
+#: packages/editor/src/components/ui/controls/material-paint-panel.tsx
+#, fuzzy
+msgid "editor.paint.note.erase"
+msgstr "壁、床、天井の塗られた部分をクリックすると削除し、塗られた面をクリックすると既定に戻します。"
+
+# Source-Hash: 1eed69ebd5db0086
+# Review: required
+# English: "Click any surface to paint with its material. Hold Alt / Option while painting to pick without switching."
+#: packages/editor/src/components/ui/controls/material-paint-panel.tsx
+#, fuzzy
+msgid "editor.paint.note.pick"
+msgstr "任意の面をクリックすると、その素材で塗れます。塗装中に Alt / Option を押し続けると、ツールを切り替えずに取得できます。"
+
+# Source-Hash: c7a39a10c989bf39
+# Review: required
+# English: "Object"
+#: packages/editor/src/components/ui/controls/material-paint-panel.tsx
+#, fuzzy
+msgid "editor.paint.object"
+msgstr "オブジェクト"
+
+# Source-Hash: e063f5335eda890e
+# Review: required
+# English: "Painting with"
+#: packages/editor/src/components/ui/controls/material-paint-panel.tsx
+#, fuzzy
+msgid "editor.paint.paintingWith"
+msgstr "使用中の素材"
+
+# Source-Hash: 5156cb1fa2d09fa1
+# Review: required
+# English: "Pick another object"
+#: packages/editor/src/components/ui/controls/material-paint-panel.tsx
+#, fuzzy
+msgid "editor.paint.pickAnotherObject"
+msgstr "別のオブジェクトを選択"
+
+# Source-Hash: 4b1d938510edb40c
+# Review: required
+# English: "Regular painting"
+#: packages/editor/src/components/ui/controls/material-paint-panel.tsx
+#: packages/editor/src/components/ui/controls/paint-mode-preview.tsx
+#, fuzzy
+msgid "editor.paint.regularPainting"
+msgstr "通常ペイント"
+
+# Source-Hash: 316d185ba1f60e51
+# Review: required
+# English: "Paint surfaces where they stand, from the view you have."
+#: packages/editor/src/components/ui/controls/paint-mode-preview.tsx
+#, fuzzy
+msgid "editor.paint.regularPaintingCaption"
+msgstr "現在のビューから、面をその場で塗ります。"
+
+# Source-Hash: 47f19087b2b075c0
+# Review: required
+# English: "Scene materials"
+#: packages/editor/src/components/ui/controls/material-paint-panel.tsx
+#, fuzzy
+msgid "editor.paint.sceneMaterials"
+msgstr "シーンのマテリアル"
+
+# Source-Hash: f3ea3efa7102844f
+# Review: required
+# English: "Erase"
+#: packages/editor/src/components/ui/controls/material-paint-panel.tsx
+#, fuzzy
+msgid "editor.paint.tool.erase"
+msgstr "消去"
+
+# Source-Hash: 6adf20985b7d4fc5
+# Review: required
+# English: "Remove paint from a surface"
+#: packages/editor/src/components/ui/controls/material-paint-panel.tsx
+#, fuzzy
+msgid "editor.paint.tool.eraseHint"
+msgstr "面から塗装を削除"
+
+# Source-Hash: cf2e870fce0f2f51
+# Review: required
+# English: "Paint"
+#: packages/editor/src/components/ui/controls/material-paint-panel.tsx
+#, fuzzy
+msgid "editor.paint.tool.paint"
+msgstr "塗る"
+
+# Source-Hash: c198224ccc71d5c2
+# Review: required
+# English: "Apply the chosen material"
+#: packages/editor/src/components/ui/controls/material-paint-panel.tsx
+#, fuzzy
+msgid "editor.paint.tool.paintHint"
+msgstr "選択した素材を適用"
+
+# Source-Hash: ed2aaf0a8d5a9b7b
+# Review: required
+# English: "Pick"
+#: packages/editor/src/components/ui/controls/material-paint-panel.tsx
+#, fuzzy
+msgid "editor.paint.tool.pick"
+msgstr "取得"
+
+# Source-Hash: b20b917c7340aed2
+# Review: required
+# English: "Take a material from a surface (or hold Alt / Option)"
+#: packages/editor/src/components/ui/controls/material-paint-panel.tsx
+#, fuzzy
+msgid "editor.paint.tool.pickHint"
+msgstr "面から素材を取得（または Alt / Option を押し続ける）"
+
+# Source-Hash: 077dcaba577a59ac
+# Review: required
+# English: "Tool"
+#: packages/editor/src/components/ui/controls/material-paint-panel.tsx
+#, fuzzy
+msgid "editor.paint.toolLabel"
+msgstr "ツール"
+
+# Source-Hash: 7ceade8f25b58fe9
+# Review: required
+# English: "Back"
+#: packages/editor/src/components/ui/controls/material-paint-panel.tsx
+#, fuzzy
+msgid "editor.paint.view.back"
+msgstr "背面"
+
+# Source-Hash: 20ca76d6c67b5c96
+# Review: required
+# English: "Look at its back again"
+#: packages/editor/src/components/ui/controls/material-paint-panel.tsx
+#, fuzzy
+msgid "editor.paint.view.backAgainTooltip"
+msgstr "もう一度背面を見る"
+
+# Source-Hash: b06be9e76e23bd2b
+# Review: required
+# English: "Look at its back"
+#: packages/editor/src/components/ui/controls/material-paint-panel.tsx
+#, fuzzy
+msgid "editor.paint.view.backTooltip"
+msgstr "背面を見る"
+
+# Source-Hash: e360f89d3c0ec456
+# Review: required
+# English: "Front"
+#: packages/editor/src/components/ui/controls/material-paint-panel.tsx
+#: packages/editor/src/components/ui/controls/paint-mode-preview.tsx
+#, fuzzy
+msgid "editor.paint.view.front"
+msgstr "正面"
+
+# Source-Hash: 0e7fdf6c5c142a55
+# Review: required
+# English: "Look at its front again"
+#: packages/editor/src/components/ui/controls/material-paint-panel.tsx
+#, fuzzy
+msgid "editor.paint.view.frontAgainTooltip"
+msgstr "もう一度正面を見る"
+
+# Source-Hash: 0202de605b3984b4
+# Review: required
+# English: "Look at its front"
+#: packages/editor/src/components/ui/controls/material-paint-panel.tsx
+#, fuzzy
+msgid "editor.paint.view.frontTooltip"
+msgstr "正面を見る"
+
+# Source-Hash: f365c6b6dd9ebab9
+# Review: required
+# English: "Left"
+#: packages/editor/src/components/ui/controls/material-paint-panel.tsx
+#, fuzzy
+msgid "editor.paint.view.left"
+msgstr "左"
+
+# Source-Hash: 20307a3c1276463b
+# Review: required
+# English: "Look at its left again"
+#: packages/editor/src/components/ui/controls/material-paint-panel.tsx
+#, fuzzy
+msgid "editor.paint.view.leftAgainTooltip"
+msgstr "もう一度左側を見る"
+
+# Source-Hash: 1ca69a9732013632
+# Review: required
+# English: "Look at its left"
+#: packages/editor/src/components/ui/controls/material-paint-panel.tsx
+#, fuzzy
+msgid "editor.paint.view.leftTooltip"
+msgstr "左側を見る"
+
+# Source-Hash: b34d5ee0f218221d
+# Review: required
+# English: "Right"
+#: packages/editor/src/components/ui/controls/material-paint-panel.tsx
+#, fuzzy
+msgid "editor.paint.view.right"
+msgstr "右"
+
+# Source-Hash: 29d65d03fafab597
+# Review: required
+# English: "Look at its right again"
+#: packages/editor/src/components/ui/controls/material-paint-panel.tsx
+#, fuzzy
+msgid "editor.paint.view.rightAgainTooltip"
+msgstr "もう一度右側を見る"
+
+# Source-Hash: 31d3d39fe56566e8
+# Review: required
+# English: "Look at its right"
+#: packages/editor/src/components/ui/controls/material-paint-panel.tsx
+#, fuzzy
+msgid "editor.paint.view.rightTooltip"
+msgstr "右側を見る"
+
+# Source-Hash: 27644f0497fd9849
+# Review: required
+# English: "Top"
+#: packages/editor/src/components/ui/controls/material-paint-panel.tsx
+#, fuzzy
+msgid "editor.paint.view.top"
+msgstr "上面"
+
+# Source-Hash: b65e49d9a3f87ce3
+# Review: required
+# English: "Look at its top again"
+#: packages/editor/src/components/ui/controls/material-paint-panel.tsx
+#, fuzzy
+msgid "editor.paint.view.topAgainTooltip"
+msgstr "もう一度上面を見る"
+
+# Source-Hash: 2039b7f8ab8fc12a
+# Review: required
+# English: "Look at its top"
+#: packages/editor/src/components/ui/controls/material-paint-panel.tsx
+#, fuzzy
+msgid "editor.paint.view.topTooltip"
+msgstr "上面を見る"
 
 # Source-Hash: c0774c185060fc13
 # Review: required

@@ -69,6 +69,7 @@ import {
   isRoomOwnedPlate,
   roomOwnedPlateDrillTarget,
 } from '../../lib/floor-footprints'
+import { useFloorRegionDraft } from '../../lib/floor-region-session'
 import {
   beginInput,
   beginPaintMark,
@@ -84,6 +85,16 @@ import {
 } from '../../lib/material-paint'
 import { paintCommitRoute } from '../../lib/paint-commit-route'
 import { eyedropperMaterial, paintMaterialKey } from '../../lib/paint-eyedropper'
+import {
+  bindPaintIsolationEscape,
+  isolatedPaintScopes,
+  paintIsolationAwaitingTarget,
+  paintIsolationBoundaryChanged,
+  paintIsolationContains,
+  usePaintIsolation,
+  withinPaintIsolation,
+} from '../../lib/paint-isolation'
+import { isNodePaintableLevel } from '../../lib/paint-levels'
 import {
   openingPartHidden,
   paintPassesThrough,
@@ -107,6 +118,7 @@ import {
   effectivePaintScope,
   nodeSlotRoles,
   type PaintHoverInfo,
+  type PaintScope,
   paintHoverInfo,
   paintScopeRole,
   paintSurfaceLabel,
@@ -140,6 +152,7 @@ import {
   zoneAtLevelPoint,
   zoneAtWorldPoint,
 } from '../../lib/units'
+import { isWallRegionGestureActive } from '../../lib/wall-paint-region-session'
 import useDirectManipulationFeedback from '../../store/use-direct-manipulation-feedback'
 import useEditor, { type MaterialTargetRole, type Phase } from './../../store/use-editor'
 import useInteractionScope, {
@@ -841,7 +854,54 @@ export const SelectionManager = () => {
       }
     }
 
+    // Not claiming the hover lets the pointer event reach the surface behind:
+    // an empty door or window, or a wall's collision hit in one of its holes.
+    const hitPassesThrough = (node: AnyNode, role: string | null, event: NodeEvent) =>
+      paintPassesThrough(node, role) ||
+      ((node.type === 'door' || node.type === 'window') &&
+        openingPartHidden(
+          getRegisteredNodeObject(node.id),
+          event.nativeEvent.ray,
+          event.nativeEvent.intersections,
+        )) ||
+      (node.type === 'wall' &&
+        wallHitInOpening(
+          getRegisteredNodeObject(node.id),
+          event.nativeEvent.ray,
+          event.nativeEvent.distance,
+        ))
+
     const resolvePaintInteraction = (event: NodeEvent): PaintInteraction | null => {
+      // Isolated painting without its object yet: a click picks the object
+      // under it instead of painting.
+      if (paintIsolationAwaitingTarget()) {
+        const node = event.node
+        if (!isNodePaintableLevel(node)) return null
+        // Through a doorway or window hole, the pick goes to what is seen
+        // behind it, as paint would: not to the wall around the hole.
+        const paintCap = nodeRegistry.get(node.type)?.capabilities?.paint
+        const role = paintCap
+          ? paintCap.resolveRole({
+              node,
+              materialIndex:
+                getIntersectionMaterialIndex(getEventObject(event), event.faceIndex) ?? null,
+              normal: event.normal,
+              localPosition: event.localPosition as readonly [number, number, number] | undefined,
+              hitObjectName: event.nativeEvent.object?.name,
+              hitObject: getEventObject(event),
+              ray: event.nativeEvent.ray,
+            })
+          : null
+        if (hitPassesThrough(node, role, event)) return null
+        return {
+          key: `isolate:${node.id}`,
+          hoveredId: node.id as AnyNodeId,
+          hoverMode: 'paint-ready',
+          paintHover: null,
+          apply: () => usePaintIsolation.getState().setTarget(node.id as AnyNodeId),
+          preview: null,
+        }
+      }
       // A region sub-mode draws its own region before painting; the
       // whole-surface hover and click stand down.
       if (paintRegionModeActive('material-paint')) return null
@@ -849,7 +909,9 @@ export const SelectionManager = () => {
       const activePaintMaterial = resolveActivePaintMaterial()
       const node = event.node
 
-      if (!isNodeInCurrentLevel(node)) return null
+      if (!isNodePaintableLevel(node)) return null
+      // Isolated painting reaches only what isolation shows.
+      if (!paintIsolationContains(node.id)) return null
 
       // The eraser clears a surface back to its default by painting with an
       // empty material — every `build*SurfaceMaterialPatch` interprets
@@ -886,24 +948,7 @@ export const SelectionManager = () => {
           instanceId: event.nativeEvent.instanceId,
           ray: event.nativeEvent.ray,
         })
-        // Not claiming the hover lets the pointer event reach the surface behind:
-        // an empty door or window, or a wall's collision hit in one of its holes.
-        if (
-          paintPassesThrough(node, role) ||
-          ((node.type === 'door' || node.type === 'window') &&
-            openingPartHidden(
-              getRegisteredNodeObject(node.id),
-              event.nativeEvent.ray,
-              event.nativeEvent.intersections,
-            )) ||
-          (node.type === 'wall' &&
-            wallHitInOpening(
-              getRegisteredNodeObject(node.id),
-              event.nativeEvent.ray,
-              event.nativeEvent.distance,
-            ))
-        )
-          return null
+        if (hitPassesThrough(node, role, event)) return null
         if (isPaintPicking()) return pickInteraction(node, role, event, materialIndex ?? null)
         const compatible = role !== null && paintEnabled
         // Derive the node's slots (declared, else mesh tags) once — drives both
@@ -913,41 +958,51 @@ export const SelectionManager = () => {
         // / all matching / room). The scope is part of the key so cycling it
         // (Shift) re-keys the interaction → the preview re-applies for the new
         // spread instead of being deduped to the single-surface preview.
-        const hover = compatible && role ? paintHoverInfo(node, role, slotRoles) : null
-        // A scope carried over from another surface paints what the chip
-        // shows for this one: the narrowest when it isn't offered here.
-        const scope = effectivePaintScope(
-          useEditor.getState().paintScope,
-          hover?.scopes ?? ['single'],
-        )
         const wallHit = resolveWallPaintHit(event)
-        const scopeTargets =
+        const targetsFor = (forScope: PaintScope) =>
           compatible && role
             ? resolvePaintScopeTargets({
                 node,
                 role,
-                scope,
+                scope: forScope,
                 nodes: useScene.getState().nodes,
                 spaces: useEditor.getState().spaces,
                 slotRolesOf: () => slotRoles,
                 wallHit,
               })
             : []
+        const ownHover = compatible && role ? paintHoverInfo(node, role, slotRoles) : null
+        // Under isolation the chip offers only spreads that stay inside it:
+        // "All matching" must not reach a hidden copy, nor "Whole room" a
+        // hidden wall. Offered scopes, preview and commit share this boundary.
+        const hover = ownHover
+          ? { ...ownHover, scopes: isolatedPaintScopes(ownHover.scopes, targetsFor) }
+          : null
+        // A scope carried over from another surface paints what the chip
+        // shows for this one: the narrowest when it isn't offered here.
+        const scope = effectivePaintScope(
+          useEditor.getState().paintScope,
+          hover?.scopes.length ? hover.scopes : ['single'],
+        )
+        const scopeTargets = withinPaintIsolation(targetsFor(scope))
         // What the click changes on floor plates, fallbacks included (a room's
         // floor carries its unpainted steps): the outline. The preview draws
         // the same set, each follower through the surface it follows.
         const scopeRole = compatible && role ? paintScopeRole(node, role, scope) : null
         const sceneNodes = useScene.getState().nodes
-        const affected = scopeRole
+        const affectedAll = scopeRole
           ? (plateAffectedSurfaces(sceneNodes, node, scopeRole, { erasing: eraser }) ??
             ceilingAffectedSurfaces(node, scopeRole))
           : null
-        const previewTargets = mergePaintSurfaces(
-          scopeTargets,
-          scopeRole
-            ? (platePreviewSurfaces(sceneNodes, node, scopeRole) ??
-                ceilingAffectedSurfaces(node, scopeRole))
-            : null,
+        const affected = affectedAll ? withinPaintIsolation(affectedAll) : null
+        const previewTargets = withinPaintIsolation(
+          mergePaintSurfaces(
+            scopeTargets,
+            scopeRole
+              ? (platePreviewSurfaces(sceneNodes, node, scopeRole) ??
+                  ceilingAffectedSurfaces(node, scopeRole))
+              : null,
+          ),
         )
         const scopeTargetKey = previewTargets
           .map((target) => `${target.nodeId}:${target.role}`)
@@ -1142,7 +1197,8 @@ export const SelectionManager = () => {
 
       // Picking switches sub-mode synchronously and replays the hover, replacing
       // the event claim. Consume this click before a farther hit can paint.
-      if (isPaintPicking()) event.stopPropagation()
+      // Picking the isolated object likewise must not reach a farther surface.
+      if (isPaintPicking() || interaction.key.startsWith('isolate:')) event.stopPropagation()
       interaction.apply()
       sfxEmitter.emit('sfx:paint-apply')
       if (activePreview?.key === interaction.key) {
@@ -1196,6 +1252,10 @@ export const SelectionManager = () => {
       onEnter(lastEnterEvent)
     })
     const releasePickHold = bindPaintPickHold(window)
+    const releaseIsolationEscape = bindPaintIsolationEscape(
+      window,
+      () => useFloorRegionDraft.getState().draft !== null || isWallRegionGestureActive(),
+    )
     // So does switching the sub-mode (the eyedropper held on Alt, a mode icon).
     const unsubscribePaintMode = usePaintRegionMode.subscribe((state, prev) => {
       if (state.mode === prev.mode || !lastEnterEvent) return
@@ -1204,10 +1264,21 @@ export const SelectionManager = () => {
       onEnter(lastEnterEvent)
     })
 
+    // Isolation taken up or let go changes what a click does (pick or paint,
+    // which scopes) and flies the camera, so the last hover no longer lies
+    // under the pointer: drop it, as a leave would, until the pointer moves.
+    const unsubscribePaintIsolation = usePaintIsolation.subscribe((state, prev) => {
+      if (!paintIsolationBoundaryChanged(state, prev) || !lastEnterEvent) return
+      claimedEvent = null
+      onLeave(lastEnterEvent)
+    })
+
     return () => {
       unsubscribePaintScope()
       unsubscribePaintMode()
+      unsubscribePaintIsolation()
       releasePickHold()
+      releaseIsolationEscape()
       for (const type of subscribedKinds) {
         emitter.off(`${type}:enter` as any, onEnter as any)
         emitter.off(`${type}:move` as any, onEnter as any)

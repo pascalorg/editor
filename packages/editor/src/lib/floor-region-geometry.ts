@@ -8,6 +8,7 @@ import type { FloorRegionPoint } from './floor-region-snap'
 export const MIN_FLOOR_REGION_AREA = 0.01
 export const CROSSING_MESSAGE = "Edges can't cross"
 export const OUTSIDE_MESSAGE = 'Draw inside the room'
+export const SPLIT_SURFACE_MESSAGE = 'Draw one piece that does not go around a hole'
 
 /** The first room (in the given order) whose clear floor holds the point. */
 /**
@@ -188,4 +189,15 @@ export function clipFloorRegion(
     pieces,
     area: clipped,
   }
+}
+
+/**
+ * Whether storing `clip` paints what its preview shows. The renderer clips a
+ * stored region by the room's whole floor (`drawsOn`), not by a narrower draft
+ * bound such as an isolated slab: there a dropped hole, or a drawn outline kept
+ * for several pieces, would paint more than was drawn.
+ */
+export function floorRegionClipFaithful(clip: FloorRegionClip, drawsOn: MultiPolygon): boolean {
+  const painted = area(intersection(clip.polygon, drawsOn))
+  return Math.abs(painted - clip.area) < MIN_FLOOR_REGION_AREA
 }

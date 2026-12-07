@@ -25,6 +25,7 @@ import {
   createMaterial,
   createMaterialFromPreset,
   getTextureKey,
+  materialMapsSettled,
   resolveMaterialRef,
   resolveSlotDefaultMaterial,
   resolveTextureRepeat,
@@ -222,6 +223,56 @@ describe('catalog maps the asset CDN does not have yet', () => {
         '/material/test/cdn-miss_basecolor.webp',
       ])
       expect(material.map).toBeInstanceOf(Texture)
+    } finally {
+      TextureLoader.prototype.loadAsync = original
+    }
+  })
+})
+
+describe('a material settles on its own maps', () => {
+  test('in flight until its map lands; another material loading does not hold it', async () => {
+    const held: Array<() => void> = []
+    const original = TextureLoader.prototype.loadAsync
+    TextureLoader.prototype.loadAsync = ((url: string) =>
+      url.includes('settle-slow')
+        ? new Promise<Texture>((resolve) => held.push(() => resolve(new Texture())))
+        : Promise.resolve(new Texture())) as typeof original
+    try {
+      const slow = createMaterialFromPreset({
+        maps: { albedoMap: 'https://cdn.test/material/test/settle-slow_basecolor.webp' },
+        mapProperties: { color: '#ffffff' },
+      } as never) as MeshStandardNodeMaterial
+      const fast = createMaterialFromPreset({
+        maps: { albedoMap: 'https://cdn.test/material/test/settle-fast_basecolor.webp' },
+        mapProperties: { color: '#ffffff' },
+      } as never) as MeshStandardNodeMaterial
+      expect(materialMapsSettled(slow)).toBe(false)
+      await Bun.sleep(0)
+      expect(materialMapsSettled(fast)).toBe(true)
+      expect(fast.map).toBeInstanceOf(Texture)
+      expect(materialMapsSettled(slow)).toBe(false)
+
+      for (const release of held) release()
+      await Bun.sleep(0)
+      expect(materialMapsSettled(slow)).toBe(true)
+      expect(slow.map).toBeInstanceOf(Texture)
+    } finally {
+      TextureLoader.prototype.loadAsync = original
+    }
+  })
+
+  test('a map that fails settles the material without it', async () => {
+    const original = TextureLoader.prototype.loadAsync
+    TextureLoader.prototype.loadAsync = (() =>
+      Promise.reject(new Error('404'))) as unknown as typeof original
+    try {
+      const material = createMaterialFromPreset({
+        maps: { albedoMap: 'https://cdn.test/material/test/settle-missing_basecolor.webp' },
+        mapProperties: { color: '#ffffff' },
+      } as never) as MeshStandardNodeMaterial
+      await Bun.sleep(0)
+      expect(materialMapsSettled(material)).toBe(true)
+      expect(material.map).toBeFalsy()
     } finally {
       TextureLoader.prototype.loadAsync = original
     }
