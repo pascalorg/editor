@@ -91,6 +91,20 @@ const NON_CEILING_NODE_PREFIX_RE =
 
 const VALID_ROOF_WALL_FACES = new Set(['front', 'back', 'right', 'left'])
 
+function safeGetBlockFaceFrame(
+  topology: BlockNode['topology'] | undefined,
+  faceId: string,
+): ReturnType<typeof getBlockFaceFrame> {
+  if (!topology || !Array.isArray(topology.vertices) || !Array.isArray(topology.faces)) {
+    return null
+  }
+  try {
+    return getBlockFaceFrame(topology, faceId)
+  } catch {
+    return null
+  }
+}
+
 export function hasInvalidItemFaceRef(node: ItemNode, parent: AnyNode | undefined): boolean {
   if (node.wallId) return true
   if (node.roofSegmentId || node.roofFace) {
@@ -103,10 +117,7 @@ export function hasInvalidItemFaceRef(node: ItemNode, parent: AnyNode | undefine
   }
   if (node.blockFaceId) {
     return !(
-      parent?.type === 'block' &&
-      Array.isArray(parent.topology?.vertices) &&
-      Array.isArray(parent.topology?.faces) &&
-      Boolean(getBlockFaceFrame(parent.topology, node.blockFaceId))
+      parent?.type === 'block' && Boolean(safeGetBlockFaceFrame(parent.topology, node.blockFaceId))
     )
   }
   return false
@@ -980,13 +991,45 @@ export function itemLevelHeightRange(
   options?: { nodes?: NodesRecord; frameCache?: Map<string, Frame> },
 ): { min: number; max: number } | null {
   if (!Array.isArray(node.rotation) || node.rotation.length !== 3) return null
-  if (node.scale.some((v) => !(v > 0)) || (node.asset.scale ?? [1, 1, 1]).some((v) => !(v > 0)))
+  const assetScale = node.asset?.scale ?? [1, 1, 1]
+  if (
+    !Array.isArray(node.scale) ||
+    node.scale.length !== 3 ||
+    node.scale.some((v) => !(Number.isFinite(v) && v > 0)) ||
+    !Array.isArray(assetScale) ||
+    assetScale.length !== 3 ||
+    assetScale.some((v) => !(Number.isFinite(v) && v > 0)) ||
+    !Array.isArray(node.asset?.dimensions) ||
+    node.asset.dimensions.length !== 3
+  ) {
     return null
+  }
   const pose = resolvePlanLevelPose(node, byId, { ...options, strictPlanar: true })
-  if (!pose) return null
-  const height = getScaledDimensions(node)[1]
-  if (!(height > 0) || !Number.isFinite(height) || !Number.isFinite(pose.position[1])) return null
-  return { min: pose.position[1], max: pose.position[1] + height }
+  if (pose) {
+    const height = getScaledDimensions(node)[1]
+    if (!(height > 0) || !Number.isFinite(height) || !Number.isFinite(pose.position[1])) return null
+    return { min: pose.position[1], max: pose.position[1] + height }
+  }
+  const [width, height, depth] = getScaledDimensions(node)
+  if (
+    ![width, height, depth].every(Number.isFinite) ||
+    !(width > 0) ||
+    !(height > 0) ||
+    !(depth > 0)
+  ) {
+    return null
+  }
+  const resolved3D = resolveItemLevelFrame3D(node, byId, options)
+  if (!resolved3D) return null
+  let min = Number.POSITIVE_INFINITY
+  let max = Number.NEGATIVE_INFINITY
+  for (const pt of boxCorners([-width / 2, 0, -depth / 2], [width / 2, height, depth / 2])) {
+    const y = transformPoint(resolved3D, pt)[1]
+    if (!Number.isFinite(y)) return null
+    if (y < min) min = y
+    if (y > max) max = y
+  }
+  return Number.isFinite(min) && Number.isFinite(max) && min <= max ? { min, max } : null
 }
 
 /**

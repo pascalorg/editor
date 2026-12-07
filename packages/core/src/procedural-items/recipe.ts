@@ -15,6 +15,7 @@ import {
   type Pose,
   posePoint,
   rotateVector,
+  sweptEllipsoidBounds,
   sweptPointsBounds,
   transformPoint,
 } from './spatial'
@@ -494,7 +495,8 @@ export function recipeBytes(recipe: unknown): number {
 }
 export function parseRecipe(input: unknown): Recipe {
   guardTree(input)
-  if (recipeBytes(input) > RECIPE_LIMITS.bytes) throw new Error('Recipe is too large')
+  if ((JSON.stringify(input)?.length ?? 0) > RECIPE_LIMITS.bytes)
+    throw new Error('Recipe is too large')
   const recipe = RecipeSchema.parse(input)
   if (usesPartTree(recipe)) validatePartTree(recipe)
   for (const list of [recipe.parameters, recipe.slots, recipe.parts]) {
@@ -770,6 +772,9 @@ function shapeCutSliceHull(shape: EvaluatedShape): { points: Vec3[]; edges: [num
     }
     return { points, edges }
   }
+  // Revolve and cylinder slice meshes match the exact rendered LatheGeometry / CylinderGeometry
+  // n-gon vertices (the same invariant used by shapeFootprint and smoothRoundCaps: false) so
+  // equal-diameter circle cuts and low-segment faceted prisms stay exact.
   if (shape.primitive === 'revolve' && shape.profile?.length) {
     const f = frame(shape.position, shape.rotation)
     const n = shape.segments ?? 24
@@ -1479,6 +1484,7 @@ export function evaluateRecipe(recipe: Recipe, values: Record<string, number> = 
   const motionSignatures = new Map<string, string>()
   const min: Vec3 = [Infinity, Infinity, Infinity],
     max: Vec3 = [-Infinity, -Infinity, -Infinity]
+  let legacyMaxY = -Infinity
   let triangles = 0,
     charged = 0
   const shapeLimit = recipe.version === 2 ? RECIPE_V2_LIMITS.shapes : RECIPE_LIMITS.shapes
@@ -1704,6 +1710,11 @@ export function evaluateRecipe(recipe: Recipe, values: Record<string, number> = 
         charged += triangleCharge(recipe, shapes.at(-1)!, built)
         if (charged > RECIPE_LIMITS.triangles) throw new Error('Triangle budget exceeded')
         const bounds = shapeBounds({ primitive: s.primitive, size, position, rotation, radius })
+        const legacyBoundsMaxY =
+          s.primitive === 'roundedBox' && radius > 0 && rotation.some((v) => v !== 0)
+            ? boundsOf(shapeCorners(size, position, rotation)).max[1]
+            : bounds.max[1]
+        legacyMaxY = Math.max(legacyMaxY, legacyBoundsMaxY)
         for (let k = 0; k < 3; k++) {
           min[k] = Math.min(min[k]!, bounds.min[k]!)
           max[k] = Math.max(max[k]!, bounds.max[k]!)
@@ -1807,8 +1818,9 @@ export function evaluateRecipe(recipe: Recipe, values: Record<string, number> = 
       const recessed = recipe.version === 2 && recipe.cuts !== undefined
       if (
         recessed
-          ? reference.position[1] > max[1] + 1e-6
-          : Math.abs(reference.position[1] - max[1]) > 1e-6
+          ? reference.position[1] > legacyMaxY + 1e-6
+          : Math.abs(reference.position[1] - max[1]) > 1e-6 &&
+            !(reference.position[1] >= max[1] - 1e-6 && reference.position[1] <= legacyMaxY + 1e-6)
       )
         throw new Error('Ceiling mounting reference must lie at the top of the design')
       if (recessed) {
@@ -1907,10 +1919,18 @@ export function evaluateRecipe(recipe: Recipe, values: Record<string, number> = 
     const endAngle = motion.kind === 'spin' ? 2 * Math.PI : motion.amount
     const loAngle = Math.min(0, endAngle)
     const hiAngle = Math.max(0, endAngle)
-    const steps = motion.kind === 'slide' ? 1 : 32
-    const poses = Array.from({ length: steps + 1 }, (_, step) => motionPose(motion, step / steps))
+    const steps = motion.kind === 'slide' ? (insideCuts ? 32 : 1) : 32
+    const fractions = Array.from({ length: steps + 1 }, (_, step) => step / steps)
     for (const shape of shapes) {
       if (shape.motionGroup !== motion.id) continue
+      const ellipsoidSemiAxes: [Vec3, Vec3, Vec3] | null =
+        shape.primitive === 'ellipsoid'
+          ? [
+              rotateVector([shape.size[0] / 2, 0, 0], shape.rotation),
+              rotateVector([0, shape.size[1] / 2, 0], shape.rotation),
+              rotateVector([0, 0, shape.size[2] / 2], shape.rotation),
+            ]
+          : null
       // Inside a cut or on a roundedBox, sample the rendered footprint so round parts keep their real bevel/rim.
       const points =
         insideCuts || (shape.primitive === 'roundedBox' && shape.radius > 0)
@@ -1920,8 +1940,26 @@ export function evaluateRecipe(recipe: Recipe, values: Record<string, number> = 
       const checkPoints = sliceHull ? sliceHull.points : points
       let sweptAboveCeiling = false
       let sweptFitsSingleCut = false
-      if (motion.kind !== 'slide') {
-        const swept = sweptPointsBounds(checkPoints, motion.pivot, axis, loAngle, hiAngle)
+      if (motion.kind !== 'slide' || insideCuts) {
+        const swept = ellipsoidSemiAxes
+          ? sweptEllipsoidBounds(
+              shape.position,
+              ellipsoidSemiAxes,
+              motion.kind,
+              motion.pivot,
+              axis,
+              motion.kind === 'slide' ? Math.min(0, motion.amount) : loAngle,
+              motion.kind === 'slide' ? Math.max(0, motion.amount) : hiAngle,
+            )
+          : motion.kind === 'slide'
+            ? boundsOf(
+                [0, motion.amount].flatMap((d) =>
+                  checkPoints.map(
+                    (p) => [p[0] + axis[0] * d, p[1] + axis[1] * d, p[2] + axis[2] * d] as Vec3,
+                  ),
+                ),
+              )
+            : sweptPointsBounds(checkPoints, motion.pivot, axis, loAngle, hiAngle)
         if (!recipe.mounting && swept.min[1] < base - 0.001)
           throw new Error(`Motion envelope for ${shape.partId} extends below the floor`)
         if (
@@ -1944,11 +1982,66 @@ export function evaluateRecipe(recipe: Recipe, values: Record<string, number> = 
           )
         }
       }
-      const checkPoses = (samplePoses: readonly Pose[]): boolean => {
-        let sawAbove = false
-        for (const { r, t } of samplePoses) {
-          const posedCheck: Vec3[] = []
-          let poseRisesAbove = false
+      const evalPoseAboveCuts = ({ r, t }: Pose): number[] | null => {
+        const posedCheck: Vec3[] = []
+        let poseRisesAbove = false
+        let fallbackTopPoint: Vec3 | null = null
+        if (ellipsoidSemiAxes) {
+          const [px, py, pz] = shape.position
+          const cx = r[0]! * px + r[1]! * py + r[2]! * pz + t[0]
+          const cy = r[3]! * px + r[4]! * py + r[5]! * pz + t[1]
+          const cz = r[6]! * px + r[7]! * py + r[8]! * pz + t[2]
+          const [a0, a1, a2] = ellipsoidSemiAxes
+          const w0: Vec3 = [
+            r[0]! * a0[0] + r[1]! * a0[1] + r[2]! * a0[2],
+            r[3]! * a0[0] + r[4]! * a0[1] + r[5]! * a0[2],
+            r[6]! * a0[0] + r[7]! * a0[1] + r[8]! * a0[2],
+          ]
+          const w1: Vec3 = [
+            r[0]! * a1[0] + r[1]! * a1[1] + r[2]! * a1[2],
+            r[3]! * a1[0] + r[4]! * a1[1] + r[5]! * a1[2],
+            r[6]! * a1[0] + r[7]! * a1[1] + r[8]! * a1[2],
+          ]
+          const w2: Vec3 = [
+            r[0]! * a2[0] + r[1]! * a2[1] + r[2]! * a2[2],
+            r[3]! * a2[0] + r[4]! * a2[1] + r[5]! * a2[2],
+            r[6]! * a2[0] + r[7]! * a2[1] + r[8]! * a2[2],
+          ]
+          const extY = Math.hypot(w0[1], w1[1], w2[1])
+          const extZ = Math.hypot(w0[2], w1[2], w2[2])
+          if (!recipe.mounting && cy - extY < base - 0.001)
+            throw new Error(`Motion envelope for ${shape.partId} extends below the floor`)
+          if (
+            recipe.mounting?.attachTo === 'wall-side' &&
+            reference &&
+            cz - extZ < reference.position[2] - 0.001
+          )
+            throw new Error(`Motion envelope for ${shape.partId} crosses behind the wall reference`)
+          if (
+            recipe.mounting?.attachTo === 'ceiling' &&
+            reference &&
+            cy + extY > reference.position[1] + 0.001
+          ) {
+            poseRisesAbove = true
+            fallbackTopPoint =
+              extY > 1e-12
+                ? [
+                    cx + (w0[1] * w0[0] + w1[1] * w1[0] + w2[1] * w2[0]) / extY,
+                    cy + extY,
+                    cz + (w0[1] * w0[2] + w1[1] * w1[2] + w2[1] * w2[2]) / extY,
+                  ]
+                : [cx, cy, cz]
+            if (sliceHull) {
+              for (const [x, y, z] of checkPoints) {
+                posedCheck.push([
+                  r[0]! * x + r[1]! * y + r[2]! * z + t[0],
+                  r[3]! * x + r[4]! * y + r[5]! * z + t[1],
+                  r[6]! * x + r[7]! * y + r[8]! * z + t[2],
+                ])
+              }
+            }
+          }
+        } else {
           for (const [x, y, z] of checkPoints) {
             const point: Vec3 = [
               r[0]! * x + r[1]! * y + r[2]! * z + t[0],
@@ -1974,38 +2067,89 @@ export function evaluateRecipe(recipe: Recipe, values: Record<string, number> = 
             }
             if (sliceHull) posedCheck.push(point)
           }
-          if (poseRisesAbove) {
-            sawAbove = true
-            if (!insideCuts || !sliceHull || !reference) {
+        }
+        if (!poseRisesAbove) return null
+        if (!insideCuts || !sliceHull || !reference) {
+          throw new Error(`Motion envelope for ${shape.partId} rises above the ceiling reference`)
+        }
+        const clippedHull = clipMeshHullAboveY(
+          posedCheck,
+          sliceHull.edges,
+          reference.position[1] + 0.001,
+        )
+        const aboveHull =
+          clippedHull.length > 0 ? clippedHull : fallbackTopPoint ? [fallbackTopPoint] : []
+        if (aboveHull.length === 0) return null
+        const validCuts: number[] = []
+        for (let idx = 0; idx < insideCuts.length; idx++) {
+          if (aboveHull.every(([x, , z]) => insideCuts[idx]!(x, z))) {
+            validCuts.push(idx)
+          }
+        }
+        if (validCuts.length === 0) {
+          throw new Error(`Motion envelope for ${shape.partId} rises above the ceiling reference`)
+        }
+        return validCuts
+      }
+      const sharesCut = (a: readonly number[], b: readonly number[]) =>
+        a.some((idx) => b.includes(idx))
+      const checkFractions = (sampleFractions: readonly number[]): boolean => {
+        let sawAbove = false
+        let prevU: number | null = null
+        let prevCuts: number[] | null = null
+        let handoffChecks = 0
+        const verifyCutHandoff = (
+          uA: number,
+          cutsA: readonly number[],
+          uB: number,
+          cutsB: readonly number[],
+          depth: number,
+        ) => {
+          if (++handoffChecks > 256) {
+            throw new Error(`Motion envelope for ${shape.partId} rises above the ceiling reference`)
+          }
+          const uMid = 0.5 * (uA + uB)
+          const cutsMid = evalPoseAboveCuts(motionPose(motion, uMid))
+          if (cutsMid === null) return
+          if (!sharesCut(cutsA, cutsMid)) {
+            if (depth >= 30) {
               throw new Error(
                 `Motion envelope for ${shape.partId} rises above the ceiling reference`,
               )
             }
-            const aboveHull = clipMeshHullAboveY(
-              posedCheck,
-              sliceHull.edges,
-              reference.position[1] + 0.001,
-            )
-            if (
-              aboveHull.length > 0 &&
-              !insideCuts.some((test) => aboveHull.every(([x, , z]) => test(x, z)))
-            ) {
+            verifyCutHandoff(uA, cutsA, uMid, cutsMid, depth + 1)
+          }
+          if (!sharesCut(cutsMid, cutsB)) {
+            if (depth >= 30) {
               throw new Error(
                 `Motion envelope for ${shape.partId} rises above the ceiling reference`,
               )
+            }
+            verifyCutHandoff(uMid, cutsMid, uB, cutsB, depth + 1)
+          }
+        }
+        for (const u of sampleFractions) {
+          const validCuts = evalPoseAboveCuts(motionPose(motion, u))
+          if (validCuts !== null) {
+            sawAbove = true
+            if (prevU !== null && prevCuts !== null && !sharesCut(prevCuts, validCuts)) {
+              verifyCutHandoff(prevU, prevCuts, u, validCuts, 0)
             }
           }
+          prevU = u
+          prevCuts = validCuts
         }
         return sawAbove
       }
-      const sawAbove = checkPoses(poses)
+      const sawAbove = checkFractions(fractions)
       if (sweptAboveCeiling && (!sawAbove || !sweptFitsSingleCut)) {
         const denseSteps = 256
-        const extraPoses: Pose[] = Array.from({ length: denseSteps + 1 }, (_, step) =>
-          motionPose(motion, step / denseSteps),
+        const denseFractions = Array.from(
+          { length: denseSteps + 1 },
+          (_, step) => step / denseSteps,
         )
         const span = endAngle
-        if (Math.abs(span) > 1e-12) {
+        if (motion.kind !== 'slide' && Math.abs(span) > 1e-12) {
           for (const pt of checkPoints) {
             const d: Vec3 = [
               pt[0] - motion.pivot[0],
@@ -2022,12 +2166,13 @@ export function evaluateRecipe(recipe: Recipe, values: Record<string, number> = 
             for (let turn = startTurn; turn <= endTurn; turn++) {
               const theta = baseAngle + turn * 2 * Math.PI
               if (theta >= loAngle && theta <= hiAngle) {
-                extraPoses.push(hingePose(motion.pivot, axis, theta))
+                denseFractions.push(Math.min(1, Math.max(0, theta / span)))
               }
             }
           }
+          denseFractions.sort((a, b) => a - b)
         }
-        const sawDenseAbove = checkPoses(extraPoses)
+        const sawDenseAbove = checkFractions(denseFractions)
         if (!sawAbove && !sawDenseAbove) {
           throw new Error(`Motion envelope for ${shape.partId} rises above the ceiling reference`)
         }

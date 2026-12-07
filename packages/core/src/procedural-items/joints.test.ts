@@ -1194,43 +1194,56 @@ describe('joint review fixes (AK-04a round 2)', () => {
   })
 
   test('continuous joint rest validation, wall-side reach, disjoint ceiling cuts, mid-arc hinge plunge, prototype-safe attachments, and UTF-8 recipe size caps hold', () => {
-    // B5: Continuous joints reject declared `rest` values, and jointReach defaults omitted cylinder topScale to 1.
-    expect(() =>
-      parseRecipe({
-        version: 2,
-        name: 'Continuous with rest',
-        description: 'Invalid rest on continuous joint.',
-        classification: { category: 'lighting', functionTags: ['light'], tags: ['fan'] },
-        parameters: [{ id: 'u', label: 'U', default: 1, min: 1, max: 1, step: 1, unit: 'count' }],
-        constraints: [],
-        slots: [{ id: 'body', label: 'Body', finish: 'metal', color: '#888888' }],
-        parts: [
-          {
-            id: 'hub',
-            label: 'Hub',
-            count: 1,
-            shapes: [box('h', [0.2, 0.2, 0.2], [0, 0.2, 0], 'body')],
-          },
-          {
-            id: 'blade',
-            label: 'Blade',
-            parent: 'hub',
-            count: 1,
-            shapes: [box('b', [0.8, 0.02, 0.1], [0.4, 0.2, 0], 'body')],
-          },
-        ],
-        joints: [
-          {
-            child: 'blade',
-            kind: 'continuous',
-            origin: [0, 0.2, 0],
-            axis: [0, 1, 0],
-            speed: 4,
-            rest: 0.5,
-          },
-        ],
-      }),
-    ).toThrow(/Continuous joint blade/)
+    // Blocker 4: Continuous joints accept declared `rest` values and bake `rest` into the rest pose,
+    // while still rejecting `open`, `range`, or timing fields.
+    const makeContinuousWithRest = (rest: number, extra: Record<string, unknown> = {}) => ({
+      version: 2 as const,
+      name: 'Continuous with rest',
+      description: 'Saved rest angle on continuous joint.',
+      classification: { category: 'lighting', functionTags: ['light'], tags: ['fan'] },
+      parameters: [{ id: 'u', label: 'U', default: 1, min: 1, max: 1, step: 1, unit: 'count' }],
+      constraints: [],
+      slots: [{ id: 'body', label: 'Body', finish: 'metal', color: '#888888' }],
+      parts: [
+        {
+          id: 'hub',
+          label: 'Hub',
+          count: 1,
+          shapes: [box('h', [0.1, 0.56, 0.1], [0, 0.28, 0], 'body')],
+        },
+        {
+          id: 'blade',
+          label: 'Blade',
+          parent: 'hub',
+          count: 1,
+          shapes: [box('b', [0.06, 0.04, 0.06], [0.1, 0.28, 0], 'body')],
+        },
+      ],
+      joints: [
+        {
+          child: 'blade',
+          kind: 'continuous' as const,
+          origin: [0, 0.28, 0],
+          axis: [0, 1, 0],
+          speed: 4,
+          rest,
+          ...extra,
+        },
+      ],
+    })
+    const evalRest0 = evaluateRecipe(parseRecipe(makeContinuousWithRest(0)))
+    expect(evalRest0.shapes[1]!.position[0]).toBeCloseTo(0.1, 6)
+    expect(evalRest0.shapes[1]!.position[1]).toBeCloseTo(0.28, 6)
+    expect(evalRest0.shapes[1]!.position[2]).toBeCloseTo(0, 6)
+
+    const evalRestQuarter = evaluateRecipe(parseRecipe(makeContinuousWithRest(Math.PI / 2)))
+    expect(evalRestQuarter.shapes[1]!.position[0]).toBeCloseTo(0, 6)
+    expect(evalRestQuarter.shapes[1]!.position[1]).toBeCloseTo(0.28, 6)
+    expect(evalRestQuarter.shapes[1]!.position[2]).toBeCloseTo(-0.1, 6)
+
+    expect(() => parseRecipe(makeContinuousWithRest(0, { open: 0.5 }))).toThrow(
+      /Continuous joint blade/,
+    )
 
     const capReach = jointReach(
       [
@@ -1791,26 +1804,124 @@ describe('joint review fixes (AK-04a round 2)', () => {
     })
     expect(zeroStepSweep.every((entry) => entry.valid)).toBe(true)
 
-    // 50,000 three-byte UTF-8 characters = 150,000 UTF-8 bytes (> 131,072 byte cap) while < 60,000 UTF-16 code units.
+    // Blocker 3: 0.40 m sphere centred at Y = 0.28 on a flat 0.8*pi X-hinge stays >= 80 mm above y = 0.
+    const makeHingedSphere = (centerY: number) => ({
+      version: 1 as const,
+      name: 'Hinged Sphere',
+      description: 'Sphere rotating about its own centre above the floor.',
+      classification: { category: 'decor', functionTags: ['globe'], tags: ['sphere'] },
+      parameters: [{ id: 'u', label: 'U', default: 1, min: 1, max: 1, step: 1, unit: 'count' }],
+      constraints: [],
+      slots: [{ id: 'wood', label: 'Wood', finish: 'wood', color: '#8b5a2b' }],
+      parts: [
+        {
+          id: 'base_stand',
+          label: 'Stand',
+          count: 1,
+          shapes: [box('stand', [0.1, 0.04, 0.1], [0, 0.02, 0], 'wood')],
+        },
+        {
+          id: 'globe',
+          label: 'Globe',
+          count: 1,
+          motion: { kind: 'hinge', axis: 'x', pivot: [0, centerY, 0], angle: 0.8 * Math.PI },
+          shapes: [
+            {
+              id: 'orb',
+              primitive: 'ellipsoid',
+              slot: 'wood',
+              size: [0.4, 0.4, 0.4],
+              position: [0, centerY, 0],
+            },
+          ],
+        },
+      ],
+    })
+    const evaluatedSphere = evaluateRecipe(parseRecipe(makeHingedSphere(0.28)))
+    expect(evaluatedSphere.reach!.min[1]).toBeGreaterThanOrEqual(0)
+    expect(() => parseRecipe(makeHingedSphere(0.18))).toThrow(/extends below the floor/)
+
+    // P2: Legacy v1 recipes measure JSON UTF-16 code units (<= 131,072) for backward compatibility,
+    // while v2 recipes enforce the 24 KiB UTF-8 byte cap.
+    const makeDenseLocalizedV1 = (
+      partCount: number,
+      shapesPerPart: number,
+      surfaceCount: number,
+    ) => ({
+      version: 1,
+      name: 'あ'.repeat(60),
+      description: 'あ'.repeat(580),
+      classification: { category: 'decor', functionTags: ['art'], tags: ['utf16'] },
+      parameters: Array.from({ length: 16 }, (_, idx) => ({
+        id: `param_identifier_number_${String(idx).padStart(2, '0')}`,
+        label: 'あ'.repeat(60),
+        default: 1,
+        min: 1,
+        max: 1,
+        step: 1,
+        unit: 'count' as const,
+      })),
+      constraints: Array.from({ length: 24 }, () => ({
+        left: 'param_identifier_number_00',
+        relation: 'lte' as const,
+        right: 2,
+        message: 'あ'.repeat(120),
+      })),
+      slots: Array.from({ length: 8 }, (_, idx) => ({
+        id: `slot_identifier_number_${idx}`,
+        label: 'あ'.repeat(60),
+        finish: 'wood' as const,
+        color: '#8b5a2b',
+      })),
+      surfaces: Array.from({ length: surfaceCount }, (_, idx) => ({
+        id: `surface_identifier_num_${String(idx).padStart(2, '0')}`,
+        label: 'あ'.repeat(60),
+        position: [0, 0.2, 0],
+        size: [0.2, 0.2],
+      })),
+      parts: Array.from({ length: partCount }, (_, pIdx) => ({
+        id: `part_identifier_num_${String(pIdx).padStart(2, '0')}`,
+        label: 'あ'.repeat(60),
+        count: 1,
+        shapes: Array.from({ length: shapesPerPart }, (_, sIdx) => ({
+          id: `box_shape_${'x'.repeat(28)}_${String(pIdx).padStart(2, '0')}_${String(sIdx).padStart(2, '0')}`,
+          primitive: 'box' as const,
+          slot: 'slot_identifier_number_0',
+          size: [
+            { op: 'add' as const, args: ['param_identifier_number_00', -0.8] },
+            { op: 'add' as const, args: ['param_identifier_number_01', -0.8] },
+            { op: 'add' as const, args: ['param_identifier_number_02', -0.8] },
+          ],
+          position: [
+            { op: 'add' as const, args: ['param_identifier_number_03', -1] },
+            { op: 'add' as const, args: ['param_identifier_number_04', -0.9] },
+            { op: 'add' as const, args: ['param_identifier_number_05', -1] },
+          ],
+          rotation: [0, 0, 0],
+        })),
+      })),
+    })
+    const localizedV1 = makeDenseLocalizedV1(14, 16, 24)
+    const v1CodeUnits = JSON.stringify(localizedV1).length
+    const v1Utf8Bytes = new TextEncoder().encode(JSON.stringify(localizedV1)).length
+    expect(v1CodeUnits).toBeLessThanOrEqual(131_072)
+    expect(v1Utf8Bytes).toBeGreaterThan(131_072)
+    expect(() => parseRecipe(localizedV1)).not.toThrow()
+
     expect(() =>
       parseRecipe({
-        version: 1,
-        name: 'Oversized UTF-8',
-        description: 'あ'.repeat(50_000),
-        classification: { category: 'decor', functionTags: ['art'], tags: ['utf8'] },
-        parameters: [{ id: 'u', label: 'U', default: 1, min: 1, max: 1, step: 1, unit: 'count' }],
-        constraints: [],
-        slots: [{ id: 'wood', label: 'Wood', finish: 'wood', color: '#8b5a2b' }],
-        parts: [
-          {
-            id: 'p',
-            label: 'P',
-            count: 1,
-            shapes: [box('b', [0.2, 0.2, 0.2], [0, 0.1, 0], 'wood')],
-          },
-        ],
+        ...localizedV1,
+        description: 'a'.repeat(132_000),
       }),
     ).toThrow('Recipe is too large')
+
+    const oversizedUtf8V2 = {
+      ...makeDenseLocalizedV1(2, 6, 12),
+      version: 2,
+    }
+    expect(JSON.stringify(oversizedUtf8V2).length).toBeLessThanOrEqual(24_576)
+    expect(new TextEncoder().encode(JSON.stringify(oversizedUtf8V2)).length).toBeGreaterThan(24_576)
+    expect(() => parseRecipe(oversizedUtf8V2)).toThrow(/under 24 KiB/)
   })
 })
 

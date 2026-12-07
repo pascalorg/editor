@@ -61,9 +61,12 @@ export function validatePartTree(recipe: Recipe) {
       (joint.open === undefined || joint.speed !== undefined)
     )
       throw new Error(`Joint ${joint.child} needs an open value and no speed`)
-    if (joint.kind === 'continuous' && (joint.speed === undefined || valued || timed))
+    if (
+      joint.kind === 'continuous' &&
+      (joint.speed === undefined || joint.open !== undefined || joint.range || timed)
+    )
       throw new Error(
-        `Continuous joint ${joint.child} needs a speed and no rest, open value, range or timing`,
+        `Continuous joint ${joint.child} needs a speed and no open value, range or timing`,
       )
   }
   for (const part of recipe.parts) {

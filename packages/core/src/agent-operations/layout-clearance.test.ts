@@ -6263,6 +6263,99 @@ describe('layout-clearance', () => {
       expect(findItemItemCollisions({ nodes: lowBlockNodes })).toHaveLength(1)
       expect(findBlockedDoors({ nodes: lowBlockNodes })).toHaveLength(1)
 
+      // 1b. Slightly tilted catalog items (X rotation = 0.10 rad) on high roof (6.00 m) and block
+      // (7.20 m) faces derive 3D corner Y extremes and keep 0 overlaps / 0 blocked doors, while
+      // low tilted variants are still caught.
+      const tiltedHighRoofNodes: AnyNode[] = [
+        level,
+        wallRoof,
+        doorRoof,
+        tableRoof,
+        roofHigh,
+        segHigh,
+        { ...roofSconceDoor, rotation: [0.1, 0, 0] },
+        { ...roofSconceTable, rotation: [0.1, 0, 0] },
+      ]
+      expect(findItemItemCollisions({ nodes: tiltedHighRoofNodes })).toHaveLength(0)
+      expect(findBlockedDoors({ nodes: tiltedHighRoofNodes })).toHaveLength(0)
+      expect(findBlockedDoorsDirect({ nodes: tiltedHighRoofNodes })).toHaveLength(0)
+      expect(
+        verifyScene(
+          Object.fromEntries(tiltedHighRoofNodes.map((n) => [n.id, n])),
+          {},
+          { activeLevelId: level.id },
+        ).result.issues.filter((i) => i.type === 'item_overlap' || i.type === 'door_blocked'),
+      ).toHaveLength(0)
+
+      const tiltedLowRoofNodes: AnyNode[] = [
+        level,
+        wallRoof,
+        doorRoof,
+        tableRoof,
+        { ...roofHigh, position: [0, 0, -2] },
+        segHigh,
+        { ...roofSconceDoor, position: [2.0, 0.5, 0], rotation: [0.1, 0, 0] },
+        { ...roofSconceTable, position: [4.2, 0.5, 0], rotation: [0.1, 0, 0] },
+      ]
+      expect(findItemItemCollisions({ nodes: tiltedLowRoofNodes })).toHaveLength(1)
+      expect(findBlockedDoors({ nodes: tiltedLowRoofNodes })).toHaveLength(1)
+
+      const tiltedHighBlockNodes: AnyNode[] = [
+        level,
+        wallBlock,
+        doorBlock,
+        tableBlock,
+        blockHigh,
+        { ...blockSconceDoor, rotation: [0.1, 0, 0] },
+        { ...blockSconceTable, rotation: [0.1, 0, 0] },
+      ]
+      expect(findItemItemCollisions({ nodes: tiltedHighBlockNodes })).toHaveLength(0)
+      expect(findBlockedDoors({ nodes: tiltedHighBlockNodes })).toHaveLength(0)
+      expect(findBlockedDoorsDirect({ nodes: tiltedHighBlockNodes })).toHaveLength(0)
+      expect(
+        verifyScene(
+          Object.fromEntries(tiltedHighBlockNodes.map((n) => [n.id, n])),
+          {},
+          { activeLevelId: level.id },
+        ).result.issues.filter((i) => i.type === 'item_overlap' || i.type === 'door_blocked'),
+      ).toHaveLength(0)
+
+      const tiltedLowBlockNodes: AnyNode[] = [
+        level,
+        wallBlock,
+        doorBlock,
+        tableBlock,
+        { ...blockHigh, position: [0, -0.7, 0] },
+        { ...blockSconceDoor, rotation: [0.1, 0, 0] },
+        { ...blockSconceTable, rotation: [0.1, 0, 0] },
+      ]
+      expect(findItemItemCollisions({ nodes: tiltedLowBlockNodes })).toHaveLength(1)
+      expect(findBlockedDoors({ nodes: tiltedLowBlockNodes })).toHaveLength(1)
+
+      // P3: Raw BlockNode records with null topology entries (`faces: [null]` or `vertices: [null]`)
+      // and an `f-top` child fail closed without throwing in footprints or collisions.
+      const validTopo = createBoxBlockTopology(2, 0.5, 2)
+      for (const badTopology of [
+        { vertices: [null], edges: [], faces: validTopo.faces },
+        { vertices: validTopo.vertices, edges: [], faces: [null] },
+        { vertices: [null], edges: [], faces: [null] },
+      ]) {
+        const rawBadBlock = {
+          ...blockHigh,
+          id: 'block_raw_null_topo',
+          topology: badTopology,
+        } as unknown as AnyNode
+        const rawTopChild = ItemNode.parse({
+          ...blockSconceTable,
+          id: 'item_on_raw_bad_block',
+          parentId: 'block_raw_null_topo',
+          blockFaceId: 'f-top',
+        })
+        const rawNodes: AnyNode[] = [level, tableBlock, rawBadBlock, rawTopChild]
+        expect(collectOccupiedFootprints(rawNodes)).toHaveLength(1)
+        expect(findItemItemCollisions({ nodes: rawNodes })).toEqual([])
+      }
+
       // 2. Upright furniture on horizontal block face f-top (0.20 m platform) retains both
       // footprints and overlap in verifyScene while resolving its elevated height cleanly.
       const platform = BlockNode.parse({

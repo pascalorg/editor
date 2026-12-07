@@ -338,7 +338,14 @@ export function itemFrame(
     return local
   }
   if (node.type === 'item' && parent.type === 'block' && node.blockFaceId) {
-    const face = getBlockFaceFrame(parent.topology, node.blockFaceId)
+    let face: ReturnType<typeof getBlockFaceFrame> = null
+    if (Array.isArray(parent.topology?.vertices) && Array.isArray(parent.topology?.faces)) {
+      try {
+        face = getBlockFaceFrame(parent.topology, node.blockFaceId)
+      } catch {
+        face = null
+      }
+    }
     if (face) {
       return composeFrames(
         { position: face.origin, axes: [face.xAxis, face.yAxis, face.normal] },
