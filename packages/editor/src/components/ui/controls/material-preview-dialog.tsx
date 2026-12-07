@@ -139,12 +139,30 @@ export function createPreviewGeometry(shape: PrimitiveShape): THREE.BufferGeomet
   return geometry
 }
 
+/**
+ * Mirrors `uv` into `uv2`, the channel AO and light maps read, as the app's
+ * own surfaces do: without it an AO map samples nothing on the preview.
+ */
+export function syncPreviewAoUv(geometry: THREE.BufferGeometry): void {
+  const uv = geometry.getAttribute('uv') as THREE.BufferAttribute | undefined
+  if (!uv) return
+  const uv2 = geometry.getAttribute('uv2') as THREE.BufferAttribute | undefined
+  if (!uv2 || uv2.count !== uv.count) {
+    geometry.setAttribute('uv2', uv.clone())
+    return
+  }
+  ;(uv2.array as Float32Array).set(uv.array as Float32Array)
+  uv2.needsUpdate = true
+}
+
 /** Scales a geometry's metre UVs so the material appears `scale` times larger. */
 export function applyPreviewScale(geometry: THREE.BufferGeometry, base: Float32Array, scale: number) {
   const uv = geometry.getAttribute('uv') as THREE.BufferAttribute
   const array = uv.array as Float32Array
   for (let i = 0; i < base.length; i++) array[i] = base[i]! / scale
   uv.needsUpdate = true
+  // AO follows the albedo's tiling, as `uv2` does on a painted surface.
+  syncPreviewAoUv(geometry)
 }
 
 const hdriPromises = new Map<PreviewLighting, Promise<THREE.DataTexture>>()
@@ -220,6 +238,8 @@ function usePreviewGeometry(
         next.dispose()
         return
       }
+      // Before the first draw, so the material compiles with its AO channel.
+      syncPreviewAoUv(next)
       setGeometry(next)
     }
     if (shape === 'cloth') {
