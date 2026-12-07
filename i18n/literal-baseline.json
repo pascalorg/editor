@@ -361,21 +361,6 @@
       "navigate",
       "select"
     ],
-    "packages/editor/src/components/ui/controls/material-paint-panel.tsx": [
-      "Add material",
-      "Add material",
-      "Click a painted part of a wall, floor or ceiling to remove it, or a painted surface to reset it to its default.",
-      "Erase",
-      "Erase: click a painted part to remove it, or a painted surface to reset it",
-      "No custom materials yet — add one with +.",
-      "Paint",
-      "Pick material",
-      "Pick: click a surface to paint with its material (or hold Alt / Option)",
-      "Polygon: click the points of a shape on a floor or ceiling",
-      "Rectangle: press anywhere on a wall, floor or ceiling, drag to the opposite corner",
-      "Scene materials",
-      "Whole surface: a click paints the surface under it"
-    ],
     "packages/editor/src/components/ui/controls/material-picker.tsx": [
       "New material"
     ],
