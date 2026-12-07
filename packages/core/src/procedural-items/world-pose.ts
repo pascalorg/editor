@@ -1,6 +1,8 @@
+import type { BuiltInKind } from '../ingress/family-versions'
 import { nodeRegistry } from '../registry/registry'
 import type { FrameContext } from '../registry/types'
-import type { AnyNode, AnyNodeType } from '../schema/types'
+import { isElementNode } from '../schema/element-classes'
+import type { AnyNode } from '../schema/types'
 import {
   ceilingFrame,
   chimneyFrame,
@@ -25,7 +27,7 @@ type Placement = { pose: Frame | null; host: Frame }
 
 /** Core's frame for every kind of its node union: what a host with no definitions resolves. */
 const BUILTIN_FRAMES: {
-  [K in AnyNodeType]: (node: Extract<AnyNode, { type: K }>, ctx: FrameContext) => Frame | null
+  [K in BuiltInKind]: (node: Extract<AnyNode, { type: K }>, ctx: FrameContext) => Frame | null
 } = {
   site: storedPlacementFrame,
   building: storedPlacementFrame,
@@ -105,10 +107,11 @@ function own(nodes: QueryNodes, id: string): AnyNode | undefined {
 
 /** The registered definition's frame, else core's for its kind, else the stored placement. */
 function frameOf(node: AnyNode, ctx: FrameContext): Frame | null {
+  if (isElementNode(node)) return (nodeRegistry.get(node.type)?.frame ?? elementFrame)(node, ctx)
   const frameFor =
     nodeRegistry.get(node.type)?.frame ??
     (Object.hasOwn(BUILTIN_FRAMES, node.type)
-      ? (BUILTIN_FRAMES[node.type as AnyNodeType] as NodeFrame)
+      ? (BUILTIN_FRAMES[node.type as BuiltInKind] as NodeFrame)
       : storedPlacementFrame)
   return frameFor(node, ctx)
 }

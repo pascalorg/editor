@@ -38,7 +38,6 @@ import {
   FLOATING_SURFACE,
   ParametricViewerRooms,
   SceneLoader,
-  SceneLoadFailed,
   SKY_DOCK_HEIGHT,
   SkyControl,
   Tooltip,
@@ -151,6 +150,7 @@ import { NodeArrowHandles } from './node-arrow-handles'
 import { QuickMeasurementHud } from './quick-measurement-hud'
 import { RiserDiagramPanel } from './riser-diagram-panel'
 import { RoomLabels3D } from './room-labels'
+import { SceneLoadFailure, SceneUpgradeNotice } from './scene-upgrade-notice'
 import { SelectionManager } from './selection-manager'
 import { SiteEdgeLabels } from './site-edge-labels'
 import { SlabHoleHighlights } from './slab-hole-highlights'
@@ -2037,7 +2037,7 @@ function EditorContent({
   const loadingOverlay = showLoader ? (
     <div className="absolute inset-0 z-50" data-scene-loading>
       {sceneLoadError ? (
-        <SceneLoadFailed className="bg-background" onRetry={retrySceneLoad} />
+        <SceneLoadFailure error={sceneLoadError} onRetry={retrySceneLoad} />
       ) : (
         (loadingSlot ?? <SceneLoader className="bg-background" />)
       )}
@@ -2232,6 +2232,7 @@ function EditorContent({
                     />
                   )}
                   {viewerBanner}
+                  <SceneUpgradeNotice />
                   {projectId ? <SnapshotCaptureOverlay projectId={projectId} /> : null}
                 </>
               }

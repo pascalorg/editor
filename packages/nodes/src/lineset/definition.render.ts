@@ -1,4 +1,5 @@
 import { storedPlacementFrame } from '@pascal-app/core'
+import { FAMILY_VERSIONS } from '@pascal-app/core/scene-migrations'
 import type { NodeRenderDefinition } from '../definition-contributions'
 import { staticBatchable } from '../shared/node-batch/batchable'
 import { buildLinesetFloorplan } from './floorplan'
@@ -10,7 +11,7 @@ export const linesetRenderDefinition: NodeRenderDefinition<typeof LinesetNode> &
 } = {
   kind: 'lineset',
   extensions: { 'pascal:viewer': { family: 'hvac' } },
-  schemaVersion: 1,
+  schemaVersion: FAMILY_VERSIONS['lineset'],
   schema: LinesetNode,
   frame: storedPlacementFrame,
   category: 'utility',

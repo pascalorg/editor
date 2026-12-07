@@ -8,6 +8,7 @@ import {
   type SceneApi,
   storedPlacementFrame,
 } from '@pascal-app/core'
+import { FAMILY_VERSIONS } from '@pascal-app/core/scene-migrations'
 
 import {
   createNodeTopSurfaceHeightSampler,
@@ -60,7 +61,7 @@ export function fenceBaseElevation(
 export const fenceRenderDefinition: NodeRenderDefinition<typeof FenceNode> & { kind: 'fence' } = {
   kind: 'fence',
   extensions: { 'pascal:viewer': { family: 'site' } },
-  schemaVersion: 3,
+  schemaVersion: FAMILY_VERSIONS['fence'],
   schema: FenceNode,
   frame: storedPlacementFrame,
   category: 'structure',

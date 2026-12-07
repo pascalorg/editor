@@ -1,11 +1,14 @@
 import { expect, test } from 'bun:test'
 import { createHash } from 'node:crypto'
 import { resolve } from 'node:path'
+import type { ElementLike } from '@pascal-app/core'
 import {
   type AnyNode,
+  AnyNode as AnyNodeSchema,
+  type BimClass,
   type CutShape,
-  ElementNode,
   ElementTypeNode,
+  elementTypeFor,
   SceneDocument,
 } from '@pascal-app/core'
 import {
@@ -49,16 +52,18 @@ const rows = (...xs: number[]) => ({
 })
 
 function element(input: Record<string, unknown> = {}) {
-  return ElementNode.parse({
+  const { bimClass = 'slab', ...fields } = input
+  const type = elementTypeFor(bimClass as BimClass)
+  return AnyNodeSchema.parse({
     id: 'element_host',
-    bimClass: 'slab',
+    ...(type === bimClass ? { type } : { type, bimClass }),
     containedIn: null,
     parentId: null,
     shapeSource: shape('extruded-slab'),
-    ...input,
-  })
+    ...fields,
+  }) as ElementLike
 }
-function build(node: ElementNode, nodes: Record<string, AnyNode> = {}) {
+function build(node: ElementLike, nodes: Record<string, AnyNode> = {}) {
   const result = buildPlainElementGeometry({
     node,
     deps: { nodes: { ...nodes, [node.id]: node } as unknown as Record<string, JsonValue> },
@@ -87,7 +92,7 @@ function host(plate = false) {
   })
 }
 function opening(
-  host: ElementNode,
+  host: ElementLike,
   aperture: CutShape = { kind: 'polygon', ring: square },
   extra: Record<string, unknown> = {},
 ) {
@@ -259,7 +264,7 @@ test('invalid cuts fail instead of returning unchanged solid geometry', () => {
     { ...valid, rotation: [0.4, 0, 0] },
     { ...valid, typeId: 'element-type_missing' },
   ]
-  for (const bad of cases) expect(() => build(h, { [valid.id]: bad as ElementNode })).toThrow()
+  for (const bad of cases) expect(() => build(h, { [valid.id]: bad as ElementLike })).toThrow()
   const badFrame = structuredClone(h)
   badFrame.contracts!.hostsOpening![0]!.frame.uAxis = [2, 0, 0]
   expect(() => build(badFrame, { [valid.id]: valid })).toThrow('orthonormal')
@@ -267,7 +272,7 @@ test('invalid cuts fail instead of returning unchanged solid geometry', () => {
   passive.contracts!.hostsOpening![0]!.cutMode = 'none'
   expect(() => build(passive, { [valid.id]: valid })).toThrow('does not accept')
   const second = { ...valid, id: 'element_second' as const, position: [0.25, 0, 0] }
-  expect(() => build(h, { [valid.id]: valid, [second.id]: second as ElementNode })).toThrow(
+  expect(() => build(h, { [valid.id]: valid, [second.id]: second as ElementLike })).toThrow(
     'Overlapping',
   )
   const none = { ...valid, hostedBy: { ...valid.hostedBy!, cutMode: 'none' as const } }

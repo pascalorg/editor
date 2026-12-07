@@ -17,6 +17,7 @@ import {
   useLocale,
   usePascalI18n,
 } from '@pascal-app/core'
+import { selectSceneRoot } from '@pascal-app/core/site-placement'
 import { useViewer } from '@pascal-app/viewer'
 import {
   Camera,
@@ -128,16 +129,9 @@ function calculatePolygonArea(polygon: Array<[number, number]>): number {
 }
 
 function useSiteNode(): SiteNode | null {
-  const rootIds = useScene((state) => state.rootNodeIds)
-  const siteId = useSceneNodeSelector((nodes) => {
-    for (const id of rootIds) {
-      if (nodes[id]?.type === 'site') return id
-    }
-    return null
-  })
-  return useSceneNodeSelector((nodes) =>
-    siteId ? ((nodes[siteId] as SiteNode | undefined) ?? null) : null,
-  )
+  const sites = useNodesOfKind('site')
+  const rootNodeIds = useScene((state) => (sites.length > 1 ? state.rootNodeIds : null))
+  return selectSceneRoot(sites, rootNodeIds)
 }
 
 const PropertyLineSection = memo(function PropertyLineSection() {
@@ -1797,7 +1791,6 @@ export interface SitePanelProps {
 
 export function SitePanel({ projectId, onUploadAsset, onDeleteAsset }: SitePanelProps = {}) {
   const i18n = usePascalI18n()
-  const rootNodeIds = useScene((state) => state.rootNodeIds)
   const updateNode = useScene((state) => state.updateNode)
   const selectedBuildingId = useViewer((state) => state.selection.buildingId)
   const hasSelectedNodes = useViewer((state) => state.selection.selectedIds.length > 0)
@@ -1808,9 +1801,7 @@ export function SitePanel({ projectId, onUploadAsset, onDeleteAsset }: SitePanel
   const [siteCameraOpen, setSiteCameraOpen] = useState(false)
   const [buildingCameraOpen, setBuildingCameraOpen] = useState<string | null>(null)
 
-  const siteNode = useSceneNodeSelector((nodes) =>
-    rootNodeIds[0] ? ((nodes[rootNodeIds[0]] as SiteNode | undefined) ?? null) : null,
-  )
+  const siteNode = useSiteNode()
   const buildings = useSceneNodeSelector(
     useShallow((nodes) => {
       if (!siteNode) return []

@@ -1,4 +1,5 @@
 import { ductBodySlots, storedPlacementFrame } from '@pascal-app/core'
+import { FAMILY_VERSIONS } from '@pascal-app/core/scene-migrations'
 import type { NodeRenderDefinition } from '../definition-contributions'
 import { staticBatchable } from '../shared/node-batch/batchable'
 import { buildDuctSegmentFloorplan } from './floorplan'
@@ -11,7 +12,7 @@ export const ductSegmentRenderDefinition: NodeRenderDefinition<typeof DuctSegmen
 } = {
   kind: 'duct-segment',
   extensions: { 'pascal:viewer': { family: 'hvac' } },
-  schemaVersion: 2,
+  schemaVersion: FAMILY_VERSIONS['duct-segment'],
   schema: DuctSegmentNode,
   frame: storedPlacementFrame,
   category: 'utility',

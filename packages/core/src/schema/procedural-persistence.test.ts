@@ -9,7 +9,7 @@ import {
   parseNode,
 } from './compiled-node-parsers'
 import { ItemNode } from './nodes/item'
-import { AnyNode, nodeKindOf } from './types'
+import { AnyNode, nodeKindsOf } from './types'
 
 globalThis.requestAnimationFrame ??= (callback) => {
   callback(0)
@@ -25,7 +25,7 @@ const host = {
 
 test('AnyNode persists procedural items with a bare discriminator and mutation metadata', () => {
   expect(AnyNode.parse(child)).toEqual(child)
-  const member = AnyNode.options.find((option) => nodeKindOf(option) === 'procedural-item')
+  const member = AnyNode.options.find((option) => nodeKindsOf(option).includes('procedural-item'))
   expect(member?.meta()).toEqual(ProceduralItemNode.meta())
 })
 

@@ -1,8 +1,8 @@
+import type { ElementLike } from '@pascal-app/core'
 import {
   type AnyNode,
   type AnyNodeId,
   createElementTransformResolver,
-  type ElementNode,
   type FloorplanGeometry,
   type FloorplanPoint,
   type GeometryContext,
@@ -22,7 +22,7 @@ const FILL = '#d6d3d1'
 const STROKE = '#1f2937'
 
 /** Every drawn instance with the address that selects it (none for the node itself). */
-function elementInstances(node: ElementNode, get: Get) {
+function elementInstances(node: ElementLike, get: Get) {
   const value = node.typeId ? get(node.typeId) : undefined
   const type = value?.type === 'element-type' ? value : undefined
   const parts = type?.parts?.length ? type.parts : undefined
@@ -117,7 +117,7 @@ function footprint(target: ElementTarget, get: Get): FloorplanPoint[] | null {
 
 /** One level-local footprint per drawn instance; each placement row or part selects by its address. */
 export function buildElementFloorplan(
-  node: ElementNode,
+  node: ElementLike,
   ctx: GeometryContext,
 ): FloorplanGeometry | null {
   const get: Get = (id) => ctx.resolve(id)

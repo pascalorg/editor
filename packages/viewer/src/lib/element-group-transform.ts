@@ -2,6 +2,7 @@ import {
   type AnyNodeId,
   createElementTransformResolver,
   getEffectiveNode,
+  isElementNode,
   useLiveTransforms,
   useScene,
 } from '@pascal-app/core'
@@ -15,8 +16,8 @@ export function applyElementGroupTransform(group: Group, id: AnyNodeId) {
       const stored = nodes[nodeId]
       if (!stored) return undefined
       const node = getEffectiveNode(stored)
-      const live = node.type === 'element' ? useLiveTransforms.getState().get(nodeId) : undefined
-      return live && node.type === 'element'
+      const live = isElementNode(node) ? useLiveTransforms.getState().get(nodeId) : undefined
+      return live && isElementNode(node)
         ? {
             ...node,
             position: live.position,

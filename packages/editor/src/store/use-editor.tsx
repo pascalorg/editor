@@ -21,6 +21,7 @@ import {
   useScene,
   type WallSurfaceSide,
 } from '@pascal-app/core'
+import { selectSceneRoot } from '@pascal-app/core/site-placement'
 import { useViewer } from '@pascal-app/viewer'
 import {
   cameraPoseStore,
@@ -1006,10 +1007,10 @@ export function selectDefaultBuildingAndLevel(options: SelectDefaultBuildingAndL
 
   // If no building selected, find the first one from site's children
   if (!buildingNode) {
-    const siteNode = scene.rootNodeIds[0] ? scene.nodes[scene.rootNodeIds[0]] : null
+    const siteNode = selectSceneRoot(useScene.document.byKind('site'), scene.rootNodeIds)
     if (siteNode?.type === 'site') {
       buildingNode =
-        siteNode.children
+        (siteNode.children ?? [])
           .map((childId) => scene.nodes[childId as AnyNodeId])
           .find((node): node is BuildingNode => node?.type === 'building') ?? null
     }

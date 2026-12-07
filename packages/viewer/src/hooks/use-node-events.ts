@@ -17,7 +17,7 @@ import useViewer from '../store/use-viewer'
 // kind to `AnyNode` automatically makes it valid here; removing one
 // removes its overload. `Extract<AnyNode, { type: K }>` picks the node
 // shape, `NodeEvent<T>` adapts the bus payload to that shape.
-type NodeByKind<K extends AnyNodeType> = Extract<AnyNode, { type: K }>
+type NodeByKind<K extends AnyNodeType> = AnyNode & { type: K }
 
 const inverseWorld = new Matrix4()
 

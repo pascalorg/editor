@@ -5,6 +5,7 @@ import {
   type GridEvent,
   hiddenWallPointerEventsHeld,
   nodeRegistry,
+  onRegistryChange,
   sceneRegistry,
   useScene,
 } from '@pascal-app/core'
@@ -65,13 +66,22 @@ export function useGridEvents(gridY: number) {
     const canvas = gl.domElement
     setSurfaceRaycastLayers(raycaster.current.layers)
 
+    let surfaces: [string, DraftingSurfaceExtension][] = []
+    const updateSurfaces = () => {
+      surfaces = []
+      for (const [kind, definition] of nodeRegistry.kindEntries()) {
+        const descriptor = registeredDraftingSurface(definition)
+        if (descriptor) surfaces.push([kind, descriptor])
+      }
+    }
+    updateSurfaces()
+    const unsubscribe = onRegistryChange(updateSurfaces)
+
     const getSurfaceIntersection = (): GridIntersection | null => {
       let closest: GridIntersection | null = null
       let closestDistance = Number.POSITIVE_INFINITY
 
-      for (const [type, definition] of nodeRegistry.entries()) {
-        const descriptor = registeredDraftingSurface(definition)
-        if (!descriptor) continue
+      for (const [type, descriptor] of surfaces) {
         for (const id of sceneRegistry.byType[type] ?? []) {
           const root = sceneRegistry.nodes.get(id)
           if (!root) continue
@@ -317,6 +327,7 @@ export function useGridEvents(gridY: number) {
     canvas.addEventListener('contextmenu', handleContextMenu)
 
     return () => {
+      unsubscribe()
       canvas.removeEventListener('pointerdown', handlePointerDown)
       canvas.removeEventListener('pointerup', handlePointerUp)
       canvas.removeEventListener('click', handleClick)

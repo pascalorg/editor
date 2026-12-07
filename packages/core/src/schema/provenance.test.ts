@@ -11,10 +11,12 @@ import {
   PROVENANCE_MAX_REFS,
   Provenance,
 } from './provenance'
-import { AnyNode, nodeKindOf } from './types'
+import { AnyNode, nodeKindsOf } from './types'
 
 const fixtures = nodeFixtures()
-const optionByKind = new Map(AnyNode.options.map((option) => [nodeKindOf(option), option]))
+const optionByKind = new Map(
+  AnyNode.options.flatMap((option) => nodeKindsOf(option).map((kind) => [kind, option] as const)),
+)
 
 /** The /next house's largest node: one louver window folding 18 roof components. */
 const LOUVER: Provenance = {

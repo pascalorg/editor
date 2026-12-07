@@ -1,4 +1,5 @@
 import { editRecord } from '../runtime/record-edits'
+import { isElementNode } from '../schema/element-classes'
 import type { AnyNode, AnyNodeId } from '../schema/types'
 import { currentSceneEnvironment } from './scene-environment'
 
@@ -59,11 +60,11 @@ const elementParentFields = ['hostedBy', 'partOf', 'containedIn']
 
 /** Parent, containment and bindings must be restored against the same surviving graph. */
 function restoreElementBindings(node: AnyNode, nodes: NodeMap, fallback?: AnyNode): AnyNode {
-  if (node.type !== 'element') return node
+  if (!isElementNode(node)) return node
   const restored = { ...node }
   const boundParent = node.hostedBy?.hostId ?? node.partOf?.assemblyId ?? node.containedIn
   if (
-    fallback?.type === 'element' &&
+    isElementNode(fallback) &&
     node.parentId === fallback.parentId &&
     boundParent !== node.parentId
   ) {
@@ -72,12 +73,12 @@ function restoreElementBindings(node: AnyNode, nodes: NodeMap, fallback?: AnyNod
     restored.containedIn = fallback.containedIn
   }
   const parent = restored.parentId ? nodes[restored.parentId as AnyNodeId] : undefined
-  if (parent?.type === 'element') {
+  if (isElementNode(parent)) {
     restored.containedIn = parent.containedIn
     if (restored.hostedBy?.hostId !== parent.id) delete restored.hostedBy
     const assembly = restored.partOf && nodes[restored.partOf.assemblyId]
     if (
-      assembly?.type !== 'element' ||
+      !isElementNode(assembly) ||
       assembly.containedIn !== parent.containedIn ||
       (!restored.hostedBy && assembly.id !== parent.id)
     )
@@ -464,7 +465,7 @@ export function withDraftsRestored(before: NodeMap, after: NodeMap): NodeMap | n
           lostParent &&
           (key === 'parentId' ||
             faceHostFields.includes(key) ||
-            (live.type === 'element' && elementParentFields.includes(key)))
+            (isElementNode(live) && elementParentFields.includes(key)))
         )
           continue
         const heldKeys = heldEntries.get(key)?.heldKeys

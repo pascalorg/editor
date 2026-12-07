@@ -1,5 +1,6 @@
 import { expect, spyOn, test } from 'bun:test'
-import type { ElementNode, ElementNodeId } from '../schema/nodes/element'
+import { familyVersionFields } from '../ingress/family-versions'
+import type { ElementLike, ElementNodeId } from '../schema/nodes/element'
 import type { AnyNode, AnyNodeId } from '../schema/types'
 import { detachPart, overridePlacement, placeElementSet, setRepetition } from './element-ops'
 import { SceneDocument } from './scene-document'
@@ -20,7 +21,7 @@ function repeated(count: number) {
   doc.history.clear()
   return { doc, id: node.id, placementId: node.placements!.rows[0]!.placementId }
 }
-const element = (doc: SceneDocument, id: ElementNodeId) => doc.get(id) as ElementNode
+const element = (doc: SceneDocument, id: ElementNodeId) => doc.get(id) as ElementLike
 
 test('row patch bytes are independent of siblings; round-trip, history and retained rows are exact', () => {
   const bytes: number[] = []
@@ -53,7 +54,7 @@ test('repetition truncation, restored overrides and detach replay row deltas exa
   const commit = setRepetition(doc, id, generator(99)).commit!
   expect(JSON.stringify(commit.patch).length).toBeLessThan(1000)
   expect(element(doc, id).placements!.rows[0]).toBe(
-    (before.nodes[id] as ElementNode).placements!.rows[0],
+    (before.nodes[id] as ElementLike).placements!.rows[0],
   )
   doc.history.undo()
   expect(doc.snapshot()).toEqual(before)
@@ -117,7 +118,7 @@ test('chunked load keeps the old document until atomic publication and owns nest
   expect(yields).toBeGreaterThan(1)
   expect(commits).toBe(1)
   expect(doc.snapshot()).toEqual(input)
-  const node = Object.values(mutable.nodes)[0] as ElementNode
+  const node = Object.values(mutable.nodes)[0] as ElementLike
   node.placements!.rows[0]!.name = 'Mutated caller'
   expect(doc.snapshot()).toEqual(input)
   expect(doc.history.canUndo()).toBe(false)
@@ -232,6 +233,7 @@ test('loaded history queries preserve order across edits and append recreated id
       }) as AnyNode,
   )
   const doc = new SceneDocument({
+    ...familyVersionFields(),
     nodes: Object.fromEntries(nodes.map((node) => [node.id, node])),
     rootNodeIds: nodes.map((node) => node.id),
     collections: {},

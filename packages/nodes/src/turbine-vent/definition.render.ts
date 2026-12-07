@@ -3,6 +3,7 @@ import {
   TurbineVentNode as TurbineVentNodeSchema,
   turbineVentSlots,
 } from '@pascal-app/core'
+import { FAMILY_VERSIONS } from '@pascal-app/core/scene-migrations'
 import type { NodeRenderDefinition } from '../definition-contributions'
 import { turbineVentBatchable } from '../shared/node-batch/batchable'
 import { buildTurbineVentFloorplan } from './floorplan'
@@ -13,7 +14,7 @@ export const turbineVentRenderDefinition: NodeRenderDefinition<typeof TurbineVen
 } = {
   kind: 'turbine-vent',
   extensions: { 'pascal:viewer': { family: 'roof-services' } },
-  schemaVersion: 3,
+  schemaVersion: FAMILY_VERSIONS['turbine-vent'],
   schema: TurbineVentNode,
   frame: storedPlacementFrame,
   category: 'structure',

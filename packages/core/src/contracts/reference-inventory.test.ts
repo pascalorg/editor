@@ -15,8 +15,14 @@ import * as fs from 'node:fs'
 import { existsSync, mkdirSync, mkdtempSync, readdirSync, rmSync, writeFileSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import path from 'node:path'
+import { z } from 'zod'
 import { cloneNodesInto, withoutSourceIdentity } from '../registry/subtree'
-import { type AnyNode, type AnyNodeId, AnyNode as AnyNodeSchema, nodeKindOf } from '../schema/types'
+import {
+  type AnyNode,
+  type AnyNodeId,
+  AnyNode as AnyNodeSchema,
+  nodeKindsOf,
+} from '../schema/types'
 import { cloneLevelSubtree, cloneSceneGraph } from '../utils/clone-scene-graph'
 import { discoverMetadataKeys, type ScanFs, scanMetadataSources } from './metadata-scan'
 import { discoverReferenceCandidates } from './reference-discovery'
@@ -31,9 +37,11 @@ import {
 } from './reference-inventory'
 
 const OPTIONS = AnyNodeSchema.options
-const KINDS: string[] = OPTIONS.map(nodeKindOf)
+const KINDS: string[] = OPTIONS.flatMap(nodeKindsOf)
 const CANDIDATES = new Map<string, string[]>(
-  OPTIONS.map((o) => [nodeKindOf(o), discoverReferenceCandidates(o)]),
+  OPTIONS.flatMap((o) =>
+    nodeKindsOf(o).map((kind) => [kind, discoverReferenceCandidates(o)] as const),
+  ),
 )
 
 const appliesTo = (row: { kind: string }, kind: string) => row.kind === kind || row.kind === '*'
@@ -43,6 +51,22 @@ const isDependent = (kind: string, path: string) =>
   EXISTING_REFERENCES.some((row) => appliesTo(row, kind) && row.dependents?.includes(path))
 
 describe('existing-reference inventory (R3)', () => {
+  test.each(['attachTo', 'hostedBy', 'supportedBy', 'containedIn', 'target'])(
+    'discovers %s references without caller-specific policy',
+    (field) => {
+      expect(
+        discoverReferenceCandidates(
+          z.object({
+            [field]: z.string().optional(),
+            bindings: z.array(z.object({ [field]: z.string() })),
+            relation: z.object({ [field]: z.object({ nodeId: z.string() }) }),
+            label: z.string(),
+          }),
+        ),
+      ).toEqual([`bindings[].${field}`, field, `relation.${field}.nodeId`].sort())
+    },
+  )
+
   test('every reference candidate in the schema AST is classified', () => {
     const unclassified: string[] = []
     for (const [kind, paths] of CANDIDATES) {

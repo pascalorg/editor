@@ -6,6 +6,7 @@ import {
   findLevelAncestorId,
   type GeometryContext,
   getEffectiveNode,
+  isElementNode,
   levelBaseElevationAt,
   nodeRegistry,
   noteLevelBaseConsumer,
@@ -94,17 +95,17 @@ export const GeometrySystem = () => {
       if (node && nodeRegistry.get(node.type)?.geometry) liveBuildIds.current.add(id)
       if (node?.type === 'element-type')
         for (const user of useScene.document.byType(id)) invalidate(user.id, seen)
-      if (node?.type === 'element') {
+      if (isElementNode(node)) {
         if (node.hostedBy) invalidate(node.hostedBy.hostId, seen)
         for (const child of useScene.document.byHost(id)) invalidate(child.id, seen)
       }
     }
     const unsubscribeTransforms = useLiveTransforms.subscribe((state, previous) => {
-      if (!useScene.document.hasKind('element')) return
+      if (!useScene.document.hasElements()) return
       for (const id of new Set([...state.transforms.keys(), ...previous.transforms.keys()])) {
         if (
           state.transforms.get(id) !== previous.transforms.get(id) &&
-          useScene.document.get(id as AnyNodeId)?.type === 'element'
+          isElementNode(useScene.document.get(id as AnyNodeId))
         )
           invalidate(id as AnyNodeId)
       }
@@ -126,7 +127,7 @@ export const GeometrySystem = () => {
     () =>
       registerMaterialCacheCleanup(() => {
         builtGeometryKeyRef.current.clear()
-        for (const [kind, definition] of nodeRegistry.entries()) {
+        for (const [kind, definition] of nodeRegistry.kindEntries()) {
           if (!definition.geometry) continue
           for (const node of useScene.document.byKind(kind)) useScene.getState().markDirty(node.id)
         }
@@ -143,7 +144,7 @@ export const GeometrySystem = () => {
   // them, but dropping them silently breaks appearance-mode switching.
   // biome-ignore lint/correctness/useExhaustiveDependencies: shading/textures/colorPreset/sceneTheme are intentional re-run triggers; removing them stops geometry from rebuilding on appearance change.
   useEffect(() => {
-    for (const [kind, definition] of nodeRegistry.entries()) {
+    for (const [kind, definition] of nodeRegistry.kindEntries()) {
       if (!definition.geometry) continue
       for (const node of useScene.document.byKind(kind)) useScene.getState().markDirty(node.id)
     }
@@ -157,7 +158,7 @@ export const GeometrySystem = () => {
   // unrelated material edit doesn't churn the whole scene.
   useEffect(() => {
     void sceneMaterials
-    for (const [kind, definition] of nodeRegistry.entries()) {
+    for (const [kind, definition] of nodeRegistry.kindEntries()) {
       if (!definition.geometry) continue
       for (const node of useScene.document.byKind(kind)) {
         if (!nodeReferencesSceneMaterial(node)) continue
@@ -261,7 +262,7 @@ export const GeometrySystem = () => {
       // that drives its mesh through `def.geometry` (fence, shelf, item)
       // now smooths drags through this single line.
       const effectiveNode = getEffectiveNode(node)
-      if (effectiveNode.type === 'element') applyElementGroupTransform(group, effectiveNode.id)
+      if (isElementNode(effectiveNode)) applyElementGroupTransform(group, effectiveNode.id)
 
       // Skip the rebuild when the geometry inputs are unchanged (kinds that
       // opt in via `def.geometryKey`). Fold in the global rendering inputs so
@@ -372,7 +373,7 @@ function nodeReferencesSceneMaterial(node: AnyNode): boolean {
   const hasSceneRef = (slots?: Record<string, string>) =>
     slots ? Object.values(slots).some((ref) => ref.startsWith('scene:')) : false
   if (hasSceneRef((node as { slots?: Record<string, string> }).slots)) return true
-  if (node.type !== 'element') return false
+  if (!isElementNode(node)) return false
   const type = node.typeId ? useScene.document.get(node.typeId) : undefined
   if (type?.type === 'element-type') {
     if (hasSceneRef(type.slots)) return true

@@ -1,3 +1,4 @@
+import { isElementNode } from '@pascal-app/core'
 import '@pascal-app/core/worker-scope'
 import {
   createDocumentWorkerHandler,
@@ -26,7 +27,7 @@ const handle = createDocumentWorkerHandler<GeometryWorkerRequest, GeometryWorker
         }),
         dependencies: [],
       })
-    if (node.type !== 'element') throw new Error('Unsupported worker geometry')
+    if (!isElementNode(node)) throw new Error('Unsupported worker geometry')
     if (input.rows && node.placements) {
       const placements = node.placements
       node = {

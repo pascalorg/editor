@@ -50,7 +50,6 @@ export type {
   DocumentTx,
   Preview,
   Revision,
-  SceneDocumentOptions,
 } from './document/types'
 export type {
   BlockEvent,

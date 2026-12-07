@@ -1,4 +1,5 @@
 import type { DocumentCommit, Revision, SceneDocument } from '@pascal-app/core/document'
+import { isElementNode } from '@pascal-app/core/element-class-names'
 import type { AnyNode, AnyNodeId } from '@pascal-app/core/schema'
 import type { Matrix4 } from 'three'
 import { postTask } from '../../lib/yield-task'
@@ -235,13 +236,13 @@ export class DocumentCompiler {
       // thread only its upload, and small slices made a 40k-row node a thousand round trips.
       const slice = this.compiler.workers ? WORKER_ROW_SLICE : 32
       const sliced =
-        node?.type === 'element' &&
+        isElementNode(node) &&
         !!node.placements &&
         (rows?.size ?? node.placements.rows.length) > slice
       // A full rebuild of a sliced node first removes its pages: never in the middle of an apply.
       if (sliced && rows === null && duringApply) continue
       this.pending.delete(id)
-      if (sliced && node?.type === 'element' && node.placements) {
+      if (sliced && isElementNode(node) && node.placements) {
         if (rows === null && !this.loading) this.fullRebuilds.add(id)
         if (rows === null && this.loading) {
           const keys = this.compiler.identity.nodes.get(id)
@@ -436,7 +437,7 @@ export class DocumentCompiler {
     for (const [id, rows] of pending) {
       const node = this.document.get(id)
       const keys = this.compiler.identity.nodes.get(id)
-      if (rows && node?.type === 'element') {
+      if (rows && isElementNode(node)) {
         for (const index of rows) {
           const address = this.rowAddresses.get(id)?.get(index)
           if (address)
@@ -457,7 +458,7 @@ export class DocumentCompiler {
           id,
           rows ? [...(this.dependencies.get(id) ?? []), ...built.dependencies] : built.dependencies,
         )
-        if (node.type === 'element') {
+        if (isElementNode(node)) {
           const addresses = rows ? new Map(this.rowAddresses.get(id)) : new Map<number, string>()
           for (const index of rows ?? node.placements?.rows.keys() ?? []) {
             const row = node.placements?.rows[index]

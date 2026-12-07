@@ -1,4 +1,5 @@
 import { storedPlacementFrame } from '@pascal-app/core'
+import { FAMILY_VERSIONS } from '@pascal-app/core/scene-migrations'
 import type { NodeRenderDefinition } from '../definition-contributions'
 import { staticBatchable } from '../shared/node-batch/batchable'
 import { buildBeamFloorplan } from './floorplan'
@@ -7,7 +8,7 @@ import { BeamNode } from './schema'
 export const beamRenderDefinition: NodeRenderDefinition<typeof BeamNode> & { kind: 'beam' } = {
   kind: 'beam',
   extensions: { 'pascal:viewer': { family: 'structure' } },
-  schemaVersion: 1,
+  schemaVersion: FAMILY_VERSIONS['beam'],
   schema: BeamNode,
   frame: storedPlacementFrame,
   category: 'structure',

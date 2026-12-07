@@ -1,4 +1,5 @@
 import { expect, spyOn, test } from 'bun:test'
+import { familyVersionFields } from '../ingress/family-versions'
 import { BuildingNode } from '../schema/nodes/building'
 import { ElementNode } from '../schema/nodes/element'
 import { LevelNode } from '../schema/nodes/level'
@@ -44,6 +45,7 @@ function scene() {
     containedIn: active.id,
   })
   return {
+    ...familyVersionFields(),
     nodes: {
       [building.id]: building,
       [first.id]: first,

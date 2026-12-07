@@ -6,6 +6,7 @@ import {
   createElementTransformResolver,
   findLevelAncestorId,
   getEffectiveNode,
+  isElementNode,
   isNodeKindEnabled,
   nodeRegistry,
   onRegistryChange,
@@ -95,7 +96,7 @@ function nodeMatrix(node: AnyNode, live = false): Matrix4 {
       if (!stored || !live) return stored
       const effective = getEffectiveNode(stored)
       const pose = useLiveTransforms.getState().get(id)
-      return pose && effective.type === 'element'
+      return pose && isElementNode(effective)
         ? {
             ...effective,
             position: pose.position,
@@ -236,13 +237,13 @@ export function CompilerBridge({ engine }: { engine: ViewerEngine }) {
       },
       build: (stored, rows) => {
         let node = getEffectiveNode(stored)
-        if (rows && node.type === 'element' && node.placements)
+        if (rows && isElementNode(node) && node.placements)
           node = {
             ...node,
             placements: {
               ...node.placements,
               rows: rows.flatMap((index) =>
-                node.type === 'element' && node.placements?.rows[index]
+                isElementNode(node) && node.placements?.rows[index]
                   ? [node.placements.rows[index]!]
                   : [],
               ),
@@ -422,7 +423,7 @@ export function CompilerBridge({ engine }: { engine: ViewerEngine }) {
             dependencies.add(ancestor)
             ancestor = document.get(ancestor as AnyNodeId)?.parentId ?? null
           }
-          if (node.type === 'element' && node.hostedBy) dependencies.add(node.hostedBy.hostId)
+          if (isElementNode(node) && node.hostedBy) dependencies.add(node.hostedBy.hostId)
           return { primitives, dependencies: [...dependencies] }
         }
         if (!definition.createWorker || typeof Worker === 'undefined') return finish(build())
@@ -432,7 +433,7 @@ export function CompilerBridge({ engine }: { engine: ViewerEngine }) {
         // predicted to take under a millisecond stay on the main thread (within the compiler's
         // task budget). Most element builds cost a fraction of that.
         const rowCount =
-          rows?.length ?? (node.type === 'element' ? (node.placements?.rows.length ?? 1) : 1)
+          rows?.length ?? (isElementNode(node) ? (node.placements?.rows.length ?? 1) : 1)
         const cost = mainBuildCost.get(definition.createWorker)
         const predicted = cost ? (cost.ms / cost.rows) * Math.max(1, rowCount) : undefined
         if (!pool.ready || (predicted === undefined ? rowCount <= 32 : predicted < MAIN_BUILD_MS)) {
@@ -461,7 +462,7 @@ export function CompilerBridge({ engine }: { engine: ViewerEngine }) {
           )
       },
       preview: (node) => {
-        if (node.type !== 'element') {
+        if (!isElementNode(node)) {
           const effective = getEffectiveNode(node)
           const pose = useLiveTransforms.getState().get(node.id)
           const live = pose

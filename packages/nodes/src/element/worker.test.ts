@@ -6,6 +6,7 @@ import {
   type GeometryWorkerRequest,
   SceneDocument,
 } from '@pascal-app/core/document'
+import { familyVersionFields } from '@pascal-app/core/scene-migrations'
 import { buildPlainSlabGeometry } from '../slab/plain-geometry'
 import { buildPlainElementGeometry } from './plain-geometry'
 
@@ -30,6 +31,7 @@ test('worker element and slab hashes match pure builders and transfers preserve 
     ],
   })
   const document = new SceneDocument({
+    ...familyVersionFields(),
     nodes: { [element.id]: element, [slab.id]: slab },
     rootNodeIds: [element.id, slab.id],
     collections: {},

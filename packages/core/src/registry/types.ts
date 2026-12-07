@@ -1097,6 +1097,8 @@ export type NodeDefinition<S extends ZodObject<any>> = {
   kind: string
   schemaVersion: number
   schema: S
+  /** One shared schema for class-named views of this definition. */
+  classKinds?: { kinds: readonly string[]; schema: ZodObject<any> }
   category: NodeCategory
   /** Opaque host/plugin contributions. Core stores but never interprets them. */
   extensions?: Readonly<Record<string, unknown>>
@@ -3320,6 +3322,7 @@ export interface NodeRegistry {
   has: (kind: string) => boolean
   get: (kind: string) => AnyNodeDefinition | undefined
   entries: () => IterableIterator<[string, AnyNodeDefinition]>
+  kindEntries: () => IterableIterator<[string, AnyNodeDefinition]>
   schemas: () => ZodObject<any>[]
   readonly size: number
 }

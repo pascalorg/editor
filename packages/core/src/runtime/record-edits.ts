@@ -90,16 +90,21 @@ export function editRecord<T>(base: Record<string, T>): Record<string, T> {
     (where) => {
       const found = queryNodes(base as Record<string, AnyNode>, where)
       if (changes.size === 0) return found
+      const kinds = Array.isArray(where.type) ? new Set<string>(where.type) : undefined
       const ids = new Set<string>()
       const kept: AnyNode[] = []
       for (const node of found) {
         ids.add(node.id)
         const next = changes.has(node.id) ? (changes.get(node.id) as AnyNode | undefined) : node
-        if (next && matchesNodePredicate(next, where)) kept.push(next)
+        if (next && matchesNodePredicate(next, where, kinds)) kept.push(next)
       }
       let addedExisting = false
       for (const [id, value] of changes) {
-        if (!ids.has(id) && value && matchesNodePredicate(value as unknown as AnyNode, where)) {
+        if (
+          !ids.has(id) &&
+          value &&
+          matchesNodePredicate(value as unknown as AnyNode, where, kinds)
+        ) {
           kept.push(value as unknown as AnyNode)
           if (nodeQueryOrder(base, id) !== undefined) addedExisting = true
         }

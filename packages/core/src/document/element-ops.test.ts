@@ -3,7 +3,7 @@ import { resolveElementTransform } from '../lib/element-transform'
 import { BuildingNode, LevelNode, SlabNode } from '../schema'
 import type {
   ElementAddress,
-  ElementNode,
+  ElementLike,
   PlacementGenerator,
   Pose6,
 } from '../schema/nodes/element'
@@ -55,9 +55,9 @@ function reload(doc: SceneDocument) {
   expectSame(reloaded.snapshot(), doc.snapshot())
   return reloaded
 }
-const el = (doc: SceneDocument, id: string) => doc.get(id as ElementNode['id']) as ElementNode
-const slot = (n: ElementNode, key: string) => n.placements!.rows.find((r) => r.slotKey === key)
-const ids = (n: ElementNode) => n.placements!.rows.map((r) => r.placementId)
+const el = (doc: SceneDocument, id: string) => doc.get(id as ElementLike['id']) as ElementLike
+const slot = (n: ElementLike, key: string) => n.placements!.rows.find((r) => r.slotKey === key)
+const ids = (n: ElementLike) => n.placements!.rows.map((r) => r.placementId)
 const world = (doc: SceneDocument, address: ElementAddress) => resolveElementTransform(doc, address)
 function expectClose(actual: ArrayLike<number>, expected: ArrayLike<number>) {
   expect(actual.length).toBe(expected.length)
@@ -180,7 +180,7 @@ describe('type and placement operations', () => {
     expect(Object.hasOwn(cleared.node, 'predefinedType')).toBe(false)
     expect(cleared.node.params).toEqual({ width: 0.6, height: 2.3 })
     const { node: placed } = placeElement(doc, { typeId: type.id, containedIn: ground.id })
-    expect(placed.bimClass).toBe('communications-appliance')
+    expect(placed.type).toBe('communications-appliance')
   })
   test('generators mint deterministic slots, names and poses; poseDelta replaces and resets', () => {
     const { doc } = baseScene()
@@ -461,7 +461,7 @@ describe('validation and history', () => {
     const at = { nodeId: host.id, placementId: ids(host)[0]! }
     const cut = { hostId: slab.id, surfaceId: 'top' }
     const { node: through } = cutOpening(doc, cut)
-    expect(through).toMatchObject({ bimClass: 'opening-element', containedIn: ground.id })
+    expect(through).toMatchObject({ type: 'opening-element', containedIn: ground.id })
     expect(through.hostedBy).toEqual({ ...cut, cutMode: 'through' })
     const pocket = cutOpening(doc, { ...cut, cutMode: 'pocket', depth: 0.15, taper: 0.05 })
     expect(pocket.node.hostedBy).toMatchObject({ cutMode: 'pocket', depth: 0.15, taper: 0.05 })

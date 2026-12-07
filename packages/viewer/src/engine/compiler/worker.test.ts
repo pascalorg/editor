@@ -12,6 +12,7 @@ import {
 } from '@pascal-app/core'
 import { DocumentWorkerPool, SceneDocument } from '@pascal-app/core/document'
 import { geometryBufferHash } from '@pascal-app/core/geometry'
+import { familyVersionFields } from '@pascal-app/core/scene-migrations'
 import {
   type BatchedMesh,
   Box3,
@@ -74,6 +75,7 @@ function pool(document: SceneDocument) {
 
 test('worker merged pages and cached BVHs preserve long-building picking, previews and precision', async () => {
   const document = new SceneDocument({
+    ...familyVersionFields(),
     nodes: {},
     rootNodeIds: [],
     collections: {},
@@ -153,6 +155,7 @@ test('legacy worker returns identical wall, opening, and collision buffers', asy
   const window = WindowNode.parse({ id: 'window_worker', parentId: wall.id, position: [3, 1.5, 0] })
   const nodes = { [level.id]: level, [wall.id]: wall, [door.id]: door, [window.id]: window }
   const document = new SceneDocument({
+    ...familyVersionFields(),
     nodes,
     rootNodeIds: [level.id],
     collections: {},

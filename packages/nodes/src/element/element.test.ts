@@ -1,9 +1,9 @@
 import { afterEach, beforeEach, expect, test } from 'bun:test'
+import type { ElementLike } from '@pascal-app/core'
 import {
   type AnyNodeId,
   defineElementType,
   detachPart,
-  type ElementNode,
   emitter,
   LevelNode,
   type NodeEvent,
@@ -73,7 +73,7 @@ const retype = (doc: SceneDocument, id: AnyNodeId, typeId: string) =>
   doc.transact({ origin: 'local', history: 'record' }, (tx) => tx.updateNode(id, { typeId }))
 function build(doc: SceneDocument, id: AnyNodeId) {
   return buildPlainElementGeometry({
-    node: doc.get(id) as ElementNode,
+    node: doc.get(id) as ElementLike,
     deps: { nodes: doc.view().nodes as unknown as Record<string, JsonValue> },
     detail: 'high',
     depsVersion: String(doc.revision()),
@@ -162,14 +162,15 @@ test('batched ID and source raycast paths preserve row 7 through hover, selectio
   const hit = ray.intersectObject(source, true)[0]!
   expect(resolveHitSubId(hit)).toBe(address)
   expect(resolver.entries[resolver.resolve(hit.object, hit.instanceId)]!.subId).toBe(address)
-  const events = useNodeEvents(node, 'element')
+  expect(node.type).toBe('communications-appliance')
+  const events = useNodeEvents(node, node.type)
   const select = (e: NodeEvent) => useViewer.getState().setSelection({ selectedIds: [e.node.id] })
   const hover = (e: NodeEvent) => useViewer.getState().setHoveredId(e.node.id)
-  emitter.on('element:click', select)
-  emitter.on('element:enter', hover)
+  emitter.on(`${node.type}:click`, select)
+  emitter.on(`${node.type}:enter`, hover)
   cleanups.push(() => {
-    emitter.off('element:click', select)
-    emitter.off('element:enter', hover)
+    emitter.off(`${node.type}:click`, select)
+    emitter.off(`${node.type}:enter`, hover)
   })
   useViewer.setState({ cameraDragging: false, inputDragging: false })
   const event = { ...hit, point: hit.point, button: 0, stopPropagation() {} } as Parameters<

@@ -1,4 +1,5 @@
 import { BuildingNode as BuildingNodeSchema, storedPlacementFrame } from '@pascal-app/core'
+import { FAMILY_VERSIONS } from '@pascal-app/core/scene-migrations'
 import type { NodeRenderDefinition } from '../definition-contributions'
 import { BuildingNode } from './schema'
 
@@ -7,7 +8,7 @@ export const buildingRenderDefinition: NodeRenderDefinition<typeof BuildingNode>
 } = {
   kind: 'building',
   extensions: { 'pascal:viewer': { family: null } },
-  schemaVersion: 3,
+  schemaVersion: FAMILY_VERSIONS['building'],
   schema: BuildingNode,
   frame: storedPlacementFrame,
   category: 'site',

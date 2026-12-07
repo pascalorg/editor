@@ -1,6 +1,6 @@
 import type {
   AssemblyPartSpec,
-  ElementNode,
+  ElementLike,
   ElementShapeSource,
   ElementTypeNode,
   ParamSpec,
@@ -65,7 +65,7 @@ const defaults = (type?: ElementTypeNode): Params =>
 /** Type defaults, type, node and row overrides, in that order. */
 export function rowParams(
   type: ElementTypeNode | undefined,
-  node: ElementNode,
+  node: ElementLike,
   row: PlacementRow | undefined,
 ): Params {
   return { ...defaults(type), ...type?.params, ...node.params, ...row?.paramOverrides }

@@ -1,7 +1,9 @@
+import type { BimClass, ElementLike } from '@pascal-app/core'
 import {
   type AnyNode,
   type AnyNodeId,
   type BuildingNode,
+  bimClassOf,
   CEILING_DRAW_OFFSET,
   type CeilingNode,
   type Collection,
@@ -13,7 +15,6 @@ import {
   difference,
   ELEMENT_CLASSES,
   type ElementAddress,
-  type ElementNode,
   type ElementTypeNode,
   formatNamePattern,
   getBlockFaceFrame,
@@ -36,6 +37,7 @@ import {
   type ImportedMeshNode,
   intersection,
   isCurvedWall,
+  isElementNode,
   isScriptedNode,
   type LevelNode,
   liftedManualSlab,
@@ -462,7 +464,7 @@ const positiveMeasure = (value: unknown): value is number =>
   typeof value === 'number' && Number.isFinite(value) && value > 0
 
 function generalElementClass(
-  bimClass: ElementNode['bimClass'],
+  bimClass: BimClass,
   predefinedType: string | undefined,
   params: Record<string, unknown>,
 ): ElementClass {
@@ -677,8 +679,7 @@ export function buildIfcExport(input: IfcExportInput): IfcExportResult {
     const cached = exclusionCache.get(node.id)
     if (cached !== undefined) return cached
     exclusionCache.set(node.id, false)
-    const dependencies =
-      node.type === 'element' ? [node.partOf?.assemblyId, node.hostedBy?.hostId] : []
+    const dependencies = isElementNode(node) ? [node.partOf?.assemblyId, node.hostedBy?.hostId] : []
     const excluded =
       isTypeExcluded(node) ||
       (input.onlyVisible === true && isHidden(node)) ||
@@ -2412,12 +2413,12 @@ export function buildIfcExport(input: IfcExportInput): IfcExportResult {
   const aggregates = new Map<string, StepRef[]>()
   const elementShapes = new Map<string, StepRef>()
   const elementRecords: Array<{
-    node: ElementNode
+    node: ElementLike
     address: ElementAddress
     ref: StepRef
     opening?: StepRef
   }> = []
-  const typeFor = (id: ElementNode['typeId']) => {
+  const typeFor = (id: ElementLike['typeId']) => {
     const type = id ? nodes[id] : undefined
     if (id && type?.type !== 'element-type') throw new Error(`Missing element type: ${id}`)
     return type?.type === 'element-type' ? type : undefined
@@ -2426,7 +2427,7 @@ export function buildIfcExport(input: IfcExportInput): IfcExportResult {
     ...Object.fromEntries(type?.paramSchema.map((p) => [p.id, p.default]) ?? []),
     ...type?.params,
   })
-  const elementContext = (node: ElementNode) =>
+  const elementContext = (node: ElementLike) =>
     (node.containedIn &&
       (storeyContexts.get(node.containedIn) ??
         buildingContexts.get(node.containedIn) ??
@@ -2450,18 +2451,18 @@ export function buildIfcExport(input: IfcExportInput): IfcExportResult {
     )
   }
 
-  const elements = ofType<ElementNode>('element')
+  const elements = sortedNodes.filter(isElementNode)
   const containers = new Set(
     elements.flatMap((node) => (node.partOf ? [node.partOf.assemblyId] : [])),
   )
   // Host placements must exist before their opening placements.
-  const orderedElements: ElementNode[] = []
+  const orderedElements: ElementLike[] = []
   const ordered = new Set<string>()
-  const order = (node: ElementNode) => {
+  const order = (node: ElementLike) => {
     if (ordered.has(node.id)) return
     ordered.add(node.id)
     const host = node.hostedBy && nodes[node.hostedBy.hostId]
-    if (host?.type === 'element') order(host)
+    if (isElementNode(host)) order(host)
     orderedElements.push(node)
   }
   for (const node of elements) order(node)
@@ -2470,15 +2471,12 @@ export function buildIfcExport(input: IfcExportInput): IfcExportResult {
     const host = node.hostedBy && nodes[node.hostedBy.hostId]
     // The supplied builder still cuts hidden cutters: retain their void, without the filling.
     const voidOnly =
-      excluded &&
-      node.hostedBy?.cutMode === 'through' &&
-      host?.type === 'element' &&
-      !isExcluded(host)
+      excluded && node.hostedBy?.cutMode === 'through' && isElementNode(host) && !isExcluded(host)
     if (excluded && !voidOnly) continue
     const type = typeFor(node.typeId)
     const context = elementContext(node)
-    const plain = voidOnly || node.bimClass === 'opening-element' ? undefined : plainFor(node)
-    const localNode: ElementNode = {
+    const plain = voidOnly || bimClassOf(node) === 'opening-element' ? undefined : plainFor(node)
+    const localNode: ElementLike = {
       ...node,
       parentId: null,
       hostedBy: undefined,
@@ -2520,7 +2518,7 @@ export function buildIfcExport(input: IfcExportInput): IfcExportResult {
         if (partSpec && row?.detachedParts?.includes(partSpec.partId)) continue
         const address = { ...rowAddress, partId: partSpec?.partId }
         const seed =
-          voidOnly && node.bimClass !== 'opening-element'
+          voidOnly && bimClassOf(node) !== 'opening-element'
             ? `${elementSeed(address)}:opening`
             : elementSeed(address)
         const partType = partSpec ? typeFor(partSpec.typeId) : type
@@ -2535,7 +2533,7 @@ export function buildIfcExport(input: IfcExportInput): IfcExportResult {
               ...row?.partOverrides?.[partSpec.partId]?.paramOverrides,
             }
           : baseParams
-        const bimClass = voidOnly ? 'opening-element' : (partSpec?.bimClass ?? node.bimClass)
+        const bimClass = voidOnly ? 'opening-element' : (partSpec?.bimClass ?? bimClassOf(node))
         if (
           bimClass === 'opening-element' &&
           (!node.hostedBy || node.hostedBy.cutMode === 'none')
@@ -2617,7 +2615,7 @@ export function buildIfcExport(input: IfcExportInput): IfcExportResult {
         const hostRef = !partSpec ? node.hostedBy : undefined
         if (hostRef && hostRef.cutMode !== 'none') {
           const host = nodes[hostRef.hostId]
-          if (host?.type !== 'element') throw new Error(`Missing element host: ${hostRef.hostId}`)
+          if (!isElementNode(host)) throw new Error(`Missing element host: ${hostRef.hostId}`)
           const surface = elementContracts(elementReader, host)?.hostsOpening?.find(
             (s) => s.surfaceId === hostRef.surfaceId,
           )
@@ -2793,7 +2791,7 @@ export function buildIfcExport(input: IfcExportInput): IfcExportResult {
     )
 
   for (const node of sortedNodes) {
-    if (handled.has(node.id) || isExcluded(node) || node.type === 'element') continue
+    if (handled.has(node.id) || isExcluded(node) || isElementNode(node)) continue
     if (NON_PHYSICAL_TYPES.has(node.type)) continue
     if (NATIVE_TYPES.has(node.type) && node.type !== 'door' && node.type !== 'window') continue
     const context = contextFor(node)

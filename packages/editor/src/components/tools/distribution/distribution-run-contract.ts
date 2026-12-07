@@ -1,4 +1,4 @@
-import type { AnyNodeId } from '@pascal-app/core'
+import type { AnyNodeId, WallNode } from '@pascal-app/core'
 
 export type RunPoint = [number, number, number]
 
@@ -19,7 +19,7 @@ export type RunSurfaceBounds = {
 }
 
 export type RunWallAttachment = {
-  wallId: Extract<AnyNodeId, `wall_${string}`>
+  wallId: WallNode['id']
   side: RunWallSide
   startUV: [number, number]
   endUV: [number, number]
@@ -77,7 +77,7 @@ export function runPointToSurfaceUV(
 }
 
 export function createRunWallAttachment(
-  wallId: Extract<AnyNodeId, `wall_${string}`>,
+  wallId: WallNode['id'],
   side: RunWallSide,
   start: RunPoint,
   end: RunPoint,
