@@ -29,6 +29,19 @@ import {
   upgradeFamilies,
 } from './normalize-scene'
 
+// Trigonometry differs in the last bits across platforms' math libraries, so numbers are hashed
+// at 1e-6 (a micrometre in scene units); any real change to the saved scene still changes it.
+const portableSceneHash = (payload: unknown) =>
+  createHash('sha256')
+    .update(
+      JSON.stringify(payload, (_key, value) =>
+        typeof value === 'number' && !Number.isInteger(value)
+          ? Math.round(value * 1e6) / 1e6 || 0
+          : value,
+      ),
+    )
+    .digest('hex')
+
 for (const [file, hash] of Object.entries(baseline)) {
   test(`legacy corpus is byte-identical and canonical reload is idempotent: ${file}`, () => {
     const raw = JSON.parse(
@@ -43,7 +56,7 @@ for (const [file, hash] of Object.entries(baseline)) {
     const canonical = prepareSceneSnapshot(source.nodes, roots, source)
     expect(canonical.familyVersions).toEqual({ element: 3 })
     const { familyVersions: _versions, ...payload } = canonical
-    expect(createHash('sha256').update(JSON.stringify(payload)).digest('hex')).toBe(hash)
+    expect(portableSceneHash(payload)).toBe(hash)
     const again = normalizeScene(canonical).scene
     expect(JSON.stringify(again)).toBe(JSON.stringify(canonical))
     expect(again.nodes).toBe(canonical.nodes)
