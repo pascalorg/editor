@@ -1,5 +1,8 @@
 import { z } from 'zod'
 
+export const ShowOnLevels = z.array(z.templateLiteral(['level_', z.string()]))
+export type ShowOnLevels = z.infer<typeof ShowOnLevels>
+
 export const Reference = z.object({
   target: z.string().min(1),
   placementId: z.string().optional(),

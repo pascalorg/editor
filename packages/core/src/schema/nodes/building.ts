@@ -4,6 +4,7 @@ import { BaseNode, nodeType, objectId } from '../base'
 import { FREE_ELEMENT_CLASSES } from '../element-class-names'
 import { ElevatorNode } from './elevator'
 import { LevelNode } from './level'
+import { StructuralGridNode } from './structural-grid'
 import { UnitNode } from './unit'
 
 export const BuildingNode = BaseNode.extend({
@@ -14,6 +15,7 @@ export const BuildingNode = BaseNode.extend({
       z.union([
         LevelNode.shape.id,
         ElevatorNode.shape.id,
+        StructuralGridNode.shape.id,
         UnitNode.shape.id,
         objectId('element'),
         z.templateLiteral([z.enum(FREE_ELEMENT_CLASSES), '_', z.string()]),

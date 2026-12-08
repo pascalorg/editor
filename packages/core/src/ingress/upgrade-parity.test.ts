@@ -54,7 +54,12 @@ for (const [file, hash] of Object.entries(baseline)) {
         .filter((node: any) => node.parentId == null)
         .map((node: any) => node.id)
     const canonical = prepareSceneSnapshot(source.nodes, roots, source)
-    expect(canonical.familyVersions).toEqual({ element: 4, 'element-type': 3 })
+    expect(canonical.familyVersions).toEqual({
+      element: 4,
+      'element-type': 3,
+      column: 2,
+      'structural-grid': 2,
+    })
     const { familyVersions: _versions, ...payload } = canonical
     expect(portableSceneHash(payload)).toBe(hash)
     const again = normalizeScene(canonical).scene

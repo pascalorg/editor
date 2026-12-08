@@ -1,11 +1,6 @@
 'use client'
 
-import {
-  type AnyNode,
-  type AnyNodeId,
-  StructuralGridNode,
-  type StructuralGridNode as StructuralGridNodeType,
-} from '@pascal-app/core'
+import { type AnyNode, type AnyNodeId, gridAxesOnLevel, StructuralGridNode } from '@pascal-app/core'
 import {
   clearSurfacePlanSnapFeedback,
   type FloorplanToolContext,
@@ -73,13 +68,8 @@ export function nextStructuralGridLabel(
 ): string {
   const family = structuralGridLabelFamily(start, end)
   const used = new Set(
-    Object.values(nodes)
-      .filter(
-        (node): node is StructuralGridNodeType =>
-          node.type === 'structural-grid' &&
-          node.parentId === levelId &&
-          structuralGridLabelFamily(node.start, node.end) === family,
-      )
+    gridAxesOnLevel(nodes, levelId)
+      .filter((node) => structuralGridLabelFamily(node.start, node.end) === family)
       .map((node) => node.label.toUpperCase()),
   )
 
@@ -180,14 +170,17 @@ export function FloorplanStructuralGridToolLayer({
         return
       }
 
-      const label = nextStructuralGridLabel(sceneApi.nodes(), activeLevelId, currentStart, point)
+      const nodes = sceneApi.nodes()
+      const level = nodes[activeLevelId]
+      if (level?.type !== 'level' || !level.parentId) return
+      const label = nextStructuralGridLabel(nodes, activeLevelId, currentStart, point)
       const node = StructuralGridNode.parse({
         name: `Grid ${label}`,
         start: currentStart,
         end: point,
         label,
       })
-      sceneApi.upsert(node, activeLevelId as AnyNodeId)
+      sceneApi.upsert(node, level.parentId as AnyNodeId)
       selectNode(node.id)
       triggerSFX('sfx:structure-build')
       updateStart(null)

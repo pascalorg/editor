@@ -1,5 +1,5 @@
 import { describe, expect, test } from 'bun:test'
-import { type AnyNode, StructuralGridNode } from '@pascal-app/core'
+import { type AnyNode, LevelNode, StructuralGridNode } from '@pascal-app/core'
 import {
   alphabeticGridLabel,
   nextStructuralGridLabel,
@@ -17,22 +17,24 @@ describe('structural-grid drafting helpers', () => {
   test('continues labels within the active level and direction family', () => {
     const vertical = StructuralGridNode.parse({
       id: 'structural-grid_1',
-      parentId: 'level_main',
+      parentId: 'building_main',
       start: [1, 0],
       end: [1, 6],
       label: '1',
     })
     const horizontal = StructuralGridNode.parse({
       id: 'structural-grid_a',
-      parentId: 'level_main',
+      parentId: 'building_main',
       start: [0, 1],
       end: [6, 1],
       label: 'A',
     })
-    const nodes = { [vertical.id]: vertical, [horizontal.id]: horizontal } as Record<
-      string,
-      AnyNode
-    >
+    const nodes = {
+      level_main: LevelNode.parse({ id: 'level_main', parentId: 'building_main' }),
+      level_other: LevelNode.parse({ id: 'level_other', parentId: 'building_other' }),
+      [vertical.id]: vertical,
+      [horizontal.id]: horizontal,
+    } as Record<string, AnyNode>
 
     expect(nextStructuralGridLabel(nodes, 'level_main', [2, 0], [2, 6])).toBe('2')
     expect(nextStructuralGridLabel(nodes, 'level_main', [0, 2], [6, 2])).toBe('B')

@@ -165,6 +165,9 @@ function setup(kind = 'ceiling', count = 4) {
       ),
     },
   } as never)
+  // These source meshes are already built; this fixture mounts no dirty consumer.
+  for (let index = 0; index < count; index++)
+    useScene.getState().clearDirty(`${kind}_${index}` as AnyNodeId)
   return { root, meshes, material }
 }
 

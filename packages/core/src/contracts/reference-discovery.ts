@@ -21,9 +21,10 @@ import { AssetUrl } from '../schema/asset-url'
 export function discoverReferenceCandidates(
   schema: z.ZodType,
   excludeField?: (owner: z.ZodType, field: string) => boolean,
+  excludeSchema?: (schema: z.ZodType, path: string) => boolean,
 ): string[] {
   const found = new Set<string>()
-  walk(schema, '', '', found, new Set(), excludeField)
+  walk(schema, '', '', found, new Set(), excludeField, excludeSchema)
   return [...found].sort()
 }
 
@@ -74,20 +75,22 @@ function walk(
   found: Set<string>,
   seen: Set<z.ZodType>,
   excludeField?: (owner: z.ZodType, field: string) => boolean,
+  excludeSchema?: (schema: z.ZodType, path: string) => boolean,
 ): void {
+  if (excludeSchema?.(schema, path)) return
   const def = defOf(schema)
   if (WRAPPERS.has(def.type)) {
-    walk(def.innerType!, path, field, found, seen, excludeField)
+    walk(def.innerType!, path, field, found, seen, excludeField, excludeSchema)
     return
   }
   switch (def.type) {
     case 'pipe':
-      walk(def.in!, path, field, found, seen, excludeField)
+      walk(def.in!, path, field, found, seen, excludeField, excludeSchema)
       return
     case 'lazy':
       if (seen.has(schema)) return
       seen.add(schema)
-      walk(def.getter!(), path, field, found, seen, excludeField)
+      walk(def.getter!(), path, field, found, seen, excludeField, excludeSchema)
       return
     case 'object': {
       const keys = Object.keys(def.shape!)
@@ -96,27 +99,29 @@ function walk(
         if (excludeField?.(schema, key)) continue
         const child = path ? `${path}.${key}` : key
         if (hostsReference && DEPENDENT.test(key)) found.add(child)
-        else walk(value, child, key, found, seen, excludeField)
+        else walk(value, child, key, found, seen, excludeField, excludeSchema)
       }
       return
     }
     case 'array':
-      walk(def.element!, `${path}[]`, field, found, seen, excludeField)
+      walk(def.element!, `${path}[]`, field, found, seen, excludeField, excludeSchema)
       return
     case 'tuple':
-      for (const item of def.items!) walk(item, `${path}[]`, field, found, seen, excludeField)
-      if (def.rest) walk(def.rest, `${path}[]`, field, found, seen, excludeField)
+      for (const item of def.items!)
+        walk(item, `${path}[]`, field, found, seen, excludeField, excludeSchema)
+      if (def.rest) walk(def.rest, `${path}[]`, field, found, seen, excludeField, excludeSchema)
       return
     case 'record':
       found.add(`${path}.@key`)
-      walk(def.valueType!, `${path}.*`, '*', found, seen, excludeField)
+      walk(def.valueType!, `${path}.*`, '*', found, seen, excludeField, excludeSchema)
       return
     case 'union':
-      for (const option of def.options!) walk(option, path, field, found, seen, excludeField)
+      for (const option of def.options!)
+        walk(option, path, field, found, seen, excludeField, excludeSchema)
       return
     case 'intersection':
-      walk(def.left!, path, field, found, seen, excludeField)
-      walk(def.right!, path, field, found, seen, excludeField)
+      walk(def.left!, path, field, found, seen, excludeField, excludeSchema)
+      walk(def.right!, path, field, found, seen, excludeField, excludeSchema)
       return
   }
   if (!STRING_LIKE.has(def.type)) return

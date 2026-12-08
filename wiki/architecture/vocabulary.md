@@ -5,7 +5,7 @@
 Canonical field names and their meanings. Status describes the current schema: adopted,
 kept with a reason, to-fix with a reason, or to-add when the proposed field does not exist yet.
 
-Rows: 131 (102 adopted, 17 kept, 10 to-fix, 2 to-add).
+Rows: 131 (103 adopted, 17 kept, 10 to-fix, 1 to-add).
 
 The gate covers every direct field of BaseNode, ElementBaseShape, ElementTypeNode, SiteNode,
 BuildingNode, LevelNode, StructuralGridNode, ZoneNode and UnitNode. Inherited BaseNode fields
@@ -21,7 +21,7 @@ and uses the existing reference inventory to distinguish node IDs from other nam
 It counts distinct persisted node-reference paths across all kinds (shared paths count once),
 including historical node IDs in provenance. Scene-root collections and open metadata are
 not node schema fields. Unknown reference candidates require inventory classification.
-referenceSpellings excludes only canonical target fields owned by shared Reference / Binding schemas (including PlanBinding); every other node-id path counts.
+referenceSpellings excludes canonical target fields owned by shared Reference / Binding schemas (including PlanBinding) and fields using the shared ShowOnLevels schema by identity; copied shapes and every other node-id path count.
 
 Both ratchets must equal vocabulary-ratchet.json: remove debt first, then lower the stored
 count to the measured value. Raising the baseline is not a way to accept new debt.
@@ -87,9 +87,9 @@ Regenerate with `bun scripts/generate-vocabulary.ts`; check with
 | Base binding | element.base | intent |  | Base constraint and offset | Home story | adopted |  |
 | Top binding | element.top | intent |  | Top constraint and offset | Top link | adopted |  |
 | Plan position on grid | element.planBinding | intent | IfcGridPlacement | Grid constraints |  | adopted |  |
-| Plan display levels | element.showOnLevels | intent |  |  | Show on stories | to-add | Plan-only level display intent has not been added yet. |
+| Plan display levels | structural-grid.showOnLevels | intent |  |  | Show on stories | adopted | Uses the shared ShowOnLevels schema for canonical plan display levels across node kinds, without affecting bindings or IFC export. |
 | Storey | level | spatial | IfcBuildingStorey | Level | Story | kept | Revit's word and plain English; represents an IFC building storey. |
-| Grid axis | structural-grid | spatial | IfcGridAxis in IfcGrid | Grid |  | kept | Persistent floor-plan datum axis; currently level-local, intended to become a building datum (packages/core/src/schema/nodes/structural-grid.ts:5). |
+| Grid axis | structural-grid | spatial | IfcGridAxis in IfcGrid | Grid |  | kept | Building datum axis shared across storeys; showOnLevels restricts its floor-plan display. |
 | Room or analysis space | zone | spatial | IfcSpace |  |  | to-fix | The name overlaps IFC Zone. Both architectural rooms and generic level zones export as IFCSPACE; generic zones use NOTDEFINED rather than SPACE (packages/core/src/schema/nodes/zone.ts:104; packages/ifc-converter/src/export/scene-to-ifc.ts:2031-2041). |
 | Group of rooms | unit | spatial | IfcZone |  |  | to-fix | Unit groups reference room zones and export as IfcZone, unlike the room node named zone (packages/ifc-converter/src/export/scene-to-ifc.ts:2820). |
 | Site boundary | site.polygon | spatial |  |  |  | adopted |  |

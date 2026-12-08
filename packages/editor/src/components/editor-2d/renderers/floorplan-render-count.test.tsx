@@ -1,19 +1,26 @@
 import { expect, spyOn, test } from 'bun:test'
 import {
   type AnyNodeDefinition,
+  type AnyNodeId,
+  BuildingNode,
+  ColumnNode,
+  type FloorplanGeometry,
+  gridAxesOnLevel,
   LevelNode,
   nodeRegistry,
   registerNode,
+  StructuralGridNode,
   useScene,
   WallNode,
 } from '@pascal-app/core'
 import { useViewer } from '@pascal-app/viewer'
 import { Window } from 'happy-dom'
-import { act } from 'react'
+import { act, useRef } from 'react'
 import { createRoot } from 'react-dom/client'
 import useEditor from '../../../store/use-editor'
-import { FloorplanRegistryLayer } from './floorplan-registry-layer'
+import { buildFloorplanEntryGeometry, FloorplanRegistryLayer } from './floorplan-registry-layer'
 import * as entryReads from './floorplan-scene'
+import { useFloorplanEntryNodes } from './floorplan-scene'
 
 test('a committed wall move rebuilds only its old and new junction neighbours in the mounted plan', async () => {
   const restoreRegistry = nodeRegistry._snapshot()
@@ -100,3 +107,175 @@ test('a committed wall move rebuilds only its old and new junction neighbours in
     await dom.happyDOM.close()
   }
 })
+
+function labels(geometry: FloorplanGeometry | null): string[] {
+  if (!geometry) return []
+  if (geometry.kind === 'text') return [`${geometry.text}@${geometry.y}`]
+  if (geometry.kind === 'group') return geometry.children.flatMap(labels)
+  return []
+}
+
+test.each([
+  ['all', true],
+  ['selected', true],
+  ['all', false],
+  ['selected', false],
+] as const)(
+  'building grid edits refresh column labels and geometry on %s display levels (dimensions: %s)',
+  async (scope, automaticDimensions) => {
+    const restoreRegistry = nodeRegistry._snapshot()
+    const scene = useScene.getState()
+    const dom = new Window()
+    const replaced = {
+      window: dom,
+      document: dom.document,
+      requestAnimationFrame: () => 0,
+      cancelAnimationFrame: () => {},
+      IS_REACT_ACT_ENVIRONMENT: true,
+    }
+    const globals = Object.fromEntries(
+      Object.keys(replaced).map((key) => [key, Reflect.get(globalThis, key)]),
+    )
+    Object.assign(globalThis, replaced)
+    const root = createRoot(document.createElement('div'))
+    const built = new Set<string>()
+    const displayed = new Map<string, string[]>()
+    function ColumnPlan({ id }: { id: AnyNodeId }) {
+      const nodes = useFloorplanEntryNodes(id, undefined, undefined, true)
+      const caches = useRef({
+        geometryCache: new Map(),
+        levelDataCache: new Map(),
+        liveOverrides: new Map(),
+        levelNodeIdsByType: new Map([['column', [id]]]),
+      }).current
+      const entry = buildFloorplanEntryGeometry({
+        ...caches,
+        automaticDimensions,
+        ctxOverrides: undefined,
+        highlighted: false,
+        hovered: false,
+        interactiveElevators: undefined,
+        live: undefined,
+        liveOverride: undefined,
+        moving: false,
+        node: nodes[id]!,
+        nodeId: id,
+        nodes,
+        palette: undefined,
+        selected: false,
+        siblingEpoch: 0,
+        unit: 'metric',
+        metricNotation: 'meters',
+        visibilityRootId: undefined,
+      })
+      displayed.set(id, [...labels(entry?.base ?? null), ...labels(entry?.overlay ?? null)])
+      return null
+    }
+    try {
+      registerNode({
+        kind: 'column',
+        schemaVersion: 2,
+        schema: ColumnNode,
+        category: 'structure',
+        defaults: () => ({}),
+        capabilities: {},
+        computeFloorplanLevelData: ({ siblings, nodes }) =>
+          gridAxesOnLevel(nodes, (siblings[0] as ColumnNode | undefined)?.parentId),
+        floorplan: (node, ctx) => {
+          built.add((node as ColumnNode).id)
+          return {
+            kind: 'group',
+            children: (ctx.levelData as StructuralGridNode[]).map((axis) => ({
+              kind: 'text',
+              x: axis.start[0],
+              y: axis.start[1],
+              text: axis.label,
+            })),
+          }
+        },
+      } as AnyNodeDefinition)
+      registerNode({
+        kind: 'structural-grid',
+        schemaVersion: 2,
+        schema: StructuralGridNode,
+        category: 'structure',
+        defaults: () => ({}),
+        capabilities: {},
+        floorplanScope: 'building',
+      } as AnyNodeDefinition)
+      const building = BuildingNode.parse({ id: 'building_plan' })
+      const other = BuildingNode.parse({ id: 'building_other' })
+      const levels = [0, 1, 2, 3].map((level) =>
+        LevelNode.parse({
+          id: `level_plan${level}`,
+          parentId: level === 3 ? other.id : building.id,
+          level,
+        }),
+      )
+      const columns = levels.map((level, i) =>
+        ColumnNode.parse({ id: `column_plan${i}`, parentId: level.id, position: [2, 0, 3] }),
+      )
+      const axis = StructuralGridNode.parse({
+        id: 'structural-grid_plan',
+        parentId: building.id,
+        start: [0, 3],
+        end: [10, 3],
+        label: 'B',
+        ...(scope === 'selected' ? { showOnLevels: [levels[0]!.id, levels[2]!.id] } : {}),
+      })
+      useScene.setState({
+        nodes: Object.fromEntries(
+          [building, other, ...levels, ...columns, axis].map((node) => [node.id, node]),
+        ),
+        rootNodeIds: [building.id, other.id],
+      })
+      await act(async () =>
+        root.render(
+          <>
+            {columns.map((col) => (
+              <ColumnPlan key={col.id} id={col.id} />
+            ))}
+          </>,
+        ),
+      )
+      const shown = scope === 'all' ? [0, 1, 2] : [0, 2]
+      const expectLabels = (text: string | undefined) => {
+        for (const [i, col] of columns.entries())
+          expect(displayed.get(col.id)).toEqual(text && shown.includes(i) ? [text] : [])
+      }
+      expectLabels('B@3')
+      for (const [data, expected] of [
+        [{ label: 'C' }, 'C@3'],
+        [{ start: [0, 5], end: [10, 5] }, 'C@5'],
+        [{ start: [0, 3], end: [10, 3] }, 'C@3'],
+        [{ visible: false }, undefined],
+        [{ visible: true }, 'C@3'],
+      ] as const) {
+        built.clear()
+        await act(async () =>
+          useScene.getState().updateNode(axis.id, data as Partial<StructuralGridNode>),
+        )
+        expect([...built].sort()).toEqual(shown.map((i) => columns[i]!.id).sort())
+        expectLabels(expected)
+      }
+      built.clear()
+      await act(async () =>
+        useScene.getState().updateNode(axis.id, { showOnLevels: [levels[1]!.id] }),
+      )
+      expect([...built].sort()).toEqual(
+        columns
+          .slice(0, 3)
+          .map((col) => col.id)
+          .sort(),
+      )
+      for (const [i, col] of columns.entries())
+        expect(displayed.get(col.id)).toEqual(i === 1 ? ['C@3'] : [])
+    } finally {
+      await act(async () => root.unmount())
+      restoreRegistry()
+      useScene.setState(scene)
+      Object.assign(globalThis, globals)
+      await dom.happyDOM.close()
+    }
+  },
+)

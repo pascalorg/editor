@@ -5,6 +5,7 @@ import {
   collectAlignmentAnchors,
   type FloorplanMoveTarget,
   type FloorplanMoveTargetSession,
+  gridAxesOnLevel,
   movingFootprintAnchors,
   sceneRegistry,
   useLiveTransforms,
@@ -20,10 +21,7 @@ import {
   type WallPlanPoint,
 } from '@pascal-app/editor'
 import { createFloorplanCursorResolver } from '../shared/floorplan-cursor'
-import {
-  collectStructuralGridAxes,
-  resolveStructuralGridSnap,
-} from '../structural-grid/coordination'
+import { resolveStructuralGridSnap } from '../structural-grid/coordination'
 import { isManagedColumn } from './edit-policy'
 
 /**
@@ -50,7 +48,7 @@ export const columnFloorplanMoveTarget: FloorplanMoveTarget<ColumnNode> = ({ nod
 
   // Alignment candidates gathered once — scene is stable during the drag.
   const candidates = collectAlignmentAnchors(nodes, columnId)
-  const structuralGrids = collectStructuralGridAxes(nodes, node.parentId)
+  const structuralGrids = gridAxesOnLevel(nodes, node.parentId)
 
   const session: FloorplanMoveTargetSession = {
     affectedIds: [columnId],

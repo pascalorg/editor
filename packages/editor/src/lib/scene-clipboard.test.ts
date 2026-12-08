@@ -14,11 +14,13 @@ import {
   ItemNode,
   LevelNode,
   MeasurementNode,
+  nodeRegistry,
   RoofNode,
   RoofSegmentNode,
   SceneMaterial,
   type SceneMaterialId,
   SlabNode,
+  StructuralGridNode,
   useScene,
   WallNode,
   WindowNode,
@@ -556,6 +558,57 @@ describe('scene clipboard', () => {
     expect(copySelectedNodesToEditorClipboard([south.id])).toBe(true)
     const [alone] = windowsOf(pasteEditorClipboardToLevel(targetLevelId)!.pastedIds)
     expect(alone?.corner).toBeUndefined()
+  })
+
+  test('pasting into another building level drops foreign grid display ids and freezes column bindings', () => {
+    const restore = nodeRegistry._snapshot()
+    try {
+      nodeRegistry._register({
+        kind: 'structural-grid',
+        schemaVersion: 2,
+        schema: StructuralGridNode,
+        defaults: () => ({}),
+        category: 'structure',
+        capabilities: { duplicable: true },
+        floorplanScope: 'building',
+      })
+      const source = BuildingNode.parse({ id: 'building_copy_source' })
+      const target = BuildingNode.parse({ id: 'building_copy_target' })
+      const sourceLevel = LevelNode.parse({ id: sourceLevelId, parentId: source.id })
+      const targetLevel = LevelNode.parse({ id: targetLevelId, parentId: target.id })
+      const axis = StructuralGridNode.parse({
+        id: 'structural-grid_copy',
+        parentId: source.id,
+        start: [0, 3],
+        end: [10, 3],
+        showOnLevels: [sourceLevel.id],
+      })
+      const col = ColumnNode.parse({
+        id: 'column_copy',
+        parentId: sourceLevel.id,
+        position: [2, 0, 3],
+        planBinding: { primary: { target: axis.id, offset: 0 }, along: 2 },
+      })
+      useScene.setState({
+        nodes: Object.fromEntries(
+          [source, target, sourceLevel, targetLevel, axis, col].map((node) => [node.id, node]),
+        ),
+        rootNodeIds: [source.id, target.id],
+      })
+      expect(copySelectedNodesToEditorClipboard([axis.id])).toBe(true)
+      const pastedGridId = pasteEditorClipboardToLevel(targetLevel.id)!.pastedIds[0]!
+      const pastedGrid = useScene.getState().nodes[pastedGridId] as StructuralGridNode
+      expect(pastedGrid.parentId).toBe(target.id)
+      expect(pastedGrid.showOnLevels).toBeUndefined()
+      expect(copySelectedNodesToEditorClipboard([col.id])).toBe(true)
+      const pastedColumnId = pasteEditorClipboardToLevel(targetLevel.id)!.pastedIds[0]!
+      const pastedColumn = useScene.getState().nodes[pastedColumnId] as ColumnNode
+      expect(pastedColumn.parentId).toBe(targetLevel.id)
+      expect(pastedColumn.planBinding).toBeUndefined()
+      expect(pastedColumn.position).toEqual(col.position)
+    } finally {
+      restore()
+    }
   })
 
   test('a paste keeps collection membership on both sides in one undo step, or drops collections the scene lacks', () => {

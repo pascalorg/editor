@@ -1,6 +1,6 @@
 import { isElementNode } from '../schema/element-classes'
 import type { AnyNode } from '../schema/types'
-import { bindingEntries } from './bindings'
+import { bindingEntries, supportsIntent } from './bindings'
 import { axisAlong, axisDatum, axisOffset, MIN_AXIS_SINE } from './datums'
 import type { IntentGet } from './derived'
 import { ancestorOfKind, freezeBindings } from './resolver'
@@ -12,8 +12,8 @@ export function positionCopiedNode(
   get: IntentGet,
 ): void {
   if (node.type === 'element-type') return
-  if (isElementNode(node)) {
-    if (node.base)
+  if (supportsIntent(node)) {
+    if (isElementNode(node) && node.base)
       node.base = { ...node.base, offset: node.base.offset + position[1] - node.position[1] }
     const plan = node.planBinding
     if (plan) {
@@ -50,6 +50,22 @@ export function remapCopiedBindings(
   destinationBuilding: string | null,
   get: IntentGet,
 ): void {
+  if ('showOnLevels' in node && node.showOnLevels) {
+    const levels = node.showOnLevels
+      .map((id) => (ids.get(id) ?? id) as typeof id)
+      .filter((id) => {
+        const level = get(id)
+        return (
+          level?.type === 'level' &&
+          !!destinationBuilding &&
+          ancestorOfKind(get, level, 'building') === destinationBuilding
+        )
+      })
+    // An empty list means hidden on every storey; keep it hidden. Only a list that lost
+    // every level to the copy falls back to showing on the destination building's levels.
+    if (levels.length || node.showOnLevels.length === 0) node.showOnLevels = levels
+    else delete node.showOnLevels
+  }
   if (isElementNode(node) && get(node.containedIn ?? '')?.type !== 'level') delete node.base
   const internal = new Set(ids.values())
   const lost = new Set<string>()

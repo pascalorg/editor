@@ -3,7 +3,7 @@ import { Binding, PlanBinding } from '../schema/intent'
 import type { AnyNode } from '../schema/types'
 import { getLevelElevations, getStoredLevelHeight } from '../services/storey'
 import { areSemanticValuesEqual } from '../utils/semantic-equal'
-import { bindingEntries, type IntentFields, targetKey } from './bindings'
+import { bindingEntries, type IntentFields, supportsIntent, targetKey } from './bindings'
 import {
   axisAlong,
   axisDatum,
@@ -55,12 +55,13 @@ export function ancestorOfKind(
 }
 
 export function validateBindings(reader: IntentReader, node: AnyNode, resolved = false): void {
-  if (!isElementNode(node)) return
-  const fields = node as AnyNode & IntentFields
-  if (fields.base !== undefined) Binding.parse(fields.base)
-  if (fields.base && fields.base.target !== node.containedIn)
+  if (!supportsIntent(node)) return
+  const fields = node
+  const { base, top } = isElementNode(node) ? node : {}
+  if (base !== undefined) Binding.parse(base)
+  if (base && isElementNode(node) && base.target !== node.containedIn)
     throw new Error('Base binding must target containedIn')
-  if (fields.top !== undefined) Binding.parse(fields.top)
+  if (top !== undefined) Binding.parse(top)
   if (fields.planBinding !== undefined) PlanBinding.parse(fields.planBinding)
   for (const { binding, feature, path } of bindingEntries(node)) {
     if (wouldCycle(reader.get, node.id, binding.target)) throw new BindingCycleError()
@@ -89,14 +90,16 @@ export function freezeBindings(
   const data: Record<string, unknown> = {},
     removeFields: string[] = []
   for (const field of ['base', 'top'] as const)
-    if (fields[field] && lost.has(fields[field].target)) {
+    if (isElementNode(node) && fields[field] && lost.has(fields[field].target)) {
       removeFields.push(field)
       if (field === 'base' && 'position' in node) data.position = node.position
       if (field === 'top') {
         if (isElementNode(node)) data.params = node.params
       }
     }
-  const plan = fields.planBinding
+  if ('showOnLevels' in node && node.showOnLevels?.some((id) => lost.has(id)))
+    data.showOnLevels = node.showOnLevels.filter((id) => !lost.has(id))
+  const plan = supportsIntent(node) ? node.planBinding : undefined
   if (
     plan &&
     (lost.has(plan.primary.target) || (plan.secondary && lost.has(plan.secondary.target)))
@@ -191,7 +194,7 @@ export function* resolveIntentSteps(
     active.add(id)
     for (const { binding } of entries) if (affected.has(binding.target)) visit(binding.target)
     validateBindings({ ...reader, get }, original)
-    if (!isElementNode(original)) throw new Error('This node does not support intent bindings')
+    if (!supportsIntent(original)) throw new Error('This node does not support intent bindings')
     const data: Record<string, unknown> = {},
       removeFields: string[] = []
     let position = [...original.position] as [number, number, number]
@@ -206,12 +209,12 @@ export function* resolveIntentSteps(
         elevation(original)
       )
     }
-    if (original.base) {
+    if (isElementNode(original) && original.base) {
       const value = vertical(original.base, 'elevation')
       data.base = { ...original.base, value }
       position[1] = value
     }
-    if (original.top) {
+    if (isElementNode(original) && original.top) {
       const value = vertical(original.top, 'top'),
         key = heightParameter(original, get)
       if (!key) throw new Error('Top binding requires a numeric axis: y parameter')

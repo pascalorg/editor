@@ -149,7 +149,12 @@ test('version 2 upgrades preserve identities, root order and shape migration; cu
   expect(upgraded.nodes.element_pump).not.toHaveProperty('bimClass')
   expect(upgraded.nodes.element_column).toMatchObject({ type: 'element', bimClass: 'column' })
   expect(upgraded.rootNodeIds).toEqual(source.rootNodeIds)
-  expect(upgraded.familyVersions).toEqual({ element: 4, 'element-type': 3 })
+  expect(upgraded.familyVersions).toEqual({
+    element: 4,
+    'element-type': 3,
+    column: 2,
+    'structural-grid': 2,
+  })
   expect(JSON.stringify(source)).toBe(before)
   const reloaded = normalizeScene(JSON.parse(JSON.stringify(upgraded)), { strict: true }).scene
   expect(reloaded).toEqual(upgraded)
@@ -166,7 +171,12 @@ test('class-only documents validate references and newly authored saves carry th
     ),
   ).toThrow('Missing element type')
   const saved = doc.snapshot()
-  expect(saved.familyVersions).toEqual({ element: 4, 'element-type': 3 })
+  expect(saved.familyVersions).toEqual({
+    element: 4,
+    'element-type': 3,
+    column: 2,
+    'structural-grid': 2,
+  })
   expect(new SceneDocument(JSON.parse(JSON.stringify(saved))).snapshot()).toEqual(saved)
   doc.history.undo()
   expect(doc.hasElements()).toBe(false)
