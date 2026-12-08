@@ -1034,10 +1034,7 @@ function LinearArrow({
             : (descriptor.apply(initialNode as never, next, sceneApi) as Partial<AnyNode>)
           if (intentTopEnabled) {
             patch = withIntentTopPreviewPatch({
-              initialNode,
-              nodes: sceneApi.nodes(),
               patch,
-              height: next,
               snap: lastTopSnap,
             })
           }

@@ -112,12 +112,14 @@ export function IntentDatumChip({
   options,
   onSelect,
   onUnbind,
+  reset,
 }: {
   slot: string
   label: string
   options: readonly IntentDatumOption[]
   onSelect: (datum: SnapDatum) => void
   onUnbind: () => void
+  reset?: { label: string; onSelect: () => void }
 }) {
   const i18n = usePascalI18n()
   const [open, setOpen] = useState(false)
@@ -158,6 +160,21 @@ export function IntentDatumChip({
             </button>
           ))}
           <div className="my-1 h-px bg-border/60" />
+          {reset ? (
+            <button
+              className="flex w-full items-center gap-2 rounded-full px-2.5 py-1.5 text-left text-muted-foreground text-xs transition-colors hover:bg-black/6 hover:text-foreground dark:hover:bg-white/10"
+              data-intent-reset={slot}
+              onClick={() => {
+                reset.onSelect()
+                setOpen(false)
+              }}
+              role="menuitem"
+              type="button"
+            >
+              <RotateCcw className="h-3 w-3 shrink-0" />
+              <span>{reset.label}</span>
+            </button>
+          ) : null}
           <button
             className="flex w-full items-center gap-2 rounded-full px-2.5 py-1.5 text-left text-muted-foreground text-xs transition-colors hover:bg-black/6 hover:text-foreground dark:hover:bg-white/10"
             data-intent-unbind={slot}
@@ -291,9 +308,9 @@ export function IntentHeightRow({
 
   const top = sceneNode ? getNodeTopBinding(sceneNode) : undefined
   const resetAction = useMemo(() => {
-    if (!sceneNode || top) return null
+    if (!sceneNode) return null
     return getIntentTopConfig(sceneNode)?.resetToDefault?.(sceneNode, nodes) ?? null
-  }, [sceneNode, top, nodes])
+  }, [sceneNode, nodes])
 
   const datumOptions = useMemo<IntentDatumOption[]>(() => {
     if (!(sceneNode && top)) return []
@@ -439,6 +456,13 @@ export function IntentHeightRow({
       onSelect={handleSelectDatum}
       onUnbind={handleUnbind}
       options={datumOptions}
+      reset={resetAction ? {
+        label: i18n._(resetAction.label),
+        onSelect: () => {
+          setClampLimit(null)
+          applyCommit(resetAction.patch)
+        },
+      } : undefined}
       slot="top"
     />
   ) : resetAction ? (

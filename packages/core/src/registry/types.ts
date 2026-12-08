@@ -1137,8 +1137,8 @@ export type IntentTopConfig<N = AnyNode> = {
   /** Whether the synthesized top handle snaps to grid when not snapped to a datum (defaults to false). */
   gridSnap?: boolean
   /**
-   * Optional inspector reset action shown in the shared height row only when unbound and
-   * differing from the kind's default (e.g. wall's "Follows level").
+   * Optional inspector reset action for a value differing from the kind's default
+   * (e.g. wall's "Follows level"). Shown inline when unbound or in the bound datum menu.
    */
   resetToDefault?: (
     node: N,

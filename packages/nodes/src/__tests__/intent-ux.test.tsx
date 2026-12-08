@@ -522,6 +522,62 @@ describe('S6A-10 UX on intent primitives', () => {
     expect(committedEl.planBinding).toBeUndefined()
   })
 
+  test.each([0, 1, 2])(
+    'Follows level resets a bound wall to its own storey on level %i',
+    async (levelIndex) => {
+      const f = seedBuildingScene()
+      const level = [f.level1, f.level2, f.level3][levelIndex]!
+      const wall = WallNode.parse({
+        id: 'wall_reset',
+        parentId: level.id,
+        start: [0, 2],
+        end: [4, 2],
+        top: { target: f.level3.id, feature: 'top', offset: 0.5 },
+      })
+      useScene.document.transact({ origin: 'local', history: 'ignore' }, (tx) =>
+        tx.createNode(wall, level.id),
+      )
+      useViewer
+        .getState()
+        .setSelection({ buildingId: f.building.id, levelId: level.id, selectedIds: [wall.id] })
+      await act(async () =>
+        root.render(
+          <InspectedNodesContext.Provider value={[wall.id]}>
+            <WallPanel />
+          </InspectedNodesContext.Provider>,
+        ),
+      )
+      await act(async () =>
+        (container.querySelector('[data-intent-chip="top"]') as HTMLButtonElement).click(),
+      )
+      const resetButton = document.querySelector(
+        '[data-intent-reset="top"]',
+      ) as HTMLButtonElement | null
+      expect(resetButton).not.toBeNull()
+      expect(resetButton?.textContent).toContain('Follows level')
+      await act(async () => resetButton!.click())
+      const reset = useScene.getState().nodes[wall.id] as WallNode
+      expect(reset.top).toBeUndefined()
+      expect(reset.height).toBeUndefined()
+      expect(getWallEffectiveHeightForNodes(reset, useScene.getState().nodes, 0)).toBeCloseTo(
+        level.height!,
+        6,
+      )
+      expect(container.querySelectorAll('button[aria-label="Edit Height"]').length).toBe(1)
+      expect(container.querySelector('[data-intent-chip="top"]')).toBeNull()
+      await act(async () =>
+        useScene.getState().updateNode(level.id, { height: level.height! + 0.4 }),
+      )
+      expect(
+        getWallEffectiveHeightForNodes(
+          useScene.getState().nodes[wall.id] as WallNode,
+          useScene.getState().nodes,
+          0,
+        ),
+      ).toBeCloseTo(level.height! + 0.4, 6)
+    },
+  )
+
   test('Check 1c: bound inspector chip ("Level 3 top + 0.20 m"), offset editing, 0.1 m inspector limit, exact Unbind, and Follows level reset', async () => {
     const f = seedBuildingScene()
     useScene.getState().updateNode(f.wall.id, {
@@ -964,10 +1020,7 @@ describe('S6A-10 UX on intent primitives', () => {
 
     // Off-datum handle drag preview (`withIntentTopPreviewPatch`) matches post-commit height exactly.
     const offDatumPreview = withIntentTopPreviewPatch({
-      initialNode: boundWall,
-      nodes: sceneApi.nodes(),
       patch: directPreviewPatch,
-      height: 2,
       snap: null,
     })
     const previewHeight = getWallEffectiveHeightForNodes(

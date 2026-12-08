@@ -66,34 +66,20 @@ export function getIntentNodeBaseElevation(
  * preview the live height/top smoothly without jumping on release. Never written to authored state.
  */
 export function withIntentTopPreviewPatch({
-  initialNode,
-  nodes,
   patch,
-  height,
   snap,
 }: {
-  initialNode: AnyNode
-  nodes: Readonly<Record<string, AnyNode | undefined>>
   patch: Partial<AnyNode>
-  height: number
   snap: TopBindingSnapResult | null
 }): Partial<AnyNode> {
-  const existingTop = getNodeTopBinding(initialNode)
   if (snap) {
     return {
       ...patch,
       top: { ...snap.top, value: round6(snap.elevation) },
     } as Partial<AnyNode>
   }
-  if (existingTop) {
-    return {
-      ...patch,
-      top: undefined,
-    } as Partial<AnyNode>
-  }
-  void nodes
-  void height
-  return patch
+  // Overrides merge across drag ticks: also clear a snap acquired during this gesture.
+  return { ...patch, top: undefined } as Partial<AnyNode>
 }
 
 /**

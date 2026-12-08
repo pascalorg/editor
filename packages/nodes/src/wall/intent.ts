@@ -41,6 +41,13 @@ export function wallBaseRepairPatch(
   }
 }
 
+export function wallFollowsLevelPatch(
+  wall: WallNode,
+  nodes: Readonly<Record<string, AnyNode | undefined>>,
+): Partial<WallNode> {
+  return { top: undefined, height: undefined, ...wallBaseRepairPatch(wall, nodes) }
+}
+
 export const wallTopIntent: IntentTopConfig<WallNode> = {
   baseElevation: (wall, nodes) =>
     getWallBaseElevationForNodes(wall, nodes as Record<string, AnyNode>),
@@ -103,10 +110,10 @@ export const wallTopIntent: IntentTopConfig<WallNode> = {
   inspectorSection: 'dimensions',
   showInspectorRow: (wall) => wall.wallType !== 'railing' || wall.top != null,
   resetToDefault: (wall, nodes) => {
-    if (wall.wallType === 'railing' || wall.top != null || wall.height == null) return null
+    if (wall.wallType === 'railing' || (wall.top == null && wall.height == null)) return null
     return {
       label: /* i18n */ { id: 'node.wall.panel.followsLevel', message: 'Follows level' },
-      patch: { height: undefined, ...wallBaseRepairPatch(wall, nodes) },
+      patch: wallFollowsLevelPatch(wall, nodes),
     }
   },
 }
