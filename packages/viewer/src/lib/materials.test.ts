@@ -309,7 +309,6 @@ test.each(['alphaMap', 'displacementMap'])(
   async (slot) => {
     const { DirectionalLight, Scene } = await import('three')
     const { renderWithSceneMatrices } = await import('./scene-matrices')
-    const { SHADOW_SETTLE_FRAMES } = await import('./shadow-cache')
     const { opaqueShadowState } = await import('./material-shadow')
     const original = TextureLoader.prototype.loadAsync
     let resolve!: (texture: Texture) => void
@@ -335,7 +334,7 @@ test.each(['alphaMap', 'displacementMap'])(
       } as never) as MeshStandardNodeMaterial
       expect(m.userData.pendingTextures).toBe(1)
       expect(opaqueShadowState(m)).toBeNull()
-      for (let i = 0; i <= SHADOW_SETTLE_FRAMES; i++) frame()
+      frame()
       expect(frame()).toBe(false)
       resolve(new Texture())
       await Bun.sleep(0)

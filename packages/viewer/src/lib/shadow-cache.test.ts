@@ -9,7 +9,7 @@ import {
   Scene,
 } from 'three'
 import { renderWithSceneMatrices } from './scene-matrices'
-import { requestShadowUpdate, SHADOW_SETTLE_FRAMES } from './shadow-cache'
+import { requestShadowUpdate } from './shadow-cache'
 
 /** A cached sun map; `frame()` reports whether it drew the map. */
 function fixture() {
@@ -33,7 +33,7 @@ function fixture() {
       sun.shadow.needsUpdate = false
       return drew
     })
-  for (let index = 0; index <= SHADOW_SETTLE_FRAMES; index++) frame()
+  frame()
   return { scene, sun, building, casters, eye, frame }
 }
 
@@ -69,10 +69,33 @@ describe('cached shadow maps', () => {
     }
   })
 
-  test('an edit request redraws for the settle frames, then stops', () => {
-    const { frame } = fixture()
+  test('coalesced requests draw once and late geometry draws on its arrival, without a tail', () => {
+    const { casters, sun, frame } = fixture()
     requestShadowUpdate()
-    for (let index = 0; index < SHADOW_SETTLE_FRAMES; index++) expect(frame()).toBe(true)
+    requestShadowUpdate()
+    expect(frame()).toBe(true)
+    expect(frame()).toBe(false)
+    for (let index = 0; index < 5; index++) expect(frame()).toBe(false)
+    casters[0]!.geometry = new BoxGeometry(3, 2, 1)
+    expect(frame()).toBe(true)
+    expect(frame()).toBe(false)
+    sun.shadow.camera.right += 1
+    sun.shadow.camera.updateProjectionMatrix()
+    requestShadowUpdate()
+    expect(frame()).toBe(true)
+    expect(frame()).toBe(false)
+  })
+
+  test('a request during rendering survives until the next frame; an unlit sun stays stale', () => {
+    const { scene, sun, frame } = fixture()
+    renderWithSceneMatrices(scene, () => requestShadowUpdate())
+    expect(frame()).toBe(true)
+    expect(frame()).toBe(false)
+    sun.intensity = 0
+    requestShadowUpdate()
+    expect(frame()).toBe(false)
+    sun.intensity = 1
+    expect(frame()).toBe(true)
     expect(frame()).toBe(false)
   })
 })
