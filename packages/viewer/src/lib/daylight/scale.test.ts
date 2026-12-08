@@ -57,7 +57,8 @@ test('66-room full build retains the pre-optimization textures exactly', () => {
     '72f8431abfbdba84b73a15a0c9a8ad31fefcc208a8b731338e4c1c983356656d',
     '288c18c2525d1d95dcd0cac29ee4ec24258010186e0ce8d080dd390f39e711d0',
     'ea737e0bac34d8dac8b1f9b81d47c56c53310b6bb5a86d782a3b6f528cdc71dd',
-    'f5bc6deb1755283c6892d930af24af9871bfaea2971871703ef57e13a8a16653',
+    // The six-texel PBR room header, captured with the 0e162457 builder on the same fixture.
+    '6c4148e4bc0305209cbaa3e89e3cb2ff978297f5eda402b996b62ab48645b0c1',
   ]
   const actual = [
     lighting.map.u.index.value,

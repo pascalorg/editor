@@ -31,6 +31,7 @@ import {
 } from '../../lib/perf-tracks'
 import { readShadowCacheStats } from '../../lib/shadow-cache'
 import useViewer from '../../store/use-viewer'
+import { areDaylightProbesPending, readRoomPmremStats } from './use-daylight-rooms'
 
 const SAMPLE_INTERVAL = 0.5 // seconds between display updates
 // Walking the scene graph is the overlay's own biggest cost on large projects,
@@ -133,6 +134,8 @@ export const PerfMonitor = () => {
       selection: () => readPerfSelection(useViewer),
       // On-demand loop state: whether it rests, how often it did, and what woke it.
       frameDemand: readFrameDemand,
+      daylightProbesPending: areDaylightProbesPending,
+      roomPmremStats: readRoomPmremStats,
       shadowCacheStats: readShadowCacheStats,
       scene: () => getThree().scene,
       listNodes(type: string): string[] {

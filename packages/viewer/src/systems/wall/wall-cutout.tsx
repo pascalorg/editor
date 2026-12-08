@@ -5,6 +5,7 @@ import type { Camera, Material } from 'three'
 import { type Mesh, Vector3 } from 'three/webgpu'
 import useViewer, { type WallMode } from '../../store/use-viewer'
 import {
+  cutoutAssignedVariantOf,
   sameMaterialArray,
   WallCutoutCache,
   type WallCutoutViewerStore,
@@ -13,7 +14,8 @@ import {
 import { getWallFinishRefs } from './wall-finish-data'
 import {
   getMaterialsForWall,
-  getSelectionHighlightMaterials,
+  isGeneratedWallHighlight,
+  isWallHighlightProvenance,
   type WallMaterialsResolver,
 } from './wall-materials'
 import { subscribeWallRebuilds } from './wall-rebuild-notifications'
@@ -77,15 +79,106 @@ export function wallsForCapture(
     )
     const current = wallMesh.material as Material | Material[]
     snapshot.set(wallMesh, current)
-    if (wholeWalls || current === mats.deleteVisible) {
+    if (wholeWalls) {
       wallMesh.material = mats.visible
-    } else if (current === mats.deleteInvisible) {
+      return
+    }
+    if (current === mats.visible || current === mats.invisible || current === mats.translucent) {
+      return
+    }
+    const stamped = cutoutAssignedVariantOf.get(wallMesh)
+    if (stamped && stamped.material === current) {
+      if (stamped.variant === 'delete-visible' || stamped.variant === 'selection-visible') {
+        wallMesh.material = mats.visible
+        return
+      }
+      if (
+        stamped.variant === 'delete-invisible' ||
+        stamped.variant === 'selection-invisible' ||
+        stamped.variant === 'hover-invisible'
+      ) {
+        wallMesh.material = mats.invisible
+        return
+      }
+      if (stamped.variant === 'delete-translucent' || stamped.variant === 'selection-translucent') {
+        wallMesh.material = mats.translucent
+        return
+      }
+      if (
+        stamped.variant === 'visible' ||
+        stamped.variant === 'invisible' ||
+        stamped.variant === 'translucent'
+      ) {
+        return
+      }
+    }
+    if (
+      isWallHighlightProvenance(current, mats.visible, 'delete') ||
+      isWallHighlightProvenance(current, mats.visible, 'selection')
+    ) {
+      wallMesh.material = mats.visible
+      return
+    }
+    if (
+      isWallHighlightProvenance(current, mats.invisible, 'delete') ||
+      isWallHighlightProvenance(current, mats.invisible, 'selection') ||
+      isWallHighlightProvenance(current, mats.invisible, 'hover')
+    ) {
       wallMesh.material = mats.invisible
-    } else if (
-      current === mats.deleteTranslucent ||
-      sameMaterialArray(current, getSelectionHighlightMaterials(mats.translucent))
+      return
+    }
+    if (
+      isWallHighlightProvenance(current, mats.translucent, 'delete') ||
+      isWallHighlightProvenance(current, mats.translucent, 'selection')
     ) {
       wallMesh.material = mats.translucent
+      return
+    }
+    if (isGeneratedWallHighlight(current)) {
+      if (viewer.wallMode === 'translucent') {
+        wallMesh.material = mats.translucent
+      } else if (wallMesh.userData.wallHidden === true) {
+        wallMesh.material = mats.invisible
+      } else {
+        wallMesh.material = mats.visible
+      }
+      return
+    }
+    // Check exact array identity across all custom-resolver delete palettes before
+    // element-level equality, ordered by current display state so shared red arrays
+    // or distinct arrays sharing material instances map back to visible vs invisible vs translucent.
+    const deleteVisible = mats.deleteVisible
+    const deleteInvisible = mats.deleteInvisible
+    const deleteTranslucent = mats.deleteTranslucent
+    const candidates: Array<[Material[], Material[]]> =
+      viewer.wallMode === 'translucent'
+        ? [
+            [mats.translucent, deleteTranslucent],
+            [mats.visible, deleteVisible],
+            [mats.invisible, deleteInvisible],
+          ]
+        : wallMesh.userData.wallHidden === true
+          ? [
+              [mats.invisible, deleteInvisible],
+              [mats.visible, deleteVisible],
+              [mats.translucent, deleteTranslucent],
+            ]
+          : [
+              [mats.visible, deleteVisible],
+              [mats.invisible, deleteInvisible],
+              [mats.translucent, deleteTranslucent],
+            ]
+    for (const [base, palette] of candidates) {
+      if (current === palette) {
+        wallMesh.material = base
+        return
+      }
+    }
+    for (const [base, palette] of candidates) {
+      if (sameMaterialArray(current, palette)) {
+        wallMesh.material = base
+        return
+      }
     }
   })
   return () => {

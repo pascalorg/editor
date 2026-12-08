@@ -1,6 +1,5 @@
 import { expect, test } from 'bun:test'
 import {
-  type BatchedMesh,
   BoxGeometry,
   CylinderGeometry,
   Group,
@@ -9,20 +8,11 @@ import {
   MeshBasicMaterial,
   PerspectiveCamera,
 } from 'three'
+import { projectedBatchDraws } from './__tests__/projected-draws'
 import { NodeBatchStore } from './store'
 import type { BatchCandidate } from './types'
 
-/** What the WebGPU backend draws for a batch this frame: one instanced draw per merged run. */
-function drawCalls(batched: BatchedMesh, camera: PerspectiveCamera): number {
-  const internals = batched as unknown as {
-    _updateDrawParameters(...args: unknown[]): void
-    _mergedDrawCount: number
-  }
-  internals._updateDrawParameters(camera, batched.geometry, batched.material, 'merged')
-  return internals._mergedDrawCount
-}
-
-test('a row of repeated chairs and tables draws once per geometry, not once per instance', () => {
+test('a row of repeated chairs and tables draws all 100 source geometries in a single indexed draw from either side', () => {
   const root = new Group()
   const store = new NodeBatchStore(() => root)
   const material = new MeshBasicMaterial()
@@ -42,19 +32,22 @@ test('a row of repeated chairs and tables draws once per geometry, not once per 
     }
   })
   store.join(candidates, 1)
-  const batched = root.children.find((child) => child.name === 'item-batch') as BatchedMesh
+  const batched = root.children.find((child) => child.name === 'item-batch') as Mesh & {
+    instanceCount: number
+  }
   expect(batched.instanceCount).toBe(100)
 
   const camera = new PerspectiveCamera(60, 1, 0.1, 500)
-  camera.updateMatrixWorld()
-  batched.updateMatrixWorld()
+  const sourceIndices = 50 * (chair.index!.count + table.index!.count)
+  expect(batched.geometry.index!.count).toBe(sourceIndices)
+  expect(batched.geometry.index!.array.every((index) => index > 0)).toBe(true)
   // With the depth-only sort this was 100: every instance its own draw.
-  expect(drawCalls(batched, camera)).toBe(2)
+  expect(projectedBatchDraws(root.children, camera)).toEqual([batched])
 
   // From the other side the depth order flips; the draws stay grouped by geometry.
   camera.position.set(0, 0, -200)
   camera.lookAt(0, 0, 0)
   camera.updateMatrixWorld()
-  expect(drawCalls(batched, camera)).toBe(2)
+  expect(projectedBatchDraws(root.children, camera)).toEqual([batched])
   store.disposeAll()
 })

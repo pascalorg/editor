@@ -43,7 +43,7 @@ import {
   syncBatchedMeshHolds,
 } from './candidates'
 import { subscribeBatchReleases } from './release'
-import { NodeBatchStore } from './store'
+import { batchDrawCounts, NodeBatchStore } from './store'
 import { type BatchCandidate, MIN_BATCH_ENTRIES, NODE_BATCH_SETTLE_MS } from './types'
 
 /**
@@ -692,7 +692,10 @@ function processBatchFrame(
     }
     const candidate = collectBatchCandidate(nodeId)
     if (candidate) candidates.push(candidate)
-    else waveDebug.nullCandidates++
+    else {
+      store.forgetReleased(nodeId)
+      waveDebug.nullCandidates++
+    }
   }
   waveDebug.candidates = candidates.length
 
@@ -813,7 +816,13 @@ const NodeBatchSystemActive = () => {
         for (const nodeId of getBatchableNodeIds()) staleNodes.add(nodeId)
       },
       batchRender: () => {
-        const out: Array<{ segments: number; visibleChain: boolean; instances: number }> = []
+        const out: Array<{
+          segments: number
+          merged: number
+          mergedDrawCount: number
+          visibleChain: boolean
+          instances: number
+        }> = []
         for (const levelId of sceneRegistry.byType.level ?? []) {
           const root = sceneRegistry.nodes.get(levelId)
           root?.traverse((child) => {
@@ -826,11 +835,11 @@ const NodeBatchSystemActive = () => {
               top = walker
               walker = walker.parent as typeof child | null
             }
-            const b = child as unknown as { _multiDrawCount?: number; _maxInstanceCount?: number }
+            const b = child as unknown as { instanceCount?: number }
             out.push({
-              segments: b._multiDrawCount ?? -1,
+              ...batchDrawCounts(child),
               visibleChain: chain && (top as { isScene?: boolean }).isScene === true,
-              instances: b._maxInstanceCount ?? -1,
+              instances: b.instanceCount ?? -1,
             })
           })
         }

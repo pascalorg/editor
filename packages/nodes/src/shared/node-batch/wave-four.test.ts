@@ -34,7 +34,6 @@ import {
   plainPartToOwnedGeometry,
 } from '@pascal-app/viewer/geometry'
 import {
-  type BatchedMesh,
   BoxGeometry,
   Group,
   Mesh,
@@ -56,6 +55,7 @@ import { wallPaint } from '../../wall/paint'
 import { collectTintedWalls } from '../../wall/wall-batch-system'
 import { windowPaint } from '../../window/paint'
 import { isSlotPaintPreviewActive } from '../slot-paint'
+import { projectedBatchDraws } from './__tests__/projected-draws'
 import {
   collectBatchCandidate,
   collectTintedNodes,
@@ -64,23 +64,6 @@ import {
 } from './candidates'
 import { NodeBatchStore } from './store'
 import { resetNodeBatchState } from './system'
-
-function countBatchedDraws(level: Object3D, camera: PerspectiveCamera): number {
-  camera.updateMatrixWorld()
-  let draws = 0
-  for (const object of level.children) {
-    const batch = object as BatchedMesh & {
-      _updateDrawParameters: (...args: unknown[]) => void
-      _mergedDrawCount: number
-    }
-    if (!batch.isBatchedMesh) continue
-    batch.perObjectFrustumCulled = false
-    batch.updateMatrixWorld()
-    batch._updateDrawParameters(camera, batch.geometry, batch.material, 'merged')
-    draws += batch._mergedDrawCount
-  }
-  return draws
-}
 
 const cleanup: Array<() => void> = []
 let restoreRegistry: (() => void) | null = null
@@ -169,19 +152,25 @@ function batchAll(ids: string[], level: Object3D, store: NodeBatchStore) {
     })
     return candidate!
   })
-  const joined = store.join(candidates, 3).length
+  const joined = store.join(candidates, 3)
   for (const candidate of candidates) hideBatchedNode(candidate)
   const camera = new PerspectiveCamera(50, 1, 0.1, 100)
   camera.position.set(10, 5, 20)
   camera.lookAt(10, 1, 0)
-  return { sourceMeshes, joined, draws: countBatchedDraws(level, camera) }
+  const draws = projectedBatchDraws(level.children, camera)
+  const sourceIndices = joined.reduce(
+    (sum, { geometry }) => sum + (geometry.index?.count ?? geometry.getAttribute('position').count),
+    0,
+  )
+  expect(draws.reduce((sum, mesh) => sum + mesh.geometry.index!.count, 0)).toBe(sourceIndices)
+  return { sourceMeshes, joined: joined.length, draws: draws.length }
 }
 
 test.each([
   {
     // Doors on walls and on roof segments share one level-scoped batch.
     kind: 'door',
-    expected: { sourceMeshes: 40, joined: 40, draws: 4 },
+    expected: { sourceMeshes: 40, joined: 40, draws: 2 },
     scene: () => {
       const level = LevelNode.parse({})
       const wall = WallNode.parse({ parentId: level.id, start: [0, 0], end: [20, 0] })
@@ -202,7 +191,7 @@ test.each([
   {
     // Frames and sills of wall- and level-hosted windows join; glass stays transparent.
     kind: 'window',
-    expected: { sourceMeshes: 30, joined: 20, draws: 2 },
+    expected: { sourceMeshes: 30, joined: 20, draws: 1 },
     scene: () => {
       const level = LevelNode.parse({})
       const wall = WallNode.parse({ parentId: level.id, start: [0, 0], end: [20, 0] })
@@ -221,7 +210,7 @@ test.each([
   {
     // Decorated columns merge into base, shaft and capital slots.
     kind: 'column',
-    expected: { sourceMeshes: 18, joined: 18, draws: 3 },
+    expected: { sourceMeshes: 18, joined: 18, draws: 1 },
     scene: () => {
       const level = LevelNode.parse({})
       const columns = Array.from({ length: 6 }, (_, i) =>

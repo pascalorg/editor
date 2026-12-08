@@ -25,6 +25,7 @@ import { resolveCdnUrl } from './asset-url'
 import { afterNextViewerFrame, requestViewerFrame } from './frame-demand'
 import { SOLAR_PANEL_DEFAULT_REF } from './geometry-material-refs'
 import { isKtx2Url, ktx2Loader, whenKtx2Ready } from './ktx2-loader'
+import { applyFinishDetail, isContinuousFinish, packRoughnessMap } from './pbr-micro-detail'
 import { pendingPerfWork } from './perf-pending-work'
 import { getSceneTheme } from './scene-themes'
 import { requestShadowUpdate } from './shadow-cache'
@@ -135,6 +136,7 @@ function beginMaterialTextureLoad() {
 const failedTextures = new Set<string>()
 const textureLoader = new THREE.TextureLoader()
 let materialTextureVersion = 0
+let materialCacheGeneration = 0
 
 // Highlight clones can observe late assignments without polling every material.
 export function getMaterialTextureVersion(): number {
@@ -159,22 +161,25 @@ export function materialTextureLoadState(): { pending: number; failed: number } 
 }
 
 function loadTexture(url: string, key: string): THREE.Texture {
+  const generation = materialCacheGeneration
   const finish = beginMaterialTextureLoad()
   pendingTextures.add(key)
   try {
-    const texture = pickTextureLoader(url).load(
+    const texture = textureLoader.load(
       url,
-      (loaded) => {
+      (loaded: THREE.Texture) => {
         loaded.userData.pendingLoad = false
         requestShadowUpdate()
         requestViewerFrame('material-texture')
         finish()
+        if (generation !== materialCacheGeneration) return
         pendingTextures.delete(key)
         failedTextures.delete(key)
       },
       undefined,
       () => {
         finish()
+        if (generation !== materialCacheGeneration) return
         pendingTextures.delete(key)
         failedTextures.add(key)
       },
@@ -183,19 +188,14 @@ function loadTexture(url: string, key: string): THREE.Texture {
     return texture
   } catch (error) {
     finish()
-    pendingTextures.delete(key)
-    failedTextures.add(key)
+    if (generation === materialCacheGeneration) {
+      pendingTextures.delete(key)
+      failedTextures.add(key)
+    }
     throw error
   }
 }
 
-// `.ktx2` finish maps transcode through the shared KTX2 loader (support is
-// detected once at viewer init); everything else loads as a normal image.
-function pickTextureLoader(url: string): THREE.TextureLoader {
-  // KTX2Loader's load/loadAsync are call-compatible with TextureLoader (url →
-  // Texture / Promise<Texture>); cast for typing.
-  return isKtx2Url(url) ? (ktx2Loader as unknown as THREE.TextureLoader) : textureLoader
-}
 const wrapMap = {
   Repeat: THREE.RepeatWrapping,
   ClampToEdge: THREE.ClampToEdgeWrapping,
@@ -295,20 +295,39 @@ export function getTextureKey(material?: MaterialSchema): string {
   return `${texture.url}-${getPlacementKey(texture)}${normal}${bump}`
 }
 
-/** One map of a native material's texture; every map shares the albedo's repeat and offset. */
-function getTexture(
-  textureConfig: MaterialTexture,
-  url: string,
-  slot: 'map' | 'normalMap' | 'bumpMap',
-): THREE.Texture {
-  const cacheKey = `${url}-${getPlacementKey(textureConfig)}-${slot}`
-  const cached = textureCache.get(cacheKey)
-  if (cached) return cached
+let pbrTextureAnisotropy = 8
 
-  const resolvedUrl = /^(?:asset|blob|data):/.test(url) ? url : (resolveCdnUrl(url) ?? url)
-  const texture = loadTexture(resolvedUrl, cacheKey)
+/** Called after renderer.init(), before the canvas creates or uploads its finish maps. */
+export function configureMaterialAnisotropy(maximum?: number) {
+  pbrTextureAnisotropy =
+    maximum !== undefined && Number.isFinite(maximum)
+      ? Math.max(1, Math.min(16, Math.floor(maximum)))
+      : 8
+  const update = (texture?: THREE.Texture | null) => {
+    if (!texture || texture.anisotropy === pbrTextureAnisotropy) return
+    texture.anisotropy = pbrTextureAnisotropy
+    if (texture.version > 0) texture.needsUpdate = true
+  }
+  for (const source of textureCache.values()) {
+    update(source)
+    update(packedMaps.get(source))
+  }
+  for (const material of materialCache.values()) {
+    for (const slot of TEXTURE_SLOTS) update((material as TextureMaterial)[slot])
+  }
+}
+
+/** Configures wrap, anisotropy, repeat, offset, color space, and provenance on a native scene texture. */
+function configureNativeTexture(
+  texture: THREE.Texture,
+  textureConfig: MaterialTexture,
+  resolvedUrl: string,
+  slot: 'map' | 'normalMap' | 'bumpMap',
+  cacheKey: string,
+): THREE.Texture {
   texture.wrapS = THREE.RepeatWrapping
   texture.wrapT = THREE.RepeatWrapping
+  texture.anisotropy = pbrTextureAnisotropy
 
   const [repeatX, repeatY] = resolveTextureRepeat(textureConfig.repeat, textureConfig.scale)
   texture.repeat.set(repeatX, repeatY)
@@ -323,6 +342,154 @@ function getTexture(
 
   textureCache.set(cacheKey, texture)
   return texture
+}
+
+const STALE_GENERATION_ERROR = 'stale-material-cache-generation'
+
+function cloneDecodedTexture(texture: THREE.Texture): THREE.Texture {
+  return typeof texture.clone === 'function' ? texture.clone() : texture
+}
+
+function loadKtx2Async(url: string, isCurrent: () => boolean): Promise<THREE.Texture> {
+  return whenKtx2Ready().then(() => {
+    if (!isCurrent()) throw new Error(STALE_GENERATION_ERROR)
+    return ktx2Loader.loadManagedAsync(url)
+  })
+}
+
+function loadWithOriginFallback(
+  rawUrl: string,
+  resolvedUrl: string,
+  loadFrom: (target: string) => Promise<THREE.Texture>,
+  isCurrent: () => boolean,
+): Promise<THREE.Texture> {
+  // A catalog map ships in the app's public folder before the asset CDN has it
+  // (a branch, a deploy ahead of the CDN): a CDN miss retries the app's own copy.
+  return resolvedUrl !== rawUrl && rawUrl.startsWith('/')
+    ? loadFrom(resolvedUrl).catch((error) => {
+        if (!isCurrent()) throw error
+        return loadFrom(rawUrl)
+      })
+    : loadFrom(resolvedUrl)
+}
+
+function runCachedTextureLoad(
+  cacheKey: string,
+  warnLabel: string,
+  warnTarget: string,
+  load: (isCurrent: () => boolean) => Promise<THREE.Texture>,
+  configure: (texture: THREE.Texture) => THREE.Texture,
+): Promise<THREE.Texture | null> {
+  const existingPromise = textureLoadPromises.get(cacheKey)
+  if (existingPromise) return existingPromise
+
+  const generation = materialCacheGeneration
+  const isCurrent = () => generation === materialCacheGeneration
+  const finish = beginMaterialTextureLoad()
+  let promise: Promise<THREE.Texture | null>
+  promise = load(isCurrent)
+    .then((texture) => {
+      if (textureLoadPromises.get(cacheKey) === promise) {
+        textureLoadPromises.delete(cacheKey)
+      }
+      if (!isCurrent()) {
+        return null
+      }
+      const owned = configure(cloneDecodedTexture(texture))
+      failedTextures.delete(cacheKey)
+      return owned
+    })
+    .catch((error) => {
+      if (textureLoadPromises.get(cacheKey) === promise) {
+        textureLoadPromises.delete(cacheKey)
+      }
+      if (!isCurrent()) {
+        return null
+      }
+      console.warn(warnLabel, warnTarget, error)
+      failedTextures.add(cacheKey)
+      return null
+    })
+
+  void promise.finally(finish)
+  textureLoadPromises.set(cacheKey, promise)
+  return promise
+}
+
+/** Async loader for `.ktx2` maps on `scene:mat_*` native materials; awaits renderer support detection. */
+function loadNativeKtx2Texture(
+  textureConfig: MaterialTexture,
+  url: string,
+  slot: 'map' | 'normalMap' | 'bumpMap',
+): Promise<THREE.Texture | null> {
+  const resolvedUrl = /^(?:asset|blob|data):/.test(url) ? url : (resolveCdnUrl(url) ?? url)
+  const cacheKey = `${url}-${getPlacementKey(textureConfig)}-${slot}`
+  const cached = textureCache.get(cacheKey)
+  if (cached) return Promise.resolve(cached)
+
+  return runCachedTextureLoad(
+    cacheKey,
+    '[viewer] Failed to load native KTX2 texture',
+    resolvedUrl,
+    (isCurrent) =>
+      loadWithOriginFallback(
+        url,
+        resolvedUrl,
+        (target) => loadKtx2Async(target, isCurrent),
+        isCurrent,
+      ),
+    (texture) => {
+      configureNativeTexture(texture, textureConfig, resolvedUrl, slot, cacheKey)
+      texture.needsUpdate = true
+      return texture
+    },
+  )
+}
+
+function getSyncNativeTexture(
+  textureConfig: MaterialTexture,
+  url: string,
+  slot: 'map' | 'normalMap' | 'bumpMap',
+): THREE.Texture | null {
+  const cacheKey = `${url}-${getPlacementKey(textureConfig)}-${slot}`
+  const cached = textureCache.get(cacheKey)
+  if (cached) return cached
+
+  const resolvedUrl = /^(?:asset|blob|data):/.test(url) ? url : (resolveCdnUrl(url) ?? url)
+  if (isKtx2Url(resolvedUrl)) return null
+
+  const texture = loadTexture(resolvedUrl, cacheKey)
+  return configureNativeTexture(texture, textureConfig, resolvedUrl, slot, cacheKey)
+}
+
+const materialAssignmentEpochs = new WeakMap<THREE.Material, number>()
+
+function bumpMaterialAssignmentEpoch(material: THREE.Material): number {
+  const next = (materialAssignmentEpochs.get(material) ?? 0) + 1
+  materialAssignmentEpochs.set(material, next)
+  return next
+}
+
+function queueNativeKtx2Slot(
+  material: CommonMaterial,
+  textureConfig: MaterialTexture,
+  url: string,
+  slot: 'map' | 'normalMap' | 'bumpMap',
+) {
+  const generation = materialCacheGeneration
+  const epoch = materialAssignmentEpochs.get(material) ?? 0
+  void loadNativeKtx2Texture(textureConfig, url, slot).then((texture) => {
+    if (
+      !texture ||
+      generation !== materialCacheGeneration ||
+      (materialAssignmentEpochs.get(material) ?? 0) !== epoch
+    ) {
+      return
+    }
+    ;(material as TextureMaterial)[slot] = texture
+    material.needsUpdate = true
+    materialTextureVersion++
+  })
 }
 
 function isStandardMaterial(material: THREE.Material): material is StandardMaterial {
@@ -344,6 +511,7 @@ function applyTextureProperties(
 ): THREE.Texture {
   texture.wrapS = wrapMap[props.wrapS]
   texture.wrapT = wrapMap[props.wrapT]
+  texture.anisotropy = pbrTextureAnisotropy
   texture.repeat.set(props.repeatX, props.repeatY)
   texture.rotation = props.rotation
   texture.flipY = props.flipY
@@ -367,28 +535,6 @@ function getPresetTextureCacheKey(
   slot?: TextureSlot,
 ): string {
   return `${path}-${props.repeatX}-${props.repeatY}-${props.rotation}-${props.wrapS}-${props.wrapT}-${props.flipY}-${slot ?? 'map'}`
-}
-
-function getPresetTexture(
-  path: string,
-  props: MaterialMapProperties,
-  slot?: TextureSlot,
-): THREE.Texture {
-  const resolvedPath = resolveCdnUrl(path) ?? path
-  const cacheKey = getPresetTextureCacheKey(resolvedPath, props, slot)
-  const cached = textureCache.get(cacheKey)
-  if (cached) return cached
-
-  const texture = loadTexture(resolvedPath, cacheKey)
-  applyTextureProperties(texture, props, slot)
-  stampPascalTextureRef(texture, {
-    kind: 'material',
-    src: resolvedPath,
-    slot: slot ?? 'map',
-  })
-  setTextureCacheKey(texture, cacheKey)
-  textureCache.set(cacheKey, texture)
-  return texture
 }
 
 function createAssignedTexture(
@@ -415,7 +561,7 @@ function applyTexturePropertiesToMaterial(material: CommonMaterial, props: Mater
   }
 }
 
-async function loadPresetTexture(
+function loadPresetTexture(
   path: string,
   props: MaterialMapProperties,
   slot?: TextureSlot,
@@ -423,29 +569,22 @@ async function loadPresetTexture(
   const resolvedPath = resolveCdnUrl(path) ?? path
   const cacheKey = getPresetTextureCacheKey(resolvedPath, props, slot)
   const cached = textureCache.get(cacheKey)
-  if (cached) return cached
-
-  const existingPromise = textureLoadPromises.get(cacheKey)
-  if (existingPromise) return existingPromise
+  if (cached) return Promise.resolve(cached)
 
   // `.ktx2` loads wait for `detectSupport` (KTX2Loader.load throws before it) —
   // materials can be created while a capture canvas's renderer is still
   // initializing, and failing here would cache the material permanently
   // texture-less (white).
-  const loadFrom = (url: string) =>
-    isKtx2Url(url)
-      ? whenKtx2Ready().then(() => (ktx2Loader as unknown as THREE.TextureLoader).loadAsync(url))
-      : textureLoader.loadAsync(url)
-  // A catalog map ships in the app's public folder before the asset CDN has it
-  // (a branch, a deploy ahead of the CDN): a CDN miss retries the app's own copy.
-  const load =
-    resolvedPath !== path && path.startsWith('/')
-      ? loadFrom(resolvedPath).catch(() => loadFrom(path))
-      : loadFrom(resolvedPath)
-
-  const finish = beginMaterialTextureLoad()
-  const promise = load
-    .then((texture) => {
+  return runCachedTextureLoad(
+    cacheKey,
+    '[viewer] Failed to load material texture',
+    resolvedPath,
+    (isCurrent) => {
+      const loadFrom = (url: string) =>
+        isKtx2Url(url) ? loadKtx2Async(url, isCurrent) : textureLoader.loadAsync(url)
+      return loadWithOriginFallback(path, resolvedPath, loadFrom, isCurrent)
+    },
+    (texture) => {
       applyTextureProperties(texture, props, slot)
       stampPascalTextureRef(texture, {
         kind: 'material',
@@ -454,20 +593,32 @@ async function loadPresetTexture(
       })
       setTextureCacheKey(texture, cacheKey)
       textureCache.set(cacheKey, texture)
-      textureLoadPromises.delete(cacheKey)
-      failedTextures.delete(cacheKey)
       return texture
-    })
-    .catch((error) => {
-      console.warn('[viewer] Failed to load material texture', resolvedPath, error)
-      textureLoadPromises.delete(cacheKey)
-      failedTextures.add(cacheKey)
-      return null
-    })
+    },
+  )
+}
 
-  void promise.finally(finish)
-  textureLoadPromises.set(cacheKey, promise)
-  return promise
+const appliedPresets = new WeakMap<THREE.Material, MaterialPresetPayload>()
+const packedMaps = new WeakMap<THREE.Texture, THREE.DataTexture | null>()
+
+function applyPresetFinish(material: CommonMaterial, preset: MaterialPresetPayload) {
+  if (!(material instanceof MeshStandardNodeMaterial)) return
+  const mapKey = material.roughnessMap?.userData.pascalTextureCacheKey
+  const source = textureCache.get(mapKey)
+  const { roughnessMap, ...otherMaps } = preset.maps
+  // Combined ORM maps and arbitrary imported textures keep their original binding.
+  const dedicated = roughnessMap && !Object.values(otherMaps).includes(roughnessMap)
+  if (source && dedicated && !packedMaps.has(source)) {
+    const packed = packRoughnessMap(source)
+    packedMaps.set(source, packed ?? null)
+    if (packed) source.addEventListener('dispose', () => packed.dispose())
+  }
+  applyFinishDetail(
+    material,
+    !material.transparent && isContinuousFinish(undefined, preset.maps.albedoMap),
+    !!preset.maps.normalMap,
+    source && dedicated ? (packedMaps.get(source) ?? undefined) : undefined,
+  )
 }
 
 function queueTextureAssignment(
@@ -516,6 +667,9 @@ function queueTextureAssignment(
     materialTextureVersion++
   }
 
+  const preset = appliedPresets.get(material)
+  const generation = materialCacheGeneration
+  const epoch = materialAssignmentEpochs.get(material) ?? 0
   // A material disposed while its map was in flight (a preview swapped to
   // another material) takes nothing: the late clone would never be freed.
   let disposed = false
@@ -532,8 +686,18 @@ function queueTextureAssignment(
       material.removeEventListener('dispose', onDispose)
       materialPendingMaps.set(material, (materialPendingMaps.get(material) ?? 1) - 1)
       material.userData.pendingTextures--
-      if (!texture || disposed) return
+      if (
+        !texture ||
+        disposed ||
+        generation !== materialCacheGeneration ||
+        (materialAssignmentEpochs.get(material) ?? 0) !== epoch ||
+        !preset ||
+        appliedPresets.get(material) !== preset
+      ) {
+        return
+      }
       textureMaterial[slot] = createAssignedTexture(texture, props, slot)
+      if (slot === 'roughnessMap') applyPresetFinish(material, preset)
       material.needsUpdate = true
       materialTextureVersion++
       requestShadowUpdate()
@@ -582,7 +746,7 @@ function applyMaterialMapProperties(
 function applyGlassFresnel(material: MeshStandardNodeMaterial) {
   // The daylight look swaps in its tuned glass for flagged materials (lib/daylight/material-hooks).
   material.userData.isGlass = true
-  const facing = normalView.dot(positionViewDirection).clamp(0, 1)
+  const facing = normalView.dot(positionViewDirection).abs().clamp(0, 1)
   const fresnel = facing.oneMinus().pow(3)
   material.opacityNode = mix(float(material.opacity), float(0.92), fresnel)
   material.envMapIntensity = 1.4
@@ -637,8 +801,11 @@ export function applyMaterialPresetToMaterials(
   if (materials.length === 0) return
 
   for (const material of materials) {
+    bumpMaterialAssignmentEpoch(material)
+    appliedPresets.set(material, preset)
     applyMaterialMapProperties(material, preset.mapProperties)
     applyMaterialPresetTextures(material, preset)
+    applyPresetFinish(material, preset)
   }
 }
 
@@ -675,8 +842,10 @@ export function createMaterial(
   shading: RenderShading = 'rendered',
 ): THREE.Material {
   const props = resolveMaterial(material)
+  const architectural =
+    !props.transparent && isContinuousFinish(material?.preset, material?.texture?.url)
   const glassPreset = material?.preset === 'glass'
-  const cacheKey = `${getCacheKey(props, shading)}-${getTextureKey(material)}-${glassPreset}`
+  const cacheKey = `${getCacheKey(props, shading)}-${getTextureKey(material)}-${glassPreset}-${architectural}`
 
   if (materialCache.has(cacheKey)) {
     return materialCache.get(cacheKey)!
@@ -696,7 +865,8 @@ export function createMaterial(
     side: sideMap[props.side],
   }
 
-  if (texture) materialParams.map = getTexture(texture, texture.url, 'map')
+  const syncMap = texture ? getSyncNativeTexture(texture, texture.url, 'map') : null
+  if (syncMap) materialParams.map = syncMap
 
   let threeMaterial: MeshLambertNodeMaterial | MeshStandardNodeMaterial
   if (shading === 'solid') {
@@ -708,15 +878,24 @@ export function createMaterial(
       metalness: props.metalness,
     })
     if (texture?.normalMap) {
-      standard.normalMap = getTexture(texture, texture.normalMap, 'normalMap')
+      const syncNormal = getSyncNativeTexture(texture, texture.normalMap, 'normalMap')
+      if (syncNormal) standard.normalMap = syncNormal
+      else queueNativeKtx2Slot(standard, texture, texture.normalMap, 'normalMap')
       const normalScale = texture.normalScale ?? 1
       standard.normalScale.set(normalScale, normalScale)
     }
     if (texture?.bumpMap) {
-      standard.bumpMap = getTexture(texture, texture.bumpMap, 'bumpMap')
+      const syncBump = getSyncNativeTexture(texture, texture.bumpMap, 'bumpMap')
+      if (syncBump) standard.bumpMap = syncBump
+      else queueNativeKtx2Slot(standard, texture, texture.bumpMap, 'bumpMap')
       standard.bumpScale = texture.bumpScale ?? 1
     }
+    applyFinishDetail(standard, architectural, !!texture?.normalMap)
     threeMaterial = standard
+  }
+
+  if (texture && !syncMap) {
+    queueNativeKtx2Slot(threeMaterial, texture, texture.url, 'map')
   }
 
   // Explicit source transparency keeps its opacity; the glass preset owns this styling.
@@ -1064,6 +1243,7 @@ export function clearMaterialTexturePendingWork(): void {
 }
 
 export function clearMaterialCache(): void {
+  materialCacheGeneration++
   clearMaterialTexturePendingWork()
   const previous = [
     ...materialCache.values(),

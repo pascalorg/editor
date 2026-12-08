@@ -22,9 +22,14 @@ export function createCurtainWallMaterials(
   materials?: Record<SceneMaterialId, SceneMaterial>,
 ): WallMaterialOverride {
   const config = getCurtainWallConfig(wall)
+  const isExteriorCurtain =
+    wall.frontSide === 'exterior' ||
+    wall.backSide === 'exterior' ||
+    (!wall.frontSide && !wall.backSide)
   return {
     hash: JSON.stringify({
       config,
+      isExteriorCurtain,
       slots: ['curtain-frame', 'curtain-glass', 'curtain-solid'].map((slot) => {
         const ref = wall.slots?.[slot]
         return [
@@ -39,8 +44,21 @@ export function createCurtainWallMaterials(
       const visible = ['frame', 'glass', 'solid'].map((role) => {
         const ref = wall.slots?.[`curtain-${role}`]
         const override = ref ? resolveMaterialRef(ref, materials, shading) : undefined
-        if (override) return override
         const glass = role === 'glass'
+        if (override) {
+          if (!glass) return override
+          // Clone before tagging glass role so shared library/scene materials stay isolated.
+          const cloned = override.clone()
+          cloned.userData = {
+            ...cloned.userData,
+            isGlass: true,
+            ...(isExteriorCurtain ? { isOpeningGlass: true } : {}),
+          }
+          cloned.depthWrite = false
+          cloned.needsUpdate = true
+          owned.push(cloned)
+          return cloned
+        }
         const color = glass
           ? config.glassColor
           : role === 'frame'
@@ -60,6 +78,14 @@ export function createCurtainWallMaterials(
                 metalness: role === 'frame' ? 0.65 : 0,
                 roughness: glass ? config.glassRoughness : 0.4,
               })
+        if (glass) {
+          material.userData = {
+            ...material.userData,
+            isGlass: true,
+            ...(isExteriorCurtain ? { isOpeningGlass: true } : {}),
+          }
+          material.needsUpdate = true
+        }
         owned.push(material)
         return material
       })

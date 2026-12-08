@@ -28,6 +28,11 @@ export function sameMaterialArray(a: Material | Material[], b: Material[]): bool
   return Array.isArray(a) && a.length === b.length && a.every((material, i) => material === b[i])
 }
 
+export const cutoutAssignedVariantOf = new WeakMap<
+  Mesh,
+  { variant: WallMaterialVariant; material: Material | Material[] }
+>()
+
 /** Materialize a resolved variant from the wall's cached material set. */
 function materialsForVariant(variant: WallMaterialVariant, materials: WallMaterials) {
   switch (variant) {
@@ -237,7 +242,8 @@ export class WallCutoutCache {
       highlightChanged ||
       this.materials !== scene.materials ||
       this.libraryVersion !== libraryVersion ||
-      (this.textureVersion !== textureVersion && this.selected.size > 0) ||
+      (this.textureVersion !== textureVersion &&
+        (this.selected.size > 0 || this.highlightKey !== '::::')) ||
       previous.wallMode !== viewer.wallMode ||
       previous.shading !== viewer.shading ||
       previous.textures !== viewer.textures ||
@@ -478,7 +484,8 @@ export class WallCutoutCache {
     if (wall.variantKey !== variant.key || refresh) {
       if (
         wall.mesh.material !== variant.materials &&
-        !sameMaterialArray(wall.mesh.material, variant.materials)
+        (wall.variantKey !== variant.key ||
+          !sameMaterialArray(wall.mesh.material, variant.materials))
       ) {
         if (!this.mayAssign(wall, variant.materials)) {
           wall.variantKey = undefined
@@ -488,9 +495,19 @@ export class WallCutoutCache {
       }
       wall.variantKey = variant.key
       wall.assignedMaterials = wall.mesh.material
+      cutoutAssignedVariantOf.set(wall.mesh, {
+        variant: variant.key,
+        material: wall.mesh.material,
+      })
     } else if (wall.mesh.material !== wall.assignedMaterials) {
       if (!this.mayAssign(wall, wall.assignedMaterials!)) return
       wall.mesh.material = wall.assignedMaterials!
+      if (wall.variantKey) {
+        cutoutAssignedVariantOf.set(wall.mesh, {
+          variant: wall.variantKey,
+          material: wall.mesh.material,
+        })
+      }
     }
   }
 

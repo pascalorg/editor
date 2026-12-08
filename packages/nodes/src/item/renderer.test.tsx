@@ -101,11 +101,11 @@ const source = {
   }),
 }
 
-function stubGlassPanel() {
+function stubGlassPanel(slot = 'panel') {
   return spyOn(ItemGLTFLoader.prototype, 'load').mockImplementation((_url, onLoad) => {
     const scene = new Group()
     const material = new MeshStandardMaterial()
-    material.name = 'slot_panel'
+    material.name = `slot_${slot}`
     material.userData.pascal_material = 'preset-glass'
     const pane = new Mesh(new BoxGeometry(1, 2, 0.02), material)
     pane.name = 'panel'
@@ -167,6 +167,37 @@ test('a matched item panel stops casting, repainting opaque restores casting, an
   }
 })
 
+test('a curtain wall glass slot uses opening lighting unless explicitly marked interior', async () => {
+  useViewer.setState({ textures: true, shading: 'solid' })
+  const node = ItemNode.parse({
+    asset: {
+      id: 'curved-facade',
+      name: 'Panoramic bay',
+      category: 'curtain wall',
+      src: '/curtain-wall-test.glb',
+      thumbnail: '',
+      dimensions: [26, 2.7, 13],
+    },
+    source,
+    slots: { glass: 'library:preset-glass' },
+  })
+  const loader = stubGlassPanel('glass')
+  const url = resolveCdnUrl(node.asset.src)!
+  try {
+    useLoader.preload(ItemGLTFLoader, url)
+    await Promise.resolve()
+    const renderer = await mount(<ItemRenderer node={node} />)
+    const pane = renderer.scene.instance.getObjectByName('panel') as Mesh
+    expect(pane.material).toMatchObject({ userData: { isOpeningGlass: true }, depthWrite: false })
+    await renderer.update(<ItemRenderer node={{ ...node, metadata: { exteriorGlazing: false } }} />)
+    expect((pane.material as MeshStandardMaterial).userData.isOpeningGlass).toBeUndefined()
+    await renderer.unmount()
+  } finally {
+    useLoader.clear(ItemGLTFLoader, url)
+    loader.mockRestore()
+  }
+})
+
 test('scripted door, window and column artifacts share the glass slot shadow policy', async () => {
   useViewer.setState({ textures: true, shading: 'solid' })
   const oldStore = getArtifactStore()
@@ -189,5 +220,72 @@ test('scripted door, window and column artifacts share the glass slot shadow pol
     useLoader.clear(ItemGLTFLoader, url)
     loader.mockRestore()
     configureArtifactStore(oldStore)
+  }
+})
+
+test('clampGeometryGroups disposes cloned BufferGeometry and restores cached loader geometry on unmount', async () => {
+  useViewer.setState({ textures: true, shading: 'rendered' })
+  const sharedGeo = new BoxGeometry(1, 1, 1)
+  sharedGeo.clearGroups()
+  sharedGeo.addGroup(0, 36, 3) // Out-of-range materialIndex for single-material mesh -> forces clone
+  const origGeoDispose = sharedGeo.dispose.bind(sharedGeo)
+  let sharedGeoDisposed = 0
+  sharedGeo.dispose = () => {
+    sharedGeoDisposed++
+    origGeoDispose()
+  }
+
+  const node = ItemNode.parse({
+    id: 'item_clamp_dispose',
+    asset: {
+      id: 'clamp-dispose-asset',
+      name: 'Clamped asset',
+      category: 'object',
+      src: '/clamp-dispose-test.glb',
+      thumbnail: '',
+      dimensions: [1, 1, 1],
+    },
+  })
+  useScene.setState({ nodes: { [node.id]: node } })
+  const loader = spyOn(ItemGLTFLoader.prototype, 'load').mockImplementation((_url, onLoad) => {
+    const scene = new Group()
+    const mat = new MeshStandardMaterial({ color: '#cccccc' })
+    const mesh = new Mesh(sharedGeo, [mat])
+    mesh.name = 'clamped-mesh'
+    scene.add(mesh)
+    onLoad({
+      scene,
+      scenes: [scene],
+      animations: [],
+      cameras: [],
+      asset: { version: '2.0' },
+      parser: {},
+    } as never)
+  })
+  const url = resolveCdnUrl(node.asset.src)!
+  try {
+    useLoader.preload(ItemGLTFLoader, url)
+    await Promise.resolve()
+    const renderer = await mount(<ItemRenderer node={node} />)
+    const mesh = renderer.scene.instance.getObjectByName('clamped-mesh') as Mesh
+    const clonedGeo = mesh.geometry
+    expect(clonedGeo).not.toBe(sharedGeo)
+    expect(clonedGeo.groups[0]?.materialIndex).toBe(0)
+
+    let clonedDisposed = 0
+    const origCloneDispose = clonedGeo.dispose.bind(clonedGeo)
+    clonedGeo.dispose = () => {
+      clonedDisposed++
+      origCloneDispose()
+    }
+
+    await renderer.unmount()
+    expect(clonedDisposed).toBe(1)
+    expect(sharedGeoDisposed).toBe(0)
+    expect(mesh.geometry).toBe(sharedGeo)
+  } finally {
+    useLoader.clear(ItemGLTFLoader, url)
+    loader.mockRestore()
+    sharedGeo.dispose()
   }
 })

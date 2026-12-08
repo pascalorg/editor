@@ -21,11 +21,22 @@ import {
   useViewer,
 } from '@pascal-app/viewer'
 import { act, create } from '@react-three/test-renderer'
-import { type Line, type Mesh, type Object3D, Raycaster, Vector3 } from 'three'
+import { type Line, type Mesh, type Object3D, Raycaster, RenderTarget, Vector3 } from 'three'
 import type { MeshBasicNodeMaterial } from 'three/webgpu'
 import { groundHoleDistanceAt, holeRadiusAt } from './ground-hole'
 import { groundPitDrawnFloorNow, groundPitFloorNow } from './ground-pit'
+import { groundVeilMaterial } from './ground-veil'
 import { SiteRenderer } from './renderer'
+
+test('a ground veil writes color in both scene and single-attachment reflection passes', () => {
+  const target = new RenderTarget(1, 1)
+  const material = groundVeilMaterial('#999999')
+  const outputs = material.mrtNode!
+  expect(outputs.has(target.texture.name)).toBe(true)
+  expect(outputs.get(target.texture.name)).toBe(outputs.get('output'))
+  material.dispose()
+  target.dispose()
+})
 
 // Over a level below grade the site's ground stays solid and opens a hole over it, so the floor
 // under it is seen and clicked; the lot line stays, to show where grade is.

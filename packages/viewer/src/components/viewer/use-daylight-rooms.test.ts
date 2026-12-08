@@ -22,7 +22,7 @@ import {
   Mesh,
   MeshBasicMaterial,
   MeshStandardMaterial,
-  type Vector3,
+  Vector3,
 } from 'three'
 import * as buildBudget from '../../lib/daylight/build-budget'
 import { notifyRoomMaterialsChanged } from '../../lib/daylight/material-events'
@@ -50,7 +50,13 @@ import { WallSystem } from '../../systems/wall/wall-system'
 import { advanceWindowAnimations } from '../../systems/window/window-animation-system'
 import { WindowSystem } from '../../systems/window/window-system'
 import { pendingFrameWork, pendingSceneBuildCount } from './index'
-import { roomInputsChanged, useDaylightRooms } from './use-daylight-rooms'
+import {
+  areDaylightProbesPending,
+  classifySceneNodeChanges,
+  prioritizeRoomOrder,
+  roomInputsChanged,
+  useDaylightRooms,
+} from './use-daylight-rooms'
 
 const globals = [
   'requestAnimationFrame',
@@ -150,6 +156,28 @@ describe('daylight room rebuild trigger', () => {
     const lit = { ...base, item_a: { ...item, light: { color: '#fff', intensity: 1 } } }
     const red = { ...lit, item_a: { ...lit.item_a, light: { color: '#f00', intensity: 1 } } }
     expect(roomInputsChanged(red, lit, new Set(['item_a']))).toBe(true)
+  })
+
+  test('classifySceneNodeChanges separates exterior no-op edits, furniture edits, and structural edits', () => {
+    expect(classifySceneNodeChanges({ ...base, rock_0: { type: 'rock' } }, base).kind).toBe('none')
+    expect(classifySceneNodeChanges({ ...base, tree_0: { type: 'tree' } }, base).kind).toBe('none')
+    expect(
+      classifySceneNodeChanges({ ...base, item_a: { ...item, position: [2, 0, 1] } }, base),
+    ).toEqual({ kind: 'furniture', changedFurnitureIds: ['item_a'] })
+    expect(classifySceneNodeChanges({ ...base, wall_a: { ...wall, end: [5, 0] } }, base).kind).toBe(
+      'structural',
+    )
+  })
+
+  test('prioritizeRoomOrder places camera room first, portal neighbors second, and far rooms by distance', () => {
+    const rooms = [
+      { centroid: new Vector3(30, 0, 0), portals: [] },
+      { centroid: new Vector3(12, 0, 0), portals: [] },
+      { centroid: new Vector3(0, 0, 0), portals: [{ kind: 1, neighbor: 3 }] },
+      { centroid: new Vector3(20, 0, 0), portals: [{ kind: 1, neighbor: 2 }] },
+    ]
+    const order = prioritizeRoomOrder(rooms, new Vector3(0, 1.6, 0), 2)
+    expect(order).toEqual([2, 3, 1, 0])
   })
 })
 
@@ -299,7 +327,7 @@ async function mountedRooms(
     })
     const commit = job.commit
     job.commit = () => {
-      commit()
+      const affected = commit()
       snapshots.push((daylightRooms as any).builtInput)
       outputs.push({
         levels: daylightRooms.levels,
@@ -307,6 +335,7 @@ async function mountedRooms(
         portals: daylightRooms.portals,
         openings: daylightRooms.openings,
       })
+      return affected
     }
     return job
   })
@@ -1194,6 +1223,170 @@ test('publication frame requests observe restored exploded levels', async () => 
     expect(scene.outputs).toHaveLength(1)
   } finally {
     stop()
+    await scene.close()
+  }
+})
+
+test('a furniture-only rebuild preserves published room identities after geometryRevision advances', async () => {
+  const scene = await mountedRooms('live', 'stacked')
+  try {
+    await scene.renderer.advanceFrames(10, 0.1)
+    const rooms = daylightRooms.rooms
+    useScene.setState({ dirtyNodes: new Set(['item_rooms_0']) } as never)
+    await scene.renderer.advanceFrames(1, 0.1)
+    useScene.setState({ dirtyNodes: new Set() })
+    useViewer.getState().bumpGeometryRevision()
+    await scene.renderer.advanceFrames(16, 0.1)
+    expect(daylightRooms.rooms).toBe(rooms)
+    expect(scene.inputs).toHaveLength(1)
+  } finally {
+    await scene.close()
+  }
+})
+
+test('cameraY updates on the first frame before commit so remounted views never read stale orbit height', async () => {
+  const prevCameraY = daylightRooms.cameraY.value
+  daylightRooms.cameraY.value = 83
+  const scene = await mountedRooms('live', 'stacked')
+  try {
+    scene.three.camera.position.set(6, 37.63, -2.5)
+    let observedAtAtmospherePriority: number | null = null
+    function AtmosphereProbe() {
+      useFrame(() => {
+        observedAtAtmospherePriority = daylightRooms.cameraY.value as number
+      }, -2)
+      return null
+    }
+    await scene.renderer.update(
+      createElement(
+        'primitive',
+        { object: scene.root },
+        createElement(Rooms),
+        createElement(AtmosphereProbe),
+      ),
+    )
+    // Advance only one rendered frame (no task drain) so `s.committed` stays null.
+    await scene.renderFrames(1, 0.016)
+    expect(scene.outputs).toHaveLength(0)
+    expect(observedAtAtmospherePriority).toBeCloseTo(37.63)
+    expect(daylightRooms.cameraY.value).toBeCloseTo(37.63)
+  } finally {
+    daylightRooms.cameraY.value = prevCameraY
+    await scene.close()
+  }
+})
+
+test('pending GI or PMREM probes request frames in on-demand mode and stop once settled', async () => {
+  const scene = await mountedRooms('live', 'stacked')
+  const gl = scene.three.gl as { initialized?: boolean; backend?: unknown }
+  const prevInitialized = gl.initialized
+  const prevBackend = gl.backend
+  gl.initialized = true
+  gl.backend = { device: {} }
+  let pending = true
+  const hasPending = spyOn(daylightRooms.gi, 'hasPendingWork').mockImplementation(() => pending)
+  const giTick = spyOn(daylightRooms.gi, 'tick').mockReturnValue(false)
+  const requests: string[] = []
+  const stop = subscribeViewerFrameRequests((reason) => requests.push(reason))
+  try {
+    await scene.renderer.advanceFrames(12, 0.1)
+    expect(scene.outputs).toHaveLength(1)
+    requests.length = 0
+    await scene.renderFrames(1, 0.016)
+    expect(areDaylightProbesPending()).toBe(true)
+    expect(requests).toContain('daylight-probes')
+
+    pending = false
+    requests.length = 0
+    await scene.renderFrames(1, 0.016)
+    expect(areDaylightProbesPending()).toBe(false)
+    expect(requests).not.toContain('daylight-probes')
+  } finally {
+    stop()
+    giTick.mockRestore()
+    hasPending.mockRestore()
+    gl.initialized = prevInitialized
+    gl.backend = prevBackend
+    await scene.close()
+  }
+})
+
+test('moving an opening on one storey retains both GI tiles and queues only that storey', async () => {
+  const scene = await mountedRooms('live', 'stacked')
+  const gl = scene.three.gl as { initialized?: boolean; backend?: unknown }
+  const old = { initialized: gl.initialized, backend: gl.backend }
+  gl.initialized = true
+  gl.backend = { device: {} }
+  const tick = spyOn(daylightRooms.gi, 'tick').mockReturnValue(false)
+  const invalidate = spyOn(daylightRooms.gi, 'invalidateRooms')
+  try {
+    await scene.renderer.advanceFrames(16, 0.016)
+    daylightRooms.markRoomGIPublished(0)
+    daylightRooms.markRoomGIPublished(1)
+    const reset = spyOn(daylightRooms.gi, 'reset')
+    try {
+      invalidate.mockClear()
+      scene.objects.get('window_rooms_0')!.position.z += 0.25
+      patchNode('window_rooms_0', { width: 1.5 })
+      await scene.renderer.advanceFrames(12, 0.016)
+      expect(scene.outputs).toHaveLength(2)
+      expect(reset).not.toHaveBeenCalled()
+      const dirty = new Set(invalidate.mock.calls.flatMap(([indices]) => [...indices]))
+      expect([...dirty]).toEqual([0])
+      const data = (daylightRooms as any).data
+      expect([data[23], data[47]]).toEqual([1, 1])
+    } finally {
+      reset.mockRestore()
+    }
+  } finally {
+    tick.mockRestore()
+    invalidate.mockRestore()
+    Object.assign(gl, old)
+    await scene.close()
+  }
+})
+
+test('the frame hook defers expensive GI submissions and preserves demand while cooling down', async () => {
+  const scene = await mountedRooms('live', 'stacked')
+  const gl = scene.three.gl as { initialized?: boolean; backend?: unknown }
+  const old = { initialized: gl.initialized, backend: gl.backend }
+  gl.initialized = true
+  gl.backend = { device: {} }
+  let submitted = 0
+  const tick = spyOn(daylightRooms.gi, 'tick').mockImplementation((...args) => {
+    if (!args[6]?.canSubmit) return false
+    submitted++
+    taskTime += 32
+    return true
+  })
+  const pending = spyOn(daylightRooms.gi, 'hasPendingWork').mockReturnValue(true)
+  try {
+    await scene.renderer.advanceFrames(60, 0.016)
+    expect(submitted).toBeGreaterThan(1)
+    expect(submitted).toBeLessThan(12)
+    expect(areDaylightProbesPending()).toBe(true)
+  } finally {
+    pending.mockRestore()
+    tick.mockRestore()
+    Object.assign(gl, old)
+    await scene.close()
+  }
+})
+
+test('switching a single lamp queues only its floor, without rebuilding rooms', async () => {
+  const scene = await mountedRooms('live', 'stacked')
+  try {
+    await scene.renderer.advanceFrames(16, 0.016)
+    const invalidate = spyOn(daylightRooms.gi, 'invalidateRooms')
+    try {
+      scene.feed.intensity = (lamp) => (lamp.key === 'lamp_0' ? 0 : 1)
+      await scene.renderer.advanceFrames(3, 0.016)
+      expect(scene.outputs).toHaveLength(1)
+      expect(invalidate.mock.calls.map(([indices]) => [...indices])).toEqual([[0]])
+    } finally {
+      invalidate.mockRestore()
+    }
+  } finally {
     await scene.close()
   }
 })

@@ -25,7 +25,12 @@ import {
   Vector3,
 } from 'three'
 import { createStore, type StoreApi } from 'zustand/vanilla'
-import { applyMaterialPresetToMaterials } from '../../lib/materials'
+import { flushAfterViewerFrame } from '../../lib/frame-demand'
+import {
+  applyMaterialPresetToMaterials,
+  clearMaterialCache,
+  createDefaultMaterial,
+} from '../../lib/materials'
 import {
   getWallHideState,
   runWallCutoutFrame,
@@ -817,6 +822,519 @@ describe('WallCutoutCache', () => {
       loader.mockRestore()
       source.map = originalMap
       texture.dispose()
+    }
+  })
+
+  test('selected and hovered wall clones pick up a late normalMap after albedoMap arrived', async () => {
+    const { node: selNode, mesh: selMesh } = addWall()
+    const { node: hovNode, mesh: hovMesh } = addWall()
+    viewerStore.setState({
+      wallMode: 'up',
+      shading: 'rendered',
+      textures: true,
+      selection: { ...viewerStore.getState().selection, selectedIds: [selNode.id] },
+      hoveredId: null,
+      hoverHighlightMode: 'default',
+    })
+    cache.update(camera, 1)
+    const selViewer = viewerStore.getState()
+    const sourceSel = getMaterialsForWall(
+      selNode,
+      selViewer.shading,
+      selViewer.textures,
+      selViewer.colorPreset,
+      selViewer.sceneTheme,
+    ).visible[1]! as Material & { map: Texture | null; normalMap: Texture | null }
+    const originalSelMap = sourceSel.map
+    const originalSelNormal = sourceSel.normalMap
+    const albedoTex = new Texture()
+    const normalTex = new Texture()
+    const hovNormalTex = new Texture()
+    let sourceHov: (Material & { normalMap: Texture | null }) | undefined
+    let originalHovNormal: Texture | null = null
+    let resolveNormal!: (tex: Texture) => void
+    const normalPromise = new Promise<Texture>((resolve) => {
+      resolveNormal = resolve
+    })
+    const loader = spyOn(TextureLoader.prototype, 'loadAsync').mockImplementation(async (url) =>
+      url.includes('late-normal') ? normalPromise : albedoTex,
+    )
+    try {
+      applyMaterialPresetToMaterials(
+        sourceSel,
+        MaterialPresetPayloadSchema.parse({
+          maps: { albedoMap: '/late-albedo-only.png' },
+          mapProperties: {},
+        }),
+      )
+      await new Promise((resolve) => setTimeout(resolve, 0))
+      cache.update(camera, 1.01)
+      const firstClone = (selMesh.material as Material[])[1] as Material & {
+        map: Texture | null
+        normalMap: Texture | null
+      }
+      expect(firstClone.map).toBe(sourceSel.map)
+      expect(firstClone.normalMap ?? null).toBeNull()
+
+      // Keep albedoMap identical while normalMap resolves asynchronously.
+      applyMaterialPresetToMaterials(
+        sourceSel,
+        MaterialPresetPayloadSchema.parse({
+          maps: {
+            albedoMap: '/late-albedo-only.png',
+            normalMap: '/late-normal-only.png',
+          },
+          mapProperties: {},
+        }),
+      )
+      resolveNormal(normalTex)
+      await new Promise((resolve) => setTimeout(resolve, 0))
+      cache.update(camera, 1.02)
+      const updatedSelClone = (selMesh.material as Material[])[1] as Material & {
+        normalMap: Texture | null
+      }
+      expect(sourceSel.normalMap).not.toBeNull()
+      expect(updatedSelClone.normalMap).toBe(sourceSel.normalMap)
+
+      // Hovering a hidden cutaway wall uses hoverHighlightCache clones with selected.size === 0.
+      viewerStore.setState({
+        wallMode: 'cutaway',
+        shading: 'rendered',
+        textures: true,
+        selection: { ...viewerStore.getState().selection, selectedIds: [] },
+        hoveredId: hovNode.id,
+        hoverHighlightMode: 'default',
+      })
+      cache.update(camera, 1.03)
+      const hovViewer = viewerStore.getState()
+      sourceHov = getMaterialsForWall(
+        hovNode,
+        hovViewer.shading,
+        hovViewer.textures,
+        hovViewer.colorPreset,
+        hovViewer.sceneTheme,
+      ).invisible[1]! as Material & { normalMap: Texture | null }
+      originalHovNormal = sourceHov.normalMap
+      expect(hovMesh.userData.wallHidden).toBe(true)
+      expect((hovMesh.material as Material[])[1]).not.toBe(sourceHov)
+      let resolveHovNormal!: (tex: Texture) => void
+      const hovNormalPromise = new Promise<Texture>((resolve) => {
+        resolveHovNormal = resolve
+      })
+      loader.mockImplementation(async () => hovNormalPromise)
+      applyMaterialPresetToMaterials(
+        sourceHov,
+        MaterialPresetPayloadSchema.parse({
+          maps: { normalMap: '/late-hover-normal.png' },
+          mapProperties: {},
+        }),
+      )
+      resolveHovNormal(hovNormalTex)
+      await new Promise((resolve) => setTimeout(resolve, 0))
+      cache.update(camera, 1.04)
+      const updatedHovClone = (hovMesh.material as Material[])[1] as Material & {
+        normalMap: Texture | null
+      }
+      expect(hovMesh.userData.wallHidden).toBe(true)
+      expect(updatedHovClone).not.toBe(sourceHov)
+      expect(sourceHov.normalMap).not.toBeNull()
+      expect(updatedHovClone.normalMap).toBe(sourceHov.normalMap)
+    } finally {
+      loader.mockRestore()
+      sourceSel.map = originalSelMap
+      sourceSel.normalMap = originalSelNormal
+      if (sourceHov) sourceHov.normalMap = originalHovNormal
+      albedoTex.dispose()
+      normalTex.dispose()
+      hovNormalTex.dispose()
+    }
+  })
+
+  test('delete-hover wall clones pick up late normalMaps, strip cleanly for capture even before cutout refresh, and dispose superseded clones', async () => {
+    const { node: delNode, mesh: delMesh } = addWall()
+    viewerStore.setState({
+      wallMode: 'up',
+      shading: 'rendered',
+      textures: true,
+      selection: { ...viewerStore.getState().selection, selectedIds: [] },
+      hoveredId: delNode.id,
+      hoverHighlightMode: 'delete',
+    })
+    cache.update(camera, 1)
+    const delViewer = viewerStore.getState()
+    const sourceDel = getMaterialsForWall(
+      delNode,
+      delViewer.shading,
+      delViewer.textures,
+      delViewer.colorPreset,
+      delViewer.sceneTheme,
+    ).visible[1]! as Material & { map: Texture | null; normalMap: Texture | null }
+    const originalDelMap = sourceDel.map
+    const originalDelNormal = sourceDel.normalMap
+    const albedoTex = new Texture()
+    const normalTex = new Texture()
+    let resolveNormal!: (tex: Texture) => void
+    const normalPromise = new Promise<Texture>((resolve) => {
+      resolveNormal = resolve
+    })
+    const loader = spyOn(TextureLoader.prototype, 'loadAsync').mockImplementation(async (url) =>
+      url.includes('late-delete-normal') ? normalPromise : albedoTex,
+    )
+    let firstDisposed = 0
+    let secondDisposed = 0
+    try {
+      applyMaterialPresetToMaterials(
+        sourceDel,
+        MaterialPresetPayloadSchema.parse({
+          maps: { albedoMap: '/late-delete-albedo.png' },
+          mapProperties: {},
+        }),
+      )
+      await new Promise((resolve) => setTimeout(resolve, 0))
+      cache.update(camera, 1.01)
+      const firstDeleteClone = (delMesh.material as Material[])[1] as Material & {
+        map: Texture | null
+        normalMap: Texture | null
+      }
+      firstDeleteClone.addEventListener('dispose', () => {
+        firstDisposed++
+      })
+      expect(firstDeleteClone.map).toBe(sourceDel.map)
+      expect(firstDeleteClone.normalMap ?? null).toBeNull()
+
+      // Advance base version BEFORE cache.update runs again — capture must still strip the old red clone.
+      applyMaterialPresetToMaterials(
+        sourceDel,
+        MaterialPresetPayloadSchema.parse({
+          maps: {
+            albedoMap: '/late-delete-albedo.png',
+            normalMap: '/late-delete-normal.png',
+          },
+          mapProperties: {},
+        }),
+      )
+      resolveNormal(normalTex)
+      await new Promise((resolve) => setTimeout(resolve, 0))
+      expect(sourceDel.normalMap).not.toBeNull()
+
+      const earlyRestoreCapture = wallsForCapture(getMaterialsForWall, viewerStore, false)
+      expect((delMesh.material as Material[])[1]).toBe(sourceDel)
+      earlyRestoreCapture()
+      expect((delMesh.material as Material[])[1]).toBe(firstDeleteClone)
+
+      // Next cutout frame refreshes to the new clone and schedules post-frame disposal of the superseded one.
+      cache.update(camera, 1.02)
+      const updatedDeleteClone = (delMesh.material as Material[])[1] as Material & {
+        normalMap: Texture | null
+      }
+      updatedDeleteClone.addEventListener('dispose', () => {
+        secondDisposed++
+      })
+      expect(updatedDeleteClone).not.toBe(sourceDel)
+      expect(updatedDeleteClone).not.toBe(firstDeleteClone)
+      expect(updatedDeleteClone.normalMap).toBe(sourceDel.normalMap)
+
+      flushAfterViewerFrame()
+      expect(firstDisposed).toBe(1)
+
+      clearMaterialCache()
+      flushAfterViewerFrame()
+      expect(secondDisposed).toBe(1)
+    } finally {
+      loader.mockRestore()
+      sourceDel.map = originalDelMap
+      sourceDel.normalMap = originalDelNormal
+      albedoTex.dispose()
+      normalTex.dispose()
+      flushAfterViewerFrame()
+      clearMaterialCache()
+      flushAfterViewerFrame()
+    }
+  })
+
+  test('cutout and wallsForCapture honor custom resolver-supplied delete palettes including shared material arrays in down mode', () => {
+    const customVisible = [
+      createDefaultMaterial('#eeeeee', 0.8, 'rendered'),
+      createDefaultMaterial('#dddddd', 0.8, 'rendered'),
+      createDefaultMaterial('#cccccc', 0.8, 'rendered'),
+    ]
+    const sharedDeleteMaterials = [
+      createDefaultMaterial('#aa0000', 0.5, 'rendered'),
+      createDefaultMaterial('#bb0000', 0.5, 'rendered'),
+      createDefaultMaterial('#cc0000', 0.5, 'rendered'),
+    ]
+    const customDeleteVisible = [...sharedDeleteMaterials]
+    const customDeleteInvisible = [...sharedDeleteMaterials]
+    const customDeleteTranslucent = [...sharedDeleteMaterials]
+    const customInvisible = [
+      createDefaultMaterial('#111111', 0.8, 'rendered'),
+      createDefaultMaterial('#222222', 0.8, 'rendered'),
+      createDefaultMaterial('#333333', 0.8, 'rendered'),
+    ]
+    const customTranslucent = [
+      createDefaultMaterial('#444444', 0.8, 'rendered'),
+      createDefaultMaterial('#555555', 0.8, 'rendered'),
+      createDefaultMaterial('#666666', 0.8, 'rendered'),
+    ]
+    const customResolver: WallMaterialsResolver = () => ({
+      visible: customVisible,
+      invisible: customInvisible,
+      translucent: customTranslucent,
+      deleteVisible: customDeleteVisible,
+      deleteInvisible: customDeleteInvisible,
+      deleteTranslucent: customDeleteTranslucent,
+      materialHash: 'custom-resolver',
+    })
+    const customCache = new WallCutoutCache(viewerStore, customResolver)
+    const { node, mesh } = addWall()
+    try {
+      viewerStore.setState({
+        wallMode: 'up',
+        shading: 'rendered',
+        textures: true,
+        hoveredId: node.id,
+        hoverHighlightMode: 'delete',
+      })
+      customCache.update(camera, 1)
+      expect(mesh.material).toBe(customDeleteVisible)
+
+      let restore = wallsForCapture(customResolver, viewerStore, false)
+      expect(mesh.material).toBe(customVisible)
+      restore()
+      expect(mesh.material).toBe(customDeleteVisible)
+
+      // Transition continuously across modes with delete hover held.
+      viewerStore.setState({ wallMode: 'down' })
+      customCache.update(camera, 1.01)
+      expect(mesh.material).toBe(customDeleteInvisible)
+
+      restore = wallsForCapture(customResolver, viewerStore, false)
+      expect(mesh.material).toBe(customInvisible)
+      restore()
+      expect(mesh.material).toBe(customDeleteInvisible)
+
+      viewerStore.setState({ wallMode: 'translucent' })
+      customCache.update(camera, 1.02)
+      expect(mesh.material).toBe(customDeleteTranslucent)
+
+      restore = wallsForCapture(customResolver, viewerStore, false)
+      expect(mesh.material).toBe(customTranslucent)
+      restore()
+      expect(mesh.material).toBe(customDeleteTranslucent)
+    } finally {
+      for (const mat of [
+        ...customVisible,
+        ...sharedDeleteMaterials,
+        ...customInvisible,
+        ...customTranslucent,
+      ]) {
+        mat.dispose()
+      }
+    }
+  })
+
+  test('wallsForCapture strips stale-version selection highlights in up, down, and translucent modes before cutout refresh', () => {
+    const { node, mesh } = addWall()
+    const modes = ['up', 'down', 'translucent'] as const
+    for (let idx = 0; idx < modes.length; idx++) {
+      const mode = modes[idx]!
+      viewerStore.setState({
+        wallMode: mode,
+        shading: 'rendered',
+        textures: true,
+        selection: { ...viewerStore.getState().selection, selectedIds: [node.id] },
+        hoveredId: null,
+        hoverHighlightMode: 'default',
+      })
+      cache.update(camera, 1 + idx * 0.1)
+      const selectionMaterial = mesh.material as Material[]
+      const mats = getMaterialsForWall(
+        node,
+        'rendered',
+        true,
+        viewerStore.getState().colorPreset,
+        viewerStore.getState().sceneTheme,
+      )
+      const expectedBase =
+        mode === 'up' ? mats.visible : mode === 'down' ? mats.invisible : mats.translucent
+      expect(selectionMaterial).not.toBe(expectedBase)
+
+      // Advance base versions BEFORE cache.update refreshes the selection clones.
+      for (const m of expectedBase) m.needsUpdate = true
+
+      const restore = wallsForCapture(getMaterialsForWall, viewerStore, false)
+      expect(mesh.material).toBe(expectedBase)
+      restore()
+      expect(mesh.material).toBe(selectionMaterial)
+    }
+  })
+
+  test('wallsForCapture strips stale selection highlights after shading changes before cutout refresh', () => {
+    const { node, mesh } = addWall()
+    const modes = ['up', 'down', 'translucent'] as const
+    for (let idx = 0; idx < modes.length; idx++) {
+      const mode = modes[idx]!
+      viewerStore.setState({
+        wallMode: mode,
+        shading: 'solid',
+        textures: true,
+        selection: { ...viewerStore.getState().selection, selectedIds: [node.id] },
+        hoveredId: null,
+        hoverHighlightMode: 'default',
+      })
+      cache.update(camera, 2 + idx * 0.1)
+      const solidSelectionMaterial = mesh.material as Material[]
+
+      // Switch shading WITHOUT running cache.update() — mats now has new base Material objects.
+      viewerStore.setState({ shading: 'rendered' })
+      const renderedMats = getMaterialsForWall(
+        node,
+        'rendered',
+        true,
+        viewerStore.getState().colorPreset,
+        viewerStore.getState().sceneTheme,
+      )
+      const expectedRenderedBase =
+        mode === 'up'
+          ? renderedMats.visible
+          : mode === 'down'
+            ? renderedMats.invisible
+            : renderedMats.translucent
+
+      const restore = wallsForCapture(getMaterialsForWall, viewerStore, false)
+      expect(mesh.material).toBe(expectedRenderedBase)
+      restore()
+      expect(mesh.material).toBe(solidSelectionMaterial)
+    }
+  })
+
+  test('wallsForCapture strips custom-resolver delete highlights after shading changes and preserves Paint preview ownership', () => {
+    const makePalette = (shading: 'solid' | 'rendered') => {
+      const visible = [
+        createDefaultMaterial('#aaaaaa', 0.8, shading),
+        createDefaultMaterial('#bbbbbb', 0.8, shading),
+        createDefaultMaterial('#cccccc', 0.8, shading),
+      ]
+      const invisible = [
+        createDefaultMaterial('#dddddd', 0.8, shading),
+        createDefaultMaterial('#eeeeee', 0.8, shading),
+        createDefaultMaterial('#ffffff', 0.8, shading),
+      ]
+      const translucent = [
+        createDefaultMaterial('#999999', 0.8, shading),
+        createDefaultMaterial('#888888', 0.8, shading),
+        createDefaultMaterial('#777777', 0.8, shading),
+      ]
+      const deleteVisible = [
+        createDefaultMaterial('#ff1111', 0.8, shading),
+        createDefaultMaterial('#ff2222', 0.8, shading),
+        createDefaultMaterial('#ff3333', 0.8, shading),
+      ]
+      const deleteInvisible = [
+        createDefaultMaterial('#dd1111', 0.8, shading),
+        createDefaultMaterial('#dd2222', 0.8, shading),
+        createDefaultMaterial('#dd3333', 0.8, shading),
+      ]
+      const deleteTranslucent = [
+        createDefaultMaterial('#bb1111', 0.8, shading),
+        createDefaultMaterial('#bb2222', 0.8, shading),
+        createDefaultMaterial('#bb3333', 0.8, shading),
+      ]
+      return {
+        visible,
+        invisible,
+        translucent,
+        deleteVisible,
+        deleteInvisible,
+        deleteTranslucent,
+        materialHash: `custom-${shading}`,
+      }
+    }
+
+    const solidPalette = makePalette('solid')
+    const renderedPalette = makePalette('rendered')
+    const customResolver: WallMaterialsResolver = (_wall, shading) =>
+      shading === 'solid' ? solidPalette : renderedPalette
+    const customCache = new WallCutoutCache(viewerStore, customResolver)
+    const paintPreview = [new MeshBasicMaterial({ color: '#00ffaa' })]
+    const { node, mesh } = addWall()
+
+    try {
+      const cases = [
+        {
+          mode: 'up' as const,
+          solidDelete: solidPalette.deleteVisible,
+          renderedBase: renderedPalette.visible,
+        },
+        {
+          mode: 'down' as const,
+          solidDelete: solidPalette.deleteInvisible,
+          renderedBase: renderedPalette.invisible,
+        },
+        {
+          mode: 'translucent' as const,
+          solidDelete: solidPalette.deleteTranslucent,
+          renderedBase: renderedPalette.translucent,
+        },
+      ]
+
+      for (let idx = 0; idx < cases.length; idx++) {
+        const { mode, solidDelete, renderedBase } = cases[idx]!
+        viewerStore.setState({
+          wallMode: mode,
+          shading: 'solid',
+          textures: true,
+          selection: { ...viewerStore.getState().selection, selectedIds: [] },
+          hoveredId: node.id,
+          hoverHighlightMode: 'delete',
+        })
+        customCache.update(camera, 3 + idx * 0.1)
+        expect(mesh.material).toBe(solidDelete)
+
+        // Switch shading WITHOUT calling customCache.update().
+        viewerStore.setState({ shading: 'rendered' })
+        const restore = wallsForCapture(customResolver, viewerStore, false)
+        expect(mesh.material).toBe(renderedBase)
+        restore()
+        expect(mesh.material).toBe(solidDelete)
+      }
+
+      // If Paint replaces mesh.material with its own preview material, wallsForCapture leaves it untouched.
+      viewerStore.setState({
+        wallMode: 'up',
+        shading: 'rendered',
+        hoveredId: node.id,
+        hoverHighlightMode: 'paint-ready',
+      })
+      customCache.update(camera, 4)
+      mesh.material = paintPreview
+      const restoreBeforeUpdate = wallsForCapture(customResolver, viewerStore, false)
+      expect(mesh.material).toBe(paintPreview)
+      restoreBeforeUpdate()
+      expect(mesh.material).toBe(paintPreview)
+
+      customCache.update(camera, 4.1)
+      expect(mesh.material).toBe(paintPreview)
+      const restoreAfterUpdate = wallsForCapture(customResolver, viewerStore, false)
+      expect(mesh.material).toBe(paintPreview)
+      restoreAfterUpdate()
+      expect(mesh.material).toBe(paintPreview)
+    } finally {
+      for (const palette of [solidPalette, renderedPalette]) {
+        for (const mat of [
+          ...palette.visible,
+          ...palette.invisible,
+          ...palette.translucent,
+          ...palette.deleteVisible,
+          ...palette.deleteInvisible,
+          ...palette.deleteTranslucent,
+        ]) {
+          mat.dispose()
+        }
+      }
+      for (const mat of paintPreview) {
+        mat.dispose()
+      }
     }
   })
 

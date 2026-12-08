@@ -117,3 +117,26 @@ test('late library frame paint replaces the fallback without turning curtain gla
     unregisterLibraryMaterials([id])
   }
 })
+
+test('exterior curtain glass is flagged as opening glazing while interior glass partitions stay interior', () => {
+  const exteriorWall = WallNode.parse({
+    start: [0, 0],
+    end: [4, 0],
+    wallType: 'curtain',
+    frontSide: 'interior',
+    backSide: 'exterior',
+  })
+  const interiorWall = WallNode.parse({
+    start: [0, 0],
+    end: [4, 0],
+    wallType: 'curtain',
+    frontSide: 'interior',
+    backSide: 'interior',
+  })
+  const extGlass = getCurtainAwareWallMaterials(exteriorWall).visible[1] as MeshStandardNodeMaterial
+  const intGlass = getCurtainAwareWallMaterials(interiorWall).visible[1] as MeshStandardNodeMaterial
+  expect(extGlass.userData.isGlass).toBe(true)
+  expect(extGlass.userData.isOpeningGlass).toBe(true)
+  expect(intGlass.userData.isGlass).toBe(true)
+  expect(intGlass.userData.isOpeningGlass).toBeUndefined()
+})

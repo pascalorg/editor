@@ -4,131 +4,281 @@ import {
   recordPerfBatchRebuild,
   recordPerfBatchRelease,
 } from '@pascal-app/viewer'
-import { BatchedMesh, type BufferGeometry, type Material, type Matrix4, type Object3D } from 'three'
-import { guardBatchUpload } from './batch-upload'
+import { Box3, BufferAttribute, BufferGeometry, Matrix4, Mesh, type Object3D, Sphere } from 'three'
+import { bakeAttribute } from './static-meshes'
 import {
   type BatchCandidate,
   type BatchEntry,
   type GetLevelRoot,
   NODE_BATCH_SETTLE_MS,
-  type NodeBatchStats,
   type NodeBatchStoreApi,
 } from './types'
 
-function skipRaycast() {}
-
-type DrawItem = { start: number; z: number }
-
-/**
- * Draw order inside a batch: by geometry, then front to back. The WebGPU
- * backend issues one instanced draw per run of consecutive instances sharing a
- * geometry range, so the default depth-only sort, which interleaves the
- * geometries of a scene of repeats, cost one draw per instance. Batches hold
- * opaque materials only (transparent ones are never batched), so front to back
- * within a geometry keeps early depth rejection.
- */
-function sortByGeometryThenDepth(list: DrawItem[]) {
-  list.sort((a, b) => a.start - b.start || a.z - b.z)
+export function batchDrawCounts(object: Object3D) {
+  const segments: number = object.userData.visibleSlices ?? 0
+  const merged = Number(segments > 0 && object.visible)
+  return { segments, merged, mergedDrawCount: merged }
 }
 
-function matricesEqual(a: Matrix4, b: Matrix4, epsilon = 1e-5): boolean {
-  const ae = a.elements
-  const be = b.elements
-  for (let i = 0; i < 16; i++) {
-    if (Math.abs(ae[i]! - be[i]!) > epsilon) return false
-  }
-  return true
-}
+// Per material/level bucket, including old and replacement CPU buffers during a rebuild.
+const MAX_BATCH_BYTES = 64 * 1024 * 1024
 
-type PackedGeometry = {
-  id: number
-  allocation: string
-  pinned: boolean
-  hash: string
-  vertices: number
-  indices: number
-  reservedVertices: number
-  reservedIndices: number
-  refCount: number
-}
-type InstanceRecord = {
-  entry: BatchEntry
-  instanceId: number
-  batchKey: string
-  shapeHash: string
-  packed: PackedGeometry
-}
-type BatchRecord = {
+type Batch = {
+  key: string
+  mesh: Mesh & { instanceCount: number }
   levelId: string
-  batched: BatchedMesh
-  geometryIds: Map<string, PackedGeometry>
-  instances: InstanceRecord[]
-  capacity: { instances: number; vertices: number; indices: number }
-  used: { vertices: number; indices: number }
-  highWater: { vertices: number; indices: number }
+  slices: Set<Slice>
+  deadBytes: number
   emptySince: number | null
 }
-
-function attributeSignature(geometry: BufferGeometry): string {
-  return `${Object.entries(geometry.attributes)
-    .sort(([a], [b]) => a.localeCompare(b))
-    .map(
-      ([name, attribute]) =>
-        `${name}:${attribute.itemSize}:${attribute.normalized}:${attribute.array.constructor.name}`,
-    )
-    .join(',')}|${geometry.index ? 'i' : 'n'}`
+type Slice = {
+  batch: Batch
+  entry: BatchEntry
+  matrix: Matrix4
+  stamp: string
+  vertexStart: number
+  vertices: number
+  indexStart: number
+  indices: Uint32Array
+  bounds: Box3
+  joined: boolean
+  visible: boolean
 }
-const batchKey = (entry: BatchEntry) =>
-  `${entry.levelId}|${entry.material.uuid}|${attributeSignature(entry.geometry)}|${entry.castShadow}|${entry.receiveShadow}`
-const geometryKey = (entry: BatchEntry, shapeHash: string) =>
-  entry.allocationKey ?? `shape:${shapeHash}`
-const vertexCount = (geometry: BufferGeometry) => geometry.attributes.position?.count ?? 0
-const indexCount = (geometry: BufferGeometry) => geometry.index?.count ?? vertexCount(geometry)
-function reservation(entry: BatchEntry) {
-  const reserve = (count: number) =>
-    entry.allocationKey ? Math.max(count + 12, Math.ceil(count * 1.25)) : count
+
+const attributeIds = new WeakMap<object, number>()
+let nextId = 0
+function attributeStamp(attribute: ReturnType<BufferGeometry['getAttribute']>) {
+  let id = attributeIds.get(attribute)
+  if (id === undefined) {
+    id = ++nextId
+    attributeIds.set(attribute, id)
+  }
+  const version = 'data' in attribute ? attribute.data.version : attribute.version
+  return [id, version, attribute.count, attribute.normalized]
+}
+
+function geometryStamp(geometry: BufferGeometry) {
+  return JSON.stringify([
+    geometry.uuid,
+    geometry.drawRange.start,
+    geometry.drawRange.count,
+    geometry.index && attributeStamp(geometry.index),
+    Object.entries(geometry.attributes).map(([name, attribute]) => [
+      name,
+      ...attributeStamp(attribute),
+    ]),
+  ])
+}
+
+function indexCount(geometry: BufferGeometry) {
+  const available = geometry.index?.count ?? geometry.getAttribute('position').count
+  return (
+    3 *
+    Math.floor(
+      Math.max(0, Math.min(available - geometry.drawRange.start, geometry.drawRange.count)) / 3,
+    )
+  )
+}
+
+function writeIndices(slice: Slice) {
+  const index = slice.batch.mesh.geometry.index!
+  const { indices, indexStart } = slice
+  if (slice.visible) index.array.set(indices, indexStart)
+  else index.array.fill(0, indexStart, indexStart + indices.length)
+  index.addUpdateRange(indexStart, indices.length)
+  index.needsUpdate = true
+}
+
+function show(slice: Slice, visible: boolean) {
+  if (slice.visible === visible) return
+  slice.visible = visible
+  const { mesh } = slice.batch
+  mesh.userData.visibleSlices += visible ? 1 : -1
+  mesh.visible = mesh.userData.visibleSlices > 0
+  mesh.userData.batchVersion++
+  writeIndices(slice)
+}
+
+function bake(slice: Slice, destination: BufferGeometry) {
+  const { geometry, matrixInLevel } = slice.entry
+  let bytes = slice.indices.byteLength
+  for (const [name, source] of Object.entries(geometry.attributes)) {
+    const target = destination.getAttribute(name) as BufferAttribute
+    const start = slice.vertexStart * source.itemSize
+    const view = (target.array as Float32Array).subarray(
+      start,
+      start + source.count * source.itemSize,
+    )
+    const attribute = bakeAttribute(name, source, view, matrixInLevel)
+    if (name === 'position') slice.bounds.setFromBufferAttribute(attribute)
+    bytes += view.byteLength
+  }
+  const mirrored = matrixInLevel.determinant() < 0
+  for (let i = 0; i < slice.indices.length; i++) {
+    const src = geometry.drawRange.start + i
+    slice.indices[i] = slice.vertexStart + (geometry.index?.getX(src) ?? src)
+  }
+  if (mirrored) {
+    for (let i = 0; i < slice.indices.length; i += 3) {
+      const second = slice.indices[i + 1]!
+      slice.indices[i + 1] = slice.indices[i + 2]!
+      slice.indices[i + 2] = second
+    }
+  }
+  slice.matrix.copy(matrixInLevel)
+  if (slice.visible) destination.index!.array.set(slice.indices, slice.indexStart)
+  return bytes
+}
+
+function updateBounds(batch: Batch) {
+  const geometry = batch.mesh.geometry
+  geometry.boundingBox ??= new Box3()
+  geometry.boundingSphere ??= new Sphere()
+  const box = geometry.boundingBox
+  box.makeEmpty()
+  for (const slice of batch.slices) if (slice.visible) box.union(slice.bounds)
+  box.getBoundingSphere(geometry.boundingSphere)
+}
+
+function createBatch(entry: BatchEntry, key: string): Batch {
+  const mesh = Object.assign(new Mesh(new BufferGeometry(), entry.material), { instanceCount: 0 })
+  mesh.name = 'item-batch'
+  mesh.userData = {
+    nodeBatch: true,
+    glbBatch: true,
+    pascalExport: 'strip',
+    shadowBoundsSource: false,
+    batchVersion: 0,
+    visibleSlices: 0,
+  }
+  mesh.castShadow = entry.castShadow
+  mesh.receiveShadow = entry.receiveShadow
+  mesh.matrixAutoUpdate = false
+  mesh.visible = false
+  mesh.raycast = () => {}
+  return { key, mesh, levelId: entry.levelId, slices: new Set(), deadBytes: 0, emptySince: null }
+}
+
+type Slot = {
+  entry: BatchEntry
+  previous?: Slice
+  stamp: string
+  vertices: number
+  count: number
+  modified: boolean
+}
+
+function dimensions(batch: Batch) {
+  let liveVertices = 0
+  let liveIndices = 0
+  let liveSlices = 0
+  let idleIndices = 0
+  let idleVertices = 0
+  for (const slice of batch.slices) {
+    if (slice.joined) {
+      liveVertices += slice.vertices
+      liveIndices += slice.indices.length
+      liveSlices++
+    } else {
+      idleVertices += slice.vertices
+      idleIndices += slice.indices.length
+    }
+  }
+  const geometry = batch.mesh.geometry
+  // The merged buffers also contain holes from forgotten reservations. Each
+  // retained slice additionally owns a cached index array for visibility.
+  const resident = Object.values(geometry.attributes).reduce(
+    (n, a) => n + a.array.byteLength,
+    (geometry.index?.array.byteLength ?? 0) + 4 * (liveIndices + idleIndices),
+  )
   return {
-    vertices: reserve(vertexCount(entry.geometry)),
-    indices: reserve(indexCount(entry.geometry)),
+    liveVertices,
+    liveIndices,
+    liveSlices,
+    idleVertices,
+    idleIndices,
+    idleSlices: batch.slices.size - liveSlices,
+    resident,
   }
 }
-function fitsSlot(packed: PackedGeometry, geometry: BufferGeometry): boolean {
-  return (
-    vertexCount(geometry) <= packed.reservedVertices &&
-    indexCount(geometry) <= packed.reservedIndices
-  )
-}
-function matches(packed: PackedGeometry, geometry: BufferGeometry, shapeHash: string): boolean {
-  return (
-    packed.hash === shapeHash &&
-    packed.vertices === vertexCount(geometry) &&
-    packed.indices === indexCount(geometry)
-  )
+
+function vertexBytes(source: BufferGeometry) {
+  return Object.values(source.attributes).reduce((n, a) => n + 4 * a.itemSize, 0)
 }
 
-/** Whether a dead unpinned slot can be reused in-place without wasting excess buffer space. */
-function canReuseDeadSlot(packed: PackedGeometry, geometry: BufferGeometry): boolean {
-  if (packed.pinned || packed.refCount > 0) return false
-  const verts = vertexCount(geometry)
-  const indices = indexCount(geometry)
-  if (verts > packed.reservedVertices || indices > packed.reservedIndices) return false
-  return (
-    packed.reservedVertices <= Math.max(verts + 24, verts * 2) &&
-    packed.reservedIndices <= Math.max(indices + 36, indices * 2)
-  )
+function allocateAttributes(source: BufferGeometry, vertices: number) {
+  const geometry = new BufferGeometry()
+  for (const [name, attribute] of Object.entries(source.attributes)) {
+    const data = new Float32Array(vertices * attribute.itemSize)
+    if (name === 'normal') data[1] = 1
+    if (name === 'tangent') {
+      data[0] = 1
+      data[3] = 1
+    }
+    geometry.setAttribute(name, new BufferAttribute(data, attribute.itemSize))
+  }
+  return geometry
+}
+
+function stageSlice(
+  batch: Batch,
+  slot: Slot,
+  vertexStart: number,
+  indexStart: number,
+  visible: boolean,
+): Slice {
+  return {
+    batch,
+    entry: slot.entry,
+    stamp: slot.stamp,
+    vertices: slot.vertices,
+    indices: new Uint32Array(slot.count),
+    vertexStart,
+    indexStart,
+    visible,
+    joined: true,
+    bounds: new Box3(),
+    matrix: new Matrix4(),
+  }
+}
+
+function warnSpill(
+  batch: Batch,
+  slots: Slot[],
+  requestedBytes: number,
+  reason: string,
+  limit: number,
+) {
+  const contributions = new Map<string, number>()
+  const stride = vertexBytes(slots[0]?.entry.geometry ?? batch.mesh.geometry)
+  function count(id: string, vertices: number, indices: number) {
+    contributions.set(id, (contributions.get(id) ?? 0) + vertices * stride + indices * 8)
+  }
+  for (const s of batch.slices) if (s.joined) count(s.entry.nodeId, s.vertices, s.indices.length)
+  for (const s of slots) count(s.entry.nodeId, s.vertices, s.count)
+  console.warn('[node-batch] buffer spill', {
+    reason,
+    key: batch.key,
+    level: batch.levelId,
+    material: (batch.mesh.material as BatchEntry['material']).uuid,
+    ...dimensions(batch),
+    requestedBytes,
+    limit,
+    topNodeIds: [...contributions]
+      .sort((a, b) => b[1] - a[1])
+      .slice(0, 5)
+      .map(([id]) => id),
+  })
 }
 
 export class NodeBatchStore implements NodeBatchStoreApi {
-  private readonly batches = new Map<string, BatchRecord>()
-  private readonly keysByNode = new Map<string, Set<string>>()
-  private readonly instancesByNode = new Map<
-    string,
-    Array<{ record: BatchRecord; instance: InstanceRecord }>
-  >()
-  private readonly pending = new Map<BatchRecord, Set<number>>()
+  private readonly batches = new Map<string, Batch>()
+  private readonly slicesByNode = new Map<string, Set<Slice>>()
+  private readonly members = new Set<string>()
+  private readonly dirty = new Set<Batch>()
   private visibility: ((nodeId: string) => boolean) | null = null
-  private instanceCount = 0
-  private readonly counters = {
+  private instances = 0
+  private counters = {
     releases: 0,
     joins: 0,
     geometryReplacements: 0,
@@ -136,432 +286,412 @@ export class NodeBatchStore implements NodeBatchStoreApi {
     geometryBytesCopied: 0,
   }
 
-  constructor(private readonly getLevelRoot: GetLevelRoot) {}
+  constructor(
+    private readonly getLevelRoot: GetLevelRoot,
+    private readonly maxBatchBytes = MAX_BATCH_BYTES,
+  ) {}
 
   join(candidates: BatchCandidate[], minEntriesForNewBatch: number): BatchEntry[] {
-    this.flushReleases()
-    const joined: BatchEntry[] = []
-    const byBatch = new Map<string, Array<{ entry: BatchEntry; shapeHash: string }>>()
-    for (const candidate of candidates) {
-      for (const entry of candidate.entries) {
-        if (vertexCount(entry.geometry) === 0) continue
-        const key = batchKey(entry)
-        const item = { entry, shapeHash: geometryShapeHash(entry.geometry) }
-        const bucket = byBatch.get(key)
-        if (bucket) bucket.push(item)
-        else byBatch.set(key, [item])
+    const rejected = new Set<BatchEntry['mesh']>()
+    const waves = new Map<string, BatchEntry[]>()
+    for (const { entries } of candidates)
+      for (const entry of entries) {
+        const { geometry } = entry
+        const attributes = Object.entries(geometry.attributes)
+        if (
+          !geometry.attributes.position ||
+          !indexCount(geometry) ||
+          attributes.some(
+            ([, a]) => a.itemSize > 4 || a.count !== geometry.attributes.position!.count,
+          )
+        ) {
+          rejected.add(entry.mesh)
+          continue
+        }
+        const key = JSON.stringify([
+          entry.levelId,
+          entry.material.uuid,
+          entry.castShadow,
+          entry.receiveShadow,
+          attributes.map(([name, a]) => [name, a.itemSize]).sort(),
+        ])
+        const wave = waves.get(key)
+        if (wave) wave.push(entry)
+        else waves.set(key, [entry])
       }
-    }
     // Every material of a grouped source must join before that source can be hidden.
     // Prune to a fixed point: removing one source can make another bucket too small.
-    let changed = true
-    while (changed) {
-      changed = false
-      const rejected = new Set<BatchEntry['mesh']>()
-      for (const [key, items] of byBatch) {
-        if (
-          (!this.batches.has(key) && items.length < minEntriesForNewBatch) ||
-          !this.getLevelRoot(items[0]!.entry.levelId)
-        )
-          for (const { entry } of items) rejected.add(entry.mesh)
-      }
-      for (const [key, items] of byBatch) {
-        const kept = items.filter(({ entry }) => !rejected.has(entry.mesh))
-        if (kept.length === items.length) continue
-        changed = true
-        if (kept.length) byBatch.set(key, kept)
-        else byBatch.delete(key)
-      }
-    }
-    for (const [key, items] of byBatch) {
-      let record = this.batches.get(key)
-      if (!record && items.length < minEntriesForNewBatch) continue
-      const root = this.getLevelRoot(items[0]!.entry.levelId)
-      if (!root) continue
-      const incomingKeys = new Set(
-        items.map(({ entry, shapeHash }) => geometryKey(entry, shapeHash)),
-      )
-      let needed = this.requiredSpace(items, record, incomingKeys)
-      if (!record) {
-        record = this.createBatch(
-          items[0]!.entry.levelId,
-          items[0]!.entry.material,
-          items[0]!.entry,
-          root,
-          items.length,
-          needed.vertices,
-          needed.indices,
-        )
-        this.batches.set(key, record)
-      } else {
-        const needsCompaction =
-          !needed.overflow &&
-          (record.highWater.vertices + needed.vertices > record.capacity.vertices ||
-            record.highWater.indices + needed.indices > record.capacity.indices)
-        const compacted = needsCompaction
-          ? this.compactDeadGeometries(record, items, needed.grownDeadAllocations)
-          : false
-        // Compaction deletes dead slots that requiredSpace may have planned to reuse in-place.
-        if (compacted) needed = this.requiredSpace(items, record, incomingKeys)
-        if (
-          needed.overflow ||
-          record.instances.length + items.length > record.capacity.instances ||
-          record.highWater.vertices + needed.vertices > record.capacity.vertices ||
-          record.highWater.indices + needed.indices > record.capacity.indices
-        ) {
-          // Only resident geometry and this join wave survive compaction. Released
-          // allocations must never contribute to the replacement container's size.
-          const live = [
-            ...record.instances.map(({ entry, shapeHash }) => ({ entry, shapeHash })),
-            ...items,
-          ]
-          const size = this.requiredSpace(live)
-          const survivors = record.instances
-          const oldRecord = record
-          this.disposeBatch(key, record)
-          record = this.createBatch(
-            items[0]!.entry.levelId,
-            items[0]!.entry.material,
-            items[0]!.entry,
-            root,
-            live.length,
-            size.vertices,
-            size.indices,
-          )
-          this.batches.set(key, record)
-          for (const { entry } of survivors) {
-            const other =
-              this.instancesByNode
-                .get(entry.nodeId)
-                ?.filter(({ record: owner }) => owner !== oldRecord) ?? []
-            this.instancesByNode.set(entry.nodeId, other)
-          }
-          for (const { entry, shapeHash } of survivors) {
-            this.addEntry(key, record, entry, shapeHash, incomingKeys)
-          }
-          this.counters.overflowRebuilds++
-        } else {
-          if (compacted) recordPerfBatchRebuild()
-          // Free dead pinned slots whose geometry grew past their old reservation
-          // so addEntry allocates a fresh range in the existing BatchedMesh.
-          for (const allocation of needed.grownDeadAllocations) {
-            const packed = record.geometryIds.get(allocation)
-            if (!packed || packed.refCount > 0) continue
-            record.batched.deleteGeometry(packed.id)
-            record.geometryIds.delete(allocation)
-            record.used.vertices -= packed.reservedVertices
-            record.used.indices -= packed.reservedIndices
-          }
+    const joined: BatchEntry[] = []
+    // Stage all material buckets before hiding any grouped source. After a
+    // spill, replan without its meshes (including their other materials).
+    const failed = new Set<string>()
+    const staged = new Map<string, () => void>()
+    while (waves.size) {
+      for (const [key, items] of waves) {
+        const entries = items.filter((e) => !rejected.has(e.mesh))
+        if (entries.length !== items.length) staged.delete(key)
+        if (!entries.length) {
+          waves.delete(key)
+          continue
         }
-      }
-      for (const { entry, shapeHash } of items) {
-        this.addEntry(key, record, entry, shapeHash, incomingKeys)
-        this.instanceCount++
-        this.counters.joins++
-        joined.push(entry)
-      }
-      record.emptySince = null
-    }
-    if (joined.length > 0) recordPerfBatchMerge(joined.length)
-    return joined
-  }
-
-  private requiredSpace(
-    items: ReadonlyArray<{ entry: BatchEntry; shapeHash: string }>,
-    record?: BatchRecord,
-    incomingKeys?: ReadonlySet<string>,
-  ) {
-    let vertices = 0
-    let indices = 0
-    let overflow = false
-    const seen = new Set<string>()
-    const claimedDead = new Set<PackedGeometry>()
-    const grownDeadAllocations = new Set<string>()
-    for (const { entry, shapeHash } of items) {
-      const key = geometryKey(entry, shapeHash)
-      if (seen.has(key)) continue
-      seen.add(key)
-      const packed = record?.geometryIds.get(key)
-      if (packed) {
-        if (!fitsSlot(packed, entry.geometry)) {
-          if (packed.refCount === 0) {
-            // Re-allocate this dead slot's range in existing headroom instead of rebuilding the whole batch.
-            grownDeadAllocations.add(key)
-            const size = reservation(entry)
-            vertices += size.vertices
-            indices += size.indices
-          } else {
-            overflow = true
-          }
+        waves.set(key, entries)
+        if (staged.has(key)) continue
+        const first = entries[0]!
+        const existing = this.batches.get(key)
+        const root = this.getLevelRoot(first.levelId)
+        if (!root || (!existing && entries.length < minEntriesForNewBatch)) {
+          for (const e of entries) rejected.add(e.mesh)
+          continue
         }
-      } else {
-        let reused: PackedGeometry | null = null
-        if (record && !entry.allocationKey) {
-          for (const [allocKey, candidate] of record.geometryIds) {
-            if (incomingKeys?.has(allocKey) || claimedDead.has(candidate)) continue
-            if (canReuseDeadSlot(candidate, entry.geometry)) {
-              reused = candidate
-              claimedDead.add(candidate)
-              break
+        const batch = existing ?? createBatch(first, key)
+        let slots = this.planSlots(batch, entries)
+        if (!slots.length) continue
+        let plan = this.admit(batch, slots)
+        // The old buffers can dominate the peak even when the final live
+        // geometry fits. Compact separately, then match reservations again.
+        if (plan.overflow.length && this.compact(batch)) {
+          slots = this.planSlots(batch, entries)
+          plan = this.admit(batch, slots)
+        }
+        if (plan.overflow.length) {
+          warnSpill(batch, slots, plan.peak, 'budget', this.maxBatchBytes)
+          for (const entry of plan.overflow) {
+            rejected.add(entry.mesh)
+            failed.add(entry.nodeId)
+          }
+          continue
+        }
+        try {
+          const commit = plan.rebuild
+            ? this.stageRebuild(batch, slots)
+            : this.stageReuse(batch, slots)
+          staged.set(key, () => {
+            commit()
+            batch.emptySince = null
+            for (const { entry, modified, previous } of slots) {
+              if (modified && previous) this.counters.geometryReplacements++
+              this.members.add(entry.nodeId)
+              joined.push(entry)
             }
+            batch.mesh.instanceCount += slots.length
+            this.instances += slots.length
+            this.counters.joins += slots.length
+            this.dirty.add(batch)
+            if (!existing) {
+              this.batches.set(key, batch)
+              root.add(batch.mesh)
+            }
+          })
+        } catch (error) {
+          if (!(error instanceof RangeError)) throw error
+          warnSpill(batch, slots, plan.peak, 'allocation', this.maxBatchBytes)
+          for (const slot of slots) {
+            rejected.add(slot.entry.mesh)
+            failed.add(slot.entry.nodeId)
           }
         }
-        if (!reused) {
-          const size = reservation(entry)
-          vertices += size.vertices
-          indices += size.indices
-        }
       }
+      if ([...waves.values()].some((items) => items.some((e) => rejected.has(e.mesh)))) continue
+      for (const commit of staged.values()) commit()
+      break
     }
-    return { vertices, indices, overflow, grownDeadAllocations }
-  }
-
-  /** Reclaim dead geometry slots (zero live instances) in-place before growing a batch. */
-  private compactDeadGeometries(
-    record: BatchRecord,
-    incoming: ReadonlyArray<{ entry: BatchEntry; shapeHash: string }>,
-    grownDeadAllocations: ReadonlySet<string>,
-  ): boolean {
-    const active = new Set<string>()
-    for (const { packed } of record.instances) active.add(packed.allocation)
-    for (const { entry, shapeHash } of incoming) {
-      const alloc = geometryKey(entry, shapeHash)
-      if (!grownDeadAllocations.has(alloc)) active.add(alloc)
-    }
-    let freed = false
-    for (const [allocation, packed] of record.geometryIds) {
-      if (active.has(allocation)) continue
-      record.batched.deleteGeometry(packed.id)
-      record.geometryIds.delete(allocation)
-      record.used.vertices -= packed.reservedVertices
-      record.used.indices -= packed.reservedIndices
-      freed = true
-    }
-    if (freed) {
-      record.batched.optimize()
-      record.highWater.vertices = record.used.vertices
-      record.highWater.indices = record.used.indices
-    }
-    return freed
-  }
-
-  private findReusableDeadSlot(
-    record: BatchRecord,
-    geometry: BufferGeometry,
-    incomingKeys: ReadonlySet<string>,
-  ): PackedGeometry | null {
-    for (const [allocKey, candidate] of record.geometryIds) {
-      if (incomingKeys.has(allocKey)) continue
-      if (canReuseDeadSlot(candidate, geometry)) return candidate
-    }
-    return null
-  }
-
-  private addEntry(
-    key: string,
-    record: BatchRecord,
-    entry: BatchEntry,
-    shapeHash: string,
-    incomingKeys: ReadonlySet<string>,
-  ) {
-    const allocation = geometryKey(entry, shapeHash)
-    let packed = record.geometryIds.get(allocation)
-    if (!packed || !matches(packed, entry.geometry, shapeHash)) {
-      let reusable =
-        packed ??
-        (!entry.allocationKey
-          ? this.findReusableDeadSlot(record, entry.geometry, incomingKeys)
-          : null)
-      const size = reusable
-        ? { vertices: reusable.reservedVertices, indices: reusable.reservedIndices }
-        : reservation(entry)
-      let id: number
-      if (reusable) {
-        if (reusable.allocation !== allocation) record.geometryIds.delete(reusable.allocation)
-        id = reusable.id
-        record.batched.setGeometryAt(id, entry.geometry)
-        this.counters.geometryReplacements++
-      } else {
-        id = record.batched.addGeometry(entry.geometry, size.vertices, size.indices)
-        record.used.vertices += size.vertices
-        record.used.indices += size.indices
-        record.highWater.vertices += size.vertices
-        record.highWater.indices += size.indices
-      }
-      for (const attribute of Object.values(entry.geometry.attributes)) {
-        this.counters.geometryBytesCopied +=
-          size.vertices * attribute.itemSize * attribute.array.BYTES_PER_ELEMENT
-      }
-      if (entry.geometry.index)
-        this.counters.geometryBytesCopied +=
-          size.indices * record.batched.geometry.index!.array.BYTES_PER_ELEMENT
-      if (reusable) {
-        reusable.allocation = allocation
-        reusable.pinned = Boolean(entry.allocationKey)
-        reusable.hash = shapeHash
-        reusable.vertices = vertexCount(entry.geometry)
-        reusable.indices = indexCount(entry.geometry)
-        packed = reusable
-      } else {
-        packed = {
-          id,
-          allocation,
-          pinned: Boolean(entry.allocationKey),
-          hash: shapeHash,
-          vertices: vertexCount(entry.geometry),
-          indices: indexCount(entry.geometry),
-          reservedVertices: size.vertices,
-          reservedIndices: size.indices,
-          refCount: 0,
-        }
-      }
-      record.geometryIds.set(allocation, packed)
-    }
-    const instanceId = record.batched.addInstance(packed.id)
-    packed.refCount++
-    const data = record.batched.userData
-    if (entry.subId !== undefined || data.nodeIds) {
-      // Old scenes allocate no address tables. Populate prior owners if an addressed
-      // element joins a material bucket that already contains ordinary meshes.
-      if (!data.nodeIds) {
-        data.nodeIds = []
-        data.subIds = []
-        for (const previous of record.instances)
-          data.nodeIds[previous.instanceId] = previous.entry.nodeId
-      }
-      data.nodeIds[instanceId] = entry.nodeId
-      data.subIds[instanceId] = entry.subId
-    }
-    record.batched.setMatrixAt(instanceId, entry.matrixInLevel)
-    if (this.visibility) record.batched.setVisibleAt(instanceId, this.visibility(entry.nodeId))
-    const instance: InstanceRecord = {
-      entry,
-      instanceId,
-      batchKey: key,
-      shapeHash,
-      packed,
-    }
-    record.instances.push(instance)
-    let keys = this.keysByNode.get(entry.nodeId)
-    if (!keys) {
-      keys = new Set()
-      this.keysByNode.set(entry.nodeId, keys)
-    }
-    keys.add(key)
-    let instances = this.instancesByNode.get(entry.nodeId)
-    if (!instances) {
-      instances = []
-      this.instancesByNode.set(entry.nodeId, instances)
-    }
-    instances.push({ record, instance })
+    for (const { nodeId } of candidates) if (!failed.has(nodeId)) this.forgetReleased(nodeId)
+    this.flushReleases()
+    if (joined.length) recordPerfBatchMerge(joined.length)
+    return joined
   }
 
   syncUnchangedNode(
     nodeId: string,
     candidate: BatchCandidate,
   ): 'same' | 'mesh-refs-changed' | 'changed' {
-    const stored = this.instancesByNode.get(nodeId)
-    if (!stored) return 'changed'
-    const entries = candidate.entries.filter((entry) => vertexCount(entry.geometry) > 0)
-    if (entries.length !== stored.length) return 'changed'
+    const slices = [...(this.slicesByNode.get(nodeId) ?? [])].filter((slice) => slice.joined)
+    if (slices.length !== candidate.entries.length) return 'changed'
+    const matched = new Map<Slice, BatchEntry>()
+    for (const entry of candidate.entries) {
+      const slice = slices.find(
+        (s) =>
+          !matched.has(s) &&
+          s.entry.levelId === entry.levelId &&
+          s.entry.subId === entry.subId &&
+          s.entry.partIndex === entry.partIndex &&
+          s.entry.material === entry.material &&
+          s.entry.castShadow === entry.castShadow &&
+          s.entry.receiveShadow === entry.receiveShadow &&
+          s.matrix.equals(entry.matrixInLevel) &&
+          (s.stamp === geometryStamp(entry.geometry) ||
+            (s.entry.geometry !== entry.geometry &&
+              geometryShapeHash(s.entry.geometry) === geometryShapeHash(entry.geometry))),
+      )
+      if (!slice) return 'changed'
+      matched.set(slice, entry)
+    }
+    let replaced = false
+    for (const [slice, entry] of matched) {
+      replaced ||= slice.entry.mesh !== entry.mesh
+      slice.stamp = geometryStamp(entry.geometry)
+      slice.entry = entry
+    }
+    return replaced ? 'mesh-refs-changed' : 'same'
+  }
 
-    const used = new Uint8Array(stored.length)
-    const matched = new Array<BatchEntry>(stored.length)
+  private removeSlice(slice: Slice) {
+    slice.batch.slices.delete(slice)
+    const slices = this.slicesByNode.get(slice.entry.nodeId)!
+    slices.delete(slice)
+    if (!slices.size) this.slicesByNode.delete(slice.entry.nodeId)
+  }
+
+  forgetReleased(nodeId: string) {
+    for (const slice of this.slicesByNode.get(nodeId) ?? []) {
+      if (slice.joined) continue
+      slice.batch.deadBytes +=
+        slice.vertices * vertexBytes(slice.batch.mesh.geometry) + slice.indices.byteLength
+      this.dirty.add(slice.batch)
+      this.removeSlice(slice)
+    }
+  }
+
+  private planSlots(batch: Batch, entries: BatchEntry[]) {
+    const slots: Slot[] = []
+    const planned = new Map<string, BatchEntry[]>()
     for (const entry of entries) {
-      const bKey = batchKey(entry)
-      const sHash = geometryShapeHash(entry.geometry)
-      let matchIndex = -1
-      for (let i = 0; i < stored.length; i++) {
-        if (used[i]) continue
-        const current = stored[i]!.instance
-        if (
-          current.batchKey !== bKey ||
-          current.shapeHash !== sHash ||
-          current.entry.subId !== entry.subId ||
-          !matricesEqual(current.entry.matrixInLevel, entry.matrixInLevel)
-        ) {
-          continue
-        }
-        if (current.entry.mesh === entry.mesh) {
-          matchIndex = i
-          break
-        }
-        if (matchIndex === -1) matchIndex = i
-      }
-      if (matchIndex === -1) return 'changed'
-      used[matchIndex] = 1
-      matched[matchIndex] = entry
+      const matches = (other: BatchEntry) =>
+        other.partIndex === entry.partIndex &&
+        (other.mesh === entry.mesh ||
+          (!!entry.allocationKey && other.allocationKey === entry.allocationKey))
+      const peers = planned.get(entry.nodeId)
+      if (peers?.some(matches)) continue
+      if (peers) peers.push(entry)
+      else planned.set(entry.nodeId, [entry])
+      const previous = [...(this.slicesByNode.get(entry.nodeId) ?? [])].find(
+        (s) => s.batch === batch && matches(s.entry),
+      )
+      if (previous?.joined) continue
+      const stamp = geometryStamp(entry.geometry)
+      const vertices = entry.geometry.getAttribute('position').count
+      const count = indexCount(entry.geometry)
+      const modified =
+        !previous ||
+        vertices !== previous.vertices ||
+        count !== previous.indices.length ||
+        !previous.matrix.equals(entry.matrixInLevel) ||
+        (stamp !== previous.stamp &&
+          (entry.geometry === previous.entry.geometry ||
+            geometryShapeHash(entry.geometry) !== geometryShapeHash(previous.entry.geometry)))
+      slots.push({ entry, previous, stamp, vertices, count, modified })
     }
-
-    let meshRefsChanged = false
-    for (let i = 0; i < stored.length; i++) {
-      const next = matched[i]!
-      if (stored[i]!.instance.entry.mesh !== next.mesh) {
-        stored[i]!.instance.entry = next
-        meshRefsChanged = true
-      }
-    }
-    return meshRefsChanged ? 'mesh-refs-changed' : 'same'
+    return slots
   }
 
-  /** Filter packed draws without changing materials, geometry or membership. */
-  setVisibility(visible: ((nodeId: string) => boolean) | null): void {
-    if (visible === null && this.visibility === null) return
+  private admit(batch: Batch, slots: Slot[]) {
+    // An unchanged reservation already owns all of its buffers.
+    if (slots.every((slot) => !slot.modified)) return { rebuild: false, peak: 0, overflow: [] }
+    const { liveVertices, liveIndices, resident } = dimensions(batch)
+    const stride = vertexBytes(slots[0]!.entry.geometry)
+    // Only live slices and accepted reservations enter a replacement. Count
+    // both the merged index and per-slice cached indices at four bytes each.
+    let replacement = (1 + liveVertices) * stride + liveIndices * 8
+    let scratch = 0
+    let rebuild = false
+    let peak = resident
+    const overflow: BatchEntry[] = []
+    for (const slot of slots) {
+      const size = slot.vertices * stride + slot.count * 8
+      const growth: boolean =
+        rebuild ||
+        slot.previous?.vertices !== slot.vertices ||
+        slot.previous.indices.length !== slot.count
+      const editBytes = slot.modified ? slot.vertices * stride + slot.count * 4 : 0
+      const requested = resident + (growth ? replacement + size : scratch + editBytes)
+      peak = Math.max(peak, requested)
+      if (requested > this.maxBatchBytes) {
+        overflow.push(slot.entry)
+        continue
+      }
+      rebuild = growth
+      replacement += size
+      scratch += editBytes
+    }
+    return { rebuild, peak, overflow }
+  }
+
+  private addSlice(slice: Slice) {
+    const id = slice.entry.nodeId
+    let slices = this.slicesByNode.get(id)
+    if (!slices) {
+      slices = new Set()
+      this.slicesByNode.set(id, slices)
+    }
+    slices.add(slice)
+    slice.batch.slices.add(slice)
+  }
+
+  private stageReuse(batch: Batch, slots: Slot[]) {
+    const updates = slots.map((slot) => {
+      const visible = this.visibility?.(slot.entry.nodeId) ?? true
+      if (!slot.modified) return { slot, visible }
+      // A same-size edit keeps its GPU allocation. Bake into scratch first,
+      // so a later material failure can still discard the entire source.
+      const scratch = allocateAttributes(slot.entry.geometry, slot.vertices)
+      const baked = stageSlice(batch, slot, 0, 0, false)
+      const bytes = bake(baked, scratch)
+      return { slot, visible, scratch, baked, bytes }
+    })
+    return () => {
+      for (const { slot, visible, scratch, baked, bytes } of updates) {
+        const slice = slot.previous!
+        if (scratch && baked) {
+          for (const [name, attr] of Object.entries(scratch.attributes)) {
+            const target = batch.mesh.geometry.getAttribute(name) as BufferAttribute
+            const start = slice.vertexStart * attr.itemSize
+            target.array.set(attr.array, start)
+            target.addUpdateRange(start, attr.array.length)
+            target.needsUpdate = true
+          }
+          for (let i = 0; i < baked.indices.length; i++)
+            slice.indices[i] = baked.indices[i]! + slice.vertexStart
+          slice.bounds.copy(baked.bounds)
+          slice.matrix.copy(baked.matrix)
+          this.counters.geometryBytesCopied += bytes!
+        }
+        slice.entry = slot.entry
+        slice.stamp = slot.stamp
+        slice.joined = true
+        show(slice, visible)
+      }
+    }
+  }
+
+  private stageRebuild(batch: Batch, slots: Slot[]) {
+    const previous = batch.mesh.geometry
+    const base = [...batch.slices].filter((s) => s.joined)
+    const source = slots[0]?.entry.geometry ?? previous
+    const { liveVertices, liveIndices } = dimensions(batch)
+    const geometry = allocateAttributes(
+      source,
+      slots.reduce((n, s) => n + s.vertices, 1 + liveVertices),
+    )
+    const indices = slots.reduce((n, s) => n + s.count, liveIndices)
+    geometry.setIndex(new BufferAttribute(new Uint32Array(indices), 1))
+    let vertexStart = 1
+    let indexStart = 0
+    let bytes = 0
+    const packed: Slice[] = []
+    const pack = (slot: Slot, visible: boolean) => {
+      const slice = stageSlice(batch, slot, vertexStart, indexStart, visible)
+      if (slot.modified) bytes += bake(slice, geometry)
+      else {
+        const old = slot.previous!
+        for (const [name, attr] of Object.entries(previous.attributes)) {
+          const start = old.vertexStart * attr.itemSize
+          const data = attr.array.subarray(start, start + slice.vertices * attr.itemSize)
+          geometry.getAttribute(name).array.set(data, vertexStart * attr.itemSize)
+          bytes += data.byteLength
+        }
+        for (let i = 0; i < slice.indices.length; i++)
+          slice.indices[i] = old.indices[i]! + vertexStart - old.vertexStart
+        if (visible) geometry.index!.array.set(slice.indices, indexStart)
+        slice.bounds.copy(old.bounds)
+        slice.matrix.copy(old.matrix)
+      }
+      packed.push(slice)
+      vertexStart += slice.vertices
+      indexStart += slice.indices.length
+    }
+    for (const old of base)
+      pack(
+        {
+          previous: old,
+          entry: old.entry,
+          stamp: old.stamp,
+          vertices: old.vertices,
+          count: old.indices.length,
+          modified: false,
+        },
+        old.visible,
+      )
+    for (const slot of slots) pack(slot, this.visibility?.(slot.entry.nodeId) ?? true)
+    return () => {
+      for (const slice of batch.slices) this.removeSlice(slice)
+      for (const slice of packed) this.addSlice(slice)
+      batch.mesh.geometry = geometry
+      batch.mesh.userData.visibleSlices = packed.reduce((n, s) => n + Number(s.visible), 0)
+      batch.mesh.visible = batch.mesh.userData.visibleSlices > 0
+      batch.mesh.userData.batchVersion++
+      batch.deadBytes = 0
+      this.counters.geometryBytesCopied += bytes
+      if (previous.index) this.counters.overflowRebuilds++
+      recordPerfBatchRebuild()
+      previous.dispose()
+    }
+  }
+
+  setVisibility(visible: ((nodeId: string) => boolean) | null) {
+    if (!visible && !this.visibility) return
     this.visibility = visible
-    for (const [nodeId, instances] of this.instancesByNode) {
-      const shown = visible?.(nodeId) ?? true
-      for (const { record, instance } of instances)
-        record.batched.setVisibleAt(instance.instanceId, shown)
+    const changed = new Set<Batch>()
+    for (const id of this.members) {
+      const shown = visible?.(id) ?? true
+      for (const slice of this.slicesByNode.get(id)!) {
+        if (!slice.joined || shown === slice.visible) continue
+        show(slice, shown)
+        changed.add(slice.batch)
+      }
     }
+    for (const batch of changed) updateBounds(batch)
   }
 
-  release(nodeId: string): boolean {
-    const instances = this.instancesByNode.get(nodeId)
-    if (!instances) return false
-    for (const { record, instance } of instances) {
-      // Interactions reveal sources synchronously; hide their packed draws now,
-      // then compact bookkeeping once for all releases in the frame.
-      record.batched.setVisibleAt(instance.instanceId, false)
-      if (record.batched.userData.nodeIds) {
-        delete record.batched.userData.nodeIds[instance.instanceId]
-        delete record.batched.userData.subIds[instance.instanceId]
-      }
-      let doomed = this.pending.get(record)
-      if (!doomed) {
-        doomed = new Set()
-        this.pending.set(record, doomed)
-      }
-      doomed.add(instance.instanceId)
-      this.instanceCount--
+  release(nodeId: string) {
+    if (!this.members.delete(nodeId)) return false
+    for (const slice of this.slicesByNode.get(nodeId)!) {
+      if (!slice.joined) continue
+      if (slice.visible) show(slice, false)
+      else slice.batch.mesh.userData.batchVersion++
+      slice.joined = false
+      slice.batch.mesh.instanceCount--
+      this.instances--
+      this.dirty.add(slice.batch)
     }
-    this.instancesByNode.delete(nodeId)
-    this.keysByNode.delete(nodeId)
     this.counters.releases++
     recordPerfBatchRelease()
     return true
   }
 
-  flushReleases(now = performance.now()): void {
-    for (const [record, doomed] of this.pending) {
-      for (const id of doomed) {
-        record.batched.deleteInstance(id)
-        if (record.batched.userData.nodeIds) {
-          delete record.batched.userData.nodeIds[id]
-          delete record.batched.userData.subIds[id]
-        }
-      }
-      const kept: InstanceRecord[] = []
-      for (const item of record.instances) {
-        if (doomed.has(item.instanceId)) {
-          item.packed.refCount = Math.max(0, item.packed.refCount - 1)
-        } else {
-          kept.push(item)
-        }
-      }
-      record.instances = kept
-      if (record.instances.length === 0) record.emptySince = now
+  private compact(batch: Batch) {
+    const { resident, liveVertices, liveIndices, idleSlices } = dimensions(batch)
+    if (!idleSlices && !batch.deadBytes) return false
+    const peak = resident + (1 + liveVertices) * vertexBytes(batch.mesh.geometry) + 8 * liveIndices
+    if (peak > this.maxBatchBytes) return false
+    let commit: () => void
+    try {
+      commit = this.stageRebuild(batch, [])
+    } catch (error) {
+      if (!(error instanceof RangeError)) throw error
+      warnSpill(batch, [], peak, 'allocation', this.maxBatchBytes)
+      return false
     }
-    this.pending.clear()
+    commit()
+    this.dirty.add(batch)
+    return true
+  }
+
+  flushReleases(now = performance.now()) {
+    for (const batch of this.dirty) {
+      if (!batch.mesh.instanceCount) batch.emptySince ??= now
+      else if (
+        batch.deadBytes > 0 &&
+        batch.deadBytes >
+          0.4 *
+            ((batch.mesh.geometry.getAttribute('position').count - 1) *
+              vertexBytes(batch.mesh.geometry) +
+              batch.mesh.geometry.index!.array.byteLength)
+      ) {
+        this.compact(batch)
+      }
+      updateBounds(batch)
+    }
+    this.dirty.clear()
   }
 
   pruneEmpty(
@@ -569,124 +699,78 @@ export class NodeBatchStore implements NodeBatchStoreApi {
     retainedLevels: ReadonlySet<string> = new Set(),
     earliestDisposalAt = 0,
     settleMs = NODE_BATCH_SETTLE_MS,
+    awaitingRejoin?: ReadonlySet<string>,
   ): boolean {
     let pending = false
-    for (const [key, record] of this.batches) {
+    for (const [key, batch] of this.batches) {
+      if (batch.emptySince === null) continue
+      // Hover/selection can last longer than the quiet window. The interaction
+      // schedules its own wake when it ends, and can restore this buffer then.
       if (
-        record.emptySince !== null &&
-        now - record.emptySince >= settleMs &&
+        awaitingRejoin?.size &&
+        Array.from(batch.slices).some((slice) => awaitingRejoin.has(slice.entry.nodeId))
+      ) {
+        if (!retainedLevels.has(batch.levelId)) pending = true
+        continue
+      }
+      if (
+        now - batch.emptySince >= settleMs &&
         now >= earliestDisposalAt &&
-        !retainedLevels.has(record.levelId)
+        !retainedLevels.has(batch.levelId)
       )
-        this.disposeBatch(key, record)
-      else if (record.emptySince !== null && !retainedLevels.has(record.levelId)) pending = true
+        this.disposeBatch(key, batch)
+      else if (!retainedLevels.has(batch.levelId)) pending = true
     }
     return pending
   }
 
-  pruneDetached(): Set<string> {
+  pruneDetached() {
     const orphaned = new Set<string>()
-    const detached: Array<[string, BatchRecord]> = []
-    for (const [key, record] of this.batches) {
-      const root = this.getLevelRoot(record.levelId)
-      if (root && record.batched.parent === root) continue
-      for (const { entry } of record.instances) orphaned.add(entry.nodeId)
-      detached.push([key, record])
+    for (const [key, batch] of this.batches) {
+      if (batch.mesh.parent && batch.mesh.parent === this.getLevelRoot(batch.levelId)) continue
+      for (const slice of batch.slices) if (slice.joined) orphaned.add(slice.entry.nodeId)
+      this.disposeBatch(key, batch)
     }
-    for (const id of orphaned) this.release(id)
-    for (const [key, record] of detached) this.disposeBatch(key, record)
     return orphaned
   }
 
-  has(nodeId: string): boolean {
-    return this.keysByNode.has(nodeId)
+  someNode(predicate: (id: string) => boolean) {
+    for (const id of this.members) if (predicate(id)) return true
+    return false
+  }
+  has(nodeId: string) {
+    return this.members.has(nodeId)
   }
   nodeIds(): ReadonlySet<string> {
-    return new Set(this.keysByNode.keys())
+    return this.members
   }
-  disposeLevel(levelId: string): void {
-    for (const [key, record] of this.batches) {
-      if (record.levelId !== levelId) continue
-      for (const { entry } of record.instances) this.release(entry.nodeId)
-      this.flushReleases()
-      this.disposeBatch(key, record)
-    }
+  disposeLevel(levelId: string) {
+    for (const [key, batch] of this.batches)
+      if (batch.levelId === levelId) this.disposeBatch(key, batch)
   }
-  disposeAll(): void {
-    for (const [key, record] of this.batches) this.disposeBatch(key, record)
-    this.keysByNode.clear()
-    this.instancesByNode.clear()
-    this.pending.clear()
-    this.instanceCount = 0
+  disposeAll() {
+    for (const [key, batch] of this.batches) this.disposeBatch(key, batch)
   }
-  stats(): NodeBatchStats {
+  stats() {
+    let merged = 0
+    for (const { mesh } of this.batches.values()) if (mesh.visible) merged++
     return {
+      merged,
       batches: this.batches.size,
-      instances: this.instanceCount,
-      nodes: this.keysByNode.size,
+      instances: this.instances,
+      nodes: this.members.size,
       ...this.counters,
     }
   }
 
-  private createBatch(
-    levelId: string,
-    material: Material,
-    shadows: Pick<BatchEntry, 'castShadow' | 'receiveShadow'>,
-    root: Object3D,
-    instanceCount: number,
-    vertices: number,
-    indices: number,
-  ): BatchRecord {
-    // 2× headroom so steady-state joins (an item placed, an item released and
-    // re-joined) never pay a rebuild; overflow re-sizes to 2× the new need.
-    const batched = new BatchedMesh(
-      Math.max(8, instanceCount * 2),
-      Math.max(1024, vertices * 2),
-      Math.max(1024, indices * 2),
-      material,
-    )
-    batched.name = 'item-batch'
-    guardBatchUpload(batched)
-    // GLTFExporter would serialize the packed multi-draw buffers as one
-    // garbage mesh; exports must never carry a batch. The batch system also
-    // releases everything on 'thumbnail:before-capture' so the real item
-    // meshes are back on the scene layer for the export clone — this marker
-    // is the backstop for any capture path that skips the emit.
-    batched.userData.pascalExport = 'strip'
-    batched.userData.shadowBoundsSource = false
-    batched.castShadow = shadows.castShadow
-    batched.receiveShadow = shadows.receiveShadow
-    batched.perObjectFrustumCulled = true
-    batched.setCustomSort(sortByGeometryThenDepth)
-    // Whole-container culling would use a bounding sphere computed at first
-    // cull — instances joining farther out later could vanish with the whole
-    // batch. Per-instance culling above already handles visibility.
-    batched.frustumCulled = false
-    batched.matrixAutoUpdate = false
-    batched.matrix.identity()
-    batched.raycast = skipRaycast
-    root.add(batched)
-    recordPerfBatchRebuild()
-    return {
-      levelId,
-      batched,
-      geometryIds: new Map(),
-      instances: [],
-      emptySince: null,
-      capacity: {
-        instances: Math.max(8, instanceCount * 2),
-        vertices: Math.max(1024, vertices * 2),
-        indices: Math.max(1024, indices * 2),
-      },
-      used: { vertices: 0, indices: 0 },
-      highWater: { vertices: 0, indices: 0 },
+  private disposeBatch(key: string, batch: Batch) {
+    for (const slice of batch.slices) {
+      if (slice.joined) this.release(slice.entry.nodeId)
+      this.removeSlice(slice)
     }
-  }
-
-  private disposeBatch(key: string, record: BatchRecord): void {
-    this.pending.delete(record)
-    record.batched.removeFromParent()
-    record.batched.dispose()
+    this.dirty.delete(batch)
+    batch.mesh.removeFromParent()
+    batch.mesh.geometry.dispose()
     this.batches.delete(key)
   }
 }

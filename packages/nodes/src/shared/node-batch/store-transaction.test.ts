@@ -1,0 +1,256 @@
+import { expect, spyOn, test } from 'bun:test'
+import { BufferAttribute, BufferGeometry, Group, Matrix4, Mesh, MeshBasicMaterial } from 'three'
+import { NodeBatchStore } from './store'
+import type { BatchCandidate } from './types'
+
+function triangles(n: number) {
+  const shape = new BufferGeometry()
+  const data = new Float32Array(9 * n)
+  for (let i = 0; i < data.length; i += 9) data.set([0, 0, 0, 1, 0, 0, 0, 1, 0], i)
+  return shape.setAttribute('position', new BufferAttribute(data, 3))
+}
+
+function fixture(limit?: number) {
+  const root = new Group()
+  const material = new MeshBasicMaterial()
+  const store = new NodeBatchStore(() => root, limit)
+  function candidate(nodeId: string, count = 1): BatchCandidate {
+    const geometry = triangles(count)
+    const mesh = new Mesh(geometry, material)
+    const levelId = 'floor'
+    return {
+      nodeId,
+      levelId,
+      entries: [
+        {
+          nodeId,
+          levelId,
+          mesh,
+          geometry,
+          material,
+          castShadow: false,
+          receiveShadow: false,
+          matrixInLevel: new Matrix4(),
+        },
+      ],
+    }
+  }
+  return {
+    root,
+    store,
+    candidate,
+    material,
+    batch: () => root.children[0] as Mesh & { instanceCount: number },
+  }
+}
+
+// Fail real typed-array construction after N successful allocations. Scope
+// the replacement to one synchronous join/flush, including on assertion errors.
+function failAllocation(type: 'Float32Array' | 'Uint32Array', after: number, run: () => void) {
+  const original = globalThis[type]
+  let calls = 0
+  Object.defineProperty(globalThis, type, {
+    value: new Proxy(original, {
+      construct(target, args, newTarget) {
+        if (++calls === after + 1) throw new RangeError('injected allocation failure')
+        return Reflect.construct(target, args, newTarget)
+      },
+    }),
+  })
+  try {
+    run()
+    expect(calls).toBeGreaterThan(after)
+  } finally {
+    Object.defineProperty(globalThis, type, { value: original })
+  }
+}
+
+test('first attribute allocation failure leaves no attached batch, then visibility, release and rejoin work', () => {
+  const { root, store, candidate, batch } = fixture()
+  const a = candidate('a')
+  const before = store.stats()
+  const warn = spyOn(console, 'warn').mockImplementation(() => {})
+  try {
+    failAllocation('Float32Array', 0, () => expect(store.join([a], 1)).toEqual([]))
+    expect(warn.mock.calls[0]?.[1]).toMatchObject({
+      reason: 'allocation',
+      level: 'floor',
+      material: a.entries[0]!.material.uuid,
+      requestedBytes: 72,
+      liveSlices: 0,
+      idleSlices: 0,
+      topNodeIds: ['a'],
+    })
+    expect(root.children).toHaveLength(0)
+    expect(store.stats()).toEqual(before)
+    store.setVisibility(() => false)
+    expect(store.release('a')).toBe(false)
+    expect(store.join([a], 1)).toEqual(a.entries)
+    expect(batch().geometry.index!.array).toEqual(new Uint32Array(3))
+    store.setVisibility(null)
+    expect(batch().geometry.index!.array).toEqual(new Uint32Array([1, 2, 3]))
+    expect(store.release('a')).toBe(true)
+    expect(store.join([a], 1)).toEqual(a.entries)
+  } finally {
+    warn.mockRestore()
+  }
+})
+
+test('late index-cache allocation failure preserves live indices and the released reservation', () => {
+  const { store, candidate, batch } = fixture()
+  const a = candidate('a'),
+    b = candidate('b'),
+    c = candidate('c')
+  store.join([a, b], 1)
+  store.release('a')
+  const geometry = batch().geometry,
+    saved = geometry.index!.array.slice()
+  const stats = store.stats()
+  const warn = spyOn(console, 'warn').mockImplementation(() => {})
+  try {
+    failAllocation('Uint32Array', 2, () => expect(store.join([a, c], 1)).toEqual([]))
+    expect(batch().geometry).toBe(geometry)
+    expect(geometry.index!.array).toEqual(saved)
+    expect(batch().instanceCount).toBe(1)
+    expect(batch().userData.visibleSlices).toBe(1)
+    expect(store.stats()).toEqual(stats)
+    store.setVisibility(() => false)
+    store.setVisibility(null)
+    expect(geometry.index!.array).toEqual(saved)
+    expect(store.join([a], 1)).toEqual(a.entries)
+    expect(batch().geometry).toBe(geometry)
+    store.release('b')
+    expect(store.join([c], 1)).toEqual(c.entries)
+    expect(batch().geometry.index!.array).toEqual(new Uint32Array([1, 2, 3, 4, 5, 6]))
+  } finally {
+    warn.mockRestore()
+  }
+})
+
+test('failed release compaction keeps the surviving draw and retries on the next change', () => {
+  const { store, candidate, batch } = fixture()
+  const a = candidate('a'),
+    b = candidate('b')
+  store.join([a, b], 1)
+  store.release('a')
+  store.forgetReleased('a')
+  const geometry = batch().geometry
+  const warn = spyOn(console, 'warn').mockImplementation(() => {})
+  try {
+    failAllocation('Uint32Array', 0, () => store.flushReleases())
+    expect(batch().geometry).toBe(geometry)
+    expect(geometry.index!.array).toEqual(new Uint32Array([0, 0, 0, 4, 5, 6]))
+    store.release('b')
+    expect(store.join([b], 1)).toEqual(b.entries)
+    expect(batch().geometry.index!.array).toEqual(new Uint32Array([1, 2, 3]))
+  } finally {
+    warn.mockRestore()
+  }
+})
+
+test('budget admits fitting meshes and spills a whole grouped source across materials', () => {
+  const { store, candidate, batch, root } = fixture(192)
+  const a = candidate('a'),
+    b = candidate('b'),
+    grouped = candidate('grouped')
+  const group = grouped.entries[0]!
+  grouped.entries.push({
+    ...group,
+    material: new MeshBasicMaterial(),
+    geometry: triangles(4),
+    partIndex: 1,
+  })
+  const warn = spyOn(console, 'warn').mockImplementation(() => {})
+  try {
+    const joined = store.join([a, grouped, b], 1)
+    for (const e of joined) e.mesh.visible = false
+    expect(joined).toEqual([...a.entries, ...b.entries])
+    expect(group.mesh.visible).toBe(true)
+    expect(b.entries[0]!.mesh.visible).toBe(false)
+    expect(root.children).toHaveLength(1)
+    expect(batch().instanceCount).toBe(2)
+    expect(warn.mock.calls.some(([, d]) => d.reason === 'budget' && d.requestedBytes === 252)).toBe(
+      true,
+    )
+    expect(store.stats()).toMatchObject({ nodes: 2, instances: 2 })
+  } finally {
+    warn.mockRestore()
+  }
+})
+
+test('repeated paint and size changes compact idle vertices and stay within the old-plus-new byte cap', () => {
+  const { store, candidate, batch, material } = fixture(400)
+  const paint = new MeshBasicMaterial()
+  const a = candidate('a'),
+    b = candidate('b')
+  store.join([a, b, candidate('idle')], 1)
+  store.release('idle')
+  for (let i = 0; i < 20; i++) {
+    store.release('a')
+    const entry = a.entries[0]!
+    entry.material = i % 2 ? material : paint
+    entry.geometry = triangles(i % 2 ? 2 : 1)
+    expect(store.join([a], 1)).toEqual(a.entries)
+    if (i % 2) {
+      expect(batch().geometry.getAttribute('position').count).toBe(10)
+      expect(batch().geometry.index!.count).toBe(9)
+      expect([...batch().geometry.index!.array].sort()).toEqual([1, 2, 3, 4, 5, 6, 7, 8, 9])
+    }
+    expect(store.stats().instances).toBe(2)
+  }
+  // Old geometry + cache = 192 bytes; replacement for four triangles =
+  // 252 bytes. The replacement alone fits, but their 444-byte peak spills.
+  const c = candidate('overflow')
+  const warn = spyOn(console, 'warn').mockImplementation(() => {})
+  try {
+    expect(store.join([c], 1)).toEqual([])
+    expect(warn.mock.calls[0]?.[1]).toMatchObject({
+      requestedBytes: 444,
+      limit: 400,
+      liveSlices: 2,
+    })
+    expect(c.entries[0]!.mesh.visible).toBe(true)
+  } finally {
+    warn.mockRestore()
+  }
+})
+
+test('compacts idle storage first when it would otherwise force a budget spill', () => {
+  const { store, candidate, batch } = fixture(300)
+  store.join(
+    ['a', 'b', 'c'].map((id) => candidate(id)),
+    1,
+  )
+  store.release('b')
+  store.release('c')
+  const d = candidate('d', 2)
+  expect(store.join([d], 1)).toEqual(d.entries)
+  expect(batch().geometry.index!.array).toEqual(new Uint32Array([1, 2, 3, 4, 5, 6, 7, 8, 9]))
+  expect(store.stats()).toMatchObject({ instances: 2, nodes: 2, overflowRebuilds: 2 })
+})
+
+test('a later material allocation failure discards staged edits to the same grouped mesh', () => {
+  const { store, candidate, batch } = fixture()
+  const a = candidate('a'),
+    b = candidate('b')
+  store.join([a, b], 1)
+  store.release('a')
+  const entry = a.entries[0]!
+  entry.matrixInLevel.makeTranslation(7, 0, 0)
+  a.entries.push({ ...entry, material: new MeshBasicMaterial(), partIndex: 1 })
+  const geometry = batch().geometry,
+    positions = geometry.getAttribute('position').array.slice()
+  const stats = store.stats()
+  const warn = spyOn(console, 'warn').mockImplementation(() => {})
+  try {
+    failAllocation('Float32Array', 1, () => expect(store.join([a], 1)).toEqual([]))
+    expect(geometry.getAttribute('position').array).toEqual(positions)
+    expect(geometry.index!.array).toEqual(new Uint32Array([0, 0, 0, 4, 5, 6]))
+    expect(store.stats()).toEqual(stats)
+    expect(entry.mesh.visible).toBe(true)
+    expect(store.join([a], 1)).toEqual(a.entries)
+    expect(geometry.getAttribute('position').getX(1)).toBe(7)
+  } finally {
+    warn.mockRestore()
+  }
+})

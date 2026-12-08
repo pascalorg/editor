@@ -10,7 +10,7 @@ import {
   PerspectiveCamera,
   Vector3,
 } from 'three'
-import { RoomLighting, type RoomSceneInput } from './rooms'
+import { ROOM_HEADER_STRIDE, RoomLighting, type RoomSceneInput } from './rooms'
 
 const material = new MeshBasicMaterial()
 
@@ -170,7 +170,14 @@ describe('room lighting', () => {
     const rooms = new RoomLighting()
     rooms.build({ ...input, zones: input.zones.map((zone) => ({ ...zone, group: 'open' })) })
     const data = () => (rooms as unknown as { data: Float32Array }).data
-    const header = (room: number) => [data()[room * 3 * 4 + 1]!, data()[room * 3 * 4 + 2]!]
+    const header = (room: number) => [
+      data()[room * ROOM_HEADER_STRIDE * 4 + 1]!,
+      data()[room * ROOM_HEADER_STRIDE * 4 + 2]!,
+    ]
+    const bounceRgb = (room: number) => {
+      const o = (room * ROOM_HEADER_STRIDE + 3) * 4
+      return [data()[o]!, data()[o + 1]!, data()[o + 2]!]
+    }
     expect(header(0)).toEqual(header(1))
     const lampRadiance = (room: number) => {
       const [start, count] = header(room)
@@ -182,9 +189,47 @@ describe('room lighting', () => {
       return sum
     }
     expect(lampRadiance(0)).toBeGreaterThan(0)
+    // Open-plan rooms share the same physically normalized split-flux lamp bounce (bounded <= 0.22).
+    expect(bounceRgb(0)).toEqual(bounceRgb(1))
+    expect(bounceRgb(0)[0]!).toBeGreaterThan(0.01)
+    expect(bounceRgb(0)[0]!).toBeLessThan(0.25)
     rooms.setLampStates(() => false)
     expect(lampRadiance(0)).toBe(0)
     expect(lampRadiance(1)).toBe(0)
+    // Strictly zero indirect bounce when all lamps are switched off.
+    expect(bounceRgb(0)).toEqual([0, 0, 0])
+    expect(bounceRgb(1)).toEqual([0, 0, 0])
+  })
+
+  test('heroShadowLamp selects overhead ceiling lamps (>= 2m) and ignores low floor lamps or off lamps', () => {
+    const input = twoRooms()
+    input.lamps = [
+      {
+        position: new Vector3(5.2, 1.4, 2), // low floor lamp right next to camera
+        color: new Color(1, 0.85, 0.65),
+        intensity: 30,
+        range: 6,
+        itemId: 'floor-lamp',
+        on: true,
+      },
+      {
+        position: new Vector3(6.5, 2.35, 2), // true overhead ceiling lamp
+        color: new Color(1, 0.9, 0.78),
+        intensity: 10,
+        range: 9,
+        itemId: 'ceiling-lamp',
+        on: true,
+      },
+    ]
+    const rooms = new RoomLighting()
+    rooms.build(input)
+    const cam = new Vector3(5.0, 1.6, 2)
+    const hero = rooms.heroShadowLamp(1, cam)
+    expect(hero).not.toBeNull()
+    expect(hero!.position.y).toBeCloseTo(2.35)
+    expect(hero!.floorY).toBe(0)
+    rooms.setLampStates(() => false)
+    expect(rooms.heroShadowLamp(1, cam)).toBeNull()
   })
 
   test('a camera in a hidden level is outdoors', () => {
@@ -306,6 +351,98 @@ describe('room lighting', () => {
     expect(rooms.roomAt(new Vector3(150, 1, 100))).toBe(0)
     expect(rooms.roomAt(new Vector3(0.05, 1, 100))).toBe(0)
     expect(rooms.roomAt(new Vector3(-2, 1, 100))).toBe(-1)
+  })
+
+  test('a completely sealed blind room has skyVisibility 0, stays invariant between midday and blue hour, and defaults its lamps on', () => {
+    const walls = [
+      box(4.2, 2.7, 0.1, 2, 1.35, -0.05),
+      box(4.2, 2.7, 0.1, 2, 1.35, 4.05),
+      box(0.1, 2.7, 4.2, -0.05, 1.35, 2),
+      box(0.1, 2.7, 4.2, 4.05, 1.35, 2),
+    ].map((object) => ({ object, levelIndex: 0 }))
+    const rooms = new RoomLighting()
+    rooms.build({
+      bounds: new Box3(new Vector3(0, 0, 0), new Vector3(4, 2.7, 4)),
+      levels: [{ y: 0, building: 0 }],
+      zones: [{ id: 'vault', levelIndex: 0, polygon: square(0, 0, 4) }],
+      covers: [{ object: box(4.2, 0.2, 4.2, 2, 2.8, 2), kind: 'ceiling' }],
+      walls,
+      openings: [],
+      lamps: [
+        {
+          position: new Vector3(2, 2.3, 2),
+          color: new Color(1, 0.85, 0.65),
+          intensity: 10,
+          range: 6,
+          itemId: 'vault_lamp:0',
+          on: true,
+        },
+      ],
+      virtualLampsOn: false,
+    })
+
+    // Header h2.w stores skyVisibility === 0 for a blind room.
+    expect(rooms.rooms[0]!.enclosed).toBe(true)
+    expect(rooms.rooms[0]!.skyVisibility).toBe(0)
+    const data = (rooms as unknown as { data: Float32Array }).data
+    expect(data[2 * 4 + 3]).toBe(0)
+
+    // Midday vs Blue Hour sky must produce IDENTICAL meter() and roomIlluminant() in the blind room.
+    rooms.updateSky(
+      () => new Color(1.0, 1.0, 1.0),
+      new Vector3(0, 1, 0),
+      new Color(1, 0.98, 0.94),
+      3.4,
+    )
+    expect(rooms.rooms[0]!.dayE).toBe(0)
+    expect(rooms.isRoomDark(0)).toBe(true)
+    expect(rooms.darkRoomLampKeys().has('vault_lamp:0')).toBe(true)
+
+    const middayMeter = rooms.meter(0, 2.5)
+    const middayIllum = rooms.roomIlluminant(0, new Color(3.0, 2.9, 2.7), 2.5)!
+
+    rooms.updateSky(
+      () => new Color(0.05, 0.1, 0.4),
+      new Vector3(0, -0.1, 1).normalize(),
+      new Color(0.2, 0.35, 0.9),
+      0.08,
+    )
+    const blueMeter = rooms.meter(0, 0.12)
+    const blueIllum = rooms.roomIlluminant(0, new Color(0.15, 0.25, 0.95), 0.12)!
+
+    expect(blueMeter).toBeCloseTo(middayMeter, 6)
+    expect(blueIllum.r).toBeCloseTo(middayIllum.r, 6)
+    expect(blueIllum.g).toBeCloseTo(middayIllum.g, 6)
+    expect(blueIllum.b).toBeCloseTo(middayIllum.b, 6)
+  })
+
+  test('a windowed room keeps non-zero skyVisibility and responds to midday vs blue hour', () => {
+    const rooms = new RoomLighting()
+    rooms.build(twoRooms())
+    // West room (0) has an exterior window; East room (1) has no exterior windows of its own.
+    expect(rooms.rooms[0]!.skyVisibility).toBeGreaterThan(0.2)
+    expect(rooms.rooms[0]!.skyVisibility).toBeLessThanOrEqual(1)
+    expect(rooms.rooms[1]!.skyVisibility).toBe(0)
+
+    rooms.updateSky(
+      () => new Color(1, 1, 1),
+      new Vector3(-1, 0.5, 0).normalize(),
+      new Color(1, 1, 1),
+      3.4,
+    )
+    expect(rooms.isRoomDark(0)).toBe(false)
+    expect(rooms.isRoomDark(1)).toBe(true)
+    expect(rooms.darkRoomLampKeys().has('lamp')).toBe(true)
+
+    const westMidday = rooms.meter(0, 2.5)
+    rooms.updateSky(
+      () => new Color(0.05, 0.1, 0.4),
+      new Vector3(-1, -0.1, 0).normalize(),
+      new Color(0.2, 0.35, 0.9),
+      0.08,
+    )
+    const westBlue = rooms.meter(0, 0.12)
+    expect(westMidday).toBeGreaterThan(westBlue * 3)
   })
 })
 

@@ -18,10 +18,14 @@ import {
   ZoneNode,
 } from '@pascal-app/core'
 import * as viewerExports from '@pascal-app/viewer'
-import { notifyUserEditCommitted, SCENE_LAYER, useViewer } from '@pascal-app/viewer'
+import {
+  notifyUserEditCommitted,
+  SCENE_LAYER,
+  setSurfaceRaycastLayers,
+  useViewer,
+} from '@pascal-app/viewer'
 import {
   BackSide,
-  type BatchedMesh,
   BoxGeometry,
   Color,
   Group,
@@ -29,6 +33,9 @@ import {
   Matrix4,
   Mesh,
   MeshBasicMaterial,
+  MeshStandardMaterial,
+  Raycaster,
+  Vector3,
 } from 'three'
 import {
   combinePaintPreviews,
@@ -175,7 +182,9 @@ function candidate(id: string) {
 }
 
 function batches(root: Group) {
-  return root.children.filter((child) => child.name === 'item-batch') as BatchedMesh[]
+  return root.children.filter((child) => child.name === 'item-batch') as (Mesh & {
+    instanceCount: number
+  })[]
 }
 
 test('collects the ceiling root mesh, pruning hosted items and the grid even when opaque', () => {
@@ -241,13 +250,9 @@ test.each(['ceiling', 'slab', 'item'])(
     useLiveTransforms.getState().clear(`${kind}_0`)
     settle()
     expect(meshes[0]!.layers.isEnabled(SCENE_LAYER)).toBe(false)
-    const matrix = new Matrix4()
-    const batch = batches(root)[0]!
-    const translations = []
-    for (let i = 0; i < batch.instanceCount; i++) {
-      if (batch.getMatrixAt(i, matrix)) translations.push(matrix.elements[12])
-    }
-    expect(translations).toContain(5)
+    const bounds = batches(root)[0]!.geometry.boundingBox!
+    expect(bounds.max.x).toBe(5.5)
+    expect(bounds.max.z).toBe(2.5)
   },
 )
 
@@ -329,6 +334,15 @@ test.each(['mode', 'selected-level', 'revealing'])(
     expect(meshes.every((mesh) => !mesh.layers.isEnabled(SCENE_LAYER))).toBe(true)
   },
 )
+
+test('walkthrough keeps the hovered source available for the first-person outline pass', () => {
+  const { meshes } = setup('item')
+  settle()
+  useViewer.setState({ walkthroughMode: true, hoveredId: 'item_1' })
+  expect(collectTintedNodes(new Set(['item_1']))).toEqual(new Set(['item_1']))
+  frame()
+  expect(meshes[1]!.layers.isEnabled(SCENE_LAYER)).toBe(true)
+})
 
 test('external selection releases sources for outline masks and reoffers after clearing', () => {
   const { meshes } = setup()
@@ -472,6 +486,36 @@ test('items retain loading, animation, transparency, hidden-hitbox and dirty-rej
   itemClipRegistry.delete('item_0')
 })
 
+test('emissive draws span authored parts while picks keep their slot and part ancestry', () => {
+  const { root, meshes } = setup('item', 1)
+  const host = meshes[0]!
+  host.material.visible = false
+  const glow = new MeshStandardMaterial({ emissive: 0xffaa44 })
+  const geometry = new BoxGeometry()
+  const sources = Array.from({ length: 219 }, (_, index) => {
+    const part = new Group()
+    part.userData.pascal = { part: 'fixture-' + index }
+    const mesh = new Mesh(geometry, glow)
+    mesh.userData.slotId = 'lights'
+    part.position.x = index * 2
+    host.add(part)
+    part.add(mesh)
+    return mesh
+  })
+  settle()
+  expect(batches(root)).toHaveLength(1)
+  expect(batches(root)[0]!.instanceCount).toBe(sources.length)
+  expect(sources.every((mesh) => !mesh.layers.isEnabled(SCENE_LAYER))).toBe(true)
+  const ray = new Raycaster(new Vector3(12, 0, 3), new Vector3(0, 0, -1))
+  setSurfaceRaycastLayers(ray.layers)
+  const hit = ray.intersectObjects(sources, false)[0]!
+  expect(hit.object.userData.slotId).toBe('lights')
+  expect(hit.object.parent!.userData.pascal.part).toBe('fixture-6')
+  releaseFromBatch('item_0')
+  expect(sources.every((mesh) => mesh.layers.isEnabled(SCENE_LAYER))).toBe(true)
+  expect(batches(root)[0]!.visible).toBe(false)
+})
+
 test.each(['door', 'window'])(
   '%s retains host tint/override and active-animation exclusions',
   (kind) => {
@@ -553,24 +597,19 @@ test('same-size surface rebuild replaces its reserved slot without growing used 
     1,
   )
   const batch = batches(root)[0]!
-  const records = (
-    store as unknown as { batches: Map<string, { used: { vertices: number; indices: number } }> }
-  ).batches
-  const used = { ...records.values().next().value!.used }
-  const range = { ...batch.getGeometryRangeAt(0)! }
-  const replace = spyOn(batch, 'setGeometryAt')
+  const geometry = batch.geometry
+  const indices = geometry.index!.array.slice()
   const bytes = store.stats().geometryBytesCopied
   store.release('slab_0')
   meshes[0]!.geometry = new BoxGeometry(2, 1, 1)
   store.join([candidate('slab_0')], 1)
   expect(batches(root)[0]).toBe(batch)
-  expect(replace).toHaveBeenCalledTimes(1)
-  expect(records.values().next().value!.used).toEqual(used)
-  expect(batch.getGeometryRangeAt(0)).toEqual(range)
+  expect(batch.geometry).toBe(geometry)
+  expect(geometry.index!.array).toEqual(indices)
+  expect(geometry.boundingBox!.max.x).toBe(1)
   expect(store.stats().overflowRebuilds).toBe(0)
   expect(store.stats().geometryReplacements).toBe(1)
   expect(store.stats().geometryBytesCopied).toBeGreaterThan(bytes)
-  replace.mockRestore()
 })
 
 test('surface slot overflow rebuilds once from live reservations, reclaiming released allocations', () => {
@@ -581,24 +620,26 @@ test('surface slot overflow rebuilds once from live reservations, reclaiming rel
     meshes.map((_, i) => candidate(`slab_${i}`)),
     1,
   )
-  const old = batches(root)[0]!
+  const old = batches(root)[0]!.geometry
+  const dispose = spyOn(old, 'dispose')
   for (let i = 0; i < 11; i++) store.release(`slab_${i}`)
   meshes[0]!.geometry = new BoxGeometry(2, 1, 1, 12, 12, 12)
   store.join([candidate('slab_0')], 1)
   const batch = batches(root)[0]!
-  expect(batch).not.toBe(old)
+  expect(batch.geometry).not.toBe(old)
+  expect(dispose).toHaveBeenCalledTimes(1)
   expect(store.stats().overflowRebuilds).toBe(1)
   const liveVertices =
-    Math.max(36, Math.ceil(meshes[0]!.geometry.attributes.position!.count * 1.25)) + 36
-  expect(batch.geometry.attributes.position!.count).toBe(liveVertices * 2)
+    meshes[0]!.geometry.attributes.position!.count + meshes[11]!.geometry.attributes.position!.count
+  expect(batch.geometry.attributes.position!.count).toBe(liveVertices + 1)
   expect(batch.instanceCount).toBe(2)
 })
 
-test('N releases in a frame delete once per instance and publish stats once', () => {
+test('N releases in a frame hide each slice once and publish stats once', () => {
   const { root, meshes } = setup('slab', 20)
   settle()
   const batch = batches(root)[0]!
-  const deletion = spyOn(batch, 'deleteInstance')
+  const hideSlice = spyOn(batch.geometry.index!, 'addUpdateRange')
   const publish = spyOn(viewerExports, 'publishPerfBatchStats')
   const flush = spyOn(NodeBatchStore.prototype, 'flushReleases')
   useLiveTransforms.getState().set('slab_0', { position: [1, 0, 0], rotation: 0 })
@@ -610,11 +651,11 @@ test('N releases in a frame delete once per instance and publish stats once', ()
   useScene.getState().dirtyNodes.clear()
   frame()
   expect(flush).toHaveBeenCalledTimes(1)
-  expect(deletion).toHaveBeenCalledTimes(15)
+  expect(hideSlice).toHaveBeenCalledTimes(15)
   expect(batch.instanceCount).toBe(5)
   expect(publish).toHaveBeenCalledTimes(1)
   expect(publish.mock.calls[0]![0].instances).toBe(5)
-  deletion.mockRestore()
+  hideSlice.mockRestore()
   publish.mockRestore()
   flush.mockRestore()
 })
@@ -1033,26 +1074,69 @@ test('two families in one material batch retain only the selected family without
   settle()
   const batch = batches(root)[0]!
   expect(batches(root)).toHaveLength(1)
-  expect([0, 1, 2, 3].map((id) => batch.getVisibleAt(id))).toEqual([true, true, true, true])
+  const visibleSlices = () =>
+    [0, 1, 2, 3].map((id) =>
+      batch.geometry.index!.array.subarray(id * 36, (id + 1) * 36).some((i) => i !== 0),
+    )
+  expect(visibleSlices()).toEqual([true, true, true, true])
   const geometry = batch.geometry
   useViewer.getState().setXrayFamily('items')
-  expect([0, 1, 2, 3].map((id) => batch.getVisibleAt(id))).toEqual([true, true, false, false])
-  const writes = spyOn(batch, 'setVisibleAt')
+  expect(visibleSlices()).toEqual([true, true, false, false])
+  const writes = spyOn(batch.geometry.index!, 'addUpdateRange')
   frame()
   frame()
   expect(writes).not.toHaveBeenCalled()
   writes.mockRestore()
   expect(batches(root)[0]).toBe(batch)
   expect(batch.geometry).toBe(geometry)
-  expect([0, 1, 2, 3].map((id) => batch.getVisibleAt(id))).toEqual([true, true, false, false])
+  expect(visibleSlices()).toEqual([true, true, false, false])
   useViewer.getState().setWalkthroughMode(true)
   frame()
-  expect([0, 1, 2, 3].map((id) => batch.getVisibleAt(id))).toEqual([true, true, true, true])
+  expect(visibleSlices()).toEqual([true, true, true, true])
   useViewer.getState().setWalkthroughMode(false)
   useViewer.getState().setXrayFamily(null)
   frame()
   expect(batches(root)[0]).toBe(batch)
-  expect([0, 1, 2, 3].map((id) => batch.getVisibleAt(id))).toEqual([true, true, true, true])
+  expect(visibleSlices()).toEqual([true, true, true, true])
+})
+
+test('batched containers keep per-object culling and draw sorting disabled across multi-camera WebGPU passes', () => {
+  const { root } = setup('slab', 4)
+  settle()
+  const batch = batches(root)[0]!
+  expect(batch.constructor).toBe(Mesh)
+  expect(batch.frustumCulled).toBe(true)
+  expect(batch.geometry.groups).toHaveLength(0)
+})
+
+test('deleting over 40% of a bucket compacts once and keeps the remaining indices drawable', () => {
+  const { root, meshes } = setup('slab', 5)
+  const store = new NodeBatchStore(() => root)
+  stores.push(store)
+  store.join(
+    meshes.map((_, i) => candidate(`slab_${i}`)),
+    1,
+  )
+  const batch = batches(root)[0]!
+  const original = batch.geometry
+  const indices = original.index!.count
+  for (let i = 0; i < 2; i++) {
+    store.release(`slab_${i}`)
+    store.forgetReleased(`slab_${i}`)
+  }
+  store.flushReleases()
+  expect(batch.geometry).toBe(original)
+  store.release('slab_2')
+  store.forgetReleased('slab_2')
+  store.flushReleases()
+  expect(original).not.toBe(batch.geometry)
+  expect(batch.geometry.index!.count).toBe((indices * 2) / 5)
+  expect(
+    batch.geometry.index!.array.every(
+      (i) => i > 0 && i < batch.geometry.getAttribute('position').count,
+    ),
+  ).toBe(true)
+  expect(store.stats()).toMatchObject({ instances: 2, merged: 1, overflowRebuilds: 1 })
 })
 
 test('a shelf paint preview releases the batched target until it is restored', () => {
@@ -1093,7 +1177,10 @@ test('a node hidden for a move preview stays out of the batch until its restore'
   const batch = batches(root)[0]!
   const restore = hideNodeForPreview('pipe-fitting_0')
   expect(meshes[0]!.visible).toBe(false)
-  expect(batch.getVisibleAt(0)).toBe(false)
+  const index = batch.geometry.index!.array
+  const count = meshes[0]!.geometry.index!.count
+  expect(index.subarray(0, count).every((vertex) => vertex === 0)).toBe(true)
+  expect(index.subarray(count).every((vertex) => vertex > 0)).toBe(true)
   settle()
   expect(meshes[0]!.layers.isEnabled(SCENE_LAYER)).toBe(true)
   restore()

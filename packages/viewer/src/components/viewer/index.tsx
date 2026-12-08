@@ -35,6 +35,7 @@ import { ensureKtx2Support, ktx2Loader } from '../../lib/ktx2-loader'
 import {
   type ColorPreset,
   clearMaterialTexturePendingWork,
+  configureMaterialAnisotropy,
   type RenderShading,
 } from '../../lib/materials'
 import { perfPendingWork, scenePendingWork } from '../../lib/perf-pending-work'
@@ -402,6 +403,7 @@ const SHADOWS = {
 
 /** Before the first frame, so the post-processing builds once at the device's tier. */
 function onRendererReady(renderer: THREE.WebGPURenderer, backend: 'webgpu' | 'webgl') {
+  configureMaterialAnisotropy(renderer.getMaxAnisotropy())
   const signals = readDeviceSignals(backend, (renderer as any).backend?.device)
   useViewer
     .getState()

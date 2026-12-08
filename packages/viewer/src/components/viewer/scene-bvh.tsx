@@ -98,6 +98,10 @@ const isMesh = (object: unknown): object is Mesh =>
 
 export const isSceneBvhExcluded = (object: Mesh) => object.userData.excludeFromBvh === true
 
+export function isAcceleratedRaycast(raycast: Mesh['raycast']): boolean {
+  return raycast === acceleratedRaycast
+}
+
 const hasBvhCompatibleGeometry = (geometry?: BufferGeometry | null) => {
   if (!geometry) return false
 
