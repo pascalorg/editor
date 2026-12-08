@@ -595,6 +595,7 @@ export { LevelSystem } from './systems/level/level-system'
 export {
   EXPLODED_GAP,
   getLevelPresentationY,
+  levelVisibilityKey,
   presentLevelsForCapture,
   snapLevelsToTruePositions,
 } from './systems/level/level-utils'

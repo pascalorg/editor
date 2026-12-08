@@ -5,6 +5,7 @@ import {
   If,
   normalWorld,
   positionWorld,
+  renderGroup,
   roughness,
   uniform,
   vec3,
@@ -15,7 +16,7 @@ import { daylightRooms } from './rooms'
 type N = any
 
 /** Window spill only: receivers darker than this albedo are lit as if they had it (decal-style). */
-const spillAlbedoFloor = uniform(0.35)
+const spillAlbedoFloor = uniform(0.35).setGroup(renderGroup)
 
 /**
  * The daylight look's scene-pass lighting hooks:

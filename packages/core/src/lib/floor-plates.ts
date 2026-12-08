@@ -46,7 +46,6 @@ export type FloorPlatePreviewCache = {
       ceilingRef: AnyNode | null
       facePolygon: Polygon['outer']
       faceHoles: Polygon['holes']
-      clear: Polygon
     }
   >
 }

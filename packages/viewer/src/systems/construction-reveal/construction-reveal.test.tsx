@@ -23,11 +23,21 @@ import {
   useScene,
 } from '@pascal-app/core'
 import { act, create } from '@react-three/test-renderer'
-import { BoxGeometry, Group, Matrix4, Mesh, MeshBasicMaterial, Object3D } from 'three'
+import {
+  BoxGeometry,
+  DirectionalLight,
+  Group,
+  Matrix4,
+  Mesh,
+  MeshBasicMaterial,
+  Object3D,
+  type Scene,
+} from 'three'
 import { z } from 'zod'
 import { NodeRenderer } from '../../components/renderers/node-renderer'
 import { DustPool } from '../../lib/construction-dust'
-import { OVERLAY_LAYER, scenePassLayers } from '../../lib/layers'
+import { LayerPassIndex } from '../../lib/layer-pass'
+import { OVERLAY_LAYER, scenePassLayers, ZONE_LAYER } from '../../lib/layers'
 import { commitEditCandidates } from '../../lib/reveal-candidates'
 import { hasRevealPose } from '../../lib/reveal-pose'
 import {
@@ -41,6 +51,7 @@ import {
   revealTimingAt,
 } from '../../lib/reveal-schedule'
 import { revealWipeLevelOf } from '../../lib/reveal-wipe'
+import { renderWithSceneMatrices } from '../../lib/scene-matrices'
 import useViewer from '../../store/use-viewer'
 import { subscribeRoomGeometryInvalidations } from '../geometry/geometry-rebuild-notifications'
 import { GeometrySystem } from '../geometry/geometry-system'
@@ -1917,6 +1928,68 @@ describe('a deletion plays the creation backwards', () => {
     await remove([walls[1]!.id], null)
     await frame()
     expect(pictures()).toHaveLength(1)
+  })
+
+  test('a deletion ghost does not keep redrawing cached shadows during or after its animation', async () => {
+    const collectMeshes = (object: Object3D) => {
+      const found: Mesh[] = []
+      object.traverse((child) => {
+        if ((child as Mesh).isMesh) found.push(child as Mesh)
+      })
+      return found
+    }
+    const { walls } = await builtWalls(2)
+    for (const wall of walls) {
+      for (const mesh of collectMeshes(root(wall.id)!)) mesh.castShadow = true
+    }
+    const scene = renderer.scene.instance as unknown as Scene
+    const sun = new DirectionalLight(0xffffff, 1)
+    sun.castShadow = true
+    sun.shadow.autoUpdate = false
+    sun.position.set(10, 20, 10)
+    scene.add(sun, sun.target)
+    const index = new LayerPassIndex(scene, [OVERLAY_LAYER, ZONE_LAYER])
+    const drawShadow = () =>
+      renderWithSceneMatrices(scene, () => {
+        const drew = sun.shadow.needsUpdate
+        sun.shadow.needsUpdate = false
+        return drew
+      })
+    try {
+      drawShadow()
+      expect(drawShadow()).toBe(false)
+
+      await act(async () => driver?.stop())
+      start({ deletes: () => true })
+      await remove([walls[0]!.id], null)
+
+      // Removing the live shadow-casting wall invalidates the shadow map once.
+      expect(drawShadow()).toBe(true)
+      expect(pictures()).toHaveLength(1)
+
+      // Animating the deletion ghost redraws no shadow pass; removing it at
+      // completion may relayout the scene once, never once per frame.
+      let extraRedraws = 0
+      let animatedFrames = 0
+      while (pictures().length > 0 && animatedFrames < 200) {
+        await frame(20)
+        animatedFrames++
+        if (drawShadow()) extraRedraws++
+      }
+      expect(pictures()).toHaveLength(0)
+      expect(animatedFrames).toBeGreaterThan(2)
+      if (drawShadow()) extraRedraws++
+      expect(extraRedraws).toBeLessThanOrEqual(1)
+      expect(drawShadow()).toBe(false)
+
+      // A late real caster change still triggers an immediate shadow redraw.
+      root(walls[1]!.id)!.position.x += 1
+      expect(drawShadow()).toBe(true)
+      expect(drawShadow()).toBe(false)
+    } finally {
+      index.dispose()
+      scene.remove(sun, sun.target)
+    }
   })
 
   test('an undo plays its own reverse and leaves no second picture', async () => {

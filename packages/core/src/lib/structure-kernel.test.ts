@@ -14,6 +14,8 @@ import {
   WallNode,
   ZoneNode,
 } from '../schema'
+import type { FloorPlatePreviewCache } from './floor-plates'
+import { withFloorRoomFacesCacheBypassed } from './floor-room-faces'
 import { clearLevelFootprintCaches } from './level-footprints'
 import { area, containsPoint } from './polygon-boolean'
 import * as slabPolygon from './slab-polygon'
@@ -95,6 +97,73 @@ function assertIdempotent(nodes: SceneNodes) {
 }
 
 describe('structure kernel', () => {
+  test('retaining a room after a neighbour changes its miter uses the current clear floor', () => {
+    const raw = fixture()
+    raw.wall_divider = WallNode.parse({
+      id: 'wall_divider',
+      parentId: levelId,
+      start: [4, 0],
+      end: [4, 4],
+      thickness: 0.2,
+    })
+    ;(raw[levelId] as LevelNode).children.push('wall_divider')
+    for (const node of Object.values(raw)) {
+      if (node.type === 'wall') raw[node.id] = { ...node, height: 1 }
+    }
+    for (const [id, start, end] of [
+      ['wall_neighbour', [0, 0], [-3, 0]],
+      ['wall_remote_link', [8, 4], [11, 4]],
+      ['wall_remote', [11, 4], [14, 4]],
+    ] as const) {
+      raw[id] = WallNode.parse({ id, parentId: levelId, start, end, thickness: 0.4 })
+      ;(raw[levelId] as LevelNode).children.push(id)
+    }
+    let nodes = run(raw).nodes
+    const zone = zones(nodes).find((room) => room.seed![0] < 4)!
+    nodes = run({ ...nodes, [zone.id]: { ...zone, floor: { elevation: 0.4 } } }).nodes
+    expect(plates(nodes)).toHaveLength(2)
+    const originalCeiling = ceilings(nodes).find((ceiling) => ceiling.zoneId === zone.id)!
+    const cache: FloorPlatePreviewCache = { polygons: new Map() }
+    const examinedWallIds = new Set(
+      Object.values(nodes)
+        .filter((node) => node.type === 'wall')
+        .map((node) => node.id),
+    )
+    const commit = (id: string, end: [number, number]) => {
+      const previousNodes = nodes
+      const changed = { ...nodes, [id]: { ...(nodes[id] as WallNode), end } }
+      const result = reconcileLevelStructure({
+        levelId,
+        nodes: changed,
+        previousNodes,
+        examinedWallIds,
+        floorPreviewCache: cache,
+        mintId: (kind) => `${kind}_unexpected`,
+      })
+      const cold = withFloorRoomFacesCacheBypassed(() => run(structuredClone(changed)))
+      nodes = apply(changed, result.patches)
+      return { result, cold }
+    }
+
+    // A fills the retained-room cache; B changes only a neighbour, so the room's
+    // reference face and ceiling stay fixed while its clear floor changes.
+    const a = commit('wall_remote', [14, 5])
+    expect(a.result.metrics.retainedRooms).toBe(2)
+    const b = commit('wall_neighbour', [3, 1])
+    expect(b.result.metrics.recomputedRooms).toBe(2)
+    expect(b.result.snapshot.rooms.find((room) => room.zoneId === zone.id)!.clear).not.toEqual(
+      a.result.snapshot.rooms.find((room) => room.zoneId === zone.id)!.clear,
+    )
+    expect(b.result.snapshot).toEqual(b.cold.snapshot)
+    expect(nodes[originalCeiling.id]).toBe(originalCeiling)
+
+    // C can retain the room relative to B, but must not reuse A's clear floor.
+    const c = commit('wall_remote', [14, 6])
+    expect(c.result.metrics.retainedRooms).toBe(2)
+    expect(plates(nodes)).toEqual(plates(c.cold.nodes))
+    expect(c.result.snapshot).toEqual(c.cold.snapshot)
+  })
+
   test('close creates a room, clear ceiling and parent links; deterministic and idempotent', () => {
     const nodes = fixture()
     const bytes = JSON.stringify(nodes)
