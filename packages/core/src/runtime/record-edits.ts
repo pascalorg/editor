@@ -121,9 +121,6 @@ export function editRecord<T>(base: Record<string, T>): Record<string, T> {
   versions.set(result, version)
   return result
 }
-export function recordBase(record: object): object | undefined {
-  return bases.get(record)
-}
 
 export function recordEdits(
   record: object,
