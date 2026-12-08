@@ -607,6 +607,14 @@ export function getCoveringSlabUndersideAt(
   return lowestCoveringUndersideAt(context, x, z)
 }
 
+/** Opaque identity token for the level's covering-slab and footprint-plane context. */
+export function getCoveringSlabContextToken(
+  levelId: string,
+  nodes: Record<AnyNodeId, AnyNode>,
+): object | null {
+  return resolveCoveringSlabContext(levelId, nodes)
+}
+
 /**
  * Top plane for a plane-bound wall on `levelId`, in level-local Y:
  * `min(stored storey height, lowest covering-slab underside over the wall's
@@ -762,6 +770,14 @@ export function ceilingClampBounds(
   return (polygon, wallTop) => clampBound(context, polygon, wallTop)
 }
 
+function isDeeplyFrozenRing(polygon: ReadonlyArray<[number, number]>): boolean {
+  if (!Object.isFrozen(polygon)) return false
+  for (let i = 0; i < polygon.length; i += 1) {
+    if (!Object.isFrozen(polygon[i])) return false
+  }
+  return true
+}
+
 function clampBound(
   context: CoveringSlabContext,
   polygon: ReadonlyArray<[number, number]>,
@@ -777,7 +793,7 @@ function clampBound(
     : context.planeHeight
   if (wallTop !== undefined) bound = Math.max(bound, wallTop)
   if (polygon.length > 0 && context.slabs.length > 0) {
-    const frozen = Object.isFrozen(polygon)
+    const frozen = isDeeplyFrozenRing(polygon)
     let minUnderside: number | undefined
     if (frozen) {
       minUnderside = clampUndersideCache.get(context)?.get(polygon)

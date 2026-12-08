@@ -1,6 +1,6 @@
 import type { SeparatorNode, WallNode } from '../schema'
 import { getCachedLevelMiters } from '../systems/wall/level-miter-cache'
-import { getClampedWallCurveOffset } from '../systems/wall/wall-curve'
+import { getClampedWallCurveOffset, isCurvedWall } from '../systems/wall/wall-curve'
 import { getWallPlanFootprint, type WallMiterData } from '../systems/wall/wall-footprint'
 import { containsPoint, type Ring } from './polygon-boolean'
 import {
@@ -10,6 +10,7 @@ import {
   pointFromTuple,
   polygonArea,
   TEE_REACH,
+  WALL_JUNCTION_TOLERANCE,
 } from './room-graph'
 
 export type BoundaryNode = WallNode | SeparatorNode
@@ -586,7 +587,12 @@ export class RoomTopologyIndex<TRoom extends IndexedRoom> {
       return false
     }
     // Fast exact crossing check for straight 2-point walls before falling back to curved sampling.
-    if (leftPoints.length === 2 && rightPoints.length === 2) {
+    if (
+      leftPoints.length === 2 &&
+      rightPoints.length === 2 &&
+      !isCurvedWall(left) &&
+      !isCurvedWall(right)
+    ) {
       const p = leftPoints[0]!
       const rx = leftPoints[1]![0] - p[0]
       const ry = leftPoints[1]![1] - p[1]
@@ -601,7 +607,7 @@ export class RoomTopologyIndex<TRoom extends IndexedRoom> {
       if (v < 0 || v > 1) return false
       const leftLen = Math.hypot(rx, ry)
       const rightLen = Math.hypot(ux, uy)
-      const margin = this.options.junctionTolerance
+      const margin = WALL_JUNCTION_TOLERANCE
       const along = t * leftLen
       const otherAlong = v * rightLen
       return (

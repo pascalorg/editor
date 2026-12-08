@@ -9,7 +9,12 @@ import type {
   WallNode,
   WindowNode,
 } from '../schema'
-import { getLevelAbove, getLevelElevations, getWallTop } from '../services/storey'
+import {
+  getCoveringSlabContextToken,
+  getLevelAbove,
+  getLevelElevations,
+  getWallTop,
+} from '../services/storey'
 import type { WallSlabSupport, WallSlabSupportSegment } from '../systems/slab/slab-support'
 import { getCachedLevelMiters } from '../systems/wall/level-miter-cache'
 import {
@@ -45,7 +50,8 @@ type CachedRoomWallEntry = {
   children: readonly (AnyNode | undefined)[]
   frame: readonly [number, number, number]
   base: number
-  topContextKey: string
+  levelHeight: number | undefined
+  coveringContext: object | null
   plan: Point[]
   topElevation: number
   supportElevation: number
@@ -297,7 +303,7 @@ export function roomWallInputs(
   const prevWallEntries = immutable ? cached?.wallEntries : undefined
   const nextWallEntries = immutable ? new Map<string, CachedRoomWallEntry>() : undefined
 
-  let topContextKey = ''
+  let coveringContext: object | null = null
   let wallBounds: WallBoundsEntry[] | null = null
   let slabBounds: SlabBoundsEntry[] | null = null
   const planByWallId = immutable ? new Map<string, Point[]>() : null
@@ -314,31 +320,8 @@ export function roomWallInputs(
   }
 
   if (immutable) {
-    const sites = queryNodes(nodes, { type: 'site' })
+    coveringContext = getCoveringSlabContextToken(levelId, nodes as Record<AnyNodeId, AnyNode>)
     const levelSlabs = queryNodes<SlabNode>(nodes, { type: 'slab', parentId: levelId })
-    const aboveNodes = above?.id
-      ? queryNodes(nodes, {
-          type: ['wall', 'slab', 'zone', 'ceiling', 'separator'],
-          parentId: above.id,
-        })
-      : []
-    const aboveElevation = above?.id ? elevations.get(above.id) : undefined
-    const keyParts: (string | number | undefined)[] = [
-      level.height,
-      level.level,
-      elevation?.baseY,
-      elevation?.height,
-      aboveElevation?.baseY,
-      aboveElevation?.height,
-      dependencyRevision(building),
-      dependencyRevision(above ?? undefined),
-    ]
-    for (let i = 0; i < sites.length; i++) keyParts.push(dependencyRevision(sites[i]))
-    for (let i = 0; i < levelSlabs.length; i++) {
-      if (levelSlabs[i]!.plateRole === 'base') keyParts.push(dependencyRevision(levelSlabs[i]))
-    }
-    for (let i = 0; i < aboveNodes.length; i++) keyParts.push(dependencyRevision(aboveNodes[i]))
-    topContextKey = keyParts.join(',')
 
     wallBounds = new Array<WallBoundsEntry>(walls.length)
     for (let i = 0; i < walls.length; i++) {
@@ -444,7 +427,8 @@ export function roomWallInputs(
       prev.frame[1] === z! &&
       prev.frame[2] === yaw &&
       prev.base === base &&
-      prev.topContextKey === topContextKey &&
+      prev.levelHeight === level.height &&
+      prev.coveringContext === coveringContext &&
       prev.hasOpenings === hasOpenings &&
       prev.supportElevation === support.elevation &&
       prev.supportBaseElevation === support.baseElevation &&
@@ -490,7 +474,8 @@ export function roomWallInputs(
     const topElevation =
       prev &&
       prev.wall === wall &&
-      prev.topContextKey === topContextKey &&
+      prev.levelHeight === level.height &&
+      prev.coveringContext === coveringContext &&
       prev.supportElevation === support.elevation
         ? prev.topElevation
         : getWallTop(wall, levelId, nodes as Record<AnyNodeId, AnyNode>, support.elevation, 0)
@@ -652,7 +637,8 @@ export function roomWallInputs(
         children: childNodes!,
         frame,
         base,
-        topContextKey,
+        levelHeight: level.height,
+        coveringContext,
         plan,
         topElevation,
         supportElevation: support.elevation,

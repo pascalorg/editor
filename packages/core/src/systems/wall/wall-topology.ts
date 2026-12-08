@@ -238,7 +238,7 @@ function nearestWallProjection(
   for (let i = 0; i < walls.length; i++) {
     const wall = walls[i]!
     if (ignoreWallIds.has(wall.id)) continue
-    const curvePad = Math.abs(wall.curveOffset ?? 0) + radius
+    const curvePad = Math.abs(wall.curveOffset ?? 0) + radius + 1e-9
     const minX = (wall.start[0] < wall.end[0] ? wall.start[0] : wall.end[0]) - curvePad
     if (px < minX) continue
     const maxX = (wall.start[0] > wall.end[0] ? wall.start[0] : wall.end[0]) + curvePad
@@ -1288,6 +1288,32 @@ export function planJoinOpenWallEnd(
   return straight
 }
 
+function isFrozenRingTupleArray(ring: ReadonlyArray<readonly [number, number]>): boolean {
+  if (!Object.isFrozen(ring)) return false
+  for (let i = 0; i < ring.length; i += 1) {
+    if (!Object.isFrozen(ring[i])) return false
+  }
+  return true
+}
+
+function isFrozenIndexedNode(node: AnyNode): boolean {
+  if (!Object.isFrozen(node)) return false
+  if (node.type === 'wall' || node.type === 'separator') {
+    return Object.isFrozen(node.start) && Object.isFrozen(node.end)
+  }
+  if (node.type === 'slab' || node.type === 'zone' || node.type === 'ceiling') {
+    if (!isFrozenRingTupleArray(node.polygon)) return false
+    if (node.holes) {
+      if (!Object.isFrozen(node.holes)) return false
+      for (let i = 0; i < node.holes.length; i += 1) {
+        if (!isFrozenRingTupleArray(node.holes[i]!)) return false
+      }
+    }
+    if (node.type === 'slab' && node.zoneIds && !Object.isFrozen(node.zoneIds)) return false
+  }
+  return true
+}
+
 function indexReadonlyNodes(
   nodes: Readonly<Record<string, AnyNode>>,
 ): Readonly<Record<string, AnyNode>> {
@@ -1299,11 +1325,13 @@ function indexReadonlyNodes(
   const byParentType = new Map<string, AnyNode[]>()
   const order = new Map<string, number>()
   let idx = 0
+  let allFrozen = true
   for (const id in nodes) {
     const node = nodes[id]
     if (!node) continue
     indexed[id] = node
     all.push(node)
+    if (allFrozen && !isFrozenIndexedNode(node)) allFrozen = false
     order.set(node.id, idx++)
     const tList = byType.get(node.type)
     if (tList) tList.push(node)
@@ -1335,7 +1363,7 @@ function indexReadonlyNodes(
       return source.filter((node) => matchesNodePredicate(node, where, kinds))
     },
     (id) => order.get(id),
-    { immutable: true },
+    allFrozen ? { immutable: true } : undefined,
   )
   return indexed
 }

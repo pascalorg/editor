@@ -167,6 +167,24 @@ function polygonKey(polygon: Polygon): string {
   return out
 }
 
+function isFrozenRing(ring: Ring): boolean {
+  if (!Object.isFrozen(ring)) return false
+  for (let i = 0; i < ring.length; i += 1) {
+    if (!Object.isFrozen(ring[i])) return false
+  }
+  return true
+}
+
+function isFrozenPolygonGeometry(outer: Ring, holes?: readonly Ring[]): boolean {
+  if (!isFrozenRing(outer)) return false
+  if (!holes || holes.length === 0) return true
+  if (!Object.isFrozen(holes)) return false
+  for (let i = 0; i < holes.length; i += 1) {
+    if (!isFrozenRing(holes[i]!)) return false
+  }
+  return true
+}
+
 const GEOMETRY_CACHE_LIMIT = 512
 const clearPolygonCache = new Map<string, Polygon>()
 const ceilingSurfaceCache = new Map<string, Polygon[]>()
@@ -184,15 +202,17 @@ function cachedClearPolygon(
     footprints.push(fp)
     key += `#${ringKey(fp)}`
   }
+  if (!footprints.length) return polygon
   const hit = clearPolygonCache.get(key)
   if (hit) {
     clearPolygonCache.delete(key)
     clearPolygonCache.set(key, hit)
     return hit
   }
-  const clear = (footprints.length ? difference(polygon, union(footprints)) : [polygon]).sort(
-    (a, b) => area([b]) - area([a]),
-  )[0] ?? { outer: [], holes: [] }
+  const clear = difference(polygon, union(footprints)).sort((a, b) => area([b]) - area([a]))[0] ?? {
+    outer: [],
+    holes: [],
+  }
   clearPolygonCache.set(key, clear)
   if (clearPolygonCache.size > GEOMETRY_CACHE_LIMIT) {
     clearPolygonCache.delete(clearPolygonCache.keys().next().value!)
@@ -254,17 +274,20 @@ const frozenZoneFaceIouCache = new WeakMap<ZoneNode, Map<string, number>>()
 function cachedZoneFaceIou(
   zone: ZoneNode,
   zonePoly: Polygon,
-  face: { key: string; polygon: Polygon; box: BBox; area: number },
+  face: { key: string; polygon: Polygon; box: BBox; area: number; exactKey?: string },
   zoneBox: BBox,
   zoneArea: number,
   immutable: boolean,
 ): number {
   if (!boxesOverlap(zoneBox, face.box)) return 0
   if (polygonsEqual(zonePoly, face.polygon)) return zoneArea > 0 ? 1 : 0
-  if (immutable && Object.isFrozen(zone) && Object.isFrozen(zone.polygon)) {
-    const faceCacheKey = face.polygon.holes.length
-      ? `${face.key}|${polygonKey(face.polygon)}`
-      : face.key
+  if (immutable && Object.isFrozen(zone) && isFrozenPolygonGeometry(zone.polygon, zone.holes)) {
+    // Key by exact face geometry (outer + holes), not face.key which rounds vertices to 1 mm.
+    let faceCacheKey = face.exactKey
+    if (faceCacheKey === undefined) {
+      faceCacheKey = polygonKey(face.polygon)
+      face.exactKey = faceCacheKey
+    }
     let byFace = frozenZoneFaceIouCache.get(zone)
     const hit = byFace?.get(faceCacheKey)
     if (hit !== undefined) return hit
@@ -973,7 +996,11 @@ function planLevelStructure({
     const clearArea = face.clearArea
     const coversFace = (ceiling: CeilingNode) => {
       if (!(clearArea > 0) || !boxesOverlap(ceilingBox(ceiling), clearBox)) return false
-      if (immutableRecord && Object.isFrozen(ceiling) && Object.isFrozen(ceiling.polygon)) {
+      if (
+        immutableRecord &&
+        Object.isFrozen(ceiling) &&
+        isFrozenPolygonGeometry(ceiling.polygon, ceiling.holes)
+      ) {
         let byClear = ceilingClearOverlapCache.get(ceiling)
         let overlap = byClear?.get(clear)
         if (overlap === undefined) {

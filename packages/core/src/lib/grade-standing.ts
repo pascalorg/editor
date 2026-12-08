@@ -132,10 +132,7 @@ function boxesOverlapPad(a: Box2, b: Box2, pad: number): boolean {
 /** Quantisation margin matching polygon-boolean's 1e-4 rounding with headroom. */
 const BBOX_QUANTISE_PAD = 1e-3
 
-const floorSlabsMemo = new WeakMap<
-  object,
-  { version: number | undefined; levels: Map<string, SlabNode[]> }
->()
+const floorSlabsMemo = new WeakMap<object, { version: number; levels: Map<string, SlabNode[]> }>()
 const floorSlabsByLevel = new Map<
   string,
   { slabs: SlabNode[]; rooms: ZoneNode[]; floors: SlabNode[] }
@@ -227,13 +224,16 @@ function sameNodeRefs<T>(a: readonly T[], b: readonly T[]): boolean {
  */
 function floorSlabsOf(nodes: Record<AnyNodeId, AnyNode>, level: LevelNode): SlabNode[] {
   const version = nodeRecordVersion(nodes)
-  let entry = floorSlabsMemo.get(nodes)
-  if (!entry || entry.version !== version) {
-    entry = { version, levels: new Map() }
-    floorSlabsMemo.set(nodes, entry)
+  let entry: { version: number; levels: Map<string, SlabNode[]> } | undefined
+  if (version !== undefined) {
+    entry = floorSlabsMemo.get(nodes)
+    if (!entry || entry.version !== version) {
+      entry = { version, levels: new Map() }
+      floorSlabsMemo.set(nodes, entry)
+    }
+    const hit = entry.levels.get(level.id)
+    if (hit) return hit
   }
-  const hit = entry.levels.get(level.id)
-  if (hit) return hit
 
   const slabs: SlabNode[] = []
   const rooms: ZoneNode[] = []
@@ -250,7 +250,7 @@ function floorSlabsOf(nodes: Record<AnyNodeId, AnyNode>, level: LevelNode): Slab
   if (cacheable) {
     const prev = floorSlabsByLevel.get(level.id)
     if (prev && sameNodeRefs(prev.slabs, slabs) && sameNodeRefs(prev.rooms, rooms)) {
-      entry.levels.set(level.id, prev.floors)
+      entry?.levels.set(level.id, prev.floors)
       return prev.floors
     }
   }
@@ -299,7 +299,7 @@ function floorSlabsOf(nodes: Record<AnyNodeId, AnyNode>, level: LevelNode): Slab
       floorSlabsByLevel.delete(floorSlabsByLevel.keys().next().value!)
     }
   }
-  entry.levels.set(level.id, floors)
+  entry?.levels.set(level.id, floors)
   return floors
 }
 
@@ -311,7 +311,7 @@ const DOOR_SIDE_REACH = 0.1
 
 const gradeElevationsMemo = new WeakMap<
   object,
-  { version: number | undefined; levels: Map<string, Map<string, number>> }
+  { version: number; levels: Map<string, Map<string, number>> }
 >()
 
 /**
@@ -327,6 +327,10 @@ export function slabGradeElevation(
   slab: SlabNode,
 ): number {
   const version = nodeRecordVersion(nodes)
+  if (version === undefined) {
+    const walkOuts = sunkenFloorsOpeningOut(nodes, level)
+    return walkOuts.get(slab.id) ?? slab.elevation
+  }
   let entry = gradeElevationsMemo.get(nodes)
   if (!entry || entry.version !== version) {
     entry = { version, levels: new Map() }

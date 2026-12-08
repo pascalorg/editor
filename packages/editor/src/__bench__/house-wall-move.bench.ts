@@ -24,6 +24,8 @@ import {
   ColumnNode,
   calculateLevelMiters,
   DoorNode,
+  editRecord,
+  extractRooms,
   findOpenWallEnds,
   floorRoomFaces,
   getPlannedLinkedWallUpdates,
@@ -47,10 +49,12 @@ import {
   type RevealLayout,
   RoofNode,
   RoofSegmentNode,
+  reconcileLevelStructure,
   reconcileSceneStructure,
   resolveMovedWallSupportSlabPatch,
   roomSideFaces,
   roomWallInputs,
+  SceneDocument,
   SiteNode,
   SlabNode,
   scopeSlabPolygonContext,
@@ -1065,6 +1069,7 @@ function captureDerivedOutputs(
     spans: ReturnType<typeof floorRoomFaces>[number]['spans']
   }> = []
   const openEnds: Array<{ levelId: string; ends: ReturnType<typeof findOpenWallEnds> }> = []
+  const openEndsPlain: Array<{ levelId: string; ends: ReturnType<typeof analyseOpenWallEnds> }> = []
   const daylightWalls: Array<{
     levelId: string
     id: string
@@ -1297,6 +1302,10 @@ function captureDerivedOutputs(
       levelId: level.id,
       ends: findOpenWallEnds(nodes, level.id),
     })
+    openEndsPlain.push({
+      levelId: level.id,
+      ends: analyseOpenWallEnds(level.id, [...levelWalls, ...levelOpenings]),
+    })
 
     for (const w of roomWallInputs(nodes, level.id).sort((a, b) => a.id.localeCompare(b.id))) {
       daylightWalls.push({
@@ -1320,6 +1329,269 @@ function captureDerivedOutputs(
     standing: levelGradeStanding(nodes, l.id),
   }))
 
+  // Open-end probes: (1) detached target wall on ground level (near-miss & gap), and
+  // (2) tilted plain-fallback loop where bodyReach crosses a 1m grid boundary.
+  const targetWall = nodes[fixture.targetWallId]
+  const detachedProbes: Array<{
+    gap: number
+    openEnds: ReturnType<typeof findOpenWallEnds>
+    roomIds: string[]
+  }> = []
+  if (targetWall?.type === 'wall') {
+    const dx = targetWall.end[0] - targetWall.start[0]
+    const dz = targetWall.end[1] - targetWall.start[1]
+    const len = Math.hypot(dx, dz)
+    if (len > 0.3) {
+      for (const gap of [0.06, 0.15]) {
+        const shrink = (len - gap) / len
+        const draft = editRecord(nodes as Record<string, AnyNode>)
+        draft[targetWall.id] = WallNode.parse({
+          ...targetWall,
+          end: [targetWall.start[0] + dx * shrink, targetWall.start[1] + dz * shrink],
+        })
+        const groundWalls = Object.values(draft).filter(
+          (n): n is WallNode => n.type === 'wall' && n.parentId === fixture.groundLevelId,
+        )
+        detachedProbes.push({
+          gap,
+          openEnds: findOpenWallEnds(draft, fixture.groundLevelId),
+          roomIds: extractRooms(groundWalls)
+            .map((r) => r.id)
+            .sort(),
+        })
+      }
+    }
+  }
+  const plainBodyReachWalls = [
+    WallNode.parse({
+      id: 'wall_probe_1',
+      parentId: 'level_probe',
+      start: [0, 0.99],
+      end: [3, 3.99],
+      thickness: 0.12,
+    }),
+    WallNode.parse({
+      id: 'wall_probe_2',
+      parentId: 'level_probe',
+      start: [3, 3.99],
+      end: [-0.5, 7.49],
+      thickness: 0.12,
+    }),
+    WallNode.parse({
+      id: 'wall_probe_3',
+      parentId: 'level_probe',
+      start: [0, 6.99],
+      end: [-3, 3.99],
+      thickness: 0.12,
+    }),
+    WallNode.parse({
+      id: 'wall_probe_4',
+      parentId: 'level_probe',
+      start: [-3, 3.99],
+      end: [0, 1.089],
+      thickness: 0.12,
+    }),
+    WallNode.parse({
+      id: 'wall_probe_5',
+      parentId: 'level_probe',
+      start: [0.08, 6.91],
+      end: [-2.79, 4.04],
+      thickness: 0.4,
+    }),
+  ]
+  const openEndProbes = {
+    detachedTarget: detachedProbes,
+    plainBodyReach: {
+      roomIds: extractRooms(plainBodyReachWalls).map((r) => r.id),
+      openEnds: findOpenWallEnds(
+        Object.fromEntries(plainBodyReachWalls.map((w) => [w.id, w])),
+        'level_probe',
+      ),
+    },
+  }
+
+  // Zone adoption probes: (1) adopting hand-drawn zones on the real ground level, and
+  // (2) sub-millimetre divider shift sharing the same 1 mm rounded face.key on frozen document nodes.
+  const groundAutoZones = Object.values(nodes)
+    .filter(
+      (n): n is ZoneNode =>
+        n.type === 'zone' &&
+        n.parentId === fixture.groundLevelId &&
+        n.autoFromWalls === true &&
+        n.spaceRole === 'room' &&
+        n.polygon.length >= 3,
+    )
+    .sort((a, b) => a.id.localeCompare(b.id))
+  let sceneZoneAdoption: {
+    events: ReturnType<typeof reconcileLevelStructure>['events']
+    rooms: Array<{
+      zoneId: string
+      polygon: Array<[number, number]>
+      holes: Array<Array<[number, number]>>
+    }>
+  } | null = null
+  if (groundAutoZones.length > 0) {
+    const sampleZone = groundAutoZones[0]!
+    let cx = 0
+    let cz = 0
+    for (const [px, pz] of sampleZone.polygon) {
+      cx += px
+      cz += pz
+    }
+    cx /= sampleZone.polygon.length
+    cz /= sampleZone.polygon.length
+    const insetPolygon = sampleZone.polygon.map(([px, pz]): [number, number] => [
+      cx + (px - cx) * 0.9,
+      cz + (pz - cz) * 0.9,
+    ])
+    const handZone = ZoneNode.parse({
+      id: 'zone_bench_hand_adopt',
+      parentId: fixture.groundLevelId,
+      name: 'Hand Adopted',
+      autoFromWalls: false,
+      polygon: insetPolygon,
+    })
+    const draft = editRecord(nodes as Record<string, AnyNode>)
+    delete draft[sampleZone.id]
+    draft[handZone.id] = handZone
+    const groundLevel = nodes[fixture.groundLevelId as AnyNodeId] as LevelNode
+    draft[groundLevel.id] = {
+      ...groundLevel,
+      children: groundLevel.children.filter((id) => id !== sampleZone.id).concat(handZone.id),
+    } as LevelNode
+    let mintCounter = 0
+    const adopted = reconcileLevelStructure({
+      levelId: fixture.groundLevelId,
+      nodes: draft,
+      mintId: (kind) => `${kind}_adopt_${++mintCounter}`,
+    })
+    sceneZoneAdoption = {
+      events: adopted.events,
+      rooms: adopted.snapshot.rooms
+        .map((r) => ({ zoneId: r.zoneId, polygon: r.polygon, holes: r.holes }))
+        .sort((a, b) => a.zoneId.localeCompare(b.zoneId)),
+    }
+  }
+
+  const probeLevelId = 'level_adopt_probe' as LevelNode['id']
+  const probeWalls = [
+    WallNode.parse({
+      id: 'wall_ap_s',
+      parentId: probeLevelId,
+      start: [0, 0],
+      end: [4, 0],
+      thickness: 0.1,
+    }),
+    WallNode.parse({
+      id: 'wall_ap_e',
+      parentId: probeLevelId,
+      start: [4, 0],
+      end: [4, 4],
+      thickness: 0.1,
+    }),
+    WallNode.parse({
+      id: 'wall_ap_n',
+      parentId: probeLevelId,
+      start: [4, 4],
+      end: [0, 4],
+      thickness: 0.1,
+    }),
+    WallNode.parse({
+      id: 'wall_ap_w',
+      parentId: probeLevelId,
+      start: [0, 4],
+      end: [0, 0],
+      thickness: 0.1,
+    }),
+    WallNode.parse({
+      id: 'wall_ap_d',
+      parentId: probeLevelId,
+      start: [2.0004, 0],
+      end: [2.0004, 4],
+      thickness: 0.1,
+    }),
+  ]
+  const probeAutoZone = ZoneNode.parse({
+    id: 'zone_ap_auto',
+    parentId: probeLevelId,
+    name: 'Split Auto',
+    spaceRole: 'room',
+    autoFromWalls: true,
+    polygon: [
+      [0, 0],
+      [4, 0],
+      [4, 4],
+      [0, 4],
+    ],
+  })
+  const probeHandZone = ZoneNode.parse({
+    id: 'zone_ap_hand',
+    parentId: probeLevelId,
+    name: 'Split Hand',
+    autoFromWalls: false,
+    polygon: [
+      [0.1, 0.1],
+      [3.9, 0.1],
+      [3.9, 3.9],
+      [0.1, 3.9],
+    ],
+  })
+  const runSubMmProbe = (probeZone: ZoneNode) => {
+    const pLevel = LevelNode.parse({
+      id: probeLevelId,
+      children: [...probeWalls.map((w) => w.id), probeZone.id],
+    })
+    const pDoc = new SceneDocument({
+      familyVersions: useScene.document.retainedView().familyVersions,
+      nodes: Object.fromEntries([pLevel, ...probeWalls, probeZone].map((n) => [n.id, n])) as Record<
+        AnyNodeId,
+        AnyNode
+      >,
+      rootNodeIds: [probeLevelId],
+      collections: {},
+      materials: {},
+      installedPlugins: [],
+    })
+    const pBaseNodes = pDoc.retainedView().nodes
+    let pMint = 0
+    const pFirst = reconcileLevelStructure({
+      levelId: probeLevelId,
+      nodes: pBaseNodes,
+      mintId: (kind) => `${kind}_ap1_${++pMint}`,
+    })
+    const pShiftedNodes = editRecord(pBaseNodes as Record<string, AnyNode>)
+    pShiftedNodes.wall_ap_d = WallNode.parse({
+      ...probeWalls[4]!,
+      start: [1.9996, 0],
+      end: [1.9996, 4],
+    })
+    pMint = 0
+    const pSecond = reconcileLevelStructure({
+      levelId: probeLevelId,
+      nodes: pShiftedNodes,
+      mintId: (kind) => `${kind}_ap2_${++pMint}`,
+    })
+    return {
+      first: {
+        events: pFirst.events,
+        rooms: pFirst.snapshot.rooms
+          .map((r) => ({ zoneId: r.zoneId, polygon: r.polygon }))
+          .sort((a, b) => a.zoneId.localeCompare(b.zoneId)),
+      },
+      second: {
+        events: pSecond.events,
+        rooms: pSecond.snapshot.rooms
+          .map((r) => ({ zoneId: r.zoneId, polygon: r.polygon }))
+          .sort((a, b) => a.zoneId.localeCompare(b.zoneId)),
+      },
+    }
+  }
+  const zoneAdoption = {
+    groundLevel: sceneZoneAdoption,
+    subMillimetreAutoIou: runSubMmProbe(probeAutoZone),
+    subMillimetreHandAdopt: runSubMmProbe(probeHandZone),
+  }
+
   return {
     spaces,
     zones,
@@ -1337,6 +1609,9 @@ function captureDerivedOutputs(
     roomRecords,
     roomFaces,
     openEnds,
+    openEndsPlain,
+    openEndProbes,
+    zoneAdoption,
     daylightWalls,
     openingFaces,
     windowPoses,
@@ -1422,6 +1697,20 @@ async function main() {
   const scenePath = argValue('--scene')
   const dumpPath = argValue('--dump')
   const verifyPath = argValue('--verify')
+  if (dumpPath || verifyPath) {
+    let state = 0x9e3779b9
+    const nextByte = () => {
+      state ^= state << 13
+      state ^= state >>> 17
+      state ^= state << 5
+      return state & 0xff
+    }
+    crypto.getRandomValues = (<T extends ArrayBufferView>(array: T): T => {
+      const view = new Uint8Array(array.buffer, array.byteOffset, array.byteLength)
+      for (let i = 0; i < view.length; i += 1) view[i] = nextByte()
+      return array
+    }) as typeof crypto.getRandomValues
+  }
   const repeats = Number(argValue('--repeats') ?? 7)
   const warmup = Number(argValue('--warmup') ?? 2)
 

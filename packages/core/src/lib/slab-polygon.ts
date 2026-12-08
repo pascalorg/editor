@@ -190,17 +190,29 @@ function slabRenderObjId(node: object): number {
   return id
 }
 
+function isDeeplyFrozenRing(polygon: ReadonlyArray<readonly [number, number]>): boolean {
+  if (!Object.isFrozen(polygon)) return false
+  for (let i = 0; i < polygon.length; i += 1) {
+    if (!Object.isFrozen(polygon[i])) return false
+  }
+  return true
+}
+
 function getCachedPreparedPolygonKey(
   slabNode: SlabNode,
   context: PreparedSlabPolygonContext,
 ): string | null {
-  if (!Object.isFrozen(slabNode)) return null
+  if (!Object.isFrozen(slabNode) || !isDeeplyFrozenRing(slabNode.polygon)) return null
   const { wallCandidates, siblingEntries, siblingBreakTolerance } = context
   for (let i = 0; i < wallCandidates.length; i += 1) {
-    if (!Object.isFrozen(wallCandidates[i]!.wall)) return null
+    const wall = wallCandidates[i]!.wall
+    if (!Object.isFrozen(wall) || !Object.isFrozen(wall.start) || !Object.isFrozen(wall.end)) {
+      return null
+    }
   }
   for (let i = 0; i < siblingEntries.length; i += 1) {
-    if (!Object.isFrozen(siblingEntries[i]!.slab)) return null
+    const sibling = siblingEntries[i]!.slab
+    if (!Object.isFrozen(sibling) || !isDeeplyFrozenRing(sibling.polygon)) return null
   }
   let key = `${slabRenderObjId(slabNode)}|${siblingBreakTolerance}|`
   for (let i = 0; i < wallCandidates.length; i += 1) {
@@ -232,7 +244,7 @@ export function getRenderableSlabPolygon(
     if (hit) {
       renderableSlabPolygonCache.delete(cacheKey)
       renderableSlabPolygonCache.set(cacheKey, hit)
-      return hit
+      return hit.map(([x, z]) => [x, z] as [number, number])
     }
   }
 
@@ -247,7 +259,10 @@ export function getRenderableSlabPolygon(
     : offsetPolygonPerEdge(polygon, subSpans)
 
   if (cacheKey !== null) {
-    renderableSlabPolygonCache.set(cacheKey, result)
+    renderableSlabPolygonCache.set(
+      cacheKey,
+      result.map(([x, z]) => [x, z] as [number, number]),
+    )
     if (renderableSlabPolygonCache.size > RENDERABLE_SLAB_POLYGON_CACHE_LIMIT) {
       const oldest = renderableSlabPolygonCache.keys().next().value
       if (oldest !== undefined) renderableSlabPolygonCache.delete(oldest)
@@ -471,7 +486,8 @@ const frozenPolygonBoundsCache = new WeakMap<object, Bounds>()
 const frozenPolygonEdgeBoundsCache = new WeakMap<object, Bounds[]>()
 
 function polygonBounds(polygon: Array<[number, number]>): Bounds {
-  if (Object.isFrozen(polygon)) {
+  const frozen = isDeeplyFrozenRing(polygon)
+  if (frozen) {
     const cached = frozenPolygonBoundsCache.get(polygon)
     if (cached) return cached
   }
@@ -487,12 +503,13 @@ function polygonBounds(polygon: Array<[number, number]>): Bounds {
     if (pt[1] > maxZ) maxZ = pt[1]
   }
   const bounds: Bounds = [minX, minZ, maxX, maxZ]
-  if (Object.isFrozen(polygon)) frozenPolygonBoundsCache.set(polygon, bounds)
+  if (frozen) frozenPolygonBoundsCache.set(polygon, bounds)
   return bounds
 }
 
 function polygonEdgeBounds(polygon: Array<[number, number]>): Bounds[] {
-  if (Object.isFrozen(polygon)) {
+  const frozen = isDeeplyFrozenRing(polygon)
+  if (frozen) {
     const cached = frozenPolygonEdgeBoundsCache.get(polygon)
     if (cached) return cached
   }
@@ -508,7 +525,7 @@ function polygonEdgeBounds(polygon: Array<[number, number]>): Bounds[] {
       a[1] > b[1] ? a[1] : b[1],
     ]
   }
-  if (Object.isFrozen(polygon)) frozenPolygonEdgeBoundsCache.set(polygon, edges)
+  if (frozen) frozenPolygonEdgeBoundsCache.set(polygon, edges)
   return edges
 }
 

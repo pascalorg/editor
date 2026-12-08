@@ -926,7 +926,9 @@ function nearMissJunctions(
       }
     return roots
   }
-  const groupSearchRadius = bodyJoints ? 2 * TEE_REACH : WALL_JUNCTION_TOLERANCE
+  // bodyReach accepts along <= reach and lateral <= reach, putting the other end up to
+  // sqrt(2) * reach (+ <=1 mm pointKey rounding) away, so query within 2 * reach.
+  const groupSearchRadius = bodyJoints ? 2 * TEE_REACH : 2 * WALL_JUNCTION_TOLERANCE
   for (const group of ordered) {
     if (group.state !== 'loose') continue
     const wall = byId.get(group.boundaryIds.values().next().value!)!
@@ -941,16 +943,23 @@ function nearMissJunctions(
           if (r > reach) reach = r
         }
       }
-      let distance = Math.hypot(
+      const endpointDistance = Math.hypot(
         candidate.point.x - group.point.x,
         candidate.point.y - group.point.y,
       )
+      let distance = endpointDistance
       for (const id of candidate.boundaryIds) {
         const br = bodyReach(group.point, candidate, byId.get(id)!, reach)
         if (br < distance) distance = br
       }
+      if (
+        bodyJoints &&
+        reach > WALL_JUNCTION_TOLERANCE &&
+        (distance <= reach || endpointDistance <= 2 * WALL_JUNCTION_TOLERANCE)
+      ) {
+        usedBodyJoint = true
+      }
       if (distance <= reach) {
-        if (bodyJoints && reach > WALL_JUNCTION_TOLERANCE) usedBodyJoint = true
         candidates.push({ group: candidate, distance })
       }
     }
@@ -1132,7 +1141,7 @@ export function wallEndJoinCandidate(
     for (let i = 0; i < boundaries.length; i++) {
       const b = boundaries[i]!
       if (b.id === owner.id) continue
-      if (!boxesOverlap(boundaryApproxBox(b), ptBox, WALL_JUNCTION_TOLERANCE)) continue
+      if (!boxesOverlap(boundaryApproxBox(b), ptBox, WALL_JUNCTION_TOLERANCE + 1e-9)) continue
       const s = getSampled(b)
       if (joinsBoundaryInterior(pt, s)) {
         looseCache.set(key, false)
@@ -1150,9 +1159,9 @@ export function wallEndJoinCandidate(
     for (let i = 0; i < boundaries.length; i++) {
       const b = boundaries[i]!
       if (b.id === w.boundary.id) continue
-      if (!boxesOverlap(boundaryApproxBox(b), w.box, 0)) continue
+      if (!boxesOverlap(boundaryApproxBox(b), w.box, 1e-9)) continue
       const other = getSampled(b)
-      if (!boxesOverlap(other.box, w.box, 0)) continue
+      if (!boxesOverlap(other.box, w.box, 1e-9)) continue
       const allCrossings = sampledCrossings(w, other)
       if (allCrossings.length === 0) continue
       if (allCrossings.length > overshootCrossings(w, other, looseEnd).length) {
@@ -1219,8 +1228,12 @@ function boxesOverlap(a: Box, b: Box, margin = 0) {
   )
 }
 
+const COMPONENT_TOUCH_REACH = 2 * TEE_REACH
+
 function sampledBoundariesTouch(left: SampledBoundary, right: SampledBoundary): boolean {
-  const reach = Math.max(WALL_JUNCTION_TOLERANCE, junctionReach(left.boundary, right.boundary))
+  // Multi-wall corners can widen bodyReach up to TEE_REACH (up to sqrt(2)*TEE_REACH from end),
+  // and cornerOf can shift a vertex by TEE_REACH before interior wall splitting (+WALL_JUNCTION_TOLERANCE).
+  const reach = COMPONENT_TOUCH_REACH
   if (!boxesOverlap(left.box, right.box, reach)) return false
   const touchesPolyline = (points: Point2D[], other: Point2D[]) => {
     const endpoints =
@@ -1311,7 +1324,7 @@ export function extractRooms(
   const indexOf = new Map<SampledBoundary, number>()
   for (let i = 0; i < n; i += 1) indexOf.set(sampled[i]!, i)
   const near = spatialIndex(sampled, (item) => item.box)
-  const queryMargin = Math.max(WALL_JUNCTION_TOLERANCE, TEE_REACH) + 0.02
+  const queryMargin = COMPONENT_TOUCH_REACH
   for (let i = 0; i < n; i += 1) {
     const left = sampled[i]!
     for (const right of near(left.box, queryMargin)) {
@@ -1362,7 +1375,7 @@ export function extractRooms(
           const rb = findComp(activeRoots[b]!)
           if (ra === rb) continue
           const boxB = compBoxes[rb]!
-          if (!boxesOverlap(boxA, boxB, 0)) continue
+          if (!boxesOverlap(boxA, boxB, TEE_REACH)) continue
           compParent[rb] = ra
           boxA.minX = Math.min(boxA.minX, boxB.minX)
           boxA.minY = Math.min(boxA.minY, boxB.minY)
@@ -1439,16 +1452,54 @@ function ringBox(ring: readonly [number, number][]): Box {
   return { minX, minY, maxX, maxY }
 }
 
+function ringsExactEqual(a: Ring, b: Ring): boolean {
+  if (a === b) return true
+  if (a.length !== b.length) return false
+  for (let i = 0; i < a.length; i += 1) {
+    if (a[i]![0] !== b[i]![0] || a[i]![1] !== b[i]![1]) return false
+  }
+  return true
+}
+
+function polygonsExactEqual(
+  a: { outer: Ring; holes: Ring[] },
+  b: { outer: Ring; holes: Ring[] },
+): boolean {
+  if (!ringsExactEqual(a.outer, b.outer)) return false
+  if (a.holes.length !== b.holes.length) return false
+  for (let i = 0; i < a.holes.length; i += 1) {
+    if (!ringsExactEqual(a.holes[i]!, b.holes[i]!)) return false
+  }
+  return true
+}
+
+function exactRingKey(ring: Ring): string {
+  let out = ''
+  for (let i = 0; i < ring.length; i += 1) {
+    const pt = ring[i]!
+    out += `${pt[0]},${pt[1]};`
+  }
+  return out
+}
+
+function exactPolygonKey(poly: { outer: Ring; holes: Ring[] }): string {
+  let out = exactRingKey(poly.outer)
+  for (let i = 0; i < poly.holes.length; i += 1) {
+    out += `|${exactRingKey(poly.holes[i]!)}`
+  }
+  return out
+}
+
 const ROOM_OVERLAP_CACHE_LIMIT = 2048
 const roomPairOverlapCache = new Map<string, number>()
 
 function cachedRoomPairOverlap(
-  aSig: string,
-  bSig: string,
+  aKey: string,
+  bKey: string,
   aPoly: { outer: Ring; holes: Ring[] },
   bPoly: { outer: Ring; holes: Ring[] },
 ): number {
-  const key = aSig < bSig ? `${aSig}\0${bSig}` : `${bSig}\0${aSig}`
+  const key = aKey < bKey ? `${aKey}\0${bKey}` : `${bKey}\0${aKey}`
   const hit = roomPairOverlapCache.get(key)
   if (hit !== undefined) return hit
   const value = area(intersection(aPoly, bPoly))
@@ -1497,10 +1548,11 @@ function losesRooms(group: { plain: ExtractedRoom[]; joined: ExtractedRoom[] }) 
       if (area(difference(union(plainOnlyPolys), union(joinedNearPolys))) > 0.01) return true
     }
 
+    const plainExactKeys = new Array<string | undefined>(group.plain.length)
+    const joinedExactKeys = new Array<string | undefined>(group.joined.length)
     for (let j = 0; j < group.joined.length; j += 1) {
       const jPoly = joinedPolys[j]!
       const jBox = joinedBoxes[j]!
-      const jSig = joinedSigs[j]!
       let hits = 0
       for (let i = 0; i < group.plain.length; i += 1) {
         const pBox = plainBoxes[i]!
@@ -1508,9 +1560,23 @@ function losesRooms(group: { plain: ExtractedRoom[]; joined: ExtractedRoom[] }) 
         if (overlapW <= 0) continue
         const overlapH = Math.min(jBox.maxY, pBox.maxY) - Math.max(jBox.minY, pBox.minY)
         if (overlapH <= 0 || overlapW * overlapH <= 0.2) continue
-        const pSig = plainSigs[i]!
-        const overlapArea =
-          jSig === pSig ? plainAreas[i]! : cachedRoomPairOverlap(jSig, pSig, jPoly, plainPolys[i]!)
+        const pPoly = plainPolys[i]!
+        let overlapArea: number
+        if (polygonsExactEqual(jPoly, pPoly)) {
+          overlapArea = plainAreas[i]!
+        } else {
+          let jKey = joinedExactKeys[j]
+          if (jKey === undefined) {
+            jKey = exactPolygonKey(jPoly)
+            joinedExactKeys[j] = jKey
+          }
+          let pKey = plainExactKeys[i]
+          if (pKey === undefined) {
+            pKey = exactPolygonKey(pPoly)
+            plainExactKeys[i] = pKey
+          }
+          overlapArea = cachedRoomPairOverlap(jKey, pKey, jPoly, pPoly)
+        }
         if (overlapArea > 0.2) {
           hits += 1
           if (hits > 1) return true
@@ -2054,7 +2120,8 @@ function extractRoomGraph(
   return {
     rooms,
     bodyJoints: changed,
-    plainJunctions,
+    plainJunctions:
+      diagnostics && changed && !activeJunctions.usedBodyJoint ? undefined : plainJunctions,
     openEnds: diagnostics ? collectOpenEnds() : [],
     collectOpenEnds,
   }

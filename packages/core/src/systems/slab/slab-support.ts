@@ -688,6 +688,25 @@ function immutableObjId(obj: object): number {
   return id
 }
 
+function isDeeplyFrozenRing(ring: ReadonlyArray<readonly [number, number]>): boolean {
+  if (!Object.isFrozen(ring)) return false
+  for (let i = 0; i < ring.length; i++) {
+    if (!Object.isFrozen(ring[i])) return false
+  }
+  return true
+}
+
+function isDeeplyFrozenZoneGeometry(zone: ZoneNode): boolean {
+  if (!Object.isFrozen(zone) || !isDeeplyFrozenRing(zone.polygon)) return false
+  if (zone.holes) {
+    if (!Object.isFrozen(zone.holes)) return false
+    for (let h = 0; h < zone.holes.length; h++) {
+      if (!isDeeplyFrozenRing(zone.holes[h]!)) return false
+    }
+  }
+  return true
+}
+
 function areAllNodesFrozen(
   slabs: readonly SlabNode[],
   levelWalls: readonly WallNode[],
@@ -697,7 +716,10 @@ function areAllNodesFrozen(
   for (let i = 0; i < slabs.length; i++) {
     const slab = slabs[i]!
     if (!Object.isFrozen(slab)) return false
-    if (!immutableRecord && !Object.isFrozen(slab.polygon)) return false
+    if (!immutableRecord) {
+      if (!isDeeplyFrozenSlabGeometry(slab)) return false
+      if (slab.zoneIds && !Object.isFrozen(slab.zoneIds)) return false
+    }
   }
   for (let i = 0; i < levelWalls.length; i++) {
     const wall = levelWalls[i]!
@@ -711,8 +733,7 @@ function areAllNodesFrozen(
       if (slab.boundary === 'auto' && !slab.plateRole && slab.zoneIds?.length) {
         for (let j = 0; j < slab.zoneIds.length; j++) {
           const zone = nodes[slab.zoneIds[j]!]
-          if (zone?.type === 'zone' && (!Object.isFrozen(zone) || !Object.isFrozen(zone.polygon)))
-            return false
+          if (zone?.type === 'zone' && !isDeeplyFrozenZoneGeometry(zone)) return false
         }
       }
     }
@@ -1188,14 +1209,15 @@ export function computeWallSlabSupport(
       areAllNodesFrozen(slabs, levelWalls, nodes) &&
       (!hasBasePlate || (nodes !== undefined && isImmutableNodeRecord(nodes)))
     const levelId = levelWalls[0]?.parentId ?? slabs[0]?.parentId ?? null
-    const levelNode = levelId && nodes ? nodes[levelId] : undefined
+    const wallLevelNode =
+      levelWalls[0]?.parentId && nodes ? nodes[levelWalls[0].parentId] : undefined
     memo = {
       slabs,
       nodes,
       hasBasePlate,
       allFrozen,
       levelId,
-      levelHeight: levelNode?.type === 'level' ? levelNode.height : undefined,
+      levelHeight: wallLevelNode?.type === 'level' ? wallLevelNode.height : undefined,
       baseAt,
       results: new Map(),
     }
@@ -1417,6 +1439,12 @@ function diffMultiPolygonBounds(a: MultiPolygon, b: MultiPolygon): SupportBounds
   }
 }
 
+function multiPolygonRingCount(poly: MultiPolygon): number {
+  let count = poly.length
+  for (let i = 0; i < poly.length; i++) count += poly[i]!.holes.length
+  return count
+}
+
 function ensureMemoSlabEntries(
   memo: SupportMemo,
   slabs: readonly SlabNode[],
@@ -1473,8 +1501,17 @@ function ensureMemoSlabEntries(
         ) {
           changedSlabBounds.push(entry.bounds, prevEntry.bounds)
         } else if (prevEntry.renderedPolygon !== entry.renderedPolygon) {
-          const diff = diffMultiPolygonBounds(prevEntry.renderedPolygon, entry.renderedPolygon)
-          if (diff) changedSlabBounds.push(diff)
+          // If parts or holes were added/removed without touching existing rings, a distant ring
+          // can flip footprintOnWallBody (cap vs terrace), so invalidate the full slab bounds.
+          if (
+            multiPolygonRingCount(prevEntry.renderedPolygon) !==
+            multiPolygonRingCount(entry.renderedPolygon)
+          ) {
+            changedSlabBounds.push(entry.bounds, prevEntry.bounds)
+          } else {
+            const diff = diffMultiPolygonBounds(prevEntry.renderedPolygon, entry.renderedPolygon)
+            if (diff) changedSlabBounds.push(diff)
+          }
         }
       }
       for (const [slabId, prevEntry] of prev.slabById) {

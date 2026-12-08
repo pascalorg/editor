@@ -62,65 +62,110 @@ function overlaps(a: ReturnType<typeof bounds>, b: ReturnType<typeof bounds>) {
   return a.minX < b.maxX && b.minX < a.maxX && a.minY < b.maxY && b.minY < a.maxY
 }
 
-const adoptionFaceMetaCache = new WeakMap<
-  readonly AdoptionFace[],
-  Array<{ box: ReturnType<typeof bounds>; faceArea: number; clearArea: number }>
->()
-
-const frozenZoneFaceFitCache = new WeakMap<
-  AdoptionZone,
-  WeakMap<Polygon, Map<string, ZoneFaceFit | null>>
->()
-
-function adoptionFaceMeta(faces: readonly AdoptionFace[]) {
-  let meta = adoptionFaceMetaCache.get(faces)
-  if (!meta) {
-    meta = faces.map((face) => ({
-      box: bounds([face.polygon.outer]),
-      faceArea: area([face.polygon]),
-      clearArea: face.clear.outer.length >= 3 ? area([face.clear]) : 0,
-    }))
-    adoptionFaceMetaCache.set(faces, meta)
-  }
-  return meta
+type AdoptionFaceMeta = {
+  box: ReturnType<typeof bounds>
+  faceArea: number
+  clearArea: number
+  exactSig?: string
 }
 
-/** Every face the zone overlaps, with its fit numbers, in face order. */
-export function zoneFaceFits(
+const frozenZoneFaceFitCache = new WeakMap<AdoptionZone, Map<string, ZoneFaceFit | null>>()
+
+function isFrozenRing(ring: Ring): boolean {
+  if (!Object.isFrozen(ring)) return false
+  for (let i = 0; i < ring.length; i += 1) {
+    if (!Object.isFrozen(ring[i])) return false
+  }
+  return true
+}
+
+function isDeeplyFrozenZone(zone: AdoptionZone): boolean {
+  if (!Object.isFrozen(zone) || !isFrozenRing(zone.polygon)) return false
+  const holes = zone.holes
+  if (!holes) return true
+  // An empty but mutable holes list can still gain a hole, so it must be frozen too.
+  if (!Object.isFrozen(holes)) return false
+  for (let i = 0; i < holes.length; i += 1) {
+    if (!isFrozenRing(holes[i]!)) return false
+  }
+  return true
+}
+
+function exactRingKey(ring: Ring): string {
+  let out = ''
+  for (let i = 0; i < ring.length; i += 1) {
+    const pt = ring[i]!
+    out += `${pt[0]},${pt[1]};`
+  }
+  return out
+}
+
+function exactPolygonKey(polygon: Polygon): string {
+  if (!polygon.holes.length) return exactRingKey(polygon.outer)
+  let out = exactRingKey(polygon.outer)
+  for (let i = 0; i < polygon.holes.length; i += 1) {
+    out += `|${exactRingKey(polygon.holes[i]!)}`
+  }
+  return out
+}
+
+function exactAdoptionFaceSignature(face: AdoptionFace): string {
+  return `${face.key}\0${exactPolygonKey(face.polygon)}\0${exactPolygonKey(face.clear)}`
+}
+
+function buildAdoptionFaceMeta(faces: readonly AdoptionFace[]): AdoptionFaceMeta[] {
+  return faces.map((face) => ({
+    box: bounds([face.polygon.outer]),
+    faceArea: area([face.polygon]),
+    clearArea: face.clear.outer.length >= 3 ? area([face.clear]) : 0,
+  }))
+}
+
+function zoneFaceFitsWithMeta(
   zone: AdoptionZone,
   faces: readonly AdoptionFace[],
   knownOverlaps?: readonly number[],
+  precomputedMeta?: AdoptionFaceMeta[],
 ): ZoneFaceFit[] {
   const polygon: Polygon = { outer: zone.polygon, holes: zone.holes ?? [] }
   const zoneArea = area([polygon])
   if (!(zoneArea > EPSILON)) return []
   const box = bounds([zone.polygon])
-  const meta = adoptionFaceMeta(faces)
-  const frozenZone = Object.isFrozen(zone) && Object.isFrozen(zone.polygon)
+  const frozenZone = isDeeplyFrozenZone(zone)
   const fits: ZoneFaceFit[] = []
   for (let index = 0; index < faces.length; index++) {
     if (knownOverlaps && !(knownOverlaps[index]! > 0)) continue
     const face = faces[index]!
-    const info = meta[index]!
-    if (!overlaps(box, info.box)) continue
+    const info = precomputedMeta?.[index]
+    const faceBox = info ? info.box : bounds([face.polygon.outer])
+    if (!overlaps(box, faceBox)) continue
     if (frozenZone) {
-      const byClear = frozenZoneFaceFitCache.get(zone)
-      const byKey = byClear?.get(face.clear)
-      const faceSig = face.polygon.holes.length
-        ? `${face.key}|${JSON.stringify(face.polygon.holes)}`
-        : face.key
-      if (byKey?.has(faceSig)) {
-        const hit = byKey.get(faceSig)
+      let byFace = frozenZoneFaceFitCache.get(zone)
+      let faceSig: string
+      if (info) {
+        if (info.exactSig === undefined) {
+          info.exactSig = exactAdoptionFaceSignature(face)
+        }
+        faceSig = info.exactSig
+      } else {
+        faceSig = exactAdoptionFaceSignature(face)
+      }
+      if (byFace?.has(faceSig)) {
+        const hit = byFace.get(faceSig)
         if (hit) fits.push(hit.face === index ? hit : { ...hit, face: index })
         continue
       }
+      const faceArea = info ? info.faceArea : area([face.polygon])
       const overlap = polygonsEqual(polygon, face.polygon)
-        ? info.faceArea
+        ? faceArea
         : area(intersection(polygon, face.polygon))
       let fit: ZoneFaceFit | null = null
       if (overlap > EPSILON) {
-        const faceArea = info.faceArea
-        const clearArea = info.clearArea
+        const clearArea = info
+          ? info.clearArea
+          : face.clear.outer.length >= 3
+            ? area([face.clear])
+            : 0
         const clearOverlap =
           clearArea > EPSILON
             ? polygonsEqual(polygon, face.clear)
@@ -138,27 +183,21 @@ export function zoneFaceFits(
           ),
         }
       }
-      let nextByClear = byClear
-      if (!nextByClear) {
-        nextByClear = new WeakMap()
-        frozenZoneFaceFitCache.set(zone, nextByClear)
+      if (!byFace) {
+        byFace = new Map()
+        frozenZoneFaceFitCache.set(zone, byFace)
       }
-      let nextByKey = byKey
-      if (!nextByKey) {
-        nextByKey = new Map()
-        nextByClear.set(face.clear, nextByKey)
-      }
-      if (nextByKey.size >= 32) nextByKey.clear()
-      nextByKey.set(faceSig, fit)
+      if (byFace.size >= 64) byFace.clear()
+      byFace.set(faceSig, fit)
       if (fit) fits.push(fit)
       continue
     }
+    const faceArea = info ? info.faceArea : area([face.polygon])
     const overlap = polygonsEqual(polygon, face.polygon)
-      ? info.faceArea
+      ? faceArea
       : area(intersection(polygon, face.polygon))
     if (!(overlap > EPSILON)) continue
-    const faceArea = info.faceArea
-    const clearArea = info.clearArea
+    const clearArea = info ? info.clearArea : face.clear.outer.length >= 3 ? area([face.clear]) : 0
     const clearOverlap =
       clearArea > EPSILON
         ? polygonsEqual(polygon, face.clear)
@@ -177,6 +216,15 @@ export function zoneFaceFits(
     })
   }
   return fits
+}
+
+/** Every face the zone overlaps, with its fit numbers, in face order. */
+export function zoneFaceFits(
+  zone: AdoptionZone,
+  faces: readonly AdoptionFace[],
+  knownOverlaps?: readonly number[],
+): ZoneFaceFit[] {
+  return zoneFaceFitsWithMeta(zone, faces, knownOverlaps)
 }
 
 /** The face holding most of the zone, when the zone is that face's room. */
@@ -213,9 +261,10 @@ export function electAdoptedZones(
   faces: readonly AdoptionFace[],
   zones: readonly AdoptionZone[],
 ): Map<number, string> {
+  const meta = zones.length > 1 ? buildAdoptionFaceMeta(faces) : undefined
   const candidates = new Map<number, { id: string; fit: ZoneFaceFit }[]>()
   for (const zone of zones) {
-    const fit = adoptableFace(zoneFaceFits(zone, faces))
+    const fit = adoptableFace(zoneFaceFitsWithMeta(zone, faces, undefined, meta))
     if (!fit) continue
     const list = candidates.get(fit.face) ?? []
     list.push({ id: zone.id, fit })

@@ -21,8 +21,17 @@ const sharedClearCache = new Map<string, MultiPolygon>()
 const clearCache = new WeakMap<TopologyRoom, MultiPolygon>()
 const ringSigCache = new WeakMap<object, string>()
 
+function isDeeplyFrozenRing(ring: Ring): boolean {
+  if (!Object.isFrozen(ring)) return false
+  for (let i = 0; i < ring.length; i += 1) {
+    if (!Object.isFrozen(ring[i])) return false
+  }
+  return true
+}
+
 function ringSignature(ring: Ring): string {
-  if (Object.isFrozen(ring)) {
+  const frozen = isDeeplyFrozenRing(ring)
+  if (frozen) {
     const hit = ringSigCache.get(ring)
     if (hit !== undefined) return hit
   }
@@ -31,7 +40,7 @@ function ringSignature(ring: Ring): string {
     const pt = ring[i]!
     out += `${pt[0]},${pt[1]};`
   }
-  if (Object.isFrozen(ring)) ringSigCache.set(ring, out)
+  if (frozen) ringSigCache.set(ring, out)
   return out
 }
 const plateCache = new WeakMap<LevelFootprintContext, Map<string, MultiPolygon>>()
