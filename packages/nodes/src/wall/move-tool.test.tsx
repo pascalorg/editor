@@ -360,6 +360,7 @@ describe('3D wall move', () => {
     expect(useScene.temporal.getState().pastStates).toHaveLength(0)
 
     const batch = createBatchSettleWindow(180)
+    expect(batch.delay(useLiveNodeOverrides.getState().overrides.size > 0)).toBe(180)
     const commitDetect = spyOn(core, 'detectSpacesForLevel')
     reconcilePasses = 0
     // This is a discrete drag commit, separated from earlier commits in the suite.
@@ -367,6 +368,8 @@ describe('3D wall move', () => {
     await act(async () => {
       window.dispatchEvent(new Event('pointerup'))
     })
+    expect(batch.delay(useLiveNodeOverrides.getState().overrides.size > 0)).toBe(32)
+    expect(batch.delay(true)).toBe(180)
     expect(batch.delay(false)).toBe(32)
     await act(async () => renderer.unmount())
     // Rooms are detected once at commit: the live sync's indexed pass, nothing else.
