@@ -156,7 +156,7 @@ describe('planPull', () => {
     ])
     const rotation = (update[0]!.data as { rotation: number[] }).rotation
     expect(rotation[0]).toBe(0)
-    expect(rotation[1]).toBeCloseTo(Math.PI / 2, 6)
+    expect(rotation[1]).toBe(1.570796)
     expect(rotation[2]).toBe(0)
   })
 

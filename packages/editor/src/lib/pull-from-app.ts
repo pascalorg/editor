@@ -123,7 +123,8 @@ function storedQuaternion(rotation: unknown): Quaternion | null {
   return null
 }
 
-const round = (value: number, step: number) => Math.round(value / step) * step
+/** `round(π / 2, 6)` is 1.570796, not 1.5707959999999999 as `Math.round(v / 1e-6) * 1e-6` gives. */
+const round = (value: number, decimals: number) => Number(value.toFixed(decimals))
 
 /** The yaw nearest `near` (2π apart are the same turn) for a turn about +Y only, else null. */
 function pureYaw(q: Quaternion, near: number): number | null {
@@ -167,7 +168,7 @@ function placementData(
     if (typeof stored.rotation === 'number') {
       const yaw = pureYaw(turned, stored.rotation)
       if (yaw === null) return `${patch.name} (${node.type}) only turns about the vertical in Pascal`
-      data.rotation = round(yaw, 1e-6)
+      data.rotation = round(yaw, 6)
     } else {
       const was = stored.rotation as Vec3
       const yaw = was[0] === 0 && was[2] === 0 ? pureYaw(turned, was[1]) : null
@@ -176,7 +177,7 @@ function placementData(
       data.rotation = was.map((value, axis) =>
         Math.abs((euler[axis] as number) - value) <= ROTATION_MATCH
           ? value
-          : round(euler[axis] as number, 1e-6),
+          : round(euler[axis] as number, 6),
       )
     }
   }
@@ -184,7 +185,7 @@ function placementData(
     if (!Array.isArray(stored.scale) || stored.scale.length !== 3) {
       return `${patch.name} (${node.type}) has no scale in Pascal`
     }
-    data.scale = (stored.scale as Vec3).map((value, axis) => round(value * to.scale[axis]!, 1e-4))
+    data.scale = (stored.scale as Vec3).map((value, axis) => round(value * to.scale[axis]!, 4))
   }
   return data as Partial<AnyNode>
 }
