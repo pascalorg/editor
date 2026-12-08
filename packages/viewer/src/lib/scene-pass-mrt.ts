@@ -30,4 +30,5 @@ export function scenePassMrt(outputs: Parameters<typeof mrt>[0]) {
     .setBlendMode('diffuseColor', materialBlend)
     .setBlendMode('normal', materialBlend)
     .setBlendMode('lighting', materialBlend)
+    .setBlendMode('bloomMask', materialBlend)
 }

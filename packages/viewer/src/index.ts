@@ -155,6 +155,11 @@ export {
   timeTargetMinutes,
   transitionTimeOfDay,
 } from './lib/daylight/time-transition'
+export {
+  DEBUG_AOVS,
+  type DebugAov,
+  parseDebugAov,
+} from './lib/debug-aov'
 export type { DisplayState } from './lib/display-state'
 export { disposeObject3DResources } from './lib/dispose-object3d'
 export {

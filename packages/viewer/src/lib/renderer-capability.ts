@@ -7,7 +7,14 @@ export type RendererPowerPreference = 'high-performance' | 'low-power'
 
 type RendererGpuAdapter = {
   features?: Iterable<string>
-  requestDevice(descriptor?: { requiredFeatures?: string[] }): Promise<unknown>
+  limits?: {
+    maxSampledTexturesPerShaderStage?: number
+    maxSamplersPerShaderStage?: number
+  }
+  requestDevice(descriptor?: {
+    requiredFeatures?: string[]
+    requiredLimits?: Record<string, number>
+  }): Promise<unknown>
 }
 
 type RendererGpu = {
@@ -94,7 +101,20 @@ async function requestWebGpuDevice(gpu: RendererGpu, powerPreference?: RendererP
   if (!adapter) return null
 
   const requiredFeatures = adapter.features ? Array.from(adapter.features) : undefined
-  return adapter.requestDevice(requiredFeatures?.length ? { requiredFeatures } : undefined)
+  const requiredLimits: Record<string, number> = {}
+  const maxSampledTextures = adapter.limits?.maxSampledTexturesPerShaderStage
+  if (typeof maxSampledTextures === 'number' && maxSampledTextures > 16) {
+    requiredLimits.maxSampledTexturesPerShaderStage = Math.min(32, maxSampledTextures)
+  }
+  const maxSamplers = adapter.limits?.maxSamplersPerShaderStage
+  if (typeof maxSamplers === 'number' && maxSamplers > 16) {
+    requiredLimits.maxSamplersPerShaderStage = Math.min(32, maxSamplers)
+  }
+  const descriptor = {
+    ...(requiredFeatures?.length ? { requiredFeatures } : {}),
+    ...(Object.keys(requiredLimits).length ? { requiredLimits } : {}),
+  }
+  return adapter.requestDevice(Object.keys(descriptor).length ? descriptor : undefined)
 }
 
 export async function detectRendererCapability({

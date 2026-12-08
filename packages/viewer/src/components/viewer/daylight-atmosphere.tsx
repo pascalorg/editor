@@ -26,7 +26,7 @@ import {
 } from '../../lib/daylight/solar'
 import { useDaylightSite } from '../../lib/daylight/use-daylight-site'
 import { pendingPerfWork } from '../../lib/perf-pending-work'
-import useViewer, { type RenderQuality } from '../../store/use-viewer'
+import useViewer, { type LightingQuality, lightingQuality } from '../../store/use-viewer'
 import { SceneAtmosphere } from './scene-atmosphere'
 import { useDaylightRooms } from './use-daylight-rooms'
 
@@ -53,9 +53,9 @@ const INTERIOR_EV = 2.4
  */
 const INTERIOR_BIAS_EV = 0.35
 /** Sun shadow map per quality tier. */
-const SHADOW_MAP: Record<RenderQuality, number> = { high: 4096, medium: 2048, low: 1024 }
+const SHADOW_MAP: Record<LightingQuality, number> = { high: 4096, medium: 2048, low: 1024 }
 /** EON rough diffuse per quality tier. */
-const EON: Record<RenderQuality, number> = { high: 0.6, medium: 0.6, low: 0 }
+const EON: Record<LightingQuality, number> = { high: 0.6, medium: 0.6, low: 0 }
 const luminance = (c: Color) => 0.2126 * c.r + 0.7152 * c.g + 0.0722 * c.b
 
 /** Cosine-weighted hemisphere probes for the sky irradiance colour. */
@@ -88,7 +88,7 @@ export function DaylightAtmosphere() {
   const skyLive = useViewer((s) => s.skyLive)
   const weather = useViewer((s) => s.weather)
   const transparent = useViewer((s) => s.transparentBackground)
-  const quality = useViewer((s) => s.renderQuality)
+  const quality = lightingQuality(useViewer((s) => s.renderQuality))
   const { location, northRotation } = useDaylightSite()
 
   const sky = useMemo(() => createDaylightSky(), [])

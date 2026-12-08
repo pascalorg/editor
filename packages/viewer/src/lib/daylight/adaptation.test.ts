@@ -1,6 +1,6 @@
 // @ts-expect-error — Bun types are not part of the viewer's production declaration build.
 import { expect, test } from 'bun:test'
-import { daylightAdaptationAlpha } from './adaptation'
+import { adaptDaylightValue, daylightAdaptationAlpha } from './adaptation'
 
 test.each([2, 10, 30, 60, 144])(
   'daylight exposure and white balance settle within about 350 ms of rendered time at %i fps',
@@ -12,9 +12,9 @@ test.each([2, 10, 30, 60, 144])(
     const frames = Math.ceil(0.35 / Math.min(0.1, 1 / fps))
     for (let i = 0; i < frames; i++) {
       const alpha = daylightAdaptationAlpha(1 / fps)
-      ev += (2.2 - ev) * alpha
+      ev = adaptDaylightValue(ev, 2.2, alpha)
       whiteBalance += (2 - whiteBalance) * alpha
-      lampView += (0 - lampView) * alpha
+      lampView = adaptDaylightValue(lampView, 0, alpha)
     }
     expect(Math.abs(ev - 2.2)).toBeLessThan(0.01)
     expect(3 * (whiteBalance - 2) ** 2).toBeLessThan(1e-5)
@@ -29,4 +29,12 @@ test('ordinary frames ease, and idle or slow deltas never snap exposure or white
   expect(daylightAdaptationAlpha(30)).toBeLessThan(0.9)
   expect(daylightAdaptationAlpha(0)).toBe(0)
   expect(daylightAdaptationAlpha(-1)).toBe(0)
+})
+
+test('EV and lamp adaptation snap exactly from either side of the target', () => {
+  for (const target of [2.2, 0.81]) {
+    expect(adaptDaylightValue(target + 0.000099, target, 0.2)).toBe(target)
+    expect(adaptDaylightValue(target - 0.000099, target, 0.2)).toBe(target)
+    expect(adaptDaylightValue(target + 0.00011, target, 0.2)).toBeGreaterThan(target)
+  }
 })

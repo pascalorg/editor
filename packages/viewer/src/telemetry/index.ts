@@ -18,7 +18,7 @@ export const VIEWPORT_INPUT_DELAY_EDGES_MS: readonly number[] = [
   16, 33, 50, 75, 100, 150, 200, 300, 500, 750, 1000, 2000,
 ]
 
-export type ViewportQuality = 'low' | 'medium' | 'high'
+export type ViewportQuality = 'low' | 'medium' | 'high' | 'ultra'
 
 /**
  * What an input was, named by whoever notes it: the viewer attaches no meaning

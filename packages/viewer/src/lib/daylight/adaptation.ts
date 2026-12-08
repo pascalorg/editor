@@ -2,3 +2,9 @@
 export function daylightAdaptationAlpha(delta: number): number {
   return 1 - Math.exp(-20 * Math.min(0.1, Math.max(0, delta)))
 }
+
+/** Finish at the exact uniform value so a settled view stops invalidating cached passes. */
+export function adaptDaylightValue(current: number, target: number, gain: number) {
+  const delta = target - current
+  return Math.abs(delta) < 1e-4 ? target : current + delta * gain
+}

@@ -14,6 +14,7 @@ import { extend, type ThreeElement, useFrame, useThree } from '@react-three/fibe
 import {
   type ComponentType,
   forwardRef,
+  useCallback,
   useEffect,
   useImperativeHandle,
   useLayoutEffect,
@@ -129,7 +130,13 @@ type WebGPUDeviceLike = {
   removeEventListener?: (type: string, listener: EventListener) => void
 }
 
-function GPUDeviceWatcher({ intentionalWebGL = false }: { intentionalWebGL?: boolean }) {
+function GPUDeviceWatcher({
+  intentionalWebGL = false,
+  onLost,
+}: {
+  intentionalWebGL?: boolean
+  onLost: (info: WebGPUDeviceLossInfo) => void
+}) {
   useEffect(
     () => () => {
       clearMaterialTexturePendingWork()
@@ -162,11 +169,14 @@ function GPUDeviceWatcher({ intentionalWebGL = false }: { intentionalWebGL?: boo
       features: Array.from(device.features ?? []),
     })
 
+    let active = true
     device.lost.then((info: WebGPUDeviceLossInfo) => {
+      if (!active || info.reason === 'destroyed') return
       console.error(
         `[viewer] WebGPU device lost: reason="${info.reason ?? 'unknown'}", message="${info.message ?? ''}". ` +
-          'The page must be reloaded to recover the GPU context.',
+          'Recreating the viewer canvas.',
       )
+      onLost(info)
     })
 
     // Uncaptured errors are normally silent (only console-warned by Chrome at
@@ -177,9 +187,10 @@ function GPUDeviceWatcher({ intentionalWebGL = false }: { intentionalWebGL?: boo
     device.addEventListener?.('uncapturederror', onUncapturedError)
 
     return () => {
+      active = false
       device.removeEventListener?.('uncapturederror', onUncapturedError)
     }
-  }, [gl, intentionalWebGL])
+  }, [gl, intentionalWebGL, onLost])
 
   return null
 }
@@ -404,7 +415,7 @@ export interface ViewerImmersiveSession {
   onError?: (cause: unknown) => void
 }
 
-const MAX_DPR: Record<RenderQuality, number> = { high: 1.5, medium: 1.25, low: 1 }
+const MAX_DPR: Record<RenderQuality, number> = { ultra: 1.5, high: 1.5, medium: 1.25, low: 1 }
 interface ViewerProps {
   children?: React.ReactNode
   hoverStyles?: HoverStyles
@@ -475,8 +486,7 @@ interface ViewerProps {
    */
   sceneReadyMaxWaitMs?: number
   /**
-   * Frame cap for the render loop, in frames per second. Defaults to 50, the
-   * value the viewer has always used.
+   * Frame cap for the render loop, in frames per second. Defaults to 60.
    *
    * The viewer's engine runs the frame loop itself, so this cap is the only
    * thing setting the cadence and a host cannot raise it from the outside. Hosts that animate the scene on
@@ -536,7 +546,7 @@ const Viewer = forwardRef<ViewerHandle, ViewerProps>(function Viewer(
     onBreadcrumb,
     onTelemetry,
     sceneReadyMaxWaitMs,
-    maxFps = 50,
+    maxFps = 60,
     disablePostFx = false,
     renderPaused = false,
     renderMode = 'continuous',
@@ -581,6 +591,17 @@ const Viewer = forwardRef<ViewerHandle, ViewerProps>(function Viewer(
   )
 
   const [rendererInitFailed, setRendererInitFailed] = useState(false)
+
+  const [deviceLosses, setDeviceLosses] = useState(0)
+  const recoverDevice = useCallback((info: WebGPUDeviceLossInfo) => {
+    setDeviceLosses((count) => count + 1)
+    onBreadcrumbRef.current?.({
+      category: 'gpu',
+      message: 'webgpu_device_lost',
+      level: 'warning',
+      data: { reason: info.reason, message: info.message },
+    })
+  }, [])
 
   // An immersive session drives its own frame loop, which this does not measure: it reports nothing.
   const telemetry = useViewportTelemetry(
@@ -696,6 +717,7 @@ const Viewer = forwardRef<ViewerHandle, ViewerProps>(function Viewer(
 
   const ImmersiveSession = immersive?.Session
   const immersiveActive = immersive != null
+  const forceWebGL = immersiveActive || deviceLosses >= 2
   const frameErrorHandler = composeRenderErrorHandlers(onRenderError)
 
   if (showGpuFallback) {
@@ -707,11 +729,11 @@ const Viewer = forwardRef<ViewerHandle, ViewerProps>(function Viewer(
           a camera transform that defeats position:fixed (see perf-panel.tsx). */}
       {(perf || PERF_OVERLAY_ENABLED) && <PerfPanel />}
       <ViewerCanvas
-        backend={immersiveActive ? 'webgl' : 'auto'}
+        backend={forceWebGL ? 'webgl' : 'auto'}
         canvasRef={subscribeWallBuildInteractions}
         events={pointerEvents}
         externalLoop={immersiveActive}
-        key={immersiveActive ? 'webgl-xr' : 'webgpu'}
+        key={`${immersiveActive ? 'xr' : 'desktop'}-${forceWebGL ? 'webgl' : 'webgpu'}-${deviceLosses}`}
         maxDpr={maxDpr}
         maxFps={softwareRenderer ? Math.min(maxFps, SOFTWARE_MAX_FPS) : maxFps}
         onFrameError={frameErrorHandler}
@@ -731,6 +753,7 @@ const Viewer = forwardRef<ViewerHandle, ViewerProps>(function Viewer(
         }}
         telemetry={immersiveActive ? undefined : telemetry?.collector}
       >
+        <GPUDeviceWatcher intentionalWebGL={forceWebGL} onLost={recoverDevice} />
         <ImmersiveXRPresentationProvider enabled={immersiveActive}>
           {ImmersiveSession ? (
             <ImmersiveSession>
@@ -837,7 +860,6 @@ function ViewerScene({
       <ViewerCamera immersiveXR={immersiveXR} />
       {immersiveXR && <ImmersiveXRBackground />}
       <PointerRaycastLayers />
-      <GPUDeviceWatcher intentionalWebGL={immersiveXR} />
       <ToneMappingExposure />
       {telemetry && <ViewportTelemetryRenderer maxFps={maxFps} telemetry={telemetry} />}
       <SceneReadyTracker

@@ -29,6 +29,7 @@ import {
   type PerfCounterBucket,
   readPerfTrackTotal,
 } from '../../lib/perf-tracks'
+import { readShadowCacheStats } from '../../lib/shadow-cache'
 import useViewer from '../../store/use-viewer'
 
 const SAMPLE_INTERVAL = 0.5 // seconds between display updates
@@ -132,6 +133,8 @@ export const PerfMonitor = () => {
       selection: () => readPerfSelection(useViewer),
       // On-demand loop state: whether it rests, how often it did, and what woke it.
       frameDemand: readFrameDemand,
+      shadowCacheStats: readShadowCacheStats,
+      scene: () => getThree().scene,
       listNodes(type: string): string[] {
         return Object.values(useScene.getState().nodes)
           .filter((n) => n.type === type)

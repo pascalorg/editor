@@ -113,3 +113,16 @@ test('group transforms preserve negative scale and non-XYZ rotations without cor
   }
   disposeObject3DResources(built)
 })
+
+test('transparent glass slots do not cast shadows even when the part requests castShadow', () => {
+  const result = triangle()
+  result.materialSlots = [{ slotId: 'glass', materialRef: 'library:preset-glass' }]
+  result.parts[0]!.materialSlot = 'glass'
+  result.parts[0]!.castShadow = true
+  result.parts[0]!.receiveShadow = true
+  const root = plainGeometryToObject3D(result, 'glass-shadow-test')
+  const mesh = root.children[0] as Mesh
+  expect(mesh.castShadow).toBe(false)
+  expect(mesh.receiveShadow).toBe(true)
+  disposeObject3DResources(root)
+})

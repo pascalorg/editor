@@ -7,8 +7,6 @@ import {
   UnsignedByteType,
   Vector3,
 } from 'three'
-import { ssgi } from 'three/addons/tsl/display/SSGINode.js'
-import { denoise } from 'three/examples/jsm/tsl/display/DenoiseNode.js'
 import { fxaa } from 'three/examples/jsm/tsl/display/FXAANode.js'
 import {
   clamp,
@@ -19,7 +17,6 @@ import {
   normalView,
   output,
   renderOutput,
-  sample,
   saturation,
   screenUV,
   smoothstep,
@@ -28,24 +25,20 @@ import {
   vec3,
   vec4,
 } from 'three/tsl'
-import {
-  type NodeFrame,
-  PassNode,
-  RenderPipeline,
-  RenderTarget,
-  type WebGPURenderer,
-} from 'three/webgpu'
+import { type NodeFrame, RenderPipeline, RenderTarget, type WebGPURenderer } from 'three/webgpu'
 import type { SceneAtmosphereSource } from '../components/viewer/scene-atmosphere'
 import { backdropColors, backdropGradient, flatBackdropOutput } from './backdrop'
+import { blueHourGain, IndirectAOScenePass, warmDisplayShadows } from './daylight/indirect-ao'
 import { DAYLIGHT_INK_BACKDROP, daylightGradeRgb, isDaylightAtmosphere } from './daylight/look'
 import { daylightRoomContext } from './daylight/room-context'
+import { buildDebugAovSwitchNode, type DebugAov, debugAovIndex } from './debug-aov'
 import { type EdgeMode, edgeColorFor, edgeOpacityScaleFor } from './edge-style'
 import { createEdgeDepthSampler, inkedEdges } from './ink-edges'
-import { GRADE_PARAMS, SSGI_PARAMS } from './post-fx-params'
+import { GRADE_PARAMS } from './post-fx-params'
 import { readbackRows } from './readback-rows'
 import { sceneLightingMask, scenePassMrt } from './scene-pass-mrt'
 import type { SceneTheme } from './scene-themes'
-import { packNormalToRGB, unpackRGBToNormal } from './tsl-compat'
+import { packNormalToRGB } from './tsl-compat'
 
 export const THUMBNAIL_WIDTH = 1920
 export const THUMBNAIL_HEIGHT = 1080
@@ -118,12 +111,14 @@ export type SnapshotPipeline = {
     grade,
     edges,
     camera,
+    debugAov,
   }: {
     theme: SceneTheme
     transparent: boolean
     grade: boolean
     edges: EdgeMode
     camera: Camera
+    debugAov?: DebugAov
   }) => void
   capture: ({
     captureMode,
@@ -139,7 +134,7 @@ export type SnapshotPipeline = {
   }) => Promise<SnapshotCaptureResult>
   dispose: () => void
 }
-class SnapshotScenePass extends PassNode {
+class SnapshotScenePass extends IndirectAOScenePass {
   override updateBefore(frame: NodeFrame) {
     const renderer = frame.renderer!
     const clearAlpha = renderer.getClearAlpha()
@@ -189,11 +184,13 @@ export async function createSnapshotPipeline({
     const inkOpacityUniform = uniform(0.5)
     const inkOpacityScaleUniform = uniform(1)
     const daylight = isDaylightAtmosphere(atmosphere)
+    const shadowGain = uniform(0)
     const whiteBalanceUniform = uniform(new Vector3(1, 1, 1))
+    const debugAovUniform = uniform(0)
 
     // The scene pass owns MRT and its transparent clear, including when nested
     // inside FXAA's intermediate render target.
-    const scenePass = new SnapshotScenePass('color', scene, camera)
+    const scenePass = new SnapshotScenePass('color', scene, camera, { samples: 0 })
     scenePass.setMRT(
       scenePassMrt({
         output,
@@ -204,8 +201,7 @@ export async function createSnapshotPipeline({
     )
 
     // The daylight look's room light (windows, lamps, bounce, night spill), as in the viewport.
-    if (daylight)
-      (scenePass as unknown as { contextNode: unknown }).contextNode = daylightRoomContext()
+    if (daylight) scenePass.contextNode = daylightRoomContext()
 
     const scenePassColor = scenePass.getTextureNode('output')
     const scenePassDepth = scenePass.getTextureNode('depth')
@@ -216,37 +212,7 @@ export async function createSnapshotPipeline({
     scenePass.getTexture('normal').type = UnsignedByteType
     scenePass.getTexture('lighting').type = UnsignedByteType
 
-    const sceneNormal = sample((uv) => unpackRGBToNormal(scenePassNormal.sample(uv)))
-
-    const giPass = ssgi(scenePassColor, scenePassDepth, sceneNormal, camera as any)
-    // A saved still has no later frames to hide the viewport's sampling noise.
-    giPass.sliceCount.value = 3
-    giPass.stepCount.value = 8
-    giPass.radius.value = SSGI_PARAMS.radius
-    giPass.expFactor.value = SSGI_PARAMS.expFactor
-    giPass.thickness.value = SSGI_PARAMS.thickness
-    giPass.backfaceLighting.value = SSGI_PARAMS.backfaceLighting
-    giPass.aoIntensity.value = SSGI_PARAMS.aoIntensity
-    giPass.giIntensity.value = SSGI_PARAMS.giIntensity
-    giPass.useLinearThickness.value = SSGI_PARAMS.useLinearThickness
-    giPass.useScreenSpaceSampling.value = SSGI_PARAMS.useScreenSpaceSampling
-    giPass.useTemporalFiltering = SSGI_PARAMS.useTemporalFiltering
-
-    // r185: SSGI's AO lives in its own single-channel texture (getAONode)
-    // rather than the alpha of one packed rgba texture.
-    const aoTexture = (giPass as any).getAONode()
-    const aoAsRgb = vec4(aoTexture.r, aoTexture.r, aoTexture.r, float(1))
-    const denoisePass = denoise(aoAsRgb, scenePassDepth, sceneNormal, camera)
-    denoisePass.index.value = 0
-    denoisePass.radius.value = 4
-
-    // Same far-field AO fade as the viewport pipeline — without it the
-    // horizon picks up a visible AO line in captures.
-    const aoFarFade = smoothstep(float(0.9994), float(0.9998), sampleEdgeDepth(screenUV))
-    const ao = mix((denoisePass as any).r, float(1), aoFarFade)
-    const aoRgb = scenePassColor.rgb.mul(
-      mix(float(1), ao, scenePass.getTextureNode('lighting').r.mul(aoMixUniform)),
-    )
+    const ao = scenePass.enableIndirectAO(aoMixUniform)
 
     // Ink edges, mirroring the viewport pipeline (AO → ink → grade) so
     // captures carry the same soft/strong edge look the canvas shows.
@@ -255,14 +221,14 @@ export async function createSnapshotPipeline({
     // would otherwise halve the apparent line weight vs the viewport's 1px.
     const inkRadius = uniform(1)
     const inkedRgb = inkedEdges({
-      sceneRgb: aoRgb,
+      sceneRgb: scenePassColor.rgb,
       sampleDepth: sampleEdgeDepth,
       normalTex: scenePassNormal,
       inkColor: inkColorUniform,
       radius: inkRadius,
       opacity: float(inkOpacityUniform).mul(inkOpacityScaleUniform),
     })
-    const ungradedSceneRgb = mix(aoRgb, inkedRgb, inkMixUniform)
+    const ungradedSceneRgb = mix(scenePassColor.rgb, inkedRgb, inkMixUniform)
     // The built-in daylight look grades with its own white balance, as the viewport does.
     const gradeRgb = daylight
       ? (rgb: any) => daylightGradeRgb(rgb, whiteBalanceUniform)
@@ -296,6 +262,8 @@ export async function createSnapshotPipeline({
     )
 
     const pipeline = new RenderPipeline(renderer)
+    const liftShadows = (rgb: typeof scenePassColor.rgb) =>
+      daylight ? warmDisplayShadows(rgb, shadowGain) : rgb
     if (studioBackdrop) {
       // Composite in display space: the scene gets the renderer's own output
       // transform (tone mapping + sRGB), the backdrop is already sRGB — so
@@ -324,7 +292,9 @@ export async function createSnapshotPipeline({
         renderer.outputColorSpace,
       ).rgb
       pipeline.outputColorTransform = false
-      pipeline.outputNode = fxaa(convertToTexture(vec4(mix(backdrop, sceneDisplay, alpha), 1)))
+      pipeline.outputNode = fxaa(
+        convertToTexture(vec4(mix(backdrop, liftShadows(sceneDisplay), alpha), 1)),
+      )
     } else {
       // FXAA requires a texture node as input; convertToTexture renders finalOutput
       // into an intermediate RT so FXAA can sample it with neighbour UV offsets.
@@ -340,10 +310,24 @@ export async function createSnapshotPipeline({
       ) as unknown as ReturnType<typeof vec4>
       // One FXAA pass serves both inputs; transform only the linear input at output.
       pipeline.outputColorTransform = false
-      pipeline.outputNode = mix(
+      const beautyOutput = mix(
         renderOutput(antialiased, renderer.toneMapping, renderer.outputColorSpace),
         antialiased,
         flatBgMixUniform,
+      )
+      pipeline.outputNode = buildDebugAovSwitchNode(
+        debugAovUniform,
+        vec4(liftShadows(beautyOutput.rgb), beautyOutput.a),
+        {
+          albedoRgb: scenePass.getTextureNode('diffuseColor').rgb,
+          normalPackedRgb: scenePassNormal.rgb,
+          aoScalar: ao,
+          rawDepth: sampleEdgeDepth(screenUV),
+          hdrRgb: scenePassColor.rgb,
+          lightingMaskRgb: scenePass.getTextureNode('lighting').rgb,
+          hasGeometry: alpha,
+          outputColorSpace: renderer.outputColorSpace,
+        },
       )
     }
 
@@ -353,9 +337,17 @@ export async function createSnapshotPipeline({
     const renderTarget = new RenderTarget(width, height, { depthBuffer: true })
 
     return {
-      applyEnvironment: ({ theme, transparent, grade, edges, camera: captureCamera }) => {
+      applyEnvironment: ({
+        theme,
+        transparent,
+        grade,
+        edges,
+        camera: captureCamera,
+        debugAov = 'beauty',
+      }) => {
         const sceneTheme = theme
         const backdrop = backdropColors(sceneTheme)
+        debugAovUniform.value = debugAovIndex(debugAov)
         inkMixUniform.value = edges === 'off' ? 0 : 1
         inkOpacityUniform.value = edges === 'strong' ? 1 : 0.5
         const inkBackdrop = daylight ? DAYLIGHT_INK_BACKDROP : sceneTheme.background
@@ -370,9 +362,13 @@ export async function createSnapshotPipeline({
           !transparent && !atmosphere && sceneTheme.backgroundSky === null ? 1 : 0
         gradeMixUniform.value =
           (grade || daylight) && sceneTheme.postprocessing?.colorGrading !== false ? 1 : 0
-        if (isDaylightAtmosphere(atmosphere))
+        if (isDaylightAtmosphere(atmosphere)) {
           whiteBalanceUniform.value.copy(atmosphere.whiteBalance)
+          shadowGain.value = blueHourGain(atmosphere.elevation)
+        }
         aoMixUniform.value = sceneTheme.postprocessing?.ambientOcclusion === false ? 0 : 1
+
+        scenePass.renderAO = aoMixUniform.value !== 0 || debugAov === 'ao'
 
         // The capture camera never joins the scene graph, so its matrixWorld
         // is only refreshed by the render itself — too late for the backdrop
@@ -415,7 +411,6 @@ export async function createSnapshotPipeline({
         pipeline.dispose()
         renderTarget.dispose()
         scenePass.dispose()
-        giPass.dispose()
       },
     }
   } catch (error) {

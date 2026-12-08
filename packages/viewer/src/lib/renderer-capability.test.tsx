@@ -337,4 +337,29 @@ describe('GPU renderer capability and initialization', () => {
     if (result.status === 'unsupported') expect(result.error).toBeInstanceOf(TypeError)
     expect(dispose).toHaveBeenCalledTimes(1)
   })
+
+  test('requests higher shader-stage texture and sampler limits up to 32 when supported', async () => {
+    const requestDevice = mock(async () => ({}))
+    const result = await initializeGpuRenderer({
+      createRenderer: () => ({ init: async () => undefined }),
+      gpu: {
+        requestAdapter: async () => ({
+          features: ['timestamp-query'],
+          limits: {
+            maxSampledTexturesPerShaderStage: 48,
+            maxSamplersPerShaderStage: 48,
+          },
+          requestDevice,
+        }),
+      },
+    })
+    expect(result.status).toBe('ready')
+    expect(requestDevice).toHaveBeenCalledWith({
+      requiredFeatures: ['timestamp-query'],
+      requiredLimits: {
+        maxSampledTexturesPerShaderStage: 32,
+        maxSamplersPerShaderStage: 32,
+      },
+    })
+  })
 })

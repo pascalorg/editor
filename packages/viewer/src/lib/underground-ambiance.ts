@@ -4,8 +4,10 @@ import {
   abs,
   clamp,
   color,
+  Fn,
   float,
   getViewPosition,
+  If,
   max,
   mix,
   mx_noise_float,
@@ -293,11 +295,19 @@ export function undergroundFogAmount(worldPosition: any): any {
  * a pixel and handed to every {@link undergroundDissolve} that needs it.
  */
 export function undergroundDissolveGrain(uv: any = screenUV): any {
-  // Perlin is centred on 0 with a short spread: stretch it so the mask covers 0..1.
-  const grain = mx_noise_float(vec3(uv.mul(vec2(9, 5.8)), 0.37))
-    .mul(0.62)
-    .add(mx_noise_float(vec3(uv.mul(vec2(21, 13.5)), 1.91)).mul(0.22))
-  return clamp(grain.add(0.5), 0, 1)
+  return Fn(() => {
+    const result = float(0).toVar()
+    // Above ground (factor == 0 and earth == 0), dissolve evaluates to 0 for any grain in [0, 1];
+    // guard both Perlin octaves behind the uniform check so above-ground frames skip them cleanly.
+    If(factorNode.greaterThan(0).or(earthNode.greaterThan(0)), () => {
+      // Perlin is centred on 0 with a short spread: stretch it so the mask covers 0..1.
+      const grain = mx_noise_float(vec3(uv.mul(vec2(9, 5.8)), 0.37))
+        .mul(0.62)
+        .add(mx_noise_float(vec3(uv.mul(vec2(21, 13.5)), 1.91)).mul(0.22))
+      result.assign(clamp(grain.add(0.5), 0, 1))
+    })
+    return result
+  })()
 }
 
 /**

@@ -1,4 +1,5 @@
-import type { Light, LightShadow, Object3D } from 'three'
+import { type Box3, type Light, type LightShadow, type Object3D, Vector3 } from 'three'
+import { readExpAbFlags } from './daylight/exp-ab-flags'
 import { PERF_OVERLAY_ENABLED } from './gpu-perf'
 import { pendingPerfWork } from './perf-pending-work'
 
@@ -107,22 +108,99 @@ function lightChanged(light: ShadowLight): boolean {
   )
 }
 
+export type ShadowCacheStats = {
+  checks: number
+  invalidations: number
+  localizedSkips: number
+}
+
+const shadowStats: ShadowCacheStats = {
+  checks: 0,
+  invalidations: 0,
+  localizedSkips: 0,
+}
+
+export function readShadowCacheStats(): ShadowCacheStats {
+  return { ...shadowStats }
+}
+
+export function resetShadowCacheStatsForTests(): void {
+  shadowStats.checks = 0
+  shadowStats.invalidations = 0
+  shadowStats.localizedSkips = 0
+}
+
+const _lightCenter = new Vector3()
+const MAX_LOCAL_SHADOW_RANGE = 250
+const LOCAL_SHADOW_MARGIN = 0.15
+
+function lightBoundsIntersect(light: ShadowLight, dirtyBox: Box3): boolean {
+  const bounded = light as ShadowLight & {
+    isSpotLight?: boolean
+    isPointLight?: boolean
+    distance?: number
+  }
+  if (!bounded.isSpotLight && !bounded.isPointLight) return true
+  const range = bounded.distance
+  if (
+    !(typeof range === 'number' && range > 0 && Number.isFinite(range)) ||
+    range >= MAX_LOCAL_SHADOW_RANGE
+  ) {
+    return true
+  }
+  _lightCenter.setFromMatrixPosition(light.matrixWorld)
+  const r = range + LOCAL_SHADOW_MARGIN
+  return (
+    dirtyBox.max.x >= _lightCenter.x - r &&
+    dirtyBox.min.x <= _lightCenter.x + r &&
+    dirtyBox.max.y >= _lightCenter.y - r &&
+    dirtyBox.min.y <= _lightCenter.y + r &&
+    dirtyBox.max.z >= _lightCenter.z - r &&
+    dirtyBox.min.z <= _lightCenter.z + r
+  )
+}
+
 /**
  * Flags the cached maps of this frame's lights that need a redraw: all of them when the walk saw
- * a caster change or a request is pending, else those whose own light changed. Returns whether
- * any map will draw this frame.
+ * a caster change or a request is pending (or only those intersecting `dirtyShadowBounds` when
+ * localized invalidation is enabled), else those whose own light changed. Returns whether any map
+ * will draw this frame.
  */
-export function markCachedShadows(lights: readonly ShadowLight[], sceneChanged: boolean): boolean {
-  const all = sceneChanged || pendingFrames > 0
+export function markCachedShadows(
+  lights: readonly ShadowLight[],
+  sceneChanged: boolean,
+  dirtyShadowBounds: Box3 | null = null,
+  globalShadowInvalid = true,
+): boolean {
+  const localMode = readExpAbFlags().localShadowCache
+  const requestAll =
+    pendingFrames > 0 ||
+    !localMode ||
+    globalShadowInvalid ||
+    !dirtyShadowBounds ||
+    dirtyShadowBounds.isEmpty()
   let drawing = false
   let waiting = false
   for (const light of lights) {
     const shadow = light.shadow
     if (!shadow || shadow.autoUpdate) continue
-    if (lightChanged(light) || all) stale.add(light)
+    const ownChanged = lightChanged(light)
+    let dirtyForLight = false
+    if (pendingFrames > 0) {
+      dirtyForLight = true
+    } else if (sceneChanged) {
+      if (requestAll || lightBoundsIntersect(light, dirtyShadowBounds!)) {
+        dirtyForLight = true
+      } else if (light.intensity > 0) {
+        shadowStats.localizedSkips++
+      }
+    }
+    if (light.intensity > 0) shadowStats.checks++
+    if (ownChanged || dirtyForLight) stale.add(light)
     if (stale.has(light) && light.intensity > 0) {
       stale.delete(light)
       shadow.needsUpdate = true
+      shadowStats.invalidations++
     }
     drawing ||= shadow.needsUpdate
     if (
