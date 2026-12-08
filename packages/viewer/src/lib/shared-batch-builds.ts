@@ -178,6 +178,11 @@ const sharedBatch = (Fn as N)(([batchMesh]: [BatchInternals], builder: Builder) 
   })
 }, 'void')
 
+/** Opaque repeated geometry stays consecutive, so WebGPU emits one instanced draw per shape. */
+export function sortBatchByGeometryThenDepth(list: { start: number; z: number }[]): void {
+  list.sort((a, b) => a.start - b.start || a.z - b.z)
+}
+
 type DrawCamera = {
   isArrayCamera?: boolean
   projectionMatrix: { elements: ArrayLike<number> }
@@ -245,7 +250,7 @@ export function updateDrawParameters(
   }
   if (
     camera.isArrayCamera ||
-    m.customSort !== null ||
+    (m.customSort !== null && m.customSort !== sortBatchByGeometryThenDepth) ||
     (!m.perObjectFrustumCulled && !m.sortObjects)
   ) {
     m._updateDrawParameters(camera, geometry, material, drawFormat)
@@ -267,7 +272,8 @@ export function updateDrawParameters(
     (m.sortObjects ? 4 : 0) |
     (m.perObjectFrustumCulled ? 8 : 0) |
     (drawFormat === 'merged' ? 16 : 0) |
-    (camera.reversedDepth ? 32 : 0)
+    (camera.reversedDepth ? 32 : 0) |
+    (m.customSort === sortBatchByGeometryThenDepth ? 64 : 0)
   key[52] = camera.coordinateSystem ?? 0
   key[53] = geometry.attributes.position?.count ?? 0
   key[54] = m._multiDrawCounts.length

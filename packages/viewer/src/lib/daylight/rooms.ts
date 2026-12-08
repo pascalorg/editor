@@ -270,6 +270,111 @@ const _frustum = new Frustum()
 const _toCamera = new Vector3()
 const _roomsLight = new Color()
 
+type CachedMeshBox = {
+  local: Box3
+  world: Box3
+  kind?: string
+}
+
+type CachedRoomEntry = {
+  key: string
+  zone: RoomZone
+  floorY: number
+  nextY: number | undefined
+  centroidX: number
+  centroidZ: number
+  room: Room
+}
+
+type CachedOpeningTile = {
+  strip: object | undefined
+  key: string
+  samples: OpeningSamples[]
+  floorY: number
+  cos: number
+  sin: number
+  box: Box3
+  roomIds: number[]
+  enclosureMask: string
+}
+
+type CachedOpeningPair = {
+  sources: OpeningSamples[]
+  floorY: number
+  aCeilingY: number
+  bCeilingY: number | undefined
+  bounds: Box3
+  openings: Opening[]
+}
+
+type CachedDoorEntry = {
+  id: string
+  revision: number | undefined
+  box: Box3
+  hole: Box3
+}
+
+type CachedGlassEntry = {
+  revision: number | undefined
+  portal: { center: Vector3; normal: Vector3; width: number; height: number } | null
+}
+
+function sameRingCoords(a: [number, number][], b: [number, number][]): boolean {
+  if (a === b) return true
+  if (a.length !== b.length) return false
+  for (let i = 0; i < a.length; i++) {
+    if (a[i]![0] !== b[i]![0] || a[i]![1] !== b[i]![1]) return false
+  }
+  return true
+}
+
+function sameZoneInput(a: RoomZone, b: RoomZone): boolean {
+  if (a === b) return true
+  if (a.id !== b.id || a.levelIndex !== b.levelIndex || a.open !== b.open || a.group !== b.group)
+    return false
+  if (!sameRingCoords(a.polygon, b.polygon)) return false
+  const ah = a.holes ?? []
+  const bh = b.holes ?? []
+  if (ah.length !== bh.length) return false
+  for (let i = 0; i < ah.length; i++) {
+    if (!sameRingCoords(ah[i]!, bh[i]!)) return false
+  }
+  return true
+}
+
+function intersectsAnyBox(box: Box3, list: readonly Box3[]): boolean {
+  for (let i = 0; i < list.length; i++) {
+    if (box.intersectsBox(list[i]!)) return true
+  }
+  return false
+}
+
+function sameRefList<T>(a: readonly T[], b: readonly T[]): boolean {
+  if (a.length !== b.length) return false
+  for (let i = 0; i < a.length; i++) {
+    if (a[i] !== b[i]) return false
+  }
+  return true
+}
+
+function documentWallWorldBox(wall: DocumentRoomWall): Box3 {
+  let minX = Number.POSITIVE_INFINITY
+  let minZ = Number.POSITIVE_INFINITY
+  let maxX = Number.NEGATIVE_INFINITY
+  let maxZ = Number.NEGATIVE_INFINITY
+  for (const [x, z] of wall.footprint) {
+    if (x < minX) minX = x
+    if (x > maxX) maxX = x
+    if (z < minZ) minZ = z
+    if (z > maxZ) maxZ = z
+  }
+  let maxY = Number.NEGATIVE_INFINITY
+  for (let i = 0; i < wall.top.length; i++) {
+    if (wall.top[i]! > maxY) maxY = wall.top[i]!
+  }
+  return new Box3(new Vector3(minX, wall.bottom, minZ), new Vector3(maxX, maxY, maxZ))
+}
+
 export class RoomLighting {
   readonly gi = new RoomGIGrid(8)
   rooms: Room[] = []
@@ -290,14 +395,22 @@ export class RoomLighting {
     return this.builtInput?.verticalOpenings
   }
   private builtInput?: RoomSceneInput
-  private roomCache = new Map<string, { key: string; room: Room }>()
-  private openingTiles = new Map<
-    string,
-    { strip: object | undefined; key: string; samples: OpeningSamples[] }
-  >()
+  private roomCache = new Map<string, CachedRoomEntry>()
+  private openingTiles = new Map<string, CachedOpeningTile>()
+  private openingPairCache = new Map<string, CachedOpeningPair>()
+  private coverGridBoxes = new Map<number, CachedMeshBox>()
+  private wallGridBoxes = new Map<number, CachedMeshBox>()
+  private docWallBoxes = new Map<string, { revision: string; box: Box3 }>()
+  private doorCache = new Map<string, CachedDoorEntry>()
+  private doorOrder: string[] = []
+  private glassCache = new Map<string, CachedGlassEntry>()
   reusedRooms = 0
   reusedOpeningTiles = 0
   testedOpeningTiles = 0
+  reusedOpeningPairs = 0
+  recomputedOpeningPairs = 0
+  reusedGlassPortals = 0
+  recomputedGlassPortals = 0
   private doorOpenness: ((doorId: string) => number) | null = null
 
   // ---- runtime controls (the enhanced viewer's daylight preset) -------------------------------
@@ -477,9 +590,20 @@ export class RoomLighting {
     this.rebuiltFootprints = next.rebuiltFootprints
     this.roomCache = next.roomCache
     this.openingTiles = next.openingTiles
+    this.openingPairCache = next.openingPairCache
+    this.coverGridBoxes = next.coverGridBoxes
+    this.wallGridBoxes = next.wallGridBoxes
+    this.docWallBoxes = next.docWallBoxes
+    this.doorCache = next.doorCache
+    this.doorOrder = next.doorOrder
+    this.glassCache = next.glassCache
     this.reusedRooms = next.reusedRooms
     this.reusedOpeningTiles = next.reusedOpeningTiles
     this.testedOpeningTiles = next.testedOpeningTiles
+    this.reusedOpeningPairs = next.reusedOpeningPairs
+    this.recomputedOpeningPairs = next.recomputedOpeningPairs
+    this.reusedGlassPortals = next.reusedGlassPortals
+    this.recomputedGlassPortals = next.recomputedGlassPortals
     this.rooms = next.rooms
     this.exteriorLamps = next.exteriorLamps
     this.portals = next.portals
@@ -535,6 +659,13 @@ export class RoomLighting {
     this.roomCache.clear()
     this.footprints.clear()
     this.openingTiles.clear()
+    this.openingPairCache.clear()
+    this.coverGridBoxes.clear()
+    this.wallGridBoxes.clear()
+    this.docWallBoxes.clear()
+    this.doorCache.clear()
+    this.doorOrder = []
+    this.glassCache.clear()
     this.map.dispose()
     ;(this.u.data.value as DataTexture).dispose()
   }
@@ -556,8 +687,17 @@ export class RoomLighting {
     this.builtInput = input
     this.roomCache = new Map()
     this.openingTiles = new Map()
+    this.openingPairCache = new Map()
+    this.coverGridBoxes = new Map()
+    this.wallGridBoxes = new Map()
+    this.docWallBoxes = new Map()
+    this.doorCache = new Map()
+    this.doorOrder = []
+    this.glassCache = new Map()
     this.reusedRooms = this.reusedOpeningTiles = this.testedOpeningTiles = 0
     this.gi.reset()
+    this.reusedOpeningPairs = this.recomputedOpeningPairs = 0
+    this.reusedGlassPortals = this.recomputedGlassPortals = 0
     this.rooms = []
     this.exteriorLamps = []
     this.portals = []
@@ -569,8 +709,6 @@ export class RoomLighting {
     // ---- rooms ---------------------------------------------------------------------------
     const raycaster = new Raycaster()
     input.configureRaycaster?.(raycaster)
-    const coverGrid = new MeshGrid()
-    yield* coverGrid.build(input.covers.map((c) => c.object))
     const coverKind = new Map<Object3D, string>()
     for (const c of input.covers) c.object.traverse((o) => coverKind.set(o, c.kind))
     const kindOf = (o: Object3D) => {
@@ -580,6 +718,14 @@ export class RoomLighting {
       }
       return ''
     }
+    const coverGrid = new MeshGrid()
+    const changedCoverBoxes = yield* coverGrid.build(
+      input.covers.map((c) => c.object),
+      previous?.coverGridBoxes,
+      this.coverGridBoxes,
+      kindOf,
+    )
+    const canFastReuseRooms = !!previous && changedCoverBoxes.length <= 64
     // Level order inside each building (for the ceiling fallback) before the map is built.
     const above = this.levels.map((level, i) => {
       let next = -1
@@ -594,6 +740,40 @@ export class RoomLighting {
       const levelIndex = MathUtils.clamp(zone.levelIndex, 0, this.levels.length - 1)
       const floorY = this.levels[levelIndex]!.y
       const nextY = above[levelIndex]! >= 0 ? this.levels[above[levelIndex]!]!.y : undefined
+      const cached = previous?.roomCache.get(zone.id)
+      if (
+        canFastReuseRooms &&
+        cached &&
+        cached.floorY === floorY &&
+        cached.nextY === nextY &&
+        sameZoneInput(cached.zone, zone)
+      ) {
+        let coverChanged = false
+        const cx = cached.centroidX
+        const cz = cached.centroidZ
+        const minY = floorY + 1.2
+        const maxY = floorY + 31.2
+        for (let i = 0; i < changedCoverBoxes.length; i++) {
+          const b = changedCoverBoxes[i]!
+          if (
+            b.min.x <= cx &&
+            b.max.x >= cx &&
+            b.min.z <= cz &&
+            b.max.z >= cz &&
+            b.max.y >= minY &&
+            b.min.y <= maxY
+          ) {
+            coverChanged = true
+            break
+          }
+        }
+        if (!coverChanged) {
+          this.rooms.push({ ...cached.room, zone, lamps: [], portals: [] })
+          this.roomCache.set(zone.id, cached)
+          this.reusedRooms++
+          continue
+        }
+      }
       const holes = zone.holes ?? []
       const area = Math.max(
         0,
@@ -613,7 +793,6 @@ export class RoomLighting {
         nextY,
         covers.map((mesh) => [mesh.userData.roomRevision ?? mesh.uuid, kindOf(mesh)]),
       ])
-      const cached = previous?.roomCache.get(zone.id)
       if (cached?.key === key) {
         this.rooms.push({ ...cached.room, zone, lamps: [], portals: [] })
         this.roomCache.set(zone.id, cached)
@@ -643,7 +822,15 @@ export class RoomLighting {
         lamps: [],
         portals: [],
       }
-      this.roomCache.set(zone.id, { key, room: { ...room, lamps: [], portals: [] } })
+      this.roomCache.set(zone.id, {
+        key,
+        zone,
+        floorY,
+        nextY,
+        centroidX: c.x,
+        centroidZ: c.y,
+        room: { ...room, lamps: [], portals: [] },
+      })
       this.rooms.push(room)
     }
 
@@ -728,47 +915,79 @@ export class RoomLighting {
     // ---- window portals (glass of windows and glazed doors) ---------------------------------
     for (const root of input.openings) {
       yield
-      const glass: Object3D[] = []
-      root.object.traverse((o) => {
-        if ((o as { isMesh?: boolean }).isMesh && o.userData.slotId === 'glass') glass.push(o)
-      })
-      if (!glass.length) continue
-      // Glass box in the opening's local frame → width/height/normal independent of wall angle.
-      root.object.updateWorldMatrix(true, true)
-      const inv = root.object.matrixWorld.clone().invert()
-      const box = new Box3()
-      for (const g of glass) {
-        const geometry = (
-          g as unknown as { geometry: { boundingBox: Box3 | null; computeBoundingBox(): void } }
-        ).geometry
-        if (!geometry.boundingBox) geometry.computeBoundingBox()
-        box.union(geometry.boundingBox!.clone().applyMatrix4(inv.clone().multiply(g.matrixWorld)))
+      const rev = root.object.userData.roomRevision as number | undefined
+      const cachedGlass = rev !== undefined ? previous?.glassCache.get(root.id) : undefined
+      let extracted: CachedGlassEntry['portal']
+      if (cachedGlass && cachedGlass.revision === rev) {
+        extracted = cachedGlass.portal
+        this.glassCache.set(root.id, cachedGlass)
+        this.reusedGlassPortals++
+      } else {
+        this.recomputedGlassPortals++
+        extracted = null
+        const glass: Object3D[] = []
+        root.object.traverse((o) => {
+          if ((o as { isMesh?: boolean }).isMesh && o.userData.slotId === 'glass') glass.push(o)
+        })
+        if (glass.length) {
+          // Glass box in the opening's local frame → width/height/normal independent of wall angle.
+          root.object.updateWorldMatrix(true, true)
+          const inv = root.object.matrixWorld.clone().invert()
+          const box = new Box3()
+          for (const g of glass) {
+            const geometry = (
+              g as unknown as {
+                geometry: { boundingBox: Box3 | null; computeBoundingBox(): void }
+              }
+            ).geometry
+            if (!geometry.boundingBox) geometry.computeBoundingBox()
+            box.union(
+              geometry.boundingBox!.clone().applyMatrix4(inv.clone().multiply(g.matrixWorld)),
+            )
+          }
+          if (!box.isEmpty()) {
+            const size = box.getSize(new Vector3())
+            const thinAxis = size.x < size.z ? 'x' : 'z'
+            const localN = new Vector3(thinAxis === 'x' ? 1 : 0, 0, thinAxis === 'z' ? 1 : 0)
+            const center = box.getCenter(new Vector3()).applyMatrix4(root.object.matrixWorld)
+            const n = localN.transformDirection(root.object.matrixWorld).setY(0)
+            if (n.lengthSq() >= 1e-6) {
+              n.normalize()
+              const width = thinAxis === 'x' ? size.z : size.x
+              const height = size.y
+              if (width * height >= 0.08) {
+                extracted = { center, normal: n, width, height }
+              }
+            }
+          }
+        }
+        this.glassCache.set(root.id, { revision: rev, portal: extracted })
       }
-      if (box.isEmpty()) continue
-      const size = box.getSize(new Vector3())
-      const thinAxis = size.x < size.z ? 'x' : 'z'
-      const localN = new Vector3(thinAxis === 'x' ? 1 : 0, 0, thinAxis === 'z' ? 1 : 0)
-      const center = box.getCenter(new Vector3()).applyMatrix4(root.object.matrixWorld)
-      const n = localN.transformDirection(root.object.matrixWorld).setY(0)
-      if (n.lengthSq() < 1e-6) continue
-      n.normalize()
-      const width = thinAxis === 'x' ? size.z : size.x
-      const height = size.y
-      if (width * height < 0.08) continue
+      if (!extracted) continue
+      const { center, normal: n, width, height } = extracted
       const a = this.roomAt(center.clone().addScaledVector(n, 0.45))
       const bRoom = this.roomAt(center.clone().addScaledVector(n, -0.45))
       const add = (room: number, normal: Vector3) => {
         const r = this.rooms[room]
         if (!r?.enclosed) return
-        const p: Portal = { center, normal, width, height, room, kind: 0, neighbor: -1, gain: 1 }
+        const p: Portal = {
+          center: center.clone(),
+          normal,
+          width,
+          height,
+          room,
+          kind: 0,
+          neighbor: -1,
+          gain: 1,
+        }
         r.portals.push(p)
         this.portals.push(p)
       }
-      if (a >= 0 && bRoom < 0) add(a, n)
+      if (a >= 0 && bRoom < 0) add(a, n.clone())
       else if (bRoom >= 0 && a < 0) add(bRoom, n.clone().negate())
       else if (a >= 0 && bRoom >= 0 && a !== bRoom) {
         // Interior glazing: borrow light from an unenclosed neighbour only.
-        if (!this.rooms[bRoom]!.enclosed) add(a, n)
+        if (!this.rooms[bRoom]!.enclosed) add(a, n.clone())
         else if (!this.rooms[a]!.enclosed) add(bRoom, n.clone().negate())
       }
     }
@@ -1471,17 +1690,81 @@ export class RoomLighting {
    */
   private *openingSearch(input: RoomSceneInput, ray: Raycaster, previous?: RoomLighting) {
     const doors: { id: string; box: Box3 }[] = []
+    const doorHoles: Box3[] = []
+    const changedDoorBoxes: Box3[] = []
+    const changedDoorMatchBoxes: Box3[] = []
+    const prevDoors = previous?.doorCache
+    const seenDoorIds = new Set<string>()
     for (const opening of input.openings) {
-      if (opening.kind === 'door')
-        doors.push({ id: opening.id, box: new Box3().setFromObject(opening.object) })
+      if (opening.kind === 'door') {
+        const rev = opening.object.userData.roomRevision as number | undefined
+        const prev = prevDoors?.get(opening.id)
+        let entry: CachedDoorEntry
+        if (rev !== undefined && prev && prev.revision === rev) {
+          entry = prev
+        } else {
+          const box = new Box3().setFromObject(opening.object)
+          const hole = box.clone().expandByScalar(0.05)
+          entry = { id: opening.id, revision: rev, box, hole }
+          changedDoorBoxes.push(hole)
+          changedDoorMatchBoxes.push(box.clone().expandByScalar(0.25))
+          if (prev) {
+            changedDoorBoxes.push(prev.hole)
+            changedDoorMatchBoxes.push(prev.box.clone().expandByScalar(0.25))
+          }
+        }
+        seenDoorIds.add(opening.id)
+        this.doorOrder.push(opening.id)
+        this.doorCache.set(opening.id, entry)
+        doors.push({ id: entry.id, box: entry.box })
+        doorHoles.push(entry.hole)
+      }
       yield
     }
-    const doorHoles = doors.map((door) => door.box.clone().expandByScalar(0.05))
+    if (prevDoors) {
+      for (const [id, prev] of prevDoors) {
+        if (!seenDoorIds.has(id)) {
+          changedDoorBoxes.push(prev.hole)
+          changedDoorMatchBoxes.push(prev.box.clone().expandByScalar(0.25))
+        }
+      }
+    }
+    const doorOrderChanged = !previous || !sameRefList(previous.doorOrder, this.doorOrder)
     ray.far = 0.9
-    const documentWallGrid = new DocumentWallGrid(input.documentWalls ?? [])
+    const inputDocWalls = input.documentWalls ?? []
+    const documentWallGrid = new DocumentWallGrid(inputDocWalls)
     const wallGrid = new MeshGrid()
-    yield* wallGrid.build(input.walls.map((wall) => wall.object))
+    const changedWallBoxes = yield* wallGrid.build(
+      input.walls.map((wall) => wall.object),
+      previous?.wallGridBoxes,
+      this.wallGridBoxes,
+    )
+    const prevDocBoxes = previous?.docWallBoxes
+    const seenDocKeys = new Set<string>()
+    for (let i = 0; i < inputDocWalls.length; i++) {
+      const wall = inputDocWalls[i]!
+      const docKey = `${wall.levelIndex}|${wall.id}`
+      const rev = wall.revision
+      seenDocKeys.add(docKey)
+      const prev = prevDocBoxes?.get(docKey)
+      if (prev && prev.revision === rev) {
+        this.docWallBoxes.set(docKey, prev)
+      } else {
+        const box = documentWallWorldBox(wall)
+        this.docWallBoxes.set(docKey, { revision: rev, box })
+        changedWallBoxes.push(box)
+        if (prev) changedWallBoxes.push(prev.box)
+      }
+    }
+    if (prevDocBoxes) {
+      for (const [docKey, prev] of prevDocBoxes) {
+        if (!seenDocKeys.has(docKey)) changedWallBoxes.push(prev.box)
+      }
+    }
+    const canFastSkipTiles =
+      !!previous && changedWallBoxes.length <= 64 && changedDoorBoxes.length <= 64
     const samples = new Map<string, OpeningSamples>()
+    const sampleSources = new Map<string, OpeningSamples[]>()
     const v = new Vector3()
     const dirV = new Vector3()
 
@@ -1492,14 +1775,44 @@ export class RoomLighting {
         if (existing) {
           existing.pts.push(...sample.pts)
           existing.facing.push(...sample.facing)
-        } else samples.set(key, { ...sample, pts: [...sample.pts], facing: [...sample.facing] })
+          sampleSources.get(key)!.push(sample)
+        } else {
+          samples.set(key, { ...sample, pts: [...sample.pts], facing: [...sample.facing] })
+          sampleSources.set(key, [sample])
+        }
       }
+    }
+    const enclosureMaskOf = (roomIds: readonly number[]) => {
+      let mask = ''
+      for (let i = 0; i < roomIds.length; i++) {
+        mask += this.rooms[roomIds[i]! - 1]?.enclosed ? '1' : '0'
+      }
+      return mask
     }
     const walk = function* (this: RoomLighting, tile: TileCells): Generator<void> {
       const { cells, stride, i0, j0, x0, z0, ci0, cj0, level: l } = tile
       // The tile lies in its building's turned frame: points and directions go back to the world.
       const [cos, sin] = tile.turn
       const floorY = this.levels[l]?.y ?? 0
+      const address = `${l}|${Math.round(x0 / CELL) + i0}|${Math.round(z0 / CELL) + j0}`
+      const cached = previous?.openingTiles.get(address)
+      if (
+        canFastSkipTiles &&
+        tile.revision &&
+        cached &&
+        cached.strip === tile.revision &&
+        cached.floorY === floorY &&
+        cached.cos === cos &&
+        cached.sin === sin &&
+        cached.enclosureMask === enclosureMaskOf(cached.roomIds) &&
+        !intersectsAnyBox(cached.box, changedWallBoxes) &&
+        !intersectsAnyBox(cached.box, changedDoorBoxes)
+      ) {
+        mergeSamples(cached.samples)
+        this.openingTiles.set(address, cached)
+        this.reusedOpeningTiles++
+        return
+      }
       const corners = [
         [x0 + tile.i0 * CELL - 0.5, z0 + tile.j0 * CELL - 0.5],
         [x0 + (tile.i0 + TILE) * CELL + 0.5, z0 + (tile.j0 + TILE) * CELL + 0.5],
@@ -1520,17 +1833,19 @@ export class RoomLighting {
       box.max.y = floorY + 1.6
       const documentWalls = documentWallGrid.near(box)
       const localDoors = doorHoles.filter((hole) => hole.intersectsBox(box))
-      const roomIds = new Set<number>()
+      const roomIdSet = new Set<number>()
       if (tile.uniform) {
-        roomIds.add(cells[j0 * stride + i0]!)
+        roomIdSet.add(cells[j0 * stride + i0]!)
         for (let k = 0; k < TILE; k++) {
-          roomIds.add(cells[(j0 + k) * stride + i0 + TILE]!)
-          roomIds.add(cells[(j0 + TILE) * stride + i0 + k]!)
+          roomIdSet.add(cells[(j0 + k) * stride + i0 + TILE]!)
+          roomIdSet.add(cells[(j0 + TILE) * stride + i0 + k]!)
         }
       } else
         for (let j = j0; j <= j0 + TILE; j++)
-          for (let i = i0; i <= i0 + TILE; i++) roomIds.add(cells[j * stride + i]!)
-      const enclosureKey = [...roomIds].map((id) => [id, !!this.rooms[id - 1]?.enclosed])
+          for (let i = i0; i <= i0 + TILE; i++) roomIdSet.add(cells[j * stride + i]!)
+      const roomIds = [...roomIdSet]
+      const enclosureMask = enclosureMaskOf(roomIds)
+      const enclosureKey = roomIds.map((id) => [id, !!this.rooms[id - 1]?.enclosed])
       const key = JSON.stringify([
         floorY,
         cos,
@@ -1540,8 +1855,6 @@ export class RoomLighting {
         documentWalls.map((wall) => wall.revision),
         localDoors.map((hole) => [hole.min.toArray(), hole.max.toArray()]),
       ])
-      const address = `${l}|${Math.round(x0 / CELL) + i0}|${Math.round(z0 / CELL) + j0}`
-      const cached = previous?.openingTiles.get(address)
       if (tile.revision && cached?.strip === tile.revision && cached.key === key) {
         mergeSamples(cached.samples)
         this.openingTiles.set(address, cached)
@@ -1617,7 +1930,17 @@ export class RoomLighting {
           }
       const list = [...tileSamples.values()]
       mergeSamples(list)
-      this.openingTiles.set(address, { strip: tile.revision, key, samples: list })
+      this.openingTiles.set(address, {
+        strip: tile.revision,
+        key,
+        samples: list,
+        floorY,
+        cos,
+        sin,
+        box,
+        roomIds,
+        enclosureMask,
+      })
       yield
     }
 
@@ -1626,8 +1949,32 @@ export class RoomLighting {
       // Boundary samples a step apart along an edge belong to one opening. Off the grid axes (a
       // rotated building) the edge is a staircase of cells, so adjacency is by distance.
       const gap = Math.max(0.45, CELL * 3)
-      for (const s of samples.values()) {
+      const canReusePairs = !doorOrderChanged && changedDoorMatchBoxes.length <= 64
+      for (const [pairKey, s] of samples) {
         yield
+        const sources = sampleSources.get(pairKey)!
+        const floorY = this.levels[s.level]?.y ?? 0
+        const aCeilingY = this.rooms[s.a]!.ceilingY
+        const bCeilingY = s.b >= 0 ? this.rooms[s.b]!.ceilingY : undefined
+        const cachedPair = previous?.openingPairCache.get(pairKey)
+        if (
+          canReusePairs &&
+          cachedPair &&
+          cachedPair.floorY === floorY &&
+          cachedPair.aCeilingY === aCeilingY &&
+          cachedPair.bCeilingY === bCeilingY &&
+          sameRefList(cachedPair.sources, sources) &&
+          (cachedPair.bounds.isEmpty() ||
+            !intersectsAnyBox(cachedPair.bounds, changedDoorMatchBoxes))
+        ) {
+          for (const op of cachedPair.openings) openings.push(op)
+          this.openingPairCache.set(pairKey, cachedPair)
+          this.reusedOpeningPairs++
+          continue
+        }
+        this.recomputedOpeningPairs++
+        const pairOpenings: Opening[] = []
+        const pairBounds = new Box3()
         const order = s.pts.map((_, k) => k).sort((p, q) => s.pts[p]!.x - s.pts[q]!.x)
         const seen = new Uint8Array(order.length)
         for (let seed = 0; seed < order.length; seed++) {
@@ -1650,8 +1997,19 @@ export class RoomLighting {
             }
           }
           if (members.length < 3) continue // < 0.5 m
-          openings.push(this.openingFromRun(members, s, doors))
+          const op = this.openingFromRun(members, s, doors)
+          pairBounds.expandByPoint(new Vector3(op.center.x, floorY + 1, op.center.z))
+          pairOpenings.push(op)
+          openings.push(op)
         }
+        this.openingPairCache.set(pairKey, {
+          sources,
+          floorY,
+          aCeilingY,
+          bCeilingY,
+          bounds: pairBounds,
+          openings: pairOpenings,
+        })
       }
       return openings
     }
@@ -2271,10 +2629,15 @@ class MeshGrid {
   private readonly seen = new Set<Mesh>()
   private readonly bounds = new Map<Mesh, Box3>();
 
-  *build(roots: Object3D[]): Generator<void> {
-    const box = new Box3(),
-      point = new Vector3()
+  *build(
+    roots: Object3D[],
+    previousBoxes?: ReadonlyMap<number, CachedMeshBox>,
+    nextBoxes?: Map<number, CachedMeshBox>,
+    kindOf?: (o: Object3D) => string,
+  ): Generator<void, Box3[]> {
+    const point = new Vector3()
     const bounds = new Map<Mesh['geometry'], Box3>()
+    const changedBoxes: Box3[] = []
     const stack = [...roots]
     let work = 0
     while (stack.length) {
@@ -2283,37 +2646,70 @@ class MeshGrid {
       const mesh = object as Mesh
       const position = mesh.geometry?.getAttribute('position')
       if (!mesh.isMesh || !position?.count) {
-        yield
+        if (++work % 256 === 0) yield
         continue
       }
-      let local = bounds.get(mesh.geometry)
-      if (!local) {
-        local = new Box3()
-        const index = mesh.geometry.index
-        const { start, count } = mesh.geometry.drawRange
-        const end = Math.min(start + count, index?.count ?? position.count)
-        for (let i = start; i < end; i++) {
-          local.expandByPoint(point.fromBufferAttribute(position, index ? index.getX(i) : i))
-          if (++work % 256 === 0) yield
+      const rev = mesh.userData.roomRevision as number | undefined
+      const cached = rev !== undefined ? previousBoxes?.get(rev) : undefined
+      let worldBox: Box3
+      if (cached) {
+        mesh.geometry.boundingBox = cached.local
+        worldBox = cached.world
+        const kind = kindOf?.(mesh)
+        if (kindOf && cached.kind !== kind) {
+          changedBoxes.push(worldBox)
+          nextBoxes?.set(rev!, { local: cached.local, world: worldBox, kind })
+        } else {
+          nextBoxes?.set(rev!, cached)
         }
-        bounds.set(mesh.geometry, local)
+      } else {
+        let local = bounds.get(mesh.geometry)
+        if (!local) {
+          local = new Box3()
+          const index = mesh.geometry.index
+          const { start, count } = mesh.geometry.drawRange
+          const end = Math.min(start + count, index?.count ?? position.count)
+          for (let i = start; i < end; i++) {
+            local.expandByPoint(point.fromBufferAttribute(position, index ? index.getX(i) : i))
+            if (++work % 256 === 0) yield
+          }
+          bounds.set(mesh.geometry, local)
+        }
+        // The draw range can occupy a tiny part of a large batch buffer.
+        mesh.geometry.boundingBox = local
+        worldBox = local.clone().applyMatrix4(mesh.matrixWorld)
+        if (rev !== undefined) {
+          nextBoxes?.set(rev, { local, world: worldBox, kind: kindOf?.(mesh) })
+        }
+        if (previousBoxes && !worldBox.isEmpty()) changedBoxes.push(worldBox)
       }
-      // The draw range can occupy a tiny part of a large batch buffer.
-      mesh.geometry.boundingBox = local
-      box.copy(local).applyMatrix4(mesh.matrixWorld)
-      this.bounds.set(mesh, box.clone())
-      if (box.isEmpty()) continue
+      this.bounds.set(mesh, worldBox)
+      if (worldBox.isEmpty()) continue
       const size = MeshGrid.SIZE
-      for (let iz = Math.floor(box.min.z / size); iz <= Math.floor(box.max.z / size); iz++)
-        for (let ix = Math.floor(box.min.x / size); ix <= Math.floor(box.max.x / size); ix++) {
+      for (
+        let iz = Math.floor(worldBox.min.z / size);
+        iz <= Math.floor(worldBox.max.z / size);
+        iz++
+      )
+        for (
+          let ix = Math.floor(worldBox.min.x / size);
+          ix <= Math.floor(worldBox.max.x / size);
+          ix++
+        ) {
           const key = cellKey(ix, iz)
           const list = this.cells.get(key)
           if (list) list.push(mesh)
           else this.cells.set(key, [mesh])
           if (++work % 256 === 0) yield
         }
-      yield
+      if (!cached && ++work % 64 === 0) yield
     }
+    if (previousBoxes && nextBoxes) {
+      for (const [rev, prev] of previousBoxes) {
+        if (!nextBoxes.has(rev) && !prev.world.isEmpty()) changedBoxes.push(prev.world)
+      }
+    }
+    return changedBoxes
   }
 
   /** Meshes whose bounds may reach the XZ rect. */

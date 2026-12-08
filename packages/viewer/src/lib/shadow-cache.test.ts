@@ -22,7 +22,6 @@ import {
   readShadowCacheStats,
   requestShadowUpdate,
   resetShadowCacheStatsForTests,
-  SHADOW_SETTLE_FRAMES,
 } from './shadow-cache'
 
 /** A cached sun map; `frame()` reports whether it drew the map. */
@@ -47,7 +46,7 @@ function fixture() {
       sun.shadow.needsUpdate = false
       return drew
     })
-  for (let index = 0; index <= SHADOW_SETTLE_FRAMES; index++) frame()
+  frame()
   return { scene, sun, building, casters, eye, frame }
 }
 
@@ -83,10 +82,33 @@ describe('cached shadow maps', () => {
     }
   })
 
-  test('an edit request redraws for the settle frames, then stops', () => {
-    const { frame } = fixture()
+  test('coalesced requests draw once and late geometry draws on its arrival, without a tail', () => {
+    const { casters, sun, frame } = fixture()
     requestShadowUpdate()
-    for (let index = 0; index < SHADOW_SETTLE_FRAMES; index++) expect(frame()).toBe(true)
+    requestShadowUpdate()
+    expect(frame()).toBe(true)
+    expect(frame()).toBe(false)
+    for (let index = 0; index < 5; index++) expect(frame()).toBe(false)
+    casters[0]!.geometry = new BoxGeometry(3, 2, 1)
+    expect(frame()).toBe(true)
+    expect(frame()).toBe(false)
+    sun.shadow.camera.right += 1
+    sun.shadow.camera.updateProjectionMatrix()
+    requestShadowUpdate()
+    expect(frame()).toBe(true)
+    expect(frame()).toBe(false)
+  })
+
+  test('a request during rendering survives until the next frame; an unlit sun stays stale', () => {
+    const { scene, sun, frame } = fixture()
+    renderWithSceneMatrices(scene, () => requestShadowUpdate())
+    expect(frame()).toBe(true)
+    expect(frame()).toBe(false)
+    sun.intensity = 0
+    requestShadowUpdate()
+    expect(frame()).toBe(false)
+    sun.intensity = 1
+    expect(frame()).toBe(true)
     expect(frame()).toBe(false)
   })
 
@@ -177,7 +199,7 @@ describe('cached shadow maps', () => {
         })
 
       // Settle initial scene shadow draws
-      for (let i = 0; i <= SHADOW_SETTLE_FRAMES; i++) drawFlags()
+      drawFlags()
       resetShadowCacheStatsForTests()
 
       // Moving caster inside spotNear invalidates Sun + spotNear ONLY; spotFar stays cached
@@ -255,7 +277,7 @@ describe('cached shadow maps', () => {
           return out
         })
 
-      for (let i = 0; i <= SHADOW_SETTLE_FRAMES; i++) step()
+      step()
       expect(step()).toEqual({ spotA: false, spotB: false, pointFar: false })
 
       parentCaster.visible = false
@@ -319,13 +341,13 @@ describe('cached shadow maps', () => {
       // Default mode preserves HEAD behavior: stationary CustomGroup containing a caster settles idle.
       setExpAbFlagsForTests(null)
       const def = setupScene()
-      for (let i = 0; i <= SHADOW_SETTLE_FRAMES; i++) def.step()
+      def.step()
       expect(def.step()).toEqual({ spotA: false, spotB: false })
 
       // Local shadow cache mode conservatively invalidates while a custom updateMatrixWorld caster subtree is mounted.
       setExpAbFlagsForTests({ perf: true, localShadowCache: true })
       const local = setupScene()
-      for (let i = 0; i <= SHADOW_SETTLE_FRAMES; i++) local.step()
+      local.step()
       local.customChild.position.x = 1.5
       expect(local.step()).toEqual({ spotA: true, spotB: true })
     } finally {
@@ -381,7 +403,7 @@ describe('cached shadow maps', () => {
           return out
         })
 
-      for (let i = 0; i <= SHADOW_SETTLE_FRAMES; i++) step()
+      step()
       expect(step()).toEqual({ spotA: false, spotB: false })
 
       // Same-frame BatchedMesh.setMatrixAt near spotB + ordinary caster near spotA must invalidate BOTH.
@@ -476,7 +498,7 @@ describe('cached shadow maps', () => {
           return out
         })
 
-      for (let i = 0; i <= SHADOW_SETTLE_FRAMES; i++) step()
+      step()
       expect(step()).toEqual({ spotA: false, spotB: false, spotUnbounded: false, pointFar: false })
 
       leafCaster.position.x = 1.0
@@ -547,7 +569,7 @@ describe('cached shadow maps', () => {
           return out
         })
 
-      for (let i = 0; i <= SHADOW_SETTLE_FRAMES + 2; i++) step()
+      for (let i = 0; i < 6; i++) step()
       expect(step()).toEqual({ spotA: false, spotB: false })
       expect(asideDirect).toBe(true)
       expect(asideGroup).toBe(true)
