@@ -258,6 +258,30 @@ test.each([false, true])(
           engine.compiler.pick(new Raycaster(new Vector3(20, 11, -5), new Vector3(0, 0, -1))),
         ).toHaveLength(0)
       }
+      useViewer.setState({ levelMode: 'stacked', hideLevelsAboveSelection: true })
+      await settle()
+      expect(slots()).toHaveLength(2)
+      const invalidateNode = spyOn(engine.documentCompiler!, 'invalidateNode')
+      try {
+        for (const levelsRevealing of [[levels[0]!.id], []]) {
+          useViewer.setState({ levelsRevealing })
+          await settle()
+          expect(invalidateNode).not.toHaveBeenCalled()
+          expect(slots()).toHaveLength(2)
+        }
+        useViewer.setState({ levelsRevealing: [levels[1]!.id] })
+        await settle()
+        expect(invalidateNode.mock.calls.map(([id]) => id)).toContain(node.id)
+        expect(slots()).toHaveLength(1)
+        invalidateNode.mockClear()
+
+        useViewer.setState({ levelsRevealing: [] })
+        await settle()
+        expect(invalidateNode.mock.calls.map(([id]) => id)).toContain(node.id)
+        expect(slots()).toHaveLength(2)
+      } finally {
+        invalidateNode.mockRestore()
+      }
       buildProbe.mockRestore()
     } finally {
       await renderer.unmount()

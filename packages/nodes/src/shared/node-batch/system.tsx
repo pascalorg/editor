@@ -18,6 +18,7 @@ import {
   isIsolationActive,
   isLegacyIntentFollowerPreviewActive,
   isNodeRevealing,
+  levelVisibilityKey,
   PERF_OVERLAY_ENABLED,
   pendingPerfWork,
   publishPerfBatchStats,
@@ -148,10 +149,7 @@ let knownNodeIds: ReadonlySet<string> | null = null
 const waveDebug = { runs: 0, stale: 0, candidates: 0, joined: 0, nullCandidates: 0 }
 let lastNodeChangeAtMs = 0
 let batchingSuspended = false
-let lastLevelMode: string | undefined
-let lastHideAbove: boolean | undefined
-let lastSelectedLevel: string | null | undefined
-let lastLevelsRevealing: readonly string[] | undefined
+let lastLevelVisibility: string | undefined
 
 type AppearanceInputs = {
   shading: unknown
@@ -208,10 +206,7 @@ export function resetNodeBatchState() {
   knownNodeIds = null
   lastNodeChangeAtMs = 0
   batchingSuspended = false
-  lastLevelMode = undefined
-  lastHideAbove = undefined
-  lastSelectedLevel = undefined
-  lastLevelsRevealing = undefined
+  lastLevelVisibility = undefined
   lastAppearance.shading = undefined
   lastAppearance.textures = undefined
   lastAppearance.colorPreset = undefined
@@ -521,17 +516,9 @@ function processBatchFrame(
     for (const nodeId of deferredChecks) dirtyCheckNodes.add(nodeId)
   }
 
-  const viewer = useViewer.getState()
-  if (
-    lastLevelMode !== viewer.levelMode ||
-    lastHideAbove !== viewer.hideLevelsAboveSelection ||
-    lastSelectedLevel !== viewer.selection.levelId ||
-    lastLevelsRevealing !== viewer.levelsRevealing
-  ) {
-    lastLevelMode = viewer.levelMode
-    lastHideAbove = viewer.hideLevelsAboveSelection
-    lastSelectedLevel = viewer.selection.levelId
-    lastLevelsRevealing = viewer.levelsRevealing
+  const levelVisibility = levelVisibilityKey(sceneNodes, useViewer.getState())
+  if (lastLevelVisibility !== levelVisibility) {
+    lastLevelVisibility = levelVisibility
     // Shadow-only sources were rejected and dropped from the previous join wave.
     for (const nodeId of nodeIds) if (!store.has(nodeId)) staleNodes.add(nodeId)
     changed = true
