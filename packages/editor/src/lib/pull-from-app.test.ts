@@ -3,6 +3,8 @@ import {
   type AnyNode,
   type AnyNodeId,
   BuildingNode,
+  ColumnNode,
+  DoorNode,
   ItemNode,
   LevelNode,
   SiteNode,
@@ -212,6 +214,50 @@ describe('planPull', () => {
     expect(problems[0]).toContain('does not place by a position and rotation')
   })
 
+  test('hosted or bound nodes are refused even when their transform matches', () => {
+    // The GLB gives these the transform they store, so the `from` check alone would pass them.
+    const level = 'level_pull' as AnyNodeId
+    const onWall = ItemNode.parse({
+      id: 'item_shelf',
+      parentId: 'wall_pull',
+      asset: { ...asset, attachTo: 'wall' },
+      wallId: 'wall_pull',
+      position: [1, 1, 0],
+    })
+    const pinned = ItemNode.parse({
+      id: 'item_pendant',
+      parentId: level,
+      asset: { ...asset, attachTo: 'ceiling' },
+      position: [0, 2.5, 0],
+    })
+    const door = DoorNode.parse({ id: 'door_pull', parentId: 'wall_pull', position: [1, 0, 0] })
+    const column = ColumnNode.parse({
+      id: 'column_pull',
+      parentId: level,
+      position: [2, 0, 2],
+      planBinding: { primary: { target: 'gridline_a' }, along: 0 },
+    })
+    const nodes = { ...useScene.getState().nodes }
+    for (const extra of [onWall, pinned, door, column]) nodes[extra.id] = extra as AnyNode
+    const problems = refusal(() =>
+      planPull(
+        nodes,
+        changes([
+          move('item_shelf', [1, 1, 0], [2, 1, 0]),
+          move('item_pendant', [0, 2.5, 0], [1, 2.5, 0]),
+          { ...move('door_pull', [1, 0, 0], [2, 0, 0]), kind: 'door' },
+          { ...move('column_pull', [2, 0, 2], [3, 0, 2]), kind: 'column' },
+        ]),
+        { siteId: SITE },
+      ),
+    )
+    expect(problems).toHaveLength(4)
+    expect(problems[0]).toContain('hosted by a wall')
+    expect(problems[1]).toContain('attaches to a ceiling')
+    expect(problems[2]).toContain('hosted by a wall')
+    expect(problems[3]).toContain('planBinding')
+  })
+
   test('kinds the editor does not duplicate are refused', () => {
     const problems = refusal(() =>
       planPull(
@@ -273,7 +319,13 @@ describe('fetchLocalChanges', () => {
   })
 
   test('says what to do when there is nothing, or the site is not allowed', async () => {
-    await expect(fetchLocalChanges('http://x', answer(404))).rejects.toThrow('Send changes to Pascal')
+    await expect(fetchLocalChanges('http://x', answer(404, { error: 'no_changes' }))).rejects.toThrow(
+      'Send changes to Pascal',
+    )
+    // An add-on before the read-back answers this route with its generic 404.
+    await expect(fetchLocalChanges('http://x', answer(404, { error: 'not_found' }))).rejects.toThrow(
+      'update the Pascal add-on',
+    )
     await expect(fetchLocalChanges('http://x', answer(403))).rejects.toBeInstanceOf(LocalAppError)
   })
 

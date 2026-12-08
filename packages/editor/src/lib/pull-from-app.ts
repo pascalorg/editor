@@ -7,8 +7,9 @@
  *
  * Patches are in the scene's own frame (three.js, Y up). A `move` or `copy` carries the
  * placement the node had at export (`from`) and the new one (`to`); `to.scale` is a factor
- * on the node's scale. A node is moved only when its stored `position`/`rotation` still
- * equal `from`: that refuses a scene edited since the export, and every kind whose stored
+ * on the node's scale. A node is moved only when it stands on a level, unbound to a host
+ * (no wall, face, ceiling or grid axis to keep in step), and its stored `position`/`rotation`
+ * still equal `from`: that refuses a scene edited since the export, and every kind whose stored
  * placement is not its transform (walls by their ends, doors and windows along their wall).
  */
 
@@ -87,9 +88,12 @@ export async function fetchLocalChanges(
     throw new LocalAppError('refused', 'The app has not allowed this site to pull changes.')
   }
   if (response.status === 404) {
+    const body = (await response.json().catch(() => ({}))) as { error?: string }
     throw new LocalAppError(
       'rejected',
-      'Blender has no changes to offer: in its Pascal tab, click Send changes to Pascal first.',
+      body.error === 'no_changes'
+        ? 'Blender has no changes to offer: in its Pascal tab, click Send changes to Pascal first.'
+        : 'This Blender add-on cannot send changes back: update the Pascal add-on.',
     )
   }
   if (!response.ok) {
@@ -162,6 +166,11 @@ function placementData(
     data.position = at.map((value, axis) =>
       to.position[axis] === patch.from.position[axis] ? value : to.position[axis],
     )
+  }
+  const raised = data.position && (data.position as Vec3)[1] !== at[1]
+  const vertical = stored as { base?: unknown; top?: unknown }
+  if (raised && (vertical.base || vertical.top)) {
+    return `${patch.name} (${node.type}) takes its height from a binding; change that in Pascal`
   }
   const turned = toQuaternion(to.quaternion)
   if (turned.angleTo(fromRotation) > 0) {
@@ -239,6 +248,21 @@ function lightData(
   } as Partial<AnyNode>
 }
 
+/** Fields that tie a node's placement to something else: moving `position` alone would
+ * leave them stale (wall-local items keep `wallT`, columns their grid axes). */
+const HOST_FIELDS = ['wallId', 'roofSegmentId', 'blockFaceId', 'planBinding'] as const
+
+/** Why Blender's parent-local move cannot be written to this node, or null when it can. */
+function hostedReason(node: AnyNode, nodes: Readonly<Record<string, AnyNode>>): string | null {
+  const parent = node.parentId ? nodes[node.parentId] : undefined
+  if (parent?.type !== 'level') return `is hosted by a ${parent?.type ?? 'nothing'}, not a level`
+  const fields = node as Record<string, unknown> & { asset?: { attachTo?: string } }
+  const bound = HOST_FIELDS.find((field) => fields[field] !== undefined && fields[field] !== null)
+  if (bound) return `is bound to its host (${bound})`
+  if (fields.asset?.attachTo) return `attaches to a ${fields.asset.attachTo}`
+  return null
+}
+
 export type PlanPullOptions = {
   /** The site the editor holds; Blender's changes must come from an export of it. */
   siteId: string | undefined
@@ -290,6 +314,11 @@ export function planPull(
     }
     if (patch.op === 'copy' && !canDuplicate(node)) {
       problems.push(`${patch.name}: a ${node.type} is not copied node by node in Pascal`)
+      continue
+    }
+    const hosted = patch.op === 'light' ? null : hostedReason(node, nodes)
+    if (hosted) {
+      problems.push(`${patch.name} (${node.type}) ${hosted}; move it in Pascal`)
       continue
     }
     const data = patch.op === 'light' ? lightData(node, patch) : placementData(node, patch)
