@@ -1,4 +1,5 @@
 import { EXISTING_REFERENCES, METADATA_REFERENCES } from '../contracts/reference-inventory'
+import { bindingEntries } from '../intent/bindings'
 import { positionCopiedNode, remapCopiedBindings } from '../intent/copy'
 import { ancestorOfKind } from '../intent/resolver'
 import {
@@ -100,8 +101,8 @@ export type CloneNodesIntoOptions = {
   /**
    * Optional override for the cloned root's `position` (most placement
    * flows stamp the cursor / target point here). When omitted, the
-   * root's own `position` field is preserved verbatim. Descendants
-   * always keep their original positions — those are local to the root.
+   * root's own `position` field is preserved verbatim. Level-space and bound
+   * descendants receive the same displacement; parent-local positions stay unchanged.
    */
   position?: readonly [number, number, number]
 }
@@ -125,7 +126,7 @@ export type CloneNodesIntoResult = {
  *   2. Mint a fresh id for every node, preserving the prefix
  *      (`wall_…`, `door_…`, etc.) so logs and lookups stay readable.
  *   3. Rewrite `parentId`, `children[]` to use the fresh ids.
- *   4. Stamp `position` onto the root if provided.
+ *   4. Apply the requested root displacement to level-space and bound positions.
  *   5. Set the root's `parentId` to `opts.parentId` when supplied.
  *
  * Element relationships are remapped here; an element destination requires
@@ -261,8 +262,27 @@ export function cloneNodesInto(
   const originals = new Map([...idMap].map(([source, copy]) => [copy, source]))
   const get = (id: string) => copyMap.get(id) ?? getDestination?.(originals.get(id) ?? id)
   const destinationBuilding = ancestorOfKind(get, root, 'building') ?? null
-  for (const node of copies) remapCopiedBindings(node, idMap, destinationBuilding, get)
-  if (opts.position) positionCopiedNode(root, opts.position, get)
+  const displacement =
+    opts.position && 'position' in root
+      ? opts.position.map((value, axis) => value - root.position[axis]!)
+      : undefined
+  for (const node of copies) {
+    // Classify before remapping can freeze bindings and erase their coordinate intent.
+    const position =
+      node === root
+        ? opts.position
+        : displacement &&
+            isElementNode(node) &&
+            ((!node.hostedBy && !node.partOf) || bindingEntries(node).length > 0)
+          ? (node.position.map((value, axis) => value + displacement[axis]!) as [
+              number,
+              number,
+              number,
+            ])
+          : undefined
+    remapCopiedBindings(node, idMap, destinationBuilding, get)
+    if (position) positionCopiedNode(node, position, get)
+  }
   return { rootId: rootFreshId, nodes: copies, idMap }
 }
 
