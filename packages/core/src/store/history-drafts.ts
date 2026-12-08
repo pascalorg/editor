@@ -1,3 +1,4 @@
+import { restoreAuthoredDraft } from '../intent/history'
 import { editRecord } from '../runtime/record-edits'
 import { isElementNode } from '../schema/element-classes'
 import type { AnyNode, AnyNodeId } from '../schema/types'
@@ -433,7 +434,11 @@ export function withAdoptedDraftsAsOriginal(nodes: NodeMap, historyNodes: NodeMa
  * whole, and on an adopted draft only its held fields, as they were just before the jump.
  * Everything else keeps the jumped-to state. Returns null when nothing needs restoring.
  */
-export function withDraftsRestored(before: NodeMap, after: NodeMap): NodeMap | null {
+export function withDraftsRestored(
+  before: NodeMap,
+  after: NodeMap,
+  resolved = after,
+): NodeMap | null {
   let result: NodeMap | null = null
   for (const [id, draft] of sceneHistoryDrafts()) {
     if (draft.suspended) continue
@@ -482,7 +487,11 @@ export function withDraftsRestored(before: NodeMap, after: NodeMap): NodeMap | n
         if (Object.hasOwn(values, key)) restored[key] = values[key]
         else delete restored[key]
       }
-      result[id] = restoreElementBindings(restored as AnyNode, result, jumped)
+      result[id] = restoreAuthoredDraft(
+        restoreElementBindings(restored as AnyNode, result, jumped),
+        resolved[id],
+        (id) => result![id as AnyNodeId],
+      )
       const parentId = live.parentId as AnyNodeId | undefined
       if (held.includes('parentId') && parentId && result[parentId]) {
         const beforeParent = before[parentId]
@@ -516,7 +525,12 @@ export function withDraftsRestored(before: NodeMap, after: NodeMap): NodeMap | n
       result[id] = restored as AnyNode
     }
     // Parents precede their descendants, so containment follows a carried subtree's new home.
-    for (const nodeId of subtree) result[nodeId] = restoreElementBindings(result[nodeId]!, result)
+    for (const nodeId of subtree)
+      result[nodeId] = restoreAuthoredDraft(
+        restoreElementBindings(result[nodeId]!, result),
+        resolved[nodeId],
+        (id) => result![id as AnyNodeId],
+      )
     parentId = result[id]!.parentId as AnyNodeId | undefined
     const previousParentId = after[id]?.parentId as AnyNodeId | undefined
     const beforeParent = parentId ? before[parentId] : undefined

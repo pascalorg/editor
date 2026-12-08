@@ -5,6 +5,7 @@ import { renderVocabulary, VOCABULARY_PAGE } from '../../../../scripts/generate-
 import { discoverReferenceCandidates } from '../contracts/reference-discovery'
 import { EXISTING_REFERENCES, NON_REFERENCES } from '../contracts/reference-inventory'
 import { BaseNode } from './base'
+import { Binding, PlanBinding, Reference } from './intent'
 import { BuildingNode } from './nodes/building'
 import { ElementBaseShape, ElementTypeNode, ParamSpec } from './nodes/element'
 import { LevelNode } from './nodes/level'
@@ -12,7 +13,7 @@ import { SiteNode } from './nodes/site'
 import { StructuralGridNode } from './nodes/structural-grid'
 import { UnitNode } from './nodes/unit'
 import { ZoneNode } from './nodes/zone'
-import { AnyNode, nodeKindsOf } from './types'
+import { AnyNode, type AnyNodeOption, nodeKindsOf } from './types'
 import { VOCABULARY } from './vocabulary'
 import ratchet from './vocabulary-ratchet.json'
 
@@ -65,11 +66,17 @@ async function scopedFields() {
   return { fields, prefixes }
 }
 
-function referenceSpellings() {
+function referenceSpellings(schemas: readonly AnyNodeOption[] = AnyNode.options) {
   const spellings = new Set<string>()
   const unclassified: string[] = []
-  for (const schema of AnyNode.options) {
+  for (const schema of schemas) {
     const paths = discoverReferenceCandidates(schema)
+    const nonCanonical = new Set(
+      discoverReferenceCandidates(
+        schema,
+        (owner, field) => (owner === Reference || owner === Binding) && field === 'target',
+      ),
+    )
     for (const kind of nodeKindsOf(schema)) {
       const applies = (row: { kind: string }) => row.kind === '*' || row.kind === kind
       for (const path of paths) {
@@ -81,11 +88,12 @@ function referenceSpellings() {
         if (!classified) {
           unclassified.push(`${kind}.${path}`)
           // Do not let a missing inventory row hide a new spelling from the ratchet.
-          spellings.add(path)
+          if (nonCanonical.has(path)) spellings.add(path)
         }
         if (
-          references.some((row) => row.namespace === 'node') ||
-          path === 'provenance.lineage.fromIds[]'
+          nonCanonical.has(path) &&
+          (references.some((row) => row.namespace === 'node') ||
+            path === 'provenance.lineage.fromIds[]')
         )
           spellings.add(path)
       }
@@ -152,6 +160,53 @@ describe('vocabulary', () => {
 
   test('reference spelling ratchet only falls and records every improvement', () => {
     checkRatchet('referenceSpellings', referenceSpellings().spellings.length)
+  })
+
+  test.each([
+    ['root', { strayId: z.string() }, 'strayId'],
+    ['nested array', { extra: z.array(z.object({ strayId: z.string() })) }, 'extra[].strayId'],
+    [
+      'union',
+      { extra: z.union([z.object({ strayId: z.string() }), z.object({ label: z.string() })]) },
+      'extra.strayId',
+    ],
+    ['target outside shared shapes', { target: z.string() }, 'target'],
+    ['copied Binding shape', { extra: z.object(Binding.shape) }, 'extra.target'],
+    [
+      'target beside a canonical union branch',
+      { extra: z.union([Binding, z.object({ target: z.string() })]) },
+      'extra.target',
+    ],
+  ] as const)('mutation: %s raises reference spellings and fails the gate', (_, fields, path) => {
+    const result = referenceSpellings([
+      ...AnyNode.options,
+      SiteNode.extend({ ...fields, type: z.literal('site') }),
+    ])
+    expect(result.spellings).toContain(path)
+    expect(result.spellings.length).toBe(ratchet.referenceSpellings + 1)
+    expect(result.unclassified).toContain(`site.${path}`)
+    expect(() => checkRatchet('referenceSpellings', result.spellings.length)).toThrow(
+      'referenceSpellings rose from 53 to 54',
+    )
+  })
+
+  test.each([
+    ['Reference', Reference, ['extra.target']],
+    ['Binding', Binding.optional(), ['extra.target']],
+    ['PlanBinding', PlanBinding, ['extra.primary.target', 'extra.secondary.target']],
+    ['nested bindings', z.array(Binding), ['extra[].target']],
+  ] as const)('%s targets are canonical but still require classification', (_, schema, paths) => {
+    const result = referenceSpellings([
+      ...AnyNode.options,
+      SiteNode.extend({ extra: schema, type: z.literal('site') }),
+    ])
+    for (const path of paths) {
+      expect(result.spellings).not.toContain(path)
+      expect(result.unclassified).toContain(`site.${path}`)
+    }
+    // Reference's other ID fields still count until classified in their own namespaces.
+    const otherIds = schema === Reference ? ['extra.partId', 'extra.placementId'] : []
+    expect(result.spellings).toEqual([...referenceSpellings().spellings, ...otherIds].sort())
   })
 
   test('committed vocabulary page matches the generator', () => {

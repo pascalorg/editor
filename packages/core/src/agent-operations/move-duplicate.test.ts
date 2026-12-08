@@ -11,16 +11,20 @@ import { cloneNodesInto, collectSubtree } from '../registry/subtree'
 import {
   type AnyNode,
   type AnyNodeId,
+  BuildingNode,
   CeilingNode,
   DoorNode,
+  ElementNode,
   ItemNode,
   LevelNode,
   RoofNode,
   RoofSegmentNode,
   SkylightNode,
+  StructuralGridNode,
   WallNode,
   WindowNode,
 } from '../schema'
+import { isElementNode } from '../schema/element-classes'
 import { applySceneChanges } from './apply-changes'
 import { duplicateNode } from './duplicate-node'
 import { AGENT_OPERATIONS } from './index'
@@ -409,5 +413,46 @@ test('moving an entry door refuses a transom above its resolved wall ceiling, ev
         moveNode(nodes, { id: 'door_a', by: [0.1, 0], force: true } as never, context),
       ),
     ).toBe('wall_too_low')
+  }
+})
+
+test('duplicate_node preserves same-building targets and freezes targets outside the destination', () => {
+  const a = BuildingNode.parse({ id: 'building_copy_a' }),
+    b = BuildingNode.parse({ id: 'building_copy_b' })
+  const level = LevelNode.parse({ id: 'level_copy_a', parentId: a.id }),
+    target = LevelNode.parse({ id: 'level_copy_b', parentId: b.id })
+  const axis = StructuralGridNode.parse({
+    id: 'structural-grid_copy',
+    parentId: level.id,
+    start: [0, 0],
+    end: [10, 0],
+  })
+  const node = ElementNode.parse({
+    id: 'element_copy',
+    bimClass: 'building-element-proxy',
+    containedIn: level.id,
+    parentId: level.id,
+    position: [2, 1, 3],
+    shapeSource: { kind: 'none' },
+    planBinding: { primary: { target: axis.id, offset: 3, value: 3 }, along: 2 },
+  })
+  const nodes = Object.fromEntries([a, b, level, target, axis, node].map((n) => [n.id, n]))
+  const internal = duplicateNode(
+    nodes,
+    { ids: [node.id, axis.id], targetLevelId: target.id },
+    context,
+  ).changes!.create!
+  const follower = internal.find(({ node: copy }) => isElementNode(copy))!.node as ElementNode
+  const copiedAxis = internal.find(({ node: copy }) => copy.type === 'structural-grid')!.node
+  expect(follower.planBinding?.primary.target).toBe(copiedAxis.id)
+  for (const outside of [false, true]) {
+    const result = duplicateNode(
+      nodes,
+      { ids: [node.id], ...(outside ? { targetLevelId: target.id } : {}) },
+      context,
+    )
+    const copy = result.changes!.create![0]!.node as ElementNode
+    expect(copy.planBinding?.primary.target).toBe(outside ? undefined : axis.id)
+    expect(copy.position).toEqual([2, 1, 3])
   }
 })

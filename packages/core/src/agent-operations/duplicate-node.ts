@@ -1,6 +1,7 @@
 import { refuse } from '../agent-tools/refusal'
 import { cloneNodesInto, collectSubtree } from '../registry/subtree'
 import type { AnyNode, AnyNodeId } from '../schema'
+import { generateId } from '../schema/base'
 import { isDerivedNode } from '../store/derived-node-guard'
 import { achievedChanges } from './achieved'
 import { planNodeMove } from './move-plan'
@@ -152,15 +153,22 @@ export const duplicateNode: AgentOperation<DuplicateNodeInput> = (nodes, input) 
 
   const clonedAll: AnyNode[] = []
   const idMap = new Map<AnyNodeId, AnyNodeId>()
+  const subtrees = roots.map((root) => {
+    const subtree = collectSubtree(nodes as Record<AnyNodeId, AnyNode>, root.id as AnyNodeId)!
+    return { root, members: withoutDerived([subtree.root, ...subtree.descendants]) }
+  })
+  for (const { members } of subtrees)
+    for (const node of members) idMap.set(node.id, generateId(node.id.split('_')[0]!))
   const copies: { sourceId: string; copyId: string; type: string; descendantCount: number }[] = []
-  for (const root of roots) {
-    const subtree = collectSubtree(nodes as Record<AnyNodeId, AnyNode>, root.id as AnyNodeId)
-    if (!subtree) refuse('node_not_found', `Node not found: ${root.id}.`, { id: root.id })
-    const members = withoutDerived([subtree.root, ...subtree.descendants])
+  for (const { root, members } of subtrees) {
     const parentId = (
       targetLevel && nodes[root.parentId ?? '']?.type === 'level' ? targetLevel.id : root.parentId
     ) as AnyNodeId
-    const cloned = cloneNodesInto(members, { rootId: root.id as AnyNodeId, parentId })
+    const cloned = cloneNodesInto(
+      members,
+      { rootId: root.id as AnyNodeId, parentId, idMap },
+      (id) => nodes[id],
+    )
     for (const [source, fresh] of cloned.idMap) idMap.set(source, fresh)
     clonedAll.push(...cloned.nodes)
     copies.push({

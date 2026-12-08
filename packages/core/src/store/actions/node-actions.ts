@@ -8,7 +8,7 @@ import { deletedSurfaceSupportPatch } from '../../lib/surface-support-references
 import { nodeRegistry } from '../../registry/registry'
 import { assertElementWriteShape, validateNodeRelations } from '../../registry/validate-relations'
 import { queryNodes } from '../../runtime/node-queries'
-import { editRecord } from '../../runtime/record-edits'
+import { changedNodeKeys, editRecord } from '../../runtime/record-edits'
 import {
   type AnyNode,
   type AnyNodeId,
@@ -2122,6 +2122,7 @@ export function planSceneNodeChanges(
     collections:
       state.collections === snapshot.collections ? state.collections : { ...state.collections },
     dirtyIds: [...dirtyIds],
+    changedIds: [...changedNodeKeys(snapshot.nodes, state.nodes)],
   }
 }
 

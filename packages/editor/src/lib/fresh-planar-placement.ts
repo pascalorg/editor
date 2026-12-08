@@ -173,10 +173,14 @@ export function createFreshPlacementSubtree(
     prepared && Object.hasOwn(prepared, 'parentId')
       ? (prepared.parentId ?? undefined)
       : parentIdOf(root)
-  const cloned = cloneNodesInto([root, ...descendants], {
-    rootId,
-    parentId,
-  })
+  const cloned = cloneNodesInto(
+    [root, ...descendants],
+    {
+      rootId,
+      parentId,
+    },
+    (id) => scene.nodes[id],
+  )
   cloned.nodes = cloned.nodes.map((node) => remapNodeReferences(node, cloned.idMap))
 
   scene.applyNodeChanges({
@@ -307,7 +311,11 @@ export function commitFreshPlacementSubtree(
     cleanPlacementMetadata(getEffectiveNode(node)),
   )
   const parentId = parentIdOf(root)
-  const cloned = cloneNodesInto([root, ...descendants], { rootId, parentId })
+  const cloned = cloneNodesInto(
+    [root, ...descendants],
+    { rootId, parentId },
+    (id) => scene.nodes[id],
+  )
   cloned.nodes = cloned.nodes.map((node) => remapNodeReferences(node, cloned.idMap))
   // The drafts' memberships, read before they are deleted.
   const create = copyCreateOps(cloned, parentId)

@@ -1,4 +1,6 @@
 import { EXISTING_REFERENCES, METADATA_REFERENCES } from '../contracts/reference-inventory'
+import { remapCopiedBindings } from '../intent/copy'
+import { ancestorOfKind } from '../intent/resolver'
 import {
   remapConstructionDimensionReferences,
   remapMeasurementReferences,
@@ -80,6 +82,8 @@ export function collectSubtree(
 }
 
 export type CloneNodesIntoOptions = {
+  /** A batch may allocate identities once across several copied roots. */
+  idMap?: ReadonlyMap<AnyNodeId, AnyNodeId>
   /**
    * The id of the root node within `nodes` (i.e. the node whose
    * `parentId` becomes `parentId` in the destination instead of being
@@ -135,10 +139,10 @@ export function cloneNodesInto(
   getDestination?: (id: AnyNodeId) => AnyNode | undefined,
 ): CloneNodesIntoResult {
   // Phase 1 — mint fresh ids for every node, preserving the prefix.
-  const idMap = new Map<AnyNodeId, AnyNodeId>()
+  const idMap = new Map<AnyNodeId, AnyNodeId>(opts.idMap)
   for (const node of nodes) {
     const prefix = extractIdPrefix(node.id)
-    idMap.set(node.id, generateId(prefix) as AnyNodeId)
+    if (!idMap.has(node.id)) idMap.set(node.id, generateId(prefix) as AnyNodeId)
   }
 
   const rootFreshId = idMap.get(opts.rootId)
@@ -259,7 +263,13 @@ export function cloneNodesInto(
     throw new Error('cloneNodesInto: root node missing after clone')
   }
 
-  return { rootId: rootFreshId, nodes: [root, ...out], idMap }
+  const copies = [root, ...out]
+  const copyMap = new Map(copies.map((node) => [node.id, node]))
+  const originals = new Map([...idMap].map(([source, copy]) => [copy, source]))
+  const get = (id: string) => copyMap.get(id) ?? getDestination?.(originals.get(id) ?? id)
+  const destinationBuilding = ancestorOfKind(get, root, 'building') ?? null
+  for (const node of copies) remapCopiedBindings(node, idMap, destinationBuilding, get)
+  return { rootId: rootFreshId, nodes: copies, idMap }
 }
 
 /**

@@ -5,6 +5,7 @@ import { materializeNodes } from '../document/history-view'
 import type { SceneDocument } from '../document/scene-document'
 import type { CommitMeta, DocumentCommit, DocumentTx } from '../document/types'
 import { equal } from '../document/values'
+import { authoredHistoryPatch } from '../intent/history'
 import { recordEdits } from '../runtime/record-edits'
 import type { CollectionId } from '../schema/collections'
 import { isElementNode } from '../schema/element-classes'
@@ -589,14 +590,26 @@ export function createDocumentFacade(
         [after, state],
       ] as const)
         for (const id of recordEdits(view.nodes, base.nodes)?.keys() ?? []) ids.add(id as AnyNodeId)
-      const patch = snapshotPatch(before, after, ids)
+      const patch = authoredHistoryPatch(
+        snapshotPatch(before, after, ids),
+        (id) => before.nodes[id],
+        (id) => after.nodes[id],
+      )
       if (patchIsEmpty(patch)) {
         projectedCommit = null
         return null
       }
       projectedBefore = before
       projectedAfter = after
-      projectedCommit = { ...commit, patch, inverse: snapshotPatch(after, before, ids) }
+      projectedCommit = {
+        ...commit,
+        patch,
+        inverse: authoredHistoryPatch(
+          snapshotPatch(after, before, ids),
+          (id) => after.nodes[id],
+          (id) => before.nodes[id],
+        ),
+      }
       const retainedBefore = sceneSnapshotBoundary(before)
       const retainedAfter = sceneSnapshotBoundary(after)
       return { commit: projectedCommit, before: () => retainedBefore, after: () => retainedAfter }
@@ -633,7 +646,8 @@ export function createDocumentFacade(
       if ((commit.kind === 'undo' || commit.kind === 'redo') && hasSceneHistoryDrafts()) {
         const view = document.retainedView()
         const durable = projectSnapshot(view, freshDrafts)
-        const restored = withDraftsRestored(beforeTransaction.nodes, durable.nodes) ?? durable.nodes
+        const restored =
+          withDraftsRestored(beforeTransaction.nodes, durable.nodes, view.nodes) ?? durable.nodes
         writeState(tx, { ...state, ...view } as SceneState, { nodes: restored })
         const restoreIds = new Set([...commit.changedIds, ...(recordEdits(restored)?.keys() ?? [])])
         for (const id of restoreIds) {
@@ -682,6 +696,7 @@ export function createDocumentFacade(
     },
     { replay: true },
   )
+  document.registerIntentSettler(setView)
   document.subscribe((commit: DocumentCommit) => {
     environment.run(() => {
       const before = beforeTransaction
