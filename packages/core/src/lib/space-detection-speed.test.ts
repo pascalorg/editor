@@ -10,6 +10,7 @@ import {
   type AnyNode,
   type AnyNodeId,
   BuildingNode,
+  CeilingNode,
   DoorNode,
   LevelNode,
   SeparatorNode,
@@ -19,6 +20,7 @@ import {
   WindowNode,
   type ZoneNode,
 } from '../schema'
+import { beginSceneHistoryPauseSession } from '../store/history-control'
 import { createSceneEnvironment } from '../store/scene-environment'
 import useScene, { clearSceneHistory } from '../store/use-scene'
 import {
@@ -632,6 +634,93 @@ describe('Cut 4 incremental parity and work-done bounds', () => {
     expect(env.structureEvents.map((e) => e.levelId)).toEqual([fx.l0])
     expect(env.structureEvents[0]!.retainedRooms).toBe(30)
     expect(env.structureEvents[0]!.recomputedRooms).toBe(0)
+  })
+
+  test('app gesture retains unaffected concave rooms with manual ceilings after a component fallback', () => {
+    const fx = buildHouseFixture()
+    const ground = fx.nodes[fx.l0] as LevelNode
+    // Three bays form an L around an independent room inside its bounding rectangle.
+    for (const id of ['wall_g_v_1_0', 'wall_g_h_1_0']) {
+      delete fx.nodes[id]
+      ground.children = ground.children.filter((child) => child !== id)
+    }
+    put(
+      fx.nodes,
+      ground,
+      CeilingNode.parse({
+        id: 'ceiling_manual_cover',
+        parentId: fx.l0,
+        height: 3,
+        polygon: [
+          [0, 0],
+          [24, 0],
+          [24, 20],
+          [0, 20],
+        ],
+      }),
+    )
+    const env = setupLiveScene(fx.nodes, fx.roots, fx.targetWallId)
+    useScene
+      .getState()
+      .updateNodes(
+        Object.values(env.live()).flatMap((node) =>
+          node.type === 'zone' && node.parentId === fx.l0
+            ? [{ id: node.id, data: { hasCeiling: false } }]
+            : [],
+        ),
+      )
+    clearSceneHistory()
+    const initial = useScene.document.snapshot()
+    const initialStructure = canonicalLevelStructure(env.live(), fx.l0)
+    const totalWalls = levelBoundaries(env.live(), fx.l0).filter((n) => n.type === 'wall').length
+    const updates = [
+      { id: 'wall_g_h_0_5', data: { start: [20, -0.3], end: [24, -0.3] } },
+      { id: 'wall_g_h_0_4', data: { end: [20, -0.3] } },
+      { id: 'wall_g_v_5_0', data: { start: [20, -0.3] } },
+      { id: 'wall_g_v_6_0', data: { start: [24, -0.3] } },
+    ] as Array<{ id: AnyNodeId; data: Partial<WallNode> }>
+    // The app previews mutable geometry, then releases the gesture's history pause
+    // for one authored commit. Neither preview caches nor retained readers may alias it.
+    const gesture = beginSceneHistoryPauseSession(useScene, { gesture: 'wall_g_h_0_5' })
+    try {
+      slabSupportForLevel(env.live(), fx.l0, false)
+      const preview: Nodes = { ...env.live() }
+      for (const { id, data } of updates) preview[id] = { ...preview[id]!, ...data } as AnyNode
+      const previewWalls = levelBoundaries(preview, fx.l0).filter(
+        (n): n is WallNode => n.type === 'wall',
+      )
+      floorRoomFaces(previewWalls)
+      resetSlabSupportMetrics()
+      const previewSupport = slabSupportForLevel(preview, fx.l0, false)
+      const previewMetrics = getSlabSupportMetrics()
+      expect(previewMetrics.carriedRawCount).toBeGreaterThan(previewMetrics.recomputedRawCount)
+      expect(previewSupport).toEqual(slabSupportForLevel(preview, fx.l0, true))
+      env.topologyEvents.length = 0
+      env.structureEvents.length = 0
+      gesture.commitStep(() => useScene.getState().applyNodeChanges({ update: updates }))
+    } finally {
+      gesture.end()
+    }
+    expect(env.topologyEvents[0]!.examinedWallIds.length).toBe(totalWalls)
+    expect(env.structureEvents[0]!.retainedRooms).toBeGreaterThanOrEqual(24)
+    const oracle = fullReconcileOracle(initial, fx.levels, (doc) => {
+      doc.transact(local, (tx) => tx.updateNodes(updates))
+    })
+    for (const levelId of fx.levels) {
+      expect(canonicalLevelStructure(env.live(), levelId)).toEqual(
+        canonicalLevelStructure(oracle, levelId),
+      )
+      expect(slabSupportForLevel(env.live(), levelId, false)).toEqual(
+        slabSupportForLevel(oracle, levelId, true),
+      )
+    }
+    expect(env.spaces()).toEqual(expectedSpacesForLevels(env.live(), fx.levels))
+    useScene.temporal.getState().undo()
+    expect(canonicalLevelStructure(env.live(), fx.l0)).toEqual(initialStructure)
+    useScene.temporal.getState().redo()
+    expect(canonicalLevelStructure(env.live(), fx.l0)).toEqual(
+      canonicalLevelStructure(oracle, fx.l0),
+    )
   })
 
   test('multi-level-wall fixture: wall move, undo, and level height edit update every bounded level identically to full recompute', () => {

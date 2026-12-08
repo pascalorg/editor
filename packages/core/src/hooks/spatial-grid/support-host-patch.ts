@@ -190,6 +190,9 @@ export function resolveWallSupportSlabPatch(
     undefined,
     wall.justification,
   )
+  if (support.electedSlabId === options?.preferredSlabId) {
+    return { supportSlabId: support.electedSlabId ?? undefined }
+  }
   const candidateElevations = new Set<number>()
   for (const node of Object.values(nodes)) {
     if (node.type !== 'slab' || node.parentId !== parent.id) continue
@@ -207,12 +210,10 @@ export function resolveWallSupportSlabPatch(
     )
     if (preferred.electedSlabId === candidate.id) {
       candidateElevations.add(candidate.elevation)
+      if (candidateElevations.size >= 2) break
     }
   }
 
-  if (support.electedSlabId === options?.preferredSlabId) {
-    return { supportSlabId: support.electedSlabId ?? undefined }
-  }
   if (
     options?.maxElevation != null &&
     support.electedSlabId === null &&

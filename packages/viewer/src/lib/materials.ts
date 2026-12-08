@@ -158,7 +158,18 @@ export function materialTextureLoadState(): { pending: number; failed: number } 
   return { pending: pendingTextures.size + textureLoadPromises.size, failed: failedTextures.size }
 }
 
-function loadTexture(url: string, key: string): THREE.Texture {
+function slotAffectsShadow(slot: TextureSlot, material?: CommonMaterial): boolean {
+  if (slot === 'alphaMap' || slot === 'displacementMap') return true
+  if (slot !== 'map') return false
+  if (!material) return true
+  return (
+    material.transparent ||
+    material.alphaTest > 0 ||
+    (material as { alphaHash?: boolean }).alphaHash === true
+  )
+}
+
+function loadTexture(url: string, key: string, affectsShadow: boolean): THREE.Texture {
   const finish = beginMaterialTextureLoad()
   pendingTextures.add(key)
   try {
@@ -166,7 +177,7 @@ function loadTexture(url: string, key: string): THREE.Texture {
       url,
       (loaded) => {
         loaded.userData.pendingLoad = false
-        requestShadowUpdate()
+        if (affectsShadow) requestShadowUpdate()
         requestViewerFrame('material-texture')
         finish()
         pendingTextures.delete(key)
@@ -306,7 +317,7 @@ function getTexture(
   if (cached) return cached
 
   const resolvedUrl = /^(?:asset|blob|data):/.test(url) ? url : (resolveCdnUrl(url) ?? url)
-  const texture = loadTexture(resolvedUrl, cacheKey)
+  const texture = loadTexture(resolvedUrl, cacheKey, slotAffectsShadow(slot))
   texture.wrapS = THREE.RepeatWrapping
   texture.wrapT = THREE.RepeatWrapping
 
@@ -379,7 +390,7 @@ function getPresetTexture(
   const cached = textureCache.get(cacheKey)
   if (cached) return cached
 
-  const texture = loadTexture(resolvedPath, cacheKey)
+  const texture = loadTexture(resolvedPath, cacheKey, slotAffectsShadow(slot ?? 'map'))
   applyTextureProperties(texture, props, slot)
   stampPascalTextureRef(texture, {
     kind: 'material',
@@ -536,7 +547,7 @@ function queueTextureAssignment(
       textureMaterial[slot] = createAssignedTexture(texture, props, slot)
       material.needsUpdate = true
       materialTextureVersion++
-      requestShadowUpdate()
+      if (slotAffectsShadow(slot, material)) requestShadowUpdate()
       requestViewerFrame('material-texture')
     })
 }

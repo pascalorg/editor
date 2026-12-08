@@ -33,9 +33,9 @@ import {
   normalize,
   normalWorld,
   positionWorld,
+  renderGroup,
   select,
   smoothstep,
-  texture,
   uniform,
   vec3,
   vec4,
@@ -53,6 +53,7 @@ import {
   documentWallFootprints,
 } from './document-walls'
 import { CELL, type MapLevel, type MapWalls, RoomMap, TILE, type TileCells } from './room-map'
+import { bumpDaylightTextureRevision, lookupTexture } from './runtime'
 
 /**
  * "Room-aware" interior light, the game-engine way (ported from the enhanced viewer):
@@ -345,38 +346,38 @@ export class RoomLighting {
   private doorOpenness: ((doorId: string) => number) | null = null
 
   // ---- runtime controls (the enhanced viewer's daylight preset) -------------------------------
-  readonly portalGain = uniform(2.5)
-  readonly bounceGain = uniform(1.5)
-  readonly lampGain = uniform(1)
+  readonly portalGain = uniform(2.5).setGroup(renderGroup)
+  readonly bounceGain = uniform(1.5).setGroup(renderGroup)
+  readonly lampGain = uniform(1).setGroup(renderGroup)
   /**
    * Lamp light as drawn, not as metered: eased below 1 while the camera is outside at night, so
    * lit rooms seen from out there keep an indoor-like exposure (the meters ignore it).
    */
-  readonly lampView = uniform(1)
+  readonly lampView = uniform(1).setGroup(renderGroup)
   /** Sky-IBL multiplier in enclosed rooms. */
-  readonly indoorEnv = uniform(0.1)
+  readonly indoorEnv = uniform(0.1).setGroup(renderGroup)
   /** Window spill outside at night. */
-  readonly spillGain = uniform(1)
+  readonly spillGain = uniform(1).setGroup(renderGroup)
   /** Ceiling for lamp irradiance on any surface (soft): ≈3× the room-average target. */
-  readonly lampMaxE = uniform(3.2)
+  readonly lampMaxE = uniform(3.2).setGroup(renderGroup)
   /** Sky patch on the floor (0 on the Low tier). */
-  readonly skyPatch = uniform(3)
+  readonly skyPatch = uniform(3).setGroup(renderGroup)
   /** Light through interior openings + threshold crossfade (off on the Low tier). */
-  readonly softRooms = uniform(1)
+  readonly softRooms = uniform(1).setGroup(renderGroup)
   /** Camera world Y (live). */
-  readonly cameraY = uniform(0)
+  readonly cameraY = uniform(0).setGroup(renderGroup)
 
   // ---- shader inputs that change with the scene ----------------------------------------------
   private readonly u = {
-    portalCount: uniform(0, 'int'),
-    portalBase: uniform(0, 'int'),
-    extLampStart: uniform(0, 'int'),
-    extLampCount: uniform(0, 'int'),
+    portalCount: uniform(0, 'int').setGroup(renderGroup),
+    portalBase: uniform(0, 'int').setGroup(renderGroup),
+    extLampStart: uniform(0, 'int').setGroup(renderGroup),
+    extLampCount: uniform(0, 'int').setGroup(renderGroup),
     // Compact lists of what can light the outside right now (one texel per entry: its index).
-    activeBase: uniform(0, 'int'),
-    spillCount: uniform(0, 'int'),
-    extActiveCount: uniform(0, 'int'),
-    data: texture(emptyTexture()) as N,
+    activeBase: uniform(0, 'int').setGroup(renderGroup),
+    spillCount: uniform(0, 'int').setGroup(renderGroup),
+    extActiveCount: uniform(0, 'int').setGroup(renderGroup),
+    data: lookupTexture(emptyTexture()) as N,
   }
 
   private footprints = new Map<number, number[]>()
@@ -467,6 +468,7 @@ export class RoomLighting {
       if (old instanceof DataTexture) old.dispose()
     }
     if (this.lastSky) this.updateSky(...this.lastSky)
+    if (this === daylightRooms) bumpDaylightTextureRevision()
   }
 
   dispose() {
@@ -845,6 +847,7 @@ export class RoomLighting {
     yield
     this.allocateData()
     if (this.lastSky) this.updateSky(...this.lastSky)
+    if (this === daylightRooms) bumpDaylightTextureRevision()
   }
 
   /** CPU-side room lookup in assembled space (same rule as the shader, without the normal offset). */
@@ -967,6 +970,7 @@ export class RoomLighting {
   /** Re-run the light transfer (after a quality-tier change of the soft room map). */
   refresh() {
     if (this.lastSky) this.updateSky(...this.lastSky)
+    if (this === daylightRooms) bumpDaylightTextureRevision()
   }
 
   /** Lamp switches changed: rewrite lamp texels (+ the light carried through openings). */
@@ -1222,6 +1226,7 @@ export class RoomLighting {
     tex.needsUpdate = true
     this.u.data.value = tex
     previous.dispose()
+    if (this === daylightRooms) bumpDaylightTextureRevision()
     this.u.portalCount.value = this.portals.length
     this.u.portalBase.value = this.portalBase
     this.u.extLampStart.value = extLampStart
@@ -1257,6 +1262,7 @@ export class RoomLighting {
 
   private markData() {
     ;(this.u.data.value as DataTexture).needsUpdate = true
+    if (this === daylightRooms) bumpDaylightTextureRevision()
   }
 
   private writeLamp(l: RoomLamp) {
