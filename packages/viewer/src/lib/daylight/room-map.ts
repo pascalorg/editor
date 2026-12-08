@@ -7,7 +7,8 @@ import {
   UnsignedByteType,
   Vector2,
 } from 'three'
-import { Fn, floor, If, int, ivec2, Loop, round, texture, uniform, vec2 } from 'three/tsl'
+import { Fn, floor, If, int, ivec2, Loop, renderGroup, round, uniform, vec2 } from 'three/tsl'
+import { bumpDaylightTextureRevision, lookupTexture } from './runtime'
 
 /**
  * Which room a point is in, at any scale: a sparse, tiled room-id map.
@@ -196,23 +197,23 @@ export class RoomMap {
   warnedOverflow = false
 
   readonly u = {
-    origin: uniform(new Vector2()) as N,
-    dirOrigin: uniform(new Vector2()) as N,
+    origin: uniform(new Vector2()).setGroup(renderGroup) as N,
+    dirOrigin: uniform(new Vector2()).setGroup(renderGroup) as N,
     /** The only building's turn (with `single`). */
-    turn: uniform(new Vector2(1, 0)) as N,
-    dirTiles: uniform(8, 'int'),
-    dirW: uniform(0, 'int'),
-    dirH: uniform(0, 'int'),
+    turn: uniform(new Vector2(1, 0)).setGroup(renderGroup) as N,
+    dirTiles: uniform(8, 'int').setGroup(renderGroup),
+    dirW: uniform(0, 'int').setGroup(renderGroup),
+    dirH: uniform(0, 'int').setGroup(renderGroup),
     /** One building: its level range is the only candidate (no directory reads). */
-    single: uniform(1, 'int'),
-    singleCount: uniform(0, 'int'),
+    single: uniform(1, 'int').setGroup(renderGroup),
+    singleCount: uniform(0, 'int').setGroup(renderGroup),
     /** Binary-search steps for the tallest building. */
-    searchSteps: uniform(0, 'int'),
-    atlasTilesW: uniform(1, 'int'),
-    indexW: uniform(1, 'int'),
-    index: texture(floatTexture(new Float32Array(4), 1, 1)) as N,
-    levels: texture(floatTexture(new Float32Array(8), 2, 1)) as N,
-    atlas: texture(byteTexture(new Uint8Array(2), 1, 1)) as N,
+    searchSteps: uniform(0, 'int').setGroup(renderGroup),
+    atlasTilesW: uniform(1, 'int').setGroup(renderGroup),
+    indexW: uniform(1, 'int').setGroup(renderGroup),
+    index: lookupTexture(floatTexture(new Float32Array(4), 1, 1)) as N,
+    levels: lookupTexture(floatTexture(new Float32Array(8), 2, 1)) as N,
+    atlas: lookupTexture(byteTexture(new Uint8Array(2), 1, 1)) as N,
   }
   private levelData = new Float32Array(8)
 
@@ -234,6 +235,7 @@ export class RoomMap {
       this.u[key].value = next.u[key].value
       if (old instanceof DataTexture) old.dispose()
     }
+    bumpDaylightTextureRevision()
   }
 
   dispose() {
@@ -779,7 +781,10 @@ export class RoomMap {
         changed = true
       }
     })
-    if (changed) (this.u.levels.value as DataTexture).needsUpdate = true
+    if (changed) {
+      ;(this.u.levels.value as DataTexture).needsUpdate = true
+      bumpDaylightTextureRevision()
+    }
   }
 
   memoryBytes() {
@@ -1174,4 +1179,5 @@ function replace(node: N, tex: DataTexture) {
   const previous = node.value as DataTexture
   node.value = tex
   previous.dispose()
+  bumpDaylightTextureRevision()
 }
