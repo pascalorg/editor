@@ -490,7 +490,7 @@ export function Lights() {
         } else if (atmosphere) {
           shadowDir.current.copy(atmosphere.sunDirection)
         } else if (themeKey) {
-          shadowDir.current.set(...themeKey.position)
+          shadowDir.current.fromArray(themeKey.position)
           if (themeKey.target) {
             const [x, y, z] = themeKey.target
             shadowDir.current.x -= x
@@ -595,8 +595,8 @@ export function Lights() {
         const light = lightRefs.current[index]
         const config = theme.lights[index]
         if (!light || !config || (index === 0 && shadows && !sourceCamera)) continue
-        light.position.set(...config.position)
-        light.target.position.set(...(config.target ?? [0, 0, 0]))
+        light.position.fromArray(config.position)
+        light.target.position.fromArray(config.target ?? [0, 0, 0])
         light.target.updateMatrixWorld()
       }
     }
