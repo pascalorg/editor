@@ -252,6 +252,10 @@ function sameCaptureLayout(before: Room[], after: Room[]) {
   )
 }
 
+function exteriorLampRange(lamp: RoomLamp): number {
+  return Math.max(6, lamp.range)
+}
+
 function lampKey(lamp: RoomLamp) {
   return JSON.stringify([
     lamp.position,
@@ -633,11 +637,12 @@ export class RoomLighting {
   private addLampRooms(lamp: RoomLamp, affected: Set<number>) {
     const group = this.lampRooms.get(lamp)
     if (group) for (const index of group) affected.add(index)
-    else
+    else {
+      const range = exteriorLampRange(lamp)
       this.rooms.forEach((room, index) => {
-        if (lamp.range <= 0 || room.bounds.distanceToPoint(lamp.position) <= lamp.range)
-          affected.add(index)
+        if (room.bounds.distanceToPoint(lamp.position) <= range) affected.add(index)
       })
+    }
   }
 
   private includeNeighbors(affected: Set<number>) {
@@ -1513,7 +1518,7 @@ export class RoomLighting {
     this.exteriorLamps.forEach((l, i) => {
       const texel = extLampStart + i * EXT_STRIDE
       this.lampTexel.set(l, texel)
-      this.set(texel, l.position.x, l.position.y, l.position.z, Math.max(6, l.range))
+      this.set(texel, l.position.x, l.position.y, l.position.z, exteriorLampRange(l))
       this.writeLamp(l)
       // Omni lamps: a cone that takes everything (cos ≥ −1 > −2).
       const spot = l.spot
@@ -2187,6 +2192,7 @@ export class RoomLighting {
         float(0),
       )
       const analytical = float(1).sub(weight).mul(this.gi.capturing.oneMinus())
+      const daylightBounceGain = this.bounceGain.mul(Nw.y.mul(-0.2).add(1)).mul(analytical)
       lampIrr.addAssign(h3.xyz.mul(bounceDir).mul(analytical))
       lampIrr.assign(this.softClampLamps(lampIrr))
       irr.addAssign(lampIrr.mul(this.lampGain).mul(this.lampView))
@@ -2262,11 +2268,11 @@ export class RoomLighting {
                 .mul(downDist),
             )
           })
-          nbLamps.addAssign(g3.xyz.mul(bounceDir))
+          nbLamps.addAssign(g3.xyz.mul(bounceDir).mul(analytical))
           nbLamps.assign(this.softClampLamps(nbLamps))
           const lamps = this.lampGain.mul(this.lampView)
-          const mine = lampIrr.mul(lamps).add(h1.yzw.mul(this.bounceGain))
-          const theirs = nbLamps.mul(lamps).add(g1.yzw.mul(this.bounceGain))
+          const mine = lampIrr.mul(lamps).add(h1.yzw.mul(daylightBounceGain))
+          const theirs = nbLamps.mul(lamps).add(g1.yzw.mul(daylightBounceGain))
           fade.addAssign(theirs.sub(mine).mul(w))
           fadeEnc.addAssign(
             select(g0.x.greaterThan(0.5), this.indoorEnv.mul(g2.w), float(1)).sub(enclosure).mul(w),
@@ -2297,7 +2303,7 @@ export class RoomLighting {
       irr.addAssign(portalIrr.mul(this.portalGain).mul(Math.PI))
       // Internally reflected component: near-uniform fill; ceilings catch a bit more (light
       // arrives mostly from the sunlit floor), floors a bit less.
-      irr.addAssign(h1.yzw.mul(this.bounceGain).mul(Nw.y.mul(-0.2).add(1)).mul(analytical))
+      irr.addAssign(h1.yzw.mul(daylightBounceGain))
       If(useGrid, () => {
         const bentNormal = (
           builder?.context as { getBentNormal?: (b: N) => N | null } | undefined

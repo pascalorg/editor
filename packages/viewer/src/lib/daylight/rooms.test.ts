@@ -107,6 +107,25 @@ describe('room lighting', () => {
     expect(rooms.openings[0]!.width).toBeGreaterThan(0.6)
   })
 
+  test.each([
+    [-5, true],
+    [-8, false],
+  ] as const)(
+    'a 2 m exterior lamp at x=%s invalidates the west room according to its 6 m rendered range',
+    (x, expected) => {
+      const rooms = new RoomLighting()
+      const input = twoRooms()
+      const lamp = input.lamps[0]!
+      lamp.position.set(x, 1, 2)
+      lamp.range = 2
+      rooms.build(input)
+      expect(rooms.exteriorLamps[0]?.itemId).toBe(lamp.itemId)
+      const affected = new Set<number>()
+      expect(rooms.setLampStates(() => false, affected)).toBe(true)
+      expect(affected.has(0)).toBe(expected)
+    },
+  )
+
   test('measures a doorway in a rotated building along its wall, never with a negative width', () => {
     // Off the grid axes the room boundary is a staircase of cells; clustering it as if it ran
     // along one axis gave negative widths, portals that took light away (black rooms, streaks).
