@@ -177,6 +177,9 @@ describe('building grid and column bindings', () => {
     expect(copy(building.id).showOnLevels).toEqual([levels[0]!.id])
     expect(copy(other.id).showOnLevels).toEqual([destination.id])
     expect(copy(other.id, { ...axis, showOnLevels: [levels[0]!.id] }).showOnLevels).toBeUndefined()
+    // Hidden on every storey stays hidden after a copy, in any building.
+    expect(copy(building.id, { ...axis, showOnLevels: [] }).showOnLevels).toEqual([])
+    expect(copy(other.id, { ...axis, showOnLevels: [] }).showOnLevels).toEqual([])
     doc.transact(local, (tx) => tx.updateNode(axis.id, { showOnLevels: [levels[0]!.id] }))
     const all = Object.values(doc.snapshot().nodes).filter(
       (node) => node.id !== other.id && node.id !== destination.id,

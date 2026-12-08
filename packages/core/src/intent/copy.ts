@@ -61,7 +61,9 @@ export function remapCopiedBindings(
           ancestorOfKind(get, level, 'building') === destinationBuilding
         )
       })
-    if (levels.length) node.showOnLevels = levels
+    // An empty list means hidden on every storey; keep it hidden. Only a list that lost
+    // every level to the copy falls back to showing on the destination building's levels.
+    if (levels.length || node.showOnLevels.length === 0) node.showOnLevels = levels
     else delete node.showOnLevels
   }
   if (isElementNode(node) && get(node.containedIn ?? '')?.type !== 'level') delete node.base

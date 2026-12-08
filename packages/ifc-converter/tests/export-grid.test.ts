@@ -135,3 +135,24 @@ test('IFC grid honors export exclusions and reports incomplete or degenerate axe
   )
   expectWellFormedStep(output.ifc)
 })
+
+test('IFC grid writes a third axis direction as its own W row', () => {
+  const nodes = fixture()
+  const diagonal = StructuralGridNode.parse({
+    id: 'structural-grid_adiagonal',
+    parentId: 'building_a',
+    start: [0, 0],
+    end: [6, 6],
+    label: 'D',
+  })
+  nodes[diagonal.id] = diagonal
+  const building = nodes.building_a as BuildingNode
+  building.children = [...(building.children ?? []), diagonal.id]
+  const { ifc, summary } = buildIfcExport({ nodes })
+  expect(summary.skipped).toEqual([])
+  expectWellFormedStep(ifc)
+  const grids = ifc.split('\n').filter((line) => line.includes('IFCGRID('))
+  const threeRows = /\(#[\d,#]+\),\(#[\d,#]+\),\(#[\d,#]+\)/
+  expect(grids.filter((line) => threeRows.test(line))).toHaveLength(1)
+  expect(grids).toHaveLength(2)
+})

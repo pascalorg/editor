@@ -154,7 +154,13 @@ export interface IfcExportInput {
 export interface IfcExportSkip {
   nodeId: string
   type: string
-  reason: 'no-geometry' | 'degenerate' | 'no-level' | 'non-cutting-opening' | 'incomplete-grid'
+  reason:
+    | 'no-geometry'
+    | 'degenerate'
+    | 'no-level'
+    | 'non-cutting-opening'
+    | 'incomplete-grid'
+    | 'extra-direction'
 }
 
 export interface IfcExportSummary {
@@ -992,13 +998,20 @@ export function buildIfcExport(input: IfcExportInput): IfcExportResult {
       return false
     })
     if (!valid.length) continue
-    const direction = axisDatum(valid[0]!).d
-    const u: StructuralGridNode[] = [],
-      v: StructuralGridNode[] = []
+    // Group axes by direction: IFC rows U, V and W each hold parallel axes.
+    const rows: { direction: [number, number]; axes: StructuralGridNode[] }[] = []
     for (const axis of valid) {
       const d = axisDatum(axis).d
-      ;(Math.abs(direction[0] * d[1] - direction[1] * d[0]) < 1e-9 ? u : v).push(axis)
+      const row = rows.find(
+        ({ direction }) => Math.abs(direction[0] * d[1] - direction[1] * d[0]) < 1e-9,
+      )
+      if (row) row.axes.push(axis)
+      else rows.push({ direction: [d[0], d[1]], axes: [axis] })
     }
+    const [u = [], v = [], w = []] = rows.map((row) => row.axes)
+    for (const row of rows.slice(3))
+      for (const axis of row.axes)
+        skipped.push({ nodeId: axis.id, type: axis.type, reason: 'extra-direction' })
     // IFC requires two nonempty, nonparallel axis lists; never invent a missing datum.
     if (!v.length) {
       for (const axis of valid)
@@ -1012,7 +1025,8 @@ export function buildIfcExport(input: IfcExportInput): IfcExportResult {
       return step.add('IFCGRIDAXIS', axis.label, curve, bool(true))
     }
     const uAxes = u.map(emitAxis),
-      vAxes = v.map(emitAxis)
+      vAxes = v.map(emitAxis),
+      wAxes = w.length ? w.map(emitAxis) : null
     const representation = step.add(
       'IFCSHAPEREPRESENTATION',
       model.axisContext,
@@ -1031,12 +1045,12 @@ export function buildIfcExport(input: IfcExportInput): IfcExportResult {
       model.shape([representation]),
       uAxes,
       vAxes,
-      null,
+      wAxes,
       null,
     )
     building.contained.push(ref)
     countElement('IFCGRID')
-    for (const axis of valid) productsByNodeId.set(axis.id, [ref])
+    for (const axis of [...u, ...v, ...w]) productsByNodeId.set(axis.id, [ref])
   }
 
   const storeyContexts = new Map<string, SpatialContext>()
