@@ -33,3 +33,25 @@ describe('isVisibleInFloorplan', () => {
     expect(isVisibleInFloorplan(nodes.wall_b!, nodes)).toBe(false)
   })
 })
+
+test('crossed and display-only walls retain host visibility but ignore a hidden base storey on another plan', async () => {
+  const { multiLevelWallFixture } = await import('../../../../../fixtures/multi-level-wall')
+  const { doc, levels, walls, openings, building } = multiLevelWallFixture()
+  doc.transact({ origin: 'local', history: 'ignore' }, (tx) =>
+    tx.updateNode(levels[0]!.id, { visible: false }),
+  )
+  let nodes = doc.retainedView().nodes
+  expect(isVisibleInFloorplan(nodes[walls[0]!.id]!, nodes, levels[1]!.id)).toBe(true)
+  expect(isVisibleInFloorplan(nodes[openings[0]!.id]!, nodes, levels[1]!.id)).toBe(true)
+  expect(isVisibleInFloorplan(nodes[walls[0]!.id]!, nodes, levels[0]!.id)).toBe(false)
+  doc.transact({ origin: 'local', history: 'ignore' }, (tx) =>
+    tx.updateNode(walls[0]!.id, { top: undefined, showOnLevels: [levels[1]!.id] }),
+  )
+  nodes = doc.retainedView().nodes
+  expect(isVisibleInFloorplan(nodes[walls[0]!.id]!, nodes, levels[1]!.id)).toBe(true)
+  doc.transact({ origin: 'local', history: 'ignore' }, (tx) =>
+    tx.updateNode(building.id, { visible: false }),
+  )
+  nodes = doc.retainedView().nodes
+  expect(isVisibleInFloorplan(nodes[walls[0]!.id]!, nodes, levels[1]!.id)).toBe(false)
+})

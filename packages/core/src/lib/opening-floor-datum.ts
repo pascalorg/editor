@@ -1,12 +1,13 @@
 import { queryNodes } from '../runtime/node-queries'
 import { nodeRecordVersion } from '../runtime/record-edits'
 import type { AnyNode, DoorNode, SlabNode, WallNode, WindowNode } from '../schema'
-import { getWallTopOver } from '../services/storey'
+import { getLevelElevations, getWallTopOver } from '../services/storey'
 import {
   computeWallSlabSupport,
   type WallSlabSupport,
   type WallSlabSupportSegment,
 } from '../systems/slab/slab-support'
+import { getCachedLevelMiters } from '../systems/wall/level-miter-cache'
 import { getWallCurveFrameAt, getWallCurveLength } from '../systems/wall/wall-curve'
 import { calculateLevelMiters, getWallPlanFootprint } from '../systems/wall/wall-footprint'
 import { getWallBodyCenterOffset } from '../systems/wall/wall-frame'
@@ -86,7 +87,15 @@ export function openingDatumFromSupport(
   wall: WallNode,
   opening: Pick<DoorNode | WindowNode, 'position' | 'width' | 'height'> &
     Partial<
-      Pick<DoorNode, 'rotation' | 'sidelightLeft' | 'sidelightRight' | 'transomHeight' | 'doorType'>
+      Pick<
+        DoorNode,
+        | 'rotation'
+        | 'sidelightLeft'
+        | 'sidelightRight'
+        | 'transomHeight'
+        | 'doorType'
+        | 'verticalAnchor'
+      >
     >,
   support: WallSlabSupport,
 ): number {
@@ -104,16 +113,59 @@ export function openingDatumFromSupport(
   return heights.length ? Math.max(...heights) : support.elevation
 }
 
+function upperOpeningFloor(
+  wall: WallNode,
+  opening: Pick<DoorNode | WindowNode, 'position' | 'width' | 'height'> &
+    Partial<Pick<DoorNode, 'verticalAnchor'>>,
+  nodes: Readonly<Record<string, AnyNode>>,
+) {
+  if (!wall.top || !isFloorAnchoredOpening(opening)) return undefined
+  const sill = opening.position[1] - opening.height / 2
+  if (sill <= 0.01) return undefined
+  const elevations = getLevelElevations(nodes)
+  const base = elevations.get(wall.parentId!)
+  if (!base) return undefined
+  let nearest = wall.parentId!,
+    distance = Math.abs(sill)
+  for (const [id, datum] of elevations) {
+    if (datum.buildingId !== base.buildingId || datum.baseY <= base.baseY) continue
+    const delta = Math.abs(datum.baseY - base.baseY - sill)
+    if (delta < distance) {
+      nearest = id
+      distance = delta
+    }
+  }
+  if (nearest === wall.parentId) return undefined
+  const support = wallSupportForNodes(
+    { ...wall, parentId: nearest, supportSlabId: undefined },
+    nodes,
+  )
+  const floor =
+    elevations.get(nearest)!.baseY - base.baseY + openingDatumFromSupport(wall, opening, support)
+  return { levelId: nearest, floor, datum: floor - sill }
+}
+
 /** Unclamped floor intent, used by authoring feasibility and legacy migration. */
 export function getOpeningFloorTarget(
   wall: WallNode,
   opening: Pick<DoorNode | WindowNode, 'position' | 'width' | 'height'> &
     Partial<
-      Pick<DoorNode, 'rotation' | 'sidelightLeft' | 'sidelightRight' | 'transomHeight' | 'doorType'>
+      Pick<
+        DoorNode,
+        | 'rotation'
+        | 'sidelightLeft'
+        | 'sidelightRight'
+        | 'transomHeight'
+        | 'doorType'
+        | 'verticalAnchor'
+      >
     >,
   nodes: Readonly<Record<string, AnyNode>>,
 ): number {
-  return openingDatumFromSupport(wall, opening, wallSupportForNodes(wall, nodes))
+  return (
+    upperOpeningFloor(wall, opening, nodes)?.datum ??
+    openingDatumFromSupport(wall, opening, wallSupportForNodes(wall, nodes))
+  )
 }
 
 export function openingFitsAtDatum(
@@ -152,7 +204,13 @@ export function wallBottomUnderOpening(
     Partial<
       Pick<
         DoorNode,
-        'height' | 'rotation' | 'sidelightLeft' | 'sidelightRight' | 'transomHeight' | 'doorType'
+        | 'height'
+        | 'rotation'
+        | 'sidelightLeft'
+        | 'sidelightRight'
+        | 'transomHeight'
+        | 'doorType'
+        | 'verticalAnchor'
       >
     >,
   support: WallSlabSupport,
@@ -176,11 +234,21 @@ export function getOpeningFloorDatum(
   wall: WallNode,
   opening: Pick<DoorNode | WindowNode, 'position' | 'width' | 'height'> &
     Partial<
-      Pick<DoorNode, 'rotation' | 'sidelightLeft' | 'sidelightRight' | 'transomHeight' | 'doorType'>
+      Pick<
+        DoorNode,
+        | 'rotation'
+        | 'sidelightLeft'
+        | 'sidelightRight'
+        | 'transomHeight'
+        | 'doorType'
+        | 'verticalAnchor'
+      >
     >,
   nodes: Readonly<Record<string, AnyNode>>,
   support = wallSupportForNodes(wall, nodes),
 ): number {
+  const upper = upperOpeningFloor(wall, opening, nodes)
+  if (upper) return upper.datum
   const target = openingDatumFromSupport(wall, opening, support)
   if (target === support.elevation) return target
   return openingFitsAtDatum(wall, opening, target, nodes, support) ? target : support.elevation
@@ -194,13 +262,21 @@ type BoundedWall = {
   maxZ: number
 }
 
+type BoundedSlab = {
+  slab: SlabNode
+  poly: { outer: SlabNode['polygon']; holes: SlabNode['holes'] }
+  minX: number
+  maxX: number
+  minZ: number
+  maxZ: number
+}
+
 type LevelCutPlan = {
   walls: WallNode[]
   wallById: Map<string, WallNode>
   wallBounds: BoundedWall[]
-  slabs: SlabNode[] | null
+  slabEntries: BoundedSlab[] | null
   miters: WallMiterData | null
-  covers: Map<number, ReturnType<typeof union>>
 }
 
 const cutPlans = new WeakMap<
@@ -284,9 +360,8 @@ export function getOpeningWallCut(
       walls,
       wallById,
       wallBounds: buildWallBounds(walls),
-      slabs: null,
+      slabEntries: null,
       miters: null,
-      covers: new Map(),
     }
     recordEntry.levels.set(levelId, plan)
   }
@@ -294,7 +369,7 @@ export function getOpeningWallCut(
   let activeMiters = miterData
   if (!activeMiters) {
     if (plan.wallById.get(wall.id) === wall) {
-      if (!plan.miters) plan.miters = calculateLevelMiters(plan.walls)
+      if (!plan.miters) plan.miters = getCachedLevelMiters(levelId, plan.walls)
       activeMiters = plan.miters
     } else {
       const wallsWithHost = plan.wallById.has(wall.id)
@@ -324,23 +399,83 @@ export function getOpeningWallCut(
   })
 
   const datum = getOpeningFloorDatum(wall, opening, nodes, support)
-  let cover = plan.covers.get(datum)
-  if (cover === undefined) {
-    if (plan.slabs === null) {
-      plan.slabs = queryNodes(nodes, { type: 'slab', parentId: levelId }) as SlabNode[]
+  const apertureArea = area(aperture)
+  let covered = false
+  if (apertureArea > 0) {
+    if (plan.slabEntries === null) {
+      const slabs = queryNodes(nodes, { type: 'slab', parentId: levelId }) as SlabNode[]
+      const entries: BoundedSlab[] = []
+      for (let i = 0; i < slabs.length; i++) {
+        const n = slabs[i]!
+        if (n.support === 'open' || n.polygon.length < 3) continue
+        let sMinX = Infinity
+        let sMaxX = -Infinity
+        let sMinZ = Infinity
+        let sMaxZ = -Infinity
+        for (let j = 0; j < n.polygon.length; j++) {
+          const pt = n.polygon[j]!
+          if (pt[0] < sMinX) sMinX = pt[0]
+          if (pt[0] > sMaxX) sMaxX = pt[0]
+          if (pt[1] < sMinZ) sMinZ = pt[1]
+          if (pt[1] > sMaxZ) sMaxZ = pt[1]
+        }
+        entries.push({
+          slab: n,
+          poly: { outer: n.polygon, holes: n.holes },
+          minX: sMinX,
+          maxX: sMaxX,
+          minZ: sMinZ,
+          maxZ: sMaxZ,
+        })
+      }
+      plan.slabEntries = entries
     }
-    const matchingSlabs: Array<{ outer: SlabNode['polygon']; holes: SlabNode['holes'] }> = []
-    for (let i = 0; i < plan.slabs.length; i++) {
-      const n = plan.slabs[i]!
-      if (n.support !== 'open' && Math.abs(n.elevation - datum) < 0.001 - 1e-9) {
-        matchingSlabs.push({ outer: n.polygon, holes: n.holes })
+    let aMinX = Infinity
+    let aMaxX = -Infinity
+    let aMinZ = Infinity
+    let aMaxZ = -Infinity
+    for (let i = 0; i < aperture.length; i++) {
+      const outer = aperture[i]!.outer
+      for (let j = 0; j < outer.length; j++) {
+        const pt = outer[j]!
+        if (pt[0] < aMinX) aMinX = pt[0]
+        if (pt[0] > aMaxX) aMaxX = pt[0]
+        if (pt[1] < aMinZ) aMinZ = pt[1]
+        if (pt[1] > aMaxZ) aMaxZ = pt[1]
       }
     }
-    cover = union(matchingSlabs)
-    plan.covers.set(datum, cover)
+    const pad = 1e-3
+    const overlapping: BoundedSlab['poly'][] = []
+    for (let i = 0; i < plan.slabEntries.length; i++) {
+      const entry = plan.slabEntries[i]!
+      if (Math.abs(entry.slab.elevation - datum) >= 0.001 - 1e-9) continue
+      if (
+        entry.maxX + pad < aMinX ||
+        entry.minX - pad > aMaxX ||
+        entry.maxZ + pad < aMinZ ||
+        entry.minZ - pad > aMaxZ
+      )
+        continue
+      overlapping.push(entry.poly)
+    }
+    const threshold = apertureArea - 0.00001
+    if (overlapping.length === 1) {
+      covered = area(intersection(aperture, overlapping[0]!)) >= threshold
+    } else if (overlapping.length > 1) {
+      let sumArea = 0
+      for (let i = 0; i < overlapping.length; i++) {
+        const partArea = area(intersection(aperture, overlapping[i]!))
+        if (partArea >= threshold) {
+          covered = true
+          break
+        }
+        sumArea += partArea
+      }
+      if (!covered && sumArea >= threshold) {
+        covered = area(intersection(aperture, union(overlapping))) >= threshold
+      }
+    }
   }
-  const covered =
-    area(aperture) > 0 && area(intersection(aperture, cover)) >= area(aperture) - 0.00001
   const length = getWallCurveLength(wall)
   const size = getDoorOpeningSize({ ...opening, height: opening.height ?? 0 })
   const centerX = opening.position[0] - size.leafOffsetX * openingHostFacing(opening)
@@ -352,7 +487,9 @@ export function getOpeningWallCut(
   // An opening may reach below its floor (a negative sill: a garage door down to the garage floor
   // sunk beside the wall), never below the wall itself.
   const bottom =
-    isFloorAnchoredOpening(opening) && covered
+    isFloorAnchoredOpening(opening) &&
+    (!wall.top || opening.position[1] - opening.height / 2 <= 0.01) &&
+    covered
       ? Math.min(support.elevation, ...bottoms)
       : Math.max(
           datum + opening.position[1] - opening.height / 2,
@@ -371,7 +508,12 @@ export function getOpeningWallCut(
 }
 
 type WallOpening = Pick<DoorNode | WindowNode, 'position' | 'width' | 'height' | 'rotation'> &
-  Partial<Pick<DoorNode, 'sidelightLeft' | 'sidelightRight' | 'transomHeight' | 'doorType'>> & {
+  Partial<
+    Pick<
+      DoorNode,
+      'sidelightLeft' | 'sidelightRight' | 'transomHeight' | 'doorType' | 'verticalAnchor'
+    >
+  > & {
     metadata?: Record<string, unknown>
   }
 

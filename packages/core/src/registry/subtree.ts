@@ -1,4 +1,5 @@
 import { EXISTING_REFERENCES, METADATA_REFERENCES } from '../contracts/reference-inventory'
+import { supportsIntent } from '../intent/bindings'
 import { positionCopiedNode, remapCopiedBindings } from '../intent/copy'
 import { ancestorOfKind } from '../intent/resolver'
 import {
@@ -51,11 +52,12 @@ function copiedPosition(
   node: AnyNode,
   displacement: number[] | undefined,
 ): [number, number, number] | undefined {
-  if (!displacement || !isElementNode(node)) return undefined
-  const local = Boolean(node.hostedBy || node.partOf)
-  if (local && !node.planBinding && !node.base) return undefined
+  if (!displacement || !supportsIntent(node) || !('position' in node)) return undefined
+  const local = !isElementNode(node) || Boolean(node.hostedBy || node.partOf)
+  if (local && !node.planBinding && !(isElementNode(node) && node.base)) return undefined
   return node.position.map((value, axis) => {
-    const pinned = !local || (axis === 1 ? Boolean(node.base) : Boolean(node.planBinding))
+    const pinned =
+      !local || (axis === 1 ? Boolean(isElementNode(node) && node.base) : Boolean(node.planBinding))
     return pinned ? value + displacement[axis]! : value
   }) as [number, number, number]
 }

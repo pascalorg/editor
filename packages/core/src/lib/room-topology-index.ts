@@ -1,11 +1,8 @@
+import { boundsLevel, levelBoundaries, verticalLevelIndexes } from '../intent/graph'
 import type { SeparatorNode, WallNode } from '../schema'
-import { getClampedWallCurveOffset } from '../systems/wall/wall-curve'
-
-import {
-  calculateLevelMiters,
-  getWallPlanFootprint,
-  type WallMiterData,
-} from '../systems/wall/wall-footprint'
+import { getCachedLevelMiters } from '../systems/wall/level-miter-cache'
+import { getClampedWallCurveOffset, isCurvedWall } from '../systems/wall/wall-curve'
+import { getWallPlanFootprint, type WallMiterData } from '../systems/wall/wall-footprint'
 import { containsPoint, type Ring } from './polygon-boolean'
 import {
   boundariesCross,
@@ -14,6 +11,7 @@ import {
   pointFromTuple,
   polygonArea,
   TEE_REACH,
+  WALL_JUNCTION_TOLERANCE,
 } from './room-graph'
 
 export type BoundaryNode = WallNode | SeparatorNode
@@ -206,6 +204,14 @@ export class RoomTopologyIndex<TRoom extends IndexedRoom> {
       walls.push(node)
       wallsByLevel.set(node.parentId, walls)
     }
+    for (const [levelId, ids] of verticalLevelIndexes(nodes).boundingLevels) {
+      const walls = wallsByLevel.get(levelId) ?? []
+      for (const id of ids) {
+        const node = nodes[id]
+        if (this.isBoundary(node)) walls.push(node)
+      }
+      wallsByLevel.set(levelId, walls)
+    }
     for (const [levelId, walls] of wallsByLevel) {
       this.levels.set(levelId, this.createLevel(walls))
     }
@@ -237,7 +243,9 @@ export class RoomTopologyIndex<TRoom extends IndexedRoom> {
       const cached = level.walls.get(wallId)
       const previous = beforeNodes[wallId]
       const previousWall =
-        this.isBoundary(previous) && previous.parentId === levelId ? previous : undefined
+        this.isBoundary(previous) && boundsLevel(beforeNodes, previous, levelId)
+          ? previous
+          : undefined
       if (!sameIndexedWall(cached, previousWall)) {
         level = this.rebuildLevel(levelId, beforeNodes)
         strategy = 'fallback'
@@ -260,7 +268,7 @@ export class RoomTopologyIndex<TRoom extends IndexedRoom> {
     for (const wallId of beforeComponentIds) includeBox(level.bboxByWallId.get(wallId))
     for (const wallId of changedWallIds) {
       const current = currentNodes[wallId]
-      if (this.isBoundary(current) && current.parentId === levelId) {
+      if (this.isBoundary(current) && boundsLevel(currentNodes, current, levelId)) {
         this.setWall(level, current)
       } else {
         this.removeWall(level, wallId)
@@ -363,7 +371,7 @@ export class RoomTopologyIndex<TRoom extends IndexedRoom> {
     if (!level) return
     if (level.topology) return level.topology
     const walls = [...level.walls.values()].filter((node): node is WallNode => node.type === 'wall')
-    const miters = calculateLevelMiters(walls)
+    const miters = getCachedLevelMiters(levelId, walls)
     const context: LevelFootprintContext = {
       revision: level.revision,
       walls: new Map(walls.map((wall) => [wall.id, wall])),
@@ -453,18 +461,13 @@ export class RoomTopologyIndex<TRoom extends IndexedRoom> {
   }
 
   private wallsForLevel(nodes: SceneNodes, levelId: string) {
-    const level = nodes[levelId]
-    if (level?.type !== 'level') return []
-    return level.children.flatMap((id: string) => {
-      const node = nodes[id]
-      return this.isBoundary(node) && node.parentId === levelId ? [node] : []
-    })
+    return levelBoundaries(nodes, levelId).filter((node) => this.isBoundary(node))
   }
 
   private wallsFromNodes(nodes: SceneNodes, levelId: string, ids: ReadonlySet<string>) {
     return [...ids].flatMap((wallId) => {
       const node = nodes[wallId]
-      return node?.type === 'wall' && node.parentId === levelId ? [node as WallNode] : []
+      return node?.type === 'wall' && boundsLevel(nodes, node, levelId) ? [node as WallNode] : []
     })
   }
 
@@ -533,9 +536,12 @@ export class RoomTopologyIndex<TRoom extends IndexedRoom> {
     if (level.flat) return level.walls.keys()
     const keys = level.cellKeysByWallId.get(wall.id)
     if (!keys) return level.walls.keys()
+    if (keys.length === 1) return level.wallIdsByCell.get(keys[0]!) ?? []
     const ids = new Set<string>()
-    for (const key of keys) {
-      for (const id of level.wallIdsByCell.get(key) ?? []) ids.add(id)
+    for (let i = 0; i < keys.length; i++) {
+      const cell = level.wallIdsByCell.get(keys[i]!)
+      if (!cell) continue
+      for (const id of cell) ids.add(id)
     }
     return ids
   }
@@ -573,17 +579,58 @@ export class RoomTopologyIndex<TRoom extends IndexedRoom> {
       }
       return false
     }
+    if (touchesPolyline(leftPoints, rightPoints) || touchesPolyline(rightPoints, leftPoints)) {
+      return true
+    }
+    if (
+      leftBox &&
+      rightBox &&
+      (leftBox.minX > rightBox.maxX ||
+        rightBox.minX > leftBox.maxX ||
+        leftBox.minY > rightBox.maxY ||
+        rightBox.minY > leftBox.maxY)
+    ) {
+      return false
+    }
+    // Fast exact crossing check for straight 2-point walls before falling back to curved sampling.
+    if (
+      leftPoints.length === 2 &&
+      rightPoints.length === 2 &&
+      !isCurvedWall(left) &&
+      !isCurvedWall(right)
+    ) {
+      const p = leftPoints[0]!
+      const rx = leftPoints[1]![0] - p[0]
+      const ry = leftPoints[1]![1] - p[1]
+      const q = rightPoints[0]!
+      const ux = rightPoints[1]![0] - q[0]
+      const uy = rightPoints[1]![1] - q[1]
+      const denom = rx * uy - ry * ux
+      if (Math.abs(denom) <= 1e-12) return false
+      const t = ((q[0] - p[0]) * uy - (q[1] - p[1]) * ux) / denom
+      if (t < 0 || t > 1) return false
+      const v = ((q[0] - p[0]) * ry - (q[1] - p[1]) * rx) / denom
+      if (v < 0 || v > 1) return false
+      const leftLen = Math.hypot(rx, ry)
+      const rightLen = Math.hypot(ux, uy)
+      const margin = WALL_JUNCTION_TOLERANCE
+      const along = t * leftLen
+      const otherAlong = v * rightLen
+      return (
+        along > margin &&
+        along < leftLen - margin &&
+        otherAlong > margin &&
+        otherAlong < rightLen - margin
+      )
+    }
     // Crossing walls share a component too: detection declines near-miss joins on a
     // wall that crosses another, so an incremental rebuild must see the same crossing.
-    return (
-      touchesPolyline(leftPoints, rightPoints) ||
-      touchesPolyline(rightPoints, leftPoints) ||
-      boundariesCross(left, right)
-    )
+    return boundariesCross(left, right)
   }
 
   private connectedWallIds(level: IndexedLevelTopology<TRoom>, seedIds: Iterable<string>) {
     const connected = new Set<string>()
+    const totalWalls = level.walls.size
     const queue = [...seedIds]
     let minX = Number.POSITIVE_INFINITY
     let minY = Number.POSITIVE_INFINITY
@@ -596,6 +643,7 @@ export class RoomTopologyIndex<TRoom extends IndexedRoom> {
         const wall = level.walls.get(wallId)
         if (!wall) continue
         connected.add(wallId)
+        if (connected.size === totalWalls) return connected
         const box = level.bboxByWallId.get(wallId)
         if (box) {
           if (box.minX < minX) minX = box.minX
@@ -609,7 +657,8 @@ export class RoomTopologyIndex<TRoom extends IndexedRoom> {
           if (neighbor && this.wallsTouch(level, wall, neighbor)) queue.push(neighborId)
         }
       }
-      if (this.options.includeHoles === false || !connected.size) break
+      if (this.options.includeHoles === false || !connected.size || connected.size === totalWalls)
+        break
       // Disconnected enclosures still share a face. Bounds conservatively expand
       // the affected component; extraction decides actual containment by booleans.
       for (const room of level.rooms) {

@@ -18,6 +18,7 @@ import {
   ZoneNode,
 } from '@pascal-app/core'
 import { Box3, Group, Mesh, Vector3 } from 'three'
+import { multiLevelWallFixture } from '../../../../../fixtures/multi-level-wall'
 import { notifyWallRebuilt } from '../../systems/wall/wall-rebuild-notifications'
 import { DocumentWallCache } from './document-wall-cache'
 import { DocumentWallGrid, documentWallFootprints } from './document-walls'
@@ -441,3 +442,78 @@ test('cached levels inspect each item root once and refresh changed cutter artif
     mesh.geometry.dispose()
   }
 })
+
+test('multi-level wall, upper door and distant covering slab edits refresh every bounded level and the base', () => {
+  const { doc, walls, levels, openings, slabs } = multiLevelWallFixture()
+  const meta = { origin: 'local', history: 'record' } as const
+  const ids = levels.map((l) => l.id)
+  const cache = new DocumentWallCache()
+  const read = () => cache.read(doc.retainedView().nodes, ids).filter((w) => w.id === walls[0]!.id)
+  const before = read()
+  doc.transact(meta, (tx) =>
+    tx.updateNode(openings[0]!.id, { verticalAnchor: 'floor', width: 1.2 }),
+  )
+  const doors = read()
+  expect(doors).toHaveLength(3)
+  for (const [i, wall] of doors.entries()) {
+    expect(wall).not.toBe(before[i])
+    expect(wall.openings[0]?.sill).toBe(3)
+  }
+  doc.transact(meta, (tx) =>
+    tx.updateNode(walls[0]!.id, {
+      thickness: 0.4,
+      top: { target: levels[2]!.id, feature: 'elevation', offset: 0.4 },
+    }),
+  )
+  const widened = read()
+  for (const [i, wall] of widened.entries()) expect(wall.footprint).not.toEqual(doors[i]!.footprint)
+  doc.transact(meta, (tx) => tx.updateNode(slabs[2]!.id, { elevation: 0.5, thickness: 0.3 }))
+  const clamped = read()
+  for (const [i, wall] of clamped.entries()) {
+    expect(wall).not.toBe(widened[i])
+    expect(wall.top[0]).toBeCloseTo(6.2)
+  }
+  doc.transact(meta, (tx) => tx.updateNode(slabs[1]!.id, { elevation: 0.2 }))
+  for (const wall of read()) expect(wall.openings[0]?.sill).toBeCloseTo(3.2)
+})
+
+test.each(['height', 'baseElevation'] as const)(
+  'intermediate level %s edits refresh a distant base wall clamped by the top slab',
+  (field) => {
+    const { doc, levels, walls, building } = multiLevelWallFixture()
+    const meta = { origin: 'local', history: 'record' } as const
+    const fourth = LevelNode.parse({ parentId: building.id, level: 3, height: 3 })
+    const covering = SlabNode.parse({
+      parentId: fourth.id,
+      polygon: [
+        [-1, -1],
+        [7, -1],
+        [7, 7],
+        [-1, 7],
+      ],
+      elevation: 0,
+      thickness: 0.2,
+    })
+    doc.transact(meta, (tx) => {
+      tx.createNodes([fourth, covering].map((node) => ({ node })))
+      for (const wall of walls)
+        tx.updateNode(wall.id, {
+          top: { target: levels[0]!.id, feature: 'elevation', offset: 8.95 },
+        })
+    })
+    // Read just the base: the changed and covering levels need not be cached.
+    const cache = new DocumentWallCache()
+    const read = () => cache.read(doc.retainedView().nodes, [levels[0]!.id])
+    const before = read()
+    expect(before[0]!.top[0]).toBeCloseTo(8.8)
+    const wallBefore = doc.get(walls[0]!.id)
+    doc.transact(meta, (tx) =>
+      tx.updateNode(levels[2]!.id, { [field]: field === 'height' ? 3.1 : 0.1 }),
+    )
+    expect(doc.get(walls[0]!.id)).toBe(wallBefore)
+    const after = read()
+    expect(after[0]!.top[0]).toBeCloseTo(8.9)
+    expect(after[0]).not.toBe(before[0])
+    expect(after[0]!.top).toEqual(roomWallInputs(doc.retainedView().nodes, levels[0]!.id)[0]!.top)
+  },
+)

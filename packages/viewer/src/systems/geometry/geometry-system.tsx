@@ -483,6 +483,7 @@ function buildGeometryContext(
     return sampler(x, z)
   }
   return {
+    sceneNodes: nodes,
     resolve,
     hosted: (id) => useScene.document.byHost(id).map((child) => getEffectiveNode(child)),
     children,

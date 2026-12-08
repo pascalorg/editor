@@ -4,6 +4,9 @@ import {
   type AnyNode,
   type AnyNodeId,
   createSceneApi,
+  getIntentTopConfig,
+  getNodeIntentHeightFieldKey,
+  getNodeTopBinding,
   type IconRef,
   nodeRegistry,
   type ParamAction,
@@ -34,6 +37,7 @@ import { previewMultiNodeFields } from './multi-field-value'
 import { InspectorFooterContext, PanelWrapper } from './panel-wrapper'
 import { inspectorActionDescriptor, inspectorGroupDescriptor } from '../../../i18n/node-messages'
 import { subjectInSentence, useNodeSubject } from '../../../lib/node-subject'
+import { IntentHeightRow } from './intent-binding-controls'
 
 /**
  * Auto-derived right-panel inspector for any registry-backed node.
@@ -159,6 +163,13 @@ export function ParametricInspector({
     [selectedId, clearSelection],
   )
 
+  const intentTopFieldKey = useScene((s) => {
+    if (subId !== null || !selectedId) return undefined
+    const node = s.nodes[selectedId]
+    if (!node || !nodeRegistry.get(node.type)?.intent?.top) return undefined
+    return getNodeIntentHeightFieldKey(node, s.nodes)
+  })
+
   if (!selectedId || !def || !parametrics) return null
 
   // `parametrics.customPanel` escape hatch — kind owns its panel
@@ -192,6 +203,12 @@ export function ParametricInspector({
 
   const groups = (targetView?.groups ?? parametrics.groups) as ParamGroup<AnyNode>[]
   const actions = [...(parametrics.actions ?? []), ...(targetView?.actions ?? [])] as ParamAction<AnyNode>[]
+  const intentTopHandled = Boolean(
+    intentTopFieldKey &&
+      groups.some((group) =>
+        group.fields.some((field) => field.kind === 'number' && String(field.key) === intentTopFieldKey),
+      ),
+  )
 
   const TrailingSection = parametrics.trailingSection
     ? resolveCustomPanel(parametrics.trailingSection)
@@ -201,6 +218,7 @@ export function ParametricInspector({
     <PanelWrapper
       footer={footer}
       icon={iconNode}
+      intentTopHandled={intentTopHandled}
       onClose={clearSelection}
       title={title}
       width={320}
@@ -402,10 +420,32 @@ function FieldRenderer({ field, nodeId, onUpdate }: FieldRendererProps) {
     const n = s.nodes[nodeId]
     return n ? (visibleIf?.(n as AnyNode) ?? true) && (appliesTo?.(n as AnyNode) ?? true) : false
   })
+  const isIntentTopField = useScene((s) => {
+    const node = s.nodes[nodeId]
+    if (!node || !nodeRegistry.get(node.type)?.intent?.top) return false
+    return getNodeIntentHeightFieldKey(node, s.nodes) === key
+  })
+  const showIntentTopRow = useScene((s) => {
+    if (!isIntentTopField) return false
+    const node = s.nodes[nodeId]
+    if (!node) return false
+    return Boolean(getNodeTopBinding(node) || getIntentTopConfig(node)?.resetToDefault?.(node, s.nodes))
+  })
   if (!visible) return null
 
   if (field.kind === 'custom') {
     return <CustomFieldRenderer Comp={field.component} nodeId={nodeId} onUpdate={onUpdate} />
+  }
+
+  if (isIntentTopField && showIntentTopRow && field.kind === 'number') {
+    return (
+      <IntentHeightRow
+        label={field.label}
+        nodeId={nodeId}
+        onUpdate={onUpdate}
+        resolvedHeight={typeof value === 'number' ? value : undefined}
+      />
+    )
   }
 
   return <ParametricFieldControl field={field} onChange={onUpdate} value={value} />
@@ -473,6 +513,36 @@ function TargetFieldRenderer({
     },
     [clearPreview, nodeId, target, context],
   )
+  const isIntentTopField = useScene((s) => {
+    if (context.subId !== null) return false
+    const node = s.nodes[nodeId]
+    if (!node || !nodeRegistry.get(node.type)?.intent?.top) return false
+    return getNodeIntentHeightFieldKey(node, s.nodes) === key
+  })
+  const showIntentTopRow = useScene((s) => {
+    if (!isIntentTopField) return false
+    const node = s.nodes[nodeId]
+    if (!node) return false
+    return Boolean(getNodeTopBinding(node) || getIntentTopConfig(node)?.resetToDefault?.(node, s.nodes))
+  })
+  if (isIntentTopField && showIntentTopRow && field.kind === 'number') {
+    return (
+      <IntentHeightRow
+        label={field.label}
+        nodeId={nodeId}
+        onCancel={clearPreview}
+        onCommit={(patch) => {
+          clearPreview()
+          if (patch) useScene.getState().updateNode(nodeId, patch)
+        }}
+        onPreview={(patch) => {
+          previewKeys.current = Object.keys(patch)
+          previewMultiNodeFields([[nodeId, patch as Record<string, unknown>]])
+        }}
+        resolvedHeight={typeof value === 'number' ? value : (field.default ?? 1)}
+      />
+    )
+  }
   return (
     <ParametricFieldControl
       field={field}

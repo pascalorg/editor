@@ -742,3 +742,24 @@ object is never added to the live scene. `release` relinquishes that load’s sh
 the bridge calls it on replacement, fallback, stale completion, scene load and disposal. Pending
 assets retain their island renderer until compiled primitives are ready. See `packages/viewer/src/engine/README.md` for page and picking
 ownership.
+
+### Multi-level rendering capabilities
+
+Element-base nodes with resolved vertical bindings use the render compiler across storeys.
+When all crossed levels are visible and assembled, the node renders whole in its base level.
+Solo and exploded views use capped slices in each crossed storey, with keys prefixed by
+`address#slice:levelId`. Every slice picks the same node and participates in its highlight;
+one semantic stand-in stays in the base storey. Hosted children follow the storey containing
+their vertical centre. Only crossing elements and their hosted dependents rebuild on a level
+presentation change. `compiledGeometry.supportsBand` opts a builder into closed slices via
+`PlainGeometryInput.band`; other builders use `clipPlainGeometryToBand` from core geometry.
+
+Multi-level walls still render whole with their base level in solo and exploded 3D views.
+Wall slicing awaits the compiler wall builder, including trims, finishes and hosted openings.
+
+Plans include the active level's children and physically crossed nodes. A wall or element's
+optional top-level `showOnLevels` replaces that plan list only; it does not change ownership,
+rooms, 3D or IFC. The plan projects openings intersecting the band from the floor to its
+1.2 m cut, using the same opening floor datum as 3D. A crossed wall retains normal styling
+through the cut and becomes lighter only when wholly below it. The editable registry layer,
+read-only preview and plan exports share membership and cut context.

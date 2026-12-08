@@ -18,6 +18,7 @@ import {
   type RadialResizeHandle,
   sceneRegistry,
   type TapActionHandle,
+  type TopBindingSnapResult,
   useLiveNodeOverrides,
   useScene,
 } from '@pascal-app/core'
@@ -48,6 +49,12 @@ import { useCeilingEditCeilingId } from '../../lib/ceiling-edit-session'
 import { EDITOR_LAYER } from '../../lib/constants'
 import { RESIZE_HANDLE_DRAG_LABEL, ROTATE_HANDLE_DRAG_LABEL } from '../../lib/contextual-help'
 import { createEditorApi } from '../../lib/editor-api'
+import {
+  buildIntentTopHandleDescriptor,
+  commitIntentTopDrag,
+  resolveIntentTopDragStep,
+  withIntentTopPreviewPatch,
+} from '../../lib/intent-top-handle'
 import { sfxEmitter } from '../../lib/sfx-bus'
 import useDirectManipulationFeedback from '../../store/use-direct-manipulation-feedback'
 import useEditor, {
@@ -55,6 +62,7 @@ import useEditor, {
   isGridSnapActive,
   isMagneticSnapActive,
 } from '../../store/use-editor'
+import useElevationGuides from '../../store/use-elevation-guides'
 import { useHandleGroup } from '../../store/use-handle-group'
 import useInteractionScope, {
   useEndpointReshape,
@@ -270,11 +278,24 @@ export function NodeArrowHandles() {
       : null
   const descriptorSceneApi = useMemo(() => createSceneApi(useScene), [])
   const descriptors = useMemo(() => {
-    if (!(node && def?.handles)) return null
-    const all =
-      typeof def.handles === 'function'
+    if (!(node && def)) return null
+    const declared = def.handles
+      ? typeof def.handles === 'function'
         ? def.handles(node as never, descriptorSceneApi, { subId: selectedSubId })
         : (def.handles as HandleDescriptor[])
+      : []
+    const hasTopHandle = declared.some(
+      (descriptor) =>
+        descriptor.kind === 'linear-resize' &&
+        descriptor.axis === 'y' &&
+        descriptor.direction !== -1,
+    )
+    const synthesizedTop =
+      !hasTopHandle && def.intent?.top && selectedSubId === null
+        ? buildIntentTopHandleDescriptor(node, descriptorSceneApi)
+        : null
+    const all = synthesizedTop ? [...declared, synthesizedTop] : declared
+    if (all.length === 0) return null
     return all.filter((descriptor) => {
       if (activeGroup)
         return descriptor.kind === 'linear-resize' && descriptor.latchGroup === activeGroup
@@ -311,6 +332,7 @@ export function NodeArrowHandles() {
   return (
     <NodeArrowHandlesForNode
       descriptors={descriptors}
+      intentTopEnabled={Boolean(def?.intent?.top && selectedSubId === null)}
       key={`${node.id}${selectedSubId ?? ''}`}
       node={node}
     />
@@ -335,9 +357,11 @@ export function NodeArrowHandles() {
 function NodeArrowHandlesForNode({
   node,
   descriptors,
+  intentTopEnabled,
 }: {
   node: AnyNode
   descriptors: HandleDescriptor[]
+  intentTopEnabled: boolean
 }) {
   const controlledGroup = useHandleGroup((s) =>
     s.active?.nodeId === node.id ? s.active.group : null,
@@ -535,6 +559,7 @@ function NodeArrowHandlesForNode({
         descriptor={descriptor}
         dragControls={dragControls}
         handleIndex={index}
+        intentTopEnabled={intentTopEnabled}
         // Descriptors come from a per-node-kind static list, so index is a
         // stable identity within this node's selection cycle.
         key={index}
@@ -563,6 +588,7 @@ function ArrowHandle({
   dragControls,
   rideObject,
   suppressFreeze,
+  intentTopEnabled,
 }: {
   descriptor: HandleDescriptor
   liveNode: AnyNode
@@ -574,6 +600,7 @@ function ArrowHandle({
   /** When the active drag is a translate, non-active arrows ride the moving
    *  mesh instead of freezing at their pre-drag world position. */
   suppressFreeze?: boolean
+  intentTopEnabled: boolean
 }) {
   // During a drag, non-active arrows render against the pre-drag store
   // snapshot. The active arrow always uses the live (override-merged)
@@ -592,6 +619,12 @@ function ArrowHandle({
         dragControls={dragControls}
         freezeOffset={freezeOffset}
         handleIndex={handleIndex}
+        intentTopEnabled={
+          intentTopEnabled &&
+          descriptor.kind === 'linear-resize' &&
+          descriptor.axis === 'y' &&
+          descriptor.direction !== -1
+        }
         liveNode={liveNode}
         node={placementNode}
         rideObject={rideObject}
@@ -774,6 +807,7 @@ function LinearArrow({
   handleIndex,
   dragControls,
   rideObject,
+  intentTopEnabled,
 }: {
   descriptor: LinearResizeHandle<AnyNode> | RadialResizeHandle<AnyNode>
   /** Effective node for placement (preDrag snapshot when another arrow is active). */
@@ -785,6 +819,7 @@ function LinearArrow({
   handleIndex: number
   dragControls: HandleDragControls
   rideObject: Object3D
+  intentTopEnabled: boolean
 }) {
   const [isHovered, setIsHovered] = useState(false)
   const [isDragging, setIsDragging] = useState(false)
@@ -899,9 +934,20 @@ function LinearArrow({
       // when the (snapped + clamped) value actually changes, so the cue
       // tracks real size steps instead of every sub-pixel pointer jitter.
       let lastTickValue = initialValue
+      let lastTopSnap: TopBindingSnapResult | null = null
       return {
         overrideId,
-        commit: linearBinding?.commit,
+        commit: intentTopEnabled
+          ? (patch) =>
+              commitIntentTopDrag({
+                initialNode,
+                overrideId,
+                patch,
+                snap: lastTopSnap,
+                sceneApi,
+                baseCommit: linearBinding?.commit,
+              })
+          : linearBinding?.commit,
         onBegin: () => {
           // Always claim the handle-drag scope so the HUD knows a resize is the
           // active interaction (keeps the idle select hints off-screen). The
@@ -919,6 +965,7 @@ function LinearArrow({
             descriptor.onDragEnd?.(initialNode as never, sceneApi)
           }
           if (onDrag) useOpeningGuides.getState().clear()
+          if (intentTopEnabled) useElevationGuides.getState().clear(nodeId)
           linearBinding?.clearPreview()
         },
         move: ({ event: moveEvent, modifiers, getPointerRay: getMovePointerRay }) => {
@@ -931,29 +978,66 @@ function LinearArrow({
           const delta = currentPointer - initialPointer
           const rawNext = initialValue + delta * factor
           const linearDescriptor = descriptor.kind === 'linear-resize' ? descriptor : null
-          const snappedNext = resolveResizeSnapValue({
-            rawValue: rawNext,
-            fallbackValue: lastTickValue,
-            gridSnapEnabled: linearDescriptor?.gridSnap === true,
-            gridSnapActive: isGridSnapActive() && !modifiers.altKey,
-            gridSnapStep: useEditor.getState().gridSnapStep,
-            magneticSnapActive: isMagneticSnapActive() && !modifiers.altKey,
-            magneticSnap: linearDescriptor?.magneticSnap
-              ? (value) => linearDescriptor.magneticSnap?.(initialNode, value, sceneApi) ?? value
-              : undefined,
-            connectionSnapActive: !modifiers.altKey,
-            connectionSnap: linearDescriptor?.connectionSnap
-              ? (value) => linearDescriptor.connectionSnap?.(initialNode, value, sceneApi) ?? value
-              : undefined,
-          })
-          const next = Math.min(maxBound, Math.max(minBound, snappedNext))
+          const resolveStandardSnap = () =>
+            resolveResizeSnapValue({
+              rawValue: rawNext,
+              fallbackValue: lastTickValue,
+              gridSnapEnabled: linearDescriptor?.gridSnap === true,
+              gridSnapActive: isGridSnapActive() && !modifiers.altKey,
+              gridSnapStep: useEditor.getState().gridSnapStep,
+              magneticSnapActive: isMagneticSnapActive() && !modifiers.altKey,
+              magneticSnap: linearDescriptor?.magneticSnap
+                ? (value) => linearDescriptor.magneticSnap?.(initialNode, value, sceneApi) ?? value
+                : undefined,
+              connectionSnapActive: !modifiers.altKey,
+              connectionSnap: linearDescriptor?.connectionSnap
+                ? (value) =>
+                    linearDescriptor.connectionSnap?.(initialNode, value, sceneApi) ?? value
+                : undefined,
+            })
+
+          let next: number
+          if (intentTopEnabled) {
+            // Resolve vertical datum snaps against unquantized height BEFORE grid quantization.
+            const rawStep = resolveIntentTopDragStep({
+              initialNode,
+              nodes: sceneApi.nodes(),
+              rawHeight: rawNext,
+              snapActive: (isMagneticSnapActive() || isGridSnapActive()) && !modifiers.altKey,
+            })
+            if (rawStep.snap) {
+              lastTopSnap = rawStep.snap
+              next = Math.min(maxBound, Math.max(minBound, rawStep.height))
+              if (rawStep.guide) useElevationGuides.getState().publish(rawStep.guide)
+              else useElevationGuides.getState().clear(nodeId)
+            } else {
+              next = Math.min(maxBound, Math.max(minBound, resolveStandardSnap()))
+              const offDatumStep = resolveIntentTopDragStep({
+                initialNode,
+                nodes: sceneApi.nodes(),
+                rawHeight: next,
+                snapActive: false,
+              })
+              lastTopSnap = null
+              if (offDatumStep.guide) useElevationGuides.getState().publish(offDatumStep.guide)
+              else useElevationGuides.getState().clear(nodeId)
+            }
+          } else {
+            next = Math.min(maxBound, Math.max(minBound, resolveStandardSnap()))
+          }
           if (next !== lastTickValue) {
             lastTickValue = next
             sfxEmitter.emit('sfx:resize')
           }
-          const patch = linearBinding
+          let patch = linearBinding
             ? linearBinding.apply(next, modifiers)
             : (descriptor.apply(initialNode as never, next, sceneApi) as Partial<AnyNode>)
+          if (intentTopEnabled) {
+            patch = withIntentTopPreviewPatch({
+              patch,
+              snap: lastTopSnap,
+            })
+          }
           // Let the kind publish live guides for the edge being resized.
           onDrag?.({ ...(initialNode as object), ...patch } as AnyNode, sceneApi)
           return patch

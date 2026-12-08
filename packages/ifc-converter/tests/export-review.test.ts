@@ -13,6 +13,7 @@ import {
   ZoneNode,
 } from '@pascal-app/core'
 import * as WebIFC from 'web-ifc'
+import { multiLevelWallFixture } from '../../../fixtures/multi-level-wall'
 import { buildIfcExport, exportSceneToIfc, type IfcMeshPart } from '../src/export'
 import { box, node } from './export-scenes'
 import { expectWellFormedStep } from './export-step-check'
@@ -389,4 +390,58 @@ describe('scaling', () => {
     // Per-room scans of every node made 4× the rooms cost ~16×.
     expect(large / small).toBeLessThan(6)
   })
+})
+
+test('IFC slabs subtract continuous-wall through-cuts and retain the base slab', () => {
+  const { doc, slabs } = multiLevelWallFixture()
+  const ifc = exportSceneToIfc({ nodes: doc.snapshot().nodes, timestamp: EPOCH })
+  withModel(ifc, (modelID) => {
+    for (const id of idsOf(modelID, WebIFC.IFCSLAB)) {
+      const nodeId = api.GetLine(modelID, id).Tag.value
+      const index = slabs.findIndex((slab) => slab.id === nodeId)
+      if (index < 0) continue
+      expect(volume(elementMesh(modelID, id))).toBeCloseTo(
+        (index === 0 ? 6.2 * 6.2 : 5.8 * 5.8) * 0.2,
+        3,
+      )
+    }
+    expect(idsOf(modelID, WebIFC.IFCSLAB)).toHaveLength(3)
+  })
+})
+
+test('IFC manual slab cuts use its construction lift', () => {
+  const { doc, walls, levels, slabs } = multiLevelWallFixture()
+  const manual = SlabNode.parse({
+    parentId: levels[1]!.id,
+    polygon: slabs[1]!.polygon,
+    elevation: 0.1,
+    thickness: 0.2,
+  })
+  const meta = { origin: 'local', history: 'record' } as const
+  doc.transact(meta, (tx) => {
+    tx.createNode(manual)
+    tx.updateNode(slabs[1]!.id, {
+      plateRole: 'base',
+      boundary: 'auto',
+      floorHeight: 0.55,
+      elevation: 0.55,
+      referenceFloorElevation: 0.05,
+    })
+  })
+  for (const offset of [0.4, 0.8]) {
+    doc.transact(meta, (tx) => {
+      for (const wall of walls)
+        tx.updateNode(wall.id, { top: { target: levels[1]!.id, feature: 'elevation', offset } })
+    })
+    withModel(exportSceneToIfc({ nodes: doc.snapshot().nodes, timestamp: EPOCH }), (modelID) => {
+      const id = idsOf(modelID, WebIFC.IFCSLAB).find(
+        (id) => api.GetLine(modelID, id).Tag.value === manual.id,
+      )!
+      expect(id).toBeDefined()
+      expect(volume(elementMesh(modelID, id))).toBeCloseTo(
+        (offset === 0.4 ? 36 : 5.8 * 5.8) * 0.2,
+        3,
+      )
+    })
+  }
 })

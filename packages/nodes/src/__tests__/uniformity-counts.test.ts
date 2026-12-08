@@ -11,6 +11,8 @@ const GUIDANCE: Record<keyof UniformityCounts, string> = {
     'Place new kinds through the shared tool family instead of shipping a kind-owned `tool`.',
   customInspector:
     'Declare parameters for the generated inspector; a special need is one custom row, not a `customPanel`.',
+  handleKinds:
+    'Reuse existing handle kinds (such as `linear-resize`) instead of introducing new handle kinds.',
   ownInputHandling:
     'Route pointer and keyboard input through the shared tool family and handles instead of subscribing to raw events in the kind folder.',
   numericInputMechanisms: 'Use the shared `SliderControl` for sliders and number inputs.',

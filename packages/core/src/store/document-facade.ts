@@ -5,6 +5,7 @@ import { materializeNodes } from '../document/history-view'
 import type { SceneDocument } from '../document/scene-document'
 import type { CommitMeta, DocumentCommit, DocumentTx } from '../document/types'
 import { equal } from '../document/values'
+import { supportsIntent } from '../intent/bindings'
 import { authoredHistoryPatch } from '../intent/history'
 import { recordEdits } from '../runtime/record-edits'
 import type { CollectionId } from '../schema/collections'
@@ -671,25 +672,23 @@ export function createDocumentFacade(
           state.markDirty(id)
         for (const id of commit.changedIds) if (!state.nodes[id]) state.clearDirty(id)
       }
-      if (document.hasElements()) {
-        const seen = new Set<AnyNodeId>()
-        const invalidate = (id: AnyNodeId) => {
-          if (seen.has(id)) return
-          seen.add(id)
-          const previous = beforeTransaction?.nodes[id]
-          if (isElementNode(previous) && previous.hostedBy) invalidate(previous.hostedBy.hostId)
-          const node = document.get(id)
-          if (node?.type === 'element-type') {
-            for (const user of document.byType(id)) invalidate(user.id)
-          } else if (isElementNode(node)) {
-            state.markDirty(id)
-            if (node.hostedBy) invalidate(node.hostedBy.hostId)
-            // Hosted frames may depend on a changed surface or placement of their parent.
-            for (const child of document.byHost(id)) if (isElementNode(child)) invalidate(child.id)
-          }
+      const seen = new Set<AnyNodeId>()
+      const invalidate = (id: AnyNodeId) => {
+        if (seen.has(id)) return
+        seen.add(id)
+        const previous = beforeTransaction?.nodes[id]
+        if (isElementNode(previous) && previous.hostedBy) invalidate(previous.hostedBy.hostId)
+        const node = document.get(id)
+        if (supportsIntent(node)) state.markDirty(id)
+        if (node?.type === 'element-type') {
+          for (const user of document.byType(id)) invalidate(user.id)
+        } else if (isElementNode(node)) {
+          if (node.hostedBy) invalidate(node.hostedBy.hostId)
+          // Hosted frames may depend on a changed surface or placement of their parent.
+          for (const child of document.byHost(id)) if (isElementNode(child)) invalidate(child.id)
         }
-        for (const id of commit.changedIds) invalidate(id)
       }
+      for (const id of commit.changedIds) invalidate(id)
       const notify = () => runWithSceneCommitNodeIds(commit.changedIds, dispatch)
       if (commit.kind !== 'edit') runAsSceneHistoryRestore(notify)
       else notify()

@@ -12,7 +12,7 @@ import {
 import useScene, { clearSceneHistory } from '../store/use-scene'
 import { migrateCeilingRoomLinks, migrateRoomZones } from '../utils/room-zone-migration'
 import { area } from './polygon-boolean'
-import { extractRooms } from './room-graph'
+import { extractRooms, polygonArea } from './room-graph'
 import {
   detectSpacesForLevel,
   initSpaceDetectionSync,
@@ -2228,5 +2228,50 @@ describe('wallClosesRoom', () => {
     expect(wallClosesRoom([...bigRoom, bayLeft, bayBottom], bayBottom)).toBe(false)
     // The final side lands on the interior of the big room's bottom wall.
     expect(wallClosesRoom([...bigRoom, bayLeft, bayBottom, bayRight], bayRight)).toBe(true)
+  })
+})
+
+describe('extractRooms polygon fidelity', () => {
+  test('keeps the final cycle edge endpoint when it lies within pointKey rounding but beyond dedupe tolerance', () => {
+    const walls = [
+      WallNode.parse({ id: 'wall_sq_1', start: [0, 0], end: [4, 0] }),
+      WallNode.parse({ id: 'wall_sq_2', start: [4, 0], end: [4, 4] }),
+      WallNode.parse({ id: 'wall_sq_3', start: [4, 4], end: [0, 4] }),
+      WallNode.parse({ id: 'wall_sq_4', start: [0, 4], end: [0.0004, 0] }),
+    ]
+    const rooms = extractRooms(walls)
+    expect(rooms).toHaveLength(1)
+    const room = rooms[0]!
+    expect(room.polygon).toHaveLength(5)
+    expect(Math.abs(polygonArea(room.polygon))).toBeCloseTo(15.9992, 6)
+    expect(room.referencePolygon).toHaveLength(4)
+    expect(room.id).toBe('room-0.000,0.000|0.000,4.000|4.000,4.000|4.000,0.000')
+  })
+
+  test('plain junction pass finds bodyReach corners farther than WALL_JUNCTION_TOLERANCE across grid boundaries', () => {
+    const w = (id: string, start: [number, number], end: [number, number], thickness = 0.12) =>
+      WallNode.parse({ id, parentId: 'level-1', start, end, thickness })
+    // Tilted 45° loop whose loose end (0, 1.089) meets wall_1's body (along=0.07, lateral=0.07 <= 0.08)
+    // across y = 1.0 (|dy| = 0.099 > WALL_JUNCTION_TOLERANCE). wall_2 extends past (0, 6.99) so an
+    // open end tests open-end diagnostics, while wall_5 splits a <0.5 m² sliver only under bodyJoints
+    // so keepPlainRoomsWhereLost must retain the plain cycle and reject the body-joint graph.
+    const walls = [
+      w('wall_1', [0, 0.99], [3, 3.99], 0.12),
+      w('wall_2', [3, 3.99], [-0.5, 7.49], 0.12),
+      w('wall_3', [0, 6.99], [-3, 3.99], 0.12),
+      w('wall_4', [-3, 3.99], [0, 1.089], 0.12),
+      w('wall_5', [0.08, 6.91], [-2.79, 4.04], 0.4),
+    ]
+    const rooms = extractRooms(walls)
+    expect(rooms).toHaveLength(1)
+    expect(rooms[0]!.id).toBe('room--3.000,3.990|0.000,6.990|0.080,6.910|3.000,3.990|0.050,1.040')
+    const openEnds = findOpenWallEnds(
+      Object.fromEntries(walls.map((wall) => [wall.id, wall])),
+      'level-1',
+    )
+    expect(openEnds.find((end) => end.wallId === 'wall_2' && end.end === 'end')?.reason).toBe(
+      'rejected',
+    )
+    expect(openEnds.some((end) => end.wallId === 'wall_4' && end.end === 'end')).toBe(false)
   })
 })

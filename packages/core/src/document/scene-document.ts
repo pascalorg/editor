@@ -8,7 +8,13 @@ import { datumFeatures } from '../intent/datums'
 import { derivedParts, mergeAuthoredParts } from '../intent/derived'
 import { resolveAllSteps, retainIntentIndexes } from '../intent/graph'
 import { authoredHistoryPatch } from '../intent/history'
-import { type IntentReader, validateBindings } from '../intent/resolver'
+import {
+  type IntentFollowerPreview,
+  type IntentReader,
+  listIntentFollowers,
+  previewIntentFollowers,
+  validateBindings,
+} from '../intent/resolver'
 import { settleIntent } from '../intent/settlement'
 import { preparePlacementTable } from '../lib/placement-table'
 import { randomId } from '../lib/random-id'
@@ -130,7 +136,7 @@ export class SceneDocument implements DocumentReader {
   private active?: Transaction
   private disposed = false
   private notifying = false
-  private indexes = new DocumentIndexes(this.nodes)
+  private indexes = new DocumentIndexes(this.nodes, (id) => this.children(id))
   private readonly listeners = new Set<(commit: DocumentCommit) => void>()
   private readonly nodeListeners = new Map<AnyNodeId, Set<(node: AnyNode | undefined) => void>>()
   private readonly kindListeners = new Map<string, Set<(commit: DocumentCommit) => void>>()
@@ -263,6 +269,17 @@ export class SceneDocument implements DocumentReader {
   }
   byCollection(id: CollectionId): readonly AnyNode[] {
     return this.selected(this.indexes.collection.get(id) ?? [])
+  }
+  /** Read-only follower lookup from the reverse index without writing to the document. */
+  intentFollowers(changedIds: Iterable<string>): Set<string> {
+    return listIntentFollowers(this.intentReader(), changedIds)
+  }
+  /** Read-only follower lookup + rigid translation deltas for transient datum overrides. */
+  previewIntentFollowers(
+    changedIds: Iterable<string>,
+    overrides: ReadonlyMap<string, Record<string, unknown>>,
+  ): IntentFollowerPreview {
+    return previewIntentFollowers(this.intentReader(), changedIds, overrides)
   }
   query(predicate: NodePredicate): readonly AnyNode[] {
     const { type, parentId } = predicate
@@ -671,7 +688,7 @@ export class SceneDocument implements DocumentReader {
     const collections = new Map<CollectionId, Collection>()
     const materials = new Map<SceneMaterialId, SceneMaterial>()
     const orders = new Map<AnyNodeId | null, NodeOrder>()
-    const indexes = new DocumentIndexes(nodes)
+    const indexes = new DocumentIndexes(nodes, (id) => orderArray(orders.get(id)?.root))
     const canonical: SceneSnapshot = {
       ...(migrated.familyVersions ? { familyVersions: { ...migrated.familyVersions } } : {}),
       ...(migrated.quarantine ? { quarantine: yield* copyLoadValue(migrated.quarantine) } : {}),
@@ -1332,6 +1349,7 @@ export class SceneDocument implements DocumentReader {
   private intentReader(state?: Transaction): IntentReader {
     return {
       get: (id) => this.get(id),
+      ids: () => this.nodes.keys(),
       byKind: (kind) => this.byKind(kind),
       followers: (key) => this.indexes.followers.get(key) ?? [],
       ...(state

@@ -1,4 +1,5 @@
 import { IntentIndexes } from '../intent/indexes'
+import { indexedNodeRecord } from '../runtime/node-queries'
 import type { Collection, CollectionId } from '../schema/collections'
 import { isElementNode } from '../schema/element-classes'
 import type { ElementLike, ElementTypeNode } from '../schema/nodes/element'
@@ -22,6 +23,26 @@ export class DocumentIndexes {
   get followers() {
     return this.intent.followers
   }
+  get crossedLevels() {
+    return this.vertical().crossedLevels
+  }
+  get boundingLevels() {
+    return this.vertical().boundingLevels
+  }
+  get topLevel() {
+    return this.vertical().topLevel
+  }
+  private vertical() {
+    if (this.intent.vertical.pending)
+      this.intent.vertical.flush(
+        indexedNodeRecord(
+          (id) => this.get(id),
+          (kind) => [...(this.kind.get(kind) ?? [])].map((id) => this.get(id)!),
+          () => this.nodes.keys(),
+        ),
+      )
+    return this.intent.vertical
+  }
   elementCount = 0
   elementReferenceWrites = 0
   readonly kind = new Map<string, Set<AnyNodeId>>()
@@ -36,7 +57,17 @@ export class DocumentIndexes {
   readonly memberships = new Map<AnyNodeId, Set<CollectionId>>()
   private readonly levelOf = new Map<AnyNodeId, AnyNodeId | null>()
   private readonly dirtyLevels = new Set<AnyNodeId>()
-  constructor(private readonly nodes: Map<AnyNodeId, AnyNode>) {}
+  constructor(
+    private readonly nodes: Map<AnyNodeId, AnyNode>,
+    private readonly children?: (id: AnyNodeId) => readonly AnyNodeId[],
+  ) {}
+
+  private get(id: AnyNodeId): AnyNode | undefined {
+    const node = this.nodes.get(id)
+    return node && this.children && 'children' in node && Array.isArray(node.children)
+      ? ({ ...node, children: this.children(id) } as AnyNode)
+      : node
+  }
 
   node(before: AnyNode | undefined, after: AnyNode | undefined): void {
     this.intent.node(before, after)

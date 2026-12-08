@@ -16,6 +16,7 @@ import {
   useContext,
   useEffect,
   useLayoutEffect,
+  useMemo,
   useRef,
   useState,
 } from 'react'
@@ -25,11 +26,13 @@ import { resolveActiveExtension, toggleCard } from '../../../lib/inspector-card-
 import { cn } from '../../../lib/utils'
 import { useInspectorExpanded } from '../../../lib/inspector-expanded'
 import { ActionButton, ActionGroup } from '../controls/action-button'
+import { IntentPanelContext } from '../controls/intent-panel-context'
 import { PanelSection } from '../controls/panel-section'
 import { ErrorBoundary } from '../primitives/error-boundary'
 import { useInRightStack } from '../right-stack'
 import { CollectionsPopover } from './collections/collections-popover'
 import { renderExtensionIcon, useInspectorExtensions } from './inspector-extensions'
+import { IntentActiveBindingsSection, IntentSectionTopRow } from './intent-binding-controls'
 
 const DRAG_MARGIN = 8
 // Pointer travel (px) below which a header press is treated as a click
@@ -102,6 +105,8 @@ interface PanelWrapperProps {
   footer?: React.ReactNode
   className?: string
   width?: number | string
+  /** Set by `ParametricInspector` when a field renderer already hosts the `intent.top` row. */
+  intentTopHandled?: boolean
 }
 
 export function PanelWrapper({
@@ -116,6 +121,7 @@ export function PanelWrapper({
   footer,
   className,
   width = 320, // default width
+  intentTopHandled = false,
 }: PanelWrapperProps) {
   const i18n = usePascalI18n()
   const isMobile = useIsMobile()
@@ -123,6 +129,19 @@ export function PanelWrapper({
   const contextFooter = useContext(InspectorFooterContext)
   const inspectedIds = useContext(InspectedNodesContext)
   const resolvedFooter = footer ?? contextFooter
+  const intentNodeId = inspectedIds.length === 1 ? (inspectedIds[0] ?? null) : null
+  const intentPanelContextValue = useMemo(
+    () => ({
+      renderSectionTopRow: (sectionId: string) => (
+        <IntentSectionTopRow
+          nodeId={intentNodeId}
+          sectionId={sectionId}
+          topHandledByParametrics={intentTopHandled}
+        />
+      ),
+    }),
+    [intentNodeId, intentTopHandled],
+  )
 
   const panelRef = useRef<HTMLDivElement>(null)
 
@@ -431,7 +450,13 @@ export function PanelWrapper({
                   {titleContent}
                 </div>
               )}
-              {children}
+              <IntentPanelContext.Provider value={intentPanelContextValue}>
+                {children}
+              </IntentPanelContext.Provider>
+              <IntentActiveBindingsSection
+                nodeIds={inspectedIds}
+                topHandledByParametrics={intentTopHandled}
+              />
               {inspectedIds.length > 0 && (
                 <PanelSection title={i18n._({ id: 'editor.panels.panelWrapper.collections', message: 'Collections' })}>
                   <ActionGroup>

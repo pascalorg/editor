@@ -1,9 +1,10 @@
 import { afterEach, beforeEach, describe, expect, test } from 'bun:test'
 import { nodeRegistry } from '../registry/registry'
 import type { AnyNodeDefinition } from '../registry/types'
+import { BuildingNode, ColumnNode, LevelNode, StructuralGridNode } from '../schema'
 import type { AnyNode, AnyNodeId } from '../schema/types'
 import useLiveNodeOverrides from './use-live-node-overrides'
-import useScene from './use-scene'
+import useScene, { applySceneOperationPatch } from './use-scene'
 
 const untrackedDef = {
   kind: 'test-untracked',
@@ -62,6 +63,50 @@ describe('dirty tracking', () => {
   // Membership asserts (not set size/equality): the scene store is a module
   // singleton, and subscribers leaked by other test files can add their own
   // dirty marks when `setState` fires.
+  test.each(['authored', 'operation'] as const)(
+    '%s grid axis move marks its resolved columns dirty',
+    (path) => {
+      const building = BuildingNode.parse({ id: 'building_dirty' })
+      const axis = StructuralGridNode.parse({
+        id: 'structural-grid_dirty',
+        parentId: building.id,
+        start: [0, 3],
+        end: [10, 3],
+      })
+      const levels = [0, 1, 2].map((level) =>
+        LevelNode.parse({ id: `level_dirty${level}`, level, parentId: building.id }),
+      )
+      const columns = levels.map((level, i) =>
+        ColumnNode.parse({
+          id: `column_dirty${i}`,
+          parentId: level.id,
+          position: [2, 0, 3],
+          planBinding: { primary: { target: axis.id, offset: 0 }, along: 2 },
+        }),
+      )
+      useScene.setState({
+        nodes: Object.fromEntries(
+          [building, axis, ...levels, ...columns].map((node) => [node.id, node]),
+        ),
+        rootNodeIds: [building.id],
+      })
+      useScene.getState().dirtyNodes.clear()
+      const data = { start: [0, 7], end: [10, 7] } as Partial<StructuralGridNode>
+      if (path === 'authored') useScene.getState().updateNode(axis.id, data)
+      else
+        applySceneOperationPatch({
+          nodeUpdates: [{ id: axis.id, data, removeFields: [] }],
+          nodeCreates: [],
+          nodeDeletes: [],
+          materialChanges: [],
+        })
+      for (const col of columns) {
+        expect((useScene.getState().nodes[col.id] as ColumnNode).position).toEqual([2, 0, 7])
+        expect(useScene.getState().dirtyNodes.has(col.id)).toBe(true)
+      }
+    },
+  )
+
   test('markDirty skips kinds whose definition opts out', () => {
     useScene.getState().markDirty(UNTRACKED)
     expect(useScene.getState().dirtyNodes.has(UNTRACKED)).toBe(false)

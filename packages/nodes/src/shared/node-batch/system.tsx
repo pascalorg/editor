@@ -14,12 +14,15 @@ import {
   createBatchSettleWindow,
   familyForNode,
   getPendingWallRebuildCount,
+  hasActiveLegacyIntentFollowerPreview,
   isIsolationActive,
+  isLegacyIntentFollowerPreviewActive,
   isNodeRevealing,
   PERF_OVERLAY_ENABLED,
   pendingPerfWork,
   publishPerfBatchStats,
   registerMaterialCacheCleanup,
+  subscribeLegacyIntentFollowerPreview,
   subscribeNodeGeometryRebuilds,
   useViewer,
   xrayActive,
@@ -316,6 +319,20 @@ export function subscribeBatchInteractions(invalidate: () => void): () => void {
     if (state.overrides !== previous.overrides) invalidate()
   })
   const unsubscribePreviews = subscribeSlotPaintPreviews(changed)
+  const unsubscribeFollowerPreviews = subscribeLegacyIntentFollowerPreview((nodeId, active) => {
+    if (active) {
+      changed(nodeId)
+      return
+    }
+    const nodes = useScene.getState().nodes
+    const ids = new Set<string>()
+    if (batchableConfig(nodes[nodeId as AnyNodeId]) || store.has(nodeId)) ids.add(nodeId)
+    addBatchableDescendants(nodeId, nodes, ids)
+    addCompositeAncestors(nodeId, nodes, ids)
+    if (ids.size === 0) return
+    for (const id of ids) staleNodes.add(id)
+    invalidate()
+  })
   const unsubscribeReleases = subscribeBatchReleases(changed)
   const unsubscribeRebuilds = subscribeNodeGeometryRebuilds(changed)
   const unsubscribeMaterials = registerMaterialCacheCleanup(() => {
@@ -328,6 +345,7 @@ export function subscribeBatchInteractions(invalidate: () => void): () => void {
     unsubscribeTransforms()
     unsubscribeOverrides()
     unsubscribePreviews()
+    unsubscribeFollowerPreviews()
     unsubscribeReleases()
     unsubscribeRebuilds()
     unsubscribeMaterials()
@@ -371,7 +389,12 @@ export function runBatchFrame(
           !batchingSuspended &&
           (perfEmptyPending ||
             pendingSurfaceLevels.size > 0 ||
-            [...staleNodes].some((id) => !perfTinted.has(id) && !isSlotPaintPreviewActive(id))),
+            [...staleNodes].some(
+              (id) =>
+                !perfTinted.has(id) &&
+                !isSlotPaintPreviewActive(id) &&
+                !isLegacyIntentFollowerPreviewActive(id),
+            )),
       )
   }
 }
@@ -382,7 +405,8 @@ function batchSettleMs(): number {
   return settleWindow.delay(
     useViewer.getState().inputDragging ||
       useLiveNodeOverrides.getState().overrides.size > 0 ||
-      useLiveTransforms.getState().transforms.size > 0,
+      useLiveTransforms.getState().transforms.size > 0 ||
+      hasActiveLegacyIntentFollowerPreview(),
   )
 }
 
@@ -678,7 +702,8 @@ function processBatchFrame(
       ) ||
       overrides.get(nodeId) !== undefined ||
       useLiveTransforms.getState().get(nodeId) !== undefined ||
-      isSlotPaintPreviewActive(nodeId)
+      isSlotPaintPreviewActive(nodeId) ||
+      isLegacyIntentFollowerPreviewActive(nodeId)
     ) {
       deferred.add(nodeId)
       continue

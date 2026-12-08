@@ -1,3 +1,4 @@
+import type { StructuralGridNode } from '../schema/nodes/structural-grid'
 import type { AnyNode } from '../schema/types'
 
 /** Pure feature declarations, shared by authoring, validation and snapping. */
@@ -31,3 +32,23 @@ export const dependencyFeatures = [
   'parameters',
   'support',
 ]
+
+/** Plan display only: bindings and export use the building datum regardless of this list. */
+export function gridAxisShownOnLevel(axis: StructuralGridNode, levelId: string): boolean {
+  return (
+    axis.visible !== false && (!axis.showOnLevels || axis.showOnLevels.some((id) => id === levelId))
+  )
+}
+export function gridAxesOnLevel(
+  nodes: Readonly<Record<string, AnyNode>>,
+  levelId: string | null | undefined,
+): StructuralGridNode[] {
+  const level = levelId ? nodes[levelId] : undefined
+  if (level?.type !== 'level' || !level.parentId) return []
+  return Object.values(nodes).filter(
+    (node): node is StructuralGridNode =>
+      node.type === 'structural-grid' &&
+      node.parentId === level.parentId &&
+      gridAxisShownOnLevel(node, level.id),
+  )
+}

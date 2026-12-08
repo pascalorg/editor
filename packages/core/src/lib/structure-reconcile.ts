@@ -1,3 +1,4 @@
+import { levelBoundaries } from '../intent/graph'
 import { hasNodeQueries, queryNodes } from '../runtime/node-queries'
 import { editRecord, recordEdits } from '../runtime/record-edits'
 import type { AnyNode, AnyNodeId } from '../schema'
@@ -38,9 +39,7 @@ export type SceneStructureResult = {
 }
 
 function levelChildren(nodes: SceneNodes, levelId: string) {
-  return queryNodes(nodes, { parentId: levelId }).sort((a, b) =>
-    a.id < b.id ? -1 : a.id > b.id ? 1 : 0,
-  )
+  return levelBoundaries(nodes, levelId).sort((a, b) => (a.id < b.id ? -1 : a.id > b.id ? 1 : 0))
 }
 
 function applyPatch(nodes: Record<string, AnyNode>, patch: NodePatch) {

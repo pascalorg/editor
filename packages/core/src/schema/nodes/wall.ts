@@ -3,6 +3,7 @@ import { z } from 'zod'
 import { Assembly } from '../assembly'
 import { BaseNode, nodeType, objectId } from '../base'
 import { GeometryScriptSource } from '../geometry-source'
+import { Binding, ShowOnLevels } from '../intent'
 import { MaterialSchema } from '../material'
 import { CurtainWallConfig } from './curtain-wall'
 import { DoorNode } from './door'
@@ -331,6 +332,8 @@ export const WallNode = BaseNode.extend({
   // Absent centers the body; a/b place it left/right of the stored start → end line.
   justification: z.enum(['a', 'b']).optional(),
   height: z.number().optional(),
+  top: Binding.optional(),
+  showOnLevels: ShowOnLevels.optional(),
   // Added to the wall's top only at its `end` point (`start` is unaffected),
   // tilting the top edge along the wall's length so one side is taller than
   // the other — e.g. a knee wall following a single-pitch roof slope.

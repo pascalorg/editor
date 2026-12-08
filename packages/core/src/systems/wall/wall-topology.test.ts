@@ -12,7 +12,12 @@ import {
   useScene,
   type WallTopologyChanges,
 } from '../../index'
-import { detectOpenWallEnds, extractRooms } from '../../lib/room-graph'
+import {
+  detectOpenWallEnds,
+  extractRooms,
+  wallEndJoinCandidate,
+  wallEndJoinCandidates,
+} from '../../lib/room-graph'
 import { encodeTerrainField } from '../../lib/terrain-codec'
 import { applyHeightPatch, createTerrainField, flattenPatch } from '../../lib/terrain-field'
 import { type AnyNode, type AnyNodeId, DoorNode, WallNode, ZoneNode } from '../../schema'
@@ -1034,6 +1039,34 @@ describe('planJoinOpenWallEnd', () => {
     expect(
       planWallEndRejoins(nodes, [moved.id, linked.id], 0.05, { create: [], delete: [], update }),
     ).toEqual({ create: [], delete: [], update })
+  })
+
+  test('equal-distance drop rejoin preserves spatial-grid traversal order regardless of record insertion order', () => {
+    const moving = wall('wall_moving', [0, -2], [0, -0.2])
+    const right = wall('wall_right', [0.1, 0], [2, 0])
+    const left = wall('wall_left', [-2, 0], [-0.1, 0])
+    // Insert right neighbor before left neighbor; grid cell (-1, 0) precedes (0, 0).
+    const nodes = nodeMap([moving, right, left])
+    const movedDraft = { ...nodes, [moving.id]: { ...moving, end: [0, 0] as [number, number] } }
+    const single = wallEndJoinCandidate(movedDraft, LEVEL_ID, moving.id, 'end')
+    const full = wallEndJoinCandidates(movedDraft, LEVEL_ID).find(
+      (entry) => entry.wallId === moving.id && entry.end === 'end',
+    )
+    expect(single).toEqual(full)
+    expect(single?.candidate?.wallId).toBe(left.id)
+
+    const patch = planWallEndRejoins(nodes, [moving.id], 0.15, {
+      create: [],
+      delete: [],
+      update: [{ id: moving.id, data: { start: [0, -2], end: [0, 0] } }],
+    })
+    expect(patch.create).toEqual([])
+    expect(patch.delete).toEqual([])
+    expect(patch.update).toContainEqual({ id: left.id, data: { end: [0, 0] } })
+    expect(patch.update.some((entry) => entry.id === right.id)).toBe(false)
+    const after = apply(nodes, patch)
+    expect((after[left.id] as WallNode).end).toEqual([0, 0])
+    expect((after[right.id] as WallNode).start).toEqual([0.1, 0])
   })
 
   test('refuses stale endpoints and cross-level repair targets', () => {

@@ -22,6 +22,8 @@ export type UniformityCounts = {
   placementTool: string[]
   /** Kinds whose `parametrics.customPanel` replaces the generated inspector. */
   customInspector: string[]
+  /** Distinct handle descriptor kinds in `@pascal-app/core/src/registry/handles.ts`. */
+  handleKinds: string[]
   /** Kinds whose folder subscribes to raw pointer or keyboard input itself. */
   ownInputHandling: string[]
   /** Distinct slider and number-input mechanisms used by panels and tools. */
@@ -111,6 +113,26 @@ const MECHANISM_DEFINITIONS = new Set([
   'editor/src/components/ui/slider.tsx',
 ])
 
+const HANDLES_FILE = join(PACKAGES, 'core/src/registry/handles.ts')
+
+function collectHandleKinds(): string[] {
+  const text = readFileSync(HANDLES_FILE, 'utf8')
+  const unionMatch = text.match(
+    /export type HandleDescriptor<[^>]*>\s*=([\s\S]*?)(?:\n\n|\n\/\*\*)/,
+  )
+  if (!unionMatch) throw new Error('Could not locate HandleDescriptor union in core handles.ts')
+  const memberNames = [...unionMatch[1]!.matchAll(/\|\s*([A-Za-z0-9_]+)/g)].map((m) => m[1]!)
+  const kinds: string[] = []
+  for (const name of memberNames) {
+    const defMatch = text.match(
+      new RegExp(`export type ${name}\\b[\\s\\S]*?\\bkind:\\s*'([a-z0-9-]+)'`),
+    )
+    if (!defMatch) throw new Error(`Could not locate kind literal for handle type "${name}"`)
+    kinds.push(defMatch[1]!)
+  }
+  return [...new Set(kinds)].sort()
+}
+
 export async function computeUniformity(): Promise<UniformityReport> {
   const defs = builtinPlugin.nodes as any[]
   const sorted = (kinds: string[]) => [...kinds].sort()
@@ -155,6 +177,7 @@ export async function computeUniformity(): Promise<UniformityReport> {
     placementTool,
     placementTool3d,
     customInspector,
+    handleKinds: collectHandleKinds(),
     ownInputHandling: sorted(Object.keys(inputHandlingEvidence)),
     inputHandlingEvidence,
     numericInputMechanisms: sorted(Object.keys(numericInputUsers)),
@@ -173,6 +196,7 @@ export async function computeUniformity(): Promise<UniformityReport> {
 export const GATED_LISTS = [
   'placementTool',
   'customInspector',
+  'handleKinds',
   'ownInputHandling',
   'numericInputMechanisms',
   'bespokeNumericInputFiles',

@@ -13,6 +13,7 @@ import {
   getWallCurveLength,
   getWallJunctionClosing,
   getWallMiterBoundaryPoints,
+  getWallPlaneTop,
   getWallPlanFootprint,
   getWallSurfacePolygon,
   getWallThickness,
@@ -1031,13 +1032,21 @@ export function generateExtrudedWall(
   finishLayout: WallFinishLayout = buildWallFinishLayout(wallNode, []),
   sceneNodes: Readonly<Record<string, AnyNode>> = useScene.document.view().nodes,
   tJunctions: WallTJunctionMode = 'repaired',
+  coveringTop?: number,
 ): THREE.BufferGeometry {
   const wallStart: Point2D = { x: wallNode.start[0], y: wallNode.start[1] }
   const wallEnd: Point2D = { x: wallNode.end[0], y: wallNode.end[1] }
   const levelId = resolveLevelId(wallNode, sceneNodes as Record<string, AnyNode>)
   const level = sceneNodes[levelId]
   const authoredStoreyHeight = level?.type === 'level' ? (level.height ?? null) : null
-  const topElevation = resolveWallTop(wallNode, storeyHeight, slabElevation, authoredStoreyHeight)
+  const topElevation = resolveWallTop(
+    wallNode,
+    storeyHeight,
+    slabElevation,
+    authoredStoreyHeight,
+    0,
+    coveringTop ?? (wallNode.top ? getWallPlaneTop(wallNode, levelId, sceneNodes) : undefined),
+  )
   const effectiveWallHeight = topElevation - slabElevation
   const faceDatum = faceBase
   if (faceBase)

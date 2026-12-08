@@ -238,6 +238,13 @@ export {
   renderIdBuffer,
 } from './lib/id-pass'
 export {
+  attachLegacyIntentFollowerPreview,
+  getLegacyIntentFollowerPreviewIds,
+  hasActiveLegacyIntentFollowerPreview,
+  isLegacyIntentFollowerPreviewActive,
+  subscribeLegacyIntentFollowerPreview,
+} from './lib/intent-follower-preview'
+export {
   applyIsolation,
   clearIsolation,
   collectIsolationSubtree,

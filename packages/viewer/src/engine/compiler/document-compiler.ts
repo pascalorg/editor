@@ -1,10 +1,12 @@
 import type { DocumentCommit, Revision, SceneDocument } from '@pascal-app/core/document'
 import { isElementNode } from '@pascal-app/core/element-class-names'
 import type { AnyNode, AnyNodeId } from '@pascal-app/core/schema'
-import type { Matrix4 } from 'three'
+import { Matrix4 } from 'three'
 import { postTask } from '../../lib/yield-task'
 import type { RenderCompiler } from './render-compiler'
 import type { CompilerPrimitive } from './types'
+
+export const INTENT_FOLLOWER_TINT = { color: 0x63_66_f1, amount: 0.35 } as const
 
 /** How long finished builds may wait for the rest of their batch (each publication rebuilds the
  * pages it touches, with new pipelines). Edits publish at once: nothing else is outstanding. */
@@ -23,6 +25,7 @@ export type DocumentCompilerAdapter = {
   owns(node: AnyNode): boolean
   build(node: AnyNode, rows?: readonly number[]): CompilerBuild | Promise<CompilerBuild>
   preview(node: AnyNode): Matrix4 | null
+  previewDelta?(node: AnyNode, delta: readonly [number, number, number]): Matrix4
   wake?(): void
   /** Whether work may continue on tasks between frames; frames and explicit flushes always run. */
   continueOnTasks?(): boolean
@@ -42,6 +45,7 @@ export class DocumentCompiler {
   private readonly shapePreviews = new Set<AnyNodeId>()
   private readonly transientIds = new Set<string>()
   private readonly previewKeys = new Set<string>()
+  private readonly tintedFollowers = new Set<string>()
   private loading = true
   private disposed = false
   private applying = false
@@ -109,6 +113,7 @@ export class DocumentCompiler {
       this.compiler.clear()
       this.owned.clear()
       this.previewKeys.clear()
+      this.tintedFollowers.clear()
       this.shapePreviews.clear()
       this.transientIds.clear()
       this.rowAddresses.clear()
@@ -564,10 +569,40 @@ export class DocumentCompiler {
 
   private preview(rebuild = true): void {
     const ids = new Set<string>()
+    const seedIds = new Set<string>()
+    const mergedOverrides = new Map<string, Record<string, unknown>>()
     for (const [, preview] of this.document.transient.entries()) {
-      for (const id of Object.keys(preview.transforms ?? {})) ids.add(id)
-      for (const id of Object.keys(preview.overrides ?? {})) ids.add(id)
+      for (const id of Object.keys(preview.transforms ?? {})) {
+        ids.add(id)
+        seedIds.add(id)
+      }
+      for (const [id, patch] of Object.entries(preview.overrides ?? {})) {
+        ids.add(id)
+        seedIds.add(id)
+        const existing = mergedOverrides.get(id)
+        mergedOverrides.set(id, existing ? { ...existing, ...patch } : { ...patch })
+      }
     }
+    // Followers of transiently dragged datums are listed from the reverse index
+    // without writing to the document. Compiled followers tint by address and
+    // rigid followers translate via instance matrices; nothing rebuilds until commit.
+    const intentPreview =
+      seedIds.size > 0
+        ? this.document.previewIntentFollowers(seedIds, mergedOverrides)
+        : { followers: new Set<string>(), rigid: new Map<string, [number, number, number]>() }
+    const nextTinted = new Set<string>()
+    for (const id of intentPreview.followers) {
+      if (this.compiler.identity.nodes.has(id) || this.compiler.identity.addresses.has(id)) {
+        this.compiler.setTint(id, INTENT_FOLLOWER_TINT)
+        nextTinted.add(id)
+      }
+    }
+    for (const id of this.tintedFollowers) {
+      if (!nextTinted.has(id)) this.compiler.setTint(id, null)
+    }
+    this.tintedFollowers.clear()
+    for (const id of nextTinted) this.tintedFollowers.add(id)
+
     const expand = (id: string) => {
       for (const child of this.dependents.get(id) ?? []) {
         if (ids.has(child)) continue
@@ -612,6 +647,22 @@ export class DocumentCompiler {
         previous.delete(key)
       }
     }
+    for (const [id, shift] of intentPreview.rigid) {
+      if (ids.has(id)) continue
+      const node = this.document.get(id as AnyNodeId)
+      if (!node) continue
+      const keys = this.compiler.identity.nodes.get(id)
+      if (!keys?.size) continue
+      const delta =
+        this.adapter.previewDelta?.(node, shift) ??
+        new Matrix4().makeTranslation(shift[0], shift[1], shift[2])
+      for (const key of keys) {
+        const slot = this.compiler.identity.slots.get(key)!
+        this.compiler.preview(key, slot.primitive.matrix.clone().premultiply(delta))
+        this.previewKeys.add(key)
+        previous.delete(key)
+      }
+    }
     for (const key of previous) this.compiler.preview(key, null)
   }
 
@@ -619,6 +670,7 @@ export class DocumentCompiler {
     this.disposed = true
     this.ready.clear()
     this.inFlight.clear()
+    this.tintedFollowers.clear()
     this.flying = 0
     for (const stop of this.stops) stop()
     this.compiler.clear()

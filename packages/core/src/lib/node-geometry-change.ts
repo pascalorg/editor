@@ -13,6 +13,7 @@ export const roomFields: Record<string, { relevant: string[]; cosmetic: string[]
       'assembly',
       'justification',
       'height',
+      'top',
       'endHeightOffset',
       'curveOffset',
       'supportSlabId',

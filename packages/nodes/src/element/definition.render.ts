@@ -33,6 +33,7 @@ export const elementRenderDefinition: NodeRenderDefinition<
   kind: 'element'
 } = {
   kind: 'element',
+  intent: { top: true, base: true, plan: true },
   frame: elementFrame,
   extensions: { 'pascal:viewer': { family: 'other' } },
   schema: ElementNode,

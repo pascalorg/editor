@@ -17,6 +17,8 @@ import {
   type FloorplanWallDimensionFaces,
   floorplanAnnotationObstacleMode,
   floorplanLayerRank,
+  floorplanLevelContext,
+  floorplanLevelNodes,
   type GeometryContext,
   hidesDescendants,
   isFloorplanAnnotationObstacleGeometry,
@@ -27,6 +29,7 @@ import {
   type LiveTransform,
   nodeRegistry,
   pauseSceneHistory,
+  queryNodes,
   readFloorplanGeometryMetadata,
   resolveBuildingForLevel,
   resolveSelectionProxyId,
@@ -167,9 +170,12 @@ import {
   FloorplanDimensionEditOverlay,
   typeableDimensionAt,
 } from './floorplan-dimension-edit-overlay'
-import { computeAffectedSiblingIds } from './floorplan-invalidation'
 import { useFloorplanReveal } from './floorplan-reveal'
-import { useFloorplanEntryNodes, useFloorplanTopology } from './floorplan-scene'
+import {
+  affectedFloorplanSiblingIds,
+  useFloorplanEntryNodes,
+  useFloorplanTopology,
+} from './floorplan-scene'
 
 export { computeAffectedSiblingIds } from './floorplan-invalidation'
 
@@ -430,6 +436,7 @@ type NodeDeps = {
   committedNodes: Record<string, AnyNode> | null
   dependencyNodes: AnyNode[]
   interactiveElevators: unknown
+  planLevelId?: string
   ctxOverrides: FloorplanContextOverrides | undefined
 }
 
@@ -442,6 +449,7 @@ type CacheEntry = {
 }
 
 type LevelDataCacheEntry = {
+  levelId?: string
   nodes: Record<string, AnyNode>
   liveOverrides: Map<string, LiveNodeOverrides>
   ids: readonly AnyNodeId[]
@@ -467,7 +475,7 @@ export function collectDirectFloorplanScopeNodes(
       ? (parent as { children: AnyNodeId[] }).children
       : [],
   )
-  return Object.values(nodes).filter(
+  return queryNodes(nodes, { type: [...scopedKinds] }).filter(
     (node) =>
       scopedKinds.has(node.type) && (node.parentId === parent.id || declaredChildren.has(node.id)),
   )
@@ -489,6 +497,7 @@ export function siteToFloorplanTransform(
 }
 
 type FloorplanLevelDataHook = (args: {
+  levelId?: string
   siblings: ReadonlyArray<AnyNode>
   nodes: Record<string, AnyNode>
 }) => unknown
@@ -695,7 +704,7 @@ export const FloorplanRegistryLayer = memo(function FloorplanRegistryLayer() {
   const bumpAffectedSiblingEpochs = useCallback(() => {
     if (!floorplanVisible) return
 
-    const sceneNodes = useScene.document.view().nodes
+    const sceneNodes = useScene.document.retainedView().nodes
     const liveTransforms = useLiveTransforms.getState().transforms
     const liveOverrides = useLiveNodeOverrides.getState().overrides
     const liveFlaggedIds: AnyNodeId[] = []
@@ -726,7 +735,7 @@ export const FloorplanRegistryLayer = memo(function FloorplanRegistryLayer() {
     }
 
     const expandFrom = Array.from(new Set([...liveFlaggedIds, ...prevLiveFlaggedIdsRef.current]))
-    const affectedSiblingIds = computeAffectedSiblingIds(expandFrom, sceneNodes, liveOverrides)
+    const affectedSiblingIds = affectedFloorplanSiblingIds(expandFrom, sceneNodes, liveOverrides)
     const nodeSiblingEpochs = nodeSiblingEpochRef.current
     for (const id of affectedSiblingIds) {
       nodeSiblingEpochs.set(id, (nodeSiblingEpochs.get(id) ?? 0) + 1)
@@ -1162,13 +1171,10 @@ export const FloorplanRegistryLayer = memo(function FloorplanRegistryLayer() {
         if (ids) ids.push(id)
         else levelNodeIdsByType.set(node.type, [id])
       }
-      const childIds = (node as unknown as { children?: AnyNodeId[] }).children
-      if (Array.isArray(childIds)) {
-        for (const cid of childIds) collectLevelDataKind(cid)
-      }
     }
 
-    collectLevelDataKind(levelId as AnyNodeId)
+    const planNodes = floorplanLevelNodes(nodes, levelId)
+    for (const node of planNodes) collectLevelDataKind(node.id)
 
     const pushEntry = (
       id: AnyNodeId,
@@ -1197,13 +1203,9 @@ export const FloorplanRegistryLayer = memo(function FloorplanRegistryLayer() {
       const node = nodes[id]
       if (!node) return
       pushEntry(id, node)
-      const childIds = (node as unknown as { children?: AnyNodeId[] }).children
-      if (Array.isArray(childIds)) {
-        for (const cid of childIds) visit(cid)
-      }
     }
 
-    visit(levelId as AnyNodeId)
+    for (const node of planNodes) visit(node.id)
 
     const activeLevelNode = nodes[levelId as AnyNodeId] as AnyNode | undefined
     if (activeLevelNode) {
@@ -1228,13 +1230,13 @@ export const FloorplanRegistryLayer = memo(function FloorplanRegistryLayer() {
     // `GeometryContext` whose `parent` is the active level.
     if (activeLevelNode && activeBuildingId) {
       const buildingScopedKinds = kindsWithFloorplanScope('building')
-      const buildingScopedKindSet = new Set(buildingScopedKinds)
-      for (const [id, node] of Object.entries(nodes)) {
-        if (!node || !buildingScopedKindSet.has(node.type)) continue
+      for (const node of queryNodes(nodes, {
+        type: buildingScopedKinds,
+        parentId: activeBuildingId,
+      })) {
         const parentId = (node as { parentId?: AnyNodeId | null }).parentId
         if (parentId !== activeBuildingId) continue
-        const cid = id as AnyNodeId
-        pushEntry(cid, node, {
+        pushEntry(node.id, node, {
           children: [],
           siblings: [],
           parent: activeLevelNode,
@@ -1690,6 +1692,7 @@ export const FloorplanRegistryLayer = memo(function FloorplanRegistryLayer() {
         initialNode={entry.node}
         drawingType={drawingType}
         nodeId={entry.id}
+        planLevelId={levelId ?? undefined}
         onClickStop={handleClickStop}
         onEntryPointerDown={handleEntryPointerDown}
         onGroupMovePointerDown={handleGroupMoveHandlePointerDown}
@@ -2045,6 +2048,7 @@ type FloorplanRegistryEntryProps = {
   annotationVisibility: FloorplanAnnotationVisibility
   showDimensions: boolean
   floorplanMode: FloorplanMode
+  planLevelId?: string
   ctxOverrides: FloorplanContextOverrides | undefined
   floorplanVisible: boolean
   geometryCacheRef: { current: Map<string, CacheEntry> }
@@ -2097,6 +2101,7 @@ const FloorplanRegistryEntry = memo(function FloorplanRegistryEntry({
   showDimensions,
   floorplanMode,
   ctxOverrides,
+  planLevelId,
   floorplanVisible,
   geometryCacheRef,
   hatchPatternId,
@@ -2128,7 +2133,17 @@ const FloorplanRegistryEntry = memo(function FloorplanRegistryEntry({
   wallDimensionFaces,
   visibilityRootId,
 }: FloorplanRegistryEntryProps): React.ReactElement | null {
-  const nodes = useFloorplanEntryNodes(nodeId, visibilityRootId, ctxOverrides, showDimensions)
+  const nodes = useFloorplanEntryNodes(
+    nodeId,
+    visibilityRootId,
+    ctxOverrides,
+    showDimensions ||
+      (annotationVisibility.structuralGrids &&
+        !!nodeRegistry
+          .get(initialNode.type)
+          ?.floorplanLevelDataAnnotations?.includes('structural-grid')),
+    planLevelId,
+  )
   const storedNode = nodes[nodeId] ?? initialNode
   const node = resolveNodeForDrawingType(storedNode, nodes, drawingType) ?? storedNode
   const currentCtxOverrides = useMemo(
@@ -2320,6 +2335,7 @@ const FloorplanRegistryEntry = memo(function FloorplanRegistryEntry({
   const cacheEntry = buildFloorplanEntryGeometry({
     automaticDimensions: presentationVisibility.automaticDimensions,
     ctxOverrides: currentCtxOverrides,
+    planLevelId,
     geometryCache: geometryCacheRef.current,
     highlighted,
     hovered,
@@ -2393,6 +2409,7 @@ const FloorplanRegistryEntry = memo(function FloorplanRegistryEntry({
 
 type BuildFloorplanEntryGeometryArgs = {
   automaticDimensions: boolean
+  planLevelId?: string
   ctxOverrides: FloorplanContextOverrides | undefined
   geometryCache: Map<string, CacheEntry>
   highlighted: boolean
@@ -2456,6 +2473,7 @@ function floorplanEntryReferencedAnnotationRole(
 export function buildFloorplanEntryGeometry({
   automaticDimensions,
   ctxOverrides,
+  planLevelId,
   geometryCache,
   highlighted,
   hovered,
@@ -2501,6 +2519,7 @@ export function buildFloorplanEntryGeometry({
     automaticDimensions,
     node,
     ctxOverrides,
+    planLevelId,
     live,
     unit,
     metricNotation,
@@ -2516,7 +2535,10 @@ export function buildFloorplanEntryGeometry({
     siblingEpoch: dependsOnSiblingInputs ? siblingEpoch : 0,
     // Sibling-dependent kinds (wall miters, opening cuts) read other nodes'
     // committed state via `ctx`, so committed sibling edits still invalidate.
-    committedNodes: dependsOnSiblingInputs || ctxOverrides?.trackAllNodes ? nodes : null,
+    committedNodes:
+      dependsOnSiblingInputs || ctxOverrides?.trackAllNodes || def.computeFloorplanLevelData
+        ? nodes
+        : null,
     dependencyNodes,
     interactiveElevators,
   }
@@ -2585,6 +2607,7 @@ export function buildFloorplanEntryGeometry({
     liveOverrides,
     levelNodeIdsByType,
     levelDataCache,
+    planLevelId,
   )
   const viewState = {
     automaticDimensions,
@@ -2640,12 +2663,15 @@ export function buildFloorplanEntryGeometry({
         ...buildContext(effectiveNode, contextNodes, viewState, levelData),
         resolve: resolveContextNode,
       }
+  const planContext = planLevelId
+    ? floorplanLevelContext(ctx, effectiveNode, contextNodes, planLevelId)
+    : ctx
   const modelGeometry = (builder as (n: AnyNode, c: GeometryContext) => FloorplanGeometry | null)(
     effectiveNode,
-    ctx,
+    planContext,
   )
   const contextualGeometry = selected
-    ? (getFloorplanNodeExtension(def)?.contextualDimensions?.(effectiveNode, ctx) ?? null)
+    ? (getFloorplanNodeExtension(def)?.contextualDimensions?.(effectiveNode, planContext) ?? null)
     : null
   const taggedContextualGeometry = withFloorplanGeometryMetadata(contextualGeometry, {
     annotationRole: 'contextual-dimension',
@@ -2679,6 +2705,7 @@ export function getFloorplanLevelData(
   liveOverrides: Map<string, LiveNodeOverrides>,
   levelNodeIdsByType: ReadonlyMap<string, readonly AnyNodeId[]>,
   levelDataCache: Map<string, LevelDataCacheEntry>,
+  levelId?: string,
 ): unknown {
   const def = nodeRegistry.get(type)
   if (!def?.computeFloorplanLevelData) return undefined
@@ -2690,6 +2717,7 @@ export function getFloorplanLevelData(
   if (
     cached &&
     cached.nodes === nodes &&
+    cached.levelId === levelId &&
     cached.liveOverrides === liveOverrides &&
     cached.ids === ids
   ) {
@@ -2710,8 +2738,8 @@ export function getFloorplanLevelData(
     const sibling = contextNodes[id]
     if (sibling?.type === type) siblings.push(sibling)
   }
-  const value = computeLevelData({ siblings, nodes: contextNodes })
-  levelDataCache.set(type, { nodes, liveOverrides, ids, value })
+  const value = computeLevelData({ siblings, nodes: contextNodes, levelId })
+  levelDataCache.set(type, { nodes, liveOverrides, ids, value, levelId })
   return value
 }
 
@@ -3690,12 +3718,14 @@ export function collectFloorplanLinkedLevelNodes(
   excludedIds: ReadonlySet<AnyNodeId> = new Set(),
 ): Array<{ id: AnyNodeId; node: AnyNode; children: AnyNode[] }> {
   const linked: Array<{ id: AnyNodeId; node: AnyNode; children: AnyNode[] }> = []
-  for (const [rawId, node] of Object.entries(nodes)) {
-    if (!node) continue
+  const kinds = [...nodeRegistry.kindEntries()]
+    .filter(([, definition]) => definition.floorplan && definition.floorplanLinkedLevelIds)
+    .map(([kind]) => kind)
+  for (const node of queryNodes(nodes, { type: kinds })) {
     const definition = nodeRegistry.get(node.type)
     const linkedLevelIds = definition?.floorplanLinkedLevelIds
     if (!definition?.floorplan || !linkedLevelIds) continue
-    const id = rawId as AnyNodeId
+    const id = node.id
     if (excludedIds.has(id)) continue
     if (!linkedLevelIds(node).includes(levelId)) continue
     const childIds = (node as { children?: AnyNodeId[] }).children
@@ -3892,6 +3922,7 @@ function nodeDepsEqual(a: NodeDeps, b: NodeDeps): boolean {
     'unitFocus',
     'siblingEpoch',
     'ctxOverrides',
+    'planLevelId',
     'committedNodes',
     'dependencyNodes',
     'interactiveElevators',

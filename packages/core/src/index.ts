@@ -1020,6 +1020,7 @@ export {
   wallFaceScriptSkirtingGap,
 } from './lib/wall-face-script'
 export { wallGeometryHeights } from './lib/wall-geometry-heights'
+export { wallThroughCuts } from './lib/wall-through-cuts'
 export * from './lib/window-interaction'
 export { ZONE_COLOR_PALETTE, zoneColorForSeed } from './lib/zone-colors'
 export {
@@ -1073,7 +1074,7 @@ export * from './registry'
 // reachable from server-safe graphs (schema → spatial grid → registry)
 // and must stay free of React imports.
 export { useRegistryVersion } from './registry/use-registry-version'
-export { queryNodes } from './runtime/node-queries'
+export { nodeQueryOrder, queryNodes } from './runtime/node-queries'
 export { changedNodeKeys, editRecord } from './runtime/record-edits'
 export * from './schema'
 export { Binding, PlanBinding, Reference } from './schema/intent'

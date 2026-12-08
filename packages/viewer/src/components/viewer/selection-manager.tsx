@@ -10,6 +10,7 @@ import {
   type ItemNode,
   type LevelNode,
   type NodeEvent,
+  nodeCrossesLevel,
   pointInPolygon,
   resolveSelectionProxyId,
   sceneRegistry,
@@ -98,6 +99,7 @@ interface SelectionStrategy {
 
 const isNodeOnLevel = (node: AnyNode, levelId: string): boolean => {
   const nodes = useScene.getState().nodes
+  if (nodeCrossesLevel(node, levelId, nodes)) return true
   const seen = new Set<string>()
   let parentId = node.parentId
   while (parentId && !seen.has(parentId)) {

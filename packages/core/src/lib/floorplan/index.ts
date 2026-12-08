@@ -1,4 +1,5 @@
 export * from './context'
+export * from './levels'
 export * from './marks'
 export * from './plan-math'
 export * from './svg-paths'
