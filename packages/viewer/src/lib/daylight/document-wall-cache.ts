@@ -85,8 +85,21 @@ export class DocumentWallCache {
       // Level edits and base slabs can move the rest of the stack without editing its nodes.
       const before = getLevelElevations(this.nodes as Record<AnyNodeId, AnyNode>)
       const after = getLevelElevations(nodes as Record<AnyNodeId, AnyNode>)
-      for (const id of this.levels.keys())
-        if (JSON.stringify(before.get(id)) !== JSON.stringify(after.get(id))) this.levels.delete(id)
+      for (const id of new Set([...before.keys(), ...after.keys()])) {
+        if (JSON.stringify(before.get(id)) === JSON.stringify(after.get(id))) continue
+        this.levels.delete(id)
+        for (const source of [this.nodes, nodes]) {
+          const vertical = verticalLevelIndexes(source)
+          for (const wallId of new Set([
+            ...(vertical.crossedLevels.get(id) ?? []),
+            ...(vertical.topLevel.get(id) ?? []),
+          ])) {
+            const member = vertical.members.get(wallId)!
+            this.levels.delete(member.baseLevel)
+            for (const levelId of member.bounding) this.levels.delete(levelId)
+          }
+        }
+      }
     }
     this.nodes = nodes
     const active = new Set(ids)

@@ -18,6 +18,7 @@ import { heightParameter, type IntentGet } from './derived'
 
 export type IntentReader = {
   get: IntentGet
+  ids(): Iterable<string>
   byKind(type: string): readonly AnyNode[]
   followers(key: string): Iterable<string>
   previous?: IntentGet
@@ -184,7 +185,11 @@ export function* resolveIntentSteps(
     active = new Set<string>(),
     done = new Set<string>()
   const get: IntentGet = (id) => resolved.get(id) ?? reader.get(id)
-  const supportNodes = indexedNodeRecord(get, (kind) => reader.byKind(kind))
+  const supportNodes = indexedNodeRecord(
+    get,
+    (kind) => reader.byKind(kind),
+    () => reader.ids(),
+  )
   let elevations: ReturnType<typeof getLevelElevations> | undefined
   const elevation = (node: AnyNode): number => {
     if (!elevations) {

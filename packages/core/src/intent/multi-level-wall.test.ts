@@ -9,7 +9,7 @@ import {
   markLevelHeightDependents,
 } from '../hooks/spatial-grid/spatial-grid-sync'
 import { normalizeScene, upgradeFamilies } from '../ingress/normalize-scene'
-import { getOpeningWallPlacement } from '../lib/opening-floor-datum'
+import { getOpeningWallPlacement, wallSupportForNodes } from '../lib/opening-floor-datum'
 import { roomWallInputs } from '../lib/room-wall-inputs'
 import {
   initSpaceDetectionSync,
@@ -18,18 +18,101 @@ import {
 } from '../lib/space-detection'
 import { createLevelStructurePreview } from '../lib/structure-kernel'
 import { reconcileSceneStructure } from '../lib/structure-reconcile'
+import { createTerrainField } from '../lib/terrain-field'
+import { commitTerrainField } from '../lib/terrain-source-persisted'
 import { wallThroughCuts } from '../lib/wall-through-cuts'
 import { cloneNodesInto } from '../registry/subtree'
-import { type AnyNode, BuildingNode, ColumnNode, LevelNode, WallNode } from '../schema'
-import { getWallPlaneTop, getWallTop } from '../services/storey'
+import { indexedNodeRecord } from '../runtime/node-queries'
+import {
+  type AnyNode,
+  BuildingNode,
+  ColumnNode,
+  LevelNode,
+  SiteNode,
+  WallNode,
+  ZoneNode,
+} from '../schema'
+import { getLevelElevations, getWallPlaneTop, getWallTop } from '../services/storey'
 import { createSceneEnvironment } from '../store/scene-environment'
 import useScene, { createSceneStore } from '../store/use-scene'
 import { resolveWallTop, wallFollowsStorey } from '../systems/wall/wall-top'
 import { cloneSceneGraph } from '../utils/clone-scene-graph'
 import { authoredProjection, derivedParts } from './derived'
-import { levelBoundaries, verticalLevelIndexes } from './graph'
+import {
+  intentReader,
+  levelBoundaries,
+  resolveAll,
+  settleIntentGraph,
+  verticalLevelIndexes,
+} from './graph'
+import { resolveIntentSteps } from './resolver'
 
 const local = { origin: 'local', history: 'record' } as const
+
+test('terrain base plates resolve wall bindings with the complete support scene', () => {
+  const { doc, building, levels, slabs, walls } = multiLevelWallFixture()
+  const snapshot = doc.snapshot()
+  const terrain = createTerrainField({ spacing: 8, cols: 3, rows: 3 })
+  terrain.heights.fill(100)
+  const site = SiteNode.parse({ terrain: commitTerrainField(terrain), children: [building.id] })
+  const zone = ZoneNode.parse({
+    parentId: levels[0]!.id,
+    name: 'Room',
+    spaceRole: 'room',
+    polygon: slabs[0]!.polygon,
+    boundaryWallIds: walls.map((wall) => wall.id),
+  })
+  const nodes: Record<string, AnyNode> = {
+    ...snapshot.nodes,
+    [site.id]: site,
+    [building.id]: { ...snapshot.nodes[building.id], parentId: site.id } as AnyNode,
+    [zone.id]: zone,
+    [levels[0]!.id]: {
+      ...snapshot.nodes[levels[0]!.id],
+      children: [...(snapshot.nodes[levels[0]!.id] as LevelNode).children, zone.id],
+    } as AnyNode,
+    [slabs[0]!.id]: {
+      ...slabs[0]!,
+      plateRole: 'base',
+      boundary: 'auto',
+      floorHeight: 1.05,
+      elevation: 1.05,
+      zoneIds: [zone.id],
+    },
+  }
+  for (const wall of walls) nodes[wall.id] = { ...nodes[wall.id], top: wall.top } as WallNode
+  const reader = intentReader(nodes)
+  const support = indexedNodeRecord(reader.get, reader.byKind, reader.ids)
+  const steps = resolveIntentSteps(
+    reader,
+    walls.map((wall) => wall.id),
+  )
+  let step = steps.next()
+  while (!step.done) step = steps.next()
+  const expectedBase = wallSupportForNodes(nodes[walls[0]!.id] as WallNode, nodes).elevation
+  expect(expectedBase).toBeCloseTo(1.05)
+  expect(step.value.find((patch) => patch.id === walls[0]!.id)?.data).toMatchObject({
+    top: { value: 9 },
+    height: 9 - expectedBase,
+  })
+  expect(getLevelElevations(support)).toEqual(getLevelElevations(nodes))
+  expect(getLevelElevations(nodes).get(levels[2]!.id)?.baseY).toBeCloseTo(6)
+  const loaded = new SceneDocument({ ...snapshot, nodes, rootNodeIds: [site.id] })
+  expect(getLevelElevations(support)).toEqual(getLevelElevations(loaded.retainedView().nodes))
+  expect(loaded.retainedView().nodes[walls[0]!.id]).toMatchObject({
+    top: { value: 9 },
+    height: 9 - expectedBase,
+  })
+  expect(resolveAll(nodes)).toEqual(loaded.snapshot().nodes)
+  const changed = { ...nodes, [levels[1]!.id]: { ...nodes[levels[1]!.id], height: 4 } as AnyNode }
+  const settled = settleIntentGraph(nodes, changed, [levels[1]!.id]).nodes
+  expect(settled[walls[0]!.id]).toMatchObject({
+    top: { value: 10 },
+    height: 10 - expectedBase,
+  })
+  loaded.transact(local, (tx) => tx.updateNode(levels[1]!.id, { height: 4 }))
+  expect(loaded.snapshot().nodes).toEqual(settled)
+})
 
 test('level 1 to 3 wall follows both lower heights; one-step undo and unchanged reload', () => {
   const { doc, levels, walls } = multiLevelWallFixture()
@@ -303,10 +386,16 @@ test('legacy levels linked by building children keep their stack and hosted chil
   })
   expect(loaded.get(building.id)?.children).toEqual(levels.map((l) => l.id))
   expect(loaded.get(walls[0]!.id)?.children).toContain(openings[0]!.id)
+  const index = (loaded as unknown as { indexes: DocumentIndexes }).indexes
+  expect(index.crossedLevels.get(levels[1]!.id)?.size).toBe(4)
+  expect(index.boundingLevels.get(levels[2]!.id)?.size).toBe(4)
+  expect(index.topLevel.get(levels[2]!.id)?.size).toBe(4)
   const before = loaded.retainedView().nodes
   expect(verticalLevelIndexes(before).boundingLevels.get(levels[2]!.id)?.size).toBe(4)
   loaded.transact(local, (tx) => tx.updateNode(levels[1]!.id, { height: 4 }))
   expect((loaded.get(walls[0]!.id) as WallNode).height).toBe(10)
+  expect(index.boundingLevels.get(levels[2]!.id)?.size).toBe(4)
+  expect(index.topLevel.get(levels[2]!.id)?.size).toBe(4)
   expect(
     verticalLevelIndexes(loaded.retainedView().nodes).boundingLevels.get(levels[2]!.id)?.size,
   ).toBe(4)
@@ -321,6 +410,10 @@ test('legacy levels linked by building children keep their stack and hosted chil
       ?.has(walls[0]!.id),
   ).toBe(true)
   loaded.transact(local, (tx) => tx.updateNode(levels[1]!.id, { height: 4.2 }))
+  expect(index.boundingLevels.get(levels[2]!.id)?.has(walls[0]!.id) ?? false).toBe(false)
+  loaded.history.undo()
+  expect(index.boundingLevels.get(levels[2]!.id)?.has(walls[0]!.id)).toBe(true)
+  loaded.history.redo()
   expect(
     verticalLevelIndexes(loaded.retainedView().nodes)
       .boundingLevels.get(levels[2]!.id)
@@ -400,15 +493,13 @@ test('top-only edits re-detect exactly the levels that gain or lose a boundary',
     }),
   )
   const after = doc.retainedView().nodes
-  expect(structureLevelsForChange(before, after, new Set([walls[0]!.id]))).toEqual([levels[2]!.id])
+  expect(structureLevelsForChange(before, after)).toEqual([levels[2]!.id])
   doc.transact(local, (tx) =>
     tx.updateNode(walls[0]!.id, {
       top: { target: levels[2]!.id, feature: 'elevation', offset: 0.1 },
     }),
   )
-  expect(
-    structureLevelsForChange(after, doc.retainedView().nodes, new Set([walls[0]!.id])),
-  ).toEqual([])
+  expect(structureLevelsForChange(after, doc.retainedView().nodes)).toEqual([])
   const preview = createLevelStructurePreview(levels[1]!.id, doc.retainedView().nodes)
   expect(preview).toBeDefined()
 })

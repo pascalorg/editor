@@ -36,8 +36,9 @@ export class DocumentIndexes {
     if (this.intent.vertical.pending)
       this.intent.vertical.flush(
         indexedNodeRecord(
-          (id) => this.nodes.get(id as AnyNodeId),
-          (kind) => [...(this.kind.get(kind) ?? [])].map((id) => this.nodes.get(id)!),
+          (id) => this.get(id),
+          (kind) => [...(this.kind.get(kind) ?? [])].map((id) => this.get(id)!),
+          () => this.nodes.keys(),
         ),
       )
     return this.intent.vertical
@@ -56,7 +57,17 @@ export class DocumentIndexes {
   readonly memberships = new Map<AnyNodeId, Set<CollectionId>>()
   private readonly levelOf = new Map<AnyNodeId, AnyNodeId | null>()
   private readonly dirtyLevels = new Set<AnyNodeId>()
-  constructor(private readonly nodes: Map<AnyNodeId, AnyNode>) {}
+  constructor(
+    private readonly nodes: Map<AnyNodeId, AnyNode>,
+    private readonly children?: (id: AnyNodeId) => readonly AnyNodeId[],
+  ) {}
+
+  private get(id: AnyNodeId): AnyNode | undefined {
+    const node = this.nodes.get(id)
+    return node && this.children && 'children' in node && Array.isArray(node.children)
+      ? ({ ...node, children: this.children(id) } as AnyNode)
+      : node
+  }
 
   node(before: AnyNode | undefined, after: AnyNode | undefined): void {
     this.intent.node(before, after)

@@ -49,7 +49,9 @@ export class IntentIndexes {
         if (
           node &&
           (DATUM_REGISTRY[node.type] ||
-            ['building', 'slab', 'wall', 'site', 'zone', 'ceiling'].includes(node.type))
+            ['building', 'slab', 'wall', 'site', 'zone', 'ceiling', 'separator', 'roof'].includes(
+              node.type,
+            ))
         )
           this.change(this.datums, node.type, node.id, add)
   }

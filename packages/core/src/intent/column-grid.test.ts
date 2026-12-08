@@ -223,7 +223,10 @@ describe('building grid and column bindings', () => {
     expect(bindingEntries(col).map((entry) => entry.path)).toEqual(['planBinding.primary'])
     expect(derivedParts(col)).toEqual({ planBinding: ['primary.value'], position: ['x', 'z'] })
     expect(() =>
-      validateBindings({ get: (id) => doc.get(id), byKind: () => [], followers: () => [] }, col),
+      validateBindings(
+        { get: (id) => doc.get(id), ids: () => [], byKind: () => [], followers: () => [] },
+        col,
+      ),
     ).not.toThrow()
   })
 

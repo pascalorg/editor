@@ -107,9 +107,20 @@ export function queryCollections(
 export function indexedNodeRecord(
   get: (id: string) => AnyNode | undefined,
   byKind: (kind: string) => readonly AnyNode[],
+  ids: () => Iterable<string>,
 ): Readonly<Record<string, AnyNode>> {
   const nodes = new Proxy({} as Record<string, AnyNode>, {
-    get: (_, id) => (typeof id === 'string' ? get(id) : undefined),
+    get: (target, id, receiver) =>
+      (typeof id === 'string' ? get(id) : undefined) ?? Reflect.get(target, id, receiver),
+    ownKeys: () => [...ids()],
+    getOwnPropertyDescriptor: (_, id) => {
+      const node = typeof id === 'string' ? get(id) : undefined
+      return node
+        ? { value: node, enumerable: true, configurable: true, writable: true }
+        : undefined
+    },
+    has: (target, id) =>
+      (typeof id === 'string' && get(id) !== undefined) || Reflect.has(target, id),
   })
   registerNodeQueries(nodes, (where) => {
     const kinds = typeof where.type === 'string' ? [where.type] : where.type
@@ -120,7 +131,9 @@ export function indexedNodeRecord(
             const node = get(id)
             return node ? [node] : []
           })
-        : (kinds ?? []).flatMap((kind) => [...byKind(kind)])
+        : kinds
+          ? kinds.flatMap((kind) => byKind(kind).map((node) => get(node.id)!))
+          : [...ids()].map((id) => get(id)!)
     return candidates.filter((node) => matchesNodePredicate(node, where))
   })
   return nodes

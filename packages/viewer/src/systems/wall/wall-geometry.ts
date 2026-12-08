@@ -852,7 +852,6 @@ function mergeWallTerrainFill(
   boundaryEdges: TaggedWallBoundaryEdge[],
   finish: WallFinishContext,
   tJunctions: WallTJunctionMode = 'repaired',
-  coveringTop?: number,
 ): THREE.BufferGeometry {
   const present = fills.filter((fill): fill is THREE.BufferGeometry => fill !== null)
   if (present.length === 0) return body
@@ -930,7 +929,6 @@ function finishWallFaces(
   boundaryEdges: TaggedWallBoundaryEdge[],
   finish: WallFinishContext,
   tJunctions: WallTJunctionMode = 'repaired',
-  coveringTop?: number,
 ): THREE.BufferGeometry {
   geometry.computeVertexNormals()
   assignWallMaterialGroups(geometry, wall, boundaryEdges, finish)

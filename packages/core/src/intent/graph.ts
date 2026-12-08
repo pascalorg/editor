@@ -31,6 +31,7 @@ function reader(
 ): IntentReader {
   return {
     get: (id) => nodes[id] as AnyNode | undefined,
+    ids: () => Object.keys(nodes),
     ...(previous ? { previous: (id: string) => previous[id] as AnyNode | undefined } : {}),
     byKind: (kind) => [...(indexes.datums.get(kind) ?? [])].map((id) => nodes[id] as AnyNode),
     followers: (key) => indexes.followers.get(key) ?? [],
