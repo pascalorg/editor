@@ -17,7 +17,25 @@ import { subscribeWallRebuilds } from '../../systems/wall/wall-rebuild-notificat
 import type { MapWalls } from './room-map'
 
 export type DocumentRoomWall = RoomWallInput & { levelIndex: number }
-const footprints = new Map<string, { revision: string; value: MapWalls[] }>()
+const footprints = new Map<
+  string,
+  { revision: string; mapFootprints: [number, number][][]; value: MapWalls[] }
+>()
+
+function sameMapFootprints(a: [number, number][][], b: [number, number][][]): boolean {
+  if (a === b) return true
+  if (a.length !== b.length) return false
+  for (let i = 0; i < a.length; i++) {
+    const ra = a[i]!
+    const rb = b[i]!
+    if (ra === rb) continue
+    if (ra.length !== rb.length) return false
+    for (let j = 0; j < ra.length; j++) {
+      if (ra[j]![0] !== rb[j]![0] || ra[j]![1] !== rb[j]![1]) return false
+    }
+  }
+  return true
+}
 
 const itemCutters = new WeakMap<
   Object3D,
@@ -95,9 +113,19 @@ export function hasWallItemCutters(
 
 export function documentWallFootprints(walls: DocumentRoomWall[]): MapWalls[] {
   return walls.flatMap((wall) => {
-    const revision = `${wall.levelIndex}|${wall.revision}`
-    const cached = footprints.get(wall.id)
-    if (cached?.revision === revision) return cached.value
+    const cacheKey = `${wall.levelIndex}|${wall.id}`
+    const revision = wall.revision
+    const cached = footprints.get(cacheKey)
+    if (cached) {
+      if (cached.revision === revision) return cached.value
+      // Height-only edits change wall.revision while keeping the 2D plan footprints identical;
+      // retain the triangulated array identity so RoomMap reuses unaffected tiles.
+      if (sameMapFootprints(cached.mapFootprints, wall.mapFootprints)) {
+        cached.revision = revision
+        cached.mapFootprints = wall.mapFootprints
+        return cached.value
+      }
+    }
     const value = wall.mapFootprints.map((footprint) => {
       const points = footprint.map(([x, z]) => new Vector2(x, z))
       return {
@@ -107,7 +135,7 @@ export function documentWallFootprints(walls: DocumentRoomWall[]): MapWalls[] {
         ),
       }
     })
-    footprints.set(wall.id, { revision, value })
+    footprints.set(cacheKey, { revision, mapFootprints: wall.mapFootprints, value })
     if (footprints.size > 4096) footprints.delete(footprints.keys().next().value!)
     return value
   })

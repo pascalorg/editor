@@ -24,6 +24,7 @@ import { OVERLAY_LAYER, SCENE_LAYER } from './layers'
 import {
   installSharedBatchSetup,
   shareBatchBuilds,
+  sortBatchByGeometryThenDepth,
   updateDrawParameters,
 } from './shared-batch-builds'
 
@@ -438,4 +439,30 @@ test('draw caches do not retain temporary capture cameras', () => {
   })
   expect(result.stderr.toString()).toBe('')
   expect(result.exitCode).toBe(0)
+})
+
+test('the built-in geometry sort reuses its stationary draw list and matches Three after edits', () => {
+  const material = new MeshStandardNodeMaterial()
+  const mesh = page(material, 0)
+  mesh.setCustomSort(sortBatchByGeometryThenDepth)
+  const camera = new PerspectiveCamera()
+  camera.position.z = 10
+  camera.updateMatrixWorld()
+  const update = () => updateDrawParameters(mesh as never, camera, material, 'merged')
+  update()
+  const read = mesh.getMatrixAt.bind(mesh)
+  let reads = 0
+  mesh.getMatrixAt = (...args) => {
+    reads++
+    return read(...args)
+  }
+  for (let i = 0; i < 8; i++) update()
+  expect(reads).toBe(0)
+  mesh.setVisibleAt(1, false)
+  update()
+  expect(reads).toBeGreaterThan(0)
+  const internals = mesh as unknown as { _mergedDrawInstanceCounts: Int32Array }
+  const cached = [...internals._mergedDrawInstanceCounts]
+  ;(mesh as any)._updateDrawParameters(camera, mesh.geometry, material, 'merged')
+  expect([...internals._mergedDrawInstanceCounts]).toEqual(cached)
 })
