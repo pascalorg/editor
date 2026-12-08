@@ -341,7 +341,7 @@ test('class-named elements and opaque version metadata survive the standalone sa
     parentId: null,
     containedIn: null,
   })
-  expect(current.familyVersions).toEqual({ element: 3 })
+  expect(current.familyVersions).toEqual({ element: 4, 'element-type': 3 })
   expect(current.quarantine).toEqual(held)
   expect(apiGraphSchema.parse(current)).toEqual(current)
 })
