@@ -16,7 +16,24 @@ import { WALL_JUNCTION_TOLERANCE } from './room-graph'
 import type { LevelFootprintContext, TopologyRoom } from './room-topology-index'
 
 const sharedPlateCache = new Map<string, MultiPolygon>()
+const SHARED_CLEAR_CACHE_LIMIT = 512
+const sharedClearCache = new Map<string, MultiPolygon>()
 const clearCache = new WeakMap<TopologyRoom, MultiPolygon>()
+const ringSigCache = new WeakMap<object, string>()
+
+function ringSignature(ring: Ring): string {
+  if (Object.isFrozen(ring)) {
+    const hit = ringSigCache.get(ring)
+    if (hit !== undefined) return hit
+  }
+  let out = ''
+  for (let i = 0; i < ring.length; i += 1) {
+    const pt = ring[i]!
+    out += `${pt[0]},${pt[1]};`
+  }
+  if (Object.isFrozen(ring)) ringSigCache.set(ring, out)
+  return out
+}
 const plateCache = new WeakMap<LevelFootprintContext, Map<string, MultiPolygon>>()
 const plateContexts = new WeakMap<MultiPolygon, LevelFootprintContext>()
 const miterCache = new WeakMap<LevelFootprintContext, WallMiterData>()
@@ -208,10 +225,31 @@ export function roomRailingFootprints(room: TopologyRoom): MultiPolygon {
 export function roomClearPolygon(room: TopologyRoom): MultiPolygon {
   const cached = clearCache.get(room)
   if (cached) return cached
+  const footprints = boundaryFootprints([room])
+  let sig = ringSignature(room.polygon)
+  for (let i = 0; i < room.holes.length; i += 1) {
+    sig += `|${ringSignature(room.holes[i]!)}`
+  }
+  sig += '#'
+  for (let i = 0; i < footprints.length; i += 1) {
+    sig += `|${ringSignature(footprints[i]!.polygon)}`
+  }
+  const shared = sharedClearCache.get(sig)
+  if (shared) {
+    sharedClearCache.delete(sig)
+    sharedClearCache.set(sig, shared)
+    clearCache.set(room, shared)
+    return shared
+  }
   const result = difference(
     { outer: room.polygon, holes: room.holes },
-    union(boundaryFootprints([room]).map(({ polygon }) => polygon)),
+    union(footprints.map(({ polygon }) => polygon)),
   )
+  sharedClearCache.set(sig, result)
+  if (sharedClearCache.size > SHARED_CLEAR_CACHE_LIMIT) {
+    const oldest = sharedClearCache.keys().next().value
+    if (oldest !== undefined) sharedClearCache.delete(oldest)
+  }
   clearCache.set(room, result)
   return result
 }

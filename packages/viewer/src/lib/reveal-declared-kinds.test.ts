@@ -2,6 +2,7 @@ import { afterAll, beforeAll, describe, expect, test } from 'bun:test'
 import {
   type AnyNode,
   type AnyNodeDefinition,
+  type AnyNodeId,
   type Capabilities,
   LevelNode,
   loadPlugin,
@@ -13,7 +14,11 @@ import {
   ZoneNode,
 } from '@pascal-app/core'
 import { Group } from 'three'
-import { commitDeleteCandidates, commitRevealCandidates } from './reveal-candidates'
+import {
+  commitDeleteCandidates,
+  commitEditCandidates,
+  commitRevealCandidates,
+} from './reveal-candidates'
 
 // The reveal asks the registry what a kind is (an assembled host, a room, a line in a plan) and
 // never names a kind: a plugin kind that declares what a built-in declares is staged exactly as the
@@ -55,6 +60,7 @@ beforeAll(async () => {
       kind('wall', WallNode, 'structure', {
         reveal: { phase: 'structure', style: 'rise' },
         revealLayout: { line: (n) => (n.type === 'wall' ? [n.start, n.end] : null) },
+        revealOnEdit: ['start', 'end'],
       }),
       kind('slab', SlabNode, 'structure', {
         reveal: { phase: 'foundation', style: 'settle', height: 0.08 },
@@ -195,5 +201,34 @@ describe('a kind that declares what a built-in declares is staged as the built-i
       ).toBe(true)
     // A kind that declares nothing about plans does not take a plate with it.
     expect(goes(along('x:rail', 'a', [0, 0], [4, 0]))).toBe(false)
+  })
+
+  test('changedNodeIds preserves scene node order and seq across reveal and edit candidates', () => {
+    const first = along('wall', 'wall_a', [0, 0], [2, 0])
+    const second = along('wall', 'wall_b', [2, 0], [4, 0])
+    const created = commitOf([first, second])
+    const revealOrdered = commitRevealCandidates(created, 'full')
+    const revealReversedIds = commitRevealCandidates(
+      { ...created, changedNodeIds: new Set(['wall_b' as AnyNodeId, 'wall_a' as AnyNodeId]) },
+      'full',
+    )
+    expect(revealReversedIds).toEqual(revealOrdered)
+
+    const movedFirst = along('wall', 'wall_a', [0, 1], [2, 1])
+    const movedSecond = along('wall', 'wall_b', [2, 1], [4, 1])
+    const editedBase = {
+      ...commitOf([], [first, second]),
+      current: commitOf([], [movedFirst, movedSecond]).before,
+    }
+    const editOrdered = commitEditCandidates(editedBase, 'full')
+    const editReversedIds = commitEditCandidates(
+      { ...editedBase, changedNodeIds: new Set(['wall_b' as AnyNodeId, 'wall_a' as AnyNodeId]) },
+      'full',
+    )
+    expect(editReversedIds).toEqual(editOrdered)
+    expect(editReversedIds.map((c) => [c.id, c.seq])).toEqual([
+      ['wall_a', 0],
+      ['wall_b', 1],
+    ])
   })
 })

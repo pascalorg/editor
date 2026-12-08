@@ -6,6 +6,7 @@ import {
   isFloorPlate,
   plateLevelContext,
   prepareSlabPolygonContext,
+  queryNodes,
   type SlabNode,
   type SlabPolygonContext,
   scopeSlabPolygonContext,
@@ -95,8 +96,8 @@ export function createSlabDependencyTracker(initialNodes: Record<string, AnyNode
 
   const update = (nodes: Record<string, AnyNode>): AnyNodeId[] => {
     const levels = new Map<string, LevelContext>()
-    for (const node of Object.values(nodes)) {
-      if (!node.parentId || node.type !== 'slab') continue
+    for (const node of queryNodes<SlabNode>(nodes, { type: 'slab' })) {
+      if (!node.parentId) continue
       let context = levels.get(node.parentId)
       if (!context) {
         context = { slabs: [] }

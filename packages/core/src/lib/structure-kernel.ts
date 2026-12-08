@@ -6,7 +6,8 @@ import { SlabNode } from '../schema/nodes/slab'
 import type { SurfacePaintRegion } from '../schema/nodes/surface-paint-region'
 import type { ZoneNode } from '../schema/nodes/zone'
 import { CEILING_CLAMP_MARGIN, ceilingClampBounds, getStoredLevelHeight } from '../services/storey'
-import { calculateLevelMiters, getWallPlanFootprint } from '../systems/wall/wall-footprint'
+import { getCachedLevelMiters } from '../systems/wall/level-miter-cache'
+import { getWallPlanFootprint } from '../systems/wall/wall-footprint'
 import { omitUndefined } from '../utils/omit-undefined'
 import { absorbWallSeparators } from './absorb-wall-separators'
 import { partitionCeilingChildren } from './ceiling-children'
@@ -248,6 +249,37 @@ function ceilingSurface(
   return result
 }
 
+const frozenZoneFaceIouCache = new WeakMap<ZoneNode, Map<string, number>>()
+
+function cachedZoneFaceIou(
+  zone: ZoneNode,
+  zonePoly: Polygon,
+  face: { key: string; polygon: Polygon; box: BBox; area: number },
+  zoneBox: BBox,
+  zoneArea: number,
+  immutable: boolean,
+): number {
+  if (!boxesOverlap(zoneBox, face.box)) return 0
+  if (polygonsEqual(zonePoly, face.polygon)) return zoneArea > 0 ? 1 : 0
+  if (immutable && Object.isFrozen(zone) && Object.isFrozen(zone.polygon)) {
+    const faceCacheKey = face.polygon.holes.length
+      ? `${face.key}|${polygonKey(face.polygon)}`
+      : face.key
+    let byFace = frozenZoneFaceIouCache.get(zone)
+    const hit = byFace?.get(faceCacheKey)
+    if (hit !== undefined) return hit
+    const value = iou(zonePoly, face.polygon, zoneBox, face.box, zoneArea, face.area)
+    if (!byFace) {
+      byFace = new Map()
+      frozenZoneFaceIouCache.set(zone, byFace)
+    }
+    if (byFace.size >= 64) byFace.clear()
+    byFace.set(faceCacheKey, value)
+    return value
+  }
+  return iou(zonePoly, face.polygon, zoneBox, face.box, zoneArea, face.area)
+}
+
 function iou(
   a: Polygon,
   b: Polygon,
@@ -264,9 +296,49 @@ function iou(
   return combined > 0 ? overlap / combined : 0
 }
 
-function equal(a: unknown, b: unknown) {
+const ceilingClearOverlapCache = new WeakMap<CeilingNode, WeakMap<Polygon, number>>()
+
+function equal(a: unknown, b: unknown): boolean {
   if (a === b) return true
-  return JSON.stringify(a) === JSON.stringify(b)
+  if (a == null || b == null || typeof a !== 'object' || typeof b !== 'object') {
+    return typeof a === 'number' && typeof b === 'number' && Number.isNaN(a) && Number.isNaN(b)
+  }
+  const aIsArr = Array.isArray(a)
+  if (aIsArr !== Array.isArray(b)) return false
+  if (aIsArr) {
+    const arrA = a as unknown[]
+    const arrB = b as unknown[]
+    if (arrA.length !== arrB.length) return false
+    for (let i = 0; i < arrA.length; i++) {
+      const av = arrA[i]
+      const bv = arrB[i]
+      if (av === bv) continue
+      if ((av === undefined && bv === null) || (av === null && bv === undefined)) continue
+      if (!equal(av, bv)) return false
+    }
+    return true
+  }
+  if (a.constructor !== Object || b.constructor !== Object) {
+    return JSON.stringify(a) === JSON.stringify(b)
+  }
+  const recA = a as Record<string, unknown>
+  const recB = b as Record<string, unknown>
+  const keysA = Object.keys(recA)
+  let countA = 0
+  for (let i = 0; i < keysA.length; i++) {
+    const k = keysA[i]!
+    const av = recA[k]
+    if (av === undefined) continue
+    countA += 1
+    const bv = recB[k]
+    if (bv === undefined || !equal(av, bv)) return false
+  }
+  const keysB = Object.keys(recB)
+  let countB = 0
+  for (let i = 0; i < keysB.length; i++) {
+    if (recB[keysB[i]!] !== undefined) countB += 1
+  }
+  return countA === countB
 }
 
 /** Span overlap below this (a fraction of the boundary) is a shared endpoint, not a shared edge. */
@@ -475,7 +547,7 @@ function planLevelStructure({
   const zones = allZones.filter((zone) => !stacked.includes(zone))
   const allCeilings = children.filter((node): node is CeilingNode => node.type === 'ceiling')
   const ceilings = allCeilings.filter((node) => node.boundary === 'auto')
-  const miters = calculateLevelMiters(walls)
+  const miters = getCachedLevelMiters(levelId, walls)
   const wallFootprints = new Map(
     walls.map((wall) => [
       wall.id,
@@ -549,6 +621,7 @@ function planLevelStructure({
   const preferred = new Map<string, number>()
   const adoptionFits = new Map<string, ZoneFaceFit>()
   const scores = new Map<string, number[]>()
+  const immutableNodesForIou = hasImmutableNodeBase(nodes)
   for (const zone of zones) {
     const kept = retained.get(zone.id)
     if (kept) {
@@ -562,12 +635,12 @@ function planLevelStructure({
     const zoneBox = ringBox(zonePoly.outer)
     const zoneArea = area([zonePoly])
     const overlaps = faces.map((face) =>
-      iou(zonePoly, face.polygon, zoneBox, face.box, zoneArea, face.area),
+      cachedZoneFaceIou(zone, zonePoly, face, zoneBox, zoneArea, immutableNodesForIou),
     )
     scores.set(zone.id, overlaps)
     if (!(zone.autoFromWalls && zone.spaceRole === 'room')) {
       // Hand-drawn zones follow the load migration's adoption rule.
-      const fit = adoptableFace(zoneFaceFits(zone, faces))
+      const fit = adoptableFace(zoneFaceFits(zone, faces, overlaps))
       if (fit) {
         preferred.set(zone.id, fit.face)
         adoptionFits.set(zone.id, fit)
@@ -834,7 +907,7 @@ function planLevelStructure({
   for (const plate of floorPlan.plates) put(plate)
   for (const plate of floorPlan.retired) deleted.add(plate.id)
   if (floorPlan.remap.size > 0)
-    for (const node of Object.values(nodes)) {
+    for (const node of queryNodes(nodes, {})) {
       if (deleted.has(node.id)) continue
       const updated = { ...(next.get(node.id) ?? node) } as AnyNode & {
         supportSlabId?: string
@@ -878,6 +951,7 @@ function planLevelStructure({
     }
     return box
   }
+  const immutableRecord = hasImmutableNodeBase(nodes)
   const allZoneIds = new Set(allZones.map((zone) => zone.id))
   for (const [index, zone] of zoneByFace) {
     if (retained.has(zone.id)) {
@@ -899,6 +973,19 @@ function planLevelStructure({
     const clearArea = face.clearArea
     const coversFace = (ceiling: CeilingNode) => {
       if (!(clearArea > 0) || !boxesOverlap(ceilingBox(ceiling), clearBox)) return false
+      if (immutableRecord && Object.isFrozen(ceiling) && Object.isFrozen(ceiling.polygon)) {
+        let byClear = ceilingClearOverlapCache.get(ceiling)
+        let overlap = byClear?.get(clear)
+        if (overlap === undefined) {
+          overlap = area(intersection(footprint(ceiling), clear))
+          if (!byClear) {
+            byClear = new WeakMap()
+            ceilingClearOverlapCache.set(ceiling, byClear)
+          }
+          byClear.set(clear, overlap)
+        }
+        return overlap / clearArea >= ORPHAN_MERGE_COVERAGE_THRESHOLD
+      }
       return (
         area(intersection(footprint(ceiling), clear)) / clearArea >= ORPHAN_MERGE_COVERAGE_THRESHOLD
       )
@@ -1322,7 +1409,7 @@ export function createLevelStructurePreview(levelId: string, nodes: SceneNodes) 
   const baselineZones = Object.values(draft).filter(
     (node): node is ZoneNode => node.type === 'zone',
   )
-  const baselineMiters = calculateLevelMiters(baselineWalls)
+  const baselineMiters = getCachedLevelMiters(levelId, baselineWalls)
   const baselineFootprints = new Map(
     baselineWalls.map((wall) => [
       wall.id,

@@ -12,7 +12,7 @@ import {
 import useScene, { clearSceneHistory } from '../store/use-scene'
 import { migrateCeilingRoomLinks, migrateRoomZones } from '../utils/room-zone-migration'
 import { area } from './polygon-boolean'
-import { extractRooms } from './room-graph'
+import { extractRooms, polygonArea } from './room-graph'
 import {
   detectSpacesForLevel,
   initSpaceDetectionSync,
@@ -2228,5 +2228,23 @@ describe('wallClosesRoom', () => {
     expect(wallClosesRoom([...bigRoom, bayLeft, bayBottom], bayBottom)).toBe(false)
     // The final side lands on the interior of the big room's bottom wall.
     expect(wallClosesRoom([...bigRoom, bayLeft, bayBottom, bayRight], bayRight)).toBe(true)
+  })
+})
+
+describe('extractRooms polygon fidelity', () => {
+  test('keeps the final cycle edge endpoint when it lies within pointKey rounding but beyond dedupe tolerance', () => {
+    const walls = [
+      WallNode.parse({ id: 'wall_sq_1', start: [0, 0], end: [4, 0] }),
+      WallNode.parse({ id: 'wall_sq_2', start: [4, 0], end: [4, 4] }),
+      WallNode.parse({ id: 'wall_sq_3', start: [4, 4], end: [0, 4] }),
+      WallNode.parse({ id: 'wall_sq_4', start: [0, 4], end: [0.0004, 0] }),
+    ]
+    const rooms = extractRooms(walls)
+    expect(rooms).toHaveLength(1)
+    const room = rooms[0]!
+    expect(room.polygon).toHaveLength(5)
+    expect(Math.abs(polygonArea(room.polygon))).toBeCloseTo(15.9992, 6)
+    expect(room.referencePolygon).toHaveLength(4)
+    expect(room.id).toBe('room-0.000,0.000|0.000,4.000|4.000,4.000|4.000,0.000')
   })
 })
