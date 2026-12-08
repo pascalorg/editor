@@ -11,6 +11,8 @@ export type CompilerPrimitive = {
   nodeVisible?: boolean
   nodeType?: string
   frame?: Matrix4
+  /** Semantic stand-in stays in this storey when parts are sliced. */
+  baseStoreyId?: string
   storeyId: string
   part: PlainMeshPart
   geometryHash: string

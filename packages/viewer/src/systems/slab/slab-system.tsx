@@ -1,4 +1,5 @@
 import {
+  difference,
   getRenderableSlabPolygon,
   type PolygonPoint2D,
   pointInPolygon2D,
@@ -6,6 +7,7 @@ import {
   type SlabNode,
   type SlabPolygonContext,
   subtractPolygonsFromPolygon,
+  union,
 } from '@pascal-app/core'
 import * as THREE from 'three'
 import { mergeSurfaceHolePolygons } from '../surface-hole-geometry'
@@ -25,10 +27,11 @@ export function generateSlabGeometry(
   slabNode: SlabNode,
   context: SlabPolygonContext,
   platformBaseAt?: (x: number, z: number) => number,
+  throughCuts: PolygonPoint2D[][] = [],
 ): THREE.BufferGeometry {
   return slabNode.recessed
     ? generatePoolGeometry(slabNode, context)
-    : generateSolidSlabGeometry(slabNode, context, platformBaseAt)
+    : generateSolidSlabGeometry(slabNode, context, platformBaseAt, throughCuts)
 }
 
 /** Rings below this area (m²) have collapsed: a sliver cap would still grow full-height side walls. */
@@ -113,6 +116,7 @@ function generateSolidSlabGeometry(
   slabNode: SlabNode,
   context: SlabPolygonContext,
   platformBaseAt?: (x: number, z: number) => number,
+  throughCuts: PolygonPoint2D[][] = [],
 ): THREE.BufferGeometry {
   const polygon = ensureCounterClockwisePolygon(getRenderableSlabPolygon(slabNode, context))
   const elevation = slabNode.elevation ?? 0.05
@@ -166,7 +170,14 @@ function generateSolidSlabGeometry(
     }
   }
 
-  for (const region of buildSlabRegions(polygon, holePolygons)) {
+  const regions = buildSlabRegions(polygon, holePolygons)
+  const cutRegions = throughCuts.length
+    ? difference(
+        regions.map((region) => ({ outer: region.contour, holes: region.holes })),
+        union(throughCuts),
+      ).map((region) => ({ contour: region.outer, holes: region.holes }))
+    : regions
+  for (const region of cutRegions) {
     if (isCollapsedPolygon(region.contour)) continue
     const contour2d = sampleRing(ensureCounterClockwisePolygon(region.contour)).map(
       ([x, z]) => new THREE.Vector2(x!, z!),

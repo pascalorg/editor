@@ -1,3 +1,4 @@
+import { boundsLevel, levelBoundaries, verticalLevelIndexes } from '../intent/graph'
 import type { SeparatorNode, WallNode } from '../schema'
 import { getCachedLevelMiters } from '../systems/wall/level-miter-cache'
 import { getClampedWallCurveOffset, isCurvedWall } from '../systems/wall/wall-curve'
@@ -203,6 +204,14 @@ export class RoomTopologyIndex<TRoom extends IndexedRoom> {
       walls.push(node)
       wallsByLevel.set(node.parentId, walls)
     }
+    for (const [levelId, ids] of verticalLevelIndexes(nodes).boundingLevels) {
+      const walls = wallsByLevel.get(levelId) ?? []
+      for (const id of ids) {
+        const node = nodes[id]
+        if (this.isBoundary(node)) walls.push(node)
+      }
+      wallsByLevel.set(levelId, walls)
+    }
     for (const [levelId, walls] of wallsByLevel) {
       this.levels.set(levelId, this.createLevel(walls))
     }
@@ -234,7 +243,9 @@ export class RoomTopologyIndex<TRoom extends IndexedRoom> {
       const cached = level.walls.get(wallId)
       const previous = beforeNodes[wallId]
       const previousWall =
-        this.isBoundary(previous) && previous.parentId === levelId ? previous : undefined
+        this.isBoundary(previous) && boundsLevel(beforeNodes, previous, levelId)
+          ? previous
+          : undefined
       if (!sameIndexedWall(cached, previousWall)) {
         level = this.rebuildLevel(levelId, beforeNodes)
         strategy = 'fallback'
@@ -257,7 +268,7 @@ export class RoomTopologyIndex<TRoom extends IndexedRoom> {
     for (const wallId of beforeComponentIds) includeBox(level.bboxByWallId.get(wallId))
     for (const wallId of changedWallIds) {
       const current = currentNodes[wallId]
-      if (this.isBoundary(current) && current.parentId === levelId) {
+      if (this.isBoundary(current) && boundsLevel(currentNodes, current, levelId)) {
         this.setWall(level, current)
       } else {
         this.removeWall(level, wallId)
@@ -450,18 +461,13 @@ export class RoomTopologyIndex<TRoom extends IndexedRoom> {
   }
 
   private wallsForLevel(nodes: SceneNodes, levelId: string) {
-    const level = nodes[levelId]
-    if (level?.type !== 'level') return []
-    return level.children.flatMap((id: string) => {
-      const node = nodes[id]
-      return this.isBoundary(node) && node.parentId === levelId ? [node] : []
-    })
+    return levelBoundaries(nodes, levelId).filter((node) => this.isBoundary(node))
   }
 
   private wallsFromNodes(nodes: SceneNodes, levelId: string, ids: ReadonlySet<string>) {
     return [...ids].flatMap((wallId) => {
       const node = nodes[wallId]
-      return node?.type === 'wall' && node.parentId === levelId ? [node as WallNode] : []
+      return node?.type === 'wall' && boundsLevel(nodes, node, levelId) ? [node as WallNode] : []
     })
   }
 

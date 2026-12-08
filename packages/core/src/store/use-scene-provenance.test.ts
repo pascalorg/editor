@@ -1,5 +1,6 @@
 import { afterEach, beforeEach, describe, expect, test } from 'bun:test'
 import { z } from 'zod'
+import { FAMILY_VERSIONS } from '../ingress/family-versions'
 import { nodeRegistry, registerNode } from '../registry/registry'
 import {
   type AnyNode,
@@ -62,6 +63,7 @@ function loadScene() {
     .setScene(
       JSON.parse(JSON.stringify(nodes)) as Record<AnyNodeId, AnyNode>,
       ['level_l'] as AnyNodeId[],
+      { familyVersions: FAMILY_VERSIONS },
     )
 }
 

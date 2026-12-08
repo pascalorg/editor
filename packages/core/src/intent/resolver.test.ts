@@ -4,11 +4,14 @@ import { SceneDocument } from '../document/scene-document'
 import { createDocumentWorkerHandler } from '../document/worker'
 import { normalizeScene } from '../ingress/normalize-scene'
 import { cloneNodesInto } from '../registry/subtree'
+import { indexedNodeRecord, queryNodes } from '../runtime/node-queries'
 import {
   BuildingNode,
   ElementNode,
   ElementTypeNode,
   LevelNode,
+  RoofNode,
+  SeparatorNode,
   StructuralGridNode,
 } from '../schema'
 import { Binding, PlanBinding } from '../schema/intent'
@@ -21,7 +24,7 @@ import useScene, {
 } from '../store/use-scene'
 import { cloneLevelSubtree, cloneSceneGraph } from '../utils/clone-scene-graph'
 import { authoredProjection, derivedParts, mergeAuthoredParts } from './derived'
-import { intentIndexDiagnostics, resolveAll, settleIntentGraph } from './graph'
+import { intentIndexDiagnostics, intentReader, resolveAll, settleIntentGraph } from './graph'
 import * as resolverKernel from './resolver'
 import { BindingCycleError, resolveIntent, wouldCycle } from './resolver'
 
@@ -72,6 +75,35 @@ const one = (target: string, along = 2) =>
   PlanBinding.parse({ primary: { target, offset: 3 }, along })
 
 describe('intent resolver', () => {
+  test('indexed records expose every node to record readers and queries', () => {
+    const { doc } = fixture()
+    const roof = RoofNode.parse({})
+    const separator = SeparatorNode.parse({ start: [0, 0], end: [4, 0] })
+    const nodes = { ...doc.snapshot().nodes, [roof.id]: roof, [separator.id]: separator }
+    const reader = intentReader(nodes)
+    const record = indexedNodeRecord(reader.get, reader.byKind, reader.ids)
+    expect(Object.values(record)).toEqual(Object.values(nodes))
+    expect(Object.keys(record)).toEqual(Object.keys(nodes))
+    expect(Object.entries(record)).toEqual(Object.entries(nodes))
+    expect({ ...record }).toEqual(nodes)
+    for (const [id, node] of Object.entries(nodes)) {
+      expect(id in record).toBe(true)
+      expect(Object.getOwnPropertyDescriptor(record, id)).toEqual({
+        value: node,
+        enumerable: true,
+        configurable: true,
+        writable: true,
+      })
+    }
+    expect('missing' in record).toBe(false)
+    expect(Object.getOwnPropertyDescriptor(record, 'missing')).toBeUndefined()
+    expect(queryNodes(record, {})).toEqual(Object.values(nodes))
+    expect(queryNodes(record, { parentId: null })).toEqual(
+      Object.values(nodes).filter((node) => node.parentId === null),
+    )
+    expect(queryNodes(record, { type: 'roof' })).toEqual([roof])
+    expect(queryNodes(record, { type: 'separator' })).toEqual([separator])
+  })
   test('schemas permit unresolved values and enforce exactly one-axis along', () => {
     expect(Binding.parse({ target: 'level_a' })).toEqual({ target: 'level_a', offset: 0 })
     expect(PlanBinding.safeParse({ primary: { target: 'a' } }).success).toBe(false)
@@ -370,6 +402,7 @@ describe('intent resolver', () => {
     const reader = {
       get: (id: string) => nodes.get(id),
       byKind: (kind: string) => [...(indexes.kind.get(kind) ?? [])].map((id) => nodes.get(id)!),
+      ids: () => nodes.keys(),
       followers: (key: string) => indexes.followers.get(key) ?? [],
       evaluated: (id: string) => evaluated.push(id),
     }

@@ -5,7 +5,7 @@
 Canonical field names and their meanings. Status describes the current schema: adopted,
 kept with a reason, to-fix with a reason, or to-add when the proposed field does not exist yet.
 
-Rows: 131 (103 adopted, 17 kept, 10 to-fix, 1 to-add).
+Rows: 132 (104 adopted, 17 kept, 10 to-fix, 1 to-add).
 
 The gate covers every direct field of BaseNode, ElementBaseShape, ElementTypeNode, SiteNode,
 BuildingNode, LevelNode, StructuralGridNode, ZoneNode and UnitNode. Inherited BaseNode fields
@@ -21,7 +21,7 @@ and uses the existing reference inventory to distinguish node IDs from other nam
 It counts distinct persisted node-reference paths across all kinds (shared paths count once),
 including historical node IDs in provenance. Scene-root collections and open metadata are
 not node schema fields. Unknown reference candidates require inventory classification.
-referenceSpellings excludes canonical target fields owned by shared Reference / Binding schemas (including PlanBinding) and fields using the shared ShowOnLevels schema by identity; copied shapes and every other node-id path count.
+referenceSpellings excludes canonical target fields owned by shared Reference / Binding schemas (including PlanBinding) and the top-level showOnLevels field using the shared ShowOnLevels schema by identity; copied shapes and every other node-id path count.
 
 Both ratchets must equal vocabulary-ratchet.json: remove debt first, then lower the stored
 count to the measured value. Raising the baseline is not a way to accept new debt.
@@ -87,6 +87,7 @@ Regenerate with `bun scripts/generate-vocabulary.ts`; check with
 | Base binding | element.base | intent |  | Base constraint and offset | Home story | adopted |  |
 | Top binding | element.top | intent |  | Top constraint and offset | Top link | adopted |  |
 | Plan position on grid | element.planBinding | intent | IfcGridPlacement | Grid constraints |  | adopted |  |
+| Element plan display levels | element.showOnLevels | intent |  |  | Show on stories | adopted | The top-level shared ShowOnLevels field replaces physical plan membership without changing ownership, 3D or export. |
 | Plan display levels | structural-grid.showOnLevels | intent |  |  | Show on stories | adopted | Uses the shared ShowOnLevels schema for canonical plan display levels across node kinds, without affecting bindings or IFC export. |
 | Storey | level | spatial | IfcBuildingStorey | Level | Story | kept | Revit's word and plain English; represents an IFC building storey. |
 | Grid axis | structural-grid | spatial | IfcGridAxis in IfcGrid | Grid |  | kept | Building datum axis shared across storeys; showOnLevels restricts its floor-plan display. |

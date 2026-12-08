@@ -13,7 +13,7 @@ import { type ComponentType, lazy, memo, Suspense, useCallback, useSyncExternalS
 import { useRevealPending } from '../../systems/construction-reveal/construction-reveal'
 import { rendersCompiled } from '../viewer/compiler-bridge'
 import { useViewerEngine } from '../viewer/viewer-island'
-import { CompiledChildFrame, EmptyCompiledNode, NodeChildren } from './node-children'
+import { EmptyCompiledNode, NodeChildren } from './node-children'
 import { ParametricNodeRenderer } from './parametric-node-renderer'
 
 // Cache lazy components by their RendererSource so React.lazy isn't re-invoked
@@ -54,11 +54,7 @@ export const NodeRenderer = memo(function NodeRenderer({ nodeId }: { nodeId: Any
   if (!isNodeKindEnabled(node.type, installedPlugins)) return null
   if (!def) return null
   if (engine && rendersCompiled(node, engine))
-    return 'children' in node && node.children?.length ? (
-      <CompiledChildFrame nodeId={node.id}>
-        <NodeChildren ids={node.children} />
-      </CompiledChildFrame>
-    ) : null
+    return 'children' in node && node.children?.length ? <NodeChildren ids={[node.id]} /> : null
   if (def.compiledGeometry && engine?.compiler.emptyNodes.has(node.id))
     return <EmptyCompiledNode node={node} />
   // Two-checkbox dispatch (see wiki/architecture/node-definitions.md):

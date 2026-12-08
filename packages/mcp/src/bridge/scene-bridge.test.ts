@@ -1,6 +1,7 @@
 import { beforeEach, describe, expect, test } from 'bun:test'
 import { loadPlugin, nodeRegistry, registerNode } from '@pascal-app/core'
 import { AGENT_OPERATIONS } from '@pascal-app/core/agent-operations'
+import { FAMILY_VERSIONS } from '@pascal-app/core/scene-migrations'
 import {
   BaseNode,
   BuildingNode,
@@ -490,7 +491,9 @@ describe('SceneBridge', () => {
         parentId: site.id,
         // missing required `start`/`end`
       } as any
-      bridge.setScene({ [site.id]: site, [bogus.id]: bogus }, [site.id])
+      bridge.setScene({ [site.id]: site, [bogus.id]: bogus }, [site.id], {
+        familyVersions: FAMILY_VERSIONS,
+      })
       const res = bridge.validateScene()
       expect(res.valid).toBe(false)
       expect(res.errors.some((e) => e.nodeId === 'wall_bogus')).toBe(true)

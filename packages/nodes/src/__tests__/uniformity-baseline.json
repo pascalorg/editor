@@ -80,6 +80,16 @@
     "wall",
     "window"
   ],
+  "handleKinds": [
+    "arc-resize",
+    "corner-radius",
+    "endpoint-move",
+    "latch",
+    "linear-resize",
+    "radial-resize",
+    "tap-action",
+    "translate"
+  ],
   "ownInputHandling": [
     "beam",
     "block",

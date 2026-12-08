@@ -25,6 +25,7 @@ import {
   type NodeEvent,
   nodeRegistry,
   type ParentFrameSnapMatch,
+  type PlanBindingSnapResult,
   type PortConnectivity,
   resolveAlignment,
   resolveConnectivityUpdates,
@@ -44,6 +45,11 @@ import { useCallback, useEffect, useMemo, useRef, useState } from 'react'
 import { type Group, Vector3 } from 'three'
 import { markToolCancelConsumed } from '../../../hooks/use-keyboard'
 import { commitFreshPlacementSubtree } from '../../../lib/fresh-planar-placement'
+import {
+  buildIntentPlanCommitPatch,
+  publishIntentPlanSnap,
+  resolveIntentPlanMoveSnap,
+} from '../../../lib/intent-plan-move'
 import {
   isFreshPlacementMetadata,
   stripPlacementMetadataFlags,
@@ -235,6 +241,7 @@ export function MoveRegistryNodeTool({ node: source }: { node: AnyNode }) {
   )
   const itemSurfaceMove = useMemo(() => createRegistryItemSurfaceMove(node), [node])
   const suppressRaycastsRef = useRef<(() => void) | null>(null)
+  const intentPlanSnapRef = useRef<PlanBindingSnapResult | null>(null)
   const previewGroupRef = useRef<Group>(null)
   useFrame(() => {
     suppressRaycastsRef.current?.()
@@ -868,6 +875,10 @@ export function MoveRegistryNodeTool({ node: source }: { node: AnyNode }) {
             )
           : [0, 0, 0]
       let attachmentRotationY: number | null = null
+      let kindAttachmentSnapped = false
+      const planSnapState: { current: PlanBindingSnapResult | null } = { current: null }
+      const liveMoveNode = useScene.getState().nodes[node.id] ?? node
+      const hasIntentPlan = Boolean(nodeRegistry.get(liveMoveNode.type)?.intent?.plan)
       const resolved = resolvePrioritizedPlanarCursorPosition({
         cursor: [rawX, rawZ],
         original: [originalPlanPosition[0], originalPlanPosition[2]],
@@ -905,37 +916,64 @@ export function MoveRegistryNodeTool({ node: source }: { node: AnyNode }) {
               }
             : undefined,
         resolveAttachment:
-          attachmentEnabled && (groupMoveSnapPoseConfig || groupMoveSnapConfig)
+          (attachmentEnabled && (groupMoveSnapPoseConfig || groupMoveSnapConfig)) || hasIntentPlan
             ? ([planX, planZ]) => {
-                const snapArgs: Parameters<NonNullable<typeof groupMoveSnapPoseConfig>>[0] = {
-                  node,
-                  candidatePosition: canonicalPositionFromPlan(planX, floorY, planZ),
-                  candidateRotation:
-                    absolute && dragBounds?.center ? freeRotationRef.current : rotationRef.current,
-                  movingIds: [node.id as AnyNodeId],
-                  nodes: useScene.getState().nodes as Record<string, AnyNode>,
-                  levelId: (currentLevelId() as AnyNodeId | null) ?? null,
+                if (attachmentEnabled && (groupMoveSnapPoseConfig || groupMoveSnapConfig)) {
+                  const snapArgs: Parameters<NonNullable<typeof groupMoveSnapPoseConfig>>[0] = {
+                    node,
+                    candidatePosition: canonicalPositionFromPlan(planX, floorY, planZ),
+                    candidateRotation:
+                      absolute && dragBounds?.center
+                        ? freeRotationRef.current
+                        : rotationRef.current,
+                    movingIds: [node.id as AnyNodeId],
+                    nodes: useScene.getState().nodes as Record<string, AnyNode>,
+                    levelId: (currentLevelId() as AnyNodeId | null) ?? null,
+                  }
+                  const snappedPosition: GroupMoveSnapResult | null = groupMoveSnapPoseConfig
+                    ? groupMoveSnapPoseConfig(snapArgs)
+                    : (() => {
+                        const position = groupMoveSnapConfig?.(snapArgs)
+                        return position ? { position } : null
+                      })()
+                  if (snappedPosition) {
+                    kindAttachmentSnapped = true
+                    attachmentRotationY = snappedPosition.rotation ?? null
+                    const snappedPlanPosition = getVisualPosition(
+                      snappedPosition.position,
+                      snappedPosition.rotation ?? rotationRef.current,
+                    )
+                    return [snappedPlanPosition[0], snappedPlanPosition[2]]
+                  }
                 }
-                const snappedPosition: GroupMoveSnapResult | null = groupMoveSnapPoseConfig
-                  ? groupMoveSnapPoseConfig(snapArgs)
-                  : (() => {
-                      const position = groupMoveSnapConfig?.(snapArgs)
-                      return position ? { position } : null
-                    })()
-                if (!snappedPosition) return null
-                attachmentRotationY = snappedPosition.rotation ?? null
-                const snappedPlanPosition = getVisualPosition(
-                  snappedPosition.position,
-                  snappedPosition.rotation ?? rotationRef.current,
-                )
-                return [snappedPlanPosition[0], snappedPlanPosition[2]]
+                // Resolve intent datum snaps against the unquantized cursor proposal BEFORE grid
+                // quantization so off-grid axis crossings (e.g. 0.25/0.25 on a 0.5 m grid) bind both axes.
+                if (hasIntentPlan) {
+                  const candidatePos = canonicalPositionFromPlan(planX, floorY, planZ)
+                  const resolvedPlan = resolveIntentPlanMoveSnap({
+                    node: liveMoveNode,
+                    nodes: useScene.getState().nodes,
+                    point: [candidatePos[0], candidatePos[2]],
+                    levelId: currentLevelId(),
+                    enabled: attachmentEnabled,
+                  })
+                  planSnapState.current = resolvedPlan
+                  if (resolvedPlan && !resolvedPlan.willUnbind) {
+                    const snappedPlanPosition = getVisualPosition(
+                      [resolvedPlan.point[0], candidatePos[1], resolvedPlan.point[1]],
+                      rotationRef.current,
+                    )
+                    return [snappedPlanPosition[0], snappedPlanPosition[2]]
+                  }
+                }
+                return null
               }
             : undefined,
       })
       dragAnchorRef.current = resolved.anchor
       let [x, z] = resolved.point
       const attachmentSnapped = resolved.attachmentSnapped
-      attachmentRotationRef.current = attachmentSnapped ? attachmentRotationY : null
+      attachmentRotationRef.current = kindAttachmentSnapped ? attachmentRotationY : null
       const nextRotationY = resolveAttachmentPreviewRotation(
         freeRotationRef.current,
         attachmentRotationRef.current,
@@ -945,32 +983,40 @@ export function MoveRegistryNodeTool({ node: source }: { node: AnyNode }) {
         setCursorRotationY(previewRotationY(nextRotationY))
       }
 
-      // Figma-style alignment snap layered on top of grid snap: when the
-      // moving item's edge lines up (on X or Z) with another item's edge,
-      // publish a guide. The guide connects to the nearest real corner of the
-      // candidate (resolver tie-break), so the dot always sits on an actual
-      // point. Alignment "lines" are DISPLAYED in every mode except Off
-      // (isAlignmentGuideActive); the magnetic pull toward them applies only in
-      // 'lines' mode (magnetic). Alt is force-place, not a snap bypass.
-      if (!attachmentSnapped && isAlignmentGuideActive() && alignmentCandidates.length > 0) {
-        const result = resolveAlignment({
-          moving: movingDragBoundsAnchors(
-            node,
-            dragBounds,
-            x,
-            z,
-            previewRotationY(rotationRef.current),
-          ),
-          candidates: alignmentCandidates,
-          threshold: ALIGNMENT_THRESHOLD_M,
-        })
-        if (result.snap && magnetic) {
-          x += result.snap.dx
-          z += result.snap.dz
-        }
-        useAlignmentGuides.getState().set(result.guides)
+      const planSnap = planSnapState.current
+      intentPlanSnapRef.current = planSnap
+      if (planSnap && !planSnap.willUnbind) {
+        useAlignmentGuides.getState().set([])
+        publishIntentPlanSnap(planSnap)
       } else {
-        useAlignmentGuides.getState().clear()
+        publishIntentPlanSnap(planSnap)
+        // Figma-style alignment snap layered on top of grid snap: when the
+        // moving item's edge lines up (on X or Z) with another item's edge,
+        // publish a guide. The guide connects to the nearest real corner of the
+        // candidate (resolver tie-break), so the dot always sits on an actual
+        // point. Alignment "lines" are DISPLAYED in every mode except Off
+        // (isAlignmentGuideActive); the magnetic pull toward them applies only in
+        // 'lines' mode (magnetic). Alt is force-place, not a snap bypass.
+        if (!attachmentSnapped && isAlignmentGuideActive() && alignmentCandidates.length > 0) {
+          const result = resolveAlignment({
+            moving: movingDragBoundsAnchors(
+              node,
+              dragBounds,
+              x,
+              z,
+              previewRotationY(rotationRef.current),
+            ),
+            candidates: alignmentCandidates,
+            threshold: ALIGNMENT_THRESHOLD_M,
+          })
+          if (result.snap && magnetic) {
+            x += result.snap.dx
+            z += result.snap.dz
+          }
+          useAlignmentGuides.getState().set(result.guides)
+        } else {
+          useAlignmentGuides.getState().set([])
+        }
       }
 
       // Magnetic port snap (duct terminals): mate a collar onto a nearby
@@ -1148,10 +1194,16 @@ export function MoveRegistryNodeTool({ node: source }: { node: AnyNode }) {
           position,
           rotation,
         } as AnyNode
+        const liveCommitNode = useScene.getState().nodes[node.id] ?? node
+        const planBindingPatch = buildIntentPlanCommitPatch(
+          liveCommitNode,
+          intentPlanSnapRef.current,
+        )
         const data = {
           ...(itemSurfaceMove ? { parentId: effectiveNode.parentId } : {}),
           position,
           rotation,
+          ...planBindingPatch,
           // The pointer cap makes the persisted host reproduce the capped
           // election — a drop under a deck stores the aimed-at lower slab
           // (or the ground), not the deck hanging above.

@@ -279,3 +279,221 @@ test.each([
     }
   },
 )
+
+test('grid-only annotations retain column level data but no wall or opening entries through FloorplanRegistryLayer', async () => {
+  const { DoorNode, WindowNode } = await import('@pascal-app/core')
+  const { default: annotationStore } = await import(
+    '../../../store/use-floorplan-annotation-visibility'
+  )
+  const restoreRegistry = nodeRegistry._snapshot()
+  const scene = useScene.getState(),
+    viewer = useViewer.getState(),
+    editor = useEditor.getState(),
+    annotations = annotationStore.getState()
+  const dom = new Window()
+  const replaced = {
+    window: dom,
+    document: dom.document,
+    requestAnimationFrame: () => 0,
+    cancelAnimationFrame: () => {},
+    IS_REACT_ACT_ENVIRONMENT: true,
+  }
+  const globals = Object.fromEntries(
+    Object.keys(replaced).map((key) => [key, Reflect.get(globalThis, key)]),
+  )
+  Object.assign(globalThis, replaced)
+  const root = createRoot(document.createElement('div'))
+  const reads = new Map<string, boolean>(),
+    rendered = new Set<string>()
+  const read = entryReads.useFloorplanEntryNodes
+  const probe = spyOn(entryReads, 'useFloorplanEntryNodes').mockImplementation((...args) => {
+    reads.set(args[0], args[3])
+    rendered.add(args[0])
+    return read(...args)
+  })
+  try {
+    nodeRegistry._reset()
+    for (const [kind, schema] of [
+      ['wall', WallNode],
+      ['door', DoorNode],
+      ['window', WindowNode],
+      ['column', ColumnNode],
+    ] as const) {
+      registerNode({
+        kind,
+        schema,
+        schemaVersion: 1,
+        category: 'structure',
+        defaults: () => ({}),
+        capabilities: {},
+        computeFloorplanLevelData: () => ({}),
+        floorplanLevelDataAnnotations: kind === 'column' ? ['structural-grid'] : undefined,
+        floorplan: () => ({ kind: 'rect', x: 0, y: 0, width: 1, height: 1, fill: '#000' }),
+      } as unknown as AnyNodeDefinition)
+    }
+    registerNode({
+      kind: 'structural-grid',
+      schema: StructuralGridNode,
+      schemaVersion: 2,
+      category: 'structure',
+      defaults: () => ({}),
+      capabilities: {},
+      floorplanScope: 'building',
+      floorplan: () => ({ kind: 'line', x1: 0, y1: 0, x2: 10, y2: 0, stroke: '#000' }),
+    } as unknown as AnyNodeDefinition)
+    const building = BuildingNode.parse({
+      id: 'building_gridonly',
+      children: ['level_gridonly', 'structural-grid_gridonly'],
+    })
+    const level = LevelNode.parse({
+      id: 'level_gridonly',
+      parentId: building.id,
+      children: ['wall_gridonly', 'wall_changed', 'column_gridonly'],
+    })
+    const wall = WallNode.parse({
+      id: 'wall_gridonly',
+      parentId: level.id,
+      start: [0, 0],
+      end: [4, 0],
+      children: ['door_gridonly', 'window_gridonly'],
+    })
+    const nodes = [
+      building,
+      level,
+      wall,
+      WallNode.parse({ id: 'wall_changed', parentId: level.id, start: [100, 0], end: [104, 0] }),
+      DoorNode.parse({ id: 'door_gridonly', parentId: wall.id }),
+      WindowNode.parse({ id: 'window_gridonly', parentId: wall.id }),
+      ColumnNode.parse({ id: 'column_gridonly', parentId: level.id }),
+      StructuralGridNode.parse({
+        id: 'structural-grid_gridonly',
+        parentId: building.id,
+        label: 'A',
+        start: [0, 0],
+        end: [10, 0],
+      }),
+    ]
+    useScene.setState({
+      nodes: Object.fromEntries(nodes.map((node) => [node.id, node])),
+      rootNodeIds: [building.id],
+      installedPlugins: [],
+    })
+    useViewer.setState({
+      selection: { buildingId: building.id, levelId: level.id, zoneId: null, selectedIds: [] },
+    })
+    useEditor.setState({ viewMode: '2d', mode: 'select', room: null })
+    annotationStore.setState({
+      showDimensions: false,
+      visibility: { ...annotations.visibility, structuralGrids: true },
+    })
+    await act(async () =>
+      root.render(
+        <svg>
+          <FloorplanRegistryLayer />
+        </svg>,
+      ),
+    )
+    for (const id of ['wall_gridonly', 'door_gridonly', 'window_gridonly'])
+      expect(reads.get(id)).toBe(false)
+    expect(reads.get('column_gridonly')).toBe(true)
+    rendered.clear()
+    await act(async () => useScene.getState().updateNode('wall_changed', { end: [105, 0] }))
+    expect(rendered.has('column_gridonly')).toBe(true)
+    for (const id of ['wall_gridonly', 'door_gridonly', 'window_gridonly'])
+      expect(rendered.has(id)).toBe(false)
+  } finally {
+    await act(async () => root.unmount())
+    probe.mockRestore()
+    restoreRegistry()
+    useScene.setState(scene)
+    useViewer.setState(viewer)
+    useEditor.setState(editor)
+    annotationStore.setState(annotations)
+    Object.assign(globalThis, globals)
+    await dom.happyDOM.close()
+  }
+})
+
+test('plan entry commits retain indexed scene reads without full-scene hydration', async () => {
+  const restoreRegistry = nodeRegistry._snapshot()
+  const scene = useScene.getState()
+  const dom = new Window()
+  const replaced = { window: dom, document: dom.document, IS_REACT_ACT_ENVIRONMENT: true }
+  const globals = Object.fromEntries(
+    Object.keys(replaced).map((key) => [key, Reflect.get(globalThis, key)]),
+  )
+  Object.assign(globalThis, replaced)
+  const root = createRoot(document.createElement('div'))
+  const wall = WallNode.parse({
+    id: 'wall_indexed_entry',
+    parentId: 'level_indexed_entry',
+    start: [0, 0],
+    end: [5, 0],
+  })
+  const level = LevelNode.parse({ id: 'level_indexed_entry', children: [wall.id] })
+  const built: number[] = []
+  registerNode({
+    kind: 'wall',
+    schemaVersion: 1,
+    schema: WallNode,
+    category: 'structure',
+    defaults: () => ({}),
+    capabilities: {},
+    floorplanDependsOnSiblings: true,
+    floorplan: (node: WallNode) => {
+      built.push(node.end[0])
+      return { kind: 'line', x1: 0, y1: 0, x2: node.end[0], y2: 0 }
+    },
+  } as unknown as AnyNodeDefinition)
+  useScene.setState({ nodes: { [level.id]: level, [wall.id]: wall }, rootNodeIds: [level.id] })
+  function Entry() {
+    const nodes = useFloorplanEntryNodes(wall.id, undefined, undefined, false, level.id)
+    const caches = useRef({
+      geometryCache: new Map(),
+      levelDataCache: new Map(),
+      liveOverrides: new Map(),
+      levelNodeIdsByType: new Map(),
+    }).current
+    buildFloorplanEntryGeometry({
+      ...caches,
+      automaticDimensions: false,
+      ctxOverrides: undefined,
+      planLevelId: level.id,
+      highlighted: false,
+      hovered: false,
+      interactiveElevators: undefined,
+      live: undefined,
+      liveOverride: undefined,
+      moving: false,
+      node: nodes[wall.id]!,
+      nodeId: wall.id,
+      nodes,
+      palette: undefined,
+      selected: false,
+      siblingEpoch: 0,
+      unit: 'metric',
+      metricNotation: 'meters',
+      visibilityRootId: undefined,
+    })
+    return null
+  }
+  try {
+    await act(async () => root.render(<Entry />))
+    const enumerations = useScene.document.diagnostics.nodeEnumerations
+    for (const x of [6, 7]) {
+      await act(async () =>
+        useScene.document.transact({ origin: 'local', history: 'ignore' }, (tx) =>
+          tx.updateNode(wall.id, { end: [x, 0] }),
+        ),
+      )
+      expect(built.at(-1)).toBe(x)
+      expect(useScene.document.diagnostics.nodeEnumerations).toBe(enumerations)
+    }
+  } finally {
+    await act(async () => root.unmount())
+    restoreRegistry()
+    useScene.setState(scene)
+    Object.assign(globalThis, globals)
+    await dom.happyDOM.close()
+  }
+})

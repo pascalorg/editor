@@ -15,8 +15,8 @@ export function positionCopiedNode(
   if (supportsIntent(node)) {
     if (isElementNode(node) && node.base)
       node.base = { ...node.base, offset: node.base.offset + position[1] - node.position[1] }
-    const plan = node.planBinding
-    if (plan) {
+    const plan = 'planBinding' in node ? node.planBinding : undefined
+    if (plan && 'planBinding' in node) {
       try {
         const primary = axisDatum(get(plan.primary.target))
         const secondary = plan.secondary ? axisDatum(get(plan.secondary.target)) : undefined

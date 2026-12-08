@@ -4,7 +4,7 @@ import { BaseNode, nodeType, objectId } from '../base'
 import { CutShape } from '../cut'
 import { BimClass, FREE_ELEMENT_CLASSES, HeldOrProxyClass } from '../element-classes'
 import { GeometryScriptSource } from '../geometry-source'
-import { Binding, PlanBinding } from '../intent'
+import { Binding, PlanBinding, ShowOnLevels } from '../intent'
 import { MaterialSchema } from '../material'
 
 export const Vec3 = z.tuple([z.number(), z.number(), z.number()])
@@ -267,6 +267,7 @@ export type ElementTypeId = ElementTypeNode['id']
 export const ElementBaseShape = {
   base: Binding.optional(),
   top: Binding.optional(),
+  showOnLevels: ShowOnLevels.optional(),
   planBinding: PlanBinding.optional(),
   scale: z.never().optional(),
   predefinedType: z.string().optional(),

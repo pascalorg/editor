@@ -37,6 +37,7 @@ import {
   slabPolygonContextFromGeometry,
   surfaceHeightAt,
   terrainFieldOf,
+  wallThroughCuts,
   withHostedCutterHoles,
 } from '@pascal-app/core'
 import {
@@ -60,6 +61,7 @@ import { buildDeckMeshParts } from './deck-parts'
 import { clipPlateTerrainFill, splitPlateFaces, splitSlabFacesByFacing } from './surface-split'
 
 export interface SlabGeometryDeps {
+  throughCuts?: Array<Array<[number, number]>>
   context?: GeometryContext
   nodes?: Readonly<Record<string, AnyNode>>
 }
@@ -392,6 +394,10 @@ export function buildPlainSlabGeometry(input: PlainGeometryInput<SlabNode>): Pla
   if (ctx && !node.plateRole && !node.autoFromWalls)
     node = liftedManualSlab(plateLevelContext(ctx.parent, ctx.resolve).nodes ?? {}, node)
 
+  const sceneNodes = deps.nodes ?? ctx?.sceneNodes
+  const throughCuts =
+    deps.throughCuts ?? (sceneNodes ? wallThroughCuts(input.node, sceneNodes) : [])
+
   const polygonContext = slabPolygonContextFromGeometry(ctx)
   const polygon = getRenderableSlabPolygon(node, polygonContext)
 
@@ -470,7 +476,7 @@ export function buildPlainSlabGeometry(input: PlainGeometryInput<SlabNode>): Pla
   // Deck slabs render as boards on framing + concrete piers.
   if (isDeckSlab(node, (id) => ctx?.resolve<AnyNode>(id))) {
     const partition = platePartitionOf(node, ctx, node.plateRole === 'platform')
-    const deckParts = buildDeckMeshParts(node, ctx, { polygon, partition })
+    const deckParts = buildDeckMeshParts(node, ctx, { polygon, partition, throughCuts })
     if (deckParts) {
       for (const board of deckParts.boards) {
         const currentFinish = board.cell
@@ -536,6 +542,7 @@ export function buildPlainSlabGeometry(input: PlainGeometryInput<SlabNode>): Pla
         : node,
       polygonContext,
       platform ? levelBaseAt : undefined,
+      throughCuts,
     )
     const elevation = node.elevation ?? 0.05
     const partition = platePartitionOf(node, ctx, platform || node.plateRole === 'platform')

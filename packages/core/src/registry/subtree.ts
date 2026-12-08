@@ -52,7 +52,7 @@ function copiedPosition(
   node: AnyNode,
   displacement: number[] | undefined,
 ): [number, number, number] | undefined {
-  if (!displacement || !supportsIntent(node)) return undefined
+  if (!displacement || !supportsIntent(node) || !('position' in node)) return undefined
   const local = !isElementNode(node) || Boolean(node.hostedBy || node.partOf)
   if (local && !node.planBinding && !(isElementNode(node) && node.base)) return undefined
   return node.position.map((value, axis) => {

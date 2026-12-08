@@ -1,5 +1,7 @@
+import { ZodError } from 'zod'
 import {
   normalizeScene,
+  SceneUpgradeError,
   type SceneVersionFields,
   type StoredScene,
 } from '../ingress/normalize-scene'
@@ -178,7 +180,23 @@ export function validateBuildJson(input: unknown): ValidateBuildJsonResult {
       code: 'scene_upgrade_failed',
       message: error instanceof Error ? error.message : String(error),
     })
-    return { ok: false, parsed: null, stats, errors, warnings, schemaIssues, schemaIssueCount: 0 }
+    if (error instanceof SceneUpgradeError && error.cause instanceof ZodError)
+      for (const issue of error.cause.issues)
+        schemaIssues.push({
+          nodeId: error.nodeId,
+          nodeType: error.family,
+          path: issue.path.join('.'),
+          message: issue.message,
+        })
+    return {
+      ok: false,
+      parsed: null,
+      stats,
+      errors,
+      warnings,
+      schemaIssues,
+      schemaIssueCount: schemaIssues.length ? 1 : 0,
+    }
   }
   const { nodes, rootNodeIds } = canonical
   const materialsRaw = canonical.materials

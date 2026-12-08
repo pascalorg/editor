@@ -8,7 +8,7 @@ export type VocabularyRow = {
   archicad?: string
 } & ({ status: 'adopted' | 'to-add'; why?: string } | { status: 'kept' | 'to-fix'; why: string })
 
-// referenceSpellings excludes canonical target fields owned by shared Reference / Binding schemas (including PlanBinding) and fields using the shared ShowOnLevels schema by identity; copied shapes and every other node-id path count.
+// referenceSpellings excludes canonical target fields owned by shared Reference / Binding schemas (including PlanBinding) and the top-level showOnLevels field using the shared ShowOnLevels schema by identity; copied shapes and every other node-id path count.
 export const VOCABULARY: VocabularyRow[] = [
   { concept: 'Referenced node', pascal: 'Reference.target', area: 'intent', status: 'adopted' },
   {
@@ -349,6 +349,14 @@ export const VOCABULARY: VocabularyRow[] = [
     status: 'adopted',
     ifc: 'IfcGridPlacement',
     revit: 'Grid constraints',
+  },
+  {
+    concept: 'Element plan display levels',
+    pascal: 'element.showOnLevels',
+    area: 'intent',
+    status: 'adopted',
+    why: 'The top-level shared ShowOnLevels field replaces physical plan membership without changing ownership, 3D or export.',
+    archicad: 'Show on stories',
   },
   {
     concept: 'Plan display levels',

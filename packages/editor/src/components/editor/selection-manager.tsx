@@ -13,6 +13,7 @@ import {
   isRegistrySelectable,
   isSelectionHighlightEnabled,
   type NodeEvent,
+  nodeCrossesLevel,
   nodeRegistry,
   type RoofEvent,
   type RoofSegmentEvent,
@@ -174,7 +175,11 @@ const isNodeInCurrentLevel = (node: AnyNode): boolean => {
   const currentLevelId = useViewer.getState().selection.levelId
   if (!currentLevelId) return true // No level selected, allow all
   const nodes = useScene.getState().nodes
-  return isSelectableSiteNode(node, nodes) || resolveLevelId(node, nodes) === currentLevelId
+  return (
+    isSelectableSiteNode(node, nodes) ||
+    resolveLevelId(node, nodes) === currentLevelId ||
+    nodeCrossesLevel(node, currentLevelId, nodes)
+  )
 }
 
 type PaintInteraction = {
@@ -657,7 +662,12 @@ const SELECTION_STRATEGIES: Record<Phase, SelectionStrategy> = {
     handleSelect: (node, nativeEvent, modifierKeys, baseSelectedIds) => {
       const { selection, setSelection } = useViewer.getState()
       const nodes = useScene.getState().nodes
-      const nodeLevelId = node.type === 'elevator' ? null : resolveLevelId(node, nodes)
+      const nodeLevelId =
+        node.type === 'elevator'
+          ? null
+          : selection.levelId && nodeCrossesLevel(node, selection.levelId, nodes)
+            ? selection.levelId
+            : resolveLevelId(node, nodes)
       const buildingId =
         node.type === 'elevator' &&
         node.parentId &&

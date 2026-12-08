@@ -17,19 +17,21 @@ export function heightParameter(node: AnyNode, get: IntentGet): string | undefin
 /** The sole classification of authored versus resolved components. */
 export function derivedParts(node: unknown, get: IntentGet = () => undefined): DerivedParts {
   if (!supportsIntent(node)) return {}
-  const value = node
-  const { base, top } = isElementNode(node) ? node : {}
+  const planBinding = 'planBinding' in node ? node.planBinding : undefined
+  const base = isElementNode(node) ? node.base : undefined
+  const top = isElementNode(node) || node.type === 'wall' ? node.top : undefined
   const result: Record<string, string[]> = {}
   if (base) result.base = ['value']
   if (top) result.top = ['value']
-  if (value.planBinding)
-    result.planBinding = value.planBinding.secondary
+  if (planBinding)
+    result.planBinding = planBinding.secondary
       ? ['primary.value', 'secondary.value']
       : ['primary.value']
-  const position = [...(value.planBinding ? ['x', 'z'] : []), ...(base ? ['y'] : [])].sort()
+  const position = [...(planBinding ? ['x', 'z'] : []), ...(base ? ['y'] : [])].sort()
   if (position.length) result.position = position
+  if (top && node.type === 'wall') result.height = ['*']
   if (top) {
-    const key = heightParameter(value, get)
+    const key = heightParameter(node, get)
     if (key) result.params = [key]
   }
   return result

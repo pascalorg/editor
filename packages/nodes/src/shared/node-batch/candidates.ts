@@ -11,9 +11,11 @@ import {
   useScene,
 } from '@pascal-app/core'
 import {
+  getLegacyIntentFollowerPreviewIds,
   getUnhighlightedMaterial,
   heldReasons,
   hideFromScene,
+  isLegacyIntentFollowerPreviewActive,
   modelLayerMask,
   SCENE_LAYER,
   showInScene,
@@ -308,7 +310,12 @@ export function collectBatchCandidate(
 
   const levelId = resolveLevelId(node, batchable, nodes)
   if (!levelId) return null
-  if (batchable.excluded?.(node) || isSlotPaintPreviewActive(nodeId)) return null
+  if (
+    batchable.excluded?.(node) ||
+    isSlotPaintPreviewActive(nodeId) ||
+    isLegacyIntentFollowerPreviewActive(nodeId)
+  )
+    return null
 
   const group = sceneRegistry.nodes.get(nodeId)
   if (!group) return null
@@ -488,6 +495,7 @@ export function collectTintedNodes(nodeIds: ReadonlySet<string>): Set<string> {
   for (const id of viewer.previewSelectedIds) lit.add(id)
   for (const id of viewer.externalSelectedIds) lit.add(id)
   if (viewer.hoveredId) lit.add(viewer.hoveredId)
+  for (const id of getLegacyIntentFollowerPreviewIds()) lit.add(id)
   const overrides = useLiveNodeOverrides.getState()
   const liveTransforms = useLiveTransforms.getState()
   const tinted = new Set<string>()

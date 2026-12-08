@@ -5,6 +5,7 @@ import {
   getLevelBelow,
   getLevelElevations,
   roomWallInputs,
+  verticalLevelIndexes,
 } from '@pascal-app/core'
 import { type DocumentRoomWall, hasWallItemCutters } from './document-walls'
 
@@ -19,6 +20,33 @@ export class DocumentWallCache {
         for (const source of [this.nodes, nodes]) {
           let node = source[id]
           if (!node) continue
+          const vertical = verticalLevelIndexes(source)
+          const invalidateWall = (id: string) => {
+            const wall = source[id]
+            if (wall?.parentId) this.levels.delete(wall.parentId)
+            for (const levelId of vertical.members.get(id)?.bounding ?? [])
+              this.levels.delete(levelId)
+          }
+          let host: AnyNode | undefined = node
+          const ancestors = new Set<string>()
+          while (host && !ancestors.has(host.id)) {
+            ancestors.add(host.id)
+            if (host.type === 'wall') {
+              invalidateWall(host.id)
+              break
+            }
+            host = source[host.parentId ?? '']
+          }
+          if (node.type === 'slab') {
+            // Its support or covering solid can change the wall in every room it bounds.
+            for (const [wallId, member] of vertical.members)
+              if (
+                member.baseLevel === node.parentId ||
+                member.bounding.includes(node.parentId!) ||
+                member.top.includes(node.parentId!)
+              )
+                invalidateWall(wallId)
+          }
           if (node.type === 'site') {
             this.levels.clear()
             break
@@ -57,8 +85,21 @@ export class DocumentWallCache {
       // Level edits and base slabs can move the rest of the stack without editing its nodes.
       const before = getLevelElevations(this.nodes as Record<AnyNodeId, AnyNode>)
       const after = getLevelElevations(nodes as Record<AnyNodeId, AnyNode>)
-      for (const id of this.levels.keys())
-        if (JSON.stringify(before.get(id)) !== JSON.stringify(after.get(id))) this.levels.delete(id)
+      for (const id of new Set([...before.keys(), ...after.keys()])) {
+        if (JSON.stringify(before.get(id)) === JSON.stringify(after.get(id))) continue
+        this.levels.delete(id)
+        for (const source of [this.nodes, nodes]) {
+          const vertical = verticalLevelIndexes(source)
+          for (const wallId of new Set([
+            ...(vertical.crossedLevels.get(id) ?? []),
+            ...(vertical.topLevel.get(id) ?? []),
+          ])) {
+            const member = vertical.members.get(wallId)!
+            this.levels.delete(member.baseLevel)
+            for (const levelId of member.bounding) this.levels.delete(levelId)
+          }
+        }
+      }
     }
     this.nodes = nodes
     const active = new Set(ids)
