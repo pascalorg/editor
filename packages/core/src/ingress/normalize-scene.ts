@@ -66,6 +66,8 @@ export type NormalizeSceneOptions = {
 }
 const heldClasses: ReadonlySet<unknown> = new Set(HELD_ELEMENT_CLASSES)
 const FAMILY_UPGRADERS: readonly FamilyUpgrader[] = [
+  { kind: 'wall', from: 11, to: 12, upgrade: (node) => node },
+  { kind: 'element', from: 4, to: 5, upgrade: (node) => node },
   { kind: 'wall', from: 10, to: 11, upgrade: (node) => node },
   { kind: 'column', from: 1, to: 2, upgrade: (node) => node },
   {

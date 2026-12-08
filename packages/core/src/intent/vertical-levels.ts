@@ -45,6 +45,7 @@ export function verticalMembership(
 
 /** Copy-on-write buckets let retained document boundaries keep their memberships. */
 export class VerticalLevelIndexes {
+  readonly shownLevels: Map<string, ReadonlySet<string>>
   readonly crossedLevels: Map<string, ReadonlySet<string>>
   readonly boundingLevels: Map<string, ReadonlySet<string>>
   readonly topLevel: Map<string, ReadonlySet<string>>
@@ -59,6 +60,7 @@ export class VerticalLevelIndexes {
     return this.dirty.size > 0 || this.spatialChanges.size > 0
   }
   constructor(source?: VerticalLevelIndexes) {
+    this.shownLevels = new Map(source?.shownLevels)
     this.crossedLevels = new Map(source?.crossedLevels)
     this.boundingLevels = new Map(source?.boundingLevels)
     this.topLevel = new Map(source?.topLevel)
@@ -71,6 +73,19 @@ export class VerticalLevelIndexes {
     const node = after ?? before
     if (!node) return
     const id = node.id
+    for (const [entry, add] of [
+      [before, false],
+      [after, true],
+    ] as const) {
+      if (!entry || !(entry.type === 'wall' || isElementNode(entry))) continue
+      for (const levelId of entry.showOnLevels ?? []) {
+        const members = new Set(this.shownLevels.get(levelId))
+        if (add) members.add(id)
+        else members.delete(id)
+        if (members.size) this.shownLevels.set(levelId, members)
+        else this.shownLevels.delete(levelId)
+      }
+    }
     if (hasVerticalExtent(before) || hasVerticalExtent(after)) this.dirty.add(id)
     if (hasVerticalExtent(after)) this.candidates.add(id)
     else this.candidates.delete(id)

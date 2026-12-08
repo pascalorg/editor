@@ -297,6 +297,7 @@ export {
   FloorplanNodePreview,
   type FloorplanNodePreviewProps,
 } from './components/editor-2d/renderers/floorplan-placement-preview-layer'
+export { FloorplanRegistryLayer } from './components/editor-2d/renderers/floorplan-registry-layer'
 // SVG path builders for arc / annular-sector / arrow-head shapes —
 // inlined into `kind: 'path'` / `kind: 'polygon'` primitives by curved
 // stair rendering in `nodes/src/stair/floorplan.ts`.

@@ -170,6 +170,7 @@ export {
   isLevelBelowGrade,
   type LevelElevation,
   levelFloorWorldY,
+  levelPlaneWorldY,
 } from './storey'
 export {
   canHostSurfaceChild,

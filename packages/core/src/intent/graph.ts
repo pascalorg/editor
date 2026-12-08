@@ -1,5 +1,5 @@
 import { diffRegisteredNodeRecords, queryNodes } from '../runtime/node-queries'
-import { nodeRecordVersion } from '../runtime/record-edits'
+import { nodeRecordVersion, recordBase, recordEdits } from '../runtime/record-edits'
 import { FREE_ELEMENT_CLASSES } from '../schema/element-classes'
 import type { AnyNode } from '../schema/types'
 import { IntentIndexes } from './indexes'
@@ -116,9 +116,16 @@ export function verticalLevelIndexes(
   const cached = verticalCaches.get(nodes)
   if (cached && version !== undefined && cached.version === version) return cached.indexes
   let indexes: VerticalLevelIndexes | undefined
-  if (!cached && version !== undefined) {
+  const base = recordBase(nodes)
+  if (base && version !== undefined) {
+    indexes = new VerticalLevelIndexes(verticalLevelIndexes(base))
+    for (const id of recordEdits(nodes)!.keys()) indexes.node(base[id], nodes[id])
+  }
+  if (!indexes && !cached && version !== undefined) {
     for (const previous of recentVerticalCaches) {
-      const changed = diffRegisteredNodeRecords(previous.nodes, nodes)
+      const changed =
+        recordEdits(nodes, previous.nodes)?.keys() ??
+        diffRegisteredNodeRecords(previous.nodes, nodes)
       if (!changed) continue
       indexes = new VerticalLevelIndexes(previous.indexes)
       for (const id of changed) indexes.node(previous.nodes[id], nodes[id])
@@ -174,4 +181,22 @@ export function boundsLevel(
     node.parentId === levelId ||
     !!verticalLevelIndexes(nodes).boundingLevels.get(levelId)?.has(node.id)
   )
+}
+
+/** Physical presence through a crossing host; plan-only display lists never affect picking. */
+export function nodeCrossesLevel(
+  node: AnyNode,
+  levelId: string,
+  nodes: Record<string, AnyNode>,
+): boolean {
+  const crossed = verticalLevelIndexes(nodes).crossedLevels.get(levelId)
+  if (!crossed?.size) return false
+  const seen = new Set<string>()
+  let current: AnyNode | undefined = node
+  while (current && !seen.has(current.id)) {
+    if (crossed.has(current.id)) return true
+    seen.add(current.id)
+    current = current.parentId ? nodes[current.parentId] : undefined
+  }
+  return false
 }

@@ -144,3 +144,8 @@ export function recordEdits(
     for (const [key, value] of changes) combined.set(key, value)
   return combined
 }
+
+/** The immediate source of a sparse overlay, for incremental derived indexes. */
+export function recordBase<T extends object>(record: T): T | undefined {
+  return bases.get(record) as T | undefined
+}

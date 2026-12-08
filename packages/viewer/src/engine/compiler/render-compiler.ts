@@ -109,6 +109,7 @@ export class RenderCompiler {
   }
 
   private readonly storeyNodes = new Map<string, Set<string>>()
+  private readonly nodeStoreys = new Map<string, Set<string>>()
   readonly standIns = new Map<string, CompilerStandIn>()
   private readonly nodeVisibility = new Map<string, { visible?: boolean; mask?: number }>()
   private readonly storeyVisibility = new Map<string, { visible?: boolean; mask?: number }>()
@@ -245,6 +246,7 @@ export class RenderCompiler {
     if (!storey) {
       storey = new Group()
       storey.name = `compiled-storey:${entry.storeyId}`
+      storey.visible = this.storeyVisibility.get(entry.storeyId)?.visible !== false
       this.storeys.set(entry.storeyId, storey)
       this.root.add(storey)
     }
@@ -674,7 +676,10 @@ export class RenderCompiler {
     }
     this.stats.rebuiltPages = replacements.size
     this.pruneCells()
-    for (const id of affectedNodes) this.syncStandIn(id)
+    for (const id of affectedNodes) {
+      this.syncNodeStoreys(id)
+      this.syncStandIn(id)
+    }
     for (const page of replacements.values()) {
       page.mesh.layers.mask =
         this.storeyVisibility.get(page.entries.values().next().value!.storeyId)?.mask ??
@@ -889,43 +894,58 @@ export class RenderCompiler {
     if (slot.proxy) this.proxy(slot)
   }
 
+  private syncNodeStoreys(id: string): void {
+    const keys = this.identity.nodes.get(id)
+    if (!keys?.size) return
+    const first = this.identity.slots.get(keys.values().next().value!)!.primitive
+    const baseStoreyId = first.baseStoreyId ?? first.storeyId
+    const storeys = new Set([
+      baseStoreyId,
+      ...(first.baseStoreyId
+        ? [...keys].map((key) => this.identity.slots.get(key)!.primitive.storeyId)
+        : []),
+    ])
+    for (const storey of this.nodeStoreys.get(id) ?? [])
+      if (!storeys.has(storey)) this.storeyNodes.get(storey)?.delete(id)
+    for (const storey of storeys) {
+      let members = this.storeyNodes.get(storey)
+      if (!members) {
+        members = new Set()
+        this.storeyNodes.set(storey, members)
+      }
+      members.add(id)
+    }
+    this.nodeStoreys.set(id, storeys)
+  }
+
   syncStandIn(id: string, refreshChildren = true): void {
     const keys = this.identity.nodes.get(id)
     let standIn = this.standIns.get(id)
     if (!keys?.size) {
-      if (standIn) this.storeyNodes.get(standIn.userData.storeyId)?.delete(id)
+      for (const storey of this.nodeStoreys.get(id) ?? []) this.storeyNodes.get(storey)?.delete(id)
+      this.nodeStoreys.delete(id)
       standIn?.release()
       this.standIns.delete(id)
       this.nodeVisibility.delete(id)
       return
     }
     const slot = this.identity.slots.get(keys.values().next().value!)!
+    const baseStoreyId = slot.primitive.baseStoreyId ?? slot.primitive.storeyId
     if (!standIn) {
       standIn = new CompilerStandIn(this, id, slot.primitive.nodeType ?? id.split('_')[0]!)
       this.standIns.set(id, standIn)
       this.root.add(standIn)
     }
-    if (standIn.userData.storeyId !== slot.primitive.storeyId) {
-      this.storeyNodes.get(standIn.userData.storeyId)?.delete(id)
-      standIn.userData.storeyId = slot.primitive.storeyId
-      let members = this.storeyNodes.get(slot.primitive.storeyId)
-      if (!members) {
-        members = new Set()
-        this.storeyNodes.set(slot.primitive.storeyId, members)
-      }
-      members.add(id)
-    }
+    standIn.userData.storeyId = baseStoreyId
     const frame = slot.primitive.frame ?? slot.primitive.matrix
     const delta = this.previews.get(slot.primitive.key)
     standIn.matrix.copy(frame)
     if (delta)
       standIn.matrix.premultiply(delta.clone().multiply(slot.primitive.matrix.clone().invert()))
-    const storey = this.storeys.get(slot.primitive.storeyId)
+    const storey = this.storeys.get(baseStoreyId)
     if (storey) standIn.matrix.premultiply(storey.matrix)
     standIn.visible =
-      slot.primitive.nodeVisible !== false &&
-      this.nodeVisibility.get(id)?.visible !== false &&
-      this.storeyVisibility.get(slot.primitive.storeyId)?.visible !== false
+      slot.primitive.nodeVisible !== false && this.nodeVisibility.get(id)?.visible !== false
     standIn.matrixWorldNeedsUpdate = true
     Object3D.prototype.updateWorldMatrix.call(standIn, true, false)
     standIn.userData.parentId = slot.primitive.parentId
@@ -1016,6 +1036,7 @@ export class RenderCompiler {
         ...primitive.part.metadata,
         nodeId: primitive.nodeId,
         subId: primitive.address,
+        storeyId: primitive.storeyId,
         partId: primitive.part.partId,
         slotId: Object.hasOwn(primitive.part.metadata ?? {}, 'slotId')
           ? primitive.part.metadata!.slotId
@@ -1059,6 +1080,7 @@ export class RenderCompiler {
     proxy.userData.slotId = Object.hasOwn(primitive.part.metadata ?? {}, 'slotId')
       ? primitive.part.metadata!.slotId
       : primitive.part.materialSlot
+    proxy.userData.storeyId = primitive.storeyId
     proxy.userData.partId = primitive.part.partId
     proxy.userData.pickRanges = primitive.part.pickRanges
     const group = this.pages.get(slot.pageId)!.cell.group
@@ -1077,7 +1099,8 @@ export class RenderCompiler {
     } else proxy.matrix.copy(proxy.matrixWorld)
     proxy.visible =
       primitive.part.visible !== false &&
-      this.nodeVisibility.get(primitive.nodeId)?.visible !== false
+      this.nodeVisibility.get(primitive.nodeId)?.visible !== false &&
+      this.storeyVisibility.get(primitive.storeyId)?.visible !== false
     return proxy
   }
 
@@ -1186,6 +1209,7 @@ export class RenderCompiler {
     for (const standIn of this.standIns.values()) standIn.release()
     this.standIns.clear()
     this.storeyNodes.clear()
+    this.nodeStoreys.clear()
     this.nodeVisibility.clear()
     this.storeyVisibility.clear()
     this.overrides.clear()

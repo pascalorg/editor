@@ -1241,6 +1241,8 @@ export type NodeDefinition<S extends ZodObject<any>> = {
   }
   /** Engine-owned rendering: pure buffer builder and a host-side dependency resolver. */
   compiledGeometry?: {
+    /** Builds closed slices from PlainGeometryInput.band in result coordinates. */
+    supportsBand?: boolean
     createWorker?: () => import('../document/worker').DocumentWorkerPort
     build: (input: PlainGeometryInput<z.infer<S>>) => PlainGeometryResult
     dependencies: (node: z.infer<S>, ctx: GeometryContext) => JsonValue
@@ -1299,7 +1301,10 @@ export type NodeDefinition<S extends ZodObject<any>> = {
    * is the live-merged scene snapshot; `siblings` is every node of this kind
    * in the level, also live-merged.
    */
+  /** Additional annotation roles whose level-wide inputs must invalidate plan entries. */
+  floorplanLevelDataAnnotations?: readonly import('../lib/floorplan/context').FloorplanAnnotationRole[]
   computeFloorplanLevelData?: (args: {
+    levelId?: string
     siblings: ReadonlyArray<z.infer<S>>
     nodes: Record<string, AnyNode>
   }) => unknown

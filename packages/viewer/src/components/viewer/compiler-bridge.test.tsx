@@ -113,6 +113,13 @@ test('zero-part roots keep registration, events, outlines, child parent lookup a
                       },
                     ],
               materialSlots: [{ slotId: 'body', materialRef: '#ffffff' }],
+              bounds:
+                node.shapeSource.kind === 'none'
+                  ? [0, 0, 0, 0, 0, 0]
+                  : [-0.5, -0.5, -0.5, 0.5, 0.5, 0.5],
+              geometryHash: node.shapeSource.kind,
+              detail: 'high',
+              depsVersion: '1',
             }),
           },
         },

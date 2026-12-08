@@ -93,6 +93,7 @@ export const columnRenderDefinition: NodeRenderDefinition<typeof ColumnNode> & {
       kind: 'parametric',
       module: () => import('./renderer'),
     },
+    floorplanLevelDataAnnotations: ['structural-grid'],
     computeFloorplanLevelData: computeColumnFloorplanLevelData,
     floorplan: buildColumnFloorplan,
     presentation: {

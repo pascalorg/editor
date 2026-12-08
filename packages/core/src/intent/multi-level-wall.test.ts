@@ -175,7 +175,7 @@ test('wall v11 upgrade is identity, never infers a binding; target deletion free
   const upgraded = upgradeFamilies(source)
   expect(upgraded.nodes).toEqual(source.nodes)
   expect((upgraded.nodes[walls[0]!.id] as WallNode).top).toBeUndefined()
-  expect(upgraded.familyVersions?.wall).toBe(11)
+  expect(upgraded.familyVersions?.wall).toBe(12)
   doc.transact(local, (tx) => tx.deleteNode(levels[2]!.id))
   const frozen = doc.get(walls[1]!.id) as WallNode
   expect(frozen.top).toBeUndefined()
@@ -388,7 +388,7 @@ test('pre-baseline wall loads run legacy graph repair before the identity upgrad
   expect(scene.nodes[wall.id]).toBeDefined()
   expect((scene.nodes[level.id] as LevelNode).children).toContain(wall.id)
   expect((scene.nodes[wall.id] as WallNode).top).toBeUndefined()
-  expect(scene.familyVersions?.wall).toBe(11)
+  expect(scene.familyVersions?.wall).toBe(12)
 })
 
 test('top-only edits re-detect exactly the levels that gain or lose a boundary', () => {

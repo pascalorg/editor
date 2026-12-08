@@ -80,8 +80,7 @@ const SORTED_ID_LISTS = ['boundaryWallIds', 'boundarySeparatorIds', 'zoneIds', '
 export function remapElementReferences(node: AnyNode, ids: ReadonlyMap<string, string>): void {
   const remap = <T extends string>(id: T): T => (ids.get(id) ?? id) as T
   for (const { binding } of bindingEntries(node)) binding.target = remap(binding.target)
-  if (node.type === 'structural-grid' && node.showOnLevels)
-    node.showOnLevels = node.showOnLevels.map(remap)
+  if ('showOnLevels' in node && node.showOnLevels) node.showOnLevels = node.showOnLevels.map(remap)
   if (isElementNode(node)) {
     if (node.typeId) node.typeId = remap(node.typeId)
     if (node.containedIn) node.containedIn = remap(node.containedIn)

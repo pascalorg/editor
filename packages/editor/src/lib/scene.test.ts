@@ -123,9 +123,9 @@ test('synchronous and chunked editor loads retain quarantine through the real st
   await applySceneGraphToEditorChunked(JSON.stringify(source))
   expect(getSavedSceneDocument().quarantine).toEqual(quarantine)
   expect(getSavedSceneDocument().familyVersions).toEqual({
-    element: 4,
+    element: 5,
     'element-type': 3,
-    wall: 11,
+    wall: 12,
     column: 2,
     'structural-grid': 2,
   })

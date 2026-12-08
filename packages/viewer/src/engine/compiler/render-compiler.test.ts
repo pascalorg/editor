@@ -1179,3 +1179,27 @@ test('in-place side and visibility edits compare against the last drawn material
     mutable.dispose()
   }
 })
+
+test('solo slices retain hidden storey visibility and picking after stacked pruning', () => {
+  const c = compiler()
+  const lower = { ...entry(0), key: 'element_table#slice:level_a', storeyId: 'level_a' }
+  const upper = {
+    ...entry(0),
+    key: 'element_table#slice:level_b',
+    storeyId: 'level_b',
+    matrix: new Matrix4().makeTranslation(0, 3, 0),
+  }
+  const ray = new Raycaster(new Vector3(0, 3, 5), new Vector3(0, 0, -1))
+  c.apply({ revision, upsert: [lower, upper] })
+  c.setVisibility('storey', 'level_b', { visible: false })
+  expect(c.pick(ray)).toHaveLength(0)
+  c.apply({ revision, remove: [lower.key, upper.key], upsert: [entry(0)] })
+  expect(c.storeys.has('level_b')).toBe(false)
+  c.apply({ revision, remove: [entry(0).key], upsert: [lower, upper] })
+  c.setVisibility('storey', 'level_b', { visible: false })
+  expect(c.storeys.get('level_b')!.visible).toBe(false)
+  expect(c.pick(ray)).toHaveLength(0)
+  c.setVisibility('storey', 'level_b', { visible: true })
+  expect(c.pick(ray).length).toBeGreaterThan(0)
+  c.clear()
+})

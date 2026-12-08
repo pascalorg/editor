@@ -150,9 +150,9 @@ test('version 2 upgrades preserve identities, root order and shape migration; cu
   expect(upgraded.nodes.element_column).toMatchObject({ type: 'element', bimClass: 'column' })
   expect(upgraded.rootNodeIds).toEqual(source.rootNodeIds)
   expect(upgraded.familyVersions).toEqual({
-    element: 4,
+    element: 5,
     'element-type': 3,
-    wall: 11,
+    wall: 12,
     column: 2,
     'structural-grid': 2,
   })
@@ -173,9 +173,9 @@ test('class-only documents validate references and newly authored saves carry th
   ).toThrow('Missing element type')
   const saved = doc.snapshot()
   expect(saved.familyVersions).toEqual({
-    element: 4,
+    element: 5,
     'element-type': 3,
-    wall: 11,
+    wall: 12,
     column: 2,
     'structural-grid': 2,
   })

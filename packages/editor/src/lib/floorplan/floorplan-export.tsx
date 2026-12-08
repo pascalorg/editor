@@ -11,6 +11,8 @@ import {
   type FloorplanPoint,
   type FloorplanSchedule,
   type FloorplanWallDimensionFaces,
+  floorplanLevelContext,
+  floorplanLevelNodes,
   getLevelDisplayName,
   isNodeKindEnabled,
   type LiveNodeOverrides,
@@ -315,18 +317,13 @@ export function collectFloorplanSchedules(
   { drafting = false }: { drafting?: boolean } = {},
 ): FloorplanSchedule[] {
   const siblingsByType = new Map<string, AnyNode[]>()
-  const visit = (id: AnyNodeId) => {
-    const node = nodes[id]
-    if (!node) return
+  for (const node of floorplanLevelNodes(nodes, levelId)) {
     if (node.visible !== false) {
       const siblings = siblingsByType.get(node.type)
       if (siblings) siblings.push(node)
       else siblingsByType.set(node.type, [node])
     }
-    const children = (node as { children?: AnyNodeId[] }).children
-    if (Array.isArray(children)) for (const childId of children) visit(childId)
   }
-  visit(levelId)
 
   const schedules: FloorplanSchedule[] = []
   for (const [kind, definition] of nodeRegistry.kindEntries()) {
@@ -808,10 +805,8 @@ export function collectFloorplanGeometry(
       const drawingNode = resolveNodeForDrawingType(node, nodes, drawingType)
       if (drawingNode) entries.push({ id, node: drawingNode })
     }
-    const childIds = (node as { children?: AnyNodeId[] }).children
-    if (Array.isArray(childIds)) for (const cid of childIds) visit(cid)
   }
-  visit(levelId)
+  for (const node of floorplanLevelNodes(nodes, levelId)) visit(node.id)
 
   const activeLevelNode = nodes[levelId]
   const collectedIds = new Set(entries.map((entry) => entry.id))
@@ -910,6 +905,7 @@ export function collectFloorplanGeometry(
       noLiveOverrides,
       levelNodeIdsByType,
       levelDataCache,
+      levelId,
     )
     const baseContext = buildContext(
       node,
@@ -932,7 +928,7 @@ export function collectFloorplanGeometry(
       : parentOverride
         ? { ...baseContext, parent: parentOverride }
         : baseContext
-    const builtGeometry = builder(node, ctx)
+    const builtGeometry = builder(node, floorplanLevelContext(ctx, node, nodes, levelId))
     if (!builtGeometry) continue
     const geometry = context
       ? {

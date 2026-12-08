@@ -14,6 +14,7 @@ import {
   useLiveNodeOverrides,
   useLiveTransforms,
   useScene,
+  verticalLevelIndexes,
 } from '@pascal-app/core'
 import {
   DocumentWorkerPool,
@@ -25,12 +26,17 @@ import {
 import { geometryBufferHash, type JsonValue } from '@pascal-app/core/geometry'
 import type { EventHandlers, ThreeEvent } from '@react-three/fiber'
 import { useLayoutEffect, useMemo } from 'react'
-import { Matrix4 } from 'three'
+import { Matrix4, Vector3 } from 'three'
 import type { ViewerEngine } from '../../engine'
 import type { CompilerPrimitive } from '../../engine/compiler/types'
 import { createNodeEventHandlers } from '../../hooks/use-node-events'
 import { compileAssetPrimitives, compiledAssetMatrix } from '../../lib/compiled-asset'
 import { registerCompiledFrameSync } from '../../lib/compiled-frame-sync'
+import {
+  compiledLevelSlices,
+  hostedSliceStorey,
+  sliceCompiledPrimitives,
+} from '../../lib/compiled-level-slices'
 import { provideCompilerCensus } from '../../lib/compiler-census'
 import {
   connectGeometryWorkers,
@@ -355,28 +361,49 @@ export function CompilerBridge({ engine }: { engine: ViewerEngine }) {
           parent: node.parentId ? (document.get(node.parentId as AnyNodeId) ?? null) : null,
           hosted: (id) => document.byHost(id),
         })
-        const build = () =>
+        const world = nodeMatrix(stored, true)
+        const slices = compiledLevelSlices(node, document.view().nodes, useViewer.getState())
+        const nativeBands =
+          definition.supportsBand &&
+          slices.length > 0 &&
+          Math.abs(world.elements[1]!) < 1e-9 &&
+          Math.abs(world.elements[9]!) < 1e-9 &&
+          world.elements[5]! > 0
+        const build = (band?: readonly [number, number]) =>
           definition.build({
             node,
             deps,
+            band,
             // i18n-ignore: Geometry detail is a builder enum, not UI text.
             detail: 'high',
             depsVersion: String(document.revision().sequence),
           })
-        const finish = (result: ReturnType<typeof build>) => {
+        const finish = (
+          result: ReturnType<typeof build>,
+          nativeSlice?: (typeof slices)[number],
+        ) => {
           let nodeVisible = node.visible !== false
           let visibleParent = node.parentId
           while (visibleParent) {
             const parent = document.get(visibleParent as AnyNodeId)
             if (!parent) break
-            if (getEffectiveNode(parent).visible === false) nodeVisible = false
+            if (parent.type !== 'level' && getEffectiveNode(parent).visible === false)
+              nodeVisible = false
             visibleParent = parent.parentId
           }
           const state = useViewer.getState()
           const slots = new Map(result.materialSlots.map((slot) => [slot.slotId, slot]))
-          const world = nodeMatrix(stored, true)
           builtFrames.set(node.id, world.clone())
-          const storeyId = findLevelAncestorId(node.id, document.view().nodes) ?? ''
+          const baseStoreyId = findLevelAncestorId(node.id, document.view().nodes) ?? ''
+          const centre = new Vector3(
+            (result.bounds[0] + result.bounds[3]) / 2,
+            (result.bounds[1] + result.bounds[4]) / 2,
+            (result.bounds[2] + result.bounds[5]) / 2,
+          ).applyMatrix4(world)
+          const storeyId =
+            nativeSlice?.levelId ??
+            hostedSliceStorey(node, document.view().nodes, state, centre.y) ??
+            baseStoreyId
           const primitives: CompilerPrimitive[] = []
           for (const [partIndex, part] of result.parts.entries()) {
             const material = materialForGeometrySlot(slots.get(part.materialSlot)!, part.side, {
@@ -396,7 +423,7 @@ export function CompilerBridge({ engine }: { engine: ViewerEngine }) {
               if (part.localMatrix) matrix.multiply(new Matrix4().fromArray(part.localMatrix))
               matrix.premultiply(world)
               primitives.push({
-                key: `${address}\0${part.geometryMetadata?.sourcePartId ?? part.partId}\0${part.materialSlot}\0${part.partId}\0${partIndex}`,
+                key: `${address}${nativeSlice ? `#slice:${nativeSlice.levelId}` : ''}\0${part.geometryMetadata?.sourcePartId ?? part.partId}\0${part.materialSlot}\0${part.partId}\0${partIndex}`,
                 address,
                 nodeId: node.id,
                 parentId: node.parentId,
@@ -404,6 +431,7 @@ export function CompilerBridge({ engine }: { engine: ViewerEngine }) {
                 nodeVisible,
                 frame: world,
                 storeyId,
+                baseStoreyId: nativeSlice ? baseStoreyId : undefined,
                 part: { ...part, visible: nodeVisible && part.visible !== false },
                 geometryHash: hash,
                 material,
@@ -424,7 +452,29 @@ export function CompilerBridge({ engine }: { engine: ViewerEngine }) {
             ancestor = document.get(ancestor as AnyNodeId)?.parentId ?? null
           }
           if (isElementNode(node) && node.hostedBy) dependencies.add(node.hostedBy.hostId)
-          return { primitives, dependencies: [...dependencies] }
+          const membership = verticalLevelIndexes(document.view().nodes).members.get(node.id)
+          for (const id of membership?.crossed ?? []) dependencies.add(id)
+          return {
+            primitives: nativeSlice
+              ? primitives
+              : sliceCompiledPrimitives(primitives, result, slices),
+            dependencies: [...dependencies],
+          }
+        }
+        if (nativeBands) {
+          const builds = slices.map((slice) =>
+            finish(
+              build([
+                (slice.band[0] - world.elements[13]!) / world.elements[5]!,
+                (slice.band[1] - world.elements[13]!) / world.elements[5]!,
+              ]),
+              slice,
+            ),
+          )
+          return {
+            primitives: builds.flatMap((built) => built.primitives),
+            dependencies: [...new Set(builds.flatMap((built) => built.dependencies))],
+          }
         }
         if (!definition.createWorker || typeof Worker === 'undefined') return finish(build())
         // The pool starts on first use; until it answers, a job would only wait for start-up.
@@ -532,8 +582,35 @@ export function CompilerBridge({ engine }: { engine: ViewerEngine }) {
       engine.documentCompiler?.invalidateAll()
       engine.requestFrame('compiler')
     }
+    const invalidateCrossings = () => {
+      const ids = new Set(
+        [...verticalLevelIndexes(document.view().nodes).crossedLevels.values()].flatMap(
+          (members) => [...members],
+        ),
+      )
+      const visit = (id: string) => {
+        engine.documentCompiler?.invalidateNode(id as AnyNodeId)
+        for (const child of [
+          ...document.byParent(id as AnyNodeId),
+          ...document.byHost(id as AnyNodeId),
+        ]) {
+          if (ids.has(child.id)) continue
+          ids.add(child.id)
+          visit(child.id)
+        }
+      }
+      for (const id of ids) if (isElementNode(document.get(id as AnyNodeId))) visit(id)
+      engine.requestFrame('compiler-levels')
+    }
     const registry = onRegistryChange(invalidate)
     const appearance = useViewer.subscribe((state, previous) => {
+      if (
+        state.levelMode !== previous.levelMode ||
+        state.hideLevelsAboveSelection !== previous.hideLevelsAboveSelection ||
+        state.selection.levelId !== previous.selection.levelId ||
+        state.levelsRevealing !== previous.levelsRevealing
+      )
+        invalidateCrossings()
       if (
         state.shading !== previous.shading ||
         state.textures !== previous.textures ||

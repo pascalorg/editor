@@ -623,9 +623,9 @@ for (const serialized of [false, true]) {
     expect(writes[0]!.keepalive).toBe(true)
     expect(writes[0]!.scene.quarantine).toEqual(quarantine)
     expect(writes[0]!.scene.familyVersions).toEqual({
-      element: 4,
+      element: 5,
       'element-type': 3,
-      wall: 11,
+      wall: 12,
       column: 2,
       'structural-grid': 2,
     })

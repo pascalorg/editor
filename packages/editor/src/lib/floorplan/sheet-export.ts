@@ -32,6 +32,8 @@ import type {
 } from '@pascal-app/core'
 import {
   type FloorplanMetricNotation,
+  floorplanLevelContext,
+  floorplanLevelNodes,
   nodeRegistry,
   resolveBuildingForLevel,
 } from '@pascal-app/core'
@@ -129,10 +131,8 @@ export function collectSheetGeometry(options: SheetGeometryOptions): SheetGeomet
       const drawingNode = resolveNodeForDrawingType(node, nodes, drawingType)
       if (drawingNode) entries.push({ id, node: drawingNode })
     }
-    const childIds = (node as { children?: AnyNodeId[] }).children
-    if (Array.isArray(childIds)) for (const cid of childIds) visit(cid)
   }
-  visit(levelId)
+  for (const node of floorplanLevelNodes(nodes, levelId)) visit(node.id)
 
   const activeLevelNode = nodes[levelId]
   if (activeLevelNode) {
@@ -176,6 +176,7 @@ export function collectSheetGeometry(options: SheetGeometryOptions): SheetGeomet
       noLiveOverrides,
       levelNodeIdsByType,
       levelDataCache,
+      levelId,
     )
     const viewState = {
       ...resolveFloorplanExportViewState(
@@ -193,7 +194,7 @@ export function collectSheetGeometry(options: SheetGeometryOptions): SheetGeomet
     }
     const baseContext = buildContext(node, nodes, viewState, levelData)
     const ctx = parentOverride ? { ...baseContext, parent: parentOverride } : baseContext
-    const geometry = builder(node, ctx)
+    const geometry = builder(node, floorplanLevelContext(ctx, node, nodes, levelId))
     if (!geometry) continue
     const visible = filterFloorplanAnnotationGeometry(geometry, annotationVisibility)
     if (!visible) continue
