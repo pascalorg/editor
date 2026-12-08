@@ -1,7 +1,9 @@
 import { refuse } from '../agent-tools/refusal'
+import { positionCopiedNode } from '../intent/copy'
 import { cloneNodesInto, collectSubtree } from '../registry/subtree'
 import type { AnyNode, AnyNodeId } from '../schema'
 import { generateId } from '../schema/base'
+import { isElementNode } from '../schema/element-classes'
 import { isDerivedNode } from '../store/derived-node-guard'
 import { achievedChanges } from './achieved'
 import { planNodeMove } from './move-plan'
@@ -185,11 +187,29 @@ export const duplicateNode: AgentOperation<DuplicateNodeInput> = (nodes, input) 
   if (offset[0] || offset[1]) {
     const withClones: Record<string, AnyNode> = { ...nodes }
     for (const node of clonedAll) withClones[node.id] = node
+    const placements: { node: AnyNode; position: [number, number, number] }[] = []
     for (const copy of copies) {
       const clone = withClones[copy.copyId] as AnyNode
+      if (isElementNode(clone)) {
+        placements.push({
+          node: clone,
+          position: [
+            clone.position[0] + offset[0]!,
+            clone.position[1],
+            clone.position[2] + offset[1]!,
+          ],
+        })
+        continue
+      }
       const plan = planNodeMove(withClones, clone, { by: offset }, { checkOverlap: false })
-      Object.assign(clone, plan.data)
+      if ('position' in plan.data && plan.data.position) {
+        const { position, ...data } = plan.data
+        Object.assign(clone, data)
+        placements.push({ node: clone, position })
+      } else Object.assign(clone, plan.data)
     }
+    for (const { node, position } of placements)
+      positionCopiedNode(node, position, (id) => withClones[id])
   }
 
   const changes: SceneChanges = {

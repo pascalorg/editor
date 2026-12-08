@@ -288,6 +288,46 @@ describe('intent resolver', () => {
     const whole = cloneSceneGraph(source)
     expect(JSON.stringify(whole)).not.toContain('"target":"level_b"')
   })
+  for (const twoAxes of [false, true])
+    test(`positioned clones preserve ${twoAxes ? 'two-axis' : 'one-axis'} intent and vertical displacement`, () => {
+      const { doc, node, a, x, z } = fixture()
+      doc.transact(local, (tx) =>
+        tx.updateNode(node.id, {
+          base: { target: a.id, offset: 1 },
+          planBinding: twoAxes
+            ? { primary: { target: x.id, offset: 3 }, secondary: { target: z.id, offset: -2 } }
+            : one(x.id),
+        }),
+      )
+      const source = structuredClone(element(doc))
+      const cloned = cloneNodesInto(
+        [element(doc)],
+        { rootId: node.id, parentId: a.id, position: [6, 1.5, 1] },
+        (id) => doc.get(id),
+      )
+      doc.transact(local, (tx) => tx.createNodes(cloned.nodes.map((node) => ({ node }))))
+      const copy = element(doc, cloned.rootId)
+      expect(copy.position).toEqual([6, 1.5, 1])
+      expect(copy.base?.offset).toBe(1.5)
+      expect(copy.planBinding?.primary).toMatchObject({ target: x.id, offset: 1 })
+      if (twoAxes) expect(copy.planBinding?.secondary).toMatchObject({ target: z.id, offset: -6 })
+      else expect(copy.planBinding?.along).toBe(6)
+      expect(element(doc)).toEqual(source)
+      doc.transact(local, (tx) => tx.updateNode(x.id, { start: [0, 4], end: [10, 4] }))
+      expect(element(doc, cloned.rootId).position).toEqual([6, 1.5, 5])
+
+      const other = BuildingNode.parse({ id: 'building_positioned' })
+      doc.transact(local, (tx) => tx.createNode(other))
+      const frozen = cloneNodesInto(
+        [element(doc)],
+        { rootId: node.id, parentId: other.id, position: [8, 2, -1] },
+        (id) => doc.get(id),
+      )
+      doc.transact(local, (tx) => tx.createNodes(frozen.nodes.map((node) => ({ node }))))
+      expect(element(doc, frozen.rootId).position).toEqual([8, 2, -1])
+      expect(element(doc, frozen.rootId).planBinding).toBeUndefined()
+      expect(element(doc, frozen.rootId).base).toBeUndefined()
+    })
   test('derived masks distinguish base + plan transitions and preserve authored projections', () => {
     const { doc, node, a, x } = fixture()
     doc.transact(local, (tx) =>

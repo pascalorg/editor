@@ -11,6 +11,7 @@ import {
   getEffectiveNode,
   getSceneHistoryPauseDepth,
   getSurfaceProvider,
+  isElementNode,
   nodeRegistry,
   resolveSurfacePlacement,
   runSceneHistoryDraftWrite,
@@ -174,10 +175,16 @@ export function createFreshPlacementSubtree(
       ? (prepared.parentId ?? undefined)
       : parentIdOf(root)
   const cloned = cloneNodesInto(
-    [root, ...descendants],
+    [
+      isElementNode(subtree.root) && isElementNode(root)
+        ? { ...root, position: subtree.root.position }
+        : root,
+      ...descendants,
+    ],
     {
       rootId,
       parentId,
+      position: 'position' in root ? root.position : undefined,
     },
     (id) => scene.nodes[id],
   )
@@ -312,8 +319,13 @@ export function commitFreshPlacementSubtree(
   )
   const parentId = parentIdOf(root)
   const cloned = cloneNodesInto(
-    [root, ...descendants],
-    { rootId, parentId },
+    [
+      isElementNode(subtree.root) && isElementNode(root)
+        ? { ...root, position: subtree.root.position }
+        : root,
+      ...descendants,
+    ],
+    { rootId, parentId, position: 'position' in root ? root.position : undefined },
     (id) => scene.nodes[id],
   )
   cloned.nodes = cloned.nodes.map((node) => remapNodeReferences(node, cloned.idMap))

@@ -1,8 +1,47 @@
 import { isElementNode } from '../schema/element-classes'
 import type { AnyNode } from '../schema/types'
 import { bindingEntries } from './bindings'
+import { axisAlong, axisDatum, axisOffset, MIN_AXIS_SINE } from './datums'
 import type { IntentGet } from './derived'
 import { ancestorOfKind, freezeBindings } from './resolver'
+
+/** Place an owned copy through its authored bindings so resolution preserves the move. */
+export function positionCopiedNode(
+  node: AnyNode,
+  position: readonly [number, number, number],
+  get: IntentGet,
+): void {
+  if (node.type === 'element-type') return
+  if (isElementNode(node)) {
+    if (node.base)
+      node.base = { ...node.base, offset: node.base.offset + position[1] - node.position[1] }
+    const plan = node.planBinding
+    if (plan) {
+      try {
+        const primary = axisDatum(get(plan.primary.target))
+        const secondary = plan.secondary ? axisDatum(get(plan.secondary.target)) : undefined
+        if (
+          secondary &&
+          Math.abs(primary.n[0] * secondary.n[1] - primary.n[1] * secondary.n[0]) < MIN_AXIS_SINE
+        ) {
+          delete node.planBinding
+        } else {
+          // Project against the destination axes: a copied axis may itself have moved.
+          node.planBinding = {
+            primary: { ...plan.primary, offset: axisOffset(primary, position) },
+            ...(secondary && plan.secondary
+              ? { secondary: { ...plan.secondary, offset: axisOffset(secondary, position) } }
+              : { along: axisAlong(primary, position) }),
+          }
+        }
+      } catch {
+        // An unavailable or degenerate datum cannot express the requested placement.
+        delete node.planBinding
+      }
+    }
+  }
+  ;(node as AnyNode & { position: [number, number, number] }).position = [...position]
+}
 
 /** Mutates an owned copy only. A missing building never proves that an external target is local. */
 export function remapCopiedBindings(

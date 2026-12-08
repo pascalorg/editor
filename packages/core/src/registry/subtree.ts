@@ -1,5 +1,5 @@
 import { EXISTING_REFERENCES, METADATA_REFERENCES } from '../contracts/reference-inventory'
-import { remapCopiedBindings } from '../intent/copy'
+import { positionCopiedNode, remapCopiedBindings } from '../intent/copy'
 import { ancestorOfKind } from '../intent/resolver'
 import {
   remapConstructionDimensionReferences,
@@ -229,13 +229,6 @@ export function cloneNodesInto(
       cloned = remapConstructionDimensionReferences(cloned, idMap)
     }
     if (original.id === opts.rootId) {
-      if (opts.position && cloned.type !== 'element-type') {
-        ;(cloned as { position: [number, number, number] }).position = [
-          opts.position[0],
-          opts.position[1],
-          opts.position[2],
-        ]
-      }
       root = cloned
     } else {
       out.push(cloned)
@@ -269,6 +262,7 @@ export function cloneNodesInto(
   const get = (id: string) => copyMap.get(id) ?? getDestination?.(originals.get(id) ?? id)
   const destinationBuilding = ancestorOfKind(get, root, 'building') ?? null
   for (const node of copies) remapCopiedBindings(node, idMap, destinationBuilding, get)
+  if (opts.position) positionCopiedNode(root, opts.position, get)
   return { rootId: rootFreshId, nodes: copies, idMap }
 }
 

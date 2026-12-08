@@ -615,6 +615,59 @@ for (const caller of ['movement', 'fresh', 'commit', 'clipboard'] as const)
     })
   }
 
+for (const caller of ['fresh', 'commit'] as const)
+  for (const twoAxes of [false, true])
+    test(`${caller} placement displaces a bound copy (twoAxes=${twoAxes})`, () => {
+      const building = BuildingNode.parse({ id: 'building_placement' })
+      const level = LevelNode.parse({ id: 'level_placement', parentId: building.id })
+      const x = StructuralGridNode.parse({
+        id: 'structural-grid_x',
+        parentId: level.id,
+        start: [0, 0],
+        end: [10, 0],
+      })
+      const z = StructuralGridNode.parse({
+        id: 'structural-grid_z',
+        parentId: level.id,
+        start: [0, 0],
+        end: [0, 10],
+      })
+      const node = ElementNode.parse({
+        id: 'element_placement',
+        bimClass: 'building-element-proxy',
+        parentId: level.id,
+        containedIn: level.id,
+        shapeSource: { kind: 'none' },
+        base: { target: level.id, offset: 1 },
+        planBinding: {
+          primary: { target: x.id, offset: 3 },
+          ...(twoAxes ? { secondary: { target: z.id, offset: -2 } } : { along: 2 }),
+        },
+      })
+      useScene
+        .getState()
+        .setScene(
+          Object.fromEntries([building, level, x, z, node].map((entry) => [entry.id, entry])),
+          [building.id],
+        )
+      const source = structuredClone(useScene.getState().nodes[node.id])
+      const position: [number, number, number] = [6, 2.5, 1]
+      const id =
+        caller === 'fresh'
+          ? createFreshPlacementSubtree(node.id, { position })
+          : commitFreshPlacementSubtree(createFreshPlacementSubtree(node.id)!, { position })
+      expect(id).toBeTruthy()
+      const copy = useScene.getState().nodes[id!] as ElementNode
+      expect(copy.position).toEqual(position)
+      expect(copy.base?.offset).toBe(2.5)
+      expect(copy.planBinding?.primary).toMatchObject({ target: x.id, offset: 1 })
+      if (twoAxes) expect(copy.planBinding?.secondary).toMatchObject({ target: z.id, offset: -6 })
+      else expect(copy.planBinding?.along).toBe(6)
+      expect(useScene.getState().nodes[node.id]).toEqual(source)
+      useScene.getState().updateNode(x.id, { start: [0, 4], end: [10, 4] })
+      expect((useScene.getState().nodes[id!] as ElementNode).position).toEqual([6, 2.5, 5])
+    })
+
 for (const caller of ['copy', 'paste', 'duplicate'] as const)
   test(`${caller} onto another level rebinds the base and keeps same-building targets`, () => {
     if (!nodeRegistry.has('element'))

@@ -7,6 +7,7 @@ import {
   moveNodeTool,
 } from '../agent-tools'
 import { isAgentRefusal } from '../agent-tools/refusal'
+import { SceneDocument } from '../document/scene-document'
 import { cloneNodesInto, collectSubtree } from '../registry/subtree'
 import {
   type AnyNode,
@@ -286,6 +287,62 @@ describe('move_node', () => {
 })
 
 describe('duplicate_node', () => {
+  for (const twoAxes of [false, true])
+    test(`an offset copy retains its ${twoAxes ? 'two-axis' : 'one-axis'} binding after insertion`, () => {
+      const building = BuildingNode.parse({ id: 'building_bound' })
+      const level = LevelNode.parse({ id: 'level_bound', parentId: building.id })
+      const a = StructuralGridNode.parse({
+        id: 'structural-grid_a',
+        parentId: level.id,
+        start: [1, 2],
+        end: [4, 6],
+      })
+      const b = StructuralGridNode.parse({
+        id: 'structural-grid_b',
+        parentId: level.id,
+        start: [-2, 1],
+        end: [3, 1],
+      })
+      const source = ElementNode.parse({
+        id: 'element_bound',
+        bimClass: 'building-element-proxy',
+        parentId: level.id,
+        containedIn: level.id,
+        shapeSource: { kind: 'none' },
+        base: { target: level.id, offset: 1 },
+        planBinding: {
+          primary: { target: a.id, offset: 2 },
+          ...(twoAxes ? { secondary: { target: b.id, offset: 3 } } : { along: 3 }),
+        },
+      })
+      const doc = new SceneDocument()
+      const local = { origin: 'local', history: 'record' } as const
+      doc.transact(local, (tx) =>
+        tx.createNodes([building, level, a, b, source].map((node) => ({ node }))),
+      )
+      const before = structuredClone(doc.get(source.id) as ElementNode)
+      const { changes } = duplicateNode(
+        doc.snapshot().nodes,
+        { ids: [source.id], offset: [4, -2] },
+        context,
+      )
+      const copyId = changes!.create![0]!.node.id
+      doc.transact(local, (tx) => tx.createNodes(changes!.create!))
+      const copy = doc.get(copyId) as ElementNode
+      expect(copy.position[0]).toBeCloseTo(before.position[0] + 4)
+      expect(copy.position[2]).toBeCloseTo(before.position[2] - 2)
+      expect(copy.position[1]).toBe(1)
+      expect(copy.planBinding?.primary.target).toBe(a.id)
+      expect(copy.planBinding?.primary.offset).toBeCloseTo(-2.4)
+      if (twoAxes) {
+        expect(copy.planBinding?.secondary?.target).toBe(b.id)
+        expect(copy.planBinding?.secondary?.offset).toBeCloseTo(1)
+      } else expect(copy.planBinding?.along).toBeCloseTo(3.8)
+      expect(doc.get(source.id)).toEqual(before)
+      doc.transact(local, (tx) => tx.updateNode(a.id, { start: [3, 2], end: [6, 6] }))
+      expect((doc.get(copyId) as ElementNode).position).not.toEqual(copy.position)
+    })
+
   test('is registered once, under the shared contract', () => {
     expect(AGENT_OPERATIONS.duplicate_node).toBe(duplicateNode)
     expect(duplicateNodeTool.name).toBe('duplicate_node')
