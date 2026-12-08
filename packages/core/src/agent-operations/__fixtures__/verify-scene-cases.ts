@@ -81,8 +81,30 @@ export function room(levelId: string, tag: string): AnyNode[] {
     ...walls,
     door,
     ZoneNode.parse({ id: `zone_${tag}`, parentId: levelId, name: 'Living', polygon: ROOM }),
-    SlabNode.parse({ id: `slab_${tag}`, parentId: levelId, polygon: ROOM }),
+    SlabNode.parse({
+      id: `slab_${tag}`,
+      parentId: levelId,
+      polygon: ROOM,
+      slots: { surface: 'library:concrete-plate' },
+    }),
     CeilingNode.parse({ id: `ceiling_${tag}`, parentId: levelId, polygon: ROOM }),
+    ItemNode.parse({
+      id: `item_light_${tag}`,
+      parentId: levelId,
+      name: 'Ceiling light',
+      position: [2, 2.45, 1.5],
+      asset: {
+        id: 'ceiling-light',
+        name: 'Ceiling light',
+        category: 'lighting',
+        thumbnail: '/items/ceiling-light/thumbnail.webp',
+        src: '/items/ceiling-light/model.glb',
+        dimensions: [0.3, 0.08, 0.3],
+        interactive: {
+          effects: [{ kind: 'light', color: '#ffe6c4', intensityRange: [0, 40], distance: 6 }],
+        },
+      },
+    }),
   ]
 }
 

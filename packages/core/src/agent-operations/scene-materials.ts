@@ -1,7 +1,12 @@
 import { refuse } from '../agent-tools/refusal'
 import { parseMaterialRef, toSceneMaterialRef } from '../material-library'
 import type { CompiledGeometryScript } from '../schema'
-import { MaterialSchema } from '../schema/material'
+import {
+  type MaterialPresetPayload,
+  type MaterialProperties,
+  MaterialSchema,
+  resolveMaterial,
+} from '../schema/material'
 import {
   generateSceneMaterialId,
   type SceneMaterial,
@@ -90,6 +95,75 @@ export function exactColorMaterial(
     surface.roughness === MATTE.roughness && surface.metalness === MATTE.metalness
       ? color
       : `${color}, roughness ${+surface.roughness.toFixed(2)}, metalness ${+surface.metalness.toFixed(2)}`,
+  )
+}
+
+function mapSide(side: number | undefined): MaterialProperties['side'] {
+  if (side === 1) return 'back'
+  if (side === 2) return 'double'
+  return 'front'
+}
+
+/**
+ * Derives a deduplicated scene material from a textured library preset, overriding
+ * `properties.color` with `tint` while keeping every PBR map and scalar intact.
+ */
+export function tintedLibraryMaterial(
+  materials: Readonly<Record<SceneMaterialId, SceneMaterial>> | undefined,
+  tint: string,
+  preset: MaterialPresetPayload,
+  name: string,
+) {
+  const { maps, mapProperties } = preset
+  if (!maps.albedoMap) return null
+  return resolveInlinePaintMaterial(
+    materials,
+    {
+      preset: 'custom',
+      properties: {
+        color: tint.toLowerCase(),
+        roughness: mapProperties.roughness,
+        metalness: mapProperties.metalness,
+        opacity: mapProperties.opacity,
+        transparent: mapProperties.transparent,
+        side: mapSide(mapProperties.side),
+      },
+      texture: {
+        url: maps.albedoMap,
+        repeat: [mapProperties.repeatX, mapProperties.repeatY],
+        ...(maps.normalMap
+          ? { normalMap: maps.normalMap, normalScale: mapProperties.normalScaleX }
+          : {}),
+        ...(maps.bumpMap ? { bumpMap: maps.bumpMap, bumpScale: mapProperties.bumpScale } : {}),
+      },
+    },
+    name,
+  )
+}
+
+/**
+ * Derives a deduplicated scene material from an existing textured scene material,
+ * replacing only `properties.color` with `tint` while keeping `texture` intact.
+ */
+export function tintedSceneMaterial(
+  materials: Readonly<Record<SceneMaterialId, SceneMaterial>> | undefined,
+  tint: string,
+  source: SceneMaterial,
+  name: string,
+) {
+  if (!source.material.texture?.url) return null
+  const baseProps = resolveMaterial(source.material)
+  return resolveInlinePaintMaterial(
+    materials,
+    {
+      preset: source.material.preset ?? 'custom',
+      properties: {
+        ...baseProps,
+        color: tint.toLowerCase(),
+      },
+      texture: source.material.texture,
+    },
+    name,
   )
 }
 

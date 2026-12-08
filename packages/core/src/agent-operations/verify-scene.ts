@@ -43,6 +43,7 @@ import { wallResolvedHeight } from './level-reads'
 import { pointInPolygon, polygonContainsPolygon, type Vec2 } from './plan-geometry'
 import type { RoomCheckIssue } from './room-checks'
 import { type RoomFinding, roomFindings } from './room-findings'
+import type { PbrCheckIssue } from './room-pbr-checks'
 import { roomIssueScope } from './room-readings'
 import { withoutDuplicatePockets } from './scene-check-policy'
 import { EMPTY_SESSION } from './scene-checkpoint'
@@ -113,6 +114,7 @@ export type SceneIssue =
   | WallNearlyAlignedIssue
   | UsageIssue
   | RoomCheckIssue
+  | PbrCheckIssue
   | RoomUnreachableIssue
 
 /** What verify_scene was asked: its contract's input, which other modules may extend. */

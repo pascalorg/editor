@@ -43,9 +43,11 @@ import type { AgentOperation, AgentOperationSteps, AgentOperations } from './typ
 import { createUnit, listUnits, setUnitMembers } from './units'
 import { verifyScene, verifySceneSteps } from './verify-scene'
 import { setWallType } from './wall-type'
+import './geometry-perf-checks'
 import './robot-checks'
 import './rock-checks'
 import './room-checks'
+import './room-pbr-checks'
 import './unreachable-rooms-check'
 import './usage-checks'
 
@@ -77,6 +79,7 @@ export * from './duplicate-node'
 export * from './find-by-type'
 export * from './finish-script'
 export * from './furnish-room'
+export * from './geometry-perf-checks'
 export * from './get-node'
 export * from './hedge'
 export * from './hosted-services'
@@ -104,6 +107,12 @@ export * from './rock'
 export * from './roof-writes'
 export { ROOM_CHECK_CODES } from './room-checks'
 export * from './room-floor-script'
+export {
+  PBR_CHECK_CODES,
+  type PbrCheckCode,
+  type PbrCheckIssue,
+  roomPbrCheckIssues,
+} from './room-pbr-checks'
 export { type RoomReading, readRooms } from './room-readings'
 export * from './room-structure'
 export * from './scene-materials'

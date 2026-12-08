@@ -65,6 +65,8 @@ export const GEOMETRY_SCRIPT_LIMITS = {
   /** Triangles drawn: every copy of an InstancedMesh counts. */
   drawnTriangles: 10_000_000,
   materials: 32,
+  meshes: 64,
+  emissiveMeshes: 16,
 } as const
 
 const csg = { ADDITION, Brush, DIFFERENCE, Evaluator, INTERSECTION, SUBTRACTION }
@@ -296,12 +298,13 @@ function expandInstances(root: THREE.Object3D) {
 }
 
 /** The meshes that draw: helpers (cutout, collider), and anything under one, do not. */
-function visibleMeshes(root: THREE.Object3D): THREE.Mesh[] {
+function visibleMeshes(root: THREE.Object3D, skipHidden = false): THREE.Mesh[] {
   const meshes: THREE.Mesh[] = []
   root.traverse((object) => {
     const mesh = object as THREE.Mesh
     if (!mesh.isMesh || isHelper(mesh)) return
-    for (let p: THREE.Object3D | null = mesh; p; p = p.parent) if (isHelper(p)) return
+    for (let p: THREE.Object3D | null = mesh; p; p = p.parent)
+      if (isHelper(p) || (skipHidden && !p.visible)) return
     meshes.push(mesh)
   })
   return meshes
@@ -744,12 +747,21 @@ function bakeBackFaces(root: THREE.Object3D) {
       sided.push(mesh as THREE.Mesh<THREE.BufferGeometry, THREE.Material>)
   })
   for (const mesh of sided) {
-    const back = flipWinding(mesh.geometry)
-    mesh.geometry =
-      mesh.material.side === THREE.BackSide
-        ? back
-        : (BufferGeometryUtils.mergeGeometries([mesh.geometry.toNonIndexed(), back]) ??
-          mesh.geometry)
+    const prev = mesh.geometry
+    const back = flipWinding(prev)
+    if (mesh.material.side === THREE.BackSide) {
+      mesh.geometry = back
+      prev.dispose()
+    } else {
+      const front = prev.toNonIndexed()
+      const merged = BufferGeometryUtils.mergeGeometries([front, back])
+      if (merged) {
+        mesh.geometry = merged
+        prev.dispose()
+      }
+      front.dispose()
+      back.dispose()
+    }
   }
   for (const mesh of sided) mesh.material.side = THREE.FrontSide
 }
@@ -763,9 +775,106 @@ function bakeBackFaces(root: THREE.Object3D) {
 function weldVertices(root: THREE.Object3D) {
   root.traverse((object) => {
     const mesh = object as THREE.Mesh
-    if (mesh.isMesh && !isHelper(mesh) && !mesh.geometry.index)
-      mesh.geometry = BufferGeometryUtils.mergeVertices(mesh.geometry)
+    if (mesh.isMesh && !isHelper(mesh) && !mesh.geometry.index) {
+      const prev = mesh.geometry
+      const welded = BufferGeometryUtils.mergeVertices(prev)
+      if (welded !== prev) {
+        mesh.geometry = welded
+        prev.dispose()
+      }
+    }
   })
+}
+
+function inAnimatedSubtree(
+  mesh: THREE.Object3D,
+  animated: Set<THREE.Object3D>,
+  stop?: THREE.Object3D,
+) {
+  for (let p: THREE.Object3D | null = mesh; p && p !== stop; p = p.parent)
+    if (animated.has(p)) return true
+  return false
+}
+
+function partOwner(mesh: THREE.Mesh, root: THREE.Object3D) {
+  for (let p: THREE.Object3D | null = mesh; p; p = p.parent) {
+    if (conventionId(p.name, 'part:') || p.userData.pascal?.part) return p
+  }
+  return root
+}
+
+/** Compare native PBR state at full precision. A shared texture instance includes its sampler and UV settings. */
+function materialKey(material: THREE.Material): string | undefined {
+  const prototype = Object.getPrototypeOf(material)
+  if (
+    prototype !== THREE.MeshStandardMaterial.prototype &&
+    prototype !== THREE.MeshPhysicalMaterial.prototype
+  )
+    return
+  const fields: Record<string, unknown> = {}
+  for (const [field, value] of Object.entries(material)) {
+    if (field === 'uuid' || field === 'version') continue
+    if (value instanceof THREE.Texture) fields[field] = [value.uuid, value.id]
+    else if (
+      value instanceof THREE.Color ||
+      value instanceof THREE.Vector2 ||
+      value instanceof THREE.Euler
+    )
+      fields[field] = value.toArray()
+    else if (typeof value === 'number') fields[field] = String(value)
+    else if (value === null || typeof value === 'string' || typeof value === 'boolean')
+      fields[field] = value
+    else if (field === 'defines') fields[field] = Object.entries(value)
+    else if (field === 'userData' && Object.keys(value).length === 0) continue
+    else return // Custom callbacks, metadata, or unrecognised render state.
+  }
+  return JSON.stringify([prototype === THREE.MeshPhysicalMaterial.prototype, fields])
+}
+
+function shareStaticMaterials(root: THREE.Object3D, animated: Set<THREE.Object3D>) {
+  const meshes = visibleMeshes(root, true)
+  const moving = new Set<THREE.Material>()
+  for (const mesh of meshes) {
+    if (inAnimatedSubtree(mesh, animated)) {
+      for (const material of [mesh.material].flat()) moving.add(material)
+    }
+  }
+  const owners = new Map<THREE.Object3D, Map<string, THREE.Material>>()
+  const keys = new Map<THREE.Material, string | undefined>()
+  for (const mesh of meshes) {
+    const material = mesh.material
+    if (Array.isArray(material) || moving.has(material)) continue
+    if (!keys.has(material)) keys.set(material, materialKey(material))
+    const key = keys.get(material)
+    if (!key) continue
+    const owner = partOwner(mesh, root)
+    const canonical = owners.get(owner) ?? new Map<string, THREE.Material>()
+    owners.set(owner, canonical)
+    mesh.material = canonical.get(key) ?? material
+    canonical.set(key, mesh.material)
+  }
+}
+
+function geometryStats(root: THREE.Object3D, animated: Set<THREE.Object3D>) {
+  const meshes = visibleMeshes(root, true)
+  const distinct = new Set<THREE.Material>()
+  let emissiveMeshes = 0
+  let transparentMeshes = 0
+  let animatedMeshes = 0
+  for (const mesh of meshes) {
+    const materials = [mesh.material].flat() as THREE.MeshPhysicalMaterial[]
+    for (const material of materials) distinct.add(material)
+    if (materials.some((m) => m.emissive?.getHex() || m.emissiveMap)) emissiveMeshes++
+    if (materials.some((m) => m.transparent || m.transmission > 0)) transparentMeshes++
+    if (inAnimatedSubtree(mesh, animated)) animatedMeshes++
+  }
+  return {
+    meshes: meshes.length,
+    emissiveMeshes,
+    transparentMeshes,
+    animatedMeshes,
+    distinctMaterials: distinct.size,
+  }
 }
 
 /**
@@ -775,34 +884,32 @@ function weldVertices(root: THREE.Object3D) {
  * multi-material meshes stay as authored.
  */
 function mergeByPartAndMaterial(root: THREE.Object3D, animated: Set<THREE.Object3D>) {
-  const owner = (mesh: THREE.Object3D): THREE.Object3D => {
-    for (let p = mesh.parent; p; p = p.parent) {
-      if ((p.userData.pascal as { part?: string } | undefined)?.part || p === root) return p
-    }
-    return root
-  }
   root.updateWorldMatrix(true, true)
   const buckets = new Map<
     string,
     { owner: THREE.Object3D; material: THREE.Material; meshes: THREE.Mesh[] }
   >()
-  root.traverse((object) => {
-    const mesh = object as THREE.Mesh
-    if (!mesh.isMesh || isHelper(mesh) || Array.isArray(mesh.material)) return
-    // Repeats stay one geometry drawn many times.
-    if ((mesh as THREE.InstancedMesh).isInstancedMesh) return
-    const group = owner(mesh)
-    // A mesh that moves on its own (or under a moving group) keeps its node.
-    for (let p: THREE.Object3D | null = mesh; p && p !== group; p = p.parent) {
-      if (animated.has(p)) return
-    }
+  for (const mesh of visibleMeshes(root, true)) {
+    if (
+      (mesh as THREE.InstancedMesh).isInstancedMesh ||
+      Array.isArray(mesh.material) ||
+      mesh.children.length ||
+      (mesh as THREE.SkinnedMesh).isSkinnedMesh ||
+      mesh.morphTargetInfluences?.length
+    )
+      continue
+    const group = partOwner(mesh, root)
+    if (group === mesh || inAnimatedSubtree(mesh, animated, group)) continue
+    // Baking a reflection into vertices would reverse the winding of its front faces.
+    if (mesh.matrixWorld.determinant() * group.matrixWorld.determinant() < 0) continue
     const attributes = Object.keys(mesh.geometry.attributes).sort().join(',')
     const key = `${group.uuid}|${mesh.material.uuid}|${attributes}`
     const bucket = buckets.get(key) ?? { owner: group, material: mesh.material, meshes: [] }
     bucket.meshes.push(mesh)
     buckets.set(key, bucket)
-  })
+  }
   const inverse = new THREE.Matrix4()
+  const removedGeometries = new Set<THREE.BufferGeometry>()
   for (const { owner: group, material, meshes } of buckets.values()) {
     if (meshes.length < 2) continue
     inverse.copy(group.matrixWorld).invert()
@@ -810,12 +917,30 @@ function mergeByPartAndMaterial(root: THREE.Object3D, animated: Set<THREE.Object
       const geometry = mesh.geometry.index ? mesh.geometry.toNonIndexed() : mesh.geometry.clone()
       return geometry.applyMatrix4(new THREE.Matrix4().multiplyMatrices(inverse, mesh.matrixWorld))
     })
-    const merged = BufferGeometryUtils.mergeGeometries(geometries)
+    let merged: THREE.BufferGeometry | null = null
+    try {
+      merged = BufferGeometryUtils.mergeGeometries(geometries)
+    } finally {
+      for (const geometry of geometries) geometry.dispose()
+    }
     if (!merged) continue
-    for (const mesh of meshes) mesh.parent?.remove(mesh)
+    for (const mesh of meshes) {
+      removedGeometries.add(mesh.geometry)
+      mesh.parent?.remove(mesh)
+    }
     const combined = new THREE.Mesh(merged, material)
     combined.name = `${group.name || 'object'}_${material.name}`
     group.add(combined)
+  }
+  if (removedGeometries.size > 0) {
+    const liveGeometries = new Set<THREE.BufferGeometry>()
+    root.traverse((object) => {
+      const mesh = object as THREE.Mesh
+      if (mesh.isMesh && mesh.geometry) liveGeometries.add(mesh.geometry)
+    })
+    for (const geometry of removedGeometries) {
+      if (!liveGeometries.has(geometry)) geometry.dispose()
+    }
   }
 }
 
@@ -1111,6 +1236,7 @@ export async function finishBuild({
     }
     coverage = measureCoverage(visibleMeshes(root), region)
   }
+  shareStaticMaterials(root, animated)
   bakeBackFaces(root)
   const conventions = readConventions(root)
   if (conventions.triangles > GEOMETRY_SCRIPT_LIMITS.triangles) {
@@ -1140,6 +1266,17 @@ export async function finishBuild({
   const cutters = readCutters(flat, mount)
   mergeByPartAndMaterial(root, animated)
   weldVertices(root)
+  const stats = geometryStats(root, animated)
+  for (const [key, label] of [
+    ['meshes', 'meshes'],
+    ['emissiveMeshes', 'emissive meshes'],
+  ] as const) {
+    if (stats[key] > GEOMETRY_SCRIPT_LIMITS[key]) {
+      throw new Error(
+        `${stats[key]} post-merge ${label} exceeds the ${GEOMETRY_SCRIPT_LIMITS[key]} limit. Consolidate static geometry by material slot and share materials outside loops.`,
+      )
+    }
+  }
   const bounds = visibleBounds(root)
   const glb = await exportGlb(root, clips)
   return {
@@ -1167,6 +1304,7 @@ export async function finishBuild({
       cutout: conventions.cutout,
       collider: conventions.collider,
       triangles: conventions.drawnTriangles,
+      stats,
       ...(shape ? { shape } : {}),
       ...coverage,
     }),
