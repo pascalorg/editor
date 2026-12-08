@@ -1,6 +1,9 @@
-import { extractRooms, WALL_JUNCTION_TOLERANCE } from '../../lib/room-graph'
-import type { BoundaryNode } from '../../lib/room-topology-index'
+import { floorRoomFaces } from '../../lib/floor-room-faces'
+import { WALL_JUNCTION_TOLERANCE } from '../../lib/room-graph'
+import type { BoundaryNode, BoundarySpan } from '../../lib/room-topology-index'
 import type { SceneNodes } from '../../lib/structure-kernel'
+import { queryNodes } from '../../runtime/node-queries'
+import { nodeRecordVersion } from '../../runtime/record-edits'
 import type { WallNode } from '../../schema'
 import { getWallArcData, getWallCurveFrameAt } from './wall-curve'
 
@@ -35,6 +38,57 @@ function metresAlong(wall: WallNode): (t: number) => number {
 /** How much of a wall face rooms stand on: none of it, part of it, or all of it. */
 export type RoomFaceCover = 'none' | 'part' | 'whole'
 
+const levelSpansMemo = new WeakMap<
+  object,
+  { version: number; byLevel: Map<string, Map<string, BoundarySpan[]>> }
+>()
+
+const NULL_LEVEL_KEY = '__root__'
+
+function spansForLevel(
+  nodes: SceneNodes,
+  parentId: string | null | undefined,
+): Map<string, BoundarySpan[]> {
+  const version = nodeRecordVersion(nodes)
+  const levelKey = parentId ?? NULL_LEVEL_KEY
+  if (version !== undefined) {
+    let entry = levelSpansMemo.get(nodes)
+    if (!entry || entry.version !== version) {
+      entry = { version, byLevel: new Map() }
+      levelSpansMemo.set(nodes, entry)
+    }
+    const cached = entry.byLevel.get(levelKey)
+    if (cached) return cached
+    const byWall = buildLevelSpans(nodes, parentId)
+    entry.byLevel.set(levelKey, byWall)
+    return byWall
+  }
+  return buildLevelSpans(nodes, parentId)
+}
+
+function buildLevelSpans(
+  nodes: SceneNodes,
+  parentId: string | null | undefined,
+): Map<string, BoundarySpan[]> {
+  const boundaries = queryNodes<BoundaryNode>(nodes, {
+    type: ['wall', 'separator'],
+    parentId: parentId ?? null,
+  })
+  const byWall = new Map<string, BoundarySpan[]>()
+  for (const room of floorRoomFaces(boundaries)) {
+    for (const span of room.spans) {
+      if (!(span.t1 > span.t0)) continue
+      let list = byWall.get(span.boundaryId)
+      if (!list) {
+        list = []
+        byWall.set(span.boundaryId, list)
+      }
+      list.push(span)
+    }
+  }
+  return byWall
+}
+
 /**
  * How much of each face of a wall its rooms stand on: one face for an outside wall, both for a
  * partition, part of a face where the wall runs on past its rooms (into a garden, say). A gap shorter
@@ -43,13 +97,7 @@ export type RoomFaceCover = 'none' | 'part' | 'whole'
 export function roomFaceCover(nodes: SceneNodes, wallId: string): Record<'a' | 'b', RoomFaceCover> {
   const wall = nodes[wallId]
   if (wall?.type !== 'wall') throw Error('Select a wall.')
-  const boundaries = Object.values(nodes).filter(
-    (node): node is BoundaryNode =>
-      node.parentId === wall.parentId && (node.type === 'wall' || node.type === 'separator'),
-  )
-  const spans = extractRooms(boundaries).flatMap((room) =>
-    room.spans.filter((span) => span.boundaryId === wallId && span.t1 > span.t0),
-  )
+  const spans = spansForLevel(nodes, wall.parentId).get(wallId) ?? []
   const along = metresAlong(wall)
   const gap = (from: number, to: number) => along(to) - along(from) > WALL_JUNCTION_TOLERANCE
   const cover = (face: 'a' | 'b'): RoomFaceCover => {

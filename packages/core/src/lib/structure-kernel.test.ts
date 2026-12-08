@@ -1187,3 +1187,115 @@ test('ceiling clamps on a plain record settle the covering context once per leve
     scans.mockRestore()
   }
 })
+
+test('cachedZoneFaceIou distinguishes sub-millimetre face shifts sharing the same rounded room key', () => {
+  const deepFreeze = <T>(value: T): T => {
+    if (value && typeof value === 'object') {
+      Object.freeze(value)
+      for (const child of Object.values(value as Record<string, unknown>)) deepFreeze(child)
+    }
+    return value
+  }
+  const makeImmutableNodes = (dividerX: number, zone: ZoneNode): SceneNodes => {
+    const walls = [
+      WallNode.parse({
+        id: 'wall_s',
+        parentId: levelId,
+        start: [0, 0],
+        end: [4, 0],
+        thickness: 0.1,
+      }),
+      WallNode.parse({
+        id: 'wall_e',
+        parentId: levelId,
+        start: [4, 0],
+        end: [4, 4],
+        thickness: 0.1,
+      }),
+      WallNode.parse({
+        id: 'wall_n',
+        parentId: levelId,
+        start: [4, 4],
+        end: [0, 4],
+        thickness: 0.1,
+      }),
+      WallNode.parse({
+        id: 'wall_w',
+        parentId: levelId,
+        start: [0, 4],
+        end: [0, 0],
+        thickness: 0.1,
+      }),
+      WallNode.parse({
+        id: 'wall_d',
+        parentId: levelId,
+        start: [dividerX, 0],
+        end: [dividerX, 4],
+        thickness: 0.1,
+      }),
+    ].map((wall) => deepFreeze(wall))
+    const level = deepFreeze(
+      LevelNode.parse({ id: levelId, children: [...walls.map((w) => w.id), zone.id] }),
+    )
+    const record: Record<string, AnyNode> = { [level.id]: level, [zone.id]: zone }
+    for (const wall of walls) record[wall.id] = wall
+    nodeQueries.registerNodeQueries(
+      record,
+      (where) => {
+        const kinds = Array.isArray(where.type) ? new Set<string>(where.type) : undefined
+        return Object.values(record).filter((node) => {
+          if (
+            where.type !== undefined &&
+            !(typeof where.type === 'string' ? node.type === where.type : kinds!.has(node.type))
+          )
+            return false
+          if (where.parentId !== undefined && (node.parentId ?? null) !== where.parentId)
+            return false
+          return true
+        })
+      },
+      undefined,
+      { immutable: true },
+    )
+    return record
+  }
+  // Auto room spanning [0..4] x [0..4] with no matching boundaryWallIds; divider shifts from 2.0004
+  // to 1.9996 (both round to 2.000 in room.id / face.key), flipping which half has larger IoU.
+  const sharedZone = deepFreeze(
+    ZoneNode.parse({
+      id: 'zone_split_probe',
+      parentId: levelId,
+      name: 'Probe',
+      spaceRole: 'room',
+      autoFromWalls: true,
+      polygon: [
+        [0, 0],
+        [4, 0],
+        [4, 4],
+        [0, 4],
+      ],
+    }),
+  )
+  const first = reconcileLevelStructure({
+    levelId,
+    nodes: makeImmutableNodes(2.0004, sharedZone),
+    mintId: (() => {
+      let i = 0
+      return (kind) => `${kind}_first_${++i}`
+    })(),
+  })
+  const firstRoom = first.snapshot.rooms.find((room) => room.zoneId === sharedZone.id)!
+  expect(Math.max(...firstRoom.polygon.map(([x]) => x))).toBeCloseTo(2.0004, 6)
+
+  const second = reconcileLevelStructure({
+    levelId,
+    nodes: makeImmutableNodes(1.9996, sharedZone),
+    mintId: (() => {
+      let i = 0
+      return (kind) => `${kind}_second_${++i}`
+    })(),
+  })
+  const secondRoom = second.snapshot.rooms.find((room) => room.zoneId === sharedZone.id)!
+  expect(Math.min(...secondRoom.polygon.map(([x]) => x))).toBeCloseTo(1.9996, 6)
+  expect(Math.max(...secondRoom.polygon.map(([x]) => x))).toBeCloseTo(4, 6)
+})

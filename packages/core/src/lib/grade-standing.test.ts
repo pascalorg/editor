@@ -286,3 +286,11 @@ test('a pad outside every room (an entry stoop) is not a floor the ground buries
   expect(levelGradeStanding(nodes, 'level_g')).toBe('partly-below-grade')
   expect(levelGradeStanding(withRoom, 'level_g')).toBe('at-grade')
 })
+
+test('mutable plain node records do not retain stale grade-standing memos after in-place edits', () => {
+  const nodes = sunkenGarage(null)
+  expect(levelGradeStanding(nodes, 'level_g')).toBe('partly-below-grade')
+  const garage = nodes['slab_garage' as AnyNodeId] as SlabNode
+  nodes['slab_garage' as AnyNodeId] = { ...garage, elevation: 0.05 }
+  expect(levelGradeStanding(nodes, 'level_g')).toBe('at-grade')
+})

@@ -1,7 +1,7 @@
 import { isDeckSlab } from '../../lib/deck-framing'
 import { resolveLevelId } from '../../lib/node-ancestry'
 import { isFloorPlate } from '../../lib/plate-surface'
-import { subtractPolygonsFromPolygon } from '../../lib/polygon-union'
+import { difference } from '../../lib/polygon-boolean'
 import {
   getRenderableSlabPolygon,
   type PreparedSlabPolygonContext,
@@ -59,7 +59,6 @@ export function initSpatialGridSync(): () => void {
   // 2. Then subscribe to future changes
   const markDirty = (id: AnyNodeId) => store.getState().markDirty(id)
   const preparedContextsByLevel = new Map<string, PreparedSlabPolygonContext>()
-  const renderedPolygonCache = new Map<string, [number, number][]>()
 
   // Subscribe to all changes
   const unsubscribeScene = store.subscribeChanges((state, prevState, changedIds) => {
@@ -425,8 +424,8 @@ export function initSpatialGridSync(): () => void {
         const constructionChanged =
           slab.recessed !== previous.recessed || slab.thickness !== previous.thickness
         if (!constructionChanged && !slabMayChange(slab)) continue
-        const beforePolygon = cachedSlabPolygon(previous, previousContext, renderedPolygonCache)
-        const afterPolygon = cachedSlabPolygon(slab, context, renderedPolygonCache)
+        const beforePolygon = cachedSlabPolygon(previous, previousContext)
+        const afterPolygon = cachedSlabPolygon(slab, context)
         if (
           beforePolygon.length === afterPolygon.length &&
           beforePolygon.every((point, i) => arraysEqual(point, afterPolygon[i]!))
@@ -434,8 +433,8 @@ export function initSpatialGridSync(): () => void {
           continue
         // Support only changed in the gained/lost bands, not across the slab interior.
         const changedBands = [
-          ...subtractPolygonsFromPolygon(beforePolygon, [afterPolygon]),
-          ...subtractPolygonsFromPolygon(afterPolygon, [beforePolygon]),
+          ...difference(beforePolygon, afterPolygon).map((part) => part.outer),
+          ...difference(afterPolygon, beforePolygon).map((part) => part.outer),
         ]
         if (changedBands.length === 0) continue
         consumers ??= levelSupportConsumers(state.nodes, levelId)
@@ -813,10 +812,31 @@ function markNodesOverlappingPolygon(
   markDirty: (id: AnyNodeId) => void,
   candidates: Iterable<AnyNode> = levelSupportConsumers(nodes, slabLevelId),
 ) {
+  if (renderedPolygon.length < 3) return
+  let polyMinX = Infinity
+  let polyMaxX = -Infinity
+  let polyMinZ = Infinity
+  let polyMaxZ = -Infinity
+  for (let i = 0; i < renderedPolygon.length; i++) {
+    const pt = renderedPolygon[i]!
+    if (pt[0] < polyMinX) polyMinX = pt[0]
+    if (pt[0] > polyMaxX) polyMaxX = pt[0]
+    if (pt[1] < polyMinZ) polyMinZ = pt[1]
+    if (pt[1] > polyMaxZ) polyMaxZ = pt[1]
+  }
   for (const node of candidates) {
     if (node.type === 'wall') {
       const wall = node as WallNode
       if (resolveLevelId(node, nodes) !== slabLevelId) continue
+      const pad = Math.abs(wall.curveOffset ?? 0) + (wall.thickness ?? 0.2) + 0.05
+      if (
+        Math.max(wall.start[0], wall.end[0]) + pad < polyMinX ||
+        Math.min(wall.start[0], wall.end[0]) - pad > polyMaxX ||
+        Math.max(wall.start[1], wall.end[1]) + pad < polyMinZ ||
+        Math.min(wall.start[1], wall.end[1]) - pad > polyMaxZ
+      ) {
+        continue
+      }
       if (
         wallOverlapsPolygon(
           {
@@ -849,14 +869,18 @@ function markNodesOverlappingPolygon(
     const position = (node as { position?: [number, number, number] }).position
     if (!position) continue
     for (const footprint of getFloorPlacedFootprints(floorPlaced, node, { nodes })) {
+      const pos = footprint.position ?? position
+      const reach = Math.hypot(footprint.dimensions[0], footprint.dimensions[2]) * 0.5 + 0.02
       if (
-        itemOverlapsPolygon(
-          footprint.position ?? position,
-          footprint.dimensions,
-          footprint.rotation,
-          renderedPolygon,
-          0.01,
-        )
+        pos[0] + reach < polyMinX ||
+        pos[0] - reach > polyMaxX ||
+        pos[2] + reach < polyMinZ ||
+        pos[2] - reach > polyMaxZ
+      ) {
+        continue
+      }
+      if (
+        itemOverlapsPolygon(pos, footprint.dimensions, footprint.rotation, renderedPolygon, 0.01)
       ) {
         markDirty(node.id)
         break
@@ -908,59 +932,10 @@ function slabBoundaryContext(
   return contexts
 }
 
-const slabNodeObjectIds = new WeakMap<object, number>()
-let nextSlabNodeObjectId = 1
-const RENDERED_SLAB_POLYGON_CACHE_LIMIT = 512
-
-function slabNodeObjectId(node: object): number {
-  let id = slabNodeObjectIds.get(node)
-  if (id === undefined) {
-    id = nextSlabNodeObjectId++
-    slabNodeObjectIds.set(node, id)
-  }
-  return id
-}
-
-function cachedSlabPolygon(
-  slab: SlabNode,
-  context: SlabBoundaryContext,
-  lru?: Map<string, [number, number][]>,
-) {
+function cachedSlabPolygon(slab: SlabNode, context: SlabBoundaryContext) {
   let polygon = context.polygons.get(slab.id)
   if (!polygon) {
-    const scoped = scopeSlabPolygonContext(slab, context.prepared)
-    const cacheable =
-      lru !== undefined &&
-      Object.isFrozen(slab) &&
-      scoped.walls.every((wall) => Object.isFrozen(wall)) &&
-      scoped.siblingSlabs.every((sibling) => Object.isFrozen(sibling))
-    if (cacheable) {
-      let key = `${slabNodeObjectId(slab)}|${scoped.siblingBreakTolerance}|`
-      for (let i = 0; i < scoped.walls.length; i++) {
-        if (i > 0) key += ','
-        key += slabNodeObjectId(scoped.walls[i]!)
-      }
-      key += '|'
-      for (let i = 0; i < scoped.siblingSlabs.length; i++) {
-        if (i > 0) key += ','
-        key += slabNodeObjectId(scoped.siblingSlabs[i]!)
-      }
-      const hit = lru.get(key)
-      if (hit) {
-        lru.delete(key)
-        lru.set(key, hit)
-        context.polygons.set(slab.id, hit)
-        return hit
-      }
-      polygon = getRenderableSlabPolygon(slab, scoped)
-      lru.set(key, polygon)
-      if (lru.size > RENDERED_SLAB_POLYGON_CACHE_LIMIT) {
-        const oldest = lru.keys().next().value
-        if (oldest !== undefined) lru.delete(oldest)
-      }
-    } else {
-      polygon = getRenderableSlabPolygon(slab, scoped)
-    }
+    polygon = getRenderableSlabPolygon(slab, scopeSlabPolygonContext(slab, context.prepared))
     context.polygons.set(slab.id, polygon)
   }
   return polygon
