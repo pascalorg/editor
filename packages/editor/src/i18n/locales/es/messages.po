@@ -13821,6 +13821,16 @@ msgstr "Desbloquear"
 msgid "editor.panels.referencePanel.xyz"
 msgstr "XYZ"
 
+# Source-Hash: d5dc4ae64f7868b9
+# Review: required
+# AI-Provider: claude-code
+# AI-Model: claude-opus-5-5
+# English: "Reset to type value"
+#: packages/editor/src/components/ui/panels/parametric-field-control.tsx
+#, fuzzy
+msgid "editor.panels.resetParameter"
+msgstr "Restablecer al valor del tipo"
+
 # Source-Hash: e01549105012f8d2
 # Review: required
 # AI-Provider: claude-code

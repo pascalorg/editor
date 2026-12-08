@@ -314,6 +314,20 @@ describe('validation, ownership and subscriptions', () => {
     expect([doc.history.canUndo(), doc.history.canRedo()]).toEqual([false, false])
     expect(doc.byKind('item')).toEqual([])
   })
+  test('load validates snapshot versions and shape before resolving bindings', () => {
+    const doc = fixture()
+    for (const section of ['nodes', 'collections', 'materials'] as const)
+      for (const value of [null, [], 'invalid']) {
+        const snapshot = { ...empty(), [section]: value } as unknown as SceneSnapshot
+        expectRollback(doc, () => doc.load(snapshot), `Invalid snapshot ${section}`)
+      }
+    const outdated = {
+      ...empty(),
+      familyVersions: { element: 0 },
+      nodes: null,
+    } as unknown as SceneSnapshot
+    expectRollback(doc, () => doc.load(outdated), 'requires current family versions')
+  })
   test('replay settlers derive state from a load without adding history', () => {
     const doc = new SceneDocument()
     doc.registerSettler(
@@ -458,3 +472,44 @@ test('value edits reuse history index priorities and preserve retained queries a
     random.mockRestore()
   }
 })
+
+for (const publication of ['edit', 'load', 'loadChunked'] as const)
+  test(`document ${publication} notifications reject writes until replay settlers run`, async () => {
+    const doc = fixture()
+    const snapshot = doc.snapshot()
+    const loaded = {
+      ...snapshot,
+      nodes: { ...snapshot.nodes, item_a: { ...snapshot.nodes.item_a!, name: 'Loaded' } },
+    }
+    const rejected: string[] = []
+    const committed: string[] = []
+    let attempting = false
+    const attempt = () => {
+      if (attempting) return
+      attempting = true
+      try {
+        doc.transact(local, rename('item_a', 'Reentrant'))
+      } catch (error) {
+        rejected.push((error as Error).message)
+      } finally {
+        attempting = false
+      }
+    }
+    const stops = [
+      doc.subscribe((commit) => {
+        committed.push(commit.kind)
+        attempt()
+      }),
+      doc.subscribeNode(id('item_a'), attempt),
+      doc.subscribeKind('item', attempt),
+    ]
+    if (publication === 'edit') doc.transact(local, rename('item_a', 'Edited'))
+    else if (publication === 'load') doc.load(loaded)
+    else await doc.loadChunked(loaded)
+    for (const stop of stops) stop()
+    expect(rejected).toEqual(Array(3).fill('Cannot write during document notification'))
+    expect(committed).toEqual([publication === 'edit' ? 'edit' : 'load'])
+    expect(doc.get(id('item_a'))?.name).toBe(publication === 'edit' ? 'Edited' : 'Loaded')
+    doc.transact(local, rename('item_a', 'After notification'))
+    expect(doc.get(id('item_a'))?.name).toBe('After notification')
+  })

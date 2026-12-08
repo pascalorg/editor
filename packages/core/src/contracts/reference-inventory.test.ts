@@ -494,6 +494,11 @@ function scenario(kind: string, row: ExistingReference): Scenario {
     const seed = SEEDS[`${row.kind}:${row.path}`]
     if (seed) Object.assign(owner, seed(targetId))
     else setAt(owner, row.path, targetId)
+    if (row.path === 'base.target') {
+      owner.parentId = owner.containedIn = targetId
+      target.children = [ownerId]
+      level.children = [targetId]
+    }
   }
   return {
     nodes: { [level.id]: level, [ownerId]: owner, [targetId]: target },

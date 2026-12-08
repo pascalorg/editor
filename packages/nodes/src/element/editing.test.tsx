@@ -124,7 +124,7 @@ test('selecting a placement row shows generated identity, parameter and repetiti
   useViewer.getState().setSelection({ selectedIds: [SET], selectedSubId: ROW })
   const { html, sliders, actions } = renderInspector()
 
-  for (const copy of ['Identity', 'Parameters', 'Repetition', 'Communications appliance'])
+  for (const copy of ['Identity', 'Instance parameters', 'Repetition', 'Communications appliance'])
     expect(html).toContain(copy)
   expect(html).toContain('Server rack')
   expect(html).toContain('value="Rack 8"')

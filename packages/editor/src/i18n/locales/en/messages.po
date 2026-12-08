@@ -5610,6 +5610,10 @@ msgstr "Unlock"
 msgid "editor.panels.referencePanel.xyz"
 msgstr "XYZ"
 
+#: packages/editor/src/components/ui/panels/parametric-field-control.tsx
+msgid "editor.panels.resetParameter"
+msgstr "Reset to type value"
+
 #: packages/editor/src/components/ui/panels/room-construction-rows.tsx
 msgid "editor.panels.roomConstructionRows.addMezzanine"
 msgstr "+ Add mezzanine"

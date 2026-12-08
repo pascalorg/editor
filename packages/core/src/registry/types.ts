@@ -3165,7 +3165,10 @@ export type ParamGroup<N> = {
   defaultExpanded?: boolean
 }
 
-export type ParamField<N> =
+export type ParamField<N> = {
+  overridden?: boolean
+  resetOverride?: () => void
+} & (
   | {
       key: keyof N
       label?: string
@@ -3228,6 +3231,7 @@ export type ParamField<N> =
       component: ComponentType<{ node: N; onUpdate: (patch: Partial<N>) => void }>
       visibleIf?: (n: N) => boolean
     }
+)
 
 export type Issue = { field?: string; msg: string; severity?: 'error' | 'warning' }
 

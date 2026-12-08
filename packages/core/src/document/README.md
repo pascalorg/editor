@@ -25,6 +25,15 @@ Listeners run after settlement and history recording; their exceptions are repor
 undoing the committed change. Writes during document or history notifications are rejected.
 Commits carry `kind: 'edit' | 'undo' | 'redo' | 'load'`, separately from origin and history policy.
 
+Intent bindings use an ordinary replay-enabled settler: indexed delete freezes, then resolution
+of changed nodes and their followers. The facade attaches it after its writer bridge so existing
+rounds dispatch the resolved followers and their ids. It refreshes the retained facade view after
+binding writes, including net-zero edits for which the existing no-commit dispatch is used. No
+additional dispatch or settlement phase is involved. Repeated resolution writes nothing when
+values already match. Loads resolve caches at ingress; worker replicas consume resolved patches.
+History and carried drafts restore authored components only, retaining resolved components and
+freezing references whose targets have been deleted.
+
 ## Structural patches and cost
 
 `DocumentPatch` uses node field writes plus `orderChanges`: each order change identifies a child,

@@ -157,6 +157,7 @@ export {
 } from './hooks/spatial-grid/support-host-patch'
 export { useSpatialQuery } from './hooks/spatial-grid/use-spatial-query'
 export * from './i18n'
+export * from './intent'
 export { createAngleAccumulator } from './lib/angle-accumulator'
 export {
   ARTIFACT_URL_PREFIX,
@@ -1066,6 +1067,7 @@ export { useRegistryVersion } from './registry/use-registry-version'
 export { queryNodes } from './runtime/node-queries'
 export { changedNodeKeys, editRecord } from './runtime/record-edits'
 export * from './schema'
+export { Binding, PlanBinding, Reference } from './schema/intent'
 export * from './schema/nodes/stair-defaults'
 export * from './services'
 export {
@@ -1593,7 +1595,12 @@ export {
 } from './systems/wall/wall-topology'
 export { wallTrimPatch } from './systems/wall/wall-trim'
 export type { SceneGraph } from './utils/clone-scene-graph'
-export { cloneLevelSubtree, cloneSceneGraph, forkSceneGraph } from './utils/clone-scene-graph'
+export {
+  cloneLevelSubtree,
+  cloneSceneGraph,
+  forkSceneGraph,
+  remapElementReferences,
+} from './utils/clone-scene-graph'
 export * from './utils/measurement-format'
 export { computeSceneBoundsXZ, type SceneBoundsXZ } from './utils/scene-bounds'
 export { areSemanticValuesEqual } from './utils/semantic-equal'

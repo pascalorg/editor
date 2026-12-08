@@ -122,7 +122,7 @@ test('synchronous and chunked editor loads retain quarantine through the real st
   expect(getSavedSceneDocument().quarantine).toEqual(quarantine)
   await applySceneGraphToEditorChunked(JSON.stringify(source))
   expect(getSavedSceneDocument().quarantine).toEqual(quarantine)
-  expect(getSavedSceneDocument().familyVersions).toEqual({ element: 3 })
+  expect(getSavedSceneDocument().familyVersions).toEqual({ element: 4, 'element-type': 3 })
 })
 
 test('plugin defaults on synchronous load never emit a local commit', async () => {

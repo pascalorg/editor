@@ -1,3 +1,4 @@
+import { IntentIndexes } from '../intent/indexes'
 import type { Collection, CollectionId } from '../schema/collections'
 import { isElementNode } from '../schema/element-classes'
 import type { ElementLike, ElementTypeNode } from '../schema/nodes/element'
@@ -17,6 +18,10 @@ export function remove<K, V>(index: Map<K, Set<V>>, key: K, value: V): void {
   if (bucket?.size === 0) index.delete(key)
 }
 export class DocumentIndexes {
+  readonly intent = new IntentIndexes()
+  get followers() {
+    return this.intent.followers
+  }
   elementCount = 0
   elementReferenceWrites = 0
   readonly kind = new Map<string, Set<AnyNodeId>>()
@@ -34,6 +39,7 @@ export class DocumentIndexes {
   constructor(private readonly nodes: Map<AnyNodeId, AnyNode>) {}
 
   node(before: AnyNode | undefined, after: AnyNode | undefined): void {
+    this.intent.node(before, after)
     if (isElementNode(before)) {
       this.elementCount--
       this.elementReferences(before, remove)

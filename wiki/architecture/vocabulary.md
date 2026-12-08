@@ -5,7 +5,7 @@
 Canonical field names and their meanings. Status describes the current schema: adopted,
 kept with a reason, to-fix with a reason, or to-add when the proposed field does not exist yet.
 
-Rows: 120 (87 adopted, 17 kept, 10 to-fix, 6 to-add).
+Rows: 131 (102 adopted, 17 kept, 10 to-fix, 2 to-add).
 
 The gate covers every direct field of BaseNode, ElementBaseShape, ElementTypeNode, SiteNode,
 BuildingNode, LevelNode, StructuralGridNode, ZoneNode and UnitNode. Inherited BaseNode fields
@@ -21,6 +21,7 @@ and uses the existing reference inventory to distinguish node IDs from other nam
 It counts distinct persisted node-reference paths across all kinds (shared paths count once),
 including historical node IDs in provenance. Scene-root collections and open metadata are
 not node schema fields. Unknown reference candidates require inventory classification.
+referenceSpellings excludes only canonical target fields owned by shared Reference / Binding schemas (including PlanBinding); every other node-id path counts.
 
 Both ratchets must equal vocabulary-ratchet.json: remove debt first, then lower the stored
 count to the measured value. Raising the baseline is not a way to accept new debt.
@@ -30,6 +31,17 @@ Regenerate with `bun scripts/generate-vocabulary.ts`; check with
 
 | Concept | Field or type | Area | IFC | Revit | ArchiCAD | Status | Reason |
 | --- | --- | --- | --- | --- | --- | --- | --- |
+| Referenced node | Reference.target | intent |  |  |  | adopted |  |
+| Referenced placement | Reference.placementId | intent |  |  |  | adopted |  |
+| Referenced assembly part | Reference.partId | intent |  |  |  | adopted |  |
+| Referenced stable feature | Reference.feature | intent |  |  |  | adopted |  |
+| Bound datum node | Binding.target | intent |  |  |  | adopted |  |
+| Bound datum feature | Binding.feature | intent |  |  |  | adopted |  |
+| Signed datum offset | Binding.offset | intent |  |  |  | adopted |  |
+| Resolved datum value | Binding.value | intent |  |  |  | adopted |  |
+| Primary plan axis | PlanBinding.primary | intent |  |  |  | adopted |  |
+| Secondary plan axis | PlanBinding.secondary | intent |  |  |  | adopted |  |
+| Authored station on one axis | PlanBinding.along | intent |  |  |  | adopted |  |
 | Up axis | y-up | common | Z-up |  |  | kept | The rendering convention is Y-up; IFC export converts at the boundary (packages/ifc-converter/src/export/scene-to-ifc.ts:542). |
 | Plan point | [x, z] | common |  |  |  | kept | Plan coordinates use X and Z, converted to IFC X and minus Y (packages/ifc-converter/src/export/scene-to-ifc.ts:541). |
 | Document units | metres, radians | common | SI |  |  | to-fix | Lengths and angles use SI except legacy imperial fields: pipe diameter in inches (packages/core/src/schema/nodes/pipe-segment.ts:43), sight triangles in feet and contours in inches/feet (packages/core/src/schema/nodes/site.ts:116). |
@@ -71,10 +83,10 @@ Regenerate with `bun scripts/generate-vocabulary.ts`; check with
 | Type assembly part declarations | element-type.parts | element-base |  |  |  | adopted |  |
 | Proxy and held-class carrier | element | element-base | IfcBuildingElementProxy |  |  | adopted | The generic kind stores bimClass for the proxy and classes still owned by legacy families; free classes use their own node type. |
 | Reusable element definition | element-type | element-base | IfcTypeObject | Type |  | adopted |  |
-| Parameter scope | ParamSpec.scope | element-base |  | Type and instance parameters |  | to-add | ParamSpec has no scope field yet; type versus instance editing is planned. |
-| Base binding | element.base | intent |  | Base constraint and offset | Home story | to-add | No vertical base binding exists on the element base yet. |
-| Top binding | element.top | intent |  | Top constraint and offset | Top link | to-add | No top binding exists yet; unbound height remains the kind's own authored dimension. |
-| Plan position on grid | element.planBinding | intent | IfcGridPlacement | Grid constraints |  | to-add | Grid bindings have not been added yet. |
+| Parameter scope | ParamSpec.scope | element-base |  | Type and instance parameters |  | adopted |  |
+| Base binding | element.base | intent |  | Base constraint and offset | Home story | adopted |  |
+| Top binding | element.top | intent |  | Top constraint and offset | Top link | adopted |  |
+| Plan position on grid | element.planBinding | intent | IfcGridPlacement | Grid constraints |  | adopted |  |
 | Plan display levels | element.showOnLevels | intent |  |  | Show on stories | to-add | Plan-only level display intent has not been added yet. |
 | Storey | level | spatial | IfcBuildingStorey | Level | Story | kept | Revit's word and plain English; represents an IFC building storey. |
 | Grid axis | structural-grid | spatial | IfcGridAxis in IfcGrid | Grid |  | kept | Persistent floor-plan datum axis; currently level-local, intended to become a building datum (packages/core/src/schema/nodes/structural-grid.ts:5). |

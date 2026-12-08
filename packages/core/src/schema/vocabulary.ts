@@ -8,7 +8,49 @@ export type VocabularyRow = {
   archicad?: string
 } & ({ status: 'adopted' | 'to-add'; why?: string } | { status: 'kept' | 'to-fix'; why: string })
 
+// referenceSpellings excludes only canonical target fields owned by shared Reference / Binding schemas (including PlanBinding); every other node-id path counts.
 export const VOCABULARY: VocabularyRow[] = [
+  { concept: 'Referenced node', pascal: 'Reference.target', area: 'intent', status: 'adopted' },
+  {
+    concept: 'Referenced placement',
+    pascal: 'Reference.placementId',
+    area: 'intent',
+    status: 'adopted',
+  },
+  {
+    concept: 'Referenced assembly part',
+    pascal: 'Reference.partId',
+    area: 'intent',
+    status: 'adopted',
+  },
+  {
+    concept: 'Referenced stable feature',
+    pascal: 'Reference.feature',
+    area: 'intent',
+    status: 'adopted',
+  },
+  { concept: 'Bound datum node', pascal: 'Binding.target', area: 'intent', status: 'adopted' },
+  { concept: 'Bound datum feature', pascal: 'Binding.feature', area: 'intent', status: 'adopted' },
+  { concept: 'Signed datum offset', pascal: 'Binding.offset', area: 'intent', status: 'adopted' },
+  { concept: 'Resolved datum value', pascal: 'Binding.value', area: 'intent', status: 'adopted' },
+  {
+    concept: 'Primary plan axis',
+    pascal: 'PlanBinding.primary',
+    area: 'intent',
+    status: 'adopted',
+  },
+  {
+    concept: 'Secondary plan axis',
+    pascal: 'PlanBinding.secondary',
+    area: 'intent',
+    status: 'adopted',
+  },
+  {
+    concept: 'Authored station on one axis',
+    pascal: 'PlanBinding.along',
+    area: 'intent',
+    status: 'adopted',
+  },
   {
     concept: 'Up axis',
     pascal: 'y-up',
@@ -281,16 +323,14 @@ export const VOCABULARY: VocabularyRow[] = [
     concept: 'Parameter scope',
     pascal: 'ParamSpec.scope',
     area: 'element-base',
-    status: 'to-add',
-    why: 'ParamSpec has no scope field yet; type versus instance editing is planned.',
+    status: 'adopted',
     revit: 'Type and instance parameters',
   },
   {
     concept: 'Base binding',
     pascal: 'element.base',
     area: 'intent',
-    status: 'to-add',
-    why: 'No vertical base binding exists on the element base yet.',
+    status: 'adopted',
     revit: 'Base constraint and offset',
     archicad: 'Home story',
   },
@@ -298,8 +338,7 @@ export const VOCABULARY: VocabularyRow[] = [
     concept: 'Top binding',
     pascal: 'element.top',
     area: 'intent',
-    status: 'to-add',
-    why: "No top binding exists yet; unbound height remains the kind's own authored dimension.",
+    status: 'adopted',
     revit: 'Top constraint and offset',
     archicad: 'Top link',
   },
@@ -307,8 +346,7 @@ export const VOCABULARY: VocabularyRow[] = [
     concept: 'Plan position on grid',
     pascal: 'element.planBinding',
     area: 'intent',
-    status: 'to-add',
-    why: 'Grid bindings have not been added yet.',
+    status: 'adopted',
     ifc: 'IfcGridPlacement',
     revit: 'Grid constraints',
   },

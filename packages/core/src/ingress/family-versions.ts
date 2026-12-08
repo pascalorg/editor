@@ -73,7 +73,8 @@ export const BASELINE_FAMILY_VERSIONS: Readonly<Record<BuiltInKind, number>> = O
 
 export const FAMILY_VERSIONS: Readonly<Record<BuiltInKind, number>> = Object.freeze({
   ...BASELINE_FAMILY_VERSIONS,
-  element: 3,
+  element: 4,
+  'element-type': 3,
 })
 
 /** Missing entries are the frozen baseline, on disk and on the wire. */

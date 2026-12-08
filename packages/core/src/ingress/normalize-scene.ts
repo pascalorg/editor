@@ -1,3 +1,5 @@
+import { retainIntentIndexes } from '../intent/graph'
+import { IntentIndexes } from '../intent/indexes'
 import {
   BimClass,
   elementTypeFor,
@@ -64,6 +66,8 @@ export type NormalizeSceneOptions = {
 }
 const heldClasses: ReadonlySet<unknown> = new Set(HELD_ELEMENT_CLASSES)
 const FAMILY_UPGRADERS: readonly FamilyUpgrader[] = [
+  { kind: 'element', from: 3, to: 4, upgrade: (node) => node },
+  { kind: 'element-type', from: 2, to: 3, upgrade: (node) => node },
   {
     kind: 'element',
     from: 2,
@@ -364,16 +368,19 @@ export function* normalizeSceneSteps<T extends StoredScene>(
     }
   }
   let unchangedNodes = Object.keys(nodes).length === Object.keys(source.nodes).length
+  const intentIndexes = new IntentIndexes()
   // The old chain parses several families on every load. Retain unchanged objects.
   for (const [id, node] of Object.entries(nodes)) {
     yield
     if (node !== source.nodes[id] && sameSerializedValue(node, source.nodes[id]))
       nodes[id] = source.nodes[id]
     if (nodes[id] !== source.nodes[id]) unchangedNodes = false
+    intentIndexes.node(undefined, nodes[id] as AnyNode)
     if (isElementNode(record(node)) && heldClasses.has(record(node).bimClass))
       result.report.heldElements++
   }
   if (unchangedNodes) nodes = source.nodes
+  retainIntentIndexes(nodes, intentIndexes)
   const sameRoots =
     roots.length === result.scene.rootNodeIds.length &&
     roots.every((id, index) => id === result.scene.rootNodeIds[index])

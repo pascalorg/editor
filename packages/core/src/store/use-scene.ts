@@ -8,6 +8,7 @@ import {
   normalizeSceneSteps,
   type SceneVersionFields,
 } from '../ingress/normalize-scene'
+import { authoredProjection } from '../intent/derived'
 import { toSceneMaterialRef } from '../material-library'
 import { getNodePluginId, isNodeKindEnabled, nodeRegistry } from '../registry/registry'
 import { validateElementGraphChanges } from '../registry/validate-relations'
@@ -784,6 +785,8 @@ export function acquireSceneReadOnlyLease(): () => void {
 }
 
 export type SceneNodePatch = {
+  /** Derived components excluded from authored history replay. */
+  derived?: import('../intent/derived').DerivedParts
   id: AnyNodeId
   data: Partial<AnyNode> & { 'source.images'?: NonNullable<GeometryScriptSource['images']> }
   removeFields: string[]
@@ -981,8 +984,8 @@ export function nextSceneOperationState(
       change.position < 0 ||
       siblings?.[change.position] !== id ||
       !areScenePatchValuesEqual(
-        withoutSceneNodeAnnotations(current as Record<string, unknown>),
-        withoutSceneNodeAnnotations(change.node as Record<string, unknown>),
+        withoutSceneNodeAnnotations(authoredProjection(current, (id) => beforeState.nodes[id])),
+        withoutSceneNodeAnnotations(authoredProjection(change.node, (id) => beforeState.nodes[id])),
       )
     ) {
       return null
