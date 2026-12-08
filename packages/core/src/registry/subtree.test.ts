@@ -171,7 +171,8 @@ describe('cloneNodesInto', () => {
       const copies = result.nodes as ElementNode[]
       expect(copies.map((node) => node.position)).toEqual([
         [6, 2.5, 1],
-        [8, 3.5, 3],
+        // A part bound only in plan keeps its parent-local height: it follows its parent.
+        [8, 2, 3],
         [7, 1.5, -1],
         relative.position,
       ])
@@ -378,4 +379,34 @@ describe('withoutSourceIdentity (preset save, D5)', () => {
     // `metadata.sourceIds[]` is a `source` row the inventory strips on preset; `expressID` keeps.
     expect(withoutSourceIdentity(wall)).toEqual({ ...rest, metadata: { expressID: 42 } } as AnyNode)
   })
+})
+
+test('an offset copy keeps a height-bound part on its assembly in plan', () => {
+  const building = BuildingNode.parse({})
+  const level = LevelNode.parse({ parentId: building.id })
+  const root = ElementNode.parse({
+    bimClass: 'building-element-proxy',
+    parentId: level.id,
+    containedIn: level.id,
+    position: [2, 0, 3],
+  })
+  const part = ElementNode.parse({
+    bimClass: root.bimClass,
+    parentId: root.id,
+    containedIn: level.id,
+    partOf: { assemblyId: root.id, partId: 'leg' },
+    position: [0.5, 0.25, 1],
+    base: { target: level.id, offset: 0.25 },
+  })
+  root.children = [part.id]
+  const scene = new Map([building, level, root, part].map((node) => [node.id, node]))
+  const result = cloneNodesInto(
+    [root, part],
+    { rootId: root.id, parentId: level.id, position: [6, 1, 3] },
+    (id) => scene.get(id),
+  )
+  const copy = result.nodes[1] as ElementNode
+  expect(copy.position[0]).toBe(0.5)
+  expect(copy.position[2]).toBe(1)
+  expect(copy.base?.offset).toBe(1.25)
 })

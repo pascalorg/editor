@@ -1,5 +1,4 @@
 import { EXISTING_REFERENCES, METADATA_REFERENCES } from '../contracts/reference-inventory'
-import { bindingEntries } from '../intent/bindings'
 import { positionCopiedNode, remapCopiedBindings } from '../intent/copy'
 import { ancestorOfKind } from '../intent/resolver'
 import {
@@ -40,6 +39,25 @@ export type Subtree = {
 function extractIdPrefix(id: string): string {
   const i = id.indexOf('_')
   return i === -1 ? 'node' : id.slice(0, i)
+}
+
+/**
+ * Where a copied descendant goes when the copy is displaced. Level-space elements take the whole
+ * displacement. Parent-local parts (hosted or part of an assembly) move with their parent, so
+ * only a binding that pins them in level space needs the shift: a plan binding for X/Z, a base
+ * binding for height.
+ */
+function copiedPosition(
+  node: AnyNode,
+  displacement: number[] | undefined,
+): [number, number, number] | undefined {
+  if (!displacement || !isElementNode(node)) return undefined
+  const local = Boolean(node.hostedBy || node.partOf)
+  if (local && !node.planBinding && !node.base) return undefined
+  return node.position.map((value, axis) => {
+    const pinned = !local || (axis === 1 ? Boolean(node.base) : Boolean(node.planBinding))
+    return pinned ? value + displacement[axis]! : value
+  }) as [number, number, number]
 }
 
 function getChildIds(node: AnyNode): AnyNodeId[] {
@@ -268,18 +286,7 @@ export function cloneNodesInto(
       : undefined
   for (const node of copies) {
     // Classify before remapping can freeze bindings and erase their coordinate intent.
-    const position =
-      node === root
-        ? opts.position
-        : displacement &&
-            isElementNode(node) &&
-            ((!node.hostedBy && !node.partOf) || bindingEntries(node).length > 0)
-          ? (node.position.map((value, axis) => value + displacement[axis]!) as [
-              number,
-              number,
-              number,
-            ])
-          : undefined
+    const position = node === root ? opts.position : copiedPosition(node, displacement)
     remapCopiedBindings(node, idMap, destinationBuilding, get)
     if (position) positionCopiedNode(node, position, get)
   }
