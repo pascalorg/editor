@@ -1622,6 +1622,100 @@ function keepPlainRoomsWhereLost(plain: ExtractedRoom[], joined: ExtractedRoom[]
   return rooms
 }
 
+function edgePairKey(points: Point2D[]) {
+  const keys = points.map(pointKey)
+  const reversed = [...keys].reverse()
+  return (keys.join('|') < reversed.join('|') ? keys : reversed).join('|')
+}
+
+function splitBoundarySubPolylines(
+  wall: BoundaryNode,
+  start: Point2D,
+  end: Point2D,
+  points: Point2D[],
+  localVertices: JunctionVertex[],
+): Point2D[][] {
+  if (isCurvedWall(wall)) return splitCurvedWallAtVertices(points, localVertices, wall)
+  const ordered = splitStraightWallAtVertices(start, end, localVertices, wall.type === 'separator')
+  const parts: Point2D[][] = []
+  for (let index = 0; index < ordered.length - 1; index += 1) {
+    parts.push([ordered[index]!, ordered[index + 1]!])
+  }
+  return parts
+}
+
+/**
+ * True iff `boundaries` form an exact-junction subgraph with no loose end within snap
+ * reach of another boundary, no wall crossings, and no doubled split spans. When true,
+ * `extractRooms` produces zero near-miss snaps, zero body-joints, and zero component-wide
+ * `seenPairs` deduplication, so omitted boundaries cannot alter snapping or faces here.
+ */
+export function isCleanLocalBoundarySet(boundaries: readonly BoundaryNode[]): boolean {
+  const filtered = boundaries.filter((boundary) => boundary.metadata?.roomBoundary !== false)
+  if (filtered.length === 0) return true
+  const sampled = filtered.map(sampleBoundary)
+  const prep = prepareJunctionContext(filtered, sampled)
+  const snapReach = Math.max(WALL_JUNCTION_TOLERANCE, TEE_REACH) + 0.02
+
+  for (const group of prep.ordered) {
+    if (group.state !== 'loose') continue
+    const wallId = group.boundaryIds.values().next().value!
+    for (const other of prep.near(pointBox(group.point), snapReach)) {
+      if (other.boundary.id === wallId) continue
+      for (let i = 0; i < other.points.length - 1; i += 1) {
+        if (
+          segmentProjection(group.point, other.points[i]!, other.points[i + 1]!).distance <=
+          snapReach
+        ) {
+          return false
+        }
+      }
+    }
+  }
+
+  for (let i = 0; i < sampled.length; i += 1) {
+    const left = sampled[i]!
+    for (const right of prep.near(left.box, 0)) {
+      if (left.boundary.id >= right.boundary.id) continue
+      if (sampledCross(left, right)) return false
+    }
+  }
+
+  const vertexByKey = new Map<string, JunctionVertex>()
+  for (const wall of filtered) {
+    for (const tuple of [wall.start, wall.end]) {
+      const point = pointFromTuple(tuple)
+      const key = pointKey(point)
+      const existing = vertexByKey.get(key)
+      if (!existing) vertexByKey.set(key, { ...point, wallEndpoint: wall.type === 'wall' })
+      else if (wall.type === 'wall') existing.wallEndpoint = true
+    }
+  }
+  const nearVertices = spatialIndex([...vertexByKey.values()], pointBox)
+  const seenPairs = new Set<string>()
+  for (let i = 0; i < filtered.length; i += 1) {
+    const wall = filtered[i]!
+    const start = pointFromTuple(wall.start)
+    const end = pointFromTuple(wall.end)
+    if (samePointWithinTolerance(start, end)) return false
+    const sampledWall = sampled[i]!
+    const localVertices = [...nearVertices(sampledWall.box, WALL_JUNCTION_TOLERANCE)]
+    const subPolylines = splitBoundarySubPolylines(
+      wall,
+      start,
+      end,
+      sampledWall.points,
+      localVertices,
+    )
+    for (const pts of subPolylines) {
+      const pair = edgePairKey(pts)
+      if (seenPairs.has(pair)) return false
+      seenPairs.add(pair)
+    }
+  }
+  return true
+}
+
 function extractRoomGraph(
   boundaries: BoundaryNode[],
   { includeHoles = true }: { includeHoles?: boolean },
@@ -1735,21 +1829,7 @@ function extractRoomGraph(
     const points = sampledWall.points
     const localVertices = [...nearVertices(sampledWall.box, WALL_JUNCTION_TOLERANCE)]
 
-    const subPolylines: Point2D[][] = isCurvedWall(wall)
-      ? splitCurvedWallAtVertices(points, localVertices, wall)
-      : (() => {
-          const ordered = splitStraightWallAtVertices(
-            start,
-            end,
-            localVertices,
-            wall.type === 'separator',
-          )
-          const parts: Point2D[][] = []
-          for (let index = 0; index < ordered.length - 1; index += 1) {
-            parts.push([ordered[index]!, ordered[index + 1]!])
-          }
-          return parts
-        })()
+    const subPolylines = splitBoundarySubPolylines(wall, start, end, points, localVertices)
     // A near-miss end moves onto its junction only after the body is split, so every
     // T-junction found along the wall as drawn stays connected.
     const startJunction = junctions.get(pointKey(start))
@@ -1768,13 +1848,8 @@ function extractRoomGraph(
   }
   // A moved end never doubles a span another boundary already draws between the same
   // two nodes (e.g. parallel walls a few centimetres apart).
-  const pairKey = (points: Point2D[]) => {
-    const keys = points.map(pointKey)
-    const reversed = [...keys].reverse()
-    return (keys.join('|') < reversed.join('|') ? keys : reversed).join('|')
-  }
   const drawnPairs = new Set(
-    parts.filter((part) => !part.snapped).map((part) => pairKey(part.points)),
+    parts.filter((part) => !part.snapped).map((part) => edgePairKey(part.points)),
   )
   // Where joints connect walls, a span drawn twice (walls stacked on each other) would
   // give two edges with the same angle at a node, and the face walk could cut through
@@ -1797,7 +1872,7 @@ function extractRoomGraph(
   )
   const seenPairs = new Set<string>()
   for (const { wall, points, subIndex, snapped } of parts) {
-    const pair = pairKey(points)
+    const pair = edgePairKey(points)
     if (snapped && drawnPairs.has(pair)) continue
     if (joined.has(root(pointKey(points[0]!)))) {
       if (seenPairs.has(pair)) {

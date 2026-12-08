@@ -1175,26 +1175,31 @@ export class SpatialGridManager {
       (slab) => slab.plateRole === 'base' && slab.floorHeight !== undefined,
     )
     const walls = this.getLevelWallNodes(levelId).map((wall) => this.source.effective(wall))
+    const hasPreviews = overrides.size > 0 || transforms.size > 0
     const supportSnapshot: AnyNode[] = []
-    const supportNodes: Record<string, AnyNode> = hasFloorHeightBase ? editRecord(nodes) : {}
+    const supportNodes: Record<string, AnyNode> = !hasPreviews
+      ? nodes
+      : hasFloorHeightBase
+        ? editRecord(nodes)
+        : {}
     for (const slab of slabs)
       for (const id of slab.zoneIds ?? []) {
         const zone = nodes[id as AnyNodeId]
         if (zone?.type === 'zone') {
-          const eff = this.source.effective(zone)
-          supportNodes[id] = eff
+          const eff = hasPreviews ? this.source.effective(zone) : zone
+          if (hasPreviews) supportNodes[id] = eff
           supportSnapshot.push(eff)
         }
       }
     for (const node of queryNodes(nodes, { parentId: levelId, type: ['separator', 'zone'] }))
       if (node.parentId === levelId && (node.type === 'separator' || node.type === 'zone')) {
-        const eff = this.source.effective(node)
-        supportNodes[node.id] = eff
+        const eff = hasPreviews ? this.source.effective(node) : node
+        if (hasPreviews) supportNodes[node.id] = eff
         supportSnapshot.push(eff)
       }
     for (const node of queryNodes(nodes, { type: ['site', 'building', 'level'] }))
       if (node.type === 'site' || node.type === 'building' || node.type === 'level') {
-        supportNodes[node.id] = node
+        if (hasPreviews) supportNodes[node.id] = node
         supportSnapshot.push(node)
       }
 

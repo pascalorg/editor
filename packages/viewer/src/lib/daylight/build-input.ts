@@ -272,15 +272,31 @@ export function* reuseRoomInputRevisions(
 ): Generator<void> {
   if (!previous) return
   const previousRoots = new Map<string, Object3D>()
-  for (const entry of [...previous.walls, ...previous.covers, ...previous.openings])
+  const previousOpenings = new Map<string, Object3D>()
+  for (const entry of [...previous.walls, ...previous.covers])
     previousRoots.set(entry.object.userData.roomSourceId, entry.object)
+  for (const entry of previous.openings) {
+    previousRoots.set(entry.object.userData.roomSourceId, entry.object)
+    previousOpenings.set(entry.id, entry.object)
+  }
   const seen = new Set<Object3D>()
-  for (const { object } of [...input.walls, ...input.covers, ...input.openings]) {
+  let checked = 0
+  for (const { object } of [...input.walls, ...input.covers]) {
     if (seen.has(object)) continue
     seen.add(object)
     matchRevisions(object, previousRoots.get(object.userData.roomSourceId))
-    yield
+    if ((++checked & 15) === 0) yield
   }
+  for (const { id, object } of input.openings) {
+    if (seen.has(object)) continue
+    seen.add(object)
+    matchRevisions(
+      object,
+      previousRoots.get(object.userData.roomSourceId) ?? previousOpenings.get(id),
+    )
+    if ((++checked & 15) === 0) yield
+  }
+  if (checked > 0) yield
 }
 
 let revision = 0
@@ -288,6 +304,31 @@ let revision = 0
 function equalNumbers(a: ArrayLike<number>, b: ArrayLike<number>) {
   if (a.length !== b.length) return false
   for (let i = 0; i < a.length; i++) if (a[i] !== b[i]) return false
+  return true
+}
+
+function sameGroups(
+  a: ReadonlyArray<{ start: number; count: number; materialIndex?: number }>,
+  b: ReadonlyArray<{ start: number; count: number; materialIndex?: number }>,
+) {
+  if (a.length !== b.length) return false
+  for (let i = 0; i < a.length; i++) {
+    const ga = a[i]!
+    const gb = b[i]!
+    if (ga.start !== gb.start || ga.count !== gb.count || ga.materialIndex !== gb.materialIndex)
+      return false
+  }
+  return true
+}
+
+function sameMaterialSides(a: Material | Material[], b: Material | Material[]) {
+  const aArr = Array.isArray(a)
+  const bArr = Array.isArray(b)
+  if (!aArr && !bArr) return a?.side === b?.side
+  const left = aArr ? a : [a]
+  const right = bArr ? b : [b]
+  if (left.length !== right.length) return false
+  for (let i = 0; i < left.length; i++) if (left[i]?.side !== right[i]?.side) return false
   return true
 }
 
@@ -314,13 +355,8 @@ function matchRevisions(object: Object3D, previous?: Object3D): boolean {
       equalNumbers(geometry.index?.array ?? [], before.index?.array ?? []) &&
       geometry.drawRange.start === before.drawRange.start &&
       geometry.drawRange.count === before.drawRange.count &&
-      JSON.stringify(geometry.groups) === JSON.stringify(before.groups) &&
-      JSON.stringify(
-        (Array.isArray(mesh.material) ? mesh.material : [mesh.material]).map((m) => m.side),
-      ) ===
-        JSON.stringify(
-          (Array.isArray(old!.material) ? old!.material : [old!.material]).map((m) => m.side),
-        )
+      sameGroups(geometry.groups, before.groups) &&
+      sameMaterialSides(mesh.material, old!.material)
   } else if (old?.isMesh) same = false
   for (let i = 0; i < object.children.length; i++)
     if (!matchRevisions(object.children[i]!, previous?.children[i])) same = false
