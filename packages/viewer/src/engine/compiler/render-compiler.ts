@@ -6,6 +6,7 @@ import {
   BufferAttribute,
   BufferGeometry,
   type Camera,
+  Color,
   Frustum,
   Group,
   InstancedMesh,
@@ -21,6 +22,7 @@ import {
   Vector3,
 } from 'three'
 import { acceleratedRaycast, MeshBVH } from 'three-mesh-bvh'
+import { markHighlight, tintEmissive } from '../../lib/editor-highlight'
 import { BATCHED_LAYER, SCENE_LAYER } from '../../lib/layers'
 import { materialCastsShadow, opaqueShadowState } from '../../lib/material-shadow'
 import { yieldTask } from '../../lib/yield-task'
@@ -115,6 +117,8 @@ export class RenderCompiler {
   private readonly storeyVisibility = new Map<string, { visible?: boolean; mask?: number }>()
   private readonly shadowMaterials = new Map<string, string | null>()
   private readonly overrides = new Map<string, Material>()
+  private readonly tints = new Map<string, { color: number; amount: number }>()
+  private readonly tintMaterials = new WeakMap<Material, Map<string, Material>>()
   readonly islandNodes = new Set<string>()
   readonly emptyNodes = new Set<string>()
   private ownershipVersion = 0
@@ -690,6 +694,7 @@ export class RenderCompiler {
       if (!this.identity.slots.has(key)) this.previews.delete(key)
     for (const key of this.overrides.keys())
       if (!this.identity.slots.has(key)) this.overrides.delete(key)
+    for (const key of this.tints.keys()) if (!this.identity.slots.has(key)) this.tints.delete(key)
     this.collectShapes()
     trackCompiledGeometry(this, this.standIns.size > 0)
     return true
@@ -766,6 +771,57 @@ export class RenderCompiler {
     }
   }
 
+  /**
+   * Tints compiled instances by semantic address or node id without materializing
+   * any `CompilerStandIn` proxy or rebuilding pages. Layered independently over
+   * `setOverride` so clearing a transient tint restores the underlying material.
+   */
+  setTint(address: string, tint: { color: number; amount?: number } | null): void {
+    const keys = this.identity.addresses.get(address) ?? this.identity.nodes.get(address)
+    if (!keys) return
+    for (const key of keys) {
+      if (tint) {
+        const next = { color: tint.color, amount: tint.amount ?? 0.35 }
+        const current = this.tints.get(key)
+        if (current && current.color === next.color && current.amount === next.amount) continue
+        this.tints.set(key, next)
+      } else {
+        if (!this.tints.has(key)) continue
+        this.tints.delete(key)
+      }
+      this.refreshSlot(key)
+    }
+  }
+
+  hasTint(address: string): boolean {
+    const keys = this.identity.addresses.get(address) ?? this.identity.nodes.get(address)
+    if (!keys) return false
+    for (const key of keys) if (this.tints.has(key)) return true
+    return false
+  }
+
+  private tintedMaterial(base: Material, tint: { color: number; amount: number }): Material {
+    let byKey = this.tintMaterials.get(base)
+    if (!byKey) {
+      byKey = new Map()
+      this.tintMaterials.set(base, byKey)
+    }
+    const cacheKey = `${tint.color}:${tint.amount}`
+    let cached = byKey.get(cacheKey)
+    if (!cached) {
+      cached = markHighlight(base.clone(), base)
+      tintEmissive(cached, new Color(tint.color), tint.amount)
+      byKey.set(cacheKey, cached)
+    }
+    return cached
+  }
+
+  private resolveSlotMaterial(key: string, baseMaterial: Material): Material {
+    const base = this.overrides.get(key) ?? baseMaterial
+    const tint = this.tints.get(key)
+    return tint ? this.tintedMaterial(base, tint) : base
+  }
+
   private setSlotOverride(key: string, material: Material | null): void {
     const slot = this.identity.slots.get(key)
     if (!slot) return
@@ -819,7 +875,7 @@ export class RenderCompiler {
     const { primitive: entry } = slot
     const page = this.pages.get(slot.pageId)!
     const pose = this.previews.get(key) ?? entry.matrix
-    const material = this.overrides.get(key) ?? entry.material
+    const material = this.resolveSlotMaterial(key, entry.material)
     const mask = this.mask(entry)
     const visible =
       entry.part.visible !== false && this.nodeVisibility.get(entry.nodeId)?.visible !== false
@@ -1213,6 +1269,7 @@ export class RenderCompiler {
     this.nodeVisibility.clear()
     this.storeyVisibility.clear()
     this.overrides.clear()
+    this.tints.clear()
     this.shadowMaterials.clear()
     this.islandNodes.clear()
     this.emptyNodes.clear()

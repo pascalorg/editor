@@ -16,10 +16,13 @@ import {
   drainRebuiltWalls,
   geometryShapeHash,
   getPendingWallRebuildCount,
+  hasActiveLegacyIntentFollowerPreview,
   isIsolationActive,
+  isLegacyIntentFollowerPreviewActive,
   isNodeRevealing,
   pendingPerfWork,
   SCENE_LAYER,
+  subscribeLegacyIntentFollowerPreview,
   useViewer,
   type WallMaterialsResolver,
   type WallMode,
@@ -259,9 +262,11 @@ export function collectTintedWalls(wallIds: ReadonlySet<string>): Set<string> {
   const hovered = viewer.hoveredId
   if (hovered && wallIds.has(hovered)) tinted.add(hovered)
 
-  // A paint preview spreads past the hovered wall (a room's walls): each one it
-  // repaints has to draw itself, or the merged copy hides the preview.
-  for (const id of wallIds) if (isSlotPaintPreviewActive(id)) tinted.add(id)
+  // A paint preview or transient intent follower preview spreads past selection:
+  // each wall it tints must draw itself, or the merged copy hides the preview.
+  for (const id of wallIds) {
+    if (isSlotPaintPreviewActive(id) || isLegacyIntentFollowerPreviewActive(id)) tinted.add(id)
+  }
 
   // Live moves and property overrides release the wall immediately so the merged
   // mesh never shows stale geometry beside the live wall.
@@ -494,6 +499,27 @@ export const WallBatchSystem = () => {
   useEffect(() => () => pendingBatch.set(false), [])
 
   useFrame(() => runBatchFrame(invalidate, wakeRef), 5)
+  useEffect(
+    () =>
+      subscribeLegacyIntentFollowerPreview((nodeId, active) => {
+        const record = batchByNode.get(nodeId)
+        if (active) {
+          if (record) {
+            staleLevels.add(record.levelId)
+            releaseWall(nodeId)
+            invalidate()
+          }
+          return
+        }
+        const node = useScene.getState().nodes[nodeId as AnyNodeId]
+        const levelId = record?.levelId ?? (node?.type === 'wall' ? node.parentId : null)
+        if (levelId) {
+          staleLevels.add(levelId)
+          invalidate()
+        }
+      }),
+    [invalidate],
+  )
   useEffect(
     () =>
       useViewer.subscribe((state, previous) => {
@@ -758,7 +784,8 @@ function runBatchFrameImpl(
   const previewing =
     viewer.inputDragging ||
     useLiveNodeOverrides.getState().overrides.size > 0 ||
-    useLiveTransforms.getState().transforms.size > 0
+    useLiveTransforms.getState().transforms.size > 0 ||
+    hasActiveLegacyIntentFollowerPreview()
   const settleMs = settleWindow.delay(previewing)
   const settled =
     !changed && getPendingWallRebuildCount() === 0 && now - lastWallChangeAtMs >= settleMs

@@ -28,6 +28,10 @@ export const structuralGridRenderDefinition: NodeRenderDefinition<typeof Structu
   capabilities: {
     selectable: { hitVolume: 'bbox' },
     deletable: true,
+    movable: {
+      axes: ['x', 'z'],
+      gridSnap: true,
+    },
     presettable: false,
   },
   dirtyTracking: false,

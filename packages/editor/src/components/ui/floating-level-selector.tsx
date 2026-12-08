@@ -26,6 +26,7 @@ import {
   getStoredLevelHeight,
   groundSeat,
   LevelNode,
+  useLiveNodeOverrides,
   useScene,
 } from '@pascal-app/core'
 import { useViewer } from '@pascal-app/viewer'
@@ -296,8 +297,14 @@ function LevelRow({
                 label={i18n._({ id: 'editor.floatingLevelSelector.levelHeight', message: 'Level height' })}
                 max={20}
                 min={1}
-                onChange={(v) => updateNode(level.id, { height: v })}
+                onCancel={() => useLiveNodeOverrides.getState().clear(level.id)}
+                onChange={(v) => useLiveNodeOverrides.getState().set(level.id, { height: v })}
+                onCommit={(v) => {
+                  useLiveNodeOverrides.getState().clear(level.id)
+                  updateNode(level.id, { height: v })
+                }}
                 precision={3}
+                restoreOnCommit={false}
                 step={0.1}
                 unit="m"
                 value={storeyHeight}

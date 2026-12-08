@@ -1093,12 +1093,88 @@ export type ExportAnimationContext<N = AnyNode> = {
   object: Object3D
 }
 
+export type IntentTopPlacement<N = AnyNode> = {
+  position: (node: N, sceneApi: SceneApi) => readonly [number, number, number]
+  rotationY?: (node: N, sceneApi: SceneApi) => number
+  rotation?: (node: N, sceneApi: SceneApi) => readonly [number, number, number]
+}
+
+export type IntentTopReset<N = AnyNode> = {
+  label: MessageDescriptor
+  patch: Partial<N>
+}
+
+export type IntentTopConfig<N = AnyNode> = {
+  /** Base elevation of the node in level-local metres (defaults to `node.position[1] ?? 0`). */
+  baseElevation?: (node: N, nodes: Readonly<Record<string, AnyNode | undefined>>) => number
+  /** Effective height of the node in metres (defaults to `axis: 'y'` param or `node.height`). */
+  currentHeight?: (node: N, nodes: Readonly<Record<string, AnyNode | undefined>>) => number
+  /** Physical min/max height for inspector edits (defaults to param/field bounds or 0.1..1000 m). */
+  heightRange?: (
+    node: N,
+    nodes: Readonly<Record<string, AnyNode | undefined>>,
+  ) => { min: number; max: number }
+  /** Optional min/max height for the 3D top-handle drag when narrower than inspector limits. */
+  handleHeightRange?: (
+    node: N,
+    nodes: Readonly<Record<string, AnyNode | undefined>>,
+  ) => { min: number; max: number }
+  /** Patch writing an authored height (defaults to `axis: 'y'` param or `{ height }`). */
+  patchHeight?: (
+    node: N,
+    height: number,
+    nodes: Readonly<Record<string, AnyNode | undefined>>,
+  ) => Partial<AnyNode>
+  /** Plan-space anchor and tangent for the 3D vertical datum guide (defaults to `position` XZ + `[1, 0]`). */
+  planAnchor?: (
+    node: N,
+    nodes: Readonly<Record<string, AnyNode | undefined>>,
+  ) => { center: readonly [number, number]; direction: readonly [number, number] }
+  /** Node-local placement for the synthesized 3D top handle (defaults to `[0, height + 0.15, 0]`). */
+  handlePlacement?: IntentTopPlacement<N>
+  /** Optional dimension-pill label for the synthesized top handle (e.g. `'height'`). */
+  measureLabel?: string
+  /** Whether the synthesized top handle snaps to grid when not snapped to a datum (defaults to false). */
+  gridSnap?: boolean
+  /**
+   * Optional inspector reset action shown in the shared height row only when unbound and
+   * differing from the kind's default (e.g. wall's "Follows level").
+   */
+  resetToDefault?: (
+    node: N,
+    nodes: Readonly<Record<string, AnyNode | undefined>>,
+  ) => IntentTopReset<N> | null
+  /**
+   * Optional predicate controlling whether the generated inspector height row appears in the
+   * node's inspector panel (defaults to `true`).
+   */
+  showInspectorRow?: (node: N) => boolean
+  /**
+   * Optional section id (`PanelSection`'s `sectionId`) where a custom panel hosts the generated
+   * height row automatically without mounting it manually.
+   */
+  inspectorSection?: string
+  /** Key of the height field in `parametrics` (defaults to the `axis: 'y'` param or `'height'`). */
+  heightFieldKey?: string
+}
+
+export type IntentConfig<N = AnyNode> = {
+  top?: true | IntentTopConfig<N>
+  base?: true
+  plan?: true
+}
+
 export type NodeDefinition<S extends ZodObject<any>> = {
   kind: string
   schemaVersion: number
   schema: S
   /** One shared schema for class-named views of this definition. */
   classKinds?: { kinds: readonly string[]; schema: ZodObject<any> }
+  /**
+   * Intent bindings this kind participates in. Drives binding-aware snapping,
+   * top handle generation, and inspector binding chips/menus without per-kind UI.
+   */
+  intent?: IntentConfig<z.infer<S>>
   category: NodeCategory
   /** Opaque host/plugin contributions. Core stores but never interprets them. */
   extensions?: Readonly<Record<string, unknown>>

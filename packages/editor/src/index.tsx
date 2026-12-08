@@ -282,7 +282,11 @@ export { PLUGINS_VIEW_ID } from './components/editor/views/use-editor-views'
 export { WallMoveSideHandles } from './components/editor/wall-move-side-handles'
 export { WallPushArrow } from './components/editor/wall-push-arrow'
 export { useWallsBelowSetting } from './components/editor-2d/floorplan-adjacent-walls-layer'
-export { useFloorplanRender } from './components/editor-2d/floorplan-render-context'
+export { FloorplanAlignmentGuideLayer } from './components/editor-2d/floorplan-alignment-guide-layer'
+export {
+  FloorplanRenderProvider,
+  useFloorplanRender,
+} from './components/editor-2d/floorplan-render-context'
 // The plan's own draft drawing (area fill, outline, closing side, vertex markers), so a
 // kind-owned plan tool draws its draft exactly as the slab and zone drafts are drawn.
 export {
@@ -466,6 +470,15 @@ export {
   resolveUniqueSelectionIds,
 } from './components/ui/panels/homogeneous-selection'
 export {
+  formatIntentDatumChip,
+  IntentActiveBindingsSection,
+  IntentDatumChip,
+  type IntentDatumOption,
+  IntentHeightRow,
+  type IntentHeightRowProps,
+  IntentSectionTopRow,
+} from './components/ui/panels/intent-binding-controls'
+export {
   commitMultiNodeFields,
   fieldVisibleForAll,
   firstNumericFieldValue,
@@ -477,7 +490,7 @@ export { applyMultiHeightMode } from './components/ui/panels/multi-height-mode'
 // Phase 5 Stage E — kinds with bespoke editors (slab holes list,
 // ceiling height presets, etc.) use `parametrics.customPanel` to mount
 // a kind-owned panel and need PanelWrapper for the chrome.
-export { PanelWrapper } from './components/ui/panels/panel-wrapper'
+export { InspectedNodesContext, PanelWrapper } from './components/ui/panels/panel-wrapper'
 export { ParametricInspector as Inspector } from './components/ui/panels/parametric-inspector'
 // A floor's script (a room's, a slab's): its code to read and a way to take it off.
 export { ScriptedFinishRow } from './components/ui/panels/room-panel'
@@ -748,6 +761,23 @@ export {
   editorHostTreeChildrenRegistry,
   registerEditorHostTreeChildren,
 } from './lib/host-tree-children'
+export { useInspectorExpanded } from './lib/inspector-expanded'
+export {
+  buildIntentPlanCommitPatch,
+  formatPlanBindingSnapLabel,
+  planBindingSnapToMarker,
+  publishIntentPlanSnap,
+  resolveIntentPlanMoveSnap,
+} from './lib/intent-plan-move'
+export {
+  buildIntentTopHandleDescriptor,
+  commitIntentTopDrag,
+  formatVerticalDatumLabel,
+  getIntentNodeBaseElevation,
+  type IntentTopDragStep,
+  resolveIntentTopDragStep,
+  withIntentTopPreviewPatch,
+} from './lib/intent-top-handle'
 export {
   DRAFTING_SURFACE_EXTENSION_KEY,
   type DraftingSurfaceExtension,
@@ -1069,6 +1099,7 @@ export {
   type DraftGuideLine,
   type DraftGuides,
   default as useAlignmentGuides,
+  type PlanBindingSnapMarker,
 } from './store/use-alignment-guides'
 export { type CameraHintAction, useCameraHintFocus } from './store/use-camera-hint-focus'
 export { type CommandAction, useCommandRegistry } from './store/use-command-registry'
@@ -1122,6 +1153,10 @@ export {
   isMagneticSnapActive,
   selectDefaultBuildingAndLevel,
 } from './store/use-editor'
+export {
+  default as useElevationGuides,
+  type ElevationGuide3D,
+} from './store/use-elevation-guides'
 export { default as useFacingPose, type FacingPose } from './store/use-facing-pose'
 export { default as useFenceCurveDraft } from './store/use-fence-curve-draft'
 export { default as useFloorplanAnnotationVisibility } from './store/use-floorplan-annotation-visibility'

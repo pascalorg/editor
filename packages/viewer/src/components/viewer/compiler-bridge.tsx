@@ -43,6 +43,7 @@ import {
   connectPlainWorkerReader,
   WORKER_MAX_PENDING,
 } from '../../lib/geometry-workers'
+import { attachLegacyIntentFollowerPreview } from '../../lib/intent-follower-preview'
 import { registerMaterialCacheCleanup } from '../../lib/materials'
 import { pendingPerfWork } from '../../lib/perf-pending-work'
 import { materialForGeometrySlot } from '../../lib/plain-geometry'
@@ -134,6 +135,11 @@ export function CompilerBridge({ engine }: { engine: ViewerEngine }) {
     engine.compiler.workers = geometryWorkers?.pool
     engine.compiler.onShadowsChanged = () => engine.invalidateShadows()
     const disconnectRegistry = engine.compiler.connectRegistry(sceneRegistry)
+    const stopLegacyFollowerPreview = attachLegacyIntentFollowerPreview(
+      document,
+      sceneRegistry,
+      engine.compiler,
+    )
     let disposed = false
     let appearanceVersion = 0
     const builtFrames = new Map<string, Matrix4>()
@@ -549,6 +555,22 @@ export function CompilerBridge({ engine }: { engine: ViewerEngine }) {
           (builtFrames.get(node.id)?.clone() ?? nodeMatrix(node)).invert(),
         )
       },
+      previewDelta: (node, [dx, dy, dz]) => {
+        const parent = node.parentId ? document.get(node.parentId as AnyNodeId) : undefined
+        if (parent?.type === 'level') {
+          const building = parent.parentId ? document.get(parent.parentId as AnyNodeId) : undefined
+          const rotY =
+            building && 'rotation' in building && Array.isArray(building.rotation)
+              ? (building.rotation[1] ?? 0)
+              : 0
+          if (Math.abs(rotY) > 1e-6) {
+            const c = Math.cos(rotY)
+            const s = Math.sin(rotY)
+            return new Matrix4().makeTranslation(dx * c + dz * s, dy, -dx * s + dz * c)
+          }
+        }
+        return new Matrix4().makeTranslation(dx, dy, dz)
+      },
       changed: (ids) => {
         for (const id of ids) {
           const asset = assets.get(id)
@@ -714,6 +736,7 @@ export function CompilerBridge({ engine }: { engine: ViewerEngine }) {
       appearance()
       materials()
       detach()
+      stopLegacyFollowerPreview()
       disconnectRegistry()
     }
   }, [engine])

@@ -8,7 +8,13 @@ import { datumFeatures } from '../intent/datums'
 import { derivedParts, mergeAuthoredParts } from '../intent/derived'
 import { resolveAllSteps, retainIntentIndexes } from '../intent/graph'
 import { authoredHistoryPatch } from '../intent/history'
-import { type IntentReader, validateBindings } from '../intent/resolver'
+import {
+  type IntentFollowerPreview,
+  type IntentReader,
+  listIntentFollowers,
+  previewIntentFollowers,
+  validateBindings,
+} from '../intent/resolver'
 import { settleIntent } from '../intent/settlement'
 import { preparePlacementTable } from '../lib/placement-table'
 import { randomId } from '../lib/random-id'
@@ -263,6 +269,17 @@ export class SceneDocument implements DocumentReader {
   }
   byCollection(id: CollectionId): readonly AnyNode[] {
     return this.selected(this.indexes.collection.get(id) ?? [])
+  }
+  /** Read-only follower lookup from the reverse index without writing to the document. */
+  intentFollowers(changedIds: Iterable<string>): Set<string> {
+    return listIntentFollowers(this.intentReader(), changedIds)
+  }
+  /** Read-only follower lookup + rigid translation deltas for transient datum overrides. */
+  previewIntentFollowers(
+    changedIds: Iterable<string>,
+    overrides: ReadonlyMap<string, Record<string, unknown>>,
+  ): IntentFollowerPreview {
+    return previewIntentFollowers(this.intentReader(), changedIds, overrides)
   }
   query(predicate: NodePredicate): readonly AnyNode[] {
     const { type, parentId } = predicate

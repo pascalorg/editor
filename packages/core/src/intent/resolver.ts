@@ -130,18 +130,12 @@ export function freezeBindings(
     : undefined
 }
 
-/** No scene scan on edits: callers maintain the target-feature index. */
-export function resolveIntent(reader: IntentReader, changedIds: Iterable<string>): NodePatch[] {
-  const steps = resolveIntentSteps(reader, changedIds)
-  let step = steps.next()
-  while (!step.done) step = steps.next()
-  return step.value
+export type IntentFollowerPreview = {
+  followers: Set<string>
+  rigid: Map<string, [number, number, number]>
 }
 
-export function* resolveIntentSteps(
-  reader: IntentReader,
-  changedIds: Iterable<string>,
-): Generator<void, NodePatch[]> {
+function collectAffectedIds(reader: IntentReader, changedIds: Iterable<string>): Set<string> {
   const affected = new Set(changedIds),
     pending = [...affected]
   const enqueue = (id: string) => {
@@ -180,6 +174,227 @@ export function* resolveIntentSteps(
       }
     }
   }
+  return affected
+}
+
+/**
+ * Pure non-writing follower lookup from the reverse index for transient drag feedback.
+ * Excludes the seed `changedIds` themselves so callers receive only affected followers.
+ */
+export function listIntentFollowers(
+  reader: IntentReader,
+  changedIds: Iterable<string>,
+): Set<string> {
+  const seeds = new Set(changedIds)
+  if (!seeds.size) return new Set()
+  const affected = collectAffectedIds(reader, seeds)
+  for (const id of seeds) affected.delete(id)
+  return affected
+}
+
+/**
+ * Lists followers from the reverse index without writing to the document and computes
+ * pure translation deltas for rigid followers (e.g. columns or elements bound to a
+ * dragged grid axis). Deformable followers (e.g. walls or elements whose top stretches)
+ * are included in `followers` for tinting only and omitted from `rigid`.
+ */
+function collectPreviewFollowers(
+  reader: IntentReader,
+  changedIds: Iterable<string>,
+  overrides: ReadonlyMap<string, Record<string, unknown>>,
+): Set<string> {
+  const seeds = new Set(changedIds)
+  if (!seeds.size) return new Set()
+  const affected = new Set<string>(seeds)
+  const pending = [...seeds]
+  const enqueue = (id: string) => {
+    if (!affected.has(id)) {
+      affected.add(id)
+      pending.push(id)
+    }
+  }
+  const dependentsFor = (id: string, features: readonly string[]) => {
+    for (const feature of features)
+      for (const follower of reader.followers(targetKey(id, feature))) enqueue(follower)
+  }
+  let levels: readonly AnyNode[] | undefined
+  for (let i = 0; i < pending.length; i++) {
+    const id = pending[i]!
+    const node = reader.get(id) ?? reader.previous?.(id)
+    const patch = overrides.get(id)
+    // A level height-only drag moves this level's `top` and levels strictly above it,
+    // without moving this level's own floor (`elevation`/`frame`).
+    const isLevelHeightOnly =
+      node?.type === 'level' &&
+      patch !== undefined &&
+      Object.keys(patch).every((key) => key === 'height')
+    if (isLevelHeightOnly) {
+      dependentsFor(id, ['top'])
+      levels ??= reader.byKind('level')
+      const building = ancestorOfKind(reader.get, node, 'building')
+      for (const level of levels) {
+        if (
+          level.type === 'level' &&
+          level.id !== id &&
+          level.level > node.level &&
+          ancestorOfKind(reader.get, level, 'building') === building
+        ) {
+          dependentsFor(level.id, dependencyFeatures)
+        }
+      }
+      continue
+    }
+    dependentsFor(id, dependencyFeatures)
+    if (
+      node?.type === 'level' ||
+      node?.type === 'building' ||
+      node?.type === 'slab' ||
+      node?.type === 'site'
+    ) {
+      levels ??= reader.byKind('level')
+      const building = ancestorOfKind(reader.get, node, 'building')
+      for (const level of levels) {
+        if (node?.type === 'site' || ancestorOfKind(reader.get, level, 'building') === building) {
+          dependentsFor(level.id, dependencyFeatures)
+        }
+      }
+    }
+  }
+  for (const id of seeds) affected.delete(id)
+  return affected
+}
+
+export function previewIntentFollowers(
+  reader: IntentReader,
+  changedIds: Iterable<string>,
+  overrides: ReadonlyMap<string, Record<string, unknown>>,
+): IntentFollowerPreview {
+  const followers = collectPreviewFollowers(reader, changedIds, overrides)
+  const rigid = new Map<string, [number, number, number]>()
+  if (!followers.size || !overrides.size) return { followers, rigid }
+
+  const previewGet: IntentGet = (id) => {
+    const base = reader.get(id)
+    const patch = overrides.get(id)
+    if (!(base && patch)) return base
+    return { ...base, ...patch } as AnyNode
+  }
+
+  let previewElevations: ReturnType<typeof getLevelElevations> | undefined
+  let baseElevations: ReturnType<typeof getLevelElevations> | undefined
+  const elevationOf = (node: AnyNode, get: IntentGet, cache: 'base' | 'preview'): number => {
+    let map = cache === 'base' ? baseElevations : previewElevations
+    if (!map) {
+      const record = indexedNodeRecord(
+        get,
+        (kind) => reader.byKind(kind).map((entry) => get(entry.id) ?? entry),
+        () => reader.ids(),
+      )
+      map = getLevelElevations(record)
+      if (cache === 'base') baseElevations = map
+      else previewElevations = map
+    }
+    return map.get(ancestorOfKind(get, node, 'level') ?? '')?.baseY ?? 0
+  }
+  const verticalTarget = (
+    follower: AnyNode,
+    binding: Binding,
+    defaultFeature: string,
+    get: IntentGet,
+    cache: 'base' | 'preview',
+  ): number | null => {
+    const target = get(binding.target)
+    if (!target) return null
+    return (
+      elevationOf(target, get, cache) +
+      ((binding.feature ?? defaultFeature) === 'top' && target.type === 'level'
+        ? getStoredLevelHeight(target)
+        : 0) +
+      binding.offset -
+      elevationOf(follower, get, cache)
+    )
+  }
+
+  for (const id of followers) {
+    const original = reader.get(id)
+    if (!original || !supportsIntent(original) || !('position' in original)) continue
+
+    let nextX = original.position[0]
+    let nextY = original.position[1]
+    let nextZ = original.position[2]
+
+    // If vertical height changes, the follower deforms (tint only, rebuild on commit).
+    const baseBinding = isElementNode(original) ? original.base : undefined
+    const topBinding = isElementNode(original) ? original.top : undefined
+    if (baseBinding) {
+      const nextBase = verticalTarget(original, baseBinding, 'elevation', previewGet, 'preview')
+      if (nextBase !== null && Number.isFinite(nextBase)) nextY = nextBase
+    }
+    if (topBinding) {
+      const beforeTop = verticalTarget(original, topBinding, 'top', reader.get, 'base')
+      const afterTop = verticalTarget(original, topBinding, 'top', previewGet, 'preview')
+      const beforeHeight = beforeTop !== null ? beforeTop - original.position[1] : null
+      const afterHeight = afterTop !== null ? afterTop - nextY : null
+      if (
+        beforeHeight !== null &&
+        afterHeight !== null &&
+        Math.abs(afterHeight - beforeHeight) > 1e-6
+      ) {
+        continue
+      }
+    }
+
+    const plan = 'planBinding' in original ? original.planBinding : undefined
+    if (plan) {
+      try {
+        const a = axisDatum(previewGet(plan.primary.target))
+        if (plan.secondary) {
+          const b = axisDatum(previewGet(plan.secondary.target))
+          const det = a.n[0] * b.n[1] - a.n[1] * b.n[0]
+          if (Math.abs(det) >= MIN_AXIS_SINE) {
+            const ca = plan.primary.offset + a.p[0] * a.n[0] + a.p[1] * a.n[1]
+            const cb = plan.secondary.offset + b.p[0] * b.n[0] + b.p[1] * b.n[1]
+            nextX = (ca * b.n[1] - a.n[1] * cb) / det
+            nextZ = (a.n[0] * cb - ca * b.n[0]) / det
+          }
+        } else if (plan.along !== undefined) {
+          nextX = a.p[0] + plan.along * a.d[0] + plan.primary.offset * a.n[0]
+          nextZ = a.p[1] + plan.along * a.d[1] + plan.primary.offset * a.n[1]
+        }
+      } catch {
+        continue
+      }
+    }
+
+    const dx = nextX - original.position[0]
+    const dy = nextY - original.position[1]
+    const dz = nextZ - original.position[2]
+    if (
+      Number.isFinite(dx) &&
+      Number.isFinite(dy) &&
+      Number.isFinite(dz) &&
+      Math.abs(dx) + Math.abs(dy) + Math.abs(dz) > 1e-9
+    ) {
+      rigid.set(id, [dx, dy, dz])
+    }
+  }
+
+  return { followers, rigid }
+}
+
+/** No scene scan on edits: callers maintain the target-feature index. */
+export function resolveIntent(reader: IntentReader, changedIds: Iterable<string>): NodePatch[] {
+  const steps = resolveIntentSteps(reader, changedIds)
+  let step = steps.next()
+  while (!step.done) step = steps.next()
+  return step.value
+}
+
+export function* resolveIntentSteps(
+  reader: IntentReader,
+  changedIds: Iterable<string>,
+): Generator<void, NodePatch[]> {
+  const affected = collectAffectedIds(reader, changedIds)
   const patches: NodePatch[] = [],
     resolved = new Map<string, AnyNode>(),
     active = new Set<string>(),

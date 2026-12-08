@@ -1,8 +1,12 @@
 'use client'
 
+import { usePascalI18n } from '@pascal-app/core'
 import { useViewer } from '@pascal-app/viewer'
 import { memo } from 'react'
-import useAlignmentGuides, { type DraftGuideLine } from '../../store/use-alignment-guides'
+import useAlignmentGuides, {
+  type DraftGuideLine,
+  type PlanBindingSnapMarker,
+} from '../../store/use-alignment-guides'
 import { formatMeasurement } from '../editor/measurement-pill'
 import { useFloorplanRender } from './floorplan-render-context'
 
@@ -37,13 +41,15 @@ export const FloorplanAlignmentGuideLayer = memo(function FloorplanAlignmentGuid
   /** The plan's live scale, which keeps a wall draft's guides screen-sized. */
   unitsPerPixel?: number
 }) {
+  const i18n = usePascalI18n()
   const guides = useAlignmentGuides((s) => s.guides)
   const draft = useAlignmentGuides((s) => s.draft)
+  const bindingSnap = useAlignmentGuides((s) => s.bindingSnap)
   const unit = useViewer((s) => s.unit)
   const metricNotation = useViewer((s) => s.metricNotation)
   const ctx = useFloorplanRender()
 
-  if (guides.length === 0 && !draft) return null
+  if (guides.length === 0 && !draft && !bindingSnap) return null
 
   const upp = ctx?.unitsPerPixel ?? 0.01
   const draftUpp = unitsPerPixel ?? upp
@@ -124,8 +130,14 @@ export const FloorplanAlignmentGuideLayer = memo(function FloorplanAlignmentGuid
         return (
           <g key={i}>
             <line stroke={color} strokeWidth={stroke} x1={from.x} x2={to.x} y1={from.z} y2={to.z} />
-            <XCap color={color} size={xCapSize} stroke={stroke} x={from.x} y={from.z} />
-            <XCap color={color} size={xCapSize} stroke={stroke} x={to.x} y={to.z} />
+            <OutlineCap
+              color={color}
+              radius={xCapSize}
+              stroke={stroke * 1.4}
+              x={from.x}
+              y={from.z}
+            />
+            <OutlineCap color={color} radius={xCapSize} stroke={stroke * 1.4} x={to.x} y={to.z} />
             {distMeters > 1e-4 && (
               // Counter-rotate the pill so it stays upright when the
               // scene `<g>` is rotated by building rotation. SVG's
@@ -157,9 +169,94 @@ export const FloorplanAlignmentGuideLayer = memo(function FloorplanAlignmentGuid
           </g>
         )
       })}
+      {bindingSnap ? (
+        <BindingSnapOverlay
+          marker={bindingSnap}
+          sceneRot={sceneRot}
+          unbindLabel={i18n._({ id: 'editor.intent.unbindPreview', message: 'Unbind' })}
+          upp={draftUpp}
+        />
+      ) : null}
     </g>
   )
 })
+
+function BindingSnapOverlay({
+  marker,
+  sceneRot,
+  unbindLabel,
+  upp,
+}: {
+  marker: PlanBindingSnapMarker
+  sceneRot: number
+  unbindLabel: string
+  upp: number
+}) {
+  const isUnbind = marker.kind === 'unbind'
+  const accent = isUnbind ? '#d97706' : '#6366f1'
+  const radius = 5.5 * upp
+  const stroke = 1.5 * upp
+  const pillText = isUnbind ? unbindLabel : marker.label
+  const pillFontSize = 10.5 * upp
+  const pillPadX = 6 * upp
+  const pillHeight = pillFontSize + 6 * upp
+  const pillWidth = pillText ? pillText.length * pillFontSize * 0.56 + pillPadX * 2 : 0
+  const [x, z] = marker.point
+
+  return (
+    <g>
+      {marker.lines?.map((line, i) => (
+        <line
+          key={`bind-axis-${i}`}
+          stroke={accent}
+          strokeDasharray={`${6 * upp} ${4 * upp}`}
+          strokeLinecap="round"
+          strokeWidth={stroke}
+          x1={line.from[0]}
+          x2={line.to[0]}
+          y1={line.from[1]}
+          y2={line.to[1]}
+        />
+      ))}
+      <circle
+        cx={x}
+        cy={z}
+        data-snap-datums={marker.datums.map((d) => `${d.target}#${d.feature}`).join(',')}
+        data-snap-marker={isUnbind ? 'unbind' : 'filled'}
+        fill={isUnbind ? 'none' : accent}
+        r={radius}
+        stroke={isUnbind ? accent : '#ffffff'}
+        strokeDasharray={isUnbind ? `${3 * upp} ${2 * upp}` : undefined}
+        strokeWidth={stroke}
+      />
+      {pillText ? (
+        <g
+          transform={`translate(${x} ${z}) rotate(${-sceneRot}) translate(${10 * upp} ${-12 * upp})`}
+        >
+          <rect
+            fill={accent}
+            height={pillHeight}
+            rx={pillHeight / 2}
+            width={pillWidth}
+            x={0}
+            y={-pillHeight / 2}
+          />
+          <text
+            dominantBaseline="middle"
+            fill="#ffffff"
+            fontFamily="-apple-system, system-ui, sans-serif"
+            fontSize={pillFontSize}
+            fontWeight={600}
+            x={pillPadX}
+            y={0}
+          >
+            {pillText}
+          </text>
+        </g>
+      ) : null}
+    </g>
+  )
+}
 
 const DRAFT_GUIDE_COLORS: Record<DraftGuideLine['kind'], string> = {
   extension: '#f59e0b', // amber-500
@@ -167,37 +264,28 @@ const DRAFT_GUIDE_COLORS: Record<DraftGuideLine['kind'], string> = {
   'run-start': '#10b981', // emerald-500 — the pull grip's colour
 }
 
-function XCap({
+function OutlineCap({
   color,
-  size,
+  radius,
   stroke,
   x,
   y,
 }: {
   color: string
-  size: number
+  radius: number
   stroke: number
   x: number
   y: number
 }) {
   return (
-    <g>
-      <line
-        stroke={color}
-        strokeWidth={stroke}
-        x1={x - size}
-        x2={x + size}
-        y1={y - size}
-        y2={y + size}
-      />
-      <line
-        stroke={color}
-        strokeWidth={stroke}
-        x1={x - size}
-        x2={x + size}
-        y1={y + size}
-        y2={y - size}
-      />
-    </g>
+    <circle
+      cx={x}
+      cy={y}
+      data-snap-marker="outline"
+      fill="none"
+      r={radius}
+      stroke={color}
+      strokeWidth={stroke}
+    />
   )
 }
