@@ -2,6 +2,7 @@ import dedent from 'dedent'
 import { z } from 'zod'
 import { BaseNode, nodeType, objectId } from '../base'
 import { GeometryScriptSource } from '../geometry-source'
+import { PlanBinding } from '../intent'
 import { MaterialSchema } from '../material'
 
 export const ColumnStyle = z.enum([
@@ -95,6 +96,7 @@ export const ColumnNode = BaseNode.extend({
   children: z.array(z.string()).default([]),
   position: z.tuple([z.number(), z.number(), z.number()]).default([0, 0, 0]),
   rotation: z.number().default(0),
+  planBinding: PlanBinding.optional(),
   // Persisted slab-support host — see ItemNode.supportSlabId for the rules.
   supportSlabId: z.string().optional(),
   source: GeometryScriptSource.optional().describe(

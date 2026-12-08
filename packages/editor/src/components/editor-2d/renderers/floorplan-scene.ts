@@ -55,11 +55,22 @@ function attach() {
     for (const id of computeAffectedSiblingIds(ids, nodes, new Map(), index)) affected.add(id)
     // A level precompute may place a dimension on a different member of a
     // facade, or depend on a column/opening. Retain that declared scope while
-    // dimensions are shown; junction-only invalidation cannot cover it.
+    // dimensions or grid labels are shown; junction-only invalidation cannot cover it.
     const changedParents = new Set<string>()
     for (const snapshot of [previous, nodes]) {
       for (const id of ids) {
-        let parentId = snapshot[id]?.parentId
+        const changed = snapshot[id]
+        if (changed && nodeRegistry.get(changed.type)?.floorplanScope === 'building') {
+          const levels = 'showOnLevels' in changed ? changed.showOnLevels : undefined
+          const building = changed.parentId ? snapshot[changed.parentId] : undefined
+          if (building && 'children' in building)
+            for (const childId of building.children) {
+              const child = snapshot[childId]
+              if (child?.type === 'level' && (!levels || levels.includes(child.id)))
+                changedParents.add(child.id)
+            }
+        }
+        let parentId = changed?.parentId
         while (parentId && !changedParents.has(parentId)) {
           changedParents.add(parentId)
           parentId = snapshot[parentId]?.parentId
@@ -110,11 +121,11 @@ export function useFloorplanEntryNodes(
   context:
     | { parent: AnyNode | null; children: AnyNode[]; siblings: AnyNode[]; trackAllNodes?: boolean }
     | undefined,
-  dimensions: boolean,
+  levelDataVisible: boolean,
 ): Nodes {
   const type = useScene.document.get(id)?.type
   const levelData =
-    dimensions && type ? nodeRegistry.get(type)?.computeFloorplanLevelData : undefined
+    levelDataVisible && type ? nodeRegistry.get(type)?.computeFloorplanLevelData : undefined
   const subscribe = useCallback(
     (notify: () => void) => {
       attach()

@@ -834,6 +834,22 @@ export function collectFloorplanGeometry(
 
   const buildingId = resolveBuildingForLevel(levelId, nodes as Record<AnyNodeId, AnyNode>)
   const buildingNode = buildingId ? nodes[buildingId] : undefined
+  if (activeLevelNode && buildingNode?.type === 'building') {
+    for (const node of collectDirectFloorplanScopeNodes(nodes, buildingNode, 'building')) {
+      if (collectedIds.has(node.id) || !isNodeKindEnabled(node.type, installedPlugins)) continue
+      const drawingNode = resolveNodeForDrawingType(node, nodes, drawingType)
+      if (!drawingNode) continue
+      const definition = nodeRegistry.get(drawingNode.type)
+      if (
+        !definition?.floorplan ||
+        !isFloorplanNodeInExportScope(definition, scope) ||
+        !isFloorplanHierarchyVisible(drawingNode, nodes, noLiveOverrides, buildingNode.id)
+      )
+        continue
+      entries.push({ id: node.id, node: drawingNode, parentOverride: activeLevelNode })
+      collectedIds.add(node.id)
+    }
+  }
   const siteNode =
     buildingNode?.type === 'building' && buildingNode.parentId
       ? nodes[buildingNode.parentId as AnyNodeId]

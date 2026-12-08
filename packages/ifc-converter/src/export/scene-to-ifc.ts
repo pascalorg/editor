@@ -2,6 +2,7 @@ import type { BimClass, ElementLike } from '@pascal-app/core'
 import {
   type AnyNode,
   type AnyNodeId,
+  axisDatum,
   type BuildingNode,
   bimClassOf,
   CEILING_DRAW_OFFSET,
@@ -52,6 +53,7 @@ import {
   type SlabNode,
   type StairNode,
   type StairSegmentNode,
+  type StructuralGridNode,
   sampleWallCenterline,
   scriptedSize,
   type UnitNode,
@@ -152,7 +154,7 @@ export interface IfcExportInput {
 export interface IfcExportSkip {
   nodeId: string
   type: string
-  reason: 'no-geometry' | 'degenerate' | 'no-level' | 'non-cutting-opening'
+  reason: 'no-geometry' | 'degenerate' | 'no-level' | 'non-cutting-opening' | 'incomplete-grid'
 }
 
 export interface IfcExportSummary {
@@ -977,6 +979,64 @@ export function buildIfcExport(input: IfcExportInput): IfcExportResult {
   }
   for (const [site, refs] of buildingsBySite) {
     model.rel('IFCRELAGGREGATES', `aggregates:${site.seed}`, site.ref, refs)
+  }
+
+  // Grid axes share the building frame; showOnLevels restricts plans, never export.
+  for (const [buildingId, building] of buildingContexts) {
+    const axes = ofType<StructuralGridNode>('structural-grid').filter(
+      (axis) => axis.parentId === buildingId && !isExcluded(axis),
+    )
+    const valid = axes.filter((axis) => {
+      if (Math.hypot(axis.end[0] - axis.start[0], axis.end[1] - axis.start[1]) >= 1e-9) return true
+      skipped.push({ nodeId: axis.id, type: axis.type, reason: 'degenerate' })
+      return false
+    })
+    if (!valid.length) continue
+    const direction = axisDatum(valid[0]!).d
+    const u: StructuralGridNode[] = [],
+      v: StructuralGridNode[] = []
+    for (const axis of valid) {
+      const d = axisDatum(axis).d
+      ;(Math.abs(direction[0] * d[1] - direction[1] * d[0]) < 1e-9 ? u : v).push(axis)
+    }
+    // IFC requires two nonempty, nonparallel axis lists; never invent a missing datum.
+    if (!v.length) {
+      for (const axis of valid)
+        skipped.push({ nodeId: axis.id, type: axis.type, reason: 'incomplete-grid' })
+      continue
+    }
+    const curves: StepRef[] = []
+    const emitAxis = (axis: StructuralGridNode) => {
+      const curve = model.polyline2([planToIfc(...axis.start), planToIfc(...axis.end)], false)
+      curves.push(curve)
+      return step.add('IFCGRIDAXIS', axis.label, curve, bool(true))
+    }
+    const uAxes = u.map(emitAxis),
+      vAxes = v.map(emitAxis)
+    const representation = step.add(
+      'IFCSHAPEREPRESENTATION',
+      model.axisContext,
+      'Axis',
+      'GeometricCurveSet',
+      [step.add('IFCGEOMETRICCURVESET', curves)],
+    )
+    const ref = step.add(
+      'IFCGRID',
+      model.guid(`grid:${buildingId}`),
+      ownerHistory,
+      'Structural grid',
+      null,
+      null,
+      model.localPlacement(building.placement, IDENTITY_FRAME),
+      model.shape([representation]),
+      uAxes,
+      vAxes,
+      null,
+      null,
+    )
+    building.contained.push(ref)
+    countElement('IFCGRID')
+    for (const axis of valid) productsByNodeId.set(axis.id, [ref])
   }
 
   const storeyContexts = new Map<string, SpatialContext>()
@@ -2859,7 +2919,7 @@ export function buildIfcExport(input: IfcExportInput): IfcExportResult {
       ],
       [group],
     )
-    const members = [...new Set(collection.nodeIds)].flatMap((id) => productsByNodeId.get(id) ?? [])
+    const members = [...new Set(collection.nodeIds.flatMap((id) => productsByNodeId.get(id) ?? []))]
     if (members.length > 0) {
       model.rel('IFCRELASSIGNSTOGROUP', `${collection.id}:members`, members, null, group)
     }

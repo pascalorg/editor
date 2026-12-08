@@ -37,9 +37,11 @@ import {
 } from '@pascal-app/core'
 import {
   buildContext,
+  collectDirectFloorplanScopeNodes,
   collectFloorplanLinkedLevelNodes,
   floorplanLayerRank,
   getFloorplanLevelData,
+  isFloorplanHierarchyVisible,
   isFloorplanNodeVisible,
   splitFloorplanOverlay,
 } from '../../components/editor-2d/renderers/floorplan-registry-layer'
@@ -141,6 +143,23 @@ export function collectSheetGeometry(options: SheetGeometryOptions): SheetGeomet
       if (drawingNode) {
         entries.push({ id: linked.id, node: drawingNode, parentOverride: activeLevelNode })
       }
+    }
+  }
+
+  const buildingId = resolveBuildingForLevel(levelId, nodes)
+  const building = buildingId ? nodes[buildingId] : undefined
+  if (activeLevelNode && building?.type === 'building') {
+    const collectedIds = new Set(entries.map((entry) => entry.id))
+    for (const node of collectDirectFloorplanScopeNodes(nodes, building, 'building')) {
+      if (
+        collectedIds.has(node.id) ||
+        !keep(node) ||
+        !isFloorplanHierarchyVisible(node, nodes, noLiveOverrides, building.id)
+      )
+        continue
+      const drawingNode = resolveNodeForDrawingType(node, nodes, drawingType)
+      if (drawingNode)
+        entries.push({ id: node.id, node: drawingNode, parentOverride: activeLevelNode })
     }
   }
 

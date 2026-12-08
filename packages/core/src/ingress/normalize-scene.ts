@@ -66,6 +66,19 @@ export type NormalizeSceneOptions = {
 }
 const heldClasses: ReadonlySet<unknown> = new Set(HELD_ELEMENT_CLASSES)
 const FAMILY_UPGRADERS: readonly FamilyUpgrader[] = [
+  { kind: 'column', from: 1, to: 2, upgrade: (node) => node },
+  {
+    kind: 'structural-grid',
+    from: 1,
+    to: 2,
+    upgrade(node, ctx) {
+      const level = record(ctx.nodes[String(node.parentId)])
+      if (level.type !== 'level') return node
+      const building = record(ctx.nodes[String(level.parentId)])
+      if (building.type !== 'building') throw new Error('Grid level has no building')
+      return { ...node, parentId: building.id, showOnLevels: [level.id] }
+    },
+  },
   { kind: 'element', from: 3, to: 4, upgrade: (node) => node },
   { kind: 'element-type', from: 2, to: 3, upgrade: (node) => node },
   {
@@ -293,6 +306,25 @@ function* upgradeFamilySteps<T extends StoredScene>(
       nodes[link.parentId] = { ...record(parent), children }
     } else if (scene.quarantine?.rootNodeIds.includes(id) && !roots.includes(id))
       roots.splice(Math.max(0, link.index), 0, id)
+  }
+  // Structural upgrades move ownership; commit both sides only after quarantine is known.
+  for (const [id, node] of Object.entries(nodes)) {
+    yield
+    const before = parentId(original[id]),
+      after = parentId(node)
+    if (before === after) continue
+    if (before && nodes[before])
+      nodes[before] = {
+        ...record(nodes[before]),
+        children: childIds(nodes[before]).filter((child) => child !== id),
+      }
+    if (after && nodes[after])
+      nodes[after] = {
+        ...record(nodes[after]),
+        children: [...new Set([...childIds(nodes[after]), id])],
+      }
+    roots = roots.filter((root) => root !== id)
+    if (!after) roots.push(id)
   }
   const result = withSparseVersions({ ...scene, nodes, rootNodeIds: roots }, current)
   if (failed.size) result.quarantine = quarantine

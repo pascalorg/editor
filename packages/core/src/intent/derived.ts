@@ -1,6 +1,6 @@
 import { isElementNode } from '../schema/element-classes'
 import type { AnyNode } from '../schema/types'
-import type { IntentFields } from './bindings'
+import { supportsIntent } from './bindings'
 import { elementParamSchema } from './parameters'
 
 export type IntentGet = (id: string) => AnyNode | undefined
@@ -16,18 +16,19 @@ export function heightParameter(node: AnyNode, get: IntentGet): string | undefin
 
 /** The sole classification of authored versus resolved components. */
 export function derivedParts(node: unknown, get: IntentGet = () => undefined): DerivedParts {
-  if (!isElementNode(node as { type?: unknown } | undefined)) return {}
-  const value = node as AnyNode & IntentFields
+  if (!supportsIntent(node)) return {}
+  const value = node
+  const { base, top } = isElementNode(node) ? node : {}
   const result: Record<string, string[]> = {}
-  if (value.base) result.base = ['value']
-  if (value.top) result.top = ['value']
+  if (base) result.base = ['value']
+  if (top) result.top = ['value']
   if (value.planBinding)
     result.planBinding = value.planBinding.secondary
       ? ['primary.value', 'secondary.value']
       : ['primary.value']
-  const position = [...(value.planBinding ? ['x', 'z'] : []), ...(value.base ? ['y'] : [])].sort()
+  const position = [...(value.planBinding ? ['x', 'z'] : []), ...(base ? ['y'] : [])].sort()
   if (position.length) result.position = position
-  if (value.top) {
+  if (top) {
     const key = heightParameter(value, get)
     if (key) result.params = [key]
   }

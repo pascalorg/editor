@@ -5,13 +5,11 @@ import {
   type FloorplanPoint,
   floorplanGeometryMetadata,
   type GeometryContext,
+  gridAxesOnLevel,
   type StructuralGridNode,
   scriptImages,
 } from '@pascal-app/core'
-import {
-  collectStructuralGridAxes,
-  resolveStructuralGridReference,
-} from '../structural-grid/coordination'
+import { resolveStructuralGridReference } from '../structural-grid/coordination'
 import { columnFootprintHalf } from './bounds'
 import { isManagedColumn } from './edit-policy'
 import type { ColumnResizePayload } from './floorplan-affordances'
@@ -42,7 +40,7 @@ export function computeColumnFloorplanLevelData({
   nodes: Record<string, AnyNode>
 }): ColumnFloorplanLevelData {
   return {
-    structuralGrids: collectStructuralGridAxes(nodes, siblings[0]?.parentId),
+    structuralGrids: gridAxesOnLevel(nodes, siblings[0]?.parentId),
   }
 }
 

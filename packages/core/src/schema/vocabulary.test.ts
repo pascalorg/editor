@@ -5,7 +5,7 @@ import { renderVocabulary, VOCABULARY_PAGE } from '../../../../scripts/generate-
 import { discoverReferenceCandidates } from '../contracts/reference-discovery'
 import { EXISTING_REFERENCES, NON_REFERENCES } from '../contracts/reference-inventory'
 import { BaseNode } from './base'
-import { Binding, PlanBinding, Reference } from './intent'
+import { Binding, PlanBinding, Reference, ShowOnLevels } from './intent'
 import { BuildingNode } from './nodes/building'
 import { ElementBaseShape, ElementTypeNode, ParamSpec } from './nodes/element'
 import { LevelNode } from './nodes/level'
@@ -75,6 +75,7 @@ function referenceSpellings(schemas: readonly AnyNodeOption[] = AnyNode.options)
       discoverReferenceCandidates(
         schema,
         (owner, field) => (owner === Reference || owner === Binding) && field === 'target',
+        (candidate, path) => candidate === ShowOnLevels && path === 'showOnLevels',
       ),
     )
     for (const kind of nodeKindsOf(schema)) {
@@ -164,6 +165,14 @@ describe('vocabulary', () => {
 
   test.each([
     ['root', { strayId: z.string() }, 'strayId'],
+    ['renamed ShowOnLevels', { floorIds: ShowOnLevels }, 'floorIds[]'],
+    [
+      'nested ShowOnLevels',
+      { extra: z.object({ showOnLevels: ShowOnLevels }) },
+      'extra.showOnLevels[]',
+    ],
+    ['array ShowOnLevels', { floorIds: z.array(ShowOnLevels) }, 'floorIds[][]'],
+    ['array under canonical name', { showOnLevels: z.array(ShowOnLevels) }, 'showOnLevels[][]'],
     ['nested array', { extra: z.array(z.object({ strayId: z.string() })) }, 'extra[].strayId'],
     [
       'union',
@@ -171,6 +180,16 @@ describe('vocabulary', () => {
       'extra.strayId',
     ],
     ['target outside shared shapes', { target: z.string() }, 'target'],
+    [
+      'copied ShowOnLevels shape',
+      { showOnLevels: z.array(z.templateLiteral(['level_', z.string()])).optional() },
+      'showOnLevels[]',
+    ],
+    [
+      'copied levels beside a canonical union branch',
+      { showOnLevels: z.union([ShowOnLevels, z.array(z.templateLiteral(['level_', z.string()]))]) },
+      'showOnLevels[]',
+    ],
     ['copied Binding shape', { extra: z.object(Binding.shape) }, 'extra.target'],
     [
       'target beside a canonical union branch',
@@ -195,18 +214,30 @@ describe('vocabulary', () => {
     ['Binding', Binding.optional(), ['extra.target']],
     ['PlanBinding', PlanBinding, ['extra.primary.target', 'extra.secondary.target']],
     ['nested bindings', z.array(Binding), ['extra[].target']],
-  ] as const)('%s targets are canonical but still require classification', (_, schema, paths) => {
+  ] as const)(
+    '%s references are canonical but still require classification',
+    (_, schema, paths) => {
+      const result = referenceSpellings([
+        ...AnyNode.options,
+        SiteNode.extend({ extra: schema, type: z.literal('site') }),
+      ])
+      for (const path of paths) {
+        expect(result.spellings).not.toContain(path)
+        expect(result.unclassified).toContain(`site.${path}`)
+      }
+      // Reference's other ID fields still count until classified in their own namespaces.
+      const otherIds = schema === Reference ? ['extra.partId', 'extra.placementId'] : []
+      expect(result.spellings).toEqual([...referenceSpellings().spellings, ...otherIds].sort())
+    },
+  )
+
+  test('only the shared top-level showOnLevels field is exempt', () => {
     const result = referenceSpellings([
       ...AnyNode.options,
-      SiteNode.extend({ extra: schema, type: z.literal('site') }),
+      SiteNode.extend({ showOnLevels: ShowOnLevels, type: z.literal('site') }),
     ])
-    for (const path of paths) {
-      expect(result.spellings).not.toContain(path)
-      expect(result.unclassified).toContain(`site.${path}`)
-    }
-    // Reference's other ID fields still count until classified in their own namespaces.
-    const otherIds = schema === Reference ? ['extra.partId', 'extra.placementId'] : []
-    expect(result.spellings).toEqual([...referenceSpellings().spellings, ...otherIds].sort())
+    expect(result.spellings).toEqual(referenceSpellings().spellings)
+    expect(result.unclassified).toContain('site.showOnLevels[]')
   })
 
   test('committed vocabulary page matches the generator', () => {

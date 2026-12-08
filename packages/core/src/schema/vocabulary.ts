@@ -8,7 +8,7 @@ export type VocabularyRow = {
   archicad?: string
 } & ({ status: 'adopted' | 'to-add'; why?: string } | { status: 'kept' | 'to-fix'; why: string })
 
-// referenceSpellings excludes only canonical target fields owned by shared Reference / Binding schemas (including PlanBinding); every other node-id path counts.
+// referenceSpellings excludes canonical target fields owned by shared Reference / Binding schemas (including PlanBinding) and fields using the shared ShowOnLevels schema by identity; copied shapes and every other node-id path count.
 export const VOCABULARY: VocabularyRow[] = [
   { concept: 'Referenced node', pascal: 'Reference.target', area: 'intent', status: 'adopted' },
   {
@@ -352,10 +352,10 @@ export const VOCABULARY: VocabularyRow[] = [
   },
   {
     concept: 'Plan display levels',
-    pascal: 'element.showOnLevels',
+    pascal: 'structural-grid.showOnLevels',
     area: 'intent',
-    status: 'to-add',
-    why: 'Plan-only level display intent has not been added yet.',
+    status: 'adopted',
+    why: 'Uses the shared ShowOnLevels schema for canonical plan display levels across node kinds, without affecting bindings or IFC export.',
     archicad: 'Show on stories',
   },
   {
@@ -373,7 +373,7 @@ export const VOCABULARY: VocabularyRow[] = [
     pascal: 'structural-grid',
     area: 'spatial',
     status: 'kept',
-    why: 'Persistent floor-plan datum axis; currently level-local, intended to become a building datum (packages/core/src/schema/nodes/structural-grid.ts:5).',
+    why: 'Building datum axis shared across storeys; showOnLevels restricts its floor-plan display.',
     ifc: 'IfcGridAxis in IfcGrid',
     revit: 'Grid',
   },

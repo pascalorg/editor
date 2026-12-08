@@ -106,6 +106,7 @@ function columnShapeSignature(node: ColumnNode): string {
     children: _children,
     visible: _visible,
     position: _position,
+    planBinding: _planBinding,
     rotation: _rotation,
     metadata: _metadata,
     slots: _slots,

@@ -2128,7 +2128,12 @@ const FloorplanRegistryEntry = memo(function FloorplanRegistryEntry({
   wallDimensionFaces,
   visibilityRootId,
 }: FloorplanRegistryEntryProps): React.ReactElement | null {
-  const nodes = useFloorplanEntryNodes(nodeId, visibilityRootId, ctxOverrides, showDimensions)
+  const nodes = useFloorplanEntryNodes(
+    nodeId,
+    visibilityRootId,
+    ctxOverrides,
+    showDimensions || annotationVisibility.structuralGrids,
+  )
   const storedNode = nodes[nodeId] ?? initialNode
   const node = resolveNodeForDrawingType(storedNode, nodes, drawingType) ?? storedNode
   const currentCtxOverrides = useMemo(
@@ -2516,7 +2521,10 @@ export function buildFloorplanEntryGeometry({
     siblingEpoch: dependsOnSiblingInputs ? siblingEpoch : 0,
     // Sibling-dependent kinds (wall miters, opening cuts) read other nodes'
     // committed state via `ctx`, so committed sibling edits still invalidate.
-    committedNodes: dependsOnSiblingInputs || ctxOverrides?.trackAllNodes ? nodes : null,
+    committedNodes:
+      dependsOnSiblingInputs || ctxOverrides?.trackAllNodes || def.computeFloorplanLevelData
+        ? nodes
+        : null,
     dependencyNodes,
     interactiveElevators,
   }

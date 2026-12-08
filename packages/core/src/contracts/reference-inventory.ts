@@ -174,6 +174,22 @@ const baseReferences: readonly ExistingReference[] = [
       remaps: ELEMENT_CLONES,
     }),
   ),
+  ...['planBinding.primary', 'planBinding.secondary'].map((prefix) =>
+    row({
+      kind: 'column',
+      path: `${prefix}.target`,
+      ...policy('node', 'control', 'freeze', 'materialize'),
+      targetKinds: ['structural-grid'],
+      remaps: ELEMENT_CLONES,
+    }),
+  ),
+  row({
+    kind: 'structural-grid',
+    path: 'showOnLevels[]',
+    ...policy('node', 'membership', 'drop', 'strip'),
+    targetKinds: ['level'],
+    remaps: ELEMENT_CLONES,
+  }),
   ...elementShapeReferences,
   ...['element', 'element-type'].map((kind) =>
     row({
