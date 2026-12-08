@@ -9,7 +9,6 @@ export const cliPinFiles = [
   'skills/.cursor-plugin/mcp.json',
   'skills/README.md',
   'skills/pascal-3d/references/setup.md',
-  'skills/furniture-fit/references/setup.md',
 ] as const
 
 export const mcpPackageName = '@pascal-app/mcp'

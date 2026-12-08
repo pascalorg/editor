@@ -27,7 +27,6 @@ Architect is Pascal's AI building designer. Give it a spatial brief — building
 | BIM analysis or generative massing | Architect |
 | Edit a specific node, add a window, paint a surface | Pascal scene MCP tools directly |
 | Inspect, validate, or save an existing scene | Pascal scene MCP tools directly |
-| Check furniture clearance | `furniture-fit` skill |
 
 Both Architect and the scene tools use the `pascal-hosted` server. If only `pascal` (local CLI) is connected, tell the user to connect `pascal-hosted` and stop.
 

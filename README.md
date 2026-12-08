@@ -168,13 +168,12 @@ The plugins above include Pascal's public agent workflows. To install only the s
 ```bash
 npx skills add pascalorg/editor \
   --skill pascal-3d \
-  --skill furniture-fit
+  --skill architect
 ```
 
 [`pascal-3d`](skills/pascal-3d/SKILL.md) covers safe local or hosted MCP setup and verified scene
-work. [`furniture-fit`](skills/furniture-fit/SKILL.md) produces a bounded, evidence-based
-footprint assessment. OpenClaw installation becomes available after the skills are published
-under Pascal's ClawHub publisher.
+work. [`architect`](skills/architect/SKILL.md) drives Pascal's AI building designer for generative
+floor plans and spatial designs. OpenClaw installation becomes available after the skills are published under Pascal's ClawHub publisher.
 
 ### More on agents
 
