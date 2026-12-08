@@ -165,6 +165,13 @@ const elementShapeReferences = ELEMENT_SHAPES.flatMap(({ kind, prefix }) => [
 ])
 
 const baseReferences: readonly ExistingReference[] = [
+  row({
+    kind: 'wall',
+    path: 'top.target',
+    ...policy('node', 'control', 'freeze', 'materialize'),
+    targetKinds: ['level'],
+    remaps: ELEMENT_CLONES,
+  }),
   ...['base', 'top', 'planBinding.primary', 'planBinding.secondary'].map((prefix) =>
     row({
       kind: 'element',

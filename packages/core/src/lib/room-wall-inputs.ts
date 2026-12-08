@@ -1,3 +1,4 @@
+import { levelBoundaries } from '../intent/graph'
 import { isImmutableNodeRecord, queryNodes } from '../runtime/node-queries'
 import { nodeRecordVersion } from '../runtime/record-edits'
 import type {
@@ -52,6 +53,7 @@ type CachedRoomWallEntry = {
   base: number
   levelHeight: number | undefined
   coveringContext: object | null
+  verticalRevision: string | undefined
   plan: Point[]
   topElevation: number
   supportElevation: number
@@ -251,8 +253,8 @@ export function roomWallInputs(
   nodes: Readonly<Record<string, AnyNode>>,
   levelId: string,
 ): RoomWallInput[] {
-  const walls = queryNodes<WallNode>(nodes, { type: 'wall', parentId: levelId }).filter(
-    (wall) => wall.start && wall.end,
+  const walls = levelBoundaries(nodes, levelId).filter(
+    (wall): wall is WallNode => wall.type === 'wall' && !!wall.start && !!wall.end,
   )
   const elevations = getLevelElevations(nodes as Record<AnyNodeId, AnyNode>)
   const elevation = elevations.get(levelId)
@@ -276,9 +278,26 @@ export function roomWallInputs(
       }),
     )
   }
+  // Bound walls can clamp at a distant level and host openings on intermediate floors.
+  const verticalSources = walls.some((wall) => wall.top)
+    ? [
+        ...queryNodes(nodes, { type: 'site' }),
+        ...queryNodes(nodes, { type: 'level' })
+          .filter((level) => elevations.get(level.id)?.buildingId === elevation?.buildingId)
+          .flatMap((level) => [
+            level,
+            ...queryNodes(nodes, {
+              type: ['wall', 'slab', 'zone', 'ceiling', 'separator'],
+              parentId: level.id,
+            }),
+          ]),
+      ]
+    : []
   const sources = [
     building,
     ...dependencies,
+    ...walls,
+    ...verticalSources,
     ...walls.flatMap((wall) => (wall.children ?? []).map((id) => nodes[id])),
   ]
   // Immutable document identities are revision keys: do not serialize level child lists,
@@ -300,6 +319,9 @@ export function roomWallInputs(
     building?.type === 'building' && Boolean(building.rotation[0] || building.rotation[2])
   const miters = getCachedLevelMiters(levelId, walls)
   const immutable = isImmutableNodeRecord(nodes)
+  const verticalRevision = immutable
+    ? JSON.stringify(verticalSources.map(dependencyRevision))
+    : undefined
   const prevWallEntries = immutable ? cached?.wallEntries : undefined
   const nextWallEntries = immutable ? new Map<string, CachedRoomWallEntry>() : undefined
 
@@ -370,6 +392,10 @@ export function roomWallInputs(
   const inputs: RoomWallInput[] = []
   for (let wIndex = 0; wIndex < walls.length; wIndex++) {
     const wall = walls[wIndex]!
+    const wallLevel = nodes[wall.parentId ?? '']
+    if (wallLevel?.type !== 'level') continue
+    const base = y! + (elevations.get(wallLevel.id)?.baseY ?? 0)
+    const wallVerticalRevision = wall.top ? verticalRevision : undefined
     const support = wallQualifiesForDocumentGeometry(wall, nodes, buildingTilted)
     if (!support) continue
 
@@ -427,8 +453,9 @@ export function roomWallInputs(
       prev.frame[1] === z! &&
       prev.frame[2] === yaw &&
       prev.base === base &&
-      prev.levelHeight === level.height &&
+      prev.levelHeight === wallLevel.height &&
       prev.coveringContext === coveringContext &&
+      prev.verticalRevision === wallVerticalRevision &&
       prev.hasOpenings === hasOpenings &&
       prev.supportElevation === support.elevation &&
       prev.supportBaseElevation === support.baseElevation &&
@@ -474,11 +501,12 @@ export function roomWallInputs(
     const topElevation =
       prev &&
       prev.wall === wall &&
-      prev.levelHeight === level.height &&
+      prev.levelHeight === wallLevel.height &&
       prev.coveringContext === coveringContext &&
+      prev.verticalRevision === wallVerticalRevision &&
       prev.supportElevation === support.elevation
         ? prev.topElevation
-        : getWallTop(wall, levelId, nodes as Record<AnyNodeId, AnyNode>, support.elevation, 0)
+        : getWallTop(wall, wallLevel.id, nodes as Record<AnyNodeId, AnyNode>, support.elevation, 0)
     const openingBands: Point[][] = []
     const openings = childIds.flatMap((id) => {
       const opening = nodes[id]
@@ -637,8 +665,9 @@ export function roomWallInputs(
         children: childNodes!,
         frame,
         base,
-        levelHeight: level.height,
+        levelHeight: wallLevel.height,
         coveringContext,
+        verticalRevision: wallVerticalRevision,
         plan,
         topElevation,
         supportElevation: support.elevation,

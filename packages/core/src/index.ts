@@ -1011,6 +1011,7 @@ export {
   wallFaceScriptSkirtingGap,
 } from './lib/wall-face-script'
 export { wallGeometryHeights } from './lib/wall-geometry-heights'
+export { wallThroughCuts } from './lib/wall-through-cuts'
 export * from './lib/window-interaction'
 export { ZONE_COLOR_PALETTE, zoneColorForSeed } from './lib/zone-colors'
 export {

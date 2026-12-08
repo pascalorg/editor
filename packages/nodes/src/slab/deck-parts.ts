@@ -9,6 +9,7 @@ import {
   deckBoardRun,
   deckBoardThickness,
   deckSlabBoards,
+  difference,
   type GeometryContext,
   getLevelElevations,
   intersection,
@@ -25,6 +26,7 @@ import {
   type SlabNode,
   surfaceHeightAt,
   terrainFieldOf,
+  union,
   type ZoneNode,
 } from '@pascal-app/core'
 import { BufferGeometry, Float32BufferAttribute, ShapeUtils, Vector2 } from 'three'
@@ -294,6 +296,7 @@ export function buildDeckMeshParts(
   ctx: GeometryContext | undefined,
   options: {
     polygon: Array<[number, number]>
+    throughCuts?: Array<Array<[number, number]>>
     partition: PlateSurfacePartition | null
   },
 ): DeckMeshParts | null {
@@ -310,7 +313,10 @@ export function buildDeckMeshParts(
     plan.stationAxis && plan.axes
       ? { origin: plan.axes.origin, axis: plan.stationAxis, stations: plan.stations }
       : undefined
-  const top: MultiPolygon = [{ outer: polygon, holes: node.holes ?? [] }]
+  const surface: MultiPolygon = [{ outer: polygon, holes: node.holes ?? [] }]
+  const top = options.throughCuts?.length
+    ? difference(surface, union(options.throughCuts))
+    : surface
   const laid = layoutDeckBoards(top, axes, boards, joists)
   const cells: Array<{ cell: PlateTopCell | null; role: string; outline: MultiPolygon }> = partition
     ? partition.cells.map((cell) => ({ cell, role: cell.role, outline: cell.polygons }))
@@ -329,12 +335,38 @@ export function buildDeckMeshParts(
     boardParts.push({ cell, role, geometry: toGeometry(out) })
   }
 
+  const cuts = options.throughCuts?.length ? union(options.throughCuts) : []
+  const pushCutBox = (out: Buffers, piece: Pick<DeckPiece, 'position' | 'dims' | 'yaw'>) => {
+    if (!cuts.length) {
+      pushBox(out, piece)
+      return
+    }
+    const [x, y, z] = piece.position
+    const [run, height, width] = piece.dims
+    const c = Math.cos(piece.yaw),
+      s = Math.sin(piece.yaw)
+    const footprint: Array<[number, number]> = [
+      [-1, -1],
+      [1, -1],
+      [1, 1],
+      [-1, 1],
+    ].map(([u, v]) => [
+      x + ((u! * run) / 2) * c + ((v! * width) / 2) * s,
+      z - ((u! * run) / 2) * s + ((v! * width) / 2) * c,
+    ])
+    if (!area(intersection(footprint, cuts))) {
+      pushBox(out, piece)
+      return
+    }
+    for (const part of difference(footprint, cuts))
+      pushBoard(out, part, y + height / 2, height, [c, -s], 0)
+  }
   const frame = buffers()
-  for (const piece of deckFramePieces(plan)) pushBox(frame, piece)
+  for (const piece of deckFramePieces(plan)) pushCutBox(frame, piece)
 
   const piers = buffers()
   for (const post of plan.posts)
-    pushBox(piers, {
+    pushCutBox(piers, {
       position: [post.position[0], post.bottom + (PIER_ABOVE - PIER_BELOW) / 2, post.position[2]],
       dims: [PIER_SIDE, PIER_ABOVE + PIER_BELOW, PIER_SIDE],
       yaw: post.yaw,

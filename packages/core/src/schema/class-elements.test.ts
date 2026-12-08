@@ -152,6 +152,7 @@ test('version 2 upgrades preserve identities, root order and shape migration; cu
   expect(upgraded.familyVersions).toEqual({
     element: 4,
     'element-type': 3,
+    wall: 11,
     column: 2,
     'structural-grid': 2,
   })
@@ -174,6 +175,7 @@ test('class-only documents validate references and newly authored saves carry th
   expect(saved.familyVersions).toEqual({
     element: 4,
     'element-type': 3,
+    wall: 11,
     column: 2,
     'structural-grid': 2,
   })

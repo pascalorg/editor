@@ -66,6 +66,7 @@ export type NormalizeSceneOptions = {
 }
 const heldClasses: ReadonlySet<unknown> = new Set(HELD_ELEMENT_CLASSES)
 const FAMILY_UPGRADERS: readonly FamilyUpgrader[] = [
+  { kind: 'wall', from: 10, to: 11, upgrade: (node) => node },
   { kind: 'column', from: 1, to: 2, upgrade: (node) => node },
   {
     kind: 'structural-grid',
@@ -371,6 +372,11 @@ export function* normalizeSceneSteps<T extends StoredScene>(
   scene = {
     ...scene,
     nodes: step.value.nodes,
+    // The wall legacy chain has now run; strict upgradeFamilies never performs this promotion.
+    ...(scene.familyVersions?.wall !== undefined &&
+    scene.familyVersions.wall < BASELINE_FAMILY_VERSIONS.wall
+      ? { familyVersions: { ...scene.familyVersions, wall: BASELINE_FAMILY_VERSIONS.wall } }
+      : {}),
     ...(Object.keys(step.value.mintedMaterials).length
       ? { materials: { ...step.value.mintedMaterials, ...scene.materials } }
       : {}),

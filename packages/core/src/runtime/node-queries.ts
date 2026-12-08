@@ -102,3 +102,26 @@ export function queryCollections(
     matchesCollectionPredicate(collection, where),
   )
 }
+
+/** Indexed read adapter for algorithms that accept a node record; never copies node payloads. */
+export function indexedNodeRecord(
+  get: (id: string) => AnyNode | undefined,
+  byKind: (kind: string) => readonly AnyNode[],
+): Readonly<Record<string, AnyNode>> {
+  const nodes = new Proxy({} as Record<string, AnyNode>, {
+    get: (_, id) => (typeof id === 'string' ? get(id) : undefined),
+  })
+  registerNodeQueries(nodes, (where) => {
+    const kinds = typeof where.type === 'string' ? [where.type] : where.type
+    const parent = typeof where.parentId === 'string' ? get(where.parentId) : undefined
+    const candidates =
+      parent && 'children' in parent && Array.isArray(parent.children)
+        ? parent.children.flatMap((id) => {
+            const node = get(id)
+            return node ? [node] : []
+          })
+        : (kinds ?? []).flatMap((kind) => [...byKind(kind)])
+    return candidates.filter((node) => matchesNodePredicate(node, where))
+  })
+  return nodes
+}

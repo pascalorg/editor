@@ -2,12 +2,16 @@ import { isElementNode } from '../schema/element-classes'
 import type { Binding, PlanBinding } from '../schema/intent'
 import type { ColumnNode } from '../schema/nodes/column'
 import type { ElementLike } from '../schema/nodes/element'
+import type { WallNode } from '../schema/nodes/wall'
 import type { AnyNode } from '../schema/types'
 
-export function supportsIntent(node: unknown): node is ElementLike | ColumnNode {
+// Unbound legacy walls keep their existing dirty-mark path.
+export function supportsIntent(node: unknown): node is ElementLike | ColumnNode | WallNode {
   return (
     isElementNode(node as { type?: unknown } | undefined) ||
-    (node as { type?: unknown } | null | undefined)?.type === 'column'
+    (node as { type?: unknown } | null | undefined)?.type === 'column' ||
+    ((node as { type?: unknown } | null | undefined)?.type === 'wall' &&
+      (node as WallNode).top !== undefined)
   )
 }
 
@@ -15,8 +19,9 @@ export type IntentFields = { base?: Binding; top?: Binding; planBinding?: PlanBi
 export type BindingEntry = { path: string; binding: Binding; feature: string }
 export function bindingEntries(node: unknown): BindingEntry[] {
   if (!supportsIntent(node)) return []
-  const { planBinding } = node
-  const { base, top } = isElementNode(node) ? node : {}
+  const planBinding = 'planBinding' in node ? node.planBinding : undefined
+  const base = isElementNode(node) ? node.base : undefined
+  const top = isElementNode(node) || node.type === 'wall' ? node.top : undefined
   return [
     ...(base ? [{ path: 'base', binding: base, feature: base.feature ?? 'elevation' }] : []),
     ...(top ? [{ path: 'top', binding: top, feature: top.feature ?? 'top' }] : []),

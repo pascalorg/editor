@@ -1,4 +1,5 @@
 import type { DocumentCommit } from '../document/types'
+import { levelBoundaries, verticalLevelIndexes } from '../intent/graph'
 import { queryNodes } from '../runtime/node-queries'
 import { changedNodeKeys } from '../runtime/record-edits'
 import {
@@ -280,6 +281,11 @@ function levelStructureSnapshots(nodes: Record<string, any>) {
   }
 
   const levelElevations = getLevelElevations(nodes as Record<AnyNodeId, any>)
+  for (const [levelId, ids] of verticalLevelIndexes(nodes).boundingLevels) {
+    const walls = wallsByLevel.get(levelId) ?? []
+    for (const id of ids) if (nodes[id]?.type === 'wall') walls.push(nodes[id])
+    wallsByLevel.set(levelId, walls)
+  }
   const snapshots = new Map<string, string>()
   const levelIds = new Set([
     ...arrivalsByLevel.keys(),
@@ -330,6 +336,11 @@ function detectedRoomsByLevel(nodes: Record<string, any>) {
     walls.push(node)
     wallsByLevel.set(node.parentId, walls)
   }
+  for (const [levelId, ids] of verticalLevelIndexes(nodes).boundingLevels) {
+    const walls = wallsByLevel.get(levelId) ?? []
+    for (const id of ids) if (nodes[id]?.type === 'wall') walls.push(nodes[id])
+    wallsByLevel.set(levelId, walls)
+  }
   return new Map(
     [...wallsByLevel].map(([levelId, walls]) => [levelId, extractRooms(walls)] as const),
   )
@@ -338,12 +349,7 @@ function detectedRoomsByLevel(nodes: Record<string, any>) {
 type SceneNodes = Record<string, any>
 
 function levelChildren(nodes: SceneNodes, levelId: string) {
-  const level = nodes[levelId]
-  if (level?.type !== 'level') return []
-  return level.children.flatMap((id: string) => {
-    const node = nodes[id]
-    return node ? [node] : []
-  })
+  return levelBoundaries(nodes, levelId)
 }
 
 function changedWallIdsByLevel(
@@ -362,6 +368,14 @@ function changedWallIdsByLevel(
     }
   }
 
+  if (
+    [...(candidateIds ?? [])].some((id) =>
+      [before[id], current[id]].some((n) => n && ['level', 'building', 'slab'].includes(n.type)),
+    )
+  ) {
+    for (const id of verticalLevelIndexes(before).members.keys()) wallIds.add(id)
+    for (const id of verticalLevelIndexes(current).members.keys()) wallIds.add(id)
+  }
   const markChanged = (levelId: string | null | undefined, wallId: string) => {
     if (!levelId) return
     const ids = changes.get(levelId) ?? new Set<string>()
@@ -372,9 +386,28 @@ function changedWallIdsByLevel(
   for (const wallId of wallIds) {
     const previous = before[wallId]?.type === 'wall' ? (before[wallId] as WallNode) : null
     const next = current[wallId]?.type === 'wall' ? (current[wallId] as WallNode) : null
-    if (!nodeGeometryChanged(next ?? undefined, previous ?? undefined)) continue
-    markChanged(previous?.parentId, wallId)
-    markChanged(next?.parentId, wallId)
+    const beforeLevels = new Set(
+      [
+        previous?.parentId,
+        ...(verticalLevelIndexes(before).members.get(wallId)?.bounding ?? []),
+      ].filter((id): id is string => !!id),
+    )
+    const afterLevels = new Set(
+      [
+        next?.parentId,
+        ...(verticalLevelIndexes(current).members.get(wallId)?.bounding ?? []),
+      ].filter((id): id is string => !!id),
+    )
+    // Height/top changes affect room membership, not the wall's plan on levels it still bounds.
+    const bound = previous?.top || next?.top
+    const planChanged = nodeGeometryChanged(
+      next && bound ? { ...next, top: undefined, height: undefined } : (next ?? undefined),
+      previous && bound
+        ? { ...previous, top: undefined, height: undefined }
+        : (previous ?? undefined),
+    )
+    for (const id of new Set([...beforeLevels, ...afterLevels]))
+      if (planChanged || beforeLevels.has(id) !== afterLevels.has(id)) markChanged(id, wallId)
   }
 
   return changes
@@ -727,7 +760,9 @@ export function initSpaceDetectionSync(
 
   const restoreTopology = (nodes: SceneNodes, candidateIds?: ReadonlySet<AnyNodeId>) => {
     if (candidateIds) {
-      const changedLevels = new Set<string>()
+      const changedLevels = new Set(
+        changedWallIdsByLevel(previousNodes, nodes, candidateIds).keys(),
+      )
       for (const id of candidateIds) {
         const before = previousNodes[id]
         const after = nodes[id]

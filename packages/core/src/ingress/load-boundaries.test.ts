@@ -57,6 +57,7 @@ test('fallback normalisation reports its work before loading the document and re
     expect(document.snapshot().familyVersions).toEqual({
       element: 4,
       'element-type': 3,
+      wall: 11,
       column: 2,
       'structural-grid': 2,
     })

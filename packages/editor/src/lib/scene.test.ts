@@ -125,6 +125,7 @@ test('synchronous and chunked editor loads retain quarantine through the real st
   expect(getSavedSceneDocument().familyVersions).toEqual({
     element: 4,
     'element-type': 3,
+    wall: 11,
     column: 2,
     'structural-grid': 2,
   })

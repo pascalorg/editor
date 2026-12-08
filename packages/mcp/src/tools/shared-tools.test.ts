@@ -8,6 +8,7 @@ import {
   assetCatalogSource,
 } from '@pascal-app/core/agent-operations'
 import { type PluginAgentTools, refuse } from '@pascal-app/core/agent-tools'
+import { FAMILY_VERSIONS } from '@pascal-app/core/scene-migrations'
 import {
   type AnyNodeId,
   BuildingNode,
@@ -124,7 +125,7 @@ describe('shared tools over MCP', () => {
 
   async function runCase(c: AgentToolCase) {
     const { nodes, rootNodeIds } = c.scene()
-    bridge.setScene(nodes as never, rootNodeIds as never)
+    bridge.setScene(nodes as never, rootNodeIds as never, { familyVersions: FAMILY_VERSIONS })
     const designBrief =
       c.context?.designBrief === undefined ? CATALOG_BRIEF : (c.context.designBrief ?? undefined)
     bridge.agentSession.replace({

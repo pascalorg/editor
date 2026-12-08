@@ -59,9 +59,11 @@ import {
   type UnitNode,
   union,
   varsFromSlotKey,
+  verticalLevelIndexes,
   type WallNode,
   type WindowNode,
   wallSupportForNodes,
+  wallThroughCuts,
   type ZoneNode,
 } from '@pascal-app/core'
 import {
@@ -1670,6 +1672,7 @@ export function buildIfcExport(input: IfcExportInput): IfcExportResult {
   for (const slab of ofType<SlabNode>('slab'))
     if (slab.parentId) pushTo(slabsByLevel, slab.parentId, slab)
 
+  const referencedWalls = new Map<string, StepRef[]>()
   for (const [levelId, storey] of storeyContexts) {
     const levelWalls = wallsByLevel.get(levelId) ?? []
     if (levelWalls.length === 0) continue
@@ -1689,11 +1692,11 @@ export function buildIfcExport(input: IfcExportInput): IfcExportResult {
         (nodes[levelId] as { height?: number } | undefined)?.height ?? null
       const storeyPlane = elevations.get(levelId)?.height ?? DEFAULT_LEVEL_HEIGHT
       const startTop =
-        wallTop === 'storey'
+        wallTop === 'storey' && !wall.top
           ? resolveWallTop(wall, storeyPlane, base, authoredStoreyHeight, 0)
           : getWallTop(wall, levelId, nodes as Record<AnyNodeId, AnyNode>, base, 0)
       const endTop =
-        wallTop === 'storey'
+        wallTop === 'storey' && !wall.top
           ? resolveWallTop(wall, storeyPlane, base, authoredStoreyHeight, 1)
           : getWallTop(wall, levelId, nodes as Record<AnyNodeId, AnyNode>, base, 1)
       const top = Math.max(startTop, endTop)
@@ -1876,6 +1879,9 @@ export function buildIfcExport(input: IfcExportInput): IfcExportResult {
         usage.walls.push(wallRef)
       }
 
+      for (const crossed of verticalLevelIndexes(nodes).members.get(wall.id)?.crossed ?? []) {
+        if (storeyContexts.has(crossed)) pushTo(referencedWalls, crossed, wallRef)
+      }
       const wallLength = getWallCurveLength(wall)
       const bodyOffset = getWallBodyCenterOffset(wall)
       for (const opening of openingsByWall.get(wall.id) ?? []) {
@@ -1997,6 +2003,14 @@ export function buildIfcExport(input: IfcExportInput): IfcExportResult {
       }
     }
   }
+  for (const [id, walls] of referencedWalls)
+    model.rel(
+      'IFCRELREFERENCEDINSPATIALSTRUCTURE',
+      `walls:references:${id}`,
+      walls,
+      storeyContexts.get(id)!.ref,
+    )
+
   for (const [key, { usage, walls }] of layerUsages) {
     model.rel('IFCRELASSOCIATESMATERIAL', `material:${key}:${projectSeed}`, walls, usage)
   }
@@ -2023,7 +2037,7 @@ export function buildIfcExport(input: IfcExportInput): IfcExportResult {
     // wall-face-adopted outline.
     const body = liftedManualSlab(nodes, slab)
     const polygon = getRenderableSlabPolygon(body, slabPolygonContext(slab.parentId))
-    const regions = areaRegions(polygon, slab.holes ?? [])
+    const regions = areaRegions(polygon, [...(slab.holes ?? []), ...wallThroughCuts(slab, nodes)])
     const thickness = body.thickness ?? 0.05
     const top = body.elevation ?? 0.05
     const rendered = partsFor(slab, context)

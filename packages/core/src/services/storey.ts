@@ -1,3 +1,4 @@
+import { liftedManualSlab } from '../lib/floor-construction-lift'
 import { footprintLift } from '../lib/floor-foundation-datum'
 import {
   levelConstructionDisplacements,
@@ -425,6 +426,7 @@ function sameCoveringContext(
 function resolveCoveringSlabContext(
   levelId: string,
   nodes: Record<AnyNodeId, AnyNode>,
+  coveringLevelId?: string,
 ): CoveringSlabContext | null {
   const version = nodeRecordVersion(nodes)
   let memo = coveringMemo.get(nodes)
@@ -432,7 +434,8 @@ function resolveCoveringSlabContext(
     memo = new Map()
     coveringMemo.set(nodes, memo)
   }
-  const cached = memo.get(levelId)
+  const cacheKey = coveringLevelId ? `${levelId}:${coveringLevelId}` : levelId
+  const cached = memo.get(cacheKey)
   if (cached && version !== undefined && cached.version === version) return cached.context
   let sources: AnyNode[] | undefined
   if (version === undefined) {
@@ -451,7 +454,7 @@ function resolveCoveringSlabContext(
   if (level?.type !== 'level') return null
 
   const elevations = getLevelElevations(nodes)
-  const aboveId = findLevelAboveId(levelId, elevations)
+  const aboveId = coveringLevelId ?? findLevelAboveId(levelId, elevations)
   const aboveNode = aboveId ? nodes[aboveId as LevelNode['id']] : null
   const above = aboveNode?.type === 'level' ? (aboveNode as LevelNode) : null
   const slabs: SlabNode[] = []
@@ -489,17 +492,17 @@ function resolveCoveringSlabContext(
       : authoredHeight + lift,
   }))
 
+  const coveringHeight = coveringLevelId
+    ? (elevations.get(coveringLevelId)?.baseY ?? 0) - (elevations.get(levelId)?.baseY ?? 0)
+    : floorToFloorHeight
   const immutable =
     hasImmutableNodeBase(nodes) &&
     slabs.every((slab) => Object.isFrozen(slab)) &&
     footprintPlanes.every(({ slab }) => Object.isFrozen(slab))
   if (immutable) {
-    const prev = prevCoveringByLevel.get(levelId)
-    if (
-      prev &&
-      sameCoveringContext(prev, floorToFloorHeight, authoredHeight, slabs, footprintPlanes)
-    ) {
-      memo.set(levelId, { version, context: prev })
+    const prev = prevCoveringByLevel.get(cacheKey)
+    if (prev && sameCoveringContext(prev, coveringHeight, authoredHeight, slabs, footprintPlanes)) {
+      memo.set(cacheKey, { version, context: prev })
       return prev
     }
   }
@@ -508,7 +511,7 @@ function resolveCoveringSlabContext(
     slabPolygonBounds(slab.polygon),
   )
   const context: CoveringSlabContext = {
-    floorToFloorHeight,
+    floorToFloorHeight: coveringHeight,
     planeHeight: authoredHeight,
     slabs,
     slabIndex: new CoveringSlabIndex(slabs),
@@ -517,12 +520,12 @@ function resolveCoveringSlabContext(
   }
 
   if (immutable) {
-    prevCoveringByLevel.set(levelId, context)
+    prevCoveringByLevel.set(cacheKey, context)
     if (prevCoveringByLevel.size > 64) {
       prevCoveringByLevel.delete(prevCoveringByLevel.keys().next().value!)
     }
   }
-  memo.set(levelId, version !== undefined ? { version, context } : { sources, context })
+  memo.set(cacheKey, version !== undefined ? { version, context } : { sources, context })
   return context
 }
 
@@ -634,11 +637,53 @@ export function getCoveringSlabContextToken(
  * raw authored storey height, independently of this plane. Falls back to
  * {@link DEFAULT_LEVEL_HEIGHT} when `levelId` doesn't resolve to a level.
  */
+export function wallEndingLevels(
+  top: number,
+  buildingId: string | null,
+  elevations: ReadonlyMap<string, LevelElevation>,
+): string[] {
+  const levels = [...elevations]
+    .filter(([, datum]) => datum.buildingId === buildingId)
+    .sort((a, b) => a[1].baseY - b[1].baseY)
+  const below = levels.filter(([, datum]) => datum.baseY <= top + 0.001).at(-1)
+  const above = levels.find(([, datum]) => datum.baseY > top + 0.001)
+  return [below?.[0], above?.[0]].filter((id): id is string => id !== undefined)
+}
+
 export function getWallPlaneTop(
-  wall: Pick<WallNode, 'start' | 'end'> & Partial<Pick<WallNode, 'thickness' | 'curveOffset'>>,
+  wall: Pick<WallNode, 'start' | 'end'> &
+    Partial<Pick<WallNode, 'thickness' | 'curveOffset' | 'top'>>,
   levelId: string,
   nodes: Record<AnyNodeId, AnyNode>,
 ): number {
+  if (wall.top) {
+    if (wall.top.value === undefined) return Number.POSITIVE_INFINITY
+    const top = wall.top.value
+    let plane = top
+    const elevations = getLevelElevations(nodes)
+    const base = elevations.get(levelId)
+    for (const id of wallEndingLevels(
+      top + (base?.baseY ?? 0),
+      base?.buildingId ?? null,
+      elevations,
+    )) {
+      if (id === levelId) continue
+      const context = resolveCoveringSlabContext(levelId, nodes, id)
+      if (!context) continue
+      for (const stored of context.slabIndex.query(wall)) {
+        const slab = liftedManualSlab(nodes, stored)
+        const underside = coveringUndersideY(context.floorToFloorHeight, slab)
+        const slabTop = context.floorToFloorHeight + slab.elevation
+        if (
+          top >= underside - 1e-6 &&
+          top <= slabTop + 1e-6 &&
+          wallOverlapsSlabFootprint(wall, slab.polygon, slab.holes)
+        )
+          plane = Math.min(plane, underside)
+      }
+    }
+    return plane
+  }
   return wallPlaneTop(wall, resolveCoveringSlabContext(levelId, nodes))
 }
 
@@ -651,13 +696,8 @@ export function getWallTop(
 ): number {
   const level = nodes[levelId as LevelNode['id']]
   const authoredStoreyHeight = level?.type === 'level' ? (level.height ?? null) : null
-  return resolveWallTop(
-    wall,
-    getWallPlaneTop(wall, levelId, nodes),
-    electedBase,
-    authoredStoreyHeight,
-    t,
-  )
+  const plane = getWallPlaneTop(wall, levelId, nodes)
+  return resolveWallTop(wall, plane, electedBase, authoredStoreyHeight, t, plane)
 }
 
 /**
@@ -709,7 +749,12 @@ export function getWallPlaneTops(
   nodes: Record<AnyNodeId, AnyNode>,
 ): Map<string, number> {
   const context = resolveCoveringSlabContext(levelId, nodes)
-  return new Map(walls.map((wall) => [wall.id, wallPlaneTop(wall, context)]))
+  return new Map(
+    walls.map((wall) => [
+      wall.id,
+      wall.top ? getWallPlaneTop(wall, levelId, nodes) : wallPlaneTop(wall, context),
+    ]),
+  )
 }
 
 function wallPlaneTop(

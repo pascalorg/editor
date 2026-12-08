@@ -1,3 +1,4 @@
+import { verticalLevelIndexes } from '../../intent/graph'
 import { isDeckSlab } from '../../lib/deck-framing'
 import { resolveLevelId } from '../../lib/node-ancestry'
 import { isFloorPlate } from '../../lib/plate-surface'
@@ -26,7 +27,7 @@ import type {
   WallNode,
   ZoneNode,
 } from '../../schema'
-import { getLevelBelow } from '../../services/storey'
+import { getLevelBelow, getLevelElevations } from '../../services/storey'
 import useLiveTerrain from '../../store/use-live-terrain'
 import useScene from '../../store/use-scene'
 import { DEFAULT_WALL_THICKNESS } from '../../systems/wall/wall-footprint'
@@ -364,8 +365,13 @@ export function initSpatialGridSync(): () => void {
             markNodesOverlappingPolygon(levelId, node.polygon, state.nodes, markDirty)
         }
       } else if (node.type === 'level' && prev.type === 'level') {
-        if (node.height !== prev.height) {
+        if (
+          node.height !== prev.height ||
+          node.baseElevation !== prev.baseElevation ||
+          node.level !== prev.level
+        ) {
           markLevelHeightDependents(node as LevelNode, state.nodes, markDirty)
+          markLevelHeightDependents(prev as LevelNode, prevState.nodes, markDirty)
         }
       } else if (node.type === 'site' && prev.type === 'site') {
         // Object identity, not deep equality: the store is
@@ -383,6 +389,7 @@ export function initSpatialGridSync(): () => void {
           node.thickness !== prev.thickness ||
           node.justification !== prev.justification ||
           node.height !== prev.height ||
+          node.top !== prev.top ||
           node.endHeightOffset !== prev.endHeightOffset ||
           node.supportSlabId !== prev.supportSlabId ||
           node.supportOffset !== prev.supportOffset
@@ -539,6 +546,13 @@ export function markLevelHeightDependents(
   nodes: Record<string, AnyNode>,
   markDirty: (id: AnyNodeId) => void,
 ) {
+  const elevations = getLevelElevations(nodes)
+  const changed = elevations.get(level.id)
+  const vertical = verticalLevelIndexes(nodes)
+  for (const [id, datum] of elevations) {
+    if (datum.buildingId !== changed?.buildingId || datum.ordinal < changed.ordinal) continue
+    for (const wallId of vertical.topLevel.get(id) ?? []) markDirty(wallId as AnyNodeId)
+  }
   for (const childId of level.children) {
     const child = nodes[childId]
     if (!child) continue
@@ -755,6 +769,9 @@ export function markCoveringDependentsBelow(
   nodes: Record<string, AnyNode>,
   markDirty: (id: AnyNodeId) => void,
 ) {
+  for (const id of verticalLevelIndexes(nodes).topLevel.get(slabLevelId) ?? []) {
+    if (nodes[id]?.type === 'wall') markDirty(id as AnyNodeId)
+  }
   const below = getLevelBelow(slabLevelId, nodes)
   if (!below) return
   for (const childId of below.children) {

@@ -5,6 +5,7 @@ import {
   getLevelBelow,
   getLevelElevations,
   roomWallInputs,
+  verticalLevelIndexes,
 } from '@pascal-app/core'
 import { type DocumentRoomWall, hasWallItemCutters } from './document-walls'
 
@@ -19,6 +20,33 @@ export class DocumentWallCache {
         for (const source of [this.nodes, nodes]) {
           let node = source[id]
           if (!node) continue
+          const vertical = verticalLevelIndexes(source)
+          const invalidateWall = (id: string) => {
+            const wall = source[id]
+            if (wall?.parentId) this.levels.delete(wall.parentId)
+            for (const levelId of vertical.members.get(id)?.bounding ?? [])
+              this.levels.delete(levelId)
+          }
+          let host: AnyNode | undefined = node
+          const ancestors = new Set<string>()
+          while (host && !ancestors.has(host.id)) {
+            ancestors.add(host.id)
+            if (host.type === 'wall') {
+              invalidateWall(host.id)
+              break
+            }
+            host = source[host.parentId ?? '']
+          }
+          if (node.type === 'slab') {
+            // Its support or covering solid can change the wall in every room it bounds.
+            for (const [wallId, member] of vertical.members)
+              if (
+                member.baseLevel === node.parentId ||
+                member.bounding.includes(node.parentId!) ||
+                member.top.includes(node.parentId!)
+              )
+                invalidateWall(wallId)
+          }
           if (node.type === 'site') {
             this.levels.clear()
             break

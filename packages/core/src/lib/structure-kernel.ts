@@ -1,3 +1,4 @@
+import { levelBoundaries, verticalLevelIndexes } from '../intent/graph'
 import { queryNodes } from '../runtime/node-queries'
 import { hasImmutableNodeBase } from '../runtime/record-edits'
 import type { AnyNode, AnyNodeId, SeparatorNode, WallNode } from '../schema'
@@ -560,7 +561,7 @@ function planLevelStructure({
     building?.type === 'building'
       ? building.children.flatMap((id) => (nodes[id]?.type === 'unit' ? [nodes[id]!] : []))
       : []
-  const children = queryNodes(nodes, { parentId: levelId }).sort((a, b) => compareIds(a.id, b.id))
+  const children = levelBoundaries(nodes, levelId).sort((a, b) => compareIds(a.id, b.id))
   const walls = children.filter((node): node is WallNode => node.type === 'wall')
   const separators = children.filter((node): node is SeparatorNode => node.type === 'separator')
   const allZones = children.filter((node): node is ZoneNode => node.type === 'zone')
@@ -1307,6 +1308,7 @@ function planLevelStructure({
     else spansByWallId.set(span.boundaryId, [span])
   }
   for (const wall of walls) {
+    if (wall.parentId !== levelId) continue
     const existing = next.get(wall.id)
     const current = existing ? ({ ...wall, ...existing } as WallNode) : wall
     const sides = classifyWallSidesFromBoundarySpans(wall, spansByWallId.get(wall.id), outdoor)
@@ -1396,6 +1398,9 @@ export function createLevelStructurePreview(levelId: string, nodes: SceneNodes) 
   const level = nodes[levelId]
   const draft: Record<string, AnyNode> = {}
   const sceneNodes = Object.values(nodes)
+  const boundingWalls = sceneNodes.some((node) => node.type === 'wall' && node.top)
+    ? verticalLevelIndexes(nodes).boundingLevels.get(levelId)
+    : undefined
   const stackLevels = new Set(
     sceneNodes
       .filter((node) => node.type === 'level' && node.parentId === level?.parentId)
@@ -1412,6 +1417,7 @@ export function createLevelStructurePreview(levelId: string, nodes: SceneNodes) 
   // plates. Only a copy of the level, so a large scene never slows a drag.
   for (const node of sceneNodes) {
     if (
+      boundingWalls?.has(node.id) ||
       node.id === levelId ||
       node.parentId === levelId ||
       stackLevels.has(node.id) ||
@@ -1504,8 +1510,8 @@ export function createLevelStructurePreview(levelId: string, nodes: SceneNodes) 
   return (walls: readonly WallNode[], separators?: readonly SeparatorNode[]) => {
     const currentIds = new Set<WallNode['id']>()
     for (const wall of walls) {
-      if (wall.parentId !== levelId) continue
-      currentIds.add(wall.id)
+      if (wall.parentId !== levelId && !boundingWalls?.has(wall.id)) continue
+      if (wall.parentId === levelId) currentIds.add(wall.id)
       if (draft[wall.id] !== wall) draft[wall.id] = wall
     }
     // A level wall left out is one the gesture removes.

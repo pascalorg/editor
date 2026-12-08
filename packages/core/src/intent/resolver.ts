@@ -1,3 +1,5 @@
+import { wallSupportForNodes } from '../lib/opening-floor-datum'
+import { indexedNodeRecord } from '../runtime/node-queries'
 import { isElementNode } from '../schema/element-classes'
 import { Binding, PlanBinding } from '../schema/intent'
 import type { AnyNode } from '../schema/types'
@@ -56,8 +58,9 @@ export function ancestorOfKind(
 
 export function validateBindings(reader: IntentReader, node: AnyNode, resolved = false): void {
   if (!supportsIntent(node)) return
-  const fields = node
-  const { base, top } = isElementNode(node) ? node : {}
+  const fields = node as typeof node & IntentFields
+  const base = isElementNode(node) ? node.base : undefined
+  const top = isElementNode(node) || node.type === 'wall' ? node.top : undefined
   if (base !== undefined) Binding.parse(base)
   if (base && isElementNode(node) && base.target !== node.containedIn)
     throw new Error('Base binding must target containedIn')
@@ -90,16 +93,21 @@ export function freezeBindings(
   const data: Record<string, unknown> = {},
     removeFields: string[] = []
   for (const field of ['base', 'top'] as const)
-    if (isElementNode(node) && fields[field] && lost.has(fields[field].target)) {
+    if (
+      (isElementNode(node) || (node.type === 'wall' && field === 'top')) &&
+      fields[field] &&
+      lost.has(fields[field].target)
+    ) {
       removeFields.push(field)
       if (field === 'base' && 'position' in node) data.position = node.position
       if (field === 'top') {
         if (isElementNode(node)) data.params = node.params
+        if (node.type === 'wall') data.height = node.height
       }
     }
   if ('showOnLevels' in node && node.showOnLevels?.some((id) => lost.has(id)))
     data.showOnLevels = node.showOnLevels.filter((id) => !lost.has(id))
-  const plan = supportsIntent(node) ? node.planBinding : undefined
+  const plan = 'planBinding' in node ? node.planBinding : undefined
   if (
     plan &&
     (lost.has(plan.primary.target) || (plan.secondary && lost.has(plan.secondary.target)))
@@ -151,7 +159,12 @@ export function* resolveIntentSteps(
     const id = pending[i]!,
       node = reader.get(id) ?? reader.previous?.(id)
     dependents(id)
-    if (node?.type === 'level' || node?.type === 'building' || node?.type === 'slab') {
+    if (
+      node?.type === 'level' ||
+      node?.type === 'building' ||
+      node?.type === 'slab' ||
+      node?.type === 'site'
+    ) {
       levels ??= reader.byKind('level')
       const buildings = new Set([
         ancestorOfKind(reader.get, reader.get(id), 'building'),
@@ -161,7 +174,8 @@ export function* resolveIntentSteps(
         if (expandedBuildings.has(building)) continue
         expandedBuildings.add(building)
         for (const level of levels)
-          if (ancestorOfKind(reader.get, level, 'building') === building) dependents(level.id)
+          if (node?.type === 'site' || ancestorOfKind(reader.get, level, 'building') === building)
+            dependents(level.id)
       }
     }
   }
@@ -170,15 +184,11 @@ export function* resolveIntentSteps(
     active = new Set<string>(),
     done = new Set<string>()
   const get: IntentGet = (id) => resolved.get(id) ?? reader.get(id)
+  const supportNodes = indexedNodeRecord(get, (kind) => reader.byKind(kind))
   let elevations: ReturnType<typeof getLevelElevations> | undefined
   const elevation = (node: AnyNode): number => {
     if (!elevations) {
-      const spatial = [
-        ...reader.byKind('building'),
-        ...reader.byKind('level'),
-        ...reader.byKind('slab'),
-      ]
-      elevations = getLevelElevations(Object.fromEntries(spatial.map((entry) => [entry.id, entry])))
+      elevations = getLevelElevations(supportNodes)
     }
     return elevations.get(ancestorOfKind(get, node, 'level') ?? '')?.baseY ?? 0
   }
@@ -197,7 +207,8 @@ export function* resolveIntentSteps(
     if (!supportsIntent(original)) throw new Error('This node does not support intent bindings')
     const data: Record<string, unknown> = {},
       removeFields: string[] = []
-    let position = [...original.position] as [number, number, number]
+    let position: [number, number, number] =
+      'position' in original ? [...original.position] : [0, 0, 0]
     const vertical = (binding: Binding, defaultFeature: string) => {
       const target = get(binding.target)!
       return (
@@ -222,7 +233,14 @@ export function* resolveIntentSteps(
       data.top = { ...original.top, value }
       data.params = { ...original.params, [key]: value - position[1] }
     }
-    if (original.planBinding) {
+    if (original.type === 'wall' && original.top) {
+      const value = vertical(original.top, 'top')
+      const base = wallSupportForNodes(original, supportNodes).elevation
+      if (value < base) throw new Error('Top binding is below the base')
+      data.top = { ...original.top, value }
+      data.height = value - base
+    }
+    if ('planBinding' in original && original.planBinding) {
       let plan: PlanBinding = original.planBinding
       const a = axisDatum(get(plan.primary.target))
       if (plan.secondary) {
@@ -256,7 +274,7 @@ export function* resolveIntentSteps(
           : {}),
       }
     }
-    data.position = position
+    if ('position' in original) data.position = position
     for (const key of Object.keys(data))
       if (areSemanticValuesEqual(data[key], (original as unknown as Record<string, unknown>)[key]))
         delete data[key]

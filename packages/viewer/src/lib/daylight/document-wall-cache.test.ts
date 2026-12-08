@@ -18,6 +18,7 @@ import {
   ZoneNode,
 } from '@pascal-app/core'
 import { Box3, Group, Mesh, Vector3 } from 'three'
+import { multiLevelWallFixture } from '../../../../../fixtures/multi-level-wall'
 import { notifyWallRebuilt } from '../../systems/wall/wall-rebuild-notifications'
 import { DocumentWallCache } from './document-wall-cache'
 import { DocumentWallGrid, documentWallFootprints } from './document-walls'
@@ -439,4 +440,38 @@ test('cached levels inspect each item root once and refresh changed cutter artif
     useScene.setState(previous)
     mesh.geometry.dispose()
   }
+})
+
+test('multi-level wall, upper door and distant covering slab edits refresh every bounded level and the base', () => {
+  const { doc, walls, levels, openings, slabs } = multiLevelWallFixture()
+  const meta = { origin: 'local', history: 'record' } as const
+  const ids = levels.map((l) => l.id)
+  const cache = new DocumentWallCache()
+  const read = () => cache.read(doc.retainedView().nodes, ids).filter((w) => w.id === walls[0]!.id)
+  const before = read()
+  doc.transact(meta, (tx) =>
+    tx.updateNode(openings[0]!.id, { verticalAnchor: 'floor', width: 1.2 }),
+  )
+  const doors = read()
+  expect(doors).toHaveLength(3)
+  for (const [i, wall] of doors.entries()) {
+    expect(wall).not.toBe(before[i])
+    expect(wall.openings[0]?.sill).toBe(3)
+  }
+  doc.transact(meta, (tx) =>
+    tx.updateNode(walls[0]!.id, {
+      thickness: 0.4,
+      top: { target: levels[2]!.id, feature: 'elevation', offset: 0.4 },
+    }),
+  )
+  const widened = read()
+  for (const [i, wall] of widened.entries()) expect(wall.footprint).not.toEqual(doors[i]!.footprint)
+  doc.transact(meta, (tx) => tx.updateNode(slabs[2]!.id, { elevation: 0.5, thickness: 0.3 }))
+  const clamped = read()
+  for (const [i, wall] of clamped.entries()) {
+    expect(wall).not.toBe(widened[i])
+    expect(wall.top[0]).toBeCloseTo(6.2)
+  }
+  doc.transact(meta, (tx) => tx.updateNode(slabs[1]!.id, { elevation: 0.2 }))
+  for (const wall of read()) expect(wall.openings[0]?.sill).toBeCloseTo(3.2)
 })

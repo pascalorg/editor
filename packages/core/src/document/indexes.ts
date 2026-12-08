@@ -1,4 +1,5 @@
 import { IntentIndexes } from '../intent/indexes'
+import { indexedNodeRecord } from '../runtime/node-queries'
 import type { Collection, CollectionId } from '../schema/collections'
 import { isElementNode } from '../schema/element-classes'
 import type { ElementLike, ElementTypeNode } from '../schema/nodes/element'
@@ -21,6 +22,25 @@ export class DocumentIndexes {
   readonly intent = new IntentIndexes()
   get followers() {
     return this.intent.followers
+  }
+  get crossedLevels() {
+    return this.vertical().crossedLevels
+  }
+  get boundingLevels() {
+    return this.vertical().boundingLevels
+  }
+  get topLevel() {
+    return this.vertical().topLevel
+  }
+  private vertical() {
+    if (this.intent.vertical.pending)
+      this.intent.vertical.flush(
+        indexedNodeRecord(
+          (id) => this.nodes.get(id as AnyNodeId),
+          (kind) => [...(this.kind.get(kind) ?? [])].map((id) => this.nodes.get(id)!),
+        ),
+      )
+    return this.intent.vertical
   }
   elementCount = 0
   elementReferenceWrites = 0

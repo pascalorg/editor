@@ -73,6 +73,7 @@ export const BASELINE_FAMILY_VERSIONS: Readonly<Record<BuiltInKind, number>> = O
 
 export const FAMILY_VERSIONS: Readonly<Record<BuiltInKind, number>> = Object.freeze({
   ...BASELINE_FAMILY_VERSIONS,
+  wall: 11,
   column: 2,
   'structural-grid': 2,
   element: 4,
