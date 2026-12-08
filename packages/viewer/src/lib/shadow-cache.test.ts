@@ -82,6 +82,39 @@ describe('cached shadow maps', () => {
     }
   })
 
+  test.each([false, true])(
+    'packed caster edits refresh cached shadows once (localized=%s)',
+    (localized) => {
+      setExpAbFlagsForTests({ perf: true, localShadowCache: localized })
+      const { scene, casters, frame } = fixture()
+      const index = new LayerPassIndex(scene, [ZONE_LAYER, OVERLAY_LAYER])
+      try {
+        for (const [i, layer] of [0, SHADOW_ONLY_LAYER].entries()) {
+          const mesh = casters[i]!
+          mesh.userData.batchVersion = 0
+          mesh.layers.set(layer)
+          frame()
+          expect(frame()).toBe(false)
+
+          mesh.geometry.translate(1, 0, 0)
+          mesh.userData.batchVersion++
+          expect(frame()).toBe(true)
+          expect(frame()).toBe(false)
+
+          // Hiding one packed slice changes only its indices, while the mesh stays visible.
+          mesh.geometry.index!.array.fill(0, 0, 3)
+          mesh.geometry.index!.needsUpdate = true
+          mesh.userData.batchVersion++
+          expect(frame()).toBe(true)
+          expect(frame()).toBe(false)
+        }
+      } finally {
+        index.dispose()
+        setExpAbFlagsForTests(null)
+      }
+    },
+  )
+
   test('coalesced requests draw once and late geometry draws on its arrival, without a tail', () => {
     const { casters, sun, frame } = fixture()
     requestShadowUpdate()

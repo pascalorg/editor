@@ -50,6 +50,8 @@ const COLOR = 1
 const SHADOW = 2
 const CASTER = 4
 const INSTANCE_CASTER = 8
+/** A packed caster can change its shadow geometry without moving or replacing the mesh. */
+const PACKED_CASTER = 16
 const DRAWABLE = COLOR | SHADOW
 
 /**
@@ -73,6 +75,7 @@ type Memo = {
   parent: Object3D | null
   visible: boolean
   geometry: unknown
+  batchVersion?: number
   holds: number
   idle: boolean
   drawn: boolean
@@ -404,6 +407,7 @@ function update(object: Object3D, force: boolean, walk: Walk): number {
     !changed &&
     !visChanged &&
     memo.parent === object.parent &&
+    (memo.holds & PACKED_CASTER) === 0 &&
     !(walk.localShadowCache && (memo.holds & INSTANCE_CASTER) !== 0)
   )
     return memo.holds
@@ -432,18 +436,25 @@ function update(object: Object3D, force: boolean, walk: Walk): number {
       const isInstanceCaster = Boolean(
         instanceCaster.isInstancedMesh || instanceCaster.isBatchedMesh,
       )
+      const batchVersion = caster.userData.batchVersion
       if ((mask & (COLOR_LAYERS | SHADOW_LAYERS)) !== 0) {
         all |= CASTER
         if (isInstanceCaster) all |= INSTANCE_CASTER
+        if (batchVersion !== undefined) all |= PACKED_CASTER
       }
       const instanceDirty =
         walk.localShadowCache &&
         isInstanceCaster &&
         instanceStateChanged(instanceCaster, memo, changed)
-      const dirtyCaster = changed || memo.geometry !== caster.geometry || instanceDirty
+      const dirtyCaster =
+        changed ||
+        memo.geometry !== caster.geometry ||
+        memo.batchVersion !== batchVersion ||
+        instanceDirty
       if (dirtyCaster) walk.sceneChanged = true
       trackCasterShadowBounds(caster, memo, dirtyCaster || visChanged, walk)
       memo.geometry = caster.geometry
+      memo.batchVersion = batchVersion
     } else if (caster.isMesh && caster.castShadow && (ancestorMoved || (changed && wasWalked))) {
       // A shadow-neutral mesh still moves, both locally and with its ancestors.
       walk.sceneChanged = true
