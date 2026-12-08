@@ -71,7 +71,7 @@ import { act as r3fAct, create as r3fCreate } from '@react-three/test-renderer'
 import { Window } from 'happy-dom'
 import { act } from 'react'
 import { createRoot, type Root } from 'react-dom/client'
-import { type BatchedMesh, BoxGeometry, Group, Matrix4, Mesh, MeshStandardMaterial } from 'three'
+import { BoxGeometry, Group, Mesh, MeshStandardMaterial } from 'three'
 import { z } from 'zod'
 import { columnFloorplanMoveTarget } from '../column/floorplan-move'
 import { elementHandles } from '../element/target'
@@ -749,7 +749,7 @@ describe('S6A-10 UX on intent primitives', () => {
 
     try {
       const getBatch = () =>
-        levelRoot.children.find((child) => child.name === 'item-batch') as BatchedMesh | undefined
+        levelRoot.children.find((child) => child.name === 'item-batch') as Mesh | undefined
 
       // Initial batch join after settle window.
       runBatchFrame(() => {}, wakeRef)
@@ -764,11 +764,11 @@ describe('S6A-10 UX on intent primitives', () => {
       useScene.document.transient.publish('axis-drag', {
         overrides: { [f.axisA.id]: { start: [3.25, 0], end: [3.25, 10] } },
       })
+      expect(getBatch()?.visible).toBe(false)
       for (let i = 0; i < sources.length; i++) {
         expect(sources[i]!.group.position.x).toBeCloseTo(3.25, 5)
         expect(sources[i]!.mesh.layers.isEnabled(SCENE_LAYER)).toBe(true)
         expect(sources[i]!.mesh.material).not.toBe(sharedMat)
-        expect(getBatch()?.getVisibleAt(i)).toBe(false)
       }
       // Wall batching tint query also detects active legacy wall followers.
       const boundWall = WallNode.parse({
@@ -830,13 +830,22 @@ describe('S6A-10 UX on intent primitives', () => {
       const batchAfterCommit = getBatch()
       expect(batchAfterCommit).toBeDefined()
       expect(batchAfterCommit?.material).toBe(sharedMat)
-      const instanceMatrix = new Matrix4()
-      batchAfterCommit!.getMatrixAt(0, instanceMatrix)
-      expect(instanceMatrix.elements[12]).toBeCloseTo(3.25, 5)
+      expect(batchAfterCommit?.visible).toBe(true)
+      const geometry = batchAfterCommit!.geometry
+      const position = geometry.getAttribute('position')
+      const index = geometry.getIndex()!
+      const xs = Array.from(
+        { length: Math.min(index.count - geometry.drawRange.start, geometry.drawRange.count) },
+        (_, i) => position.getX(index.getX(geometry.drawRange.start + i)),
+      )
+      expect(Math.min(...xs)).toBeCloseTo(3.25 - 0.2, 5)
+      expect(Math.max(...xs)).toBeCloseTo(3.25 + 0.2, 5)
       for (const s of sources) {
         expect(s.mesh.layers.isEnabled(SCENE_LAYER)).toBe(false)
       }
     } finally {
+      useScene.document.transient.clear('axis-drag')
+      useScene.document.transient.clear('level-drag')
       nowSpy.mockRestore()
       stopPreview()
       stopBatch()

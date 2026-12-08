@@ -150,6 +150,7 @@ function createBatch(entry: BatchEntry, key: string): Batch {
     shadowBoundsSource: false,
     batchVersion: 0,
     visibleSlices: 0,
+    ...(entry.subId === undefined ? {} : { nodeIds: [], subIds: [] }),
   }
   mesh.castShadow = entry.castShadow
   mesh.receiveShadow = entry.receiveShadow
@@ -311,6 +312,7 @@ export class NodeBatchStore implements NodeBatchStoreApi {
         const key = JSON.stringify([
           entry.levelId,
           entry.material.uuid,
+          entry.subId !== undefined,
           entry.castShadow,
           entry.receiveShadow,
           attributes.map(([name, a]) => [name, a.itemSize]).sort(),
@@ -488,7 +490,7 @@ export class NodeBatchStore implements NodeBatchStoreApi {
     // An unchanged reservation already owns all of its buffers.
     if (slots.every((slot) => !slot.modified)) return { rebuild: false, peak: 0, overflow: [] }
     const { liveVertices, liveIndices, resident } = dimensions(batch)
-    const stride = vertexBytes(slots[0]!.entry.geometry)
+    const stride = vertexBytes(slots[0]!.entry.geometry) + (batch.mesh.userData.nodeIds ? 4 : 0)
     // Only live slices and accepted reservations enter a replacement. Count
     // both the merged index and per-slice cached indices at four bytes each.
     let replacement = (1 + liveVertices) * stride + liveIndices * 8
@@ -558,6 +560,11 @@ export class NodeBatchStore implements NodeBatchStoreApi {
         slice.entry = slot.entry
         slice.stamp = slot.stamp
         slice.joined = true
+        if (batch.mesh.userData.nodeIds) {
+          const index = batch.mesh.geometry.getAttribute('pascalEntity').getX(slice.vertexStart)
+          batch.mesh.userData.nodeIds[index] = slot.entry.nodeId
+          batch.mesh.userData.subIds[index] = slot.entry.subId
+        }
         show(slice, visible)
       }
     }
@@ -572,6 +579,13 @@ export class NodeBatchStore implements NodeBatchStoreApi {
       source,
       slots.reduce((n, s) => n + s.vertices, 1 + liveVertices),
     )
+    const addressed = batch.mesh.userData.nodeIds !== undefined
+    if (addressed && !geometry.hasAttribute('pascalEntity')) {
+      geometry.setAttribute(
+        'pascalEntity',
+        new BufferAttribute(new Float32Array(geometry.getAttribute('position').count), 1),
+      )
+    }
     const indices = slots.reduce((n, s) => n + s.count, liveIndices)
     geometry.setIndex(new BufferAttribute(new Uint32Array(indices), 1))
     let vertexStart = 1
@@ -595,6 +609,11 @@ export class NodeBatchStore implements NodeBatchStoreApi {
         slice.bounds.copy(old.bounds)
         slice.matrix.copy(old.matrix)
       }
+      if (addressed) {
+        geometry
+          .getAttribute('pascalEntity')
+          .array.fill(packed.length, vertexStart, vertexStart + slice.vertices)
+      }
       packed.push(slice)
       vertexStart += slice.vertices
       indexStart += slice.indices.length
@@ -616,6 +635,10 @@ export class NodeBatchStore implements NodeBatchStoreApi {
       for (const slice of batch.slices) this.removeSlice(slice)
       for (const slice of packed) this.addSlice(slice)
       batch.mesh.geometry = geometry
+      if (addressed) {
+        batch.mesh.userData.nodeIds = packed.map((slice) => slice.entry.nodeId)
+        batch.mesh.userData.subIds = packed.map((slice) => slice.entry.subId)
+      }
       batch.mesh.userData.visibleSlices = packed.reduce((n, s) => n + Number(s.visible), 0)
       batch.mesh.visible = batch.mesh.userData.visibleSlices > 0
       batch.mesh.userData.batchVersion++
@@ -649,6 +672,12 @@ export class NodeBatchStore implements NodeBatchStoreApi {
       if (slice.visible) show(slice, false)
       else slice.batch.mesh.userData.batchVersion++
       slice.joined = false
+      const { mesh } = slice.batch
+      if (mesh.userData.nodeIds) {
+        const index = mesh.geometry.getAttribute('pascalEntity').getX(slice.vertexStart)
+        delete mesh.userData.nodeIds[index]
+        delete mesh.userData.subIds[index]
+      }
       slice.batch.mesh.instanceCount--
       this.instances--
       this.dirty.add(slice.batch)
