@@ -57,7 +57,7 @@ must save their own copy rather than retain that URL.
 
 ## Exporting the scene for another app
 
-The export buttons in Settings → Export call `useEditor`'s `modelExport`. A host can call it too and take the file itself, e.g. to post it to its own backend:
+The export buttons in Settings → Export call `useEditor`'s `modelExport`; Send to Blender uses it with `download: false` and posts the GLB to the [Pascal add-on for Blender](https://github.com/pascalorg/blender-addon). A host can call it too and take the file itself, e.g. to post it to its own backend:
 
 ```ts
 import { useEditor } from '@pascal-app/editor'
