@@ -372,7 +372,12 @@ test('daylight room shadow pool keeps castShadow constant across room transition
     intensity: strength,
     on: true,
   })
-  const fixtures = [fixture(4, 30), fixture(2, 6), fixture(1, 3), fixture(5, 0.1)]
+  const fixtures = [
+    fixture(4, 30),
+    fixture(2, 6),
+    { ...fixture(1, 3), candela: 0.5, range: 3 },
+    fixture(5, 0.1),
+  ]
   daylightRooms.rooms = [
     undefined,
     { levelIndex: 0, lamps: fixtures },
@@ -410,11 +415,14 @@ test('daylight room shadow pool keeps castShadow constant across room transition
     expect(spot.castShadow).toBe(true)
     expect(spot.intensity).toBe(7)
     expect(spots.map((light) => light.position.x)).toEqual([4, 2, 1])
-    expect(spots.every((light) => light.intensity === 7 && !light.shadow.autoUpdate)).toBe(true)
+    expect(spots.map((light) => light.intensity)).toEqual([7, 6, 0.5])
+    expect(spots.map((light) => light.distance)).toEqual([9, 9, 3])
+    expect(spots.every((light) => !light.shadow.autoUpdate)).toBe(true)
     for (const light of spots) light.shadow.needsUpdate = false
-    fixtures[2]!.intensity = 30
+    fixtures[2]!.intensity = 0.25
     await renderer.advanceFrames(1, 0.016)
     expect(spots.every((light) => !light.shadow.needsUpdate)).toBe(true)
+    expect(spots[2]!.intensity).toBe(0.25)
     fixtures[0]!.on = false
     await renderer.advanceFrames(1, 0.016)
     expect(spots.map((light) => light.position.x)).toEqual([5, 2, 1])

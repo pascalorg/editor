@@ -136,10 +136,12 @@ function ActiveRoomShadowLamps({
     const { room, inside } = daylightRooms.isEnclosedAt(eye)
     const active = enabled && inside ? daylightRooms.rooms[room] : undefined
     const floor = daylightRooms.levels[active?.levelIndex ?? -1]?.y ?? 0
-    const score = (lamp: RoomLamp) => lamp.intensity / Math.max(3, lamp.position.distanceTo(eye))
+    const accentIntensity = (lamp: RoomLamp) => Math.min(lamp.intensity, lamp.candela ?? Infinity)
+    const score = (lamp: RoomLamp) =>
+      accentIntensity(lamp) / Math.max(3, lamp.position.distanceTo(eye))
     const selected =
       active?.lamps
-        .filter((l) => l.on && l.intensity > 0 && l.position.y > floor + 0.18)
+        .filter((l) => l.on && accentIntensity(l) > 0 && l.position.y > floor + 0.18)
         .sort((a, b) => score(b) - score(a))
         .slice(0, ROOM_SHADOW_SLOTS.length) ?? []
     const incoming = selected.filter((lamp) => !assigned.current.includes(lamp))
@@ -161,7 +163,7 @@ function ActiveRoomShadowLamps({
         continue
       }
       const { x, y, z } = lamp.position
-      const range = THREE.MathUtils.clamp(lamp.range, 8, 16)
+      const range = Math.min(lamp.range, 16)
       const casterKey = hasScopedLists
         ? roomLampCasterSignature(
             x,
@@ -177,7 +179,7 @@ function ActiveRoomShadowLamps({
       const signature = `${room}:${x},${y},${z}:${floor}:${range}:${state.geometryRevision}:${section}:${casterKey}`
       spot.color.copy(lamp.color)
       spot.shadow.intensity = 1
-      spot.intensity = 7
+      spot.intensity = Math.min(7, accentIntensity(lamp))
       if (signatures.current[slot] === signature) continue
       signatures.current[slot] = signature
       spot.position.set(x, y - 0.18, z)
