@@ -648,10 +648,6 @@ msgid "app.viewerToolbar.expert"
 msgstr "Expert"
 
 #: apps/editor/components/viewer-toolbar.tsx
-msgid "app.viewerToolbar.exploded"
-msgstr "Exploded"
-
-#: apps/editor/components/viewer-toolbar.tsx
 msgid "app.viewerToolbar.feetInches"
 msgstr "Feet & inches"
 
@@ -694,20 +690,12 @@ msgid "app.viewerToolbar.inside"
 msgstr "Inside"
 
 #: apps/editor/components/viewer-toolbar.tsx
-msgid "app.viewerToolbar.levelsMode"
-msgstr "Levels: {mode}"
-
-#: apps/editor/components/viewer-toolbar.tsx
 msgid "app.viewerToolbar.low"
 msgstr "Low"
 
 #: apps/editor/components/viewer-toolbar.tsx
 msgid "app.viewerToolbar.magneticSnap"
 msgstr "Magnetic snap"
-
-#: apps/editor/components/viewer-toolbar.tsx
-msgid "app.viewerToolbar.manual"
-msgstr "Manual"
 
 #: apps/editor/components/viewer-toolbar.tsx
 msgid "app.viewerToolbar.manualDimensions"
@@ -817,14 +805,6 @@ msgstr "Shared by 2D and 3D"
 #: apps/editor/components/viewer-toolbar.tsx
 msgid "app.viewerToolbar.show"
 msgstr "Show"
-
-#: apps/editor/components/viewer-toolbar.tsx
-msgid "app.viewerToolbar.solo"
-msgstr "Solo"
-
-#: apps/editor/components/viewer-toolbar.tsx
-msgid "app.viewerToolbar.stack"
-msgstr "Stack"
 
 #: apps/editor/components/viewer-toolbar.tsx
 msgid "app.viewerToolbar.stairAnnotations"

@@ -1154,13 +1154,6 @@ msgstr "Развернуть боковую панель"
 msgid "app.viewerToolbar.expert"
 msgstr "Эксперт"
 
-# Source-Hash: be12f8788f1f0a05
-# Review: human
-# English: "Exploded"
-#: apps/editor/components/viewer-toolbar.tsx
-msgid "app.viewerToolbar.exploded"
-msgstr "Разнесённый вид"
-
 # Source-Hash: 08ecd5878b08139d
 # Review: human
 # English: "Feet & inches"
@@ -1233,13 +1226,6 @@ msgstr "Внутр. + наруж. Ø"
 msgid "app.viewerToolbar.inside"
 msgstr "Внутри"
 
-# Source-Hash: 4bf4a6861d7d633e
-# Review: human
-# English: "Levels: {mode}"
-#: apps/editor/components/viewer-toolbar.tsx
-msgid "app.viewerToolbar.levelsMode"
-msgstr "Этажи: {mode}"
-
 # Source-Hash: 803532407fb5962b
 # Review: human
 # English: "Low"
@@ -1253,13 +1239,6 @@ msgstr "Низкое"
 #: apps/editor/components/viewer-toolbar.tsx
 msgid "app.viewerToolbar.magneticSnap"
 msgstr "Магнитная привязка"
-
-# Source-Hash: 387082cd5f118bed
-# Review: human
-# English: "Manual"
-#: apps/editor/components/viewer-toolbar.tsx
-msgid "app.viewerToolbar.manual"
-msgstr "Вручную"
 
 # Source-Hash: 2fb69122dd996c0a
 # Review: human
@@ -1450,20 +1429,6 @@ msgstr "Общее для 2D и 3D"
 #: apps/editor/components/viewer-toolbar.tsx
 msgid "app.viewerToolbar.show"
 msgstr "Показать"
-
-# Source-Hash: e9f59b513f2f45ac
-# Review: human
-# English: "Solo"
-#: apps/editor/components/viewer-toolbar.tsx
-msgid "app.viewerToolbar.solo"
-msgstr "Один этаж"
-
-# Source-Hash: 481b7608ce12139b
-# Review: human
-# English: "Stack"
-#: apps/editor/components/viewer-toolbar.tsx
-msgid "app.viewerToolbar.stack"
-msgstr "Стопкой"
 
 # Source-Hash: 61ad94ca68b0458e
 # Review: human

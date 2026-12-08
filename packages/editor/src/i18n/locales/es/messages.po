@@ -1614,16 +1614,6 @@ msgstr "Expandir barra lateral"
 msgid "app.viewerToolbar.expert"
 msgstr "Experto"
 
-# Source-Hash: be12f8788f1f0a05
-# Review: required
-# AI-Provider: claude-code
-# AI-Model: claude-opus-5-5
-# English: "Exploded"
-#: apps/editor/components/viewer-toolbar.tsx
-#, fuzzy
-msgid "app.viewerToolbar.exploded"
-msgstr "Despiece"
-
 # Source-Hash: 08ecd5878b08139d
 # Review: required
 # AI-Provider: claude-code
@@ -1726,16 +1716,6 @@ msgstr "Int. + Ext."
 msgid "app.viewerToolbar.inside"
 msgstr "Interior"
 
-# Source-Hash: 4bf4a6861d7d633e
-# Review: required
-# AI-Provider: claude-code
-# AI-Model: claude-opus-5-5
-# English: "Levels: {mode}"
-#: apps/editor/components/viewer-toolbar.tsx
-#, fuzzy
-msgid "app.viewerToolbar.levelsMode"
-msgstr "Plantas: {mode}"
-
 # Source-Hash: 803532407fb5962b
 # Review: required
 # AI-Provider: claude-code
@@ -1755,16 +1735,6 @@ msgstr "Bajo"
 #, fuzzy
 msgid "app.viewerToolbar.magneticSnap"
 msgstr "Ajuste magnético"
-
-# Source-Hash: 387082cd5f118bed
-# Review: required
-# AI-Provider: claude-code
-# AI-Model: claude-opus-5-5
-# English: "Manual"
-#: apps/editor/components/viewer-toolbar.tsx
-#, fuzzy
-msgid "app.viewerToolbar.manual"
-msgstr "Manual"
 
 # Source-Hash: 2fb69122dd996c0a
 # Review: required
@@ -2036,26 +2006,6 @@ msgstr "Compartido por 2D y 3D"
 #, fuzzy
 msgid "app.viewerToolbar.show"
 msgstr "Mostrar"
-
-# Source-Hash: e9f59b513f2f45ac
-# Review: required
-# AI-Provider: claude-code
-# AI-Model: claude-opus-5-5
-# English: "Solo"
-#: apps/editor/components/viewer-toolbar.tsx
-#, fuzzy
-msgid "app.viewerToolbar.solo"
-msgstr "Aislado"
-
-# Source-Hash: 481b7608ce12139b
-# Review: required
-# AI-Provider: claude-code
-# AI-Model: claude-opus-5-5
-# English: "Stack"
-#: apps/editor/components/viewer-toolbar.tsx
-#, fuzzy
-msgid "app.viewerToolbar.stack"
-msgstr "Apilado"
 
 # Source-Hash: 61ad94ca68b0458e
 # Review: required
