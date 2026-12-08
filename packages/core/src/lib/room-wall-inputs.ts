@@ -281,6 +281,7 @@ export function roomWallInputs(
   // Bound walls can clamp at a distant level and host openings on intermediate floors.
   const verticalSources = walls.some((wall) => wall.top)
     ? [
+        building,
         ...queryNodes(nodes, { type: 'site' }),
         ...queryNodes(nodes, { type: 'level' })
           .filter((level) => elevations.get(level.id)?.buildingId === elevation?.buildingId)
@@ -294,11 +295,13 @@ export function roomWallInputs(
       ]
     : []
   const sources = [
-    building,
-    ...dependencies,
-    ...walls,
-    ...verticalSources,
-    ...walls.flatMap((wall) => (wall.children ?? []).map((id) => nodes[id])),
+    ...new Set([
+      building,
+      ...dependencies,
+      ...walls,
+      ...verticalSources,
+      ...walls.flatMap((wall) => (wall.children ?? []).map((id) => nodes[id])),
+    ]),
   ]
   // Immutable document identities are revision keys: do not serialize level child lists,
   // terrain grids or item manifests on an opening edit. Mutable headless records use values.

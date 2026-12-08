@@ -626,3 +626,45 @@ test('top-only wall edits reach the spatial grid and intermediate elevation edit
     useScene.setState(previous)
   }
 })
+
+test('raising the building re-resolves cached bound wall tops in room inputs', () => {
+  const { doc: fixture, building, walls, levels, slabs } = multiLevelWallFixture()
+  const doc = new SceneDocument(fixture.snapshot())
+  const terrain = createTerrainField({ spacing: 8, cols: 3, rows: 3 })
+  const site = SiteNode.parse({ terrain: commitTerrainField(terrain) })
+  const zone = ZoneNode.parse({
+    parentId: levels[1]!.id,
+    name: 'Room',
+    spaceRole: 'room',
+    polygon: slabs[1]!.polygon,
+  })
+  doc.transact(local, (tx) => {
+    tx.createNode(site)
+    tx.reparentNode(building.id, site.id)
+    tx.createNode(zone)
+    tx.updateNode(levels[0]!.id, { baseElevation: -3 })
+    // At grade this plate adds no lift; raising the building lifts level 2 by 0.2 m.
+    tx.updateNode(slabs[1]!.id, {
+      plateRole: 'base',
+      boundary: 'auto',
+      elevation: 0.25,
+      referenceFloorElevation: 0.05,
+      zoneIds: [zone.id],
+    })
+    for (const wall of walls)
+      tx.updateNode(wall.id, {
+        top: { target: levels[0]!.id, feature: 'elevation', offset: 6 },
+      })
+  })
+  const topOf = (nodes: Record<string, AnyNode>) =>
+    roomWallInputs(nodes, levels[0]!.id).find((w) => w.id === walls[0]!.id)?.top
+  const before = doc.retainedView().nodes
+  expect(topOf(before)).toEqual([expect.closeTo(2.8), expect.closeTo(2.8)])
+  doc.transact(local, (tx) => tx.updateNode(building.id, { position: [0, 1, 0] }))
+  const raised = doc.retainedView().nodes
+  expect(raised[walls[0]!.id]).toBe(before[walls[0]!.id])
+  const cachedTop = topOf(raised)
+  const freshTop = topOf({ ...raised })
+  expect(freshTop).toEqual([4, 4])
+  expect(cachedTop).toEqual(freshTop)
+})
