@@ -189,14 +189,14 @@ class ProbeBindings {
     mipmapsAutoUpdate: false,
   })
   readonly samples = (texture(this.atlas.texture) as N).setUpdateMatrix(false)
-  readonly metadata = (texture(headers(1)) as N).setUpdateMatrix(false)
+  readonly probeHeaders = (texture(headers(1)) as N).setUpdateMatrix(false)
   readonly roomCount = uniform(0)
   readonly maxLod = uniform(0)
 
   reset(count: number, layers: number) {
     this.roomCount.value = count
-    this.metadata.value.dispose()
-    this.metadata.value = headers(Math.max(1, count))
+    this.probeHeaders.value.dispose()
+    this.probeHeaders.value = headers(Math.max(1, count))
     this.atlas.setSize(layers ? WIDTH : 1, layers ? HEIGHT : 1, Math.max(2, layers))
   }
 
@@ -205,7 +205,7 @@ class ProbeBindings {
     layer: number,
     { box, origin }: NonNullable<ReturnType<typeof roomProbeBox>>,
   ) {
-    const map = this.metadata.value as DataTexture
+    const map = this.probeHeaders.value as DataTexture
     const values = map.image.data as Float32Array
     values.set(
       [...box.min.toArray(), layer + 1, ...box.max.toArray(), 0, ...origin.toArray(), 0],
@@ -215,7 +215,7 @@ class ProbeBindings {
   }
 
   unpublish(index: number) {
-    const map = this.metadata.value as DataTexture
+    const map = this.probeHeaders.value as DataTexture
     const values = map.image.data as Float32Array
     const offset = index * 12
     if (offset < 0 || offset + 12 > values.length) return
@@ -232,7 +232,7 @@ class ProbeBindings {
 
   /**
    * Adds local indoor specular radiance directly to `radTarget` (and optionally `clearcoatTarget`),
-   * guarding `metadata.load` behind `If(valid)` and evaluating `fallback` at most once even on
+   * guarding `probeHeaders.load` behind `If(valid)` and evaluating `fallback` at most once even on
    * clearcoat materials.
    */
   addRadiance(
@@ -253,11 +253,11 @@ class ProbeBindings {
       const valid = room.greaterThanEqual(0).and(room.lessThan(this.roomCount))
       If(valid, () => {
         const row = int(room)
-        const lo = this.metadata.load(ivec2(0, row)).setUpdateMatrix(false).toVar()
+        const lo = this.probeHeaders.load(ivec2(0, row)).setUpdateMatrix(false).toVar()
         If(lo.w.greaterThan(0), () => {
           hit.assign(true)
-          const hi = this.metadata.load(ivec2(1, row)).setUpdateMatrix(false).toVar()
-          const origin = this.metadata.load(ivec2(2, row)).setUpdateMatrix(false).toVar()
+          const hi = this.probeHeaders.load(ivec2(1, row)).setUpdateMatrix(false).toVar()
+          const origin = this.probeHeaders.load(ivec2(2, row)).setUpdateMatrix(false).toVar()
           const layer = int(lo.w).sub(1)
           localRad.assign(this.sampleDir(lo, hi, origin, layer, normal, rough))
           if (localClearcoat) {

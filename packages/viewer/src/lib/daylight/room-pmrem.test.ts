@@ -103,7 +103,7 @@ test('drag and revision interrupt a partial cube; publish complete rooms individ
   const rooms = [room, { ...room, enclosed: false }, room]
   const frame = (busy = false, revision = 'one', list = rooms) =>
     probes.update(scene, list, [0], [true], revision, busy, 0.1)
-  const row = (index: number) => bindings.metadata.value.image.data[index * 12 + 3]
+  const row = (index: number) => bindings.probeHeaders.value.image.data[index * 12 + 3]
   for (let i = 0; i < 10; i++) frame(true)
   expect(draws).toEqual([])
   for (let i = 0; i < 8; i++) frame()
@@ -162,7 +162,7 @@ test('prioritized order captures camera room first and selective invalidation re
 
   const rooms = [makeRoom(0), makeRoom(10), makeRoom(20)]
   const order = [2, 0, 1]
-  const row = (index: number) => bindings.metadata.value.image.data[index * 12 + 3]
+  const row = (index: number) => bindings.probeHeaders.value.image.data[index * 12 + 3]
 
   // 5 quiet frames + 6 faces (face 0 on frame 6) + 1 filter/publish = 12 frames for room 2.
   for (let i = 0; i < 12; i++) probes.update(scene, rooms, [0], [true], 'r1', false, 0.1, order)
@@ -459,7 +459,8 @@ test('bounded LRU pmremCap caps allocated atlas layers, unpublishes victims, and
     expect(statsBefore.evictions).toBe(0)
     expect(statsBefore.residentRooms.sort()).toEqual([0, 1])
 
-    const metaData = () => (bindings.metadata.value as { image: { data: Float32Array } }).image.data
+    const metaData = () =>
+      (bindings.probeHeaders.value as { image: { data: Float32Array } }).image.data
     expect(metaData()[0 * 12 + 3]).toBeGreaterThan(0)
     expect(metaData()[1 * 12 + 3]).toBeGreaterThan(0)
     expect(metaData()[2 * 12 + 3]).toBe(0)
@@ -526,7 +527,8 @@ test('bounded LRU pmremCap preserves incoming priority rooms without thrashing, 
     expect(afterPromote.evictions).toBe(1)
     expect(afterPromote.residentRooms.sort()).toEqual([0, 2])
     expect(afterPromote.publishedRooms).toEqual([0])
-    const metaData = () => (bindings.metadata.value as { image: { data: Float32Array } }).image.data
+    const metaData = () =>
+      (bindings.probeHeaders.value as { image: { data: Float32Array } }).image.data
     expect(metaData()[0 * 12 + 3]).toBeGreaterThan(0)
     expect(metaData()[1 * 12 + 3]).toBe(0)
 
@@ -592,7 +594,8 @@ test('mid-filter recapture failure unpublishes partial writes and busy revision 
     for (let i = 0; i < 30; i++) {
       capture.update(scene, threeRooms, [0], [true], 'stable', false, 0.1, [0, 1, 2], true)
     }
-    const metaData = () => (bindings.metadata.value as { image: { data: Float32Array } }).image.data
+    const metaData = () =>
+      (bindings.probeHeaders.value as { image: { data: Float32Array } }).image.data
     const baselineStats = capture.getStats()
     expect(baselineStats.publishedRooms.sort()).toEqual([0, 1])
     expect(metaData()[0 * 12 + 3]).toBeGreaterThan(0)

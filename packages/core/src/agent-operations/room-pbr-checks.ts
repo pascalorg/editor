@@ -6,6 +6,7 @@ import {
 } from '../material-library'
 import type { AnyNode, AnyNodeId, SceneMaterial } from '../schema'
 import { getLevelElevations } from '../services/storey'
+import { getWallFaceOffsets } from '../systems/wall/wall-frame'
 import { pointInPolygon, type Vec2 } from './plan-geometry'
 import { type RoomReading, readRooms } from './room-readings'
 import { queryNodes } from './scene-queries'
@@ -370,8 +371,8 @@ function findContainingIndoorRoom(
 function isActiveLightNode(node: RawNode): boolean {
   if (!node || node.visible === false) return false
   if (node.type === 'procedural-item') {
-    const recipe = String(node.recipe ?? node.name ?? '')
-    return /sconce|light|lamp|pendant|chandelier/i.test(recipe)
+    const recipe = typeof node.recipe === 'string' ? node.recipe : node.recipe?.name
+    return /sconce|light|lamp|pendant|chandelier/i.test(`${recipe ?? ''} ${node.name ?? ''}`)
   }
   if (node.type !== 'item') return false
   const fx = node.asset?.interactive?.effects
@@ -710,9 +711,27 @@ export function roomLightingIssues(
     const poly = zone?.polygon
     const hasLight = lightNodes.some((ln) => {
       if (resolveNodeLevelId(nodes, ln) !== room.levelId) return false
-      if (room.pieces.some((p) => p.id === ln.id)) return true
+      const wall = nodes[ln.parentId]
+      if (wall?.type !== 'wall' && room.pieces.some((p) => p.id === ln.id)) return true
       const xz = resolveNodePositionXZ(nodes, ln)
-      return Boolean(xz && Array.isArray(poly) && poly.length >= 3 && pointInPolygon(xz, poly))
+      if (!xz || !Array.isArray(poly) || poly.length < 3) return false
+      if (wall?.type !== 'wall') return pointInPolygon(xz, poly)
+      const faces = getWallFaceOffsets({
+        thickness: wall.thickness,
+        justification: wall.justification,
+      })
+      if (!Array.isArray(wall.start) || !Array.isArray(wall.end)) return false
+      if (ln.side === 'front' || ln.side === 'back') {
+        const dx = wall.end[0] - wall.start[0]
+        const dz = wall.end[1] - wall.start[1]
+        const offset =
+          (ln.side === 'front' ? faces.a + 0.01 : faces.b - 0.01) / (Math.hypot(dx, dz) || 1)
+        return pointInPolygon([xz[0] - dz * offset, xz[1] + dx * offset], poly)
+      }
+      return (
+        pointInPolygon(xz, poly) ||
+        pointToPolygonBoundaryDist(xz, poly) <= Math.max(faces.a, -faces.b) + 0.01
+      )
     })
 
     if (!hasLight) {
@@ -781,8 +800,8 @@ function collectReferencedSceneMaterials(nodes: Record<string, RawNode>): Map<st
     record(node.fasciaMaterialPreset, node.id)
     record(node.floor?.finish, node.id)
     record(node.ceiling?.finish, node.id)
-    if (Array.isArray(node.faceRegions)) {
-      for (const reg of node.faceRegions) record(reg?.finish, node.id)
+    for (const regions of [node.floor?.regions, node.ceiling?.regions, node.faceRegions]) {
+      if (Array.isArray(regions)) for (const reg of regions) record(reg?.finish, node.id)
     }
   }
   return usage

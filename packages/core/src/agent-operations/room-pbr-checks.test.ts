@@ -322,6 +322,50 @@ describe('room-pbr-checks', () => {
     expect(codesOf(s)).toEqual([])
   })
 
+  test('procedural fixtures match the recipe name or the item name', () => {
+    const s = makeCleanScene()
+    const fixture = s.nodes.item_lamp
+    fixture.type = 'procedural-item'
+    fixture.name = 'Fixture'
+    fixture.recipe = { name: 'Sconce' }
+    delete fixture.asset
+    expect(codesOf(s)).toEqual([])
+    fixture.recipe.name = 'Fixture'
+    expect(codesOf(s)).toEqual(['room_no_active_light'])
+    fixture.name = 'Pendant'
+    expect(codesOf(s)).toEqual([])
+  })
+
+  test('a wall fixture lights only its mounted side when specified', () => {
+    const s = makeCleanScene()
+    const fixture = s.nodes.item_lamp
+    const wall = s.nodes[s.nodes.__refs.northWallId]
+    fixture.parentId = wall.id
+    fixture.wallT = 0.5
+    fixture.position = [2, 1, 0]
+    fixture.side = 'front'
+    expect(codesOf(s)).toEqual([])
+    fixture.side = 'back'
+    expect(codesOf(s)).toEqual(['room_no_active_light'])
+    delete fixture.side
+    expect(codesOf(s)).toEqual([])
+  })
+
+  test.each(['floor', 'ceiling'])('audits a scene material used only by a %s region', (surface) => {
+    const s = makeCleanScene()
+    delete s.nodes.item_table.slots.metal
+    const zone = s.nodes[s.nodes.__refs.zoneId]
+    zone[surface] = {
+      ...zone[surface],
+      regions: [{ finish: 'scene:mat_clean_metal', polygon: zone.polygon }],
+    }
+    ;(s.materials.mat_clean_metal as any).material.properties.metalness = 0.5
+    const issue = roomPbrCheckIssues(cleanNodes(s), { materials: s.materials }).find(
+      (finding) => finding.type === 'material_unphysical_pbr',
+    )
+    expect(issue?.nodeIds).toContain(zone.id)
+  })
+
   test('M14: semi-metallic scalar (metalness 0.5 without map) triggers material_unphysical_pbr', () => {
     const s = makeCleanScene()
     ;(s.materials.mat_clean_metal as any).material.properties.metalness = 0.5
