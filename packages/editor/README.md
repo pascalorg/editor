@@ -72,6 +72,8 @@ if (artifact) {
 
 The format is one of `'glb' | 'usdz' | 'stl' | 'obj' | 'ifc' | 'print-stl' | 'print-3mf'`. `onlyVisible` defaults to `true`, as in the editor's own buttons, and the export resolves `null` if the scene renderer is missing. GLB, USDZ and IFC exports may also return `warnings`.
 
+In a GLB, each scene node's glTF node carries `extras` a receiving app can read: `pascalId`, `kind` and `label` on every node, `polygon`, `color` and `open` on zones, `clips` (and `openable`) on parts that animate, `rotation` on the spawn point, and `camera` on any node with a saved view. A saved view is `{ position, target, mode?, fov?, zoom? }` in the scene's world coordinates (metres, Y up, as glTF); a perspective view without `fov` uses the editor's 50° vertical default. To rebuild one as a Blender camera, map `[x, y, z]` to `(x, -z, y)` and aim it at the target.
+
 `download: false` returns the file and does nothing else. Without it the editor first hands the file to the project file sink, then starts the browser download. To keep a copy of every export a person makes, register a sink:
 
 ```ts
