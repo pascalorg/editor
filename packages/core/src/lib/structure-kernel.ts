@@ -8,7 +8,7 @@ import type { SurfacePaintRegion } from '../schema/nodes/surface-paint-region'
 import type { ZoneNode } from '../schema/nodes/zone'
 import { CEILING_CLAMP_MARGIN, ceilingClampBounds, getStoredLevelHeight } from '../services/storey'
 import { getCachedLevelMiters } from '../systems/wall/level-miter-cache'
-import { getWallPlanFootprint } from '../systems/wall/wall-footprint'
+import { calculateLevelMiters, getWallPlanFootprint } from '../systems/wall/wall-footprint'
 import { omitUndefined } from '../utils/omit-undefined'
 import { absorbWallSeparators } from './absorb-wall-separators'
 import { partitionCeilingChildren } from './ceiling-children'
@@ -575,6 +575,27 @@ function collectRetainedCommitRooms({
     if (!allWallsUnchanged) return retained
   }
 
+  // A topology fallback examines the whole connected component. Its unchanged walls
+  // need not invalidate every room: compare their actual mitered footprints instead.
+  let previousFootprints: Map<string, Ring> | undefined
+  const footprintUnchanged = (wallId: string) => {
+    if (!previousFootprints) {
+      const previousWalls = levelBoundaries(previousNodes, levelId)
+        .filter((node): node is WallNode => node.type === 'wall')
+        .sort((a, b) => compareIds(a.id, b.id))
+      const previousMiters = calculateLevelMiters(previousWalls)
+      previousFootprints = new Map(
+        previousWalls.map((wall) => [
+          wall.id,
+          getWallPlanFootprint(wall, previousMiters).map(({ x, y }): [number, number] => [x, y]),
+        ]),
+      )
+    }
+    const before = previousFootprints.get(wallId)
+    const after = wallFootprints.get(wallId)
+    return !!before && !!after && ringsEqual(before, after)
+  }
+
   const prevLevel = previousNodes[levelId]
   const levelHeightChanged = prevLevel?.type === 'level' && prevLevel.height !== level.height
 
@@ -609,6 +630,7 @@ function collectRetainedCommitRooms({
   }
 
   const storedHeight = getStoredLevelHeight(level)
+  const immutableNodes = hasImmutableNodeBase(nodes)
 
   for (const face of extracted) {
     if (face.spans.some((span) => span.kind !== 'wall')) continue
@@ -618,7 +640,10 @@ function collectRetainedCommitRooms({
     let wallsUntouched = true
     for (let i = 0; i < boundaryWallIds.length; i += 1) {
       const wId = boundaryWallIds[i]!
-      if (previousNodes[wId] !== nodes[wId] || (examinedWallIds && examinedWallIds.has(wId))) {
+      if (
+        previousNodes[wId] !== nodes[wId] ||
+        (examinedWallIds?.has(wId) && !footprintUnchanged(wId))
+      ) {
         wallsUntouched = false
         break
       }
@@ -641,9 +666,27 @@ function collectRetainedCommitRooms({
     }
 
     const faceBox = zoneBoxes[zIdx]!
+    const overlapFace = {
+      key: face.id,
+      polygon: facePolygon,
+      box: faceBox,
+      area: area([facePolygon]),
+    }
     let overlapsOtherZone = false
     for (let i = 0; i < zones.length; i += 1) {
-      if (i !== zIdx && boxesOverlap(zoneBoxes[i]!, faceBox)) {
+      if (i === zIdx || !boxesOverlap(zoneBoxes[i]!, faceBox)) continue
+      const other = zones[i]!
+      const otherPolygon = footprint(other)
+      if (
+        cachedZoneFaceIou(
+          other,
+          otherPolygon,
+          overlapFace,
+          zoneBoxes[i]!,
+          area([otherPolygon]),
+          immutableNodes,
+        ) > 0
+      ) {
         overlapsOtherZone = true
         break
       }
@@ -657,7 +700,7 @@ function collectRetainedCommitRooms({
         break
       }
     }
-    if (overlapsOpening) continue
+    if (zone.hasCeiling !== false && overlapsOpening) continue
 
     let overlapsHazardCeiling = false
     for (let i = 0; i < hazardCeilingBoxes.length; i += 1) {
@@ -666,33 +709,13 @@ function collectRetainedCommitRooms({
         break
       }
     }
-    if (overlapsHazardCeiling) continue
+    if (zone.hasCeiling !== false && overlapsHazardCeiling) continue
 
     const linkedCeilings = autoCeilingsByZoneId.get(zone.id) ?? []
     const cachedEntry = commitRooms?.get(face.id)
-    let clear: Polygon | undefined
 
     if (zone.hasCeiling === false) {
       if (linkedCeilings.length !== 0) continue
-      if (
-        cachedEntry &&
-        cachedEntry.zoneId === zone.id &&
-        cachedEntry.ceilingId === null &&
-        ringsEqual(cachedEntry.facePolygon, face.referencePolygon) &&
-        holesEqual(cachedEntry.faceHoles, face.holes)
-      ) {
-        clear = cachedEntry.clear
-      } else {
-        clear = cachedClearPolygon(facePolygon, boundaryWallIds, wallFootprints)
-        commitRooms?.set(face.id, {
-          zoneId: zone.id,
-          ceilingId: null,
-          ceilingRef: null,
-          facePolygon: face.referencePolygon,
-          faceHoles: face.holes,
-          clear,
-        })
-      }
     } else {
       if (linkedCeilings.length !== 1) continue
       const ceiling = linkedCeilings[0]!
@@ -707,15 +730,15 @@ function collectRetainedCommitRooms({
         continue
       }
       if (
-        cachedEntry &&
-        cachedEntry.zoneId === zone.id &&
-        cachedEntry.ceilingId === ceiling.id &&
-        cachedEntry.ceilingRef === ceiling &&
-        ringsEqual(cachedEntry.facePolygon, face.referencePolygon) &&
-        holesEqual(cachedEntry.faceHoles, face.holes)
+        !(
+          cachedEntry &&
+          cachedEntry.zoneId === zone.id &&
+          cachedEntry.ceilingId === ceiling.id &&
+          cachedEntry.ceilingRef === ceiling &&
+          ringsEqual(cachedEntry.facePolygon, face.referencePolygon) &&
+          holesEqual(cachedEntry.faceHoles, face.holes)
+        )
       ) {
-        clear = cachedEntry.clear
-      } else {
         const surface = ceilingSurface(
           { polygon: facePolygon, boundaryWallIds },
           ceiling.height !== undefined && ceiling.height > storedHeight + 1e-6,
@@ -723,14 +746,12 @@ function collectRetainedCommitRooms({
           wallFootprints,
         )
         if (surface.length !== 1 || !polygonsEqual(footprint(ceiling), surface[0]!)) continue
-        clear = cachedClearPolygon(facePolygon, boundaryWallIds, wallFootprints)
         commitRooms?.set(face.id, {
           zoneId: zone.id,
           ceilingId: ceiling.id,
           ceilingRef: ceiling,
           facePolygon: face.referencePolygon,
           faceHoles: face.holes,
-          clear,
         })
       }
     }
@@ -739,7 +760,7 @@ function collectRetainedCommitRooms({
       zoneId: zone.id,
       polygon: zone.polygon,
       holes: zone.holes ?? [],
-      clear,
+      clear: cachedClearPolygon(facePolygon, boundaryWallIds, wallFootprints),
       spans: face.spans,
     })
   }

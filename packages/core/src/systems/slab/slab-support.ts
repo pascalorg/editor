@@ -709,9 +709,8 @@ function isDeeplyFrozenZoneGeometry(zone: ZoneNode): boolean {
   return true
 }
 
-function areAllNodesFrozen(
+function areSupportSlabsFrozen(
   slabs: readonly SlabNode[],
-  levelWalls: readonly WallNode[],
   nodes?: Readonly<Record<string, AnyNode>>,
 ): boolean {
   const immutableRecord =
@@ -723,12 +722,6 @@ function areAllNodesFrozen(
       if (!isDeeplyFrozenSlabGeometry(slab)) return false
       if (slab.zoneIds && !Object.isFrozen(slab.zoneIds)) return false
     }
-  }
-  for (let i = 0; i < levelWalls.length; i++) {
-    const wall = levelWalls[i]!
-    if (!Object.isFrozen(wall)) return false
-    if (!immutableRecord && (!Object.isFrozen(wall.start) || !Object.isFrozen(wall.end)))
-      return false
   }
   if (nodes) {
     for (let i = 0; i < slabs.length; i++) {
@@ -743,6 +736,23 @@ function areAllNodesFrozen(
         }
       }
     }
+  }
+  return true
+}
+
+function areAllNodesFrozen(
+  slabs: readonly SlabNode[],
+  levelWalls: readonly WallNode[],
+  nodes?: Readonly<Record<string, AnyNode>>,
+): boolean {
+  if (!areSupportSlabsFrozen(slabs, nodes)) return false
+  const immutableRecord =
+    nodes !== undefined && (isImmutableNodeRecord(nodes) || hasImmutableNodeBase(nodes))
+  for (let i = 0; i < levelWalls.length; i++) {
+    const wall = levelWalls[i]!
+    if (!Object.isFrozen(wall)) return false
+    if (!immutableRecord && (!Object.isFrozen(wall.start) || !Object.isFrozen(wall.end)))
+      return false
   }
   return true
 }
@@ -1038,7 +1048,7 @@ type SupportMemo = {
   slabs: readonly SlabNode[]
   nodes: Readonly<Record<string, AnyNode>> | undefined
   hasBasePlate: boolean
-  allFrozen: boolean
+  carrySafe: boolean
   levelId: string | null
   levelHeight: number | undefined
   results: Map<string, WallSlabSupport>
@@ -1240,7 +1250,6 @@ export function computeWallSlabSupport(
   let memo = supportMemo.get(levelWalls)
   if (!memo || memo.slabs !== slabs || memo.nodes !== nodes || memo.baseAt !== baseAt) {
     const hasBasePlate = slabs.some((slab) => slab.plateRole === 'base')
-    const allFrozen = areAllNodesFrozen(slabs, levelWalls, nodes)
     const levelId = levelWalls[0]?.parentId ?? slabs[0]?.parentId ?? null
     const wallLevelNode =
       levelWalls[0]?.parentId && nodes ? nodes[levelWalls[0].parentId] : undefined
@@ -1248,7 +1257,9 @@ export function computeWallSlabSupport(
       slabs,
       nodes,
       hasBasePlate,
-      allFrozen,
+      // Raw support stores slab geometry and numeric wall profiles, never wall records.
+      // Mutable gesture walls must invalidate projections, but not distant slab support.
+      carrySafe: areSupportSlabsFrozen(slabs, nodes),
       levelId,
       levelHeight: wallLevelNode?.type === 'level' ? wallLevelNode.height : undefined,
       baseAt,
@@ -1486,7 +1497,7 @@ function ensureMemoSlabEntries(
 ): MemoSlabEntry[] {
   if (memo.slabEntries) return memo.slabEntries
   const entries: MemoSlabEntry[] = []
-  const slabById = memo.allFrozen ? new Map<string, MemoSlabEntry>() : null
+  const slabById = memo.carrySafe ? new Map<string, MemoSlabEntry>() : null
   for (let i = 0; i < slabs.length; i++) {
     const slab = slabs[i]!
     if (
@@ -1517,7 +1528,7 @@ function ensureMemoSlabEntries(
   }
   memo.slabEntries = entries
 
-  if (memo.allFrozen && memo.levelId && slabById) {
+  if (memo.carrySafe && memo.levelId && slabById) {
     const prev = prevLevelSupport.get(memo.levelId)
     const rawByKey = new Map<string, RawWallSlabSupport>()
     memo.rawByKey = rawByKey
