@@ -221,7 +221,7 @@ To have the container hosted and managed for you, deploy it on Elestio:
 
 You can also run the container on a Weeny Cloud VM with private HTTPS and persistent SQLite.
 
-<a href="https://weeny.cloud/deploy/pascal-editor"><img src="https://weeny.cloud/deploy-on-weeny-cloud.svg" alt="Deploy on Weeny Cloud" height="32"></a>
+<a href="https://weeny.cloud/deploy/pascal-editor"><img src="assets/deploy-on-weeny-cloud.svg" alt="Deploy on Weeny Cloud" height="32"></a>
 
 ## Use the published packages
 
