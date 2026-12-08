@@ -45,7 +45,7 @@ export function setShadowMotionFactor(motion: number): void {
   uShadowMotion.value = Number.isFinite(motion) ? Math.min(1, Math.max(0, motion)) : 0
 }
 
-/** One shadow texel at the receiver, in world units. The spot uses the floor as its receiver. */
+/** One shadow texel at the receiver, in world units. The receiving depth is bounded by the shadow frustum. */
 export function shadowNormalBias(
   camera: OrthographicCamera | PerspectiveCamera,
   width: number,
@@ -54,7 +54,10 @@ export function shadowNormalBias(
   limit = 0.08,
 ) {
   const projection = camera.projectionMatrix.elements
-  const diameter = 'isPerspectiveCamera' in camera ? 2 * Math.max(camera.near, receiverDistance) : 2
+  const diameter =
+    'isPerspectiveCamera' in camera
+      ? 2 * Math.min(camera.far, Math.max(camera.near, receiverDistance))
+      : 2
   return Math.min(
     limit,
     Math.max(diameter / (projection[0]! * width), diameter / (projection[5]! * height)),

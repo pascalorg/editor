@@ -25,6 +25,9 @@ test('spot bias uses the projected footprint on the receiving floor', () => {
   const camera = new PerspectiveCamera(90, 2, 0.25, 16)
   expect(shadowNormalBias(camera, 1024, 1024, 3)).toBeCloseTo(12 / 1024)
   expect(shadowNormalBias(camera, 2048, 1024, 2)).toBeCloseTo(4 / 1024)
+  camera.far = 2.5
+  camera.updateProjectionMatrix()
+  expect(shadowNormalBias(camera, 1024, 1024, 9)).toBeCloseTo(10 / 1024, 6)
 })
 
 test('backface PCSS guard respects independent coat normals and derivative-sensitive browsers', () => {
