@@ -97,12 +97,12 @@ describe('public skill discovery policy', () => {
   })
 
   test('rejects a frontmatter name that differs from its intended skill', () => {
-    const path = 'skills/furniture-fit/SKILL.md'
+    const path = 'skills/architect/SKILL.md'
     const entries = replaceEntry(path, (content) =>
-      content.replace('name: furniture-fit', 'name: furniture-placement'),
+      content.replace('name: architect', 'name: building-architect'),
     )
     expect(validatePublicSkillDiscoverySurface(entries)).toContain(
-      `${path} must declare frontmatter name furniture-fit`,
+      `${path} must declare frontmatter name architect`,
     )
   })
 })
