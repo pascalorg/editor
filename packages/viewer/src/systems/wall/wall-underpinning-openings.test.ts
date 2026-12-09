@@ -11,9 +11,15 @@ import {
 } from '@pascal-app/core'
 import * as THREE from 'three'
 import { createStore } from 'zustand/vanilla'
+import { hasMaterialsForGroups } from '../../lib/pointer-events'
+import { wallsForCapture } from './wall-cutout'
 import { WallCutoutCache, type WallCutoutViewerState } from './wall-cutout-cache'
 import { getWallFinishData, getWallFinishRefs } from './wall-finish-data'
-import { getMaterialsForWall } from './wall-materials'
+import {
+  getMaterialsForWall,
+  normalizeWallMaterialsForUnderpinning,
+  type WallMaterialsResolver,
+} from './wall-materials'
 import { generateExtrudedWall } from './wall-system'
 
 const IN = 0.0254
@@ -308,5 +314,174 @@ describe('wall underpinning openings', () => {
     expect(mats.invisible[3]).toBe(mats.visible[3])
     expect(mats.invisible[4]).toBe(mats.visible[4])
     expect(mats.translucent[4]).toBe(mats.visible[4])
+  })
+
+  test('normalizes 7-argument wall material resolvers on cold mount so rim/stem stay opaque and raycasts never throw', () => {
+    const previousNodes = useScene.getState().nodes
+    sceneRegistry.clear()
+    // Simulate a legacy host wrapper passing only the 7 original arguments (omitting `underpinning`).
+    const sevenArgWrapper: WallMaterialsResolver = (
+      w,
+      shading,
+      textures,
+      colorPreset,
+      sceneTheme,
+      sceneMaterials,
+      finishRefs,
+    ) =>
+      getMaterialsForWall(w, shading, textures, colorPreset, sceneTheme, sceneMaterials, finishRefs)
+
+    const wall = stemWall()
+    const geometry = generateExtrudedWall(wall, [], calculateLevelMiters([wall]))
+    const finish = getWallFinishData(geometry)
+    expect(finish?.underpinning).toBeDefined()
+    const mesh = new THREE.Mesh(geometry, getMaterialsForWall(wall).visible)
+    mesh.updateMatrixWorld(true)
+    expect(hasMaterialsForGroups(mesh)).toBe(false)
+
+    sceneRegistry.nodes.set(wall.id, mesh)
+    sceneRegistry.byType.wall!.add(wall.id)
+    useScene.setState({ nodes: { ...previousNodes, [wall.id]: wall } })
+
+    const viewerStore = createStore<WallCutoutViewerState>(() => ({
+      wallMode: 'up',
+      shading: 'rendered',
+      textures: true,
+      colorPreset: 'clay',
+      sceneTheme: 'studio',
+      selection: { buildingId: null, levelId: null, zoneId: null, selectedIds: [] },
+      previewSelectedIds: [],
+      hoveredId: null,
+      hoverHighlightMode: 'default',
+    }))
+    const cache = new WallCutoutCache(viewerStore, sevenArgWrapper)
+    const camera = new THREE.PerspectiveCamera()
+    camera.position.set(3, 2, 5)
+    camera.lookAt(3, 1, 0)
+    camera.updateMatrixWorld(true)
+
+    try {
+      const bodyRay = new THREE.Raycaster(new THREE.Vector3(3, 1.2, 5), new THREE.Vector3(0, 0, -1))
+      const skirtRay = new THREE.Raycaster(
+        new THREE.Vector3(3, -0.5, 5),
+        new THREE.Vector3(0, 0, -1),
+      )
+
+      const cases: Array<{ state: Partial<WallCutoutViewerState>; expectHiddenBody: boolean }> = [
+        {
+          state: { wallMode: 'up', hoveredId: null, hoverHighlightMode: 'default' },
+          expectHiddenBody: false,
+        },
+        {
+          state: { wallMode: 'cutaway', hoveredId: null, hoverHighlightMode: 'default' },
+          expectHiddenBody: true,
+        },
+        {
+          state: { wallMode: 'down', hoveredId: null, hoverHighlightMode: 'default' },
+          expectHiddenBody: true,
+        },
+        {
+          state: { wallMode: 'translucent', hoveredId: null, hoverHighlightMode: 'default' },
+          expectHiddenBody: true,
+        },
+        {
+          state: { wallMode: 'down', hoveredId: wall.id, hoverHighlightMode: 'delete' },
+          expectHiddenBody: true,
+        },
+      ]
+      const position = geometry.getAttribute('position')
+      const vertex = (at: number) => geometry.index?.getX(at) ?? at
+
+      for (const [step, { state, expectHiddenBody }] of cases.entries()) {
+        viewerStore.setState(state)
+        cache.update(camera, step + 1)
+        expect(hasMaterialsForGroups(mesh)).toBe(true)
+        expect(bodyRay.intersectObject(mesh).length).toBeGreaterThan(0)
+        expect(skirtRay.intersectObject(mesh).length).toBeGreaterThan(0)
+
+        const mats = mesh.material as THREE.Material[]
+        for (const group of geometry.groups) {
+          const mat = mats[group.materialIndex ?? 0]!
+          for (let at = group.start; at < group.start + group.count; at += 3) {
+            const y =
+              (position.getY(vertex(at)) +
+                position.getY(vertex(at + 1)) +
+                position.getY(vertex(at + 2))) /
+              3
+            if (y < -0.02) {
+              expect(mat.transparent).toBe(false)
+            } else if (expectHiddenBody && y > 0.1 && group.materialIndex !== 0) {
+              expect(mat.transparent).toBe(true)
+            }
+          }
+        }
+      }
+
+      // Capture restoration also normalizes 7-arg wrappers for underpinned groups.
+      const beforeCapture = mesh.material
+      const restore = wallsForCapture(sevenArgWrapper, viewerStore, true)
+      expect(hasMaterialsForGroups(mesh)).toBe(true)
+      expect(bodyRay.intersectObject(mesh).length).toBeGreaterThan(0)
+      restore()
+      expect(mesh.material).toBe(beforeCapture)
+
+      // Canonical 8-arg results pass through without allocating a wrapper object.
+      const canonical = getMaterialsForWall(
+        wall,
+        'rendered',
+        true,
+        'clay',
+        'studio',
+        {},
+        finish?.refs ?? [],
+        finish?.underpinning,
+      )
+      expect(
+        normalizeWallMaterialsForUnderpinning(
+          canonical,
+          finish?.refs.length ?? 0,
+          finish?.underpinning,
+        ),
+      ).toBe(canonical)
+    } finally {
+      geometry.dispose()
+      sceneRegistry.clear()
+      useScene.setState({ nodes: previousNodes })
+    }
+  })
+
+  test('stem-only 7-argument resolvers keep opaqueIndices opaque across hidden and delete modes', () => {
+    const stemOnly = WallNode.parse({
+      start: [0, 0],
+      end: [4, 0],
+      height: 2.5,
+      thickness: 0.2,
+      underpinning: { rim: 0, stem: 0.6 },
+    })
+    const geometry = generateExtrudedWall(stemOnly, [], calculateLevelMiters([stemOnly]))
+    const finish = getWallFinishData(geometry)
+    expect(finish?.underpinning).toBeDefined()
+    expect(finish!.underpinning!.opaqueIndices.length).toBeGreaterThan(0)
+    const unnormalized = getMaterialsForWall(
+      stemOnly,
+      'rendered',
+      true,
+      'clay',
+      'studio',
+      {},
+      finish?.refs ?? [],
+    )
+    const normalized = normalizeWallMaterialsForUnderpinning(
+      unnormalized,
+      finish?.refs.length ?? 0,
+      finish?.underpinning,
+    )
+    for (const idx of finish!.underpinning!.opaqueIndices) {
+      expect(normalized.invisible[idx]?.transparent).toBe(false)
+      expect(normalized.translucent[idx]?.transparent).toBe(false)
+      expect(normalized.deleteInvisible[idx]?.transparent).toBe(false)
+      expect(normalized.deleteTranslucent[idx]?.transparent).toBe(false)
+    }
+    geometry.dispose()
   })
 })

@@ -14,6 +14,7 @@ import { getWallFinishData, getWallFinishRefs } from './wall-finish-data'
 import {
   getMaterialsForWall,
   getSelectionHighlightMaterials,
+  normalizeWallMaterialsForUnderpinning,
   type WallMaterialsResolver,
 } from './wall-materials'
 import { subscribeWallRebuilds } from './wall-rebuild-notifications'
@@ -67,24 +68,29 @@ export function wallsForCapture(
     const wallNode = useScene.getState().nodes[wallId as AnyNodeId] as WallNode | undefined
     if (wallNode?.type !== 'wall') return
     const finishData = getWallFinishData(wallMesh.geometry)
-    const mats = materialResolver(
-      wallNode,
-      viewer.shading,
-      viewer.textures,
-      viewer.colorPreset,
-      viewer.sceneTheme,
-      useScene.getState().materials,
-      finishData?.refs ?? getWallFinishRefs(wallMesh.geometry),
+    const finishRefs = finishData?.refs ?? getWallFinishRefs(wallMesh.geometry)
+    const mats = normalizeWallMaterialsForUnderpinning(
+      materialResolver(
+        wallNode,
+        viewer.shading,
+        viewer.textures,
+        viewer.colorPreset,
+        viewer.sceneTheme,
+        useScene.getState().materials,
+        finishRefs,
+        finishData?.underpinning,
+      ),
+      finishRefs.length,
       finishData?.underpinning,
     )
     const current = wallMesh.material as Material | Material[]
     snapshot.set(wallMesh, current)
-    if (wholeWalls || current === mats.deleteVisible) {
+    if (wholeWalls || sameMaterialArray(current, mats.deleteVisible)) {
       wallMesh.material = mats.visible
-    } else if (current === mats.deleteInvisible) {
+    } else if (sameMaterialArray(current, mats.deleteInvisible)) {
       wallMesh.material = mats.invisible
     } else if (
-      current === mats.deleteTranslucent ||
+      sameMaterialArray(current, mats.deleteTranslucent) ||
       sameMaterialArray(current, getSelectionHighlightMaterials(mats.translucent))
     ) {
       wallMesh.material = mats.translucent

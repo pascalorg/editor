@@ -20,6 +20,7 @@ import {
   getHoverHighlightMaterials,
   getMaterialsForWall,
   getSelectionHighlightMaterials,
+  normalizeWallMaterialsForUnderpinning,
   type WallMaterials,
   type WallMaterialsResolver,
 } from './wall-materials'
@@ -405,14 +406,18 @@ export class WallCutoutCache {
     const finishData = getWallFinishData(wall.mesh.geometry)
     const finishRefs = finishData?.refs ?? getWallFinishRefs(wall.mesh.geometry)
     wall.paletteKey = getWallFinishPaletteKey(wall.mesh.geometry)
-    const materials = this.materialResolver(
-      node,
-      viewer.shading,
-      viewer.textures,
-      viewer.colorPreset,
-      viewer.sceneTheme,
-      scene.materials,
-      finishRefs,
+    const materials = normalizeWallMaterialsForUnderpinning(
+      this.materialResolver(
+        node,
+        viewer.shading,
+        viewer.textures,
+        viewer.colorPreset,
+        viewer.sceneTheme,
+        scene.materials,
+        finishRefs,
+        finishData?.underpinning,
+      ),
+      finishRefs.length,
       finishData?.underpinning,
     )
     const variant = (hidden: boolean): Variant => {

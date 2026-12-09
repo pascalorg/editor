@@ -13,11 +13,13 @@ import {
 import {
   generateExtrudedWall,
   getWallFinishData,
+  hasMaterialsForGroups,
   resolveMaterialRef,
   WallCutoutCache,
   type WallCutoutViewerState,
+  type WallMaterialsResolver,
 } from '@pascal-app/viewer'
-import { Mesh, PerspectiveCamera, Texture } from 'three'
+import { Mesh, PerspectiveCamera, Raycaster, Texture, Vector3 } from 'three'
 import type { MeshStandardNodeMaterial } from 'three/webgpu'
 import { createStore } from 'zustand/vanilla'
 import { getCurtainAwareWallMaterials } from './curtain-wall-materials'
@@ -178,6 +180,74 @@ test('getCurtainAwareWallMaterials forwards underpinning through WallCutoutCache
         }
       }
     }
+  } finally {
+    geometry.dispose()
+    sceneRegistry.clear()
+    useScene.setState({ nodes: previousNodes })
+  }
+})
+
+test('7-argument getCurtainAwareWallMaterials host wrappers cover cold-mounted underpinning groups without throwing on raycast', () => {
+  const previousNodes = useScene.getState().nodes
+  sceneRegistry.clear()
+  const wall = WallNode.parse({
+    start: [0, 0],
+    end: [4, 0],
+    height: 2.5,
+    thickness: 0.2,
+    frontSide: 'exterior',
+    backSide: 'interior',
+    underpinning: { rim: 0.3, stem: 0.6 },
+  })
+  const geometry = generateExtrudedWall(wall, [], calculateLevelMiters([wall]))
+  const mesh = new Mesh(geometry, getCurtainAwareWallMaterials(wall).visible)
+  mesh.updateMatrixWorld(true)
+  expect(hasMaterialsForGroups(mesh)).toBe(false)
+
+  sceneRegistry.nodes.set(wall.id, mesh)
+  sceneRegistry.byType.wall!.add(wall.id)
+  useScene.setState({ nodes: { ...previousNodes, [wall.id]: wall } })
+  const viewerStore = createStore<WallCutoutViewerState>(() => ({
+    wallMode: 'cutaway',
+    shading: 'rendered',
+    textures: true,
+    colorPreset: 'clay',
+    sceneTheme: 'studio',
+    selection: { buildingId: null, levelId: null, zoneId: null, selectedIds: [] },
+    previewSelectedIds: [],
+    hoveredId: null,
+    hoverHighlightMode: 'default',
+  }))
+  const legacySevenArgWrapper: WallMaterialsResolver = (
+    w,
+    shading,
+    textures,
+    colorPreset,
+    sceneTheme,
+    materials,
+    finishRefs,
+  ) =>
+    getCurtainAwareWallMaterials(
+      w,
+      shading,
+      textures,
+      colorPreset,
+      sceneTheme,
+      materials,
+      finishRefs,
+    )
+  const cache = new WallCutoutCache(viewerStore, legacySevenArgWrapper)
+  const camera = new PerspectiveCamera()
+  camera.position.set(2, 2, 5)
+  camera.lookAt(2, 1, 0)
+  camera.updateMatrixWorld(true)
+  try {
+    cache.update(camera, 1)
+    expect(hasMaterialsForGroups(mesh)).toBe(true)
+    const bodyRay = new Raycaster(new Vector3(2, 1.2, 5), new Vector3(0, 0, -1))
+    const skirtRay = new Raycaster(new Vector3(2, -0.5, 5), new Vector3(0, 0, -1))
+    expect(bodyRay.intersectObject(mesh).length).toBeGreaterThan(0)
+    expect(skirtRay.intersectObject(mesh).length).toBeGreaterThan(0)
   } finally {
     geometry.dispose()
     sceneRegistry.clear()
