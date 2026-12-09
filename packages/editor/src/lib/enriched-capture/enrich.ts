@@ -139,6 +139,7 @@ export async function captureEnrichedRegion(
     describe?: (share: VisibleShare) => string
     tint?: number
     signal?: AbortSignal
+    resolveRect?: () => Rect
   } = {},
 ): Promise<EnrichedCapture> {
   if (
@@ -151,8 +152,10 @@ export async function captureEnrichedRegion(
     pad: options.pad ?? 0,
     idPass: true,
     signal: options.signal,
+    ...(options.resolveRect ? { resolveRect: options.resolveRect } : {}),
   })
   if (options.signal?.aborted) throw new Error('Capture cancelled')
+  const activeRect = crop.screenRect ?? screenRect
   try {
     if (!crop.idPass || !crop.cropRect) {
       throw new Error('The capture came back without its id buffer')
@@ -164,15 +167,15 @@ export async function captureEnrichedRegion(
     const sx = buffer.width / Math.max(1, crop.cropRect.x1 - crop.cropRect.x0)
     const sy = buffer.height / Math.max(1, crop.cropRect.y1 - crop.cropRect.y0)
     const cropRect: PixelRect = {
-      x0: Math.max(0, Math.round((screenRect.x0 - canvasRect.left - crop.cropRect.x0) * sx)),
-      y0: Math.max(0, Math.round((screenRect.y0 - canvasRect.top - crop.cropRect.y0) * sy)),
+      x0: Math.max(0, Math.round((activeRect.x0 - canvasRect.left - crop.cropRect.x0) * sx)),
+      y0: Math.max(0, Math.round((activeRect.y0 - canvasRect.top - crop.cropRect.y0) * sy)),
       x1: Math.min(
         buffer.width,
-        Math.round((screenRect.x1 - canvasRect.left - crop.cropRect.x0) * sx),
+        Math.round((activeRect.x1 - canvasRect.left - crop.cropRect.x0) * sx),
       ),
       y1: Math.min(
         buffer.height,
-        Math.round((screenRect.y1 - canvasRect.top - crop.cropRect.y0) * sy),
+        Math.round((activeRect.y1 - canvasRect.top - crop.cropRect.y0) * sy),
       ),
     }
     const shares = visibleShares(buffer, cropRect)
@@ -205,7 +208,7 @@ export async function captureEnrichedRegion(
     return {
       crop: { dataUrl: crop.dataUrl, width: crop.width, height: crop.height },
       camera,
-      region: { canvasRect: { ...screenRect }, cropRect },
+      region: { canvasRect: { ...activeRect }, cropRect },
       world: regionWorldPoints(buffer, cropRect),
       visible,
       legend,
@@ -218,7 +221,12 @@ export async function captureEnrichedRegion(
   } catch (error) {
     throw new EnrichmentFallbackError(
       error instanceof Error ? error.message : 'Enriched capture failed',
-      { dataUrl: crop.dataUrl, width: crop.width, height: crop.height },
+      {
+        dataUrl: crop.dataUrl,
+        width: crop.width,
+        height: crop.height,
+        ...(crop.screenRect ? { screenRect: crop.screenRect } : {}),
+      },
     )
   }
 }

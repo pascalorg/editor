@@ -70,6 +70,7 @@ export {
   type CloneNodesIntoResult,
   cloneNodesInto,
   collectSubtree,
+  nodeReferencesTarget,
   type Subtree,
   withoutSourceIdentity,
 } from './subtree'

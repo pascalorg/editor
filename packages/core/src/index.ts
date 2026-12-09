@@ -670,6 +670,7 @@ export {
   type PlateLevelContext,
   type PlateSideInterval,
   type PlateSideRole,
+  type PlateSideUnderpinning,
   type PlateSurfacePartition,
   type PlateTopCell,
   parseRoomFinishRole,
@@ -682,10 +683,14 @@ export {
 } from './lib/plate-surface'
 export {
   hasPointAskHandler,
+  hasPointAskSaveHandler,
   type PointAskHandler,
   registerPointAskHandler,
+  registerPointAskSaveHandler,
   submitPointAsk,
+  submitPointAskSave,
   useHasPointAskHandler,
+  useHasPointAskSaveHandler,
 } from './lib/point-ask'
 export {
   area,
@@ -796,7 +801,7 @@ export {
   roomFloorElevationFromRelative,
   roundFloorElevation,
 } from './lib/room-floor-feasibility'
-export { floorPlateRoom } from './lib/room-floor-plate'
+export { floorPlateRoom, roomFloorPlate } from './lib/room-floor-plate'
 export type { OpenWallEnd } from './lib/room-graph'
 export { isAllocatedRoomName } from './lib/room-name'
 export {

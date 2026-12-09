@@ -3,6 +3,7 @@ import { useFrame } from '@react-three/fiber'
 import { useEffect, useMemo } from 'react'
 import type { Camera, Material } from 'three'
 import { type Mesh, Vector3 } from 'three/webgpu'
+import { hasMaterialsForGroups } from '../../lib/pointer-events'
 import useViewer, { type WallMode } from '../../store/use-viewer'
 import {
   cutoutAssignedVariantOf,
@@ -11,11 +12,12 @@ import {
   type WallCutoutViewerStore,
   wallHiddenFromFacing,
 } from './wall-cutout-cache'
-import { getWallFinishRefs } from './wall-finish-data'
+import { getWallFinishData, getWallFinishRefs } from './wall-finish-data'
 import {
   getMaterialsForWall,
   isGeneratedWallHighlight,
   isWallHighlightProvenance,
+  normalizeWallMaterialsForUnderpinning,
   type WallMaterialsResolver,
 } from './wall-materials'
 import { subscribeWallRebuilds } from './wall-rebuild-notifications'
@@ -68,19 +70,31 @@ export function wallsForCapture(
     if (!wallMesh) return
     const wallNode = useScene.getState().nodes[wallId as AnyNodeId] as WallNode | undefined
     if (wallNode?.type !== 'wall') return
-    const mats = materialResolver(
-      wallNode,
-      viewer.shading,
-      viewer.textures,
-      viewer.colorPreset,
-      viewer.sceneTheme,
-      useScene.getState().materials,
-      getWallFinishRefs(wallMesh.geometry),
+    const finishData = getWallFinishData(wallMesh.geometry)
+    const finishRefs = finishData?.refs ?? getWallFinishRefs(wallMesh.geometry)
+    const mats = normalizeWallMaterialsForUnderpinning(
+      materialResolver(
+        wallNode,
+        viewer.shading,
+        viewer.textures,
+        viewer.colorPreset,
+        viewer.sceneTheme,
+        useScene.getState().materials,
+        finishRefs,
+        finishData?.underpinning,
+      ),
+      finishRefs.length,
+      finishData?.underpinning,
     )
     const current = wallMesh.material as Material | Material[]
-    snapshot.set(wallMesh, current)
+    const applyCapturePalette = (next: Material[]) => {
+      if (hasMaterialsForGroups(wallMesh, next) || !hasMaterialsForGroups(wallMesh)) {
+        snapshot.set(wallMesh, current)
+        wallMesh.material = next
+      }
+    }
     if (wholeWalls) {
-      wallMesh.material = mats.visible
+      applyCapturePalette(mats.visible)
       return
     }
     if (current === mats.visible || current === mats.invisible || current === mats.translucent) {
@@ -89,7 +103,7 @@ export function wallsForCapture(
     const stamped = cutoutAssignedVariantOf.get(wallMesh)
     if (stamped && stamped.material === current) {
       if (stamped.variant === 'delete-visible' || stamped.variant === 'selection-visible') {
-        wallMesh.material = mats.visible
+        applyCapturePalette(mats.visible)
         return
       }
       if (
@@ -97,11 +111,11 @@ export function wallsForCapture(
         stamped.variant === 'selection-invisible' ||
         stamped.variant === 'hover-invisible'
       ) {
-        wallMesh.material = mats.invisible
+        applyCapturePalette(mats.invisible)
         return
       }
       if (stamped.variant === 'delete-translucent' || stamped.variant === 'selection-translucent') {
-        wallMesh.material = mats.translucent
+        applyCapturePalette(mats.translucent)
         return
       }
       if (
@@ -116,7 +130,7 @@ export function wallsForCapture(
       isWallHighlightProvenance(current, mats.visible, 'delete') ||
       isWallHighlightProvenance(current, mats.visible, 'selection')
     ) {
-      wallMesh.material = mats.visible
+      applyCapturePalette(mats.visible)
       return
     }
     if (
@@ -124,23 +138,23 @@ export function wallsForCapture(
       isWallHighlightProvenance(current, mats.invisible, 'selection') ||
       isWallHighlightProvenance(current, mats.invisible, 'hover')
     ) {
-      wallMesh.material = mats.invisible
+      applyCapturePalette(mats.invisible)
       return
     }
     if (
       isWallHighlightProvenance(current, mats.translucent, 'delete') ||
       isWallHighlightProvenance(current, mats.translucent, 'selection')
     ) {
-      wallMesh.material = mats.translucent
+      applyCapturePalette(mats.translucent)
       return
     }
     if (isGeneratedWallHighlight(current)) {
       if (viewer.wallMode === 'translucent') {
-        wallMesh.material = mats.translucent
+        applyCapturePalette(mats.translucent)
       } else if (wallMesh.userData.wallHidden === true) {
-        wallMesh.material = mats.invisible
+        applyCapturePalette(mats.invisible)
       } else {
-        wallMesh.material = mats.visible
+        applyCapturePalette(mats.visible)
       }
       return
     }
@@ -170,13 +184,13 @@ export function wallsForCapture(
             ]
     for (const [base, palette] of candidates) {
       if (current === palette) {
-        wallMesh.material = base
+        applyCapturePalette(base)
         return
       }
     }
     for (const [base, palette] of candidates) {
       if (sameMaterialArray(current, palette)) {
-        wallMesh.material = base
+        applyCapturePalette(base)
         return
       }
     }
