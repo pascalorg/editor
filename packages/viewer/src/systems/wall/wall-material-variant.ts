@@ -1,3 +1,5 @@
+import type { Material, Mesh } from 'three'
+
 /**
  * Which material variant does a wall draw this pass?
  *
@@ -26,6 +28,11 @@ export type WallMaterialVariant =
   | 'selection-invisible'
   | 'selection-translucent'
   | 'hover-invisible'
+
+export const cutoutAssignedVariantOf = new WeakMap<
+  Mesh,
+  { variant: WallMaterialVariant; material: Material | Material[] }
+>()
 
 export const resolveWallMaterialVariant = ({
   translucentMode,

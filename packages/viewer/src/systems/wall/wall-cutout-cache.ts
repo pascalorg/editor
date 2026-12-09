@@ -15,11 +15,16 @@ import { getMaterialTextureVersion } from '../../lib/materials'
 import { hasMaterialsForGroups } from '../../lib/pointer-events'
 import useViewer, { type WallMode } from '../../store/use-viewer'
 import { getWallFinishData, getWallFinishPaletteKey, getWallFinishRefs } from './wall-finish-data'
-import { resolveWallMaterialVariant, type WallMaterialVariant } from './wall-material-variant'
+import {
+  cutoutAssignedVariantOf,
+  resolveWallMaterialVariant,
+  type WallMaterialVariant,
+} from './wall-material-variant'
 import {
   getHoverHighlightMaterials,
   getMaterialsForWall,
   getSelectionHighlightMaterials,
+  getWallHighlightRevision,
   normalizeWallMaterialsForUnderpinning,
   type WallMaterials,
   type WallMaterialsResolver,
@@ -28,11 +33,6 @@ import {
 export function sameMaterialArray(a: Material | Material[], b: Material[]): boolean {
   return Array.isArray(a) && a.length === b.length && a.every((material, i) => material === b[i])
 }
-
-export const cutoutAssignedVariantOf = new WeakMap<
-  Mesh,
-  { variant: WallMaterialVariant; material: Material | Material[] }
->()
 
 /** Materialize a resolved variant from the wall's cached material set. */
 function materialsForVariant(variant: WallMaterialVariant, materials: WallMaterials) {
@@ -181,6 +181,7 @@ export class WallCutoutCache {
   private cameraDirection = new Vector3()
   private cameraTarget = new Vector3()
   private lastUpdateTime = 0
+  private highlightRevision = -1
   private textureVersion = -1
   private selected = new Set<string>()
   private highlightKey = ''
@@ -212,6 +213,7 @@ export class WallCutoutCache {
     const wallIds = sceneRegistry.byType.wall!
     const libraryVersion = getLibraryMaterialsVersion()
     const textureVersion = getMaterialTextureVersion()
+    const highlightRevision = getWallHighlightRevision()
     const previous = this.viewer
     const overrides = useLiveNodeOverrides.getState().overrides
     const overridesChanged = this.overrides !== overrides
@@ -241,6 +243,7 @@ export class WallCutoutCache {
     const appearanceChanged =
       !previous ||
       highlightChanged ||
+      this.highlightRevision !== highlightRevision ||
       this.materials !== scene.materials ||
       this.libraryVersion !== libraryVersion ||
       (this.textureVersion !== textureVersion &&
@@ -375,6 +378,7 @@ export class WallCutoutCache {
     this.materials = scene.materials
     this.registryRevision = sceneRegistry.revision
     this.wallCount = wallIds.size
+    this.highlightRevision = highlightRevision
     this.libraryVersion = libraryVersion
     this.textureVersion = getMaterialTextureVersion()
     if (appearanceChanged || cameraChanged) {

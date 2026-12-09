@@ -11,6 +11,7 @@ import {
   resolveWallFaceChain,
   type SceneMaterial,
   type SceneMaterialId,
+  sceneRegistry,
   WALL_SLOT_DEFAULT,
   type WallFace,
   type WallNode,
@@ -18,7 +19,7 @@ import {
   wallAssemblyExposedStructure,
   wallAssemblyFaceFinish,
 } from '@pascal-app/core'
-import { Color, type Material } from 'three'
+import { Color, type Material, type Mesh } from 'three'
 import { Fn, float, fract, length, mix, positionLocal, smoothstep, step, uv, vec2 } from 'three/tsl'
 import { MeshLambertNodeMaterial, MeshStandardNodeMaterial } from 'three/webgpu'
 import { markHighlight, tintEmissive } from '../../lib/editor-highlight'
@@ -28,7 +29,7 @@ import {
   masonryMaterial,
   STRUCTURE_COLORS,
 } from '../../lib/foundation-materials'
-import { afterNextViewerFrame } from '../../lib/frame-demand'
+import { afterNextViewerFrame, onNextViewerFrameEnd } from '../../lib/frame-demand'
 import {
   baseMaterial,
   type ColorPreset,
@@ -44,6 +45,7 @@ import {
   resolveSurfaceColor,
 } from '../../lib/materials'
 import type { WallUnderpinningPalette } from './wall-finish-data'
+import { cutoutAssignedVariantOf } from './wall-material-variant'
 
 type SceneMaterials = Record<SceneMaterialId, SceneMaterial> | undefined
 
@@ -325,6 +327,60 @@ function attachClonedTextureMaps(source: Material, clone: Material): void {
   }
 }
 
+const retiredHighlights = new Set<Material>()
+const captureHolds = new WeakMap<Material, number>()
+
+/** The thumbnail restores these clones even if a render runs during capture. */
+export function holdWallHighlightsForCapture(palette: Material | Material[]): () => void {
+  const highlights = (Array.isArray(palette) ? palette : [palette]).filter((m) =>
+    highlightProvenance.has(m),
+  )
+  for (const material of highlights)
+    captureHolds.set(material, (captureHolds.get(material) ?? 0) + 1)
+  return () => {
+    for (const material of highlights) {
+      const remaining = (captureHolds.get(material) ?? 1) - 1
+      if (remaining) captureHolds.set(material, remaining)
+      else captureHolds.delete(material)
+    }
+  }
+}
+
+let highlightRevision = 0
+
+export function getWallHighlightRevision(): number {
+  return highlightRevision
+}
+
+// A paint preview can defer a swap or temporarily cover the last assigned palette.
+// Release obsolete clones only after a frame in which no wall uses or holds them.
+function releaseUnusedHighlights(): void {
+  const unused = new Set(retiredHighlights)
+  const retain = (palette: Material | Material[] | undefined) => {
+    if (Array.isArray(palette)) {
+      for (const material of palette) unused.delete(material)
+    } else if (palette) unused.delete(palette)
+  }
+  for (const id of sceneRegistry.byType.wall!) {
+    const mesh = sceneRegistry.nodes.get(id) as Mesh | undefined
+    if (!mesh) continue
+    retain(mesh.material)
+    retain(cutoutAssignedVariantOf.get(mesh)?.material)
+  }
+  for (const material of unused) {
+    if (captureHolds.has(material)) continue
+    retiredHighlights.delete(material)
+    material.dispose()
+  }
+  if (retiredHighlights.size) onNextViewerFrameEnd(releaseUnusedHighlights)
+}
+
+function retireHighlight(material: Material): void {
+  highlightRevision++
+  retiredHighlights.add(material)
+  afterNextViewerFrame(releaseUnusedHighlights, 'wall-highlight')
+}
+
 function watchBaseDispose(base: Material): void {
   if (watchedHighlightBases.has(base)) return
   watchedHighlightBases.add(base)
@@ -333,7 +389,7 @@ function watchBaseDispose(base: Material): void {
       const cached = cache.get(base)
       if (!cached) continue
       cache.delete(base)
-      cached.clone.dispose()
+      retireHighlight(cached.clone)
     }
   })
 }
@@ -350,11 +406,7 @@ function getCachedHighlightMaterial(
   const clone = build(base)
   cache.set(base, { clone, version: base.version })
   watchBaseDispose(base)
-  if (previous) {
-    afterNextViewerFrame(() => {
-      previous.dispose()
-    }, 'wall-highlight')
-  }
+  if (previous) retireHighlight(previous)
   return clone
 }
 
@@ -451,16 +503,17 @@ export function isWallHighlightProvenance(
   )
 }
 
-/**
- * Matches whether every slot of `current` is a generated wall highlight clone
- * (even when `mats` has switched base material objects due to a shading or preset change).
- */
-export function isGeneratedWallHighlight(current: Material | Material[]): boolean {
-  return (
-    Array.isArray(current) &&
-    current.length > 0 &&
-    current.every((material) => highlightProvenance.has(material))
-  )
+// An unstamped or copied highlight can outlive its resolver palette. Strip only
+// generated clones, taking each original from the material actually on the mesh.
+export function wallHighlightBases(current: Material | Material[]): Material[] | undefined {
+  if (!Array.isArray(current) || !current.length) return
+  const bases: Material[] = []
+  for (const material of current) {
+    const provenance = highlightProvenance.get(material)
+    if (!provenance) return
+    bases.push(provenance.base)
+  }
+  return bases
 }
 
 /** Lazy light-emissive selection variant of a wall's material array (keeps texture). */

@@ -6,19 +6,20 @@ import { type Mesh, Vector3 } from 'three/webgpu'
 import { hasMaterialsForGroups } from '../../lib/pointer-events'
 import useViewer, { type WallMode } from '../../store/use-viewer'
 import {
-  cutoutAssignedVariantOf,
   sameMaterialArray,
   WallCutoutCache,
   type WallCutoutViewerStore,
   wallHiddenFromFacing,
 } from './wall-cutout-cache'
 import { getWallFinishData, getWallFinishRefs } from './wall-finish-data'
+import { cutoutAssignedVariantOf } from './wall-material-variant'
 import {
   getMaterialsForWall,
-  isGeneratedWallHighlight,
+  holdWallHighlightsForCapture,
   isWallHighlightProvenance,
   normalizeWallMaterialsForUnderpinning,
   type WallMaterialsResolver,
+  wallHighlightBases,
 } from './wall-materials'
 import { subscribeWallRebuilds } from './wall-rebuild-notifications'
 
@@ -63,7 +64,7 @@ export function wallsForCapture(
   viewerStore: WallCutoutViewerStore,
   wholeWalls: boolean,
 ): () => void {
-  const snapshot = new Map<Mesh, Material | Material[]>()
+  const snapshot = new Map<Mesh, { material: Material | Material[]; release: () => void }>()
   const viewer = viewerStore.getState()
   sceneRegistry.byType.wall!.forEach((wallId) => {
     const wallMesh = sceneRegistry.nodes.get(wallId) as Mesh | undefined
@@ -89,7 +90,10 @@ export function wallsForCapture(
     const current = wallMesh.material as Material | Material[]
     const applyCapturePalette = (next: Material[]) => {
       if (hasMaterialsForGroups(wallMesh, next) || !hasMaterialsForGroups(wallMesh)) {
-        snapshot.set(wallMesh, current)
+        snapshot.set(wallMesh, {
+          material: current,
+          release: holdWallHighlightsForCapture(current),
+        })
         wallMesh.material = next
       }
     }
@@ -148,14 +152,9 @@ export function wallsForCapture(
       applyCapturePalette(mats.translucent)
       return
     }
-    if (isGeneratedWallHighlight(current)) {
-      if (viewer.wallMode === 'translucent') {
-        applyCapturePalette(mats.translucent)
-      } else if (wallMesh.userData.wallHidden === true) {
-        applyCapturePalette(mats.invisible)
-      } else {
-        applyCapturePalette(mats.visible)
-      }
+    const originalBases = wallHighlightBases(current)
+    if (originalBases) {
+      applyCapturePalette(originalBases)
       return
     }
     // Check exact array identity across all custom-resolver delete palettes before
@@ -196,9 +195,11 @@ export function wallsForCapture(
     }
   })
   return () => {
-    snapshot.forEach((material, mesh) => {
+    snapshot.forEach(({ material, release }, mesh) => {
       mesh.material = material
+      release()
     })
+    snapshot.clear()
   }
 }
 
@@ -225,6 +226,7 @@ export const WallCutout = ({
   useEffect(() => {
     let restore: (() => void) | null = null
     const restoreForCapture = (event?: { wholeWalls?: boolean }) => {
+      restore?.()
       restore = wallsForCapture(materialResolver, viewerStore, event?.wholeWalls === true)
     }
     const reapplyAfterCapture = () => {
@@ -235,6 +237,7 @@ export const WallCutout = ({
     emitter.on('thumbnail:before-capture', restoreForCapture)
     emitter.on('thumbnail:after-capture', reapplyAfterCapture)
     return () => {
+      reapplyAfterCapture()
       emitter.off('thumbnail:before-capture', restoreForCapture)
       emitter.off('thumbnail:after-capture', reapplyAfterCapture)
     }

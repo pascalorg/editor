@@ -872,6 +872,10 @@ describe('wall underpinning openings', () => {
       clearMaterialCache()
       expect(disposedActive).toBe(false)
       flushAfterViewerFrame()
+      expect(disposedActive).toBe(false)
+      cache.update(camera, 2)
+      expect(mesh.material).not.toBe(deleteMat)
+      flushAfterViewerFrame()
       expect(disposedActive).toBe(true)
     } finally {
       trackedDeleteInvisible.dispose = origDispose

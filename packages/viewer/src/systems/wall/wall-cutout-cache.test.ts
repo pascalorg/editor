@@ -45,7 +45,11 @@ import {
   type WallCutoutViewerState,
   wallFacingNegative,
 } from './wall-cutout-cache'
-import { getMaterialsForWall, type WallMaterialsResolver } from './wall-materials'
+import {
+  getHoverHighlightMaterials,
+  getMaterialsForWall,
+  type WallMaterialsResolver,
+} from './wall-materials'
 import {
   drainRebuiltWalls,
   notifyWallRebuilt,
@@ -1039,6 +1043,16 @@ describe('WallCutoutCache', () => {
 
       clearMaterialCache()
       flushAfterViewerFrame()
+      expect(secondDisposed).toBe(0)
+      viewerStore.setState({ hoverHighlightMode: 'paint-ready' })
+      cache.update(camera, 1.03)
+      flushAfterViewerFrame()
+      expect((delMesh.material as Material[])[1]).toBe(updatedDeleteClone)
+      expect(secondDisposed).toBe(0)
+      viewerStore.setState({ hoverHighlightMode: 'delete' })
+      cache.update(camera, 1.04)
+      expect((delMesh.material as Material[])[1]).not.toBe(updatedDeleteClone)
+      flushAfterViewerFrame()
       expect(secondDisposed).toBe(1)
     } finally {
       loader.mockRestore()
@@ -1167,6 +1181,51 @@ describe('WallCutoutCache', () => {
       restore()
       expect(mesh.material).toBe(selectionMaterial)
     }
+  })
+
+  test('a shared base version change refreshes the mounted highlight before its old clone is released', () => {
+    const { node, mesh } = addWall()
+    viewerStore.setState({ wallMode: 'up', hoveredId: node.id, hoverHighlightMode: 'delete' })
+    cache.update(camera, 1)
+    const old = (mesh.material as Material[])[1]!
+    const disposed = spyOn(old, 'dispose')
+    const viewer = viewerStore.getState()
+    const mats = getMaterialsForWall(
+      node,
+      viewer.shading,
+      viewer.textures,
+      viewer.colorPreset,
+      viewer.sceneTheme,
+    )
+    mats.visible[1]!.needsUpdate = true
+    const next = mats.deleteVisible[1]!
+    expect(next).not.toBe(old)
+    flushAfterViewerFrame()
+    expect(disposed).not.toHaveBeenCalled()
+    cache.update(camera, 1.01)
+    expect((mesh.material as Material[])[1]).toBe(next)
+    flushAfterViewerFrame()
+    expect(disposed).toHaveBeenCalledTimes(1)
+  })
+
+  test('capture uses an unstamped hover palette on the mesh while a translucent paint preview is deferred', () => {
+    const { node, mesh } = addWall()
+    const old = getMaterialsForWall(node, 'solid')
+    const hover = getHoverHighlightMaterials(old.invisible)
+    mesh.material = hover
+    viewerStore.setState({
+      wallMode: 'translucent',
+      shading: 'rendered',
+      hoveredId: node.id,
+      hoverHighlightMode: 'paint-ready',
+    })
+    cache.update(camera, 1)
+    expect(mesh.material).toBe(hover)
+    expect(mesh.userData.wallHidden).toBe(false)
+    const restore = wallsForCapture(getMaterialsForWall, viewerStore, false)
+    expect(mesh.material).toEqual(old.invisible)
+    restore()
+    expect(mesh.material).toBe(hover)
   })
 
   test('wallsForCapture strips stale selection highlights after shading changes before cutout refresh', () => {
