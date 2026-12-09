@@ -381,10 +381,14 @@ function retireHighlight(material: Material): void {
   afterNextViewerFrame(releaseUnusedHighlights, 'wall-highlight')
 }
 
+const disposedHighlightBases = new WeakSet<Material>()
+const cutawayBaseVariants = new WeakMap<Material, 'invisible' | 'translucent'>()
+
 function watchBaseDispose(base: Material): void {
   if (watchedHighlightBases.has(base)) return
   watchedHighlightBases.add(base)
   base.addEventListener('dispose', () => {
+    disposedHighlightBases.add(base)
     for (const cache of [selectionHighlightCache, hoverHighlightCache, deleteHighlightCache]) {
       const cached = cache.get(base)
       if (!cached) continue
@@ -503,17 +507,26 @@ export function isWallHighlightProvenance(
   )
 }
 
-// An unstamped or copied highlight can outlive its resolver palette. Strip only
-// generated clones, taking each original from the material actually on the mesh.
-export function wallHighlightBases(current: Material | Material[]): Material[] | undefined {
+// Keep the installed preview's appearance while its bases are live. After an
+// eviction use the same variant from the fresh resolver, including its opaque
+// underpinning slots. The viewer's requested mode may still be deferred.
+export function wallHighlightBases(
+  current: Material | Material[],
+  live: WallMaterials,
+): Material[] | undefined {
   if (!Array.isArray(current) || !current.length) return
   const bases: Material[] = []
+  let variant: 'invisible' | 'translucent' | 'visible' = 'visible'
+  let disposed = false
   for (const material of current) {
     const provenance = highlightProvenance.get(material)
     if (!provenance) return
-    bases.push(provenance.base)
+    const base = provenance.base
+    bases.push(base)
+    disposed ||= disposedHighlightBases.has(base)
+    variant = provenance.kind === 'hover' ? 'invisible' : (cutawayBaseVariants.get(base) ?? variant)
   }
-  return bases
+  return disposed ? live[variant] : bases
 }
 
 /** Lazy light-emissive selection variant of a wall's material array (keeps texture). */
@@ -568,6 +581,7 @@ function createInvisibleWallMaterial(color: string, shading: RenderShading): Mat
         })
 
   material.opacityNode = mix(float(0.0), float(0.24), dotPattern())
+  cutawayBaseVariants.set(material, 'invisible')
   return material
 }
 
@@ -587,6 +601,7 @@ function createTranslucentWallMaterial(color: string, shading: RenderShading): M
           depthWrite: false,
         })
 
+  cutawayBaseVariants.set(material, 'translucent')
   return material
 }
 

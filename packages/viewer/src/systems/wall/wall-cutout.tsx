@@ -152,7 +152,7 @@ export function wallsForCapture(
       applyCapturePalette(mats.translucent)
       return
     }
-    const originalBases = wallHighlightBases(current)
+    const originalBases = wallHighlightBases(current, mats)
     if (originalBases) {
       applyCapturePalette(originalBases)
       return

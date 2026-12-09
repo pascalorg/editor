@@ -48,6 +48,7 @@ import {
 import {
   getHoverHighlightMaterials,
   getMaterialsForWall,
+  getSelectionHighlightMaterials,
   type WallMaterialsResolver,
 } from './wall-materials'
 import {
@@ -1227,6 +1228,41 @@ describe('WallCutoutCache', () => {
     restore()
     expect(mesh.material).toBe(hover)
   })
+
+  test.each(['visible', 'invisible', 'translucent'] as const)(
+    'capture resolves a fresh %s palette after its unstamped highlight bases are disposed',
+    (variant) => {
+      const { node, mesh } = addWall()
+      const viewer = viewerStore.getState()
+      const resolve = () =>
+        getMaterialsForWall(
+          node,
+          viewer.shading,
+          viewer.textures,
+          viewer.colorPreset,
+          viewer.sceneTheme,
+        )
+      const old = resolve()
+      const highlighted = getSelectionHighlightMaterials(old[variant]).slice()
+      mesh.material = highlighted
+      viewerStore.setState({
+        wallMode: 'translucent',
+        hoveredId: node.id,
+        hoverHighlightMode: 'paint-ready',
+      })
+      cache.update(camera, 1)
+      const disposed = spyOn(old[variant][1]!, 'dispose')
+      clearMaterialCache()
+      flushAfterViewerFrame()
+      expect(disposed).toHaveBeenCalled()
+      expect(mesh.material).toBe(highlighted)
+      const fresh = resolve()
+      const restore = wallsForCapture(getMaterialsForWall, viewerStore, false)
+      expect(mesh.material).toBe(fresh[variant])
+      restore()
+      expect(mesh.material).toBe(highlighted)
+    },
+  )
 
   test('wallsForCapture strips stale selection highlights after shading changes before cutout refresh', () => {
     const { node, mesh } = addWall()
