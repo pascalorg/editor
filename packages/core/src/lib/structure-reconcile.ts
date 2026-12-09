@@ -2,6 +2,7 @@ import { levelBoundaries } from '../intent/graph'
 import { hasNodeQueries, queryNodes } from '../runtime/node-queries'
 import { editRecord, recordEdits } from '../runtime/record-edits'
 import type { AnyNode, AnyNodeId } from '../schema'
+import { earcut } from './earcut'
 import { floorFootprintSupportClass } from './floor-foundation-datum'
 import { createFloorOpeningIndex, openingsForSurface } from './floor-opening-intent'
 import type { FloorPlatePreviewCache } from './floor-plates'
@@ -101,18 +102,50 @@ function splitPolygonOnce(
   return halves.flatMap((half) => intersection(poly, half))
 }
 
+function stripClosingPoint(ring: Ring): Ring {
+  if (ring.length < 2) return ring
+  const first = ring[0]!
+  const last = ring[ring.length - 1]!
+  return first[0] === last[0] && first[1] === last[1] ? ring.slice(0, -1) : ring
+}
+
+function triangulatePolygonToSimpleRings(poly: Polygon): Ring[] {
+  const outer = stripClosingPoint(poly.outer)
+  if (outer.length < 3) return []
+  const points: [number, number][] = [...outer]
+  const holeIndices: number[] = []
+  for (const rawHole of poly.holes) {
+    const hole = stripClosingPoint(rawHole)
+    if (hole.length < 3) continue
+    holeIndices.push(points.length)
+    points.push(...hole)
+  }
+  const indices = earcut(points.flat(), 2, holeIndices)
+  const triangles: Ring[] = []
+  for (let i = 0; i + 2 < indices.length; i += 3) {
+    const a = points[indices[i]!]
+    const b = points[indices[i + 1]!]
+    const c = points[indices[i + 2]!]
+    if (!a || !b || !c) continue
+    const cross = (b[0] - a[0]) * (c[1] - a[1]) - (b[1] - a[1]) * (c[0] - a[0])
+    if (Math.abs(cross) * 0.5 <= 1e-8) continue
+    triangles.push(cross > 0 ? [a, b, c] : [a, c, b])
+  }
+  return triangles
+}
+
 /**
  * Splits a polygon with inner holes into disjoint simple rings so each ring can be appended to a
- * slab's `holes` array without overlapping already-present manual holes. Never returns an un-holed
- * `poly.outer` while `poly.holes` is still non-empty.
+ * slab's `holes` array without overlapping already-present manual holes. Falls back to exact
+ * earcut triangulation when splitting does not reduce `holes.length` or reaches `maxDepth`.
  */
-function splitPolygonToSimpleRings(
+export function splitPolygonToSimpleRings(
   poly: Polygon,
   depth = 0,
   maxDepth = Math.max(32, poly.holes.length * 4),
 ): Ring[] {
   if (poly.holes.length === 0) return [poly.outer]
-  if (depth >= maxDepth) return []
+  if (depth >= maxDepth) return triangulatePolygonToSimpleRings(poly)
   const hole = ringBounds(poly.holes[0]!)
   const splitVertical = hole.maxX - hole.minX >= hole.maxZ - hole.minZ
   const primary = splitPolygonOnce(poly, hole, splitVertical)
@@ -130,10 +163,10 @@ function splitPolygonToSimpleRings(
         return primary.length > 0 ? primary : secondary
       })()
     : primary
-  if (pieces.length === 0) return []
+  if (pieces.length === 0) return triangulatePolygonToSimpleRings(poly)
   return pieces.flatMap((piece) =>
     piece.holes.length >= poly.holes.length
-      ? []
+      ? triangulatePolygonToSimpleRings(piece)
       : splitPolygonToSimpleRings(piece, depth + 1, maxDepth),
   )
 }

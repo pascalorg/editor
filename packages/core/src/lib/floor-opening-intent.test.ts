@@ -16,7 +16,7 @@ import { cloneLevelSubtree } from '../utils/clone-scene-graph'
 import { migrateFloorOpeningNodes } from '../utils/floor-opening-migration'
 import { reconcileStructureOnLoad } from '../utils/reconcile-structure-on-load'
 import { area, intersection, union } from './polygon-boolean'
-import { reconcileSceneStructure } from './structure-reconcile'
+import { reconcileSceneStructure, splitPolygonToSimpleRings } from './structure-reconcile'
 
 const outline: [number, number][] = [
   [0, 0],
@@ -691,5 +691,108 @@ test('a floor opening enclosing 18 manual holes splits deeply without losing hol
       expect(area(intersection(updated.holes[i]!, updated.holes[j]!))).toBeCloseTo(0, 6)
     }
   }
+  expect(reconcileSceneStructure({ nodes: opened, mintId }).patches).toEqual([])
+})
+
+test('splitPolygonToSimpleRings preserves exact cut area via triangulation when recursion is capped', () => {
+  const outer: [number, number][] = [
+    [2, 2],
+    [8, 2],
+    [8, 8],
+    [2, 8],
+  ]
+  const cHole: [number, number][] = [
+    [3, 3],
+    [7, 3],
+    [7, 4],
+    [4, 4],
+    [4, 6],
+    [7, 6],
+    [7, 7],
+    [3, 7],
+  ]
+  const squareHole: [number, number][] = [
+    [5, 4.5],
+    [6, 4.5],
+    [6, 5.5],
+    [5, 5.5],
+  ]
+  const poly = { outer, holes: [cHole, squareHole] }
+  const expectedCutArea = area([poly])
+  for (const maxDepth of [0, 1]) {
+    const rings = splitPolygonToSimpleRings(poly, 0, maxDepth)
+    expect(rings.length).toBeGreaterThan(0)
+    const ringAreaSum = rings.reduce((sum, ring) => sum + area([{ outer: ring, holes: [] }]), 0)
+    expect(ringAreaSum).toBeCloseTo(expectedCutArea, 6)
+    expect(area(union(rings))).toBeCloseTo(expectedCutArea, 6)
+    expect(area(union([...rings, ...poly.holes]))).toBeCloseTo(area([{ outer, holes: [] }]), 6)
+    for (const hole of poly.holes) {
+      for (const ring of rings) {
+        expect(area(intersection(ring, hole))).toBeCloseTo(0, 6)
+      }
+    }
+    for (let i = 0; i < rings.length; i++) {
+      for (let j = i + 1; j < rings.length; j++) {
+        expect(area(intersection(rings[i]!, rings[j]!))).toBeCloseTo(0, 6)
+      }
+    }
+  }
+})
+
+test('a floor opening enclosing a concave C-shaped manual hole cuts all remaining floor area idempotently', () => {
+  const before = house()
+  const bigPoly: [number, number][] = [
+    [0, 0],
+    [10, 0],
+    [10, 10],
+    [0, 10],
+  ]
+  const cHole: [number, number][] = [
+    [3, 3],
+    [7, 3],
+    [7, 4],
+    [4, 4],
+    [4, 6],
+    [7, 6],
+    [7, 7],
+    [3, 7],
+  ]
+  const enclosingOpening: [number, number][] = [
+    [2, 2],
+    [8, 2],
+    [8, 8],
+    [2, 8],
+  ]
+  const level = before.level_openings_0 as Extract<AnyNode, { type: 'level' }>
+  const manualSlab = SlabNode.parse({
+    id: 'slab_manual_c_hole',
+    parentId: level.id,
+    elevation: 0.05,
+    thickness: 0.05,
+    polygon: bigPoly,
+    holes: [cHole],
+    holeMetadata: [{ source: 'manual' as const }],
+  })
+  const seeded = {
+    ...before,
+    [manualSlab.id]: manualSlab,
+    [level.id]: { ...level, children: [...level.children, manualSlab.id] },
+  }
+  const plan = cutFloorOpening(seeded, {
+    levelId: level.id,
+    polygon: enclosingOpening,
+    mintId,
+  })
+  const opened = reconcileSceneStructure({
+    nodes: applyToScratch(seeded, structureChangeBatch(plan.changes)),
+    mintId,
+  }).nodes
+  const updated = opened[manualSlab.id] as SlabNode
+  expect(updated.holes[0]).toEqual(cHole)
+  const ringArea = (ring: [number, number][]) => area([{ outer: ring, holes: [] }])
+  const holeAreaSum = updated.holes.reduce((sum, hole) => sum + ringArea(hole), 0)
+  // 10x10 slab (100 m^2) minus 6x6 opening (36 m^2) = 64 m^2, zero dropped cut or double subtraction.
+  expect(ringArea(updated.polygon) - holeAreaSum).toBeCloseTo(64, 6)
+  expect(area(union(updated.holes))).toBeCloseTo(36, 6)
   expect(reconcileSceneStructure({ nodes: opened, mintId }).patches).toEqual([])
 })
