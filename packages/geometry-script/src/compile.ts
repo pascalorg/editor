@@ -796,11 +796,17 @@ function inAnimatedSubtree(
   return false
 }
 
-function partOwner(object: THREE.Object3D | null, root: THREE.Object3D) {
-  for (let p = object; p; p = p.parent) {
-    if (conventionId(p.name, 'part:') || p.userData.pascal?.part) return p
+function isPart(object: THREE.Object3D) {
+  return Boolean(conventionId(object.name, 'part:') || object.userData.pascal?.part)
+}
+
+/** A nested leaf detail draws in its enclosing part. A standalone part keeps its own glTF node. */
+function batchOwner(mesh: THREE.Mesh, root: THREE.Object3D) {
+  if (mesh.children.length && isPart(mesh)) return mesh
+  for (let parent = mesh.parent; parent; parent = parent.parent) {
+    if (isPart(parent)) return parent
   }
-  return root
+  return isPart(mesh) ? mesh : root
 }
 
 /** Compare native PBR state at full precision. A shared texture instance includes its sampler and UV settings. */
@@ -835,7 +841,8 @@ function shareStaticMaterials(root: THREE.Object3D, animated: Set<THREE.Object3D
   const meshes = visibleMeshes(root, true)
   const moving = new Set<THREE.Material>()
   for (const mesh of meshes) {
-    if (inAnimatedSubtree(mesh, animated)) {
+    // A transform applied to the entire owner moves its draws together.
+    if (animated.has(mesh) || inAnimatedSubtree(mesh, animated, batchOwner(mesh, root))) {
       for (const material of [mesh.material].flat()) moving.add(material)
     }
   }
@@ -847,7 +854,7 @@ function shareStaticMaterials(root: THREE.Object3D, animated: Set<THREE.Object3D
     if (!keys.has(material)) keys.set(material, materialKey(material))
     const key = keys.get(material)
     if (!key) continue
-    const owner = partOwner(mesh, root)
+    const owner = batchOwner(mesh, root)
     const canonical = owners.get(owner) ?? new Map<string, THREE.Material>()
     owners.set(owner, canonical)
     mesh.material = canonical.get(key) ?? material
@@ -898,10 +905,8 @@ function mergeByPartAndMaterial(root: THREE.Object3D, animated: Set<THREE.Object
       mesh.morphTargetInfluences?.length
     )
       continue
-    // Leaf part bounds are already recorded in the manifest. Its static geometry can draw
-    // with its enclosing part when the material is shared, like any other mesh in that part.
-    const group = partOwner(mesh.parent, root)
-    if (inAnimatedSubtree(mesh, animated, group)) continue
+    const group = batchOwner(mesh, root)
+    if (group === mesh || inAnimatedSubtree(mesh, animated, group)) continue
     // Baking a reflection into vertices would reverse the winding of its front faces.
     if (mesh.matrixWorld.determinant() * group.matrixWorld.determinant() < 0) continue
     const attributes = Object.keys(mesh.geometry.attributes).sort().join(',')

@@ -1401,6 +1401,63 @@ describe('post-merge geometry statistics', () => {
     expect(rail.bounds!.max[0] - rail.bounds!.min[0]).toBe(1)
   })
 
+  test('root-level leaf parts keep their meshes even when they share a material', async () => {
+    const { glb, manifest } = await compileGeometryScript({
+      code: `
+      export default function build({ THREE }) {
+        const assembly = new THREE.Group()
+        const frame = new THREE.Group()
+        assembly.add(frame)
+        const panel = new THREE.MeshStandardMaterial({ name: 'slot_panel' })
+        for (const [i, id] of ['left', 'right'].entries()) {
+          const leaf = new THREE.Mesh(new THREE.BoxGeometry(), panel)
+          leaf.name = 'part:' + id
+          leaf.position.x = i * 2
+          frame.add(leaf)
+        }
+        frame.add(new THREE.Mesh(new THREE.BoxGeometry(), panel))
+        return assembly
+      }`,
+    })
+    const { scene } = await new GLTFLoader().parseAsync(glb, '')
+    expect(manifest.parts.map((part) => part.id).sort()).toEqual(['left', 'right'])
+    for (const id of ['left', 'right']) {
+      const leaf = scene.getObjectByName(`part_${id}`) as THREE.Mesh
+      expect(leaf?.isMesh).toBe(true)
+      expect(leaf.userData.pascal.part).toBe(id)
+    }
+    expect(scene.getObjectsByProperty('isMesh', true)).toHaveLength(3)
+  })
+
+  test('equivalent materials on static details share a draw in each enclosing section', async () => {
+    const { glb } = await compileGeometryScript({
+      code: `
+      export default function build({ THREE }) {
+        const root = new THREE.Group()
+        for (const id of ['fixed', 'moving']) {
+          const section = new THREE.Group()
+          section.name = 'part:' + id
+          for (let i = 0; i < 2; i++) {
+            const panel = new THREE.MeshStandardMaterial({ name: 'slot_panel' })
+            const rail = new THREE.Mesh(new THREE.BoxGeometry(), panel)
+            if (i === 0) rail.name = 'part:' + id + '_rail'
+            rail.position.x = i
+            section.add(rail)
+          }
+          root.add(section)
+        }
+        root.animations = [new THREE.AnimationClip('open', 1, [new THREE.VectorKeyframeTrack('part:moving.position', [0,1], [0,0,0,0,1,0])])]
+        return root
+      }`,
+    })
+    const { scene } = await new GLTFLoader().parseAsync(glb, '')
+    for (const id of ['fixed', 'moving']) {
+      expect(
+        scene.getObjectByName(`part_${id}`)!.getObjectsByProperty('isMesh', true),
+      ).toHaveLength(1)
+    }
+  })
+
   test('counts visible slot, emissive, transmissive and animated meshes after merging', async () => {
     const { manifest } = await compileGeometryScript({
       code: `
