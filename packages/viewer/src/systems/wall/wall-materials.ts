@@ -552,7 +552,7 @@ export function getMaterialsForWall(
       (isWallMaterialOverride(underpinningOrOverride) ? undefined : underpinningOrOverride))
   const baseCacheKey = `${wallNode.id}-${shading}-${textures}-${colorPreset}-${sceneTheme ?? 'base'}`
   const underpinnedCacheKey = `${baseCacheKey}-u`
-  if (!wallNode.underpinning) {
+  if (!wallNode.underpinning && !underpinning) {
     const staleUnderpinned = wallMaterialCache.get(underpinnedCacheKey)
     if (staleUnderpinned) {
       disposeWallMaterials(staleUnderpinned)
@@ -700,6 +700,7 @@ export function getMaterialsForWall(
 
 type CachedNormalizedWallMaterials = {
   inputHash: string
+  opaqueState: string
   inputs: readonly WallMaterialArray[]
   result: WallMaterials
 }
@@ -724,6 +725,31 @@ function isCutawayMaterial(target: Material, opaqueSource: Material): boolean {
   if (opaqueSource.depthWrite !== false && target.depthWrite === false) return true
   if (opaqueSource.opacity >= 1 && target.opacity < 1) return true
   return false
+}
+
+function opaqueCutawaySignature(
+  materials: WallMaterials,
+  opaqueIndices: readonly number[],
+): string {
+  if (opaqueIndices.length === 0) return ''
+  const deleteRef = materials.deleteVisible.length > 0 ? materials.deleteVisible : materials.visible
+  const pairs: ReadonlyArray<readonly [WallMaterialArray, WallMaterialArray]> = [
+    [materials.invisible, materials.visible],
+    [materials.translucent, materials.visible],
+    [materials.deleteInvisible, deleteRef],
+    [materials.deleteTranslucent, deleteRef],
+  ]
+  let sig = ''
+  for (const [targetArr, sourceArr] of pairs) {
+    for (const index of opaqueIndices) {
+      const target = targetArr[index]
+      const source = sourceArr[index]
+      if (!target) sig += 'x'
+      else if (!source) sig += 's'
+      else sig += isCutawayMaterial(target, source) ? '1' : '0'
+    }
+  }
+  return sig
 }
 
 function needsOpaqueNormalization(
@@ -886,12 +912,14 @@ export function normalizeWallMaterialsForUnderpinning(
     materials.deleteInvisible,
     materials.deleteTranslucent,
   ] as const
+  const opaqueState = opaqueCutawaySignature(materials, opaqueIndices)
   const cacheKey = `${baseCount}:${opaqueIndices.join(',')}:${sources.join(',')}`
   let byLayout = normalizedUnderpinningCache.get(materials)
   const cached = byLayout?.get(cacheKey)
   if (
     cached &&
     cached.inputHash === materials.materialHash &&
+    cached.opaqueState === opaqueState &&
     inputArrays.every((arr, index) => sameMaterialList(arr, cached.inputs[index]!))
   ) {
     return cached.result
@@ -964,6 +992,7 @@ export function normalizeWallMaterialsForUnderpinning(
   }
   byLayout.set(cacheKey, {
     inputHash: materials.materialHash,
+    opaqueState,
     inputs: inputArrays.map((arr) => arr.slice()),
     result: normalized,
   })

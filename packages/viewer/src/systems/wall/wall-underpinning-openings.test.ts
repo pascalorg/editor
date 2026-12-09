@@ -800,4 +800,142 @@ describe('wall underpinning openings', () => {
       geometry.dispose()
     }
   })
+
+  test('non-whole capture before geometry rebuild defers -u eviction and clears delete highlight cleanly', () => {
+    const previousNodes = useScene.getState().nodes
+    sceneRegistry.clear()
+    const wall = stemWall()
+    const geometry = generateExtrudedWall(wall, [], calculateLevelMiters([wall]))
+    const finish = getWallFinishData(geometry)
+    expect(finish?.underpinning).toBeDefined()
+
+    const activeEntry = getMaterialsForWall(
+      wall,
+      'rendered',
+      true,
+      'clay',
+      'studio',
+      {},
+      finish?.refs ?? [],
+      finish?.underpinning,
+    )
+    let disposedActive = false
+    const trackedDeleteInvisible = activeEntry.deleteInvisible[0]!
+    const origDispose = trackedDeleteInvisible.dispose.bind(trackedDeleteInvisible)
+    trackedDeleteInvisible.dispose = () => {
+      disposedActive = true
+      origDispose()
+    }
+
+    const mesh = new THREE.Mesh(geometry, getMaterialsForWall(wall).visible)
+    mesh.updateMatrixWorld(true)
+    sceneRegistry.nodes.set(wall.id, mesh)
+    sceneRegistry.byType.wall!.add(wall.id)
+    useScene.setState({ nodes: { ...previousNodes, [wall.id]: wall } })
+    const viewerStore = createStore<WallCutoutViewerState>(() => ({
+      wallMode: 'cutaway',
+      shading: 'rendered',
+      textures: true,
+      colorPreset: 'clay',
+      sceneTheme: 'studio',
+      selection: { buildingId: null, levelId: null, zoneId: null, selectedIds: [] },
+      previewSelectedIds: [],
+      hoveredId: wall.id,
+      hoverHighlightMode: 'delete',
+    }))
+    const cache = new WallCutoutCache(viewerStore, getMaterialsForWall)
+    const camera = new THREE.PerspectiveCamera()
+    camera.position.set(3, 2, 5)
+    camera.lookAt(3, 1, 0)
+    camera.updateMatrixWorld(true)
+    try {
+      cache.update(camera, 1)
+      const deleteMat = mesh.material
+      expect(deleteMat).toBe(activeEntry.deleteInvisible)
+
+      // Remove underpinning on the node before mounted geometry rebuilds: capture must not evict or keep delete highlight.
+      const withoutUnderpinning = WallNode.parse({ ...wall, underpinning: undefined })
+      useScene.setState({ nodes: { ...previousNodes, [wall.id]: withoutUnderpinning } })
+      const restore = wallsForCapture(getMaterialsForWall, viewerStore, false)
+      expect(disposedActive).toBe(false)
+      expect(mesh.material).toBe(activeEntry.invisible)
+      expect(mesh.material).not.toBe(deleteMat)
+      restore()
+      expect(mesh.material).toBe(deleteMat)
+
+      // Once rebuilt geometry no longer has underpinning metadata, the stale -u entry is disposed.
+      getMaterialsForWall(withoutUnderpinning, 'rendered', true, 'clay', 'studio', {}, [])
+      expect(disposedActive).toBe(true)
+    } finally {
+      trackedDeleteInvisible.dispose = origDispose
+      geometry.dispose()
+      sceneRegistry.clear()
+      useScene.setState({ nodes: previousNodes })
+    }
+  })
+
+  test('in-place opaque material visibility mutations invalidate WeakMap cache without hash or array changes', () => {
+    const wall = stemWall()
+    const geometry = generateExtrudedWall(wall, [], calculateLevelMiters([wall]))
+    const finish = getWallFinishData(geometry)
+    const opaqueIdx = finish!.underpinning!.opaqueIndices[0]!
+    const refs = finish?.refs ?? []
+    const base = getMaterialsForWall(wall, 'rendered', true, 'clay', 'studio', {}, refs)
+    const customStem = new THREE.MeshBasicMaterial({
+      color: 0x654321,
+      visible: true,
+      transparent: false,
+    })
+    try {
+      const mutableEntry = {
+        ...base,
+        invisible: base.invisible.map((m, idx) => (idx === opaqueIdx ? customStem : m)),
+        translucent: base.translucent.map((m, idx) => (idx === opaqueIdx ? customStem : m)),
+      }
+      const first = normalizeWallMaterialsForUnderpinning(
+        mutableEntry,
+        refs.length,
+        finish?.underpinning,
+      )
+      expect(first.invisible[opaqueIdx]).toBe(customStem)
+
+      // Mutate customStem.visible in place without touching materialHash or replacing array slots.
+      customStem.visible = false
+      const second = normalizeWallMaterialsForUnderpinning(
+        mutableEntry,
+        refs.length,
+        finish?.underpinning,
+      )
+      const fresh = normalizeWallMaterialsForUnderpinning(
+        {
+          ...mutableEntry,
+          visible: mutableEntry.visible.slice(),
+          invisible: mutableEntry.invisible.slice(),
+          translucent: mutableEntry.translucent.slice(),
+          deleteVisible: mutableEntry.deleteVisible.slice(),
+          deleteInvisible: mutableEntry.deleteInvisible.slice(),
+          deleteTranslucent: mutableEntry.deleteTranslucent.slice(),
+        },
+        refs.length,
+        finish?.underpinning,
+      )
+      expect(second).not.toBe(first)
+      expect(second.invisible[opaqueIdx]).toBe(second.visible[opaqueIdx])
+      expect(second.invisible[opaqueIdx]!.visible).toBe(true)
+      expect(second.translucent[opaqueIdx]).toBe(second.visible[opaqueIdx])
+      expect(fresh.invisible[opaqueIdx]).toBe(fresh.visible[opaqueIdx])
+
+      // Mutating back to visible=true recomputes again and restores the opaque custom stem.
+      customStem.visible = true
+      const third = normalizeWallMaterialsForUnderpinning(
+        mutableEntry,
+        refs.length,
+        finish?.underpinning,
+      )
+      expect(third.invisible[opaqueIdx]).toBe(customStem)
+    } finally {
+      customStem.dispose()
+      geometry.dispose()
+    }
+  })
 })
