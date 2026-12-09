@@ -116,7 +116,7 @@ import { CommandPalette, type CommandPaletteEmptyAction } from '../ui/command-pa
 import { EditorCommands } from '../ui/command-palette/editor-commands'
 import { useSwatchImage } from '../ui/controls/material-swatch-fill'
 import { FloatingLevelSelector } from '../ui/floating-level-selector'
-import { HelperManager, type PointAskHintOptions } from '../ui/helpers/helper-manager'
+import { HelperManager } from '../ui/helpers/helper-manager'
 import { PanelManager } from '../ui/panels/panel-manager'
 import { ErrorBoundary } from '../ui/primitives/error-boundary'
 import { useSidebarStore } from '../ui/primitives/sidebar'
@@ -235,7 +235,7 @@ export interface EditorProps {
   /** UI locale. Hosts may also call `setLocale` before mounting. */
   locale?: string
   /** Opt-in pixel evidence for regions and optional free-click / note-composer comment mode. */
-  pointAsk?: PointAskHintOptions
+  pointAsk?: { enrichedRegions?: boolean; freeClick?: boolean; noteComposer?: boolean }
   // Layout version — 'v1' (default) or 'v2' (navbar + two-column)
   layoutVersion?: 'v1' | 'v2'
   // Viewport edge the tool menu docks to (desktop only; mobile stays at the bottom)
