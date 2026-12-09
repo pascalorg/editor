@@ -11,6 +11,7 @@ import {
 } from '@pascal-app/core'
 import * as THREE from 'three'
 import { createStore } from 'zustand/vanilla'
+import { clearMaterialCache } from '../../lib/materials'
 import { hasMaterialsForGroups } from '../../lib/pointer-events'
 import { wallsForCapture } from './wall-cutout'
 import { WallCutoutCache, type WallCutoutViewerState } from './wall-cutout-cache'
@@ -801,7 +802,7 @@ describe('wall underpinning openings', () => {
     }
   })
 
-  test('non-whole capture before geometry rebuild defers -u eviction and clears delete highlight cleanly', () => {
+  test('un-underpinned lookups never dispose active -u palettes on mounted geometry and clearMaterialCache cleans them', () => {
     const previousNodes = useScene.getState().nodes
     sceneRegistry.clear()
     const wall = stemWall()
@@ -853,9 +854,13 @@ describe('wall underpinning openings', () => {
       const deleteMat = mesh.material
       expect(deleteMat).toBe(activeEntry.deleteInvisible)
 
-      // Remove underpinning on the node before mounted geometry rebuilds: capture must not evict or keep delete highlight.
+      // Removing underpinning on the node while mounted geometry/cutout still reference `-u`
+      // followed by a caller omitting underpinning must not dispose the active `-u` entry.
       const withoutUnderpinning = WallNode.parse({ ...wall, underpinning: undefined })
       useScene.setState({ nodes: { ...previousNodes, [wall.id]: withoutUnderpinning } })
+      getMaterialsForWall(withoutUnderpinning, 'rendered', true, 'clay', 'studio', {}, [])
+      expect(disposedActive).toBe(false)
+
       const restore = wallsForCapture(getMaterialsForWall, viewerStore, false)
       expect(disposedActive).toBe(false)
       expect(mesh.material).toBe(activeEntry.invisible)
@@ -863,8 +868,7 @@ describe('wall underpinning openings', () => {
       restore()
       expect(mesh.material).toBe(deleteMat)
 
-      // Once rebuilt geometry no longer has underpinning metadata, the stale -u entry is disposed.
-      getMaterialsForWall(withoutUnderpinning, 'rendered', true, 'clay', 'studio', {}, [])
+      clearMaterialCache()
       expect(disposedActive).toBe(true)
     } finally {
       trackedDeleteInvisible.dispose = origDispose

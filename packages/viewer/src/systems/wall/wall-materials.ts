@@ -550,16 +550,7 @@ export function getMaterialsForWall(
       : underpinningOrOverride
     : (overrideOrUnderpinning ??
       (isWallMaterialOverride(underpinningOrOverride) ? undefined : underpinningOrOverride))
-  const baseCacheKey = `${wallNode.id}-${shading}-${textures}-${colorPreset}-${sceneTheme ?? 'base'}`
-  const underpinnedCacheKey = `${baseCacheKey}-u`
-  if (!wallNode.underpinning && !underpinning) {
-    const staleUnderpinned = wallMaterialCache.get(underpinnedCacheKey)
-    if (staleUnderpinned) {
-      disposeWallMaterials(staleUnderpinned)
-      wallMaterialCache.delete(underpinnedCacheKey)
-    }
-  }
-  const cacheKey = underpinning ? underpinnedCacheKey : baseCacheKey
+  const cacheKey = `${wallNode.id}-${shading}-${textures}-${colorPreset}-${sceneTheme ?? 'base'}${underpinning ? '-u' : ''}`
   const materialHash = textures
     ? getWallMaterialHash(
         wallNode,
