@@ -354,6 +354,13 @@ export function toolHintsOwnPlacing(
   )
 }
 
+export interface PointAskHintOptions {
+  enrichedRegions?: boolean
+  freeClick?: boolean
+  /** Native note shortcuts require a save handler. A host composer can own Enter-to-save. */
+  noteComposer?: boolean | 'host-save-on-enter'
+}
+
 /**
  * Contextual shortcut hints for the Comment (`point-ask`) tool: pointing & smart region capture
  * before clicking, and composing / Architect actions once a bubble is open.
@@ -369,31 +376,27 @@ export function commentToolHints({
   altPressed: boolean
   shiftPressed: boolean
   composing: boolean
-  enrichedRegions?: boolean
-  freeClick?: boolean
-  noteComposer?: boolean
-}): ContextualShortcutHint[] {
+} & PointAskHintOptions): ContextualShortcutHint[] {
   if (composing) {
     if (noteComposer) {
+      const ask = {
+        label: /* i18n */ { id: 'editor.helpers.helperManager.askArchitect', message: 'Ask Architect' },
+        subtitle: /* i18n */ {
+          id: 'editor.helpers.helperManager.startAnAiThreadHere',
+          message: 'Start an AI thread here',
+        },
+      }
+      const save = {
+        label: /* i18n */ { id: 'editor.helpers.helperManager.saveComment', message: 'Save comment' },
+        subtitle: /* i18n */ {
+          id: 'editor.helpers.helperManager.pinWithoutAskingArchitect',
+          message: 'Pin without asking Architect',
+        },
+      }
+      const [primary, modified] = noteComposer === 'host-save-on-enter' ? [save, ask] : [ask, save]
       return [
-        {
-          keys: ['Enter'],
-          label: /* i18n */ { id: 'editor.helpers.helperManager.askArchitect', message: 'Ask Architect' },
-          subtitle: /* i18n */ {
-            id: 'editor.helpers.helperManager.startAnAiThreadHere',
-            message: 'Start an AI thread here',
-          },
-          pinned: true,
-        },
-        {
-          keys: ['Cmd/Ctrl', 'Enter'],
-          label: /* i18n */ { id: 'editor.helpers.helperManager.saveComment', message: 'Save comment' },
-          subtitle: /* i18n */ {
-            id: 'editor.helpers.helperManager.pinWithoutAskingArchitect',
-            message: 'Pin without asking Architect',
-          },
-          pinned: true,
-        },
+        { ...primary, keys: ['Enter'], pinned: true },
+        { ...modified, keys: ['Cmd/Ctrl', 'Enter'], pinned: true },
         {
           keys: ['Shift', 'Click'],
           label: /* i18n */ {
@@ -482,7 +485,7 @@ export function commentToolHints({
 export function HelperManager({
   pointAsk,
 }: {
-  pointAsk?: { enrichedRegions?: boolean; freeClick?: boolean; noteComposer?: boolean }
+  pointAsk?: PointAskHintOptions
 } = {}) {
   const i18n = usePascalI18n()
   const pointAskActive = usePointAsk((s) => s.active)
@@ -610,7 +613,8 @@ export function HelperManager({
           composing: pointAskComposing,
           enrichedRegions: pointAsk?.enrichedRegions === true,
           freeClick: pointAsk?.freeClick === true,
-          noteComposer: pointAsk?.noteComposer === true && hasPointAskSaveHandler,
+          noteComposer:
+            pointAsk?.noteComposer === true ? hasPointAskSaveHandler : pointAsk?.noteComposer,
         })}
         title={COMMENT_HUD_TITLE}
       />
