@@ -1374,6 +1374,33 @@ describe('post-merge geometry statistics', () => {
     expect(manifest.triangles).toBe(480)
   })
 
+  test('static leaf details share a draw inside their moving section and keep their measured bounds', async () => {
+    const { glb, manifest } = await compileGeometryScript({
+      code: `
+      export default function build({ THREE }) {
+        const root = new THREE.Group()
+        const section = new THREE.Group()
+        section.name = 'part:section'
+        root.add(section)
+        const panel = new THREE.MeshStandardMaterial({ name: 'slot_panel' })
+        for (const x of [-1, 1]) {
+          const rail = new THREE.Mesh(new THREE.BoxGeometry(), panel)
+          if (x === -1) rail.name = 'part:rail'
+          rail.position.x = x
+          section.add(rail)
+        }
+        root.animations = [new THREE.AnimationClip('open', 1, [new THREE.VectorKeyframeTrack('part:section.position', [0,1], [0,0,0,0,1,0])])]
+        return root
+      }`,
+    })
+    const { scene, animations } = await new GLTFLoader().parseAsync(glb, '')
+    const section = scene.getObjectByName('part_section')!
+    expect(section.getObjectsByProperty('isMesh', true)).toHaveLength(1)
+    expect(animations[0]?.tracks.some((track) => track.name === 'part_section.position')).toBe(true)
+    const rail = manifest.parts.find((part) => part.id === 'rail')!
+    expect(rail.bounds!.max[0] - rail.bounds!.min[0]).toBe(1)
+  })
+
   test('counts visible slot, emissive, transmissive and animated meshes after merging', async () => {
     const { manifest } = await compileGeometryScript({
       code: `

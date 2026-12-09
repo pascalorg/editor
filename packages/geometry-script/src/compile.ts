@@ -796,8 +796,8 @@ function inAnimatedSubtree(
   return false
 }
 
-function partOwner(mesh: THREE.Mesh, root: THREE.Object3D) {
-  for (let p: THREE.Object3D | null = mesh; p; p = p.parent) {
+function partOwner(object: THREE.Object3D | null, root: THREE.Object3D) {
+  for (let p = object; p; p = p.parent) {
     if (conventionId(p.name, 'part:') || p.userData.pascal?.part) return p
   }
   return root
@@ -898,8 +898,10 @@ function mergeByPartAndMaterial(root: THREE.Object3D, animated: Set<THREE.Object
       mesh.morphTargetInfluences?.length
     )
       continue
-    const group = partOwner(mesh, root)
-    if (group === mesh || inAnimatedSubtree(mesh, animated, group)) continue
+    // Leaf part bounds are already recorded in the manifest. Its static geometry can draw
+    // with its enclosing part when the material is shared, like any other mesh in that part.
+    const group = partOwner(mesh.parent, root)
+    if (inAnimatedSubtree(mesh, animated, group)) continue
     // Baking a reflection into vertices would reverse the winding of its front faces.
     if (mesh.matrixWorld.determinant() * group.matrixWorld.determinant() < 0) continue
     const attributes = Object.keys(mesh.geometry.attributes).sort().join(',')
