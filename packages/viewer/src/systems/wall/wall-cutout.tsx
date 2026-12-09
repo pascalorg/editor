@@ -3,6 +3,7 @@ import { useFrame } from '@react-three/fiber'
 import { useEffect, useMemo } from 'react'
 import type { Camera, Material } from 'three'
 import { type Mesh, Vector3 } from 'three/webgpu'
+import { hasMaterialsForGroups } from '../../lib/pointer-events'
 import useViewer, { type WallMode } from '../../store/use-viewer'
 import {
   sameMaterialArray,
@@ -84,16 +85,20 @@ export function wallsForCapture(
       finishData?.underpinning,
     )
     const current = wallMesh.material as Material | Material[]
-    snapshot.set(wallMesh, current)
+    let next: Material[] | null = null
     if (wholeWalls || sameMaterialArray(current, mats.deleteVisible)) {
-      wallMesh.material = mats.visible
+      next = mats.visible
     } else if (sameMaterialArray(current, mats.deleteInvisible)) {
-      wallMesh.material = mats.invisible
+      next = mats.invisible
     } else if (
       sameMaterialArray(current, mats.deleteTranslucent) ||
       sameMaterialArray(current, getSelectionHighlightMaterials(mats.translucent))
     ) {
-      wallMesh.material = mats.translucent
+      next = mats.translucent
+    }
+    if (next && (hasMaterialsForGroups(wallMesh, next) || !hasMaterialsForGroups(wallMesh))) {
+      snapshot.set(wallMesh, current)
+      wallMesh.material = next
     }
   })
   return () => {

@@ -484,4 +484,320 @@ describe('wall underpinning openings', () => {
     }
     geometry.dispose()
   })
+
+  test('wholeWalls capture skips replacing a regrouped paint preview whose groups outgrow the capture palette', () => {
+    const previousNodes = useScene.getState().nodes
+    sceneRegistry.clear()
+    const wall = WallNode.parse({
+      start: [0, 0],
+      end: [4, 0],
+      height: 2.5,
+      thickness: 0.2,
+    })
+    const geometry = generateExtrudedWall(wall, [], calculateLevelMiters([wall]))
+    // Add an extra group beyond the wall's base palette to simulate an active multi-wall paint preview.
+    const posCount = geometry.getAttribute('position').count
+    expect(posCount).toBeGreaterThanOrEqual(3)
+    const previewGroupIndex = 8
+    geometry.addGroup(0, 3, previewGroupIndex)
+    const previewPalette = Array.from(
+      { length: previewGroupIndex + 1 },
+      () => new THREE.MeshBasicMaterial({ color: 0x22aa55, side: THREE.DoubleSide }),
+    )
+    const mesh = new THREE.Mesh(geometry, previewPalette)
+    mesh.updateMatrixWorld(true)
+    expect(hasMaterialsForGroups(mesh)).toBe(true)
+
+    sceneRegistry.nodes.set(wall.id, mesh)
+    sceneRegistry.byType.wall!.add(wall.id)
+    useScene.setState({ nodes: { ...previousNodes, [wall.id]: wall } })
+    const viewerStore = createStore<WallCutoutViewerState>(() => ({
+      wallMode: 'cutaway',
+      shading: 'rendered',
+      textures: true,
+      colorPreset: 'clay',
+      sceneTheme: 'studio',
+      selection: { buildingId: null, levelId: null, zoneId: null, selectedIds: [] },
+      previewSelectedIds: [],
+      hoveredId: null,
+      hoverHighlightMode: 'default',
+    }))
+    try {
+      const restore = wallsForCapture(getMaterialsForWall, viewerStore, true)
+      expect(mesh.material).toBe(previewPalette)
+      expect(hasMaterialsForGroups(mesh)).toBe(true)
+      const ray = new THREE.Raycaster(new THREE.Vector3(2, 1.2, 5), new THREE.Vector3(0, 0, -1))
+      expect(ray.intersectObject(mesh).length).toBeGreaterThan(0)
+      restore()
+      expect(mesh.material).toBe(previewPalette)
+    } finally {
+      for (const m of previewPalette) m.dispose()
+      geometry.dispose()
+      sceneRegistry.clear()
+      useScene.setState({ nodes: previousNodes })
+    }
+  })
+
+  test('interleaved 8-arg WallRenderer calls never evict 7-arg cache entries and non-whole capture drops delete highlights', () => {
+    const previousNodes = useScene.getState().nodes
+    sceneRegistry.clear()
+    const sevenArgWrapper: WallMaterialsResolver = (
+      w,
+      shading,
+      textures,
+      colorPreset,
+      sceneTheme,
+      sceneMaterials,
+      finishRefs,
+    ) =>
+      getMaterialsForWall(w, shading, textures, colorPreset, sceneTheme, sceneMaterials, finishRefs)
+
+    const wall = stemWall()
+    const geometry = generateExtrudedWall(wall, [], calculateLevelMiters([wall]))
+    const finish = getWallFinishData(geometry)
+    expect(finish?.underpinning).toBeDefined()
+
+    const sevenArgEntry = sevenArgWrapper(
+      wall,
+      'rendered',
+      true,
+      'clay',
+      'studio',
+      {},
+      finish?.refs ?? [],
+    )
+    let disposedLegacy = false
+    const trackedInvisible = sevenArgEntry.invisible[0]!
+    const origDispose = trackedInvisible.dispose.bind(trackedInvisible)
+    trackedInvisible.dispose = () => {
+      disposedLegacy = true
+      origDispose()
+    }
+
+    const mesh = new THREE.Mesh(geometry, getMaterialsForWall(wall).visible)
+    mesh.updateMatrixWorld(true)
+    sceneRegistry.nodes.set(wall.id, mesh)
+    sceneRegistry.byType.wall!.add(wall.id)
+    useScene.setState({ nodes: { ...previousNodes, [wall.id]: wall } })
+    const viewerStore = createStore<WallCutoutViewerState>(() => ({
+      wallMode: 'cutaway',
+      shading: 'rendered',
+      textures: true,
+      colorPreset: 'clay',
+      sceneTheme: 'studio',
+      selection: { buildingId: null, levelId: null, zoneId: null, selectedIds: [] },
+      previewSelectedIds: [],
+      hoveredId: wall.id,
+      hoverHighlightMode: 'delete',
+    }))
+    const cache = new WallCutoutCache(viewerStore, sevenArgWrapper)
+    const camera = new THREE.PerspectiveCamera()
+    camera.position.set(3, 2, 5)
+    camera.lookAt(3, 1, 0)
+    camera.updateMatrixWorld(true)
+    try {
+      cache.update(camera, 1)
+      // Simulate WallRenderer's 8-arg call for the same underpinned wall: must not evict/dispose 7-arg cache.
+      getMaterialsForWall(
+        wall,
+        'rendered',
+        true,
+        'clay',
+        'studio',
+        {},
+        finish?.refs ?? [],
+        finish?.underpinning,
+      )
+      expect(disposedLegacy).toBe(false)
+
+      // Move camera to exercise WallCutoutCache after renderer call, then capture with wholeWalls=false.
+      camera.position.x += 0.2
+      cache.update(camera, 2)
+      const deleteMat = mesh.material as THREE.Material[]
+      const restore = wallsForCapture(sevenArgWrapper, viewerStore, false)
+      const plainInvisible = normalizeWallMaterialsForUnderpinning(
+        sevenArgWrapper(wall, 'rendered', true, 'clay', 'studio', {}, finish?.refs ?? []),
+        finish?.refs.length ?? 0,
+        finish?.underpinning,
+      ).invisible
+      expect(mesh.material).not.toBe(deleteMat)
+      expect(mesh.material).toBe(plainInvisible)
+      restore()
+      expect(mesh.material).toBe(deleteMat)
+
+      // Removing underpinning from the wall evicts any stale -u cache entry cleanly.
+      const withoutUnderpinning = WallNode.parse({
+        ...wall,
+        underpinning: undefined,
+      })
+      getMaterialsForWall(withoutUnderpinning, 'rendered', true, 'clay', 'studio', {}, [])
+    } finally {
+      trackedInvisible.dispose = origDispose
+      geometry.dispose()
+      sceneRegistry.clear()
+      useScene.setState({ nodes: previousNodes })
+    }
+  })
+
+  test('normalizeWallMaterialsForUnderpinning invalidates WeakMap cache when a custom resolver mutates arrays in place', () => {
+    const wall = stemWall()
+    const geometry = generateExtrudedWall(wall, [], calculateLevelMiters([wall]))
+    const finish = getWallFinishData(geometry)
+    expect(finish?.underpinning?.sources.length).toBeGreaterThan(0)
+
+    const initial = getMaterialsForWall(
+      wall,
+      'rendered',
+      true,
+      'clay',
+      'studio',
+      {},
+      finish?.refs ?? [],
+    )
+    const mutableEntry = {
+      ...initial,
+      visible: initial.visible.slice(),
+      invisible: initial.invisible.slice(),
+      translucent: initial.translucent.slice(),
+      deleteVisible: initial.deleteVisible.slice(),
+      deleteInvisible: initial.deleteInvisible.slice(),
+      deleteTranslucent: initial.deleteTranslucent.slice(),
+    }
+    const freshMat = new THREE.MeshBasicMaterial({ color: 0xabcdef })
+    const sourceIdx = finish!.underpinning!.sources[0]!
+    const slotIdx = 3 + (finish?.refs.length ?? 0)
+    try {
+      const first = normalizeWallMaterialsForUnderpinning(
+        mutableEntry,
+        finish?.refs.length ?? 0,
+        finish?.underpinning,
+      )
+      expect(first.visible[slotIdx]).toBe(mutableEntry.visible[sourceIdx])
+
+      // Mutate in place (both array item + hash, as well as replacing array without new wrapper object)
+      mutableEntry.visible = mutableEntry.visible.slice()
+      mutableEntry.visible[sourceIdx] = freshMat
+      mutableEntry.materialHash = `${mutableEntry.materialHash}|mutated`
+
+      const second = normalizeWallMaterialsForUnderpinning(
+        mutableEntry,
+        finish?.refs.length ?? 0,
+        finish?.underpinning,
+      )
+      expect(second).not.toBe(first)
+      expect(second.visible[slotIdx]).toBe(freshMat)
+      expect(second.invisible[slotIdx]).toBe(freshMat)
+    } finally {
+      freshMat.dispose()
+      geometry.dispose()
+    }
+  })
+
+  test('stem-only opaque normalization replaces hidden (visible=false, transparent=false) cutaway materials', () => {
+    const stemOnly = WallNode.parse({
+      start: [0, 0],
+      end: [4, 0],
+      height: 2.5,
+      thickness: 0.2,
+      underpinning: { rim: 0, stem: 0.6 },
+    })
+    const geometry = generateExtrudedWall(stemOnly, [], calculateLevelMiters([stemOnly]))
+    const finish = getWallFinishData(geometry)
+    const opaqueIdx = finish!.underpinning!.opaqueIndices[0]!
+    const base = getMaterialsForWall(
+      stemOnly,
+      'rendered',
+      true,
+      'clay',
+      'studio',
+      {},
+      finish?.refs ?? [],
+    )
+    const hiddenCutaway = new THREE.MeshBasicMaterial({
+      color: 0x000000,
+      visible: false,
+      transparent: false,
+    })
+    try {
+      const customEntry = {
+        ...base,
+        invisible: base.invisible.map((m, idx) => (idx === opaqueIdx ? hiddenCutaway : m)),
+        translucent: base.translucent.map((m, idx) => (idx === opaqueIdx ? hiddenCutaway : m)),
+      }
+      const normalized = normalizeWallMaterialsForUnderpinning(
+        customEntry,
+        finish?.refs.length ?? 0,
+        finish?.underpinning,
+      )
+      expect(normalized.invisible[opaqueIdx]).toBe(normalized.visible[opaqueIdx])
+      expect(normalized.invisible[opaqueIdx]!.visible).toBe(true)
+      expect(normalized.translucent[opaqueIdx]).toBe(normalized.visible[opaqueIdx])
+      expect(normalized.translucent[opaqueIdx]!.visible).toBe(true)
+    } finally {
+      hiddenCutaway.dispose()
+      geometry.dispose()
+    }
+  })
+
+  test('oversized host overrides cannot occupy reserved underpinning slots in 8-arg or normalized 7-arg calls', () => {
+    const wall = stemWall()
+    const geometry = generateExtrudedWall(wall, [], calculateLevelMiters([wall]))
+    const finish = getWallFinishData(geometry)
+    expect(finish?.underpinning?.sources.length).toBeGreaterThan(0)
+    const refs = finish?.refs ?? []
+    const baseCount = 3 + refs.length
+    const firstSource = finish!.underpinning!.sources[0]!
+    const m0 = new THREE.MeshBasicMaterial({ color: 0x111111 })
+    const m1 = new THREE.MeshBasicMaterial({ color: 0x222222 })
+    const m2 = new THREE.MeshBasicMaterial({ color: 0x333333 })
+    const extraHostMat = new THREE.MeshBasicMaterial({ color: 0xff00ff })
+    const oversizedVisible = [m0, m1, m2, ...refs.map(() => m1), extraHostMat]
+    const oversizedOverride = {
+      hash: 'oversized-override',
+      create: () => ({ visible: oversizedVisible }),
+    }
+    try {
+      // Canonical 8-arg getMaterialsForWall slices extra slots before appending underpinning sources.
+      const canonical = getMaterialsForWall(
+        wall,
+        'rendered',
+        true,
+        'clay',
+        'studio',
+        {},
+        refs,
+        oversizedOverride,
+        finish?.underpinning,
+      )
+      expect(canonical.visible[baseCount]).toBe(canonical.visible[firstSource])
+      expect(canonical.visible[baseCount]).not.toBe(extraHostMat)
+
+      // 7-arg resolver returning an oversized array also gets its underpinning slot overwritten cleanly.
+      const sevenArgOversized = getMaterialsForWall(
+        wall,
+        'rendered',
+        true,
+        'clay',
+        'studio',
+        {},
+        refs,
+        oversizedOverride,
+      )
+      const normalized = normalizeWallMaterialsForUnderpinning(
+        sevenArgOversized,
+        refs.length,
+        finish?.underpinning,
+      )
+      expect(normalized.visible[baseCount]).toBe(normalized.visible[firstSource])
+      expect(normalized.visible[baseCount]).not.toBe(extraHostMat)
+      expect(normalized.invisible[baseCount]).toBe(normalized.visible[firstSource])
+      expect(normalized.translucent[baseCount]).toBe(normalized.visible[firstSource])
+    } finally {
+      m0.dispose()
+      m1.dispose()
+      m2.dispose()
+      extraHostMat.dispose()
+      geometry.dispose()
+    }
+  })
 })
