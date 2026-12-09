@@ -938,4 +938,121 @@ describe('wall underpinning openings', () => {
       geometry.dispose()
     }
   })
+
+  test('short source palettes invalidate WeakMap cache for all 4 variants and all 4 in-place cutaway mutations', () => {
+    const wall = stemWall()
+    const geometry = generateExtrudedWall(wall, [], calculateLevelMiters([wall]))
+    const finish = getWallFinishData(geometry)
+    const opaqueIdx = finish!.underpinning!.opaqueIndices[0]!
+    expect(opaqueIdx).toBe(3)
+    const refs = finish?.refs ?? []
+    const base = getMaterialsForWall(wall, 'rendered', true, 'clay', 'studio', {}, refs)
+    const variants = ['invisible', 'translucent', 'deleteInvisible', 'deleteTranslucent'] as const
+    const mutations = [
+      {
+        key: 'visible',
+        mutate: (m: THREE.Material) => {
+          m.visible = false
+        },
+        reset: (m: THREE.Material) => {
+          m.visible = true
+        },
+      },
+      {
+        key: 'transparent',
+        mutate: (m: THREE.Material) => {
+          m.transparent = true
+        },
+        reset: (m: THREE.Material) => {
+          m.transparent = false
+        },
+      },
+      {
+        key: 'depthWrite',
+        mutate: (m: THREE.Material) => {
+          m.depthWrite = false
+        },
+        reset: (m: THREE.Material) => {
+          m.depthWrite = true
+        },
+      },
+      {
+        key: 'opacity',
+        mutate: (m: THREE.Material) => {
+          m.opacity = 0.5
+        },
+        reset: (m: THREE.Material) => {
+          m.opacity = 1
+        },
+      },
+    ] as const
+
+    const shortVisible = base.visible.slice(0, 3)
+    const shortDeleteVisible = base.deleteVisible.slice(0, 3)
+    try {
+      for (const variant of variants) {
+        for (const { mutate, reset } of mutations) {
+          const customStem = new THREE.MeshBasicMaterial({
+            color: 0x334455,
+            visible: true,
+            transparent: false,
+            depthWrite: true,
+            opacity: 1,
+          })
+          try {
+            const mutableEntry = {
+              ...base,
+              visible: shortVisible.slice(),
+              deleteVisible: shortDeleteVisible.slice(),
+              [variant]: base[variant].map((m, idx) => (idx === opaqueIdx ? customStem : m)),
+            }
+            const first = normalizeWallMaterialsForUnderpinning(
+              mutableEntry,
+              refs.length,
+              finish?.underpinning,
+            )
+            expect(first[variant][opaqueIdx]).toBe(customStem)
+
+            mutate(customStem)
+            const second = normalizeWallMaterialsForUnderpinning(
+              mutableEntry,
+              refs.length,
+              finish?.underpinning,
+            )
+            const fresh = normalizeWallMaterialsForUnderpinning(
+              {
+                ...mutableEntry,
+                visible: mutableEntry.visible.slice(),
+                invisible: mutableEntry.invisible.slice(),
+                translucent: mutableEntry.translucent.slice(),
+                deleteVisible: mutableEntry.deleteVisible.slice(),
+                deleteInvisible: mutableEntry.deleteInvisible.slice(),
+                deleteTranslucent: mutableEntry.deleteTranslucent.slice(),
+              },
+              refs.length,
+              finish?.underpinning,
+            )
+            const expectedSource = variant.startsWith('delete')
+              ? shortDeleteVisible[0]!
+              : shortVisible[0]!
+            expect(second).not.toBe(first)
+            expect(second[variant][opaqueIdx]).toBe(expectedSource)
+            expect(second[variant][opaqueIdx]).toBe(fresh[variant][opaqueIdx])
+
+            reset(customStem)
+            const restored = normalizeWallMaterialsForUnderpinning(
+              mutableEntry,
+              refs.length,
+              finish?.underpinning,
+            )
+            expect(restored[variant][opaqueIdx]).toBe(customStem)
+          } finally {
+            customStem.dispose()
+          }
+        }
+      }
+    } finally {
+      geometry.dispose()
+    }
+  })
 })

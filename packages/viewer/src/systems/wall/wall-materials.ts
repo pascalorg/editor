@@ -727,23 +727,70 @@ function isCutawayMaterial(target: Material, opaqueSource: Material): boolean {
   return false
 }
 
+function effectiveNormalizedSlot(
+  source: WallMaterialArray,
+  fallback: WallMaterialArray,
+  index: number,
+  baseCount: number,
+  sources: readonly number[],
+  fallbackVisible: Material,
+): Material | undefined {
+  const baseSlot = (at: number): Material | undefined => {
+    if (at < 0) return undefined
+    if (at < baseCount) {
+      return source[at] ?? fallback[at] ?? fallback[0] ?? fallbackVisible
+    }
+    return source[at]
+  }
+  if (index >= baseCount && index < baseCount + sources.length) {
+    const src = sources[index - baseCount]!
+    return baseSlot(src) ?? baseSlot(0) ?? fallbackVisible
+  }
+  return baseSlot(index)
+}
+
 function opaqueCutawaySignature(
   materials: WallMaterials,
-  opaqueIndices: readonly number[],
+  baseCount: number,
+  underpinning: WallUnderpinningPalette,
 ): string {
+  const { opaqueIndices, sources } = underpinning
   if (opaqueIndices.length === 0) return ''
-  const deleteRef = materials.deleteVisible.length > 0 ? materials.deleteVisible : materials.visible
-  const pairs: ReadonlyArray<readonly [WallMaterialArray, WallMaterialArray]> = [
-    [materials.invisible, materials.visible],
-    [materials.translucent, materials.visible],
-    [materials.deleteInvisible, deleteRef],
-    [materials.deleteTranslucent, deleteRef],
+  const fallbackVisible = materials.visible[0]!
+  const hasDeleteVisible = materials.deleteVisible.length > 0
+  const effectiveVisible = (index: number) =>
+    effectiveNormalizedSlot(
+      materials.visible,
+      materials.visible,
+      index,
+      baseCount,
+      sources,
+      fallbackVisible,
+    )
+  const effectiveDeleteVisible = (index: number) =>
+    hasDeleteVisible
+      ? effectiveNormalizedSlot(
+          materials.deleteVisible,
+          materials.deleteVisible,
+          index,
+          baseCount,
+          sources,
+          fallbackVisible,
+        )
+      : effectiveVisible(index)
+  const checks: ReadonlyArray<
+    readonly [WallMaterialArray, (index: number) => Material | undefined]
+  > = [
+    [materials.invisible, effectiveVisible],
+    [materials.translucent, effectiveVisible],
+    [materials.deleteInvisible, effectiveDeleteVisible],
+    [materials.deleteTranslucent, effectiveDeleteVisible],
   ]
   let sig = ''
-  for (const [targetArr, sourceArr] of pairs) {
+  for (const [targetArr, resolveSource] of checks) {
     for (const index of opaqueIndices) {
       const target = targetArr[index]
-      const source = sourceArr[index]
+      const source = resolveSource(index)
       if (!target) sig += 'x'
       else if (!source) sig += 's'
       else sig += isCutawayMaterial(target, source) ? '1' : '0'
@@ -912,7 +959,7 @@ export function normalizeWallMaterialsForUnderpinning(
     materials.deleteInvisible,
     materials.deleteTranslucent,
   ] as const
-  const opaqueState = opaqueCutawaySignature(materials, opaqueIndices)
+  const opaqueState = opaqueCutawaySignature(materials, baseCount, underpinning)
   const cacheKey = `${baseCount}:${opaqueIndices.join(',')}:${sources.join(',')}`
   let byLayout = normalizedUnderpinningCache.get(materials)
   const cached = byLayout?.get(cacheKey)
