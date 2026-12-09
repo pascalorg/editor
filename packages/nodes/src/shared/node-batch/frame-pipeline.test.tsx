@@ -612,6 +612,8 @@ test('thumbnail release wakes a resting batch and rejoins after the settle windo
     return mesh
   })
   useScene.setState({ nodes, dirtyNodes: new Set() })
+  // The thumbnail fixture supplies completed meshes without mounting their renderer.
+  for (const node of Object.values(nodes)) useScene.getState().clearDirty(node.id)
   let wakes = 0
   const wake = () => {
     wakes++

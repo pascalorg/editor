@@ -176,6 +176,57 @@ export function slabUsesRenderedPolygon(slab: SlabNode): boolean {
   return slab.boundary !== 'auto' && slab.polygon.length >= 3 && !isFloatingSlab(slab)
 }
 
+const slabRenderObjIds = new WeakMap<object, number>()
+let nextSlabRenderObjId = 1
+const RENDERABLE_SLAB_POLYGON_CACHE_LIMIT = 512
+const renderableSlabPolygonCache = new Map<string, Array<[number, number]>>()
+
+function slabRenderObjId(node: object): number {
+  let id = slabRenderObjIds.get(node)
+  if (id === undefined) {
+    id = nextSlabRenderObjId++
+    slabRenderObjIds.set(node, id)
+  }
+  return id
+}
+
+function isDeeplyFrozenRing(polygon: ReadonlyArray<readonly [number, number]>): boolean {
+  if (!Object.isFrozen(polygon)) return false
+  for (let i = 0; i < polygon.length; i += 1) {
+    if (!Object.isFrozen(polygon[i])) return false
+  }
+  return true
+}
+
+function getCachedPreparedPolygonKey(
+  slabNode: SlabNode,
+  context: PreparedSlabPolygonContext,
+): string | null {
+  if (!Object.isFrozen(slabNode) || !isDeeplyFrozenRing(slabNode.polygon)) return null
+  const { wallCandidates, siblingEntries, siblingBreakTolerance } = context
+  for (let i = 0; i < wallCandidates.length; i += 1) {
+    const wall = wallCandidates[i]!.wall
+    if (!Object.isFrozen(wall) || !Object.isFrozen(wall.start) || !Object.isFrozen(wall.end)) {
+      return null
+    }
+  }
+  for (let i = 0; i < siblingEntries.length; i += 1) {
+    const sibling = siblingEntries[i]!.slab
+    if (!Object.isFrozen(sibling) || !isDeeplyFrozenRing(sibling.polygon)) return null
+  }
+  let key = `${slabRenderObjId(slabNode)}|${siblingBreakTolerance}|`
+  for (let i = 0; i < wallCandidates.length; i += 1) {
+    if (i > 0) key += ','
+    key += slabRenderObjId(wallCandidates[i]!.wall)
+  }
+  key += '|'
+  for (let i = 0; i < siblingEntries.length; i += 1) {
+    if (i > 0) key += ','
+    key += slabRenderObjId(siblingEntries[i]!.slab)
+  }
+  return key
+}
+
 export function getRenderableSlabPolygon(
   slabNode: SlabNode,
   context: SlabPolygonContext | PreparedSlabPolygonContext,
@@ -186,17 +237,38 @@ export function getRenderableSlabPolygon(
     return polygon.map(([x, z]) => [x, z] as [number, number])
   }
 
+  const prepared = 'wallCandidates' in context ? context : prepareSlabPolygonContext(context)
+  const cacheKey = getCachedPreparedPolygonKey(slabNode, prepared)
+  if (cacheKey !== null) {
+    const hit = renderableSlabPolygonCache.get(cacheKey)
+    if (hit) {
+      renderableSlabPolygonCache.delete(cacheKey)
+      renderableSlabPolygonCache.set(cacheKey, hit)
+      return hit.map(([x, z]) => [x, z] as [number, number])
+    }
+  }
+
   const subSpans = computeEdgeSubSpans(
     polygon,
     slabNode.elevation ?? DEFAULT_SLAB_ELEVATION,
-    'wallCandidates' in context ? context : prepareSlabPolygonContext(context),
+    prepared,
     slabNode.id,
   )
-  if (subSpans.every((spans) => spans.length === 1 && spans[0]!.offset === 0)) {
-    return polygon.map(([x, z]) => [x, z] as [number, number])
-  }
+  const result = subSpans.every((spans) => spans.length === 1 && spans[0]!.offset === 0)
+    ? polygon.map(([x, z]) => [x, z] as [number, number])
+    : offsetPolygonPerEdge(polygon, subSpans)
 
-  return offsetPolygonPerEdge(polygon, subSpans)
+  if (cacheKey !== null) {
+    renderableSlabPolygonCache.set(
+      cacheKey,
+      result.map(([x, z]) => [x, z] as [number, number]),
+    )
+    if (renderableSlabPolygonCache.size > RENDERABLE_SLAB_POLYGON_CACHE_LIMIT) {
+      const oldest = renderableSlabPolygonCache.keys().next().value
+      if (oldest !== undefined) renderableSlabPolygonCache.delete(oldest)
+    }
+  }
+  return result
 }
 
 type SegmentMatch = {
@@ -410,20 +482,51 @@ type EdgeSubSpan = {
 
 type Bounds = [number, number, number, number]
 
+const frozenPolygonBoundsCache = new WeakMap<object, Bounds>()
+const frozenPolygonEdgeBoundsCache = new WeakMap<object, Bounds[]>()
+
 function polygonBounds(polygon: Array<[number, number]>): Bounds {
-  const bounds: Bounds = [
-    Number.POSITIVE_INFINITY,
-    Number.POSITIVE_INFINITY,
-    Number.NEGATIVE_INFINITY,
-    Number.NEGATIVE_INFINITY,
-  ]
-  for (const [x, z] of polygon) {
-    bounds[0] = Math.min(bounds[0], x)
-    bounds[1] = Math.min(bounds[1], z)
-    bounds[2] = Math.max(bounds[2], x)
-    bounds[3] = Math.max(bounds[3], z)
+  const frozen = isDeeplyFrozenRing(polygon)
+  if (frozen) {
+    const cached = frozenPolygonBoundsCache.get(polygon)
+    if (cached) return cached
   }
+  let minX = Number.POSITIVE_INFINITY
+  let minZ = Number.POSITIVE_INFINITY
+  let maxX = Number.NEGATIVE_INFINITY
+  let maxZ = Number.NEGATIVE_INFINITY
+  for (let i = 0; i < polygon.length; i += 1) {
+    const pt = polygon[i]!
+    if (pt[0] < minX) minX = pt[0]
+    if (pt[1] < minZ) minZ = pt[1]
+    if (pt[0] > maxX) maxX = pt[0]
+    if (pt[1] > maxZ) maxZ = pt[1]
+  }
+  const bounds: Bounds = [minX, minZ, maxX, maxZ]
+  if (frozen) frozenPolygonBoundsCache.set(polygon, bounds)
   return bounds
+}
+
+function polygonEdgeBounds(polygon: Array<[number, number]>): Bounds[] {
+  const frozen = isDeeplyFrozenRing(polygon)
+  if (frozen) {
+    const cached = frozenPolygonEdgeBoundsCache.get(polygon)
+    if (cached) return cached
+  }
+  const n = polygon.length
+  const edges: Bounds[] = new Array(n)
+  for (let i = 0; i < n; i += 1) {
+    const a = polygon[i]!
+    const b = polygon[(i + 1) % n]!
+    edges[i] = [
+      a[0] < b[0] ? a[0] : b[0],
+      a[1] < b[1] ? a[1] : b[1],
+      a[0] > b[0] ? a[0] : b[0],
+      a[1] > b[1] ? a[1] : b[1],
+    ]
+  }
+  if (frozen) frozenPolygonEdgeBoundsCache.set(polygon, edges)
+  return edges
 }
 
 function boundsOverlap(a: Bounds, b: Bounds, padding: number): boolean {
@@ -440,23 +543,48 @@ export function scopeSlabPolygonContext(
   context: PreparedSlabPolygonContext,
 ): PreparedSlabPolygonContext {
   const bounds = polygonBounds(slab.polygon)
-  const wallCandidates = context.wallCandidates.filter((candidate) =>
-    boundsOverlap(bounds, candidate.bounds, candidate.halfThickness + WALL_ADOPTION_TOLERANCE),
-  )
+  const wallCandidates: PreparedWallCandidate[] = []
+  const walls: WallNode[] = []
+  for (let i = 0; i < context.wallCandidates.length; i += 1) {
+    const candidate = context.wallCandidates[i]!
+    if (
+      boundsOverlap(bounds, candidate.bounds, candidate.halfThickness + WALL_ADOPTION_TOLERANCE)
+    ) {
+      wallCandidates.push(candidate)
+      walls.push(candidate.wall)
+    }
+  }
   // Keep the level-wide tolerance: even an unadopted wall can widen sibling
   // breakpoint collection, which may affect short-span fusion.
-  const neighborSegments = context.neighborSegments.filter(
-    (neighbor) =>
-      neighbor.slab.id !== slab.id &&
-      boundsOverlap(bounds, neighbor.bounds, context.siblingBreakTolerance),
-  )
+  const tol = context.siblingBreakTolerance
+  const siblingEntries: PreparedSiblingEntry[] = []
+  const siblingSlabs: SlabNode[] = []
+  const neighborSegments: NeighborSegment[] = []
+  for (let i = 0; i < context.siblingEntries.length; i += 1) {
+    const entry = context.siblingEntries[i]!
+    if (entry.slab.id === slab.id || !boundsOverlap(bounds, entry.bounds, tol)) continue
+    let filtered: NeighborSegment[] | null = null
+    for (let j = 0; j < entry.segments.length; j += 1) {
+      const seg = entry.segments[j]!
+      if (boundsOverlap(bounds, seg.bounds, tol)) {
+        if (!filtered) filtered = []
+        filtered.push(seg)
+        neighborSegments.push(seg)
+      }
+    }
+    if (filtered) {
+      siblingEntries.push({ slab: entry.slab, bounds: entry.bounds, segments: filtered })
+      siblingSlabs.push(entry.slab)
+    }
+  }
   return {
     ...context,
-    walls: wallCandidates.map((candidate) => candidate.wall),
-    siblingSlabs: [...new Set(neighborSegments.map((neighbor) => neighbor.slab))],
+    walls,
+    siblingSlabs,
     wallCandidates,
+    siblingEntries,
     neighborSegments,
-    siblingBreakTolerance: context.siblingBreakTolerance,
+    siblingBreakTolerance: tol,
   }
 }
 
@@ -477,34 +605,88 @@ export function slabPolygonContextChanges(
   for (const slab of before.siblingSlabs) if (!afterSlabs.has(slab)) changedSlabs.add(slab)
   for (const slab of after.siblingSlabs) if (!beforeSlabs.has(slab)) changedSlabs.add(slab)
 
-  const walls = [...before.wallCandidates, ...after.wallCandidates].filter((candidate) =>
-    changedWalls.has(candidate.wall),
-  )
-  const neighbors = [...before.neighborSegments, ...after.neighborSegments].filter((neighbor) =>
-    changedSlabs.has(neighbor.slab),
-  )
-  if (walls.length === 0 && neighbors.length === 0) return () => false
+  const walls: PreparedWallCandidate[] = []
+  if (changedWalls.size > 0) {
+    for (const candidate of before.wallCandidates) {
+      if (changedWalls.has(candidate.wall)) walls.push(candidate)
+    }
+    for (const candidate of after.wallCandidates) {
+      if (changedWalls.has(candidate.wall)) walls.push(candidate)
+    }
+  }
+  const changedEntries: PreparedSiblingEntry[] = []
+  if (changedSlabs.size > 0) {
+    for (const entry of before.siblingEntries) {
+      if (changedSlabs.has(entry.slab)) changedEntries.push(entry)
+    }
+    for (const entry of after.siblingEntries) {
+      if (changedSlabs.has(entry.slab)) changedEntries.push(entry)
+    }
+  }
+  if (walls.length === 0 && changedEntries.length === 0) return () => false
+  const tol = after.siblingBreakTolerance
   return (slab) => {
+    if (slab.polygon.length < 2) return false
     const bounds = polygonBounds(slab.polygon)
-    return (
-      walls.some((candidate) =>
-        boundsOverlap(bounds, candidate.bounds, candidate.halfThickness + WALL_ADOPTION_TOLERANCE),
-      ) ||
-      neighbors.some(
-        (neighbor) =>
-          neighbor.slab.id !== slab.id &&
-          boundsOverlap(bounds, neighbor.bounds, after.siblingBreakTolerance),
-      )
-    )
+    let matchedWalls: PreparedWallCandidate[] | null = null
+    for (let i = 0; i < walls.length; i += 1) {
+      const candidate = walls[i]!
+      if (
+        boundsOverlap(bounds, candidate.bounds, candidate.halfThickness + WALL_ADOPTION_TOLERANCE)
+      ) {
+        if (!matchedWalls) matchedWalls = []
+        matchedWalls.push(candidate)
+      }
+    }
+    let matchedSegments: NeighborSegment[] | null = null
+    for (let i = 0; i < changedEntries.length; i += 1) {
+      const entry = changedEntries[i]!
+      if (entry.slab.id === slab.id || !boundsOverlap(bounds, entry.bounds, tol)) continue
+      for (let j = 0; j < entry.segments.length; j += 1) {
+        const seg = entry.segments[j]!
+        if (boundsOverlap(bounds, seg.bounds, tol)) {
+          if (!matchedSegments) matchedSegments = []
+          matchedSegments.push(seg)
+        }
+      }
+    }
+    if (!matchedWalls && !matchedSegments) return false
+    // A changed wall/neighbor inside a slab's outer bbox can only alter the rendered polygon
+    // if it overlaps at least one edge's adoption/neighbor search band in `computeEdgeSubSpans`.
+    const edges = polygonEdgeBounds(slab.polygon)
+    if (matchedWalls) {
+      for (let i = 0; i < matchedWalls.length; i += 1) {
+        const candidate = matchedWalls[i]!
+        const pad = candidate.halfThickness + WALL_ADOPTION_TOLERANCE
+        for (let e = 0; e < edges.length; e += 1) {
+          if (boundsOverlap(edges[e]!, candidate.bounds, pad)) return true
+        }
+      }
+    }
+    if (matchedSegments) {
+      for (let i = 0; i < matchedSegments.length; i += 1) {
+        const seg = matchedSegments[i]!
+        for (let e = 0; e < edges.length; e += 1) {
+          if (boundsOverlap(edges[e]!, seg.bounds, tol)) return true
+        }
+      }
+    }
+    return false
   }
 }
 
 type PreparedWallCandidate = WallCandidate & { bounds: Bounds }
+type PreparedSiblingEntry = {
+  slab: SlabNode
+  bounds: Bounds
+  segments: NeighborSegment[]
+}
 
 export type PreparedSlabPolygonContext = SlabPolygonContext & {
   wallCache: WeakMap<WallNode, PreparedWallCandidate>
-  neighborCache: WeakMap<SlabNode, NeighborSegment[]>
+  neighborCache: WeakMap<SlabNode, PreparedSiblingEntry>
   wallCandidates: PreparedWallCandidate[]
+  siblingEntries: PreparedSiblingEntry[]
   neighborSegments: NeighborSegment[]
   siblingBreakTolerance: number
 }
@@ -514,7 +696,8 @@ export function prepareSlabPolygonContext(
   previous?: PreparedSlabPolygonContext,
 ): PreparedSlabPolygonContext {
   const wallCache = previous?.wallCache ?? new WeakMap<WallNode, PreparedWallCandidate>()
-  const neighborCache = previous?.neighborCache ?? new WeakMap<SlabNode, NeighborSegment[]>()
+  const neighborCache = previous?.neighborCache ?? new WeakMap<SlabNode, PreparedSiblingEntry>()
+  const siblingEntries: PreparedSiblingEntry[] = []
   const neighborSegments: NeighborSegment[] = []
   for (const sibling of context.siblingSlabs) {
     // A floating deck keeps its drawn polygon, so it can't be a seam
@@ -522,50 +705,72 @@ export function prepareSlabPolygonContext(
     // deck's stays put (asymmetric seam), and the higher/lower band rules
     // only describe room floors meeting under a wall.
     if (isFloatingSlab(sibling)) continue
-    const cached = neighborCache.get(sibling)
-    if (cached) {
-      neighborSegments.push(...cached)
-      continue
-    }
-    const segments: NeighborSegment[] = []
-    const siblingPolygon = sibling.polygon
-    if (siblingPolygon.length < 2) continue
-    const elevation = sibling.elevation ?? DEFAULT_SLAB_ELEVATION
-    const siblingWinding = polygonWindingSign(siblingPolygon)
-    for (let index = 0; index < siblingPolygon.length; index += 1) {
-      const from = siblingPolygon[index]!
-      const to = siblingPolygon[(index + 1) % siblingPolygon.length]!
-      const dx = to[0] - from[0]
-      const dz = to[1] - from[1]
-      const length = Math.hypot(dx, dz)
-      if (length < 1e-9) continue
-      segments.push({
+    let entry = neighborCache.get(sibling)
+    if (!entry) {
+      const siblingPolygon = sibling.polygon
+      if (siblingPolygon.length < 2) continue
+      const segments: NeighborSegment[] = []
+      const elevation = sibling.elevation ?? DEFAULT_SLAB_ELEVATION
+      const siblingWinding = polygonWindingSign(siblingPolygon)
+      for (let index = 0; index < siblingPolygon.length; index += 1) {
+        const from = siblingPolygon[index]!
+        const to = siblingPolygon[(index + 1) % siblingPolygon.length]!
+        const dx = to[0] - from[0]
+        const dz = to[1] - from[1]
+        const length = Math.hypot(dx, dz)
+        if (length < 1e-9) continue
+        segments.push({
+          slab: sibling,
+          bounds: [
+            from[0] < to[0] ? from[0] : to[0],
+            from[1] < to[1] ? from[1] : to[1],
+            from[0] > to[0] ? from[0] : to[0],
+            from[1] > to[1] ? from[1] : to[1],
+          ],
+          segment: [from[0], from[1], to[0], to[1]],
+          elevation,
+          inwardX: (-siblingWinding * dz) / length,
+          inwardZ: (siblingWinding * dx) / length,
+        })
+      }
+      entry = {
         slab: sibling,
-        bounds: polygonBounds([from, to]),
-        segment: [from[0], from[1], to[0], to[1]],
-        elevation,
-        inwardX: (-siblingWinding * dz) / length,
-        inwardZ: (siblingWinding * dx) / length,
-      })
+        bounds: polygonBounds(siblingPolygon),
+        segments,
+      }
+      neighborCache.set(sibling, entry)
     }
-    neighborCache.set(sibling, segments)
-    neighborSegments.push(...segments)
+    if (entry.segments.length === 0) continue
+    siblingEntries.push(entry)
+    for (let i = 0; i < entry.segments.length; i += 1) {
+      neighborSegments.push(entry.segments[i]!)
+    }
   }
 
   const wallCandidates: PreparedWallCandidate[] = context.walls.map((wall) => {
     const cached = wallCache.get(wall)
     if (cached) return cached
     const segments = wallCenterlineSegments(wall)
+    let minX = Number.POSITIVE_INFINITY
+    let minZ = Number.POSITIVE_INFINITY
+    let maxX = Number.NEGATIVE_INFINITY
+    let maxZ = Number.NEGATIVE_INFINITY
+    for (let i = 0; i < segments.length; i += 1) {
+      const [ax, az, bx, bz] = segments[i]!
+      if (ax < minX) minX = ax
+      if (bx < minX) minX = bx
+      if (az < minZ) minZ = az
+      if (bz < minZ) minZ = bz
+      if (ax > maxX) maxX = ax
+      if (bx > maxX) maxX = bx
+      if (az > maxZ) maxZ = az
+      if (bz > maxZ) maxZ = bz
+    }
     const candidate: PreparedWallCandidate = {
       wall,
       segments,
       halfThickness: getWallFaceOffsets(wall).a - getWallBodyCenterOffset(wall),
-      bounds: polygonBounds(
-        segments.flatMap(([ax, az, bx, bz]) => [
-          [ax, az],
-          [bx, bz],
-        ]),
-      ),
+      bounds: [minX, minZ, maxX, maxZ],
     }
     wallCache.set(wall, candidate)
     return candidate
@@ -589,6 +794,7 @@ export function prepareSlabPolygonContext(
     wallCache,
     neighborCache,
     wallCandidates,
+    siblingEntries,
     neighborSegments,
     siblingBreakTolerance,
   }
@@ -612,8 +818,8 @@ function computeEdgeSubSpans(
   // `(dirZ, -dirX)` is `s * L` along the outward normal.
   const s = polygonWindingSign(polygon)
 
-  const { wallCandidates, siblingBreakTolerance } = context
-  const neighborSegments = context.neighborSegments.filter((segment) => segment.slab.id !== slabId)
+  const { wallCandidates, siblingEntries, siblingBreakTolerance } = context
+  const edges = polygonEdgeBounds(polygon)
 
   const subSpans: EdgeSubSpan[][] = []
   for (let index = 0; index < n; index += 1) {
@@ -628,27 +834,46 @@ function computeEdgeSubSpans(
     }
     const dirX = dx / edgeLength
     const dirZ = dz / edgeLength
-    const edgeBounds: Bounds = [
-      Math.min(a[0], b[0]),
-      Math.min(a[1], b[1]),
-      Math.max(a[0], b[0]),
-      Math.max(a[1], b[1]),
-    ]
+    const edgeBounds = edges[index]!
     const inwardX = -s * dirZ
     const inwardZ = s * dirX
 
-    const edgeWallCandidates = wallCandidates.filter((candidate) =>
-      boundsOverlap(
-        edgeBounds,
-        candidate.bounds,
-        candidate.halfThickness + WALL_ADOPTION_TOLERANCE,
-      ),
-    )
-    const edgeNeighborSegments = neighborSegments.filter(
-      (neighbor) =>
-        inwardX * neighbor.inwardX + inwardZ * neighbor.inwardZ < -0.5 &&
-        boundsOverlap(edgeBounds, neighbor.bounds, siblingBreakTolerance),
-    )
+    const edgeWallCandidates: PreparedWallCandidate[] = []
+    for (let i = 0; i < wallCandidates.length; i += 1) {
+      const candidate = wallCandidates[i]!
+      if (
+        boundsOverlap(
+          edgeBounds,
+          candidate.bounds,
+          candidate.halfThickness + WALL_ADOPTION_TOLERANCE,
+        )
+      ) {
+        edgeWallCandidates.push(candidate)
+      }
+    }
+    const edgeNeighborSegments: NeighborSegment[] = []
+    for (let i = 0; i < siblingEntries.length; i += 1) {
+      const entry = siblingEntries[i]!
+      if (
+        entry.slab.id === slabId ||
+        !boundsOverlap(edgeBounds, entry.bounds, siblingBreakTolerance)
+      )
+        continue
+      const segs = entry.segments
+      for (let j = 0; j < segs.length; j += 1) {
+        const neighbor = segs[j]!
+        if (
+          inwardX * neighbor.inwardX + inwardZ * neighbor.inwardZ < -0.5 &&
+          boundsOverlap(edgeBounds, neighbor.bounds, siblingBreakTolerance)
+        ) {
+          edgeNeighborSegments.push(neighbor)
+        }
+      }
+    }
+    if (edgeWallCandidates.length === 0 && edgeNeighborSegments.length === 0) {
+      subSpans.push([{ start: 0, end: edgeLength, offset: 0, key: 'free' }])
+      continue
+    }
 
     const rawBreakpoints: number[] = []
     for (const candidate of edgeWallCandidates) {

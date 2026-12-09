@@ -648,10 +648,6 @@ msgid "app.viewerToolbar.expert"
 msgstr "Expert"
 
 #: apps/editor/components/viewer-toolbar.tsx
-msgid "app.viewerToolbar.exploded"
-msgstr "Exploded"
-
-#: apps/editor/components/viewer-toolbar.tsx
 msgid "app.viewerToolbar.feetInches"
 msgstr "Feet & inches"
 
@@ -694,20 +690,12 @@ msgid "app.viewerToolbar.inside"
 msgstr "Inside"
 
 #: apps/editor/components/viewer-toolbar.tsx
-msgid "app.viewerToolbar.levelsMode"
-msgstr "Levels: {mode}"
-
-#: apps/editor/components/viewer-toolbar.tsx
 msgid "app.viewerToolbar.low"
 msgstr "Low"
 
 #: apps/editor/components/viewer-toolbar.tsx
 msgid "app.viewerToolbar.magneticSnap"
 msgstr "Magnetic snap"
-
-#: apps/editor/components/viewer-toolbar.tsx
-msgid "app.viewerToolbar.manual"
-msgstr "Manual"
 
 #: apps/editor/components/viewer-toolbar.tsx
 msgid "app.viewerToolbar.manualDimensions"
@@ -817,14 +805,6 @@ msgstr "Shared by 2D and 3D"
 #: apps/editor/components/viewer-toolbar.tsx
 msgid "app.viewerToolbar.show"
 msgstr "Show"
-
-#: apps/editor/components/viewer-toolbar.tsx
-msgid "app.viewerToolbar.solo"
-msgstr "Solo"
-
-#: apps/editor/components/viewer-toolbar.tsx
-msgid "app.viewerToolbar.stack"
-msgstr "Stack"
 
 #: apps/editor/components/viewer-toolbar.tsx
 msgid "app.viewerToolbar.stairAnnotations"
@@ -4197,6 +4177,86 @@ msgstr "Weeping"
 msgid "editor.inspector.option.wye.14vupc8"
 msgstr "Wye"
 
+#: packages/editor/src/components/ui/panels/intent-binding-controls.tsx
+msgid "editor.intent.alongAxis"
+msgstr "Along axis"
+
+#: packages/editor/src/lib/intent-plan-move.ts
+msgid "editor.intent.axesCrossingLabel"
+msgstr "Axes {first} · {second}"
+
+#: packages/editor/src/components/ui/panels/intent-binding-controls.tsx
+#: packages/editor/src/lib/intent-plan-move.ts
+msgid "editor.intent.axisLabel"
+msgstr "Axis {label}"
+
+#: packages/editor/src/components/ui/panels/intent-binding-controls.tsx
+msgid "editor.intent.axisOffset"
+msgstr "Axis offset"
+
+#: packages/editor/src/components/ui/panels/intent-binding-controls.tsx
+msgid "editor.intent.baseBinding"
+msgstr "Base binding"
+
+#: packages/editor/src/components/ui/panels/intent-binding-controls.tsx
+msgid "editor.intent.baseOffset"
+msgstr "Base offset"
+
+#: packages/editor/src/components/ui/panels/intent-binding-controls.tsx
+msgid "editor.intent.clampedMax"
+msgstr "Clamped to maximum {value}"
+
+#: packages/editor/src/components/ui/panels/intent-binding-controls.tsx
+msgid "editor.intent.clampedMin"
+msgstr "Clamped to minimum {value}"
+
+#: packages/editor/src/lib/intent-top-handle.ts
+msgid "editor.intent.datumElevation"
+msgstr "{target} floor"
+
+#: packages/editor/src/components/ui/panels/intent-binding-controls.tsx
+msgid "editor.intent.datumMinusOffset"
+msgstr "{datum} - {offset}"
+
+#: packages/editor/src/components/ui/panels/intent-binding-controls.tsx
+msgid "editor.intent.datumPlusOffset"
+msgstr "{datum} + {offset}"
+
+#: packages/editor/src/lib/intent-top-handle.ts
+msgid "editor.intent.datumTop"
+msgstr "{target} top"
+
+#: packages/editor/src/components/ui/panels/intent-binding-controls.tsx
+msgid "editor.intent.height"
+msgstr "Height"
+
+#: packages/editor/src/components/ui/panels/intent-binding-controls.tsx
+msgid "editor.intent.missingDatum"
+msgstr "Missing datum"
+
+#: packages/editor/src/components/ui/panels/intent-binding-controls.tsx
+msgid "editor.intent.planBinding"
+msgstr "Grid binding"
+
+#: packages/editor/src/components/ui/panels/intent-binding-controls.tsx
+msgid "editor.intent.secondAxisOffset"
+msgstr "Second axis offset"
+
+#: packages/editor/src/components/ui/panels/intent-binding-controls.tsx
+msgid "editor.intent.topBinding"
+msgstr "Top binding"
+
+#: packages/editor/src/components/ui/panels/intent-binding-controls.tsx
+msgid "editor.intent.unbind"
+msgstr "Unbind"
+
+#: packages/editor/src/components/editor-2d/floorplan-alignment-guide-layer.tsx
+#: packages/editor/src/components/editor/alignment-3d-guide-layer.tsx
+#: packages/editor/src/lib/intent-plan-move.ts
+#: packages/editor/src/lib/intent-top-handle.ts
+msgid "editor.intent.unbindPreview"
+msgstr "Unbind"
+
 #: packages/editor/src/components/ui/sidebar/panels/site-panel/index.tsx
 #: packages/editor/src/components/ui/sidebar/panels/site-panel/tree-node.tsx
 msgid "editor.layers.collapse"
@@ -5609,6 +5669,10 @@ msgstr "Unlock"
 #: packages/editor/src/components/ui/panels/reference-panel.tsx
 msgid "editor.panels.referencePanel.xyz"
 msgstr "XYZ"
+
+#: packages/editor/src/components/ui/panels/parametric-field-control.tsx
+msgid "editor.panels.resetParameter"
+msgstr "Reset to type value"
 
 #: packages/editor/src/components/ui/panels/room-construction-rows.tsx
 msgid "editor.panels.roomConstructionRows.addMezzanine"
@@ -12699,7 +12763,6 @@ msgstr "{kind} {number}"
 #: packages/nodes/src/ceiling/panel.tsx
 #: packages/nodes/src/roof/panel.tsx
 #: packages/nodes/src/stair/panel.tsx
-#: packages/nodes/src/wall/panel.tsx
 msgid "node.panel.currently"
 msgstr "Currently {value}"
 
@@ -16272,10 +16335,6 @@ msgid "node.wall.panel.custom"
 msgstr "Custom"
 
 #: packages/nodes/src/wall/panel.tsx
-msgid "node.wall.panel.customHeight"
-msgstr "Custom height"
-
-#: packages/nodes/src/wall/panel.tsx
 msgid "node.wall.panel.depth"
 msgstr "Depth"
 
@@ -16311,7 +16370,7 @@ msgstr "Fill to terrain"
 msgid "node.wall.panel.flat"
 msgstr "Flat"
 
-#: packages/nodes/src/wall/panel.tsx
+#: packages/nodes/src/wall/intent.ts
 msgid "node.wall.panel.followsLevel"
 msgstr "Follows level"
 
@@ -16490,10 +16549,6 @@ msgstr "{thickness} · from assembly"
 #: packages/nodes/src/wall/panel.tsx
 msgid "node.wall.panel.thisProject"
 msgstr "This project"
-
-#: packages/nodes/src/wall/panel.tsx
-msgid "node.wall.panel.top"
-msgstr "Top"
 
 #: packages/nodes/src/wall/panel.tsx
 msgid "node.wall.panel.totalThickness"

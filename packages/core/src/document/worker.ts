@@ -59,7 +59,7 @@ export function createDocumentWorkerHandler<I, O>(
   deliver: (result: DocumentWorkerResult<O>, transfer: Transferable[]) => void,
   transfer: (output: O) => Transferable[] = () => [],
 ): (message: DocumentWorkerMessage<I>) => void {
-  const document = new SceneDocument()
+  const document = new SceneDocument(undefined, { replica: true })
   let snapshot: SceneSnapshot | undefined
   let revision: Revision | undefined
   let failure: string | undefined

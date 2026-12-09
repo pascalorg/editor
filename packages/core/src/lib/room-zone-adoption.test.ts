@@ -45,3 +45,65 @@ test('an even split breaks the tie on the canonical face key, not on face order'
   expect(adoptableFace(zoneFaceFits(zone, [left, right]))?.key).toBe('room-left')
   expect(adoptableFace(zoneFaceFits(zone, [right, left]))?.key).toBe('room-left')
 })
+
+test('frozen zone fit cache keys by exact face polygon and clear polygon, not rounded face.key', () => {
+  const deepFreeze = <T>(value: T): T => {
+    if (value && typeof value === 'object') {
+      Object.freeze(value)
+      for (const child of Object.values(value as Record<string, unknown>)) deepFreeze(child)
+    }
+    return value
+  }
+  const zone = deepFreeze({ id: 'zone_frozen', polygon: rectangle(0, 0, 4, 4) })
+  const sharedKey = 'room-0.000,0.000|4.000,0.000|4.000,4.000|0.000,4.000'
+  const sharedClear = { outer: rectangle(0.1, 0.1, 3.8, 3.8), holes: [] }
+  const firstFace = {
+    key: sharedKey,
+    polygon: { outer: rectangle(0, 0, 4, 4), holes: [] },
+    clear: sharedClear,
+  }
+  const shiftedFace = {
+    key: sharedKey,
+    polygon: { outer: rectangle(0, 0, 4.0004, 4), holes: [] },
+    clear: sharedClear,
+  }
+  const firstFit = zoneFaceFits(zone, [firstFace])[0]!
+  const shiftedFrozen = zoneFaceFits(zone, [shiftedFace])[0]!
+  const shiftedUnfrozen = zoneFaceFits({ id: 'zone_frozen', polygon: rectangle(0, 0, 4, 4) }, [
+    shiftedFace,
+  ])[0]!
+  expect(firstFit.iou).toBe(1)
+  expect(shiftedFrozen.iou).toBe(shiftedUnfrozen.iou)
+  expect(shiftedFrozen.iou).toBeLessThan(1)
+
+  // Mutating a faces array between calls must not reuse stale face metadata.
+  const mutableFaces = [firstFace]
+  expect(zoneFaceFits(zone, mutableFaces)[0]!.iou).toBe(1)
+  mutableFaces[0] = shiftedFace
+  expect(zoneFaceFits(zone, mutableFaces)[0]!.iou).toBe(shiftedUnfrozen.iou)
+})
+
+test('a frozen zone whose empty holes list later gains a hole does not reuse its cached fit', () => {
+  const freeze = <T>(value: T): T => {
+    if (value && typeof value === 'object') {
+      for (const child of Object.values(value)) freeze(child)
+      Object.freeze(value)
+    }
+    return value
+  }
+  const face = {
+    key: 'same-rounded-key',
+    polygon: { outer: rectangle(0, 0, 4, 4), holes: [] },
+    clear: { outer: rectangle(0.1, 0.1, 3.8, 3.8), holes: [] },
+  }
+  const holes: Ring[] = []
+  const zone = Object.freeze({
+    id: 'zone_empty_holes',
+    polygon: freeze(rectangle(0, 0, 4, 4)),
+    holes,
+  })
+  expect(zoneFaceFits(zone, [face])[0]!.iou).toBe(1)
+  holes.push(rectangle(1, 1, 2, 2))
+  freeze(holes)
+  expect(zoneFaceFits(zone, [face])[0]!.iou).toBe(0.75)
+})

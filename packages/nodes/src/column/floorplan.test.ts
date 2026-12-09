@@ -2,6 +2,7 @@ import { describe, expect, test } from 'bun:test'
 import {
   ColumnNode,
   type GeometryContext,
+  LevelNode,
   readFloorplanGeometryMetadata,
   StructuralGridNode,
 } from '@pascal-app/core'
@@ -75,14 +76,14 @@ describe('buildColumnFloorplan', () => {
     })
     const vertical = StructuralGridNode.parse({
       id: 'structural-grid_2',
-      parentId: 'level_main',
+      parentId: 'building_main',
       start: [2, 0],
       end: [2, 6],
       label: '2',
     })
     const horizontal = StructuralGridNode.parse({
       id: 'structural-grid_b',
-      parentId: 'level_main',
+      parentId: 'building_main',
       start: [0, 3],
       end: [6, 3],
       label: 'B',
@@ -90,6 +91,7 @@ describe('buildColumnFloorplan', () => {
     const levelData = computeColumnFloorplanLevelData({
       siblings: [column],
       nodes: {
+        level_main: LevelNode.parse({ id: 'level_main', parentId: 'building_main' }),
         [column.id]: column,
         [vertical.id]: vertical,
         [horizontal.id]: horizontal,

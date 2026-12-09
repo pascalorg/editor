@@ -5,6 +5,8 @@ import { materializeNodes } from '../document/history-view'
 import type { SceneDocument } from '../document/scene-document'
 import type { CommitMeta, DocumentCommit, DocumentTx } from '../document/types'
 import { equal } from '../document/values'
+import { supportsIntent } from '../intent/bindings'
+import { authoredHistoryPatch } from '../intent/history'
 import { recordEdits } from '../runtime/record-edits'
 import type { CollectionId } from '../schema/collections'
 import { isElementNode } from '../schema/element-classes'
@@ -589,14 +591,26 @@ export function createDocumentFacade(
         [after, state],
       ] as const)
         for (const id of recordEdits(view.nodes, base.nodes)?.keys() ?? []) ids.add(id as AnyNodeId)
-      const patch = snapshotPatch(before, after, ids)
+      const patch = authoredHistoryPatch(
+        snapshotPatch(before, after, ids),
+        (id) => before.nodes[id],
+        (id) => after.nodes[id],
+      )
       if (patchIsEmpty(patch)) {
         projectedCommit = null
         return null
       }
       projectedBefore = before
       projectedAfter = after
-      projectedCommit = { ...commit, patch, inverse: snapshotPatch(after, before, ids) }
+      projectedCommit = {
+        ...commit,
+        patch,
+        inverse: authoredHistoryPatch(
+          snapshotPatch(after, before, ids),
+          (id) => after.nodes[id],
+          (id) => before.nodes[id],
+        ),
+      }
       const retainedBefore = sceneSnapshotBoundary(before)
       const retainedAfter = sceneSnapshotBoundary(after)
       return { commit: projectedCommit, before: () => retainedBefore, after: () => retainedAfter }
@@ -633,7 +647,8 @@ export function createDocumentFacade(
       if ((commit.kind === 'undo' || commit.kind === 'redo') && hasSceneHistoryDrafts()) {
         const view = document.retainedView()
         const durable = projectSnapshot(view, freshDrafts)
-        const restored = withDraftsRestored(beforeTransaction.nodes, durable.nodes) ?? durable.nodes
+        const restored =
+          withDraftsRestored(beforeTransaction.nodes, durable.nodes, view.nodes) ?? durable.nodes
         writeState(tx, { ...state, ...view } as SceneState, { nodes: restored })
         const restoreIds = new Set([...commit.changedIds, ...(recordEdits(restored)?.keys() ?? [])])
         for (const id of restoreIds) {
@@ -657,31 +672,30 @@ export function createDocumentFacade(
           state.markDirty(id)
         for (const id of commit.changedIds) if (!state.nodes[id]) state.clearDirty(id)
       }
-      if (document.hasElements()) {
-        const seen = new Set<AnyNodeId>()
-        const invalidate = (id: AnyNodeId) => {
-          if (seen.has(id)) return
-          seen.add(id)
-          const previous = beforeTransaction?.nodes[id]
-          if (isElementNode(previous) && previous.hostedBy) invalidate(previous.hostedBy.hostId)
-          const node = document.get(id)
-          if (node?.type === 'element-type') {
-            for (const user of document.byType(id)) invalidate(user.id)
-          } else if (isElementNode(node)) {
-            state.markDirty(id)
-            if (node.hostedBy) invalidate(node.hostedBy.hostId)
-            // Hosted frames may depend on a changed surface or placement of their parent.
-            for (const child of document.byHost(id)) if (isElementNode(child)) invalidate(child.id)
-          }
+      const seen = new Set<AnyNodeId>()
+      const invalidate = (id: AnyNodeId) => {
+        if (seen.has(id)) return
+        seen.add(id)
+        const previous = beforeTransaction?.nodes[id]
+        if (isElementNode(previous) && previous.hostedBy) invalidate(previous.hostedBy.hostId)
+        const node = document.get(id)
+        if (supportsIntent(node)) state.markDirty(id)
+        if (node?.type === 'element-type') {
+          for (const user of document.byType(id)) invalidate(user.id)
+        } else if (isElementNode(node)) {
+          if (node.hostedBy) invalidate(node.hostedBy.hostId)
+          // Hosted frames may depend on a changed surface or placement of their parent.
+          for (const child of document.byHost(id)) if (isElementNode(child)) invalidate(child.id)
         }
-        for (const id of commit.changedIds) invalidate(id)
       }
+      for (const id of commit.changedIds) invalidate(id)
       const notify = () => runWithSceneCommitNodeIds(commit.changedIds, dispatch)
       if (commit.kind !== 'edit') runAsSceneHistoryRestore(notify)
       else notify()
     },
     { replay: true },
   )
+  document.registerIntentSettler(setView)
   document.subscribe((commit: DocumentCommit) => {
     environment.run(() => {
       const before = beforeTransaction

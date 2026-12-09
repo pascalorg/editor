@@ -157,6 +157,7 @@ export {
 } from './hooks/spatial-grid/support-host-patch'
 export { useSpatialQuery } from './hooks/spatial-grid/use-spatial-query'
 export * from './i18n'
+export * from './intent'
 export { createAngleAccumulator } from './lib/angle-accumulator'
 export {
   ARTIFACT_URL_PREFIX,
@@ -576,6 +577,7 @@ export {
   openingInteriorFace,
   resolveOpeningCasingHost,
 } from './lib/opening-casing'
+export { getOpeningCutoutBottomPadding, hasFlatOpeningCutoutBottom } from './lib/opening-cutout'
 export { openingExteriorFace } from './lib/opening-exterior-face'
 export {
   getOpeningFloorDatum,
@@ -803,6 +805,12 @@ export {
   RoomTopologyIndex,
   type TopologyRoom,
 } from './lib/room-topology-index'
+export {
+  type RoomWallInput,
+  roomWallInputs,
+  roomWallStation,
+  usesDocumentRoomGeometry,
+} from './lib/room-wall-inputs'
 export { fractalNoise3, hash3, hashSeed, randomStream, valueNoise3 } from './lib/seeded-noise'
 export { resolveSelectionProxyId, selectionProxyIdFromMetadata } from './lib/selection-proxy'
 export {
@@ -1007,6 +1015,8 @@ export {
   wallFaceScriptRecord,
   wallFaceScriptSkirtingGap,
 } from './lib/wall-face-script'
+export { wallGeometryHeights } from './lib/wall-geometry-heights'
+export { wallThroughCuts } from './lib/wall-through-cuts'
 export * from './lib/window-interaction'
 export { ZONE_COLOR_PALETTE, zoneColorForSeed } from './lib/zone-colors'
 export {
@@ -1060,9 +1070,10 @@ export * from './registry'
 // reachable from server-safe graphs (schema → spatial grid → registry)
 // and must stay free of React imports.
 export { useRegistryVersion } from './registry/use-registry-version'
-export { queryNodes } from './runtime/node-queries'
+export { nodeQueryOrder, queryNodes } from './runtime/node-queries'
 export { changedNodeKeys, editRecord } from './runtime/record-edits'
 export * from './schema'
+export { Binding, PlanBinding, Reference } from './schema/intent'
 export * from './schema/nodes/stair-defaults'
 export * from './services'
 export {
@@ -1410,6 +1421,11 @@ export {
   type StairWinderPoint,
 } from './systems/stair/stair-winder'
 export {
+  clearLevelMiterCache,
+  getCachedLevelMiters,
+  sameMiterInputs,
+} from './systems/wall/level-miter-cache'
+export {
   assemblyLayerSlotKey,
   assemblyThickness,
   BRICK_AIR_SPACE,
@@ -1585,7 +1601,12 @@ export {
 } from './systems/wall/wall-topology'
 export { wallTrimPatch } from './systems/wall/wall-trim'
 export type { SceneGraph } from './utils/clone-scene-graph'
-export { cloneLevelSubtree, cloneSceneGraph, forkSceneGraph } from './utils/clone-scene-graph'
+export {
+  cloneLevelSubtree,
+  cloneSceneGraph,
+  forkSceneGraph,
+  remapElementReferences,
+} from './utils/clone-scene-graph'
 export * from './utils/measurement-format'
 export { computeSceneBoundsXZ, type SceneBoundsXZ } from './utils/scene-bounds'
 export { areSemanticValuesEqual } from './utils/semantic-equal'

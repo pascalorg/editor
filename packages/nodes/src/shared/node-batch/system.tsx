@@ -14,12 +14,16 @@ import {
   createBatchSettleWindow,
   familyForNode,
   getPendingWallRebuildCount,
+  hasActiveLegacyIntentFollowerPreview,
   isIsolationActive,
+  isLegacyIntentFollowerPreviewActive,
   isNodeRevealing,
+  levelVisibilityKey,
   PERF_OVERLAY_ENABLED,
   pendingPerfWork,
   publishPerfBatchStats,
   registerMaterialCacheCleanup,
+  subscribeLegacyIntentFollowerPreview,
   subscribeNodeGeometryRebuilds,
   useViewer,
   xrayActive,
@@ -145,10 +149,7 @@ let knownNodeIds: ReadonlySet<string> | null = null
 const waveDebug = { runs: 0, stale: 0, candidates: 0, joined: 0, nullCandidates: 0 }
 let lastNodeChangeAtMs = 0
 let batchingSuspended = false
-let lastLevelMode: string | undefined
-let lastHideAbove: boolean | undefined
-let lastSelectedLevel: string | null | undefined
-let lastLevelsRevealing: readonly string[] | undefined
+let lastLevelVisibility: string | undefined
 
 type AppearanceInputs = {
   shading: unknown
@@ -205,10 +206,7 @@ export function resetNodeBatchState() {
   knownNodeIds = null
   lastNodeChangeAtMs = 0
   batchingSuspended = false
-  lastLevelMode = undefined
-  lastHideAbove = undefined
-  lastSelectedLevel = undefined
-  lastLevelsRevealing = undefined
+  lastLevelVisibility = undefined
   lastAppearance.shading = undefined
   lastAppearance.textures = undefined
   lastAppearance.colorPreset = undefined
@@ -316,6 +314,20 @@ export function subscribeBatchInteractions(invalidate: () => void): () => void {
     if (state.overrides !== previous.overrides) invalidate()
   })
   const unsubscribePreviews = subscribeSlotPaintPreviews(changed)
+  const unsubscribeFollowerPreviews = subscribeLegacyIntentFollowerPreview((nodeId, active) => {
+    if (active) {
+      changed(nodeId)
+      return
+    }
+    const nodes = useScene.getState().nodes
+    const ids = new Set<string>()
+    if (batchableConfig(nodes[nodeId as AnyNodeId]) || store.has(nodeId)) ids.add(nodeId)
+    addBatchableDescendants(nodeId, nodes, ids)
+    addCompositeAncestors(nodeId, nodes, ids)
+    if (ids.size === 0) return
+    for (const id of ids) staleNodes.add(id)
+    invalidate()
+  })
   const unsubscribeReleases = subscribeBatchReleases(changed)
   const unsubscribeRebuilds = subscribeNodeGeometryRebuilds(changed)
   const unsubscribeMaterials = registerMaterialCacheCleanup(() => {
@@ -328,6 +340,7 @@ export function subscribeBatchInteractions(invalidate: () => void): () => void {
     unsubscribeTransforms()
     unsubscribeOverrides()
     unsubscribePreviews()
+    unsubscribeFollowerPreviews()
     unsubscribeReleases()
     unsubscribeRebuilds()
     unsubscribeMaterials()
@@ -371,7 +384,12 @@ export function runBatchFrame(
           !batchingSuspended &&
           (perfEmptyPending ||
             pendingSurfaceLevels.size > 0 ||
-            [...staleNodes].some((id) => !perfTinted.has(id) && !isSlotPaintPreviewActive(id))),
+            [...staleNodes].some(
+              (id) =>
+                !perfTinted.has(id) &&
+                !isSlotPaintPreviewActive(id) &&
+                !isLegacyIntentFollowerPreviewActive(id),
+            )),
       )
   }
 }
@@ -382,7 +400,8 @@ function batchSettleMs(): number {
   return settleWindow.delay(
     useViewer.getState().inputDragging ||
       useLiveNodeOverrides.getState().overrides.size > 0 ||
-      useLiveTransforms.getState().transforms.size > 0,
+      useLiveTransforms.getState().transforms.size > 0 ||
+      hasActiveLegacyIntentFollowerPreview(),
   )
 }
 
@@ -406,7 +425,15 @@ function runBatchFrameImpl(
       settleMs,
     )
     if (PERF_OVERLAY_ENABLED) perfEmptyPending = emptyPending
-    if (!emptyPending && staleNodes.size === 0 && pendingSurfaceLevels.size === 0)
+    // A commit can precede its worker results. Keep its fast window until those
+    // producers drain too, even if no stale batch member has arrived yet.
+    if (
+      !emptyPending &&
+      staleNodes.size === 0 &&
+      pendingSurfaceLevels.size === 0 &&
+      getPendingWallRebuildCount() === 0 &&
+      useScene.getState().dirtyNodes.size === 0
+    )
       settleWindow.drained()
     if (emptyPending && !wakeRef.current) {
       wakeRef.current = setTimeout(() => {
@@ -489,17 +516,9 @@ function processBatchFrame(
     for (const nodeId of deferredChecks) dirtyCheckNodes.add(nodeId)
   }
 
-  const viewer = useViewer.getState()
-  if (
-    lastLevelMode !== viewer.levelMode ||
-    lastHideAbove !== viewer.hideLevelsAboveSelection ||
-    lastSelectedLevel !== viewer.selection.levelId ||
-    lastLevelsRevealing !== viewer.levelsRevealing
-  ) {
-    lastLevelMode = viewer.levelMode
-    lastHideAbove = viewer.hideLevelsAboveSelection
-    lastSelectedLevel = viewer.selection.levelId
-    lastLevelsRevealing = viewer.levelsRevealing
+  const levelVisibility = levelVisibilityKey(sceneNodes, useViewer.getState())
+  if (lastLevelVisibility !== levelVisibility) {
+    lastLevelVisibility = levelVisibility
     // Shadow-only sources were rejected and dropped from the previous join wave.
     for (const nodeId of nodeIds) if (!store.has(nodeId)) staleNodes.add(nodeId)
     changed = true
@@ -670,7 +689,8 @@ function processBatchFrame(
       ) ||
       overrides.get(nodeId) !== undefined ||
       useLiveTransforms.getState().get(nodeId) !== undefined ||
-      isSlotPaintPreviewActive(nodeId)
+      isSlotPaintPreviewActive(nodeId) ||
+      isLegacyIntentFollowerPreviewActive(nodeId)
     ) {
       deferred.add(nodeId)
       continue

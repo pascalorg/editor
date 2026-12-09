@@ -54,7 +54,13 @@ test('fallback normalisation reports its work before loading the document and re
     })
     expect(firstTask).toBe(false)
     expect(document.snapshot().quarantine).toEqual(quarantine)
-    expect(document.snapshot().familyVersions).toEqual({ element: 3 })
+    expect(document.snapshot().familyVersions).toEqual({
+      element: 5,
+      'element-type': 3,
+      wall: 12,
+      column: 2,
+      'structural-grid': 2,
+    })
   } finally {
     spy.mockRestore()
   }

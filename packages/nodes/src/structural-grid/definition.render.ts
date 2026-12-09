@@ -28,9 +28,14 @@ export const structuralGridRenderDefinition: NodeRenderDefinition<typeof Structu
   capabilities: {
     selectable: { hitVolume: 'bbox' },
     deletable: true,
+    movable: {
+      axes: ['x', 'z'],
+      gridSnap: true,
+    },
     presettable: false,
   },
   dirtyTracking: false,
+  floorplanScope: 'building',
   floorplan: buildStructuralGridFloorplan,
   presentation: {
     label: 'Structural Grid',
@@ -41,6 +46,6 @@ export const structuralGridRenderDefinition: NodeRenderDefinition<typeof Structu
   },
   mcp: {
     description:
-      'A floor-plan structural datum axis defined by two level-local points and a grid identifier.',
+      'A floor-plan structural datum axis defined by two building-local points and a grid identifier.',
   },
 }

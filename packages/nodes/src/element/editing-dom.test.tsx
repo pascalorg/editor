@@ -222,3 +222,25 @@ test('the floor plan draws one footprint per row, selects the row by address and
   )
   expect(span()).toEqual([12.5, 15.5])
 })
+
+test('parameter scopes group fields and an override dot resets by deleting the instance value', async () => {
+  seed()
+  useViewer.getState().setSelectedSubId(null)
+  useScene.getState().updateNode('element-type_rack', {
+    paramSchema: [{ id: 'height', kind: 'number', default: 2, axis: 'y', scope: 'type' }],
+  })
+  useScene.getState().updateNode(SET, { params: { height: 4 } })
+  clearSceneHistory()
+  await act(async () => root.render(<ParametricInspector />))
+  expect(container.textContent).toContain('Type parameters')
+  expect(container.textContent).toContain('Instance parameters')
+  const reset = container.querySelector<HTMLButtonElement>(
+    'button[aria-label="Reset to type value"]',
+  )
+  expect(reset).not.toBeNull()
+  await act(async () => reset!.click())
+  expect(element().params).not.toHaveProperty('height')
+  expect(container.querySelector('button[aria-label="Reset to type value"]')).toBeNull()
+  await act(async () => useScene.temporal.getState().undo())
+  expect(element().params.height).toBe(4)
+})

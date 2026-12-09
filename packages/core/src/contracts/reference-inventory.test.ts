@@ -460,14 +460,26 @@ const SEEDS: Record<string, (target: string) => Loose> = {
 const ID_PREFIX: Record<string, string> = { 'roof-segment': 'rseg', 'lean-to-extension': 'leanto' }
 const idFor = (kind: string, name: string) => `${ID_PREFIX[kind] ?? kind}_${name}`
 
-type Scenario = { nodes: Record<string, Loose>; levelId: string; ownerId: string; targetId: string }
+type Scenario = {
+  nodes: Record<string, Loose>
+  buildingId: string
+  levelId: string
+  ownerId: string
+  targetId: string
+}
 
 function scenario(kind: string, row: ExistingReference): Scenario {
+  const building = {
+    id: 'building_context',
+    type: 'building',
+    parentId: null,
+    children: ['level_l'],
+  }
   const level = {
     id: 'level_l',
     type: 'level',
     name: 'level',
-    parentId: null,
+    parentId: building.id,
     children: [] as string[],
   }
   const owner: Loose = { id: idFor(kind, 'owner'), type: kind, name: 'owner', parentId: level.id }
@@ -494,9 +506,15 @@ function scenario(kind: string, row: ExistingReference): Scenario {
     const seed = SEEDS[`${row.kind}:${row.path}`]
     if (seed) Object.assign(owner, seed(targetId))
     else setAt(owner, row.path, targetId)
+    if (row.path === 'base.target') {
+      owner.parentId = owner.containedIn = targetId
+      target.children = [ownerId]
+      level.children = [targetId]
+    }
   }
   return {
-    nodes: { [level.id]: level, [ownerId]: owner, [targetId]: target },
+    nodes: { [building.id]: building, [level.id]: level, [ownerId]: owner, [targetId]: target },
+    buildingId: building.id,
     levelId: level.id,
     ownerId,
     targetId,
@@ -516,18 +534,20 @@ const byName = (nodes: Iterable<unknown>, name: string) =>
   [...nodes].find((node) => (node as Loose).name === name) as Loose
 
 function observeClones(kind: string, row: ExistingReference): Record<string, Outcome> {
-  const { nodes, levelId, ownerId, targetId } = scenario(kind, row)
+  const { nodes, buildingId, levelId, ownerId, targetId } = scenario(kind, row)
   const graph = cloneSceneGraph({
     nodes: nodes as unknown as Record<AnyNodeId, AnyNode>,
-    rootNodeIds: [levelId as AnyNodeId],
+    rootNodeIds: [buildingId as AnyNodeId],
   })
   const level = cloneLevelSubtree(
     nodes as unknown as Record<AnyNodeId, AnyNode>,
     levelId as AnyNodeId,
   )
-  const into = cloneNodesInto(Object.values(nodes) as unknown as AnyNode[], {
-    rootId: levelId as AnyNodeId,
-  })
+  const into = cloneNodesInto(
+    Object.values(nodes).filter((node) => node.id !== buildingId) as unknown as AnyNode[],
+    { rootId: levelId as AnyNodeId },
+    (id) => nodes[id] as AnyNode | undefined,
+  )
   const read = (all: Iterable<unknown>) =>
     outcome(getAt(byName(all, 'owner'), row.path), targetId, byName(all, 'target').id as string)
   void ownerId

@@ -27,6 +27,12 @@ interface SliderControlProps {
    * read within ±180° whose stored turn is kept): typing, dragging and stepping use the value.
    */
   readout?: (displayValue: number) => number
+  /** Optional inline/row chip (e.g. an intent datum chip with menu and Unbind). */
+  chip?: React.ReactNode
+  /** Inline accessible status shown when a typed or dragged value hits a physical limit. */
+  clampMessage?: string | null
+  /** Fired whenever an edited value is clamped to `min` or `max` (or `null` when unclamped). */
+  onClamp?: (info: { requested: number; clamped: number; limit: 'min' | 'max' } | null) => void
 }
 
 export function parseSliderBareValue(text: string, locale: string): number | null {
@@ -78,6 +84,9 @@ export function SliderControl({
   restoreOnCommit = true,
   mixed = false,
   readout,
+  chip,
+  clampMessage,
+  onClamp,
 }: SliderControlProps) {
   const i18n = usePascalI18n()
   const locale = useLocale()
@@ -124,18 +133,30 @@ export function SliderControl({
   valueRef.current = shown
 
   const clamp = useCallback((val: number) => Math.min(Math.max(val, min), max), [min, max])
+  const clampWithReport = useCallback(
+    (val: number) => {
+      const clamped = clamp(val)
+      if (onClamp) {
+        if (val < min - 1e-9) onClamp({ requested: val, clamped, limit: 'min' })
+        else if (val > max + 1e-9) onClamp({ requested: val, clamped, limit: 'max' })
+        else onClamp(null)
+      }
+      return clamped
+    },
+    [clamp, min, max, onClamp],
+  )
   // Apply a signed display-unit delta to a stored value, rounding in the
   // display unit and clamping in the stored unit.
   const applyDisplayDelta = useCallback(
     (storedValue: number, displayDelta: number, displayStep: number) =>
-      clamp(
+      clampWithReport(
         toStored(
           Number.parseFloat(
             (toDisplay(storedValue) + displayDelta).toFixed(stepPrecision(displayStep)),
           ),
         ),
       ),
-    [clamp, toDisplay, toStored],
+    [clampWithReport, toDisplay, toStored],
   )
 
   useEffect(() => {
@@ -295,7 +316,7 @@ export function SliderControl({
     setInputValue(formatDisplay(toDisplay(value)))
   }, [value, toDisplay, formatDisplay])
 
-  const parseInputValue = useCallback(
+  const parseRawInputValue = useCallback(
     (text: string) => {
       const spec = lingoUnitSpec(unit)
       const parsed = spec
@@ -309,10 +330,18 @@ export function SliderControl({
       // A bare number is in the display unit, so it rounds there. A measurement typed with its
       // own unit is kept exactly: rounding it in the display unit would move it (`1 m` read as
       // `3.28 ft` stores 0.999744 m).
-      if (bare !== null) return clamp(toStored(Number.parseFloat(bare.toFixed(precision))))
-      return parsed === null ? null : clamp(parsed)
+      if (bare !== null) return toStored(Number.parseFloat(bare.toFixed(precision)))
+      return parsed
     },
-    [unit, parseUnit, locale, isImperial, toStored, clamp, precision],
+    [unit, parseUnit, locale, isImperial, toStored, precision],
+  )
+
+  const parseInputValue = useCallback(
+    (text: string) => {
+      const raw = parseRawInputValue(text)
+      return raw === null ? null : clamp(raw)
+    },
+    [parseRawInputValue, clamp],
   )
 
   const submitValue = useCallback(() => {
@@ -324,16 +353,27 @@ export function SliderControl({
       setIsEditing(false)
       return
     }
-    const nextValue = parseInputValue(inputValue)
-    if (nextValue === null) {
+    const rawValue = parseRawInputValue(inputValue)
+    if (rawValue === null) {
       onCancel?.()
       setInputValue(formatDisplay(toDisplay(value)))
     } else {
+      const nextValue = clampWithReport(rawValue)
       onChange(nextValue)
       onCommit?.(nextValue)
     }
     setIsEditing(false)
-  }, [inputValue, parseInputValue, onCancel, onChange, onCommit, toDisplay, value, formatDisplay])
+  }, [
+    inputValue,
+    parseRawInputValue,
+    clampWithReport,
+    onCancel,
+    onChange,
+    onCommit,
+    toDisplay,
+    value,
+    formatDisplay,
+  ])
 
   const spec = lingoUnitSpec(unit)
   const hint =
@@ -383,7 +423,7 @@ export function SliderControl({
 
   const displayValue = toDisplay(shown)
 
-  return (
+  const row = (
     <div
       className={cn(
         'group flex h-7 w-full select-none items-center rounded-lg px-2 transition-colors',
@@ -484,6 +524,19 @@ export function SliderControl({
           </button>
         )}
       </div>
+    </div>
+  )
+
+  if (!(chip || clampMessage)) return row
+  return (
+    <div className="flex flex-col gap-1" data-slider-row>
+      {row}
+      {chip ? <div className="flex items-center px-2">{chip}</div> : null}
+      {clampMessage ? (
+        <p className="px-2 text-[11px] text-amber-600 dark:text-amber-400" role="status">
+          {clampMessage}
+        </p>
+      ) : null}
     </div>
   )
 }

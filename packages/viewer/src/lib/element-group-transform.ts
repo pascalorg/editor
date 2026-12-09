@@ -10,7 +10,7 @@ import { type Group, Matrix4 } from 'three'
 
 /** Shared by React commits and geometry rebuilds; never reads rendered ancestor matrices. */
 export function applyElementGroupTransform(group: Group, id: AnyNodeId) {
-  const nodes = useScene.document.view().nodes
+  const nodes = useScene.document.retainedView().nodes
   const reader = {
     get: (nodeId: AnyNodeId) => {
       const stored = nodes[nodeId]

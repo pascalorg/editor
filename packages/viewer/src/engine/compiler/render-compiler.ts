@@ -6,6 +6,7 @@ import {
   BufferAttribute,
   BufferGeometry,
   type Camera,
+  Color,
   Frustum,
   Group,
   InstancedMesh,
@@ -21,6 +22,7 @@ import {
   Vector3,
 } from 'three'
 import { acceleratedRaycast, MeshBVH } from 'three-mesh-bvh'
+import { markHighlight, tintEmissive } from '../../lib/editor-highlight'
 import { BATCHED_LAYER, SCENE_LAYER } from '../../lib/layers'
 import { materialCastsShadow, opaqueShadowState } from '../../lib/material-shadow'
 import { yieldTask } from '../../lib/yield-task'
@@ -109,11 +111,14 @@ export class RenderCompiler {
   }
 
   private readonly storeyNodes = new Map<string, Set<string>>()
+  private readonly nodeStoreys = new Map<string, Set<string>>()
   readonly standIns = new Map<string, CompilerStandIn>()
   private readonly nodeVisibility = new Map<string, { visible?: boolean; mask?: number }>()
   private readonly storeyVisibility = new Map<string, { visible?: boolean; mask?: number }>()
   private readonly shadowMaterials = new Map<string, string | null>()
   private readonly overrides = new Map<string, Material>()
+  private readonly tints = new Map<string, { color: number; amount: number }>()
+  private readonly tintMaterials = new WeakMap<Material, Map<string, Material>>()
   readonly islandNodes = new Set<string>()
   readonly emptyNodes = new Set<string>()
   private ownershipVersion = 0
@@ -245,6 +250,7 @@ export class RenderCompiler {
     if (!storey) {
       storey = new Group()
       storey.name = `compiled-storey:${entry.storeyId}`
+      storey.visible = this.storeyVisibility.get(entry.storeyId)?.visible !== false
       this.storeys.set(entry.storeyId, storey)
       this.root.add(storey)
     }
@@ -674,7 +680,10 @@ export class RenderCompiler {
     }
     this.stats.rebuiltPages = replacements.size
     this.pruneCells()
-    for (const id of affectedNodes) this.syncStandIn(id)
+    for (const id of affectedNodes) {
+      this.syncNodeStoreys(id)
+      this.syncStandIn(id)
+    }
     for (const page of replacements.values()) {
       page.mesh.layers.mask =
         this.storeyVisibility.get(page.entries.values().next().value!.storeyId)?.mask ??
@@ -685,6 +694,7 @@ export class RenderCompiler {
       if (!this.identity.slots.has(key)) this.previews.delete(key)
     for (const key of this.overrides.keys())
       if (!this.identity.slots.has(key)) this.overrides.delete(key)
+    for (const key of this.tints.keys()) if (!this.identity.slots.has(key)) this.tints.delete(key)
     this.collectShapes()
     trackCompiledGeometry(this, this.standIns.size > 0)
     return true
@@ -761,6 +771,57 @@ export class RenderCompiler {
     }
   }
 
+  /**
+   * Tints compiled instances by semantic address or node id without materializing
+   * any `CompilerStandIn` proxy or rebuilding pages. Layered independently over
+   * `setOverride` so clearing a transient tint restores the underlying material.
+   */
+  setTint(address: string, tint: { color: number; amount?: number } | null): void {
+    const keys = this.identity.addresses.get(address) ?? this.identity.nodes.get(address)
+    if (!keys) return
+    for (const key of keys) {
+      if (tint) {
+        const next = { color: tint.color, amount: tint.amount ?? 0.35 }
+        const current = this.tints.get(key)
+        if (current && current.color === next.color && current.amount === next.amount) continue
+        this.tints.set(key, next)
+      } else {
+        if (!this.tints.has(key)) continue
+        this.tints.delete(key)
+      }
+      this.refreshSlot(key)
+    }
+  }
+
+  hasTint(address: string): boolean {
+    const keys = this.identity.addresses.get(address) ?? this.identity.nodes.get(address)
+    if (!keys) return false
+    for (const key of keys) if (this.tints.has(key)) return true
+    return false
+  }
+
+  private tintedMaterial(base: Material, tint: { color: number; amount: number }): Material {
+    let byKey = this.tintMaterials.get(base)
+    if (!byKey) {
+      byKey = new Map()
+      this.tintMaterials.set(base, byKey)
+    }
+    const cacheKey = `${tint.color}:${tint.amount}`
+    let cached = byKey.get(cacheKey)
+    if (!cached) {
+      cached = markHighlight(base.clone(), base)
+      tintEmissive(cached, new Color(tint.color), tint.amount)
+      byKey.set(cacheKey, cached)
+    }
+    return cached
+  }
+
+  private resolveSlotMaterial(key: string, baseMaterial: Material): Material {
+    const base = this.overrides.get(key) ?? baseMaterial
+    const tint = this.tints.get(key)
+    return tint ? this.tintedMaterial(base, tint) : base
+  }
+
   private setSlotOverride(key: string, material: Material | null): void {
     const slot = this.identity.slots.get(key)
     if (!slot) return
@@ -814,7 +875,7 @@ export class RenderCompiler {
     const { primitive: entry } = slot
     const page = this.pages.get(slot.pageId)!
     const pose = this.previews.get(key) ?? entry.matrix
-    const material = this.overrides.get(key) ?? entry.material
+    const material = this.resolveSlotMaterial(key, entry.material)
     const mask = this.mask(entry)
     const visible =
       entry.part.visible !== false && this.nodeVisibility.get(entry.nodeId)?.visible !== false
@@ -889,43 +950,58 @@ export class RenderCompiler {
     if (slot.proxy) this.proxy(slot)
   }
 
+  private syncNodeStoreys(id: string): void {
+    const keys = this.identity.nodes.get(id)
+    if (!keys?.size) return
+    const first = this.identity.slots.get(keys.values().next().value!)!.primitive
+    const baseStoreyId = first.baseStoreyId ?? first.storeyId
+    const storeys = new Set([
+      baseStoreyId,
+      ...(first.baseStoreyId
+        ? [...keys].map((key) => this.identity.slots.get(key)!.primitive.storeyId)
+        : []),
+    ])
+    for (const storey of this.nodeStoreys.get(id) ?? [])
+      if (!storeys.has(storey)) this.storeyNodes.get(storey)?.delete(id)
+    for (const storey of storeys) {
+      let members = this.storeyNodes.get(storey)
+      if (!members) {
+        members = new Set()
+        this.storeyNodes.set(storey, members)
+      }
+      members.add(id)
+    }
+    this.nodeStoreys.set(id, storeys)
+  }
+
   syncStandIn(id: string, refreshChildren = true): void {
     const keys = this.identity.nodes.get(id)
     let standIn = this.standIns.get(id)
     if (!keys?.size) {
-      if (standIn) this.storeyNodes.get(standIn.userData.storeyId)?.delete(id)
+      for (const storey of this.nodeStoreys.get(id) ?? []) this.storeyNodes.get(storey)?.delete(id)
+      this.nodeStoreys.delete(id)
       standIn?.release()
       this.standIns.delete(id)
       this.nodeVisibility.delete(id)
       return
     }
     const slot = this.identity.slots.get(keys.values().next().value!)!
+    const baseStoreyId = slot.primitive.baseStoreyId ?? slot.primitive.storeyId
     if (!standIn) {
       standIn = new CompilerStandIn(this, id, slot.primitive.nodeType ?? id.split('_')[0]!)
       this.standIns.set(id, standIn)
       this.root.add(standIn)
     }
-    if (standIn.userData.storeyId !== slot.primitive.storeyId) {
-      this.storeyNodes.get(standIn.userData.storeyId)?.delete(id)
-      standIn.userData.storeyId = slot.primitive.storeyId
-      let members = this.storeyNodes.get(slot.primitive.storeyId)
-      if (!members) {
-        members = new Set()
-        this.storeyNodes.set(slot.primitive.storeyId, members)
-      }
-      members.add(id)
-    }
+    standIn.userData.storeyId = baseStoreyId
     const frame = slot.primitive.frame ?? slot.primitive.matrix
     const delta = this.previews.get(slot.primitive.key)
     standIn.matrix.copy(frame)
     if (delta)
       standIn.matrix.premultiply(delta.clone().multiply(slot.primitive.matrix.clone().invert()))
-    const storey = this.storeys.get(slot.primitive.storeyId)
+    const storey = this.storeys.get(baseStoreyId)
     if (storey) standIn.matrix.premultiply(storey.matrix)
     standIn.visible =
-      slot.primitive.nodeVisible !== false &&
-      this.nodeVisibility.get(id)?.visible !== false &&
-      this.storeyVisibility.get(slot.primitive.storeyId)?.visible !== false
+      slot.primitive.nodeVisible !== false && this.nodeVisibility.get(id)?.visible !== false
     standIn.matrixWorldNeedsUpdate = true
     Object3D.prototype.updateWorldMatrix.call(standIn, true, false)
     standIn.userData.parentId = slot.primitive.parentId
@@ -1016,6 +1092,7 @@ export class RenderCompiler {
         ...primitive.part.metadata,
         nodeId: primitive.nodeId,
         subId: primitive.address,
+        storeyId: primitive.storeyId,
         partId: primitive.part.partId,
         slotId: Object.hasOwn(primitive.part.metadata ?? {}, 'slotId')
           ? primitive.part.metadata!.slotId
@@ -1059,6 +1136,7 @@ export class RenderCompiler {
     proxy.userData.slotId = Object.hasOwn(primitive.part.metadata ?? {}, 'slotId')
       ? primitive.part.metadata!.slotId
       : primitive.part.materialSlot
+    proxy.userData.storeyId = primitive.storeyId
     proxy.userData.partId = primitive.part.partId
     proxy.userData.pickRanges = primitive.part.pickRanges
     const group = this.pages.get(slot.pageId)!.cell.group
@@ -1077,7 +1155,8 @@ export class RenderCompiler {
     } else proxy.matrix.copy(proxy.matrixWorld)
     proxy.visible =
       primitive.part.visible !== false &&
-      this.nodeVisibility.get(primitive.nodeId)?.visible !== false
+      this.nodeVisibility.get(primitive.nodeId)?.visible !== false &&
+      this.storeyVisibility.get(primitive.storeyId)?.visible !== false
     return proxy
   }
 
@@ -1186,9 +1265,11 @@ export class RenderCompiler {
     for (const standIn of this.standIns.values()) standIn.release()
     this.standIns.clear()
     this.storeyNodes.clear()
+    this.nodeStoreys.clear()
     this.nodeVisibility.clear()
     this.storeyVisibility.clear()
     this.overrides.clear()
+    this.tints.clear()
     this.shadowMaterials.clear()
     this.islandNodes.clear()
     this.emptyNodes.clear()

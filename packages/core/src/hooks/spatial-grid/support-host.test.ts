@@ -533,6 +533,51 @@ describe('persisted support hosts (walls, via the manager)', () => {
     })
   })
 
+  test('moving a wall preserves its pinned host even when no competing slabs remain', () => {
+    const slab = makeSlab('slab_pinned', SQUARE, 0.2)
+    const wall = WallNode.parse({
+      id: 'wall_pinned',
+      parentId: LEVEL_ID,
+      start: [-0.5, 0],
+      end: [0.5, 0],
+      supportSlabId: slab.id,
+    })
+    const nodes = nodesFor(makeLevel([slab.id, wall.id]), slab, wall)
+    useScene.setState({ nodes })
+    addSlab(slab)
+    expect(resolveMovedWallSupportSlabPatch(wall, nodes)).toEqual({ supportSlabId: slab.id })
+  })
+
+  test('moving off a pinned slab elects the highest remaining overlapping host', () => {
+    const broad: Array<[number, number]> = [
+      [-4, -4],
+      [4, -4],
+      [4, 4],
+      [-4, 4],
+    ]
+    const slabs = [
+      makeSlab('slab_pinned', SQUARE, 0.2),
+      makeSlab('slab_middle', broad, 0.4),
+      makeSlab('slab_high', broad, 0.8),
+    ]
+    const wall = WallNode.parse({
+      id: 'wall_pinned',
+      parentId: LEVEL_ID,
+      start: [-0.5, 0],
+      end: [0.5, 0],
+      supportSlabId: slabs[0]!.id,
+    })
+    const nodes = nodesFor(makeLevel([...slabs.map((slab) => slab.id), wall.id]), ...slabs, wall)
+    useScene.setState({ nodes })
+    for (const slab of slabs) addSlab(slab)
+    expect(resolveMovedWallSupportSlabPatch(wall, nodes)).toEqual({ supportSlabId: slabs[0]!.id })
+    expect(
+      resolveMovedWallSupportSlabPatch({ ...wall, start: [2, 0], end: [3, 0] }, nodes),
+    ).toEqual({
+      supportSlabId: 'slab_high',
+    })
+  })
+
   test('resolveWallSupportSlabPatch persists the winner over two elevations', () => {
     const low = makeSlab(
       'slab_low',

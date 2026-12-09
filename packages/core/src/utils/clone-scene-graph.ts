@@ -1,5 +1,6 @@
 import { GROUND_SUPPORT_ID } from '../hooks/spatial-grid/floor-placed-elevation'
 import type { SceneVersionFields } from '../ingress/normalize-scene'
+import { bindingEntries } from '../intent/bindings'
 import { floorFootprintCreatorId, mintFloorFootprintKey } from '../lib/floor-footprint-key'
 import { keyedFloorPlateId } from '../lib/floor-plate-id'
 import {
@@ -75,9 +76,11 @@ function remapNodeIdStrings(value: unknown, ids: Map<string, string>): unknown {
 // or the first load re-sorts them and the clone saves a change.
 const SORTED_ID_LISTS = ['boundaryWallIds', 'boundarySeparatorIds', 'zoneIds', 'openingIds']
 
-/** Remap declared element links only; external shared types and owner-local keys survive. */
+/** Remap authored links; external shared types and owner-local keys survive. */
 export function remapElementReferences(node: AnyNode, ids: ReadonlyMap<string, string>): void {
   const remap = <T extends string>(id: T): T => (ids.get(id) ?? id) as T
+  for (const { binding } of bindingEntries(node)) binding.target = remap(binding.target)
+  if ('showOnLevels' in node && node.showOnLevels) node.showOnLevels = node.showOnLevels.map(remap)
   if (isElementNode(node)) {
     if (node.typeId) node.typeId = remap(node.typeId)
     if (node.containedIn) node.containedIn = remap(node.containedIn)

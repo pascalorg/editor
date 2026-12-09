@@ -22,6 +22,11 @@ import {
   vec3,
 } from 'three/tsl'
 import { DataTexture as DataTextureClass, NodeMaterial, TextureNode } from 'three/webgpu'
+import {
+  type ProjectionCameraLike,
+  withJitterSafeFrustum,
+  writeUnjitteredProjection,
+} from './camera-projection'
 import { SCENE_LAYER } from './layers'
 
 /**
@@ -56,6 +61,7 @@ type Builder = {
 
 /** A texture node whose texture is read from the object being built or drawn. */
 class ObjectTextureNode extends TextureNode {
+  readonly isPascalObjectTextureNode = true
   resolve: ResolveAny = () => null
   constructor(...args: ConstructorParameters<typeof TextureNode>) {
     super(...args)
@@ -150,7 +156,7 @@ const sharedBatch = (Fn as N)(([batchMesh]: [BatchInternals], builder: Builder) 
   const bm = (mat3 as N)(matrix)
   positionLocal.assign(matrix.mul(positionLocal))
   if (builder.needsPreviousData()) {
-    OnAfterObjectUpdate(({ object }) => {
+    const syncPrev = OnAfterObjectUpdate(({ object }) => {
       const mesh = object as BatchInternals
       const previous = previousMatrices(mesh)
       const current = mesh._matricesTexture
@@ -159,6 +165,8 @@ const sharedBatch = (Fn as N)(([batchMesh]: [BatchInternals], builder: Builder) 
         previous.version = current.version
       }
     })
+    ;(syncPrev as unknown as { isPascalBatchPrevMatrices?: boolean }).isPascalBatchPrevMatrices =
+      true
     const previous = batchingMatrix(objectTexture(previousMatrices), indirectId)
     positionPrevious.assign(previous.mul(positionPrevious).xyz)
   }
@@ -168,7 +176,7 @@ const sharedBatch = (Fn as N)(([batchMesh]: [BatchInternals], builder: Builder) 
   normalLocal.assign(bm.mul(transformed).xyz)
   if (builder.hasGeometryAttribute('tangent')) (tangentLocal as N).mulAssign(bm)
   const drawFormat = builder.renderer.backend.isWebGPUBackend === true ? 'merged' : 'multiDraw'
-  OnObjectUpdate(({ object, camera, material }) => {
+  const syncDraw = OnObjectUpdate(({ object, camera, material }) => {
     updateDrawParameters(
       object as BatchInternals,
       camera as DrawCamera,
@@ -176,11 +184,17 @@ const sharedBatch = (Fn as N)(([batchMesh]: [BatchInternals], builder: Builder) 
       drawFormat,
     )
   })
+  ;(syncDraw as unknown as { isPascalBatchDrawUpdate?: boolean }).isPascalBatchDrawUpdate = true
+  ;(syncDraw as unknown as { pascalBatchDrawFormat?: string }).pascalBatchDrawFormat = drawFormat
 }, 'void')
 
-type DrawCamera = {
+/** Opaque repeated geometry stays consecutive, so WebGPU emits one instanced draw per shape. */
+export function sortBatchByGeometryThenDepth(list: { start: number; z: number }[]): void {
+  list.sort((a, b) => a.start - b.start || a.z - b.z)
+}
+
+type DrawCamera = ProjectionCameraLike & {
   isArrayCamera?: boolean
-  projectionMatrix: { elements: ArrayLike<number> }
   matrixWorld: { elements: ArrayLike<number> }
   coordinateSystem?: number
   reversedDepth?: boolean
@@ -211,51 +225,25 @@ type DrawEntry = {
   second: Int32Array
   third: Int32Array
 }
-const KEY = 16 * 3 + 8
+const KEY = 16 * 3 + 12
 const drawEntries = new WeakMap<object, WeakMap<object, DrawEntry>>()
+const appliedEntries = new WeakMap<object, DrawEntry>()
 const drawVersions = new WeakMap<object, number>()
 const trackedDraws = new WeakSet<object>()
 const keyScratch = new Float64Array(KEY)
 
-/**
- * three's `_updateDrawParameters` frustum-culls and depth-sorts every instance of every batched
- * mesh for every pass of every frame, then rewrites the mesh's one indirect texture: tens of
- * milliseconds a frame for the pages of a 50k-element scene, all to repeat the last result while
- * neither the camera nor the page changed. Each camera keeps the list it last got here, keyed on
- * every input three reads (camera, mesh and instance matrices, instance and geometry layout,
- * material sort mode and draw format); an unchanged key restores that list instead.
- */
-export function updateDrawParameters(
-  mesh: BatchInternals,
+function buildDrawKey(
+  m: DrawState,
   camera: DrawCamera,
   material: DrawMaterial,
   drawFormat: string,
-): void {
-  const m = mesh as DrawState
-  const geometry = mesh.geometry
-  // Non-shared shaders and bypass cameras call this same method directly. Observe them too,
-  // before three clears its one-pass visibility flag.
-  if (!trackedDraws.has(m)) {
-    trackedDraws.add(m)
-    const update = m._updateDrawParameters
-    m._updateDrawParameters = function (...args) {
-      if (m._visibilityChanged) drawVersions.set(m, (drawVersions.get(m) ?? 0) + 1)
-      update.apply(this, args)
-    }
-  }
-  if (
-    camera.isArrayCamera ||
-    m.customSort !== null ||
-    (!m.perObjectFrustumCulled && !m.sortObjects)
-  ) {
-    m._updateDrawParameters(camera, geometry, material, drawFormat)
-    return
-  }
+  key: Float64Array,
+): boolean {
+  const geometry = m.geometry
   // Instance and geometry layout changes raise `_visibilityChanged`, which three clears after
   // one pass: a version kept here outlives it for every other camera.
   const version = (drawVersions.get(m) ?? 0) + (m._visibilityChanged ? 1 : 0)
-  const key = keyScratch
-  key.set(camera.projectionMatrix.elements, 0)
+  const jittered = writeUnjitteredProjection(camera, key, 0)
   key.set(camera.matrixWorld.elements, 16)
   key.set(m.matrixWorld.elements, 32)
   key[48] = version
@@ -267,12 +255,91 @@ export function updateDrawParameters(
     (m.sortObjects ? 4 : 0) |
     (m.perObjectFrustumCulled ? 8 : 0) |
     (drawFormat === 'merged' ? 16 : 0) |
-    (camera.reversedDepth ? 32 : 0)
+    (camera.reversedDepth ? 32 : 0) |
+    (m.customSort === sortBatchByGeometryThenDepth ? 64 : 0) |
+    (jittered ? 128 : 0)
   key[52] = camera.coordinateSystem ?? 0
   key[53] = geometry.attributes.position?.count ?? 0
   key[54] = m._multiDrawCounts.length
   const indirect = m._indirectTexture.image.data as Uint32Array
   key[55] = indirect.length
+  // Viewport dimensions determine the 1 px jitter-safe frustum pad; resizing proportionally
+  // keeps the unjittered projection identical while changing how much world space 1 px spans.
+  key[56] = jittered ? camera.view!.fullWidth : 0
+  key[57] = jittered ? camera.view!.fullHeight : 0
+  key[58] = m._matricesTexture.id
+  key[59] = m._indirectTexture.id
+  return jittered
+}
+
+/**
+ * True when `mesh`'s resident draw buffers and indirect texture already match
+ * what `updateDrawParameters` would produce for `(camera, material, drawFormat)`.
+ */
+export function isBatchDrawParametersCurrent(
+  mesh: BatchInternals,
+  camera: DrawCamera,
+  material: DrawMaterial,
+  drawFormat: string,
+): boolean {
+  const m = mesh as DrawState
+  if (
+    m._visibilityChanged ||
+    camera.isArrayCamera ||
+    (m.customSort !== null && m.customSort !== sortBatchByGeometryThenDepth)
+  ) {
+    return false
+  }
+  if (!m.perObjectFrustumCulled && !m.sortObjects) return true
+  const entry = drawEntries.get(m)?.get(camera)
+  if (!entry || appliedEntries.get(m) !== entry) return false
+  buildDrawKey(m, camera, material, drawFormat, keyScratch)
+  return sameKey(entry.key, keyScratch)
+}
+
+/**
+ * three's `_updateDrawParameters` frustum-culls and depth-sorts every instance of every batched
+ * mesh for every pass of every frame, then rewrites the mesh's one indirect texture: tens of
+ * milliseconds a frame for the pages of a 50k-element scene, all to repeat the last result while
+ * neither the camera nor the page changed. Each camera keeps the list it last got here, keyed on
+ * every input three reads (unjittered camera, mesh and instance matrices, instance and geometry
+ * layout, material sort mode and draw format); an unchanged key restores that list instead, and
+ * skips copying or dirtying `_indirectTexture` when that exact entry is already live on the mesh.
+ */
+// Standalone helper so the installed wrapper never closes over a caller's `camera`.
+function trackDrawUpdates(m: DrawState): void {
+  if (trackedDraws.has(m)) return
+  trackedDraws.add(m)
+  const update = m._updateDrawParameters
+  m._updateDrawParameters = function (...args) {
+    if (m._visibilityChanged) drawVersions.set(m, (drawVersions.get(m) ?? 0) + 1)
+    appliedEntries.delete(m)
+    update.apply(this, args)
+  }
+}
+
+export function updateDrawParameters(
+  mesh: BatchInternals,
+  camera: DrawCamera,
+  material: DrawMaterial,
+  drawFormat: string,
+): void {
+  const m = mesh as DrawState
+  const geometry = mesh.geometry
+  // Non-shared shaders and bypass cameras call this same method directly. Observe them too,
+  // before three clears its one-pass visibility flag.
+  trackDrawUpdates(m)
+  if (
+    camera.isArrayCamera ||
+    (m.customSort !== null && m.customSort !== sortBatchByGeometryThenDepth) ||
+    (!m.perObjectFrustumCulled && !m.sortObjects)
+  ) {
+    m._updateDrawParameters(camera, geometry, material, drawFormat)
+    return
+  }
+  const key = keyScratch
+  const jittered = buildDrawKey(m, camera, material, drawFormat, key)
+  const indirect = m._indirectTexture.image.data as Uint32Array
   let cameras = drawEntries.get(m)
   if (!cameras) {
     cameras = new WeakMap()
@@ -281,6 +348,7 @@ export function updateDrawParameters(
   const entry = cameras.get(camera)
   const merged = drawFormat === 'merged'
   if (entry && sameKey(entry.key, key)) {
+    if (appliedEntries.get(m) === entry && !m._visibilityChanged) return
     indirect.set(entry.indirect)
     if (merged) {
       m._mergedDrawStarts.set(entry.first)
@@ -295,11 +363,18 @@ export function updateDrawParameters(
     m._multiDrawBytesPerElement = entry.bytesPerElement
     m._indirectTexture.needsUpdate = true
     m._visibilityChanged = false
+    appliedEntries.set(m, entry)
     return
   }
-  m._updateDrawParameters(camera, geometry, material, drawFormat)
+  if (jittered) {
+    withJitterSafeFrustum(camera, () =>
+      m._updateDrawParameters(camera, geometry, material, drawFormat),
+    )
+  } else {
+    m._updateDrawParameters(camera, geometry, material, drawFormat)
+  }
   const draws = merged ? m._mergedDrawCount : m._multiDrawCount
-  cameras.set(camera, {
+  const next: DrawEntry = {
     key: key.slice(),
     multiDrawCount: m._multiDrawCount,
     mergedDrawCount: m._mergedDrawCount,
@@ -308,7 +383,9 @@ export function updateDrawParameters(
     first: (merged ? m._mergedDrawStarts : m._multiDrawStarts).slice(0, draws),
     second: (merged ? m._mergedDrawCounts : m._multiDrawCounts).slice(0, draws),
     third: merged ? m._mergedDrawInstanceCounts.slice(0, draws) : new Int32Array(0),
-  })
+  }
+  cameras.set(camera, next)
+  appliedEntries.set(m, next)
 }
 function sameKey(a: Float64Array, b: Float64Array): boolean {
   for (let i = 0; i < KEY; i++) if (a[i] !== b[i]) return false

@@ -5,7 +5,7 @@ import { useViewer } from '@pascal-app/viewer'
 import { LocalizedHtml as Html } from '@pascal-app/viewer/ui'
 import { useFrame } from '@react-three/fiber'
 import { memo, useMemo, useRef } from 'react'
-import { BoxGeometry, CircleGeometry, type Group } from 'three'
+import { BoxGeometry, CircleGeometry, type Group, RingGeometry } from 'three'
 import { MeshBasicNodeMaterial } from 'three/webgpu'
 import { EDITOR_LAYER } from '../../lib/constants'
 import useElevationGuides from '../../store/use-elevation-guides'
@@ -38,6 +38,15 @@ const dotMaterial = new MeshBasicNodeMaterial({
 })
 const DASH_GEOMETRY = new BoxGeometry(1, 1, 1)
 const DOT_GEOMETRY = new CircleGeometry(1, 24)
+const RING_GEOMETRY = new RingGeometry(0.65, 1, 28)
+const unbindMaterial = new MeshBasicNodeMaterial({
+  color: 0xf5_9e_0b,
+  depthTest: false,
+  depthWrite: false,
+  toneMapped: false,
+  transparent: true,
+  opacity: 0.95,
+})
 
 type Vec3 = [number, number, number]
 
@@ -95,13 +104,17 @@ export const Elevation3DGuideLayer = memo(function Elevation3DGuideLayer() {
         />
       ))}
       <mesh
-        geometry={DOT_GEOMETRY}
+        geometry={guide.binding && !guide.willUnbind ? DOT_GEOMETRY : RING_GEOMETRY}
         layers={EDITOR_LAYER}
-        material={dotMaterial}
+        material={guide.willUnbind ? unbindMaterial : dotMaterial}
         position={[guide.center[0], 0.002, guide.center[1]]}
         renderOrder={1011}
         rotation={[-Math.PI / 2, 0, 0]}
         scale={[DOT_RADIUS, DOT_RADIUS, DOT_RADIUS]}
+        userData={{
+          snapMarker: guide.willUnbind ? 'unbind' : guide.binding ? 'filled' : 'outline',
+          datum: guide.datum,
+        }}
       />
       <Html
         center
@@ -110,8 +123,9 @@ export const Elevation3DGuideLayer = memo(function Elevation3DGuideLayer() {
         zIndexRange={[25, 0]}
       >
         <div
-          className="whitespace-nowrap rounded-[3px] px-[5px] py-[2px] font-medium font-sans text-[11px] text-white"
-          style={{ backgroundColor: PILL_COLOR }}
+          className="whitespace-nowrap rounded-full px-2 py-0.5 font-medium font-sans text-[11px] text-white"
+          data-snap-marker={guide.willUnbind ? 'unbind' : guide.binding ? 'filled' : 'outline'}
+          style={{ backgroundColor: guide.willUnbind ? '#d97706' : PILL_COLOR }}
         >
           {`${guide.label} · Y ${elevationText}`}
         </div>

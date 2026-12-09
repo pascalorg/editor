@@ -3,6 +3,19 @@ import {
   familyVersionFields,
   familyVersionsCurrent,
 } from '../ingress/normalize-scene'
+import { targetKey } from '../intent/bindings'
+import { datumFeatures } from '../intent/datums'
+import { derivedParts, mergeAuthoredParts } from '../intent/derived'
+import { resolveAllSteps, retainIntentIndexes } from '../intent/graph'
+import { authoredHistoryPatch } from '../intent/history'
+import {
+  type IntentFollowerPreview,
+  type IntentReader,
+  listIntentFollowers,
+  previewIntentFollowers,
+  validateBindings,
+} from '../intent/resolver'
+import { settleIntent } from '../intent/settlement'
 import { preparePlacementTable } from '../lib/placement-table'
 import { randomId } from '../lib/random-id'
 import { validateAffectedElementRelations } from '../registry/validate-relations'
@@ -123,12 +136,13 @@ export class SceneDocument implements DocumentReader {
   private active?: Transaction
   private disposed = false
   private notifying = false
-  private indexes = new DocumentIndexes(this.nodes)
+  private indexes = new DocumentIndexes(this.nodes, (id) => this.children(id))
   private readonly listeners = new Set<(commit: DocumentCommit) => void>()
   private readonly nodeListeners = new Map<AnyNodeId, Set<(node: AnyNode | undefined) => void>>()
   private readonly kindListeners = new Map<string, Set<(commit: DocumentCommit) => void>>()
   private readonly replaySettlers = new Set<(commit: DocumentCommit, tx: DocumentTx) => void>()
   private readonly settlers = new Set<(commit: DocumentCommit, tx: DocumentTx) => void>()
+  private stopIntentSettler?: () => void
   readonly history: DocumentHistory
   readonly transient: DocumentTransient
   /** Whole-record reads and explicit snapshots are counted separately from indexed work. */
@@ -139,9 +153,14 @@ export class SceneDocument implements DocumentReader {
     orderWrites: 0,
     validations: 0,
     elementValidationPasses: 0,
+    intentSettlements: 0,
+    intentDrift: 0,
   }
 
-  constructor(snapshot?: SceneSnapshot) {
+  constructor(
+    snapshot?: SceneSnapshot,
+    private readonly options: { replica?: boolean } = {},
+  ) {
     this.history = new DocumentHistory(
       (patches, kind, returning) => {
         const captured: DocumentPatch[] = []
@@ -170,6 +189,7 @@ export class SceneDocument implements DocumentReader {
       },
     )
     this.transient = new DocumentTransient(() => this.assertAlive())
+    this.registerIntentSettler()
     if (snapshot) this.load(snapshot)
   }
   private assertAlive(): void {
@@ -249,6 +269,17 @@ export class SceneDocument implements DocumentReader {
   }
   byCollection(id: CollectionId): readonly AnyNode[] {
     return this.selected(this.indexes.collection.get(id) ?? [])
+  }
+  /** Read-only follower lookup from the reverse index without writing to the document. */
+  intentFollowers(changedIds: Iterable<string>): Set<string> {
+    return listIntentFollowers(this.intentReader(), changedIds)
+  }
+  /** Read-only follower lookup + rigid translation deltas for transient datum overrides. */
+  previewIntentFollowers(
+    changedIds: Iterable<string>,
+    overrides: ReadonlyMap<string, Record<string, unknown>>,
+  ): IntentFollowerPreview {
+    return previewIntentFollowers(this.intentReader(), changedIds, overrides)
   }
   query(predicate: NodePredicate): readonly AnyNode[] {
     const { type, parentId } = predicate
@@ -354,6 +385,7 @@ export class SceneDocument implements DocumentReader {
         : {}),
       ...(this.retainedView().quarantine ? { quarantine: this.retainedView().quarantine } : {}),
     })
+    retainIntentIndexes(snapshot.nodes, this.indexes.intent)
     if (!this.active) this.cachedSnapshot = snapshot
     return snapshot
   }
@@ -481,7 +513,11 @@ export class SceneDocument implements DocumentReader {
           this.plugins.explicit,
         )
       }
-      this.history.record(commit, before, this.lazyHistorySnapshot(this.historyView))
+      this.history.record(
+        this.authoredHistory(commit, state),
+        before,
+        this.lazyHistorySnapshot(this.historyView),
+      )
       this.emit(commit, state)
     }
     return { result, commit }
@@ -633,23 +669,26 @@ export class SceneDocument implements DocumentReader {
     epoch?: string,
   ): Generator<void, () => DocumentCommit> {
     this.assertIdle()
-    const migrated = snapshot
-    if (!familyVersionsCurrent(migrated.familyVersions ?? BASELINE_FAMILY_VERSIONS))
+    if (!familyVersionsCurrent(snapshot.familyVersions ?? BASELINE_FAMILY_VERSIONS))
       throw new Error('SceneDocument requires current family versions; normalize at ingress')
     for (const section of ['nodes', 'collections', 'materials'] as const)
       if (
-        !migrated[section] ||
-        typeof migrated[section] !== 'object' ||
-        Array.isArray(migrated[section])
+        !snapshot[section] ||
+        typeof snapshot[section] !== 'object' ||
+        Array.isArray(snapshot[section])
       )
         throw new Error(`Invalid snapshot ${section}`)
-    if (!Array.isArray(migrated.rootNodeIds) || !Array.isArray(migrated.installedPlugins))
+    if (!Array.isArray(snapshot.rootNodeIds) || !Array.isArray(snapshot.installedPlugins))
       throw new Error('Invalid snapshot order or plugins')
+    let intentDrift = 0
+    const migrated = this.options.replica
+      ? snapshot
+      : { ...snapshot, nodes: yield* resolveAllSteps(snapshot.nodes, () => intentDrift++) }
     const nodes = new Map<AnyNodeId, AnyNode>()
     const collections = new Map<CollectionId, Collection>()
     const materials = new Map<SceneMaterialId, SceneMaterial>()
     const orders = new Map<AnyNodeId | null, NodeOrder>()
-    const indexes = new DocumentIndexes(nodes)
+    const indexes = new DocumentIndexes(nodes, (id) => orderArray(orders.get(id)?.root))
     const canonical: SceneSnapshot = {
       ...(migrated.familyVersions ? { familyVersions: { ...migrated.familyVersions } } : {}),
       ...(migrated.quarantine ? { quarantine: yield* copyLoadValue(migrated.quarantine) } : {}),
@@ -804,6 +843,8 @@ export class SceneDocument implements DocumentReader {
       this.materials = materials
       this.orders = orders
       this.indexes = indexes
+      this.diagnostics.intentDrift += intentDrift
+      if (intentDrift) console.info('[scene load] Recomputed intent caches', { count: intentDrift })
       this.plugins = plugins
       this.historyView = historyView
       this.currentRevision = commit.revision
@@ -1118,6 +1159,16 @@ export class SceneDocument implements DocumentReader {
       changedIds: readonlySet(changedIds),
     })
   }
+  private authoredHistory(commit: DocumentCommit, state: Transaction): DocumentCommit {
+    const before = (id: string) =>
+      state.nodes.has(id) ? state.nodes.get(id)!.before : this.get(id)
+    const after = (id: string) => this.get(id)
+    return {
+      ...commit,
+      patch: authoredHistoryPatch(commit.patch, before, after),
+      inverse: authoredHistoryPatch(commit.inverse, after, before),
+    }
+  }
   private capturePatchAnnotations(patch: DocumentPatch): DocumentPatch {
     return freeze({
       ...patch,
@@ -1150,11 +1201,24 @@ export class SceneDocument implements DocumentReader {
       if (this.nodes.has(node.id)) throw new Error(`Duplicate node: ${node.id}`)
       this.writeNode(node.id, own(tolerant ? withSceneNodeBuildImages(node) : node))
     }
-    for (const { id, data, removeFields } of patch.nodeUpdates) {
+    for (const { id, data, removeFields, derived } of patch.nodeUpdates) {
       if (tolerant && !this.nodes.has(id)) continue
       const node = this.nodes.get(id) ?? this.requireNode(id)
       let ownedData = own(data) as Record<string, unknown>
       let removed = removeFields
+      if (tolerant) {
+        ownedData = { ...ownedData }
+        const candidate = { ...node, ...data } as Record<string, unknown>
+        for (const field of removeFields) delete candidate[field]
+        const masks = derivedParts(candidate, (id) => this.get(id))
+        for (const field of Object.keys(ownedData))
+          ownedData[field] = mergeAuthoredParts(
+            field,
+            (node as unknown as Record<string, unknown>)[field],
+            ownedData[field],
+            [...new Set([...(masks[field] ?? []), ...(derived?.[field] ?? [])])],
+          )
+      }
       if (
         tolerant &&
         [...Object.keys(data), ...removeFields].some((field) => field.startsWith('placements.'))
@@ -1282,7 +1346,47 @@ export class SceneDocument implements DocumentReader {
       },
     )
   }
+  private intentReader(state?: Transaction): IntentReader {
+    return {
+      get: (id) => this.get(id),
+      ids: () => this.nodes.keys(),
+      byKind: (kind) => this.byKind(kind),
+      followers: (key) => this.indexes.followers.get(key) ?? [],
+      ...(state
+        ? {
+            previous: (id: string) =>
+              state.nodes.has(id) ? state.nodes.get(id)!.before : this.get(id),
+          }
+        : {}),
+    }
+  }
+  private settleBindings(tx: DocumentTx): boolean {
+    if (!this.active?.nodes.size || !this.indexes.intent.bound.size) return false
+    this.diagnostics.intentSettlements++
+    const patches = settleIntent(this.intentReader(this.active), this.active.nodes.keys())
+    for (const patch of patches) tx.updateNode(patch.id, patch.data, patch.removeFields)
+    return patches.length > 0
+  }
+  /** Attach after a facade's writer so subsequent rounds dispatch resolved follower ids. */
+  registerIntentSettler(refreshView?: () => void): void {
+    this.stopIntentSettler?.()
+    if (!this.options.replica)
+      this.stopIntentSettler = this.registerSettler(
+        (_commit, tx) => {
+          if (this.settleBindings(tx)) refreshView?.()
+        },
+        { replay: true },
+      )
+  }
   private validate(state: Transaction): void {
+    const reader = this.intentReader(state)
+    for (const [id, { after }] of state.nodes) {
+      if (after) validateBindings(reader, after, true)
+      else
+        for (const feature of datumFeatures(state.nodes.get(id)!.before!))
+          if (this.indexes.followers.get(targetKey(id, feature))?.size)
+            throw new Error('Deleted binding target still has followers')
+    }
     this.validateElements(state)
     for (const [id, { before, after }] of state.nodes) {
       if (

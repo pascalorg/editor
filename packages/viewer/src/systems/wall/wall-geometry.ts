@@ -13,6 +13,7 @@ import {
   getWallCurveLength,
   getWallJunctionClosing,
   getWallMiterBoundaryPoints,
+  getWallPlaneTop,
   getWallPlanFootprint,
   getWallSurfacePolygon,
   getWallThickness,
@@ -36,6 +37,7 @@ import {
   type WallSlabSupportSegment,
   type WindowNode,
   wallFinishMaterialIndex,
+  wallGeometryHeights,
 } from '@pascal-app/core'
 import * as THREE from 'three'
 import { mergeGeometries } from 'three/examples/jsm/utils/BufferGeometryUtils.js'
@@ -1072,13 +1074,21 @@ export function generateExtrudedWall(
   finishLayout: WallFinishLayout = buildWallFinishLayout(wallNode, []),
   sceneNodes: Readonly<Record<string, AnyNode>> = useScene.document.view().nodes,
   tJunctions: WallTJunctionMode = 'repaired',
+  coveringTop?: number,
 ): THREE.BufferGeometry {
   const wallStart: Point2D = { x: wallNode.start[0], y: wallNode.start[1] }
   const wallEnd: Point2D = { x: wallNode.end[0], y: wallNode.end[1] }
   const levelId = resolveLevelId(wallNode, sceneNodes as Record<string, AnyNode>)
   const level = sceneNodes[levelId]
   const authoredStoreyHeight = level?.type === 'level' ? (level.height ?? null) : null
-  const topElevation = resolveWallTop(wallNode, storeyHeight, slabElevation, authoredStoreyHeight)
+  const topElevation = resolveWallTop(
+    wallNode,
+    storeyHeight,
+    slabElevation,
+    authoredStoreyHeight,
+    0,
+    coveringTop ?? (wallNode.top ? getWallPlaneTop(wallNode, levelId, sceneNodes) : undefined),
+  )
   const effectiveWallHeight = topElevation - slabElevation
   const faceDatum = faceBase
   if (faceBase)
@@ -1102,8 +1112,11 @@ export function generateExtrudedWall(
         slabElevation,
       )
     : Math.min(baseElevation, slabElevation)
-  const localBottom = effectiveBaseElevation - slabElevation
-  const height = topElevation - effectiveBaseElevation
+  const prism = wallGeometryHeights(
+    { kind: 'prism', bottom: effectiveBaseElevation, top: topElevation },
+    slabElevation,
+  )
+  const height = prism.depth
   // A slab at or above the storey plane leaves a plane-bound wall with no
   // body — bail before ExtrudeGeometry sees a non-positive depth.
   if (height <= 1e-9) {
@@ -1186,7 +1199,7 @@ export function generateExtrudedWall(
   })
 
   geometry.rotateX(-Math.PI / 2)
-  if (Math.abs(localBottom) > 1e-9) geometry.translate(0, localBottom, 0)
+  if (prism.translateY !== 0) geometry.translate(0, prism.translateY, 0)
   applyWallEndHeightSlope(geometry, wallTop)
   geometry.computeVertexNormals()
   assignWallMaterialGroups(geometry, wallNode, boundaryEdges, finish)
@@ -1291,14 +1304,22 @@ export function generateExtrudedWall(
         ? 0
         : (Math.abs(segment.endElevation - segment.elevation) * cutHalfWidth) /
           ((segmentEnd - segmentStart) * L)
-    const cutoutBottom = localBottom - 0.01 - slopeExtension
-    const cutoutTop = segmentElevation - slabElevation
+    const cutout = wallGeometryHeights(
+      {
+        kind: 'base-cutout',
+        bottom: effectiveBaseElevation,
+        top: segmentElevation,
+        slopeExtension,
+      },
+      slabElevation,
+    )
+    const cutoutTop = cutout.top
     const cutoutGeometry = new THREE.ExtrudeGeometry(cutoutShape, {
-      depth: cutoutTop - cutoutBottom,
+      depth: cutout.depth,
       bevelEnabled: false,
     })
     cutoutGeometry.rotateX(-Math.PI / 2)
-    cutoutGeometry.translate(0, cutoutBottom, 0)
+    cutoutGeometry.translate(0, cutout.translateY, 0)
     if (segment.endElevation !== undefined) {
       const from = wallStationX(wallNode, segmentStart, L)
       const to = wallStationX(wallNode, segmentEnd, L)
@@ -1743,20 +1764,23 @@ function createOpeningCutoutBrush(
   const centerX = opening.position[0] - size.leafOffsetX * openingHostFacing(opening)
   const halfWidth = size.width / 2
   const bottom = cutBottom ?? opening.position[1] - opening.height / 2
-  const bottomPadding = getOpeningCutoutBottomPadding(opening, bottom)
   const reach = CORNER_CUT_REACH * wallThickness
   const left = centerX - halfWidth
   const right = centerX + halfWidth
-  const openingTop = opening.position[1] - opening.height / 2 + size.height
+  const heights = wallGeometryHeights({
+    kind: 'opening',
+    opening,
+    datum: 0,
+    bottom,
+    top: wallTop ? wallTopYAt(wallTop, wallTop.slope > 0 ? left : right) : Number.POSITIVE_INFINITY,
+  })
   const geometry = buildOpeningCutoutGeometry(
     opening,
     {
       left: left - (cornerEnd === 'start' ? reach : 0),
       right: right + (cornerEnd === 'end' ? reach : 0),
-      bottom: bottom - bottomPadding,
-      top: wallTop
-        ? Math.min(openingTop, wallTopYAt(wallTop, wallTop.slope > 0 ? left : right))
-        : openingTop,
+      bottom: heights.bottom,
+      top: heights.top,
     },
     wallThickness * 2,
     wallThickness,

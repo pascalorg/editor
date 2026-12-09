@@ -3,7 +3,7 @@
 // guides on pointermove; the renderer (a 2D / 3D guide layer) subscribes
 // and draws them. Both sides clear on commit, cancel, and unmount.
 
-import type { AlignmentGuide } from '@pascal-app/core'
+import type { AlignmentGuide, SnapDatum } from '@pascal-app/core'
 import { create } from 'zustand'
 
 /**
@@ -26,22 +26,40 @@ export type DraftGuides = {
   intersections: Array<[number, number]>
 }
 
+/**
+ * Binding snap marker published during a move drag on any kind declaring
+ * `intent.plan`. Binding snaps carry their datum(s) and render a filled marker
+ * (contrasting with the outline marker used by non-binding alignment snaps).
+ */
+export type PlanBindingSnapMarker = {
+  point: readonly [number, number]
+  kind: 'crossing' | 'axis' | 'unbind'
+  datums: readonly SnapDatum[]
+  label?: string
+  lines?: ReadonlyArray<{ from: readonly [number, number]; to: readonly [number, number] }>
+}
+
 type AlignmentGuidesState = {
   guides: AlignmentGuide[]
   /** A wall draft's projection guides, drawn by the same layers; null when none. */
   draft: DraftGuides | null
+  /** Active intent plan-binding snap (or unbind preview), drawn with a filled marker. */
+  bindingSnap: PlanBindingSnapMarker | null
   set(guides: AlignmentGuide[]): void
   /** Publish a wall draft's projection guides, which take the place of alignment guides. */
   setDraft(draft: DraftGuides | null): void
+  setBindingSnap(bindingSnap: PlanBindingSnapMarker | null): void
   clear(): void
 }
 
 const useAlignmentGuides = create<AlignmentGuidesState>((set) => ({
   guides: [],
   draft: null,
+  bindingSnap: null,
   set: (guides) => set({ guides }),
-  setDraft: (draft) => set({ guides: [], draft }),
-  clear: () => set({ guides: [], draft: null }),
+  setDraft: (draft) => set({ guides: [], draft, bindingSnap: null }),
+  setBindingSnap: (bindingSnap) => set({ bindingSnap }),
+  clear: () => set({ guides: [], draft: null, bindingSnap: null }),
 }))
 
 export default useAlignmentGuides

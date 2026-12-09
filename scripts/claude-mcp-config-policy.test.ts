@@ -19,12 +19,8 @@ const upgradeGuidancePaths = [
   'skills/README.md',
   'skills/VALIDATION.md',
   'skills/pascal-3d/references/setup.md',
-  'skills/furniture-fit/references/setup.md',
 ] as const
-const hostedGuidancePaths = [
-  'skills/pascal-3d/references/setup.md',
-  'skills/furniture-fit/references/setup.md',
-] as const
+const hostedGuidancePaths = ['skills/pascal-3d/references/setup.md'] as const
 
 const localServer = { type: 'stdio', command: 'pascal', args: ['mcp', 'connect'] }
 const hostedServer = { type: 'http', url: hostedMcpUrl }

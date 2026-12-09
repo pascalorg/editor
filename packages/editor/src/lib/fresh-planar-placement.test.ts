@@ -7,9 +7,13 @@ import {
   beginSceneHistoryPauseSession,
   CabinetModuleNode,
   CabinetNode,
+  cloneNodesInto,
+  collectSubtree,
+  ElementNode,
+  ElementTypeNode,
   findLevelAncestorId,
   getSceneHistoryPauseDepth,
-  type LevelNode,
+  LevelNode,
   nodeRegistry,
   pauseSceneHistory,
   RoofNode,
@@ -17,6 +21,7 @@ import {
   registerNode,
   resumeSceneHistory,
   type SceneCommit,
+  StructuralGridNode,
   subscribeSceneCommits,
   useScene,
   WallNode,
@@ -29,6 +34,8 @@ import {
   duplicatesAsFreshSubtree,
   prepareFreshPlacementRootDuplicate,
 } from './fresh-planar-placement'
+import { duplicateWithoutMove } from './node-action-movement'
+import { copySelectedNodesToEditorClipboard, pasteEditorClipboardToLevel } from './scene-clipboard'
 
 type RafFn = (cb: (time: number) => void) => number
 ;(globalThis as { requestAnimationFrame?: RafFn }).requestAnimationFrame ??= ((
@@ -528,3 +535,280 @@ describe('commitFreshPlacementSubtree', () => {
     expect(draft?.children).not.toContain(CABINET_CHILD_MODULE_ID)
   })
 })
+
+for (const caller of ['movement', 'fresh', 'commit', 'clipboard'] as const)
+  for (const internal of [false, true]) {
+    test(`${caller} copy remaps internal targets and freezes external ones (internal=${internal})`, () => {
+      if (!nodeRegistry.has('element'))
+        registerNode({
+          kind: 'element',
+          schema: ElementNode,
+          schemaVersion: 4,
+          category: 'structure',
+          defaults: () => ({}),
+          capabilities: { duplicable: true },
+        } as never)
+      const building = BuildingNode.parse({ id: 'building_copy_a' })
+      const other = BuildingNode.parse({ id: 'building_copy_b' })
+      const level = LevelNode.parse({ id: 'level_copy_a', parentId: building.id })
+      const target = LevelNode.parse({ id: 'level_copy_b', parentId: other.id })
+      const axis = StructuralGridNode.parse({
+        id: 'structural-grid_copy',
+        parentId: level.id,
+        start: [0, 0],
+        end: [10, 0],
+      })
+      const node = ElementNode.parse({
+        id: 'element_copy',
+        bimClass: 'building-element-proxy',
+        containedIn: level.id,
+        parentId: level.id,
+        shapeSource: { kind: 'none' },
+        position: [2, 1, 3],
+        planBinding: { primary: { target: axis.id, offset: 3 }, along: 2 },
+      })
+      building.children = [level.id]
+      other.children = [target.id]
+      Object.assign(level, { children: [axis.id, node.id] })
+      if (internal) {
+        node.children = [axis.id]
+        axis.parentId = node.id
+        Object.assign(level, { children: [node.id] })
+      }
+      useScene
+        .getState()
+        .setScene(
+          Object.fromEntries([building, other, level, target, axis, node].map((n) => [n.id, n])),
+          [building.id, other.id],
+        )
+      const copy = (outside: boolean) => {
+        const parentId = outside ? target.id : level.id
+        if (caller === 'movement') return duplicateWithoutMove(useScene.getState().nodes[node.id]!)
+        if (caller === 'fresh') return createFreshPlacementSubtree(node.id, { parentId })
+        if (caller === 'commit') {
+          const draft = createFreshPlacementSubtree(node.id)!
+          return commitFreshPlacementSubtree(draft, { parentId })
+        }
+        expect(copySelectedNodesToEditorClipboard([node.id])).toBe(true)
+        return pasteEditorClipboardToLevel(parentId)?.pastedIds[0]
+      }
+      const same = copy(false)!
+      expect(same).toBeTruthy()
+      const binding = (useScene.getState().nodes[same] as ElementNode).planBinding!
+      expect(binding).toBeDefined()
+      if (internal) expect(binding.primary.target).not.toBe(axis.id)
+      else expect(binding.primary.target).toBe(axis.id)
+      expect((useScene.getState().nodes[same] as ElementNode).position).toEqual([2, 1, 3])
+      if (caller !== 'movement') {
+        const outside = copy(true)!
+        expect(outside).toBeTruthy()
+        const binding = (useScene.getState().nodes[outside] as ElementNode).planBinding
+        if (internal) {
+          expect(binding).toBeDefined()
+          expect(binding!.primary.target).not.toBe(axis.id)
+        } else expect(binding).toBeUndefined()
+        expect((useScene.getState().nodes[outside] as ElementNode).position).toEqual([2, 1, 3])
+      }
+      useScene.getState().updateNode(binding.primary.target, { start: [0, 4], end: [10, 4] })
+      expect((useScene.getState().nodes[same] as ElementNode).position).toEqual([2, 1, 7])
+      useScene.getState().deleteNode(binding.primary.target)
+      expect((useScene.getState().nodes[same] as ElementNode).planBinding).toBeUndefined()
+      expect((useScene.getState().nodes[same] as ElementNode).position).toEqual([2, 1, 7])
+    })
+  }
+
+for (const caller of ['duplicate', 'fresh', 'commit'] as const)
+  for (const twoAxes of [false, true])
+    test(`${caller} placement displaces a bound subtree (twoAxes=${twoAxes})`, () => {
+      const building = BuildingNode.parse({ id: 'building_placement' })
+      const level = LevelNode.parse({ id: 'level_placement', parentId: building.id })
+      const x = StructuralGridNode.parse({
+        id: 'structural-grid_x',
+        parentId: level.id,
+        start: [0, 0],
+        end: [10, 0],
+      })
+      const z = StructuralGridNode.parse({
+        id: 'structural-grid_z',
+        parentId: level.id,
+        start: [0, 0],
+        end: [0, 10],
+      })
+      const node = ElementNode.parse({
+        id: 'element_placement',
+        bimClass: 'building-element-proxy',
+        parentId: level.id,
+        containedIn: level.id,
+        shapeSource: { kind: 'none' },
+        base: { target: level.id, offset: 1 },
+        planBinding: {
+          primary: { target: x.id, offset: 3 },
+          ...(twoAxes ? { secondary: { target: z.id, offset: -2 } } : { along: 2 }),
+        },
+      })
+      const child = ElementNode.parse({
+        ...node,
+        id: 'element_placement_child',
+        parentId: node.id,
+        partOf: { assemblyId: node.id, partId: 'child' },
+        base: { target: level.id, offset: 2 },
+        planBinding: { primary: { target: x.id, offset: 5 }, along: 4 },
+      })
+      const grandchild = ElementNode.parse({
+        ...child,
+        id: 'element_placement_grandchild',
+        parentId: child.id,
+        partOf: { assemblyId: child.id, partId: 'grandchild' },
+        base: { target: level.id, offset: 3 },
+        planBinding: { primary: { target: x.id, offset: 7 }, along: 5 },
+      })
+      const relative = ElementNode.parse({
+        ...child,
+        id: 'element_placement_relative',
+        position: [0.5, 0.25, 1],
+        base: undefined,
+        planBinding: undefined,
+      })
+      node.children = [child.id, relative.id]
+      child.children = [grandchild.id]
+      useScene
+        .getState()
+        .setScene(
+          Object.fromEntries(
+            [building, level, x, z, node, child, grandchild, relative].map((entry) => [
+              entry.id,
+              entry,
+            ]),
+          ),
+          [building.id],
+        )
+      const sources = structuredClone(collectSubtree(useScene.getState().nodes, node.id))
+      const position: [number, number, number] = [6, 2.5, 1]
+      const duplicate = () => {
+        const subtree = collectSubtree(useScene.getState().nodes, node.id)!
+        const cloned = cloneNodesInto(
+          [subtree.root, ...subtree.descendants],
+          { rootId: node.id, parentId: level.id, position },
+          (id) => useScene.getState().nodes[id],
+        )
+        useScene.getState().createNodes(cloned.nodes.map((node) => ({ node })))
+        return cloned.rootId
+      }
+      const id =
+        caller === 'duplicate'
+          ? duplicate()
+          : caller === 'fresh'
+            ? createFreshPlacementSubtree(node.id, { position })
+            : commitFreshPlacementSubtree(createFreshPlacementSubtree(node.id)!, { position })
+      expect(id).toBeTruthy()
+      const copy = useScene.getState().nodes[id!] as ElementNode
+      expect(copy.position).toEqual(position)
+      expect(copy.base?.offset).toBe(2.5)
+      expect(copy.planBinding?.primary).toMatchObject({ target: x.id, offset: 1 })
+      if (twoAxes) expect(copy.planBinding?.secondary).toMatchObject({ target: z.id, offset: -6 })
+      else expect(copy.planBinding?.along).toBe(6)
+      const copiedChild = useScene.getState().nodes[copy.children[0]!] as ElementNode
+      const copiedGrandchild = useScene.getState().nodes[copiedChild.children[0]!] as ElementNode
+      const copiedRelative = useScene.getState().nodes[copy.children[1]!] as ElementNode
+      expect(copiedChild.position).toEqual([8, 3.5, 3])
+      expect(copiedChild.base).toMatchObject({ target: level.id, offset: 3.5 })
+      expect(copiedChild.planBinding).toMatchObject({
+        primary: { target: x.id, offset: 3 },
+        along: 8,
+      })
+      expect(copiedGrandchild.position).toEqual([9, 4.5, 5])
+      expect(copiedGrandchild.base).toMatchObject({ target: level.id, offset: 4.5 })
+      expect(copiedGrandchild.planBinding).toMatchObject({
+        primary: { target: x.id, offset: 5 },
+        along: 9,
+      })
+      expect(copiedRelative.position).toEqual(relative.position)
+      expect(collectSubtree(useScene.getState().nodes, node.id)).toEqual(sources)
+      useScene.getState().updateNode(x.id, { start: [0, 4], end: [10, 4] })
+      expect((useScene.getState().nodes[id!] as ElementNode).position).toEqual([6, 2.5, 5])
+      expect((useScene.getState().nodes[copiedChild.id] as ElementNode).position).toEqual([
+        8, 3.5, 7,
+      ])
+      expect((useScene.getState().nodes[copiedGrandchild.id] as ElementNode).position).toEqual([
+        9, 4.5, 9,
+      ])
+      expect((useScene.getState().nodes[copiedRelative.id] as ElementNode).position).toEqual(
+        relative.position,
+      )
+    })
+
+for (const caller of ['copy', 'paste', 'duplicate'] as const)
+  test(`${caller} onto another level rebinds the base and keeps same-building targets`, () => {
+    if (!nodeRegistry.has('element'))
+      registerNode({
+        kind: 'element',
+        schema: ElementNode,
+        schemaVersion: 4,
+        category: 'structure',
+        defaults: () => ({}),
+        capabilities: { duplicable: true },
+      } as never)
+    const building = BuildingNode.parse({ id: 'building_copy_levels' })
+    const source = LevelNode.parse({
+      id: 'level_copy_source',
+      parentId: building.id,
+      level: 0,
+      height: 3,
+    })
+    const destination = LevelNode.parse({
+      id: 'level_copy_destination',
+      parentId: building.id,
+      level: 1,
+      height: 4,
+    })
+    const axis = StructuralGridNode.parse({
+      id: 'structural-grid_copy_levels',
+      parentId: source.id,
+      start: [0, 0],
+      end: [10, 0],
+    })
+    const type = ElementTypeNode.parse({
+      id: 'element-type_copy_levels',
+      bimClass: 'building-element-proxy',
+      shapeSource: { kind: 'none' },
+      paramSchema: [{ id: 'height', kind: 'number', default: 2, axis: 'y' }],
+    })
+    const node = ElementNode.parse({
+      id: 'element_copy_levels',
+      bimClass: 'building-element-proxy',
+      typeId: type.id,
+      params: { height: 2 },
+      containedIn: source.id,
+      parentId: source.id,
+      shapeSource: { kind: 'none' },
+      position: [2, 1, 3],
+      base: { target: source.id, offset: 1 },
+      top: { target: destination.id, feature: 'top', offset: 0 },
+      planBinding: { primary: { target: axis.id, offset: 3 }, along: 2 },
+    })
+    building.children = [source.id, destination.id]
+    Object.assign(source, { children: [axis.id, node.id] })
+    useScene
+      .getState()
+      .setScene(
+        Object.fromEntries([building, source, destination, axis, type, node].map((n) => [n.id, n])),
+        [building.id, type.id],
+      )
+    let id: AnyNodeId | undefined
+    if (caller === 'copy')
+      id = createFreshPlacementSubtree(node.id, { parentId: destination.id }) ?? undefined
+    else if (caller === 'paste') {
+      expect(copySelectedNodesToEditorClipboard([node.id])).toBe(true)
+      id = pasteEditorClipboardToLevel(destination.id)?.pastedIds[0]
+    } else {
+      const draft = createFreshPlacementSubtree(node.id)!
+      id = commitFreshPlacementSubtree(draft, { parentId: destination.id }) ?? undefined
+    }
+    expect(id).toBeDefined()
+    const copied = useScene.getState().nodes[id!] as ElementNode
+    expect(copied.containedIn).toBe(destination.id)
+    expect(copied.base).toEqual({ target: destination.id, offset: 1, value: 1 })
+    expect(copied.top?.target).toBe(destination.id)
+    expect(copied.planBinding?.primary.target).toBe(axis.id)
+    expect(copied.position).toEqual([2, 1, 3])
+  })

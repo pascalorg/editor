@@ -108,6 +108,8 @@ beforeEach(() => {
     externalSelectedIds: [],
     hoveredId: null,
     levelMode: 'stacked',
+    hideLevelsAboveSelection: false,
+    levelsRevealing: [],
   } as never)
   unsubscribe = subscribeBatchInteractions(() => {})
 })
@@ -156,7 +158,7 @@ function setup(kind = 'ceiling', count = 4) {
   })
   useScene.setState({
     nodes: {
-      level_test: { id: 'level_test', type: 'level', children: [] },
+      level_test: LevelNode.parse({ id: 'level_test', level: 0 }),
       ...Object.fromEntries(
         meshes.map((_, index) => {
           const id = `${kind}_${index}`
@@ -165,6 +167,9 @@ function setup(kind = 'ceiling', count = 4) {
       ),
     },
   } as never)
+  // These source meshes are already built; this fixture mounts no dirty consumer.
+  for (let index = 0; index < count; index++)
+    useScene.getState().clearDirty(`${kind}_${index}` as AnyNodeId)
   return { root, meshes, material }
 }
 
@@ -310,6 +315,12 @@ test.each(['mode', 'selected-level', 'revealing'])(
   'shadow-only candidates are re-offered on %s restoration',
   (change) => {
     const { root, meshes } = setup()
+    useScene.setState({
+      nodes: {
+        ...useScene.getState().nodes,
+        level_other: LevelNode.parse({ id: 'level_other', level: -1 }),
+      },
+    })
     useViewer.setState({
       levelMode: 'solo',
       selection: { ...useViewer.getState().selection, levelId: 'level_other' },
@@ -327,6 +338,86 @@ test.each(['mode', 'selected-level', 'revealing'])(
     settle()
     expect(batches(root)).toHaveLength(1)
     expect(meshes.every((mesh) => !mesh.layers.isEnabled(SCENE_LAYER))).toBe(true)
+  },
+)
+
+test.each([false, true])(
+  'a reveal %s on the visible selected level schedules no second join pass',
+  (ending) => {
+    const { root } = setup('ceiling', 1)
+    useViewer.setState({
+      hideLevelsAboveSelection: true,
+      selection: { ...useViewer.getState().selection, levelId: 'level_test' },
+      levelsRevealing: ending ? ['level_test'] : [],
+    })
+    settle()
+    settle()
+    expect(batches(root)).toHaveLength(0)
+    expect(wakeRef.current).toBeNull()
+    const join = spyOn(NodeBatchStore.prototype, 'join')
+    try {
+      useViewer.setState({ levelsRevealing: ending ? [] : ['level_test'] })
+      frame()
+      expect(wakeRef.current).toBeNull()
+      now += 600
+      frame()
+      expect(join).not.toHaveBeenCalled()
+    } finally {
+      join.mockRestore()
+    }
+  },
+)
+
+test.each(['shadow-only', 'hidden'])(
+  'a reveal of a %s level re-offers candidates on both start and end',
+  (visibility) => {
+    const { root } = setup('ceiling', 1)
+    useScene.setState({
+      nodes: {
+        ...useScene.getState().nodes,
+        level_other: LevelNode.parse({
+          id: 'level_other',
+          level: visibility === 'shadow-only' ? -1 : 1,
+        }),
+      },
+    })
+    useViewer.setState({
+      levelMode: 'solo',
+      selection: { ...useViewer.getState().selection, levelId: 'level_other' },
+    })
+    const hide = () => {
+      if (visibility === 'shadow-only') applyShadowOnly(root)
+      else root.visible = false
+    }
+    hide()
+    settle()
+    const join = spyOn(NodeBatchStore.prototype, 'join')
+    try {
+      clearShadowOnly(root)
+      root.visible = true
+      useViewer.setState({ levelsRevealing: ['level_test'] })
+      frame()
+      expect(wakeRef.current).not.toBeNull()
+      now += 181
+      frame()
+      expect(join).toHaveBeenCalledTimes(1)
+      expect(join.mock.calls[0]![0].map(({ nodeId }) => nodeId)).toEqual(['ceiling_0'])
+      settle()
+      join.mockClear()
+
+      hide()
+      useViewer.setState({ levelsRevealing: [] })
+      frame()
+      expect(wakeRef.current).not.toBeNull()
+      now += 181
+      frame()
+      expect(join).toHaveBeenCalledTimes(1)
+      expect(join.mock.calls[0]![0].map(({ nodeId }) => nodeId)).toEqual(
+        visibility === 'shadow-only' ? [] : ['ceiling_0'],
+      )
+    } finally {
+      join.mockRestore()
+    }
   },
 )
 
@@ -1280,7 +1371,31 @@ test('streaming arrivals coalesce until quiet, then load has no stale batch or w
   }
 })
 
-test('a user commit rejoins after two quiet frames once; repeated commits keep coalescing', () => {
+test('a committed move retains its fast window while a wall producer has not delivered geometry', () => {
+  const { meshes } = setup('item', 8)
+  settle()
+  now += 10_000
+  notifyUserEditCommitted()
+  now += 181
+  let pending = 1
+  const queue = spyOn(viewerExports, 'getPendingWallRebuildCount').mockImplementation(() => pending)
+  try {
+    notifyUserEditCommitted()
+    frame()
+    now += 16
+    releaseFromBatch('item_0')
+    meshes[0]!.position.x++
+    pending = 0
+    frame()
+    now += 32
+    frame()
+    expect(meshes[0]!.layers.isEnabled(SCENE_LAYER)).toBe(false)
+  } finally {
+    queue.mockRestore()
+  }
+})
+
+test('a discrete commit rejoins after two quiet frames; repeated commits keep coalescing', () => {
   const { meshes } = setup('item', 8)
   settle()
   now += 10_000

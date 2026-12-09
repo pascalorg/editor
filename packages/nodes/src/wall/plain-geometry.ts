@@ -6,11 +6,13 @@ import {
   containsPoint,
   DEFAULT_LEVEL_HEIGHT,
   getCurtainWallConfig,
+  getLevelElevations,
   getOpeningWallCut,
   getRailingWallConfig,
   getWallFaceDefault,
   getWallLevelZones,
   getWallPlaneTop,
+  isFloorAnchoredOpening,
   isRailingWall,
   type LevelNode,
   queryNodes,
@@ -57,6 +59,7 @@ export interface WallGeometryDeps {
   planeTop?: number
   slabs?: SlabNode[]
   terrainNodes?: Record<string, AnyNode>
+  openingContext?: AnyNode[]
 }
 
 export function resolveWallGeometryDependenciesForNodes(
@@ -88,6 +91,36 @@ export function resolveWallGeometryDependenciesForNodes(
     planeTop,
   }
 
+  if (
+    wall.top &&
+    children.some(
+      (child) =>
+        (child.type === 'door' || child.type === 'window') && isFloorAnchoredOpening(child),
+    )
+  ) {
+    const elevations = getLevelElevations(nodes)
+    const buildingId = elevations.get(levelId)?.buildingId
+    const stack = queryNodes<LevelNode>(nodes, { type: 'level' }).filter(
+      (level) => elevations.get(level.id)?.buildingId === buildingId,
+    )
+    deps.openingContext = [...stack]
+    if (buildingId && nodes[buildingId]) {
+      let ancestor: AnyNode | undefined = nodes[buildingId]
+      const seen = new Set<string>()
+      while (ancestor && !seen.has(ancestor.id)) {
+        seen.add(ancestor.id)
+        deps.openingContext.push(ancestor)
+        ancestor = nodes[ancestor.parentId ?? '']
+      }
+    }
+    for (const level of stack)
+      deps.openingContext.push(
+        ...queryNodes(nodes, {
+          parentId: level.id,
+          type: ['slab', 'wall', 'zone', 'ceiling', 'separator'],
+        }),
+      )
+  }
   if (wall.fillToTerrain) {
     deps.slabs = queryNodes(mutableNodes, { type: 'slab', parentId: levelId }) as SlabNode[]
     const terrainNodes: Record<string, AnyNode> = {}
@@ -241,6 +274,7 @@ function buildLocalSceneNodes(wall: WallNode, deps: WallGeometryDeps): Record<st
   if (deps.terrainNodes) {
     Object.assign(localNodes, deps.terrainNodes)
   }
+  for (const node of deps.openingContext ?? []) localNodes[node.id] = node
   if (deps.level) localNodes[deps.level.id] = deps.level
   for (const slab of deps.slabs ?? []) localNodes[slab.id] = slab
   for (const zone of deps.zones ?? []) localNodes[zone.id] = zone
@@ -340,6 +374,8 @@ export function buildPlainWallGeometry(input: PlainGeometryInput<WallNode>): Pla
       support.faceDatum,
       finishLayout,
       localNodes,
+      'repaired',
+      deps.planeTop,
     )
 
     if (isCurtain) {

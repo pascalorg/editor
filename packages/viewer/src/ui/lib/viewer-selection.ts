@@ -51,7 +51,11 @@ export type ViewerSource = {
 }
 
 /** A pointer hit, whichever renderer took it: the node and the hit in its level's local XZ. */
-export type ViewerPick = { nodeId: string; point: readonly [number, number] | null }
+export type ViewerPick = {
+  nodeId: string
+  point: readonly [number, number] | null
+  levelId?: string
+}
 
 export type ViewerSelection = {
   buildingId: BuildingNode['id'] | null
@@ -131,14 +135,21 @@ const hitPoint = new Vector3()
  */
 export function viewerPickFromNodeEvent(event: NodeEvent, nodes: ViewerNodes): ViewerPick | null {
   if (VIEWER_PASS_THROUGH_KINDS.has(event.node.type)) return null
-  const levelId = levelOfNode(event.node.id, nodes)
+  const sliceLevel = event.object?.userData.compilerProxy
+    ? event.object.userData.storeyId
+    : undefined
+  const levelId = sliceLevel ?? levelOfNode(event.node.id, nodes)
   const level = levelId ? sceneRegistry.nodes.get(levelId) : undefined
   if (level?.visible === false) return null
   if (!level) return { nodeId: event.node.id, point: null }
   level.updateWorldMatrix(true, false)
   hitPoint.set(...event.position)
   level.worldToLocal(hitPoint)
-  return { nodeId: event.node.id, point: [hitPoint.x, hitPoint.z] }
+  return {
+    nodeId: event.node.id,
+    point: [hitPoint.x, hitPoint.z],
+    ...(sliceLevel ? { levelId: sliceLevel } : {}),
+  }
 }
 
 /**
@@ -155,7 +166,7 @@ export function resolveViewerTarget(
 ): ViewerTarget | null {
   const node = nodes[pick.nodeId]
   if (!node || VIEWER_PASS_THROUGH_KINDS.has(node.type)) return null
-  const levelId = levelOfNode(node.id, nodes)
+  const levelId = pick.levelId ?? levelOfNode(node.id, nodes)
   const bypass = modifiers.alt || modifiers.shift || modifiers.ctrl || modifiers.meta
   if (!bypass && levelId && pick.point && ROOM_SURFACES.has(node.type)) {
     const room = resolveRoomHit(

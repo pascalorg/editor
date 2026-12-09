@@ -4,6 +4,7 @@ import { BaseNode, nodeType, objectId } from '../base'
 import { CutShape } from '../cut'
 import { BimClass, FREE_ELEMENT_CLASSES, HeldOrProxyClass } from '../element-classes'
 import { GeometryScriptSource } from '../geometry-source'
+import { Binding, PlanBinding, ShowOnLevels } from '../intent'
 import { MaterialSchema } from '../material'
 
 export const Vec3 = z.tuple([z.number(), z.number(), z.number()])
@@ -32,6 +33,7 @@ const spatialId = z.union([
 
 export const ParamSpec = z.object({
   id: key,
+  scope: z.enum(['type', 'instance']).optional().default('instance'),
   label: z.string().optional(),
   kind: z.enum(['number', 'boolean', 'enum', 'string']),
   default: ParamValue,
@@ -43,7 +45,7 @@ export const ParamSpec = z.object({
   axis: z.enum(['x', 'y', 'z']).optional(),
   anchor: z.enum(['center', 'min', 'max']).optional(),
 })
-export type ParamSpec = z.infer<typeof ParamSpec>
+export type ParamSpec = Omit<z.infer<typeof ParamSpec>, 'scope'> & { scope?: 'type' | 'instance' }
 
 // Keep the recursive recipe parser behind a boundary so per-node AOT parsers can compile.
 const proceduralRecipe = z.custom<Recipe>().transform((value, ctx) => {
@@ -263,6 +265,10 @@ export const ElementTypeNode = BaseNode.extend({
 export type ElementTypeNode = z.infer<typeof ElementTypeNode>
 export type ElementTypeId = ElementTypeNode['id']
 export const ElementBaseShape = {
+  base: Binding.optional(),
+  top: Binding.optional(),
+  showOnLevels: ShowOnLevels.optional(),
+  planBinding: PlanBinding.optional(),
   scale: z.never().optional(),
   predefinedType: z.string().optional(),
   containedIn: spatialId.nullable(),

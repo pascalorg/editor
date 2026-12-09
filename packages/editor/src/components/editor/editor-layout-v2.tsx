@@ -428,6 +428,7 @@ function RightColumn({
       {viewBar && <ViewBarRow leading={toolbarLeft} />}
       <div
         className="relative flex min-h-0 flex-1 flex-col overflow-hidden"
+        data-pascal-editor-stage
         style={{
           borderTopLeftRadius: 16,
           clipPath: 'inset(0 0 0 0 round 16px 0 0 0)',

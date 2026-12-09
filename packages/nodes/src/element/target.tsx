@@ -152,7 +152,7 @@ function fieldFor(spec: ParamSpec): ParamField<ParamValues> {
   }
 }
 
-function groupsFor(target: ElementTarget): ParamGroup<ParamValues>[] {
+export function groupsFor(target: ElementTarget): ParamGroup<ParamValues>[] {
   // A parameter wins a key it shares with an identity or repetition row.
   const isParam = (key: string) => target.schema.some((spec) => spec.id === key)
   const identity: ParamField<ParamValues>[] = [
@@ -164,9 +164,23 @@ function groupsFor(target: ElementTarget): ParamGroup<ParamValues>[] {
     // i18n-ignore: translated at display time by the editor inspector descriptor
     { label: 'Identity', fields: identity.filter((field) => !isParam(field.key)) },
   ]
-  if (target.schema.length > 0)
-    // i18n-ignore: translated at display time by the editor inspector descriptor
-    groups.push({ label: 'Parameters', fields: target.schema.map(fieldFor) })
+  for (const scope of ['type', 'instance'] as const) {
+    const specs = target.schema.filter((spec) => (spec.scope ?? 'instance') === scope)
+    if (!specs.length) continue
+    groups.push({
+      // i18n-ignore: translated at display time by the editor inspector descriptor
+      label: scope === 'type' ? 'Type parameters' : 'Instance parameters',
+      fields: specs.map((spec) => ({
+        ...fieldFor(spec),
+        ...(target.type && target.params[spec.id] !== (target.type.params[spec.id] ?? spec.default)
+          ? {
+              overridden: true,
+              resetOverride: () => resetElementParameter(target, spec.id),
+            }
+          : {}),
+      })),
+    })
+  }
   const repetition = repetitionKeys(target.node).filter((key) => !isParam(key))
   if (repetition.length > 0)
     groups.push({
@@ -196,6 +210,20 @@ function targetValue(target: ElementTarget, key: string): unknown {
   if (generator && generator.kind !== 'explicit' && key in generator)
     return (generator as Record<string, unknown>)[key]
   return undefined
+}
+
+export function resetElementParameter(target: ElementTarget, key: string): void {
+  useScene.transaction(() => {
+    const live = useScene.getState().nodes[target.node.id]
+    if (!live) return
+    if (target.row)
+      overridePlacement(useScene.document, addressOf(target), { paramOverrides: { [key]: null } })
+    else {
+      const params = { ...(live as ElementLike).params }
+      delete params[key]
+      useScene.getState().updateNode(live.id, { params } as Partial<AnyNode>)
+    }
+  })
 }
 
 /** Writes `values` to the target as one undo step: row and part edits are placement overrides. */

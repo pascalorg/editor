@@ -8,6 +8,7 @@ import {
   area,
   containsPoint,
   difference,
+  distanceToBoundary,
   type MultiPolygon,
   type Ring,
   union,
@@ -16,7 +17,33 @@ import { WALL_JUNCTION_TOLERANCE } from './room-graph'
 import type { LevelFootprintContext, TopologyRoom } from './room-topology-index'
 
 const sharedPlateCache = new Map<string, MultiPolygon>()
+const SHARED_CLEAR_CACHE_LIMIT = 512
+const sharedClearCache = new Map<string, MultiPolygon>()
 const clearCache = new WeakMap<TopologyRoom, MultiPolygon>()
+const ringSigCache = new WeakMap<object, string>()
+
+function isDeeplyFrozenRing(ring: Ring): boolean {
+  if (!Object.isFrozen(ring)) return false
+  for (let i = 0; i < ring.length; i += 1) {
+    if (!Object.isFrozen(ring[i])) return false
+  }
+  return true
+}
+
+function ringSignature(ring: Ring): string {
+  const frozen = isDeeplyFrozenRing(ring)
+  if (frozen) {
+    const hit = ringSigCache.get(ring)
+    if (hit !== undefined) return hit
+  }
+  let out = ''
+  for (let i = 0; i < ring.length; i += 1) {
+    const pt = ring[i]!
+    out += `${pt[0]},${pt[1]};`
+  }
+  if (frozen) ringSigCache.set(ring, out)
+  return out
+}
 const plateCache = new WeakMap<LevelFootprintContext, Map<string, MultiPolygon>>()
 const plateContexts = new WeakMap<MultiPolygon, LevelFootprintContext>()
 const miterCache = new WeakMap<LevelFootprintContext, WallMiterData>()
@@ -125,10 +152,163 @@ function boundaryFootprints(rooms: readonly TopologyRoom[]): WallFootprint[] {
 }
 
 const coverageCache = new WeakMap<MultiPolygon, WeakMap<Ring, boolean>>()
+type PlateBounds = {
+  outerBox: readonly [number, number, number, number]
+  holeBoxes: ReadonlyArray<readonly [number, number, number, number]>
+}
+const platePartBoundsCache = new WeakMap<MultiPolygon, PlateBounds[]>()
+
+function ringBBox(ring: Ring): readonly [number, number, number, number] {
+  let minX = Number.POSITIVE_INFINITY
+  let minZ = Number.POSITIVE_INFINITY
+  let maxX = Number.NEGATIVE_INFINITY
+  let maxZ = Number.NEGATIVE_INFINITY
+  for (let i = 0; i < ring.length; i += 1) {
+    const pt = ring[i]!
+    if (pt[0] < minX) minX = pt[0]
+    if (pt[0] > maxX) maxX = pt[0]
+    if (pt[1] < minZ) minZ = pt[1]
+    if (pt[1] > maxZ) maxZ = pt[1]
+  }
+  return [minX, minZ, maxX, maxZ]
+}
+
+function platePartBounds(plate: MultiPolygon): PlateBounds[] {
+  let cached = platePartBoundsCache.get(plate)
+  if (!cached) {
+    cached = plate.map((part) => ({
+      outerBox: ringBBox(part.outer),
+      holeBoxes: part.holes.map(ringBBox),
+    }))
+    platePartBoundsCache.set(plate, cached)
+  }
+  return cached
+}
+
+function segmentsIntersectOrTouch(
+  ax: number,
+  az: number,
+  bx: number,
+  bz: number,
+  cx: number,
+  cz: number,
+  dx: number,
+  dz: number,
+  eps: number,
+): boolean {
+  if (
+    Math.max(ax, bx) < Math.min(cx, dx) - eps ||
+    Math.max(cx, dx) < Math.min(ax, bx) - eps ||
+    Math.max(az, bz) < Math.min(cz, dz) - eps ||
+    Math.max(cz, dz) < Math.min(az, bz) - eps
+  ) {
+    return false
+  }
+  const orient = (px: number, pz: number, qx: number, qz: number, rx: number, rz: number) =>
+    (qx - px) * (rz - pz) - (qz - pz) * (rx - px)
+  const o1 = orient(ax, az, bx, bz, cx, cz)
+  const o2 = orient(ax, az, bx, bz, dx, dz)
+  const o3 = orient(cx, cz, dx, dz, ax, az)
+  const o4 = orient(cx, cz, dx, dz, bx, bz)
+  if (((o1 > 0 && o2 < 0) || (o1 < 0 && o2 > 0)) && ((o3 > 0 && o4 < 0) || (o3 < 0 && o4 > 0))) {
+    return true
+  }
+  const distPointSegSq = (
+    px: number,
+    pz: number,
+    sx: number,
+    sz: number,
+    ex: number,
+    ez: number,
+  ) => {
+    const ux = ex - sx
+    const uz = ez - sz
+    const lenSq = ux * ux + uz * uz
+    const t =
+      lenSq > 1e-18 ? Math.max(0, Math.min(1, ((px - sx) * ux + (pz - sz) * uz) / lenSq)) : 0
+    const dxp = px - (sx + t * ux)
+    const dzp = pz - (sz + t * uz)
+    return dxp * dxp + dzp * dzp
+  }
+  const epsSq = eps * eps
+  return (
+    distPointSegSq(ax, az, cx, cz, dx, dz) <= epsSq ||
+    distPointSegSq(bx, bz, cx, cz, dx, dz) <= epsSq ||
+    distPointSegSq(cx, cz, ax, az, bx, bz) <= epsSq ||
+    distPointSegSq(dx, dz, ax, az, bx, bz) <= epsSq
+  )
+}
+
+function ringStrictlyInsidePlate(plate: MultiPolygon, ring: Ring, margin: number): boolean {
+  if (ring.length < 3 || plate.length === 0) return false
+  const fBox = ringBBox(ring)
+  const parts = platePartBounds(plate)
+  for (let p = 0; p < plate.length; p += 1) {
+    const pb = parts[p]!
+    const ob = pb.outerBox
+    if (
+      fBox[0] <= ob[0] + margin ||
+      fBox[2] >= ob[2] - margin ||
+      fBox[1] <= ob[1] + margin ||
+      fBox[3] >= ob[3] - margin
+    ) {
+      continue
+    }
+    const part = plate[p]!
+    const singlePart: MultiPolygon = [part]
+    let allInside = true
+    for (let i = 0; i < ring.length; i += 1) {
+      const pt = ring[i]!
+      if (!containsPoint(singlePart, pt) || distanceToBoundary(singlePart, pt) <= margin) {
+        allInside = false
+        break
+      }
+    }
+    if (!allInside) continue
+    // Ensure no hole of `part` lies inside `ring` or touches its boundary.
+    let holeOverlap = false
+    for (let h = 0; h < pb.holeBoxes.length; h += 1) {
+      const hb = pb.holeBoxes[h]!
+      if (
+        hb[0] <= fBox[2] + margin &&
+        hb[2] >= fBox[0] - margin &&
+        hb[1] <= fBox[3] + margin &&
+        hb[3] >= fBox[1] - margin
+      ) {
+        holeOverlap = true
+        break
+      }
+    }
+    if (holeOverlap) continue
+    // Ensure no edge of `ring` crosses or comes within `margin` of `part.outer`.
+    const outer = part.outer
+    let edgeHits = false
+    for (let i = 0; i < ring.length && !edgeHits; i += 1) {
+      const a = ring[i]!
+      const b = ring[(i + 1) % ring.length]!
+      for (let j = 0; j < outer.length; j += 1) {
+        const c = outer[j]!
+        const d = outer[(j + 1) % outer.length]!
+        if (segmentsIntersectOrTouch(a[0], a[1], b[0], b[1], c[0], c[1], d[0], d[1], margin)) {
+          edgeHits = true
+          break
+        }
+      }
+    }
+    if (!edgeHits) return true
+  }
+  return false
+}
+
 function coversFootprint(plate: MultiPolygon, footprint: Ring) {
   const cache = coverageCache.get(plate) ?? new WeakMap<Ring, boolean>()
   const cached = cache.get(footprint)
   if (cached !== undefined) return cached
+  if (ringStrictlyInsidePlate(plate, footprint, 1e-5)) {
+    cache.set(footprint, true)
+    coverageCache.set(plate, cache)
+    return true
+  }
   try {
     const covered = area(difference(footprint, plate, { throwOnError: true })) < 1e-6
     cache.set(footprint, covered)
@@ -208,10 +388,31 @@ export function roomRailingFootprints(room: TopologyRoom): MultiPolygon {
 export function roomClearPolygon(room: TopologyRoom): MultiPolygon {
   const cached = clearCache.get(room)
   if (cached) return cached
+  const footprints = boundaryFootprints([room])
+  let sig = ringSignature(room.polygon)
+  for (let i = 0; i < room.holes.length; i += 1) {
+    sig += `|${ringSignature(room.holes[i]!)}`
+  }
+  sig += '#'
+  for (let i = 0; i < footprints.length; i += 1) {
+    sig += `|${ringSignature(footprints[i]!.polygon)}`
+  }
+  const shared = sharedClearCache.get(sig)
+  if (shared) {
+    sharedClearCache.delete(sig)
+    sharedClearCache.set(sig, shared)
+    clearCache.set(room, shared)
+    return shared
+  }
   const result = difference(
     { outer: room.polygon, holes: room.holes },
-    union(boundaryFootprints([room]).map(({ polygon }) => polygon)),
+    union(footprints.map(({ polygon }) => polygon)),
   )
+  sharedClearCache.set(sig, result)
+  if (sharedClearCache.size > SHARED_CLEAR_CACHE_LIMIT) {
+    const oldest = sharedClearCache.keys().next().value
+    if (oldest !== undefined) sharedClearCache.delete(oldest)
+  }
   clearCache.set(room, result)
   return result
 }

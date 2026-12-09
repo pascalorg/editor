@@ -25,10 +25,14 @@ export function duplicateWithoutMove(node: AnyNode) {
   const subtree = collectSubtree(useScene.getState().nodes, node.id)
   const parentId = node.parentId as AnyNodeId | null
   if (!subtree || !parentId) return null
-  const cloned = cloneNodesInto([subtree.root, ...subtree.descendants], {
-    rootId: node.id,
-    parentId,
-  })
+  const cloned = cloneNodesInto(
+    [subtree.root, ...subtree.descendants],
+    {
+      rootId: node.id,
+      parentId,
+    },
+    (id) => useScene.getState().nodes[id],
+  )
   useScene.getState().createNodes(copyCreateOps(cloned, parentId))
   return cloned.rootId
 }

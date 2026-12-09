@@ -7,6 +7,7 @@ import {
   collectAlignmentAnchors,
   emitter,
   type GridEvent,
+  gridAxesOnLevel,
   NEW_COLUMN_SLOTS,
   resolveFrozenFloorPlacementPatch,
   resolveSupportSlabPatch,
@@ -37,10 +38,7 @@ import {
   stopPlacementCommitPropagation,
   subscribeFloorPlacementClicks,
 } from '../shared/floor-placement'
-import {
-  collectStructuralGridAxes,
-  resolveStructuralGridSnap,
-} from '../structural-grid/coordination'
+import { resolveStructuralGridSnap } from '../structural-grid/coordination'
 import { framingPostToolChoices } from './post-placement'
 import { FramingPostTool } from './post-tool'
 import { ColumnPreview } from './renderer'
@@ -97,13 +95,13 @@ const PillarTool = () => {
     // node, so nothing real is excluded.
     let candidateNodes = useScene.getState().nodes
     let alignmentCandidates = collectAlignmentAnchors(candidateNodes, previewNode.id)
-    let structuralGrids = collectStructuralGridAxes(candidateNodes, activeLevelId)
+    let structuralGrids = gridAxesOnLevel(candidateNodes, activeLevelId)
     const refreshCandidates = () => {
       const nodes = useScene.getState().nodes
       if (nodes === candidateNodes) return
       candidateNodes = nodes
       alignmentCandidates = collectAlignmentAnchors(nodes, previewNode.id)
-      structuralGrids = collectStructuralGridAxes(nodes, activeLevelId)
+      structuralGrids = gridAxesOnLevel(nodes, activeLevelId)
     }
 
     const pointedSurfaceFor = (event: FloorPlacementClickTriggerEvent) =>

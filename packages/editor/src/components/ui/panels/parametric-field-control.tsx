@@ -30,6 +30,20 @@ export function ParametricFieldControl({
   const i18n = usePascalI18n()
   const key = String(field.key)
 
+  if (field.overridden && field.resetOverride) {
+    const { overridden: _overridden, resetOverride, ...plain } = field
+    return (
+      <div className="flex items-center">
+        <div className="min-w-0 flex-1">
+          <ParametricFieldControl field={plain as ParamField<AnyNode>} value={value} mixed={mixed} onChange={onChange} onCommit={onCommit} onCancel={onCancel} />
+        </div>
+        <button type="button" className="mr-3 rounded-full px-2 text-xs" onClick={resetOverride}
+          title={i18n._({ id: 'editor.panels.resetParameter', message: 'Reset to type value' })}
+          aria-label={i18n._({ id: 'editor.panels.resetParameter', message: 'Reset to type value' })}>●</button>
+      </div>
+    )
+  }
+
   switch (field.kind) {
     case 'number': {
       const num = typeof value === 'number' ? value : (field.default ?? 0)

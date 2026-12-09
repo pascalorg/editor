@@ -25,6 +25,7 @@ import {
   NewerSceneVersionError,
   normalizeIncomingNode,
   normalizeScene,
+  SceneUpgradeError,
   sparseFamilyVersions,
   upgradeFamilies,
 } from './normalize-scene'
@@ -54,7 +55,13 @@ for (const [file, hash] of Object.entries(baseline)) {
         .filter((node: any) => node.parentId == null)
         .map((node: any) => node.id)
     const canonical = prepareSceneSnapshot(source.nodes, roots, source)
-    expect(canonical.familyVersions).toEqual({ element: 3 })
+    expect(canonical.familyVersions).toEqual({
+      element: 5,
+      'element-type': 3,
+      wall: 12,
+      column: 2,
+      'structural-grid': 2,
+    })
     const { familyVersions: _versions, ...payload } = canonical
     expect(portableSceneHash(payload)).toBe(hash)
     const again = normalizeScene(canonical).scene
@@ -240,7 +247,7 @@ test('newer data is refused before plugins, legacy repair or quarantine even in 
 })
 
 test.each([true, false])(
-  'legacy failures preserve malformed walls, zones and hosted doors in strict=%s',
+  'wall upgrades validate malformed legacy walls and retain failed payloads and hosted doors in quarantine: strict=%s',
   (strict) => {
     const level = LevelNode.parse({ id: 'level_malformed' })
     const wall = WallNode.parse({ id: 'wall_bad', parentId: level.id, start: [0, 0], end: [4, 0] })
@@ -258,22 +265,25 @@ test.each([true, false])(
     const savedBytes = JSON.stringify(source)
     const warning = spyOn(console, 'warn').mockImplementation(() => {})
     try {
-      const result = normalizeScene(source, { strict })
-      expect(Object.keys(result.scene.nodes)).toEqual(Object.keys(source.nodes))
-      expect(result.scene.quarantine).toBeUndefined()
-      expect(result.report.failures).toEqual([])
-      const { familyVersions: _versions, ...saved } = prepareSceneSnapshot(
-        result.scene.nodes,
-        result.scene.rootNodeIds as never,
-        result.scene,
-      )
-      // Legacy load preserves these saved bytes, including malformed geometry.
-      expect(JSON.stringify(saved)).toBe(savedBytes)
+      if (strict) {
+        expect(() => normalizeScene(source, { strict })).toThrow(SceneUpgradeError)
+        expect(() =>
+          normalizeScene({ ...source, familyVersions: { wall: 1 } }, { strict }),
+        ).toThrow(SceneUpgradeError)
+      } else {
+        const result = normalizeScene(source, { strict })
+        expect(result.scene.nodes[zone.id]).toEqual(source.nodes[zone.id])
+        expect(result.scene.nodes[wall.id]).toBeUndefined()
+        expect(result.scene.nodes[door.id]).toBeUndefined()
+        expect(result.scene.quarantine?.nodes[wall.id]).toEqual(source.nodes[wall.id])
+        expect(result.scene.quarantine?.nodes[door.id]).toEqual(source.nodes[door.id])
+        expect(result.report.failures.map((error) => error.nodeId)).toEqual([wall.id])
+        const olderWall = normalizeScene({ ...source, familyVersions: { wall: 1 } }, { strict })
+        expect(olderWall.scene.nodes).toEqual(result.scene.nodes)
+        expect(olderWall.scene.quarantine?.nodes).toEqual(result.scene.quarantine?.nodes)
+      }
       expect(JSON.stringify(source)).toBe(savedBytes)
       expect(warning).toHaveBeenCalled()
-      const olderWall = normalizeScene({ ...source, familyVersions: { wall: 1 } }, { strict })
-      expect(olderWall.scene.nodes).toEqual(result.scene.nodes)
-      expect(olderWall.scene.quarantine).toBeUndefined()
     } finally {
       warning.mockRestore()
     }

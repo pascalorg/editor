@@ -1,21 +1,17 @@
 import { describe, expect, test } from 'bun:test'
-import { StructuralGridNode } from '@pascal-app/core'
-import {
-  collectStructuralGridAxes,
-  resolveStructuralGridReference,
-  resolveStructuralGridSnap,
-} from './coordination'
+import { gridAxesOnLevel, LevelNode, StructuralGridNode } from '@pascal-app/core'
+import { resolveStructuralGridReference, resolveStructuralGridSnap } from './coordination'
 
 const vertical = StructuralGridNode.parse({
   id: 'structural-grid_1',
-  parentId: 'level_main',
+  parentId: 'building_main',
   start: [2, 0],
   end: [2, 8],
   label: '1',
 })
 const horizontal = StructuralGridNode.parse({
   id: 'structural-grid_a',
-  parentId: 'level_main',
+  parentId: 'building_main',
   start: [0, 3],
   end: [8, 3],
   label: 'A',
@@ -56,11 +52,17 @@ describe('structural-grid coordination', () => {
       id: 'structural-grid_hidden',
       visible: false,
     })
-    const nodes = { [vertical.id]: vertical, [horizontal.id]: horizontal, [hidden.id]: hidden }
-    expect(collectStructuralGridAxes(nodes, 'level_main').map((axis) => axis.id)).toEqual([
+    const nodes = {
+      level_main: LevelNode.parse({ id: 'level_main', parentId: 'building_main' }),
+      level_other: LevelNode.parse({ id: 'level_other', parentId: 'building_other' }),
+      [vertical.id]: vertical,
+      [horizontal.id]: horizontal,
+      [hidden.id]: hidden,
+    }
+    expect(gridAxesOnLevel(nodes, 'level_main').map((axis) => axis.id)).toEqual([
       vertical.id,
       horizontal.id,
     ])
-    expect(collectStructuralGridAxes(nodes, 'level_other')).toEqual([])
+    expect(gridAxesOnLevel(nodes, 'level_other')).toEqual([])
   })
 })

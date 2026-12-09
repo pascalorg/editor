@@ -868,3 +868,58 @@ describe('resolveExportLevels', () => {
     ])
   })
 })
+
+test('PDF collection traverses building-scoped nodes with the requested level as context', () => {
+  const restoreRegistry = nodeRegistry._snapshot()
+  const kind = 'test:building-datum'
+  const building = BuildingNode.parse({
+    id: 'building_datum',
+    children: ['level_datum', 'structural-grid_pdf'],
+  })
+  const level = LevelNode.parse({ id: 'level_datum', parentId: building.id })
+  const axis = {
+    id: 'structural-grid_pdf',
+    type: kind,
+    parentId: building.id,
+    visible: true,
+  } as unknown as AnyNode
+  const other = { ...axis, id: 'structural-grid_pdf_other', parentId: 'building_other' } as AnyNode
+  const model: FloorplanGeometry = { kind: 'line', x1: 0, y1: 3, x2: 8, y2: 3, stroke: '#475569' }
+  const parents: string[] = []
+  registerNode({
+    kind,
+    schemaVersion: 1,
+    schema: z.object({ type: z.literal(kind) }),
+    category: 'structure',
+    defaults: () => ({}),
+    capabilities: {},
+    floorplanScope: 'building',
+    floorplan: (_node, ctx) => {
+      parents.push(ctx.parent!.id)
+      return model
+    },
+  } as AnyNodeDefinition)
+  const nodes = Object.fromEntries([building, level, axis, other].map((node) => [node.id, node]))
+  try {
+    const collect = () =>
+      collectFloorplanGeometry(
+        nodes,
+        level.id,
+        'full',
+        'metric',
+        'meters',
+        DEFAULT_FLOORPLAN_ANNOTATION_VISIBILITY,
+        'floor-plan',
+        'both',
+        undefined,
+      )
+    const geometry = collect()
+    expect(geometry.map(({ id }) => id)).toEqual([axis.id])
+    expect(geometry[0]!.model).toEqual(model)
+    expect(parents).toEqual([level.id])
+    building.visible = false
+    expect(collect()).toEqual([])
+  } finally {
+    restoreRegistry()
+  }
+})

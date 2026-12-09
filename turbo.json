@@ -36,7 +36,7 @@
       "outputs": []
     },
     "@pascal-app/viewer#test": {
-      "dependsOn": ["build"],
+      "dependsOn": ["build", "@pascal-app/nodes#build"],
       "outputs": []
     },
     "@pascal-app/mcp#test": {

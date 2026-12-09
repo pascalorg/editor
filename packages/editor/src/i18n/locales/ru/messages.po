@@ -1154,13 +1154,6 @@ msgstr "Развернуть боковую панель"
 msgid "app.viewerToolbar.expert"
 msgstr "Эксперт"
 
-# Source-Hash: be12f8788f1f0a05
-# Review: human
-# English: "Exploded"
-#: apps/editor/components/viewer-toolbar.tsx
-msgid "app.viewerToolbar.exploded"
-msgstr "Разнесённый вид"
-
 # Source-Hash: 08ecd5878b08139d
 # Review: human
 # English: "Feet & inches"
@@ -1233,13 +1226,6 @@ msgstr "Внутр. + наруж. Ø"
 msgid "app.viewerToolbar.inside"
 msgstr "Внутри"
 
-# Source-Hash: 4bf4a6861d7d633e
-# Review: human
-# English: "Levels: {mode}"
-#: apps/editor/components/viewer-toolbar.tsx
-msgid "app.viewerToolbar.levelsMode"
-msgstr "Этажи: {mode}"
-
 # Source-Hash: 803532407fb5962b
 # Review: human
 # English: "Low"
@@ -1253,13 +1239,6 @@ msgstr "Низкое"
 #: apps/editor/components/viewer-toolbar.tsx
 msgid "app.viewerToolbar.magneticSnap"
 msgstr "Магнитная привязка"
-
-# Source-Hash: 387082cd5f118bed
-# Review: human
-# English: "Manual"
-#: apps/editor/components/viewer-toolbar.tsx
-msgid "app.viewerToolbar.manual"
-msgstr "Вручную"
 
 # Source-Hash: 2fb69122dd996c0a
 # Review: human
@@ -1450,20 +1429,6 @@ msgstr "Общее для 2D и 3D"
 #: apps/editor/components/viewer-toolbar.tsx
 msgid "app.viewerToolbar.show"
 msgstr "Показать"
-
-# Source-Hash: e9f59b513f2f45ac
-# Review: human
-# English: "Solo"
-#: apps/editor/components/viewer-toolbar.tsx
-msgid "app.viewerToolbar.solo"
-msgstr "Один этаж"
-
-# Source-Hash: 481b7608ce12139b
-# Review: human
-# English: "Stack"
-#: apps/editor/components/viewer-toolbar.tsx
-msgid "app.viewerToolbar.stack"
-msgstr "Стопкой"
 
 # Source-Hash: 61ad94ca68b0458e
 # Review: human
@@ -7591,6 +7556,181 @@ msgstr "Плакучее"
 msgid "editor.inspector.option.wye.14vupc8"
 msgstr "Косой тройник"
 
+# Source-Hash: 84e4e2f82fdc37a2
+# Review: required
+# AI-Provider: claude-code
+# English: "Along axis"
+#: packages/editor/src/components/ui/panels/intent-binding-controls.tsx
+#, fuzzy
+msgid "editor.intent.alongAxis"
+msgstr "Вдоль оси"
+
+# Source-Hash: 8028c69718d35b02
+# Review: required
+# AI-Provider: claude-code
+# English: "Axes {first} · {second}"
+#: packages/editor/src/lib/intent-plan-move.ts
+#, fuzzy
+msgid "editor.intent.axesCrossingLabel"
+msgstr "Оси {first} · {second}"
+
+# Source-Hash: ca9bb355c2fb0ade
+# Review: required
+# AI-Provider: claude-code
+# English: "Axis {label}"
+#: packages/editor/src/components/ui/panels/intent-binding-controls.tsx
+#: packages/editor/src/lib/intent-plan-move.ts
+#, fuzzy
+msgid "editor.intent.axisLabel"
+msgstr "Ось {label}"
+
+# Source-Hash: 49f826f7b7940a54
+# Review: required
+# AI-Provider: claude-code
+# English: "Axis offset"
+#: packages/editor/src/components/ui/panels/intent-binding-controls.tsx
+#, fuzzy
+msgid "editor.intent.axisOffset"
+msgstr "Смещение от оси"
+
+# Source-Hash: 71e145603eaef521
+# Review: required
+# AI-Provider: claude-code
+# English: "Base binding"
+#: packages/editor/src/components/ui/panels/intent-binding-controls.tsx
+#, fuzzy
+msgid "editor.intent.baseBinding"
+msgstr "Привязка основания"
+
+# Source-Hash: 49a1a7a5183ed012
+# Review: required
+# AI-Provider: claude-code
+# English: "Base offset"
+#: packages/editor/src/components/ui/panels/intent-binding-controls.tsx
+#, fuzzy
+msgid "editor.intent.baseOffset"
+msgstr "Смещение основания"
+
+# Source-Hash: 525524e43dc25390
+# Review: required
+# AI-Provider: claude-code
+# English: "Clamped to maximum {value}"
+#: packages/editor/src/components/ui/panels/intent-binding-controls.tsx
+#, fuzzy
+msgid "editor.intent.clampedMax"
+msgstr "Ограничено максимумом {value}"
+
+# Source-Hash: a1520f722f83e82c
+# Review: required
+# AI-Provider: claude-code
+# English: "Clamped to minimum {value}"
+#: packages/editor/src/components/ui/panels/intent-binding-controls.tsx
+#, fuzzy
+msgid "editor.intent.clampedMin"
+msgstr "Ограничено минимумом {value}"
+
+# Source-Hash: 5af21e15d774eb57
+# Review: required
+# AI-Provider: claude-code
+# English: "{target} floor"
+#: packages/editor/src/lib/intent-top-handle.ts
+#, fuzzy
+msgid "editor.intent.datumElevation"
+msgstr "Пол {target}"
+
+# Source-Hash: 669ff7b412bf9c3c
+# Review: required
+# AI-Provider: claude-code
+# English: "{datum} - {offset}"
+#: packages/editor/src/components/ui/panels/intent-binding-controls.tsx
+#, fuzzy
+msgid "editor.intent.datumMinusOffset"
+msgstr "{datum} - {offset}"
+
+# Source-Hash: 2b393251d992f379
+# Review: required
+# AI-Provider: claude-code
+# English: "{datum} + {offset}"
+#: packages/editor/src/components/ui/panels/intent-binding-controls.tsx
+#, fuzzy
+msgid "editor.intent.datumPlusOffset"
+msgstr "{datum} + {offset}"
+
+# Source-Hash: 43c71803295ade6a
+# Review: required
+# AI-Provider: claude-code
+# English: "{target} top"
+#: packages/editor/src/lib/intent-top-handle.ts
+#, fuzzy
+msgid "editor.intent.datumTop"
+msgstr "Верх {target}"
+
+# Source-Hash: 646ef0fbcbc58edf
+# Review: required
+# AI-Provider: claude-code
+# English: "Height"
+#: packages/editor/src/components/ui/panels/intent-binding-controls.tsx
+#, fuzzy
+msgid "editor.intent.height"
+msgstr "Высота"
+
+# Source-Hash: e6019ce5b92e5e61
+# Review: required
+# AI-Provider: claude-code
+# English: "Missing datum"
+#: packages/editor/src/components/ui/panels/intent-binding-controls.tsx
+#, fuzzy
+msgid "editor.intent.missingDatum"
+msgstr "Отсутствующая база"
+
+# Source-Hash: c74cf5edef802656
+# Review: required
+# AI-Provider: claude-code
+# English: "Grid binding"
+#: packages/editor/src/components/ui/panels/intent-binding-controls.tsx
+#, fuzzy
+msgid "editor.intent.planBinding"
+msgstr "Привязка к сетке"
+
+# Source-Hash: 73355f419d833af1
+# Review: required
+# AI-Provider: claude-code
+# English: "Second axis offset"
+#: packages/editor/src/components/ui/panels/intent-binding-controls.tsx
+#, fuzzy
+msgid "editor.intent.secondAxisOffset"
+msgstr "Смещение от второй оси"
+
+# Source-Hash: 026499f02fb2aa7a
+# Review: required
+# AI-Provider: claude-code
+# English: "Top binding"
+#: packages/editor/src/components/ui/panels/intent-binding-controls.tsx
+#, fuzzy
+msgid "editor.intent.topBinding"
+msgstr "Верхняя привязка"
+
+# Source-Hash: f7668562f320b4f0
+# Review: required
+# AI-Provider: claude-code
+# English: "Unbind"
+#: packages/editor/src/components/ui/panels/intent-binding-controls.tsx
+#, fuzzy
+msgid "editor.intent.unbind"
+msgstr "Отвязать"
+
+# Source-Hash: f7668562f320b4f0
+# Review: required
+# AI-Provider: claude-code
+# English: "Unbind"
+#: packages/editor/src/components/editor-2d/floorplan-alignment-guide-layer.tsx
+#: packages/editor/src/components/editor/alignment-3d-guide-layer.tsx
+#: packages/editor/src/lib/intent-plan-move.ts
+#: packages/editor/src/lib/intent-top-handle.ts
+#, fuzzy
+msgid "editor.intent.unbindPreview"
+msgstr "Отвязать"
+
 # Source-Hash: 179b025e25f9a091
 # Review: human
 # English: "Collapse"
@@ -10148,6 +10288,16 @@ msgstr "Разблокировать"
 #: packages/editor/src/components/ui/panels/reference-panel.tsx
 msgid "editor.panels.referencePanel.xyz"
 msgstr "XYZ"
+
+# Source-Hash: d5dc4ae64f7868b9
+# Review: required
+# AI-Provider: claude-code
+# AI-Model: claude-opus-5-5
+# English: "Reset to type value"
+#: packages/editor/src/components/ui/panels/parametric-field-control.tsx
+#, fuzzy
+msgid "editor.panels.resetParameter"
+msgstr "Сбросить к значению типа"
 
 # Source-Hash: e01549105012f8d2
 # Review: human
@@ -23191,7 +23341,6 @@ msgstr "{kind} {number}"
 #: packages/nodes/src/ceiling/panel.tsx
 #: packages/nodes/src/roof/panel.tsx
 #: packages/nodes/src/stair/panel.tsx
-#: packages/nodes/src/wall/panel.tsx
 msgid "node.panel.currently"
 msgstr "Сейчас: {value}"
 
@@ -29592,13 +29741,6 @@ msgstr "Изгиб"
 msgid "node.wall.panel.custom"
 msgstr "Своя"
 
-# Source-Hash: b2a1b3bc9676fe05
-# Review: human
-# English: "Custom height"
-#: packages/nodes/src/wall/panel.tsx
-msgid "node.wall.panel.customHeight"
-msgstr "Своя высота"
-
 # Source-Hash: 99ac4d03c3061f3a
 # Review: human
 # English: "Depth"
@@ -29665,7 +29807,7 @@ msgstr "Плоский"
 # Source-Hash: a5c2353769b603d5
 # Review: human
 # English: "Follows level"
-#: packages/nodes/src/wall/panel.tsx
+#: packages/nodes/src/wall/intent.ts
 msgid "node.wall.panel.followsLevel"
 msgstr "Следует за этажом"
 
@@ -29976,13 +30118,6 @@ msgstr "{thickness} · по составу стены"
 #: packages/nodes/src/wall/panel.tsx
 msgid "node.wall.panel.thisProject"
 msgstr "Этот проект"
-
-# Source-Hash: 27644f0497fd9849
-# Review: human
-# English: "Top"
-#: packages/nodes/src/wall/panel.tsx
-msgid "node.wall.panel.top"
-msgstr "Сверху"
 
 # Source-Hash: 3ee03b0e9ae1be4c
 # Review: human

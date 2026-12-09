@@ -1,4 +1,7 @@
 import { EXISTING_REFERENCES, METADATA_REFERENCES } from '../contracts/reference-inventory'
+import { supportsIntent } from '../intent/bindings'
+import { positionCopiedNode, remapCopiedBindings } from '../intent/copy'
+import { ancestorOfKind } from '../intent/resolver'
 import {
   remapConstructionDimensionReferences,
   remapMeasurementReferences,
@@ -37,6 +40,26 @@ export type Subtree = {
 function extractIdPrefix(id: string): string {
   const i = id.indexOf('_')
   return i === -1 ? 'node' : id.slice(0, i)
+}
+
+/**
+ * Where a copied descendant goes when the copy is displaced. Level-space elements take the whole
+ * displacement. Parent-local parts (hosted or part of an assembly) move with their parent, so
+ * only a binding that pins them in level space needs the shift: a plan binding for X/Z, a base
+ * binding for height.
+ */
+function copiedPosition(
+  node: AnyNode,
+  displacement: number[] | undefined,
+): [number, number, number] | undefined {
+  if (!displacement || !supportsIntent(node) || !('position' in node)) return undefined
+  const local = !isElementNode(node) || Boolean(node.hostedBy || node.partOf)
+  if (local && !node.planBinding && !(isElementNode(node) && node.base)) return undefined
+  return node.position.map((value, axis) => {
+    const pinned =
+      !local || (axis === 1 ? Boolean(isElementNode(node) && node.base) : Boolean(node.planBinding))
+    return pinned ? value + displacement[axis]! : value
+  }) as [number, number, number]
 }
 
 function getChildIds(node: AnyNode): AnyNodeId[] {
@@ -80,6 +103,8 @@ export function collectSubtree(
 }
 
 export type CloneNodesIntoOptions = {
+  /** A batch may allocate identities once across several copied roots. */
+  idMap?: ReadonlyMap<AnyNodeId, AnyNodeId>
   /**
    * The id of the root node within `nodes` (i.e. the node whose
    * `parentId` becomes `parentId` in the destination instead of being
@@ -96,8 +121,8 @@ export type CloneNodesIntoOptions = {
   /**
    * Optional override for the cloned root's `position` (most placement
    * flows stamp the cursor / target point here). When omitted, the
-   * root's own `position` field is preserved verbatim. Descendants
-   * always keep their original positions — those are local to the root.
+   * root's own `position` field is preserved verbatim. Level-space and bound
+   * descendants receive the same displacement; parent-local positions stay unchanged.
    */
   position?: readonly [number, number, number]
 }
@@ -121,7 +146,7 @@ export type CloneNodesIntoResult = {
  *   2. Mint a fresh id for every node, preserving the prefix
  *      (`wall_…`, `door_…`, etc.) so logs and lookups stay readable.
  *   3. Rewrite `parentId`, `children[]` to use the fresh ids.
- *   4. Stamp `position` onto the root if provided.
+ *   4. Apply the requested root displacement to level-space and bound positions.
  *   5. Set the root's `parentId` to `opts.parentId` when supplied.
  *
  * Element relationships are remapped here; an element destination requires
@@ -135,10 +160,10 @@ export function cloneNodesInto(
   getDestination?: (id: AnyNodeId) => AnyNode | undefined,
 ): CloneNodesIntoResult {
   // Phase 1 — mint fresh ids for every node, preserving the prefix.
-  const idMap = new Map<AnyNodeId, AnyNodeId>()
+  const idMap = new Map<AnyNodeId, AnyNodeId>(opts.idMap)
   for (const node of nodes) {
     const prefix = extractIdPrefix(node.id)
-    idMap.set(node.id, generateId(prefix) as AnyNodeId)
+    if (!idMap.has(node.id)) idMap.set(node.id, generateId(prefix) as AnyNodeId)
   }
 
   const rootFreshId = idMap.get(opts.rootId)
@@ -225,13 +250,6 @@ export function cloneNodesInto(
       cloned = remapConstructionDimensionReferences(cloned, idMap)
     }
     if (original.id === opts.rootId) {
-      if (opts.position && cloned.type !== 'element-type') {
-        ;(cloned as { position: [number, number, number] }).position = [
-          opts.position[0],
-          opts.position[1],
-          opts.position[2],
-        ]
-      }
       root = cloned
     } else {
       out.push(cloned)
@@ -259,7 +277,22 @@ export function cloneNodesInto(
     throw new Error('cloneNodesInto: root node missing after clone')
   }
 
-  return { rootId: rootFreshId, nodes: [root, ...out], idMap }
+  const copies = [root, ...out]
+  const copyMap = new Map(copies.map((node) => [node.id, node]))
+  const originals = new Map([...idMap].map(([source, copy]) => [copy, source]))
+  const get = (id: string) => copyMap.get(id) ?? getDestination?.(originals.get(id) ?? id)
+  const destinationBuilding = ancestorOfKind(get, root, 'building') ?? null
+  const displacement =
+    opts.position && 'position' in root
+      ? opts.position.map((value, axis) => value - root.position[axis]!)
+      : undefined
+  for (const node of copies) {
+    // Classify before remapping can freeze bindings and erase their coordinate intent.
+    const position = node === root ? opts.position : copiedPosition(node, displacement)
+    remapCopiedBindings(node, idMap, destinationBuilding, get)
+    if (position) positionCopiedNode(node, position, get)
+  }
+  return { rootId: rootFreshId, nodes: copies, idMap }
 }
 
 /**

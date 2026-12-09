@@ -7,20 +7,25 @@ import {
   moveNodeTool,
 } from '../agent-tools'
 import { isAgentRefusal } from '../agent-tools/refusal'
+import { SceneDocument } from '../document/scene-document'
 import { cloneNodesInto, collectSubtree } from '../registry/subtree'
 import {
   type AnyNode,
   type AnyNodeId,
+  BuildingNode,
   CeilingNode,
   DoorNode,
+  ElementNode,
   ItemNode,
   LevelNode,
   RoofNode,
   RoofSegmentNode,
   SkylightNode,
+  StructuralGridNode,
   WallNode,
   WindowNode,
 } from '../schema'
+import { isElementNode } from '../schema/element-classes'
 import { applySceneChanges } from './apply-changes'
 import { duplicateNode } from './duplicate-node'
 import { AGENT_OPERATIONS } from './index'
@@ -282,6 +287,62 @@ describe('move_node', () => {
 })
 
 describe('duplicate_node', () => {
+  for (const twoAxes of [false, true])
+    test(`an offset copy retains its ${twoAxes ? 'two-axis' : 'one-axis'} binding after insertion`, () => {
+      const building = BuildingNode.parse({ id: 'building_bound' })
+      const level = LevelNode.parse({ id: 'level_bound', parentId: building.id })
+      const a = StructuralGridNode.parse({
+        id: 'structural-grid_a',
+        parentId: level.id,
+        start: [1, 2],
+        end: [4, 6],
+      })
+      const b = StructuralGridNode.parse({
+        id: 'structural-grid_b',
+        parentId: level.id,
+        start: [-2, 1],
+        end: [3, 1],
+      })
+      const source = ElementNode.parse({
+        id: 'element_bound',
+        bimClass: 'building-element-proxy',
+        parentId: level.id,
+        containedIn: level.id,
+        shapeSource: { kind: 'none' },
+        base: { target: level.id, offset: 1 },
+        planBinding: {
+          primary: { target: a.id, offset: 2 },
+          ...(twoAxes ? { secondary: { target: b.id, offset: 3 } } : { along: 3 }),
+        },
+      })
+      const doc = new SceneDocument()
+      const local = { origin: 'local', history: 'record' } as const
+      doc.transact(local, (tx) =>
+        tx.createNodes([building, level, a, b, source].map((node) => ({ node }))),
+      )
+      const before = structuredClone(doc.get(source.id) as ElementNode)
+      const { changes } = duplicateNode(
+        doc.snapshot().nodes,
+        { ids: [source.id], offset: [4, -2] },
+        context,
+      )
+      const copyId = changes!.create![0]!.node.id
+      doc.transact(local, (tx) => tx.createNodes(changes!.create!))
+      const copy = doc.get(copyId) as ElementNode
+      expect(copy.position[0]).toBeCloseTo(before.position[0] + 4)
+      expect(copy.position[2]).toBeCloseTo(before.position[2] - 2)
+      expect(copy.position[1]).toBe(1)
+      expect(copy.planBinding?.primary.target).toBe(a.id)
+      expect(copy.planBinding?.primary.offset).toBeCloseTo(-2.4)
+      if (twoAxes) {
+        expect(copy.planBinding?.secondary?.target).toBe(b.id)
+        expect(copy.planBinding?.secondary?.offset).toBeCloseTo(1)
+      } else expect(copy.planBinding?.along).toBeCloseTo(3.8)
+      expect(doc.get(source.id)).toEqual(before)
+      doc.transact(local, (tx) => tx.updateNode(a.id, { start: [3, 2], end: [6, 6] }))
+      expect((doc.get(copyId) as ElementNode).position).not.toEqual(copy.position)
+    })
+
   test('is registered once, under the shared contract', () => {
     expect(AGENT_OPERATIONS.duplicate_node).toBe(duplicateNode)
     expect(duplicateNodeTool.name).toBe('duplicate_node')
@@ -409,5 +470,46 @@ test('moving an entry door refuses a transom above its resolved wall ceiling, ev
         moveNode(nodes, { id: 'door_a', by: [0.1, 0], force: true } as never, context),
       ),
     ).toBe('wall_too_low')
+  }
+})
+
+test('duplicate_node preserves same-building targets and freezes targets outside the destination', () => {
+  const a = BuildingNode.parse({ id: 'building_copy_a' }),
+    b = BuildingNode.parse({ id: 'building_copy_b' })
+  const level = LevelNode.parse({ id: 'level_copy_a', parentId: a.id }),
+    target = LevelNode.parse({ id: 'level_copy_b', parentId: b.id })
+  const axis = StructuralGridNode.parse({
+    id: 'structural-grid_copy',
+    parentId: level.id,
+    start: [0, 0],
+    end: [10, 0],
+  })
+  const node = ElementNode.parse({
+    id: 'element_copy',
+    bimClass: 'building-element-proxy',
+    containedIn: level.id,
+    parentId: level.id,
+    position: [2, 1, 3],
+    shapeSource: { kind: 'none' },
+    planBinding: { primary: { target: axis.id, offset: 3, value: 3 }, along: 2 },
+  })
+  const nodes = Object.fromEntries([a, b, level, target, axis, node].map((n) => [n.id, n]))
+  const internal = duplicateNode(
+    nodes,
+    { ids: [node.id, axis.id], targetLevelId: target.id },
+    context,
+  ).changes!.create!
+  const follower = internal.find(({ node: copy }) => isElementNode(copy))!.node as ElementNode
+  const copiedAxis = internal.find(({ node: copy }) => copy.type === 'structural-grid')!.node
+  expect(follower.planBinding?.primary.target).toBe(copiedAxis.id)
+  for (const outside of [false, true]) {
+    const result = duplicateNode(
+      nodes,
+      { ids: [node.id], ...(outside ? { targetLevelId: target.id } : {}) },
+      context,
+    )
+    const copy = result.changes!.create![0]!.node as ElementNode
+    expect(copy.planBinding?.primary.target).toBe(outside ? undefined : axis.id)
+    expect(copy.position).toEqual([2, 1, 3])
   }
 })

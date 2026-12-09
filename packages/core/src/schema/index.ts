@@ -88,6 +88,7 @@ export {
   LightGlow,
   LightSpot,
 } from './geometry-source'
+export * from './intent'
 export type {
   MaterialMapProperties,
   MaterialMaps,

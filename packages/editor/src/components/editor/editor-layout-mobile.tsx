@@ -228,7 +228,7 @@ export function EditorLayoutMobile({
       >
         {/* Viewer column: sized by committed sheet height */}
         <div className="absolute inset-x-0 top-0 overflow-hidden" style={{ height: viewerHeight }}>
-          <div className="relative h-full w-full">
+          <div className="relative h-full w-full" data-pascal-editor-stage>
             {(viewBar || viewerToolbarLeft || viewerToolbarRight) && !isCaptureMode && (
               <div className="pointer-events-none absolute top-3 right-3 left-3 z-20 flex items-center justify-between gap-2">
                 <div className="flex items-center gap-2">
