@@ -48,7 +48,7 @@ import { type Group, Matrix3, Matrix4, type Object3D, Quaternion, Ray, Vector3 }
 import { markToolCancelConsumed } from '../../../hooks/use-keyboard'
 import { clearPlacementSurface } from '../../../lib/active-placement-surface'
 import { cameraFacingYaw } from '../../../lib/camera-facing'
-import { isFreeRotatable, nodeYaw, playRotationKeySFX } from '../../../lib/node-rotation'
+import { isFreeRotatable, playRotationKeySFX } from '../../../lib/node-rotation'
 import {
   createPlacementFamilyGesture,
   isFloorStandingSurfacePlacement,
@@ -67,7 +67,6 @@ import useInteractionScope, { useMovingNode } from '../../../store/use-interacti
 import useOpeningGuides from '../../../store/use-opening-guides'
 import usePlacementPreview from '../../../store/use-placement-preview'
 import { swallowNextClick } from '../../editor/node-arrow-handles'
-import { steppedRotation } from '../item/placement-math'
 import { DrawingFamilyMoveTool } from './drawing-family-move-tool'
 import { DrawingFamilyTool } from './drawing-family-tool'
 import { GeometryPreview } from './family-geometry-preview'
@@ -1032,15 +1031,7 @@ export function SurfacePlacementFamilyTool({ source }: { source?: AnyNode } = {}
             flipped = !flipped
           } else {
             if (!isFreeRotatable(current)) return
-            const yaw = nodeYaw(current)
-            if (yaw === null) return
-            const step = Math.PI / 4
-            const direction = rotKey === 'r' ? 1 : -1
-            // Wall contact supplies its own heading; free placements keep the keyboard's
-            // rounded steps. Only this gesture delta changes, never the original node.
-            turn += controller.proposal()?.contactSurface
-              ? direction * step
-              : steppedRotation(yaw, direction) - yaw
+            turn += rotKey === 'r' ? 1 : -1
           }
           playRotationKeySFX()
           if (last) update(last)

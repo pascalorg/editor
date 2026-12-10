@@ -39,6 +39,7 @@ import {
   worldPoses,
 } from '@pascal-app/core'
 import { composeFrames, frame, transformPoint } from '@pascal-app/core/procedural-items'
+import { steppedRotation } from '../components/tools/item/placement-math'
 import useInteractionScope from '../store/use-interaction-scope'
 import { commitFreshPlacementSubtree } from './fresh-planar-placement'
 import {
@@ -64,7 +65,7 @@ export type PlacementInput = {
   side?: 'front' | 'back'
   moving?: boolean
   flipped?: boolean
-  /** Gesture-owned yaw turn (rad) applied on top of free-rotatable surface placements. */
+  /** Gesture-owned integer count of 45° steps for free-rotatable surface placements. */
   turn?: number
   alignment?: { candidates: readonly AlignmentAnchor[]; magnetic: boolean }
   /** The pointed face of `host` offers no surface (a wall-mounted item's front or side). */
@@ -112,6 +113,22 @@ const placementMessages = {
   generic: () => i18n._({ id: 'editor.placement.invalid', message: 'This can’t be placed here.' }),
 }
 
+function turnedYaw(yaw: number, turn: number): number {
+  const direction = turn > 0 ? 1 : -1
+  for (let i = 0; i < Math.abs(turn); i++) yaw = steppedRotation(yaw, direction)
+  return yaw
+}
+
+function turnRotation(node: AnyNode, turn: number) {
+  if (!turn || !('rotation' in node)) return
+  if (Array.isArray(node.rotation))
+    Object.assign(node, {
+      rotation: [node.rotation[0], turnedYaw(node.rotation[1], turn), node.rotation[2]],
+    })
+  else if (typeof node.rotation === 'number')
+    Object.assign(node, { rotation: turnedYaw(node.rotation, turn) })
+}
+
 /** A refused placement still follows the cursor, parented as on empty ground, with its reason. */
 function refusedAtCursor(
   node: AnyNode,
@@ -131,6 +148,7 @@ function refusedAtCursor(
     surfaceBinding?: SurfaceBinding
   }
   delete next.surfaceBinding
+  turnRotation(next, input.turn ?? 0)
   if (isElementNode(next)) delete next.hostedBy
   return { node: next, valid: false, reason }
 }
@@ -311,6 +329,7 @@ export function placeOnSurface(
     if ('surfaceRotation' in next) delete (next as { surfaceRotation?: number }).surfaceRotation
     const coordinates = surfaceCoordinates(input.host, feature, input.point, (id) => nodes[id])
     let u = quantize(coordinates.u, step)
+    let fits = true
     const footprint = nodeRegistry
       .get(node.type)
       ?.capabilities.floorPlaced?.footprint?.(node, { nodes })
@@ -322,8 +341,8 @@ export function placeOnSurface(
         const width = footprint?.dimensions[0] ?? 0
         const minU = Math.min(...boundary.map((p) => p.u)) + width / 2
         const maxU = Math.max(...boundary.map((p) => p.u)) - width / 2
-        if (minU > maxU) return { node: next, valid: false, reason: placementMessages.fit() }
-        u = Math.max(minU, Math.min(maxU, u))
+        fits = minU <= maxU
+        if (fits) u = Math.max(minU, Math.min(maxU, u))
       }
     }
     const wallSnapOffset = (footprint?.dimensions[2] ?? 0) / 2
@@ -341,11 +360,12 @@ export function placeOnSurface(
       parentAt.position[2] + normal[2] * wallSnapOffset,
     ]
     if ('rotation' in node) {
-      const yaw = Math.atan2(normal[0], normal[2]) + turn
+      const yaw = Math.atan2(normal[0], normal[2]) + turn * (Math.PI / 4)
       Object.assign(next, {
         rotation: Array.isArray(node.rotation) ? [0, yaw, 0] : yaw,
       })
     }
+    if (!fits) return { node: next, valid: false, reason: placementMessages.fit() }
     const parentNode = parentId ? nodes[parentId] : undefined
     if (
       parentNode &&
@@ -433,7 +453,10 @@ export function placeOnSurface(
     }
     if (turn && !wallNormal)
       Object.assign(next, {
-        surfaceRotation: (('surfaceRotation' in next ? next.surfaceRotation : 0) ?? 0) + turn,
+        surfaceRotation: turnedYaw(
+          ('surfaceRotation' in next ? next.surfaceRotation : 0) ?? 0,
+          turn,
+        ),
       })
     Object.assign(
       next,
@@ -458,8 +481,10 @@ export function placeOnSurface(
       Object.assign(next, {
         rotation: [
           0,
-          (original ? surfaceYaw(original) - (parent ? surfaceYaw(parent) : 0) : node.rotation[1]) +
+          turnedYaw(
+            original ? surfaceYaw(original) - (parent ? surfaceYaw(parent) : 0) : node.rotation[1],
             turn,
+          ),
           0,
         ],
       })
@@ -470,7 +495,7 @@ export function placeOnSurface(
       typeof node.rotation === 'number' &&
       turn
     ) {
-      Object.assign(next, { rotation: node.rotation + turn })
+      Object.assign(next, { rotation: turnedYaw(node.rotation, turn) })
     }
   } else {
     delete next.surfaceBinding
@@ -510,14 +535,7 @@ export function placeOnSurface(
           ],
         })
     }
-    if (turn && 'rotation' in next) {
-      if (Array.isArray(next.rotation))
-        Object.assign(next, {
-          rotation: [next.rotation[0], next.rotation[1] + turn, next.rotation[2]],
-        })
-      else if (typeof next.rotation === 'number')
-        Object.assign(next, { rotation: next.rotation + turn })
-    }
+    turnRotation(next, turn)
     if (definition.options.parent === 'site' && definition.position) next.position[1] = 0
     if (definition.position) {
       Object.assign(next, definition.position(node, next.position))

@@ -979,7 +979,7 @@ for (const strict of [false, true])
       expect(rotated).not.toBe(initial)
       await key('t')
       await settle(renderer)
-      expect(rotation()).toBeCloseTo(rotated - Math.PI / 4, 6)
+      expect(rotation()).toBe(initial)
       await act(async () => {
         emitter.emit('grid:move', {
           position: [8, 0, 8],

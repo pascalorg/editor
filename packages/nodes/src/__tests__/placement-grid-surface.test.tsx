@@ -1474,3 +1474,135 @@ test('floor item wall sweep never materializes a CompilerStandIn', async () => {
     await renderer.unmount()
   }
 })
+
+for (const start of ['floor', 'wall', 'wall-fit-refusal'] as const)
+  for (const view of (start === 'wall-fit-refusal' ? ['2d'] : ['2d', '3d']) as ('2d' | '3d')[])
+    for (const key of ['r', 't'] as const)
+      test(`off-grid gesture turns from ${start} with ${key} in ${view} stay stepped across surfaces and reverse exactly`, async () => {
+        const diagonal = WallNode.parse({
+          parentId: level.id,
+          start: [0, 0],
+          end: [6, 3],
+          height: 2.8,
+          thickness: 0.2,
+        })
+        const shortWall = WallNode.parse({
+          parentId: level.id,
+          start: [0, 3],
+          end: [0.6, 3.3],
+          height: 2.8,
+          thickness: 0.2,
+        })
+        const cabinet = ItemNode.parse({
+          parentId: level.id,
+          position: [5, 0, 6],
+          rotation: [0, 0.2, 0],
+          asset: floorCabinetAsset,
+        })
+        seed([cabinet], null, [diagonal, shortWall, slab])
+        useEditor.getState().setMovingNode(cabinet)
+        const renderer = await mount(<Scene />)
+        const PlanElement = class {
+          closest(selector: string) {
+            return selector === 'svg' ? this : null
+          }
+        }
+        const savedElement = Object.getOwnPropertyDescriptor(globalThis, 'Element')
+        Object.defineProperty(globalThis, 'Element', { configurable: true, value: PlanElement })
+        const svg = new PlanElement()
+        const savedNodes = useScene.getState().nodes
+        const yaw = () => (usePlacementPreview.getState().node as ItemNode).rotation[1]
+        const hover = async (host?: WallNode) => {
+          const point = host
+            ? wallFacePoint(host, host === shortWall ? 0.3 : 3, 0).point
+            : new Vector3(5, 0, 6)
+          await act(async () => {
+            emitter.emit('grid:move', {
+              position: point.toArray(),
+              localPosition: point.toArray(),
+              ...(view === '2d' ? { nativeEvent: { target: svg, altKey: false } } : {}),
+              ...(host
+                ? { surfaceHit: { kind: 'wall', hostId: host.id, face: 'a', levelId: level.id } }
+                : {}),
+            } as never)
+          })
+          await settle(renderer)
+        }
+        const press = async (value: string) => {
+          await act(async () => {
+            window.dispatchEvent(Object.assign(new Event('keydown'), { key: value }))
+          })
+          await settle(renderer)
+        }
+        try {
+          await settle(renderer)
+          const host = start === 'floor' ? undefined : start === 'wall' ? diagonal : shortWall
+          await hover(host)
+          expect(usePlacementPreview.getState().valid).toBe(start !== 'wall-fit-refusal')
+          const normal = wallFacePoint(diagonal, 3, 0).normal
+          const wallYaw = Math.atan2(normal.x, normal.z)
+          const original = host ? wallYaw : 0.2
+          const direction = key === 'r' ? 1 : -1
+          expect(yaw()).toBeCloseTo(original, 10)
+          const initial = yaw()
+          await press(key)
+          expect(yaw()).toBeCloseTo((host ? wallYaw : 0) + (direction * Math.PI) / 4, 10)
+          await press(key === 'r' ? 't' : 'r')
+          expect(yaw()).toBe(initial)
+          await press(key)
+          await press(key)
+          expect(yaw()).toBeCloseTo((host ? wallYaw : 0) + (direction * Math.PI) / 2, 10)
+          await hover(diagonal)
+          expect(usePlacementPreview.getState().valid).toBe(true)
+          expect(yaw()).toBeCloseTo(wallYaw + (direction * Math.PI) / 2, 10)
+          await hover()
+          expect(yaw()).toBeCloseTo((direction * Math.PI) / 2, 10)
+          expect(useScene.getState().nodes).toBe(savedNodes)
+          await act(async () => {
+            emitter.emit('grid:click', { position: [5, 0, 6], localPosition: [5, 0, 6] } as never)
+          })
+          await settle(renderer)
+          expect((useScene.document.get(cabinet.id) as ItemNode).rotation[1]).toBeCloseTo(
+            (direction * Math.PI) / 2,
+            10,
+          )
+          useScene.temporal.getState().undo()
+          expect((useScene.document.get(cabinet.id) as ItemNode).rotation[1]).toBe(0.2)
+        } finally {
+          if (savedElement) Object.defineProperty(globalThis, 'Element', savedElement)
+          else Reflect.deleteProperty(globalThis, 'Element')
+          await renderer.unmount()
+        }
+      })
+
+test('unsupported-surface ghosts show each gesture turn and recover the exact original yaw', () => {
+  const cabinet = ItemNode.parse({
+    parentId: level.id,
+    rotation: [0, 0.2, 0],
+    asset: floorCabinetAsset,
+  })
+  seed([cabinet], null)
+  const definition = nodeRegistry.get('item')!.placement!
+  for (const [turn, expected] of [
+    [1, Math.PI / 4],
+    [2, Math.PI / 2],
+    [-1, -Math.PI / 4],
+    [0, 0.2],
+  ]) {
+    const proposal = placeOnSurface(
+      cabinet,
+      definition,
+      {
+        point: [5, 0, 6],
+        parentId: level.id,
+        gridStep: 0,
+        view: '3d',
+        unsupported: true,
+        turn,
+      },
+      useScene.getState().nodes,
+    )
+    expect(proposal.valid).toBe(false)
+    expect((proposal.node as ItemNode).rotation[1]).toBe(expected!)
+  }
+})
