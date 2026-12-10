@@ -19,7 +19,13 @@ import { drawingPointSnapper } from '../../../lib/drawing-snap'
 import { translateDrawing } from '../../../lib/drawing-translation'
 import { clientToPlan } from '../../../lib/floorplan/plan-coords'
 import { type NodePreviewUpdate, nodePatchesPreview } from '../../../lib/node-patch-preview'
-import { isFreeRotatable, nodeYaw, rotationPivot, yawPatch } from '../../../lib/node-rotation'
+import {
+  isFreeRotatable,
+  nodeYaw,
+  playRotationKeySFX,
+  rotationPivot,
+  yawPatch,
+} from '../../../lib/node-rotation'
 import { runGesture } from '../../../lib/run-gesture'
 import { clearSurfacePlanSnapFeedback } from '../../../lib/surface-plan-snap'
 import useEditor from '../../../store/use-editor'
@@ -233,6 +239,7 @@ export function DrawingFamilyMoveTool({ headless = false }: { headless?: boolean
         ...rotated,
         ...yawPatch(rotated, steppedRotation(nodeYaw(rotated) ?? 0, direction), pivot),
       } as AnyNode
+      playRotationKeySFX()
       if (lastEvent) gesture.preview(lastEvent)
     }
     window.addEventListener('keydown', key)

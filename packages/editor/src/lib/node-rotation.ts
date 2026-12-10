@@ -10,6 +10,14 @@ import { worldBounds } from '@pascal-app/viewer'
 import { Vector3 } from 'three'
 import { steppedRotation } from '../components/tools/item/placement-math'
 import { documentFrameMatrix } from './handle-frame'
+import { triggerSFX } from './sfx-bus'
+
+/** SFX event fired by every R/T flip, open, or rotate step across editing, placement, and move. */
+export const ROTATION_KEY_SFX = 'sfx:item-rotate' as const
+
+export function playRotationKeySFX() {
+  triggerSFX(ROTATION_KEY_SFX)
+}
 
 /** The node's yaw, when it stores one (a number or the Y of an Euler tuple). */
 export function nodeYaw(node: AnyNode): number | null {

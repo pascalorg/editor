@@ -978,7 +978,7 @@ export {
   type SeparatorEndDrag,
 } from './lib/separator-edit'
 export { movementSfxStepKey } from './lib/sfx/movement-tick'
-export { emitDeleteSFX, initSFXBus, triggerSFX } from './lib/sfx-bus'
+export { emitDeleteSFX, initSFXBus, sfxEmitter, triggerSFX } from './lib/sfx-bus'
 export { playSFX, type SFXName, type SFXPlaybackOptions } from './lib/sfx-player'
 export {
   closeSidebarPanel,

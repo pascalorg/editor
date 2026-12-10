@@ -65,6 +65,8 @@ export type PlacementInput = {
   moving?: boolean
   flipped?: boolean
   alignment?: { candidates: readonly AlignmentAnchor[]; magnetic: boolean }
+  /** The pointed face of `host` offers no surface (a wall-mounted item's front or side). */
+  unsupported?: boolean
 }
 export type PlacementProposal = {
   node: AnyNode
@@ -136,6 +138,7 @@ export function placeOnSurface(
   nodes: Readonly<Record<string, AnyNode>>,
 ): PlacementProposal {
   if (definition.family !== 'place-on-surface') throw new Error('Wrong placement family')
+  if (input.unsupported) return refusedAtCursor(node, input, nodes, placementMessages.surface())
   const requiredSurface = definition.surface?.(node)
   if (
     requiredSurface &&

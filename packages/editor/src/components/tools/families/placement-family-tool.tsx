@@ -24,6 +24,7 @@ import {
   placementSurfaceHosts,
   relativeSurfaceFrame,
   roofSurfaceFeatureAt,
+  sceneRegistry,
   surfaceCoordinates,
   surfaceFeatures,
   surfacePlanContains,
@@ -34,10 +35,10 @@ import {
 import { transformPoint } from '@pascal-app/core/procedural-items'
 import { isTypingTarget, useViewer } from '@pascal-app/viewer'
 import { type ComponentType, lazy, Suspense, useEffect, useMemo, useState } from 'react'
-import { Matrix3, Matrix4, Quaternion, Vector3 } from 'three'
+import { Matrix3, Matrix4, type Object3D, Quaternion, Ray, Vector3 } from 'three'
 import { markToolCancelConsumed } from '../../../hooks/use-keyboard'
 import { cameraFacingYaw } from '../../../lib/camera-facing'
-import { isFreeRotatable, nodeYaw, yawPatch } from '../../../lib/node-rotation'
+import { isFreeRotatable, nodeYaw, playRotationKeySFX, yawPatch } from '../../../lib/node-rotation'
 import {
   createPlacementFamilyGesture,
   type PlacementInput,
@@ -71,6 +72,29 @@ const pointIn = (
   point: [number, number, number],
   host: ReturnType<ReturnType<typeof worldPoses>['pose']>,
 ) => relativeSurfaceFrame({ ...identity, position: point }, host ?? identity).position
+
+/** The node inside `host`'s subtree whose own geometry `object` belongs to, if not `host`. */
+function mountedOwner(
+  host: AnyNode,
+  object: Object3D,
+  nodes: Readonly<Record<string, AnyNode>>,
+): AnyNode | undefined {
+  const root = sceneRegistry.nodes.get(host.id)
+  const chain = new Set<Object3D>()
+  for (let at: Object3D | null = object; at && at !== root; at = at.parent) chain.add(at)
+  let owner = host
+  for (;;) {
+    const child = ('children' in owner ? (owner.children as unknown[]) : [])
+      .map((id) => (typeof id === 'string' ? nodes[id] : undefined))
+      .find((candidate) => {
+        const registered = candidate && sceneRegistry.nodes.get(candidate.id)
+        return !!registered && chain.has(registered)
+      })
+    if (!child) break
+    owner = child
+  }
+  return owner === host ? undefined : owner
+}
 
 /** Canvas input adapter. Plan events and mesh hits both feed the family's controller. */
 export default function PlacementFamilyTool() {
@@ -310,7 +334,7 @@ export function SurfacePlacementFamilyTool({ source }: { source?: AnyNode } = {}
       }
     }
     const hostEvents = new WeakSet<object>()
-    const faceOwners = new WeakMap<object, { event: object; node: string }>()
+    const refusedHosts = new WeakMap<object, Set<string>>()
     const grid = (event: GridEvent, fromPlan = false) => {
       handledRelease = false
       const native = event.nativeEvent?.nativeEvent ?? event.nativeEvent
@@ -347,6 +371,46 @@ export function SurfacePlacementFamilyTool({ source }: { source?: AnyNode } = {}
           ? placementSurface(binding ? nodes[binding.target] : nodes[node.parentId!])
           : null)
       let host = event.surfaceHit ? nodes[event.surfaceHit.hostId] : undefined
+      // A wall-mounted item hangs inside its wall's subtree, so the canvas surface query names
+      // the wall for the item's own faces. The item owns them: its top takes the hit as a mesh
+      // hit would, and its other faces refuse rather than reach the wall behind.
+      const mounted =
+        host && !plan && event.surfaceObject && family.family === 'place-on-surface'
+          ? mountedOwner(host, event.surfaceObject, nodes)
+          : undefined
+      if (mounted) {
+        const frame = event.localFrameId ? poses.pose(event.localFrameId) : null
+        const direction = (v: readonly number[]) =>
+          frame
+            ? [0, 1, 2].map((i) => frame.axes.reduce((sum, axis, j) => sum + axis[i]! * v[j]!, 0))
+            : [...v]
+        const position = (v: [number, number, number]) => (frame ? transformPoint(frame, v) : v)
+        const ray = event.localRay
+          ? new Ray(
+              new Vector3(...position(event.localRay.origin)),
+              new Vector3(...direction(event.localRay.direction)).normalize(),
+            )
+          : undefined
+        const claimed = hit(
+          {
+            node: mounted,
+            position: event.position,
+            localPosition: event.localPosition,
+            object: event.surfaceObject,
+            nativeEvent: { nativeEvent: native, ray },
+            stopPropagation: () => {},
+          } as unknown as NodeEvent,
+          event.surfaceNormal ? direction(event.surfaceNormal) : undefined,
+        )
+        if (!claimed)
+          update({
+            ...input,
+            host: mounted,
+            point: pointIn(point, poses.pose(mounted.id)),
+            unsupported: true,
+          })
+        return
+      }
       if (plan && !host && constrainedSurface && constrainedSurface !== 'floor')
         host = binding ? nodes[binding.target] : node.parentId ? nodes[node.parentId] : undefined
       if (plan && roofPlacement && (!constrainedSurface || constrainedSurface === 'roof')) {
@@ -487,7 +551,7 @@ export function SurfacePlacementFamilyTool({ source }: { source?: AnyNode } = {}
       }
       update(input)
     }
-    const hit = (event: NodeEvent) => {
+    const hit = (event: NodeEvent, faceNormal?: number[]): boolean => {
       for (
         let target: AnyNode | undefined = event.node;
         target;
@@ -502,14 +566,22 @@ export function SurfacePlacementFamilyTool({ source }: { source?: AnyNode } = {}
         }
       const eventIdentity = event.nativeEvent?.nativeEvent ?? event.nativeEvent
       if (eventIdentity && hostEvents.has(eventIdentity)) return true
-      // A face belongs to the nearest node, which sees the hit first. The same hit then
-      // bubbles to its ancestors; they must not read a refused item's top as their own
-      // floor and drop the ghost to the ground under it. The canvas surface query decides.
-      if (eventIdentity && event.object) {
-        const owner = faceOwners.get(event.object)
-        if (owner?.event === eventIdentity && owner.node !== event.node.id) return false
-        faceOwners.set(event.object, { event: eventIdentity, node: event.node.id })
+      // A face belongs to the nearest node, which sees the hit first. When it refuses, its
+      // ancestors take nothing from that pointer event: not the same hit bubbling up (a refused
+      // top read as the floor below) nor a farther face of theirs (the wall behind a shelf).
+      // The canvas surface query decides.
+      const refused = eventIdentity ? refusedHosts.get(eventIdentity) : undefined
+      if (refused?.has(event.node.id)) return false
+      if (claim(event, faceNormal)) return true
+      if (eventIdentity) {
+        const ancestors = refused ?? new Set<string>()
+        for (let at = event.node.parentId; at; at = useScene.document.get(at)?.parentId ?? null)
+          ancestors.add(at)
+        refusedHosts.set(eventIdentity, ancestors)
       }
+      return false
+    }
+    const claim = (event: NodeEvent, faceNormal?: number[]): boolean => {
       const nodes = useScene.getState().nodes
       const poses = worldPoses(nodes, { explicitParents: true })
       const { host, feature: memberFeature } = placementHitHost(
@@ -542,16 +614,18 @@ export function SurfacePlacementFamilyTool({ source }: { source?: AnyNode } = {}
       // (catalog wall geometry, Z-up exports); the event already refreshed that mesh's matrix.
       // Events built without a mesh (scripted input) state the normal in the node's frame.
       const hitFrame = poses.pose(event.node.id) ?? identity
-      const worldNormal = !event.normal
-        ? undefined
-        : event.object
-          ? new Vector3(...event.normal)
-              .applyMatrix3(new Matrix3().getNormalMatrix(event.object.matrixWorld))
-              .normalize()
-              .toArray()
-          : [0, 1, 2].map((i) =>
-              hitFrame.axes.reduce((sum, axis, j) => sum + axis[i]! * event.normal![j]!, 0),
-            )
+      const worldNormal = faceNormal
+        ? faceNormal
+        : !event.normal
+          ? undefined
+          : event.object
+            ? new Vector3(...event.normal)
+                .applyMatrix3(new Matrix3().getNormalMatrix(event.object.matrixWorld))
+                .normalize()
+                .toArray()
+            : [0, 1, 2].map((i) =>
+                hitFrame.axes.reduce((sum, axis, j) => sum + axis[i]! * event.normal![j]!, 0),
+              )
       const normal = worldNormal
         ? hostFrame.axes.map((axis) =>
             axis.reduce((sum, value, i) => sum + value * worldNormal[i]!, 0),
@@ -718,51 +792,67 @@ export function SurfacePlacementFamilyTool({ source }: { source?: AnyNode } = {}
         if (last) update(last)
       }
 
-      if (roofOpening && moving && ['r', 't'].includes(event.key.toLowerCase())) {
-        const action = definition.keyboardActions?.[event.key.toLowerCase() as 'r' | 't']
-        if (action?.appliesTo(node)) action.run(node)
-      }
-      if (event.key.toLowerCase() === 'r' && family.family === 'hosted-opening' && !roofOpening) {
-        flipped = !flipped
-        if (last) update(last)
-      }
-      if (['r', 't'].includes(event.key.toLowerCase()) && family.family === 'place-on-surface') {
-        event.preventDefault()
-        const current = controller.proposal()?.node ?? node
-        const wallFlip =
-          last?.host &&
-          placementSurface(last.host) === 'wall' &&
-          (family.surface?.(current) === 'wall' ||
-            (definition.keyboardActions?.r?.verb === 'flip' &&
-              definition.keyboardActions.r.appliesTo(current))) &&
-          ['a', 'b'].includes(last.feature ?? '')
-        if (wallFlip) {
-          if (event.key.toLowerCase() === 't') return
-          flipped = !flipped
-        } else {
-          if (!isFreeRotatable(current)) return
-          const yaw = nodeYaw(current)
-          if (yaw === null) return
-          const direction = event.key.toLowerCase() === 'r' ? 1 : -1
-          const angle = ((Math.round(yaw / (Math.PI / 4)) + direction) * Math.PI) / 4
-          node = {
-            ...node,
-            ...('surfaceBinding' in current &&
-            current.surfaceBinding?.pose === 'normal' &&
-            (!moving || ('surfaceBinding' in node && !!node.surfaceBinding))
-              ? { surfaceRotation: angle }
-              : yawPatch(node, (nodeYaw(node) ?? 0) + angle - yaw, null)),
-          } as AnyNode
+      const rotKey = event.key.toLowerCase()
+      if ((rotKey === 'r' || rotKey === 't') && !event.metaKey && !event.ctrlKey) {
+        if (roofOpening && moving) {
+          const action = definition.keyboardActions?.[rotKey]
+          if (action?.appliesTo(node)) {
+            event.preventDefault()
+            action.run(node)
+            playRotationKeySFX()
+          }
         }
-        running?.cancel()
-        running = null
-        controller = createPlacementFamilyGesture({
-          node,
-          definition: family,
-          moving: !!moving,
-          onPreview: preview,
-        })
-        if (last) update(last)
+        if (rotKey === 'r' && family.family === 'hosted-opening' && !roofOpening) {
+          const current = controller.proposal()?.node ?? node
+          if (
+            definition.keyboardActions?.r?.verb === 'flip' &&
+            definition.keyboardActions.r.appliesTo(current)
+          ) {
+            event.preventDefault()
+            flipped = !flipped
+            playRotationKeySFX()
+            if (last) update(last)
+          }
+        }
+        if (family.family === 'place-on-surface') {
+          event.preventDefault()
+          const current = controller.proposal()?.node ?? node
+          const wallFlip =
+            last?.host &&
+            placementSurface(last.host) === 'wall' &&
+            (family.surface?.(current) === 'wall' ||
+              (definition.keyboardActions?.r?.verb === 'flip' &&
+                definition.keyboardActions.r.appliesTo(current))) &&
+            ['a', 'b'].includes(last.feature ?? '')
+          if (wallFlip) {
+            if (rotKey === 't') return
+            flipped = !flipped
+          } else {
+            if (!isFreeRotatable(current)) return
+            const yaw = nodeYaw(current)
+            if (yaw === null) return
+            const direction = rotKey === 'r' ? 1 : -1
+            const angle = ((Math.round(yaw / (Math.PI / 4)) + direction) * Math.PI) / 4
+            node = {
+              ...node,
+              ...('surfaceBinding' in current &&
+              current.surfaceBinding?.pose === 'normal' &&
+              (!moving || ('surfaceBinding' in node && !!node.surfaceBinding))
+                ? { surfaceRotation: angle }
+                : yawPatch(node, (nodeYaw(node) ?? 0) + angle - yaw, null)),
+            } as AnyNode
+          }
+          playRotationKeySFX()
+          running?.cancel()
+          running = null
+          controller = createPlacementFamilyGesture({
+            node,
+            definition: family,
+            moving: !!moving,
+            onPreview: preview,
+          })
+          if (last) update(last)
+        }
       }
     }
     const overPlan = (event: PointerEvent) => {

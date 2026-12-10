@@ -32,7 +32,7 @@ import { guideEmitter } from '../lib/guide-events'
 import { isHistoryShortcut, runRedo, runUndo, shouldCancelDraftOnHistoryJump } from '../lib/history'
 import { markGestureCancelled, markLevelSwitch } from '../lib/input-marks'
 import { isActive } from '../lib/interaction/scope'
-import { resolveRotationKey } from '../lib/node-rotation'
+import { playRotationKeySFX, resolveRotationKey } from '../lib/node-rotation'
 import { paintRegionModeActive } from '../lib/paint-region-mode'
 import { popRoomSelection } from '../lib/room-selection-commands'
 import { copySelectedNodesToEditorClipboard } from '../lib/scene-clipboard'
@@ -114,7 +114,7 @@ function rotateGroupSelection(direction: 1 | -1): boolean {
     .getState()
     .updateNodes(patches.map(([id, data]) => ({ id, data: data as Partial<AnyNode> })))
   resumeSpaceDetection()
-  sfxEmitter.emit('sfx:item-rotate')
+  playRotationKeySFX()
   return true
 }
 
@@ -271,15 +271,17 @@ export function runRotationKey(key: 'r' | 't'): boolean {
   if (!command) return false
   if (command.kind === 'action') command.run()
   else if (command.kind === 'rotate') useScene.getState().updateNode(node.id, command.patch)
-  if (command.kind !== 'none') sfxEmitter.emit('sfx:item-rotate')
+  if (command.kind !== 'none') playRotationKeySFX()
   return true
 }
 
 export const isToolOwnedRotation = () => {
   const editor = useEditor.getState()
   const moving = getMovingNode()
+  const movingDef = moving ? nodeRegistry.get(moving.type) : undefined
   if (
-    (moving && nodeRegistry.get(moving.type)?.placement) ||
+    movingDef?.placement ||
+    (movingDef?.capabilities?.movable && movingDef.capabilities.floorplanLevelContainer) ||
     (editor.mode === 'build' && editor.tool && nodeRegistry.get(editor.tool)?.placement)
   )
     return true
@@ -716,7 +718,7 @@ export const useKeyboard = ({
               rotatableReference.rotation[2],
             ],
           })
-          sfxEmitter.emit('sfx:item-rotate')
+          playRotationKeySFX()
           return
         }
         if (runRotationKey('r')) e.preventDefault()
@@ -742,7 +744,7 @@ export const useKeyboard = ({
               rotatableReference.rotation[2],
             ],
           })
-          sfxEmitter.emit('sfx:item-rotate')
+          playRotationKeySFX()
           return
         }
         if (runRotationKey('t')) e.preventDefault()

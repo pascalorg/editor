@@ -141,7 +141,12 @@ function seed(entries: AnyNode[], tool: string) {
   })
 }
 
-function pointer(camera: [number, number, number], target: [number, number, number]) {
+function pointer(
+  camera: [number, number, number],
+  target: [number, number, number],
+  // The canvas listener can see a pointer event before the mesh handlers, or alone.
+  order: 'mesh-first' | 'canvas-first' | 'canvas-only' = 'mesh-first',
+) {
   const object = sceneRegistry.nodes.get(level.id)! as Object3D & { __r3f: { root: RootStore } }
   const store = object.__r3f.root
   const manager = events(store)
@@ -164,8 +169,9 @@ function pointer(camera: [number, number, number], target: [number, number, numb
       pointerId: 1,
       button: 0,
     })
+    const mesh = () => manager.handlers![click ? 'onPointerUp' : 'onPointerMove'](native as never)
     await act(async () => {
-      manager.handlers![click ? 'onPointerUp' : 'onPointerMove'](native as never)
+      if (order === 'mesh-first') mesh()
       state.gl.domElement.dispatchEvent(native)
       if (click)
         state.gl.domElement.dispatchEvent(
@@ -175,6 +181,8 @@ function pointer(camera: [number, number, number], target: [number, number, numb
             button: 0,
           }),
         )
+      await Promise.resolve()
+      if (order === 'canvas-first') mesh()
     })
   }
 }
@@ -418,6 +426,53 @@ test('a shelf hung through the tool keeps its top up and takes a plant on it', a
   expect(plant.parentId).toBe(shelf.id)
   await renderer.unmount()
 })
+
+for (const order of ['canvas-first', 'canvas-only', 'mesh-first'] as const)
+  test(`a floor item over a wall shelf lands on its top and refuses its front, never the wall (${order})`, async () => {
+    seed([], 'item')
+    const shelfSeed = placeShelf()
+    useEditor.setState({ selectedItem: plantAsset as never })
+    const renderer = await mount(<Scene levelEvents />)
+    await settle(renderer)
+    const shelfPose = worldPoses(useScene.getState().nodes, { explicitParents: true }).pose(
+      shelfSeed.id,
+    )!
+    const outward = new Vector3(...shelfPose.axes[2])
+    const base = new Vector3(...shelfPose.position)
+    // The front face: seen from straight ahead, the canvas surface query names the wall.
+    const front = base
+      .clone()
+      .addScaledVector(outward, 0.16)
+      .add(new Vector3(0, 0.02, 0))
+    const ahead = pointer(
+      [front.x + outward.x * 3, front.y, front.z + outward.z * 3],
+      [front.x, front.y, front.z],
+      order,
+    )
+    await ahead(front)
+    await settle(renderer)
+    expect(usePlacementPreview.getState().valid).toBe(false)
+    await ahead(front, true)
+    await settle(renderer)
+    expect(useScene.document.byKind('item').filter((n) => n.id !== shelfSeed.id)).toHaveLength(0)
+    const top = base
+      .clone()
+      .addScaledVector(outward, 0.08)
+      .add(new Vector3(0, 0.04, 0))
+    const send = pointer(
+      [top.x + outward.x * 3, top.y + 2, top.z + outward.z * 3],
+      [top.x, top.y, top.z],
+      order,
+    )
+    await send(top)
+    await settle(renderer)
+    await send(top, true)
+    await settle(renderer)
+    const plant = useScene.document.byKind('item').find((n) => n.id !== shelfSeed.id)!
+    expect(plant).toBeDefined()
+    expect(plant.parentId).toBe(shelfSeed.id)
+    await renderer.unmount()
+  })
 
 const pictureAsset = {
   id: 'picture',
