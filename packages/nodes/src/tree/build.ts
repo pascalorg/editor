@@ -48,8 +48,14 @@ function crownScale(tree: TreeSkeleton, input: TreeParameters, requestedSpread: 
   // A single unusually long twig should not shrink the rest of the crown.
   reaches.sort((a, b) => a - b)
   const outer = reaches[Math.floor(0.92 * (reaches.length - 1))] as number
-  const horizontal = requestedSpread / (2 * (outer + length * 0.66))
-  const vertical = input.heightM / (top + (input.form === 'conifer' ? 0 : length * 0.61))
+  // Sprig cards are written at full size after the fit, so their reach is a fixed
+  // margin in metres: only the centrelines inside it scale.
+  const sideMargin = length * 0.66
+  const topMargin = input.form === 'conifer' ? 0 : length * 0.61
+  const halfSpread = requestedSpread / 2
+  // A crown narrower or shorter than its own leaves keeps some wood, and containTree trims the rest.
+  const horizontal = Math.max(halfSpread - sideMargin, halfSpread / 4) / outer
+  const vertical = Math.max(input.heightM - topMargin, input.heightM / 2) / top
   return { horizontal, vertical }
 }
 
@@ -65,9 +71,18 @@ function fitSkeleton(tree: TreeSkeleton, horizontal: number, vertical: number) {
     point[2] *= horizontal
   }
   for (const branch of [...tree.trunks, ...tree.scaffolds, ...tree.branches]) {
+    const base = branch.points[0]
+    const before: Rgb | undefined = base && [base[0], base[1], base[2]]
     for (const point of branch.points) fit(point)
-    if (branch.collar) {
-      for (const ring of branch.collar.rings) fit(ring)
+    if (branch.collar && base && before) {
+      // The collar spans a few bark radii, so it stays in metres like parentRadius
+      // and only travels with the fitted base.
+      for (const ring of branch.collar.rings) {
+        if (seen.has(ring)) continue
+        seen.add(ring)
+        for (let axis = 0; axis < 3; axis++)
+          ring[axis] = (base[axis] as number) + (ring[axis] as number) - (before[axis] as number)
+      }
       const [x, y, z] = branch.collar.axis
       branch.collar.axis = treeUnit(x * horizontal, y * vertical, z * horizontal)
     }
