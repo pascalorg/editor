@@ -22271,6 +22271,14 @@ msgstr "Ширина проёма"
 msgid "node.fenceFeature.inspector.openRails"
 msgstr "Открытые перекладины"
 
+# English: "Opens by"
+# Source-Hash: 393d0f2291f792fd
+# Review: required
+#: packages/nodes/src/fence-feature/inspector.tsx
+#, fuzzy
+msgid "node.fenceFeature.inspector.opensBy"
+msgstr "Способ открытия"
+
 # Source-Hash: d500c4b7827d3390
 # Review: human
 # English: "Cross"
@@ -22333,6 +22341,22 @@ msgstr "Справа"
 #: packages/nodes/src/fence-feature/inspector.tsx
 msgid "node.fenceFeature.inspector.option.singleGate"
 msgstr "Одностворчатая калитка"
+
+# English: "Sliding"
+# Source-Hash: 18cbc73c5e1590aa
+# Review: required
+#: packages/nodes/src/fence-feature/inspector.tsx
+#, fuzzy
+msgid "node.fenceFeature.inspector.option.sliding"
+msgstr "Откатные"
+
+# English: "Swinging"
+# Source-Hash: 7af52994f72aac6a
+# Review: required
+#: packages/nodes/src/fence-feature/inspector.tsx
+#, fuzzy
+msgid "node.fenceFeature.inspector.option.swinging"
+msgstr "Распашные"
 
 # Source-Hash: 9295ddc2805b21e2
 # Review: human

@@ -30332,6 +30332,14 @@ msgstr "Ancho de la abertura"
 msgid "node.fenceFeature.inspector.openRails"
 msgstr "Barandas abiertas"
 
+# English: "Opens by"
+# Source-Hash: 393d0f2291f792fd
+# Review: required
+#: packages/nodes/src/fence-feature/inspector.tsx
+#, fuzzy
+msgid "node.fenceFeature.inspector.opensBy"
+msgstr "Tipo de apertura"
+
 # Source-Hash: d500c4b7827d3390
 # Review: required
 # AI-Provider: claude-code
@@ -30421,6 +30429,22 @@ msgstr "Derecha"
 #, fuzzy
 msgid "node.fenceFeature.inspector.option.singleGate"
 msgstr "Puerta simple"
+
+# English: "Sliding"
+# Source-Hash: 18cbc73c5e1590aa
+# Review: required
+#: packages/nodes/src/fence-feature/inspector.tsx
+#, fuzzy
+msgid "node.fenceFeature.inspector.option.sliding"
+msgstr "Corredera"
+
+# English: "Swinging"
+# Source-Hash: 7af52994f72aac6a
+# Review: required
+#: packages/nodes/src/fence-feature/inspector.tsx
+#, fuzzy
+msgid "node.fenceFeature.inspector.option.swinging"
+msgstr "Batiente"
 
 # Source-Hash: 9295ddc2805b21e2
 # Review: required

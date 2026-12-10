@@ -99,6 +99,30 @@ export function FenceFeatureEditor({
                   ],
                 },
                 {
+                  key: 'operation',
+                  label: i18n._({
+                    id: 'node.fenceFeature.inspector.opensBy',
+                    message: 'Opens by',
+                  }),
+                  value: feature.operation ?? 'swing',
+                  options: [
+                    [
+                      'swing',
+                      i18n._({
+                        id: 'node.fenceFeature.inspector.option.swinging',
+                        message: 'Swinging',
+                      }),
+                    ],
+                    [
+                      'slide',
+                      i18n._({
+                        id: 'node.fenceFeature.inspector.option.sliding',
+                        message: 'Sliding',
+                      }),
+                    ],
+                  ],
+                },
+                {
                   key: 'hinge',
                   label: i18n._({
                     id: 'node.fenceFeature.inspector.hingeSide',

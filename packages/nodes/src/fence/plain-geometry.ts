@@ -592,7 +592,7 @@ function appendFencePass(args: {
       if (!leaf.geometry.getAttribute('normal')) leaf.geometry.computeVertexNormals()
       const pivotId = `${idPrefix}gate-pivot-${leafIndex}`
       const pivotLocalMatrix = new Matrix4().compose(
-        new Vector3(leaf.hinge.x, 0, leaf.hinge.z),
+        new Vector3(leaf.hinge.x + leaf.offset.x, 0, leaf.hinge.z + leaf.offset.z),
         new Quaternion().setFromAxisAngle(yAxis, leaf.rotationY),
         new Vector3(1, 1, 1),
       )
@@ -602,7 +602,13 @@ function appendFencePass(args: {
         name: pivotId,
         matrix: [...pivotLocalMatrix.elements],
         rotation: [0, leaf.rotationY, 0],
-        metadata: { pascalFenceGateLeaf: { openRotationY: leaf.openRotationY } },
+        metadata: {
+          pascalFenceGateLeaf: {
+            openRotationY: leaf.openRotationY,
+            closedPosition: [leaf.hinge.x, 0, leaf.hinge.z],
+            openPosition: [leaf.hinge.x + leaf.openOffset.x, 0, leaf.hinge.z + leaf.openOffset.z],
+          },
+        },
         visible: true,
       })
       const offsetMatrix = new Matrix4().makeTranslation(-leaf.hinge.x, 0, -leaf.hinge.z)

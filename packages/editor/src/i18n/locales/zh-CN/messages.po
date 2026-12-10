@@ -30332,6 +30332,14 @@ msgstr "开口宽度"
 msgid "node.fenceFeature.inspector.openRails"
 msgstr "开放栏杆"
 
+# English: "Opens by"
+# Source-Hash: 393d0f2291f792fd
+# Review: required
+#: packages/nodes/src/fence-feature/inspector.tsx
+#, fuzzy
+msgid "node.fenceFeature.inspector.opensBy"
+msgstr "开启方式"
+
 # Source-Hash: d500c4b7827d3390
 # Review: required
 # AI-Provider: claude-code
@@ -30421,6 +30429,22 @@ msgstr "右"
 #, fuzzy
 msgid "node.fenceFeature.inspector.option.singleGate"
 msgstr "单开大门"
+
+# English: "Sliding"
+# Source-Hash: 18cbc73c5e1590aa
+# Review: required
+#: packages/nodes/src/fence-feature/inspector.tsx
+#, fuzzy
+msgid "node.fenceFeature.inspector.option.sliding"
+msgstr "推拉"
+
+# English: "Swinging"
+# Source-Hash: 7af52994f72aac6a
+# Review: required
+#: packages/nodes/src/fence-feature/inspector.tsx
+#, fuzzy
+msgid "node.fenceFeature.inspector.option.swinging"
+msgstr "平开"
 
 # Source-Hash: 9295ddc2805b21e2
 # Review: required

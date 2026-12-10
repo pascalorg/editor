@@ -12240,6 +12240,10 @@ msgid "node.fenceFeature.inspector.openRails"
 msgstr "Open rails"
 
 #: packages/nodes/src/fence-feature/inspector.tsx
+msgid "node.fenceFeature.inspector.opensBy"
+msgstr "Opens by"
+
+#: packages/nodes/src/fence-feature/inspector.tsx
 msgid "node.fenceFeature.inspector.option.cross"
 msgstr "Cross"
 
@@ -12274,6 +12278,14 @@ msgstr "Right"
 #: packages/nodes/src/fence-feature/inspector.tsx
 msgid "node.fenceFeature.inspector.option.singleGate"
 msgstr "Single gate"
+
+#: packages/nodes/src/fence-feature/inspector.tsx
+msgid "node.fenceFeature.inspector.option.sliding"
+msgstr "Sliding"
+
+#: packages/nodes/src/fence-feature/inspector.tsx
+msgid "node.fenceFeature.inspector.option.swinging"
+msgstr "Swinging"
 
 #: packages/nodes/src/fence-feature/inspector.tsx
 msgid "node.fenceFeature.inspector.picket"
