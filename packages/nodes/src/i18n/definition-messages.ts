@@ -19,6 +19,7 @@ export const definitionMessages = [
   /* i18n */ { id: "editor.inspector.field.bodyShape.arvkuw", message: "Body shape" },
   /* i18n */ { id: "editor.inspector.field.bracketStyle.1vvoptm", message: "Bracket style" },
   /* i18n */ { id: "editor.inspector.field.branchAngle.v56zme", message: "Branch angle" },
+  /* i18n */ { id: "editor.inspector.field.branchDensity.118x2dt", message: "Branch density" },
   /* i18n */ { id: "editor.inspector.field.cabHeight.1yn34mk", message: "Cab height" },
   /* i18n */ { id: "editor.inspector.field.canopyForm.1czzggp", message: "Canopy form" },
   /* i18n */ { id: "editor.inspector.field.cap.s0thej", message: "Cap" },

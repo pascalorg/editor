@@ -3851,6 +3851,14 @@ msgstr "Вид кронштейна"
 msgid "editor.inspector.field.branchAngle.v56zme"
 msgstr "Угол ответвления"
 
+# English: "Branch density"
+# Source-Hash: 4c894d728180523b
+# Review: required
+#: packages/nodes/src/i18n/definition-messages.ts
+#, fuzzy
+msgid "editor.inspector.field.branchDensity.118x2dt"
+msgstr "Густота ветвей"
+
 # Source-Hash: dec709f1f9c714ee
 # Review: human
 # English: "Cab height"

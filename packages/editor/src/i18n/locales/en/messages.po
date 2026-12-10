@@ -2150,6 +2150,10 @@ msgid "editor.inspector.field.branchAngle.v56zme"
 msgstr "Branch angle"
 
 #: packages/nodes/src/i18n/definition-messages.ts
+msgid "editor.inspector.field.branchDensity.118x2dt"
+msgstr "Branch density"
+
+#: packages/nodes/src/i18n/definition-messages.ts
 msgid "editor.inspector.field.cabHeight.1yn34mk"
 msgstr "Cab height"
 
