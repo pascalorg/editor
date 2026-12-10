@@ -13823,6 +13823,7 @@ msgstr "Mover {kind} completo"
 # Review: required
 # AI-Provider: claude-code
 # English: "Select parent"
+#: packages/editor/src/components/editor/registry-action-contributions.tsx
 #: packages/editor/src/components/ui/panels/parametric-inspector.tsx
 #, fuzzy
 msgid "editor.panels.parametricInspector.selectParent"

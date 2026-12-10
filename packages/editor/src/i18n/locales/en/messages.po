@@ -5638,6 +5638,7 @@ msgstr "Move {kind}"
 msgid "editor.panels.parametricInspector.moveWholeKind"
 msgstr "Move whole {kind}"
 
+#: packages/editor/src/components/editor/registry-action-contributions.tsx
 #: packages/editor/src/components/ui/panels/parametric-inspector.tsx
 msgid "editor.panels.parametricInspector.selectParent"
 msgstr "Select parent"
