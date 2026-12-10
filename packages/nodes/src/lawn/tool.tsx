@@ -1,7 +1,12 @@
 'use client'
 
 import { type AnyNode, resolveSiteGround, type SceneApi } from '@pascal-app/core'
-import { useEditor, useRegistryToolContext, visibleScene } from '@pascal-app/editor'
+import {
+  clearGroundGridCursor,
+  useEditor,
+  useRegistryToolContext,
+  visibleScene,
+} from '@pascal-app/editor'
 import { Html } from '@react-three/drei'
 import { createPortal, useThree } from '@react-three/fiber'
 import { useCallback, useEffect, useState } from 'react'
@@ -9,6 +14,7 @@ import type { Camera } from 'three'
 import { GardenDraftPreview, GardenToolTarget } from '../shared/garden-draft-preview'
 import { GardenPreviewLine } from '../shared/garden-preview-line'
 import { siteFrame } from '../shared/site-frame'
+import { publishSiteGroundGrid } from '../shared/site-pointer-ground'
 import { lawnBrushColor, useLawnAuthoring } from './brush'
 import { useLawnBrushController, useLawnNavigationGuard } from './brush-controller'
 import { useLawnDraft, useLawnDraftController } from './draft'
@@ -59,29 +65,36 @@ function lawnGroundPoint(event: MouseEvent, context: LawnCanvasInput) {
   )
 }
 
+/** No ground point under the pointer any more: the cursor, the area hover and the ground grid go. */
+function dropLawnCursor(context: LawnCanvasInput) {
+  context.setCursor(null)
+  clearGroundGridCursor()
+  if (context.mode !== 'brush') useLawnDraft.setState({ hover: null })
+}
+
 function moveLawnCursor(event: PointerEvent, context: LawnCanvasInput, press: LawnPress) {
   if (context.isCameraDragging()) {
     press.clickEligible = false
     context.brush.cancel()
-    context.setCursor(null)
+    dropLawnCursor(context)
     return
   }
-  if (!ownsLawnInput(event, context)) return
+  if (!ownsLawnInput(event, context)) return dropLawnCursor(context)
   if (!context.navigationAllows(event)) {
+    // A navigation key is held: the pointer steers the camera, so nothing stands under it.
     press.clickEligible = false
     context.brush.cancel()
-    context.setCursor(null)
+    dropLawnCursor(context)
     return
   }
   const point = lawnGroundPoint(event, context)
-  if (!point) {
-    context.setCursor(null)
-    return
-  }
+  if (!point) return dropLawnCursor(context)
+  const landing = context.mode === 'brush' ? point : snapLawnPoint(point, event.altKey)
+  publishSiteGroundGrid(landing, resolveSiteGround(context.siteId, context.sceneApi.nodes()))
   if (context.mode === 'brush') {
     context.setCursor(point)
     context.brush.move(point, event)
-  } else useLawnDraft.setState({ hover: snapLawnPoint(point, event.altKey) })
+  } else useLawnDraft.setState({ hover: landing })
 }
 
 function beginLawnPress(event: PointerEvent, context: LawnCanvasInput, press: LawnPress) {
@@ -114,7 +127,8 @@ function clickLawnArea(event: MouseEvent, context: LawnCanvasInput, press: LawnP
   )
     return
   consumeLawnInput(event)
-  if (context.mode !== 'area') return
+  // The double-click's second click adds no point: the double-click closes the outline.
+  if (context.mode !== 'area' || event.detail > 1) return
   const point = lawnGroundPoint(event, context)
   if (point) context.addPoint(snapLawnPoint(point, event.altKey))
 }
@@ -128,23 +142,34 @@ function installLawnCanvasInput(context: LawnCanvasInput) {
     press.clickEligible = false
     context.brush.cancel()
   }
-  // The second click of a double-click repeats the last point and is dropped; the outline closes.
+  // Off the canvas (into a panel, out of the window): the cursor and the ground grid go. A brush
+  // stroke in progress keeps going (the brush follows its own pointer).
+  const leave = () => dropLawnCursor(context)
+  // A double-click closes the outline.
   const doubleClick = (event: MouseEvent) => {
     if (context.mode !== 'area' || event.button !== 0 || !ownsLawnInput(event, context)) return
     consumeLawnInput(event)
     context.finish()
   }
+  // A view change (2D, split) leaves no ground point under the pointer, as Tree and Rock do.
+  const stopViewWatch = useEditor.subscribe((state, before) => {
+    if (visibleScene(state) !== visibleScene(before)) dropLawnCursor(context)
+  })
   context.canvas.addEventListener('dblclick', doubleClick, true)
   context.canvas.addEventListener('pointermove', move, true)
   context.canvas.addEventListener('pointerdown', down, true)
   context.canvas.addEventListener('click', click, true)
   context.canvas.addEventListener('pointercancel', cancel, true)
+  context.canvas.addEventListener('pointerleave', leave)
   return () => {
+    clearGroundGridCursor()
+    stopViewWatch()
     context.canvas.removeEventListener('dblclick', doubleClick, true)
     context.canvas.removeEventListener('pointermove', move, true)
     context.canvas.removeEventListener('pointerdown', down, true)
     context.canvas.removeEventListener('click', click, true)
     context.canvas.removeEventListener('pointercancel', cancel, true)
+    context.canvas.removeEventListener('pointerleave', leave)
   }
 }
 

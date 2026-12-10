@@ -34,6 +34,7 @@ import {
   stopPlacementCommitPropagation,
   subscribeFloorPlacementClicks,
 } from '../shared/floor-placement'
+import { liftToLevelPreview } from '../shared/level-preview-offset'
 import { blockBounds, blockDefinition } from './definition'
 import BlockPreview from './preview'
 
@@ -143,7 +144,8 @@ const BlockTool = () => {
         levelId: activeLevelId,
         maxElevation: pointed?.sourceNodeId ? null : pointed?.elevation,
       })
-      cursorRef.current?.position.set(...visualPosition)
+      // Tools draw in the building frame: lift the level-local ghost onto its floor.
+      cursorRef.current?.position.set(...liftToLevelPreview(visualPosition, activeLevelId))
       lastPosition = resolvedPosition
       const placement = canPlaceOnFloor(activeLevelId, resolvedPosition, size, [
         0,

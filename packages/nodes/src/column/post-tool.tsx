@@ -25,6 +25,7 @@ import {
   stopPlacementCommitPropagation,
   subscribeFloorPlacementClicks,
 } from '../shared/floor-placement'
+import { liftToLevelPreview } from '../shared/level-preview-offset'
 import {
   electedPostFoot,
   type FramingPostToolChoices,
@@ -68,7 +69,8 @@ export function FramingPostTool({ choices }: { choices: FramingPostToolChoices }
         rotation: 0,
         levelId,
       })
-      cursorRef.current?.position.set(...visual)
+      // Tools draw in the building frame: lift the level-local ghost onto its floor.
+      cursorRef.current?.position.set(...liftToLevelPreview(visual, levelId))
       usePlacementPreview.getState().set(placed.post)
       setGhost(placed.post)
     }

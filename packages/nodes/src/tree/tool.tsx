@@ -1,28 +1,23 @@
 'use client'
 
-import { emitter, type GridEvent, resolveSiteGround, usePascalI18n } from '@pascal-app/core'
-import { useEditor, useRegistryToolContext, visibleScene } from '@pascal-app/editor'
+import { resolveSiteGround, usePascalI18n } from '@pascal-app/core'
+import {
+  clearGroundGridCursor,
+  useEditor,
+  useRegistryToolContext,
+  visibleScene,
+} from '@pascal-app/editor'
 import { Html } from '@react-three/drei'
 import { createPortal, useThree } from '@react-three/fiber'
 import { useCallback, useEffect, useMemo, useState } from 'react'
 import type { Mesh, MeshStandardMaterial, Object3D } from 'three'
-import {
-  stopPlacementCommitPropagation,
-  subscribeFloorPlacementClicks,
-} from '../shared/floor-placement'
 import { GardenGhost, GardenToolTarget } from '../shared/garden-draft-preview'
 import { applyGhost } from '../shared/ghost-materials'
 import { siteFrame } from '../shared/site-frame'
-import { gridEventSiteGround } from '../shared/site-pointer-ground'
+import { useSiteGroundNavigationGuard } from '../shared/site-ground-navigation'
 import { buildTreeGeometry, disposeTreeResources } from './geometry'
-import {
-  drawTreeSeed,
-  ownsTreePlacement,
-  placeTree,
-  previewTree,
-  snapTreePlacementPoint,
-  treePlacementRefusal,
-} from './placement'
+import { drawTreeSeed, ownsTreePlacement, previewTree, treePlacementRefusal } from './placement'
+import { installTreePlacementInput } from './placement-input'
 import { treePlacementMessage } from './placement-message'
 import { useTreePlacementScope } from './placement-scope'
 
@@ -37,57 +32,36 @@ function useTreePlacementInput(
 ) {
   const camera = useThree((state) => state.camera)
   const canvas = useThree((state) => state.gl.domElement)
+  const navigationAllows = useSiteGroundNavigationGuard()
   useEffect(() => {
-    let groundCursor: [number, number] | null = null
-    // Under the pointer's own ray, not on the active floor's plane (see `sitePointerGround`).
-    const groundUnder = (event: Parameters<typeof gridEventSiteGround>[0]) => {
-      const site = siteFrame(context.sceneApi, context.activeLevelId)?.site ?? null
-      const ground = resolveSiteGround(site?.id, context.sceneApi.nodes())
-      return gridEventSiteGround(event, camera, canvas, site, ground)
-    }
-    const owns = (target: EventTarget | null) =>
-      ownsTreePlacement('3d', target) && !context.isCameraDragging()
-    const move = (event: GridEvent) => {
-      if (!owns(event.nativeEvent?.target ?? null)) return
-      groundCursor = groundUnder(event)
-      // The target stands where a click would plant, snapping included.
-      const landing = snapTreePlacementPoint(groundCursor, event.nativeEvent?.altKey)
-      onTarget(landing)
-    }
-    emitter.on('grid:move', move)
-    const unsubscribe = subscribeFloorPlacementClicks((event) => {
-      if (!owns(event.nativeEvent?.target ?? null)) return
-      stopPlacementCommitPropagation(event)
-      const raw: [number, number] | null = 'node' in event ? groundCursor : groundUnder(event)
-      if (!raw) return
-      const at = snapTreePlacementPoint(raw, event.nativeEvent?.altKey)
-      const frame = siteFrame(context.sceneApi, context.activeLevelId)
-      if (
-        placeTree(
-          context.sceneApi,
-          at,
-          context.selectNode,
-          frame?.site.id,
-          (code) => onRefusal({ code, at }),
-          seed,
-        )
-      ) {
-        // The tree stands; its ghost and target go.
-        onTarget(null)
+    const uninstall = installTreePlacementInput({
+      canvas,
+      camera,
+      sceneApi: context.sceneApi,
+      activeLevelId: context.activeLevelId,
+      selectNode: context.selectNode,
+      owns: (event) =>
+        ownsTreePlacement('3d', event.target) &&
+        !context.isCameraDragging() &&
+        navigationAllows(event),
+      seed,
+      onTarget,
+      onRefusal,
+      onPlanted: () => {
         useEditor.getState().setTool(null)
         useEditor.getState().setMode('select')
-      }
+      },
     })
     const stopViewWatch = useEditor.subscribe((state, before) => {
       if (visibleScene(state) !== visibleScene(before)) {
-        groundCursor = null
+        clearGroundGridCursor()
         onRefusal(null)
         onTarget(null)
       }
     })
     return () => {
-      emitter.off('grid:move', move)
-      unsubscribe()
+      uninstall()
+      clearGroundGridCursor()
       stopViewWatch()
     }
   }, [
@@ -95,6 +69,7 @@ function useTreePlacementInput(
     context.activeLevelId,
     context.selectNode,
     context.isCameraDragging,
+    navigationAllows,
     onRefusal,
     onTarget,
     seed,
