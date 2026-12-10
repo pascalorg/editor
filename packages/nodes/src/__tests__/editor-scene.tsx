@@ -36,7 +36,7 @@ import {
 import { useViewer, WallSystem } from '@pascal-app/viewer'
 import { events, type RootStore, useThree } from '@react-three/fiber'
 import { act, type create } from '@react-three/test-renderer'
-import { Children, isValidElement, type ReactNode } from 'react'
+import { Children, isValidElement, type ReactElement, type ReactNode } from 'react'
 import {
   BoxGeometry,
   Group,
@@ -66,6 +66,9 @@ import {
   SceneSystems,
   settle,
 } from './harness'
+
+export { RegistryActionContributions } from '../../../editor/src/components/editor/registry-action-contributions'
+export { FloorplanRegisteredToolLayer } from '../../../editor/src/components/editor-2d/floorplan-registered-tool-layer'
 
 export const site = SiteNode.parse({})
 export const building = BuildingNode.parse({ parentId: site.id })
@@ -285,18 +288,21 @@ export function pointerDispatcher(side = false) {
       }),
   }
 }
-export function menuAction(
-  action: 'onDuplicate' | 'onMove' = 'onDuplicate',
-): ((event: { stopPropagation(): void }) => void) | undefined {
-  const search = (value: ReactNode): any => {
+export function selectedActionMenu(): ReactElement | undefined {
+  const search = (value: ReactNode): ReactElement | undefined => {
     for (const element of Children.toArray(value)) {
-      if (!isValidElement(element)) continue
-      if (element.type === NodeActionMenu) return (element.props as any)[action]
-      const child = search((element.props as any).children)
+      if (!isValidElement<{ children?: ReactNode }>(element)) continue
+      if (element.type === NodeActionMenu) return element
+      const child = search(element.props.children)
       if (child) return child
     }
   }
   return htmlChildren.map(search).filter(Boolean).at(-1)
+}
+export function menuAction(
+  action: 'onDuplicate' | 'onMove' = 'onDuplicate',
+): ((event: { stopPropagation(): void }) => void) | undefined {
+  return (selectedActionMenu()?.props as any)?.[action]
 }
 export function genericHost(declared = false) {
   const kind = 'plugin:browser-host'
