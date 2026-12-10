@@ -310,7 +310,15 @@ export function placeOnSurface(
         next.surfaceBinding.v = Math.max(minV, Math.min(maxV, next.surfaceBinding.v))
       }
     }
-    if (input.moving && !previousBinding && 'rotation' in node) {
+    const wallNormal =
+      Math.abs(
+        evaluateSurface(input.host, feature, coordinates.u, coordinates.v, (id) => nodes[id])
+          .axes[1][1],
+      ) < 0.1
+    // World yaw is not a turn about a vertical face's normal: that would roll the item.
+    if (wallNormal && definition.options.pose === 'normal')
+      Object.assign(next, { surfaceRotation: 0 })
+    else if (input.moving && !previousBinding && 'rotation' in node) {
       const source = editRecord(nodes)
       source[node.id] = node
       const poses = worldPoses(source, { explicitParents: true })
@@ -955,17 +963,36 @@ export function createPlacementFamilyGesture(args: {
         }
         return { ...rigid, overrides: { ...rigid.overrides, ...moveOverrides } }
       }
+      const openingOverrides: Record<string, Record<string, unknown>> = {}
+      if (args.definition.family === 'hosted-opening') {
+        for (const hostId of new Set([
+          args.moving ? args.node.parentId : null,
+          proposal.valid ? proposal.node.parentId : null,
+        ])) {
+          const host = hostId ? nodes[hostId] : undefined
+          if (!host || !('children' in host)) continue
+          openingOverrides[host.id] = {
+            children: [
+              ...host.children.filter((id) => id !== args.node.id),
+              ...(proposal.valid && proposal.node.parentId === host.id ? [proposal.node.id] : []),
+            ],
+          }
+          useScene.getState().markDirty(host.id)
+        }
+        openingOverrides[proposal.node.id] = { ...proposal.node }
+      }
       // Cross-host openings render in their proposed host frame until the atomic commit.
       return args.moving
         ? {
             ...nodePatchesPreview(connected),
             overrides: {
               ...nodePatchesPreview(connected).overrides,
-              [args.node.id]: { visible: false },
+              ...openingOverrides,
+              [args.node.id]: { ...openingOverrides[args.node.id], visible: false },
             },
             draftNodes: [proposal.node],
           }
-        : { draftNodes: [proposal.node] }
+        : { draftNodes: [proposal.node], overrides: openingOverrides }
     },
     commit(tx) {
       if (

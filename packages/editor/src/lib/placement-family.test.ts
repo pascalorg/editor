@@ -21,6 +21,7 @@ import {
   WindowNode,
 } from '@pascal-app/core'
 import { clampWindowToWall } from '@pascal-app/core/building'
+import { frame } from '@pascal-app/core/procedural-items'
 import { CompilerStandIn, RenderCompiler } from '@pascal-app/viewer/engine'
 import { Group } from 'three'
 import { cancelGestures } from './gesture-lifecycle'
@@ -86,6 +87,56 @@ function seed() {
   return { a, b, window, level, slab, slope, element }
 }
 afterEach(() => cancelGestures('unmount'))
+test('wall items stay upright on either face in every wall direction when placed or moved', () => {
+  const { level } = seed()
+  const item = ItemNode.parse({
+    parentId: level.id,
+    rotation: [0, Math.PI / 4, 0],
+    asset: {
+      id: 'wall-shelf',
+      name: 'Wall shelf',
+      category: 'furniture',
+      src: '/shelf.glb',
+      thumbnail: '',
+      dimensions: [0.4, 2, 0.3],
+      attachTo: 'wall',
+    },
+  })
+  const definition: PlacementDefinition = {
+    family: 'place-on-surface',
+    options: { surfaces: ['wall'], pose: 'normal', parent: 'host' },
+  }
+  for (const end of [
+    [6, 0],
+    [0, 6],
+    [-6, 0],
+    [0, -6],
+    [4, 4],
+  ] as [number, number][])
+    for (const feature of ['a', 'b'])
+      for (const moving of [false, true]) {
+        const wall = WallNode.parse({ parentId: level.id, start: [0, 0], end })
+        const nodes = { ...useScene.getState().nodes, [wall.id]: wall }
+        const proposal = placeOnSurface(
+          item,
+          definition,
+          {
+            parentId: level.id,
+            host: wall,
+            feature,
+            point: [2, 1, 0],
+            moving,
+            gridStep: 0,
+            view: '3d',
+          },
+          nodes,
+        )
+        const placed = proposal.node as typeof item
+        const pose = frame(placed.position, placed.rotation)
+        expect(pose.axes[1][1]).toBeCloseTo(1)
+        expect(pose.axes[2][2]).toBeCloseTo(feature === 'a' ? 1 : -1)
+      }
+})
 for (const view of ['2d', '3d'] as const)
   test(`hosted opening ${view}: slides, changes host, previews without writes and undoes once`, () => {
     const { a, b, window, level } = seed()

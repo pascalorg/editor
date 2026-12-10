@@ -15,7 +15,7 @@ import {
   SlabNode,
   useScene,
   WallNode,
-  type WindowNode,
+  WindowNode,
 } from '@pascal-app/core'
 import {
   PlacementFamilyTool,
@@ -120,6 +120,55 @@ const key = async (value: string) =>
     Object.defineProperty(event, 'key', { value })
     window.dispatchEvent(event)
   })
+
+test('Alt and snapping-mode changes refresh the stationary placement immediately', async () => {
+  useScene.getState().createNode(
+    WindowNode.parse({
+      parentId: wall.id,
+      wallId: wall.id,
+      position: [3, 1.5, 0],
+    }),
+    wall.id,
+  )
+  useEditor.setState({ tool: 'window' })
+  const renderer = await create(<PlacementFamilyTool />)
+  let writes = 0
+  const stop = useScene.subscribe(() => writes++)
+  try {
+    await act(async () =>
+      emitter.emit('node:move', {
+        node: wall,
+        position: [3.13, 1.5, 0.1],
+        normal: [0, 0, 1],
+        stopPropagation() {},
+      } as never),
+    )
+    expect(usePlacementPreview.getState().valid).toBe(false)
+    await key('Alt')
+    expect(usePlacementPreview.getState().valid).toBe(true)
+    expect((usePlacementPreview.getState().node as WindowNode).position[0]).toBeCloseTo(3.13)
+    await act(async () => window.dispatchEvent(Object.assign(new Event('keyup'), { key: 'Alt' })))
+    expect(usePlacementPreview.getState().valid).toBe(false)
+    expect(writes).toBe(0)
+  } finally {
+    stop()
+    await renderer.unmount()
+  }
+  useEditor.setState({ tool: 'shelf', gridSnapStep: 0.5 })
+  const shelfRenderer = await create(<PlacementFamilyTool />)
+  try {
+    await act(async () => emitter.emit('grid:move', grid([2.13, 0.4, 2.13])))
+    const positions = []
+    for (let i = 0; i < 3; i++) {
+      await act(async () => useEditor.getState().cycleSnappingMode())
+      positions.push((usePlacementPreview.getState().node as ShelfNode).position[0])
+    }
+    expect(positions).toContain(2)
+    expect(positions).toContain(2.13)
+  } finally {
+    await shelfRenderer.unmount()
+  }
+})
 
 test('mounted surface family rotates a bound shelf, repeats and cancels without an extra node', async () => {
   const renderer = await create(<PlacementFamilyTool />)

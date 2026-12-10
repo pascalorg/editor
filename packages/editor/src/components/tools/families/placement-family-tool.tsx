@@ -310,6 +310,7 @@ export function SurfacePlacementFamilyTool({ source }: { source?: AnyNode } = {}
       }
     }
     const hostEvents = new WeakSet<object>()
+    const faceOwners = new WeakMap<object, { event: object; node: string }>()
     const grid = (event: GridEvent, fromPlan = false) => {
       handledRelease = false
       const native = event.nativeEvent?.nativeEvent ?? event.nativeEvent
@@ -501,6 +502,14 @@ export function SurfacePlacementFamilyTool({ source }: { source?: AnyNode } = {}
         }
       const eventIdentity = event.nativeEvent?.nativeEvent ?? event.nativeEvent
       if (eventIdentity && hostEvents.has(eventIdentity)) return true
+      // A face belongs to the nearest node, which sees the hit first. The same hit then
+      // bubbles to its ancestors; they must not read a refused item's top as their own
+      // floor and drop the ghost to the ground under it. The canvas surface query decides.
+      if (eventIdentity && event.object) {
+        const owner = faceOwners.get(event.object)
+        if (owner?.event === eventIdentity && owner.node !== event.node.id) return false
+        faceOwners.set(event.object, { event: eventIdentity, node: event.node.id })
+      }
       const nodes = useScene.getState().nodes
       const poses = worldPoses(nodes, { explicitParents: true })
       const { host, feature: memberFeature } = placementHitHost(
@@ -683,6 +692,7 @@ export function SurfacePlacementFamilyTool({ source }: { source?: AnyNode } = {}
     }
     const key = (event: KeyboardEvent) => {
       if (isTypingTarget(event.target)) return
+      if (event.key === 'Alt' && last) update({ ...last, alt: true })
       if (event.code === 'Space') {
         space = true
         return
@@ -791,7 +801,17 @@ export function SurfacePlacementFamilyTool({ source }: { source?: AnyNode } = {}
     }
     const keyUp = (event: KeyboardEvent) => {
       if (event.code === 'Space') space = false
+      if (event.key === 'Alt' && last && !isTypingTarget(event.target))
+        update({ ...last, alt: false })
     }
+    const stopSnapUpdates = useEditor.subscribe((state, previous) => {
+      if (
+        last &&
+        (state.snappingModeByContext !== previous.snappingModeByContext ||
+          state.gridSnapStep !== previous.gridSnapStep)
+      )
+        update({ ...last, gridStep: isGridSnapActive() ? state.gridSnapStep : 0 })
+    })
     const press = (event: PointerEvent) => {
       if (event.button === 2)
         rightPress = { x: event.clientX, y: event.clientY, time: performance.now() }
@@ -838,6 +858,7 @@ export function SurfacePlacementFamilyTool({ source }: { source?: AnyNode } = {}
     }
     const cleanup = (clearPreview = true) => {
       disposed = true
+      stopSnapUpdates()
       releaseWallEvents()
       emitter.off('grid:move', grid)
       emitter.off('grid:click', gridClick)

@@ -21,7 +21,7 @@ import {
   useInteractionScope,
   usePlacementPreview,
 } from '@pascal-app/editor'
-import { useViewer } from '@pascal-app/viewer'
+import { NodeRenderer, useViewer } from '@pascal-app/viewer'
 import { events, type RootStore, useThree } from '@react-three/fiber'
 import { act, type create } from '@react-three/test-renderer'
 import type { ReactNode } from 'react'
@@ -82,11 +82,16 @@ function Grid() {
   return null
 }
 
-function Scene() {
+function Scene({ levelEvents = false }: { levelEvents?: boolean }) {
   const armed = useEditor((s) => s.mode === 'build' && !!s.tool)
   return (
     <>
-      <LevelScene building={building} level={level} />
+      {/* The level's own renderer listens for pointer events, as hits bubble to it in the app. */}
+      {levelEvents ? (
+        <NodeRenderer nodeId={level.id} />
+      ) : (
+        <LevelScene building={building} level={level} />
+      )}
       <Grid />
       {armed && <PlacementFamilyTool />}
       <PlacementReason3DLayer />
@@ -331,6 +336,88 @@ for (const authored of ['flat', 'z-up'] as const)
     expect(plant.parentId).toBe(shelfSeed.id)
     await renderer.unmount()
   })
+
+test('a floor item over the top of a shelf hung upside down never drops to the floor below', async () => {
+  seed([], 'item')
+  const shelfSeed = placeShelf()
+  // Spun half a turn on the wall, as scenes made before wall items were kept upright store it:
+  // the face that points up is the shelf's underside, which is not a surface it offers.
+  useScene.getState().updateNode(shelfSeed.id, { surfaceRotation: Math.PI } as Partial<AnyNode>)
+  useScene.temporal.getState().clear()
+  useEditor.setState({ selectedItem: plantAsset as never })
+  const renderer = await mount(<Scene levelEvents />)
+  await settle(renderer)
+  const shelfPose = worldPoses(useScene.getState().nodes, { explicitParents: true }).pose(
+    shelfSeed.id,
+  )!
+  expect(shelfPose.axes[1][1]).toBeLessThan(-0.99)
+  const outward = shelfPose.axes[2]
+  const face = new Vector3(...shelfPose.position)
+    .addScaledVector(new Vector3(...outward), 0.08)
+    .add(new Vector3(0, -0.002, 0))
+  const send = pointer(
+    [face.x + outward[0] * 3, face.y + 2, face.z + outward[2] * 3],
+    [face.x, face.y, face.z],
+  )
+  await send(face)
+  await settle(renderer)
+  await send(face, true)
+  await settle(renderer)
+  const plant = useScene.document.byKind('item').find((n) => n.id !== shelfSeed.id)
+  // Before, the level took the shelf's face as its own floor and dropped the plant under it.
+  if (plant) {
+    expect(plant.parentId).not.toBe(level.id)
+    const at = worldPoses(useScene.getState().nodes, { explicitParents: true }).pose(plant.id)!
+    expect(at.position[1]).toBeGreaterThan(shelfPose.position[1] - 0.5)
+  }
+  await renderer.unmount()
+})
+
+test('a shelf hung through the tool keeps its top up and takes a plant on it', async () => {
+  seed([], 'item')
+  useEditor.setState({
+    selectedItem: {
+      id: 'kitchen-shelf',
+      name: 'Shelf',
+      category: 'furniture',
+      thumbnail: '',
+      src: '/shelf.glb',
+      dimensions: [0.74, 0.04, 0.32],
+      attachTo: 'wall-side',
+      surface: { height: 0.04 },
+    } as never,
+  })
+  const renderer = await mount(<Scene levelEvents />)
+  await settle(renderer)
+  // Hung from the room side of the wall, looking along -x, as the user does it.
+  const hang = pointer([6, 2, 4], [2, 1.4, 4])
+  await hang(new Vector3(2.1, 1.4, 4))
+  await settle(renderer)
+  await hang(new Vector3(2.1, 1.4, 4), true)
+  await settle(renderer)
+  const shelf = useScene.document.byKind('item')[0]!
+  expect(shelf.parentId).toBe(wall.id)
+  const shelfPose = worldPoses(useScene.getState().nodes, { explicitParents: true }).pose(shelf.id)!
+  expect(shelfPose.axes[1][1]).toBeGreaterThan(0.99)
+  useEditor.setState({ mode: 'build', tool: 'item', selectedItem: plantAsset as never })
+  await settle(renderer)
+  const outward = shelfPose.axes[2]
+  const top = new Vector3(...shelfPose.position)
+    .addScaledVector(new Vector3(...outward), 0.08)
+    .add(new Vector3(0, 0.04, 0))
+  const send = pointer(
+    [top.x + outward[0] * 3, top.y + 2, top.z + outward[2] * 3],
+    [top.x, top.y, top.z],
+  )
+  await send(top)
+  await settle(renderer)
+  await send(top, true)
+  await settle(renderer)
+  const plant = useScene.document.byKind('item').find((n) => n.id !== shelf.id)!
+  expect(plant).toBeDefined()
+  expect(plant.parentId).toBe(shelf.id)
+  await renderer.unmount()
+})
 
 const pictureAsset = {
   id: 'picture',
