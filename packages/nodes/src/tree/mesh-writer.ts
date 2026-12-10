@@ -63,21 +63,34 @@ export function writeTreeBranch(out: TreeWriter, branch: TreeBranch, far = false
   const sides = far ? (trunk ? 6 : 3) : branch.sides
   const segments = far ? (trunk ? 3 : 1) : points.length - 1
   const first = out.vertices
+  const rows = []
   for (let row = 0; row <= segments; row++) {
     const t = row / segments
     const source = Math.round(t * (points.length - 1))
     const point = points[source] as Rgb
     const before = points[Math.max(0, source - 1)] as Rgb
     const after = points[Math.min(points.length - 1, source + 1)] as Rgb
-    const [dx, dy, dz] = treeUnit(after[0] - before[0], after[1] - before[1], after[2] - before[2])
-    const u = treeUnit(dy, -dx, 0)
-    const v: Rgb = [dz * -u[1], dz * u[0], dx * u[1] - dy * u[0]]
     const growthRing = collar ? (row < 3 ? row / 3 : row - 2) : row
     const heightFraction = trunk
       ? (point[1] - (branch.points[0] as Rgb)[1]) /
         ((branch.points[branch.points.length - 1] as Rgb)[1] - (branch.points[0] as Rgb)[1])
       : growthRing / (collar ? segments - 2 : segments)
-    const taper = branchRadius(branch, heightFraction)
+    rows.push({
+      t,
+      point,
+      axis: treeUnit(after[0] - before[0], after[1] - before[1], after[2] - before[2]),
+      heightFraction,
+      taper: branchRadius(branch, heightFraction),
+    })
+  }
+  const { grain, width } = barkGrain(rows)
+  // The ring frame is carried from row to row, so a bending limb does not twist its bark.
+  let frame: Rgb | undefined
+  for (const [row, { t, point, axis, heightFraction, taper }] of rows.entries()) {
+    const [dx, dy, dz] = axis
+    frame = ringFrame(frame, dx, dy, dz)
+    const u = frame
+    const v: Rgb = [dy * u[2] - dz * u[1], dz * u[0] - dx * u[2], dx * u[1] - dy * u[0]]
     for (let side = 0; side < sides; side++) {
       const [x, z] = treeCircle(side / sides)
       const normal: Rgb = [u[0] * x + v[0] * z, u[1] * x + v[1] * z, u[2] * x + v[2] * z]
@@ -108,9 +121,8 @@ export function writeTreeBranch(out: TreeWriter, branch: TreeBranch, far = false
         BARK[1] * shade,
         BARK[2] * shade,
       )
-      // An even mirrored repeat lets the last side meet the first without a duplicated seam.
-      out.barkUV[2 * index] = 1 - Math.abs((2 * side) / sides - 1)
-      out.barkUV[2 * index + 1] = branch.sides >= 6 ? 1 - Math.abs((growthRing % 2) - 1) : t
+      out.barkUV[2 * index] = mirror(barkAround(side, sides)) * (width[row] as number)
+      out.barkUV[2 * index + 1] = mirror(grain[row] as number)
     }
   }
   for (let row = 0; row < segments; row++)
@@ -120,6 +132,85 @@ export function writeTreeBranch(out: TreeWriter, branch: TreeBranch, far = false
       writeTriangle(out, a, b, b + sides)
       writeTriangle(out, a, b + sides, a + sides)
     }
+}
+
+// The bark tile sits in an atlas and repeats by mirroring, so every fold must land on
+// a vertex. A fold inside a face would squash that face's bark into a smear.
+function mirror(phase: number): number {
+  return 1 - Math.abs((phase % 2) - 1)
+}
+
+/** Two mirrored tiles close the ring. Odd rings split their sides unevenly between them. */
+function barkAround(side: number, sides: number): number {
+  const half = Math.floor(sides / 2)
+  return side <= half ? side / half : 1 + (side - half) / (sides - half)
+}
+
+/** Bark phase per ring, in tiles, and the share of a tile's width each ring wraps.
+ * A tile is half the girth long, so its texels stay square however the fit stretches
+ * the limb. A ring longer than that would stretch its tile, so the tile grows to the
+ * ring and the ring wraps a narrower strip of it: the bark gets coarser, never streaky.
+ * Folds go on the rings nearest the ideal ones and the tile stretches to meet them. */
+function barkGrain(rows: { point: Rgb; taper: number }[]) {
+  const steps = [0]
+  for (let row = 1; row < rows.length; row++) {
+    const a = rows[row - 1]!
+    const b = rows[row]!
+    // Measured on the surface, so a flare ring around one centre still gets bark.
+    steps.push(
+      Math.hypot(
+        b.point[0] - a.point[0],
+        b.point[1] - a.point[1],
+        b.point[2] - a.point[2],
+        b.taper - a.taper,
+      ),
+    )
+  }
+  const tile = rows.map((ring, row) =>
+    Math.max(Math.PI * Math.max(1e-3, ring.taper), steps[row]!, steps[row + 1] ?? 0),
+  )
+  const width = rows.map((ring, row) => Math.min(1, (Math.PI * ring.taper) / tile[row]!))
+  const ideal = [0]
+  const length = [0]
+  for (let row = 1; row < rows.length; row++) {
+    // Each ring's tile is at least as long as its neighbouring steps, so a step never
+    // passes a whole tile and every fold can land on a ring.
+    ideal.push(ideal[row - 1]! + (2 * steps[row]!) / (tile[row - 1]! + tile[row]!))
+    length.push(length[row - 1]! + steps[row]!)
+  }
+  const grain = new Array<number>(rows.length)
+  let fold = 0
+  let folds = 0
+  for (let row = 1; row <= rows.length; row++) {
+    const last = row === rows.length
+    if (!last && Math.round(ideal[row]!) === folds) continue
+    // Spread one tile by length over the rings since the previous fold. After the last
+    // fold the branch ends part way into a tile.
+    const span = length[last ? row - 1 : row]! - length[fold]!
+    for (let r = fold; r < row; r++) {
+      grain[r] = last
+        ? folds + ideal[r]! - ideal[fold]!
+        : folds + (span > 0 ? (length[r]! - length[fold]!) / span : 0)
+    }
+    if (last) break
+    fold = row
+    folds++
+    grain[row] = folds
+  }
+  return { grain, width }
+}
+
+/** Carries the previous ring's side direction onto the new axis (a rotation-minimising
+ * frame). Building it from the axis alone spins it on limbs near the depth axis. */
+function ringFrame(previous: Rgb | undefined, dx: number, dy: number, dz: number): Rgb {
+  if (previous) {
+    const dot = previous[0] * dx + previous[1] * dy + previous[2] * dz
+    const x = previous[0] - dot * dx
+    const y = previous[1] - dot * dy
+    const z = previous[2] - dot * dz
+    if (x * x + y * y + z * z > 1e-6) return treeUnit(x, y, z)
+  }
+  return dx * dx + dy * dy > 1e-6 ? treeUnit(dy, -dx, 0) : treeUnit(dz, 0, -dx)
 }
 
 export function writeTreeSprigs(
