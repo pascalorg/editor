@@ -1,6 +1,6 @@
 import {
-  defaultTreeSpread,
   hash3,
+  type Rgb,
   resolveTreeParameters,
   TREE_FAR_MAX_TRIANGLES,
   TREE_HABITS,
@@ -12,7 +12,7 @@ import {
   type TreeSkeleton,
 } from '@pascal-app/core'
 import { foliagePalette } from '../shared/foliage'
-import { treeSkeleton, treeStemCount } from './branches'
+import { treeSkeleton, treeStemCount, treeUnit } from './branches'
 import { finishTreeMesh, treeWriter, writeTreeBranch, writeTreeSprigs } from './mesh-writer'
 
 /** Counts use only numbers, never a skeleton or attribute arrays. */
@@ -53,14 +53,38 @@ function crownScale(tree: TreeSkeleton, input: TreeParameters, requestedSpread: 
   return { horizontal, vertical }
 }
 
-function fitTree(mesh: TreeMesh, input: TreeParameters, horizontal: number, vertical: number) {
+/** Fit the crown by moving branch centrelines before any mesh is written, never by
+ * stretching finished geometry, so bark radii and sprig cards keep their size in metres. */
+function fitSkeleton(tree: TreeSkeleton, horizontal: number, vertical: number) {
+  const seen = new Set<Rgb>()
+  const fit = (point: Rgb) => {
+    if (seen.has(point)) return
+    seen.add(point)
+    point[0] *= horizontal
+    point[1] *= vertical
+    point[2] *= horizontal
+  }
+  for (const branch of [...tree.trunks, ...tree.scaffolds, ...tree.branches]) {
+    for (const point of branch.points) fit(point)
+    if (branch.collar) {
+      for (const ring of branch.collar.rings) fit(ring)
+      const [x, y, z] = branch.collar.axis
+      branch.collar.axis = treeUnit(x * horizontal, y * vertical, z * horizontal)
+    }
+  }
+  for (const shoot of tree.shoots) {
+    fit(shoot.start)
+    fit(shoot.end)
+  }
+}
+
+/** Ease long twigs into the nominal ground-plan disc and keep leaves inside the height. */
+function containTree(mesh: TreeMesh, input: TreeParameters) {
   const radius = input.spreadM / 2
   const wood = mesh.barkUV.length / 2
   for (let i = 0; i < mesh.position.length; i += 3) {
-    let x = (mesh.position[i] as number) * horizontal
-    let y = (mesh.position[i + 1] as number) * vertical
-    let z = (mesh.position[i + 2] as number) * horizontal
-    // Ease long twigs into the nominal ground-plan disc with a continuous tangent.
+    let x = mesh.position[i] as number
+    let z = mesh.position[i + 2] as number
     const r = Math.sqrt(x * x + z * z)
     const shoulder = 0.84 * radius
     if (r > shoulder) {
@@ -69,29 +93,24 @@ function fitTree(mesh: TreeMesh, input: TreeParameters, horizontal: number, vert
       x *= scale
       z *= scale
     }
-    if (i >= wood * 3) {
-      y = Math.max(0.015 * input.heightM, Math.min(input.heightM, y))
-    }
     mesh.position[i] = x
-    mesh.position[i + 1] = y
     mesh.position[i + 2] = z
-    const nx = (mesh.normal[i] as number) / horizontal,
-      ny = (mesh.normal[i + 1] as number) / vertical,
-      nz = (mesh.normal[i + 2] as number) / horizontal
-    const d = Math.sqrt(nx * nx + ny * ny + nz * nz)
-    mesh.normal[i] = nx / d
-    mesh.normal[i + 1] = ny / d
-    mesh.normal[i + 2] = nz / d
+    if (i >= wood * 3) {
+      const y = mesh.position[i + 1] as number
+      mesh.position[i + 1] = Math.max(0.015 * input.heightM, Math.min(input.heightM, y))
+    }
   }
   return mesh
 }
 
 /** Root-local metres and linear RGB. Both levels sample the same terminal wood. */
 export function buildTree(rawInput: TreeInput) {
-  const requested = resolveTreeParameters(rawInput)
-  const input = { ...requested, spreadM: defaultTreeSpread(requested.form, requested.heightM) }
+  const input = resolveTreeParameters(rawInput)
   const estimate = estimateTree(input)
+  // Grow at the requested height and spread, then fit the centrelines to the crown.
   const skeleton = treeSkeleton(input)
+  const { horizontal, vertical } = crownScale(skeleton, input, input.spreadM)
+  fitSkeleton(skeleton, horizontal, vertical)
   const pine = input.form === 'conifer'
   const farWood = skeleton.trunks.length * 36 + skeleton.scaffolds.length * (pine ? 3 : 6)
   const farCards = estimate.farTriangles - farWood
@@ -122,10 +141,9 @@ export function buildTree(rawInput: TreeInput) {
     writeTreeSprigs(near, shoot, input, palette, nearCount)
     writeTreeSprigs(far, shoot, input, palette, farCount)
   }
-  const { horizontal, vertical } = crownScale(skeleton, input, requested.spreadM)
   return {
-    near: fitTree(finishTreeMesh(near), requested, horizontal, vertical),
-    far: fitTree(finishTreeMesh(far), requested, horizontal, vertical),
+    near: containTree(finishTreeMesh(near), input),
+    far: containTree(finishTreeMesh(far), input),
     estimate,
   }
 }
