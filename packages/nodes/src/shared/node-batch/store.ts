@@ -40,6 +40,8 @@ type Slice = {
   stamp: string
   vertexStart: number
   vertices: number
+  vertexCapacity: number
+  indexCapacity: number
   indexStart: number
   indices: Uint32Array
   bounds: Box3
@@ -250,6 +252,8 @@ function stageSlice(
     entry: slot.entry,
     stamp: slot.stamp,
     vertices: slot.vertices,
+    vertexCapacity: slot.vertices,
+    indexCapacity: slot.count,
     indices: new Uint32Array(slot.count),
     vertexStart,
     indexStart,
@@ -498,7 +502,7 @@ export class NodeBatchStore implements NodeBatchStoreApi {
     for (const slice of this.slicesByNode.get(nodeId) ?? []) {
       if (slice.joined) continue
       slice.batch.deadBytes +=
-        slice.vertices * vertexBytes(slice.batch.mesh.geometry) + slice.indices.byteLength
+        slice.vertexCapacity * vertexBytes(slice.batch.mesh.geometry) + slice.indexCapacity * 4
       this.dirty.add(slice.batch)
       this.removeSlice(slice)
     }
@@ -533,6 +537,31 @@ export class NodeBatchStore implements NodeBatchStoreApi {
             geometryShapeHash(entry.geometry) !== geometryShapeHash(previous.entry.geometry)))
       slots.push({ entry, previous, stamp, vertices, count, modified })
     }
+    // A remount can replace a mesh object while its old slot is still hidden.
+    // Reserve all exact matches first so an earlier remount cannot take a
+    // sibling's slot. Re-bake the new source even when its dimensions match.
+    const claimed = new Set(slots.map((slot) => slot.previous))
+    for (const slot of slots) {
+      if (slot.previous || slot.entry.allocationKey !== undefined) continue
+      const reservations = this.slicesByNode.get(slot.entry.nodeId)
+      if (!reservations) continue
+      for (const slice of reservations) {
+        if (
+          slice.batch === batch &&
+          !slice.joined &&
+          !claimed.has(slice) &&
+          slice.entry.allocationKey === undefined &&
+          slice.entry.partIndex === slot.entry.partIndex &&
+          slice.entry.subId === slot.entry.subId &&
+          slice.vertices === slot.vertices &&
+          slice.indices.length === slot.count
+        ) {
+          slot.previous = slice
+          claimed.add(slice)
+          break
+        }
+      }
+    }
     return slots
   }
 
@@ -551,7 +580,7 @@ export class NodeBatchStore implements NodeBatchStoreApi {
       const fits = slots.every((s) => {
         if (s.modified) peak += s.vertices * stride + s.count * 4
         if (s.previous)
-          return s.previous.vertices === s.vertices && s.previous.indices.length === s.count
+          return s.previous.vertexCapacity >= s.vertices && s.previous.indexCapacity >= s.count
         vertexEnd += s.vertices
         indexEnd += s.count
         return (
@@ -602,7 +631,7 @@ export class NodeBatchStore implements NodeBatchStoreApi {
     const updates = slots.map((slot) => {
       const visible = this.visibility?.(slot.entry.nodeId) ?? true
       if (!slot.modified) return { slot, visible }
-      // A same-size edit keeps its GPU allocation. Bake into scratch first,
+      // A fitting edit keeps its GPU allocation. Bake into scratch first,
       // so a later material failure can still discard the entire source.
       const scratch = allocateAttributes(slot.entry.geometry, slot.vertices)
       const baked = stageSlice(batch, slot, 0, 0, false)
@@ -635,8 +664,11 @@ export class NodeBatchStore implements NodeBatchStoreApi {
             target.addUpdateRange(start, attr.array.length)
             target.needsUpdate = true
           }
-          for (let i = 0; i < baked.indices.length; i++)
-            slice.indices[i] = baked.indices[i]! + slice.vertexStart
+          // Release cleared the old draw. Keep the reservation for subsequent
+          // regrowth; the unreached suffix remains degenerate after a shrink.
+          slice.vertices = slot.vertices
+          slice.indices = baked.indices
+          for (let i = 0; i < slice.indices.length; i++) slice.indices[i]! += slice.vertexStart
           slice.bounds.copy(baked.bounds)
           slice.matrix.copy(baked.matrix)
           this.counters.geometryBytesCopied += bytes!
@@ -789,7 +821,14 @@ export class NodeBatchStore implements NodeBatchStoreApi {
 
   private compact(batch: Batch) {
     const { resident, liveVertices, liveIndices, idleSlices } = dimensions(batch)
-    if (!idleSlices && !batch.deadBytes) return false
+    if (
+      !idleSlices &&
+      !batch.deadBytes &&
+      !Array.from(batch.slices).some(
+        (s) => s.vertices < s.vertexCapacity || s.indices.length < s.indexCapacity,
+      )
+    )
+      return false
     const peak = resident + (1 + liveVertices) * vertexBytes(batch.mesh.geometry) + 8 * liveIndices
     if (peak > this.maxBatchBytes) return false
     let commit: () => void

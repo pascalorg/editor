@@ -313,3 +313,61 @@ test('mirroring a slice reverses tangent handedness as well as face winding', ()
   expect([t.getX(1), t.getW(1), t.getW(2)]).toEqual([-1, -1, 1])
   expect(batch().geometry.index!.array).toEqual(new Uint32Array([1, 3, 2]))
 })
+
+test('remounts retain their hidden slots, preserving later exact matches and rebaking different shapes', () => {
+  const { store, batch, candidate } = fixture()
+  const old = candidate('item')
+  const sibling = candidate('item').entries[0]!
+  old.entries.push(sibling)
+  store.join([old, candidate('other')], 1)
+  const geometry = batch().geometry
+  const indices = geometry.index!.array.slice()
+  store.release('item')
+  const replacement = candidate('item')
+  replacement.entries[0]!.geometry.translate(4, 0, 0)
+  // The first old slot is an exact match later in the new wave. The
+  // remount must take the second old slot even though both have the same size.
+  replacement.entries.push(old.entries[0]!)
+  expect(store.join([replacement], 1)).toEqual(replacement.entries)
+  expect(batch().geometry).toBe(geometry)
+  expect(geometry.index!.array).toEqual(indices)
+  expect(geometry.getAttribute('position').getX(1)).toBe(0)
+  expect(geometry.getAttribute('position').getX(4)).toBe(4)
+  expect(store.stats().overflowRebuilds).toBe(0)
+})
+
+test('shrinking a released slice leaves zero indices in the unused suffix across visibility changes', () => {
+  const { store, batch, candidate } = fixture()
+  const a = candidate('a', 2)
+  const other = candidate('other', 3)
+  a.entries[0]!.subId = 'leaf-a'
+  other.entries[0]!.subId = 'leaf-b'
+  store.join([a, other], 1)
+  const geometry = batch().geometry
+  const indices = geometry.index!.array.slice()
+  const drawRange = { ...geometry.drawRange }
+  store.release('a')
+  a.entries[0]!.geometry = triangles(1).translate(3, 0, 0)
+  expect(store.join([a], 1)).toEqual(a.entries)
+  expect(batch().geometry).toBe(geometry)
+  expect(geometry.drawRange).toEqual(drawRange)
+  expect(geometry.boundingBox!.max.x).toBe(4)
+  expect([...geometry.index!.array].slice(0, 9)).toEqual([1, 2, 3, 0, 0, 0, 7, 8, 9])
+  store.setVisibility((id) => id !== 'a')
+  expect(geometry.boundingBox!.max.x).toBe(1)
+  expect([...geometry.index!.array].slice(0, 9)).toEqual([0, 0, 0, 0, 0, 0, 7, 8, 9])
+  store.release('a')
+  a.entries[0]!.geometry = triangles(2).translate(7, 0, 0)
+  expect(store.join([a], 1)).toEqual(a.entries)
+  expect(batch().geometry).toBe(geometry)
+  expect(geometry.boundingBox!.max.x).toBe(1)
+  expect(geometry.index!.array.slice(0, 6)).toEqual(new Uint32Array(6))
+  store.setVisibility(null)
+  expect(geometry.boundingBox!.max.x).toBe(8)
+  expect(geometry.index!.array).toEqual(indices)
+  expect(geometry.drawRange).toEqual(drawRange)
+  expect(batch().userData.nodeIds).toEqual(['a', 'other'])
+  expect(batch().userData.subIds).toEqual(['leaf-a', 'leaf-b'])
+  expect(geometry.getAttribute('pascalEntity').getX(6)).toBe(0)
+  expect(geometry.getAttribute('pascalEntity').getX(7)).toBe(1)
+})
