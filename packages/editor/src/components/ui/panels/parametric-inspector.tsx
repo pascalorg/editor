@@ -420,6 +420,7 @@ function FieldRenderer({ field, nodeId, onUpdate }: FieldRendererProps) {
     const n = s.nodes[nodeId]
     return n ? (visibleIf?.(n as AnyNode) ?? true) && (appliesTo?.(n as AnyNode) ?? true) : false
   })
+  const nodeKind = useScene((s) => s.nodes[nodeId]?.type)
   const isIntentTopField = useScene((s) => {
     const node = s.nodes[nodeId]
     if (!node || !nodeRegistry.get(node.type)?.intent?.top) return false
@@ -448,7 +449,7 @@ function FieldRenderer({ field, nodeId, onUpdate }: FieldRendererProps) {
     )
   }
 
-  return <ParametricFieldControl field={field} onChange={onUpdate} value={value} />
+  return <ParametricFieldControl field={field} nodeKind={nodeKind} onChange={onUpdate} value={value} />
 }
 
 function CustomFieldRenderer({
@@ -513,6 +514,7 @@ function TargetFieldRenderer({
     },
     [clearPreview, nodeId, target, context],
   )
+  const nodeKind = useScene((s) => s.nodes[nodeId]?.type)
   const isIntentTopField = useScene((s) => {
     if (context.subId !== null) return false
     const node = s.nodes[nodeId]
@@ -548,6 +550,7 @@ function TargetFieldRenderer({
       field={field}
       onCancel={clearPreview}
       onChange={preview}
+      nodeKind={nodeKind}
       onCommit={commit}
       value={value}
     />

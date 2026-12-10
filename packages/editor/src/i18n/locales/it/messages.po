@@ -6271,6 +6271,14 @@ msgstr "Scala superiore lanterna"
 msgid "editor.inspector.field.leafColor.103kjmm"
 msgstr "Colore delle foglie"
 
+# English: "Leaf density"
+# Source-Hash: dfbd1dc9b74e9139
+# Review: required
+#: packages/nodes/src/i18n/definition-messages.ts
+#, fuzzy
+msgid "editor.inspector.field.leafDensity.1y0r4ht"
+msgstr "Densità delle foglie"
+
 # Source-Hash: 5a8eef541e013b50
 # Review: required
 # AI-Provider: claude-code

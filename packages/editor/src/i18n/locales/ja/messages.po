@@ -6396,6 +6396,14 @@ msgstr "ランタン上部の比率"
 msgid "editor.inspector.field.leafColor.103kjmm"
 msgstr "葉の色"
 
+# English: "Leaf density"
+# Source-Hash: dfbd1dc9b74e9139
+# Review: required
+#: packages/nodes/src/i18n/definition-messages.ts
+#, fuzzy
+msgid "editor.inspector.field.leafDensity.1y0r4ht"
+msgstr "葉の密度"
+
 # Source-Hash: 5a8eef541e013b50
 # Review: required
 # AI-Provider: anthropic

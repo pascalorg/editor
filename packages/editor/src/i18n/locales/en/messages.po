@@ -2586,6 +2586,10 @@ msgid "editor.inspector.field.leafColor.103kjmm"
 msgstr "Leaf color"
 
 #: packages/nodes/src/i18n/definition-messages.ts
+msgid "editor.inspector.field.leafDensity.1y0r4ht"
+msgstr "Leaf density"
+
+#: packages/nodes/src/i18n/definition-messages.ts
 msgid "editor.inspector.field.leafSize.nq3bxi"
 msgstr "Leaf size"
 

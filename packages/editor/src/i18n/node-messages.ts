@@ -157,8 +157,14 @@ export function inspectorActionDescriptor(label: string): MessageDescriptor {
   return inspectorMessage('action', label)
 }
 
-export function inspectorFieldDescriptor(key: string): MessageDescriptor {
-  return inspectorMessage('field', prettifyKey(key))
+// Field names, by `kind.key`, whose display copy differs from the stored key; the key
+// stays for saved scenes.
+const fieldNames: Record<string, string> = {
+  'tree.density': 'Leaf density',
+}
+
+export function inspectorFieldDescriptor(key: string, kind?: string): MessageDescriptor {
+  return inspectorMessage('field', fieldNames[`${kind}.${key}`] ?? prettifyKey(key))
 }
 
 export function inspectorOptionDescriptor(value: string): MessageDescriptor {
