@@ -782,8 +782,33 @@ export function HelperManager({
     )
   }
 
-  const placementDefinition = nodeRegistry.get(movingNode?.type ?? tool ?? '')
-  if (placementDefinition?.placement) return <PlacementFamilyHelper definition={placementDefinition} moving={!!movingNode}/>
+  const placementDefinition = nodeRegistry.get(
+    movingNode?.type ?? (mode === 'build' ? tool : null) ?? '',
+  )
+  if (placementDefinition?.placement) {
+    const isFreshPlacement = movingNode ? isFreshPlacementMetadata(movingNode.metadata) : false
+    const placementTitle = movingNode
+      ? nodeHudTitle(movingNode, useScene.getState().nodes, isFreshPlacement ? undefined : 'move')
+      : tool
+        ? toolHudTitle(tool, wallMode)
+        : null
+    const placementContinuationContext = movingNode
+      ? isFreshPlacement
+        ? keyCyclableContinuationContext(continuationContextOf(movingNode.type))
+        : null
+      : continuationContext
+    return (
+      <PlacementFamilyHelper
+        continuationContext={placementContinuationContext}
+        definition={placementDefinition}
+        moving={!!movingNode}
+        notice={placementNotice?.line ?? null}
+        shiftPressed={modifiers.shift}
+        snapContext={snapContext}
+        title={placementTitle}
+      />
+    )
+  }
 
   if (
     movingNode &&

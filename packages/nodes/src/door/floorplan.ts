@@ -19,7 +19,7 @@ import {
   type OpeningFloorplanLevelData,
 } from '../shared/opening-documentation'
 import { buildOpeningPlacementDimensions } from '../shared/opening-placement-dimensions'
-import { resolveOpeningPlanPlane } from '../shared/opening-plane-offset'
+import { buildDetachedOpeningPlan, resolveOpeningPlanPlane } from '../shared/opening-plane-offset'
 
 /**
  * Stage C floor-plan builder for door. 1:1 visual port of the legacy
@@ -48,9 +48,8 @@ import { resolveOpeningPlanPlane } from '../shared/opening-plane-offset'
  *   5. Casing legs standing proud of each cased wall face beside the
  *      cutout (`buildOpeningCasingPlan`).
  *
- * Requires `ctx.parent` to be a wall (door.parentId is the wall it's
- * mounted on). Returns null when the parent isn't a wall (orphaned
- * doors during placement etc.).
+ * Uses the parent wall's frame, or a detached symbol at the cursor while
+ * placement has no host yet.
  *
  * Swing leaves include hinge / strike indicators and panic hardware
  * when present. Rounded and arched heads are shown as dashed overhead
@@ -58,7 +57,7 @@ import { resolveOpeningPlanPlane } from '../shared/opening-plane-offset'
  */
 export function buildDoorFloorplan(node: DoorNode, ctx: GeometryContext): FloorplanGeometry | null {
   const wall = ctx.parent as WallNode | null
-  if (wall?.type !== 'wall') return null
+  if (wall?.type !== 'wall') return buildDetachedOpeningPlan(node, ctx, buildDoorFloorplan)
 
   const [x1, z1] = wall.start
   const [x2, z2] = wall.end

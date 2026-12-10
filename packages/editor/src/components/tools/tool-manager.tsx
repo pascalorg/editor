@@ -39,6 +39,7 @@ import { FloorOpeningsOverlay3D } from '../editor/floor-openings-overlay'
 import { FloorRegionControls3D } from '../editor/floor-region-controls'
 import { OpenWallEnds3DLayer } from '../editor/open-wall-ends-3d-layer'
 import { OpeningGuides3DLayer } from '../editor/opening-guides-3d-layer'
+import { PlacementReason3DLayer } from '../editor/placement-reason-3d-layer'
 import { WallSnapBeaconLayer } from '../editor/wall-snap-beacon-layer'
 import { DrawingFamilyDimensions, DrawingFamilyTool } from './families/drawing-family-tool'
 import PlacementFamilyTool from './families/placement-family-tool'
@@ -372,6 +373,8 @@ export const ToolManager: React.FC = () => {
         {/* Wall-plane proximity / sill / equal-spacing guides for openings,
             published by the door/window move tools in the same world frame. */}
         <OpeningGuides3DLayer />
+        {/* Why a placement ghost is red, beside the cursor. */}
+        <PlacementReason3DLayer />
         {/* Structural Y-datum feedback for slab, ceiling, wall, and fence
             elevation handles. Ephemeral editor chrome; never scene data. */}
         <Elevation3DGuideLayer />

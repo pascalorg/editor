@@ -31,7 +31,13 @@ type PlacementPreviewState = {
   node: AnyNode | null
   valid: boolean
   reason: string | null
-  setValidity(valid: boolean, reason?: string | null): void
+  /** Level-local cursor point a refusal reason is shown beside, in both views. */
+  reasonAt: [number, number, number] | null
+  setValidity(
+    valid: boolean,
+    reason?: string | null,
+    reasonAt?: [number, number, number] | null,
+  ): void
   contextNodes: AnyNode[]
   /** Optional synthetic parent for the preview's `def.floorplan` context.
    *  Door / window glyph builders need `ctx.parent` to be a wall to draw their
@@ -59,7 +65,8 @@ const usePlacementPreview = create<PlacementPreviewState>((set) => ({
   node: null,
   valid: true,
   reason: null,
-  setValidity: (valid, reason = null) => set({ valid, reason }),
+  reasonAt: null,
+  setValidity: (valid, reason = null, reasonAt = null) => set({ valid, reason, reasonAt }),
   contextNodes: [],
   parentNode: null,
   dimensions: [],
@@ -89,6 +96,7 @@ const usePlacementPreview = create<PlacementPreviewState>((set) => ({
       node: null,
       valid: true,
       reason: null,
+      reasonAt: null,
       contextNodes: [],
       parentNode: null,
       dimensions: [],

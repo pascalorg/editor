@@ -137,6 +137,8 @@ export const FloorplanNodePreview = memo(function FloorplanNodePreview({
  */
 export const FloorplanPlacementPreviewLayer = memo(function FloorplanPlacementPreviewLayer() {
   const valid = usePlacementPreview((s) => s.valid)
+  const reason = usePlacementPreview((s) => s.reason)
+  const reasonAt = usePlacementPreview((s) => s.reasonAt)
   const node = usePlacementPreview((s) => s.node)
   const parentNode = usePlacementPreview((s) => s.parentNode)
   const contextNodes = usePlacementPreview((s) => s.contextNodes)
@@ -151,44 +153,92 @@ export const FloorplanPlacementPreviewLayer = memo(function FloorplanPlacementPr
   if (!node) return null
 
   return (
-    <g
-      data-floorplan-placement-preview
-      data-invalid={!valid || undefined}
-      style={valid ? undefined : { filter: 'sepia(1) saturate(20) hue-rotate(320deg)' }}
-    >
-      <FloorplanNodePreview contextNodes={contextNodes} node={node} parentNode={parentNode} />
-      {typingProjectedPosition ? (
-        <FloorplanPlacementTypingHud
+    <>
+      <g
+        data-floorplan-placement-preview
+        data-invalid={!valid || undefined}
+        style={valid ? undefined : { filter: 'sepia(1) saturate(20) hue-rotate(320deg)' }}
+      >
+        <FloorplanNodePreview contextNodes={contextNodes} node={node} parentNode={parentNode} />
+        {typingProjectedPosition ? (
+          <FloorplanPlacementTypingHud
+            sceneRotationDeg={sceneRotationDeg}
+            unitsPerPixel={unitsPerPixel}
+            x={typingProjectedPosition[0]}
+            y={typingProjectedPosition[2]}
+          />
+        ) : null}
+        <g data-floorplan-placement-dimensions>
+          {dimensions
+            .filter((dimension) => dimension.renderInFloorplan !== false)
+            .map((dimension) => (
+              <FloorplanDimensionRenderer
+                geometry={{
+                  kind: 'dimension',
+                  start: [dimension.start[0], dimension.start[2]],
+                  end: [dimension.end[0], dimension.end[2]],
+                  offsetNormal: dimension.offsetNormal,
+                  offsetDistance: dimension.offsetDistance,
+                  extensionOvershoot: 0.04,
+                  text:
+                    dimension.id === activeDimensionId && dimensionInput
+                      ? dimensionInput
+                      : formatLinearMeasurement(dimension.value, unit, metricNotation),
+                  stroke: '#6366f1',
+                }}
+                key={dimension.id}
+                onSelect={() => usePlacementPreview.getState().selectDimension(dimension.id)}
+                sceneRotationDeg={sceneRotationDeg}
+              />
+            ))}
+        </g>
+      </g>
+      {!valid && reason && reasonAt ? (
+        <FloorplanPlacementReason
+          reason={reason}
           sceneRotationDeg={sceneRotationDeg}
           unitsPerPixel={unitsPerPixel}
-          x={typingProjectedPosition[0]}
-          y={typingProjectedPosition[2]}
+          x={reasonAt[0]}
+          y={reasonAt[2]}
         />
       ) : null}
-      <g data-floorplan-placement-dimensions>
-        {dimensions
-          .filter((dimension) => dimension.renderInFloorplan !== false)
-          .map((dimension) => (
-            <FloorplanDimensionRenderer
-              geometry={{
-                kind: 'dimension',
-                start: [dimension.start[0], dimension.start[2]],
-                end: [dimension.end[0], dimension.end[2]],
-                offsetNormal: dimension.offsetNormal,
-                offsetDistance: dimension.offsetDistance,
-                extensionOvershoot: 0.04,
-                text:
-                  dimension.id === activeDimensionId && dimensionInput
-                    ? dimensionInput
-                    : formatLinearMeasurement(dimension.value, unit, metricNotation),
-                stroke: '#6366f1',
-              }}
-              key={dimension.id}
-              onSelect={() => usePlacementPreview.getState().selectDimension(dimension.id)}
-              sceneRotationDeg={sceneRotationDeg}
-            />
-          ))}
-      </g>
-    </g>
+    </>
   )
 })
+
+/** Why the ghost is red: one screen-sized line beside the cursor, never under it. */
+export function FloorplanPlacementReason({
+  reason,
+  sceneRotationDeg,
+  unitsPerPixel,
+  x,
+  y,
+}: {
+  reason: string
+  sceneRotationDeg: number
+  unitsPerPixel: number
+  x: number
+  y: number
+}) {
+  return (
+    <g
+      data-floorplan-placement-reason
+      pointerEvents="none"
+      transform={`translate(${x} ${y}) rotate(${-sceneRotationDeg}) scale(${Math.max(unitsPerPixel, 1e-6)})`}
+    >
+      <text
+        fill="#ffffff"
+        fontSize={12}
+        fontWeight={600}
+        paintOrder="stroke"
+        stroke="#dc2626"
+        strokeLinejoin="round"
+        strokeWidth={5}
+        x={16}
+        y={-14}
+      >
+        {reason}
+      </text>
+    </g>
+  )
+}

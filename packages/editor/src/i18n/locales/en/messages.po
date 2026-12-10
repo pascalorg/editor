@@ -2040,6 +2040,7 @@ msgid "editor.helpers.helperManager.wallOrFloorBehindARoom"
 msgstr "Wall or floor behind a room"
 
 #: packages/editor/src/components/ui/helpers/item-helper.tsx
+#: packages/editor/src/components/ui/helpers/placement-family-helper.tsx
 msgid "editor.helpers.itemHelper.cancel"
 msgstr "Cancel"
 
@@ -6293,6 +6294,42 @@ msgstr "Delete region"
 #: packages/editor/src/components/ui/panels/wall-region-list.tsx
 msgid "editor.panels.wallRegionList.paintRegions"
 msgstr "Paint regions"
+
+#: packages/editor/src/lib/placement-family.ts
+msgid "editor.placement.blocked"
+msgstr "This position overlaps another object. Hold Alt to place freely."
+
+#: packages/editor/src/lib/placement-family.ts
+msgid "editor.placement.changeSurfaceIn3d"
+msgstr "Switch to 3D to move this onto another surface."
+
+#: packages/editor/src/lib/placement-family.ts
+msgid "editor.placement.doesNotFit"
+msgstr "There isn’t room for this here."
+
+#: packages/editor/src/lib/placement-family.ts
+msgid "editor.placement.invalid"
+msgstr "This can’t be placed here."
+
+#: packages/editor/src/lib/placement-family.ts
+msgid "editor.placement.needsCeiling"
+msgstr "Point at a ceiling to place this."
+
+#: packages/editor/src/lib/placement-family.ts
+msgid "editor.placement.needsRoofSlope"
+msgstr "Point at a roof slope to place this."
+
+#: packages/editor/src/lib/placement-family.ts
+msgid "editor.placement.needsWall"
+msgstr "Point at a wall to place this."
+
+#: packages/editor/src/lib/placement-family.ts
+msgid "editor.placement.outsideSurface"
+msgstr "Place the object inside the supporting surface."
+
+#: packages/editor/src/lib/placement-family.ts
+msgid "editor.placement.unsupportedSurface"
+msgstr "This can’t be placed on this surface."
 
 #: packages/editor/src/store/use-placement-typing.ts
 msgid "editor.placementTyping.angle"
@@ -12434,7 +12471,7 @@ msgstr "Unable to resize pipe."
 
 #: packages/nodes/src/pipe-segment/tool.tsx
 msgid "node.pipeSegment.tool.gradeDetail"
-msgstr "{grade} · Start {start} m · End {end} m above level"
+msgstr "{grade} · {start} → {end} m"
 
 #: packages/nodes/src/i18n/definition-messages.ts
 msgid "node.pipeTrap.description"

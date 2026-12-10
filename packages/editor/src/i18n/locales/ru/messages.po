@@ -3662,6 +3662,7 @@ msgstr "Стена или пол за комнатой"
 # Review: human
 # English: "Cancel"
 #: packages/editor/src/components/ui/helpers/item-helper.tsx
+#: packages/editor/src/components/ui/helpers/placement-family-helper.tsx
 msgid "editor.helpers.itemHelper.cancel"
 msgstr "Отмена"
 
@@ -5065,10 +5066,10 @@ msgstr "Верхний отступ панели"
 msgid "editor.inspector.field.panelStyle.1rtjbk0"
 msgstr "Стиль панели"
 
-# English: "Panel type preset"
 # Source-Hash: 09c92a322a9797bc
 # Review: required
 # AI-Provider: claude-code
+# English: "Panel type preset"
 #: packages/nodes/src/i18n/definition-messages.ts
 #, fuzzy
 msgid "editor.inspector.field.panelTypePreset.c59dsu"
@@ -5716,10 +5717,10 @@ msgstr "Слоистость"
 msgid "editor.inspector.field.style.nf3vcm"
 msgstr "Стиль"
 
-# English: "Style preset"
 # Source-Hash: 355be16dd040cb4f
 # Review: required
 # AI-Provider: claude-code
+# English: "Style preset"
 #: packages/nodes/src/i18n/definition-messages.ts
 #, fuzzy
 msgid "editor.inspector.field.stylePreset.1pjgoih"
@@ -10242,10 +10243,10 @@ msgstr "Сбросить"
 msgid "editor.panels.panelWrapper.titleHitAnErrorAndWas"
 msgstr "«{title}» дал сбой и отключён до перезапуска."
 
-# English: "Custom"
 # Source-Hash: 9e9715d52410c86f
 # Review: required
 # AI-Provider: claude-code
+# English: "Custom"
 #: packages/editor/src/components/ui/panels/parametric-field-control.tsx
 #, fuzzy
 msgid "editor.panels.parametricFieldControl.custom"
@@ -11474,6 +11475,87 @@ msgstr "Удалить область"
 #: packages/editor/src/components/ui/panels/wall-region-list.tsx
 msgid "editor.panels.wallRegionList.paintRegions"
 msgstr "Области покраски"
+
+# Source-Hash: a38526dfd299cd43
+# Review: required
+# AI-Provider: claude-code
+# English: "This position overlaps another object. Hold Alt to place freely."
+#: packages/editor/src/lib/placement-family.ts
+#, fuzzy
+msgid "editor.placement.blocked"
+msgstr "В этом положении объект пересекается с другим объектом. Удерживайте Alt для свободного размещения."
+
+# Source-Hash: d174ac80fd787d09
+# Review: required
+# AI-Provider: claude-code
+# English: "Switch to 3D to move this onto another surface."
+#: packages/editor/src/lib/placement-family.ts
+#, fuzzy
+msgid "editor.placement.changeSurfaceIn3d"
+msgstr "Переключитесь в 3D, чтобы переместить объект на другую поверхность."
+
+# Source-Hash: dc15de41be66448d
+# Review: required
+# AI-Provider: claude-code
+# English: "There isn’t room for this here."
+#: packages/editor/src/lib/placement-family.ts
+#, fuzzy
+msgid "editor.placement.doesNotFit"
+msgstr "Здесь недостаточно места."
+
+# Source-Hash: 1aeebded0ca5fe21
+# Review: required
+# AI-Provider: claude-code
+# English: "This can’t be placed here."
+#: packages/editor/src/lib/placement-family.ts
+#, fuzzy
+msgid "editor.placement.invalid"
+msgstr "Здесь нельзя разместить этот объект."
+
+# Source-Hash: 143976639db83476
+# Review: required
+# AI-Provider: claude-code
+# English: "Point at a ceiling to place this."
+#: packages/editor/src/lib/placement-family.ts
+#, fuzzy
+msgid "editor.placement.needsCeiling"
+msgstr "Наведите указатель на потолок, чтобы разместить объект."
+
+# Source-Hash: 34a2b69666d9f11d
+# Review: required
+# AI-Provider: claude-code
+# English: "Point at a roof slope to place this."
+#: packages/editor/src/lib/placement-family.ts
+#, fuzzy
+msgid "editor.placement.needsRoofSlope"
+msgstr "Наведите указатель на скат крыши, чтобы разместить объект."
+
+# Source-Hash: d640ee8dcf3d5e29
+# Review: required
+# AI-Provider: claude-code
+# English: "Point at a wall to place this."
+#: packages/editor/src/lib/placement-family.ts
+#, fuzzy
+msgid "editor.placement.needsWall"
+msgstr "Наведите указатель на стену, чтобы разместить объект."
+
+# Source-Hash: 23ef45d3275836c3
+# Review: required
+# AI-Provider: claude-code
+# English: "Place the object inside the supporting surface."
+#: packages/editor/src/lib/placement-family.ts
+#, fuzzy
+msgid "editor.placement.outsideSurface"
+msgstr "Разместите объект в пределах опорной поверхности."
+
+# Source-Hash: 0eeb83479c2ed05e
+# Review: required
+# AI-Provider: claude-code
+# English: "This can’t be placed on this surface."
+#: packages/editor/src/lib/placement-family.ts
+#, fuzzy
+msgid "editor.placement.unsupportedSurface"
+msgstr "На этой поверхности нельзя разместить этот объект."
 
 # Source-Hash: c69865ec5d9d1ac9
 # Review: human
@@ -22905,12 +22987,14 @@ msgstr "Только этот участок"
 msgid "node.pipeSegment.resizeInspector.unableToResize"
 msgstr "Не удалось изменить размер трубы."
 
-# Source-Hash: 4019007983696a57
-# Review: human
-# English: "{grade} · Start {start} m · End {end} m above level"
+# Source-Hash: dd9b14faed7ec151
+# Review: required
+# AI-Provider: claude-code
+# English: "{grade} · {start} → {end} m"
 #: packages/nodes/src/pipe-segment/tool.tsx
+#, fuzzy
 msgid "node.pipeSegment.tool.gradeDetail"
-msgstr "{grade} · начало {start} м · конец {end} м над этажом"
+msgstr "{grade} · {start} → {end} m"
 
 # Source-Hash: 6d0cdd14d0675e05
 # Review: human

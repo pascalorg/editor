@@ -21,7 +21,7 @@ import {
   type OpeningFloorplanLevelData,
 } from '../shared/opening-documentation'
 import { buildOpeningPlacementDimensions } from '../shared/opening-placement-dimensions'
-import { resolveOpeningPlanPlane } from '../shared/opening-plane-offset'
+import { buildDetachedOpeningPlan, resolveOpeningPlanPlane } from '../shared/opening-plane-offset'
 
 type Vec = readonly [number, number]
 const dot = (a: Vec, b: Vec) => a[0] * b[0] + a[1] * b[1]
@@ -106,7 +106,7 @@ export function buildWindowFloorplan(
   ctx: GeometryContext,
 ): FloorplanGeometry | null {
   const wall = ctx.parent as WallNode | null
-  if (wall?.type !== 'wall') return null
+  if (wall?.type !== 'wall') return buildDetachedOpeningPlan(node, ctx, buildWindowFloorplan)
 
   const [x1, z1] = wall.start
   const [x2, z2] = wall.end

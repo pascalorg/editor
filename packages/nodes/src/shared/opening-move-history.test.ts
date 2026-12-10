@@ -23,6 +23,7 @@ import {
   useOpeningGuides,
 } from '@pascal-app/editor'
 import { useViewer } from '@pascal-app/viewer'
+import { Html } from '@react-three/drei'
 import { act, create } from '@react-three/test-renderer'
 import { createElement } from 'react'
 import { Group } from 'three'
@@ -217,6 +218,8 @@ describe('opening move history session', () => {
       const descriptors = globals.map((key) => Object.getOwnPropertyDescriptor(globalThis, key))
       globalThis.window = new EventTarget() as Window & typeof globalThis
       globalThis.document = { body: { style: { cursor: '' } } } as Document
+      // No DOM here: screen labels (the refusal reason off the wall) render as nothing.
+      const html = spyOn(Html as unknown as { render: () => null }, 'render').mockReturnValue(null)
       const original =
         definition.kind === 'door'
           ? node(DOOR_ID)
@@ -286,6 +289,7 @@ describe('opening move history session', () => {
       } finally {
         now.mockRestore()
         await renderer.unmount()
+        html.mockRestore()
         useEditor.getState().setMovingNode(null)
         useEditor.setState(initialEditor)
         useViewer.setState(initialViewer)

@@ -60,7 +60,7 @@ export const FloorplanAlignmentGuideLayer = memo(function FloorplanAlignmentGuid
 
   // Pixel-budgeted sizes converted to world meters so visuals stay
   // constant across zoom. Numbers picked to mirror Figma's snap chrome.
-  const stroke = 1 * upp
+  const stroke = 1.5 * upp
   const xCapSize = 4 * upp
   const pillFontSize = 11 * upp
   const pillPadX = 5 * upp

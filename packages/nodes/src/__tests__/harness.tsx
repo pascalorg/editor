@@ -385,6 +385,7 @@ export function Mover({ node, catalog }: { node: AnyNode; catalog: boolean }) {
 export { NodeChildren as CompiledNodeChildren } from '../../../viewer/src/components/renderers/node-children'
 export { NodeRenderer as CompiledNodeRenderer } from '../../../viewer/src/components/renderers/node-renderer'
 export { createTestEngine } from '../../../viewer/src/components/viewer/__tests__/test-engine'
+export { RegisteredSystems } from '../../../viewer/src/components/viewer/registered-systems'
 export { OutlinerSync } from '../../../viewer/src/components/viewer/selection-manager'
 export { ViewerIsland } from '../../../viewer/src/components/viewer/viewer-island'
 export {

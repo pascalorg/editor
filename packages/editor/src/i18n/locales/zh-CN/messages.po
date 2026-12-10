@@ -5033,6 +5033,7 @@ msgstr "房间后方的墙面或地面"
 # AI-Model: claude-opus-5-5
 # English: "Cancel"
 #: packages/editor/src/components/ui/helpers/item-helper.tsx
+#: packages/editor/src/components/ui/helpers/placement-family-helper.tsx
 #, fuzzy
 msgid "editor.helpers.itemHelper.cancel"
 msgstr "取消"
@@ -6858,10 +6859,10 @@ msgstr "面板顶部偏移"
 msgid "editor.inspector.field.panelStyle.1rtjbk0"
 msgstr "面板样式"
 
-# English: "Panel type preset"
 # Source-Hash: 09c92a322a9797bc
 # Review: required
 # AI-Provider: claude-code
+# English: "Panel type preset"
 #: packages/nodes/src/i18n/definition-messages.ts
 #, fuzzy
 msgid "editor.inspector.field.panelTypePreset.c59dsu"
@@ -7598,10 +7599,10 @@ msgstr "侧面泛水"
 msgid "editor.inspector.field.size.1a4x3zw"
 msgstr "尺寸"
 
-# English: "Skylight type"
 # Source-Hash: fbdbc6c97c75b030
 # Review: required
 # AI-Provider: claude-code
+# English: "Skylight type"
 #: packages/nodes/src/i18n/definition-messages.ts
 #, fuzzy
 msgid "editor.inspector.field.skylightType.1a5vj3i"
@@ -7758,10 +7759,10 @@ msgstr "岩层"
 msgid "editor.inspector.field.style.nf3vcm"
 msgstr "样式"
 
-# English: "Style preset"
 # Source-Hash: 355be16dd040cb4f
 # Review: required
 # AI-Provider: claude-code
+# English: "Style preset"
 #: packages/nodes/src/i18n/definition-messages.ts
 #, fuzzy
 msgid "editor.inspector.field.stylePreset.1pjgoih"
@@ -13730,10 +13731,10 @@ msgstr "重置"
 msgid "editor.panels.panelWrapper.titleHitAnErrorAndWas"
 msgstr "“{title}”发生错误，已在本次会话中卸载。"
 
-# English: "Custom"
 # Source-Hash: 9e9715d52410c86f
 # Review: required
 # AI-Provider: claude-code
+# English: "Custom"
 #: packages/editor/src/components/ui/panels/parametric-field-control.tsx
 #, fuzzy
 msgid "editor.panels.parametricFieldControl.custom"
@@ -15457,6 +15458,87 @@ msgstr "删除区域"
 #, fuzzy
 msgid "editor.panels.wallRegionList.paintRegions"
 msgstr "涂刷区域"
+
+# Source-Hash: a38526dfd299cd43
+# Review: required
+# AI-Provider: claude-code
+# English: "This position overlaps another object. Hold Alt to place freely."
+#: packages/editor/src/lib/placement-family.ts
+#, fuzzy
+msgid "editor.placement.blocked"
+msgstr "此位置与其他对象重叠。按住 Alt 可自由放置。"
+
+# Source-Hash: d174ac80fd787d09
+# Review: required
+# AI-Provider: claude-code
+# English: "Switch to 3D to move this onto another surface."
+#: packages/editor/src/lib/placement-family.ts
+#, fuzzy
+msgid "editor.placement.changeSurfaceIn3d"
+msgstr "切换到 3D 视图以将此对象移动到另一表面。"
+
+# Source-Hash: dc15de41be66448d
+# Review: required
+# AI-Provider: claude-code
+# English: "There isn’t room for this here."
+#: packages/editor/src/lib/placement-family.ts
+#, fuzzy
+msgid "editor.placement.doesNotFit"
+msgstr "此处没有足够的空间。"
+
+# Source-Hash: 1aeebded0ca5fe21
+# Review: required
+# AI-Provider: claude-code
+# English: "This can’t be placed here."
+#: packages/editor/src/lib/placement-family.ts
+#, fuzzy
+msgid "editor.placement.invalid"
+msgstr "无法在此处放置此对象。"
+
+# Source-Hash: 143976639db83476
+# Review: required
+# AI-Provider: claude-code
+# English: "Point at a ceiling to place this."
+#: packages/editor/src/lib/placement-family.ts
+#, fuzzy
+msgid "editor.placement.needsCeiling"
+msgstr "将光标指向天花板以放置此对象。"
+
+# Source-Hash: 34a2b69666d9f11d
+# Review: required
+# AI-Provider: claude-code
+# English: "Point at a roof slope to place this."
+#: packages/editor/src/lib/placement-family.ts
+#, fuzzy
+msgid "editor.placement.needsRoofSlope"
+msgstr "将光标指向屋顶坡面以放置此对象。"
+
+# Source-Hash: d640ee8dcf3d5e29
+# Review: required
+# AI-Provider: claude-code
+# English: "Point at a wall to place this."
+#: packages/editor/src/lib/placement-family.ts
+#, fuzzy
+msgid "editor.placement.needsWall"
+msgstr "将光标指向墙面以放置此对象。"
+
+# Source-Hash: 23ef45d3275836c3
+# Review: required
+# AI-Provider: claude-code
+# English: "Place the object inside the supporting surface."
+#: packages/editor/src/lib/placement-family.ts
+#, fuzzy
+msgid "editor.placement.outsideSurface"
+msgstr "请将对象放置在支撑面范围内。"
+
+# Source-Hash: 0eeb83479c2ed05e
+# Review: required
+# AI-Provider: claude-code
+# English: "This can’t be placed on this surface."
+#: packages/editor/src/lib/placement-family.ts
+#, fuzzy
+msgid "editor.placement.unsupportedSurface"
+msgstr "无法在此表面上放置此对象。"
 
 # Source-Hash: c69865ec5d9d1ac9
 # Review: required
@@ -30702,15 +30784,14 @@ msgstr "此段"
 msgid "node.pipeSegment.resizeInspector.unableToResize"
 msgstr "无法调整管道尺寸。"
 
-# Source-Hash: 4019007983696a57
+# Source-Hash: dd9b14faed7ec151
 # Review: required
-# AI-Provider: cursor-agent
-# AI-Model: claude-opus-5-5
-# English: "{grade} · Start {start} m · End {end} m above level"
+# AI-Provider: claude-code
+# English: "{grade} · {start} → {end} m"
 #: packages/nodes/src/pipe-segment/tool.tsx
 #, fuzzy
 msgid "node.pipeSegment.tool.gradeDetail"
-msgstr "{grade} · 相对楼层标高：起点 {start} m · 终点 {end} m"
+msgstr "{grade} · {start} → {end} m"
 
 # Source-Hash: 6d0cdd14d0675e05
 # Review: required

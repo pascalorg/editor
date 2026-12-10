@@ -76,6 +76,59 @@ export type PlacementProposal = {
 const quantize = (value: number, step: number) =>
   step > 0 ? Math.round(value / step) * step : value
 
+// Named `i18n` so the catalog extractor sees these refusal messages.
+const i18n = defaultI18n
+const placementMessages = {
+  wall: () =>
+    i18n._({ id: 'editor.placement.needsWall', message: 'Point at a wall to place this.' }),
+  ceiling: () =>
+    i18n._({
+      id: 'editor.placement.needsCeiling',
+      message: 'Point at a ceiling to place this.',
+    }),
+  roof: () =>
+    i18n._({
+      id: 'editor.placement.needsRoofSlope',
+      message: 'Point at a roof slope to place this.',
+    }),
+  surface: () =>
+    i18n._({
+      id: 'editor.placement.unsupportedSurface',
+      message: 'This can’t be placed on this surface.',
+    }),
+  otherSurface: () =>
+    i18n._({
+      id: 'editor.placement.changeSurfaceIn3d',
+      message: 'Switch to 3D to move this onto another surface.',
+    }),
+  fit: () =>
+    i18n._({ id: 'editor.placement.doesNotFit', message: 'There isn’t room for this here.' }),
+  generic: () => i18n._({ id: 'editor.placement.invalid', message: 'This can’t be placed here.' }),
+}
+
+/** A refused placement still follows the cursor, parented as on empty ground, with its reason. */
+function refusedAtCursor(
+  node: AnyNode,
+  input: PlacementInput,
+  nodes: Readonly<Record<string, AnyNode>>,
+  reason: string,
+): PlacementProposal {
+  if (!('position' in node) || !Array.isArray(node.position)) return { node, valid: false, reason }
+  const poses = worldPoses(nodes, { explicitParents: true })
+  const from = input.host ? poses.pose(input.host.id) : null
+  const to = input.parentId ? poses.pose(input.parentId) : null
+  const world = from ? transformPoint(from, input.point) : input.point
+  const position = from
+    ? relativeSurfaceFrame(frame(world), to ?? frame([0, 0, 0])).position
+    : input.point
+  const next = { ...node, parentId: input.parentId, position } as AnyNode & {
+    surfaceBinding?: SurfaceBinding
+  }
+  delete next.surfaceBinding
+  if (isElementNode(next)) delete next.hostedBy
+  return { node: next, valid: false, reason }
+}
+
 export function placeOnSurface(
   node: AnyNode,
   definition: PlacementDefinition,
@@ -88,7 +141,14 @@ export function placeOnSurface(
     requiredSurface &&
     requiredSurface !== placementSurface(input.host, input.feature, (id) => nodes[id])
   )
-    return { node, valid: false }
+    return refusedAtCursor(
+      node,
+      input,
+      nodes,
+      requiredSurface === 'wall' || requiredSurface === 'ceiling' || requiredSurface === 'roof'
+        ? placementMessages[requiredSurface]()
+        : placementMessages.surface(),
+    )
   if (
     !definition.options.surfaces.includes(placementSurface(input.host)) ||
     (input.host && placementSurface(input.host) === 'floor' && !surfaceFeatures(input.host).length)
@@ -97,7 +157,14 @@ export function placeOnSurface(
       !definition.options.surfaces.includes(placementSurface(input.host)) &&
       (definition.options.surfaces.length !== 1 || definition.options.surfaces[0] !== 'floor')
     )
-      return { node, valid: false }
+      return refusedAtCursor(
+        node,
+        input,
+        nodes,
+        definition.options.surfaces.length === 1 && definition.options.surfaces[0] === 'roof'
+          ? placementMessages.roof()
+          : placementMessages.surface(),
+      )
     const poses = worldPoses(nodes, { explicitParents: true })
     const host = input.host ? poses.pose(input.host.id) : null
     const parent = input.parentId ? poses.pose(input.parentId) : null
@@ -123,7 +190,7 @@ export function placeOnSurface(
     !roofSurfaceFeatureAt(input.host, input.point) &&
     !input.alt
   )
-    return { node, valid: false }
+    return refusedAtCursor(node, input, nodes, placementMessages.roof())
   const previousBinding = 'surfaceBinding' in node ? node.surfaceBinding : undefined
   if (
     input.view === '2d' &&
@@ -133,7 +200,7 @@ export function placeOnSurface(
       : placementSurface(node.parentId ? nodes[node.parentId] : undefined)) !==
       placementSurface(input.host)
   )
-    return { node, valid: false }
+    return refusedAtCursor(node, input, nodes, placementMessages.otherSurface())
   const step = input.alt ? 0 : input.gridStep
   let feature = input.feature
   let lineCoordinates: { u: number; v: number } | undefined
@@ -158,7 +225,7 @@ export function placeOnSurface(
         lineCoordinates = { u, v: 0 }
       }
     }
-    if (!lineCoordinates) return { node, valid: false }
+    if (!lineCoordinates) return refusedAtCursor(node, input, nodes, placementMessages.roof())
   }
   let parentId =
     definition.options.parent === 'host' &&
@@ -177,10 +244,10 @@ export function placeOnSurface(
       visited.add(parentId)
       parentId = nodes[parentId]?.parentId ?? null
     }
-    if (!parentId) return { node, valid: false }
+    if (!parentId) return refusedAtCursor(node, input, nodes, placementMessages.surface())
   }
   for (let host = input.host; host; host = host.parentId ? nodes[host.parentId] : undefined)
-    if (host.id === node.id) return { node, valid: false }
+    if (host.id === node.id) return refusedAtCursor(node, input, nodes, placementMessages.surface())
   const next = { ...node, parentId } as AnyNode & {
     position: [number, number, number]
     surfaceBinding?: SurfaceBinding
@@ -237,7 +304,8 @@ export function placeOnSurface(
         const maxU = Math.max(...boundary.map((p) => p.u)) - width / 2
         const minV = Math.min(...boundary.map((p) => p.v))
         const maxV = Math.max(...boundary.map((p) => p.v)) - height
-        if (minU > maxU || minV > maxV) return { node: next, valid: false }
+        if (minU > maxU || minV > maxV)
+          return { node: next, valid: false, reason: placementMessages.fit() }
         next.surfaceBinding.u = Math.max(minU, Math.min(maxU, next.surfaceBinding.u))
         next.surfaceBinding.v = Math.max(minV, Math.min(maxV, next.surfaceBinding.v))
       }
@@ -352,7 +420,7 @@ export function placeOnSurface(
       return {
         node: next,
         valid: false,
-        reason: defaultI18n._({
+        reason: i18n._({
           id: 'editor.placement.outsideSurface',
           message: 'Place the object inside the supporting surface.',
         }),
@@ -405,7 +473,7 @@ export function placeOnSurface(
         return {
           node: next,
           valid: false,
-          reason: defaultI18n._({
+          reason: i18n._({
             id: 'editor.placement.outsideSurface',
             message: 'Place the object inside the supporting surface.',
           }),
@@ -638,10 +706,14 @@ export function placeHostedOpening(
     return proposal
   }
   if (!definition.options.hosts.includes('wall') || !host || !openingHostFeatures(host).length)
-    return {
-      node: { ...node, parentId: input.parentId, position: input.point } as AnyNode,
-      valid: false,
-    }
+    return refusedAtCursor(
+      node,
+      input,
+      nodes,
+      definition.options.hosts.includes('wall')
+        ? placementMessages.wall()
+        : placementMessages.roof(),
+    )
   const step = input.alt ? 0 : input.gridStep
   const originalOffset = 'position' in node ? node.position[2] : 0
   const placed = definition.placedFields?.(node, {
@@ -726,7 +798,8 @@ export function placeHostedOpening(
     side,
     ...openingHostFields(host, input.feature),
   } as AnyNode
-  return { node: next, valid: input.alt || clamped.valid }
+  const valid = input.alt || clamped.valid
+  return { node: next, valid, ...(valid ? {} : { reason: placementMessages.fit() }) }
 }
 
 export function placementUsesRigidPreview(
@@ -828,7 +901,7 @@ export function createPlacementFamilyGesture(args: {
         proposal = {
           ...proposal,
           valid: false,
-          reason: defaultI18n._({
+          reason: i18n._({
             id: 'editor.placement.blocked',
             message: 'This position overlaps another object. Hold Alt to place freely.',
           }),
@@ -838,6 +911,8 @@ export function createPlacementFamilyGesture(args: {
         if (!updates) proposal.valid = false
         connected = updates ?? []
       }
+      if (!proposal.valid && !proposal.reason)
+        proposal = { ...proposal, reason: placementMessages.generic() }
       publishIntentPlanSnap(proposal.bindingSnap ?? null)
       args.onPreview?.(proposal)
       if (

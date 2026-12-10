@@ -34,7 +34,7 @@ import {
 import { transformPoint } from '@pascal-app/core/procedural-items'
 import { isTypingTarget, useViewer } from '@pascal-app/viewer'
 import { type ComponentType, lazy, Suspense, useEffect, useMemo, useState } from 'react'
-import { Matrix4, Quaternion } from 'three'
+import { Matrix3, Matrix4, Quaternion, Vector3 } from 'three'
 import { markToolCancelConsumed } from '../../../hooks/use-keyboard'
 import { cameraFacingYaw } from '../../../lib/camera-facing'
 import { isFreeRotatable, nodeYaw, yawPatch } from '../../../lib/node-rotation'
@@ -224,10 +224,24 @@ export function SurfacePlacementFamilyTool({ source }: { source?: AnyNode } = {}
       useOpeningGuides
         .getState()
         .set(next ? surfacePlacementGuides(next.node, useScene.getState().nodes) : [])
-      usePlacementPreview.getState().setValidity(next?.valid ?? true, next?.reason)
+      usePlacementPreview
+        .getState()
+        .setValidity(
+          next?.valid ?? true,
+          next?.reason,
+          next && !next.valid ? levelPoint(next.node) : null,
+        )
       useAlignmentGuides.getState().set(next?.guides ?? [])
       const parent = next?.node.parentId ? useScene.getState().nodes[next.node.parentId] : null
       usePlacementPreview.getState().set(next?.node ?? null, parent)
+    }
+    // A refused ghost sits at the cursor; its reason is drawn beside it in plan and 3D.
+    const levelPoint = (draft: AnyNode) => {
+      const overlay = editRecord(useScene.getState().nodes)
+      overlay[draft.id] = draft
+      const poses = worldPoses(overlay, { explicitParents: true })
+      const pose = poses.pose(draft.id)
+      return pose ? pointIn(pose.position, poses.pose(levelId)) : null
     }
     const finish = () => {
       useEditor.getState().setMovingNode(null)
@@ -514,15 +528,24 @@ export function SurfacePlacementFamilyTool({ source }: { source?: AnyNode } = {}
         view: '3d',
       }
       input.side = input.point[2] >= 0 ? 'front' : 'back'
-      const hitFrame = poses.pose(event.node.id) ?? identity
       const hostFrame = poses.pose(host.id) ?? identity
-      const normal = event.normal
+      // The face normal is in the hit mesh's own frame, which a model may turn inside its node
+      // (catalog wall geometry, Z-up exports); the event already refreshed that mesh's matrix.
+      // Events built without a mesh (scripted input) state the normal in the node's frame.
+      const hitFrame = poses.pose(event.node.id) ?? identity
+      const worldNormal = !event.normal
+        ? undefined
+        : event.object
+          ? new Vector3(...event.normal)
+              .applyMatrix3(new Matrix3().getNormalMatrix(event.object.matrixWorld))
+              .normalize()
+              .toArray()
+          : [0, 1, 2].map((i) =>
+              hitFrame.axes.reduce((sum, axis, j) => sum + axis[i]! * event.normal![j]!, 0),
+            )
+      const normal = worldNormal
         ? hostFrame.axes.map((axis) =>
-            axis.reduce(
-              (sum, value, i) =>
-                sum + value * hitFrame.axes.reduce((n, a, j) => n + a[i]! * event.normal![j]!, 0),
-              0,
-            ),
+            axis.reduce((sum, value, i) => sum + value * worldNormal[i]!, 0),
           )
         : undefined
       if (

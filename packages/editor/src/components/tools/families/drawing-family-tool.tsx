@@ -127,7 +127,19 @@ export function DrawingFamilyTool({ headless = false }: { headless?: boolean }) 
       }) as AnyNode)
     const show = (next: DrawingPreview | null) => {
       useDrawingFamilyPreview.setState({ preview: next })
-      usePlacementPreview.getState().setValidity(next?.valid ?? true, next?.reason)
+      let reasonAt: [number, number, number] | null = null
+      if (next && !next.valid && next.cursor && levelId) {
+        const poses = worldPoses(useScene.getState().nodes, { explicitParents: true })
+        const from = relativeSurfaceFrame(
+          poses.pose(drawingParentId) ?? identity,
+          poses.pose(levelId) ?? identity,
+        )
+        const [x, y, z] = next.cursor
+        reasonAt = from.position.map(
+          (v, i) => v + x * from.axes[0][i]! + y * from.axes[1][i]! + z * from.axes[2][i]!,
+        ) as [number, number, number]
+      }
+      usePlacementPreview.getState().setValidity(next?.valid ?? true, next?.reason, reasonAt)
       useEditor.getState().setDraftVertexCount(next?.points.length ?? 0)
       const drawn = next?.nodes.at(-1)
       if (drawn) {

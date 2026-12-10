@@ -7,6 +7,7 @@ export const elementEditContribution: NodeEditContribution<
   typeof ElementNode | typeof ClassElementNode
 > = {
   capabilities: { paint: elementPaint },
+  snapProfile: 'item',
   placement: {
     family: 'place-on-surface',
     options: {

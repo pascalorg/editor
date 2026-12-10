@@ -596,11 +596,11 @@ const PipeSegmentTool = () => {
           displayStart && run.cursor
             ? i18n._({
                 id: 'node.pipeSegment.tool.gradeDetail',
-                message: '{grade} · Start {start} m · End {end} m above level',
+                message: '{grade} · {start} → {end} m',
                 values: {
                   grade: pipeGradeLabel(displayStart, run.cursor, i18n),
-                  start: formatFixed(displayStart[1], 3, i18n.getLocale()),
-                  end: formatFixed(run.cursor[1], 3, i18n.getLocale()),
+                  start: formatFixed(displayStart[1], 2, i18n.getLocale()),
+                  end: formatFixed(run.cursor[1], 2, i18n.getLocale()),
                 },
               })
             : undefined

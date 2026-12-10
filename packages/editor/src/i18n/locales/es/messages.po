@@ -5033,6 +5033,7 @@ msgstr "Muro o suelo detrás de una habitación"
 # AI-Model: claude-opus-5-5
 # English: "Cancel"
 #: packages/editor/src/components/ui/helpers/item-helper.tsx
+#: packages/editor/src/components/ui/helpers/placement-family-helper.tsx
 #, fuzzy
 msgid "editor.helpers.itemHelper.cancel"
 msgstr "Cancelar"
@@ -6858,10 +6859,10 @@ msgstr "Desfase superior del panel"
 msgid "editor.inspector.field.panelStyle.1rtjbk0"
 msgstr "Estilo del panel"
 
-# English: "Panel type preset"
 # Source-Hash: 09c92a322a9797bc
 # Review: required
 # AI-Provider: claude-code
+# English: "Panel type preset"
 #: packages/nodes/src/i18n/definition-messages.ts
 #, fuzzy
 msgid "editor.inspector.field.panelTypePreset.c59dsu"
@@ -7598,10 +7599,10 @@ msgstr "Tapajuntas lateral"
 msgid "editor.inspector.field.size.1a4x3zw"
 msgstr "Tamaño"
 
-# English: "Skylight type"
 # Source-Hash: fbdbc6c97c75b030
 # Review: required
 # AI-Provider: claude-code
+# English: "Skylight type"
 #: packages/nodes/src/i18n/definition-messages.ts
 #, fuzzy
 msgid "editor.inspector.field.skylightType.1a5vj3i"
@@ -7758,10 +7759,10 @@ msgstr "Estratos"
 msgid "editor.inspector.field.style.nf3vcm"
 msgstr "Estilo"
 
-# English: "Style preset"
 # Source-Hash: 355be16dd040cb4f
 # Review: required
 # AI-Provider: claude-code
+# English: "Style preset"
 #: packages/nodes/src/i18n/definition-messages.ts
 #, fuzzy
 msgid "editor.inspector.field.stylePreset.1pjgoih"
@@ -13730,10 +13731,10 @@ msgstr "Restablecer"
 msgid "editor.panels.panelWrapper.titleHitAnErrorAndWas"
 msgstr "«{title}» ha tenido un error y se ha descargado durante esta sesión."
 
-# English: "Custom"
 # Source-Hash: 9e9715d52410c86f
 # Review: required
 # AI-Provider: claude-code
+# English: "Custom"
 #: packages/editor/src/components/ui/panels/parametric-field-control.tsx
 #, fuzzy
 msgid "editor.panels.parametricFieldControl.custom"
@@ -15457,6 +15458,87 @@ msgstr "Eliminar región"
 #, fuzzy
 msgid "editor.panels.wallRegionList.paintRegions"
 msgstr "Regiones de pintura"
+
+# Source-Hash: a38526dfd299cd43
+# Review: required
+# AI-Provider: claude-code
+# English: "This position overlaps another object. Hold Alt to place freely."
+#: packages/editor/src/lib/placement-family.ts
+#, fuzzy
+msgid "editor.placement.blocked"
+msgstr "Esta posición se superpone con otro objeto. Mantén pulsada la tecla Alt para colocarlo libremente."
+
+# Source-Hash: d174ac80fd787d09
+# Review: required
+# AI-Provider: claude-code
+# English: "Switch to 3D to move this onto another surface."
+#: packages/editor/src/lib/placement-family.ts
+#, fuzzy
+msgid "editor.placement.changeSurfaceIn3d"
+msgstr "Cambia a 3D para mover esto a otra superficie."
+
+# Source-Hash: dc15de41be66448d
+# Review: required
+# AI-Provider: claude-code
+# English: "There isn’t room for this here."
+#: packages/editor/src/lib/placement-family.ts
+#, fuzzy
+msgid "editor.placement.doesNotFit"
+msgstr "No hay espacio suficiente aquí."
+
+# Source-Hash: 1aeebded0ca5fe21
+# Review: required
+# AI-Provider: claude-code
+# English: "This can’t be placed here."
+#: packages/editor/src/lib/placement-family.ts
+#, fuzzy
+msgid "editor.placement.invalid"
+msgstr "Esto no se puede colocar aquí."
+
+# Source-Hash: 143976639db83476
+# Review: required
+# AI-Provider: claude-code
+# English: "Point at a ceiling to place this."
+#: packages/editor/src/lib/placement-family.ts
+#, fuzzy
+msgid "editor.placement.needsCeiling"
+msgstr "Apunta a un techo para colocar esto."
+
+# Source-Hash: 34a2b69666d9f11d
+# Review: required
+# AI-Provider: claude-code
+# English: "Point at a roof slope to place this."
+#: packages/editor/src/lib/placement-family.ts
+#, fuzzy
+msgid "editor.placement.needsRoofSlope"
+msgstr "Apunta a una vertiente del tejado para colocar esto."
+
+# Source-Hash: d640ee8dcf3d5e29
+# Review: required
+# AI-Provider: claude-code
+# English: "Point at a wall to place this."
+#: packages/editor/src/lib/placement-family.ts
+#, fuzzy
+msgid "editor.placement.needsWall"
+msgstr "Apunta a una pared para colocar esto."
+
+# Source-Hash: 23ef45d3275836c3
+# Review: required
+# AI-Provider: claude-code
+# English: "Place the object inside the supporting surface."
+#: packages/editor/src/lib/placement-family.ts
+#, fuzzy
+msgid "editor.placement.outsideSurface"
+msgstr "Coloca el objeto dentro de la superficie de apoyo."
+
+# Source-Hash: 0eeb83479c2ed05e
+# Review: required
+# AI-Provider: claude-code
+# English: "This can’t be placed on this surface."
+#: packages/editor/src/lib/placement-family.ts
+#, fuzzy
+msgid "editor.placement.unsupportedSurface"
+msgstr "Esto no se puede colocar en esta superficie."
 
 # Source-Hash: c69865ec5d9d1ac9
 # Review: required
@@ -30702,15 +30784,14 @@ msgstr "Este tramo"
 msgid "node.pipeSegment.resizeInspector.unableToResize"
 msgstr "No se puede cambiar el tamaño de la tubería."
 
-# Source-Hash: 4019007983696a57
+# Source-Hash: dd9b14faed7ec151
 # Review: required
-# AI-Provider: cursor-agent
-# AI-Model: claude-opus-5-5
-# English: "{grade} · Start {start} m · End {end} m above level"
+# AI-Provider: claude-code
+# English: "{grade} · {start} → {end} m"
 #: packages/nodes/src/pipe-segment/tool.tsx
 #, fuzzy
 msgid "node.pipeSegment.tool.gradeDetail"
-msgstr "{grade} · Inicio {start} m · Final {end} m sobre la planta"
+msgstr "{grade} · {start} → {end} m"
 
 # Source-Hash: 6d0cdd14d0675e05
 # Review: required
