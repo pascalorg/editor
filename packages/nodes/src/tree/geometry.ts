@@ -30,6 +30,15 @@ type CachedTree = { near: BufferGeometry; far: BufferGeometry; users: number }
 const geometries = new Map<string, CachedTree>()
 const ownedMaterials = new WeakMap<Mesh, MeshStandardMaterial>()
 
+/** Both detail levels of a live near tree, so the tree system can draw the far one when the
+ * tree is small on screen. The near geometry stays the mesh's own for exports and captures. */
+export type TreeDetailLevels = { near: BufferGeometry; far: BufferGeometry; heightM: number }
+const detailLevels = new WeakMap<Mesh, TreeDetailLevels>()
+
+export function treeDetailLevels(mesh: Mesh): TreeDetailLevels | undefined {
+  return detailLevels.get(mesh)
+}
+
 function treeGeometryKey(parameters: TreeParameters): string {
   const { form, heightM, spreadM, foliage, density, branchDensity, seed, gen } = parameters
   return JSON.stringify([form, heightM, spreadM, foliage, density, branchDensity, seed, gen])
@@ -119,15 +128,8 @@ function treeSilhouetteRaycast(atlas: DataTexture, cutoff: number) {
   })
 }
 
-function buildTreeLevel(
-  node: TreeNode,
-  ctx: Partial<GeometryContext> | undefined,
-  level: TreeLevel,
-): Group {
-  const group = new Group()
-  group.name = 'tree-geometry'
-  const lease = acquireTree(resolveTreeParameters(node))
-  // Each subtree owns its ordinary material; its disposal releases one shared geometry lease.
+/** The one look every tree draws with, alone or in a batch. */
+export function createTreeMaterial(): MeshStandardMaterial {
   const material = new MeshStandardMaterial({
     vertexColors: true,
     map: treeAtlas(),
@@ -138,11 +140,31 @@ function buildTreeLevel(
     side: DoubleSide,
   })
   material.name = 'tree-foliage-and-wood'
+  return material
+}
+
+function buildTreeLevel(
+  node: TreeNode,
+  ctx: Partial<GeometryContext> | undefined,
+  level: TreeLevel,
+): Group {
+  const group = new Group()
+  group.name = 'tree-geometry'
+  const parameters = resolveTreeParameters(node)
+  const lease = acquireTree(parameters)
+  // Each subtree owns its ordinary material; its disposal releases one shared geometry lease.
+  const material = createTreeMaterial()
   material.addEventListener('dispose', lease.release)
   const mesh = new Mesh(lease.entry[level], material)
   // Selection highlights may replace the material, but not the tree's leaf silhouette.
   mesh.raycast = treeSilhouetteRaycast(treeAtlas(), material.alphaTest)
   ownedMaterials.set(mesh, material)
+  if (level === 'near')
+    detailLevels.set(mesh, {
+      near: lease.entry.near,
+      far: lease.entry.far,
+      heightM: parameters.heightM,
+    })
   mesh.name = `tree-${level}`
   mesh.position.y = resolveTreeGround(node, siteContextNodes(node, ctx)).heightAt(
     node.position[0],
