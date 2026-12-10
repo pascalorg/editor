@@ -31,8 +31,8 @@ const geometries = new Map<string, CachedTree>()
 const ownedMaterials = new WeakMap<Mesh, MeshStandardMaterial>()
 
 function treeGeometryKey(parameters: TreeParameters): string {
-  const { form, heightM, spreadM, foliage, density, seed, gen } = parameters
-  return JSON.stringify([form, heightM, spreadM, foliage, density, seed, gen])
+  const { form, heightM, spreadM, foliage, density, branchDensity, seed, gen } = parameters
+  return JSON.stringify([form, heightM, spreadM, foliage, density, branchDensity, seed, gen])
 }
 
 function treeBufferGeometry(mesh: TreeMesh, form: TreeParameters['form']): BufferGeometry {

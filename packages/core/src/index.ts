@@ -972,6 +972,7 @@ export { type TreeFacts, treeFacts } from './lib/tree-facts'
 export {
   defaultTreeSpread,
   resolveTreeParameters,
+  TREE_DEFAULT_BRANCH_DENSITY,
   TREE_FAR_MAX_TRIANGLES,
   TREE_FORMS,
   TREE_HABITS,

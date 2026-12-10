@@ -3,7 +3,6 @@ import {
   type Rgb,
   resolveTreeParameters,
   TREE_FAR_MAX_TRIANGLES,
-  TREE_HABITS,
   TREE_MAX_TRIANGLES,
   type TreeEstimate,
   type TreeInput,
@@ -12,20 +11,21 @@ import {
   type TreeSkeleton,
 } from '@pascal-app/core'
 import { foliagePalette } from '../shared/foliage'
-import { treeSkeleton, treeStemCount, treeUnit } from './branches'
+import { treeBranching, treeSkeleton, treeUnit, treeWoodTriangles } from './branches'
 import { finishTreeMesh, treeWriter, writeTreeBranch, writeTreeSprigs } from './mesh-writer'
 
 /** Counts use only numbers, never a skeleton or attribute arrays. */
-export function estimateTree(input: TreeInput): TreeEstimate {
-  const stems = treeStemCount(input)
-  const boughs = stems * TREE_HABITS[input.form].scaffolds
+export function estimateTree(rawInput: TreeInput): TreeEstimate {
+  const input = resolveTreeParameters(rawInput)
+  const shape = treeBranching(input)
+  const stems = shape.stems
+  const boughs = stems * shape.scaffolds
   const pine = input.form === 'conifer'
-  const woodTriangles =
-    stems * (144 + (pine ? 13 : 6) * 12) + boughs * (pine ? 24 + 6 * 12 : 72 + 4 * (24 + 3 * 12))
+  const woodTriangles = treeWoodTriangles(input.form, stems, shape)
   const farWood = stems * 36 + (pine ? boughs / 2 : boughs) * 6
   const wanted = Math.round((2740 + input.heightM * 85) * input.density)
-  const leaves = Math.min(wanted, Math.floor((TREE_MAX_TRIANGLES - woodTriangles) / 2))
-  const farCards = Math.round(input.density * (TREE_FAR_MAX_TRIANGLES - farWood))
+  const leaves = Math.max(0, Math.min(wanted, Math.floor((TREE_MAX_TRIANGLES - woodTriangles) / 2)))
+  const farCards = Math.max(0, Math.round(input.density * (TREE_FAR_MAX_TRIANGLES - farWood)))
   return {
     triangles: woodTriangles + leaves * 2,
     farTriangles: farWood + farCards,

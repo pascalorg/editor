@@ -304,7 +304,7 @@ describe('tree editing', () => {
     expect(typeof (await extension.tool?.())?.default).toBe('function')
     expect(
       treeParametrics.groups.flatMap((group) => group.fields.map((field) => field.key)),
-    ).toEqual(['form', 'heightM', 'spreadM', 'foliage', 'density'])
+    ).toEqual(['form', 'heightM', 'spreadM', 'foliage', 'density', 'branchDensity'])
     expect(treeParametrics.actions?.map((action) => action.label)).toEqual(['Randomise'])
   })
 

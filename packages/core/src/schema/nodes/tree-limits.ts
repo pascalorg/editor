@@ -15,3 +15,6 @@ export const TREE_LIMITS = {
   maxCoordinate: 10_000,
   maxTrees: 40,
 } as const
+
+/** Branch density at which every habit grows its natural number of limbs. */
+export const TREE_DEFAULT_BRANCH_DENSITY = 0.5

@@ -27,6 +27,15 @@ const fields = {
     .max(1)
     .optional()
     .describe('Leaf density, default 0.85; zero retains only winter wood.'),
+  branchDensity: z
+    .number()
+    .finite()
+    .min(0)
+    .max(1)
+    .optional()
+    .describe(
+      'Branch density, default 0.5 for the natural habit; lower is sparser, higher grows more limbs and twigs.',
+    ),
   seed: z
     .number()
     .int()
