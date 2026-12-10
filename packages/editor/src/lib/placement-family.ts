@@ -749,11 +749,11 @@ export function placeHostedOpening(
       ? original.height / 2
       : input.view === '2d'
         ? original.position[1]
-        : quantize(input.point[1], step),
+        : quantize(input.point[1] - original.height / 2, step) + original.height / 2,
     0,
   ]
   // All openings share sill/centre/head and edge alignment, in either canvas.
-  if (!input.alt && 'children' in host) {
+  if (!input.alt && input.alignment?.magnetic && 'children' in host) {
     const size = node as AnyNode & { width: number; height: number }
     for (const axis of [0, 1] as const) {
       if (axis === 1 && (input.view === '2d' || definition.options.vertical === 'bottom')) continue
@@ -848,6 +848,7 @@ export function createPlacementFamilyGesture(args: {
     ? analyzePortConnectivity(args.node, useScene.getState().nodes)
     : null
   let connected: { id: AnyNodeId; data: Partial<AnyNode> }[] = []
+  const hostOverrides = new Map<string, { host: AnyNode; override: { children: string[] } }>()
   const propose =
     args.definition.family === 'place-on-surface' ? placeOnSurface : placeHostedOpening
   const edit: EditGesture<PlacementInput> = {
@@ -974,12 +975,24 @@ export function createPlacementFamilyGesture(args: {
         ])) {
           const host = hostId ? nodes[hostId] : undefined
           if (!host || !('children' in host)) continue
-          openingOverrides[host.id] = {
-            children: [
-              ...host.children.filter((id) => id !== args.node.id),
-              ...(proposal.valid && proposal.node.parentId === host.id ? [proposal.node.id] : []),
-            ],
-          }
+          const children = [
+            ...host.children.filter((id) => id !== args.node.id),
+            ...(proposal.valid && proposal.node.parentId === host.id ? [proposal.node.id] : []),
+          ]
+          // The same host override while its children stay put: a slide along one wall
+          // changes only the opening, so the wall's renderer and its other openings rest.
+          const held = hostOverrides.get(host.id)
+          openingOverrides[host.id] =
+            held &&
+            held.host === host &&
+            held.override.children.length === children.length &&
+            held.override.children.every((id, index) => id === children[index])
+              ? held.override
+              : { children }
+          hostOverrides.set(host.id, {
+            host,
+            override: openingOverrides[host.id] as { children: string[] },
+          })
           useScene.getState().markDirty(host.id)
         }
         openingOverrides[proposal.node.id] = { ...proposal.node }

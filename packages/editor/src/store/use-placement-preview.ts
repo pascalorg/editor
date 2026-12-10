@@ -61,6 +61,10 @@ type PlacementPreviewState = {
   clear(): void
 }
 
+// Shared empties: a cursor-rate publish without dimensions must not wake their subscribers.
+const NO_DIMENSIONS: PlacementPreviewDimension[] = []
+const NO_NODES: AnyNode[] = []
+
 const usePlacementPreview = create<PlacementPreviewState>((set) => ({
   node: null,
   valid: true,
@@ -72,7 +76,7 @@ const usePlacementPreview = create<PlacementPreviewState>((set) => ({
   dimensions: [],
   activeDimensionId: null,
   dimensionInput: '',
-  set: (node, parentNode = null, dimensions = [], contextNodes = []) =>
+  set: (node, parentNode = null, dimensions = NO_DIMENSIONS, contextNodes = NO_NODES) =>
     set((state) => {
       const activeDimensionId = dimensions.some(
         (dimension) => dimension.id === state.activeDimensionId,

@@ -27,7 +27,11 @@ import { Group } from 'three'
 import { cancelGestures } from './gesture-lifecycle'
 import { nodePatchesPreview } from './node-patch-preview'
 import { yawPatch } from './node-rotation'
-import { createPlacementFamilyGesture, placeOnSurface } from './placement-family'
+import {
+  createPlacementFamilyGesture,
+  placeHostedOpening,
+  placeOnSurface,
+} from './placement-family'
 
 const opening: PlacementDefinition = {
   family: 'hosted-opening',
@@ -471,3 +475,32 @@ test('a declared mounting surface rejects incompatible placement even if family 
       ).toBe(false)
   }
 })
+
+for (const view of ['2d', '3d'] as const)
+  for (const magnetic of [false, true])
+    test(`hosted opening ${view}: only lines mode attracts a nearby sibling`, () => {
+      const { a, window, level } = seed()
+      const sibling = {
+        ...window,
+        id: 'window_neighbor',
+        position: [2.53, 2.5, 0],
+      } as typeof window
+      const host = { ...a, children: [sibling.id] }
+      const nodes = { ...useScene.getState().nodes, [host.id]: host, [sibling.id]: sibling }
+      const proposal = placeHostedOpening(
+        window,
+        opening,
+        {
+          point: [2.51, 1.25, 0.12],
+          parentId: level.id,
+          host,
+          view,
+          gridStep: magnetic ? 0 : 0.5,
+          alignment: { candidates: [], magnetic },
+        },
+        nodes,
+      )
+      const position = (proposal.node as typeof window).position
+      expect(position[0]).toBeCloseTo(magnetic ? 2.53 : 2.5)
+      expect(position[2]).toBe(0)
+    })

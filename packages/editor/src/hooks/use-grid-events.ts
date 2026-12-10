@@ -80,6 +80,7 @@ export function useGridEvents(gridY: number) {
     const getSurfaceIntersection = (): GridIntersection | null => {
       let closest: GridIntersection | null = null
       let closestDistance = Number.POSITIVE_INFINITY
+      const heldWalls = hiddenWallPointerEventsHeld()
 
       for (const [type, descriptor] of surfaces) {
         for (const id of sceneRegistry.byType[type] ?? []) {
@@ -89,7 +90,7 @@ export function useGridEvents(gridY: number) {
           const surfaceDraft = registeredDraftingConfig(scope)?.surfaceQuery === true
           if (surfaceDraft && useScene.getState().nodes[id as AnyNodeId]?.visible === false)
             continue
-          if (surfaceDraft && !root.visible) continue
+          if (surfaceDraft && !root.visible && !(heldWalls && root.userData.wallHidden)) continue
           const intersections =
             surfaceDraft && descriptor.raycast === 'underside'
               ? raycastCeilingUnderside(raycaster.current, root)
@@ -99,7 +100,14 @@ export function useGridEvents(gridY: number) {
             if (useScene.getState().nodes[id as AnyNodeId]?.visible === false) return false
             let object: Object3D | null = candidate.object
             while (object) {
-              if (!object.visible || object.userData.wallHidden === true) return false
+              // Opening previews cut the visible wall. Its full-height pointer proxy must
+              // still answer the canvas ray, just as it answers the mesh event path.
+              const heldWall =
+                heldWalls &&
+                ((object === root && object.userData.wallHidden === true) ||
+                  (object.parent === root && object.name === 'collision-mesh'))
+              if ((!object.visible || object.userData.wallHidden === true) && !heldWall)
+                return false
               object = object.parent
             }
             return true

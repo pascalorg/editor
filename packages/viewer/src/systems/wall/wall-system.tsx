@@ -179,7 +179,6 @@ export const WallSystem = ({ geometryAdapter }: { geometryAdapter?: WallGeometry
     () => registerPerfPendingReader('wall-rebuilds', () => getPendingWallRebuildCount() > 0),
     [],
   )
-  useLiveNodeOverrides((s) => s.overrides)
   useEffect(
     () => () => {
       clearLevelMiterCache()

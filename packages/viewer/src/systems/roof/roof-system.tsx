@@ -204,11 +204,6 @@ export const RoofSystem = ({ geometryAdapter }: { geometryAdapter?: RoofGeometry
   )
   const clearDirty = useScene((state) => state.clearDirty)
   const rootNodeIds = useScene((state) => state.rootNodeIds)
-  // Subscribe so an override-only update (no scene write) still re-runs
-  // the component, letting the useFrame loop pick up the latest dirtyNodes
-  // set from the render pass that received the override-publishing
-  // `markDirty` call. Mirrors WallSystem / DoorSystem.
-  useLiveNodeOverrides((s) => s.overrides)
   useEffect(
     () =>
       useLiveTransforms.subscribe((state, previous) =>

@@ -34,8 +34,17 @@ import {
 } from '@pascal-app/core'
 import { transformPoint } from '@pascal-app/core/procedural-items'
 import { isTypingTarget, useViewer } from '@pascal-app/viewer'
-import { type ComponentType, lazy, Suspense, useEffect, useMemo, useState } from 'react'
-import { Matrix3, Matrix4, type Object3D, Quaternion, Ray, Vector3 } from 'three'
+import {
+  type ComponentType,
+  lazy,
+  Suspense,
+  useEffect,
+  useLayoutEffect,
+  useMemo,
+  useRef,
+  useState,
+} from 'react'
+import { type Group, Matrix3, Matrix4, type Object3D, Quaternion, Ray, Vector3 } from 'three'
 import { markToolCancelConsumed } from '../../../hooks/use-keyboard'
 import { cameraFacingYaw } from '../../../lib/camera-facing'
 import { isFreeRotatable, nodeYaw, playRotationKeySFX, yawPatch } from '../../../lib/node-rotation'
@@ -58,7 +67,11 @@ import { swallowNextClick } from '../../editor/node-arrow-handles'
 import { DrawingFamilyMoveTool } from './drawing-family-move-tool'
 import { DrawingFamilyTool } from './drawing-family-tool'
 import { GeometryPreview } from './family-geometry-preview'
-import { PlacementFloorProjection } from './placement-floor-projection'
+import {
+  type FloorProjectionHandle,
+  type FloorProjectionPose,
+  PlacementFloorProjection,
+} from './placement-floor-projection'
 
 const identity = {
   position: [0, 0, 0] as [number, number, number],
@@ -96,6 +109,36 @@ function mountedOwner(
   return owner === host ? undefined : owner
 }
 
+/** What the ghost renders; its pose travels separately (`GhostPose`). */
+type Ghost = { node: AnyNode; valid: boolean; rigid: boolean; shape: string }
+
+/** The ghost's building-local pose and its floor projection. */
+type GhostPose = FloorProjectionPose & {
+  position: [number, number, number]
+  quaternion: Quaternion
+}
+
+/**
+ * What a kind's preview builds from: the draft without its pose, which the preview group
+ * supplies. Equal shapes reuse the mounted preview, so moving the cursor rebuilds no mesh.
+ */
+const previewShape = (node: AnyNode) =>
+  JSON.stringify({ ...node, position: undefined, rotation: undefined })
+
+function applyGhostPose(
+  pose: GhostPose | null,
+  group: Group | null,
+  projection: FloorProjectionHandle | null,
+) {
+  if (!pose) return
+  // Only a scene object takes the pose (a plan-only mount renders the group as a DOM node).
+  if (group?.isObject3D) {
+    group.position.set(...pose.position)
+    group.quaternion.copy(pose.quaternion)
+  }
+  projection?.update(pose)
+}
+
 /** Canvas input adapter. Plan events and mesh hits both feed the family's controller. */
 export default function PlacementFamilyTool() {
   const tool = useEditor((s) => s.tool)
@@ -115,7 +158,6 @@ export function SurfacePlacementFamilyTool({ source }: { source?: AnyNode } = {}
   const activeMoving = useMovingNode()
   const moving = source ?? activeMoving
   const selectedLevelId = useViewer((s) => s.selection.levelId)
-  const buildingId = useViewer((s) => s.selection.buildingId)
   const kind = moving?.type ?? tool
   const selectedItem = useEditor((s) => s.selectedItem)
   const toolDefaults = useEditor((s) => (kind ? s.toolDefaults[kind] : undefined))
@@ -126,7 +168,15 @@ export function SurfacePlacementFamilyTool({ source }: { source?: AnyNode } = {}
     definition.placement.options.parent === 'site'
       ? useScene.document.byKind('site')[0]?.id
       : undefined)
-  const [proposal, setProposal] = useState<PlacementProposal | null>(null)
+  // The cursor moves the ghost through refs (`applyGhostPose`); React renders it again only
+  // when its shape, validity or rigid hand-off changes.
+  const [ghost, setGhost] = useState<Ghost | null>(null)
+  const ghostPose = useRef<GhostPose | null>(null)
+  const ghostGroup = useRef<Group>(null)
+  const ghostProjection = useRef<FloorProjectionHandle>(null)
+  useLayoutEffect(() =>
+    applyGhostPose(ghostPose.current, ghostGroup.current, ghostProjection.current),
+  )
   const Preview = useMemo(
     () =>
       definition?.preview
@@ -243,29 +293,50 @@ export function SurfacePlacementFamilyTool({ source }: { source?: AnyNode } = {}
     let planarCandidates: AnyNode[] = []
     let alignmentRecord: Readonly<Record<string, AnyNode>> | null = null
     let alignmentCandidates: AlignmentAnchor[] = []
+    let shown: Ghost | null = null
     function preview(next: PlacementProposal | null) {
-      setProposal(next)
-      useOpeningGuides
-        .getState()
-        .set(next ? surfacePlacementGuides(next.node, useScene.getState().nodes) : [])
-      usePlacementPreview
-        .getState()
-        .setValidity(
-          next?.valid ?? true,
-          next?.reason,
-          next && !next.valid ? levelPoint(next.node) : null,
-        )
+      const nodes = useScene.getState().nodes
+      // One pose pass per proposal places the ghost, its floor projection and a refusal reason.
+      let reasonAt: [number, number, number] | null = null
+      if (next) {
+        const overlay = editRecord(nodes)
+        overlay[next.node.id] = next.node
+        const poses = worldPoses(overlay, { explicitParents: true })
+        const pose = poses.pose(next.node.id)
+        // A refused ghost sits at the cursor; its reason is drawn beside it in plan and 3D.
+        if (!next.valid && pose) reasonAt = pointIn(pose.position, poses.pose(levelId!))
+        const buildingId = useViewer.getState().selection.buildingId
+        const building = buildingId ? (poses.pose(buildingId) ?? identity) : identity
+        const at = relativeSurfaceFrame(pose ?? identity, building)
+        // Parent group is building-local. Matrix is assembled from document frames only.
+        const matrix = [...at.axes[0], 0, ...at.axes[1], 0, ...at.axes[2], 0, ...at.position, 1]
+        ghostPose.current = {
+          position: at.position,
+          quaternion: new Quaternion().setFromRotationMatrix(new Matrix4().fromArray(matrix)),
+          centerX: at.position[0],
+          centerY: at.position[1],
+          centerZ: at.position[2],
+          floorY: relativeSurfaceFrame(poses.pose(levelId!) ?? identity, building).position[1],
+          width: 'width' in next.node ? next.node.width : 0.6,
+          rotationY: Math.atan2(-at.axes[0][2], at.axes[0][0]),
+        }
+        applyGhostPose(ghostPose.current, ghostGroup.current, ghostProjection.current)
+        const rigid = !!moving && next.valid && placementUsesRigidPreview(next.node, moving, family)
+        const shape = previewShape(next.node)
+        if (shown?.shape !== shape || shown.valid !== next.valid || shown.rigid !== rigid) {
+          shown = { node: next.node, valid: next.valid, rigid, shape }
+          setGhost(shown)
+        }
+      } else {
+        ghostPose.current = null
+        shown = null
+        setGhost(null)
+      }
+      useOpeningGuides.getState().set(next ? surfacePlacementGuides(next.node, nodes) : [])
+      usePlacementPreview.getState().setValidity(next?.valid ?? true, next?.reason, reasonAt)
       useAlignmentGuides.getState().set(next?.guides ?? [])
-      const parent = next?.node.parentId ? useScene.getState().nodes[next.node.parentId] : null
+      const parent = next?.node.parentId ? nodes[next.node.parentId] : null
       usePlacementPreview.getState().set(next?.node ?? null, parent)
-    }
-    // A refused ghost sits at the cursor; its reason is drawn beside it in plan and 3D.
-    const levelPoint = (draft: AnyNode) => {
-      const overlay = editRecord(useScene.getState().nodes)
-      overlay[draft.id] = draft
-      const poses = worldPoses(overlay, { explicitParents: true })
-      const pose = poses.pose(draft.id)
-      return pose ? pointIn(pose.position, poses.pose(levelId)) : null
     }
     const finish = () => {
       useEditor.getState().setMovingNode(null)
@@ -291,7 +362,31 @@ export function SurfacePlacementFamilyTool({ source }: { source?: AnyNode } = {}
           },
         }
       }
+      if (family.family === 'hosted-opening')
+        input = { ...input, alignment: { candidates: [], magnetic: isMagneticSnapActive() } }
       last = input
+      // Every canvas listener and every mesh a pointer event crosses may propose (refused faces
+      // included); the last proposal of the event is the one shown. Resolve it once, after the
+      // event's handlers ran, instead of previewing each: at the window, where the pointer event
+      // ends its dispatch, or after the current task for input that is not a pointer event.
+      if (!pending && !pointerDispatch) queueMicrotask(flush)
+      pending = input
+    }
+    let pending: PlacementInput | null = null
+    let pointerDispatch = false
+    const pointerArrives = () => {
+      pointerDispatch = true
+      // A listener that stops the event short of the window still gets its proposal shown.
+      setTimeout(() => pointerDispatch && pointerLeaves())
+    }
+    const pointerLeaves = () => {
+      pointerDispatch = false
+      flush()
+    }
+    const flush = () => {
+      const input = pending
+      pending = null
+      if (!input || disposed || committed) return
       if (!running?.active) running = controller.start()
       const poses = worldPoses(useScene.getState().nodes, { explicitParents: true })
       const hostFrame = input.host ? poses.pose(input.host.id) : poses.pose(input.parentId!)
@@ -316,6 +411,7 @@ export function SurfacePlacementFamilyTool({ source }: { source?: AnyNode } = {}
       })
     }
     const commit = () => {
+      flush()
       if (committed || !controller.proposal()?.valid || useScene.getState().readOnly) return
       movement.flush()
       triggerSFX('sfx:item-place')
@@ -378,7 +474,10 @@ export function SurfacePlacementFamilyTool({ source }: { source?: AnyNode } = {}
         host && !plan && event.surfaceObject && family.family === 'place-on-surface'
           ? mountedOwner(host, event.surfaceObject, nodes)
           : undefined
-      if (mounted) {
+      // Canvas listeners can finish before mesh dispatch. Claim the semantic host through
+      // the same path now, so a later grid/ancestor hit cannot replace this proposal.
+      const hitHost = mounted ?? (!plan && family.family === 'hosted-opening' ? host : undefined)
+      if (hitHost) {
         const frame = event.localFrameId ? poses.pose(event.localFrameId) : null
         const direction = (v: readonly number[]) =>
           frame
@@ -393,7 +492,7 @@ export function SurfacePlacementFamilyTool({ source }: { source?: AnyNode } = {}
           : undefined
         const claimed = hit(
           {
-            node: mounted,
+            node: hitHost,
             position: event.position,
             localPosition: event.localPosition,
             object: event.surfaceObject,
@@ -402,7 +501,7 @@ export function SurfacePlacementFamilyTool({ source }: { source?: AnyNode } = {}
           } as unknown as NodeEvent,
           event.surfaceNormal ? direction(event.surfaceNormal) : undefined,
         )
-        if (!claimed)
+        if (!claimed && mounted)
           update({
             ...input,
             host: mounted,
@@ -908,6 +1007,7 @@ export function SurfacePlacementFamilyTool({ source }: { source?: AnyNode } = {}
     }
     const toolCancel = () => {
       inputEpoch++
+      pending = null
       movement.cancel()
       markToolCancelConsumed()
       const hadDraft = controller.proposal() !== null
@@ -919,6 +1019,7 @@ export function SurfacePlacementFamilyTool({ source }: { source?: AnyNode } = {}
     }
     const cancel = () => {
       inputEpoch++
+      pending = null
       movement.cancel()
       running?.cancel()
       preview(null)
@@ -959,6 +1060,8 @@ export function SurfacePlacementFamilyTool({ source }: { source?: AnyNode } = {}
       window.removeEventListener('keyup', keyUp)
       window.removeEventListener('pointerdown', press)
       window.removeEventListener('pointermove', planMove)
+      window.removeEventListener('pointermove', pointerArrives, true)
+      window.removeEventListener('pointermove', pointerLeaves)
       emitter.off('tool:cancel', toolCancel)
       window.removeEventListener('pointerup', release)
       window.removeEventListener('pointercancel', cancel)
@@ -974,7 +1077,9 @@ export function SurfacePlacementFamilyTool({ source }: { source?: AnyNode } = {}
       window.addEventListener('keydown', key)
       window.addEventListener('keyup', keyUp)
       window.addEventListener('pointerdown', press)
+      window.addEventListener('pointermove', pointerArrives, true)
       window.addEventListener('pointermove', planMove)
+      window.addEventListener('pointermove', pointerLeaves)
       emitter.on('grid:move', grid)
       emitter.on('grid:click', gridClick)
       emitter.on('node:move', hit)
@@ -990,46 +1095,14 @@ export function SurfacePlacementFamilyTool({ source }: { source?: AnyNode } = {}
     }
     return cleanup
   }, [definition, kind, levelId, moving, selectedItem, toolDefaults])
-  if (!proposal || !Preview) return null
-  const nodes = useScene.getState().nodes
-  const node = proposal.node
-  const overlay = editRecord(nodes)
-  overlay[node.id] = node
-  const poses = worldPoses(overlay, { explicitParents: true })
-  const at = relativeSurfaceFrame(
-    poses.pose(node.id) ?? identity,
-    buildingId ? (poses.pose(buildingId) ?? identity) : identity,
-  )
-  // Parent group is building-local. Matrix is assembled from document frames only.
-  const matrix = [...at.axes[0], 0, ...at.axes[1], 0, ...at.axes[2], 0, ...at.position, 1]
-  const floor = relativeSurfaceFrame(
-    poses.pose(levelId!) ?? identity,
-    buildingId ? (poses.pose(buildingId) ?? identity) : identity,
-  ).position[1]
-  const shadowWidth = 'width' in node ? node.width : 0.6
+  if (!ghost || !Preview) return null
   return (
     <>
-      <PlacementFloorProjection
-        centerX={at.position[0]}
-        centerZ={at.position[2]}
-        centerY={at.position[1]}
-        floorY={floor}
-        width={shadowWidth}
-        rotationY={Math.atan2(-at.axes[0][2], at.axes[0][0])}
-      />
-      {!(
-        moving &&
-        proposal.valid &&
-        definition?.placement &&
-        placementUsesRigidPreview(node, moving, definition.placement)
-      ) && (
-        <group
-          name="placement-preview"
-          position={at.position}
-          quaternion={new Quaternion().setFromRotationMatrix(new Matrix4().fromArray(matrix))}
-        >
+      <PlacementFloorProjection ref={ghostProjection} />
+      {!ghost.rigid && (
+        <group name="placement-preview" ref={ghostGroup}>
           <Suspense fallback={null}>
-            <Preview node={node} invalid={!proposal.valid} />
+            <Preview node={ghost.node} invalid={!ghost.valid} />
           </Suspense>
         </group>
       )}
