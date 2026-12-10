@@ -108,6 +108,7 @@ import {
   mechanismHudInteract,
   mechanismTargetIds,
   nativeOpeningIds,
+  watchFenceGates,
   watchScriptedDoors,
 } from './first-person/mechanism-targets'
 import {
@@ -1423,10 +1424,12 @@ function LiveWalkthroughSession({
     emitter.on('window:animation-completed', rebuildColliderWorld)
     // A door built from a script opens by its model's clip, which reports no animation end.
     const stopWatching = watchScriptedDoors(rebuildColliderWorld)
+    const stopWatchingGates = watchFenceGates(rebuildColliderWorld)
     return () => {
       emitter.off('door:animation-completed', rebuildColliderWorld)
       emitter.off('window:animation-completed', rebuildColliderWorld)
       stopWatching()
+      stopWatchingGates()
     }
   }, [isDroneMode, rebuildColliderWorld])
 

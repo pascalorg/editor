@@ -6,6 +6,7 @@ import type { NodeRenderDefinition } from '../definition-contributions'
 import { staticBatchable } from '../shared/node-batch/batchable'
 import { buildFenceFeatureFloorplan } from './floorplan'
 import { buildFenceFeatureGeometry } from './geometry'
+import { fenceGateMechanism } from './mechanism'
 
 function bakeFenceGateClip(id: string, object: Object3D): AnimationClip | null {
   const tracks: QuaternionKeyframeTrack[] = []
@@ -41,6 +42,7 @@ export const fenceGateRenderDefinition: NodeRenderDefinition<
     selectable: { hitVolume: 'bbox' as const },
     deletable: true,
     batchable: staticBatchable,
+    mechanism: fenceGateMechanism,
   },
   geometry: buildFenceFeatureGeometry,
   kind: 'fence-gate',

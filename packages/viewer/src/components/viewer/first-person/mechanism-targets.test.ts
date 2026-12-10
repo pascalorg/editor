@@ -14,6 +14,7 @@ import {
   mechanismHudInteract,
   mechanismTargetIds,
   nativeOpeningIds,
+  watchFenceGates,
   watchScriptedDoors,
 } from './mechanism-targets'
 
@@ -158,5 +159,49 @@ describe('walkthrough scripted doors', () => {
     }
     setControls(true, true)
     expect(rebuilds).toBe(2)
+  })
+})
+
+// A fence gate's swing is a live pose the collider does not follow; it ends by saving the gate's
+// angle. The world is rebuilt then, two frames on, once the gate's geometry follows the angle.
+describe('walkthrough fence gates', () => {
+  const frames: FrameRequestCallback[] = []
+  const host = globalThis as { window?: unknown }
+  const realWindow = host.window
+  const runFrames = () => {
+    while (frames.length > 0) frames.shift()!(0)
+  }
+
+  beforeEach(() => {
+    host.window = {
+      requestAnimationFrame: (callback: FrameRequestCallback) => frames.push(callback),
+      cancelAnimationFrame: (handle: number) => {
+        if (handle > 0) frames.splice(handle - 1, 1)
+      },
+    }
+  })
+  afterEach(() => {
+    frames.length = 0
+    host.window = realWindow
+  })
+
+  test("a rebuild is asked for when a gate's saved angle changes, and for nothing else", () => {
+    mount('fence-gate', 'gate_walk', { openAngle: 0 })
+    let rebuilds = 0
+    const stop = watchFenceGates(() => rebuilds++)
+
+    useScene.getState().updateNode('gate_walk' as AnyNodeId, { name: 'Front gate' } as never)
+    runFrames()
+    expect(rebuilds).toBe(0)
+
+    useScene.getState().updateNode('gate_walk' as AnyNodeId, { openAngle: 90 } as never)
+    expect(rebuilds).toBe(0)
+    runFrames()
+    expect(rebuilds).toBe(1)
+
+    stop()
+    useScene.getState().updateNode('gate_walk' as AnyNodeId, { openAngle: 0 } as never)
+    runFrames()
+    expect(rebuilds).toBe(1)
   })
 })
