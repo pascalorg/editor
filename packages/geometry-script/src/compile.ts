@@ -727,6 +727,15 @@ function flipWinding(source: THREE.BufferGeometry): THREE.BufferGeometry {
   return geometry
 }
 
+function disposeUnusedGeometries(root: THREE.Object3D, replaced: Set<THREE.BufferGeometry>) {
+  if (!replaced.size) return
+  root.traverse((object) => {
+    const mesh = object as THREE.Mesh
+    if (mesh.isMesh) replaced.delete(mesh.geometry)
+  })
+  for (const geometry of replaced) geometry.dispose()
+}
+
 /**
  * The viewer draws every material front side only (its WebGPU MRT workaround),
  * so a double-sided plane shows nothing from behind. The back face is baked into
@@ -744,23 +753,28 @@ function bakeBackFaces(root: THREE.Object3D) {
     if (mesh.material.side !== THREE.FrontSide)
       sided.push(mesh as THREE.Mesh<THREE.BufferGeometry, THREE.Material>)
   })
+  const replaced = new Set<THREE.BufferGeometry>()
   for (const mesh of sided) {
     const prev = mesh.geometry
     const back = flipWinding(prev)
     if (mesh.material.side === THREE.BackSide) {
       mesh.geometry = back
-      prev.dispose()
+      replaced.add(prev)
     } else {
-      const front = prev.toNonIndexed()
-      const merged = BufferGeometryUtils.mergeGeometries([front, back])
-      if (merged) {
-        mesh.geometry = merged
-        prev.dispose()
+      const front = prev.index ? prev.toNonIndexed() : prev
+      try {
+        const merged = BufferGeometryUtils.mergeGeometries([front, back])
+        if (merged) {
+          mesh.geometry = merged
+          replaced.add(prev)
+        }
+      } finally {
+        if (front !== prev) front.dispose()
+        back.dispose()
       }
-      front.dispose()
-      back.dispose()
     }
   }
+  disposeUnusedGeometries(root, replaced)
   for (const mesh of sided) mesh.material.side = THREE.FrontSide
 }
 
@@ -771,6 +785,7 @@ function bakeBackFaces(root: THREE.Object3D) {
  * normals differ) stay split and the exported shape is the same.
  */
 function weldVertices(root: THREE.Object3D) {
+  const replaced = new Set<THREE.BufferGeometry>()
   root.traverse((object) => {
     const mesh = object as THREE.Mesh
     if (mesh.isMesh && !isHelper(mesh) && !mesh.geometry.index) {
@@ -778,10 +793,11 @@ function weldVertices(root: THREE.Object3D) {
       const welded = BufferGeometryUtils.mergeVertices(prev)
       if (welded !== prev) {
         mesh.geometry = welded
-        prev.dispose()
+        replaced.add(prev)
       }
     }
   })
+  disposeUnusedGeometries(root, replaced)
 }
 
 function inAnimatedSubtree(
@@ -937,16 +953,7 @@ function mergeByPartAndMaterial(root: THREE.Object3D, animated: Set<THREE.Object
     combined.name = `${group.name || 'object'}_${material.name}`
     group.add(combined)
   }
-  if (removedGeometries.size > 0) {
-    const liveGeometries = new Set<THREE.BufferGeometry>()
-    root.traverse((object) => {
-      const mesh = object as THREE.Mesh
-      if (mesh.isMesh && mesh.geometry) liveGeometries.add(mesh.geometry)
-    })
-    for (const geometry of removedGeometries) {
-      if (!liveGeometries.has(geometry)) geometry.dispose()
-    }
-  }
+  disposeUnusedGeometries(root, removedGeometries)
 }
 
 const ANIMATION_LIMITS = { clips: 32, duration: 120, values: 200_000 }

@@ -930,6 +930,27 @@ test('level remount releases orphaned draws and restores sources before collecti
   expect(meshes.every((mesh) => !mesh.layers.isEnabled(SCENE_LAYER))).toBe(true)
 })
 
+test('detaching one material batch restores every source of its nodes before rejoining', () => {
+  const { root, meshes } = setup('item')
+  const trimMaterial = new MeshBasicMaterial({ color: '#770000' })
+  const trim = meshes.map((mesh) => {
+    const child = new Mesh(new BoxGeometry(), trimMaterial)
+    mesh.add(child)
+    return child
+  })
+  const sources = [...meshes, ...trim]
+  settle()
+  expect(batches(root)).toHaveLength(2)
+  expect(sources.every((mesh) => !mesh.layers.isEnabled(SCENE_LAYER))).toBe(true)
+  batches(root)[0]!.removeFromParent()
+  frame()
+  expect(sources.every((mesh) => mesh.layers.isEnabled(SCENE_LAYER))).toBe(true)
+  expect(batches(root).every((batch) => batch.instanceCount === 0)).toBe(true)
+  settle()
+  expect(batches(root).map((batch) => batch.instanceCount)).toEqual([meshes.length, trim.length])
+  expect(sources.every((mesh) => !mesh.layers.isEnabled(SCENE_LAYER))).toBe(true)
+})
+
 test('a rejected paint transaction rolls back the scene and releases every preview hold', () => {
   const { meshes } = setup()
   const targets = ['ceiling_0', 'ceiling_1', 'ceiling_2'].map((nodeId) => ({

@@ -27,12 +27,14 @@ import {
   Box3,
   BoxGeometry,
   Color,
+  DoubleSide,
   FrontSide,
   Group,
   type InstancedMesh,
   LoopOnce,
   Mesh,
   MeshStandardMaterial,
+  PlaneGeometry,
   Vector3,
 } from 'three'
 import { GLTFLoader } from 'three/examples/jsm/loaders/GLTFLoader.js'
@@ -129,6 +131,36 @@ export default function build() {
       })
       expect(behind).toBe(true)
     }
+  })
+
+  test('shared non-indexed geometry stays live through baking and welding', async () => {
+    const built = new Group()
+    const source = new PlaneGeometry(1, 2).toNonIndexed()
+    const meshes = [DoubleSide, FrontSide, FrontSide].map((side, i) => {
+      const mesh = new Mesh(source, new MeshStandardMaterial({ side, color: i + 1 }))
+      mesh.position.x = i
+      built.add(mesh)
+      return mesh
+    })
+    const ownersAtDisposal: number[] = []
+    source.addEventListener('dispose', () => {
+      ownersAtDisposal.push(meshes.filter((mesh) => mesh.geometry === source).length)
+    })
+    const { glb } = await finishBuild({
+      built,
+      mount: 'floor',
+      specs: [],
+      params: {},
+      code: '',
+      language: 'three',
+    })
+    expect(ownersAtDisposal).toEqual([0])
+    const gltf = await new GLTFLoader().parseAsync(glb, '')
+    const counts: number[] = []
+    gltf.scene.traverse((object) => {
+      if (object instanceof Mesh) counts.push(triangles(object))
+    })
+    expect(counts.sort()).toEqual([2, 2, 4])
   })
 
   test('a back-side plane becomes the flipped copy only', async () => {
