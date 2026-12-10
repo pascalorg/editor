@@ -28,6 +28,7 @@ export type SurfaceHost<N = AnyNode> = {
   opening?: {
     features: (node: N) => string[]
     coordinates?: (node: N, feature: string, point: Vec3) => Vec3
+    evaluate?: (node: N, feature: string, u: number, v: number) => Frame | null
     fields?: (node: N, feature?: string) => Partial<DoorNode | WindowNode>
     distance?: (node: N, point: Vec3) => number
     outside?: (node: N) => 1 | -1 | null

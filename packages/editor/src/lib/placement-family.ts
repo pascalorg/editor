@@ -38,7 +38,7 @@ import {
   withPortPlacementLinks,
   worldPoses,
 } from '@pascal-app/core'
-import { frame, transformPoint } from '@pascal-app/core/procedural-items'
+import { composeFrames, frame, transformPoint } from '@pascal-app/core/procedural-items'
 import useInteractionScope from '../store/use-interaction-scope'
 import { commitFreshPlacementSubtree } from './fresh-planar-placement'
 import {
@@ -64,6 +64,8 @@ export type PlacementInput = {
   side?: 'front' | 'back'
   moving?: boolean
   flipped?: boolean
+  /** Gesture-owned yaw turn (rad) applied on top of free-rotatable surface placements. */
+  turn?: number
   alignment?: { candidates: readonly AlignmentAnchor[]; magnetic: boolean }
   /** The pointed face of `host` offers no surface (a wall-mounted item's front or side). */
   unsupported?: boolean
@@ -74,6 +76,8 @@ export type PlacementProposal = {
   reason?: string
   guides?: AlignmentGuide[]
   bindingSnap?: PlanBindingSnapResult | null
+  /** Transient placement-time surface contact (e.g. a floor item snapped against a wall face) without storing a binding. */
+  contactSurface?: { target: string; feature: string; u: number; v: number }
 }
 const quantize = (value: number, step: number) =>
   step > 0 ? Math.round(value / step) * step : value
@@ -131,6 +135,21 @@ function refusedAtCursor(
   return { node: next, valid: false, reason }
 }
 
+/** A floor-standing node on a multi-surface kind (e.g. a catalog floor item) snaps against walls on the floor. */
+export function isFloorStandingSurfacePlacement(
+  node: AnyNode,
+  definition: PlacementDefinition,
+): boolean {
+  if (definition.family !== 'place-on-surface') return false
+  const floorPlaced = nodeRegistry.get(node.type)?.capabilities.floorPlaced
+  return (
+    Boolean(floorPlaced && (!floorPlaced.applies || floorPlaced.applies(node))) &&
+    definition.surface !== undefined &&
+    definition.surface(node) === undefined &&
+    definition.options.surfaces.includes('floor')
+  )
+}
+
 export function placeOnSurface(
   node: AnyNode,
   definition: PlacementDefinition,
@@ -139,6 +158,7 @@ export function placeOnSurface(
 ): PlacementProposal {
   if (definition.family !== 'place-on-surface') throw new Error('Wrong placement family')
   if (input.unsupported) return refusedAtCursor(node, input, nodes, placementMessages.surface())
+  const standsOnFloor = isFloorStandingSurfacePlacement(node, definition)
   const requiredSurface = definition.surface?.(node)
   if (
     requiredSurface &&
@@ -154,7 +174,11 @@ export function placeOnSurface(
     )
   if (
     !definition.options.surfaces.includes(placementSurface(input.host)) ||
-    (input.host && placementSurface(input.host) === 'floor' && !surfaceFeatures(input.host).length)
+    (input.host &&
+      placementSurface(input.host) === 'floor' &&
+      !surfaceFeatures(input.host).length) ||
+    (standsOnFloor &&
+      (placementSurface(input.host) === 'ceiling' || placementSurface(input.host) === 'roof'))
   ) {
     if (
       !definition.options.surfaces.includes(placementSurface(input.host)) &&
@@ -175,6 +199,7 @@ export function placeOnSurface(
     const point = relativeSurfaceFrame(frame(world), parent ?? frame([0, 0, 0])).position
     input = { ...input, host: undefined, feature: undefined, point: [point[0], 0, point[2]] }
   }
+  const wallSnap = Boolean(standsOnFloor && input.host && placementSurface(input.host) === 'wall')
   if (definition.options.parent === 'site' && definition.position && input.host) {
     const poses = worldPoses(nodes, { explicitParents: true })
     const host = poses.pose(input.host.id)
@@ -195,13 +220,20 @@ export function placeOnSurface(
   )
     return refusedAtCursor(node, input, nodes, placementMessages.roof())
   const previousBinding = 'surfaceBinding' in node ? node.surfaceBinding : undefined
+  const surfaceClass = (host: AnyNode | undefined) => {
+    const category = placementSurface(host)
+    return standsOnFloor && category === 'wall' ? 'floor' : category
+  }
   if (
     input.view === '2d' &&
     nodes[node.id] &&
-    (previousBinding
-      ? placementSurface(nodes[previousBinding.target])
-      : placementSurface(node.parentId ? nodes[node.parentId] : undefined)) !==
-      placementSurface(input.host)
+    surfaceClass(
+      previousBinding
+        ? nodes[previousBinding.target]
+        : node.parentId
+          ? nodes[node.parentId]
+          : undefined,
+    ) !== surfaceClass(input.host)
   )
     return refusedAtCursor(node, input, nodes, placementMessages.otherSurface())
   const step = input.alt ? 0 : input.gridStep
@@ -234,7 +266,8 @@ export function placeOnSurface(
     definition.options.parent === 'host' &&
     input.host &&
     'children' in input.host &&
-    placementSurface(input.host) !== 'floor'
+    placementSurface(input.host) !== 'floor' &&
+    !wallSnap
       ? input.host.id
       : input.parentId
   if (definition.options.parent !== 'host') {
@@ -259,12 +292,73 @@ export function placeOnSurface(
     next.containedIn = (
       definition.options.parent === 'host' ? input.parentId : parentId
     ) as typeof next.containedIn
-    if (definition.options.parent === 'host' && input.host && feature)
+    if (definition.options.parent === 'host' && input.host && feature && !wallSnap)
       next.hostedBy = { hostId: input.host.id, surfaceId: feature, cutMode: 'none' }
     else delete next.hostedBy
     delete next.partOf
   }
-  if (input.host && feature && surfaceFeatures(input.host, (id) => nodes[id]).includes(feature)) {
+  const turn = input.turn ?? 0
+  let contactSurface: PlacementProposal['contactSurface']
+  if (
+    wallSnap &&
+    input.host &&
+    feature &&
+    surfaceFeatures(input.host, (id) => nodes[id]).includes(feature)
+  ) {
+    // Wall contact for floor-standing items is a placement-time snap only: never bind to the wall.
+    delete next.surfaceBinding
+    if ('wallId' in next) delete (next as { wallId?: string }).wallId
+    if ('surfaceRotation' in next) delete (next as { surfaceRotation?: number }).surfaceRotation
+    const coordinates = surfaceCoordinates(input.host, feature, input.point, (id) => nodes[id])
+    let u = quantize(coordinates.u, step)
+    const footprint = nodeRegistry
+      .get(node.type)
+      ?.capabilities.floorPlaced?.footprint?.(node, { nodes })
+    if (!input.alt && input.view === '2d') {
+      const boundary = surfaceBoundary(input.host, feature, (id) => nodes[id]).map((point) =>
+        surfaceCoordinates(input.host!, feature!, point, (id) => nodes[id]),
+      )
+      if (boundary.length) {
+        const width = footprint?.dimensions[0] ?? 0
+        const minU = Math.min(...boundary.map((p) => p.u)) + width / 2
+        const maxU = Math.max(...boundary.map((p) => p.u)) - width / 2
+        if (minU > maxU) return { node: next, valid: false, reason: placementMessages.fit() }
+        u = Math.max(minU, Math.min(maxU, u))
+      }
+    }
+    const wallSnapOffset = (footprint?.dimensions[2] ?? 0) / 2
+    const poses = worldPoses(nodes, { explicitParents: true })
+    const hostPose = poses.pose(input.host.id)
+    const parentPose = parentId ? poses.pose(parentId) : null
+    const localAt = evaluateSurface(input.host, feature, u, 0, (id) => nodes[id])
+    const worldAt = hostPose ? composeFrames(hostPose, localAt) : localAt
+    const parentAt = relativeSurfaceFrame(worldAt, parentPose ?? frame([0, 0, 0]))
+    const normal = parentAt.axes[1]
+    const baseOffset = definition.offset?.(node, !!input.moving) ?? 0
+    next.position = [
+      parentAt.position[0] + normal[0] * wallSnapOffset,
+      baseOffset,
+      parentAt.position[2] + normal[2] * wallSnapOffset,
+    ]
+    if ('rotation' in node) {
+      const yaw = Math.atan2(normal[0], normal[2]) + turn
+      Object.assign(next, {
+        rotation: Array.isArray(node.rotation) ? [0, yaw, 0] : yaw,
+      })
+    }
+    const parentNode = parentId ? nodes[parentId] : undefined
+    if (
+      parentNode &&
+      placementSurface(parentNode) === 'floor' &&
+      !surfaceFeatures(parentNode).length
+    )
+      Object.assign(next, resolveSupportSlabPatch(next, nodes))
+    contactSurface = { target: input.host.id, feature, u, v: 0 }
+  } else if (
+    input.host &&
+    feature &&
+    surfaceFeatures(input.host, (id) => nodes[id]).includes(feature)
+  ) {
     let coordinates =
       lineCoordinates ?? surfaceCoordinates(input.host, feature, input.point, (id) => nodes[id])
     if (!lineCoordinates && placementSurface(input.host) === 'roof' && step > 0) {
@@ -337,6 +431,10 @@ export function placeOnSurface(
             ),
         })
     }
+    if (turn && !wallNormal)
+      Object.assign(next, {
+        surfaceRotation: (('surfaceRotation' in next ? next.surfaceRotation : 0) ?? 0) + turn,
+      })
     Object.assign(
       next,
       resolveNodeSurfacePose(
@@ -360,10 +458,19 @@ export function placeOnSurface(
       Object.assign(next, {
         rotation: [
           0,
-          original ? surfaceYaw(original) - (parent ? surfaceYaw(parent) : 0) : node.rotation[1],
+          (original ? surfaceYaw(original) - (parent ? surfaceYaw(parent) : 0) : node.rotation[1]) +
+            turn,
           0,
         ],
       })
+    } else if (
+      definition.options.pose === 'vertical' &&
+      !lineCoordinates &&
+      'rotation' in node &&
+      typeof node.rotation === 'number' &&
+      turn
+    ) {
+      Object.assign(next, { rotation: node.rotation + turn })
     }
   } else {
     delete next.surfaceBinding
@@ -402,6 +509,14 @@ export function placeOnSurface(
             node.rotation[2],
           ],
         })
+    }
+    if (turn && 'rotation' in next) {
+      if (Array.isArray(next.rotation))
+        Object.assign(next, {
+          rotation: [next.rotation[0], next.rotation[1] + turn, next.rotation[2]],
+        })
+      else if (typeof next.rotation === 'number')
+        Object.assign(next, { rotation: next.rotation + turn })
     }
     if (definition.options.parent === 'site' && definition.position) next.position[1] = 0
     if (definition.position) {
@@ -499,7 +614,7 @@ export function placeOnSurface(
   }
   let guides: AlignmentGuide[] = []
   let bindingSnap: PlanBindingSnapResult | null = null
-  if (!input.alt && input.host && next.surfaceBinding && !lineCoordinates) {
+  if (!input.alt && input.host && next.surfaceBinding && !lineCoordinates && !wallSnap) {
     const host = input.host
     const binding = next.surfaceBinding
     const candidates =
@@ -598,6 +713,7 @@ export function placeOnSurface(
   }
   if (
     !input.alt &&
+    !wallSnap &&
     (!next.surfaceBinding || placementSurface(input.host) === 'floor') &&
     definition.options.snapTo?.includes('axis')
   ) {
@@ -628,6 +744,7 @@ export function placeOnSurface(
     }
   }
   if (
+    !wallSnap &&
     definition.options.snapTo?.includes('axis') &&
     'position' in next &&
     parentId === input.parentId
@@ -656,7 +773,7 @@ export function placeOnSurface(
     if (!('surfaceBinding' in mated) || !mated.surfaceBinding) delete next.surfaceBinding
     Object.assign(next, mated)
   }
-  return { node: next, valid: true, guides, bindingSnap }
+  return { node: next, valid: true, guides, bindingSnap, contactSurface }
 }
 
 export function placeHostedOpening(
@@ -1055,7 +1172,7 @@ export function createPlacementFamilyGesture(args: {
           Object.entries(next).filter(
             ([key, value]) =>
               !['id', 'object', 'type', 'parentId'].includes(key) &&
-              JSON.stringify(value) !== JSON.stringify((args.node as Record<string, unknown>)[key]),
+              JSON.stringify(value) !== JSON.stringify((current as Record<string, unknown>)[key]),
           ),
         )
         const removals = [

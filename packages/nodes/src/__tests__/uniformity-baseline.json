@@ -435,7 +435,6 @@
     "editor/src/components/editor/floorplan-panel.tsx": 50,
     "editor/src/components/editor/follow-pascal.tsx": 2,
     "editor/src/components/editor/footprint-height-handle.tsx": 2,
-    "editor/src/components/editor/grid.tsx": 1,
     "editor/src/components/editor/group-actions.ts": 3,
     "editor/src/components/editor/group-transform-shared.ts": 5,
     "editor/src/components/editor/index.tsx": 2,

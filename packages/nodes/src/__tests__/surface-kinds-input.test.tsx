@@ -265,7 +265,10 @@ test('spawn placement remains one per level and undoes its replacement atomicall
 })
 
 test('wall items flip on R, ignore T and stage the host until commit', async () => {
-  useEditor.setState({ tool: 'item' })
+  useEditor.setState({
+    tool: 'item',
+    selectedItem: { ...itemDefinition.defaults().asset, attachTo: 'wall-side' },
+  })
   const renderer = await create(
     <>
       <Keyboard />

@@ -20,6 +20,7 @@ import {
 import { getRoofModuleFaces, getRoofShapeRatios } from '../schema/nodes/roof-segment-shape'
 import {
   getRoofSegmentWallFaces,
+  getRoofWallFaceFrame,
   type RoofWallFaceId,
   segmentPointToRoofWallFace,
 } from '../schema/nodes/roof-segment-walls'
@@ -202,6 +203,15 @@ export const roofSegmentSurfaceHost: SurfaceHost<Extract<AnyNode, { type: 'roof-
     coordinates: (node, feature, point) => {
       const { u, v, dist } = segmentPointToRoofWallFace(node, feature as RoofWallFaceId, point)
       return [u, v, dist]
+    },
+    evaluate: (node, feature, u, v) => {
+      const { origin, yaw } = getRoofWallFaceFrame(node, feature as RoofWallFaceId)
+      const tangent: [number, number, number] = [Math.cos(yaw), 0, -Math.sin(yaw)]
+      const normal: [number, number, number] = [Math.sin(yaw), 0, Math.cos(yaw)]
+      return {
+        position: [origin[0] + u * tangent[0], origin[1] + v, origin[2] + u * tangent[2]],
+        axes: [tangent, normal, [0, -1, 0]],
+      }
     },
     fields: (node, feature) => ({ roofSegmentId: node.id, roofFace: feature as RoofWallFaceId }),
     outside: () => 1,

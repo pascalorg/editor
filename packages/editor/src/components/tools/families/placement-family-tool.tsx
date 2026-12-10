@@ -33,7 +33,7 @@ import {
   worldPoses,
 } from '@pascal-app/core'
 import { transformPoint } from '@pascal-app/core/procedural-items'
-import { isTypingTarget, useViewer } from '@pascal-app/viewer'
+import { isTypingTarget, useViewer, useViewerEngine } from '@pascal-app/viewer'
 import {
   type ComponentType,
   lazy,
@@ -46,14 +46,17 @@ import {
 } from 'react'
 import { type Group, Matrix3, Matrix4, type Object3D, Quaternion, Ray, Vector3 } from 'three'
 import { markToolCancelConsumed } from '../../../hooks/use-keyboard'
+import { clearPlacementSurface } from '../../../lib/active-placement-surface'
 import { cameraFacingYaw } from '../../../lib/camera-facing'
-import { isFreeRotatable, nodeYaw, playRotationKeySFX, yawPatch } from '../../../lib/node-rotation'
+import { isFreeRotatable, nodeYaw, playRotationKeySFX } from '../../../lib/node-rotation'
 import {
   createPlacementFamilyGesture,
+  isFloorStandingSurfacePlacement,
   type PlacementInput,
   type PlacementProposal,
   placementUsesRigidPreview,
 } from '../../../lib/placement-family'
+import { syncPlacementGridSurface } from '../../../lib/placement-grid-surface'
 import type { RunningGesture } from '../../../lib/run-gesture'
 import { createMovementSfxTick } from '../../../lib/sfx/movement-tick'
 import { triggerSFX } from '../../../lib/sfx-bus'
@@ -64,6 +67,7 @@ import useInteractionScope, { useMovingNode } from '../../../store/use-interacti
 import useOpeningGuides from '../../../store/use-opening-guides'
 import usePlacementPreview from '../../../store/use-placement-preview'
 import { swallowNextClick } from '../../editor/node-arrow-handles'
+import { steppedRotation } from '../item/placement-math'
 import { DrawingFamilyMoveTool } from './drawing-family-move-tool'
 import { DrawingFamilyTool } from './drawing-family-tool'
 import { GeometryPreview } from './family-geometry-preview'
@@ -154,6 +158,7 @@ export default function PlacementFamilyTool() {
 }
 
 export function SurfacePlacementFamilyTool({ source }: { source?: AnyNode } = {}) {
+  const engine = useViewerEngine()
   const tool = useEditor((s) => s.tool)
   const activeMoving = useMovingNode()
   const moving = source ?? activeMoving
@@ -202,10 +207,7 @@ export function SurfacePlacementFamilyTool({ source }: { source?: AnyNode } = {}
     const roofPlacement =
       roofOpening ||
       (family.family === 'place-on-surface' && family.options.surfaces.includes('roof'))
-    const releaseWallEvents =
-      family.family === 'hosted-opening' || family.options.surfaces.includes('wall')
-        ? holdHiddenWallPointerEvents()
-        : () => {}
+    let releaseWallEvents = () => {}
     if (moving) {
       const scope = useInteractionScope.getState()
       if (!scope.adoptSubtree(moving.id) && moving.metadata?.isNew) {
@@ -216,6 +218,8 @@ export function SurfacePlacementFamilyTool({ source }: { source?: AnyNode } = {}
         }
       }
     }
+    const restoreRaycasts: Array<() => void> = []
+    let stopSnapUpdates = () => {}
     let handledRelease = false
     let inputEpoch = 0
     let disposed = false
@@ -289,8 +293,11 @@ export function SurfacePlacementFamilyTool({ source }: { source?: AnyNode } = {}
       return point.map((value, index) => value - grabOffset![index]!) as [number, number, number]
     }
     let flipped = false
+    let turn = 0
     let candidateRecord: Readonly<Record<string, AnyNode>> | null = null
     let planarCandidates: AnyNode[] = []
+    let wallCandidateRecord: Readonly<Record<string, AnyNode>> | null = null
+    let planarWallCandidates: AnyNode[] = []
     let alignmentRecord: Readonly<Record<string, AnyNode>> | null = null
     let alignmentCandidates: AlignmentAnchor[] = []
     let shown: Ghost | null = null
@@ -321,6 +328,7 @@ export function SurfacePlacementFamilyTool({ source }: { source?: AnyNode } = {}
           rotationY: Math.atan2(-at.axes[0][2], at.axes[0][0]),
         }
         applyGhostPose(ghostPose.current, ghostGroup.current, ghostProjection.current)
+        syncPlacementGridSurface(next.node, nodes, poses, next.contactSurface)
         const rigid = !!moving && next.valid && placementUsesRigidPreview(next.node, moving, family)
         const shape = previewShape(next.node)
         if (shown?.shape !== shape || shown.valid !== next.valid || shown.rigid !== rigid) {
@@ -329,6 +337,7 @@ export function SurfacePlacementFamilyTool({ source }: { source?: AnyNode } = {}
         }
       } else {
         ghostPose.current = null
+        syncPlacementGridSurface(null, nodes)
         shown = null
         setGhost(null)
       }
@@ -373,14 +382,27 @@ export function SurfacePlacementFamilyTool({ source }: { source?: AnyNode } = {}
       pending = input
     }
     let pending: PlacementInput | null = null
+    let pendingGrid: { event: GridEvent; fromPlan: boolean; native: object; epoch: number } | null =
+      null
     let pointerDispatch = false
     const pointerArrives = () => {
       pointerDispatch = true
+      pendingGrid = null
       // A listener that stops the event short of the window still gets its proposal shown.
       setTimeout(() => pointerDispatch && pointerLeaves())
     }
     const pointerLeaves = () => {
       pointerDispatch = false
+      const deferred = pendingGrid
+      pendingGrid = null
+      if (
+        deferred &&
+        deferred.epoch === inputEpoch &&
+        !disposed &&
+        !committed &&
+        !hostEvents.has(deferred.native)
+      )
+        applyGrid(deferred.event, deferred.fromPlan)
       flush()
     }
     const flush = () => {
@@ -403,6 +425,7 @@ export function SurfacePlacementFamilyTool({ source }: { source?: AnyNode } = {}
         ...input,
         side: flipped ? (input.side === 'back' ? 'front' : 'back') : input.side,
         flipped,
+        turn,
         ...(family.family === 'place-on-surface' &&
         flipped &&
         (input.feature === 'a' || input.feature === 'b')
@@ -438,6 +461,10 @@ export function SurfacePlacementFamilyTool({ source }: { source?: AnyNode } = {}
       // A native grid listener and the mesh hit share one pointer event. The hit wins
       // in either dispatch order, without placing a temporary draft on the floor.
       const epoch = inputEpoch
+      if (pointerDispatch) {
+        pendingGrid = { event, fromPlan, native, epoch }
+        return
+      }
       queueMicrotask(() => {
         if (epoch === inputEpoch && !disposed && !committed && !hostEvents.has(native))
           applyGrid(event, fromPlan)
@@ -461,22 +488,30 @@ export function SurfacePlacementFamilyTool({ source }: { source?: AnyNode } = {}
         view: plan ? '2d' : '3d',
       }
       const binding = 'surfaceBinding' in node ? node.surfaceBinding : undefined
+      const standsOnFloor = isFloorStandingSurfacePlacement(node, family)
+      const currentSurface =
+        moving && plan && (binding || node.parentId)
+          ? placementSurface(binding ? nodes[binding.target] : nodes[node.parentId!])
+          : null
       const constrainedSurface =
         family.surface?.(node) ??
-        (moving && plan && (binding || node.parentId)
-          ? placementSurface(binding ? nodes[binding.target] : nodes[node.parentId!])
-          : null)
+        (standsOnFloor && currentSurface === 'wall' ? 'floor' : currentSurface)
       let host = event.surfaceHit ? nodes[event.surfaceHit.hostId] : undefined
       // A wall-mounted item hangs inside its wall's subtree, so the canvas surface query names
       // the wall for the item's own faces. The item owns them: its top takes the hit as a mesh
       // hit would, and its other faces refuse rather than reach the wall behind.
-      const mounted =
+      const rawMounted =
         host && !plan && event.surfaceObject && family.family === 'place-on-surface'
           ? mountedOwner(host, event.surfaceObject, nodes)
           : undefined
+      const mounted = rawMounted?.id === node.id ? undefined : rawMounted
       // Canvas listeners can finish before mesh dispatch. Claim the semantic host through
       // the same path now, so a later grid/ancestor hit cannot replace this proposal.
-      const hitHost = mounted ?? (!plan && family.family === 'hosted-opening' ? host : undefined)
+      const hitHost =
+        mounted ??
+        (!plan && (family.family === 'hosted-opening' || (host && event.surfaceNormal))
+          ? host
+          : undefined)
       if (hitHost) {
         const frame = event.localFrameId ? poses.pose(event.localFrameId) : null
         const direction = (v: readonly number[]) =>
@@ -501,18 +536,76 @@ export function SurfacePlacementFamilyTool({ source }: { source?: AnyNode } = {}
           } as unknown as NodeEvent,
           event.surfaceNormal ? direction(event.surfaceNormal) : undefined,
         )
-        if (!claimed && mounted)
+        if (claimed) return
+        if (mounted) {
           update({
             ...input,
             host: mounted,
             point: pointIn(point, poses.pose(mounted.id)),
             unsupported: true,
           })
-        return
+          return
+        }
+        if (family.family === 'hosted-opening') return
+        // A surface face refused by `claim` (e.g. a wall top edge or ceiling for a floor item)
+        // must not fall through and bind to that same host without a normal check.
+        host = undefined
       }
+      const wallSnapBand = (wallHost: AnyNode) => {
+        const halfWall =
+          ('thickness' in wallHost && typeof wallHost.thickness === 'number'
+            ? wallHost.thickness
+            : 0.2) / 2
+        const footprint = nodeRegistry
+          .get(node.type)
+          ?.capabilities.floorPlaced?.footprint?.(node, { nodes })
+        return halfWall + (footprint?.dimensions[2] ?? 0) / 2 + 0.15
+      }
+      if (
+        plan &&
+        standsOnFloor &&
+        host &&
+        placementSurface(host) === 'wall' &&
+        (input.alt ||
+          openingHostPlanDistance(host, pointIn(point, poses.pose(host.id))) > wallSnapBand(host))
+      )
+        host = undefined
       if (plan && !host && constrainedSurface && constrainedSurface !== 'floor')
         host = binding ? nodes[binding.target] : node.parentId ? nodes[node.parentId] : undefined
-      if (plan && roofPlacement && (!constrainedSurface || constrainedSurface === 'roof')) {
+      if (
+        plan &&
+        standsOnFloor &&
+        !host &&
+        !input.alt &&
+        (!constrainedSurface || constrainedSurface === 'floor')
+      ) {
+        if (wallCandidateRecord !== nodes) {
+          wallCandidateRecord = nodes
+          planarWallCandidates = useScene.document
+            .byParent(levelId)
+            .filter(
+              (candidate) =>
+                placementSurface(candidate) === 'wall' &&
+                openingHostFeatures(candidate).includes('a'),
+            )
+        }
+        let wallDistance = Infinity
+        for (const candidate of planarWallCandidates) {
+          if (candidate.id === node.id) continue
+          const candidatePoint = pointIn(point, poses.pose(candidate.id))
+          const segmentDistance = openingHostPlanDistance(candidate, candidatePoint)
+          if (segmentDistance < Math.min(wallDistance, wallSnapBand(candidate))) {
+            host = candidate
+            wallDistance = segmentDistance
+          }
+        }
+      }
+      if (
+        plan &&
+        roofPlacement &&
+        !standsOnFloor &&
+        (!constrainedSurface || constrainedSurface === 'roof')
+      ) {
         if (candidateRecord !== nodes) {
           candidateRecord = nodes
           planarCandidates = useScene.document
@@ -537,7 +630,10 @@ export function SurfacePlacementFamilyTool({ source }: { source?: AnyNode } = {}
       if (
         (!host ||
           (plan &&
-            (family.family === 'hosted-opening' || (!binding && constrainedSurface !== 'item')))) &&
+            (family.family === 'hosted-opening' ||
+              (!binding &&
+                constrainedSurface !== 'item' &&
+                !(standsOnFloor && placementSurface(host) === 'wall'))))) &&
         !(plan && roofPlacement)
       ) {
         // Indexed parent candidates, captured from the active level, never a whole-document scan.
@@ -593,7 +689,12 @@ export function SurfacePlacementFamilyTool({ source }: { source?: AnyNode } = {}
           }
         }
       }
-      if (host && constrainedSurface && placementSurface(host) !== constrainedSurface)
+      if (
+        host &&
+        constrainedSurface &&
+        placementSurface(host) !== constrainedSurface &&
+        !(standsOnFloor && constrainedSurface === 'floor' && placementSurface(host) === 'wall')
+      )
         host = undefined
       if (
         host &&
@@ -661,6 +762,7 @@ export function SurfacePlacementFamilyTool({ source }: { source?: AnyNode } = {}
             grabOffset = event.position.map(
               (value, axis) => value - initialPose.position[axis]!,
             ) as [number, number, number]
+          event.stopPropagation()
           return false
         }
       const eventIdentity = event.nativeEvent?.nativeEvent ?? event.nativeEvent
@@ -692,6 +794,8 @@ export function SurfacePlacementFamilyTool({ source }: { source?: AnyNode } = {}
       if (
         family.family === 'place-on-surface' &&
         (!family.options.surfaces.includes(placementSurface(host)) ||
+          (isFloorStandingSurfacePlacement(node, family) &&
+            (placementSurface(host) === 'ceiling' || placementSurface(host) === 'roof')) ||
           (placementSurface(host) === 'item' &&
             (!canHostOnTop(host) || !canHostSurfaceChild(host, node.type, node.id))))
       )
@@ -930,26 +1034,15 @@ export function SurfacePlacementFamilyTool({ source }: { source?: AnyNode } = {}
             if (!isFreeRotatable(current)) return
             const yaw = nodeYaw(current)
             if (yaw === null) return
+            const step = Math.PI / 4
             const direction = rotKey === 'r' ? 1 : -1
-            const angle = ((Math.round(yaw / (Math.PI / 4)) + direction) * Math.PI) / 4
-            node = {
-              ...node,
-              ...('surfaceBinding' in current &&
-              current.surfaceBinding?.pose === 'normal' &&
-              (!moving || ('surfaceBinding' in node && !!node.surfaceBinding))
-                ? { surfaceRotation: angle }
-                : yawPatch(node, (nodeYaw(node) ?? 0) + angle - yaw, null)),
-            } as AnyNode
+            // Wall contact supplies its own heading; free placements keep the keyboard's
+            // rounded steps. Only this gesture delta changes, never the original node.
+            turn += controller.proposal()?.contactSurface
+              ? direction * step
+              : steppedRotation(yaw, direction) - yaw
           }
           playRotationKeySFX()
-          running?.cancel()
-          running = null
-          controller = createPlacementFamilyGesture({
-            node,
-            definition: family,
-            moving: !!moving,
-            onPreview: preview,
-          })
           if (last) update(last)
         }
       }
@@ -993,14 +1086,6 @@ export function SurfacePlacementFamilyTool({ source }: { source?: AnyNode } = {}
       if (event.key === 'Alt' && last && !isTypingTarget(event.target))
         update({ ...last, alt: false })
     }
-    const stopSnapUpdates = useEditor.subscribe((state, previous) => {
-      if (
-        last &&
-        (state.snappingModeByContext !== previous.snappingModeByContext ||
-          state.gridSnapStep !== previous.gridSnapStep)
-      )
-        update({ ...last, gridStep: isGridSnapActive() ? state.gridSnapStep : 0 })
-    })
     const press = (event: PointerEvent) => {
       if (event.button === 2)
         rightPress = { x: event.clientX, y: event.clientY, time: performance.now() }
@@ -1014,6 +1099,8 @@ export function SurfacePlacementFamilyTool({ source }: { source?: AnyNode } = {}
       running?.cancel()
       running = null
       last = null
+      flipped = false
+      turn = 0
       preview(null)
       if (moving || !hadDraft) finish()
     }
@@ -1049,8 +1136,12 @@ export function SurfacePlacementFamilyTool({ source }: { source?: AnyNode } = {}
     }
     const cleanup = (clearPreview = true) => {
       disposed = true
+      pendingGrid = null
+      while (restoreRaycasts.length) restoreRaycasts.pop()!()
       stopSnapUpdates()
+      stopSnapUpdates = () => {}
       releaseWallEvents()
+      releaseWallEvents = () => {}
       emitter.off('grid:move', grid)
       emitter.off('grid:click', gridClick)
       emitter.off('node:move', hit)
@@ -1069,11 +1160,44 @@ export function SurfacePlacementFamilyTool({ source }: { source?: AnyNode } = {}
       try {
         running?.cancel()
       } finally {
+        clearPlacementSurface()
         if (clearPreview) preview(null)
       }
     }
     try {
+      releaseWallEvents =
+        family.family === 'hosted-opening' || family.options.surfaces.includes('wall')
+          ? holdHiddenWallPointerEvents()
+          : () => {}
+      if (moving) {
+        if (engine) restoreRaycasts.push(engine.compiler.suppressPicking(moving.id))
+        const suppressed = new WeakSet<Object3D>()
+        const suppressTree = (object: Object3D) => {
+          if (object.userData.compilerStandIn || suppressed.has(object)) return
+          suppressed.add(object)
+          const original = object.raycast
+          object.raycast = () => {}
+          const onChildAdded = (event: { child: Object3D }) => suppressTree(event.child)
+          object.addEventListener('childadded', onChildAdded)
+          restoreRaycasts.push(() => {
+            object.raycast = original
+            object.removeEventListener('childadded', onChildAdded)
+          })
+          for (const child of object.children) suppressTree(child)
+        }
+        const rootObject = sceneRegistry.nodes.get(moving.id)
+        if (rootObject) suppressTree(rootObject)
+      }
+      stopSnapUpdates = useEditor.subscribe((state, previous) => {
+        if (
+          last &&
+          (state.snappingModeByContext !== previous.snappingModeByContext ||
+            state.gridSnapStep !== previous.gridSnapStep)
+        )
+          update({ ...last, gridStep: isGridSnapActive() ? state.gridSnapStep : 0 })
+      })
       preview(null)
+      if (moving) syncPlacementGridSurface(node, useScene.getState().nodes)
       window.addEventListener('keydown', key)
       window.addEventListener('keyup', keyUp)
       window.addEventListener('pointerdown', press)

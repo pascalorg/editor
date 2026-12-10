@@ -168,7 +168,7 @@ export function useGridEvents(gridY: number) {
       const scope = useInteractionScope.getState().scope
       const surfaceDraft = registeredDraftingConfig(scope)?.surfaceQuery === true
       const workingSurface = getPlacementSurface()
-      if (surfaceDraft && workingSurface) {
+      if (surfaceDraft && workingSurface?.projection === 'fixed-plane') {
         const plane = new Plane().setFromNormalAndCoplanarPoint(
           workingSurface.normal,
           workingSurface.point,
