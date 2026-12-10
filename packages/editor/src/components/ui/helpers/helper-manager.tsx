@@ -1,5 +1,7 @@
 'use client'
 
+import {PlacementFamilyHelper} from './placement-family-helper'
+
 import {
   type AnyNode,
   type AnyNodeId,
@@ -779,6 +781,9 @@ export function HelperManager({
       />
     )
   }
+
+  const placementDefinition = nodeRegistry.get(movingNode?.type ?? tool ?? '')
+  if (placementDefinition?.placement) return <PlacementFamilyHelper definition={placementDefinition} moving={!!movingNode}/>
 
   if (
     movingNode &&

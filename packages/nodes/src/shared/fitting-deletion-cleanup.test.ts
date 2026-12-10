@@ -5,8 +5,10 @@ import {
   nodeRegistry,
   PipeFittingNode,
   registerNode,
+  setPortLink,
   useScene,
 } from '@pascal-app/core'
+import { linkedPortFixture } from '../__tests__/linked-ports'
 import { ductFittingDefinition } from '../duct-fitting/definition'
 import { getDuctFittingPorts } from '../duct-fitting/ports'
 import { ductSegmentDefinition } from '../duct-segment/definition'
@@ -63,7 +65,11 @@ function seedDuctFitting(fitting: DuctFittingNode) {
   const nodes = Object.fromEntries(
     [fitting, ...Object.values(runs)].map((node) => [node.id, node as AnyNode]),
   )
-  useScene.setState({ nodes, rootNodeIds: Object.keys(nodes), readOnly: false } as never)
+  useScene.setState({
+    nodes: linkedPortFixture(nodes),
+    rootNodeIds: Object.keys(nodes),
+    readOnly: false,
+  } as never)
   return runs
 }
 
@@ -89,7 +95,11 @@ function seedPipeFitting(fitting: PipeFittingNode) {
   const nodes = Object.fromEntries(
     [fitting, ...Object.values(runs)].map((node) => [node.id, node as AnyNode]),
   )
-  useScene.setState({ nodes, rootNodeIds: Object.keys(nodes), readOnly: false } as never)
+  useScene.setState({
+    nodes: linkedPortFixture(nodes),
+    rootNodeIds: Object.keys(nodes),
+    readOnly: false,
+  } as never)
   return runs
 }
 
@@ -292,6 +302,27 @@ describe('fitting cleanup when a connected run is deleted', () => {
         },
       }))
 
+      const state = useScene.getState()
+      const linked = {
+        ...state.nodes,
+        [fitting.id]: {
+          ...state.nodes[fitting.id],
+          links: (state.nodes[fitting.id] as PipeFittingNode).links.filter(
+            (l) => l.target !== runs.inlet!.id,
+          ),
+        } as AnyNode,
+        [runs.inlet!.id]: { ...state.nodes[runs.inlet!.id], links: [] } as AnyNode,
+      }
+      for (const update of setPortLink(
+        (id) => linked[id]!,
+        fitting.id,
+        'inlet',
+        runs.inlet!.id,
+        'end',
+        'linked',
+      ))
+        linked[update.id] = { ...linked[update.id], ...update.data } as AnyNode
+      useScene.setState({ nodes: linked } as never)
       useScene.getState().deleteNode(runs.branch!.id)
 
       expect(useScene.getState().nodes[fitting.id]).toBeUndefined()

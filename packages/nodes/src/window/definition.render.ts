@@ -55,6 +55,7 @@ export const windowRenderDefinition: NodeRenderDefinition<typeof WindowNode> & {
       return rest
     },
     capabilities: {
+      movable: { axes: ['x'], gridSnap: true },
       reveal: { phase: 'openings', style: 'cut' },
       exterior: openingSeenFromOutside,
       revealOnEdit: ['position', 'width', 'height', 'openingShape', 'windowType'],

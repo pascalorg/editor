@@ -6,6 +6,7 @@ import {
   type PipeFittingNode,
   PipeSegmentNode,
   usePascalI18n,
+  withPortPlacementLinks,
 } from '@pascal-app/core'
 import {
   EDITOR_LAYER,
@@ -431,7 +432,7 @@ const PipeSegmentTool = () => {
     }
     if (!previewOnly) {
       if (!sceneApi.applyChanges) throw new Error('Registry SceneApi must support atomic changes')
-      sceneApi.applyChanges(changes)
+      sceneApi.applyChanges(withPortPlacementLinks(sceneApi.nodes(), changes))
       pendingPromotionRef.current = null
       // A riser out of a fixed collar reaches the target; staying vertical would aim the
       // next section at the riser's own top.

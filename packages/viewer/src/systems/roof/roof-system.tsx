@@ -4,6 +4,7 @@ import {
   getEffectiveNode,
   getRoofPlanBounds,
   isIndependentRoofSegment,
+  type LiveTransform,
   nodeGeometryChanged,
   nodeRegistry,
   type RoofNode,
@@ -12,7 +13,9 @@ import {
   roofPlanBoundsOverlap,
   sceneRegistry,
   useLiveNodeOverrides,
+  useLiveTransforms,
   useScene,
+  withHostLocalTransform,
 } from '@pascal-app/core'
 import { useFrame } from '@react-three/fiber'
 import { useEffect, useRef } from 'react'
@@ -206,6 +209,13 @@ export const RoofSystem = ({ geometryAdapter }: { geometryAdapter?: RoofGeometry
   // set from the render pass that received the override-publishing
   // `markDirty` call. Mirrors WallSystem / DoorSystem.
   useLiveNodeOverrides((s) => s.overrides)
+  useEffect(
+    () =>
+      useLiveTransforms.subscribe((state, previous) =>
+        queueRoofLiveTransforms(state.transforms, previous.transforms),
+      ),
+    [],
+  )
 
   // "Framing" opens the decks' structure band (`roofFramingDepth`): every segment, and so every
   // roof shell, rebuilds when it flips.
@@ -523,10 +533,42 @@ function updateMergedRoofGeometry(
   setGeometryFailure(node.id, null)
 }
 
-function effectiveRoofNodes(nodes: Record<string, AnyNode>) {
+/**
+ * The roof nodes as a live gesture shows them: override fields, and host-local
+ * transforms (a segment's rotate or move handle), so the merged shell turns
+ * with the segment instead of staying frozen under its accessories.
+ */
+export function effectiveRoofNodes(nodes: Record<string, AnyNode>) {
   const overrides = useLiveNodeOverrides.getState().overrides
-  if (!overrides.size) return nodes
+  const transforms = useLiveTransforms.getState().transforms
+  if (!overrides.size && !transforms.size) return nodes
   const effective = { ...nodes }
   for (const id of overrides.keys()) if (nodes[id]) effective[id] = getEffectiveNode(nodes[id]!)
+  for (const [id, transform] of transforms)
+    if (effective[id] && transform.hostLocal)
+      effective[id] = withHostLocalTransform(effective[id]!, transform)
   return effective
+}
+
+/**
+ * Queue the shells whose segments a host-local transform moved, published or
+ * cleared (a cancel must restore the shell too). The transient channel writes
+ * no dirty marks, so the merge queue is fed here.
+ */
+export function queueRoofLiveTransforms(
+  next: ReadonlyMap<string, LiveTransform>,
+  previous: ReadonlyMap<string, LiveTransform>,
+) {
+  if (next === previous) return
+  const nodes = useScene.document.view().nodes
+  for (const id of new Set([...next.keys(), ...previous.keys()])) {
+    const now = next.get(id)
+    const before = previous.get(id)
+    if (now === before || !(now?.hostLocal || before?.hostLocal)) continue
+    const segment = nodes[id as AnyNodeId]
+    if (segment?.type !== 'roof-segment' || !segment.parentId) continue
+    queueSiblingRoofUpdates(segment.parentId as AnyNodeId, nodes, segment.id as AnyNodeId)
+    if (isIndependentRoofSegment(getEffectiveNode(segment)))
+      pendingIndependentSegments.add(segment.id)
+  }
 }

@@ -2,7 +2,7 @@ import {
   type AnyNode,
   type AnyNodeId,
   findLevelAncestorId,
-  type HandleDescriptor,
+  type CanonicalHandleDescriptor as HandleDescriptor,
   type RoofSegmentNode,
   type SceneApi,
   type WallNode,
@@ -162,7 +162,7 @@ function highEdgeHeightPatch(
 
 function highEdgeHeightHandle(): HandleDescriptor<LeanToExtensionNode> {
   return {
-    kind: 'linear-resize',
+    kind: 'extent',
     axis: 'y',
     anchor: 'min',
     shape: 'tracker',
@@ -202,7 +202,7 @@ function pitchPatch(
 
 function pitchHandle(): HandleDescriptor<LeanToExtensionNode> {
   return {
-    kind: 'linear-resize',
+    kind: 'extent',
     axis: 'y',
     anchor: 'min',
     min: (node) => resolveLeanToLayout({ ...node, pitch: MAX_PITCH }).lowEdgeHeight,
@@ -274,7 +274,7 @@ function spanPatch(
 function spanHandle(side: 'left' | 'right'): HandleDescriptor<LeanToExtensionNode> {
   const sign = side === 'right' ? 1 : -1
   return {
-    kind: 'linear-resize',
+    kind: 'extent',
     axis: 'x',
     anchor: side === 'right' ? 'min' : 'max',
     min: 0.5,
@@ -337,7 +337,7 @@ function circularRadiusPatch(
 function circularRadiusHandle(side: 'left' | 'right'): HandleDescriptor<LeanToExtensionNode> {
   const sign = side === 'right' ? 1 : -1
   return {
-    kind: 'linear-resize',
+    kind: 'extent',
     axis: 'x',
     anchor: side === 'right' ? 'min' : 'max',
     min: 0.25,
@@ -382,7 +382,7 @@ function circularRadiusHandle(side: 'left' | 'right'): HandleDescriptor<LeanToEx
 
 function freestandingRotationHandle(): HandleDescriptor<LeanToExtensionNode> {
   return {
-    kind: 'arc-resize',
+    kind: 'angle',
     axis: 'angular',
     shape: 'rotate',
     apply: (node, delta) => ({
@@ -411,7 +411,7 @@ const leanToExtensionHandles: HandleDescriptor<LeanToExtensionNode>[] = [
   freestandingRotationHandle(),
 ]
 leanToExtensionHandles.push({
-  kind: 'linear-resize',
+  kind: 'extent',
   axis: 'z',
   anchor: 'min',
   min: 0.5,

@@ -3,6 +3,7 @@ import type { AnyNodeDefinition, NodeDefinition } from '@pascal-app/core'
 type NodeSchema = AnyNodeDefinition['schema']
 
 type EditField =
+  | 'placement'
   | 'facingIndicator'
   | 'drafting'
   | 'connectedMove'
@@ -17,6 +18,7 @@ type EditField =
   | 'affordanceHints'
   | 'toolOptions'
   | 'snapProfile'
+  | 'drawingSnap'
   | 'snapDraftDirectional'
   | 'preview'
   | 'keyboardActions'

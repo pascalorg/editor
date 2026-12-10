@@ -7,6 +7,7 @@ import {
   collectionIdsOf,
   collectSubtree,
   createSceneApi,
+  type DocumentTx,
   type DuplicableConfig,
   getEffectiveNode,
   getSceneHistoryPauseDepth,
@@ -301,6 +302,7 @@ export function commitFreshPlacementSubtree(
   rootId: AnyNodeId,
   rootPatch: Partial<AnyNode>,
   onReject?: (reason: SurfaceRejectReason) => void,
+  transaction?: DocumentTx,
 ): AnyNodeId | null {
   const scene = useScene.getState()
   const subtree = collectSubtree(scene.nodes, rootId)
@@ -308,7 +310,9 @@ export function commitFreshPlacementSubtree(
 
   const root = cleanPlacementMetadata({ ...subtree.root, ...rootPatch } as AnyNode)
   const surfaceId =
-    root.parentId === subtree.root.parentId ? surfaceAttachmentId(subtree.root) : null
+    !('surfaceBinding' in root && root.surfaceBinding) && root.parentId === subtree.root.parentId
+      ? surfaceAttachmentId(subtree.root)
+      : null
   const rejection = namedSurfaceRejection(root, surfaceId)
   if (rejection) {
     onReject?.(rejection)
@@ -328,7 +332,18 @@ export function commitFreshPlacementSubtree(
     { rootId, parentId, position: 'position' in root ? root.position : undefined },
     (id) => scene.nodes[id],
   )
-  cloned.nodes = cloned.nodes.map((node) => remapNodeReferences(node, cloned.idMap))
+  cloned.nodes = cloned.nodes.map((node) =>
+    remapNodeReferences(
+      node.id === cloned.rootId && 'surfaceBinding' in rootPatch && rootPatch.surfaceBinding
+        ? ({
+            ...node,
+            surfaceBinding: rootPatch.surfaceBinding,
+            surfaceRotation: rootPatch.surfaceRotation,
+          } as AnyNode)
+        : node,
+      cloned.idMap,
+    ),
+  )
   // The drafts' memberships, read before they are deleted.
   const create = copyCreateOps(cloned, parentId)
   const updates = surfaceAttachmentUpdates(rootId, null, null)
@@ -352,7 +367,9 @@ export function commitFreshPlacementSubtree(
     scope.ownedSubtree?.creation.rootId === rootId || scope.pendingSubtree?.rootId === rootId
   const temporal = useScene.temporal.getState()
   const wasTracking = temporal.isTracking
-  if (!factoryCreated && descendants.length === 0 && surfaceId === null) {
+  if (transaction) {
+    transaction.applyNodeChanges(seated)
+  } else if (!factoryCreated && descendants.length === 0 && surfaceId === null) {
     // Preserve the established root-only lifecycle for placements outside the subtree factory.
     runSceneHistoryDraftWrite(() => {
       updateSurfaceNode(rootId, {}, null)
@@ -381,7 +398,9 @@ export function commitFreshPlacementSubtree(
       }
     })
   }
-  useInteractionScope.getState().finishSubtree(rootId)
-  if (usePlacementPreview.getState().node?.id === rootId) usePlacementPreview.getState().clear()
+  if (!transaction) {
+    useInteractionScope.getState().finishSubtree(rootId)
+    if (usePlacementPreview.getState().node?.id === rootId) usePlacementPreview.getState().clear()
+  }
   return cloned.rootId
 }

@@ -49,6 +49,7 @@ export function usePlacementNotice(
   nodeId: string | null | undefined,
   preview = false,
 ): PlacementNotice | null {
+  const reason = usePlacementPreview((state) => state.reason)
   const draft = usePlacementPreview(
     useShallow((state) =>
       preview
@@ -59,11 +60,12 @@ export function usePlacementNotice(
   const nodes = useScene((state) => (nodeId || draft?.node ? state.nodes : null))
   const live = useLiveTransforms((state) => (nodeId ? state.get(nodeId) : undefined))
   return useMemo(() => {
+    if (reason) return { line: reason }
     if (!nodes) return null
     if (nodeId) return placementNoticeOf(nodes, nodeId, live)
     if (!draft?.node) return null
     return previewPlacementNoticeOf(nodes, draft)
-  }, [nodes, live, nodeId, draft])
+  }, [nodes, live, nodeId, draft, reason])
 }
 
 /** The node a construction tool is placing: its transient draft. */

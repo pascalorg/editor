@@ -27,8 +27,8 @@ const WindowPreview = ({
 }) => {
   const mesh = useMemo(() => {
     const m = buildWindowPreviewMesh(node)
-    // The placement parent already applies the body offset; keep host context for depth.
-    m.position.z = node.position[2]
+    // The family preview group already supplies the opening's complete host frame.
+    m.position.z = 0
     m.layers.set(EDITOR_LAYER)
     return m
   }, [node])

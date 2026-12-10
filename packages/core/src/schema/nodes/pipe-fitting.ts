@@ -1,6 +1,7 @@
 import dedent from 'dedent'
 import { z } from 'zod'
 import { BaseNode, nodeType, objectId } from '../base'
+import { PortLinks } from '../port-link'
 
 /**
  * DWV pipe fitting — the joints drain systems are actually built from:
@@ -16,6 +17,7 @@ import { BaseNode, nodeType, objectId } from '../base'
  *   - cross:        run along X, two opposed branch collars on ±Z.
  */
 export const PipeFittingNode = BaseNode.extend({
+  links: PortLinks,
   id: objectId('pipe-fitting'),
   type: nodeType('pipe-fitting'),
   // Level-local meters.

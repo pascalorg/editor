@@ -335,12 +335,7 @@
       "plugins": ["./scripts/biome/kind-switch.grit"]
     },
     {
-      "includes": [
-        "packages/nodes/src/**",
-        "!**/*.test.ts",
-        "!**/*.test.tsx",
-        "!packages/nodes/src/door/tool.tsx"
-      ],
+      "includes": ["packages/nodes/src/**", "!**/*.test.ts", "!**/*.test.tsx"],
       "plugins": ["./scripts/biome/move-handler-scene-write.grit"]
     },
     {
@@ -350,7 +345,6 @@
         "!**/*.test.ts",
         "!**/*.test.tsx",
         "!packages/editor/src/components/editor/floorplan-panel.tsx",
-        "!packages/nodes/src/building/move-tool.tsx",
         "!packages/nodes/src/shared/polygon-centroid-move.ts"
       ],
       "plugins": ["./scripts/biome/shift-snap-bypass.grit"]
@@ -382,31 +376,17 @@
         "!**/__bench__/**",
         "!**/__fixtures__/**",
         // Drag and affordance sessions.
-        "!packages/nodes/src/beam/actions/move-endpoint.ts",
-        "!packages/nodes/src/beam/floorplan-affordances.ts",
-        "!packages/nodes/src/beam/floorplan-move.ts",
         "!packages/nodes/src/cabinet/floorplan-move.ts",
-        "!packages/nodes/src/column/floorplan-affordances.ts",
-        "!packages/nodes/src/column/floorplan-move.ts",
         "!packages/nodes/src/construction-dimension/floorplan-affordances.ts",
-        "!packages/nodes/src/door/floorplan-affordances.ts",
-        "!packages/nodes/src/door/floorplan-move.ts",
-        "!packages/nodes/src/elevator/floorplan-affordances.ts",
-        "!packages/nodes/src/fence-feature/floorplan-affordances.ts",
         "!packages/nodes/src/fence/actions/move-endpoint.ts",
         "!packages/nodes/src/fence/floorplan-affordances.ts",
         "!packages/nodes/src/fence/floorplan-move.ts",
         "!packages/nodes/src/floor-opening/floorplan-affordances.ts",
-        "!packages/nodes/src/hedge/floorplan-move.ts",
-        "!packages/nodes/src/item/floorplan-move.ts",
         "!packages/nodes/src/lawn/brush.ts",
         "!packages/nodes/src/lawn/definition.edit-session.ts",
         "!packages/nodes/src/lawn/floorplan-move.ts",
         "!packages/nodes/src/measurement/floorplan-affordance.ts",
         "!packages/nodes/src/pipe-segment/grade-affordance.ts",
-        "!packages/nodes/src/planting/floorplan-move.ts",
-        "!packages/nodes/src/procedural-item/move-session.ts",
-        "!packages/nodes/src/rock/edit-session.ts",
         "!packages/nodes/src/roof-segment/floorplan-affordances.ts",
         "!packages/nodes/src/shared/follower-frames.ts",
         "!packages/nodes/src/shared/handle-drag-scope.ts",
@@ -415,16 +395,9 @@
         "!packages/nodes/src/shared/polygon-centroid-move.ts",
         "!packages/nodes/src/shared/polygon-vertex-affordance.ts",
         "!packages/nodes/src/shared/run-move-connectivity.ts",
-        "!packages/nodes/src/shelf/floorplan-affordances.ts",
-        "!packages/nodes/src/shelf/floorplan-move.ts",
-        "!packages/nodes/src/spawn/floorplan-affordances.ts",
-        "!packages/nodes/src/spawn/floorplan-move.ts",
         "!packages/nodes/src/stair/floorplan-affordances.ts",
-        "!packages/nodes/src/tree/floorplan-move.ts",
         "!packages/nodes/src/wall/floorplan-affordances.ts",
         "!packages/nodes/src/wall/floorplan-move.ts",
-        "!packages/nodes/src/window/floorplan-affordances.ts",
-        "!packages/nodes/src/window/floorplan-move.ts",
         // Tool helpers and commits.
         "!packages/nodes/src/column/hosted-resize.ts",
         "!packages/nodes/src/duct-segment/continuation.ts",

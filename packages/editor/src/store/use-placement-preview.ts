@@ -29,6 +29,9 @@ type PlacementPreviewState = {
   /** Transient preview node, already positioned + rotated at the (snapped,
    *  aligned) cursor. `null` when no placement is active. */
   node: AnyNode | null
+  valid: boolean
+  reason: string | null
+  setValidity(valid: boolean, reason?: string | null): void
   contextNodes: AnyNode[]
   /** Optional synthetic parent for the preview's `def.floorplan` context.
    *  Door / window glyph builders need `ctx.parent` to be a wall to draw their
@@ -54,6 +57,9 @@ type PlacementPreviewState = {
 
 const usePlacementPreview = create<PlacementPreviewState>((set) => ({
   node: null,
+  valid: true,
+  reason: null,
+  setValidity: (valid, reason = null) => set({ valid, reason }),
   contextNodes: [],
   parentNode: null,
   dimensions: [],
@@ -81,6 +87,8 @@ const usePlacementPreview = create<PlacementPreviewState>((set) => ({
   clear: () =>
     set({
       node: null,
+      valid: true,
+      reason: null,
       contextNodes: [],
       parentNode: null,
       dimensions: [],

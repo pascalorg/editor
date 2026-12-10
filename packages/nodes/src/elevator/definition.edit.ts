@@ -7,14 +7,12 @@ import {
   getElevatorShaftDepth,
   getElevatorShaftWallThickness,
   getElevatorShaftWidth,
-  type HandleDescriptor,
+  type CanonicalHandleDescriptor as HandleDescriptor,
   normalizeElevatorDimensions,
   resolveElevatorDimensions,
   resolveElevatorLevels,
 } from '@pascal-app/core'
 import type { NodeEditContribution } from '../definition-contributions'
-import { elevatorOuterHalfExtents } from './definition.render'
-import { elevatorResizeAffordance, elevatorRotateAffordance } from './floorplan-affordances'
 import { elevatorPaint } from './paint'
 import { elevatorParametrics } from './parametrics'
 import type { ElevatorNode } from './schema'
@@ -42,7 +40,7 @@ const ROTATE_RING_OFFSET = 0.08
 // full span 2× the pointer delta; node.position stays put.
 function elevatorAxisHandle(axis: 'x' | 'z'): HandleDescriptor<ElevatorNodeType> {
   return {
-    kind: 'linear-resize',
+    kind: 'extent',
     axis,
     anchor: 'center',
     min: MIN_ELEVATOR_DIM,
@@ -80,7 +78,7 @@ function elevatorAxisHandle(axis: 'x' | 'z'): HandleDescriptor<ElevatorNodeType>
 // are configured yet.
 function elevatorCabHeightHandle(): HandleDescriptor<ElevatorNodeType> {
   return {
-    kind: 'linear-resize',
+    kind: 'extent',
     axis: 'y',
     anchor: 'min',
     min: MIN_CAB_HEIGHT,
@@ -103,96 +101,50 @@ function elevatorCabHeightHandle(): HandleDescriptor<ElevatorNodeType> {
 // elevator's local origin, returns the delta to apply). On hover or
 // drag the decoration ring traces the shaft's bounding circle through
 // all four corners — same idiom as the column radius ring.
-function elevatorRotateHandle(): HandleDescriptor<ElevatorNodeType> {
-  return {
-    kind: 'arc-resize',
-    axis: 'angular',
-    shape: 'rotate',
-    // The cursor delta `atan2(hit.z - center.z, hit.x - center.x)` ticks
-    // up in the opposite handedness from three.js's Y-rotation (positive
-    // Ry takes +X → -Z, while atan2(z,x) increases as we go +X → +Z).
-    // Negate so dragging the cursor CCW around the elevator (as seen
-    // from above) actually rotates the elevator CCW.
-    apply: (initial, delta) => ({ rotation: (initial.rotation ?? 0) - delta }),
-    placement: {
-      // Offset along +Z only so the gizmo sticks out the front of the
-      // shaft rather than diagonally at the corner — matches the column's
-      // one-direction rotate placement.
-      position: (n) => {
-        const { halfX, halfZ } = elevatorOuterHalfExtents(n)
-        const yMid = Math.max(n.cabHeight, MIN_CAB_HEIGHT) / 2
-        return [halfX, yMid, halfZ + ROTATE_CORNER_OFFSET]
-      },
-      // Fixed −45° tilt — leans the curve clockwise (as seen from above)
-      // toward the shaft's front face.
-      rotationY: () => -Math.PI / 4,
-    },
-    decoration: {
-      kind: 'ring',
-      // Bounding circle through the shaft corners — drawn slightly larger
-      // so it sits outside the visible shell.
-      radius: (n) => {
-        const { halfX, halfZ } = elevatorOuterHalfExtents(n)
-        return Math.hypot(halfX, halfZ) + ROTATE_RING_OFFSET
-      },
-      y: (n) => Math.max(n.cabHeight, MIN_CAB_HEIGHT) / 2,
-    },
-  }
-}
-
-function elevatorMoveHandle(): HandleDescriptor<ElevatorNodeType> {
-  return {
-    // Tap-to-engage: hand the elevator to its move tool (same path the
-    // floating action menu's Move button takes via `setMovingNode`) so the
-    // 3D grip and the floating-UI button share one move flow — green
-    // bounding box, alignment guides, R/T rotation, click-to-commit.
-    kind: 'tap-action',
-    shape: 'move-cross',
-    cursor: 'move',
-    onActivate: (node, _scene, editor) => editor.engageMove(node),
-    placement: {
-      position: (n) => {
-        const { halfZ } = elevatorOuterHalfExtents(n)
-        return [0, 0.02, halfZ + MOVE_FRONT_OFFSET]
-      },
-    },
-  }
-}
 
 const elevatorHandles: HandleDescriptor<ElevatorNodeType>[] = [
   elevatorAxisHandle('x'),
   elevatorAxisHandle('z'),
   elevatorCabHeightHandle(),
-  elevatorRotateHandle(),
-  elevatorMoveHandle(),
 ]
 
 export const elevatorEditContribution: NodeEditContribution<typeof ElevatorNode> = {
+  placement: {
+    family: 'place-on-surface',
+    options: { surfaces: ['floor'], pose: 'vertical', parent: 'building', snapTo: ['axis'] },
+    placedFields: (node, context) => {
+      if (!context) return {}
+      const level = context.nodes[node.parentId!]
+      const building = level?.parentId ? context.nodes[level.parentId] : undefined
+      if (building?.type !== 'building') return {}
+      const levels = building.children
+        .map((id) => context.nodes[id])
+        .filter((n) => n?.type === 'level')
+        .sort((a, b) => a.level - b.level)
+      const index = Math.max(
+        0,
+        levels.findIndex((n) => n.id === level?.id),
+      )
+      return {
+        fromLevelId: levels[index]?.id ?? null,
+        defaultLevelId: levels[index]?.id ?? null,
+        toLevelId: levels[Math.min(index + 1, levels.length - 1)]?.id ?? null,
+      }
+    },
+  },
+  preview: () => import('./preview'),
   snapProfile: 'structural',
   // Placed as a footprint (R/T rotates), not a directional draw → no angle-lock
   // mode. The toolHints presence routes it through the contextual HUD so the
   // snapping chip shows during placement.
   snapDraftDirectional: false,
-  toolHints: [
-    { key: 'Left click', label: 'Place elevator' },
-    { key: 'R / T', label: 'Rotate' },
-    { key: 'Esc', label: 'Cancel' },
-  ],
   capabilities: {
     paint: elevatorPaint,
   },
-  tool: () => import('./tool'),
   renderer: {
     kind: 'parametric',
     module: () => import('./renderer.edit'),
   },
   parametrics: elevatorParametrics,
   handles: elevatorHandles,
-  // 2D drag affordance for the rotate-arrow emitted at the elevator's
-  // front-right corner. Body move uses the generic move-arrow / move-
-  // handle path emitted by the floor-plan builder.
-  floorplanAffordances: {
-    'elevator-resize': elevatorResizeAffordance,
-    'elevator-rotate': elevatorRotateAffordance,
-  },
 }

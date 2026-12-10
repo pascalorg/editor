@@ -17,7 +17,7 @@ import {
   useScene,
 } from '@pascal-app/core'
 import { ProceduralItemNode } from '@pascal-app/core/procedural-items'
-import { LocalizedHtml } from '@pascal-app/editor'
+import { LocalizedHtml, MoveRegistryNodeTool as MoveItemTool } from '@pascal-app/editor'
 import { useViewer } from '@pascal-app/viewer'
 import { act, create } from '@react-three/test-renderer'
 import { Children, cloneElement, isValidElement, type ReactNode, useMemo } from 'react'
@@ -26,10 +26,10 @@ import { shelfRecipe } from '../../../../core/src/procedural-items/fixtures'
 import { MoveRegistryNodeTool } from '../../../../editor/src/components/tools/registry/move-registry-node-tool'
 import useEditor from '../../../../editor/src/store/use-editor'
 import useInteractionScope from '../../../../editor/src/store/use-interaction-scope'
+import { stubModels } from '../../__tests__/harness'
 import { cabinetDefinition } from '../../cabinet/definition'
 import { CabinetNode } from '../../cabinet/schema'
 import { itemDefinition } from '../../item/definition'
-import { MoveItemTool } from '../../item/move-tool'
 import { proceduralItemDefinition } from '../../procedural-item/definition'
 import { slabDefinition } from '../definition'
 
@@ -78,7 +78,9 @@ let savedDocument: PropertyDescriptor | undefined
 let savedRaf: typeof requestAnimationFrame
 let savedCancelRaf: typeof cancelAnimationFrame
 
+let models: ReturnType<typeof stubModels>
 beforeEach(() => {
+  models = stubModels(() => () => catalog.asset.dimensions as [number, number, number])
   savedScene = useScene.getState()
   savedEditor = useEditor.getState()
   savedViewer = useViewer.getState()
@@ -145,6 +147,7 @@ afterEach(() => {
   else Reflect.deleteProperty(globalThis, 'document')
   globalThis.requestAnimationFrame = savedRaf
   globalThis.cancelAnimationFrame = savedCancelRaf
+  models.mockRestore()
 })
 function withoutLabels(element: ReactNode): ReactNode {
   if (!isValidElement<{ children?: ReactNode }>(element)) return element
@@ -184,7 +187,7 @@ for (const mover of [
   'registry cabinet',
 ] as const) {
   for (const order of ['grid first', 'slab first'] as const) {
-    test(`${mover}, ${order}: a slab drop stays level-parented and elects supportSlabId`, async () => {
+    test(`${mover}, ${order}: a slab drop stays level-parented and binds to the support surface`, async () => {
       const child =
         mover === 'registry procedural' ? design : mover === 'registry cabinet' ? cabinet : catalog
       useScene.setState({
@@ -246,8 +249,13 @@ for (const mover of [
       }
       const placed = useScene.getState().nodes[child.id] as typeof child
       expect(placed.parentId).toBe(level.id)
-      expect(placed.supportSlabId).toBe(slab.id)
-      expect(placed.position).toEqual([2, 0, 3])
+      if (placed.type === 'cabinet') {
+        expect(placed.supportSlabId).toBe(slab.id)
+        expect(placed.position).toEqual([2, 0, 3])
+      } else {
+        expect(placed).toMatchObject({ surfaceBinding: { target: slab.id, feature: 'top' } })
+        expect(placed.position).toEqual([2, slab.elevation, 3])
+      }
       expect((useScene.getState().nodes[level.id] as LevelNode).children).toContain(child.id)
       expect(
         (useScene.getState().nodes[slab.id] as AnyNode & { children?: string[] }).children ?? [],

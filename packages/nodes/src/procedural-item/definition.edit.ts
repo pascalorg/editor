@@ -1,8 +1,9 @@
-import type { HandleDescriptor } from '@pascal-app/core'
+import type { CanonicalHandleDescriptor as HandleDescriptor } from '@pascal-app/core'
 
 import {
   type AnyNodeId,
   getEffectiveNode,
+  resolveNodeSurfacePose,
   toggleMechanism,
   useInteractive,
   useScene,
@@ -17,7 +18,6 @@ import {
   type ProceduralItemNode,
   parameterPatch,
   proceduralCeilingHole,
-  resolveProceduralWallPlacement,
   setProceduralMaterial,
   snapParameters,
   transformPoint,
@@ -31,13 +31,6 @@ import type { NodeEditContribution } from '../definition-contributions'
 import { itemPaint } from '../item/paint'
 import { proceduralMechanism, toggleItemLights } from '../shared/item-interactions'
 import { restingFloorplanAffectedIds } from '../shared/resting-surface-plan'
-import { proceduralFloorplanMoveTarget } from './move-session'
-
-const GIZMO_SIDE_OFFSET = 0.3
-
-const GIZMO_FRONT_OFFSET = 0.3
-
-const ROTATE_RING_OFFSET = 0.06
 
 function handleBounds(node: ProceduralItemNode, part?: string) {
   const e = evaluateRecipe(node.recipe, node.parameters)
@@ -63,44 +56,6 @@ function handleBounds(node: ProceduralItemNode, part?: string) {
         ),
       )
     : e
-}
-
-function proceduralRotateHandle(): HandleDescriptor<ProceduralItemNode> {
-  return {
-    kind: 'arc-resize',
-    axis: 'angular',
-    shape: 'rotate',
-    apply: (initial, delta) => {
-      const [rx, ry, rz] = initial.rotation
-      return { rotation: [rx, ry - delta, rz] }
-    },
-    placement: {
-      position: (n) => {
-        const b = evaluateRecipe(n.recipe, n.parameters)
-        return [
-          b.max[0] + GIZMO_SIDE_OFFSET,
-          (b.min[1] + b.max[1]) / 2,
-          b.max[2] + GIZMO_FRONT_OFFSET,
-        ]
-      },
-      rotationY: () => -Math.PI / 4,
-    },
-    decoration: {
-      kind: 'ring',
-      center: (n) => {
-        const b = evaluateRecipe(n.recipe, n.parameters)
-        return b.min.map((v, i) => (v + b.max[i]!) / 2) as [number, number, number]
-      },
-      radius: (n) => {
-        const b = evaluateRecipe(n.recipe, n.parameters)
-        return Math.hypot(b.dimensions[0] / 2, b.dimensions[2] / 2) + ROTATE_RING_OFFSET
-      },
-      y: (n) => {
-        const b = evaluateRecipe(n.recipe, n.parameters)
-        return (b.min[1] + b.max[1]) / 2
-      },
-    },
-  }
 }
 
 export const proceduralItemEditContribution: NodeEditContribution<typeof ProceduralItemNode> = {
@@ -157,10 +112,65 @@ export const proceduralItemEditContribution: NodeEditContribution<typeof Procedu
     },
   },
   parametrics: { groups: [], customPanel: () => import('@pascal-app/editor/procedural-items') },
-  affordanceTools: { move: () => import('./move-tool') },
-  floorplanMoveTarget: proceduralFloorplanMoveTarget,
+  placement: {
+    family: 'place-on-surface',
+    options: { surfaces: ['floor', 'item', 'wall', 'ceiling'], pose: 'vertical', parent: 'host' },
+    surface: (node) =>
+      node.recipe.mounting?.attachTo === 'wall-side'
+        ? 'wall'
+        : node.recipe.mounting?.attachTo === 'ceiling'
+          ? 'ceiling'
+          : undefined,
+    placedFields: (node, context) => {
+      const nodes = context?.nodes ?? useScene.getState().nodes
+      const binding = node.surfaceBinding
+      const host = binding ? nodes[binding.target] : undefined
+      const attach = node.recipe.mounting?.attachTo
+      return {
+        wallId: attach === 'wall-side' && host?.type === 'wall' ? host.id : undefined,
+        side:
+          attach === 'wall-side' && host?.type === 'wall'
+            ? binding?.feature === 'b'
+              ? 'back'
+              : 'front'
+            : undefined,
+      }
+    },
+    validate: (node, nodes) => {
+      try {
+        validateProceduralRelations(node, nodes)
+        return null
+      } catch (error) {
+        return error instanceof Error ? error.message : String(error)
+      }
+    },
+  },
   floorplanAffectedIds: restingFloorplanAffectedIds,
   keyboardActions: {
+    r: {
+      verb: 'flip',
+      appliesTo: (value) => {
+        const node = value as ProceduralItemNode
+        return !!node.wallId || node.recipe.mounting?.attachTo === 'wall-side'
+      },
+      run: (value) => {
+        const node = value as ProceduralItemNode
+        const binding = node.surfaceBinding
+        const flipped =
+          binding && ['a', 'b'].includes(binding.feature)
+            ? { ...binding, feature: binding.feature === 'a' ? 'b' : 'a' }
+            : undefined
+        useScene.getState().updateNode(node.id, {
+          side: node.side === 'back' ? 'front' : 'back',
+          ...(flipped
+            ? {
+                surfaceBinding: flipped,
+                ...resolveNodeSurfacePose(node, flipped, node.parentId, useScene.getState().nodes),
+              }
+            : {}),
+        } as Partial<ProceduralItemNode>)
+      },
+    },
     e: {
       appliesTo: (n) => {
         const recipe = (n as unknown as ProceduralItemNode).recipe
@@ -168,31 +178,6 @@ export const proceduralItemEditContribution: NodeEditContribution<typeof Procedu
       },
       run: (n) =>
         proceduralMechanism.has(n) ? toggleMechanism(proceduralMechanism, n) : toggleItemLights(n),
-    },
-    r: {
-      appliesTo: (n) => Boolean((n as unknown as ProceduralItemNode).wallId),
-      run: (n) => {
-        const node = n as unknown as ProceduralItemNode
-        const nodes = useScene.getState().nodes
-        const wall = nodes[node.wallId as AnyNodeId]
-        if (wall?.type !== 'wall') return
-        const next = resolveProceduralWallPlacement(
-          node,
-          wall,
-          node.position[0],
-          node.position[1],
-          node.side === 'back' ? 'front' : 'back',
-          nodes,
-        )
-        if (next)
-          useScene.getState().updateNode(
-            node.id as AnyNodeId,
-            {
-              side: next.side,
-              position: [next.position[0], next.position[1], node.position[2]],
-            } as never,
-          )
-      },
     },
   },
   handles: (node) => {
@@ -203,7 +188,7 @@ export const proceduralItemEditContribution: NodeEditContribution<typeof Procedu
         index = axis === 'x' ? 0 : axis === 'y' ? 1 : 2
       const downward = axis === 'y' && node.recipe.mounting?.attachTo === 'ceiling'
       result.push({
-        kind: 'linear-resize',
+        kind: 'extent',
         latchGroup: p.part,
         faceNormal: Boolean(node.wallId),
         portal: node.recipe.mounting ? 'grandparent' : 'self',
@@ -250,12 +235,8 @@ export const proceduralItemEditContribution: NodeEditContribution<typeof Procedu
         },
       })
     }
-    if (node.recipe.mounting?.attachTo !== 'wall-side')
-      result.push({
-        ...proceduralRotateHandle(),
-        portal: node.recipe.mounting ? 'grandparent' : 'self',
-      })
     return result
   },
+  preview: () => import('./preview'),
   renderer: { kind: 'parametric', module: () => import('./renderer.edit') },
 }

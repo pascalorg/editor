@@ -7,8 +7,10 @@ import useAlignmentGuides, {
   type DraftGuideLine,
   type PlanBindingSnapMarker,
 } from '../../store/use-alignment-guides'
+import useOpeningGuides from '../../store/use-opening-guides'
 import { formatMeasurement } from '../editor/measurement-pill'
 import { useFloorplanRender } from './floorplan-render-context'
+import { FloorplanSurfaceGuideLayer } from './floorplan-surface-guide-layer'
 
 /**
  * Figma-style alignment guides for the 2D floor plan.
@@ -42,6 +44,7 @@ export const FloorplanAlignmentGuideLayer = memo(function FloorplanAlignmentGuid
   unitsPerPixel?: number
 }) {
   const i18n = usePascalI18n()
+  const surfaceGuides = useOpeningGuides((s) => s.guides)
   const guides = useAlignmentGuides((s) => s.guides)
   const draft = useAlignmentGuides((s) => s.draft)
   const bindingSnap = useAlignmentGuides((s) => s.bindingSnap)
@@ -49,7 +52,7 @@ export const FloorplanAlignmentGuideLayer = memo(function FloorplanAlignmentGuid
   const metricNotation = useViewer((s) => s.metricNotation)
   const ctx = useFloorplanRender()
 
-  if (guides.length === 0 && !draft && !bindingSnap) return null
+  if (guides.length === 0 && surfaceGuides.length === 0 && !draft && !bindingSnap) return null
 
   const upp = ctx?.unitsPerPixel ?? 0.01
   const draftUpp = unitsPerPixel ?? upp
@@ -69,6 +72,13 @@ export const FloorplanAlignmentGuideLayer = memo(function FloorplanAlignmentGuid
 
   return (
     <g pointerEvents="none">
+      <FloorplanSurfaceGuideLayer
+        guides={surfaceGuides}
+        unit={unit}
+        metricNotation={metricNotation}
+        upp={upp}
+        rotation={sceneRot}
+      />
       {draft?.lines.map((line, i) => (
         <line
           key={`draft-${i}`}

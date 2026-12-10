@@ -1,4 +1,6 @@
 import { expect, test } from 'bun:test'
+import { shelfRecipe } from '../procedural-items/fixtures'
+import { ProceduralItemNode } from '../procedural-items/node'
 import type { AnyNode } from '../schema'
 import { ColumnNode, LevelNode } from '../schema'
 import { readSceneSnapshot, type SceneCommit, subscribeSceneCommits } from './history-control'
@@ -31,8 +33,11 @@ test.each([false, true])(
     const state = () => useScene.getState()
     const level = LevelNode.parse({ id: 'level_draft_patch' })
     const carried = ColumnNode.parse({ id: 'column_carried_patch', parentId: level.id })
-    const column = ColumnNode.parse({ parentId: level.id })
-    const host = { ...column, id: 'procedural-item_host', type: 'procedural-item', attachments: {} }
+    const host = ProceduralItemNode.parse({
+      id: 'procedural-item_host',
+      parentId: level.id,
+      recipe: shelfRecipe,
+    })
     level.children = [carried.id, host.id]
     const nodes = {
       [level.id]: level,

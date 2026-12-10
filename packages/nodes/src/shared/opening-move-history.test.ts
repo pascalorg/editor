@@ -26,6 +26,7 @@ import { useViewer } from '@pascal-app/viewer'
 import { act, create } from '@react-three/test-renderer'
 import { createElement } from 'react'
 import { Group } from 'three'
+import usePlacementPreview from '../../../editor/src/store/use-placement-preview'
 import { doorDefinition } from '../door'
 import { windowDefinition } from '../window'
 import { beginOpeningMoveHistorySession } from './opening-move-history'
@@ -240,7 +241,8 @@ describe('opening move history session', () => {
       const renderer = await create(createElement(ToolManager))
       const now = spyOn(performance, 'now').mockReturnValue(performance.now() + 1000)
       try {
-        expect(useScene.getState().nodes[original.id]!.metadata?.isTransient).toBe(true)
+        if (definition.placement) expect(useScene.getState().nodes[original.id]).toEqual(original)
+        else expect(useScene.getState().nodes[original.id]!.metadata?.isTransient).toBe(true)
         expect(getSavedSceneDocument().nodes[original.id]).toEqual(original)
         await act(async () =>
           emitter.emit('grid:move', {
@@ -249,7 +251,9 @@ describe('opening move history session', () => {
             nativeEvent: {} as never,
           }),
         )
-        expect(useScene.getState().nodes[original.id]!.parentId).toBe(LEVEL_ID)
+        expect(useScene.getState().nodes[original.id]!.parentId).toBe(
+          definition.placement ? WALL_A_ID : LEVEL_ID,
+        )
         expect(getSavedSceneDocument().nodes[original.id]).toEqual(original)
         if (finish === 'cancel') await act(async () => emitter.emit('tool:cancel'))
         if (finish === 'commit') {
@@ -263,8 +267,8 @@ describe('opening move history session', () => {
             nativeEvent: {} as never,
           }
           await act(async () => {
-            emitter.emit('wall:move', event)
-            emitter.emit('wall:click', event)
+            emitter.emit(definition.placement ? 'node:move' : 'wall:move', event)
+            emitter.emit(definition.placement ? 'node:click' : 'wall:click', event)
           })
           expect(useScene.getState().nodes[original.id]!.parentId).toBe(WALL_B_ID)
           expect(getSavedSceneDocument().nodes[original.id]).toEqual(
@@ -329,7 +333,7 @@ describe('opening move history session', () => {
         const stop = useScene.subscribe(() => published.push(getSavedSceneDocument().nodes))
         try {
           await act(async () => {
-            emitter.emit('wall:move', event)
+            emitter.emit(definition.placement ? 'node:move' : 'wall:move', event)
             // Dimension labels require a DOM; the draft and its host do not.
             useOpeningGuides.getState().clear()
           })
@@ -339,13 +343,24 @@ describe('opening move history session', () => {
         const drafts = Object.values(useScene.getState().nodes).filter(
           (entry) => entry.metadata?.isTransient,
         )
-        expect(drafts).toHaveLength(1)
-        expect(published.length).toBeGreaterThan(0)
+        const draftId = definition.placement
+          ? usePlacementPreview.getState().node?.id
+          : drafts[0]?.id
+        expect(draftId).toBeDefined()
+        if (definition.placement) {
+          expect(drafts).toHaveLength(0)
+          expect(published).toHaveLength(0)
+        } else {
+          expect(drafts).toHaveLength(1)
+          expect(published.length).toBeGreaterThan(0)
+        }
         for (const snapshot of published) expect(snapshot).toEqual(baseline)
         expect(getSavedSceneDocument().nodes).toEqual(baseline)
         if (finish === 'cancel') await act(async () => emitter.emit('tool:cancel'))
         if (finish === 'commit') {
-          await act(async () => emitter.emit('wall:click', event))
+          await act(async () =>
+            emitter.emit(definition.placement ? 'node:click' : 'wall:click', event),
+          )
           const saved = Object.values(getSavedSceneDocument().nodes).filter(
             (entry) => !baseline[entry.id],
           )
@@ -353,7 +368,9 @@ describe('opening move history session', () => {
           expect(saved[0]!.type).toBe(definition.kind)
         }
         await renderer.unmount()
-        expect(useScene.getState().nodes[drafts[0]!.id]).toBeUndefined()
+        if (finish !== 'commit' || !definition.placement)
+          expect(useScene.getState().nodes[draftId!]).toBeUndefined()
+        expect(usePlacementPreview.getState().node).toBeNull()
         expect(getSavedSceneDocument().nodes).toEqual(useScene.getState().nodes)
       } finally {
         await renderer.unmount()

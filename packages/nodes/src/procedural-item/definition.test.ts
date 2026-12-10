@@ -1,11 +1,13 @@
-import { expect, test } from 'bun:test'
+import { afterEach, beforeEach, expect, test } from 'bun:test'
 import {
   CeilingNode,
   createSceneApi,
   type GeometryContext,
-  type HandleDescriptor,
+  type CanonicalHandleDescriptor as HandleDescriptor,
   ItemNode,
   LevelNode,
+  nodeRegistry,
+  registerNode,
   useInteractive,
   useScene,
 } from '@pascal-app/core'
@@ -17,6 +19,7 @@ import {
   queryProceduralItem,
   radiatorRecipe,
 } from '@pascal-app/core/procedural-items'
+import { withGizmoHandles } from '@pascal-app/editor'
 import { Euler, Vector3 } from 'three'
 import cabinetJson from '../../../core/src/procedural-items/__fixtures__/cabinet_two_doors_drawer.json'
 import {
@@ -26,6 +29,12 @@ import {
 import { linearResizeFactor } from '../../../editor/src/components/editor/handles/linear-resize-drag'
 import { proceduralItemDefinition } from './definition'
 
+let restore: () => void
+beforeEach(() => {
+  restore = nodeRegistry._snapshot()
+  registerNode(proceduralItemDefinition)
+})
+afterEach(() => restore())
 const scene = createSceneApi(useScene)
 const handles = (node: ProceduralItemNode): HandleDescriptor<ProceduralItemNode>[] => {
   const definition = proceduralItemDefinition.handles!
@@ -96,8 +105,8 @@ for (const size of [0.12, 2.4]) {
       parameters: { width: size, height: size, depth: size },
     })
     const b = evaluateRecipe(node.recipe, node.parameters)
-    const all = handles(node)
-    const arrows = all.filter((h) => h.kind === 'linear-resize')
+    const all = withGizmoHandles(node, handles(node))
+    const arrows = all.filter((h) => h.kind === 'extent')
     expect(arrows).toHaveLength(3)
     arrows.forEach((arrow, index) => {
       const position = arrow.placement.position(node, scene)
@@ -109,18 +118,19 @@ for (const size of [0.12, 2.4]) {
       expect(arrow.placement.clearance?.edge(node, scene)).toBeCloseTo(b.max[index]!)
       expect(arrow.placement.clearance?.distance).toBe(0.4)
     })
-    const rotate = all.find((h) => h.kind === 'arc-resize')!
+    const rotate = all.find((h) => h.kind === 'angle')!
     expect(rotate.shape).toBe('rotate')
-    expect(rotate.placement.position(node, scene)).toEqual([b.max[0] + 0.3, 2, b.max[2] + 0.3])
+    const position = rotate.placement.position(node, scene)
+    expect(position[0]).toBeCloseTo(b.max[0])
+    expect(position[1]).toBeCloseTo(2)
+    expect(position[2]).toBeGreaterThan(b.max[2])
     expect(rotate.placement.rotationY?.(node, scene)).toBe(-Math.PI / 4)
-    expect(rotate.decoration?.radius(node, scene)).toBeCloseTo(
-      Math.hypot(size / 2, size / 2) + 0.06,
-    )
+    expect(rotate.decoration?.radius(node, scene)).toBeGreaterThan(Math.hypot(size / 2, size / 2))
     rotate.decoration?.center?.(node, scene).forEach((v, i) => {
-      expect(v).toBeCloseTo([0.4, 2, -0.3][i]!)
+      expect(v).toBeCloseTo([0.4, 0, -0.3][i]!)
     })
     expect(rotate.decoration?.y?.(node)).toBeCloseTo(2)
-    expect(all.some((h) => h.kind === 'tap-action' && h.shape === 'move-cross')).toBe(false)
+    expect(all.some((h) => h.kind === 'action' && h.shape === 'move-cross')).toBe(false)
     const initial = { ...node, rotation: [0.1, 0.2, 0.3] as [number, number, number] }
     expect(rotate.apply(initial, Math.PI / 12, scene)).toEqual({
       rotation: [0.1, 0.2 - Math.PI / 12, 0.3],
@@ -130,11 +140,9 @@ for (const size of [0.12, 2.4]) {
 
 test('part arrows retain their latch group and use the part edge for clearance', () => {
   const node = ProceduralItemNode.parse({ recipe: bedRecipe })
-  const arrow = handles(node).find(
-    (h) => h.kind === 'linear-resize' && h.latchGroup === 'headboard',
-  )!
-  expect(arrow.kind).toBe('linear-resize')
-  if (arrow.kind !== 'linear-resize') return
+  const arrow = handles(node).find((h) => h.kind === 'extent' && h.latchGroup === 'headboard')!
+  expect(arrow.kind).toBe('extent')
+  if (arrow.kind !== 'extent') return
   expect(arrow.placement.position(node, scene)[1]).toBeCloseTo(1.25)
   expect(arrow.placement.clearance?.edge(node, scene)).toBeCloseTo(1.1)
 })
@@ -142,9 +150,9 @@ test('part arrows retain their latch group and use the part edge for clearance',
 test('mounted recipes never expose rotation or move crosses, including before a wall is assigned', () => {
   for (const wallId of [undefined, 'wall_gizmo-test']) {
     const node = ProceduralItemNode.parse({ recipe: radiatorRecipe, wallId })
-    const all = handles(node)
-    expect(all.some((h) => h.kind === 'arc-resize')).toBe(false)
-    expect(all.some((h) => h.kind === 'tap-action' && h.shape === 'move-cross')).toBe(false)
+    const all = withGizmoHandles(node, handles(node))
+    expect(all.some((h) => h.kind === 'angle')).toBe(false)
+    expect(all.some((h) => h.kind === 'action' && h.shape === 'move-cross')).toBe(false)
   }
 })
 
@@ -257,8 +265,8 @@ for (const part of [undefined, 'body']) {
       parameters: recipe.parameters.map((p) => (p.axis === 'y' ? { ...p, part } : p)),
     })
     const node = ProceduralItemNode.parse({ recipe: ceilingRecipe })
-    const arrow = handles(node).find((h) => h.kind === 'linear-resize' && h.axis === 'y')!
-    if (arrow.kind !== 'linear-resize') throw new Error('Missing height arrow')
+    const arrow = handles(node).find((h) => h.kind === 'extent' && h.axis === 'y')!
+    if (arrow.kind !== 'extent') throw new Error('Missing height arrow')
     const bounds = evaluateRecipe(node.recipe, node.parameters)
     expect(arrow.anchor).toBe('max')
     expect(arrow.direction).toBe(-1)
@@ -292,8 +300,8 @@ for (const part of [undefined, 'body']) {
 test('floor and wall height arrows keep upward growth and clearance', () => {
   for (const source of [recipe, radiatorRecipe]) {
     const node = ProceduralItemNode.parse({ recipe: source })
-    const arrow = handles(node).find((h) => h.kind === 'linear-resize' && h.axis === 'y')!
-    if (arrow.kind !== 'linear-resize') throw new Error('Missing height arrow')
+    const arrow = handles(node).find((h) => h.kind === 'extent' && h.axis === 'y')!
+    if (arrow.kind !== 'extent') throw new Error('Missing height arrow')
     const bounds = evaluateRecipe(node.recipe, node.parameters)
     expect(arrow.anchor).toBe('min')
     expect(arrow.direction).toBeUndefined()

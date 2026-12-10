@@ -1,6 +1,7 @@
 import dedent from 'dedent'
 import { z } from 'zod'
 import { BaseNode, nodeType, objectId } from '../base'
+import { PortLinks } from '../port-link'
 
 /**
  * Duct fitting — the junction pieces that connect round duct segments:
@@ -34,6 +35,7 @@ import { BaseNode, nodeType, objectId } from '../base'
  *              the rect end's area-equivalent round size.
  */
 export const DuctFittingNode = BaseNode.extend({
+  links: PortLinks,
   id: objectId('duct-fitting'),
   type: nodeType('duct-fitting'),
   // Level-local meters.

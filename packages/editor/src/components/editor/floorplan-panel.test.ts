@@ -218,3 +218,202 @@ test('legacy reference-scale labels accept whitespace runs between digit groups'
   expect(label('1 234 m')).toBe('1234 m')
   expect(label('1  234  ')).toBe('1  234  ')
 })
+
+test.each(['door', 'item'] as const)(
+  'mounted plan routes %s pointer input through the placement family',
+  async (placingKind) => {
+    const { Window } = await import('happy-dom')
+    const { act, createElement } = await import('react')
+    const { createRoot } = await import('react-dom/client')
+    const {
+      BuildingNode,
+      LevelNode,
+      WallNode,
+      CeilingNode,
+      DoorNode,
+      ItemNode,
+      nodeRegistry,
+      registerNode,
+      useScene,
+    } = await import('@pascal-app/core')
+    const { useViewer } = await import('@pascal-app/viewer')
+    const { default: useEditor } = await import('../../store/use-editor')
+    const { useKeyboard } = await import('../../hooks/use-keyboard')
+    const { default: PlacementFamilyTool } = await import('../tools/families/placement-family-tool')
+    const { FloorplanPanel } = await import('./floorplan-panel')
+    const { sceneLayout } = await import('../../store/view-layout')
+    const dom = new Window({ width: 1000, height: 800 })
+    const replacements = {
+      window: dom,
+      document: dom.document,
+      Element: dom.Element,
+      HTMLElement: dom.HTMLElement,
+      SVGElement: dom.SVGElement,
+      ResizeObserver: dom.ResizeObserver,
+      MutationObserver: dom.MutationObserver,
+      requestAnimationFrame: () => 0,
+      cancelAnimationFrame: () => {},
+      IS_REACT_ACT_ENVIRONMENT: true,
+    }
+    const globals = Object.fromEntries(
+      Object.keys(replacements).map((key) => [key, Reflect.get(globalThis, key)]),
+    )
+    const restoreRegistry = nodeRegistry._snapshot()
+    const prior = [useScene.getState(), useViewer.getState(), useEditor.getState()] as const
+    Object.assign(globalThis, replacements)
+    const container = document.createElement('div')
+    document.body.append(container)
+    const root = createRoot(container)
+    function Keyboard() {
+      useKeyboard()
+      return null
+    }
+    try {
+      nodeRegistry._reset()
+      const building = BuildingNode.parse({})
+      const level = LevelNode.parse({ parentId: building.id })
+      const wall = WallNode.parse({ parentId: level.id, start: [0, 0], end: [10, 0] })
+      const ceiling = CeilingNode.parse({
+        parentId: level.id,
+        polygon: [
+          [0, 0],
+          [10, 0],
+          [10, 10],
+          [0, 10],
+        ],
+        elevation: 3,
+      })
+      useScene
+        .getState()
+        .setScene(
+          Object.fromEntries([building, level, wall, ceiling].map((node) => [node.id, node])),
+          [building.id],
+        )
+      useScene.getState().invalidateHydration()
+      useViewer
+        .getState()
+        .setSelection({ buildingId: building.id, levelId: level.id, selectedIds: [] })
+      for (const [kind, schema, placement] of [
+        [
+          'door',
+          DoorNode,
+          { family: 'hosted-opening', options: { hosts: ['wall'], vertical: 'bottom' } },
+        ],
+        [
+          'item',
+          ItemNode,
+          {
+            family: 'place-on-surface',
+            options: { surfaces: ['ceiling'], pose: 'normal', parent: 'host' },
+            surface: () => 'ceiling',
+          },
+        ],
+      ] as const) {
+        registerNode({
+          kind,
+          schema,
+          schemaVersion: 1,
+          category: 'furnish',
+          capabilities: {},
+          defaults: () =>
+            schema.parse(
+              kind === 'item'
+                ? {
+                    asset: {
+                      id: 'lamp',
+                      name: 'Lamp',
+                      category: 'lighting',
+                      src: '/lamp.glb',
+                      thumbnail: '',
+                      dimensions: [0.2, 0.2, 0.2],
+                      attachTo: 'ceiling',
+                    },
+                  }
+                : {},
+            ),
+          placement,
+          preview: async () => ({ default: () => null }),
+        } as never)
+      }
+      useEditor.setState({
+        mode: 'build',
+        phase: 'building',
+        tool: placingKind,
+        selectedItem: {
+          id: 'lamp',
+          name: 'Lamp',
+          category: 'lighting',
+          src: '/lamp.glb',
+          thumbnail: '',
+          dimensions: [0.2, 0.2, 0.2],
+          attachTo: 'ceiling',
+        } as never,
+        viewLayouts: { edit: sceneLayout('2d') },
+        continuationByContext: { ...prior[2].continuationByContext, point: 'repeat' },
+      })
+      await act(async () =>
+        root.render(
+          createElement(
+            'div',
+            null,
+            createElement(Keyboard),
+            createElement(PlacementFamilyTool),
+            createElement(FloorplanPanel),
+          ),
+        ),
+      )
+      const svg = container.querySelector('svg:has([data-floorplan-scene])') as SVGSVGElement
+      expect(svg).toBeTruthy()
+      const scene = svg.querySelector('[data-floorplan-scene]') as SVGGElement
+      scene.getScreenCTM = () => ({ inverse: () => ({}) }) as never
+      svg.createSVGPoint = () =>
+        ({
+          x: 0,
+          y: 0,
+          matrixTransform(this: { x: number; y: number }) {
+            return { x: this.x, y: this.y }
+          },
+        }) as never
+      const click = async (x: number, y: number) => {
+        await act(async () => {
+          svg.dispatchEvent(
+            new dom.PointerEvent('pointermove', {
+              bubbles: true,
+              clientX: x,
+              clientY: y,
+              altKey: false,
+            }) as never,
+          )
+        })
+        await act(async () => {
+          svg.dispatchEvent(
+            new dom.MouseEvent('click', {
+              bubbles: true,
+              clientX: x,
+              clientY: y,
+              altKey: false,
+            }) as never,
+          )
+        })
+      }
+      if (placingKind === 'door') {
+        await click(3, 0.1)
+        expect(useScene.document.byKind('door')).toHaveLength(1)
+      } else {
+        await click(3, 3)
+        expect(useScene.document.byKind('item')[0]).toMatchObject({
+          parentId: ceiling.id,
+          surfaceBinding: { target: ceiling.id, feature: 'underside' },
+        })
+      }
+    } finally {
+      await act(async () => root.unmount())
+      restoreRegistry()
+      useScene.setState(prior[0])
+      useViewer.setState(prior[1])
+      useEditor.setState(prior[2])
+      Object.assign(globalThis, globals)
+      await dom.happyDOM.close()
+    }
+  },
+)

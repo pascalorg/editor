@@ -32,10 +32,6 @@ msgid "app.buildTab.chooseGateOrOpenPassageThen"
 msgstr "Choose Gate or Open Passage, then click its position on any fence. Find placed gates and openings under their fence in the scene graph."
 
 #: apps/editor/components/build-tab.tsx
-msgid "app.buildTab.clickALinesetToLayThe"
-msgstr "Click a lineset to lay the line beside it."
-
-#: apps/editor/components/build-tab.tsx
 msgid "app.buildTab.doubleGate"
 msgstr "Double gate"
 
@@ -46,10 +42,6 @@ msgstr "Features & extensions"
 #: apps/editor/components/build-tab.tsx
 msgid "app.buildTab.fenceFeatures"
 msgstr "Fence features"
-
-#: apps/editor/components/build-tab.tsx
-msgid "app.buildTab.followLineset"
-msgstr "Follow lineset"
 
 #: apps/editor/components/build-tab.tsx
 msgid "app.buildTab.gate"
@@ -72,24 +64,12 @@ msgid "app.buildTab.leaves"
 msgstr "Leaves"
 
 #: apps/editor/components/build-tab.tsx
-msgid "app.buildTab.liquidLine"
-msgstr "Liquid Line"
-
-#: apps/editor/components/build-tab.tsx
 msgid "app.buildTab.matchFenceStyle"
 msgstr "Match fence style"
 
 #: apps/editor/components/build-tab.tsx
 msgid "app.buildTab.mep"
 msgstr "MEP"
-
-#: apps/editor/components/build-tab.tsx
-msgid "app.buildTab.off"
-msgstr "Off"
-
-#: apps/editor/components/build-tab.tsx
-msgid "app.buildTab.on"
-msgstr "On"
 
 #: apps/editor/components/build-tab.tsx
 msgid "app.buildTab.opening"
@@ -142,10 +122,6 @@ msgstr "Slab, ceiling, column…"
 #: apps/editor/components/build-tab.tsx
 msgid "app.buildTab.solidPrivacy"
 msgstr "Solid privacy"
-
-#: apps/editor/components/build-tab.tsx
-msgid "app.buildTab.traceALineAlongsideAnExisting"
-msgstr "Trace a line alongside an existing lineset (F)."
 
 #: apps/editor/components/build-tab.tsx
 msgid "app.buildTab.verticalSlats"
@@ -364,10 +340,6 @@ msgid "app.lib.buildPanelModel.fence"
 msgstr "Fence"
 
 #: apps/editor/lib/build-panel-model.ts
-msgid "app.lib.buildPanelModel.followLineset"
-msgstr "Follow lineset"
-
-#: apps/editor/lib/build-panel-model.ts
 msgid "app.lib.buildPanelModel.gatesOpenings"
 msgstr "Gates & openings"
 
@@ -386,14 +358,6 @@ msgstr "MEP"
 #: apps/editor/lib/build-panel-model.ts
 msgid "app.lib.buildPanelModel.modularCabinet"
 msgstr "Modular Cabinet"
-
-#: apps/editor/lib/build-panel-model.ts
-msgid "app.lib.buildPanelModel.off"
-msgstr "Off"
-
-#: apps/editor/lib/build-panel-model.ts
-msgid "app.lib.buildPanelModel.on"
-msgstr "On"
 
 #: apps/editor/lib/build-panel-model.ts
 msgid "app.lib.buildPanelModel.painting"
@@ -1592,6 +1556,10 @@ msgstr "Dismiss"
 msgid "editor.dismissCameraControlsHint"
 msgstr "Dismiss camera controls hint"
 
+#: packages/editor/src/lib/drawing-family.ts
+msgid "editor.drawing.pointLimit"
+msgstr "Limit of 64 points reached. Finish the shape or remove a point."
+
 #: packages/editor/src/components/editor/index.tsx
 msgid "editor.expandSidebar"
 msgstr "Expand sidebar"
@@ -1950,6 +1918,7 @@ msgid "editor.helpers.helperManager.exitSmartMeasure"
 msgstr "Exit smart measure"
 
 #: packages/editor/src/components/ui/helpers/helper-manager.tsx
+#: packages/editor/src/components/ui/helpers/placement-family-helper.tsx
 msgid "editor.helpers.helperManager.finish"
 msgstr "Finish"
 
@@ -2026,6 +1995,7 @@ msgid "editor.helpers.helperManager.removeAPaintedPartOrReset"
 msgstr "Remove a painted part, or reset a surface"
 
 #: packages/editor/src/components/ui/helpers/helper-manager.tsx
+#: packages/editor/src/components/ui/helpers/placement-family-helper.tsx
 msgid "editor.helpers.helperManager.removeLastPoint"
 msgstr "Remove last point"
 
@@ -2082,16 +2052,45 @@ msgid "editor.helpers.itemHelper.place"
 msgstr "Place"
 
 #: packages/editor/src/components/ui/helpers/item-helper.tsx
+#: packages/editor/src/components/ui/helpers/placement-family-helper.tsx
 msgid "editor.helpers.itemHelper.rotate"
 msgstr "Rotate"
+
+#: packages/editor/src/components/ui/helpers/placement-family-helper.tsx
+msgid "editor.helpers.placementFamily.cancelDraft"
+msgstr "Clear draft / exit"
+
+#: packages/editor/src/components/ui/helpers/placement-family-helper.tsx
+msgid "editor.helpers.placementFamily.nextRay"
+msgstr "Next 15° ray"
+
+#: packages/editor/src/components/ui/helpers/placement-family-helper.tsx
+msgid "editor.helpers.placementFamily.openClose"
+msgstr "Open / close"
 
 #: packages/editor/src/components/ui/helpers/registered-tool-helper.tsx
 msgid "editor.helpers.registeredToolHelper.guidedConstraintsBypassed"
 msgstr "Guided constraints bypassed"
 
+#: packages/nodes/src/i18n/definition-messages.ts
+msgid "editor.inspector.action.addLiquidLineBesideLeft.1g77ctw"
+msgstr "Add liquid line beside (left)"
+
+#: packages/nodes/src/i18n/definition-messages.ts
+msgid "editor.inspector.action.addLiquidLineBesideRight.r6c151"
+msgstr "Add liquid line beside (right)"
+
+#: packages/nodes/src/i18n/definition-messages.ts
+msgid "editor.inspector.action.autoFitToRoof.1esxox9"
+msgstr "Auto-fit to roof"
+
 #: packages/editor/src/i18n/node-messages.ts
 msgid "editor.inspector.action.detachPart"
 msgstr "Detach part"
+
+#: packages/nodes/src/i18n/definition-messages.ts
+msgid "editor.inspector.action.portraitLandscape.vgtsu6"
+msgstr "Portrait / landscape"
 
 #: packages/nodes/src/i18n/definition-messages.ts
 msgid "editor.inspector.action.randomise.xcy1a1"
@@ -2126,8 +2125,28 @@ msgid "editor.inspector.field.backRatio.1ughd99"
 msgstr "Back ratio"
 
 #: packages/nodes/src/i18n/definition-messages.ts
+msgid "editor.inspector.field.bandExtent.17ltt5a"
+msgstr "Band extent"
+
+#: packages/nodes/src/i18n/definition-messages.ts
+msgid "editor.inspector.field.bandHeight.14l7i69"
+msgstr "Band height"
+
+#: packages/nodes/src/i18n/definition-messages.ts
+msgid "editor.inspector.field.bandOffset.zmi705"
+msgstr "Band offset"
+
+#: packages/nodes/src/i18n/definition-messages.ts
+msgid "editor.inspector.field.bandStyle.166yozb"
+msgstr "Band style"
+
+#: packages/nodes/src/i18n/definition-messages.ts
 msgid "editor.inspector.field.baseHeight.1hs4zdf"
 msgstr "Base height"
+
+#: packages/nodes/src/i18n/definition-messages.ts
+msgid "editor.inspector.field.baseInset.tvu8vx"
+msgstr "Base inset"
 
 #: packages/nodes/src/i18n/definition-messages.ts
 msgid "editor.inspector.field.baseStyle.24vty5"
@@ -2144,6 +2163,14 @@ msgstr "Beam width"
 #: packages/nodes/src/i18n/definition-messages.ts
 msgid "editor.inspector.field.bladeWidth.6rnj1x"
 msgstr "Blade width"
+
+#: packages/nodes/src/i18n/definition-messages.ts
+msgid "editor.inspector.field.bodyHollowDepth.1tds9i1"
+msgstr "Body hollow depth"
+
+#: packages/nodes/src/i18n/definition-messages.ts
+msgid "editor.inspector.field.bodyHollowMargin.zvflq2"
+msgstr "Body hollow margin"
 
 #: packages/nodes/src/i18n/definition-messages.ts
 msgid "editor.inspector.field.bodyShape.arvkuw"
@@ -2166,8 +2193,12 @@ msgid "editor.inspector.field.canopyForm.1czzggp"
 msgstr "Canopy form"
 
 #: packages/nodes/src/i18n/definition-messages.ts
-msgid "editor.inspector.field.cap.s0thej"
-msgstr "Cap"
+msgid "editor.inspector.field.capGap.1q78aor"
+msgstr "Cap gap"
+
+#: packages/nodes/src/i18n/definition-messages.ts
+msgid "editor.inspector.field.capHeight.60pnae"
+msgstr "Cap height"
 
 #: packages/nodes/src/i18n/definition-messages.ts
 msgid "editor.inspector.field.capOverhang.kxxz9j"
@@ -2274,6 +2305,10 @@ msgid "editor.inspector.field.curveOffset.l4xhvr"
 msgstr "Curve offset"
 
 #: packages/nodes/src/i18n/definition-messages.ts
+msgid "editor.inspector.field.cutoutOffset.1iuqvuc"
+msgstr "Cutout offset"
+
+#: packages/nodes/src/i18n/definition-messages.ts
 msgid "editor.inspector.field.damperAngle.h5fxn7"
 msgstr "Damper angle"
 
@@ -2300,6 +2335,14 @@ msgstr "Diameter"
 #: packages/nodes/src/i18n/definition-messages.ts
 msgid "editor.inspector.field.diameter2.pm6cl4"
 msgstr "Diameter2"
+
+#: packages/nodes/src/i18n/definition-messages.ts
+msgid "editor.inspector.field.distanceAlongRidge.1kawipw"
+msgstr "Distance along ridge"
+
+#: packages/nodes/src/i18n/definition-messages.ts
+msgid "editor.inspector.field.domeCurvature.27o1cn"
+msgstr "Dome curvature"
 
 #: packages/nodes/src/i18n/definition-messages.ts
 msgid "editor.inspector.field.doorDurationMs.13nx909"
@@ -2436,6 +2479,10 @@ msgstr "Flue shape"
 #: packages/nodes/src/i18n/definition-messages.ts
 msgid "editor.inspector.field.flueSpacing.exhzco"
 msgstr "Flue spacing"
+
+#: packages/nodes/src/i18n/definition-messages.ts
+msgid "editor.inspector.field.flueWallThickness.qdhxp1"
+msgstr "Flue wall thickness"
 
 #: packages/nodes/src/i18n/definition-messages.ts
 msgid "editor.inspector.field.foliage.166kiw8"
@@ -2578,6 +2625,10 @@ msgid "editor.inspector.field.insulationR.663ufx"
 msgstr "Insulation r"
 
 #: packages/nodes/src/i18n/definition-messages.ts
+msgid "editor.inspector.field.label.1827q8t"
+msgstr "Label"
+
+#: packages/nodes/src/i18n/definition-messages.ts
 msgid "editor.inspector.field.lanternHeight.oz7zpm"
 msgstr "Lantern height"
 
@@ -2662,6 +2713,14 @@ msgid "editor.inspector.field.moss.puxfub"
 msgstr "Moss"
 
 #: packages/nodes/src/i18n/definition-messages.ts
+msgid "editor.inspector.field.motorHousing.8ide7l"
+msgstr "Motor housing"
+
+#: packages/nodes/src/i18n/definition-messages.ts
+msgid "editor.inspector.field.motorHousingSize.17j28g2"
+msgstr "Motor housing size"
+
+#: packages/nodes/src/i18n/definition-messages.ts
 msgid "editor.inspector.field.mount.h80tay"
 msgstr "Mount"
 
@@ -2702,8 +2761,28 @@ msgid "editor.inspector.field.overhang.b5ljpv"
 msgstr "Overhang"
 
 #: packages/nodes/src/i18n/definition-messages.ts
+msgid "editor.inspector.field.panelDepth.eaer5k"
+msgstr "Panel depth"
+
+#: packages/nodes/src/i18n/definition-messages.ts
 msgid "editor.inspector.field.panelHeight.1kf31vk"
 msgstr "Panel height"
+
+#: packages/nodes/src/i18n/definition-messages.ts
+msgid "editor.inspector.field.panelMargin.12igmy1"
+msgstr "Panel margin"
+
+#: packages/nodes/src/i18n/definition-messages.ts
+msgid "editor.inspector.field.panelOffsetTop.13dndbj"
+msgstr "Panel offset top"
+
+#: packages/nodes/src/i18n/definition-messages.ts
+msgid "editor.inspector.field.panelStyle.1rtjbk0"
+msgstr "Panel style"
+
+#: packages/nodes/src/i18n/definition-messages.ts
+msgid "editor.inspector.field.panelTypePreset.c59dsu"
+msgstr "Panel type preset"
 
 #: packages/nodes/src/i18n/definition-messages.ts
 msgid "editor.inspector.field.panelWidth.946581"
@@ -2974,8 +3053,16 @@ msgid "editor.inspector.field.showCenterColumn.1uggg45"
 msgstr "Show center column"
 
 #: packages/nodes/src/i18n/definition-messages.ts
+msgid "editor.inspector.field.showEndBubble.5pmhop"
+msgstr "Show end bubble"
+
+#: packages/nodes/src/i18n/definition-messages.ts
 msgid "editor.inspector.field.showInfill.33rv7u"
 msgstr "Show infill"
+
+#: packages/nodes/src/i18n/definition-messages.ts
+msgid "editor.inspector.field.showStartBubble.llhtly"
+msgstr "Show start bubble"
 
 #: packages/nodes/src/i18n/definition-messages.ts
 msgid "editor.inspector.field.showStepSupports.1kg8h8m"
@@ -3054,6 +3141,10 @@ msgid "editor.inspector.field.style.nf3vcm"
 msgstr "Style"
 
 #: packages/nodes/src/i18n/definition-messages.ts
+msgid "editor.inspector.field.stylePreset.1pjgoih"
+msgstr "Style preset"
+
+#: packages/nodes/src/i18n/definition-messages.ts
 msgid "editor.inspector.field.suctionDiameter.nutxtj"
 msgstr "Suction diameter"
 
@@ -3116,6 +3207,14 @@ msgstr "Top landing mode"
 #: packages/nodes/src/i18n/definition-messages.ts
 msgid "editor.inspector.field.topRailHeight.fscisv"
 msgstr "Top rail height"
+
+#: packages/nodes/src/i18n/definition-messages.ts
+msgid "editor.inspector.field.topTaper.goriq"
+msgstr "Top taper"
+
+#: packages/nodes/src/i18n/definition-messages.ts
+msgid "editor.inspector.field.trackWidth.1cla13k"
+msgstr "Track width"
 
 #: packages/nodes/src/i18n/definition-messages.ts
 msgid "editor.inspector.field.transitionMode.f3evgt"
@@ -3186,8 +3285,8 @@ msgid "editor.inspector.group.appearance.dli9wf"
 msgstr "Appearance"
 
 #: packages/nodes/src/i18n/definition-messages.ts
-msgid "editor.inspector.group.body.ign4wl"
-msgstr "Body"
+msgid "editor.inspector.group.bands.zzpczz"
+msgstr "Bands"
 
 #: packages/nodes/src/i18n/definition-messages.ts
 msgid "editor.inspector.group.cab.o4z1ox"
@@ -3314,6 +3413,10 @@ msgid "editor.inspector.group.hardware.1nygwm1"
 msgstr "Hardware"
 
 #: packages/nodes/src/i18n/definition-messages.ts
+msgid "editor.inspector.group.height.7puwki"
+msgstr "Height"
+
+#: packages/nodes/src/i18n/definition-messages.ts
 msgid "editor.inspector.group.hungWall.1ftr1gz"
 msgstr "Hung wall"
 
@@ -3324,10 +3427,6 @@ msgstr "Identity"
 #: packages/nodes/src/i18n/definition-messages.ts
 msgid "editor.inspector.group.insulation.1kyo5e7"
 msgstr "Insulation"
-
-#: packages/nodes/src/i18n/definition-messages.ts
-msgid "editor.inspector.group.lantern.1h7o2xb"
-msgstr "Lantern"
 
 #: packages/nodes/src/i18n/definition-messages.ts
 msgid "editor.inspector.group.layout.1woj3tr"
@@ -3361,6 +3460,10 @@ msgstr "Opening"
 msgid "editor.inspector.group.panelDimensions.b59qe6"
 msgstr "Panel dimensions"
 
+#: packages/nodes/src/i18n/definition-messages.ts
+msgid "editor.inspector.group.panels.1gtmeqq"
+msgstr "Panels"
+
 #: packages/editor/src/i18n/node-messages.ts
 msgid "editor.inspector.group.parameters"
 msgstr "Parameters"
@@ -3376,6 +3479,10 @@ msgstr "Placement"
 #: packages/nodes/src/i18n/definition-messages.ts
 msgid "editor.inspector.group.position.1quewx6"
 msgstr "Position"
+
+#: packages/nodes/src/i18n/definition-messages.ts
+msgid "editor.inspector.group.preset.1jsxhz2"
+msgstr "Preset"
 
 #: packages/nodes/src/i18n/definition-messages.ts
 msgid "editor.inspector.group.profile.1kwlci6"
@@ -3536,6 +3643,10 @@ msgstr "Butterfly"
 #: packages/nodes/src/i18n/definition-messages.ts
 msgid "editor.inspector.option.cable.fp50zq"
 msgstr "Cable"
+
+#: packages/nodes/src/i18n/definition-messages.ts
+msgid "editor.inspector.option.cap.s0thej"
+msgstr "Cap"
 
 #: packages/nodes/src/i18n/definition-messages.ts
 msgid "editor.inspector.option.castIron.1q2z4qk"
@@ -3790,10 +3901,6 @@ msgid "editor.inspector.option.landing.tyqarg"
 msgstr "Landing"
 
 #: packages/nodes/src/i18n/definition-messages.ts
-msgid "editor.inspector.option.lantern.1h7o2xb"
-msgstr "Lantern"
-
-#: packages/nodes/src/i18n/definition-messages.ts
 msgid "editor.inspector.option.leave.1xf0sbk"
 msgstr "Leave"
 
@@ -3804,10 +3911,6 @@ msgstr "Left"
 #: packages/nodes/src/i18n/definition-messages.ts
 msgid "editor.inspector.option.level.i4lhtp"
 msgstr "Level"
-
-#: packages/nodes/src/i18n/definition-messages.ts
-msgid "editor.inspector.option.lowProfile.1h9lgzg"
-msgstr "Low profile"
 
 #: packages/nodes/src/i18n/definition-messages.ts
 msgid "editor.inspector.option.mansard.dwzck9"
@@ -3860,10 +3963,6 @@ msgstr "Omit"
 #: packages/nodes/src/i18n/definition-messages.ts
 msgid "editor.inspector.option.open.n6hn1l"
 msgstr "Open"
-
-#: packages/nodes/src/i18n/definition-messages.ts
-msgid "editor.inspector.option.opening.dfet3"
-msgstr "Opening"
 
 #: packages/nodes/src/i18n/definition-messages.ts
 msgid "editor.inspector.option.openRack.mvt1x0"
@@ -3928,6 +4027,10 @@ msgstr "Raised"
 #: packages/nodes/src/i18n/definition-messages.ts
 msgid "editor.inspector.option.rect.tpfvaf"
 msgstr "Rect"
+
+#: packages/nodes/src/i18n/definition-messages.ts
+msgid "editor.inspector.option.rectangular.yvgl4r"
+msgstr "Rectangular"
 
 #: packages/nodes/src/i18n/definition-messages.ts
 msgid "editor.inspector.option.reducer.18byt67"
@@ -4016,10 +4119,6 @@ msgstr "Slant box"
 #: packages/nodes/src/i18n/definition-messages.ts
 msgid "editor.inspector.option.slat.1p9njbz"
 msgstr "Slat"
-
-#: packages/nodes/src/i18n/definition-messages.ts
-msgid "editor.inspector.option.sliding.cd0jox"
-msgstr "Sliding"
 
 #: packages/nodes/src/i18n/definition-messages.ts
 msgid "editor.inspector.option.slope.1bn2qw"
@@ -4148,10 +4247,6 @@ msgstr "Vent"
 #: packages/nodes/src/i18n/definition-messages.ts
 msgid "editor.inspector.option.volcanic.yuogew"
 msgstr "Volcanic"
-
-#: packages/nodes/src/i18n/definition-messages.ts
-msgid "editor.inspector.option.walkOn.1n5sg9l"
-msgstr "Walk on"
 
 #: packages/nodes/src/i18n/definition-messages.ts
 msgid "editor.inspector.option.wall.blj585"
@@ -5507,6 +5602,10 @@ msgid "editor.panels.panelWrapper.titleHitAnErrorAndWas"
 msgstr "“{title}” hit an error and was unloaded for this session."
 
 #: packages/editor/src/components/ui/panels/parametric-field-control.tsx
+msgid "editor.panels.parametricFieldControl.custom"
+msgstr "Custom"
+
+#: packages/editor/src/components/ui/panels/parametric-field-control.tsx
 msgid "editor.panels.parametricFieldControl.mixed"
 msgstr "Mixed"
 
@@ -5527,12 +5626,20 @@ msgid "editor.panels.parametricInspector.deleteWithContents"
 msgstr "Delete with contents"
 
 #: packages/editor/src/components/ui/panels/parametric-inspector.tsx
+msgid "editor.panels.parametricInspector.duplicate"
+msgstr "Duplicate"
+
+#: packages/editor/src/components/ui/panels/parametric-inspector.tsx
 msgid "editor.panels.parametricInspector.moveKind"
 msgstr "Move {kind}"
 
 #: packages/editor/src/components/ui/panels/parametric-inspector.tsx
 msgid "editor.panels.parametricInspector.moveWholeKind"
 msgstr "Move whole {kind}"
+
+#: packages/editor/src/components/ui/panels/parametric-inspector.tsx
+msgid "editor.panels.parametricInspector.selectParent"
+msgstr "Select parent"
 
 #: packages/editor/src/components/ui/panels/reference-panel.tsx
 msgid "editor.panels.referencePanel.cancel"
@@ -6210,6 +6317,22 @@ msgstr "Colour map & scene layers captured"
 #: packages/editor/src/components/point-ask/mode-pill.tsx
 msgid "editor.pointAsk.modePill.clickOrDragToComment"
 msgstr "Click anywhere or drag an area to comment"
+
+#: packages/editor/src/components/ui/panels/port-link-controls.tsx
+msgid "editor.portLink.finishEnd"
+msgstr "Finish end"
+
+#: packages/editor/src/components/ui/panels/port-link-controls.tsx
+msgid "editor.portLink.free"
+msgstr "Free"
+
+#: packages/editor/src/components/ui/panels/port-link-controls.tsx
+msgid "editor.portLink.linked"
+msgstr "Linked"
+
+#: packages/editor/src/components/ui/panels/port-link-controls.tsx
+msgid "editor.portLink.startEnd"
+msgstr "Start end"
 
 #: packages/editor/src/components/procedural-items/inspector.tsx
 msgid "editor.proceduralItems.inspector.adjustDesign"
@@ -7106,28 +7229,12 @@ msgid "editor.theEditorSceneFailedToRender"
 msgstr "The editor scene failed to render"
 
 #: packages/nodes/src/i18n/definition-messages.ts
-msgid "editor.toolHint.aCurtainWallTakesNoCorner.1qxjv5i"
-msgstr "A curtain wall takes no corner window"
-
-#: packages/nodes/src/i18n/definition-messages.ts
-msgid "editor.toolHint.aCurvedWallTakesNoCorner.1vdnaw5"
-msgstr "A curved wall takes no corner window"
-
-#: packages/nodes/src/i18n/definition-messages.ts
 msgid "editor.toolHint.addACornerClickTheFirst.o4r67t"
 msgstr "Add a corner · click the first to close"
 
 #: packages/nodes/src/i18n/definition-messages.ts
 msgid "editor.toolHint.addAnOutlinePoint.18dq97f"
 msgstr "Add an outline point"
-
-#: packages/nodes/src/i18n/definition-messages.ts
-msgid "editor.toolHint.addAPointOfTheHedge.xrlpu0"
-msgstr "Add a point of the hedge"
-
-#: packages/nodes/src/i18n/definition-messages.ts
-msgid "editor.toolHint.anotherOpeningIsInTheWay.11l9dd0"
-msgstr "Another opening is in the way at the corner"
 
 #: packages/nodes/src/i18n/definition-messages.ts
 msgid "editor.toolHint.autoHangers.10554ka"
@@ -7146,8 +7253,20 @@ msgid "editor.toolHint.autoHangersOn.10b1umh"
 msgstr "Auto hangers: On"
 
 #: packages/nodes/src/i18n/definition-messages.ts
-msgid "editor.toolHint.bypassSnapping.w5lmdv"
-msgstr "Bypass snapping"
+msgid "editor.toolHint.awning.1lbkibn"
+msgstr "Awning"
+
+#: packages/nodes/src/i18n/definition-messages.ts
+msgid "editor.toolHint.barn.1gn4n24"
+msgstr "Barn"
+
+#: packages/nodes/src/i18n/definition-messages.ts
+msgid "editor.toolHint.bay.1mgzf67"
+msgstr "Bay"
+
+#: packages/nodes/src/i18n/definition-messages.ts
+msgid "editor.toolHint.bow.1o5i5xn"
+msgstr "Bow"
 
 #: packages/nodes/src/i18n/definition-messages.ts
 msgid "editor.toolHint.cancel.ew9em3"
@@ -7162,12 +7281,12 @@ msgid "editor.toolHint.cancelRunExit.zqjf3h"
 msgstr "Cancel run / exit"
 
 #: packages/nodes/src/i18n/definition-messages.ts
-msgid "editor.toolHint.cancelStartPoint.1xbq2lh"
-msgstr "Cancel start point"
+msgid "editor.toolHint.casement.19rqtnd"
+msgstr "Casement"
 
 #: packages/nodes/src/i18n/definition-messages.ts
-msgid "editor.toolHint.cornerWindow.1avkzpo"
-msgstr "Corner window"
+msgid "editor.toolHint.craftsman.yimj6y"
+msgstr "Craftsman"
 
 #: packages/nodes/src/i18n/definition-messages.ts
 msgid "editor.toolHint.cuts.1y0axps"
@@ -7186,16 +7305,16 @@ msgid "editor.toolHint.cycleMonoGableButterfly.1poga3m"
 msgstr "Cycle mono / gable / butterfly"
 
 #: packages/nodes/src/i18n/definition-messages.ts
-msgid "editor.toolHint.cycleSnappingMode.1ct0gn6"
-msgstr "Cycle snapping mode"
+msgid "editor.toolHint.double.13h5354"
+msgstr "Double"
 
 #: packages/nodes/src/i18n/definition-messages.ts
-msgid "editor.toolHint.doorStyleClickOrPressL.33pe65"
-msgstr "Door style — click or press L to cycle"
+msgid "editor.toolHint.doubleHung.1dsurfw"
+msgstr "Double hung"
 
 #: packages/nodes/src/i18n/definition-messages.ts
-msgid "editor.toolHint.doorTypeClickOrPressO.1hhh8gt"
-msgstr "Door type — click or press O to cycle"
+msgid "editor.toolHint.doubleHung.vmtmc7"
+msgstr "Double-hung"
 
 #: packages/nodes/src/i18n/definition-messages.ts
 msgid "editor.toolHint.dropDownspoutFromOutlet.1k4h1m4"
@@ -7210,10 +7329,6 @@ msgid "editor.toolHint.endRunCancel.59dh2w"
 msgstr "End run / cancel"
 
 #: packages/nodes/src/i18n/definition-messages.ts
-msgid "editor.toolHint.endTheRun.1c1raig"
-msgstr "End the run"
-
-#: packages/nodes/src/i18n/definition-messages.ts
 msgid "editor.toolHint.exit.engmg5"
 msgstr "Exit"
 
@@ -7226,14 +7341,6 @@ msgid "editor.toolHint.finishAndContinue.1gpfsks"
 msgstr "Finish and continue"
 
 #: packages/nodes/src/i18n/definition-messages.ts
-msgid "editor.toolHint.finishCeiling.1c1lfel"
-msgstr "Finish ceiling"
-
-#: packages/nodes/src/i18n/definition-messages.ts
-msgid "editor.toolHint.finishGridAxis.1wvrfhr"
-msgstr "Finish grid axis"
-
-#: packages/nodes/src/i18n/definition-messages.ts
 msgid "editor.toolHint.finishMeasurement.1e4gv16"
 msgstr "Finish measurement"
 
@@ -7242,20 +7349,20 @@ msgid "editor.toolHint.finishMultiPointWitnesses.8wzskz"
 msgstr "Finish multi-point witnesses"
 
 #: packages/nodes/src/i18n/definition-messages.ts
-msgid "editor.toolHint.finishSlab.xmnm8e"
-msgstr "Finish slab"
-
-#: packages/nodes/src/i18n/definition-messages.ts
 msgid "editor.toolHint.finishTheLawn.1dp3a41"
 msgstr "Finish the lawn"
 
 #: packages/nodes/src/i18n/definition-messages.ts
+msgid "editor.toolHint.fixed.pkncex"
+msgstr "Fixed"
+
+#: packages/editor/src/components/ui/helpers/placement-family-helper.tsx
 msgid "editor.toolHint.flipSide.172xku9"
 msgstr "Flip side"
 
 #: packages/nodes/src/i18n/definition-messages.ts
-msgid "editor.toolHint.followTraceALineset.mgquwe"
-msgstr "Follow: trace a lineset"
+msgid "editor.toolHint.folding.eo4uty"
+msgstr "Folding"
 
 #: packages/nodes/src/i18n/definition-messages.ts
 msgid "editor.toolHint.forcePlace.1hq1nr"
@@ -7265,7 +7372,7 @@ msgstr "Force place"
 msgid "editor.toolHint.freeAngle.1ptblho"
 msgstr "Free angle"
 
-#: packages/nodes/src/i18n/definition-messages.ts
+#: packages/editor/src/components/ui/helpers/placement-family-helper.tsx
 msgid "editor.toolHint.freePlace.1s1uusw"
 msgstr "Free place"
 
@@ -7274,16 +7381,40 @@ msgid "editor.toolHint.freePlacement.1nztdac"
 msgstr "Free placement"
 
 #: packages/nodes/src/i18n/definition-messages.ts
+msgid "editor.toolHint.french.ylzq91"
+msgstr "French"
+
+#: packages/nodes/src/i18n/definition-messages.ts
+msgid "editor.toolHint.glass.163tc5n"
+msgstr "Glass"
+
+#: packages/editor/src/components/ui/helpers/placement-family-helper.tsx
+msgid "editor.toolHint.goVertical.1ws7osz"
+msgstr "Go vertical"
+
+#: packages/nodes/src/i18n/definition-messages.ts
 msgid "editor.toolHint.goVerticalClickToPlace.dg8g6m"
 msgstr "Go vertical ↕, click to place"
+
+#: packages/nodes/src/i18n/definition-messages.ts
+msgid "editor.toolHint.grid.d8gwxd"
+msgstr "Grid"
+
+#: packages/nodes/src/i18n/definition-messages.ts
+msgid "editor.toolHint.halfLouvered.m462f"
+msgstr "Half-louvered"
 
 #: packages/nodes/src/i18n/definition-messages.ts
 msgid "editor.toolHint.highlightOutlet.65hoq8"
 msgstr "Highlight outlet"
 
 #: packages/nodes/src/i18n/definition-messages.ts
-msgid "editor.toolHint.joinAsACornerWindow.jvdp4j"
-msgstr "Join as a corner window"
+msgid "editor.toolHint.hinged.l9osbc"
+msgstr "Hinged"
+
+#: packages/nodes/src/i18n/definition-messages.ts
+msgid "editor.toolHint.horizontalBands.bbnf5p"
+msgstr "Horizontal bands"
 
 #: packages/nodes/src/i18n/definition-messages.ts
 msgid "editor.toolHint.key.altDrag.ai3wn9"
@@ -7378,20 +7509,16 @@ msgid "editor.toolHint.key.tab.1xsal0s"
 msgstr "Tab"
 
 #: packages/nodes/src/i18n/definition-messages.ts
-msgid "editor.toolHint.mountFloorCeilingWall.32dxpv"
-msgstr "Mount: floor / ceiling / wall"
+msgid "editor.toolHint.louvered.1v444kd"
+msgstr "Louvered"
 
 #: packages/nodes/src/i18n/definition-messages.ts
-msgid "editor.toolHint.noRoomForTheMatchingWindow.1755948"
-msgstr "No room for the matching window on the other wall"
+msgid "editor.toolHint.modern.1tmglwq"
+msgstr "Modern"
 
 #: packages/nodes/src/i18n/definition-messages.ts
 msgid "editor.toolHint.notARectangleDrawThisRoof.100pa5g"
 msgstr "Not a rectangle: draw this roof instead"
-
-#: packages/nodes/src/i18n/definition-messages.ts
-msgid "editor.toolHint.noWallMeetsHere.19n99yc"
-msgstr "No wall meets here"
 
 #: packages/nodes/src/i18n/definition-messages.ts
 msgid "editor.toolHint.numberOfCutsScrollOrClick.1kqe84b"
@@ -7400,6 +7527,14 @@ msgstr "Number of cuts — scroll or click to change"
 #: packages/nodes/src/i18n/definition-messages.ts
 msgid "editor.toolHint.paintOneStroke.1si1g1"
 msgstr "Paint one stroke"
+
+#: packages/nodes/src/i18n/definition-messages.ts
+msgid "editor.toolHint.panel.18sogyt"
+msgstr "Panel"
+
+#: packages/nodes/src/i18n/definition-messages.ts
+msgid "editor.toolHint.paneledGlass.1oxei0o"
+msgstr "Paneled glass"
 
 #: packages/nodes/src/i18n/definition-messages.ts
 msgid "editor.toolHint.pickWitnessPoint.k3hgh1"
@@ -7414,18 +7549,6 @@ msgid "editor.toolHint.placeAndContinue.qfwkrq"
 msgstr "Place and continue"
 
 #: packages/nodes/src/i18n/definition-messages.ts
-msgid "editor.toolHint.placeARock.ip784s"
-msgstr "Place a rock"
-
-#: packages/nodes/src/i18n/definition-messages.ts
-msgid "editor.toolHint.placeBlock.1aylwrx"
-msgstr "Place block"
-
-#: packages/nodes/src/i18n/definition-messages.ts
-msgid "editor.toolHint.placeBoxVentOnRoof.kf88e5"
-msgstr "Place box vent on roof"
-
-#: packages/nodes/src/i18n/definition-messages.ts
 msgid "editor.toolHint.placeCabinet.b0ouyk"
 msgstr "Place cabinet"
 
@@ -7434,52 +7557,16 @@ msgid "editor.toolHint.placeCanopyOrSetTheNext.12l7zf8"
 msgstr "Place canopy or set the next run point"
 
 #: packages/nodes/src/i18n/definition-messages.ts
-msgid "editor.toolHint.placeChimneyOnRoof.19dbqu"
-msgstr "Place chimney on roof"
-
-#: packages/nodes/src/i18n/definition-messages.ts
-msgid "editor.toolHint.placeColumn.1w2vq86"
-msgstr "Place column"
-
-#: packages/nodes/src/i18n/definition-messages.ts
-msgid "editor.toolHint.placeCupolaOnRoof.ofx3bn"
-msgstr "Place cupola on roof"
-
-#: packages/nodes/src/i18n/definition-messages.ts
 msgid "editor.toolHint.placeDimensionLineWhenNeeded.bjw2cj"
 msgstr "Place dimension line when needed"
-
-#: packages/nodes/src/i18n/definition-messages.ts
-msgid "editor.toolHint.placeDoorOnWall.1jwadf"
-msgstr "Place door on wall"
 
 #: packages/nodes/src/i18n/definition-messages.ts
 msgid "editor.toolHint.placeDormerOnRoof.1w518a6"
 msgstr "Place dormer on roof"
 
 #: packages/nodes/src/i18n/definition-messages.ts
-msgid "editor.toolHint.placeElevator.1f65zva"
-msgstr "Place elevator"
-
-#: packages/nodes/src/i18n/definition-messages.ts
-msgid "editor.toolHint.placeEyebrowVentOnRoof.1h1tqxn"
-msgstr "Place eyebrow vent on roof"
-
-#: packages/nodes/src/i18n/definition-messages.ts
 msgid "editor.toolHint.placeFitting.1pmx3vn"
 msgstr "Place fitting"
-
-#: packages/nodes/src/i18n/definition-messages.ts
-msgid "editor.toolHint.placeGutterOnRoofEave.llwzf9"
-msgstr "Place gutter on roof eave"
-
-#: packages/nodes/src/i18n/definition-messages.ts
-msgid "editor.toolHint.placeItem.teynf"
-msgstr "Place item"
-
-#: packages/nodes/src/i18n/definition-messages.ts
-msgid "editor.toolHint.placeItLockedTo45.16e4csk"
-msgstr "Place it (locked to 45°)"
 
 #: packages/nodes/src/i18n/definition-messages.ts
 msgid "editor.toolHint.placeMeasurementPoint.bsatli"
@@ -7518,68 +7605,12 @@ msgid "editor.toolHint.placeOnAFence.1dptstr"
 msgstr "Place on a fence"
 
 #: packages/nodes/src/i18n/definition-messages.ts
-msgid "editor.toolHint.placeRegister.1uebycd"
-msgstr "Place register"
-
-#: packages/nodes/src/i18n/definition-messages.ts
-msgid "editor.toolHint.placeRidgeVentOnRoof.2tpd8r"
-msgstr "Place ridge vent on roof"
-
-#: packages/nodes/src/i18n/definition-messages.ts
-msgid "editor.toolHint.placeRobot.1up3z1o"
-msgstr "Place robot"
-
-#: packages/nodes/src/i18n/definition-messages.ts
-msgid "editor.toolHint.placeShelf.y4l3iw"
-msgstr "Place shelf"
-
-#: packages/nodes/src/i18n/definition-messages.ts
-msgid "editor.toolHint.placeSkylightOnRoof.e215pe"
-msgstr "Place skylight on roof"
-
-#: packages/nodes/src/i18n/definition-messages.ts
-msgid "editor.toolHint.placeSolarPanelArrayOnRoof.kk11fn"
-msgstr "Place solar panel array on roof"
-
-#: packages/nodes/src/i18n/definition-messages.ts
-msgid "editor.toolHint.placeSpawnPoint.205o25"
-msgstr "Place spawn point"
-
-#: packages/nodes/src/i18n/definition-messages.ts
 msgid "editor.toolHint.placeStairs.zwxxu2"
 msgstr "Place stairs"
 
 #: packages/nodes/src/i18n/definition-messages.ts
-msgid "editor.toolHint.placeTrap.1gxemn3"
-msgstr "Place trap"
-
-#: packages/nodes/src/i18n/definition-messages.ts
-msgid "editor.toolHint.placeTurbineVentOnRoof.1iqeluf"
-msgstr "Place turbine vent on roof"
-
-#: packages/nodes/src/i18n/definition-messages.ts
-msgid "editor.toolHint.placeUnit.8zkx4q"
-msgstr "Place unit"
-
-#: packages/nodes/src/i18n/definition-messages.ts
-msgid "editor.toolHint.placeWindowOnWall.1k3qnfb"
-msgstr "Place window on wall"
-
-#: packages/nodes/src/i18n/definition-messages.ts
-msgid "editor.toolHint.placeWithoutTheCornerSnap.1nifqew"
-msgstr "Place without the corner snap"
-
-#: packages/nodes/src/i18n/definition-messages.ts
-msgid "editor.toolHint.plantIt.cwzva3"
-msgstr "Plant it"
-
-#: packages/nodes/src/i18n/definition-messages.ts
-msgid "editor.toolHint.plantTheBed.r4x8fy"
-msgstr "Plant the bed"
-
-#: packages/nodes/src/i18n/definition-messages.ts
-msgid "editor.toolHint.plantTheTree.bl41e3"
-msgstr "Plant the tree"
+msgid "editor.toolHint.pocket.1vgwww7"
+msgstr "Pocket"
 
 #: packages/nodes/src/i18n/definition-messages.ts
 msgid "editor.toolHint.pointInsideARoomPorchOr.58w64l"
@@ -7618,10 +7649,6 @@ msgid "editor.toolHint.rotate45.9zq68u"
 msgstr "Rotate ±45°"
 
 #: packages/nodes/src/i18n/definition-messages.ts
-msgid "editor.toolHint.rotate45FloorCeiling.m9t57d"
-msgstr "Rotate ±45° (floor / ceiling)"
-
-#: packages/nodes/src/i18n/definition-messages.ts
 msgid "editor.toolHint.rotateGhost15.rsa52c"
 msgstr "Rotate ghost ±15°"
 
@@ -7630,20 +7657,8 @@ msgid "editor.toolHint.rotateOrFlipTheRunSide.t5ior7"
 msgstr "Rotate or flip the run side"
 
 #: packages/nodes/src/i18n/definition-messages.ts
-msgid "editor.toolHint.rotateRobot.1gomp76"
-msgstr "Rotate robot"
-
-#: packages/nodes/src/i18n/definition-messages.ts
-msgid "editor.toolHint.rotateSpawnPoint.1opcuu7"
-msgstr "Rotate spawn point"
-
-#: packages/nodes/src/i18n/definition-messages.ts
 msgid "editor.toolHint.roundRectangularOval.e4nh6x"
 msgstr "Round / rectangular / oval"
-
-#: packages/nodes/src/i18n/definition-messages.ts
-msgid "editor.toolHint.setBeamStartEndTheNext.di3bzj"
-msgstr "Set beam start / end; the next beam starts there"
 
 #: packages/nodes/src/i18n/definition-messages.ts
 msgid "editor.toolHint.setFenceStartEnd.1phbwsq"
@@ -7662,6 +7677,26 @@ msgid "editor.toolHint.setWallStartEnd.1r8ubcx"
 msgstr "Set wall start / end"
 
 #: packages/nodes/src/i18n/definition-messages.ts
+msgid "editor.toolHint.shaker.dbf8h1"
+msgstr "Shaker"
+
+#: packages/nodes/src/i18n/definition-messages.ts
+msgid "editor.toolHint.single.1uzxurt"
+msgstr "Single"
+
+#: packages/nodes/src/i18n/definition-messages.ts
+msgid "editor.toolHint.singleHung.h8um4b"
+msgstr "Single hung"
+
+#: packages/nodes/src/i18n/definition-messages.ts
+msgid "editor.toolHint.sixPanel.upjm8"
+msgstr "Six-panel"
+
+#: packages/nodes/src/i18n/definition-messages.ts
+msgid "editor.toolHint.sliding.cd0jox"
+msgstr "Sliding"
+
+#: packages/nodes/src/i18n/definition-messages.ts
 msgid "editor.toolHint.slopeLevel.ftqp67"
 msgstr "Slope / level"
 
@@ -7672,18 +7707,6 @@ msgstr "Snap onto the run"
 #: packages/nodes/src/i18n/definition-messages.ts
 msgid "editor.toolHint.splitAtTheMarks.x5tpdd"
 msgstr "Split at the marks"
-
-#: packages/nodes/src/i18n/definition-messages.ts
-msgid "editor.toolHint.startGridAxis.k92yza"
-msgstr "Start grid axis"
-
-#: packages/nodes/src/i18n/definition-messages.ts
-msgid "editor.toolHint.startLineset.23q8dh"
-msgstr "Start lineset"
-
-#: packages/nodes/src/i18n/definition-messages.ts
-msgid "editor.toolHint.startLiquidLine.1rlxsgd"
-msgstr "Start liquid line"
 
 #: packages/nodes/src/i18n/definition-messages.ts
 msgid "editor.toolHint.startRun.r6fc5u"
@@ -7697,89 +7720,9 @@ msgstr "Start segment"
 msgid "editor.toolHint.stepBackOrCancel.zbfdkn"
 msgstr "Step back or cancel"
 
-#: packages/nodes/src/i18n/definition-messages.ts
+#: packages/editor/src/components/ui/helpers/placement-family-helper.tsx
 msgid "editor.toolHint.style.nf3vcm"
 msgstr "Style"
-
-#: packages/nodes/src/i18n/definition-messages.ts
-msgid "editor.toolHint.styleBarn.k9n1x"
-msgstr "Style: Barn"
-
-#: packages/nodes/src/i18n/definition-messages.ts
-msgid "editor.toolHint.styleCasement.ziklec"
-msgstr "Style: Casement"
-
-#: packages/nodes/src/i18n/definition-messages.ts
-msgid "editor.toolHint.styleCraftsman.52e6a9"
-msgstr "Style: Craftsman"
-
-#: packages/nodes/src/i18n/definition-messages.ts
-msgid "editor.toolHint.styleDoubleHung.1lg8pkg"
-msgstr "Style: Double-hung"
-
-#: packages/nodes/src/i18n/definition-messages.ts
-msgid "editor.toolHint.styleFrench.1ue3j64"
-msgstr "Style: French"
-
-#: packages/nodes/src/i18n/definition-messages.ts
-msgid "editor.toolHint.styleGlass.qudnb4"
-msgstr "Style: Glass"
-
-#: packages/nodes/src/i18n/definition-messages.ts
-msgid "editor.toolHint.styleGrid.1vuq4po"
-msgstr "Style: Grid"
-
-#: packages/nodes/src/i18n/definition-messages.ts
-msgid "editor.toolHint.styleHalfLouvered.13b1few"
-msgstr "Style: Half-louvered"
-
-#: packages/nodes/src/i18n/definition-messages.ts
-msgid "editor.toolHint.styleHorizontalBands.12ethxk"
-msgstr "Style: Horizontal bands"
-
-#: packages/nodes/src/i18n/definition-messages.ts
-msgid "editor.toolHint.styleModern.1fh8hhn"
-msgstr "Style: Modern"
-
-#: packages/nodes/src/i18n/definition-messages.ts
-msgid "editor.toolHint.stylePanel.922jze"
-msgstr "Style: Panel"
-
-#: packages/nodes/src/i18n/definition-messages.ts
-msgid "editor.toolHint.stylePaneledGlass.17a17en"
-msgstr "Style: Paneled glass"
-
-#: packages/nodes/src/i18n/definition-messages.ts
-msgid "editor.toolHint.styleShaker.49z17k"
-msgstr "Style: Shaker"
-
-#: packages/nodes/src/i18n/definition-messages.ts
-msgid "editor.toolHint.styleSingle.6f3cm0"
-msgstr "Style: Single"
-
-#: packages/nodes/src/i18n/definition-messages.ts
-msgid "editor.toolHint.styleSixPanel.u49laj"
-msgstr "Style: Six-panel"
-
-#: packages/nodes/src/i18n/definition-messages.ts
-msgid "editor.toolHint.styleSliding.q81s0i"
-msgstr "Style: Sliding"
-
-#: packages/nodes/src/i18n/definition-messages.ts
-msgid "editor.toolHint.styleTallGrid.1eotg3x"
-msgstr "Style: Tall grid"
-
-#: packages/nodes/src/i18n/definition-messages.ts
-msgid "editor.toolHint.styleTransom.kb9bh6"
-msgstr "Style: Transom"
-
-#: packages/nodes/src/i18n/definition-messages.ts
-msgid "editor.toolHint.styleTripleHung.pxnqi3"
-msgstr "Style: Triple-hung"
-
-#: packages/nodes/src/i18n/definition-messages.ts
-msgid "editor.toolHint.styleWideGrid.12n27et"
-msgstr "Style: Wide grid"
 
 #: packages/nodes/src/i18n/definition-messages.ts
 msgid "editor.toolHint.switchRotationAxisYXZ.15lohm6"
@@ -7790,100 +7733,32 @@ msgid "editor.toolHint.takeTheLastPointBack.1bfgd5k"
 msgstr "Take the last point back"
 
 #: packages/nodes/src/i18n/definition-messages.ts
-msgid "editor.toolHint.theWallsMeetAtTooSharp.kh3wi3"
-msgstr "The walls meet at too sharp or too flat an angle"
+msgid "editor.toolHint.tallGrid.1262suy"
+msgstr "Tall grid"
 
 #: packages/nodes/src/i18n/definition-messages.ts
-msgid "editor.toolHint.theWindowWaitingThereIsTaller.1tqwez4"
-msgstr "The window waiting there is taller than this wall"
+msgid "editor.toolHint.tiltAndTurn.10y1oh2"
+msgstr "Tilt and turn"
 
 #: packages/nodes/src/i18n/definition-messages.ts
-msgid "editor.toolHint.threeOrMoreWallsMeetHere.rgifif"
-msgstr "Three or more walls meet here"
+msgid "editor.toolHint.transom.eda2np"
+msgstr "Transom"
 
 #: packages/nodes/src/i18n/definition-messages.ts
-msgid "editor.toolHint.traceCeilingOutline.1b639wv"
-msgstr "Trace ceiling outline"
+msgid "editor.toolHint.tripleHung.1188p98"
+msgstr "Triple-hung"
 
-#: packages/nodes/src/i18n/definition-messages.ts
-msgid "editor.toolHint.traceSlabOutline.z0j2lc"
-msgstr "Trace slab outline"
-
-#: packages/nodes/src/i18n/definition-messages.ts
+#: packages/editor/src/components/ui/helpers/placement-family-helper.tsx
 msgid "editor.toolHint.type.1m2zofh"
 msgstr "Type"
-
-#: packages/nodes/src/i18n/definition-messages.ts
-msgid "editor.toolHint.typeAwning.1cj59al"
-msgstr "Type: Awning"
-
-#: packages/nodes/src/i18n/definition-messages.ts
-msgid "editor.toolHint.typeBarn.sbnygq"
-msgstr "Type: Barn"
-
-#: packages/nodes/src/i18n/definition-messages.ts
-msgid "editor.toolHint.typeBay.1200hc1"
-msgstr "Type: Bay"
-
-#: packages/nodes/src/i18n/definition-messages.ts
-msgid "editor.toolHint.typeBow.14s2t9p"
-msgstr "Type: Bow"
 
 #: packages/nodes/src/i18n/definition-messages.ts
 msgid "editor.toolHint.typeCabinet.1r68je5"
 msgstr "Type: Cabinet"
 
 #: packages/nodes/src/i18n/definition-messages.ts
-msgid "editor.toolHint.typeCasement.176uo9j"
-msgstr "Type: Casement"
-
-#: packages/nodes/src/i18n/definition-messages.ts
-msgid "editor.toolHint.typeDouble.af7w4i"
-msgstr "Type: Double"
-
-#: packages/nodes/src/i18n/definition-messages.ts
-msgid "editor.toolHint.typeDoubleHung.t482fu"
-msgstr "Type: Double Hung"
-
-#: packages/nodes/src/i18n/definition-messages.ts
-msgid "editor.toolHint.typeFixed.v1cjez"
-msgstr "Type: Fixed"
-
-#: packages/nodes/src/i18n/definition-messages.ts
-msgid "editor.toolHint.typeFolding.sxxyng"
-msgstr "Type: Folding"
-
-#: packages/nodes/src/i18n/definition-messages.ts
-msgid "editor.toolHint.typeFrench.1y57z1b"
-msgstr "Type: French"
-
-#: packages/nodes/src/i18n/definition-messages.ts
-msgid "editor.toolHint.typeHinged.1xrcfju"
-msgstr "Type: Hinged"
-
-#: packages/nodes/src/i18n/definition-messages.ts
 msgid "editor.toolHint.typeIsland.ufr3ce"
 msgstr "Type: Island"
-
-#: packages/nodes/src/i18n/definition-messages.ts
-msgid "editor.toolHint.typeLouvered.oxl1cz"
-msgstr "Type: Louvered"
-
-#: packages/nodes/src/i18n/definition-messages.ts
-msgid "editor.toolHint.typePocket.hc65x9"
-msgstr "Type: Pocket"
-
-#: packages/nodes/src/i18n/definition-messages.ts
-msgid "editor.toolHint.typeSingleHung.p53pyl"
-msgstr "Type: Single Hung"
-
-#: packages/nodes/src/i18n/definition-messages.ts
-msgid "editor.toolHint.typeSliding.nwmr3f"
-msgstr "Type: Sliding"
-
-#: packages/nodes/src/i18n/definition-messages.ts
-msgid "editor.toolHint.typeTiltAndTurn.5rrbaw"
-msgstr "Type: Tilt and Turn"
 
 #: packages/nodes/src/i18n/definition-messages.ts
 msgid "editor.toolHint.verticalStackClickToPlace.ijcn4q"
@@ -7894,12 +7769,8 @@ msgid "editor.toolHint.wasteVent.1hvi3vj"
 msgstr "Waste / vent"
 
 #: packages/nodes/src/i18n/definition-messages.ts
-msgid "editor.toolHint.windowStyleClickOrPressL.ah7qm9"
-msgstr "Window style — click or press L to cycle"
-
-#: packages/nodes/src/i18n/definition-messages.ts
-msgid "editor.toolHint.windowTypeClickOrPressO.wv4x35"
-msgstr "Window type — click or press O to cycle"
+msgid "editor.toolHint.wideGrid.bmdk86"
+msgstr "Wide grid"
 
 #: packages/editor/src/components/tools/distribution/distribution-run-tool.tsx
 msgid "editor.tools.distribution.distributionRunTool.lengthField"
@@ -8173,102 +8044,6 @@ msgstr "Small louvered exhaust vent that sits on a roof slope."
 #: packages/nodes/src/i18n/definition-messages.ts
 msgid "node.boxVent.label"
 msgstr "Box Vent"
-
-#: packages/nodes/src/box-vent/panel.tsx
-msgid "node.boxVent.panel.actions"
-msgstr "Actions"
-
-#: packages/nodes/src/box-vent/panel.tsx
-msgid "node.boxVent.panel.baseFlange"
-msgstr "Base Flange"
-
-#: packages/nodes/src/box-vent/panel.tsx
-msgid "node.boxVent.panel.baseHeight"
-msgstr "Base Height"
-
-#: packages/nodes/src/box-vent/panel.tsx
-msgid "node.boxVent.panel.baseInset"
-msgstr "Base Inset"
-
-#: packages/nodes/src/box-vent/panel.tsx
-msgid "node.boxVent.panel.box"
-msgstr "Box"
-
-#: packages/nodes/src/box-vent/panel.tsx
-msgid "node.boxVent.panel.boxVent"
-msgstr "Box Vent"
-
-#: packages/nodes/src/box-vent/panel.tsx
-msgid "node.boxVent.panel.cap"
-msgstr "Cap"
-
-#: packages/nodes/src/box-vent/panel.tsx
-msgid "node.boxVent.panel.capHeight"
-msgstr "Cap Height"
-
-#: packages/nodes/src/box-vent/panel.tsx
-msgid "node.boxVent.panel.cornerBevel"
-msgstr "Corner Bevel"
-
-#: packages/nodes/src/box-vent/panel.tsx
-msgid "node.boxVent.panel.delete"
-msgstr "Delete"
-
-#: packages/nodes/src/box-vent/panel.tsx
-msgid "node.boxVent.panel.depth"
-msgstr "Depth"
-
-#: packages/nodes/src/box-vent/panel.tsx
-msgid "node.boxVent.panel.dimensions"
-msgstr "Dimensions"
-
-#: packages/nodes/src/box-vent/panel.tsx
-msgid "node.boxVent.panel.dome"
-msgstr "Dome"
-
-#: packages/nodes/src/box-vent/panel.tsx
-msgid "node.boxVent.panel.domeCurvature"
-msgstr "Dome Curvature"
-
-#: packages/nodes/src/box-vent/panel.tsx
-msgid "node.boxVent.panel.duplicate"
-msgstr "Duplicate"
-
-#: packages/nodes/src/box-vent/panel.tsx
-msgid "node.boxVent.panel.gapHeight"
-msgstr "Gap Height"
-
-#: packages/nodes/src/box-vent/panel.tsx
-msgid "node.boxVent.panel.height"
-msgstr "Height"
-
-#: packages/nodes/src/box-vent/panel.tsx
-msgid "node.boxVent.panel.hoodOverhang"
-msgstr "Hood Overhang"
-
-#: packages/nodes/src/box-vent/panel.tsx
-msgid "node.boxVent.panel.move"
-msgstr "Move"
-
-#: packages/nodes/src/box-vent/panel.tsx
-msgid "node.boxVent.panel.position"
-msgstr "Position"
-
-#: packages/nodes/src/box-vent/panel.tsx
-msgid "node.boxVent.panel.rotation"
-msgstr "Rotation"
-
-#: packages/nodes/src/box-vent/panel.tsx
-msgid "node.boxVent.panel.style"
-msgstr "Style"
-
-#: packages/nodes/src/box-vent/panel.tsx
-msgid "node.boxVent.panel.topTaper"
-msgstr "Top Taper"
-
-#: packages/nodes/src/box-vent/panel.tsx
-msgid "node.boxVent.panel.width"
-msgstr "Width"
 
 #: packages/nodes/src/i18n/definition-messages.ts
 msgid "node.building.description"
@@ -9414,199 +9189,15 @@ msgstr "Vertical masonry stack on a roof segment."
 msgid "node.chimney.label"
 msgstr "Chimney"
 
-#: packages/nodes/src/chimney/panel.tsx
-msgid "node.chimney.panel.aboveRidge"
-msgstr "Above Ridge"
-
-#: packages/nodes/src/chimney/panel.tsx
-msgid "node.chimney.panel.actions"
-msgstr "Actions"
-
-#: packages/nodes/src/chimney/panel.tsx
-msgid "node.chimney.panel.back"
-msgstr "Back"
-
-#: packages/nodes/src/chimney/panel.tsx
-msgid "node.chimney.panel.bands"
-msgstr "Bands"
-
-#: packages/nodes/src/chimney/panel.tsx
-msgid "node.chimney.panel.cap"
-msgstr "Cap"
-
-#: packages/nodes/src/chimney/panel.tsx
-msgid "node.chimney.panel.chimney"
-msgstr "Chimney"
-
-#: packages/nodes/src/chimney/panel.tsx
-msgid "node.chimney.panel.chimneyType"
-msgstr "Chimney Type"
-
-#: packages/nodes/src/chimney/panel.tsx
-msgid "node.chimney.panel.corbeled"
-msgstr "Corbeled"
-
-#: packages/nodes/src/chimney/panel.tsx
-msgid "node.chimney.panel.cornerBevel"
-msgstr "Corner Bevel"
-
-#: packages/nodes/src/chimney/panel.tsx
-msgid "node.chimney.panel.count"
-msgstr "Count"
-
-#: packages/nodes/src/chimney/panel.tsx
-msgid "node.chimney.panel.cricket"
-msgstr "Cricket"
-
-#: packages/nodes/src/chimney/panel.tsx
-msgid "node.chimney.panel.cutoutOffset"
-msgstr "Cutout Offset"
-
-#: packages/nodes/src/chimney/panel.tsx
-msgid "node.chimney.panel.delete"
-msgstr "Delete"
-
-#: packages/nodes/src/chimney/panel.tsx
-msgid "node.chimney.panel.depth"
-msgstr "Depth"
-
-#: packages/nodes/src/chimney/panel.tsx
-msgid "node.chimney.panel.diameter"
-msgstr "Diameter"
-
-#: packages/nodes/src/chimney/panel.tsx
-msgid "node.chimney.panel.double"
-msgstr "Double"
-
-#: packages/nodes/src/chimney/panel.tsx
-msgid "node.chimney.panel.extent"
-msgstr "Extent"
-
-#: packages/nodes/src/chimney/panel.tsx
-msgid "node.chimney.panel.flat"
-msgstr "Flat"
-
-#: packages/nodes/src/chimney/panel.tsx
-msgid "node.chimney.panel.flues"
-msgstr "Flues"
-
-#: packages/nodes/src/chimney/panel.tsx
-msgid "node.chimney.panel.footprint"
-msgstr "Footprint"
-
-#: packages/nodes/src/chimney/panel.tsx
-msgid "node.chimney.panel.front"
-msgstr "Front"
-
-#: packages/nodes/src/chimney/panel.tsx
-msgid "node.chimney.panel.height"
-msgstr "Height"
-
-#: packages/nodes/src/chimney/panel.tsx
-msgid "node.chimney.panel.hollowDepth"
-msgstr "Hollow Depth"
-
-#: packages/nodes/src/chimney/panel.tsx
-msgid "node.chimney.panel.length"
-msgstr "Length"
-
-#: packages/nodes/src/chimney/panel.tsx
-msgid "node.chimney.panel.none"
-msgstr "None"
-
-#: packages/nodes/src/chimney/panel.tsx
-msgid "node.chimney.panel.offset"
-msgstr "Offset"
-
-#: packages/nodes/src/chimney/panel.tsx
-msgid "node.chimney.panel.overhang"
-msgstr "Overhang"
-
-#: packages/nodes/src/chimney/panel.tsx
-msgid "node.chimney.panel.panels"
-msgstr "Panels"
-
-#: packages/nodes/src/chimney/panel.tsx
-msgid "node.chimney.panel.position"
-msgstr "Position"
-
-#: packages/nodes/src/chimney/panel.tsx
-msgid "node.chimney.panel.rectangular"
-msgstr "Rectangular"
-
-#: packages/nodes/src/chimney/panel.tsx
-msgid "node.chimney.panel.rotation"
-msgstr "Rotation"
-
-#: packages/nodes/src/chimney/panel.tsx
-msgid "node.chimney.panel.round"
-msgstr "Round"
-
-#: packages/nodes/src/chimney/panel.tsx
-msgid "node.chimney.panel.shoulder"
-msgstr "Shoulder"
-
-#: packages/nodes/src/chimney/panel.tsx
-msgid "node.chimney.panel.sideMargin"
-msgstr "Side Margin"
-
-#: packages/nodes/src/chimney/panel.tsx
-msgid "node.chimney.panel.simple"
-msgstr "Simple"
-
-#: packages/nodes/src/chimney/panel.tsx
-msgid "node.chimney.panel.single"
-msgstr "Single"
-
-#: packages/nodes/src/chimney/panel.tsx
-msgid "node.chimney.panel.sloped"
-msgstr "Sloped"
-
-#: packages/nodes/src/chimney/panel.tsx
-msgid "node.chimney.panel.spacing"
-msgstr "Spacing"
-
-#: packages/nodes/src/chimney/panel.tsx
-msgid "node.chimney.panel.square"
-msgstr "Square"
-
-#: packages/nodes/src/chimney/panel.tsx
-msgid "node.chimney.panel.stepped"
-msgstr "Stepped"
-
-#: packages/nodes/src/chimney/panel.tsx
-msgid "node.chimney.panel.style"
-msgstr "Style"
-
-#: packages/nodes/src/chimney/panel.tsx
-msgid "node.chimney.panel.tapered"
-msgstr "Tapered"
-
-#: packages/nodes/src/chimney/panel.tsx
-msgid "node.chimney.panel.thickness"
-msgstr "Thickness"
-
-#: packages/nodes/src/chimney/panel.tsx
-msgid "node.chimney.panel.topOffset"
-msgstr "Top Offset"
-
-#: packages/nodes/src/chimney/panel.tsx
-msgid "node.chimney.panel.wallThickness"
-msgstr "Wall Thickness"
-
-#: packages/nodes/src/chimney/panel.tsx
-msgid "node.chimney.panel.width"
-msgstr "Width"
-
-#: packages/nodes/src/chimney/panel.tsx
+#: packages/nodes/src/chimney/parametrics.ts
 msgid "node.chimney.preset.brick"
 msgstr "Brick"
 
-#: packages/nodes/src/chimney/panel.tsx
+#: packages/nodes/src/chimney/parametrics.ts
 msgid "node.chimney.preset.modern"
 msgstr "Modern"
 
-#: packages/nodes/src/chimney/panel.tsx
+#: packages/nodes/src/chimney/parametrics.ts
 msgid "node.chimney.preset.round"
 msgstr "Round"
 
@@ -10323,70 +9914,6 @@ msgstr "Louvered roof lantern with a dome or pyramid cap and optional finial."
 #: packages/nodes/src/i18n/definition-messages.ts
 msgid "node.cupola.label"
 msgstr "Cupola"
-
-#: packages/nodes/src/cupola/panel.tsx
-msgid "node.cupola.panel.actions"
-msgstr "Actions"
-
-#: packages/nodes/src/cupola/panel.tsx
-msgid "node.cupola.panel.cupola"
-msgstr "Cupola"
-
-#: packages/nodes/src/cupola/panel.tsx
-msgid "node.cupola.panel.delete"
-msgstr "Delete"
-
-#: packages/nodes/src/cupola/panel.tsx
-msgid "node.cupola.panel.depth"
-msgstr "Depth"
-
-#: packages/nodes/src/cupola/panel.tsx
-msgid "node.cupola.panel.dimensions"
-msgstr "Dimensions"
-
-#: packages/nodes/src/cupola/panel.tsx
-msgid "node.cupola.panel.dome"
-msgstr "Dome"
-
-#: packages/nodes/src/cupola/panel.tsx
-msgid "node.cupola.panel.duplicate"
-msgstr "Duplicate"
-
-#: packages/nodes/src/cupola/panel.tsx
-msgid "node.cupola.panel.finial"
-msgstr "Finial"
-
-#: packages/nodes/src/cupola/panel.tsx
-msgid "node.cupola.panel.height"
-msgstr "Height"
-
-#: packages/nodes/src/cupola/panel.tsx
-msgid "node.cupola.panel.move"
-msgstr "Move"
-
-#: packages/nodes/src/cupola/panel.tsx
-msgid "node.cupola.panel.noFinial"
-msgstr "No Finial"
-
-#: packages/nodes/src/cupola/panel.tsx
-msgid "node.cupola.panel.position"
-msgstr "Position"
-
-#: packages/nodes/src/cupola/panel.tsx
-msgid "node.cupola.panel.pyramid"
-msgstr "Pyramid"
-
-#: packages/nodes/src/cupola/panel.tsx
-msgid "node.cupola.panel.rotation"
-msgstr "Rotation"
-
-#: packages/nodes/src/cupola/panel.tsx
-msgid "node.cupola.panel.style"
-msgstr "Style"
-
-#: packages/nodes/src/cupola/panel.tsx
-msgid "node.cupola.panel.width"
-msgstr "Width"
 
 #: packages/nodes/src/ceiling/panel.tsx
 #: packages/nodes/src/slab/panel.tsx
@@ -11182,23 +10709,6 @@ msgstr "Duct terminal — supply register, ceiling diffuser, or return grille. D
 msgid "node.ductTerminal.label"
 msgstr "Register"
 
-#: packages/nodes/src/duct-terminal/tool.tsx
-msgid "node.ductTerminal.tool.mount"
-msgstr "{mount, select, floor {Mount Floor} ceiling {Mount Ceiling} wall {Mount Wall} other {Mount {label}}}"
-
-#. Key hint: pressing M switches the mounting surface.
-#: packages/nodes/src/duct-terminal/tool.tsx
-msgid "node.ductTerminal.tool.mSurface"
-msgstr "M surface"
-
-#: packages/nodes/src/duct-terminal/tool.tsx
-msgid "node.ductTerminal.tool.rTRotate"
-msgstr "R/T rotate"
-
-#: packages/nodes/src/duct-terminal/tool.tsx
-msgid "node.ductTerminal.tool.snappedToDuct"
-msgstr "Snapped to duct"
-
 #: packages/nodes/src/i18n/definition-messages.ts
 msgid "node.element.class.actuator"
 msgstr "Actuator"
@@ -11963,74 +11473,6 @@ msgstr "Low curved lens-shaped roof vent with a louvered front."
 msgid "node.eyebrowVent.label"
 msgstr "Eyebrow Vent"
 
-#: packages/nodes/src/eyebrow-vent/panel.tsx
-msgid "node.eyebrowVent.panel.actions"
-msgstr "Actions"
-
-#: packages/nodes/src/eyebrow-vent/panel.tsx
-msgid "node.eyebrowVent.panel.backHeight"
-msgstr "Back height"
-
-#: packages/nodes/src/eyebrow-vent/panel.tsx
-msgid "node.eyebrowVent.panel.delete"
-msgstr "Delete"
-
-#: packages/nodes/src/eyebrow-vent/panel.tsx
-msgid "node.eyebrowVent.panel.depth"
-msgstr "Depth"
-
-#: packages/nodes/src/eyebrow-vent/panel.tsx
-msgid "node.eyebrowVent.panel.dimensions"
-msgstr "Dimensions"
-
-#: packages/nodes/src/eyebrow-vent/panel.tsx
-msgid "node.eyebrowVent.panel.duplicate"
-msgstr "Duplicate"
-
-#: packages/nodes/src/eyebrow-vent/panel.tsx
-msgid "node.eyebrowVent.panel.eyebrowVent"
-msgstr "Eyebrow Vent"
-
-#: packages/nodes/src/eyebrow-vent/panel.tsx
-msgid "node.eyebrowVent.panel.halfRound"
-msgstr "Half-round"
-
-#: packages/nodes/src/eyebrow-vent/panel.tsx
-msgid "node.eyebrowVent.panel.height"
-msgstr "Height"
-
-#: packages/nodes/src/eyebrow-vent/panel.tsx
-msgid "node.eyebrowVent.panel.louvers"
-msgstr "Louvers"
-
-#: packages/nodes/src/eyebrow-vent/panel.tsx
-msgid "node.eyebrowVent.panel.move"
-msgstr "Move"
-
-#: packages/nodes/src/eyebrow-vent/panel.tsx
-msgid "node.eyebrowVent.panel.position"
-msgstr "Position"
-
-#: packages/nodes/src/eyebrow-vent/panel.tsx
-msgid "node.eyebrowVent.panel.rotation"
-msgstr "Rotation"
-
-#: packages/nodes/src/eyebrow-vent/panel.tsx
-msgid "node.eyebrowVent.panel.scoop"
-msgstr "Scoop"
-
-#: packages/nodes/src/eyebrow-vent/panel.tsx
-msgid "node.eyebrowVent.panel.slantBox"
-msgstr "Slant-box"
-
-#: packages/nodes/src/eyebrow-vent/panel.tsx
-msgid "node.eyebrowVent.panel.style"
-msgstr "Style"
-
-#: packages/nodes/src/eyebrow-vent/panel.tsx
-msgid "node.eyebrowVent.panel.width"
-msgstr "Width"
-
 #: packages/nodes/src/i18n/definition-messages.ts
 msgid "node.fence.description"
 msgstr "A straight or curved fence segment with configurable posts and infill."
@@ -12391,10 +11833,6 @@ msgstr "Furnace, air handler, or condenser — duct runs connect to its supply/r
 msgid "node.hvacEquipment.label"
 msgstr "HVAC Unit"
 
-#: packages/nodes/src/hvac-equipment/tool.tsx
-msgid "node.hvacEquipment.tool.rTRotate"
-msgstr "R/T rotate"
-
 #: packages/nodes/src/i18n/definition-messages.ts
 msgid "node.importedMesh.description"
 msgstr "Geometry preserved from an imported model when no native Pascal shape exists."
@@ -12748,14 +12186,6 @@ msgstr "Standalone refrigerant liquid line — a thin bare-copper run; Follow mo
 msgid "node.liquidLine.label"
 msgstr "Liquid Line"
 
-#: packages/nodes/src/liquid-line/tool.tsx
-msgid "node.liquidLine.tool.clickToTraceThisLinesetRun"
-msgstr "Click to trace this lineset run"
-
-#: packages/nodes/src/liquid-line/tool.tsx
-msgid "node.liquidLine.tool.followHoverALineset"
-msgstr "Follow: hover a lineset"
-
 #: packages/nodes/src/i18n/definition-messages.ts
 msgid "node.measurement.description"
 msgstr "A persistent distance, angle, area, perimeter, or volume annotation."
@@ -13014,14 +12444,6 @@ msgstr "DWV P-trap — water seal on the waste line. The trap arm runs to the ve
 msgid "node.pipeTrap.label"
 msgstr "Trap"
 
-#: packages/nodes/src/pipe-trap/tool.tsx
-msgid "node.pipeTrap.tool.diameterTrap"
-msgstr "{diameter}\" Trap"
-
-#: packages/nodes/src/pipe-trap/tool.tsx
-msgid "node.pipeTrap.tool.rTRotate"
-msgstr "R/T rotate"
-
 #: packages/nodes/src/planting/area-control.tsx
 msgid "node.planting.area.label"
 msgstr "Area"
@@ -13141,74 +12563,6 @@ msgstr "Ventilation strip running along the ridge of a roof segment."
 #: packages/nodes/src/i18n/definition-messages.ts
 msgid "node.ridgeVent.label"
 msgstr "Ridge Vent"
-
-#: packages/nodes/src/ridge-vent/panel.tsx
-msgid "node.ridgeVent.panel.actions"
-msgstr "Actions"
-
-#: packages/nodes/src/ridge-vent/panel.tsx
-msgid "node.ridgeVent.panel.delete"
-msgstr "Delete"
-
-#: packages/nodes/src/ridge-vent/panel.tsx
-msgid "node.ridgeVent.panel.dimensions"
-msgstr "Dimensions"
-
-#: packages/nodes/src/ridge-vent/panel.tsx
-msgid "node.ridgeVent.panel.duplicate"
-msgstr "Duplicate"
-
-#: packages/nodes/src/ridge-vent/panel.tsx
-msgid "node.ridgeVent.panel.endCaps"
-msgstr "End Caps"
-
-#: packages/nodes/src/ridge-vent/panel.tsx
-msgid "node.ridgeVent.panel.flanged"
-msgstr "Flanged"
-
-#: packages/nodes/src/ridge-vent/panel.tsx
-msgid "node.ridgeVent.panel.height"
-msgstr "Height"
-
-#: packages/nodes/src/ridge-vent/panel.tsx
-msgid "node.ridgeVent.panel.length"
-msgstr "Length"
-
-#: packages/nodes/src/ridge-vent/panel.tsx
-msgid "node.ridgeVent.panel.move"
-msgstr "Move"
-
-#: packages/nodes/src/ridge-vent/panel.tsx
-msgid "node.ridgeVent.panel.open"
-msgstr "Open"
-
-#: packages/nodes/src/ridge-vent/panel.tsx
-msgid "node.ridgeVent.panel.position"
-msgstr "Position"
-
-#: packages/nodes/src/ridge-vent/panel.tsx
-msgid "node.ridgeVent.panel.ridgeVent"
-msgstr "Ridge Vent"
-
-#: packages/nodes/src/ridge-vent/panel.tsx
-msgid "node.ridgeVent.panel.rotation"
-msgstr "Rotation"
-
-#: packages/nodes/src/ridge-vent/panel.tsx
-msgid "node.ridgeVent.panel.shingled"
-msgstr "Shingled"
-
-#: packages/nodes/src/ridge-vent/panel.tsx
-msgid "node.ridgeVent.panel.standard"
-msgstr "Standard"
-
-#: packages/nodes/src/ridge-vent/panel.tsx
-msgid "node.ridgeVent.panel.style"
-msgstr "Style"
-
-#: packages/nodes/src/ridge-vent/panel.tsx
-msgid "node.ridgeVent.panel.width"
-msgstr "Width"
 
 #: packages/nodes/src/i18n/definition-messages.ts
 msgid "node.robot.description"
@@ -14549,147 +13903,23 @@ msgstr "Framed glass opening on a roof segment."
 msgid "node.skylight.label"
 msgstr "Skylight"
 
-#: packages/nodes/src/skylight/panel.tsx
-msgid "node.skylight.panel.actions"
-msgstr "Actions"
-
-#: packages/nodes/src/skylight/panel.tsx
-msgid "node.skylight.panel.alongX"
-msgstr "Along X"
-
-#: packages/nodes/src/skylight/panel.tsx
-msgid "node.skylight.panel.alongZ"
-msgstr "Along Z"
-
-#: packages/nodes/src/skylight/panel.tsx
-msgid "node.skylight.panel.bottom"
-msgstr "Bottom"
-
-#: packages/nodes/src/skylight/panel.tsx
-msgid "node.skylight.panel.curb"
-msgstr "Curb"
-
-#: packages/nodes/src/skylight/panel.tsx
-msgid "node.skylight.panel.cutoutOffset"
-msgstr "Cutout Offset"
-
-#: packages/nodes/src/skylight/panel.tsx
-msgid "node.skylight.panel.delete"
-msgstr "Delete"
-
-#: packages/nodes/src/skylight/panel.tsx
-msgid "node.skylight.panel.depth"
-msgstr "Depth"
-
-#: packages/nodes/src/skylight/panel.tsx
-msgid "node.skylight.panel.dimensions"
-msgstr "Dimensions"
-
-#: packages/nodes/src/skylight/panel.tsx
-msgid "node.skylight.panel.frame"
-msgstr "Frame"
-
-#: packages/nodes/src/skylight/panel.tsx
-msgid "node.skylight.panel.glassThickness"
-msgstr "Glass Thickness"
-
-#: packages/nodes/src/skylight/panel.tsx
-msgid "node.skylight.panel.height"
-msgstr "Height"
-
-#: packages/nodes/src/skylight/panel.tsx
-msgid "node.skylight.panel.lanternHeight"
-msgstr "Lantern Height"
-
-#: packages/nodes/src/skylight/panel.tsx
-msgid "node.skylight.panel.left"
-msgstr "Left"
-
-#: packages/nodes/src/skylight/panel.tsx
-msgid "node.skylight.panel.motor"
-msgstr "Motor"
-
-#: packages/nodes/src/skylight/panel.tsx
-msgid "node.skylight.panel.motorHousing"
-msgstr "Motor Housing"
-
-#: packages/nodes/src/skylight/panel.tsx
-msgid "node.skylight.panel.no"
-msgstr "No"
-
-#: packages/nodes/src/skylight/panel.tsx
-msgid "node.skylight.panel.noMotor"
-msgstr "No Motor"
-
-#: packages/nodes/src/skylight/panel.tsx
-msgid "node.skylight.panel.open"
-msgstr "Open"
-
-#: packages/nodes/src/skylight/panel.tsx
-msgid "node.skylight.panel.openingAngle"
-msgstr "Opening Angle"
-
-#: packages/nodes/src/skylight/panel.tsx
-msgid "node.skylight.panel.position"
-msgstr "Position"
-
-#: packages/nodes/src/skylight/panel.tsx
-msgid "node.skylight.panel.right"
-msgstr "Right"
-
-#: packages/nodes/src/skylight/panel.tsx
-msgid "node.skylight.panel.rotation"
-msgstr "Rotation"
-
-#: packages/nodes/src/skylight/panel.tsx
-msgid "node.skylight.panel.skylight"
-msgstr "Skylight"
-
-#: packages/nodes/src/skylight/panel.tsx
-msgid "node.skylight.panel.thickness"
-msgstr "Thickness"
-
-#: packages/nodes/src/skylight/panel.tsx
-msgid "node.skylight.panel.top"
-msgstr "Top"
-
-#: packages/nodes/src/skylight/panel.tsx
-msgid "node.skylight.panel.topScale"
-msgstr "Top Scale"
-
-#: packages/nodes/src/skylight/panel.tsx
-msgid "node.skylight.panel.trackWidth"
-msgstr "Track Width"
-
-#: packages/nodes/src/skylight/panel.tsx
-msgid "node.skylight.panel.type"
-msgstr "Type"
-
-#: packages/nodes/src/skylight/panel.tsx
-msgid "node.skylight.panel.width"
-msgstr "Width"
-
-#: packages/nodes/src/skylight/panel.tsx
-msgid "node.skylight.panel.yes"
-msgstr "Yes"
-
-#: packages/nodes/src/skylight/panel.tsx
+#: packages/nodes/src/skylight/parametrics.ts
 msgid "node.skylight.type.flat"
 msgstr "Flat roof skylight"
 
-#: packages/nodes/src/skylight/panel.tsx
+#: packages/nodes/src/skylight/parametrics.ts
 msgid "node.skylight.type.lantern"
 msgstr "Roof lantern"
 
-#: packages/nodes/src/skylight/panel.tsx
+#: packages/nodes/src/skylight/parametrics.ts
 msgid "node.skylight.type.opening"
 msgstr "Opening skylight"
 
-#: packages/nodes/src/skylight/panel.tsx
+#: packages/nodes/src/skylight/parametrics.ts
 msgid "node.skylight.type.sliding"
 msgstr "Sliding skylight"
 
-#: packages/nodes/src/skylight/panel.tsx
+#: packages/nodes/src/skylight/parametrics.ts
 msgid "node.skylight.type.walkOn"
 msgstr "Walk-on rooflight"
 
@@ -14829,111 +14059,19 @@ msgstr "Grid of photovoltaic panels mounted on a roof segment."
 msgid "node.solarPanel.label"
 msgstr "Solar Panel"
 
-#: packages/nodes/src/solar-panel/panel.tsx
-msgid "node.solarPanel.panel.actions"
-msgstr "Actions"
-
-#: packages/nodes/src/solar-panel/panel.tsx
-msgid "node.solarPanel.panel.array"
-msgstr "Array"
-
-#: packages/nodes/src/solar-panel/panel.tsx
-msgid "node.solarPanel.panel.autoFitToRoof"
-msgstr "Auto-fit to roof"
-
-#: packages/nodes/src/solar-panel/panel.tsx
-msgid "node.solarPanel.panel.columns"
-msgstr "Columns"
-
-#: packages/nodes/src/solar-panel/panel.tsx
-msgid "node.solarPanel.panel.customDimensionsDonTMatchAny"
-msgstr "Custom — dimensions don't match any preset"
-
-#: packages/nodes/src/solar-panel/panel.tsx
-msgid "node.solarPanel.panel.delete"
-msgstr "Delete"
-
-#: packages/nodes/src/solar-panel/panel.tsx
-msgid "node.solarPanel.panel.flipOrientation"
-msgstr "Flip orientation"
-
-#: packages/nodes/src/solar-panel/panel.tsx
-msgid "node.solarPanel.panel.flush"
-msgstr "Flush"
-
-#: packages/nodes/src/solar-panel/panel.tsx
-msgid "node.solarPanel.panel.frameDepth"
-msgstr "Frame depth"
-
-#: packages/nodes/src/solar-panel/panel.tsx
-msgid "node.solarPanel.panel.frameThickness"
-msgstr "Frame thickness"
-
-#: packages/nodes/src/solar-panel/panel.tsx
-msgid "node.solarPanel.panel.gapX"
-msgstr "Gap X"
-
-#: packages/nodes/src/solar-panel/panel.tsx
-msgid "node.solarPanel.panel.gapY"
-msgstr "Gap Y"
-
-#: packages/nodes/src/solar-panel/panel.tsx
-msgid "node.solarPanel.panel.height"
-msgstr "Height"
-
-#: packages/nodes/src/solar-panel/panel.tsx
-msgid "node.solarPanel.panel.mounting"
-msgstr "Mounting"
-
-#: packages/nodes/src/solar-panel/panel.tsx
-msgid "node.solarPanel.panel.panel"
-msgstr "Panel"
-
-#: packages/nodes/src/solar-panel/panel.tsx
-msgid "node.solarPanel.panel.preset"
-msgstr "Preset"
-
-#: packages/nodes/src/solar-panel/panel.tsx
-msgid "node.solarPanel.panel.rows"
-msgstr "Rows"
-
-#: packages/nodes/src/solar-panel/panel.tsx
-msgid "node.solarPanel.panel.setbacksTooLarge"
-msgstr "Setbacks too large to fit a panel."
-
-#: packages/nodes/src/solar-panel/panel.tsx
-msgid "node.solarPanel.panel.solarPanel"
-msgstr "Solar Panel"
-
-#: packages/nodes/src/solar-panel/panel.tsx
-msgid "node.solarPanel.panel.standoff"
-msgstr "Standoff"
-
-#: packages/nodes/src/solar-panel/panel.tsx
-msgid "node.solarPanel.panel.tiltAngle"
-msgstr "Tilt angle"
-
-#: packages/nodes/src/solar-panel/panel.tsx
-msgid "node.solarPanel.panel.tilted"
-msgstr "Tilted"
-
-#: packages/nodes/src/solar-panel/panel.tsx
-msgid "node.solarPanel.panel.width"
-msgstr "Width"
-
-#: packages/nodes/src/solar-panel/panel.tsx
+#: packages/nodes/src/solar-panel/parametrics.ts
 msgid "node.solarPanel.preset.compact"
 msgstr "Compact"
 
-#: packages/nodes/src/solar-panel/panel.tsx
+#: packages/nodes/src/solar-panel/parametrics.ts
 msgid "node.solarPanel.preset.frameless"
 msgstr "Frameless"
 
-#: packages/nodes/src/solar-panel/panel.tsx
+#: packages/nodes/src/solar-panel/parametrics.ts
 msgid "node.solarPanel.preset.residential"
 msgstr "Residential"
 
-#: packages/nodes/src/solar-panel/panel.tsx
+#: packages/nodes/src/solar-panel/parametrics.ts
 msgid "node.solarPanel.preset.residentialLarge"
 msgstr "Residential Large"
 
@@ -15782,22 +14920,6 @@ msgstr "A seeded garden tree, rooted on the Site ground."
 msgid "node.tree.label"
 msgstr "Tree"
 
-#: packages/nodes/src/tree/placement-message.ts
-msgid "node.tree.placement.insideBuilding"
-msgstr "Plant the trunk outside the building footprint."
-
-#: packages/nodes/src/tree/placement-message.ts
-msgid "node.tree.placement.invalid"
-msgstr "The tree cannot be planted here. Choose another ground position."
-
-#: packages/nodes/src/tree/placement-message.ts
-msgid "node.tree.placement.noSite"
-msgstr "Choose a Site before planting a tree."
-
-#: packages/nodes/src/tree/placement-message.ts
-msgid "node.tree.placement.transform"
-msgstr "This building transform cannot be used for tree placement."
-
 #: packages/nodes/src/tree/spread-control.tsx
 msgid "node.tree.spread.label"
 msgstr "Spread"
@@ -15809,82 +14931,6 @@ msgstr "Wind-driven spinning whirlybird exhaust vent for a roof slope."
 #: packages/nodes/src/i18n/definition-messages.ts
 msgid "node.turbineVent.label"
 msgstr "Turbine Vent"
-
-#: packages/nodes/src/turbine-vent/panel.tsx
-msgid "node.turbineVent.panel.actions"
-msgstr "Actions"
-
-#: packages/nodes/src/turbine-vent/panel.tsx
-msgid "node.turbineVent.panel.cylinder"
-msgstr "Cylinder"
-
-#: packages/nodes/src/turbine-vent/panel.tsx
-msgid "node.turbineVent.panel.delete"
-msgstr "Delete"
-
-#: packages/nodes/src/turbine-vent/panel.tsx
-msgid "node.turbineVent.panel.diameter"
-msgstr "Diameter"
-
-#: packages/nodes/src/turbine-vent/panel.tsx
-msgid "node.turbineVent.panel.dimensions"
-msgstr "Dimensions"
-
-#: packages/nodes/src/turbine-vent/panel.tsx
-msgid "node.turbineVent.panel.duplicate"
-msgstr "Duplicate"
-
-#: packages/nodes/src/turbine-vent/panel.tsx
-msgid "node.turbineVent.panel.globe"
-msgstr "Globe"
-
-#: packages/nodes/src/turbine-vent/panel.tsx
-msgid "node.turbineVent.panel.height"
-msgstr "Height"
-
-#: packages/nodes/src/turbine-vent/panel.tsx
-msgid "node.turbineVent.panel.motion"
-msgstr "Motion"
-
-#: packages/nodes/src/turbine-vent/panel.tsx
-msgid "node.turbineVent.panel.move"
-msgstr "Move"
-
-#: packages/nodes/src/turbine-vent/panel.tsx
-msgid "node.turbineVent.panel.neckHeight"
-msgstr "Neck Height"
-
-#: packages/nodes/src/turbine-vent/panel.tsx
-msgid "node.turbineVent.panel.pause"
-msgstr "Pause"
-
-#: packages/nodes/src/turbine-vent/panel.tsx
-msgid "node.turbineVent.panel.play"
-msgstr "Play"
-
-#: packages/nodes/src/turbine-vent/panel.tsx
-msgid "node.turbineVent.panel.position"
-msgstr "Position"
-
-#: packages/nodes/src/turbine-vent/panel.tsx
-msgid "node.turbineVent.panel.rotation"
-msgstr "Rotation"
-
-#: packages/nodes/src/turbine-vent/panel.tsx
-msgid "node.turbineVent.panel.spinSpeed"
-msgstr "Spin Speed"
-
-#: packages/nodes/src/turbine-vent/panel.tsx
-msgid "node.turbineVent.panel.style"
-msgstr "Style"
-
-#: packages/nodes/src/turbine-vent/panel.tsx
-msgid "node.turbineVent.panel.turbineVent"
-msgstr "Turbine Vent"
-
-#: packages/nodes/src/turbine-vent/panel.tsx
-msgid "node.turbineVent.panel.vanes"
-msgstr "Vanes"
 
 #: packages/nodes/src/i18n/definition-messages.ts
 msgid "node.unit.description"
@@ -17153,6 +16199,14 @@ msgstr "Zone boundary unavailable"
 #: packages/nodes/src/zone/quantities-panel.tsx
 msgid "node.zone.quantitiesPanel.zoneQuantities"
 msgstr "Zone quantities"
+
+#: packages/nodes/src/lineset/parametrics.ts
+msgid "nodes.lineset.addLiquidLineBeside"
+msgstr "Add liquid line beside (left)"
+
+#: packages/nodes/src/lineset/parametrics.ts
+msgid "nodes.lineset.addLiquidLineBesideRight"
+msgstr "Add liquid line beside (right)"
 
 #: packages/viewer/src/components/viewer/selection-callout.tsx
 msgid "viewer.callout.action"

@@ -11,6 +11,7 @@
 import { readdirSync, readFileSync, statSync, writeFileSync } from 'node:fs'
 import { dirname, join, relative } from 'node:path'
 import { fileURLToPath } from 'node:url'
+import ts from '@typescript/typescript6'
 import { builtinPlugin } from '../index'
 
 const NODES_SRC = join(dirname(fileURLToPath(import.meta.url)), '..')
@@ -30,6 +31,10 @@ export type UniformityCounts = {
   numericInputMechanisms: string[]
   /** Files that use a numeric-input mechanism other than the shared `SliderControl`. */
   bespokeNumericInputFiles: string[]
+  /** Fields with `kind: 'custom'` in `parametrics.groups`, counted per kind. */
+  customRows: Record<string, number>
+  /** `kind === '...'` / `type === '...'` comparisons on node kinds inside `editor/src` and `core/src`, counted per file. */
+  kindSwitches: Record<string, number>
 }
 
 export type UniformityReport = UniformityCounts & {
@@ -51,6 +56,94 @@ function sourceFiles(dir: string): string[] {
     else if (/\.tsx?$/.test(entry) && !/\.(test|bench)\.tsx?$/.test(entry)) out.push(path)
   }
   return out
+}
+
+function sortRecord(record: Record<string, number>): Record<string, number> {
+  return Object.fromEntries(Object.entries(record).sort(([a], [b]) => a.localeCompare(b)))
+}
+
+const KIND_OR_TYPE_IDENT = /^(?:kind|type|[A-Za-z0-9_]+(?:Kind|Type))$/
+
+function unwrapExpression(expr: ts.Expression): ts.Expression {
+  let current = expr
+  while (true) {
+    if (
+      ts.isParenthesizedExpression(current) ||
+      ts.isNonNullExpression(current) ||
+      ts.isAsExpression(current) ||
+      ts.isSatisfiesExpression(current) ||
+      ts.isTypeAssertionExpression(current)
+    ) {
+      current = current.expression
+    } else {
+      return current
+    }
+  }
+}
+
+function extractStringLiteral(expr: ts.Expression): string | null {
+  const unwrapped = unwrapExpression(expr)
+  if (ts.isStringLiteral(unwrapped) || ts.isNoSubstitutionTemplateLiteral(unwrapped)) {
+    return unwrapped.text
+  }
+  return null
+}
+
+function isKindOrTypeExpression(expr: ts.Expression): boolean {
+  const unwrapped = unwrapExpression(expr)
+  if (ts.isIdentifier(unwrapped)) {
+    return KIND_OR_TYPE_IDENT.test(unwrapped.text)
+  }
+  if (ts.isPropertyAccessExpression(unwrapped)) {
+    return KIND_OR_TYPE_IDENT.test(unwrapped.name.text)
+  }
+  if (ts.isElementAccessExpression(unwrapped)) {
+    const key = extractStringLiteral(unwrapped.argumentExpression)
+    return key !== null && KIND_OR_TYPE_IDENT.test(key)
+  }
+  return false
+}
+
+function isEqualityOperator(kind: ts.SyntaxKind): boolean {
+  return (
+    kind === ts.SyntaxKind.EqualsEqualsEqualsToken ||
+    kind === ts.SyntaxKind.ExclamationEqualsEqualsToken ||
+    kind === ts.SyntaxKind.EqualsEqualsToken ||
+    kind === ts.SyntaxKind.ExclamationEqualsToken
+  )
+}
+
+export function countKindSwitches(
+  sourceText: string,
+  fileName: string,
+  builtInKinds: ReadonlySet<string>,
+): number {
+  const scriptKind = fileName.endsWith('.tsx') ? ts.ScriptKind.TSX : ts.ScriptKind.TS
+  const sf = ts.createSourceFile(fileName, sourceText, ts.ScriptTarget.Latest, false, scriptKind)
+  let count = 0
+
+  const visit = (node: ts.Node) => {
+    if (ts.isBinaryExpression(node) && isEqualityOperator(node.operatorToken.kind)) {
+      const rightLit = extractStringLiteral(node.right)
+      const leftLit = extractStringLiteral(node.left)
+      if (
+        (rightLit !== null && builtInKinds.has(rightLit) && isKindOrTypeExpression(node.left)) ||
+        (leftLit !== null && builtInKinds.has(leftLit) && isKindOrTypeExpression(node.right))
+      ) {
+        count++
+      }
+    } else if (ts.isSwitchStatement(node) && isKindOrTypeExpression(node.expression)) {
+      for (const clause of node.caseBlock.clauses) {
+        if (!ts.isCaseClause(clause)) continue
+        const lit = extractStringLiteral(clause.expression)
+        if (lit !== null && builtInKinds.has(lit)) count++
+      }
+    }
+    ts.forEachChild(node, visit)
+  }
+
+  visit(sf)
+  return count
 }
 
 /** Maps each built-in kind to the folder whose `definition.render` exports it. */
@@ -107,10 +200,7 @@ const NUMERIC_PATTERNS: [mechanism: string, pattern: RegExp][] = [
 /** Files that define a mechanism rather than use it. */
 const MECHANISM_DEFINITIONS = new Set([
   'editor/src/components/ui/controls/slider-control.tsx',
-  'editor/src/components/ui/controls/metric-control.tsx',
-  'editor/src/components/ui/primitives/number-input.tsx',
-  'editor/src/components/ui/primitives/slider.tsx',
-  'editor/src/components/ui/slider.tsx',
+  'editor/src/components/ui/controls/slider-control-wrappers.tsx',
 ])
 
 const HANDLES_FILE = join(PACKAGES, 'core/src/registry/handles.ts')
@@ -131,6 +221,37 @@ function collectHandleKinds(): string[] {
     kinds.push(defMatch[1]!)
   }
   return [...new Set(kinds)].sort()
+}
+
+/** Count custom rows in static groups and in dynamic target group declarations. */
+export function countCustomRows(parametrics: any): number {
+  const staticCount = (groups: any[] = []) =>
+    groups.reduce(
+      (n, group) => n + (group.fields ?? []).filter((field: any) => field.kind === 'custom').length,
+      0,
+    )
+  let count = staticCount(parametrics?.groups)
+  const groups = parametrics?.target?.groups
+  if (Array.isArray(groups)) return count + staticCount(groups)
+  if (typeof groups !== 'function') return count
+  const source = ts.createSourceFile(
+    'groups.tsx',
+    groups.toString(),
+    ts.ScriptTarget.Latest,
+    true,
+    ts.ScriptKind.TSX,
+  )
+  const visit = (node: ts.Node) => {
+    if (
+      ts.isPropertyAssignment(node) &&
+      node.name.getText(source).replace(/['"]/g, '') === 'kind' &&
+      extractStringLiteral(node.initializer) === 'custom'
+    )
+      count++
+    ts.forEachChild(node, visit)
+  }
+  visit(source)
+  return count
 }
 
 export async function computeUniformity(): Promise<UniformityReport> {
@@ -173,6 +294,27 @@ export async function computeUniformity(): Promise<UniformityReport> {
   }
   for (const users of Object.values(numericInputUsers)) users.sort()
 
+  const customRows: Record<string, number> = {}
+  const builtInKinds = new Set<string>()
+  for (const def of defs) {
+    builtInKinds.add(def.kind)
+    const count = countCustomRows(def.parametrics)
+    if (count > 0) customRows[def.kind] = count
+  }
+
+  const kindSwitches: Record<string, number> = {}
+  for (const file of ['editor/src', 'core/src'].flatMap((dir) =>
+    sourceFiles(join(PACKAGES, dir)),
+  )) {
+    const rel = relative(PACKAGES, file)
+    if (rel.startsWith('editor/src/i18n/locales/') || rel.startsWith('editor/src/test-utils/')) {
+      continue
+    }
+    const text = readFileSync(file, 'utf8')
+    const count = countKindSwitches(text, file, builtInKinds)
+    if (count > 0) kindSwitches[rel] = count
+  }
+
   return {
     placementTool,
     placementTool3d,
@@ -189,6 +331,8 @@ export async function computeUniformity(): Promise<UniformityReport> {
           .flatMap(([, users]) => users),
       ),
     ]),
+    customRows: sortRecord(customRows),
+    kindSwitches: sortRecord(kindSwitches),
     kindFolders: folders,
   }
 }
@@ -202,6 +346,11 @@ export const GATED_LISTS = [
   'bespokeNumericInputFiles',
 ] as const satisfies readonly (keyof UniformityCounts)[]
 
+export const GATED_MAPS = [
+  'customRows',
+  'kindSwitches',
+] as const satisfies readonly (keyof UniformityCounts)[]
+
 export function readBaseline(): UniformityCounts {
   return JSON.parse(readFileSync(BASELINE_PATH, 'utf8')) as UniformityCounts
 }
@@ -212,8 +361,23 @@ if (import.meta.main) {
     const baseline = readBaseline()
     const next = { ...baseline }
     for (const key of GATED_LISTS) {
+      if (key === 'handleKinds') {
+        next[key] = baseline[key].slice(0, report[key].length)
+        continue
+      }
       const current = new Set(report[key])
       next[key] = baseline[key].filter((entry) => current.has(entry))
+    }
+    for (const key of GATED_MAPS) {
+      const prev = baseline[key] ?? {}
+      const curr = report[key]
+      const lowered: Record<string, number> = {}
+      for (const [entry, allowed] of Object.entries(prev)) {
+        const now = curr[entry] ?? 0
+        const kept = Math.min(allowed, now)
+        if (kept > 0) lowered[entry] = kept
+      }
+      next[key] = sortRecord(lowered)
     }
     writeFileSync(BASELINE_PATH, `${JSON.stringify(next, null, 2)}\n`)
     Bun.spawnSync(['bunx', 'biome', 'format', '--write', BASELINE_PATH], { stdout: 'ignore' })
@@ -227,6 +391,13 @@ if (import.meta.main) {
     for (const entry of report[key]) {
       const evidence = key === 'ownInputHandling' ? report.inputHandlingEvidence[entry] : undefined
       console.log(`  ${entry}${evidence ? `\n      ${evidence.join('\n      ')}` : ''}`)
+    }
+  }
+  for (const key of GATED_MAPS) {
+    const totalCount = Object.values(report[key]).reduce((sum, n) => sum + n, 0)
+    console.log(`\n${key}: ${totalCount} across ${Object.keys(report[key]).length} entries`)
+    for (const [entry, count] of Object.entries(report[key])) {
+      console.log(`  ${entry}: ${count}`)
     }
   }
   console.log('\nnumeric input users by mechanism:')

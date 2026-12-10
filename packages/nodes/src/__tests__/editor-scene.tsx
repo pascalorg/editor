@@ -25,7 +25,9 @@ import {
 } from '@pascal-app/core'
 import { ProceduralItemNode } from '@pascal-app/core/procedural-items'
 import {
+  PlacementFamilyTool as ItemTool,
   MoveRegistryNodeTool,
+  PlacementFamilyTool,
   sceneLayout,
   useEditor,
   type VisibleScene,
@@ -55,7 +57,6 @@ import useInteractionScope, {
   getMovingNode,
   useMovingNode,
 } from '../../../editor/src/store/use-interaction-scope'
-import ItemTool from '../item/tool'
 import {
   boxAsset as asset,
   CatalogMover,
@@ -143,15 +144,18 @@ export function Scene({
   const activeNode = useMovingNode()
   const source = child ?? activeNode
   const moving = useInteractionScope((s) => s.scope.kind === 'moving' || s.scope.kind === 'placing')
+  const family = source && nodeRegistry.get(source.type)?.placement
   const armed = useEditor((s) => s.mode === 'build' && s.tool === 'item')
   return (
     <>
       <LevelScene level={level} />
       <Grid />
       {menu && (plan ? <FloorplanRegistryActionMenu /> : <FloatingActionMenu />)}
-      {(panes?.plan ?? plan) && moving && <FloorplanRegistryMoveOverlay />}
+      {(panes?.plan ?? plan) && moving && !family && <FloorplanRegistryMoveOverlay />}
+      {moving && family && (panes ? panes.plan || panes.spatial : true) && <PlacementFamilyTool />}
       {fresh && armed && <ItemTool />}
       {moving &&
+        !family &&
         (panes?.spatial ?? !plan) &&
         source &&
         (source.type === 'item' ? (
@@ -192,6 +196,7 @@ export function seed(entries: AnyNode[], slab = false) {
     collections: {},
     installedPlugins: [],
   })
+  useScene.getState().invalidateHydration()
   if (slab) spatialGridManager.handleNodeCreated(support, level.id)
   useScene.temporal.getState().clear()
   useScene.temporal.getState().pause()

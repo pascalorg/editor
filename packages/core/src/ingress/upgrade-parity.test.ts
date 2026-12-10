@@ -9,6 +9,7 @@ import {
   DormerNode,
   ElementNode,
   ElementTypeNode,
+  ItemNode,
   LevelNode,
   WallNode,
   ZoneNode,
@@ -56,10 +57,35 @@ for (const [file, hash] of Object.entries(baseline)) {
         .map((node: any) => node.id)
     const canonical = prepareSceneSnapshot(source.nodes, roots, source)
     expect(canonical.familyVersions).toEqual({
-      element: 5,
+      'duct-fitting': 4,
+      'duct-segment': 3,
+      'duct-terminal': 3,
+      'hvac-equipment': 3,
+      lineset: 2,
+      'liquid-line': 2,
+      'pipe-fitting': 3,
+      'pipe-segment': 3,
+      'pipe-trap': 3,
+      element: 6,
+      shelf: 3,
+      'procedural-item': 2,
+      spawn: 2,
+      robot: 2,
+      item: 3,
+      block: 6,
+      elevator: 2,
+      'box-vent': 4,
+      'eyebrow-vent': 4,
+      'turbine-vent': 4,
+      'ridge-vent': 2,
+      cupola: 5,
+      'solar-panel': 2,
+      chimney: 2,
+      gutter: 5,
+      skylight: 2,
       'element-type': 3,
       wall: 12,
-      column: 2,
+      column: 3,
       'structural-grid': 2,
     })
     const { familyVersions: _versions, ...payload } = canonical
@@ -294,7 +320,20 @@ test.each([true, false])(
   'a failed inline dormer migration keeps its node and continues later migrations in strict=%s',
   (strict) => {
     const dormer = { ...DormerNode.parse({ id: 'dormer_bad' }), children: undefined, width: null }
-    const item = { id: 'item_later', type: 'item', parentId: null }
+    const item = {
+      ...ItemNode.parse({
+        id: 'item_later',
+        asset: {
+          id: 'fixture',
+          category: 'test',
+          name: 'Fixture',
+          thumbnail: '',
+          src: 'asset://fixture',
+          dimensions: [1, 1, 1],
+        },
+      }),
+      scale: undefined,
+    }
     const warning = spyOn(console, 'warn').mockImplementation(() => {})
     try {
       const result = normalizeScene(
@@ -328,11 +367,22 @@ test('a failed family parent holds its hosted subtree and keeps unrelated nodes 
     containedIn: null,
     hostedBy: { hostId: parent.id, surfaceId: 'top', cutMode: 'none' },
   })
-  const item = { id: 'item_child', type: 'item', parentId: parent.id }
+  const item = ItemNode.parse({
+    id: 'item_child',
+    parentId: parent.id,
+    asset: {
+      id: 'fixture',
+      category: 'test',
+      name: 'Fixture',
+      thumbnail: '',
+      src: 'asset://fixture',
+      dimensions: [1, 1, 1],
+    },
+  })
   const source = {
     nodes: { [level.id]: level, [parent.id]: parent, [child.id]: child, [item.id]: item },
     rootNodeIds: [level.id],
-    familyVersions: { element: 3 },
+    familyVersions: { element: 3, item: FAMILY_VERSIONS.item },
   }
   const options = {
     strict: false,

@@ -9,7 +9,9 @@ import {
   WallNode,
   WindowNode,
 } from '@pascal-app/core'
-import { windowFloorplanMoveTarget } from './floorplan-move'
+import { createPlacementFamilyGesture } from '@pascal-app/editor'
+import { findClosestWallInPlan } from '../shared/wall-attach-target'
+import { windowDefinition } from './definition'
 
 // 2D and 3D share the corner join: a window dragged in the plan to a corner where another waits
 // on the other wall lands joined to it, as the 3D move does; Alt drops it plain.
@@ -68,16 +70,23 @@ function seed() {
 }
 
 const drop = (moving: WindowNode, planPoint: [number, number], altKey = false) => {
-  const session = windowFloorplanMoveTarget({
+  const hit = findClosestWallInPlan(planPoint, useScene.getState().nodes, LEVEL)!
+  const controller = createPlacementFamilyGesture({
     node: moving,
-    nodes: useScene.getState().nodes as Record<AnyNodeId, AnyNode>,
+    definition: windowDefinition.placement!,
+    moving: true,
   })
-  session.apply({
-    planPoint,
-    modifiers: { shiftKey: false, altKey, ctrlKey: false, metaKey: false },
+  const gesture = controller.start()
+  gesture.preview({
+    host: hit.wall,
+    point: [hit.localX, moving.position[1], 0],
+    parentId: LEVEL,
+    view: '2d',
+    alt: altKey,
+    gridStep: 0,
   })
-  expect(session.canCommit()).toBe(true)
-  session.commit?.()
+  expect(controller.proposal()?.valid).toBe(true)
+  gesture.commit()
 }
 
 const windowNode = (id: string) => useScene.getState().nodes[id as AnyNodeId] as WindowNode
@@ -96,24 +105,11 @@ describe('2D window move near a corner', () => {
     globalThis.cancelAnimationFrame = originalCancelRaf
   })
 
-  test('joins the window waiting on the other wall', () => {
+  test('placing near a corner leaves both windows separate; wrapping is a panel action', () => {
     const moving = seed()
-    drop(moving, [5.3, 0])
-    const nodes = useScene.getState().nodes as Record<string, AnyNode>
-    const pair = cornerPair(nodes, windowNode('window_moving'))
-    expect(pair?.partner.id).toBe('window_waiting')
-    expect(windowNode('window_moving').position[0]).toBeCloseTo(5.4, 6)
-  })
-
-  // Dragged off its corner, a side kept naming its partner: the partner lost its jamb for good and
-  // verify_scene asked the agent to rebuild the pair the person had just taken apart.
-  test('a side dragged off its corner leaves both windows plain', () => {
-    const moving = seed()
-    drop(moving, [5.3, 0])
-    expect(windowNode('window_waiting').corner?.partnerId).toBe('window_moving')
-    drop(windowNode('window_moving'), [2, 0])
-    expect(windowNode('window_moving').corner).toBeUndefined()
-    expect(windowNode('window_waiting').corner).toBeUndefined()
+    drop(moving, [5.4, 0.01], true)
+    expect(cornerPair(useScene.getState().nodes, moving.id)).toBeNull()
+    expect(cornerPair(useScene.getState().nodes, 'window_waiting')).toBeNull()
   })
 
   test('Alt drops it plain', () => {

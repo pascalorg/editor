@@ -1,5 +1,5 @@
 import { expect, test } from 'bun:test'
-import { type AnyNode, createSceneApi, type LinearResizeHandle, useScene } from '@pascal-app/core'
+import { type AnyNode, createSceneApi, type ExtentHandle, useScene } from '@pascal-app/core'
 import { Euler, Vector3 } from 'three'
 import { createArrowHandleGeometry } from './handle-arrow'
 import {
@@ -18,8 +18,8 @@ for (const axis of ['x', 'y', 'z'] as const) {
     for (const edge of [0.06, 1.2, -0.4]) {
       const position: [number, number, number] = [0, 0, 0]
       position[index] = edge + 0.15
-      const descriptor: LinearResizeHandle<null> = {
-        kind: 'linear-resize',
+      const descriptor: ExtentHandle<null> = {
+        kind: 'extent',
         axis,
         anchor: 'center',
         currentValue: () => 1,
@@ -64,8 +64,8 @@ for (const axis of ['x', 'y', 'z'] as const) {
     for (const edge of [-2, 0, 2]) {
       const position: [number, number, number] = [0, 0, 0]
       position[index] = edge - 0.15
-      const descriptor: LinearResizeHandle<null> = {
-        kind: 'linear-resize',
+      const descriptor: ExtentHandle<null> = {
+        kind: 'extent',
         axis,
         anchor: 'max',
         direction: -1,
@@ -88,8 +88,8 @@ for (const axis of ['x', 'y', 'z'] as const) {
 }
 
 test('unspecified direction preserves vertical position heuristic and wall-facing blade', () => {
-  const descriptor: LinearResizeHandle<null> = {
-    kind: 'linear-resize',
+  const descriptor: ExtentHandle<null> = {
+    kind: 'extent',
     axis: 'y',
     anchor: 'min',
     currentValue: () => 1,

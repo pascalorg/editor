@@ -1,0 +1,904 @@
+'use client'
+
+import {
+  type AlignmentAnchor,
+  type AnyNode,
+  canHostOnTop,
+  canHostSurfaceChild,
+  editRecord,
+  emitter,
+  evaluateSurface,
+  type GridEvent,
+  generateId,
+  holdHiddenWallPointerEvents,
+  type NodeEvent,
+  nodeAlignmentAnchors,
+  nodeRegistry,
+  openingHostCoordinates,
+  openingHostFeatures,
+  openingHostNormalComponent,
+  openingHostPlanDistance,
+  placementChoiceIndex,
+  placementHitHost,
+  placementSurface,
+  placementSurfaceHosts,
+  relativeSurfaceFrame,
+  roofSurfaceFeatureAt,
+  surfaceCoordinates,
+  surfaceFeatures,
+  surfacePlanContains,
+  surfacePlanElevation,
+  useScene,
+  worldPoses,
+} from '@pascal-app/core'
+import { transformPoint } from '@pascal-app/core/procedural-items'
+import { isTypingTarget, useViewer } from '@pascal-app/viewer'
+import { type ComponentType, lazy, Suspense, useEffect, useMemo, useState } from 'react'
+import { Matrix4, Quaternion } from 'three'
+import { markToolCancelConsumed } from '../../../hooks/use-keyboard'
+import { cameraFacingYaw } from '../../../lib/camera-facing'
+import { isFreeRotatable, nodeYaw, yawPatch } from '../../../lib/node-rotation'
+import {
+  createPlacementFamilyGesture,
+  type PlacementInput,
+  type PlacementProposal,
+  placementUsesRigidPreview,
+} from '../../../lib/placement-family'
+import type { RunningGesture } from '../../../lib/run-gesture'
+import { createMovementSfxTick } from '../../../lib/sfx/movement-tick'
+import { triggerSFX } from '../../../lib/sfx-bus'
+import { surfacePlacementGuides } from '../../../lib/surface-placement-guides'
+import useAlignmentGuides from '../../../store/use-alignment-guides'
+import useEditor, { isGridSnapActive, isMagneticSnapActive } from '../../../store/use-editor'
+import useInteractionScope, { useMovingNode } from '../../../store/use-interaction-scope'
+import useOpeningGuides from '../../../store/use-opening-guides'
+import usePlacementPreview from '../../../store/use-placement-preview'
+import { swallowNextClick } from '../../editor/node-arrow-handles'
+import { DrawingFamilyMoveTool } from './drawing-family-move-tool'
+import { DrawingFamilyTool } from './drawing-family-tool'
+import { GeometryPreview } from './family-geometry-preview'
+import { PlacementFloorProjection } from './placement-floor-projection'
+
+const identity = {
+  position: [0, 0, 0] as [number, number, number],
+  axes: [
+    [1, 0, 0],
+    [0, 1, 0],
+    [0, 0, 1],
+  ] as [[number, number, number], [number, number, number], [number, number, number]],
+}
+const pointIn = (
+  point: [number, number, number],
+  host: ReturnType<ReturnType<typeof worldPoses>['pose']>,
+) => relativeSurfaceFrame({ ...identity, position: point }, host ?? identity).position
+
+/** Canvas input adapter. Plan events and mesh hits both feed the family's controller. */
+export default function PlacementFamilyTool() {
+  const tool = useEditor((s) => s.tool)
+  const moving = useMovingNode()
+  const family = nodeRegistry.get(moving?.type ?? tool ?? '')?.placement?.family
+  if (moving && (family === 'draw-area' || family === 'draw-along-path'))
+    return <DrawingFamilyMoveTool />
+  return family === 'draw-area' || family === 'draw-along-path' ? (
+    <DrawingFamilyTool />
+  ) : (
+    <SurfacePlacementFamilyTool />
+  )
+}
+
+export function SurfacePlacementFamilyTool({ source }: { source?: AnyNode } = {}) {
+  const tool = useEditor((s) => s.tool)
+  const activeMoving = useMovingNode()
+  const moving = source ?? activeMoving
+  const selectedLevelId = useViewer((s) => s.selection.levelId)
+  const buildingId = useViewer((s) => s.selection.buildingId)
+  const kind = moving?.type ?? tool
+  const selectedItem = useEditor((s) => s.selectedItem)
+  const toolDefaults = useEditor((s) => (kind ? s.toolDefaults[kind] : undefined))
+  const definition = kind ? nodeRegistry.get(kind) : undefined
+  const levelId =
+    selectedLevelId ??
+    (definition?.placement?.family === 'place-on-surface' &&
+    definition.placement.options.parent === 'site'
+      ? useScene.document.byKind('site')[0]?.id
+      : undefined)
+  const [proposal, setProposal] = useState<PlacementProposal | null>(null)
+  const Preview = useMemo(
+    () =>
+      definition?.preview
+        ? (lazy(definition.preview) as ComponentType<{ node: AnyNode; invalid?: boolean }>)
+        : GeometryPreview,
+    [definition],
+  )
+  // biome-ignore lint/correctness/useExhaustiveDependencies: catalog selection reseeds through the kind's placedFields hook.
+  useEffect(() => {
+    if (
+      !definition?.placement ||
+      (!moving && definition.placement.ready && !definition.placement.ready()) ||
+      !levelId ||
+      !['place-on-surface', 'hosted-opening'].includes(definition.placement.family)
+    )
+      return
+    const family = definition.placement
+    if (family.family !== 'place-on-surface' && family.family !== 'hosted-opening') return
+    const roofOpening =
+      family.family === 'hosted-opening' &&
+      family.options.hosts.includes('roof') &&
+      !family.options.hosts.includes('wall')
+    const roofPlacement =
+      roofOpening ||
+      (family.family === 'place-on-surface' && family.options.surfaces.includes('roof'))
+    const releaseWallEvents =
+      family.family === 'hosted-opening' || family.options.surfaces.includes('wall')
+        ? holdHiddenWallPointerEvents()
+        : () => {}
+    if (moving) {
+      const scope = useInteractionScope.getState()
+      if (!scope.adoptSubtree(moving.id) && moving.metadata?.isNew) {
+        const stored = useScene.document.get(moving.id)
+        if (stored) {
+          scope.noteSubtreeCreation(stored)
+          scope.adoptSubtree(moving.id)
+        }
+      }
+    }
+    let handledRelease = false
+    let inputEpoch = 0
+    let disposed = false
+    let committed = false
+    let space = false
+    let rightPress: { x: number; y: number; time: number } | null = null
+    const movement = createMovementSfxTick()
+    const navigates = (native?: { ctrlKey?: boolean; metaKey?: boolean; buttons?: number }) =>
+      space ||
+      native?.ctrlKey ||
+      native?.metaKey ||
+      !!((native?.buttons ?? 0) & 6) ||
+      useViewer.getState().cameraDragging
+    const freshId = () => {
+      const result = definition.schema.shape.id.safeParse(undefined)
+      return result.success ? result.data : generateId(kind!)
+    }
+    let node =
+      moving ??
+      (definition.schema.parse({
+        ...definition.defaults(),
+        ...toolDefaults,
+        type: kind,
+        id: freshId(),
+        parentId: levelId,
+        ...(definition.classKinds ? { containedIn: levelId } : {}),
+      }) as AnyNode)
+    if (!moving && family.family === 'place-on-surface' && 'rotation' in node)
+      node = {
+        ...node,
+        rotation: Array.isArray(node.rotation)
+          ? [node.rotation[0], cameraFacingYaw(), node.rotation[2]]
+          : cameraFacingYaw(),
+      } as AnyNode
+    if (!moving && family.placedFields) {
+      node = { ...node, ...family.placedFields(node) } as AnyNode
+      node = {
+        ...node,
+        ...family.placedFields(node, { nodes: useScene.getState().nodes, supportElevation: null }),
+      } as AnyNode
+    }
+    let controller = createPlacementFamilyGesture({
+      node,
+      definition: family,
+      moving: !!moving,
+      onPreview: preview,
+    })
+    let running: RunningGesture<PlacementInput> | null = null
+    let last: PlacementInput | null = null
+    const pressDrag = !!moving && useEditor.getState().placementDragMode
+    let grabOffset: [number, number, number] | null = null
+    const initialBounds = definition.capabilities.dragBounds?.(node, useScene.getState().nodes)
+    const initialCenter = initialBounds?.center ?? [0, 0, 0]
+    const initialPose = worldPoses(useScene.getState().nodes, { explicitParents: true }).pose(
+      node.id,
+    )
+    const anchor = initialPose
+      ? initialPose.axes[0].map(
+          (n, i) => n * initialCenter[0] + initialPose.axes[2][i]! * initialCenter[2],
+        )
+      : initialCenter
+    const cursorPoint = (
+      point: [number, number, number],
+      poses: ReturnType<typeof worldPoses>,
+    ): [number, number, number] => {
+      if (!pressDrag && !grabOffset) return [point[0] - anchor[0]!, point[1], point[2] - anchor[2]!]
+      if (!grabOffset) {
+        const origin = poses.pose(node.id)?.position ?? point
+        grabOffset = point.map((value, index) => value - origin[index]!) as [number, number, number]
+      }
+      return point.map((value, index) => value - grabOffset![index]!) as [number, number, number]
+    }
+    let flipped = false
+    let candidateRecord: Readonly<Record<string, AnyNode>> | null = null
+    let planarCandidates: AnyNode[] = []
+    let alignmentRecord: Readonly<Record<string, AnyNode>> | null = null
+    let alignmentCandidates: AlignmentAnchor[] = []
+    function preview(next: PlacementProposal | null) {
+      setProposal(next)
+      useOpeningGuides
+        .getState()
+        .set(next ? surfacePlacementGuides(next.node, useScene.getState().nodes) : [])
+      usePlacementPreview.getState().setValidity(next?.valid ?? true, next?.reason)
+      useAlignmentGuides.getState().set(next?.guides ?? [])
+      const parent = next?.node.parentId ? useScene.getState().nodes[next.node.parentId] : null
+      usePlacementPreview.getState().set(next?.node ?? null, parent)
+    }
+    const finish = () => {
+      useEditor.getState().setMovingNode(null)
+      useEditor.getState().setTool(null)
+      useEditor.getState().setMode('select')
+    }
+    const update = (input: PlacementInput) => {
+      if (input.host) input = { ...input, host: useScene.document.get(input.host.id) }
+      if (family.family === 'place-on-surface') {
+        const nodes = useScene.getState().nodes
+        if (alignmentRecord !== nodes) {
+          alignmentRecord = nodes
+          alignmentCandidates = useScene.document
+            .byParent(levelId)
+            .filter((candidate) => candidate.id !== node.id)
+            .flatMap((candidate) => nodeAlignmentAnchors(candidate, nodes))
+        }
+        input = {
+          ...input,
+          alignment: {
+            candidates: alignmentCandidates.filter((anchor) => anchor.nodeId !== input.host?.id),
+            magnetic: isMagneticSnapActive(),
+          },
+        }
+      }
+      last = input
+      if (!running?.active) running = controller.start()
+      const poses = worldPoses(useScene.getState().nodes, { explicitParents: true })
+      const hostFrame = input.host ? poses.pose(input.host.id) : poses.pose(input.parentId!)
+      const soundPoint = hostFrame ? transformPoint(hostFrame, input.point) : input.point
+      movement.schedule(
+        {
+          coords: [soundPoint[0], soundPoint[2]],
+          gridSnapActive: !input.alt && input.gridStep > 0,
+          gridStep: input.gridStep,
+        },
+        () => !!controller.proposal()?.valid,
+      )
+      running.preview({
+        ...input,
+        side: flipped ? (input.side === 'back' ? 'front' : 'back') : input.side,
+        flipped,
+        ...(family.family === 'place-on-surface' &&
+        flipped &&
+        (input.feature === 'a' || input.feature === 'b')
+          ? { feature: input.feature === 'a' ? 'b' : 'a' }
+          : {}),
+      })
+    }
+    const commit = () => {
+      if (committed || !controller.proposal()?.valid || useScene.getState().readOnly) return
+      movement.flush()
+      triggerSFX('sfx:item-place')
+      running?.commit()
+      running = null
+      const id = controller.committedId()
+      committed = true
+      preview(null)
+      if (moving || useEditor.getState().continuationByContext.point !== 'repeat') {
+        finish()
+        useViewer.getState().setSelection({ selectedIds: [id] })
+      } else {
+        committed = false
+        node = definition.schema.parse({ ...node, id: freshId() }) as AnyNode
+        controller = createPlacementFamilyGesture({ node, definition: family, onPreview: preview })
+      }
+    }
+    const hostEvents = new WeakSet<object>()
+    const grid = (event: GridEvent, fromPlan = false) => {
+      handledRelease = false
+      const native = event.nativeEvent?.nativeEvent ?? event.nativeEvent
+      if (fromPlan || !native) return applyGrid(event, fromPlan)
+      // A native grid listener and the mesh hit share one pointer event. The hit wins
+      // in either dispatch order, without placing a temporary draft on the floor.
+      const epoch = inputEpoch
+      queueMicrotask(() => {
+        if (epoch === inputEpoch && !disposed && !committed && !hostEvents.has(native))
+          applyGrid(event, fromPlan)
+      })
+    }
+    const applyGrid = (event: GridEvent, fromPlan = false) => {
+      const nodes = useScene.getState().nodes
+      const poses = worldPoses(nodes, { explicitParents: true })
+      const point = cursorPoint(event.position, poses)
+      const native = event.nativeEvent?.nativeEvent ?? event.nativeEvent
+      if (navigates(native)) return
+      const target = native?.target
+      const plan =
+        fromPlan ||
+        (typeof Element !== 'undefined' && target instanceof Element && !!target.closest('svg'))
+      const input: PlacementInput = {
+        point: pointIn(point, poses.pose(levelId)),
+        parentId: levelId,
+        gridStep: isGridSnapActive() ? useEditor.getState().gridSnapStep : 0,
+        alt: native?.altKey,
+        view: plan ? '2d' : '3d',
+      }
+      const binding = 'surfaceBinding' in node ? node.surfaceBinding : undefined
+      const constrainedSurface =
+        family.surface?.(node) ??
+        (moving && plan && (binding || node.parentId)
+          ? placementSurface(binding ? nodes[binding.target] : nodes[node.parentId!])
+          : null)
+      let host = event.surfaceHit ? nodes[event.surfaceHit.hostId] : undefined
+      if (plan && !host && constrainedSurface && constrainedSurface !== 'floor')
+        host = binding ? nodes[binding.target] : node.parentId ? nodes[node.parentId] : undefined
+      if (plan && roofPlacement && (!constrainedSurface || constrainedSurface === 'roof')) {
+        if (candidateRecord !== nodes) {
+          candidateRecord = nodes
+          planarCandidates = useScene.document
+            .byParent(levelId)
+            .flatMap((candidate) => placementSurfaceHosts(candidate, (id) => nodes[id]))
+            .filter((candidate) => placementSurface(candidate) === 'roof')
+        }
+        host = undefined
+        let elevation = -Infinity
+        for (const candidate of planarCandidates) {
+          const local = pointIn(point, poses.pose(candidate.id))
+          const feature = roofSurfaceFeatureAt(candidate, local)
+          if (!feature) continue
+          const surface = evaluateSurface(candidate, feature, local[0], local[2])
+          const height = (poses.pose(candidate.id)?.position[1] ?? 0) + surface.position[1]
+          if (height > elevation) {
+            host = candidate
+            elevation = height
+          }
+        }
+      }
+      if (
+        (!host ||
+          (plan &&
+            (family.family === 'hosted-opening' || (!binding && constrainedSurface !== 'item')))) &&
+        !(plan && roofPlacement)
+      ) {
+        // Indexed parent candidates, captured from the active level, never a whole-document scan.
+        if (candidateRecord !== nodes) {
+          candidateRecord = nodes
+          planarCandidates = useScene.document
+            .byParent(levelId)
+            .filter((candidate) =>
+              family.family === 'hosted-opening' || constrainedSurface === 'wall'
+                ? openingHostFeatures(candidate).includes('a') ||
+                  (family.family === 'hosted-opening' &&
+                    family.options.hosts.includes('fence') &&
+                    openingHostFeatures(candidate).includes('centerline'))
+                : constrainedSurface === 'ceiling'
+                  ? placementSurface(candidate) === 'ceiling'
+                  : placementSurface(candidate) === 'floor' &&
+                    surfaceFeatures(candidate, (id) => nodes[id]).includes('top'),
+            )
+        }
+        const candidates = planarCandidates
+        let distance = Infinity
+        for (const candidate of candidates) {
+          if (candidate.id === node.id) continue
+          const features =
+            family.family === 'hosted-opening'
+              ? openingHostFeatures(candidate)
+              : surfaceFeatures(candidate, (id) => nodes[id])
+          if (
+            family.family === 'hosted-opening' &&
+            !features.includes('a') &&
+            !features.includes('centerline')
+          )
+            continue
+          if (
+            family.family === 'place-on-surface' &&
+            !constrainedSurface &&
+            !features.includes('top')
+          )
+            continue
+          const candidatePoint = pointIn(point, poses.pose(candidate.id))
+          if (family.family === 'hosted-opening' || constrainedSurface === 'wall') {
+            const segmentDistance = openingHostPlanDistance(candidate, candidatePoint)
+            if (segmentDistance < Math.min(distance, 0.5)) {
+              host = candidate
+              distance = segmentDistance
+            }
+          } else if (surfacePlanContains(candidate, candidatePoint, (id) => nodes[id])) {
+            const elevation = surfacePlanElevation(candidate, candidatePoint, (id) => nodes[id])
+            if (-elevation < distance) {
+              host = candidate
+              distance = -elevation
+            }
+          }
+        }
+      }
+      if (host && constrainedSurface && placementSurface(host) !== constrainedSurface)
+        host = undefined
+      if (
+        host &&
+        plan &&
+        !surfacePlanContains(host, pointIn(point, poses.pose(host.id)), (id) => nodes[id])
+      )
+        host = undefined
+      if (host) {
+        input.host = host
+        input.point = pointIn(point, poses.pose(host.id))
+        if (plan && constrainedSurface === 'item')
+          input.point[1] = pointIn(poses.pose(node.id)?.position ?? point, poses.pose(host.id))[1]
+        if (plan && constrainedSurface === 'wall' && 'position' in node)
+          input.point[1] = binding?.v ?? node.position[1]
+        input.side = input.point[2] >= 0 ? 'front' : 'back'
+        const features =
+          family.family === 'hosted-opening'
+            ? openingHostFeatures(host)
+            : surfaceFeatures(host, (id) => nodes[id])
+        if (roofPlacement && placementSurface(host) === 'roof') {
+          input.feature = roofSurfaceFeatureAt(host, input.point)
+          if (!input.feature) input.host = undefined
+        } else if (family.family === 'hosted-opening') {
+          input.feature = features.reduce<string | undefined>(
+            (best, f) =>
+              !best ||
+              Math.abs(openingHostCoordinates(host!, f, input.point)[2]) <
+                Math.abs(openingHostCoordinates(host!, best, input.point)[2])
+                ? f
+                : best,
+            undefined,
+          )
+          if (input.feature) {
+            input.point = openingHostCoordinates(host, input.feature, input.point)
+            if (openingHostFeatures(host).includes('centerline'))
+              input.side = input.point[2] >= 0 ? 'front' : 'back'
+          }
+        }
+        if (family.family === 'place-on-surface' && placementSurface(host) !== 'roof') {
+          input.feature =
+            plan && binding?.target === host.id
+              ? binding.feature
+              : plan && family.feature?.(node) && features.includes(family.feature(node)!)
+                ? family.feature(node)
+                : features.reduce<string | undefined>((best, feature) => {
+                    const score = (f: string) => {
+                      const at = surfaceCoordinates(host!, f, input.point, (id) => nodes[id])
+                      const surface = evaluateSurface(host!, f, at.u, at.v, (id) => nodes[id])
+                      return Math.hypot(...surface.position.map((n, i) => n - input.point[i]!))
+                    }
+                    return !best || score(feature) < score(best) ? feature : best
+                  }, undefined)
+        }
+      }
+      update(input)
+    }
+    const hit = (event: NodeEvent) => {
+      for (
+        let target: AnyNode | undefined = event.node;
+        target;
+        target = target.parentId ? useScene.document.get(target.parentId) : undefined
+      )
+        if (target.id === node.id) {
+          if (moving && !last && !grabOffset && initialPose)
+            grabOffset = event.position.map(
+              (value, axis) => value - initialPose.position[axis]!,
+            ) as [number, number, number]
+          return false
+        }
+      const eventIdentity = event.nativeEvent?.nativeEvent ?? event.nativeEvent
+      if (eventIdentity && hostEvents.has(eventIdentity)) return true
+      const nodes = useScene.getState().nodes
+      const poses = worldPoses(nodes, { explicitParents: true })
+      const { host, feature: memberFeature } = placementHitHost(
+        event.node,
+        event.position,
+        nodes,
+        family.family === 'hosted-opening' && !roofOpening,
+      )
+      if (
+        family.family === 'place-on-surface' &&
+        (!family.options.surfaces.includes(placementSurface(host)) ||
+          (placementSurface(host) === 'item' &&
+            (!canHostOnTop(host) || !canHostSurfaceChild(host, node.type, node.id))))
+      )
+        return false
+      const point = cursorPoint(event.position, poses)
+      const native = event.nativeEvent?.nativeEvent ?? event.nativeEvent
+      if (navigates(native)) return false
+      const input: PlacementInput = {
+        host,
+        point: pointIn(point, poses.pose(host.id)),
+        parentId: levelId,
+        gridStep: isGridSnapActive() ? useEditor.getState().gridSnapStep : 0,
+        alt: native?.altKey,
+        view: '3d',
+      }
+      input.side = input.point[2] >= 0 ? 'front' : 'back'
+      const hitFrame = poses.pose(event.node.id) ?? identity
+      const hostFrame = poses.pose(host.id) ?? identity
+      const normal = event.normal
+        ? hostFrame.axes.map((axis) =>
+            axis.reduce(
+              (sum, value, i) =>
+                sum + value * hitFrame.axes.reduce((n, a, j) => n + a[i]! * event.normal![j]!, 0),
+              0,
+            ),
+          )
+        : undefined
+      if (
+        family.family === 'hosted-opening' &&
+        !roofOpening &&
+        !openingHostFeatures(host).includes('centerline') &&
+        normal
+      ) {
+        if (
+          Math.abs(normal[1]!) > 0.1 ||
+          !openingHostFeatures(host).some(
+            (feature) =>
+              Math.abs(
+                openingHostNormalComponent(host, feature, normal as [number, number, number]),
+              ) >= 0.9,
+          )
+        ) {
+          update({ ...input, host: undefined, point: pointIn(point, poses.pose(levelId)) })
+          return false
+        }
+      }
+      const features =
+        family.family === 'hosted-opening'
+          ? openingHostFeatures(host)
+          : surfaceFeatures(host, (id) => nodes[id])
+      input.feature =
+        memberFeature ??
+        features.reduce<string | undefined>((best, f) => {
+          const distance = (feature: string) =>
+            family.family === 'hosted-opening'
+              ? Math.abs(openingHostCoordinates(host, feature, input.point)[2])
+              : Math.abs(
+                  surfaceCoordinates(
+                    host,
+                    feature,
+                    pointIn(event.position, poses.pose(host.id)),
+                    (id) => nodes[id],
+                  ).offset,
+                )
+          return !best || distance(f) < distance(best) ? f : best
+        }, undefined)
+      if (
+        family.family === 'place-on-surface' &&
+        family.surface?.(node) &&
+        family.surface(node) !== placementSurface(host, input.feature, (id) => nodes[id])
+      )
+        return false
+      if (roofPlacement && placementSurface(host) === 'roof')
+        input.feature = roofSurfaceFeatureAt(host, input.point)
+      if (
+        family.family === 'hosted-opening' &&
+        !roofOpening &&
+        !openingHostFeatures(host).includes('centerline') &&
+        input.feature &&
+        normal
+      ) {
+        const normalOffset = openingHostNormalComponent(
+          host,
+          input.feature,
+          normal as [number, number, number],
+        )
+        input.side = normalOffset >= 0 ? 'front' : 'back'
+      }
+      if (family.family === 'hosted-opening' && !input.feature) {
+        input.host = undefined
+        input.point = pointIn(point, poses.pose(levelId))
+      }
+      if (family.family === 'hosted-opening' && !roofOpening) {
+        input.point = input.feature
+          ? openingHostCoordinates(host, input.feature, input.point)
+          : input.point
+        if (openingHostFeatures(host).includes('centerline'))
+          input.side = input.point[2] >= 0 ? 'front' : 'back'
+      }
+      if (family.family === 'place-on-surface' && input.feature && event.nativeEvent?.ray) {
+        const at = surfaceCoordinates(host, input.feature, input.point, (id) => nodes[id])
+        const surface = evaluateSurface(host, input.feature, at.u, at.v, (id) => nodes[id])
+        const origin = pointIn(event.nativeEvent.ray.origin.toArray(), hostFrame)
+        const direction = hostFrame.axes.map((axis) =>
+          axis.reduce((sum, n, i) => sum + n * event.nativeEvent.ray.direction.getComponent(i), 0),
+        )
+        const denominator = surface.axes[1].reduce((sum, n, i) => sum + n * direction[i]!, 0)
+        if (Math.abs(denominator) > 1e-8) {
+          const distance =
+            surface.axes[1].reduce(
+              (sum, n, i) => sum + n * (surface.position[i]! - origin[i]!),
+              0,
+            ) / denominator
+          input.point = origin.map((n, i) => n + distance * direction[i]!) as [
+            number,
+            number,
+            number,
+          ]
+          input.point = pointIn(
+            cursorPoint(transformPoint(hostFrame, input.point), poses),
+            hostFrame,
+          )
+        }
+      }
+      if (family.family === 'place-on-surface' && normal) {
+        if (input.feature) {
+          const at = surfaceCoordinates(host, input.feature, input.point, (id) => nodes[id])
+          const axis = evaluateSurface(host, input.feature, at.u, at.v, (id) => nodes[id]).axes[1]
+          if (axis.reduce((sum, n, i) => sum + n * normal[i]!, 0) < 0.75) return false
+        } else if (normal[1]! < 0.75) return false
+      }
+      if (native) hostEvents.add(native)
+      event.stopPropagation()
+      update(input)
+      return true
+    }
+    const gridClick = (e: GridEvent) => {
+      if (handledRelease) {
+        handledRelease = false
+        return
+      }
+      const native = e.nativeEvent?.nativeEvent ?? e.nativeEvent
+      if (navigates(native)) return
+      const epoch = inputEpoch
+      const apply = () => {
+        if (epoch !== inputEpoch || disposed || committed || (native && hostEvents.has(native)))
+          return
+        applyGrid(e)
+        commit()
+      }
+      if (native) queueMicrotask(apply)
+      else apply()
+    }
+    const hitClick = (e: NodeEvent) => {
+      if ((e.node.id === node.id && last) || hit(e)) {
+        handledRelease = true
+        commit()
+        e.stopPropagation()
+      }
+    }
+    const key = (event: KeyboardEvent) => {
+      if (isTypingTarget(event.target)) return
+      if (event.code === 'Space') {
+        space = true
+        return
+      }
+      const choice = family.choices?.find((c) => c.key.toLowerCase() === event.key.toLowerCase())
+      if (
+        choice &&
+        Object.entries(choice.when ?? {}).every(
+          ([field, value]) => (node as Record<string, unknown>)[field] === value,
+        )
+      ) {
+        const initialIndex = placementChoiceIndex(choice, node)
+        const index = (initialIndex + 1) % choice.patches.length
+        node = { ...node, ...choice.patches[index] } as AnyNode
+        running?.cancel()
+        running = null
+        controller = createPlacementFamilyGesture({
+          node,
+          definition: family,
+          moving: !!moving,
+          onPreview: preview,
+        })
+        if (last) update(last)
+      }
+
+      if (roofOpening && moving && ['r', 't'].includes(event.key.toLowerCase())) {
+        const action = definition.keyboardActions?.[event.key.toLowerCase() as 'r' | 't']
+        if (action?.appliesTo(node)) action.run(node)
+      }
+      if (event.key.toLowerCase() === 'r' && family.family === 'hosted-opening' && !roofOpening) {
+        flipped = !flipped
+        if (last) update(last)
+      }
+      if (['r', 't'].includes(event.key.toLowerCase()) && family.family === 'place-on-surface') {
+        event.preventDefault()
+        const current = controller.proposal()?.node ?? node
+        const wallFlip =
+          last?.host &&
+          placementSurface(last.host) === 'wall' &&
+          (family.surface?.(current) === 'wall' ||
+            (definition.keyboardActions?.r?.verb === 'flip' &&
+              definition.keyboardActions.r.appliesTo(current))) &&
+          ['a', 'b'].includes(last.feature ?? '')
+        if (wallFlip) {
+          if (event.key.toLowerCase() === 't') return
+          flipped = !flipped
+        } else {
+          if (!isFreeRotatable(current)) return
+          const yaw = nodeYaw(current)
+          if (yaw === null) return
+          const direction = event.key.toLowerCase() === 'r' ? 1 : -1
+          const angle = ((Math.round(yaw / (Math.PI / 4)) + direction) * Math.PI) / 4
+          node = {
+            ...node,
+            ...('surfaceBinding' in current &&
+            current.surfaceBinding?.pose === 'normal' &&
+            (!moving || ('surfaceBinding' in node && !!node.surfaceBinding))
+              ? { surfaceRotation: angle }
+              : yawPatch(node, (nodeYaw(node) ?? 0) + angle - yaw, null)),
+          } as AnyNode
+        }
+        running?.cancel()
+        running = null
+        controller = createPlacementFamilyGesture({
+          node,
+          definition: family,
+          moving: !!moving,
+          onPreview: preview,
+        })
+        if (last) update(last)
+      }
+    }
+    const overPlan = (event: PointerEvent) => {
+      if (
+        (event.target as Element | null)?.closest?.(
+          'button, input, select, textarea, [role="button"]',
+        )
+      )
+        return false
+      const scene = document.querySelector?.('[data-floorplan-scene]') as SVGGElement | null
+      const rect = scene?.ownerSVGElement?.getBoundingClientRect()
+      return (
+        !!rect &&
+        event.clientX >= rect.left &&
+        event.clientX <= rect.right &&
+        event.clientY >= rect.top &&
+        event.clientY <= rect.bottom
+      )
+    }
+    const planMove = (event: PointerEvent) => {
+      if (!moving || !overPlan(event)) return
+      const scene = document.querySelector?.('[data-floorplan-scene]') as SVGGElement | null
+      const svg = scene?.ownerSVGElement
+      const ctm = scene?.getScreenCTM()
+      if (!svg || !ctm) return
+      const point = svg.createSVGPoint()
+      point.x = event.clientX
+      point.y = event.clientY
+      const at = point.matrixTransform(ctm.inverse())
+      const poses = worldPoses(useScene.getState().nodes, { explicitParents: true })
+      const frame = poses.pose(levelId) ?? identity
+      const world = frame.position.map(
+        (v, axis) => v + at.x * frame.axes[0][axis]! + at.y * frame.axes[2][axis]!,
+      ) as [number, number, number]
+      grid({ position: world, localPosition: [at.x, 0, at.y], nativeEvent: event as never }, true)
+    }
+    const keyUp = (event: KeyboardEvent) => {
+      if (event.code === 'Space') space = false
+    }
+    const press = (event: PointerEvent) => {
+      if (event.button === 2)
+        rightPress = { x: event.clientX, y: event.clientY, time: performance.now() }
+    }
+    const toolCancel = () => {
+      inputEpoch++
+      movement.cancel()
+      markToolCancelConsumed()
+      const hadDraft = controller.proposal() !== null
+      running?.cancel()
+      running = null
+      last = null
+      preview(null)
+      if (moving || !hadDraft) finish()
+    }
+    const cancel = () => {
+      inputEpoch++
+      movement.cancel()
+      running?.cancel()
+      preview(null)
+      finish()
+    }
+    const release = (event: PointerEvent) => {
+      if (event.button === 2) {
+        if (
+          rightPress &&
+          performance.now() - rightPress.time < 250 &&
+          Math.hypot(event.clientX - rightPress.x, event.clientY - rightPress.y) < 5
+        )
+          cancel()
+        rightPress = null
+        return
+      }
+      if (navigates(event)) return
+      if (event.button !== 0 || (!pressDrag && !(moving && last?.view === '2d' && overPlan(event))))
+        return
+      swallowNextClick()
+      if (!last) {
+        cancel()
+        return
+      }
+      update({ ...last, alt: event.altKey })
+      commit()
+    }
+    const cleanup = (clearPreview = true) => {
+      disposed = true
+      releaseWallEvents()
+      emitter.off('grid:move', grid)
+      emitter.off('grid:click', gridClick)
+      emitter.off('node:move', hit)
+      emitter.off('node:enter', hit)
+      emitter.off('node:click', hitClick)
+      window.removeEventListener('keydown', key)
+      window.removeEventListener('keyup', keyUp)
+      window.removeEventListener('pointerdown', press)
+      window.removeEventListener('pointermove', planMove)
+      emitter.off('tool:cancel', toolCancel)
+      window.removeEventListener('pointerup', release)
+      window.removeEventListener('pointercancel', cancel)
+      movement.cancel()
+      try {
+        running?.cancel()
+      } finally {
+        if (clearPreview) preview(null)
+      }
+    }
+    try {
+      preview(null)
+      window.addEventListener('keydown', key)
+      window.addEventListener('keyup', keyUp)
+      window.addEventListener('pointerdown', press)
+      window.addEventListener('pointermove', planMove)
+      emitter.on('grid:move', grid)
+      emitter.on('grid:click', gridClick)
+      emitter.on('node:move', hit)
+      emitter.on('node:enter', hit)
+      emitter.on('node:click', hitClick)
+      window.addEventListener('pointerup', release)
+      window.addEventListener('pointercancel', cancel)
+      emitter.on('tool:cancel', toolCancel)
+    } catch (error) {
+      cleanup(false)
+      globalThis.reportError(error)
+      return
+    }
+    return cleanup
+  }, [definition, kind, levelId, moving, selectedItem, toolDefaults])
+  if (!proposal || !Preview) return null
+  const nodes = useScene.getState().nodes
+  const node = proposal.node
+  const overlay = editRecord(nodes)
+  overlay[node.id] = node
+  const poses = worldPoses(overlay, { explicitParents: true })
+  const at = relativeSurfaceFrame(
+    poses.pose(node.id) ?? identity,
+    buildingId ? (poses.pose(buildingId) ?? identity) : identity,
+  )
+  // Parent group is building-local. Matrix is assembled from document frames only.
+  const matrix = [...at.axes[0], 0, ...at.axes[1], 0, ...at.axes[2], 0, ...at.position, 1]
+  const floor = relativeSurfaceFrame(
+    poses.pose(levelId!) ?? identity,
+    buildingId ? (poses.pose(buildingId) ?? identity) : identity,
+  ).position[1]
+  const shadowWidth = 'width' in node ? node.width : 0.6
+  return (
+    <>
+      <PlacementFloorProjection
+        centerX={at.position[0]}
+        centerZ={at.position[2]}
+        centerY={at.position[1]}
+        floorY={floor}
+        width={shadowWidth}
+        rotationY={Math.atan2(-at.axes[0][2], at.axes[0][0])}
+      />
+      {!(
+        moving &&
+        proposal.valid &&
+        definition?.placement &&
+        placementUsesRigidPreview(node, moving, definition.placement)
+      ) && (
+        <group
+          name="placement-preview"
+          position={at.position}
+          quaternion={new Quaternion().setFromRotationMatrix(new Matrix4().fromArray(matrix))}
+        >
+          <Suspense fallback={null}>
+            <Preview node={node} invalid={!proposal.valid} />
+          </Suspense>
+        </group>
+      )}
+    </>
+  )
+}

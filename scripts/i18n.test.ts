@@ -15,7 +15,7 @@ import {
   validateTranslation,
 } from './i18n'
 import { TARGET_LOCALES } from './i18n-locales'
-import { hasNodeDefinitions } from './i18n-node-messages'
+import { definitionDescriptors, hasNodeDefinitions } from './i18n-node-messages'
 
 test('AI review notes cannot inject physical PO lines', () => {
   const escaped = escapePoCommentValue('Check wording.\nmsgid "injected"\r\nmsgstr "value"')
@@ -442,4 +442,11 @@ test('a missing nodes entry skips the definition check only in a temporary catal
   expect(hasNodeDefinitions(missing, true)).toBe(false)
   expect(() => hasNodeDefinitions(missing, false)).toThrow(/is missing/)
   expect(hasNodeDefinitions()).toBe(true)
+})
+
+test('target-computed ridge position is included in extracted inspector copy', async () => {
+  expect(await definitionDescriptors()).toContainEqual({
+    id: 'editor.inspector.field.distanceAlongRidge.1kawipw',
+    message: 'Distance along ridge',
+  })
 })

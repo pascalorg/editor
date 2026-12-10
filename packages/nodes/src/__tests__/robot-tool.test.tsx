@@ -7,10 +7,10 @@ import {
   nodeRegistry,
   useScene,
 } from '@pascal-app/core'
-import { useEditor } from '@pascal-app/editor'
+import { PlacementFamilyTool, useEditor } from '@pascal-app/editor'
 import { useViewer } from '@pascal-app/viewer'
 import { act } from '@react-three/test-renderer'
-import { type ComponentType, createElement } from 'react'
+import { createElement } from 'react'
 import { installMountedScene, mount } from './harness'
 
 /**
@@ -29,9 +29,9 @@ test('placing a robot by hand: nothing written while aiming, one robot and one u
   clearSceneHistory()
 
   const definition = nodeRegistry.get('robot')
-  expect(definition?.tool, 'the robot kind registers a placement tool').toBeDefined()
-  const { default: RobotTool } = (await definition!.tool!()) as { default: ComponentType }
-  const renderer = await mount(createElement(RobotTool))
+  expect(definition?.placement?.family).toBe('place-on-surface')
+  useEditor.setState({ mode: 'build', tool: 'robot' })
+  const renderer = await mount(createElement(PlacementFamilyTool))
   const send = async (type: 'grid:move' | 'grid:click', [x, z]: [number, number]) => {
     await act(async () =>
       emitter.emit(type, {

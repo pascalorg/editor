@@ -108,6 +108,7 @@ export function indexedNodeRecord(
   get: (id: string) => AnyNode | undefined,
   byKind: (kind: string) => readonly AnyNode[],
   ids: () => Iterable<string>,
+  preferKinds = false,
 ): Readonly<Record<string, AnyNode>> {
   const nodes = new Proxy({} as Record<string, AnyNode>, {
     get: (target, id, receiver) =>
@@ -126,14 +127,16 @@ export function indexedNodeRecord(
     const kinds = typeof where.type === 'string' ? [where.type] : where.type
     const parent = typeof where.parentId === 'string' ? get(where.parentId) : undefined
     const candidates =
-      parent && 'children' in parent && Array.isArray(parent.children)
-        ? parent.children.flatMap((id) => {
-            const node = get(id)
-            return node ? [node] : []
-          })
-        : kinds
-          ? kinds.flatMap((kind) => byKind(kind).map((node) => get(node.id)!))
-          : [...ids()].map((id) => get(id)!)
+      preferKinds && kinds
+        ? kinds.flatMap((kind) => byKind(kind).map((node) => get(node.id)!))
+        : parent && 'children' in parent && Array.isArray(parent.children)
+          ? parent.children.flatMap((id) => {
+              const node = get(id)
+              return node ? [node] : []
+            })
+          : kinds
+            ? kinds.flatMap((kind) => byKind(kind).map((node) => get(node.id)!))
+            : [...ids()].map((id) => get(id)!)
     return candidates.filter((node) => matchesNodePredicate(node, where))
   })
   return nodes

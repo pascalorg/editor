@@ -5,10 +5,8 @@ import type { HvacEquipmentNode } from './schema'
 export const hvacEquipmentEditContribution: NodeEditContribution<typeof HvacEquipmentNode> = {
   snapProfile: 'item',
   parametrics: hvacEquipmentParametrics,
-  tool: () => import('./tool'),
-  toolHints: [
-    { key: 'Click', label: 'Place unit' },
-    { key: 'R / T', label: 'Rotate ±45°' },
-    { key: 'Esc', label: 'Exit' },
-  ],
+  placement: {
+    family: 'place-on-surface',
+    options: { surfaces: ['floor'], pose: 'vertical', parent: 'level', snapTo: ['axis', 'port'] },
+  },
 }

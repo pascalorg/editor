@@ -763,3 +763,13 @@ rooms, 3D or IFC. The plan projects openings intersecting the band from the floo
 1.2 m cut, using the same opening floor datum as 3D. A crossed wall retains normal styling
 through the cut and becomes lighter only when wholly below it. The editable registry layer,
 read-only preview and plan exports share membership and cut context.
+
+
+### Pure host and port declarations
+
+Core's `node-behaviors/*-surfaces.ts` and `*-ports.ts` declare the built-in kinds' persistent
+surface charts, opening hosts and distribution ports. `registry/surface-host.ts` and
+`node-behaviors/ports.ts` dispatch those declarations without loading UI definitions, so
+placement, intent settlement, ingress and headless operations use the same geometry.
+The shared algorithms consume the declared capabilities; kind-specific charts and port
+profiles belong in the kind's runtime declaration, outside the schema import graph.

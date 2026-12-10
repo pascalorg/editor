@@ -31,6 +31,7 @@ export const dependencyFeatures = [
   'frame',
   'parameters',
   'support',
+  '*',
 ]
 
 /** Plan display only: bindings and export use the building datum regardless of this list. */

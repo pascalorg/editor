@@ -22,6 +22,7 @@ import { act } from '@react-three/test-renderer'
 import { useMemo } from 'react'
 import { type Camera, Vector3 } from 'three'
 import { installMountedScene, LevelScene, mount, settle } from '../__tests__/harness'
+import { linkedPortFixture } from '../__tests__/linked-ports'
 import { ductSegmentDefinition } from '../duct-segment/definition'
 import { getDuctFittingPorts } from './ports'
 import DuctFittingSelectionAffordance from './selection'
@@ -74,7 +75,7 @@ function seed(item: SnappingMode = 'lines') {
     fitting,
   ]
   useScene.setState({
-    nodes: Object.fromEntries(entries.map((n) => [n.id, n])),
+    nodes: linkedPortFixture(Object.fromEntries(entries.map((n) => [n.id, n]))),
     rootNodeIds: [site.id],
     dirtyNodes: new Set(entries.map((n) => n.id)),
     readOnly: false,
@@ -202,7 +203,11 @@ test('a joined duct goes back to its start when the fitting slide returns to the
   })
   const nodes = useScene.getState().nodes
   useScene.setState({
-    nodes: { ...nodes, [level.id]: { ...level, children: [id, duct.id] }, [duct.id]: duct },
+    nodes: linkedPortFixture({
+      ...nodes,
+      [level.id]: { ...level, children: [id, duct.id] },
+      [duct.id]: duct,
+    }),
     dirtyNodes: new Set([level.id, duct.id]),
   })
   useScene.temporal.getState().clear()

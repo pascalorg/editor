@@ -7,6 +7,15 @@ export const elementEditContribution: NodeEditContribution<
   typeof ElementNode | typeof ClassElementNode
 > = {
   capabilities: { paint: elementPaint },
+  placement: {
+    family: 'place-on-surface',
+    options: {
+      surfaces: ['floor', 'roof', 'wall', 'ceiling', 'item'],
+      pose: 'normal',
+      parent: 'level',
+    },
+  },
+  drafting: { surfaceQuery: true },
   parametrics: elementParametrics,
   handles: elementHandles,
   // The plan footprint reads the type (and part types) for dimensions and the host for its frame.

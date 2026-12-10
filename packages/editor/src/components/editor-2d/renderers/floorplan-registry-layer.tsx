@@ -44,6 +44,7 @@ import {
   WALL_PUSH_AFFORDANCE,
   type WallPullGripPayload,
   withFloorplanGeometryMetadata,
+  withHostLocalTransform,
 } from '@pascal-app/core'
 import {
   beginPerfAction,
@@ -95,6 +96,7 @@ import {
   shouldStartDirectMoveDrag,
   snapDirectRotationDelta,
 } from '../../../lib/direct-manipulation'
+import { translateDrawing } from '../../../lib/drawing-translation'
 import { createEditorApi } from '../../../lib/editor-api'
 import { isRoomOwnedPlate, roomOwnedPlateDrillTarget } from '../../../lib/floor-footprints'
 import {
@@ -108,6 +110,7 @@ import {
   resolveFloorplanAnnotationVisibility,
 } from '../../../lib/floorplan/floorplan-mode'
 import { clientToPlan } from '../../../lib/floorplan/plan-coords'
+import { type FloorplanGestureSession, startFloorplanGesture } from '../../../lib/floorplan-gesture'
 import {
   type ActiveInteractionScope,
   boundaryReshapeScope,
@@ -170,6 +173,12 @@ import {
   FloorplanDimensionEditOverlay,
   typeableDimensionAt,
 } from './floorplan-dimension-edit-overlay'
+import {
+  moveArrowPath,
+  PLAN_HANDLE_FILL,
+  PLAN_HANDLE_HOVER_FILL,
+  rotateArrowPaths,
+} from './floorplan-handle-glyphs'
 import { useFloorplanReveal } from './floorplan-reveal'
 import {
   affectedFloorplanSiblingIds,
@@ -244,7 +253,7 @@ type ActiveDrag = {
   captureTarget: Element
   /** Key for the visual `active` flag — e.g. `${nodeId}:${endpoint}`. */
   handleId: string
-  session: FloorplanAffordanceSession
+  session: FloorplanGestureSession<FloorplanAffordanceSession>
   /**
    * What the session itself wrote to the scene during `apply()` (legacy
    * sessions only; override-only sessions write nothing). Cancel and commit
@@ -304,6 +313,7 @@ export function cancelFloorplanAffordanceDrag(
     drag.historyPaused = false
   }
   effects.clearSnapFeedback()
+  drag.session.cancel?.()
   for (const id of drag.session.affectedIds) effects.clearPreview(id)
   effects.endReshapeScope(drag)
   effects.clearDragFeedback?.()
@@ -1337,15 +1347,22 @@ export const FloorplanRegistryLayer = memo(function FloorplanRegistryLayer() {
       const initialPlanPoint = clientToPlan(event.clientX, event.clientY)
       if (!initialPlanPoint) return
 
-      const session = handler.start({
-        node,
-        payload,
-        nodes: sceneNodes,
-        initialPlanPoint,
-        gridSnapStep: useEditor.getState().gridSnapStep,
-        sceneApi: createSceneApi(useScene),
-      })
-      if (!(session.commit && session.canCommit())) return
+      const session = startFloorplanGesture(
+        (sceneApi) =>
+          handler.start({
+            node,
+            payload,
+            nodes: sceneNodes,
+            initialPlanPoint,
+            gridSnapStep: useEditor.getState().gridSnapStep,
+            sceneApi,
+          }),
+        nodeId,
+      )
+      if (!(session.commit && session.canCommit())) {
+        session.cancel?.()
+        return
+      }
       session.commit()
       sfxEmitter.emit('sfx:structure-build')
     },
@@ -1402,16 +1419,22 @@ export const FloorplanRegistryLayer = memo(function FloorplanRegistryLayer() {
       suppressBoxSelectForPointer(event)
 
       beginPerfAction(floorplanAffordancePerfAction(node, affordance), `${node.type}:${node.id}`)
-      const session = handler.start({
-        node,
-        payload,
-        nodes: sceneNodes,
-        initialPlanPoint,
-        gridSnapStep: useEditor.getState().gridSnapStep,
-        sceneApi: createSceneApi(useScene),
-      })
+      const session = startFloorplanGesture(
+        (sceneApi) =>
+          handler.start({
+            node,
+            payload,
+            nodes: sceneNodes,
+            initialPlanPoint,
+            gridSnapStep: useEditor.getState().gridSnapStep,
+            sceneApi,
+          }),
+        nodeId,
+      )
 
-      pauseSceneHistory(useScene)
+      // Staged sessions never write the store while previewing, so history stays
+      // live for unrelated edits; `applyDrag` pauses it only for a session that
+      // does write (legacy global-store sessions).
       const writes = createSessionWrites()
       writes.watch(session.affectedIds)
 
@@ -1446,7 +1469,7 @@ export const FloorplanRegistryLayer = memo(function FloorplanRegistryLayer() {
         handleId,
         session,
         writes,
-        historyPaused: true,
+        historyPaused: false,
         lastPlanPoint: initialPlanPoint,
         rotation,
         reshapeScopeNodeId: reshapeScope ? nodeId : undefined,
@@ -1472,6 +1495,19 @@ export const FloorplanRegistryLayer = memo(function FloorplanRegistryLayer() {
               s.nodeId === drag.reshapeScopeNodeId,
           )
       }
+    }
+
+    // One tick of the session. History pauses around it, and stays paused only
+    // once the session (a legacy global-store one) has written the scene.
+    const applyDrag = (drag: ActiveDrag, apply: () => void) => {
+      if (drag.historyPaused) {
+        drag.writes.record(apply)
+        return
+      }
+      pauseSceneHistory(useScene)
+      drag.writes.record(apply)
+      if (drag.writes.size > 0) drag.historyPaused = true
+      else resumeSceneHistory(useScene)
     }
 
     const cancelActiveDrag = (pointerId?: number, clearDragFeedback = true) =>
@@ -1503,7 +1539,7 @@ export const FloorplanRegistryLayer = memo(function FloorplanRegistryLayer() {
       if (!planPoint) return
 
       drag.lastPlanPoint = planPoint
-      drag.writes.record(() =>
+      applyDrag(drag, () =>
         drag.session.apply({
           planPoint,
           modifiers: {
@@ -1588,6 +1624,8 @@ export const FloorplanRegistryLayer = memo(function FloorplanRegistryLayer() {
           drag.historyPaused = false
         }
         useScene.getState().applyNodeChanges(changes)
+        // Committed outside the runner: close it so the cancel below is a no-op.
+        drag.session.end()
         commitPerfAction()
         sfxEmitter.emit('sfx:structure-build')
       } else {
@@ -1605,6 +1643,7 @@ export const FloorplanRegistryLayer = memo(function FloorplanRegistryLayer() {
         cancelPerfAction()
       }
 
+      drag.session.cancel?.()
       clearSurfacePlanSnapFeedback()
       endReshapeScope(drag)
       dragRef.current = null
@@ -1631,7 +1670,7 @@ export const FloorplanRegistryLayer = memo(function FloorplanRegistryLayer() {
       ) {
         return
       }
-      drag.writes.record(() =>
+      applyDrag(drag, () =>
         drag.session.apply({
           planPoint: drag.lastPlanPoint,
           modifiers: {
@@ -2563,6 +2602,9 @@ export function buildFloorplanEntryGeometry({
           : r,
       } as AnyNode
     }
+    // A host-local transform (a handle's rigid preview) is in the node's own
+    // frame: apply it in place and keep its host, whatever the kind.
+    if (live.hostLocal && hasPosition) return withHostLocalTransform(sourceNode, live)
     if (
       (def.capabilities?.floorPlaced ||
         def.floorplanScope === 'building' ||
@@ -2570,6 +2612,12 @@ export function buildFloorplanEntryGeometry({
       hasPosition
     ) {
       return applyPositionLiveTransform(sourceNode, live)
+    }
+    if (def.placement?.family === 'draw-area' || def.placement?.family === 'draw-along-path') {
+      return {
+        ...sourceNode,
+        ...translateDrawing(sourceNode, live.position[0], live.position[2]),
+      } as AnyNode
     }
     if (sourceNode.type === 'slab' || sourceNode.type === 'ceiling' || sourceNode.type === 'zone') {
       const dx = live.position[0]
@@ -2628,7 +2676,11 @@ export function buildFloorplanEntryGeometry({
     const contextNode = contextNodes[rid]
     if (!contextNode) return undefined
     const contextOverride = liveOverrides.get(contextNode.id)
-    return (contextOverride ? { ...contextNode, ...contextOverride } : contextNode) as N
+    const effective = (
+      contextOverride ? { ...contextNode, ...contextOverride } : contextNode
+    ) as AnyNode
+    const transform = useLiveTransforms.getState().get(contextNode.id)
+    return (transform?.hostLocal ? withHostLocalTransform(effective, transform) : effective) as N
   }
   const ctx: GeometryContext = ctxOverrides
     ? {
@@ -3124,33 +3176,11 @@ export const InteractiveGeometry = memo(function InteractiveGeometry({
         // "rotate either way."
         const handleId = makeHandleId(nodeId, g.payload)
         const isHovered = hoveredHandleId === handleId || activeRotateNodeId === nodeId
-        // Arc geometry (all values precomputed for a 72° arc of
-        // radius 0.13 — comparable footprint to `move-arrow`).
-        const R = 0.13
-        const halfSpan = Math.PI / 5
-        const cosH = Math.cos(halfSpan)
-        const sinH = Math.sin(halfSpan)
-        const endY = R * sinH
-        const headLen = 0.06
-        const headHalfBase = 0.045
-        // End-1 (top) arrowhead — tip along CCW tangent.
-        const t1x = -sinH * headLen
-        const t1y = endY + cosH * headLen
-        const b1ax = cosH * headHalfBase
-        const b1ay = endY + sinH * headHalfBase
-        const b1bx = -cosH * headHalfBase
-        const b1by = endY - sinH * headHalfBase
-        // End-2 (bottom) arrowhead — mirror of End-1.
-        const t2x = -sinH * headLen
-        const t2y = -endY - cosH * headLen
-        const b2ax = cosH * headHalfBase
-        const b2ay = -endY - sinH * headHalfBase
-        const b2bx = -cosH * headHalfBase
-        const b2by = -endY + sinH * headHalfBase
-        const arcPath = `M 0 ${-endY} A ${R} ${R} 0 0 1 0 ${endY}`
-        const head1 = `M ${t1x} ${t1y} L ${b1ax} ${b1ay} L ${b1bx} ${b1by} Z`
-        const head2 = `M ${t2x} ${t2y} L ${b2ax} ${b2ay} L ${b2bx} ${b2by} Z`
-        const fill = isHovered ? '#a5b4fc' : '#8381ed'
+        const {
+          arc: arcPath,
+          heads: [head1, head2],
+        } = rotateArrowPaths()
+        const fill = isHovered ? PLAN_HANDLE_HOVER_FILL : PLAN_HANDLE_FILL
         const scale = g.scale ?? 1
         const strokeWidthPx = (isHovered ? 2.4 : 1.8) * Math.sqrt(scale)
         const angleDeg = (g.angle * 180) / Math.PI
@@ -3226,19 +3256,8 @@ export const InteractiveGeometry = memo(function InteractiveGeometry({
         // so it shrinks on zoom-out and grows on zoom-in, matching the
         // wall it accompanies. Composed of a rectangular shaft + triangular
         // head, drawn as a single path for a clean fill + stroke outline.
-        const k = g.scale ?? 1
-        const sl = 0.1 * k // shaft length (shortened body)
-        const hl = 0.12 * k // head length
-        const sh = 0.04 * k // shaft half-height
-        const hh = 0.1 * k // head half-height
-        // Inset the shaft start so the arrow sits a little off the wall
-        // body (matches the 3D `HANDLE_OFFSET`).
-        const bi = 0.03 * k // base inset
-        const arrowD = `M ${bi},${-sh} L ${bi + sl},${-sh} L ${bi + sl},${-hh} L ${bi + sl + hl},0 L ${bi + sl},${hh} L ${bi + sl},${sh} L ${bi},${sh} Z`
-        // Indigo palette to match the 3D wall push arrows
-        // (`ARROW_COLOR` / `ARROW_HOVER_COLOR`) and the corner-sphere
-        // accent in `floating-action-menu.tsx`.
-        const fill = isHovered ? '#a5b4fc' : '#8381ed'
+        const arrowD = moveArrowPath(g.scale ?? 1)
+        const fill = isHovered ? PLAN_HANDLE_HOVER_FILL : PLAN_HANDLE_FILL
         const angleDeg = (g.angle * 180) / Math.PI
         const cursor =
           g.affordance === WALL_PUSH_AFFORDANCE ? 'grab' : g.affordance ? 'ew-resize' : 'move'

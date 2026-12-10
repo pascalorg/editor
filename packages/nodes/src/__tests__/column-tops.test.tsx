@@ -24,7 +24,13 @@ import {
   useScene,
 } from '@pascal-app/core'
 import { nodeLevelFrame, ProceduralItemNode } from '@pascal-app/core/procedural-items'
-import { MoveRegistryNodeTool, useEditor, useInteractionScope } from '@pascal-app/editor'
+import {
+  PlacementFamilyTool as ItemTool,
+  MoveRegistryNodeTool,
+  useEditor,
+  useInteractionScope,
+  usePlacementPreview,
+} from '@pascal-app/editor'
 import { useViewer } from '@pascal-app/viewer'
 import { events, type RootStore } from '@react-three/fiber'
 import { act, create } from '@react-three/test-renderer'
@@ -47,17 +53,20 @@ import {
   splitFloorplanOverlay,
 } from '../../../editor/src/components/editor-2d/renderers/floorplan-registry-layer'
 import { useKeyboard } from '../../../editor/src/hooks/use-keyboard'
+import { withGizmoHandles } from '../../../editor/src/lib/gizmo-handles'
 import { planColumnEdit } from '../column/hosted-resize'
 import { resolveItemTransform } from '../item/floorplan'
-import ItemTool from '../item/tool'
 import {
   boxAsset as asset,
   CatalogMover,
   installMountedScene,
   LevelScene,
+  placementNode,
+  placementObject,
   boxRecipe as recipe,
   SceneSystems,
   settle,
+  surfaceMove,
 } from './harness'
 
 const site = SiteNode.parse({})
@@ -107,15 +116,17 @@ function Scene({
     <>
       <LevelScene building={building} level={level} posed />
       {keyboard && <Keyboard />}
-      {fresh && armed && <ItemTool />}
-      {mover &&
-        child &&
-        moving &&
-        (mover === 'catalog' ? (
-          <CatalogMover source={child as ItemNode} />
-        ) : (
-          <MoveRegistryNodeTool node={child} />
-        ))}
+      <group position={building.position} rotation={building.rotation}>
+        {fresh && armed && <ItemTool />}
+        {mover &&
+          child &&
+          moving &&
+          (mover === 'catalog' ? (
+            <CatalogMover source={child as ItemNode} />
+          ) : (
+            <MoveRegistryNodeTool node={child} />
+          ))}
+      </group>
       <SceneSystems />
     </>
   )
@@ -274,8 +285,15 @@ for (const mover of ['catalog', 'registry'] as const)
       for (const mode of ['fresh', 'move', 'regrab'])
         test(`${mover} ${mode} on ${shape}, ${order}: preview, commit and reload`, async () => {
           const { host, child } = seedColumn(mover, shape, mode)
-          useEditor.getState().setMovingNode(child)
-          let renderer = await create(<Scene mover={mover} child={child} />)
+          if (mode === 'fresh' && mover === 'catalog') useEditor.setState({ selectedItem: asset })
+          else useEditor.getState().setMovingNode(child)
+          let renderer = await create(
+            <Scene
+              mover={mode === 'fresh' && mover === 'catalog' ? undefined : mover}
+              child={child}
+              fresh={mode === 'fresh' && mover === 'catalog'}
+            />,
+          )
           try {
             await settle(renderer)
             const object = sceneRegistry.nodes.get(host.id)!
@@ -320,23 +338,21 @@ for (const mover of ['catalog', 'registry'] as const)
                 if (order === 'host first') emitter.emit('grid:move', grid)
               })
               await settle(renderer)
-              const current = Object.values(useScene.getState().nodes).find(
-                (n) =>
-                  n.type === child.type &&
-                  (mode !== 'fresh' || mover !== 'catalog' || n.id !== child.id),
-              )!
+              const current = placementNode()
               expect(current.parentId).toBe(host.id)
-              expect(visible(sceneRegistry.nodes.get(current.id))).toBe(true)
-              expect(under(sceneRegistry.nodes.get(current.id), object)).toBe(true)
+              expect(visible(placementObject(renderer))).toBe(true)
+              expect(useScene.getState().nodes[child.id]?.parentId).toBe(
+                mode === 'regrab'
+                  ? host.id
+                  : mode === 'fresh' && mover === 'catalog'
+                    ? undefined
+                    : level.id,
+              )
               expect(meshes()).toEqual(initialMeshes)
               expect(object.position.y).toBeCloseTo(0.4, 5)
             }
-            const current = Object.values(useScene.getState().nodes).find(
-              (n) =>
-                n.type === child.type &&
-                (mode !== 'fresh' || mover !== 'catalog' || n.id !== child.id),
-            )!
-            const preview = matrix(sceneRegistry.nodes.get(current.id))!
+            const current = placementNode()
+            const preview = matrix(placementObject(renderer))!
             await act(async () => {
               emitter.emit('column:click', event)
               emitter.emit('node:click', event)
@@ -379,7 +395,7 @@ for (const mover of ['catalog', 'registry'] as const)
         typeof definition.handles === 'function'
           ? definition.handles(host, scene)
           : definition.handles!
-      const handle = handles.find((h) => h.kind === 'linear-resize' && h.axis === 'y')!
+      const handle = handles.find((h) => h.kind === 'extent' && h.axis === 'y')!
       const patch = handle.apply(host, 3, scene, { altKey: false })
       expect(
         handle
@@ -392,7 +408,7 @@ for (const mover of ['catalog', 'registry'] as const)
       })
       await settle(renderer)
       expect((useScene.getState().nodes[child.id] as ItemNode).position[1]).toBe(3)
-      const width = handles.find((h) => h.kind === 'linear-resize' && h.axis === 'x')!
+      const width = handles.find((h) => h.kind === 'extent' && h.axis === 'x')!
       await act(async () => scene.update(child.id, { position: [0.4, 3, 0] } as never))
       const narrow = width.apply(scene.get(host.id)!, 0.1, scene, { altKey: false })
       expect(narrow.width).toBe(host.width)
@@ -468,11 +484,7 @@ for (const mover of ['catalog', 'registry'] as const)
       await act(async () => useScene.getState().deleteNode(cloneId!))
       expect(useScene.getState().nodes[cloned.descendants[0]!.id]).toBeUndefined()
       const source = useScene.getState().nodes[child.id]!
-      const session = nodeRegistry.get(source.type)!.floorplanMoveTarget!({
-        node: source,
-        nodes: scene.nodes(),
-        sceneApi: scene,
-      } as never)
+      const session = surfaceMove(source, level.id)
       const modifiers = { shiftKey: false, altKey: false, ctrlKey: false, metaKey: false }
       await act(async () => {
         session.apply({ planPoint: [1, -1], modifiers })
@@ -482,8 +494,13 @@ for (const mover of ['catalog', 'registry'] as const)
         useLiveNodeOverrides.getState().get(child.id)?.parentId ?? scene.get(child.id)!.parentId,
       ).toBe(host.id)
       await act(async () => session.apply({ planPoint: [4, 4], modifiers }))
-      expect(session.canCommit()).toBe(true)
-      await act(async () => session.commit!())
+      expect(session.canCommit()).toBe(false)
+      session.cancel()
+      const spatial = surfaceMove(source, level.id, '3d')
+      await act(async () => {
+        spatial.apply({ planPoint: [4, 4], modifiers })
+        spatial.commit()
+      })
       await settle(renderer)
       const released = scene.get(child.id) as ItemNode
       expect(released.parentId).toBe(level.id)
@@ -565,8 +582,8 @@ for (const order of ['grid first', 'host first'])
         if (order === 'host first') emitter.emit('grid:move', grid as never)
       })
       await settle(renderer)
-      expect(useScene.getState().nodes[child.id]!.parentId).toBe(host.id)
-      expect(visible(sceneRegistry.nodes.get(child.id))).toBe(true)
+      expect(placementNode().parentId).toBe(host.id)
+      expect(visible(placementObject(renderer))).toBe(true)
       // Exercise self-click forwarding, including the paired generic event.
       await act(async () => {
         const self = { ...event, node: useScene.getState().nodes[child.id]! }
@@ -693,10 +710,12 @@ for (const order of ['grid first', 'host first'])
         const grid = await pairedMove(event, order)
         await settle(renderer)
         expect(useScene.getState().nodes[child.id]!.parentId).toBe(level.id)
-        expect(
-          sceneRegistry.nodes.get(child.id)!.getWorldPosition(new Vector3()).toArray(),
-        ).toEqual([8, 0, 8])
-        await act(async () => emitter.emit('grid:click', grid))
+        if (rejection === 'vertical side')
+          expect(placementObject(renderer).getWorldPosition(new Vector3()).toArray()).toEqual([
+            8, 0, 8,
+          ])
+        else expect(usePlacementPreview.getState().valid).toBe(false)
+        await act(async () => emitter.emit('grid:click', { ...grid, nativeEvent: {} } as never))
         await settle(renderer)
         expect(useInteractionScope.getState().scope.kind).toBe('idle')
         expect((useScene.getState().nodes[child.id] as ItemNode).position).toEqual([8, 0, 8])
@@ -800,15 +819,9 @@ for (const shape of ['round', 'rectangular'])
             footprint.points.reduce((sum, point) => sum + point[axis]!, 0) /
               footprint.points.length,
           ).toBeCloseTo(centre[axis]!, 6)
-        const handle = geometry.children.find((child) => child.kind === 'move-handle')
-        const rotate = geometry.children.find((child) => child.kind === 'rotate-arrow')
-        if (selected) {
-          expect(handle).toMatchObject({ point: centre })
-          expect(rotate).toMatchObject({ pivot: centre })
-        } else {
-          expect(handle).toBeUndefined()
-          expect(rotate).toBeUndefined()
-        }
+        const handles = withGizmoHandles(host, nodeRegistry.get('column')!.handles?.(host) ?? [])
+        expect(handles.some((handle) => handle.kind === 'point')).toBe(true)
+        expect(handles.some((handle) => handle.kind === 'angle')).toBe(true)
         expect(splitFloorplanOverlay(geometry).base).toBeNull()
       } finally {
         await renderer.unmount()
@@ -848,8 +861,9 @@ for (const order of ['grid first', 'host first'])
       const renderer = await create(<Scene fresh />)
       try {
         await settle(renderer)
-        const draft = Object.values(useScene.getState().nodes).find((n) => n.type === 'item')!
-        expect(draft).toBeDefined()
+        expect(
+          Object.values(useScene.getState().nodes).filter((n) => n.type === 'item'),
+        ).toHaveLength(0)
         const pointer = pointerDispatcher()
         const point = sceneRegistry.nodes
           .get(host.id)!
@@ -867,8 +881,8 @@ for (const order of ['grid first', 'host first'])
           if (order === 'host first') emitter.emit('grid:move', grid as never)
         })
         await settle(renderer)
-        expect(useScene.getState().nodes[draft.id]!.parentId).toBe(host.id)
-        const preview = matrix(sceneRegistry.nodes.get(draft.id))!
+        expect(placementNode().parentId).toBe(host.id)
+        const preview = matrix(placementObject(renderer))!
         await act(async () => pointer(point, 'onPointerUp').dispatch())
         await settle(renderer)
         const committed = Object.values(useScene.getState().nodes).find((n) => n.type === 'item')!
@@ -924,8 +938,8 @@ for (const arrangement of ['column child', 'countertop under generic ancestor'])
         })
         await settle(renderer)
         expect(seen).toEqual([top.id])
-        expect(useScene.getState().nodes[child.id]!.parentId).toBe(top.id)
-        expect(visible(sceneRegistry.nodes.get(child.id))).toBe(true)
+        expect(placementNode().parentId).toBe(top.id)
+        expect(visible(placementObject(renderer))).toBe(true)
         await act(async () => pointer(point, 'onPointerUp').dispatch())
         await settle(renderer)
         expect(useInteractionScope.getState().scope.kind).toBe('idle')
@@ -956,12 +970,8 @@ for (const strict of [false, true])
       const point = sceneRegistry.nodes.get(host.id)!.localToWorld(new Vector3(0, 2.5, 0))
       await act(async () => pointerDispatcher()(point).dispatch())
       await settle(renderer)
-      expect(useScene.getState().nodes[child.id]!.parentId).toBe(host.id)
-      const rotation = () =>
-        (
-          (useLiveNodeOverrides.getState().get(child.id)?.rotation ??
-            (useScene.getState().nodes[child.id] as ItemNode).rotation) as number[]
-        )[1]!
+      expect(placementNode().parentId).toBe(host.id)
+      const rotation = () => (placementNode() as ItemNode).rotation[1]
       const initial = rotation()
       await key('r')
       await settle(renderer)

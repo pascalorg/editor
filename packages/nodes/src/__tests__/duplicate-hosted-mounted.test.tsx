@@ -25,7 +25,7 @@ import {
   ZoneNode,
 } from '@pascal-app/core'
 import { nodeLevelFrame, ProceduralItemNode } from '@pascal-app/core/procedural-items'
-import { MoveRegistryNodeTool, useEditor } from '@pascal-app/editor'
+import { useEditor } from '@pascal-app/editor'
 import { useViewer } from '@pascal-app/viewer'
 import { act, create } from '@react-three/test-renderer'
 import { Component, type ReactNode, StrictMode } from 'react'
@@ -41,7 +41,6 @@ import { applySceneGraphToEditor } from '../../../editor/src/lib/scene'
 import { surfaceAttachmentId } from '../../../editor/src/lib/surface-attachment'
 import useInteractionScope, { getMovingNode } from '../../../editor/src/store/use-interaction-scope'
 import usePlacementPreview from '../../../editor/src/store/use-placement-preview'
-import MoveProceduralItem from '../procedural-item/move-tool'
 import {
   duplicate,
   genericHost,
@@ -63,7 +62,7 @@ import {
   snapshot,
   world,
 } from './editor-scene'
-import { advance, boxAsset as asset, boxRecipe as recipe, settle } from './harness'
+import { advance, boxAsset as asset, placementObject, boxRecipe as recipe, settle } from './harness'
 
 installEditorScene()
 
@@ -122,8 +121,18 @@ for (const view of ['3d', '2d'])
             expect(useScene.getState().nodes[copy.id]).toBeDefined()
             await act(async () => useEditor.getState().setMovingNode(null))
             expect(snapshot()).toBe(before)
+          } else if (view === '2d' && outcome === 'floor') {
+            // The item family retains its host surface in plan (inventory X7).
+            expect(usePlacementPreview.getState().valid).toBe(false)
+            await planPointer(point.x, point.z, true)
+            expect(getMovingNode()?.id).toBe(copy.id)
+            expect(commits).toHaveLength(0)
+            await key('Escape')
+            expect(snapshot()).toBe(before)
           } else {
-            const live = getEffectiveNode(useScene.getState().nodes[copy.id]!)
+            const live =
+              usePlacementPreview.getState().node ??
+              getEffectiveNode(useScene.getState().nodes[copy.id]!)
             expect(
               nodeLevelFrame(copy.id, { ...useScene.getState().nodes, [copy.id]: live })
                 .position[1],
@@ -140,7 +149,9 @@ for (const view of ['3d', '2d'])
                   (outcome === 'floor' ? level.id : outcome === 'other host' ? other.id : host.id),
             )!
             expect(placed).toBeDefined()
-            expect(surfaceAttachmentId(placed)).toBe(outcome === 'floor' ? null : 'top')
+            expect(
+              'surfaceBinding' in placed ? (placed.surfaceBinding?.feature ?? null) : null,
+            ).toBe(outcome === 'floor' ? null : 'top')
             expect(nodeLevelFrame(placed.id, useScene.getState().nodes).position[1]).toBeCloseTo(
               outcome === 'floor' ? 0 : 2,
             )
@@ -570,12 +581,14 @@ for (const kind of ['item', 'shelf', 'procedural-item'])
               useScene.getState().nodes[moving.id] ??
               Object.values(useScene.getState().nodes).find(
                 (n) => n.type === root.type && n.id !== root.id && n.metadata?.isTransient,
-              )!
+              ) ??
+              moving
+            const storedCopy = useScene.document.get(copy.id)
             const pointer = owner === '3d' ? pointerDispatcher() : null
             if (pointer) await pointer.send(new Vector3(0.5, 2, 0), 'grid first')
             else await planPointer(0.5, 0)
             await settle(renderer)
-            const pose = world(copy.id).clone()
+            const pose = placementObject(renderer).getWorldPosition(new Vector3())
             await act(async () => {
               for (const type of ['pointermove', 'pointerup']) {
                 const event = Object.assign(new Event(type), {
@@ -595,19 +608,24 @@ for (const kind of ['item', 'shelf', 'procedural-item'])
             )
             await settle(renderer)
             expect(getMovingNode()?.id).toBe(moving.id)
-            expect(useScene.getState().nodes[copy.id]).toBeDefined()
-            expect(surfaceAttachmentId(useScene.getState().nodes[copy.id]!)).toBe(
+            expect(useScene.getState().nodes[copy.id]).toBe(storedCopy)
+            expect(surfaceAttachmentId(useScene.getState().nodes[copy.id] ?? copy)).toBe(
               kind === 'shelf' || !named ? null : 'top',
             )
-            if (childless && !named) {
+            if (childless && !named && !nodeRegistry.get(root.type)?.placement) {
               const mainPose =
                 kind === 'item' ? [-1, 0, 0] : owner === '3d' ? [0, 0, 1] : [0.5, 0, 0]
               expect(world(copy.id).toArray()).toEqual(mainPose)
-            } else expect(world(copy.id).distanceTo(pose)).toBeLessThan(1e-6)
+            } else
+              expect(
+                placementObject(renderer).getWorldPosition(new Vector3()).distanceTo(pose),
+              ).toBeLessThan(1e-6)
             if (pointer) await pointer.send(new Vector3(1, 2, 0), 'grid first')
             else await planPointer(1, 0)
             await settle(renderer)
-            expect(world(copy.id).x).not.toBeCloseTo(pose.x)
+            expect(placementObject(renderer).getWorldPosition(new Vector3()).x).not.toBeCloseTo(
+              pose.x,
+            )
             if (pointer) await pointer.send(new Vector3(1, 2, 0), 'grid first', true)
             else await planPointer(1, 0, true)
             await settle(renderer)
@@ -620,7 +638,9 @@ for (const kind of ['item', 'shelf', 'procedural-item'])
                 n.parentId === root.parentId,
             )!
             expect(placed.children).toHaveLength(childless ? 0 : 1)
-            expect(surfaceAttachmentId(placed)).toBe(kind === 'shelf' || !named ? null : 'top')
+            expect(
+              'surfaceBinding' in placed ? (placed.surfaceBinding?.feature ?? null) : null,
+            ).toBe(kind === 'shelf' || !named ? null : 'top')
             const after = snapshot()
             await act(async () => useScene.temporal.getState().undo())
             expect(snapshot()).toBe(before)
@@ -662,9 +682,7 @@ for (const kind of ['item', 'shelf', 'procedural-item'])
           kind === 'shelf' ? {} : { [root.id]: 'top' },
         )
         expect(useScene.temporal.getState().pastStates).toHaveLength(0)
-        if (childless && kind === 'shelf')
-          expect(useScene.getState().nodes[copy!.id]?.metadata?.isNew).toBe(true)
-        else expect(useScene.getState().nodes[copy!.id]).toBeUndefined()
+        expect(useScene.getState().nodes[copy!.id]).toBeUndefined()
         for (const id of copy!.children) expect(useScene.getState().nodes[id]).toBeUndefined()
       })
     for (const view of ['3d', '2d'])
@@ -878,8 +896,12 @@ for (const strict of [false, true]) {
         for (const id of copy.children) expect(useScene.getState().nodes[id]).toBeDefined()
         if (scenario === 'named-replacement')
           expect(surfaceAttachmentId(useScene.getState().nodes[copy.id]!)).toBe('top')
-        await planPointer(6, 5)
-        await planPointer(6, 5, true)
+        await planPointer(root.parentId === level.id ? 6 : 1, root.parentId === level.id ? 5 : 0)
+        await planPointer(
+          root.parentId === level.id ? 6 : 1,
+          root.parentId === level.id ? 5 : 0,
+          true,
+        )
         await settle(renderer)
         expect(getMovingNode()).toBeNull()
         const after = snapshot()
@@ -941,12 +963,21 @@ for (const strict of [false, true]) {
               await pointer.send(new Vector3(1, 2, 0), 'grid first')
               await settle(renderer)
               await pointer.send(new Vector3(6, 0, 5), 'grid first')
-            } else await planPointer(6, 5)
+            } else
+              await planPointer(
+                root.parentId === level.id ? 6 : 1,
+                root.parentId === level.id ? 5 : 0,
+              )
             await settle(renderer)
             if (outcome === 'commit') {
               if (terminalView === '3d')
                 await pointer.send(new Vector3(6, 0, 5), 'grid first', true)
-              else await planPointer(6, 5, true)
+              else
+                await planPointer(
+                  root.parentId === level.id ? 6 : 1,
+                  root.parentId === level.id ? 5 : 0,
+                  true,
+                )
             } else if (outcome === 'Escape') await key('Escape')
             else if (outcome === 'tool') await key('p')
             else await act(async () => useEditor.getState().setMovingNode(null))
@@ -1007,8 +1038,13 @@ for (const strict of [false, true])
           expect(surfaceAttachmentId(useScene.getState().nodes[copy.id]!)).toBe(
             kind === 'procedural-item' ? 'top' : null,
           )
-          await planPointer(6, 5)
-          if (outcome === 'commit') await planPointer(6, 5, true)
+          await planPointer(root.parentId === level.id ? 6 : 1, root.parentId === level.id ? 5 : 0)
+          if (outcome === 'commit')
+            await planPointer(
+              root.parentId === level.id ? 6 : 1,
+              root.parentId === level.id ? 5 : 0,
+              true,
+            )
           else await key('Escape')
           await settle(second)
           expect(getMovingNode()).toBeNull()
@@ -1044,7 +1080,17 @@ for (const view of ['3d', '2d'])
           }
           // A release at the source pose must not finalize the overlapping copy.
           if (!pointer) await send(-1)
-          await send(-1, true)
+          // Hit the occupied support itself; a hit on the source's top is a valid new host.
+          if (pointer)
+            await act(async () =>
+              emitter.emit('node:click', {
+                node: useScene.document.get(root.parentId!)!,
+                position: [-1, 2, 0],
+                normal: [0, 1, 0],
+                stopPropagation() {},
+              } as never),
+            )
+          else await send(-1, true)
           expect(getMovingNode()?.id).toBe(copy.id)
           expect(useScene.getState().nodes[copy.id]).toBeDefined()
           expect(surfaceAttachmentId(useScene.getState().nodes[copy.id]!)).toBe('top')
@@ -1207,8 +1253,15 @@ for (const strict of [false, true])
               expect(snapshot()).toBe(before)
               expect(useScene.temporal.getState().pastStates).toHaveLength(0)
             } else {
-              await planPointer(6, 5)
-              await planPointer(6, 5, true)
+              await planPointer(
+                root.parentId === level.id ? 6 : 1,
+                root.parentId === level.id ? 5 : 0,
+              )
+              await planPointer(
+                root.parentId === level.id ? 6 : 1,
+                root.parentId === level.id ? 5 : 0,
+                true,
+              )
               await settle(renderer)
               expect(getMovingNode()).toBeNull()
               expect(useScene.temporal.getState().pastStates).toHaveLength(1)
@@ -1258,7 +1311,7 @@ for (const view of ['3d', '2d'])
                 clientY: 0,
               } as PointerEvent)
             } else
-              emitter.emit(kind === 'item' ? 'procedural-item:click' : 'grid:click', {
+              emitter.emit('node:click', {
                 node: useScene.getState().nodes[root.parentId!],
                 stopPropagation() {},
                 position: [1, 2, 0],
@@ -1352,8 +1405,7 @@ for (const view of ['2d', '3d'])
             if (pointer) await pointer.send(new Vector3(1.5, 2, 0), 'grid first', true)
             else await planPointer(1.5, 0, true)
             await settle(renderer)
-            if (check === 'feedback')
-              expect(indicators.some((el) => el.attributes.stroke === '#ef4444')).toBe(true)
+            if (check === 'feedback') expect(usePlacementPreview.getState().valid).toBe(false)
             else {
               expect(snapshot()).toBe(before)
               expect(useScene.getState().nodes[root.id]).toBe(node)
@@ -1604,7 +1656,7 @@ for (const view of ['3d', '2d'])
           )
           expect(copied).toHaveLength(2)
           const placed = copied.find((n) => n.parentId === host.id)!
-          expect(surfaceAttachmentId(placed)).toBe('worktop')
+          expect(placed).toMatchObject({ surfaceBinding: { feature: 'worktop', target: host.id } })
           expect(copied.find((n) => n.id !== placed.id)?.parentId).toBe(placed.id)
         } finally {
           await renderer.unmount()
@@ -1619,13 +1671,7 @@ for (const kind of ['item', 'procedural-item', 'procedural-generic'])
         kind === 'procedural-generic' ? 'procedural-item' : kind,
         false,
       )
-      const usesRawMover = kind !== 'item'
-      if (usesRawMover) {
-        expect(root.type).toBe('procedural-item')
-        const procedural = root as ProceduralItemNode
-        expect(procedural.recipe.mounting).toBeUndefined()
-        expect(MoveProceduralItem({ node: procedural }).type).toBe(MoveRegistryNodeTool)
-      }
+      expect(nodeRegistry.get(root.type)?.placement?.family).toBe('place-on-surface')
       if (kind === 'procedural-generic') {
         genericPlanDOM()
         const definition = nodeRegistry.get('procedural-item')!
@@ -1636,11 +1682,11 @@ for (const kind of ['item', 'procedural-item', 'procedural-generic'])
       const renderer = await create(<Scene menu panes={{ plan: true, spatial: true }} />)
       try {
         const copy = await duplicate(renderer)
-        expect(useScene.temporal.getState().isTracking).toBe(!usesRawMover)
+        expect(useScene.temporal.getState().isTracking).toBe(true)
         expect(Core.getSceneHistoryPauseDepth()).toBe(0)
         const origin = useEditor.getState().movingNodeOrigin
         await planPointer(1, 0)
-        expect(useScene.temporal.getState().isTracking).toBe(!usesRawMover)
+        expect(useScene.temporal.getState().isTracking).toBe(true)
         const obstacle = ItemNode.parse({ parentId: host.id, asset, position: [1, 0, 0] })
         useScene.getState().applyNodeChanges({
           create: [{ node: obstacle }],
@@ -1662,7 +1708,7 @@ for (const kind of ['item', 'procedural-item', 'procedural-generic'])
         expect(getMovingNode()?.id).toBe(copy.id)
         expect(snapshot()).toBe(atRelease)
         expect(useEditor.getState().movingNodeOrigin).toBe(origin)
-        expect(useScene.temporal.getState().isTracking).toBe(!usesRawMover)
+        expect(useScene.temporal.getState().isTracking).toBe(true)
         const attachments = {
           ...(useScene.getState().nodes[host.id] as ProceduralItemNode).attachments,
         }
@@ -1680,8 +1726,8 @@ for (const kind of ['item', 'procedural-item', 'procedural-generic'])
         await settle(renderer)
         expect(getMovingNode()).toBeNull()
         // Items pause only their own writes. These unmounted recipes delegate to the generic
-        // 3D mover, whose raw lifetime pause applies with either 2D overlay path.
-        const foreignSteps = usesRawMover ? 0 : 2
+        // 3D mover, whose move-long pause session applies with either 2D overlay path.
+        const foreignSteps = 2
         if (outcome === 'Escape') {
           expect(snapshot()).toBe(before)
           expect(useScene.temporal.getState().pastStates).toHaveLength(foreignSteps)
@@ -1695,9 +1741,9 @@ for (const kind of ['item', 'procedural-item', 'procedural-generic'])
           expect(copies).toHaveLength(2)
           const placed = copies.find((n) => n.parentId === host.id)!
           const position = (placed as ItemNode | ProceduralItemNode).position
-          for (const [axis, value] of [1, 0, 0].entries())
+          for (const [axis, value] of [1, 2, 0].entries())
             expect(position[axis]).toBeCloseTo(value, 8)
-          expect(surfaceAttachmentId(placed)).toBe('top')
+          expect(placed).toMatchObject({ surfaceBinding: { feature: 'top', target: host.id } })
           expect(copies.find((n) => n.id !== placed.id)?.parentId).toBe(placed.id)
           expect(world(placed.id).y).toBeCloseTo(2)
           await act(async () => useScene.temporal.getState().undo())

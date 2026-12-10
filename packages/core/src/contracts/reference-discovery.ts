@@ -1,5 +1,6 @@
 import type { z } from 'zod'
 import { AssetUrl } from '../schema/asset-url'
+import { SurfaceBinding } from '../schema/intent'
 
 /**
  * Walks a zod schema's AST and returns every persisted path that could hold a
@@ -127,6 +128,7 @@ function walk(
   if (!STRING_LIKE.has(def.type)) return
   const nested = path.includes('.') || path.includes('[')
   if (
+    schema === SurfaceBinding.shape.feature ||
     schema === AssetUrl ||
     def.type === 'template_literal' ||
     def.type === 'custom' ||

@@ -54,14 +54,13 @@ export const FloorplanNodePreview = memo(function FloorplanNodePreview({
     const builder = definition?.floorplan
     if (!builder) return null
 
-    const contextNodes: Record<string, AnyNode> = {
-      ...(nodes as Record<string, AnyNode>),
-      [node.id]: node,
-    }
-    for (const previewNode of previewContextNodes) {
-      contextNodes[previewNode.id] = previewNode
-    }
-    if (parentNode) contextNodes[parentNode.id] = parentNode
+    const overrides = new Map(previewContextNodes.map((value) => [value.id, value]))
+    overrides.set(node.id, node)
+    if (parentNode) overrides.set(parentNode.id, parentNode)
+    const contextNodes = new Proxy(nodes, {
+      get: (target, key) =>
+        typeof key === 'string' ? (overrides.get(key) ?? target[key]) : Reflect.get(target, key),
+    })
     const resolvedParent =
       parentNode ?? (node.parentId ? (contextNodes[node.parentId] ?? null) : null)
     const childIds = (node as AnyNode & { children?: AnyNodeId[] }).children ?? []
@@ -69,12 +68,14 @@ export const FloorplanNodePreview = memo(function FloorplanNodePreview({
       const child = contextNodes[id]
       return child ? [child] : []
     })
-    const siblings = Object.values(contextNodes).filter(
-      (candidate) =>
-        candidate.id !== node.id &&
-        candidate.type === node.type &&
-        candidate.parentId === node.parentId,
-    )
+    const siblings = useScene.document
+      .byParent(node.parentId)
+      .filter(
+        (candidate) =>
+          candidate.id !== node.id &&
+          candidate.type === node.type &&
+          candidate.parentId === node.parentId,
+      )
     const levelData = definition.computeFloorplanLevelData?.({
       siblings: [node, ...siblings],
       nodes: contextNodes,
@@ -135,6 +136,7 @@ export const FloorplanNodePreview = memo(function FloorplanNodePreview({
  * meters get the same world→SVG transform every other entry does.
  */
 export const FloorplanPlacementPreviewLayer = memo(function FloorplanPlacementPreviewLayer() {
+  const valid = usePlacementPreview((s) => s.valid)
   const node = usePlacementPreview((s) => s.node)
   const parentNode = usePlacementPreview((s) => s.parentNode)
   const contextNodes = usePlacementPreview((s) => s.contextNodes)
@@ -149,7 +151,11 @@ export const FloorplanPlacementPreviewLayer = memo(function FloorplanPlacementPr
   if (!node) return null
 
   return (
-    <g data-floorplan-placement-preview>
+    <g
+      data-floorplan-placement-preview
+      data-invalid={!valid || undefined}
+      style={valid ? undefined : { filter: 'sepia(1) saturate(20) hue-rotate(320deg)' }}
+    >
       <FloorplanNodePreview contextNodes={contextNodes} node={node} parentNode={parentNode} />
       {typingProjectedPosition ? (
         <FloorplanPlacementTypingHud

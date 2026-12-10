@@ -1,5 +1,5 @@
 import { beforeEach, describe, expect, test } from 'bun:test'
-import { type AnyNode, type AnyNodeId, useScene } from '@pascal-app/core'
+import { type AnyNode, type AnyNodeId, SlabNode, useScene } from '@pascal-app/core'
 import { ceilingDefinition } from '../ceiling/definition'
 import { slabDefinition } from '../slab/definition'
 import { zoneDefinition } from '../zone/definition'
@@ -108,10 +108,30 @@ describe('polygon delete-vertex floorplan affordance', () => {
     ])
   })
 
-  test('registers delete-vertex for every registry-driven polygon surface', () => {
+  test('uses shared point-list deletion for slabs and affordances for legacy surfaces', () => {
     expect(zoneDefinition.floorplanAffordances?.['delete-vertex']).toBeDefined()
-    expect(slabDefinition.floorplanAffordances?.['delete-vertex']).toBeDefined()
-    expect(ceilingDefinition.floorplanAffordances?.['delete-vertex']).toBeDefined()
+    const slab = SlabNode.parse({
+      polygon: [
+        [0, 0],
+        [4, 0],
+        [4, 4],
+        [0, 4],
+      ],
+    })
+    const handles = typeof slabDefinition.handles === 'function' ? slabDefinition.handles(slab) : []
+    expect(
+      handles.filter((handle) => handle.kind === 'point' && handle.list?.field === 'polygon'),
+    ).toHaveLength(4)
+    expect(slabDefinition.floorplanAffordances?.['delete-vertex']).toBeUndefined()
+    expect(ceilingDefinition.floorplanAffordances?.['delete-vertex']).toBeUndefined()
+    const ceiling = ceilingDefinition.schema.parse({ polygon: slab.polygon })
+    const ceilingHandles =
+      typeof ceilingDefinition.handles === 'function' ? ceilingDefinition.handles(ceiling) : []
+    expect(
+      ceilingHandles.filter(
+        (handle) => handle.kind === 'point' && handle.list?.field === 'polygon',
+      ),
+    ).toHaveLength(4)
   })
 
   test('applies kind-owned detachment data with a manual ring edit', () => {

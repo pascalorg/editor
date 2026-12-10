@@ -1,13 +1,16 @@
 'use client'
 
 import { type AnyNodeId, emitter, usePascalI18n, useScene } from '@pascal-app/core'
+import { SliderControl } from '@pascal-app/editor'
 import { useMemo } from 'react'
+import { useNodesFieldPreview } from './live-preview'
 import { planRunHangerSlots, type SupportedRun } from './run-hangers'
 import SystemCheckPanel from './system-check-panel'
 
 export default function RunHangerInspector({ node }: { node: SupportedRun }) {
   const i18n = usePascalI18n()
   const nodes = useScene((state) => state.nodes)
+  const { preview, clear } = useNodesFieldPreview()
   const slots = useMemo(() => planRunHangerSlots(node, nodes), [node, nodes])
   if (!node.autoHangers) return <SystemCheckPanel nodeId={node.id} nodes={nodes} />
   const hosts = Object.values(nodes).filter(
@@ -15,15 +18,22 @@ export default function RunHangerInspector({ node }: { node: SupportedRun }) {
       candidate.parentId === node.parentId &&
       (candidate.type === 'wall' || candidate.type === 'ceiling'),
   )
-  const update = (id: string, patch: { fraction?: number; skipped?: boolean; hostId?: string }) => {
+  const buildOverridePatch = (
+    id: string,
+    patch: { fraction?: number; skipped?: boolean; hostId?: string },
+  ) => {
     const live = useScene.getState().nodes[node.id]
-    if (live?.type !== 'duct-segment' && live?.type !== 'pipe-segment') return
-    useScene.getState().updateNode(node.id, {
+    if (live?.type !== 'duct-segment' && live?.type !== 'pipe-segment') return null
+    return {
       hangerOverrides: {
         ...live.hangerOverrides,
         [id]: { ...live.hangerOverrides?.[id], ...patch },
       },
-    })
+    }
+  }
+  const update = (id: string, patch: { fraction?: number; skipped?: boolean; hostId?: string }) => {
+    const data = buildOverridePatch(id, patch)
+    if (data) useScene.getState().updateNode(node.id, data)
   }
   return (
     <>
@@ -75,37 +85,43 @@ export default function RunHangerInspector({ node }: { node: SupportedRun }) {
                     })}
                   </p>
                 )}
-                <label className="flex justify-between">
-                  {i18n._({
+                <SliderControl
+                  ariaLabel={i18n._({
+                    id: 'node.shared.runHangerInspector.positionLabel',
+                    message: 'Hanger {number} position in metres',
+                    values: { number: index + 1 },
+                  })}
+                  label={i18n._({
                     id: 'node.shared.runHangerInspector.positionM',
                     message: 'Position (m)',
                   })}
-                  <input
-                    key={`${slot.id}:${slot.fraction}`}
-                    aria-label={i18n._({
-                      id: 'node.shared.runHangerInspector.positionLabel',
-                      message: 'Hanger {number} position in metres',
-                      values: { number: index + 1 },
-                    })}
-                    type="number"
-                    min={0}
-                    max={length}
-                    step={0.1}
-                    defaultValue={Number((slot.fraction * length).toFixed(3))}
-                    className="w-20 bg-transparent"
-                    onBlur={(event) => {
-                      const value = event.target.valueAsNumber
-                      if (
-                        Number.isFinite(value) &&
-                        value >= 0 &&
-                        value <= length &&
-                        Math.abs(value - slot.fraction * length) > 0.0005
-                      )
-                        update(slot.id, { fraction: value / length })
-                      else event.target.value = String(Number((slot.fraction * length).toFixed(3)))
-                    }}
-                  />
-                </label>
+                  max={length}
+                  min={0}
+                  onCancel={clear}
+                  onChange={(value) => {
+                    if (!(Number.isFinite(value) && value >= 0 && value <= length && length > 0))
+                      return
+                    const data = buildOverridePatch(slot.id, { fraction: value / length })
+                    if (data) preview([{ id: node.id, data }])
+                  }}
+                  onCommit={(value) => {
+                    clear()
+                    if (!(Number.isFinite(value) && value >= 0 && value <= length && length > 0))
+                      return
+                    const live = useScene.getState().nodes[node.id]
+                    if (live?.type !== 'duct-segment' && live?.type !== 'pipe-segment') return
+                    const currentFraction =
+                      live.hangerOverrides?.[slot.id]?.fraction ?? slot.fraction
+                    if (Math.abs(value - currentFraction * length) > 0.0005) {
+                      update(slot.id, { fraction: value / length })
+                    }
+                  }}
+                  precision={3}
+                  restoreOnCommit={false}
+                  step={0.1}
+                  unit="m"
+                  value={Number((slot.fraction * length).toFixed(3))}
+                />
                 <select
                   aria-label={i18n._({
                     id: 'node.shared.runHangerInspector.supportLabel',

@@ -2,13 +2,11 @@ import {
   type AnyNodeDefinition,
   type AnyNodeId,
   type BuildingNode,
-  type CeilingNode,
   createSceneApi,
   type FenceNode,
   isStoreyContent,
   type LevelNode,
   nodeRegistry,
-  type SlabNode,
   storeyOf,
   useScene,
   useSceneNodeSelector,
@@ -42,6 +40,8 @@ import { FloorRegionControls3D } from '../editor/floor-region-controls'
 import { OpenWallEnds3DLayer } from '../editor/open-wall-ends-3d-layer'
 import { OpeningGuides3DLayer } from '../editor/opening-guides-3d-layer'
 import { WallSnapBeaconLayer } from '../editor/wall-snap-beacon-layer'
+import { DrawingFamilyDimensions, DrawingFamilyTool } from './families/drawing-family-tool'
+import PlacementFamilyTool from './families/placement-family-tool'
 import { MoveTool } from './item/move-tool'
 import { WallPaintRegionTool } from './paint-region/wall-paint-region-tool'
 import { RegistryToolProvider } from './registry-tool-context'
@@ -93,6 +93,7 @@ export function preloadRegistryToolModules(tool: string | null): Promise<void> {
 function getRegistryTool(tool: Tool | null): ComponentType | null {
   if (!tool) return null
   const def = nodeRegistry.get(tool)
+  if (def?.placement) return PlacementFamilyTool
   if (!def?.tool) return null
   const cached = lazyToolCache.get(def.tool)
   if (cached) return cached
@@ -211,21 +212,6 @@ export const ToolManager: React.FC = () => {
   const buildingPosition = building?.position ?? [0, 0, 0]
   const buildingRotation = building?.rotation ?? [0, 0, 0]
 
-  // Check if a slab is selected
-  const selectedSlabId = selectedIds.find((id) => nodes[id as AnyNodeId]?.type === 'slab') as
-    | SlabNode['id']
-    | undefined
-  const selectedSlab = selectedSlabId ? (nodes[selectedSlabId as AnyNodeId] as SlabNode) : null
-  const editingSlabHoleIsManual =
-    selectedSlabId !== undefined &&
-    editingHole?.nodeId === selectedSlabId &&
-    selectedSlab?.holeMetadata?.[editingHole.holeIndex]?.source === 'manual'
-
-  // Check if a ceiling is selected
-  const selectedCeilingId = selectedIds.find((id) => nodes[id as AnyNodeId]?.type === 'ceiling') as
-    | CeilingNode['id']
-    | undefined
-
   // Site boundary handles normally share one 2D/3D rule. Sculpt is the deliberate
   // 3D exception: the brush only owns this canvas, where PolygonEditor can hand
   // off its pointer before a boundary drag starts.
@@ -235,57 +221,10 @@ export const ToolManager: React.FC = () => {
   // exits sculpt mode before starting the boundary drag.
   const showSiteBoundaryEditor = sculpting || siteBoundaryHandlesEnabled({ mode, phase })
 
-  // A multi-selection is manipulated as one rigid group (drag / R / T), so
-  // per-node reshape chrome — the slab / ceiling boundary editors' vertex and
-  // edge handles — mounts only for a sole selection.
-  const isSoleSelection = selectedIds.length === 1
-
-  // Show slab boundary editor in select mode with a slab selected (but not editing a hole)
-  const showSlabBoundaryEditor =
-    mode === 'select' &&
-    isSoleSelection &&
-    selectedSlabId !== undefined &&
-    // Derived plates (a footprint's floor, a room's raised plate) follow their
-    // rooms; only user-drawn slabs get the outline editor.
-    !selectedSlab?.plateRole &&
-    !isFloorplanDrivenReshape &&
-    !editingSlabHoleIsManual
-
-  // Show slab hole editor when editing a hole on the selected slab
-  const showSlabHoleEditor =
-    selectedSlabId !== undefined &&
-    editingHole !== null &&
-    editingHole.nodeId === selectedSlabId &&
-    !isFloorplanDrivenReshape &&
-    editingSlabHoleIsManual
-
-  // Show ceiling boundary editor only inside the ceiling's Edit ceiling session (not while editing a hole)
-  const showCeilingBoundaryEditor =
-    mode === 'select' &&
-    isSoleSelection &&
-    selectedCeilingId !== undefined &&
-    selectedCeilingId === editCeilingId &&
-    !isFloorplanDrivenReshape &&
-    (!editingHole || editingHole.nodeId !== selectedCeilingId)
-
-  // Show ceiling hole editor when editing a manual hole inside the ceiling's Edit ceiling session
-  const showCeilingHoleEditor =
-    selectedCeilingId !== undefined &&
-    selectedCeilingId === editCeilingId &&
-    editingHole !== null &&
-    editingHole.nodeId === selectedCeilingId &&
-    ((nodes[selectedCeilingId as AnyNodeId] as CeilingNode).holeMetadata?.[editingHole.holeIndex]
-      ?.source ?? 'manual') === 'manual' &&
-    !isFloorplanDrivenReshape
-
   // Show zone boundary editor in select mode with a zone selected
   // Hide when editing a slab or ceiling to avoid overlapping handles
   const showZoneBoundaryEditor =
-    mode === 'select' &&
-    selectedZoneId !== null &&
-    !isFloorplanDrivenReshape &&
-    !showSlabBoundaryEditor &&
-    !showCeilingBoundaryEditor
+    mode === 'select' && selectedZoneId !== null && !isFloorplanDrivenReshape
 
   // Show build tools when in build mode
   const showBuildTool = mode === 'build' && tool !== null && registeredToolEnabled
@@ -336,48 +275,12 @@ export const ToolManager: React.FC = () => {
         rotation={buildingRotation as [number, number, number]}
       >
         {showZoneBoundaryEditor && selectedZoneId && <ZoneBoundaryEditor zoneId={selectedZoneId} />}
-        {showSlabBoundaryEditor &&
-          selectedSlabId &&
-          (() => {
-            const Registry = getRegistryAffordanceTool('slab', 'boundary-edit')
-            return Registry ? (
-              <Suspense fallback={null}>
-                <Registry slabId={selectedSlabId} />
-              </Suspense>
-            ) : null
-          })()}
-        {showSlabHoleEditor &&
-          selectedSlabId &&
-          editingHole &&
-          (() => {
-            const Registry = getRegistryAffordanceTool('slab', 'hole-edit')
-            return Registry ? (
-              <Suspense fallback={null}>
-                <Registry holeIndex={editingHole.holeIndex} slabId={selectedSlabId} />
-              </Suspense>
-            ) : null
-          })()}
-        {showCeilingBoundaryEditor &&
-          selectedCeilingId &&
-          (() => {
-            const Registry = getRegistryAffordanceTool('ceiling', 'boundary-edit')
-            return Registry ? (
-              <Suspense fallback={null}>
-                <Registry ceilingId={selectedCeilingId} />
-              </Suspense>
-            ) : null
-          })()}
-        {showCeilingHoleEditor &&
-          selectedCeilingId &&
-          editingHole &&
-          (() => {
-            const Registry = getRegistryAffordanceTool('ceiling', 'hole-edit')
-            return Registry ? (
-              <Suspense fallback={null}>
-                <Registry ceilingId={selectedCeilingId} holeIndex={editingHole.holeIndex} />
-              </Suspense>
-            ) : null
-          })()}
+        {editingHole?.holeIndex === -1 && <DrawingFamilyTool />}
+        {(editingHole?.holeIndex === -1 ||
+          (tool &&
+            ['draw-area', 'draw-along-path'].includes(
+              nodeRegistry.get(tool)?.placement?.family ?? '',
+            ))) && <DrawingFamilyDimensions />}
         {isToolDrivenReshape &&
           endpointTarget &&
           reshapingNode &&
@@ -439,12 +342,17 @@ export const ToolManager: React.FC = () => {
               </Suspense>
             ) : null
           })()}
-        {showMover && movingNode.type !== 'building' && (
-          <MoveTool
-            onNodeMoved={handlePlacedNodeSelected}
-            onSpawnMoved={handlePlacedNodeSelected}
-          />
-        )}
+        {showMover &&
+          movingNode.type !== 'building' &&
+          !nodeRegistry.get(movingNode.type)?.placement && (
+            <MoveTool
+              onNodeMoved={handlePlacedNodeSelected}
+              onSpawnMoved={handlePlacedNodeSelected}
+            />
+          )}
+        {movingNode &&
+          nodeRegistry.get(movingNode.type)?.placement &&
+          (!registryToolOwnsPlacement || !useRegistryTool) && <PlacementFamilyTool />}
         {/* Registry-first: when the active tool's kind has a registered
             NodeDefinition with a tool contribution, mount it here. */}
         {(!movingNode || registryToolOwnsPlacement) && useRegistryTool && RegistryToolComponent && (

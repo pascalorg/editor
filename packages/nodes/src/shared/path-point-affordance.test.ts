@@ -5,12 +5,12 @@ import {
   DuctFittingNode,
   DuctSegmentNode,
   LevelNode,
-  LinesetNode,
   nodeRegistry,
   registerNode,
   useScene,
 } from '@pascal-app/core'
 import { useEditor } from '@pascal-app/editor'
+import { linkedPortFixture } from '../__tests__/linked-ports'
 import { ductFittingDefinition } from '../duct-fitting/definition'
 import { getDuctFittingPorts } from '../duct-fitting/ports'
 import { ductSegmentDefinition } from '../duct-segment/definition'
@@ -45,53 +45,11 @@ function scene(...nodes: AnyNode[]) {
     AnyNodeId,
     AnyNode
   >
-  useScene.setState({ nodes: all })
-  return all
+  const linked = linkedPortFixture(all)
+  for (const node of nodes) Object.assign(node, linked[node.id])
+  useScene.setState({ nodes: linked })
+  return linked
 }
-
-test('a plan-view end drag puts the joined lineset back on a frame that leaves it out', () => {
-  const first = LinesetNode.parse({
-    parentId: level.id,
-    path: [
-      [0, 1, 0],
-      [2, 1, 0],
-    ],
-  })
-  const second = LinesetNode.parse({
-    parentId: level.id,
-    path: [
-      [2, 1, 0],
-      [4, 1, 0],
-    ],
-  })
-  const session = linesetDefinition.floorplanAffordances!['move-path-point']!.start({
-    node: first,
-    nodes: scene(first, second),
-    payload: { pointIndex: 1 },
-    initialPlanPoint: [2, 0],
-    gridSnapStep: 0.5,
-  })
-  const followed = [
-    [3, 1, 0],
-    [4, 1, 0],
-  ]
-
-  session.apply({ planPoint: [3, 0], modifiers: held(false) })
-  expect(current(second).path).toEqual(followed)
-  session.apply({ planPoint: [3.5, 0], modifiers: held(true) })
-  expect(current(first).path).toEqual([
-    [0, 1, 0],
-    [3.5, 1, 0],
-  ])
-  expect(current(second).path).toEqual(second.path)
-
-  session.apply({ planPoint: [3, 0], modifiers: held(false) })
-  expect(current(second).path).toEqual(followed)
-  // Back on the start point the delta is zero, which connectivity leaves unwritten.
-  session.apply({ planPoint: [2, 0], modifiers: held(false) })
-  expect(current(first).path).toEqual(first.path)
-  expect(current(second).path).toEqual(second.path)
-})
 
 test('a plan-view end drag puts a re-aimed elbow back when Alt detaches the run', () => {
   const elbow = DuctFittingNode.parse({

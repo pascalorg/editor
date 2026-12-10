@@ -24,6 +24,7 @@ import { act } from '@react-three/test-renderer'
 import { useMemo } from 'react'
 import { type Camera, Vector3 } from 'three'
 import { installMountedScene, LevelScene, mount, settle } from '../__tests__/harness'
+import { linkedPortFixture } from '../__tests__/linked-ports'
 import { getPipeFittingPorts } from './ports'
 import PipeFittingSelectionAffordance from './selection'
 
@@ -75,7 +76,7 @@ function seed(modes: { item?: SnappingMode; rotation?: SnappingMode } = {}) {
     fitting,
   ]
   useScene.setState({
-    nodes: Object.fromEntries(entries.map((n) => [n.id, n])),
+    nodes: linkedPortFixture(Object.fromEntries(entries.map((n) => [n.id, n]))),
     rootNodeIds: [site.id],
     dirtyNodes: new Set(entries.map((n) => n.id)),
     readOnly: false,
@@ -208,7 +209,11 @@ test('a joined run goes back to its start when the fitting slide returns to the 
   })
   const nodes = useScene.getState().nodes
   useScene.setState({
-    nodes: { ...nodes, [level.id]: { ...level, children: [id, run.id] }, [run.id]: run },
+    nodes: linkedPortFixture({
+      ...nodes,
+      [level.id]: { ...level, children: [id, run.id] },
+      [run.id]: run,
+    }),
     dirtyNodes: new Set([level.id, run.id]),
   })
   useScene.temporal.getState().clear()

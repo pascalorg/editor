@@ -1,4 +1,4 @@
-import { storedPlacementFrame } from '@pascal-app/core'
+import { ductTerminalSurfacePose, storedPlacementFrame } from '@pascal-app/core'
 import { FAMILY_VERSIONS } from '@pascal-app/core/scene-migrations'
 import type { NodeRenderDefinition } from '../definition-contributions'
 import { staticBatchable } from '../shared/node-batch/batchable'
@@ -15,9 +15,12 @@ export const ductTerminalRenderDefinition: NodeRenderDefinition<typeof DuctTermi
   schemaVersion: FAMILY_VERSIONS['duct-terminal'],
   schema: DuctTerminalNode,
   frame: storedPlacementFrame,
+
+  surfacePose: ductTerminalSurfacePose,
   category: 'utility',
   distributionRole: 'terminal',
   defaults: () => ({
+    links: [],
     object: 'node',
     parentId: null,
     visible: true,
@@ -57,6 +60,8 @@ export const ductTerminalRenderDefinition: NodeRenderDefinition<typeof DuctTermi
     JSON.stringify([
       n.terminalType,
       n.mount,
+      n.surfaceBinding?.pose,
+      n.surfaceRotation,
       n.width,
       n.depth,
       n.collarShape,

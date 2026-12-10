@@ -17,8 +17,9 @@ import {
   usePascalI18n,
   useScene,
 } from '@pascal-app/core'
-import { MetricControl, PanelSection, SegmentedControl } from '@pascal-app/editor'
+import { PanelSection, SegmentedControl, SliderControl } from '@pascal-app/editor'
 import { useViewer } from '@pascal-app/viewer'
+import { useNodesFieldPreview } from '../shared/live-preview'
 import { electedPostFoot } from './post-placement'
 
 /** Sawn lumber for a post kept dry inside; a post's default is treated (`FRAMING_POST_MATERIAL_REF`). */
@@ -70,6 +71,7 @@ export function FramingPostSection({
   const unit = useViewer((state) => state.unit)
   const metricNotation = useViewer((state) => state.metricNotation)
   const nodes = useScene((state) => state.nodes)
+  const { preview, clear } = useNodesFieldPreview()
   const size = framingPostSize(node) ?? CUSTOM
   const treated = (node.slots?.shaft ?? FRAMING_POST_MATERIAL_REF) === FRAMING_POST_MATERIAL_REF
   const limit = framingPostHeightLimit(node)
@@ -131,11 +133,17 @@ export function FramingPostSection({
         ]}
         value={treated ? 'treated' : 'untreated'}
       />
-      <MetricControl
+      <SliderControl
         label={i18n._({ id: 'node.column.postSection.height', message: 'Height' })}
         min={0.3}
-        onChange={(height) => onUpdate({ height })}
+        onCancel={clear}
+        onChange={(height) => preview([{ id: node.id, data: { height } }])}
+        onCommit={(height) => {
+          clear()
+          onUpdate({ height })
+        }}
         precision={3}
+        restoreOnCommit={false}
         step={0.01}
         unit="m"
         value={node.height}

@@ -1,5 +1,6 @@
 import { z } from 'zod'
 import { BaseNode, nodeType, objectId } from '../base'
+import { SurfaceBinding } from '../intent'
 import { MaterialSchema } from '../material'
 
 /**
@@ -32,6 +33,14 @@ import { MaterialSchema } from '../material'
 export const ShelfNode = BaseNode.extend({
   id: objectId('shelf'),
   type: nodeType('shelf'),
+  surfaceBinding: SurfaceBinding.optional(),
+  /** Authored turn about the normal; the binding derives the remaining pose. */
+  surfaceRotation: z.number().finite().optional(),
+  boardIds: z
+    .array(z.string().min(1))
+    .length(8)
+    .refine((ids) => new Set(ids).size === ids.length && !ids.includes('bottom'))
+    .optional(),
   // Hosted items live here — without this field `createNode(item, shelf)`
   // would write `item.parentId = shelf.id` but skip the children-list
   // update, so the shelf renderer wouldn't pick the item up and React
