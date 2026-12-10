@@ -1367,6 +1367,18 @@ export class RoomLighting {
       .add(lampLum > 0 ? lampCol.multiplyScalar(lampE / lampLum) : new Color(0, 0, 0))
   }
 
+  /** Sky reaches exterior portals, their open-plan group and the adjoining rooms that see them. */
+  skyAffectedRooms(): Set<number> {
+    const affected = new Set<number>()
+    this.rooms.forEach((room, i) => {
+      if (room.skyVisibility <= 0) return
+      affected.add(i)
+      for (const portal of room.portals)
+        if (portal.kind === 1 && portal.neighbor >= 0) affected.add(portal.neighbor)
+    })
+    return affected
+  }
+
   /**
    * Per sun/sky change: radiance leaving each portal into the room, and the per-room sun
    * bounce (sun patch on the floor re-radiating — the main thing screen-space GI misses).
@@ -2178,6 +2190,7 @@ export class RoomLighting {
       const gridSize = this.texel(room.mul(ROOM_HEADER_STRIDE).add(5))
       const useGrid = this.gi.published
         .greaterThan(0)
+        .and(this.gi.presented.greaterThan(0))
         .and(gridSize.w.greaterThan(0.5))
         .and(h0.x.greaterThan(0.5))
         .and(h2.w.greaterThan(0))
@@ -2186,11 +2199,14 @@ export class RoomLighting {
         .and(P.y.greaterThanEqual(gridMin.y.sub(0.02)))
         .and(P.y.lessThanEqual(h3.w.add(0.02)))
         .and(this.gi.capturing.lessThan(0.5))
-      const weight = select(
-        useGrid,
-        select(room.equal(this.gi.lastPublished), this.gi.blend, float(1)),
-        float(0),
-      )
+      const probesEnabled = builder?.context?.roomProbesEnabled !== false
+      const weight = probesEnabled
+        ? select(
+            useGrid,
+            select(room.equal(this.gi.lastPublished), this.gi.blend, float(1)),
+            float(0),
+          )
+        : float(0)
       const analytical = float(1).sub(weight).mul(this.gi.capturing.oneMinus())
       const daylightBounceGain = this.bounceGain.mul(Nw.y.mul(-0.2).add(1)).mul(analytical)
       lampIrr.addAssign(h3.xyz.mul(bounceDir).mul(analytical))
@@ -2304,14 +2320,17 @@ export class RoomLighting {
       // Internally reflected component: near-uniform fill; ceilings catch a bit more (light
       // arrives mostly from the sunlit floor), floors a bit less.
       irr.addAssign(h1.yzw.mul(daylightBounceGain))
-      If(useGrid, () => {
-        const bentNormal = (
-          builder?.context as { getBentNormal?: (b: N) => N | null } | undefined
-        )?.getBentNormal?.(builder)
-        irr.addAssign(
-          this.gi.irradiance(room, P, Nw, gridMin.xyz, gridSize.xyz, bentNormal ?? Nw).mul(weight),
-        )
-      })
+      if (probesEnabled)
+        If(useGrid, () => {
+          const bentNormal = (
+            builder?.context as { getBentNormal?: (b: N) => N | null } | undefined
+          )?.getBentNormal?.(builder)
+          irr.addAssign(
+            this.gi
+              .irradiance(room, P, Nw, gridMin.xyz, gridSize.xyz, bentNormal ?? Nw)
+              .mul(weight),
+          )
+        })
     })
     return vec4(irr, enclosure)
   })

@@ -403,6 +403,7 @@ describe('room lighting', () => {
     // Header h2.w stores skyVisibility === 0 for a blind room.
     expect(rooms.rooms[0]!.enclosed).toBe(true)
     expect(rooms.rooms[0]!.skyVisibility).toBe(0)
+    expect(rooms.skyAffectedRooms().has(0)).toBe(false)
     const data = (rooms as unknown as { data: Float32Array }).data
     expect(data[2 * 4 + 3]).toBe(0)
 

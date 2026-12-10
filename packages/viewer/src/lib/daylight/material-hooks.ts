@@ -433,6 +433,8 @@ export function installDaylightMaterialHooks(): void {
     if (!rawEnvNode && !localSpecular) return baseEnv
     if (!localSpecular)
       return new DaylightRoomEnvironmentNode(rawEnvNode, skyEnclosure, null, specularBoost)
+    if (ctx.roomProbesEnabled === false)
+      return new DaylightRoomEnvironmentNode(rawEnvNode, skyEnclosure, localSpecular, specularBoost)
     const probes = roomProbeBindings(builder.renderer)
     const room = ctx.getProbeRoom?.(builder) ?? daylightRooms.probeRoomNode()
     const outsideMask = ctx.getOutsideMask?.(builder) ?? daylightRooms.exteriorMaskNode(room)

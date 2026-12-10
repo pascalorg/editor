@@ -1332,15 +1332,14 @@ describe('post-merge geometry statistics', () => {
       return root
     }`
   test.each([
-    [65, false, '65 post-merge meshes exceeds the 64 limit'],
-    [17, true, '17 post-merge emissive meshes exceeds the 16 limit'],
+    [155, false, 0],
+    [56, true, 56],
   ] as const)(
-    'rejects %i separate draws with consolidation guidance',
-    async (count, emissive, reason) => {
-      await expect(compileGeometryScript({ code: boxes(count, emissive, true) })).rejects.toThrow(
-        reason +
-          '. Consolidate static geometry by material slot and share materials outside loops.',
-      )
+    'compiles %i separately addressable parts and reports their full draw cost',
+    async (count, emissive, emissiveMeshes) => {
+      const { glb, manifest } = await compileGeometryScript({ code: boxes(count, emissive, true) })
+      expect(glb.byteLength).toBeGreaterThan(0)
+      expect(manifest.stats).toMatchObject({ meshes: count, emissiveMeshes })
     },
   )
   test('a shared emissive slot merges within budget and reports its measured cost', async () => {

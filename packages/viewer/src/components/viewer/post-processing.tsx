@@ -59,7 +59,7 @@ import {
   daylightGradeRgb,
   isDaylightAtmosphere as isDaylight,
 } from '../../lib/daylight/look'
-import { daylightRoomContext } from '../../lib/daylight/room-context'
+import { daylightRoomContext, supportsRoomProbes } from '../../lib/daylight/room-context'
 import { setShadowMotionFactor } from '../../lib/daylight/shadow-pcss'
 import { buildDebugAovDisplayRgb } from '../../lib/debug-aov'
 import { edgeColorFor, edgeOpacityScaleFor } from '../../lib/edge-style'
@@ -773,7 +773,10 @@ const PostProcessingPasses = ({
         ? sample((uv) => unpackRGBToNormal(normalNode.sample(uv)))
         : null
 
-      if (daylight) scenePass.contextNode = daylightRoomContext()
+      if (daylight)
+        scenePass.contextNode = daylightRoomContext(
+          renderQuality === 'high' && supportsRoomProbes(renderer),
+        )
       let temporalDepth: any = null
       let temporalVelocity: any = null
       let aoSample: any = null

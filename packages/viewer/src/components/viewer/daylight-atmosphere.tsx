@@ -281,6 +281,7 @@ export function DaylightAtmosphere() {
       sun.direction,
       sun.color,
       source.sunIntensity,
+      daylightRooms.skyAffectedRooms(),
     )
 
     // Lamps follow the light: a smooth level for the room lamps, on/off for the lamp switches.

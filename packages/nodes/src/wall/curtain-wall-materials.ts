@@ -47,7 +47,7 @@ export function createCurtainWallMaterials(
         const override = ref ? resolveMaterialRef(ref, materials, shading) : undefined
         const glass = role === 'glass'
         if (override) {
-          if (!glass) return override
+          if (!glass || !override.transparent) return override
           // Clone before tagging glass role so shared library/scene materials stay isolated.
           const cloned = override.clone()
           cloned.userData = {

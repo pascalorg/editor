@@ -23,6 +23,11 @@ export function bakeAttribute(
   const attribute = new BufferAttribute(data, itemSize)
   if (name === 'position') attribute.applyMatrix4(matrix)
   if (name === 'normal') attribute.applyNormalMatrix(new Matrix3().getNormalMatrix(matrix))
-  if (name === 'tangent') attribute.transformDirection(matrix)
+  if (name === 'tangent') {
+    attribute.transformDirection(matrix)
+    if (itemSize === 4 && matrix.determinant() < 0) {
+      for (let i = 3; i < data.length; i += 4) data[i] = -data[i]!
+    }
+  }
   return attribute
 }

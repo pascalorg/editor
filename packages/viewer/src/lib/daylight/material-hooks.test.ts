@@ -292,6 +292,7 @@ describe('daylight opening glass isolation (Invariant 3)', () => {
 function buildDaylightWgsl(
   material: MeshStandardNodeMaterial | MeshPhysicalNodeMaterial,
   geometry = new BoxGeometry(1, 1, 1),
+  probesEnabled = true,
 ): string {
   installDaylightMaterialHooks()
   const canvas = { width: 16, height: 16, style: {} } as HTMLCanvasElement
@@ -303,7 +304,7 @@ function buildDaylightWgsl(
     getSharedBindGroup: (g) => g,
   }
   setDaylightRenderer(renderer, true)
-  renderer.contextNode = daylightRoomContext()
+  renderer.contextNode = daylightRoomContext(probesEnabled)
 
   const cube = new CubeTexture()
   ;(cube as unknown as { isPMREMTexture: boolean }).isPMREMTexture = true
@@ -372,6 +373,16 @@ describe('daylight WGSL deduplication, data texture matrix elimination, and sky 
     expect(
       (stdFrag.match(/\tiblIrradiance = vec3<f32>\( 0\.0, 0\.0, 0\.0 \);/g) ?? []).length,
     ).toBe(1)
+  })
+
+  test('analytical lighting compiles without the room GI and reflection atlas samplers', () => {
+    const high = buildDaylightWgsl(new MeshStandardNodeMaterial())
+    const medium = buildDaylightWgsl(new MeshStandardNodeMaterial(), undefined, false)
+    for (const texture of ['texture_3d<f32>', 'texture_2d_array<f32>']) {
+      expect(high).toContain(texture)
+      expect(medium).not.toContain(texture)
+    }
+    expect(medium).toContain('mix( 0.24, 1.45')
   })
 
   test('daylightReflectionRadiance samples cached sky PMREM mip 0 instead of procedural cloud fbm', () => {

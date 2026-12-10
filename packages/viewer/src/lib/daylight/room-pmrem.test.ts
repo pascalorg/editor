@@ -106,6 +106,7 @@ test('drag and revision interrupt a partial cube; publish complete rooms individ
   const row = (index: number) => bindings.probeHeaders.value.image.data[index * 12 + 3]
   for (let i = 0; i < 10; i++) frame(true)
   expect(draws).toEqual([])
+  expect(probes.getStats().cap).toBe(6)
   for (let i = 0; i < 8; i++) frame()
   expect(draws).toEqual([0, 1, 2])
   frame(true)
@@ -123,6 +124,14 @@ test('drag and revision interrupt a partial cube; publish complete rooms individ
   expect(shadowMap).toMatchObject({ autoUpdate: true, needsUpdate: true })
   expect(sun.shadow.autoUpdate).toBe(true)
   expect(sun.shadow.needsUpdate).toBe(true)
+  const header = bindings.probeHeaders.value
+  probes.setPresented(false)
+  expect(bindings.roomCount.value).toBe(0)
+  probes.setPresented(true)
+  expect(bindings.roomCount.value).toBe(3)
+  expect(bindings.probeHeaders.value).toBe(header)
+  expect([row(0), row(2)]).toEqual([1, 2])
+  expect(probes.hasPendingWork(rooms, [true])).toBe(false)
   frame(false, 'two')
   expect(bindings.roomCount.value).toBe(0)
   const empty: typeof rooms = []

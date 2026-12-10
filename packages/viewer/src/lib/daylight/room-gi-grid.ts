@@ -305,6 +305,7 @@ export class RoomGIGrid {
   private readonly atlas = texture3D(this.empty)
   private readonly side = uniform(1)
   readonly published = uniform(0, 'int').setGroup(renderGroup)
+  readonly presented = uniform(1).setGroup(renderGroup)
   readonly lastPublished = uniform(-1, 'int').setGroup(renderGroup)
   readonly capturing = uniform(0).setGroup(renderGroup)
   private target: RenderTarget3D | null = null

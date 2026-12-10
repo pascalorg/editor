@@ -29,7 +29,7 @@ import { pendingPerfWork } from '../../lib/perf-pending-work'
 import { clearShadowPendingWork, requestShadowUpdate } from '../../lib/shadow-cache'
 import { registerSkyLights } from '../../lib/underground-ambiance'
 import { viewerShadowSignature } from '../../lib/xray'
-import useViewer, { groundVeiled } from '../../store/use-viewer'
+import useViewer, { groundVeiled, lightingQuality } from '../../store/use-viewer'
 import { hasPendingRoofMerges } from '../../systems/roof/roof-system'
 import { getPendingWallRebuildCount } from '../../systems/wall/wall-system'
 import { useSceneAtmosphere } from './scene-atmosphere'
@@ -129,6 +129,7 @@ function ActiveRoomShadowLamps({
   const spots = useRef<Array<THREE.SpotLight | null>>([])
   const assigned = useRef<Array<RoomLamp | undefined>>([])
   const signatures = useRef<string[]>([])
+  const casterInputs = useRef<string[]>([])
   const targets = useMemo(() => ROOM_SHADOW_SLOTS.map(() => new THREE.Object3D()), [])
   const eye = useMemo(() => new THREE.Vector3(), [])
   useFrame(({ camera }) => {
@@ -158,12 +159,21 @@ function ActiveRoomShadowLamps({
       if (!lamp || !selected.includes(lamp)) lamp = incoming.shift()
       assigned.current[slot] = lamp
       if (!lamp) {
+        spot.visible = false
         spot.shadow.intensity = 0
         spot.intensity = 0
         continue
       }
       const { x, y, z } = lamp.position
       const range = Math.min(lamp.range, 16)
+      spot.visible = true
+      spot.color.copy(lamp.color)
+      spot.shadow.intensity = 1
+      spot.intensity = Math.min(7, accentIntensity(lamp))
+      const inputs = `${room}:${x},${y},${z}:${floor}:${range}:${state.geometryRevision}:${section}`
+      const globalKey = `${inputs}:${casters.current}:${getLayoutRevision()}`
+      if (casterInputs.current[slot] === globalKey) continue
+      casterInputs.current[slot] = globalKey
       const casterKey = hasScopedLists
         ? roomLampCasterSignature(
             x,
@@ -176,10 +186,7 @@ function ActiveRoomShadowLamps({
             staticParents.current,
           )
         : casters.current
-      const signature = `${room}:${x},${y},${z}:${floor}:${range}:${state.geometryRevision}:${section}:${casterKey}`
-      spot.color.copy(lamp.color)
-      spot.shadow.intensity = 1
-      spot.intensity = Math.min(7, accentIntensity(lamp))
+      const signature = `${inputs}:${casterKey}`
       if (signatures.current[slot] === signature) continue
       signatures.current[slot] = signature
       spot.position.set(x, y - 0.18, z)
@@ -223,6 +230,7 @@ function ActiveRoomShadowLamps({
 export function Lights() {
   const theme = useViewer((state) => state.sceneAppearance)
   const shadows = useViewer((state) => state.shadows)
+  const roomShadows = useViewer((state) => lightingQuality(state.renderQuality) === 'high')
   const veiled = useViewer(groundVeiled)
   // The eye's fill is mounted once, and stays: adding or taking away a light changes every lit
   // material's shader (a runtime compile that lagged the switch to a basement), so it is there
@@ -737,7 +745,7 @@ export function Lights() {
       {/* Daylight relies on the room lighting + physical lamps; a shadowless headlamp would
           bleach below-grade rooms and violate energy conservation. */}
       {filled && !daylight ? <UndergroundFill lightRef={fillRef} /> : null}
-      {daylight ? (
+      {daylight && keyCastsShadow && roomShadows ? (
         <ActiveRoomShadowLamps
           casters={casterState}
           enabled={keyCastsShadow}

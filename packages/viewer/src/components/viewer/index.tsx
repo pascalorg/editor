@@ -22,6 +22,7 @@ import {
   useState,
 } from 'react'
 import * as THREE from 'three/webgpu'
+import { DEFAULT_MAX_FPS } from '../../engine/frame-scheduler'
 import { pendingCompiledFrameCount } from '../../lib/compiled-frame-sync'
 import {
   classifyDevice,
@@ -488,7 +489,7 @@ interface ViewerProps {
    */
   sceneReadyMaxWaitMs?: number
   /**
-   * Frame cap for the render loop, in frames per second. Defaults to 60.
+   * Frame cap for the render loop, in frames per second. Defaults to 50.
    *
    * The viewer's engine runs the frame loop itself, so this cap is the only
    * thing setting the cadence and a host cannot raise it from the outside. Hosts that animate the scene on
@@ -548,7 +549,7 @@ const Viewer = forwardRef<ViewerHandle, ViewerProps>(function Viewer(
     onBreadcrumb,
     onTelemetry,
     sceneReadyMaxWaitMs,
-    maxFps = 60,
+    maxFps = DEFAULT_MAX_FPS,
     disablePostFx = false,
     renderPaused = false,
     renderMode = 'continuous',

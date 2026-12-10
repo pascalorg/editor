@@ -525,6 +525,21 @@ export class RoomProbeCapture {
     }
   }
 
+  private suspendedCount: number | null = null
+
+  setPresented(presented: boolean) {
+    if (!presented && this.suspendedCount === null) {
+      this.suspendedCount = this.bindings.roomCount.value
+      this.bindings.roomCount.value = 0
+      releaseCameraProbe(this.renderer, this)
+      this.quiet = 0
+      this.restartCube()
+    } else if (presented && this.suspendedCount !== null) {
+      this.bindings.roomCount.value = this.suspendedCount
+      this.suspendedCount = null
+    }
+  }
+
   // A compatible analytical rebuild retains the stable room indices and capture boxes.
   adoptRooms(previous: Room[], next: Room[]) {
     if (this.rooms === previous) this.rooms = next
@@ -556,7 +571,7 @@ export class RoomProbeCapture {
       this.publishedRooms.clear()
       this.pendingRooms.clear()
       this.activeRoom = null
-      this.activeCap = readExpAbFlags().pmremCap
+      this.activeCap = readExpAbFlags().pmremCap ?? 6
       this.allocatedLayers = 0
       this.evictions = 0
       this.restartCube()
@@ -771,14 +786,26 @@ export class RoomProbeCapture {
     }
   }
 
-  hasPendingWork(rooms: readonly Room[], shown: readonly boolean[]): boolean {
+  hasPendingWork(
+    rooms: readonly Room[],
+    shown: readonly boolean[],
+    order?: readonly number[],
+  ): boolean {
     if (!this.probes) {
       return rooms.some(
         (room, index) =>
           index < this.headerLimit && Boolean(shown[room.levelIndex]) && room.enclosed,
       )
     }
-    return this.pendingRooms.size > 0
+    if (this.pendingRooms.size) return true
+    let residents = 0
+    for (const index of order ?? []) {
+      if (residents >= this.allocatedLayers) break
+      if (!this.candidateByRoom.has(index)) continue
+      if (!this.roomLayer.has(index)) return true
+      residents++
+    }
+    return false
   }
 
   dispose() {

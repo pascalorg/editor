@@ -65,8 +65,6 @@ export const GEOMETRY_SCRIPT_LIMITS = {
   /** Triangles drawn: every copy of an InstancedMesh counts. */
   drawnTriangles: 10_000_000,
   materials: 32,
-  meshes: 64,
-  emissiveMeshes: 16,
 } as const
 
 const csg = { ADDITION, Brush, DIFFERENCE, Evaluator, INTERSECTION, SUBTRACTION }
@@ -1274,16 +1272,6 @@ export async function finishBuild({
   mergeByPartAndMaterial(root, animated)
   weldVertices(root)
   const stats = geometryStats(root, animated)
-  for (const [key, label] of [
-    ['meshes', 'meshes'],
-    ['emissiveMeshes', 'emissive meshes'],
-  ] as const) {
-    if (stats[key] > GEOMETRY_SCRIPT_LIMITS[key]) {
-      throw new Error(
-        `${stats[key]} post-merge ${label} exceeds the ${GEOMETRY_SCRIPT_LIMITS[key]} limit. Consolidate static geometry by material slot and share materials outside loops.`,
-      )
-    }
-  }
   const bounds = visibleBounds(root)
   const glb = await exportGlb(root, clips)
   return {

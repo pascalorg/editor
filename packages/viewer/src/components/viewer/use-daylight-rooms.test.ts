@@ -163,7 +163,7 @@ describe('daylight room rebuild trigger', () => {
     expect(classifySceneNodeChanges({ ...base, tree_0: { type: 'tree' } }, base).kind).toBe('none')
     expect(
       classifySceneNodeChanges({ ...base, item_a: { ...item, position: [2, 0, 1] } }, base),
-    ).toEqual({ kind: 'furniture', changedFurnitureIds: ['item_a'] })
+    ).toEqual({ kind: 'furniture', changedIds: ['item_a'] })
     expect(classifySceneNodeChanges({ ...base, wall_a: { ...wall, end: [5, 0] } }, base).kind).toBe(
       'structural',
     )
@@ -1276,7 +1276,7 @@ test('cameraY updates on the first frame before commit so remounted views never 
   }
 })
 
-test('pending GI or PMREM probes request frames in on-demand mode and stop once settled', async () => {
+test('pending probes advance offscreen and request one presentation frame when settled', async () => {
   const scene = await mountedRooms('live', 'stacked')
   const gl = scene.three.gl as { initialized?: boolean; backend?: unknown }
   const prevInitialized = gl.initialized
@@ -1294,13 +1294,24 @@ test('pending GI or PMREM probes request frames in on-demand mode and stop once 
     requests.length = 0
     await scene.renderFrames(1, 0.016)
     expect(areDaylightProbesPending()).toBe(true)
-    expect(requests).toContain('daylight-probes')
+    expect(requests).not.toContain('daylight-probes')
+    giTick.mockClear()
+    for (let i = 0; i < 8; i++) {
+      taskTime += 40
+      drainTasks()
+    }
+    expect(giTick.mock.calls.length).toBeGreaterThanOrEqual(8)
+    expect(requests).not.toContain('daylight-probes')
 
     pending = false
-    requests.length = 0
-    await scene.renderFrames(1, 0.016)
+    taskTime += 40
+    drainTasks()
     expect(areDaylightProbesPending()).toBe(false)
-    expect(requests).not.toContain('daylight-probes')
+    expect(requests.filter((reason) => reason === 'daylight-probes')).toHaveLength(1)
+    await scene.renderFrames(1, 0.016)
+    taskTime += 40
+    drainTasks()
+    expect(requests.filter((reason) => reason === 'daylight-probes')).toHaveLength(1)
   } finally {
     stop()
     giTick.mockRestore()
@@ -1310,6 +1321,25 @@ test('pending GI or PMREM probes request frames in on-demand mode and stop once 
     await scene.close()
   }
 })
+
+test.each(['stacked', 'exploded'] as const)(
+  'painting an upper wall invalidates only its assembled room in %s view',
+  async (mode) => {
+    const scene = await mountedRooms('live', mode)
+    try {
+      await scene.renderer.advanceFrames(12, 0.1)
+      const invalidate = spyOn(daylightRooms.gi, 'invalidateRooms')
+      try {
+        patchNode('wall_rooms_1', { material: { color: '#ffddee' } })
+        expect(invalidate.mock.calls.map(([indices]) => [...indices])).toEqual([[1]])
+      } finally {
+        invalidate.mockRestore()
+      }
+    } finally {
+      await scene.close()
+    }
+  },
+)
 
 test('moving an opening on one storey retains both GI tiles and queues only that storey', async () => {
   const scene = await mountedRooms('live', 'stacked')

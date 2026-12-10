@@ -15,6 +15,10 @@ import { daylightRooms } from './rooms'
 
 type N = any
 
+export function supportsRoomProbes(renderer: object): boolean {
+  return Boolean((renderer as { backend?: { device?: unknown } }).backend?.device)
+}
+
 /** Window spill only: receivers darker than this albedo are lit as if they had it (decal-style). */
 const spillAlbedoFloor = uniform(0.35).setGroup(renderGroup)
 
@@ -36,7 +40,7 @@ const spillAlbedoFloor = uniform(0.35).setGroup(renderGroup)
  * Materials flagged `userData.noRooms` (the grounds) skip the room system: the dilated room
  * map reaches ~20 cm past the walls and would light a strip of lawn.
  */
-export function daylightRoomContext(): N {
+export function daylightRoomContext(probesEnabled = true): N {
   const rooms = daylightRooms
   const room = rooms.probeRoomNode().toVar()
   const roomNode = rooms.lightingNode(room).toVar()
@@ -59,6 +63,7 @@ export function daylightRoomContext(): N {
   })()
 
   return context({
+    roomProbesEnabled: probesEnabled,
     getProbeRoom: ({ material, object }: N) => {
       if (material.userData?.noRooms) return null
       if (material.transparent === true && isOpeningGlassMaterial(material, object)) return null

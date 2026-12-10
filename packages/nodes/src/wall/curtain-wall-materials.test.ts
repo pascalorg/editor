@@ -277,3 +277,19 @@ test('7-argument getCurtainAwareWallMaterials host wrappers cover cold-mounted u
     useScene.setState({ nodes: previousNodes })
   }
 })
+
+test('opaque paint on curtain glazing retains its depth-writing surface', () => {
+  const ref = 'library:preset-metal'
+  const opaque = resolveMaterialRef(ref, undefined, 'rendered')
+  const wall = WallNode.parse({
+    start: [0, 0],
+    end: [4, 0],
+    wallType: 'curtain',
+    slots: { 'curtain-glass': ref },
+  })
+  const painted = getCurtainAwareWallMaterials(wall).visible[1]!
+  expect(painted).toBe(opaque)
+  expect(painted.transparent).toBe(false)
+  expect(painted.depthWrite).toBe(true)
+  expect(painted.userData.isOpeningGlass).toBeUndefined()
+})

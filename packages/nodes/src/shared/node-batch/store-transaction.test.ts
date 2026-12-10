@@ -254,3 +254,62 @@ test('a later material allocation failure discards staged edits to the same grou
     warn.mockRestore()
   }
 })
+
+test('successive additions append only the new slice after growth and keep the unused tail out of the draw', () => {
+  const { store, batch, candidate } = fixture()
+  const a = candidate('a')
+  const b = candidate('b')
+  const c = candidate('c')
+  for (const [part, id] of [
+    [a, 'a'],
+    [b, 'b'],
+    [c, 'c'],
+  ] as const)
+    part.entries[0]!.subId = id
+  store.join([a], 1)
+  store.join([b], 1)
+  const geometry = batch().geometry
+  const oldIndices = geometry.index!.array.slice(0, 6)
+  const before = store.stats()
+  expect(store.join([c], 1)).toEqual(c.entries)
+  expect(batch().geometry).toBe(geometry)
+  expect(geometry.index!.array.slice(0, 6)).toEqual(oldIndices)
+  expect(geometry.drawRange.count).toBe(9)
+  expect(geometry.index!.count).toBeGreaterThan(geometry.drawRange.count)
+  expect(geometry.index!.array.slice(6, 9)).toEqual(new Uint32Array([7, 8, 9]))
+  expect(batch().userData.nodeIds).toEqual(['a', 'b', 'c'])
+  expect(geometry.getAttribute('pascalEntity').getX(8)).toBe(2)
+  expect(store.stats().overflowRebuilds).toBe(before.overflowRebuilds)
+  expect(store.stats().geometryBytesCopied - before.geometryBytesCopied).toBe(48)
+})
+
+test('rechecking partial nodes preserves admitted siblings and catches changed skipped materials', () => {
+  const { store, candidate } = fixture()
+  const a = candidate('a')
+  const b = candidate('b')
+  const leftover = candidate('a')
+  leftover.entries[0]!.material = new MeshBasicMaterial()
+  a.entries.push(leftover.entries[0]!)
+  expect(store.join([a, b], 2)).toHaveLength(2)
+  expect(store.syncUnchangedNode('a', a)).toBe('same')
+  const changed = {
+    ...a,
+    entries: [a.entries[0]!, { ...a.entries[1]!, material: b.entries[0]!.material }],
+  }
+  expect(store.syncUnchangedNode('a', changed)).toBe('changed')
+})
+
+test('mirroring a slice reverses tangent handedness as well as face winding', () => {
+  const { store, candidate, batch } = fixture()
+  const a = candidate('a')
+  const e = a.entries[0]!
+  e.geometry.setAttribute(
+    'tangent',
+    new BufferAttribute(new Float32Array([1, 0, 0, 1, 1, 0, 0, -1, 1, 0, 0, 1]), 4),
+  )
+  e.matrixInLevel.makeScale(-1, 1, 1)
+  expect(store.join([a], 1)).toEqual(a.entries)
+  const t = batch().geometry.getAttribute('tangent')
+  expect([t.getX(1), t.getW(1), t.getW(2)]).toEqual([-1, -1, 1])
+  expect(batch().geometry.index!.array).toEqual(new Uint32Array([1, 3, 2]))
+})

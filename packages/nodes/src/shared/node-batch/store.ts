@@ -28,6 +28,8 @@ type Batch = {
   mesh: Mesh & { instanceCount: number }
   levelId: string
   slices: Set<Slice>
+  vertexEnd: number
+  indexEnd: number
   deadBytes: number
   emptySince: number | null
 }
@@ -68,6 +70,12 @@ function geometryStamp(geometry: BufferGeometry) {
       ...attributeStamp(attribute),
     ]),
   ])
+}
+
+// Level-space transforms can pick up round-off when parent and level world
+// matrices cancel. Keep comparing to the matrix actually baked into the slice.
+function sameMatrix(a: Matrix4, b: Matrix4) {
+  return a.elements.every((value, i) => Math.abs(value - b.elements[i]!) <= 1e-10)
 }
 
 function indexCount(geometry: BufferGeometry) {
@@ -157,7 +165,16 @@ function createBatch(entry: BatchEntry, key: string): Batch {
   mesh.matrixAutoUpdate = false
   mesh.visible = false
   mesh.raycast = () => {}
-  return { key, mesh, levelId: entry.levelId, slices: new Set(), deadBytes: 0, emptySince: null }
+  return {
+    key,
+    mesh,
+    levelId: entry.levelId,
+    slices: new Set(),
+    vertexEnd: 1,
+    indexEnd: 0,
+    deadBytes: 0,
+    emptySince: null,
+  }
 }
 
 type Slot = {
@@ -275,6 +292,9 @@ function warnSpill(
 export class NodeBatchStore implements NodeBatchStoreApi {
   private readonly batches = new Map<string, Batch>()
   private readonly slicesByNode = new Map<string, Set<Slice>>()
+  // Partially admitted nodes keep drawing these sources individually. An
+  // unrelated dirty mark must not release all their already-packed siblings.
+  private readonly skipped = new Map<string, Map<number, { entry: BatchEntry; stamp: string }>>()
   private readonly members = new Set<string>()
   private readonly dirty = new Set<Batch>()
   private visibility: ((nodeId: string) => boolean) | null = null
@@ -397,7 +417,16 @@ export class NodeBatchStore implements NodeBatchStoreApi {
       for (const commit of staged.values()) commit()
       break
     }
-    for (const { nodeId } of candidates) if (!failed.has(nodeId)) this.forgetReleased(nodeId)
+    for (const { nodeId, entries } of candidates) {
+      if (!failed.has(nodeId)) this.forgetReleased(nodeId)
+      if (!rejected.size || !this.members.has(nodeId)) continue
+      const skipped = new Map<number, { entry: BatchEntry; stamp: string }>()
+      entries.forEach((entry, i) => {
+        if (rejected.has(entry.mesh))
+          skipped.set(i, { entry, stamp: geometryStamp(entry.geometry) })
+      })
+      if (skipped.size) this.skipped.set(nodeId, skipped)
+    }
     this.flushReleases()
     if (joined.length) recordPerfBatchMerge(joined.length)
     return joined
@@ -408,9 +437,26 @@ export class NodeBatchStore implements NodeBatchStoreApi {
     candidate: BatchCandidate,
   ): 'same' | 'mesh-refs-changed' | 'changed' {
     const slices = [...(this.slicesByNode.get(nodeId) ?? [])].filter((slice) => slice.joined)
-    if (slices.length !== candidate.entries.length) return 'changed'
+    const skipped = this.skipped.get(nodeId)
+    if (slices.length + (skipped?.size ?? 0) !== candidate.entries.length) return 'changed'
     const matched = new Map<Slice, BatchEntry>()
-    for (const entry of candidate.entries) {
+    for (const [i, entry] of candidate.entries.entries()) {
+      const rejected = skipped?.get(i)
+      if (rejected) {
+        const old = rejected.entry
+        if (
+          old.mesh !== entry.mesh ||
+          old.material !== entry.material ||
+          old.levelId !== entry.levelId ||
+          old.castShadow !== entry.castShadow ||
+          old.receiveShadow !== entry.receiveShadow ||
+          old.partIndex !== entry.partIndex ||
+          old.subId !== entry.subId ||
+          rejected.stamp !== geometryStamp(entry.geometry)
+        )
+          return 'changed'
+        continue
+      }
       const slice = slices.find(
         (s) =>
           !matched.has(s) &&
@@ -420,7 +466,7 @@ export class NodeBatchStore implements NodeBatchStoreApi {
           s.entry.material === entry.material &&
           s.entry.castShadow === entry.castShadow &&
           s.entry.receiveShadow === entry.receiveShadow &&
-          s.matrix.equals(entry.matrixInLevel) &&
+          sameMatrix(s.matrix, entry.matrixInLevel) &&
           (s.stamp === geometryStamp(entry.geometry) ||
             (s.entry.geometry !== entry.geometry &&
               geometryShapeHash(s.entry.geometry) === geometryShapeHash(entry.geometry))),
@@ -428,6 +474,10 @@ export class NodeBatchStore implements NodeBatchStoreApi {
       if (!slice) return 'changed'
       matched.set(slice, entry)
     }
+    // A remount of a partial node needs a full rejoin to transfer only
+    // admitted mesh holds. The fast remount path transfers the whole node.
+    if (skipped && [...matched].some(([slice, entry]) => slice.entry.mesh !== entry.mesh))
+      return 'changed'
     let replaced = false
     for (const [slice, entry] of matched) {
       replaced ||= slice.entry.mesh !== entry.mesh
@@ -477,7 +527,7 @@ export class NodeBatchStore implements NodeBatchStoreApi {
         !previous ||
         vertices !== previous.vertices ||
         count !== previous.indices.length ||
-        !previous.matrix.equals(entry.matrixInLevel) ||
+        !sameMatrix(previous.matrix, entry.matrixInLevel) ||
         (stamp !== previous.stamp &&
           (entry.geometry === previous.entry.geometry ||
             geometryShapeHash(entry.geometry) !== geometryShapeHash(previous.entry.geometry)))
@@ -491,6 +541,25 @@ export class NodeBatchStore implements NodeBatchStoreApi {
     if (slots.every((slot) => !slot.modified)) return { rebuild: false, peak: 0, overflow: [] }
     const { liveVertices, liveIndices, resident } = dimensions(batch)
     const stride = vertexBytes(slots[0]!.entry.geometry) + (batch.mesh.userData.nodeIds ? 4 : 0)
+    // A growing batch can append to a previously reserved tail. Stage only
+    // the changed slices; live GPU attributes and their offsets stay intact.
+    const geometry = batch.mesh.geometry
+    if (geometry.index) {
+      let vertexEnd = batch.vertexEnd
+      let indexEnd = batch.indexEnd
+      let peak = resident
+      const fits = slots.every((s) => {
+        if (s.modified) peak += s.vertices * stride + s.count * 4
+        if (s.previous)
+          return s.previous.vertices === s.vertices && s.previous.indices.length === s.count
+        vertexEnd += s.vertices
+        indexEnd += s.count
+        return (
+          vertexEnd <= geometry.getAttribute('position').count && indexEnd <= geometry.index!.count
+        )
+      })
+      if (fits && peak <= this.maxBatchBytes) return { rebuild: false, peak, overflow: [] }
+    }
     // Only live slices and accepted reservations enter a replacement. Count
     // both the merged index and per-slice cached indices at four bytes each.
     let replacement = (1 + liveVertices) * stride + liveIndices * 8
@@ -542,7 +611,22 @@ export class NodeBatchStore implements NodeBatchStoreApi {
     })
     return () => {
       for (const { slot, visible, scratch, baked, bytes } of updates) {
-        const slice = slot.previous!
+        const slice = slot.previous ?? baked!
+        if (!slot.previous) {
+          slice.vertexStart = batch.vertexEnd
+          slice.indexStart = batch.indexEnd
+          batch.vertexEnd += slot.vertices
+          batch.indexEnd += slot.count
+          batch.mesh.geometry.setDrawRange(0, batch.indexEnd)
+          this.addSlice(slice)
+          const ids = batch.mesh.userData.nodeIds as string[] | undefined
+          if (ids) {
+            const entity = batch.mesh.geometry.getAttribute('pascalEntity') as BufferAttribute
+            entity.array.fill(ids.length, slice.vertexStart, batch.vertexEnd)
+            entity.addUpdateRange(slice.vertexStart, slot.vertices)
+            entity.needsUpdate = true
+          }
+        }
         if (scratch && baked) {
           for (const [name, attr] of Object.entries(scratch.attributes)) {
             const target = batch.mesh.geometry.getAttribute(name) as BufferAttribute
@@ -574,20 +658,33 @@ export class NodeBatchStore implements NodeBatchStoreApi {
     const previous = batch.mesh.geometry
     const base = [...batch.slices].filter((s) => s.joined)
     const source = slots[0]?.entry.geometry ?? previous
-    const { liveVertices, liveIndices } = dimensions(batch)
-    const geometry = allocateAttributes(
-      source,
-      slots.reduce((n, s) => n + s.vertices, 1 + liveVertices),
-    )
+    const { liveVertices, liveIndices, resident, idleSlices } = dimensions(batch)
     const addressed = batch.mesh.userData.nodeIds !== undefined
+    const vertices = slots.reduce((n, s) => n + s.vertices, 1 + liveVertices)
+    const indices = slots.reduce((n, s) => n + s.count, liveIndices)
+    const stride = vertexBytes(source) + (addressed && !source.hasAttribute('pascalEntity') ? 4 : 0)
+    // Keep cold buckets and compactions tight. After the first growth reserve
+    // up to another live set, within the old + new + cached-indices budget.
+    const growing =
+      previous.index &&
+      liveVertices &&
+      !idleSlices &&
+      !batch.deadBytes &&
+      slots.some((s) => !s.previous)
+    const payload = (vertices - 1) * stride + indices * 4
+    const freeBytes = this.maxBatchBytes - resident - vertices * stride - indices * 8
+    const extra = growing && freeBytes >= payload ? 1 : 0
+    const geometry = allocateAttributes(source, vertices + Math.floor((vertices - 1) * extra))
     if (addressed && !geometry.hasAttribute('pascalEntity')) {
       geometry.setAttribute(
         'pascalEntity',
         new BufferAttribute(new Float32Array(geometry.getAttribute('position').count), 1),
       )
     }
-    const indices = slots.reduce((n, s) => n + s.count, liveIndices)
-    geometry.setIndex(new BufferAttribute(new Uint32Array(indices), 1))
+    geometry.setIndex(
+      new BufferAttribute(new Uint32Array(indices + Math.floor(indices * extra)), 1),
+    )
+    geometry.setDrawRange(0, indices)
     let vertexStart = 1
     let indexStart = 0
     let bytes = 0
@@ -642,6 +739,8 @@ export class NodeBatchStore implements NodeBatchStoreApi {
       batch.mesh.userData.visibleSlices = packed.reduce((n, s) => n + Number(s.visible), 0)
       batch.mesh.visible = batch.mesh.userData.visibleSlices > 0
       batch.mesh.userData.batchVersion++
+      batch.vertexEnd = vertexStart
+      batch.indexEnd = indexStart
       batch.deadBytes = 0
       this.counters.geometryBytesCopied += bytes
       if (previous.index) this.counters.overflowRebuilds++
@@ -667,6 +766,7 @@ export class NodeBatchStore implements NodeBatchStoreApi {
 
   release(nodeId: string) {
     if (!this.members.delete(nodeId)) return false
+    this.skipped.delete(nodeId)
     for (const slice of this.slicesByNode.get(nodeId)!) {
       if (!slice.joined) continue
       if (slice.visible) show(slice, false)
