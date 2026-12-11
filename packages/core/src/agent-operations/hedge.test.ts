@@ -5,7 +5,7 @@ import {
   HEDGE_MAX_LENGTH_M,
   isAgentRefusal,
 } from '../agent-tools'
-import { BuildingNode, HedgeNode, SiteNode, SlabNode } from '../index'
+import { BuildingNode, HEDGE_SPECIES, HedgeNode, SiteNode, SlabNode } from '../index'
 import {
   AGENT_OPERATIONS,
   type AgentContext,
@@ -230,6 +230,93 @@ describe('add_hedge', () => {
       { id: hedgeId, data: { gaps: [{ at: 12, width: 2 }] } },
     ])
     expect(taller.changes?.create).toBeUndefined()
+  })
+
+  test("a species is stored and sets that plant's usual values, a field given beside it wins, and none sets only itself", () => {
+    const { nodes } = garden()
+    const made = call(nodes, { points: straight, species: 'yew', height: 1.2 })
+    const hedgeId = made.result.hedgeId
+    const scene = applySceneChanges(nodes, made.changes ?? {})
+    const laurel = call(scene, { hedgeId, species: 'laurel', profile: 'box' })
+    const plain = call(scene, { hedgeId, species: 'default' })
+
+    expect(made.changes?.create?.[0]?.node).toMatchObject({
+      ...HEDGE_SPECIES.yew,
+      species: 'yew',
+      height: 1.2,
+    })
+    expect(laurel.changes?.update).toEqual([
+      { id: hedgeId, data: { ...HEDGE_SPECIES.laurel, species: 'laurel', profile: 'box' } },
+    ])
+    expect(plain.changes?.update).toEqual([{ id: hedgeId, data: { species: 'default' } }])
+    // Another plant keeps the hedge's size: the user set it, not the plant.
+    expect(laurel.changes?.update?.[0]?.data).not.toHaveProperty('height')
+    expect(laurel.changes?.update?.[0]?.data).not.toHaveProperty('width')
+  })
+
+  test('leaf density is stored as given and kept when the plant changes', () => {
+    const { nodes } = garden()
+    const made = call(nodes, { points: straight, species: 'beech', leafDensity: 1.8 })
+    expect(made.changes?.create?.[0]?.node).toMatchObject({ leafDensity: 1.8 })
+    const scene = applySceneChanges(nodes, made.changes ?? {})
+    const yew = call(scene, { hedgeId: made.result.hedgeId, species: 'yew' })
+    expect(yew.changes?.update?.[0]?.data).not.toHaveProperty('leafDensity')
+    expect(refusalOf(() => call(nodes, { points: straight, leafDensity: 9 }))).toBe('invalid_input')
+  })
+
+  test('leaf direction is stored as given, and another plant clears it to its own', () => {
+    const { nodes } = garden()
+    const made = call(nodes, { points: straight, species: 'beech', leafTilt: 0.3, leafLean: 1.2 })
+    const hedgeId = made.result.hedgeId
+    const scene = applySceneChanges(nodes, made.changes ?? {})
+    const privet = call(scene, { hedgeId, species: 'privet' })
+    const wander = call(scene, { hedgeId, leafWander: 0.4 })
+
+    expect(made.changes?.create?.[0]?.node).toMatchObject({ leafTilt: 0.3, leafLean: 1.2 })
+    expect(made.changes?.create?.[0]?.node.leafWander).toBeUndefined()
+    const cleared = privet.changes?.update?.[0]?.data as Record<string, unknown>
+    expect(Object.keys(cleared)).toEqual(
+      expect.arrayContaining(['leafTilt', 'leafLean', 'leafWander']),
+    )
+    expect([cleared.leafTilt, cleared.leafLean, cleared.leafWander]).toEqual([
+      undefined,
+      undefined,
+      undefined,
+    ])
+    expect(wander.changes?.update).toEqual([{ id: hedgeId, data: { leafWander: 0.4 } }])
+  })
+
+  test('colour variation is stored as given, and a new hedge has none', () => {
+    const { nodes } = garden()
+    const plain = call(nodes, { points: straight })
+    const varied = call(nodes, { points: straight, colorVariation: 0.6 })
+
+    expect(plain.changes?.create?.[0]?.node).toMatchObject({ colorVariation: 0 })
+    expect(varied.changes?.create?.[0]?.node).toMatchObject({ colorVariation: 0.6 })
+  })
+
+  test('stilts and edging are stored as given, and a new hedge has neither', () => {
+    const { nodes } = garden()
+    const plain = call(nodes, { points: straight })
+    const raised = call(nodes, {
+      points: straight,
+      stilts: true,
+      trunkHeight: 2,
+      trunkSpacing: 1.2,
+      edging: 'brick',
+      edgingWidth: 0.3,
+      edgingOffset: 0.2,
+    })
+
+    expect(plain.changes?.create?.[0]?.node).toMatchObject({ stilts: false, edging: 'none' })
+    expect(raised.changes?.create?.[0]?.node).toMatchObject({
+      stilts: true,
+      trunkHeight: 2,
+      trunkSpacing: 1.2,
+      edging: 'brick',
+      edgingWidth: 0.3,
+      edgingOffset: 0.2,
+    })
   })
 
   test('editing a saved generation-1 hedge preserves its generator and omitted fields', () => {

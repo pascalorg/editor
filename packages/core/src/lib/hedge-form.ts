@@ -38,9 +38,28 @@ import type { HedgeFootRun } from './hedge-ground'
  */
 export type HedgeFormInput = Pick<
   HedgeNode,
-  'height' | 'width' | 'clip' | 'leafSize' | 'leafColor' | 'seed'
+  | 'height'
+  | 'width'
+  | 'clip'
+  | 'profile'
+  | 'species'
+  | 'leafSize'
+  | 'leafColor'
+  | 'colorVariation'
+  | 'leafDensity'
+  | 'stilts'
+  | 'trunkHeight'
+  | 'trunkSpacing'
+  | 'edging'
+  | 'edgingWidth'
+  | 'edgingOffset'
+  | 'seed'
 > & {
   runs: readonly HedgeFootRun[]
+  /** Which way the leaves point: the hedge's own, else its plant's (`hedgeLeafDirectionOf`). */
+  leafTilt: number
+  leafLean: number
+  leafWander: number
   /** The length over which a run's end is rounded (`HedgeLine.endRadius`). */
   endRadius: number
 }
@@ -52,6 +71,14 @@ export type HedgeMesh = {
   index: Uint16Array | Uint32Array
   /** The first `bodyIndexCount` indices draw the body; the rest draw the leaves. */
   bodyIndexCount: number
+  /** How rough its leaves are to light, when its plant's are not the shared foliage's. */
+  roughness?: number
+  /**
+   * Where each vertex reads the leaf atlas, when its plant's leaves are cards: a picture of a sprig
+   * cut out round its leaves. The body's vertices read nothing (0, 0); only the leaves are drawn
+   * with the atlas.
+   */
+  uv?: Float32Array
 }
 
 export type HedgeEstimate = {

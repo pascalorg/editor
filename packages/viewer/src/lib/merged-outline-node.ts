@@ -182,7 +182,13 @@ export class MergedOutlineNode extends TempNode {
   private readonly _cacheB = new Set<Object3D>()
   private readonly _proxiesA = new Map<Object3D, Mesh | Sprite>()
   private readonly _proxiesB = new Map<Object3D, Mesh | Sprite>()
-  private readonly _proxyMaskMaterials = new WeakMap<Mesh | Sprite, NodeMaterial>()
+  // One private mask per proxy and per mask it copies: a mesh whose geometry groups mask
+  // differently (an opaque body and cut-out leaves) keeps one for each, so none is rewritten
+  // between two draws of one pass, which would dispose a RenderObject the pass already encoded.
+  private readonly _proxyMaskMaterials = new WeakMap<
+    Mesh | Sprite,
+    Map<NodeMaterial, NodeMaterial>
+  >()
   private readonly _cutoutMasksA = new Map<any, NodeMaterial>()
   private readonly _cutoutMasksB = new Map<any, NodeMaterial>()
   private readonly _usedCutoutMasksA = new Set<any>()
@@ -524,12 +530,17 @@ export class MergedOutlineNode extends TempNode {
             }
           }
           if (useProxies) {
-            let ownedMaterial = this._proxyMaskMaterials.get(obj)
+            let owned = this._proxyMaskMaterials.get(obj)
+            if (!owned) {
+              owned = new Map()
+              this._proxyMaskMaterials.set(obj, owned)
+            }
+            let ownedMaterial = owned.get(maskMaterial)
             if (!ownedMaterial) {
               // Disposing this private material releases the proxy's RenderObjects
               // without disposing geometry or materials owned by the source scene.
               ownedMaterial = maskMaterial.clone()
-              this._proxyMaskMaterials.set(obj, ownedMaterial)
+              owned.set(maskMaterial, ownedMaterial)
             }
             if (
               ownedMaterial.colorNode !== maskMaterial.colorNode ||
@@ -646,17 +657,23 @@ export class MergedOutlineNode extends TempNode {
   }
 
   private _disposeProxyMaterial(proxy: Mesh | Sprite) {
-    this._proxyMaskMaterials.get(proxy)?.dispose()
+    for (const material of this._proxyMaskMaterials.get(proxy)?.values() ?? []) material.dispose()
     this._proxyMaskMaterials.delete(proxy)
   }
 
   private _pruneCutoutMasks() {
-    for (const [materials, used] of [
-      [this._cutoutMasksA, this._usedCutoutMasksA],
-      [this._cutoutMasksB, this._usedCutoutMasksB],
+    for (const [materials, used, proxies] of [
+      [this._cutoutMasksA, this._usedCutoutMasksA, this._proxiesA],
+      [this._cutoutMasksB, this._usedCutoutMasksB, this._proxiesB],
     ] as const) {
       for (const [source, mask] of materials) {
         if (used.has(source)) continue
+        // A proxy's private copy of the mask goes with it.
+        for (const proxy of proxies.values()) {
+          const owned = this._proxyMaskMaterials.get(proxy)
+          owned?.get(mask)?.dispose()
+          owned?.delete(mask)
+        }
         mask.dispose()
         materials.delete(source)
       }

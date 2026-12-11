@@ -254,10 +254,32 @@ describe('merged outline proxy bookkeeping', () => {
     f.tick()
     expect(f.renderer.draws).toHaveLength(1)
     expect(f.renderer.draws[0].group).toBe(f.geometry.groups[0])
-    expect(f.renderer.draws[0].material).toBe(
-      f.internals._proxyMaskMaterials.get(f.internals._proxiesB.get(f.mesh)),
-    )
+    expect([
+      ...f.internals._proxyMaskMaterials.get(f.internals._proxiesB.get(f.mesh)).values(),
+    ]).toEqual([f.renderer.draws[0].material])
     hidden.dispose()
+    f.dispose()
+  })
+
+  test('an opaque group and a cut-out group of one mesh each keep their own mask, frame to frame', () => {
+    const f = makeOutlineFixture()
+    const leaves = new MeshBasicMaterial({ map: new Texture(), alphaTest: 0.4 })
+    f.mesh.material = [f.material, leaves] as any
+    f.geometry.clearGroups()
+    f.geometry.addGroup(0, 3, 0)
+    f.geometry.addGroup(3, 3, 1)
+    f.tick()
+    const [body, cards] = f.renderer.draws.map((draw: any) => draw.material)
+    expect(body).not.toBe(cards)
+    expect(cards.opacityNode).toBeTruthy()
+    const versions = [body.version, cards.version]
+    f.renderer.draws.length = 0
+    f.tick()
+    // Rewriting one mask between the two draws would make a RenderObject of the pass stale.
+    expect(f.renderer.draws.map((draw: any) => draw.material)).toEqual([body, cards])
+    expect([body.version, cards.version]).toEqual(versions)
+    leaves.map?.dispose()
+    leaves.dispose()
     f.dispose()
   })
 

@@ -94,6 +94,8 @@ export type LeafLook = {
   roll: number
   lift: number
   bodyNormal: number
+  /** A leaf's width over its length; plain foliage's when left out. */
+  aspect?: number
 }
 
 /** Typed arrays of one mesh, filled as vertices and triangles are written. */
@@ -185,7 +187,7 @@ export function writeLeaf(
     ;[gx, gy, gz] = [-gx, -gy, -gz]
   }
   const length = look.size * (0.7 + 0.6 * random())
-  const half = (length * LEAF_ASPECT) / 2
+  const half = (length * (look.aspect ?? LEAF_ASPECT)) / 2
   const lift = look.lift * random()
   const [bx, by, bz] = [px + nx * lift, py + ny * lift, pz + nz * lift]
   const [mx, my, mz] = [bx + (ax * length) / 2, by + (ay * length) / 2, bz + (az * length) / 2]

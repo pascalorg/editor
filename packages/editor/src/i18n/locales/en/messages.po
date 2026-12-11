@@ -2218,6 +2218,10 @@ msgid "editor.inspector.field.color.1rqg6wo"
 msgstr "Color"
 
 #: packages/nodes/src/i18n/definition-messages.ts
+msgid "editor.inspector.field.colorVariation.1xxsf7x"
+msgstr "Color variation"
+
+#: packages/nodes/src/i18n/definition-messages.ts
 msgid "editor.inspector.field.columns.1sy73ks"
 msgstr "Columns"
 
@@ -2368,6 +2372,14 @@ msgstr "Edge inset"
 #: packages/nodes/src/i18n/definition-messages.ts
 msgid "editor.inspector.field.edging.azwyfj"
 msgstr "Edging"
+
+#: packages/nodes/src/i18n/definition-messages.ts
+msgid "editor.inspector.field.edgingOffset.gnz33m"
+msgstr "Edging offset"
+
+#: packages/nodes/src/i18n/definition-messages.ts
+msgid "editor.inspector.field.edgingWidth.blwqvb"
+msgstr "Edging width"
 
 #: packages/nodes/src/i18n/definition-messages.ts
 msgid "editor.inspector.field.elevation.4jbp44"
@@ -3038,6 +3050,10 @@ msgid "editor.inspector.field.stepCount.nzorrw"
 msgstr "Step count"
 
 #: packages/nodes/src/i18n/definition-messages.ts
+msgid "editor.inspector.field.stilts.1nk2ya6"
+msgstr "Stilts"
+
+#: packages/nodes/src/i18n/definition-messages.ts
 msgid "editor.inspector.field.strapSpacing.1cyt3dc"
 msgstr "Strap spacing"
 
@@ -3124,6 +3140,14 @@ msgstr "Transition mode"
 #: packages/nodes/src/i18n/definition-messages.ts
 msgid "editor.inspector.field.transitionWidth.rtgz3m"
 msgstr "Transition width"
+
+#: packages/nodes/src/i18n/definition-messages.ts
+msgid "editor.inspector.field.trunkHeight.gymj88"
+msgstr "Trunk height"
+
+#: packages/nodes/src/i18n/definition-messages.ts
+msgid "editor.inspector.field.trunkSpacing.i62olg"
+msgstr "Trunk spacing"
 
 #: packages/nodes/src/i18n/definition-messages.ts
 msgid "editor.inspector.field.vaneCount.55vtye"
@@ -3248,6 +3272,10 @@ msgstr "Dormer roof"
 #: packages/nodes/src/i18n/definition-messages.ts
 msgid "editor.inspector.group.drainage.7easy0"
 msgstr "Drainage"
+
+#: packages/nodes/src/i18n/definition-messages.ts
+msgid "editor.inspector.group.edging.azwyfj"
+msgstr "Edging"
 
 #: packages/nodes/src/i18n/definition-messages.ts
 msgid "editor.inspector.group.elevation.4jbp44"
@@ -3414,6 +3442,10 @@ msgid "editor.inspector.group.size.1a4x3zw"
 msgstr "Size"
 
 #: packages/nodes/src/i18n/definition-messages.ts
+msgid "editor.inspector.group.stilts.1nk2ya6"
+msgstr "Stilts"
+
+#: packages/nodes/src/i18n/definition-messages.ts
 msgid "editor.inspector.group.stone.uh2n4q"
 msgstr "Stone"
 
@@ -3528,6 +3560,10 @@ msgstr "Box"
 #: packages/nodes/src/i18n/definition-messages.ts
 msgid "editor.inspector.option.break.17spnvc"
 msgstr "Break"
+
+#: packages/nodes/src/i18n/definition-messages.ts
+msgid "editor.inspector.option.brick.1ptrcsa"
+msgstr "Brick"
 
 #: packages/nodes/src/i18n/definition-messages.ts
 msgid "editor.inspector.option.butterfly.pvv0g4"
@@ -3724,6 +3760,10 @@ msgstr "Globe"
 #: packages/nodes/src/i18n/definition-messages.ts
 msgid "editor.inspector.option.granite.18t7615"
 msgstr "Granite"
+
+#: packages/nodes/src/i18n/definition-messages.ts
+msgid "editor.inspector.option.gravel.1x2nuai"
+msgstr "Gravel"
 
 #: packages/nodes/src/i18n/definition-messages.ts
 msgid "editor.inspector.option.grounded.jwoq73"
@@ -12359,9 +12399,77 @@ msgstr "Gutter"
 msgid "node.hedge.description"
 msgstr "A planted hedge along a line, freshly clipped or left to grow."
 
+#: packages/nodes/src/hedge/definition.edit-points.tsx
+msgid "node.hedge.extend.fromEnd"
+msgstr "Draw the hedge on from its end"
+
+#: packages/nodes/src/hedge/definition.edit-points.tsx
+msgid "node.hedge.extend.fromStart"
+msgstr "Draw the hedge on from its start"
+
+#: packages/nodes/src/hedge/definition.edit-points.tsx
+msgid "node.hedge.extend.title"
+msgstr "Continue the hedge from here"
+
 #: packages/nodes/src/i18n/definition-messages.ts
 msgid "node.hedge.label"
 msgstr "Hedge"
+
+#: packages/nodes/src/hedge/leaf-density-control.tsx
+msgid "node.hedge.leafDensity"
+msgstr "Leaf density"
+
+#: packages/nodes/src/hedge/leaf-direction-control.tsx
+msgid "node.hedge.leafLean"
+msgstr "Leaf lean"
+
+#: packages/nodes/src/hedge/leaf-direction-control.tsx
+msgid "node.hedge.leafTilt"
+msgstr "Leaf tilt"
+
+#: packages/nodes/src/hedge/leaf-direction-control.tsx
+msgid "node.hedge.leafWander"
+msgstr "Leaf spread"
+
+#: packages/nodes/src/hedge/species-control.tsx
+msgid "node.hedge.species.beech"
+msgstr "Beech"
+
+#: packages/nodes/src/hedge/species-control.tsx
+msgid "node.hedge.species.boxwood"
+msgstr "Boxwood"
+
+#: packages/nodes/src/hedge/species-control.tsx
+msgid "node.hedge.species.copperBeech"
+msgstr "Copper beech"
+
+#: packages/nodes/src/hedge/species-control.tsx
+msgid "node.hedge.species.default"
+msgstr "Default"
+
+#: packages/nodes/src/hedge/species-control.tsx
+msgid "node.hedge.species.hornbeam"
+msgstr "Hornbeam"
+
+#: packages/nodes/src/hedge/species-control.tsx
+msgid "node.hedge.species.label"
+msgstr "Species"
+
+#: packages/nodes/src/hedge/species-control.tsx
+msgid "node.hedge.species.laurel"
+msgstr "Laurel"
+
+#: packages/nodes/src/hedge/species-control.tsx
+msgid "node.hedge.species.leylandii"
+msgstr "Leylandii"
+
+#: packages/nodes/src/hedge/species-control.tsx
+msgid "node.hedge.species.privet"
+msgstr "Privet"
+
+#: packages/nodes/src/hedge/species-control.tsx
+msgid "node.hedge.species.yew"
+msgstr "Yew"
 
 #: packages/nodes/src/ceiling/panel.tsx
 #: packages/nodes/src/slab/panel.tsx

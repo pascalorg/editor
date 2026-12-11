@@ -1,4 +1,5 @@
 import type { HedgeNode } from '../schema'
+import { HEDGE_FOLIAGE, hedgeLeafDirectionOf, hedgePlantOf } from '../schema/nodes/hedge-limits'
 import type { GroundRead } from './ground-read'
 import { HEDGE_MAX_TRIANGLES, type HedgeEstimate, type HedgeFormInput } from './hedge-form'
 import { type HedgeFootRun, standHedgeLine } from './hedge-ground'
@@ -9,7 +10,6 @@ const LEAVES_PER_M = 1800
 const REFERENCE_GIRTH = 3.1
 const LEAF_SCALE = 0.65
 const LEAF_COVER = 1.5
-const LEAF_ASPECT = 0.6
 const SHOOTS_PER_M = 3
 const SPRIG_LEAVES = 7
 const SHOOT_LEAVES = 3 * SPRIG_LEAVES
@@ -24,6 +24,61 @@ const leavesOf = (run: HedgeFootRun, perM: number) =>
 const shootsOf = (run: HedgeFootRun, perM: number) =>
   cellRowsOf(run) > 0 ? Math.floor(perM * lengthOf(run)) : 0
 
+/** Sides round a trunk under a hedge on stilts, and its rings from the ground into the body. */
+export const HEDGE_TRUNK_SIDES = 6
+export const HEDGE_TRUNK_RINGS = 3
+const TRUNK_VERTICES = HEDGE_TRUNK_SIDES * HEDGE_TRUNK_RINGS
+const TRUNK_TRIANGLES = HEDGE_TRUNK_SIDES * 2 * (HEDGE_TRUNK_RINGS - 1)
+
+/** How many trunks a run on stilts stands on: one a spacing, at least one. None without stilts. */
+export function hedgeTrunksOf(
+  run: HedgeFootRun,
+  input: Pick<HedgeFormInput, 'stilts' | 'trunkSpacing'>,
+): number {
+  if (!input.stilts || cellRowsOf(run) <= 0) return 0
+  return Math.max(1, Math.round(lengthOf(run) / input.trunkSpacing))
+}
+
+/** Where a run's trunk `k` stands, in metres along the line: evenly, centred in the run. */
+export function hedgeTrunkAt(run: HedgeFootRun, trunks: number, k: number): number {
+  return run.from + ((k + 0.5) * lengthOf(run)) / trunks
+}
+
+/** The length of one piece of each edging along its band: a stone, a brick, a strip's step. */
+export const HEDGE_EDGING_STEP = { stone: 0.45, brick: 0.23, gravel: 0.12, mulch: 0.12 } as const
+/** A strip of gravel or mulch is this many cells across its band. */
+export const HEDGE_EDGING_ACROSS = 3
+const MAX_EDGING_PIECES = 2000
+
+/** How far out from the centreline the middle of a hedge's edging band runs. */
+export function hedgeEdgingMiddle(
+  input: Pick<HedgeFormInput, 'width' | 'edgingWidth' | 'edgingOffset'>,
+) {
+  return input.width / 2 + input.edgingOffset + input.edgingWidth / 2
+}
+
+/**
+ * The loops of edging round a run, as the pieces each is cut into. An open run is ringed by one
+ * loop, its two sides joined round both ends; a ring hedge has a loop on each side. Counted from
+ * the run's length alone, so the estimate needs no outline: pieces stretch a little to fit.
+ */
+export function hedgeEdgingLoops(run: HedgeFootRun, input: HedgeFormInput): number[] {
+  if (input.edging === 'none' || cellRowsOf(run) <= 0) return []
+  const step = HEDGE_EDGING_STEP[input.edging]
+  const pieces = (length: number) =>
+    Math.min(MAX_EDGING_PIECES, Math.max(8, Math.ceil(length / step)))
+  if (run.ring) return [pieces(lengthOf(run)), pieces(lengthOf(run))]
+  return [pieces(2 * lengthOf(run) + 2 * Math.PI * hedgeEdgingMiddle(input))]
+}
+
+/** What one loop of edging cut into `pieces` emits: a block a piece, or a strip a step. */
+export function hedgeEdgingCost(edging: HedgeFormInput['edging'], pieces: number) {
+  if (edging === 'stone' || edging === 'brick')
+    return { vertices: pieces * 20, triangles: pieces * 10 }
+  const across = HEDGE_EDGING_ACROSS
+  return { vertices: pieces * (across + 1), triangles: pieces * across * 2 }
+}
+
 /** Columns across the section, bottom of one side over the top to the bottom of the other. */
 export function hedgeColumnsOf(input: HedgeFormInput): number {
   const columns = 2 * Math.round((2 * input.height + input.width) / 0.52) + 1
@@ -36,14 +91,27 @@ export function hedgeBudgetOf(input: HedgeFormInput) {
   let [bodyTriangles, planted] = [0, 0]
   for (const run of input.runs) {
     bodyTriangles += Math.max(0, cellRowsOf(run)) * (columns - 1) * 2
+    // An open run closes both end sections: columns - 2 triangles each, the columns being odd.
+    if (!run.ring && cellRowsOf(run) > 0) bodyTriangles += 2 * (columns - 2)
+    // On stilts the underside shows: closed a row at a time, and trunks under it.
+    if (input.stilts) bodyTriangles += Math.max(0, cellRowsOf(run)) * 2
+    bodyTriangles += hedgeTrunksOf(run, input) * TRUNK_TRIANGLES
+    for (const pieces of hedgeEdgingLoops(run, input))
+      bodyTriangles += hedgeEdgingCost(input.edging, pieces).triangles
     planted += lengthOf(run)
   }
   const girth = 2 * input.height + input.width
   const size = input.leafSize * LEAF_SCALE * mix(1.4, 1, input.clip)
-  const leafArea = (size * size * LEAF_ASPECT) / 2
+  // A plant's leaf is narrower or broader than plain foliage's, and grows more or fewer of them.
+  const foliage = HEDGE_FOLIAGE[input.species]
+  // A card is a square of `card` leaves a side, counted as a leaf: far fewer of them cover the body.
+  const side = foliage.card > 0 ? size * foliage.card : size
+  const leafArea = (side * side * (foliage.card > 0 ? 1 : foliage.aspect)) / 2
+  // The hedge's own density scales its plant's count, within the same cap as the rest.
+  const cover = foliage.cover * input.leafDensity
   const wanted = Math.min(
-    LEAVES_PER_M * Math.min(2.2, Math.max(0.6, girth / REFERENCE_GIRTH)),
-    (LEAF_COVER * girth) / leafArea,
+    LEAVES_PER_M * Math.min(2.2, Math.max(0.6, girth / REFERENCE_GIRTH)) * cover,
+    (LEAF_COVER * cover * girth) / leafArea,
   )
   const loose = (1 - input.clip) * (1 - input.clip)
   const shoots = SHOOTS_PER_M * loose
@@ -62,7 +130,11 @@ export function estimateHedge(input: HedgeFormInput): HedgeEstimate {
     if (cellRows <= 0) continue
     const chunks = Math.ceil(cellRows / HEDGE_CHUNK_ROWS)
     meshes += chunks
-    vertices += (cellRows + chunks) * columns
+    vertices += (cellRows + chunks) * columns + hedgeTrunksOf(run, input) * TRUNK_VERTICES
+    for (const pieces of hedgeEdgingLoops(run, input)) {
+      meshes++
+      vertices += hedgeEdgingCost(input.edging, pieces).vertices
+    }
     leaves += leavesOf(run, leavesPerM) + shootsOf(run, shootsPerM) * SHOOT_LEAVES
   }
   return {
@@ -90,12 +162,24 @@ export type HedgePlan = {
 export function planHedge(node: HedgeNode, ground: GroundRead): HedgePlan {
   const line = hedgeLine(node)
   const runs = standHedgeLine(line, node.width, ground)
+  const species = hedgePlantOf(node.species)
   const input: HedgeFormInput = {
     height: node.height,
     width: node.width,
     clip: node.clip,
+    profile: node.profile,
+    species,
     leafSize: node.leafSize,
     leafColor: node.leafColor,
+    colorVariation: node.colorVariation,
+    leafDensity: node.leafDensity,
+    ...hedgeLeafDirectionOf(species, node),
+    stilts: node.stilts,
+    trunkHeight: node.trunkHeight,
+    trunkSpacing: node.trunkSpacing,
+    edging: node.edging,
+    edgingWidth: node.edgingWidth,
+    edgingOffset: node.edgingOffset,
     seed: node.seed,
     runs,
     endRadius: line.endRadius,

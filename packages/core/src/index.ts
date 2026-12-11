@@ -469,9 +469,18 @@ export {
 export {
   estimateHedge,
   HEDGE_CHUNK_ROWS,
+  HEDGE_EDGING_ACROSS,
+  HEDGE_EDGING_STEP,
+  HEDGE_TRUNK_RINGS,
+  HEDGE_TRUNK_SIDES,
   type HedgePlan,
   hedgeBudgetOf,
   hedgeColumnsOf,
+  hedgeEdgingCost,
+  hedgeEdgingLoops,
+  hedgeEdgingMiddle,
+  hedgeTrunkAt,
+  hedgeTrunksOf,
   planHedge,
 } from './lib/hedge-build'
 export { type HedgeFacts, hedgeFacts } from './lib/hedge-facts'
