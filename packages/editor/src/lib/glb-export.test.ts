@@ -2517,6 +2517,95 @@ describe('portable clips', () => {
     const legacy = await prepareSceneForExportAsync(root, nodes)
     expect(legacy.animations).toEqual([])
   })
+
+  test('a morph clip from exportAnimation is dropped from GLB downloads, not thrown on', async () => {
+    const restoreRegistry = nodeRegistry._snapshot()
+    try {
+      const Ripple = BaseNode.extend({ id: objectId('ripple'), type: nodeType('test:ripple') })
+      registerNode({
+        kind: 'test:ripple',
+        schemaVersion: 1,
+        schema: Ripple,
+        category: 'site',
+        defaults: () => ({}) as never,
+        capabilities: {},
+        // Like a pool's water loop: morph targets added to the export clone, one weight track.
+        exportAnimation: ({ node, object }) => {
+          const water = object.getObjectByName('water') as THREE.Mesh
+          const position = water.geometry.getAttribute('position')
+          water.geometry.morphAttributes.position = [
+            new THREE.Float32BufferAttribute(new Float32Array(position.count * 3).fill(0.01), 3),
+          ]
+          water.geometry.morphTargetsRelative = true
+          water.updateMorphTargets()
+          return new THREE.AnimationClip(`${node.id}: water loop`, 1, [
+            new THREE.NumberKeyframeTrack(`${water.uuid}.morphTargetInfluences`, [0, 1], [0, 1]),
+          ])
+        },
+      } as AnyNodeDefinition)
+
+      const { root, nodes, doorId } = swingDoorScene()
+      const rippleId = 'ripple_portable'
+      const rippleGroup = new THREE.Group()
+      const water = new THREE.Mesh(
+        new THREE.PlaneGeometry(2, 2, 2, 2),
+        new THREE.MeshStandardMaterial(),
+      )
+      water.name = 'water'
+      rippleGroup.add(water)
+      root.add(rippleGroup)
+      sceneRegistry.nodes.set(rippleId, rippleGroup)
+      nodes[rippleId] = {
+        object: 'node',
+        id: rippleId,
+        type: 'test:ripple',
+        parentId: null,
+        visible: true,
+      } as unknown as AnyNode
+
+      const viewer = await prepareSceneForExportAsync(root, nodes, {
+        animations: 'keep',
+        purpose: 'viewer',
+      })
+      expect(viewer.animations.map((clip) => clip.name)).toContain(`${rippleId}: water loop`)
+
+      const glb = await prepareSceneForExportAsync(root, nodes, { animations: 'keep' })
+      expect(glb.animations.map((clip) => clip.name)).toEqual([`${doorId}: open`])
+      expect(glb.scene.getObjectByProperty('name', rippleId)?.userData.clips).toBeUndefined()
+      expect(glb.scene.getObjectByProperty('name', doorId)?.userData.clips).toEqual([
+        `${doorId}: open`,
+      ])
+      expect(glb.warnings.some((warning) => warning.includes(`${rippleId}: water loop`))).toBe(true)
+
+      const originalFileReader = globalThis.FileReader
+      class ExportFileReader {
+        result: ArrayBuffer | null = null
+        onloadend: (() => void) | null = null
+        readAsArrayBuffer(blob: Blob) {
+          void blob.arrayBuffer().then((buffer) => {
+            this.result = buffer
+            this.onloadend?.()
+          })
+        }
+      }
+      globalThis.FileReader = ExportFileReader as unknown as typeof FileReader
+      let binary: ArrayBuffer
+      try {
+        binary = (await new GLTFExporter().parseAsync(glb.scene, {
+          animations: glb.animations,
+          binary: true,
+        })) as ArrayBuffer
+      } finally {
+        globalThis.FileReader = originalFileReader
+      }
+      const loaded = await new GLTFLoader().parseAsync(binary, '')
+      expect(loaded.animations.map((clip) => clip.name)).toEqual([`${doorId}: open`])
+      viewer.dispose()
+      glb.dispose()
+    } finally {
+      restoreRegistry()
+    }
+  })
 })
 
 // Plugin API v1: a synthetic installed plugin through the real export path.
