@@ -346,3 +346,45 @@ function deleteReferenceField(target: unknown, path: string): void {
       delete (container as Record<string, unknown>)[field]
   }
 }
+
+const NODE_REFERENCES = [...EXISTING_REFERENCES, ...METADATA_REFERENCES].filter(
+  (row) =>
+    row.namespace === 'node' &&
+    row.kind !== '#scene' &&
+    row.extractor === 'path' &&
+    row.path !== 'children[]' &&
+    !row.path.startsWith('metadata.authorScene'),
+)
+
+function readReferenceIds(source: unknown, path: string): string[] {
+  const segments = path.replace(/\[\]/g, '.[]').split('.')
+  let current: unknown[] = [source]
+  for (const segment of segments) {
+    current = current.flatMap((value) => {
+      if (value === null || typeof value !== 'object') return []
+      if (segment === '[]') return Array.isArray(value) ? value : []
+      if (segment === '@key') return Array.isArray(value) ? [] : Object.keys(value)
+      if (segment === '*') return Array.isArray(value) ? [] : Object.values(value)
+      return [(value as Record<string, unknown>)[segment]]
+    })
+  }
+  return current.filter((value): value is string => typeof value === 'string')
+}
+
+/**
+ * Whether `node` holds any inventoried node-namespace reference to `targetId`
+ * (excluding structural `children[]` lists and author-scene bookkeeping).
+ */
+export function nodeReferencesTarget(
+  node: AnyNode,
+  targetId: string,
+  targetKind?: string,
+): boolean {
+  if (node.id === targetId) return false
+  for (const row of NODE_REFERENCES) {
+    if (row.kind !== '*' && row.kind !== node.type) continue
+    if (targetKind && row.targetKinds && !row.targetKinds.includes(targetKind)) continue
+    if (readReferenceIds(node, row.path).includes(targetId)) return true
+  }
+  return false
+}

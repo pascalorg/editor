@@ -7,8 +7,9 @@ import { chatWentIdle, closeBubble, lookAtAsk, retryAsk, sendBubble } from './se
 export function sendPointAskBubble(
   text: string,
   from: { x: number; y: number; width: number; height: number },
+  mode: 'ask' | 'save' = 'ask',
 ): Promise<void> {
-  return sendBubble(text, from)
+  return sendBubble(text, from, mode)
 }
 
 /** Dismiss or close the open Point and ask bubble. */

@@ -17,6 +17,7 @@ import {
   visibleScene,
 } from '@pascal-app/editor'
 import { useCallback, useEffect, useRef, useState } from 'react'
+import { useSiteGroundNavigationGuard } from '../shared/site-ground-navigation'
 import { createLawnBrushStroke, type LawnBrushRefusal, useLawnAuthoring } from './brush'
 
 type Point = [number, number]
@@ -93,44 +94,7 @@ function refusalMessage(code: Refusal, i18n: PascalI18n): string {
 }
 
 /** Navigation owns Space, middle/right buttons and modified primary presses in both views. */
-export function useLawnNavigationGuard() {
-  const space = useRef(false)
-  useEffect(() => {
-    const down = (event: KeyboardEvent) => {
-      if (event.code === 'Space' && !isTypingTarget(event.target)) space.current = true
-    }
-    const up = (event: KeyboardEvent) => {
-      if (event.code === 'Space') space.current = false
-    }
-    const blur = () => {
-      space.current = false
-    }
-    window.addEventListener('keydown', down, true)
-    window.addEventListener('keyup', up, true)
-    window.addEventListener('blur', blur)
-    return () => {
-      window.removeEventListener('keydown', down, true)
-      window.removeEventListener('keyup', up, true)
-      window.removeEventListener('blur', blur)
-    }
-  }, [])
-  return useCallback(
-    (event: {
-      target: EventTarget | null
-      buttons?: number
-      ctrlKey?: boolean
-      metaKey?: boolean
-      shiftKey?: boolean
-    }) =>
-      !space.current &&
-      !isTypingTarget(event.target) &&
-      !event.ctrlKey &&
-      !event.metaKey &&
-      !event.shiftKey &&
-      !((event.buttons ?? 0) & 0b110),
-    [],
-  )
-}
+export const useLawnNavigationGuard = useSiteGroundNavigationGuard
 
 function resetBrush(runtime: BrushRuntime, cancel: () => void) {
   runtime.stroke = null

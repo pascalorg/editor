@@ -1,4 +1,10 @@
 import { describe, expect, test } from 'bun:test'
+import { addIcon } from '@iconify/react'
+import { registerPointAskSaveHandler } from '@pascal-app/core'
+import { TooltipProvider } from '@pascal-app/viewer/ui'
+import { Window } from 'happy-dom'
+import { act } from 'react'
+import { createRoot } from 'react-dom/client'
 import { renderToStaticMarkup } from 'react-dom/server'
 import {
   AXIS_MOVE_DRAG_LABEL,
@@ -8,10 +14,11 @@ import {
 import { COMMENT_HUD_TITLE, SELECT_HUD_TITLE, toolHudTitle } from '../../../lib/hud-title'
 import { snapContextOf } from '../../../lib/snapping-mode'
 import { cornerHintRows } from '../../../store/use-corner-snap-hint'
-import { TooltipProvider } from '@pascal-app/viewer/ui'
+import { usePointAsk } from '../../../store/use-point-ask'
 import { ContextualHelperPanel } from './contextual-helper-panel'
 import {
   commentToolHints,
+  HelperManager,
   mepHandleGesture,
   mepHandleGestureHints,
   mezzanineHints,
@@ -297,6 +304,12 @@ describe('Comment tool HUD', () => {
       expect(html).toContain(label)
     }
     expect(html).not.toContain('More shortcuts')
+    const textOf = (value: { message?: string } | string | undefined) =>
+      typeof value === 'string' ? value : value?.message
+    expect(hints[0]?.keys).toEqual(['Enter'])
+    expect(textOf(hints[0]?.label)).toBe('Ask Architect')
+    expect(hints[1]?.keys).toEqual(['Cmd/Ctrl', 'Enter'])
+    expect(textOf(hints[1]?.label)).toBe('Save comment')
     expect(hints.find((hint) => hint.keys.includes('Shift'))?.active).toBe(true)
 
     const nativeBubbleHints = commentToolHints({
@@ -338,5 +351,95 @@ describe('Comment tool HUD', () => {
       'Add or remove element',
       'Dismiss',
     ])
+  })
+
+  test('HelperManager gates noteComposer hints behind a registered point-ask save handler', async () => {
+    // Pre-populate composing-mode ShortcutToken icons so @iconify/react hits synchronously without scheduling an un-cancellable loadIcons fetch after Happy-DOM teardown.
+    addIcon('ph:mouse-left-click-fill', { body: '<path d="" />' })
+    addIcon('ph:arrow-fat-up', { body: '<path d="" />' })
+    const dom = new Window({ url: 'http://localhost/' })
+    dom.matchMedia = (() => ({
+      matches: false,
+      media: '',
+      addEventListener() {},
+      removeEventListener() {},
+      addListener() {},
+      removeListener() {},
+    })) as never
+    const restoreKeys = ['window', 'document', 'navigator', 'HTMLElement', 'IS_REACT_ACT_ENVIRONMENT'] as const
+    const prevDescriptors = new Map(
+      restoreKeys.map((key) => [key, Object.getOwnPropertyDescriptor(globalThis, key)]),
+    )
+    Object.assign(globalThis, {
+      window: dom,
+      document: dom.document,
+      navigator: dom.navigator,
+      HTMLElement: dom.HTMLElement,
+      IS_REACT_ACT_ENVIRONMENT: true,
+    })
+    const container = dom.document.createElement('div')
+    dom.document.body.appendChild(container)
+    const root = createRoot(container as unknown as HTMLElement)
+    const previousPoint = usePointAsk.getState()
+    try {
+      await act(async () => {
+        usePointAsk.setState({
+          active: true,
+          latched: true,
+          cardFor: null,
+          bubble: {
+            targets: [],
+            anchor: [0, 2, 2],
+            hit: { point: [0, 2, 2], normal: [0, 0, 1] },
+            gesture: 'click',
+            capturedAt: '2026-12-07T12:00:00.000Z',
+            camera: {
+              projection: 'perspective',
+              position: [0, 2, 10],
+              target: [0, 2, 0],
+              fov: 50,
+              aspect: 4 / 3,
+            },
+            crop: { state: 'none' },
+            draft: '',
+            error: null,
+          },
+        })
+        root.render(
+          <TooltipProvider>
+            <HelperManager pointAsk={{ enrichedRegions: true, freeClick: true, noteComposer: true }} />
+          </TooltipProvider>,
+        )
+      })
+      expect(container.textContent).toContain('Send')
+      expect(container.textContent).not.toContain('Save comment')
+      expect(container.textContent).not.toContain('Ask Architect')
+
+      let offSave = () => {}
+      try {
+        await act(async () => {
+          offSave = registerPointAskSaveHandler(async () => ({ ok: true }))
+        })
+        expect(container.textContent).toContain('Ask Architect')
+        expect(container.textContent).toContain('Save comment')
+      } finally {
+        await act(async () => {
+          offSave()
+        })
+      }
+
+      expect(container.textContent).toContain('Send')
+      expect(container.textContent).not.toContain('Save comment')
+      expect(container.textContent).not.toContain('Ask Architect')
+    } finally {
+      await act(async () => {
+        root.unmount()
+      })
+      usePointAsk.setState(previousPoint, true)
+      for (const [key, desc] of prevDescriptors) {
+        if (desc) Object.defineProperty(globalThis, key, desc)
+        else Reflect.deleteProperty(globalThis, key)
+      }
+    }
   })
 })

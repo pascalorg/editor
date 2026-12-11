@@ -6,7 +6,9 @@ import {
   floorPlacedCollides,
   nodeRegistry,
   type TerrainVerb,
-  useScene, usePascalI18n,
+  useHasPointAskSaveHandler,
+  usePascalI18n,
+  useScene,
 } from '@pascal-app/core'
 import { useViewer } from '@pascal-app/viewer'
 import { useEffect, useMemo, useState, useSyncExternalStore } from 'react'
@@ -376,19 +378,19 @@ export function commentToolHints({
       return [
         {
           keys: ['Enter'],
-          label: /* i18n */ { id: 'editor.helpers.helperManager.saveComment', message: 'Save comment' },
+          label: /* i18n */ { id: 'editor.helpers.helperManager.askArchitect', message: 'Ask Architect' },
           subtitle: /* i18n */ {
-            id: 'editor.helpers.helperManager.pinWithoutAskingArchitect',
-            message: 'Pin without asking Architect',
+            id: 'editor.helpers.helperManager.startAnAiThreadHere',
+            message: 'Start an AI thread here',
           },
           pinned: true,
         },
         {
           keys: ['Cmd/Ctrl', 'Enter'],
-          label: /* i18n */ { id: 'editor.helpers.helperManager.askArchitect', message: 'Ask Architect' },
+          label: /* i18n */ { id: 'editor.helpers.helperManager.saveComment', message: 'Save comment' },
           subtitle: /* i18n */ {
-            id: 'editor.helpers.helperManager.startAnAiThreadHere',
-            message: 'Start an AI thread here',
+            id: 'editor.helpers.helperManager.pinWithoutAskingArchitect',
+            message: 'Pin without asking Architect',
           },
           pinned: true,
         },
@@ -589,6 +591,8 @@ export function HelperManager({
     })
   }, [modifiers.command, modifiers.shift, selectedNodes])
 
+  const hasPointAskSaveHandler = useHasPointAskSaveHandler()
+
   // Helpers are keyboard-driven hints (Esc, R, etc.) — irrelevant on touch.
   if (isMobile) return null
 
@@ -606,7 +610,7 @@ export function HelperManager({
           composing: pointAskComposing,
           enrichedRegions: pointAsk?.enrichedRegions === true,
           freeClick: pointAsk?.freeClick === true,
-          noteComposer: pointAsk?.noteComposer === true,
+          noteComposer: pointAsk?.noteComposer === true && hasPointAskSaveHandler,
         })}
         title={COMMENT_HUD_TITLE}
       />

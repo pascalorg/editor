@@ -26,6 +26,7 @@ import {
   setEditorThreeContext,
 } from '../../components/editor/three-context-bridge'
 import useEditor from '../../store/use-editor'
+import useInteractionScope from '../../store/use-interaction-scope'
 import { usePointAsk } from '../../store/use-point-ask'
 import { sceneLayout } from '../../store/view-layout'
 import {
@@ -35,7 +36,14 @@ import {
   stageRect,
   viewportRect,
 } from './projector'
-import { canPoint, changeMore, closeBubble, sendBubble, startPointAskSession } from './session'
+import {
+  canPoint,
+  changeMore,
+  closeBubble,
+  enterPointMode,
+  sendBubble,
+  startPointAskSession,
+} from './session'
 
 const building = BuildingNode.parse({ id: 'building_modes' })
 const level = LevelNode.parse({ id: 'level_modes', parentId: building.id })
@@ -347,6 +355,7 @@ afterEach(() => {
   useScene.setState(initialScene, true)
   useViewer.setState(initialViewer, true)
   useEditor.setState(initialEditor, true)
+  useInteractionScope.getState().end()
   usePointAsk.setState(initialPoint, true)
   for (const name of globalNames) {
     const desc = initialGlobals.get(name)
@@ -772,5 +781,208 @@ describe('point-ask Walkthrough mode', () => {
     } finally {
       sceneRegistry.nodes.delete(upperWall.id)
     }
+  })
+})
+
+describe('point-ask tool-mode exclusivity', () => {
+  test('arming Select (V) exits Comment mode, clears open bubble/cursor, and does not restore a suspended build tool', () => {
+    const camera = new PerspectiveCamera(60, 800 / 600, 0.1, 100)
+    camera.position.set(0, 1.5, 6)
+    camera.lookAt(0, 1.5, 0)
+    camera.updateMatrixWorld(true)
+    const canvas = makeCanvas({ left: 0, top: 0, width: 800, height: 600 })
+    setEditorThreeContext({ camera, raycaster: new Raycaster(), domElement: canvas })
+    setEditorFloorplanContext(null)
+
+    useEditor.getState().armToolMode({ mode: 'build', tool: 'wall' })
+    stopSession = startPointAskSession({ freeClick: true, enrichedRegions: false })
+
+    expect(enterPointMode(true)).toBe(true)
+    expect(usePointAsk.getState().active).toBe(true)
+    expect(useInteractionScope.getState().scope.kind).toBe('pointing')
+    expect(useEditor.getState().mode).toBe('select')
+    expect(canvas.style.cursor).not.toBe('')
+
+    dispatchPointer('pointerdown', canvas, 400, 300)
+    dispatchPointer('pointerup', canvas, 400, 300)
+    expect(usePointAsk.getState().bubble).not.toBeNull()
+
+    useEditor.getState().armToolMode({ mode: 'select' })
+    useEditor.getState().setFloorplanSelectionTool('click')
+
+    expect(usePointAsk.getState().active).toBe(false)
+    expect(usePointAsk.getState().bubble).toBeNull()
+    expect(useInteractionScope.getState().scope.kind).toBe('idle')
+    expect(useEditor.getState().mode).toBe('select')
+    expect(useEditor.getState().tool).toBeNull()
+    expect(useViewer.getState().hoverHighlightMode).toBe('default')
+    expect(canvas.style.cursor).toBe('')
+  })
+
+  test('arming Delete, Measurement, or Material Paint exits Comment mode without restoring a suspended tool', () => {
+    const camera = new PerspectiveCamera(60, 800 / 600, 0.1, 100)
+    camera.position.set(0, 1.5, 6)
+    camera.lookAt(0, 1.5, 0)
+    camera.updateMatrixWorld(true)
+    const canvas = makeCanvas({ left: 0, top: 0, width: 800, height: 600 })
+    setEditorThreeContext({ camera, raycaster: new Raycaster(), domElement: canvas })
+    setEditorFloorplanContext(null)
+
+    stopSession = startPointAskSession({ freeClick: true, enrichedRegions: false })
+
+    // 1. Delete (X)
+    useEditor.getState().armToolMode({ mode: 'build', tool: 'wall' })
+    expect(enterPointMode(true)).toBe(true)
+    useEditor.getState().armToolMode({ mode: 'delete' })
+    expect(usePointAsk.getState().active).toBe(false)
+    expect(useInteractionScope.getState().scope.kind).toBe('idle')
+    expect(useEditor.getState().mode).toBe('delete')
+    expect(useViewer.getState().hoverHighlightMode).toBe('delete')
+
+    // 2. Measurement (M)
+    useEditor.getState().armToolMode({ mode: 'build', tool: 'wall' })
+    expect(enterPointMode(true)).toBe(true)
+    useEditor.getState().armToolMode({ mode: 'build', tool: 'measurement' })
+    expect(usePointAsk.getState().active).toBe(false)
+    expect(useInteractionScope.getState().scope.kind).toBe('idle')
+    expect(useEditor.getState().mode).toBe('build')
+    expect(useEditor.getState().tool).toBe('measurement')
+    expect(useViewer.getState().hoverHighlightMode).toBe('default')
+
+    // 3. Material Paint (P)
+    useEditor.getState().armToolMode({ mode: 'build', tool: 'wall' })
+    expect(enterPointMode(true)).toBe(true)
+    useEditor.getState().armToolMode({ mode: 'material-paint' })
+    expect(usePointAsk.getState().active).toBe(false)
+    expect(useInteractionScope.getState().scope.kind).toBe('painting')
+    expect(useEditor.getState().mode).toBe('material-paint')
+    expect(useViewer.getState().hoverHighlightMode).toBe('default')
+  })
+
+  test('Escape and C toggle still restore the suspended tool when leaving Comment mode directly', () => {
+    const camera = new PerspectiveCamera(60, 800 / 600, 0.1, 100)
+    camera.position.set(0, 1.5, 6)
+    camera.lookAt(0, 1.5, 0)
+    camera.updateMatrixWorld(true)
+    const canvas = makeCanvas({ left: 0, top: 0, width: 800, height: 600 })
+    setEditorThreeContext({ camera, raycaster: new Raycaster(), domElement: canvas })
+    setEditorFloorplanContext(null)
+
+    stopSession = startPointAskSession({ freeClick: true, enrichedRegions: false })
+
+    useEditor.getState().armToolMode({ mode: 'build', tool: 'wall' })
+    expect(enterPointMode(true)).toBe(true)
+    dispatchKey('keydown', 'Escape')
+    expect(usePointAsk.getState().active).toBe(false)
+    expect(useEditor.getState().mode).toBe('build')
+    expect(useEditor.getState().tool).toBe('wall')
+
+    expect(enterPointMode(true)).toBe(true)
+    dispatchKey('keydown', 'c')
+    expect(usePointAsk.getState().active).toBe(false)
+    expect(useEditor.getState().mode).toBe('build')
+    expect(useEditor.getState().tool).toBe('wall')
+  })
+
+  test('preserves typed bubble draft across tool switches and clears it once sent', async () => {
+    const { context, childNode } = makeFloorplanFixture({
+      left: 0,
+      top: 0,
+      width: 800,
+      height: 600,
+    })
+    useEditor.setState({ viewLayouts: { ...initialEditor.viewLayouts, edit: sceneLayout('2d') } })
+    setEditorThreeContext(null)
+    setEditorFloorplanContext(context)
+
+    stopSession = startPointAskSession({ freeClick: true, enrichedRegions: false })
+    expect(enterPointMode(true)).toBe(true)
+
+    dispatchPointer('pointerdown', childNode, 400, 300)
+    dispatchPointer('pointerup', childNode, 400, 300)
+    expect(usePointAsk.getState().bubble?.targets.map((t) => t.id)).toEqual([zone.id])
+    usePointAsk.getState().patchBubble({ draft: 'Raise this wall to 3.2m' })
+
+    // Switching out to Select, then Delete, then Measurement must not discard the draft.
+    useEditor.getState().armToolMode({ mode: 'select' })
+    expect(usePointAsk.getState().active).toBe(false)
+    expect(usePointAsk.getState().drafts[zone.id]).toBe('Raise this wall to 3.2m')
+
+    useEditor.getState().armToolMode({ mode: 'delete' })
+    useEditor.getState().armToolMode({ mode: 'build', tool: 'measurement' })
+    expect(usePointAsk.getState().drafts[zone.id]).toBe('Raise this wall to 3.2m')
+
+    // Re-entering Comment mode and clicking the same target restores the saved draft.
+    expect(enterPointMode(true)).toBe(true)
+    dispatchPointer('pointerdown', childNode, 400, 300)
+    dispatchPointer('pointerup', childNode, 400, 300)
+    expect(usePointAsk.getState().bubble?.draft).toBe('Raise this wall to 3.2m')
+
+    // Sending clears the draft so reopening the same target later starts clean.
+    await sendBubble('Raise this wall to 3.2m', { x: 0, y: 0, width: 100, height: 40 })
+    expect(usePointAsk.getState().drafts[zone.id]).toBeUndefined()
+  })
+
+  test('Capture mode leaves Comment mode and restores the suspended build tool', () => {
+    const camera = new PerspectiveCamera(60, 800 / 600, 0.1, 100)
+    camera.position.set(0, 1.5, 6)
+    camera.lookAt(0, 1.5, 0)
+    camera.updateMatrixWorld(true)
+    const canvas = makeCanvas({ left: 0, top: 0, width: 800, height: 600 })
+    setEditorThreeContext({ camera, raycaster: new Raycaster(), domElement: canvas })
+    setEditorFloorplanContext(null)
+
+    stopSession = startPointAskSession({ freeClick: true, enrichedRegions: false })
+    useEditor.getState().armToolMode({ mode: 'build', tool: 'wall' })
+    expect(enterPointMode(true)).toBe(true)
+    expect(useEditor.getState().mode).toBe('select')
+
+    useEditor.setState({ isCaptureMode: true })
+    expect(usePointAsk.getState().active).toBe(false)
+    expect(useEditor.getState().mode).toBe('build')
+    expect(useEditor.getState().tool).toBe('wall')
+  })
+
+  test('free-click and empty-region drafts do not leak across unrelated locations', () => {
+    setEditorThreeContext(null)
+    useEditor.setState({
+      viewLayouts: { ...initialEditor.viewLayouts, edit: sceneLayout('2d') },
+    })
+    const { context, svgElement } = makeFloorplanFixture({
+      left: 0,
+      top: 0,
+      width: 800,
+      height: 600,
+    })
+    setEditorFloorplanContext(context)
+
+    stopSession = startPointAskSession({ freeClick: true, enrichedRegions: false })
+    expect(enterPointMode(true)).toBe(true)
+
+    // Free-click outside all elements at (700, 550), type a draft, leave Comment mode.
+    dispatchPointer('pointerdown', svgElement, 700, 550)
+    dispatchPointer('pointerup', svgElement, 700, 550)
+    expect(usePointAsk.getState().bubble?.targets).toEqual([])
+    usePointAsk.getState().patchBubble({ draft: 'Free click A draft' })
+    useEditor.getState().armToolMode({ mode: 'select' })
+    expect(usePointAsk.getState().active).toBe(false)
+
+    // Re-enter and free-click an unrelated location (650, 500) -> must start empty.
+    expect(enterPointMode(true)).toBe(true)
+    dispatchPointer('pointerdown', svgElement, 650, 500)
+    dispatchPointer('pointerup', svgElement, 650, 500)
+    expect(usePointAsk.getState().bubble?.targets).toEqual([])
+    expect(usePointAsk.getState().bubble?.draft).toBe('')
+
+    // Drag an empty region outside elements -> must not collide with free-clicks either.
+    usePointAsk.getState().patchBubble({ draft: 'Free click B draft' })
+    useEditor.getState().armToolMode({ mode: 'select' })
+    expect(enterPointMode(true)).toBe(true)
+    dispatchPointer('pointerdown', svgElement, 640, 480)
+    dispatchPointer('pointermove', svgElement, 740, 560)
+    dispatchPointer('pointerup', svgElement, 740, 560)
+    expect(usePointAsk.getState().bubble?.gesture).toBe('region')
+    expect(usePointAsk.getState().bubble?.area?.ids).toEqual([])
+    expect(usePointAsk.getState().bubble?.draft).toBe('')
   })
 })

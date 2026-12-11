@@ -14,12 +14,13 @@ import { type Camera, type Material, Matrix4, type Mesh, type Object3D, Vector3 
 import { getMaterialTextureVersion } from '../../lib/materials'
 import { hasMaterialsForGroups } from '../../lib/pointer-events'
 import useViewer, { type WallMode } from '../../store/use-viewer'
-import { getWallFinishRefs } from './wall-finish-data'
+import { getWallFinishData, getWallFinishPaletteKey, getWallFinishRefs } from './wall-finish-data'
 import { resolveWallMaterialVariant, type WallMaterialVariant } from './wall-material-variant'
 import {
   getHoverHighlightMaterials,
   getMaterialsForWall,
   getSelectionHighlightMaterials,
+  normalizeWallMaterialsForUnderpinning,
   type WallMaterials,
   type WallMaterialsResolver,
 } from './wall-materials'
@@ -76,7 +77,7 @@ type CachedWall = {
 }
 
 function wallPaletteKey(mesh: Mesh): string {
-  return getWallFinishRefs(mesh.geometry).join('|')
+  return getWallFinishPaletteKey(mesh.geometry)
 }
 
 // About 0.06 degrees: retain the previous side at edge-on poses without
@@ -402,16 +403,22 @@ export class WallCutoutCache {
     // Painted parts stay readable while their wall is selected for editing.
     const selectionHighlighted =
       !deleted && this.selected.has(node.id) && !(node.faceRegions?.length ?? 0)
-    const finishRefs = getWallFinishRefs(wall.mesh.geometry)
-    wall.paletteKey = finishRefs.join('|')
-    const materials = this.materialResolver(
-      node,
-      viewer.shading,
-      viewer.textures,
-      viewer.colorPreset,
-      viewer.sceneTheme,
-      scene.materials,
-      finishRefs,
+    const finishData = getWallFinishData(wall.mesh.geometry)
+    const finishRefs = finishData?.refs ?? getWallFinishRefs(wall.mesh.geometry)
+    wall.paletteKey = getWallFinishPaletteKey(wall.mesh.geometry)
+    const materials = normalizeWallMaterialsForUnderpinning(
+      this.materialResolver(
+        node,
+        viewer.shading,
+        viewer.textures,
+        viewer.colorPreset,
+        viewer.sceneTheme,
+        scene.materials,
+        finishRefs,
+        finishData?.underpinning,
+      ),
+      finishRefs.length,
+      finishData?.underpinning,
     )
     const variant = (hidden: boolean): Variant => {
       const key = resolveWallMaterialVariant({

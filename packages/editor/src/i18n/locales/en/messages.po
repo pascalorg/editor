@@ -1265,6 +1265,14 @@ msgid "editor.buildPanel.advanced"
 msgstr "Advanced"
 
 #: packages/editor/src/components/ui/build-panel/build-panel.tsx
+msgid "editor.buildPanel.placement.placingOn"
+msgstr "Placing on"
+
+#: packages/editor/src/components/ui/build-panel/build-panel.tsx
+msgid "editor.buildPanel.placement.siteGround"
+msgstr "Ground"
+
+#: packages/editor/src/components/ui/build-panel/build-panel.tsx
 msgid "editor.buildPanel.rooms.hint"
 msgstr "walls · floor · ceiling"
 

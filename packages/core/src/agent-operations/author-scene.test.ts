@@ -1522,6 +1522,38 @@ describe('author_scene', () => {
     }
   })
 
+  test('reports an authored house slab at the same top as the derived room floor', () => {
+    const payload = authorScenePayload.parse({
+      levels: [
+        {
+          ...bedroom.levels[0],
+          items: [],
+          lights: [],
+          slabs: [
+            {
+              name: 'House slab',
+              top: 0.05,
+              polygon: [
+                [-2, -2.5],
+                [2, -2.5],
+                [2, 2.5],
+                [-2, 2.5],
+              ],
+            },
+          ],
+        },
+      ],
+    })
+    const outcome = run(payload, {})
+    expect(outcome.result.warnings).toContainEqual(
+      expect.objectContaining({
+        id: 'slab/0/0',
+        code: 'slab_floor_overlap',
+        message: expect.stringContaining('set_room_floor_construction'),
+      }),
+    )
+  })
+
   test('warns about thin and many slabs and many regions, refuses a slab that would cap a wall', () => {
     const slab = (top: number, thickness: number, polygon: number[][], name: string) => ({
       name,

@@ -10,6 +10,7 @@ import {
 } from '@pascal-app/core'
 import {
   BuildPanelAdvancedSection,
+  BuildPanelPlacementSection,
   BuildPanelRoomsSection,
   BuildPanelSection,
   BuildToolGrid,
@@ -257,6 +258,7 @@ export function BuildTab() {
             </button>
           ) : (
             <div className="flex flex-col gap-3 [&>section+section]:border-border/60 [&>section+section]:border-t [&>section+section]:pt-3">
+              <BuildPanelPlacementSection />
               <BuildPanelRoomsSection
                 activeVariant={mode === 'build' && activeTool === 'wall' ? wallVariant : null}
                 onHover={() => triggerSFX('sfx:menu-hover')}

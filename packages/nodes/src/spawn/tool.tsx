@@ -27,6 +27,7 @@ import {
   getLevelLocalSnappedPosition,
   resolveAlignedFloorPlacement,
 } from '../shared/floor-placement'
+import { liftToLevelPreview } from '../shared/level-preview-offset'
 import { SpawnPreview } from './renderer'
 
 const ROTATION_STEP = Math.PI / 4
@@ -94,7 +95,8 @@ const SpawnTool = () => {
         rotation: rotationRef.current,
         levelId: activeLevelId,
       })
-      cursorRef.current?.position.set(...visualPosition)
+      // Tools draw in the building frame: lift the level-local ghost onto its floor.
+      cursorRef.current?.position.set(...liftToLevelPreview(visualPosition, activeLevelId))
       lastCursorRef.current = position
       usePlacementPreview.getState().set({
         ...previewNode,
