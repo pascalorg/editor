@@ -55,6 +55,7 @@ export function resolvePlacementGridSurface(
   nodes: Readonly<Record<string, AnyNode>>,
   poses?: ReturnType<typeof worldPoses>,
   contactSurface?: PlacementGridContactSurface,
+  fallbackPoint?: [number, number, number],
 ): PlacementGridSurface | null {
   const get = (id: string) => nodes[id]
   const resolvedPoses =
@@ -118,6 +119,7 @@ export function resolvePlacementGridSurface(
     }
   }
 
+  if (fallbackPoint) return { point: fallbackPoint, normal: [0, 1, 0] }
   const nodePose = !node.parentId || nodes[node.parentId] ? resolvedPoses.pose(node.id) : null
   if (!nodePose) return null
   return { point: nodePose.position, normal: [0, 1, 0] }
@@ -129,12 +131,13 @@ export function syncPlacementGridSurface(
   nodes: Readonly<Record<string, AnyNode>>,
   poses?: ReturnType<typeof worldPoses>,
   contactSurface?: PlacementGridContactSurface,
+  fallbackPoint?: [number, number, number],
 ): void {
   if (!node) {
     clearPlacementSurface()
     return
   }
-  const surface = resolvePlacementGridSurface(node, nodes, poses, contactSurface)
+  const surface = resolvePlacementGridSurface(node, nodes, poses, contactSurface, fallbackPoint)
   if (!surface) {
     clearPlacementSurface()
     return

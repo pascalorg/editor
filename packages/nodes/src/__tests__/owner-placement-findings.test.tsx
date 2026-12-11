@@ -1,4 +1,4 @@
-import { expect, test } from 'bun:test'
+import { expect, jest, test } from 'bun:test'
 import {
   type AnyNode,
   type AnyNodeId,
@@ -8,14 +8,18 @@ import {
   ItemNode,
   LevelNode,
   nodeRegistry,
+  RockNode,
   SiteNode,
+  SlabNode,
   sceneRegistry,
   useScene,
   WallNode,
   worldPoses,
 } from '@pascal-app/core'
+import { transformPoint } from '@pascal-app/core/procedural-items'
 import {
   FloorplanNodePreview,
+  getPlacementSurface,
   PlacementFamilyTool,
   useEditor,
   useInteractionScope,
@@ -24,9 +28,12 @@ import {
 import { NodeRenderer, useViewer } from '@pascal-app/viewer'
 import { events, type RootStore, useThree } from '@react-three/fiber'
 import { act, type create } from '@react-three/test-renderer'
+import { Window } from 'happy-dom'
 import type { ReactNode } from 'react'
+import { createRoot } from 'react-dom/client'
 import { renderToStaticMarkup } from 'react-dom/server'
 import {
+  Box3,
   BoxGeometry,
   Group,
   Mesh,
@@ -36,8 +43,13 @@ import {
   Vector3,
 } from 'three'
 import { PlacementReason3DLayer } from '../../../editor/src/components/editor/placement-reason-3d-layer'
+import { FloorplanPlacementPreviewLayer } from '../../../editor/src/components/editor-2d/renderers/floorplan-placement-preview-layer'
+import { SurfacePlacementFamilyTool } from '../../../editor/src/components/tools/families/placement-family-tool'
 import { useGridEvents } from '../../../editor/src/hooks/use-grid-events'
-import { createPlacementFamilyGesture } from '../../../editor/src/lib/placement-family'
+import {
+  createPlacementFamilyGesture,
+  placeOnSurface,
+} from '../../../editor/src/lib/placement-family'
 import { ItemGLTFLoader } from '../item/model-loader'
 import {
   installMountedScene,
@@ -536,12 +548,21 @@ for (const { kind, reason } of cases)
       // The ghost follows the cursor instead of waiting where the node was made.
       const ghost = worldTransform(previewMesh(renderer).parent!).position
       expect(Math.hypot(ghost.x - cursor[0], ghost.z - cursor[2])).toBeLessThan(0.1)
+      const draft = preview.node as AnyNode & { height?: number; position: number[] }
+      const expectedHeight =
+        kind === 'door' ? draft.height! / 2 : kind === 'window' ? 0.5 + draft.height! / 2 : 0
+      expect(ghost.y).toBeCloseTo(cursor[1] + expectedHeight, 6)
+      expect(draft.position[1]).toBeCloseTo(cursor[1] + expectedHeight, 6)
       // 3D says why beside the cursor; the plan layer draws the same reason and anchor.
       expect(shownReason()).toContain(reason)
       if (view === '2d') {
         const plan = renderToStaticMarkup(
           <svg>
-            <FloorplanNodePreview node={preview.node!} parentNode={preview.parentNode} />
+            <FloorplanNodePreview
+              node={preview.node!}
+              parentNode={preview.parentNode}
+              refused={!preview.valid}
+            />
           </svg>,
         )
         // Check the visible plan glyph, not the hidden 3D preview.
@@ -569,3 +590,218 @@ for (const { kind, reason } of cases)
       expect(useScene.document.byKind(kind)).toHaveLength(0)
       await renderer.unmount()
     })
+
+for (const kind of ['door', 'window', 'item', 'fence-gate', 'fence-opening'] as const)
+  for (const view of ['3d', '2d'] as const)
+    test(`refused ${kind} rests above an elevated surface (${view}) without writing the scene`, async () => {
+      const slab = SlabNode.parse({
+        parentId: level.id,
+        elevation: 0.6,
+        polygon: [
+          [-4, 2],
+          [0, 2],
+          [0, 6],
+          [-4, 6],
+        ],
+      })
+      seed([slab], kind)
+      if (kind === 'item') useEditor.setState({ selectedItem: pictureAsset as never })
+      const renderer = await mount(<Scene />)
+      await settle(renderer)
+      const saved = useScene.getState().nodes
+      const cursor: [number, number, number] = [-2, 0.6, 4]
+      if (view === '3d') await pointer([-2, 6, 9], cursor)(new Vector3(...cursor))
+      else await inPlan(() => act(async () => emitter.emit('grid:move', planEvent(cursor))))
+      await settle(renderer)
+      const preview = usePlacementPreview.getState()
+      expect(preview.valid).toBe(false)
+      const mesh = previewMesh(renderer)
+      mesh.updateWorldMatrix(true, true)
+      const bounds = new Box3().setFromObject(mesh)
+      expect(bounds.isEmpty()).toBe(false)
+      if (kind === 'window') {
+        // The casing extends slightly below the opening's half-metre sill.
+        const draft = preview.node as AnyNode & { position: number[]; height: number }
+        expect(draft.position[1]! - draft.height / 2).toBeCloseTo(cursor[1] + 0.5, 6)
+        expect(bounds.min.y).toBeGreaterThan(cursor[1] + 0.4)
+      } else expect(bounds.min.y).toBeCloseTo(cursor[1], 2)
+      const origin = worldTransform(mesh.parent!).position
+      expect(origin.x).toBeCloseTo(cursor[0], 1)
+      expect(origin.z).toBeCloseTo(cursor[2], 1)
+      expect(preview.reasonAt?.[1]).toBeCloseTo(cursor[1], 6)
+      expect(getPlacementSurface()?.point.y).toBeCloseTo(cursor[1], 6)
+      expect(useScene.getState().nodes).toBe(saved)
+      if (view === '2d') {
+        const plan = renderToStaticMarkup(
+          <svg>
+            <FloorplanNodePreview
+              node={preview.node!}
+              parentNode={preview.parentNode}
+              refused={!preview.valid}
+            />
+          </svg>,
+        )
+        expect(plan).toMatch(/<(?:path|polygon|rect|line)\b/)
+      }
+      await renderer.unmount()
+    })
+
+for (const refusal of ['unsupported face', '2d other surface', 'parent chain'] as const)
+  test(`refused rock preserves its Site footprint at the cursor: ${refusal}`, () => {
+    const offsetBuilding = BuildingNode.parse({
+      ...building,
+      position: [10, 2, -8],
+      rotation: [0, Math.PI / 2, 0],
+    })
+    const upperLevel = LevelNode.parse({ ...level, baseElevation: 3, level: 1 })
+    const rock = RockNode.parse({
+      parentId: site.id,
+      polygon: [
+        [12, 6],
+        [14, 6],
+        [14, 8],
+        [12, 8],
+      ],
+    })
+    seed([offsetBuilding, upperLevel, rock], 'rock')
+    const nodes = useScene.getState().nodes
+    const draft =
+      refusal === '2d other surface'
+        ? { ...rock, surfaceBinding: { target: wall.id, feature: 'a', u: 1, v: 1 } }
+        : rock
+    const proposal = placeOnSurface(
+      draft,
+      nodeRegistry.get('rock')!.placement!,
+      {
+        point: [13, 0, 7],
+        parentId: refusal === 'parent chain' ? null : level.id,
+        unsupported: refusal === 'unsupported face',
+        view: refusal === '2d other surface' ? '2d' : '3d',
+        gridStep: 0,
+      },
+      nodes,
+    )
+    expect(proposal.valid).toBe(false)
+    expect(proposal.reason).toBe(
+      refusal === '2d other surface'
+        ? 'Switch to 3D to move this onto another surface.'
+        : 'This can’t be placed on this surface.',
+    )
+    expect(proposal.node.parentId).toBe(site.id)
+    expect('position' in proposal.node).toBe(false)
+    expect((proposal.node as RockNode).polygon).toEqual(rock.polygon)
+    const pose = worldPoses({ ...nodes, [rock.id]: proposal.node }, { explicitParents: true }).pose(
+      rock.id,
+    )!
+    expect(transformPoint(pose, [13, 0, 7])).toEqual([13, 0, 7])
+    expect(useScene.getState().nodes).toBe(nodes)
+  })
+
+test('refused rock ghost keeps its Site geometry through an offset detached level', async () => {
+  const offsetBuilding = BuildingNode.parse({
+    ...building,
+    parentId: null,
+    position: [10, 2, -8],
+    rotation: [0, Math.PI / 2, 0],
+  })
+  const upperLevel = LevelNode.parse({ ...level, baseElevation: 3, level: 1 })
+  const rock = RockNode.parse({
+    parentId: site.id,
+    polygon: [
+      [12, 6],
+      [14, 6],
+      [14, 8],
+      [12, 8],
+    ],
+  })
+  seed([offsetBuilding, upperLevel, rock], 'rock')
+  const nodes = useScene.getState().nodes
+  const renderer = await mount(
+    <group position={offsetBuilding.position} rotation={offsetBuilding.rotation}>
+      <SurfacePlacementFamilyTool source={rock} />
+    </group>,
+  )
+  try {
+    await act(async () =>
+      emitter.emit('grid:move', {
+        position: [13, 0, 7],
+        localPosition: [13, 0, 7],
+        nativeEvent: { altKey: false },
+      } as never),
+    )
+    await settle(renderer)
+    const preview = usePlacementPreview.getState()
+    expect(preview.valid).toBe(false)
+    expect(preview.node?.parentId).toBe(site.id)
+    expect('position' in preview.node!).toBe(false)
+    expect((preview.node as RockNode).polygon).toEqual(rock.polygon)
+    const ghost = previewMesh(renderer).parent!
+    ghost.updateWorldMatrix(true, false)
+    const center = new Vector3(13, 0, 7).applyMatrix4(ghost.matrixWorld)
+    expect(center.x).toBeCloseTo(13, 6)
+    expect(center.y).toBeCloseTo(0, 6)
+    expect(center.z).toBeCloseTo(7, 6)
+    expect(useScene.getState().nodes).toBe(nodes)
+  } finally {
+    await renderer.unmount()
+  }
+})
+
+test('hostless gate fallback follows yaw and is shown only for refused plan previews', async () => {
+  seed([], 'fence-gate')
+  jest.useRealTimers()
+  const dom = new Window()
+  const globals = [
+    'window',
+    'document',
+    'HTMLElement',
+    'navigator',
+    'IS_REACT_ACT_ENVIRONMENT',
+  ] as const
+  const saved = globals.map((key) => Object.getOwnPropertyDescriptor(globalThis, key))
+  for (const key of globals)
+    Object.defineProperty(globalThis, key, {
+      configurable: true,
+      writable: true,
+      value: key === 'window' ? dom : key === 'IS_REACT_ACT_ENVIRONMENT' ? true : dom[key],
+    })
+  const container = document.createElement('div')
+  const root = createRoot(container)
+  const definition = nodeRegistry.get('fence-gate')!
+  const gate = definition.schema.parse({ ...definition.defaults(), parentId: level.id }) as AnyNode
+  try {
+    await act(async () =>
+      root.render(
+        <svg>
+          <FloorplanPlacementPreviewLayer />
+        </svg>,
+      ),
+    )
+    for (const yaw of [0, Math.PI / 4, -Math.PI / 2]) {
+      const draft = { ...gate, position: [3, 0, 5], rotation: [0, yaw, 0] } as AnyNode
+      await act(async () => {
+        usePlacementPreview.getState().set(draft)
+        usePlacementPreview.getState().setValidity(false)
+      })
+      const rect = container.querySelector('rect')!
+      expect(rect).not.toBeNull()
+      expect(rect.getAttribute('width')).toBe('1.1')
+      expect(rect.parentElement!.getAttribute('transform')).toBe(
+        `translate(3 5) rotate(${(-yaw * 180) / Math.PI})`,
+      )
+      await act(async () => usePlacementPreview.getState().setValidity(true))
+      expect(container.querySelector('rect')).toBeNull()
+      // A stateless host preview also preserves a builder's intentional null result.
+      expect(renderToStaticMarkup(<FloorplanNodePreview node={draft} />)).toBe('')
+    }
+  } finally {
+    await act(async () => root.unmount())
+    globals.forEach((key, index) => {
+      const descriptor = saved[index]
+      if (descriptor) Object.defineProperty(globalThis, key, descriptor)
+      else Reflect.deleteProperty(globalThis, key)
+    })
+    await dom.happyDOM.close()
+    jest.useFakeTimers()
+  }
+})

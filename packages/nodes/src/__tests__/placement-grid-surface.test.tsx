@@ -1606,3 +1606,121 @@ test('unsupported-surface ghosts show each gesture turn and recover the exact or
     expect((proposal.node as ItemNode).rotation[1]).toBe(expected!)
   }
 })
+
+for (const attachTo of ['wall', 'wall-side', undefined] as const)
+  for (const moving of attachTo ? [false, true] : [true])
+    for (const order of ['mesh-first', 'canvas-first'] as const)
+      test(`wall lattice ${attachTo ?? 'binding only'} ${moving ? 'move' : 'place'} ${order} follows both cursor coordinates`, async () => {
+        const host = WallNode.parse({ ...wall, start: [2.13, 1.17], end: [6.93, 4.77] })
+        const asset = { ...wallCabinetAsset, attachTo }
+        const existing = ItemNode.parse({
+          parentId: host.id,
+          asset,
+          surfaceBinding: {
+            target: host.id,
+            feature: 'a',
+            u: 1,
+            v: 0.5,
+            offset: 0,
+            pose: 'normal',
+          },
+          position: [1, 0.5, 0.1],
+        })
+        seed(moving ? [existing] : [], moving ? null : 'item', [host, slab])
+        if (moving) useEditor.getState().setMovingNode(existing)
+        else useEditor.setState({ selectedItem: asset as never })
+        const renderer = await mount(
+          <>
+            <Scene levelEvents />
+            <Grid cellSize={0.5} />
+          </>,
+        )
+        await settle(renderer)
+        const saved = useScene.getState().nodes
+        const { point: center, normal } = wallFacePoint(host, 3, 1.5)
+        const send = pointer(
+          center.clone().addScaledVector(normal, 5).toArray(),
+          center.toArray(),
+          order,
+        )
+        for (const [u, v] of [
+          [2.26, 0.73],
+          [3.24, 1.77],
+          [3.76, 1.24],
+        ]) {
+          const { point } = wallFacePoint(host, u!, v!)
+          await send(point)
+          await settle(renderer)
+          const draft = usePlacementPreview.getState().node as ItemNode
+          expect(usePlacementPreview.getState().valid).toBe(true)
+          expect(draft.surfaceBinding).toMatchObject({
+            target: host.id,
+            u: Math.round(u! / 0.5) * 0.5,
+            v: Math.round(v! / 0.5) * 0.5,
+          })
+          const grid = getPlacementSurface()!
+          const at = wallFacePoint(host, draft.surfaceBinding!.u, draft.surfaceBinding!.v).point
+          const delta = at.sub(grid.anchor!)
+          for (const axis of [grid.tangentU!, grid.tangentV!]) {
+            const cells = delta.dot(axis) / 0.5
+            expect(cells).toBeCloseTo(Math.round(cells), 6)
+          }
+          await renderer.advanceFrames(1, 0.016)
+          const gridMesh = renderer.scene.findAll(
+            (entry) => entry.instance?.name === EDITOR_GRID_INPUT_NAME,
+          )[0]!.instance as Object3D
+          const onGrid = wallFacePoint(host, draft.surfaceBinding!.u, draft.surfaceBinding!.v)
+            .point.sub(gridMesh.position)
+            .applyQuaternion(gridMesh.quaternion.clone().invert())
+          expect(onGrid.z).toBeCloseTo(0, 6)
+          for (const coordinate of [onGrid.x, onGrid.y])
+            expect(coordinate / 0.5).toBeCloseTo(Math.round(coordinate / 0.5), 6)
+          expect(useScene.getState().nodes).toBe(saved)
+        }
+        const last = wallFacePoint(host, 3.76, 1.24).point
+        await send(last, true)
+        await settle(renderer)
+        const placed = useScene.document.byKind('item')[0] as ItemNode
+        expect(placed.surfaceBinding).toMatchObject({ u: 4, v: 1 })
+        expect(placed.position[1]).toBeCloseTo(1, 6)
+        await renderer.unmount()
+      })
+
+for (const attachTo of ['wall-side', undefined] as const)
+  test(`wall lattice 2d retains the mounted height (${attachTo ?? 'binding only'})`, async () => {
+    const existing = ItemNode.parse({
+      parentId: wall.id,
+      asset: { ...wallCabinetAsset, attachTo },
+      surfaceBinding: { target: wall.id, feature: 'a', u: 1, v: 1.5, offset: 0, pose: 'normal' },
+      position: [1, 1.5, 0.1],
+    })
+    seed([existing], null)
+    useEditor.getState().setMovingNode(existing)
+    const renderer = await mount(<Scene />)
+    await settle(renderer)
+    const savedElement = Object.getOwnPropertyDescriptor(globalThis, 'Element')
+    class PlanTarget {
+      closest() {
+        return this
+      }
+    }
+    Object.defineProperty(globalThis, 'Element', { configurable: true, value: PlanTarget })
+    try {
+      const point = wallFacePoint(wall, 2.26, 0).point.toArray()
+      await act(async () =>
+        emitter.emit('grid:move', {
+          position: point,
+          localPosition: point,
+          nativeEvent: { target: new PlanTarget() },
+        } as never),
+      )
+      await settle(renderer)
+      const draft = usePlacementPreview.getState().node as ItemNode
+      expect(draft.surfaceBinding).toMatchObject({ target: wall.id, u: 2.5, v: 1.5 })
+      expect(draft.position[1]).toBeCloseTo(1.5, 6)
+    } finally {
+      if (savedElement) Object.defineProperty(globalThis, 'Element', savedElement)
+      else Reflect.deleteProperty(globalThis, 'Element')
+      await renderer.unmount()
+    }
+  })

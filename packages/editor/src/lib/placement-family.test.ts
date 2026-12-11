@@ -504,3 +504,21 @@ for (const view of ['2d', '3d'] as const)
       expect(position[0]).toBeCloseTo(magnetic ? 2.53 : 2.5)
       expect(position[2]).toBe(0)
     })
+
+for (const view of ['2d', '3d'] as const)
+  test(`a bottom-anchored opening uses its half-height for a refused cursor preview (${view})`, () => {
+    const node = WindowNode.parse({ height: 2.4, position: [0, 3.7, 0] })
+    const proposal = placeHostedOpening(
+      node,
+      { ...opening, options: { hosts: ['wall'], vertical: 'bottom' } },
+      {
+        point: [2, 0.6, 4],
+        parentId: null,
+        gridStep: 0.5,
+        view,
+      },
+      {},
+    )
+    expect(proposal.valid).toBe(false)
+    expect((proposal.node as WindowNode).position[1]).toBeCloseTo(1.8, 6)
+  })

@@ -137,6 +137,7 @@ function refusedAtCursor(
   input: PlacementInput,
   nodes: Readonly<Record<string, AnyNode>>,
   reason: string,
+  elevation = 0,
 ): PlacementProposal {
   if (!('position' in node) || !Array.isArray(node.position)) return { node, valid: false, reason }
   const poses = worldPoses(nodes, { explicitParents: true })
@@ -146,21 +147,32 @@ function refusedAtCursor(
   const position = from
     ? relativeSurfaceFrame(frame(world), to ?? frame([0, 0, 0])).position
     : input.point
-  const next = { ...node, parentId: input.parentId, position } as AnyNode & {
+  const next = {
+    ...node,
+    parentId: input.parentId,
+    position: [position[0], position[1] + elevation, position[2]],
+  } as AnyNode & {
     surfaceBinding?: SurfaceBinding
   }
   delete next.surfaceBinding
   turnRotation(next, input.turn ?? 0)
   if (isElementNode(next)) delete next.hostedBy
-  return { node: next, valid: false, reason }
+  return { node: next, valid: false, reason, placementPoint: position }
 }
 
 /** A floor-standing node on a multi-surface kind (e.g. a catalog floor item) snaps against walls on the floor. */
 export function isFloorStandingSurfacePlacement(
   node: AnyNode,
   definition: PlacementDefinition,
+  nodes: Readonly<Record<string, AnyNode>>,
 ): boolean {
   if (definition.family !== 'place-on-surface') return false
+  const binding = 'surfaceBinding' in node ? node.surfaceBinding : undefined
+  if (
+    binding &&
+    placementSurface(nodes[binding.target], binding.feature, (id) => nodes[id]) === 'wall'
+  )
+    return false
   const floorPlaced = nodeRegistry.get(node.type)?.capabilities.floorPlaced
   return (
     Boolean(floorPlaced && (!floorPlaced.applies || floorPlaced.applies(node))) &&
@@ -178,7 +190,7 @@ export function placeOnSurface(
 ): PlacementProposal {
   if (definition.family !== 'place-on-surface') throw new Error('Wrong placement family')
   if (input.unsupported) return refusedAtCursor(node, input, nodes, placementMessages.surface())
-  const standsOnFloor = isFloorStandingSurfacePlacement(node, definition)
+  const standsOnFloor = isFloorStandingSurfacePlacement(node, definition, nodes)
   const requiredSurface = definition.surface?.(node)
   if (
     requiredSurface &&
@@ -864,12 +876,24 @@ export function placeHostedOpening(
   }
   if (!definition.options.hosts.includes('wall') || !host || !openingHostFeatures(host).length)
     return refusedAtCursor(
-      node,
+      // Host-chart openings need a transient pose for their hostless fallback geometry.
+      'position' in node
+        ? node
+        : ({ ...node, position: [0, 0, 0] } as AnyNode & { position: [number, number, number] }),
       input,
       nodes,
       definition.options.hosts.includes('wall')
         ? placementMessages.wall()
-        : placementMessages.roof(),
+        : definition.options.hosts.includes('roof')
+          ? placementMessages.roof()
+          : placementMessages.surface(),
+      'position' in node && Array.isArray(node.position)
+        ? definition.options.vertical === 'bottom'
+          ? 'height' in node && typeof node.height === 'number'
+            ? node.height / 2
+            : 0
+          : node.position[1]
+        : 0,
     )
   const step = input.alt ? 0 : input.gridStep
   const originalOffset = 'position' in node ? node.position[2] : 0

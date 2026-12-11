@@ -329,9 +329,26 @@ export function SurfacePlacementFamilyTool({ source }: { source?: AnyNode } = {}
         const overlay = editRecord(nodes)
         overlay[next.node.id] = next.node
         const poses = worldPoses(overlay, { explicitParents: true })
-        const pose = poses.pose(next.node.id)
+        let pose = poses.pose(next.node.id)
+        // Cursor refusals already include the pointed surface height; do not add
+        // an authored node's implicit floor support to that height a second time.
+        if (!next.valid && next.placementPoint && pose && 'position' in next.node)
+          pose = {
+            ...pose,
+            position: transformPoint(
+              next.node.parentId ? (poses.pose(next.node.parentId) ?? identity) : identity,
+              next.node.position,
+            ),
+          }
         // A refused ghost sits at the cursor; its reason is drawn beside it in plan and 3D.
-        if (!next.valid && pose) reasonAt = pointIn(pose.position, poses.pose(levelId!))
+        const landing =
+          !next.valid && next.placementPoint
+            ? transformPoint(
+                next.node.parentId ? (poses.pose(next.node.parentId) ?? identity) : identity,
+                next.placementPoint,
+              )
+            : undefined
+        if (!next.valid && pose) reasonAt = pointIn(landing ?? pose.position, poses.pose(levelId!))
         const buildingId = useViewer.getState().selection.buildingId
         const building = buildingId ? (poses.pose(buildingId) ?? identity) : identity
         const at = relativeSurfaceFrame(pose ?? identity, building)
@@ -360,7 +377,7 @@ export function SurfacePlacementFamilyTool({ source }: { source?: AnyNode } = {}
             [landing[0], landing[2]],
             eventGround ?? resolveSiteGround(siteId, nodes),
           )
-        } else syncPlacementGridSurface(next.node, nodes, poses, next.contactSurface)
+        } else syncPlacementGridSurface(next.node, nodes, poses, next.contactSurface, landing)
         const rigid = !!moving && next.valid && placementUsesRigidPreview(next.node, moving, family)
         const shape = previewShape(next.node)
         if (shown?.shape !== shape || shown.valid !== next.valid || shown.rigid !== rigid) {
@@ -529,7 +546,7 @@ export function SurfacePlacementFamilyTool({ source }: { source?: AnyNode } = {}
         view: plan ? '2d' : '3d',
       }
       const binding = 'surfaceBinding' in node ? node.surfaceBinding : undefined
-      const standsOnFloor = isFloorStandingSurfacePlacement(node, family)
+      const standsOnFloor = isFloorStandingSurfacePlacement(node, family, nodes)
       const currentSurface =
         moving && plan && (binding || node.parentId)
           ? placementSurface(binding ? nodes[binding.target] : nodes[node.parentId!])
@@ -836,7 +853,7 @@ export function SurfacePlacementFamilyTool({ source }: { source?: AnyNode } = {}
       if (
         family.family === 'place-on-surface' &&
         (!family.options.surfaces.includes(placementSurface(host)) ||
-          (isFloorStandingSurfacePlacement(node, family) &&
+          (isFloorStandingSurfacePlacement(node, family, nodes) &&
             (placementSurface(host) === 'ceiling' || placementSurface(host) === 'roof')) ||
           (placementSurface(host) === 'item' &&
             (!canHostOnTop(host) || !canHostSurfaceChild(host, node.type, node.id))))

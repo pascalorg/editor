@@ -27,6 +27,7 @@ export interface FloorplanNodePreviewProps {
   highlighted?: boolean
   hovered?: boolean
   moving?: boolean
+  refused?: boolean
 }
 
 /**
@@ -44,6 +45,7 @@ export const FloorplanNodePreview = memo(function FloorplanNodePreview({
   highlighted = false,
   hovered = false,
   moving = false,
+  refused = false,
 }: FloorplanNodePreviewProps) {
   const nodes = useScene((state) => state.nodes)
   const unit = useViewer((state) => state.unit)
@@ -99,7 +101,26 @@ export const FloorplanNodePreview = memo(function FloorplanNodePreview({
         : undefined,
     }
 
-    return (builder as (n: AnyNode, c: GeometryContext) => FloorplanGeometry | null)(node, ctx)
+    const built = (builder as (n: AnyNode, c: GeometryContext) => FloorplanGeometry | null)(
+      node,
+      ctx,
+    )
+    if (
+      !built &&
+      refused &&
+      definition.placement?.family === 'hosted-opening' &&
+      'position' in node
+    ) {
+      const width = 'width' in node && typeof node.width === 'number' ? node.width : 1
+      const yaw =
+        'rotation' in node ? (Array.isArray(node.rotation) ? node.rotation[1] : node.rotation) : 0
+      return {
+        kind: 'group',
+        transform: { translate: [node.position[0], node.position[2]], rotate: -yaw },
+        children: [{ kind: 'rect', x: -width / 2, y: -0.05, width, height: 0.1, fill: '#ef4444' }],
+      } satisfies FloorplanGeometry
+    }
+    return built
   }, [
     highlighted,
     hovered,
@@ -108,6 +129,7 @@ export const FloorplanNodePreview = memo(function FloorplanNodePreview({
     nodes,
     parentNode,
     previewContextNodes,
+    refused,
     renderContext,
     selected,
     unit,
@@ -159,7 +181,12 @@ export const FloorplanPlacementPreviewLayer = memo(function FloorplanPlacementPr
         data-invalid={!valid || undefined}
         style={valid ? undefined : { filter: 'sepia(1) saturate(20) hue-rotate(320deg)' }}
       >
-        <FloorplanNodePreview contextNodes={contextNodes} node={node} parentNode={parentNode} />
+        <FloorplanNodePreview
+          contextNodes={contextNodes}
+          node={node}
+          parentNode={parentNode}
+          refused={!valid}
+        />
         {typingProjectedPosition ? (
           <FloorplanPlacementTypingHud
             sceneRotationDeg={sceneRotationDeg}

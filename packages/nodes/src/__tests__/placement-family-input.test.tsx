@@ -310,7 +310,7 @@ test('window holds hidden walls, follows off-host cursor, and rejects top and en
   try {
     expect(hiddenWallPointerEventsHeld()).toBe(true)
     await act(async () => emitter.emit('grid:move', grid([3, 0, 5])))
-    expect(usePlacementPreview.getState().node).toMatchObject({ position: [3, 0, 5] })
+    expect(usePlacementPreview.getState().node).toMatchObject({ position: [3, 1.25, 5] })
     for (const normal of [
       [0, 1, 0],
       [1, 0, 0],
