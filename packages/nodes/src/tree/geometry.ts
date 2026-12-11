@@ -2,6 +2,7 @@ import {
   type GeometryContext,
   resolveTreeGround,
   resolveTreeParameters,
+  type TreeBark,
   type TreeMesh,
   type TreeNode,
   type TreeParameters,
@@ -22,6 +23,7 @@ import {
 } from 'three'
 import { siteContextNodes } from '../shared/site-context'
 import { buildTree } from './build'
+import { TREE_BARK_TONE } from './mesh-writer'
 
 import { disposeTreeAtlas, treeAtlas, treeAtlasUV } from './sprig-atlas'
 
@@ -32,23 +34,50 @@ const ownedMaterials = new WeakMap<Mesh, MeshStandardMaterial>()
 
 /** Both detail levels of a live near tree, so the tree system can draw the far one when the
  * tree is small on screen. The near geometry stays the mesh's own for exports and captures. */
-export type TreeDetailLevels = { near: BufferGeometry; far: BufferGeometry; heightM: number }
+export type TreeDetailLevels = {
+  near: BufferGeometry
+  far: BufferGeometry
+  heightM: number
+  bark: TreeBark
+}
 const detailLevels = new WeakMap<Mesh, TreeDetailLevels>()
 
 export function treeDetailLevels(mesh: Mesh): TreeDetailLevels | undefined {
   return detailLevels.get(mesh)
 }
 
-function treeGeometryKey(parameters: TreeParameters): string {
-  const { form, heightM, spreadM, foliage, density, branchDensity, seed, gen } = parameters
-  return JSON.stringify([form, heightM, spreadM, foliage, density, branchDensity, seed, gen])
+/** Nodes saved before the bark choice existed draw the painted pear bark. */
+export function treeBarkOf(node: Pick<TreeNode, 'bark'>): TreeBark {
+  return node.bark ?? 'pear'
 }
 
-function treeBufferGeometry(mesh: TreeMesh, form: TreeParameters['form']): BufferGeometry {
+function treeGeometryKey(parameters: TreeParameters, bark: TreeBark): string {
+  const { form, heightM, spreadM, foliage, density, branchDensity, seed, gen } = parameters
+  const key = [form, heightM, spreadM, foliage, density, branchDensity, seed, gen]
+  // The pear key is unchanged, so pear trees keep sharing geometry as before.
+  return JSON.stringify(bark === 'pear' ? key : [...key, bark])
+}
+
+/** A bark photo carries its own colour: keep the wood's shading and divide out its tone. */
+function barkPhotoColours(mesh: TreeMesh): Float32Array {
+  const color = mesh.color.slice()
+  const wood = (mesh.barkUV.length / 2) * 3
+  for (let i = 0; i < wood; i++) color[i] = (color[i] ?? 0) / (TREE_BARK_TONE[i % 3] ?? 1)
+  return color
+}
+
+function treeBufferGeometry(
+  mesh: TreeMesh,
+  form: TreeParameters['form'],
+  bark: TreeBark,
+): BufferGeometry {
   const geometry = new BufferGeometry()
   geometry.setAttribute('position', new BufferAttribute(mesh.position, 3))
   geometry.setAttribute('normal', new BufferAttribute(mesh.normal, 3))
-  geometry.setAttribute('color', new BufferAttribute(mesh.color, 3))
+  geometry.setAttribute(
+    'color',
+    new BufferAttribute(bark === 'pear' ? mesh.color : barkPhotoColours(mesh), 3),
+  )
   const style =
     form === 'conifer'
       ? 'pine'
@@ -68,14 +97,14 @@ function treeBufferGeometry(mesh: TreeMesh, form: TreeParameters['form']): Buffe
   return geometry
 }
 
-function acquireTree(parameters: TreeParameters) {
-  const key = treeGeometryKey(parameters)
+function acquireTree(parameters: TreeParameters, bark: TreeBark) {
+  const key = treeGeometryKey(parameters, bark)
   let cached = geometries.get(key)
   if (!cached) {
     const built = buildTree(parameters)
     cached = {
-      near: treeBufferGeometry(built.near, parameters.form),
-      far: treeBufferGeometry(built.far, parameters.form),
+      near: treeBufferGeometry(built.near, parameters.form, bark),
+      far: treeBufferGeometry(built.far, parameters.form, bark),
       users: 0,
     }
     geometries.set(key, cached)
@@ -129,10 +158,10 @@ function treeSilhouetteRaycast(atlas: DataTexture, cutoff: number) {
 }
 
 /** The one look every tree draws with, alone or in a batch. */
-export function createTreeMaterial(): MeshStandardMaterial {
+export function createTreeMaterial(bark: TreeBark = 'pear'): MeshStandardMaterial {
   const material = new MeshStandardMaterial({
     vertexColors: true,
-    map: treeAtlas(),
+    map: treeAtlas(bark),
     // Keep surviving fragments opaque when the browser composites the canvas over the page.
     alphaTest: 0.29,
     roughness: 0.88,
@@ -151,19 +180,21 @@ function buildTreeLevel(
   const group = new Group()
   group.name = 'tree-geometry'
   const parameters = resolveTreeParameters(node)
-  const lease = acquireTree(parameters)
+  const bark = treeBarkOf(node)
+  const lease = acquireTree(parameters, bark)
   // Each subtree owns its ordinary material; its disposal releases one shared geometry lease.
-  const material = createTreeMaterial()
+  const material = createTreeMaterial(bark)
   material.addEventListener('dispose', lease.release)
   const mesh = new Mesh(lease.entry[level], material)
   // Selection highlights may replace the material, but not the tree's leaf silhouette.
-  mesh.raycast = treeSilhouetteRaycast(treeAtlas(), material.alphaTest)
+  mesh.raycast = treeSilhouetteRaycast(treeAtlas(bark), material.alphaTest)
   ownedMaterials.set(mesh, material)
   if (level === 'near')
     detailLevels.set(mesh, {
       near: lease.entry.near,
       far: lease.entry.far,
       heightM: parameters.heightM,
+      bark,
     })
   mesh.name = `tree-${level}`
   mesh.position.y = resolveTreeGround(node, siteContextNodes(node, ctx)).heightAt(

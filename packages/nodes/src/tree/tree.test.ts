@@ -214,6 +214,28 @@ describe('tree render and plan adapters', () => {
     disposeObject3DResources(rebuilt)
   })
 
+  test('a bark photo keeps the shape and swaps only the wood colour and atlas', () => {
+    expect(tree().bark).toBe('pear')
+    const plain = onlyMesh(buildTreeGeometry(tree(), context(tree())))
+    const oak = onlyMesh(buildTreeGeometry(tree({ bark: 'oak' }), context(tree())))
+    expect(oak.geometry).not.toBe(plain.geometry)
+    expect(oak.geometry.attributes.position!.array).toEqual(
+      plain.geometry.attributes.position!.array,
+    )
+    expect(oak.geometry.attributes.uv!.array).toEqual(plain.geometry.attributes.uv!.array)
+    const material = (mesh: Mesh) => mesh.material as MeshStandardMaterial
+    expect(material(oak).map).not.toBe(material(plain).map)
+    // Wood keeps its shading but loses the painted bark's brown; leaves stay as they were.
+    const plainColour = plain.geometry.attributes.color!.array
+    const oakColour = oak.geometry.attributes.color!.array
+    expect(oakColour[0]! / oakColour[2]!).toBeCloseTo(1, 5)
+    expect(plainColour[0]! / plainColour[2]!).toBeGreaterThan(1.2)
+    const last = plainColour.length - 1
+    expect(oakColour[last]).toBe(plainColour[last])
+    disposeObject3DResources(plain.parent!)
+    disposeObject3DResources(oak.parent!)
+  })
+
   test('the Site symbol is a spread-sized canopy circle and a smaller trunk dot', () => {
     const node = tree({ position: [11, 0, -7], spreadM: 6, foliage: '#c26832' })
     const symbol = buildTreeFloorplan(node, context(node))
@@ -304,7 +326,7 @@ describe('tree editing', () => {
     expect(typeof (await extension.tool?.())?.default).toBe('function')
     expect(
       treeParametrics.groups.flatMap((group) => group.fields.map((field) => field.key)),
-    ).toEqual(['form', 'heightM', 'spreadM', 'foliage', 'density', 'branchDensity'])
+    ).toEqual(['form', 'heightM', 'spreadM', 'foliage', 'density', 'branchDensity', 'bark'])
     expect(treeParametrics.actions?.map((action) => action.label)).toEqual(['Randomise'])
   })
 

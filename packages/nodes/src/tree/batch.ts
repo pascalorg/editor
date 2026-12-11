@@ -1,4 +1,4 @@
-import { sceneRegistry } from '@pascal-app/core'
+import { sceneRegistry, type TreeBark } from '@pascal-app/core'
 import {
   heldReasons,
   hideFromScene,
@@ -42,7 +42,9 @@ type Member = {
   near: BufferGeometry
   far: BufferGeometry
   heightM: number
+  bark: TreeBark
   world: Float64Array
+  /** Ground tile, plus the bark when it is not pear: one batch draws one material. */
   tile: string
   /** Instance in its tile's batch, or -1 until the tile is rebuilt with it. */
   instance: number
@@ -86,7 +88,7 @@ export class TreeBatches {
   /** Tiles waiting to be rebuilt, with the time of their latest change. */
   private readonly dirtyTiles = new Map<string, number>()
   private readonly meshes = new Map<string, Mesh>()
-  private material: MeshStandardMaterial | null = null
+  private readonly materials = new Map<TreeBark, MeshStandardMaterial>()
   private now = 0
   private suspendedUntil = 0
 
@@ -119,13 +121,14 @@ export class TreeBatches {
         !sameMatrix(member.world, world)
       ) {
         if (member) this.drop(id)
-        const tile = tileOf(world)
+        const tile = levels.bark === 'pear' ? tileOf(world) : `${tileOf(world)}:${levels.bark}`
         this.members.set(id, {
           id,
           mesh,
           near: levels.near,
           far: levels.far,
           heightM: levels.heightM,
+          bark: levels.bark,
           world: Float64Array.from(world),
           tile,
           instance: -1,
@@ -175,8 +178,8 @@ export class TreeBatches {
 
   dispose(): void {
     this.releaseAll()
-    this.material?.dispose()
-    this.material = null
+    for (const material of this.materials.values()) material.dispose()
+    this.materials.clear()
   }
 
   /** Whether a tile waits for its quiet window: the caller must draw a frame after it. */
@@ -212,13 +215,17 @@ export class TreeBatches {
     this.dirtyTiles.set(member.tile, this.now)
   }
 
-  private sharedMaterial(): MeshStandardMaterial {
-    if (this.material && this.material.map !== treeAtlas()) {
-      this.material.dispose()
-      this.material = null
+  private sharedMaterial(bark: TreeBark): MeshStandardMaterial {
+    let material = this.materials.get(bark)
+    if (material && material.map !== treeAtlas(bark)) {
+      material.dispose()
+      material = undefined
     }
-    this.material ??= createTreeMaterial()
-    return this.material
+    if (!material) {
+      material = createTreeMaterial(bark)
+      this.materials.set(bark, material)
+    }
+    return material
   }
 
   private disposeTile(key: string): void {
@@ -241,7 +248,12 @@ export class TreeBatches {
       vertices += geometry.attributes.position!.count
       indices += geometry.index!.count
     }
-    const batched = new BatchedMesh(members.length, vertices, indices, this.sharedMaterial())
+    const batched = new BatchedMesh(
+      members.length,
+      vertices,
+      indices,
+      this.sharedMaterial(members[0]!.bark),
+    )
     batched.name = 'tree-batch'
     guardBatchUpload(batched)
     // Exports and captures never carry a batch; the trees draw themselves for them.

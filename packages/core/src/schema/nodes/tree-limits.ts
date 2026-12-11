@@ -7,6 +7,9 @@ export const TREE_FORMS = [
   'multistem',
 ] as const
 
+/** Trunk and branch material. Pear is the original painted bark (the default); the rest are bark photos. */
+export const TREE_BARKS = ['pear', 'birch', 'oak', 'pine', 'willow'] as const
+
 export const TREE_LIMITS = {
   minHeight: 0.2,
   maxHeight: 1000,

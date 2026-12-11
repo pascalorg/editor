@@ -161,6 +161,7 @@ export function inspectorActionDescriptor(label: string): MessageDescriptor {
 // stays for saved scenes.
 const fieldNames: Record<string, string> = {
   'tree.density': 'Leaf density',
+  'tree.bark': 'Trunk',
 }
 
 export function inspectorFieldDescriptor(key: string, kind?: string): MessageDescriptor {

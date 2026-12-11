@@ -52,7 +52,8 @@ export function finishTreeMesh(out: TreeWriter): TreeMesh {
   }
 }
 
-const BARK = linearColor('#a39785')
+/** The painted bark's tone, carried by every wood vertex. */
+export const TREE_BARK_TONE = linearColor('#a39785')
 
 export function writeTreeBranch(out: TreeWriter, branch: TreeBranch, far = false) {
   const trunk = branch.sides === 9
@@ -117,9 +118,9 @@ export function writeTreeBranch(out: TreeWriter, branch: TreeBranch, far = false
         point[1] + (trunk && row === 0 ? 0 : normal[1] * radius),
         point[2] + normal[2] * radius,
         ...woodNormal,
-        BARK[0] * shade,
-        BARK[1] * shade,
-        BARK[2] * shade,
+        TREE_BARK_TONE[0] * shade,
+        TREE_BARK_TONE[1] * shade,
+        TREE_BARK_TONE[2] * shade,
       )
       out.barkUV[2 * index] = mirror(barkAround(side, sides)) * (width[row] as number)
       out.barkUV[2 * index + 1] = mirror(grain[row] as number)

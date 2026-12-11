@@ -1,8 +1,13 @@
-import { TREE_DEFAULT_BRANCH_DENSITY, type TREE_FORMS } from '../schema/nodes/tree-limits'
+import {
+  type TREE_BARKS,
+  TREE_DEFAULT_BRANCH_DENSITY,
+  type TREE_FORMS,
+} from '../schema/nodes/tree-limits'
 import type { Rgb } from './color-rgb'
 
-export { TREE_DEFAULT_BRANCH_DENSITY, TREE_FORMS } from '../schema/nodes/tree-limits'
+export { TREE_BARKS, TREE_DEFAULT_BRANCH_DENSITY, TREE_FORMS } from '../schema/nodes/tree-limits'
 export type TreeForm = (typeof TREE_FORMS)[number]
+export type TreeBark = (typeof TREE_BARKS)[number]
 export const TREE_MAX_TRIANGLES = 12_000
 export const TREE_FAR_MAX_TRIANGLES = 600
 
