@@ -8,7 +8,7 @@ type PointerPosition = { clientX?: number; clientY?: number } | null | undefined
 type CanvasBounds = {
   getBoundingClientRect: () => Pick<DOMRect, 'left' | 'top' | 'width' | 'height'>
 }
-type Ground = { heightAt: (x: number, z: number) => number }
+export type SiteGround = { heightAt: (x: number, z: number) => number }
 
 /**
  * The point of the Site ground under the pointer, in Site metres: where the pointer's own ray
@@ -24,7 +24,7 @@ export function sitePointerGround(
   camera: Camera,
   canvas: CanvasBounds,
   site: SiteNode | null,
-  ground: Ground,
+  ground: SiteGround,
 ): Point | null {
   const clientX = pointer?.clientX
   const clientY = pointer?.clientY
@@ -61,7 +61,7 @@ export function sitePointerGround(
  * included), on the Site's axes. Visual only: it never moves the editor's pointer plane. The tool
  * clears it (`clearGroundGridCursor`) when it unmounts.
  */
-export function publishSiteGroundGrid(point: Point, ground: Ground): void {
+export function publishSiteGroundGrid(point: Point, ground: SiteGround): void {
   publishGroundGridCursor(point[0], ground.heightAt(point[0], point[1]), point[1])
 }
 
@@ -111,10 +111,11 @@ export function installSiteGroundInput({
   canvas: SiteGroundCanvas
   camera: Camera | (() => Camera)
   /** The Site and its ground, read at each event (the scene may have changed). */
-  frame: () => { site: SiteNode | null; ground: Ground }
+  frame: () => { site: SiteNode | null; ground: SiteGround }
   owns: (event: SiteGroundPointerEvent) => boolean
-  onMove: (point: Point, event: SiteGroundPointerEvent) => void
-  onClick: (point: Point, event: SiteGroundPointerEvent) => void
+  /** Reuse this event’s ground read when projecting or snapping its preview. */
+  onMove: (point: Point, event: SiteGroundPointerEvent, ground: SiteGround) => void
+  onClick: (point: Point, event: SiteGroundPointerEvent, ground: SiteGround) => void
   /** A tool that finishes on double-click: the double-click's second click is not a placement. */
   onDoubleClick?: (event: SiteGroundPointerEvent) => void
   /**
@@ -126,13 +127,14 @@ export function installSiteGroundInput({
   let press: { x: number; y: number } | null = null
   const groundAt = (event: SiteGroundPointerEvent) => {
     const { site, ground } = frame()
-    return sitePointerGround(
+    const point = sitePointerGround(
       event,
       typeof camera === 'function' ? camera() : camera,
       canvas,
       site,
       ground,
     )
+    return { point, ground }
   }
   const consume = (event: SiteGroundPointerEvent) => {
     event.preventDefault?.()
@@ -146,8 +148,8 @@ export function installSiteGroundInput({
     // The pointer is not the tool's (the camera is dragging) or meets no ground: nothing stands
     // at the last point any more.
     if (!owns(event)) return leave()
-    const point = groundAt(event)
-    if (point) onMove(point, event)
+    const { point, ground } = groundAt(event)
+    if (point) onMove(point, event, ground)
     else leave()
   }
   const down: Listener = (event) => {
@@ -168,8 +170,8 @@ export function installSiteGroundInput({
     if (Math.hypot(event.clientX - start.x, event.clientY - start.y) > CLICK_SLOP_PX) return
     // A tool that finishes on double-click: the double-click's second click is not a placement.
     if (onDoubleClick && (event.detail ?? 1) > 1) return
-    const point = groundAt(event)
-    if (point) onClick(point, event)
+    const { point, ground } = groundAt(event)
+    if (point) onClick(point, event, ground)
   }
   const doubleClick: Listener = (event) => {
     if (!onDoubleClick || (event.button ?? 0) !== 0 || !owns(event)) return

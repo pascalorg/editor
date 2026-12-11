@@ -992,13 +992,7 @@ export {
 } from './lib/site-ground-grid'
 export { terrainPointerPoint } from './lib/site-ground-ray'
 export { placesOnSiteGround } from './lib/site-ground-tools'
-export {
-  installSiteGroundInput,
-  publishSiteGroundGrid,
-  type SiteGroundCanvas,
-  type SiteGroundPointerEvent,
-  sitePointerGround,
-} from './lib/site-pointer-ground'
+export { publishSiteGroundGrid } from './lib/site-pointer-ground'
 export {
   clearSlabSnapFeedback,
   resolveSlabEdgeBandSnap,

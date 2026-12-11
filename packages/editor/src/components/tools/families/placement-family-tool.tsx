@@ -69,7 +69,7 @@ import { createMovementSfxTick } from '../../../lib/sfx/movement-tick'
 import { triggerSFX } from '../../../lib/sfx-bus'
 import { clearGroundGridCursor } from '../../../lib/site-ground-grid'
 import { placesOnSiteGround } from '../../../lib/site-ground-tools'
-import { publishSiteGroundGrid } from '../../../lib/site-pointer-ground'
+import { publishSiteGroundGrid, type SiteGround } from '../../../lib/site-pointer-ground'
 import { surfacePlacementGuides } from '../../../lib/surface-placement-guides'
 import useAlignmentGuides from '../../../store/use-alignment-guides'
 import useEditor, { isGridSnapActive, isMagneticSnapActive } from '../../../store/use-editor'
@@ -210,9 +210,11 @@ export function SurfacePlacementFamilyTool({ source }: { source?: AnyNode } = {}
       return
     const siteGround = !moving && placesOnSiteGround(kind)
     const siteId = siteGround ? siteGroundParent(levelId) : null
+    let eventGround: SiteGround | null = null
     const canvas = threeStore?.getState().gl.domElement
     const fromGroundCanvas = (event: GridEvent | NodeEvent) =>
       siteGround &&
+      !!siteId &&
       !!canvas &&
       (event.nativeEvent?.nativeEvent ?? event.nativeEvent)?.target === canvas
     let stopGroundInput = () => {}
@@ -354,7 +356,10 @@ export function SurfacePlacementFamilyTool({ source }: { source?: AnyNode } = {}
               ? transformPoint(parent, next.placementPoint)
               : next.placementPoint
             : pose.position
-          publishSiteGroundGrid([landing[0], landing[2]], resolveSiteGround(siteId, nodes))
+          publishSiteGroundGrid(
+            [landing[0], landing[2]],
+            eventGround ?? resolveSiteGround(siteId, nodes),
+          )
         } else syncPlacementGridSurface(next.node, nodes, poses, next.contactSurface)
         const rigid = !!moving && next.valid && placementUsesRigidPreview(next.node, moving, family)
         const shape = previewShape(next.node)
@@ -380,7 +385,7 @@ export function SurfacePlacementFamilyTool({ source }: { source?: AnyNode } = {}
       useEditor.getState().setTool(null)
       useEditor.getState().setMode('select')
     }
-    const update = (input: PlacementInput) => {
+    const update = (input: PlacementInput, ground: SiteGround | null = null) => {
       if (input.host) input = { ...input, host: useScene.document.get(input.host.id) }
       if (family.family === 'place-on-surface') {
         const nodes = useScene.getState().nodes
@@ -407,9 +412,9 @@ export function SurfacePlacementFamilyTool({ source }: { source?: AnyNode } = {}
       // event's handlers ran, instead of previewing each: at the window, where the pointer event
       // ends its dispatch, or after the current task for input that is not a pointer event.
       if (!pending && !pointerDispatch) queueMicrotask(flush)
-      pending = input
+      pending = { input, ground }
     }
-    let pending: PlacementInput | null = null
+    let pending: { input: PlacementInput; ground: SiteGround | null } | null = null
     let pendingGrid: { event: GridEvent; fromPlan: boolean; native: object; epoch: number } | null =
       null
     let pointerDispatch = false
@@ -434,9 +439,10 @@ export function SurfacePlacementFamilyTool({ source }: { source?: AnyNode } = {}
       flush()
     }
     const flush = () => {
-      const input = pending
+      const next = pending
       pending = null
-      if (!input || disposed || committed) return
+      if (!next || disposed || committed) return
+      const { input, ground } = next
       if (!running?.active) running = controller.start()
       const poses = worldPoses(useScene.getState().nodes, { explicitParents: true })
       const hostFrame = input.host ? poses.pose(input.host.id) : poses.pose(input.parentId!)
@@ -449,17 +455,23 @@ export function SurfacePlacementFamilyTool({ source }: { source?: AnyNode } = {}
         },
         () => !!controller.proposal()?.valid,
       )
-      running.preview({
-        ...input,
-        side: flipped ? (input.side === 'back' ? 'front' : 'back') : input.side,
-        flipped,
-        turn,
-        ...(family.family === 'place-on-surface' &&
-        flipped &&
-        (input.feature === 'a' || input.feature === 'b')
-          ? { feature: input.feature === 'a' ? 'b' : 'a' }
-          : {}),
-      })
+      // The preview is deferred, but still belongs to the pointer event that sampled this ground.
+      eventGround = ground
+      try {
+        running.preview({
+          ...input,
+          side: flipped ? (input.side === 'back' ? 'front' : 'back') : input.side,
+          flipped,
+          turn,
+          ...(family.family === 'place-on-surface' &&
+          flipped &&
+          (input.feature === 'a' || input.feature === 'b')
+            ? { feature: input.feature === 'a' ? 'b' : 'a' }
+            : {}),
+        })
+      } finally {
+        eventGround = null
+      }
     }
     const commit = () => {
       flush()
@@ -1223,23 +1235,26 @@ export function SurfacePlacementFamilyTool({ source }: { source?: AnyNode } = {}
       })
       preview(null)
       if (siteGround && siteId && threeStore) {
-        const groundMove = (event: GridEvent) => {
+        const groundMove = (event: GridEvent, ground: SiteGround) => {
           const native = event.nativeEvent?.nativeEvent ?? event.nativeEvent
           const poses = worldPoses(useScene.getState().nodes, { explicitParents: true })
-          update({
-            point: pointIn(event.position, poses.pose(siteId)),
-            parentId: siteId,
-            gridStep: isGridSnapActive() ? useEditor.getState().gridSnapStep : 0,
-            alt: native?.altKey,
-            view: '3d',
-          })
+          update(
+            {
+              point: pointIn(event.position, poses.pose(siteId)),
+              parentId: siteId,
+              gridStep: isGridSnapActive() ? useEditor.getState().gridSnapStep : 0,
+              alt: native?.altKey,
+              view: '3d',
+            },
+            ground,
+          )
         }
         stopGroundInput = installFamilySiteGroundInput({
           store: threeStore,
           siteId,
           onMove: groundMove,
-          onClick: (event) => {
-            groundMove(event)
+          onClick: (event, ground) => {
+            groundMove(event, ground)
             commit()
           },
           onLeave: () => {

@@ -30,11 +30,14 @@ import {
   type DrawingPreview,
 } from '../../../lib/drawing-family'
 import { drawingSnapTargets } from '../../../lib/drawing-snap'
-import { installFamilySiteGroundInput } from '../../../lib/family-site-ground-input'
+import {
+  installFamilySiteGroundInput,
+  siteGroundParent,
+} from '../../../lib/family-site-ground-input'
 import { parseMeasurement } from '../../../lib/measurement-parser'
 import { clearGroundGridCursor } from '../../../lib/site-ground-grid'
 import { placesOnSiteGround } from '../../../lib/site-ground-tools'
-import { publishSiteGroundGrid } from '../../../lib/site-pointer-ground'
+import { publishSiteGroundGrid, type SiteGround } from '../../../lib/site-pointer-ground'
 import useEditor, {
   isAngleSnapActive,
   isGridSnapActive,
@@ -113,9 +116,12 @@ export function DrawingFamilyTool({ headless = false }: { headless?: boolean }) 
     if (!parentId) return
     const drawingParentId = parentId
     const siteGround = placesOnSiteGround(definition.kind)
+    const siteId = siteGround ? siteGroundParent(drawingParentId) : null
+    let eventGround: SiteGround | null = null
     const canvas = threeStore?.getState().gl.domElement
     const fromGroundCanvas = (event: GridEvent | NodeEvent) =>
       siteGround &&
+      !!siteId &&
       !headless &&
       !!canvas &&
       (event.nativeEvent?.nativeEvent ?? event.nativeEvent)?.target === canvas
@@ -153,7 +159,7 @@ export function DrawingFamilyTool({ headless = false }: { headless?: boolean }) 
           )
           publishSiteGroundGrid(
             [point[0]!, point[2]!],
-            resolveSiteGround(drawingParentId, useScene.getState().nodes),
+            eventGround ?? resolveSiteGround(drawingParentId, useScene.getState().nodes),
           )
         } else clearGroundGridCursor()
       }
@@ -421,13 +427,25 @@ export function DrawingFamilyTool({ headless = false }: { headless?: boolean }) 
     const gridDoubleClick = (event: GridEvent) => {
       if (!fromGroundCanvas(event)) doubleClick(event)
     }
+    const groundInput = (
+      handler: (event: GridEvent) => void,
+      event: GridEvent,
+      ground: SiteGround,
+    ) => {
+      eventGround = ground
+      try {
+        handler(event)
+      } finally {
+        eventGround = null
+      }
+    }
     const stopGroundInput =
-      siteGround && !headless && threeStore
+      siteGround && siteId && !headless && threeStore
         ? installFamilySiteGroundInput({
             store: threeStore,
-            siteId: drawingParentId,
-            onMove: move,
-            onClick: click,
+            siteId,
+            onMove: (event, ground) => groundInput(move, event, ground),
+            onClick: (event, ground) => groundInput(click, event, ground),
             onDoubleClick: () => completed(controller.finish()),
             onLeave: () => {
               last = null

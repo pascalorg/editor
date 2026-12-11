@@ -4,7 +4,11 @@ import type { RootStore } from '@react-three/fiber'
 import useEditor from '../store/use-editor'
 import { visibleScene } from '../store/view-layout'
 import { clearGroundGridCursor } from './site-ground-grid'
-import { installSiteGroundInput, type SiteGroundPointerEvent } from './site-pointer-ground'
+import {
+  installSiteGroundInput,
+  type SiteGround,
+  type SiteGroundPointerEvent,
+} from './site-pointer-ground'
 
 /** Adapt the canvas ray to either family's controller without touching its event plane. */
 export function installFamilySiteGroundInput({
@@ -17,8 +21,8 @@ export function installFamilySiteGroundInput({
 }: {
   store: RootStore
   siteId: string
-  onMove: (event: GridEvent) => void
-  onClick: (event: GridEvent) => void
+  onMove: (event: GridEvent, ground: SiteGround) => void
+  onClick: (event: GridEvent, ground: SiteGround) => void
   onDoubleClick?: () => void
   onLeave: () => void
 }): () => void {
@@ -32,12 +36,12 @@ export function installFamilySiteGroundInput({
     clearGroundGridCursor()
     onLeave()
   }
-  const eventAt = (point: [number, number], nativeEvent: SiteGroundPointerEvent): GridEvent => {
-    const position: [number, number, number] = [
-      point[0],
-      frame().ground.heightAt(...point),
-      point[1],
-    ]
+  const eventAt = (
+    point: [number, number],
+    nativeEvent: SiteGroundPointerEvent,
+    ground: SiteGround,
+  ): GridEvent => {
+    const position: [number, number, number] = [point[0], ground.heightAt(...point), point[1]]
     return { position, localPosition: position, nativeEvent: nativeEvent as never }
   }
   const down = (event: KeyboardEvent) => {
@@ -65,8 +69,8 @@ export function installFamilySiteGroundInput({
       !event.shiftKey &&
       !((event.buttons ?? 0) & 6) &&
       !useViewer.getState().cameraDragging,
-    onMove: (point, event) => onMove(eventAt(point, event)),
-    onClick: (point, event) => onClick(eventAt(point, event)),
+    onMove: (point, event, ground) => onMove(eventAt(point, event, ground), ground),
+    onClick: (point, event, ground) => onClick(eventAt(point, event, ground), ground),
     onDoubleClick,
     onLeave: leave,
   })

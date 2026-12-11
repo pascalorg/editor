@@ -6,15 +6,14 @@ import {
   SiteNode,
   useScene,
 } from '@pascal-app/core'
+import { PerspectiveCamera } from 'three'
+import { clearGroundGridCursor, getGroundGridCursor } from './site-ground-grid'
 import {
-  clearGroundGridCursor,
-  getGroundGridCursor,
   installSiteGroundInput,
   publishSiteGroundGrid,
   type SiteGroundCanvas,
   type SiteGroundPointerEvent,
-} from '@pascal-app/editor'
-import { PerspectiveCamera } from 'three'
+} from './site-pointer-ground'
 
 type Listener = (event: SiteGroundPointerEvent) => void
 type Point = [number, number]
@@ -61,7 +60,7 @@ function flatSiteInput(handlers: {
     camera,
     frame,
     owns: () => handlers.owns?.() ?? true,
-    onMove: (point) => publishSiteGroundGrid(point, frame().ground),
+    onMove: (point, _event, ground) => publishSiteGroundGrid(point, ground),
     onClick: (point) => handlers.onClick?.(point),
     onDoubleClick: handlers.onDoubleClick,
     onLeave: handlers.onLeave,

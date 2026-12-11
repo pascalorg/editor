@@ -1,4 +1,5 @@
-import { afterEach, expect, jest, test } from 'bun:test'
+import { afterEach, expect, jest, spyOn, test } from 'bun:test'
+import * as core from '@pascal-app/core'
 import {
   type AnyNode,
   type AnyNodeId,
@@ -139,6 +140,62 @@ afterEach(() => {
   clearGroundGridCursor()
   clearPlacementSurface()
 })
+
+test('tree: a hierarchy resolved after activation still places through ordinary canvas input', async () => {
+  const { site, building, level } = seed('tree')
+  const other = SiteNode.parse({ id: 'site_other' })
+  building.parentId = null
+  site.children = []
+  useScene.setState({
+    nodes: Object.fromEntries([site, other, building, level].map((node) => [node.id, node])),
+    rootNodeIds: [site.id, other.id, building.id],
+  })
+  // With two Sites and a detached selected hierarchy, no ground input can be installed.
+  const renderer = await mount(<Scene />)
+  try {
+    // The parent arrives without changing the tool or selected level. The already active
+    // tool must still accept ordinary canvas events until its ground input is reinstalled.
+    await act(async () => {
+      useScene.getState().updateNode(building.id, { parentId: site.id })
+    })
+    const event = {
+      position: [4, 0, 4],
+      localPosition: [4, 0, 4],
+      nativeEvent: { target: store.getState().gl.domElement, altKey: true },
+    } as never
+    await act(async () => emitter.emit('grid:move', event))
+    await settle(renderer)
+    expect(usePlacementPreview.getState().node?.type).toBe('tree')
+    await act(async () => emitter.emit('grid:click', event))
+    const trees = useScene.document.byKind('tree')
+    expect(trees).toHaveLength(1)
+    expect(trees[0]?.parentId).toBe(site.id)
+  } finally {
+    await renderer.unmount()
+  }
+})
+
+for (const kind of ['rock', 'planting']) {
+  test(`${kind}: one ground resolution serves each pointer move and its snapped preview`, async () => {
+    seed(kind)
+    useEditor.getState().setSnappingMode(getActiveSnapContext()!, 'grid')
+    const renderer = await mount(<Scene />)
+    camera()
+    const resolve = spyOn(core, 'resolveSiteGround')
+    try {
+      await send('pointermove', new Vector3(16.23, 4.984, -1.16), { altKey: false })
+      expect(resolve).toHaveBeenCalledTimes(1)
+      expect(getGroundGridCursor()?.y).toBeCloseTo(4.8, 3)
+      resolve.mockClear()
+      await send('pointermove', low)
+      expect(resolve).toHaveBeenCalledTimes(1)
+      expect(getGroundGridCursor()?.y).toBeCloseTo(0, 3)
+    } finally {
+      resolve.mockRestore()
+      await renderer.unmount()
+    }
+  })
+}
 
 for (const kind of ['tree', 'rock', 'hedge', 'planting']) {
   test(`${kind}: real family follows the event ray uphill and clears its visual-only grid`, async () => {
