@@ -979,6 +979,7 @@ export {
   TREE_HABITS,
   TREE_LEAF_SCALE,
   TREE_MAX_TRIANGLES,
+  TREE_TRUNK_THICKNESS,
   type TreeBark,
   type TreeBranch,
   type TreeEstimate,

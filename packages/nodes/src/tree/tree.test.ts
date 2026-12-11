@@ -10,6 +10,7 @@ import {
   encodeTerrainField,
   type GeometryContext,
   LevelNode,
+  resolveTreeParameters,
   SITE_GROUND_DEPENDENCY_TYPES,
   SiteNode,
   SlabNode,
@@ -25,6 +26,7 @@ import {
   siteFloorplanDependencies,
   siteKindsOnChangedGround,
 } from '../shared/site-ground-invalidation'
+import { treeSkeleton } from './branches'
 import { buildTree } from './build'
 import { treeDefinition } from './definition'
 import { buildTreeFloorplan } from './floorplan'
@@ -269,6 +271,26 @@ describe('tree render and plan adapters', () => {
     expect(edge(big) / edge(plain)).toBeLessThan(2.05)
   })
 
+  test('trunk thickness scales the trunk and every branch together', () => {
+    const input = {
+      form: 'round',
+      heightM: 8,
+      foliage: '#609343',
+      density: 0.85,
+      seed: 1,
+      gen: 1,
+    } as const
+    const plain = treeSkeleton(resolveTreeParameters(input))
+    const thick = treeSkeleton(resolveTreeParameters({ ...input, trunkThickness: 2 }))
+    const wood = (tree: typeof plain) => [...tree.trunks, ...tree.scaffolds, ...tree.branches]
+    expect(wood(thick).length).toBe(wood(plain).length)
+    wood(plain).forEach((branch, i) => {
+      expect(wood(thick)[i]!.radius / branch.radius).toBeCloseTo(2, 6)
+      expect(wood(thick)[i]!.tipRadius / branch.tipRadius).toBeCloseTo(2, 6)
+    })
+    expect(thick.shoots).toEqual(plain.shoots)
+  })
+
   test('the Site symbol is a spread-sized canopy circle and a smaller trunk dot', () => {
     const node = tree({ position: [11, 0, -7], spreadM: 6, foliage: '#c26832' })
     const symbol = buildTreeFloorplan(node, context(node))
@@ -367,6 +389,7 @@ describe('tree editing', () => {
       'density',
       'branchDensity',
       'leafScale',
+      'trunkThickness',
       'bark',
     ])
     expect(treeParametrics.actions?.map((action) => action.label)).toEqual(['Randomise'])

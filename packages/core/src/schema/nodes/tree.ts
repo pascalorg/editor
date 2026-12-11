@@ -6,9 +6,10 @@ import {
   TREE_FORMS,
   TREE_LEAF_SCALE,
   TREE_LIMITS,
+  TREE_TRUNK_THICKNESS,
 } from './tree-limits'
 
-export { TREE_BARKS, TREE_FORMS, TREE_LEAF_SCALE, TREE_LIMITS }
+export { TREE_BARKS, TREE_FORMS, TREE_LEAF_SCALE, TREE_LIMITS, TREE_TRUNK_THICKNESS }
 
 const coordinate = z
   .number()
@@ -35,11 +36,17 @@ export const TreeNode = BaseNode.extend({
     .min(TREE_LEAF_SCALE.min)
     .max(TREE_LEAF_SCALE.max)
     .default(TREE_LEAF_SCALE.default),
+  trunkThickness: z
+    .number()
+    .finite()
+    .min(TREE_TRUNK_THICKNESS.min)
+    .max(TREE_TRUNK_THICKNESS.max)
+    .default(TREE_TRUNK_THICKNESS.default),
   bark: z.enum(TREE_BARKS).default('pear'),
   seed: z.number().int().min(-2147483648).max(2147483647).default(1),
   gen: z.literal(1).default(1),
 }).describe(
-  'A seeded procedural tree owned by a Site. Position is a Site XZ ground anchor with stored Y zero; ground supplies elevation. Height and crown width are metres. Omitted spreadM follows form and height. Foliage is a six-digit hex colour; density zero is bare winter wood. Branch density scales how many limbs and twigs grow; 0.5 is the natural habit. Leaf scale multiplies leaf size; 1 is natural. Bark picks the trunk material; pear, the default, is the original bark. Gen pins the branching rule.',
+  'A seeded procedural tree owned by a Site. Position is a Site XZ ground anchor with stored Y zero; ground supplies elevation. Height and crown width are metres. Omitted spreadM follows form and height. Foliage is a six-digit hex colour; density zero is bare winter wood. Branch density scales how many limbs and twigs grow; 0.5 is the natural habit. Leaf scale multiplies leaf size; 1 is natural. Trunk thickness multiplies trunk and branch thickness together; 1 is natural. Bark picks the trunk material; pear, the default, is the original bark. Gen pins the branching rule.',
 )
 
 export type TreeNode = z.infer<typeof TreeNode>

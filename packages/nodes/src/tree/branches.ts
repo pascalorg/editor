@@ -232,7 +232,9 @@ function growStem(tree: TreeSkeleton, input: TreeParameters, stem: number, stems
   const height = habit.leader * h * (stems > 1 ? 0.88 + 0.12 * random() : 1)
   const top: Rgb = [lx * lean, height, lz * lean]
   const baseRadius =
-    Math.min(r * 0.14, h * (stems > 1 ? 0.012 : pine ? 0.016 : 0.023)) * (0.9 + 0.2 * random())
+    Math.min(r * 0.14, h * (stems > 1 ? 0.012 : pine ? 0.016 : 0.023)) *
+    (0.9 + 0.2 * random()) *
+    input.trunkThickness
   const trunk = limb(root, top, [-lz * lean * 0.53, 0, lx * lean * 0.53], baseRadius, 0.025, 9, 8)
   tree.trunks.push(trunk)
   const forks: { branch: TreeBranch; dx: number; dz: number }[] = []

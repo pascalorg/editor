@@ -52,9 +52,30 @@ export function treeBarkOf(node: Pick<TreeNode, 'bark'>): TreeBark {
 }
 
 function treeGeometryKey(parameters: TreeParameters, bark: TreeBark): string {
-  const { form, heightM, spreadM, foliage, density, branchDensity, leafScale, seed, gen } =
-    parameters
-  const key = [form, heightM, spreadM, foliage, density, branchDensity, leafScale, seed, gen]
+  const {
+    form,
+    heightM,
+    spreadM,
+    foliage,
+    density,
+    branchDensity,
+    leafScale,
+    trunkThickness,
+    seed,
+    gen,
+  } = parameters
+  const key = [
+    form,
+    heightM,
+    spreadM,
+    foliage,
+    density,
+    branchDensity,
+    leafScale,
+    trunkThickness,
+    seed,
+    gen,
+  ]
   // The pear key is unchanged, so pear trees keep sharing geometry as before.
   return JSON.stringify(bark === 'pear' ? key : [...key, bark])
 }

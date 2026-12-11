@@ -4,6 +4,7 @@ import {
   TREE_FORMS,
   TREE_LEAF_SCALE,
   TREE_LIMITS,
+  TREE_TRUNK_THICKNESS,
   type TreeNode,
   useScene,
 } from '@pascal-app/core'
@@ -34,6 +35,13 @@ export const treeParametrics: ParametricDescriptor<TreeNode> = {
           kind: 'number',
           min: TREE_LEAF_SCALE.min,
           max: TREE_LEAF_SCALE.max,
+          step: 0.05,
+        },
+        {
+          key: 'trunkThickness',
+          kind: 'number',
+          min: TREE_TRUNK_THICKNESS.min,
+          max: TREE_TRUNK_THICKNESS.max,
           step: 0.05,
         },
         { key: 'bark', kind: 'enum', options: TREE_BARKS },

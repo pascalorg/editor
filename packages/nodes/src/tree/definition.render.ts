@@ -27,6 +27,7 @@ export const treeRenderDefinition: NodeRenderDefinition<typeof TreeNode> & { kin
       'density',
       'branchDensity',
       'leafScale',
+      'trunkThickness',
       'bark',
       'seed',
     ],

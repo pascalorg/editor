@@ -1,5 +1,10 @@
 import { z } from 'zod'
-import { TREE_FORMS, TREE_LEAF_SCALE, TREE_LIMITS } from '../schema/nodes/tree-limits'
+import {
+  TREE_FORMS,
+  TREE_LEAF_SCALE,
+  TREE_LIMITS,
+  TREE_TRUNK_THICKNESS,
+} from '../schema/nodes/tree-limits'
 import { measurement } from './measurement'
 import { NodeId } from './node-id'
 
@@ -43,6 +48,13 @@ const fields = {
     .max(TREE_LEAF_SCALE.max)
     .optional()
     .describe('Leaf size multiplier 0.25–3, default 1 for natural leaves.'),
+  trunkThickness: z
+    .number()
+    .finite()
+    .min(TREE_TRUNK_THICKNESS.min)
+    .max(TREE_TRUNK_THICKNESS.max)
+    .optional()
+    .describe('Trunk and branch thickness multiplier 0.25–3, default 1 for natural wood.'),
   seed: z
     .number()
     .int()

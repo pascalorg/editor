@@ -265,6 +265,7 @@ export const definitionMessages = [
   /* i18n */ { id: "editor.inspector.field.transitionMode.f3evgt", message: "Transition mode" },
   /* i18n */ { id: "editor.inspector.field.transitionWidth.rtgz3m", message: "Transition width" },
   /* i18n */ { id: "editor.inspector.field.trunk.10dj5lp", message: "Trunk" },
+  /* i18n */ { id: "editor.inspector.field.trunkThickness.1u4kvbj", message: "Trunk thickness" },
   /* i18n */ { id: "editor.inspector.field.vaneCount.55vtye", message: "Vane count" },
   /* i18n */ { id: "editor.inspector.field.wallHeight.18vmh5c", message: "Wall height" },
   /* i18n */ { id: "editor.inspector.field.wallShell.vqsyhv", message: "Wall shell" },
