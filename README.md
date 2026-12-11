@@ -294,8 +294,11 @@ runs in the browser, locally through its CLI, or self-hosted, and exposes the sa
 agents over MCP.
 
 **Is it free and open source?**
-Yes. The editor, packages, CLI, and MCP server in this repository are MIT-licensed. Hosted
-services at editor.pascal.app are separate from the open-source release and have their own
+Yes. The source code for the editor, packages, CLI, and MCP server in this repository is
+[MIT-licensed](LICENSE). Bundled 3D models, PBR textures, icons, fonts, HDRI, and sound effects
+under `apps/editor/public` are **not** covered by the code's MIT licence unless noted otherwise;
+see [ASSETS.md](ASSETS.md) for the licence, source, and commercial-use status of each asset group.
+Hosted services at editor.pascal.app are separate from the open-source release and have their own
 account terms.
 
 **Does it work offline?**
