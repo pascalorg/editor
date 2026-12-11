@@ -5,6 +5,7 @@ import {
   HEDGE_SPECIES,
   type HedgeNode,
   type HedgePlant,
+  hedgePlantOf,
   usePascalI18n,
 } from '@pascal-app/core'
 import { SelectControl } from '@pascal-app/editor'
@@ -23,7 +24,7 @@ export function HedgeSpeciesControl({
 }) {
   const i18n = usePascalI18n()
   const names: Record<HedgePlant, string> = {
-    none: i18n._({ id: 'node.hedge.species.none', message: 'None' }),
+    default: i18n._({ id: 'node.hedge.species.default', message: 'Default' }),
     boxwood: i18n._({ id: 'node.hedge.species.boxwood', message: 'Boxwood' }),
     yew: i18n._({ id: 'node.hedge.species.yew', message: 'Yew' }),
     privet: i18n._({ id: 'node.hedge.species.privet', message: 'Privet' }),
@@ -39,11 +40,11 @@ export function HedgeSpeciesControl({
       onChange={(next: string) => {
         const plant = next as HedgePlant
         onUpdate(
-          plant === 'none' ? { species: plant } : { ...HEDGE_SPECIES[plant], species: plant },
+          plant === 'default' ? { species: plant } : { ...HEDGE_SPECIES[plant], species: plant },
         )
       }}
       options={HEDGE_PLANTS.map((name) => ({ label: names[name], value: name as string }))}
-      value={node.species}
+      value={hedgePlantOf(node.species)}
     />
   )
 }

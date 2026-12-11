@@ -192,7 +192,7 @@ function fields(input: Input, line: { points: Point[]; closed: boolean } | null)
     ...(input.name === undefined ? {} : { name: input.name }),
     ...(input.species === undefined
       ? {}
-      : input.species === 'none'
+      : input.species === 'default'
         ? { species: input.species }
         : { ...HEDGE_SPECIES[input.species], species: input.species }),
     ...(input.curve === undefined ? {} : { curve: input.curve }),

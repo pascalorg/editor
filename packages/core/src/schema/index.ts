@@ -298,6 +298,7 @@ export {
   HedgePlantName,
   HedgeProfile,
   type HedgeSpecies,
+  hedgePlantOf,
 } from './nodes/hedge'
 export { HvacEquipmentNode } from './nodes/hvac-equipment'
 export {

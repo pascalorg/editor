@@ -1,10 +1,13 @@
 import { DoubleSide } from 'three'
+import { texture } from 'three/tsl'
 import { MeshStandardNodeMaterial } from 'three/webgpu'
+import { hedgeLeafMaps } from './leaf-atlas'
 
 const DEFAULT_ROUGHNESS = 0.88
 
 let foliage: MeshStandardNodeMaterial | undefined
 const finishes = new Map<number, MeshStandardNodeMaterial>()
+const cards = new Map<number, MeshStandardNodeMaterial>()
 
 /**
  * The material hedges share. Its whole look is the vertex colour its generator bakes (leaf tone,
@@ -38,4 +41,52 @@ export function hedgeMaterial(roughness = DEFAULT_ROUGHNESS): MeshStandardNodeMa
     finishes.set(roughness, finish)
   }
   return finish
+}
+
+/**
+ * The material of a plant's leaf cards: the leaf atlas's sprig, cut out round its leaves, its
+ * colour times the vertex colour (the shade toward the base, one plant's tone to the next), lit
+ * through a normal map raised from the picture. One a finish, shared by every hedge of it. Until
+ * the atlas is decoded its cards are wholly cut out; they fill in together when it is.
+ */
+export function hedgeCardMaterial(roughness: number): MeshStandardNodeMaterial {
+  const known = cards.get(roughness)
+  if (known) return known
+  const card = new MeshStandardNodeMaterial({
+    vertexColors: true,
+    roughness,
+    metalness: 0,
+    side: DoubleSide,
+    alphaTest: 0.4,
+  })
+  const apply = ({ map, normalMap }: ReturnType<typeof hedgeLeafMaps>) => {
+    card.map = map
+    card.normalMap = normalMap
+    card.needsUpdate = true
+  }
+  apply(hedgeLeafMaps(apply))
+  card.name = `hedge-cards-${roughness}`
+  cards.set(roughness, card)
+  return card
+}
+
+let plainCards: MeshStandardNodeMaterial | undefined
+
+/**
+ * Cards with textures off: the plain clay a hedge's body takes then, still cut out round the
+ * sprig's leaves, so a card does not show as a square.
+ */
+export function hedgePlainCardMaterial(color: string): MeshStandardNodeMaterial {
+  if (plainCards) return plainCards
+  const cutout = texture(hedgeLeafMaps((maps) => (cutout.value = maps.map)).map)
+  plainCards = new MeshStandardNodeMaterial({
+    color,
+    roughness: 0.95,
+    metalness: 0,
+    side: DoubleSide,
+    alphaTest: 0.4,
+  })
+  plainCards.opacityNode = cutout.a
+  plainCards.name = 'hedge-cards-plain'
+  return plainCards
 }

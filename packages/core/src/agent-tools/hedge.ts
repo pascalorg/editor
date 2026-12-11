@@ -85,7 +85,7 @@ export const addHedgeTool = {
       .enum(HEDGE_PLANTS)
       .optional()
       .describe(
-        'The plant it is grown from, stored: it shapes and arranges the leaves (needles in two ranks for yew, small paired leaves for boxwood, level shingled sprays for beech and hornbeam, long glossy leaves for laurel, feathery fronds for leylandii). A plant also sets leafSize, leafColor, profile, height and width to its usual ones; any of those you also give wins. none is plain foliage and changes nothing else.',
+        'The plant it is grown from, stored: it shapes and arranges the leaves (needles in two ranks for yew, small paired leaves for boxwood, level shingled sprays for beech and hornbeam, long glossy leaves for laurel, feathery fronds for leylandii). A plant also sets leafSize, leafColor, profile, height and width to its usual ones; any of those you also give wins. default (the one a new hedge gets) is plain foliage and changes nothing else.',
       ),
     leafSize: measurement('length', 'm', {
       min: HEDGE_LIMITS.minLeafSize,

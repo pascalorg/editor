@@ -30823,6 +30823,17 @@ msgstr "紫叶山毛榉"
 # AI-Provider: anthropic
 # AI-Model: claude-opus-5-5
 # Review-Notes: Offline coding-assistant draft in architectural/editor context; no translation-provider call; fluent human review required.
+# English: "Default"
+# Source-Hash: 4ca0e0e73229540c
+# Review: required
+#: packages/nodes/src/hedge/species-control.tsx
+#, fuzzy
+msgid "node.hedge.species.default"
+msgstr "默认"
+
+# AI-Provider: anthropic
+# AI-Model: claude-opus-5-5
+# Review-Notes: Offline coding-assistant draft in architectural/editor context; no translation-provider call; fluent human review required.
 # Source-Hash: 585aac0455083685
 # Review: required
 # English: "Hornbeam"
@@ -30863,17 +30874,6 @@ msgstr "月桂"
 #, fuzzy
 msgid "node.hedge.species.leylandii"
 msgstr "莱兰柏"
-
-# AI-Provider: anthropic
-# AI-Model: claude-opus-5-5
-# Review-Notes: Offline coding-assistant draft in architectural/editor context; no translation-provider call; fluent human review required.
-# English: "None"
-# Source-Hash: f2953d2931e36d0c
-# Review: required
-#: packages/nodes/src/hedge/species-control.tsx
-#, fuzzy
-msgid "node.hedge.species.none"
-msgstr "无"
 
 # AI-Provider: anthropic
 # AI-Model: claude-opus-5-5

@@ -1,5 +1,5 @@
 import type { HedgeNode } from '../schema'
-import { HEDGE_FOLIAGE } from '../schema/nodes/hedge-limits'
+import { HEDGE_FOLIAGE, hedgePlantOf } from '../schema/nodes/hedge-limits'
 import type { GroundRead } from './ground-read'
 import { HEDGE_MAX_TRIANGLES, type HedgeEstimate, type HedgeFormInput } from './hedge-form'
 import { type HedgeFootRun, standHedgeLine } from './hedge-ground'
@@ -104,7 +104,9 @@ export function hedgeBudgetOf(input: HedgeFormInput) {
   const size = input.leafSize * LEAF_SCALE * mix(1.4, 1, input.clip)
   // A plant's leaf is narrower or broader than plain foliage's, and grows more or fewer of them.
   const foliage = HEDGE_FOLIAGE[input.species]
-  const leafArea = (size * size * foliage.aspect) / 2
+  // A card is a square of `card` leaves a side, counted as a leaf: far fewer of them cover the body.
+  const side = foliage.card > 0 ? size * foliage.card : size
+  const leafArea = (side * side * (foliage.card > 0 ? 1 : foliage.aspect)) / 2
   const wanted = Math.min(
     LEAVES_PER_M * Math.min(2.2, Math.max(0.6, girth / REFERENCE_GIRTH)) * foliage.cover,
     (LEAF_COVER * foliage.cover * girth) / leafArea,
@@ -163,7 +165,7 @@ export function planHedge(node: HedgeNode, ground: GroundRead): HedgePlan {
     width: node.width,
     clip: node.clip,
     profile: node.profile,
-    species: node.species,
+    species: hedgePlantOf(node.species),
     leafSize: node.leafSize,
     leafColor: node.leafColor,
     colorVariation: node.colorVariation,

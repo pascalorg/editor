@@ -30,9 +30,9 @@ export const HEDGE_EDGINGS = ['none', 'stone', 'brick', 'gravel', 'mulch'] as co
 /** The sections a hedge is clipped to: what a gardener cuts it to. */
 export const HEDGE_PROFILES = ['box', 'tapered', 'rounded', 'arched'] as const
 
-/** The plants a hedge can be grown from; `none` is the plain foliage every hedge had before. */
+/** The plants a hedge can be grown from; `default` is the plain foliage every hedge had before, and the one a new hedge gets. */
 export const HEDGE_PLANTS = [
-  'none',
+  'default',
   'boxwood',
   'yew',
   'privet',
@@ -45,22 +45,27 @@ export const HEDGE_PLANTS = [
 
 export type HedgePlant = (typeof HEDGE_PLANTS)[number]
 
+/** The plant a stored name stands for: `default` was saved as `none`, and an unknown name grows plain foliage. */
+export function hedgePlantOf(name: unknown): HedgePlant {
+  return HEDGE_PLANTS.includes(name as HedgePlant) ? (name as HedgePlant) : 'default'
+}
+
 /**
  * What choosing a plant writes besides itself: the leaf it grows, its colour, the section it is
  * usually clipped to and the size it is usually kept at. Each stays editable afterwards; the
  * plant, which is stored, keeps the shape and arrangement of its leaves.
  */
 export const HEDGE_SPECIES = {
-  boxwood: { leafSize: 0.06, leafColor: '#4a7a2a', profile: 'rounded', height: 0.6, width: 0.45 },
-  yew: { leafSize: 0.08, leafColor: '#2c4f26', profile: 'box', height: 1.8, width: 0.8 },
-  privet: { leafSize: 0.08, leafColor: '#4d8a2c', profile: 'box', height: 1.6, width: 0.7 },
-  laurel: { leafSize: 0.19, leafColor: '#2f6e24', profile: 'rounded', height: 2, width: 1.1 },
-  beech: { leafSize: 0.11, leafColor: '#5a8f2e', profile: 'box', height: 2, width: 0.6 },
-  copperBeech: { leafSize: 0.11, leafColor: '#5e2932', profile: 'box', height: 2, width: 0.6 },
-  hornbeam: { leafSize: 0.1, leafColor: '#4f8c30', profile: 'box', height: 2.2, width: 0.6 },
-  leylandii: { leafSize: 0.12, leafColor: '#36572f', profile: 'box', height: 3, width: 1.2 },
+  boxwood: { leafSize: 0.06, leafColor: '#536736', profile: 'rounded', height: 0.6, width: 0.45 },
+  yew: { leafSize: 0.08, leafColor: '#435933', profile: 'box', height: 1.8, width: 0.8 },
+  privet: { leafSize: 0.08, leafColor: '#607e39', profile: 'box', height: 1.6, width: 0.7 },
+  laurel: { leafSize: 0.19, leafColor: '#466223', profile: 'rounded', height: 2, width: 1.1 },
+  beech: { leafSize: 0.11, leafColor: '#5b7e28', profile: 'box', height: 2, width: 0.6 },
+  copperBeech: { leafSize: 0.11, leafColor: '#6b4239', profile: 'box', height: 2, width: 0.6 },
+  hornbeam: { leafSize: 0.1, leafColor: '#53722d', profile: 'box', height: 2.2, width: 0.6 },
+  leylandii: { leafSize: 0.12, leafColor: '#47623b', profile: 'box', height: 3, width: 1.2 },
 } as const satisfies Record<
-  Exclude<HedgePlant, 'none'>,
+  Exclude<HedgePlant, 'default'>,
   {
     leafSize: number
     leafColor: string
@@ -75,7 +80,7 @@ export type HedgeSpecies = keyof typeof HEDGE_SPECIES
 /**
  * How a plant carries its leaves, read off close photographs of each: the shape of one leaf, how
  * many grow along one shoot and at what angle, how flat and level those shoots lie, and the
- * colour and finish of the whole. `none` is the plain foliage, leaf by leaf, as before.
+ * colour and finish of the whole. `default` is the plain foliage, leaf by leaf, as before.
  */
 export type HedgeFoliage = {
   /** A leaf's width over its length: a needle is narrow, a beech leaf broad. */
@@ -88,7 +93,7 @@ export type HedgeFoliage = {
   splay: number
   /** How level a shoot lies: 0 along the face of the hedge, 1 flat, facing the sky. */
   layer: number
-  /** More or fewer leaves than plain foliage, for the same size of leaf. */
+  /** More or fewer leaves than plain foliage, for the same size of leaf (or card, cut out). */
   cover: number
   /** The spread of leaf tones about the leaf colour: 1 as plain foliage. */
   contrast: number
@@ -100,12 +105,18 @@ export type HedgeFoliage = {
   /** The colour of new growth at the tip of a shoot, and the share of shoots that carry it. */
   fresh: string
   freshShare: number
+  /**
+   * A card's side in leaf sizes, or 0. A plant with cards grows each of its sprays as one square
+   * card bearing a picture of a real sprig of it, cut out round its leaves; plain foliage, at 0,
+   * stands leaf by leaf. A card counts as one leaf: four vertices and two triangles.
+   */
+  card: number
   /** How rough the leaves are to light: a glossy laurel catches highlights, a yew does not. */
   roughness: number
 }
 
 export const HEDGE_FOLIAGE: Record<HedgePlant, HedgeFoliage> = {
-  none: {
+  default: {
     aspect: 0.6,
     widest: 0.5,
     spray: 1,
@@ -118,6 +129,7 @@ export const HEDGE_FOLIAGE: Record<HedgePlant, HedgeFoliage> = {
     lumps: 1,
     fresh: '#000000',
     freshShare: 0,
+    card: 0,
     roughness: 0.88,
   },
   // Small rounded leaves packed into a tight, fine, slightly glossy face. Too small to draw one by
@@ -128,13 +140,14 @@ export const HEDGE_FOLIAGE: Record<HedgePlant, HedgeFoliage> = {
     spray: 2,
     splay: 0.6,
     layer: 0.1,
-    cover: 1.8,
+    cover: 3.2,
     contrast: 0.85,
     velvet: 0.8,
     coarse: 0.008,
     lumps: 9,
     fresh: '#9cc24a',
     freshShare: 0.18,
+    card: 5.6,
     roughness: 0.6,
   },
   // Flat needles in two ranks along each shoot, drawn a sprig at a time as a narrow feather, over a
@@ -145,13 +158,14 @@ export const HEDGE_FOLIAGE: Record<HedgePlant, HedgeFoliage> = {
     spray: 3,
     splay: 0.5,
     layer: 0.3,
-    cover: 1.5,
+    cover: 7,
     contrast: 0.75,
     velvet: 0.8,
     coarse: 0.01,
     lumps: 7,
     fresh: '#8aa83c',
     freshShare: 0.16,
+    card: 5.8,
     roughness: 0.82,
   },
   // Oval leaves in pairs, semi-glossy, a little looser than box.
@@ -161,13 +175,14 @@ export const HEDGE_FOLIAGE: Record<HedgePlant, HedgeFoliage> = {
     spray: 3,
     splay: 0.5,
     layer: 0.15,
-    cover: 1.4,
+    cover: 5.2,
     contrast: 1,
     velvet: 0.45,
     coarse: 0.018,
     lumps: 5,
     fresh: '#93c450',
     freshShare: 0.12,
+    card: 5.4,
     roughness: 0.65,
   },
   // Long leathery leaves pointing outward along stout shoots: coarse and knobbly even clipped,
@@ -178,13 +193,14 @@ export const HEDGE_FOLIAGE: Record<HedgePlant, HedgeFoliage> = {
     spray: 4,
     splay: 0.4,
     layer: 0.25,
-    cover: 1.1,
+    cover: 2.6,
     contrast: 1.25,
     velvet: 0,
     coarse: 0.06,
     lumps: 2.2,
     fresh: '#7fb83c',
     freshShare: 0.1,
+    card: 3.6,
     roughness: 0.42,
   },
   // Oval leaves alternating along flat, level sprays that overlap like shingles.
@@ -194,13 +210,14 @@ export const HEDGE_FOLIAGE: Record<HedgePlant, HedgeFoliage> = {
     spray: 6,
     splay: 0.45,
     layer: 0.5,
-    cover: 1.4,
+    cover: 2.5,
     contrast: 1.1,
     velvet: 0.3,
     coarse: 0.025,
     lumps: 3.5,
     fresh: '#a8cc58',
     freshShare: 0.15,
+    card: 4.9,
     roughness: 0.8,
   },
   // The same sprays in burgundy, with red, translucent new leaves.
@@ -210,13 +227,14 @@ export const HEDGE_FOLIAGE: Record<HedgePlant, HedgeFoliage> = {
     spray: 6,
     splay: 0.45,
     layer: 0.5,
-    cover: 1.4,
+    cover: 2.5,
     contrast: 1.2,
     velvet: 0.35,
     coarse: 0.025,
     lumps: 3.5,
     fresh: '#a3443c',
     freshShare: 0.25,
+    card: 4.9,
     roughness: 0.8,
   },
   // Narrower, ribbed, matte leaves in the same level sprays.
@@ -226,13 +244,14 @@ export const HEDGE_FOLIAGE: Record<HedgePlant, HedgeFoliage> = {
     spray: 6,
     splay: 0.45,
     layer: 0.5,
-    cover: 1.4,
+    cover: 2.6,
     contrast: 1,
     velvet: 0.3,
     coarse: 0.02,
     lumps: 4,
     fresh: '#8fbf50',
     freshShare: 0.1,
+    card: 5.4,
     roughness: 0.85,
   },
   // Flat feathery fronds fanning from each shoot, drawn a frond at a time: dense, grey-green, low
@@ -243,13 +262,14 @@ export const HEDGE_FOLIAGE: Record<HedgePlant, HedgeFoliage> = {
     spray: 3,
     splay: 0.35,
     layer: 0.45,
-    cover: 1.3,
+    cover: 10,
     contrast: 0.7,
     velvet: 0.75,
     coarse: 0.012,
     lumps: 6,
     fresh: '#7f9e48',
     freshShare: 0.12,
+    card: 5.1,
     roughness: 0.85,
   },
 }

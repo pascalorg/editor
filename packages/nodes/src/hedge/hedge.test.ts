@@ -30,7 +30,8 @@ import { buildHedgeFloorplan } from './floorplan'
 import { hedgeFloorplanMoveTarget } from './floorplan-move'
 import { buildHedgeGeometry } from './geometry'
 import { buildHedge } from './hedge-mesh'
-import { hedgeMaterial } from './material'
+import { HEDGE_LEAF_ATLAS_WEBP } from './leaf-atlas-data'
+import { hedgeCardMaterial, hedgeMaterial } from './material'
 import { hedgeParametrics } from './parametrics'
 import { placeHedge } from './placement'
 
@@ -99,14 +100,15 @@ describe('a hedge’s meshes', () => {
     })
   })
 
-  test('each plant grows its own leaves, all counted, with its finish; none is plain foliage', () => {
+  test('each plant grows its sprays as cards from its own tile, all counted; default is plain foliage', () => {
     const plain = buildHedge(hedge(), FLAT_GROUND).meshes
-    const none = buildHedge(hedge({ species: 'none' }), FLAT_GROUND).meshes
+    const none = buildHedge(hedge({ species: 'default' }), FLAT_GROUND).meshes
     expect(none.length).toBe(plain.length)
     none.forEach((mesh, index) => {
       expect(mesh.position).toEqual(plain[index]?.position as Float32Array)
       expect(mesh.color).toEqual(plain[index]?.color as Float32Array)
       expect(mesh.roughness).toBeUndefined()
+      expect(mesh.uv).toBeUndefined()
     })
     /** The mean upward lean of the leaves' normals: level sprays face the sky. */
     const skyward = (meshes: typeof plain) => {
@@ -119,7 +121,7 @@ describe('a hedge’s meshes', () => {
       return sum / count
     }
     for (const plant of HEDGE_PLANTS) {
-      if (plant === 'none') continue
+      if (plant === 'default') continue
       const { plan, meshes } = buildHedge(
         hedge({ ...HEDGE_SPECIES[plant], species: plant }),
         FLAT_GROUND,
@@ -130,19 +132,42 @@ describe('a hedge’s meshes', () => {
         vertices += mesh.position.length / 3
         expect(mesh.position.every(Number.isFinite)).toBe(true)
         expect(mesh.roughness).toBe(HEDGE_FOLIAGE[plant].roughness)
+        // Every card reads its plant's tile of the atlas, and nothing else does.
+        const uv = mesh.uv as Float32Array
+        expect(uv.length).toBe((mesh.position.length / 3) * 2)
+        const tile = HEDGE_PLANTS.indexOf(plant) - 1
+        const [u0, v0] = [(tile % 4) / 4, Math.floor(tile / 4) / 2]
+        for (let t = mesh.bodyIndexCount; t < mesh.index.length; t++) {
+          const k = mesh.index[t] as number
+          const [u, v] = [uv[k * 2] as number, uv[k * 2 + 1] as number]
+          expect(u >= u0 && u <= u0 + 0.25 && v >= v0 && v <= v0 + 0.5).toBe(true)
+        }
       }
       expect(triangles).toBe(plan.estimate.triangles)
       expect(vertices).toBe(plan.estimate.vertices)
     }
     const beech = { ...HEDGE_SPECIES.beech, species: 'beech' as const }
     expect(skyward(buildHedge(hedge(beech), FLAT_GROUND).meshes)).toBeGreaterThan(
-      skyward(buildHedge(hedge({ ...beech, species: 'none' }), FLAT_GROUND).meshes) + 0.1,
+      skyward(buildHedge(hedge({ ...beech, species: 'default' }), FLAT_GROUND).meshes) + 0.1,
     )
-    const laurel = meshesOf(hedge({ ...HEDGE_SPECIES.laurel, species: 'laurel' }))
-    expect(laurel[0]?.material).toBe(hedgeMaterial(HEDGE_FOLIAGE.laurel.roughness))
-    expect(hedgeMaterial(HEDGE_FOLIAGE.laurel.roughness).roughness).toBeLessThan(
-      hedgeMaterial().roughness,
-    )
+    // The body keeps the plain foliage material; the cards take the glossy laurel's, cut out.
+    const [laurel] = meshesOf(hedge({ ...HEDGE_SPECIES.laurel, species: 'laurel' }))
+    const card = hedgeCardMaterial(HEDGE_FOLIAGE.laurel.roughness)
+    expect(laurel?.material).toEqual([hedgeMaterial(), card])
+    expect(laurel?.geometry.groups.map((group) => group.materialIndex)).toEqual([0, 1])
+    expect(card.alphaTest).toBeGreaterThan(0)
+    expect(card.roughness).toBeLessThan(hedgeMaterial().roughness)
+  })
+
+  test('the leaf atlas is a WebP of four tiles across, colour over cut-out', () => {
+    const bytes = Uint8Array.from(atob(HEDGE_LEAF_ATLAS_WEBP), (c) => c.charCodeAt(0))
+    const tag = (at: number) => String.fromCharCode(...bytes.subarray(at, at + 4))
+    expect([tag(0), tag(8), tag(12)]).toEqual(['RIFF', 'WEBP', 'VP8 '])
+    // A lossy frame's size follows its start code, 14 bits each.
+    expect([bytes[23], bytes[24], bytes[25]]).toEqual([0x9d, 0x01, 0x2a])
+    const width = ((bytes[26] as number) | ((bytes[27] as number) << 8)) & 0x3fff
+    const height = ((bytes[28] as number) | ((bytes[29] as number) << 8)) & 0x3fff
+    expect([width, height]).toEqual([1024, 1024])
   })
 
   test('on stilts the leafy part stands on bare trunks, one a spacing, closed underneath', () => {

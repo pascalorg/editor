@@ -12,6 +12,7 @@ export {
   type HedgeFoliage,
   type HedgePlant,
   type HedgeSpecies,
+  hedgePlantOf,
 } from './hedge-limits'
 
 /** The section a hedge is clipped to. */
@@ -21,7 +22,10 @@ export const HedgeProfile = z.enum(HEDGE_PROFILES)
 export const HedgeEdging = z.enum(HEDGE_EDGINGS)
 
 /** The plant a hedge is grown from, which shapes and arranges its leaves. */
-export const HedgePlantName = z.enum(HEDGE_PLANTS)
+export const HedgePlantName = z.preprocess(
+  (name) => (name === 'none' ? 'default' : name),
+  z.enum(HEDGE_PLANTS),
+)
 
 const coordinate = z
   .number()
@@ -54,7 +58,7 @@ export const HedgeNode = BaseNode.extend({
   width: z.number().finite().min(HEDGE_LIMITS.minWidth).max(HEDGE_LIMITS.maxWidth).default(0.7),
   clip: z.number().finite().min(0).max(1).default(1),
   profile: HedgeProfile.default('box'),
-  species: HedgePlantName.default('none'),
+  species: HedgePlantName.default('default'),
   leafSize: z
     .number()
     .finite()

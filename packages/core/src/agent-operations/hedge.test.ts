@@ -238,7 +238,7 @@ describe('add_hedge', () => {
     const hedgeId = made.result.hedgeId
     const scene = applySceneChanges(nodes, made.changes ?? {})
     const laurel = call(scene, { hedgeId, species: 'laurel', profile: 'box' })
-    const plain = call(scene, { hedgeId, species: 'none' })
+    const plain = call(scene, { hedgeId, species: 'default' })
 
     expect(made.changes?.create?.[0]?.node).toMatchObject({
       ...HEDGE_SPECIES.yew,
@@ -248,7 +248,7 @@ describe('add_hedge', () => {
     expect(laurel.changes?.update).toEqual([
       { id: hedgeId, data: { ...HEDGE_SPECIES.laurel, species: 'laurel', profile: 'box' } },
     ])
-    expect(plain.changes?.update).toEqual([{ id: hedgeId, data: { species: 'none' } }])
+    expect(plain.changes?.update).toEqual([{ id: hedgeId, data: { species: 'default' } }])
   })
 
   test('colour variation is stored as given, and a new hedge has none', () => {

@@ -4,6 +4,8 @@ import {
   HEDGE_CHUNK_ROWS,
   HEDGE_EMBED,
   HEDGE_FOLIAGE,
+  HEDGE_PLANTS,
+  HEDGE_SPECIES,
   HEDGE_TRUNK_RINGS,
   HEDGE_TRUNK_SIDES,
   type HedgeFoliage,
@@ -346,6 +348,116 @@ function writeSpray(
   }
 }
 
+/** The leaf atlas is four tiles across and two down, a plant's after another's, `default` none. */
+export const HEDGE_ATLAS_COLUMNS = 4
+export const HEDGE_ATLAS_ROWS = 2
+
+/**
+ * One spray of a plant as a card: a square bearing the atlas's picture of a real sprig of it, cut
+ * out round its leaves by the material. It lies as `writeSpray`'s shoot does, in a plane between
+ * the body's face and level, its stalk tucked into the body and its tip standing a little out, and
+ * is shaded mostly by the body's normal. Four vertices and two triangles, as a leaf is; `tile` is
+ * the plant's place in the atlas, and every vertex gets its reading of it in `uv`.
+ */
+function writeCard(
+  out: MeshWriter,
+  uv: Float32Array,
+  random: () => number,
+  foliage: HedgeFoliage,
+  look: LeafLook,
+  point: Rgb,
+  normal: Rgb,
+  tile: number,
+  scale: number,
+  [r, g, b]: Rgb,
+) {
+  // A card is a whole spray: laid as level as its leaves are, its foot would cut a line into the face.
+  const layer = foliage.layer * 0.4
+  const plane = normalize(
+    [normal[0] * (1 - layer), normal[1] * (1 - layer) + layer, normal[2] * (1 - layer)],
+    normal,
+  )
+  const wander = flatten([random() - 0.5, random() - 0.5, random() - 0.5], plane)
+  const upward = flatten([0, 1, 0], plane)
+  const outward = flatten(normal, plane)
+  const level = flatten(
+    [1 - plane[0] * plane[0], -plane[0] * plane[1], -plane[0] * plane[2]],
+    plane,
+  )
+  const shoot = normalize(
+    [
+      outward[0] + wander[0] * 1.6 + upward[0] * 0.6,
+      outward[1] + wander[1] * 1.6 + upward[1] * 0.6,
+      outward[2] + wander[2] * 1.6 + upward[2] * 0.6,
+    ],
+    normalize(level, [1, 0, 0]),
+  )
+  // Across the card, rolled a little out of the shoot's plane.
+  const across = normalize(cross(plane, shoot), [0, 0, 1])
+  const roll = (random() - 0.5) * look.roll * 0.4
+  const width = normalize(
+    [across[0] + plane[0] * roll, across[1] + plane[1] * roll, across[2] + plane[2] * roll],
+    across,
+  )
+  let face = normalize(cross(shoot, width), plane)
+  if (face[0] * normal[0] + face[1] * normal[1] + face[2] * normal[2] < 0)
+    face = [-face[0], -face[1], -face[2]]
+  const lit = normalize(
+    [
+      mix(face[0], normal[0], look.bodyNormal),
+      mix(face[1], normal[1], look.bodyNormal),
+      mix(face[2], normal[2], look.bodyNormal),
+    ],
+    normal,
+  )
+  const side = look.size * foliage.card * scale * (0.8 + 0.4 * random())
+  const half = side / 2
+  // The stalk end sits a little inside the body and the tip stands out over its neighbours.
+  const [sink, rise] = [side * (0.08 + look.lift * random()), side * (0.12 + 0.2 * random())]
+  const base: Rgb = [
+    point[0] - shoot[0] * side * 0.3 - normal[0] * sink,
+    point[1] - shoot[1] * side * 0.3 - normal[1] * sink,
+    point[2] - shoot[2] * side * 0.3 - normal[2] * sink,
+  ]
+  const tip: Rgb = [
+    base[0] + shoot[0] * side + normal[0] * (sink + rise),
+    base[1] + shoot[1] * side + normal[1] * (sink + rise),
+    base[2] + shoot[2] * side + normal[2] * (sink + rise),
+  ]
+  // The atlas's rows run down the picture: a tile's stalk is at its foot, its larger v.
+  const [u0, u1] = [
+    (tile % HEDGE_ATLAS_COLUMNS) / HEDGE_ATLAS_COLUMNS,
+    ((tile % HEDGE_ATLAS_COLUMNS) + 1) / HEDGE_ATLAS_COLUMNS,
+  ]
+  const row = (tile - (tile % HEDGE_ATLAS_COLUMNS)) / HEDGE_ATLAS_COLUMNS
+  const [vTip, vStalk] = [row / HEDGE_ATLAS_ROWS, (row + 1) / HEDGE_ATLAS_ROWS]
+  // Half the cards show the sprig mirrored, so a hedge of one picture does not repeat it.
+  const [left, right] = random() < 0.5 ? [u0, u1] : [u1, u0]
+  const corner = (at: Rgb, sign: number, u: number, v: number, by: number) => {
+    const k = writeVertex(
+      out,
+      at[0] + width[0] * half * sign,
+      at[1] + width[1] * half * sign,
+      at[2] + width[2] * half * sign,
+      lit[0],
+      lit[1],
+      lit[2],
+      r * by,
+      g * by,
+      b * by,
+    )
+    uv[k * 2] = u
+    uv[k * 2 + 1] = v
+    return k
+  }
+  const a = corner(base, -1, left, vStalk, 0.85)
+  const c = corner(base, 1, right, vStalk, 0.85)
+  const d = corner(tip, 1, right, vTip, 1.05)
+  const e = corner(tip, -1, left, vTip, 1.05)
+  writeTriangle(out, a, c, d)
+  writeTriangle(out, a, d, e)
+}
+
 function buildRun(
   input: HedgeFormInput,
   run: HedgeFootRun,
@@ -381,6 +493,19 @@ function buildRun(
     ]
   }
   const fresh = linearColor(foliage.fresh)
+  // A plant with cards shows its sprig's own colours, turned by however far its leaf colour has
+  // been moved off its usual one.
+  const cards = foliage.card > 0
+  const tile = HEDGE_PLANTS.indexOf(input.species) - 1
+  const tint: Rgb = [1, 1, 1]
+  if (cards && input.species !== 'default') {
+    const [own, usual] = [
+      linearColor(input.leafColor),
+      linearColor(HEDGE_SPECIES[input.species].leafColor),
+    ]
+    for (let k = 0; k < 3; k++)
+      tint[k] = Math.min(2.5, (own[k] as number) / Math.max(1e-4, usual[k] as number))
+  }
   // The shared writer brightens leaf tips by 10%; reserve that headroom for any input colour.
   for (const tone of [palette.dark, palette.mid, palette.light]) {
     tone[0] = Math.min(1 / 1.1, tone[0])
@@ -607,6 +732,7 @@ function buildRun(
       (input.stilts ? chunkRows * 6 : 0) +
       trunks * TRUNK_TRIANGLES * 3
     const indices = bodyIndexCount + leaves * 6
+    const uv = cards ? new Float32Array(vertices * 2) : undefined
     const out: MeshWriter = {
       position: new Float32Array(vertices * 3),
       normal: new Float32Array(vertices * 3),
@@ -689,7 +815,8 @@ function buildRun(
           (next * columns + j) * 3,
         ] as const
         // Plain foliage stands leaf by leaf; a plant's grows a shoot at a time, its leaves along it.
-        const step = sprays ? foliage.spray : 1
+        // A card is a whole spray, counted as one leaf.
+        const step = sprays && !cards ? foliage.spray : 1
         for (let n = 0; n < count; n += step) {
           // Not on the very foot: a leaf there would lie in the ground.
           const [u, v] = [
@@ -712,7 +839,21 @@ function buildRun(
           normal[1] /= d
           normal[2] /= d
           const tone = clamp01(0.15 + 0.42 * random() + 0.4 * patch(point[0], point[1], point[2]))
-          if (sprays) {
+          if (uv) {
+            const by = shade(i, j, point[1]) * (0.9 + 0.25 * tone)
+            writeCard(
+              out,
+              uv,
+              random,
+              foliage,
+              leafLook,
+              point,
+              normal,
+              tile,
+              1,
+              plant(point[0], point[2], [by * tint[0], by * tint[1], by * tint[2]]),
+            )
+          } else if (sprays) {
             const shadeBy = shade(i, j, point[1])
             const young = random() < foliage.freshShare
             writeSpray(
@@ -797,18 +938,30 @@ function buildRun(
             (points[at + 1] as number) + by * along - 0.01,
             (points[at + 2] as number) + bz * along + station.tz * fan,
           ]
-          writeLeaf(
-            out,
-            random,
-            shootLook,
-            point,
-            [bx, by, bz],
-            plant(
-              point[0],
-              point[2],
-              foliageTone(palette, 0.55 + 0.35 * random(), shade(row, column, point[1])),
-            ),
-          )
+          const tone = shade(row, column, point[1])
+          if (uv) {
+            const lit = tone * (0.95 + 0.2 * random())
+            writeCard(
+              out,
+              uv,
+              random,
+              foliage,
+              shootLook,
+              point,
+              [bx, by, bz],
+              tile,
+              0.55,
+              plant(point[0], point[2], [lit * tint[0], lit * tint[1], lit * tint[2]]),
+            )
+          } else
+            writeLeaf(
+              out,
+              random,
+              shootLook,
+              point,
+              [bx, by, bz],
+              plant(point[0], point[2], foliageTone(palette, 0.55 + 0.35 * random(), tone)),
+            )
         }
       }
     }
@@ -819,6 +972,7 @@ function buildRun(
       index: out.index,
       bodyIndexCount,
       ...(sprays ? { roughness: foliage.roughness } : {}),
+      ...(uv ? { uv } : {}),
     })
   }
 }

@@ -22673,6 +22673,17 @@ msgstr "Бук пурпурный"
 # AI-Provider: anthropic
 # AI-Model: claude-opus-5-5
 # Review-Notes: Offline coding-assistant draft in architectural/editor context; no translation-provider call; fluent human review required.
+# English: "Default"
+# Source-Hash: 4ca0e0e73229540c
+# Review: required
+#: packages/nodes/src/hedge/species-control.tsx
+#, fuzzy
+msgid "node.hedge.species.default"
+msgstr "По умолчанию"
+
+# AI-Provider: anthropic
+# AI-Model: claude-opus-5-5
+# Review-Notes: Offline coding-assistant draft in architectural/editor context; no translation-provider call; fluent human review required.
 # Source-Hash: 585aac0455083685
 # Review: required
 # English: "Hornbeam"
@@ -22713,17 +22724,6 @@ msgstr "Лавр"
 #, fuzzy
 msgid "node.hedge.species.leylandii"
 msgstr "Лейланди"
-
-# AI-Provider: anthropic
-# AI-Model: claude-opus-5-5
-# Review-Notes: Offline coding-assistant draft in architectural/editor context; no translation-provider call; fluent human review required.
-# English: "None"
-# Source-Hash: f2953d2931e36d0c
-# Review: required
-#: packages/nodes/src/hedge/species-control.tsx
-#, fuzzy
-msgid "node.hedge.species.none"
-msgstr "Нет"
 
 # AI-Provider: anthropic
 # AI-Model: claude-opus-5-5

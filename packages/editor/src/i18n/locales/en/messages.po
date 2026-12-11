@@ -12428,6 +12428,10 @@ msgid "node.hedge.species.copperBeech"
 msgstr "Copper beech"
 
 #: packages/nodes/src/hedge/species-control.tsx
+msgid "node.hedge.species.default"
+msgstr "Default"
+
+#: packages/nodes/src/hedge/species-control.tsx
 msgid "node.hedge.species.hornbeam"
 msgstr "Hornbeam"
 
@@ -12442,10 +12446,6 @@ msgstr "Laurel"
 #: packages/nodes/src/hedge/species-control.tsx
 msgid "node.hedge.species.leylandii"
 msgstr "Leylandii"
-
-#: packages/nodes/src/hedge/species-control.tsx
-msgid "node.hedge.species.none"
-msgstr "None"
 
 #: packages/nodes/src/hedge/species-control.tsx
 msgid "node.hedge.species.privet"

@@ -76,13 +76,13 @@ describe('the stored hedge', () => {
       visible: _v,
       ...own
     } = node
-    expect(JSON.stringify(own).length).toBeLessThan(370)
+    expect(JSON.stringify(own).length).toBeLessThan(375)
   })
 
   test("a new hedge is grown from no plant, and each plant's usual values make a valid hedge", () => {
     const fresh = HedgeNode.parse({ path: wavy })
     expect(fresh).toMatchObject({
-      species: 'none',
+      species: 'default',
       profile: 'box',
       leafSize: 0.09,
       leafColor: '#4c8a32',
@@ -92,13 +92,21 @@ describe('the stored hedge', () => {
     })
     expect(Object.keys(HEDGE_FOLIAGE).sort()).toEqual([...HEDGE_PLANTS].sort())
     expect(Object.keys(HEDGE_SPECIES).sort()).toEqual(
-      HEDGE_PLANTS.filter((p) => p !== 'none').sort(),
+      HEDGE_PLANTS.filter((p) => p !== 'default').sort(),
     )
     for (const [name, usual] of Object.entries(HEDGE_SPECIES))
       expect(HedgeNode.parse({ path: wavy, ...usual, species: name })).toMatchObject({
         ...usual,
         species: name,
       })
+  })
+
+  test('a hedge saved with the plant named none loads, and plans, as default', () => {
+    expect(hedge({ species: 'none' as never }).species).toBe('default')
+    const saved = { ...hedge(), species: 'none' } as unknown as HedgeNode
+    expect(planHedge(saved, groundReadOf(null)).estimate).toEqual(
+      planHedge(hedge(), groundReadOf(null)).estimate,
+    )
   })
 
   test('a hedge saved before a field existed loads with the first generator', () => {
