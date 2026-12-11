@@ -13,8 +13,15 @@
     "test": "bun test lib && bun test proxy.test.ts"
   },
   "dependencies": {
+    "@ai-sdk/anthropic": "4.0.87",
+    "@ai-sdk/google": "4.0.104",
+    "@ai-sdk/openai": "4.0.101",
+    "@ai-sdk/openai-compatible": "3.0.77",
+    "@ai-sdk/provider": "4.0.33",
+    "@ai-sdk/react": "^4.0.156",
     "@iconify/react": "^6.0.4",
     "@mint/pascal-plugin": "github:mintdotgg/mint-pascal-plugin#902c546dbaece6b31455c0dc394afe6b9cd136fe",
+    "@modelcontextprotocol/client": "^2.3.1",
     "@number-flow/react": "^0.6.2",
     "@pascal-app/core": "*",
     "@pascal-app/editor": "*",
@@ -34,6 +41,7 @@
     "@react-three/xr": "^6.6.32",
     "@tailwindcss/postcss": "^4.3.5",
     "@webxr/plugin": "github:sudhir9297/webxr-pascal-plugin#9cd90457fc823d5d633d38e9575856c854aeb4d4",
+    "ai": "^7.0.152",
     "clsx": "^2.1.1",
     "geist": "^1.9.2",
     "lucide-react": "^1.77.0",

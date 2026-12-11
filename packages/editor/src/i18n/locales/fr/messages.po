@@ -23,6 +23,222 @@ msgstr ""
 msgid "app.appShell.pascalHome"
 msgstr "Accueil Pascal"
 
+# English: "Attached image"
+# Source-Hash: aea9fe6fd249c5b3
+# Review: required
+#: apps/editor/components/assistant-panel.tsx
+#, fuzzy
+msgid "app.assistant.attachedImage"
+msgstr "Image jointe"
+
+# English: "Attach a floor plan or photo"
+# Source-Hash: df48e58721f1e6fd
+# Review: required
+#: apps/editor/components/assistant-panel.tsx
+#, fuzzy
+msgid "app.assistant.attachImage"
+msgstr "Joindre un plan ou une photo"
+
+# English: "Build this floor plan in the project, room by room."
+# Source-Hash: 7b75549bfe89d2b7
+# Review: required
+#: apps/editor/components/assistant-panel.tsx
+#, fuzzy
+msgid "app.assistant.buildAttachedPlan"
+msgstr "Construis ce plan dans le projet, pièce par pièce."
+
+# English: "Clear conversation"
+# Source-Hash: da8d605b3cb444f1
+# Review: required
+#: apps/editor/components/assistant-panel.tsx
+#, fuzzy
+msgid "app.assistant.clearConversation"
+msgstr "Effacer la conversation"
+
+# English: "That image is over 8 MB; attach a smaller one."
+# Source-Hash: d7d536c93327b08a
+# Review: required
+#: apps/editor/components/assistant-panel.tsx
+#, fuzzy
+msgid "app.assistant.imageTooLarge"
+msgstr "Cette image dépasse 8 Mo ; joignez-en une plus petite."
+
+# English: "Describe a change and the assistant builds it in this project. Changes save and show in the editor as it works."
+# Source-Hash: 64f017f18992a6c6
+# Review: required
+#: apps/editor/components/assistant-panel.tsx
+#, fuzzy
+msgid "app.assistant.intro"
+msgstr "Décrivez une modification et l'assistant la construit dans ce projet. Les modifications sont enregistrées et apparaissent dans l'éditeur au fur et à mesure."
+
+# English: "Model"
+# Source-Hash: 9c16c09f0c180580
+# Review: required
+#: apps/editor/components/assistant-panel.tsx
+#, fuzzy
+msgid "app.assistant.model"
+msgstr "Modèle"
+
+# English: "Ask the assistant to build or change something…"
+# Source-Hash: 6804baa440b3fe0e
+# Review: required
+#: apps/editor/components/assistant-panel.tsx
+#, fuzzy
+msgid "app.assistant.placeholder"
+msgstr "Demandez à l'assistant de construire ou de modifier quelque chose…"
+
+# English: "Remove image"
+# Source-Hash: c073af72e35addec
+# Review: required
+#: apps/editor/components/assistant-panel.tsx
+#, fuzzy
+msgid "app.assistant.removeImage"
+msgstr "Retirer l'image"
+
+# English: "Send"
+# Source-Hash: 31d32c960114af1d
+# Review: required
+#: apps/editor/components/assistant-panel.tsx
+#, fuzzy
+msgid "app.assistant.send"
+msgstr "Envoyer"
+
+# English: "Add a key for any one provider to the .env file at the repository root, then restart the dev server:"
+# Source-Hash: cb9ad51ac2eacb9c
+# Review: required
+#: apps/editor/components/assistant-panel.tsx
+#, fuzzy
+msgid "app.assistant.setup.addKey"
+msgstr "Ajoutez une clé pour l'un des fournisseurs dans le fichier .env à la racine du dépôt, puis redémarrez le serveur de développement :"
+
+# English: "Or run Ollama on this computer: its models appear here without a key."
+# Source-Hash: 48dda380a113a4dc
+# Review: required
+#: apps/editor/components/assistant-panel.tsx
+#, fuzzy
+msgid "app.assistant.setup.ollama"
+msgstr "Ou lancez Ollama sur cet ordinateur : ses modèles apparaissent ici sans clé."
+
+# English: "The assistant needs a model"
+# Source-Hash: 03cfbe8e09d18ba2
+# Review: required
+#: apps/editor/components/assistant-panel.tsx
+#, fuzzy
+msgid "app.assistant.setup.title"
+msgstr "L'assistant a besoin d'un modèle"
+
+# English: "Stop"
+# Source-Hash: 4a784e3e95a08715
+# Review: required
+#: apps/editor/components/assistant-panel.tsx
+#, fuzzy
+msgid "app.assistant.stop"
+msgstr "Arrêter"
+
+# English: "The assistant stopped with an error."
+# Source-Hash: 3be8a67f07729238
+# Review: required
+#: apps/editor/components/assistant-panel.tsx
+#, fuzzy
+msgid "app.assistant.stoppedWithError"
+msgstr "L'assistant s'est arrêté sur une erreur."
+
+# English: "Add a 4 × 3 m bedroom with a door and a window"
+# Source-Hash: 8aa89d8d08e5b250
+# Review: required
+#: apps/editor/components/assistant-panel.tsx
+#, fuzzy
+msgid "app.assistant.suggestion.bedroom"
+msgstr "Ajoute une chambre de 4 × 3 m avec une porte et une fenêtre"
+
+# English: "Furnish the kitchen with catalog furniture"
+# Source-Hash: d38a6411f1875b7f
+# Review: required
+#: apps/editor/components/assistant-panel.tsx
+#, fuzzy
+msgid "app.assistant.suggestion.furnishKitchen"
+msgstr "Meuble la cuisine avec des meubles du catalogue"
+
+# English: "Paint the living room walls a warm white"
+# Source-Hash: 4ca213d1dbbb441e
+# Review: required
+#: apps/editor/components/assistant-panel.tsx
+#, fuzzy
+msgid "app.assistant.suggestion.paintLivingRoom"
+msgstr "Peins les murs du salon en blanc chaud"
+
+# English: "Summarise what is on this floor"
+# Source-Hash: d0dc43fc13740aab
+# Review: required
+#: apps/editor/components/assistant-panel.tsx
+#, fuzzy
+msgid "app.assistant.suggestion.summarise"
+msgstr "Résume ce qui se trouve à cet étage"
+
+# English: "Thinking…"
+# Source-Hash: 6b3d668827c1cee9
+# Review: required
+#: apps/editor/components/assistant-panel.tsx
+#, fuzzy
+msgid "app.assistant.thinking"
+msgstr "Réflexion…"
+
+# English: "Assistant"
+# Source-Hash: a6a96be90cb765eb
+# Review: required
+#: apps/editor/components/assistant-panel.tsx
+#, fuzzy
+msgid "app.assistant.title"
+msgstr "Assistant"
+
+# English: "You can pick another model from the menu above and try again."
+# Source-Hash: 68f4d18daa5b9e3d
+# Review: required
+#: apps/editor/components/assistant-panel.tsx
+#, fuzzy
+msgid "app.assistant.tryAnotherModel"
+msgstr "Vous pouvez choisir un autre modèle dans le menu ci-dessus et réessayer."
+
+# English: "Undo failed."
+# Source-Hash: 907dfb4cf4aa65aa
+# Review: required
+#: apps/editor/components/assistant-panel.tsx
+#, fuzzy
+msgid "app.assistant.undoFailed"
+msgstr "L'annulation a échoué."
+
+# English: "Undo failed ({status})."
+# Source-Hash: 1671664280c38a14
+# Review: required
+#: apps/editor/components/assistant-panel.tsx
+#, fuzzy
+msgid "app.assistant.undoFailedStatus"
+msgstr "L'annulation a échoué ({status})."
+
+# English: "Undo the last request’s changes"
+# Source-Hash: 7738348ddd51115b
+# Review: required
+#: apps/editor/components/assistant-panel.tsx
+#, fuzzy
+msgid "app.assistant.undoLastRequest"
+msgstr "Annuler les modifications de la dernière demande"
+
+# English: "The last request’s changes were undone."
+# Source-Hash: dac9b2aec565bffd
+# Review: required
+#: apps/editor/components/assistant-panel.tsx
+#, fuzzy
+msgid "app.assistant.undone"
+msgstr "Les modifications de la dernière demande ont été annulées."
+
+# English: "The project could not be read."
+# Source-Hash: 4a7608d3a80971b2
+# Review: required
+#: apps/editor/components/assistant-panel.tsx
+#, fuzzy
+msgid "app.assistant.undoUnreadable"
+msgstr "Le projet n'a pas pu être lu."
+
 # Source-Hash: 534540df302975a6
 # Review: required
 # AI-Provider: claude-code
@@ -1183,6 +1399,14 @@ msgstr "Création du projet d’exemple…"
 #, fuzzy
 msgid "app.sceneLoader.anotherSessionSavedFirstRefresh"
 msgstr "Une autre session a enregistré en premier — actualiser ?"
+
+# English: "Assistant"
+# Source-Hash: a6a96be90cb765eb
+# Review: required
+#: apps/editor/components/scene-loader.tsx
+#, fuzzy
+msgid "app.sceneLoader.assistant"
+msgstr "Assistant"
 
 # Source-Hash: 8f4b2028ad75465d
 # Review: required

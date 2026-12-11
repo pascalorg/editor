@@ -23,6 +23,222 @@ msgstr ""
 msgid "app.appShell.pascalHome"
 msgstr "Pascal 首页"
 
+# English: "Attached image"
+# Source-Hash: aea9fe6fd249c5b3
+# Review: required
+#: apps/editor/components/assistant-panel.tsx
+#, fuzzy
+msgid "app.assistant.attachedImage"
+msgstr "附加的图片"
+
+# English: "Attach a floor plan or photo"
+# Source-Hash: df48e58721f1e6fd
+# Review: required
+#: apps/editor/components/assistant-panel.tsx
+#, fuzzy
+msgid "app.assistant.attachImage"
+msgstr "附加平面图或照片"
+
+# English: "Build this floor plan in the project, room by room."
+# Source-Hash: 7b75549bfe89d2b7
+# Review: required
+#: apps/editor/components/assistant-panel.tsx
+#, fuzzy
+msgid "app.assistant.buildAttachedPlan"
+msgstr "请在项目中按房间逐一构建这张平面图。"
+
+# English: "Clear conversation"
+# Source-Hash: da8d605b3cb444f1
+# Review: required
+#: apps/editor/components/assistant-panel.tsx
+#, fuzzy
+msgid "app.assistant.clearConversation"
+msgstr "清除对话"
+
+# English: "That image is over 8 MB; attach a smaller one."
+# Source-Hash: d7d536c93327b08a
+# Review: required
+#: apps/editor/components/assistant-panel.tsx
+#, fuzzy
+msgid "app.assistant.imageTooLarge"
+msgstr "图片超过 8 MB，请附加更小的图片。"
+
+# English: "Describe a change and the assistant builds it in this project. Changes save and show in the editor as it works."
+# Source-Hash: 64f017f18992a6c6
+# Review: required
+#: apps/editor/components/assistant-panel.tsx
+#, fuzzy
+msgid "app.assistant.intro"
+msgstr "描述一项更改，助手会在此项目中构建它。更改会在工作过程中保存并显示在编辑器中。"
+
+# English: "Model"
+# Source-Hash: 9c16c09f0c180580
+# Review: required
+#: apps/editor/components/assistant-panel.tsx
+#, fuzzy
+msgid "app.assistant.model"
+msgstr "模型"
+
+# English: "Ask the assistant to build or change something…"
+# Source-Hash: 6804baa440b3fe0e
+# Review: required
+#: apps/editor/components/assistant-panel.tsx
+#, fuzzy
+msgid "app.assistant.placeholder"
+msgstr "让助手构建或更改内容…"
+
+# English: "Remove image"
+# Source-Hash: c073af72e35addec
+# Review: required
+#: apps/editor/components/assistant-panel.tsx
+#, fuzzy
+msgid "app.assistant.removeImage"
+msgstr "移除图片"
+
+# English: "Send"
+# Source-Hash: 31d32c960114af1d
+# Review: required
+#: apps/editor/components/assistant-panel.tsx
+#, fuzzy
+msgid "app.assistant.send"
+msgstr "发送"
+
+# English: "Add a key for any one provider to the .env file at the repository root, then restart the dev server:"
+# Source-Hash: cb9ad51ac2eacb9c
+# Review: required
+#: apps/editor/components/assistant-panel.tsx
+#, fuzzy
+msgid "app.assistant.setup.addKey"
+msgstr "在仓库根目录的 .env 文件中添加任一提供商的密钥，然后重启开发服务器："
+
+# English: "Or run Ollama on this computer: its models appear here without a key."
+# Source-Hash: 48dda380a113a4dc
+# Review: required
+#: apps/editor/components/assistant-panel.tsx
+#, fuzzy
+msgid "app.assistant.setup.ollama"
+msgstr "或在这台电脑上运行 Ollama：无需密钥，其模型会显示在这里。"
+
+# English: "The assistant needs a model"
+# Source-Hash: 03cfbe8e09d18ba2
+# Review: required
+#: apps/editor/components/assistant-panel.tsx
+#, fuzzy
+msgid "app.assistant.setup.title"
+msgstr "助手需要一个模型"
+
+# English: "Stop"
+# Source-Hash: 4a784e3e95a08715
+# Review: required
+#: apps/editor/components/assistant-panel.tsx
+#, fuzzy
+msgid "app.assistant.stop"
+msgstr "停止"
+
+# English: "The assistant stopped with an error."
+# Source-Hash: 3be8a67f07729238
+# Review: required
+#: apps/editor/components/assistant-panel.tsx
+#, fuzzy
+msgid "app.assistant.stoppedWithError"
+msgstr "助手因错误而停止。"
+
+# English: "Add a 4 × 3 m bedroom with a door and a window"
+# Source-Hash: 8aa89d8d08e5b250
+# Review: required
+#: apps/editor/components/assistant-panel.tsx
+#, fuzzy
+msgid "app.assistant.suggestion.bedroom"
+msgstr "添加一间带门和窗的 4 × 3 m 卧室"
+
+# English: "Furnish the kitchen with catalog furniture"
+# Source-Hash: d38a6411f1875b7f
+# Review: required
+#: apps/editor/components/assistant-panel.tsx
+#, fuzzy
+msgid "app.assistant.suggestion.furnishKitchen"
+msgstr "用目录中的家具布置厨房"
+
+# English: "Paint the living room walls a warm white"
+# Source-Hash: 4ca213d1dbbb441e
+# Review: required
+#: apps/editor/components/assistant-panel.tsx
+#, fuzzy
+msgid "app.assistant.suggestion.paintLivingRoom"
+msgstr "将客厅墙面刷成暖白色"
+
+# English: "Summarise what is on this floor"
+# Source-Hash: d0dc43fc13740aab
+# Review: required
+#: apps/editor/components/assistant-panel.tsx
+#, fuzzy
+msgid "app.assistant.suggestion.summarise"
+msgstr "概述这一层有什么"
+
+# English: "Thinking…"
+# Source-Hash: 6b3d668827c1cee9
+# Review: required
+#: apps/editor/components/assistant-panel.tsx
+#, fuzzy
+msgid "app.assistant.thinking"
+msgstr "思考中…"
+
+# English: "Assistant"
+# Source-Hash: a6a96be90cb765eb
+# Review: required
+#: apps/editor/components/assistant-panel.tsx
+#, fuzzy
+msgid "app.assistant.title"
+msgstr "助手"
+
+# English: "You can pick another model from the menu above and try again."
+# Source-Hash: 68f4d18daa5b9e3d
+# Review: required
+#: apps/editor/components/assistant-panel.tsx
+#, fuzzy
+msgid "app.assistant.tryAnotherModel"
+msgstr "你可以从上方菜单选择其他模型后重试。"
+
+# English: "Undo failed."
+# Source-Hash: 907dfb4cf4aa65aa
+# Review: required
+#: apps/editor/components/assistant-panel.tsx
+#, fuzzy
+msgid "app.assistant.undoFailed"
+msgstr "撤销失败。"
+
+# English: "Undo failed ({status})."
+# Source-Hash: 1671664280c38a14
+# Review: required
+#: apps/editor/components/assistant-panel.tsx
+#, fuzzy
+msgid "app.assistant.undoFailedStatus"
+msgstr "撤销失败（{status}）。"
+
+# English: "Undo the last request’s changes"
+# Source-Hash: 7738348ddd51115b
+# Review: required
+#: apps/editor/components/assistant-panel.tsx
+#, fuzzy
+msgid "app.assistant.undoLastRequest"
+msgstr "撤销上一次请求的更改"
+
+# English: "The last request’s changes were undone."
+# Source-Hash: dac9b2aec565bffd
+# Review: required
+#: apps/editor/components/assistant-panel.tsx
+#, fuzzy
+msgid "app.assistant.undone"
+msgstr "已撤销上一次请求的更改。"
+
+# English: "The project could not be read."
+# Source-Hash: 4a7608d3a80971b2
+# Review: required
+#: apps/editor/components/assistant-panel.tsx
+#, fuzzy
+msgid "app.assistant.undoUnreadable"
+msgstr "无法读取项目。"
+
 # Source-Hash: 534540df302975a6
 # Review: required
 # AI-Provider: claude-code
@@ -1183,6 +1399,14 @@ msgstr "正在创建示例项目…"
 #, fuzzy
 msgid "app.sceneLoader.anotherSessionSavedFirstRefresh"
 msgstr "另一个会话已先保存——要刷新吗？"
+
+# English: "Assistant"
+# Source-Hash: a6a96be90cb765eb
+# Review: required
+#: apps/editor/components/scene-loader.tsx
+#, fuzzy
+msgid "app.sceneLoader.assistant"
+msgstr "助手"
 
 # Source-Hash: 8f4b2028ad75465d
 # Review: required
