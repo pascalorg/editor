@@ -5,6 +5,7 @@ import {
   HedgeNode,
   resolveSiteGround,
   useLiveNodeOverrides,
+  usePascalI18n,
   useScene,
 } from '@pascal-app/core'
 import {
@@ -371,6 +372,7 @@ function HedgeExtendHandle({
   lift: (x: number, z: number) => number
   y: number
 }) {
+  const i18n = usePascalI18n()
   const [hovered, setHovered] = useState(false)
   const endRef = useRef<Group>(null)
   const beforeRef = useRef<Group>(null)
@@ -399,7 +401,15 @@ function HedgeExtendHandle({
         <Html center style={{ pointerEvents: 'none', userSelect: 'none' }} zIndexRange={[60, 0]}>
           <button
             aria-label={
-              atStart ? 'Draw the hedge on from its start' : 'Draw the hedge on from its end'
+              atStart
+                ? i18n._({
+                    id: 'node.hedge.extend.fromStart',
+                    message: 'Draw the hedge on from its start',
+                  })
+                : i18n._({
+                    id: 'node.hedge.extend.fromEnd',
+                    message: 'Draw the hedge on from its end',
+                  })
             }
             className="flex h-6 w-6 cursor-copy items-center justify-center rounded-full text-white shadow-md ring-2 ring-white/80"
             onClick={(event) => {
@@ -412,7 +422,10 @@ function HedgeExtendHandle({
             onPointerUp={(event) => event.stopPropagation()}
             ref={buttonRef}
             style={{ background: color, pointerEvents: 'auto' }}
-            title="Continue the hedge from here"
+            title={i18n._({
+              id: 'node.hedge.extend.title',
+              message: 'Continue the hedge from here',
+            })}
             type="button"
           >
             <Plus className="h-4 w-4" strokeWidth={3} />

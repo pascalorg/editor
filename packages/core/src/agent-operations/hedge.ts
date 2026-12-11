@@ -7,7 +7,7 @@ import { classifyEdges, outwardNormal, resolveFrontEdge } from '../lib/setback-e
 import { levelLocalToWorldXZ } from '../lib/terrain-support-query'
 import { queryNodes } from '../runtime/node-queries'
 import { type AnyNode, type BuildingNode, HedgeNode, type SiteNode } from '../schema'
-import { HEDGE_LIMITS } from '../schema/nodes/hedge-limits'
+import { HEDGE_LIMITS, HEDGE_SPECIES } from '../schema/nodes/hedge-limits'
 import type { AgentOperation, SceneNodes } from './types'
 
 const inputSchema = z.strictObject(addHedgeTool.input)
@@ -194,6 +194,7 @@ function fields(input: Input, line: { points: Point[]; closed: boolean } | null)
     ...(input.height === undefined ? {} : { height: input.height }),
     ...(input.width === undefined ? {} : { width: input.width }),
     ...(input.clip === undefined ? {} : { clip: input.clip }),
+    ...(input.species === undefined ? {} : HEDGE_SPECIES[input.species]),
     ...(input.profile === undefined ? {} : { profile: input.profile }),
     ...(input.leafSize === undefined ? {} : { leafSize: input.leafSize }),
     ...(input.leafColor === undefined ? {} : { leafColor: input.leafColor }),

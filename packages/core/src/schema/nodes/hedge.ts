@@ -2,7 +2,13 @@ import { z } from 'zod'
 import { BaseNode, nodeType, objectId } from '../base'
 import { HEDGE_LIMITS, HEDGE_PROFILES } from './hedge-limits'
 
-export { HEDGE_LIMITS, HEDGE_PROFILES } from './hedge-limits'
+export {
+  HEDGE_LIMITS,
+  HEDGE_PROFILES,
+  HEDGE_SPECIES,
+  type HedgeSpecies,
+  hedgeSpeciesOf,
+} from './hedge-limits'
 
 /** The section a hedge is clipped to. */
 export const HedgeProfile = z.enum(HEDGE_PROFILES)

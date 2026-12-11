@@ -5,7 +5,7 @@ import {
   HEDGE_MAX_LENGTH_M,
   isAgentRefusal,
 } from '../agent-tools'
-import { BuildingNode, HedgeNode, SiteNode, SlabNode } from '../index'
+import { BuildingNode, HEDGE_SPECIES, HedgeNode, SiteNode, SlabNode } from '../index'
 import {
   AGENT_OPERATIONS,
   type AgentContext,
@@ -230,6 +230,20 @@ describe('add_hedge', () => {
       { id: hedgeId, data: { gaps: [{ at: 12, width: 2 }] } },
     ])
     expect(taller.changes?.create).toBeUndefined()
+  })
+
+  test("a species sets that plant's foliage and section, and a field given beside it wins", () => {
+    const { nodes } = garden()
+    const made = call(nodes, { points: straight, species: 'yew' })
+    const hedgeId = made.result.hedgeId
+    const scene = applySceneChanges(nodes, made.changes ?? {})
+    const laurel = call(scene, { hedgeId, species: 'laurel', profile: 'box' })
+
+    expect(made.changes?.create?.[0]?.node).toMatchObject({ ...HEDGE_SPECIES.yew, height: 1.2 })
+    expect(made.changes?.create?.[0]?.node).not.toHaveProperty('species')
+    expect(laurel.changes?.update).toEqual([
+      { id: hedgeId, data: { ...HEDGE_SPECIES.laurel, profile: 'box' } },
+    ])
   })
 
   test('editing a saved generation-1 hedge preserves its generator and omitted fields', () => {

@@ -30633,6 +30633,39 @@ msgstr "雨樋"
 msgid "node.hedge.description"
 msgstr "線に沿って植えた生け垣。刈り込んだばかりのものも、伸ばしたままのものも。"
 
+# AI-Provider: anthropic
+# AI-Model: claude-opus-5-5
+# Review-Notes: Offline coding-assistant draft in architectural/editor context; no translation-provider call; fluent human review required.
+# English: "Draw the hedge on from its end"
+# Source-Hash: 955edc271b8b99b2
+# Review: required
+#: packages/nodes/src/hedge/definition.edit-points.tsx
+#, fuzzy
+msgid "node.hedge.extend.fromEnd"
+msgstr "生垣を終点から延長"
+
+# AI-Provider: anthropic
+# AI-Model: claude-opus-5-5
+# Review-Notes: Offline coding-assistant draft in architectural/editor context; no translation-provider call; fluent human review required.
+# English: "Draw the hedge on from its start"
+# Source-Hash: eb19fe049b9d3726
+# Review: required
+#: packages/nodes/src/hedge/definition.edit-points.tsx
+#, fuzzy
+msgid "node.hedge.extend.fromStart"
+msgstr "生垣を始点から延長"
+
+# AI-Provider: anthropic
+# AI-Model: claude-opus-5-5
+# Review-Notes: Offline coding-assistant draft in architectural/editor context; no translation-provider call; fluent human review required.
+# English: "Continue the hedge from here"
+# Source-Hash: df57a617c468212a
+# Review: required
+#: packages/nodes/src/hedge/definition.edit-points.tsx
+#, fuzzy
+msgid "node.hedge.extend.title"
+msgstr "ここから生垣を続ける"
+
 # Source-Hash: 71b0dcd154aa1922
 # Review: required
 # AI-Provider: anthropic
@@ -30643,6 +30676,116 @@ msgstr "線に沿って植えた生け垣。刈り込んだばかりのものも
 #, fuzzy
 msgid "node.hedge.label"
 msgstr "生け垣"
+
+# AI-Provider: anthropic
+# AI-Model: claude-opus-5-5
+# Review-Notes: Offline coding-assistant draft in architectural/editor context; no translation-provider call; fluent human review required.
+# Source-Hash: bb91cc025d16f90d
+# Review: required
+# English: "Beech"
+#: packages/nodes/src/hedge/species-control.tsx
+#, fuzzy
+msgid "node.hedge.species.beech"
+msgstr "ブナ"
+
+# AI-Provider: anthropic
+# AI-Model: claude-opus-5-5
+# Review-Notes: Offline coding-assistant draft in architectural/editor context; no translation-provider call; fluent human review required.
+# Source-Hash: f10db6c75370934c
+# Review: required
+# English: "Boxwood"
+#: packages/nodes/src/hedge/species-control.tsx
+#, fuzzy
+msgid "node.hedge.species.boxwood"
+msgstr "ツゲ"
+
+# AI-Provider: anthropic
+# AI-Model: claude-opus-5-5
+# Review-Notes: Offline coding-assistant draft in architectural/editor context; no translation-provider call; fluent human review required.
+# Source-Hash: 10136f785292f495
+# Review: required
+# English: "Copper beech"
+#: packages/nodes/src/hedge/species-control.tsx
+#, fuzzy
+msgid "node.hedge.species.copperBeech"
+msgstr "ムラサキブナ"
+
+# AI-Provider: anthropic
+# AI-Model: claude-opus-5-5
+# Review-Notes: Offline coding-assistant draft in architectural/editor context; no translation-provider call; fluent human review required.
+# Source-Hash: 9e9715d52410c86f
+# Review: required
+# English: "Custom"
+#: packages/nodes/src/hedge/species-control.tsx
+#, fuzzy
+msgid "node.hedge.species.custom"
+msgstr "カスタム"
+
+# AI-Provider: anthropic
+# AI-Model: claude-opus-5-5
+# Review-Notes: Offline coding-assistant draft in architectural/editor context; no translation-provider call; fluent human review required.
+# Source-Hash: 585aac0455083685
+# Review: required
+# English: "Hornbeam"
+#: packages/nodes/src/hedge/species-control.tsx
+#, fuzzy
+msgid "node.hedge.species.hornbeam"
+msgstr "シデ"
+
+# AI-Provider: anthropic
+# AI-Model: claude-opus-5-5
+# Review-Notes: Offline coding-assistant draft in architectural/editor context; no translation-provider call; fluent human review required.
+# Source-Hash: 155c313d644b5d3f
+# Review: required
+# English: "Species"
+#: packages/nodes/src/hedge/species-control.tsx
+#, fuzzy
+msgid "node.hedge.species.label"
+msgstr "樹種"
+
+# AI-Provider: anthropic
+# AI-Model: claude-opus-5-5
+# Review-Notes: Offline coding-assistant draft in architectural/editor context; no translation-provider call; fluent human review required.
+# Source-Hash: 09ce0a3170260429
+# Review: required
+# English: "Laurel"
+#: packages/nodes/src/hedge/species-control.tsx
+#, fuzzy
+msgid "node.hedge.species.laurel"
+msgstr "ゲッケイジュ"
+
+# AI-Provider: anthropic
+# AI-Model: claude-opus-5-5
+# Review-Notes: Offline coding-assistant draft in architectural/editor context; no translation-provider call; fluent human review required.
+# Source-Hash: 0966e8df05389a96
+# Review: required
+# English: "Leylandii"
+#: packages/nodes/src/hedge/species-control.tsx
+#, fuzzy
+msgid "node.hedge.species.leylandii"
+msgstr "レイランディ"
+
+# AI-Provider: anthropic
+# AI-Model: claude-opus-5-5
+# Review-Notes: Offline coding-assistant draft in architectural/editor context; no translation-provider call; fluent human review required.
+# Source-Hash: c05f49bfc4a36a7a
+# Review: required
+# English: "Privet"
+#: packages/nodes/src/hedge/species-control.tsx
+#, fuzzy
+msgid "node.hedge.species.privet"
+msgstr "イボタノキ"
+
+# AI-Provider: anthropic
+# AI-Model: claude-opus-5-5
+# Review-Notes: Offline coding-assistant draft in architectural/editor context; no translation-provider call; fluent human review required.
+# Source-Hash: cd4a9e83bcb62c0c
+# Review: required
+# English: "Yew"
+#: packages/nodes/src/hedge/species-control.tsx
+#, fuzzy
+msgid "node.hedge.species.yew"
+msgstr "イチイ"
 
 # Source-Hash: 387082cd5f118bed
 # Review: required

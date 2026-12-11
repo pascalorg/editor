@@ -1,9 +1,11 @@
 import { z } from 'zod'
-import { HEDGE_LIMITS, HEDGE_PROFILES } from '../schema/nodes/hedge-limits'
+import { HEDGE_LIMITS, HEDGE_PROFILES, HEDGE_SPECIES } from '../schema/nodes/hedge-limits'
 import { measurement } from './measurement'
 import { NodeId } from './node-id'
 
 const point = z.array(measurement('length', 'm')).length(2)
+
+type HedgeSpeciesName = keyof typeof HEDGE_SPECIES
 
 /** A hedge longer than this is refused: plant it as several. */
 export const HEDGE_MAX_LENGTH_M = 400
@@ -75,6 +77,12 @@ export const addHedgeTool = {
       .optional()
       .describe(
         'The clipped section: box (flat top, upright sides; default), tapered (narrower at the top), rounded (domed top on upright sides) or arched (one arch from foot to crown). Left to grow, every profile loosens toward an arch.',
+      ),
+    species: z
+      .enum(Object.keys(HEDGE_SPECIES) as [HedgeSpeciesName, ...HedgeSpeciesName[]])
+      .optional()
+      .describe(
+        "The plant it is grown from: sets leafSize, leafColor and profile to that plant's (boxwood, yew, privet, laurel, beech, copperBeech, hornbeam or leylandii). Any of those three you also give wins. Not stored.",
       ),
     leafSize: measurement('length', 'm', {
       min: HEDGE_LIMITS.minLeafSize,

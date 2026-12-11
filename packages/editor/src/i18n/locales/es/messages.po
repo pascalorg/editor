@@ -30633,6 +30633,39 @@ msgstr "Canalón"
 msgid "node.hedge.description"
 msgstr "Un seto plantado a lo largo de una línea, recién podado o dejado crecer."
 
+# AI-Provider: anthropic
+# AI-Model: claude-opus-5-5
+# Review-Notes: Offline coding-assistant draft in architectural/editor context; no translation-provider call; fluent human review required.
+# English: "Draw the hedge on from its end"
+# Source-Hash: 955edc271b8b99b2
+# Review: required
+#: packages/nodes/src/hedge/definition.edit-points.tsx
+#, fuzzy
+msgid "node.hedge.extend.fromEnd"
+msgstr "Prolongar el seto desde su final"
+
+# AI-Provider: anthropic
+# AI-Model: claude-opus-5-5
+# Review-Notes: Offline coding-assistant draft in architectural/editor context; no translation-provider call; fluent human review required.
+# English: "Draw the hedge on from its start"
+# Source-Hash: eb19fe049b9d3726
+# Review: required
+#: packages/nodes/src/hedge/definition.edit-points.tsx
+#, fuzzy
+msgid "node.hedge.extend.fromStart"
+msgstr "Prolongar el seto desde su inicio"
+
+# AI-Provider: anthropic
+# AI-Model: claude-opus-5-5
+# Review-Notes: Offline coding-assistant draft in architectural/editor context; no translation-provider call; fluent human review required.
+# English: "Continue the hedge from here"
+# Source-Hash: df57a617c468212a
+# Review: required
+#: packages/nodes/src/hedge/definition.edit-points.tsx
+#, fuzzy
+msgid "node.hedge.extend.title"
+msgstr "Continuar el seto desde aquí"
+
 # Source-Hash: 71b0dcd154aa1922
 # Review: required
 # AI-Provider: anthropic
@@ -30643,6 +30676,116 @@ msgstr "Un seto plantado a lo largo de una línea, recién podado o dejado crece
 #, fuzzy
 msgid "node.hedge.label"
 msgstr "Seto"
+
+# AI-Provider: anthropic
+# AI-Model: claude-opus-5-5
+# Review-Notes: Offline coding-assistant draft in architectural/editor context; no translation-provider call; fluent human review required.
+# Source-Hash: bb91cc025d16f90d
+# Review: required
+# English: "Beech"
+#: packages/nodes/src/hedge/species-control.tsx
+#, fuzzy
+msgid "node.hedge.species.beech"
+msgstr "Haya"
+
+# AI-Provider: anthropic
+# AI-Model: claude-opus-5-5
+# Review-Notes: Offline coding-assistant draft in architectural/editor context; no translation-provider call; fluent human review required.
+# Source-Hash: f10db6c75370934c
+# Review: required
+# English: "Boxwood"
+#: packages/nodes/src/hedge/species-control.tsx
+#, fuzzy
+msgid "node.hedge.species.boxwood"
+msgstr "Boj"
+
+# AI-Provider: anthropic
+# AI-Model: claude-opus-5-5
+# Review-Notes: Offline coding-assistant draft in architectural/editor context; no translation-provider call; fluent human review required.
+# Source-Hash: 10136f785292f495
+# Review: required
+# English: "Copper beech"
+#: packages/nodes/src/hedge/species-control.tsx
+#, fuzzy
+msgid "node.hedge.species.copperBeech"
+msgstr "Haya roja"
+
+# AI-Provider: anthropic
+# AI-Model: claude-opus-5-5
+# Review-Notes: Offline coding-assistant draft in architectural/editor context; no translation-provider call; fluent human review required.
+# Source-Hash: 9e9715d52410c86f
+# Review: required
+# English: "Custom"
+#: packages/nodes/src/hedge/species-control.tsx
+#, fuzzy
+msgid "node.hedge.species.custom"
+msgstr "Personalizado"
+
+# AI-Provider: anthropic
+# AI-Model: claude-opus-5-5
+# Review-Notes: Offline coding-assistant draft in architectural/editor context; no translation-provider call; fluent human review required.
+# Source-Hash: 585aac0455083685
+# Review: required
+# English: "Hornbeam"
+#: packages/nodes/src/hedge/species-control.tsx
+#, fuzzy
+msgid "node.hedge.species.hornbeam"
+msgstr "Carpe"
+
+# AI-Provider: anthropic
+# AI-Model: claude-opus-5-5
+# Review-Notes: Offline coding-assistant draft in architectural/editor context; no translation-provider call; fluent human review required.
+# Source-Hash: 155c313d644b5d3f
+# Review: required
+# English: "Species"
+#: packages/nodes/src/hedge/species-control.tsx
+#, fuzzy
+msgid "node.hedge.species.label"
+msgstr "Especie"
+
+# AI-Provider: anthropic
+# AI-Model: claude-opus-5-5
+# Review-Notes: Offline coding-assistant draft in architectural/editor context; no translation-provider call; fluent human review required.
+# Source-Hash: 09ce0a3170260429
+# Review: required
+# English: "Laurel"
+#: packages/nodes/src/hedge/species-control.tsx
+#, fuzzy
+msgid "node.hedge.species.laurel"
+msgstr "Laurel"
+
+# AI-Provider: anthropic
+# AI-Model: claude-opus-5-5
+# Review-Notes: Offline coding-assistant draft in architectural/editor context; no translation-provider call; fluent human review required.
+# Source-Hash: 0966e8df05389a96
+# Review: required
+# English: "Leylandii"
+#: packages/nodes/src/hedge/species-control.tsx
+#, fuzzy
+msgid "node.hedge.species.leylandii"
+msgstr "Leylandii"
+
+# AI-Provider: anthropic
+# AI-Model: claude-opus-5-5
+# Review-Notes: Offline coding-assistant draft in architectural/editor context; no translation-provider call; fluent human review required.
+# Source-Hash: c05f49bfc4a36a7a
+# Review: required
+# English: "Privet"
+#: packages/nodes/src/hedge/species-control.tsx
+#, fuzzy
+msgid "node.hedge.species.privet"
+msgstr "Aligustre"
+
+# AI-Provider: anthropic
+# AI-Model: claude-opus-5-5
+# Review-Notes: Offline coding-assistant draft in architectural/editor context; no translation-provider call; fluent human review required.
+# Source-Hash: cd4a9e83bcb62c0c
+# Review: required
+# English: "Yew"
+#: packages/nodes/src/hedge/species-control.tsx
+#, fuzzy
+msgid "node.hedge.species.yew"
+msgstr "Tejo"
 
 # Source-Hash: 387082cd5f118bed
 # Review: required

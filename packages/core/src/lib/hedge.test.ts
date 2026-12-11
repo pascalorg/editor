@@ -6,12 +6,14 @@ import {
   HEDGE_LIMITS,
   HEDGE_MAX_STATIONS,
   HEDGE_MAX_TRIANGLES,
+  HEDGE_SPECIES,
   HedgeNode,
   hedgeBands,
   hedgeCentreline,
   hedgeLateral,
   hedgeLine,
   hedgeNormal,
+  hedgeSpeciesOf,
   planHedge,
   standHedgeLine,
 } from '../index'
@@ -66,6 +68,19 @@ describe('the stored hedge', () => {
       ...own
     } = node
     expect(JSON.stringify(own).length).toBeLessThan(240)
+  })
+
+  test('a species is a valid hedge’s foliage and section; a new hedge is none of them, as before', () => {
+    const fresh = HedgeNode.parse({ path: wavy })
+    expect(fresh).toMatchObject({ profile: 'box', leafSize: 0.09, leafColor: '#4c8a32' })
+    expect(hedgeSpeciesOf(fresh)).toBeNull()
+    for (const [name, species] of Object.entries(HEDGE_SPECIES)) {
+      const grown = HedgeNode.parse({ path: wavy, ...species })
+      expect(hedgeSpeciesOf(grown)).toBe(name as keyof typeof HEDGE_SPECIES)
+      expect(hedgeSpeciesOf({ ...grown, leafColor: grown.leafColor.toUpperCase() })).toBe(
+        name as keyof typeof HEDGE_SPECIES,
+      )
+    }
   })
 
   test('a hedge saved before a field existed loads with the first generator', () => {

@@ -12359,9 +12359,61 @@ msgstr "Gutter"
 msgid "node.hedge.description"
 msgstr "A planted hedge along a line, freshly clipped or left to grow."
 
+#: packages/nodes/src/hedge/definition.edit-points.tsx
+msgid "node.hedge.extend.fromEnd"
+msgstr "Draw the hedge on from its end"
+
+#: packages/nodes/src/hedge/definition.edit-points.tsx
+msgid "node.hedge.extend.fromStart"
+msgstr "Draw the hedge on from its start"
+
+#: packages/nodes/src/hedge/definition.edit-points.tsx
+msgid "node.hedge.extend.title"
+msgstr "Continue the hedge from here"
+
 #: packages/nodes/src/i18n/definition-messages.ts
 msgid "node.hedge.label"
 msgstr "Hedge"
+
+#: packages/nodes/src/hedge/species-control.tsx
+msgid "node.hedge.species.beech"
+msgstr "Beech"
+
+#: packages/nodes/src/hedge/species-control.tsx
+msgid "node.hedge.species.boxwood"
+msgstr "Boxwood"
+
+#: packages/nodes/src/hedge/species-control.tsx
+msgid "node.hedge.species.copperBeech"
+msgstr "Copper beech"
+
+#: packages/nodes/src/hedge/species-control.tsx
+msgid "node.hedge.species.custom"
+msgstr "Custom"
+
+#: packages/nodes/src/hedge/species-control.tsx
+msgid "node.hedge.species.hornbeam"
+msgstr "Hornbeam"
+
+#: packages/nodes/src/hedge/species-control.tsx
+msgid "node.hedge.species.label"
+msgstr "Species"
+
+#: packages/nodes/src/hedge/species-control.tsx
+msgid "node.hedge.species.laurel"
+msgstr "Laurel"
+
+#: packages/nodes/src/hedge/species-control.tsx
+msgid "node.hedge.species.leylandii"
+msgstr "Leylandii"
+
+#: packages/nodes/src/hedge/species-control.tsx
+msgid "node.hedge.species.privet"
+msgstr "Privet"
+
+#: packages/nodes/src/hedge/species-control.tsx
+msgid "node.hedge.species.yew"
+msgstr "Yew"
 
 #: packages/nodes/src/ceiling/panel.tsx
 #: packages/nodes/src/slab/panel.tsx

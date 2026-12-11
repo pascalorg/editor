@@ -340,7 +340,7 @@ describe('the hedge definition', () => {
     expect(HedgeNode.parse({ id: 'hedge_x', ...hedgeDefinition.defaults() }).path).toHaveLength(2)
   })
 
-  test('its panel edits height, width, profile, clip and seed, and offers Randomise', () => {
+  test('its panel edits height, width, profile, clip, seed and species, and offers Randomise', () => {
     expect(hedgeParametrics.groups.flatMap((g) => g.fields.map((f) => f.key))).toEqual([
       'height',
       'width',
@@ -349,6 +349,7 @@ describe('the hedge definition', () => {
       'curve',
       'closed',
       'seed',
+      'species',
       'leafSize',
       'leafColor',
     ])

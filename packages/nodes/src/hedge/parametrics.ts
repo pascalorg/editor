@@ -5,6 +5,7 @@ import {
   type ParametricDescriptor,
   useScene,
 } from '@pascal-app/core'
+import { HedgeSpeciesControl } from './species-control'
 
 export const hedgeParametrics: ParametricDescriptor<HedgeNode> = {
   groups: [
@@ -42,6 +43,7 @@ export const hedgeParametrics: ParametricDescriptor<HedgeNode> = {
     {
       label: 'Foliage',
       fields: [
+        { key: 'species', kind: 'custom', component: HedgeSpeciesControl },
         {
           key: 'leafSize',
           label: 'Leaf size',
