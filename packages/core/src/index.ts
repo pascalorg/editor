@@ -258,12 +258,6 @@ export {
 } from './lib/ceiling-surface'
 export { linearColor, type Rgb } from './lib/color-rgb'
 export { cornerPair, fusesAtCorner } from './lib/corner-pair'
-export {
-  type CornerBlock,
-  type CornerBlockReason,
-  type CornerSnap,
-  evaluateCorner,
-} from './lib/corner-snap'
 export { criticallyDamped } from './lib/critically-damped'
 export { isCutterName, resolveCutterHost } from './lib/cutter-host'
 export {

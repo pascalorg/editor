@@ -418,7 +418,6 @@
         "!packages/nodes/src/wall/rectangle-command.ts",
         "!packages/nodes/src/wall/selection-hit-owner.ts",
         "!packages/nodes/src/wall/split-session.ts",
-        "!packages/nodes/src/window/corner-fuse.ts",
         // Paint commit and preview (a kind's `getEffectiveMaterial` still reads only its args).
         "!packages/nodes/src/block/paint.ts",
         "!packages/nodes/src/ceiling/paint.ts",

@@ -13,7 +13,6 @@ import {
 } from '../../../lib/contextual-help'
 import { COMMENT_HUD_TITLE, SELECT_HUD_TITLE, toolHudTitle } from '../../../lib/hud-title'
 import { snapContextOf } from '../../../lib/snapping-mode'
-import { cornerHintRows } from '../../../store/use-corner-snap-hint'
 import { usePointAsk } from '../../../store/use-point-ask'
 import { ContextualHelperPanel } from './contextual-helper-panel'
 import {
@@ -86,7 +85,7 @@ describe('Divide HUD', () => {
         <ContextualHelperPanel
           hints={[
             { keys: ['Left click'], label: 'Place' },
-            ...cornerHintRows('free_end'),
+            { keys: ['!'], label: 'No wall meets here' },
             { keys: ['R', 'T'], label: 'Rotate' },
             { keys: ['Esc'], label: 'Cancel' },
           ]}
@@ -102,7 +101,10 @@ describe('Divide HUD', () => {
     const html = renderToStaticMarkup(
       <TooltipProvider>
         <ContextualHelperPanel
-          hints={[{ keys: ['Left click'], label: 'Place' }, ...cornerHintRows('free_end')]}
+          hints={[
+            { keys: ['Left click'], label: 'Place' },
+            { keys: ['!'], label: 'No wall meets here' },
+          ]}
         />
       </TooltipProvider>,
     )
