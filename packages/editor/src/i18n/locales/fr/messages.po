@@ -30790,6 +30790,17 @@ msgstr "Haie"
 # AI-Provider: anthropic
 # AI-Model: claude-opus-5-5
 # Review-Notes: Offline coding-assistant draft in architectural/editor context; no translation-provider call; fluent human review required.
+# Source-Hash: dfbd1dc9b74e9139
+# Review: required
+# English: "Leaf density"
+#: packages/nodes/src/hedge/leaf-density-control.tsx
+#, fuzzy
+msgid "node.hedge.leafDensity"
+msgstr "Densité des feuilles"
+
+# AI-Provider: anthropic
+# AI-Model: claude-opus-5-5
+# Review-Notes: Offline coding-assistant draft in architectural/editor context; no translation-provider call; fluent human review required.
 # Source-Hash: 3ae036ce1aac5f30
 # Review: required
 # English: "Leaf lean"

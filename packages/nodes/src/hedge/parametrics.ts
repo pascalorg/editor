@@ -7,6 +7,7 @@ import {
   type ParametricDescriptor,
   useScene,
 } from '@pascal-app/core'
+import { HedgeLeafDensityControl } from './leaf-density-control'
 import { HedgeLeafDirectionControl } from './leaf-direction-control'
 import { HedgeSpeciesControl } from './species-control'
 
@@ -56,6 +57,7 @@ export const hedgeParametrics: ParametricDescriptor<HedgeNode> = {
           max: HEDGE_LIMITS.maxLeafSize,
           step: 0.01,
         },
+        { key: 'leafDensity', kind: 'custom', component: HedgeLeafDensityControl },
         {
           key: 'leafTilt',
           kind: 'custom',

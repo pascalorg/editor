@@ -249,6 +249,19 @@ describe('add_hedge', () => {
       { id: hedgeId, data: { ...HEDGE_SPECIES.laurel, species: 'laurel', profile: 'box' } },
     ])
     expect(plain.changes?.update).toEqual([{ id: hedgeId, data: { species: 'default' } }])
+    // Another plant keeps the hedge's size: the user set it, not the plant.
+    expect(laurel.changes?.update?.[0]?.data).not.toHaveProperty('height')
+    expect(laurel.changes?.update?.[0]?.data).not.toHaveProperty('width')
+  })
+
+  test('leaf density is stored as given and kept when the plant changes', () => {
+    const { nodes } = garden()
+    const made = call(nodes, { points: straight, species: 'beech', leafDensity: 1.8 })
+    expect(made.changes?.create?.[0]?.node).toMatchObject({ leafDensity: 1.8 })
+    const scene = applySceneChanges(nodes, made.changes ?? {})
+    const yew = call(scene, { hedgeId: made.result.hedgeId, species: 'yew' })
+    expect(yew.changes?.update?.[0]?.data).not.toHaveProperty('leafDensity')
+    expect(refusalOf(() => call(nodes, { points: straight, leafDensity: 9 }))).toBe('invalid_input')
   })
 
   test('leaf direction is stored as given, and another plant clears it to its own', () => {

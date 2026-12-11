@@ -51,6 +51,7 @@ describe('the stored hedge', () => {
         'height',
         'id',
         'leafColor',
+        'leafDensity',
         'leafSize',
         'metadata',
         'name',
@@ -76,7 +77,7 @@ describe('the stored hedge', () => {
       visible: _v,
       ...own
     } = node
-    expect(JSON.stringify(own).length).toBeLessThan(375)
+    expect(JSON.stringify(own).length).toBeLessThan(400)
   })
 
   test("a new hedge is grown from no plant, and each plant's usual values make a valid hedge", () => {
@@ -87,6 +88,7 @@ describe('the stored hedge', () => {
       leafSize: 0.09,
       leafColor: '#4c8a32',
       colorVariation: 0,
+      leafDensity: 1,
       stilts: false,
       edging: 'none',
     })
@@ -118,6 +120,18 @@ describe('the stored hedge', () => {
     expect(() => hedge({ leafTilt: 1 })).toThrow()
     expect(() => hedge({ leafLean: -2 })).toThrow()
     expect(() => hedge({ leafWander: 3 })).toThrow()
+  })
+
+  test('leaf density scales the leaves of any plant, within bounds', () => {
+    const leaves = (extra: Partial<HedgeNode>) =>
+      planHedge(hedge(extra), groundReadOf(null)).estimate.leaves
+    for (const species of ['default', 'beech'] as const) {
+      const own = leaves({ species })
+      expect(leaves({ species, leafDensity: 0.5 })).toBeLessThan(own * 0.6)
+      expect(leaves({ species, leafDensity: 1.5 })).toBeGreaterThan(own * 1.4)
+    }
+    expect(() => hedge({ leafDensity: 0.1 })).toThrow()
+    expect(() => hedge({ leafDensity: 4 })).toThrow()
   })
 
   test('a hedge saved with the plant named none loads, and plans, as default', () => {

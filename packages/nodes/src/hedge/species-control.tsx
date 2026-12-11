@@ -12,8 +12,8 @@ import { SelectControl } from '@pascal-app/editor'
 
 /**
  * Picks the plant a hedge is grown from. The plant is stored and shapes and arranges its leaves;
- * choosing one also writes its usual leaf size, colour, section and size, which stay editable, and
- * clears any leaf direction set for the last plant.
+ * choosing one also writes its usual leaf size, colour and section, which stay editable, and
+ * clears any leaf direction set for the last plant. Height, width and leaf density stay as they are.
  * None is the plain foliage and changes nothing else.
  */
 export function HedgeSpeciesControl({

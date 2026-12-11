@@ -12415,6 +12415,10 @@ msgstr "Continue the hedge from here"
 msgid "node.hedge.label"
 msgstr "Hedge"
 
+#: packages/nodes/src/hedge/leaf-density-control.tsx
+msgid "node.hedge.leafDensity"
+msgstr "Leaf density"
+
 #: packages/nodes/src/hedge/leaf-direction-control.tsx
 msgid "node.hedge.leafLean"
 msgstr "Leaf lean"

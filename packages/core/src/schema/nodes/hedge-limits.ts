@@ -12,6 +12,9 @@ export const HEDGE_LIMITS = {
   maxWidth: 1000,
   minLeafSize: 0.03,
   maxLeafSize: 0.3,
+  /** Leaves over the plant's own count: 1 its own, fewer below, more above. */
+  minLeafDensity: 0.25,
+  maxLeafDensity: 3,
   /** Leaf direction (`HedgeFoliage.tilt`, `lean`, `wander`), when a hedge sets its own. */
   maxLeafTilt: 0.9,
   minLeafLean: -1,
@@ -56,27 +59,25 @@ export function hedgePlantOf(name: unknown): HedgePlant {
 }
 
 /**
- * What choosing a plant writes besides itself: the leaf it grows, its colour, the section it is
- * usually clipped to and the size it is usually kept at. Each stays editable afterwards; the
- * plant, which is stored, keeps the shape and arrangement of its leaves.
+ * What choosing a plant writes besides itself: the leaf it grows, its colour and the section it is
+ * usually clipped to. Each stays editable afterwards; the plant, which is stored, keeps the shape
+ * and arrangement of its leaves. Its height and width stay as the hedge has them.
  */
 export const HEDGE_SPECIES = {
-  boxwood: { leafSize: 0.06, leafColor: '#536736', profile: 'rounded', height: 0.6, width: 0.45 },
-  yew: { leafSize: 0.08, leafColor: '#435933', profile: 'box', height: 1.8, width: 0.8 },
-  privet: { leafSize: 0.08, leafColor: '#607e39', profile: 'box', height: 1.6, width: 0.7 },
-  laurel: { leafSize: 0.19, leafColor: '#466223', profile: 'rounded', height: 2, width: 1.1 },
-  beech: { leafSize: 0.11, leafColor: '#5b7e28', profile: 'box', height: 2, width: 0.6 },
-  copperBeech: { leafSize: 0.11, leafColor: '#6b4239', profile: 'box', height: 2, width: 0.6 },
-  hornbeam: { leafSize: 0.1, leafColor: '#53722d', profile: 'box', height: 2.2, width: 0.6 },
-  leylandii: { leafSize: 0.12, leafColor: '#47623b', profile: 'box', height: 3, width: 1.2 },
+  boxwood: { leafSize: 0.06, leafColor: '#536736', profile: 'rounded' },
+  yew: { leafSize: 0.08, leafColor: '#435933', profile: 'box' },
+  privet: { leafSize: 0.08, leafColor: '#607e39', profile: 'box' },
+  laurel: { leafSize: 0.19, leafColor: '#466223', profile: 'rounded' },
+  beech: { leafSize: 0.11, leafColor: '#5b7e28', profile: 'box' },
+  copperBeech: { leafSize: 0.11, leafColor: '#6b4239', profile: 'box' },
+  hornbeam: { leafSize: 0.1, leafColor: '#53722d', profile: 'box' },
+  leylandii: { leafSize: 0.12, leafColor: '#47623b', profile: 'box' },
 } as const satisfies Record<
   Exclude<HedgePlant, 'default'>,
   {
     leafSize: number
     leafColor: string
     profile: (typeof HEDGE_PROFILES)[number]
-    height: number
-    width: number
   }
 >
 

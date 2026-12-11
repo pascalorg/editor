@@ -107,9 +107,11 @@ export function hedgeBudgetOf(input: HedgeFormInput) {
   // A card is a square of `card` leaves a side, counted as a leaf: far fewer of them cover the body.
   const side = foliage.card > 0 ? size * foliage.card : size
   const leafArea = (side * side * (foliage.card > 0 ? 1 : foliage.aspect)) / 2
+  // The hedge's own density scales its plant's count, within the same cap as the rest.
+  const cover = foliage.cover * input.leafDensity
   const wanted = Math.min(
-    LEAVES_PER_M * Math.min(2.2, Math.max(0.6, girth / REFERENCE_GIRTH)) * foliage.cover,
-    (LEAF_COVER * foliage.cover * girth) / leafArea,
+    LEAVES_PER_M * Math.min(2.2, Math.max(0.6, girth / REFERENCE_GIRTH)) * cover,
+    (LEAF_COVER * cover * girth) / leafArea,
   )
   const loose = (1 - input.clip) * (1 - input.clip)
   const shoots = SHOOTS_PER_M * loose
@@ -170,6 +172,7 @@ export function planHedge(node: HedgeNode, ground: GroundRead): HedgePlan {
     leafSize: node.leafSize,
     leafColor: node.leafColor,
     colorVariation: node.colorVariation,
+    leafDensity: node.leafDensity,
     ...hedgeLeafDirectionOf(species, node),
     stilts: node.stilts,
     trunkHeight: node.trunkHeight,

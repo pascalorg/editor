@@ -85,7 +85,7 @@ export const addHedgeTool = {
       .enum(HEDGE_PLANTS)
       .optional()
       .describe(
-        'The plant it is grown from, stored: it shapes and arranges the leaves (needles in two ranks for yew, small paired leaves for boxwood, level shingled sprays for beech and hornbeam, long glossy leaves for laurel, feathery fronds for leylandii). A plant also sets leafSize, leafColor, profile, height and width to its usual ones, and points its leaves its own way (clearing leafTilt, leafLean and leafWander); any of those you also give wins. default (the one a new hedge gets) is plain foliage and changes nothing else.',
+        'The plant it is grown from, stored: it shapes and arranges the leaves (needles in two ranks for yew, small paired leaves for boxwood, level shingled sprays for beech and hornbeam, long glossy leaves for laurel, feathery fronds for leylandii). A plant also sets leafSize, leafColor and profile to its usual ones (height and width stay as they are), and points its leaves its own way (clearing leafTilt, leafLean and leafWander); any of those you also give wins. default (the one a new hedge gets) is plain foliage and changes nothing else.',
       ),
     leafSize: measurement('length', 'm', {
       min: HEDGE_LIMITS.minLeafSize,
@@ -105,6 +105,14 @@ export const addHedgeTool = {
       .optional()
       .describe(
         '0 one even colour (default) to 1 each plant along the line a clearly lighter, darker, yellower or bluer green, as a hedge of many plants grows.',
+      ),
+    leafDensity: z
+      .number()
+      .min(HEDGE_LIMITS.minLeafDensity)
+      .max(HEDGE_LIMITS.maxLeafDensity)
+      .optional()
+      .describe(
+        "Leaves over the plant's own count: 0.25 sparse to 3 dense, 1 its own (default). Kept when the plant changes. A very dense hedge is thinned to the leaf cap.",
       ),
     leafTilt: z
       .number()

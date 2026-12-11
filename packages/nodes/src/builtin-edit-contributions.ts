@@ -64,7 +64,7 @@ import { wallEditContribution } from './wall/definition.edit'
 import { windowEditContribution } from './window/definition.edit'
 import { zoneEditContribution } from './zone/definition.edit'
 
-export const builtinEditContributions = {
+export const builtinEditContributions: BuiltinEditContributions = {
   element: elementEditContribution,
   'element-type': elementTypeEditContribution,
   shelf: shelfEditContribution,
@@ -129,4 +129,4 @@ export const builtinEditContributions = {
   'pipe-fitting': pipeFittingEditContribution,
   'pipe-trap': pipeTrapEditContribution,
   robot: robotEditContribution,
-} satisfies BuiltinEditContributions
+}

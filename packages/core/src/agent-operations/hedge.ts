@@ -209,6 +209,7 @@ function fields(input: Input, line: { points: Point[]; closed: boolean } | null)
     ...(input.leafSize === undefined ? {} : { leafSize: input.leafSize }),
     ...(input.leafColor === undefined ? {} : { leafColor: input.leafColor }),
     ...(input.colorVariation === undefined ? {} : { colorVariation: input.colorVariation }),
+    ...(input.leafDensity === undefined ? {} : { leafDensity: input.leafDensity }),
     ...(input.leafTilt === undefined ? {} : { leafTilt: input.leafTilt }),
     ...(input.leafLean === undefined ? {} : { leafLean: input.leafLean }),
     ...(input.leafWander === undefined ? {} : { leafWander: input.leafWander }),

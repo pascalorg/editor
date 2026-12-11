@@ -46,6 +46,7 @@ export type HedgeFormInput = Pick<
   | 'leafSize'
   | 'leafColor'
   | 'colorVariation'
+  | 'leafDensity'
   | 'stilts'
   | 'trunkHeight'
   | 'trunkSpacing'

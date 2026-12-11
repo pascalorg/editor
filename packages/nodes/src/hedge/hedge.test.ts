@@ -621,6 +621,7 @@ describe('the hedge definition', () => {
       'seed',
       'species',
       'leafSize',
+      'leafDensity',
       'leafTilt',
       'leafColor',
       'colorVariation',
