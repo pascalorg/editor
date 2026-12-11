@@ -20,9 +20,13 @@ const gardenLight = {
 beforeEach(() => {
   useInteractive.setState({ lampDefault: false })
   useScene.setState({
+    readOnly: false,
     nodes: { [lamp.id]: lamp, [gardenLight.id]: gardenLight } as Record<AnyNodeId, AnyNode>,
   })
 })
+
+const gardenLightOn = () =>
+  (useScene.getState().nodes[gardenLight.id as AnyNodeId] as { lightOn?: boolean }).lightOn
 
 test('switches the lamps and every light with its own switch together', () => {
   setHouseLights(true)
@@ -38,4 +42,27 @@ test('toggles from the current state', () => {
   expect(toggleHouseLights()).toBe(false)
   const light = useScene.getState().nodes[gardenLight.id as AnyNodeId] as { lightOn?: boolean }
   expect(light.lightOn).toBe(false)
+})
+
+test('anything lit counts as on, so the toggle turns it off', () => {
+  useScene.getState().updateNodes([
+    { id: gardenLight.id as AnyNodeId, data: { lightOn: true } as Partial<AnyNode> },
+  ])
+  expect(areHouseLightsOn()).toBe(true)
+  expect(toggleHouseLights()).toBe(false)
+  expect(gardenLightOn()).toBe(false)
+})
+
+test('a read-only scene is left as it is', () => {
+  useScene.setState({ readOnly: true })
+  expect(setHouseLights(true)).toBe(false)
+  expect(useInteractive.getState().lampDefault).toBe(false)
+  expect(gardenLightOn()).toBe(false)
+})
+
+test('the switch stays out of undo history', () => {
+  useScene.temporal.getState().clear()
+  setHouseLights(true)
+  expect(gardenLightOn()).toBe(true)
+  expect(useScene.temporal.getState().pastStates.length).toBe(0)
 })

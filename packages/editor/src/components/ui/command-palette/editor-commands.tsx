@@ -48,7 +48,7 @@ import { useEffect } from 'react'
 import { addStoreyOnTop } from '../../../lib/add-storey'
 import { offerExteriorWallCopy } from '../level-wall-copy-prompt'
 import { getHistoryCommandState, runRedo, runUndo } from '../../../lib/history'
-import { restoreHouseLights, setHouseLights } from '../../../lib/house-lights'
+import { setHouseLights } from '../../../lib/house-lights'
 import { deleteLevelWithFallbackSelection } from '../../../lib/level-selection'
 import { getSavedSceneDocument } from '../../../lib/scene'
 import { createUnitInBuilding, enterUnitFocus, leaveUnitFocus } from '../../../lib/units'
@@ -76,9 +76,6 @@ export function EditorCommands() {
       .map((n) => `${n.id}:${n.name ?? ''}`)
       .join('|'),
   )
-
-  // The lights as they were last left in this project.
-  useEffect(() => restoreHouseLights(), [])
 
   // Re-register when exportScene availability changes (it's a conditional action)
   useEffect(() => {

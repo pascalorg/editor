@@ -3,45 +3,40 @@ import { type AnyNode, type AnyNodeId, useInteractive, useScene } from '@pascal-
 /**
  * One switch for every light in the project: the catalog lamps' shared default (each lamp's own
  * toggle follows it), and the lights that store a `lightOn` of their own, as streetscape's garden,
- * porch and street lights do. The lamps' state is a session value, so the choice is kept per
- * project in this browser and restored when the project opens; a `lightOn` is saved with the scene.
+ * porch and street lights do.
+ *
+ * It is a viewing control, like the lamp default it drives, so it stays out of undo history: an
+ * undo cannot take back half of it. A read-only scene (loading, a version preview) is left as is.
  */
-const storageKey = () => `pascal:house-lights:${window.location.pathname}`
-
 function hasOwnSwitch(node: AnyNode): node is AnyNode & { lightOn: boolean } {
   return typeof (node as { lightOn?: unknown }).lightOn === 'boolean'
 }
 
+/** Whether anything is lit: the lamp default, or any light with a switch of its own. */
 export function areHouseLightsOn(): boolean {
-  return useInteractive.getState().lampDefault
+  if (useInteractive.getState().lampDefault) return true
+  return Object.values(useScene.getState().nodes).some((node) => hasOwnSwitch(node) && node.lightOn)
 }
 
-export function setHouseLights(on: boolean): void {
+/** Switches every light; false when the scene is read-only and nothing was changed. */
+export function setHouseLights(on: boolean): boolean {
+  const scene = useScene.getState()
+  if (scene.readOnly) return false
   useInteractive.getState().setLampDefault(on, true)
-  const updates = Object.values(useScene.getState().nodes)
+  const updates = Object.values(scene.nodes)
     .filter((node) => hasOwnSwitch(node) && node.lightOn !== on)
     .map((node) => ({ id: node.id as AnyNodeId, data: { lightOn: on } as Partial<AnyNode> }))
-  if (updates.length > 0) useScene.getState().updateNodes(updates)
-  try {
-    window.localStorage.setItem(storageKey(), on ? 'on' : 'off')
-  } catch {
-    // Storage blocked: the switch still works for this session.
+  if (updates.length > 0) {
+    useScene.transaction(() => useScene.getState().updateNodes(updates), {
+      origin: 'local',
+      history: 'ignore',
+    })
   }
+  return true
 }
 
+/** Anything lit goes dark; otherwise everything comes on. Returns whether the lights are on. */
 export function toggleHouseLights(): boolean {
   const on = !areHouseLightsOn()
-  setHouseLights(on)
-  return on
-}
-
-/** Puts the lamps back as they were last left in this project. Writes nothing to the scene. */
-export function restoreHouseLights(): void {
-  let saved: string | null = null
-  try {
-    saved = window.localStorage.getItem(storageKey())
-  } catch {
-    return
-  }
-  if (saved === 'on' || saved === 'off') useInteractive.getState().setLampDefault(saved === 'on', true)
+  return setHouseLights(on) ? on : !on
 }
