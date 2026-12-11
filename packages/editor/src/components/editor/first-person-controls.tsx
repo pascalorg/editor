@@ -111,7 +111,11 @@ function WalkAmbience() {
       const node = nodes[id as AnyNodeId]
       const interactive = node?.type === 'item' ? node.asset.interactive : undefined
       if (!interactive) continue
-      if (!isAmbientLoopRunning(interactive, items[id as AnyNodeId]?.controlValues)) continue
+      if (!isAmbientLoopRunning(
+          interactive,
+          items[id as AnyNodeId]?.controlValues,
+          Boolean(node?.type === 'item' && node.source),
+        )) continue
       const object = sceneRegistry.nodes.get(id)
       if (!object) continue
       object.getWorldPosition(fanPosition)

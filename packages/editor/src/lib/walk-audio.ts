@@ -112,19 +112,31 @@ export function stopWalkAudio() {
 type ItemInteractive = NonNullable<ItemNode['asset']['interactive']>
 
 /**
- * Whether an item is running a fan-like loop: an ambient animation (not a door's open-close)
- * with a looping clip, whose own control is on. An effect without a control follows the first
- * toggle, as catalog items do; with no toggle at all its loop never stops.
+ * Whether an item's ambient motion (a fan, not a door's open-close) is playing, following the
+ * renderer's own two players:
+ * - a catalog item plays its first animation's `on` clip while its first toggle is on, and its
+ *   `off` or `loop` clip otherwise; it hums while `on` or `loop` plays;
+ * - an authored object (`scripted`) plays each ambient effect's clip while that effect's own
+ *   control is on, and always when the effect names no control.
  */
 export function isAmbientLoopRunning(
   interactive: ItemInteractive,
   controlValues: readonly ControlValue[] | undefined,
+  scripted = false,
 ): boolean {
-  const firstToggle = interactive.controls.findIndex((control) => control.kind === 'toggle')
-  return interactive.effects.some((effect) => {
-    if (effect.kind !== 'animation' || effect.mode === 'open-close' || !effect.clips.loop) return false
-    const control = effect.control ?? firstToggle
-    if (control < 0) return true
-    return Boolean(controlValues?.[control])
-  })
+  const ambient = (effect: ItemInteractive['effects'][number]) =>
+    effect.kind === 'animation' && effect.mode !== 'open-close' ? effect : null
+  if (scripted) {
+    return interactive.effects.some((candidate) => {
+      const effect = ambient(candidate)
+      if (!effect || !(effect.clips.on ?? effect.clips.loop)) return false
+      return effect.control === undefined || Boolean(controlValues?.[effect.control])
+    })
+  }
+  const first = interactive.effects.find((effect) => effect.kind === 'animation')
+  const effect = first ? ambient(first) : null
+  if (!effect) return false
+  const toggle = interactive.controls.findIndex((control) => control.kind === 'toggle')
+  const on = toggle >= 0 && Boolean(controlValues?.[toggle])
+  return on ? Boolean(effect.clips.on) : !effect.clips.off && Boolean(effect.clips.loop)
 }

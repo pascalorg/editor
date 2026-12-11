@@ -14,25 +14,32 @@ test('walk sounds are silent where there is no Web Audio', () => {
 })
 
 const toggle = (id: string) => ({ kind: 'toggle', id, label: id, default: false }) as never
-const loop = (extra: Record<string, unknown> = {}) =>
-  ({ kind: 'animation', clips: { loop: 'Spin' }, ...extra }) as never
+const spin = (clips: Record<string, string>, extra: Record<string, unknown> = {}) =>
+  ({ kind: 'animation', clips, ...extra }) as never
 
-test('a fan hums only while its own loop runs', () => {
-  const fan = { controls: [toggle('light'), toggle('fan')], effects: [loop({ control: 1 })] }
-  expect(isAmbientLoopRunning(fan, [true, false])).toBe(false)
-  expect(isAmbientLoopRunning(fan, [false, true])).toBe(true)
-
-  // A catalog fan's effect names no control: it follows the first toggle.
-  const catalogFan = { controls: [toggle('power')], effects: [loop()] }
-  expect(isAmbientLoopRunning(catalogFan, [true])).toBe(true)
-  expect(isAmbientLoopRunning(catalogFan, [false])).toBe(false)
-
-  // With no toggle at all the loop never stops.
-  expect(isAmbientLoopRunning({ controls: [], effects: [loop()] }, undefined)).toBe(true)
-
-  // A door's open-close clip, or an animation without a loop, is not a running fan.
-  const door = { controls: [toggle('open')], effects: [loop({ mode: 'open-close' })] }
+test('a catalog fan hums while its first toggle plays the on clip', () => {
+  // The catalog ceiling fan: its spin is the `on` clip.
+  const fan = { controls: [toggle('power')], effects: [spin({ on: 'On' })] }
+  expect(isAmbientLoopRunning(fan, [true])).toBe(true)
+  expect(isAmbientLoopRunning(fan, [false])).toBe(false)
+  // A loop clip plays while the toggle is off (or absent), unless an off clip replaces it.
+  expect(isAmbientLoopRunning({ controls: [], effects: [spin({ loop: 'Idle' })] }, [])).toBe(true)
+  const withOff = { controls: [toggle('power')], effects: [spin({ off: 'Stop', loop: 'Idle' })] }
+  expect(isAmbientLoopRunning(withOff, [false])).toBe(false)
+  // A door's open-close clip never hums.
+  const door = { controls: [toggle('open')], effects: [spin({ on: 'Open' }, { mode: 'open-close' })] }
   expect(isAmbientLoopRunning(door, [true])).toBe(false)
-  const once = { controls: [toggle('open')], effects: [{ kind: 'animation', clips: { on: 'Open' } } as never] }
-  expect(isAmbientLoopRunning(once, [true])).toBe(false)
+})
+
+test('an authored fan hums while its own control is on', () => {
+  const fan = {
+    controls: [toggle('light'), toggle('fan')],
+    effects: [spin({ on: 'Spin' }, { control: 1 })],
+  }
+  expect(isAmbientLoopRunning(fan, [true, false], true)).toBe(false)
+  expect(isAmbientLoopRunning(fan, [false, true], true)).toBe(true)
+  // An effect without a control plays throughout.
+  expect(isAmbientLoopRunning({ controls: [], effects: [spin({ loop: 'Spin' })] }, [], true)).toBe(
+    true,
+  )
 })
