@@ -9,6 +9,7 @@ import {
   Editor,
   getSavedSceneDocument,
   ItemsPanel,
+  type SaveStatus,
   type SceneGraph,
   type SidebarTab,
   type SnapshotCameraData,
@@ -56,6 +57,9 @@ export interface SceneMeta {
 function EditorItemsPanel() {
   return <ItemsPanel showSourceFilter={false} showTagFilters={false} />
 }
+
+// How long the assistant waits for autosave to write pending edits before it goes on anyway.
+const SAVE_FLUSH_TIMEOUT_MS = 10_000
 
 const SIDEBAR_TABS: (Omit<SidebarTab, 'label'> & {
   label: MessageDescriptor
@@ -211,8 +215,10 @@ function SceneEditor({ initialScene, meta: initialMeta }: SceneLoaderProps) {
   const router = useRouter()
   const searchParams = useSearchParams()
   const versionRef = useRef(meta.version)
-  // The graph JSON this editor last wrote, so a flush with nothing new writes nothing.
-  const lastSavedJsonRef = useRef<string | null>(null)
+  // The editor's autosave state, and whoever waits for its pending save to finish.
+  const saveStatusRef = useRef<SaveStatus>('idle')
+  const saveSettledWaitersRef = useRef<(() => void)[]>([])
+  const skippedRemoteSaveRef = useRef(false)
   // Node count of the graph the server is known to hold. Guards against the
   // autosave wipe class: a save fired from a not-yet-hydrated (empty) editor
   // store must never overwrite a populated server copy.
@@ -269,7 +275,12 @@ function SceneEditor({ initialScene, meta: initialMeta }: SceneLoaderProps) {
         suppressRemoteSaveUntilRef.current = 0
         return
       }
-      if (isRecentRemoteApply) return
+      if (isRecentRemoteApply) {
+        // Edits made just after a live update are not written now; the assistant's flush
+        // writes them once the window has passed, before it snapshots the server.
+        skippedRemoteSaveRef.current = true
+        return
+      }
 
       // Wipe guard: never PUT an empty graph over a populated server copy.
       // An empty serialization here means the editor store was not hydrated
@@ -327,8 +338,9 @@ function SceneEditor({ initialScene, meta: initialMeta }: SceneLoaderProps) {
           versionRef.current = next.version
           serverNodeCountRef.current = next.nodeCount
         }
-        lastSavedJsonRef.current = graphJson
         setSaveError(null)
+        // The whole graph was written, including anything skipped after a live update.
+        skippedRemoteSaveRef.current = false
       } catch (error) {
         setSaveError(error instanceof Error ? error.message : 'Save failed')
       } finally {
@@ -338,17 +350,39 @@ function SceneEditor({ initialScene, meta: initialMeta }: SceneLoaderProps) {
     [meta.id, meta.name],
   )
 
-  // The assistant works on the server copy: it saves the edits still pending here first.
-  useEffect(
-    () =>
-      registerEditorSaveFlush(meta.id, async () => {
-        const graph = getSavedSceneDocument()
-        const json = JSON.stringify(graph)
-        if (json === lastSavedJsonRef.current) return
-        await handleSave({ json, nodeCount: Object.keys(graph.nodes).length })
-      }),
-    [meta.id, handleSave],
-  )
+  const handleSaveStatusChange = useCallback((status: SaveStatus) => {
+    saveStatusRef.current = status
+    if (status === 'pending' || status === 'saving') return
+    const waiters = saveSettledWaitersRef.current
+    saveSettledWaitersRef.current = []
+    for (const resolve of waiters) resolve()
+  }, [])
+
+  // The assistant works on the server copy: it waits for autosave to write the edits still
+  // pending here, and writes itself only once autosave is idle, so the two never race. A save
+  // that does not settle in time lets the request go on rather than hang it.
+  useEffect(() => {
+    const settled = () =>
+      new Promise<void>((resolve) => {
+        const status = saveStatusRef.current
+        if (status !== 'pending' && status !== 'saving') return resolve()
+        saveSettledWaitersRef.current.push(resolve)
+        setTimeout(resolve, SAVE_FLUSH_TIMEOUT_MS)
+      })
+    return registerEditorSaveFlush(meta.id, async () => {
+      await settled()
+      if (!skippedRemoteSaveRef.current) return
+      // Autosave skipped edits made just after a live update: once that window has passed, and
+      // autosave is idle again, write the editor's current graph so the snapshot includes them.
+      const wait = suppressRemoteSaveUntilRef.current - Date.now()
+      if (wait > 0) await new Promise((resolve) => setTimeout(resolve, wait))
+      await settled()
+      if (!skippedRemoteSaveRef.current) return
+      skippedRemoteSaveRef.current = false
+      const graph = getSavedSceneDocument()
+      await handleSave({ json: JSON.stringify(graph), nodeCount: Object.keys(graph.nodes).length })
+    })
+  }, [meta.id, handleSave])
 
   useEffect(() => {
     const source = new EventSource(`/api/scenes/${meta.id}/events`)
@@ -448,6 +482,7 @@ function SceneEditor({ initialScene, meta: initialMeta }: SceneLoaderProps) {
         navbarSlot={<EditorNavbar name={meta.name} onRename={handleRename} sceneId={meta.id} />}
         onLoad={handleLoad}
         onSaveSerialized={handleSave}
+        onSaveStatusChange={handleSaveStatusChange}
         onThumbnailCapture={handleThumb}
         projectId={meta.projectId ?? 'default'}
         projectName={meta.name}
