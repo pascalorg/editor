@@ -820,7 +820,7 @@ const PostProcessingPasses = ({
             stopRoomMaterials()
             stopSpotSubscription()
             stopViewerSubscription()
-            prewarmer.dispose()
+            return prewarmer.dispose()
           },
         }
         scenePass.setOnFirstLiveFrame(() => prewarmer.schedule(250))

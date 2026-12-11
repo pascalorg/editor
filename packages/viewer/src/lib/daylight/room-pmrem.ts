@@ -556,6 +556,7 @@ export class RoomProbeCapture {
     order?: readonly number[],
     canSubmit = true,
     topology?: CaptureTopology,
+    onPublish?: (roomIndex: number) => void,
   ): boolean {
     if (this.activeRoom !== order?.[0]) releaseCameraProbe(this.renderer, this)
     if (this.rooms !== rooms || this.revision !== revision) {
@@ -742,6 +743,7 @@ export class RoomProbeCapture {
         this.bindings.publish(probe.index, targetLayer, probe)
         this.publishedRooms.add(probe.index)
         this.pendingRooms.delete(probe.index)
+        onPublish?.(probe.index)
         releaseCameraProbe(this.renderer, this)
         this.activeRoom = null
         this.restartCube()

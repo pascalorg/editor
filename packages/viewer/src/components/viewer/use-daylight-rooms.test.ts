@@ -26,6 +26,7 @@ import {
 } from 'three'
 import * as buildBudget from '../../lib/daylight/build-budget'
 import { notifyRoomMaterialsChanged } from '../../lib/daylight/material-events'
+import { RoomProbeCapture } from '../../lib/daylight/room-pmrem'
 import * as roomScene from '../../lib/daylight/room-scene'
 import { lampFeeds } from '../../lib/daylight/room-scene'
 import { daylightRooms } from '../../lib/daylight/rooms'
@@ -2629,6 +2630,122 @@ test('daytime enclosed dark rooms keep virtual lamps off and leave fixture switc
   } finally {
     setControl.mockRestore()
     setProcedural.mockRestore()
+    await scene.close()
+  }
+})
+
+test('hidden upper levels keep PMREM active in Edit mode and request a frame when a room publishes offscreen', async () => {
+  const scene = await mountedRooms('live', 'stacked', () => roomFixture('live', 2))
+  const gl = scene.three.gl as {
+    initialized?: boolean
+    hasInitialized?: () => boolean
+    backend?: unknown
+    contextNode?: { value?: object }
+  }
+  const prevInitialized = gl.initialized
+  const prevHasInitialized = gl.hasInitialized
+  const prevBackend = gl.backend
+  const prevContextNode = gl.contextNode
+  gl.initialized = true
+  gl.hasInitialized = () => true
+  gl.backend = {
+    device: {
+      limits: { maxTextureArrayLayers: 256, maxTextureDimension2D: 2048 },
+      queue: { onSubmittedWorkDone: () => Promise.resolve() },
+    },
+  }
+  gl.contextNode = gl.contextNode ?? { value: {} }
+  const origGetStats = RoomProbeCapture.prototype.getStats
+  let published: number[] = []
+  let allowPublish = false
+  const setPresented = spyOn(RoomProbeCapture.prototype, 'setPresented')
+  const getStats = spyOn(RoomProbeCapture.prototype, 'getStats').mockImplementation(function (
+    this: RoomProbeCapture,
+  ) {
+    return {
+      ...origGetStats.call(this),
+      publishedRooms: [...published],
+    }
+  })
+  const hasPendingWork = spyOn(RoomProbeCapture.prototype, 'hasPendingWork').mockImplementation(
+    () => !published.includes(1),
+  )
+  const update = spyOn(RoomProbeCapture.prototype, 'update').mockImplementation((...args) => {
+    const onPublish = args[10] as ((roomIndex: number) => void) | undefined
+    if (!allowPublish) return false
+    if (!published.includes(0)) published = [0]
+    onPublish?.(0)
+    return true
+  })
+  const requests: string[] = []
+  const stop = subscribeViewerFrameRequests((reason) => requests.push(reason))
+  try {
+    await act(async () => {
+      useViewer.setState({ renderQuality: 'low' })
+    })
+    await act(async () => {
+      useViewer.setState({ renderQuality: 'high', hideLevelsAboveSelection: true })
+    })
+    scene.levels[1]!.visible = false
+    scene.three.camera.position.set(20, 10, 20)
+    for (let i = 0; i < 20 && daylightRooms.rooms.length < 2; i++) {
+      await scene.renderer.advanceFrames(1, 0.1)
+    }
+    expect(daylightRooms.rooms).toHaveLength(2)
+    await scene.renderer.advanceFrames(2, 0.016)
+    expect(daylightRooms.gi.presented.value).toBe(0)
+    expect(setPresented).toHaveBeenCalledWith(true)
+    expect(areDaylightProbesPending()).toBe(true)
+
+    // Offscreen publication of Room 0 while camera is outside must not wake beauty mid-bake.
+    requests.length = 0
+    allowPublish = true
+    taskTime += 40
+    expect(runTask()).toBe(true)
+    await Promise.resolve()
+
+    expect(published).toEqual([0])
+    expect(areDaylightProbesPending()).toBe(true)
+    expect(requests).not.toContain('daylight-probes')
+
+    // Moving the camera inside Room 0 makes its offscreen PMREM publication wake beauty immediately.
+    allowPublish = false
+    published = []
+    const room0World = scene.levels[0]!.localToWorld(new Vector3(2, 1.35, 2))
+    expect(daylightRooms.roomAt(room0World)).toBe(0)
+    scene.three.camera.position.copy(room0World)
+    await scene.renderer.advanceFrames(2, 0.016)
+    requests.length = 0
+    allowPublish = true
+    taskTime += 40
+    expect(runTask()).toBe(true)
+    await Promise.resolve()
+
+    expect(published).toEqual([0])
+    expect(areDaylightProbesPending()).toBe(true)
+    expect(requests).toContain('daylight-probes')
+
+    // Recapturing/republishing an already-published camera Room 0 still wakes beauty mid-bake.
+    allowPublish = false
+    await scene.renderer.advanceFrames(1, 0.016)
+    requests.length = 0
+    allowPublish = true
+    taskTime += 40
+    expect(runTask()).toBe(true)
+
+    expect(published).toEqual([0])
+    expect(areDaylightProbesPending()).toBe(true)
+    expect(requests).toContain('daylight-probes')
+  } finally {
+    stop()
+    setPresented.mockRestore()
+    getStats.mockRestore()
+    hasPendingWork.mockRestore()
+    update.mockRestore()
+    gl.initialized = prevInitialized
+    gl.hasInitialized = prevHasInitialized
+    gl.backend = prevBackend
+    gl.contextNode = prevContextNode
     await scene.close()
   }
 })

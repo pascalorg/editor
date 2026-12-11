@@ -21,11 +21,53 @@ export type BeautyScenePass = {
   getLightingProfile(profile: BeautyLightingProfile): Lighting | null
   getPassContextNode(renderer: WebGPURenderer): ContextNode<unknown> | null
   getLiveRenderState(): BeautyLiveRenderState
+  isDisposed?(): boolean
+}
+
+type EventTargetLike = {
+  addEventListener?: (type: string, listener: () => void) => void
+  removeEventListener?: (type: string, listener: () => void) => void
+}
+
+type InternalPrecompileItem = {
+  object?: Object3D
+  material?: Material
+  lightsNode?: EventTargetLike | null
+  scene?: Scene
 }
 
 type InternalPrecompileState = {
   renderTarget?: RenderTarget | null
   mrt?: MRTNode | null
+  item?: InternalPrecompileItem | null
+}
+
+type InternalRenderObject = {
+  _nodeBuilderState?: unknown | null
+  attributes?: unknown | null
+  _bindings?: unknown | null
+  object?: Object3D
+  scene?: Scene
+  geometry?: EventTargetLike | null
+  material?: Material
+  lightsNode?: EventTargetLike | null
+}
+
+type InternalGeometries = {
+  deleteNodeAttributes?: (renderObject: InternalRenderObject) => void
+}
+
+type InternalBindings = {
+  deleteForRender?: (renderObject: InternalRenderObject) => void
+  delete?: (object: unknown) => void
+}
+
+type InternalNodes = {
+  getForRenderAsync?: (
+    renderObject: InternalRenderObject,
+    yieldFn?: () => Promise<void>,
+  ) => Promise<unknown>
+  _createNodeBuilder?: (renderObject: InternalRenderObject, material: unknown) => unknown
 }
 
 type InternalRenderer = WebGPURenderer & {
@@ -34,16 +76,107 @@ type InternalRenderer = WebGPURenderer & {
   toneMapping: ToneMapping
   outputColorSpace: string
   _callDepth?: number
+  _currentRenderContext?: unknown
+  _precompilationState?: InternalPrecompileState | null
   _beginPreCompile?: (state: InternalPrecompileState) => void
   _finishPreCompile?: () => void
+  _geometries?: InternalGeometries | null
+  _bindings?: InternalBindings | null
+  _nodes?: InternalNodes | null
+}
+
+class BeautyPrecompileAbortError extends Error {
+  readonly code: 'aborted' | 'item-disposed'
+
+  constructor(code: 'aborted' | 'item-disposed') {
+    super(
+      code === 'aborted'
+        ? 'Beauty precompile aborted.'
+        : 'Beauty precompile item disposed during yield.',
+    )
+    this.name = 'BeautyPrecompileAbortError'
+    this.code = code
+  }
 }
 
 const SINGLE_SWEEP_THRESHOLD = 12
 const RETRY_DELAY_MS = 250
+const PRECOMPILE_ABORTED = new BeautyPrecompileAbortError('aborted')
+const PRECOMPILE_ITEM_DISPOSED = new BeautyPrecompileAbortError('item-disposed')
 
 const registeredSpots = new WeakMap<Scene, SpotLight[]>()
 const spotListeners = new WeakMap<Scene, Set<() => void>>()
-const activeCompileByRenderer = new WeakMap<object, Promise<void>>()
+const activeCompileByRenderer = new WeakMap<object, Promise<unknown>>()
+const guardedGeometries = new WeakSet<object>()
+const guardedBindings = new WeakSet<object>()
+let activeBeautyCompileCount = 0
+const deferredBeautyDisposes: Array<() => void> = []
+
+function flushDeferredBeautyDisposes(): void {
+  if (activeBeautyCompileCount > 0 || deferredBeautyDisposes.length === 0) return
+  const callbacks = deferredBeautyDisposes.splice(0, deferredBeautyDisposes.length)
+  for (const callback of callbacks) callback()
+}
+
+/**
+ * Defers resource disposal while a beauty `compileAsync` sweep is mid-yield so Three does not
+ * inspect unbuilt `RenderObject`s (`_nodeBuilderState === null`) while render target / MRT are null.
+ */
+export function deferDuringBeautyCompile(callback: () => void): void {
+  if (activeBeautyCompileCount === 0) {
+    callback()
+    return
+  }
+  deferredBeautyDisposes.push(callback)
+}
+
+/**
+ * Guards `Geometries.deleteNodeAttributes` so disposing a geometry whose `RenderObject` has not
+ * built its node shader yet skips lazy `getAttributes()` / `getNodeBuilderState()` compilation.
+ */
+export function installGeometriesDisposeGuard(
+  geometries: InternalGeometries | null | undefined,
+): void {
+  if (!geometries || guardedGeometries.has(geometries)) return
+  const origDelete = geometries.deleteNodeAttributes
+  if (typeof origDelete !== 'function') return
+  guardedGeometries.add(geometries)
+  geometries.deleteNodeAttributes = function (renderObject: InternalRenderObject) {
+    if (renderObject && renderObject._nodeBuilderState == null && renderObject.attributes == null) {
+      return
+    }
+    return origDelete.call(this, renderObject)
+  }
+}
+
+/**
+ * Guards `Bindings.deleteForRender` so disposing an object, material, or lighting node whose
+ * `RenderObject` has not built its node shader or bindings yet skips lazy `getBindings()`
+ * shader compilation while preserving normal cleanup for built render objects.
+ */
+export function installBindingsDisposeGuard(bindings: InternalBindings | null | undefined): void {
+  if (!bindings || guardedBindings.has(bindings)) return
+  const origDelete = bindings.deleteForRender
+  if (typeof origDelete !== 'function') return
+  guardedBindings.add(bindings)
+  bindings.deleteForRender = function (this: InternalBindings, renderObject: InternalRenderObject) {
+    if (renderObject && renderObject._nodeBuilderState == null && renderObject._bindings == null) {
+      this.delete?.(renderObject)
+      return
+    }
+    return origDelete.call(this, renderObject)
+  }
+}
+
+function isAttachedToScene(object: Object3D | undefined, root: Scene): boolean {
+  if (!object) return true
+  let current: Object3D | null = object
+  while (current) {
+    if (current === root) return true
+    current = current.parent
+  }
+  return false
+}
 
 function notifySpotListeners(scene: Scene): void {
   const listeners = spotListeners.get(scene)
@@ -148,7 +281,7 @@ function restoreFrustumCulling(meshes: readonly Mesh[]): void {
   for (const mesh of meshes) mesh.frustumCulled = true
 }
 
-function queueRendererCompile(renderer: object, task: () => Promise<void>): Promise<void> {
+function queueRendererCompile<T>(renderer: object, task: () => Promise<T>): Promise<T> {
   const prior = activeCompileByRenderer.get(renderer) ?? Promise.resolve()
   const run = prior.then(task, task)
   const settled = run.catch(() => {})
@@ -178,7 +311,7 @@ export function createBeautyLightingPrewarmer({
 }): {
   schedule(delayMs?: number): void
   warmNow(): Promise<number>
-  dispose(): void
+  dispose(): Promise<number> | null
 } {
   const r = renderer as InternalRenderer
   const warmedByLighting = new WeakMap<Lighting, WeakMap<Object3D, string>>()
@@ -199,11 +332,61 @@ export function createBeautyLightingPrewarmer({
     targetLighting: Lighting,
     profile: BeautyLightingProfile,
     candidates: readonly WarmCandidate[],
-  ): Promise<void> =>
+  ): Promise<boolean> =>
     queueRendererCompile(r, async () => {
-      if (disposed) return
+      if (disposed || scenePass.isDisposed?.()) return false
       const liveState = scenePass.getLiveRenderState()
-      if (!liveState.rendered) return
+      if (!liveState.rendered) return false
+
+      installGeometriesDisposeGuard(r._geometries)
+      installBindingsDisposeGuard(r._bindings)
+
+      const disposedObjects = new WeakSet<object>()
+      const disposedGeometries = new WeakSet<object>()
+      const disposedMaterials = new WeakSet<object>()
+      const disposedLightsNodes = new WeakSet<object>()
+      const watchedByBucket = new WeakMap<WeakSet<object>, WeakSet<object>>()
+      const initialGeometryByObject = new WeakMap<object, object | null>()
+      const capturedGeometryByItem = new WeakMap<object, object | null>()
+      const pendingAbortByRenderObject = new WeakMap<object, Error>()
+      let activeBuildRenderObject: InternalRenderObject | null = null
+      const cleanupListeners: Array<() => void> = []
+      const watchTarget = (target: EventTargetLike | null | undefined, bucket: WeakSet<object>) => {
+        if (!target || typeof target.addEventListener !== 'function') return
+        let watched = watchedByBucket.get(bucket)
+        if (!watched) {
+          watched = new WeakSet<object>()
+          watchedByBucket.set(bucket, watched)
+        }
+        if (watched.has(target)) return
+        watched.add(target)
+        const onDispose = () => {
+          bucket.add(target)
+        }
+        target.addEventListener('dispose', onDispose)
+        cleanupListeners.push(() => target.removeEventListener?.('dispose', onDispose))
+      }
+      type RenderableObject = Object3D & {
+        geometry?: EventTargetLike | null
+        material?: Material | Material[]
+      }
+      const watchRenderable = (object: Object3D) => {
+        const renderable = object as RenderableObject
+        if (renderable.geometry === undefined && renderable.material === undefined) return
+        if (renderable.geometry !== undefined && !initialGeometryByObject.has(renderable)) {
+          initialGeometryByObject.set(renderable, renderable.geometry ?? null)
+        }
+        watchTarget(renderable as unknown as EventTargetLike, disposedObjects)
+        watchTarget(renderable.geometry, disposedGeometries)
+        if (renderable.material) {
+          const mats = Array.isArray(renderable.material)
+            ? renderable.material
+            : [renderable.material]
+          for (const mat of mats) watchTarget(mat as unknown as EventTargetLike, disposedMaterials)
+        }
+      }
+      targetObject.traverseVisible(watchRenderable)
+      for (const candidate of candidates) watchRenderable(candidate.mesh)
 
       // Resolve passContextNode before mutating renderer.contextNode so PassNode keeps its cache.
       const passContextNode = scenePass.getPassContextNode(r)
@@ -214,8 +397,65 @@ export function createBeautyLightingPrewarmer({
       const prevToneMapping = r.toneMapping
       const prevOutputColorSpace = r.outputColorSpace
       const prevCallDepth = r._callDepth
+      const prevRenderContext = r._currentRenderContext
       const origBegin = r._beginPreCompile
       const origFinish = r._finishPreCompile
+      const nodes = r._nodes
+      const origGetForRenderAsync = nodes?.getForRenderAsync
+      const origCreateNodeBuilder = nodes?._createNodeBuilder
+      let activePrecompileDepth = 0
+      let retryOnItemDisposed = false
+      let completed = false
+
+      const abortPrecompile = (reason: Error): never => {
+        if (activeBuildRenderObject !== null) {
+          pendingAbortByRenderObject.set(activeBuildRenderObject, reason)
+        }
+        throw reason
+      }
+
+      const validateTarget = (
+        object: Object3D | undefined,
+        capturedGeo: object | null | undefined,
+        material: Material | undefined,
+        lightsNode: EventTargetLike | null | undefined,
+        renderObjectGeo?: object | null,
+      ) => {
+        if (disposed || scenePass.isDisposed?.()) {
+          abortPrecompile(PRECOMPILE_ABORTED)
+        }
+        const currentGeo = ((object as Mesh | undefined)?.geometry ?? null) as
+          | (EventTargetLike & object)
+          | null
+        watchTarget(object as unknown as EventTargetLike, disposedObjects)
+        watchTarget(capturedGeo as EventTargetLike | null | undefined, disposedGeometries)
+        watchTarget(renderObjectGeo as EventTargetLike | null | undefined, disposedGeometries)
+        watchTarget(currentGeo, disposedGeometries)
+        watchTarget(material as unknown as EventTargetLike, disposedMaterials)
+        watchTarget(lightsNode, disposedLightsNodes)
+
+        const initialGeo = object ? initialGeometryByObject.get(object) : undefined
+        const attached =
+          object === undefined || object === scene || isAttachedToScene(object, scene)
+        if (
+          (object && disposedObjects.has(object)) ||
+          (material && disposedMaterials.has(material)) ||
+          (lightsNode && disposedLightsNodes.has(lightsNode)) ||
+          !attached ||
+          (capturedGeo && disposedGeometries.has(capturedGeo)) ||
+          (renderObjectGeo && disposedGeometries.has(renderObjectGeo)) ||
+          (currentGeo && disposedGeometries.has(currentGeo)) ||
+          (initialGeo && disposedGeometries.has(initialGeo)) ||
+          (capturedGeo !== undefined && capturedGeo !== null && capturedGeo !== currentGeo) ||
+          (renderObjectGeo !== undefined &&
+            renderObjectGeo !== null &&
+            renderObjectGeo !== currentGeo) ||
+          (initialGeo !== undefined && initialGeo !== null && initialGeo !== currentGeo)
+        ) {
+          retryOnItemDisposed = true
+          abortPrecompile(PRECOMPILE_ITEM_DISPOSED)
+        }
+      }
 
       const restoreBaseState = () => {
         r.setRenderTarget(prevTarget)
@@ -224,70 +464,204 @@ export function createBeautyLightingPrewarmer({
         r.contextNode = prevContextNode
         r.toneMapping = prevToneMapping
         r.outputColorSpace = prevOutputColorSpace
-      }
-
-      if (typeof origBegin === 'function' && typeof origFinish === 'function') {
-        r._beginPreCompile = function (state: InternalPrecompileState) {
-          if (passContextNode) r.contextNode = passContextNode
-          r.lighting = targetLighting
-          if (liveState.toneMapping !== null) r.toneMapping = liveState.toneMapping
-          if (liveState.outputColorSpace !== null) {
-            r.outputColorSpace = liveState.outputColorSpace
-          }
-          origBegin.call(this, state)
-          if (state?.renderTarget !== undefined && r.getRenderTarget() !== state.renderTarget) {
-            r.setRenderTarget(state.renderTarget)
-          }
-          if (passContextNode) r.contextNode = passContextNode
-          r.lighting = targetLighting
-          if (liveState.toneMapping !== null) r.toneMapping = liveState.toneMapping
-          if (liveState.outputColorSpace !== null) {
-            r.outputColorSpace = liveState.outputColorSpace
-          }
-        }
-        r._finishPreCompile = function () {
-          try {
-            origFinish.call(this)
-          } finally {
-            restoreBaseState()
-          }
-        }
-      }
-
-      const prevMask = camera.layers.mask
-      const prevSpots = setRoomShadowSpotsVisible(scene, profile === 'indoor')
-      const culled = disableFrustumCulling(candidates)
-      let compilePromise: Promise<unknown> | undefined
-      try {
-        r.setRenderTarget(scenePass.renderTarget)
-        r.setMRT(scenePass.getMRT())
-        r.lighting = targetLighting
-        camera.layers.mask = layers.mask
-        if (typeof prevCallDepth === 'number') {
-          r._callDepth = liveState.callDepth - 1
-        }
-        if (passContextNode) r.contextNode = passContextNode
-        if (liveState.toneMapping !== null) r.toneMapping = liveState.toneMapping
-        if (liveState.outputColorSpace !== null) {
-          r.outputColorSpace = liveState.outputColorSpace
-        }
-        compilePromise = r.compileAsync(targetObject, camera, scene)
-      } finally {
-        restoreFrustumCulling(culled)
-        restoreRoomShadowSpotsVisible(scene, prevSpots)
-        camera.layers.mask = prevMask
         if (typeof prevCallDepth === 'number') {
           r._callDepth = prevCallDepth
         }
-        restoreBaseState()
+        if (prevRenderContext !== undefined) {
+          r._currentRenderContext = prevRenderContext
+        }
       }
 
+      let compilePromise: Promise<unknown> | undefined
+      let trackingCompile = false
       try {
-        if (compilePromise) await compilePromise
+        if (typeof origBegin === 'function' && typeof origFinish === 'function') {
+          r._beginPreCompile = function (state: InternalPrecompileState) {
+            if (disposed || scenePass.isDisposed?.()) {
+              abortPrecompile(PRECOMPILE_ABORTED)
+            }
+            const item = state?.item
+            if (item) {
+              if (!capturedGeometryByItem.has(item)) {
+                capturedGeometryByItem.set(
+                  item,
+                  (item.object as Mesh | undefined)?.geometry ?? null,
+                )
+              }
+              validateTarget(
+                item.object,
+                capturedGeometryByItem.get(item) ?? null,
+                item.material,
+                item.lightsNode,
+                activeBuildRenderObject !== null && activeBuildRenderObject.object === item.object
+                  ? (activeBuildRenderObject.geometry ?? undefined)
+                  : undefined,
+              )
+            }
+            if (activePrecompileDepth === 0 && typeof prevCallDepth === 'number') {
+              r._callDepth = liveState.callDepth - 1
+            }
+            if (passContextNode) r.contextNode = passContextNode
+            r.lighting = targetLighting
+            if (liveState.toneMapping !== null) r.toneMapping = liveState.toneMapping
+            if (liveState.outputColorSpace !== null) {
+              r.outputColorSpace = liveState.outputColorSpace
+            }
+            origBegin.call(this, state)
+            activePrecompileDepth++
+            if (state?.renderTarget !== undefined && r.getRenderTarget() !== state.renderTarget) {
+              r.setRenderTarget(state.renderTarget)
+            }
+            if (passContextNode) r.contextNode = passContextNode
+            r.lighting = targetLighting
+            if (liveState.toneMapping !== null) r.toneMapping = liveState.toneMapping
+            if (liveState.outputColorSpace !== null) {
+              r.outputColorSpace = liveState.outputColorSpace
+            }
+          }
+          r._finishPreCompile = function () {
+            try {
+              origFinish.call(this)
+            } finally {
+              activePrecompileDepth = Math.max(0, activePrecompileDepth - 1)
+              if (activePrecompileDepth === 0) restoreBaseState()
+            }
+          }
+        }
+        if (nodes && typeof origCreateNodeBuilder === 'function') {
+          nodes._createNodeBuilder = function (
+            this: InternalNodes,
+            renderObject: InternalRenderObject,
+            material: unknown,
+          ) {
+            const pendingAbort = renderObject ? pendingAbortByRenderObject.get(renderObject) : null
+            if (pendingAbort) {
+              pendingAbortByRenderObject.delete(renderObject)
+              throw pendingAbort
+            }
+            return origCreateNodeBuilder.call(this, renderObject, material)
+          }
+        }
+        if (nodes && typeof origGetForRenderAsync === 'function') {
+          nodes.getForRenderAsync = async function (
+            this: InternalNodes,
+            renderObject: InternalRenderObject,
+            yieldFn?: () => Promise<void>,
+          ) {
+            if (
+              activePrecompileDepth === 0 ||
+              (renderObject?.scene && renderObject.scene !== scene)
+            ) {
+              return origGetForRenderAsync.call(this, renderObject, yieldFn)
+            }
+            validateTarget(
+              renderObject.object,
+              renderObject.geometry ?? null,
+              renderObject.material,
+              renderObject.lightsNode,
+              renderObject.geometry ?? null,
+            )
+            const wrappedYieldFn =
+              typeof yieldFn === 'function'
+                ? async () => {
+                    await yieldFn()
+                    validateTarget(
+                      renderObject.object,
+                      renderObject.geometry ?? null,
+                      renderObject.material,
+                      renderObject.lightsNode,
+                      renderObject.geometry ?? null,
+                    )
+                  }
+                : undefined
+            const prevActive = activeBuildRenderObject
+            activeBuildRenderObject = renderObject
+            try {
+              const result = await origGetForRenderAsync.call(this, renderObject, wrappedYieldFn)
+              validateTarget(
+                renderObject.object,
+                renderObject.geometry ?? null,
+                renderObject.material,
+                renderObject.lightsNode,
+                renderObject.geometry ?? null,
+              )
+              return result
+            } finally {
+              pendingAbortByRenderObject.delete(renderObject)
+              activeBuildRenderObject = prevActive
+            }
+          }
+        }
+
+        const prevMask = camera.layers.mask
+        const prevSpots = setRoomShadowSpotsVisible(scene, profile === 'indoor')
+        const culled = disableFrustumCulling(candidates)
+        try {
+          r.setRenderTarget(scenePass.renderTarget)
+          r.setMRT(scenePass.getMRT())
+          r.lighting = targetLighting
+          camera.layers.mask = layers.mask
+          if (typeof prevCallDepth === 'number') {
+            r._callDepth = liveState.callDepth - 1
+          }
+          if (passContextNode) r.contextNode = passContextNode
+          if (liveState.toneMapping !== null) r.toneMapping = liveState.toneMapping
+          if (liveState.outputColorSpace !== null) {
+            r.outputColorSpace = liveState.outputColorSpace
+          }
+          if (!disposed && !scenePass.isDisposed?.()) {
+            activeBeautyCompileCount++
+            trackingCompile = true
+            compilePromise = r.compileAsync(targetObject, camera, scene)
+          }
+        } finally {
+          restoreFrustumCulling(culled)
+          restoreRoomShadowSpotsVisible(scene, prevSpots)
+          camera.layers.mask = prevMask
+          // Only restore renderer state once compileAsync is not holding an active precompile item.
+          if (activePrecompileDepth === 0) restoreBaseState()
+        }
+
+        if (compilePromise) {
+          await compilePromise
+          completed = !disposed && !scenePass.isDisposed?.()
+        }
+      } catch (error) {
+        if (error !== PRECOMPILE_ABORTED && error !== PRECOMPILE_ITEM_DISPOSED) {
+          throw error
+        }
       } finally {
+        while (activePrecompileDepth > 0 && typeof origFinish === 'function') {
+          activePrecompileDepth--
+          if (r._precompilationState != null) {
+            try {
+              origFinish.call(r)
+            } catch {
+              break
+            }
+          }
+        }
+        r._precompilationState = null
+        restoreBaseState()
         if (origBegin !== undefined) r._beginPreCompile = origBegin
         if (origFinish !== undefined) r._finishPreCompile = origFinish
+        if (nodes && origGetForRenderAsync !== undefined) {
+          nodes.getForRenderAsync = origGetForRenderAsync
+        }
+        if (nodes && origCreateNodeBuilder !== undefined) {
+          nodes._createNodeBuilder = origCreateNodeBuilder
+        }
+        for (const remove of cleanupListeners) remove()
+        if (retryOnItemDisposed && !disposed) {
+          rerunDelayMs =
+            rerunDelayMs === null ? RETRY_DELAY_MS : Math.min(rerunDelayMs, RETRY_DELAY_MS)
+        }
+        if (trackingCompile) {
+          activeBeautyCompileCount = Math.max(0, activeBeautyCompileCount - 1)
+          flushDeferredBeautyDisposes()
+        }
       }
+      return completed
     })
 
   const warmProfile = async (profile: BeautyLightingProfile): Promise<number> => {
@@ -301,23 +675,28 @@ export function createBeautyLightingPrewarmer({
     const candidates = collectUnwarmedMeshes(scene, layers, warmed)
     if (candidates.length === 0) return 0
 
+    const compiled: WarmCandidate[] = []
     if (candidates.length > SINGLE_SWEEP_THRESHOLD) {
-      await compileWithBeautyState(scene, targetLighting, profile, candidates)
+      if (await compileWithBeautyState(scene, targetLighting, profile, candidates)) {
+        compiled.push(...candidates)
+      }
     } else {
       if (scene.matrixWorldAutoUpdate === true) scene.updateMatrixWorld()
       for (const candidate of candidates) {
-        if (disposed) return 0
-        await compileWithBeautyState(candidate.mesh, targetLighting, profile, [candidate])
+        if (disposed) return compiled.length
+        if (await compileWithBeautyState(candidate.mesh, targetLighting, profile, [candidate])) {
+          compiled.push(candidate)
+        }
       }
     }
 
-    if (disposed) return 0
+    if (disposed || compiled.length === 0) return 0
     if (!warmed) {
       warmed = new WeakMap()
       warmedByLighting.set(targetLighting, warmed)
     }
-    for (const candidate of candidates) warmed.set(candidate.mesh, candidate.signature)
-    return candidates.length
+    for (const candidate of compiled) warmed.set(candidate.mesh, candidate.signature)
+    return compiled.length
   }
 
   const warmNow = async (): Promise<number> => {
@@ -378,11 +757,12 @@ export function createBeautyLightingPrewarmer({
     }, delayMs)
   }
 
-  const dispose = () => {
+  const dispose = (): Promise<number> | null => {
     disposed = true
     rerunDelayMs = null
     clearTimer()
     pendingWork.set(false)
+    return activeRun
   }
 
   return { schedule, warmNow, dispose }

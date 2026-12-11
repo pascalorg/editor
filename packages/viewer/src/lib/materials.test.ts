@@ -1149,3 +1149,20 @@ test('late albedoMap assignment on a transparent material still invalidates sett
     TextureLoader.prototype.loadAsync = original
   }
 })
+
+test('material preset zeros legacy vertex displacementScale while preserving displacementMap', async () => {
+  const original = TextureLoader.prototype.loadAsync
+  TextureLoader.prototype.loadAsync = () => Promise.resolve(new Texture())
+  try {
+    const m = createMaterialFromPreset({
+      maps: { displacementMap: '/material/test/legacy-height.png' },
+      mapProperties: { color: '#ffffff', displacementScale: 0.02 },
+    } as never) as MeshStandardNodeMaterial
+    await Bun.sleep(0)
+    expect(m.displacementScale).toBe(0)
+    expect(m.displacementMap).toBeInstanceOf(Texture)
+  } finally {
+    TextureLoader.prototype.loadAsync = original
+    clearMaterialCache()
+  }
+})

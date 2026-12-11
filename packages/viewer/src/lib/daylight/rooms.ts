@@ -1337,6 +1337,14 @@ export class RoomLighting {
   }
 
   /**
+   * Matches the shader's enclosed `skyScale` (`rooms.ts` `lightingNode`): sealed rooms use
+   * `skyVisibility` (0 when blind); rooms with portals dim smoothly across `0.85 → 1.0`.
+   */
+  private skyEnclosureScale(room: { skyVisibility: number; portals: readonly unknown[] }): number {
+    return room.portals.length > 0 ? 0.85 + 0.15 * room.skyVisibility : room.skyVisibility
+  }
+
+  /**
    * Analytic light meter: the average irradiance a camera standing in `room` would see —
    * daylight (portals + bounce, scaled like the shader's gains) + lamps + leftover sky IBL.
    */
@@ -1347,7 +1355,7 @@ export class RoomLighting {
     return (
       r.dayE * (0.5 * portalW + 0.5 * (this.bounceGain.value as number)) +
       r.lampE * this.lampFraction(room) * (this.lampGain.value as number) +
-      skyE * (this.indoorEnv.value as number) * r.skyVisibility
+      skyE * (this.indoorEnv.value as number) * this.skyEnclosureScale(r)
     )
   }
 
@@ -1360,7 +1368,7 @@ export class RoomLighting {
     const lampLum = luminance(lampCol)
     const lampE = r.lampE * this.lampFraction(room) * (this.lampGain.value as number)
     const dayE = r.dayE * (this.portalGain.value as number)
-    const skyWeight = dayE + (this.indoorEnv.value as number) * r.skyVisibility * skyLum
+    const skyWeight = dayE + (this.indoorEnv.value as number) * this.skyEnclosureScale(r) * skyLum
     const outLum = Math.max(luminance(outdoor), 1e-5)
     return new Color(0, 0, 0)
       .add(skyWeight > 0 ? outdoor.clone().multiplyScalar(skyWeight / outLum) : new Color(0, 0, 0))
@@ -1371,7 +1379,7 @@ export class RoomLighting {
   skyAffectedRooms(): Set<number> {
     const affected = new Set<number>()
     this.rooms.forEach((room, i) => {
-      if (room.skyVisibility <= 0) return
+      if (this.skyEnclosureScale(room) <= 0) return
       affected.add(i)
       for (const portal of room.portals)
         if (portal.kind === 1 && portal.neighbor >= 0) affected.add(portal.neighbor)

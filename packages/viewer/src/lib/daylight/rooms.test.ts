@@ -463,6 +463,84 @@ describe('room lighting', () => {
     )
     const westBlue = rooms.meter(0, 0.12)
     expect(westMidday).toBeGreaterThan(westBlue * 3)
+
+    // With zero daylight/lamp irradiance, both portal rooms match the shader skyScale (0.85 + 0.15 * vis).
+    rooms.updateSky(() => new Color(0, 0, 0), new Vector3(0, 1, 0), new Color(0, 0, 0), 0)
+    rooms.setLampStates(() => false)
+    const skyE = 2.0
+    const indoorEnv = rooms.indoorEnv.value as number
+    expect(rooms.meter(0, skyE)).toBeCloseTo(
+      skyE * indoorEnv * (0.85 + 0.15 * rooms.rooms[0]!.skyVisibility),
+      6,
+    )
+    expect(rooms.meter(1, skyE)).toBeCloseTo(
+      skyE * indoorEnv * (0.85 + 0.15 * rooms.rooms[1]!.skyVisibility),
+      6,
+    )
+  })
+
+  test('skyAffectedRooms includes portal-connected windowless corridors and excludes sealed blind rooms', () => {
+    const walls = [
+      // West wall with window hole (sill 0.9 m, head 2.1 m, z 1.5..2.5)
+      box(0.1, 0.9, 4, -0.05, 0.45, 2),
+      box(0.1, 0.6, 4, -0.05, 2.4, 2),
+      box(0.1, 1.2, 1.5, -0.05, 1.5, 0.75),
+      box(0.1, 1.2, 1.5, -0.05, 1.5, 3.25),
+      // Partitions at x = 4 and x = 8, each with a 1 m doorway (z 1.5..2.5)
+      box(0.1, 2.7, 1.5, 4, 1.35, 0.75),
+      box(0.1, 2.7, 1.5, 4, 1.35, 3.25),
+      box(0.1, 2.7, 1.5, 8, 1.35, 0.75),
+      box(0.1, 2.7, 1.5, 8, 1.35, 3.25),
+      // East exterior wall of hall2 (x = 12) + north/south exterior walls along x 0..12
+      box(0.1, 2.7, 4, 12.05, 1.35, 2),
+      box(12.2, 2.7, 0.1, 6, 1.35, -0.05),
+      box(12.2, 2.7, 0.1, 6, 1.35, 4.05),
+      // Sealed blind vault at x 20..24
+      box(4.2, 2.7, 0.1, 22, 1.35, -0.05),
+      box(4.2, 2.7, 0.1, 22, 1.35, 4.05),
+      box(0.1, 2.7, 4.2, 19.95, 1.35, 2),
+      box(0.1, 2.7, 4.2, 24.05, 1.35, 2),
+    ].map((object) => ({ object, levelIndex: 0 }))
+    const windowGroup = new Group()
+    windowGroup.position.set(-0.05, 1.5, 2)
+    const glass = box(0.02, 1.2, 1, 0, 0, 0)
+    glass.userData.slotId = 'glass'
+    windowGroup.add(glass)
+    windowGroup.updateMatrixWorld(true)
+
+    const rooms = new RoomLighting()
+    rooms.build({
+      bounds: new Box3(new Vector3(0, 0, 0), new Vector3(24, 2.7, 4)),
+      levels: [{ y: 0, building: 0 }],
+      zones: [
+        { id: 'win', levelIndex: 0, polygon: square(0, 0, 4) },
+        { id: 'hall1', levelIndex: 0, polygon: square(4, 0, 4) },
+        { id: 'hall2', levelIndex: 0, polygon: square(8, 0, 4) },
+        { id: 'vault', levelIndex: 0, polygon: square(20, 0, 4) },
+      ],
+      covers: [
+        { object: box(12.2, 0.2, 4.2, 6, 2.8, 2), kind: 'ceiling' },
+        { object: box(4.2, 0.2, 4.2, 22, 2.8, 2), kind: 'ceiling' },
+      ],
+      walls,
+      openings: [{ object: windowGroup, kind: 'window', id: 'window' }],
+      lamps: [],
+      virtualLampsOn: false,
+    })
+
+    expect(rooms.rooms).toHaveLength(4)
+    expect(rooms.rooms.every((room) => room.enclosed)).toBe(true)
+    expect(rooms.rooms[0]!.skyVisibility).toBeGreaterThan(0)
+    expect(rooms.rooms[1]!.skyVisibility).toBe(0)
+    expect(rooms.rooms[2]!.skyVisibility).toBe(0)
+    expect(rooms.rooms[2]!.portals.length).toBeGreaterThan(0)
+    expect(rooms.rooms[3]!.portals).toHaveLength(0)
+
+    const affected = rooms.skyAffectedRooms()
+    expect(affected.has(0)).toBe(true)
+    expect(affected.has(1)).toBe(true)
+    expect(affected.has(2)).toBe(true)
+    expect(affected.has(3)).toBe(false)
   })
 })
 

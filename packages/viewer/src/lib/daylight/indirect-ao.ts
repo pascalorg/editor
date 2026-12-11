@@ -120,7 +120,12 @@ export class IndirectAOScenePass extends PassNode implements BeautyScenePass {
   private liveToneMapping: ToneMapping | null = null
   private liveOutputColorSpace: string | null = null
   private onFirstLiveFrame: (() => void) | null = null
+  private disposed = false
   renderAO = true
+
+  isDisposed(): boolean {
+    return this.disposed
+  }
 
   /** Retain exterior (0-spot) and indoor (3-spot) Lighting instances on the pass's concrete class. */
   enableRetainedRoomLighting(): void {
@@ -229,6 +234,8 @@ export class IndirectAOScenePass extends PassNode implements BeautyScenePass {
   }
 
   override dispose() {
+    if (this.disposed) return
+    this.disposed = true
     if (this.producers) {
       for (const stage of this.producers.stages) stage.dispose()
     }

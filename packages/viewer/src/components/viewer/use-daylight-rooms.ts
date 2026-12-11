@@ -897,11 +897,8 @@ export function useDaylightRooms(skyRevision?: RefObject<number>) {
     const rooms = daylightRooms.rooms
     const cameraMoving = viewer.cameraDragging || !camera.matrixWorld.equals(s.cameraWorld)
     s.cameraWorld.copy(camera.matrixWorld)
-    const assembled =
-      viewer.wallMode === 'up' &&
-      !offsets.some((y) => Math.abs(y) > 0.001) &&
-      !shown.includes(false) &&
-      !selected.includes(true)
+    const geometryAssembled = viewer.wallMode === 'up' && !offsets.some((y) => Math.abs(y) > 0.001)
+    const assembled = geometryAssembled && !shown.includes(false) && !selected.includes(true)
     const pointerOrWheelActive =
       s.pointers.size > 0 || performance.now() < s.wheelUntil || s.navigating
     const busy =
@@ -915,8 +912,8 @@ export function useDaylightRooms(skyRevision?: RefObject<number>) {
       pointerOrWheelActive
     const projectionChanged = !camera.projectionMatrix.equals(s.projection)
     s.projection.copy(camera.projectionMatrix)
-    if (assembled && !busy && !projectionChanged) {
-      const cameraRoom = rooms.length > 0 ? daylightRooms.roomAt(camera.position) : -1
+    const cameraRoom = rooms.length > 0 ? daylightRooms.roomAt(camera.position) : -1
+    if (geometryAssembled && !busy && !projectionChanged) {
       const orderKey = `${rooms.length}:${cameraRoom}:${Math.round(camera.position.x * 2)},${Math.round(camera.position.y * 2)},${Math.round(camera.position.z * 2)}`
       if (orderKey !== s.orderCacheKey) {
         s.orderCacheKey = orderKey
@@ -929,21 +926,26 @@ export function useDaylightRooms(skyRevision?: RefObject<number>) {
     }
     const start = performance.now()
     const canSubmit = s.budget.canSubmit(start)
+    let publishedCameraRoom = false
+    const pmremRevision = `${probeVersion.current}|${rooms.map((room) => (shown[room.levelIndex] ? '1' : '0')).join('')}`
     daylightRooms.gi.presented.value = assembled ? 1 : 0
-    capture.current?.setPresented(assembled)
+    capture.current?.setPresented(geometryAssembled)
     const updatePMREM = (allowed: boolean) =>
-      assembled &&
+      geometryAssembled &&
       (capture.current?.update(
         scene,
         rooms,
         offsets,
         shown,
-        String(probeVersion.current),
+        pmremRevision,
         busy || projectionChanged,
         delta,
         s.order,
         allowed,
         daylightRooms,
+        (roomIndex) => {
+          if (roomIndex === cameraRoom) publishedCameraRoom = true
+        },
       ) ??
         false)
     const pmremFirst = s.preferPMREM
@@ -963,7 +965,10 @@ export function useDaylightRooms(skyRevision?: RefObject<number>) {
           order: s.order,
           topology: daylightRooms,
           canSubmit: canSubmit && !pmremSubmitted,
-          onPublish: (roomIndex) => daylightRooms.markRoomGIPublished(roomIndex),
+          onPublish: (roomIndex) => {
+            if (roomIndex === cameraRoom) publishedCameraRoom = true
+            daylightRooms.markRoomGIPublished(roomIndex)
+          },
         },
       )
     }
@@ -976,7 +981,7 @@ export function useDaylightRooms(skyRevision?: RefObject<number>) {
     }
     const giPending = assembled && daylightRooms.gi.hasPendingWork(rooms.length)
     const pmremPending =
-      assembled && (capture.current?.hasPendingWork(rooms, shown, s.order) ?? false)
+      geometryAssembled && (capture.current?.hasPendingWork(rooms, shown, s.order) ?? false)
     const previouslyPending = daylightProbesPending
     daylightProbesPending = Boolean(s.rebuild) || !!s.job || giPending || pmremPending
     const probesBlocked =
@@ -988,12 +993,15 @@ export function useDaylightRooms(skyRevision?: RefObject<number>) {
       viewer.cameraDragging ||
       viewer.inputDragging
     // A final camera movement can change residency even if the previous room was complete.
-    const recheckCamera = assembled && (cameraMoving || projectionChanged)
+    const recheckCamera = geometryAssembled && (cameraMoving || projectionChanged)
     if (
       (giPending || pmremPending || recheckCamera) &&
       !probesBlocked &&
       !globalThis.document?.hidden
     ) {
+      if (offscreen && publishedCameraRoom) {
+        requestViewerFrame('daylight-probes')
+      }
       // Offscreen bakes have their own budget. Showing the unchanged editor for every
       // cubemap face or compute dispatch would keep the beauty pass running at idle.
       scheduledProbe.current = scheduleDaylightTask(() => {
@@ -1003,7 +1011,10 @@ export function useDaylightRooms(skyRevision?: RefObject<number>) {
         s.budget.beginFrame(now)
         advanceProbes((now - start) / 1000, true)
       }, 34)
-    } else if (offscreen && previouslyPending && !daylightProbesPending && assembled) {
+    } else if (
+      offscreen &&
+      (publishedCameraRoom || (previouslyPending && !daylightProbesPending && geometryAssembled))
+    ) {
       requestViewerFrame('daylight-probes')
     }
   }

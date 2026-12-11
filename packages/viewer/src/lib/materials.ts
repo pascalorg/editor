@@ -726,7 +726,8 @@ function applyMaterialMapProperties(
   if (isStandardMaterial(material)) {
     material.roughness = mapProperties.roughness
     material.metalness = mapProperties.metalness
-    material.displacementScale = mapProperties.displacementScale
+    // Zero vertex displacement on architectural split-normal meshes so box faces stay joined across beauty and shadow passes.
+    material.displacementScale = 0
     material.bumpScale = mapProperties.bumpScale
     material.aoMapIntensity = mapProperties.aoMapIntensity
     material.lightMapIntensity = mapProperties.lightMapIntensity
