@@ -162,7 +162,13 @@ function batchAll(ids: string[], level: Object3D, store: NodeBatchStore) {
     (sum, { geometry }) => sum + (geometry.index?.count ?? geometry.getAttribute('position').count),
     0,
   )
-  expect(draws.reduce((sum, mesh) => sum + mesh.geometry.index!.count, 0)).toBe(sourceIndices)
+  const drawnIndices = draws.reduce((sum, mesh) => {
+    const instances = (mesh as { isInstancedMesh?: boolean; count?: number }).isInstancedMesh
+      ? (mesh as { count: number }).count
+      : 1
+    return sum + mesh.geometry.index!.count * instances
+  }, 0)
+  expect(drawnIndices).toBe(sourceIndices)
   return { sourceMeshes, joined: joined.length, draws: draws.length }
 }
 
@@ -170,7 +176,7 @@ test.each([
   {
     // Doors on walls and on roof segments share one level-scoped batch.
     kind: 'door',
-    expected: { sourceMeshes: 40, joined: 40, draws: 2 },
+    expected: { sourceMeshes: 40, joined: 40, draws: 4 },
     scene: () => {
       const level = LevelNode.parse({})
       const wall = WallNode.parse({ parentId: level.id, start: [0, 0], end: [20, 0] })
@@ -191,7 +197,7 @@ test.each([
   {
     // Frames and sills of wall- and level-hosted windows join; glass stays transparent.
     kind: 'window',
-    expected: { sourceMeshes: 30, joined: 20, draws: 1 },
+    expected: { sourceMeshes: 30, joined: 20, draws: 2 },
     scene: () => {
       const level = LevelNode.parse({})
       const wall = WallNode.parse({ parentId: level.id, start: [0, 0], end: [20, 0] })
@@ -210,7 +216,7 @@ test.each([
   {
     // Decorated columns merge into base, shaft and capital slots.
     kind: 'column',
-    expected: { sourceMeshes: 18, joined: 18, draws: 1 },
+    expected: { sourceMeshes: 18, joined: 18, draws: 3 },
     scene: () => {
       const level = LevelNode.parse({})
       const columns = Array.from({ length: 6 }, (_, i) =>

@@ -193,23 +193,39 @@ export function outsideRoomCapture(
   if (instances.isInstancedMesh) {
     // Three maintains aggregate local bounds separately from the base geometry.
     // Animated instances can retain stale bounds between matrix/morph uploads.
+    const maintainedNodeBatch =
+      mesh.userData.nodeBatch === true &&
+      instances.boundingBox !== null &&
+      mesh.userData.batchPositionAttr === (position ?? null) &&
+      mesh.userData.batchPositionData === (attr ?? null) &&
+      mesh.userData.batchPositionArray === (attr?.array ?? null) &&
+      mesh.userData.batchPositionVersion === (attr?.version ?? 0) &&
+      mesh.userData.batchPositionCount === (position?.count ?? 0) &&
+      mesh.userData.batchPositionItemSize === (position?.itemSize ?? 0) &&
+      mesh.userData.batchPositionNormalized === (position?.normalized ?? false) &&
+      mesh.userData.batchPositionOffset ===
+        (position && 'offset' in position ? position.offset : 0) &&
+      mesh.userData.batchPositionStride ===
+        (position && 'data' in position ? position.data.stride : (position?.itemSize ?? 0))
     if (
       instances.instanceMatrix.usage !== StaticDrawUsage ||
       instances.morphTexture ||
       attr?.usage !== StaticDrawUsage ||
-      attr.version !== 0 ||
+      (mesh.userData.nodeBatch === true ? !maintainedNodeBatch : attr.version !== 0) ||
       Object.keys(geometry.morphAttributes).length
     )
       return false
-    const previous = instanceBoundsVersions.get(instances)
-    const version = instances.instanceMatrix.version
-    if (previous?.version !== version || previous.count !== instances.count) {
-      // setMatrixAt does not invalidate either aggregate. Refit a changed static
-      // batch once, including a batch uploaded before its first room capture.
-      if (previous || version > 0) instances.computeBoundingBox()
-      instanceBoundsVersions.set(instances, { version, count: instances.count })
+    if (!maintainedNodeBatch) {
+      const previous = instanceBoundsVersions.get(instances)
+      const version = instances.instanceMatrix.version
+      if (previous?.version !== version || previous.count !== instances.count) {
+        // setMatrixAt does not invalidate either aggregate. Refit a changed static
+        // batch once, including a batch uploaded before its first room capture.
+        if (previous || version > 0) instances.computeBoundingBox()
+        instanceBoundsVersions.set(instances, { version, count: instances.count })
+      }
+      if (!instances.boundingBox && !instances.boundingSphere) instances.computeBoundingSphere()
     }
-    if (!instances.boundingBox && !instances.boundingSphere) instances.computeBoundingSphere()
     if (instances.boundingBox) objectBounds.copy(instances.boundingBox)
     else if (instances.boundingSphere && !instances.boundingSphere.isEmpty())
       instances.boundingSphere.getBoundingBox(objectBounds)

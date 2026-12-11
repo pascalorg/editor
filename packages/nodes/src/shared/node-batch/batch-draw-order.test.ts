@@ -3,6 +3,7 @@ import {
   BoxGeometry,
   CylinderGeometry,
   Group,
+  InstancedMesh,
   Matrix4,
   Mesh,
   MeshBasicMaterial,
@@ -12,7 +13,7 @@ import { projectedBatchDraws } from './__tests__/projected-draws'
 import { NodeBatchStore } from './store'
 import type { BatchCandidate } from './types'
 
-test('a row of repeated chairs and tables draws all 100 source geometries in a single indexed draw from either side', () => {
+test('a row of repeated chairs and tables draws once per shared geometry in either view direction', () => {
   const root = new Group()
   const store = new NodeBatchStore(() => root)
   const material = new MeshBasicMaterial()
@@ -32,22 +33,27 @@ test('a row of repeated chairs and tables draws all 100 source geometries in a s
     }
   })
   store.join(candidates, 1)
-  const batched = root.children.find((child) => child.name === 'item-batch') as Mesh & {
-    instanceCount: number
-  }
-  expect(batched.instanceCount).toBe(100)
+  const batches = root.children.filter((child) => child.name === 'item-batch') as Array<
+    InstancedMesh & { instanceCount: number }
+  >
+  expect(batches).toHaveLength(2)
+  expect(batches.every((batch) => batch instanceof InstancedMesh && batch.count === 50)).toBe(true)
+  expect(batches.reduce((sum, batch) => sum + batch.instanceCount, 0)).toBe(100)
+  expect(store.stats()).toMatchObject({
+    instanced: 2,
+    merged: 2,
+    instances: 100,
+    geometryBytesCopied: 0,
+  })
 
   const camera = new PerspectiveCamera(60, 1, 0.1, 500)
-  const sourceIndices = 50 * (chair.index!.count + table.index!.count)
-  expect(batched.geometry.index!.count).toBe(sourceIndices)
-  expect(batched.geometry.index!.array.every((index) => index > 0)).toBe(true)
-  // With the depth-only sort this was 100: every instance its own draw.
-  expect(projectedBatchDraws(root.children, camera)).toEqual([batched])
+  // With per-object sorting this was 100: instanced shared geometries draw once each.
+  expect(projectedBatchDraws(root.children, camera)).toEqual(batches)
 
-  // From the other side the depth order flips; the draws stay grouped by geometry.
+  // From the other side the depth order flips; the draws stay one per shared geometry.
   camera.position.set(0, 0, -200)
   camera.lookAt(0, 0, 0)
   camera.updateMatrixWorld()
-  expect(projectedBatchDraws(root.children, camera)).toEqual([batched])
+  expect(projectedBatchDraws(root.children, camera)).toEqual(batches)
   store.disposeAll()
 })

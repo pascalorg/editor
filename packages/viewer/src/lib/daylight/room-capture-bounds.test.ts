@@ -5,6 +5,8 @@ import {
   BoxGeometry,
   DynamicDrawUsage,
   InstancedMesh,
+  InterleavedBuffer,
+  InterleavedBufferAttribute,
   Matrix4,
   Mesh,
   MeshStandardMaterial,
@@ -206,5 +208,103 @@ test('instance culling uses aggregate world bounds and skips dynamic or displace
   expect(outside()).toBe(false)
   mesh.dispose()
   mesh.geometry.dispose()
+  mesh.material.dispose()
+})
+
+test('node-batch instanced bounds respect maintained box after position edits without overwriting hidden holes', () => {
+  const mesh = new InstancedMesh(new BoxGeometry(), new MeshStandardMaterial(), 2)
+  const geometry = mesh.geometry
+  geometry.computeBoundingBox() // stale near origin
+  const pos = geometry.attributes.position!
+  pos.needsUpdate = true // attr.version > 0
+
+  mesh.setMatrixAt(0, new Matrix4().makeTranslation(100, 0, 0))
+  // Hidden hole at slot 1 holds zero scale at x=500.
+  mesh.setMatrixAt(1, new Matrix4().set(0, 0, 0, 500, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 1))
+  mesh.instanceMatrix.needsUpdate = true
+
+  mesh.userData.nodeBatch = true
+  mesh.userData.batchPositionAttr = pos
+  mesh.userData.batchPositionData = pos
+  mesh.userData.batchPositionArray = pos.array
+  mesh.userData.batchPositionVersion = pos.version
+  mesh.userData.batchPositionCount = pos.count
+  mesh.userData.batchPositionItemSize = pos.itemSize
+  mesh.userData.batchPositionNormalized = pos.normalized
+  mesh.userData.batchPositionOffset = 0
+  mesh.userData.batchPositionStride = pos.itemSize
+  const maintainedBox = new Box3(new Vector3(99.5, -0.5, -0.5), new Vector3(100.5, 0.5, 0.5))
+  mesh.boundingBox = maintainedBox.clone()
+  mesh.updateMatrixWorld()
+
+  const nearOrigin = new Box3(new Vector3(-2, -2, -2), new Vector3(2, 2, 2))
+  const aroundEdited = new Box3(new Vector3(98, -2, -2), new Vector3(102, 2, 2))
+  const aroundHiddenHole = new Box3(new Vector3(498, -2, -2), new Vector3(502, 2, 2))
+
+  expect(outsideRoomCapture(mesh, geometry, mesh.material, nearOrigin, new Box3())).toBe(true)
+  expect(outsideRoomCapture(mesh, geometry, mesh.material, aroundEdited, new Box3())).toBe(false)
+  expect(outsideRoomCapture(mesh, geometry, mesh.material, aroundHiddenHole, new Box3())).toBe(true)
+  expect(mesh.boundingBox.equals(maintainedBox)).toBe(true)
+
+  // If position mutates before NodeBatchStore refreshes batchPositionVersion, room capture refuses to cull.
+  pos.needsUpdate = true
+  expect(outsideRoomCapture(mesh, geometry, mesh.material, nearOrigin, new Box3())).toBe(false)
+
+  // Replacing position with a fresh version-0 attribute also forces outsideRoomCapture to return false without mutating bounds.
+  const freshPos = pos.clone()
+  expect(freshPos.version).toBe(0)
+  geometry.setAttribute('position', freshPos)
+  expect(outsideRoomCapture(mesh, geometry, mesh.material, nearOrigin, new Box3())).toBe(false)
+  expect(mesh.boundingBox.equals(maintainedBox)).toBe(true)
+
+  mesh.dispose()
+  geometry.dispose()
+  mesh.material.dispose()
+})
+
+test('node-batch instanced bounds invalidate immediately when interleaved position.data swaps in place', () => {
+  const geometry = new BoxGeometry()
+  const raw = geometry.attributes.position!.array as Float32Array
+  const makeBuffer = (offset: number) =>
+    new InterleavedBuffer(
+      Float32Array.from(raw, (v, i) => v + (i % 3 === 0 ? offset : 0)),
+      3,
+    )
+  const pos = new InterleavedBufferAttribute(makeBuffer(0), 3, 0)
+  geometry.setAttribute('position', pos)
+
+  const mesh = new InstancedMesh(geometry, new MeshStandardMaterial(), 2)
+  mesh.userData.nodeBatch = true
+  mesh.userData.batchPositionAttr = pos
+  mesh.userData.batchPositionData = pos.data
+  mesh.userData.batchPositionArray = pos.data.array
+  mesh.userData.batchPositionVersion = pos.data.version
+  mesh.userData.batchPositionCount = pos.count
+  mesh.userData.batchPositionItemSize = pos.itemSize
+  mesh.userData.batchPositionNormalized = pos.normalized
+  mesh.userData.batchPositionOffset = pos.offset
+  mesh.userData.batchPositionStride = pos.data.stride
+  const maintainedBox = new Box3(new Vector3(-0.5, -0.5, -0.5), new Vector3(0.5, 0.5, 0.5))
+  mesh.boundingBox = maintainedBox.clone()
+  mesh.updateMatrixWorld()
+
+  const movedRoom = new Box3(new Vector3(99, -1, -1), new Vector3(101, 1, 1))
+  expect(outsideRoomCapture(mesh, geometry, mesh.material, movedRoom, new Box3())).toBe(true)
+
+  // Toggling normalized without updating batchPositionNormalized forces outsideRoomCapture to return false.
+  pos.normalized = true
+  expect(outsideRoomCapture(mesh, geometry, mesh.material, movedRoom, new Box3())).toBe(false)
+  expect(mesh.boundingBox.equals(maintainedBox)).toBe(true)
+  pos.normalized = false
+  expect(outsideRoomCapture(mesh, geometry, mesh.material, movedRoom, new Box3())).toBe(true)
+
+  // Replace position.data in place with a fresh version-0 InterleavedBuffer at x+100.
+  pos.data = makeBuffer(100)
+  expect(pos.data.version).toBe(0)
+  expect(outsideRoomCapture(mesh, geometry, mesh.material, movedRoom, new Box3())).toBe(false)
+  expect(mesh.boundingBox.equals(maintainedBox)).toBe(true)
+
+  mesh.dispose()
+  geometry.dispose()
   mesh.material.dispose()
 })
