@@ -14,14 +14,17 @@ import {
   LawnNode,
   LevelNode,
   nodeRegistry,
+  PlantingNode,
   quantize,
   RoofNode,
   RoofSegmentNode,
+  resolveTreeGround,
   roofSurfaceFeatureAt,
   SiteNode,
   SlabNode,
   sceneRegistry,
   spatialGridManager,
+  terrainFieldOf,
   useScene,
   WallNode,
   worldPoses,
@@ -47,6 +50,9 @@ import { act } from '@react-three/test-renderer'
 import { Window } from 'happy-dom'
 import { createRoot as createDomRoot } from 'react-dom/client'
 import {
+  Box3,
+  BufferAttribute,
+  BufferGeometry,
   DoubleSide,
   Group,
   Mesh,
@@ -65,8 +71,10 @@ import { useLawnDraft } from '../lawn/draft'
 import FloorplanLawnTool from '../lawn/floorplan-tool'
 import LawnTool from '../lawn/tool'
 import PipeFittingMoveTool from '../pipe-fitting/move-tool'
+import { buildTerrainMesh } from '../site/terrain-geometry'
+import TreeGroundSystem from '../tree/system'
 import WallTool from '../wall/tool'
-import { installMountedScene, mount, SceneSystems } from './harness'
+import { installMountedScene, mount, SceneSystems, settle } from './harness'
 
 const cleanups: Array<() => Promise<void>> = []
 afterEach(async () => {
@@ -74,13 +82,20 @@ afterEach(async () => {
 })
 installMountedScene()
 type Point = [number, number, number]
-async function canvasTool(kind: string, terrain = false, distant = false, moving = false) {
+async function canvasTool(
+  kind: string,
+  terrain: boolean | 'mound' = false,
+  distant = false,
+  moving = false,
+) {
   const field = createTerrainField({ origin: [0, -10], spacing: 1, cols: 31, rows: 21 })
   for (let row = 0; row < field.rows; row++)
     for (let col = 0; col < field.cols; col++)
       field.heights[row * field.cols + col] = quantize(
         field,
-        Math.min(8, Math.max(0, (col - 10) * 0.8)),
+        terrain === 'mound'
+          ? 5 * Math.exp(-((col - 15) ** 2 + (row - 10) ** 2) / 18)
+          : Math.min(8, Math.max(0, (col - 10) * 0.8)),
       )
   const site = SiteNode.parse({ terrain: terrain ? encodeTerrainField(field) : undefined })
   const building = BuildingNode.parse({
@@ -116,16 +131,21 @@ async function canvasTool(kind: string, terrain = false, distant = false, moving
     selection: { buildingId: building.id, levelId: level.id, selectedIds: [], zoneId: null },
   })
   const definition = nodeRegistry.get(kind)
+  const moveParent =
+    definition?.placement?.family === 'place-on-surface' &&
+    definition.placement.options.parent === 'site'
+      ? site.id
+      : level.id
   const moved =
     moving && definition
       ? (definition.schema.parse({
           ...definition.defaults(),
-          parentId: level.id,
+          parentId: moveParent,
           position: [2, 0, 1],
         }) as AnyNode)
       : null
   if (moved) {
-    useScene.getState().createNodes([{ node: moved, parentId: level.id }])
+    useScene.getState().createNodes([{ node: moved, parentId: moveParent }])
     useEditor.setState({ tool: null, placementDragMode: true })
     useEditor.getState().setMovingNode(moved)
   }
@@ -1029,4 +1049,227 @@ for (const kind of ['tree', 'hedge', 'lawn'])
       expect(useDrawingFamilyPreview.getState().preview!.points).toHaveLength(1)
     else expect(useLawnDraft.getState().points).toHaveLength(1)
     if (kind !== 'lawn') expect(click.defaultPrevented).toBe(false)
+  })
+
+for (const shape of ['mound', 'slope'] as const)
+  for (const kind of ['tree', 'rock'] as const)
+    for (const cover of ['bare', 'planting', 'lawn'] as const)
+      test(`native sculpted ground: ${kind} ${shape} under ${cover} has one stable landing and matching geometry`, async () => {
+        const c = await canvasTool(kind, shape === 'mound' ? 'mound' : true)
+        await act(async () =>
+          useViewer.setState({ levelMode: shape === 'mound' ? 'exploded' : 'stacked' }),
+        )
+        useEditor.setState({ gridSnapStep: 1 })
+        useEditor.getState().setSnappingMode('item', 'grid')
+        useEditor.getState().setSnappingMode('structural', 'grid')
+        useEditor.getState().setSnappingMode('polygon', 'grid')
+        const site = useScene.document.get(c.site.id)!
+        const field = terrainFieldOf(c.site)!
+        const buffers = buildTerrainMesh(field)
+        const geometry = new BufferGeometry()
+        geometry.setAttribute('position', new BufferAttribute(buffers.positions, 3))
+        geometry.setIndex(new BufferAttribute(buffers.indices, 1))
+        const surface = new Mesh(geometry, new MeshBasicMaterial({ side: DoubleSide }))
+        // A bed/turf skin is above the terrain; its hit must resolve the same ground ray.
+        surface.position.y = cover === 'bare' ? 0 : 0.14
+        surface.updateMatrixWorld()
+        const covering =
+          cover === 'bare'
+            ? site
+            : cover === 'planting'
+              ? PlantingNode.parse({
+                  parentId: site.id,
+                  outline: [
+                    [8, -5],
+                    [22, -5],
+                    [22, 5],
+                    [8, 5],
+                  ],
+                  ground: 'none',
+                })
+              : LawnNode.parse({
+                  parentId: site.id,
+                  outline: [
+                    [8, -5],
+                    [22, -5],
+                    [22, 5],
+                    [8, 5],
+                  ],
+                })
+        if (cover !== 'bare')
+          await act(async () => useScene.getState().createNode(covering, site.id))
+        c.camera.position.set(5, 16, 12)
+        c.camera.lookAt(15, 3, 0)
+        c.camera.updateMatrixWorld()
+        let meshEvents = true
+        const hit = (event: Event) => {
+          if (!meshEvents) return
+          const e = event as MouseEvent
+          const ray = new Raycaster()
+          ray.setFromCamera(new Vector2(e.clientX / 500 - 1, 1 - e.clientY / 500), c.camera)
+          const result = ray.intersectObject(surface)[0]
+          if (result)
+            emitter.emit(e.type === 'click' ? 'node:click' : 'node:move', {
+              node: covering,
+              position: result.point.toArray(),
+              localPosition: result.point.toArray(),
+              normal: result.face!.normal.toArray(),
+              object: surface,
+              nativeEvent: { nativeEvent: e, ray: ray.ray },
+              stopPropagation() {},
+            } as never)
+        }
+        c.canvas.addEventListener('pointermove', hit)
+        c.canvas.addEventListener('click', hit)
+        let proposals = 0
+        let writes = 0
+        const stopPreview = usePlacementPreview.subscribe((state, before) => {
+          if (state.node && state.node !== before.node) proposals++
+        })
+        const stopWrites = useScene.subscribe(() => writes++)
+        try {
+          for (const x of [10.24, 12.24, 14.24, 16.24, 14.24]) {
+            const at: Point = [x, groundHeightAt(c.site, x, 0.24), 0.24]
+            for (const deliverMesh of [true, false, true]) {
+              for (const snap of [false, true]) {
+                meshEvents = deliverMesh
+                const before = proposals
+                await c.send('pointermove', at, { altKey: !snap })
+                const expected = snap
+                  ? new Vector3(Math.round(x), groundHeightAt(c.site, Math.round(x), 0), 0)
+                  : new Vector3(...at)
+                expect(proposals - before).toBe(1)
+                expect(usePlacementPreview.getState().valid).toBe(true)
+                const landing = getPlacementSurface()!.point
+                expect(landing.distanceTo(expected)).toBeLessThan(0.01)
+                if (kind === 'tree') {
+                  const base = c
+                    .ghost()!
+                    .getObjectByName('tree-near')!
+                    .getWorldPosition(new Vector3())
+                  expect(base.distanceTo(expected)).toBeLessThan(0.01)
+                }
+              }
+            }
+          }
+          expect(writes).toBe(0)
+          stopWrites()
+          const at: Point = [14.24, groundHeightAt(c.site, 14.24, 0.24), 0.24]
+          await c.send('pointermove', at)
+          const ghostBounds = new Box3().setFromObject(c.ghost()!)
+          await c.click(at)
+          const node = useScene.document.byKind(kind).at(-1)!
+          expect(node.parentId).toBe(site.id)
+          if (node.type === 'tree') {
+            expect(node.position[1]).toBe(0)
+            expect(
+              resolveTreeGround(node, useScene.getState().nodes).heightAt(
+                node.position[0],
+                node.position[2],
+              ),
+            ).toBeCloseTo(at[1], 2)
+            const rendered = await mount(
+              <>
+                <NodeRenderer nodeId={node.id} />
+                <TreeGroundSystem />
+                <SceneSystems />
+              </>,
+            )
+            await settle(rendered)
+            const base = () =>
+              sceneRegistry.nodes
+                .get(node.id)!
+                .getObjectByName('tree-near')!
+                .getWorldPosition(new Vector3())
+            expect(base().distanceTo(new Vector3(...at))).toBeLessThan(0.01)
+            for (let i = 0; i < field.heights.length; i++) field.heights[i]! += 100
+            await act(async () =>
+              useScene
+                .getState()
+                .updateNode(site.id, { terrain: encodeTerrainField(field) } as never),
+            )
+            await settle(rendered)
+            expect(base().y).toBeCloseTo(
+              groundHeightAt(useScene.document.get(site.id), at[0], at[2]),
+              2,
+            )
+            await rendered.unmount()
+          } else {
+            const rendered = await mount(
+              <>
+                <NodeRenderer nodeId={node.id} />
+                <SceneSystems />
+              </>,
+            )
+            await settle(rendered)
+            const bounds = new Box3().setFromObject(sceneRegistry.nodes.get(node.id)!)
+            expect(bounds.min.distanceTo(ghostBounds.min)).toBeLessThan(0.01)
+            expect(bounds.max.distanceTo(ghostBounds.max)).toBeLessThan(0.01)
+            await rendered.unmount()
+          }
+        } finally {
+          stopPreview()
+          stopWrites()
+          c.canvas.removeEventListener('pointermove', hit)
+          c.canvas.removeEventListener('click', hit)
+          geometry.dispose()
+          surface.material.dispose()
+        }
+      })
+
+for (const mode of ['stacked', 'exploded'] as const)
+  test(`native sculpted ground: moving an existing tree follows the mound with ${mode} upper floor selected`, async () => {
+    const c = await canvasTool('tree', 'mound', false, true)
+    await act(async () => {
+      useViewer.setState({ levelMode: mode })
+    })
+    c.camera.position.set(5, 16, 12)
+    c.camera.lookAt(15, 3, 0)
+    c.camera.updateMatrixWorld()
+    const rendered = await mount(
+      <>
+        <NodeRenderer nodeId={c.moved!.id} />
+        <TreeGroundSystem />
+        <SceneSystems />
+      </>,
+    )
+    await settle(rendered)
+    const mesh = () => sceneRegistry.nodes.get(c.moved!.id)!.getObjectByName('tree-near')!
+    const geometry = (mesh() as Mesh).geometry
+    await c.send('pointermove', [2, groundHeightAt(c.site, 2, 1), 1])
+    const builds = spyOn(nodeRegistry.get('tree')!, 'geometry')
+    let writes = 0
+    const stop = useScene.subscribe(() => writes++)
+    try {
+      for (const x of [10.24, 12.24, 14.24, 16.24, 14.24]) {
+        const at: Point = [x, groundHeightAt(c.site, x, 0.24), 0.24]
+        await c.send('pointermove', at)
+        await settle(rendered)
+        expect(getPlacementSurface()!.point.distanceTo(new Vector3(...at))).toBeLessThan(0.01)
+        expect(
+          mesh()
+            .getWorldPosition(new Vector3())
+            .distanceTo(new Vector3(...at)),
+        ).toBeLessThan(0.01)
+        expect((mesh() as Mesh).geometry).toBe(geometry)
+      }
+      expect(writes).toBe(0)
+      expect(builds).not.toHaveBeenCalled()
+      stop()
+      const at: Point = [14.24, groundHeightAt(c.site, 14.24, 0.24), 0.24]
+      await c.click(at)
+      await settle(rendered)
+      expect(
+        mesh()
+          .getWorldPosition(new Vector3())
+          .distanceTo(new Vector3(...at)),
+      ).toBeLessThan(0.01)
+      const committed = useScene.document.get(c.moved!.id)!
+      expect(committed.parentId).toBe(c.site.id)
+      expect('position' in committed && committed.position[1]).toBe(0)
+    } finally {
+      stop()
+      builds.mockRestore()
+      await rendered.unmount()
+    }
   })

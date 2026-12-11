@@ -51,6 +51,7 @@ import {
 import { nodePatchesPreview } from './node-patch-preview'
 import { snapSurfacePlacement, surfacePlacementBlocked } from './placement-family-snaps'
 import { stripPlacementMetadataFlags } from './placement-metadata'
+import { groundRelativePlacementPosition } from './placement-presentation'
 import { runGesture } from './run-gesture'
 import { surfaceAttachmentUpdates } from './surface-attachment'
 
@@ -1109,7 +1110,11 @@ export function createPlacementFamilyGesture(args: {
           {
             id: next.id,
             data: {
-              position: next.position,
+              position:
+                args.definition.family === 'place-on-surface' &&
+                args.definition.options.parent === 'site'
+                  ? groundRelativePlacementPosition(next, args.node, nodes)
+                  : next.position,
               ...('rotation' in next ? { rotation: next.rotation } : {}),
             },
           },
@@ -1277,6 +1282,14 @@ export function createPlacementFamilyGesture(args: {
           const scope = useInteractionScope.getState()
           try {
             running.commit()
+            // Site geometry samples ground at its authored anchor. Rigid previews only move
+            // its frame; rebuild once after committing the new anchor.
+            if (
+              args.moving &&
+              args.definition.family === 'place-on-surface' &&
+              args.definition.options.parent === 'site'
+            )
+              useScene.getState().markDirty(committedId)
           } catch (error) {
             useInteractionScope.setState(scope)
             committedId = args.node.id

@@ -1,4 +1,10 @@
-import { type AnyNode, findLevelAncestorId, getLevelElevations, worldPoses } from '@pascal-app/core'
+import {
+  type AnyNode,
+  findLevelAncestorId,
+  getLevelElevations,
+  groundHeightAt,
+  worldPoses,
+} from '@pascal-app/core'
 import { getLevelPresentationY, useViewer } from '@pascal-app/viewer'
 import useEditor from '../store/use-editor'
 import { visibleScene } from '../store/view-layout'
@@ -35,4 +41,17 @@ export function presentedPlacementPoint(
 ): [number, number, number] {
   const offset = placementPresentationOffset(parentId, nodes)
   return point.map((v, i) => v + offset[i]!) as [number, number, number]
+}
+
+/** Reused ground-relative geometry retains its original sampled height; move only its frame. */
+export function groundRelativePlacementPosition(
+  node: AnyNode & { position: readonly number[] },
+  geometryNode: AnyNode,
+  nodes: Readonly<Record<string, AnyNode>>,
+): [number, number, number] {
+  const [x, y, z] = node.position as [number, number, number]
+  if (!('position' in geometryNode)) return [x, y, z]
+  const parent = node.parentId ? nodes[node.parentId] : undefined
+  const [originalX, , originalZ] = geometryNode.position
+  return [x, y + groundHeightAt(parent, x, z) - groundHeightAt(parent, originalX, originalZ), z]
 }

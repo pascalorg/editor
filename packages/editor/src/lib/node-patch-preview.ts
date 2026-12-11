@@ -41,11 +41,10 @@ export function nodePatchesPreview(
     if (
       node &&
       'position' in node &&
-      'rotation' in node &&
       Object.keys(patch).every((key) => key === 'position' || key === 'rotation')
     ) {
-      const rotation = patch.rotation ?? node.rotation
-      const initialRotation = node.rotation
+      const initialRotation = 'rotation' in node ? node.rotation : 0
+      const rotation = patch.rotation ?? initialRotation
       const isYaw =
         typeof rotation === 'number' ||
         (Array.isArray(rotation) &&

@@ -60,12 +60,14 @@ import {
 import { syncPlacementGridSurface } from '../../../lib/placement-grid-surface'
 import {
   authoredPlacementPoint,
+  groundRelativePlacementPosition,
   placementPresentationOffset,
   presentedPlacementPoint,
 } from '../../../lib/placement-presentation'
 import type { RunningGesture } from '../../../lib/run-gesture'
 import { createMovementSfxTick } from '../../../lib/sfx/movement-tick'
 import { triggerSFX } from '../../../lib/sfx-bus'
+import { placesOnSiteGround } from '../../../lib/site-ground-tools'
 import { surfacePlacementGuides } from '../../../lib/surface-placement-guides'
 import useAlignmentGuides from '../../../store/use-alignment-guides'
 import useEditor, { isGridSnapActive, isMagneticSnapActive } from '../../../store/use-editor'
@@ -340,6 +342,23 @@ export function SurfacePlacementFamilyTool({ source }: { source?: AnyNode } = {}
               next.node.position,
             ),
           }
+        if (
+          next.valid &&
+          pose &&
+          family.family === 'place-on-surface' &&
+          family.options.parent === 'site' &&
+          'position' in next.node
+        ) {
+          const reference =
+            shown?.valid && shown.shape === previewShape(next.node) ? shown.node : next.node
+          pose = {
+            ...pose,
+            position: transformPoint(
+              next.node.parentId ? (poses.pose(next.node.parentId) ?? identity) : identity,
+              groundRelativePlacementPosition(next.node, reference, nodes),
+            ),
+          }
+        }
         // A refused ghost sits at the cursor; its reason is drawn beside it in plan and 3D.
         const landing = next.placementPoint
           ? transformPoint(
@@ -878,12 +897,19 @@ export function SurfacePlacementFamilyTool({ source }: { source?: AnyNode } = {}
     const claim = (event: NodeEvent, faceNormal?: number[]): boolean => {
       const nodes = useScene.getState().nodes
       const poses = worldPoses(nodes, { explicitParents: true })
-      if (surfaceParentId === event.node.id) {
+      if (
+        surfaceParentId &&
+        (surfaceParentId === event.node.id ||
+          (event.node.parentId === surfaceParentId && placesOnSiteGround(event.node.type)))
+      ) {
         const native = event.nativeEvent?.nativeEvent ?? event.nativeEvent
         if (navigates(native)) return false
         if (native) hostEvents.add(native)
         update({
-          point: pointIn(event.position, poses.pose(levelId)),
+          point: pointIn(
+            cursorPoint(familySurfacePoint(event, nodes[surfaceParentId], nodes), poses),
+            poses.pose(levelId),
+          ),
           parentId: levelId,
           gridStep: isGridSnapActive() ? useEditor.getState().gridSnapStep : 0,
           alt: native?.altKey,
