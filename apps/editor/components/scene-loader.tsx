@@ -7,17 +7,20 @@ import { type MessageDescriptor, usePascalI18n } from '@pascal-app/core'
 import {
   applySceneGraphToEditor,
   Editor,
+  getSavedSceneDocument,
   ItemsPanel,
+  type SaveStatus,
   type SceneGraph,
   type SidebarTab,
   type SnapshotCameraData,
 } from '@pascal-app/editor'
 import { PascalWebXRButton } from '@webxr/plugin/pascal-editor'
-import { Hammer, Layers, Package, Palette, Settings } from 'lucide-react'
+import { Hammer, Layers, Package, Palette, Settings, Sparkles } from 'lucide-react'
 import Image from 'next/image'
 import { useRouter, useSearchParams } from 'next/navigation'
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react'
 import { PoolSectionBanner } from '@/components/pool-section-banner'
+import { registerEditorSaveFlush } from '@/lib/editor-save-flush'
 import { countGraphNodes, isEmptyGraphOverwrite } from '@/lib/empty-graph-guard'
 import { useLocalArtifactStore } from '@/lib/local-artifact-store'
 import {
@@ -27,6 +30,7 @@ import {
 } from '@/lib/scene-signature'
 import { downloadSnapshot } from '@/lib/snapshot-download'
 import { useThumbnailAutosave } from '@/lib/use-thumbnail-autosave'
+import { AssistantPanel } from './assistant-panel'
 import { BuildTab } from './build-tab'
 import { EditorNavbar } from './editor-navbar'
 import { KitchenCommands } from './kitchen-browser'
@@ -53,6 +57,9 @@ export interface SceneMeta {
 function EditorItemsPanel() {
   return <ItemsPanel showSourceFilter={false} showTagFilters={false} />
 }
+
+// How long the assistant waits for autosave to write pending edits before it goes on anyway.
+const SAVE_FLUSH_TIMEOUT_MS = 10_000
 
 const SIDEBAR_TABS: (Omit<SidebarTab, 'label'> & {
   label: MessageDescriptor
@@ -121,6 +128,14 @@ const SIDEBAR_TABS: (Omit<SidebarTab, 'label'> & {
         width={32}
       />
     ),
+  },
+  {
+    id: 'assistant',
+    label: /* i18n */ { id: 'app.sceneLoader.assistant', message: 'Assistant' },
+    component: AssistantPanel,
+    mobileDefaultSnap: 0.75,
+    mobileIcon: <Sparkles className="h-5 w-5" />,
+    icon: <Sparkles className="h-6 w-6 text-violet-400" />,
   },
   {
     id: 'settings',
@@ -200,6 +215,12 @@ function SceneEditor({ initialScene, meta: initialMeta }: SceneLoaderProps) {
   const router = useRouter()
   const searchParams = useSearchParams()
   const versionRef = useRef(meta.version)
+  // The editor's autosave state, and whoever waits for its pending save to finish.
+  const saveStatusRef = useRef<SaveStatus>('idle')
+  const saveSettledWaitersRef = useRef<(() => void)[]>([])
+  // The server lacks the editor's latest graph: a save was skipped (just after a live update),
+  // blocked or refused, or failed. Cleared only once a save lands.
+  const unsavedRef = useRef(false)
   // Node count of the graph the server is known to hold. Guards against the
   // autosave wipe class: a save fired from a not-yet-hydrated (empty) editor
   // store must never overwrite a populated server copy.
@@ -254,9 +275,16 @@ function SceneEditor({ initialScene, meta: initialMeta }: SceneLoaderProps) {
       if (lastRemoteGraphJsonRef.current === graphJson) {
         lastRemoteGraphJsonRef.current = null
         suppressRemoteSaveUntilRef.current = 0
+        // The server already has this graph: nothing is left to write.
+        unsavedRef.current = false
         return
       }
-      if (isRecentRemoteApply) return
+      if (isRecentRemoteApply) {
+        // Edits made just after a live update are not written now; the assistant's flush
+        // writes them once the window has passed, before it snapshots the server.
+        unsavedRef.current = true
+        return
+      }
 
       // Wipe guard: never PUT an empty graph over a populated server copy.
       // An empty serialization here means the editor store was not hydrated
@@ -268,6 +296,7 @@ function SceneEditor({ initialScene, meta: initialMeta }: SceneLoaderProps) {
             `(${serverNodeCountRef.current} nodes on the server) with an empty graph.`,
         )
         setSaveError('Autosave blocked: the editor tried to save an empty scene')
+        unsavedRef.current = true
         return
       }
 
@@ -298,14 +327,17 @@ function SceneEditor({ initialScene, meta: initialMeta }: SceneLoaderProps) {
               `[scene-loader] Server rejected an empty-graph save for scene ${meta.id}.`,
             )
             setSaveError('Autosave blocked: the editor tried to save an empty scene')
+            unsavedRef.current = true
             return
           }
           setConflict(true)
+          unsavedRef.current = true
           return
         }
 
         if (!response.ok) {
           setSaveError(`Save failed (${response.status})`)
+          unsavedRef.current = true
           return
         }
 
@@ -315,14 +347,65 @@ function SceneEditor({ initialScene, meta: initialMeta }: SceneLoaderProps) {
           serverNodeCountRef.current = next.nodeCount
         }
         setSaveError(null)
+        // The whole graph was written, including anything skipped or refused before.
+        unsavedRef.current = false
       } catch (error) {
         setSaveError(error instanceof Error ? error.message : 'Save failed')
+        unsavedRef.current = true
       } finally {
         pendingGraphSignaturesRef.current.delete(graphJson)
       }
     },
     [meta.id, meta.name],
   )
+
+  const handleSaveStatusChange = useCallback((status: SaveStatus) => {
+    saveStatusRef.current = status
+    if (status === 'pending' || status === 'saving') return
+    const waiters = saveSettledWaitersRef.current
+    saveSettledWaitersRef.current = []
+    for (const resolve of waiters) resolve()
+  }, [])
+
+  // The assistant works on the server copy, so it starts only once the server has the editor's
+  // latest graph. The flush waits for autosave to write the edits still pending here, and writes
+  // itself only once autosave is idle, so the two never race. It throws when the edits could not
+  // be written, and the assistant does not start.
+  useEffect(() => {
+    const settled = () =>
+      new Promise<boolean>((resolve) => {
+        const status = saveStatusRef.current
+        if (status !== 'pending' && status !== 'saving') return resolve(true)
+        saveSettledWaitersRef.current.push(() => resolve(true))
+        setTimeout(() => resolve(false), SAVE_FLUSH_TIMEOUT_MS)
+      })
+    return registerEditorSaveFlush(meta.id, async () => {
+      if (!(await settled())) throw new Error('The editor is still saving')
+      // A save was skipped just after a live update, or refused or failed. Once that window has
+      // passed and autosave is idle again, write the editor's current graph. Another live update
+      // meanwhile opens a new window, which is waited out too, up to the same limit.
+      const deadline = Date.now() + SAVE_FLUSH_TIMEOUT_MS
+      while (unsavedRef.current) {
+        const wait = suppressRemoteSaveUntilRef.current - Date.now()
+        if (Date.now() + Math.max(wait, 0) > deadline) {
+          throw new Error('The editor could not save its latest edits')
+        }
+        if (wait > 0) await new Promise((resolve) => setTimeout(resolve, wait))
+        if (!(await settled())) throw new Error('The editor is still saving')
+        if (!unsavedRef.current) break
+        if (Date.now() < suppressRemoteSaveUntilRef.current) continue
+        const graph = getSavedSceneDocument()
+        await handleSave({
+          json: JSON.stringify(graph),
+          nodeCount: Object.keys(graph.nodes).length,
+        })
+        // Still unsaved with no new window open: the save was refused or failed.
+        if (unsavedRef.current && Date.now() >= suppressRemoteSaveUntilRef.current) {
+          throw new Error('The editor could not save its latest edits')
+        }
+      }
+    })
+  }, [meta.id, handleSave])
 
   useEffect(() => {
     const source = new EventSource(`/api/scenes/${meta.id}/events`)
@@ -422,6 +505,7 @@ function SceneEditor({ initialScene, meta: initialMeta }: SceneLoaderProps) {
         navbarSlot={<EditorNavbar name={meta.name} onRename={handleRename} sceneId={meta.id} />}
         onLoad={handleLoad}
         onSaveSerialized={handleSave}
+        onSaveStatusChange={handleSaveStatusChange}
         onThumbnailCapture={handleThumb}
         projectId={meta.projectId ?? 'default'}
         projectName={meta.name}
