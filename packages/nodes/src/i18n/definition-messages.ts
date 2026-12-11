@@ -34,6 +34,7 @@ export const definitionMessages = [
   /* i18n */ { id: "editor.inspector.field.collarShape.1gacv11", message: "Collar shape" },
   /* i18n */ { id: "editor.inspector.field.collarWidth.qvc9ik", message: "Collar width" },
   /* i18n */ { id: "editor.inspector.field.color.1rqg6wo", message: "Color" },
+  /* i18n */ { id: "editor.inspector.field.colorVariation.1xxsf7x", message: "Color variation" },
   /* i18n */ { id: "editor.inspector.field.columns.1sy73ks", message: "Columns" },
   /* i18n */ { id: "editor.inspector.field.conicalFullCircle.1pgkpz5", message: "Conical full circle" },
   /* i18n */ { id: "editor.inspector.field.connectionMode.1nty478", message: "Connection mode" },

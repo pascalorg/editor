@@ -2218,6 +2218,10 @@ msgid "editor.inspector.field.color.1rqg6wo"
 msgstr "Color"
 
 #: packages/nodes/src/i18n/definition-messages.ts
+msgid "editor.inspector.field.colorVariation.1xxsf7x"
+msgstr "Color variation"
+
+#: packages/nodes/src/i18n/definition-messages.ts
 msgid "editor.inspector.field.columns.1sy73ks"
 msgstr "Columns"
 

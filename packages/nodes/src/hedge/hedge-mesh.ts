@@ -51,6 +51,7 @@ const SHOOT_LEAVES = 3 * SPRIG_LEAVES
 const mix = (a: number, b: number, t: number) => a + (b - a) * t
 const clamp01 = (value: number) => Math.min(1, Math.max(0, value))
 const smooth = (t: number) => t * t * (3 - 2 * t)
+const stretch = (n: number) => Math.min(1, Math.max(-1, n * 1.8))
 
 const cellRowsOf = (run: HedgeFootRun) => (run.ring ? run.stations.length : run.stations.length - 1)
 const lengthOf = (run: HedgeFootRun) => run.to - run.from
@@ -233,6 +234,23 @@ function buildRun(
       )
   const patch = (x: number, y: number, z: number) =>
     0.5 + 0.5 * valueNoise3(seed + 91, x * 0.9, y * 0.9, z * 0.9)
+  /**
+   * One plant to the next along the line: a lighter or darker, yellower or bluer green, over about
+   * a metre. Read on the ground plane, so a plant keeps one colour from foot to crown. None at 0,
+   * where the tone passes through untouched.
+   */
+  const variation = input.colorVariation
+  const plant = (x: number, z: number, tone: Rgb): Rgb => {
+    if (!(variation > 0)) return tone
+    // Value noise rarely nears its ends: stretched, most plants differ, not only a few.
+    const light = 1 + 0.45 * variation * stretch(valueNoise3(seed + 131, x * 0.85, 0.4, z * 0.85))
+    const warm = 0.5 * variation * stretch(valueNoise3(seed + 173, x * 0.7, 2.6, z * 0.7))
+    return [
+      Math.min(1 / 1.1, tone[0] * light * (1 + warm)),
+      Math.min(1 / 1.1, tone[1] * light * (1 + 0.3 * warm)),
+      Math.min(1 / 1.1, tone[2] * light * (1 - warm)),
+    ]
+  }
 
   // 3. How many leaves stand on each cell: by its share of the run's surface, to the leaf.
   const cells = cellRows * (columns - 1)
@@ -340,7 +358,11 @@ function buildRun(
                 clamp01((y - (floor[i * columns + j] as number)) / ((rise[i] as number) + 1e-6)),
               )) *
           (0.9 + 0.2 * valueNoise3(seed + 33, x * 7, y * 7, z * 7))
-        const tone: Rgb = [palette.shade[0] * lit, palette.shade[1] * lit, palette.shade[2] * lit]
+        const tone = plant(x, z, [
+          palette.shade[0] * lit,
+          palette.shade[1] * lit,
+          palette.shade[2] * lit,
+        ])
         writeVertex(
           out,
           x,
@@ -404,7 +426,7 @@ function buildRun(
             leafLook,
             point,
             normal,
-            foliageTone(palette, tone, shade(i, j, point[1])),
+            plant(point[0], point[2], foliageTone(palette, tone, shade(i, j, point[1]))),
           )
         }
       }
@@ -466,7 +488,11 @@ function buildRun(
             shootLook,
             point,
             [bx, by, bz],
-            foliageTone(palette, 0.55 + 0.35 * random(), shade(row, column, point[1])),
+            plant(
+              point[0],
+              point[2],
+              foliageTone(palette, 0.55 + 0.35 * random(), shade(row, column, point[1])),
+            ),
           )
         }
       }

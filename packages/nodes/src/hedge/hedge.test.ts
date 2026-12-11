@@ -80,6 +80,45 @@ describe('a hedge’s meshes', () => {
     expect(material.colorNode).toBeNull()
   })
 
+  test('colour variation changes the colour plant by plant, and not the form', () => {
+    const long: [number, number][] = [
+      [0, 0],
+      [20, 0],
+    ]
+    const even = meshesOf(hedge({ path: long }))
+    const varied = meshesOf(hedge({ path: long, colorVariation: 1 }))
+    /** How far the mean colour of each metre of the line strays from the whole hedge’s. */
+    const spread = (meshes: Mesh[]) => {
+      const sums = new Map<number, [number, number]>()
+      for (const mesh of meshes) {
+        const position = mesh.geometry.getAttribute('position')
+        const color = mesh.geometry.getAttribute('color')
+        for (let v = 0; v < position.count; v++) {
+          const metre = Math.floor(position.getX(v))
+          const [sum, count] = sums.get(metre) ?? [0, 0]
+          sums.set(metre, [sum + color.getX(v) + color.getY(v) + color.getZ(v), count + 1])
+        }
+      }
+      const means = [...sums.values()].map(([sum, count]) => sum / count)
+      const mean = means.reduce((a, b) => a + b, 0) / means.length
+      return Math.sqrt(means.reduce((a, b) => a + (b - mean) ** 2, 0) / means.length) / mean
+    }
+
+    expect(varied.length).toBe(even.length)
+    varied.forEach((mesh, n) => {
+      const other = even[n] as Mesh
+      expect(mesh.geometry.getAttribute('position').array).toEqual(
+        other.geometry.getAttribute('position').array,
+      )
+      expect(mesh.geometry.getAttribute('color').array).not.toEqual(
+        other.geometry.getAttribute('color').array,
+      )
+      for (const channel of mesh.geometry.getAttribute('color').array as Float32Array)
+        expect(channel >= 0 && channel <= 1).toBe(true)
+    })
+    expect(spread(varied)).toBeGreaterThan(spread(even) * 1.5)
+  })
+
   test('says how many triangles it holds', () => {
     const group = buildHedgeGeometry(hedge(), context)
     const drawn = group.children.reduce(
@@ -340,7 +379,7 @@ describe('the hedge definition', () => {
     expect(HedgeNode.parse({ id: 'hedge_x', ...hedgeDefinition.defaults() }).path).toHaveLength(2)
   })
 
-  test('its panel edits height, width, profile, clip, seed and species, and offers Randomise', () => {
+  test('its panel edits height, width, profile, clip, seed, species and colour variation, and offers Randomise', () => {
     expect(hedgeParametrics.groups.flatMap((g) => g.fields.map((f) => f.key))).toEqual([
       'height',
       'width',
@@ -352,6 +391,7 @@ describe('the hedge definition', () => {
       'species',
       'leafSize',
       'leafColor',
+      'colorVariation',
     ])
     expect(hedgeParametrics.actions?.map((action) => action.label)).toEqual(['Randomise'])
   })

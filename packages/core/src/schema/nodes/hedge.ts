@@ -54,11 +54,12 @@ export const HedgeNode = BaseNode.extend({
     .string()
     .regex(/^#[0-9a-fA-F]{6}$/)
     .default('#4c8a32'),
+  colorVariation: z.number().finite().min(0).max(1).default(0),
   gaps: z.array(HedgeGap).max(HEDGE_LIMITS.maxGaps).default([]),
   seed: z.number().int().default(1),
   gen: z.literal(1).default(1),
 }).describe(
-  'Hedge: a planted run along a line on the Site ground (Site metres). path is its centreline (2 to 64 points; closed rings back to the first; curve bends it smoothly through the points, otherwise sides are straight and corners rounded), height and width its size, profile its clipped section (box, tapered, rounded or arched), clip 0 left to grow to 1 freshly clipped, leafSize and leafColor its foliage, gaps the openings left along the line (at = metres from the start, width), seed fixes the irregular form.',
+  'Hedge: a planted run along a line on the Site ground (Site metres). path is its centreline (2 to 64 points; closed rings back to the first; curve bends it smoothly through the points, otherwise sides are straight and corners rounded), height and width its size, profile its clipped section (box, tapered, rounded or arched), clip 0 left to grow to 1 freshly clipped, leafSize and leafColor its foliage, colorVariation 0 one even colour to 1 each plant along the line a clearly lighter, darker, yellower or bluer green, gaps the openings left along the line (at = metres from the start, width), seed fixes the irregular form.',
 )
 
 export type HedgeNode = z.infer<typeof HedgeNode>

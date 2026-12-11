@@ -95,6 +95,14 @@ export const addHedgeTool = {
       .regex(/^#[0-9a-fA-F]{6}$/)
       .optional()
       .describe('Leaf colour as #rrggbb (default #4c8a32).'),
+    colorVariation: z
+      .number()
+      .min(0)
+      .max(1)
+      .optional()
+      .describe(
+        '0 one even colour (default) to 1 each plant along the line a clearly lighter, darker, yellower or bluer green, as a hedge of many plants grows.',
+      ),
     gaps: z
       .array(
         z.strictObject({

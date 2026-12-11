@@ -40,6 +40,7 @@ describe('the stored hedge', () => {
       [
         'clip',
         'closed',
+        'colorVariation',
         'curve',
         'gaps',
         'gen',
@@ -67,12 +68,17 @@ describe('the stored hedge', () => {
       visible: _v,
       ...own
     } = node
-    expect(JSON.stringify(own).length).toBeLessThan(240)
+    expect(JSON.stringify(own).length).toBeLessThan(260)
   })
 
   test('a species is a valid hedge’s foliage and section; a new hedge is none of them, as before', () => {
     const fresh = HedgeNode.parse({ path: wavy })
-    expect(fresh).toMatchObject({ profile: 'box', leafSize: 0.09, leafColor: '#4c8a32' })
+    expect(fresh).toMatchObject({
+      profile: 'box',
+      leafSize: 0.09,
+      leafColor: '#4c8a32',
+      colorVariation: 0,
+    })
     expect(hedgeSpeciesOf(fresh)).toBeNull()
     for (const [name, species] of Object.entries(HEDGE_SPECIES)) {
       const grown = HedgeNode.parse({ path: wavy, ...species })

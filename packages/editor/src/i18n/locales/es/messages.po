@@ -5477,6 +5477,17 @@ msgstr "Ancho del collarín"
 msgid "editor.inspector.field.color.1rqg6wo"
 msgstr "Color"
 
+# AI-Provider: anthropic
+# AI-Model: claude-opus-5-5
+# Review-Notes: Offline coding-assistant draft in architectural/editor context; no translation-provider call; fluent human review required.
+# English: "Color variation"
+# Source-Hash: cf32bcb700661334
+# Review: required
+#: packages/nodes/src/i18n/definition-messages.ts
+#, fuzzy
+msgid "editor.inspector.field.colorVariation.1xxsf7x"
+msgstr "Variación de color"
+
 # Source-Hash: 30edd1c180aac9b4
 # Review: required
 # AI-Provider: claude-code
@@ -30636,9 +30647,9 @@ msgstr "Un seto plantado a lo largo de una línea, recién podado o dejado crece
 # AI-Provider: anthropic
 # AI-Model: claude-opus-5-5
 # Review-Notes: Offline coding-assistant draft in architectural/editor context; no translation-provider call; fluent human review required.
-# English: "Draw the hedge on from its end"
 # Source-Hash: 955edc271b8b99b2
 # Review: required
+# English: "Draw the hedge on from its end"
 #: packages/nodes/src/hedge/definition.edit-points.tsx
 #, fuzzy
 msgid "node.hedge.extend.fromEnd"
@@ -30647,9 +30658,9 @@ msgstr "Prolongar el seto desde su final"
 # AI-Provider: anthropic
 # AI-Model: claude-opus-5-5
 # Review-Notes: Offline coding-assistant draft in architectural/editor context; no translation-provider call; fluent human review required.
-# English: "Draw the hedge on from its start"
 # Source-Hash: eb19fe049b9d3726
 # Review: required
+# English: "Draw the hedge on from its start"
 #: packages/nodes/src/hedge/definition.edit-points.tsx
 #, fuzzy
 msgid "node.hedge.extend.fromStart"
@@ -30658,9 +30669,9 @@ msgstr "Prolongar el seto desde su inicio"
 # AI-Provider: anthropic
 # AI-Model: claude-opus-5-5
 # Review-Notes: Offline coding-assistant draft in architectural/editor context; no translation-provider call; fluent human review required.
-# English: "Continue the hedge from here"
 # Source-Hash: df57a617c468212a
 # Review: required
+# English: "Continue the hedge from here"
 #: packages/nodes/src/hedge/definition.edit-points.tsx
 #, fuzzy
 msgid "node.hedge.extend.title"

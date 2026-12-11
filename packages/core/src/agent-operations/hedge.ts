@@ -198,6 +198,7 @@ function fields(input: Input, line: { points: Point[]; closed: boolean } | null)
     ...(input.profile === undefined ? {} : { profile: input.profile }),
     ...(input.leafSize === undefined ? {} : { leafSize: input.leafSize }),
     ...(input.leafColor === undefined ? {} : { leafColor: input.leafColor }),
+    ...(input.colorVariation === undefined ? {} : { colorVariation: input.colorVariation }),
     ...(input.seed === undefined ? {} : { seed: input.seed }),
   }
 }

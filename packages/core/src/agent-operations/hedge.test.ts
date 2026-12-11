@@ -246,6 +246,15 @@ describe('add_hedge', () => {
     ])
   })
 
+  test('colour variation is stored as given, and a new hedge has none', () => {
+    const { nodes } = garden()
+    const plain = call(nodes, { points: straight })
+    const varied = call(nodes, { points: straight, colorVariation: 0.6 })
+
+    expect(plain.changes?.create?.[0]?.node).toMatchObject({ colorVariation: 0 })
+    expect(varied.changes?.create?.[0]?.node).toMatchObject({ colorVariation: 0.6 })
+  })
+
   test('editing a saved generation-1 hedge preserves its generator and omitted fields', () => {
     const { nodes, site } = garden()
     const saved = HedgeNode.parse({
