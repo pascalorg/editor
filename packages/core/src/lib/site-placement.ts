@@ -108,6 +108,8 @@ export type BuildableArea = {
    * than a narrow frontage can leave a point there, not a front).
    */
   frontEdge: number | null
+  /** True when no street edge is recorded on the site and `frontEdge` was guessed from north. */
+  frontEdgeGuessed: boolean
   setbacks?: SiteSetbacks
   source?: string
 }
@@ -776,6 +778,7 @@ export function siteBrief(
           depth: lotFront.depth,
         }
       : null
+  const frontEdgeGuessed = recordedStreetEdge(site) === undefined
   const buildable: BuildableArea = {
     state: inSite.state,
     ring: buildableRing,
@@ -788,6 +791,7 @@ export function siteBrief(
         : inSite.inset
           ? envelopeFrontEdge(siteRing, siteFrontEdge(site), inSite.ring)
           : siteFrontEdge(site),
+    frontEdgeGuessed,
     ...(site.setbacks ? { setbacks: site.setbacks } : {}),
     ...(site.setbacksSource ? { source: site.setbacksSource } : {}),
   }

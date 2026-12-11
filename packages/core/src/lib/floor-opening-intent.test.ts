@@ -15,8 +15,8 @@ import {
 import { cloneLevelSubtree } from '../utils/clone-scene-graph'
 import { migrateFloorOpeningNodes } from '../utils/floor-opening-migration'
 import { reconcileStructureOnLoad } from '../utils/reconcile-structure-on-load'
-import { area, union } from './polygon-boolean'
-import { reconcileSceneStructure } from './structure-reconcile'
+import { area, intersection, union } from './polygon-boolean'
+import { reconcileSceneStructure, splitPolygonToSimpleRings } from './structure-reconcile'
 
 const outline: [number, number][] = [
   [0, 0],
@@ -64,6 +64,64 @@ function surface(nodes: Record<string, AnyNode>, levelId: string, kind: 'slab' |
     | Extract<AnyNode, { type: typeof kind }>
     | undefined
 }
+
+test('a floor-only opening cuts the overlapping authored slab and generated plate and heals both', () => {
+  const before = house()
+  const levelId = 'level_openings_1'
+  const plate = surface(before, levelId, 'slab')!
+  const manualHole: [number, number][] = [
+    [1, 1],
+    [1.5, 1],
+    [1.5, 1.5],
+    [1, 1.5],
+  ]
+  const platform = SlabNode.parse({
+    parentId: levelId,
+    elevation: 0.05,
+    thickness: 0.019,
+    polygon: [
+      [0, 0],
+      [2.5, 0],
+      [2.5, 5],
+      [0, 5],
+    ],
+    holes: [manualHole],
+    holeMetadata: [{ source: 'manual' }],
+  })
+  const nodes = { ...before, [platform.id]: platform }
+  const plan = cutFloorOpening(nodes, { levelId, polygon: aperture, cutsAdjacent: false, mintId })
+  const openingId = plan.openingIds[0]!
+  const cut = reconcileSceneStructure({
+    nodes: applyToScratch(nodes, structureChangeBatch(plan.changes)),
+    mintId,
+  }).nodes
+  const slab = cut[platform.id] as SlabNode
+  expect(slab.holes[0]).toEqual(manualHole)
+  expect(slab.holeMetadata).toEqual([{ source: 'manual' }, { source: 'floor-opening', openingId }])
+  expect(area(union([slab.holes[1]!]))).toBeCloseTo(0.5)
+  expect((cut[plate.id] as SlabNode).holeMetadata).toContainEqual({
+    source: 'floor-opening',
+    openingId,
+  })
+  expect(reconcileSceneStructure({ nodes: cut, mintId }).patches).toEqual([])
+  const opening = cut[openingId]
+  if (opening?.type !== 'floor-opening') throw Error('Expected the authored floor opening')
+  const moved = reconcileSceneStructure({
+    nodes: { ...cut, [openingId]: { ...opening, polygon: manualHole } },
+    mintId,
+  }).nodes
+  expect(moved[platform.id]).toEqual(platform)
+  const removal = removeFloorOpening(cut, openingId)
+  const healed = reconcileSceneStructure({
+    nodes: applyToScratch(cut, structureChangeBatch(removal.changes)),
+    mintId,
+  }).nodes
+  expect(healed[platform.id]).toEqual(platform)
+  expect((healed[plate.id] as SlabNode).holeMetadata).not.toContainEqual({
+    source: 'floor-opening',
+    openingId,
+  })
+})
 
 test('one floor opening cuts the upper plate and the lower ceiling, then restores both', () => {
   const before = house()
@@ -494,4 +552,247 @@ test('legacy pool ownership migrates onto its opening node', () => {
   ) as Extract<AnyNode, { type: 'floor-opening' }>
   expect(opening).toMatchObject({ source: 'plugin:pool', ownerId: 'pool_legacy' })
   expect(migrateFloorOpeningNodes(migrated.nodes).changed).toBe(false)
+})
+
+test('a floor opening enclosing a manual hole emits disjoint derived rings without subtracting the manual hole twice', () => {
+  const before = house()
+  const bigPoly: [number, number][] = [
+    [0, 0],
+    [10, 0],
+    [10, 10],
+    [0, 10],
+  ]
+  const manualHole: [number, number][] = [
+    [4, 4],
+    [6, 4],
+    [6, 6],
+    [4, 6],
+  ]
+  const enclosingOpening: [number, number][] = [
+    [2, 2],
+    [8, 2],
+    [8, 8],
+    [2, 8],
+  ]
+  const level = before.level_openings_0 as Extract<AnyNode, { type: 'level' }>
+  const manualSlab = SlabNode.parse({
+    id: 'slab_manual_enclosing',
+    parentId: level.id,
+    elevation: 0.05,
+    thickness: 0.05,
+    polygon: bigPoly,
+    holes: [manualHole],
+    holeMetadata: [{ source: 'manual' }],
+  })
+  const seeded = {
+    ...before,
+    [manualSlab.id]: manualSlab,
+    [level.id]: { ...level, children: [...level.children, manualSlab.id] },
+  }
+  const plan = cutFloorOpening(seeded, {
+    levelId: level.id,
+    polygon: enclosingOpening,
+    mintId,
+  })
+  const opened = reconcileSceneStructure({
+    nodes: applyToScratch(seeded, structureChangeBatch(plan.changes)),
+    mintId,
+  }).nodes
+  const updated = opened[manualSlab.id] as SlabNode
+  // Manual hole stays intact, and derived rings tile only the surrounding annulus (32 m^2),
+  // so summing hole areas (as slabQuickMeasurement does) yields 100 - 36 = 64 m^2, never 60 m^2.
+  expect(updated.holes[0]).toEqual(manualHole)
+  expect(updated.holeMetadata[0]).toEqual({ source: 'manual' })
+  const ringArea = (ring: [number, number][]) => area([{ outer: ring, holes: [] }])
+  const holeAreaSum = updated.holes.reduce((sum, hole) => sum + ringArea(hole), 0)
+  expect(ringArea(updated.polygon) - holeAreaSum).toBeCloseTo(64, 6)
+  expect(area(union(updated.holes))).toBeCloseTo(36, 6)
+  // Every pair of holes is disjoint (zero overlap area).
+  for (let i = 0; i < updated.holes.length; i++) {
+    for (let j = i + 1; j < updated.holes.length; j++) {
+      expect(area(intersection(updated.holes[i]!, updated.holes[j]!))).toBeCloseTo(0, 6)
+    }
+  }
+  // Idempotent on re-reconciliation.
+  expect(reconcileSceneStructure({ nodes: opened, mintId }).patches).toEqual([])
+  // Removing the floor opening removes all derived pieces while preserving the manual hole (96 m^2).
+  const removed = removeFloorOpening(opened, plan.openingIds[0]!)
+  const healed = reconcileSceneStructure({
+    nodes: applyToScratch(opened, structureChangeBatch(removed.changes)),
+    mintId,
+  }).nodes
+  const healedSlab = healed[manualSlab.id] as SlabNode
+  expect(healedSlab.holes).toEqual([manualHole])
+  expect(
+    ringArea(healedSlab.polygon) - healedSlab.holes.reduce((sum, h) => sum + ringArea(h), 0),
+  ).toBeCloseTo(96, 6)
+})
+
+test('a floor opening enclosing 18 manual holes splits deeply without losing holes or double-subtracting', () => {
+  const before = house()
+  const bigPoly: [number, number][] = [
+    [0, 0],
+    [10, 0],
+    [10, 10],
+    [0, 10],
+  ]
+  const manualHoles: [number, number][][] = []
+  for (let row = 0; row < 3; row++) {
+    for (let col = 0; col < 6; col++) {
+      const x0 = 2.2 + col * 0.9
+      const z0 = 2.5 + row * 1.8
+      manualHoles.push([
+        [x0, z0],
+        [x0 + 0.5, z0],
+        [x0 + 0.5, z0 + 0.8],
+        [x0, z0 + 0.8],
+      ])
+    }
+  }
+  const enclosingOpening: [number, number][] = [
+    [2, 2],
+    [8, 2],
+    [8, 8],
+    [2, 8],
+  ]
+  const level = before.level_openings_0 as Extract<AnyNode, { type: 'level' }>
+  const manualSlab = SlabNode.parse({
+    id: 'slab_manual_18_holes',
+    parentId: level.id,
+    elevation: 0.05,
+    thickness: 0.05,
+    polygon: bigPoly,
+    holes: manualHoles,
+    holeMetadata: manualHoles.map(() => ({ source: 'manual' as const })),
+  })
+  const seeded = {
+    ...before,
+    [manualSlab.id]: manualSlab,
+    [level.id]: { ...level, children: [...level.children, manualSlab.id] },
+  }
+  const plan = cutFloorOpening(seeded, {
+    levelId: level.id,
+    polygon: enclosingOpening,
+    mintId,
+  })
+  const opened = reconcileSceneStructure({
+    nodes: applyToScratch(seeded, structureChangeBatch(plan.changes)),
+    mintId,
+  }).nodes
+  const updated = opened[manualSlab.id] as SlabNode
+  expect(updated.holes.slice(0, 18)).toEqual(manualHoles)
+  const ringArea = (ring: [number, number][]) => area([{ outer: ring, holes: [] }])
+  const holeAreaSum = updated.holes.reduce((sum, hole) => sum + ringArea(hole), 0)
+  // 10x10 slab (100 m^2) minus 6x6 opening (36 m^2) = 64 m^2 with zero double subtraction.
+  expect(ringArea(updated.polygon) - holeAreaSum).toBeCloseTo(64, 6)
+  expect(area(union(updated.holes))).toBeCloseTo(36, 6)
+  for (let i = 0; i < updated.holes.length; i++) {
+    for (let j = i + 1; j < updated.holes.length; j++) {
+      expect(area(intersection(updated.holes[i]!, updated.holes[j]!))).toBeCloseTo(0, 6)
+    }
+  }
+  expect(reconcileSceneStructure({ nodes: opened, mintId }).patches).toEqual([])
+})
+
+test('splitPolygonToSimpleRings preserves exact cut area via triangulation when recursion is capped', () => {
+  const outer: [number, number][] = [
+    [2, 2],
+    [8, 2],
+    [8, 8],
+    [2, 8],
+  ]
+  const cHole: [number, number][] = [
+    [3, 3],
+    [7, 3],
+    [7, 4],
+    [4, 4],
+    [4, 6],
+    [7, 6],
+    [7, 7],
+    [3, 7],
+  ]
+  const squareHole: [number, number][] = [
+    [5, 4.5],
+    [6, 4.5],
+    [6, 5.5],
+    [5, 5.5],
+  ]
+  const poly = { outer, holes: [cHole, squareHole] }
+  const expectedCutArea = area([poly])
+  for (const maxDepth of [0, 1]) {
+    const rings = splitPolygonToSimpleRings(poly, 0, maxDepth)
+    expect(rings.length).toBeGreaterThan(0)
+    const ringAreaSum = rings.reduce((sum, ring) => sum + area([{ outer: ring, holes: [] }]), 0)
+    expect(ringAreaSum).toBeCloseTo(expectedCutArea, 6)
+    expect(area(union(rings))).toBeCloseTo(expectedCutArea, 6)
+    expect(area(union([...rings, ...poly.holes]))).toBeCloseTo(area([{ outer, holes: [] }]), 6)
+    for (const hole of poly.holes) {
+      for (const ring of rings) {
+        expect(area(intersection(ring, hole))).toBeCloseTo(0, 6)
+      }
+    }
+    for (let i = 0; i < rings.length; i++) {
+      for (let j = i + 1; j < rings.length; j++) {
+        expect(area(intersection(rings[i]!, rings[j]!))).toBeCloseTo(0, 6)
+      }
+    }
+  }
+})
+
+test('a floor opening enclosing a concave C-shaped manual hole cuts all remaining floor area idempotently', () => {
+  const before = house()
+  const bigPoly: [number, number][] = [
+    [0, 0],
+    [10, 0],
+    [10, 10],
+    [0, 10],
+  ]
+  const cHole: [number, number][] = [
+    [3, 3],
+    [7, 3],
+    [7, 4],
+    [4, 4],
+    [4, 6],
+    [7, 6],
+    [7, 7],
+    [3, 7],
+  ]
+  const enclosingOpening: [number, number][] = [
+    [2, 2],
+    [8, 2],
+    [8, 8],
+    [2, 8],
+  ]
+  const level = before.level_openings_0 as Extract<AnyNode, { type: 'level' }>
+  const manualSlab = SlabNode.parse({
+    id: 'slab_manual_c_hole',
+    parentId: level.id,
+    elevation: 0.05,
+    thickness: 0.05,
+    polygon: bigPoly,
+    holes: [cHole],
+    holeMetadata: [{ source: 'manual' as const }],
+  })
+  const seeded = {
+    ...before,
+    [manualSlab.id]: manualSlab,
+    [level.id]: { ...level, children: [...level.children, manualSlab.id] },
+  }
+  const plan = cutFloorOpening(seeded, {
+    levelId: level.id,
+    polygon: enclosingOpening,
+    mintId,
+  })
+  const opened = reconcileSceneStructure({
+    nodes: applyToScratch(seeded, structureChangeBatch(plan.changes)),
+    mintId,
+  }).nodes
+  const updated = opened[manualSlab.id] as SlabNode
+  expect(updated.holes[0]).toEqual(cHole)
+  const ringArea = (ring: [number, number][]) => area([{ outer: ring, holes: [] }])
+  const holeAreaSum = updated.holes.reduce((sum, hole) => sum + ringArea(hole), 0)
+  // 10x10 slab (100 m^2) minus 6x6 opening (36 m^2) = 64 m^2, zero dropped cut or double subtraction.
+  expect(ringArea(updated.polygon) - holeAreaSum).toBeCloseTo(64, 6)
+  expect(area(union(updated.holes))).toBeCloseTo(36, 6)
+  expect(reconcileSceneStructure({ nodes: opened, mintId }).patches).toEqual([])
 })
