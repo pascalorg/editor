@@ -124,6 +124,11 @@ export interface PolygonEditorProps {
    */
   onPolygonPreview?: (polygon: ReadonlyArray<readonly [number, number]> | null) => void
   minVertices?: number
+  /**
+   * Whether the last point joins the first. An open line (a hedge, a path) has no closing
+   * edge: no midpoint, edge handle or border segment between its ends.
+   */
+  closed?: boolean
   /** Level ID to mount the editor to. If provided, uses createPortal for automatic level animation following. */
   levelId?: string
   /** Height of the surface being edited (e.g. slab elevation). Handles adapt to this. */
@@ -422,6 +427,7 @@ export const PolygonEditor: React.FC<PolygonEditorProps> = ({
   onPolygonChange,
   onPolygonPreview,
   minVertices = 3,
+  closed = true,
   levelId,
   surfaceHeight = 0,
   allowPolygonMove = false,
@@ -667,12 +673,13 @@ export const PolygonEditor: React.FC<PolygonEditorProps> = ({
   // Calculate midpoints for adding new vertices
   const midpoints = useMemo(() => {
     if (displayPolygon.length < 2) return []
-    return displayPolygon.map(([x1, z1], index) => {
+    const edges = closed ? displayPolygon : displayPolygon.slice(0, -1)
+    return edges.map(([x1, z1], index) => {
       const nextIndex = (index + 1) % displayPolygon.length
       const [x2, z2] = displayPolygon[nextIndex]!
       return [(x1! + x2) / 2, (z1! + z2) / 2] as [number, number]
     })
-  }, [displayPolygon])
+  }, [closed, displayPolygon])
 
   const edgeHandles = useMemo(() => {
     if (displayPolygon.length < 2) return []
@@ -687,6 +694,7 @@ export const PolygonEditor: React.FC<PolygonEditorProps> = ({
     cz /= displayPolygon.length
 
     return displayPolygon.flatMap(([x1, z1], index) => {
+      if (!closed && index === displayPolygon.length - 1) return []
       const nextIndex = (index + 1) % displayPolygon.length
       const [x2, z2] = displayPolygon[nextIndex]!
       const dx = x2 - x1
@@ -716,7 +724,7 @@ export const PolygonEditor: React.FC<PolygonEditorProps> = ({
         },
       ]
     })
-  }, [displayPolygon])
+  }, [closed, displayPolygon])
 
   const activeVertexIndex = dragState?.mode === 'vertex' ? dragState.vertexIndex : hoveredVertex
   const activeEdgeIndex = dragState?.mode === 'edge' ? dragState.edgeIndex : hoveredEdge
@@ -727,8 +735,8 @@ export const PolygonEditor: React.FC<PolygonEditorProps> = ({
     if (!highlightConnectedHandles || edgeCount < 2) return next
 
     if (activeVertexIndex !== null && activeVertexIndex !== undefined) {
-      next.add(activeVertexIndex)
-      next.add((activeVertexIndex - 1 + edgeCount) % edgeCount)
+      if (closed || activeVertexIndex < edgeCount - 1) next.add(activeVertexIndex)
+      if (closed || activeVertexIndex > 0) next.add((activeVertexIndex - 1 + edgeCount) % edgeCount)
     }
     if (hoveredMidpoint !== null) {
       next.add(hoveredMidpoint)
@@ -741,6 +749,7 @@ export const PolygonEditor: React.FC<PolygonEditorProps> = ({
   }, [
     activeEdgeIndex,
     activeVertexIndex,
+    closed,
     displayPolygon.length,
     highlightConnectedHandles,
     hoveredMidpoint,
@@ -949,15 +958,17 @@ export const PolygonEditor: React.FC<PolygonEditorProps> = ({
       positions.push(x!, editY + 0.01, z!)
     }
     // Close the loop
-    const first = displayPolygon[0]!
-    positions.push(first[0]!, editY + 0.01, first[1]!)
+    if (closed) {
+      const first = displayPolygon[0]!
+      positions.push(first[0]!, editY + 0.01, first[1]!)
+    }
 
     const geometry = new BufferGeometry()
     geometry.setAttribute('position', new Float32BufferAttribute(positions, 3))
 
     lineRef.current.geometry.dispose()
     lineRef.current.geometry = geometry
-  }, [displayPolygon, editY, showBorderLine])
+  }, [closed, displayPolygon, editY, showBorderLine])
 
   if (displayPolygon.length < minVertices) return null
 

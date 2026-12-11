@@ -6,7 +6,8 @@ import { hedgeFloorplanMoveTarget } from './floorplan-move'
 import { hedgeParametrics } from './parametrics'
 
 /**
- * Hedge: drawn point by point and moved whole in the 3D view or on the plan, and edited
+ * Hedge: drawn point by point, its points dragged, added and taken away once selected in 3D,
+ * moved whole in the 3D view or on the plan, and edited
  * by its numbers in the panel.
  */
 export const hedgeEditContribution: NodeEditContribution<typeof HedgeNode> = {
@@ -16,7 +17,10 @@ export const hedgeEditContribution: NodeEditContribution<typeof HedgeNode> = {
     siteFloorplanDependencies(node, nodes, SITE_GROUND_DEPENDENCY_TYPES),
   parametrics: hedgeParametrics,
   tool: () => import('./tool'),
-  affordanceTools: { move: () => import('./move-tool') },
+  affordanceTools: {
+    selection: () => import('./definition.edit-points'),
+    move: () => import('./move-tool'),
+  },
   extensions: {
     'pascal:editor/floorplan': {
       tool: () => import('./floorplan-tool'),
