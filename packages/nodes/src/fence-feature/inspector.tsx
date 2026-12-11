@@ -8,6 +8,8 @@ import {
   fenceFeatureData,
   fenceWithFeatures,
   getFenceCenterlineLength,
+  getFenceGateSlideTravel,
+  resolveFenceFeatures,
   usePascalI18n,
   useScene,
 } from '@pascal-app/core'
@@ -24,7 +26,7 @@ export function FenceFeatureEditor({
   onUpdate: (patch: Partial<FenceFeatureNode>) => void
 }) {
   const i18n = usePascalI18n()
-  const [blocked, setBlocked] = useState(false)
+  const [blocked, setBlocked] = useState<'placement' | 'slide' | null>(null)
   const parentId = child.parentId as AnyNodeId | undefined
   const parent = useScene((s) => (parentId ? s.nodes[parentId] : undefined))
   const siblings = useScene(
@@ -47,6 +49,11 @@ export function FenceFeatureEditor({
   const node = fenceWithFeatures(parent, siblings)
   const features = [fenceFeatureData(child)]
   const length = getFenceCenterlineLength(node)
+  // Whether a gate laid out this way has fence enough beside it to slide fully open.
+  const canSlide = (feature: FenceFeatureData) => {
+    const resolved = resolveFenceFeatures({ ...node, features: [feature] })[0]
+    return Boolean(resolved && getFenceGateSlideTravel(node, resolved))
+  }
   const update = (id: string, patch: Partial<Omit<FenceFeatureData, 'id' | 'kind'>>) => {
     const original = features.find((feature) => feature.id === id)
     if (!original) return
@@ -55,15 +62,19 @@ export function FenceFeatureEditor({
       (patch.width !== undefined || patch.center !== undefined) &&
       !canPlaceFenceFeature(node, next)
     ) {
-      setBlocked(true)
+      setBlocked('placement')
       return
     }
-    setBlocked(false)
+    if (patch.operation === 'slide' && !canSlide(next)) {
+      setBlocked('slide')
+      return
+    }
+    setBlocked(null)
     onUpdate(patch)
   }
   return (
     <div className="space-y-2 text-xs">
-      {blocked && (
+      {blocked === 'placement' && (
         <p role="status" className="text-amber-500">
           {i18n._({
             id: 'node.fenceFeature.inspector.keepTheOpeningInsideTheFence',
@@ -71,6 +82,26 @@ export function FenceFeatureEditor({
           })}
         </p>
       )}
+      {blocked === 'slide' && (
+        <p role="status" className="text-amber-500">
+          {i18n._({
+            id: 'node.fenceFeature.inspector.noRoomToSlide',
+            message: 'There isn’t enough fence beside this gate for it to slide open.',
+          })}
+        </p>
+      )}
+      {blocked !== 'slide' &&
+        child.type === 'fence-gate' &&
+        features[0]?.operation === 'slide' &&
+        !canSlide(features[0]) && (
+          <p role="status" className="text-amber-500">
+            {i18n._({
+              id: 'node.fenceFeature.inspector.slideFallsBackToSwing',
+              message:
+                'Too close to the end of the fence to slide open, so this gate swings for now.',
+            })}
+          </p>
+        )}
       {features.map((feature) => {
         const gate = feature.kind === 'gate'
         const { height, bottom } = getFenceFeatureDimensions(node, feature)

@@ -1257,6 +1257,7 @@ export {
   fenceFeaturePlacementIssue,
   fenceWithFeatures,
   getFenceGateLeaves,
+  getFenceGateSlideTravel,
   isFenceFeatureNode,
   projectPointToFence,
   resolveFenceFeatures,

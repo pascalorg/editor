@@ -30302,6 +30302,14 @@ msgstr "Hauteur de la clôture"
 msgid "node.fenceFeature.inspector.matchFenceStyle"
 msgstr "Assortir au style de clôture"
 
+# English: "There isn’t enough fence beside this gate for it to slide open."
+# Source-Hash: 0266b42bce468951
+# Review: required
+#: packages/nodes/src/fence-feature/inspector.tsx
+#, fuzzy
+msgid "node.fenceFeature.inspector.noRoomToSlide"
+msgstr "Il n’y a pas assez de clôture à côté de ce portail pour qu’il coulisse."
+
 # Source-Hash: 51b7ab6a0a78d90a
 # Review: required
 # AI-Provider: claude-code
@@ -30332,9 +30340,9 @@ msgstr "Largeur d'ouverture"
 msgid "node.fenceFeature.inspector.openRails"
 msgstr "Lisses ajourées"
 
-# English: "Opens by"
 # Source-Hash: 393d0f2291f792fd
 # Review: required
+# English: "Opens by"
 #: packages/nodes/src/fence-feature/inspector.tsx
 #, fuzzy
 msgid "node.fenceFeature.inspector.opensBy"
@@ -30430,17 +30438,17 @@ msgstr "Droite"
 msgid "node.fenceFeature.inspector.option.singleGate"
 msgstr "Portail simple"
 
-# English: "Sliding"
 # Source-Hash: 18cbc73c5e1590aa
 # Review: required
+# English: "Sliding"
 #: packages/nodes/src/fence-feature/inspector.tsx
 #, fuzzy
 msgid "node.fenceFeature.inspector.option.sliding"
 msgstr "Coulissant"
 
-# English: "Swinging"
 # Source-Hash: 7af52994f72aac6a
 # Review: required
+# English: "Swinging"
 #: packages/nodes/src/fence-feature/inspector.tsx
 #, fuzzy
 msgid "node.fenceFeature.inspector.option.swinging"
@@ -30485,6 +30493,14 @@ msgstr "Supprimer le portail"
 #, fuzzy
 msgid "node.fenceFeature.inspector.removeOpening"
 msgstr "Supprimer l'ouverture"
+
+# English: "Too close to the end of the fence to slide open, so this gate swings for now."
+# Source-Hash: 4ccebb251806365b
+# Review: required
+#: packages/nodes/src/fence-feature/inspector.tsx
+#, fuzzy
+msgid "node.fenceFeature.inspector.slideFallsBackToSwing"
+msgstr "Trop près de l’extrémité de la clôture pour coulisser : ce portail s’ouvre donc en battant pour l’instant."
 
 # Source-Hash: af6f8885fe0fa4e9
 # Review: required

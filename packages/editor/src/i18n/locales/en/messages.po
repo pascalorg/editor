@@ -12228,6 +12228,10 @@ msgid "node.fenceFeature.inspector.matchFenceStyle"
 msgstr "Match fence style"
 
 #: packages/nodes/src/fence-feature/inspector.tsx
+msgid "node.fenceFeature.inspector.noRoomToSlide"
+msgstr "There isn’t enough fence beside this gate for it to slide open."
+
+#: packages/nodes/src/fence-feature/inspector.tsx
 msgid "node.fenceFeature.inspector.openingAngle"
 msgstr "Opening angle"
 
@@ -12302,6 +12306,10 @@ msgstr "Remove gate"
 #: packages/nodes/src/fence-feature/inspector.tsx
 msgid "node.fenceFeature.inspector.removeOpening"
 msgstr "Remove opening"
+
+#: packages/nodes/src/fence-feature/inspector.tsx
+msgid "node.fenceFeature.inspector.slideFallsBackToSwing"
+msgstr "Too close to the end of the fence to slide open, so this gate swings for now."
 
 #: packages/nodes/src/fence-feature/inspector.tsx
 msgid "node.fenceFeature.inspector.solidPrivacy"

@@ -4,6 +4,7 @@ import {
   canPlaceFenceFeature,
   fenceFeaturePlacementIssue,
   getFenceGateLeaves,
+  getFenceGateSlideTravel,
   projectPointToFence,
   resolveFenceFeatures,
 } from './fence-features'
@@ -105,5 +106,26 @@ describe('fence features', () => {
     const [swinging] = getFenceGateLeaves(arc, { ...opening, operation: 'swing', openAngle: 0 })
     expect(closed!.hinge.x).toBeCloseTo(swinging!.hinge.x)
     expect(closed!.hinge.y).toBeCloseTo(swinging!.hinge.y)
+  })
+  test('a sliding gate near a fence end runs the other way, and swings with no room', () => {
+    const straight = fence()
+    // Opening from 0.5 m to 2.5 m: the hinge (left) side has 0.5 m, too little for the leaf.
+    const nearStart = { ...gate(1.5), operation: 'slide' as const, startT: 0.05, endT: 0.25, centerT: 0.15 }
+    const [travel] = getFenceGateSlideTravel(straight, nearStart)!
+    expect(travel).toBeGreaterThan(0)
+    const [open] = getFenceGateLeaves(straight, { ...nearStart, openAngle: 90 })
+    // Fully open, the whole leaf is past the far jamb and still on the fence.
+    expect(Math.min(open!.hinge.x, open!.end.x)).toBeGreaterThan(2.5)
+    expect(Math.max(open!.hinge.x, open!.end.x)).toBeLessThanOrEqual(10)
+
+    // A double gate may not cross: each leaf needs its own side.
+    expect(getFenceGateSlideTravel(straight, { ...nearStart, leafType: 'double' })).toBeNull()
+
+    // A 9.6 m opening in a 10 m fence has no room either side: the gate swings instead.
+    const cramped = { ...gate(5), width: 9.6, operation: 'slide' as const, startT: 0.02, endT: 0.98, centerT: 0.5 }
+    expect(getFenceGateSlideTravel(straight, cramped)).toBeNull()
+    const [swung] = getFenceGateLeaves(straight, { ...cramped, openAngle: 90 })
+    const [swinging] = getFenceGateLeaves(straight, { ...cramped, operation: 'swing', openAngle: 90 })
+    expect(swung!.rotation).toBeCloseTo(swinging!.rotation)
   })
 })
