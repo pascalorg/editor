@@ -27,9 +27,11 @@ export function setHouseLights(on: boolean): boolean {
     .filter((node) => hasOwnSwitch(node) && node.lightOn !== on)
     .map((node) => ({ id: node.id as AnyNodeId, data: { lightOn: on } as Partial<AnyNode> }))
   if (updates.length > 0) {
+    // Published, so autosave writes it, though undo history does not record it.
     useScene.transaction(() => useScene.getState().updateNodes(updates), {
       origin: 'local',
       history: 'ignore',
+      publish: true,
     })
   }
   return true

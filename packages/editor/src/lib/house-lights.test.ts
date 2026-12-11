@@ -1,5 +1,12 @@
 import { beforeEach, expect, test } from 'bun:test'
-import { type AnyNode, type AnyNodeId, ItemNode, useInteractive, useScene } from '@pascal-app/core'
+import {
+  type AnyNode,
+  type AnyNodeId,
+  ItemNode,
+  subscribeSceneCommits,
+  useInteractive,
+  useScene,
+} from '@pascal-app/core'
 import { areHouseLightsOn, setHouseLights, toggleHouseLights } from './house-lights'
 
 // A catalog lamp follows the shared lamp default; a garden light keeps its own `lightOn`.
@@ -60,9 +67,13 @@ test('a read-only scene is left as it is', () => {
   expect(gardenLightOn()).toBe(false)
 })
 
-test('the switch stays out of undo history', () => {
+test('the switch stays out of undo history, but autosave still sees it', () => {
   useScene.temporal.getState().clear()
+  const commits: string[] = []
+  const stop = subscribeSceneCommits((commit) => commits.push(commit.origin))
   setHouseLights(true)
+  stop()
   expect(gardenLightOn()).toBe(true)
   expect(useScene.temporal.getState().pastStates.length).toBe(0)
+  expect(commits).toContain('local')
 })
