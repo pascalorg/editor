@@ -9,6 +9,7 @@ import {
   type HedgeMesh,
   type HedgeNode,
   type HedgePlan,
+  type HedgeProfile,
   hashSeed,
   hedgeBudgetOf,
   hedgeEndScale,
@@ -59,14 +60,28 @@ const shootsOf = (run: HedgeFootRun, perM: number) =>
   cellRowsOf(run) > 0 ? Math.floor(perM * lengthOf(run)) : 0
 
 /**
+ * What each profile is clipped to: the radius of its arrises (a share of the smaller of the half
+ * width and the height), how much narrower its top is than its foot, and whether it is the arch
+ * itself. Left to grow, every profile loosens toward the same arch.
+ */
+const PROFILES: Record<HedgeProfile, { corner: number; batter: number; arched: boolean }> = {
+  box: { corner: 0.22, batter: 0.12, arched: false },
+  tapered: { corner: 0.22, batter: 0.4, arched: false },
+  rounded: { corner: 0.85, batter: 0.08, arched: false },
+  arched: { corner: 0.22, batter: 0, arched: true },
+}
+
+/**
  * The section, as `columns` points from the foot of one side over the top to the foot of the
  * other: [across, up], each in -1..1 and 0..1 of the half width and the height. A clipped section
- * has battered sides and rounded arrises; a loose one is an arch all the way from foot to crown.
- * Both arcs use a rational circle so no engine-dependent trigonometry is taken.
+ * has the profile's rounded arrises; a loose one, and an arched one, is an arch all the way from
+ * foot to crown. Both arcs use a rational circle so no engine-dependent trigonometry is taken.
  */
 function sectionOf(input: HedgeFormInput, columns: number): Float64Array {
+  const profile = PROFILES[input.profile]
+  const firm = profile.arched ? 0 : input.clip
   const half = input.width / 2
-  const corner = Math.min(half, input.height) * mix(0.92, 0.22, input.clip)
+  const corner = Math.min(half, input.height) * mix(0.92, profile.corner, input.clip)
   const side = input.height - corner
   const arc = 1.5707963267948966 * corner
   const top = half - corner
@@ -90,9 +105,9 @@ function sectionOf(input: HedgeFormInput, columns: number): Float64Array {
     points[j * 2] = mix(
       u <= 0.5 ? -archAcross : archAcross,
       (u <= 0.5 ? across : -across) / half,
-      input.clip,
+      firm,
     )
-    points[j * 2 + 1] = mix(archUp, up / input.height, input.clip)
+    points[j * 2 + 1] = mix(archUp, up / input.height, firm)
   }
   return points
 }
@@ -130,6 +145,7 @@ function buildRun(
   const { clip, seed, height, width } = input
   const rows = run.stations.length
   const section = sectionOf(input, columns)
+  const profileBatter = PROFILES[input.profile].batter
   const palette = foliagePalette(input.leafColor)
   // Still shaded inside, but not the near-black gaps of the first generator.
   palette.shade = [palette.mid[0] * 0.34, palette.mid[1] * 0.32, palette.mid[2] * 0.4]
@@ -166,7 +182,7 @@ function buildRun(
     for (let j = 0; j < columns; j++) {
       const [across, up] = [section[j * 2] as number, section[j * 2 + 1] as number]
       const middle = 1 - (2 * up - 1) * (2 * up - 1)
-      const batter = mix(0.78 + 0.3 * middle, 1 - 0.12 * up, clip)
+      const batter = mix(0.78 + 0.3 * middle, 1 - profileBatter * up, clip)
       const lateral = hedgeLateral(station, across * wide * batter)
       const reach = station.half > 1e-6 ? Math.min(1, Math.abs(lateral) / station.half) : 0
       const ground = mix(station.yC, lateral > 0 ? station.yR : station.yL, reach) - HEDGE_EMBED

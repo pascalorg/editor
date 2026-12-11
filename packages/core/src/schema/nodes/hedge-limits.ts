@@ -16,3 +16,6 @@ export const HEDGE_LIMITS = {
   minGapWidth: 0.1,
   maxGapWidth: 1000,
 } as const
+
+/** The sections a hedge is clipped to: what a gardener cuts it to. */
+export const HEDGE_PROFILES = ['box', 'tapered', 'rounded', 'arched'] as const

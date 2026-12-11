@@ -1,8 +1,11 @@
 import { z } from 'zod'
 import { BaseNode, nodeType, objectId } from '../base'
-import { HEDGE_LIMITS } from './hedge-limits'
+import { HEDGE_LIMITS, HEDGE_PROFILES } from './hedge-limits'
 
-export { HEDGE_LIMITS } from './hedge-limits'
+export { HEDGE_LIMITS, HEDGE_PROFILES } from './hedge-limits'
+
+/** The section a hedge is clipped to. */
+export const HedgeProfile = z.enum(HEDGE_PROFILES)
 
 const coordinate = z
   .number()
@@ -34,6 +37,7 @@ export const HedgeNode = BaseNode.extend({
   height: z.number().finite().min(HEDGE_LIMITS.minHeight).max(HEDGE_LIMITS.maxHeight).default(1.2),
   width: z.number().finite().min(HEDGE_LIMITS.minWidth).max(HEDGE_LIMITS.maxWidth).default(0.7),
   clip: z.number().finite().min(0).max(1).default(1),
+  profile: HedgeProfile.default('box'),
   leafSize: z
     .number()
     .finite()
@@ -48,8 +52,9 @@ export const HedgeNode = BaseNode.extend({
   seed: z.number().int().default(1),
   gen: z.literal(1).default(1),
 }).describe(
-  'Hedge: a planted run along a line on the Site ground (Site metres). path is its centreline (2 to 64 points; closed rings back to the first; curve bends it smoothly through the points, otherwise sides are straight and corners rounded), height and width its size, clip 0 left to grow to 1 freshly clipped, leafSize and leafColor its foliage, gaps the openings left along the line (at = metres from the start, width), seed fixes the irregular form.',
+  'Hedge: a planted run along a line on the Site ground (Site metres). path is its centreline (2 to 64 points; closed rings back to the first; curve bends it smoothly through the points, otherwise sides are straight and corners rounded), height and width its size, profile its clipped section (box, tapered, rounded or arched), clip 0 left to grow to 1 freshly clipped, leafSize and leafColor its foliage, gaps the openings left along the line (at = metres from the start, width), seed fixes the irregular form.',
 )
 
 export type HedgeNode = z.infer<typeof HedgeNode>
 export type HedgeGap = z.infer<typeof HedgeGap>
+export type HedgeProfile = z.infer<typeof HedgeProfile>

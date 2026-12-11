@@ -38,7 +38,7 @@ import type { HedgeFootRun } from './hedge-ground'
  */
 export type HedgeFormInput = Pick<
   HedgeNode,
-  'height' | 'width' | 'clip' | 'leafSize' | 'leafColor' | 'seed'
+  'height' | 'width' | 'clip' | 'profile' | 'leafSize' | 'leafColor' | 'seed'
 > & {
   runs: readonly HedgeFootRun[]
   /** The length over which a run's end is rounded (`HedgeLine.endRadius`). */

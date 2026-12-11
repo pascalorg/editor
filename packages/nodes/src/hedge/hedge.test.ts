@@ -113,6 +113,33 @@ describe('a hedge’s meshes', () => {
     expect(lowestAt(meshesOf(hedge()), 4)).toBeCloseTo(-0.05 - HEDGE_EMBED, 6)
   })
 
+  test('is clipped to its profile: tapered and arched narrower at the top than a box, all as tall', () => {
+    /** Height, and width across the line (z) of what stands in the top tenth, middle of the run. */
+    const sectionOf = (profile: HedgeNode['profile']) => {
+      let [top, wide] = [-Infinity, 0]
+      const points: [number, number, number][] = []
+      for (const mesh of meshesOf(hedge({ profile }))) {
+        const at = mesh.geometry.getAttribute('position')
+        for (let i = 0; i < at.count; i++) {
+          const point: [number, number, number] = [at.getX(i), at.getY(i), at.getZ(i)]
+          if (point[0] < 3 || point[0] > 5) continue
+          points.push(point)
+          top = Math.max(top, point[1])
+        }
+      }
+      for (const [, y, z] of points) if (y > 0.9 * top) wide = Math.max(wide, Math.abs(z) * 2)
+      return { top, wide }
+    }
+    const [box, tapered, rounded, arched] = (['box', 'tapered', 'rounded', 'arched'] as const).map(
+      sectionOf,
+    )
+    expect(hedge().profile).toBe('box')
+    expect(tapered!.wide).toBeLessThan(box!.wide * 0.8)
+    expect(rounded!.wide).toBeLessThan(box!.wide)
+    expect(arched!.wide).toBeLessThan(box!.wide * 0.6)
+    for (const { top } of [tapered, rounded, arched]) expect(top).toBeCloseTo(box!.top, 1)
+  })
+
   test('without textures is one plain colour', () => {
     const [mesh] = buildHedgeGeometry(hedge(), context, undefined, false).children as Mesh[]
     expect(mesh?.material).not.toBe(hedgeMaterial())
@@ -290,10 +317,11 @@ describe('the hedge definition', () => {
     expect(HedgeNode.parse({ id: 'hedge_x', ...hedgeDefinition.defaults() }).path).toHaveLength(2)
   })
 
-  test('its panel edits height, width, clip and seed, and offers Randomise', () => {
+  test('its panel edits height, width, profile, clip and seed, and offers Randomise', () => {
     expect(hedgeParametrics.groups.flatMap((g) => g.fields.map((f) => f.key))).toEqual([
       'height',
       'width',
+      'profile',
       'clip',
       'curve',
       'closed',

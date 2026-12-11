@@ -50,6 +50,7 @@ describe('the stored hedge', () => {
         'object',
         'parentId',
         'path',
+        'profile',
         'seed',
         'type',
         'visible',
@@ -64,7 +65,7 @@ describe('the stored hedge', () => {
       visible: _v,
       ...own
     } = node
-    expect(JSON.stringify(own).length).toBeLessThan(220)
+    expect(JSON.stringify(own).length).toBeLessThan(240)
   })
 
   test('a hedge saved before a field existed loads with the first generator', () => {

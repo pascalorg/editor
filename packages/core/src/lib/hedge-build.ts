@@ -96,6 +96,7 @@ export function planHedge(node: HedgeNode, ground: GroundRead): HedgePlan {
     height: node.height,
     width: node.width,
     clip: node.clip,
+    profile: node.profile,
     leafSize: node.leafSize,
     leafColor: node.leafColor,
     seed: node.seed,

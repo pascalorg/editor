@@ -1,4 +1,10 @@
-import { HEDGE_LIMITS, type HedgeNode, type ParametricDescriptor, useScene } from '@pascal-app/core'
+import {
+  HEDGE_LIMITS,
+  HEDGE_PROFILES,
+  type HedgeNode,
+  type ParametricDescriptor,
+  useScene,
+} from '@pascal-app/core'
 
 export const hedgeParametrics: ParametricDescriptor<HedgeNode> = {
   groups: [
@@ -21,6 +27,7 @@ export const hedgeParametrics: ParametricDescriptor<HedgeNode> = {
           max: HEDGE_LIMITS.maxWidth,
           step: 0.05,
         },
+        { key: 'profile', kind: 'enum', options: HEDGE_PROFILES, display: 'segmented' },
         { key: 'clip', kind: 'number', min: 0, max: 1, step: 0.05 },
         { key: 'curve', label: 'Curved line', kind: 'boolean' },
         {

@@ -283,7 +283,7 @@ export {
   isAutoGutterEnabled,
   isDefaultGutterNode,
 } from './nodes/gutter'
-export { HEDGE_LIMITS, HedgeGap, HedgeNode } from './nodes/hedge'
+export { HEDGE_LIMITS, HEDGE_PROFILES, HedgeGap, HedgeNode, HedgeProfile } from './nodes/hedge'
 export { HvacEquipmentNode } from './nodes/hvac-equipment'
 export {
   ImportedMeshNode,

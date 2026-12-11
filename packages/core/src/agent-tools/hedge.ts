@@ -1,5 +1,5 @@
 import { z } from 'zod'
-import { HEDGE_LIMITS } from '../schema/nodes/hedge-limits'
+import { HEDGE_LIMITS, HEDGE_PROFILES } from '../schema/nodes/hedge-limits'
 import { measurement } from './measurement'
 import { NodeId } from './node-id'
 
@@ -69,6 +69,12 @@ export const addHedgeTool = {
       .optional()
       .describe(
         '0 left to grow (uneven outline, rounded, shoots above the top) to 1 freshly clipped (straight sides, flat top). Default 1.',
+      ),
+    profile: z
+      .enum(HEDGE_PROFILES)
+      .optional()
+      .describe(
+        'The clipped section: box (flat top, upright sides; default), tapered (narrower at the top), rounded (domed top on upright sides) or arched (one arch from foot to crown). Left to grow, every profile loosens toward an arch.',
       ),
     leafSize: measurement('length', 'm', {
       min: HEDGE_LIMITS.minLeafSize,
