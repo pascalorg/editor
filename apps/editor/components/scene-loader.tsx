@@ -275,6 +275,8 @@ function SceneEditor({ initialScene, meta: initialMeta }: SceneLoaderProps) {
       if (lastRemoteGraphJsonRef.current === graphJson) {
         lastRemoteGraphJsonRef.current = null
         suppressRemoteSaveUntilRef.current = 0
+        // The server already has this graph: nothing is left to write.
+        unsavedRef.current = false
         return
       }
       if (isRecentRemoteApply) {
@@ -379,20 +381,29 @@ function SceneEditor({ initialScene, meta: initialMeta }: SceneLoaderProps) {
       })
     return registerEditorSaveFlush(meta.id, async () => {
       if (!(await settled())) throw new Error('The editor is still saving')
-      if (!unsavedRef.current) return
       // A save was skipped just after a live update, or refused or failed. Once that window has
-      // passed and autosave is idle again, write the editor's current graph.
-      const wait = suppressRemoteSaveUntilRef.current - Date.now()
-      if (wait > 0) await new Promise((resolve) => setTimeout(resolve, wait))
-      if (!(await settled())) throw new Error('The editor is still saving')
-      if (unsavedRef.current) {
+      // passed and autosave is idle again, write the editor's current graph. Another live update
+      // meanwhile opens a new window, which is waited out too, up to the same limit.
+      const deadline = Date.now() + SAVE_FLUSH_TIMEOUT_MS
+      while (unsavedRef.current) {
+        const wait = suppressRemoteSaveUntilRef.current - Date.now()
+        if (Date.now() + Math.max(wait, 0) > deadline) {
+          throw new Error('The editor could not save its latest edits')
+        }
+        if (wait > 0) await new Promise((resolve) => setTimeout(resolve, wait))
+        if (!(await settled())) throw new Error('The editor is still saving')
+        if (!unsavedRef.current) break
+        if (Date.now() < suppressRemoteSaveUntilRef.current) continue
         const graph = getSavedSceneDocument()
         await handleSave({
           json: JSON.stringify(graph),
           nodeCount: Object.keys(graph.nodes).length,
         })
+        // Still unsaved with no new window open: the save was refused or failed.
+        if (unsavedRef.current && Date.now() >= suppressRemoteSaveUntilRef.current) {
+          throw new Error('The editor could not save its latest edits')
+        }
       }
-      if (unsavedRef.current) throw new Error('The editor could not save its latest edits')
     })
   }, [meta.id, handleSave])
 
