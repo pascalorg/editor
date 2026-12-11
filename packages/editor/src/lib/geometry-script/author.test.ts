@@ -17,7 +17,7 @@ import {
   SceneEnvironmentDisposedError,
   type SceneSnapshot,
 } from '@pascal-app/core/runtime'
-import { compileAndStoreGeometryScript } from './author'
+import { compileAndStoreGeometryScript, configureFormaScriptBuilder } from './author'
 
 // A compile of an object for a detached scene reads the scene and mints the object's id before
 // its first await: the scene records those reads and allocates that id in its synchronous scope,
@@ -110,5 +110,36 @@ describe('compileAndStoreGeometryScript on a detached scene', () => {
     ids('item')
     expect(next as string).toBe(ids('item'))
     detached.dispose()
+  })
+})
+
+describe('Forma script builder configuration', () => {
+  test('refuses forma scripts when no FormaScriptBuilder is configured', async () => {
+    configureFormaScriptBuilder(null)
+    await expect(
+      compileAndStoreGeometryScript(
+        { code: 'part_a = box(1, 1, 1)', language: 'forma', kind: 'item' },
+        { nodes: {}, artifacts },
+      ),
+    ).rejects.toThrow('This editor cannot run Forma (forma) scripts')
+  })
+
+  test('delegates forma scripts to the configured FormaScriptBuilder', async () => {
+    let seenCode = ''
+    configureFormaScriptBuilder(async ({ code }) => {
+      seenCode = code
+      return { ...compiled, language: 'forma' }
+    })
+    try {
+      const result = await compileAndStoreGeometryScript(
+        { code: 'part_a = box(1, 1, 1)', language: 'forma', kind: 'item' },
+        { nodes: {}, artifacts },
+      )
+      expect(seenCode).toBe('part_a = box(1, 1, 1)')
+      expect(result.language).toBe('forma')
+      expect(result.nodeId).toMatch(/^item_/)
+    } finally {
+      configureFormaScriptBuilder(null)
+    }
   })
 })
