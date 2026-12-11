@@ -16899,11 +16899,11 @@ msgstr "没有“{search}”的结果"
 msgid "editor.sidebar.panels.itemsPanel.search"
 msgstr "搜索..."
 
-# Source-Hash: fb66c49eee49a3bc
-# Review: required
 # AI-Provider: claude-code
 # AI-Model: claude-opus-5-5
-# English: "Build Tools"
+# English: "Build tools"
+# Source-Hash: fb66c49eee49a3bc
+# Review: required
 #: packages/editor/src/components/ui/sidebar/panels/settings-panel/keyboard-shortcuts-dialog.tsx
 #, fuzzy
 msgid "editor.sidebar.panels.settingsPanel.keyboardShortcutsDialog.buildTools"
@@ -16919,41 +16919,41 @@ msgstr "建造工具"
 msgid "editor.sidebar.panels.settingsPanel.keyboardShortcutsDialog.camera"
 msgstr "相机"
 
-# Source-Hash: 677783232bea72a2
-# Review: required
 # AI-Provider: claude-code
 # AI-Model: claude-opus-5-5
-# English: "Direct Manipulation"
+# English: "Direct manipulation"
+# Source-Hash: 677783232bea72a2
+# Review: required
 #: packages/editor/src/components/ui/sidebar/panels/settings-panel/keyboard-shortcuts-dialog.tsx
 #, fuzzy
 msgid "editor.sidebar.panels.settingsPanel.keyboardShortcutsDialog.directManipulation"
 msgstr "直接操作"
 
-# Source-Hash: 8e67947d43b76596
-# Review: required
 # AI-Provider: claude-code
 # AI-Model: claude-opus-5-5
-# English: "Drawing Tools"
+# English: "Drawing and placement"
+# Source-Hash: 8e67947d43b76596
+# Review: required
 #: packages/editor/src/components/ui/sidebar/panels/settings-panel/keyboard-shortcuts-dialog.tsx
 #, fuzzy
 msgid "editor.sidebar.panels.settingsPanel.keyboardShortcutsDialog.drawingTools"
 msgstr "绘图工具"
 
-# Source-Hash: 8cdda30f3be2bac2
-# Review: required
 # AI-Provider: claude-code
 # AI-Model: claude-opus-5-5
-# English: "Editor Navigation"
+# English: "Editor navigation"
+# Source-Hash: 8cdda30f3be2bac2
+# Review: required
 #: packages/editor/src/components/ui/sidebar/panels/settings-panel/keyboard-shortcuts-dialog.tsx
 #, fuzzy
 msgid "editor.sidebar.panels.settingsPanel.keyboardShortcutsDialog.editorNavigation"
 msgstr "编辑器导航"
 
-# Source-Hash: 9a996e3570d615ed
-# Review: required
 # AI-Provider: claude-code
 # AI-Model: claude-opus-5-5
-# English: "Item Placement"
+# English: "Placed objects"
+# Source-Hash: 9a996e3570d615ed
+# Review: required
 #: packages/editor/src/components/ui/sidebar/panels/settings-panel/keyboard-shortcuts-dialog.tsx
 #, fuzzy
 msgid "editor.sidebar.panels.settingsPanel.keyboardShortcutsDialog.itemPlacement"
@@ -16969,11 +16969,11 @@ msgstr "物品放置"
 msgid "editor.sidebar.panels.settingsPanel.keyboardShortcutsDialog.keyboardShortcuts"
 msgstr "键盘快捷键"
 
-# Source-Hash: cbb4c3e007d70aa0
-# Review: required
 # AI-Provider: claude-code
 # AI-Model: claude-opus-5-5
-# English: "Modes & History"
+# English: "Modes and history"
+# Source-Hash: cbb4c3e007d70aa0
+# Review: required
 #: packages/editor/src/components/ui/sidebar/panels/settings-panel/keyboard-shortcuts-dialog.tsx
 #, fuzzy
 msgid "editor.sidebar.panels.settingsPanel.keyboardShortcutsDialog.modesHistory"
@@ -29556,11 +29556,11 @@ msgstr "比例"
 msgid "node.item.panel.scale2"
 msgstr "比例"
 
-# Source-Hash: b0d264950558d50e
-# Review: required
 # AI-Provider: claude-code
 # AI-Model: claude-opus-5-5
-# English: "Uniform Scale"
+# English: "Uniform scale"
+# Source-Hash: b0d264950558d50e
+# Review: required
 #: packages/nodes/src/item/panel.tsx
 #, fuzzy
 msgid "node.item.panel.uniformScale"

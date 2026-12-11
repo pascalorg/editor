@@ -6883,7 +6883,7 @@ msgstr "Search..."
 
 #: packages/editor/src/components/ui/sidebar/panels/settings-panel/keyboard-shortcuts-dialog.tsx
 msgid "editor.sidebar.panels.settingsPanel.keyboardShortcutsDialog.buildTools"
-msgstr "Build Tools"
+msgstr "Build tools"
 
 #: packages/editor/src/components/ui/sidebar/panels/settings-panel/keyboard-shortcuts-dialog.tsx
 msgid "editor.sidebar.panels.settingsPanel.keyboardShortcutsDialog.camera"
@@ -6891,19 +6891,19 @@ msgstr "Camera"
 
 #: packages/editor/src/components/ui/sidebar/panels/settings-panel/keyboard-shortcuts-dialog.tsx
 msgid "editor.sidebar.panels.settingsPanel.keyboardShortcutsDialog.directManipulation"
-msgstr "Direct Manipulation"
+msgstr "Direct manipulation"
 
 #: packages/editor/src/components/ui/sidebar/panels/settings-panel/keyboard-shortcuts-dialog.tsx
 msgid "editor.sidebar.panels.settingsPanel.keyboardShortcutsDialog.drawingTools"
-msgstr "Drawing Tools"
+msgstr "Drawing and placement"
 
 #: packages/editor/src/components/ui/sidebar/panels/settings-panel/keyboard-shortcuts-dialog.tsx
 msgid "editor.sidebar.panels.settingsPanel.keyboardShortcutsDialog.editorNavigation"
-msgstr "Editor Navigation"
+msgstr "Editor navigation"
 
 #: packages/editor/src/components/ui/sidebar/panels/settings-panel/keyboard-shortcuts-dialog.tsx
 msgid "editor.sidebar.panels.settingsPanel.keyboardShortcutsDialog.itemPlacement"
-msgstr "Item Placement"
+msgstr "Placed objects"
 
 #: packages/editor/src/components/ui/sidebar/panels/settings-panel/keyboard-shortcuts-dialog.tsx
 msgid "editor.sidebar.panels.settingsPanel.keyboardShortcutsDialog.keyboardShortcuts"
@@ -6911,7 +6911,7 @@ msgstr "Keyboard shortcuts"
 
 #: packages/editor/src/components/ui/sidebar/panels/settings-panel/keyboard-shortcuts-dialog.tsx
 msgid "editor.sidebar.panels.settingsPanel.keyboardShortcutsDialog.modesHistory"
-msgstr "Modes & History"
+msgstr "Modes and history"
 
 #: packages/editor/src/components/ui/sidebar/panels/settings-panel/keyboard-shortcuts-dialog.tsx
 msgid "editor.sidebar.panels.settingsPanel.keyboardShortcutsDialog.selection"
@@ -11973,7 +11973,7 @@ msgstr "scale"
 
 #: packages/nodes/src/item/panel.tsx
 msgid "node.item.panel.uniformScale"
-msgstr "Uniform Scale"
+msgstr "Uniform scale"
 
 #: packages/nodes/src/item/panel.tsx
 msgid "node.item.panel.width"

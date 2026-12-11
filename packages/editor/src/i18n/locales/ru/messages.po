@@ -12570,10 +12570,11 @@ msgstr "Ничего не найдено по запросу «{search}»"
 msgid "editor.sidebar.panels.itemsPanel.search"
 msgstr "Поиск…"
 
+# English: "Build tools"
 # Source-Hash: fb66c49eee49a3bc
-# Review: human
-# English: "Build Tools"
+# Review: required
 #: packages/editor/src/components/ui/sidebar/panels/settings-panel/keyboard-shortcuts-dialog.tsx
+#, fuzzy
 msgid "editor.sidebar.panels.settingsPanel.keyboardShortcutsDialog.buildTools"
 msgstr "Инструменты строительства"
 
@@ -12584,31 +12585,35 @@ msgstr "Инструменты строительства"
 msgid "editor.sidebar.panels.settingsPanel.keyboardShortcutsDialog.camera"
 msgstr "Камера"
 
+# English: "Direct manipulation"
 # Source-Hash: 677783232bea72a2
-# Review: human
-# English: "Direct Manipulation"
+# Review: required
 #: packages/editor/src/components/ui/sidebar/panels/settings-panel/keyboard-shortcuts-dialog.tsx
+#, fuzzy
 msgid "editor.sidebar.panels.settingsPanel.keyboardShortcutsDialog.directManipulation"
 msgstr "Прямое управление"
 
+# English: "Drawing and placement"
 # Source-Hash: 8e67947d43b76596
-# Review: human
-# English: "Drawing Tools"
+# Review: required
 #: packages/editor/src/components/ui/sidebar/panels/settings-panel/keyboard-shortcuts-dialog.tsx
+#, fuzzy
 msgid "editor.sidebar.panels.settingsPanel.keyboardShortcutsDialog.drawingTools"
 msgstr "Инструменты рисования"
 
+# English: "Editor navigation"
 # Source-Hash: 8cdda30f3be2bac2
-# Review: human
-# English: "Editor Navigation"
+# Review: required
 #: packages/editor/src/components/ui/sidebar/panels/settings-panel/keyboard-shortcuts-dialog.tsx
+#, fuzzy
 msgid "editor.sidebar.panels.settingsPanel.keyboardShortcutsDialog.editorNavigation"
 msgstr "Навигация по редактору"
 
+# English: "Placed objects"
 # Source-Hash: 9a996e3570d615ed
-# Review: human
-# English: "Item Placement"
+# Review: required
 #: packages/editor/src/components/ui/sidebar/panels/settings-panel/keyboard-shortcuts-dialog.tsx
+#, fuzzy
 msgid "editor.sidebar.panels.settingsPanel.keyboardShortcutsDialog.itemPlacement"
 msgstr "Расстановка предметов"
 
@@ -12619,10 +12624,11 @@ msgstr "Расстановка предметов"
 msgid "editor.sidebar.panels.settingsPanel.keyboardShortcutsDialog.keyboardShortcuts"
 msgstr "Горячие клавиши"
 
+# English: "Modes and history"
 # Source-Hash: cbb4c3e007d70aa0
-# Review: human
-# English: "Modes & History"
+# Review: required
 #: packages/editor/src/components/ui/sidebar/panels/settings-panel/keyboard-shortcuts-dialog.tsx
+#, fuzzy
 msgid "editor.sidebar.panels.settingsPanel.keyboardShortcutsDialog.modesHistory"
 msgstr "Режимы и история"
 
@@ -21970,10 +21976,11 @@ msgstr "Масштаб"
 msgid "node.item.panel.scale2"
 msgstr "масштаб"
 
+# English: "Uniform scale"
 # Source-Hash: b0d264950558d50e
-# Review: human
-# English: "Uniform Scale"
+# Review: required
 #: packages/nodes/src/item/panel.tsx
+#, fuzzy
 msgid "node.item.panel.uniformScale"
 msgstr "Равномерный масштаб"
 
