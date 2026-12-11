@@ -12,3 +12,14 @@ export function adaptDaylightValue(current: number, target: number, gain: number
   const delta = target - current
   return Math.abs(delta) < snap ? target : current + delta * gain
 }
+
+/** Ease toward target and snap post-lerp when the step crosses inside `snap` so `adapting` and uniforms settle together. */
+export function adaptAndSnapDaylightValue(
+  current: number,
+  target: number,
+  gain: number,
+  snap = 1e-4,
+): number {
+  const next = adaptDaylightValue(current, target, gain, snap)
+  return Math.abs(target - next) <= snap ? target : next
+}

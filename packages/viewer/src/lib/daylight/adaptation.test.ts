@@ -1,6 +1,11 @@
 // @ts-expect-error — Bun types are not part of the viewer's production declaration build.
 import { expect, test } from 'bun:test'
-import { adaptDaylightValue, DAYLIGHT_EV_SETTLE_EPS, daylightAdaptationAlpha } from './adaptation'
+import {
+  adaptAndSnapDaylightValue,
+  adaptDaylightValue,
+  DAYLIGHT_EV_SETTLE_EPS,
+  daylightAdaptationAlpha,
+} from './adaptation'
 
 test.each([2, 10, 30, 60, 144])(
   'daylight exposure and white balance settle within about 350 ms of rendered time at %i fps',
@@ -50,4 +55,10 @@ test('0.1 EV step at 50 fps settles to exact target within 140 ms under DAYLIGHT
   }
   expect(ev).toBe(target)
   expect(frames * 20).toBeLessThanOrEqual(140)
+})
+
+test('adaptAndSnapDaylightValue snaps immediately when a lerp step enters <= snap', () => {
+  // With error slightly above snap=0.01 and gain=0.5, the lerped value lands inside <= 0.01 and must snap directly to target.
+  expect(adaptAndSnapDaylightValue(0.085, 0.1, 0.5, DAYLIGHT_EV_SETTLE_EPS)).toBe(0.1)
+  expect(adaptAndSnapDaylightValue(0.115, 0.1, 0.5, DAYLIGHT_EV_SETTLE_EPS)).toBe(0.1)
 })

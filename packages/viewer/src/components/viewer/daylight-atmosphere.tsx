@@ -12,7 +12,7 @@ import {
   type WebGPURenderer,
 } from 'three/webgpu'
 import {
-  adaptDaylightValue,
+  adaptAndSnapDaylightValue,
   DAYLIGHT_EV_SETTLE_EPS,
   DAYLIGHT_LAMP_VIEW_SETTLE_EPS,
   DAYLIGHT_WB_SETTLE_EPS_SQ,
@@ -373,7 +373,12 @@ export function DaylightAtmosphere() {
     const indoorEV = (E: number) => meterEV(E, INTERIOR_EV, INTERIOR_BIAS_EV)
     const target = inside ? indoorEV(viewed.sceneE) : meterEV(viewed.sceneE, 2.2)
     const gain = daylightAdaptationAlpha(delta)
-    meter.current.ev = adaptDaylightValue(meter.current.ev, target, gain, DAYLIGHT_EV_SETTLE_EPS)
+    meter.current.ev = adaptAndSnapDaylightValue(
+      meter.current.ev,
+      target,
+      gain,
+      DAYLIGHT_EV_SETTLE_EPS,
+    )
     source.exposure = 2 ** meter.current.ev
     // Glows (window panes, lamp shades) stay out of the night exposure lift.
     daylightUniforms.glowComp.value = 1 / 2 ** Math.max(0, meter.current.ev - 0.5)
@@ -385,7 +390,7 @@ export function DaylightAtmosphere() {
         ? 1
         : 2 ** (-LAMP_VIEW_COMP * Math.max(0, meter.current.ev - indoorEV(viewed.roomsE)))
     const shown = daylightRooms.lampView.value as number
-    daylightRooms.lampView.value = adaptDaylightValue(
+    daylightRooms.lampView.value = adaptAndSnapDaylightValue(
       shown,
       lampView,
       gain,

@@ -2160,7 +2160,11 @@ export class RoomLighting {
       const h3 = this.texel(room.mul(ROOM_HEADER_STRIDE).add(3))
       const level = this.map.levelTexel1(h2.z)
       If(h0.x.greaterThan(0.5).and(this.openToSky(h2, level).not()), () => {
-        enclosure.assign(this.indoorEnv)
+        // Sealed blind rooms (no portals, `h2.w === 0`) receive zero outdoor sky IBL.
+        // Enclosed rooms with portals dim smoothly with `skyVisibility` (`0.85 → 1.0`) so
+        // doorway-connected corridors stay neutral instead of collapsing to pitch-black voids.
+        const skyScale = select(h1.x.greaterThan(0.5), mix(float(0.85), float(1.0), h2.w), h2.w)
+        enclosure.assign(this.indoorEnv.mul(skyScale))
       })
       // Shade in assembled space so exploded floors stay lit exactly as when stacked.
       const P = positionWorld.sub(vec3(0, level.z, 0))
@@ -2290,8 +2294,11 @@ export class RoomLighting {
           const mine = lampIrr.mul(lamps).add(h1.yzw.mul(daylightBounceGain))
           const theirs = nbLamps.mul(lamps).add(g1.yzw.mul(daylightBounceGain))
           fade.addAssign(theirs.sub(mine).mul(w))
+          const nbSkyScale = select(g1.x.greaterThan(0.5), mix(float(0.85), float(1.0), g2.w), g2.w)
           fadeEnc.addAssign(
-            select(g0.x.greaterThan(0.5), this.indoorEnv, float(1)).sub(enclosure).mul(w),
+            select(g0.x.greaterThan(0.5), this.indoorEnv.mul(nbSkyScale), float(1))
+              .sub(enclosure)
+              .mul(w),
           )
         })
         // Sky patch: the window shape projected onto the room from a virtual sky source up and
