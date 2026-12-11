@@ -15,7 +15,7 @@ import {
 import { PascalWebXRButton } from '@webxr/plugin/pascal-editor'
 import { Hammer, Layers, Package, Palette, Settings } from 'lucide-react'
 import Image from 'next/image'
-import { useRouter, useSearchParams } from 'next/navigation'
+import { useSearchParams } from 'next/navigation'
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react'
 import { PoolSectionBanner } from '@/components/pool-section-banner'
 import { countGraphNodes, isEmptyGraphOverwrite } from '@/lib/empty-graph-guard'
@@ -197,9 +197,14 @@ function SceneEditor({ initialScene, meta: initialMeta }: SceneLoaderProps) {
   const vr = useWebXRFeature()
   useLocalArtifactStore()
   useThumbnailAutosave({ sceneId: meta.id, enabled: true })
-  const router = useRouter()
   const searchParams = useSearchParams()
   const versionRef = useRef(meta.version)
+  // The version of the last graph the live feed applied to the editor. A rename also moves
+  // `versionRef`, but brings no graph, so only this says a newer scene is already showing.
+  const appliedGraphVersionRef = useRef(meta.version)
+  // The name a save sends. A rename moves it with the version, before the next render, so a
+  // save started in between cannot write the old name back at the new version.
+  const nameRef = useRef(meta.name)
   // Node count of the graph the server is known to hold. Guards against the
   // autosave wipe class: a save fired from a not-yet-hydrated (empty) editor
   // store must never overwrite a populated server copy.
@@ -235,6 +240,7 @@ function SceneEditor({ initialScene, meta: initialMeta }: SceneLoaderProps) {
         }
         const next = (await response.json()) as SceneMeta
         versionRef.current = next.version
+        nameRef.current = next.name
         setRenamedTo(next.name)
         setSaveError(null)
       } catch (error) {
@@ -272,6 +278,7 @@ function SceneEditor({ initialScene, meta: initialMeta }: SceneLoaderProps) {
       }
 
       pendingGraphSignaturesRef.current.add(graphJson)
+      const sentVersion = versionRef.current
       try {
         const response = await fetch(`/api/scenes/${meta.id}`, {
           method: 'PUT',
@@ -279,7 +286,7 @@ function SceneEditor({ initialScene, meta: initialMeta }: SceneLoaderProps) {
             'Content-Type': 'application/json',
             'If-Match': String(versionRef.current),
           },
-          body: new Blob(['{"name":', JSON.stringify(meta.name), ',"graph":', graphJson, '}'], {
+          body: new Blob(['{"name":', JSON.stringify(nameRef.current), ',"graph":', graphJson, '}'], {
             type: 'application/json',
           }),
           // `keepalive` lets the request outlive a page unload (the autosave
@@ -300,6 +307,9 @@ function SceneEditor({ initialScene, meta: initialMeta }: SceneLoaderProps) {
             setSaveError('Autosave blocked: the editor tried to save an empty scene')
             return
           }
+          // The write that beat this save (an agent's, another tab's) already reached the editor
+          // over the live connection and replaced its scene: nothing is left to reload.
+          if (appliedGraphVersionRef.current > sentVersion) return
           setConflict(true)
           return
         }
@@ -321,7 +331,7 @@ function SceneEditor({ initialScene, meta: initialMeta }: SceneLoaderProps) {
         pendingGraphSignaturesRef.current.delete(graphJson)
       }
     },
-    [meta.id, meta.name],
+    [meta.id],
   )
 
   useEffect(() => {
@@ -345,6 +355,7 @@ function SceneEditor({ initialScene, meta: initialMeta }: SceneLoaderProps) {
       if (isPendingSceneGraphEcho(payload.graph, pendingGraphSignaturesRef.current)) return
       lastRemoteGraphJsonRef.current = signature
       suppressRemoteSaveUntilRef.current = Date.now() + 2500
+      appliedGraphVersionRef.current = payload.version
       applySceneGraphToEditor(payload.graph)
       setConflict(false)
       setSaveError(null)
@@ -394,7 +405,9 @@ function SceneEditor({ initialScene, meta: initialMeta }: SceneLoaderProps) {
           <div className="mt-3 flex items-center gap-2">
             <button
               className="rounded-lg bg-primary px-3 py-1.5 font-medium text-primary-foreground text-xs hover:bg-primary/90"
-              onClick={() => router.refresh()}
+              // A full load: `router.refresh()` keeps this editor mounted with the version it
+              // loaded, so its next autosave was refused again and the prompt came back.
+              onClick={() => window.location.reload()}
               type="button"
             >
               {i18n._({ id: 'app.sceneLoader.reload', message: 'Reload' })}
