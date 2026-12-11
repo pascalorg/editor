@@ -1,11 +1,8 @@
-import {
-  storedPlacementFrame,
-  TurbineVentNode as TurbineVentNodeSchema,
-  turbineVentSlots,
-} from '@pascal-app/core'
+import { TurbineVentNode as TurbineVentNodeSchema, turbineVentSlots } from '@pascal-app/core'
 import { FAMILY_VERSIONS } from '@pascal-app/core/scene-migrations'
 import type { NodeRenderDefinition } from '../definition-contributions'
 import { turbineVentBatchable } from '../shared/node-batch/batchable'
+import { slopeSeatedFrame } from '../shared/roof-hosted-frames'
 import { buildTurbineVentFloorplan } from './floorplan'
 import { TurbineVentNode } from './schema'
 
@@ -16,7 +13,7 @@ export const turbineVentRenderDefinition: NodeRenderDefinition<typeof TurbineVen
   extensions: { 'pascal:viewer': { family: 'roof-services' } },
   schemaVersion: FAMILY_VERSIONS['turbine-vent'],
   schema: TurbineVentNode,
-  frame: storedPlacementFrame,
+  frame: slopeSeatedFrame,
   category: 'structure',
   surfaceRole: 'roof',
   defaults: () => {
@@ -25,6 +22,15 @@ export const turbineVentRenderDefinition: NodeRenderDefinition<typeof TurbineVen
     return rest
   },
   capabilities: {
+    movable: { axes: ['x', 'z'], gridSnap: true },
+    alignmentFootprint: (node) => {
+      const n = node as TurbineVentNode
+      return {
+        shape: 'box',
+        dimensions: [n.diameter + 2 * n.baseOverhang, n.height, n.diameter + 2 * n.baseOverhang],
+        rotation: [0, n.rotation, 0],
+      }
+    },
     exterior: true,
     slots: turbineVentSlots,
     selectable: { hitVolume: 'bbox' },

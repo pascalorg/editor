@@ -40,6 +40,7 @@ import {
   buildIntentPlanCommitPatch,
   buildIntentTopHandleDescriptor,
   commitIntentTopDrag,
+  createPlacementFamilyGesture,
   FloatingLevelSelector,
   FloorplanAlignmentGuideLayer,
   FloorplanRenderProvider,
@@ -73,7 +74,6 @@ import { act } from 'react'
 import { createRoot, type Root } from 'react-dom/client'
 import { type BatchedMesh, BoxGeometry, Group, Matrix4, Mesh, MeshStandardMaterial } from 'three'
 import { z } from 'zod'
-import { columnFloorplanMoveTarget } from '../column/floorplan-move'
 import { elementHandles } from '../element/target'
 import { builtinPlugin } from '../index'
 import {
@@ -356,14 +356,15 @@ describe('S6A-10 UX on intent primitives', () => {
     // 1. Column 2D move drag snapping onto crossing of Axis A (x=2) and Axis 1 (z=4).
     const startCol = useScene.getState().nodes[f.col.id] as ColumnNode
     useEditor.getState().setMovingNode(startCol)
-    const session = columnFloorplanMoveTarget({
+    const controller = createPlacementFamilyGesture({
       node: startCol,
-      nodes: useScene.getState().nodes,
-      sceneApi: createSceneApi(useScene),
+      definition: nodeRegistry.get('column')!.placement!,
+      moving: true,
     })
+    const session = controller.start()
     // Relative drag: first pointer event anchors the grab at the column origin, second drags to the crossing.
-    session.apply({ planPoint: [0, 0] })
-    session.apply({ planPoint: [2.05, 3.96] })
+    session.preview({ point: [0, 0, 0], parentId: f.level1.id, view: '2d', gridStep: 0.5 })
+    session.preview({ point: [2.05, 0, 3.96], parentId: f.level1.id, view: '2d', gridStep: 0.5 })
 
     // Verify filled binding snap marker vs outline alignment snap marker in 2D SVG.
     expect(useAlignmentGuides.getState().bindingSnap?.kind).toBe('crossing')
@@ -381,7 +382,7 @@ describe('S6A-10 UX on intent primitives', () => {
     expect(filledMarker).not.toBeNull()
     expect(filledMarker?.getAttribute('fill')).not.toBe('none')
 
-    expect(session.canCommit()).toBe(true)
+    expect(controller.proposal()?.valid).toBe(true)
     await act(async () => {
       session.commit()
     })
@@ -460,7 +461,7 @@ describe('S6A-10 UX on intent primitives', () => {
     const wallNode = useScene.getState().nodes[f.wall.id] as WallNode
     const wallHandle = buildIntentTopHandleDescriptor(wallNode, sceneApi)
     expect(wallHandle).not.toBeNull()
-    expect(wallHandle?.kind).toBe('linear-resize')
+    expect(wallHandle?.kind).toBe('extent')
     expect(wallHandle?.axis).toBe('y')
 
     const wallStep = resolveIntentTopDragStep({
@@ -494,7 +495,7 @@ describe('S6A-10 UX on intent primitives', () => {
     // 2. Element top handle snaps to Level 1 top (3.0 m) and writes top (not planBinding).
     const elNode = useScene.getState().nodes[f.element.id] as ElementLike
     const elHandles = elementHandles(elNode, sceneApi, { subId: null })
-    const elTopHandle = elHandles.find((h) => h.kind === 'linear-resize' && h.axis === 'y')
+    const elTopHandle = elHandles.find((h) => h.kind === 'extent' && h.axis === 'y')
     expect(elTopHandle).toBeDefined()
     const elStep = resolveIntentTopDragStep({
       initialNode: elNode,
@@ -868,13 +869,14 @@ describe('S6A-10 UX on intent primitives', () => {
     }))
     expect(isGridSnapActive()).toBe(true)
 
-    const session = columnFloorplanMoveTarget({
+    const controller = createPlacementFamilyGesture({
       node: col2d,
-      nodes: useScene.getState().nodes,
-      sceneApi: createSceneApi(useScene),
+      definition: nodeRegistry.get('column')!.placement!,
+      moving: true,
     })
-    session.apply({ planPoint: [0, 0] })
-    session.apply({ planPoint: [0.25, 0.25] })
+    const session = controller.start()
+    session.preview({ point: [0, 0, 0], parentId: f.level1.id, view: '2d', gridStep: 0.5 })
+    session.preview({ point: [0.25, 0, 0.25], parentId: f.level1.id, view: '2d', gridStep: 0.5 })
     session.commit()
     useEditor.getState().setMovingNode(null)
 
@@ -958,7 +960,7 @@ describe('S6A-10 UX on intent primitives', () => {
     })
     const railHandle = buildIntentTopHandleDescriptor(railing, sceneApi)
     expect(railHandle).not.toBeNull()
-    expect(railHandle?.kind).toBe('linear-resize')
+    expect(railHandle?.kind).toBe('extent')
     expect(railHandle?.axis).toBe('y')
     expect(railHandle?.currentValue(railing)).toBeCloseTo(1.0, 5)
     const railMin =
@@ -1098,7 +1100,7 @@ describe('S6A-10 UX on intent primitives', () => {
     const sceneApi = createSceneApi(useScene)
     const pillarHandle = buildIntentTopHandleDescriptor(pillar as AnyNode, sceneApi)
     expect(pillarHandle).not.toBeNull()
-    expect(pillarHandle?.kind).toBe('linear-resize')
+    expect(pillarHandle?.kind).toBe('extent')
     expect(pillarHandle?.axis).toBe('y')
     expect(pillarHandle?.currentValue(pillar as AnyNode)).toBeCloseTo(2, 5)
     expect(

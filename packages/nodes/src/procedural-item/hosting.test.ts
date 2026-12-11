@@ -4,7 +4,6 @@ import {
   type AnyNodeId,
   canAttach,
   createSceneApi,
-  type FloorplanMoveTargetSession,
   getFloorPlacedElevation,
   ItemNode,
   LevelNode,
@@ -20,9 +19,9 @@ import {
   queryProceduralItem,
   shelfRecipe,
 } from '@pascal-app/core/procedural-items'
-import { itemFloorplanMoveTarget } from '../item/floorplan-move'
+import { createPlacementFamilyGesture } from '@pascal-app/editor'
+import { itemDefinition } from '../item/definition'
 import { proceduralItemDefinition } from './definition'
-import { proceduralFloorplanMoveTarget } from './move-session'
 
 const host = ItemNode.parse({
   id: 'item_procedural-host',
@@ -109,29 +108,29 @@ test('floorplan geometry composes a translated and rotated item parent', () => {
   })
 })
 
-test('hosted procedural floorplan moves use the same parent-composed grab point and detach behavior as items', () => {
-  const sceneApi = createSceneApi(useScene)
-  const procedural = proceduralFloorplanMoveTarget({ node, nodes, sceneApi })!
+test('procedural and catalog moves detach through the same surface family', () => {
   const facade = {
     ...node,
+    type: 'item',
     asset: { dimensions: evaluateRecipe(node.recipe, node.parameters).dimensions },
     scale: [1, 1, 1],
   } as unknown as ItemNode
-  const catalog = itemFloorplanMoveTarget({ node: facade, nodes, sceneApi })!
-  const apply = (session: FloorplanMoveTargetSession, point: [number, number]) =>
-    session.apply({
-      planPoint: point,
-      modifiers: { altKey: false, shiftKey: false, ctrlKey: false, metaKey: false },
-    } as Parameters<FloorplanMoveTargetSession['apply']>[0])
-  apply(procedural, [4, 4])
-  apply(procedural, [6, 7])
-  const proceduralPatch = useLiveNodeOverrides.getState().overrides.get(node.id)
-  useLiveNodeOverrides.getState().clear(node.id)
-  apply(catalog, [4, 4])
-  apply(catalog, [6, 7])
-  expect(useLiveNodeOverrides.getState().overrides.get(node.id)).toEqual(proceduralPatch)
-  expect(proceduralPatch).toMatchObject({
-    parentId: level.id,
-    position: [6, 0, 7],
+  const targets = [
+    [node, proceduralItemDefinition.placement!],
+    [facade, itemDefinition.placement!],
+  ] as const
+  const positions = targets.map(([source, definition]) => {
+    const controller = createPlacementFamilyGesture({
+      node: source as AnyNode,
+      definition,
+      moving: true,
+    })
+    const gesture = controller.start()
+    gesture.preview({ point: [6, 0, 7], parentId: level.id, gridStep: 0, view: '3d' })
+    const next = controller.proposal()!.node
+    expect(next.parentId).toBe(level.id)
+    gesture.cancel()
+    return 'position' in next ? next.position : null
   })
+  expect(positions[0]).toEqual(positions[1])
 })

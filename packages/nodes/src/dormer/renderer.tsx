@@ -7,6 +7,7 @@ import {
   type DormerWallFace,
   getDormerWallFaceFrame,
   type RoofSegmentNode,
+  useLiveNode,
   useLiveNodeOverrides,
   useRegistry,
   useScene,
@@ -37,10 +38,7 @@ const DormerRenderer = ({ node: storeNode }: { node: DormerNode }) => {
 
   const liveOverrides = useLiveNodeOverrides((state) => state.get(storeNode.id as AnyNodeId))
   const isLiveDrag = !!liveOverrides && Object.keys(liveOverrides).length > 0
-  const node = useMemo(
-    () => (liveOverrides ? ({ ...storeNode, ...liveOverrides } as DormerNode) : storeNode),
-    [storeNode, liveOverrides],
-  )
+  const node = useLiveNode(storeNode)
 
   const childNodes = useScene(
     useShallow((state) =>
@@ -75,20 +73,7 @@ const DormerRenderer = ({ node: storeNode }: { node: DormerNode }) => {
       ? (state.nodes[node.roofSegmentId as AnyNodeId] as RoofSegmentNode | undefined)
       : undefined,
   )
-  const segmentOverrides = useLiveNodeOverrides((s) =>
-    node.roofSegmentId
-      ? (s.get(node.roofSegmentId as AnyNodeId) as Partial<RoofSegmentNode> | undefined)
-      : undefined,
-  )
-  const segment = useMemo<RoofSegmentNode | undefined>(
-    () =>
-      segmentStore
-        ? segmentOverrides
-          ? ({ ...segmentStore, ...segmentOverrides } as RoofSegmentNode)
-          : segmentStore
-        : undefined,
-    [segmentStore, segmentOverrides],
-  )
+  const segment: RoofSegmentNode | undefined = useLiveNode(segmentStore)
 
   const shading = useViewer((s) => s.shading)
   const textures = useViewer((s) => s.textures)

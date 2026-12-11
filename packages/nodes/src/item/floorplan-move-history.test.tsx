@@ -28,7 +28,14 @@ import {
   ZoneNode,
 } from '@pascal-app/core'
 import { ProceduralItemNode } from '@pascal-app/core/procedural-items'
-import { useEditor } from '@pascal-app/editor'
+import {
+  DrawingFamilyMoveTool,
+  getMovingNode,
+  PlacementFamilyTool,
+  useEditor,
+  useKeyboard,
+  useMovingNode,
+} from '@pascal-app/editor'
 import { useViewer } from '@pascal-app/viewer'
 import { act, create } from '@react-three/test-renderer'
 import { renderToString } from 'react-dom/server'
@@ -38,8 +45,8 @@ import {
   type DraftNodeHandle,
   useDraftNode,
 } from '../../../editor/src/components/tools/item/use-draft-node'
-import { MoveRegistryNodeTool } from '../../../editor/src/components/tools/registry/move-registry-node-tool'
 import { updateSurfaceNode } from '../../../editor/src/lib/surface-attachment'
+import { stubModels } from '../__tests__/harness'
 import { ceilingDefinition } from '../ceiling/definition'
 import { shelfDefinition } from '../shelf/definition'
 import { slabDefinition } from '../slab/definition'
@@ -80,7 +87,9 @@ function nodesOfType(type: AnyNode['type']) {
   return Object.values(useScene.getState().nodes).filter((node) => node.type === type)
 }
 
+let models: ReturnType<typeof stubModels>
 beforeEach(() => {
+  models = stubModels(() => () => item.asset.dimensions as [number, number, number])
   savedWindow = Object.getOwnPropertyDescriptor(globalThis, 'window')
   savedDocument = Object.getOwnPropertyDescriptor(globalThis, 'document')
   savedRaf = globalThis.requestAnimationFrame
@@ -103,7 +112,8 @@ beforeEach(() => {
     querySelector: () => null,
   }
   globalThis.document = {
-    querySelector: (selector: string) => (selector === '[data-floorplan-scene]' ? scene : null),
+    querySelector: (selector: string) =>
+      selector.endsWith('[data-floorplan-scene]') ? scene : null,
     body: { style: { cursor: '' } },
   } as unknown as Document
   if (!nodeRegistry.get('item')) registerNode(itemDefinition)
@@ -123,7 +133,13 @@ beforeEach(() => {
     create: [...walls, item].map((node) => ({ node, parentId: LEVEL_ID })),
   })
   clearSceneHistory()
-  useEditor.setState({ mode: 'build', movingNodeOrigin: null, gridSnapStep: 0.5 } as never)
+  useEditor.setState({
+    mode: 'build',
+    workspaceMode: 'edit',
+    viewLayouts: { edit: { split: false, panes: ['2d', '3d'], ratio: 0.5, focus: 0 } },
+    movingNodeOrigin: null,
+    gridSnapStep: 0.5,
+  } as never)
   useViewer.setState({
     selection: { buildingId: null, levelId: LEVEL_ID, zoneId: null, selectedIds: [] },
   } as never)
@@ -151,6 +167,7 @@ afterEach(async () => {
   }
   globalThis.requestAnimationFrame = savedRaf
   globalThis.cancelAnimationFrame = savedCancelRaf
+  models.mockRestore()
 })
 
 async function pointer(type: 'pointermove' | 'pointerup', x: number, z: number) {
@@ -177,6 +194,7 @@ async function mountStagedMove(
   const schema = ItemNode.extend({ id: objectId(kind), type: nodeType(kind) })
   registerNode({
     ...itemDefinition,
+    placement: undefined,
     kind,
     schema,
     floorplanMoveTarget: ({ node }: { node: AnyNode }) => session(node.id),
@@ -362,6 +380,49 @@ describe('registered staged move history', () => {
     })
   })
 
+  test('a committed fresh placement is not cancelled when the overlay unmounts', async () => {
+    let cancelled = 0
+    const kind = 'test:staged-fresh-commit'
+    const schema = ItemNode.extend({ id: objectId(kind), type: nodeType(kind) })
+    registerNode({
+      ...itemDefinition,
+      placement: undefined,
+      kind,
+      schema,
+      floorplanMoveTarget: ({ node }: { node: AnyNode }) => ({
+        affectedIds: [node.id as AnyNodeId],
+        apply: ({ planPoint: [x, z] }: { planPoint: [number, number] }) =>
+          useScene.getState().updateNode(node.id as AnyNodeId, { position: [x, 0, z] } as never),
+        canCommit: () => true,
+        cancel: () => cancelled++,
+      }),
+    } as never)
+    const node = schema.parse({
+      ...item,
+      id: `${kind}_root`,
+      type: kind,
+      metadata: { isNew: true },
+    }) as AnyNode
+    useScene.getState().createNode(node, LEVEL_ID)
+    clearSceneHistory()
+    useEditor.getState().setMovingNode(useScene.getState().nodes[node.id]!)
+    await act(async () => {
+      renderer = await create(<FloorplanRegistryMoveOverlay />)
+    })
+    await pointer('pointermove', 1.5, 1.5)
+    await pointer('pointermove', 3, 3)
+    await pointer('pointerup', 3, 3)
+    await new Promise((resolve) => setTimeout(resolve, 0))
+    const placed = renderer
+    renderer = null
+    await act(async () => placed!.unmount())
+    expect(cancelled).toBe(0)
+    // The commit mints the placement's final id.
+    const committed = Object.values(useScene.getState().nodes).filter((n) => n.type === kind)
+    expect(committed).toHaveLength(1)
+    expect(committed[0]).toMatchObject({ position: [3, 0, 3], visible: true })
+  })
+
   test('drop preserves a held field absent from the original node through undo and redo', async () => {
     const slab = nodesOfType('slab')[0]!
     const id = await mountStagedMove('added-field', (id) => ({
@@ -426,8 +487,18 @@ describe('registered staged move history', () => {
   })
 })
 
+function ActivePlanMove() {
+  useKeyboard({})
+  const moving = useMovingNode()
+  return moving && nodeRegistry.get(moving.type)?.placement ? (
+    <PlacementFamilyTool />
+  ) : (
+    <FloorplanRegistryMoveOverlay />
+  )
+}
+
 describe('2D item move history', () => {
-  test('a 2D tick preserves the co-mounted registry mover raw pause until cancellation', async () => {
+  test('a 2D family preview leaves unrelated edits undoable through cancellation', async () => {
     if (!nodeRegistry.get('shelf')) registerNode(shelfDefinition)
     const shelf = ShelfNode.parse({ parentId: LEVEL_ID, position: [6, 0, 6] })
     useScene.getState().createNode(shelf, LEVEL_ID)
@@ -436,12 +507,11 @@ describe('2D item move history', () => {
     await act(async () => {
       renderer = await create(
         <>
-          <FloorplanRegistryMoveOverlay />
-          <MoveRegistryNodeTool node={shelf} />
+          <ActivePlanMove />
         </>,
       )
     })
-    expect(useScene.temporal.getState().isTracking).toBe(false)
+    expect(useScene.temporal.getState().isTracking).toBe(true)
     await pointer('pointermove', 6, 6)
     await pointer('pointermove', 8, 8)
     const trackingAfterTick = useScene.temporal.getState().isTracking
@@ -454,9 +524,9 @@ describe('2D item move history', () => {
     renderer = null
     expect(useScene.temporal.getState().isTracking).toBe(true)
     expect((useScene.getState().nodes[shelf.id] as ShelfNode).position).toEqual(shelf.position)
-    expect(stepsDuringCarry).toBe(0)
-    expect(trackingAfterTick).toBe(false)
-    expect(useScene.temporal.getState().pastStates).toHaveLength(0)
+    expect(stepsDuringCarry).toBe(1)
+    expect(trackingAfterTick).toBe(true)
+    expect(useScene.temporal.getState().pastStates).toHaveLength(1)
   })
 
   test('a refused fresh drop retains both the mover and its history draft', async () => {
@@ -464,7 +534,7 @@ describe('2D item move history', () => {
     clearSceneHistory()
     useEditor.getState().setMovingNode(useScene.getState().nodes[ITEM_ID]!)
     await act(async () => {
-      renderer = await create(<FloorplanRegistryMoveOverlay />)
+      renderer = await create(<ActivePlanMove />)
     })
     await pointer('pointermove', 1.5, 1.5)
     await pointer('pointermove', 3, 3)
@@ -473,7 +543,7 @@ describe('2D item move history', () => {
     expect(useEditor.getState().movingNodeOrigin).toBeNull()
     useScene.setState({ readOnly: false })
     const state = useScene.getState()
-    expect(() =>
+    expect(
       applySceneSnapshot(
         {
           nodes: state.nodes,
@@ -484,11 +554,12 @@ describe('2D item move history', () => {
         },
         { origin: 'host' },
       ),
-    ).toThrow()
+    ).toBe(false)
+    expect(useScene.getState().nodes[ITEM_ID]?.metadata?.isNew).toBe(true)
     await pointer('pointerup', 3, 3)
     await new Promise((resolve) => setTimeout(resolve, 0))
     expect(useScene.temporal.getState().pastStates).toHaveLength(1)
-    expect(useEditor.getState().movingNodeOrigin).toBe('2d')
+    expect(getMovingNode()).toBeNull()
   })
 
   test.each([
@@ -517,7 +588,13 @@ describe('2D item move history', () => {
       const listeners = spyOn(window, 'addEventListener')
       useEditor.getState().setMovingNode(node)
       await act(async () => {
-        renderer = await create(<FloorplanRegistryMoveOverlay />)
+        renderer = await create(
+          definition.placement?.family === 'draw-area' ? (
+            <DrawingFamilyMoveTool headless />
+          ) : (
+            <ActivePlanMove />
+          ),
+        )
       })
       const release = listeners.mock.calls.filter(([type]) => type === 'pointerup').at(-1)![1] as (
         event: PointerEvent,
@@ -528,6 +605,12 @@ describe('2D item move history', () => {
 
       const updateNodes = useScene.getState().updateNodes
       const fault = new Error('Commit write rejected before publication')
+      const documentFault =
+        definition.placement?.family === 'draw-area'
+          ? spyOn(useScene.document, 'transact').mockImplementation(() => {
+              throw fault
+            })
+          : null
       useScene.setState({
         updateNodes: (updates) => {
           if (useScene.temporal.getState().isTracking && updates.some(({ id }) => id === node.id)) {
@@ -547,6 +630,7 @@ describe('2D item move history', () => {
           }
         })
       } finally {
+        documentFault?.mockRestore()
         useScene.setState({ updateNodes })
       }
       expect(caught).toBe(fault)
@@ -605,7 +689,13 @@ describe('2D item move history', () => {
       clearSceneHistory()
       useEditor.getState().setMovingNode(node)
       await act(async () => {
-        renderer = await create(<FloorplanRegistryMoveOverlay />)
+        renderer = await create(
+          definition.placement?.family === 'draw-area' ? (
+            <DrawingFamilyMoveTool headless />
+          ) : (
+            <ActivePlanMove />
+          ),
+        )
       })
       await pointer('pointermove', 7, 7)
       await pointer('pointermove', 9, 9)
@@ -631,7 +721,7 @@ describe('2D item move history', () => {
     expect(nodesOfType('zone')).toHaveLength(1)
     useEditor.getState().setMovingNode(useScene.getState().nodes[ITEM_ID]!)
     await act(async () => {
-      renderer = await create(<FloorplanRegistryMoveOverlay />)
+      renderer = await create(<ActivePlanMove />)
     })
     await pointer('pointermove', 1.5, 1.5)
     await pointer('pointermove', 3, 3)
@@ -665,7 +755,7 @@ describe('2D item move history', () => {
     for (const outcome of ['drop', 'Escape'] as const) {
       useEditor.getState().setMovingNode(useScene.getState().nodes[ITEM_ID]!)
       await act(async () => {
-        renderer = await create(<FloorplanRegistryMoveOverlay />)
+        renderer = await create(<ActivePlanMove />)
       })
       await pointer('pointermove', 1.5, 1.5)
       await pointer('pointermove', 3, 3)
@@ -699,7 +789,7 @@ describe('2D item move history', () => {
     draft!.adopt(useScene.getState().nodes[ITEM_ID] as ItemNode)
     useEditor.getState().setMovingNode(useScene.getState().nodes[ITEM_ID]!)
     await act(async () => {
-      renderer = await create(<FloorplanRegistryMoveOverlay />)
+      renderer = await create(<ActivePlanMove />)
     })
     await pointer('pointermove', 1.5, 1.5)
     await pointer('pointermove', 3, 3)
@@ -724,6 +814,7 @@ describe('2D item move history', () => {
     const undone = useScene.getState().nodes[ITEM_ID] as ItemNode
     expect(undone.position).toEqual([1, 0, 1])
     expect((undone.metadata as Record<string, unknown>).tag).toBe('x')
-    expect((undone.metadata as Record<string, unknown>).isTransient).toBeUndefined()
+    // Undo restores the authored metadata as it stood before the family drop.
+    expect((undone.metadata as Record<string, unknown>).isTransient).toBe(true)
   })
 })

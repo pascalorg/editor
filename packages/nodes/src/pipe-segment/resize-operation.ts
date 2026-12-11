@@ -1,10 +1,17 @@
-import { type AnyNode, nodeRegistry, PipeFittingNode, PipeSegmentNode } from '@pascal-app/core'
+import {
+  type AnyNode,
+  nodeRegistry,
+  PipeFittingNode,
+  PipeSegmentNode,
+  withPortTopologyLinks,
+} from '@pascal-app/core'
 import type { AgentOperation, SceneChanges } from '@pascal-app/core/agent-operations'
 import { refuse } from '@pascal-app/core/agent-tools'
 import { queryNodes } from '@pascal-app/core/runtime'
 import type { ScenePort } from '@pascal-app/editor/distribution'
 import { Euler, Quaternion, Vector3 } from 'three'
 import { pipeFittingLegLength } from '../pipe-fitting/ports'
+import { linkedScenePorts } from '../shared/linked-port'
 import { pipeGradesMatch } from './slope'
 
 type Point = [number, number, number]
@@ -28,12 +35,7 @@ export const resizePipe: AgentOperation<PipeResizeInput> = (nodes, input) => {
     return refuse('pipe_size_invalid', 'Enter a pipe diameter between 1.25 and 8 inches.')
   const ports = queryNodes(nodes, { parentId: root.parentId }).flatMap(portsOf)
   const mates = (port: ScenePort) =>
-    ports.filter(
-      (other) =>
-        other.nodeId !== port.nodeId &&
-        other.system === port.system &&
-        vector(other.position).distanceTo(vector(port.position)) < 0.005,
-    )
+    nodes[port.nodeId] ? linkedScenePorts(nodes[port.nodeId]!, port.id, nodes) : []
   const mateOf = (port: ScenePort) => {
     const found = mates(port)
     if (found.length > 1)
@@ -164,6 +166,9 @@ export const resizePipe: AgentOperation<PipeResizeInput> = (nodes, input) => {
       fittings: queue.filter((n) => n.type === 'pipe-fitting').length,
       reducers: create.length,
     },
-    changes: { create, update: [...changed].map(([id, node]) => ({ id, data: node })) },
+    changes: withPortTopologyLinks(nodes, {
+      create,
+      update: [...changed].map(([id, node]) => ({ id, data: node })),
+    }),
   }
 }

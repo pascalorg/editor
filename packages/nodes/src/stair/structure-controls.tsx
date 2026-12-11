@@ -16,9 +16,10 @@ import {
   usePascalI18n,
   useScene,
 } from '@pascal-app/core'
-import { MetricControl, SelectControl } from '@pascal-app/editor'
+import { SelectControl, SliderControl } from '@pascal-app/editor'
 import { useViewer } from '@pascal-app/viewer'
 import { useShallow } from 'zustand/react/shallow'
+import { useNodesFieldPreview } from '../shared/live-preview'
 
 const IN = 0.0254
 /** The concrete a poured flight is painted when it carries no paint of its own. */
@@ -139,6 +140,7 @@ export function StairStructureControls({
   onUpdate: (patch: Partial<StairNode>) => void
 }) {
   const i18n = usePascalI18n()
+  const { preview, clear } = useNodesFieldPreview()
   const unit = useViewer((state) => state.unit)
   const metricNotation = useViewer((state) => state.metricNotation)
   const resolved = resolveStairStructure(node)
@@ -365,12 +367,25 @@ export function StairStructureControls({
               ) : null}
             </>
           ) : null}
-          <MetricControl
+          <SliderControl
             label={i18n._({ id: 'node.stair.structureControls.nosing', message: 'Nosing' })}
             min={0}
             max={0.1}
             value={resolved.nosing}
-            onChange={(nosing) => update({ nosing })}
+            onCancel={clear}
+            onChange={(nosing) =>
+              preview([
+                {
+                  id: node.id,
+                  data: { structure: StairStructure.parse({ ...structure, nosing }) },
+                },
+              ])
+            }
+            onCommit={(nosing) => {
+              clear()
+              update({ nosing })
+            }}
+            restoreOnCommit={false}
             unit="m"
             step={0.005}
             precision={3}

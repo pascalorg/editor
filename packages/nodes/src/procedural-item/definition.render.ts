@@ -3,6 +3,7 @@ import {
   type FloorplanGeometry,
   getEffectiveNode,
   proceduralItemSlots,
+  proceduralItemSurfacePose,
 } from '@pascal-app/core'
 import {
   evaluateRecipe,
@@ -28,6 +29,8 @@ export const proceduralItemRenderDefinition: NodeRenderDefinition<typeof Procedu
   schemaVersion: FAMILY_VERSIONS['procedural-item'],
   schema: ProceduralItemNode,
   frame: itemFrame,
+
+  surfacePose: proceduralItemSurfacePose,
   category: 'furnish',
   surfaceRole: 'furnishing',
   defaults: () => ({

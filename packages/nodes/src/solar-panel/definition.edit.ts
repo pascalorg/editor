@@ -1,5 +1,9 @@
-import type { HandleDescriptor, SolarPanelNode as SolarPanelNodeType } from '@pascal-app/core'
+import type {
+  CanonicalHandleDescriptor as HandleDescriptor,
+  SolarPanelNode as SolarPanelNodeType,
+} from '@pascal-app/core'
 import type { NodeEditContribution } from '../definition-contributions'
+import { roofBindingFields } from '../shared/roof-binding-fields'
 import { solarPanelParametrics } from './parametrics'
 import type { SolarPanelNode } from './schema'
 
@@ -9,8 +13,6 @@ import type { SolarPanelNode } from './schema'
 // the skylight's visual cadence; rotate gizmo gets a matching offset +
 // a small +X bump so it sits beside (not on) the +X corner.
 const SIDE_HANDLE_OFFSET = 0.35
-
-const ROTATE_CORNER_OFFSET = 0.35
 
 const ROTATE_CORNER_X_OFFSET = 0.2
 
@@ -51,7 +53,7 @@ function totalArrayHeight(n: SolarPanelNodeType): number {
 function solarPanelWidthHandle(side: 'left' | 'right'): HandleDescriptor<SolarPanelNodeType> {
   const sign = side === 'right' ? 1 : -1
   return {
-    kind: 'linear-resize',
+    kind: 'extent',
     axis: 'x',
     anchor: side === 'right' ? 'min' : 'max',
     min: MIN_PANEL_DIM,
@@ -90,7 +92,7 @@ function solarPanelWidthHandle(side: 'left' | 'right'): HandleDescriptor<SolarPa
 function solarPanelHeightHandle(side: 'top' | 'bottom'): HandleDescriptor<SolarPanelNodeType> {
   const sign = side === 'top' ? 1 : -1
   return {
-    kind: 'linear-resize',
+    kind: 'extent',
     axis: 'z',
     anchor: side === 'top' ? 'min' : 'max',
     min: MIN_PANEL_DIM,
@@ -127,33 +129,6 @@ function solarPanelHeightHandle(side: 'top' | 'bottom'): HandleDescriptor<SolarP
 // Rotate gizmo at the +X+Z corner of the total array footprint, lifted
 // slightly off the surface so it doesn't sink into the frame. Negate
 // the cursor delta to match three.js Y-rotation handedness.
-function solarPanelRotateHandle(): HandleDescriptor<SolarPanelNodeType> {
-  return {
-    kind: 'arc-resize',
-    axis: 'angular',
-    shape: 'rotate',
-    apply: (initial, delta) => ({ rotation: (initial.rotation ?? 0) - delta }),
-    placement: {
-      position: (n) => {
-        const halfX = totalArrayWidth(n) / 2
-        const halfZ = totalArrayHeight(n) / 2
-        return [
-          halfX + ROTATE_CORNER_X_OFFSET,
-          ROTATE_CORNER_Y_OFFSET,
-          halfZ + ROTATE_CORNER_OFFSET,
-        ]
-      },
-      rotationY: () => -Math.PI / 4,
-    },
-    decoration: {
-      kind: 'ring',
-      radius: (n) =>
-        Math.hypot(totalArrayWidth(n) / 2, totalArrayHeight(n) / 2) + ROTATE_RING_OFFSET,
-      y: () => 0,
-    },
-    portal: 'grandparent',
-  }
-}
 
 // Frame-depth arrow — vertical chevron above the array, centred on the
 // panel surface. Drag up to grow `frameDepth` (how far the frame sticks
@@ -163,7 +138,7 @@ function solarPanelRotateHandle(): HandleDescriptor<SolarPanelNodeType> {
 // longer match a saved preset.
 function solarPanelFrameDepthHandle(): HandleDescriptor<SolarPanelNodeType> {
   return {
-    kind: 'linear-resize',
+    kind: 'extent',
     axis: 'y',
     anchor: 'min',
     min: MIN_FRAME_DEPTH,
@@ -186,7 +161,7 @@ function solarPanelFrameDepthHandle(): HandleDescriptor<SolarPanelNodeType> {
 // since the frame dimensions no longer match a saved preset.
 function solarPanelFrameThicknessHandle(): HandleDescriptor<SolarPanelNodeType> {
   return {
-    kind: 'linear-resize',
+    kind: 'extent',
     axis: 'z',
     anchor: 'min',
     min: MIN_FRAME_THICKNESS,
@@ -213,21 +188,18 @@ const solarPanelHandles: HandleDescriptor<SolarPanelNodeType>[] = [
   solarPanelHeightHandle('top'),
   solarPanelHeightHandle('bottom'),
   solarPanelFrameDepthHandle(),
-  solarPanelRotateHandle(),
   solarPanelFrameThicknessHandle(),
 ]
 
 export const solarPanelEditContribution: NodeEditContribution<typeof SolarPanelNode> = {
   snapProfile: 'item',
+  placement: {
+    placedFields: roofBindingFields,
+    family: 'place-on-surface',
+    options: { surfaces: ['roof'], pose: 'normal', parent: 'host' },
+  },
+
   parametrics: solarPanelParametrics,
   handles: solarPanelHandles,
   preview: () => import('./preview'),
-  tool: () => import('./tool'),
-  affordanceTools: {
-    move: () => import('./move-tool'),
-  },
-  toolHints: [
-    { key: 'Left click', label: 'Place solar panel array on roof' },
-    { key: 'Esc', label: 'Cancel' },
-  ],
 }

@@ -1,6 +1,8 @@
 import dedent from 'dedent'
 import { z } from 'zod'
 import { BaseNode, nodeType, objectId } from '../base'
+import { SurfaceBinding } from '../intent'
+import { PortLinks } from '../port-link'
 
 /**
  * HVAC equipment — the boxes duct systems start and end at: furnace,
@@ -17,7 +19,10 @@ import { BaseNode, nodeType, objectId } from '../base'
  * `rotation` is yaw radians (the editor's default R-rotate applies).
  */
 export const HvacEquipmentNode = BaseNode.extend({
+  links: PortLinks,
   id: objectId('hvac-equipment'),
+  surfaceBinding: SurfaceBinding.optional(),
+  surfaceRotation: z.number().finite().optional(),
   type: nodeType('hvac-equipment'),
   // Level-local meters, y at the unit's base.
   position: z.tuple([z.number(), z.number(), z.number()]).default([0, 0, 0]),

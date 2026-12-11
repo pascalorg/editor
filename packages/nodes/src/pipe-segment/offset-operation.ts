@@ -1,4 +1,10 @@
-import { type AnyNode, type AnyNodeId, nodeRegistry, PipeSegmentNode } from '@pascal-app/core'
+import {
+  type AnyNode,
+  type AnyNodeId,
+  nodeRegistry,
+  PipeSegmentNode,
+  withPortTopologyLinks,
+} from '@pascal-app/core'
 import type { AgentOperation, SceneChanges } from '@pascal-app/core/agent-operations'
 import { refuse } from '@pascal-app/core/agent-tools'
 import { queryNodes } from '@pascal-app/core/runtime'
@@ -92,6 +98,7 @@ export const offsetPipe: AgentOperation<PipeOffsetInput> = (nodes, input) => {
   const newRuns = paths.slice(1).map((path) =>
     PipeSegmentNode.parse({
       ...defaults,
+      links: [],
       metadata: {},
       path,
       wallAttachment: undefined,
@@ -120,7 +127,7 @@ export const offsetPipe: AgentOperation<PipeOffsetInput> = (nodes, input) => {
   const uphill =
     grade === 0 || paths.some((path) => (path[1]![1] - path[0]![1]) * Math.sign(grade) > 1e-6)
   return {
-    changes,
+    changes: withPortTopologyLinks(nodes, changes),
     result: {
       message: 'Four-bend offset; boundary connections and parallel-run grades preserved.',
       paths,

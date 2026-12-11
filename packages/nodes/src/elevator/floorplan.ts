@@ -299,67 +299,6 @@ export function buildElevatorFloorplan(
     }
   }
 
-  // Selection chrome — orange move-handle dot at the centre, four
-  // perpendicular side resize-arrows ringing the outer shaft, and a
-  // rotate-arrow at the front-right corner. Side arrows drive `width`
-  // (X-axis) and `depth` (Z-axis) through `elevatorResizeAffordance`
-  // with `anchor: 'center'` — sister of the 3D `linear-resize` handles
-  // in `definition.ts`. Body move is reached via the centroid dot or
-  // the floating action menu's Move button.
-  if (isSelected) {
-    children.push({
-      kind: 'move-handle',
-      point: [display.position[0], display.position[2]],
-    })
-
-    const sideArrowOffset = 0.12
-    const rotateCornerOffset = 0.22
-    const cx = display.position[0]
-    const cz = display.position[2]
-    const sides: Array<{
-      local: [number, number]
-      localAngle: number
-      axis: 'x' | 'z'
-      side: 1 | -1
-    }> = [
-      { local: [outerHalfW + sideArrowOffset, 0], localAngle: 0, axis: 'x', side: 1 },
-      { local: [-(outerHalfW + sideArrowOffset), 0], localAngle: Math.PI, axis: 'x', side: -1 },
-      { local: [0, outerHalfD + sideArrowOffset], localAngle: Math.PI / 2, axis: 'z', side: 1 },
-      {
-        local: [0, -(outerHalfD + sideArrowOffset)],
-        localAngle: -Math.PI / 2,
-        axis: 'z',
-        side: -1,
-      },
-    ]
-    for (const side of sides) {
-      const [ox, oz] = rotate(side.local[0], side.local[1])
-      const [tx, tz] = rotate(Math.cos(side.localAngle), Math.sin(side.localAngle))
-      children.push({
-        kind: 'move-arrow',
-        point: [cx + ox, cz + oz],
-        angle: Math.atan2(tz, tx),
-        affordance: 'elevator-resize',
-        payload: { axis: side.axis, side: side.side },
-      })
-    }
-
-    // Rotate-arrow at the +X / +Z corner. `localAngle = π/4` puts the
-    // curved arrow's bow at the diagonal corner so it reads as a
-    // rotation gizmo around the elevator centre.
-    const cornerLocalX = outerHalfW + rotateCornerOffset
-    const cornerLocalZ = outerHalfD + rotateCornerOffset
-    const [cornerX, cornerZ] = rotate(cornerLocalX, cornerLocalZ)
-    const [radialX, radialZ] = rotate(1, 1)
-    children.push({
-      kind: 'rotate-arrow',
-      point: [cx + cornerX, cz + cornerZ],
-      angle: Math.atan2(radialZ, radialX),
-      affordance: 'elevator-rotate',
-      pivot: [cx, cz],
-    })
-  }
-
   return { kind: 'group', children }
 }
 

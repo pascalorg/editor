@@ -241,11 +241,15 @@ The registry lets a kind opt in to generic behaviour; it never forces it. Where
 a generic path would over-generalise, the kind **omits** the capability or
 **supplies its own** module, and its `definition.ts` says why:
 
+- `def.placement` — declare a placement family (see [tools](tools.md#five-tool-families))
+  and the kind needs no `tool`, floor-plan tool or mover: the family places and
+  moves it in both views. A bespoke tool is the exception for kinds no family
+  expresses, and the uniformity gate counts them.
 - `capabilities.movable` — omit it when the move is bespoke (an endpoint drag
   with a linked-corner cascade, a polygon vertex edit) and supply
-  `def.affordanceTools.move`. `MoveTool` routes to the generic
-  `MoveRegistryNodeTool` only when `movable` is set, never merely because the
-  kind is registered.
+  `def.affordanceTools.move`. For a kind without `def.placement`, `MoveTool`
+  routes to the generic `MoveRegistryNodeTool` only when `movable` is set,
+  never merely because the kind is registered.
 - `def.renderer` — set it for JSX-only features (GLB via `useGLTF`, `<Html>`,
   TSL materials, React-mounted hosted children) and skip `def.geometry`.
 - `def.system` — set it for per-frame imperative work beyond a geometry
@@ -542,7 +546,7 @@ How today's cut sources map onto it (their consumers switch in DT-03b and RL-02)
 
 | Source today | Where it is consumed | Intent |
 |---|---|---|
-| Door and window on a wall | `collectCutoutBrushes` → `createOpeningCutoutBrush` (`viewer/systems/wall/wall-system.tsx`), outline from `buildOpeningCutoutShape` | wall, `front` or `back`; the rectangle, arch or rounded outline; `through` (the 2 × thickness brush) |
+| Door and window on a wall | `collectCutoutBrushes` → `createOpeningCutoutBrush` (`packages/viewer/src/systems/wall/wall-system.tsx`), outline from `buildOpeningCutoutShape` | wall, `front` or `back`; the rectangle, arch or rounded outline; `through` (the 2 × thickness brush) |
 | Item with a `cutout` mesh on a wall | same loop: the mesh's wall-local bounding rectangle | wall, the item's side; that rectangle; `through` today, a numeric depth for recessed cabinets and niches |
 | `roofAccessory.buildCut` (skylight, dormer) | `roof-system.tsx` subtracts the segment-local geometry from the shin, deck and wall brushes | roof segment, `facet:<id>:covering`; the framed opening in slope metres; `through`, applied per segment |
 | Door or window on a roof-segment wall face (`buildRoofWallOpeningCut`, `cutScope: 'wall'`) | same, wall brush only | roof segment, `face:<wall face>`; the opening outline; `through` |
@@ -622,44 +626,51 @@ Presets (`ROOF_BUILD_UP_PRESETS`, `CEILING_BUILD_UP_PRESETS`) carry their `prese
 
 ### `keyboardActions`
 
-Registry-driven R / T key handlers. A kind that wants to override the R (`rotate clockwise`) or T (`rotate counter-clockwise`) keystroke sets this field on its `NodeDefinition` instead of extending the hand-written `if/else` chain in `use-keyboard.ts`.
+Registry-driven R / T / E key handlers. A kind that wants its own meaning for R (`rotate clockwise`), T (`rotate counter-clockwise`) or E (operate) sets this field on its `NodeDefinition`; the editor resolves the keys through `resolveRotationKey` (`lib/node-rotation.ts`) for the selection, the armed placement and the gizmo alike, never through a per-kind branch in `use-keyboard.ts`.
 
 ```ts
 type KeyboardActions = {
   r?: KeyboardAction  // R / Shift+R primary action
   t?: KeyboardAction  // T / Shift+T secondary action
+  e?: KeyboardAction  // E: operate the node (doors, drawers, appliances)
+  axisCycling?: boolean // R/T turn about a user-cyclable axis (fittings)
 }
 
 type KeyboardAction = {
-  /**
-   * Return false to fall through to the editor's default rotation
-   * behaviour. Use this to short-circuit the action for non-operable
-   * type variants (e.g. a fixed skylight should rotate, not toggle).
-   */
+  /** Return false to fall through to the editor's default for this node. */
   appliesTo: (node: AnyNode) => boolean
-  /**
-   * Execute the action. The editor handles preventDefault and the
-   * shared sfx; only touch scene / interactive state here.
-   */
+  /** Execute the action. The editor handles preventDefault and the shared sfx. */
   run: (node: AnyNode) => void
+  /**
+   * Set when the key is not a turn: 'flip' (an opening or wall-mounted object
+   * to its host's other face) or 'open' (a skylight). A node whose R applies
+   * with a verb never turns freely: no R/T steps, rotate handle or Cmd-drag
+   * rotate, and T without its own action does nothing. Unset means the action
+   * is the node's turn (plugin API v1, fittings).
+   */
+  verb?: 'flip' | 'open'
 }
 ```
 
+One key has one meaning per object: free objects turn in 45° steps; doors, windows, gates and wall-mounted items flip (`verb: 'flip'`); skylights open and close (`verb: 'open'`).
+
 ```ts
-// skylight — R toggles open/closed on operable types; T forces close
+// skylight — R opens or closes operable types; T forces close; a fixed one does nothing
 keyboardActions: {
   r: {
-    appliesTo: (node) => node.type === 'skylight' && isOperableSkylightNode(node),
-    run: (node) => toggleSkylightOpenState(node.id),
+    appliesTo: (node) => node.type === 'skylight',
+    run: (node) => {
+      if (isOperableSkylightNode(node)) toggleSkylightOpenState(node.id)
+    },
+    verb: 'open',
   },
   t: {
     appliesTo: (node) => node.type === 'skylight' && isOperableSkylightNode(node),
     run: (node) => closeSkylightOpenState(node.id),
+    verb: 'open',
   },
 },
 ```
-
-Door and window still use legacy direct calls in `use-keyboard.ts`; migrating them under this capability is a follow-up.
 
 ---
 
@@ -763,3 +774,13 @@ rooms, 3D or IFC. The plan projects openings intersecting the band from the floo
 1.2 m cut, using the same opening floor datum as 3D. A crossed wall retains normal styling
 through the cut and becomes lighter only when wholly below it. The editable registry layer,
 read-only preview and plan exports share membership and cut context.
+
+
+### Pure host and port declarations
+
+Core's `node-behaviors/*-surfaces.ts` and `*-ports.ts` declare the built-in kinds' persistent
+surface charts, opening hosts and distribution ports. `registry/surface-host.ts` and
+`node-behaviors/ports.ts` dispatch those declarations without loading UI definitions, so
+placement, intent settlement, ingress and headless operations use the same geometry.
+The shared algorithms consume the declared capabilities; kind-specific charts and port
+profiles belong in the kind's runtime declaration, outside the schema import graph.

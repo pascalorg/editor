@@ -1,15 +1,26 @@
 import { elementContracts, validateElementSurfaceFrame } from '../lib/element-transform'
 import { validatePlacementTable } from '../lib/placement-table'
+import { validateProceduralRelations } from '../procedural-items/query'
 import { queryNodes } from '../runtime/node-queries'
 import { parseNode } from '../schema/compiled-node-parsers'
 import { ELEMENT_ROOT_KINDS, isElementNode } from '../schema/element-classes'
 import type { AnyNode, AnyNodeId } from '../schema/types'
+import { validatePortLinkChanges } from '../services/port-links'
 import { nodeRegistry } from './registry'
+import { validateRoofRelations } from './roofs'
+
+const builtInRelationValidators = new Map<
+  string,
+  (node: AnyNode, next: Record<string, AnyNode>, before: Record<string, AnyNode>) => void
+>([
+  ['roof', validateRoofRelations],
+  ['procedural-item', validateProceduralRelations],
+])
 
 /**
  * Validate the proposed graph before a mutation publishes it, including affected hosts. A kind's
- * `validateRelations` (its schema's meta) receives the node, the graph after and the graph before,
- * so a host can refuse only what the mutation adds.
+ * validator (built in, or a plugin schema's `validateRelations` meta) receives the node and the
+ * graphs after and before, so a host can refuse only what the mutation adds.
  */
 export function validateNodeRelations(
   before: Record<AnyNodeId, AnyNode>,
@@ -17,6 +28,11 @@ export function validateNodeRelations(
   changedIds: Iterable<AnyNodeId>,
 ) {
   const affected = new Set(changedIds)
+  validatePortLinkChanges(
+    affected,
+    (id) => next[id as AnyNodeId],
+    (id) => before[id as AnyNodeId],
+  )
   validateElementGraphChanges(before, next, affected)
   for (const id of [...affected]) {
     for (const node of [before[id], next[id]]) {
@@ -28,7 +44,10 @@ export function validateNodeRelations(
   for (const id of affected) {
     const node = next[id]
     if (!node) continue
-    const validate = nodeRegistry.get(node.type)?.schema?.meta?.()?.validateRelations
+    const definition = nodeRegistry.get(node.type)
+    const validate =
+      definition &&
+      (definition.schema?.meta?.()?.validateRelations ?? builtInRelationValidators.get(node.type))
     if (typeof validate === 'function') validate(node, next, before)
   }
 }

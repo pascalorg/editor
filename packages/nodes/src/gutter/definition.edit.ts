@@ -1,6 +1,9 @@
-import type { GutterNode as GutterNodeType, HandleDescriptor } from '@pascal-app/core'
+import type {
+  GutterNode as GutterNodeType,
+  CanonicalHandleDescriptor as HandleDescriptor,
+} from '@pascal-app/core'
 import type { NodeEditContribution } from '../definition-contributions'
-import { snapLengthToCorner } from './length-snap'
+import { roofBindingFields } from '../shared/roof-binding-fields'
 import { gutterPaint } from './paint'
 import { gutterParametrics } from './parametrics'
 import type { GutterNode } from './schema'
@@ -47,30 +50,12 @@ function getRimZ(n: GutterNodeType): number {
 function gutterLengthHandle(side: 'left' | 'right'): HandleDescriptor<GutterNodeType> {
   const sign = side === 'right' ? 1 : -1
   return {
-    kind: 'linear-resize',
+    kind: 'extent',
     axis: 'x',
     anchor: side === 'right' ? 'min' : 'max',
     min: MIN_LENGTH,
     gridSnap: true,
     currentValue: (n) => n.length,
-    magneticSnap: (initial, newLength, sceneApi) => {
-      const rotY = initial.rotation ?? 0
-      const armX = Math.cos(rotY)
-      const armZ = -Math.sin(rotY)
-      const anchorX = initial.position[0] - sign * (initial.length / 2) * armX
-      const anchorZ = initial.position[2] - sign * (initial.length / 2) * armZ
-      return snapLengthToCorner(
-        initial,
-        newLength,
-        sign,
-        anchorX,
-        anchorZ,
-        armX,
-        armZ,
-        MIN_LENGTH,
-        sceneApi,
-      ).length
-    },
     apply: (initial, newLength) => {
       const rotY = initial.rotation ?? 0
       const armX = Math.cos(rotY)
@@ -97,7 +82,7 @@ function gutterLengthHandle(side: 'left' | 'right'): HandleDescriptor<GutterNode
 // sizes (5″–6″) a dashed tracker would clutter the eave line.
 function gutterSizeHandle(): HandleDescriptor<GutterNodeType> {
   return {
-    kind: 'linear-resize',
+    kind: 'extent',
     axis: 'y',
     // 'max' = +Y edge anchored (top of the trough stays at Y=0); drag
     // pulls the bottom edge further down. The base linear-resize
@@ -124,6 +109,12 @@ const gutterHandles: HandleDescriptor<GutterNodeType>[] = [
 
 export const gutterEditContribution: NodeEditContribution<typeof GutterNode> = {
   snapProfile: 'item',
+  placement: {
+    placedFields: roofBindingFields,
+    family: 'place-on-surface',
+    options: { surfaces: ['roof'], pose: 'vertical', parent: 'host', snapTo: ['eave'] },
+  },
+
   capabilities: {
     paint: gutterPaint,
   },
@@ -131,12 +122,4 @@ export const gutterEditContribution: NodeEditContribution<typeof GutterNode> = {
   handles: gutterHandles,
   floorplanDependsOnSiblings: true,
   preview: () => import('./preview'),
-  tool: () => import('./tool'),
-  affordanceTools: {
-    move: () => import('./move-tool'),
-  },
-  toolHints: [
-    { key: 'Left click', label: 'Place gutter on roof eave' },
-    { key: 'Esc', label: 'Cancel' },
-  ],
 }

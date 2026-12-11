@@ -3,16 +3,22 @@ import {
   type AnyNode,
   type AnyNodeId,
   BuildingNode,
+  clearSceneHistory,
   cornerPair,
   LevelNode,
+  nodeRegistry,
+  registerNode,
+  runAsSingleSceneHistoryStep,
   useScene,
   WallNode,
   WindowNode,
 } from '@pascal-app/core'
-import { windowFloorplanMoveTarget } from './floorplan-move'
+import { AGENT_OPERATIONS } from '@pascal-app/core/agent-operations'
+import { createPlacementFamilyGesture } from '@pascal-app/editor'
+import { findClosestWallInPlan } from '../shared/wall-attach-target'
+import { windowDefinition } from './definition'
 
-// 2D and 3D share the corner join: a window dragged in the plan to a corner where another waits
-// on the other wall lands joined to it, as the 3D move does; Alt drops it plain.
+// Wrapping is explicit; moving an existing pair apart must clear both links.
 const LEVEL = 'level_plan-corner'
 
 function seed() {
@@ -68,57 +74,188 @@ function seed() {
 }
 
 const drop = (moving: WindowNode, planPoint: [number, number], altKey = false) => {
-  const session = windowFloorplanMoveTarget({
+  const hit = findClosestWallInPlan(planPoint, useScene.getState().nodes, LEVEL)!
+  const controller = createPlacementFamilyGesture({
     node: moving,
-    nodes: useScene.getState().nodes as Record<AnyNodeId, AnyNode>,
+    definition: windowDefinition.placement!,
+    moving: true,
   })
-  session.apply({
-    planPoint,
-    modifiers: { shiftKey: false, altKey, ctrlKey: false, metaKey: false },
+  const gesture = controller.start()
+  gesture.preview({
+    host: hit.wall,
+    point: [hit.localX, moving.position[1], 0],
+    parentId: LEVEL,
+    view: '2d',
+    alt: altKey,
+    gridStep: 0,
   })
-  expect(session.canCommit()).toBe(true)
-  session.commit?.()
+  expect(controller.proposal()?.valid).toBe(true)
+  gesture.commit()
 }
 
 const windowNode = (id: string) => useScene.getState().nodes[id as AnyNodeId] as WindowNode
 
 describe('2D window move near a corner', () => {
+  let restoreRegistry: () => void
   const originalRaf = globalThis.requestAnimationFrame
   const originalCancelRaf = globalThis.cancelAnimationFrame
   beforeEach(() => {
+    restoreRegistry = nodeRegistry._snapshot()
+    registerNode(windowDefinition)
     globalThis.requestAnimationFrame = () => 0
     globalThis.cancelAnimationFrame = () => {}
     useScene.temporal.getState().clear()
     useScene.temporal.getState().resume()
   })
   afterEach(() => {
+    restoreRegistry()
     globalThis.requestAnimationFrame = originalRaf
     globalThis.cancelAnimationFrame = originalCancelRaf
   })
 
-  test('joins the window waiting on the other wall', () => {
+  test('placing near a corner leaves both windows separate; wrapping is a panel action', () => {
     const moving = seed()
-    drop(moving, [5.3, 0])
-    const nodes = useScene.getState().nodes as Record<string, AnyNode>
-    const pair = cornerPair(nodes, windowNode('window_moving'))
-    expect(pair?.partner.id).toBe('window_waiting')
-    expect(windowNode('window_moving').position[0]).toBeCloseTo(5.4, 6)
-  })
-
-  // Dragged off its corner, a side kept naming its partner: the partner lost its jamb for good and
-  // verify_scene asked the agent to rebuild the pair the person had just taken apart.
-  test('a side dragged off its corner leaves both windows plain', () => {
-    const moving = seed()
-    drop(moving, [5.3, 0])
-    expect(windowNode('window_waiting').corner?.partnerId).toBe('window_moving')
-    drop(windowNode('window_moving'), [2, 0])
-    expect(windowNode('window_moving').corner).toBeUndefined()
-    expect(windowNode('window_waiting').corner).toBeUndefined()
+    drop(moving, [5.4, 0.01], true)
+    expect(cornerPair(useScene.getState().nodes, windowNode(moving.id))).toBeNull()
+    expect(cornerPair(useScene.getState().nodes, windowNode('window_waiting'))).toBeNull()
   })
 
   test('Alt drops it plain', () => {
     const moving = seed()
     drop(moving, [5.3, 0], true)
     expect(windowNode('window_moving').corner).toBeUndefined()
+  })
+})
+
+function seedPair() {
+  const moving = seed()
+  useScene.getState().updateNodes([
+    {
+      id: moving.id,
+      data: {
+        position: [5.4, 1.25, 0],
+        corner: { end: 'end', partnerId: 'window_waiting', post: 'post' },
+      } as Partial<WindowNode>,
+    },
+    {
+      id: 'window_waiting',
+      data: { corner: { end: 'start', partnerId: moving.id, post: 'post' } } as Partial<WindowNode>,
+    },
+  ])
+  expect(cornerPair(useScene.getState().nodes, windowNode(moving.id))).not.toBeNull()
+  clearSceneHistory()
+  useScene.getState().dirtyNodes.clear()
+  return windowNode(moving.id)
+}
+
+function expectUnwrappedAndUndo(before: WindowNode) {
+  expect(windowNode(before.id).corner).toBeUndefined()
+  expect(windowNode('window_waiting').corner).toBeUndefined()
+  expect(useScene.getState().dirtyNodes.has('window_waiting')).toBe(true)
+  expect(useScene.temporal.getState().pastStates).toHaveLength(1)
+  useScene.temporal.getState().undo()
+  expect(windowNode(before.id)).toEqual(before)
+  expect(cornerPair(useScene.getState().nodes, windowNode(before.id))).not.toBeNull()
+  useScene.temporal.getState().redo()
+  expect(windowNode(before.id).corner).toBeUndefined()
+  expect(windowNode('window_waiting').corner).toBeUndefined()
+}
+
+describe('moving a corner pair through committed edit paths', () => {
+  let restoreRegistry: () => void
+  beforeEach(() => {
+    restoreRegistry = nodeRegistry._snapshot()
+    registerNode(windowDefinition)
+    useScene.temporal.getState().resume()
+  })
+  afterEach(() => restoreRegistry())
+
+  for (const view of ['2d', '3d'] as const) {
+    for (const changeHost of [false, true]) {
+      test(`${view}: ${changeHost ? 'changing host' : 'sliding away'} unwraps in one undo step`, () => {
+        const moving = seedPair()
+        const host = useScene.getState().nodes[changeHost ? 'wall_east' : 'wall_south']!
+        const controller = createPlacementFamilyGesture({
+          node: moving,
+          definition: windowDefinition.placement!,
+          moving: true,
+        })
+        const gesture = controller.start()
+        gesture.preview({
+          host,
+          point: [3, 1.25, 0],
+          parentId: LEVEL,
+          view,
+          alt: true,
+          gridStep: 0,
+        })
+        expect(controller.proposal()?.valid).toBe(true)
+        expect(windowNode(moving.id)).toEqual(moving)
+        expect(cornerPair(useScene.getState().nodes, windowNode(moving.id))).not.toBeNull()
+        expect(useScene.temporal.getState().pastStates).toHaveLength(0)
+        gesture.commit()
+        expect(windowNode(moving.id).parentId).toBe(host.id)
+        expectUnwrappedAndUndo(moving)
+      })
+    }
+    test(`${view}: cancelling preserves the pair and history`, () => {
+      const moving = seedPair()
+      const controller = createPlacementFamilyGesture({
+        node: moving,
+        definition: windowDefinition.placement!,
+        moving: true,
+      })
+      const gesture = controller.start()
+      gesture.preview({
+        host: useScene.getState().nodes.wall_south!,
+        point: [3, 1.25, 0],
+        parentId: LEVEL,
+        view,
+        alt: true,
+        gridStep: 0,
+      })
+      gesture.cancel()
+      expect(windowNode(moving.id)).toEqual(moving)
+      expect(cornerPair(useScene.getState().nodes, windowNode(moving.id))).not.toBeNull()
+      expect(useScene.temporal.getState().pastStates).toHaveLength(0)
+    })
+  }
+
+  test('inspector position updates clear both links in their history step', () => {
+    const moving = seedPair()
+    runAsSingleSceneHistoryStep(useScene, () => {
+      useScene.getState().updateNode(moving.id, { position: [3, 1.25, 0] } as Partial<WindowNode>)
+    })
+    expectUnwrappedAndUndo(moving)
+  })
+
+  test('agent move_node clears both links in the applied batch', () => {
+    const moving = seedPair()
+    const outcome = AGENT_OPERATIONS.move_node(
+      useScene.getState().nodes,
+      { id: moving.id, by: [-2, 0] },
+      {} as never,
+    )
+    useScene.getState().applyNodeChanges(outcome.changes!)
+    expectUnwrappedAndUndo(moving)
+  })
+
+  test('editing a valid pair preserves its links', () => {
+    const moving = seedPair()
+    useScene.getState().updateNodes([
+      { id: moving.id, data: { height: 1.4 } as Partial<WindowNode> },
+      { id: 'window_waiting', data: { height: 1.4 } as Partial<WindowNode> },
+    ])
+    expect(cornerPair(useScene.getState().nodes, windowNode(moving.id))).not.toBeNull()
+    expect(windowNode(moving.id).corner).toEqual(moving.corner)
+  })
+  test('a remote commit is applied as sent, without local corner repairs', () => {
+    const moving = seedPair()
+    useScene.document.transact({ origin: 'host', history: 'ignore' }, (tx) => {
+      tx.updateNode(moving.id, { position: [2, 1.25, 0] } as Partial<WindowNode>)
+    })
+    expect(windowNode(moving.id).position[0]).toBe(2)
+    expect(windowNode(moving.id).corner).toEqual(moving.corner)
+    expect(windowNode('window_waiting').corner).toBeDefined()
   })
 })

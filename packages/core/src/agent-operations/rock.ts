@@ -7,7 +7,7 @@ import { rockFootprint } from '../lib/rock-footprint'
 import { OUTLINE_MIN_AREA, outlineProblem } from '../lib/rock-outline'
 import { levelLocalToWorldXZ } from '../lib/terrain-support-query'
 import { queryNodes } from '../runtime/node-queries'
-import { type AnyNode, type BuildingNode, RockNode, type SiteNode } from '../schema'
+import { type BuildingNode, RockNode, type SiteNode } from '../schema'
 import type { AgentOperation, SceneNodes } from './types'
 
 const inputSchema = z.strictObject(addRockTool.input)
@@ -140,7 +140,7 @@ export const addRock: AgentOperation<Input> = (nodes, rawInput) => {
     const data = fields(input, outline, previous)
     const next = RockNode.parse({ ...previous, ...data })
     return {
-      result: response(next, { ...nodes, [next.id]: next as AnyNode }),
+      result: response(next, nodes),
       changes: { update: [{ id: next.id, data }] },
     }
   }
@@ -151,7 +151,7 @@ export const addRock: AgentOperation<Input> = (nodes, rawInput) => {
     )
   const rock = RockNode.parse({ ...fields(input, outline), parentId: site.id })
   return {
-    result: response(rock, { ...nodes, [rock.id]: rock as AnyNode }),
+    result: response(rock, nodes),
     changes: { create: [{ node: rock, parentId: site.id }] },
   }
 }
