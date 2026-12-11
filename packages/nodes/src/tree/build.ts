@@ -1,9 +1,8 @@
 import {
-  defaultTreeSpread,
   hash3,
+  type Rgb,
   resolveTreeParameters,
   TREE_FAR_MAX_TRIANGLES,
-  TREE_HABITS,
   TREE_MAX_TRIANGLES,
   type TreeEstimate,
   type TreeInput,
@@ -12,20 +11,22 @@ import {
   type TreeSkeleton,
 } from '@pascal-app/core'
 import { foliagePalette } from '../shared/foliage'
-import { treeSkeleton, treeStemCount } from './branches'
+import { treeBranching, treeSkeleton, treeUnit, treeWoodTriangles } from './branches'
 import { finishTreeMesh, treeWriter, writeTreeBranch, writeTreeSprigs } from './mesh-writer'
 
 /** Counts use only numbers, never a skeleton or attribute arrays. */
-export function estimateTree(input: TreeInput): TreeEstimate {
-  const stems = treeStemCount(input)
-  const boughs = stems * TREE_HABITS[input.form].scaffolds
+export function estimateTree(rawInput: TreeInput): TreeEstimate {
+  const input = resolveTreeParameters(rawInput)
+  const shape = treeBranching(input)
+  const stems = shape.stems
+  const boughs = stems * shape.scaffolds
   const pine = input.form === 'conifer'
-  const woodTriangles =
-    stems * (144 + (pine ? 13 : 6) * 12) + boughs * (pine ? 24 + 6 * 12 : 72 + 4 * (24 + 3 * 12))
-  const farWood = stems * 36 + (pine ? boughs / 2 : boughs) * 6
+  const woodTriangles = treeWoodTriangles(input.form, stems, shape)
+  // The far level writes every other conifer bough, starting with the first.
+  const farWood = stems * 36 + (pine ? Math.ceil(boughs / 2) : boughs) * 6
   const wanted = Math.round((2740 + input.heightM * 85) * input.density)
-  const leaves = Math.min(wanted, Math.floor((TREE_MAX_TRIANGLES - woodTriangles) / 2))
-  const farCards = Math.round(input.density * (TREE_FAR_MAX_TRIANGLES - farWood))
+  const leaves = Math.max(0, Math.min(wanted, Math.floor((TREE_MAX_TRIANGLES - woodTriangles) / 2)))
+  const farCards = Math.max(0, Math.round(input.density * (TREE_FAR_MAX_TRIANGLES - farWood)))
   return {
     triangles: woodTriangles + leaves * 2,
     farTriangles: farWood + farCards,
@@ -44,23 +45,63 @@ function crownScale(tree: TreeSkeleton, input: TreeParameters, requestedSpread: 
       reaches.push(Math.sqrt(point[0] * point[0] + point[2] * point[2]))
       top = Math.max(top, point[1])
     }
-  const length = 0.044 * input.heightM + 0.018 * input.spreadM
+  // Sprig cards are drawn this long times the leaf scale, so the margin follows it.
+  const length = (0.044 * input.heightM + 0.018 * input.spreadM) * input.leafScale
   // A single unusually long twig should not shrink the rest of the crown.
   reaches.sort((a, b) => a - b)
   const outer = reaches[Math.floor(0.92 * (reaches.length - 1))] as number
-  const horizontal = requestedSpread / (2 * (outer + length * 0.66))
-  const vertical = input.heightM / (top + (input.form === 'conifer' ? 0 : length * 0.61))
+  // Sprig cards are written at full size after the fit, so their reach is a fixed
+  // margin in metres: only the centrelines inside it scale.
+  const sideMargin = length * 0.66
+  const topMargin = input.form === 'conifer' ? 0 : length * 0.61
+  const halfSpread = requestedSpread / 2
+  // A crown narrower or shorter than its own leaves keeps some wood, and containTree trims the rest.
+  const horizontal = Math.max(halfSpread - sideMargin, halfSpread / 4) / outer
+  const vertical = Math.max(input.heightM - topMargin, input.heightM / 2) / top
   return { horizontal, vertical }
 }
 
-function fitTree(mesh: TreeMesh, input: TreeParameters, horizontal: number, vertical: number) {
+/** Fit the crown by moving branch centrelines before any mesh is written, never by
+ * stretching finished geometry, so bark radii and sprig cards keep their size in metres. */
+function fitSkeleton(tree: TreeSkeleton, horizontal: number, vertical: number) {
+  const seen = new Set<Rgb>()
+  const fit = (point: Rgb) => {
+    if (seen.has(point)) return
+    seen.add(point)
+    point[0] *= horizontal
+    point[1] *= vertical
+    point[2] *= horizontal
+  }
+  for (const branch of [...tree.trunks, ...tree.scaffolds, ...tree.branches]) {
+    const base = branch.points[0]
+    const before: Rgb | undefined = base && [base[0], base[1], base[2]]
+    for (const point of branch.points) fit(point)
+    if (branch.collar && base && before) {
+      // The collar spans a few bark radii, so it stays in metres like parentRadius
+      // and only travels with the fitted base.
+      for (const ring of branch.collar.rings) {
+        if (seen.has(ring)) continue
+        seen.add(ring)
+        for (let axis = 0; axis < 3; axis++)
+          ring[axis] = (base[axis] as number) + (ring[axis] as number) - (before[axis] as number)
+      }
+      const [x, y, z] = branch.collar.axis
+      branch.collar.axis = treeUnit(x * horizontal, y * vertical, z * horizontal)
+    }
+  }
+  for (const shoot of tree.shoots) {
+    fit(shoot.start)
+    fit(shoot.end)
+  }
+}
+
+/** Ease long twigs into the nominal ground-plan disc and keep leaves inside the height. */
+function containTree(mesh: TreeMesh, input: TreeParameters) {
   const radius = input.spreadM / 2
   const wood = mesh.barkUV.length / 2
   for (let i = 0; i < mesh.position.length; i += 3) {
-    let x = (mesh.position[i] as number) * horizontal
-    let y = (mesh.position[i + 1] as number) * vertical
-    let z = (mesh.position[i + 2] as number) * horizontal
-    // Ease long twigs into the nominal ground-plan disc with a continuous tangent.
+    let x = mesh.position[i] as number
+    let z = mesh.position[i + 2] as number
     const r = Math.sqrt(x * x + z * z)
     const shoulder = 0.84 * radius
     if (r > shoulder) {
@@ -69,31 +110,27 @@ function fitTree(mesh: TreeMesh, input: TreeParameters, horizontal: number, vert
       x *= scale
       z *= scale
     }
-    if (i >= wood * 3) {
-      y = Math.max(0.015 * input.heightM, Math.min(input.heightM, y))
-    }
     mesh.position[i] = x
-    mesh.position[i + 1] = y
     mesh.position[i + 2] = z
-    const nx = (mesh.normal[i] as number) / horizontal,
-      ny = (mesh.normal[i + 1] as number) / vertical,
-      nz = (mesh.normal[i + 2] as number) / horizontal
-    const d = Math.sqrt(nx * nx + ny * ny + nz * nz)
-    mesh.normal[i] = nx / d
-    mesh.normal[i + 1] = ny / d
-    mesh.normal[i + 2] = nz / d
+    if (i >= wood * 3) {
+      const y = mesh.position[i + 1] as number
+      mesh.position[i + 1] = Math.max(0.015 * input.heightM, Math.min(input.heightM, y))
+    }
   }
   return mesh
 }
 
 /** Root-local metres and linear RGB. Both levels sample the same terminal wood. */
 export function buildTree(rawInput: TreeInput) {
-  const requested = resolveTreeParameters(rawInput)
-  const input = { ...requested, spreadM: defaultTreeSpread(requested.form, requested.heightM) }
+  const input = resolveTreeParameters(rawInput)
   const estimate = estimateTree(input)
+  // Grow at the requested height and spread, then fit the centrelines to the crown.
   const skeleton = treeSkeleton(input)
+  const { horizontal, vertical } = crownScale(skeleton, input, input.spreadM)
+  fitSkeleton(skeleton, horizontal, vertical)
   const pine = input.form === 'conifer'
-  const farWood = skeleton.trunks.length * 36 + skeleton.scaffolds.length * (pine ? 3 : 6)
+  const boughs = skeleton.scaffolds.length
+  const farWood = skeleton.trunks.length * 36 + (pine ? Math.ceil(boughs / 2) : boughs) * 6
   const farCards = estimate.farTriangles - farWood
   const near = treeWriter(estimate.triangles, estimate.leaves, 4)
   const far = treeWriter(estimate.farTriangles, farCards, 3)
@@ -122,10 +159,9 @@ export function buildTree(rawInput: TreeInput) {
     writeTreeSprigs(near, shoot, input, palette, nearCount)
     writeTreeSprigs(far, shoot, input, palette, farCount)
   }
-  const { horizontal, vertical } = crownScale(skeleton, input, requested.spreadM)
   return {
-    near: fitTree(finishTreeMesh(near), requested, horizontal, vertical),
-    far: fitTree(finishTreeMesh(far), requested, horizontal, vertical),
+    near: containTree(finishTreeMesh(near), input),
+    far: containTree(finishTreeMesh(far), input),
     estimate,
   }
 }

@@ -1,4 +1,7 @@
+import type { TreeBark } from '@pascal-app/core'
 import { DataTexture, LinearFilter, LinearMipmapLinearFilter, SRGBColorSpace } from 'three'
+import { TREE_BARK_TEXTURES } from './bark-textures'
+import { TREE_BARK_TONE } from './mesh-writer'
 
 const TILE = 128
 const SIZE = 4 * TILE
@@ -248,9 +251,7 @@ function padCutoutEdges(bytes: Uint8Array) {
     }
 }
 
-let atlas: DataTexture | undefined
-export function treeAtlas() {
-  if (atlas) return atlas
+function paintAtlas() {
   const bytes = new Uint8Array(SIZE * SIZE * 4)
   for (const [row, style] of STYLES.entries())
     for (let col = 0; col < 4; col++) {
@@ -287,19 +288,82 @@ export function treeAtlas() {
       }
     }
   padCutoutEdges(bytes)
-  atlas = new DataTexture(bytes, SIZE, SIZE)
-  atlas.name = 'Tree sprigs and bark'
+  return bytes
+}
+
+const atlases = new Map<TreeBark, DataTexture>()
+const painted = new Set<() => void>()
+
+/** Calls `listener` whenever a bark photo lands in its atlas; returns the unsubscribe. */
+export function onTreeAtlasPainted(listener: () => void): () => void {
+  painted.add(listener)
+  return () => {
+    painted.delete(listener)
+  }
+}
+
+const toLinear = (c: number) => (c <= 0.04045 ? c / 12.92 : ((c + 0.055) / 1.055) ** 2.4)
+const toSrgb = (c: number) => (c <= 0.0031308 ? c * 12.92 : 1.055 * c ** (1 / 2.4) - 0.055)
+
+/** Photo-bark wood has the bark tone divided out of its vertex colours, so until the
+ * photo decodes (or where it never does) the painted tile carries that tone instead. */
+function tintBarkTile(bytes: Uint8Array) {
+  for (let y = 0; y < TILE; y++)
+    for (let x = 0; x < TILE; x++) {
+      const i = ((3 * TILE + y) * SIZE + 2 * TILE + x) * 4
+      for (let c = 0; c < 3; c++) {
+        const linear = toLinear((bytes[i + c] as number) / 255) * (TREE_BARK_TONE[c] as number)
+        bytes[i + c] = Math.round(255 * toSrgb(linear))
+      }
+    }
+}
+
+/** The sprigs and bark trees sample. Pear keeps the painted bark; a bark photo replaces
+ * only the bark tile, once it has decoded. */
+export function treeAtlas(bark: TreeBark = 'pear') {
+  const cached = atlases.get(bark)
+  if (cached) return cached
+  const bytes = bark === 'pear' ? paintAtlas() : (treeAtlas().image.data as Uint8Array).slice()
+  if (bark !== 'pear') tintBarkTile(bytes)
+  const atlas = new DataTexture(bytes, SIZE, SIZE)
+  atlas.name = bark === 'pear' ? 'Tree sprigs and bark' : `Tree sprigs and ${bark} bark`
   atlas.colorSpace = SRGBColorSpace
   atlas.generateMipmaps = true
   atlas.minFilter = LinearMipmapLinearFilter
   atlas.magFilter = LinearFilter
   atlas.needsUpdate = true
+  atlases.set(bark, atlas)
+  if (bark !== 'pear') void paintBarkPhoto(atlas, bark)
   return atlas
 }
 
+async function paintBarkPhoto(atlas: DataTexture, bark: Exclude<TreeBark, 'pear'>) {
+  // Tests and servers have no image decoder; their trees keep the tinted painted bark.
+  if (typeof createImageBitmap !== 'function' || typeof OffscreenCanvas !== 'function') return
+  try {
+    const blob = await (await fetch(TREE_BARK_TEXTURES[bark])).blob()
+    const image = await createImageBitmap(blob)
+    const context = new OffscreenCanvas(TILE, TILE).getContext('2d')
+    if (!context) return
+    context.drawImage(image, 0, 0, TILE, TILE)
+    image.close()
+    const pixels = context.getImageData(0, 0, TILE, TILE).data
+    const bytes = atlas.image.data as Uint8Array
+    // Image rows run top down; atlas rows run bottom up. The bark tile is column 2, row 3.
+    for (let y = 0; y < TILE; y++) {
+      const from = (TILE - 1 - y) * TILE * 4
+      bytes.set(pixels.subarray(from, from + TILE * 4), ((3 * TILE + y) * SIZE + 2 * TILE) * 4)
+    }
+    atlas.needsUpdate = true
+    for (const listener of painted) listener()
+  } catch {
+    // A failed decode leaves the tinted painted bark in place.
+  }
+}
+
 export function disposeTreeAtlas() {
-  // Release the GPU copy and keep the generated pixels for the next lease.
-  atlas?.dispose()
+  // Release the GPU copies and keep the generated pixels for the next lease.
+  for (const atlas of atlases.values()) atlas.dispose()
 }
 
 export function treeAtlasUV(bark: Float32Array, sprigs: Uint8Array, corners: 3 | 4, style: Style) {

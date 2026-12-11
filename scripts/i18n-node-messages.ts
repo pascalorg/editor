@@ -131,7 +131,7 @@ function descriptorsOf(definitions: Definition[]): MessageDescriptor[] {
       if (group.label) add(inspectorGroupDescriptor(group.label))
       for (const field of group.fields ?? []) {
         if (field.kind === 'custom' || !field.key) continue
-        add(inspectorFieldDescriptor(field.key))
+        add(inspectorFieldDescriptor(field.key, kind))
         for (const option of field.options ?? []) add(inspectorOptionDescriptor(option))
       }
     }

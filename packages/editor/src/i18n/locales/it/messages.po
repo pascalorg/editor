@@ -5203,6 +5203,14 @@ msgstr "Stile staffa"
 msgid "editor.inspector.field.branchAngle.v56zme"
 msgstr "Angolo di diramazione"
 
+# English: "Branch density"
+# Source-Hash: 4c894d728180523b
+# Review: required
+#: packages/nodes/src/i18n/definition-messages.ts
+#, fuzzy
+msgid "editor.inspector.field.branchDensity.118x2dt"
+msgstr "Densità dei rami"
+
 # Source-Hash: dec709f1f9c714ee
 # Review: required
 # AI-Provider: claude-code
@@ -6282,6 +6290,14 @@ msgstr "Scala superiore lanterna"
 #, fuzzy
 msgid "editor.inspector.field.leafColor.103kjmm"
 msgstr "Colore delle foglie"
+
+# English: "Leaf density"
+# Source-Hash: dfbd1dc9b74e9139
+# Review: required
+#: packages/nodes/src/i18n/definition-messages.ts
+#, fuzzy
+msgid "editor.inspector.field.leafDensity.1y0r4ht"
+msgstr "Densità delle foglie"
 
 # Source-Hash: 5a8eef541e013b50
 # Review: required

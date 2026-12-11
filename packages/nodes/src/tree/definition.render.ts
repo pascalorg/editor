@@ -18,7 +18,19 @@ export const treeRenderDefinition: NodeRenderDefinition<typeof TreeNode> & { kin
   },
   capabilities: {
     exterior: true,
-    revealOnEdit: ['position', 'form', 'heightM', 'spreadM', 'foliage', 'density', 'seed'],
+    revealOnEdit: [
+      'position',
+      'form',
+      'heightM',
+      'spreadM',
+      'foliage',
+      'density',
+      'branchDensity',
+      'leafScale',
+      'trunkThickness',
+      'bark',
+      'seed',
+    ],
     drawTool: true,
     movable: {
       axes: ['x', 'z'],

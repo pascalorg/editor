@@ -5325,6 +5325,14 @@ msgstr "支架样式"
 msgid "editor.inspector.field.branchAngle.v56zme"
 msgstr "分支角度"
 
+# English: "Branch density"
+# Source-Hash: 4c894d728180523b
+# Review: required
+#: packages/nodes/src/i18n/definition-messages.ts
+#, fuzzy
+msgid "editor.inspector.field.branchDensity.118x2dt"
+msgstr "枝条密度"
+
 # Source-Hash: dec709f1f9c714ee
 # Review: required
 # AI-Provider: claude-code
@@ -6407,6 +6415,14 @@ msgstr "灯笼顶部比例"
 #, fuzzy
 msgid "editor.inspector.field.leafColor.103kjmm"
 msgstr "叶色"
+
+# English: "Leaf density"
+# Source-Hash: dfbd1dc9b74e9139
+# Review: required
+#: packages/nodes/src/i18n/definition-messages.ts
+#, fuzzy
+msgid "editor.inspector.field.leafDensity.1y0r4ht"
+msgstr "叶片密度"
 
 # Source-Hash: 5a8eef541e013b50
 # Review: required

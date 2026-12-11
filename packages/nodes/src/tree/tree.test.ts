@@ -10,6 +10,7 @@ import {
   encodeTerrainField,
   type GeometryContext,
   LevelNode,
+  resolveTreeParameters,
   SITE_GROUND_DEPENDENCY_TYPES,
   SiteNode,
   SlabNode,
@@ -25,6 +26,8 @@ import {
   siteFloorplanDependencies,
   siteKindsOnChangedGround,
 } from '../shared/site-ground-invalidation'
+import { treeSkeleton } from './branches'
+import { buildTree } from './build'
 import { treeDefinition } from './definition'
 import { buildTreeFloorplan } from './floorplan'
 import {
@@ -214,6 +217,88 @@ describe('tree render and plan adapters', () => {
     disposeObject3DResources(rebuilt)
   })
 
+  test('a bark photo keeps the shape and swaps only the wood colour and atlas', () => {
+    expect(tree().bark).toBe('pear')
+    const plain = onlyMesh(buildTreeGeometry(tree(), context(tree())))
+    const oak = onlyMesh(buildTreeGeometry(tree({ bark: 'oak' }), context(tree())))
+    expect(oak.geometry).not.toBe(plain.geometry)
+    expect(oak.geometry.attributes.position!.array).toEqual(
+      plain.geometry.attributes.position!.array,
+    )
+    expect(oak.geometry.attributes.uv!.array).toEqual(plain.geometry.attributes.uv!.array)
+    const material = (mesh: Mesh) => mesh.material as MeshStandardMaterial
+    expect(material(oak).map).not.toBe(material(plain).map)
+    // Wood keeps its shading but loses the painted bark's brown; leaves stay as they were.
+    const plainColour = plain.geometry.attributes.color!.array
+    const oakColour = oak.geometry.attributes.color!.array
+    expect(oakColour[0]! / oakColour[2]!).toBeCloseTo(1, 5)
+    expect(plainColour[0]! / plainColour[2]!).toBeGreaterThan(1.2)
+    const last = plainColour.length - 1
+    expect(oakColour[last]).toBe(plainColour[last])
+    disposeObject3DResources(plain.parent!)
+    disposeObject3DResources(oak.parent!)
+  })
+
+  test('leaf scale resizes only the sprig cards', () => {
+    const input = {
+      form: 'round',
+      heightM: 8,
+      foliage: '#609343',
+      density: 0.85,
+      seed: 1,
+      gen: 1,
+    } as const
+    const plain = buildTree(input).near
+    const big = buildTree({ ...input, leafScale: 2 }).near
+    const wood = plain.barkUV.length / 2
+    expect(big.barkUV.length / 2).toBe(wood)
+    // Bigger cards need a wider margin, so the wood reaches less far to keep the spread.
+    const reach = (mesh: typeof plain) => {
+      let max = 0
+      for (let i = 0; i < wood * 3; i += 3)
+        max = Math.max(max, Math.hypot(mesh.position[i]!, mesh.position[i + 2]!))
+      return max
+    }
+    expect(reach(big)).toBeLessThan(reach(plain))
+    // Average first edge of each card, measured before the crown trims far twigs.
+    const edge = (mesh: typeof plain) => {
+      let sum = 0
+      const cards = (mesh.position.length / 3 - wood) / mesh.sprigCorners
+      for (let card = 0; card < cards; card++) {
+        const a = (wood + card * mesh.sprigCorners) * 3
+        const b = a + 3
+        sum += Math.hypot(
+          mesh.position[a]! - mesh.position[b]!,
+          mesh.position[a + 1]! - mesh.position[b + 1]!,
+          mesh.position[a + 2]! - mesh.position[b + 2]!,
+        )
+      }
+      return sum / cards
+    }
+    expect(edge(big) / edge(plain)).toBeGreaterThan(1.6)
+    expect(edge(big) / edge(plain)).toBeLessThan(2.05)
+  })
+
+  test('trunk thickness scales the trunk and every branch together', () => {
+    const input = {
+      form: 'round',
+      heightM: 8,
+      foliage: '#609343',
+      density: 0.85,
+      seed: 1,
+      gen: 1,
+    } as const
+    const plain = treeSkeleton(resolveTreeParameters(input))
+    const thick = treeSkeleton(resolveTreeParameters({ ...input, trunkThickness: 2 }))
+    const wood = (tree: typeof plain) => [...tree.trunks, ...tree.scaffolds, ...tree.branches]
+    expect(wood(thick).length).toBe(wood(plain).length)
+    wood(plain).forEach((branch, i) => {
+      expect(wood(thick)[i]!.radius / branch.radius).toBeCloseTo(2, 6)
+      expect(wood(thick)[i]!.tipRadius / branch.tipRadius).toBeCloseTo(2, 6)
+    })
+    expect(thick.shoots).toEqual(plain.shoots)
+  })
+
   test('the Site symbol is a spread-sized canopy circle and a smaller trunk dot', () => {
     const node = tree({ position: [11, 0, -7], spreadM: 6, foliage: '#c26832' })
     const symbol = buildTreeFloorplan(node, context(node))
@@ -304,7 +389,17 @@ describe('tree editing', () => {
     expect(typeof (await extension.tool?.())?.default).toBe('function')
     expect(
       treeParametrics.groups.flatMap((group) => group.fields.map((field) => field.key)),
-    ).toEqual(['form', 'heightM', 'spreadM', 'foliage', 'density'])
+    ).toEqual([
+      'form',
+      'heightM',
+      'spreadM',
+      'foliage',
+      'density',
+      'branchDensity',
+      'leafScale',
+      'trunkThickness',
+      'bark',
+    ])
     expect(treeParametrics.actions?.map((action) => action.label)).toEqual(['Randomise'])
   })
 

@@ -2158,6 +2158,10 @@ msgid "editor.inspector.field.branchAngle.v56zme"
 msgstr "Branch angle"
 
 #: packages/nodes/src/i18n/definition-messages.ts
+msgid "editor.inspector.field.branchDensity.118x2dt"
+msgstr "Branch density"
+
+#: packages/nodes/src/i18n/definition-messages.ts
 msgid "editor.inspector.field.cabHeight.1yn34mk"
 msgstr "Cab height"
 
@@ -2588,6 +2592,10 @@ msgstr "Lantern top scale"
 #: packages/nodes/src/i18n/definition-messages.ts
 msgid "editor.inspector.field.leafColor.103kjmm"
 msgstr "Leaf color"
+
+#: packages/nodes/src/i18n/definition-messages.ts
+msgid "editor.inspector.field.leafDensity.1y0r4ht"
+msgstr "Leaf density"
 
 #: packages/nodes/src/i18n/definition-messages.ts
 msgid "editor.inspector.field.leafSize.nq3bxi"
