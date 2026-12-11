@@ -1,6 +1,6 @@
 'use client'
 
-import type { AnyNodeId, SceneApi } from '@pascal-app/core'
+import { type AnyNodeId, HedgeNode, type SceneApi } from '@pascal-app/core'
 import {
   isAngleSnapActive,
   isGridSnapActive,
@@ -15,15 +15,68 @@ import { create } from 'zustand'
 import { placeHedge } from './placement'
 
 type Point = [number, number]
-type Draft = { points: Point[]; hover: Point | null; error: string | null }
+/** A hedge being drawn on from one of its ends: the draft starts at that end. */
+type Extension = { id: HedgeNode['id']; atStart: boolean }
+type Draft = {
+  points: Point[]
+  hover: Point | null
+  error: string | null
+  extend: Extension | null
+}
 
 /** A click this close to the last point ends the line there instead of adding a point. */
 const FINISH_RADIUS_M = 0.15
 const MAX_POINTS = 64
 
-export const useHedgeDraft = create<Draft>(() => ({ points: [], hover: null, error: null }))
+export const useHedgeDraft = create<Draft>(() => ({
+  points: [],
+  hover: null,
+  error: null,
+  extend: null,
+}))
 let owners = 0
-const resetDraft = () => useHedgeDraft.setState({ points: [], hover: null, error: null })
+const resetDraft = () =>
+  useHedgeDraft.setState({ points: [], hover: null, error: null, extend: null })
+
+/**
+ * Goes back to drawing an existing open hedge from one of its ends: each click adds a point
+ * past that end, and finishing (Enter, or a click on the last point) adds them to the hedge.
+ */
+export function startHedgeExtension(hedge: HedgeNode, atStart: boolean) {
+  const end = atStart ? hedge.path[0] : hedge.path.at(-1)
+  if (hedge.closed || !end) return
+  useHedgeDraft.setState({
+    points: [[end[0], end[1]]],
+    hover: null,
+    error: null,
+    extend: { id: hedge.id, atStart },
+  })
+  useEditor.getState().setTool('hedge')
+}
+
+const lineLength = (points: Point[]) =>
+  points.reduce(
+    (sum, point, index) =>
+      index === 0
+        ? 0
+        : sum + Math.hypot(point[0] - points[index - 1]![0], point[1] - points[index - 1]![1]),
+    0,
+  )
+
+/**
+ * The hedge with the drawn points added at the end it was drawn on from. Drawn on before its
+ * start, its openings move along with the start, so each stays where it was planted.
+ */
+function extendedHedge(hedge: HedgeNode, { atStart }: Extension, drawn: Point[]) {
+  const added = drawn.slice(1)
+  if (!atStart) return { path: [...hedge.path, ...added] as Point[] }
+  const before = [...added].reverse()
+  const shift = lineLength([...before, drawn[0]!])
+  return {
+    path: [...before, ...hedge.path] as Point[],
+    gaps: hedge.gaps.map((gap) => ({ ...gap, at: gap.at + shift })),
+  }
+}
 
 /** Both views snap in Site metres; Alt keeps the raw cursor. */
 export function snapHedgeDraftPoint(point: Point, force = false): Point {
@@ -58,8 +111,30 @@ export function useHedgeDraftController({
   view: '2d' | '3d'
 }) {
   const draft = useHedgeDraft()
+  /** Back to the hedge drawn on, selected as it was before. */
+  const leaveExtension = useCallback(
+    (id: HedgeNode['id']) => {
+      resetDraft()
+      if (sceneApi.get(id)?.type === 'hedge') selectNode(id)
+      finishTool()
+    },
+    [sceneApi, selectNode, finishTool],
+  )
   const plant = useCallback(() => {
-    const { points } = useHedgeDraft.getState()
+    const { points, extend } = useHedgeDraft.getState()
+    if (extend) {
+      const hedge = sceneApi.get(extend.id)
+      if (hedge?.type !== 'hedge') return leaveExtension(extend.id)
+      // Nothing drawn past the end: the hedge stays as it was.
+      if (points.length < 2) return leaveExtension(extend.id)
+      const data = extendedHedge(hedge, extend, points)
+      if (!HedgeNode.safeParse({ ...hedge, ...data }).success) {
+        useHedgeDraft.setState({ error: 'The hedge can not take these points.' })
+        return
+      }
+      sceneApi.update(extend.id, data)
+      return leaveExtension(extend.id)
+    }
     if (points.length < 2) {
       useHedgeDraft.setState({ error: 'Add at least two points.' })
       return
@@ -70,16 +145,19 @@ export function useHedgeDraftController({
       resetDraft()
       finishTool()
     }
-  }, [sceneApi, selectNode, siteId, finishTool])
+  }, [sceneApi, selectNode, siteId, finishTool, leaveExtension])
   const addPoint = useCallback(
     (point: Point) => {
-      const { points } = useHedgeDraft.getState()
+      const { points, extend } = useHedgeDraft.getState()
       const last = points.at(-1)
       const onLast = last && Math.hypot(point[0] - last[0], point[1] - last[1]) < FINISH_RADIUS_M
-      if (onLast || points.length >= MAX_POINTS) return plant()
+      const hedge = extend ? sceneApi.get(extend.id) : null
+      // Drawn on from an end, the hedge's own points count towards the most it can have.
+      const kept = hedge?.type === 'hedge' ? hedge.path.length - 1 : 0
+      if (onLast || kept + points.length >= MAX_POINTS) return plant()
       useHedgeDraft.setState({ points: [...points, point], hover: point, error: null })
     },
-    [plant],
+    [plant, sceneApi],
   )
   useEffect(() => {
     if (owners++ === 0) useInteractionScope.getState().begin({ kind: 'drafting', tool: 'hedge' })
@@ -105,16 +183,20 @@ export function useHedgeDraftController({
       if (event.key === 'Enter') return plant()
       if (event.key === 'Backspace')
         return useHedgeDraft.setState((state) => ({
-          points: state.points.slice(0, -1),
+          // Drawn on from an end, that end is the hedge's own and is not taken back.
+          points:
+            state.extend && state.points.length <= 1 ? state.points : state.points.slice(0, -1),
           error: null,
         }))
       markToolCancelConsumed()
+      const { extend } = useHedgeDraft.getState()
+      if (extend) return leaveExtension(extend.id)
       resetDraft()
       finishTool()
     }
     window.addEventListener('keydown', onKey, true)
     return () => window.removeEventListener('keydown', onKey, true)
-  }, [view, finishTool, plant])
+  }, [view, finishTool, plant, leaveExtension])
   // The hint card lists the finishing key only once there is something to finish (as the slab's).
   const placed = draft.points.length
   useEffect(() => {

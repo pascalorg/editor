@@ -22,10 +22,12 @@ import {
   useInteractionScope,
   visibleScene,
 } from '@pascal-app/editor'
-import { createPortal, useThree } from '@react-three/fiber'
+import { Html } from '@react-three/drei'
+import { createPortal, useFrame, useThree } from '@react-three/fiber'
+import { Plus } from 'lucide-react'
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react'
-import { Vector3 } from 'three'
-import { snapHedgeDraftPoint } from './draft'
+import { type Group, Vector3 } from 'three'
+import { snapHedgeDraftPoint, startHedgeExtension } from './draft'
 
 type Point = [number, number]
 
@@ -285,6 +287,10 @@ type MidpointRenderProps = Parameters<NonNullable<PolygonEditorProps['renderMidp
 const NO_RAYCAST = () => null
 const POINT_RADIUS = 0.14
 const MIDPOINT_RADIUS = 0.09
+/** How far past an end of an open hedge, on screen, its plus button floats. */
+const EXTEND_OFFSET_PX = 30
+const endOnScreen = new Vector3()
+const beforeOnScreen = new Vector3()
 
 /**
  * A point of the hedge: a ball floating just over the foliage on a thin stem down to the line.
@@ -346,6 +352,77 @@ function HedgePointHandle({
   )
 }
 
+/**
+ * Past each end of an open hedge: a plus button that goes back to drawing the hedge from that
+ * end. It floats a set distance past the end's point on screen, along the line, so at any zoom
+ * it stays clear of the point. A page button over the canvas, so a press on it never reaches the
+ * selection in the scene.
+ */
+function HedgeExtendHandle({
+  hedge,
+  atStart,
+  height,
+  lift,
+  y,
+}: {
+  hedge: HedgeNode
+  atStart: boolean
+  height: number
+  lift: (x: number, z: number) => number
+  y: number
+}) {
+  const [hovered, setHovered] = useState(false)
+  const endRef = useRef<Group>(null)
+  const beforeRef = useRef<Group>(null)
+  const buttonRef = useRef<HTMLButtonElement>(null)
+  useFrame(({ camera, size }) => {
+    if (!(endRef.current && beforeRef.current && buttonRef.current)) return
+    const a = endRef.current.getWorldPosition(endOnScreen).project(camera)
+    const b = beforeRef.current.getWorldPosition(beforeOnScreen).project(camera)
+    const dx = ((a.x - b.x) * size.width) / 2
+    const dy = ((b.y - a.y) * size.height) / 2
+    const length = Math.hypot(dx, dy)
+    // A line seen end on has no direction on screen: the button then floats straight up.
+    const [ux, uy] = length < 1e-3 ? [0, -1] : [dx / length, dy / length]
+    buttonRef.current.style.transform = `translate(${ux * EXTEND_OFFSET_PX}px, ${uy * EXTEND_OFFSET_PX}px)`
+  })
+  const end = atStart ? hedge.path[0] : hedge.path.at(-1)
+  const before = atStart ? hedge.path[1] : hedge.path.at(-2)
+  if (!(end && before)) return null
+  // As high as the balls of the points, so the button reads as one more of them.
+  const top = y + height / 2 + POINT_RADIUS
+  const color = hovered ? ARROW_HOVER_COLOR : ARROW_COLOR
+  return (
+    <group>
+      <group position={[before[0], lift(before[0], before[1]) + top, before[1]]} ref={beforeRef} />
+      <group position={[end[0], lift(end[0], end[1]) + top, end[1]]} ref={endRef}>
+        <Html center style={{ pointerEvents: 'none', userSelect: 'none' }} zIndexRange={[60, 0]}>
+          <button
+            aria-label={
+              atStart ? 'Draw the hedge on from its start' : 'Draw the hedge on from its end'
+            }
+            className="flex h-6 w-6 cursor-copy items-center justify-center rounded-full text-white shadow-md ring-2 ring-white/80"
+            onClick={(event) => {
+              event.stopPropagation()
+              if (event.button === 0) startHedgeExtension(hedge, atStart)
+            }}
+            onPointerDown={(event) => event.stopPropagation()}
+            onPointerEnter={() => setHovered(true)}
+            onPointerLeave={() => setHovered(false)}
+            onPointerUp={(event) => event.stopPropagation()}
+            ref={buttonRef}
+            style={{ background: color, pointerEvents: 'auto' }}
+            title="Continue the hedge from here"
+            type="button"
+          >
+            <Plus className="h-4 w-4" strokeWidth={3} />
+          </button>
+        </Html>
+      </group>
+    </group>
+  )
+}
+
 function HedgePointEditor({ hedge }: { hedge: HedgeNode }) {
   const scene = useThree((state) => state.scene)
   const getThree = useThree((state) => state.get)
@@ -364,19 +441,39 @@ function HedgePointEditor({ hedge }: { hedge: HedgeNode }) {
   }
   const edit = useHedgePointEditing(hedge.id, screenDistance)
   const { snapTarget } = edit
+  const liftAt = useCallback(
+    (x: number, z: number) => ground.heightAt(x, z) - groundY,
+    [ground, groundY],
+  )
   const renderPoint = useCallback(
-    (props: HandleRenderProps) => (
-      <HedgePointHandle
-        handleProps={props.handleProps}
-        height={props.height}
-        highlighted={props.isHovered || props.isDragging || props.index === snapTarget}
-        lift={ground.heightAt(props.position[0], props.position[2]) - groundY}
-        passive={props.isPassive}
-        position={props.position}
-        radius={POINT_RADIUS}
-      />
-    ),
-    [ground, groundY, snapTarget],
+    (props: HandleRenderProps) => {
+      const isEnd = props.index === 0 || props.index === hedge.path.length - 1
+      // An end of an open line can be drawn on from; not while a point is being dragged.
+      const extendable = !hedge.closed && isEnd && !props.isPassive && !props.isDragging
+      return (
+        <>
+          <HedgePointHandle
+            handleProps={props.handleProps}
+            height={props.height}
+            highlighted={props.isHovered || props.isDragging || props.index === snapTarget}
+            lift={liftAt(props.position[0], props.position[2])}
+            passive={props.isPassive}
+            position={props.position}
+            radius={POINT_RADIUS}
+          />
+          {extendable && (
+            <HedgeExtendHandle
+              atStart={props.index === 0}
+              hedge={hedge}
+              height={props.height}
+              lift={liftAt}
+              y={props.position[1]}
+            />
+          )}
+        </>
+      )
+    },
+    [hedge, liftAt, snapTarget],
   )
   const renderMidpoint = useCallback(
     (props: MidpointRenderProps) => (
@@ -384,13 +481,13 @@ function HedgePointEditor({ hedge }: { hedge: HedgeNode }) {
         handleProps={props.handleProps}
         height={props.height}
         highlighted={props.isHovered}
-        lift={ground.heightAt(props.position[0], props.position[2]) - groundY}
+        lift={liftAt(props.position[0], props.position[2])}
         position={props.position}
         radius={MIDPOINT_RADIUS}
         secondary
       />
     ),
-    [ground, groundY],
+    [liftAt],
   )
   // Each point floats just over the hedge, so it is seen and grabbed above the foliage
   // rather than lost inside it.
@@ -420,7 +517,8 @@ function HedgePointEditor({ hedge }: { hedge: HedgeNode }) {
 
 /** A selected hedge shows the points it was drawn through: drag one to move it, drag a
  * midpoint to add one, double-click a point to take it away. A point dropped on its neighbour
- * becomes one with it; an end dropped on the other end closes the hedge into a ring. */
+ * becomes one with it; an end dropped on the other end closes the hedge into a ring. Past each
+ * end of an open hedge a small ball goes back to drawing it on from that end. */
 export default function HedgeSelectionAffordance({ node, readOnly }: SelectionAffordanceProps) {
   const mode = useEditor((state) => state.mode)
   const view = useEditor(visibleScene)
