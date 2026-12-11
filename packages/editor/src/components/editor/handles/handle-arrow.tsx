@@ -110,6 +110,7 @@ export type HandleArrowProps = {
   hover: boolean
   cursor: Cursor
   onHoverChange: (hovered: boolean) => void
+  onDoubleClick?: (event: ThreeEvent<MouseEvent>) => void
   onPointerDown: PointerHandler
   activeCursor?: Cursor
   children?: ReactNode
@@ -488,12 +489,14 @@ export function InvisibleHandleHitArea({
   geometry,
   material,
   onPointerDown,
+  onDoubleClick,
   onPointerEnter,
   onPointerLeave,
   scale,
 }: {
   geometry: BufferGeometry
   material: MeshBasicNodeMaterial
+  onDoubleClick?: (event: ThreeEvent<MouseEvent>) => void
   onPointerDown: PointerHandler
   onPointerEnter: PointerHandler
   onPointerLeave: PointerHandler
@@ -570,6 +573,7 @@ export function InvisibleHandleHitArea({
       layers={EDITOR_LAYER}
       material={material}
       onPointerDown={handlePointerDown}
+      onDoubleClick={onDoubleClick}
       onPointerEnter={onPointerEnter}
       onPointerLeave={onPointerLeave}
       {...({ pointerEventsOrder: HIT_AREA_POINTER_EVENTS_ORDER } as Record<string, unknown>)}
@@ -636,6 +640,7 @@ export function HandleArrow({
   indicatorRotation,
   onHoverChange,
   onPointerDown,
+  onDoubleClick,
   onPointerEnter,
   onPointerLeave,
   thin = false,
@@ -696,6 +701,7 @@ export function HandleArrow({
           geometry={hitGeometry}
           material={hitMaterial}
           onPointerDown={onPointerDown}
+          onDoubleClick={onDoubleClick}
           onPointerEnter={handleEnter}
           onPointerLeave={handleLeave}
           scale={hitScale}

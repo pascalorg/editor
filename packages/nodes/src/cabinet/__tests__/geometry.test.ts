@@ -2,9 +2,9 @@ import { describe, expect, test } from 'bun:test'
 import type {
   AnyNode,
   AnyNodeId,
+  ExtentHandle,
   GeometryContext,
-  HandleDescriptor,
-  LinearResizeHandle,
+  CanonicalHandleDescriptor as HandleDescriptor,
 } from '@pascal-app/core'
 import { cabinetSlots } from '@pascal-app/core'
 import type { BufferAttribute, Mesh, Object3D } from 'three'
@@ -2472,8 +2472,8 @@ describe('cabinet handles', () => {
         ? cabinetDefinition.handles(source, sceneApi as never)
         : (cabinetDefinition.handles ?? [])
     const depthHandles = handles.filter(
-      (handle): handle is LinearResizeHandle<typeof source> =>
-        handle.kind === 'linear-resize' && handle.visible?.(source, sceneApi as never) !== false,
+      (handle): handle is ExtentHandle<typeof source> =>
+        handle.kind === 'extent' && handle.visible?.(source, sceneApi as never) !== false,
     )
     return {
       depthHandles,
@@ -2502,14 +2502,14 @@ describe('cabinet handles', () => {
       sceneApi: ReturnType<typeof sceneApiFixture>,
     ) => HandleDescriptor<CabinetNode>[]
     const depthHandles = buildHandles(source, fixture.sceneApi).filter(
-      (handle): handle is LinearResizeHandle<CabinetNode> => {
+      (handle): handle is ExtentHandle<CabinetNode> => {
         if (
-          handle.kind !== 'linear-resize' ||
+          handle.kind !== 'extent' ||
           handle.visible?.(source, fixture.sceneApi as never) === false
         ) {
           return false
         }
-        const targetId = handle.overrideTarget?.(source, fixture.sceneApi as never) ?? source.id
+        const targetId = handle.target?.(source, fixture.sceneApi as never) ?? source.id
         const target = fixture.sceneApi.get(targetId)
         return target?.type === 'cabinet' && target.runTier === 'base'
       },
@@ -2520,8 +2520,8 @@ describe('cabinet handles', () => {
   test('single cabinet side arrows resize from the dragged side', () => {
     const { handles, node } = moduleHandles()
     const widthHandles = handles.filter(
-      (handle): handle is LinearResizeHandle<typeof node> =>
-        handle.kind === 'linear-resize' && handle.axis === 'x',
+      (handle): handle is ExtentHandle<typeof node> =>
+        handle.kind === 'extent' && handle.axis === 'x',
     )
     const leftHandle = widthHandles.find((handle) => handle.anchor === 'max')
     const rightHandle = widthHandles.find((handle) => handle.anchor === 'min')
@@ -2540,8 +2540,8 @@ describe('cabinet handles', () => {
       sceneApi: ReturnType<typeof sceneApiFixture>,
     ) => HandleDescriptor<CabinetModuleNode>[]
     const widthHandle = handles(fixture.sourceModule, fixture.sceneApi).find(
-      (handle): handle is LinearResizeHandle<CabinetModuleNode> =>
-        handle.kind === 'linear-resize' &&
+      (handle): handle is ExtentHandle<CabinetModuleNode> =>
+        handle.kind === 'extent' &&
         handle.axis === 'x' &&
         handle.anchor === (side === 'right' ? 'min' : 'max'),
     )
@@ -2589,8 +2589,8 @@ describe('cabinet handles', () => {
           ? cabinetModuleDefinition.handles(selected, sceneApi as never)
           : (cabinetModuleDefinition.handles ?? [])
       const widthHandle = handles.find(
-        (handle): handle is LinearResizeHandle<typeof selected> =>
-          handle.kind === 'linear-resize' &&
+        (handle): handle is ExtentHandle<typeof selected> =>
+          handle.kind === 'extent' &&
           handle.axis === 'x' &&
           handle.anchor === (side === 'right' ? 'min' : 'max'),
       )
@@ -2646,8 +2646,8 @@ describe('cabinet handles', () => {
           ? cabinetModuleDefinition.handles(selected, sceneApi as never)
           : (cabinetModuleDefinition.handles ?? [])
       const widthHandle = handles.find(
-        (handle): handle is LinearResizeHandle<typeof selected> =>
-          handle.kind === 'linear-resize' &&
+        (handle): handle is ExtentHandle<typeof selected> =>
+          handle.kind === 'extent' &&
           handle.axis === 'x' &&
           handle.anchor === (side === 'right' ? 'min' : 'max'),
       )
@@ -2741,15 +2741,15 @@ describe('cabinet handles', () => {
         ? cabinetDefinition.handles(run, sceneApi as never)
         : (cabinetDefinition.handles ?? [])
     const depthHandles = handles.filter(
-      (handle): handle is LinearResizeHandle<typeof run> =>
-        handle.kind === 'linear-resize' && handle.visible?.(run, sceneApi as never) !== false,
+      (handle): handle is ExtentHandle<typeof run> =>
+        handle.kind === 'extent' && handle.visible?.(run, sceneApi as never) !== false,
     )
 
     expect(depthHandles.map((handle) => handle.axis).sort()).toEqual(['x', 'z'])
 
     const legHandle = depthHandles.find((handle) => handle.axis === 'x')!
     const frontOffset = leg.depth / 2 + 0.18
-    expect(legHandle.overrideTarget?.(run, sceneApi as never)).toBe(leg.id)
+    expect(legHandle.target?.(run, sceneApi as never)).toBe(leg.id)
     expect(legHandle.placement.position(run, sceneApi as never)[0]).toBeCloseTo(
       leg.position[0] + Math.sin(legRotation) * frontOffset,
     )
@@ -2789,18 +2789,17 @@ describe('cabinet handles', () => {
         ? cabinetDefinition.handles(run, sceneApi as never)
         : (cabinetDefinition.handles ?? [])
     const visibleHandles = handles.filter(
-      (handle) =>
-        handle.kind !== 'linear-resize' || handle.visible?.(run, sceneApi as never) !== false,
+      (handle) => handle.kind !== 'extent' || handle.visible?.(run, sceneApi as never) !== false,
     )
 
     expect(visibleHandles).toHaveLength(2)
     const depthHandle = visibleHandles.find(
-      (handle): handle is LinearResizeHandle<typeof run> =>
-        handle.kind === 'linear-resize' && handle.axis === 'z',
+      (handle): handle is ExtentHandle<typeof run> =>
+        handle.kind === 'extent' && handle.axis === 'z',
     )
     expect(depthHandle).toBeDefined()
-    expect(depthHandle?.overrideTarget?.(run, sceneApi as never)).toBe(run.id)
-    expect(visibleHandles.some((handle) => handle.kind === 'arc-resize')).toBe(true)
+    expect(depthHandle?.target?.(run, sceneApi as never)).toBe(run.id)
+    expect(visibleHandles.some((handle) => handle.kind === 'angle')).toBe(true)
   })
 
   test.each(['left', 'right'] as const)(
@@ -2874,7 +2873,7 @@ describe('cabinet handles', () => {
       const sourceCos = Math.cos(sourceWorld.rotation)
       const sourceSin = Math.sin(sourceWorld.rotation)
       const targetIds = depthHandles.map(
-        (handle) => handle.overrideTarget?.(source, sceneApi as never) ?? source.id,
+        (handle) => handle.target?.(source, sceneApi as never) ?? source.id,
       )
 
       expect(new Set(targetIds)).toEqual(new Set(runs.map((run) => run.id)))
@@ -2899,8 +2898,7 @@ describe('cabinet handles', () => {
         const expectedX = sourceCos * dx - sourceSin * dz
         const expectedZ = sourceSin * dx + sourceCos * dz
         const handle = depthHandles.find(
-          (candidate) =>
-            (candidate.overrideTarget?.(source, sceneApi as never) ?? source.id) === run.id,
+          (candidate) => (candidate.target?.(source, sceneApi as never) ?? source.id) === run.id,
         )!
         const position = handle.placement.position(source, sceneApi as never)
 
@@ -2915,8 +2913,7 @@ describe('cabinet handles', () => {
     (side) => {
       const { depthHandles, leg, sceneApi, source, thirdRun } = generatedU(side)
       const handle = depthHandles.find(
-        (candidate) =>
-          (candidate.overrideTarget?.(source, sceneApi as never) ?? source.id) === leg.id,
+        (candidate) => (candidate.target?.(source, sceneApi as never) ?? source.id) === leg.id,
       )!
       const patch = handle.apply(source, 0.78, sceneApi as never)
 
@@ -2965,10 +2962,10 @@ describe('cabinet handles', () => {
       typeof cabinetDefinition.handles === 'function'
         ? cabinetDefinition.handles(run, sceneApi as never)
         : (cabinetDefinition.handles ?? [])
-    ).find((handle) => handle.kind === 'arc-resize' && handle.shape === 'rotate')
+    ).find((handle) => handle.kind === 'angle' && handle.shape === 'rotate')
 
     expect(rotateHandle).toBeDefined()
-    if (!(rotateHandle && rotateHandle.kind === 'arc-resize')) return
+    if (!(rotateHandle && rotateHandle.kind === 'angle')) return
 
     const center = rotateHandle.rotationCenter!(run, sceneApi as never)
     const before = localPointToWorld(run, center)

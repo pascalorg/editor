@@ -1,3 +1,4 @@
+import { resolveParamBounds, resolveParamHost } from '../registry/param-bounds'
 import { nodeRegistry } from '../registry/registry'
 import type { IntentTopConfig } from '../registry/types'
 import { isElementNode } from '../schema/element-classes'
@@ -560,9 +561,11 @@ export function getNodeIntentHeightRange(
     .flatMap((group) => group.fields)
     .find((entry) => entry.key === fieldKey && entry.kind === 'number')
   if (field && field.kind === 'number') {
+    const host = resolveParamHost(node, nodes)
+    const { min, max } = resolveParamBounds(field, node, host)
     return {
-      min: field.min ?? DEFAULT_INTENT_HEIGHT_MIN_M,
-      max: field.max ?? DEFAULT_INTENT_HEIGHT_MAX_M,
+      min: min ?? DEFAULT_INTENT_HEIGHT_MIN_M,
+      max: max ?? DEFAULT_INTENT_HEIGHT_MAX_M,
     }
   }
   return { min: DEFAULT_INTENT_HEIGHT_MIN_M, max: DEFAULT_INTENT_HEIGHT_MAX_M }

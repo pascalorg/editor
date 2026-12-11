@@ -55,13 +55,6 @@ msgstr "← Все инструменты строительства"
 msgid "app.buildTab.chooseGateOrOpenPassageThen"
 msgstr "Выберите калитку или проём и щёлкните по нужному месту на любом заборе. Размещённые калитки и проёмы остаются частью своего забора."
 
-# Source-Hash: 8fd051e1e1a6c1a1
-# Review: human
-# English: "Click a lineset to lay the line beside it."
-#: apps/editor/components/build-tab.tsx
-msgid "app.buildTab.clickALinesetToLayThe"
-msgstr "Щёлкните по трассе, чтобы проложить линию рядом с ней."
-
 # Source-Hash: 7308869944020839
 # Review: human
 # English: "Double gate"
@@ -82,13 +75,6 @@ msgstr "Элементы и дополнения"
 #: apps/editor/components/build-tab.tsx
 msgid "app.buildTab.fenceFeatures"
 msgstr "Элементы забора"
-
-# Source-Hash: 62803100bd6e7cc2
-# Review: human
-# English: "Follow lineset"
-#: apps/editor/components/build-tab.tsx
-msgid "app.buildTab.followLineset"
-msgstr "Вдоль трассы"
 
 # Source-Hash: 4a479aa23542d766
 # Review: human
@@ -125,13 +111,6 @@ msgstr "Наведите на забор для предпросмотра. Щё
 msgid "app.buildTab.leaves"
 msgstr "Створки"
 
-# Source-Hash: c34c9b36492c6e21
-# Review: human
-# English: "Liquid Line"
-#: apps/editor/components/build-tab.tsx
-msgid "app.buildTab.liquidLine"
-msgstr "Жидкостная линия"
-
 # Source-Hash: c15c1af69ec5c1eb
 # Review: human
 # English: "Match fence style"
@@ -145,20 +124,6 @@ msgstr "Как у забора"
 #: apps/editor/components/build-tab.tsx
 msgid "app.buildTab.mep"
 msgstr "Инженерные системы"
-
-# Source-Hash: 50accd740fa2e736
-# Review: human
-# English: "Off"
-#: apps/editor/components/build-tab.tsx
-msgid "app.buildTab.off"
-msgstr "Выкл."
-
-# Source-Hash: 9cc01faad79c28da
-# Review: human
-# English: "On"
-#: apps/editor/components/build-tab.tsx
-msgid "app.buildTab.on"
-msgstr "Вкл."
 
 # Source-Hash: e04298381837252f
 # Review: human
@@ -250,13 +215,6 @@ msgstr "Плита, потолок, колонна…"
 #: apps/editor/components/build-tab.tsx
 msgid "app.buildTab.solidPrivacy"
 msgstr "Глухой забор"
-
-# Source-Hash: e2b1a3bb9630b33b
-# Review: human
-# English: "Trace a line alongside an existing lineset (F)."
-#: apps/editor/components/build-tab.tsx
-msgid "app.buildTab.traceALineAlongsideAnExisting"
-msgstr "Проведите линию рядом с существующей трассой (F)."
 
 # Source-Hash: eba3df14a2de0812
 # Review: human
@@ -648,13 +606,6 @@ msgstr "Элементы и дополнения"
 msgid "app.lib.buildPanelModel.fence"
 msgstr "Забор"
 
-# Source-Hash: 62803100bd6e7cc2
-# Review: human
-# English: "Follow lineset"
-#: apps/editor/lib/build-panel-model.ts
-msgid "app.lib.buildPanelModel.followLineset"
-msgstr "Вдоль трассы"
-
 # Source-Hash: c80972ec078ac551
 # Review: human
 # English: "Gates & openings"
@@ -689,20 +640,6 @@ msgstr "Инженерные системы"
 #: apps/editor/lib/build-panel-model.ts
 msgid "app.lib.buildPanelModel.modularCabinet"
 msgstr "Модульный шкаф"
-
-# Source-Hash: 50accd740fa2e736
-# Review: human
-# English: "Off"
-#: apps/editor/lib/build-panel-model.ts
-msgid "app.lib.buildPanelModel.off"
-msgstr "Выкл."
-
-# Source-Hash: 9cc01faad79c28da
-# Review: human
-# English: "On"
-#: apps/editor/lib/build-panel-model.ts
-msgid "app.lib.buildPanelModel.on"
-msgstr "Вкл."
 
 # Source-Hash: 3fafdc69e7756f19
 # Review: human
@@ -2828,6 +2765,15 @@ msgstr "Закрыть"
 msgid "editor.dismissCameraControlsHint"
 msgstr "Закрыть подсказку по управлению камерой"
 
+# Review: required
+# AI-Provider: claude-code
+# Source-Hash: f83810f6a34fd437
+# English: "Limit of 64 points reached. Finish the shape or remove a point."
+#: packages/editor/src/lib/drawing-family.ts
+#, fuzzy
+msgid "editor.drawing.pointLimit"
+msgstr "Достигнут предел в 64 точки. Завершите фигуру или удалите точку."
+
 # Source-Hash: aeac665749d3101d
 # Review: human
 # English: "Expand sidebar"
@@ -3471,6 +3417,7 @@ msgstr "Выйти из умного замера"
 # Review: human
 # English: "Finish"
 #: packages/editor/src/components/ui/helpers/helper-manager.tsx
+#: packages/editor/src/components/ui/helpers/placement-family-helper.tsx
 msgid "editor.helpers.helperManager.finish"
 msgstr "Закончить"
 
@@ -3619,6 +3566,7 @@ msgstr "Убрать покраску или сбросить поверхнос
 # Review: human
 # English: "Remove last point"
 #: packages/editor/src/components/ui/helpers/helper-manager.tsx
+#: packages/editor/src/components/ui/helpers/placement-family-helper.tsx
 msgid "editor.helpers.helperManager.removeLastPoint"
 msgstr "Убрать последнюю точку"
 
@@ -3714,6 +3662,7 @@ msgstr "Стена или пол за комнатой"
 # Review: human
 # English: "Cancel"
 #: packages/editor/src/components/ui/helpers/item-helper.tsx
+#: packages/editor/src/components/ui/helpers/placement-family-helper.tsx
 msgid "editor.helpers.itemHelper.cancel"
 msgstr "Отмена"
 
@@ -3735,8 +3684,38 @@ msgstr "Поставить"
 # Review: human
 # English: "Rotate"
 #: packages/editor/src/components/ui/helpers/item-helper.tsx
+#: packages/editor/src/components/ui/helpers/placement-family-helper.tsx
 msgid "editor.helpers.itemHelper.rotate"
 msgstr "Повернуть"
+
+# Review: required
+# Review: required
+# AI-Provider: claude-code
+# Source-Hash: b0d47b829924552b
+# English: "Clear draft / exit"
+#: packages/editor/src/components/ui/helpers/placement-family-helper.tsx
+#, fuzzy
+msgid "editor.helpers.placementFamily.cancelDraft"
+msgstr "Очистить эскиз / выйти"
+
+# Review: required
+# Review: required
+# AI-Provider: claude-code
+# Source-Hash: 2fae01dd6dc2f402
+# English: "Next 15° ray"
+#: packages/editor/src/components/ui/helpers/placement-family-helper.tsx
+#, fuzzy
+msgid "editor.helpers.placementFamily.nextRay"
+msgstr "Следующий луч через 15°"
+
+# Review: required
+# AI-Provider: claude-code
+# Source-Hash: 80ae7696da42b387
+# English: "Open / close"
+#: packages/editor/src/components/ui/helpers/placement-family-helper.tsx
+#, fuzzy
+msgid "editor.helpers.placementFamily.openClose"
+msgstr "Открыть / закрыть"
 
 # Source-Hash: e9dfc2a178bca5f7
 # Review: human
@@ -3745,6 +3724,33 @@ msgstr "Повернуть"
 msgid "editor.helpers.registeredToolHelper.guidedConstraintsBypassed"
 msgstr "Привязки и ограничения отключены"
 
+# Review: required
+# AI-Provider: claude-code
+# Source-Hash: 134df6040485699b
+# English: "Add liquid line beside (left)"
+#: packages/nodes/src/i18n/definition-messages.ts
+#, fuzzy
+msgid "editor.inspector.action.addLiquidLineBesideLeft.1g77ctw"
+msgstr "Добавить жидкостную линию рядом (слева)"
+
+# Review: required
+# AI-Provider: claude-code
+# Source-Hash: 48183eefab7fff8e
+# English: "Add liquid line beside (right)"
+#: packages/nodes/src/i18n/definition-messages.ts
+#, fuzzy
+msgid "editor.inspector.action.addLiquidLineBesideRight.r6c151"
+msgstr "Добавить жидкостную линию рядом (справа)"
+
+# Review: required
+# AI-Provider: claude-code
+# Source-Hash: 6eaa0e2a78d44d59
+# English: "Auto-fit to roof"
+#: packages/nodes/src/i18n/definition-messages.ts
+#, fuzzy
+msgid "editor.inspector.action.autoFitToRoof.1esxox9"
+msgstr "Подогнать к крыше"
+
 # Source-Hash: ee1aea20da912bab
 # Review: required
 # English: "Detach part"
@@ -3752,6 +3758,15 @@ msgstr "Привязки и ограничения отключены"
 #, fuzzy
 msgid "editor.inspector.action.detachPart"
 msgstr "Отсоединить часть"
+
+# Review: required
+# AI-Provider: claude-code
+# Source-Hash: 2caa4dfc749a8eeb
+# English: "Portrait / landscape"
+#: packages/nodes/src/i18n/definition-messages.ts
+#, fuzzy
+msgid "editor.inspector.action.portraitLandscape.vgtsu6"
+msgstr "Вертикально / горизонтально"
 
 # Source-Hash: 487ffdc11bd86645
 # Review: required
@@ -3812,12 +3827,57 @@ msgstr "Автопролёт"
 msgid "editor.inspector.field.backRatio.1ughd99"
 msgstr "Задняя доля"
 
+# Review: required
+# AI-Provider: claude-code
+# Source-Hash: 8ac759800075c2a4
+# English: "Band extent"
+#: packages/nodes/src/i18n/definition-messages.ts
+#, fuzzy
+msgid "editor.inspector.field.bandExtent.17ltt5a"
+msgstr "Выступ пояска"
+
+# Review: required
+# AI-Provider: claude-code
+# Source-Hash: a6b751cba3caa46b
+# English: "Band height"
+#: packages/nodes/src/i18n/definition-messages.ts
+#, fuzzy
+msgid "editor.inspector.field.bandHeight.14l7i69"
+msgstr "Высота пояска"
+
+# Review: required
+# AI-Provider: claude-code
+# Source-Hash: b1139b090d7a81d3
+# English: "Band offset"
+#: packages/nodes/src/i18n/definition-messages.ts
+#, fuzzy
+msgid "editor.inspector.field.bandOffset.zmi705"
+msgstr "Смещение пояска"
+
+# Review: required
+# AI-Provider: claude-code
+# Source-Hash: 9f41bb7ff87be621
+# English: "Band style"
+#: packages/nodes/src/i18n/definition-messages.ts
+#, fuzzy
+msgid "editor.inspector.field.bandStyle.166yozb"
+msgstr "Стиль пояска"
+
 # Source-Hash: 75dfae8d9f03fa0e
 # Review: human
 # English: "Base height"
 #: packages/nodes/src/i18n/definition-messages.ts
 msgid "editor.inspector.field.baseHeight.1hs4zdf"
 msgstr "Высота основания"
+
+# Review: required
+# AI-Provider: claude-code
+# Source-Hash: 1c29df98314a128e
+# English: "Base inset"
+#: packages/nodes/src/i18n/definition-messages.ts
+#, fuzzy
+msgid "editor.inspector.field.baseInset.tvu8vx"
+msgstr "Отступ основания"
 
 # Source-Hash: 1cc2da12e8463e85
 # Review: human
@@ -3849,6 +3909,24 @@ msgstr "Ширина балки"
 #, fuzzy
 msgid "editor.inspector.field.bladeWidth.6rnj1x"
 msgstr "Ширина листа"
+
+# Review: required
+# AI-Provider: claude-code
+# Source-Hash: 16c3f6ea49c3a1d5
+# English: "Body hollow depth"
+#: packages/nodes/src/i18n/definition-messages.ts
+#, fuzzy
+msgid "editor.inspector.field.bodyHollowDepth.1tds9i1"
+msgstr "Глубина полости корпуса"
+
+# Review: required
+# AI-Provider: claude-code
+# Source-Hash: 0ce799554d83448e
+# English: "Body hollow margin"
+#: packages/nodes/src/i18n/definition-messages.ts
+#, fuzzy
+msgid "editor.inspector.field.bodyHollowMargin.zvflq2"
+msgstr "Отступ полости корпуса"
 
 # Source-Hash: b98c0d0189526335
 # Review: human
@@ -3885,12 +3963,23 @@ msgstr "Высота кабины"
 msgid "editor.inspector.field.canopyForm.1czzggp"
 msgstr "Форма навеса"
 
-# Source-Hash: d52b53241789ee63
-# Review: human
-# English: "Cap"
+# Review: required
+# AI-Provider: claude-code
+# Source-Hash: 2c464983d28aa8cb
+# English: "Cap gap"
 #: packages/nodes/src/i18n/definition-messages.ts
-msgid "editor.inspector.field.cap.s0thej"
-msgstr "Колпак"
+#, fuzzy
+msgid "editor.inspector.field.capGap.1q78aor"
+msgstr "Зазор колпака"
+
+# Review: required
+# AI-Provider: claude-code
+# Source-Hash: 6ac22e6f44ddda48
+# English: "Cap height"
+#: packages/nodes/src/i18n/definition-messages.ts
+#, fuzzy
+msgid "editor.inspector.field.capHeight.60pnae"
+msgstr "Высота колпака"
 
 # Source-Hash: 2f2e49598ec8188e
 # Review: human
@@ -4086,6 +4175,15 @@ msgstr "Изгиб"
 msgid "editor.inspector.field.curveOffset.l4xhvr"
 msgstr "Смещение кривой"
 
+# Review: required
+# AI-Provider: claude-code
+# Source-Hash: 1fa677c696e1e062
+# English: "Cutout offset"
+#: packages/nodes/src/i18n/definition-messages.ts
+#, fuzzy
+msgid "editor.inspector.field.cutoutOffset.1iuqvuc"
+msgstr "Смещение выреза"
+
 # Source-Hash: 69179f4caa384585
 # Review: human
 # English: "Damper angle"
@@ -4137,6 +4235,24 @@ msgstr "Диаметр"
 #: packages/nodes/src/i18n/definition-messages.ts
 msgid "editor.inspector.field.diameter2.pm6cl4"
 msgstr "Диаметр 2"
+
+# Review: required
+# AI-Provider: claude-code
+# Source-Hash: 13fa41b43b6760db
+# English: "Distance along ridge"
+#: packages/nodes/src/i18n/definition-messages.ts
+#, fuzzy
+msgid "editor.inspector.field.distanceAlongRidge.1kawipw"
+msgstr "Расстояние вдоль конька"
+
+# Review: required
+# AI-Provider: claude-code
+# Source-Hash: 970f54095d9f1957
+# English: "Dome curvature"
+#: packages/nodes/src/i18n/definition-messages.ts
+#, fuzzy
+msgid "editor.inspector.field.domeCurvature.27o1cn"
+msgstr "Кривизна купола"
 
 # Source-Hash: 5747145349432396
 # Review: human
@@ -4384,6 +4500,15 @@ msgstr "Форма дымохода"
 #: packages/nodes/src/i18n/definition-messages.ts
 msgid "editor.inspector.field.flueSpacing.exhzco"
 msgstr "Расстояние между дымоходами"
+
+# Review: required
+# AI-Provider: claude-code
+# Source-Hash: 106186afe49b79b3
+# English: "Flue wall thickness"
+#: packages/nodes/src/i18n/definition-messages.ts
+#, fuzzy
+msgid "editor.inspector.field.flueWallThickness.qdhxp1"
+msgstr "Толщина стенки дымохода (стена)"
 
 # Source-Hash: d04366bc15791583
 # Review: required
@@ -4642,6 +4767,15 @@ msgstr "С утеплением"
 msgid "editor.inspector.field.insulationR.663ufx"
 msgstr "Теплосопротивление R утеплителя"
 
+# Review: required
+# AI-Provider: claude-code
+# Source-Hash: 6e740e51f8ad2d95
+# English: "Label"
+#: packages/nodes/src/i18n/definition-messages.ts
+#, fuzzy
+msgid "editor.inspector.field.label.1827q8t"
+msgstr "Метка"
+
 # Source-Hash: fe661655ba41b709
 # Review: human
 # English: "Lantern height"
@@ -4801,6 +4935,24 @@ msgstr "Конструкция как у основной крыши"
 msgid "editor.inspector.field.moss.puxfub"
 msgstr "Мох"
 
+# Review: required
+# AI-Provider: claude-code
+# Source-Hash: 2388834421c99798
+# English: "Motor housing"
+#: packages/nodes/src/i18n/definition-messages.ts
+#, fuzzy
+msgid "editor.inspector.field.motorHousing.8ide7l"
+msgstr "Корпус двигателя"
+
+# Review: required
+# AI-Provider: claude-code
+# Source-Hash: a45872ce7d850f60
+# English: "Motor housing size"
+#: packages/nodes/src/i18n/definition-messages.ts
+#, fuzzy
+msgid "editor.inspector.field.motorHousingSize.17j28g2"
+msgstr "Размер корпуса двигателя"
+
 # Source-Hash: 06b36a09a84fa8b1
 # Review: human
 # English: "Mount"
@@ -4871,12 +5023,57 @@ msgstr "Форма выхода"
 msgid "editor.inspector.field.overhang.b5ljpv"
 msgstr "Свес"
 
+# Review: required
+# AI-Provider: claude-code
+# Source-Hash: d8d648caa7c84377
+# English: "Panel depth"
+#: packages/nodes/src/i18n/definition-messages.ts
+#, fuzzy
+msgid "editor.inspector.field.panelDepth.eaer5k"
+msgstr "Глубина панели"
+
 # Source-Hash: 50d7e5e370667f63
 # Review: human
 # English: "Panel height"
 #: packages/nodes/src/i18n/definition-messages.ts
 msgid "editor.inspector.field.panelHeight.1kf31vk"
 msgstr "Высота панели"
+
+# Review: required
+# AI-Provider: claude-code
+# Source-Hash: 3f35a5e87b5d18e3
+# English: "Panel margin"
+#: packages/nodes/src/i18n/definition-messages.ts
+#, fuzzy
+msgid "editor.inspector.field.panelMargin.12igmy1"
+msgstr "Отступ панели"
+
+# Review: required
+# AI-Provider: claude-code
+# Source-Hash: daf0d4b5f776f11b
+# English: "Panel offset top"
+#: packages/nodes/src/i18n/definition-messages.ts
+#, fuzzy
+msgid "editor.inspector.field.panelOffsetTop.13dndbj"
+msgstr "Верхний отступ панели"
+
+# Review: required
+# AI-Provider: claude-code
+# Source-Hash: 8e1a0cfc91967be1
+# English: "Panel style"
+#: packages/nodes/src/i18n/definition-messages.ts
+#, fuzzy
+msgid "editor.inspector.field.panelStyle.1rtjbk0"
+msgstr "Стиль панели"
+
+# Source-Hash: 09c92a322a9797bc
+# Review: required
+# AI-Provider: claude-code
+# English: "Panel type preset"
+#: packages/nodes/src/i18n/definition-messages.ts
+#, fuzzy
+msgid "editor.inspector.field.panelTypePreset.c59dsu"
+msgstr "Предустановка типа панели"
 
 # Source-Hash: 068d9e0adabc4578
 # Review: human
@@ -5359,12 +5556,30 @@ msgstr "Вид плеча"
 msgid "editor.inspector.field.showCenterColumn.1uggg45"
 msgstr "Показать центральную колонну"
 
+# Review: required
+# AI-Provider: claude-code
+# Source-Hash: bd9baf7438b432c3
+# English: "Show end bubble"
+#: packages/nodes/src/i18n/definition-messages.ts
+#, fuzzy
+msgid "editor.inspector.field.showEndBubble.5pmhop"
+msgstr "Показать маркер конца"
+
 # Source-Hash: 80214dc086ebc1b1
 # Review: human
 # English: "Show infill"
 #: packages/nodes/src/i18n/definition-messages.ts
 msgid "editor.inspector.field.showInfill.33rv7u"
 msgstr "Показать заполнение"
+
+# Review: required
+# AI-Provider: claude-code
+# Source-Hash: ac6141366c273be0
+# English: "Show start bubble"
+#: packages/nodes/src/i18n/definition-messages.ts
+#, fuzzy
+msgid "editor.inspector.field.showStartBubble.llhtly"
+msgstr "Показать маркер начала"
 
 # Source-Hash: f02d6cdfb4c6ad08
 # Review: human
@@ -5502,6 +5717,15 @@ msgstr "Слоистость"
 msgid "editor.inspector.field.style.nf3vcm"
 msgstr "Стиль"
 
+# Source-Hash: 355be16dd040cb4f
+# Review: required
+# AI-Provider: claude-code
+# English: "Style preset"
+#: packages/nodes/src/i18n/definition-messages.ts
+#, fuzzy
+msgid "editor.inspector.field.stylePreset.1pjgoih"
+msgstr "Предустановка стиля"
+
 # Source-Hash: 7b3f016989c631a7
 # Review: human
 # English: "Suction diameter"
@@ -5613,6 +5837,24 @@ msgstr "Режим верхней площадки"
 #: packages/nodes/src/i18n/definition-messages.ts
 msgid "editor.inspector.field.topRailHeight.fscisv"
 msgstr "Высота верхнего поручня"
+
+# Review: required
+# AI-Provider: claude-code
+# Source-Hash: cab9d8edc4ec86f6
+# English: "Top taper"
+#: packages/nodes/src/i18n/definition-messages.ts
+#, fuzzy
+msgid "editor.inspector.field.topTaper.goriq"
+msgstr "Сужение сверху"
+
+# Review: required
+# AI-Provider: claude-code
+# Source-Hash: 64d1dd2fea872abb
+# English: "Track width"
+#: packages/nodes/src/i18n/definition-messages.ts
+#, fuzzy
+msgid "editor.inspector.field.trackWidth.1cla13k"
+msgstr "Ширина направляющей"
 
 # Source-Hash: 8c5502f1d8087b7b
 # Review: human
@@ -5739,12 +5981,14 @@ msgstr "Воздух"
 msgid "editor.inspector.group.appearance.dli9wf"
 msgstr "Внешний вид"
 
-# Source-Hash: faaa4f6b40001667
-# Review: human
-# English: "Body"
+# Review: required
+# AI-Provider: claude-code
+# Source-Hash: 0d42509b34b05dec
+# English: "Bands"
 #: packages/nodes/src/i18n/definition-messages.ts
-msgid "editor.inspector.group.body.ign4wl"
-msgstr "Корпус"
+#, fuzzy
+msgid "editor.inspector.group.bands.zzpczz"
+msgstr "Пояски"
 
 # Source-Hash: fdf7108a011bd94b
 # Review: human
@@ -5975,6 +6219,15 @@ msgstr "Подвесы"
 msgid "editor.inspector.group.hardware.1nygwm1"
 msgstr "Фурнитура"
 
+# Review: required
+# AI-Provider: claude-code
+# Source-Hash: 646ef0fbcbc58edf
+# English: "Height"
+#: packages/nodes/src/i18n/definition-messages.ts
+#, fuzzy
+msgid "editor.inspector.group.height.7puwki"
+msgstr "Высота"
+
 # Source-Hash: 2a47557eb4a5f766
 # Review: human
 # English: "Hung wall"
@@ -5996,13 +6249,6 @@ msgstr "Идентификация"
 #: packages/nodes/src/i18n/definition-messages.ts
 msgid "editor.inspector.group.insulation.1kyo5e7"
 msgstr "Утепление"
-
-# Source-Hash: d4c6c2495c233bb5
-# Review: human
-# English: "Lantern"
-#: packages/nodes/src/i18n/definition-messages.ts
-msgid "editor.inspector.group.lantern.1h7o2xb"
-msgstr "Фонарь"
 
 # Source-Hash: 54800340a0eeab23
 # Review: required
@@ -6063,6 +6309,15 @@ msgstr "Проём"
 msgid "editor.inspector.group.panelDimensions.b59qe6"
 msgstr "Размеры панели"
 
+# Review: required
+# AI-Provider: claude-code
+# Source-Hash: 6ce059aee1386f72
+# English: "Panels"
+#: packages/nodes/src/i18n/definition-messages.ts
+#, fuzzy
+msgid "editor.inspector.group.panels.1gtmeqq"
+msgstr "Панели"
+
 # Source-Hash: 373b929318436fe3
 # Review: required
 # English: "Parameters"
@@ -6091,6 +6346,15 @@ msgstr "Размещение"
 #: packages/nodes/src/i18n/definition-messages.ts
 msgid "editor.inspector.group.position.1quewx6"
 msgstr "Положение"
+
+# Review: required
+# AI-Provider: claude-code
+# Source-Hash: 441f7f652ea6a0d8
+# English: "Preset"
+#: packages/nodes/src/i18n/definition-messages.ts
+#, fuzzy
+msgid "editor.inspector.group.preset.1jsxhz2"
+msgstr "Предустановка"
 
 # Source-Hash: 96ad4bd0f7baa40e
 # Review: human
@@ -6381,6 +6645,15 @@ msgstr "Дроссель-клапан"
 #: packages/nodes/src/i18n/definition-messages.ts
 msgid "editor.inspector.option.cable.fp50zq"
 msgstr "Кабель"
+
+# Review: required
+# AI-Provider: claude-code
+# Source-Hash: d52b53241789ee63
+# English: "Cap"
+#: packages/nodes/src/i18n/definition-messages.ts
+#, fuzzy
+msgid "editor.inspector.option.cap.s0thej"
+msgstr "Колпак"
 
 # Source-Hash: 69129e514347672a
 # Review: human
@@ -6838,13 +7111,6 @@ msgstr "Тип K"
 msgid "editor.inspector.option.landing.tyqarg"
 msgstr "Площадка"
 
-# Source-Hash: d4c6c2495c233bb5
-# Review: human
-# English: "Lantern"
-#: packages/nodes/src/i18n/definition-messages.ts
-msgid "editor.inspector.option.lantern.1h7o2xb"
-msgstr "Фонарь"
-
 # Source-Hash: 9477f663422698ae
 # Review: human
 # English: "Leave"
@@ -6865,13 +7131,6 @@ msgstr "Слева"
 #: packages/nodes/src/i18n/definition-messages.ts
 msgid "editor.inspector.option.level.i4lhtp"
 msgstr "Уровень"
-
-# Source-Hash: a281a83a9fef6b88
-# Review: human
-# English: "Low profile"
-#: packages/nodes/src/i18n/definition-messages.ts
-msgid "editor.inspector.option.lowProfile.1h9lgzg"
-msgstr "Низкопрофильный"
 
 # Source-Hash: 7f7bb0e875af3260
 # Review: human
@@ -6972,13 +7231,6 @@ msgstr "Пропустить"
 #: packages/nodes/src/i18n/definition-messages.ts
 msgid "editor.inspector.option.open.n6hn1l"
 msgstr "Открытый"
-
-# Source-Hash: e04298381837252f
-# Review: human
-# English: "Opening"
-#: packages/nodes/src/i18n/definition-messages.ts
-msgid "editor.inspector.option.opening.dfet3"
-msgstr "Проём"
 
 # Source-Hash: cc72b9bda6b30b5c
 # Review: human
@@ -7090,6 +7342,15 @@ msgstr "Приподнятый"
 # English: "Rect"
 #: packages/nodes/src/i18n/definition-messages.ts
 msgid "editor.inspector.option.rect.tpfvaf"
+msgstr "Прямоугольный"
+
+# Review: required
+# AI-Provider: claude-code
+# Source-Hash: f29fef1beeb25f22
+# English: "Rectangular"
+#: packages/nodes/src/i18n/definition-messages.ts
+#, fuzzy
+msgid "editor.inspector.option.rectangular.yvgl4r"
 msgstr "Прямоугольный"
 
 # Source-Hash: 68206f70689b2340
@@ -7251,13 +7512,6 @@ msgstr "Наклонный короб"
 #: packages/nodes/src/i18n/definition-messages.ts
 msgid "editor.inspector.option.slat.1p9njbz"
 msgstr "Рейка"
-
-# Source-Hash: 18cbc73c5e1590aa
-# Review: human
-# English: "Sliding"
-#: packages/nodes/src/i18n/definition-messages.ts
-msgid "editor.inspector.option.sliding.cd0jox"
-msgstr "Раздвижной"
 
 # Source-Hash: e6d82e606b8c9301
 # Review: human
@@ -7506,13 +7760,6 @@ msgstr "Вентиляционный выход"
 #, fuzzy
 msgid "editor.inspector.option.volcanic.yuogew"
 msgstr "Вулканический"
-
-# Source-Hash: 7eee9aff0dd520b6
-# Review: human
-# English: "Walk on"
-#: packages/nodes/src/i18n/definition-messages.ts
-msgid "editor.inspector.option.walkOn.1n5sg9l"
-msgstr "Проходимая"
 
 # Source-Hash: 2210e5ee50b74dc9
 # Review: human
@@ -9996,6 +10243,15 @@ msgstr "Сбросить"
 msgid "editor.panels.panelWrapper.titleHitAnErrorAndWas"
 msgstr "«{title}» дал сбой и отключён до перезапуска."
 
+# Source-Hash: 9e9715d52410c86f
+# Review: required
+# AI-Provider: claude-code
+# English: "Custom"
+#: packages/editor/src/components/ui/panels/parametric-field-control.tsx
+#, fuzzy
+msgid "editor.panels.parametricFieldControl.custom"
+msgstr "Пользовательский"
+
 # Source-Hash: 37d9f63758abdb67
 # Review: human
 # English: "Mixed"
@@ -10037,6 +10293,15 @@ msgstr "Удалить целиком: {kind}"
 msgid "editor.panels.parametricInspector.deleteWithContents"
 msgstr "Удалить вместе с содержимым"
 
+# Source-Hash: 34dc96fe77a31e51
+# Review: required
+# AI-Provider: claude-code
+# English: "Duplicate"
+#: packages/editor/src/components/ui/panels/parametric-inspector.tsx
+#, fuzzy
+msgid "editor.panels.parametricInspector.duplicate"
+msgstr "Дублировать"
+
 # Source-Hash: c48c4129c9ed249a
 # Review: required
 # AI-Provider: claude-code
@@ -10056,6 +10321,16 @@ msgstr "Переместить: {kind}"
 #, fuzzy
 msgid "editor.panels.parametricInspector.moveWholeKind"
 msgstr "Переместить целиком: {kind}"
+
+# Source-Hash: 07e3151c5e85a246
+# Review: required
+# AI-Provider: claude-code
+# English: "Select parent"
+#: packages/editor/src/components/editor/registry-action-contributions.tsx
+#: packages/editor/src/components/ui/panels/parametric-inspector.tsx
+#, fuzzy
+msgid "editor.panels.parametricInspector.selectParent"
+msgstr "Выбрать родителя"
 
 # Source-Hash: c0774c185060fc13
 # Review: human
@@ -11202,6 +11477,87 @@ msgstr "Удалить область"
 msgid "editor.panels.wallRegionList.paintRegions"
 msgstr "Области покраски"
 
+# Source-Hash: a38526dfd299cd43
+# Review: required
+# AI-Provider: claude-code
+# English: "This position overlaps another object. Hold Alt to place freely."
+#: packages/editor/src/lib/placement-family.ts
+#, fuzzy
+msgid "editor.placement.blocked"
+msgstr "В этом положении объект пересекается с другим объектом. Удерживайте Alt для свободного размещения."
+
+# Source-Hash: d174ac80fd787d09
+# Review: required
+# AI-Provider: claude-code
+# English: "Switch to 3D to move this onto another surface."
+#: packages/editor/src/lib/placement-family.ts
+#, fuzzy
+msgid "editor.placement.changeSurfaceIn3d"
+msgstr "Переключитесь в 3D, чтобы переместить объект на другую поверхность."
+
+# Source-Hash: dc15de41be66448d
+# Review: required
+# AI-Provider: claude-code
+# English: "There isn’t room for this here."
+#: packages/editor/src/lib/placement-family.ts
+#, fuzzy
+msgid "editor.placement.doesNotFit"
+msgstr "Здесь недостаточно места."
+
+# Source-Hash: 1aeebded0ca5fe21
+# Review: required
+# AI-Provider: claude-code
+# English: "This can’t be placed here."
+#: packages/editor/src/lib/placement-family.ts
+#, fuzzy
+msgid "editor.placement.invalid"
+msgstr "Здесь нельзя разместить этот объект."
+
+# Source-Hash: 143976639db83476
+# Review: required
+# AI-Provider: claude-code
+# English: "Point at a ceiling to place this."
+#: packages/editor/src/lib/placement-family.ts
+#, fuzzy
+msgid "editor.placement.needsCeiling"
+msgstr "Наведите указатель на потолок, чтобы разместить объект."
+
+# Source-Hash: 34a2b69666d9f11d
+# Review: required
+# AI-Provider: claude-code
+# English: "Point at a roof slope to place this."
+#: packages/editor/src/lib/placement-family.ts
+#, fuzzy
+msgid "editor.placement.needsRoofSlope"
+msgstr "Наведите указатель на скат крыши, чтобы разместить объект."
+
+# Source-Hash: d640ee8dcf3d5e29
+# Review: required
+# AI-Provider: claude-code
+# English: "Point at a wall to place this."
+#: packages/editor/src/lib/placement-family.ts
+#, fuzzy
+msgid "editor.placement.needsWall"
+msgstr "Наведите указатель на стену, чтобы разместить объект."
+
+# Source-Hash: 23ef45d3275836c3
+# Review: required
+# AI-Provider: claude-code
+# English: "Place the object inside the supporting surface."
+#: packages/editor/src/lib/placement-family.ts
+#, fuzzy
+msgid "editor.placement.outsideSurface"
+msgstr "Разместите объект в пределах опорной поверхности."
+
+# Source-Hash: 0eeb83479c2ed05e
+# Review: required
+# AI-Provider: claude-code
+# English: "This can’t be placed on this surface."
+#: packages/editor/src/lib/placement-family.ts
+#, fuzzy
+msgid "editor.placement.unsupportedSurface"
+msgstr "На этой поверхности нельзя разместить этот объект."
+
 # Source-Hash: c69865ec5d9d1ac9
 # Review: human
 # English: "Angle"
@@ -11249,6 +11605,42 @@ msgstr "Цветовая карта и слои сцены сохранены"
 #, fuzzy
 msgid "editor.pointAsk.modePill.clickOrDragToComment"
 msgstr "Щёлкните в любом месте или выделите область, чтобы оставить комментарий"
+
+# Source-Hash: 188d18db5e14feb0
+# Review: required
+# AI-Provider: claude-code
+# English: "Finish end"
+#: packages/editor/src/components/ui/panels/port-link-controls.tsx
+#, fuzzy
+msgid "editor.portLink.finishEnd"
+msgstr "Конец участка"
+
+# Source-Hash: 2b23d9ecfbb4feb9
+# Review: required
+# AI-Provider: claude-code
+# English: "Free"
+#: packages/editor/src/components/ui/panels/port-link-controls.tsx
+#, fuzzy
+msgid "editor.portLink.free"
+msgstr "Свободно"
+
+# Source-Hash: 487ffb96ca055271
+# Review: required
+# AI-Provider: claude-code
+# English: "Linked"
+#: packages/editor/src/components/ui/panels/port-link-controls.tsx
+#, fuzzy
+msgid "editor.portLink.linked"
+msgstr "Связано"
+
+# Source-Hash: d6cb8993e975f3be
+# Review: required
+# AI-Provider: claude-code
+# English: "Start end"
+#: packages/editor/src/components/ui/panels/port-link-controls.tsx
+#, fuzzy
+msgid "editor.portLink.startEnd"
+msgstr "Начальный конец"
 
 # Source-Hash: 89ee318aad485f83
 # Review: human
@@ -12178,10 +12570,11 @@ msgstr "Ничего не найдено по запросу «{search}»"
 msgid "editor.sidebar.panels.itemsPanel.search"
 msgstr "Поиск…"
 
+# English: "Build tools"
 # Source-Hash: fb66c49eee49a3bc
-# Review: human
-# English: "Build Tools"
+# Review: required
 #: packages/editor/src/components/ui/sidebar/panels/settings-panel/keyboard-shortcuts-dialog.tsx
+#, fuzzy
 msgid "editor.sidebar.panels.settingsPanel.keyboardShortcutsDialog.buildTools"
 msgstr "Инструменты строительства"
 
@@ -12192,31 +12585,35 @@ msgstr "Инструменты строительства"
 msgid "editor.sidebar.panels.settingsPanel.keyboardShortcutsDialog.camera"
 msgstr "Камера"
 
+# English: "Direct manipulation"
 # Source-Hash: 677783232bea72a2
-# Review: human
-# English: "Direct Manipulation"
+# Review: required
 #: packages/editor/src/components/ui/sidebar/panels/settings-panel/keyboard-shortcuts-dialog.tsx
+#, fuzzy
 msgid "editor.sidebar.panels.settingsPanel.keyboardShortcutsDialog.directManipulation"
 msgstr "Прямое управление"
 
+# English: "Drawing and placement"
 # Source-Hash: 8e67947d43b76596
-# Review: human
-# English: "Drawing Tools"
+# Review: required
 #: packages/editor/src/components/ui/sidebar/panels/settings-panel/keyboard-shortcuts-dialog.tsx
+#, fuzzy
 msgid "editor.sidebar.panels.settingsPanel.keyboardShortcutsDialog.drawingTools"
 msgstr "Инструменты рисования"
 
+# English: "Editor navigation"
 # Source-Hash: 8cdda30f3be2bac2
-# Review: human
-# English: "Editor Navigation"
+# Review: required
 #: packages/editor/src/components/ui/sidebar/panels/settings-panel/keyboard-shortcuts-dialog.tsx
+#, fuzzy
 msgid "editor.sidebar.panels.settingsPanel.keyboardShortcutsDialog.editorNavigation"
 msgstr "Навигация по редактору"
 
+# English: "Placed objects"
 # Source-Hash: 9a996e3570d615ed
-# Review: human
-# English: "Item Placement"
+# Review: required
 #: packages/editor/src/components/ui/sidebar/panels/settings-panel/keyboard-shortcuts-dialog.tsx
+#, fuzzy
 msgid "editor.sidebar.panels.settingsPanel.keyboardShortcutsDialog.itemPlacement"
 msgstr "Расстановка предметов"
 
@@ -12227,10 +12624,11 @@ msgstr "Расстановка предметов"
 msgid "editor.sidebar.panels.settingsPanel.keyboardShortcutsDialog.keyboardShortcuts"
 msgstr "Горячие клавиши"
 
+# English: "Modes and history"
 # Source-Hash: cbb4c3e007d70aa0
-# Review: human
-# English: "Modes & History"
+# Review: required
 #: packages/editor/src/components/ui/sidebar/panels/settings-panel/keyboard-shortcuts-dialog.tsx
+#, fuzzy
 msgid "editor.sidebar.panels.settingsPanel.keyboardShortcutsDialog.modesHistory"
 msgstr "Режимы и история"
 
@@ -12857,20 +13255,6 @@ msgstr "Крепление к стене"
 msgid "editor.theEditorSceneFailedToRender"
 msgstr "Не удалось показать проект"
 
-# Source-Hash: 151f7c7e4110016f
-# Review: human
-# English: "A curtain wall takes no corner window"
-#: packages/nodes/src/i18n/definition-messages.ts
-msgid "editor.toolHint.aCurtainWallTakesNoCorner.1qxjv5i"
-msgstr "У витражной стены не бывает углового окна"
-
-# Source-Hash: 97f5e044d46501fb
-# Review: human
-# English: "A curved wall takes no corner window"
-#: packages/nodes/src/i18n/definition-messages.ts
-msgid "editor.toolHint.aCurvedWallTakesNoCorner.1vdnaw5"
-msgstr "У изогнутой стены не бывает углового окна"
-
 # Source-Hash: 776d8ebece7fe1bb
 # Review: human
 # English: "Add a corner · click the first to close"
@@ -12887,23 +13271,6 @@ msgstr "Добавить угол · щёлкните по первой точк
 #, fuzzy
 msgid "editor.toolHint.addAnOutlinePoint.18dq97f"
 msgstr "Добавить точку контура"
-
-# Source-Hash: dce8675337efc35e
-# Review: required
-# AI-Provider: cursor-agent
-# AI-Model: claude-opus-5-5
-# English: "Add a point of the hedge"
-#: packages/nodes/src/i18n/definition-messages.ts
-#, fuzzy
-msgid "editor.toolHint.addAPointOfTheHedge.xrlpu0"
-msgstr "Добавить точку изгороди"
-
-# Source-Hash: 6a0745dd047b149a
-# Review: human
-# English: "Another opening is in the way at the corner"
-#: packages/nodes/src/i18n/definition-messages.ts
-msgid "editor.toolHint.anotherOpeningIsInTheWay.11l9dd0"
-msgstr "В углу мешает другой проём"
 
 # Source-Hash: 441124187e7da2fc
 # Review: human
@@ -12933,12 +13300,41 @@ msgstr "Автоподвесы: выкл."
 msgid "editor.toolHint.autoHangersOn.10b1umh"
 msgstr "Автоподвесы: вкл."
 
-# Source-Hash: 8c039e5182b01c4d
-# Review: human
-# English: "Bypass snapping"
+# Review: required
+# AI-Provider: claude-code
+# Source-Hash: 50393830365aaf2b
+# English: "Awning"
 #: packages/nodes/src/i18n/definition-messages.ts
-msgid "editor.toolHint.bypassSnapping.w5lmdv"
-msgstr "Без привязки"
+#, fuzzy
+msgid "editor.toolHint.awning.1lbkibn"
+msgstr "Навесное"
+
+# Review: required
+# AI-Provider: claude-code
+# Source-Hash: 8421deea35cb5afc
+# English: "Barn"
+#: packages/nodes/src/i18n/definition-messages.ts
+#, fuzzy
+msgid "editor.toolHint.barn.1gn4n24"
+msgstr "Амбарный"
+
+# Review: required
+# AI-Provider: claude-code
+# Source-Hash: 8447ee52258e16e4
+# English: "Bay"
+#: packages/nodes/src/i18n/definition-messages.ts
+#, fuzzy
+msgid "editor.toolHint.bay.1mgzf67"
+msgstr "Эркер"
+
+# Review: required
+# AI-Provider: claude-code
+# Source-Hash: e828c89bd0ba1ea4
+# English: "Bow"
+#: packages/nodes/src/i18n/definition-messages.ts
+#, fuzzy
+msgid "editor.toolHint.bow.1o5i5xn"
+msgstr "Криволинейный эркер"
 
 # Source-Hash: c0774c185060fc13
 # Review: human
@@ -12961,19 +13357,23 @@ msgstr "Отменить перемещение"
 msgid "editor.toolHint.cancelRunExit.zqjf3h"
 msgstr "Отменить трассу / выйти"
 
-# Source-Hash: 75b406824be91ac2
-# Review: human
-# English: "Cancel start point"
+# Review: required
+# AI-Provider: claude-code
+# Source-Hash: 9d63109edd8b22c2
+# English: "Casement"
 #: packages/nodes/src/i18n/definition-messages.ts
-msgid "editor.toolHint.cancelStartPoint.1xbq2lh"
-msgstr "Отменить начальную точку"
+#, fuzzy
+msgid "editor.toolHint.casement.19rqtnd"
+msgstr "Створчатое"
 
-# Source-Hash: ffa5aaa1746303c4
-# Review: human
-# English: "Corner window"
+# Review: required
+# AI-Provider: claude-code
+# Source-Hash: f747fbe71717772e
+# English: "Craftsman"
 #: packages/nodes/src/i18n/definition-messages.ts
-msgid "editor.toolHint.cornerWindow.1avkzpo"
-msgstr "Угловое окно"
+#, fuzzy
+msgid "editor.toolHint.craftsman.yimj6y"
+msgstr "Ремесленный"
 
 # Source-Hash: b0afdd855a02e4a7
 # Review: human
@@ -13003,26 +13403,32 @@ msgstr "Разрезов: {value}, чётное число"
 msgid "editor.toolHint.cycleMonoGableButterfly.1poga3m"
 msgstr "Переключить: односкатная / двускатная / бабочка"
 
-# Source-Hash: 4fb6c83edb6652b5
-# Review: human
-# English: "Cycle snapping mode"
+# Review: required
+# AI-Provider: claude-code
+# Source-Hash: 3cd71355956a1821
+# English: "Double"
 #: packages/nodes/src/i18n/definition-messages.ts
-msgid "editor.toolHint.cycleSnappingMode.1ct0gn6"
-msgstr "Сменить режим привязки"
+#, fuzzy
+msgid "editor.toolHint.double.13h5354"
+msgstr "Двустворчатая"
 
-# Source-Hash: 5d550a3ac76279de
-# Review: human
-# English: "Door style — click or press L to cycle"
+# Review: required
+# AI-Provider: claude-code
+# Source-Hash: f74ad4787dcd9991
+# English: "Double hung"
 #: packages/nodes/src/i18n/definition-messages.ts
-msgid "editor.toolHint.doorStyleClickOrPressL.33pe65"
-msgstr "Стиль двери: щёлкните или нажмите L для смены"
+#, fuzzy
+msgid "editor.toolHint.doubleHung.1dsurfw"
+msgstr "Двойное подъёмное"
 
-# Source-Hash: 3272a7df5d7c6a9a
-# Review: human
-# English: "Door type — click or press O to cycle"
+# Review: required
+# AI-Provider: claude-code
+# Source-Hash: e06fc5a432b74a5b
+# English: "Double-hung"
 #: packages/nodes/src/i18n/definition-messages.ts
-msgid "editor.toolHint.doorTypeClickOrPressO.1hhh8gt"
-msgstr "Тип двери: щёлкните или нажмите O для смены"
+#, fuzzy
+msgid "editor.toolHint.doubleHung.vmtmc7"
+msgstr "Двойное подъёмное"
 
 # Source-Hash: 366222b4435eefda
 # Review: human
@@ -13045,13 +13451,6 @@ msgstr "Диаметр воздуховода меньше / больше"
 msgid "editor.toolHint.endRunCancel.59dh2w"
 msgstr "Закончить трассу / отмена"
 
-# Source-Hash: b714e91c31108a71
-# Review: human
-# English: "End the run"
-#: packages/nodes/src/i18n/definition-messages.ts
-msgid "editor.toolHint.endTheRun.1c1raig"
-msgstr "Закончить трассу"
-
 # Source-Hash: 938aacb119b29dc1
 # Review: human
 # English: "Exit"
@@ -13073,20 +13472,6 @@ msgstr "Выйти из рисования"
 msgid "editor.toolHint.finishAndContinue.1gpfsks"
 msgstr "Завершить и продолжить"
 
-# Source-Hash: 000918429b74128f
-# Review: human
-# English: "Finish ceiling"
-#: packages/nodes/src/i18n/definition-messages.ts
-msgid "editor.toolHint.finishCeiling.1c1lfel"
-msgstr "Завершить потолок"
-
-# Source-Hash: 51a80a0dba5a6f30
-# Review: human
-# English: "Finish grid axis"
-#: packages/nodes/src/i18n/definition-messages.ts
-msgid "editor.toolHint.finishGridAxis.1wvrfhr"
-msgstr "Завершить ось сетки"
-
 # Source-Hash: 87c7b98fc2e010e1
 # Review: human
 # English: "Finish measurement"
@@ -13101,13 +13486,6 @@ msgstr "Завершить измерение"
 msgid "editor.toolHint.finishMultiPointWitnesses.8wzskz"
 msgstr "Завершить многоточечные выносные линии"
 
-# Source-Hash: 30fc0862501ba2e8
-# Review: human
-# English: "Finish slab"
-#: packages/nodes/src/i18n/definition-messages.ts
-msgid "editor.toolHint.finishSlab.xmnm8e"
-msgstr "Завершить плиту"
-
 # Source-Hash: 42e47b2f0d97aa75
 # Review: required
 # AI-Provider: cursor-agent
@@ -13118,19 +13496,30 @@ msgstr "Завершить плиту"
 msgid "editor.toolHint.finishTheLawn.1dp3a41"
 msgstr "Завершить газон"
 
+# Review: required
+# AI-Provider: claude-code
+# Source-Hash: 387ce45ca2eb045f
+# English: "Fixed"
+#: packages/nodes/src/i18n/definition-messages.ts
+#, fuzzy
+msgid "editor.toolHint.fixed.pkncex"
+msgstr "Глухое"
+
 # Source-Hash: 66ed7c7598d3aa29
 # Review: human
 # English: "Flip side"
-#: packages/nodes/src/i18n/definition-messages.ts
+#: packages/editor/src/components/ui/helpers/placement-family-helper.tsx
 msgid "editor.toolHint.flipSide.172xku9"
 msgstr "Перевернуть сторону"
 
-# Source-Hash: f5717f6a0905ffab
-# Review: human
-# English: "Follow: trace a lineset"
+# Review: required
+# AI-Provider: claude-code
+# Source-Hash: 29ff60e662b789fb
+# English: "Folding"
 #: packages/nodes/src/i18n/definition-messages.ts
-msgid "editor.toolHint.followTraceALineset.mgquwe"
-msgstr "Следовать: провести линию по трассе"
+#, fuzzy
+msgid "editor.toolHint.folding.eo4uty"
+msgstr "Складная"
 
 # Source-Hash: ed7f3d8417a3e074
 # Review: human
@@ -13149,7 +13538,7 @@ msgstr "Свободный угол"
 # Source-Hash: 446b8aac1e5e8422
 # Review: human
 # English: "Free place"
-#: packages/nodes/src/i18n/definition-messages.ts
+#: packages/editor/src/components/ui/helpers/placement-family-helper.tsx
 msgid "editor.toolHint.freePlace.1s1uusw"
 msgstr "Свободная постановка"
 
@@ -13160,12 +13549,57 @@ msgstr "Свободная постановка"
 msgid "editor.toolHint.freePlacement.1nztdac"
 msgstr "Свободная постановка"
 
+# Review: required
+# AI-Provider: claude-code
+# Source-Hash: 092033938ca2debb
+# English: "French"
+#: packages/nodes/src/i18n/definition-messages.ts
+#, fuzzy
+msgid "editor.toolHint.french.ylzq91"
+msgstr "Французская"
+
+# Review: required
+# AI-Provider: claude-code
+# Source-Hash: 8ab91094cf650204
+# English: "Glass"
+#: packages/nodes/src/i18n/definition-messages.ts
+#, fuzzy
+msgid "editor.toolHint.glass.163tc5n"
+msgstr "Стекло"
+
+# Source-Hash: f13afbf59e1cc0da
+# Review: required
+# AI-Provider: claude-code
+# English: "Go vertical"
+#: packages/editor/src/components/ui/helpers/placement-family-helper.tsx
+#, fuzzy
+msgid "editor.toolHint.goVertical.1ws7osz"
+msgstr "Рисовать вертикально"
+
 # Source-Hash: f098a27096a9c1ea
 # Review: human
 # English: "Go vertical ↕, click to place"
 #: packages/nodes/src/i18n/definition-messages.ts
 msgid "editor.toolHint.goVerticalClickToPlace.dg8g6m"
 msgstr "Вертикально ↕, щёлкните, чтобы поставить"
+
+# Review: required
+# AI-Provider: claude-code
+# Source-Hash: 7e4a0a38f694be6b
+# English: "Grid"
+#: packages/nodes/src/i18n/definition-messages.ts
+#, fuzzy
+msgid "editor.toolHint.grid.d8gwxd"
+msgstr "Сетка"
+
+# Review: required
+# AI-Provider: claude-code
+# Source-Hash: 6ab8b98b38eb2e65
+# English: "Half-louvered"
+#: packages/nodes/src/i18n/definition-messages.ts
+#, fuzzy
+msgid "editor.toolHint.halfLouvered.m462f"
+msgstr "С частичными жалюзи"
 
 # Source-Hash: fd47f1820d8799c8
 # Review: human
@@ -13174,12 +13608,23 @@ msgstr "Вертикально ↕, щёлкните, чтобы постави�
 msgid "editor.toolHint.highlightOutlet.65hoq8"
 msgstr "Подсветить выпуск"
 
-# Source-Hash: eb90058d0f856f67
-# Review: human
-# English: "Join as a corner window"
+# Review: required
+# AI-Provider: claude-code
+# Source-Hash: e744be60baad6abc
+# English: "Hinged"
 #: packages/nodes/src/i18n/definition-messages.ts
-msgid "editor.toolHint.joinAsACornerWindow.jvdp4j"
-msgstr "Соединить в угловое окно"
+#, fuzzy
+msgid "editor.toolHint.hinged.l9osbc"
+msgstr "Распашная"
+
+# Review: required
+# AI-Provider: claude-code
+# Source-Hash: fbb293fe8aee84b2
+# English: "Horizontal bands"
+#: packages/nodes/src/i18n/definition-messages.ts
+#, fuzzy
+msgid "editor.toolHint.horizontalBands.bbnf5p"
+msgstr "Горизонтальные полосы"
 
 # Source-Hash: 225b3161f2e59757
 # Review: human
@@ -13342,19 +13787,23 @@ msgstr "Пробел"
 msgid "editor.toolHint.key.tab.1xsal0s"
 msgstr "Tab"
 
-# Source-Hash: 4b221b73f9496a49
-# Review: human
-# English: "Mount: floor / ceiling / wall"
+# Review: required
+# AI-Provider: claude-code
+# Source-Hash: 5746be19ba2a53be
+# English: "Louvered"
 #: packages/nodes/src/i18n/definition-messages.ts
-msgid "editor.toolHint.mountFloorCeilingWall.32dxpv"
-msgstr "Крепление: пол / потолок / стена"
+#, fuzzy
+msgid "editor.toolHint.louvered.1v444kd"
+msgstr "Жалюзийное"
 
-# Source-Hash: 225edfb1e45aed95
-# Review: human
-# English: "No room for the matching window on the other wall"
+# Review: required
+# AI-Provider: claude-code
+# Source-Hash: f6cbdaa17e989b91
+# English: "Modern"
 #: packages/nodes/src/i18n/definition-messages.ts
-msgid "editor.toolHint.noRoomForTheMatchingWindow.1755948"
-msgstr "На другой стене нет места для парного окна"
+#, fuzzy
+msgid "editor.toolHint.modern.1tmglwq"
+msgstr "Современный"
 
 # Source-Hash: e367d28a655f1cca
 # Review: human
@@ -13362,13 +13811,6 @@ msgstr "На другой стене нет места для парного о�
 #: packages/nodes/src/i18n/definition-messages.ts
 msgid "editor.toolHint.notARectangleDrawThisRoof.100pa5g"
 msgstr "Не прямоугольник: нарисуйте эту крышу вручную"
-
-# Source-Hash: a7045d6b678bcd13
-# Review: human
-# English: "No wall meets here"
-#: packages/nodes/src/i18n/definition-messages.ts
-msgid "editor.toolHint.noWallMeetsHere.19n99yc"
-msgstr "Здесь не сходится ни одна стена"
 
 # Source-Hash: a639341dc21fed2c
 # Review: human
@@ -13386,6 +13828,24 @@ msgstr "Количество разрезов: прокрутите или щё�
 #, fuzzy
 msgid "editor.toolHint.paintOneStroke.1si1g1"
 msgstr "Нанести один мазок"
+
+# Review: required
+# AI-Provider: claude-code
+# Source-Hash: 482469f5a0873f73
+# English: "Panel"
+#: packages/nodes/src/i18n/definition-messages.ts
+#, fuzzy
+msgid "editor.toolHint.panel.18sogyt"
+msgstr "Панель"
+
+# Review: required
+# AI-Provider: claude-code
+# Source-Hash: ac42c328610a0edd
+# English: "Paneled glass"
+#: packages/nodes/src/i18n/definition-messages.ts
+#, fuzzy
+msgid "editor.toolHint.paneledGlass.1oxei0o"
+msgstr "Стекло с филёнками"
 
 # Source-Hash: af01bde3ae4b7e59
 # Review: human
@@ -13408,30 +13868,6 @@ msgstr "Размер трубы меньше / больше"
 msgid "editor.toolHint.placeAndContinue.qfwkrq"
 msgstr "Поставить и продолжить"
 
-# Source-Hash: c0a68121e629d5ad
-# Review: required
-# AI-Provider: cursor-agent
-# AI-Model: claude-opus-5-5
-# English: "Place a rock"
-#: packages/nodes/src/i18n/definition-messages.ts
-#, fuzzy
-msgid "editor.toolHint.placeARock.ip784s"
-msgstr "Разместить камень"
-
-# Source-Hash: c6cda39e2e4b5d3a
-# Review: human
-# English: "Place block"
-#: packages/nodes/src/i18n/definition-messages.ts
-msgid "editor.toolHint.placeBlock.1aylwrx"
-msgstr "Поставить блок"
-
-# Source-Hash: 45a743c52a1d72de
-# Review: human
-# English: "Place box vent on roof"
-#: packages/nodes/src/i18n/definition-messages.ts
-msgid "editor.toolHint.placeBoxVentOnRoof.kf88e5"
-msgstr "Поставить вентиляционный короб на крышу"
-
 # Source-Hash: 75142dd1d557efe2
 # Review: human
 # English: "Place cabinet"
@@ -13446,40 +13882,12 @@ msgstr "Поставить шкаф"
 msgid "editor.toolHint.placeCanopyOrSetTheNext.12l7zf8"
 msgstr "Поставить навес или задать следующую точку трассы"
 
-# Source-Hash: 8b3a30c6b7a5612d
-# Review: human
-# English: "Place chimney on roof"
-#: packages/nodes/src/i18n/definition-messages.ts
-msgid "editor.toolHint.placeChimneyOnRoof.19dbqu"
-msgstr "Поставить дымоход на крышу"
-
-# Source-Hash: 710d41e4e2f259fa
-# Review: human
-# English: "Place column"
-#: packages/nodes/src/i18n/definition-messages.ts
-msgid "editor.toolHint.placeColumn.1w2vq86"
-msgstr "Поставить колонну"
-
-# Source-Hash: ee1da4e12a71d9a9
-# Review: human
-# English: "Place cupola on roof"
-#: packages/nodes/src/i18n/definition-messages.ts
-msgid "editor.toolHint.placeCupolaOnRoof.ofx3bn"
-msgstr "Поставить фонарь на крышу"
-
 # Source-Hash: 19c1fe8c46d213a5
 # Review: human
 # English: "Place dimension line when needed"
 #: packages/nodes/src/i18n/definition-messages.ts
 msgid "editor.toolHint.placeDimensionLineWhenNeeded.bjw2cj"
 msgstr "Поставить размерную линию, где нужно"
-
-# Source-Hash: 58f3e7efb6ea120b
-# Review: human
-# English: "Place door on wall"
-#: packages/nodes/src/i18n/definition-messages.ts
-msgid "editor.toolHint.placeDoorOnWall.1jwadf"
-msgstr "Поставить дверь на стену"
 
 # Source-Hash: de04e9d03d937c97
 # Review: human
@@ -13488,47 +13896,12 @@ msgstr "Поставить дверь на стену"
 msgid "editor.toolHint.placeDormerOnRoof.1w518a6"
 msgstr "Поставить слуховое окно на крышу"
 
-# Source-Hash: c581645f2ee447c2
-# Review: human
-# English: "Place elevator"
-#: packages/nodes/src/i18n/definition-messages.ts
-msgid "editor.toolHint.placeElevator.1f65zva"
-msgstr "Поставить лифт"
-
-# Source-Hash: 096b8d6482717358
-# Review: human
-# English: "Place eyebrow vent on roof"
-#: packages/nodes/src/i18n/definition-messages.ts
-msgid "editor.toolHint.placeEyebrowVentOnRoof.1h1tqxn"
-msgstr "Поставить вентиляционный выход «бровка» на крышу"
-
 # Source-Hash: e8d42c1c8370773f
 # Review: human
 # English: "Place fitting"
 #: packages/nodes/src/i18n/definition-messages.ts
 msgid "editor.toolHint.placeFitting.1pmx3vn"
 msgstr "Поставить фитинг"
-
-# Source-Hash: 2340a4b70cb0d9ad
-# Review: human
-# English: "Place gutter on roof eave"
-#: packages/nodes/src/i18n/definition-messages.ts
-msgid "editor.toolHint.placeGutterOnRoofEave.llwzf9"
-msgstr "Поставить желоб на свес крыши"
-
-# Source-Hash: 706a8eafb6212833
-# Review: human
-# English: "Place item"
-#: packages/nodes/src/i18n/definition-messages.ts
-msgid "editor.toolHint.placeItem.teynf"
-msgstr "Поставить предмет"
-
-# Source-Hash: 1815c482e249932e
-# Review: human
-# English: "Place it (locked to 45°)"
-#: packages/nodes/src/i18n/definition-messages.ts
-msgid "editor.toolHint.placeItLockedTo45.16e4csk"
-msgstr "Поставить (фиксация 45°)"
 
 # Source-Hash: 4a14340657532838
 # Review: human
@@ -13593,58 +13966,6 @@ msgstr "Тип размещения: щёлкните или нажмите I д
 msgid "editor.toolHint.placeOnAFence.1dptstr"
 msgstr "Поставить на забор"
 
-# Source-Hash: 6708118775a7da7f
-# Review: human
-# English: "Place register"
-#: packages/nodes/src/i18n/definition-messages.ts
-msgid "editor.toolHint.placeRegister.1uebycd"
-msgstr "Поставить решётку"
-
-# Source-Hash: ebd2731f5c79306e
-# Review: human
-# English: "Place ridge vent on roof"
-#: packages/nodes/src/i18n/definition-messages.ts
-msgid "editor.toolHint.placeRidgeVentOnRoof.2tpd8r"
-msgstr "Поставить коньковую вентиляцию на крышу"
-
-# Source-Hash: a13111d60c5d4383
-# Review: required
-# AI-Provider: cursor-agent
-# AI-Model: claude-opus-5-5
-# English: "Place robot"
-#: packages/nodes/src/i18n/definition-messages.ts
-#, fuzzy
-msgid "editor.toolHint.placeRobot.1up3z1o"
-msgstr "Разместить робота"
-
-# Source-Hash: 9b3c66a867c23326
-# Review: human
-# English: "Place shelf"
-#: packages/nodes/src/i18n/definition-messages.ts
-msgid "editor.toolHint.placeShelf.y4l3iw"
-msgstr "Поставить полку"
-
-# Source-Hash: f11cf5c1c9fe862d
-# Review: human
-# English: "Place skylight on roof"
-#: packages/nodes/src/i18n/definition-messages.ts
-msgid "editor.toolHint.placeSkylightOnRoof.e215pe"
-msgstr "Поставить мансардное окно на крышу"
-
-# Source-Hash: e989a58d6709cc16
-# Review: human
-# English: "Place solar panel array on roof"
-#: packages/nodes/src/i18n/definition-messages.ts
-msgid "editor.toolHint.placeSolarPanelArrayOnRoof.kk11fn"
-msgstr "Поставить солнечные панели на крышу"
-
-# Source-Hash: b67f7036d5180cf5
-# Review: human
-# English: "Place spawn point"
-#: packages/nodes/src/i18n/definition-messages.ts
-msgid "editor.toolHint.placeSpawnPoint.205o25"
-msgstr "Поставить точку старта"
-
 # Source-Hash: 6c7f32a17e5636c3
 # Review: human
 # English: "Place stairs"
@@ -13652,70 +13973,14 @@ msgstr "Поставить точку старта"
 msgid "editor.toolHint.placeStairs.zwxxu2"
 msgstr "Поставить лестницу"
 
-# Source-Hash: 641c0d3debd798a8
-# Review: human
-# English: "Place trap"
-#: packages/nodes/src/i18n/definition-messages.ts
-msgid "editor.toolHint.placeTrap.1gxemn3"
-msgstr "Поставить сифон"
-
-# Source-Hash: 6f0a6f6c4b7588a0
-# Review: human
-# English: "Place turbine vent on roof"
-#: packages/nodes/src/i18n/definition-messages.ts
-msgid "editor.toolHint.placeTurbineVentOnRoof.1iqeluf"
-msgstr "Поставить турбинный дефлектор на крышу"
-
-# Source-Hash: e65cf5edb4f51ed5
-# Review: human
-# English: "Place unit"
-#: packages/nodes/src/i18n/definition-messages.ts
-msgid "editor.toolHint.placeUnit.8zkx4q"
-msgstr "Поставить помещение"
-
-# Source-Hash: 86ce1c730154f68b
-# Review: human
-# English: "Place window on wall"
-#: packages/nodes/src/i18n/definition-messages.ts
-msgid "editor.toolHint.placeWindowOnWall.1k3qnfb"
-msgstr "Поставить окно на стену"
-
-# Source-Hash: 2b612180a7617901
-# Review: human
-# English: "Place without the corner snap"
-#: packages/nodes/src/i18n/definition-messages.ts
-msgid "editor.toolHint.placeWithoutTheCornerSnap.1nifqew"
-msgstr "Поставить без привязки к углу"
-
-# Source-Hash: 57f8f1538625f81c
 # Review: required
-# AI-Provider: cursor-agent
-# AI-Model: claude-opus-5-5
-# English: "Plant it"
+# AI-Provider: claude-code
+# Source-Hash: ade6246634d93054
+# English: "Pocket"
 #: packages/nodes/src/i18n/definition-messages.ts
 #, fuzzy
-msgid "editor.toolHint.plantIt.cwzva3"
-msgstr "Посадить"
-
-# Source-Hash: dccce8abb5f13451
-# Review: required
-# AI-Provider: cursor-agent
-# AI-Model: claude-opus-5-5
-# English: "Plant the bed"
-#: packages/nodes/src/i18n/definition-messages.ts
-#, fuzzy
-msgid "editor.toolHint.plantTheBed.r4x8fy"
-msgstr "Засадить клумбу"
-
-# Source-Hash: 9004b94324e6fa3a
-# Review: required
-# AI-Provider: cursor-agent
-# AI-Model: claude-opus-5-5
-# English: "Plant the tree"
-#: packages/nodes/src/i18n/definition-messages.ts
-#, fuzzy
-msgid "editor.toolHint.plantTheTree.bl41e3"
-msgstr "Посадить дерево"
+msgid "editor.toolHint.pocket.1vgwww7"
+msgstr "Кассетная"
 
 # Source-Hash: dd2ea442152dca5b
 # Review: human
@@ -13780,13 +14045,6 @@ msgstr "Повернуть"
 msgid "editor.toolHint.rotate45.9zq68u"
 msgstr "Повернуть на ±45°"
 
-# Source-Hash: be2240289aa74df5
-# Review: human
-# English: "Rotate ±45° (floor / ceiling)"
-#: packages/nodes/src/i18n/definition-messages.ts
-msgid "editor.toolHint.rotate45FloorCeiling.m9t57d"
-msgstr "Повернуть на ±45° (пол / потолок)"
-
 # Source-Hash: d5fb78b07c0f8138
 # Review: human
 # English: "Rotate ghost ±15°"
@@ -13801,36 +14059,12 @@ msgstr "Повернуть предпросмотр на ±15°"
 msgid "editor.toolHint.rotateOrFlipTheRunSide.t5ior7"
 msgstr "Повернуть или перевернуть сторону трассы"
 
-# Source-Hash: 1c16aeb2a7ddd19a
-# Review: required
-# AI-Provider: cursor-agent
-# AI-Model: claude-opus-5-5
-# English: "Rotate robot"
-#: packages/nodes/src/i18n/definition-messages.ts
-#, fuzzy
-msgid "editor.toolHint.rotateRobot.1gomp76"
-msgstr "Повернуть робота"
-
-# Source-Hash: fa24651e9e5f595a
-# Review: human
-# English: "Rotate spawn point"
-#: packages/nodes/src/i18n/definition-messages.ts
-msgid "editor.toolHint.rotateSpawnPoint.1opcuu7"
-msgstr "Повернуть точку старта"
-
 # Source-Hash: 2d693d87fe9b59e6
 # Review: human
 # English: "Round / rectangular / oval"
 #: packages/nodes/src/i18n/definition-messages.ts
 msgid "editor.toolHint.roundRectangularOval.e4nh6x"
 msgstr "Круглый / прямоугольный / овальный"
-
-# Source-Hash: ee4ca2612f1ea085
-# Review: human
-# English: "Set beam start / end; the next beam starts there"
-#: packages/nodes/src/i18n/definition-messages.ts
-msgid "editor.toolHint.setBeamStartEndTheNext.di3bzj"
-msgstr "Задайте начало и конец балки; следующая балка начнётся там же"
 
 # Source-Hash: f7d2c9cdcc637c97
 # Review: human
@@ -13860,6 +14094,51 @@ msgstr "Задайте контур крыши"
 msgid "editor.toolHint.setWallStartEnd.1r8ubcx"
 msgstr "Задайте начало и конец стены"
 
+# Review: required
+# AI-Provider: claude-code
+# Source-Hash: 5b68e435b7210876
+# English: "Shaker"
+#: packages/nodes/src/i18n/definition-messages.ts
+#, fuzzy
+msgid "editor.toolHint.shaker.dbf8h1"
+msgstr "Шейкер"
+
+# Review: required
+# AI-Provider: claude-code
+# Source-Hash: 62ab2eb3c775da95
+# English: "Single"
+#: packages/nodes/src/i18n/definition-messages.ts
+#, fuzzy
+msgid "editor.toolHint.single.1uzxurt"
+msgstr "Одинарное"
+
+# Review: required
+# AI-Provider: claude-code
+# Source-Hash: 2bd614a097151ef3
+# English: "Single hung"
+#: packages/nodes/src/i18n/definition-messages.ts
+#, fuzzy
+msgid "editor.toolHint.singleHung.h8um4b"
+msgstr "Одинарное подъёмное"
+
+# Review: required
+# AI-Provider: claude-code
+# Source-Hash: 9ad6ac42b4152b64
+# English: "Six-panel"
+#: packages/nodes/src/i18n/definition-messages.ts
+#, fuzzy
+msgid "editor.toolHint.sixPanel.upjm8"
+msgstr "Шесть филёнок"
+
+# Review: required
+# AI-Provider: claude-code
+# Source-Hash: 18cbc73c5e1590aa
+# English: "Sliding"
+#: packages/nodes/src/i18n/definition-messages.ts
+#, fuzzy
+msgid "editor.toolHint.sliding.cd0jox"
+msgstr "Раздвижное"
+
 # Source-Hash: c2806cce9612fa50
 # Review: human
 # English: "Slope / level"
@@ -13880,27 +14159,6 @@ msgstr "Привязать к трассе"
 #: packages/nodes/src/i18n/definition-messages.ts
 msgid "editor.toolHint.splitAtTheMarks.x5tpdd"
 msgstr "Разделить по меткам"
-
-# Source-Hash: 94455c35bfeac6b4
-# Review: human
-# English: "Start grid axis"
-#: packages/nodes/src/i18n/definition-messages.ts
-msgid "editor.toolHint.startGridAxis.k92yza"
-msgstr "Начать ось сетки"
-
-# Source-Hash: 2edb4c29bbe7c513
-# Review: human
-# English: "Start lineset"
-#: packages/nodes/src/i18n/definition-messages.ts
-msgid "editor.toolHint.startLineset.23q8dh"
-msgstr "Начать трассу"
-
-# Source-Hash: 9e50f1b30e325208
-# Review: human
-# English: "Start liquid line"
-#: packages/nodes/src/i18n/definition-messages.ts
-msgid "editor.toolHint.startLiquidLine.1rlxsgd"
-msgstr "Начать жидкостную линию"
 
 # Source-Hash: 877ddcb778c211cc
 # Review: human
@@ -13926,149 +14184,9 @@ msgstr "Шаг назад или отмена"
 # Source-Hash: 1a79a485d91f3f28
 # Review: human
 # English: "Style"
-#: packages/nodes/src/i18n/definition-messages.ts
+#: packages/editor/src/components/ui/helpers/placement-family-helper.tsx
 msgid "editor.toolHint.style.nf3vcm"
 msgstr "Стиль"
-
-# Source-Hash: 81f595b1c47c0080
-# Review: human
-# English: "Style: Barn"
-#: packages/nodes/src/i18n/definition-messages.ts
-msgid "editor.toolHint.styleBarn.k9n1x"
-msgstr "Стиль: амбарная"
-
-# Source-Hash: 3a82c718fe215273
-# Review: human
-# English: "Style: Casement"
-#: packages/nodes/src/i18n/definition-messages.ts
-msgid "editor.toolHint.styleCasement.ziklec"
-msgstr "Стиль: створчатое"
-
-# Source-Hash: 072e3331d1d105c0
-# Review: human
-# English: "Style: Craftsman"
-#: packages/nodes/src/i18n/definition-messages.ts
-msgid "editor.toolHint.styleCraftsman.52e6a9"
-msgstr "Стиль: «крафтсман»"
-
-# Source-Hash: b64d07557dec1714
-# Review: human
-# English: "Style: Double-hung"
-#: packages/nodes/src/i18n/definition-messages.ts
-msgid "editor.toolHint.styleDoubleHung.1lg8pkg"
-msgstr "Стиль: двойное подъёмное"
-
-# Source-Hash: 55ef8761a537637f
-# Review: human
-# English: "Style: French"
-#: packages/nodes/src/i18n/definition-messages.ts
-msgid "editor.toolHint.styleFrench.1ue3j64"
-msgstr "Стиль: французское"
-
-# Source-Hash: bc8a751d87536dc3
-# Review: human
-# English: "Style: Glass"
-#: packages/nodes/src/i18n/definition-messages.ts
-msgid "editor.toolHint.styleGlass.qudnb4"
-msgstr "Стиль: стеклянная"
-
-# Source-Hash: 40c1eb0bc83e207d
-# Review: human
-# English: "Style: Grid"
-#: packages/nodes/src/i18n/definition-messages.ts
-msgid "editor.toolHint.styleGrid.1vuq4po"
-msgstr "Стиль: с переплётом"
-
-# Source-Hash: f516886bab2e7f10
-# Review: human
-# English: "Style: Half-louvered"
-#: packages/nodes/src/i18n/definition-messages.ts
-msgid "editor.toolHint.styleHalfLouvered.13b1few"
-msgstr "Стиль: наполовину с жалюзи"
-
-# Source-Hash: 64e4389a695371a2
-# Review: human
-# English: "Style: Horizontal bands"
-#: packages/nodes/src/i18n/definition-messages.ts
-msgid "editor.toolHint.styleHorizontalBands.12ethxk"
-msgstr "Стиль: горизонтальные полосы"
-
-# Source-Hash: ff6d226a425b00c0
-# Review: human
-# English: "Style: Modern"
-#: packages/nodes/src/i18n/definition-messages.ts
-msgid "editor.toolHint.styleModern.1fh8hhn"
-msgstr "Стиль: современный"
-
-# Source-Hash: c6d17ba078ff47e7
-# Review: human
-# English: "Style: Panel"
-#: packages/nodes/src/i18n/definition-messages.ts
-msgid "editor.toolHint.stylePanel.922jze"
-msgstr "Стиль: филёнчатая"
-
-# Source-Hash: 5e6baad0d2ce3a62
-# Review: human
-# English: "Style: Paneled glass"
-#: packages/nodes/src/i18n/definition-messages.ts
-msgid "editor.toolHint.stylePaneledGlass.17a17en"
-msgstr "Стиль: со стеклянными филёнками"
-
-# Source-Hash: 6314388e6832c252
-# Review: human
-# English: "Style: Shaker"
-#: packages/nodes/src/i18n/definition-messages.ts
-msgid "editor.toolHint.styleShaker.49z17k"
-msgstr "Стиль: «шейкер»"
-
-# Source-Hash: a0f8e524f3ca121f
-# Review: human
-# English: "Style: Single"
-#: packages/nodes/src/i18n/definition-messages.ts
-msgid "editor.toolHint.styleSingle.6f3cm0"
-msgstr "Стиль: одинарный"
-
-# Source-Hash: 368279df3a472c86
-# Review: human
-# English: "Style: Six-panel"
-#: packages/nodes/src/i18n/definition-messages.ts
-msgid "editor.toolHint.styleSixPanel.u49laj"
-msgstr "Стиль: шестифилёнчатая"
-
-# Source-Hash: 8f3c2571d8168fee
-# Review: human
-# English: "Style: Sliding"
-#: packages/nodes/src/i18n/definition-messages.ts
-msgid "editor.toolHint.styleSliding.q81s0i"
-msgstr "Стиль: раздвижное"
-
-# Source-Hash: aa9d9eb137ca38d4
-# Review: human
-# English: "Style: Tall grid"
-#: packages/nodes/src/i18n/definition-messages.ts
-msgid "editor.toolHint.styleTallGrid.1eotg3x"
-msgstr "Стиль: высокий переплёт"
-
-# Source-Hash: bc164648722b63e5
-# Review: human
-# English: "Style: Transom"
-#: packages/nodes/src/i18n/definition-messages.ts
-msgid "editor.toolHint.styleTransom.kb9bh6"
-msgstr "Стиль: с фрамугой"
-
-# Source-Hash: 9a218f0c9ceb4697
-# Review: human
-# English: "Style: Triple-hung"
-#: packages/nodes/src/i18n/definition-messages.ts
-msgid "editor.toolHint.styleTripleHung.pxnqi3"
-msgstr "Стиль: тройное подъёмное"
-
-# Source-Hash: 9f6df1344bd3d694
-# Review: human
-# English: "Style: Wide grid"
-#: packages/nodes/src/i18n/definition-messages.ts
-msgid "editor.toolHint.styleWideGrid.12n27et"
-msgstr "Стиль: широкий переплёт"
 
 # Source-Hash: 711d4050c0cb95d7
 # Review: human
@@ -14087,75 +14205,48 @@ msgstr "Сменить ось вращения (Y → X → Z)"
 msgid "editor.toolHint.takeTheLastPointBack.1bfgd5k"
 msgstr "Отменить последнюю точку"
 
-# Source-Hash: d650c71e042c2598
-# Review: human
-# English: "The walls meet at too sharp or too flat an angle"
+# Review: required
+# AI-Provider: claude-code
+# Source-Hash: 0c88aea2bd130193
+# English: "Tall grid"
 #: packages/nodes/src/i18n/definition-messages.ts
-msgid "editor.toolHint.theWallsMeetAtTooSharp.kh3wi3"
-msgstr "Стены сходятся под слишком острым или слишком тупым углом"
+#, fuzzy
+msgid "editor.toolHint.tallGrid.1262suy"
+msgstr "Высокая сетка"
 
-# Source-Hash: ab206ac56e65f190
-# Review: human
-# English: "The window waiting there is taller than this wall"
+# Review: required
+# AI-Provider: claude-code
+# Source-Hash: f59a706c9d25325b
+# English: "Tilt and turn"
 #: packages/nodes/src/i18n/definition-messages.ts
-msgid "editor.toolHint.theWindowWaitingThereIsTaller.1tqwez4"
-msgstr "Ожидающее там окно выше этой стены"
+#, fuzzy
+msgid "editor.toolHint.tiltAndTurn.10y1oh2"
+msgstr "Поворотно-откидное"
 
-# Source-Hash: 9c1f47138ed5c7ee
-# Review: human
-# English: "Three or more walls meet here"
+# Review: required
+# AI-Provider: claude-code
+# Source-Hash: 9628d0cc155e29a3
+# English: "Transom"
 #: packages/nodes/src/i18n/definition-messages.ts
-msgid "editor.toolHint.threeOrMoreWallsMeetHere.rgifif"
-msgstr "Здесь сходятся три стены или больше"
+#, fuzzy
+msgid "editor.toolHint.transom.eda2np"
+msgstr "Фрамуга"
 
-# Source-Hash: c3ca56fa28e15f07
-# Review: human
-# English: "Trace ceiling outline"
+# Review: required
+# AI-Provider: claude-code
+# Source-Hash: 305f3aba543b1962
+# English: "Triple-hung"
 #: packages/nodes/src/i18n/definition-messages.ts
-msgid "editor.toolHint.traceCeilingOutline.1b639wv"
-msgstr "Обвести контур потолка"
-
-# Source-Hash: bdf71499d30a29de
-# Review: human
-# English: "Trace slab outline"
-#: packages/nodes/src/i18n/definition-messages.ts
-msgid "editor.toolHint.traceSlabOutline.z0j2lc"
-msgstr "Обвести контур плиты"
+#, fuzzy
+msgid "editor.toolHint.tripleHung.1188p98"
+msgstr "Тройное подъёмное"
 
 # Source-Hash: c44f7ab8bbd24858
 # Review: human
 # English: "Type"
-#: packages/nodes/src/i18n/definition-messages.ts
+#: packages/editor/src/components/ui/helpers/placement-family-helper.tsx
 msgid "editor.toolHint.type.1m2zofh"
 msgstr "Тип"
-
-# Source-Hash: b54eaaff3349dcb1
-# Review: human
-# English: "Type: Awning"
-#: packages/nodes/src/i18n/definition-messages.ts
-msgid "editor.toolHint.typeAwning.1cj59al"
-msgstr "Тип: откидное"
-
-# Source-Hash: f399572a27417c66
-# Review: human
-# English: "Type: Barn"
-#: packages/nodes/src/i18n/definition-messages.ts
-msgid "editor.toolHint.typeBarn.sbnygq"
-msgstr "Тип: амбарная"
-
-# Source-Hash: a1df9782200b5f1e
-# Review: human
-# English: "Type: Bay"
-#: packages/nodes/src/i18n/definition-messages.ts
-msgid "editor.toolHint.typeBay.1200hc1"
-msgstr "Тип: эркер"
-
-# Source-Hash: ff069a390e8e3f66
-# Review: human
-# English: "Type: Bow"
-#: packages/nodes/src/i18n/definition-messages.ts
-msgid "editor.toolHint.typeBow.14s2t9p"
-msgstr "Тип: дугообразный эркер"
 
 # Source-Hash: bdac5f3f2ea70fff
 # Review: human
@@ -14164,96 +14255,12 @@ msgstr "Тип: дугообразный эркер"
 msgid "editor.toolHint.typeCabinet.1r68je5"
 msgstr "Тип: шкаф"
 
-# Source-Hash: e0754fc03997cbf9
-# Review: human
-# English: "Type: Casement"
-#: packages/nodes/src/i18n/definition-messages.ts
-msgid "editor.toolHint.typeCasement.176uo9j"
-msgstr "Тип: створчатое"
-
-# Source-Hash: 47d873446d6e173b
-# Review: human
-# English: "Type: Double"
-#: packages/nodes/src/i18n/definition-messages.ts
-msgid "editor.toolHint.typeDouble.af7w4i"
-msgstr "Тип: двойное"
-
-# Source-Hash: 5942e484513aaab5
-# Review: human
-# English: "Type: Double Hung"
-#: packages/nodes/src/i18n/definition-messages.ts
-msgid "editor.toolHint.typeDoubleHung.t482fu"
-msgstr "Тип: двойное подъёмное"
-
-# Source-Hash: f9497fbfceefda27
-# Review: human
-# English: "Type: Fixed"
-#: packages/nodes/src/i18n/definition-messages.ts
-msgid "editor.toolHint.typeFixed.v1cjez"
-msgstr "Тип: глухое"
-
-# Source-Hash: 0dcf07acc9cbf000
-# Review: human
-# English: "Type: Folding"
-#: packages/nodes/src/i18n/definition-messages.ts
-msgid "editor.toolHint.typeFolding.sxxyng"
-msgstr "Тип: складное"
-
-# Source-Hash: bff7331f87f279aa
-# Review: human
-# English: "Type: French"
-#: packages/nodes/src/i18n/definition-messages.ts
-msgid "editor.toolHint.typeFrench.1y57z1b"
-msgstr "Тип: французское"
-
-# Source-Hash: 9d2c3b82079eb769
-# Review: human
-# English: "Type: Hinged"
-#: packages/nodes/src/i18n/definition-messages.ts
-msgid "editor.toolHint.typeHinged.1xrcfju"
-msgstr "Тип: распашное"
-
 # Source-Hash: b8001b90ff522838
 # Review: human
 # English: "Type: Island"
 #: packages/nodes/src/i18n/definition-messages.ts
 msgid "editor.toolHint.typeIsland.ufr3ce"
 msgstr "Тип: островной"
-
-# Source-Hash: 516833c5160d412e
-# Review: human
-# English: "Type: Louvered"
-#: packages/nodes/src/i18n/definition-messages.ts
-msgid "editor.toolHint.typeLouvered.oxl1cz"
-msgstr "Тип: с жалюзи"
-
-# Source-Hash: 291272bf848ad6ab
-# Review: human
-# English: "Type: Pocket"
-#: packages/nodes/src/i18n/definition-messages.ts
-msgid "editor.toolHint.typePocket.hc65x9"
-msgstr "Тип: встроенное в стену"
-
-# Source-Hash: 46d0e53d6ae07c72
-# Review: human
-# English: "Type: Single Hung"
-#: packages/nodes/src/i18n/definition-messages.ts
-msgid "editor.toolHint.typeSingleHung.p53pyl"
-msgstr "Тип: одинарное подъёмное"
-
-# Source-Hash: b11115b50df8faac
-# Review: human
-# English: "Type: Sliding"
-#: packages/nodes/src/i18n/definition-messages.ts
-msgid "editor.toolHint.typeSliding.nwmr3f"
-msgstr "Тип: раздвижное"
-
-# Source-Hash: 72d0a3b22316c870
-# Review: human
-# English: "Type: Tilt and Turn"
-#: packages/nodes/src/i18n/definition-messages.ts
-msgid "editor.toolHint.typeTiltAndTurn.5rrbaw"
-msgstr "Тип: поворотно-откидное"
 
 # Source-Hash: bff0c1694ee0a37e
 # Review: human
@@ -14269,19 +14276,14 @@ msgstr "Вертикальная стопка ↕, щёлкните, чтобы 
 msgid "editor.toolHint.wasteVent.1hvi3vj"
 msgstr "Канализация / вентиляция"
 
-# Source-Hash: 1c744b7e24fc786e
-# Review: human
-# English: "Window style — click or press L to cycle"
+# Review: required
+# AI-Provider: claude-code
+# Source-Hash: 8af77effb76bc6e2
+# English: "Wide grid"
 #: packages/nodes/src/i18n/definition-messages.ts
-msgid "editor.toolHint.windowStyleClickOrPressL.ah7qm9"
-msgstr "Стиль окна: щёлкните или нажмите L для смены"
-
-# Source-Hash: dd6f0ab314fea26c
-# Review: human
-# English: "Window type — click or press O to cycle"
-#: packages/nodes/src/i18n/definition-messages.ts
-msgid "editor.toolHint.windowTypeClickOrPressO.wv4x35"
-msgstr "Тип окна: щёлкните или нажмите O для смены"
+#, fuzzy
+msgid "editor.toolHint.wideGrid.bmdk86"
+msgstr "Широкая сетка"
 
 # Source-Hash: a48c4b2e4d71b08d
 # Review: human
@@ -14780,174 +14782,6 @@ msgstr "Небольшой вытяжной короб с жалюзи на ск
 #: packages/nodes/src/i18n/definition-messages.ts
 msgid "node.boxVent.label"
 msgstr "Вентиляционный короб"
-
-# Source-Hash: aa6d82bdb3cc1d9a
-# Review: human
-# English: "Actions"
-#: packages/nodes/src/box-vent/panel.tsx
-msgid "node.boxVent.panel.actions"
-msgstr "Действия"
-
-# Source-Hash: c0e9837e67038e92
-# Review: human
-# English: "Base Flange"
-#: packages/nodes/src/box-vent/panel.tsx
-msgid "node.boxVent.panel.baseFlange"
-msgstr "Фланец основания"
-
-# Source-Hash: fa9118f6f4f020d7
-# Review: human
-# English: "Base Height"
-#: packages/nodes/src/box-vent/panel.tsx
-msgid "node.boxVent.panel.baseHeight"
-msgstr "Высота основания"
-
-# Source-Hash: 0869f5a92dabb4e1
-# Review: human
-# English: "Base Inset"
-#: packages/nodes/src/box-vent/panel.tsx
-msgid "node.boxVent.panel.baseInset"
-msgstr "Отступ основания"
-
-# Source-Hash: e9a89a5e4ac8cd61
-# Review: human
-# English: "Box"
-#: packages/nodes/src/box-vent/panel.tsx
-msgid "node.boxVent.panel.box"
-msgstr "Короб"
-
-# Source-Hash: f736ca24e84825c3
-# Review: human
-# English: "Box Vent"
-#: packages/nodes/src/box-vent/panel.tsx
-msgid "node.boxVent.panel.boxVent"
-msgstr "Вентиляционный короб"
-
-# Source-Hash: d52b53241789ee63
-# Review: human
-# English: "Cap"
-#: packages/nodes/src/box-vent/panel.tsx
-msgid "node.boxVent.panel.cap"
-msgstr "Колпак"
-
-# Source-Hash: 0ce3b53766b550e7
-# Review: human
-# English: "Cap Height"
-#: packages/nodes/src/box-vent/panel.tsx
-msgid "node.boxVent.panel.capHeight"
-msgstr "Высота колпака"
-
-# Source-Hash: 89eba9f077fba348
-# Review: human
-# English: "Corner Bevel"
-#: packages/nodes/src/box-vent/panel.tsx
-msgid "node.boxVent.panel.cornerBevel"
-msgstr "Скос угла"
-
-# Source-Hash: b26de372b4b0eaac
-# Review: human
-# English: "Delete"
-#: packages/nodes/src/box-vent/panel.tsx
-msgid "node.boxVent.panel.delete"
-msgstr "Удалить"
-
-# Source-Hash: 99ac4d03c3061f3a
-# Review: human
-# English: "Depth"
-#: packages/nodes/src/box-vent/panel.tsx
-msgid "node.boxVent.panel.depth"
-msgstr "Глубина"
-
-# Source-Hash: 12df69f42beb0643
-# Review: human
-# English: "Dimensions"
-#: packages/nodes/src/box-vent/panel.tsx
-msgid "node.boxVent.panel.dimensions"
-msgstr "Размеры"
-
-# Source-Hash: de47e23eb81efe02
-# Review: human
-# English: "Dome"
-#: packages/nodes/src/box-vent/panel.tsx
-msgid "node.boxVent.panel.dome"
-msgstr "Купол"
-
-# Source-Hash: 1c5c81aa21193d07
-# Review: human
-# English: "Dome Curvature"
-#: packages/nodes/src/box-vent/panel.tsx
-msgid "node.boxVent.panel.domeCurvature"
-msgstr "Кривизна купола"
-
-# Source-Hash: 34dc96fe77a31e51
-# Review: human
-# English: "Duplicate"
-#: packages/nodes/src/box-vent/panel.tsx
-msgid "node.boxVent.panel.duplicate"
-msgstr "Дублировать"
-
-# Source-Hash: 8cac057f7ae6804d
-# Review: human
-# English: "Gap Height"
-#: packages/nodes/src/box-vent/panel.tsx
-msgid "node.boxVent.panel.gapHeight"
-msgstr "Высота зазора"
-
-# Source-Hash: 646ef0fbcbc58edf
-# Review: human
-# English: "Height"
-#: packages/nodes/src/box-vent/panel.tsx
-msgid "node.boxVent.panel.height"
-msgstr "Высота"
-
-# Source-Hash: 8a9c2ea0783a0e53
-# Review: human
-# English: "Hood Overhang"
-#: packages/nodes/src/box-vent/panel.tsx
-msgid "node.boxVent.panel.hoodOverhang"
-msgstr "Вылет козырька"
-
-# Source-Hash: bd02c614454fbd2b
-# Review: human
-# English: "Move"
-#: packages/nodes/src/box-vent/panel.tsx
-msgid "node.boxVent.panel.move"
-msgstr "Переместить"
-
-# Source-Hash: 9da0cbfad144d737
-# Review: human
-# English: "Position"
-#: packages/nodes/src/box-vent/panel.tsx
-msgid "node.boxVent.panel.position"
-msgstr "Положение"
-
-# Source-Hash: 01989595ee7c1dc0
-# Review: human
-# English: "Rotation"
-#: packages/nodes/src/box-vent/panel.tsx
-msgid "node.boxVent.panel.rotation"
-msgstr "Поворот"
-
-# Source-Hash: 1a79a485d91f3f28
-# Review: human
-# English: "Style"
-#: packages/nodes/src/box-vent/panel.tsx
-msgid "node.boxVent.panel.style"
-msgstr "Стиль"
-
-# Source-Hash: 71d82d47e11d2564
-# Review: human
-# English: "Top Taper"
-#: packages/nodes/src/box-vent/panel.tsx
-msgid "node.boxVent.panel.topTaper"
-msgstr "Сужение сверху"
-
-# Source-Hash: 3a0ccd6c46877a87
-# Review: human
-# English: "Width"
-#: packages/nodes/src/box-vent/panel.tsx
-msgid "node.boxVent.panel.width"
-msgstr "Ширина"
 
 # Source-Hash: f49d8836ae037dde
 # Review: human
@@ -16951,346 +16785,24 @@ msgstr "Вертикальная кирпичная труба на скате �
 msgid "node.chimney.label"
 msgstr "Дымоход"
 
-# Source-Hash: dc393661f0038c2d
-# Review: human
-# English: "Above Ridge"
-#: packages/nodes/src/chimney/panel.tsx
-msgid "node.chimney.panel.aboveRidge"
-msgstr "Над коньком"
-
-# Source-Hash: aa6d82bdb3cc1d9a
-# Review: human
-# English: "Actions"
-#: packages/nodes/src/chimney/panel.tsx
-msgid "node.chimney.panel.actions"
-msgstr "Действия"
-
-# Source-Hash: 7ceade8f25b58fe9
-# Review: human
-# English: "Back"
-#: packages/nodes/src/chimney/panel.tsx
-msgid "node.chimney.panel.back"
-msgstr "Сзади"
-
-# Source-Hash: 0d42509b34b05dec
-# Review: human
-# English: "Bands"
-#: packages/nodes/src/chimney/panel.tsx
-msgid "node.chimney.panel.bands"
-msgstr "Пояски"
-
-# Source-Hash: d52b53241789ee63
-# Review: human
-# English: "Cap"
-#: packages/nodes/src/chimney/panel.tsx
-msgid "node.chimney.panel.cap"
-msgstr "Оголовок"
-
-# Source-Hash: 95169058fec6db14
-# Review: human
-# English: "Chimney"
-#: packages/nodes/src/chimney/panel.tsx
-msgid "node.chimney.panel.chimney"
-msgstr "Дымоход"
-
-# Source-Hash: b619f366d2a1dfda
-# Review: human
-# English: "Chimney Type"
-#: packages/nodes/src/chimney/panel.tsx
-msgid "node.chimney.panel.chimneyType"
-msgstr "Тип дымохода"
-
-# Source-Hash: 6786ac75cbe9af57
-# Review: human
-# English: "Corbeled"
-#: packages/nodes/src/chimney/panel.tsx
-msgid "node.chimney.panel.corbeled"
-msgstr "Ступенчатый выступ"
-
-# Source-Hash: 89eba9f077fba348
-# Review: human
-# English: "Corner Bevel"
-#: packages/nodes/src/chimney/panel.tsx
-msgid "node.chimney.panel.cornerBevel"
-msgstr "Скос угла"
-
-# Source-Hash: 8a4beb9a57edc26e
-# Review: human
-# English: "Count"
-#: packages/nodes/src/chimney/panel.tsx
-msgid "node.chimney.panel.count"
-msgstr "Количество"
-
-# Source-Hash: f8ba7d73d3006d57
-# Review: human
-# English: "Cricket"
-#: packages/nodes/src/chimney/panel.tsx
-msgid "node.chimney.panel.cricket"
-msgstr "Разжелобок"
-
-# Source-Hash: 14144df9e1364eea
-# Review: human
-# English: "Cutout Offset"
-#: packages/nodes/src/chimney/panel.tsx
-msgid "node.chimney.panel.cutoutOffset"
-msgstr "Смещение выреза"
-
-# Source-Hash: b26de372b4b0eaac
-# Review: human
-# English: "Delete"
-#: packages/nodes/src/chimney/panel.tsx
-msgid "node.chimney.panel.delete"
-msgstr "Удалить"
-
-# Source-Hash: 99ac4d03c3061f3a
-# Review: human
-# English: "Depth"
-#: packages/nodes/src/chimney/panel.tsx
-msgid "node.chimney.panel.depth"
-msgstr "Глубина"
-
-# Source-Hash: 016d8e70618916d4
-# Review: human
-# English: "Diameter"
-#: packages/nodes/src/chimney/panel.tsx
-msgid "node.chimney.panel.diameter"
-msgstr "Диаметр"
-
-# Source-Hash: 3cd71355956a1821
-# Review: human
-# English: "Double"
-#: packages/nodes/src/chimney/panel.tsx
-msgid "node.chimney.panel.double"
-msgstr "Двойной"
-
-# Source-Hash: 150340cd05f4a6dd
-# Review: human
-# English: "Extent"
-#: packages/nodes/src/chimney/panel.tsx
-msgid "node.chimney.panel.extent"
-msgstr "Протяжённость"
-
-# Source-Hash: 9cab4d4c95f63cdd
-# Review: human
-# English: "Flat"
-#: packages/nodes/src/chimney/panel.tsx
-msgid "node.chimney.panel.flat"
-msgstr "Плоский"
-
-# Source-Hash: f817c09ef0bb6d69
-# Review: human
-# English: "Flues"
-#: packages/nodes/src/chimney/panel.tsx
-msgid "node.chimney.panel.flues"
-msgstr "Дымоходные каналы"
-
-# Source-Hash: a3c10560fa3c1612
-# Review: human
-# English: "Footprint"
-#: packages/nodes/src/chimney/panel.tsx
-msgid "node.chimney.panel.footprint"
-msgstr "Основание"
-
-# Source-Hash: e360f89d3c0ec456
-# Review: human
-# English: "Front"
-#: packages/nodes/src/chimney/panel.tsx
-msgid "node.chimney.panel.front"
-msgstr "Спереди"
-
-# Source-Hash: 646ef0fbcbc58edf
-# Review: human
-# English: "Height"
-#: packages/nodes/src/chimney/panel.tsx
-msgid "node.chimney.panel.height"
-msgstr "Высота"
-
-# Source-Hash: 5b490bc19dddf201
-# Review: human
-# English: "Hollow Depth"
-#: packages/nodes/src/chimney/panel.tsx
-msgid "node.chimney.panel.hollowDepth"
-msgstr "Глубина пустоты"
-
-# Source-Hash: 643687bc3adaac76
-# Review: human
-# English: "Length"
-#: packages/nodes/src/chimney/panel.tsx
-msgid "node.chimney.panel.length"
-msgstr "Длина"
-
-# Source-Hash: f2953d2931e36d0c
-# Review: human
-# English: "None"
-#: packages/nodes/src/chimney/panel.tsx
-msgid "node.chimney.panel.none"
-msgstr "Нет"
-
-# Source-Hash: 0f0e13abf9b2bb67
-# Review: human
-# English: "Offset"
-#: packages/nodes/src/chimney/panel.tsx
-msgid "node.chimney.panel.offset"
-msgstr "Смещение"
-
-# Source-Hash: 88540def2ce16ac5
-# Review: human
-# English: "Overhang"
-#: packages/nodes/src/chimney/panel.tsx
-msgid "node.chimney.panel.overhang"
-msgstr "Свес"
-
-# Source-Hash: 6ce059aee1386f72
-# Review: human
-# English: "Panels"
-#: packages/nodes/src/chimney/panel.tsx
-msgid "node.chimney.panel.panels"
-msgstr "Панели"
-
-# Source-Hash: 9da0cbfad144d737
-# Review: human
-# English: "Position"
-#: packages/nodes/src/chimney/panel.tsx
-msgid "node.chimney.panel.position"
-msgstr "Положение"
-
-# Source-Hash: f29fef1beeb25f22
-# Review: human
-# English: "Rectangular"
-#: packages/nodes/src/chimney/panel.tsx
-msgid "node.chimney.panel.rectangular"
-msgstr "Прямоугольный"
-
-# Source-Hash: 01989595ee7c1dc0
-# Review: human
-# English: "Rotation"
-#: packages/nodes/src/chimney/panel.tsx
-msgid "node.chimney.panel.rotation"
-msgstr "Поворот"
-
-# Source-Hash: ad0457800a1f0eb4
-# Review: human
-# English: "Round"
-#: packages/nodes/src/chimney/panel.tsx
-msgid "node.chimney.panel.round"
-msgstr "Круглый"
-
-# Source-Hash: 8c6e3985459dacf9
-# Review: human
-# English: "Shoulder"
-#: packages/nodes/src/chimney/panel.tsx
-msgid "node.chimney.panel.shoulder"
-msgstr "Уступ"
-
-# Source-Hash: 84b9195c73dd7a67
-# Review: human
-# English: "Side Margin"
-#: packages/nodes/src/chimney/panel.tsx
-msgid "node.chimney.panel.sideMargin"
-msgstr "Боковой отступ"
-
-# Source-Hash: a05a390ae205fdd8
-# Review: human
-# English: "Simple"
-#: packages/nodes/src/chimney/panel.tsx
-msgid "node.chimney.panel.simple"
-msgstr "Простой"
-
-# Source-Hash: 62ab2eb3c775da95
-# Review: human
-# English: "Single"
-#: packages/nodes/src/chimney/panel.tsx
-msgid "node.chimney.panel.single"
-msgstr "Одинарный"
-
-# Source-Hash: f6998707123fe72d
-# Review: human
-# English: "Sloped"
-#: packages/nodes/src/chimney/panel.tsx
-msgid "node.chimney.panel.sloped"
-msgstr "Скошенный"
-
-# Source-Hash: e4698e83d02beb6c
-# Review: human
-# English: "Spacing"
-#: packages/nodes/src/chimney/panel.tsx
-msgid "node.chimney.panel.spacing"
-msgstr "Шаг"
-
-# Source-Hash: 39287346366fc206
-# Review: human
-# English: "Square"
-#: packages/nodes/src/chimney/panel.tsx
-msgid "node.chimney.panel.square"
-msgstr "Квадратный"
-
-# Source-Hash: 2c6b1cf17a973d67
-# Review: human
-# English: "Stepped"
-#: packages/nodes/src/chimney/panel.tsx
-msgid "node.chimney.panel.stepped"
-msgstr "Ступенчатый"
-
-# Source-Hash: 1a79a485d91f3f28
-# Review: human
-# English: "Style"
-#: packages/nodes/src/chimney/panel.tsx
-msgid "node.chimney.panel.style"
-msgstr "Стиль"
-
-# Source-Hash: f86f1f22230596b7
-# Review: human
-# English: "Tapered"
-#: packages/nodes/src/chimney/panel.tsx
-msgid "node.chimney.panel.tapered"
-msgstr "Сужающийся"
-
-# Source-Hash: fdbb503f0941bd56
-# Review: human
-# English: "Thickness"
-#: packages/nodes/src/chimney/panel.tsx
-msgid "node.chimney.panel.thickness"
-msgstr "Толщина"
-
-# Source-Hash: 14b162761ce18fe9
-# Review: human
-# English: "Top Offset"
-#: packages/nodes/src/chimney/panel.tsx
-msgid "node.chimney.panel.topOffset"
-msgstr "Смещение верха"
-
-# Source-Hash: 1a5ccd607c400d76
-# Review: human
-# English: "Wall Thickness"
-#: packages/nodes/src/chimney/panel.tsx
-msgid "node.chimney.panel.wallThickness"
-msgstr "Толщина стенок"
-
-# Source-Hash: 3a0ccd6c46877a87
-# Review: human
-# English: "Width"
-#: packages/nodes/src/chimney/panel.tsx
-msgid "node.chimney.panel.width"
-msgstr "Ширина"
-
 # Source-Hash: abff67400a76e5eb
 # Review: human
 # English: "Brick"
-#: packages/nodes/src/chimney/panel.tsx
+#: packages/nodes/src/chimney/parametrics.ts
 msgid "node.chimney.preset.brick"
 msgstr "Кирпичный"
 
 # Source-Hash: f6cbdaa17e989b91
 # Review: human
 # English: "Modern"
-#: packages/nodes/src/chimney/panel.tsx
+#: packages/nodes/src/chimney/parametrics.ts
 msgid "node.chimney.preset.modern"
 msgstr "Современный"
 
 # Source-Hash: ad0457800a1f0eb4
 # Review: human
 # English: "Round"
-#: packages/nodes/src/chimney/panel.tsx
+#: packages/nodes/src/chimney/parametrics.ts
 msgid "node.chimney.preset.round"
 msgstr "Круглый"
 
@@ -18541,118 +18053,6 @@ msgstr "Фонарь на крыше с жалюзи, с куполом или �
 #: packages/nodes/src/i18n/definition-messages.ts
 msgid "node.cupola.label"
 msgstr "Фонарь на крыше"
-
-# Source-Hash: aa6d82bdb3cc1d9a
-# Review: human
-# English: "Actions"
-#: packages/nodes/src/cupola/panel.tsx
-msgid "node.cupola.panel.actions"
-msgstr "Действия"
-
-# Source-Hash: e679dd19f96eba0a
-# Review: human
-# English: "Cupola"
-#: packages/nodes/src/cupola/panel.tsx
-msgid "node.cupola.panel.cupola"
-msgstr "Фонарь на крыше"
-
-# Source-Hash: b26de372b4b0eaac
-# Review: human
-# English: "Delete"
-#: packages/nodes/src/cupola/panel.tsx
-msgid "node.cupola.panel.delete"
-msgstr "Удалить"
-
-# Source-Hash: 99ac4d03c3061f3a
-# Review: human
-# English: "Depth"
-#: packages/nodes/src/cupola/panel.tsx
-msgid "node.cupola.panel.depth"
-msgstr "Глубина"
-
-# Source-Hash: 12df69f42beb0643
-# Review: human
-# English: "Dimensions"
-#: packages/nodes/src/cupola/panel.tsx
-msgid "node.cupola.panel.dimensions"
-msgstr "Размеры"
-
-# Source-Hash: de47e23eb81efe02
-# Review: human
-# English: "Dome"
-#: packages/nodes/src/cupola/panel.tsx
-msgid "node.cupola.panel.dome"
-msgstr "Купол"
-
-# Source-Hash: 34dc96fe77a31e51
-# Review: human
-# English: "Duplicate"
-#: packages/nodes/src/cupola/panel.tsx
-msgid "node.cupola.panel.duplicate"
-msgstr "Дублировать"
-
-# Source-Hash: 1cfe33235b30b1d8
-# Review: human
-# English: "Finial"
-#: packages/nodes/src/cupola/panel.tsx
-msgid "node.cupola.panel.finial"
-msgstr "Навершие"
-
-# Source-Hash: 646ef0fbcbc58edf
-# Review: human
-# English: "Height"
-#: packages/nodes/src/cupola/panel.tsx
-msgid "node.cupola.panel.height"
-msgstr "Высота"
-
-# Source-Hash: bd02c614454fbd2b
-# Review: human
-# English: "Move"
-#: packages/nodes/src/cupola/panel.tsx
-msgid "node.cupola.panel.move"
-msgstr "Переместить"
-
-# Source-Hash: b5e0cb318d484d0c
-# Review: human
-# English: "No Finial"
-#: packages/nodes/src/cupola/panel.tsx
-msgid "node.cupola.panel.noFinial"
-msgstr "Без навершия"
-
-# Source-Hash: 9da0cbfad144d737
-# Review: human
-# English: "Position"
-#: packages/nodes/src/cupola/panel.tsx
-msgid "node.cupola.panel.position"
-msgstr "Положение"
-
-# Source-Hash: 47587b825e9a696b
-# Review: human
-# English: "Pyramid"
-#: packages/nodes/src/cupola/panel.tsx
-msgid "node.cupola.panel.pyramid"
-msgstr "Пирамида"
-
-# Source-Hash: 01989595ee7c1dc0
-# Review: human
-# English: "Rotation"
-#: packages/nodes/src/cupola/panel.tsx
-msgid "node.cupola.panel.rotation"
-msgstr "Поворот"
-
-# Source-Hash: 1a79a485d91f3f28
-# Review: human
-# English: "Style"
-#: packages/nodes/src/cupola/panel.tsx
-msgid "node.cupola.panel.style"
-msgstr "Стиль"
-
-# Source-Hash: 3a0ccd6c46877a87
-# Review: human
-# English: "Width"
-#: packages/nodes/src/cupola/panel.tsx
-msgid "node.cupola.panel.width"
-msgstr "Ширина"
 
 # Source-Hash: 5d4ccdf13668fab4
 # Review: human
@@ -20041,35 +19441,6 @@ msgstr "Конечное устройство воздуховода: прито
 #: packages/nodes/src/i18n/definition-messages.ts
 msgid "node.ductTerminal.label"
 msgstr "Решётка"
-
-# Source-Hash: 83c665eafcf43a68
-# Review: human
-# English: "{mount, select, floor {Mount Floor} ceiling {Mount Ceiling} wall {Mount Wall} other {Mount {label}}}"
-#: packages/nodes/src/duct-terminal/tool.tsx
-msgid "node.ductTerminal.tool.mount"
-msgstr "{mount, select, floor {Крепление к полу} ceiling {Крепление к потолку} wall {Крепление к стене} other {Крепление: {label}}}"
-
-# Source-Hash: f067dd52ea051385
-# Review: human
-# English: "M surface"
-#. Key hint: pressing M switches the mounting surface.
-#: packages/nodes/src/duct-terminal/tool.tsx
-msgid "node.ductTerminal.tool.mSurface"
-msgstr "M — поверхность"
-
-# Source-Hash: 8fb180251a321cef
-# Review: human
-# English: "R/T rotate"
-#: packages/nodes/src/duct-terminal/tool.tsx
-msgid "node.ductTerminal.tool.rTRotate"
-msgstr "R/T — поворот"
-
-# Source-Hash: 98446855908ee71d
-# Review: human
-# English: "Snapped to duct"
-#: packages/nodes/src/duct-terminal/tool.tsx
-msgid "node.ductTerminal.tool.snappedToDuct"
-msgstr "Привязано к воздуховоду"
 
 # Source-Hash: 5269f49d37399810
 # Review: required
@@ -21788,125 +21159,6 @@ msgstr "Низкий изогнутый вентиляционный выход 
 msgid "node.eyebrowVent.label"
 msgstr "Вентиляционный выход «бровка»"
 
-# Source-Hash: aa6d82bdb3cc1d9a
-# Review: human
-# English: "Actions"
-#: packages/nodes/src/eyebrow-vent/panel.tsx
-msgid "node.eyebrowVent.panel.actions"
-msgstr "Действия"
-
-# Source-Hash: abc97377800a8333
-# Review: human
-# English: "Back height"
-#: packages/nodes/src/eyebrow-vent/panel.tsx
-msgid "node.eyebrowVent.panel.backHeight"
-msgstr "Высота сзади"
-
-# Source-Hash: b26de372b4b0eaac
-# Review: human
-# English: "Delete"
-#: packages/nodes/src/eyebrow-vent/panel.tsx
-msgid "node.eyebrowVent.panel.delete"
-msgstr "Удалить"
-
-# Source-Hash: 99ac4d03c3061f3a
-# Review: human
-# English: "Depth"
-#: packages/nodes/src/eyebrow-vent/panel.tsx
-msgid "node.eyebrowVent.panel.depth"
-msgstr "Глубина"
-
-# Source-Hash: 12df69f42beb0643
-# Review: human
-# English: "Dimensions"
-#: packages/nodes/src/eyebrow-vent/panel.tsx
-msgid "node.eyebrowVent.panel.dimensions"
-msgstr "Размеры"
-
-# Source-Hash: 34dc96fe77a31e51
-# Review: human
-# English: "Duplicate"
-#: packages/nodes/src/eyebrow-vent/panel.tsx
-msgid "node.eyebrowVent.panel.duplicate"
-msgstr "Дублировать"
-
-# Source-Hash: 654b29319185ac66
-# Review: human
-# English: "Eyebrow Vent"
-#: packages/nodes/src/eyebrow-vent/panel.tsx
-msgid "node.eyebrowVent.panel.eyebrowVent"
-msgstr "Вентиляционный выход «бровка»"
-
-# Source-Hash: a2d107a5deaa01f4
-# Review: human
-# English: "Half-round"
-#: packages/nodes/src/eyebrow-vent/panel.tsx
-msgid "node.eyebrowVent.panel.halfRound"
-msgstr "Полукруглый"
-
-# Source-Hash: 646ef0fbcbc58edf
-# Review: human
-# English: "Height"
-#: packages/nodes/src/eyebrow-vent/panel.tsx
-msgid "node.eyebrowVent.panel.height"
-msgstr "Высота"
-
-# Source-Hash: 318192f27a774fb7
-# Review: human
-# English: "Louvers"
-#: packages/nodes/src/eyebrow-vent/panel.tsx
-msgid "node.eyebrowVent.panel.louvers"
-msgstr "Жалюзи"
-
-# Source-Hash: bd02c614454fbd2b
-# Review: human
-# English: "Move"
-#: packages/nodes/src/eyebrow-vent/panel.tsx
-msgid "node.eyebrowVent.panel.move"
-msgstr "Переместить"
-
-# Source-Hash: 9da0cbfad144d737
-# Review: human
-# English: "Position"
-#: packages/nodes/src/eyebrow-vent/panel.tsx
-msgid "node.eyebrowVent.panel.position"
-msgstr "Положение"
-
-# Source-Hash: 01989595ee7c1dc0
-# Review: human
-# English: "Rotation"
-#: packages/nodes/src/eyebrow-vent/panel.tsx
-msgid "node.eyebrowVent.panel.rotation"
-msgstr "Поворот"
-
-# Source-Hash: e16f85e4bebfefb1
-# Review: human
-# English: "Scoop"
-#: packages/nodes/src/eyebrow-vent/panel.tsx
-msgid "node.eyebrowVent.panel.scoop"
-msgstr "Ковшовый"
-
-# Source-Hash: ec53d40877e11b62
-# Review: human
-# English: "Slant-box"
-#: packages/nodes/src/eyebrow-vent/panel.tsx
-msgid "node.eyebrowVent.panel.slantBox"
-msgstr "Наклонный короб"
-
-# Source-Hash: 1a79a485d91f3f28
-# Review: human
-# English: "Style"
-#: packages/nodes/src/eyebrow-vent/panel.tsx
-msgid "node.eyebrowVent.panel.style"
-msgstr "Стиль"
-
-# Source-Hash: 3a0ccd6c46877a87
-# Review: human
-# English: "Width"
-#: packages/nodes/src/eyebrow-vent/panel.tsx
-msgid "node.eyebrowVent.panel.width"
-msgstr "Ширина"
-
 # Source-Hash: 20032fe9430f610d
 # Review: human
 # English: "A straight or curved fence segment with configurable posts and infill."
@@ -22580,13 +21832,6 @@ msgstr "Воздухонагреватель, приточная установ�
 msgid "node.hvacEquipment.label"
 msgstr "Блок отопления и вентиляции"
 
-# Source-Hash: 8fb180251a321cef
-# Review: human
-# English: "R/T rotate"
-#: packages/nodes/src/hvac-equipment/tool.tsx
-msgid "node.hvacEquipment.tool.rTRotate"
-msgstr "R/T — поворот"
-
 # Source-Hash: f24a1089d9256460
 # Review: human
 # English: "Geometry preserved from an imported model when no native Pascal shape exists."
@@ -22771,10 +22016,11 @@ msgstr "Масштаб"
 msgid "node.item.panel.scale2"
 msgstr "масштаб"
 
+# English: "Uniform scale"
 # Source-Hash: b0d264950558d50e
-# Review: human
-# English: "Uniform Scale"
+# Review: required
 #: packages/nodes/src/item/panel.tsx
+#, fuzzy
 msgid "node.item.panel.uniformScale"
 msgstr "Равномерный масштаб"
 
@@ -23360,20 +22606,6 @@ msgstr "Отдельная жидкостная линия хладагента:
 msgid "node.liquidLine.label"
 msgstr "Жидкостная линия"
 
-# Source-Hash: 601aaf23ce5a9279
-# Review: human
-# English: "Click to trace this lineset run"
-#: packages/nodes/src/liquid-line/tool.tsx
-msgid "node.liquidLine.tool.clickToTraceThisLinesetRun"
-msgstr "Щёлкните, чтобы повторить эту трассу"
-
-# Source-Hash: 77df017af9260468
-# Review: human
-# English: "Follow: hover a lineset"
-#: packages/nodes/src/liquid-line/tool.tsx
-msgid "node.liquidLine.tool.followHoverALineset"
-msgstr "Следовать: наведите на трассу"
-
 # Source-Hash: ff4e3bb72267859e
 # Review: human
 # English: "A persistent distance, angle, area, perimeter, or volume annotation."
@@ -23803,12 +23035,14 @@ msgstr "Только этот участок"
 msgid "node.pipeSegment.resizeInspector.unableToResize"
 msgstr "Не удалось изменить размер трубы."
 
-# Source-Hash: 4019007983696a57
-# Review: human
-# English: "{grade} · Start {start} m · End {end} m above level"
+# Source-Hash: dd9b14faed7ec151
+# Review: required
+# AI-Provider: claude-code
+# English: "{grade} · {start} → {end} m"
 #: packages/nodes/src/pipe-segment/tool.tsx
+#, fuzzy
 msgid "node.pipeSegment.tool.gradeDetail"
-msgstr "{grade} · начало {start} м · конец {end} м над этажом"
+msgstr "{grade} · {start} → {end} m"
 
 # Source-Hash: 6d0cdd14d0675e05
 # Review: human
@@ -23823,20 +23057,6 @@ msgstr "Сифон канализации: водяной затвор на ст
 #: packages/nodes/src/i18n/definition-messages.ts
 msgid "node.pipeTrap.label"
 msgstr "Сифон"
-
-# Source-Hash: 73078bc0f5d686fa
-# Review: human
-# English: "{diameter}\" Trap"
-#: packages/nodes/src/pipe-trap/tool.tsx
-msgid "node.pipeTrap.tool.diameterTrap"
-msgstr "Сифон {diameter}″"
-
-# Source-Hash: 8fb180251a321cef
-# Review: human
-# English: "R/T rotate"
-#: packages/nodes/src/pipe-trap/tool.tsx
-msgid "node.pipeTrap.tool.rTRotate"
-msgstr "R/T — поворот"
 
 # Source-Hash: 8332ab41e22958f1
 # Review: required
@@ -24125,125 +23345,6 @@ msgstr "Вентиляционная полоса вдоль конька ска
 #: packages/nodes/src/i18n/definition-messages.ts
 msgid "node.ridgeVent.label"
 msgstr "Коньковая вентиляция"
-
-# Source-Hash: aa6d82bdb3cc1d9a
-# Review: human
-# English: "Actions"
-#: packages/nodes/src/ridge-vent/panel.tsx
-msgid "node.ridgeVent.panel.actions"
-msgstr "Действия"
-
-# Source-Hash: b26de372b4b0eaac
-# Review: human
-# English: "Delete"
-#: packages/nodes/src/ridge-vent/panel.tsx
-msgid "node.ridgeVent.panel.delete"
-msgstr "Удалить"
-
-# Source-Hash: 12df69f42beb0643
-# Review: human
-# English: "Dimensions"
-#: packages/nodes/src/ridge-vent/panel.tsx
-msgid "node.ridgeVent.panel.dimensions"
-msgstr "Размеры"
-
-# Source-Hash: 34dc96fe77a31e51
-# Review: human
-# English: "Duplicate"
-#: packages/nodes/src/ridge-vent/panel.tsx
-msgid "node.ridgeVent.panel.duplicate"
-msgstr "Дублировать"
-
-# Source-Hash: 18bf817325c1c537
-# Review: human
-# English: "End Caps"
-#: packages/nodes/src/ridge-vent/panel.tsx
-msgid "node.ridgeVent.panel.endCaps"
-msgstr "Торцевые заглушки"
-
-# Source-Hash: 466f817a0102d4a5
-# Review: human
-# English: "Flanged"
-#: packages/nodes/src/ridge-vent/panel.tsx
-msgid "node.ridgeVent.panel.flanged"
-msgstr "С фланцем"
-
-# Source-Hash: 646ef0fbcbc58edf
-# Review: human
-# English: "Height"
-#: packages/nodes/src/ridge-vent/panel.tsx
-msgid "node.ridgeVent.panel.height"
-msgstr "Высота"
-
-# Source-Hash: 643687bc3adaac76
-# Review: human
-# English: "Length"
-#: packages/nodes/src/ridge-vent/panel.tsx
-msgid "node.ridgeVent.panel.length"
-msgstr "Длина"
-
-# Source-Hash: bd02c614454fbd2b
-# Review: human
-# English: "Move"
-#: packages/nodes/src/ridge-vent/panel.tsx
-msgid "node.ridgeVent.panel.move"
-msgstr "Переместить"
-
-# Source-Hash: 3e52f04f92e08070
-# Review: human
-# English: "Open"
-#: packages/nodes/src/ridge-vent/panel.tsx
-msgid "node.ridgeVent.panel.open"
-msgstr "Открытая"
-
-# Source-Hash: 9da0cbfad144d737
-# Review: human
-# English: "Position"
-#: packages/nodes/src/ridge-vent/panel.tsx
-msgid "node.ridgeVent.panel.position"
-msgstr "Положение"
-
-# Source-Hash: 54b74080f33c8c4e
-# Review: human
-# English: "Ridge Vent"
-#: packages/nodes/src/ridge-vent/panel.tsx
-msgid "node.ridgeVent.panel.ridgeVent"
-msgstr "Коньковая вентиляция"
-
-# Source-Hash: 01989595ee7c1dc0
-# Review: human
-# English: "Rotation"
-#: packages/nodes/src/ridge-vent/panel.tsx
-msgid "node.ridgeVent.panel.rotation"
-msgstr "Поворот"
-
-# Source-Hash: e9046e9823b400a0
-# Review: human
-# English: "Shingled"
-#: packages/nodes/src/ridge-vent/panel.tsx
-msgid "node.ridgeVent.panel.shingled"
-msgstr "Под черепицу"
-
-# Source-Hash: d998c212030bc7c2
-# Review: human
-# English: "Standard"
-#: packages/nodes/src/ridge-vent/panel.tsx
-msgid "node.ridgeVent.panel.standard"
-msgstr "Стандартная"
-
-# Source-Hash: 1a79a485d91f3f28
-# Review: human
-# English: "Style"
-#: packages/nodes/src/ridge-vent/panel.tsx
-msgid "node.ridgeVent.panel.style"
-msgstr "Стиль"
-
-# Source-Hash: 3a0ccd6c46877a87
-# Review: human
-# English: "Width"
-#: packages/nodes/src/ridge-vent/panel.tsx
-msgid "node.ridgeVent.panel.width"
-msgstr "Ширина"
 
 # Source-Hash: 89aaf604a6ef4d34
 # Review: required
@@ -26643,255 +25744,38 @@ msgstr "Остеклённый проём в раме на скате крыши
 msgid "node.skylight.label"
 msgstr "Мансардное окно"
 
-# Source-Hash: aa6d82bdb3cc1d9a
-# Review: human
-# English: "Actions"
-#: packages/nodes/src/skylight/panel.tsx
-msgid "node.skylight.panel.actions"
-msgstr "Действия"
-
-# Source-Hash: f1113261ad2797de
-# Review: human
-# English: "Along X"
-#: packages/nodes/src/skylight/panel.tsx
-msgid "node.skylight.panel.alongX"
-msgstr "Вдоль X"
-
-# Source-Hash: 5b84b1c644493370
-# Review: human
-# English: "Along Z"
-#: packages/nodes/src/skylight/panel.tsx
-msgid "node.skylight.panel.alongZ"
-msgstr "Вдоль Z"
-
-# Source-Hash: b3a163b453896bef
-# Review: human
-# English: "Bottom"
-#: packages/nodes/src/skylight/panel.tsx
-msgid "node.skylight.panel.bottom"
-msgstr "Снизу"
-
-# Source-Hash: b8ff053666ee326b
-# Review: human
-# English: "Curb"
-#: packages/nodes/src/skylight/panel.tsx
-msgid "node.skylight.panel.curb"
-msgstr "Бортик"
-
-# Source-Hash: 14144df9e1364eea
-# Review: human
-# English: "Cutout Offset"
-#: packages/nodes/src/skylight/panel.tsx
-msgid "node.skylight.panel.cutoutOffset"
-msgstr "Смещение выреза"
-
-# Source-Hash: b26de372b4b0eaac
-# Review: human
-# English: "Delete"
-#: packages/nodes/src/skylight/panel.tsx
-msgid "node.skylight.panel.delete"
-msgstr "Удалить"
-
-# Source-Hash: 99ac4d03c3061f3a
-# Review: human
-# English: "Depth"
-#: packages/nodes/src/skylight/panel.tsx
-msgid "node.skylight.panel.depth"
-msgstr "Глубина"
-
-# Source-Hash: 12df69f42beb0643
-# Review: human
-# English: "Dimensions"
-#: packages/nodes/src/skylight/panel.tsx
-msgid "node.skylight.panel.dimensions"
-msgstr "Размеры"
-
-# Source-Hash: ce3a6c03765dbbd8
-# Review: human
-# English: "Frame"
-#: packages/nodes/src/skylight/panel.tsx
-msgid "node.skylight.panel.frame"
-msgstr "Рама"
-
-# Source-Hash: 911ea36eb835f3a6
-# Review: human
-# English: "Glass Thickness"
-#: packages/nodes/src/skylight/panel.tsx
-msgid "node.skylight.panel.glassThickness"
-msgstr "Толщина стекла"
-
-# Source-Hash: 646ef0fbcbc58edf
-# Review: human
-# English: "Height"
-#: packages/nodes/src/skylight/panel.tsx
-msgid "node.skylight.panel.height"
-msgstr "Высота"
-
-# Source-Hash: d56303913961984f
-# Review: human
-# English: "Lantern Height"
-#: packages/nodes/src/skylight/panel.tsx
-msgid "node.skylight.panel.lanternHeight"
-msgstr "Высота фонаря"
-
-# Source-Hash: f365c6b6dd9ebab9
-# Review: human
-# English: "Left"
-#: packages/nodes/src/skylight/panel.tsx
-msgid "node.skylight.panel.left"
-msgstr "Слева"
-
-# Source-Hash: f3e9604e3b85510f
-# Review: human
-# English: "Motor"
-#: packages/nodes/src/skylight/panel.tsx
-msgid "node.skylight.panel.motor"
-msgstr "Привод"
-
-# Source-Hash: a025444e0f500725
-# Review: human
-# English: "Motor Housing"
-#: packages/nodes/src/skylight/panel.tsx
-msgid "node.skylight.panel.motorHousing"
-msgstr "Корпус привода"
-
-# Source-Hash: b2cbc4e2e5545a6c
-# Review: human
-# English: "No"
-#: packages/nodes/src/skylight/panel.tsx
-msgid "node.skylight.panel.no"
-msgstr "Нет"
-
-# Source-Hash: a8e0b9fe5cfb4e3e
-# Review: human
-# English: "No Motor"
-#: packages/nodes/src/skylight/panel.tsx
-msgid "node.skylight.panel.noMotor"
-msgstr "Без привода"
-
-# Source-Hash: 3e52f04f92e08070
-# Review: human
-# English: "Open"
-#: packages/nodes/src/skylight/panel.tsx
-msgid "node.skylight.panel.open"
-msgstr "Открыть"
-
-# Source-Hash: 9bfc55f879926fe6
-# Review: human
-# English: "Opening Angle"
-#: packages/nodes/src/skylight/panel.tsx
-msgid "node.skylight.panel.openingAngle"
-msgstr "Угол открывания"
-
-# Source-Hash: 9da0cbfad144d737
-# Review: human
-# English: "Position"
-#: packages/nodes/src/skylight/panel.tsx
-msgid "node.skylight.panel.position"
-msgstr "Положение"
-
-# Source-Hash: b34d5ee0f218221d
-# Review: human
-# English: "Right"
-#: packages/nodes/src/skylight/panel.tsx
-msgid "node.skylight.panel.right"
-msgstr "Справа"
-
-# Source-Hash: 01989595ee7c1dc0
-# Review: human
-# English: "Rotation"
-#: packages/nodes/src/skylight/panel.tsx
-msgid "node.skylight.panel.rotation"
-msgstr "Поворот"
-
-# Source-Hash: 358826fbdeaf72b9
-# Review: human
-# English: "Skylight"
-#: packages/nodes/src/skylight/panel.tsx
-msgid "node.skylight.panel.skylight"
-msgstr "Мансардное окно"
-
-# Source-Hash: fdbb503f0941bd56
-# Review: human
-# English: "Thickness"
-#: packages/nodes/src/skylight/panel.tsx
-msgid "node.skylight.panel.thickness"
-msgstr "Толщина"
-
-# Source-Hash: 27644f0497fd9849
-# Review: human
-# English: "Top"
-#: packages/nodes/src/skylight/panel.tsx
-msgid "node.skylight.panel.top"
-msgstr "Сверху"
-
-# Source-Hash: 75991d106eb93dae
-# Review: human
-# English: "Top Scale"
-#: packages/nodes/src/skylight/panel.tsx
-msgid "node.skylight.panel.topScale"
-msgstr "Масштаб верха"
-
-# Source-Hash: 3272a61417949895
-# Review: human
-# English: "Track Width"
-#: packages/nodes/src/skylight/panel.tsx
-msgid "node.skylight.panel.trackWidth"
-msgstr "Ширина направляющей"
-
-# Source-Hash: c44f7ab8bbd24858
-# Review: human
-# English: "Type"
-#: packages/nodes/src/skylight/panel.tsx
-msgid "node.skylight.panel.type"
-msgstr "Тип"
-
-# Source-Hash: 3a0ccd6c46877a87
-# Review: human
-# English: "Width"
-#: packages/nodes/src/skylight/panel.tsx
-msgid "node.skylight.panel.width"
-msgstr "Ширина"
-
-# Source-Hash: 184fda5c980b9d9c
-# Review: human
-# English: "Yes"
-#: packages/nodes/src/skylight/panel.tsx
-msgid "node.skylight.panel.yes"
-msgstr "Да"
-
 # Source-Hash: 445aacf307de133d
 # Review: human
 # English: "Flat roof skylight"
-#: packages/nodes/src/skylight/panel.tsx
+#: packages/nodes/src/skylight/parametrics.ts
 msgid "node.skylight.type.flat"
 msgstr "Окно в плоской крыше"
 
 # Source-Hash: 446176b7c5d8b284
 # Review: human
 # English: "Roof lantern"
-#: packages/nodes/src/skylight/panel.tsx
+#: packages/nodes/src/skylight/parametrics.ts
 msgid "node.skylight.type.lantern"
 msgstr "Фонарь на крыше"
 
 # Source-Hash: a6559387f108518f
 # Review: human
 # English: "Opening skylight"
-#: packages/nodes/src/skylight/panel.tsx
+#: packages/nodes/src/skylight/parametrics.ts
 msgid "node.skylight.type.opening"
 msgstr "Открывающееся мансардное окно"
 
 # Source-Hash: 379436bb5a74867a
 # Review: human
 # English: "Sliding skylight"
-#: packages/nodes/src/skylight/panel.tsx
+#: packages/nodes/src/skylight/parametrics.ts
 msgid "node.skylight.type.sliding"
 msgstr "Раздвижное мансардное окно"
 
 # Source-Hash: d26ac61f593fe1bf
 # Review: human
 # English: "Walk-on rooflight"
-#: packages/nodes/src/skylight/panel.tsx
+#: packages/nodes/src/skylight/parametrics.ts
 msgid "node.skylight.type.walkOn"
 msgstr "Проходимый световой люк"
 
@@ -27133,192 +26017,31 @@ msgstr "Сетка фотоэлектрических панелей на ска
 msgid "node.solarPanel.label"
 msgstr "Солнечная панель"
 
-# Source-Hash: aa6d82bdb3cc1d9a
-# Review: human
-# English: "Actions"
-#: packages/nodes/src/solar-panel/panel.tsx
-msgid "node.solarPanel.panel.actions"
-msgstr "Действия"
-
-# Source-Hash: 2184867946897298
-# Review: human
-# English: "Array"
-#: packages/nodes/src/solar-panel/panel.tsx
-msgid "node.solarPanel.panel.array"
-msgstr "Группа панелей"
-
-# Source-Hash: 6eaa0e2a78d44d59
-# Review: human
-# English: "Auto-fit to roof"
-#: packages/nodes/src/solar-panel/panel.tsx
-msgid "node.solarPanel.panel.autoFitToRoof"
-msgstr "Подогнать под крышу"
-
-# Source-Hash: 30edd1c180aac9b4
-# Review: human
-# English: "Columns"
-#: packages/nodes/src/solar-panel/panel.tsx
-msgid "node.solarPanel.panel.columns"
-msgstr "Столбцы"
-
-# Source-Hash: d1c6dd6335337cc1
-# Review: human
-# English: "Custom — dimensions don't match any preset"
-#: packages/nodes/src/solar-panel/panel.tsx
-msgid "node.solarPanel.panel.customDimensionsDonTMatchAny"
-msgstr "Своя: размеры не совпадают ни с одним готовым вариантом"
-
-# Source-Hash: b26de372b4b0eaac
-# Review: human
-# English: "Delete"
-#: packages/nodes/src/solar-panel/panel.tsx
-msgid "node.solarPanel.panel.delete"
-msgstr "Удалить"
-
-# Source-Hash: fe9356b1d0e0396b
-# Review: human
-# English: "Flip orientation"
-#: packages/nodes/src/solar-panel/panel.tsx
-msgid "node.solarPanel.panel.flipOrientation"
-msgstr "Повернуть панели"
-
-# Source-Hash: eaaa20f3b603140f
-# Review: human
-# English: "Flush"
-#: packages/nodes/src/solar-panel/panel.tsx
-msgid "node.solarPanel.panel.flush"
-msgstr "Вплотную"
-
-# Source-Hash: fd413477f1a9e5ed
-# Review: human
-# English: "Frame depth"
-#: packages/nodes/src/solar-panel/panel.tsx
-msgid "node.solarPanel.panel.frameDepth"
-msgstr "Глубина рамы"
-
-# Source-Hash: 6aa2318fa815e5f2
-# Review: human
-# English: "Frame thickness"
-#: packages/nodes/src/solar-panel/panel.tsx
-msgid "node.solarPanel.panel.frameThickness"
-msgstr "Толщина рамы"
-
-# Source-Hash: c5657f721eae3dff
-# Review: human
-# English: "Gap X"
-#: packages/nodes/src/solar-panel/panel.tsx
-msgid "node.solarPanel.panel.gapX"
-msgstr "Зазор по X"
-
-# Source-Hash: e6e3b393aa7c0d98
-# Review: human
-# English: "Gap Y"
-#: packages/nodes/src/solar-panel/panel.tsx
-msgid "node.solarPanel.panel.gapY"
-msgstr "Зазор по Y"
-
-# Source-Hash: 646ef0fbcbc58edf
-# Review: human
-# English: "Height"
-#: packages/nodes/src/solar-panel/panel.tsx
-msgid "node.solarPanel.panel.height"
-msgstr "Высота"
-
-# Source-Hash: 81d365ccef73068c
-# Review: human
-# English: "Mounting"
-#: packages/nodes/src/solar-panel/panel.tsx
-msgid "node.solarPanel.panel.mounting"
-msgstr "Крепление"
-
-# Source-Hash: 482469f5a0873f73
-# Review: human
-# English: "Panel"
-#: packages/nodes/src/solar-panel/panel.tsx
-msgid "node.solarPanel.panel.panel"
-msgstr "Панель"
-
-# Source-Hash: 441f7f652ea6a0d8
-# Review: human
-# English: "Preset"
-#: packages/nodes/src/solar-panel/panel.tsx
-msgid "node.solarPanel.panel.preset"
-msgstr "Готовый вариант"
-
-# Source-Hash: c913b494c3901a17
-# Review: human
-# English: "Rows"
-#: packages/nodes/src/solar-panel/panel.tsx
-msgid "node.solarPanel.panel.rows"
-msgstr "Ряды"
-
-# Source-Hash: a4dba2b2675dbba0
-# Review: human
-# English: "Setbacks too large to fit a panel."
-#: packages/nodes/src/solar-panel/panel.tsx
-msgid "node.solarPanel.panel.setbacksTooLarge"
-msgstr "Отступы слишком велики, панель не помещается."
-
-# Source-Hash: 4d18446ff8eaa680
-# Review: human
-# English: "Solar Panel"
-#: packages/nodes/src/solar-panel/panel.tsx
-msgid "node.solarPanel.panel.solarPanel"
-msgstr "Солнечная панель"
-
-# Source-Hash: 0af6194a8b8d8be6
-# Review: human
-# English: "Standoff"
-#: packages/nodes/src/solar-panel/panel.tsx
-msgid "node.solarPanel.panel.standoff"
-msgstr "Зазор до кровли"
-
-# Source-Hash: 58cb60c14826f1d0
-# Review: human
-# English: "Tilt angle"
-#: packages/nodes/src/solar-panel/panel.tsx
-msgid "node.solarPanel.panel.tiltAngle"
-msgstr "Угол наклона"
-
-# Source-Hash: 787005b26aec58a3
-# Review: human
-# English: "Tilted"
-#: packages/nodes/src/solar-panel/panel.tsx
-msgid "node.solarPanel.panel.tilted"
-msgstr "С наклоном"
-
-# Source-Hash: 3a0ccd6c46877a87
-# Review: human
-# English: "Width"
-#: packages/nodes/src/solar-panel/panel.tsx
-msgid "node.solarPanel.panel.width"
-msgstr "Ширина"
-
 # Source-Hash: cd53f16290b67f7f
 # Review: human
 # English: "Compact"
-#: packages/nodes/src/solar-panel/panel.tsx
+#: packages/nodes/src/solar-panel/parametrics.ts
 msgid "node.solarPanel.preset.compact"
 msgstr "Компактная"
 
 # Source-Hash: 317ebe2aa996af70
 # Review: human
 # English: "Frameless"
-#: packages/nodes/src/solar-panel/panel.tsx
+#: packages/nodes/src/solar-panel/parametrics.ts
 msgid "node.solarPanel.preset.frameless"
 msgstr "Безрамочная"
 
 # Source-Hash: 46660ad432e19312
 # Review: human
 # English: "Residential"
-#: packages/nodes/src/solar-panel/panel.tsx
+#: packages/nodes/src/solar-panel/parametrics.ts
 msgid "node.solarPanel.preset.residential"
 msgstr "Бытовая"
 
 # Source-Hash: b33386b8fe3725fa
 # Review: human
 # English: "Residential Large"
-#: packages/nodes/src/solar-panel/panel.tsx
+#: packages/nodes/src/solar-panel/parametrics.ts
 msgid "node.solarPanel.preset.residentialLarge"
 msgstr "Бытовая большая"
 
@@ -28806,46 +27529,6 @@ msgstr "Садовое дерево, сгенерированное по сид�
 msgid "node.tree.label"
 msgstr "Дерево"
 
-# Source-Hash: e7e8803af151e5a7
-# Review: required
-# AI-Provider: cursor-agent
-# AI-Model: claude-opus-5-5
-# English: "Plant the trunk outside the building footprint."
-#: packages/nodes/src/tree/placement-message.ts
-#, fuzzy
-msgid "node.tree.placement.insideBuilding"
-msgstr "Разместите ствол за пределами контура здания."
-
-# Source-Hash: 0fc909bd43acb876
-# Review: required
-# AI-Provider: cursor-agent
-# AI-Model: claude-opus-5-5
-# English: "The tree cannot be planted here. Choose another ground position."
-#: packages/nodes/src/tree/placement-message.ts
-#, fuzzy
-msgid "node.tree.placement.invalid"
-msgstr "Здесь нельзя посадить дерево. Выберите другое место на грунте."
-
-# Source-Hash: d2bb985f38a13d39
-# Review: required
-# AI-Provider: cursor-agent
-# AI-Model: claude-opus-5-5
-# English: "Choose a Site before planting a tree."
-#: packages/nodes/src/tree/placement-message.ts
-#, fuzzy
-msgid "node.tree.placement.noSite"
-msgstr "Выберите участок, прежде чем сажать дерево."
-
-# Source-Hash: ee292fa43e81e186
-# Review: required
-# AI-Provider: cursor-agent
-# AI-Model: claude-opus-5-5
-# English: "This building transform cannot be used for tree placement."
-#: packages/nodes/src/tree/placement-message.ts
-#, fuzzy
-msgid "node.tree.placement.transform"
-msgstr "Это преобразование здания нельзя использовать для размещения дерева."
-
 # Source-Hash: 324677a79ab15e22
 # Review: required
 # AI-Provider: cursor-agent
@@ -28869,139 +27552,6 @@ msgstr "Вращающийся от ветра вентиляционный де
 #: packages/nodes/src/i18n/definition-messages.ts
 msgid "node.turbineVent.label"
 msgstr "Турбинный дефлектор"
-
-# Source-Hash: aa6d82bdb3cc1d9a
-# Review: human
-# English: "Actions"
-#: packages/nodes/src/turbine-vent/panel.tsx
-msgid "node.turbineVent.panel.actions"
-msgstr "Действия"
-
-# Source-Hash: c65f02bcdc3231d6
-# Review: human
-# English: "Cylinder"
-#: packages/nodes/src/turbine-vent/panel.tsx
-msgid "node.turbineVent.panel.cylinder"
-msgstr "Цилиндр"
-
-# Source-Hash: b26de372b4b0eaac
-# Review: human
-# English: "Delete"
-#: packages/nodes/src/turbine-vent/panel.tsx
-msgid "node.turbineVent.panel.delete"
-msgstr "Удалить"
-
-# Source-Hash: 016d8e70618916d4
-# Review: human
-# English: "Diameter"
-#: packages/nodes/src/turbine-vent/panel.tsx
-msgid "node.turbineVent.panel.diameter"
-msgstr "Диаметр"
-
-# Source-Hash: 12df69f42beb0643
-# Review: human
-# English: "Dimensions"
-#: packages/nodes/src/turbine-vent/panel.tsx
-msgid "node.turbineVent.panel.dimensions"
-msgstr "Размеры"
-
-# Source-Hash: 34dc96fe77a31e51
-# Review: human
-# English: "Duplicate"
-#: packages/nodes/src/turbine-vent/panel.tsx
-msgid "node.turbineVent.panel.duplicate"
-msgstr "Дублировать"
-
-# Source-Hash: 2d4223f80dc3945c
-# Review: human
-# English: "Globe"
-#: packages/nodes/src/turbine-vent/panel.tsx
-msgid "node.turbineVent.panel.globe"
-msgstr "Шар"
-
-# Source-Hash: 646ef0fbcbc58edf
-# Review: human
-# English: "Height"
-#: packages/nodes/src/turbine-vent/panel.tsx
-msgid "node.turbineVent.panel.height"
-msgstr "Высота"
-
-# Source-Hash: c0ff16d77ebc9593
-# Review: human
-# English: "Motion"
-#: packages/nodes/src/turbine-vent/panel.tsx
-msgid "node.turbineVent.panel.motion"
-msgstr "Движение"
-
-# Source-Hash: bd02c614454fbd2b
-# Review: human
-# English: "Move"
-#: packages/nodes/src/turbine-vent/panel.tsx
-msgid "node.turbineVent.panel.move"
-msgstr "Переместить"
-
-# Source-Hash: 6faf9532dcbfe4bc
-# Review: human
-# English: "Neck Height"
-#: packages/nodes/src/turbine-vent/panel.tsx
-msgid "node.turbineVent.panel.neckHeight"
-msgstr "Высота шейки"
-
-# Source-Hash: 1550d72740e66f77
-# Review: human
-# English: "Pause"
-#: packages/nodes/src/turbine-vent/panel.tsx
-msgid "node.turbineVent.panel.pause"
-msgstr "Пауза"
-
-# Source-Hash: c7b10382e01914ad
-# Review: human
-# English: "Play"
-#: packages/nodes/src/turbine-vent/panel.tsx
-msgid "node.turbineVent.panel.play"
-msgstr "Запуск"
-
-# Source-Hash: 9da0cbfad144d737
-# Review: human
-# English: "Position"
-#: packages/nodes/src/turbine-vent/panel.tsx
-msgid "node.turbineVent.panel.position"
-msgstr "Положение"
-
-# Source-Hash: 01989595ee7c1dc0
-# Review: human
-# English: "Rotation"
-#: packages/nodes/src/turbine-vent/panel.tsx
-msgid "node.turbineVent.panel.rotation"
-msgstr "Поворот"
-
-# Source-Hash: bf553d40ce68834d
-# Review: human
-# English: "Spin Speed"
-#: packages/nodes/src/turbine-vent/panel.tsx
-msgid "node.turbineVent.panel.spinSpeed"
-msgstr "Скорость вращения"
-
-# Source-Hash: 1a79a485d91f3f28
-# Review: human
-# English: "Style"
-#: packages/nodes/src/turbine-vent/panel.tsx
-msgid "node.turbineVent.panel.style"
-msgstr "Стиль"
-
-# Source-Hash: 4a855abb962f5e7a
-# Review: human
-# English: "Turbine Vent"
-#: packages/nodes/src/turbine-vent/panel.tsx
-msgid "node.turbineVent.panel.turbineVent"
-msgstr "Турбинный дефлектор"
-
-# Source-Hash: 80cef0dce71e121f
-# Review: human
-# English: "Vanes"
-#: packages/nodes/src/turbine-vent/panel.tsx
-msgid "node.turbineVent.panel.vanes"
-msgstr "Лопасти"
 
 # Source-Hash: e3d2aaaf5c72bc3b
 # Review: human
@@ -31221,6 +29771,24 @@ msgstr "Граница зоны недоступна"
 #: packages/nodes/src/zone/quantities-panel.tsx
 msgid "node.zone.quantitiesPanel.zoneQuantities"
 msgstr "Площади и объёмы зоны"
+
+# Review: required
+# AI-Provider: claude-code
+# Source-Hash: 134df6040485699b
+# English: "Add liquid line beside (left)"
+#: packages/nodes/src/lineset/parametrics.ts
+#, fuzzy
+msgid "nodes.lineset.addLiquidLineBeside"
+msgstr "Добавить жидкостную линию рядом (слева)"
+
+# Review: required
+# AI-Provider: claude-code
+# Source-Hash: 48183eefab7fff8e
+# English: "Add liquid line beside (right)"
+#: packages/nodes/src/lineset/parametrics.ts
+#, fuzzy
+msgid "nodes.lineset.addLiquidLineBesideRight"
+msgstr "Добавить жидкостную линию рядом (справа)"
 
 # Source-Hash: d7fd9acca338cd6a
 # Review: human

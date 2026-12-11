@@ -4,15 +4,12 @@ import type { NodeRenderDefinition } from '../definition-contributions'
 import { buildRockFloorplan } from './floorplan'
 import { buildRockBakeGeometry, buildRockGeometry } from './geometry'
 
-const DEFAULT_OUTLINE: [number, number][] = [
-  [-1.5, 0],
-  [-1, -1.2],
-  [0.3, -1.5],
-  [1.4, -0.7],
-  [1.5, 0.5],
-  [0.5, 1.3],
-  [-0.8, 1.1],
-]
+const DEFAULT_OUTLINE: [number, number][] = [1.5, 1.2, 1.55, 1.3, 1.5, 1.15, 1.45, 1.25].map(
+  (radius, index) => [
+    Math.cos((index * Math.PI) / 4) * radius,
+    Math.sin((index * Math.PI) / 4) * radius,
+  ],
+)
 
 /** Ground-relative rock mass; floors derive their holes without changing the rock's support. */
 export const rockRenderDefinition: NodeRenderDefinition<typeof RockNode> & { kind: 'rock' } = {
@@ -35,6 +32,7 @@ export const rockRenderDefinition: NodeRenderDefinition<typeof RockNode> & { kin
     exterior: true,
     revealOnEdit: ['polygon', 'height', 'seed', 'rockType', 'weathering', 'form'],
     drawTool: true,
+    movable: { axes: ['x', 'z'], gridSnap: true },
     selectable: { hitVolume: 'mesh' },
     deletable: true,
     duplicable: false,

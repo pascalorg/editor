@@ -57,7 +57,7 @@ import { OpeningDepthPositionControl } from '../shared/opening-depth-position'
 import { WINDOW_STYLE_MESSAGES, WINDOW_TYPE_MESSAGES } from '../shared/opening-labels'
 import { createOpeningPropertyPreview } from '../shared/opening-property-preview'
 import { openingPropertyPreviewHost } from '../shared/opening-property-preview-host'
-import { windowTypeOptions } from './placement'
+import { windowTypeOptions } from './type-options'
 
 function isSameWindowValue(current: unknown, next: unknown): boolean {
   if (typeof current === 'number' && typeof next === 'number') {

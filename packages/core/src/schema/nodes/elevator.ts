@@ -1,6 +1,7 @@
 import dedent from 'dedent'
 import { z } from 'zod'
 import { BaseNode, nodeType, objectId } from '../base'
+import { SurfaceBinding } from '../intent'
 import { MaterialSchema } from '../material'
 
 export const ElevatorDoorStyle = z.enum(['center-opening', 'single-left', 'single-right'])
@@ -13,6 +14,8 @@ export type ElevatorShaftStyle = z.infer<typeof ElevatorShaftStyle>
 
 export const ElevatorNode = BaseNode.extend({
   id: objectId('elevator'),
+  surfaceBinding: SurfaceBinding.optional(),
+  surfaceRotation: z.number().finite().optional(),
   type: nodeType('elevator'),
   material: MaterialSchema.optional(),
   materialPreset: z.string().optional(),

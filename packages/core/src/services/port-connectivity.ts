@@ -1,27 +1,21 @@
 import { nodeRegistry } from '../registry'
-import { queryNodes } from '../runtime/node-queries'
 import type { AnyNode, AnyNodeId } from '../schema'
+import { linksOf, portLinkMatcher } from './port-links'
+import { corePorts, isPortNode, portDistributionRole } from './ports'
 
 /**
  * Connectivity-aware editing for port-bearing distribution kinds
  * (HVAC ductwork AND DWV plumbing).
  *
- * Two nodes are "connected" when a port of one coincides in space with a
- * port of the other — exactly how the placement tools mate a fitting onto
- * a duct end (they snap the fitting's collar onto the run's open port).
- * This service reads that relationship back out so an edit to one node can
- * carry its neighbours along.
- *
- * Pure logic: it asks each node for its ports via `def.ports` (level-local
- * meters) and does arithmetic. No Three.js, no rendering — it lives in
- * core and is consumed by the editor's move tool and the duct/pipe
- * selection affordances alike.
+ * Stored, symmetric `linked` records define the joints. Proximity is consulted
+ * only by legacy ingress and placement, never by an edit. Pure core evaluators
+ * supply built-in port positions; plugin definitions may supply their own.
  *
  * ## Propagation model
  *
  * The joint graph is snapshotted once at drag start (`analyzePortConnectivity`)
  * and walked every frame (`resolveConnectivityUpdates`) given the moved node's
- * live transform. Deltas flow outward from the moved node through coincident
+ * live transform. Deltas flow outward from the moved node through linked
  * ports:
  *
  * - **Fitting** (rigid): a collar pushed by delta `d` translates the whole
@@ -45,11 +39,6 @@ import type { AnyNode, AnyNodeId } from '../schema'
 
 type Point = readonly [number, number, number]
 
-/** Distance (meters) under which two ports count as the same joint. Joints
- *  formed by placement snapping coincide to sub-millimeter; 5 cm leaves
- *  generous slack for grid-snapped hand placement without false matches. */
-const COINCIDENT_EPS_M = 0.05
-
 /** Below this (meters) a propagated delta is treated as zero — stops the
  *  walk from chasing sub-millimeter perpendicular residue. */
 const DELTA_EPS_M = 1e-4
@@ -62,7 +51,7 @@ const MAX_WALKS_PER_EDGE = 64
 
 /** Widest a joint may open (meters) and still count as welded: above
  *  `DELTA_EPS_M`, the residue the walk stops chasing, and well inside
- *  `COINCIDENT_EPS_M`, so the next edit still finds the joint. */
+ *  the legacy coincidence tolerance. */
 const WELD_EPS_M = 1e-3
 
 /** A node carried by the edit, plus the snapshot needed to revert it. Kept
@@ -106,7 +95,7 @@ export type PortConnectivity = {
   startMovedPorts: Record<string, Point>
   /** Reachable run/fitting nodes (excludes the moved node), keyed by id. */
   graph: Record<string, GraphNode>
-  /** Port coincidence edges across the moved node + every graph node. */
+  /** Stored joint edges across the moved node + every graph node. */
   adjacency: Adjacency
   /** Flat list of carried nodes for the move tools' revert + "anything to
    *  follow?" check. Derived from `graph`. */
@@ -116,33 +105,16 @@ export type PortConnectivity = {
 function portsOf(
   node: AnyNode,
 ): ReadonlyArray<{ id: string; position: Point; system?: string }> | undefined {
-  return nodeRegistry.get(node.type)?.ports?.(node) as
+  return (nodeRegistry.get(node.type)?.ports?.(node) ?? corePorts(node)) as
     | ReadonlyArray<{ id: string; position: Point; system?: string }>
     | undefined
 }
 
 /** A node's distribution role from the registry (run / fitting / …). */
 function roleOf(node: AnyNode): string | undefined {
-  return nodeRegistry.get(node.type)?.distributionRole
-}
-
-function distSq(a: Point, b: Point): number {
-  const dx = a[0] - b[0]
-  const dy = a[1] - b[1]
-  const dz = a[2] - b[2]
-  return dx * dx + dy * dy + dz * dz
-}
-
-/** Two ports mate when they coincide AND don't cross incompatible systems
- *  (a supply duct and a waste pipe that merely touch must not fuse). */
-function portsMate(
-  a: { position: Point; system?: string },
-  b: { position: Point; system?: string },
-  epsSq: number,
-): boolean {
-  if (distSq(a.position, b.position) > epsSq) return false
-  if (a.system && b.system && a.system !== b.system) return false
-  return true
+  return isPortNode(node)
+    ? portDistributionRole(node)
+    : nodeRegistry.get(node.type)?.distributionRole
 }
 
 /**
@@ -193,79 +165,61 @@ export function analyzePortConnectivity(
       }),
     }
   }
-  const epsSq = COINCIDENT_EPS_M * COINCIDENT_EPS_M
 
   const movedPorts = portsOf(movedNode) ?? []
   const startMovedPorts: Record<string, Point> = {}
   for (const p of movedPorts) startMovedPorts[p.id] = p.position
 
-  // Candidate partners: every run + every following fitting in the scene.
-  const followingKinds = [...nodeRegistry.kindEntries()].flatMap(([kind, def]) =>
-    def.ports &&
-    (def.distributionRole === 'run' ||
-      (def.distributionRole === 'fitting' && def.portConnectivityFollow !== false))
-      ? [kind as AnyNode['type']]
-      : [],
-  )
-  const candidates: GraphNode[] = []
-  for (const other of queryNodes(nodes, { type: followingKinds })) {
-    if (other.id === movedNode.id) continue
-    const role = roleOf(other)
-    if (role !== 'run' && role !== 'fitting') continue
-    const ports = portsOf(other)
-    if (!ports) continue
-    const startPath =
-      role === 'run'
-        ? (other as unknown as { path?: Point[] }).path?.map((p) => [...p] as Point)
-        : undefined
-    if (role === 'run' && (!startPath || startPath.length < 2)) continue
-    const startPosition =
-      role === 'fitting'
-        ? (() => {
-            const pos = (other as unknown as { position?: Point }).position
-            return pos ? ([pos[0], pos[1], pos[2]] as Point) : undefined
-          })()
-        : undefined
-    if (role === 'fitting' && !startPosition) continue
-    candidates.push({ id: other.id as AnyNodeId, role, ports, startPath, startPosition })
-  }
-
-  // Walk outward from the moved node, collecting every node reachable through
-  // coincident ports. The adjacency records each port's mates so the resolver
-  // can replay the same edges with live deltas.
+  const matches = portLinkMatcher((id) => nodes[id])
   const adjacency: Adjacency = {}
-  const addEdge = (nodeId: string, portId: string, mate: { nodeId: AnyNodeId; portId: string }) => {
-    const byPort = adjacency[nodeId] ?? {}
-    adjacency[nodeId] = byPort
-    const mates = byPort[portId] ?? []
-    byPort[portId] = mates
-    mates.push(mate)
-  }
-
   const graph: Record<string, GraphNode> = {}
   const visited = new Set<string>([movedNode.id])
-
-  // Seed: the moved node's own ports.
-  const queue: Array<{
-    id: string
-    ports: ReadonlyArray<{ id: string; position: Point; system?: string }>
-  }> = [{ id: movedNode.id, ports: movedPorts }]
-
-  while (queue.length > 0) {
-    const { id, ports } = queue.shift()!
-    for (const port of ports) {
-      for (const cand of candidates) {
-        if (cand.id === id) continue
-        for (const cp of cand.ports) {
-          if (!portsMate(port, cp, epsSq)) continue
-          addEdge(id, port.id, { nodeId: cand.id, portId: cp.id })
-          addEdge(cand.id, cp.id, { nodeId: id as AnyNodeId, portId: port.id })
-          if (!visited.has(cand.id)) {
-            visited.add(cand.id)
-            graph[cand.id] = cand
-            queue.push({ id: cand.id, ports: cand.ports })
-          }
+  const queue = [nodes[movedNode.id] ?? movedNode]
+  for (let i = 0; i < queue.length; i++) {
+    const node = queue[i]!
+    for (const link of linksOf(node)) {
+      if (link.mode !== 'linked' || !matches(node, link)) continue
+      const other = nodes[link.target]
+      if (!other) continue
+      const role = roleOf(other)
+      if (other.id !== movedNode.id && role !== 'run' && role !== 'fitting') continue
+      if (nodeRegistry.get(other.type)?.portConnectivityFollow === false) continue
+      const ports = portsOf(other)
+      if (!ports) continue
+      const startPath =
+        role === 'run'
+          ? (other as unknown as { path: Point[] }).path?.map((p) => [...p] as Point)
+          : undefined
+      const startPosition =
+        role === 'fitting' ? (other as unknown as { position: Point }).position : undefined
+      if (
+        other.id !== movedNode.id &&
+        (role === 'run' ? !startPath || startPath.length < 2 : !startPosition)
+      )
+        continue
+      const byPort = adjacency[node.id] ?? {}
+      adjacency[node.id] = byPort
+      const mates = byPort[link.port] ?? []
+      byPort[link.port] = mates
+      if (!mates.some((m) => m.nodeId === other.id && m.portId === link.targetPort))
+        mates.push({ nodeId: other.id, portId: link.targetPort })
+      // The moved node may be anchored equipment, so retain its reverse edge explicitly.
+      const reverse = adjacency[other.id] ?? {}
+      adjacency[other.id] = reverse
+      const reverseMates = reverse[link.targetPort] ?? []
+      reverse[link.targetPort] = reverseMates
+      if (!reverseMates.some((m) => m.nodeId === node.id && m.portId === link.port))
+        reverseMates.push({ nodeId: node.id, portId: link.port })
+      if (!visited.has(other.id)) {
+        visited.add(other.id)
+        graph[other.id] = {
+          id: other.id,
+          role: role as 'run' | 'fitting',
+          ports,
+          startPath,
+          startPosition,
         }
+        queue.push(other)
       }
     }
   }

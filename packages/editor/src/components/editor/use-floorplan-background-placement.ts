@@ -1,20 +1,12 @@
 'use client'
 
-import {
-  emitter,
-  type FenceNode,
-  getPlanPointDistance,
-  isCurvedWall,
-  nodeRegistry,
-  type WallNode,
-} from '@pascal-app/core'
+import { type FenceNode, getPlanPointDistance, nodeRegistry, type WallNode } from '@pascal-app/core'
 import {
   type MouseEvent as ReactMouseEvent,
   useCallback,
   useEffect,
   useSyncExternalStore,
 } from 'react'
-import { resolveCeilingPlanPointSnap } from '../../lib/ceiling-plan-snap'
 import { alignFloorplanDraftPoint } from '../../lib/floorplan'
 import { resolveGenericFloorplanGridEventPoint } from '../../lib/floorplan-grid-event-point'
 import { snapRegisteredDraftPoint } from '../../lib/registered-draft-snap'
@@ -24,7 +16,6 @@ import { wallDraftIsRun } from '../../lib/wall-pull'
 import { isWallRunFree, snapWallRunDraftPoint } from '../../lib/wall-run-snap'
 import useAlignmentGuides from '../../store/use-alignment-guides'
 import useEditor, { isAngleSnapActive, isMagneticSnapActive } from '../../store/use-editor'
-import usePlacementPreview from '../../store/use-placement-preview'
 import useSegmentDraftChain from '../../store/use-segment-draft-chain'
 import { getSegmentGridStep, type WallPlanPoint } from '../tools/wall/wall-drafting'
 
@@ -33,7 +24,6 @@ const DEFAULT_ROOF_FOOTPRINT_CHOICE = () => 'draw'
 
 type UseFloorplanBackgroundPlacementArgs = {
   activePolygonDraftPoints: WallPlanPoint[]
-  ceilingDraftPoints: WallPlanPoint[]
   clearFencePlacementDraft: () => void
   clearRoofPlacementDraft: () => void
   clearWallPlacementDraft: () => void
@@ -44,33 +34,15 @@ type UseFloorplanBackgroundPlacementArgs = {
   ) => void
   fenceDraftStart: WallPlanPoint | null
   fences: FenceNode[]
-  findClosestWallPoint: (
-    point: WallPlanPoint,
-    walls: WallNode[],
-    options?: { canUseWall?: (wall: WallNode) => boolean },
-  ) => {
-    normal: [number, number, number]
-    point: WallPlanPoint
-    t: number
-    wall: WallNode
-  } | null
-  floorplanOpeningLocalY: number
   /** An open wall run's start and the direction of its last wall (null before one). */
   getWallRunContext: () => { runStart: WallPlanPoint | null; reference: WallPlanPoint | null }
   getSnappedFloorplanPoint: (point: WallPlanPoint) => WallPlanPoint
-  handleCeilingItemPlacementClick: (
-    planPoint: WallPlanPoint,
-    nativeEvent: ReactMouseEvent<SVGSVGElement>,
-  ) => boolean
-  handleCeilingPlacementPoint: (point: WallPlanPoint) => void
-  handleSlabPlacementPoint: (point: WallPlanPoint) => void
   handleWallPlacementPoint: (point: WallPlanPoint) => void
   handleZonePlacementPoint: (point: WallPlanPoint) => void
-  isCeilingBuildActive: boolean
-  isCeilingItemPlacementActive: boolean
+
   isFenceBuildActive: boolean
   isFloorplanGridInteractionActive: boolean
-  isOpeningPlacementActive: boolean
+
   isPolygonBuildActive: boolean
   isRoofBuildActive: boolean
   isWallBuildActive: boolean
@@ -107,27 +79,22 @@ type UseFloorplanBackgroundPlacementArgs = {
 
 export function useFloorplanBackgroundPlacement({
   activePolygonDraftPoints,
-  ceilingDraftPoints,
   clearFencePlacementDraft,
   clearRoofPlacementDraft,
   clearWallPlacementDraft,
   emitFloorplanGridEvent,
   fenceDraftStart,
   fences,
-  findClosestWallPoint,
-  floorplanOpeningLocalY,
+
   getSnappedFloorplanPoint,
   getWallRunContext,
-  handleCeilingItemPlacementClick,
-  handleCeilingPlacementPoint,
-  handleSlabPlacementPoint,
+
   handleWallPlacementPoint,
   handleZonePlacementPoint,
-  isCeilingBuildActive,
-  isCeilingItemPlacementActive,
+
   isFenceBuildActive,
   isFloorplanGridInteractionActive,
-  isOpeningPlacementActive,
+
   isPolygonBuildActive,
   isRoofBuildActive,
   isWallBuildActive,
@@ -169,53 +136,6 @@ export function useFloorplanBackgroundPlacement({
       event: ReactMouseEvent<SVGSVGElement>,
       draftStart: WallPlanPoint | null,
     ) => {
-      if (isOpeningPlacementActive) {
-        const closest = findClosestWallPoint(planPoint, walls, {
-          canUseWall: (wall) => !isCurvedWall(wall),
-        })
-        if (closest) {
-          const dx = closest.wall.end[0] - closest.wall.start[0]
-          const dz = closest.wall.end[1] - closest.wall.start[1]
-          const length = Math.sqrt(dx * dx + dz * dz)
-          const distance = closest.t * length
-
-          emitter.emit('wall:click', {
-            node: closest.wall,
-            point: { x: closest.point[0], y: 0, z: closest.point[1] },
-            localPosition: [distance, floorplanOpeningLocalY, 0],
-            normal: closest.normal,
-            stopPropagation: () => {},
-          } as any)
-        }
-        // Drop the off-wall ghost on commit so it doesn't linger at the
-        // just-placed spot before the next pointer move re-evaluates.
-        usePlacementPreview.getState().clear()
-        return true
-      }
-
-      if (isCeilingBuildActive) {
-        // Align the committed vertex the same way the move-preview did, so the
-        // placed point matches what the user saw — mode-driven (the chip):
-        // `grid` quantizes, `angles` locks 15° rays, `lines` snaps onto walls /
-        // alignment, `off` is free. Alt remains force/free at commit time.
-        const angleSnap = ceilingDraftPoints.length > 0 && isAngleSnapActive()
-        const fallbackPoint = snapPolygonDraftPoint({
-          point: planPoint,
-          start: ceilingDraftPoints[ceilingDraftPoints.length - 1],
-          angleSnap,
-        })
-        const snappedPoint = resolveCeilingPlanPointSnap({
-          rawPoint: planPoint,
-          fallbackPoint,
-          levelId,
-          align: !angleSnap,
-        }).point
-
-        emitFloorplanGridEvent('click', snappedPoint, event)
-        handleCeilingPlacementPoint(snappedPoint)
-        return true
-      }
-
       if (isRoofBuildActive) {
         // Footprint placement (polygon context: grid / lines / off, no angle),
         // mode-driven to match the chip. Alt is force/free at commit time;
@@ -332,18 +252,7 @@ export function useFloorplanBackgroundPlacement({
           align: !angleSnap,
         }).point
 
-        // Emit the grid event so the registry-driven slab tool also
-        // sees the click (parity with ceiling / fence / roof branches
-        // above). Zone has no registry tool — emit-or-not is irrelevant.
-        if (!isZoneBuildActive) {
-          emitFloorplanGridEvent('click', snappedPoint, event)
-        }
-
-        if (isZoneBuildActive) {
-          handleZonePlacementPoint(snappedPoint)
-        } else {
-          handleSlabPlacementPoint(snappedPoint)
-        }
+        handleZonePlacementPoint(snappedPoint)
         return true
       }
 
@@ -416,15 +325,6 @@ export function useFloorplanBackgroundPlacement({
         return true
       }
 
-      // Ceiling-attached item placement (lights, fans). Routes the click
-      // through `ceiling:click` instead of `grid:click` so the placement
-      // strategy parents the new item to the ceiling at the correct
-      // height — mirrors the pointer-move handler in `floorplan-panel`.
-      if (isCeilingItemPlacementActive) {
-        handleCeilingItemPlacementClick(planPoint, event)
-        return true
-      }
-
       // Generic catch-all — registry-driven tool whose kind has no
       // local floor-plan draft handler (column / spawn / shelf / etc.).
       // The tool's `grid:click` subscriber owns the placement.
@@ -443,29 +343,24 @@ export function useFloorplanBackgroundPlacement({
     },
     [
       activePolygonDraftPoints,
-      ceilingDraftPoints,
       clearFencePlacementDraft,
       clearWallPlacementDraft,
       emitFloorplanGridEvent,
       fenceDraftStart,
       fences,
-      findClosestWallPoint,
+
       getWallRunContext,
-      floorplanOpeningLocalY,
+
       getSnappedFloorplanPoint,
-      handleCeilingItemPlacementClick,
-      handleCeilingPlacementPoint,
-      handleSlabPlacementPoint,
+
       handleZonePlacementPoint,
-      isCeilingBuildActive,
-      isCeilingItemPlacementActive,
+
       isFenceBuildActive,
       isFloorplanGridInteractionActive,
-      isOpeningPlacementActive,
+
       isPolygonBuildActive,
       isRoofBuildActive,
       isWallBuildActive,
-      isZoneBuildActive,
       levelId,
       registryToolOwnsSnapping,
       setCursorPoint,

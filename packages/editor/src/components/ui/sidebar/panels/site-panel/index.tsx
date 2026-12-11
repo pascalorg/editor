@@ -75,7 +75,7 @@ import { addStoreyOnTop } from './../../../../../lib/add-storey'
 import { markLevelSwitch } from './../../../../../lib/input-marks'
 import { offerExteriorWallCopy } from './../../../../../components/ui/level-wall-copy-prompt'
 import { deleteLevelWithFallbackSelection } from './../../../../../lib/level-selection'
-import { formatAreaLabel, getAreaUnitLabel, getLinearUnitLabel, linearUnitToMeters, metersToLinearUnit, squareMetersToAreaUnit } from '@pascal-app/core'
+import { formatAreaLabel, getAreaUnitLabel, getLinearUnitLabel, metersToLinearUnit, squareMetersToAreaUnit } from '@pascal-app/core'
 import { createLocalGuideImage, createLocalScan } from './../../../../../lib/local-guide-image'
 import { editorHostTreeChildrenRegistry } from './../../../../../lib/host-tree-children'
 import { requestRoomDeletion } from './../../../../../lib/room-structure-commands'
@@ -87,7 +87,7 @@ import { createUnitInBuilding, toggleZoneMembership } from './../../../../../lib
 import { cn } from './../../../../../lib/utils'
 import useEditor from './../../../../../store/use-editor'
 import { useUploadStore } from '../../../../../store/use-upload'
-import { MetricControl } from '../../../controls/metric-control'
+import { SliderControl } from '../../../controls/slider-control'
 import { LevelDuplicateDialog } from '../../../level-duplicate-dialog'
 import { CollectionsSection } from './collection-tree-node'
 import { InlineRenameInput, RoomRenameInput } from './inline-rename-input'
@@ -153,7 +153,6 @@ const PropertyLineSection = memo(function PropertyLineSection() {
   const isImperial = viewerUnit === 'imperial'
   const linearLabel = getLinearUnitLabel(viewerUnit)
   const toDisplayLinear = (meters: number) => metersToLinearUnit(meters, viewerUnit)
-  const toStoredLinear = (display: number) => linearUnitToMeters(display, viewerUnit)
   const displayArea = squareMetersToAreaUnit(area, viewerUnit)
   const displayPerimeter = toDisplayLinear(perimeter)
 
@@ -242,25 +241,23 @@ const PropertyLineSection = memo(function PropertyLineSection() {
             {points.map((point, index) => (
               <div className="flex items-center gap-1.5 text-xs" key={index}>
                 <span className="w-4 shrink-0 text-right text-muted-foreground">{index + 1}</span>
-                <label className="shrink-0 text-muted-foreground">X</label>
-                <input
-                  className="w-16 rounded border border-border/50 bg-raised px-1.5 py-0.5 text-foreground text-xs focus:border-primary focus:outline-none"
-                  onChange={(e) =>
-                    handlePointChange(index, 0, toStoredLinear(Number.parseFloat(e.target.value) || 0))
-                  }
+                <SliderControl
+                  className="h-6 min-w-0 flex-1 px-1.5"
+                  label="X"
+                  onChange={(value) => handlePointChange(index, 0, value)}
+                  precision={2}
                   step={0.5}
-                  type="number"
-                  value={Number(toDisplayLinear(point[0]).toFixed(2))}
+                  unit="m"
+                  value={point[0]}
                 />
-                <label className="shrink-0 text-muted-foreground">Z</label>
-                <input
-                  className="w-16 rounded border border-border/50 bg-raised px-1.5 py-0.5 text-foreground text-xs focus:border-primary focus:outline-none"
-                  onChange={(e) =>
-                    handlePointChange(index, 1, toStoredLinear(Number.parseFloat(e.target.value) || 0))
-                  }
+                <SliderControl
+                  className="h-6 min-w-0 flex-1 px-1.5"
+                  label="Z"
+                  onChange={(value) => handlePointChange(index, 1, value)}
+                  precision={2}
                   step={0.5}
-                  type="number"
-                  value={Number(toDisplayLinear(point[1]).toFixed(2))}
+                  unit="m"
+                  value={point[1]}
                 />
                 <button
                   className={cn(
@@ -1013,7 +1010,7 @@ const LevelItem = memo(function LevelItem({
           >
             <div className="relative border-border/50 border-b py-2 pr-3 pl-[60px]">
               <div className="pointer-events-none absolute top-0 bottom-0 left-[45px] z-10 w-px bg-border/50" />
-              <MetricControl
+              <SliderControl
                 label={i18n._({ id: 'editor.sidebar.panels.sitePanel.baseElevation', message: 'Base elevation' })}
                 onChange={(value) => updateNode(level.id, { baseElevation: value })}
                 precision={2}

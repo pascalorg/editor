@@ -13,14 +13,18 @@ import {
   getArtifactStore,
   ItemNode,
   LevelNode,
+  linksOf,
   MeasurementNode,
   nodeRegistry,
+  PipeSegmentNode,
   RoofNode,
   RoofSegmentNode,
+  registerNode,
   SceneMaterial,
   type SceneMaterialId,
   SlabNode,
   StructuralGridNode,
+  setPortLink,
   useScene,
   WallNode,
   WindowNode,
@@ -1006,3 +1010,57 @@ describe('scene clipboard', () => {
     }
   })
 })
+
+test.each([false, true])(
+  'cross-building paste remaps an internal pair or strips an external target (pair=%s)',
+  (pair) => {
+    const restore = nodeRegistry._snapshot()
+    registerNode({
+      kind: 'pipe-segment',
+      schemaVersion: 1,
+      category: 'utility',
+      schema: PipeSegmentNode,
+      capabilities: { duplicable: true },
+      defaults: () => ({}),
+    } as never)
+    try {
+      const source = BuildingNode.parse({}),
+        target = BuildingNode.parse({ position: [20, 0, 0] })
+      const aLevel = LevelNode.parse({ parentId: source.id }),
+        bLevel = LevelNode.parse({ parentId: target.id })
+      const a = PipeSegmentNode.parse({
+          parentId: aLevel.id,
+          path: [
+            [0, 0, 0],
+            [1, 0, 0],
+          ],
+        }),
+        b = PipeSegmentNode.parse({
+          parentId: aLevel.id,
+          path: [
+            [1, 0, 0],
+            [2, 0, 0],
+          ],
+        })
+      source.children = [aLevel.id]
+      target.children = [bLevel.id]
+      aLevel.children = [a.id, b.id]
+      const nodes: Record<string, AnyNode> = Object.fromEntries(
+        [source, target, aLevel, bLevel, a, b].map((n) => [n.id, n]),
+      )
+      for (const update of setPortLink((id) => nodes[id], a.id, 'end', b.id, 'start', 'linked'))
+        Object.assign(nodes[update.id]!, update.data)
+      useScene.setState({ nodes, rootNodeIds: [source.id, target.id] } as never)
+      expect(copySelectedNodesToEditorClipboard(pair ? [a.id, b.id] : [a.id])).toBe(true)
+      const result = pasteEditorClipboardToLevel(bLevel.id)!
+      expect(result.pastedIds).toHaveLength(pair ? 2 : 1)
+      for (const id of result.pastedIds) {
+        const copy = useScene.getState().nodes[id]!
+        expect(linksOf(copy)).toHaveLength(pair ? 1 : 0)
+        if (pair) expect(result.pastedIds).toContain(linksOf(copy)[0]!.target)
+      }
+    } finally {
+      restore()
+    }
+  },
+)

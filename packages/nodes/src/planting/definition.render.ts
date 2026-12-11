@@ -25,6 +25,7 @@ export const plantingRenderDefinition: NodeRenderDefinition<typeof PlantingNode>
     return defaults
   },
   capabilities: {
+    movable: { axes: ['x', 'z'], gridSnap: true },
     exterior: true,
     revealOnEdit: ['outline', 'area', 'center', 'plants', 'pattern', 'ground', 'edging', 'seed'],
     drawTool: true,

@@ -1,6 +1,7 @@
 import dedent from 'dedent'
 import { z } from 'zod'
 import { BaseNode, nodeType, objectId } from '../base'
+import { SurfaceBinding } from '../intent'
 import { MaterialSchema } from '../material'
 import {
   getRoofSegmentEndReach,
@@ -62,6 +63,8 @@ export const GutterNode = BaseNode.extend({
   materialPreset: z.string().default('preset-white'),
 
   roofSegmentId: z.string().optional(),
+  surfaceBinding: SurfaceBinding.optional(),
+  surfaceRotation: z.number().finite().optional(),
   // Segment-local. The placement tool snaps to the eave line (Z =
   // +depth/2, Y = wallHeight) of the segment under the cursor; X is
   // wherever the user clicked. After placement the inspector + length

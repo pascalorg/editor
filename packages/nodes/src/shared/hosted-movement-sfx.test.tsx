@@ -20,7 +20,11 @@ import {
   useScene,
 } from '@pascal-app/core'
 import { ProceduralItemNode, type Recipe } from '@pascal-app/core/procedural-items'
-import { LocalizedHtml } from '@pascal-app/editor'
+import {
+  LocalizedHtml,
+  MoveRegistryNodeTool as MoveItemTool,
+  usePlacementPreview,
+} from '@pascal-app/editor'
 import { useViewer } from '@pascal-app/viewer'
 import { act, create } from '@react-three/test-renderer'
 import { Children, cloneElement, isValidElement, type ReactNode, useMemo } from 'react'
@@ -29,10 +33,10 @@ import { MoveRegistryNodeTool } from '../../../editor/src/components/tools/regis
 import { sfxEmitter } from '../../../editor/src/lib/sfx-bus'
 import useEditor from '../../../editor/src/store/use-editor'
 import useInteractionScope from '../../../editor/src/store/use-interaction-scope'
+import { stubModels } from '../__tests__/harness'
 import { cabinetDefinition, cabinetModuleDefinition } from '../cabinet/definition'
 import { CabinetModuleNode, CabinetNode } from '../cabinet/schema'
 import { itemDefinition } from '../item/definition'
-import { MoveItemTool } from '../item/move-tool'
 import { proceduralItemDefinition } from '../procedural-item/definition'
 import { shelfDefinition } from '../shelf/definition'
 
@@ -107,7 +111,9 @@ let ticks = 0
 const onTick = () => {
   ticks++
 }
+let models: ReturnType<typeof stubModels>
 beforeEach(() => {
+  models = stubModels(() => () => catalog.asset.dimensions as [number, number, number])
   ticks = 0
   sfxEmitter.on('sfx:grid-snap', onTick)
   savedScene = useScene.getState()
@@ -183,6 +189,7 @@ afterEach(() => {
   else Reflect.deleteProperty(globalThis, 'document')
   globalThis.requestAnimationFrame = savedRaf
   globalThis.cancelAnimationFrame = savedCancelRaf
+  models.mockRestore()
 })
 function fixture(
   patch: Partial<Cabinet> = {},
@@ -252,16 +259,17 @@ async function sendHost(
   await act(async () => {
     if (order === 'grid first') emitter.emit('grid:move', grid as never)
     emitter.emit(`${event.node.type}:${suffix}` as never, event as never)
+    emitter.emit(`node:${suffix}` as never, event as never)
     if (order === 'host first') emitter.emit('grid:move', grid as never)
     await new Promise((resolve) => setTimeout(resolve, 5))
   })
 }
-async function sendGrid(x: number) {
+async function sendGrid(x: number, altKey = false) {
   await act(async () => {
     emitter.emit('grid:move', {
       position: [x, 0, 0],
       localPosition: [x, 0, 0],
-      nativeEvent: {},
+      nativeEvent: { altKey },
     } as never)
     await new Promise((resolve) => setTimeout(resolve, 5))
   })
@@ -330,7 +338,8 @@ for (const mover of ['catalog', 'procedural', 'registry catalog'] as const) {
         try {
           await sendHost(hit(host, [x, y, z]), order, 'enter')
           expect(ticks).toBe(0)
-          expect(useScene.getState().nodes[child.id]!.parentId).toBe(host.id)
+          expect(usePlacementPreview.getState().node?.parentId).toBe(host.id)
+          expect(useScene.getState().nodes[child.id]!.parentId).toBe(level.id)
           for (let i = 0; i < 4; i++) {
             const event = hit(host, [x + i * 0.1, y, z])
             await sendHost(event, order)
@@ -355,14 +364,14 @@ for (const mover of ['catalog', 'procedural', 'registry catalog'] as const) {
     sceneRegistry.nodes.set(host.id, new Group())
     const renderer = await mount(mover)
     try {
-      await sendGrid(0)
+      await sendGrid(0, true)
       const initial = ticks
       await sendHost(hit(host, [0, 1, 0]), 'grid first', 'enter')
       expect(ticks).toBe(initial)
       await sendHost(hit(host, [0, 1, 0]), 'host only', 'leave')
-      await sendGrid(0)
+      await sendGrid(0, true)
       expect(ticks).toBe(initial)
-      await sendGrid(0.1)
+      await sendGrid(0.1, true)
       expect(ticks).toBe(initial + 1)
       await sendHost(hit(host, [0.1, 1, 0]), 'grid first', 'enter')
       expect(ticks).toBe(initial + 1)
@@ -374,7 +383,7 @@ for (const mover of ['catalog', 'procedural', 'registry catalog'] as const) {
     const renderer = await mount(mover)
     try {
       await sendGrid(0)
-      const initial = mover === 'catalog' ? 0 : 1
+      const initial = 0
       expect(ticks).toBe(initial)
       await sendGrid(0)
       expect(ticks).toBe(initial)
@@ -411,6 +420,14 @@ for (const finish of ['commit', 'cancel', 'unmount'] as const) {
   test(`registry pending floor sound is ${finish === 'commit' ? 'flushed before placement' : 'cancelled'} on ${finish}`, async () => {
     useScene.getState().deleteNode(catalog.id)
     const renderer = await mount('procedural')
+    await act(async () => {
+      emitter.emit('grid:move', {
+        position: [0, 0, 0],
+        localPosition: [0, 0, 0],
+        nativeEvent: {},
+      } as never)
+      await new Promise((resolve) => setTimeout(resolve, 5))
+    })
     const sounds: string[] = []
     const record = (type: string) => {
       sounds.push(type)

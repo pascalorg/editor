@@ -3,6 +3,7 @@ import {
   type AnyNodeId,
   DuctFittingNode,
   type DuctSegmentNode,
+  linkedPortLinks,
   PipeFittingNode,
   type PipeSegmentNode,
 } from '@pascal-app/core'
@@ -188,18 +189,16 @@ export function planRunEndCapFollowUpdates(
   nodes: Readonly<Record<string, AnyNode>>,
 ): { id: AnyNodeId; data: Partial<AnyNode> }[] {
   if (originalRun.type !== nextRun.type) return []
-  const originalEnd = runEndpoint(originalRun.path, endpoint)
-  if (!originalEnd) return []
-  const fittingKind = originalRun.type === 'duct-segment' ? 'duct-fitting' : 'pipe-fitting'
-  const source: ScenePort = {
-    ...originalEnd,
-    id: endpoint,
-    nodeId: originalRun.id,
-    diameter:
-      originalRun.type === 'duct-segment' ? ductPortDiameterIn(originalRun) : originalRun.diameter,
-    system: originalRun.system,
-  }
-  const capIds = findMatedRunEndCapIds(source, nodes, fittingKind)
+  const capIds = linkedPortLinks(nodes[originalRun.id] ?? originalRun, (id) => nodes[id]).flatMap(
+    (link) => {
+      const cap = nodes[link.target]
+      return link.port === endpoint &&
+        (cap?.type === 'duct-fitting' || cap?.type === 'pipe-fitting') &&
+        cap.fittingType === 'end-cap'
+        ? [cap.id]
+        : []
+    },
+  )
   if (capIds.length === 0) return []
   const placed =
     nextRun.type === 'duct-segment'
@@ -218,6 +217,7 @@ export function transferRunEndCapOwnership(
   previousId: AnyNodeId,
   nextId: AnyNodeId,
   endpoint: 'start' | 'end',
+  nextEndpoint: 'start' | 'end' = endpoint,
 ): { id: AnyNodeId; data: Partial<AnyNode> }[] {
   return queryNodes<DuctFittingNode | PipeFittingNode>(nodes, {
     type: ['pipe-fitting', 'duct-fitting'],
@@ -225,7 +225,18 @@ export function transferRunEndCapOwnership(
     node.fittingType === 'end-cap' &&
     node.metadata[END_CAP_OWNER_ID_KEY] === previousId &&
     node.metadata[END_CAP_ENDPOINT_KEY] === endpoint
-      ? [{ id: node.id, data: { metadata: { ...node.metadata, [END_CAP_OWNER_ID_KEY]: nextId } } }]
+      ? [
+          {
+            id: node.id,
+            data: {
+              metadata: {
+                ...node.metadata,
+                [END_CAP_OWNER_ID_KEY]: nextId,
+                [END_CAP_ENDPOINT_KEY]: nextEndpoint,
+              },
+            },
+          },
+        ]
       : [],
   )
 }

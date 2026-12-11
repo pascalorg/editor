@@ -1,12 +1,27 @@
 import type {
   AnyNodeId,
   DoorNode as DoorNodeType,
-  HandleDescriptor,
+  CanonicalHandleDescriptor as HandleDescriptor,
   WallNode,
 } from '@pascal-app/core'
 
-import { getDoorOpeningSize } from '@pascal-app/core'
-
+import {
+  clampRectToRoofWallFace,
+  doorPositionForFacing,
+  getDoorOpeningSize,
+  getRoofSegmentWallFace,
+  railingOpeningFields,
+} from '@pascal-app/core'
+import {
+  clampDoorToWall,
+  DOOR_STYLE_LABELS,
+  DOOR_STYLES,
+  DOOR_TYPE_SIZES,
+  doorStyleLook,
+  doorTypeFields,
+  findWallChildOverlap,
+  placedDoorFace,
+} from '@pascal-app/core/building'
 import type { FloorplanNodeExtension } from '@pascal-app/editor'
 import type { NodeEditContribution } from '../definition-contributions'
 import { curtainOpeningResizeMax } from '../shared/curtain-opening-limits'
@@ -20,12 +35,12 @@ import { readHostWallCeiling, readHostWallCeilingMaxWidth } from '../shared/wall
 import { wallFloorplanSiblingOverrides } from '../wall/floorplan-overrides'
 import { buildDoorContextualDimensions } from './contextual-dimensions'
 import { scaleHandleHeight } from './door-math'
-import { doorWidthAffordance } from './floorplan-affordances'
-import { doorFloorplanMoveTarget } from './floorplan-move'
+import { flipDoor } from './flip'
 import { doorPaint } from './paint'
 import { doorParametrics } from './parametrics'
-import { DOOR_PLACEMENT_HINTS } from './placement'
 import type { DoorNode } from './schema'
+import { placementSwing } from './swing'
+import { doorTypeOptions } from './type-options'
 
 const SIDE_HANDLE_OFFSET = 0.24
 
@@ -34,10 +49,6 @@ const HEIGHT_HANDLE_OFFSET = 0.24
 const MIN_DOOR_HEIGHT = 0.5
 
 const MIN_DOOR_WIDTH = 0.3
-
-// How far the move cross floats off the wall face (+Z, the door's facing
-// normal) so it's grabbable instead of buried in the leaf/frame.
-const MOVE_HANDLE_LIFT = 0.12
 
 function readWallLength(door: DoorNodeType, scene: { get: (id: AnyNodeId) => unknown }): number {
   const hostId = door.wallId || door.parentId
@@ -53,8 +64,9 @@ function readWallLength(door: DoorNodeType, scene: { get: (id: AnyNodeId) => unk
 function doorWidthHandle(side: 'left' | 'right'): HandleDescriptor<DoorNodeType> {
   const sign = side === 'right' ? 1 : -1
   return {
-    kind: 'linear-resize',
+    kind: 'extent',
     axis: 'x',
+    gridSnap: true,
     // 'min' = -X edge anchored (right arrow grows the +X edge outward).
     // 'max' = +X edge anchored (left arrow grows the -X edge outward).
     anchor: side === 'right' ? 'min' : 'max',
@@ -121,8 +133,9 @@ function doorWidthHandle(side: 'left' | 'right'): HandleDescriptor<DoorNodeType>
 
 function doorHeightHandle(): HandleDescriptor<DoorNodeType> {
   return {
-    kind: 'linear-resize',
+    kind: 'extent',
     axis: 'y',
+    gridSnap: true,
     anchor: 'min', // bottom anchored at wall-local Y = position[1] - height/2
     min: MIN_DOOR_HEIGHT,
     max: (n, scene) => {
@@ -157,28 +170,14 @@ function doorHeightHandle(): HandleDescriptor<DoorNodeType> {
   }
 }
 
-// Press-drag move grip at the door centre, standing in the wall face. Routes
-// through the same move tool as the floating Move button (3D
-// `affordanceTools.move`, 2D `floorplanMoveTarget`) — wall slide + re-host onto
-// another wall — but `engageMoveDrag` commits on release, with no second click.
-function doorMoveHandle(): HandleDescriptor<DoorNodeType> {
-  return {
-    kind: 'tap-action',
-    shape: 'move-cross',
-    plane: 'node-normal',
-    portal: 'grandparent',
-    cursor: 'move',
-    onActivate: (node, _scene, editor) => editor.engageMoveDrag(node),
-    placement: {
-      position: () => [0, 0, MOVE_HANDLE_LIFT],
-    },
-  }
-}
-
 function doorRadiusHandle(index: 0 | 1): HandleDescriptor<DoorNodeType> {
   const sign = index === 0 ? -1 : 1
   return {
-    kind: 'corner-radius',
+    kind: 'extent',
+    shape: 'radius',
+    axis: 'x',
+    planProjection: 'omit',
+    placement: { position: () => [0, 0, 0] },
     corner: [sign, 1],
     width: (node) => node.width,
     height: (node) => node.height,
@@ -188,7 +187,7 @@ function doorRadiusHandle(index: 0 | 1): HandleDescriptor<DoorNodeType> {
         : node.cornerRadius,
     max: (node) => Math.min(node.width / 2, node.height),
     apply: (node, radius, _scene, modifiers) => {
-      if (!modifiers.shiftKey) {
+      if (!modifiers?.shiftKey) {
         return { openingShape: 'rounded', openingRadiusMode: 'all', cornerRadius: radius }
       }
       const radii =
@@ -210,7 +209,6 @@ function doorRadiusHandle(index: 0 | 1): HandleDescriptor<DoorNodeType> {
 }
 
 const doorHandles: HandleDescriptor<DoorNodeType>[] = [
-  doorMoveHandle(),
   doorWidthHandle('left'),
   doorWidthHandle('right'),
   doorHeightHandle(),
@@ -234,43 +232,98 @@ export const doorEditContribution: NodeEditContribution<typeof DoorNode> = {
   },
   parametrics: doorParametrics,
   handles: (node) =>
-    node.source
-      ? [doorMoveHandle(), ...scriptedOpeningHandles(node, doorWidthHandle, doorHeightHandle)]
-      : doorHandles,
+    node.source ? scriptedOpeningHandles(node, doorWidthHandle, doorHeightHandle) : doorHandles,
   preview: () => import('./preview'),
   floorplanDependsOnSiblings: true,
   // Opening symbols position from `ctx.parent` (the host wall); merge the
   // walls' live drag overrides so the symbol tracks a wall / group drag in
   // realtime instead of jumping on commit.
   floorplanSiblingOverrides: wallFloorplanSiblingOverrides,
-  // Stage D — placement (`def.tool`) + move-on-wall (`def.
-  // affordanceTools.move`). Both ports of the legacy tools at
-  // `editor/components/tools/door/`, relocated into the kind folder and
-  // wired through ToolManager's registry-first dispatch (`def.tool` for
-  // build-mode placement, `getRegistryAffordanceTool` for the move-on-
-  // pick flow). Same legacy semantics: wall-event-driven snap, clamped
-  // wall-local coords, hasWallChildOverlap guard, live mesh updates.
-  tool: () => import('./tool'),
-  affordanceTools: {
-    move: () => import('./move-tool'),
+  placement: {
+    family: 'hosted-opening',
+    options: { hosts: ['wall', 'roof'], vertical: 'bottom' },
+    choices: [
+      {
+        key: 'O',
+        field: 'doorType',
+        labels: doorTypeOptions.map((option) => option.label),
+        patches: doorTypeOptions.map(({ value }) => ({
+          ...doorTypeFields(value),
+          ...DOOR_TYPE_SIZES[value],
+        })),
+      },
+      {
+        key: 'L',
+        labels: DOOR_STYLES.map((style) => DOOR_STYLE_LABELS[style]),
+        patches: DOOR_STYLES.map(doorStyleLook),
+      },
+    ],
+    placedFields: (node, context) => {
+      const host = context?.host
+      if (!host) return {}
+      const requested = context?.side ?? 'front'
+      const hovered = context?.flipped ? (requested === 'front' ? 'back' : 'front') : requested
+      const facing = host.type === 'wall' ? placedDoorFace(host, hovered) : hovered
+      const side = context?.moving
+        ? requested
+        : context?.flipped
+          ? facing === 'front'
+            ? 'back'
+            : 'front'
+          : facing
+      return {
+        ...(host.type === 'wall' && host.wallType === 'railing' ? railingOpeningFields(host) : {}),
+        side,
+        rotation: [0, side === 'front' ? 0 : Math.PI, 0],
+        position: doorPositionForFacing({ ...node, position: context?.point ?? node.position }, [
+          0,
+          side === 'front' ? 0 : Math.PI,
+          0,
+        ]),
+        swingDirection: context?.moving
+          ? node.swingDirection
+          : placementSwing(node, side === 'front' ? 0 : Math.PI, hovered),
+      }
+    },
+    clamp: (node, host, position, nodes, feature) => {
+      if (host.type === 'roof-segment' && feature) {
+        const result = clampRectToRoofWallFace(
+          getRoofSegmentWallFace(host, feature as NonNullable<DoorNodeType['roofFace']>),
+          position[0],
+          position[1],
+          node.width,
+          node.height,
+        )
+        return { position: result ? [result.u, result.v, 0] : position, valid: !!result }
+      }
+      if (host.type !== 'wall') return { position, valid: false }
+      const result = clampDoorToWall(host, position[0], node.width, node.height, node, nodes)
+      const size = getDoorOpeningSize(node)
+      return {
+        position: [result.clampedX, result.clampedY, 0],
+        patch: result.transomHeight === undefined ? {} : { transomHeight: result.transomHeight },
+        valid:
+          result.fits &&
+          !findWallChildOverlap(
+            host.id,
+            nodes,
+            result.clampedX - size.leafOffsetX * Math.cos(node.rotation[1]),
+            result.clampedY,
+            size.width,
+            size.height,
+            node.id,
+          ),
+      }
+    },
   },
-  // 2D move-on-floorplan handler. When `useEditor.movingNode` is a
-  // door and the floor plan is active, `FloorplanRegistryMoveOverlay`
-  // dispatches to this instead of the generic translate path — pointer
-  // snaps to the nearest wall, projects onto the wall axis, snaps
-  // local-X to 0.5m, clamps inside wall bounds.
-  floorplanMoveTarget: doorFloorplanMoveTarget,
-  // 2D drag affordances. `resize-width` drives the door's two side
-  // arrows — pointer-down on either arrow starts an anchored width drag
-  // (opposite edge stays fixed, clamped to wall bounds).
-  floorplanAffordances: {
-    'resize-width': doorWidthAffordance,
+  drafting: { surfaceQuery: true },
+  // R flips the door to the wall's other face (an opening never turns
+  // freely); a sidelit door's centre shifts with its facing.
+  keyboardActions: {
+    r: {
+      appliesTo: (node) => node.type === 'door',
+      run: (node) => flipDoor(node.id as AnyNodeId),
+      verb: 'flip',
+    },
   },
-  toolHints: [
-    { key: 'Left click', label: 'Place door on wall' },
-    ...DOOR_PLACEMENT_HINTS,
-    { key: 'R', label: 'Flip side' },
-    { key: 'Alt', label: 'Force place' },
-    { key: 'Esc', label: 'Cancel' },
-  ],
 }

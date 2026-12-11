@@ -425,7 +425,7 @@ describe('floorplan affordance cancellation', () => {
         releasePointerCapture,
       } as unknown as Element,
       handleId: 'wall_a:endpoint',
-      session,
+      session: { ...session, end: () => {} },
       writes,
       historyPaused: true,
       lastPlanPoint: [0, 0] as [number, number],

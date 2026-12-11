@@ -1,17 +1,25 @@
 import { describe, expect, test } from 'bun:test'
 import {
   assemblyThickness,
+  buildFloorplanContext,
   createFloorplanContextExtensions,
+  DoorNode,
   type FloorplanGeometry,
   type FloorplanPalette,
   type GeometryContext,
+  LevelNode,
   readFloorplanGeometryMetadata,
+  useLiveNodeOverrides,
+  useScene,
   WALL_PULL_AFFORDANCE,
   WALL_PUSH_AFFORDANCE,
   WallNode,
+  WindowNode,
   wallAssemblyFromLegacy,
 } from '@pascal-app/core'
+import { createPlacementFamilyGesture } from '@pascal-app/editor'
 import { buildWallFloorplan } from './floorplan'
+import { wallFloorplanSiblingOverrides } from './floorplan-overrides'
 
 const palette: FloorplanPalette = {
   selectedStroke: '#334155',
@@ -393,6 +401,87 @@ describe('buildWallFloorplan assembly layers', () => {
       const hi = Math.max(line.x1, line.x2)
       // No piece overlaps the 1.55..2.45 rough opening.
       expect(hi <= 1.55 + 1e-9 || lo >= 2.45 - 1e-9).toBe(true)
+    }
+  })
+
+  test('opening hover and cross-wall moves cut the plan transiently and cancel cleanly', () => {
+    const other = WallNode.parse({ ...layered, id: 'wall_other' })
+    const previous = useScene.getState()
+    try {
+      for (const schema of [DoorNode, WindowNode])
+        for (const view of ['2d', '3d'] as const)
+          for (const moving of [false, true]) {
+            const draft = schema.parse({
+              parentId: layered.id,
+              wallId: layered.id,
+              position: [2, 1.5, 0],
+              width: 0.9,
+              height: 1,
+            })
+            useScene.getState().setScene(
+              {
+                level_main: LevelNode.parse({ id: 'level_main', children: [layered.id, other.id] }),
+                [layered.id]: { ...layered, children: moving ? [draft.id] : [] },
+                [other.id]: other,
+                ...(moving ? { [draft.id]: draft } : {}),
+              },
+              ['level_main'],
+            )
+            useScene.getState().invalidateHydration()
+            let writes = 0
+            const stop = useScene.subscribe(() => writes++)
+            const controller = createPlacementFamilyGesture({
+              node: draft,
+              moving,
+              definition: {
+                family: 'hosted-opening',
+                options: { hosts: ['wall'], vertical: 'free' },
+              },
+            })
+            const gesture = controller.start()
+            try {
+              gesture.preview({
+                host: other,
+                parentId: null,
+                point: [2, 1.5, 0],
+                gridStep: 0,
+                view,
+              })
+              const nodes = wallFloorplanSiblingOverrides({
+                nodeId: other.id,
+                nodes: useScene.getState().nodes,
+                liveOverrides: useLiveNodeOverrides.getState().overrides,
+              })
+              const effective = nodes[other.id] as typeof other
+              const ctx = buildFloorplanContext(effective, nodes, context('document').viewState!)
+              const parts = flatten(
+                buildWallFloorplan(effective, {
+                  ...ctx,
+                  extensions: context('document').extensions,
+                }) as FloorplanGeometry,
+              )
+              const lines = parts.filter(
+                (part): part is Extract<FloorplanGeometry, { kind: 'line' }> =>
+                  part.kind === 'line' && part.opacity === 1,
+              )
+              expect(lines).toHaveLength(6)
+              for (const line of lines)
+                expect(
+                  Math.max(line.x1, line.x2) <= 1.55 + 1e-9 ||
+                    Math.min(line.x1, line.x2) >= 2.45 - 1e-9,
+                ).toBe(true)
+              expect(nodes[layered.id]!.children).not.toContain(draft.id)
+              expect(writes).toBe(0)
+              gesture.cancel()
+              expect(useLiveNodeOverrides.getState().get(other.id)).toBeUndefined()
+              expect(useScene.getState().nodes[other.id]).toEqual(other)
+            } finally {
+              gesture.cancel()
+              stop()
+            }
+          }
+    } finally {
+      useScene.setState(previous)
     }
   })
 })

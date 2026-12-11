@@ -17,7 +17,12 @@ import { selectPlacedNode } from '../../lib/level-selection'
 import useDrawingView from '../../store/use-drawing-view'
 import useEditor from '../../store/use-editor'
 import useFloorplanMode from '../../store/use-floorplan-mode'
-import useInteractionScope, { useReshapingNode } from '../../store/use-interaction-scope'
+import useInteractionScope, {
+  useMovingNode,
+  useReshapingNode,
+} from '../../store/use-interaction-scope'
+import { DrawingFamilyMoveTool } from '../tools/families/drawing-family-move-tool'
+import { DrawingFamilyPlanPreview, DrawingFamilyTool } from '../tools/families/drawing-family-tool'
 
 type Loader = () => Promise<{ default: ComponentType<FloorplanToolContext> }>
 const lazyToolCache = new WeakMap<Loader, ComponentType<FloorplanToolContext>>()
@@ -83,6 +88,28 @@ export function FloorplanRegisteredToolLayer() {
     (mode === 'build' && registeredToolEnabled
       ? registeredFloorplanTool(tool, floorplanMode)
       : null)
+  const moving = useMovingNode()
+  const movingDefinition = nodeRegistry.get(moving?.type ?? '')
+  const moveFamily = movingDefinition?.placement?.family
+  const drawing = nodeRegistry.get(tool ?? '')?.placement?.family
+  const newHole = useInteractionScope(
+    (s) => s.scope.kind === 'reshaping' && s.scope.reshape === 'hole' && s.scope.holeIndex === -1,
+  )
+  if (
+    moving &&
+    (moveFamily === 'draw-area' ||
+      moveFamily === 'draw-along-path' ||
+      (movingDefinition?.capabilities?.movable &&
+        movingDefinition.capabilities.floorplanLevelContainer))
+  )
+    return <DrawingFamilyMoveTool headless />
+  if (newHole || (mode === 'build' && (drawing === 'draw-area' || drawing === 'draw-along-path')))
+    return (
+      <>
+        <DrawingFamilyTool headless />
+        <DrawingFamilyPlanPreview />
+      </>
+    )
   return Active ? (
     <Suspense fallback={null}>
       <Active

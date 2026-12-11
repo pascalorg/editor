@@ -1,3 +1,4 @@
+import { queryNodes } from '../runtime/node-queries'
 import type { AnyNode, BuildingNode, LevelNode, RockNode, SlabNode, WallNode } from '../schema'
 import { area, type Ring } from './polygon-boolean'
 import { planRock } from './rock-build'
@@ -51,7 +52,7 @@ function polygonAreaOf(ring: readonly Point[]): number {
 }
 
 function buildingsOf(siteId: string, nodes: Nodes): BuildingNode[] {
-  return Object.values(nodes).filter(
+  return queryNodes(nodes, { parentId: siteId, type: 'building' }).filter(
     (node): node is BuildingNode => node.type === 'building' && node.parentId === siteId,
   )
 }

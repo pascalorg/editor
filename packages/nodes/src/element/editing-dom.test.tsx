@@ -20,6 +20,7 @@ import { createRoot, type Root } from 'react-dom/client'
 import { FloorplanRenderProvider } from '../../../editor/src/components/editor-2d/floorplan-render-context'
 import { FloorplanRegistryLayer } from '../../../editor/src/components/editor-2d/renderers/floorplan-registry-layer'
 import { ParametricInspector } from '../../../editor/src/components/ui/panels/parametric-inspector'
+import { hasLiveGestures } from '../../../editor/src/lib/gesture-lifecycle'
 import { useInspectorExpanded } from '../../../editor/src/lib/inspector-expanded'
 import { sceneLayout } from '../../../editor/src/store/view-layout'
 import { builtinPlugin } from '../index'
@@ -160,9 +161,10 @@ test.each([
     seed()
     await startHeightDrag()
     expect(preview()!.rows[0]!.paramOverrides!.height).toBeGreaterThan(2.5)
-    expect(useScene.temporal.getState().isTracking).toBe(false)
+    expect(hasLiveGestures()).toBe(true)
     await act(async () => interrupt())
     if (release) await pointer(heightLabel(), 'pointerup', 400)
+    expect(hasLiveGestures()).toBe(false)
     expect(useLiveNodeOverrides.getState().overrides.size).toBe(0)
     for (const id of [SET, OTHER]) {
       expect(element(id).params).toEqual({})
@@ -243,4 +245,28 @@ test('parameter scopes group fields and an override dot resets by deleting the i
   expect(container.querySelector('button[aria-label="Reset to type value"]')).toBeNull()
   await act(async () => useScene.temporal.getState().undo())
   expect(element().params.height).toBe(4)
+})
+
+test('binding and unbinding top on a mounted built-in element inspector keeps hook order intact', async () => {
+  seed()
+  useViewer.getState().setSelectedSubId(null)
+  const level2 = LevelNode.parse({ id: 'level_element_dom_2', level: 1, height: 3 })
+  useScene.getState().createNode(level2)
+  clearSceneHistory()
+
+  await act(async () => root.render(<ParametricInspector />))
+  expect(container.querySelector('button[aria-label="Edit Height"]')).not.toBeNull()
+
+  await act(async () => {
+    useScene.getState().updateNode(SET, {
+      top: { target: level2.id, feature: 'elevation', offset: 0 },
+    })
+  })
+  expect(container.querySelector('[data-intent-chip="top"]')).not.toBeNull()
+
+  await act(async () => {
+    useScene.getState().updateNode(SET, { top: undefined })
+  })
+  expect(container.querySelector('[data-intent-chip="top"]')).toBeNull()
+  expect(container.querySelector('button[aria-label="Edit Height"]')).not.toBeNull()
 })
