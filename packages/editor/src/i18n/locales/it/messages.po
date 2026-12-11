@@ -30092,9 +30092,9 @@ msgstr "Uguale altezza recinzione"
 msgid "node.fenceFeature.inspector.matchFenceStyle"
 msgstr "Uguale stile recinzione"
 
-# English: "There isn’t enough fence beside this gate for it to slide open."
 # Source-Hash: 0266b42bce468951
 # Review: required
+# English: "There isn’t enough fence beside this gate for it to slide open."
 #: packages/nodes/src/fence-feature/inspector.tsx
 #, fuzzy
 msgid "node.fenceFeature.inspector.noRoomToSlide"
@@ -30284,13 +30284,13 @@ msgstr "Rimuovi cancello"
 msgid "node.fenceFeature.inspector.removeOpening"
 msgstr "Rimuovi apertura"
 
-# English: "Too close to the end of the fence to slide open, so this gate swings for now."
+# English: "There isn’t room beside this gate for it to slide open, so it swings for now."
 # Source-Hash: 4ccebb251806365b
 # Review: required
 #: packages/nodes/src/fence-feature/inspector.tsx
 #, fuzzy
 msgid "node.fenceFeature.inspector.slideFallsBackToSwing"
-msgstr "Troppo vicino alla fine della recinzione per scorrere, quindi per ora questo cancello si apre a battente."
+msgstr "Non c’è spazio accanto a questo cancello per farlo scorrere, quindi per ora si apre a battente."
 
 # Source-Hash: af6f8885fe0fa4e9
 # Review: required

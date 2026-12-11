@@ -30302,9 +30302,9 @@ msgstr "与围栏同高"
 msgid "node.fenceFeature.inspector.matchFenceStyle"
 msgstr "匹配围栏样式"
 
-# English: "There isn’t enough fence beside this gate for it to slide open."
 # Source-Hash: 0266b42bce468951
 # Review: required
+# English: "There isn’t enough fence beside this gate for it to slide open."
 #: packages/nodes/src/fence-feature/inspector.tsx
 #, fuzzy
 msgid "node.fenceFeature.inspector.noRoomToSlide"
@@ -30494,13 +30494,13 @@ msgstr "移除大门"
 msgid "node.fenceFeature.inspector.removeOpening"
 msgstr "移除开口"
 
-# English: "Too close to the end of the fence to slide open, so this gate swings for now."
+# English: "There isn’t room beside this gate for it to slide open, so it swings for now."
 # Source-Hash: 4ccebb251806365b
 # Review: required
 #: packages/nodes/src/fence-feature/inspector.tsx
 #, fuzzy
 msgid "node.fenceFeature.inspector.slideFallsBackToSwing"
-msgstr "离围栏末端太近，无法滑动，因此这扇门暂时以平开方式打开。"
+msgstr "这扇门旁边没有足够空间滑动打开，因此暂时以平开方式打开。"
 
 # Source-Hash: af6f8885fe0fa4e9
 # Review: required

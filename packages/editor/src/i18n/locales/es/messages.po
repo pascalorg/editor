@@ -30302,9 +30302,9 @@ msgstr "Igualar altura de la valla"
 msgid "node.fenceFeature.inspector.matchFenceStyle"
 msgstr "Igualar el estilo de la valla"
 
-# English: "There isn’t enough fence beside this gate for it to slide open."
 # Source-Hash: 0266b42bce468951
 # Review: required
+# English: "There isn’t enough fence beside this gate for it to slide open."
 #: packages/nodes/src/fence-feature/inspector.tsx
 #, fuzzy
 msgid "node.fenceFeature.inspector.noRoomToSlide"
@@ -30494,13 +30494,13 @@ msgstr "Quitar puerta"
 msgid "node.fenceFeature.inspector.removeOpening"
 msgstr "Quitar abertura"
 
-# English: "Too close to the end of the fence to slide open, so this gate swings for now."
+# English: "There isn’t room beside this gate for it to slide open, so it swings for now."
 # Source-Hash: 4ccebb251806365b
 # Review: required
 #: packages/nodes/src/fence-feature/inspector.tsx
 #, fuzzy
 msgid "node.fenceFeature.inspector.slideFallsBackToSwing"
-msgstr "Demasiado cerca del final de la valla para deslizarse, así que por ahora esta puerta se abre batiendo."
+msgstr "No hay espacio junto a esta puerta para que se deslice al abrirse, así que por ahora se abre batiendo."
 
 # Source-Hash: af6f8885fe0fa4e9
 # Review: required

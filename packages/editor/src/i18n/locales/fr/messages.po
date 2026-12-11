@@ -30302,9 +30302,9 @@ msgstr "Hauteur de la clôture"
 msgid "node.fenceFeature.inspector.matchFenceStyle"
 msgstr "Assortir au style de clôture"
 
-# English: "There isn’t enough fence beside this gate for it to slide open."
 # Source-Hash: 0266b42bce468951
 # Review: required
+# English: "There isn’t enough fence beside this gate for it to slide open."
 #: packages/nodes/src/fence-feature/inspector.tsx
 #, fuzzy
 msgid "node.fenceFeature.inspector.noRoomToSlide"
@@ -30494,13 +30494,13 @@ msgstr "Supprimer le portail"
 msgid "node.fenceFeature.inspector.removeOpening"
 msgstr "Supprimer l'ouverture"
 
-# English: "Too close to the end of the fence to slide open, so this gate swings for now."
+# English: "There isn’t room beside this gate for it to slide open, so it swings for now."
 # Source-Hash: 4ccebb251806365b
 # Review: required
 #: packages/nodes/src/fence-feature/inspector.tsx
 #, fuzzy
 msgid "node.fenceFeature.inspector.slideFallsBackToSwing"
-msgstr "Trop près de l’extrémité de la clôture pour coulisser : ce portail s’ouvre donc en battant pour l’instant."
+msgstr "Il n’y a pas la place à côté de ce portail pour qu’il coulisse : il s’ouvre donc en battant pour l’instant."
 
 # Source-Hash: af6f8885fe0fa4e9
 # Review: required

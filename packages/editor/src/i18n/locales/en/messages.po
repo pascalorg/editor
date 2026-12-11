@@ -12309,7 +12309,7 @@ msgstr "Remove opening"
 
 #: packages/nodes/src/fence-feature/inspector.tsx
 msgid "node.fenceFeature.inspector.slideFallsBackToSwing"
-msgstr "Too close to the end of the fence to slide open, so this gate swings for now."
+msgstr "There isn’t room beside this gate for it to slide open, so it swings for now."
 
 #: packages/nodes/src/fence-feature/inspector.tsx
 msgid "node.fenceFeature.inspector.solidPrivacy"

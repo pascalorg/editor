@@ -22250,9 +22250,9 @@ msgstr "По высоте забора"
 msgid "node.fenceFeature.inspector.matchFenceStyle"
 msgstr "По стилю забора"
 
-# English: "There isn’t enough fence beside this gate for it to slide open."
 # Source-Hash: 0266b42bce468951
 # Review: required
+# English: "There isn’t enough fence beside this gate for it to slide open."
 #: packages/nodes/src/fence-feature/inspector.tsx
 #, fuzzy
 msgid "node.fenceFeature.inspector.noRoomToSlide"
@@ -22394,13 +22394,13 @@ msgstr "Убрать калитку"
 msgid "node.fenceFeature.inspector.removeOpening"
 msgstr "Убрать проём"
 
-# English: "Too close to the end of the fence to slide open, so this gate swings for now."
+# English: "There isn’t room beside this gate for it to slide open, so it swings for now."
 # Source-Hash: 4ccebb251806365b
 # Review: required
 #: packages/nodes/src/fence-feature/inspector.tsx
 #, fuzzy
 msgid "node.fenceFeature.inspector.slideFallsBackToSwing"
-msgstr "Слишком близко к концу забора, чтобы откатываться, поэтому пока эта калитка распашная."
+msgstr "Рядом с этой калиткой нет места, чтобы она откатывалась, поэтому пока она распашная."
 
 # Source-Hash: af6f8885fe0fa4e9
 # Review: human

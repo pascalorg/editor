@@ -98,7 +98,7 @@ export function FenceFeatureEditor({
             {i18n._({
               id: 'node.fenceFeature.inspector.slideFallsBackToSwing',
               message:
-                'Too close to the end of the fence to slide open, so this gate swings for now.',
+                'There isn’t room beside this gate for it to slide open, so it swings for now.',
             })}
           </p>
         )}
