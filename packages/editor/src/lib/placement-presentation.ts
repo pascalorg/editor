@@ -2,7 +2,7 @@ import {
   type AnyNode,
   findLevelAncestorId,
   getLevelElevations,
-  groundHeightAt,
+  resolveSiteGround,
   worldPoses,
 } from '@pascal-app/core'
 import { getLevelPresentationY, useViewer } from '@pascal-app/viewer'
@@ -51,7 +51,7 @@ export function groundRelativePlacementPosition(
 ): [number, number, number] {
   const [x, y, z] = node.position as [number, number, number]
   if (!('position' in geometryNode)) return [x, y, z]
-  const parent = node.parentId ? nodes[node.parentId] : undefined
+  const ground = resolveSiteGround(node.parentId, nodes)
   const [originalX, , originalZ] = geometryNode.position
-  return [x, y + groundHeightAt(parent, x, z) - groundHeightAt(parent, originalX, originalZ), z]
+  return [x, y + ground.heightAt(x, z) - ground.heightAt(originalX, originalZ), z]
 }

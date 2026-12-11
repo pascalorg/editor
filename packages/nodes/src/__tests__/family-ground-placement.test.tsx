@@ -2,6 +2,7 @@ import { expect, spyOn, test } from 'bun:test'
 import {
   type AnyNode,
   BuildingNode,
+  clearSceneHistory,
   createSceneApi,
   createTerrainField,
   emitter,
@@ -10,8 +11,11 @@ import {
   LevelNode,
   RoofNode,
   SiteNode,
+  sceneRegistry,
+  TreeNode,
   useScene,
 } from '@pascal-app/core'
+import { AGENT_OPERATIONS } from '@pascal-app/core/agent-operations'
 import {
   DrawingFamilyTool,
   getPlacementSurface,
@@ -20,7 +24,7 @@ import {
   useEditor,
   usePlacementPreview,
 } from '@pascal-app/editor'
-import { useViewer } from '@pascal-app/viewer'
+import { NodeRenderer, useViewer } from '@pascal-app/viewer'
 import { act } from '@react-three/test-renderer'
 import { type Object3D, PerspectiveCamera, Ray, Vector3 } from 'three'
 import { EDITOR_GRID_INPUT_NAME, Grid } from '../../../editor/src/components/editor/grid'
@@ -28,7 +32,8 @@ import * as drawingFamily from '../../../editor/src/lib/drawing-family'
 import { placeLawn, snapLawnPoint } from '../lawn/placement'
 import { lawnPointerPoint } from '../lawn/tool-ground'
 import { GardenDraftPreview } from '../shared/garden-draft-preview'
-import { installMountedScene, mount } from './harness'
+import TreeGroundSystem from '../tree/system'
+import { installMountedScene, mount, SceneSystems, settle } from './harness'
 
 installMountedScene()
 for (const transformed of [false, true])
@@ -418,3 +423,71 @@ test('drawing preview without a cursor clears its ground grid', async () => {
     controller.mockRestore()
   }
 })
+
+for (const route of ['group', 'agent'] as const)
+  test(`tree ${route === 'group' ? 'group batch' : route} move re-samples rendered ground on commit, undo and redo`, async () => {
+    const field = createTerrainField({ origin: [0, 0], cols: 33, rows: 33, spacing: 1, step: 0.01 })
+    for (let row = 0; row < field.rows; row++)
+      for (let col = 0; col < field.cols; col++) field.heights[row * field.cols + col] = col * 50
+    const site = SiteNode.parse({ terrain: encodeTerrainField(field) })
+    const trees = [2, 4].map((x) => TreeNode.parse({ parentId: site.id, position: [x, 0, 4] }))
+    useScene
+      .getState()
+      .setScene(Object.fromEntries([site, ...trees].map((n) => [n.id, n])), [site.id])
+    useEditor.setState({ mode: 'select', tool: null, phase: 'structure', viewLayouts: {} })
+    useEditor.getState().setViewMode('3d')
+    useEditor.getState().setSnappingMode('item', 'off')
+    useViewer
+      .getState()
+      .setSelection({ buildingId: null, levelId: null, selectedIds: trees.map((n) => n.id) })
+    const rendered = await mount(
+      <>
+        {trees.map((tree) => (
+          <NodeRenderer key={tree.id} nodeId={tree.id} />
+        ))}
+        <TreeGroundSystem />
+        <SceneSystems />
+      </>,
+    )
+    await settle(rendered)
+    clearSceneHistory()
+    const check = (delta: number) => {
+      for (const [i, tree] of trees.entries()) {
+        const x = tree.position[0] + (route === 'group' || i === 0 ? delta : 0)
+        const expected = new Vector3(x, groundHeightAt(site, x, 4), 4)
+        const base = sceneRegistry.nodes
+          .get(tree.id)!
+          .getObjectByName('tree-near')!
+          .getWorldPosition(new Vector3())
+        expect(base.distanceTo(expected)).toBeLessThan(0.01)
+      }
+    }
+    check(0)
+    if (route === 'agent') {
+      const outcome = AGENT_OPERATIONS.move_node(
+        useScene.getState().nodes,
+        { id: trees[0]!.id, by: [10, 0] },
+        { activeLevelId: null },
+      )
+      await act(async () => useScene.getState().applyNodeChanges(outcome.changes!))
+    } else {
+      await act(async () =>
+        useScene.getState().updateNodes(
+          trees.map((tree) => ({
+            id: tree.id,
+            data: { position: [tree.position[0] + 10, 0, 4] },
+          })),
+        ),
+      )
+    }
+    await settle(rendered)
+    check(10)
+    expect(useScene.temporal.getState().pastStates).toHaveLength(1)
+    await act(async () => useScene.temporal.getState().undo())
+    await settle(rendered)
+    check(0)
+    await act(async () => useScene.temporal.getState().redo())
+    await settle(rendered)
+    check(10)
+    await rendered.unmount()
+  })

@@ -1282,14 +1282,6 @@ export function createPlacementFamilyGesture(args: {
           const scope = useInteractionScope.getState()
           try {
             running.commit()
-            // Site geometry samples ground at its authored anchor. Rigid previews only move
-            // its frame; rebuild once after committing the new anchor.
-            if (
-              args.moving &&
-              args.definition.family === 'place-on-surface' &&
-              args.definition.options.parent === 'site'
-            )
-              useScene.getState().markDirty(committedId)
           } catch (error) {
             useInteractionScope.setState(scope)
             committedId = args.node.id

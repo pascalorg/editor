@@ -87,6 +87,7 @@ async function canvasTool(
   terrain: boolean | 'mound' = false,
   distant = false,
   moving = false,
+  start: Point = [2, 0, 1],
 ) {
   const field = createTerrainField({ origin: [0, -10], spacing: 1, cols: 31, rows: 21 })
   for (let row = 0; row < field.rows; row++)
@@ -141,7 +142,7 @@ async function canvasTool(
       ? (definition.schema.parse({
           ...definition.defaults(),
           parentId: moveParent,
-          position: [2, 0, 1],
+          position: start,
         }) as AnyNode)
       : null
   if (moved) {
@@ -1273,3 +1274,74 @@ for (const mode of ['stacked', 'exploded'] as const)
       await rendered.unmount()
     }
   })
+
+for (const moving of [false, true])
+  for (const fromSlab of [false, true])
+    test(`tree ${moving ? 'move' : 'placement'} ghost matches committed base from ${fromSlab ? 'raised slab to mound' : 'mound to raised slab'}`, async () => {
+      const start: Point = fromSlab ? [2, 0, 1] : [14, 0, 1]
+      const target: Point = fromSlab ? [14, 0, 1] : [2, 0, 1]
+      const c = await canvasTool('tree', 'mound', false, moving, start)
+      const slab = SlabNode.parse({
+        parentId: c.site.id,
+        elevation: 2,
+        polygon: [
+          [0, -2],
+          [4, -2],
+          [4, 3],
+          [0, 3],
+        ],
+      })
+      await act(async () => useScene.getState().createNodes([{ node: slab, parentId: c.site.id }]))
+      c.camera.position.set(5, 16, 12)
+      c.camera.lookAt(10, 3, 0)
+      c.camera.updateMatrixWorld()
+      const rendered = await mount(
+        <>
+          {c.moved && <NodeRenderer nodeId={c.moved.id} />}
+          <TreeGroundSystem />
+          <SceneSystems />
+        </>,
+      )
+      await settle(rendered)
+      const object = () => (moving ? sceneRegistry.nodes.get(c.moved!.id)! : c.ghost()!)
+      const base = () => object().getObjectByName('tree-near')!.getWorldPosition(new Vector3())
+      const point = (at: Point): Point => [at[0], groundHeightAt(c.site, at[0], at[2]), at[2]]
+      await c.send('pointermove', point(start))
+      const builds = spyOn(nodeRegistry.get('tree')!, 'geometry')
+      let writes = 0
+      const stop = useScene.subscribe(() => writes++)
+      try {
+        await c.send('pointermove', point(target))
+        await settle(rendered)
+        const expected = new Vector3(
+          target[0],
+          fromSlab ? groundHeightAt(c.site, target[0], target[2]) : slab.elevation,
+          target[2],
+        )
+        const ghostBase = base().clone()
+        expect(ghostBase.distanceTo(expected)).toBeLessThan(0.01)
+        expect(writes).toBe(0)
+        expect(builds).not.toHaveBeenCalled()
+        stop()
+        await c.click(point(target))
+        const committed = useScene.document.byKind('tree')[0]!
+        await rendered.update(
+          <>
+            <NodeRenderer nodeId={committed.id} />
+            <TreeGroundSystem />
+            <SceneSystems />
+          </>,
+        )
+        await settle(rendered)
+        const committedBase = sceneRegistry.nodes
+          .get(committed.id)!
+          .getObjectByName('tree-near')!
+          .getWorldPosition(new Vector3())
+        expect(committedBase.distanceTo(expected)).toBeLessThan(0.01)
+        expect(ghostBase.distanceTo(committedBase)).toBeLessThan(0.01)
+      } finally {
+        stop()
+        builds.mockRestore()
+        await rendered.unmount()
+      }
+    })
