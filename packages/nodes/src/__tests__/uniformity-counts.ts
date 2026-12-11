@@ -50,7 +50,15 @@ const FLOORPLAN_EXTENSION = 'pascal:editor/floorplan'
 function sourceFiles(dir: string): string[] {
   const out: string[] = []
   for (const entry of readdirSync(dir)) {
-    if (entry === 'node_modules' || entry === '__tests__' || entry === '__bench__') continue
+    // Dot dirs hold caches; history.test.ts creates and deletes `.turbo/history-*/probe.ts` mid-walk.
+    if (
+      entry.startsWith('.') ||
+      entry === 'node_modules' ||
+      entry === '__tests__' ||
+      entry === '__bench__'
+    ) {
+      continue
+    }
     const path = join(dir, entry)
     if (statSync(path).isDirectory()) out.push(...sourceFiles(path))
     else if (/\.tsx?$/.test(entry) && !/\.(test|bench)\.tsx?$/.test(entry)) out.push(path)

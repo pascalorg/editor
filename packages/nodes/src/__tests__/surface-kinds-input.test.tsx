@@ -140,6 +140,8 @@ beforeEach(() => {
 })
 afterEach(() => {
   restore()
+  // Ends the shared interaction scope too; restoring the store alone would leave a move open for the next file.
+  useEditor.getState().setMovingNode(null)
   useEditor.setState(previousEditor)
   useViewer.setState(previousViewer)
   useScene.setState(previousScene)

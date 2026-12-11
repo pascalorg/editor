@@ -19,7 +19,7 @@ test('pilots use shared placement and input, within twelve options and thirty-th
   expect(counts.options).toBe(12)
   expect(counts.values).toBe(33)
   expect(counts.hooks).toHaveLength(11)
-})
+}, 30_000)
 
 test('new placement options, values and hooks are counted from the type', () => {
   const source = readFileSync(

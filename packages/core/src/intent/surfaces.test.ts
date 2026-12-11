@@ -317,7 +317,8 @@ test('a frozen shelf stays at its world height above another elevated floor', ()
   const before = worldPoses(doc.view().nodes, { builtinOnly: true }).pose(shelf.id)!.position
   doc.transact(local, (tx) => tx.deleteNode(host.id))
   const frozen = worldPoses(doc.view().nodes, { builtinOnly: true }).pose(shelf.id)!.position
-  expect(frozen).toEqual(before)
+  // Freezing goes world → local → world, so the last bit can differ between platforms.
+  for (const [axis, value] of frozen.entries()) expect(value).toBeCloseTo(before[axis]!, 9)
   expect((doc.get(shelf.id) as ShelfNode).surfaceBinding).toBeUndefined()
   doc.history.undo()
   expect(worldPoses(doc.view().nodes, { builtinOnly: true }).pose(shelf.id)!.position).toEqual(

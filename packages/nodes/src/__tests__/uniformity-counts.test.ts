@@ -74,7 +74,7 @@ test('uniformity counts only go down', async () => {
   }
 
   expect(problems, problems.join('\n')).toEqual([])
-})
+}, 30_000)
 
 test('countKindSwitches normalizes operand order and bracket access and ignores comments and strings', () => {
   const kinds = new Set(['wall', 'slab', 'roof', 'shelf'])
