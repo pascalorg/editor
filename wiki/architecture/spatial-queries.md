@@ -2,7 +2,7 @@
 
 *Placement validation for tools — `canPlaceOnFloor`, `canPlaceOnWall`, `canPlaceOnCeiling`.*
 
-Applies to: `apps/editor/components/tools/**`.
+Applies to: `packages/editor/src/components/tools/**` and `packages/editor/src/lib/placement-family.ts`.
 
 `useSpatialQuery()` validates whether an item can be placed at a given position without overlapping existing items. Every placement tool must call it before committing a node to the scene.
 
@@ -101,7 +101,7 @@ const y = spatialGridManager.getSlabElevationForItem(levelId, position, dimensio
 - **Use `getScaledDimensions(item)`** (`packages/core/src/schema/nodes/item.ts`) to account for item scale, not the raw `asset.dimensions`.
 - Validate on every pointer move for live feedback (highlight ghost red/green). Only `createNode` / `updateNode` on pointer up or click.
 
-See `apps/editor/components/tools/item/use-placement-coordinator.tsx` for a full implementation.
+The `place-on-surface` family (`packages/editor/src/lib/placement-family.ts`) is the reference implementation: one proposal per pointer event, a red ghost with its `reason` on refusal, and a single commit.
 
 ## Resting on host surfaces
 

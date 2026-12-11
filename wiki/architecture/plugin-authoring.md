@@ -45,8 +45,11 @@ The core `Plugin` manifest owns semantic node definitions (and registry-backed i
 - `system` — per-frame work (animation, dirty-cascade, runtime state).
 - `geometry` — pure `(node, ctx) => Object3D` for the generic `<GeometrySystem>`.
 - `floorplan` — pure `(node, ctx) => FloorplanGeometry` for the 2D layer.
-- `floorplanAffordances` / `floorplanMoveTarget` — 2D drag handlers.
-- `tool` / `affordanceTools` — 3D placement + move tools (lazy components).
+- `placement` — the kind's placement family and options (`{ family, options }` plus a few pure hooks). Prefer it to writing a tool: the editor then provides placement, move, hints and refusals in 2D and 3D. See [Placement, handles and surfaces](#placement-handles-and-surfaces).
+- `handles` — in-world handle descriptors, drawn by the framework in 3D and in the plan.
+- `keyboardActions` — the kind's own R / T / E verbs.
+- `floorplanAffordances` / `floorplanMoveTarget` — 2D drag handlers, for kinds that keep a bespoke move.
+- `tool` / `affordanceTools` — bespoke 3D placement + move tools (lazy components), for kinds no family expresses.
 - `affordanceHints` — HUD hints for a kind-owned reshape, keyed like `affordanceTools`; the floorplan extension's `reshapeLayers` (its 2D sibling) and `actionMenu.actions` (action-menu buttons) complete the set.
 - `presentation` — palette / sidebar metadata (`label`, `icon`, `paletteSection`, etc.).
 - `mcp` — MCP tool descriptions for AI consumers.
@@ -102,6 +105,51 @@ your kind gets its Y, and terrain follows:
 Sample the ground at the same XZ your geometry is anchored at. A handle, a snap guide and the mesh
 that sample different points on a slope will visibly disagree. Background:
 [`vertical-model.md`](vertical-model.md#inheriting-terrain-the-generic-seam).
+
+## Placement, handles and surfaces
+
+### Placement family
+
+Declare how the kind is placed rather than shipping a tool:
+
+```ts
+placement: {
+  family: 'place-on-surface',
+  options: { surfaces: ['floor', 'item'], pose: 'vertical', parent: 'level', snapTo: ['axis'] },
+  validate: (node, nodes) => (tooClose(node, nodes) ? 'Too close to another sign.' : null),
+},
+```
+
+The five families and their options are listed in [tools](tools.md#five-tool-families): `place-on-surface`, `draw-along-path`, `draw-area`, `hosted-opening`, and move-and-rotate, which every movable node gets without declaring anything. The type is `PlacementDefinition` (`@pascal-app/core`). Optional hooks are pure functions shared by preview and commit (`create`, `validate`, `placedFields`, `clamp`, `placeOnHost`, `position`, `offset`, `feature`, `surface`, `ready`, `choices`). A `validate` string becomes the red ghost's reason; held Alt skips it. A kind with `placement` needs no `tool`, floor-plan tool or move tool; if you declare both, the family wins.
+
+R and T follow one rule per object. A kind that turns freely gets 45° steps and the gizmo's rotate handle. A kind whose R means something else declares `keyboardActions.r` with `verb: 'flip'` (to the host's other face) or `verb: 'open'`; a node whose R has a verb never turns freely and shows no yaw rotate handle, and T without its own action does nothing on it. An action without a `verb` (plugin API v1) is treated as the node's turn.
+
+### Handles
+
+`handles` is a list (or a function of the node) of descriptors in four kinds, drawn by the framework in 3D and, through the plan's handle layer, in the floor plan:
+
+| Kind | Edits |
+| --- | --- |
+| `point` | a point field or point list in a frame, along allowed axes |
+| `extent` | a scalar along a direction (width, depth, radius), with bounds and step |
+| `angle` | an angle about an axis, with step snaps |
+| `action` | runs an editor verb or toggles selection-local state on tap |
+
+A descriptor names its field, frame and constraints, and the framework builds the gesture, snap and commit (one undo step, Escape restores). Two escape hatches remain: `target` (edit another node, as a downspout edits its gutter) and `apply` for values that fan out to several fields. `planProjection: 'omit'` keeps a handle that degenerates in plan (a vertical or face-normal one) out of the floor plan. Every selected movable node also gets the framework's move-and-rotate gizmo (a `point` and, when it turns freely, an `angle`); a kind's own move or rotate handle stands in for the gizmo's.
+
+The v1 kinds — `linear-resize`, `radial-resize`, `corner-radius` (all become `extent`), `arc-resize` (`angle`), `endpoint-move` and `translate` (`point`), `tap-action` and `latch` (`action`) — still load: `normalizeHandleList` (`packages/core/src/registry/normalize-handles.ts`) converts them at registration, so renderers only ever see the four kinds and existing plugins need no change. Write new handles in the four kinds.
+
+### Surfaces and surface binding
+
+Walls (faces `a` and `b`), slab tops, ceiling undersides, roof slopes (named by role per roof type, `slope:front`, `slope:left`…, never by index), shelf boards and countertops are declared surfaces with pure evaluators in core (`surfaceFeatures`, `evaluateSurface`, `@pascal-app/core`). A `place-on-surface` placement on one of them writes a `SurfaceBinding` on the node — `{ target, feature, u, v, offset, pose: 'normal' | 'vertical' }`, with `u, v` authored and position and tilt derived — and the resolver re-poses the node whenever its host changes. Deleting the host deletes a follower that is its child and freezes one parented elsewhere, in the same undo step. To be bindable, add `surfaceBinding: SurfaceBinding.optional()` to the kind's schema. A host that declares no surface (a sofa's armrest) keeps hit-derived placement and no binding is written. Surface hosts are declared in core today; a plugin kind can bind to them but not yet declare its own.
+
+### Port links
+
+Port-bearing kinds (pipes, ducts, refrigerant lines, their fittings) store joints as `links: { port, target, targetPort, mode: 'linked' | 'free' }[]` (`PortLink`, `@pascal-app/core`). A joint is linked only when both nodes hold matching halves with mode `linked`; a lone or mismatched half is inert, so a writer that does not know about links never breaks a scene. Writers that know a joint author both halves in one commit (`setPortLink`). A plugin kind that declares `ports` joins the same graph.
+
+### Numeric input
+
+`SliderControl` (`@pascal-app/editor`) is the only numeric input: a scrubby field that drags, steps and accepts typed measurements, and runs each drag as one gesture. `MetricControl` and `Slider` remain as thin wrappers over it for existing callers. Generated inspector fields can take bounds that depend on the node or its host (`bounds(node, host)` beside static `min`/`max`, see [inspector field limits](inspector-field-limits.md)). A panel never needs its own number input.
 
 ## Importing host packages
 
