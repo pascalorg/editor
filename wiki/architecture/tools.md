@@ -14,7 +14,7 @@ Tools are React components that capture user input (pointer, keyboard) and trans
 
 ## One edit gesture
 
-Every edit input — a family placement or move, a handle drag, the move-and-rotate gizmo, a `SliderControl` drag or a typed value — runs through `runGesture` (`packages/editor/src/lib/run-gesture.ts`), layered on `beginGesture` (`lib/gesture-lifecycle.ts`). A kind or family supplies an `EditGesture` (`@pascal-app/core`, `registry/edit-gesture.ts`):
+Every migrated edit input — a family placement or move, a descriptor handle drag, the move-and-rotate gizmo, a `SliderControl` drag or a typed value — runs through `runGesture` (`packages/editor/src/lib/run-gesture.ts`), layered on `beginGesture` (`lib/gesture-lifecycle.ts`). A kind or family supplies an `EditGesture` (`@pascal-app/core`, `registry/edit-gesture.ts`):
 
 ```ts
 type EditGesture<I> = {
@@ -26,7 +26,7 @@ type EditGesture<I> = {
 ```
 
 - **Previews never write the store.** `preview` returns a transient preview that the runner publishes on the document's transient channel (`document.transient.publish(owner, preview, { transfer: true })`). Nothing is marked dirty per frame and no compiled stand-in is materialised; frames and bounds come from the document, and lookups during a drag go through indexes, never a scan of every node.
-- **Commit is one undo step.** `commit` runs inside one document transaction under the shared history boundary (`beginSceneHistoryPauseSession` → `commitStep`), so a placement that splits a run, reparents a child and writes a binding is still one step. Kinds never call history helpers themselves. Split views of the same edit pass the same `gesture` key and share the boundary.
+- **Commit is one undo step.** `commit` runs inside one document transaction under the shared history boundary (`beginSceneHistoryPauseSession` → `commitStep`), so a placement that splits a run, reparents a child and writes a binding is still one step. Family kinds, descriptor handles and numeric inputs never call history helpers themselves; the retained bespoke tools still do (the wall mover opens a pause session, the cabinet tool pauses history) until they migrate. Split views of the same edit pass the same `gesture` key and share the boundary.
 - **Escape cancels the live gesture.** `beginGesture` owns cancellation: Escape, undo or redo, a mode, level or selection change, or the owner unmounting calls `cancel`, which restores authored state and clears the transient preview.
 - **One snap call.** A `SnapResult` says whether it carries a datum: alignment, grid and angle snaps carry none; level, axis, surface and port snaps do, and committing writes the binding or link.
 
@@ -37,7 +37,7 @@ A kind declares `placement: { family, options }` (`PlacementDefinition`, `packag
 | Family | Gesture | Controller | Options |
 | --- | --- | --- | --- |
 | `place-on-surface` | A ghost follows the first declared surface under the pointer; click places and writes a `SurfaceBinding`. | `lib/placement-family.ts`, `components/tools/families/placement-family-tool.tsx` | `surfaces` (`floor`, `wall`, `ceiling`, `roof`, `item`), `pose` (`normal`, `vertical`), `snapTo?` (`axis`, `port`, `ridge`, `eave`), `parent` (`level`, `building`, `site`, `host`) |
-| `draw-along-path` | Click, click, chaining; double-click, Enter or Escape ends; typed length; angle rays. | `lib/drawing-family.ts`, `components/tools/families/drawing-family-tool.tsx` | `ends` (`free`, `ports`), `vertical`, `closable`, `single` |
+| `draw-along-path` | Click, click, chaining; double-click or Enter finishes; Escape drops the pending segment or corner (legs already committed in a chain stay); typed length; Tab cycles angle rays. | `lib/drawing-family.ts`, `components/tools/families/drawing-family-tool.tsx` | `ends` (`free`, `ports`), `vertical`, `closable`, `single` |
 | `draw-area` | Click corners; close on the first point, double-click or Enter; the corners then edit as `point` handles. | same as above | `holes`, `elevation` (`level`, `ceiling`, `ground`) |
 | `hosted-opening` | Hover a host; the opening slides along it; click. Moves slide along the host and can change host. | `lib/placement-family.ts` (opening branch) | `hosts` (`wall`, `roof`, `fence`), `vertical` (`free`, `bottom`) |
 | Move and rotate | The gizmo and R/T on any selected movable node. | the registry mover and the gizmo (`lib/gizmo-handles.ts`) | none (not declared) |
@@ -68,8 +68,8 @@ Kinds that need more glue than a data move keep a bespoke `def.tool` (and often 
 - **The first surface under the pointer decides the landing.** The controller resolves the first declared surface on the pointer ray; it does not cycle or prefer a host behind it. Kinds hosted only by the Site (the garden kinds and lawn, `placesOnSiteGround`) land on the Site ground under each event's own ray (`familySurfacePoint`, `lib/family-surface-point.ts`; one resolver for placement and drawing), whatever level is selected, and the Build panel's "Placing on" banner (`BuildPanelPlacementSection`, for hosts that mount it) reads **Ground** while one is armed.
 - **Floor items against walls.** A floor item snaps back-flush against a wall it nears but stays a floor item, parented to its level, with free rotation; deleting the wall leaves it where it stands. Items also land on shelves and on top of wall-mounted items.
 - **Refused placements show why.** A proposal that cannot commit (`valid: false`) keeps the ghost at the cursor, tinted red, and carries a `reason` ("Point at a wall to place this.", "Place the object inside the supporting surface.", "This position overlaps another object. Hold Alt to place freely.", or the kind's own `validate` text). The reason is drawn beside the ghost in 3D (`PlacementReason3DLayer`) and in the plan, through `usePlacementPreview.setValidity`. A refused click does nothing.
-- **Alt places freely in every family.** Held Alt drops grid quantisation, wall and alignment snaps, opening clamps, overlap checks and `validate`; a kind that needs a host (a wall item, a roof accessory) still needs one.
-- **R and T.** One key, one meaning per object (`resolveRotationKey`, `isFreeRotatable` in `lib/node-rotation.ts`). Free objects turn in 45° steps, R one way and T the other, through one gesture-owned turn count. A kind whose `keyboardActions.r` carries a `verb` never turns freely: `flip` sends doors, windows, gates and wall-mounted items to the host's other face, `open` opens a skylight (T closes it); T does nothing on a flipped kind. Hosted openings and ridge- or eave-snapped accessories never rotate freely. The same rule drives the selected node, the armed placement and the gizmo, and each key plays its sound while placing.
+- **Alt places freely within limits.** Held Alt drops the family's grid quantisation, wall and alignment snaps, opening clamps, surface-region and overlap checks. It does not satisfy a required host (a wall or ceiling item off its surface is still refused, `placeOnSurface` checks the surface before any Alt bypass), and structural validity survives it: a surface family's `validate` still runs under Alt when the kind supplies `create` (the rock), and the drawing families always run `validate`.
+- **R and T.** One key, one meaning per object (`resolveRotationKey`, `isFreeRotatable` in `lib/node-rotation.ts`). Free objects turn in 45° steps, R one way and T the other, through one gesture-owned turn count. A kind whose `keyboardActions.r` carries a `verb` never turns freely: `flip` sends doors, windows, gates and wall-mounted items to the host's other face, `open` opens or closes an existing operable skylight (T closes it; a fixed skylight does nothing, and a fresh skylight placement takes neither key); T does nothing on a flipped kind. Hosted openings and ridge- or eave-snapped accessories never rotate freely. The same rule drives the selected node, the armed placement and the gizmo, and each key plays its sound while placing.
 - **O and L** cycle the kind's `choices` while placing (doors' and windows' type and style; L only while a window is Fixed).
 - **Continuation.** A placement that ends with "Place multiple" (`continuationByContext.point === 'repeat'`, cycled by C) re-arms a fresh draft after each click; otherwise the placed node is selected and the tool finishes.
 - **Opening ghosts and the wall plane.** Doors and windows sit at the cursor on their host, snap along the wall in grid mode with a live cutout, and window sills land on the grid. Refused openings rest on the surface too (doors on their base, windows at sill height).
@@ -80,7 +80,7 @@ The 3D grid patch (`components/editor/grid.tsx`) shows whenever a build tool is 
 
 ## Picking a selected object up
 
-A second click on an already selected movable object picks it up — in 3D and in the plan alike — within that click: it follows the pointer through its family or mover, and the next click drops it; Escape puts it back. Dragging still moves directly. The floating action bar offers the same verbs for every object: Move, Duplicate, Delete and Select parent, the last only when the parent is itself selectable.
+A second, unmodified click on the sole selected movable object picks it up — in 3D and in the plan alike — within that click (Alt, Shift or Cmd/Ctrl clicks, multi-selections and delete mode do not pick up): it follows the pointer through its family or mover, and the next click drops it; Escape puts it back. Dragging still moves directly. The floating action bar offers the same verbs for every object: Move, Duplicate, Delete and Select parent, the last only when the parent is itself selectable.
 
 ## Tool shortcuts by phase
 
@@ -108,9 +108,11 @@ whatever was armed before.
   always-visible, **per-context** mode (the contextual HUD chip), not a hidden held key:
   - **Shift (tap)** cycles the snapping mode for the active context (`wall` grid/lines/angles/off ·
     `item` lines/grid/off · `polygon` grid/lines/off — one persisted mode per context).
-  - **Alt (hold)** is force / free in every family and tool: commit the raw cursor past snap *and*
-    past an invalid / colliding drop. It is the only momentary "bypass" key. Pipe-like drawing
-    (linesets, liquid lines) toggles vertical runs with **V**, so Alt keeps its meaning there too.
+  - **Alt (hold)** is force / free: commit the raw cursor past snap *and* past an ordinary invalid /
+    colliding drop (not past a missing host or structural validation, see "Family behaviour every
+    kind gets"). It is the only momentary "bypass" key. The retained pipe and duct run tool keeps
+    held Alt for a vertical riser (`distribution-run-tool.tsx`); the family-drawn linesets and liquid
+    lines toggle vertical runs with **V** instead.
   - **Ctrl (tap)** cycles the grid step.
   - Read snapping through the single path — `isGridSnapActive()` / `isMagneticSnapActive()` /
     `isAngleSnapActive()` (`store/use-editor`), which resolve the active mode from the interaction
@@ -160,7 +162,7 @@ whatever was armed before.
   shape picked last (see *Wall lifecycle*).
 - **Preview geometry is local** — transient meshes shown while a tool is active live in the tool component, not in the scene store.
 - **Clean up on unmount** — remove any pending/incomplete nodes *and* any live transforms/mesh offsets when the tool unmounts.
-- **Tools must not import from `@pascal-app/viewer`** — use the scene store and core hooks only. `sceneRegistry` is exported from `@pascal-app/core` and is the allowed door into the Three.js graph for the narrow purposes above.
+- **Prefer the scene store and core hooks over viewer internals.** Editor tools may use the viewer's public APIs (the family tool reads `useViewer` and the viewer engine; the dependency direction is core → viewer → editor), but never reach into viewer internals. `sceneRegistry` is exported from `@pascal-app/core` and is the allowed door into the Three.js graph for the narrow purposes above.
 - Each bespoke tool should handle a single, well-scoped interaction. Split complex tools (e.g. "draw + move") into separate components selected by `useEditor`.
 - **Run edits through `runGesture`.** A bespoke tool's commit goes through one gesture (one undo step, Escape restores). The older session shapes (`useLiveTransforms` previews, pause sessions opened by hand) survive only in the kinds that keep their own tools; do not add new callers.
 
@@ -184,7 +186,7 @@ For the family kinds parity is structural: one controller per family receives bo
 - **R-flip** facing mid-placement (the door's and window's `keyboardActions.r` with `verb: 'flip'`), **Alt (hold)** to place freely past snapping, clamps and collisions (guides stay visible) and **Shift (tap)** to cycle the snapping mode — the rule above, never a held-Shift bypass — faithful ghost/symbol, one undo step per gesture.
 - **Corner windows.** A window that ends at a corner has a **Corner** section in its panel: *Wrap the corner* adds the matching window on the other wall (the same width, height, sill, type and frame), *This side* and *Other side* set each side's width with its corner end pinned, *Fused glass* or *Corner post* sets the corner (only a fixed window's glass fuses: the other types keep their frames and meet at the corner as at a post, so the choice shows only for fixed windows), and *Unwrap* leaves two plain windows. The agent's `add_corner_window` builds the same pair (core `planCornerWindow`, `wrapCorner`, `unwrapCorner`); the wall cut runs past the wall's end so the corner opens between the sides at any angle, and in the plan each side runs to the walls' mitre, so the corner reads as glass there too. A pair holds only while each side reaches its corner end, both walls end at that corner on one level and the angle stays between 10° and 170° (`cornerPair`, which the viewer, the plan and every tool read). Deleting one side, dragging it off its corner (3D or plan) or onto a roof or dormer leaves the other a plain window, framed at the corner; a window whose frame was built for a pair that has since broken (a wall moved away) is rebuilt. A copy of one side is plain; a level duplicated, or both walls copied and pasted, keeps the copies joined to each other. **Merge windows** (core `mergeWindows`, the agent's `merge_windows`, one operation for both surfaces): select two windows and use *Merge windows* in the multi-selection panel (the panel gives the reason when it will not merge, in the editor's units, from the refusal's code: the refusal's own message is the agents'); two windows that already wrap their corner get *Unwrap the corner* there instead. Two windows on walls that meet at a corner, each within `CORNER_REACH_M` (0.30 m) of it, become one corner window: each slides to the corner keeping its width, the glass is fused, and both take the first selected window's height, sill and type. Two windows side by side on one wall, at most `MERGE_GAP_M` (0.30 m) apart with nothing between (or overlapping), become one window spanning both, from the lower sill to the higher head. *Wrap the corner* uses the same operation, so a window already waiting at the other wall's corner end is adopted rather than doubled. The placement-time corner snap below (core `evaluateCorner`, the HUD's `useCornerSnapHint`) was written for the old window tools and is not yet wired into the `hosted-opening` family, so today corners are joined from the panel or the agent. As designed: while placing or dragging a window near a corner where one waits, the ghost snaps its edge to the corner (`evaluateCorner`: enter within 0.30 m, leave past 0.40 m so it does not flicker; a short ease, none under reduced motion), the waiting window is outlined with the hover colour (in the plan, the walls' hover stroke), the HUD reads *Join as a corner window*, and the click or release fuses the pair in the same undo step. Where no window waits the snap still shows, the HUD reads *Corner window*, and the click or release wraps the corner, making the partner on the other wall. Where a wall end within 0.30 m is not a corner a window can wrap, the HUD's "!" row says why instead of staying silent: no other wall ends there, three or more do, they meet at under 10° or over 170°, either wall is curved or a curtain wall, or the other wall has no room for the matching window; and where a window waits but the join would be refused, why: an opening in the way of sliding them to the corner, or the waiting window taller than this wall. **Alt**, or snapping set to Off, places or moves it plain; releasing Alt brings the snap back without moving the pointer.
 - **R** flips the roof tool's ridge chip (`useRoofRidgeMode`, `packages/nodes/src/roof/roof-ridge-mode.ts`): a drawn or room-picked gable runs its ridge along the footprint's long side unless the chip says *Short side*; the 3D ghost, the plan's draft ridge line and the commit all read `ridgeQuarterTurn`, and each arming starts on *Long side*.
-- **Typed entry** (`store/use-placement-typing.ts`): one convention for every tool that takes typed coordinates — a digit or `.` opens a session, Tab or comma switches field, Enter commits, the first cancel (Escape, ⌘Z mid-draft or a toolbar cancel) clears what was typed and is consumed, and the next cancels the draft. `routePlacementTypingKey` is that convention; a tool decides only when a session may open and what its two fields mean. A wall draft types its length and angle (`resolveTypedWallEnd`; Tab with no session opens the angle), a cabinet its distance along the wall and offset from it, and the drawing families a segment's length. A typed wall angle is an absolute heading in the building's plan frame, measured the way the 15° angle snap builds its rays: `atan2(dz, dx)` from +X towards +Z, in [0°, 360°), so on an unrotated plan 0° points right and 90° points down. The angle field's placeholder is the draft's live heading in that same convention (`formatWallDraftHeading`), so typing over it starts from what is on screen; the draft's own angle labels stay relative (to the nearest axis or the connected wall). The HUD (`PlacementCoordinateInput`) only displays the store, in 3D through `LocalizedHtml` and in the plan through `FloorplanPlacementTypingHud`, so split view shows it in both panes. While typing, the plan forwards its snapped pointer on `grid:move`, never the typed end, and each side re-projects that pointer onto what was typed. In 2D-only view the plan takes these keys in a window capture listener (`installFloorplanWallTypingKeys`), so they never reach the global shortcuts.
+- **Typed entry** (`store/use-placement-typing.ts`): one convention for the bespoke tools that take typed coordinates (the drawing families differ, below) — a digit or `.` opens a session, Tab or comma switches field, Enter commits, the first cancel (Escape, ⌘Z mid-draft or a toolbar cancel) clears what was typed and is consumed, and the next cancels the draft. `routePlacementTypingKey` is that convention; a tool decides only when a session may open and what its two fields mean. A wall draft types its length and angle (`resolveTypedWallEnd`; Tab with no session opens the angle), a cabinet its distance along the wall and offset from it. The drawing families type only a segment's length: Enter accepts the typed length and adds that point (Enter with nothing typed finishes), Tab cycles the angle ray rather than switching field, and a cancel clears the typing and the pending draft together. A typed wall angle is an absolute heading in the building's plan frame, measured the way the 15° angle snap builds its rays: `atan2(dz, dx)` from +X towards +Z, in [0°, 360°), so on an unrotated plan 0° points right and 90° points down. The angle field's placeholder is the draft's live heading in that same convention (`formatWallDraftHeading`), so typing over it starts from what is on screen; the draft's own angle labels stay relative (to the nearest axis or the connected wall). The HUD (`PlacementCoordinateInput`) only displays the store, in 3D through `LocalizedHtml` and in the plan through `FloorplanPlacementTypingHud`, so split view shows it in both panes. While typing, the plan forwards its snapped pointer on `grid:move`, never the typed end, and each side re-projects that pointer onto what was typed. In 2D-only view the plan takes these keys in a window capture listener (`installFloorplanWallTypingKeys`), so they never reach the global shortcuts.
 - **O / L** cycle the door's and window's Type and Style while placing (`placement.choices` with `key: 'O' | 'L'`, shown as HUD chips): the choices of the panel's Type and Style rows, written from the same core fields (`doorTypeFields`, `DOOR_TYPE_SIZES` and `doorStyleLook` for a door; `windowTypeFields` and the window style presets for a window), so a door placed by hand matches one changed in the panel. A window placed as Bay or Bow has no sill; every other type has one. A window style shapes a Fixed window's panes, which only a Fixed window draws, so the panel's Style row and the tool's L chip show for a Fixed window only (cycling O away from Fixed hides L), and `add_window` refuses a style on another type (`style_needs_fixed_window`). The Style row and the L chip offer one entry per look (`WINDOW_STYLE_CHOICES`); `picture`, which draws what `single` draws, stays an accepted alias for agents.
 
 Tells that you've broken parity: a sound/guide/snap that fires in 3D but is silent in 2D (or vice-versa), or, for a kind that still owns a 3D tool and a plan tool, a fix landed in one file but not its sibling.
@@ -293,16 +295,18 @@ position. Attachment clears the child's slab support; detachment uses the existi
 floor support election. Procedural queries compose shelf and nested cabinet transforms and apply slab
 lift only at the level-parented ancestor.
 
-Parent transitions and hosted poses preview in `useScene` with history paused so
-React can reparent the renderer. Hosted previews use that stored local pose (no
-world-plan live transform); the footprint box is converted to the level frame.
-Commit restores the drag-start parent and pose before one tracked write. Cleanup
-restores both fresh and existing nodes without history, resets pointer/grab state,
-and leaves fresh drafts alive; explicit cancel deletes fresh drafts. The 2D item
-move path, also used by procedural items, composes the host transform and retains the
-current shelf row or counter surface while the rotated footprint remains contained.
-Outside it, the legacy level-detach/source-Y behavior remains pending slice F, together
-with acquiring and cycling surfaces in plan view.
+The paragraph above and this one describe `RegistryMoveTool`, the mover for movable kinds
+without a surface or opening family. `MoveRegistryNodeTool` hands `place-on-surface` and
+`hosted-opening` kinds (items and procedural items among them) to
+`SurfacePlacementFamilyTool`, which previews on the transient channel and commits a
+`SurfaceBinding`. In `RegistryMoveTool`, parent transitions and hosted poses preview in
+`useScene` with history paused so React can reparent the renderer. Hosted previews use
+that stored local pose (no world-plan live transform); the footprint box is converted to
+the level frame. Commit restores the drag-start parent and pose before one tracked write.
+Cleanup restores both fresh and existing nodes without history, resets pointer/grab state,
+and leaves fresh drafts alive; explicit cancel deletes fresh drafts. Plan view does not
+acquire a new host or cycle surfaces: the family refuses a host change there
+(`placementMessages.otherSurface`, "Switch to 3D to move this onto another surface").
 
 Shelf `relations.hosts` includes catalog and procedural children. Registry moves,
 3D handle previews/cleanup, and shelf 2D move/resize/rotate previews cascade dirty
@@ -410,7 +414,7 @@ provider knows about the surface:
 that resolve a declared surface without a region throw an explicit contract error;
 they never silently enter the hit-derived fit path. The low-level
 `checkFootprint: false` option is for unchecked pose proposals, not valid drops:
-it still enforces declaration integrity and acceptance. Both shelf movers check
+it still enforces declaration integrity and acceptance. The family and the registry mover check
 fit on entry and movement and revalidate rotations before commit.
 
 Provider audit:
@@ -425,16 +429,18 @@ Provider audit:
 
 Row election, first-row ties, shelf-volume stickiness and the existing grid snap
 functions remain unchanged. In 2D, current-host retention uses this same resolver
-and board region; its previous extra whole-shelf rectangle check is gone. Fresh
-host acquisition, surface cycling and the existing exit-to-level behavior remain
-in surface-hosting slice F. A 2D exit currently chooses the level rather than
-refusing a host drop, so it does not publish a surface-refusal label.
+and board region; its previous extra whole-shelf rectangle check is gone. Plan view
+does not acquire a new host or cycle surfaces. In `RegistryMoveTool` a 2D exit
+chooses the level rather than refusing a host drop, so it does not publish a
+surface-refusal label.
 
 A refusal in 3D sets the existing footprint preview red and places a short status
 label beside it. `onReject` reaches the registry mover (the family reports its own refusal `reason`, see "Family behaviour every kind gets"); the matching floor event cannot
 erase the reason or commit the refused drop to the floor. A new floor move or a
-valid surface clears it, as do cleanup/cancel. Alt can bypass collision checks,
-but not a surface refusal. Rotation retries the attempted host when needed.
+valid surface clears it, as do cleanup/cancel. In `RegistryMoveTool`, Alt can bypass
+collision checks but not a surface refusal; the `place-on-surface` family skips its
+surface-region and item-surface fit checks under Alt (`placeOnSurface`), though a missing
+required host still refuses. Rotation retries the attempted host when needed.
 
 | Rejection | Preview wording |
 |---|---|

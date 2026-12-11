@@ -152,9 +152,11 @@ There is no per-kind snapping switch.
   (`store/use-editor`); the grid step is `useEditor.getState().gridSnapStep` gated on `isGridSnapActive()`.
   These resolve the mode from the scope via `getActiveSnapContext()` → `snappingModeByContext[context]`.
 - **Modifiers.** Shift (tap) cycles the mode for the active context; Ctrl (tap) cycles the grid step;
-  Alt (hold) is force / free in every placement family and tool (raw cursor + commit past invalid).
-  Pipe-like drawing (linesets, liquid lines on `draw-along-path` with `vertical: true`) toggles a
-  vertical run with **V**, so Alt never changes meaning.
+  Alt (hold) is force / free (raw cursor + commit past an ordinary invalid drop; it never satisfies a
+  missing host, and structural `validate` still runs where [tools](tools.md#family-behaviour-every-kind-gets)
+  says so). The family-drawn linesets and liquid lines (`draw-along-path` with `vertical: true`)
+  toggle a vertical run with **V**; the retained pipe and duct run tool keeps held Alt for its
+  vertical riser.
   Shift is **not** a snap bypass. Alt is **not** a snap toggle. Placement continuation (wall room/single,
   fence continuous/single, point once/repeat) is a separate per-context mode, cycled by **C** and surfaced as
   a clickable HUD chip.

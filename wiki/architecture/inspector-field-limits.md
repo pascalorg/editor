@@ -4,7 +4,7 @@
 
 Applies to: `packages/nodes/src/**/parametrics.ts`, `packages/nodes/src/**/panel.tsx`, and any `<SliderControl>` usage.
 
-`SliderControl` is the editor's only numeric input (`MetricControl` and `Slider` are thin wrappers over it), and it is a scrubby number input, not a range slider: dragging applies a step-based delta (`dx/4 × step`), and the wheel/arrow keys step likewise. `min`/`max` play no role in the interaction — they are pure clamps, defaulting to ±Infinity, and a typed value beyond them is clamped **silently**. A max therefore never "smooths" anything; it only blocks users, and blocking reads as "the app ignored me". Sweep of 2026-08: all arbitrary maxes were lifted (editor PR for `chore/field-limit-sweep`).
+`SliderControl` is the editor's only numeric input (`MetricControl` and `Slider` are thin wrappers over it), and it is a scrubby number input, not a range slider: dragging applies a step-based delta (`dx/4 × step`), and the wheel/arrow keys step likewise. `min`/`max` play no role in the interaction — they are pure clamps, defaulting to ±Infinity, and a typed value beyond them is clamped **silently** by default (a caller can report the limit through `onClamp` and an accessible `clampMessage`). A max therefore never "smooths" anything; it only blocks users, and blocking reads as "the app ignored me". Sweep of 2026-08: all arbitrary maxes were lifted (editor PR for `chore/field-limit-sweep`).
 
 ## Rules
 
