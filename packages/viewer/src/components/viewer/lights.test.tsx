@@ -401,19 +401,29 @@ test('daylight room shadow pool keeps castShadow constant across room transition
     const spot = spots[0]!
 
     expect(spot).toBeInstanceOf(SpotLight)
-    const lightsNode = new LightsNode().setLights(spots)
-    const baselineKey = lightsNode.getCacheKey(true)
+    const lightsNode = new LightsNode()
+    const outdoorKey = lightsNode
+      .setLights(spots.filter((light) => light.visible))
+      .getCacheKey(true)
 
-    // Outdoors: castShadow stays true, intensity is 0
+    // Outdoors initially: all 3 spots hidden (zero SpotLightNode shader cost), target initialized non-degenerate
+    expect(spots.every((light) => !light.visible)).toBe(true)
+    expect(spots.every((light) => light.target.position.y === -1)).toBe(true)
     expect(spot.castShadow).toBe(true)
     expect(spot.intensity).toBe(0)
-    expect(lightsNode.getCacheKey(true)).toBe(baselineKey)
+    expect(spot.shadow.intensity).toBe(0)
+    expect(lightsNode.setLights(spots.filter((light) => light.visible)).getCacheKey(true)).toBe(
+      outdoorKey,
+    )
 
-    // Enter lit room 1 -> moves light + raises intensity + marks shadow map dirty once, cache key unchanged
+    // Enter lit room 1 -> all 3 spots become visible and keep one constant indoor LightsNode cache key
     simulatedRoom = 1
     await renderer.advanceFrames(1, 0.016)
+    const indoorKey = lightsNode.setLights(spots.filter((light) => light.visible)).getCacheKey(true)
+    expect(spots.every((light) => light.visible)).toBe(true)
     expect(spot.castShadow).toBe(true)
     expect(spot.intensity).toBe(7)
+    expect(spot.shadow.intensity).toBe(1)
     expect(spots.map((light) => light.position.x)).toEqual([4, 2, 1])
     expect(spots.map((light) => light.intensity)).toEqual([7, 6, 0.5])
     expect(spots.map((light) => light.distance)).toEqual([9, 9, 3])
@@ -432,24 +442,64 @@ test('daylight room shadow pool keeps castShadow constant across room transition
     await renderer.advanceFrames(1, 0.016)
     expect(spots.every((light) => light.shadow.needsUpdate)).toBe(true)
     for (const light of spots) light.shadow.needsUpdate = false
-    expect(lightsNode.getCacheKey(true)).toBe(baselineKey)
+    expect(lightsNode.setLights(spots.filter((light) => light.visible)).getCacheKey(true)).toBe(
+      indoorKey,
+    )
 
-    // Cross into outdoor gap / unlit hallway -> castShadow stays true, intensity drops to 0, cache key unchanged
+    // Turning ALL fixtures off inside room 1 -> visible stays true so toggling 0<->1 lamps never recompiles
+    for (const f of fixtures) f.on = false
+    await renderer.advanceFrames(1, 0.016)
+    expect(spots.every((light) => light.visible)).toBe(true)
+    expect(spots.every((light) => light.intensity === 0)).toBe(true)
+    expect(spots.every((light) => light.shadow.intensity === 0)).toBe(true)
+    expect(lightsNode.setLights(spots.filter((light) => light.visible)).getCacheKey(true)).toBe(
+      indoorKey,
+    )
+
+    // Turning a fixture back ON inside room 1 -> instant uniform flip, still 0 LightsNode invalidation
+    fixtures[0]!.on = true
+    await renderer.advanceFrames(1, 0.016)
+    expect(spots.every((light) => light.visible)).toBe(true)
+    expect(spot.intensity).toBe(7)
+    expect(spot.shadow.intensity).toBe(1)
+    expect(lightsNode.setLights(spots.filter((light) => light.visible)).getCacheKey(true)).toBe(
+      indoorKey,
+    )
+    for (const light of spots) light.shadow.needsUpdate = false
+
+    // Cross briefly outdoors (< 2 s hysteresis) -> spots stay visible (intensity 0), avoiding doorway thrash
     simulatedRoom = 0
     await renderer.advanceFrames(1, 0.016)
+    expect(spots.every((light) => light.visible)).toBe(true)
     expect(spot.castShadow).toBe(true)
     expect(spot.intensity).toBe(0)
+    expect(spot.shadow.intensity).toBe(0)
     expect(spot.shadow.needsUpdate).toBe(false)
-    expect(lightsNode.getCacheKey(true)).toBe(baselineKey)
+    expect(lightsNode.setLights(spots.filter((light) => light.visible)).getCacheKey(true)).toBe(
+      indoorKey,
+    )
 
-    // Enter lit room 2 -> moves light cleanly, cache key still identical
+    // Enter lit room 2 -> moves light cleanly, visible & cache key still identical
     simulatedRoom = 2
     await renderer.advanceFrames(1, 0.016)
+    expect(spots.every((light) => light.visible)).toBe(true)
     expect(spot.castShadow).toBe(true)
     expect(spot.intensity).toBe(7)
+    expect(spot.shadow.intensity).toBe(1)
     expect(spot.position.x).toBe(-6)
     expect(spot.shadow.needsUpdate).toBe(true)
-    expect(lightsNode.getCacheKey(true)).toBe(baselineKey)
+    expect(lightsNode.setLights(spots.filter((light) => light.visible)).getCacheKey(true)).toBe(
+      indoorKey,
+    )
+
+    // Leave outdoors for >= 2 s -> hysteresis expires and all 3 spots hide for zero exterior orbit overhead
+    simulatedRoom = 0
+    await renderer.advanceFrames(3, 1.0)
+    expect(spots.every((light) => !light.visible)).toBe(true)
+    expect(spots.every((light) => light.intensity === 0)).toBe(true)
+    expect(lightsNode.setLights(spots.filter((light) => light.visible)).getCacheKey(true)).toBe(
+      outdoorKey,
+    )
   } finally {
     ;(daylightRooms as any).isEnclosedAt = origIsEnclosedAt
     daylightRooms.rooms = originalRooms

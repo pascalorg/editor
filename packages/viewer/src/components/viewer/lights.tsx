@@ -112,6 +112,7 @@ function UndergroundFill({ lightRef }: { lightRef: RefObject<DirectionalLight | 
 }
 
 const ROOM_SHADOW_SLOTS = [0, 1, 2] as const
+const ROOM_SPOT_EXIT_HYSTERESIS_SEC = 2
 
 function ActiveRoomShadowLamps({
   enabled,
@@ -130,12 +131,34 @@ function ActiveRoomShadowLamps({
   const assigned = useRef<Array<RoomLamp | undefined>>([])
   const signatures = useRef<string[]>([])
   const casterInputs = useRef<string[]>([])
-  const targets = useMemo(() => ROOM_SHADOW_SLOTS.map(() => new THREE.Object3D()), [])
+  const spotsVisible = useRef(false)
+  const outsideElapsed = useRef(0)
+  const targets = useMemo(
+    () =>
+      ROOM_SHADOW_SLOTS.map(() => {
+        const target = new THREE.Object3D()
+        target.position.set(0, -1, 0)
+        return target
+      }),
+    [],
+  )
   const eye = useMemo(() => new THREE.Vector3(), [])
-  useFrame(({ camera }) => {
+  useFrame(({ camera }, delta) => {
     camera.getWorldPosition(eye)
     const { room, inside } = daylightRooms.isEnclosedAt(eye)
     const active = enabled && inside ? daylightRooms.rooms[room] : undefined
+    if (active) {
+      spotsVisible.current = true
+      outsideElapsed.current = 0
+    } else if (!enabled) {
+      spotsVisible.current = false
+      outsideElapsed.current = 0
+    } else if (spotsVisible.current) {
+      outsideElapsed.current += Math.max(0, delta)
+      if (outsideElapsed.current >= ROOM_SPOT_EXIT_HYSTERESIS_SEC) {
+        spotsVisible.current = false
+      }
+    }
     const floor = daylightRooms.levels[active?.levelIndex ?? -1]?.y ?? 0
     const accentIntensity = (lamp: RoomLamp) => Math.min(lamp.intensity, lamp.candela ?? Infinity)
     const score = (lamp: RoomLamp) =>
@@ -155,18 +178,20 @@ function ActiveRoomShadowLamps({
     for (const slot of ROOM_SHADOW_SLOTS) {
       const spot = spots.current[slot]
       if (!spot) continue
+      // Keep all 3 slots uniformly visible while inside a room (regardless of how many lamps are
+      // lit) so toggling lamps ON/OFF never flips LightsNode.customCacheKey(), while hiding all 3
+      // outdoors after a short hysteresis avoids idle SpotLightNode work in exterior orbit frames.
+      spot.visible = spotsVisible.current
       let lamp = assigned.current[slot]
       if (!lamp || !selected.includes(lamp)) lamp = incoming.shift()
       assigned.current[slot] = lamp
       if (!lamp) {
-        spot.visible = false
         spot.shadow.intensity = 0
         spot.intensity = 0
         continue
       }
       const { x, y, z } = lamp.position
       const range = Math.min(lamp.range, 16)
-      spot.visible = true
       spot.color.copy(lamp.color)
       spot.shadow.intensity = 1
       spot.intensity = Math.min(7, accentIntensity(lamp))
@@ -220,9 +245,11 @@ function ActiveRoomShadowLamps({
       shadow-autoUpdate={false}
       shadow-bias={-0.00008}
       shadow-filterNode={contactShadowFilter}
+      shadow-intensity={0}
       shadow-mapSize={[1024, 1024]}
       shadow-radius={2}
       target={targets[slot]}
+      visible={false}
     />
   ))
 }
