@@ -26,7 +26,7 @@ let plain: MeshStandardNodeMaterial | undefined
 
 /**
  * `def.geometry` for a hedge: its meshes in the Site's frame, standing on the ground its Site has
- * now. One mesh a chunk of a run, all with the one hedge material.
+ * now. One mesh a chunk of a run, with the hedge material its leaves' finish takes.
  */
 export function buildHedgeGeometry(
   hedge: HedgeNode,
@@ -40,8 +40,8 @@ export function buildHedgeGeometry(
   const { plan, meshes } = buildHedge(hedge, ground)
   if (!textures)
     plain ??= new MeshStandardNodeMaterial({ color: '#b9c4ae', roughness: 0.95, side: DoubleSide })
-  const material = textures ? hedgeMaterial() : (plain as MeshStandardNodeMaterial)
   meshes.forEach((data, index) => {
+    const material = textures ? hedgeMaterial(data.roughness) : (plain as MeshStandardNodeMaterial)
     const mesh = new Mesh(hedgeBufferGeometry(data), material)
     mesh.name = `hedge-body-${index}`
     mesh.castShadow = true

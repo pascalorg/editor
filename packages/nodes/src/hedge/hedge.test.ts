@@ -7,9 +7,13 @@ import {
   createSceneApi,
   createTerrainField,
   encodeTerrainField,
+  FLAT_GROUND,
   type GeometryContext,
   HEDGE_EMBED,
+  HEDGE_FOLIAGE,
   HEDGE_LIMITS,
+  HEDGE_PLANTS,
+  HEDGE_SPECIES,
   HedgeNode,
   LevelNode,
   SITE_GROUND_DEPENDENCY_TYPES,
@@ -25,6 +29,7 @@ import { hedgeDefinition } from './definition'
 import { buildHedgeFloorplan } from './floorplan'
 import { hedgeFloorplanMoveTarget } from './floorplan-move'
 import { buildHedgeGeometry } from './geometry'
+import { buildHedge } from './hedge-mesh'
 import { hedgeMaterial } from './material'
 import { hedgeParametrics } from './parametrics'
 import { placeHedge } from './placement'
@@ -78,6 +83,178 @@ describe('a hedge’s meshes', () => {
     expect(material.map).toBeNull()
     expect(material.normalMap).toBeNull()
     expect(material.colorNode).toBeNull()
+  })
+
+  test('stilts and edging left off build the hedge as before, whatever their other numbers', () => {
+    const plain = buildHedge(hedge(), FLAT_GROUND).meshes
+    const off = buildHedge(
+      hedge({ trunkHeight: 3, trunkSpacing: 0.7, edgingWidth: 1, edgingOffset: 0.5 }),
+      FLAT_GROUND,
+    ).meshes
+    expect(off.length).toBe(plain.length)
+    off.forEach((mesh, index) => {
+      expect(mesh.position).toEqual(plain[index]?.position as Float32Array)
+      expect(mesh.color).toEqual(plain[index]?.color as Float32Array)
+      expect(mesh.index).toEqual(plain[index]?.index as Uint16Array)
+    })
+  })
+
+  test('each plant grows its own leaves, all counted, with its finish; none is plain foliage', () => {
+    const plain = buildHedge(hedge(), FLAT_GROUND).meshes
+    const none = buildHedge(hedge({ species: 'none' }), FLAT_GROUND).meshes
+    expect(none.length).toBe(plain.length)
+    none.forEach((mesh, index) => {
+      expect(mesh.position).toEqual(plain[index]?.position as Float32Array)
+      expect(mesh.color).toEqual(plain[index]?.color as Float32Array)
+      expect(mesh.roughness).toBeUndefined()
+    })
+    /** The mean upward lean of the leaves' normals: level sprays face the sky. */
+    const skyward = (meshes: typeof plain) => {
+      let [sum, count] = [0, 0]
+      for (const mesh of meshes)
+        for (let t = mesh.bodyIndexCount; t < mesh.index.length; t++) {
+          sum += mesh.normal[(mesh.index[t] as number) * 3 + 1] as number
+          count++
+        }
+      return sum / count
+    }
+    for (const plant of HEDGE_PLANTS) {
+      if (plant === 'none') continue
+      const { plan, meshes } = buildHedge(
+        hedge({ ...HEDGE_SPECIES[plant], species: plant }),
+        FLAT_GROUND,
+      )
+      let [triangles, vertices] = [0, 0]
+      for (const mesh of meshes) {
+        triangles += mesh.index.length / 3
+        vertices += mesh.position.length / 3
+        expect(mesh.position.every(Number.isFinite)).toBe(true)
+        expect(mesh.roughness).toBe(HEDGE_FOLIAGE[plant].roughness)
+      }
+      expect(triangles).toBe(plan.estimate.triangles)
+      expect(vertices).toBe(plan.estimate.vertices)
+    }
+    const beech = { ...HEDGE_SPECIES.beech, species: 'beech' as const }
+    expect(skyward(buildHedge(hedge(beech), FLAT_GROUND).meshes)).toBeGreaterThan(
+      skyward(buildHedge(hedge({ ...beech, species: 'none' }), FLAT_GROUND).meshes) + 0.1,
+    )
+    const laurel = meshesOf(hedge({ ...HEDGE_SPECIES.laurel, species: 'laurel' }))
+    expect(laurel[0]?.material).toBe(hedgeMaterial(HEDGE_FOLIAGE.laurel.roughness))
+    expect(hedgeMaterial(HEDGE_FOLIAGE.laurel.roughness).roughness).toBeLessThan(
+      hedgeMaterial().roughness,
+    )
+  })
+
+  test('on stilts the leafy part stands on bare trunks, one a spacing, closed underneath', () => {
+    const lift = 1.5
+    const { meshes } = buildHedge(
+      hedge({ stilts: true, trunkHeight: lift, trunkSpacing: 2 }),
+      FLAT_GROUND,
+      { bodyOnly: true },
+    )
+    let [trunkFeet, underside] = [0, 0]
+    for (const mesh of meshes) {
+      const p = mesh.position
+      for (let v = 1; v < p.length; v += 3)
+        if (Math.abs((p[v] as number) + HEDGE_EMBED) < 1e-4) trunkFeet++
+      for (let t = 0; t < mesh.bodyIndexCount; t += 3) {
+        const [a, b, c] = [mesh.index[t], mesh.index[t + 1], mesh.index[t + 2]] as number[]
+        const y = (v: number) => p[(v as number) * 3 + 1] as number
+        if (![a, b, c].every((v) => Math.abs(y(v as number) - lift) < 1e-4)) continue
+        underside++
+        const at = (v: number, axis: number) => p[(v as number) * 3 + axis] as number
+        const [ux, uz] = [
+          at(b as number, 0) - at(a as number, 0),
+          at(b as number, 2) - at(a as number, 2),
+        ]
+        const [vx, vz] = [
+          at(c as number, 0) - at(a as number, 0),
+          at(c as number, 2) - at(a as number, 2),
+        ]
+        // Facing down: seen from below it is wound counter-clockwise.
+        expect(uz * vx - ux * vz).toBeLessThan(0)
+      }
+    }
+    // An 8 m hedge, a trunk every 2 m: four, each with six points round its foot under the ground.
+    expect(trunkFeet).toBe(4 * 6)
+    expect(underside).toBeGreaterThan(20)
+    // The body stops at the underside: all of it below is trunk, two rings of six each.
+    let low = 0
+    for (const mesh of meshes) {
+      const p = mesh.position
+      for (let v = 1; v < p.length; v += 3) if ((p[v] as number) < lift - 0.01) low++
+    }
+    expect(low).toBe(4 * 6 * 2)
+  })
+
+  test('each edging rings the hedge in its band, faces out, and is counted in its triangles', () => {
+    const plain = buildHedge(hedge(), FLAT_GROUND).meshes.length
+    const [half, offset, band] = [0.35, 0.2, 0.3]
+    for (const edging of ['stone', 'brick', 'gravel', 'mulch'] as const) {
+      const node = hedge({ edging, edgingOffset: offset, edgingWidth: band })
+      const { meshes } = buildHedge(node, FLAT_GROUND)
+      const edges = meshes.slice(plain)
+      expect(edges.length).toBe(1)
+      for (const mesh of edges) {
+        const [p, n] = [mesh.position, mesh.normal]
+        expect(mesh.bodyIndexCount).toBe(mesh.index.length)
+        for (let v = 0; v < p.length; v += 3) {
+          const [x, z] = [p[v] as number, p[v + 2] as number]
+          // How far from the centreline, from 0 to 8 along x, rounded past its ends.
+          const dx = x < 0 ? x : x > 8 ? x - 8 : 0
+          const out = Math.sqrt(dx * dx + z * z)
+          expect(out).toBeGreaterThan(half + offset - 0.01)
+          expect(out).toBeLessThan(half + offset + band + 0.01)
+        }
+        for (let t = 0; t < mesh.index.length; t += 3) {
+          const [a, b, c] = [mesh.index[t], mesh.index[t + 1], mesh.index[t + 2]] as number[]
+          const at = (i: number, axis: number) => p[(i as number) * 3 + axis] as number
+          const u = [0, 1, 2].map((axis) => at(b as number, axis) - at(a as number, axis))
+          const w = [0, 1, 2].map((axis) => at(c as number, axis) - at(a as number, axis))
+          const cross = [
+            (u[1] as number) * (w[2] as number) - (u[2] as number) * (w[1] as number),
+            (u[2] as number) * (w[0] as number) - (u[0] as number) * (w[2] as number),
+            (u[0] as number) * (w[1] as number) - (u[1] as number) * (w[0] as number),
+          ]
+          const facing =
+            (cross[0] as number) * (n[(a as number) * 3] as number) +
+            (cross[1] as number) * (n[(a as number) * 3 + 1] as number) +
+            (cross[2] as number) * (n[(a as number) * 3 + 2] as number)
+          expect(facing).toBeGreaterThanOrEqual(0)
+        }
+      }
+      const group = buildHedgeGeometry(node, context)
+      const drawn = group.children.reduce(
+        (sum, child) => sum + ((child as Mesh).geometry.getIndex()?.count ?? 0) / 3,
+        0,
+      )
+      expect(group.userData.hedge.triangles).toBe(drawn)
+    }
+    // A ring hedge has a band on each side.
+    const ring = hedge({
+      path: [
+        [0, 0],
+        [6, 0],
+        [6, 6],
+        [0, 6],
+      ],
+      closed: true,
+      edging: 'gravel',
+    })
+    const ringPlain = buildHedge({ ...ring, edging: 'none' }, FLAT_GROUND).meshes.length
+    expect(buildHedge(ring, FLAT_GROUND).meshes.length - ringPlain).toBe(2)
+  })
+
+  test('on stilts with an edging, it says how many triangles it holds', () => {
+    const group = buildHedgeGeometry(
+      hedge({ stilts: true, edging: 'stone', clip: 0.3, trunkSpacing: 0.9 }),
+      context,
+    )
+    const drawn = group.children.reduce(
+      (sum, child) => sum + ((child as Mesh).geometry.getIndex()?.count ?? 0) / 3,
+      0,
+    )
+    expect(group.userData.hedge.triangles).toBe(drawn)
   })
 
   test('colour variation changes the colour plant by plant, and not the form', () => {
@@ -379,7 +556,7 @@ describe('the hedge definition', () => {
     expect(HedgeNode.parse({ id: 'hedge_x', ...hedgeDefinition.defaults() }).path).toHaveLength(2)
   })
 
-  test('its panel edits height, width, profile, clip, seed, species and colour variation, and offers Randomise', () => {
+  test('its panel edits height, width, profile, clip, seed, species, colour variation, stilts and edging, and offers Randomise', () => {
     expect(hedgeParametrics.groups.flatMap((g) => g.fields.map((f) => f.key))).toEqual([
       'height',
       'width',
@@ -392,6 +569,12 @@ describe('the hedge definition', () => {
       'leafSize',
       'leafColor',
       'colorVariation',
+      'stilts',
+      'trunkHeight',
+      'trunkSpacing',
+      'edging',
+      'edgingWidth',
+      'edgingOffset',
     ])
     expect(hedgeParametrics.actions?.map((action) => action.label)).toEqual(['Randomise'])
   })

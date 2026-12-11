@@ -3988,9 +3988,9 @@ msgstr "Цвет"
 # AI-Provider: anthropic
 # AI-Model: claude-opus-5-5
 # Review-Notes: Offline coding-assistant draft in architectural/editor context; no translation-provider call; fluent human review required.
-# English: "Color variation"
 # Source-Hash: cf32bcb700661334
 # Review: required
+# English: "Color variation"
 #: packages/nodes/src/i18n/definition-messages.ts
 #, fuzzy
 msgid "editor.inspector.field.colorVariation.1xxsf7x"
@@ -4273,6 +4273,28 @@ msgstr "Отступ от края"
 #, fuzzy
 msgid "editor.inspector.field.edging.azwyfj"
 msgstr "Бордюр"
+
+# AI-Provider: anthropic
+# AI-Model: claude-opus-5-5
+# Review-Notes: Offline coding-assistant draft in architectural/editor context; no translation-provider call; fluent human review required.
+# Source-Hash: 0293bfafd42064c6
+# Review: required
+# English: "Edging offset"
+#: packages/nodes/src/i18n/definition-messages.ts
+#, fuzzy
+msgid "editor.inspector.field.edgingOffset.gnz33m"
+msgstr "Отступ бордюра"
+
+# AI-Provider: anthropic
+# AI-Model: claude-opus-5-5
+# Review-Notes: Offline coding-assistant draft in architectural/editor context; no translation-provider call; fluent human review required.
+# Source-Hash: 14e62ca99aba2a84
+# Review: required
+# English: "Edging width"
+#: packages/nodes/src/i18n/definition-messages.ts
+#, fuzzy
+msgid "editor.inspector.field.edgingWidth.blwqvb"
+msgstr "Ширина бордюра"
 
 # Source-Hash: 8a3bc5111b9e97f4
 # Review: human
@@ -5482,6 +5504,17 @@ msgstr "Начальный столб"
 msgid "editor.inspector.field.stepCount.nzorrw"
 msgstr "Количество ступеней"
 
+# AI-Provider: anthropic
+# AI-Model: claude-opus-5-5
+# Review-Notes: Offline coding-assistant draft in architectural/editor context; no translation-provider call; fluent human review required.
+# Source-Hash: 7a2527d94c30f5f2
+# Review: required
+# English: "Stilts"
+#: packages/nodes/src/i18n/definition-messages.ts
+#, fuzzy
+msgid "editor.inspector.field.stilts.1nk2ya6"
+msgstr "На штамбах"
+
 # Source-Hash: cadbb9cadd6a5e6f
 # Review: human
 # English: "Strap spacing"
@@ -5638,6 +5671,28 @@ msgstr "Режим перехода"
 #: packages/nodes/src/i18n/definition-messages.ts
 msgid "editor.inspector.field.transitionWidth.rtgz3m"
 msgstr "Ширина перехода"
+
+# AI-Provider: anthropic
+# AI-Model: claude-opus-5-5
+# Review-Notes: Offline coding-assistant draft in architectural/editor context; no translation-provider call; fluent human review required.
+# Source-Hash: 3d1e893e9fa54075
+# Review: required
+# English: "Trunk height"
+#: packages/nodes/src/i18n/definition-messages.ts
+#, fuzzy
+msgid "editor.inspector.field.trunkHeight.gymj88"
+msgstr "Высота штамба"
+
+# AI-Provider: anthropic
+# AI-Model: claude-opus-5-5
+# Review-Notes: Offline coding-assistant draft in architectural/editor context; no translation-provider call; fluent human review required.
+# Source-Hash: a7a1667c440ce639
+# Review: required
+# English: "Trunk spacing"
+#: packages/nodes/src/i18n/definition-messages.ts
+#, fuzzy
+msgid "editor.inspector.field.trunkSpacing.i62olg"
+msgstr "Шаг штамбов"
 
 # Source-Hash: 812d27902509339f
 # Review: human
@@ -5861,6 +5916,17 @@ msgstr "Крыша слухового окна"
 #: packages/nodes/src/i18n/definition-messages.ts
 msgid "editor.inspector.group.drainage.7easy0"
 msgstr "Водоотвод"
+
+# AI-Provider: anthropic
+# AI-Model: claude-opus-5-5
+# Review-Notes: Offline coding-assistant draft in architectural/editor context; no translation-provider call; fluent human review required.
+# Source-Hash: 50d824d68d4d35f6
+# Review: required
+# English: "Edging"
+#: packages/nodes/src/i18n/definition-messages.ts
+#, fuzzy
+msgid "editor.inspector.group.edging.azwyfj"
+msgstr "Бордюр"
 
 # Source-Hash: 8a3bc5111b9e97f4
 # Review: human
@@ -6167,6 +6233,17 @@ msgstr "Плечо"
 msgid "editor.inspector.group.size.1a4x3zw"
 msgstr "Размер"
 
+# AI-Provider: anthropic
+# AI-Model: claude-opus-5-5
+# Review-Notes: Offline coding-assistant draft in architectural/editor context; no translation-provider call; fluent human review required.
+# Source-Hash: 7a2527d94c30f5f2
+# Review: required
+# English: "Stilts"
+#: packages/nodes/src/i18n/definition-messages.ts
+#, fuzzy
+msgid "editor.inspector.group.stilts.1nk2ya6"
+msgstr "На штамбах"
+
 # Source-Hash: 44c6466e6907a0b4
 # Review: required
 # AI-Provider: cursor-agent
@@ -6378,6 +6455,17 @@ msgstr "Короб"
 #: packages/nodes/src/i18n/definition-messages.ts
 msgid "editor.inspector.option.break.17spnvc"
 msgstr "Разрыв"
+
+# AI-Provider: anthropic
+# AI-Model: claude-opus-5-5
+# Review-Notes: Offline coding-assistant draft in architectural/editor context; no translation-provider call; fluent human review required.
+# Source-Hash: abff67400a76e5eb
+# Review: required
+# English: "Brick"
+#: packages/nodes/src/i18n/definition-messages.ts
+#, fuzzy
+msgid "editor.inspector.option.brick.1ptrcsa"
+msgstr "Кирпич"
 
 # Source-Hash: 0d5a25303d3d8058
 # Review: human
@@ -6736,6 +6824,17 @@ msgstr "Шар"
 #, fuzzy
 msgid "editor.inspector.option.granite.18t7615"
 msgstr "Гранит"
+
+# AI-Provider: anthropic
+# AI-Model: claude-opus-5-5
+# Review-Notes: Offline coding-assistant draft in architectural/editor context; no translation-provider call; fluent human review required.
+# Source-Hash: 6396e022b98f4262
+# Review: required
+# English: "Gravel"
+#: packages/nodes/src/i18n/definition-messages.ts
+#, fuzzy
+msgid "editor.inspector.option.gravel.1x2nuai"
+msgstr "Гравий"
 
 # Source-Hash: 398af4f45ba60c85
 # Review: human
@@ -22574,17 +22673,6 @@ msgstr "Бук пурпурный"
 # AI-Provider: anthropic
 # AI-Model: claude-opus-5-5
 # Review-Notes: Offline coding-assistant draft in architectural/editor context; no translation-provider call; fluent human review required.
-# Source-Hash: 9e9715d52410c86f
-# Review: required
-# English: "Custom"
-#: packages/nodes/src/hedge/species-control.tsx
-#, fuzzy
-msgid "node.hedge.species.custom"
-msgstr "Свой вариант"
-
-# AI-Provider: anthropic
-# AI-Model: claude-opus-5-5
-# Review-Notes: Offline coding-assistant draft in architectural/editor context; no translation-provider call; fluent human review required.
 # Source-Hash: 585aac0455083685
 # Review: required
 # English: "Hornbeam"
@@ -22625,6 +22713,17 @@ msgstr "Лавр"
 #, fuzzy
 msgid "node.hedge.species.leylandii"
 msgstr "Лейланди"
+
+# AI-Provider: anthropic
+# AI-Model: claude-opus-5-5
+# Review-Notes: Offline coding-assistant draft in architectural/editor context; no translation-provider call; fluent human review required.
+# English: "None"
+# Source-Hash: f2953d2931e36d0c
+# Review: required
+#: packages/nodes/src/hedge/species-control.tsx
+#, fuzzy
+msgid "node.hedge.species.none"
+msgstr "Нет"
 
 # AI-Provider: anthropic
 # AI-Model: claude-opus-5-5

@@ -1,11 +1,14 @@
 import { z } from 'zod'
-import { HEDGE_LIMITS, HEDGE_PROFILES, HEDGE_SPECIES } from '../schema/nodes/hedge-limits'
+import {
+  HEDGE_EDGINGS,
+  HEDGE_LIMITS,
+  HEDGE_PLANTS,
+  HEDGE_PROFILES,
+} from '../schema/nodes/hedge-limits'
 import { measurement } from './measurement'
 import { NodeId } from './node-id'
 
 const point = z.array(measurement('length', 'm')).length(2)
-
-type HedgeSpeciesName = keyof typeof HEDGE_SPECIES
 
 /** A hedge longer than this is refused: plant it as several. */
 export const HEDGE_MAX_LENGTH_M = 400
@@ -79,10 +82,10 @@ export const addHedgeTool = {
         'The clipped section: box (flat top, upright sides; default), tapered (narrower at the top), rounded (domed top on upright sides) or arched (one arch from foot to crown). Left to grow, every profile loosens toward an arch.',
       ),
     species: z
-      .enum(Object.keys(HEDGE_SPECIES) as [HedgeSpeciesName, ...HedgeSpeciesName[]])
+      .enum(HEDGE_PLANTS)
       .optional()
       .describe(
-        "The plant it is grown from: sets leafSize, leafColor and profile to that plant's (boxwood, yew, privet, laurel, beech, copperBeech, hornbeam or leylandii). Any of those three you also give wins. Not stored.",
+        'The plant it is grown from, stored: it shapes and arranges the leaves (needles in two ranks for yew, small paired leaves for boxwood, level shingled sprays for beech and hornbeam, long glossy leaves for laurel, feathery fronds for leylandii). A plant also sets leafSize, leafColor, profile, height and width to its usual ones; any of those you also give wins. none is plain foliage and changes nothing else.',
       ),
     leafSize: measurement('length', 'm', {
       min: HEDGE_LIMITS.minLeafSize,
@@ -103,6 +106,39 @@ export const addHedgeTool = {
       .describe(
         '0 one even colour (default) to 1 each plant along the line a clearly lighter, darker, yellower or bluer green, as a hedge of many plants grows.',
       ),
+    stilts: z
+      .boolean()
+      .optional()
+      .describe(
+        'Raise the leafy part on bare trunks, as a pleached or stilt hedge: height is then the leafy part alone. Default false.',
+      ),
+    trunkHeight: measurement('length', 'm', {
+      min: HEDGE_LIMITS.minTrunkHeight,
+      max: HEDGE_LIMITS.maxTrunkHeight,
+    })
+      .optional()
+      .describe('On stilts, the clear trunk from the ground to the leafy part (default 1.8 m).'),
+    trunkSpacing: measurement('length', 'm', {
+      min: HEDGE_LIMITS.minTrunkSpacing,
+      max: HEDGE_LIMITS.maxTrunkSpacing,
+    })
+      .optional()
+      .describe('On stilts, about how far apart the trunks stand (default 1.5 m).'),
+    edging: z
+      .enum(HEDGE_EDGINGS)
+      .optional()
+      .describe(
+        'What lines the foot of the hedge: none (default), stone or brick blocks, or a strip of gravel or mulch, round both sides and the ends.',
+      ),
+    edgingWidth: measurement('length', 'm', {
+      min: HEDGE_LIMITS.minEdgingWidth,
+      max: HEDGE_LIMITS.maxEdgingWidth,
+    })
+      .optional()
+      .describe('Width of the edging band (default 0.25 m).'),
+    edgingOffset: measurement('length', 'm', { min: 0, max: HEDGE_LIMITS.maxEdgingOffset })
+      .optional()
+      .describe('Bare ground left between the hedge and its edging (default 0.1 m).'),
     gaps: z
       .array(
         z.strictObject({

@@ -284,14 +284,20 @@ export {
   isDefaultGutterNode,
 } from './nodes/gutter'
 export {
+  HEDGE_EDGINGS,
+  HEDGE_FOLIAGE,
   HEDGE_LIMITS,
+  HEDGE_PLANTS,
   HEDGE_PROFILES,
   HEDGE_SPECIES,
+  HedgeEdging,
+  type HedgeFoliage,
   HedgeGap,
   HedgeNode,
+  type HedgePlant,
+  HedgePlantName,
   HedgeProfile,
   type HedgeSpecies,
-  hedgeSpeciesOf,
 } from './nodes/hedge'
 export { HvacEquipmentNode } from './nodes/hvac-equipment'
 export {

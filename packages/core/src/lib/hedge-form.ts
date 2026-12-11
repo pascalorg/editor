@@ -38,7 +38,21 @@ import type { HedgeFootRun } from './hedge-ground'
  */
 export type HedgeFormInput = Pick<
   HedgeNode,
-  'height' | 'width' | 'clip' | 'profile' | 'leafSize' | 'leafColor' | 'colorVariation' | 'seed'
+  | 'height'
+  | 'width'
+  | 'clip'
+  | 'profile'
+  | 'species'
+  | 'leafSize'
+  | 'leafColor'
+  | 'colorVariation'
+  | 'stilts'
+  | 'trunkHeight'
+  | 'trunkSpacing'
+  | 'edging'
+  | 'edgingWidth'
+  | 'edgingOffset'
+  | 'seed'
 > & {
   runs: readonly HedgeFootRun[]
   /** The length over which a run's end is rounded (`HedgeLine.endRadius`). */
@@ -52,6 +66,8 @@ export type HedgeMesh = {
   index: Uint16Array | Uint32Array
   /** The first `bodyIndexCount` indices draw the body; the rest draw the leaves. */
   bodyIndexCount: number
+  /** How rough its leaves are to light, when its plant's are not the shared foliage's. */
+  roughness?: number
 }
 
 export type HedgeEstimate = {

@@ -190,15 +190,25 @@ function fields(input: Input, line: { points: Point[]; closed: boolean } | null)
       ? { closed: line?.closed || (input.closed ?? false) }
       : {}),
     ...(input.name === undefined ? {} : { name: input.name }),
+    ...(input.species === undefined
+      ? {}
+      : input.species === 'none'
+        ? { species: input.species }
+        : { ...HEDGE_SPECIES[input.species], species: input.species }),
     ...(input.curve === undefined ? {} : { curve: input.curve }),
     ...(input.height === undefined ? {} : { height: input.height }),
     ...(input.width === undefined ? {} : { width: input.width }),
     ...(input.clip === undefined ? {} : { clip: input.clip }),
-    ...(input.species === undefined ? {} : HEDGE_SPECIES[input.species]),
     ...(input.profile === undefined ? {} : { profile: input.profile }),
     ...(input.leafSize === undefined ? {} : { leafSize: input.leafSize }),
     ...(input.leafColor === undefined ? {} : { leafColor: input.leafColor }),
     ...(input.colorVariation === undefined ? {} : { colorVariation: input.colorVariation }),
+    ...(input.stilts === undefined ? {} : { stilts: input.stilts }),
+    ...(input.trunkHeight === undefined ? {} : { trunkHeight: input.trunkHeight }),
+    ...(input.trunkSpacing === undefined ? {} : { trunkSpacing: input.trunkSpacing }),
+    ...(input.edging === undefined ? {} : { edging: input.edging }),
+    ...(input.edgingWidth === undefined ? {} : { edgingWidth: input.edgingWidth }),
+    ...(input.edgingOffset === undefined ? {} : { edgingOffset: input.edgingOffset }),
     ...(input.seed === undefined ? {} : { seed: input.seed }),
   }
 }

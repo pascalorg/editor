@@ -5356,9 +5356,9 @@ msgstr "Colore"
 # AI-Provider: anthropic
 # AI-Model: claude-opus-5-5
 # Review-Notes: Offline coding-assistant draft in architectural/editor context; no translation-provider call; fluent human review required.
-# English: "Color variation"
 # Source-Hash: cf32bcb700661334
 # Review: required
+# English: "Color variation"
 #: packages/nodes/src/i18n/definition-messages.ts
 #, fuzzy
 msgid "editor.inspector.field.colorVariation.1xxsf7x"
@@ -5743,6 +5743,28 @@ msgstr "Rientro bordo"
 #, fuzzy
 msgid "editor.inspector.field.edging.azwyfj"
 msgstr "Bordura"
+
+# AI-Provider: anthropic
+# AI-Model: claude-opus-5-5
+# Review-Notes: Offline coding-assistant draft in architectural/editor context; no translation-provider call; fluent human review required.
+# Source-Hash: 0293bfafd42064c6
+# Review: required
+# English: "Edging offset"
+#: packages/nodes/src/i18n/definition-messages.ts
+#, fuzzy
+msgid "editor.inspector.field.edgingOffset.gnz33m"
+msgstr "Distanza della bordura"
+
+# AI-Provider: anthropic
+# AI-Model: claude-opus-5-5
+# Review-Notes: Offline coding-assistant draft in architectural/editor context; no translation-provider call; fluent human review required.
+# Source-Hash: 14e62ca99aba2a84
+# Review: required
+# English: "Edging width"
+#: packages/nodes/src/i18n/definition-messages.ts
+#, fuzzy
+msgid "editor.inspector.field.edgingWidth.blwqvb"
+msgstr "Larghezza della bordura"
 
 # Source-Hash: 8a3bc5111b9e97f4
 # Review: required
@@ -7414,6 +7436,17 @@ msgstr "Palo iniziale"
 msgid "editor.inspector.field.stepCount.nzorrw"
 msgstr "Numero gradini"
 
+# AI-Provider: anthropic
+# AI-Model: claude-opus-5-5
+# Review-Notes: Offline coding-assistant draft in architectural/editor context; no translation-provider call; fluent human review required.
+# Source-Hash: 7a2527d94c30f5f2
+# Review: required
+# English: "Stilts"
+#: packages/nodes/src/i18n/definition-messages.ts
+#, fuzzy
+msgid "editor.inspector.field.stilts.1nk2ya6"
+msgstr "Su fusti"
+
 # Source-Hash: cadbb9cadd6a5e6f
 # Review: required
 # AI-Provider: claude-code
@@ -7633,6 +7666,28 @@ msgstr "Modalità transizione"
 #, fuzzy
 msgid "editor.inspector.field.transitionWidth.rtgz3m"
 msgstr "Larghezza transizione"
+
+# AI-Provider: anthropic
+# AI-Model: claude-opus-5-5
+# Review-Notes: Offline coding-assistant draft in architectural/editor context; no translation-provider call; fluent human review required.
+# Source-Hash: 3d1e893e9fa54075
+# Review: required
+# English: "Trunk height"
+#: packages/nodes/src/i18n/definition-messages.ts
+#, fuzzy
+msgid "editor.inspector.field.trunkHeight.gymj88"
+msgstr "Altezza del fusto"
+
+# AI-Provider: anthropic
+# AI-Model: claude-opus-5-5
+# Review-Notes: Offline coding-assistant draft in architectural/editor context; no translation-provider call; fluent human review required.
+# Source-Hash: a7a1667c440ce639
+# Review: required
+# English: "Trunk spacing"
+#: packages/nodes/src/i18n/definition-messages.ts
+#, fuzzy
+msgid "editor.inspector.field.trunkSpacing.i62olg"
+msgstr "Distanza tra i fusti"
 
 # Source-Hash: 812d27902509339f
 # Review: required
@@ -7943,6 +7998,17 @@ msgstr "Tetto dell'abbaino"
 #, fuzzy
 msgid "editor.inspector.group.drainage.7easy0"
 msgstr "Drenaggio"
+
+# AI-Provider: anthropic
+# AI-Model: claude-opus-5-5
+# Review-Notes: Offline coding-assistant draft in architectural/editor context; no translation-provider call; fluent human review required.
+# Source-Hash: 50d824d68d4d35f6
+# Review: required
+# English: "Edging"
+#: packages/nodes/src/i18n/definition-messages.ts
+#, fuzzy
+msgid "editor.inspector.group.edging.azwyfj"
+msgstr "Bordura"
 
 # Source-Hash: 8a3bc5111b9e97f4
 # Review: required
@@ -8348,6 +8414,17 @@ msgstr "Spalla"
 msgid "editor.inspector.group.size.1a4x3zw"
 msgstr "Dimensione"
 
+# AI-Provider: anthropic
+# AI-Model: claude-opus-5-5
+# Review-Notes: Offline coding-assistant draft in architectural/editor context; no translation-provider call; fluent human review required.
+# Source-Hash: 7a2527d94c30f5f2
+# Review: required
+# English: "Stilts"
+#: packages/nodes/src/i18n/definition-messages.ts
+#, fuzzy
+msgid "editor.inspector.group.stilts.1nk2ya6"
+msgstr "Su fusti"
+
 # Source-Hash: 44c6466e6907a0b4
 # Review: required
 # AI-Provider: claude-code
@@ -8637,6 +8714,17 @@ msgstr "Scatola"
 #, fuzzy
 msgid "editor.inspector.option.break.17spnvc"
 msgstr "Interruzione"
+
+# AI-Provider: anthropic
+# AI-Model: claude-opus-5-5
+# Review-Notes: Offline coding-assistant draft in architectural/editor context; no translation-provider call; fluent human review required.
+# Source-Hash: abff67400a76e5eb
+# Review: required
+# English: "Brick"
+#: packages/nodes/src/i18n/definition-messages.ts
+#, fuzzy
+msgid "editor.inspector.option.brick.1ptrcsa"
+msgstr "Mattone"
 
 # Source-Hash: 0d5a25303d3d8058
 # Review: required
@@ -9127,6 +9215,17 @@ msgstr "Globo"
 #, fuzzy
 msgid "editor.inspector.option.granite.18t7615"
 msgstr "Granito"
+
+# AI-Provider: anthropic
+# AI-Model: claude-opus-5-5
+# Review-Notes: Offline coding-assistant draft in architectural/editor context; no translation-provider call; fluent human review required.
+# Source-Hash: 6396e022b98f4262
+# Review: required
+# English: "Gravel"
+#: packages/nodes/src/i18n/definition-messages.ts
+#, fuzzy
+msgid "editor.inspector.option.gravel.1x2nuai"
+msgstr "Ghiaia"
 
 # Source-Hash: 398af4f45ba60c85
 # Review: required
@@ -30512,17 +30611,6 @@ msgstr "Faggio rosso"
 # AI-Provider: anthropic
 # AI-Model: claude-opus-5-5
 # Review-Notes: Offline coding-assistant draft in architectural/editor context; no translation-provider call; fluent human review required.
-# Source-Hash: 9e9715d52410c86f
-# Review: required
-# English: "Custom"
-#: packages/nodes/src/hedge/species-control.tsx
-#, fuzzy
-msgid "node.hedge.species.custom"
-msgstr "Personalizzato"
-
-# AI-Provider: anthropic
-# AI-Model: claude-opus-5-5
-# Review-Notes: Offline coding-assistant draft in architectural/editor context; no translation-provider call; fluent human review required.
 # Source-Hash: 585aac0455083685
 # Review: required
 # English: "Hornbeam"
@@ -30563,6 +30651,17 @@ msgstr "Lauro"
 #, fuzzy
 msgid "node.hedge.species.leylandii"
 msgstr "Leylandii"
+
+# AI-Provider: anthropic
+# AI-Model: claude-opus-5-5
+# Review-Notes: Offline coding-assistant draft in architectural/editor context; no translation-provider call; fluent human review required.
+# English: "None"
+# Source-Hash: f2953d2931e36d0c
+# Review: required
+#: packages/nodes/src/hedge/species-control.tsx
+#, fuzzy
+msgid "node.hedge.species.none"
+msgstr "Nessuna"
 
 # AI-Provider: anthropic
 # AI-Model: claude-opus-5-5

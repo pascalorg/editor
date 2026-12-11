@@ -3,9 +3,11 @@ import {
   AnyNode,
   type GroundRead,
   groundReadOf,
+  HEDGE_FOLIAGE,
   HEDGE_LIMITS,
   HEDGE_MAX_STATIONS,
   HEDGE_MAX_TRIANGLES,
+  HEDGE_PLANTS,
   HEDGE_SPECIES,
   HedgeNode,
   hedgeBands,
@@ -13,7 +15,6 @@ import {
   hedgeLateral,
   hedgeLine,
   hedgeNormal,
-  hedgeSpeciesOf,
   planHedge,
   standHedgeLine,
 } from '../index'
@@ -42,6 +43,9 @@ describe('the stored hedge', () => {
         'closed',
         'colorVariation',
         'curve',
+        'edging',
+        'edgingOffset',
+        'edgingWidth',
         'gaps',
         'gen',
         'height',
@@ -55,6 +59,10 @@ describe('the stored hedge', () => {
         'path',
         'profile',
         'seed',
+        'species',
+        'stilts',
+        'trunkHeight',
+        'trunkSpacing',
         'type',
         'visible',
         'width',
@@ -68,25 +76,29 @@ describe('the stored hedge', () => {
       visible: _v,
       ...own
     } = node
-    expect(JSON.stringify(own).length).toBeLessThan(260)
+    expect(JSON.stringify(own).length).toBeLessThan(370)
   })
 
-  test('a species is a valid hedge’s foliage and section; a new hedge is none of them, as before', () => {
+  test("a new hedge is grown from no plant, and each plant's usual values make a valid hedge", () => {
     const fresh = HedgeNode.parse({ path: wavy })
     expect(fresh).toMatchObject({
+      species: 'none',
       profile: 'box',
       leafSize: 0.09,
       leafColor: '#4c8a32',
       colorVariation: 0,
+      stilts: false,
+      edging: 'none',
     })
-    expect(hedgeSpeciesOf(fresh)).toBeNull()
-    for (const [name, species] of Object.entries(HEDGE_SPECIES)) {
-      const grown = HedgeNode.parse({ path: wavy, ...species })
-      expect(hedgeSpeciesOf(grown)).toBe(name as keyof typeof HEDGE_SPECIES)
-      expect(hedgeSpeciesOf({ ...grown, leafColor: grown.leafColor.toUpperCase() })).toBe(
-        name as keyof typeof HEDGE_SPECIES,
-      )
-    }
+    expect(Object.keys(HEDGE_FOLIAGE).sort()).toEqual([...HEDGE_PLANTS].sort())
+    expect(Object.keys(HEDGE_SPECIES).sort()).toEqual(
+      HEDGE_PLANTS.filter((p) => p !== 'none').sort(),
+    )
+    for (const [name, usual] of Object.entries(HEDGE_SPECIES))
+      expect(HedgeNode.parse({ path: wavy, ...usual, species: name })).toMatchObject({
+        ...usual,
+        species: name,
+      })
   })
 
   test('a hedge saved before a field existed loads with the first generator', () => {
