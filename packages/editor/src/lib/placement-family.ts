@@ -41,6 +41,7 @@ import {
 import { composeFrames, frame, transformPoint } from '@pascal-app/core/procedural-items'
 import { steppedRotation } from '../components/tools/item/placement-math'
 import useInteractionScope from '../store/use-interaction-scope'
+import { familyGroundPoint } from './family-surface-point'
 import { commitFreshPlacementSubtree } from './fresh-planar-placement'
 import {
   buildIntentPlanCommitPatch,
@@ -72,15 +73,13 @@ export type PlacementInput = {
   unsupported?: boolean
 }
 export type PlacementProposal = {
-  /** Parent-local cursor point for a refused placement, before its preview elevation. */
+  /** Parent-local landing point when the rendered support differs from the node origin. */
   placementPoint?: [number, number, number]
   node: AnyNode
   valid: boolean
   reason?: string
   guides?: AlignmentGuide[]
   bindingSnap?: PlanBindingSnapResult | null
-  /** Transient placement-time surface contact (e.g. a floor item snapped against a wall face) without storing a binding. */
-  contactSurface?: { target: string; feature: string; u: number; v: number }
 }
 const quantize = (value: number, step: number) =>
   step > 0 ? Math.round(value / step) * step : value
@@ -139,7 +138,14 @@ function refusedAtCursor(
   reason: string,
   elevation = 0,
 ): PlacementProposal {
-  if (!('position' in node) || !Array.isArray(node.position)) return { node, valid: false, reason }
+  if (!('position' in node) || !Array.isArray(node.position)) {
+    if (!input.host) return { node, valid: false, reason }
+    const placement = nodeRegistry.get(node.type)?.placement
+    if (placement?.family !== 'place-on-surface' || !placement.position)
+      return { node, valid: false, reason }
+    // Outline-authored kinds need a cursor-local shape for the transient refused pose.
+    node = { ...node, ...placement.position(node, [0, 0, 0]) } as AnyNode
+  }
   const poses = worldPoses(nodes, { explicitParents: true })
   const from = input.host ? poses.pose(input.host.id) : null
   const to = input.parentId ? poses.pose(input.parentId) : null
@@ -330,7 +336,7 @@ export function placeOnSurface(
     delete next.partOf
   }
   const turn = input.turn ?? 0
-  let contactSurface: PlacementProposal['contactSurface']
+  let placementPoint: PlacementProposal['placementPoint']
   if (
     wallSnap &&
     input.host &&
@@ -387,7 +393,6 @@ export function placeOnSurface(
       !surfaceFeatures(parentNode).length
     )
       Object.assign(next, resolveSupportSlabPatch(next, nodes))
-    contactSurface = { target: input.host.id, feature, u, v: 0 }
   } else if (
     input.host &&
     feature &&
@@ -550,7 +555,10 @@ export function placeOnSurface(
         })
     }
     turnRotation(next, turn)
-    if (definition.options.parent === 'site' && definition.position) next.position[1] = 0
+    if (definition.options.parent === 'site') {
+      placementPoint = familyGroundPoint(parentId ? nodes[parentId] : undefined, next.position)
+      next.position[1] = 0
+    }
     if (definition.position) {
       Object.assign(next, definition.position(node, next.position))
       if (!('position' in node)) delete (next as Partial<typeof next>).position
@@ -805,7 +813,7 @@ export function placeOnSurface(
     if (!('surfaceBinding' in mated) || !mated.surfaceBinding) delete next.surfaceBinding
     Object.assign(next, mated)
   }
-  return { node: next, valid: true, guides, bindingSnap, contactSurface }
+  return { node: next, valid: true, guides, bindingSnap, placementPoint }
 }
 
 export function placeHostedOpening(
@@ -1040,7 +1048,7 @@ export function createPlacementFamilyGesture(args: {
           }),
         } as AnyNode
       const reason =
-        !input.alt || args.definition.create
+        proposal.valid && (!input.alt || args.definition.create)
           ? args.definition.validate?.(proposal.node, nodes)
           : null
       if (reason) proposal = { ...proposal, valid: false, reason }

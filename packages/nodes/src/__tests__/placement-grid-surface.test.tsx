@@ -312,7 +312,7 @@ test('fence-gate on a fence orients the placement grid vertically on the fence p
 
 for (const mode of ['place', 'move-from-floor', 'move-from-wall'] as const)
   for (const order of ['mesh-first', 'canvas-first'] as const)
-    test(`floor catalog item (${mode}, ${order}) swept along a wall snaps back-against-wall on the floor with vertical grid and zero floor/wall alternation`, async () => {
+    test(`floor catalog item (${mode}, ${order}) swept along a wall snaps back-against-wall on the floor with horizontal grid and zero floor/wall alternation`, async () => {
       const existingOnFloor = ItemNode.parse({
         parentId: level.id,
         position: [5, 0, 4],
@@ -399,12 +399,12 @@ for (const mode of ['place', 'move-from-floor', 'move-from-wall'] as const)
           expect(outDist).toBeCloseTo(floorCabinetAsset.dimensions[2] / 2, 5)
           // Faces outward along wallNormal.
           expect(draft.rotation[1]).toBeCloseTo(Math.atan2(wallNormal.x, wallNormal.z), 4)
-          // Grid is vertical on the wall plane while snapped against the wall.
+          // Wall contact keeps the construction grid on the floor.
           const surface = getPlacementSurface()
           expect(surface).not.toBeNull()
-          expect(usesOrientedPlacementPlane(surface!.normal)).toBe(true)
-          expect(Math.abs(surface!.normal.y)).toBeLessThan(1e-4)
-          expect(Math.abs(surface!.normal.dot(wallNormal))).toBeCloseTo(1, 4)
+          expect(usesOrientedPlacementPlane(surface!.normal)).toBe(false)
+          expect(surface!.normal.y).toBeCloseTo(1, 4)
+          expect(surface!.point.y).toBeCloseTo(0, 4)
         }
 
         // Zero floor/wall alternation across the entire sweep.
@@ -525,8 +525,8 @@ test('2D: moving a floor item along a wall through SurfacePlacementFamilyTool re
     expect(alongExplicit.position[2]).toBeCloseTo(0.35, 4)
     const explicitSurface = getPlacementSurface()
     expect(explicitSurface).not.toBeNull()
-    expect(usesOrientedPlacementPlane(explicitSurface!.normal)).toBe(true)
-    expect(Math.abs(explicitSurface!.normal.z)).toBeCloseTo(1, 4)
+    expect(usesOrientedPlacementPlane(explicitSurface!.normal)).toBe(false)
+    expect(explicitSurface!.normal.y).toBeCloseTo(1, 4)
 
     // 2. Plan move along the wall without surfaceHit (as 2D SVG drag emits) also keeps wall contact.
     await act(async () => {
@@ -543,7 +543,7 @@ test('2D: moving a floor item along a wall through SurfacePlacementFamilyTool re
     expect(alongBand.surfaceBinding).toBeUndefined()
     expect(alongBand.position[0]).toBeCloseTo(4, 4)
     expect(alongBand.position[2]).toBeCloseTo(0.35, 4)
-    expect(usesOrientedPlacementPlane(getPlacementSurface()!.normal)).toBe(true)
+    expect(usesOrientedPlacementPlane(getPlacementSurface()!.normal)).toBe(false)
 
     // 3. Moving away from the wall releases wall contact onto the floor/slab with horizontal grid.
     await act(async () => {
@@ -618,7 +618,6 @@ test('deleting the wall leaves a wall-snapped floor cabinet pose unchanged on an
   expect(placed.surfaceBinding).toBeUndefined()
   expect(placed.wallId).toBeUndefined()
   expect(placed.position[1]).toBeCloseTo(0, 5)
-  expect(proposal.contactSurface?.target).toBe(xWall.id)
 
   const doc = new SceneDocument()
   doc.transact({ kind: 'test-create' }, (tx) => {
@@ -1386,7 +1385,7 @@ test('flat roof grid aligns with translated and yawed roof chart tangents and an
   }
 })
 
-test('real Grid mesh orients vertically on a wall plane for door, window, and wall-snapped floor item, and horizontally on floor', async () => {
+test('real Grid mesh orients vertically on a wall plane for door and window, and horizontally for a wall-snapped floor item', async () => {
   function GridScene() {
     const armed = useEditor((s) => s.mode === 'build' && !!s.tool)
     return (
@@ -1423,8 +1422,11 @@ test('real Grid mesh orients vertically on a wall plane for door, window, and wa
     )[0]?.instance as Object3D | undefined
     expect(gridMesh).toBeDefined()
     const gridNormalOnWall = new Vector3(0, 0, 1).applyQuaternion(gridMesh!.quaternion).normalize()
-    expect(Math.abs(gridNormalOnWall.y)).toBeLessThan(1e-4)
-    expect(Math.abs(gridNormalOnWall.dot(wallNormal))).toBeCloseTo(1, 4)
+    if (kind === 'item') expect(gridNormalOnWall.y).toBeCloseTo(1, 4)
+    else {
+      expect(Math.abs(gridNormalOnWall.y)).toBeLessThan(1e-4)
+      expect(Math.abs(gridNormalOnWall.dot(wallNormal))).toBeCloseTo(1, 4)
+    }
 
     // Move onto floor -> Grid mesh lays horizontal (normal → +Y).
     const onFloor = new Vector3(5, 0, 4)
@@ -1724,3 +1726,52 @@ for (const attachTo of ['wall-side', undefined] as const)
       await renderer.unmount()
     }
   })
+
+for (const kind of ['door', 'window', 'fence-gate'] as const)
+  for (const face of ['a', 'b'] as const)
+    test(`floor item over hosted ${kind} face ${face} lands flush against the wall on the slab`, async () => {
+      const opening = nodeRegistry.get(kind)!.schema.parse({
+        ...nodeRegistry.get(kind)!.defaults(),
+        parentId: wall.id,
+        position: [3, 1, 0],
+      }) as AnyNode
+      seed([opening], 'item')
+      useEditor.setState({ selectedItem: floorCabinetAsset as never })
+      const renderer = await mount(<PlacementFamilyTool />)
+      const { point, normal } = wallFacePoint(wall, 3, 1.5, face)
+      const event = {
+        node: opening,
+        position: point.toArray(),
+        localPosition: [0, 0, 0],
+        normal: face === 'a' ? [0, 0, 1] : [0, 0, -1],
+        nativeEvent: {},
+        stopPropagation() {},
+      } as never
+      await act(async () =>
+        emitter.emit('node:move', { ...(event as object), node: wall } as never),
+      )
+      const wallValidity = usePlacementPreview.getState().valid
+      const wallReason = usePlacementPreview.getState().reason
+      await act(async () => emitter.emit('node:move', event))
+      const draft = usePlacementPreview.getState().node as ItemNode
+      expect(draft).not.toBeNull()
+      expect(usePlacementPreview.getState().valid).toBe(wallValidity)
+      expect(usePlacementPreview.getState().reason).toBe(wallReason)
+      expect(draft.parentId).toBe(level.id)
+      expect(draft.surfaceBinding).toBeUndefined()
+      expect(draft.position[1]).toBeCloseTo(0, 5)
+      expect(new Vector3(...draft.position).sub(point).dot(normal)).toBeCloseTo(0.25, 5)
+      expect(draft.rotation[1]).toBeCloseTo(Math.atan2(normal.x, normal.z), 5)
+      expect(getPlacementSurface()!.normal.y).toBeCloseTo(1, 5)
+      await act(async () =>
+        emitter.emit('node:click', {
+          ...(event as object),
+          nativeEvent: { altKey: true },
+        } as never),
+      )
+      const placed = Object.values(useScene.getState().nodes).find(
+        (n) => n.type === 'item',
+      ) as ItemNode
+      expect(placed.position).toEqual(draft.position)
+      await renderer.unmount()
+    })

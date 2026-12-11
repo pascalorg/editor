@@ -48,6 +48,7 @@ import { type Group, Matrix3, Matrix4, type Object3D, Quaternion, Ray, Vector3 }
 import { markToolCancelConsumed } from '../../../hooks/use-keyboard'
 import { clearPlacementSurface } from '../../../lib/active-placement-surface'
 import { cameraFacingYaw } from '../../../lib/camera-facing'
+import { familySurfacePoint } from '../../../lib/family-surface-point'
 import { isFreeRotatable, playRotationKeySFX } from '../../../lib/node-rotation'
 import {
   createPlacementFamilyGesture,
@@ -206,6 +207,15 @@ export function SurfacePlacementFamilyTool({ source }: { source?: AnyNode } = {}
     const roofPlacement =
       roofOpening ||
       (family.family === 'place-on-surface' && family.options.surfaces.includes('roof'))
+    let surfaceParentId: string | null = null
+    if (family.family === 'place-on-surface' && family.options.parent === 'site') {
+      surfaceParentId = levelId
+      while (
+        surfaceParentId &&
+        useScene.document.get(surfaceParentId)?.type !== family.options.parent
+      )
+        surfaceParentId = useScene.document.get(surfaceParentId)?.parentId ?? null
+    }
     let releaseWallEvents = () => {}
     if (moving) {
       const scope = useInteractionScope.getState()
@@ -320,13 +330,12 @@ export function SurfacePlacementFamilyTool({ source }: { source?: AnyNode } = {}
             ),
           }
         // A refused ghost sits at the cursor; its reason is drawn beside it in plan and 3D.
-        const landing =
-          !next.valid && next.placementPoint
-            ? transformPoint(
-                next.node.parentId ? (poses.pose(next.node.parentId) ?? identity) : identity,
-                next.placementPoint,
-              )
-            : undefined
+        const landing = next.placementPoint
+          ? transformPoint(
+              next.node.parentId ? (poses.pose(next.node.parentId) ?? identity) : identity,
+              next.placementPoint,
+            )
+          : undefined
         if (!next.valid && pose) reasonAt = pointIn(landing ?? pose.position, poses.pose(levelId!))
         const buildingId = useViewer.getState().selection.buildingId
         const building = buildingId ? (poses.pose(buildingId) ?? identity) : identity
@@ -344,7 +353,7 @@ export function SurfacePlacementFamilyTool({ source }: { source?: AnyNode } = {}
           rotationY: Math.atan2(-at.axes[0][2], at.axes[0][0]),
         }
         applyGhostPose(ghostPose.current, ghostGroup.current, ghostProjection.current)
-        syncPlacementGridSurface(next.node, nodes, poses, next.contactSurface, landing)
+        syncPlacementGridSurface(next.node, nodes, poses, landing)
         const rigid = !!moving && next.valid && placementUsesRigidPreview(next.node, moving, family)
         const shape = previewShape(next.node)
         if (shown?.shape !== shape || shown.valid !== next.valid || shown.rigid !== rigid) {
@@ -469,6 +478,7 @@ export function SurfacePlacementFamilyTool({ source }: { source?: AnyNode } = {}
       }
     }
     const hostEvents = new WeakSet<object>()
+    const gridClickEvents = new WeakSet<object>()
     const refusedHosts = new WeakMap<object, Set<string>>()
     const grid = (event: GridEvent, fromPlan = false) => {
       handledRelease = false
@@ -489,7 +499,14 @@ export function SurfacePlacementFamilyTool({ source }: { source?: AnyNode } = {}
     const applyGrid = (event: GridEvent, fromPlan = false) => {
       const nodes = useScene.getState().nodes
       const poses = worldPoses(nodes, { explicitParents: true })
-      const point = cursorPoint(event.position, poses)
+      const point = cursorPoint(
+        familySurfacePoint(
+          event,
+          surfaceParentId && !event.surfaceHit ? nodes[surfaceParentId] : undefined,
+          nodes,
+        ),
+        poses,
+      )
       const native = event.nativeEvent?.nativeEvent ?? event.nativeEvent
       if (navigates(native)) return
       const target = native?.target
@@ -525,7 +542,8 @@ export function SurfacePlacementFamilyTool({ source }: { source?: AnyNode } = {}
       // the same path now, so a later grid/ancestor hit cannot replace this proposal.
       const hitHost =
         mounted ??
-        (!plan && (family.family === 'hosted-opening' || (host && event.surfaceNormal))
+        (!plan &&
+        (family.family === 'hosted-opening' || (host && (event.surfaceNormal || surfaceParentId)))
           ? host
           : undefined)
       if (hitHost) {
@@ -566,6 +584,10 @@ export function SurfacePlacementFamilyTool({ source }: { source?: AnyNode } = {}
         // A surface face refused by `claim` (e.g. a wall top edge or ceiling for a floor item)
         // must not fall through and bind to that same host without a normal check.
         host = undefined
+      }
+      if (surfaceParentId && !host) {
+        update(input)
+        return
       }
       const wallSnapBand = (wallHost: AnyNode) => {
         const halfWall =
@@ -790,6 +812,22 @@ export function SurfacePlacementFamilyTool({ source }: { source?: AnyNode } = {}
       const refused = eventIdentity ? refusedHosts.get(eventIdentity) : undefined
       if (refused?.has(event.node.id)) return false
       if (claim(event, faceNormal)) return true
+      if (surfaceParentId) {
+        const native = event.nativeEvent?.nativeEvent ?? event.nativeEvent
+        if (navigates(native)) return false
+        const poses = worldPoses(useScene.getState().nodes, { explicitParents: true })
+        if (native) hostEvents.add(native)
+        event.stopPropagation()
+        update({
+          host: event.node,
+          point: pointIn(event.position, poses.pose(event.node.id)),
+          parentId: levelId,
+          gridStep: 0,
+          view: '3d',
+          unsupported: true,
+        })
+        return true
+      }
       if (eventIdentity) {
         const ancestors = refused ?? new Set<string>()
         for (let at = event.node.parentId; at; at = useScene.document.get(at)?.parentId ?? null)
@@ -801,8 +839,29 @@ export function SurfacePlacementFamilyTool({ source }: { source?: AnyNode } = {}
     const claim = (event: NodeEvent, faceNormal?: number[]): boolean => {
       const nodes = useScene.getState().nodes
       const poses = worldPoses(nodes, { explicitParents: true })
+      if (surfaceParentId === event.node.id) {
+        const native = event.nativeEvent?.nativeEvent ?? event.nativeEvent
+        if (navigates(native)) return false
+        if (native) hostEvents.add(native)
+        update({
+          point: pointIn(event.position, poses.pose(levelId)),
+          parentId: levelId,
+          gridStep: isGridSnapActive() ? useEditor.getState().gridSnapStep : 0,
+          alt: native?.altKey,
+          view: '3d',
+        })
+        event.stopPropagation()
+        return true
+      }
+      const openingParent = event.node.parentId ? nodes[event.node.parentId] : undefined
+      const hitNode =
+        isFloorStandingSurfacePlacement(node, family, nodes) &&
+        nodeRegistry.get(event.node.type)?.placement?.family === 'hosted-opening' &&
+        placementSurface(openingParent) === 'wall'
+          ? openingParent!
+          : event.node
       const { host, feature: memberFeature } = placementHitHost(
-        event.node,
+        hitNode,
         event.position,
         nodes,
         family.family === 'hosted-opening' && !roofOpening,
@@ -947,7 +1006,7 @@ export function SurfacePlacementFamilyTool({ source }: { source?: AnyNode } = {}
           )
         }
       }
-      if (family.family === 'place-on-surface' && normal) {
+      if (family.family === 'place-on-surface' && normal && hitNode === event.node) {
         if (input.feature) {
           const at = surfaceCoordinates(host, input.feature, input.point, (id) => nodes[id])
           const axis = evaluateSurface(host, input.feature, at.u, at.v, (id) => nodes[id]).axes[1]
@@ -971,12 +1030,18 @@ export function SurfacePlacementFamilyTool({ source }: { source?: AnyNode } = {}
         if (epoch !== inputEpoch || disposed || committed || (native && hostEvents.has(native)))
           return
         applyGrid(e)
+        if (native) {
+          hostEvents.add(native)
+          gridClickEvents.add(native)
+        }
         commit()
       }
       if (native) queueMicrotask(apply)
       else apply()
     }
     const hitClick = (e: NodeEvent) => {
+      const native = e.nativeEvent?.nativeEvent ?? e.nativeEvent
+      if (native && gridClickEvents.has(native)) return
       if ((e.node.id === node.id && last) || hit(e)) {
         handledRelease = true
         commit()

@@ -19,13 +19,6 @@ export type PlacementGridSurface = {
   tangentV?: [number, number, number]
 }
 
-export type PlacementGridContactSurface = {
-  target: string
-  feature: string
-  u: number
-  v: number
-}
-
 const scratchPoint = new Vector3()
 const scratchNormal = new Vector3()
 const scratchAnchor = new Vector3()
@@ -47,14 +40,13 @@ function openingFeatureForNode(node: AnyNode, features: readonly string[]): stri
 }
 
 /**
- * Derive the construction grid plane for any bound, transiently snapped, or hosted node
+ * Derive the construction grid plane for any bound or hosted node
  * purely from its surface chart (no per-kind switch, no scene-graph reads).
  */
 export function resolvePlacementGridSurface(
   node: AnyNode,
   nodes: Readonly<Record<string, AnyNode>>,
   poses?: ReturnType<typeof worldPoses>,
-  contactSurface?: PlacementGridContactSurface,
   fallbackPoint?: [number, number, number],
 ): PlacementGridSurface | null {
   const get = (id: string) => nodes[id]
@@ -66,7 +58,7 @@ export function resolvePlacementGridSurface(
       return worldPoses(overlay, { explicitParents: true })
     })()
 
-  const binding = contactSurface ?? ('surfaceBinding' in node ? node.surfaceBinding : undefined)
+  const binding = 'surfaceBinding' in node ? node.surfaceBinding : undefined
   if (binding) {
     const host = nodes[binding.target]
     if (host && surfaceFeatures(host, get).includes(binding.feature)) {
@@ -130,14 +122,13 @@ export function syncPlacementGridSurface(
   node: AnyNode | null,
   nodes: Readonly<Record<string, AnyNode>>,
   poses?: ReturnType<typeof worldPoses>,
-  contactSurface?: PlacementGridContactSurface,
   fallbackPoint?: [number, number, number],
 ): void {
   if (!node) {
     clearPlacementSurface()
     return
   }
-  const surface = resolvePlacementGridSurface(node, nodes, poses, contactSurface, fallbackPoint)
+  const surface = resolvePlacementGridSurface(node, nodes, poses, fallbackPoint)
   if (!surface) {
     clearPlacementSurface()
     return

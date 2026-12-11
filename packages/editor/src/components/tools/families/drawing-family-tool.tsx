@@ -5,7 +5,6 @@ import {
   emitter,
   type GridEvent,
   generateId,
-  groundHeightAt,
   type NodeEvent,
   nodeRegistry,
   relativeSurfaceFrame,
@@ -15,12 +14,17 @@ import {
   useScene,
   worldPoses,
 } from '@pascal-app/core'
+import { transformPoint } from '@pascal-app/core/procedural-items'
 import { isTypingTarget, useViewer } from '@pascal-app/viewer'
 import { Line } from '@react-three/drei'
 import { type ComponentType, lazy, Suspense, useEffect, useMemo } from 'react'
-import { Matrix4 } from 'three'
+import { Matrix4, Vector3 } from 'three'
 import { create } from 'zustand'
 import { markToolCancelConsumed } from '../../../hooks/use-keyboard'
+import {
+  clearPlacementSurface,
+  publishPlacementSurface,
+} from '../../../lib/active-placement-surface'
 import { EDITOR_LAYER } from '../../../lib/constants'
 import {
   createDrawingFamilyController,
@@ -28,6 +32,7 @@ import {
   type DrawingPreview,
 } from '../../../lib/drawing-family'
 import { drawingSnapTargets } from '../../../lib/drawing-snap'
+import { familyGroundPoint, familySurfacePoint } from '../../../lib/family-surface-point'
 import { parseMeasurement } from '../../../lib/measurement-parser'
 import useEditor, {
   isAngleSnapActive,
@@ -93,6 +98,7 @@ export function DrawingFamilyTool({ headless = false }: { headless?: boolean }) 
     if (headless !== (scene === '2d')) return
     if (holeId && (family.family !== 'draw-area' || !family.options.holes || !node)) return
     const parentKind = definition.floorplanScope ?? 'level'
+    const groundScoped = parentKind === 'site'
     let parentId: string | null =
       node?.parentId ??
       levelId ??
@@ -127,6 +133,14 @@ export function DrawingFamilyTool({ headless = false }: { headless?: boolean }) 
       }) as AnyNode)
     const show = (next: DrawingPreview | null) => {
       useDrawingFamilyPreview.setState({ preview: next })
+      if (!next?.cursor) clearPlacementSurface()
+      else if (groundScoped && next.cursor) {
+        const nodes = useScene.getState().nodes
+        const parent =
+          worldPoses(nodes, { explicitParents: true }).pose(drawingParentId) ?? identity
+        const point = transformPoint(parent, familyGroundPoint(nodes[drawingParentId], next.cursor))
+        publishPlacementSurface(new Vector3(...point), new Vector3(0, 1, 0), 'surface')
+      }
       let reasonAt: [number, number, number] | null = null
       if (next && !next.valid && next.cursor && levelId) {
         const poses = worldPoses(useScene.getState().nodes, { explicitParents: true })
@@ -194,9 +208,15 @@ export function DrawingFamilyTool({ headless = false }: { headless?: boolean }) 
     const inputFor = (event: GridEvent): DrawingInput | null => {
       const native = event.nativeEvent?.nativeEvent ?? event.nativeEvent
       if (navigating(native)) return null
-      const poses = worldPoses(useScene.getState().nodes, { explicitParents: true })
+      const nodes = useScene.getState().nodes
+      const point = familySurfacePoint(
+        event,
+        groundScoped ? nodes[drawingParentId] : undefined,
+        nodes,
+      )
+      const poses = worldPoses(nodes, { explicitParents: true })
       const local = relativeSurfaceFrame(
-        { ...identity, position: event.position },
+        { ...identity, position: point },
         poses.pose(drawingParentId) ?? identity,
       ).position
       let support: number | null = null
@@ -207,13 +227,8 @@ export function DrawingFamilyTool({ headless = false }: { headless?: boolean }) 
               ? resolveCeilingHeight(node as never, useScene.getState().nodes)
               : Number((node as Record<string, unknown>).elevation ?? 0)
         else if (useEditor.getState().toolDefaults[tool!]?.recessed) support = 0
-        else if (family.options.elevation === 'ground' && parentKind === 'site') {
-          support =
-            groundHeightAt(
-              useScene.document.get(drawingParentId),
-              event.position[0],
-              event.position[2],
-            ) - (poses.pose(drawingParentId)?.position[1] ?? 0)
+        else if (family.options.elevation === 'ground' && groundScoped) {
+          support = familyGroundPoint(nodes[drawingParentId], local)[1]
         } else if (family.options.elevation === 'ground') {
           const surface = spatialGridManager.getPointedSupportSurface(
             levelId ?? drawingParentId,

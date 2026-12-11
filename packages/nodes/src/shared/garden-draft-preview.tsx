@@ -3,8 +3,10 @@
 import { formatLinearMeasurement } from '@pascal-app/core'
 import {
   CursorSphere,
+  clearPlacementSurface,
   DraftMeasurementLabel,
   EDITOR_LAYER,
+  publishPlacementSurface,
   TOOL_DRAFT_FILL_OPACITY,
   TOOL_INVALID_COLOR,
   TOOL_PREVIEW_COLOR,
@@ -19,6 +21,7 @@ import {
   type Object3D,
   ShapeUtils,
   Vector2,
+  Vector3,
 } from 'three'
 import { GardenPreviewLine } from './garden-preview-line'
 
@@ -33,6 +36,15 @@ const NO_RAYCAST = () => {}
  * under the scene root, not under the active building.
  */
 export function GardenToolTarget({ at, ground }: { at: Point | null; ground: Ground }) {
+  const x = at?.[0]
+  const z = at?.[1]
+  const y = at ? ground.heightAt(at[0], at[1]) : undefined
+  useEffect(() => {
+    if (x !== undefined && y !== undefined && z !== undefined)
+      publishPlacementSurface(new Vector3(x, y, z), new Vector3(0, 1, 0), 'surface')
+    else clearPlacementSurface()
+    return clearPlacementSurface
+  }, [x, y, z])
   return (
     <CursorSphere
       position={at ? [at[0], ground.heightAt(at[0], at[1]), at[1]] : [0, 0, 0]}

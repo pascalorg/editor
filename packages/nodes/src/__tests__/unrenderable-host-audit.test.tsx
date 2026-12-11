@@ -943,7 +943,11 @@ test('every built-in host: registry and catalog commits, rendering, JSON reload 
             `${kind}: baseline child visible`,
           ).toBe(true)
           const world = (object ?? new Group()).localToWorld(new Vector3(...point)).toArray()
-          const nativeEvent = {}
+          // Floor items now resolve opening hits to their wall. This rendering audit
+          // deliberately crosses door clearance; Alt permits that placement.
+          const nativeEvent = {
+            altKey: mover === 'catalog' && def.placement?.family === 'hosted-opening',
+          }
           let hitObject = object ?? new Group()
           let faceIndex: number | undefined
           if (kind === 'block')
