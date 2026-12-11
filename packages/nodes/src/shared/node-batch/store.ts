@@ -366,7 +366,7 @@ function showInstanced(slot: InstancedSlot, visible: boolean, recordRange = true
     }
   }
   mesh.userData.visibleSlices = batch.visibleCount
-  mesh.visible = batch.visibleCount > 0
+  mesh.visible = !batch.geometryDisposed && batch.visibleCount > 0
   mesh.userData.batchVersion++
 }
 
@@ -1254,7 +1254,7 @@ export class NodeBatchStore implements NodeBatchStoreApi {
     }
     replacementMesh.count = batch.visibleCount > 0 ? highestVisible + 1 : 0
     replacementMesh.instanceCount = oldMesh.instanceCount
-    replacementMesh.visible = batch.visibleCount > 0
+    replacementMesh.visible = !batch.geometryDisposed && batch.visibleCount > 0
     replacementMesh.userData.visibleSlices = batch.visibleCount
     replacementMesh.userData.batchVersion = oldMesh.userData.batchVersion + 1
     replacementMesh.layers.mask = oldMesh.layers.mask
@@ -1830,6 +1830,7 @@ export class NodeBatchStore implements NodeBatchStoreApi {
           showMerged(slot, shown)
           changed.add(slot.batch)
         } else {
+          if (slot.batch.geometryDisposed) continue
           const list = instancedChanges.get(slot.batch)
           if (list) list.push({ slot, shown })
           else instancedChanges.set(slot.batch, [{ slot, shown }])

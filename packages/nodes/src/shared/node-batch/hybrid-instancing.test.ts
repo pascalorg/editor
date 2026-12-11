@@ -1134,3 +1134,39 @@ test('hidden tail slot with sub-1e-10 rotation updates GPU matrix and swaps clea
   store.disposeAll()
   g.dispose()
 })
+
+test('disposed instanced batch stays hidden and unreplaced through release and setVisibility before pruneDetached', () => {
+  const root = new Group()
+  const material = new MeshBasicMaterial()
+  const store = new NodeBatchStore(() => root)
+  const shared = heavyGeometry()
+
+  store.join(
+    [
+      makeCandidate('a', shared, material, new Matrix4().makeTranslation(0, 0, 0)),
+      makeCandidate('b', shared, material, new Matrix4().makeTranslation(2, 0, 0)),
+      makeCandidate('c', shared, material, new Matrix4().makeTranslation(4, 0, 0)),
+    ],
+    2,
+  )
+  const activeBatch = root.children[0] as InstancedMesh
+  store.setVisibility((id) => id !== 'a')
+  expect(activeBatch.visible).toBe(true)
+
+  shared.dispose()
+  expect(activeBatch.visible).toBe(false)
+
+  store.release('b')
+  store.flushReleases()
+  expect(activeBatch.visible).toBe(false)
+  expect(root.children).toEqual([activeBatch])
+
+  store.setVisibility(() => true)
+  expect(activeBatch.visible).toBe(false)
+  expect(root.children).toEqual([activeBatch])
+
+  expect(store.pruneDetached()).toEqual(new Set(['a', 'c']))
+  expect(root.children).toHaveLength(0)
+
+  store.disposeAll()
+})
