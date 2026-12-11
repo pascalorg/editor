@@ -55,6 +55,38 @@ thumbnail; background thumbnail captures continue to upload. Its saved event URL
 is a temporary blob URL valid for 60 seconds. Consumers needing a persistent image
 must save their own copy rather than retain that URL.
 
+## Exporting the scene for another app
+
+The export buttons in Settings → Export call `useEditor`'s `modelExport`; Send to Blender uses it with `download: false` and posts the GLB to the [Pascal add-on for Blender](https://github.com/pascalorg/blender-addon). A host can call it too and take the file itself, e.g. to post it to its own backend:
+
+```ts
+import { useEditor } from '@pascal-app/editor'
+
+const modelExport = useEditor.getState().modelExport // null until the canvas has mounted
+const artifact = await modelExport?.('glb', { download: false })
+if (artifact) {
+  // { blob, filename, warnings?, metadata? }
+  await fetch('/api/exports', { method: 'POST', body: artifact.blob })
+}
+```
+
+The format is one of `'glb' | 'usdz' | 'stl' | 'obj' | 'ifc' | 'print-stl' | 'print-3mf'`. `onlyVisible` defaults to `true`, as in the editor's own buttons, and the export resolves `null` if the scene renderer is missing. GLB, USDZ and IFC exports may also return `warnings`.
+
+In a GLB, each scene node's glTF node carries `extras` a receiving app can read: `pascalId`, `kind` and `label` on every node, `polygon`, `color` and `open` on zones, `clips` (and `openable`) on parts that animate, `rotation` on the spawn point, and `camera` on any node with a saved view. A saved view is `{ position, target, mode?, fov?, zoom? }` in the scene's world coordinates (metres, Y up, as glTF); a perspective view without `fov` uses the editor's 50° vertical default. To rebuild one as a Blender camera, map `[x, y, z]` to `(x, -z, y)` and aim it at the target.
+
+`download: false` returns the file and does nothing else. Without it the editor first hands the file to the project file sink, then starts the browser download. To keep a copy of every export a person makes, register a sink:
+
+```ts
+import { setProjectFileSink } from '@pascal-app/core'
+
+const clearSink = setProjectFileSink(async ({ blob, name }) => saveProjectFile(projectId, name, blob))
+// on unmount: clearSink()
+```
+
+A sink that rejects fails the export, and the download does not start. A sink is not a way to skip the download; use `download: false` for that.
+
+In Next.js 16 a body posted through a rewrite is cut at 10 MB unless you raise `experimental.proxyClientMaxBodySize` (older releases name it `middlewareClientMaxBodySize`). Next logs a warning, but the request still reaches your backend, without its tail. Check a GLB on arrival: it starts with `glTF`, and bytes 8–12 give its total length as a little-endian uint32, so a cut upload is easy to refuse.
+
 ## Host props
 
 | Prop                  | What it does                                                                                                                                                                                                                                                                                                                         |
