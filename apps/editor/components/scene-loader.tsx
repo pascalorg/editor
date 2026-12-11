@@ -202,6 +202,12 @@ function SceneEditor({ initialScene, meta: initialMeta }: SceneLoaderProps) {
   // The version of the last graph the live feed applied to the editor. A rename also moves
   // `versionRef`, but brings no graph, so only this says a newer scene is already showing.
   const appliedGraphVersionRef = useRef(meta.version)
+  // This editor's last rename, as the version it replaced and the one it made. A save sent
+  // against the replaced version is refused only because of the rename, not another write.
+  const lastRenameRef = useRef<{ from: number; to: number } | null>(null)
+  // The name a save sends: a retry made after a rename must not write the old name back.
+  const nameRef = useRef(meta.name)
+  nameRef.current = meta.name
   // Node count of the graph the server is known to hold. Guards against the
   // autosave wipe class: a save fired from a not-yet-hydrated (empty) editor
   // store must never overwrite a populated server copy.
@@ -218,12 +224,13 @@ function SceneEditor({ initialScene, meta: initialMeta }: SceneLoaderProps) {
 
   const handleRename = useCallback(
     async (name: string) => {
+      const expected = versionRef.current
       try {
         const response = await fetch(`/api/scenes/${meta.id}`, {
           method: 'PATCH',
           headers: {
             'Content-Type': 'application/json',
-            'If-Match': String(versionRef.current),
+            'If-Match': String(expected),
           },
           body: JSON.stringify({ name }),
         })
@@ -237,6 +244,8 @@ function SceneEditor({ initialScene, meta: initialMeta }: SceneLoaderProps) {
         }
         const next = (await response.json()) as SceneMeta
         versionRef.current = next.version
+        lastRenameRef.current = { from: expected, to: next.version }
+        nameRef.current = next.name
         setRenamedTo(next.name)
         setSaveError(null)
       } catch (error) {
@@ -246,6 +255,13 @@ function SceneEditor({ initialScene, meta: initialMeta }: SceneLoaderProps) {
     [meta.id],
   )
 
+  const handleSaveRef = useRef<
+    | ((
+        scene: import('@pascal-app/core/document').SerializedScene,
+        options?: { keepalive?: boolean },
+      ) => Promise<void>)
+    | null
+  >(null)
   const handleSave = useCallback(
     async (
       scene: import('@pascal-app/core/document').SerializedScene,
@@ -282,7 +298,7 @@ function SceneEditor({ initialScene, meta: initialMeta }: SceneLoaderProps) {
             'Content-Type': 'application/json',
             'If-Match': String(versionRef.current),
           },
-          body: new Blob(['{"name":', JSON.stringify(meta.name), ',"graph":', graphJson, '}'], {
+          body: new Blob(['{"name":', JSON.stringify(nameRef.current), ',"graph":', graphJson, '}'], {
             type: 'application/json',
           }),
           // `keepalive` lets the request outlive a page unload (the autosave
@@ -306,6 +322,15 @@ function SceneEditor({ initialScene, meta: initialMeta }: SceneLoaderProps) {
           // The write that beat this save (an agent's, another tab's) already reached the editor
           // over the live connection and replaced its scene: nothing is left to reload.
           if (appliedGraphVersionRef.current > sentVersion) return
+          // Refused only because this editor renamed the scene while the save was in flight: the
+          // graph on the server is the one this save was based on, so send it again on top.
+          const rename = lastRenameRef.current
+          if (rename?.from === sentVersion && versionRef.current === rename.to) {
+            lastRenameRef.current = null
+            pendingGraphSignaturesRef.current.delete(graphJson)
+            await handleSaveRef.current?.(scene, options)
+            return
+          }
           setConflict(true)
           return
         }
@@ -327,8 +352,9 @@ function SceneEditor({ initialScene, meta: initialMeta }: SceneLoaderProps) {
         pendingGraphSignaturesRef.current.delete(graphJson)
       }
     },
-    [meta.id, meta.name],
+    [meta.id],
   )
+  handleSaveRef.current = handleSave
 
   useEffect(() => {
     const source = new EventSource(`/api/scenes/${meta.id}/events`)
