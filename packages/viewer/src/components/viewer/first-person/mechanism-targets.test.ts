@@ -242,4 +242,20 @@ describe('walkthrough fence gates', () => {
     expect(rebuilds).toBe(1)
     stop()
   })
+
+  test('removing a gate rebuilds the world once its fence has rebuilt without it', () => {
+    mount('fence', 'fence_removed')
+    mount('fence-gate', 'gate_removed', { openAngle: 0, parentId: 'fence_removed' })
+    let rebuilds = 0
+    const stop = watchFenceGates(() => rebuilds++)
+    useScene.getState().deleteNode('gate_removed' as AnyNodeId)
+    const { dirtyNodes } = useScene.getState()
+    dirtyNodes.add('fence_removed' as AnyNodeId)
+    runFrames(10)
+    expect(rebuilds).toBe(0)
+    dirtyNodes.delete('fence_removed' as AnyNodeId)
+    runFrames()
+    expect(rebuilds).toBe(1)
+    stop()
+  })
 })

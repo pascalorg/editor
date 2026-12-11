@@ -117,6 +117,12 @@ export function watchFenceGates(onChange: () => void): () => void {
       const parentId = state.nodes[id as AnyNodeId]?.parentId
       if (parentId) settling.add(parentId as AnyNodeId)
     }
+    // A removed gate leaves its fence to rebuild without it, and the old leaf in the world.
+    for (const id of known.keys()) {
+      if (next.has(id)) continue
+      const parentId = previous.nodes[id as AnyNodeId]?.parentId
+      settling.add((parentId ?? id) as AnyNodeId)
+    }
     known = next
     if (settling.size === 0) return
     window.cancelAnimationFrame(frame)
