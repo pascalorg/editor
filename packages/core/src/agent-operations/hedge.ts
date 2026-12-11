@@ -192,9 +192,15 @@ function fields(input: Input, line: { points: Point[]; closed: boolean } | null)
     ...(input.name === undefined ? {} : { name: input.name }),
     ...(input.species === undefined
       ? {}
-      : input.species === 'default'
-        ? { species: input.species }
-        : { ...HEDGE_SPECIES[input.species], species: input.species }),
+      : {
+          // Another plant points its leaves its own way: the last one's direction goes with it.
+          leafTilt: undefined,
+          leafLean: undefined,
+          leafWander: undefined,
+          ...(input.species === 'default'
+            ? { species: input.species }
+            : { ...HEDGE_SPECIES[input.species], species: input.species }),
+        }),
     ...(input.curve === undefined ? {} : { curve: input.curve }),
     ...(input.height === undefined ? {} : { height: input.height }),
     ...(input.width === undefined ? {} : { width: input.width }),
@@ -203,6 +209,9 @@ function fields(input: Input, line: { points: Point[]; closed: boolean } | null)
     ...(input.leafSize === undefined ? {} : { leafSize: input.leafSize }),
     ...(input.leafColor === undefined ? {} : { leafColor: input.leafColor }),
     ...(input.colorVariation === undefined ? {} : { colorVariation: input.colorVariation }),
+    ...(input.leafTilt === undefined ? {} : { leafTilt: input.leafTilt }),
+    ...(input.leafLean === undefined ? {} : { leafLean: input.leafLean }),
+    ...(input.leafWander === undefined ? {} : { leafWander: input.leafWander }),
     ...(input.stilts === undefined ? {} : { stilts: input.stilts }),
     ...(input.trunkHeight === undefined ? {} : { trunkHeight: input.trunkHeight }),
     ...(input.trunkSpacing === undefined ? {} : { trunkSpacing: input.trunkSpacing }),

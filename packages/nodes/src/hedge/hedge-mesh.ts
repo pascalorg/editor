@@ -241,7 +241,7 @@ const flatten = (v: Rgb, n: Rgb): Rgb => {
 
 /**
  * One shoot of a plant and the leaves along it, as the plant carries them: the shoot lies in a
- * plane between the body's face and level (by `layer`), grows out of the body and a little up,
+ * plane between the body's face and level (by `layer`), grows out of the body, turned up by `lean`,
  * and starts inside it, so its first leaves are tucked in and its last stand out over the next.
  * Its leaves alternate either side, each turned off the shoot by `splay`, shaped by `aspect` and
  * `widest`. Each is a kite of four vertices and two triangles, as a plain leaf is.
@@ -270,9 +270,9 @@ function writeSpray(
   )
   const shoot = normalize(
     [
-      outward[0] + wander[0] * 1.6 + upward[0] * 0.5,
-      outward[1] + wander[1] * 1.6 + upward[1] * 0.5,
-      outward[2] + wander[2] * 1.6 + upward[2] * 0.5,
+      outward[0] + wander[0] * foliage.wander + upward[0] * foliage.lean,
+      outward[1] + wander[1] * foliage.wander + upward[1] * foliage.lean,
+      outward[2] + wander[2] * foliage.wander + upward[2] * foliage.lean,
     ],
     normalize(level, [1, 0, 0]),
   )
@@ -371,8 +371,9 @@ function writeCard(
   scale: number,
   [r, g, b]: Rgb,
 ) {
-  // A card is a whole spray: laid as level as its leaves are, its foot would cut a line into the face.
-  const layer = foliage.layer * 0.4
+  // A card is a whole spray: laid level, its foot would cut a line into the face, so only a plant
+  // that carries level sprays tilts its cards far, and tucks their feet the deeper for it.
+  const layer = foliage.tilt
   const plane = normalize(
     [normal[0] * (1 - layer), normal[1] * (1 - layer) + layer, normal[2] * (1 - layer)],
     normal,
@@ -386,9 +387,9 @@ function writeCard(
   )
   const shoot = normalize(
     [
-      outward[0] + wander[0] * 1.6 + upward[0] * 0.6,
-      outward[1] + wander[1] * 1.6 + upward[1] * 0.6,
-      outward[2] + wander[2] * 1.6 + upward[2] * 0.6,
+      outward[0] + wander[0] * foliage.wander + upward[0] * foliage.lean,
+      outward[1] + wander[1] * foliage.wander + upward[1] * foliage.lean,
+      outward[2] + wander[2] * foliage.wander + upward[2] * foliage.lean,
     ],
     normalize(level, [1, 0, 0]),
   )
@@ -414,10 +415,11 @@ function writeCard(
   const half = side / 2
   // The stalk end sits a little inside the body and the tip stands out over its neighbours.
   const [sink, rise] = [side * (0.08 + look.lift * random()), side * (0.12 + 0.2 * random())]
+  const tuck = 0.3 + 0.4 * layer
   const base: Rgb = [
-    point[0] - shoot[0] * side * 0.3 - normal[0] * sink,
-    point[1] - shoot[1] * side * 0.3 - normal[1] * sink,
-    point[2] - shoot[2] * side * 0.3 - normal[2] * sink,
+    point[0] - shoot[0] * side * tuck - normal[0] * sink,
+    point[1] - shoot[1] * side * tuck - normal[1] * sink,
+    point[2] - shoot[2] * side * tuck - normal[2] * sink,
   ]
   const tip: Rgb = [
     base[0] + shoot[0] * side + normal[0] * (sink + rise),
@@ -476,7 +478,13 @@ function buildRun(
   // Still shaded inside, but not the near-black gaps of the first generator.
   palette.shade = [palette.mid[0] * 0.34, palette.mid[1] * 0.32, palette.mid[2] * 0.4]
   // A plant spreads its leaf tones wider or narrower, and a dense one fills the shade between them.
-  const foliage = HEDGE_FOLIAGE[input.species]
+  // Which way its leaves point is the hedge's own, where it sets it (`hedgeLeafDirectionOf`).
+  const foliage: HedgeFoliage = {
+    ...HEDGE_FOLIAGE[input.species],
+    tilt: input.leafTilt,
+    lean: input.leafLean,
+    wander: input.leafWander,
+  }
   const sprays = foliage.spray > 1
   if (sprays) {
     for (const tone of [palette.dark, palette.light])

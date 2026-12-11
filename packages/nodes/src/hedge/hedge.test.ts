@@ -100,6 +100,35 @@ describe('a hedge’s meshes', () => {
     })
   })
 
+  test("a hedge's own leaf lean turns its sprigs up or down; left out, its plant's own builds the same", () => {
+    const beech = { ...HEDGE_SPECIES.beech, species: 'beech' as const }
+    /** The mean rise from a card's stalk to its tip, over its length. */
+    const rising = (meshes: ReturnType<typeof buildHedge>['meshes']) => {
+      let [sum, count] = [0, 0]
+      for (const mesh of meshes)
+        for (let t = mesh.bodyIndexCount; t + 5 < mesh.index.length; t += 6) {
+          const at = (k: number, axis: number) =>
+            mesh.position[(mesh.index[t + k] as number) * 3 + axis] as number
+          const way = [0, 1, 2].map((a) => (at(2, a) + at(5, a) - at(0, a) - at(1, a)) / 2)
+          sum += (way[1] as number) / Math.hypot(...way)
+          count++
+        }
+      return sum / count
+    }
+    const own = buildHedge(hedge(beech), FLAT_GROUND).meshes
+    const same = buildHedge(
+      hedge({ ...beech, leafTilt: HEDGE_FOLIAGE.beech.tilt, leafLean: HEDGE_FOLIAGE.beech.lean }),
+      FLAT_GROUND,
+    ).meshes
+    same.forEach((mesh, index) => {
+      expect(mesh.position).toEqual(own[index]?.position as Float32Array)
+    })
+    const up = rising(buildHedge(hedge({ ...beech, leafLean: 2 }), FLAT_GROUND).meshes)
+    const down = rising(buildHedge(hedge({ ...beech, leafLean: -1 }), FLAT_GROUND).meshes)
+    expect(up).toBeGreaterThan(rising(own) + 0.2)
+    expect(down).toBeLessThan(rising(own))
+  })
+
   test('each plant grows its sprays as cards from its own tile, all counted; default is plain foliage', () => {
     const plain = buildHedge(hedge(), FLAT_GROUND).meshes
     const none = buildHedge(hedge({ species: 'default' }), FLAT_GROUND).meshes
@@ -592,6 +621,7 @@ describe('the hedge definition', () => {
       'seed',
       'species',
       'leafSize',
+      'leafTilt',
       'leafColor',
       'colorVariation',
       'stilts',

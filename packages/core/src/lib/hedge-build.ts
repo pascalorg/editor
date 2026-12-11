@@ -1,5 +1,5 @@
 import type { HedgeNode } from '../schema'
-import { HEDGE_FOLIAGE, hedgePlantOf } from '../schema/nodes/hedge-limits'
+import { HEDGE_FOLIAGE, hedgeLeafDirectionOf, hedgePlantOf } from '../schema/nodes/hedge-limits'
 import type { GroundRead } from './ground-read'
 import { HEDGE_MAX_TRIANGLES, type HedgeEstimate, type HedgeFormInput } from './hedge-form'
 import { type HedgeFootRun, standHedgeLine } from './hedge-ground'
@@ -160,15 +160,17 @@ export type HedgePlan = {
 export function planHedge(node: HedgeNode, ground: GroundRead): HedgePlan {
   const line = hedgeLine(node)
   const runs = standHedgeLine(line, node.width, ground)
+  const species = hedgePlantOf(node.species)
   const input: HedgeFormInput = {
     height: node.height,
     width: node.width,
     clip: node.clip,
     profile: node.profile,
-    species: hedgePlantOf(node.species),
+    species,
     leafSize: node.leafSize,
     leafColor: node.leafColor,
     colorVariation: node.colorVariation,
+    ...hedgeLeafDirectionOf(species, node),
     stilts: node.stilts,
     trunkHeight: node.trunkHeight,
     trunkSpacing: node.trunkSpacing,

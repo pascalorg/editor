@@ -3,9 +3,11 @@ import {
   HEDGE_LIMITS,
   HEDGE_PROFILES,
   type HedgeNode,
+  hedgePlantOf,
   type ParametricDescriptor,
   useScene,
 } from '@pascal-app/core'
+import { HedgeLeafDirectionControl } from './leaf-direction-control'
 import { HedgeSpeciesControl } from './species-control'
 
 export const hedgeParametrics: ParametricDescriptor<HedgeNode> = {
@@ -53,6 +55,13 @@ export const hedgeParametrics: ParametricDescriptor<HedgeNode> = {
           min: HEDGE_LIMITS.minLeafSize,
           max: HEDGE_LIMITS.maxLeafSize,
           step: 0.01,
+        },
+        {
+          key: 'leafTilt',
+          kind: 'custom',
+          component: HedgeLeafDirectionControl,
+          // Plain foliage stands leaf by leaf, each its own way: there is no sprig to point.
+          visibleIf: (n) => hedgePlantOf(n.species) !== 'default',
         },
         { key: 'leafColor', label: 'Leaf color', kind: 'color' },
         {

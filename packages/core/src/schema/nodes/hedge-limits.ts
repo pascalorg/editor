@@ -12,6 +12,11 @@ export const HEDGE_LIMITS = {
   maxWidth: 1000,
   minLeafSize: 0.03,
   maxLeafSize: 0.3,
+  /** Leaf direction (`HedgeFoliage.tilt`, `lean`, `wander`), when a hedge sets its own. */
+  maxLeafTilt: 0.9,
+  minLeafLean: -1,
+  maxLeafLean: 2,
+  maxLeafWander: 2,
   maxGaps: 16,
   minGapWidth: 0.1,
   maxGapWidth: 1000,
@@ -93,6 +98,19 @@ export type HedgeFoliage = {
   splay: number
   /** How level a shoot lies: 0 along the face of the hedge, 1 flat, facing the sky. */
   layer: number
+  /**
+   * How level a card lies, as `layer` is for a shoot. Cards are whole sprays, so most lie close to
+   * the face; a plant carrying level sprays (beech, hornbeam, laurel) stands them out of it, and
+   * tucks their feet deeper in so the face does not cut a line across their leaves.
+   */
+  tilt: number
+  /**
+   * How strongly a shoot turns up: privet's shoot straight up. A tilted card's plane slopes its
+   * outward shoot down, so a level spray (beech, laurel) needs some lean just to droop only a little.
+   */
+  lean: number
+  /** How far a shoot strays from outward and up, at random: box twigs go every way, beech's do not. */
+  wander: number
   /** More or fewer leaves than plain foliage, for the same size of leaf (or card, cut out). */
   cover: number
   /** The spread of leaf tones about the leaf colour: 1 as plain foliage. */
@@ -115,6 +133,19 @@ export type HedgeFoliage = {
   roughness: number
 }
 
+/** The leaf direction a hedge's own fields set, where it sets them; the rest its plant's. */
+export type HedgeLeafDirection = { leafTilt?: number; leafLean?: number; leafWander?: number }
+
+/** Which way a hedge's leaves point: its own `leafTilt`, `leafLean` and `leafWander`, else its plant's. */
+export function hedgeLeafDirectionOf(plant: HedgePlant, own: HedgeLeafDirection) {
+  const foliage = HEDGE_FOLIAGE[plant]
+  return {
+    leafTilt: own.leafTilt ?? foliage.tilt,
+    leafLean: own.leafLean ?? foliage.lean,
+    leafWander: own.leafWander ?? foliage.wander,
+  }
+}
+
 export const HEDGE_FOLIAGE: Record<HedgePlant, HedgeFoliage> = {
   default: {
     aspect: 0.6,
@@ -122,6 +153,9 @@ export const HEDGE_FOLIAGE: Record<HedgePlant, HedgeFoliage> = {
     spray: 1,
     splay: 0,
     layer: 0,
+    tilt: 0,
+    lean: 0.5,
+    wander: 1.6,
     cover: 1,
     contrast: 1,
     velvet: 0,
@@ -140,6 +174,9 @@ export const HEDGE_FOLIAGE: Record<HedgePlant, HedgeFoliage> = {
     spray: 2,
     splay: 0.6,
     layer: 0.1,
+    tilt: 0.04,
+    lean: 0.6,
+    wander: 1.6,
     cover: 3.2,
     contrast: 0.85,
     velvet: 0.8,
@@ -158,6 +195,9 @@ export const HEDGE_FOLIAGE: Record<HedgePlant, HedgeFoliage> = {
     spray: 3,
     splay: 0.5,
     layer: 0.3,
+    tilt: 0.2,
+    lean: 0.45,
+    wander: 1.2,
     cover: 7,
     contrast: 0.75,
     velvet: 0.8,
@@ -168,13 +208,16 @@ export const HEDGE_FOLIAGE: Record<HedgePlant, HedgeFoliage> = {
     card: 5.8,
     roughness: 0.82,
   },
-  // Oval leaves in pairs, semi-glossy, a little looser than box.
+  // Oval leaves in pairs, semi-glossy, a little looser than box, on shoots that grow straight up.
   privet: {
     aspect: 0.5,
     widest: 0.45,
     spray: 3,
     splay: 0.5,
     layer: 0.15,
+    tilt: 0.06,
+    lean: 1,
+    wander: 1,
     cover: 5.2,
     contrast: 1,
     velvet: 0.45,
@@ -185,14 +228,17 @@ export const HEDGE_FOLIAGE: Record<HedgePlant, HedgeFoliage> = {
     card: 5.4,
     roughness: 0.65,
   },
-  // Long leathery leaves pointing outward along stout shoots: coarse and knobbly even clipped,
-  // and glossy.
+  // Long leathery leaves held level, pointing outward and a little down along stout shoots:
+  // coarse and knobbly even clipped, and glossy.
   laurel: {
     aspect: 0.34,
     widest: 0.5,
     spray: 4,
     splay: 0.4,
     layer: 0.25,
+    tilt: 0.5,
+    lean: 0.35,
+    wander: 1,
     cover: 2.6,
     contrast: 1.25,
     velvet: 0,
@@ -203,13 +249,16 @@ export const HEDGE_FOLIAGE: Record<HedgePlant, HedgeFoliage> = {
     card: 3.6,
     roughness: 0.42,
   },
-  // Oval leaves alternating along flat, level sprays that overlap like shingles.
+  // Oval leaves alternating along flat, level sprays that point outward and overlap like shingles.
   beech: {
     aspect: 0.6,
     widest: 0.45,
     spray: 6,
     splay: 0.45,
     layer: 0.5,
+    tilt: 0.65,
+    lean: 0.5,
+    wander: 0.9,
     cover: 2.5,
     contrast: 1.1,
     velvet: 0.3,
@@ -227,6 +276,9 @@ export const HEDGE_FOLIAGE: Record<HedgePlant, HedgeFoliage> = {
     spray: 6,
     splay: 0.45,
     layer: 0.5,
+    tilt: 0.65,
+    lean: 0.5,
+    wander: 0.9,
     cover: 2.5,
     contrast: 1.2,
     velvet: 0.35,
@@ -244,6 +296,9 @@ export const HEDGE_FOLIAGE: Record<HedgePlant, HedgeFoliage> = {
     spray: 6,
     splay: 0.45,
     layer: 0.5,
+    tilt: 0.6,
+    lean: 0.8,
+    wander: 1,
     cover: 2.6,
     contrast: 1,
     velvet: 0.3,
@@ -262,6 +317,9 @@ export const HEDGE_FOLIAGE: Record<HedgePlant, HedgeFoliage> = {
     spray: 3,
     splay: 0.35,
     layer: 0.45,
+    tilt: 0.18,
+    lean: 0.6,
+    wander: 1.4,
     cover: 10,
     contrast: 0.7,
     velvet: 0.75,

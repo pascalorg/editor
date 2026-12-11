@@ -251,6 +251,28 @@ describe('add_hedge', () => {
     expect(plain.changes?.update).toEqual([{ id: hedgeId, data: { species: 'default' } }])
   })
 
+  test('leaf direction is stored as given, and another plant clears it to its own', () => {
+    const { nodes } = garden()
+    const made = call(nodes, { points: straight, species: 'beech', leafTilt: 0.3, leafLean: 1.2 })
+    const hedgeId = made.result.hedgeId
+    const scene = applySceneChanges(nodes, made.changes ?? {})
+    const privet = call(scene, { hedgeId, species: 'privet' })
+    const wander = call(scene, { hedgeId, leafWander: 0.4 })
+
+    expect(made.changes?.create?.[0]?.node).toMatchObject({ leafTilt: 0.3, leafLean: 1.2 })
+    expect(made.changes?.create?.[0]?.node.leafWander).toBeUndefined()
+    const cleared = privet.changes?.update?.[0]?.data as Record<string, unknown>
+    expect(Object.keys(cleared)).toEqual(
+      expect.arrayContaining(['leafTilt', 'leafLean', 'leafWander']),
+    )
+    expect([cleared.leafTilt, cleared.leafLean, cleared.leafWander]).toEqual([
+      undefined,
+      undefined,
+      undefined,
+    ])
+    expect(wander.changes?.update).toEqual([{ id: hedgeId, data: { leafWander: 0.4 } }])
+  })
+
   test('colour variation is stored as given, and a new hedge has none', () => {
     const { nodes } = garden()
     const plain = call(nodes, { points: straight })

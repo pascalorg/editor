@@ -293,11 +293,13 @@ export {
   HedgeEdging,
   type HedgeFoliage,
   HedgeGap,
+  type HedgeLeafDirection,
   HedgeNode,
   type HedgePlant,
   HedgePlantName,
   HedgeProfile,
   type HedgeSpecies,
+  hedgeLeafDirectionOf,
   hedgePlantOf,
 } from './nodes/hedge'
 export { HvacEquipmentNode } from './nodes/hvac-equipment'

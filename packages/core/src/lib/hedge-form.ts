@@ -55,6 +55,10 @@ export type HedgeFormInput = Pick<
   | 'seed'
 > & {
   runs: readonly HedgeFootRun[]
+  /** Which way the leaves point: the hedge's own, else its plant's (`hedgeLeafDirectionOf`). */
+  leafTilt: number
+  leafLean: number
+  leafWander: number
   /** The length over which a run's end is rounded (`HedgeLine.endRadius`). */
   endRadius: number
 }

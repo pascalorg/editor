@@ -10,8 +10,10 @@ export {
   HEDGE_PROFILES,
   HEDGE_SPECIES,
   type HedgeFoliage,
+  type HedgeLeafDirection,
   type HedgePlant,
   type HedgeSpecies,
+  hedgeLeafDirectionOf,
   hedgePlantOf,
 } from './hedge-limits'
 
@@ -70,6 +72,15 @@ export const HedgeNode = BaseNode.extend({
     .regex(/^#[0-9a-fA-F]{6}$/)
     .default('#4c8a32'),
   colorVariation: z.number().finite().min(0).max(1).default(0),
+  // Which way the leaves point, where this hedge sets it; left out, its plant's own (`HEDGE_FOLIAGE`).
+  leafTilt: z.number().finite().min(0).max(HEDGE_LIMITS.maxLeafTilt).optional(),
+  leafLean: z
+    .number()
+    .finite()
+    .min(HEDGE_LIMITS.minLeafLean)
+    .max(HEDGE_LIMITS.maxLeafLean)
+    .optional(),
+  leafWander: z.number().finite().min(0).max(HEDGE_LIMITS.maxLeafWander).optional(),
   stilts: z.boolean().default(false),
   trunkHeight: z
     .number()
@@ -95,7 +106,7 @@ export const HedgeNode = BaseNode.extend({
   seed: z.number().int().default(1),
   gen: z.literal(1).default(1),
 }).describe(
-  'Hedge: a planted run along a line on the Site ground (Site metres). path is its centreline (2 to 64 points; closed rings back to the first; curve bends it smoothly through the points, otherwise sides are straight and corners rounded), height and width its size, profile its clipped section (box, tapered, rounded or arched), clip 0 left to grow to 1 freshly clipped, species the plant it is grown from (none, boxwood, yew, privet, laurel, beech, copperBeech, hornbeam or leylandii), which shapes and arranges its leaves, leafSize and leafColor its foliage, colorVariation 0 one even colour to 1 each plant along the line a clearly lighter, darker, yellower or bluer green, stilts raises the leafy part on bare trunks trunkHeight above the ground (height is then the leafy part alone), one trunk every trunkSpacing, edging lines the foot (none, stone, brick, gravel or mulch) in a band edgingWidth wide, edgingOffset out from the sides, gaps the openings left along the line (at = metres from the start, width), seed fixes the irregular form.',
+  'Hedge: a planted run along a line on the Site ground (Site metres). path is its centreline (2 to 64 points; closed rings back to the first; curve bends it smoothly through the points, otherwise sides are straight and corners rounded), height and width its size, profile its clipped section (box, tapered, rounded or arched), clip 0 left to grow to 1 freshly clipped, species the plant it is grown from (default, boxwood, yew, privet, laurel, beech, copperBeech, hornbeam or leylandii), which shapes and arranges its leaves, leafSize and leafColor its foliage, leafTilt (0 sprigs flat on the face to 0.9 nearly level), leafLean (-1 drooping to 2 straight up) and leafWander (0 all one way to 2 every way) which way its leaves point (left out, those of the plant), colorVariation 0 one even colour to 1 each plant along the line a clearly lighter, darker, yellower or bluer green, stilts raises the leafy part on bare trunks trunkHeight above the ground (height is then the leafy part alone), one trunk every trunkSpacing, edging lines the foot (none, stone, brick, gravel or mulch) in a band edgingWidth wide, edgingOffset out from the sides, gaps the openings left along the line (at = metres from the start, width), seed fixes the irregular form.',
 )
 
 export type HedgeNode = z.infer<typeof HedgeNode>

@@ -85,7 +85,7 @@ export const addHedgeTool = {
       .enum(HEDGE_PLANTS)
       .optional()
       .describe(
-        'The plant it is grown from, stored: it shapes and arranges the leaves (needles in two ranks for yew, small paired leaves for boxwood, level shingled sprays for beech and hornbeam, long glossy leaves for laurel, feathery fronds for leylandii). A plant also sets leafSize, leafColor, profile, height and width to its usual ones; any of those you also give wins. default (the one a new hedge gets) is plain foliage and changes nothing else.',
+        'The plant it is grown from, stored: it shapes and arranges the leaves (needles in two ranks for yew, small paired leaves for boxwood, level shingled sprays for beech and hornbeam, long glossy leaves for laurel, feathery fronds for leylandii). A plant also sets leafSize, leafColor, profile, height and width to its usual ones, and points its leaves its own way (clearing leafTilt, leafLean and leafWander); any of those you also give wins. default (the one a new hedge gets) is plain foliage and changes nothing else.',
       ),
     leafSize: measurement('length', 'm', {
       min: HEDGE_LIMITS.minLeafSize,
@@ -105,6 +105,30 @@ export const addHedgeTool = {
       .optional()
       .describe(
         '0 one even colour (default) to 1 each plant along the line a clearly lighter, darker, yellower or bluer green, as a hedge of many plants grows.',
+      ),
+    leafTilt: z
+      .number()
+      .min(0)
+      .max(HEDGE_LIMITS.maxLeafTilt)
+      .optional()
+      .describe(
+        "How far each sprig stands out of the face toward level: 0 flat on the face to 0.9 nearly level, like shingles. Left out, the plant's own (beech about 0.65, boxwood 0.04). No effect on the default plant.",
+      ),
+    leafLean: z
+      .number()
+      .min(HEDGE_LIMITS.minLeafLean)
+      .max(HEDGE_LIMITS.maxLeafLean)
+      .optional()
+      .describe(
+        "How strongly sprigs turn up: -1 drooping, 0.5 a little up, 2 straight up (privet 1). Left out, the plant's own. No effect on the default plant.",
+      ),
+    leafWander: z
+      .number()
+      .min(0)
+      .max(HEDGE_LIMITS.maxLeafWander)
+      .optional()
+      .describe(
+        "How far sprigs stray at random from outward and up: 0 all one way to 2 every which way (boxwood 1.6, beech 0.9). Left out, the plant's own. No effect on the default plant.",
       ),
     stilts: z
       .boolean()

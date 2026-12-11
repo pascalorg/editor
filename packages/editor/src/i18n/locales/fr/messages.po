@@ -30790,6 +30790,39 @@ msgstr "Haie"
 # AI-Provider: anthropic
 # AI-Model: claude-opus-5-5
 # Review-Notes: Offline coding-assistant draft in architectural/editor context; no translation-provider call; fluent human review required.
+# Source-Hash: 3ae036ce1aac5f30
+# Review: required
+# English: "Leaf lean"
+#: packages/nodes/src/hedge/leaf-direction-control.tsx
+#, fuzzy
+msgid "node.hedge.leafLean"
+msgstr "Port des feuilles"
+
+# AI-Provider: anthropic
+# AI-Model: claude-opus-5-5
+# Review-Notes: Offline coding-assistant draft in architectural/editor context; no translation-provider call; fluent human review required.
+# Source-Hash: 9b033c892bdea8d6
+# Review: required
+# English: "Leaf tilt"
+#: packages/nodes/src/hedge/leaf-direction-control.tsx
+#, fuzzy
+msgid "node.hedge.leafTilt"
+msgstr "Inclinaison des feuilles"
+
+# AI-Provider: anthropic
+# AI-Model: claude-opus-5-5
+# Review-Notes: Offline coding-assistant draft in architectural/editor context; no translation-provider call; fluent human review required.
+# Source-Hash: 76103e0fe9cde9f3
+# Review: required
+# English: "Leaf spread"
+#: packages/nodes/src/hedge/leaf-direction-control.tsx
+#, fuzzy
+msgid "node.hedge.leafWander"
+msgstr "Dispersion des feuilles"
+
+# AI-Provider: anthropic
+# AI-Model: claude-opus-5-5
+# Review-Notes: Offline coding-assistant draft in architectural/editor context; no translation-provider call; fluent human review required.
 # Source-Hash: bb91cc025d16f90d
 # Review: required
 # English: "Beech"
@@ -30823,9 +30856,9 @@ msgstr "Hêtre pourpre"
 # AI-Provider: anthropic
 # AI-Model: claude-opus-5-5
 # Review-Notes: Offline coding-assistant draft in architectural/editor context; no translation-provider call; fluent human review required.
-# English: "Default"
 # Source-Hash: 4ca0e0e73229540c
 # Review: required
+# English: "Default"
 #: packages/nodes/src/hedge/species-control.tsx
 #, fuzzy
 msgid "node.hedge.species.default"

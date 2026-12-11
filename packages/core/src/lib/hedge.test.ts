@@ -101,6 +101,25 @@ describe('the stored hedge', () => {
       })
   })
 
+  test("a hedge points its leaves its plant's way until it sets its own, within bounds", () => {
+    const beech = hedge({ species: 'beech' })
+    expect(beech.leafTilt).toBeUndefined()
+    expect(planHedge(beech, groundReadOf(null)).input).toMatchObject({
+      leafTilt: HEDGE_FOLIAGE.beech.tilt,
+      leafLean: HEDGE_FOLIAGE.beech.lean,
+      leafWander: HEDGE_FOLIAGE.beech.wander,
+    })
+    const own = hedge({ species: 'beech', leafLean: -0.5 })
+    expect(planHedge(own, groundReadOf(null)).input).toMatchObject({
+      leafTilt: HEDGE_FOLIAGE.beech.tilt,
+      leafLean: -0.5,
+      leafWander: HEDGE_FOLIAGE.beech.wander,
+    })
+    expect(() => hedge({ leafTilt: 1 })).toThrow()
+    expect(() => hedge({ leafLean: -2 })).toThrow()
+    expect(() => hedge({ leafWander: 3 })).toThrow()
+  })
+
   test('a hedge saved with the plant named none loads, and plans, as default', () => {
     expect(hedge({ species: 'none' as never }).species).toBe('default')
     const saved = { ...hedge(), species: 'none' } as unknown as HedgeNode
