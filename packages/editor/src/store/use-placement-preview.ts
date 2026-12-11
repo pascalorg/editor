@@ -96,17 +96,29 @@ const usePlacementPreview = create<PlacementPreviewState>((set) => ({
   setDimensionInput: (dimensionInput) => set({ dimensionInput }),
   clearDimensionEditor: () => set({ activeDimensionId: null, dimensionInput: '' }),
   clear: () =>
-    set({
-      node: null,
-      valid: true,
-      reason: null,
-      reasonAt: null,
-      contextNodes: [],
-      parentNode: null,
-      dimensions: [],
-      activeDimensionId: null,
-      dimensionInput: '',
-    }),
+    set((state) =>
+      state.node === null &&
+      state.valid &&
+      state.reason === null &&
+      state.reasonAt === null &&
+      state.parentNode === null &&
+      state.contextNodes.length === 0 &&
+      state.dimensions.length === 0 &&
+      state.activeDimensionId === null &&
+      state.dimensionInput === ''
+        ? state
+        : {
+            node: null,
+            valid: true,
+            reason: null,
+            reasonAt: null,
+            contextNodes: [],
+            parentNode: null,
+            dimensions: [],
+            activeDimensionId: null,
+            dimensionInput: '',
+          },
+    ),
 }))
 
 export default usePlacementPreview

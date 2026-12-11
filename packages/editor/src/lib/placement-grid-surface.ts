@@ -10,6 +10,7 @@ import {
 import { composeFrames } from '@pascal-app/core/procedural-items'
 import { Vector3 } from 'three'
 import { clearPlacementSurface, publishPlacementSurface } from './active-placement-surface'
+import { placementPresentationOffset } from './placement-presentation'
 
 export type PlacementGridSurface = {
   point: [number, number, number]
@@ -123,6 +124,7 @@ export function syncPlacementGridSurface(
   nodes: Readonly<Record<string, AnyNode>>,
   poses?: ReturnType<typeof worldPoses>,
   fallbackPoint?: [number, number, number],
+  presentationParentId = node?.parentId,
 ): void {
   if (!node) {
     clearPlacementSurface()
@@ -133,9 +135,10 @@ export function syncPlacementGridSurface(
     clearPlacementSurface()
     return
   }
-  scratchPoint.set(...surface.point)
+  const offset = new Vector3(...placementPresentationOffset(presentationParentId, nodes))
+  scratchPoint.set(...surface.point).add(offset)
   scratchNormal.set(...surface.normal)
-  const anchor = surface.anchor ? scratchAnchor.set(...surface.anchor) : undefined
+  const anchor = surface.anchor ? scratchAnchor.set(...surface.anchor).add(offset) : undefined
   const tangentU = surface.tangentU ? scratchTangentU.set(...surface.tangentU) : undefined
   const tangentV = surface.tangentV ? scratchTangentV.set(...surface.tangentV) : undefined
   publishPlacementSurface(scratchPoint, scratchNormal, 'surface', anchor, tangentU, tangentV)

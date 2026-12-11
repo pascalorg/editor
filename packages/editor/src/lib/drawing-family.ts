@@ -300,7 +300,15 @@ export function createDrawingFamilyController(args: {
   }
   return {
     move,
+    leave() {
+      if (!cursor && !input) return
+      cursor = null
+      input = null
+      preview = preview ? { ...preview, cursor: null, nodes: [] } : null
+      args.onPreview(preview)
+    },
     click(next: DrawingInput, double = false) {
+      if (double) return finish()
       move(next)
       const point = cursor!
       const last = points.at(-1)
@@ -338,16 +346,11 @@ export function createDrawingFamilyController(args: {
         const end = points[1]!
         points = [end]
         identities[0] = generateId(seed.type)
-        if (
-          double ||
-          definition.options.single ||
-          (definition.options.closable && close(end, chainStart))
-        )
+        if (definition.options.single || (definition.options.closable && close(end, chainStart)))
           return finish()
         move({ ...next, length: null })
         return []
       }
-      if (double) return finish()
       return []
     },
     finish,

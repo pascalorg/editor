@@ -58,6 +58,11 @@ import {
   placementUsesRigidPreview,
 } from '../../../lib/placement-family'
 import { syncPlacementGridSurface } from '../../../lib/placement-grid-surface'
+import {
+  authoredPlacementPoint,
+  placementPresentationOffset,
+  presentedPlacementPoint,
+} from '../../../lib/placement-presentation'
 import type { RunningGesture } from '../../../lib/run-gesture'
 import { createMovementSfxTick } from '../../../lib/sfx/movement-tick'
 import { triggerSFX } from '../../../lib/sfx-bus'
@@ -67,6 +72,7 @@ import useEditor, { isGridSnapActive, isMagneticSnapActive } from '../../../stor
 import useInteractionScope, { useMovingNode } from '../../../store/use-interaction-scope'
 import useOpeningGuides from '../../../store/use-opening-guides'
 import usePlacementPreview from '../../../store/use-placement-preview'
+import { visibleScene } from '../../../store/view-layout'
 import { swallowNextClick } from '../../editor/node-arrow-handles'
 import { DrawingFamilyMoveTool } from './drawing-family-move-tool'
 import { DrawingFamilyTool } from './drawing-family-tool'
@@ -158,6 +164,7 @@ export default function PlacementFamilyTool() {
 }
 
 export function SurfacePlacementFamilyTool({ source }: { source?: AnyNode } = {}) {
+  const scene = useEditor(visibleScene)
   const engine = useViewerEngine()
   const tool = useEditor((s) => s.tool)
   const activeMoving = useMovingNode()
@@ -236,10 +243,14 @@ export function SurfacePlacementFamilyTool({ source }: { source?: AnyNode } = {}
     let space = false
     let rightPress: { x: number; y: number; time: number } | null = null
     const movement = createMovementSfxTick()
-    const navigates = (native?: { ctrlKey?: boolean; metaKey?: boolean; buttons?: number }) =>
+    const navigates = (native?: {
+      shiftKey?: boolean
+      ctrlKey?: boolean
+      metaKey?: boolean
+      buttons?: number
+    }) =>
       space ||
-      native?.ctrlKey ||
-      native?.metaKey ||
+      (!moving && native?.shiftKey) ||
       !!((native?.buttons ?? 0) & 6) ||
       useViewer.getState().cameraDragging
     const freshId = () => {
@@ -339,7 +350,14 @@ export function SurfacePlacementFamilyTool({ source }: { source?: AnyNode } = {}
         if (!next.valid && pose) reasonAt = pointIn(landing ?? pose.position, poses.pose(levelId!))
         const buildingId = useViewer.getState().selection.buildingId
         const building = buildingId ? (poses.pose(buildingId) ?? identity) : identity
-        const at = relativeSurfaceFrame(pose ?? identity, building)
+        const offset = placementPresentationOffset(next.node.parentId, nodes)
+        const presented = pose
+          ? {
+              ...pose,
+              position: pose.position.map((v, i) => v + offset[i]!) as [number, number, number],
+            }
+          : identity
+        const at = relativeSurfaceFrame(presented, building)
         // Parent group is building-local. Matrix is assembled from document frames only.
         const matrix = [...at.axes[0], 0, ...at.axes[1], 0, ...at.axes[2], 0, ...at.position, 1]
         ghostPose.current = {
@@ -348,12 +366,24 @@ export function SurfacePlacementFamilyTool({ source }: { source?: AnyNode } = {}
           centerX: at.position[0],
           centerY: at.position[1],
           centerZ: at.position[2],
-          floorY: relativeSurfaceFrame(poses.pose(levelId!) ?? identity, building).position[1],
+          floorY:
+            relativeSurfaceFrame(poses.pose(levelId!) ?? identity, building).position[1] +
+            offset[1],
           width: 'width' in next.node ? next.node.width : 0.6,
           rotationY: Math.atan2(-at.axes[0][2], at.axes[0][0]),
         }
         applyGhostPose(ghostPose.current, ghostGroup.current, ghostProjection.current)
-        syncPlacementGridSurface(next.node, nodes, poses, landing)
+        // Building-owned placements still draw on the selected level's presented
+        // plane. Their ghost spans levels, but input must not subtract the gap twice.
+        syncPlacementGridSurface(
+          next.node,
+          nodes,
+          poses,
+          landing,
+          family.family === 'place-on-surface' && family.options.parent === 'building'
+            ? levelId
+            : next.node.parentId,
+        )
         const rigid = !!moving && next.valid && placementUsesRigidPreview(next.node, moving, family)
         const shape = previewShape(next.node)
         if (shown?.shape !== shape || shown.valid !== next.valid || shown.rigid !== rigid) {
@@ -363,14 +393,18 @@ export function SurfacePlacementFamilyTool({ source }: { source?: AnyNode } = {}
       } else {
         ghostPose.current = null
         syncPlacementGridSurface(null, nodes)
-        shown = null
-        setGhost(null)
+        if (shown) {
+          shown = null
+          setGhost(null)
+        }
       }
       useOpeningGuides.getState().set(next ? surfacePlacementGuides(next.node, nodes) : [])
-      usePlacementPreview.getState().setValidity(next?.valid ?? true, next?.reason, reasonAt)
       useAlignmentGuides.getState().set(next?.guides ?? [])
       const parent = next?.node.parentId ? nodes[next.node.parentId] : null
-      usePlacementPreview.getState().set(next?.node ?? null, parent)
+      if (next) {
+        usePlacementPreview.getState().setValidity(next.valid, next.reason, reasonAt)
+        usePlacementPreview.getState().set(next.node, parent)
+      } else usePlacementPreview.getState().clear()
     }
     const finish = () => {
       useEditor.getState().setMovingNode(null)
@@ -508,7 +542,11 @@ export function SurfacePlacementFamilyTool({ source }: { source?: AnyNode } = {}
         poses,
       )
       const native = event.nativeEvent?.nativeEvent ?? event.nativeEvent
-      if (navigates(native)) return
+      if (navigates(native)) {
+        native?.preventDefault?.()
+        leave()
+        return
+      }
       const target = native?.target
       const plan =
         fromPlan ||
@@ -552,7 +590,8 @@ export function SurfacePlacementFamilyTool({ source }: { source?: AnyNode } = {}
           frame
             ? [0, 1, 2].map((i) => frame.axes.reduce((sum, axis, j) => sum + axis[i]! * v[j]!, 0))
             : [...v]
-        const position = (v: [number, number, number]) => (frame ? transformPoint(frame, v) : v)
+        const position = (v: [number, number, number]) =>
+          frame ? presentedPlacementPoint(transformPoint(frame, v), event.localFrameId, nodes) : v
         const ray = event.localRay
           ? new Ray(
               new Vector3(...position(event.localRay.origin)),
@@ -875,7 +914,7 @@ export function SurfacePlacementFamilyTool({ source }: { source?: AnyNode } = {}
             (!canHostOnTop(host) || !canHostSurfaceChild(host, node.type, node.id))))
       )
         return false
-      const point = cursorPoint(event.position, poses)
+      const point = cursorPoint(authoredPlacementPoint(event.position, event.node.id, nodes), poses)
       const native = event.nativeEvent?.nativeEvent ?? event.nativeEvent
       if (navigates(native)) return false
       const input: PlacementInput = {
@@ -984,7 +1023,10 @@ export function SurfacePlacementFamilyTool({ source }: { source?: AnyNode } = {}
       if (family.family === 'place-on-surface' && input.feature && event.nativeEvent?.ray) {
         const at = surfaceCoordinates(host, input.feature, input.point, (id) => nodes[id])
         const surface = evaluateSurface(host, input.feature, at.u, at.v, (id) => nodes[id])
-        const origin = pointIn(event.nativeEvent.ray.origin.toArray(), hostFrame)
+        const origin = pointIn(
+          authoredPlacementPoint(event.nativeEvent.ray.origin.toArray(), host.id, nodes),
+          hostFrame,
+        )
         const direction = hostFrame.axes.map((axis) =>
           axis.reduce((sum, n, i) => sum + n * event.nativeEvent.ray.direction.getComponent(i), 0),
         )
@@ -1018,13 +1060,24 @@ export function SurfacePlacementFamilyTool({ source }: { source?: AnyNode } = {}
       update(input)
       return true
     }
+    const leave = () => {
+      inputEpoch++
+      pendingGrid = null
+      pending = null
+      preview(null)
+    }
     const gridClick = (e: GridEvent) => {
       if (handledRelease) {
         handledRelease = false
         return
       }
       const native = e.nativeEvent?.nativeEvent ?? e.nativeEvent
-      if (navigates(native)) return
+      if (native?.ctrlKey || native?.metaKey) return
+      if (navigates(native)) {
+        native?.preventDefault?.()
+        leave()
+        return
+      }
       const epoch = inputEpoch
       const apply = () => {
         if (epoch !== inputEpoch || disposed || committed || (native && hostEvents.has(native)))
@@ -1041,6 +1094,7 @@ export function SurfacePlacementFamilyTool({ source }: { source?: AnyNode } = {}
     }
     const hitClick = (e: NodeEvent) => {
       const native = e.nativeEvent?.nativeEvent ?? e.nativeEvent
+      if (native?.ctrlKey || native?.metaKey) return
       if (native && gridClickEvents.has(native)) return
       if ((e.node.id === node.id && last) || hit(e)) {
         handledRelease = true
@@ -1159,6 +1213,10 @@ export function SurfacePlacementFamilyTool({ source }: { source?: AnyNode } = {}
       if (event.key === 'Alt' && last && !isTypingTarget(event.target))
         update({ ...last, alt: false })
     }
+    const blur = () => {
+      space = false
+      leave()
+    }
     const press = (event: PointerEvent) => {
       if (event.button === 2)
         rightPress = { x: event.clientX, y: event.clientY, time: performance.now() }
@@ -1196,7 +1254,7 @@ export function SurfacePlacementFamilyTool({ source }: { source?: AnyNode } = {}
         rightPress = null
         return
       }
-      if (navigates(event)) return
+      if (navigates(event) || event.ctrlKey || event.metaKey) return
       if (event.button !== 0 || (!pressDrag && !(moving && last?.view === '2d' && overPlan(event))))
         return
       swallowNextClick()
@@ -1215,6 +1273,7 @@ export function SurfacePlacementFamilyTool({ source }: { source?: AnyNode } = {}
       stopSnapUpdates = () => {}
       releaseWallEvents()
       releaseWallEvents = () => {}
+      emitter.off('grid:leave', leave)
       emitter.off('grid:move', grid)
       emitter.off('grid:click', gridClick)
       emitter.off('node:move', hit)
@@ -1222,6 +1281,7 @@ export function SurfacePlacementFamilyTool({ source }: { source?: AnyNode } = {}
       emitter.off('node:click', hitClick)
       window.removeEventListener('keydown', key)
       window.removeEventListener('keyup', keyUp)
+      window.removeEventListener('blur', blur)
       window.removeEventListener('pointerdown', press)
       window.removeEventListener('pointermove', planMove)
       window.removeEventListener('pointermove', pointerArrives, true)
@@ -1273,10 +1333,12 @@ export function SurfacePlacementFamilyTool({ source }: { source?: AnyNode } = {}
       if (moving) syncPlacementGridSurface(node, useScene.getState().nodes)
       window.addEventListener('keydown', key)
       window.addEventListener('keyup', keyUp)
+      window.addEventListener('blur', blur)
       window.addEventListener('pointerdown', press)
       window.addEventListener('pointermove', pointerArrives, true)
       window.addEventListener('pointermove', planMove)
       window.addEventListener('pointermove', pointerLeaves)
+      emitter.on('grid:leave', leave)
       emitter.on('grid:move', grid)
       emitter.on('grid:click', gridClick)
       emitter.on('node:move', hit)
@@ -1291,7 +1353,7 @@ export function SurfacePlacementFamilyTool({ source }: { source?: AnyNode } = {}
       return
     }
     return cleanup
-  }, [definition, kind, levelId, moving, selectedItem, toolDefaults])
+  }, [definition, kind, levelId, moving, selectedItem, toolDefaults, scene])
   if (!ghost || !Preview) return null
   return (
     <>

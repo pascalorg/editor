@@ -34,6 +34,7 @@ import {
 import { drawingSnapTargets } from '../../../lib/drawing-snap'
 import { familyGroundPoint, familySurfacePoint } from '../../../lib/family-surface-point'
 import { parseMeasurement } from '../../../lib/measurement-parser'
+import { presentedPlacementPoint } from '../../../lib/placement-presentation'
 import useEditor, {
   isAngleSnapActive,
   isGridSnapActive,
@@ -199,15 +200,23 @@ export function DrawingFamilyTool({ headless = false }: { headless?: boolean }) 
         useViewer.getState().setSelection({ selectedIds: ids })
       } else controller = make()
     }
-    const navigating = (native?: { ctrlKey?: boolean; metaKey?: boolean; buttons?: number }) =>
+    const navigating = (native?: {
+      shiftKey?: boolean
+      ctrlKey?: boolean
+      metaKey?: boolean
+      buttons?: number
+    }) =>
       space ||
-      native?.ctrlKey ||
-      native?.metaKey ||
+      native?.shiftKey ||
       !!((native?.buttons ?? 0) & 6) ||
       useViewer.getState().cameraDragging
     const inputFor = (event: GridEvent): DrawingInput | null => {
       const native = event.nativeEvent?.nativeEvent ?? event.nativeEvent
-      if (navigating(native)) return null
+      if (navigating(native)) {
+        native?.preventDefault?.()
+        controller.leave()
+        return null
+      }
       const nodes = useScene.getState().nodes
       const point = familySurfacePoint(
         event,
@@ -278,15 +287,17 @@ export function DrawingFamilyTool({ headless = false }: { headless?: boolean }) 
       }
     }
     const click = (event: GridEvent) => {
+      const native = event.nativeEvent?.nativeEvent ?? event.nativeEvent
+      if (native?.ctrlKey || native?.metaKey) return
       const input = inputFor(event)
       if (!input) return
       last = input
-      const native = event.nativeEvent?.nativeEvent ?? event.nativeEvent
       completed(controller.click(input, (native?.detail ?? 0) >= 2))
       usePlacementTyping.getState().clear()
     }
     const doubleClick = (event: GridEvent) => {
-      if (navigating(event.nativeEvent?.nativeEvent ?? event.nativeEvent)) return
+      const native = event.nativeEvent?.nativeEvent ?? event.nativeEvent
+      if (native?.ctrlKey || native?.metaKey || navigating(native)) return
       completed(controller.finish())
     }
     const hit = (event: NodeEvent, commit: boolean) => {
@@ -380,6 +391,10 @@ export function DrawingFamilyTool({ headless = false }: { headless?: boolean }) 
     const keyUp = (event: KeyboardEvent) => {
       if (event.code === 'Space') space = false
     }
+    const blur = () => {
+      space = false
+      controller.leave()
+    }
     const press = (event: PointerEvent) => {
       if (event.button === 2)
         rightPress = { x: event.clientX, y: event.clientY, time: performance.now() }
@@ -399,9 +414,11 @@ export function DrawingFamilyTool({ headless = false }: { headless?: boolean }) 
     // Capture prevents Backspace deleting the selected node before the family consumes it.
     window.addEventListener('keydown', key, true)
     window.addEventListener('keyup', keyUp)
+    window.addEventListener('blur', blur)
     window.addEventListener('pointerdown', press)
     window.addEventListener('pointerup', release)
     window.addEventListener('pointercancel', cancel)
+    emitter.on('grid:leave', controller.leave)
     emitter.on('grid:move', move)
     emitter.on('grid:click', click)
     emitter.on('grid:double-click', doubleClick)
@@ -415,9 +432,11 @@ export function DrawingFamilyTool({ headless = false }: { headless?: boolean }) 
       usePlacementTyping.getState().clear()
       window.removeEventListener('keydown', key, true)
       window.removeEventListener('keyup', keyUp)
+      window.removeEventListener('blur', blur)
       window.removeEventListener('pointerdown', press)
       window.removeEventListener('pointerup', release)
       window.removeEventListener('pointercancel', cancel)
+      emitter.off('grid:leave', controller.leave)
       emitter.off('grid:move', move)
       emitter.off('grid:click', click)
       emitter.off('grid:double-click', doubleClick)
@@ -431,8 +450,13 @@ export function DrawingFamilyTool({ headless = false }: { headless?: boolean }) 
   if (vertices.length < 2) return null
   const closed = definition?.placement?.family === 'draw-area'
   const poses = worldPoses(useScene.getState().nodes, { explicitParents: true })
+  const parentId = preview.nodes[0]?.parentId ?? levelId!
+  const parent = poses.pose(parentId) ?? identity
   const frame = relativeSurfaceFrame(
-    poses.pose(preview.nodes[0]?.parentId ?? levelId!) ?? identity,
+    {
+      ...parent,
+      position: presentedPlacementPoint(parent.position, parentId, useScene.getState().nodes),
+    },
     buildingId ? (poses.pose(buildingId) ?? identity) : identity,
   )
   const matrix = new Matrix4().fromArray([

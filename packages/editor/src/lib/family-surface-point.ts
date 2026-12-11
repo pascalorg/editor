@@ -10,6 +10,8 @@ import {
   worldPoses,
 } from '@pascal-app/core'
 import { frame, transformPoint } from '@pascal-app/core/procedural-items'
+import { useViewer } from '@pascal-app/viewer'
+import { authoredPlacementPoint, presentedPlacementPoint } from './placement-presentation'
 
 /** Ground samples and authored drawing points use the parent's local frame. */
 export function familyGroundPoint(
@@ -25,7 +27,14 @@ export function familySurfacePoint(
   parent: AnyNode | undefined,
   nodes: Readonly<Record<string, AnyNode>>,
 ): [number, number, number] {
-  if (!parent) return event.position
+  if (!parent)
+    return authoredPlacementPoint(
+      event.position,
+      'node' in event
+        ? event.node.id
+        : (event.surfaceHit?.hostId ?? useViewer.getState().selection.levelId),
+      nodes,
+    )
   const poses = worldPoses(nodes, { explicitParents: true })
   const parentFrame = poses.pose(parent.id) ?? frame([0, 0, 0])
   const localPoint = (point: [number, number, number]) =>
@@ -37,7 +46,9 @@ export function familySurfacePoint(
   if (localRay) {
     const frameId = 'localFrameId' in event ? event.localFrameId : undefined
     const rayFrame = frameId ? poses.pose(frameId) : null
-    origin = rayFrame ? transformPoint(rayFrame, localRay.origin) : localRay.origin
+    origin = rayFrame
+      ? presentedPlacementPoint(transformPoint(rayFrame, localRay.origin), frameId, nodes)
+      : localRay.origin
     direction = rayFrame
       ? ([0, 1, 2].map((i) =>
           rayFrame.axes.reduce((sum, axis, j) => sum + axis[i]! * localRay.direction[j]!, 0),

@@ -838,7 +838,7 @@ for (const route of ['item', 'item-events', 'registry', '2d'])
     )
     const copy = await duplicate(renderer)
     const target = route === 'item' ? usePlacementPreview.getState() : window
-    const method = route === 'item' ? 'set' : 'addEventListener'
+    const method = route === 'item' ? 'clear' : 'addEventListener'
     const original = (target as any)[method].bind(target)
     const setup = spyOn(target as any, method).mockImplementation((...args: any[]) => {
       if (route === 'item' || args[0] === 'pointerup')

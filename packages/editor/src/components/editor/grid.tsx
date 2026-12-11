@@ -1,6 +1,6 @@
 'use client'
 
-import { emitter, type GridEvent, sceneRegistry, useScene } from '@pascal-app/core'
+import { emitter, FLAT_GROUND_Y, type GridEvent, sceneRegistry, useScene } from '@pascal-app/core'
 import {
   GRID_LAYER,
   getSceneTheme,
@@ -17,6 +17,7 @@ import { useGridEvents } from '../../hooks/use-grid-events'
 import { getPlacementSurface, usesOrientedPlacementPlane } from '../../lib/active-placement-surface'
 import { gridLocalNormal, gridLocalPoint, layHorizontalGrid } from '../../lib/grid-frame'
 import { resolvePlacementGridSurface } from '../../lib/placement-grid-surface'
+import { placesOnSiteGround } from '../../lib/site-ground-tools'
 import { getActiveGridPose } from '../../lib/world-grid-snap'
 import useEditor, { getActiveSnapContext, isGridSnapActive } from '../../store/use-editor'
 import useInteractionScope, { getMovingNode } from '../../store/use-interaction-scope'
@@ -197,14 +198,23 @@ export const Grid = ({
   // hit — the reveal stays put wherever the mesh origin sits and however it
   // is turned.
   const lastWorldCursorRef = useRef<Vector3 | null>(null)
+  const lostTargetRef = useRef(false)
   useEffect(() => {
     const onGridMove = (event: GridEvent) => {
+      if (useViewer.getState().cameraDragging) return
+      lostTargetRef.current = false
       lastWorldCursorRef.current ??= new Vector3()
       lastWorldCursorRef.current.set(...event.position)
     }
 
+    const leave = () => {
+      lostTargetRef.current = true
+      lastWorldCursorRef.current = null
+    }
+    emitter.on('grid:leave', leave)
     emitter.on('grid:move', onGridMove)
     return () => {
+      emitter.off('grid:leave', leave)
       emitter.off('grid:move', onGridMove)
     }
   }, [])
@@ -215,7 +225,7 @@ export const Grid = ({
     if (levelId) {
       const levelMesh = sceneRegistry.nodes.get(levelId)
       if (levelMesh) {
-        levelMesh.getWorldPosition(worldPosRef.current)
+        worldPosRef.current.setFromMatrixPosition(levelMesh.matrixWorld)
         levelY = gridLocalPoint(
           gridRef.current.parent,
           worldPosRef.current,
@@ -325,7 +335,11 @@ export const Grid = ({
         .sub(gridMesh.position)
         .applyQuaternion(invQuatRef.current)
       cursorPositionRef.current.set(wallCursorRef.current.x, wallCursorRef.current.y)
-      const nextGridY = onOrientedPlane ? levelY : surfacePoint.y
+      const nextGridY = placesOnSiteGround(useEditor.getState().tool)
+        ? FLAT_GROUND_Y
+        : onOrientedPlane
+          ? levelY
+          : surfacePoint.y
       if (lastGridYRef.current !== nextGridY) {
         lastGridYRef.current = nextGridY
         setGridY(nextGridY)
@@ -338,14 +352,30 @@ export const Grid = ({
       // the grid visibly drift up to a new floor height.
       const targetY = surfacePoint ? surfacePoint.y : levelY
       // Visual mesh rides 1mm above the surface: at exactly the surface Y the
-      // lattice is coplanar with the slab top and z-fights it. The event plane
-      // (`gridY` → useGridEvents) stays at the true surface height.
+      // lattice is coplanar with the slab top and z-fights it. Only Site terrain
+      // queries retain a stable input datum while the lattice follows the hit.
       layHorizontalGrid(
         getActiveGridPose(),
         targetY + 0.001,
         gridMesh.position,
         gridMesh.quaternion,
       )
+      if (surfacePoint && placesOnSiteGround(useEditor.getState().tool)) {
+        // Translate by whole sections AND cells so the finite patch follows distant
+        // landings without sliding either lattice underneath the cursor.
+        const step = useEditor.getState().gridSnapStep
+        const units = Math.round(sectionSize * 1e6)
+        const cells = Math.round(step * 1e6)
+        const gcd = (a: number, b: number): number => (b ? gcd(b, a % b) : a)
+        const period = (units * cells) / gcd(units, cells) / 1e6
+        invQuatRef.current.copy(gridMesh.quaternion).invert()
+        const local = wallCursorRef.current
+          .copy(surfacePoint)
+          .sub(gridMesh.position)
+          .applyQuaternion(invQuatRef.current)
+        local.set(Math.round(local.x / period) * period, Math.round(local.y / period) * period, 0)
+        gridMesh.position.add(local.applyQuaternion(gridMesh.quaternion))
+      }
       // Cursor uniform → plane-local XY, as for the wall plane above.
       const world = lastWorldCursorRef.current
       if (world) {
@@ -355,9 +385,10 @@ export const Grid = ({
           .applyQuaternion(invQuatRef.current)
         cursorPositionRef.current.set(local.x, local.y)
       }
-      if (lastGridYRef.current !== targetY) {
-        lastGridYRef.current = targetY
-        setGridY(targetY)
+      const inputY = placesOnSiteGround(useEditor.getState().tool) ? FLAT_GROUND_Y : targetY
+      if (lastGridYRef.current !== inputY) {
+        lastGridYRef.current = inputY
+        setGridY(inputY)
       }
     }
 
@@ -384,7 +415,7 @@ export const Grid = ({
     baseAlphaUniform.value = 0
     cellSizeUniform.value = editorState.gridSnapStep
     patchAlphaUniform.value = 1.5
-    gridRef.current.visible = snapPatchVisible
+    gridRef.current.visible = snapPatchVisible && !lostTargetRef.current
   })
 
   // Pass the geometry as a prop instead of a JSX child so the mesh
