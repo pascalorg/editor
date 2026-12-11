@@ -1,11 +1,10 @@
 'use client'
 
 import {
-  getEffectiveNode,
   isGlazedRoofSegment,
   type RoofNode,
   type RoofSegmentNode,
-  useLiveNodeOverrides,
+  useLiveNode,
   useNode,
   useRegistry,
   useScene,
@@ -27,8 +26,7 @@ import { getRoofDebugMaterials, getRoofMaterials } from '../roof/roof-materials'
 import { createPlaceholderGeometry } from '../shared/placeholder-geometry'
 
 export const RoofSegmentRenderer = ({ node: storedNode }: { node: RoofSegmentNode }) => {
-  useLiveNodeOverrides((state) => state.overrides.get(storedNode.id))
-  const node = getEffectiveNode(storedNode)
+  const node = useLiveNode(storedNode)
   const glazed = isGlazedRoofSegment(node)
   const ref = useRef<THREE.Mesh>(null!)
   const sceneMaterials = useScene((state) => state.materials)

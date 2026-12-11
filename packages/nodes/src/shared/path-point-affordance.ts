@@ -4,11 +4,14 @@ import {
   analyzePortConnectivity,
   type FloorplanAffordance,
   type FloorplanAffordanceSession,
+  linkPorts,
+  linksOf,
   type PortConnectivity,
   resolveConnectivityUpdates,
   useScene,
 } from '@pascal-app/core'
 import { isGridSnapActive, snapPointToGrid, type WallPlanPoint } from '@pascal-app/editor'
+import { findNearestPortXZ, type ScenePort } from '@pascal-app/editor/distribution'
 import { planRunEndCapFollowUpdates } from './automatic-run-end-cap'
 import {
   detectFittingEndpoint,
@@ -16,6 +19,7 @@ import {
   planFittingEndpointReaim,
 } from './fitting-endpoint-reaim'
 import { createFollowerFrames } from './follower-frames'
+import { endpointLinkUpdates } from './linked-port'
 
 /**
  * Shared "drag a path point" floor-plan affordance for polyline
@@ -73,29 +77,61 @@ export function createPathPointMoveAffordance<N extends PathShape & { id: AnyNod
       // the 2D twin of the 3D selection handle's behaviour. Takes precedence
       // over the rigid connectivity follow for this endpoint.
       const fittingEndpoint: FittingEndpoint | null = isEndpoint
-        ? detectFittingEndpoint(kind, initialPath, pointIndex, nodes)
+        ? detectFittingEndpoint(kind, initialPath, pointIndex, nodes, node.id)
         : null
 
       const connectivity: PortConnectivity | null = isEndpoint
         ? analyzePortConnectivity(node as unknown as AnyNode, nodes)
         : null
 
-      // Report every node the drag may write so the dispatcher snapshots them
-      // for the single-undo dance.
+      const own = node as unknown as AnyNode
+      const endpoint = pointIndex === 0 ? 'start' : 'end'
+      const system = linkPorts(own)?.find((p) => p.id === endpoint)?.system
+      // Snapshot possible collars once; pointer frames never enumerate the scene.
+      const snapPorts: ScenePort[] = isEndpoint
+        ? Object.values(nodes).flatMap((candidate) =>
+            candidate.id === node.id || candidate.parentId !== own.parentId
+              ? []
+              : (linkPorts(candidate) ?? [])
+                  .filter(
+                    (p) =>
+                      (!system || !p.system || p.system === system) &&
+                      Math.abs(p.position[1] - y) < 1e-3,
+                  )
+                  .map((p) => ({ ...p, nodeId: candidate.id })),
+          )
+        : []
       const affectedIds: AnyNodeId[] = [
-        node.id,
-        ...(fittingEndpoint ? [fittingEndpoint.fitting.id as AnyNodeId] : []),
-        ...(connectivity?.connections.map((c) => c.nodeId) ?? []),
+        ...new Set([
+          node.id,
+          ...(fittingEndpoint ? [fittingEndpoint.fitting.id as AnyNodeId] : []),
+          ...(connectivity?.connections.map((c) => c.nodeId) ?? []),
+          ...snapPorts.map((p) => p.nodeId),
+          ...linksOf(own).flatMap((l) => (nodes[l.target] ? [nodes[l.target]!.id] : [])),
+        ]),
       ]
-      // The dispatcher commits what the last frame left in the scene.
       const frame = createFollowerFrames(nodes, node.id)
-      const write = (updates: { id: AnyNodeId; data: unknown }[]) =>
-        useScene.getState().updateNodes(
-          frame(updates as { id: AnyNodeId; data: Partial<AnyNode> }[]).map((update) => ({
-            id: update.id,
-            data: update.data as Partial<unknown> as never,
-          })),
+      let linkIds = new Set<AnyNodeId>()
+      const write = (
+        updates: { id: AnyNodeId; data: unknown }[],
+        detached = false,
+        snap?: ScenePort,
+      ) => {
+        const batch = new Map(
+          frame(updates as { id: AnyNodeId; data: Partial<AnyNode> }[]).map((u) => [u.id, u]),
         )
+        // Restore the previous frame's link fields before authoring this frame.
+        for (const id of linkIds)
+          batch.set(id, {
+            id,
+            data: { ...batch.get(id)?.data, links: [...linksOf(nodes[id])] } as Partial<AnyNode>,
+          })
+        const next = isEndpoint
+          ? endpointLinkUpdates(nodes, [...batch.values()], node.id, endpoint, detached, snap)
+          : [...batch.values()]
+        linkIds = new Set(next.filter((u) => 'links' in u.data).map((u) => u.id))
+        useScene.getState().updateNodes(next)
+      }
 
       const endCapUpdates = (nextPath: [number, number, number][]) => {
         if ((kind !== 'duct-segment' && kind !== 'pipe-segment') || !isEndpoint) return []
@@ -133,7 +169,9 @@ export function createPathPointMoveAffordance<N extends PathShape & { id: AnyNod
           // Plan coords map x→world X, y→world Z.
           const raw: WallPlanPoint = [planPoint[0], planPoint[1]]
           const [sx, sz] = isGridSnapActive() ? snapPointToGrid(raw) : raw
-          const dragged: [number, number, number] = [sx, y, sz]
+          let dragged: [number, number, number] = [sx, y, sz]
+          const snap = isEndpoint ? findNearestPortXZ(dragged, snapPorts, 0.4) : null
+          if (snap) dragged = [snap.position[0], y, snap.position[2]]
           // Alt = detach: break the joint for this drag — the elbow does NOT
           // re-aim and mated fittings / runs do NOT follow; the vertex moves
           // on its own. Mirrors the 3D selection drag and the wall corner.
@@ -144,18 +182,26 @@ export function createPathPointMoveAffordance<N extends PathShape & { id: AnyNod
           if (!detached && fittingEndpoint) {
             const plan = planFittingEndpointReaim(fittingEndpoint, pointIndex, dragged)
             if (!plan) return
-            write([
-              { id: node.id, data: { path: plan.path, wallAttachment: undefined } },
-              plan.fittingUpdate,
-              ...endCapUpdates(plan.path),
-            ])
+            write(
+              [
+                { id: node.id, data: { path: plan.path, wallAttachment: undefined } },
+                plan.fittingUpdate,
+                ...endCapUpdates(plan.path),
+              ],
+              false,
+              snap ?? undefined,
+            )
             return
           }
           const nextPath = initialPath.map((p, i) => (i === pointIndex ? dragged : p))
           const follow = detached ? [] : followUpdates(nextPath)
           // Joints that cannot follow hold the frame, like an out-of-range turn.
           if (!follow) return
-          write([{ id: node.id, data: { path: nextPath, wallAttachment: undefined } }, ...follow])
+          write(
+            [{ id: node.id, data: { path: nextPath, wallAttachment: undefined } }, ...follow],
+            detached,
+            snap ?? undefined,
+          )
         },
         canCommit() {
           const final = useScene.getState().nodes[node.id] as N | undefined

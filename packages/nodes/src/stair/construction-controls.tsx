@@ -8,7 +8,8 @@ import {
   usePascalI18n,
   useScene,
 } from '@pascal-app/core'
-import { MetricControl, SelectControl, ToggleControl } from '@pascal-app/editor'
+import { SelectControl, SliderControl, ToggleControl } from '@pascal-app/editor'
+import { useNodesFieldPreview } from '../shared/live-preview'
 
 const OPTIONS = [
   {
@@ -56,9 +57,18 @@ export function StairConstructionControls({
   onChange: (construction: StairConstruction | undefined) => void
 }) {
   const i18n = usePascalI18n()
+  const { preview, clear } = useNodesFieldPreview()
   const effective = node.construction ?? inherited
   const update = (patch: Partial<StairConstruction>) =>
     onChange(StairConstruction.parse({ ...effective, ...patch }))
+  const previewConstruction = (patch: Partial<StairConstruction>) =>
+    preview([
+      { id: node.id, data: { construction: StairConstruction.parse({ ...effective, ...patch }) } },
+    ])
+  const commitConstruction = (patch: Partial<StairConstruction>) => {
+    clear()
+    update(patch)
+  }
   return (
     <div className="space-y-3">
       <SelectControl
@@ -89,48 +99,60 @@ export function StairConstructionControls({
       {effective ? (
         <>
           {effective.mode === 'waist' ? (
-            <MetricControl
+            <SliderControl
               label={i18n._({
                 id: 'node.stair.constructionControls.waistThickness',
                 message: 'Waist thickness',
               })}
               min={0.001}
               value={effective.waistThickness}
-              onChange={(waistThickness) => update({ waistThickness })}
+              onCancel={clear}
+              onChange={(waistThickness) => previewConstruction({ waistThickness })}
+              onCommit={(waistThickness) => commitConstruction({ waistThickness })}
+              restoreOnCommit={false}
               unit="m"
               step={0.01}
               precision={3}
             />
           ) : null}
-          <MetricControl
+          <SliderControl
             label={i18n._({
               id: 'node.stair.constructionControls.treadThickness',
               message: 'Tread thickness',
             })}
             min={0.001}
             value={effective.treadThickness}
-            onChange={(treadThickness) => update({ treadThickness })}
+            onCancel={clear}
+            onChange={(treadThickness) => previewConstruction({ treadThickness })}
+            onCommit={(treadThickness) => commitConstruction({ treadThickness })}
+            restoreOnCommit={false}
             unit="m"
             step={0.01}
             precision={3}
           />
-          <MetricControl
+          <SliderControl
             label={i18n._({ id: 'node.stair.constructionControls.nosing', message: 'Nosing' })}
             min={0}
             value={effective.nosing}
-            onChange={(nosing) => update({ nosing })}
+            onCancel={clear}
+            onChange={(nosing) => previewConstruction({ nosing })}
+            onCommit={(nosing) => commitConstruction({ nosing })}
+            restoreOnCommit={false}
             unit="m"
             step={0.005}
             precision={3}
           />
-          <MetricControl
+          <SliderControl
             label={i18n._({
               id: 'node.stair.constructionControls.treadFinish',
               message: 'Tread finish',
             })}
             min={0}
             value={effective.finishThickness}
-            onChange={(finishThickness) => update({ finishThickness })}
+            onCancel={clear}
+            onChange={(finishThickness) => previewConstruction({ finishThickness })}
+            onCommit={(finishThickness) => commitConstruction({ finishThickness })}
+            restoreOnCommit={false}
             unit="m"
             step={0.005}
             precision={3}
@@ -146,14 +168,17 @@ export function StairConstructionControls({
                 onChange={(closedRisers) => update({ closedRisers })}
               />
               {effective.closedRisers ? (
-                <MetricControl
+                <SliderControl
                   label={i18n._({
                     id: 'node.stair.constructionControls.riserThickness',
                     message: 'Riser thickness',
                   })}
                   min={0.001}
                   value={effective.riserThickness}
-                  onChange={(riserThickness) => update({ riserThickness })}
+                  onCancel={clear}
+                  onChange={(riserThickness) => previewConstruction({ riserThickness })}
+                  onCommit={(riserThickness) => commitConstruction({ riserThickness })}
+                  restoreOnCommit={false}
                   unit="m"
                   step={0.005}
                   precision={3}
@@ -163,26 +188,32 @@ export function StairConstructionControls({
           )}
           {effective.mode === 'side-stringers' || effective.mode === 'center-stringer' ? (
             <>
-              <MetricControl
+              <SliderControl
                 label={i18n._({
                   id: 'node.stair.constructionControls.stringerWidth',
                   message: 'Stringer width',
                 })}
                 min={0.001}
                 value={effective.stringerWidth}
-                onChange={(stringerWidth) => update({ stringerWidth })}
+                onCancel={clear}
+                onChange={(stringerWidth) => previewConstruction({ stringerWidth })}
+                onCommit={(stringerWidth) => commitConstruction({ stringerWidth })}
+                restoreOnCommit={false}
                 unit="m"
                 step={0.01}
                 precision={3}
               />
-              <MetricControl
+              <SliderControl
                 label={i18n._({
                   id: 'node.stair.constructionControls.stringerDepth',
                   message: 'Stringer depth',
                 })}
                 min={0.001}
                 value={effective.stringerDepth}
-                onChange={(stringerDepth) => update({ stringerDepth })}
+                onCancel={clear}
+                onChange={(stringerDepth) => previewConstruction({ stringerDepth })}
+                onCommit={(stringerDepth) => commitConstruction({ stringerDepth })}
+                restoreOnCommit={false}
                 unit="m"
                 step={0.01}
                 precision={3}

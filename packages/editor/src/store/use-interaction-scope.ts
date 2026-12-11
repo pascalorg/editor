@@ -371,4 +371,18 @@ export const useMovingNode = (): AnyNode | null => useInteractionScope((s) => mo
 export const getMovingNode = (): AnyNode | null =>
   movingNodeOf(useInteractionScope.getState().scope)
 
+// Read-only observation for development gesture receipts; no authored state is exposed.
+if (process.env.NODE_ENV === 'development' && typeof window !== 'undefined') {
+  Object.assign(window, {
+    __editorInteraction: () => {
+      const preview = usePlacementPreview.getState().node
+      return {
+        movingNodeId: getMovingNode()?.id ?? null,
+        preview:
+          preview && 'position' in preview ? { id: preview.id, position: preview.position } : null,
+      }
+    },
+  })
+}
+
 export default useInteractionScope

@@ -7,7 +7,7 @@ import {
   type SkylightNode,
   type SkylightOpeningSide,
   useInteractive,
-  useLiveNodeOverrides,
+  useLiveNode,
   useRegistry,
   useScene,
 } from '@pascal-app/core'
@@ -678,11 +678,7 @@ const SkylightRenderer = ({ node: storeNode }: { node: SkylightNode }) => {
   const colorPreset: ColorPreset = useViewer((s) => s.colorPreset)
   const sceneTheme = useViewer((s) => s.sceneTheme)
 
-  const liveOverrides = useLiveNodeOverrides((state) => state.get(storeNode.id))
-  const node = useMemo(
-    () => (liveOverrides ? ({ ...storeNode, ...liveOverrides } as SkylightNode) : storeNode),
-    [storeNode, liveOverrides],
-  )
+  const node = useLiveNode(storeNode)
 
   const segment = useScene((state) =>
     node.roofSegmentId
@@ -755,7 +751,7 @@ const SkylightRenderer = ({ node: storeNode }: { node: SkylightNode }) => {
   const surfaceFrame = useMemo(() => {
     if (!segment) return { point: new THREE.Vector3(), normal: new THREE.Vector3(0, 1, 0) }
     return getRoofOuterSurfaceFrameAtPoint(segment, node.position[0] ?? 0, node.position[2] ?? 0)
-  }, [segment, node.position[0], node.position[2], node.rotation, liveOverrides, storeNode.id])
+  }, [segment, node.position[0], node.position[2], node.rotation, storeNode.id])
 
   const surfaceQuat = useMemo(
     () => surfaceQuatFromNormal(surfaceFrame.normal, new THREE.Quaternion()),

@@ -93,22 +93,6 @@ export function buildFenceFeatureSymbol(
         }
       }
     }
-    if (isSelected) {
-      for (const [edge, point] of [
-        ['start', start],
-        ['center', getFenceCenterlineFrameAt(node, feature.centerT).point],
-        ['end', end],
-      ] as const) {
-        children.push({
-          kind: 'endpoint-handle',
-          point: [point.x, point.y],
-          state: 'idle',
-          variant: 'curve',
-          affordance: 'move-feature',
-          payload: { edge },
-        })
-      }
-    }
   }
 
   if (data.kind === 'opening') {

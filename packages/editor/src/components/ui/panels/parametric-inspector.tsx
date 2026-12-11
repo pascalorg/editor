@@ -8,6 +8,8 @@ import {
   getNodeIntentHeightFieldKey,
   getNodeTopBinding,
   type IconRef,
+  isNodeDuplicable,
+  matchActivePreset,
   nodeRegistry,
   type ParamAction,
   type ParametricTarget,
@@ -15,14 +17,19 @@ import {
   type ParamField,
   type ParamGroup,
   type ParamValues,
+  resolveParamBounds,
+  resolveParamHost,
   useLiveNodeOverrides,
+  usePascalI18n,
   useScene,
-  type ZoneNode, usePascalI18n,
+  type ZoneNode,
 } from '@pascal-app/core'
 import { useViewer } from '@pascal-app/viewer'
 import { Icon } from '@iconify/react'
-import { Move, Trash2 } from 'lucide-react'
+import { ArrowUp, Copy, Move, Trash2 } from 'lucide-react'
 import { type ComponentType, lazy, Suspense, useCallback, useEffect, useMemo, useRef } from 'react'
+import { useShallow } from 'zustand/react/shallow'
+import { duplicateNodeAndPickUp } from '../../editor/duplicate-node'
 import { resolveMoveActionNode } from '../../../lib/direct-manipulation'
 import { registryMoveDisabled } from '../../../lib/node-action-movement'
 import { commitParametricNodeFields } from '../../../lib/parametric-node-update'
@@ -75,6 +82,15 @@ export function ParametricInspector({
   const moveDisabled = useScene((s) => {
     const node = selectedId ? s.nodes[selectedId] : undefined
     return node ? registryMoveDisabled(node) : false
+  })
+  const canDuplicate = useScene((s) => {
+    const node = selectedId ? s.nodes[selectedId] : undefined
+    return Boolean(node?.parentId && isNodeDuplicable(node))
+  })
+  const parentId = useScene((s) => {
+    const node = selectedId ? s.nodes[selectedId] : undefined
+    const pid = node?.parentId as AnyNodeId | null | undefined
+    return pid && s.nodes[pid] ? pid : null
   })
   // Subscribe only to the *type* — a string primitive that doesn't change
   // when slider values change. Without this, every updateNode tick during
@@ -144,6 +160,23 @@ export function ParametricInspector({
     clearSelection()
   }, [selectedId, clearSelection])
 
+  const handleDuplicate = useCallback(() => {
+    if (!selectedId) return
+    const node = useScene.getState().nodes[selectedId]
+    if (!node) return
+    duplicateNodeAndPickUp(node)
+  }, [selectedId])
+
+  const handleSelectParent = useCallback(() => {
+    if (!selectedId) return
+    if (target && subId) {
+      setSelection({ selectedIds: [selectedId], selectedSubId: null })
+      return
+    }
+    if (!parentId) return
+    setSelection({ selectedIds: [parentId], selectedSubId: null })
+  }, [selectedId, target, subId, parentId, setSelection])
+
   const handleDelete = useCallback(
     (withZoneContent = false) => {
       if (!selectedId) return
@@ -198,11 +231,18 @@ export function ParametricInspector({
   const canMove = !!def.capabilities.movable && !moveDisabled
   // With a row or part shown, the node-wide actions say they act on the whole element.
   const wholeElementScope = !!(target && subId)
+  const canSelectParent = Boolean(wholeElementScope || parentId)
   const canDelete = def.capabilities.deletable !== false
   const isZone = nodeType === 'zone'
 
   const groups = (targetView?.groups ?? parametrics.groups) as ParamGroup<AnyNode>[]
   const actions = [...(parametrics.actions ?? []), ...(targetView?.actions ?? [])] as ParamAction<AnyNode>[]
+  const actionCount =
+    (canMove ? 1 : 0) +
+    (canDuplicate ? 1 : 0) +
+    (canSelectParent ? 1 : 0) +
+    (canDelete ? 1 : 0) +
+    actions.length
   const intentTopHandled = Boolean(
     intentTopFieldKey &&
       groups.some((group) =>
@@ -254,9 +294,9 @@ export function ParametricInspector({
           <CustomPanelSlot Component={TrailingSection} nodeId={selectedId} />
         </Suspense>
       )}
-      {(canMove || canDelete || actions.length > 0) && (
+      {(canMove || canDuplicate || canSelectParent || canDelete || actions.length > 0) && (
         <PanelSection title={i18n._({ id: 'editor.panels.parametricInspector.actions', message: 'Actions' })}>
-          <ActionGroup className={isZone ? 'flex-col' : actions.length ? 'grid grid-cols-2 gap-2' : undefined}>
+          <ActionGroup className={isZone ? 'flex-col' : actionCount > 2 ? 'grid grid-cols-2 gap-2' : undefined}>
             {canMove && (
               <ActionButton
                 icon={<Move className="h-4 w-4" />}
@@ -266,6 +306,20 @@ export function ParametricInspector({
                     : i18n._({ id: 'editor.panels.parametricInspector.moveKind', message: 'Move {kind}', values: { kind } })
                 }
                 onClick={handleMove}
+              />
+            )}
+            {canDuplicate && (
+              <ActionButton
+                icon={<Copy className="h-4 w-4" />}
+                label={i18n._({ id: 'editor.panels.parametricInspector.duplicate', message: 'Duplicate' })}
+                onClick={handleDuplicate}
+              />
+            )}
+            {canSelectParent && (
+              <ActionButton
+                icon={<ArrowUp className="h-4 w-4" />}
+                label={i18n._({ id: 'editor.panels.parametricInspector.selectParent', message: 'Select parent' })}
+                onClick={handleSelectParent}
               />
             )}
             {actions.map((action, i) => (
@@ -407,7 +461,11 @@ function FieldRenderer({ field, nodeId, onUpdate }: FieldRendererProps) {
   // changes — same outcome.
   const value = useScene((s) => {
     const n = s.nodes[nodeId]
-    return n ? (n as Record<string, unknown>)[key] : undefined
+    if (!n) return undefined
+    if (field.kind === 'preset') {
+      return matchActivePreset(n, field.presets, field.match === 'key' ? key : undefined)
+    }
+    return (n as Record<string, unknown>)[key]
   })
   // visibleIf may consult other fields on the node — subscribe to its boolean
   // result so we re-evaluate when relevant.
@@ -420,6 +478,36 @@ function FieldRenderer({ field, nodeId, onUpdate }: FieldRendererProps) {
     const n = s.nodes[nodeId]
     return n ? (visibleIf?.(n as AnyNode) ?? true) && (appliesTo?.(n as AnyNode) ?? true) : false
   })
+  const resolvedBounds = useScene(
+    useShallow((s) => {
+      if (field.kind !== 'number') return { min: undefined, max: undefined }
+      if (!field.bounds) return { min: field.min, max: field.max }
+      const n = s.nodes[nodeId]
+      return resolveParamBounds(field, n, n ? resolveParamHost(n, s.nodes) : null)
+    }),
+  )
+  const previewKeys = useRef<string[]>([])
+  const clearPreview = useCallback(() => {
+    if (previewKeys.current.length === 0) return
+    useLiveNodeOverrides.getState().clearFields(nodeId, previewKeys.current)
+    previewKeys.current = []
+    useScene.getState().markDirty(nodeId)
+  }, [nodeId])
+  useEffect(() => clearPreview, [clearPreview])
+  const preview = useCallback(
+    (patch: Partial<AnyNode>) => {
+      previewKeys.current = Object.keys(patch)
+      previewMultiNodeFields([[nodeId, patch]])
+    },
+    [nodeId],
+  )
+  const commit = useCallback(
+    (patch: Partial<AnyNode>) => {
+      clearPreview()
+      onUpdate(patch)
+    },
+    [clearPreview, onUpdate],
+  )
   const isIntentTopField = useScene((s) => {
     const node = s.nodes[nodeId]
     if (!node || !nodeRegistry.get(node.type)?.intent?.top) return false
@@ -448,7 +536,18 @@ function FieldRenderer({ field, nodeId, onUpdate }: FieldRendererProps) {
     )
   }
 
-  return <ParametricFieldControl field={field} onChange={onUpdate} value={value} />
+  const isContinuous = field.kind === 'number' || field.kind === 'vec3'
+  return (
+    <ParametricFieldControl
+      field={field}
+      max={resolvedBounds.max}
+      min={resolvedBounds.min}
+      onCancel={isContinuous ? clearPreview : undefined}
+      onChange={isContinuous ? preview : onUpdate}
+      onCommit={isContinuous ? commit : undefined}
+      value={value}
+    />
+  )
 }
 
 function CustomFieldRenderer({
@@ -525,6 +624,14 @@ function TargetFieldRenderer({
     if (!node) return false
     return Boolean(getNodeTopBinding(node) || getIntentTopConfig(node)?.resetToDefault?.(node, s.nodes))
   })
+  const resolvedBounds = useScene(
+    useShallow((s) => {
+      if (field.kind !== 'number') return { min: undefined, max: undefined }
+      if (!field.bounds) return { min: field.min, max: field.max }
+      const n = s.nodes[nodeId]
+      return resolveParamBounds(field, n, n ? resolveParamHost(n, s.nodes) : null)
+    }),
+  )
   if (isIntentTopField && showIntentTopRow && field.kind === 'number') {
     return (
       <IntentHeightRow
@@ -546,6 +653,8 @@ function TargetFieldRenderer({
   return (
     <ParametricFieldControl
       field={field}
+      max={resolvedBounds.max}
+      min={resolvedBounds.min}
       onCancel={clearPreview}
       onChange={preview}
       onCommit={commit}

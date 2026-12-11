@@ -15,6 +15,7 @@ import {
   useLiveNodeOverrides,
   usePascalI18n,
   useScene,
+  withPortTopologyLinks,
 } from '@pascal-app/core'
 import {
   AXIS_MOVE_DRAG_LABEL,
@@ -39,6 +40,7 @@ import {
   planFittingEndpointReaim,
 } from '../shared/fitting-endpoint-reaim'
 import { useHandleDragScope } from '../shared/handle-drag-scope'
+import { endpointLinkUpdates } from '../shared/linked-port'
 import { PipeFittingGhost, PipeSegmentGhost } from '../shared/mep-ghost'
 import { hideNodeForPreview } from '../shared/node-batch/release'
 import { DWV_PORT_SYSTEMS } from '../shared/port-systems'
@@ -184,6 +186,7 @@ const PipePointHandles = ({ pipe, target }: { pipe: PipeSegmentNode; target: Obj
     // final commit must omit elbow / connectivity updates. Tracked live so
     // `onUp` knows what the last frame did.
     detached: boolean
+    snapTarget?: { nodeId: AnyNodeId; id: string }
   } | null>(null)
 
   const makeRay = (clientX: number, clientY: number) => {
@@ -432,7 +435,13 @@ const PipePointHandles = ({ pipe, target }: { pipe: PipeSegmentNode; target: Obj
     // any direction instead of being locked to the segment's own axis, the
     // way a wall corner drags. Detected once against a drag-start snapshot.
     const fittingEndpoint: FittingEndpoint | null = isEndpoint
-      ? detectFittingEndpoint('pipe-segment', initialPath, index, useScene.getState().nodes)
+      ? detectFittingEndpoint(
+          'pipe-segment',
+          initialPath,
+          index,
+          useScene.getState().nodes,
+          pipe.id,
+        )
       : null
     const partnerId = fittingEndpoint?.fitting.metadata?.altJoint
       ? ((fittingEndpoint.fitting.metadata.partnerIds as string[] | undefined)?.find(
@@ -440,6 +449,13 @@ const PipePointHandles = ({ pipe, target }: { pipe: PipeSegmentNode; target: Obj
         ) as AnyNodeId | undefined)
       : undefined
     const partner = partnerId ? useScene.getState().nodes[partnerId] : undefined
+    const snapPorts = collectScenePorts({
+      excludeNodeId: pipe.id,
+      levelId: (findLevelAncestorId(pipe.id, useScene.getState().nodes) ?? undefined) as
+        | AnyNodeId
+        | undefined,
+      systems: DWV_PORT_SYSTEMS,
+    })
     const onMove = (event: PointerEvent) => {
       const drag = dragRef.current
       if (!drag) return
@@ -476,19 +492,13 @@ const PipePointHandles = ({ pipe, target }: { pipe: PipeSegmentNode; target: Obj
         }
       }
       if (!next) return
+      drag.snapTarget = undefined
       if (isEndpoint && (detached || !drag.fittingEndpoint)) {
-        const port = findNearestPortXZ(
-          [next[0], next[1], next[2]],
-          collectScenePorts({
-            excludeNodeId: pipe.id,
-            levelId: (findLevelAncestorId(pipe.id, useScene.getState().nodes) ?? undefined) as
-              | AnyNodeId
-              | undefined,
-            systems: DWV_PORT_SYSTEMS,
-          }),
-          PORT_SNAP_RADIUS_M,
-        )
-        if (port) next = [port.position[0], port.position[1], port.position[2]]
+        const port = findNearestPortXZ([next[0], next[1], next[2]], snapPorts, PORT_SNAP_RADIUS_M)
+        if (port) {
+          next = [port.position[0], port.position[1], port.position[2]]
+          drag.snapTarget = port
+        }
       }
       if (next[0] === drag.current[0] && next[1] === drag.current[1] && next[2] === drag.current[2])
         return
@@ -521,7 +531,18 @@ const PipePointHandles = ({ pipe, target }: { pipe: PipeSegmentNode; target: Obj
       const finalBatch = commit ? buildDragBatch(drag, drag.current, detached) : null
       resumeSceneHistory(useScene)
       if (moved && finalBatch) {
-        useScene.getState().updateNodes(finalBatch)
+        useScene
+          .getState()
+          .updateNodes(
+            endpointLinkUpdates(
+              useScene.getState().nodes,
+              finalBatch,
+              pipe.id,
+              drag.index === 0 ? 'start' : 'end',
+              detached,
+              drag.snapTarget,
+            ),
+          )
       }
     }
 
@@ -698,11 +719,13 @@ const PipePointHandles = ({ pipe, target }: { pipe: PipeSegmentNode; target: Obj
       if (!change) return
       const scene = useScene.getState()
       if (change.create.length > 0 || change.delete.length > 0) {
-        scene.applyNodeChanges({
-          create: change.create.map((node) => ({ node, parentId })),
-          delete: change.delete.filter((id) => scene.nodes[id]),
-          update: change.update,
-        })
+        scene.applyNodeChanges(
+          withPortTopologyLinks(useScene.getState().nodes, {
+            create: change.create.map((node) => ({ node, parentId })),
+            delete: change.delete.filter((id) => scene.nodes[id]),
+            update: change.update,
+          }),
+        )
       } else {
         scene.updateNodes(change.update)
       }

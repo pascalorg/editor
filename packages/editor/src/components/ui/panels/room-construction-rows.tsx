@@ -62,7 +62,7 @@ import type { RoomSelectionRecord } from '@pascal-app/viewer/ui'
 import { cn } from '../../../lib/utils'
 import { roomPorchFramingCounts } from '../../../lib/room-construction'
 import { applyRoomPlan } from '../../../lib/room-structure-commands'
-import { MetricControl } from '../controls/metric-control'
+import { SliderControl } from '../controls/slider-control'
 import { SegmentedControl } from '../controls/segmented-control'
 import {
   DropdownMenu,
@@ -236,7 +236,7 @@ export function FloorHeightField({
   const [error, setError] = useState<string | null>(null)
   return (
     <div className="flex flex-col gap-1">
-      <MetricControl
+      <SliderControl
         className="h-8 text-xs"
         label={i18n._({ id: 'editor.panels.roomConstructionRows.height', message: 'Height' })}
         max={bounds?.max}
@@ -249,6 +249,7 @@ export function FloorHeightField({
           setError(result.status === 'conflict' ? floorHeightRefusalText(result, length) : null)
         }}
         precision={2}
+        restoreOnCommit={false}
         step={0.05}
         unit="m"
         value={draft ?? height}
@@ -665,7 +666,7 @@ export function PorchFramingFields({ zoneId }: { zoneId: string }) {
               value={porch.postSize}
             />
           </PartField>
-          <MetricControl
+          <SliderControl
             className="h-8 text-xs"
             label={i18n._({
               id: 'editor.panels.roomConstructionRows.postSpacingMax',
@@ -679,6 +680,7 @@ export function PorchFramingFields({ zoneId }: { zoneId: string }) {
               if (Math.abs(value - porch.postSpacing) > 1e-6) set({ postSpacing: value })
             }}
             precision={2}
+            restoreOnCommit={false}
             step={0.05}
             unit="m"
             value={spacing ?? porch.postSpacing}
@@ -755,7 +757,7 @@ export function RoomFloorConstructionField({ zoneId }: { zoneId: string }) {
   if (!owner) return null
   return (
     <div className="flex flex-col gap-1" data-room-floor-construction={owner.id}>
-      <MetricControl
+      <SliderControl
         className="h-8 text-xs"
         label={i18n._({ id: 'editor.panels.roomConstructionRows.floorThickness', message: 'Floor thickness' })}
         max={1}
@@ -767,6 +769,7 @@ export function RoomFloorConstructionField({ zoneId }: { zoneId: string }) {
           setError(applyRoomFloorConstruction(zoneId, { thickness: value }, owner.id))
         }}
         precision={2}
+        restoreOnCommit={false}
         step={0.01}
         unit="m"
         value={draft ?? owner.thickness}

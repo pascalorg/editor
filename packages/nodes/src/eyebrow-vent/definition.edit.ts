@@ -1,5 +1,9 @@
-import type { EyebrowVentNode as EyebrowVentNodeType, HandleDescriptor } from '@pascal-app/core'
+import type {
+  EyebrowVentNode as EyebrowVentNodeType,
+  CanonicalHandleDescriptor as HandleDescriptor,
+} from '@pascal-app/core'
 import type { NodeEditContribution } from '../definition-contributions'
+import { roofBindingFields } from '../shared/roof-binding-fields'
 import { eyebrowVentPaint } from './paint'
 import { eyebrowVentParametrics } from './parametrics'
 import type { EyebrowVentNode } from './schema'
@@ -9,7 +13,6 @@ const SIDE_HANDLE_OFFSET = 0.3
 const HEIGHT_HANDLE_OFFSET = 0.2
 
 // Snug to the vent corner so the rotate icon stays close to the item.
-const ROTATE_CORNER_OFFSET = 0.12
 
 const MIN_WIDTH = 0.4
 
@@ -27,7 +30,7 @@ function getBodyMidY(n: EyebrowVentNodeType): number {
 // are placed by their centre — so a single centred chevron per axis.
 function eyebrowWidthHandle(): HandleDescriptor<EyebrowVentNodeType> {
   return {
-    kind: 'linear-resize',
+    kind: 'extent',
     axis: 'x',
     anchor: 'center',
     min: MIN_WIDTH,
@@ -41,7 +44,7 @@ function eyebrowWidthHandle(): HandleDescriptor<EyebrowVentNodeType> {
 
 function eyebrowDepthHandle(): HandleDescriptor<EyebrowVentNodeType> {
   return {
-    kind: 'linear-resize',
+    kind: 'extent',
     axis: 'z',
     anchor: 'center',
     min: MIN_DEPTH,
@@ -55,7 +58,7 @@ function eyebrowDepthHandle(): HandleDescriptor<EyebrowVentNodeType> {
 
 function eyebrowHeightHandle(): HandleDescriptor<EyebrowVentNodeType> {
   return {
-    kind: 'linear-resize',
+    kind: 'extent',
     axis: 'y',
     anchor: 'min',
     min: MIN_HEIGHT,
@@ -67,31 +70,6 @@ function eyebrowHeightHandle(): HandleDescriptor<EyebrowVentNodeType> {
   }
 }
 
-function eyebrowRotateHandle(): HandleDescriptor<EyebrowVentNodeType> {
-  return {
-    kind: 'arc-resize',
-    axis: 'angular',
-    shape: 'rotate',
-    apply: (initial, delta) => ({ rotation: (initial.rotation ?? 0) - delta }),
-    placement: {
-      position: (n) => [
-        n.width / 2 + ROTATE_CORNER_OFFSET,
-        getBodyMidY(n),
-        n.depth / 2 + ROTATE_CORNER_OFFSET,
-      ],
-      rotationY: () => -Math.PI / 4,
-    },
-    // Guide ring centred on the vent, sized to pass through the corner icon so
-    // the icon rides the ring — matches cupola / solar-panel.
-    decoration: {
-      kind: 'ring',
-      radius: (n) =>
-        Math.hypot(n.width / 2 + ROTATE_CORNER_OFFSET, n.depth / 2 + ROTATE_CORNER_OFFSET),
-      y: (n) => getBodyMidY(n),
-    },
-  }
-}
-
 // `portal: 'grandparent'` on every handle — see box-vent's note. The vent
 // rides the roof→segment→node frame chain, so the handle rig must too, or the
 // handles (and rotate arc) render offset from the vent.
@@ -99,23 +77,20 @@ const eyebrowVentHandles: HandleDescriptor<EyebrowVentNodeType>[] = [
   eyebrowWidthHandle(),
   eyebrowDepthHandle(),
   eyebrowHeightHandle(),
-  eyebrowRotateHandle(),
 ].map((h): HandleDescriptor<EyebrowVentNodeType> => ({ ...h, portal: 'grandparent' }))
 
 export const eyebrowVentEditContribution: NodeEditContribution<typeof EyebrowVentNode> = {
   snapProfile: 'item',
+  placement: {
+    placedFields: roofBindingFields,
+    family: 'place-on-surface',
+    options: { surfaces: ['roof'], pose: 'normal', parent: 'host' },
+  },
+
   capabilities: {
     paint: eyebrowVentPaint,
   },
   parametrics: eyebrowVentParametrics,
   handles: eyebrowVentHandles,
   preview: () => import('./preview'),
-  tool: () => import('./tool'),
-  affordanceTools: {
-    move: () => import('./move-tool'),
-  },
-  toolHints: [
-    { key: 'Left click', label: 'Place eyebrow vent on roof' },
-    { key: 'Esc', label: 'Cancel' },
-  ],
 }

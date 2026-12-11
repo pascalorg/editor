@@ -20,31 +20,8 @@ import {
 import { type FencePlanPoint, snapFenceDraftPoint } from '../drafting'
 
 /**
- * Phase 5 Stage D — move-fence-endpoint drag affordance.
- *
- * Pure orchestration of an endpoint drag:
- *  - **begin**: snapshot originals (start / end / moving point / fixed
- *    point), look up linked fences (any other fence in the same parent
- *    whose start or end matches the moving point at activation time),
- *    cache walls + fences at the level for snap targets.
- *  - **preview**: snap the pointer (grid + 45° angle + wall/fence corner
- *    + span snaps via `snapFenceDraftPoint`), compute next start / end
- *    and the cascade of linked fence endpoint updates. Alt-key detaches
- *    the cascade for this tick (legacy "detach endpoint" semantics).
- *  - **apply**: writes the fence + linked fence endpoints into the
- *    scene. Drag-session paused history captures originals; cascade
- *    resolver fans dirty marks through `endpoint-match`.
- *  - **commit**: requires `hasChanged` && `isSegmentLongEnough(next)`.
- *    Performs the single-undo dance — revert to originals (snapshot),
- *    resume history, re-apply final draft — so the entire drag is one
- *    `Ctrl-Z` step. Returns false to reject; `createDragSession.cancel`
- *    restores all touched nodes.
- *  - **cancel**: nothing to do — `createDragSession.cancel`'s built-in
- *    `scene.restoreAll()` puts every touched node back.
- *
- * Pure data — no React, no DOM. Tests drive it through
- * `createDragSession` with a stub `SceneApi` + a `useScene` fixture
- * pre-populated by the test.
+ * Snap the endpoint and carry linked fences, with Alt detaching the moved end.
+ * The shared session adapter stages apply and commits the valid final draft atomically.
  */
 
 const LINKED_FENCE_ENDPOINT_EPSILON = 0.025
@@ -267,12 +244,6 @@ export const moveFenceEndpointDragAction: DragAction<MoveFenceEndpointCtx, MoveF
       // creation that preceded the activation).
       if (!isSegmentLongEnough(draft.start, draft.end)) return false
 
-      // Single-undo dance: revert to originals (paused history → no
-      // zundo record), resume history, then re-apply the final draft
-      // so zundo captures the entire drag as one undo step. terminate()
-      // calls resumeHistory again — depth-counted, becomes a no-op.
-      scene.restoreAll()
-      scene.resumeHistory()
       scene.update(ctx.fenceId, { start: draft.start, end: draft.end } as Partial<AnyNode>)
       const patched: AnyNodeId[] = [ctx.fenceId]
       if (!draft.detached) {
@@ -287,8 +258,7 @@ export const moveFenceEndpointDragAction: DragAction<MoveFenceEndpointCtx, MoveF
           patched.push(linked.id as AnyNodeId)
         }
       }
-      // The restoreAll above reverted any live host patch — re-run the
-      // election against the final endpoints so the committed fence stands
+      // Re-run the election against the final endpoints so the committed fence stands
       // on (or leaves) its deck. Uncapped: an endpoint drag has no commit
       // pointer ray worth trusting, matching the wall move commits.
       applyFenceSupportPatches(patched, scene)
@@ -297,7 +267,6 @@ export const moveFenceEndpointDragAction: DragAction<MoveFenceEndpointCtx, MoveF
 
     cancel: (_ctx, _scene) => {
       useAlignmentGuides.getState().clear()
-      // No-op otherwise — createDragSession.cancel() calls scene.restoreAll()
-      // which puts every touched node back via the snapshot.
+      // The adapter discards the staged patches.
     },
   }

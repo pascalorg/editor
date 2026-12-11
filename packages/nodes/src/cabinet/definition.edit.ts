@@ -3,8 +3,8 @@ import type {
   AnyNodeId,
   CabinetModuleNode as CabinetModuleNodeType,
   CabinetNode as CabinetNodeType,
-  HandleDescriptor,
-  LinearResizeHandle,
+  ExtentHandle,
+  CanonicalHandleDescriptor as HandleDescriptor,
   SceneApi,
 } from '@pascal-app/core'
 import type { NodeEditContribution } from '../definition-contributions'
@@ -813,7 +813,7 @@ function commitCabinetManualWidth(
 function cabinetWidthHandle(side: 'left' | 'right'): HandleDescriptor<CabinetEditableNode> {
   const sign = side === 'right' ? 1 : -1
   return {
-    kind: 'linear-resize',
+    kind: 'extent',
     axis: 'x',
     anchor: side === 'right' ? 'min' : 'max',
     min: (node, sceneApi) => {
@@ -1053,9 +1053,9 @@ function snapCabinetDepth(
   return snappedDepth
 }
 
-function cabinetDepthHandle(): LinearResizeHandle<CabinetEditableNode> {
+function cabinetDepthHandle(): ExtentHandle<CabinetEditableNode> {
   return {
-    kind: 'linear-resize',
+    kind: 'extent',
     axis: 'z',
     anchor: 'min',
     min: MIN_CABINET_DEPTH,
@@ -1343,7 +1343,7 @@ function cabinetWallDepthBounds(
 function cabinetWallGroupDepthHandles(
   selected: CabinetEditableNode,
   sceneApi: SceneApi,
-): LinearResizeHandle<CabinetEditableNode>[] {
+): ExtentHandle<CabinetEditableNode>[] {
   const targets = cabinetWallTargets(selected, sceneApi)
   if (targets.length < 2) return []
   const cornerIndex = buildWallCornerDepthIndex(sceneApi.nodes())
@@ -1388,7 +1388,7 @@ function cabinetWallGroupDepthHandles(
       return Math.min(bounds.max, Math.max(bounds.min, requestedDepth))
     }
     return {
-      kind: 'linear-resize',
+      kind: 'extent',
       axis,
       anchor: positive ? 'min' : 'max',
       min: () => depthBounds().min,
@@ -1396,7 +1396,7 @@ function cabinetWallGroupDepthHandles(
       currentValue: () =>
         sceneApi.get<CabinetEditableNode>(representative.id as AnyNodeId)?.depth ??
         representative.depth,
-      overrideTarget: () => representative.id as AnyNodeId,
+      target: () => representative.id as AnyNodeId,
       apply: (_node, depth) => ({ depth }),
       previewOverrides: (_node, depth, liveSceneApi) =>
         cabinetWallDepthPreview(
@@ -1449,7 +1449,7 @@ function cabinetConnectedRunDepthHandle(
   selected: CabinetNodeType,
   target: CabinetNodeType,
   sceneApi: SceneApi,
-): LinearResizeHandle<CabinetNodeType> {
+): ExtentHandle<CabinetNodeType> {
   const nodes = sceneApi.nodes() as Readonly<Record<AnyNodeId, AnyNode>>
   const selectedWorld = cabinetDuplicateWorldPose(selected, nodes)
   const targetWorld = cabinetDuplicateWorldPose(target, nodes)
@@ -1505,7 +1505,7 @@ function cabinetConnectedRunDepthHandle(
     return Math.min(bounds.max, Math.max(bounds.min, depth))
   }
   return {
-    kind: 'linear-resize',
+    kind: 'extent',
     axis,
     anchor: positive ? 'min' : 'max',
     min: (_node, liveSceneApi) => targetDepthBounds(liveSceneApi).min,
@@ -1514,7 +1514,7 @@ function cabinetConnectedRunDepthHandle(
       node.id === target.id
         ? node.depth
         : (sceneApi.get<CabinetNodeType>(target.id as AnyNodeId)?.depth ?? target.depth),
-    overrideTarget: () => target.id as AnyNodeId,
+    target: () => target.id as AnyNodeId,
     apply: (_node, depth) => ({ depth }),
     previewOverrides: (_node, depth, liveSceneApi) => {
       const liveTarget = liveSceneApi.get<CabinetNodeType>(target.id as AnyNodeId) ?? target
@@ -1568,7 +1568,7 @@ function cabinetConnectedRunDepthHandle(
 
 function cabinetHeightHandle(): HandleDescriptor<CabinetEditableNode> {
   return {
-    kind: 'linear-resize',
+    kind: 'extent',
     axis: 'y',
     anchor: 'min',
     min: MIN_CABINET_CARCASS_HEIGHT,
@@ -1587,7 +1587,7 @@ function cabinetHeightHandle(): HandleDescriptor<CabinetEditableNode> {
 
 function cabinetRotateHandle(): HandleDescriptor<CabinetEditableNode> {
   return {
-    kind: 'arc-resize',
+    kind: 'angle',
     axis: 'angular',
     shape: 'rotate',
     apply: (initial, delta, sceneApi) => {

@@ -314,3 +314,5 @@ const RobotRenderer = ({ node }: { node: RobotNode }) => {
 }
 
 export default RobotRenderer
+
+export const RobotPreview = ({ node }: { node: RobotNode }) => <RobotModel ghost node={node} />

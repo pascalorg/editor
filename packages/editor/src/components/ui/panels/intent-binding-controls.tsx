@@ -23,6 +23,8 @@ import {
   MIN_AXIS_SINE,
   nodeRegistry,
   type PascalI18n,
+  type PlanBinding,
+  resolveIntent,
   type SnapDatum,
   useLiveNodeOverrides,
   useLocale,
@@ -523,6 +525,63 @@ export function IntentSectionTopRow({
   return <IntentHeightRow nodeId={nodeId} />
 }
 
+let nextBindingPreviewOwner = 0
+
+/**
+ * Resolves a candidate base or plan binding patch without writing the scene
+ * store, publishing rigid transforms and live overrides to the transient channel.
+ */
+function publishIntentBindingPreview(
+  owner: string,
+  nodeId: AnyNodeId,
+  patch: Partial<AnyNode>,
+): boolean {
+  const doc = useScene.document
+  const current = doc.get(nodeId)
+  if (!current) return false
+  const candidate = { ...current, ...patch } as AnyNode
+  let resolvedPatch: Record<string, unknown> = { ...(patch as Record<string, unknown>) }
+  try {
+    const patches = resolveIntent(
+      {
+        get: (id) => (id === nodeId ? candidate : doc.get(id as AnyNodeId)),
+        ids: () => [nodeId],
+        byKind: (type) => doc.byKind(type),
+        followers: () => [],
+      },
+      [nodeId],
+    )
+    const own = patches.find((entry) => entry.id === nodeId)
+    if (own) {
+      resolvedPatch = { ...resolvedPatch, ...(own.data as Record<string, unknown>) }
+    }
+  } catch {
+    return false
+  }
+  const nextPosition = Array.isArray(resolvedPatch.position)
+    ? (resolvedPatch.position as [number, number, number])
+    : undefined
+  const deforms = 'params' in resolvedPatch || 'height' in resolvedPatch
+  const rawRotation = 'rotation' in current ? current.rotation : 0
+  const yaw = Array.isArray(rawRotation)
+    ? (rawRotation[1] ?? 0)
+    : typeof rawRotation === 'number'
+      ? rawRotation
+      : 0
+  doc.transient.publish(
+    owner,
+    {
+      overrides: { [nodeId]: resolvedPatch },
+      ...(nextPosition && !deforms
+        ? { transforms: { [nodeId]: { position: nextPosition, rotation: yaw } } }
+        : {}),
+    },
+    { transfer: true },
+  )
+  if (deforms) useScene.getState().markDirty(nodeId)
+  return deforms
+}
+
 /**
  * Generated inspector sections rendered inside `PanelWrapper` for any single selected node
  * whose `def.intent` declares `top`, `base`, or `plan` — visible ONLY when a binding (or
@@ -543,6 +602,40 @@ export function IntentActiveBindingsSection({
   const nodes = useScene((s) => s.nodes)
   const node = selectedId ? nodes[selectedId] : undefined
   const def = node ? nodeRegistry.get(node.type) : undefined
+  const liveOverride = useLiveNodeOverrides((s) => (selectedId ? s.get(selectedId) : undefined))
+
+  const previewOwnerRef = useRef<string | null>(null)
+  const deformedPreviewNodeRef = useRef<AnyNodeId | null>(null)
+  const getPreviewOwner = useCallback(() => {
+    previewOwnerRef.current ??= `intent-binding-preview:${++nextBindingPreviewOwner}`
+    return previewOwnerRef.current
+  }, [])
+  const clearBindingPreview = useCallback(() => {
+    if (previewOwnerRef.current) {
+      useScene.document.transient.clear(previewOwnerRef.current)
+    }
+    if (deformedPreviewNodeRef.current) {
+      const id = deformedPreviewNodeRef.current
+      deformedPreviewNodeRef.current = null
+      if (useScene.getState().nodes[id]) useScene.getState().markDirty(id)
+    }
+  }, [])
+  useEffect(() => clearBindingPreview, [clearBindingPreview, selectedId])
+
+  const previewBindingPatch = useCallback(
+    (targetId: AnyNodeId, patch: Partial<AnyNode>) => {
+      const deformed = publishIntentBindingPreview(getPreviewOwner(), targetId, patch)
+      if (deformed) deformedPreviewNodeRef.current = targetId
+    },
+    [getPreviewOwner],
+  )
+  const commitBindingPatch = useCallback(
+    (targetId: AnyNodeId, patch: Partial<AnyNode>) => {
+      clearBindingPreview()
+      useScene.getState().updateNode(targetId, patch)
+    },
+    [clearBindingPreview],
+  )
 
   const topConfig = node ? getIntentTopConfig(node) : null
   const topBinding = node && topConfig ? getNodeTopBinding(node) : undefined
@@ -581,8 +674,6 @@ export function IntentActiveBindingsSection({
 
   if (!(node && def?.intent && (showFallbackTopSection || baseBinding || planBinding))) return null
 
-  const updateNode = useScene.getState().updateNode
-
   const axisOptionsFor = (currentTarget: string, otherTarget?: string): IntentDatumOption[] => {
     const otherAxis = otherTarget
       ? axisDatums.find((entry) => entry.target === otherTarget)?.axis
@@ -606,6 +697,9 @@ export function IntentActiveBindingsSection({
       }))
   }
 
+  const shownBaseBinding = (liveOverride?.base as Binding | undefined) ?? baseBinding
+  const shownPlanBinding = (liveOverride?.planBinding as PlanBinding | undefined) ?? planBinding
+
   return (
     <>
       {showFallbackTopSection ? (
@@ -620,21 +714,21 @@ export function IntentActiveBindingsSection({
             chip={
               <IntentDatumChip
                 label={formatIntentDatumChip({
-                  targetNode: nodes[baseBinding.target as AnyNodeId],
-                  feature: baseBinding.feature ?? 'elevation',
-                  offset: baseBinding.offset,
+                  targetNode: nodes[(shownBaseBinding ?? baseBinding).target as AnyNodeId],
+                  feature: (shownBaseBinding ?? baseBinding).feature ?? 'elevation',
+                  offset: (shownBaseBinding ?? baseBinding).offset,
                   unit,
                   metricNotation,
                   i18n,
                   locale,
                 })}
                 onSelect={(datum) =>
-                  updateNode(node.id, {
+                  commitBindingPatch(node.id, {
                     base: { target: datum.target, feature: datum.feature, offset: baseBinding.offset },
                   } as Partial<AnyNode>)
                 }
                 onUnbind={() =>
-                  updateNode(
+                  commitBindingPatch(
                     node.id,
                     buildUnbindBasePatch(
                       node as AnyNode & { position?: readonly [number, number, number] },
@@ -646,9 +740,14 @@ export function IntentActiveBindingsSection({
               />
             }
             label={i18n._({ id: 'editor.intent.baseOffset', message: 'Base offset' })}
-            onChange={() => {}}
+            onCancel={clearBindingPreview}
+            onChange={(nextOffset) =>
+              previewBindingPatch(node.id, {
+                base: { ...baseBinding, offset: nextOffset },
+              } as Partial<AnyNode>)
+            }
             onCommit={(nextOffset) =>
-              updateNode(node.id, {
+              commitBindingPatch(node.id, {
                 base: { ...baseBinding, offset: nextOffset },
               } as Partial<AnyNode>)
             }
@@ -667,16 +766,16 @@ export function IntentActiveBindingsSection({
             chip={
               <IntentDatumChip
                 label={formatIntentDatumChip({
-                  targetNode: nodes[planBinding.primary.target as AnyNodeId],
+                  targetNode: nodes[(shownPlanBinding ?? planBinding).primary.target as AnyNodeId],
                   feature: 'axis',
-                  offset: planBinding.primary.offset,
+                  offset: (shownPlanBinding ?? planBinding).primary.offset,
                   unit,
                   metricNotation,
                   i18n,
                   locale,
                 })}
                 onSelect={(datum) =>
-                  updateNode(node.id, {
+                  commitBindingPatch(node.id, {
                     planBinding: {
                       ...planBinding,
                       primary: { target: datum.target, feature: 'axis', offset: 0 },
@@ -684,7 +783,7 @@ export function IntentActiveBindingsSection({
                   } as Partial<AnyNode>)
                 }
                 onUnbind={() =>
-                  updateNode(
+                  commitBindingPatch(
                     node.id,
                     buildUnbindPlanPatch(
                       node as AnyNode & { position?: readonly [number, number, number] },
@@ -696,9 +795,15 @@ export function IntentActiveBindingsSection({
               />
             }
             label={i18n._({ id: 'editor.intent.axisOffset', message: 'Axis offset' })}
-            onChange={() => {}}
+            onCancel={clearBindingPreview}
+            onChange={(nextOffset) =>
+              previewBindingPatch(
+                node.id,
+                buildPlanBindingEdit({ planBinding, slot: 'primary', value: nextOffset }),
+              )
+            }
             onCommit={(nextOffset) =>
-              updateNode(
+              commitBindingPatch(
                 node.id,
                 buildPlanBindingEdit({ planBinding, slot: 'primary', value: nextOffset }),
               )
@@ -714,16 +819,18 @@ export function IntentActiveBindingsSection({
               chip={
                 <IntentDatumChip
                   label={formatIntentDatumChip({
-                    targetNode: nodes[planBinding.secondary.target as AnyNodeId],
+                    targetNode: nodes[
+                      ((shownPlanBinding?.secondary ?? planBinding.secondary).target) as AnyNodeId
+                    ],
                     feature: 'axis',
-                    offset: planBinding.secondary.offset,
+                    offset: (shownPlanBinding?.secondary ?? planBinding.secondary).offset,
                     unit,
                     metricNotation,
                     i18n,
                     locale,
                   })}
                   onSelect={(datum) =>
-                    updateNode(node.id, {
+                    commitBindingPatch(node.id, {
                       planBinding: {
                         ...planBinding,
                         secondary: { target: datum.target, feature: 'axis', offset: 0 },
@@ -731,7 +838,7 @@ export function IntentActiveBindingsSection({
                     } as Partial<AnyNode>)
                   }
                   onUnbind={() =>
-                    updateNode(
+                    commitBindingPatch(
                       node.id,
                       buildUnbindPlanPatch(
                         node as AnyNode & { position?: readonly [number, number, number] },
@@ -746,9 +853,15 @@ export function IntentActiveBindingsSection({
                 id: 'editor.intent.secondAxisOffset',
                 message: 'Second axis offset',
               })}
-              onChange={() => {}}
+              onCancel={clearBindingPreview}
+              onChange={(nextOffset) =>
+                previewBindingPatch(
+                  node.id,
+                  buildPlanBindingEdit({ planBinding, slot: 'secondary', value: nextOffset }),
+                )
+              }
               onCommit={(nextOffset) =>
-                updateNode(
+                commitBindingPatch(
                   node.id,
                   buildPlanBindingEdit({ planBinding, slot: 'secondary', value: nextOffset }),
                 )
@@ -762,9 +875,15 @@ export function IntentActiveBindingsSection({
           ) : (
             <SliderControl
               label={i18n._({ id: 'editor.intent.alongAxis', message: 'Along axis' })}
-              onChange={() => {}}
+              onCancel={clearBindingPreview}
+              onChange={(nextAlong) =>
+                previewBindingPatch(
+                  node.id,
+                  buildPlanBindingEdit({ planBinding, slot: 'along', value: nextAlong }),
+                )
+              }
               onCommit={(nextAlong) =>
-                updateNode(
+                commitBindingPatch(
                   node.id,
                   buildPlanBindingEdit({ planBinding, slot: 'along', value: nextAlong }),
                 )

@@ -1,6 +1,7 @@
 import dedent from 'dedent'
 import { z } from 'zod'
 import { BaseNode, nodeType, objectId } from '../base'
+import { PortLinks } from '../port-link'
 import { HangerOverrides } from './hanger-overrides'
 
 /**
@@ -18,6 +19,7 @@ import { HangerOverrides } from './hanger-overrides'
  * drop below the floor into the joist / crawl space).
  */
 export const PipeSegmentNode = BaseNode.extend({
+  links: PortLinks,
   id: objectId('pipe-segment'),
   type: nodeType('pipe-segment'),
   // Polyline path in level-local meters. Minimum two points.

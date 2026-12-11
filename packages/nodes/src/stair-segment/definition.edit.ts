@@ -1,5 +1,5 @@
 import {
-  type HandleDescriptor,
+  type CanonicalHandleDescriptor as HandleDescriptor,
   planStairFlightHeightEdit,
   resolveStairWinder,
   type StairSegmentNode as StairSegmentNodeType,
@@ -46,7 +46,7 @@ function footprintBounds(node: StairSegmentNodeType) {
 
 function stairSegmentWidthHandle(side: 'left' | 'right'): HandleDescriptor<StairSegmentNodeType> {
   return {
-    kind: 'linear-resize',
+    kind: 'extent',
     axis: 'x',
     // 'min' factor=+1 / 'max' factor=-1 lets each arrow grow the value
     // when dragged outward (right edge: drag +X grows; left edge: drag -X
@@ -82,7 +82,7 @@ function stairSegmentWidthHandle(side: 'left' | 'right'): HandleDescriptor<Stair
 // neither sets `rotationY` for their `axis: 'z'` arrow.
 function stairSegmentLengthHandle(): HandleDescriptor<StairSegmentNodeType> {
   return {
-    kind: 'linear-resize',
+    kind: 'extent',
     axis: 'z',
     anchor: 'min',
     min: MIN_SEGMENT_LENGTH,
@@ -99,7 +99,7 @@ function stairSegmentLengthHandle(): HandleDescriptor<StairSegmentNodeType> {
 // segment's floor is at Y=0; dragging the top grows height upward.
 function stairSegmentHeightHandle(): HandleDescriptor<StairSegmentNodeType> {
   return {
-    kind: 'linear-resize',
+    kind: 'extent',
     axis: 'y',
     anchor: 'min',
     min: MIN_SEGMENT_HEIGHT,
