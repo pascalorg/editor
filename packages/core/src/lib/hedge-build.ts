@@ -36,6 +36,8 @@ export function hedgeBudgetOf(input: HedgeFormInput) {
   let [bodyTriangles, planted] = [0, 0]
   for (const run of input.runs) {
     bodyTriangles += Math.max(0, cellRowsOf(run)) * (columns - 1) * 2
+    // An open run closes both end sections: columns - 2 triangles each, the columns being odd.
+    if (!run.ring && cellRowsOf(run) > 0) bodyTriangles += 2 * (columns - 2)
     planted += lengthOf(run)
   }
   const girth = 2 * input.height + input.width

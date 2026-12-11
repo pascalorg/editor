@@ -97,6 +97,26 @@ function sectionOf(input: HedgeFormInput, columns: number): Float64Array {
   return points
 }
 
+/** Indices of one end cap: a strip zipping each column of a section to its mirror across the top. */
+const endCapIndices = (columns: number) => {
+  const pairs = Math.floor((columns - 1) / 2)
+  return (2 * pairs - (columns % 2 === 1 ? 1 : 0)) * 3
+}
+
+/**
+ * Closes an open run's end section, whose sides the end taper brings close but never together
+ * (and the bulges may push apart): each column is joined to its mirror, from the foot to the top.
+ */
+function writeEndCap(out: MeshWriter, base: number, columns: number) {
+  const pairs = Math.floor((columns - 1) / 2)
+  for (let j = 0; j < pairs; j++) {
+    const [left, nextLeft] = [base + j, base + j + 1]
+    const [right, nextRight] = [base + columns - 1 - j, base + columns - 2 - j]
+    if (nextLeft !== nextRight) writeTriangle(out, left, nextLeft, nextRight)
+    writeTriangle(out, left, nextRight, right)
+  }
+}
+
 function buildRun(
   input: HedgeFormInput,
   run: HedgeFootRun,
@@ -272,8 +292,12 @@ function buildRun(
       if (row >= first && row < first + chunkRows) shoots++
     }
     leaves += shoots * SHOOT_LEAVES
+    // An open run's end sections are pinched, not closed: stitch their two sides together.
+    const caps: number[] = []
+    if (!run.ring && first === 0) caps.push(0)
+    if (!run.ring && first + chunkRows === cellRows) caps.push(chunkRows)
     const vertices = (chunkRows + 1) * columns + leaves * 4
-    const bodyIndexCount = chunkRows * (columns - 1) * 6
+    const bodyIndexCount = chunkRows * (columns - 1) * 6 + caps.length * endCapIndices(columns)
     const indices = bodyIndexCount + leaves * 6
     const out: MeshWriter = {
       position: new Float32Array(vertices * 3),
@@ -318,6 +342,7 @@ function buildRun(
         writeTriangle(out, a, a + 1, d + 1)
         writeTriangle(out, a, d + 1, d)
       }
+    for (const r of caps) writeEndCap(out, r * columns, columns)
     for (let r = 0; r < chunkRows; r++) {
       const i = first + r
       const next = (i + 1) % rows
