@@ -202,6 +202,9 @@ function SceneEditor({ initialScene, meta: initialMeta }: SceneLoaderProps) {
   // The version of the last graph the live feed applied to the editor. A rename also moves
   // `versionRef`, but brings no graph, so only this says a newer scene is already showing.
   const appliedGraphVersionRef = useRef(meta.version)
+  // The name a save sends. A rename moves it with the version, before the next render, so a
+  // save started in between cannot write the old name back at the new version.
+  const nameRef = useRef(meta.name)
   // Node count of the graph the server is known to hold. Guards against the
   // autosave wipe class: a save fired from a not-yet-hydrated (empty) editor
   // store must never overwrite a populated server copy.
@@ -237,6 +240,7 @@ function SceneEditor({ initialScene, meta: initialMeta }: SceneLoaderProps) {
         }
         const next = (await response.json()) as SceneMeta
         versionRef.current = next.version
+        nameRef.current = next.name
         setRenamedTo(next.name)
         setSaveError(null)
       } catch (error) {
@@ -282,7 +286,7 @@ function SceneEditor({ initialScene, meta: initialMeta }: SceneLoaderProps) {
             'Content-Type': 'application/json',
             'If-Match': String(versionRef.current),
           },
-          body: new Blob(['{"name":', JSON.stringify(meta.name), ',"graph":', graphJson, '}'], {
+          body: new Blob(['{"name":', JSON.stringify(nameRef.current), ',"graph":', graphJson, '}'], {
             type: 'application/json',
           }),
           // `keepalive` lets the request outlive a page unload (the autosave
@@ -327,7 +331,7 @@ function SceneEditor({ initialScene, meta: initialMeta }: SceneLoaderProps) {
         pendingGraphSignaturesRef.current.delete(graphJson)
       }
     },
-    [meta.id, meta.name],
+    [meta.id],
   )
 
   useEffect(() => {
