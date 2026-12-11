@@ -10,7 +10,6 @@ import {
   nodeRegistry,
   relativeSurfaceFrame,
   resolveCeilingHeight,
-  resolveSiteGround,
   spatialGridManager,
   terrainSupportLift,
   useScene,
@@ -18,8 +17,7 @@ import {
 } from '@pascal-app/core'
 import { isTypingTarget, useViewer } from '@pascal-app/viewer'
 import { Line } from '@react-three/drei'
-import { context as threeContext } from '@react-three/fiber'
-import { type ComponentType, lazy, Suspense, useContext, useEffect, useMemo } from 'react'
+import { type ComponentType, lazy, Suspense, useEffect, useMemo } from 'react'
 import { Matrix4 } from 'three'
 import { create } from 'zustand'
 import { markToolCancelConsumed } from '../../../hooks/use-keyboard'
@@ -30,14 +28,7 @@ import {
   type DrawingPreview,
 } from '../../../lib/drawing-family'
 import { drawingSnapTargets } from '../../../lib/drawing-snap'
-import {
-  installFamilySiteGroundInput,
-  siteGroundParent,
-} from '../../../lib/family-site-ground-input'
 import { parseMeasurement } from '../../../lib/measurement-parser'
-import { clearGroundGridCursor } from '../../../lib/site-ground-grid'
-import { placesOnSiteGround } from '../../../lib/site-ground-tools'
-import { publishSiteGroundGrid, type SiteGround } from '../../../lib/site-pointer-ground'
 import useEditor, {
   isAngleSnapActive,
   isGridSnapActive,
@@ -72,7 +63,6 @@ const identity = {
 
 /** Both adapters mount this controller; only the visible input owner subscribes. */
 export function DrawingFamilyTool({ headless = false }: { headless?: boolean }) {
-  const threeStore = useContext(threeContext)
   const tool = useEditor((s) => s.tool)
   const levelId = useViewer((s) => s.selection.levelId)
   const buildingId = useViewer((s) => s.selection.buildingId)
@@ -115,16 +105,6 @@ export function DrawingFamilyTool({ headless = false }: { headless?: boolean }) 
       parentId = useScene.document.get(parentId)?.parentId ?? null
     if (!parentId) return
     const drawingParentId = parentId
-    const siteGround = placesOnSiteGround(definition.kind)
-    const siteId = siteGround ? siteGroundParent(drawingParentId) : null
-    let eventGround: SiteGround | null = null
-    const canvas = threeStore?.getState().gl.domElement
-    const fromGroundCanvas = (event: GridEvent | NodeEvent) =>
-      siteGround &&
-      !!siteId &&
-      !headless &&
-      !!canvas &&
-      (event.nativeEvent?.nativeEvent ?? event.nativeEvent)?.target === canvas
     let space = false
     let rightPress: { x: number; y: number; time: number } | null = null
     let last: DrawingInput | null = null
@@ -147,22 +127,6 @@ export function DrawingFamilyTool({ headless = false }: { headless?: boolean }) 
       }) as AnyNode)
     const show = (next: DrawingPreview | null) => {
       useDrawingFamilyPreview.setState({ preview: next })
-      if (siteGround) {
-        if (next?.cursor) {
-          const pose =
-            worldPoses(useScene.getState().nodes, { explicitParents: true }).pose(
-              drawingParentId,
-            ) ?? identity
-          const [x, y, z] = next.cursor
-          const point = pose.position.map(
-            (v, i) => v + x * pose.axes[0][i]! + y * pose.axes[1][i]! + z * pose.axes[2][i]!,
-          )
-          publishSiteGroundGrid(
-            [point[0]!, point[2]!],
-            eventGround ?? resolveSiteGround(drawingParentId, useScene.getState().nodes),
-          )
-        } else clearGroundGridCursor()
-      }
       let reasonAt: [number, number, number] | null = null
       if (next && !next.valid && next.cursor && levelId) {
         const poses = worldPoses(useScene.getState().nodes, { explicitParents: true })
@@ -311,7 +275,6 @@ export function DrawingFamilyTool({ headless = false }: { headless?: boolean }) 
       completed(controller.finish())
     }
     const hit = (event: NodeEvent, commit: boolean) => {
-      if (fromGroundCanvas(event)) return
       if (navigating(event.nativeEvent?.nativeEvent ?? event.nativeEvent)) return
       const grid = { ...event, localPosition: event.position } as GridEvent
       if (commit) {
@@ -418,55 +381,19 @@ export function DrawingFamilyTool({ headless = false }: { headless?: boolean }) 
       }
       rightPress = null
     }
-    const gridMove = (event: GridEvent) => {
-      if (!fromGroundCanvas(event)) move(event)
-    }
-    const gridClick = (event: GridEvent) => {
-      if (!fromGroundCanvas(event)) click(event)
-    }
-    const gridDoubleClick = (event: GridEvent) => {
-      if (!fromGroundCanvas(event)) doubleClick(event)
-    }
-    const groundInput = (
-      handler: (event: GridEvent) => void,
-      event: GridEvent,
-      ground: SiteGround,
-    ) => {
-      eventGround = ground
-      try {
-        handler(event)
-      } finally {
-        eventGround = null
-      }
-    }
-    const stopGroundInput =
-      siteGround && siteId && !headless && threeStore
-        ? installFamilySiteGroundInput({
-            store: threeStore,
-            siteId,
-            onMove: (event, ground) => groundInput(move, event, ground),
-            onClick: (event, ground) => groundInput(click, event, ground),
-            onDoubleClick: () => completed(controller.finish()),
-            onLeave: () => {
-              last = null
-              controller.leave()
-            },
-          })
-        : () => {}
     // Capture prevents Backspace deleting the selected node before the family consumes it.
     window.addEventListener('keydown', key, true)
     window.addEventListener('keyup', keyUp)
     window.addEventListener('pointerdown', press)
     window.addEventListener('pointerup', release)
     window.addEventListener('pointercancel', cancel)
-    emitter.on('grid:move', gridMove)
-    emitter.on('grid:click', gridClick)
-    emitter.on('grid:double-click', gridDoubleClick)
+    emitter.on('grid:move', move)
+    emitter.on('grid:click', click)
+    emitter.on('grid:double-click', doubleClick)
     emitter.on('node:move', hitMove)
     emitter.on('node:click', hitClick)
     emitter.on('tool:cancel', cancel)
     return () => {
-      stopGroundInput()
       controller.cancel()
       show(null)
       if (tool) useEditor.getState().setToolDefaults(tool, null)
@@ -476,14 +403,14 @@ export function DrawingFamilyTool({ headless = false }: { headless?: boolean }) 
       window.removeEventListener('pointerdown', press)
       window.removeEventListener('pointerup', release)
       window.removeEventListener('pointercancel', cancel)
-      emitter.off('grid:move', gridMove)
-      emitter.off('grid:click', gridClick)
-      emitter.off('grid:double-click', gridDoubleClick)
+      emitter.off('grid:move', move)
+      emitter.off('grid:click', click)
+      emitter.off('grid:double-click', doubleClick)
       emitter.off('node:move', hitMove)
       emitter.off('node:click', hitClick)
       emitter.off('tool:cancel', cancel)
     }
-  }, [definition, levelId, tool, holeId, node, headless, scene, buildingId, threeStore])
+  }, [definition, levelId, tool, holeId, node, headless, scene, buildingId])
   if (headless || !preview || scene === '2d') return null
   const vertices = [...preview.points, ...(preview.cursor ? [preview.cursor] : [])]
   if (vertices.length < 2) return null

@@ -133,8 +133,8 @@ function clampedTerrainDistance(ray: Ray, field: TerrainField): number | null {
   return Number.isFinite(nearest) ? nearest : null
 }
 
-/** Site input owns its ground ray, independently of whether the active-floor grid is hit. */
-export function terrainPointerPoint(
+/** Lawn input owns its Site-ground ray, independently of whether the active-floor grid is hit. */
+export function lawnPointerPoint(
   pointer: PointerPosition,
   camera: Camera,
   canvas: CanvasBounds,

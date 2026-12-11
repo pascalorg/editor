@@ -17,8 +17,6 @@ import { useGridEvents } from '../../hooks/use-grid-events'
 import { getPlacementSurface, usesOrientedPlacementPlane } from '../../lib/active-placement-surface'
 import { gridLocalNormal, gridLocalPoint, layHorizontalGrid } from '../../lib/grid-frame'
 import { resolvePlacementGridSurface } from '../../lib/placement-grid-surface'
-import { getGroundGridCursor, groundLatticeStep } from '../../lib/site-ground-grid'
-import { placesOnSiteGround } from '../../lib/site-ground-tools'
 import { getActiveGridPose } from '../../lib/world-grid-snap'
 import useEditor, { getActiveSnapContext, isGridSnapActive } from '../../store/use-editor'
 import { getMovingNode } from '../../store/use-interaction-scope'
@@ -32,7 +30,7 @@ const PLACEMENT_REVEAL_RADIUS = 12
 
 // Build tools that always show the grid they place on, whatever their snapping mode: the
 // level's floor for rooms, fences, doors, windows and the Advanced kinds (structure, spawn and
-// MEP). Site-ground kinds (`placesOnSiteGround`) show the Site ground's grid instead.
+// MEP).
 const LEVEL_GRID_TOOLS = new Set<string>([
   'wall',
   'room',
@@ -300,27 +298,10 @@ export const Grid = ({
           localTangentVRef.current,
         )
     }
-    // A Site-ground tool's landing point: the lattice lies on the ground there, on the Site's axes
-    // (the frame those tools snap in). Visual only — the event plane (`gridY`) is not moved, so the
-    // pointer plane never hangs at a hovered terrain height.
-    const groundCursor = published || movingForGrid ? null : getGroundGridCursor()
     const onOrientedPlane = surfacePoint != null && usesOrientedPlacementPlane(surfaceNormal)
     const hasPublishedChart =
       surfacePoint != null && (surfaceTangentU != null || surfaceTangentV != null)
-    if (groundCursor) {
-      const local = gridLocalPoint(gridMesh.parent, groundCursor, localSurfaceRef.current)
-      layHorizontalGrid(null, local.y + 0.001, gridMesh.position, gridMesh.quaternion)
-      // Centre the plane on the landing point: anchored at the origin, the plane's distance fade
-      // (and its finite size) left the patch faint or missing around an offset lot. It moves in
-      // steps that are whole cells AND whole sections, so both line sets stay on the Site's snap
-      // lines whatever the snap step.
-      const step = groundLatticeStep(useEditor.getState().gridSnapStep, sectionSize)
-      gridMesh.position.x = step ? Math.round(local.x / step) * step : 0
-      gridMesh.position.z = step ? Math.round(local.z / step) * step : 0
-      invQuatRef.current.copy(gridMesh.quaternion).invert()
-      local.sub(gridMesh.position).applyQuaternion(invQuatRef.current)
-      cursorPositionRef.current.set(local.x, local.y)
-    } else if ((onOrientedPlane || hasPublishedChart) && surfacePoint) {
+    if ((onOrientedPlane || hasPublishedChart) && surfacePoint) {
       // Surface-anchored lattice: orient the plane into the host and pin the mesh to
       // the published chart anchor (or the plane's foot) — never the moving ghost.
       // Sliding along the host then only moves the reveal patch (the cursor uniform);
@@ -429,14 +410,9 @@ export const Grid = ({
     // Visual only: snapping keeps its own mode.
     const editorState = useEditor.getState()
     const armedTool = editorState.mode === 'build' ? editorState.tool : null
-    // A Site-ground tool shows only the ground's grid, once it has a landing point: never the
-    // selected floor's, which is not where it places.
-    const siteGroundToolArmed = placesOnSiteGround(armedTool)
-    const levelGridToolArmed =
-      armedTool !== null && (LEVEL_GRID_TOOLS.has(armedTool) || siteGroundToolArmed)
+    const levelGridToolArmed = armedTool !== null && LEVEL_GRID_TOOLS.has(armedTool)
     const snapPatchVisible =
-      (!siteGroundToolArmed || groundCursor !== null) &&
-      (isGridSnapActive() || levelGridToolArmed || (immersive && getActiveSnapContext() !== null))
+      isGridSnapActive() || levelGridToolArmed || (immersive && getActiveSnapContext() !== null)
     revealRadiusUniform.value = PLACEMENT_REVEAL_RADIUS
     baseAlphaUniform.value = 0
     cellSizeUniform.value = editorState.gridSnapStep
