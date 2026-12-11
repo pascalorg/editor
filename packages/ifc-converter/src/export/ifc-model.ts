@@ -36,11 +36,14 @@ export function relativeFrame(parent: PlanFrame, child: PlanFrame): PlanFrame {
 }
 
 export function signedArea(points: readonly Vec2[]): number {
+  if (points.length < 3) return 0
+  // Survey coordinates can dwarf the profile. Use a vertex as the origin of the signed triangles.
+  const [x, y] = points[0]!
   let area = 0
-  for (let i = 0; i < points.length; i++) {
+  for (let i = 1; i < points.length - 1; i++) {
     const a = points[i]!
-    const b = points[(i + 1) % points.length]!
-    area += a[0] * b[1] - b[0] * a[1]
+    const b = points[i + 1]!
+    area += (a[0] - x) * (b[1] - y) - (b[0] - x) * (a[1] - y)
   }
   return area / 2
 }
