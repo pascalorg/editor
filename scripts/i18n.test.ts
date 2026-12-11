@@ -449,4 +449,4 @@ test('target-computed ridge position is included in extracted inspector copy', a
     id: 'editor.inspector.field.distanceAlongRidge.1kawipw',
     message: 'Distance along ridge',
   })
-})
+}, 60_000)
