@@ -176,7 +176,15 @@ test('does not treat namespaced part ids as URLs, but still checks script scheme
     const graph = buildGraph({ [TREE_ID]: pluginTree({ config: { parts: { [id]: { id } } } }) })
     expect(apiGraphSchema.safeParse(graph).success, `expected ${id} to be accepted`).toBe(true)
   }
-  for (const url of ['javascript:a:b', 'data:a:b:c', 'about:blank']) {
+  for (const url of [
+    'javascript:a:b',
+    'data:a:b:c',
+    'about:blank',
+    // Shaped like a part id, but browsers resolve these to network URLs.
+    'http:169.254.169.254:80',
+    'wss:example.com:8080',
+    'ftp:example.com:21',
+  ]) {
     const graph = buildGraph({ [TREE_ID]: pluginTree({ config: { src: url } }) })
     expect(apiGraphSchema.safeParse(graph).success, `expected ${url} to be rejected`).toBe(false)
   }
