@@ -3,6 +3,7 @@ import {
   type AnyNode,
   type AnyNodeId,
   BuildingNode,
+  ColumnNode,
   LevelNode,
   SiteNode,
   sceneRegistry,
@@ -15,18 +16,21 @@ import {
   EDITOR_GRID_INPUT_NAME,
   Grid,
   getActiveSnapContext,
+  isGridSnapActive,
   useEditor,
+  useInteractionScope,
 } from '@pascal-app/editor'
 import { useViewer } from '@pascal-app/viewer'
 import { act } from '@react-three/test-renderer'
 import { Window } from 'happy-dom'
 import { createRoot } from 'react-dom/client'
 import { Group, Vector3 } from 'three'
+import { builtinPlugin } from '../index'
 import { installMountedScene, mount, settle } from './harness'
 
 installMountedScene()
 
-function seed(kind: string) {
+function seed(kind: string | null) {
   clearPlacementSurface()
   Object.assign(window, { location: { search: '' } })
   const site = SiteNode.parse({})
@@ -56,31 +60,13 @@ function seed(kind: string) {
   })
   return { site, building, level }
 }
-for (const kind of [
-  'wall',
-  'room',
-  'door',
-  'window',
-  'column',
-  'post',
-  'spawn',
-  'elevator',
-  'block',
-  'duct-terminal',
-  'hvac-equipment',
-  'pipe-trap',
-  'duct-segment',
-  'pipe-segment',
-  'lineset',
-  'liquid-line',
-  'slab',
-  'ceiling',
-  'beam',
-  'fence',
-])
+const placeableKinds = builtinPlugin.nodes
+  .filter((definition) => definition.placement || definition.tool)
+  .map((definition) => definition.kind)
+
+for (const kind of [...placeableKinds, 'room', 'zone', 'property-line'])
   test(`${kind}: selected level grid stays visible in every snapping mode`, async () => {
-    const { level } = seed(kind === 'post' ? 'column' : kind)
-    if (kind === 'post') useEditor.getState().setToolDefaults('column', { role: 'post' })
+    const { level } = seed(kind)
     const levelObject = new Group()
     const levelY = worldPoses(useScene.getState().nodes, { explicitParents: true }).pose(level.id)!
       .position[1]
@@ -92,9 +78,14 @@ for (const kind of [
       .instance
     try {
       for (const mode of ['grid', 'lines', 'angles', 'off'] as const) {
-        await act(async () => useEditor.getState().setSnappingMode(getActiveSnapContext()!, mode))
+        await act(async () =>
+          useEditor.setState({
+            snappingModeByContext: { wall: mode, item: mode, polygon: mode, rotation: mode },
+          }),
+        )
         await settle(renderer)
         expect(mesh.visible).toBe(true)
+        expect(isGridSnapActive()).toBe(mode === 'grid' && getActiveSnapContext() !== null)
         expect(mesh.position.y).toBeCloseTo(levelY + 0.001, 4)
         expect(new Vector3(0, 0, 1).applyQuaternion(mesh.quaternion).y).toBeCloseTo(1, 4)
       }
@@ -103,6 +94,85 @@ for (const kind of [
       sceneRegistry.nodes.delete(level.id)
     }
   })
+
+for (const interaction of ['placing', 'moving', 'drafting'] as const)
+  test(`${interaction}: grid stays visible without an armed build tool in every snapping mode`, async () => {
+    const { level } = seed(null)
+    const node = ColumnNode.parse({ parentId: level.id })
+    useEditor.setState({ mode: 'select' })
+    const renderer = await mount(<Grid />)
+    const mesh = renderer.scene.findAll((n) => n.instance?.name === EDITOR_GRID_INPUT_NAME)[0]!
+      .instance
+    try {
+      await act(async () => {
+        if (interaction === 'drafting') {
+          useInteractionScope.getState().begin({ kind: 'drafting', tool: 'beam' })
+        } else if (interaction === 'placing') {
+          useInteractionScope.getState().begin({
+            kind: 'placing',
+            node,
+            nodeId: node.id,
+            nodeType: node.type,
+            view: '3d',
+            pressDrag: false,
+            driver: 'registry-tool',
+          })
+        } else {
+          useInteractionScope.getState().begin({
+            kind: 'moving',
+            node,
+            nodeId: node.id,
+            nodeType: node.type,
+            view: '3d',
+          })
+        }
+      })
+      for (const mode of ['grid', 'lines', 'angles', 'off'] as const) {
+        await act(async () => useEditor.getState().setSnappingMode(getActiveSnapContext()!, mode))
+        await settle(renderer)
+        expect(mesh.visible).toBe(true)
+        expect(useEditor.getState().snappingModeByContext[getActiveSnapContext()!]).toBe(mode)
+      }
+      await act(async () => useInteractionScope.getState().end())
+      await settle(renderer)
+      expect(mesh.visible).toBe(false)
+    } finally {
+      await renderer.unmount()
+    }
+  })
+
+test('select mode without an armed tool shows a grid only during an active grid snap', async () => {
+  const { level } = seed(null)
+  const node = ColumnNode.parse({ parentId: level.id })
+  useScene.setState({ nodes: { ...useScene.getState().nodes, [node.id]: node } })
+  useEditor.setState({ mode: 'select' })
+  const renderer = await mount(<Grid />)
+  const mesh = renderer.scene.findAll((n) => n.instance?.name === EDITOR_GRID_INPUT_NAME)[0]!
+    .instance
+  try {
+    for (const mode of ['grid', 'lines', 'angles', 'off'] as const) {
+      await act(async () => {
+        useInteractionScope.getState().end()
+        useEditor.setState({
+          snappingModeByContext: { wall: mode, item: mode, polygon: mode, rotation: mode },
+        })
+      })
+      await settle(renderer)
+      expect(mesh.visible).toBe(false)
+      await act(async () =>
+        useInteractionScope.getState().begin({
+          kind: 'handle-drag',
+          nodeId: node.id,
+          handle: 'height',
+        }),
+      )
+      await settle(renderer)
+      expect(mesh.visible).toBe(mode === 'grid')
+    }
+  } finally {
+    await renderer.unmount()
+  }
+})
 
 test('Build banner uses the registered Site-only capability, including lawn', async () => {
   jest.useRealTimers()

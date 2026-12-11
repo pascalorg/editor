@@ -19,39 +19,12 @@ import { gridLocalNormal, gridLocalPoint, layHorizontalGrid } from '../../lib/gr
 import { resolvePlacementGridSurface } from '../../lib/placement-grid-surface'
 import { getActiveGridPose } from '../../lib/world-grid-snap'
 import useEditor, { getActiveSnapContext, isGridSnapActive } from '../../store/use-editor'
-import { getMovingNode } from '../../store/use-interaction-scope'
+import useInteractionScope, { getMovingNode } from '../../store/use-interaction-scope'
 
 export const EDITOR_GRID_INPUT_NAME = 'pascal-editor-grid-input'
 
-// Reveal radius (m) of the cursor-local grid patch shown while placing/moving in
-// grid-snap mode — much tighter than the idle reveal so only the area you're
-// about to snap into lights up.
+// Reveal radius (m) of the cursor-local grid patch shown while placing/moving.
 const PLACEMENT_REVEAL_RADIUS = 12
-
-// Build tools that always show the grid they place on, whatever their snapping mode: the
-// level's floor for rooms, fences, doors, windows and the Advanced kinds (structure, spawn and
-// MEP).
-const LEVEL_GRID_TOOLS = new Set<string>([
-  'wall',
-  'room',
-  'door',
-  'window',
-  'fence',
-  'slab',
-  'ceiling',
-  'column',
-  'beam',
-  'elevator',
-  'block',
-  'spawn',
-  'duct-segment',
-  'duct-terminal',
-  'hvac-equipment',
-  'lineset',
-  'liquid-line',
-  'pipe-segment',
-  'pipe-trap',
-])
 
 const UP = new Vector3(0, 1, 0)
 // PlaneGeometry faces +Z; the oriented (wall-plane) lattice turns this normal
@@ -396,23 +369,17 @@ export const Grid = ({
       material.needsUpdate = true
     }
 
-    // The grid is a placement aid: a tight cursor patch (no always-on baseline)
-    // shown whenever the active context is in grid-snap mode — ANY armed
-    // draft/build tool (wall / slab / fence / ceiling / zone / column / MEP / …),
-    // a node move, or a reshape — and hidden in select/idle, paint, and non-grid
-    // (lines/off) modes. `isGridSnapActive()` already derives the snap context
-    // from the interaction scope OR the armed build tool and is true only when
-    // that context resolves to grid, so it IS the gate. (Previously this also
-    // required a ghost in flight, so a merely-armed draft tool showed nothing.)
-    // Rooms (Walls / Rectangle), fences, doors and windows always lay the floor grid of
-    // the level they place on — as stairs and roofs do — so the user sees which
-    // level they're working on, even when their snapping is lines or angles.
-    // Visual only: snapping keeps its own mode.
+    // Placement and drawing always show their working plane, independently of
+    // snapping. Build tools are armed before their interaction scope begins;
+    // catalog placement and moves can instead run without an armed build tool.
     const editorState = useEditor.getState()
-    const armedTool = editorState.mode === 'build' ? editorState.tool : null
-    const levelGridToolArmed = armedTool !== null && LEVEL_GRID_TOOLS.has(armedTool)
+    const scope = useInteractionScope.getState().scope
+    const placementActive =
+      (editorState.mode === 'build' && editorState.tool !== null) ||
+      movingForGrid !== null ||
+      scope.kind === 'drafting'
     const snapPatchVisible =
-      isGridSnapActive() || levelGridToolArmed || (immersive && getActiveSnapContext() !== null)
+      isGridSnapActive() || placementActive || (immersive && getActiveSnapContext() !== null)
     revealRadiusUniform.value = PLACEMENT_REVEAL_RADIUS
     baseAlphaUniform.value = 0
     cellSizeUniform.value = editorState.gridSnapStep
