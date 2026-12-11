@@ -24,6 +24,8 @@ import {
   Group,
   Hexagon,
   Layers,
+  Lightbulb,
+  LightbulbOff,
   Map,
   Maximize2,
   Minimize2,
@@ -46,6 +48,7 @@ import { useEffect } from 'react'
 import { addStoreyOnTop } from '../../../lib/add-storey'
 import { offerExteriorWallCopy } from '../level-wall-copy-prompt'
 import { getHistoryCommandState, runRedo, runUndo } from '../../../lib/history'
+import { restoreHouseLights, setHouseLights } from '../../../lib/house-lights'
 import { deleteLevelWithFallbackSelection } from '../../../lib/level-selection'
 import { getSavedSceneDocument } from '../../../lib/scene'
 import { createUnitInBuilding, enterUnitFocus, leaveUnitFocus } from '../../../lib/units'
@@ -73,6 +76,9 @@ export function EditorCommands() {
       .map((n) => `${n.id}:${n.name ?? ''}`)
       .join('|'),
   )
+
+  // The lights as they were last left in this project.
+  useEffect(() => restoreHouseLights(), [])
 
   // Re-register when exportScene availability changes (it's a conditional action)
   useEffect(() => {
@@ -351,6 +357,22 @@ export function EditorCommands() {
         icon: <Sparkles className="h-4 w-4" />,
         keywords: ['quality', 'high', 'rendered', 'render'],
         execute: () => run(() => useViewer.getState().setRenderQuality('high')),
+      },
+      {
+        id: 'editor.viewer.lights-on',
+        label: i18n._({ id: 'editor.commands.allLightsOn', message: 'Turn all lights on' }),
+        group: 'Viewer controls',
+        icon: <Lightbulb className="h-4 w-4" />,
+        keywords: ['lights', 'lamps', 'night', 'switch', 'on', 'garden', 'street'],
+        execute: () => run(() => setHouseLights(true)),
+      },
+      {
+        id: 'editor.viewer.lights-off',
+        label: i18n._({ id: 'editor.commands.allLightsOff', message: 'Turn all lights off' }),
+        group: 'Viewer controls',
+        icon: <LightbulbOff className="h-4 w-4" />,
+        keywords: ['lights', 'lamps', 'day', 'switch', 'off', 'garden', 'street'],
+        execute: () => run(() => setHouseLights(false)),
       },
       {
         id: 'editor.viewer.camera-snapshot',

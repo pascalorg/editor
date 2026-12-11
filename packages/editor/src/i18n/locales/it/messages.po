@@ -3709,6 +3709,22 @@ msgstr "Rinomina piano"
 msgid "editor.commandPalette.wallMode"
 msgstr "Modalità muri"
 
+# English: "Turn all lights off"
+# Source-Hash: cbf83d9fa0f2a012
+# Review: required
+#: packages/editor/src/components/ui/command-palette/editor-commands.tsx
+#, fuzzy
+msgid "editor.commands.allLightsOff"
+msgstr "Spegni tutte le luci"
+
+# English: "Turn all lights on"
+# Source-Hash: cb2308095c3db221
+# Review: required
+#: packages/editor/src/components/ui/command-palette/editor-commands.tsx
+#, fuzzy
+msgid "editor.commands.allLightsOn"
+msgstr "Accendi tutte le luci"
+
 # Source-Hash: 5299816622fc73be
 # Review: required
 # AI-Provider: claude-code
@@ -19629,6 +19645,14 @@ msgstr "Vela il terreno sopra un piano sotto il livello"
 #, fuzzy
 msgid "editor.views.viewBar.views"
 msgstr "Viste"
+
+# English: "all lights"
+# Source-Hash: 582215157876f780
+# Review: required
+#: packages/editor/src/components/editor/first-person-controls.tsx
+#, fuzzy
+msgid "editor.walkthroughHud.allLights"
+msgstr "tutte le luci"
 
 # Source-Hash: 1ac494e5da5f59df
 # Review: required

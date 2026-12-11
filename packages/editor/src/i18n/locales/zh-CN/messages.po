@@ -3815,6 +3815,22 @@ msgstr "重命名楼层"
 msgid "editor.commandPalette.wallMode"
 msgstr "墙体模式"
 
+# English: "Turn all lights off"
+# Source-Hash: cbf83d9fa0f2a012
+# Review: required
+#: packages/editor/src/components/ui/command-palette/editor-commands.tsx
+#, fuzzy
+msgid "editor.commands.allLightsOff"
+msgstr "关闭所有灯光"
+
+# English: "Turn all lights on"
+# Source-Hash: cb2308095c3db221
+# Review: required
+#: packages/editor/src/components/ui/command-palette/editor-commands.tsx
+#, fuzzy
+msgid "editor.commands.allLightsOn"
+msgstr "打开所有灯光"
+
 # Source-Hash: 5299816622fc73be
 # Review: required
 # AI-Provider: claude-code
@@ -19832,6 +19848,14 @@ msgstr "在地坪以下的楼层上方淡化地面"
 #, fuzzy
 msgid "editor.views.viewBar.views"
 msgstr "视图"
+
+# English: "all lights"
+# Source-Hash: 582215157876f780
+# Review: required
+#: packages/editor/src/components/editor/first-person-controls.tsx
+#, fuzzy
+msgid "editor.walkthroughHud.allLights"
+msgstr "所有灯光"
 
 # Source-Hash: 1ac494e5da5f59df
 # Review: required
