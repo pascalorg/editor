@@ -1517,6 +1517,14 @@ msgid "editor.commandPalette.wallMode"
 msgstr "Wall mode"
 
 #: packages/editor/src/components/ui/command-palette/editor-commands.tsx
+msgid "editor.commands.allLightsOff"
+msgstr "Turn all lights off"
+
+#: packages/editor/src/components/ui/command-palette/editor-commands.tsx
+msgid "editor.commands.allLightsOn"
+msgstr "Turn all lights on"
+
+#: packages/editor/src/components/ui/command-palette/editor-commands.tsx
 msgid "editor.commands.qualityAuto"
 msgstr "Quality: Auto"
 
@@ -7942,6 +7950,10 @@ msgstr "Veil the ground over a level below grade"
 #: packages/editor/src/components/editor/views/view-bar.tsx
 msgid "editor.views.viewBar.views"
 msgstr "Views"
+
+#: packages/editor/src/components/editor/first-person-controls.tsx
+msgid "editor.walkthroughHud.allLights"
+msgstr "all lights"
 
 #: packages/editor/src/components/editor/first-person-controls.tsx
 msgid "editor.walkthroughHud.comment"
