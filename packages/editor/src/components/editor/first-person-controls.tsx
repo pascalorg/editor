@@ -13,7 +13,12 @@ import { DroneHud, WalkthroughHud } from '@pascal-app/viewer/ui'
 import { useFrame, useThree } from '@react-three/fiber'
 import { useCallback, useEffect, useMemo, useRef } from 'react'
 import { Vector3 } from 'three'
-import { playFootstep, setFanHum, stopWalkAudio } from '../../lib/walk-audio'
+import {
+  isAmbientLoopRunning,
+  playFootstep,
+  setFanHum,
+  stopWalkAudio,
+} from '../../lib/walk-audio'
 import { enterPointMode } from '../../lib/point-ask/session'
 import useEditor from '../../store/use-editor'
 import { usePointAsk } from '../../store/use-point-ask'
@@ -105,9 +110,8 @@ function WalkAmbience() {
     for (const id of sceneRegistry.byType.item ?? []) {
       const node = nodes[id as AnyNodeId]
       const interactive = node?.type === 'item' ? node.asset.interactive : undefined
-      if (!interactive?.effects.some((effect) => effect.kind === 'animation')) continue
-      const toggle = interactive.controls.findIndex((control) => control.kind === 'toggle')
-      if (toggle < 0 || !items[id as AnyNodeId]?.controlValues[toggle]) continue
+      if (!interactive) continue
+      if (!isAmbientLoopRunning(interactive, items[id as AnyNodeId]?.controlValues)) continue
       const object = sceneRegistry.nodes.get(id)
       if (!object) continue
       object.getWorldPosition(fanPosition)

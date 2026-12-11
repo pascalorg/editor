@@ -1,3 +1,4 @@
+import type { ControlValue, ItemNode } from '@pascal-app/core'
 import { useAudioSettings as useAudio } from '@pascal-app/viewer/sfx'
 
 /**
@@ -106,4 +107,24 @@ export function setFanHum(distance: number | null) {
 export function stopWalkAudio() {
   hum?.stop()
   hum = null
+}
+
+type ItemInteractive = NonNullable<ItemNode['asset']['interactive']>
+
+/**
+ * Whether an item is running a fan-like loop: an ambient animation (not a door's open-close)
+ * with a looping clip, whose own control is on. An effect without a control follows the first
+ * toggle, as catalog items do; with no toggle at all its loop never stops.
+ */
+export function isAmbientLoopRunning(
+  interactive: ItemInteractive,
+  controlValues: readonly ControlValue[] | undefined,
+): boolean {
+  const firstToggle = interactive.controls.findIndex((control) => control.kind === 'toggle')
+  return interactive.effects.some((effect) => {
+    if (effect.kind !== 'animation' || effect.mode === 'open-close' || !effect.clips.loop) return false
+    const control = effect.control ?? firstToggle
+    if (control < 0) return true
+    return Boolean(controlValues?.[control])
+  })
 }
