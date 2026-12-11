@@ -1237,6 +1237,20 @@ export type NodeDefinition<S extends ZodObject<any>> = {
     nodes: Readonly<Record<string, AnyNode>>,
   ) => { id: AnyNodeId; data: Partial<AnyNode> }[]
 
+  /**
+   * Pure companion patches for a committed update. Runs after each store write that updates
+   * the node (inside a multi-call transaction that is after each call, so an intermediate
+   * state can trigger it: write related changes in one batch). Runs for local store and
+   * headless writes, never previews, history replay or remote (`host`) commits. Patches join
+   * the initiating write. Must be idempotent. Return data fields only (no identity, hierarchy
+   * or collection changes). Unlike `parametrics.reconcile`, which only runs for inspector
+   * edits, this covers every committed write.
+   */
+  reconcileUpdate?: (
+    node: z.infer<S>,
+    nodes: Readonly<Record<string, AnyNode>>,
+  ) => { id: AnyNodeId; data: Partial<AnyNode> }[]
+
   defaults: () => Omit<z.infer<S>, 'id' | 'type'>
 
   capabilities: Capabilities
@@ -3173,6 +3187,8 @@ export type ParametricDescriptor<N> = {
    * (with `derive` already folded in). Applied in the same gesture via
    * `updateNodes`. The third argument contains all pending edits in
    * the gesture, so reconciliation can read updated siblings during a multi-edit.
+   * Inspector edits only; for repairs on every committed write use the definition's
+   * `reconcileUpdate`.
    */
   reconcile?: (
     prev: N,
