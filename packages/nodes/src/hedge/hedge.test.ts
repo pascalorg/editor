@@ -140,6 +140,29 @@ describe('a hedge’s meshes', () => {
     for (const { top } of [tapered, rounded, arched]) expect(top).toBeCloseTo(box!.top, 1)
   })
 
+  test('closes both ends with faces turned out of the hedge, not into it', () => {
+    // A face turned in is culled by what draws front faces only, as the selection outline does.
+    for (const clip of [1, 0]) {
+      const facing: number[] = []
+      for (const mesh of meshesOf(hedge({ clip }))) {
+        const at = mesh.geometry.getAttribute('position')
+        const index = mesh.geometry.getIndex()!
+        for (let t = 0; t < (mesh.userData.hedgeBodyIndexCount as number); t += 3) {
+          const [a, b, c] = [index.getX(t), index.getX(t + 1), index.getX(t + 2)]
+          const xs = [at.getX(a), at.getX(b), at.getX(c)]
+          const end = xs.every((x) => x < 0.006) ? -1 : xs.every((x) => x > 7.994) ? 1 : 0
+          if (!end) continue
+          const [uy, uz] = [at.getY(b) - at.getY(a), at.getZ(b) - at.getZ(a)]
+          const [vy, vz] = [at.getY(c) - at.getY(a), at.getZ(c) - at.getZ(a)]
+          const across = uy * vz - uz * vy
+          if (Math.abs(across) > 1e-6) facing.push(Math.sign(across) * end)
+        }
+      }
+      expect(facing.length).toBeGreaterThan(10)
+      expect(facing.every((sign) => sign > 0)).toBe(true)
+    }
+  })
+
   test('without textures is one plain colour', () => {
     const [mesh] = buildHedgeGeometry(hedge(), context, undefined, false).children as Mesh[]
     expect(mesh?.material).not.toBe(hedgeMaterial())

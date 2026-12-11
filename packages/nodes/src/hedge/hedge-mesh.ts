@@ -121,14 +121,18 @@ const endCapIndices = (columns: number) => {
 /**
  * Closes an open run's end section, whose sides the end taper brings close but never together
  * (and the bulges may push apart): each column is joined to its mirror, from the foot to the top.
+ * The two ends face opposite ways, so the first is wound the other way round: a cap facing into the
+ * body is culled by anything drawn front faces only, such as the selection outline's mask.
  */
-function writeEndCap(out: MeshWriter, base: number, columns: number) {
+function writeEndCap(out: MeshWriter, base: number, columns: number, first: boolean) {
   const pairs = Math.floor((columns - 1) / 2)
   for (let j = 0; j < pairs; j++) {
     const [left, nextLeft] = [base + j, base + j + 1]
     const [right, nextRight] = [base + columns - 1 - j, base + columns - 2 - j]
-    if (nextLeft !== nextRight) writeTriangle(out, left, nextLeft, nextRight)
-    writeTriangle(out, left, nextRight, right)
+    const [b, c] = first ? [nextRight, nextLeft] : [nextLeft, nextRight]
+    if (nextLeft !== nextRight) writeTriangle(out, left, b, c)
+    const [d, e] = first ? [right, nextRight] : [nextRight, right]
+    writeTriangle(out, left, d, e)
   }
 }
 
@@ -358,7 +362,7 @@ function buildRun(
         writeTriangle(out, a, a + 1, d + 1)
         writeTriangle(out, a, d + 1, d)
       }
-    for (const r of caps) writeEndCap(out, r * columns, columns)
+    for (const r of caps) writeEndCap(out, r * columns, columns, first + r === 0)
     for (let r = 0; r < chunkRows; r++) {
       const i = first + r
       const next = (i + 1) % rows
