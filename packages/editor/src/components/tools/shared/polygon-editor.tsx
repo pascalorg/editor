@@ -157,6 +157,8 @@ export interface PolygonEditorProps {
   showMidpointHandles?: boolean
   /** Whether hovering a handle should also tint its connected edges and endpoint handles. */
   highlightConnectedHandles?: boolean
+  /** Whether the other points stay shown while one is dragged, so it can be aimed at them. */
+  showVerticesWhileDragging?: boolean
   /** Optional host-owned point snapper. Defaults to the existing half-grid snap. */
   resolvePlanPoint?: (context: PolygonEditorPlanPointSnapContext) => [number, number]
   /** Optional vertex handle renderer for host-specific affordances. */
@@ -206,6 +208,11 @@ export type PolygonVertexHandleRenderProps = {
   index: number
   isDragging: boolean
   isHovered: boolean
+  /**
+   * Another point is being dragged: this one is only shown, as a place to aim for
+   * (see `showVerticesWhileDragging`), and should not take the pointer.
+   */
+  isPassive: boolean
   point: [number, number]
   position: [number, number, number]
   radius: number
@@ -442,6 +449,7 @@ export const PolygonEditor: React.FC<PolygonEditorProps> = ({
   showBorderLine = true,
   showMidpointHandles = true,
   highlightConnectedHandles = false,
+  showVerticesWhileDragging = false,
   resolvePlanPoint,
   renderMidpointHandle,
   renderVertexHandle,
@@ -1029,7 +1037,8 @@ export const PolygonEditor: React.FC<PolygonEditorProps> = ({
       {displayPolygon.map(([x, z], index) => {
         const isHovered = hoveredVertex === index
         const isDragging = dragState?.mode === 'vertex' && dragState.vertexIndex === index
-        if (dragState && !isDragging) return null
+        const isPassive = showVerticesWhileDragging && dragState?.mode === 'vertex' && !isDragging
+        if (dragState && !isDragging && !isPassive) return null
         const isLinkedHighlighted = isVertexLinkedHighlighted(index)
         const isHighlighted = isDragging || isHovered || isLinkedHighlighted
         const radius = 0.08
@@ -1086,6 +1095,7 @@ export const PolygonEditor: React.FC<PolygonEditorProps> = ({
                 index,
                 isDragging,
                 isHovered,
+                isPassive,
                 point,
                 position,
                 radius,

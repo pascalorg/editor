@@ -23,7 +23,8 @@ import {
   visibleScene,
 } from '@pascal-app/editor'
 import { createPortal, useThree } from '@react-three/fiber'
-import { useCallback, useEffect, useRef, useState } from 'react'
+import { useCallback, useEffect, useMemo, useRef, useState } from 'react'
+import { Vector3 } from 'three'
 import { snapHedgeDraftPoint } from './draft'
 
 type Point = [number, number]
@@ -41,9 +42,62 @@ function pathIsPlantable(path: Point[], closed: boolean): boolean {
   return true
 }
 
+/**
+ * How near, on screen, a dragged point must come to another before it snaps onto it: the
+ * same reach at any zoom, where a distance on the ground would be a hair from afar.
+ */
+const SNAP_RADIUS_PX = 24
+
+/** Screen pixels between two points of the line, as they are seen from the camera. */
+type ScreenDistance = (a: readonly [number, number], b: readonly [number, number]) => number
+
+type HedgeShape = { path: Point[]; closed: boolean }
+
+/**
+ * The points a dragged one may land on and become one with: its neighbours, and on an open
+ * line the far end, which closes it into a ring. Each only while enough points would remain.
+ */
+function mergeTargets(count: number, closed: boolean, dragged: number): number[] {
+  const targets: number[] = []
+  if (count - 1 >= (closed ? 3 : 2)) {
+    if (closed || dragged > 0) targets.push((dragged - 1 + count) % count)
+    if (closed || dragged < count - 1) targets.push((dragged + 1) % count)
+  }
+  const isEnd = dragged === 0 || dragged === count - 1
+  if (!closed && isEnd && count - 1 >= 3) targets.push(dragged === 0 ? count - 1 : 0)
+  return [...new Set(targets)].filter((target) => target !== dragged)
+}
+
+/** The nearest point within reach that the dragged one may merge into, if any. */
+function findSnapTarget(
+  polygon: ReadonlyArray<readonly [number, number]>,
+  closed: boolean,
+  dragged: number,
+  point: [number, number],
+  screenDistance: ScreenDistance,
+): number | null {
+  let best: number | null = null
+  let bestDistance = SNAP_RADIUS_PX
+  for (const target of mergeTargets(polygon.length, closed, dragged)) {
+    const distance = screenDistance(polygon[target]!, point)
+    if (distance <= bestDistance) {
+      best = target
+      bestDistance = distance
+    }
+  }
+  return best
+}
+
+/** The line once the dragged point, resting on its target, has become one with it. */
+function mergePoint(path: Point[], closed: boolean, dragged: number, target: number): HedgeShape {
+  const rest = path.filter((_, index) => index !== dragged)
+  const joinsEnds = !closed && Math.abs(dragged - target) === path.length - 1
+  return { path: rest, closed: closed || joinsEnds }
+}
+
 /** A point drag previews on the live overrides and lands as one write on release. */
 function createHedgePathSession(node: HedgeNode) {
-  let path: Point[] | null = null
+  let shape: HedgeShape | null = null
   const clear = () => {
     useLiveNodeOverrides.getState().clear(node.id)
     useScene.getState().markDirty(node.id)
@@ -53,22 +107,22 @@ function createHedgePathSession(node: HedgeNode) {
     return live?.type === 'hedge' && live.path === node.path ? live : null
   }
   return {
-    preview(proposed: Point[]) {
+    preview(proposed: HedgeShape) {
       const live = current()
-      const parsed = live ? HedgeNode.safeParse({ ...live, path: proposed }) : null
+      const parsed = live ? HedgeNode.safeParse({ ...live, ...proposed }) : null
       // A refused line keeps the last one that held, so the hedge does not flicker away.
       if (!parsed?.success || !pathIsPlantable(parsed.data.path, parsed.data.closed)) return
-      path = parsed.data.path
-      useLiveNodeOverrides.getState().set(node.id, { path })
+      shape = { path: parsed.data.path, closed: parsed.data.closed }
+      useLiveNodeOverrides.getState().set(node.id, shape)
       useScene.getState().markDirty(node.id)
     },
     commit() {
-      if (path && current()) useScene.getState().updateNode(node.id, { path })
-      path = null
+      if (shape && current()) useScene.getState().updateNode(node.id, shape)
+      shape = null
       clear()
     },
     clear() {
-      path = null
+      shape = null
       clear()
     },
   }
@@ -81,7 +135,7 @@ type PointsRuntime = {
   mounted: boolean
 }
 
-function useHedgePointEditing(id: HedgeNode['id']) {
+function useHedgePointEditing(id: HedgeNode['id'], screenDistance: ScreenDistance) {
   const runtime = useRef<PointsRuntime>({
     gesture: null,
     session: null,
@@ -89,6 +143,16 @@ function useHedgePointEditing(id: HedgeNode['id']) {
     mounted: false,
   })
   const [epoch, setEpoch] = useState(0)
+  // The point being dragged and the one it rests on; the target is also drawn lit.
+  const snap = useRef<{ dragged: number | null; target: number | null }>({
+    dragged: null,
+    target: null,
+  })
+  const [snapTarget, setSnapTarget] = useState<number | null>(null)
+  const setTarget = useCallback((target: number | null) => {
+    snap.current.target = target
+    setSnapTarget(target)
+  }, [])
   const invalidate = useCallback(() => setEpoch(runtime.current.generation), [])
   const cancel = useCallback(() => {
     if (!runtime.current.gesture?.active) return
@@ -123,6 +187,8 @@ function useHedgePointEditing(id: HedgeNode['id']) {
   const start = () => {
     const state = runtime.current
     if (epoch !== state.generation) return
+    snap.current.dragged = null
+    setTarget(null)
     const node = useScene.getState().nodes[id]
     if (node?.type !== 'hedge') return
     state.session = createHedgePathSession(node)
@@ -140,10 +206,43 @@ function useHedgePointEditing(id: HedgeNode['id']) {
     state.gesture.trackOverride(node.id)
   }
 
+  /** The line a drag proposes, with the dragged point merged into the one it rests on. */
+  const shapeOf = (path: ReadonlyArray<readonly [number, number]>): HedgeShape | null => {
+    const current = useScene.getState().nodes[id]
+    if (current?.type !== 'hedge') return null
+    const points = path.map(([x, z]): Point => [x, z])
+    const { dragged, target } = snap.current
+    return dragged !== null && target !== null
+      ? mergePoint(points, current.closed, dragged, target)
+      : { path: points, closed: current.closed }
+  }
+
+  /** A dragged point that comes near a point it can merge into lands exactly on it. */
+  const resolvePoint: NonNullable<PolygonEditorProps['resolvePlanPoint']> = ({
+    rawPoint,
+    nativeEvent,
+    mode,
+    vertexIndex,
+    initialPolygon,
+  }) => {
+    const snapped = snapHedgeDraftPoint(rawPoint, nativeEvent?.altKey)
+    const current = useScene.getState().nodes[id]
+    if (mode !== 'vertex' || vertexIndex === null || current?.type !== 'hedge') return snapped
+    snap.current.dragged = vertexIndex
+    // Alt places freely, without the grid; it lets go of other points too.
+    const target = nativeEvent?.altKey
+      ? null
+      : findSnapTarget(initialPolygon, current.closed, vertexIndex, rawPoint, screenDistance)
+    if (target !== snap.current.target) setTarget(target)
+    const at = target === null ? null : initialPolygon[target]
+    return at ? [at[0], at[1]] : snapped
+  }
+
   const preview = (path: ReadonlyArray<readonly [number, number]> | null) => {
     const state = runtime.current
     if (epoch !== state.generation) return
-    if (path) state.session?.preview(path.map(([x, z]): Point => [x, z]))
+    const shape = path ? shapeOf(path) : null
+    if (shape) state.session?.preview(shape)
     else state.session?.clear()
   }
 
@@ -154,10 +253,13 @@ function useHedgePointEditing(id: HedgeNode['id']) {
     if (current?.type !== 'hedge') return
     // A double-click delete commits without a drag: it has no session of its own yet.
     const edit = state.session ?? createHedgePathSession(current)
-    edit.preview(path)
+    const shape = shapeOf(path)
+    if (shape) edit.preview(shape)
     if (state.gesture?.active) state.gesture.finish(edit.commit)
     else edit.commit()
     state.session = null
+    snap.current.dragged = null
+    setTarget(null)
   }
 
   /**
@@ -170,9 +272,11 @@ function useHedgePointEditing(id: HedgeNode['id']) {
     state.session?.clear()
     state.gesture.end()
     state.session = null
+    snap.current.dragged = null
+    setTarget(null)
   }
 
-  return { epoch, start, preview, commit, release }
+  return { epoch, start, preview, commit, release, resolvePoint, snapTarget }
 }
 
 type HandleRenderProps = Parameters<NonNullable<PolygonEditorProps['renderVertexHandle']>>[0]
@@ -189,24 +293,34 @@ const MIDPOINT_RADIUS = 0.09
 function HedgePointHandle({
   handleProps,
   height,
+  lift,
   position: [x, y, z],
   radius,
   highlighted,
   secondary,
+  passive,
 }: {
-  handleProps: HandleRenderProps['handleProps']
+  handleProps: HandleRenderProps['handleProps'] | null
   height: number
+  /**
+   * The ground under this point above the ground the editor stands on: the hedge grows from
+   * the ground under each of its points, so on a slope each ball rises or sinks with it.
+   */
+  lift: number
   position: [number, number, number]
   radius: number
   highlighted: boolean
   secondary?: boolean
+  /** Shown while another point is dragged, as a place to aim for; it takes no pointer. */
+  passive?: boolean
 }) {
-  const top = y + height / 2
+  const stem = y + height / 2
+  const top = lift + stem
   const color = highlighted ? ARROW_HOVER_COLOR : ARROW_COLOR
   return (
     <group>
-      <mesh position={[x, top / 2, z]} raycast={NO_RAYCAST} renderOrder={1009}>
-        <cylinderGeometry args={[0.012, 0.012, top, 6]} />
+      <mesh position={[x, lift + stem / 2, z]} raycast={NO_RAYCAST} renderOrder={1009}>
+        <cylinderGeometry args={[0.012, 0.012, stem, 6]} />
         <meshBasicMaterial
           color={color}
           depthTest={false}
@@ -214,12 +328,17 @@ function HedgePointHandle({
           transparent
         />
       </mesh>
-      <mesh position={[x, top + radius, z]} renderOrder={1010} {...handleProps}>
+      <mesh
+        position={[x, top + radius, z]}
+        raycast={passive ? NO_RAYCAST : undefined}
+        renderOrder={1010}
+        {...(passive ? {} : handleProps)}
+      >
         <sphereGeometry args={[radius, 20, 14]} />
         <meshBasicMaterial
           color={color}
           depthTest={false}
-          opacity={secondary && !highlighted ? 0.7 : 1}
+          opacity={(secondary || passive) && !highlighted ? 0.7 : 1}
           transparent
         />
       </mesh>
@@ -227,39 +346,56 @@ function HedgePointHandle({
   )
 }
 
-const renderPoint = (props: HandleRenderProps) => (
-  <HedgePointHandle
-    handleProps={props.handleProps}
-    height={props.height}
-    highlighted={props.isHovered || props.isDragging}
-    position={props.position}
-    radius={POINT_RADIUS}
-  />
-)
-
-const renderMidpoint = (props: MidpointRenderProps) => (
-  <HedgePointHandle
-    handleProps={props.handleProps}
-    height={props.height}
-    highlighted={props.isHovered}
-    position={props.position}
-    radius={MIDPOINT_RADIUS}
-    secondary
-  />
-)
-
 function HedgePointEditor({ hedge }: { hedge: HedgeNode }) {
   const scene = useThree((state) => state.scene)
-  const edit = useHedgePointEditing(hedge.id)
-  const ground = resolveSiteGround(hedge.parentId ?? undefined, useScene.getState().nodes)
+  const getThree = useThree((state) => state.get)
+  // The ground follows the terrain as it is reshaped, not only as it was when selected.
+  const nodes = useScene((state) => state.nodes)
+  const parentId = hedge.parentId ?? undefined
+  const ground = useMemo(() => resolveSiteGround(parentId, nodes), [parentId, nodes])
   const first = hedge.path[0]
+  const groundY = first ? ground.heightAt(first[0], first[1]) : 0
+  // Points are told apart where they are grabbed: over the top of the hedge.
+  const screenDistance: ScreenDistance = ([ax, az], [bx, bz]) => {
+    const { camera, size } = getThree()
+    const a = new Vector3(ax, ground.heightAt(ax, az) + hedge.height, az).project(camera)
+    const b = new Vector3(bx, ground.heightAt(bx, bz) + hedge.height, bz).project(camera)
+    return Math.hypot(((a.x - b.x) * size.width) / 2, ((a.y - b.y) * size.height) / 2)
+  }
+  const edit = useHedgePointEditing(hedge.id, screenDistance)
+  const { snapTarget } = edit
+  const renderPoint = useCallback(
+    (props: HandleRenderProps) => (
+      <HedgePointHandle
+        handleProps={props.handleProps}
+        height={props.height}
+        highlighted={props.isHovered || props.isDragging || props.index === snapTarget}
+        lift={ground.heightAt(props.position[0], props.position[2]) - groundY}
+        passive={props.isPassive}
+        position={props.position}
+        radius={POINT_RADIUS}
+      />
+    ),
+    [ground, groundY, snapTarget],
+  )
+  const renderMidpoint = useCallback(
+    (props: MidpointRenderProps) => (
+      <HedgePointHandle
+        handleProps={props.handleProps}
+        height={props.height}
+        highlighted={props.isHovered}
+        lift={ground.heightAt(props.position[0], props.position[2]) - groundY}
+        position={props.position}
+        radius={MIDPOINT_RADIUS}
+        secondary
+      />
+    ),
+    [ground, groundY],
+  )
   // Each point floats just over the hedge, so it is seen and grabbed above the foliage
   // rather than lost inside it.
   return createPortal(
-    <group
-      position={[0, first ? ground.heightAt(first[0], first[1]) : 0, 0]}
-      userData={{ pascalExport: 'strip' }}
-    >
+    <group position={[0, groundY, 0]} userData={{ pascalExport: 'strip' }}>
       <PolygonEditor
         closed={hedge.closed}
         color={BOUNDARY_OUTLINE_COLOR}
@@ -271,11 +407,10 @@ function HedgePointEditor({ hedge }: { hedge: HedgeNode }) {
         onPolygonChange={edit.commit}
         onPolygonPreview={edit.preview}
         polygon={hedge.path}
-        resolvePlanPoint={({ rawPoint, nativeEvent }) =>
-          snapHedgeDraftPoint(rawPoint, nativeEvent?.altKey)
-        }
         renderMidpointHandle={renderMidpoint}
         renderVertexHandle={renderPoint}
+        resolvePlanPoint={edit.resolvePoint}
+        showVerticesWhileDragging
         surfaceHeight={hedge.height}
       />
     </group>,
@@ -284,7 +419,8 @@ function HedgePointEditor({ hedge }: { hedge: HedgeNode }) {
 }
 
 /** A selected hedge shows the points it was drawn through: drag one to move it, drag a
- * midpoint to add one, double-click a point to take it away. */
+ * midpoint to add one, double-click a point to take it away. A point dropped on its neighbour
+ * becomes one with it; an end dropped on the other end closes the hedge into a ring. */
 export default function HedgeSelectionAffordance({ node, readOnly }: SelectionAffordanceProps) {
   const mode = useEditor((state) => state.mode)
   const view = useEditor(visibleScene)
