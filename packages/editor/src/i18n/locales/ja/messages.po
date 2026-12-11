@@ -28906,6 +28906,14 @@ msgstr "フェンスの高さに合わせる"
 msgid "node.fenceFeature.inspector.matchFenceStyle"
 msgstr "フェンスのスタイルに合わせる"
 
+# Source-Hash: 0266b42bce468951
+# Review: required
+# English: "There isn’t enough fence beside this gate for it to slide open."
+#: packages/nodes/src/fence-feature/inspector.tsx
+#, fuzzy
+msgid "node.fenceFeature.inspector.noRoomToSlide"
+msgstr "このゲートの横にスライドして開くのに十分なフェンスがありません。"
+
 # Source-Hash: 51b7ab6a0a78d90a
 # Review: required
 # AI-Provider: claude-code
@@ -28935,6 +28943,14 @@ msgstr "開口幅"
 #, fuzzy
 msgid "node.fenceFeature.inspector.openRails"
 msgstr "横桟"
+
+# Source-Hash: 393d0f2291f792fd
+# Review: required
+# English: "Opens by"
+#: packages/nodes/src/fence-feature/inspector.tsx
+#, fuzzy
+msgid "node.fenceFeature.inspector.opensBy"
+msgstr "開き方"
 
 # Source-Hash: d500c4b7827d3390
 # Review: required
@@ -29026,6 +29042,22 @@ msgstr "右"
 msgid "node.fenceFeature.inspector.option.singleGate"
 msgstr "片開き門"
 
+# Source-Hash: 18cbc73c5e1590aa
+# Review: required
+# English: "Sliding"
+#: packages/nodes/src/fence-feature/inspector.tsx
+#, fuzzy
+msgid "node.fenceFeature.inspector.option.sliding"
+msgstr "引き戸"
+
+# Source-Hash: 7af52994f72aac6a
+# Review: required
+# English: "Swinging"
+#: packages/nodes/src/fence-feature/inspector.tsx
+#, fuzzy
+msgid "node.fenceFeature.inspector.option.swinging"
+msgstr "開き戸"
+
 # Source-Hash: 9295ddc2805b21e2
 # Review: required
 # AI-Provider: claude-code
@@ -29065,6 +29097,14 @@ msgstr "門扉を削除"
 #, fuzzy
 msgid "node.fenceFeature.inspector.removeOpening"
 msgstr "開口を削除"
+
+# English: "There isn’t room beside this gate for it to slide open, so it swings for now."
+# Source-Hash: 4ccebb251806365b
+# Review: required
+#: packages/nodes/src/fence-feature/inspector.tsx
+#, fuzzy
+msgid "node.fenceFeature.inspector.slideFallsBackToSwing"
+msgstr "このゲートの横にスライドして開く余裕がないため、当面は開き戸として動作します。"
 
 # Source-Hash: af6f8885fe0fa4e9
 # Review: required

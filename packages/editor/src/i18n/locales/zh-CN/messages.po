@@ -28906,6 +28906,14 @@ msgstr "与围栏同高"
 msgid "node.fenceFeature.inspector.matchFenceStyle"
 msgstr "匹配围栏样式"
 
+# Source-Hash: 0266b42bce468951
+# Review: required
+# English: "There isn’t enough fence beside this gate for it to slide open."
+#: packages/nodes/src/fence-feature/inspector.tsx
+#, fuzzy
+msgid "node.fenceFeature.inspector.noRoomToSlide"
+msgstr "这扇门旁边的围栏不够长，无法滑动打开。"
+
 # Source-Hash: 51b7ab6a0a78d90a
 # Review: required
 # AI-Provider: claude-code
@@ -28935,6 +28943,14 @@ msgstr "开口宽度"
 #, fuzzy
 msgid "node.fenceFeature.inspector.openRails"
 msgstr "开放栏杆"
+
+# Source-Hash: 393d0f2291f792fd
+# Review: required
+# English: "Opens by"
+#: packages/nodes/src/fence-feature/inspector.tsx
+#, fuzzy
+msgid "node.fenceFeature.inspector.opensBy"
+msgstr "开启方式"
 
 # Source-Hash: d500c4b7827d3390
 # Review: required
@@ -29026,6 +29042,22 @@ msgstr "右"
 msgid "node.fenceFeature.inspector.option.singleGate"
 msgstr "单开大门"
 
+# Source-Hash: 18cbc73c5e1590aa
+# Review: required
+# English: "Sliding"
+#: packages/nodes/src/fence-feature/inspector.tsx
+#, fuzzy
+msgid "node.fenceFeature.inspector.option.sliding"
+msgstr "推拉"
+
+# Source-Hash: 7af52994f72aac6a
+# Review: required
+# English: "Swinging"
+#: packages/nodes/src/fence-feature/inspector.tsx
+#, fuzzy
+msgid "node.fenceFeature.inspector.option.swinging"
+msgstr "平开"
+
 # Source-Hash: 9295ddc2805b21e2
 # Review: required
 # AI-Provider: claude-code
@@ -29065,6 +29097,14 @@ msgstr "移除大门"
 #, fuzzy
 msgid "node.fenceFeature.inspector.removeOpening"
 msgstr "移除开口"
+
+# English: "There isn’t room beside this gate for it to slide open, so it swings for now."
+# Source-Hash: 4ccebb251806365b
+# Review: required
+#: packages/nodes/src/fence-feature/inspector.tsx
+#, fuzzy
+msgid "node.fenceFeature.inspector.slideFallsBackToSwing"
+msgstr "这扇门旁边没有足够空间滑动打开，因此暂时以平开方式打开。"
 
 # Source-Hash: af6f8885fe0fa4e9
 # Review: required

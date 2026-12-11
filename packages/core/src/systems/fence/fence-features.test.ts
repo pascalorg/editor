@@ -4,6 +4,7 @@ import {
   canPlaceFenceFeature,
   fenceFeaturePlacementIssue,
   getFenceGateLeaves,
+  getFenceGateSlideTravel,
   projectPointToFence,
   resolveFenceFeatures,
 } from './fence-features'
@@ -66,5 +67,65 @@ describe('fence features', () => {
     const inward = getFenceGateLeaves(fence(), feature)[0]!
     const outward = getFenceGateLeaves(fence(), { ...feature, swing: 'outward' })[0]!
     expect(inward.end.y).toBeCloseTo(-outward.end.y)
+  })
+  test('sliding leaves run along the fence beside it and part in the middle', () => {
+    const feature = {
+      ...gate(),
+      operation: 'slide' as const,
+      leafType: 'double' as const,
+      startT: 0.3,
+      endT: 0.5,
+      centerT: 0.4,
+    }
+    const closed = getFenceGateLeaves(fence(), { ...feature, openAngle: 0 })
+    const open = getFenceGateLeaves(fence(), { ...feature, openAngle: 90 })
+    for (const [index, leaf] of open.entries()) {
+      // Parallel to the fence, on the inward side, clear of the opening.
+      expect(leaf.rotation).toBeCloseTo(closed[index]!.rotation)
+      expect(leaf.hinge.y).toBeGreaterThan(0.05)
+      expect(closed[index]!.hinge.y).toBeCloseTo(0)
+    }
+    expect(Math.max(open[0]!.hinge.x, open[0]!.end.x)).toBeLessThanOrEqual(3)
+    expect(Math.min(open[1]!.hinge.x, open[1]!.end.x)).toBeGreaterThanOrEqual(5)
+    const outward = getFenceGateLeaves(fence(), { ...feature, openAngle: 90, swing: 'outward' })
+    expect(outward[0]!.hinge.y).toBeCloseTo(-open[0]!.hinge.y)
+  })
+  test('on an arc, an open sliding leaf runs beside the curve, not across its chord', () => {
+    const arc = FenceNode.parse({ start: [0, 0], end: [10, 0], curveOffset: 3 })
+    const opening = { ...gate(), operation: 'slide' as const, startT: 0.45, endT: 0.6, centerT: 0.525 }
+    const [leaf] = getFenceGateLeaves(arc, { ...opening, openAngle: 90 })
+    const beside = arc.postSize / 2 + 0.06
+    // Both ends of the parked leaf sit about one step off the curve, on its inward side.
+    for (const point of [leaf!.hinge, leaf!.end]) {
+      const { distance } = projectPointToFence(arc, [point.x, point.y])
+      expect(distance).toBeGreaterThan(beside * 0.5)
+      expect(distance).toBeLessThan(beside + 0.08)
+    }
+    // Closed, it is exactly where a straight-fence leaf would be: the slide starts from there.
+    const [closed] = getFenceGateLeaves(arc, { ...opening, openAngle: 0 })
+    const [swinging] = getFenceGateLeaves(arc, { ...opening, operation: 'swing', openAngle: 0 })
+    expect(closed!.hinge.x).toBeCloseTo(swinging!.hinge.x)
+    expect(closed!.hinge.y).toBeCloseTo(swinging!.hinge.y)
+  })
+  test('a sliding gate near a fence end runs the other way, and swings with no room', () => {
+    const straight = fence()
+    // Opening from 0.5 m to 2.5 m: the hinge (left) side has 0.5 m, too little for the leaf.
+    const nearStart = { ...gate(1.5), operation: 'slide' as const, startT: 0.05, endT: 0.25, centerT: 0.15 }
+    const [travel] = getFenceGateSlideTravel(straight, nearStart)!
+    expect(travel).toBeGreaterThan(0)
+    const [open] = getFenceGateLeaves(straight, { ...nearStart, openAngle: 90 })
+    // Fully open, the whole leaf is past the far jamb and still on the fence.
+    expect(Math.min(open!.hinge.x, open!.end.x)).toBeGreaterThan(2.5)
+    expect(Math.max(open!.hinge.x, open!.end.x)).toBeLessThanOrEqual(10)
+
+    // A double gate may not cross: each leaf needs its own side.
+    expect(getFenceGateSlideTravel(straight, { ...nearStart, leafType: 'double' })).toBeNull()
+
+    // A 9.6 m opening in a 10 m fence has no room either side: the gate swings instead.
+    const cramped = { ...gate(5), width: 9.6, operation: 'slide' as const, startT: 0.02, endT: 0.98, centerT: 0.5 }
+    expect(getFenceGateSlideTravel(straight, cramped)).toBeNull()
+    const [swung] = getFenceGateLeaves(straight, { ...cramped, openAngle: 90 })
+    const [swinging] = getFenceGateLeaves(straight, { ...cramped, operation: 'swing', openAngle: 90 })
+    expect(swung!.rotation).toBeCloseTo(swinging!.rotation)
   })
 })

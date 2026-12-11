@@ -34,9 +34,18 @@ export type FenceGateLeafGeometry = {
   hinge: { x: number; z: number }
   rotationY: number
   openRotationY: number
+  /** A sliding leaf's run along the fence now (a swinging leaf's is zero). */
+  offset: { x: number; z: number }
+  /**
+   * A sliding leaf's path from closed (time 0) to fully open (time 1): its pivot position and turn
+   * at a few points, since it steps off the fence before it runs along it. Absent for a swing.
+   */
+  slide?: { time: number; x: number; z: number; rotationY: number }[]
 }
 
 const MIN_CURVE_SEGMENT_LENGTH = 0.18
+// Where along its travel a sliding leaf's path is recorded: densest early, where it steps off.
+const SLIDE_KEY_TIMES = [0, 0.05, 0.1, 0.15, 0.4, 0.7, 1]
 const HORIZONTAL_FENCE_CURVE_SEGMENT_LENGTH = 0.2
 
 function createFencePartGeometry(part: FencePart) {
@@ -1389,6 +1398,13 @@ function cutFenceParts(
     const depth = matchesFence ? matchedDepth : (feature.thickness ?? 0.06)
     const animatedLeaves = getFenceGateLeaves(fence, feature)
     const fullyOpenLeaves = getFenceGateLeaves(fence, { ...feature, openAngle: 90 })
+    const slideKeys =
+      feature.operation === 'slide'
+        ? SLIDE_KEY_TIMES.map((time) => ({
+            time,
+            leaves: getFenceGateLeaves(fence, { ...feature, openAngle: time * 90 }),
+          }))
+        : null
     const leaves = gateLeafGeometries
       ? getFenceGateLeaves(fence, { ...feature, openAngle: 0 })
       : animatedLeaves
@@ -1522,11 +1538,22 @@ function cutFenceParts(
         )
       }
       if (gateLeafGeometries) {
+        const animated = animatedLeaves[leafIndex]!
+        const fullyOpen = fullyOpenLeaves[leafIndex]!
         gateLeafGeometries.push({
           geometry: mergeFenceParts(leafParts, heightAt),
           hinge: { x: leaf.hinge.x, z: leaf.hinge.y },
-          rotationY: -(animatedLeaves[leafIndex]!.rotation - leaf.rotation),
-          openRotationY: -(fullyOpenLeaves[leafIndex]!.rotation - leaf.rotation),
+          rotationY: -(animated.rotation - leaf.rotation),
+          openRotationY: -(fullyOpen.rotation - leaf.rotation),
+          offset: { x: animated.hinge.x - leaf.hinge.x, z: animated.hinge.y - leaf.hinge.y },
+          ...(slideKeys && {
+            slide: slideKeys.map(({ time, leaves: keyLeaves }) => ({
+              time,
+              x: keyLeaves[leafIndex]!.hinge.x,
+              z: keyLeaves[leafIndex]!.hinge.y,
+              rotationY: -(keyLeaves[leafIndex]!.rotation - leaf.rotation),
+            })),
+          }),
         })
       } else {
         parts.infill.push(...leafParts)

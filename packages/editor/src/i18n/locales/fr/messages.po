@@ -28906,6 +28906,14 @@ msgstr "Hauteur de la clôture"
 msgid "node.fenceFeature.inspector.matchFenceStyle"
 msgstr "Assortir au style de clôture"
 
+# Source-Hash: 0266b42bce468951
+# Review: required
+# English: "There isn’t enough fence beside this gate for it to slide open."
+#: packages/nodes/src/fence-feature/inspector.tsx
+#, fuzzy
+msgid "node.fenceFeature.inspector.noRoomToSlide"
+msgstr "Il n’y a pas assez de clôture à côté de ce portail pour qu’il coulisse."
+
 # Source-Hash: 51b7ab6a0a78d90a
 # Review: required
 # AI-Provider: claude-code
@@ -28935,6 +28943,14 @@ msgstr "Largeur d'ouverture"
 #, fuzzy
 msgid "node.fenceFeature.inspector.openRails"
 msgstr "Lisses ajourées"
+
+# Source-Hash: 393d0f2291f792fd
+# Review: required
+# English: "Opens by"
+#: packages/nodes/src/fence-feature/inspector.tsx
+#, fuzzy
+msgid "node.fenceFeature.inspector.opensBy"
+msgstr "Mode d'ouverture"
 
 # Source-Hash: d500c4b7827d3390
 # Review: required
@@ -29026,6 +29042,22 @@ msgstr "Droite"
 msgid "node.fenceFeature.inspector.option.singleGate"
 msgstr "Portail simple"
 
+# Source-Hash: 18cbc73c5e1590aa
+# Review: required
+# English: "Sliding"
+#: packages/nodes/src/fence-feature/inspector.tsx
+#, fuzzy
+msgid "node.fenceFeature.inspector.option.sliding"
+msgstr "Coulissant"
+
+# Source-Hash: 7af52994f72aac6a
+# Review: required
+# English: "Swinging"
+#: packages/nodes/src/fence-feature/inspector.tsx
+#, fuzzy
+msgid "node.fenceFeature.inspector.option.swinging"
+msgstr "Battant"
+
 # Source-Hash: 9295ddc2805b21e2
 # Review: required
 # AI-Provider: claude-code
@@ -29065,6 +29097,14 @@ msgstr "Supprimer le portail"
 #, fuzzy
 msgid "node.fenceFeature.inspector.removeOpening"
 msgstr "Supprimer l'ouverture"
+
+# English: "There isn’t room beside this gate for it to slide open, so it swings for now."
+# Source-Hash: 4ccebb251806365b
+# Review: required
+#: packages/nodes/src/fence-feature/inspector.tsx
+#, fuzzy
+msgid "node.fenceFeature.inspector.slideFallsBackToSwing"
+msgstr "Il n’y a pas la place à côté de ce portail pour qu’il coulisse : il s’ouvre donc en battant pour l’instant."
 
 # Source-Hash: af6f8885fe0fa4e9
 # Review: required
