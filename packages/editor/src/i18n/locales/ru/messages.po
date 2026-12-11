@@ -4662,6 +4662,14 @@ msgstr "Цвет листьев"
 msgid "editor.inspector.field.leafDensity.1y0r4ht"
 msgstr "Плотность листвы"
 
+# English: "Leaf scale"
+# Source-Hash: e336d4489a3450b5
+# Review: required
+#: packages/nodes/src/i18n/definition-messages.ts
+#, fuzzy
+msgid "editor.inspector.field.leafScale.1n5lc0f"
+msgstr "Масштаб листьев"
+
 # Source-Hash: 5a8eef541e013b50
 # Review: required
 # AI-Provider: cursor-agent
@@ -5624,6 +5632,22 @@ msgstr "Режим перехода"
 msgid "editor.inspector.field.transitionWidth.rtgz3m"
 msgstr "Ширина перехода"
 
+# English: "Trunk"
+# Source-Hash: 1167fec594ed49e2
+# Review: required
+#: packages/nodes/src/i18n/definition-messages.ts
+#, fuzzy
+msgid "editor.inspector.field.trunk.10dj5lp"
+msgstr "Ствол"
+
+# English: "Trunk thickness"
+# Source-Hash: eac64c206a7c5f5e
+# Review: required
+#: packages/nodes/src/i18n/definition-messages.ts
+#, fuzzy
+msgid "editor.inspector.field.trunkThickness.1u4kvbj"
+msgstr "Толщина ствола"
+
 # Source-Hash: 812d27902509339f
 # Review: human
 # English: "Vane count"
@@ -6312,6 +6336,14 @@ msgstr "Полоса"
 msgid "editor.inspector.option.basePlate.17fcg8k"
 msgstr "Опорная плита"
 
+# English: "Birch"
+# Source-Hash: 2e35df9f51f659f1
+# Review: required
+#: packages/nodes/src/i18n/definition-messages.ts
+#, fuzzy
+msgid "editor.inspector.option.birch.1xutuyp"
+msgstr "Берёза"
+
 # Source-Hash: 19ae2360207ecf5a
 # Review: human
 # English: "Boards"
@@ -6955,6 +6987,14 @@ msgstr "Многоствольное"
 msgid "editor.inspector.option.none.deku7v"
 msgstr "Нет"
 
+# English: "Oak"
+# Source-Hash: 2622a785456608c0
+# Review: required
+#: packages/nodes/src/i18n/definition-messages.ts
+#, fuzzy
+msgid "editor.inspector.option.oak.30bb4i"
+msgstr "Дуб"
+
 # Source-Hash: 7b6e4a6b86ba5112
 # Review: human
 # English: "Omit"
@@ -6990,12 +7030,28 @@ msgstr "Открытый стеллаж"
 msgid "editor.inspector.option.oval.1jiqzxx"
 msgstr "Овальный"
 
+# English: "Pear"
+# Source-Hash: 9c7957ed641f6c33
+# Review: required
+#: packages/nodes/src/i18n/definition-messages.ts
+#, fuzzy
+msgid "editor.inspector.option.pear.f9cr65"
+msgstr "Груша"
+
 # Source-Hash: 9295ddc2805b21e2
 # Review: human
 # English: "Picket"
 #: packages/nodes/src/i18n/definition-messages.ts
 msgid "editor.inspector.option.picket.zyeoy1"
 msgstr "Штакетник"
+
+# English: "Pine"
+# Source-Hash: f651cd41557013b2
+# Review: required
+#: packages/nodes/src/i18n/definition-messages.ts
+#, fuzzy
+msgid "editor.inspector.option.pine.yvrloj"
+msgstr "Сосна"
 
 # Source-Hash: 180ffb8b75c977aa
 # Review: human
@@ -7564,6 +7620,14 @@ msgstr "Выветренный"
 #, fuzzy
 msgid "editor.inspector.option.weeping.1kqivx8"
 msgstr "Плакучее"
+
+# English: "Willow"
+# Source-Hash: 1dc3d1c917a62f49
+# Review: required
+#: packages/nodes/src/i18n/definition-messages.ts
+#, fuzzy
+msgid "editor.inspector.option.willow.13evnn"
+msgstr "Ива"
 
 # Source-Hash: 00249876bb37079f
 # Review: human

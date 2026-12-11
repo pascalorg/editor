@@ -6404,6 +6404,14 @@ msgstr "葉の色"
 msgid "editor.inspector.field.leafDensity.1y0r4ht"
 msgstr "葉の密度"
 
+# English: "Leaf scale"
+# Source-Hash: e336d4489a3450b5
+# Review: required
+#: packages/nodes/src/i18n/definition-messages.ts
+#, fuzzy
+msgid "editor.inspector.field.leafScale.1n5lc0f"
+msgstr "葉のスケール"
+
 # Source-Hash: 5a8eef541e013b50
 # Review: required
 # AI-Provider: anthropic
@@ -7751,6 +7759,22 @@ msgstr "トランジションのモード"
 msgid "editor.inspector.field.transitionWidth.rtgz3m"
 msgstr "トランジションの幅"
 
+# English: "Trunk"
+# Source-Hash: 1167fec594ed49e2
+# Review: required
+#: packages/nodes/src/i18n/definition-messages.ts
+#, fuzzy
+msgid "editor.inspector.field.trunk.10dj5lp"
+msgstr "幹"
+
+# English: "Trunk thickness"
+# Source-Hash: eac64c206a7c5f5e
+# Review: required
+#: packages/nodes/src/i18n/definition-messages.ts
+#, fuzzy
+msgid "editor.inspector.field.trunkThickness.1u4kvbj"
+msgstr "幹の太さ"
+
 # Source-Hash: 812d27902509339f
 # Review: required
 # AI-Provider: claude-code
@@ -8688,6 +8712,14 @@ msgstr "帯"
 msgid "editor.inspector.option.basePlate.17fcg8k"
 msgstr "ベースプレート"
 
+# English: "Birch"
+# Source-Hash: 2e35df9f51f659f1
+# Review: required
+#: packages/nodes/src/i18n/definition-messages.ts
+#, fuzzy
+msgid "editor.inspector.option.birch.1xutuyp"
+msgstr "シラカバ"
+
 # Source-Hash: 19ae2360207ecf5a
 # Review: required
 # AI-Provider: claude-code
@@ -9571,6 +9603,14 @@ msgstr "株立ち"
 msgid "editor.inspector.option.none.deku7v"
 msgstr "なし"
 
+# English: "Oak"
+# Source-Hash: 2622a785456608c0
+# Review: required
+#: packages/nodes/src/i18n/definition-messages.ts
+#, fuzzy
+msgid "editor.inspector.option.oak.30bb4i"
+msgstr "オーク"
+
 # Source-Hash: 7b6e4a6b86ba5112
 # Review: required
 # AI-Provider: claude-code
@@ -9621,6 +9661,14 @@ msgstr "オープンラック"
 msgid "editor.inspector.option.oval.1jiqzxx"
 msgstr "楕円"
 
+# English: "Pear"
+# Source-Hash: 9c7957ed641f6c33
+# Review: required
+#: packages/nodes/src/i18n/definition-messages.ts
+#, fuzzy
+msgid "editor.inspector.option.pear.f9cr65"
+msgstr "ナシ"
+
 # Source-Hash: 9295ddc2805b21e2
 # Review: required
 # AI-Provider: claude-code
@@ -9630,6 +9678,14 @@ msgstr "楕円"
 #, fuzzy
 msgid "editor.inspector.option.picket.zyeoy1"
 msgstr "ピケット"
+
+# English: "Pine"
+# Source-Hash: f651cd41557013b2
+# Review: required
+#: packages/nodes/src/i18n/definition-messages.ts
+#, fuzzy
+msgid "editor.inspector.option.pine.yvrloj"
+msgstr "マツ"
 
 # Source-Hash: 180ffb8b75c977aa
 # Review: required
@@ -10393,6 +10449,14 @@ msgstr "風化"
 #, fuzzy
 msgid "editor.inspector.option.weeping.1kqivx8"
 msgstr "枝垂れ"
+
+# English: "Willow"
+# Source-Hash: 1dc3d1c917a62f49
+# Review: required
+#: packages/nodes/src/i18n/definition-messages.ts
+#, fuzzy
+msgid "editor.inspector.option.willow.13evnn"
+msgstr "ヤナギ"
 
 # Source-Hash: 00249876bb37079f
 # Review: required

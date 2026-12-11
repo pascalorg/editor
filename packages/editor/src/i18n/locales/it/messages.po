@@ -6279,6 +6279,14 @@ msgstr "Colore delle foglie"
 msgid "editor.inspector.field.leafDensity.1y0r4ht"
 msgstr "Densità delle foglie"
 
+# English: "Leaf scale"
+# Source-Hash: e336d4489a3450b5
+# Review: required
+#: packages/nodes/src/i18n/definition-messages.ts
+#, fuzzy
+msgid "editor.inspector.field.leafScale.1n5lc0f"
+msgstr "Scala delle foglie"
+
 # Source-Hash: 5a8eef541e013b50
 # Review: required
 # AI-Provider: claude-code
@@ -7619,6 +7627,22 @@ msgstr "Modalità transizione"
 msgid "editor.inspector.field.transitionWidth.rtgz3m"
 msgstr "Larghezza transizione"
 
+# English: "Trunk"
+# Source-Hash: 1167fec594ed49e2
+# Review: required
+#: packages/nodes/src/i18n/definition-messages.ts
+#, fuzzy
+msgid "editor.inspector.field.trunk.10dj5lp"
+msgstr "Tronco"
+
+# English: "Trunk thickness"
+# Source-Hash: eac64c206a7c5f5e
+# Review: required
+#: packages/nodes/src/i18n/definition-messages.ts
+#, fuzzy
+msgid "editor.inspector.field.trunkThickness.1u4kvbj"
+msgstr "Spessore del tronco"
+
 # Source-Hash: 812d27902509339f
 # Review: required
 # AI-Provider: claude-code
@@ -8553,6 +8577,14 @@ msgstr "Fascia"
 msgid "editor.inspector.option.basePlate.17fcg8k"
 msgstr "Piastra di base"
 
+# English: "Birch"
+# Source-Hash: 2e35df9f51f659f1
+# Review: required
+#: packages/nodes/src/i18n/definition-messages.ts
+#, fuzzy
+msgid "editor.inspector.option.birch.1xutuyp"
+msgstr "Betulla"
+
 # Source-Hash: 19ae2360207ecf5a
 # Review: required
 # AI-Provider: claude-code
@@ -9433,6 +9465,14 @@ msgstr "Multifusto"
 msgid "editor.inspector.option.none.deku7v"
 msgstr "Nessuno"
 
+# English: "Oak"
+# Source-Hash: 2622a785456608c0
+# Review: required
+#: packages/nodes/src/i18n/definition-messages.ts
+#, fuzzy
+msgid "editor.inspector.option.oak.30bb4i"
+msgstr "Quercia"
+
 # Source-Hash: 7b6e4a6b86ba5112
 # Review: required
 # AI-Provider: claude-code
@@ -9483,6 +9523,14 @@ msgstr "Scaffale aperto"
 msgid "editor.inspector.option.oval.1jiqzxx"
 msgstr "Ovale"
 
+# English: "Pear"
+# Source-Hash: 9c7957ed641f6c33
+# Review: required
+#: packages/nodes/src/i18n/definition-messages.ts
+#, fuzzy
+msgid "editor.inspector.option.pear.f9cr65"
+msgstr "Pero"
+
 # Source-Hash: 9295ddc2805b21e2
 # Review: required
 # AI-Provider: claude-code
@@ -9492,6 +9540,14 @@ msgstr "Ovale"
 #, fuzzy
 msgid "editor.inspector.option.picket.zyeoy1"
 msgstr "Stecca"
+
+# English: "Pine"
+# Source-Hash: f651cd41557013b2
+# Review: required
+#: packages/nodes/src/i18n/definition-messages.ts
+#, fuzzy
+msgid "editor.inspector.option.pine.yvrloj"
+msgstr "Pino"
 
 # Source-Hash: 180ffb8b75c977aa
 # Review: required
@@ -10252,6 +10308,14 @@ msgstr "Erosa"
 #, fuzzy
 msgid "editor.inspector.option.weeping.1kqivx8"
 msgstr "Piangente"
+
+# English: "Willow"
+# Source-Hash: 1dc3d1c917a62f49
+# Review: required
+#: packages/nodes/src/i18n/definition-messages.ts
+#, fuzzy
+msgid "editor.inspector.option.willow.13evnn"
+msgstr "Salice"
 
 # Source-Hash: 00249876bb37079f
 # Review: required
