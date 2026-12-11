@@ -7,6 +7,7 @@ import { type MessageDescriptor, usePascalI18n } from '@pascal-app/core'
 import {
   applySceneGraphToEditor,
   Editor,
+  getSavedSceneDocument,
   ItemsPanel,
   type SceneGraph,
   type SidebarTab,
@@ -18,6 +19,7 @@ import Image from 'next/image'
 import { useRouter, useSearchParams } from 'next/navigation'
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react'
 import { PoolSectionBanner } from '@/components/pool-section-banner'
+import { registerEditorSaveFlush } from '@/lib/editor-save-flush'
 import { countGraphNodes, isEmptyGraphOverwrite } from '@/lib/empty-graph-guard'
 import { useLocalArtifactStore } from '@/lib/local-artifact-store'
 import {
@@ -209,6 +211,8 @@ function SceneEditor({ initialScene, meta: initialMeta }: SceneLoaderProps) {
   const router = useRouter()
   const searchParams = useSearchParams()
   const versionRef = useRef(meta.version)
+  // The graph JSON this editor last wrote, so a flush with nothing new writes nothing.
+  const lastSavedJsonRef = useRef<string | null>(null)
   // Node count of the graph the server is known to hold. Guards against the
   // autosave wipe class: a save fired from a not-yet-hydrated (empty) editor
   // store must never overwrite a populated server copy.
@@ -323,6 +327,7 @@ function SceneEditor({ initialScene, meta: initialMeta }: SceneLoaderProps) {
           versionRef.current = next.version
           serverNodeCountRef.current = next.nodeCount
         }
+        lastSavedJsonRef.current = graphJson
         setSaveError(null)
       } catch (error) {
         setSaveError(error instanceof Error ? error.message : 'Save failed')
@@ -331,6 +336,18 @@ function SceneEditor({ initialScene, meta: initialMeta }: SceneLoaderProps) {
       }
     },
     [meta.id, meta.name],
+  )
+
+  // The assistant works on the server copy: it saves the edits still pending here first.
+  useEffect(
+    () =>
+      registerEditorSaveFlush(meta.id, async () => {
+        const graph = getSavedSceneDocument()
+        const json = JSON.stringify(graph)
+        if (json === lastSavedJsonRef.current) return
+        await handleSave({ json, nodeCount: Object.keys(graph.nodes).length })
+      }),
+    [meta.id, handleSave],
   )
 
   useEffect(() => {

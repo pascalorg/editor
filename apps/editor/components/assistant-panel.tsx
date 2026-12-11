@@ -25,6 +25,7 @@ import {
   useState,
 } from 'react'
 import type { AssistantModelOption } from '@/lib/assistant-models'
+import { flushEditorSave } from '@/lib/editor-save-flush'
 import { cn } from '@/lib/utils'
 
 const SUGGESTIONS = [
@@ -141,7 +142,9 @@ async function restoreSnapshot(
     method: 'PUT',
     headers: { 'Content-Type': 'application/json', 'If-Match': String(current.version) },
     // Announced on the live feed, so the editor loads it as it does the assistant's changes.
-    body: JSON.stringify({ graph: snapshot.graph, announce: true }),
+    // `force`: undoing the first build in an empty project writes the empty graph back, which a
+    // plain save refuses as a wipe; the snapshot keeps it recoverable from the scene's revisions.
+    body: JSON.stringify({ graph: snapshot.graph, announce: true, force: true }),
   })
   return response.ok
     ? null
@@ -439,6 +442,8 @@ export function AssistantPanel() {
     setUndoNote(null)
     if (error) clearError()
     try {
+      // Edits not yet autosaved go first: the request and its undo work on the saved scene.
+      await flushEditorSave(sceneId).catch(() => {})
       const snapshot = await fetchScene(sceneId).catch(() => null)
       if (snapshot) snapshots.set(sceneId, snapshot)
       else snapshots.delete(sceneId)

@@ -175,13 +175,17 @@ function getSidecar(): Promise<Sidecar> {
 
 /**
  * The sidecar's MCP sessions share one scene store, so two assistant turns
- * must never run at once. Each turn waits for the one before it.
+ * must never run at once. Each turn waits for the one before it. The queue
+ * lives on globalThis beside the sidecar, so a dev-server module reload that
+ * keeps the sidecar keeps its queue too.
  */
-let turnQueue: Promise<void> = Promise.resolve()
+const TURN_QUEUE_KEY = Symbol.for('pascal.assistant.turnQueue')
+type TurnQueueGlobal = typeof globalThis & { [TURN_QUEUE_KEY]?: Promise<void> }
 
 export function runExclusive<T>(run: () => Promise<T>): Promise<T> {
-  const result = turnQueue.then(run, run)
-  turnQueue = result.then(
+  const g = globalThis as TurnQueueGlobal
+  const result = (g[TURN_QUEUE_KEY] ?? Promise.resolve()).then(run, run)
+  g[TURN_QUEUE_KEY] = result.then(
     () => undefined,
     () => undefined,
   )

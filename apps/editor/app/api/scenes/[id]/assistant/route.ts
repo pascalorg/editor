@@ -12,6 +12,7 @@ import {
   resolveAssistantModel,
 } from '@/lib/assistant-models'
 import { openAssistantSession, runExclusive } from '@/lib/assistant-session'
+import { releasedWhenDone } from '@/lib/assistant-stream'
 import {
   guardSceneApiRequest,
   sceneApiJson,
@@ -148,14 +149,13 @@ export async function POST(request: Request, { params }: RouteParams) {
       abortSignal: request.signal,
     })
 
-    const stream = toUIMessageStream({
-      stream: result.stream,
-      tools: session.tools,
-      onError: (error) => (error instanceof Error ? error.message : String(error)),
-    }).pipeThrough(
-      new TransformStream({
-        flush: finish,
+    const stream = releasedWhenDone(
+      toUIMessageStream({
+        stream: result.stream,
+        tools: session.tools,
+        onError: (error) => (error instanceof Error ? error.message : String(error)),
       }),
+      finish,
     )
 
     return withSceneApiHeaders(request, createUIMessageStreamResponse({ stream }))
