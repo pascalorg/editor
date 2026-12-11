@@ -199,6 +199,9 @@ function SceneEditor({ initialScene, meta: initialMeta }: SceneLoaderProps) {
   useThumbnailAutosave({ sceneId: meta.id, enabled: true })
   const searchParams = useSearchParams()
   const versionRef = useRef(meta.version)
+  // The version of the last graph the live feed applied to the editor. A rename also moves
+  // `versionRef`, but brings no graph, so only this says a newer scene is already showing.
+  const appliedGraphVersionRef = useRef(meta.version)
   // Node count of the graph the server is known to hold. Guards against the
   // autosave wipe class: a save fired from a not-yet-hydrated (empty) editor
   // store must never overwrite a populated server copy.
@@ -302,7 +305,7 @@ function SceneEditor({ initialScene, meta: initialMeta }: SceneLoaderProps) {
           }
           // The write that beat this save (an agent's, another tab's) already reached the editor
           // over the live connection and replaced its scene: nothing is left to reload.
-          if (versionRef.current > sentVersion) return
+          if (appliedGraphVersionRef.current > sentVersion) return
           setConflict(true)
           return
         }
@@ -348,6 +351,7 @@ function SceneEditor({ initialScene, meta: initialMeta }: SceneLoaderProps) {
       if (isPendingSceneGraphEcho(payload.graph, pendingGraphSignaturesRef.current)) return
       lastRemoteGraphJsonRef.current = signature
       suppressRemoteSaveUntilRef.current = Date.now() + 2500
+      appliedGraphVersionRef.current = payload.version
       applySceneGraphToEditor(payload.graph)
       setConflict(false)
       setSaveError(null)
